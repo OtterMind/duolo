@@ -940,5 +940,13 @@
   "cli.prExisted": "已推送到现有的 pull request：{url}",
   "mobile.push.body": "{state} · {text}",
   "mobile.push.fallback": "有任务更新了，打开 Duolo 查看。",
-  "mobile.push.channel": "任务"
+  "mobile.push.channel": "任务",
+  "usage.hoursShort": "{n}h",
+  "usage.daysShort": "{n}d",
+  "usage.account": "{agent} 账号：{account}",
+  "usage.hours": "当前 {n} 小时窗口",
+  "usage.days": "当前 {n} 天窗口",
+  "usage.week": "本周",
+  "usage.used": "{window}：已用 {percent}%",
+  "usage.usedResets": "{window}：已用 {percent}%，{time} 重置"
 }

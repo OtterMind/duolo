@@ -940,5 +940,13 @@
   "cli.prExisted": "기존 풀 리퀘스트에 푸시했습니다: {url}",
   "mobile.push.body": "{state} · {text}",
   "mobile.push.fallback": "작업에 새 소식이 있어요. Duolo를 열어 확인하세요.",
-  "mobile.push.channel": "작업"
+  "mobile.push.channel": "작업",
+  "usage.hoursShort": "{n}h",
+  "usage.daysShort": "{n}d",
+  "usage.account": "{agent} 계정: {account}",
+  "usage.hours": "현재 {n}시간 구간",
+  "usage.days": "현재 {n}일 구간",
+  "usage.week": "이번 주",
+  "usage.used": "{window}: {percent}% 사용",
+  "usage.usedResets": "{window}: {percent}% 사용, {time}에 초기화"
 }

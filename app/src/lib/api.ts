@@ -279,6 +279,31 @@ export interface AgentAccount {
   chosen: boolean;
 }
 
+/** 任务现在用的账号的额度（左下角），和 `view.rs` 的 `UsageView` 一致。 */
+export interface AccountUsage {
+  /** Agent 的种类。 */
+  agent: string;
+  /** 账号的文件夹，默认账号是空字符串。 */
+  account: string;
+  /** 账号从哪里来，同 `AgentAccount.source`。 */
+  source: string;
+  /** 登录的邮箱，不知道时为空。 */
+  email: string;
+  /** 按窗口从短到长（5 小时、一周）。 */
+  windows: UsageWindow[];
+}
+
+export interface UsageWindow {
+  /** 窗口多长：300 是 5 小时，10080 是一周。 */
+  minutes: number;
+  /** 用了多少，0–100。 */
+  percent: number;
+  /** 什么时候重新计算（Unix 秒）。 */
+  resetsAt: number | null;
+  /** 颜色：80% 起 `warning`，95% 起 `critical`。 */
+  level: "normal" | "warning" | "critical";
+}
+
 /** 一种 Agent 的名字和图标。 */
 export interface AgentPlugin {
   id: string;
@@ -652,6 +677,8 @@ export const api = {
   chooseAccount: (agent: string, id: string) => invoke<void>("choose_account", { agent, id }),
   removeAccount: (agent: string, id: string) => invoke<void>("remove_account", { agent, id }),
   autoSwitchAccount: () => invoke<boolean>("auto_switch_account"),
+  /** 任务现在用的账号的额度；不支持、查不到时为 null。后端按账号缓存，过一两分钟重新查。 */
+  accountUsage: (task: number) => invoke<AccountUsage | null>("account_usage", { task }),
   setAutoSwitchAccount: (on: boolean) => invoke<void>("set_auto_switch_account", { on }),
   setupWrite: (data: string) => invoke<void>("setup_write", { data }),
   setupResize: (rows: number, cols: number) => invoke<void>("setup_resize", { rows, cols }),

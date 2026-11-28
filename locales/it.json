@@ -940,5 +940,13 @@
   "cli.prExisted": "Push eseguito sulla pull request esistente: {url}",
   "mobile.push.body": "{state} · {text}",
   "mobile.push.fallback": "Un'attività è stata aggiornata. Apri Duolo per vederla.",
-  "mobile.push.channel": "Attività"
+  "mobile.push.channel": "Attività",
+  "usage.hoursShort": "{n} h",
+  "usage.daysShort": "{n} g",
+  "usage.account": "Account {agent}: {account}",
+  "usage.hours": "Finestra attuale di {n} ore",
+  "usage.days": "Finestra attuale di {n} giorni",
+  "usage.week": "Questa settimana",
+  "usage.used": "{window}: {percent}% usato",
+  "usage.usedResets": "{window}: {percent}% usato, si azzera {time}"
 }

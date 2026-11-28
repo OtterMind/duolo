@@ -940,5 +940,13 @@
   "cli.prExisted": "Poussé vers la pull request existante : {url}",
   "mobile.push.body": "{state} · {text}",
   "mobile.push.fallback": "Une tâche a changé. Ouvrez Duolo pour voir.",
-  "mobile.push.channel": "Tâches"
+  "mobile.push.channel": "Tâches",
+  "usage.hoursShort": "{n} h",
+  "usage.daysShort": "{n} j",
+  "usage.account": "Compte {agent} : {account}",
+  "usage.hours": "Fenêtre de {n} heures en cours",
+  "usage.days": "Fenêtre de {n} jours en cours",
+  "usage.week": "Cette semaine",
+  "usage.used": "{window} : {percent} % utilisé",
+  "usage.usedResets": "{window} : {percent} % utilisé, réinitialisation {time}"
 }

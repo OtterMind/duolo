@@ -59,6 +59,8 @@ pub struct AppState {
     link: OnceLock<(duolo_link::Link, Arc<phone::AppHost>)>,
     /// 系统通知和 Dock 图标上的数字。
     alerts: alerts::Alerts,
+    /// 各个账号的额度（左下角），按账号缓存。
+    usage: duolo_engine::usage::UsageCache,
 }
 
 impl AppState {
@@ -150,6 +152,7 @@ fn main() {
         clone_cancel: AtomicBool::new(false),
         link: OnceLock::new(),
         alerts: alerts::Alerts::new(alerts::NotifyPrefs::from_settings(&settings)),
+        usage: duolo_engine::usage::UsageCache::default(),
     };
 
     let builder = tauri::Builder::default()
@@ -278,6 +281,7 @@ fn main() {
             commands::remove_account,
             commands::auto_switch_account,
             commands::set_auto_switch_account,
+            commands::account_usage,
             commands::diff_stat,
             commands::task_changes,
             commands::file_diff,

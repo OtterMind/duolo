@@ -102,6 +102,14 @@ impl Home {
         }
     }
 
+    /// Agent 的环境变量 `name` 设成的文件夹；没设、是空的时为 None。测试用的指定目录不看环境变量。
+    pub(crate) fn env_dir(&self, name: &str) -> Option<PathBuf> {
+        match self {
+            Self::At(_) => None,
+            _ => self.var(name).filter(|dir| !dir.is_empty()).map(PathBuf::from),
+        }
+    }
+
     /// Agent 看到的环境变量。
     fn var(&self, name: &str) -> Option<std::ffi::OsString> {
         match self {

@@ -25,6 +25,7 @@ mod shells;
 mod status;
 mod switch;
 mod updates;
+pub mod usage;
 
 pub use accounts::{account_status, AccountStatus};
 pub use automation::AutomationDraft;

@@ -940,5 +940,13 @@
   "cli.prExisted": "Отправлено в существующий pull request: {url}",
   "mobile.push.body": "{state} · {text}",
   "mobile.push.fallback": "В задаче есть изменения. Откройте Duolo, чтобы посмотреть.",
-  "mobile.push.channel": "Задачи"
+  "mobile.push.channel": "Задачи",
+  "usage.hoursShort": "{n} ч",
+  "usage.daysShort": "{n} д",
+  "usage.account": "Аккаунт {agent}: {account}",
+  "usage.hours": "Текущее окно {n} ч",
+  "usage.days": "Текущее окно {n} дн.",
+  "usage.week": "Эта неделя",
+  "usage.used": "{window}: использовано {percent}%",
+  "usage.usedResets": "{window}: использовано {percent}%, сброс {time}"
 }

@@ -940,5 +940,13 @@
   "cli.prExisted": "Pushed to the existing pull request: {url}",
   "mobile.push.body": "{state} · {text}",
   "mobile.push.fallback": "A task has an update. Open Duolo to see it.",
-  "mobile.push.channel": "Tasks"
+  "mobile.push.channel": "Tasks",
+  "usage.hoursShort": "{n}h",
+  "usage.daysShort": "{n}d",
+  "usage.account": "{agent} account: {account}",
+  "usage.hours": "Current {n}-hour window",
+  "usage.days": "Current {n}-day window",
+  "usage.week": "Current week",
+  "usage.used": "{window}: {percent}% used",
+  "usage.usedResets": "{window}: {percent}% used, resets {time}"
 }

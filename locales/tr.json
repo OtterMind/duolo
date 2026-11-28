@@ -940,5 +940,13 @@
   "cli.prExisted": "Mevcut pull request'e gönderildi: {url}",
   "mobile.push.body": "{state} · {text}",
   "mobile.push.fallback": "Bir görevde yenilik var. Görmek için Duolo'yu açın.",
-  "mobile.push.channel": "Görevler"
+  "mobile.push.channel": "Görevler",
+  "usage.hoursShort": "{n} sa",
+  "usage.daysShort": "{n} g",
+  "usage.account": "{agent} hesabı: {account}",
+  "usage.hours": "Geçerli {n} saatlik dönem",
+  "usage.days": "Geçerli {n} günlük dönem",
+  "usage.week": "Bu hafta",
+  "usage.used": "{window}: %{percent} kullanıldı",
+  "usage.usedResets": "{window}: %{percent} kullanıldı, sıfırlanma: {time}"
 }

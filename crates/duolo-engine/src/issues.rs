@@ -340,11 +340,31 @@ pub fn parse_list(json: &str) -> Result<Vec<IssueSummary>> {
         .collect())
 }
 
+/// 去掉 HTML 注释（没闭合的留着），再把因此多出来的空行并成一个。
+fn strip_comments(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find("<!--") {
+        let Some(end) = rest[start..].find("-->") else { break };
+        out.push_str(&rest[..start]);
+        rest = &rest[start + end + 3..];
+    }
+    out.push_str(rest);
+    let mut lines: Vec<&str> = Vec::new();
+    for line in out.lines() {
+        if line.trim().is_empty() && lines.last().is_none_or(|l| l.trim().is_empty()) {
+            continue;
+        }
+        lines.push(line);
+    }
+    lines.join("\n").trim().to_string()
+}
+
 /// `gh issue view --json` 的输出。
 pub fn parse_issue(json: &str) -> Result<Issue> {
     let raw: RawIssue = serde_json::from_str(json)?;
-    // 网页上写的正文是 CRLF 换行。
-    let lf = |text: String| text.replace("\r\n", "\n");
+    // 网页上写的正文是 CRLF 换行；issue 模板里的 `<!-- … -->` 说明在网页上看不到，给 Agent 也只是干扰。
+    let lf = |text: String| strip_comments(&text.replace("\r\n", "\n"));
     Ok(Issue {
         number: raw.number,
         title: raw.title,
@@ -431,6 +451,10 @@ mod tests {
         let issue = parse_issue(json).unwrap();
         assert_eq!(issue.title, "Login loops");
         assert_eq!(issue.body, "Steps:\n1. sign in");
+        assert_eq!(
+            strip_comments("<!--\ntemplate\n-->\n\nReal text\n<!-- hint -->\n\n\nMore\n<!-- open"),
+            "Real text\n\nMore\n<!-- open"
+        );
         assert_eq!(issue.comments, [IssueComment { author: "bob".into(), body: "Seen on Safari too.".into() }]);
         let empty = parse_issue(r#"{"number":1,"title":"t","url":"u","body":null}"#).unwrap();
         assert_eq!((empty.body.as_str(), empty.comments.len()), ("", 0));

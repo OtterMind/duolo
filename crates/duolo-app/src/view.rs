@@ -529,18 +529,77 @@ pub struct AccountView {
 
 impl AccountView {
     pub fn new(account: &duolo_engine::Account, status: duolo_engine::AccountStatus, chosen: &str) -> Self {
-        let source = match &account.source {
-            duolo_engine::AccountSource::Default => "default".to_string(),
-            duolo_engine::AccountSource::Duolo => "duolo".to_string(),
-            duolo_engine::AccountSource::App(name) => name.clone(),
-        };
         Self {
             id: account.id(),
-            source,
+            source: account_source(account),
             email: status.email.unwrap_or_default(),
             signed_in: status.signed_in,
             chosen: account.id() == chosen,
         }
+    }
+}
+
+/// 一个账号的额度（左下角）。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UsageView {
+    /// Agent 的种类。
+    pub agent: String,
+    /// 账号的文件夹，默认账号是空字符串（同 [`AccountView::id`]）。
+    pub account: String,
+    /// 账号从哪里来（同 [`AccountView::source`]）。
+    pub source: String,
+    /// 登录的邮箱，不知道时为空。
+    pub email: String,
+    /// 按窗口从短到长（5 小时、一周）。
+    pub windows: Vec<UsageWindowView>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UsageWindowView {
+    /// 窗口多长：300 是 5 小时，10080 是一周。
+    pub minutes: u32,
+    /// 用了多少，0–100。
+    pub percent: f64,
+    /// 什么时候重新计算（Unix 秒），不知道时为 null。
+    pub resets_at: Option<u64>,
+    /// 颜色：`normal`、`warning`（80% 起）、`critical`（95% 起）。
+    pub level: &'static str,
+}
+
+impl UsageView {
+    pub fn new(usage: duolo_engine::usage::AccountUsage) -> Self {
+        use duolo_engine::usage::UsageLevel;
+        let windows = usage
+            .windows
+            .into_iter()
+            .map(|w| UsageWindowView {
+                minutes: w.minutes,
+                percent: w.percent,
+                resets_at: w.resets_at,
+                level: match UsageLevel::of(w.percent) {
+                    UsageLevel::Normal => "normal",
+                    UsageLevel::Warning => "warning",
+                    UsageLevel::Critical => "critical",
+                },
+            })
+            .collect();
+        Self {
+            agent: usage.agent.0,
+            account: usage.account.id(),
+            source: account_source(&usage.account),
+            email: usage.email.unwrap_or_default(),
+            windows,
+        }
+    }
+}
+
+fn account_source(account: &duolo_engine::Account) -> String {
+    match &account.source {
+        duolo_engine::AccountSource::Default => "default".to_string(),
+        duolo_engine::AccountSource::Duolo => "duolo".to_string(),
+        duolo_engine::AccountSource::App(name) => name.clone(),
     }
 }
 

@@ -940,5 +940,13 @@
   "cli.prExisted": "Đã đẩy lên pull request hiện có: {url}",
   "mobile.push.body": "{state} · {text}",
   "mobile.push.fallback": "Có tác vụ vừa cập nhật. Mở Duolo để xem.",
-  "mobile.push.channel": "Tác vụ"
+  "mobile.push.channel": "Tác vụ",
+  "usage.hoursShort": "{n}h",
+  "usage.daysShort": "{n}d",
+  "usage.account": "Tài khoản {agent}: {account}",
+  "usage.hours": "Khung {n} giờ hiện tại",
+  "usage.days": "Khung {n} ngày hiện tại",
+  "usage.week": "Tuần này",
+  "usage.used": "{window}: đã dùng {percent}%",
+  "usage.usedResets": "{window}: đã dùng {percent}%, đặt lại lúc {time}"
 }

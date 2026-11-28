@@ -38,6 +38,8 @@ import = [
 ]
 # 额度用完时报的错误类型（StopFailure 钩子、stream-json 的出错回复）。
 limit_errors = ["rate_limit"]
+# 左下角的额度：读这个账号的 OAuth 令牌（只读、不刷新），查 /usage 用的同一个接口。
+usage = "claude"
 
 [start]
 prompt = "argument"

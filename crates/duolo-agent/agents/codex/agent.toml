@@ -35,6 +35,8 @@ import = [
 ]
 # 聊天模式（app-server）里一轮失败时的 codexErrorInfo。终端里没有钩子报这个，只能手动换。
 limit_errors = ["usageLimitExceeded"]
+# 左下角的额度：用 ChatGPT 登录时读 auth.json 里的令牌（只读、不刷新），查 /status 用的同一个接口。
+usage = "codex"
 
 [start]
 # 启动时的"有新版本"对话框：在那里按回车会选"现在升级"，装完就退出。

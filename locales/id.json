@@ -940,5 +940,13 @@
   "cli.prExisted": "Di-push ke pull request yang sudah ada: {url}",
   "mobile.push.body": "{state} · {text}",
   "mobile.push.fallback": "Ada pembaruan pada tugas. Buka Duolo untuk melihatnya.",
-  "mobile.push.channel": "Tugas"
+  "mobile.push.channel": "Tugas",
+  "usage.hoursShort": "{n} j",
+  "usage.daysShort": "{n} h",
+  "usage.account": "Akun {agent}: {account}",
+  "usage.hours": "Jendela {n} jam saat ini",
+  "usage.days": "Jendela {n} hari saat ini",
+  "usage.week": "Minggu ini",
+  "usage.used": "{window}: {percent}% terpakai",
+  "usage.usedResets": "{window}: {percent}% terpakai, diatur ulang {time}"
 }

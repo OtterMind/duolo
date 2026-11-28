@@ -940,5 +940,13 @@
   "cli.prExisted": "既存のプルリクエストにプッシュしました：{url}",
   "mobile.push.body": "{state} · {text}",
   "mobile.push.fallback": "タスクに更新があります。Duolo を開いて確認してください。",
-  "mobile.push.channel": "タスク"
+  "mobile.push.channel": "タスク",
+  "usage.hoursShort": "{n}h",
+  "usage.daysShort": "{n}d",
+  "usage.account": "{agent} アカウント：{account}",
+  "usage.hours": "現在の {n} 時間枠",
+  "usage.days": "現在の {n} 日間枠",
+  "usage.week": "今週",
+  "usage.used": "{window}：{percent}% 使用済み",
+  "usage.usedResets": "{window}：{percent}% 使用済み（{time} にリセット）"
 }

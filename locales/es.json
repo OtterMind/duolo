@@ -940,5 +940,13 @@
   "cli.prExisted": "Subido al pull request existente: {url}",
   "mobile.push.body": "{state} · {text}",
   "mobile.push.fallback": "Hay novedades en una tarea. Abre Duolo para verlas.",
-  "mobile.push.channel": "Tareas"
+  "mobile.push.channel": "Tareas",
+  "usage.hoursShort": "{n} h",
+  "usage.daysShort": "{n} d",
+  "usage.account": "Cuenta de {agent}: {account}",
+  "usage.hours": "Ventana actual de {n} horas",
+  "usage.days": "Ventana actual de {n} días",
+  "usage.week": "Esta semana",
+  "usage.used": "{window}: {percent}% usado",
+  "usage.usedResets": "{window}: {percent}% usado, se restablece {time}"
 }

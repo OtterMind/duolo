@@ -1011,6 +1011,17 @@ pub fn remove_account(state: State<'_, AppState>, agent: String, id: String) -> 
 }
 
 /// 额度用完时自动换账号。
+/// 任务现在用的账号的额度（左下角）；插件不支持、没登录、查不到时为 null。
+/// 第一次查要等一两秒，之后用缓存的、过一两分钟在后台重新查。
+#[tauri::command]
+pub async fn account_usage(app: AppHandle, task: u64) -> Res<Option<view::UsageView>> {
+    blocking(app, move |state| {
+        let target = state.engine().usage_target(TaskId(task));
+        Ok(target.and_then(|target| state.usage.get(&target)).map(view::UsageView::new))
+    })
+    .await
+}
+
 #[tauri::command]
 pub fn auto_switch_account(state: State<'_, AppState>) -> bool {
     state.engine().auto_switch_account()

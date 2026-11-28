@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 通知栏的小图标：标志（实心圆叠一个圆环），系统要求单色。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="108" android:viewportHeight="108">
+    <group android:translateX="-54" android:translateY="-54" android:scaleX="2" android:scaleY="2">
+        <path android:fillColor="#FFFFFFFF" android:fillType="evenOdd" android:pathData="M59,54m-15.2,0a15.2,15.2 0,1 1,30.4 0a15.2,15.2 0,1 1,-30.4 0M59,54m-11.7,0a11.7,11.7 0,1 1,23.4 0a11.7,11.7 0,1 1,-23.4 0" />
+        <path android:fillColor="#FFFFFFFF" android:pathData="M49.4,54m-15.2,0a15.2,15.2 0,1 1,30.4 0a15.2,15.2 0,1 1,-30.4 0" />
+    </group>
+</vector>

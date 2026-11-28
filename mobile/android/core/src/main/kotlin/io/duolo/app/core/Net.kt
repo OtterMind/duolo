@@ -64,6 +64,15 @@ class ServerApi(private val server: String, http: OkHttpClient) {
         return call("POST", "/v1/pairings/claim", Claim.serializer(), WireJson.encodeToString(body).toRequestBody("application/json".toMediaType()))
     }
 
+    @Serializable
+    private data class PushBody(val kind: String, val token: String, val locale: String)
+
+    /** 上报 FCM 令牌。`locale` 和 iOS 一样一起报上去（Android 自己显示通知，服务器用不上）。 */
+    suspend fun registerPush(pushToken: String, locale: String, token: String) {
+        val body = WireJson.encodeToString(PushBody("fcm", pushToken, locale)).toRequestBody("application/json".toMediaType())
+        call("PUT", "/v1/devices/me/push", JsonObject.serializer(), body, token)
+    }
+
     /** 解除这台手机：它的登录一起失效。 */
     suspend fun unlink(device: String, token: String) {
         call("DELETE", "/v1/devices/$device", JsonObject.serializer(), token = token)

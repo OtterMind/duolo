@@ -7,6 +7,10 @@ import io.duolo.app.core.Command
 import io.duolo.app.core.Computer
 import io.duolo.app.core.LocalStore
 import io.duolo.app.core.Localizer
+import io.duolo.app.core.Notice
+import io.duolo.app.core.PushEnvelope
+import io.duolo.app.core.SecureChannel
+import io.duolo.app.core.ServerApi
 import io.duolo.app.core.OkHttpTransport
 import io.duolo.app.core.OutboxItem
 import io.duolo.app.core.Overview
@@ -38,6 +42,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Base64
 
 class DuoloApplication : Application() {
     lateinit var model: AppModel
@@ -45,7 +50,9 @@ class DuoloApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        Push.start(this)
         model = AppModel(this)
+        model.refreshPush()
     }
 }
 
@@ -120,6 +127,7 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         language = code
         prefs.edit { putString("language", code) }
         t = localizer()
+        refreshPush()
     }
 
     fun setAppearancePreference(value: String) {
@@ -196,6 +204,7 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         engine = null
         current = null
         select(computer)
+        refreshPush()
     }
 
     suspend fun disconnect(computer: Computer) {
@@ -211,6 +220,52 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
             current = null
             select(computers.firstOrNull())
         }
+    }
+
+    // ---- 推送通知 ----
+
+    /** 点了通知要打开的任务，界面看到就打开。 */
+    var notificationTask by mutableStateOf<Long?>(null)
+
+    /** 要推送令牌，交给每台电脑的服务器（启动、配好对、换了语言时）。 */
+    fun refreshPush() {
+        if (computers.isNotEmpty()) Push.token(::pushTokenChanged)
+    }
+
+    /** 拿到（或换了）推送令牌：上报给每台电脑的服务器。 */
+    fun pushTokenChanged(token: String) {
+        prefs.edit { putString("pushToken", token) }
+        val locale = t.code
+        for (computer in computers) {
+            val secret = secrets.load(computer.id) ?: continue
+            scope.launch(Dispatchers.IO) {
+                runCatching { ServerApi(computer.server, http).registerPush(token, locale, secret.token) }
+            }
+        }
+    }
+
+    /** 收到推送：用那台电脑的密钥解开再显示；解不开时只说有任务更新了，不显示内容。 */
+    fun showNotification(context: Context, envelope: PushEnvelope) {
+        val computer = computers.firstOrNull { it.id == envelope.from }
+        val notice = computer?.let { c ->
+            secrets.load(c.id)?.let { secret ->
+                runCatching { SecureChannel(secret.privateKeyBytes(), Base64.getDecoder().decode(c.desktopKey), secret.secretBytes()) }.getOrNull()
+                    ?.let { envelope.open(it, c.deviceId) }
+            }
+        }
+        if (notice == null) {
+            val fallback = Notice(task = 0)
+            Push.show(context, envelope.from, fallback, "Duolo", t("mobile.push.fallback"), t("mobile.push.channel"))
+            return
+        }
+        val (title, body) = notice.display(t)
+        Push.show(context, envelope.from, notice, title, body, t("mobile.push.channel"))
+    }
+
+    /** 点了通知：换到那台电脑，打开那个任务。 */
+    fun openNotification(computer: String, task: Long) {
+        computers.firstOrNull { it.id == computer }?.let(::select)
+        if (task > 0) notificationTask = task
     }
 
     // ---- 前后台 ----

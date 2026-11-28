@@ -5,6 +5,8 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- 推送通知：任务在等你、做完了（Android 13 起要用户允许）。 -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
 
@@ -36,6 +38,21 @@
                 <data android:host="pair" android:scheme="duolo" />
             </intent-filter>
         </activity>
+
+        <!-- 收推送：内容是加密的，由应用解开后自己显示（见 Push.kt）。 -->
+        <service
+            android:name=".PushService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+
+        <!-- Firebase 由应用按构建时的配置手动启动（没配置就不启动），不用它自动从 google-services 资源启动。 -->
+        <provider
+            android:name="com.google.firebase.provider.FirebaseInitProvider"
+            android:authorities="${applicationId}.firebaseinitprovider"
+            tools:node="remove" />
 
         <activity
             android:name="com.journeyapps.barcodescanner.CaptureActivity"

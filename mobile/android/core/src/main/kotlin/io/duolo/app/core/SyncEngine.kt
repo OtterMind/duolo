@@ -278,7 +278,8 @@ class SyncEngine(
                 }
                 emit(Change.Outbox)
             }
-            DesktopMessage.Unknown -> Unit
+            // 通知只走推送；连接上收到的忽略（开着应用时界面已经显示了）。
+            is DesktopMessage.Notify, DesktopMessage.Unknown -> Unit
         }
     }
 

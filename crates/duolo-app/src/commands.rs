@@ -858,3 +858,39 @@ pub fn auto_switch_account(state: State<'_, AppState>) -> bool {
 pub fn set_auto_switch_account(state: State<'_, AppState>, on: bool) {
     state.engine().set_auto_switch_account(on);
 }
+
+/// 设置里的通知开关，和现在有没有系统的通知权限。
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NotificationSettings {
+    #[serde(flatten)]
+    prefs: crate::alerts::NotifyPrefs,
+    /// `granted`、`denied`、`notDetermined` 或 `unknown`（这个系统上查不到）。
+    permission: &'static str,
+}
+
+#[tauri::command]
+pub async fn notification_settings(app: AppHandle) -> NotificationSettings {
+    let prefs = app.state::<AppState>().alerts.prefs();
+    // 问系统要等它回答，放到后台线程。
+    let permission = tauri::async_runtime::spawn_blocking(crate::platform::notify_permission)
+        .await
+        .unwrap_or(crate::platform::NotifyPermission::Unknown);
+    NotificationSettings { prefs, permission: permission.code() }
+}
+
+#[tauri::command]
+pub fn set_notification_settings(state: State<'_, AppState>, prefs: crate::alerts::NotifyPrefs) -> Res<()> {
+    state.alerts.set_prefs(prefs);
+    let path = state.engine().paths().settings_file();
+    let mut settings = Settings::load(&path)?;
+    settings.notify_needs_you = Some(prefs.needs_you);
+    settings.notify_done = Some(prefs.done);
+    Ok(settings.save(&path)?)
+}
+
+/// 界面右侧正在显示的任务：窗口在前台时，这些任务不发通知。
+#[tauri::command]
+pub fn set_viewing(state: State<'_, AppState>, tasks: Vec<u64>) {
+    state.alerts.set_viewing(tasks);
+}

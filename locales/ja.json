@@ -783,5 +783,20 @@
   "site.cliComment": "アプリ全体を SSH 越しに",
   "site.ctaOther": "Windows · Linux",
   "site.ctaPhone": "iPhone · Android",
-  "site.footerNote": "Anthropic、OpenAI、Orca、T3 Code とは提携していません。"
+  "site.footerNote": "Anthropic、OpenAI、Orca、T3 Code とは提携していません。",
+  "settings.notifications": "通知",
+  "settings.notifyNeedsYou": "タスクがあなたを待っているとき",
+  "settings.notifyNeedsYouHint": "確認や回答を求めている、またはエラーで止まった",
+  "settings.notifyDone": "タスクが終わったとき",
+  "settings.notifyDoneHint": "書き終わった、またはレビューが終わった。表示中のタスクには送りません。",
+  "settings.notifyDenied": "システム設定で Duolo の通知がオフになっています。",
+  "settings.notifyTurnOn": "オンにする",
+  "notify.needsYou": "{agent} が確認か回答を待っています。",
+  "notify.crashed": "{agent} がエラーで止まりました。",
+  "notify.written": "{agent} が完了しました。結果を確認するか、次の指示を送ってください。",
+  "notify.passed": "{agent} のレビュー結果：問題なし。",
+  "notify.issues": "{agent} が修正すべき問題を見つけました：{count} 件",
+  "notify.reviewFailed": "{agent} のレビューに失敗しました。",
+  "notify.reviewed": "{agent} がレビューを終えました。",
+  "notify.open": "開く"
 }

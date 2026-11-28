@@ -783,5 +783,20 @@
   "site.cliComment": "toute l'app, via SSH",
   "site.ctaOther": "Windows · Linux",
   "site.ctaPhone": "iPhone · Android",
-  "site.footerNote": "Sans lien avec Anthropic, OpenAI, Orca ou T3 Code."
+  "site.footerNote": "Sans lien avec Anthropic, OpenAI, Orca ou T3 Code.",
+  "settings.notifications": "Notifications",
+  "settings.notifyNeedsYou": "Quand une tâche a besoin de vous",
+  "settings.notifyNeedsYouHint": "Vous demande de confirmer ou de répondre, ou s'arrête sur une erreur",
+  "settings.notifyDone": "Quand une tâche est terminée",
+  "settings.notifyDoneHint": "Code écrit ou revue terminée. Rien n'est envoyé pour la tâche que vous regardez.",
+  "settings.notifyDenied": "Les notifications de Duolo sont désactivées dans Réglages Système.",
+  "settings.notifyTurnOn": "Activer",
+  "notify.needsYou": "{agent} attend que vous confirmiez ou répondiez.",
+  "notify.crashed": "{agent} s'est arrêté sur une erreur.",
+  "notify.written": "{agent} a terminé. Jetez un œil ou donnez la suite.",
+  "notify.passed": "{agent} a relu les modifications : validées.",
+  "notify.issues": "{agent} a trouvé des problèmes à corriger : {count}",
+  "notify.reviewFailed": "La revue de {agent} a échoué.",
+  "notify.reviewed": "{agent} a terminé la revue.",
+  "notify.open": "Ouvrir"
 }

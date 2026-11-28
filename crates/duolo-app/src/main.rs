@@ -6,6 +6,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod alerts;
 mod commands;
 mod fnkey;
 mod phone;
@@ -55,6 +56,8 @@ pub struct AppState {
     clone_cancel: AtomicBool,
     /// 和手机之间的连接，界面加载前在 setup 里建好。
     link: OnceLock<(duolo_link::Link, Arc<phone::AppHost>)>,
+    /// 系统通知和 Dock 图标上的数字。
+    alerts: alerts::Alerts,
 }
 
 impl AppState {
@@ -135,6 +138,7 @@ fn main() {
         }
         engine.set_hook_program(exe);
     }
+    let settings = duolo_core::Settings::load(&engine.paths().settings_file()).unwrap_or_default();
     let state = AppState {
         engine: Mutex::new(engine),
         recorder: Mutex::new(None),
@@ -144,6 +148,7 @@ fn main() {
         setup: setup::Setup::default(),
         clone_cancel: AtomicBool::new(false),
         link: OnceLock::new(),
+        alerts: alerts::Alerts::new(alerts::NotifyPrefs::from_settings(&settings)),
     };
 
     let builder = tauri::Builder::default()
@@ -181,12 +186,17 @@ fn main() {
         .setup(|app| {
             first_launch_size(app);
             start_link(app.handle());
+            let handle = app.handle().clone();
+            platform::init_notifications(move |task| alerts::open_task(&handle, task));
             spawn_snapshot_loop(app.handle().clone());
             spawn_automation_loop(app.handle().clone());
             fnkey::start(app.handle().clone());
             Ok(())
         })
         .on_window_event(|window, event| {
+            if let WindowEvent::Focused(focused) = event {
+                window.app_handle().state::<AppState>().alerts.set_focused(*focused);
+            }
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
                 if cfg!(target_os = "macos") {
@@ -282,6 +292,9 @@ fn main() {
             commands::system_languages,
             commands::set_language,
             commands::apply_locale,
+            commands::notification_settings,
+            commands::set_notification_settings,
+            commands::set_viewing,
         ])
         .build(context())
         .expect("cannot start Duolo");
@@ -382,7 +395,7 @@ fn force_quit(app: AppHandle) {
     });
 }
 
-fn show_main_window(app: &AppHandle) {
+pub(crate) fn show_main_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
         let _ = window.unminimize();
@@ -431,6 +444,7 @@ fn spawn_snapshot_loop(app: AppHandle) {
             if !events.is_empty() {
                 let _ = app.emit("task-events", &events);
             }
+            state.alerts.check(&app, &snapshot);
             if last.as_ref() != Some(&snapshot) {
                 let _ = app.emit("snapshot", &snapshot);
                 last = Some(snapshot);

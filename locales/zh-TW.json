@@ -783,5 +783,20 @@
   "site.cliComment": "整個應用程式，在 SSH 裡用",
   "site.ctaOther": "Windows · Linux",
   "site.ctaPhone": "iPhone · Android",
-  "site.footerNote": "與 Anthropic、OpenAI、Orca、T3 Code 均無關聯。"
+  "site.footerNote": "與 Anthropic、OpenAI、Orca、T3 Code 均無關聯。",
+  "settings.notifications": "通知",
+  "settings.notifyNeedsYou": "任務等你處理時",
+  "settings.notifyNeedsYouHint": "要你確認、回答問題，或是出錯停下了",
+  "settings.notifyDone": "任務完成時",
+  "settings.notifyDoneHint": "寫完了，或是審完了。正在看的任務不發。",
+  "settings.notifyDenied": "系統設定裡關掉了 Duolo 的通知。",
+  "settings.notifyTurnOn": "開啟",
+  "notify.needsYou": "{agent} 在等你確認或回答。",
+  "notify.crashed": "{agent} 出錯停下了。",
+  "notify.written": "{agent} 完成了，看看結果或交代下一步。",
+  "notify.passed": "{agent} 審完了：通過。",
+  "notify.issues": "{agent} 審出了要改的問題：{count} 個",
+  "notify.reviewFailed": "{agent} 的審閱失敗了。",
+  "notify.reviewed": "{agent} 審完了。",
+  "notify.open": "開啟"
 }

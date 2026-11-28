@@ -14,6 +14,7 @@ mod env;
 mod events;
 mod live;
 mod naming;
+pub mod notify;
 pub mod ops;
 mod prompt;
 mod review;

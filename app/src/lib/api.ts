@@ -333,7 +333,20 @@ export interface FnKeyStatus {
   conflict: boolean;
 }
 
-export type SettingsPane = "keyboard" | "accessibility" | "microphone" | "speech" | "sound";
+export type SettingsPane = "keyboard" | "accessibility" | "microphone" | "speech" | "sound" | "notifications";
+
+/** 系统通知的开关（设置 → 通用），和 `commands.rs` 的 `NotificationSettings` 一致。 */
+export interface NotificationPrefs {
+  /** 等你确认、回答问题，或者出错了。 */
+  needsYou: boolean;
+  /** 写完了、审完了。 */
+  done: boolean;
+}
+
+export interface NotificationSettings extends NotificationPrefs {
+  /** 系统的通知权限；`unknown` 是这个系统上查不到。 */
+  permission: "granted" | "denied" | "notDetermined" | "unknown";
+}
 
 export interface VoiceResult {
   raw: string;
@@ -444,6 +457,10 @@ export const api = {
   fnKeyStatus: () => invoke<FnKeyStatus>("fn_key_status"),
   requestFnKeyPermission: () => invoke<void>("request_fn_key_permission"),
   openSystemSettings: (pane: SettingsPane) => invoke<void>("open_system_settings", { pane }),
+  notificationSettings: () => invoke<NotificationSettings>("notification_settings"),
+  setNotificationSettings: (prefs: NotificationPrefs) => invoke<void>("set_notification_settings", { prefs }),
+  /** 右侧正在显示的任务：窗口在前台时，这些任务不发系统通知。 */
+  setViewing: (tasks: number[]) => invoke<void>("set_viewing", { tasks }),
   voiceFinish: () => invoke<VoiceResult>("voice_finish"),
   quit: () => invoke<void>("quit"),
 

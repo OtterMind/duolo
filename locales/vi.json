@@ -783,5 +783,20 @@
   "site.cliComment": "toàn bộ ứng dụng, qua SSH",
   "site.ctaOther": "Windows · Linux",
   "site.ctaPhone": "iPhone · Android",
-  "site.footerNote": "Không liên kết với Anthropic, OpenAI, Orca hay T3 Code."
+  "site.footerNote": "Không liên kết với Anthropic, OpenAI, Orca hay T3 Code.",
+  "settings.notifications": "Thông báo",
+  "settings.notifyNeedsYou": "Khi tác vụ cần bạn",
+  "settings.notifyNeedsYouHint": "Cần bạn xác nhận hoặc trả lời, hoặc dừng vì lỗi",
+  "settings.notifyDone": "Khi tác vụ xong",
+  "settings.notifyDoneHint": "Đã viết xong hoặc đã duyệt xong. Không báo cho tác vụ bạn đang xem.",
+  "settings.notifyDenied": "Thông báo của Duolo đang bị tắt trong Cài đặt hệ thống.",
+  "settings.notifyTurnOn": "Bật",
+  "notify.needsYou": "{agent} đang chờ bạn xác nhận hoặc trả lời.",
+  "notify.crashed": "{agent} đã dừng vì lỗi.",
+  "notify.written": "{agent} đã xong. Hãy xem kết quả hoặc gửi bước tiếp theo.",
+  "notify.passed": "{agent} đã duyệt thay đổi: đạt.",
+  "notify.issues": "{agent} tìm thấy vấn đề cần sửa: {count}",
+  "notify.reviewFailed": "Lượt duyệt của {agent} thất bại.",
+  "notify.reviewed": "{agent} đã duyệt xong.",
+  "notify.open": "Mở"
 }

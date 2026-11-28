@@ -783,5 +783,20 @@
   "site.cliComment": "всё приложение по SSH",
   "site.ctaOther": "Windows · Linux",
   "site.ctaPhone": "iPhone · Android",
-  "site.footerNote": "Не связано с Anthropic, OpenAI, Orca или T3 Code."
+  "site.footerNote": "Не связано с Anthropic, OpenAI, Orca или T3 Code.",
+  "settings.notifications": "Уведомления",
+  "settings.notifyNeedsYou": "Когда задача ждёт вас",
+  "settings.notifyNeedsYouHint": "Просит подтвердить или ответить либо остановилась с ошибкой",
+  "settings.notifyDone": "Когда задача готова",
+  "settings.notifyDoneHint": "Код написан или проверка завершена. Для задачи, которую вы сейчас смотрите, не приходит.",
+  "settings.notifyDenied": "Уведомления Duolo выключены в Системных настройках.",
+  "settings.notifyTurnOn": "Включить",
+  "notify.needsYou": "{agent} ждёт вашего подтверждения или ответа.",
+  "notify.crashed": "{agent} остановился с ошибкой.",
+  "notify.written": "{agent} закончил. Посмотрите результат или дайте следующее задание.",
+  "notify.passed": "{agent} проверил изменения: всё в порядке.",
+  "notify.issues": "{agent} нашёл, что нужно исправить: {count}",
+  "notify.reviewFailed": "Проверка {agent} не удалась.",
+  "notify.reviewed": "{agent} закончил проверку.",
+  "notify.open": "Открыть"
 }

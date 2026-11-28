@@ -783,5 +783,20 @@
   "site.cliComment": "seluruh aplikasi, lewat SSH",
   "site.ctaOther": "Windows · Linux",
   "site.ctaPhone": "iPhone · Android",
-  "site.footerNote": "Tidak berafiliasi dengan Anthropic, OpenAI, Orca, atau T3 Code."
+  "site.footerNote": "Tidak berafiliasi dengan Anthropic, OpenAI, Orca, atau T3 Code.",
+  "settings.notifications": "Notifikasi",
+  "settings.notifyNeedsYou": "Saat tugas butuh kamu",
+  "settings.notifyNeedsYouHint": "Minta konfirmasi atau jawaban, atau berhenti karena error",
+  "settings.notifyDone": "Saat tugas selesai",
+  "settings.notifyDoneHint": "Selesai menulis atau review selesai. Tidak dikirim untuk tugas yang sedang kamu lihat.",
+  "settings.notifyDenied": "Notifikasi Duolo dimatikan di Pengaturan Sistem.",
+  "settings.notifyTurnOn": "Nyalakan",
+  "notify.needsYou": "{agent} menunggu kamu mengonfirmasi atau menjawab.",
+  "notify.crashed": "{agent} berhenti karena error.",
+  "notify.written": "{agent} sudah selesai. Lihat hasilnya atau kirim langkah berikutnya.",
+  "notify.passed": "{agent} sudah meninjau perubahan: lolos.",
+  "notify.issues": "{agent} menemukan masalah yang perlu diperbaiki: {count}",
+  "notify.reviewFailed": "Review oleh {agent} gagal.",
+  "notify.reviewed": "{agent} selesai meninjau.",
+  "notify.open": "Buka"
 }

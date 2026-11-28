@@ -1,4 +1,5 @@
-//! 各个系统不一样的地方：在文件管理器 / 终端里打开目录、打开系统设置、给 Agent 用的 `duolo` 命令。
+//! 各个系统不一样的地方：在文件管理器 / 终端里打开目录、打开系统设置、给 Agent 用的 `duolo` 命令、
+//! 系统通知和 Dock / 任务栏图标上的数字。
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -124,13 +125,18 @@ pub fn open_settings(pane: &str) -> io::Result<()> {
         "microphone" => "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone",
         "speech" => "x-apple.systempreferences:com.apple.preference.security?Privacy_SpeechRecognition",
         "sound" => "x-apple.systempreferences:com.apple.Sound-Settings.extension",
+        "notifications" => "x-apple.systempreferences:com.apple.Notifications-Settings.extension",
         _ => return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("unknown settings pane {pane}"))),
     };
     if cfg!(target_os = "macos") {
         Command::new("open").arg(url).spawn().map(drop)
     } else if cfg!(windows) {
-        // Windows 的对应页面：麦克风隐私设置、声音设置。
-        let page = if pane == "sound" { "ms-settings:sound" } else { "ms-settings:privacy-microphone" };
+        // Windows 的对应页面：麦克风隐私设置、声音设置、通知设置。
+        let page = match pane {
+            "sound" => "ms-settings:sound",
+            "notifications" => "ms-settings:notifications",
+            _ => "ms-settings:privacy-microphone",
+        };
         duolo_core::process::command("cmd").args(["/C", "start", "", page]).spawn().map(drop)
     } else {
         Err(io::Error::new(io::ErrorKind::Unsupported, "system settings are not available"))
@@ -174,6 +180,274 @@ pub fn attach_console() {
     // SAFETY: 只是请求接上父进程的控制台，失败（本来就有、或父进程没有）时什么也不变。
     unsafe {
         windows_sys::Win32::System::Console::AttachConsole(windows_sys::Win32::System::Console::ATTACH_PARENT_PROCESS);
+    }
+}
+
+/// 系统通知的权限。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub enum NotifyPermission {
+    Granted,
+    Denied,
+    /// 还没问过用户（第一次发通知时问）。
+    NotDetermined,
+    /// 这个系统上查不到（Windows、Linux，或者没有打包成 .app 的开发版）。
+    Unknown,
+}
+
+impl NotifyPermission {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Granted => "granted",
+            Self::Denied => "denied",
+            Self::NotDetermined => "notDetermined",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
+/// 点了通知要做的事（切到那个任务），启动时登记一次。
+type OnClick = Box<dyn Fn(u64) + Send + Sync>;
+static ON_NOTICE_CLICK: std::sync::OnceLock<OnClick> = std::sync::OnceLock::new();
+
+#[cfg_attr(windows, allow(dead_code))]
+fn notice_clicked(task: u64) {
+    if let Some(on_click) = ON_NOTICE_CLICK.get() {
+        on_click(task);
+    }
+}
+
+/// 准备发通知：登记点了通知以后做什么。macOS 上同时接管通知中心的回调（点了哪条、应用在前台时也显示）。
+pub fn init_notifications(on_click: impl Fn(u64) + Send + Sync + 'static) {
+    let _ = ON_NOTICE_CLICK.set(Box::new(on_click));
+    #[cfg(target_os = "macos")]
+    mac_notify::init();
+}
+
+/// 发一条系统通知，`task` 是点了以后要打开的任务；同一个任务的新通知替换旧的。`app_id` 是应用的标识
+/// （Windows 用它找到开始菜单里的 Duolo）。macOS 上第一次发时系统会问用户允不允许。不等系统，马上返回。
+pub fn notify(app_id: &str, task: u64, title: &str, body: &str) {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = app_id;
+        if !mac_notify::show(task, title, body) {
+            // 没打包成 .app 的开发版用不了通知中心，改用 AppleScript 的通知（点了不会切任务）。
+            let script = format!("display notification {} with title {}", apple_string(body), apple_string(title));
+            let _ = Command::new("osascript").args(["-e", &script]).spawn();
+        }
+    }
+    #[cfg(windows)]
+    {
+        // 用 PowerShell 调系统的通知接口，标题和正文从环境变量传，不拼进脚本。
+        // 点了通知系统会唤起 Duolo，但切不到那个任务。
+        let _ = duolo_core::process::command("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", WINDOWS_TOAST])
+            .env("DUOLO_NOTIFY_APP", app_id)
+            .env("DUOLO_NOTIFY_TAG", format!("task-{task}"))
+            .env("DUOLO_NOTIFY_TITLE", title)
+            .env("DUOLO_NOTIFY_BODY", body)
+            .spawn();
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let _ = app_id;
+        let (title, body) = (title.to_string(), body.to_string());
+        std::thread::spawn(move || {
+            // 新版的 notify-send 能等用户点：点了输出动作名（default）。旧版不认这两个参数，就只发通知。
+            let action = format!("--action=default={}", duolo_core::t("notify.open"));
+            let args = ["--app-name=Duolo", action.as_str(), "--wait", "--", title.as_str(), body.as_str()];
+            match duolo_core::process::command("notify-send").args(args).output() {
+                Ok(out) if out.status.success() => {
+                    if String::from_utf8_lossy(&out.stdout).trim() == "default" {
+                        notice_clicked(task);
+                    }
+                }
+                Ok(_) => {
+                    let _ = duolo_core::process::command("notify-send")
+                        .args(["--app-name=Duolo", "--", title.as_str(), body.as_str()])
+                        .status();
+                }
+                Err(_) => {}
+            }
+        });
+    }
+}
+
+/// 现在有没有发通知的权限。macOS 上要问系统（最多等一秒），其他系统查不到。
+pub fn notify_permission() -> NotifyPermission {
+    #[cfg(target_os = "macos")]
+    return mac_notify::permission();
+    #[cfg(not(target_os = "macos"))]
+    NotifyPermission::Unknown
+}
+
+/// Dock / 任务栏图标上显示等你处理的任务数，0 时去掉。macOS、Linux（支持的桌面）显示数字；
+/// Windows 的任务栏图标不能显示数字，改成在图标上叠一个小红点。
+pub fn set_badge(window: &tauri::WebviewWindow, count: usize) {
+    #[cfg(windows)]
+    {
+        let _ = window.set_overlay_icon((count > 0).then(red_dot));
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = window.set_badge_count((count > 0).then_some(count as i64));
+    }
+}
+
+/// 16×16 的红色圆点（叠在任务栏图标右下角）。
+#[cfg(windows)]
+fn red_dot() -> tauri::image::Image<'static> {
+    const SIZE: u32 = 16;
+    let mut rgba = Vec::with_capacity((SIZE * SIZE * 4) as usize);
+    for y in 0..SIZE {
+        for x in 0..SIZE {
+            let (dx, dy) = (x as f32 - 7.5, y as f32 - 7.5);
+            let inside = dx * dx + dy * dy <= 7.5 * 7.5;
+            rgba.extend_from_slice(if inside { &[0xE5, 0x48, 0x4D, 0xFF] } else { &[0, 0, 0, 0] });
+        }
+    }
+    tauri::image::Image::new_owned(rgba, SIZE, SIZE)
+}
+
+/// 标题和正文从环境变量读，转义后放进通知的 XML。
+#[cfg(windows)]
+const WINDOWS_TOAST: &str = r#"
+$ErrorActionPreference = 'Stop'
+[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
+[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null
+$t = [Security.SecurityElement]::Escape($env:DUOLO_NOTIFY_TITLE)
+$b = [Security.SecurityElement]::Escape($env:DUOLO_NOTIFY_BODY)
+$x = New-Object Windows.Data.Xml.Dom.XmlDocument
+$x.LoadXml("<toast><visual><binding template=""ToastGeneric""><text>$t</text><text>$b</text></binding></visual></toast>")
+$n = [Windows.UI.Notifications.ToastNotification]::new($x)
+$n.Tag = $env:DUOLO_NOTIFY_TAG
+[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($env:DUOLO_NOTIFY_APP).Show($n)
+"#;
+
+/// AppleScript 的字符串：引号和反斜杠要转义。
+#[cfg(target_os = "macos")]
+fn apple_string(text: &str) -> String {
+    format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+/// macOS 的通知中心（UserNotifications）。只有 Objective-C 接口，这里要用 unsafe。
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+mod mac_notify {
+    use std::ptr::NonNull;
+    use std::time::Duration;
+
+    use block2::RcBlock;
+    use objc2::rc::Retained;
+    use objc2::runtime::{Bool, NSObject, NSObjectProtocol, ProtocolObject};
+    use objc2::{define_class, msg_send, AllocAnyThread};
+    use objc2_foundation::{NSBundle, NSError, NSString};
+    use objc2_user_notifications::{
+        UNAuthorizationOptions, UNAuthorizationStatus, UNMutableNotificationContent, UNNotification,
+        UNNotificationPresentationOptions, UNNotificationRequest, UNNotificationResponse, UNNotificationSettings,
+        UNNotificationSound, UNUserNotificationCenter, UNUserNotificationCenterDelegate,
+    };
+
+    use super::NotifyPermission;
+
+    /// 通知的编号：`duolo-task-<任务编号>`。
+    const PREFIX: &str = "duolo-task-";
+
+    define_class!(
+        // SAFETY: NSObject 没有子类要遵守的额外规则；这个类没有实例变量，也不实现 Drop。
+        #[unsafe(super(NSObject))]
+        #[name = "DuoloNotificationDelegate"]
+        struct Delegate;
+
+        unsafe impl NSObjectProtocol for Delegate {}
+
+        unsafe impl UNUserNotificationCenterDelegate for Delegate {
+            /// Duolo 在前台时也显示：用户可能正在看另一个任务（在看这个任务时根本不会发）。
+            #[unsafe(method(userNotificationCenter:willPresentNotification:withCompletionHandler:))]
+            fn will_present(
+                &self,
+                _center: &UNUserNotificationCenter,
+                _notification: &UNNotification,
+                handler: &block2::DynBlock<dyn Fn(UNNotificationPresentationOptions)>,
+            ) {
+                handler.call((UNNotificationPresentationOptions::Banner
+                    | UNNotificationPresentationOptions::List
+                    | UNNotificationPresentationOptions::Sound,));
+            }
+
+            /// 点了通知：切到那个任务。
+            #[unsafe(method(userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:))]
+            fn did_receive(
+                &self,
+                _center: &UNUserNotificationCenter,
+                response: &UNNotificationResponse,
+                handler: &block2::DynBlock<dyn Fn()>,
+            ) {
+                let id = response.notification().request().identifier().to_string();
+                if let Some(task) = id.strip_prefix(PREFIX).and_then(|t| t.parse().ok()) {
+                    super::notice_clicked(task);
+                }
+                handler.call(());
+            }
+        }
+    );
+
+    /// 只有打包好的 Duolo.app 能用通知中心：`cargo run` 出来的程序没有包标识，取通知中心会直接崩溃。
+    fn center() -> Option<Retained<UNUserNotificationCenter>> {
+        let bundle = NSBundle::mainBundle();
+        bundle.bundleIdentifier()?;
+        if !bundle.bundlePath().to_string().ends_with(".app") {
+            return None;
+        }
+        Some(UNUserNotificationCenter::currentNotificationCenter())
+    }
+
+    pub fn init() {
+        let Some(center) = center() else { return };
+        // SAFETY: 这个类没有实例变量，用 NSObject 的 init 初始化就行。
+        let delegate: Retained<Delegate> = unsafe { msg_send![Delegate::alloc(), init] };
+        center.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+        // 通知中心只弱引用代理，一直留着它。
+        std::mem::forget(delegate);
+    }
+
+    /// 发通知；用不了通知中心时返回 false。先申请权限：第一次会弹出系统的询问，以后直接返回用户的选择。
+    pub fn show(task: u64, title: &str, body: &str) -> bool {
+        let Some(center) = center() else { return false };
+        let content = UNMutableNotificationContent::new();
+        content.setTitle(&NSString::from_str(title));
+        content.setBody(&NSString::from_str(body));
+        content.setSound(Some(&UNNotificationSound::defaultSound()));
+        // 同一个任务用同一个编号：新的替换旧的，通知中心里不会堆一串。
+        let id = NSString::from_str(&format!("{PREFIX}{task}"));
+        let request = UNNotificationRequest::requestWithIdentifier_content_trigger(&id, &content, None);
+        let target = center.clone();
+        let handler = RcBlock::new(move |granted: Bool, _error: *mut NSError| {
+            if granted.as_bool() {
+                target.addNotificationRequest_withCompletionHandler(&request, None);
+            }
+        });
+        center.requestAuthorizationWithOptions_completionHandler(
+            UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound,
+            &handler,
+        );
+        true
+    }
+
+    pub fn permission() -> NotifyPermission {
+        let Some(center) = center() else { return NotifyPermission::Unknown };
+        let (tx, rx) = std::sync::mpsc::channel();
+        let handler = RcBlock::new(move |settings: NonNull<UNNotificationSettings>| {
+            // SAFETY: 系统交来的设置对象在回调期间一直有效。
+            let _ = tx.send(unsafe { settings.as_ref() }.authorizationStatus());
+        });
+        center.getNotificationSettingsWithCompletionHandler(&handler);
+        match rx.recv_timeout(Duration::from_secs(1)) {
+            Ok(UNAuthorizationStatus::NotDetermined) => NotifyPermission::NotDetermined,
+            Ok(UNAuthorizationStatus::Denied) => NotifyPermission::Denied,
+            Ok(_) => NotifyPermission::Granted,
+            Err(_) => NotifyPermission::Unknown,
+        }
     }
 }
 

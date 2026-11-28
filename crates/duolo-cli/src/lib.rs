@@ -79,6 +79,27 @@ enum Cmd {
         clear: bool,
     },
     Ls,
+    Diff {
+        task: Option<u64>,
+        #[arg(long)]
+        stat: bool,
+    },
+    Merge {
+        task: Option<u64>,
+        #[arg(short, long)]
+        message: Option<String>,
+        #[arg(long)]
+        merge_commit: bool,
+    },
+    Pr {
+        task: Option<u64>,
+        #[arg(short, long)]
+        title: Option<String>,
+        #[arg(short, long)]
+        body: Option<String>,
+        #[arg(short, long)]
+        message: Option<String>,
+    },
     Doctor,
     #[command(subcommand, disable_help_subcommand = true, disable_help_flag = true)]
     Automation(AutomationCmd),
@@ -243,6 +264,24 @@ fn localized_command() -> clap::Command {
                 .mut_arg("clear", |a| a.help(t("cli.help.setupClear")))
         })
         .mut_subcommand("ls", |c| c.about(t("cli.help.ls")))
+        .mut_subcommand("diff", |c| {
+            c.about(t("cli.help.diff"))
+                .mut_arg("task", |a| a.help(t("cli.help.taskOrHere")))
+                .mut_arg("stat", |a| a.help(t("cli.help.diffStat")))
+        })
+        .mut_subcommand("merge", |c| {
+            c.about(t("cli.help.merge"))
+                .mut_arg("task", |a| a.help(t("cli.help.taskOrHere")))
+                .mut_arg("message", |a| a.help(t("cli.help.commitMessage")))
+                .mut_arg("merge_commit", |a| a.help(t("cli.help.mergeCommit")))
+        })
+        .mut_subcommand("pr", |c| {
+            c.about(t("cli.help.pr"))
+                .mut_arg("task", |a| a.help(t("cli.help.taskOrHere")))
+                .mut_arg("title", |a| a.help(t("cli.help.prTitle")))
+                .mut_arg("body", |a| a.help(t("cli.help.prBody")))
+                .mut_arg("message", |a| a.help(t("cli.help.commitMessage")))
+        })
         .mut_subcommand("doctor", |c| c.about(t("cli.help.doctor")))
         .mut_subcommand("automation", |c| {
             let id = |c: clap::Command| c.mut_arg("id", |a| a.help(t("cli.help.automationId")));
@@ -305,6 +344,15 @@ fn current_task(engine: &Engine, cwd: &Path) -> Option<TaskId> {
         .map(TaskId)
         .filter(|&id| state.task(id).is_some())
         .or_else(|| state.tasks.iter().find(|t| cwd.starts_with(&t.worktree)).map(|t| t.id))
+}
+
+/// 命令针对的任务：给了编号就是它，没给时是当前所在的任务。
+fn task_arg(engine: &Engine, cwd: &Path, task: Option<u64>) -> Result<TaskId> {
+    match task {
+        Some(id) if engine.state().task(TaskId(id)).is_some() => Ok(TaskId(id)),
+        Some(_) => Err(UserError::TaskNotFound.into()),
+        None => current_task(engine, cwd).ok_or_else(|| Plain(t("cli.noTaskHere")).into()),
+    }
 }
 
 /// 命令针对的项目：在任务里运行时是任务所在的项目（不把任务的工作目录当成新项目），
@@ -502,6 +550,82 @@ fn run(cli: Cli) -> Result<()> {
                     );
                 }
             }
+            Ok(())
+        }
+        Some(Cmd::Diff { task, stat }) => {
+            let engine = open_engine(paths)?;
+            let id = task_arg(&engine, &cwd, task)?;
+            let engine = Mutex::new(engine);
+            if !stat {
+                print!("{}", duolo_engine::ops::task_diff_text(&engine, id)?);
+                return Ok(());
+            }
+            let changes = duolo_engine::ops::task_changes(&engine, id)?;
+            if changes.files.is_empty() {
+                println!("{}", t("cli.diffNone"));
+            }
+            for f in &changes.files {
+                let mark = match f.kind {
+                    duolo_git::ChangeKind::Added => "A",
+                    duolo_git::ChangeKind::Modified => "M",
+                    duolo_git::ChangeKind::Deleted => "D",
+                    duolo_git::ChangeKind::Renamed => "R",
+                };
+                let path = f.old_path.as_ref().map_or_else(|| f.path.clone(), |old| format!("{old} → {}", f.path));
+                let counts = if f.binary { "bin".to_string() } else { format!("+{} −{}", f.insertions, f.deletions) };
+                println!("{mark} {:<12} {path}", counts);
+            }
+            if changes.more > 0 {
+                println!("{}", tf("cli.diffMore", &[("count", &changes.more)]));
+            }
+            Ok(())
+        }
+        Some(Cmd::Merge { task, message, merge_commit }) => {
+            let engine = open_engine(paths)?;
+            let id = task_arg(&engine, &cwd, task)?;
+            let engine = Mutex::new(engine);
+            let message = match message {
+                Some(m) => m,
+                None => duolo_engine::changes::default_commit_message(&engine, id)?,
+            };
+            let result = match duolo_engine::ops::merge_task(&engine, id, &message, merge_commit) {
+                Err(err) => match err.downcast_ref::<UserError>() {
+                    Some(UserError::MergeNotFastForward { base }) => {
+                        bail!(Plain(tf("cli.mergeNeedsFlag", &[("base", base)])))
+                    }
+                    _ => return Err(err),
+                },
+                Ok(result) => result,
+            };
+            if result.committed {
+                println!("{}", tf("cli.committed", &[("message", &message)]));
+            }
+            let key = if result.merged.fast_forward { "cli.mergedFastForward" } else { "cli.mergedCommit" };
+            println!("{}", tf(key, &[("id", &id), ("base", &result.merged.base)]));
+            println!("  {}", tf("cli.mergedHint", &[("id", &id)]));
+            Ok(())
+        }
+        Some(Cmd::Pr { task, title, body, message }) => {
+            let engine = open_engine(paths)?;
+            let id = task_arg(&engine, &cwd, task)?;
+            let (default_title, default_body) = {
+                let t = engine.state().task(id).ok_or(UserError::TaskNotFound)?;
+                (t.title.clone(), t.prompt.clone())
+            };
+            let engine = Mutex::new(engine);
+            let message = match message {
+                Some(m) => m,
+                None => duolo_engine::changes::default_commit_message(&engine, id)?,
+            };
+            let pr = duolo_engine::ops::pull_request(
+                &engine,
+                id,
+                &message,
+                &title.unwrap_or(default_title),
+                &body.unwrap_or(default_body),
+            )?;
+            let key = if pr.existed { "cli.prExisted" } else { "cli.prCreated" };
+            println!("{}", tf(key, &[("url", &pr.url)]));
             Ok(())
         }
         Some(Cmd::Doctor) => doctor(&paths),

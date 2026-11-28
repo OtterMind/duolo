@@ -309,6 +309,78 @@ export interface Diff {
   deletions: number;
 }
 
+/** 任务改了哪些文件（包括没提交的改动和新文件），相对任务分出来的提交。 */
+export interface Changes {
+  /** 从哪个提交算起。 */
+  from: string;
+  /** 算到哪里（worktree 现在的样子）。看某个文件的 diff 时原样交回。 */
+  to: string;
+  files: FileChange[];
+  /** 文件太多时没列出来的个数。 */
+  more: number;
+  uncommitted: boolean;
+  /** 分出来之后的提交数。 */
+  commits: number;
+}
+
+export interface FileChange {
+  path: string;
+  oldPath: string | null;
+  kind: "added" | "modified" | "deleted" | "renamed";
+  insertions: number;
+  deletions: number;
+  binary: boolean;
+}
+
+export interface FileDiff {
+  hunks: Hunk[];
+  binary: boolean;
+  /** 文件太大，没有算 diff。 */
+  tooLarge: boolean;
+  /** diff 太长，后面截掉了。 */
+  truncated: boolean;
+}
+
+export interface Hunk {
+  section: string;
+  oldStart: number;
+  newStart: number;
+  lines: DiffLine[];
+}
+
+export interface DiffLine {
+  kind: "context" | "added" | "deleted";
+  old: number | null;
+  new: number | null;
+  text: string;
+}
+
+/** diff 上的一条留言。`old` 为 true 时留在删掉的行上，行号是原来的文件里的。 */
+export interface LineComment {
+  path: string;
+  start: number;
+  end: number;
+  old: boolean;
+  code: string;
+  body: string;
+}
+
+export interface Merged {
+  base: string;
+  commit: string;
+  fastForward: boolean;
+  /** 先提交了没提交的改动。 */
+  committed: boolean;
+  /** 基准分支检出在哪个文件夹；没检出时为 null。 */
+  worktree: string | null;
+}
+
+export interface PullRequest {
+  url: string;
+  /** 本来就有开着的 PR，只推送了新提交。 */
+  existed: boolean;
+}
+
 /** 一个 git 仓库。在项目里时 `name` 是相对项目文件夹的路径（项目本身就是仓库时为空）。 */
 export interface Repo {
   name: string;
@@ -491,6 +563,17 @@ export const api = {
   sendText: (r: AgentRef, text: string, submit: boolean) => invoke<void>("send_text", { ...r, text, submit }),
   resize: (r: AgentRef, rows: number, cols: number) => invoke<void>("resize", { ...r, rows, cols }),
   diffStat: (task: number) => invoke<Diff | null>("diff_stat", { task }),
+  taskChanges: (task: number) => invoke<Changes>("task_changes", { task }),
+  fileDiff: (task: number, from: string, to: string, path: string, oldPath: string | null) =>
+    invoke<FileDiff>("file_diff", { task, from, to, path, oldPath }),
+  /** 把 diff 上的留言组成一条消息发给写代码的 Agent。 */
+  sendComments: (task: number, comments: LineComment[]) => invoke<void>("send_comments", { task, comments }),
+  /** 提交没提交的改动，合并进基准分支。不能快进时 `mergeCommit` 为 true 才建合并提交。 */
+  mergeTask: (task: number, message: string, mergeCommit: boolean) =>
+    invoke<Merged>("merge_task", { task, message, mergeCommit }),
+  /** 提交没提交的改动，推送分支，用 gh 创建 PR。 */
+  createPr: (task: number, message: string, title: string, body: string) =>
+    invoke<PullRequest>("create_pr", { task, message, title, body }),
   reveal: (path: string) => invoke<void>("reveal", { path }),
   setDefaultReviewer: (agent: string) => invoke<void>("set_default_reviewer", { agent }),
   setDefaultSurface: (surface: Surface) => invoke<void>("set_default_surface", { surface }),

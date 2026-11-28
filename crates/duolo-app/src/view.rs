@@ -571,3 +571,128 @@ pub struct AppUpdateView {
     /// 更新说明（`latest.json` 的 `notes`）。
     pub notes: Option<String>,
 }
+
+/// 任务改了哪些文件（任务页的"改动"面板），见 `duolo_git::Changes`。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangesView {
+    pub from: String,
+    pub to: String,
+    pub files: Vec<FileChangeView>,
+    pub more: usize,
+    pub uncommitted: bool,
+    pub commits: u32,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileChangeView {
+    pub path: String,
+    pub old_path: Option<String>,
+    /// added / modified / deleted / renamed
+    pub kind: &'static str,
+    pub insertions: u32,
+    pub deletions: u32,
+    pub binary: bool,
+}
+
+impl From<duolo_git::Changes> for ChangesView {
+    fn from(c: duolo_git::Changes) -> Self {
+        use duolo_git::ChangeKind;
+        let files = c
+            .files
+            .into_iter()
+            .map(|f| FileChangeView {
+                kind: match f.kind {
+                    ChangeKind::Added => "added",
+                    ChangeKind::Modified => "modified",
+                    ChangeKind::Deleted => "deleted",
+                    ChangeKind::Renamed => "renamed",
+                },
+                path: f.path,
+                old_path: f.old_path,
+                insertions: f.insertions,
+                deletions: f.deletions,
+                binary: f.binary,
+            })
+            .collect();
+        Self { from: c.from, to: c.to, files, more: c.more, uncommitted: c.uncommitted, commits: c.commits }
+    }
+}
+
+/// 一个文件的 diff。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileDiffView {
+    pub hunks: Vec<HunkView>,
+    pub binary: bool,
+    pub too_large: bool,
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HunkView {
+    pub section: String,
+    pub old_start: u32,
+    pub new_start: u32,
+    pub lines: Vec<DiffLineView>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiffLineView {
+    /// context / added / deleted
+    pub kind: &'static str,
+    pub old: Option<u32>,
+    pub new: Option<u32>,
+    pub text: String,
+}
+
+impl From<duolo_git::FileDiff> for FileDiffView {
+    fn from(d: duolo_git::FileDiff) -> Self {
+        use duolo_git::LineKind;
+        let line = |l: duolo_git::DiffLine| DiffLineView {
+            kind: match l.kind {
+                LineKind::Context => "context",
+                LineKind::Added => "added",
+                LineKind::Deleted => "deleted",
+            },
+            old: l.old,
+            new: l.new,
+            text: l.text,
+        };
+        let hunks = d
+            .hunks
+            .into_iter()
+            .map(|h| HunkView {
+                section: h.section,
+                old_start: h.old_start,
+                new_start: h.new_start,
+                lines: h.lines.into_iter().map(line).collect(),
+            })
+            .collect();
+        Self { hunks, binary: d.binary, too_large: d.too_large, truncated: d.truncated }
+    }
+}
+
+/// 合并的结果。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MergedView {
+    pub base: String,
+    pub commit: String,
+    pub fast_forward: bool,
+    /// 先提交了没提交的改动。
+    pub committed: bool,
+    /// 基准分支检出在哪个文件夹（文件跟着更新了）；没检出时为 null。
+    pub worktree: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PullRequestView {
+    pub url: String,
+    /// 这个分支本来就有开着的 PR，只推送了新提交。
+    pub existed: bool,
+}

@@ -2871,3 +2871,240 @@ body.is-dragging-pane * {
 .topbar-issue:hover {
   color: var(--text);
 }
+
+/* 任务页的"改动"面板：左边文件列表，右边 diff，底部留言、合并、提 PR */
+.changes-panel {
+  flex: none;
+  min-width: 320px;
+  display: flex;
+  flex-direction: column;
+  background: var(--side);
+}
+.changes-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+.changes-empty {
+  padding: 14px 16px;
+}
+.changes-files {
+  list-style: none;
+  margin: 0;
+  padding: 4px 0;
+  width: 34%;
+  max-width: 280px;
+  min-width: 150px;
+  flex: none;
+  overflow-y: auto;
+  border-right: 1px solid var(--line);
+}
+.changes-file {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 4px 10px;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.changes-file:hover {
+  background: var(--hover);
+}
+.changes-file.is-on {
+  background: var(--active);
+}
+.changes-kind {
+  display: inline-flex;
+  color: var(--muted);
+}
+.changes-file.is-added .changes-kind {
+  color: var(--ins);
+}
+.changes-file.is-deleted .changes-kind {
+  color: var(--del);
+}
+.changes-name {
+  flex: 1;
+  min-width: 0;
+}
+.changes-file.is-deleted .changes-name {
+  text-decoration: line-through;
+  color: var(--muted);
+}
+.changes-count {
+  font-size: 11px;
+  white-space: nowrap;
+}
+.changes-badge {
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--focus);
+  color: #fff;
+  font-size: 10px;
+  text-align: center;
+}
+.changes-more {
+  padding: 6px 10px;
+  color: var(--dim);
+  font-size: 11.5px;
+}
+.changes-diff {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  user-select: text;
+}
+.changes-foot {
+  align-items: center;
+  flex-wrap: wrap;
+}
+.changes-foot .btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.changes-foot .meta {
+  color: var(--muted);
+  font-size: 12px;
+}
+.spin {
+  animation: spin 0.9s linear infinite;
+}
+
+.diff-note {
+  margin: 0;
+  padding: 10px 14px;
+  color: var(--dim);
+}
+.diff-table {
+  border-collapse: collapse;
+  width: 100%;
+  font: 12px/1.6 var(--mono);
+}
+.diff-hunk td {
+  padding: 4px 10px;
+  color: var(--muted);
+  background: var(--raised);
+}
+.diff-num {
+  width: 1%;
+  padding: 0 6px;
+  color: var(--faint);
+  text-align: right;
+  white-space: nowrap;
+  user-select: none;
+  vertical-align: top;
+}
+.diff-num.is-new {
+  position: relative;
+  padding-left: 18px;
+  cursor: pointer;
+}
+.diff-add-comment {
+  position: absolute;
+  left: 2px;
+  top: 3px;
+  display: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  background: var(--focus);
+  color: #fff;
+  align-items: center;
+  justify-content: center;
+}
+.diff-line:hover .diff-add-comment {
+  display: inline-flex;
+}
+.diff-text {
+  padding: 0 10px 0 4px;
+  white-space: pre-wrap;
+  word-break: break-all;
+  color: var(--text);
+}
+.diff-sign {
+  display: inline-block;
+  width: 1.2em;
+  color: var(--dim);
+  user-select: none;
+}
+.diff-line.is-added {
+  background: rgba(143, 194, 134, 0.12);
+}
+.diff-line.is-added .diff-sign {
+  color: var(--ins);
+}
+.diff-line.is-deleted {
+  background: rgba(224, 113, 108, 0.12);
+}
+.diff-line.is-deleted .diff-sign {
+  color: var(--del);
+}
+.diff-line.is-picked {
+  box-shadow: inset 3px 0 0 var(--focus);
+  background: rgba(110, 155, 245, 0.16);
+}
+.diff-comment-row td {
+  padding: 4px 10px 6px 18px;
+}
+.diff-comment {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--raised);
+  font: 12.5px/1.6 var(--sans);
+}
+.diff-comment-body {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.diff-compose {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-family: var(--sans);
+}
+.diff-compose textarea {
+  resize: vertical;
+}
+.diff-compose-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.dialog.changes-dialog {
+  width: 480px;
+  max-width: calc(100vw - 32px);
+}
+.changes-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 14px;
+}
+.changes-field textarea {
+  resize: vertical;
+  font-family: var(--sans);
+}
+.changes-field .meta {
+  color: var(--dim);
+  font-size: 12px;
+}
+.dialog p.changes-error {
+  margin-top: 12px;
+  color: var(--danger);
+}
+.dialog a {
+  color: var(--focus);
+}

@@ -9,6 +9,15 @@ use duolo_core::UserError;
 
 mod include;
 pub use include::{copy_ignored, ignored_to_copy, INCLUDE_FILE};
+mod changes;
+mod github;
+mod merge;
+
+pub use changes::{
+    changed_files, diff_text, file_diff, ChangeKind, Changes, DiffLine, FileChange, FileDiff, Hunk, LineKind,
+};
+pub use github::{create_pull_request, PullRequest, PullRequestDraft};
+pub use merge::{commit_changes, merge_into_base, Merged};
 
 /// 这些变量会让 git 不管 `-C` 指的是哪里，去操作别的仓库。从 git 钩子或别名里启动 Duolo 时会继承到。
 const REPO_VARS: [&str; 8] = [
@@ -28,6 +37,11 @@ fn git(dir: &Path, args: &[&str]) -> Result<String> {
 
 /// 带上环境变量运行 git（在 [`REPO_VARS`] 去掉之后设置）。
 fn git_with(dir: &Path, args: &[&str], env: &[(&str, &std::ffi::OsStr)]) -> Result<String> {
+    git_raw(dir, args, env).map(|out| out.trim().to_string())
+}
+
+/// 和 [`git_with`] 一样，但输出原样返回（不去掉首尾的空白）：diff 的最后一行可能就是一个空格，文件名也可能以空格结尾。
+fn git_raw(dir: &Path, args: &[&str], env: &[(&str, &std::ffi::OsStr)]) -> Result<String> {
     let mut cmd = duolo_core::process::command("git");
     cmd.arg("-C").arg(dir).args(args);
     for var in REPO_VARS {
@@ -39,7 +53,7 @@ fn git_with(dir: &Path, args: &[&str], env: &[(&str, &std::ffi::OsStr)]) -> Resu
         let detail = String::from_utf8_lossy(&output.stderr).trim().to_string();
         return Err(UserError::GitFailed { command: args.join(" "), detail }.into());
     }
-    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
 /// 返回包含 `path` 的仓库根目录。
@@ -360,6 +374,15 @@ pub fn remove_worktree(root: &Path, path: &Path, force: bool) -> Result<()> {
 /// 记下 worktree 现在的样子（包括没提交的改动和新文件，不包括被 git 忽略的）：一个以 `HEAD` 为父提交的提交，
 /// 只写进 git 的对象库，不改 worktree、分支和暂存区。没有分支指着它，git 至少两周后才会清理。
 pub fn snapshot_commit(worktree: &Path, message: &str) -> Result<String> {
+    let tree = snapshot_tree(worktree)?;
+    let mut args = identity(worktree);
+    args.extend(["commit-tree", &tree, "-p", "HEAD", "-m", message]);
+    git(worktree, &args)
+}
+
+/// worktree 现在的样子（包括没提交的改动和新文件，不包括被 git 忽略的）写成一个 tree 对象，返回它的编号。
+/// 用一份临时的暂存区，不改 worktree、分支和暂存区。
+pub fn snapshot_tree(worktree: &Path) -> Result<String> {
     let temp = tempfile::Builder::new().prefix("duolo-index").tempdir().context("cannot create a temporary index")?;
     let index = temp.path().join("index");
     // 从现在的暂存区开始，git 已经算好的文件信息不用重算。
@@ -367,10 +390,7 @@ pub fn snapshot_commit(worktree: &Path, message: &str) -> Result<String> {
     let _ = std::fs::copy(current, &index);
     let env = [("GIT_INDEX_FILE", index.as_os_str())];
     git_with(worktree, &["add", "-A"], &env)?;
-    let tree = git_with(worktree, &["write-tree"], &env)?;
-    let mut args = identity(worktree);
-    args.extend(["commit-tree", &tree, "-p", "HEAD", "-m", message]);
-    git(worktree, &args)
+    git_with(worktree, &["write-tree"], &env)
 }
 
 /// 把 worktree 现在的样子检出到 `dest`，给审阅这样只读的事用，返回检出的提交（见 [`snapshot_commit`]）。

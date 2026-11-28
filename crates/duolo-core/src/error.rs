@@ -113,6 +113,26 @@ pub enum UserError {
     IssueNotFound { issue: String },
     #[error("gh failed: {detail}")]
     GhFailed { detail: String },
+    #[error("nothing to merge into {base}")]
+    NothingToMerge { base: String },
+    #[error("the task still has uncommitted changes")]
+    MergeUncommitted,
+    #[error("{base} is not a local branch")]
+    MergeBaseMissing { base: String },
+    #[error("{base} has new commits; a merge commit is needed")]
+    MergeNotFastForward { base: String },
+    #[error("merging into {base} conflicts in {files}")]
+    MergeConflict { base: String, files: String },
+    #[error("{path} has uncommitted changes")]
+    MergeBaseDirty { path: String },
+    #[error("{path} is in the middle of a merge, rebase or similar")]
+    MergeBaseBusy { path: String },
+    #[error("merging would overwrite files in {path}: {files}")]
+    MergeWouldOverwrite { path: String, files: String },
+    #[error("the repository has no remote")]
+    NoRemote,
+    #[error("the task is not on a branch")]
+    NotOnBranch,
 }
 
 impl UserError {
@@ -170,6 +190,16 @@ impl UserError {
             Self::InvalidIssue { .. } => "invalidIssue",
             Self::IssueNotFound { .. } => "issueNotFound",
             Self::GhFailed { .. } => "ghFailed",
+            Self::NothingToMerge { .. } => "nothingToMerge",
+            Self::MergeUncommitted => "mergeUncommitted",
+            Self::MergeBaseMissing { .. } => "mergeBaseMissing",
+            Self::MergeNotFastForward { .. } => "mergeNotFastForward",
+            Self::MergeConflict { .. } => "mergeConflict",
+            Self::MergeBaseDirty { .. } => "mergeBaseDirty",
+            Self::MergeBaseBusy { .. } => "mergeBaseBusy",
+            Self::MergeWouldOverwrite { .. } => "mergeWouldOverwrite",
+            Self::NoRemote => "noRemote",
+            Self::NotOnBranch => "notOnBranch",
         }
     }
 
@@ -233,6 +263,20 @@ impl UserError {
             }
             Self::InvalidBranch { name } | Self::BranchExists { name } => {
                 params.insert("name", name.clone());
+            }
+            Self::NothingToMerge { base } | Self::MergeBaseMissing { base } | Self::MergeNotFastForward { base } => {
+                params.insert("base", base.clone());
+            }
+            Self::MergeConflict { base, files } => {
+                params.insert("base", base.clone());
+                params.insert("files", files.clone());
+            }
+            Self::MergeBaseDirty { path } | Self::MergeBaseBusy { path } => {
+                params.insert("path", path.clone());
+            }
+            Self::MergeWouldOverwrite { path, files } => {
+                params.insert("path", path.clone());
+                params.insert("files", files.clone());
             }
             _ => {}
         }
@@ -305,6 +349,16 @@ mod tests {
             UserError::InvalidIssue { input: "i".into() },
             UserError::IssueNotFound { issue: "#1".into() },
             UserError::GhFailed { detail: "d".into() },
+            UserError::NothingToMerge { base: "b".into() },
+            UserError::MergeUncommitted,
+            UserError::MergeBaseMissing { base: "b".into() },
+            UserError::MergeNotFastForward { base: "b".into() },
+            UserError::MergeConflict { base: "b".into(), files: "f".into() },
+            UserError::MergeBaseDirty { path: "/x".into() },
+            UserError::MergeBaseBusy { path: "/x".into() },
+            UserError::MergeWouldOverwrite { path: "/x".into(), files: "f".into() },
+            UserError::NoRemote,
+            UserError::NotOnBranch,
         ];
         for err in all {
             let key = format!("error.{}", err.code());

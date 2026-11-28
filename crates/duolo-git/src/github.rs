@@ -78,11 +78,9 @@ fn create_with(program: &Path, worktree: &Path, draft: &PullRequestDraft) -> Res
         return Ok(PullRequest { url: open, existed: true });
     }
     let title = if draft.title.trim().is_empty() { branch.as_str() } else { draft.title.trim() };
-    let out = gh(
-        program,
-        worktree,
-        &["pr", "create", "--head", &branch, "--base", &base, "--title", title, "--body", draft.body.trim()],
-    )?;
+    // 标题、说明用 `--title=…` 的写法：用户写的以 `-` 开头时不会被当成别的参数。
+    let (title, body) = (format!("--title={title}"), format!("--body={}", draft.body.trim()));
+    let out = gh(program, worktree, &["pr", "create", "--head", &branch, "--base", &base, &title, &body])?;
     // 最后一行是 PR 的地址，前面可能有提示。
     let url = out.lines().rev().map(str::trim).find(|l| l.starts_with("http")).unwrap_or_default().to_string();
     Ok(PullRequest { url, existed: false })
@@ -141,7 +139,7 @@ mod tests {
         assert_eq!(pr, PullRequest { url: "https://github.com/o/r/pull/7".into(), existed: false });
         assert_eq!(git(&remote, &["rev-parse", "duolo/1-csv"]).unwrap(), git(&wt, &["rev-parse", "HEAD"]).unwrap());
         let log = std::fs::read_to_string(dir.path().join("gh.log")).unwrap();
-        let expected = format!("pr|create|--head|duolo/1-csv|--base|{base}|--title|Export CSV|--body|Orders as CSV|");
+        let expected = format!("pr|create|--head|duolo/1-csv|--base|{base}|--title=Export CSV|--body=Orders as CSV|");
         assert!(log.contains(&expected), "{log}");
 
         // 已经有开着的 PR：只推送，不再建。

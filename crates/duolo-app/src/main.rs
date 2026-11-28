@@ -13,6 +13,7 @@ mod platform;
 mod setup;
 #[cfg(unix)]
 mod shell_env;
+mod updater;
 mod view;
 
 use std::collections::BTreeMap;
@@ -156,6 +157,7 @@ fn main() {
             show_main_window(app);
         }))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         // 记住窗口的大小、位置和是否最大化，下次照原样打开（Warp、Orca 都这样）。
         // 不记"是否可见"：macOS 上关窗口只是隐藏，记下来下次启动窗口就出不来了。
         .plugin(
@@ -184,6 +186,7 @@ fn main() {
             spawn_snapshot_loop(app.handle().clone());
             spawn_automation_loop(app.handle().clone());
             fnkey::start(app.handle().clone());
+            updater::start(app.handle());
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -211,6 +214,10 @@ fn main() {
             commands::set_default_surface,
             commands::app_info,
             commands::check_updates,
+            commands::pending_update,
+            commands::install_update,
+            commands::auto_check_updates,
+            commands::set_auto_check_updates,
             commands::task_events,
             commands::execute,
             commands::rename_task,

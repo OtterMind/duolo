@@ -783,5 +783,13 @@
   "site.cliComment": "toàn bộ ứng dụng, qua SSH",
   "site.ctaOther": "Windows · Linux",
   "site.ctaPhone": "iPhone · Android",
-  "site.footerNote": "Không liên kết với Anthropic, OpenAI, Orca hay T3 Code."
+  "site.footerNote": "Không liên kết với Anthropic, OpenAI, Orca hay T3 Code.",
+  "update.available": "Đã có Duolo {version} — bấm để cập nhật và khởi động lại",
+  "update.install": "Cập nhật và khởi động lại",
+  "update.installing": "Đang cập nhật…",
+  "update.confirmTitle": "Cập nhật Duolo?",
+  "update.confirmBody": "Vẫn còn {count} agent đang chạy và sẽ bị dừng. Bạn có thể tiếp tục các phiên sau khi Duolo khởi động lại.",
+  "update.failed": "Không cài được bản cập nhật. Hãy thử lại sau hoặc tải phiên bản mới từ trang web.",
+  "update.autoCheck": "Tự động kiểm tra cập nhật",
+  "update.autoCheckHint": "Kiểm tra ngầm vài giờ một lần. Chỉ cài đặt khi bạn chọn cập nhật."
 }

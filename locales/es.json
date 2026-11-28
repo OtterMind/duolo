@@ -783,5 +783,13 @@
   "site.cliComment": "toda la app, por SSH",
   "site.ctaOther": "Windows · Linux",
   "site.ctaPhone": "iPhone · Android",
-  "site.footerNote": "Sin relación con Anthropic, OpenAI, Orca ni T3 Code."
+  "site.footerNote": "Sin relación con Anthropic, OpenAI, Orca ni T3 Code.",
+  "update.available": "Duolo {version} está disponible: haz clic para actualizar y reiniciar",
+  "update.install": "Actualizar y reiniciar",
+  "update.installing": "Actualizando…",
+  "update.confirmTitle": "¿Actualizar Duolo?",
+  "update.confirmBody": "Todavía hay {count} agentes en ejecución y se detendrán. Podrás reanudar sus sesiones cuando Duolo se reinicie.",
+  "update.failed": "No se pudo instalar la actualización. Inténtalo más tarde o descarga la nueva versión desde el sitio web.",
+  "update.autoCheck": "Buscar actualizaciones automáticamente",
+  "update.autoCheckHint": "Comprueba en segundo plano cada pocas horas. No se instala nada hasta que decidas actualizar."
 }

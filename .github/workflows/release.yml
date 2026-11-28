@@ -3,6 +3,8 @@ name: Release
 # 签名打包：Mac 版（Developer ID 签名 + 苹果公证，任何人都能下载安装）、iPhone 版（上架用的 ipa，可选直接传到 TestFlight）
 # 和 Android 版（上传密钥签名的 aab，传到 Google Play）。
 # 推 `v*` 标签时两个都打，Mac 版放进一个草稿 Release；也可以在 Actions 页面手动运行。
+# Mac 版同时打自动更新用的包（Duolo.app.tar.gz + .sig）和更新清单 latest.json，一起放进 Release；
+# 已装的 Duolo 从 releases/latest/download/latest.json 查新版本（草稿发布后才算 latest）。
 # 用到的密钥都在仓库的 Settings → Secrets（各项是什么见 docs/release.md）。
 on:
   push:
@@ -62,6 +64,8 @@ jobs:
           printf '%s\n' "$APPLE_API_KEY_P8" > "$key"
           echo "APPLE_API_KEY_PATH=$key" >> "$GITHUB_ENV"
       # Tauri 看到这些环境变量会自己导入证书、签名、提交公证并把结果附在安装包上。
+      # 版本号取标签（`v1.2.3` → `1.2.3`），自动更新按它判断新旧；手动运行时用 tauri.conf.json 里的。
+      # 有更新签名密钥时再打自动更新用的包（tauri.conf.json 里默认关着，本地没有密钥也能打包）。
       - name: 打包、签名、公证
         working-directory: app
         env:
@@ -70,7 +74,19 @@ jobs:
           APPLE_SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY_ID }}
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
-        run: pnpm tauri build --target universal-apple-darwin --bundles app,dmg
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          config='{}'
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            config=$(jq -c --arg v "${GITHUB_REF#refs/tags/v}" '.version = $v' <<< "$config")
+          fi
+          if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            config=$(jq -c '.bundle.createUpdaterArtifacts = true' <<< "$config")
+          else
+            echo "::warning::没有 TAURI_SIGNING_PRIVATE_KEY，这次不打自动更新的包"
+          fi
+          pnpm tauri build --target universal-apple-darwin --bundles app,dmg --config "$config"
       # Tauri 只公证 dmg 里的应用；dmg 本身也交一次公证，没联网时第一次打开也不拦。
       - name: 公证 dmg，检查签名
         env:
@@ -89,6 +105,24 @@ jobs:
           name: duolo-macos
           path: target/universal-apple-darwin/release/bundle/dmg/*.dmg
           if-no-files-found: error
+      # 自动更新的清单：通用二进制同一个包给 Apple 芯片和 Intel 用。
+      - name: 自动更新的清单
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          bundle=target/universal-apple-darwin/release/bundle/macos
+          if [ ! -f "$bundle/Duolo.app.tar.gz.sig" ]; then
+            echo "没有自动更新的包，不写清单"
+            exit 0
+          fi
+          tag="${GITHUB_REF#refs/tags/}"
+          url="https://github.com/${GITHUB_REPOSITORY}/releases/download/$tag/Duolo.app.tar.gz"
+          jq -n --arg version "${tag#v}" --arg url "$url" --arg sig "$(cat "$bundle/Duolo.app.tar.gz.sig")" \
+            --arg notes "https://github.com/${GITHUB_REPOSITORY}/releases/tag/$tag" \
+            --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            '{version: $version, notes: $notes, pub_date: $date, platforms: {
+              "darwin-aarch64": {signature: $sig, url: $url},
+              "darwin-x86_64": {signature: $sig, url: $url}}}' > "$bundle/latest.json"
+          cat "$bundle/latest.json"
       - name: 放进草稿 Release
         if: startsWith(github.ref, 'refs/tags/v')
         env:
@@ -97,6 +131,10 @@ jobs:
           tag="${GITHUB_REF#refs/tags/}"
           gh release view "$tag" >/dev/null 2>&1 || gh release create "$tag" --draft --title "Duolo $tag" --generate-notes
           gh release upload "$tag" target/universal-apple-darwin/release/bundle/dmg/*.dmg --clobber
+          bundle=target/universal-apple-darwin/release/bundle/macos
+          if [ -f "$bundle/latest.json" ]; then
+            gh release upload "$tag" "$bundle/Duolo.app.tar.gz" "$bundle/Duolo.app.tar.gz.sig" "$bundle/latest.json" --clobber
+          fi
 
   ios:
     if: github.event_name == 'push' || inputs.ios

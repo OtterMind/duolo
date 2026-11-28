@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Info, Mic, SlidersHorizontal, Smartphone, TriangleAlert, UserRound, X } from "lucide-react";
 
 import { LOCALES, useI18n, type LanguagePref } from "../i18n";
-import { api, type Check, type FnKeyStatus, type Surface, type Updates, type VoiceSettings } from "../lib/api";
+import { api, type AppUpdate, type Check, type FnKeyStatus, type Surface, type Updates, type VoiceSettings } from "../lib/api";
 import { agentOptions, defaultChoice, rememberChoice } from "../lib/agents";
 import { isMac, TALK_KEY } from "../lib/platform";
 import { allPlugins } from "../lib/plugins";
@@ -19,11 +19,18 @@ const TAB_KEY = "duolo.settingsTab";
 /** 设置（左下角齿轮、⌘,）：左边分类，右边内容。打开时回到上次看的那一类。 */
 export function SettingsDialog({
   env,
+  appUpdate,
+  updating,
+  onInstallUpdate,
   onClose,
   onError,
 }: {
   /** 环境检查的结果：哪些 Agent 装了（默认 Agent 只能选装了的）。 */
   env: Check[] | null;
+  /** 能直接安装的 Duolo 新版本（后台查到的，或者在"关于"里查到的）。 */
+  appUpdate: AppUpdate | null;
+  updating: boolean;
+  onInstallUpdate(): void;
   onClose(): void;
   onError(err: unknown): void;
 }) {
@@ -74,6 +81,7 @@ export function SettingsDialog({
             <button key={id} className={tab === id ? "settings-tab is-active" : "settings-tab"} onClick={() => pick(id)}>
               <Icon size={14} strokeWidth={1.75} />
               {label}
+              {id === "about" && appUpdate && <span className="settings-tab-dot" title={t("update.available", { version: appUpdate.version })} />}
             </button>
           ))}
         </nav>
@@ -86,7 +94,9 @@ export function SettingsDialog({
           </header>
           <div className="settings-pane">
             {tab === "general" && <General env={env} onError={onError} />}
-            {tab === "about" && <About env={env} onError={onError} />}
+            {tab === "about" && (
+              <About env={env} appUpdate={appUpdate} updating={updating} onInstallUpdate={onInstallUpdate} onError={onError} />
+            )}
             {tab === "voice" && <Voice onError={onError} />}
             {tab === "phone" && <PhoneSettings onError={onError} />}
             {tab === "accounts" && <AccountSettings onError={onError} />}
@@ -218,9 +228,22 @@ function General({ env, onError }: { env: Check[] | null; onError(err: unknown):
   );
 }
 
-function About({ env, onError }: { env: Check[] | null; onError(err: unknown): void }) {
+function About({
+  env,
+  appUpdate,
+  updating,
+  onInstallUpdate,
+  onError,
+}: {
+  env: Check[] | null;
+  appUpdate: AppUpdate | null;
+  updating: boolean;
+  onInstallUpdate(): void;
+  onError(err: unknown): void;
+}) {
   const { t } = useI18n();
   const [info, setInfo] = useState<{ version: string; dataDir: string; configFile: string } | null>(null);
+  const [autoCheck, setAutoCheck] = useState<boolean | null>(null);
   /** null：正在查。 */
   const [updates, setUpdates] = useState<Updates | null>(null);
   const check = useCallback(() => {
@@ -231,6 +254,7 @@ function About({ env, onError }: { env: Check[] | null; onError(err: unknown): v
 
   useEffect(() => {
     api.appInfo().then(setInfo, onError);
+    api.autoCheckUpdates().then(setAutoCheck, onError);
   }, [onError]);
   // 打开这一页就查一次。
   useEffect(check, [check]);
@@ -244,16 +268,23 @@ function About({ env, onError }: { env: Check[] | null; onError(err: unknown): v
           <span className="grow">
             Duolo {info?.version ?? ""}
             <span className="settings-hint">
-              {updates === null
-                ? t("settings.checking")
-                : updates.duolo
-                  ? t("settings.newVersion", { version: updates.duolo.version })
-                  : updates.duoloFailed
-                    ? t("settings.checkFailed")
-                    : t("settings.upToDate")}
+              {appUpdate
+                ? t("settings.newVersion", { version: appUpdate.version })
+                : updates === null
+                  ? t("settings.checking")
+                  : updates.duolo
+                    ? t("settings.newVersion", { version: updates.duolo.version })
+                    : updates.duoloFailed
+                      ? t("settings.checkFailed")
+                      : t("settings.upToDate")}
             </span>
           </span>
-          {updates?.duolo ? (
+          {/* 能直接装的（后台查到的，或者这次查到时也会通过事件传过来）：更新并重启；不能的：打开下载页。 */}
+          {appUpdate ? (
+            <button className="btn small primary" disabled={updating} onClick={onInstallUpdate}>
+              {updating ? t("update.installing") : t("update.install")}
+            </button>
+          ) : updates?.duolo && !updates.duolo.installable ? (
             <button className="btn small primary" onClick={() => api.openUrl(updates.duolo!.url).catch(onError)}>
               {t("settings.download")}
             </button>
@@ -263,6 +294,22 @@ function About({ env, onError }: { env: Check[] | null; onError(err: unknown): v
             </button>
           )}
         </div>
+        <label className="settings-row">
+          <span className="grow">
+            {t("update.autoCheck")}
+            <span className="settings-hint">{t("update.autoCheckHint")}</span>
+          </span>
+          <input
+            type="checkbox"
+            className="switch"
+            checked={autoCheck ?? false}
+            disabled={autoCheck === null}
+            onChange={(e) => {
+              setAutoCheck(e.target.checked);
+              api.setAutoCheckUpdates(e.target.checked).catch(onError);
+            }}
+          />
+        </label>
       </div>
       {agents.length > 0 && (
         <>

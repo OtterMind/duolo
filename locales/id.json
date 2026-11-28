@@ -783,5 +783,13 @@
   "site.cliComment": "seluruh aplikasi, lewat SSH",
   "site.ctaOther": "Windows · Linux",
   "site.ctaPhone": "iPhone · Android",
-  "site.footerNote": "Tidak berafiliasi dengan Anthropic, OpenAI, Orca, atau T3 Code."
+  "site.footerNote": "Tidak berafiliasi dengan Anthropic, OpenAI, Orca, atau T3 Code.",
+  "update.available": "Duolo {version} sudah tersedia — klik untuk memperbarui dan memulai ulang",
+  "update.install": "Perbarui dan mulai ulang",
+  "update.installing": "Memperbarui…",
+  "update.confirmTitle": "Perbarui Duolo?",
+  "update.confirmBody": "Masih ada {count} agen yang berjalan dan akan dihentikan. Anda bisa melanjutkan sesinya setelah Duolo dimulai ulang.",
+  "update.failed": "Pembaruan tidak dapat dipasang. Coba lagi nanti, atau unduh versi baru dari situs web.",
+  "update.autoCheck": "Periksa pembaruan secara otomatis",
+  "update.autoCheckHint": "Memeriksa di latar belakang setiap beberapa jam. Tidak ada yang dipasang sampai Anda memilih untuk memperbarui."
 }

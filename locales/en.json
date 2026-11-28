@@ -783,5 +783,13 @@
   "site.cliComment": "the whole app, over SSH",
   "site.ctaOther": "Windows · Linux",
   "site.ctaPhone": "iPhone · Android",
-  "site.footerNote": "Not affiliated with Anthropic, OpenAI, Orca or T3 Code."
+  "site.footerNote": "Not affiliated with Anthropic, OpenAI, Orca or T3 Code.",
+  "update.available": "Duolo {version} is available — click to update and restart",
+  "update.install": "Update and restart",
+  "update.installing": "Updating…",
+  "update.confirmTitle": "Update Duolo?",
+  "update.confirmBody": "{count} agents are still running and will be stopped. You can resume their sessions after Duolo restarts.",
+  "update.failed": "Couldn't install the update. Try again later, or download the new version from the website.",
+  "update.autoCheck": "Check for updates automatically",
+  "update.autoCheckHint": "Checks in the background every few hours. Nothing is installed until you choose to update."
 }

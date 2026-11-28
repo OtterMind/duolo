@@ -783,5 +783,13 @@
   "site.cliComment": "整个应用，在 SSH 里用",
   "site.ctaOther": "Windows · Linux",
   "site.ctaPhone": "iPhone · Android",
-  "site.footerNote": "与 Anthropic、OpenAI、Orca、T3 Code 均无关联。"
+  "site.footerNote": "与 Anthropic、OpenAI、Orca、T3 Code 均无关联。",
+  "update.available": "Duolo {version} 已发布，点一下更新并重启",
+  "update.install": "更新并重启",
+  "update.installing": "正在更新…",
+  "update.confirmTitle": "更新 Duolo？",
+  "update.confirmBody": "还有 {count} 个 Agent 在运行，更新会结束它们。重启后可以继续之前的会话。",
+  "update.failed": "没能安装更新。稍后再试，或者到官网下载新版本。",
+  "update.autoCheck": "自动检查更新",
+  "update.autoCheckHint": "每隔几小时在后台查一次。你点了更新才会安装。"
 }

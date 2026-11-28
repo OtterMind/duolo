@@ -30,6 +30,8 @@ pub struct Settings {
     pub accounts: std::collections::BTreeMap<String, String>,
     /// 一个账号的额度用完时自动换下一个账号接着做；没有设置过时开着。
     pub auto_switch_account: Option<bool>,
+    /// 在后台自动检查 Duolo 的新版本；没有设置过时开着。
+    pub auto_check_updates: Option<bool>,
 }
 
 impl Default for Settings {
@@ -42,6 +44,7 @@ impl Default for Settings {
             surface: None,
             accounts: Default::default(),
             auto_switch_account: None,
+            auto_check_updates: None,
         }
     }
 }

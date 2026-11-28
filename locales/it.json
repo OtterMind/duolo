@@ -783,5 +783,13 @@
   "site.cliComment": "l'intera app, via SSH",
   "site.ctaOther": "Windows · Linux",
   "site.ctaPhone": "iPhone · Android",
-  "site.footerNote": "Non affiliato con Anthropic, OpenAI, Orca o T3 Code."
+  "site.footerNote": "Non affiliato con Anthropic, OpenAI, Orca o T3 Code.",
+  "update.available": "Duolo {version} è disponibile: fai clic per aggiornare e riavviare",
+  "update.install": "Aggiorna e riavvia",
+  "update.installing": "Aggiornamento…",
+  "update.confirmTitle": "Aggiornare Duolo?",
+  "update.confirmBody": "Ci sono ancora {count} agenti in esecuzione che verranno arrestati. Potrai riprendere le loro sessioni dopo il riavvio.",
+  "update.failed": "Impossibile installare l'aggiornamento. Riprova più tardi o scarica la nuova versione dal sito.",
+  "update.autoCheck": "Controlla gli aggiornamenti automaticamente",
+  "update.autoCheckHint": "Controlla in background ogni qualche ora. Non viene installato nulla finché non scegli di aggiornare."
 }

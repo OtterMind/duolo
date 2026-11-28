@@ -783,5 +783,13 @@
   "site.cliComment": "tüm uygulama, SSH üzerinden",
   "site.ctaOther": "Windows · Linux",
   "site.ctaPhone": "iPhone · Android",
-  "site.footerNote": "Anthropic, OpenAI, Orca veya T3 Code ile bağlantılı değildir."
+  "site.footerNote": "Anthropic, OpenAI, Orca veya T3 Code ile bağlantılı değildir.",
+  "update.available": "Duolo {version} yayında; güncelleyip yeniden başlatmak için tıklayın",
+  "update.install": "Güncelle ve yeniden başlat",
+  "update.installing": "Güncelleniyor…",
+  "update.confirmTitle": "Duolo güncellensin mi?",
+  "update.confirmBody": "{count} ajan hâlâ çalışıyor ve durdurulacak. Duolo yeniden başladıktan sonra oturumlarına devam edebilirsiniz.",
+  "update.failed": "Güncelleme yüklenemedi. Daha sonra tekrar deneyin ya da yeni sürümü web sitesinden indirin.",
+  "update.autoCheck": "Güncellemeleri otomatik denetle",
+  "update.autoCheckHint": "Birkaç saatte bir arka planda denetler. Siz güncellemeyi seçmeden hiçbir şey yüklenmez."
 }

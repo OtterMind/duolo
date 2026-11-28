@@ -10,7 +10,7 @@ use duolo_engine::{automation, check_environment, ops, AutomationDraft, Size, Ta
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Manager, State};
 
-use crate::view::{self, CheckView, DiffView, PluginView, ReleaseView, Snapshot, UpdatesView};
+use crate::view::{self, AppUpdateView, CheckView, DiffView, PluginView, ReleaseView, Snapshot, UpdatesView};
 use crate::{AppState, Res};
 
 /// 在后台线程里做费时间的事。
@@ -118,23 +118,57 @@ pub fn set_default_surface(state: State<'_, AppState>, surface: Surface) {
 }
 
 /// 检查 Duolo 和各个 Agent 有没有新版本。要联网，几秒。
+/// Duolo 先按更新清单查能不能直接更新；查不到（这个系统没有更新包、还没发过清单）时按 GitHub 上的最新版本，只给下载页。
 #[tauri::command]
 pub async fn check_updates(app: AppHandle, state: State<'_, AppState>) -> Res<UpdatesView> {
     let agents = state.engine().agents().clone();
     let current = app.package_info().version.to_string();
-    let (duolo, latest) = tauri::async_runtime::spawn_blocking(move || {
+    let others = tauri::async_runtime::spawn_blocking(move || {
         std::thread::scope(|scope| {
             let duolo = scope.spawn(|| duolo_engine::duolo_update(&current));
             let latest = duolo_engine::agent_versions(&agents);
             (duolo.join().unwrap_or_else(|_| Err(anyhow::anyhow!("update check panicked"))), latest)
         })
-    })
-    .await?;
+    });
+    let installable = crate::updater::check(&app).await;
+    let (duolo, latest) = others.await?;
+    let installable = installable.inspect_err(|err| eprintln!("update check: {err:#}")).ok().flatten();
+    let duolo = match installable {
+        Some(update) => Ok(Some(ReleaseView {
+            url: duolo.ok().flatten().map(|r| r.url).unwrap_or_default(),
+            version: update.version,
+            installable: true,
+        })),
+        None => duolo.map(|r| r.map(|r| ReleaseView { version: r.version, url: r.url, installable: false })),
+    };
     Ok(UpdatesView {
         duolo_failed: duolo.is_err(),
-        duolo: duolo.ok().flatten().map(|r| ReleaseView { version: r.version, url: r.url }),
+        duolo: duolo.ok().flatten(),
         agents: latest.into_iter().map(|(kind, version)| (kind.0, version)).collect(),
     })
+}
+
+/// 后台已经查到、能直接安装的 Duolo 新版本。
+#[tauri::command]
+pub fn pending_update(app: AppHandle) -> Option<AppUpdateView> {
+    crate::updater::pending(&app)
+}
+
+/// 下载、安装新版本，结束所有 Agent 并重启。成功时不返回。
+#[tauri::command]
+pub async fn install_update(app: AppHandle) -> Res<()> {
+    Ok(crate::updater::install(app).await?)
+}
+
+/// 是否在后台自动检查 Duolo 的新版本。
+#[tauri::command]
+pub fn auto_check_updates(app: AppHandle) -> bool {
+    crate::updater::auto_check(&app)
+}
+
+#[tauri::command]
+pub fn set_auto_check_updates(app: AppHandle, on: bool) -> Res<()> {
+    Ok(crate::updater::set_auto_check(&app, on)?)
 }
 
 /// 设置的"关于"：版本，数据和配置文件在哪里。

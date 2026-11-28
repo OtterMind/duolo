@@ -50,7 +50,7 @@ Duolo 是一个并行运行编程 Agent 的桌面应用。每个任务有自己�
 
 ## 安装
 
-**Mac（Apple 芯片或 Intel）：** 从 [duolo.io](https://duolo.io/?lang=zh-CN) 或 [最新发布](https://github.com/OtterMind/duolo/releases/latest) 下载 dmg，把 Duolo 拖进「应用程序」。安装包签名并公证过；有新版本时「设置 → 关于」里会提示。
+**Mac（Apple 芯片或 Intel）：** 从 [duolo.io](https://duolo.io/?lang=zh-CN) 或 [最新发布](https://github.com/OtterMind/duolo/releases/latest) 下载 dmg，把 Duolo 拖进「应用程序」。安装包签名并公证过，能自己更新：有新版本时设置齿轮旁边会多一个小图标，点一下就更新并重启（不想让它在后台检查，可以在「设置 → 关于」里关掉）。
 
 还需要 git，以及至少一个 Agent CLI：[Claude Code](https://docs.claude.com/en/docs/claude-code)、[Codex](https://github.com/openai/codex)、[OpenCode](https://opencode.ai)、[pi](https://pi.dev) 或 [Grok](https://x.ai/cli)。Duolo 可以替你一键安装 Claude Code 和 Codex，并用你已有的 Claude 或 ChatGPT 账号登录。
 
@@ -198,7 +198,7 @@ duolo-tui ─┴▶ duolo-engine ─▶ duolo-pty   (PTY + 输出订阅 + 状态
 - Duolo 还在早期。macOS 用得最多；Windows 和 Linux 由 CI 编译和测试，还没有在真机上完整用过。
 - 没有独立的守护进程：退出会结束所有 Agent，重新打开任务时自动恢复会话。
 - Agent 自己报告状态；OpenCode 还不报告，它的状态靠看画面识别，可能慢一点。
-- 还没有查看 diff、合并、提 PR 的界面，也没有系统通知和自动更新；iPhone 版在 App Store 审核中，Android 版正在上架 Google Play（[docs/mobile.md](docs/mobile.md)）。
+- 还没有查看 diff、合并、提 PR 的界面，也没有系统通知；自动更新目前只有 Mac 版，Windows 和 Linux 上「设置 → 关于」给的是下载页；iPhone 版在 App Store 审核中，Android 版正在上架 Google Play（[docs/mobile.md](docs/mobile.md)）。
 - Linux 上按住说话的全局快捷键只在 X11 下有效，Wayland 下请点麦克风按钮。
 
 ## 参与开发

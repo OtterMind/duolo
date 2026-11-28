@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlarmClock,
+  CircleArrowUp,
   Command as CommandIcon,
   Ellipsis,
   Folder,
@@ -15,7 +16,7 @@ import {
 } from "lucide-react";
 
 import { useT } from "../i18n";
-import { api, type Diff, type Snapshot, type Task } from "../lib/api";
+import { api, type AppUpdate, type Diff, type Snapshot, type Task } from "../lib/api";
 import { elapsed, writerOf } from "../lib/format";
 import type { View } from "../App";
 import { AgentIcon } from "./AgentIcon";
@@ -28,6 +29,11 @@ interface Props {
   snap: Snapshot | null;
   /** 打开设置。 */
   onOpenSettings(): void;
+  /** 能直接安装的 Duolo 新版本：齿轮旁边多一个"更新并重启"的小图标。 */
+  appUpdate: AppUpdate | null;
+  /** 正在下载、安装新版本。 */
+  updating: boolean;
+  onInstallUpdate(): void;
   view: View;
   /** 每次变化时把焦点放到搜索框（⌘K）。 */
   focusSearch: number;
@@ -254,6 +260,17 @@ export function Sidebar(props: Props) {
             </span>
           )}
         </span>
+        {props.appUpdate && (
+          <button
+            className="icon-btn update-btn"
+            title={props.updating ? t("update.installing") : t("update.available", { version: props.appUpdate.version })}
+            aria-label={t("update.install")}
+            disabled={props.updating}
+            onClick={props.onInstallUpdate}
+          >
+            <CircleArrowUp {...ICON} />
+          </button>
+        )}
         <button className="icon-btn" title={`${t("settings.title")} (⌘,)`} onClick={props.onOpenSettings}>
           <Settings {...ICON} />
         </button>

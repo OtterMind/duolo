@@ -14,7 +14,7 @@ In development, not ready for production:
 
 - The mobile apps connect to it with end-to-end encryption (see [docs/mobile.md](../docs/mobile.md)). The desktop app does not connect yet; until it does, `true mobile-sandbox` runs the server with a simulated desktop.
 - No email service is wired up. Sign-in codes are only printed to the log, in every environment. To send real email, implement the `Mailer` interface from `src/mailer.ts` and use it in `src/main.ts`.
-- Push tokens are stored, but no push notifications are sent.
+- Push notifications: when a task needs you or finishes, the computer asks the server to notify paired phones that are not open. The content is encrypted by the computer; the server only hands it to APNs / FCM (`src/push.ts`). Without credentials, nothing is sent.
 
 ## Run locally
 
@@ -44,6 +44,8 @@ Production runs in Docker behind APISIX and the host Nginx. The deploy script an
 | `VOICE_DAILY_MINUTES` / `VOICE_ANONYMOUS_DAILY_MINUTES` | Minutes of voice input per user per day, for signed-in and anonymous users | `120` / `30` |
 | `VOICE_ORGANIZE_BASE_URL` / `VOICE_ORGANIZE_API_KEY` / `VOICE_ORGANIZE_MODEL` | The model that turns what was said into a clean instruction (an OpenAI-compatible API; the address ends at `/v1`). If any is empty, nothing is cleaned up | empty |
 | `VOICE_ORGANIZE_TIMEOUT_MS` | How long to wait for the clean-up before using what was said | `4000` |
+| `APNS_KEY_P8` / `APNS_KEY_ID` / `APNS_TEAM_ID` / `APNS_TOPIC` | iPhone push notifications: the APNs key (.p8 contents; newlines may be written as `\n`), its key ID, your Apple team ID, and the app's bundle ID (`io.duolo.app`). If any is empty, nothing is sent to iPhones | empty |
+| `FCM_SERVICE_ACCOUNT_JSON` | Android push notifications: the Firebase service account key (the whole JSON on one line). Empty sends nothing to Android | empty |
 
 ## API
 
@@ -55,7 +57,8 @@ Production runs in Docker behind APISIX and the host Nginx. The deploy script an
 | `POST /v1/devices` | Register the current device: `{ name, platform: "mac" \| "windows" \| "linux" \| "ios" \| "android", publicKey }` |
 | `GET /v1/devices` | My devices, their public keys, and whether they are online |
 | `DELETE /v1/devices/:id` | Remove a device: its session is revoked and its connection closed |
-| `PUT /v1/devices/me/push` | Report a push token: `{ kind: "apns" \| "fcm", token }` |
+| `PUT /v1/devices/me/push` | Report a push token: `{ kind: "apns" \| "fcm", token, sandbox?, locale? }`. `sandbox` is for development iPhone builds; `locale` picks the language of the fallback text. `DELETE` stops notifications |
+| `POST /v1/push` | Computers only: notify a paired phone, `{ to, id, body }` → `{ sent }`. `body` is encrypted like a relayed message (at most 2 KB). Phones that are online are skipped, dead tokens are forgotten, and each computer may ask 30 times per 10 minutes (`rateLimited`) |
 | `POST /v1/pairings` | Desktop creates a one-time pairing code (valid for 10 minutes) to show as a QR code. Phones get `desktopOnly` |
 | `POST /v1/pairings/claim` | A phone signs in to the same account with the pairing code: `{ code, device }` → `{ token, device, desktop }` (includes the desktop's public key) |
 | `GET /v1/connect` | WebSocket relay. The protocol is described in `src/relay.ts` |

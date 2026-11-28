@@ -841,5 +841,21 @@
   "update.confirmBody": "Ci sono ancora {count} agenti in esecuzione che verranno arrestati. Potrai riprendere le loro sessioni dopo il riavvio.",
   "update.failed": "Impossibile installare l'aggiornamento. Riprova più tardi o scarica la nuova versione dal sito.",
   "update.autoCheck": "Controlla gli aggiornamenti automaticamente",
-  "update.autoCheckHint": "Controlla in background ogni qualche ora. Non viene installato nulla finché non scegli di aggiornare."
+  "update.autoCheckHint": "Controlla in background ogni qualche ora. Non viene installato nulla finché non scegli di aggiornare.",
+  "phone.localhost": "Apri le pagine localhost sul telefono",
+  "phone.localhostHint": "I telefoni abbinati possono aprire le pagine servite dai server di sviluppo su questo computer (solo localhost), tramite la connessione crittografata end-to-end.",
+  "mobile.localhost.open": "Apri localhost…",
+  "mobile.localhost.title": "Apri una pagina dal tuo computer",
+  "mobile.localhost.placeholder": "Porta o indirizzo, ad es. 3000",
+  "mobile.localhost.go": "Apri",
+  "mobile.localhost.invalid": "Inserisci una porta (1–65535) o un indirizzo localhost.",
+  "mobile.localhost.found": "Link in questa attività",
+  "mobile.localhost.hint": "Il computer carica la pagina e la invia tramite la connessione crittografata. Il ricaricamento automatico qui non funziona: tocca Ricarica per vedere le modifiche.",
+  "mobile.localhost.reload": "Ricarica",
+  "error.localhostOff": "L’apertura delle pagine localhost dal telefono è disattivata. Attivala in Duolo sul computer: Impostazioni → Telefono.",
+  "error.localhostBadRequest": "Il computer non è riuscito a inviare questa richiesta.",
+  "error.localhostUnreachable": "Su questa porta del computer non è in esecuzione nulla. Avvia il server di sviluppo e riprova.",
+  "error.localhostTimeout": "La pagina sul computer ha impiegato troppo a rispondere.",
+  "error.localhostTooLarge": "Questo file è troppo grande per essere aperto sul telefono (oltre 8 MB).",
+  "error.localhostBusy": "Troppe richieste contemporaneamente. Riprova tra un momento."
 }

@@ -841,5 +841,21 @@
   "update.confirmBody": "Todavía hay {count} agentes en ejecución y se detendrán. Podrás reanudar sus sesiones cuando Duolo se reinicie.",
   "update.failed": "No se pudo instalar la actualización. Inténtalo más tarde o descarga la nueva versión desde el sitio web.",
   "update.autoCheck": "Buscar actualizaciones automáticamente",
-  "update.autoCheckHint": "Comprueba en segundo plano cada pocas horas. No se instala nada hasta que decidas actualizar."
+  "update.autoCheckHint": "Comprueba en segundo plano cada pocas horas. No se instala nada hasta que decidas actualizar.",
+  "phone.localhost": "Abrir páginas de localhost en el móvil",
+  "phone.localhostHint": "Los móviles vinculados pueden abrir las páginas que los servidores de desarrollo sirven en este ordenador (solo localhost), a través de la conexión cifrada de extremo a extremo.",
+  "mobile.localhost.open": "Abrir localhost…",
+  "mobile.localhost.title": "Abrir una página de tu ordenador",
+  "mobile.localhost.placeholder": "Puerto o dirección, p. ej. 3000",
+  "mobile.localhost.go": "Abrir",
+  "mobile.localhost.invalid": "Introduce un puerto (1–65535) o una dirección de localhost.",
+  "mobile.localhost.found": "Enlaces de esta tarea",
+  "mobile.localhost.hint": "Tu ordenador carga la página y la envía por la conexión cifrada. La recarga automática no funciona aquí: toca Recargar para ver los cambios.",
+  "mobile.localhost.reload": "Recargar",
+  "error.localhostOff": "Abrir páginas de localhost desde el móvil está desactivado. Actívalo en Duolo en tu ordenador: Ajustes → Móvil.",
+  "error.localhostBadRequest": "Tu ordenador no pudo enviar esta solicitud.",
+  "error.localhostUnreachable": "No hay nada ejecutándose en este puerto de tu ordenador. Inicia el servidor de desarrollo y vuelve a intentarlo.",
+  "error.localhostTimeout": "La página de tu ordenador tardó demasiado en responder.",
+  "error.localhostTooLarge": "Este archivo es demasiado grande para abrirlo en el móvil (más de 8 MB).",
+  "error.localhostBusy": "Demasiadas solicitudes a la vez. Inténtalo de nuevo en un momento."
 }

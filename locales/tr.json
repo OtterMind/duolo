@@ -841,5 +841,21 @@
   "update.confirmBody": "{count} ajan hâlâ çalışıyor ve durdurulacak. Duolo yeniden başladıktan sonra oturumlarına devam edebilirsiniz.",
   "update.failed": "Güncelleme yüklenemedi. Daha sonra tekrar deneyin ya da yeni sürümü web sitesinden indirin.",
   "update.autoCheck": "Güncellemeleri otomatik denetle",
-  "update.autoCheckHint": "Birkaç saatte bir arka planda denetler. Siz güncellemeyi seçmeden hiçbir şey yüklenmez."
+  "update.autoCheckHint": "Birkaç saatte bir arka planda denetler. Siz güncellemeyi seçmeden hiçbir şey yüklenmez.",
+  "phone.localhost": "Telefonda localhost sayfalarını aç",
+  "phone.localhostHint": "Eşlenmiş telefonlar, geliştirme sunucularının bu bilgisayarda sunduğu sayfaları (yalnızca localhost) uçtan uca şifreli bağlantı üzerinden açabilir.",
+  "mobile.localhost.open": "Localhost'u Aç…",
+  "mobile.localhost.title": "Bilgisayarındaki bir sayfayı aç",
+  "mobile.localhost.placeholder": "Port veya adres, ör. 3000",
+  "mobile.localhost.go": "Aç",
+  "mobile.localhost.invalid": "Bir port (1–65535) veya localhost adresi gir.",
+  "mobile.localhost.found": "Bu görevdeki bağlantılar",
+  "mobile.localhost.hint": "Sayfayı bilgisayarın yükler ve şifreli bağlantı üzerinden gönderir. Otomatik yenileme burada çalışmaz; değişiklikleri görmek için Yenile'ye dokun.",
+  "mobile.localhost.reload": "Yenile",
+  "error.localhostOff": "Telefondan localhost sayfalarını açma kapalı. Bilgisayarındaki Duolo'da aç: Ayarlar → Telefon.",
+  "error.localhostBadRequest": "Bilgisayarın bu isteği gönderemedi.",
+  "error.localhostUnreachable": "Bilgisayarında bu portta çalışan bir şey yok. Geliştirme sunucusunu başlatıp tekrar dene.",
+  "error.localhostTimeout": "Bilgisayarındaki sayfa yanıt vermekte çok gecikti.",
+  "error.localhostTooLarge": "Bu dosya telefonda açmak için çok büyük (8 MB'tan fazla).",
+  "error.localhostBusy": "Aynı anda çok fazla istek var. Birazdan tekrar dene."
 }

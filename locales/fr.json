@@ -841,5 +841,21 @@
   "update.confirmBody": "{count} agents sont encore en cours d'exécution et seront arrêtés. Vous pourrez reprendre leurs sessions après le redémarrage.",
   "update.failed": "Impossible d'installer la mise à jour. Réessayez plus tard ou téléchargez la nouvelle version depuis le site.",
   "update.autoCheck": "Rechercher les mises à jour automatiquement",
-  "update.autoCheckHint": "Vérifie en arrière-plan toutes les quelques heures. Rien n'est installé tant que vous ne choisissez pas de mettre à jour."
+  "update.autoCheckHint": "Vérifie en arrière-plan toutes les quelques heures. Rien n'est installé tant que vous ne choisissez pas de mettre à jour.",
+  "phone.localhost": "Ouvrir les pages localhost sur le téléphone",
+  "phone.localhostHint": "Les téléphones associés peuvent ouvrir les pages servies par les serveurs de développement de cet ordinateur (localhost uniquement), via la connexion chiffrée de bout en bout.",
+  "mobile.localhost.open": "Ouvrir localhost…",
+  "mobile.localhost.title": "Ouvrir une page de votre ordinateur",
+  "mobile.localhost.placeholder": "Port ou adresse, par ex. 3000",
+  "mobile.localhost.go": "Ouvrir",
+  "mobile.localhost.invalid": "Saisissez un port (1–65535) ou une adresse localhost.",
+  "mobile.localhost.found": "Liens de cette tâche",
+  "mobile.localhost.hint": "Votre ordinateur charge la page et l’envoie par la connexion chiffrée. Le rechargement automatique ne fonctionne pas ici : touchez Recharger pour voir les modifications.",
+  "mobile.localhost.reload": "Recharger",
+  "error.localhostOff": "L’ouverture des pages localhost depuis le téléphone est désactivée. Activez-la dans Duolo sur votre ordinateur : Réglages → Téléphone.",
+  "error.localhostBadRequest": "Votre ordinateur n’a pas pu envoyer cette requête.",
+  "error.localhostUnreachable": "Rien ne tourne sur ce port de votre ordinateur. Démarrez le serveur de développement et réessayez.",
+  "error.localhostTimeout": "La page de votre ordinateur a mis trop de temps à répondre.",
+  "error.localhostTooLarge": "Ce fichier est trop volumineux pour être ouvert sur le téléphone (plus de 8 Mo).",
+  "error.localhostBusy": "Trop de requêtes à la fois. Réessayez dans un instant."
 }

@@ -841,5 +841,21 @@
   "update.confirmBody": "Masih ada {count} agen yang berjalan dan akan dihentikan. Anda bisa melanjutkan sesinya setelah Duolo dimulai ulang.",
   "update.failed": "Pembaruan tidak dapat dipasang. Coba lagi nanti, atau unduh versi baru dari situs web.",
   "update.autoCheck": "Periksa pembaruan secara otomatis",
-  "update.autoCheckHint": "Memeriksa di latar belakang setiap beberapa jam. Tidak ada yang dipasang sampai Anda memilih untuk memperbarui."
+  "update.autoCheckHint": "Memeriksa di latar belakang setiap beberapa jam. Tidak ada yang dipasang sampai Anda memilih untuk memperbarui.",
+  "phone.localhost": "Buka halaman localhost di ponsel",
+  "phone.localhostHint": "Ponsel yang sudah dipasangkan bisa membuka halaman yang disajikan server pengembangan di komputer ini (hanya localhost), melalui koneksi terenkripsi end-to-end.",
+  "mobile.localhost.open": "Buka Localhost…",
+  "mobile.localhost.title": "Buka halaman dari komputer Anda",
+  "mobile.localhost.placeholder": "Port atau alamat, mis. 3000",
+  "mobile.localhost.go": "Buka",
+  "mobile.localhost.invalid": "Masukkan port (1–65535) atau alamat localhost.",
+  "mobile.localhost.found": "Tautan di tugas ini",
+  "mobile.localhost.hint": "Komputer Anda memuat halaman dan mengirimkannya lewat koneksi terenkripsi. Muat ulang otomatis tidak berfungsi di sini — ketuk Muat Ulang untuk melihat perubahan.",
+  "mobile.localhost.reload": "Muat Ulang",
+  "error.localhostOff": "Membuka halaman localhost dari ponsel sedang dimatikan. Nyalakan di Duolo pada komputer Anda: Pengaturan → Ponsel.",
+  "error.localhostBadRequest": "Komputer Anda tidak dapat mengirim permintaan ini.",
+  "error.localhostUnreachable": "Tidak ada yang berjalan di port ini pada komputer Anda. Jalankan server pengembangan lalu coba lagi.",
+  "error.localhostTimeout": "Halaman di komputer Anda terlalu lama merespons.",
+  "error.localhostTooLarge": "File ini terlalu besar untuk dibuka di ponsel (lebih dari 8 MB).",
+  "error.localhostBusy": "Terlalu banyak permintaan sekaligus. Coba lagi sebentar lagi."
 }

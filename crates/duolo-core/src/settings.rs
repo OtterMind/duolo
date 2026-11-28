@@ -39,6 +39,9 @@ pub struct Settings {
     /// 在后台自动检查 Duolo 的新版本；没有设置过时开着。
     #[serde(default)]
     pub auto_check_updates: Option<bool>,
+    /// 配好对的手机能不能打开这台电脑本机的网页（localhost 预览）；没有设置过时开着。
+    #[serde(default)]
+    pub phone_localhost: Option<bool>,
 }
 
 impl Default for Settings {
@@ -54,6 +57,7 @@ impl Default for Settings {
             notify_needs_you: None,
             notify_done: None,
             auto_check_updates: None,
+            phone_localhost: None,
         }
     }
 }

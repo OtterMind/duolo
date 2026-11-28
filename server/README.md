@@ -66,6 +66,6 @@ Errors are returned as codes, for example `{ "error": "invalidPairingCode" }`, a
 
 ## How delivery is guaranteed
 
-Every message is first stored in an offline mailbox (the `mailbox` table). If the recipient is online it is pushed right away, and it is deleted only after the recipient sends an `ack`. When a recipient comes online, unacknowledged messages are sent again. Sending the same message ID twice stores it once. Messages older than 7 days (`MAILBOX_TTL_DAYS`) are removed automatically.
+Every message is first stored in an offline mailbox (the `mailbox` table). If the recipient is online it is pushed right away, and it is deleted only after the recipient sends an `ack`. When a recipient comes online, unacknowledged messages are sent again. Sending the same message ID twice stores it once. Messages older than 7 days (`MAILBOX_TTL_DAYS`) are removed automatically. Messages sent with `transient: true` (the phone opening a page from the computer's localhost) skip the mailbox: they are pushed if the recipient is online, otherwise the sender gets an `offline` error.
 
 It runs as a single server today. With several servers, PostgreSQL `LISTEN/NOTIFY` would pass messages to the one the recipient is connected to.

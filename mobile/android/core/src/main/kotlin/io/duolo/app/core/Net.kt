@@ -171,10 +171,12 @@ internal object RelayFrames {
         body()
     }.toString()
 
-    fun send(to: String, id: String, body: String) = frame("send") {
+    /** `transient`：服务器不存进离线信箱，对方不在线就回错误（打开电脑本机网页的请求）。 */
+    fun send(to: String, id: String, body: String, transient: Boolean = false) = frame("send") {
         put("to", to)
         put("id", id)
         put("body", body)
+        if (transient) put("transient", true)
     }
 
     fun ack(id: String) = frame("ack") { put("ids", kotlinx.serialization.json.JsonArray(listOf(JsonPrimitive(id)))) }

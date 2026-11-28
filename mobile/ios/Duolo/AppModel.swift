@@ -292,6 +292,16 @@ final class AppModel {
             voice: overview?.voice ?? VoiceOverview())
     }
 
+    // MARK: 电脑本机的网页
+
+    /// 经电脑请求它本机的网页（`LocalhostView` 的网页视图用）。
+    func loadLocalhost(
+        _ target: LocalhostTarget, method: String, headers: [(String, String)], body: Data, followRedirects: Bool
+    ) async throws -> LocalhostResponse {
+        guard let engine else { throw AppError.computerOffline }
+        return try await engine.load(target, method: method, headers: headers, body: body, followRedirects: followRedirects)
+    }
+
     /// 错误给用户看的说明。
     func message(_ problem: AppError) -> String {
         switch problem.code {

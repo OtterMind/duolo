@@ -841,5 +841,21 @@
   "update.confirmBody": "{count} Agents laufen noch und werden beendet. Nach dem Neustart kannst du ihre Sitzungen fortsetzen.",
   "update.failed": "Das Update konnte nicht installiert werden. Versuche es später erneut oder lade die neue Version von der Website herunter.",
   "update.autoCheck": "Automatisch nach Updates suchen",
-  "update.autoCheckHint": "Prüft alle paar Stunden im Hintergrund. Installiert wird erst, wenn du dich für das Update entscheidest."
+  "update.autoCheckHint": "Prüft alle paar Stunden im Hintergrund. Installiert wird erst, wenn du dich für das Update entscheidest.",
+  "phone.localhost": "Localhost-Seiten auf dem Handy öffnen",
+  "phone.localhostHint": "Gekoppelte Handys können Seiten öffnen, die Entwicklungsserver auf diesem Computer bereitstellen (nur localhost) – über die Ende-zu-Ende-verschlüsselte Verbindung.",
+  "mobile.localhost.open": "Localhost öffnen…",
+  "mobile.localhost.title": "Eine Seite von deinem Computer öffnen",
+  "mobile.localhost.placeholder": "Port oder Adresse, z. B. 3000",
+  "mobile.localhost.go": "Öffnen",
+  "mobile.localhost.invalid": "Gib einen Port (1–65535) oder eine localhost-Adresse ein.",
+  "mobile.localhost.found": "Links in dieser Aufgabe",
+  "mobile.localhost.hint": "Dein Computer lädt die Seite und schickt sie über die verschlüsselte Verbindung. Automatisches Neuladen funktioniert hier nicht – tippe auf „Neu laden“, um Änderungen zu sehen.",
+  "mobile.localhost.reload": "Neu laden",
+  "error.localhostOff": "Das Öffnen von Localhost-Seiten auf dem Handy ist ausgeschaltet. Schalte es in Duolo auf deinem Computer ein: Einstellungen → Handy.",
+  "error.localhostBadRequest": "Dein Computer konnte diese Anfrage nicht senden.",
+  "error.localhostUnreachable": "Auf diesem Port deines Computers läuft nichts. Starte den Entwicklungsserver und versuch es noch einmal.",
+  "error.localhostTimeout": "Die Seite auf deinem Computer hat zu lange nicht geantwortet.",
+  "error.localhostTooLarge": "Diese Datei ist zu groß, um sie auf dem Handy zu öffnen (über 8 MB).",
+  "error.localhostBusy": "Zu viele Anfragen gleichzeitig. Versuch es gleich noch einmal."
 }

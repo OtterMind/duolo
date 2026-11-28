@@ -841,5 +841,21 @@
   "update.confirmBody": "Ainda há {count} agentes em execução, e eles serão encerrados. Você pode retomar as sessões depois que o Duolo reiniciar.",
   "update.failed": "Não foi possível instalar a atualização. Tente de novo mais tarde ou baixe a nova versão no site.",
   "update.autoCheck": "Verificar atualizações automaticamente",
-  "update.autoCheckHint": "Verifica em segundo plano a cada poucas horas. Nada é instalado até você escolher atualizar."
+  "update.autoCheckHint": "Verifica em segundo plano a cada poucas horas. Nada é instalado até você escolher atualizar.",
+  "phone.localhost": "Abrir páginas do localhost no celular",
+  "phone.localhostHint": "Celulares pareados podem abrir as páginas que os servidores de desenvolvimento servem neste computador (só localhost), pela conexão com criptografia de ponta a ponta.",
+  "mobile.localhost.open": "Abrir localhost…",
+  "mobile.localhost.title": "Abrir uma página do seu computador",
+  "mobile.localhost.placeholder": "Porta ou endereço, ex.: 3000",
+  "mobile.localhost.go": "Abrir",
+  "mobile.localhost.invalid": "Digite uma porta (1–65535) ou um endereço localhost.",
+  "mobile.localhost.found": "Links nesta tarefa",
+  "mobile.localhost.hint": "Seu computador carrega a página e a envia pela conexão criptografada. O recarregamento automático não funciona aqui — toque em Recarregar para ver as mudanças.",
+  "mobile.localhost.reload": "Recarregar",
+  "error.localhostOff": "Abrir páginas do localhost pelo celular está desativado. Ative no Duolo do seu computador: Ajustes → Celular.",
+  "error.localhostBadRequest": "Seu computador não conseguiu enviar esta solicitação.",
+  "error.localhostUnreachable": "Não há nada rodando nesta porta do seu computador. Inicie o servidor de desenvolvimento e tente de novo.",
+  "error.localhostTimeout": "A página do seu computador demorou demais para responder.",
+  "error.localhostTooLarge": "Este arquivo é grande demais para abrir no celular (mais de 8 MB).",
+  "error.localhostBusy": "Muitas solicitações ao mesmo tempo. Tente de novo em instantes."
 }

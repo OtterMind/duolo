@@ -841,5 +841,21 @@
   "update.confirmBody": "Vẫn còn {count} agent đang chạy và sẽ bị dừng. Bạn có thể tiếp tục các phiên sau khi Duolo khởi động lại.",
   "update.failed": "Không cài được bản cập nhật. Hãy thử lại sau hoặc tải phiên bản mới từ trang web.",
   "update.autoCheck": "Tự động kiểm tra cập nhật",
-  "update.autoCheckHint": "Kiểm tra ngầm vài giờ một lần. Chỉ cài đặt khi bạn chọn cập nhật."
+  "update.autoCheckHint": "Kiểm tra ngầm vài giờ một lần. Chỉ cài đặt khi bạn chọn cập nhật.",
+  "phone.localhost": "Mở trang localhost trên điện thoại",
+  "phone.localhostHint": "Điện thoại đã ghép nối có thể mở các trang mà máy chủ phát triển cung cấp trên máy tính này (chỉ localhost), qua kết nối được mã hóa đầu cuối.",
+  "mobile.localhost.open": "Mở localhost…",
+  "mobile.localhost.title": "Mở một trang từ máy tính",
+  "mobile.localhost.placeholder": "Cổng hoặc địa chỉ, ví dụ 3000",
+  "mobile.localhost.go": "Mở",
+  "mobile.localhost.invalid": "Hãy nhập cổng (1–65535) hoặc địa chỉ localhost.",
+  "mobile.localhost.found": "Liên kết trong tác vụ này",
+  "mobile.localhost.hint": "Máy tính tải trang và gửi qua kết nối được mã hóa. Tự động tải lại không hoạt động ở đây — chạm Tải lại để xem thay đổi.",
+  "mobile.localhost.reload": "Tải lại",
+  "error.localhostOff": "Tính năng mở trang localhost từ điện thoại đang tắt. Hãy bật trong Duolo trên máy tính: Cài đặt → Điện thoại.",
+  "error.localhostBadRequest": "Máy tính không gửi được yêu cầu này.",
+  "error.localhostUnreachable": "Không có gì đang chạy ở cổng này trên máy tính. Hãy khởi động máy chủ phát triển rồi thử lại.",
+  "error.localhostTimeout": "Trang trên máy tính phản hồi quá lâu.",
+  "error.localhostTooLarge": "Tệp này quá lớn để mở trên điện thoại (trên 8 MB).",
+  "error.localhostBusy": "Quá nhiều yêu cầu cùng lúc. Hãy thử lại sau giây lát."
 }

@@ -121,7 +121,14 @@ private fun MainScreens(debugRoute: String?) {
             )
         }
         composable("task/{id}", listOf(navArgument("id") { type = NavType.LongType })) { entry ->
-            TaskScreen(entry.arguments!!.getLong("id"), back = { nav.popBackStack("list", false) })
+            TaskScreen(
+                entry.arguments!!.getLong("id"), back = { nav.popBackStack("list", false) },
+                openLocalhost = { nav.navigate("localhost?url=${android.net.Uri.encode(it.url)}") },
+            )
+        }
+        composable("localhost?url={url}", listOf(navArgument("url") { type = NavType.StringType })) { entry ->
+            val target = entry.arguments?.getString("url")?.let(io.duolo.app.core.LocalhostTarget::link)
+            if (target == null) LaunchedEffect(Unit) { nav.popBackStack() } else LocalhostScreen(target, close = { nav.popBackStack() })
         }
         composable("new") { NewTaskScreen(draft, close = { nav.popBackStack("list", false) }) }
         composable("pair") {

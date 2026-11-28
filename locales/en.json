@@ -841,5 +841,21 @@
   "update.confirmBody": "{count} agents are still running and will be stopped. You can resume their sessions after Duolo restarts.",
   "update.failed": "Couldn't install the update. Try again later, or download the new version from the website.",
   "update.autoCheck": "Check for updates automatically",
-  "update.autoCheckHint": "Checks in the background every few hours. Nothing is installed until you choose to update."
+  "update.autoCheckHint": "Checks in the background every few hours. Nothing is installed until you choose to update.",
+  "phone.localhost": "Open localhost pages on your phone",
+  "phone.localhostHint": "Paired phones can open pages that dev servers serve on this computer (localhost only), through the end-to-end encrypted connection.",
+  "mobile.localhost.open": "Open Localhost…",
+  "mobile.localhost.title": "Open a page from your computer",
+  "mobile.localhost.placeholder": "Port or address, e.g. 3000",
+  "mobile.localhost.go": "Open",
+  "mobile.localhost.invalid": "Enter a port (1–65535) or a localhost address.",
+  "mobile.localhost.found": "Links in this task",
+  "mobile.localhost.hint": "Your computer loads the page and sends it through the encrypted connection. Live reload doesn't work here — tap reload to see changes.",
+  "mobile.localhost.reload": "Reload",
+  "error.localhostOff": "Opening localhost pages from the phone is turned off. Turn it on in Duolo on your computer: Settings → Phone.",
+  "error.localhostBadRequest": "Your computer couldn't send this request.",
+  "error.localhostUnreachable": "Nothing is running on this port on your computer. Start the dev server and try again.",
+  "error.localhostTimeout": "The page on your computer took too long to respond.",
+  "error.localhostTooLarge": "This file is too large to open on the phone (over 8 MB).",
+  "error.localhostBusy": "Too many requests at once. Try again in a moment."
 }

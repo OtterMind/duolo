@@ -75,6 +75,12 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.withLink
+import io.duolo.app.core.LocalhostTarget
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -86,7 +92,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.material3.Text
 
 @Composable
-fun TaskScreen(id: Long, back: () -> Unit) {
+fun TaskScreen(id: Long, back: () -> Unit, openLocalhost: (LocalhostTarget) -> Unit = {}) {
     val model = LocalModel.current
     val t = model.t
     val row = model.row(id)
@@ -94,6 +100,7 @@ fun TaskScreen(id: Long, back: () -> Unit) {
     var draft by rememberSaveable { mutableStateOf("") }
     var steps by rememberSaveable { mutableStateOf(false) }
     var confirmClose by rememberSaveable { mutableStateOf(false) }
+    var pickLocalhost by rememberSaveable { mutableStateOf(false) }
 
     DisposableEffect(id) {
         model.open(id)
@@ -101,11 +108,14 @@ fun TaskScreen(id: Long, back: () -> Unit) {
     }
 
     Column(Modifier.fillMaxSize().background(palette.bg).statusBarsPadding().imePadding()) {
-        TaskHeader(row, back, showSteps = { steps = true }, close = { confirmClose = true })
+        TaskHeader(row, back, showSteps = { steps = true }, close = { confirmClose = true }, pickLocalhost = { pickLocalhost = true })
         if (row == null) {
             Box(Modifier.fillMaxSize(), Alignment.Center) { Label(t("error.taskNotFound"), color = palette.muted) }
         } else {
-            Conversation(row, timeline, Modifier.weight(1f)) { steps = true }
+            // 对话里的 http://localhost:端口 在应用里经电脑打开。
+            CompositionLocalProvider(LocalOpenLocalhost provides openLocalhost) {
+                Conversation(row, timeline, Modifier.weight(1f)) { steps = true }
+            }
             LinkNotice(answering = row.state == TaskRow.State.NeedsYou)
             val prompt = row.task.prompt
             if (row.state == TaskRow.State.NeedsYou && prompt != null) {
@@ -127,6 +137,22 @@ fun TaskScreen(id: Long, back: () -> Unit) {
         }
     }
     if (steps) StepsSheet(row?.task, timeline) { steps = false }
+    if (pickLocalhost) {
+        // 对话里出现过的本机地址，新的在前。
+        val links = remember(timeline) {
+            timeline.items.reversed().flatMap {
+                when (it) {
+                    is Timeline.Item.User -> LocalhostTarget.find(it.text)
+                    is Timeline.Item.Agent -> LocalhostTarget.find(it.text)
+                    else -> emptyList()
+                }
+            }.distinct()
+        }
+        LocalhostPicker(links, open = {
+            pickLocalhost = false
+            openLocalhost(it)
+        }) { pickLocalhost = false }
+    }
     if (confirmClose && row != null) {
         AlertDialog(
             onDismissRequest = { confirmClose = false },
@@ -144,7 +170,7 @@ fun TaskScreen(id: Long, back: () -> Unit) {
 }
 
 @Composable
-private fun TaskHeader(row: TaskRow?, back: () -> Unit, showSteps: () -> Unit, close: () -> Unit) {
+private fun TaskHeader(row: TaskRow?, back: () -> Unit, showSteps: () -> Unit, close: () -> Unit, pickLocalhost: () -> Unit) {
     val model = LocalModel.current
     val t = model.t
     val context = LocalContext.current
@@ -164,6 +190,7 @@ private fun TaskHeader(row: TaskRow?, back: () -> Unit, showSteps: () -> Unit, c
                     action()
                 })
                 item(t("mobile.steps.title"), action = showSteps)
+                item(t("mobile.localhost.open"), action = pickLocalhost)
                 if (row != null && row.state != TaskRow.State.Reviewing) {
                     item(t(if (row.task.review == null) "review.start" else "review.rerun")) { model.submit(Command.StartReview(row.id)) }
                 }
@@ -461,7 +488,7 @@ private sealed interface Block {
 
 private val headingLine = Regex("""#{1,6}\s+(.*)""")
 private val itemLine = Regex("""([-*+]|\d+[.)])\s+(.*)""")
-private val inlineMark = Regex("""\*\*(.+?)\*\*|`([^`]+)`|\[([^\]]+)]\([^)]*\)""")
+private val inlineMark = Regex("""\*\*(.+?)\*\*|`([^`]+)`|\[([^\]]+)]\(([^)]*)\)""")
 
 private fun parseMarkdown(markdown: String): List<Block> {
     val blocks = mutableListOf<Block>()
@@ -501,25 +528,51 @@ private fun parseMarkdown(markdown: String): List<Block> {
     return blocks
 }
 
-private fun inline(text: String): AnnotatedString = buildAnnotatedString {
+/** 本机地址做成能点的链接，点了在应用里打开（[LocalhostScreen]）。 */
+private class LocalLinks(val open: (LocalhostTarget) -> Unit, val style: TextLinkStyles)
+
+private fun inline(text: String, links: LocalLinks? = null): AnnotatedString = buildAnnotatedString {
     var at = 0
     for (m in inlineMark.findAll(text)) {
         append(text.substring(at, m.range.first))
-        val (bold, code, link) = m.destructured
+        val (bold, code, label, url) = m.destructured
         when {
-            bold.isNotEmpty() -> withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(inline(bold)) }
-            code.isNotEmpty() -> withStyle(SpanStyle(fontFamily = FontFamily.Monospace, fontSize = 14.sp)) { append(code) }
-            else -> append(link)
+            bold.isNotEmpty() -> withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(inline(bold, links)) }
+            code.isNotEmpty() -> withStyle(SpanStyle(fontFamily = FontFamily.Monospace, fontSize = 14.sp)) { append(linked(code, links)) }
+            else -> {
+                val target = LocalhostTarget.link(url)
+                if (links != null && target != null) {
+                    withLink(LinkAnnotation.Clickable(url, links.style) { links.open(target) }) { append(label) }
+                } else {
+                    append(label)
+                }
+            }
         }
         at = m.range.last + 1
     }
-    append(text.substring(at))
+    append(linked(text.substring(at), links))
+}
+
+/** 没写成链接的本机地址（`http://localhost:3000`）也能点。 */
+private fun linked(text: String, links: LocalLinks?): AnnotatedString = buildAnnotatedString {
+    append(text)
+    if (links == null) return@buildAnnotatedString
+    for (range in LocalhostTarget.ranges(text)) {
+        val target = LocalhostTarget.link(text.substring(range)) ?: continue
+        addLink(LinkAnnotation.Clickable(target.url, links.style) { links.open(target) }, range.first, range.last + 1)
+    }
 }
 
 /** Agent 的话：段落、标题、列表、代码块。只做常见的格式，其余原样显示。 */
 @Composable
 fun Markdown(markdown: String) {
     val blocks = remember(markdown) { parseMarkdown(markdown) }
+    val open = LocalOpenLocalhost.current
+    val linkColor = palette.write
+    val links = remember(open, linkColor) {
+        open?.let { LocalLinks(it, TextLinkStyles(SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline))) }
+    }
+    fun inline(text: String) = inline(text, links)
     SelectionContainer {
         Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp)) {
             for (block in blocks) when (block) {
@@ -530,7 +583,7 @@ fun Markdown(markdown: String) {
                     Text(inline(block.text), color = palette.text, lineHeight = 26.sp)
                 }
                 is Block.Code -> Box(Modifier.clip(RoundedCornerShape(10.dp)).background(palette.raised).horizontalScroll(rememberScrollState())) {
-                    Text(block.text, Modifier.padding(12.dp), color = palette.text, fontFamily = FontFamily.Monospace, fontSize = 13.sp, lineHeight = 19.sp, softWrap = false)
+                    Text(linked(block.text, links), Modifier.padding(12.dp), color = palette.text, fontFamily = FontFamily.Monospace, fontSize = 13.sp, lineHeight = 19.sp, softWrap = false)
                 }
             }
         }

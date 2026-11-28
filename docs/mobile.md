@@ -4,7 +4,8 @@ iOS（Swift / SwiftUI）和 Android（Kotlin / Compose）各用原生语言写�
 
 ```
 mobile/
-  contract/          三端共用的样例：wire.json（消息格式）、crypto.json（加密）、behavior.json（列表、时间线、配对链接、语言匹配）
+  contract/          三端共用的样例：wire.json（消息格式）、crypto.json（加密）、behavior.json（列表、时间线、配对链接、语言匹配）、
+                     localhost.json（打开电脑本机的网页）
   ios/DuoloKit/      核心（Swift 包，不依赖界面和第三方库）
   ios/Duolo/         界面（SwiftUI，iOS 17+）；工程由 XcodeGen 从 project.yml 生成
   android/core/      核心（纯 Kotlin，不依赖 Android）
@@ -15,7 +16,7 @@ server/dev/mobile-sandbox.ts   联调沙箱：真的服务端 + 模拟电脑
 
 ## 现状
 
-- 两个手机端都能配对、收发、回答、新建、审阅、断开，用沙箱端到端测过。
+- 两个手机端都能配对、收发、回答、新建、审阅、断开，用沙箱端到端测过；还能打开电脑本机的网页（见下面「打开电脑上的网页」）。
 - 桌面应用已经接上服务端（`crates/duolo-link`）：设置 → 手机里显示配对二维码，按下面的约定收发。和真的服务器走一遍的测试在
   `crates/duolo-link/tests/server.rs`（要本机起一台服务器）。
 - 还没有推送通知（服务端也还不会发）；语音的"整理成指令"需要电脑端的整理命令，手机上没有。
@@ -66,6 +67,32 @@ server/dev/mobile-sandbox.ts   联调沙箱：真的服务端 + 模拟电脑
 4. **回答要核对提示**：`Answer.prompt` 不是现在这条、或者没有这个选项，回 `promptChanged`（`Engine::answer` 已经这样做）。手机发来的 `Answer` 没带 `prompt` 一律拒绝。
 5. 一条消息加密后不超过服务器的上限（默认 256 KB）：`events` 分页，一次最多 200 条，超长的正文截断。
 6. 收到解不开的消息：确认掉，不处理。
+
+## 打开电脑上的网页
+
+Agent 起的开发服务器（`http://localhost:3000`）在手机上也能看：任务对话里的本机地址点一下，或者在任务的菜单里输入端口，
+在应用内的网页视图里打开。手机的网页视图发出的每个请求都经端到端加密的通道交给电脑，电脑请求它本机的这个端口，
+把响应分段发回；服务器只转发密文。
+
+| `type` | 方向 | 用途 |
+|---|---|---|
+| `http_request { id, port, method, path, headers, body }` | 手机 → 电脑 | 一个请求。只有端口和路径（带查询串），没有主机；`body` 是 base64，最多 96 KB |
+| `http_response { id, part, last, status?, headers?, error?, body }` | 电脑 → 手机 | 响应的一段（每段正文 96 KB），第 0 段带状态码和头，或者错误码（`error.localhost*`）；`last` 是最后一段的序号，可能乱序到达 |
+
+- **只到本机**：电脑只连 `127.0.0.1`（没人听再试 `::1`），`Host` 写 `localhost:端口`；路径必须以 `/` 开头，不跟随重定向，
+  不用系统代理。手机只认 `localhost`、`127.0.0.1`、`0.0.0.0`、`[::1]` 这几种地址，跟重定向也只跟到这几种，别的网站交给系统浏览器。
+- **只有配好对的手机**：能解开消息的才到得了这里。电脑设置 → 手机里可以关掉，**默认开着**：配好对的手机本来就能让 Agent
+  在这台电脑上运行命令，这个开关不多给权限。关掉时回 `localhostOff`。
+- **有上限**：一个响应最多 8 MB，一次最多 6 个请求在跑、32 个在排队（再多回 `localhostBusy`），等本机 20 秒，手机等 30 秒。
+- **不进离线信箱**：这两种消息发送时带 `transient: true`，服务器不存，对方不在线直接回 `{ type: "error", code: "offline", id }`；
+  旧版服务器不认这个字段，照常存进信箱，晚到的响应手机认不出编号，直接忽略。
+- **网页视图**：iOS 用 `WKURLSchemeHandler`，页面地址是 `duolo-local://localhost:端口/…`，相对链接、样式、脚本、图片都走隧道；
+  页面里写死的 `http://localhost:…` 链接点了会换成隧道的地址，但写死的子资源加载不了。Android 照常加载 `http://localhost:端口/…`，
+  在 `shouldInterceptRequest` 里拦下所有发往本机地址的请求；系统不给拦下的请求的正文，表单的 POST 发出去是空的。
+  网页视图处理不了应用给的重定向：网页本身的重定向回一个马上跳转的小页面，子资源的由核心库跟着走（最多 5 次）。
+- **不支持 WebSocket**：开发服务器的热更新连不上，改了代码点刷新。
+- 代码：电脑端 `crates/duolo-link/src/localhost.rs`，手机端 `DuoloKit/Localhost/`、`SyncEngine+Localhost.swift`、`core/Localhost.kt`，
+  界面 `LocalhostView.swift`、`LocalhostScreen.kt`。规则和样例在 `contract/localhost.json`，三端的测试都读它。
 
 ## 和电脑端保持一致
 

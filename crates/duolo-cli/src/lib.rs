@@ -38,10 +38,12 @@ enum Cmd {
         path: PathBuf,
     },
     New {
-        #[arg(required = true)]
+        #[arg(required_unless_present = "issue")]
         prompt: Vec<String>,
         #[arg(short, long)]
         project: Option<String>,
+        #[arg(short, long)]
+        issue: Option<String>,
         #[arg(short, long)]
         writer: Option<String>,
         #[arg(short, long)]
@@ -204,6 +206,7 @@ fn localized_command() -> clap::Command {
             c.about(t("cli.help.new"))
                 .mut_arg("prompt", |a| a.help(t("cli.help.prompt")))
                 .mut_arg("project", |a| a.help(t("cli.help.project")))
+                .mut_arg("issue", |a| a.help(t("cli.help.issue")))
                 .mut_arg("writer", |a| a.help(t("cli.help.writer")))
                 .mut_arg("reviewer", |a| a.help(t("cli.help.reviewer")))
         })
@@ -358,15 +361,24 @@ fn run(cli: Cli) -> Result<()> {
             println!("{}", tf("cli.projectAdded", &[("id", &id)]));
             Ok(())
         }
-        Some(Cmd::New { prompt, project, writer, reviewer }) => {
+        Some(Cmd::New { prompt, project, issue, writer, reviewer }) => {
             let mut engine = open_engine(paths)?;
             let project = match project {
                 Some(id) => known_project(&engine, id)?,
                 None => current_project(&mut engine, &cwd)?,
             };
-            let opts =
+            let mut opts =
                 TaskOptions { writer: writer.map(AgentKind), reviewer: reviewer.map(AgentKind), ..Default::default() };
-            let id = engine.create_task_with(&project, &prompt.join(" "), &opts)?;
+            let mut prompt = prompt.join(" ");
+            if let Some(input) = issue {
+                // 从 issue 建：issue 的内容是需求，命令行上另外写的话接在后面。
+                let repo = engine.repos_of(&project)?.into_iter().next().ok_or(UserError::NoRepository)?;
+                let issue = duolo_engine::issues::fetch(&repo, &input)?;
+                prompt = duolo_engine::issues::with_note(&issue.prompt(), &prompt);
+                opts.repo = Some(repo);
+                opts.issue = Some(issue.reference());
+            }
+            let id = engine.create_task_with(&project, &prompt, &opts)?;
             let task = engine.state().task(id).expect("task was just created");
             println!("{}", tf("cli.taskCreated", &[("id", &id), ("title", &task.title)]));
             println!("  {}", tf("cli.taskBranch", &[("branch", &task.branch)]));

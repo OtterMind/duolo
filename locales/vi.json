@@ -783,5 +783,21 @@
   "site.cliComment": "toàn bộ ứng dụng, qua SSH",
   "site.ctaOther": "Windows · Linux",
   "site.ctaPhone": "iPhone · Android",
-  "site.footerNote": "Không liên kết với Anthropic, OpenAI, Orca hay T3 Code."
+  "site.footerNote": "Không liên kết với Anthropic, OpenAI, Orca hay T3 Code.",
+  "error.ghMissing": "Chưa cài GitHub CLI (gh). Hãy cài từ cli.github.com, chạy gh auth login rồi thử lại.",
+  "error.ghSignedOut": "GitHub CLI chưa đăng nhập. Hãy chạy gh auth login trong terminal rồi thử lại.",
+  "error.notGitHubRepo": "{path} không có remote origin trỏ tới GitHub nên không có issue nào để liệt kê.",
+  "error.invalidIssue": "“{input}” không phải là issue. Hãy nhập số như 123 hoặc #123, hoặc dán liên kết issue.",
+  "error.issueNotFound": "Không tìm thấy issue {issue}, hoặc bạn không có quyền truy cập.",
+  "error.ghFailed": "GitHub CLI bị lỗi: {detail}",
+  "cli.help.issue": "Bắt đầu từ một issue GitHub: số, #123 hoặc liên kết (dùng gh CLI); yêu cầu có thể bỏ trống, nếu có sẽ thành hướng dẫn bổ sung",
+  "issue.fromIssue": "Bắt đầu từ issue GitHub",
+  "issue.search": "Tìm issue, hoặc nhập #123 hay liên kết",
+  "issue.mine": "Giao cho tôi",
+  "issue.all": "Tất cả",
+  "issue.open": "Mở {issue}",
+  "issue.none": "Không có issue nào đang mở.",
+  "issue.noneMine": "Không có issue đang mở nào giao cho bạn. Hãy chuyển sang Tất cả.",
+  "issue.remove": "Không dùng issue này",
+  "issue.openInBrowser": "Mở issue #{number} trên GitHub: {title}"
 }

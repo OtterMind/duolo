@@ -783,5 +783,21 @@
   "site.cliComment": "seluruh aplikasi, lewat SSH",
   "site.ctaOther": "Windows · Linux",
   "site.ctaPhone": "iPhone · Android",
-  "site.footerNote": "Tidak berafiliasi dengan Anthropic, OpenAI, Orca, atau T3 Code."
+  "site.footerNote": "Tidak berafiliasi dengan Anthropic, OpenAI, Orca, atau T3 Code.",
+  "error.ghMissing": "GitHub CLI (gh) belum terpasang. Pasang dari cli.github.com, jalankan gh auth login, lalu coba lagi.",
+  "error.ghSignedOut": "GitHub CLI belum masuk. Jalankan gh auth login di terminal, lalu coba lagi.",
+  "error.notGitHubRepo": "{path} tidak punya remote origin di GitHub, jadi tidak ada issue untuk ditampilkan.",
+  "error.invalidIssue": "“{input}” bukan issue. Masukkan nomor seperti 123 atau #123, atau tempel tautan issue.",
+  "error.issueNotFound": "Issue {issue} tidak ditemukan, atau kamu tidak punya akses.",
+  "error.ghFailed": "GitHub CLI gagal: {detail}",
+  "cli.help.issue": "Mulai dari issue GitHub: nomor, #123, atau tautan (memakai gh CLI); permintaan opsional dan ditambahkan sebagai instruksi tambahan",
+  "issue.fromIssue": "Mulai dari issue GitHub",
+  "issue.search": "Cari issue, atau masukkan #123 atau tautan",
+  "issue.mine": "Ditugaskan ke saya",
+  "issue.all": "Semua",
+  "issue.open": "Buka {issue}",
+  "issue.none": "Tidak ada issue yang terbuka.",
+  "issue.noneMine": "Tidak ada issue terbuka yang ditugaskan ke kamu. Beralih ke Semua.",
+  "issue.remove": "Jangan pakai issue ini",
+  "issue.openInBrowser": "Buka issue #{number} di GitHub: {title}"
 }

@@ -254,6 +254,11 @@ pub fn repo_name_from_url(url: &str) -> Option<String> {
     (!name.is_empty()).then(|| name.to_string())
 }
 
+/// 远端 `name` 的地址；没有这个远端时为 None。
+pub fn remote_url(repo: &Path, name: &str) -> Option<String> {
+    git(repo, &["remote", "get-url", name]).ok().filter(|url| !url.is_empty())
+}
+
 /// 文件的身份：同一个目录不管路径怎么写（大小写、符号链接）都一样。
 /// macOS / Linux 用设备号和 inode。
 #[cfg(unix)]

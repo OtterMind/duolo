@@ -10,8 +10,8 @@ use duolo_core::hook::HOOK_DIR_ENV;
 use duolo_core::process::OneShot;
 use duolo_core::text::{derive_title, now_secs, slug};
 use duolo_core::{
-    AgentKey, AgentKind, AgentRole, AgentSpec, Config, EventKind, Paths, Project, ProjectId, Review, Settings, Stamp,
-    State, Store, Surface, Task, TaskId, UserError, Verdict,
+    AgentKey, AgentKind, AgentRole, AgentSpec, Config, EventKind, IssueRef, Paths, Project, ProjectId, Review,
+    Settings, Stamp, State, Store, Surface, Task, TaskId, UserError, Verdict,
 };
 use duolo_git::DiffStat;
 use duolo_pty::{OutputHook, OutputSink, Rules, Session, SessionSpec, Size};
@@ -41,6 +41,8 @@ pub struct TaskOptions {
     pub reviewer: Option<AgentKind>,
     /// 写代码的 Agent 在终端里还是聊天模式下运行，默认和上次一样。选了的记下来，下次照着用。
     pub surface: Option<Surface>,
+    /// 从哪个 GitHub issue 建的：记在任务上，没自己定分支名时分支名带上 issue 编号（见 [`crate::issues`]）。
+    pub issue: Option<IssueRef>,
 }
 
 /// 关闭任务的结果。
@@ -533,14 +535,19 @@ impl Engine {
         // 先占住编号再建 worktree，别的进程不会拿到同一个。
         let id = self.update(|state| Ok(state.allocate_task_id()))?;
         let title = derive_title(prompt);
+        // 自动起的名字：从 issue 建的带上 issue 编号（`duolo/<编号>-issue-123-<标题>`），否则按需求。
+        let auto = match &opts.issue {
+            Some(issue) => crate::issues::branch_label(issue),
+            None => slug(&title),
+        };
         let branch = match chosen {
             Some(name) => name.to_string(),
-            None => duolo_git::unique_branch(&repo, &format!("duolo/{}-{}", id, slug(&title))),
+            None => duolo_git::unique_branch(&repo, &format!("duolo/{id}-{auto}")),
         };
-        // 工作目录名：自己定了分支名时取分支名的最后一段，否则按需求。
+        // 工作目录名：自己定了分支名时取分支名的最后一段，否则和自动起的分支名一样。
         let label = match chosen {
             Some(_) => slug(branch.rsplit('/').next().unwrap_or(&branch)),
-            None => slug(&title),
+            None => auto,
         };
         let worktree = self.paths.worktrees().join(&project.id.0).join(format!("{id}-{label}"));
         let mut writer = AgentSpec::new(0, writer, AgentRole::Writer);
@@ -564,6 +571,7 @@ impl Engine {
             retired: Vec::new(),
             forked_from: None,
             automation: None,
+            issue: opts.issue.clone(),
         };
         Ok(NewTask { task, repo, like: None })
     }
@@ -1758,6 +1766,25 @@ mod tests {
         engine.close_task(id).unwrap();
         assert!(!task.worktree.exists());
         assert!(duolo_git::branch_exists(&web, "feat/csv-export"), "关闭任务保留分支");
+    }
+
+    #[test]
+    fn task_from_issue_remembers_it() {
+        let (_dir, mut engine, project) = engine_with_repo();
+        let issue =
+            IssueRef { number: 12, url: "https://github.com/acme/shop/issues/12".into(), title: "Login loops".into() };
+        let opts = TaskOptions { issue: Some(issue.clone()), ..TaskOptions::default() };
+        let id = engine.create_task_with(&project, "Login loops (#12)\n\nGitHub issue: …", &opts).unwrap();
+        let task = engine.state().task(id).unwrap();
+        assert_eq!(task.branch, format!("duolo/{id}-issue-12-login-loops"));
+        assert_eq!(task.title, "Login loops (#12)");
+        assert_eq!(task.issue.as_ref(), Some(&issue));
+        assert!(task.worktree.ends_with(format!("{id}-issue-12-login-loops")));
+
+        // 自己定了分支名就用自己的。
+        let opts = TaskOptions { branch: Some("fix/login".into()), ..opts };
+        let id = engine.create_task_with(&project, "Login loops (#12)", &opts).unwrap();
+        assert_eq!(engine.state().task(id).unwrap().branch, "fix/login");
     }
 
     #[test]

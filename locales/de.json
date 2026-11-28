@@ -783,5 +783,21 @@
   "site.cliComment": "die ganze App, über SSH",
   "site.ctaOther": "Windows · Linux",
   "site.ctaPhone": "iPhone · Android",
-  "site.footerNote": "Nicht verbunden mit Anthropic, OpenAI, Orca oder T3 Code."
+  "site.footerNote": "Nicht verbunden mit Anthropic, OpenAI, Orca oder T3 Code.",
+  "error.ghMissing": "Die GitHub CLI (gh) ist nicht installiert. Installiere sie von cli.github.com, führe gh auth login aus und versuche es erneut.",
+  "error.ghSignedOut": "Die GitHub CLI ist nicht angemeldet. Führe gh auth login in einem Terminal aus und versuche es erneut.",
+  "error.notGitHubRepo": "{path} hat keinen origin-Remote auf GitHub, daher gibt es keine Issues zum Anzeigen.",
+  "error.invalidIssue": "„{input}“ ist kein Issue. Gib eine Nummer wie 123 oder #123 ein oder füge einen Issue-Link ein.",
+  "error.issueNotFound": "Issue {issue} wurde nicht gefunden oder du hast keinen Zugriff darauf.",
+  "error.ghFailed": "Die GitHub CLI ist fehlgeschlagen: {detail}",
+  "cli.help.issue": "Von einem GitHub-Issue ausgehen: Nummer, #123 oder Link (nutzt die gh CLI); die Anfrage ist optional und wird als zusätzliche Anweisung angehängt",
+  "issue.fromIssue": "Von einem GitHub-Issue ausgehen",
+  "issue.search": "Issues suchen oder #123 bzw. einen Link eingeben",
+  "issue.mine": "Mir zugewiesen",
+  "issue.all": "Alle",
+  "issue.open": "{issue} öffnen",
+  "issue.none": "Keine offenen Issues.",
+  "issue.noneMine": "Dir sind keine offenen Issues zugewiesen. Wechsle zu Alle.",
+  "issue.remove": "Dieses Issue nicht verwenden",
+  "issue.openInBrowser": "Issue #{number} auf GitHub öffnen: {title}"
 }

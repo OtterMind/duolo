@@ -783,5 +783,21 @@
   "site.cliComment": "アプリ全体を SSH 越しに",
   "site.ctaOther": "Windows · Linux",
   "site.ctaPhone": "iPhone · Android",
-  "site.footerNote": "Anthropic、OpenAI、Orca、T3 Code とは提携していません。"
+  "site.footerNote": "Anthropic、OpenAI、Orca、T3 Code とは提携していません。",
+  "error.ghMissing": "GitHub CLI（gh）がインストールされていません。cli.github.com からインストールし、gh auth login を実行してからもう一度お試しください。",
+  "error.ghSignedOut": "GitHub CLI にログインしていません。ターミナルで gh auth login を実行してからもう一度お試しください。",
+  "error.notGitHubRepo": "{path} には GitHub を指す origin リモートがないため、Issue を表示できません。",
+  "error.invalidIssue": "「{input}」は Issue ではありません。123 や #123 のような番号を入力するか、Issue のリンクを貼り付けてください。",
+  "error.issueNotFound": "Issue {issue} が見つからないか、アクセス権がありません。",
+  "error.ghFailed": "GitHub CLI でエラーが発生しました：{detail}",
+  "cli.help.issue": "GitHub Issue からタスクを作成：番号、#123 またはリンク（gh CLI を使用）。依頼内容は省略可能で、書いた場合は追加の指示になります",
+  "issue.fromIssue": "GitHub Issue から作成",
+  "issue.search": "Issue を検索、または #123 やリンクを入力",
+  "issue.mine": "自分の担当",
+  "issue.all": "すべて",
+  "issue.open": "{issue} を開く",
+  "issue.none": "オープンな Issue はありません。",
+  "issue.noneMine": "あなたが担当のオープンな Issue はありません。「すべて」に切り替えてください。",
+  "issue.remove": "この Issue を使わない",
+  "issue.openInBrowser": "GitHub で Issue #{number} を開く：{title}"
 }

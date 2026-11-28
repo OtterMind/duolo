@@ -783,5 +783,21 @@
   "site.cliComment": "tüm uygulama, SSH üzerinden",
   "site.ctaOther": "Windows · Linux",
   "site.ctaPhone": "iPhone · Android",
-  "site.footerNote": "Anthropic, OpenAI, Orca veya T3 Code ile bağlantılı değildir."
+  "site.footerNote": "Anthropic, OpenAI, Orca veya T3 Code ile bağlantılı değildir.",
+  "error.ghMissing": "GitHub CLI (gh) yüklü değil. cli.github.com adresinden yükleyin, gh auth login komutunu çalıştırın ve tekrar deneyin.",
+  "error.ghSignedOut": "GitHub CLI'da oturum açılmamış. Bir terminalde gh auth login komutunu çalıştırın ve tekrar deneyin.",
+  "error.notGitHubRepo": "{path} için GitHub'da origin adlı bir uzak depo yok, bu yüzden listelenecek issue yok.",
+  "error.invalidIssue": "“{input}” bir issue değil. 123 veya #123 gibi bir numara girin ya da issue bağlantısı yapıştırın.",
+  "error.issueNotFound": "{issue} issue'su bulunamadı ya da erişim izniniz yok.",
+  "error.ghFailed": "GitHub CLI başarısız oldu: {detail}",
+  "cli.help.issue": "Bir GitHub issue'sundan başla: numara, #123 veya bağlantı (gh CLI kullanılır); istek isteğe bağlıdır, yazılırsa ek talimat olarak eklenir",
+  "issue.fromIssue": "GitHub issue'sundan başla",
+  "issue.search": "Issue ara ya da #123 veya bağlantı gir",
+  "issue.mine": "Bana atananlar",
+  "issue.all": "Tümü",
+  "issue.open": "{issue} aç",
+  "issue.none": "Açık issue yok.",
+  "issue.noneMine": "Size atanmış açık issue yok. Tümü'ne geçin.",
+  "issue.remove": "Bu issue'yu kullanma",
+  "issue.openInBrowser": "#{number} issue'sunu GitHub'da aç: {title}"
 }

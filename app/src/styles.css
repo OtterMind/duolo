@@ -2800,3 +2800,60 @@ body.is-dragging-pane * {
   display: inline-flex;
   color: var(--dim);
 }
+
+/* 从 GitHub issue 建任务 */
+
+.issue-anchor > .dropdown {
+  left: auto;
+  right: 0;
+  width: min(460px, calc(100vw - 48px));
+}
+.issue-anchor .menu-search .segmented {
+  margin-right: 0;
+}
+.text-seg {
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 5px;
+  color: var(--dim);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+.text-seg.is-on {
+  background: var(--active);
+  color: var(--text);
+}
+.issue-open {
+  color: #3fb950;
+}
+.issue-error {
+  white-space: normal;
+  line-height: 1.45;
+}
+.issue-chip {
+  max-width: 260px;
+  padding-right: 3px;
+}
+.chip-x {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  color: var(--dim);
+}
+.chip-x:hover {
+  background: #3a3a3a;
+  color: var(--text);
+}
+.topbar-issue {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  font: 11.5px var(--mono);
+  color: var(--dim);
+}
+.topbar-issue:hover {
+  color: var(--text);
+}

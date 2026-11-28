@@ -6,11 +6,12 @@ use std::time::{Duration, Instant};
 
 use duolo_core::{AgentKey, AgentKind, AutomationId, Command, CommandResult, ProjectId, TaskEvent, TaskId};
 use duolo_core::{Settings, Surface, UserError, VoiceConfig};
-use duolo_engine::{automation, check_environment, ops, AutomationDraft, Size, TaskOptions};
+use duolo_engine::{automation, check_environment, issues, ops, AutomationDraft, Size, TaskOptions};
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Manager, State};
 
 use crate::view::{self, CheckView, DiffView, PluginView, ReleaseView, Snapshot, UpdatesView};
+use crate::view::{IssueDraftView, IssueSummaryView, IssueView};
 use crate::{AppState, Res};
 
 /// 在后台线程里做费时间的事。
@@ -73,6 +74,7 @@ pub async fn create_task(
     writer: Option<String>,
     reviewer: Option<String>,
     surface: Option<String>,
+    issue: Option<IssueView>,
 ) -> Res<u64> {
     let opts = TaskOptions {
         repo: repo.map(PathBuf::from),
@@ -81,10 +83,26 @@ pub async fn create_task(
         writer: writer.map(AgentKind),
         reviewer: reviewer.map(AgentKind),
         surface: surface.map(|s| if s == "chat" { Surface::Chat } else { Surface::Terminal }),
+        issue: issue.map(Into::into),
     };
     blocking(app, move |state| ops::create_task(&state.engine, &ProjectId(project), &prompt, &opts))
         .await
         .map(|id| id.0)
+}
+
+/// 仓库（`origin` 在 GitHub 上）打开着的 issue，用 `gh` 取，要联网。`mine` 只要分配给自己的。
+#[tauri::command]
+pub async fn github_issues(repo: String, search: String, mine: bool) -> Res<Vec<IssueSummaryView>> {
+    let list =
+        tauri::async_runtime::spawn_blocking(move || issues::list(&PathBuf::from(repo), &search, mine)).await??;
+    Ok(list.into_iter().map(Into::into).collect())
+}
+
+/// 读一个 issue（编号、`#123` 或链接），拼好需求。
+#[tauri::command]
+pub async fn github_issue(repo: String, issue: String) -> Res<IssueDraftView> {
+    let issue = tauri::async_runtime::spawn_blocking(move || issues::fetch(&PathBuf::from(repo), &issue)).await??;
+    Ok(issue.into())
 }
 
 /// 任务第 `after` 条之后的事件（`after` 为 0 时是全部）。新事件通过 `task-events` 推送。

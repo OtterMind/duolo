@@ -818,5 +818,20 @@
   "issue.none": "没有打开着的 issue。",
   "issue.noneMine": "没有分配给你的打开着的 issue，可以切到“全部”。",
   "issue.remove": "不用这个 issue",
-  "issue.openInBrowser": "在 GitHub 上打开 issue #{number}：{title}"
+  "issue.openInBrowser": "在 GitHub 上打开 issue #{number}：{title}",
+  "settings.notifications": "通知",
+  "settings.notifyNeedsYou": "任务等你处理时",
+  "settings.notifyNeedsYouHint": "要你确认、回答问题，或者出错停下了",
+  "settings.notifyDone": "任务做完时",
+  "settings.notifyDoneHint": "写完了，或者审完了。正在看的任务不发。",
+  "settings.notifyDenied": "系统设置里关掉了 Duolo 的通知。",
+  "settings.notifyTurnOn": "打开",
+  "notify.needsYou": "{agent} 在等你确认或回答。",
+  "notify.crashed": "{agent} 出错停下了。",
+  "notify.written": "{agent} 做完了，看看结果或者交代下一步。",
+  "notify.passed": "{agent} 审完了：通过。",
+  "notify.issues": "{agent} 审出了要改的问题：{count} 个",
+  "notify.reviewFailed": "{agent} 的审阅失败了。",
+  "notify.reviewed": "{agent} 审完了。",
+  "notify.open": "打开"
 }

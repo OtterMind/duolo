@@ -2,7 +2,15 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Info, Mic, SlidersHorizontal, Smartphone, TriangleAlert, UserRound, X } from "lucide-react";
 
 import { LOCALES, useI18n, type LanguagePref } from "../i18n";
-import { api, type Check, type FnKeyStatus, type Surface, type Updates, type VoiceSettings } from "../lib/api";
+import {
+  api,
+  type Check,
+  type FnKeyStatus,
+  type NotificationSettings,
+  type Surface,
+  type Updates,
+  type VoiceSettings,
+} from "../lib/api";
 import { agentOptions, defaultChoice, rememberChoice } from "../lib/agents";
 import { isMac, TALK_KEY } from "../lib/platform";
 import { allPlugins } from "../lib/plugins";
@@ -213,6 +221,56 @@ function General({ env, onError }: { env: Check[] | null; onError(err: unknown):
             {defaults && options(defaults.reviewer, (id) => allPlugins().find((p) => p.id === id)?.reviews ?? true)}
           </select>
         </label>
+      </div>
+      <Notifications onError={onError} />
+    </>
+  );
+}
+
+/** 系统通知的开关：任务等你处理、做完时提醒（规则见 `crates/duolo-engine/src/notify.rs`）。 */
+function Notifications({ onError }: { onError(err: unknown): void }) {
+  const { t } = useI18n();
+  const [settings, setSettings] = useState<NotificationSettings | null>(null);
+
+  useEffect(() => {
+    api.notificationSettings().then(setSettings, onError);
+  }, [onError]);
+
+  const save = (next: NotificationSettings) => {
+    setSettings(next);
+    api.setNotificationSettings({ needsYou: next.needsYou, done: next.done }).catch(onError);
+  };
+  const toggle = (key: "needsYou" | "done", label: string, hint: string) => (
+    <label className="settings-row">
+      <span className="grow">
+        {label}
+        <span className="settings-hint">{hint}</span>
+      </span>
+      <input
+        type="checkbox"
+        className="switch"
+        checked={settings?.[key] ?? false}
+        disabled={!settings}
+        onChange={(e) => settings && save({ ...settings, [key]: e.target.checked })}
+      />
+    </label>
+  );
+
+  return (
+    <>
+      <div className="settings-group-title">{t("settings.notifications")}</div>
+      {settings?.permission === "denied" && (
+        <div className="settings-note">
+          <TriangleAlert size={13} strokeWidth={1.75} />
+          <span className="grow">{t("settings.notifyDenied")}</span>
+          <button className="link-btn" onClick={() => void api.openSystemSettings("notifications")}>
+            {t("settings.notifyTurnOn")}
+          </button>
+        </div>
+      )}
+      <div className="settings-card">
+        {toggle("needsYou", t("settings.notifyNeedsYou"), t("settings.notifyNeedsYouHint"))}
+        {toggle("done", t("settings.notifyDone"), t("settings.notifyDoneHint"))}
       </div>
     </>
   );

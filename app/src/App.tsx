@@ -665,6 +665,18 @@ export function App() {
     };
   }, []);
 
+  // 系统通知：正在看的任务不发；点了通知切到那个任务。
+  const viewing = panes.map((p) => p.task.id).join(",");
+  useEffect(() => {
+    void api.setViewing(viewing ? viewing.split(",").map(Number) : []).catch(() => {});
+  }, [viewing]);
+  const openTaskRef = useRef(openTask);
+  openTaskRef.current = openTask;
+  useEffect(() => {
+    const unlisten = listen<number>("open-task", (e) => openTaskRef.current(e.payload));
+    return () => void unlisten.then((f) => f());
+  }, []);
+
   // `duolo <目录>` 打开的项目，以及拖进窗口的文件夹：交给最新的 addProject 处理。
   const addProjectRef = useRef(addProject);
   addProjectRef.current = addProject;

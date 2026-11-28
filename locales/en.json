@@ -818,5 +818,20 @@
   "issue.none": "No open issues found.",
   "issue.noneMine": "No open issues are assigned to you. Switch to All.",
   "issue.remove": "Don't use this issue",
-  "issue.openInBrowser": "Open issue #{number} on GitHub: {title}"
+  "issue.openInBrowser": "Open issue #{number} on GitHub: {title}",
+  "settings.notifications": "Notifications",
+  "settings.notifyNeedsYou": "When a task needs you",
+  "settings.notifyNeedsYouHint": "Asks you to confirm or answer, or stops with an error",
+  "settings.notifyDone": "When a task is done",
+  "settings.notifyDoneHint": "Finished writing, or a review is done. Nothing is sent for the task you're looking at.",
+  "settings.notifyDenied": "Notifications for Duolo are turned off in System Settings.",
+  "settings.notifyTurnOn": "Turn On",
+  "notify.needsYou": "{agent} is waiting for you to confirm or answer.",
+  "notify.crashed": "{agent} stopped with an error.",
+  "notify.written": "{agent} is done. Take a look or send the next step.",
+  "notify.passed": "{agent} reviewed the changes: passed.",
+  "notify.issues": "{agent} found issues to fix: {count}",
+  "notify.reviewFailed": "The review by {agent} failed.",
+  "notify.reviewed": "{agent} finished the review.",
+  "notify.open": "Open"
 }

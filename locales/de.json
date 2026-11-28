@@ -818,5 +818,20 @@
   "issue.none": "Keine offenen Issues.",
   "issue.noneMine": "Dir sind keine offenen Issues zugewiesen. Wechsle zu Alle.",
   "issue.remove": "Dieses Issue nicht verwenden",
-  "issue.openInBrowser": "Issue #{number} auf GitHub öffnen: {title}"
+  "issue.openInBrowser": "Issue #{number} auf GitHub öffnen: {title}",
+  "settings.notifications": "Mitteilungen",
+  "settings.notifyNeedsYou": "Wenn eine Aufgabe dich braucht",
+  "settings.notifyNeedsYouHint": "Bittet um Bestätigung oder Antwort oder stoppt mit einem Fehler",
+  "settings.notifyDone": "Wenn eine Aufgabe fertig ist",
+  "settings.notifyDoneHint": "Fertig geschrieben oder Review abgeschlossen. Für die Aufgabe, die du gerade ansiehst, kommt nichts.",
+  "settings.notifyDenied": "Mitteilungen für Duolo sind in den Systemeinstellungen ausgeschaltet.",
+  "settings.notifyTurnOn": "Einschalten",
+  "notify.needsYou": "{agent} wartet auf deine Bestätigung oder Antwort.",
+  "notify.crashed": "{agent} wurde mit einem Fehler beendet.",
+  "notify.written": "{agent} ist fertig. Sieh dir das Ergebnis an oder schick den nächsten Schritt.",
+  "notify.passed": "{agent} hat die Änderungen geprüft: bestanden.",
+  "notify.issues": "{agent} hat Probleme gefunden: {count}",
+  "notify.reviewFailed": "Das Review von {agent} ist fehlgeschlagen.",
+  "notify.reviewed": "{agent} hat das Review abgeschlossen.",
+  "notify.open": "Öffnen"
 }

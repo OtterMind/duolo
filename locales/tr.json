@@ -818,5 +818,20 @@
   "issue.none": "Açık issue yok.",
   "issue.noneMine": "Size atanmış açık issue yok. Tümü'ne geçin.",
   "issue.remove": "Bu issue'yu kullanma",
-  "issue.openInBrowser": "#{number} issue'sunu GitHub'da aç: {title}"
+  "issue.openInBrowser": "#{number} issue'sunu GitHub'da aç: {title}",
+  "settings.notifications": "Bildirimler",
+  "settings.notifyNeedsYou": "Bir görev seni beklediğinde",
+  "settings.notifyNeedsYouHint": "Onay ya da yanıt istiyor veya bir hatayla durdu",
+  "settings.notifyDone": "Bir görev bittiğinde",
+  "settings.notifyDoneHint": "Yazmayı bitirdi ya da inceleme tamamlandı. Baktığın görev için bildirim gelmez.",
+  "settings.notifyDenied": "Duolo bildirimleri Sistem Ayarları'nda kapalı.",
+  "settings.notifyTurnOn": "Aç",
+  "notify.needsYou": "{agent} onaylamanı ya da yanıtlamanı bekliyor.",
+  "notify.crashed": "{agent} bir hatayla durdu.",
+  "notify.written": "{agent} bitirdi. Sonuca bak ya da sonraki adımı gönder.",
+  "notify.passed": "{agent} değişiklikleri inceledi: geçti.",
+  "notify.issues": "{agent} düzeltilecek sorunlar buldu: {count}",
+  "notify.reviewFailed": "{agent} incelemesi başarısız oldu.",
+  "notify.reviewed": "{agent} incelemeyi bitirdi.",
+  "notify.open": "Aç"
 }

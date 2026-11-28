@@ -818,5 +818,20 @@
   "issue.none": "열린 이슈가 없습니다.",
   "issue.noneMine": "나에게 할당된 열린 이슈가 없습니다. 전체로 바꿔 보세요.",
   "issue.remove": "이 이슈 사용 안 함",
-  "issue.openInBrowser": "GitHub에서 이슈 #{number} 열기: {title}"
+  "issue.openInBrowser": "GitHub에서 이슈 #{number} 열기: {title}",
+  "settings.notifications": "알림",
+  "settings.notifyNeedsYou": "작업이 나를 기다릴 때",
+  "settings.notifyNeedsYouHint": "확인이나 답변을 요청하거나 오류로 멈췄을 때",
+  "settings.notifyDone": "작업이 끝났을 때",
+  "settings.notifyDoneHint": "작성이 끝났거나 리뷰가 끝났을 때. 보고 있는 작업은 알리지 않습니다.",
+  "settings.notifyDenied": "시스템 설정에서 Duolo 알림이 꺼져 있습니다.",
+  "settings.notifyTurnOn": "켜기",
+  "notify.needsYou": "{agent}이(가) 확인이나 답변을 기다리고 있습니다.",
+  "notify.crashed": "{agent}이(가) 오류로 멈췄습니다.",
+  "notify.written": "{agent}이(가) 작업을 마쳤습니다. 결과를 보거나 다음 단계를 보내세요.",
+  "notify.passed": "{agent} 리뷰 결과: 통과.",
+  "notify.issues": "{agent}이(가) 고칠 문제를 찾았습니다: {count}개",
+  "notify.reviewFailed": "{agent}의 리뷰가 실패했습니다.",
+  "notify.reviewed": "{agent}이(가) 리뷰를 마쳤습니다.",
+  "notify.open": "열기"
 }

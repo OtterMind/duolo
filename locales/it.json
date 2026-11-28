@@ -818,5 +818,20 @@
   "issue.none": "Nessuna issue aperta.",
   "issue.noneMine": "Non hai issue aperte assegnate. Passa a Tutte.",
   "issue.remove": "Non usare questa issue",
-  "issue.openInBrowser": "Apri la issue #{number} su GitHub: {title}"
+  "issue.openInBrowser": "Apri la issue #{number} su GitHub: {title}",
+  "settings.notifications": "Notifiche",
+  "settings.notifyNeedsYou": "Quando un'attività ha bisogno di te",
+  "settings.notifyNeedsYouHint": "Ti chiede di confermare o rispondere, oppure si ferma per un errore",
+  "settings.notifyDone": "Quando un'attività è finita",
+  "settings.notifyDoneHint": "Ha finito di scrivere o la revisione è terminata. Niente per l'attività che stai guardando.",
+  "settings.notifyDenied": "Le notifiche di Duolo sono disattivate in Impostazioni di Sistema.",
+  "settings.notifyTurnOn": "Attiva",
+  "notify.needsYou": "{agent} aspetta che tu confermi o risponda.",
+  "notify.crashed": "{agent} si è fermato per un errore.",
+  "notify.written": "{agent} ha finito. Dai un'occhiata o indica il prossimo passo.",
+  "notify.passed": "{agent} ha revisionato le modifiche: approvate.",
+  "notify.issues": "{agent} ha trovato problemi da correggere: {count}",
+  "notify.reviewFailed": "La revisione di {agent} non è riuscita.",
+  "notify.reviewed": "{agent} ha finito la revisione.",
+  "notify.open": "Apri"
 }

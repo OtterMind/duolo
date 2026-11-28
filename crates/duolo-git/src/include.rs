@@ -72,7 +72,7 @@ pub fn ignored_to_copy(repo: &Path) -> Result<Vec<PathBuf>> {
     let mut budget = WALK_BUDGET;
     for entry in listed.split('\0').filter(|e| !e.is_empty()) {
         match entry.strip_suffix('/') {
-            Some(dir) if rules.includes(dir, true) => collect_all(repo, dir, &mut found),
+            Some(dir) if rules.includes(dir, true) => collect_all(repo, dir, &rules, &mut found),
             Some(dir) if !is_heavy(dir) => search(repo, dir, &rules, &mut found, &mut budget),
             Some(_) => {}
             None if rules.includes(entry, false) => found.push(PathBuf::from(entry)),
@@ -89,15 +89,20 @@ fn is_heavy(rel: &str) -> bool {
     rel.rsplit('/').next().is_some_and(|name| HEAVY_DIRS.contains(&name))
 }
 
-/// 规则点名的目录：里面的文件全带上。
-fn collect_all(repo: &Path, rel: &str, found: &mut Vec<PathBuf>) {
+/// 规则点名的目录：里面的文件都带上，规则里单独排除的除外。
+fn collect_all(repo: &Path, rel: &str, rules: &Rules, found: &mut Vec<PathBuf>) {
     let Ok(entries) = std::fs::read_dir(repo.join(rel)) else { return };
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
         let child = format!("{rel}/{name}");
         match entry.file_type() {
-            Ok(kind) if kind.is_dir() => collect_all(repo, &child, found),
-            Ok(_) => found.push(PathBuf::from(child)),
+            Ok(kind) if kind.is_dir() => {
+                if rules.includes(&child, true) {
+                    collect_all(repo, &child, rules, found);
+                }
+            }
+            Ok(_) if rules.includes(&child, false) => found.push(PathBuf::from(child)),
+            Ok(_) => {}
             Err(_) => {}
         }
     }
@@ -116,7 +121,7 @@ fn search(repo: &Path, rel: &str, rules: &Rules, found: &mut Vec<PathBuf>, budge
         match entry.file_type() {
             Ok(kind) if kind.is_dir() => {
                 if rules.includes(&child, true) {
-                    collect_all(repo, &child, found);
+                    collect_all(repo, &child, rules, found);
                 } else if !HEAVY_DIRS.contains(&name.as_str()) {
                     search(repo, &child, rules, found, budget);
                 }
@@ -191,16 +196,20 @@ impl Rules {
         })
     }
 
-    /// `rel`（相对仓库根目录）要不要带。和 gitignore 一样，上层目录配上了，里面的都算。
+    /// `rel`（相对仓库根目录）要不要带。配上自己的规则说了算；没有配上的，跟最近一层配上了的上层目录走，
+    /// 所以 `secrets/` 带上整个目录时，`!secrets/key.pem` 还能把里面的一个排除掉。
     fn includes(&self, rel: &str, is_dir: bool) -> bool {
-        let mut at = 0;
-        while let Some(i) = rel[at..].find('/') {
-            if self.decide(&rel[..at + i], true) == Some(true) {
-                return true;
-            }
-            at += i + 1;
+        if let Some(decided) = self.decide(rel, is_dir) {
+            return decided;
         }
-        self.decide(rel, is_dir) == Some(true)
+        let mut dir = rel;
+        while let Some(at) = dir.rfind('/') {
+            dir = &dir[..at];
+            if let Some(decided) = self.decide(dir, true) {
+                return decided;
+            }
+        }
+        false
     }
 }
 
@@ -329,6 +338,9 @@ mod tests {
             [".env", "debug.log", "secrets/api.json", "secrets/nested/.env"]
         );
 
+        write(&repo.join(INCLUDE_FILE), "secrets/\n!secrets/api.json\n");
+        assert_eq!(sorted(ignored_to_copy(&repo).unwrap()), ["secrets/nested/.env"], "点名的目录里排除一个文件");
+
         write(&repo.join(INCLUDE_FILE), "/apps/**/.env.*\nnode_modules/\n");
         let found = sorted(ignored_to_copy(&repo).unwrap());
         assert_eq!(found, ["apps/web/.env.development", "node_modules/pkg/.env", "node_modules/pkg/index.js"]);
@@ -363,5 +375,9 @@ mod tests {
         assert!(r.includes("ac1", false) && r.includes("bcd", false) && !r.includes("cc1", false));
         assert!(r.includes("build", true) && !r.includes("build", false), "/ 结尾只配目录");
         assert!(r.includes("build/out.js", false), "目录配上了，里面的都算");
+        let r = rules("secrets/\n!secrets/key.pem\n!secrets/old/\n");
+        assert!(r.includes("secrets/api.json", false) && r.includes("secrets/a/b.json", false));
+        assert!(!r.includes("secrets/key.pem", false), "带上的目录里还能排除一个文件");
+        assert!(!r.includes("secrets/old", true) && !r.includes("secrets/old/x", false), "也能排除一个子目录");
     }
 }

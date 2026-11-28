@@ -31,6 +31,11 @@
   里面有嵌套仓库，或者子模块有改动、没推送的提交、暂存（git 存不下它们的内容）时报 `nestedRepo`；文件一直在变时报 `stillChanging`。
   `assume-unchanged` / `skip-worktree` 藏起来的改动、rebase 自动暂存的改动也会保存。被 git 忽略的文件会删除，确认框里说明了。
   目录已经不是 worktree（主仓库没了）时不删，告诉用户留在哪里。
+- **合并进基准分支**（`duolo_git::merge_into_base`，任务页的"改动"面板和 `duolo merge`）：基准分支检出在用户自己的工作目录里，
+  先查一遍再动：那里有未提交的改动（包括 `assume-unchanged` 藏起来的）、正在合并或 rebase、合并要新建的文件已经在那里
+  （没加进 git 的或被忽略的，git 会直接盖掉被忽略的）、`git merge-tree` 试合并有冲突，任何一项都什么不改、报错说明。
+  不能快进时先问用户要不要建合并提交。基准分支没检出在任何地方时不碰工作目录，在 git 里算好再 `update-ref`（带原来的值）。
+  看改动（`duolo_git::changed_files` / `file_diff`）用临时暂存区写出 worktree 现在的 tree 对象来比，不动暂存区。
 
 ## 不卡住、不留尾巴
 

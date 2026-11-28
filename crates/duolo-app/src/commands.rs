@@ -560,6 +560,66 @@ pub async fn diff_stat(app: AppHandle, task: u64) -> Res<Option<DiffView>> {
     .await
 }
 
+/// 任务改了哪些文件（包括没提交的改动和新文件）。
+#[tauri::command]
+pub async fn task_changes(app: AppHandle, task: u64) -> Res<view::ChangesView> {
+    blocking(app, move |state| ops::task_changes(&state.engine, TaskId(task)).map(Into::into)).await
+}
+
+/// 一个文件的 diff，`from` / `to` 是 `task_changes` 给的。
+#[tauri::command]
+pub async fn file_diff(
+    app: AppHandle,
+    task: u64,
+    from: String,
+    to: String,
+    path: String,
+    old_path: Option<String>,
+) -> Res<view::FileDiffView> {
+    blocking(app, move |state| {
+        ops::task_file_diff(&state.engine, TaskId(task), &from, &to, &path, old_path.as_deref()).map(Into::into)
+    })
+    .await
+}
+
+/// 把 diff 上的留言发给写代码的 Agent。
+#[tauri::command]
+pub fn send_comments(state: State<'_, AppState>, task: u64, comments: Vec<duolo_engine::LineComment>) -> Res<()> {
+    Ok(state.engine().send_comments(TaskId(task), &comments)?)
+}
+
+/// 提交没提交的改动，把任务的分支合并进基准分支。不能快进时 `merge_commit` 为 true 才建合并提交。
+#[tauri::command]
+pub async fn merge_task(app: AppHandle, task: u64, message: String, merge_commit: bool) -> Res<view::MergedView> {
+    blocking(app, move |state| {
+        let result = ops::merge_task(&state.engine, TaskId(task), &message, merge_commit)?;
+        Ok(view::MergedView {
+            base: result.merged.base,
+            commit: result.merged.commit,
+            fast_forward: result.merged.fast_forward,
+            committed: result.committed,
+            worktree: result.merged.worktree.map(|p| p.display().to_string()),
+        })
+    })
+    .await
+}
+
+/// 提交没提交的改动，推送任务的分支，用 `gh` 创建 PR。
+#[tauri::command]
+pub async fn create_pr(
+    app: AppHandle,
+    task: u64,
+    message: String,
+    title: String,
+    body: String,
+) -> Res<view::PullRequestView> {
+    blocking(app, move |state| {
+        let pr = ops::pull_request(&state.engine, TaskId(task), &message, &title, &body)?;
+        Ok(view::PullRequestView { url: pr.url, existed: pr.existed })
+    })
+    .await
+}
+
 /// 在系统的文件管理器里打开目录。
 #[tauri::command]
 pub fn reveal(path: String) -> Res<()> {

@@ -5,6 +5,7 @@
 
 mod accounts;
 pub mod automation;
+pub mod changes;
 mod chat;
 #[cfg(test)]
 mod conformance;
@@ -25,6 +26,7 @@ mod updates;
 
 pub use accounts::{account_status, AccountStatus};
 pub use automation::AutomationDraft;
+pub use changes::LineComment;
 pub use duolo_agent::{Account, AccountSource, Plugin, Registry};
 pub use duolo_chat::Draft;
 pub use duolo_git::DiffStat;

@@ -216,7 +216,7 @@ ${row("site.cmpRowVoice", yes("site.cmpAuto"), cell("site.cmpOrcaVoice"), `<td c
 ${row("site.cmpRowUsage", yes("site.cmpAuto"), cell("site.cmpOrcaUsage"), `<td class="na">–</td>`)}
 ${row("site.cmpRowSave", yes(), cell("site.cmpNotStated", "na"), cell("site.cmpNotStated", "na"))}
 ${row("site.cmpRowSsh", yes(), cell("site.cmpOrcaRemote"), cell("site.cmpT3Remote"))}
-${row("site.cmpRowPr", cell("site.cmpNotYet"), `<td class="them">✓</td>`, `<td class="them">✓</td>`)}
+${row("site.cmpRowPr", yes(), `<td class="them">✓</td>`, `<td class="them">✓</td>`)}
 ${row("site.cmpRowAgents", cell("site.cmpPlugins"), `<td class="them">27</td>`, `<td class="them">6+</td>`)}
 ${row("site.cmpRowExtras", `<td class="na">–</td>`, `<td class="them">✓</td>`, `<td class="na">–</td>`)}
 </tbody></table></div>

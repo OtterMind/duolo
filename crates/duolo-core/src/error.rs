@@ -101,6 +101,32 @@ pub enum UserError {
     AgentPluginInvalid { path: String, detail: String },
     #[error("Duolo cannot start: {detail}")]
     CannotStart { detail: String },
+    #[error("nothing to merge into {base}")]
+    NothingToMerge { base: String },
+    #[error("the task still has uncommitted changes")]
+    MergeUncommitted,
+    #[error("{base} is not a local branch")]
+    MergeBaseMissing { base: String },
+    #[error("{base} has new commits; a merge commit is needed")]
+    MergeNotFastForward { base: String },
+    #[error("merging into {base} conflicts in {files}")]
+    MergeConflict { base: String, files: String },
+    #[error("{path} has uncommitted changes")]
+    MergeBaseDirty { path: String },
+    #[error("{path} is in the middle of a merge, rebase or similar")]
+    MergeBaseBusy { path: String },
+    #[error("merging would overwrite files in {path}: {files}")]
+    MergeWouldOverwrite { path: String, files: String },
+    #[error("the GitHub CLI (gh) is not installed")]
+    GhMissing,
+    #[error("the GitHub CLI (gh) is not signed in")]
+    GhSignedOut,
+    #[error("gh failed: {detail}")]
+    GhFailed { detail: String },
+    #[error("the repository has no remote")]
+    NoRemote,
+    #[error("the task is not on a branch")]
+    NotOnBranch,
 }
 
 impl UserError {
@@ -152,6 +178,19 @@ impl UserError {
             Self::ConfigInvalid { .. } => "configInvalid",
             Self::AgentPluginInvalid { .. } => "agentPluginInvalid",
             Self::CannotStart { .. } => "cannotStart",
+            Self::NothingToMerge { .. } => "nothingToMerge",
+            Self::MergeUncommitted => "mergeUncommitted",
+            Self::MergeBaseMissing { .. } => "mergeBaseMissing",
+            Self::MergeNotFastForward { .. } => "mergeNotFastForward",
+            Self::MergeConflict { .. } => "mergeConflict",
+            Self::MergeBaseDirty { .. } => "mergeBaseDirty",
+            Self::MergeBaseBusy { .. } => "mergeBaseBusy",
+            Self::MergeWouldOverwrite { .. } => "mergeWouldOverwrite",
+            Self::GhMissing => "ghMissing",
+            Self::GhSignedOut => "ghSignedOut",
+            Self::GhFailed { .. } => "ghFailed",
+            Self::NoRemote => "noRemote",
+            Self::NotOnBranch => "notOnBranch",
         }
     }
 
@@ -188,7 +227,7 @@ impl UserError {
             | Self::StateReset { path } => {
                 params.insert("path", path.clone());
             }
-            Self::SaveChangesFailed { detail } | Self::CannotStart { detail } => {
+            Self::SaveChangesFailed { detail } | Self::CannotStart { detail } | Self::GhFailed { detail } => {
                 params.insert("detail", detail.clone());
             }
             Self::ConfigInvalid { path, detail } | Self::AgentPluginInvalid { path, detail } => {
@@ -206,6 +245,20 @@ impl UserError {
             }
             Self::InvalidBranch { name } | Self::BranchExists { name } => {
                 params.insert("name", name.clone());
+            }
+            Self::NothingToMerge { base } | Self::MergeBaseMissing { base } | Self::MergeNotFastForward { base } => {
+                params.insert("base", base.clone());
+            }
+            Self::MergeConflict { base, files } => {
+                params.insert("base", base.clone());
+                params.insert("files", files.clone());
+            }
+            Self::MergeBaseDirty { path } | Self::MergeBaseBusy { path } => {
+                params.insert("path", path.clone());
+            }
+            Self::MergeWouldOverwrite { path, files } => {
+                params.insert("path", path.clone());
+                params.insert("files", files.clone());
             }
             _ => {}
         }
@@ -272,6 +325,19 @@ mod tests {
             UserError::ConfigInvalid { path: "/x".into(), detail: "d".into() },
             UserError::AgentPluginInvalid { path: "/x".into(), detail: "d".into() },
             UserError::CannotStart { detail: "d".into() },
+            UserError::NothingToMerge { base: "b".into() },
+            UserError::MergeUncommitted,
+            UserError::MergeBaseMissing { base: "b".into() },
+            UserError::MergeNotFastForward { base: "b".into() },
+            UserError::MergeConflict { base: "b".into(), files: "f".into() },
+            UserError::MergeBaseDirty { path: "/x".into() },
+            UserError::MergeBaseBusy { path: "/x".into() },
+            UserError::MergeWouldOverwrite { path: "/x".into(), files: "f".into() },
+            UserError::GhMissing,
+            UserError::GhSignedOut,
+            UserError::GhFailed { detail: "d".into() },
+            UserError::NoRemote,
+            UserError::NotOnBranch,
         ];
         for err in all {
             let key = format!("error.{}", err.code());

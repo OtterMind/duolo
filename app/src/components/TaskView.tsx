@@ -3,6 +3,7 @@ import {
   ChevronDown,
   Columns2,
   Ellipsis,
+  FileDiff,
   GitBranch,
   GripVertical,
   Maximize2,
@@ -21,6 +22,7 @@ import type { AgentOption } from "../lib/agents";
 import { elapsed, isLive, writerOf } from "../lib/format";
 import * as terminals from "../lib/terminals";
 import type { Voice, VoiceTarget } from "../lib/voice";
+import { ChangesPanel } from "./ChangesPanel";
 import { ChatView } from "./ChatView";
 import { StatusIcon } from "./StatusIcon";
 import { AgentIcon } from "./AgentIcon";
@@ -65,6 +67,9 @@ export function TaskView(props: Props) {
   const ref = { task: task.id, agent: agent.id };
   const diff = useDiff(task.id);
   const [menu, setMenu] = useState(false);
+  // 右边的"改动"面板：开没开、占任务页多宽（比例）。
+  const [changesOpen, setChangesOpen] = useState(false);
+  const [changesWidth, setChangesWidth] = useState(0.55);
   // 下方的终端面板：开着的话占多高（比例）、选的是哪个终端。有终端在跑时默认打开。
   const shells = task.agents.filter((a) => a.role === "shell");
   const [shellOpen, setShellOpen] = useState(() => shells.some((s) => isLive(s.status)));
@@ -137,6 +142,13 @@ export function TaskView(props: Props) {
         <span className="grow" data-tauri-drag-region />
         {agent.chat && <SurfaceSwitch task={task} agent={agent} onConfirm={props.onConfirm} onError={onError} />}
         <ReviewButton task={task} open={reviewOpen} onHandoff={props.onHandoff} onToggle={() => onReviewOpenChange(!reviewOpen)} />
+        <button
+          className={`icon-btn ${changesOpen ? "is-on" : ""}`}
+          title={t("changes.toggle")}
+          onClick={() => setChangesOpen((o) => !o)}
+        >
+          <FileDiff size={15} strokeWidth={1.75} />
+        </button>
         {props.onSplit && (
           <button className="icon-btn" title={`${t("task.split")} (${kbd("⌘\\")})`} onClick={props.onSplit}>
             <Columns2 size={15} strokeWidth={1.75} />
@@ -223,6 +235,27 @@ export function TaskView(props: Props) {
             </>
           )}
         </div>
+        {changesOpen && (
+          <>
+            <PaneDivider
+              vertical
+              onDrag={(d) => setChangesWidth((w) => Math.min(0.85, Math.max(0.25, w - d)))}
+              onEven={() => setChangesWidth(0.5)}
+            />
+            <ChangesPanel
+              task={task}
+              stamp={diff ? `${diff.files}:${diff.insertions}:${diff.deletions}` : ""}
+              width={`${changesWidth * 100}%`}
+              onClose={() => {
+                setChangesOpen(false);
+                focusTerminal();
+              }}
+              onCloseTask={onClose}
+              onSent={focusTerminal}
+              onError={onError}
+            />
+          </>
+        )}
         {reviewOpen && (
           <ReviewPanel
             task={task}

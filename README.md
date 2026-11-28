@@ -41,7 +41,7 @@ Duolo is a desktop app for running coding agents side by side. Every task gets i
 | Terminal and chat views of the same session | ✓ | ✓ | – |
 | Scheduled automations | ✓ | ✓ | – |
 | Terminal UI and command line | ✓ | Command line | – |
-| Diff viewer, commit and pull request buttons | Not yet | ✓ | ✓ |
+| Diff viewer, commit and pull request buttons | ✓ with line comments sent to the agent | ✓ | ✓ |
 | Agents on remote machines | – | SSH hosts, remote server, cloud VMs | Local network, Tailscale, T3 Connect |
 | Bots in Slack, GitHub and Linear | – | ✓ | – |
 | Web client | – | – | ✓ |
@@ -81,7 +81,7 @@ For development, `cd app && pnpm tauri dev` reloads the interface as you edit.
 
 1. **Add a project** (`⌘O`): open a folder, clone from GitHub, or pick a repository Duolo found on your computer.
 2. **Describe the task** (`⌘N`): type or say what you want and press Enter. Duolo creates a branch and a worktree and starts the agent; your first message becomes the task title, and AI names the branch.
-3. **Review** (`⌘⇧R`): Codex reviews everything the task changed. Send its findings to the writer with one click, then merge the branch.
+3. **Review** (`⌘⇧R`): Codex reviews everything the task changed. Send its findings to the writer with one click. Then open Changes in the top bar to read the diff, and merge the branch or create a pull request.
 
 From the command line:
 
@@ -93,6 +93,9 @@ duolo ls                                           # list tasks
 duolo remove shop --yes                            # remove a project from Duolo (the folder stays)
 duolo handoff 3 --to codex                         # let Codex take over task 3
 duolo handoff 3 --to pi --fork "Use cursor paging" # Pi continues in a new task; task 3 keeps going
+duolo diff 3 --stat                                # files task 3 changed (without --stat: the whole diff)
+duolo merge 3                                      # commit task 3's changes and merge them into its base branch
+duolo pr 3                                         # push task 3's branch and create a pull request with gh
 duolo tui                                          # terminal UI, handy over SSH
 ```
 
@@ -103,6 +106,7 @@ duolo tui                                          # terminal UI, handy over SSH
 - **Terminal or chat.** Claude Code, Codex and agents that speak ACP (OpenCode and Grok for now) can also run in chat mode: Duolo draws the conversation, tool calls and approval buttons itself, and streams the reply as it is written. Switch with the icons in the task's top bar; it continues the same session, and new tasks use your last choice.
 - **Status at a glance.** One row per task: which model, and whether it is running, waiting for you, done or failed, plus the review result. Search, collapse projects, double-click to rename, right-click for more.
 - **One writes, one reviews.** Pick Review under Hand off and Codex reads everything the task changed since it branched off, including uncommitted work and new files. It reviews in a temporary copy with only read-only tools: Claude can only read files, and Codex runs in its read-only sandbox with connectors and plugins turned off. Nothing it does can touch your work. One click sends the findings to Claude.
+- **Changes, merge and pull requests.** The diff icon in a task's top bar opens Changes: every file the task changed since it branched off, including uncommitted work and new files, each with its own +/−, and the diff of the one you pick. Click a line number to comment on it (⇧-click to cover several lines); collect a few and send them to the writing agent in one message, with file paths, line numbers and the code. Merge into the base branch commits uncommitted work first (the message is yours to edit) and then merges. Your own checkout is never put at risk: if it has uncommitted changes, is in the middle of a merge or rebase, would lose untracked or ignored files, or the merge would conflict, Duolo stops without touching anything and says why; if the base branch has moved on, it asks before creating a merge commit. Create PR pushes the branch and opens a pull request with the GitHub CLI (`gh`), title and description prefilled from the task. From the command line: `duolo diff`, `duolo merge` and `duolo pr`, for the current task or a task number.
 - **Hand off to another agent.** Click Hand off in the task's top bar (or right-click the task) and pick who and what: review the changes, take over in the same folder, or continue in a new task. A new task copies the current code, uncommitted changes included, to its own branch, and the original agent keeps working, so both run side by side. Either way the new agent gets the request and the recent conversation, plus an optional note from you, and looks at the current changes first. Switch back within a day and the earlier agent picks up its own conversation, told what happened while it was away. From the command line: `duolo handoff <task> --to codex [--fork | --review] [note]`; in the terminal UI, press `t`.
 - **Side by side.** Drag tasks from the sidebar to the right (or `⌘`-click them) to watch up to six at once; drop on a pane's edge to put it beside, in the middle to replace it. The grid icon next to a project shows all its tasks side by side, waiting ones first. Drag the lines between panes to resize them (double-click one to even it out), drag a pane by its handle to move it, enlarge one with `⌘⇧↵`, and close one with its × (the task keeps running). `⌘\` goes back to one.
 - **Built-in terminal.** Press `⌃`` (or the terminal icon in a task's top bar) to open terminals below the agent, in the task's own folder with your own shell; open several as tabs, drag the line above them to resize. If an agent exits (say after `Ctrl+C`), the bar at the bottom resumes its conversation or opens a terminal right there. Pasting a copied image or file (from Finder, a screenshot, or a web page) gives the agent its path, so Claude Code and Codex attach it. Click a link in any terminal to open it in your browser (dragging still selects text). Nothing opens outside Duolo ("Open in system terminal" is still in the ⋯ menu). A task doesn't need an AI either: pick Terminal when creating it and type a command such as `pnpm dev` or `cargo test`, or leave it empty for a plain shell. It runs in a shell in the task's own branch, and the terminal stays open afterwards so you can keep typing. From the command line: `duolo new --writer shell "cargo test"`.
@@ -193,7 +197,7 @@ Details are in [docs/architecture.md](docs/architecture.md), and the localizatio
 - Duolo is early. macOS gets the most use; Windows and Linux are compiled and tested in CI but haven't been used end to end on real machines.
 - There is no separate daemon: quitting stops all agents, and their sessions resume when you reopen a task.
 - Agents report their own state; OpenCode doesn't yet, so its state is read from the screen and can lag.
-- There is no diff viewer, merge or pull request support, system notifications or automatic updates yet. The iPhone app is in App Store review and the Android app is on its way to Google Play ([docs/mobile.md](docs/mobile.md)).
+- There are no system notifications or automatic updates yet. The diff viewer shows unified diffs without syntax highlighting, and pull requests need the GitHub CLI (`gh`). The iPhone app is in App Store review and the Android app is on its way to Google Play ([docs/mobile.md](docs/mobile.md)).
 - On Linux the push-to-talk shortcut works on X11 only. On Wayland, click the microphone.
 
 ## Contributing

@@ -354,6 +354,17 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         return VoiceHints.of(name, task.title.takeUnless { task.untitled }, task.branch, events, voice)
     }
 
+    /** 经电脑请求它本机的网页（[LocalhostScreen] 的网页视图用，在后台线程上调用）。 */
+    suspend fun loadLocalhost(
+        target: io.duolo.app.core.LocalhostTarget,
+        method: String,
+        headers: List<Pair<String, String>>,
+        followRedirects: Boolean,
+    ): io.duolo.app.core.LocalhostResponse {
+        val engine = engine ?: throw AppError.computerOffline
+        return engine.load(target, method, headers, followRedirects = followRedirects)
+    }
+
     /** 错误给用户看的说明。 */
     fun message(problem: AppError): String = when (problem.code) {
         "voicePermission" -> t("mobile.voice.permission")

@@ -30,6 +30,9 @@ pub struct Settings {
     pub accounts: std::collections::BTreeMap<String, String>,
     /// 一个账号的额度用完时自动换下一个账号接着做；没有设置过时开着。
     pub auto_switch_account: Option<bool>,
+    /// 配好对的手机能不能打开这台电脑本机的网页（localhost 预览）；没有设置过时开着。
+    #[serde(default)]
+    pub phone_localhost: Option<bool>,
 }
 
 impl Default for Settings {
@@ -42,6 +45,7 @@ impl Default for Settings {
             surface: None,
             accounts: Default::default(),
             auto_switch_account: None,
+            phone_localhost: None,
         }
     }
 }

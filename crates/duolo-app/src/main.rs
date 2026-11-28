@@ -263,6 +263,8 @@ fn main() {
             commands::open_url,
             commands::link_status,
             commands::link_phones,
+            commands::link_localhost,
+            commands::set_link_localhost,
             commands::link_pair,
             commands::link_unpair,
             commands::clipboard_paths,

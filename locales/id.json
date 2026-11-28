@@ -783,5 +783,21 @@
   "site.cliComment": "seluruh aplikasi, lewat SSH",
   "site.ctaOther": "Windows · Linux",
   "site.ctaPhone": "iPhone · Android",
-  "site.footerNote": "Tidak berafiliasi dengan Anthropic, OpenAI, Orca, atau T3 Code."
+  "site.footerNote": "Tidak berafiliasi dengan Anthropic, OpenAI, Orca, atau T3 Code.",
+  "phone.localhost": "Buka halaman localhost di ponsel",
+  "phone.localhostHint": "Ponsel yang sudah dipasangkan bisa membuka halaman yang disajikan server pengembangan di komputer ini (hanya localhost), melalui koneksi terenkripsi end-to-end.",
+  "mobile.localhost.open": "Buka Localhost…",
+  "mobile.localhost.title": "Buka halaman dari komputer Anda",
+  "mobile.localhost.placeholder": "Port atau alamat, mis. 3000",
+  "mobile.localhost.go": "Buka",
+  "mobile.localhost.invalid": "Masukkan port (1–65535) atau alamat localhost.",
+  "mobile.localhost.found": "Tautan di tugas ini",
+  "mobile.localhost.hint": "Komputer Anda memuat halaman dan mengirimkannya lewat koneksi terenkripsi. Muat ulang otomatis tidak berfungsi di sini — ketuk Muat Ulang untuk melihat perubahan.",
+  "mobile.localhost.reload": "Muat Ulang",
+  "error.localhostOff": "Membuka halaman localhost dari ponsel sedang dimatikan. Nyalakan di Duolo pada komputer Anda: Pengaturan → Ponsel.",
+  "error.localhostBadRequest": "Komputer Anda tidak dapat mengirim permintaan ini.",
+  "error.localhostUnreachable": "Tidak ada yang berjalan di port ini pada komputer Anda. Jalankan server pengembangan lalu coba lagi.",
+  "error.localhostTimeout": "Halaman di komputer Anda terlalu lama merespons.",
+  "error.localhostTooLarge": "File ini terlalu besar untuk dibuka di ponsel (lebih dari 8 MB).",
+  "error.localhostBusy": "Terlalu banyak permintaan sekaligus. Coba lagi sebentar lagi."
 }

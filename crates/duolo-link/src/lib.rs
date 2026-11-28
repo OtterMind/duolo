@@ -12,6 +12,7 @@
 mod api;
 pub mod crypto;
 mod desk;
+pub mod localhost;
 mod relay;
 mod saved;
 
@@ -100,6 +101,8 @@ struct Inner {
     options: Options,
     host: Arc<dyn Host>,
     shared: Mutex<Shared>,
+    /// 手机打开电脑本机网页时，同时请求的个数。
+    localhost: Arc<localhost::Gate>,
 }
 
 struct Shared {
@@ -148,7 +151,12 @@ impl Link {
             rev: now_ms(),
         };
         let link = Self {
-            inner: Arc::new(Inner { options: Options { server, ..options }, host, shared: Mutex::new(shared) }),
+            inner: Arc::new(Inner {
+                options: Options { server, ..options },
+                host,
+                shared: Mutex::new(shared),
+                localhost: Arc::default(),
+            }),
         };
         if let Err(err) = link.save() {
             eprintln!("link: cannot save: {err:#}");
@@ -235,12 +243,24 @@ impl Link {
 
     /// 加密后放进发送队列。没连上时丢掉：手机上线后自己会要。
     pub(crate) fn send_to(&self, phone: &str, message: DesktopMessage) {
+        self.seal_and_send(phone, &desk::encode(message), false);
+    }
+
+    /// 只给在线的手机、服务器不存进离线信箱的（网页隧道的响应：晚到了也没用）。
+    pub(crate) fn send_transient(&self, phone: &str, plaintext: Vec<u8>) {
+        self.seal_and_send(phone, &plaintext, true);
+    }
+
+    fn seal_and_send(&self, phone: &str, plaintext: &[u8], transient: bool) {
         let shared = self.shared();
         let (Some(out), Some(channel)) = (&shared.out, shared.channels.get(phone)) else { return };
         let id = uuid::Uuid::new_v4().to_string();
         let aad = crypto::header(&id, &shared.saved.device, phone);
-        let body = crypto::seal(&channel.to_phone, &desk::encode(message), &aad);
-        let frame = serde_json::json!({ "type": "send", "to": phone, "id": id, "body": body });
+        let body = crypto::seal(&channel.to_phone, plaintext, &aad);
+        let mut frame = serde_json::json!({ "type": "send", "to": phone, "id": id, "body": body });
+        if transient {
+            frame["transient"] = true.into();
+        }
         let _ = out.send(frame.to_string());
     }
 

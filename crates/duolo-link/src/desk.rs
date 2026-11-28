@@ -15,6 +15,10 @@ pub trait Host: Send + Sync + 'static {
     fn review(&self, task: TaskId) -> Option<(u64, String)>;
     /// 执行一条命令（可能要几秒，在后台线程里调用）。
     fn execute(&self, command: Command) -> CommandResult;
+    /// 配好对的手机能不能打开这台电脑本机的网页（设置 → 手机）。
+    fn localhost_enabled(&self) -> bool {
+        false
+    }
 }
 
 /// 一次最多发多少条事件。

@@ -175,6 +175,31 @@ describe("Duolo server", () => {
     await mac.closeAndWait();
   });
 
+  it("relays transient messages only to online devices and never stores them", async () => {
+    const mac = new Client(macToken);
+    await mac.waitFor((m) => m.type === "hello", "mac hello");
+    mac.send({ type: "send", to: phoneId, id: "t1", body: "page", transient: true });
+    await mac.waitFor((m) => m.type === "error" && m.code === "offline" && m.id === "t1", "offline");
+
+    const phone = new Client(phoneToken);
+    await phone.waitFor((m) => m.type === "hello", "phone hello");
+    await mac.waitFor((m) => m.type === "presence" && m.online === true, "phone online");
+    expect(phone.received.some((m) => m.id === "t1")).toBe(false);
+    mac.send({ type: "send", to: phoneId, id: "t2", body: "page", transient: true });
+    const got = await phone.waitFor((m) => m.type === "message" && m.id === "t2", "transient message");
+    expect(got).toMatchObject({ from: macId, body: "page", transient: true });
+    expect(mac.received.some((m) => m.type === "sent" && m.id === "t2")).toBe(false);
+
+    // 没确认也不补发：重新连上后收不到。
+    await phone.closeAndWait();
+    const back = new Client(phoneToken);
+    await back.waitFor((m) => m.type === "hello", "phone hello again");
+    await new Promise((r) => setTimeout(r, 200));
+    expect(back.received.some((m) => m.id === "t2")).toBe(false);
+    await back.closeAndWait();
+    await mac.closeAndWait();
+  });
+
   it("lets Windows and Linux desktops pair too, but not phones", async () => {
     const denied = await call("/v1/pairings", { token: phoneToken, method: "POST" });
     expect(denied).toEqual({ status: 403, json: { error: "desktopOnly" } });

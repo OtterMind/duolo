@@ -57,6 +57,8 @@ public actor SyncEngine {
     /// 在等结果的实时命令（回答、打断）。
     private var live: [String: CheckedContinuation<Void, any Error>] = [:]
     private var observers: [UUID: AsyncStream<Change>.Continuation] = [:]
+    /// 打开电脑本机网页时在等的请求（见 `SyncEngine+Localhost.swift`）。
+    let localhost = LocalhostTunnel()
 
     public init(
         computer: Computer, secrets: Secrets, store: LocalStore, transport: any RelayTransport = URLSessionTransport(), timing: Timing = Timing(),
@@ -86,6 +88,7 @@ public actor SyncEngine {
         connection?.close()
         connection = nil
         failLive(.network)
+        Task { [localhost] in await localhost.failAll(.network) }
     }
 
     /// 网络恢复、回到前台：不等退避，马上重连。
@@ -122,6 +125,7 @@ public actor SyncEngine {
             connection?.close()
             connection = nil
             failLive(.network)
+            await localhost.failAll(.network)
             if Task.isCancelled { return }
             if closed == 4401 {
                 set(.unlinked)
@@ -209,6 +213,7 @@ public actor SyncEngine {
             }
         case .error(let code, let id):
             guard let id else { return }
+            if await localhost.fail(id, code == "offline" ? .computerOffline : .network) { return }
             let error = AppError(code == "unknownDevice" ? "unauthorized" : "server")
             finishLive(id, .failure(error))
             try? store.mark(id, .failed, error: error.code)
@@ -219,6 +224,10 @@ public actor SyncEngine {
     }
 
     private func apply(_ plaintext: Data) async throws {
+        if let frame = LocalhostFrame.decode(plaintext) {
+            await localhost.receive(frame)
+            return
+        }
         // 读不懂的（更新的格式）当作没有，不能卡住后面的消息。
         guard let message = try? JSONDecoder().decode(DesktopMessage.self, from: plaintext) else { return }
         switch message {
@@ -347,6 +356,12 @@ public actor SyncEngine {
             let body = try? channel.seal(plaintext, id: id, from: computer.deviceId, to: computer.id)
         else { return false }
         return await transmit(.send(to: computer.id, id: id, body: body))
+    }
+
+    /// 不进离线信箱的消息（打开电脑本机网页的请求）。
+    func sendTransient(_ plaintext: Data, id: String) async -> Bool {
+        guard let body = try? channel.seal(plaintext, id: id, from: computer.deviceId, to: computer.id) else { return false }
+        return await transmit(.send(to: computer.id, id: id, body: body, transient: true))
     }
 
     @discardableResult

@@ -783,5 +783,21 @@
   "site.cliComment": "整個應用程式，在 SSH 裡用",
   "site.ctaOther": "Windows · Linux",
   "site.ctaPhone": "iPhone · Android",
-  "site.footerNote": "與 Anthropic、OpenAI、Orca、T3 Code 均無關聯。"
+  "site.footerNote": "與 Anthropic、OpenAI、Orca、T3 Code 均無關聯。",
+  "phone.localhost": "在手機上開啟本機網頁",
+  "phone.localhostHint": "配對好的手機可以開啟開發伺服器在這台電腦上提供的網頁（僅限 localhost），透過端對端加密的連線傳輸。",
+  "mobile.localhost.open": "開啟本機網頁…",
+  "mobile.localhost.title": "開啟電腦上的網頁",
+  "mobile.localhost.placeholder": "連接埠或網址，例如 3000",
+  "mobile.localhost.go": "開啟",
+  "mobile.localhost.invalid": "請輸入連接埠（1–65535）或 localhost 網址。",
+  "mobile.localhost.found": "這個任務裡的連結",
+  "mobile.localhost.hint": "網頁由電腦載入，經加密連線傳過來。這裡不會自動重新整理，改了程式碼點重新整理即可。",
+  "mobile.localhost.reload": "重新整理",
+  "error.localhostOff": "電腦上關閉了在手機上開啟本機網頁。請在電腦上的 Duolo 裡開啟：設定 → 手機。",
+  "error.localhostBadRequest": "電腦沒能送出這個請求。",
+  "error.localhostUnreachable": "電腦上這個連接埠沒有在執行的服務。請先啟動開發伺服器再試。",
+  "error.localhostTimeout": "電腦上的網頁太久沒有回應。",
+  "error.localhostTooLarge": "這個檔案太大，手機上打不開（超過 8 MB）。",
+  "error.localhostBusy": "同時請求太多了，請稍後再試。"
 }

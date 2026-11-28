@@ -435,6 +435,8 @@ export const api = {
   linkPhones: () => invoke<PhoneView[]>("link_phones"),
   linkPair: () => invoke<Pairing>("link_pair"),
   linkUnpair: (id: string) => invoke<void>("link_unpair", { id }),
+  linkLocalhost: () => invoke<boolean>("link_localhost"),
+  setLinkLocalhost: (on: boolean) => invoke<void>("set_link_localhost", { on }),
   /** 连上服务器开始录音；`task` 用来带上热词和最近的对话。 */
   voiceStart: (task?: number, project?: string) => invoke<void>("voice_start", { task, project }),
   voiceCancel: () => invoke<void>("voice_cancel"),

@@ -783,5 +783,21 @@
   "site.cliComment": "всё приложение по SSH",
   "site.ctaOther": "Windows · Linux",
   "site.ctaPhone": "iPhone · Android",
-  "site.footerNote": "Не связано с Anthropic, OpenAI, Orca или T3 Code."
+  "site.footerNote": "Не связано с Anthropic, OpenAI, Orca или T3 Code.",
+  "phone.localhost": "Открывать страницы localhost на телефоне",
+  "phone.localhostHint": "Сопряжённые телефоны могут открывать страницы, которые dev-серверы отдают на этом компьютере (только localhost), через сквозное зашифрованное соединение.",
+  "mobile.localhost.open": "Открыть localhost…",
+  "mobile.localhost.title": "Открыть страницу с компьютера",
+  "mobile.localhost.placeholder": "Порт или адрес, например 3000",
+  "mobile.localhost.go": "Открыть",
+  "mobile.localhost.invalid": "Введите порт (1–65535) или адрес localhost.",
+  "mobile.localhost.found": "Ссылки в этой задаче",
+  "mobile.localhost.hint": "Страницу загружает компьютер и передаёт по зашифрованному соединению. Автоматическая перезагрузка здесь не работает — нажмите «Обновить», чтобы увидеть изменения.",
+  "mobile.localhost.reload": "Обновить",
+  "error.localhostOff": "Открытие страниц localhost с телефона выключено. Включите его в Duolo на компьютере: Настройки → Телефон.",
+  "error.localhostBadRequest": "Компьютеру не удалось отправить этот запрос.",
+  "error.localhostUnreachable": "На этом порту компьютера ничего не запущено. Запустите dev-сервер и попробуйте снова.",
+  "error.localhostTimeout": "Страница на компьютере слишком долго не отвечала.",
+  "error.localhostTooLarge": "Файл слишком большой, чтобы открыть его на телефоне (больше 8 МБ).",
+  "error.localhostBusy": "Слишком много запросов одновременно. Попробуйте чуть позже."
 }

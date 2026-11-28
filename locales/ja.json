@@ -783,5 +783,21 @@
   "site.cliComment": "アプリ全体を SSH 越しに",
   "site.ctaOther": "Windows · Linux",
   "site.ctaPhone": "iPhone · Android",
-  "site.footerNote": "Anthropic、OpenAI、Orca、T3 Code とは提携していません。"
+  "site.footerNote": "Anthropic、OpenAI、Orca、T3 Code とは提携していません。",
+  "phone.localhost": "スマホで localhost のページを開く",
+  "phone.localhostHint": "ペアリング済みのスマホから、このコンピュータの開発サーバーが提供するページ（localhost のみ）をエンドツーエンド暗号化された接続経由で開けます。",
+  "mobile.localhost.open": "localhost を開く…",
+  "mobile.localhost.title": "コンピュータ上のページを開く",
+  "mobile.localhost.placeholder": "ポートまたはアドレス（例：3000）",
+  "mobile.localhost.go": "開く",
+  "mobile.localhost.invalid": "ポート（1–65535）または localhost のアドレスを入力してください。",
+  "mobile.localhost.found": "このタスク内のリンク",
+  "mobile.localhost.hint": "ページはコンピュータが読み込み、暗号化された接続で送られます。自動リロードは効かないので、変更を見るには再読み込みをタップしてください。",
+  "mobile.localhost.reload": "再読み込み",
+  "error.localhostOff": "スマホから localhost のページを開く機能がオフになっています。コンピュータの Duolo でオンにしてください：設定 → スマホ。",
+  "error.localhostBadRequest": "コンピュータがこのリクエストを送信できませんでした。",
+  "error.localhostUnreachable": "コンピュータのこのポートでは何も動いていません。開発サーバーを起動してからもう一度お試しください。",
+  "error.localhostTimeout": "コンピュータ上のページの応答に時間がかかりすぎました。",
+  "error.localhostTooLarge": "このファイルは大きすぎてスマホで開けません（8 MB 超）。",
+  "error.localhostBusy": "同時のリクエストが多すぎます。少し待ってからもう一度お試しください。"
 }

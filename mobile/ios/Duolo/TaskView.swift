@@ -10,10 +10,25 @@ struct TaskView: View {
     @State private var showSteps = false
     @State private var confirmClose = false
     @State private var answering = false
+    @State private var pickLocalhost = false
+    @State private var localhost: LocalhostTarget?
     @FocusState private var composing: Bool
 
     private var row: TaskRow? { model.row(id) }
     private var timeline: DuoloKit.Timeline { model.opened?.timeline ?? DuoloKit.Timeline() }
+    /// 对话里出现过的本机地址，新的在前。
+    private var localhostLinks: [String] {
+        var links: [String] = []
+        for item in timeline.items.reversed() {
+            let text: String
+            switch item {
+            case .user(_, let said), .agent(_, let said): text = said
+            default: continue
+            }
+            for link in LocalhostTarget.find(in: text) where !links.contains(link) { links.append(link) }
+        }
+        return links
+    }
 
     var body: some View {
         let t = model.t
@@ -46,6 +61,20 @@ struct TaskView: View {
         } message: {
             Text(t("confirm.closeBody", ["branch": row?.task.branch ?? ""]))
         }
+        .sheet(isPresented: $pickLocalhost) {
+            LocalhostPicker(links: localhostLinks) { target in
+                pickLocalhost = false
+                localhost = target
+            }
+            .environment(model).presentationDetents([.medium, .large])
+        }
+        .fullScreenCover(item: $localhost) { LocalhostView(target: $0).environment(model) }
+        // 对话里的 http://localhost:端口 在应用里经电脑打开，别的链接照常交给系统。
+        .environment(\.openURL, OpenURLAction { url in
+            guard let target = LocalhostTarget(link: url.absoluteString) else { return .systemAction }
+            localhost = target
+            return .handled
+        })
         .onAppear { model.open(id) }
         .onDisappear { model.leave(id) }
     }
@@ -58,6 +87,7 @@ struct TaskView: View {
                 .accessibilityAddTraits(.isHeader)
             Menu {
                 Button(t("mobile.steps.title")) { showSteps = true }
+                Button(t("mobile.localhost.open")) { pickLocalhost = true }
                 if let row, row.state != .reviewing {
                     Button(t(row.task.review == nil ? "review.start" : "review.rerun")) { Task { await model.submit(.startReview(task: id)) } }
                 }
@@ -436,7 +466,7 @@ struct MarkdownText: View {
                         Text(Self.inline(text)).lineSpacing(4)
                     }
                 case .code(let text):
-                    ScrollView(.horizontal, showsIndicators: false) { Text(text).font(.code(13)).padding(12) }
+                    ScrollView(.horizontal, showsIndicators: false) { Text(Self.linked(AttributedString(text))).font(.code(13)).padding(12) }
                         .background(Palette.raised, in: .rect(cornerRadius: 10))
                 }
             }
@@ -446,7 +476,19 @@ struct MarkdownText: View {
     }
 
     private static func inline(_ text: String) -> AttributedString {
-        (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(text)
+        linked((try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(text))
+    }
+
+    /// 没写成链接的本机地址（`http://localhost:3000`）也能点，点了在应用里打开。
+    private static func linked(_ text: AttributedString) -> AttributedString {
+        var text = text
+        let plain = String(text.characters)
+        for range in LocalhostTarget.ranges(in: plain) {
+            let start = text.index(text.startIndex, offsetByCharacters: plain.distance(from: plain.startIndex, to: range.lowerBound))
+            let end = text.index(start, offsetByCharacters: plain.distance(from: range.lowerBound, to: range.upperBound))
+            if text[start..<end].link == nil { text[start..<end].link = URL(string: String(plain[range])) }
+        }
+        return text
     }
 
     private static func parse(_ markdown: String) -> [Block] {

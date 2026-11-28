@@ -205,9 +205,10 @@ pub fn list(repo: &Path, search: &str, mine: bool) -> Result<Vec<IssueSummary>> 
     if mine {
         args.extend(["--assignee", "@me"]);
     }
-    let search = search.trim();
-    if !search.is_empty() {
-        args.extend(["--search", search]);
+    // `--search=…` 的写法：GitHub 的搜索语法可以 `-` 开头（`-label:bug`），分开写会被 gh 当成参数。
+    let search = format!("--search={}", search.trim());
+    if search.len() > "--search=".len() {
+        args.push(&search);
     }
     let output = gh(repo, &args)?;
     if !output.status.success() {

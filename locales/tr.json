@@ -833,5 +833,13 @@
   "notify.issues": "{agent} düzeltilecek sorunlar buldu: {count}",
   "notify.reviewFailed": "{agent} incelemesi başarısız oldu.",
   "notify.reviewed": "{agent} incelemeyi bitirdi.",
-  "notify.open": "Aç"
+  "notify.open": "Aç",
+  "update.available": "Duolo {version} yayında; güncelleyip yeniden başlatmak için tıklayın",
+  "update.install": "Güncelle ve yeniden başlat",
+  "update.installing": "Güncelleniyor…",
+  "update.confirmTitle": "Duolo güncellensin mi?",
+  "update.confirmBody": "{count} ajan hâlâ çalışıyor ve durdurulacak. Duolo yeniden başladıktan sonra oturumlarına devam edebilirsiniz.",
+  "update.failed": "Güncelleme yüklenemedi. Daha sonra tekrar deneyin ya da yeni sürümü web sitesinden indirin.",
+  "update.autoCheck": "Güncellemeleri otomatik denetle",
+  "update.autoCheckHint": "Birkaç saatte bir arka planda denetler. Siz güncellemeyi seçmeden hiçbir şey yüklenmez."
 }

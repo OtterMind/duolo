@@ -833,5 +833,13 @@
   "notify.issues": "{agent} found issues to fix: {count}",
   "notify.reviewFailed": "The review by {agent} failed.",
   "notify.reviewed": "{agent} finished the review.",
-  "notify.open": "Open"
+  "notify.open": "Open",
+  "update.available": "Duolo {version} is available — click to update and restart",
+  "update.install": "Update and restart",
+  "update.installing": "Updating…",
+  "update.confirmTitle": "Update Duolo?",
+  "update.confirmBody": "{count} agents are still running and will be stopped. You can resume their sessions after Duolo restarts.",
+  "update.failed": "Couldn't install the update. Try again later, or download the new version from the website.",
+  "update.autoCheck": "Check for updates automatically",
+  "update.autoCheckHint": "Checks in the background every few hours. Nothing is installed until you choose to update."
 }

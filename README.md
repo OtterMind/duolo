@@ -50,7 +50,7 @@ Based on each project's README, website and changelog in November 2026; "–" an
 
 ## Install
 
-**Mac (Apple silicon or Intel):** download the dmg from [duolo.io](https://duolo.io) or the [latest release](https://github.com/OtterMind/duolo/releases/latest) and drag Duolo into Applications. It's signed and notarized; Settings → About tells you when a new version is out.
+**Mac (Apple silicon or Intel):** download the dmg from [duolo.io](https://duolo.io) or the [latest release](https://github.com/OtterMind/duolo/releases/latest) and drag Duolo into Applications. It's signed and notarized, and it updates itself: when a new version is out, a small icon appears next to the settings gear; click it to update and restart (you can turn off the background check in Settings → About).
 
 You also need git and at least one agent CLI: [Claude Code](https://docs.claude.com/en/docs/claude-code), [Codex](https://github.com/openai/codex), [OpenCode](https://opencode.ai), [pi](https://pi.dev) or [Grok](https://x.ai/cli). Duolo can install Claude Code and Codex for you and sign you in with your existing Claude or ChatGPT account.
 
@@ -198,7 +198,7 @@ Details are in [docs/architecture.md](docs/architecture.md), and the localizatio
 - Duolo is early. macOS gets the most use; Windows and Linux are compiled and tested in CI but haven't been used end to end on real machines.
 - There is no separate daemon: quitting stops all agents, and their sessions resume when you reopen a task.
 - Agents report their own state; OpenCode doesn't yet, so its state is read from the screen and can lag.
-- There is no diff viewer, merge or pull request support, or automatic updates yet. The iPhone app is in App Store review and the Android app is on its way to Google Play ([docs/mobile.md](docs/mobile.md)).
+- There is no diff viewer, merge or pull request support yet. Automatic updates are Mac-only for now; on Windows and Linux, Settings → About links to the download page. The iPhone app is in App Store review and the Android app is on its way to Google Play ([docs/mobile.md](docs/mobile.md)).
 - On Linux the push-to-talk shortcut works on X11 only. On Wayland, click the microphone.
 
 ## Contributing

@@ -833,5 +833,13 @@
   "notify.issues": "{agent} が修正すべき問題を見つけました：{count} 件",
   "notify.reviewFailed": "{agent} のレビューに失敗しました。",
   "notify.reviewed": "{agent} がレビューを終えました。",
-  "notify.open": "開く"
+  "notify.open": "開く",
+  "update.available": "Duolo {version} が利用可能です。クリックでアップデートして再起動します",
+  "update.install": "アップデートして再起動",
+  "update.installing": "アップデート中…",
+  "update.confirmTitle": "Duolo をアップデートしますか？",
+  "update.confirmBody": "{count} 個のエージェントが実行中で、停止されます。再起動後にセッションを再開できます。",
+  "update.failed": "アップデートをインストールできませんでした。しばらくしてからもう一度試すか、Web サイトから新しいバージョンをダウンロードしてください。",
+  "update.autoCheck": "アップデートを自動で確認",
+  "update.autoCheckHint": "数時間ごとにバックグラウンドで確認します。アップデートを選ぶまでインストールはされません。"
 }

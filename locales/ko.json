@@ -833,5 +833,13 @@
   "notify.issues": "{agent}이(가) 고칠 문제를 찾았습니다: {count}개",
   "notify.reviewFailed": "{agent}의 리뷰가 실패했습니다.",
   "notify.reviewed": "{agent}이(가) 리뷰를 마쳤습니다.",
-  "notify.open": "열기"
+  "notify.open": "열기",
+  "update.available": "Duolo {version}을(를) 사용할 수 있습니다. 클릭하면 업데이트 후 다시 시작합니다",
+  "update.install": "업데이트 후 다시 시작",
+  "update.installing": "업데이트 중…",
+  "update.confirmTitle": "Duolo를 업데이트할까요?",
+  "update.confirmBody": "에이전트 {count}개가 아직 실행 중이며 중지됩니다. 다시 시작한 뒤 세션을 이어서 할 수 있습니다.",
+  "update.failed": "업데이트를 설치하지 못했습니다. 잠시 후 다시 시도하거나 웹사이트에서 새 버전을 내려받으세요.",
+  "update.autoCheck": "업데이트 자동 확인",
+  "update.autoCheckHint": "몇 시간마다 백그라운드에서 확인합니다. 업데이트를 선택하기 전에는 설치하지 않습니다."
 }

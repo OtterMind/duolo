@@ -3,7 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 
 import { errorMessage, useT } from "./i18n";
-import { api, type AgentRef, type Check, type NewTaskOptions, type Snapshot, type Task } from "./lib/api";
+import { api, type AgentRef, type AppUpdate, type Check, type NewTaskOptions, type Snapshot, type Task } from "./lib/api";
 import { allTasks, findTask, isLive, writerOf } from "./lib/format";
 import * as firstPrompt from "./lib/firstPrompt";
 import { disposeTask, setInputListener, setLinkHint } from "./lib/terminals";
@@ -342,6 +342,41 @@ export function App() {
   const [setup, setSetup] = useState<SetupRequest | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   useEffect(() => onSetupRequest(setSetup), []);
+
+  // ---- Duolo 自己的更新 ----
+
+  /** 后台查到的、能直接安装的新版本：侧边栏底部显示一个小图标。 */
+  const [appUpdate, setAppUpdate] = useState<AppUpdate | null>(null);
+  const [updating, setUpdating] = useState(false);
+  useEffect(() => {
+    const unlisten = listen<AppUpdate>("app-update", (e) => setAppUpdate(e.payload));
+    void api.pendingUpdate().then((u) => u && setAppUpdate(u), () => {});
+    return () => void unlisten.then((f) => f());
+  }, []);
+  /** 更新并重启：和退出一样，有 Agent 在运行时先确认。 */
+  const installUpdate = useCallback(() => {
+    const run = async () => {
+      setUpdating(true);
+      try {
+        // 成功时程序直接重启，不会回到这里。
+        await api.installUpdate();
+      } catch (err) {
+        console.error("update failed", err);
+        flash(t("update.failed"));
+      }
+      setUpdating(false);
+    };
+    const live = allTasks(snapRef.current)
+      .flatMap((task) => task.agents)
+      .filter((a) => isLive(a.status)).length;
+    if (live === 0) return void run();
+    setConfirm({
+      title: t("update.confirmTitle"),
+      body: t("update.confirmBody", { count: live }),
+      action: t("update.install"),
+      run,
+    });
+  }, [flash, t]);
   const setupOption = setup ? agentOptions(env).find((a) => a.id === setup.agent) : undefined;
 
   // 打开应用直接进入命令行：有任务就打开最近的那个，没有就新建一个。
@@ -701,6 +736,9 @@ export function App() {
       <Sidebar
         snap={snap}
         onOpenSettings={() => setSettingsOpen(true)}
+        appUpdate={appUpdate}
+        updating={updating}
+        onInstallUpdate={installUpdate}
         view={view}
         focusSearch={focusSearch}
         onNewTask={newTask}
@@ -799,6 +837,9 @@ export function App() {
       {settingsOpen && (
         <SettingsDialog
           env={env}
+          appUpdate={appUpdate}
+          updating={updating}
+          onInstallUpdate={installUpdate}
           onClose={() => {
             setSettingsOpen(false);
             void api.agentDefaults().then(setAgentDefaults, () => {});

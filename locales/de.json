@@ -833,5 +833,13 @@
   "notify.issues": "{agent} hat Probleme gefunden: {count}",
   "notify.reviewFailed": "Das Review von {agent} ist fehlgeschlagen.",
   "notify.reviewed": "{agent} hat das Review abgeschlossen.",
-  "notify.open": "Öffnen"
+  "notify.open": "Öffnen",
+  "update.available": "Duolo {version} ist verfügbar – klicken zum Aktualisieren und Neustarten",
+  "update.install": "Aktualisieren und neu starten",
+  "update.installing": "Wird aktualisiert…",
+  "update.confirmTitle": "Duolo aktualisieren?",
+  "update.confirmBody": "{count} Agents laufen noch und werden beendet. Nach dem Neustart kannst du ihre Sitzungen fortsetzen.",
+  "update.failed": "Das Update konnte nicht installiert werden. Versuche es später erneut oder lade die neue Version von der Website herunter.",
+  "update.autoCheck": "Automatisch nach Updates suchen",
+  "update.autoCheckHint": "Prüft alle paar Stunden im Hintergrund. Installiert wird erst, wenn du dich für das Update entscheidest."
 }

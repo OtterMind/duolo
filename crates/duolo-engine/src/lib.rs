@@ -37,4 +37,4 @@ pub use live::Digest;
 pub use naming::suggest_branch;
 pub use setup::{signed_in, start_setup, SetupStep};
 pub use status::{AgentStatus, Summary};
-pub use updates::{agent_versions, duolo_update, Release};
+pub use updates::{agent_versions, duolo_update, Release, UpdateSchedule};

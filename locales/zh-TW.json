@@ -833,5 +833,13 @@
   "notify.issues": "{agent} 審出了要改的問題：{count} 個",
   "notify.reviewFailed": "{agent} 的審閱失敗了。",
   "notify.reviewed": "{agent} 審完了。",
-  "notify.open": "開啟"
+  "notify.open": "開啟",
+  "update.available": "Duolo {version} 已發佈，點一下即可更新並重新啟動",
+  "update.install": "更新並重新啟動",
+  "update.installing": "正在更新…",
+  "update.confirmTitle": "要更新 Duolo 嗎？",
+  "update.confirmBody": "還有 {count} 個 Agent 在執行，更新會結束它們。重新啟動後可以繼續之前的工作階段。",
+  "update.failed": "無法安裝更新。請稍後再試，或到官網下載新版本。",
+  "update.autoCheck": "自動檢查更新",
+  "update.autoCheckHint": "每隔幾小時在背景檢查一次。你按下更新後才會安裝。"
 }

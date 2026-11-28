@@ -833,5 +833,13 @@
   "notify.issues": "{agent} encontrou problemas para corrigir: {count}",
   "notify.reviewFailed": "A revisão de {agent} falhou.",
   "notify.reviewed": "{agent} terminou a revisão.",
-  "notify.open": "Abrir"
+  "notify.open": "Abrir",
+  "update.available": "Duolo {version} está disponível: clique para atualizar e reiniciar",
+  "update.install": "Atualizar e reiniciar",
+  "update.installing": "Atualizando…",
+  "update.confirmTitle": "Atualizar o Duolo?",
+  "update.confirmBody": "Ainda há {count} agentes em execução, e eles serão encerrados. Você pode retomar as sessões depois que o Duolo reiniciar.",
+  "update.failed": "Não foi possível instalar a atualização. Tente de novo mais tarde ou baixe a nova versão no site.",
+  "update.autoCheck": "Verificar atualizações automaticamente",
+  "update.autoCheckHint": "Verifica em segundo plano a cada poucas horas. Nada é instalado até você escolher atualizar."
 }

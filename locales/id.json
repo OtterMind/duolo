@@ -833,5 +833,13 @@
   "notify.issues": "{agent} menemukan masalah yang perlu diperbaiki: {count}",
   "notify.reviewFailed": "Review oleh {agent} gagal.",
   "notify.reviewed": "{agent} selesai meninjau.",
-  "notify.open": "Buka"
+  "notify.open": "Buka",
+  "update.available": "Duolo {version} sudah tersedia — klik untuk memperbarui dan memulai ulang",
+  "update.install": "Perbarui dan mulai ulang",
+  "update.installing": "Memperbarui…",
+  "update.confirmTitle": "Perbarui Duolo?",
+  "update.confirmBody": "Masih ada {count} agen yang berjalan dan akan dihentikan. Anda bisa melanjutkan sesinya setelah Duolo dimulai ulang.",
+  "update.failed": "Pembaruan tidak dapat dipasang. Coba lagi nanti, atau unduh versi baru dari situs web.",
+  "update.autoCheck": "Periksa pembaruan secara otomatis",
+  "update.autoCheckHint": "Memeriksa di latar belakang setiap beberapa jam. Tidak ada yang dipasang sampai Anda memilih untuk memperbarui."
 }

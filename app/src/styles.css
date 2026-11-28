@@ -610,6 +610,20 @@ body.is-resizing * {
   background: var(--raised);
   color: var(--text);
 }
+/* 有能直接安装的新版本：侧边栏底部的小图标和设置里"关于"旁边的小点。 */
+.icon-btn.update-btn {
+  color: var(--ins);
+}
+.icon-btn.update-btn:disabled {
+  opacity: 0.5;
+}
+.settings-tab-dot {
+  width: 6px;
+  height: 6px;
+  margin-left: auto;
+  border-radius: 50%;
+  background: var(--ins);
+}
 .settings-body {
   flex: 1;
   min-width: 0;

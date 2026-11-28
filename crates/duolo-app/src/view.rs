@@ -560,4 +560,14 @@ pub struct UpdatesView {
 pub struct ReleaseView {
     pub version: String,
     pub url: String,
+    /// 能在应用里直接更新并重启（查到了签过名的更新包）；不能时只能打开下载页。
+    pub installable: bool,
+}
+
+/// 能自动安装的 Duolo 新版本（`app-update` 事件和 `pending_update`）。
+#[derive(Debug, Clone, Serialize)]
+pub struct AppUpdateView {
+    pub version: String,
+    /// 更新说明（`latest.json` 的 `notes`）。
+    pub notes: Option<String>,
 }

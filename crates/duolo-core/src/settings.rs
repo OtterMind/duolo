@@ -36,6 +36,9 @@ pub struct Settings {
     /// 任务写完、审完时发系统通知；没有设置过时开着。
     #[serde(default)]
     pub notify_done: Option<bool>,
+    /// 在后台自动检查 Duolo 的新版本；没有设置过时开着。
+    #[serde(default)]
+    pub auto_check_updates: Option<bool>,
 }
 
 impl Default for Settings {
@@ -50,6 +53,7 @@ impl Default for Settings {
             auto_switch_account: None,
             notify_needs_you: None,
             notify_done: None,
+            auto_check_updates: None,
         }
     }
 }

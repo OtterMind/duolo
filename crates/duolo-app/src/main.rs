@@ -215,6 +215,8 @@ fn main() {
             commands::execute,
             commands::rename_task,
             commands::branches,
+            commands::github_issues,
+            commands::github_issue,
             commands::discover_repos,
             commands::clone_project,
             commands::cancel_clone,

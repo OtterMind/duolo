@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ChevronDown,
+  CircleDot,
   Columns2,
   Ellipsis,
   GitBranch,
@@ -137,6 +138,15 @@ export function TaskView(props: Props) {
             </>
           )}
         </span>
+        {task.issue && (
+          <button
+            className="topbar-issue"
+            title={t("issue.openInBrowser", { number: task.issue.number, title: task.issue.title })}
+            onClick={() => void api.openUrl(task.issue!.url).catch(onError)}
+          >
+            <CircleDot size={12} strokeWidth={1.75} className="issue-open" />#{task.issue.number}
+          </button>
+        )}
         <span className="grow" data-tauri-drag-region />
         {agent.chat && <SurfaceSwitch task={task} agent={agent} onConfirm={props.onConfirm} onError={onError} />}
         <ReviewButton task={task} open={reviewOpen} onHandoff={props.onHandoff} onToggle={() => onReviewOpenChange(!reviewOpen)} />

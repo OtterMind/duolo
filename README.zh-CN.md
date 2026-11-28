@@ -89,6 +89,7 @@ cargo install --path ../crates/duolo-cli        # 可选：命令行 duolo
 cd ~/code/shop
 duolo                          # 打开 Duolo，当前仓库自动加入项目
 duolo new "订单导出 CSV，支持按日期筛选"   # 不打开界面直接建任务
+duolo new --issue 123          # 从 GitHub issue #123 建任务（用 gh）
 duolo ls                       # 列出任务
 duolo remove shop --yes        # 从 Duolo 移除项目（文件夹保留）
 duolo setup pnpm install       # 这个项目的每个新任务都先运行它
@@ -110,6 +111,7 @@ duolo tui                      # 在终端里打开（适合 SSH 远程）
 - **内置终端**：按 `⌃``（或者点任务顶栏的终端图标），在 Agent 下方打开终端，就在这个任务的文件夹里，用的是你自己的 shell；可以开多个标签，拖上面的线调高度。Agent 退出了（比如按了 `Ctrl+C`），底部的提示条可以接回它的会话，也可以就地打开终端。在终端里粘贴复制的图片或文件（访达里复制的、截图、网页上的图片），给 Agent 的是它的路径，Claude Code、Codex 会当成附件。任何终端输出里的链接，点一下就在浏览器里打开（拖动是选文字）。不会跳到软件外面（「⋯」菜单里还留着「在系统终端中打开」）。任务也可以不用 AI：新建任务时选「终端」，写一条命令（例如 `pnpm dev`、`cargo test`），不写就只开一个 shell。它在任务自己分支里的 shell 中运行，运行完终端还在，可以接着打字。命令行：`duolo new --writer shell "cargo test"`。
 - **项目**：项目就是一个工作文件夹，可以是一个 git 仓库，也可以是装了几个仓库的文件夹。侧边栏顶部"添加项目"（`⌘O`）：打开现有文件夹、新建文件夹、从 GitHub 克隆，或者点这台电脑上找到的仓库；也可以把文件夹拖进窗口。新建和克隆默认放在 `~/DuoloProjects`。右键项目（或点它的 ⋯）可以从 Duolo 移除：先关闭它的任务，改动保存在各自的分支上，磁盘上的文件夹保留（命令行：`duolo remove <项目> --yes`）。
 - **新建任务**：点项目名后面的 +（或 `⌘N`），写一句需求回车就开始。其他都有默认值，想改再点：改项目里的哪个仓库、基于哪个分支、新分支叫什么（AI 根据需求起名，比如 `feat/order-csv-export`），以及谁写、谁审（Claude / Codex，没装的会给出安装命令）。
+- **从 GitHub issue 建任务**：新建任务面板里点 issue 图标，列出仓库打开着的 issue（分配给我的 / 全部），可以搜索，也可以输入 `#123` 或粘贴 issue 链接（在空的需求框里直接粘贴链接也行）。需求自动填好 issue 的标题、正文、链接和最近几条评论，可以再改；分支名带上 issue 编号（`duolo/<任务号>-issue-123-…`）。任务顶栏有 issue 的链接。Agent 只把 issue 当需求，会被告知不要自己关闭或评论 issue。用的是 [GitHub 命令行](https://cli.github.com)（先 `gh auth login` 一次）和仓库的 `origin` 远端。命令行：`duolo new --issue 123`（或链接；后面再写的话作为补充说明）。
 - **定时任务**：点侧边栏顶部的闹钟打开定时任务页面，让 Duolo 按时间表做事（每天、工作日、每周、每小时，或者任意 cron）。每个定时任务选在哪里做：每次在某个项目里新建任务交给你选的 Agent、发进一个已有的任务接着对话，或者不指定项目（任务放在单独的 Automations 项目里）。也可以直接在任务里跟 Agent 说"每个工作日 9 点……"，它会用 Duolo 的 `duolo` 命令建好（目前 Claude 知道这个命令）。可以立即运行、暂停，也能看到最近几次各建了什么任务、为什么跳过。它建的任务带一个闹钟图标。Duolo 开着时才执行（关掉窗口也算开着）；退出了 Duolo 的话，再次打开时补跑一次 12 小时内错过的；上一次还没做完时，这次跳过。命令行：`duolo automation add "修掉最不稳定的测试" --cron "0 9 * * 1-5"`（加 `--here` 发进当前任务、`--no-project` 不指定项目），还有 `ls`、`run`、`pause`、`resume`、`rm`。
 - **账号**：Duolo 可以替你一键安装 Claude Code 和 Codex，并用你已有的 Claude 或 ChatGPT 账号登录；发现电脑上装了 Claude 或 ChatGPT 桌面版时会主动提示。可以登录多个账号（也能直接用 Orca 里登录好的），一个账号额度用完时自动换下一个，接着原来的对话继续做。
 - **手机**：设置 → 手机里显示二维码，用手机上的 Duolo 扫一下，离开电脑也能看任务进度、回答 Agent 的提问、新建任务。手机和电脑之间端到端加密，Duolo 服务器（[server/](server/README.zh-CN.md)）只负责转发。

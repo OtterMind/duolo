@@ -12,6 +12,7 @@ mod diffs;
 mod engine;
 mod env;
 mod events;
+pub mod issues;
 mod live;
 mod naming;
 pub mod ops;

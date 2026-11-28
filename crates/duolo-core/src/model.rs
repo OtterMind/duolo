@@ -212,6 +212,18 @@ pub struct Task {
     /// 由哪个定时任务自动建的（见 `duolo_engine::automation`）。
     #[serde(default)]
     pub automation: Option<AutomationId>,
+    /// 从哪个 GitHub issue 建的（见 `duolo_engine::issues`）。
+    #[serde(default)]
+    pub issue: Option<IssueRef>,
+}
+
+/// 任务来源的 GitHub issue：只记链接、编号和当时的标题，内容已经写进需求里。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IssueRef {
+    pub number: u64,
+    pub url: String,
+    #[serde(default)]
+    pub title: String,
 }
 
 /// 定时任务：按时间表交给 Agent 一个需求。由桌面应用到点执行（Agent 进程属于启动它的进程）。
@@ -548,5 +560,16 @@ mod tests {
         assert_eq!(review("Looks good").summary(), "Looks good");
         let failed = Review { finished_at: 0, ok: false, output: "[PASS] x".into() };
         assert_eq!(failed.verdict(), Verdict::Unknown);
+    }
+
+    #[test]
+    fn old_tasks_have_no_issue() {
+        let old = r#"{"id":1,"project":"shop","title":"t","prompt":"p","branch":"b","base":"main",
+            "worktree":"/w","created_at":0,"agents":[]}"#;
+        let mut task: Task = serde_json::from_str(old).unwrap();
+        assert_eq!(task.issue, None);
+        task.issue = Some(IssueRef { number: 7, url: "https://github.com/a/b/issues/7".into(), title: "Bug".into() });
+        let back: Task = serde_json::from_str(&serde_json::to_string(&task).unwrap()).unwrap();
+        assert_eq!(back.issue, task.issue);
     }
 }

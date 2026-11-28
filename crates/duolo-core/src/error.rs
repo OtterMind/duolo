@@ -101,6 +101,18 @@ pub enum UserError {
     AgentPluginInvalid { path: String, detail: String },
     #[error("Duolo cannot start: {detail}")]
     CannotStart { detail: String },
+    #[error("the GitHub CLI (gh) is not installed or not on PATH")]
+    GhMissing,
+    #[error("the GitHub CLI (gh) is not signed in")]
+    GhSignedOut,
+    #[error("{path} has no GitHub remote named origin")]
+    NotGitHubRepo { path: String },
+    #[error("\"{input}\" is not an issue number or link")]
+    InvalidIssue { input: String },
+    #[error("issue {issue} was not found")]
+    IssueNotFound { issue: String },
+    #[error("gh failed: {detail}")]
+    GhFailed { detail: String },
 }
 
 impl UserError {
@@ -152,6 +164,12 @@ impl UserError {
             Self::ConfigInvalid { .. } => "configInvalid",
             Self::AgentPluginInvalid { .. } => "agentPluginInvalid",
             Self::CannotStart { .. } => "cannotStart",
+            Self::GhMissing => "ghMissing",
+            Self::GhSignedOut => "ghSignedOut",
+            Self::NotGitHubRepo { .. } => "notGitHubRepo",
+            Self::InvalidIssue { .. } => "invalidIssue",
+            Self::IssueNotFound { .. } => "issueNotFound",
+            Self::GhFailed { .. } => "ghFailed",
         }
     }
 
@@ -188,7 +206,16 @@ impl UserError {
             | Self::StateReset { path } => {
                 params.insert("path", path.clone());
             }
-            Self::SaveChangesFailed { detail } | Self::CannotStart { detail } => {
+            Self::NotGitHubRepo { path } => {
+                params.insert("path", path.clone());
+            }
+            Self::InvalidIssue { input } => {
+                params.insert("input", input.clone());
+            }
+            Self::IssueNotFound { issue } => {
+                params.insert("issue", issue.clone());
+            }
+            Self::SaveChangesFailed { detail } | Self::CannotStart { detail } | Self::GhFailed { detail } => {
                 params.insert("detail", detail.clone());
             }
             Self::ConfigInvalid { path, detail } | Self::AgentPluginInvalid { path, detail } => {
@@ -272,6 +299,12 @@ mod tests {
             UserError::ConfigInvalid { path: "/x".into(), detail: "d".into() },
             UserError::AgentPluginInvalid { path: "/x".into(), detail: "d".into() },
             UserError::CannotStart { detail: "d".into() },
+            UserError::GhMissing,
+            UserError::GhSignedOut,
+            UserError::NotGitHubRepo { path: "/x".into() },
+            UserError::InvalidIssue { input: "i".into() },
+            UserError::IssueNotFound { issue: "#1".into() },
+            UserError::GhFailed { detail: "d".into() },
         ];
         for err in all {
             let key = format!("error.{}", err.code());

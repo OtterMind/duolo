@@ -1,7 +1,8 @@
 //! 发给界面的数据。界面只读这些结构，不直接接触领域模型，以后手机端和网页端沿用同一份格式。
 
 use duolo_core::wire::{ReviewFacts, TaskState};
-use duolo_core::{AgentRole, Automation, RunOutcome, RunTrigger, State, Surface, Task, Verdict};
+use duolo_core::{AgentRole, Automation, IssueRef, RunOutcome, RunTrigger, State, Surface, Task, Verdict};
+use duolo_engine::issues::{Issue, IssueSummary};
 use duolo_engine::{AgentStatus, Check, CheckKind, DiffStat, Draft, Engine, Plugin};
 use serde::Serialize;
 
@@ -97,6 +98,8 @@ pub struct TaskView {
     pub forked_from: Option<u64>,
     /// 由哪个定时任务自动建的。
     pub automation: Option<u64>,
+    /// 从哪个 GitHub issue 建的。
+    pub issue: Option<IssueView>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -293,6 +296,74 @@ impl From<DiffStat> for DiffView {
     }
 }
 
+/// 任务来源的 GitHub issue（任务页顶栏的链接）；新建任务时界面也用它交回选中的 issue。
+#[derive(Debug, Clone, PartialEq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IssueView {
+    pub number: u64,
+    pub url: String,
+    pub title: String,
+}
+
+impl From<&IssueRef> for IssueView {
+    fn from(issue: &IssueRef) -> Self {
+        Self { number: issue.number, url: issue.url.clone(), title: issue.title.clone() }
+    }
+}
+
+impl From<IssueView> for IssueRef {
+    fn from(issue: IssueView) -> Self {
+        Self { number: issue.number, url: issue.url, title: issue.title }
+    }
+}
+
+/// 新建任务面板里列出的 issue。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IssueSummaryView {
+    pub number: u64,
+    pub title: String,
+    pub url: String,
+    pub author: String,
+    pub labels: Vec<String>,
+    /// ISO 8601。
+    pub updated_at: String,
+}
+
+impl From<IssueSummary> for IssueSummaryView {
+    fn from(s: IssueSummary) -> Self {
+        Self {
+            number: s.number,
+            title: s.title,
+            url: s.url,
+            author: s.author,
+            labels: s.labels,
+            updated_at: s.updated_at,
+        }
+    }
+}
+
+/// 选中的 issue：拼好的需求和分支名里 issue 的那一段，界面填进输入框。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IssueDraftView {
+    pub issue: IssueView,
+    pub prompt: String,
+    /// 例如 `issue-123-fix-login`，新分支是 `duolo/<任务编号>-<它>`。
+    pub branch_label: String,
+}
+
+impl From<Issue> for IssueDraftView {
+    fn from(issue: Issue) -> Self {
+        let reference = issue.reference();
+        Self {
+            branch_label: duolo_engine::issues::branch_label(&reference),
+            prompt: issue.prompt(),
+            issue: (&reference).into(),
+        }
+    }
+}
+
 pub fn snapshot(engine: &mut Engine) -> Snapshot {
     let state: State = engine.state().clone();
     let closing: Vec<_> = state.tasks.iter().map(|t| t.id).filter(|id| engine.is_closing(*id)).collect();
@@ -417,6 +488,7 @@ fn task_view(engine: &mut Engine, task: &Task, project_root: &std::path::Path) -
         resumable: engine.resumable_writers(task.id).into_iter().map(|kind| kind.0).collect(),
         forked_from: task.forked_from.map(|id| id.0),
         automation: task.automation.map(|id| id.0),
+        issue: task.issue.as_ref().map(Into::into),
         review: task.review.as_ref().map(|r| ReviewView {
             finished_at: r.finished_at,
             ok: r.ok,

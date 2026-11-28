@@ -802,5 +802,21 @@
   "cli.setupCommand": "{project}의 새 작업에서 실행: {command}",
   "cli.setupNone": "{project}의 새 작업은 준비 명령을 실행하지 않습니다",
   "cli.setupFilesInclude": "git이 무시하고 .worktreeinclude와 일치하는 파일을 새 작업마다 복사합니다",
-  "cli.setupFilesDefault": "git이 무시하는 .env와 .env.* 파일을 새 작업마다 복사합니다(다른 파일은 .worktreeinclude에 적기)"
+  "cli.setupFilesDefault": "git이 무시하는 .env와 .env.* 파일을 새 작업마다 복사합니다(다른 파일은 .worktreeinclude에 적기)",
+  "error.ghMissing": "GitHub CLI(gh)가 설치되어 있지 않습니다. cli.github.com에서 설치하고 gh auth login을 실행한 뒤 다시 시도하세요.",
+  "error.ghSignedOut": "GitHub CLI에 로그인되어 있지 않습니다. 터미널에서 gh auth login을 실행한 뒤 다시 시도하세요.",
+  "error.notGitHubRepo": "{path}에 GitHub를 가리키는 origin 원격이 없어 이슈를 표시할 수 없습니다.",
+  "error.invalidIssue": "“{input}”은(는) 이슈가 아닙니다. 123이나 #123 같은 번호를 입력하거나 이슈 링크를 붙여 넣으세요.",
+  "error.issueNotFound": "이슈 {issue}을(를) 찾을 수 없거나 접근 권한이 없습니다.",
+  "error.ghFailed": "GitHub CLI 오류: {detail}",
+  "cli.help.issue": "GitHub 이슈로 작업 만들기: 번호, #123 또는 링크(gh CLI 사용). 요청은 생략할 수 있으며, 적으면 추가 지시가 됩니다",
+  "issue.fromIssue": "GitHub 이슈로 만들기",
+  "issue.search": "이슈 검색, 또는 #123이나 링크 입력",
+  "issue.mine": "나에게 할당됨",
+  "issue.all": "전체",
+  "issue.open": "{issue} 열기",
+  "issue.none": "열린 이슈가 없습니다.",
+  "issue.noneMine": "나에게 할당된 열린 이슈가 없습니다. 전체로 바꿔 보세요.",
+  "issue.remove": "이 이슈 사용 안 함",
+  "issue.openInBrowser": "GitHub에서 이슈 #{number} 열기: {title}"
 }

@@ -802,5 +802,21 @@
   "cli.setupCommand": "Tác vụ mới trong {project} sẽ chạy: {command}",
   "cli.setupNone": "Tác vụ mới trong {project} không chạy lệnh chuẩn bị",
   "cli.setupFilesInclude": "Các tệp bị git bỏ qua và khớp với .worktreeinclude được sao chép vào mỗi tác vụ mới",
-  "cli.setupFilesDefault": "Các tệp .env và .env.* bị git bỏ qua được sao chép vào mỗi tác vụ mới (tệp khác ghi vào .worktreeinclude)"
+  "cli.setupFilesDefault": "Các tệp .env và .env.* bị git bỏ qua được sao chép vào mỗi tác vụ mới (tệp khác ghi vào .worktreeinclude)",
+  "error.ghMissing": "Chưa cài GitHub CLI (gh). Hãy cài từ cli.github.com, chạy gh auth login rồi thử lại.",
+  "error.ghSignedOut": "GitHub CLI chưa đăng nhập. Hãy chạy gh auth login trong terminal rồi thử lại.",
+  "error.notGitHubRepo": "{path} không có remote origin trỏ tới GitHub nên không có issue nào để liệt kê.",
+  "error.invalidIssue": "“{input}” không phải là issue. Hãy nhập số như 123 hoặc #123, hoặc dán liên kết issue.",
+  "error.issueNotFound": "Không tìm thấy issue {issue}, hoặc bạn không có quyền truy cập.",
+  "error.ghFailed": "GitHub CLI bị lỗi: {detail}",
+  "cli.help.issue": "Bắt đầu từ một issue GitHub: số, #123 hoặc liên kết (dùng gh CLI); yêu cầu có thể bỏ trống, nếu có sẽ thành hướng dẫn bổ sung",
+  "issue.fromIssue": "Bắt đầu từ issue GitHub",
+  "issue.search": "Tìm issue, hoặc nhập #123 hay liên kết",
+  "issue.mine": "Giao cho tôi",
+  "issue.all": "Tất cả",
+  "issue.open": "Mở {issue}",
+  "issue.none": "Không có issue nào đang mở.",
+  "issue.noneMine": "Không có issue đang mở nào giao cho bạn. Hãy chuyển sang Tất cả.",
+  "issue.remove": "Không dùng issue này",
+  "issue.openInBrowser": "Mở issue #{number} trên GitHub: {title}"
 }

@@ -802,5 +802,21 @@
   "cli.setupCommand": "{project} 的新任务会运行：{command}",
   "cli.setupNone": "{project} 的新任务不运行初始化命令",
   "cli.setupFilesInclude": "被 git 忽略、且符合 .worktreeinclude 的文件会复制到每个新任务里",
-  "cli.setupFilesDefault": "被 git 忽略的 .env 和 .env.* 文件会复制到每个新任务里（别的文件写进 .worktreeinclude）"
+  "cli.setupFilesDefault": "被 git 忽略的 .env 和 .env.* 文件会复制到每个新任务里（别的文件写进 .worktreeinclude）",
+  "error.ghMissing": "没有安装 GitHub 命令行（gh）。从 cli.github.com 安装，运行 gh auth login 后再试。",
+  "error.ghSignedOut": "GitHub 命令行还没登录。在终端里运行 gh auth login 后再试。",
+  "error.notGitHubRepo": "{path} 没有指向 GitHub 的 origin 远端，没有 issue 可列。",
+  "error.invalidIssue": "“{input}”不是 issue。输入编号（如 123 或 #123），或粘贴 issue 链接。",
+  "error.issueNotFound": "找不到 issue {issue}，或者你没有权限查看。",
+  "error.ghFailed": "GitHub 命令行出错：{detail}",
+  "cli.help.issue": "从 GitHub issue 建任务：编号、#123 或链接（用 gh 命令行）；需求可以不写，写了作为补充说明",
+  "issue.fromIssue": "从 GitHub issue 建任务",
+  "issue.search": "搜索 issue，或输入 #123、粘贴链接",
+  "issue.mine": "分配给我",
+  "issue.all": "全部",
+  "issue.open": "打开 {issue}",
+  "issue.none": "没有打开着的 issue。",
+  "issue.noneMine": "没有分配给你的打开着的 issue，可以切到“全部”。",
+  "issue.remove": "不用这个 issue",
+  "issue.openInBrowser": "在 GitHub 上打开 issue #{number}：{title}"
 }

@@ -802,5 +802,21 @@
   "cli.setupCommand": "New tasks in {project} run: {command}",
   "cli.setupNone": "New tasks in {project} don't run a setup command",
   "cli.setupFilesInclude": "Git-ignored files matching .worktreeinclude are copied into each new task",
-  "cli.setupFilesDefault": "Git-ignored .env and .env.* files are copied into each new task (list others in .worktreeinclude)"
+  "cli.setupFilesDefault": "Git-ignored .env and .env.* files are copied into each new task (list others in .worktreeinclude)",
+  "error.ghMissing": "The GitHub CLI (gh) isn't installed. Install it from cli.github.com, run gh auth login, then try again.",
+  "error.ghSignedOut": "The GitHub CLI isn't signed in. Run gh auth login in a terminal, then try again.",
+  "error.notGitHubRepo": "{path} has no GitHub remote named origin, so there are no issues to list.",
+  "error.invalidIssue": "“{input}” isn't an issue. Enter a number like 123 or #123, or paste an issue link.",
+  "error.issueNotFound": "Issue {issue} wasn't found, or you don't have access to it.",
+  "error.ghFailed": "The GitHub CLI failed: {detail}",
+  "cli.help.issue": "Start from a GitHub issue: a number, #123 or a link (uses the gh CLI); the prompt is optional extra instructions",
+  "issue.fromIssue": "Start from a GitHub issue",
+  "issue.search": "Search issues, or enter #123 or a link",
+  "issue.mine": "Assigned to me",
+  "issue.all": "All",
+  "issue.open": "Open {issue}",
+  "issue.none": "No open issues found.",
+  "issue.noneMine": "No open issues are assigned to you. Switch to All.",
+  "issue.remove": "Don't use this issue",
+  "issue.openInBrowser": "Open issue #{number} on GitHub: {title}"
 }

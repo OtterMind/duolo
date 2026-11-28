@@ -185,6 +185,8 @@ impl Engine {
             retired: Vec::new(),
             forked_from: Some(id),
             automation: None,
+            // 接着做同一件事，来源的 issue 也一样。
+            issue: parent.issue,
         };
         Ok(NewTask { task, repo, like: Some(parent.worktree) })
     }

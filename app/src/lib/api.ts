@@ -75,6 +75,33 @@ export interface Task {
   forkedFrom: number | null;
   /** 由哪个定时任务自动建的。 */
   automation: number | null;
+  /** 从哪个 GitHub issue 建的。 */
+  issue: IssueRef | null;
+}
+
+/** 任务来源的 GitHub issue。 */
+export interface IssueRef {
+  number: number;
+  url: string;
+  title: string;
+}
+
+/** 新建任务面板里列出的 issue。 */
+export interface IssueSummary {
+  number: number;
+  title: string;
+  url: string;
+  author: string;
+  labels: string[];
+  /** ISO 8601。 */
+  updatedAt: string;
+}
+
+/** 选中的 issue：拼好的需求，和分支名里 issue 的那一段（`issue-123-fix-login`）。 */
+export interface IssueDraft {
+  issue: IssueRef;
+  prompt: string;
+  branchLabel: string;
 }
 
 export interface Review {
@@ -324,6 +351,8 @@ export interface NewTaskOptions {
   reviewer?: string;
   /** 在终端里还是聊天模式下运行，默认和上次一样。 */
   surface?: Surface;
+  /** 从哪个 GitHub issue 建的。 */
+  issue?: IssueRef | null;
 }
 
 export interface VoiceStatus {
@@ -379,6 +408,7 @@ export const api = {
       writer: opts.writer || null,
       reviewer: opts.reviewer || null,
       surface: opts.surface ?? null,
+      issue: opts.issue ?? null,
     }),
   taskEvents: (task: number, after: number) => invoke<TaskEvent[]>("task_events", { task, after }),
   execute: (command: RemoteCommand) => invoke<CommandResult>("execute", { command }),
@@ -396,6 +426,11 @@ export const api = {
   agentDefaults: () => invoke<{ writer: string; reviewer: string; surface: Surface }>("agent_defaults"),
   renameTask: (task: number, title: string) => invoke<void>("rename_task", { task, title }),
   branches: (repo: string) => invoke<string[]>("branches", { repo }),
+  /** 仓库（origin 在 GitHub 上）打开着的 issue，用 gh 取，要联网。 */
+  githubIssues: (repo: string, search: string, mine: boolean) =>
+    invoke<IssueSummary[]>("github_issues", { repo, search, mine }),
+  /** 读一个 issue（编号、#123 或链接），拼好需求。 */
+  githubIssue: (repo: string, issue: string) => invoke<IssueDraft>("github_issue", { repo, issue }),
   discoverRepos: () => invoke<Repo[]>("discover_repos"),
   /** 克隆仓库并加为项目，进度交给 `onProgress`；`cancelClone` 取消（报错码 `cancelled`）。 */
   cloneProject: (url: string, onProgress: (p: CloneProgress) => void) => {

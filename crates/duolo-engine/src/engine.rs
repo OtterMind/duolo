@@ -62,15 +62,19 @@ pub struct NewTask {
 }
 
 impl NewTask {
-    /// 建分支和 worktree。
+    /// 建分支和 worktree，再把被 git 忽略、又要带过去的文件（`.env` 这些，见 [`duolo_git::copy_ignored`]）
+    /// 从主仓库复制过去；分出的任务从原来那个任务的 worktree 复制。复制不了的不影响建任务。
     pub fn check_out(&self) -> Result<()> {
         match &self.like {
             Some(from) => {
                 let snapshot = duolo_git::snapshot_commit(from, crate::switch::FORK_MESSAGE)?;
-                duolo_git::add_worktree_like(&self.repo, &self.task.worktree, &self.task.branch, &snapshot)
+                duolo_git::add_worktree_like(&self.repo, &self.task.worktree, &self.task.branch, &snapshot)?;
             }
-            None => duolo_git::add_worktree(&self.repo, &self.task.worktree, &self.task.branch, &self.task.base),
+            None => duolo_git::add_worktree(&self.repo, &self.task.worktree, &self.task.branch, &self.task.base)?,
         }
+        let from = self.like.as_deref().unwrap_or(&self.repo);
+        let _ = duolo_git::copy_ignored(from, &self.task.worktree);
+        Ok(())
     }
 }
 
@@ -434,7 +438,7 @@ impl Engine {
                 return Ok(existing.id.clone());
             }
             let id = state.unique_project_id(&name);
-            state.projects.push(Project { id: id.clone(), name, root });
+            state.projects.push(Project { id: id.clone(), name, root, setup: None });
             Ok(id)
         })
     }
@@ -450,6 +454,30 @@ impl Engine {
             state.projects.retain(|p| &p.id != id);
             Ok(())
         })
+    }
+
+    /// 设置项目的初始化命令（新任务建好 worktree 后运行，见 [`Project::setup`]）。空的就是不运行。
+    /// 只影响之后新建的任务。
+    pub fn set_project_setup(&mut self, id: &ProjectId, command: Option<&str>) -> Result<()> {
+        let command = command.map(str::trim).filter(|c| !c.is_empty()).map(String::from);
+        self.update(|state| {
+            state.project_mut(id).ok_or(UserError::ProjectNotFound)?.setup = command;
+            Ok(())
+        })
+    }
+
+    /// 任务里还没启动过的初始化终端（见 [`Engine::finish_task`]）：启动它们。没人在电脑前打开任务时
+    /// （手机上建的、定时任务建的）和写代码的 Agent 一起启动。
+    pub fn start_setup(&mut self, id: TaskId) -> Result<()> {
+        let task = self.state.task(id).ok_or(UserError::TaskNotFound)?;
+        let keys: Vec<AgentKey> =
+            task.agents.iter().filter(|a| a.setup && !a.launched).map(|a| task.key(a.id)).collect();
+        for key in keys {
+            if !self.agent_status(key).is_live() {
+                self.start_agent(key)?;
+            }
+        }
+        Ok(())
     }
 
     /// 在 `parent` 下新建文件夹 `name`，初始化为 git 仓库，并加为项目。
@@ -568,11 +596,17 @@ impl Engine {
         Ok(NewTask { task, repo, like: None })
     }
 
-    /// 新建任务的最后一步：登记。
+    /// 新建任务的最后一步：登记。项目设了初始化命令的，任务里另开一个终端运行它（界面打开任务时启动，
+    /// 见 [`Engine::start_setup`]），Agent 照常启动、不等它。
     pub fn finish_task(&mut self, new: NewTask) -> Result<TaskId> {
-        let NewTask { task, repo, .. } = new;
+        let NewTask { mut task, repo, .. } = new;
         let (id, worktree) = (task.id, task.worktree.clone());
         let added = self.update(|state| {
+            let setup = state.project(&task.project).and_then(|p| p.setup.clone());
+            if let Some(command) = setup.filter(|c| !c.trim().is_empty()) {
+                let shell = AgentSpec::new(task.next_agent_id(), AgentKind::shell(), AgentRole::Shell);
+                task.agents.push(AgentSpec { prompt: Some(command), setup: true, ..shell });
+            }
             state.tasks.push(task);
             Ok(())
         });
@@ -989,6 +1023,10 @@ impl Engine {
                 if let Some(agent) = state.task_mut(key.task).and_then(|t| t.agent_mut(key.agent)) {
                     agent.launched = true;
                     agent.resume_note = None;
+                    // 另开的终端只在第一次运行交给它的命令（初始化命令），重新打开时是一个空的 shell。
+                    if agent.role == AgentRole::Shell {
+                        agent.prompt = None;
+                    }
                     if !resumed {
                         agent.session.clone_from(&assigned);
                     }

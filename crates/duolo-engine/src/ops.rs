@@ -79,6 +79,7 @@ pub fn execute(engine: &Mutex<Engine>, command: Command) -> CommandResult {
                 let mut engine = lock(engine);
                 let key = engine.writer_key(id)?;
                 engine.start_agent(key)?;
+                let _ = engine.start_setup(id);
                 Ok(Some(id))
             })
         }

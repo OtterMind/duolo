@@ -91,6 +91,7 @@ duolo                                              # open Duolo with this reposi
 duolo new "Export orders as CSV, filter by date"   # create a task without opening the app
 duolo ls                                           # list tasks
 duolo remove shop --yes                            # remove a project from Duolo (the folder stays)
+duolo setup pnpm install                           # run this in every new task of this project
 duolo handoff 3 --to codex                         # let Codex take over task 3
 duolo handoff 3 --to pi --fork "Use cursor paging" # Pi continues in a new task; task 3 keeps going
 duolo tui                                          # terminal UI, handy over SSH
@@ -99,6 +100,7 @@ duolo tui                                          # terminal UI, handy over SSH
 ## Features
 
 - **Parallel tasks.** Each task has its own branch and working directory (a git worktree under `~/.duolo/wt/`). Tasks don't affect each other or the checkout you are working in.
+- **New tasks come ready to run.** Files ignored by git, such as `.env` and `.env.local`, are copied from the project into each new task's folder: `.env` and `.env.*` by default, or whatever a `.worktreeinclude` file (gitignore syntax, the same convention as Claude Code) at the repository root lists. Big folders such as `node_modules` are skipped unless you list them. A project can also have a setup command such as `pnpm install`: it runs in a terminal tab of its own in each new task, so you see its progress and errors, while the agent starts right away. Set it from the project's right-click (or ⋯) menu, Prepare new tasks, or with `duolo setup "pnpm install"` (`--clear` to stop).
 - **The real CLIs.** The main pane is Claude Code, Codex, OpenCode, pi or Grok itself, and you can switch between them per task. Duolo doesn't change how they behave.
 - **Terminal or chat.** Claude Code, Codex and agents that speak ACP (OpenCode and Grok for now) can also run in chat mode: Duolo draws the conversation, tool calls and approval buttons itself, and streams the reply as it is written. Switch with the icons in the task's top bar; it continues the same session, and new tasks use your last choice.
 - **Status at a glance.** One row per task: which model, and whether it is running, waiting for you, done or failed, plus the review result. Search, collapse projects, double-click to rename, right-click for more.

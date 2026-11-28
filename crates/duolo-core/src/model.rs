@@ -54,6 +54,10 @@ pub struct Project {
     pub id: ProjectId,
     pub name: String,
     pub root: PathBuf,
+    /// 新任务的初始化命令（例如 `pnpm install`）：建好 worktree 后在任务里另开一个终端运行，
+    /// Agent 照常启动、不等它。旧数据里没有：不运行。
+    #[serde(default)]
+    pub setup: Option<String>,
 }
 
 /// 用哪个 Agent 插件（见 `duolo-agent`）。名字也是配置里 `[agents.<name>]` 的名字。
@@ -141,6 +145,9 @@ pub struct AgentSpec {
     /// 在终端里还是聊天模式下运行。旧数据里没有：终端。
     #[serde(default)]
     pub surface: Surface,
+    /// 运行项目初始化命令的终端（见 [`Project::setup`]），界面上显示成"初始化"。
+    #[serde(default)]
+    pub setup: bool,
 }
 
 impl AgentSpec {
@@ -155,6 +162,7 @@ impl AgentSpec {
             left: None,
             resume_note: None,
             surface: Surface::Terminal,
+            setup: false,
         }
     }
 }
@@ -446,6 +454,10 @@ impl State {
         self.projects.iter().find(|p| &p.id == id)
     }
 
+    pub fn project_mut(&mut self, id: &ProjectId) -> Option<&mut Project> {
+        self.projects.iter_mut().find(|p| &p.id == id)
+    }
+
     pub fn task(&self, id: TaskId) -> Option<&Task> {
         self.tasks.iter().find(|t| t.id == id)
     }
@@ -482,9 +494,31 @@ mod tests {
     #[test]
     fn project_ids_do_not_collide() {
         let mut state = State::default();
-        state.projects.push(Project { id: ProjectId("shop".into()), name: "shop".into(), root: "/a/shop".into() });
+        state.projects.push(Project {
+            id: ProjectId("shop".into()),
+            name: "shop".into(),
+            root: "/a/shop".into(),
+            setup: None,
+        });
         assert_eq!(state.unique_project_id("shop").0, "shop-2");
         assert_eq!(state.unique_project_id("api").0, "api");
+    }
+
+    /// 初始化命令：旧的 state.json 里没有这两个字段，读出来是不运行；设了的存下来再读回来不变。
+    #[test]
+    fn setup_command_is_optional_and_persists() {
+        let old = r#"{"projects":[{"id":"shop","name":"shop","root":"/a/shop"}],
+            "tasks":[{"id":1,"project":"shop","title":"t","prompt":"","branch":"b","base":"main",
+            "worktree":"/w","created_at":0,"agents":[{"id":0,"kind":"shell","role":"shell"}]}]}"#;
+        let mut state: State = serde_json::from_str(old).unwrap();
+        assert_eq!(state.projects[0].setup, None);
+        assert!(!state.tasks[0].agents[0].setup);
+
+        state.projects[0].setup = Some("pnpm install".into());
+        state.tasks[0].agents[0].setup = true;
+        let again: State = serde_json::from_str(&serde_json::to_string(&state).unwrap()).unwrap();
+        assert_eq!(again.projects[0].setup.as_deref(), Some("pnpm install"));
+        assert!(again.tasks[0].agents[0].setup);
     }
 
     #[test]

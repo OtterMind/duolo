@@ -91,6 +91,7 @@ duolo                          # 打开 Duolo，当前仓库自动加入项目
 duolo new "订单导出 CSV，支持按日期筛选"   # 不打开界面直接建任务
 duolo ls                       # 列出任务
 duolo remove shop --yes        # 从 Duolo 移除项目（文件夹保留）
+duolo setup pnpm install       # 这个项目的每个新任务都先运行它
 duolo handoff 3 --to codex     # 让 Codex 接手 3 号任务
 duolo handoff 3 --to pi --fork "改成游标分页"  # Pi 在新任务里接着做，3 号任务照旧
 duolo tui                      # 在终端里打开（适合 SSH 远程）
@@ -99,6 +100,7 @@ duolo tui                      # 在终端里打开（适合 SSH 远程）
 ## 功能
 
 - **多任务并行**：每个任务一个新分支和独立的工作目录（git worktree，放在 `~/.duolo/wt/`），互不干扰，也不碰你正在用的那份代码。
+- **新任务开箱就能跑**：被 git 忽略的文件（如 `.env`、`.env.local`）会从项目复制到新任务的文件夹：默认是各层的 `.env` 和 `.env.*`，仓库根目录有 `.worktreeinclude`（写法同 .gitignore，和 Claude Code 的约定一样）时按它来。`node_modules` 这类大目录不碰，除非你写进去。项目还可以设一条初始化命令（例如 `pnpm install`）：每个新任务里另开一个终端标签运行，看得到进度和报错，Agent 照常立即启动。在项目的右键（或 ⋯）菜单「新任务的准备…」里设置，或者用 `duolo setup "pnpm install"`（`--clear` 取消）。
 - **原生 CLI 嵌入**：右侧就是 Claude Code / Codex / OpenCode / pi / Grok 本身，Duolo 不改变它们的任何行为，每个任务都可以换。
 - **终端或聊天**：Claude Code、Codex 和支持 ACP 协议的 Agent（目前是 OpenCode 和 Grok）也可以在聊天模式下运行：对话、工具调用和确认按钮由 Duolo 自己画，回复边写边显示。在任务顶栏的图标上切换，接着同一个会话；新任务沿用上次的选择。
 - **侧边栏看状态**：一个任务一行，左边是模型图标，右边一个状态小图标（运行中 / 等你确认 / 做完了 / 出错），审阅结果也是一个小标记；有任务等你时顶部出现提醒。搜索、折叠项目、双击改名、右键菜单。

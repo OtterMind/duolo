@@ -33,6 +33,10 @@ export interface Agent {
   chat: boolean;
   /** 聊天模式下正在写的话、在想、在用的工具（还没记成事件）。 */
   draft: Draft | null;
+  /** 运行项目初始化命令的终端。 */
+  setup: boolean;
+  /** 初始化命令还没运行。 */
+  setupPending: boolean;
   /** 聊天模式下出错的原因（Agent 自己说的）。 */
   error: string | null;
 }
@@ -89,7 +93,17 @@ export interface Project {
   id: string;
   name: string;
   root: string;
+  /** 新任务的初始化命令；没设时为 null。 */
+  setup: string | null;
   tasks: Task[];
+}
+
+/** 新任务会从项目里复制哪些被 git 忽略的文件。 */
+export interface SetupPreview {
+  /** 项目里的仓库有 `.worktreeinclude`，按它来；没有时复制 `.env`、`.env.*`。 */
+  includeFile: boolean;
+  /** 现在会复制的文件（相对项目文件夹）。 */
+  files: string[];
 }
 
 /** 克隆的进度：哪一步、这一步的百分比，下载时还有已下载的大小和速度。 */
@@ -372,6 +386,9 @@ export const api = {
   renameBranch: (task: number, branch: string) => invoke<void>("rename_branch", { task, branch }),
   projectRepos: (project: string) => invoke<Repo[]>("project_repos", { project }),
   addRepo: (project: string, name: string | null) => invoke<string>("add_repo", { project, name }),
+  /** 设置新任务的初始化命令，null 就是不运行。 */
+  setProjectSetup: (project: string, command: string | null) => invoke<void>("set_project_setup", { project, command }),
+  setupPreview: (project: string) => invoke<SetupPreview>("setup_preview", { project }),
   projectsHome: () => invoke<string>("projects_home"),
   createProjectFolder: (name: string, parent: string | null) =>
     invoke<string>("create_project_folder", { name, parent }),

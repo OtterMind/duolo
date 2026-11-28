@@ -222,6 +222,8 @@ fn main() {
             commands::create_project_folder,
             commands::project_repos,
             commands::add_repo,
+            commands::set_project_setup,
+            commands::setup_preview,
             commands::suggest_branch,
             commands::rename_branch,
             commands::name_task,

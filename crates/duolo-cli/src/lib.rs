@@ -69,6 +69,13 @@ enum Cmd {
         #[arg(short, long)]
         yes: bool,
     },
+    Setup {
+        command: Vec<String>,
+        #[arg(short, long)]
+        project: Option<String>,
+        #[arg(long, conflicts_with = "command")]
+        clear: bool,
+    },
     Ls,
     Doctor,
     #[command(subcommand, disable_help_subcommand = true, disable_help_flag = true)]
@@ -225,6 +232,12 @@ fn localized_command() -> clap::Command {
             c.about(t("cli.help.remove"))
                 .mut_arg("project", |a| a.help(t("cli.help.removeProject")))
                 .mut_arg("yes", |a| a.help(t("cli.help.yes")))
+        })
+        .mut_subcommand("setup", |c| {
+            c.about(t("cli.help.setup"))
+                .mut_arg("command", |a| a.help(t("cli.help.setupCommand")))
+                .mut_arg("project", |a| a.help(t("cli.help.project")))
+                .mut_arg("clear", |a| a.help(t("cli.help.setupClear")))
         })
         .mut_subcommand("ls", |c| c.about(t("cli.help.ls")))
         .mut_subcommand("doctor", |c| c.about(t("cli.help.doctor")))
@@ -433,6 +446,26 @@ fn run(cli: Cli) -> Result<()> {
                 }
             }
             println!("{}", tf("cli.projectRemoved", &[("project", &name)]));
+            Ok(())
+        }
+        Some(Cmd::Setup { command, project, clear }) => {
+            let mut engine = open_engine(paths)?;
+            let id = match project {
+                Some(id) => known_project(&engine, id)?,
+                None => current_project(&mut engine, &cwd)?,
+            };
+            let command = command.join(" ");
+            if clear || !command.trim().is_empty() {
+                engine.set_project_setup(&id, (!clear).then_some(command.as_str()))?;
+            }
+            let found = engine.state().project(&id).ok_or(UserError::ProjectNotFound)?;
+            match &found.setup {
+                Some(setup) => println!("{}", tf("cli.setupCommand", &[("project", &found.name), ("command", setup)])),
+                None => println!("{}", tf("cli.setupNone", &[("project", &found.name)])),
+            }
+            let repo = duolo_engine::repos_in(&found.root).into_iter().next();
+            let include = repo.is_some_and(|r| r.join(duolo_git::INCLUDE_FILE).is_file());
+            println!("  {}", t(if include { "cli.setupFilesInclude" } else { "cli.setupFilesDefault" }));
             Ok(())
         }
         Some(Cmd::Ls) => {

@@ -112,6 +112,57 @@ mod tests {
         engine.shutdown();
     }
 
+    /// 新任务的准备：被忽略的 `.env` 复制进 worktree；项目的初始化命令在任务里另开的终端里运行一次，
+    /// 写代码的不等它。重新打开这个终端时不再运行。
+    #[test]
+    fn a_new_task_gets_ignored_files_and_runs_the_setup_command() {
+        let (_dir, mut engine, project) = engine();
+        let root = engine.state().project(&project).unwrap().root.clone();
+        std::fs::write(root.join(".gitignore"), ".env\n").unwrap();
+        git(&root, &["add", ".gitignore"]);
+        git(&root, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "ignore"]);
+        std::fs::write(root.join(".env"), "KEY=1\n").unwrap();
+
+        // 没设初始化命令：只有写代码的。
+        let opts = TaskOptions { writer: Some(AgentKind::shell()), ..Default::default() };
+        let plain = engine.create_task_with(&project, "", &opts).unwrap();
+        assert_eq!(engine.state().task(plain).unwrap().agents.len(), 1);
+
+        engine.set_project_setup(&project, Some("  echo ready > setup.txt  ")).unwrap();
+        assert_eq!(engine.state().project(&project).unwrap().setup.as_deref(), Some("echo ready > setup.txt"));
+        let id = engine.create_task_with(&project, "", &opts).unwrap();
+        let task = engine.state().task(id).unwrap().clone();
+        assert_eq!(std::fs::read_to_string(task.worktree.join(".env")).unwrap(), "KEY=1\n");
+        let setup = task.agents.iter().find(|a| a.setup).expect("初始化终端");
+        assert_eq!(setup.role, AgentRole::Shell);
+        assert_eq!(setup.prompt.as_deref(), Some("echo ready > setup.txt"));
+        let key = task.key(setup.id);
+
+        engine.start_setup(id).unwrap();
+        wait("the setup command", || {
+            engine.poll_events();
+            task.worktree.join("setup.txt").exists()
+        });
+        assert_eq!(engine.agent_status(engine.writer_key(id).unwrap()), AgentStatus::NotStarted, "写代码的不受影响");
+        let after = engine.state().task(id).unwrap().agent(key.agent).unwrap().clone();
+        assert!(after.launched && after.prompt.is_none(), "只运行一次");
+
+        // 重新打开：空的 shell，不再运行。
+        engine.write(key, b"exit\r").unwrap();
+        wait("the shell to exit", || matches!(engine.agent_status(key), AgentStatus::Exited(_)));
+        std::fs::remove_file(task.worktree.join("setup.txt")).unwrap();
+        engine.start_setup(id).unwrap();
+        assert!(!engine.agent_status(key).is_live(), "启动过的不再自动启动");
+        engine.start_agent(key).unwrap();
+        engine.write(key, b"echo again > again.txt\r").unwrap();
+        wait("typing in the reopened shell", || task.worktree.join("again.txt").exists());
+        assert!(!task.worktree.join("setup.txt").exists());
+
+        engine.set_project_setup(&project, Some(" ")).unwrap();
+        assert_eq!(engine.state().project(&project).unwrap().setup, None);
+        engine.shutdown();
+    }
+
     /// 任务里另开的终端：在 worktree 里能打字，关掉后从任务里去掉，写代码的 Agent 不受影响。
     #[test]
     fn a_task_can_open_and_close_its_own_terminals() {

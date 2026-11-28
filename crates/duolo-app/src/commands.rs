@@ -222,6 +222,42 @@ pub async fn add_repo(app: AppHandle, project: String, name: Option<String>) -> 
         .map(|dir| dir.display().to_string())
 }
 
+/// 设置项目的初始化命令（新任务建好 worktree 后在任务里另开的终端里运行）。空的就是不运行。
+#[tauri::command]
+pub fn set_project_setup(state: State<'_, AppState>, project: String, command: Option<String>) -> Res<()> {
+    Ok(state.engine().set_project_setup(&ProjectId(project), command.as_deref())?)
+}
+
+/// 新任务会从项目里复制哪些被 git 忽略的文件：项目里各个仓库有没有 `.worktreeinclude`，
+/// 现在会复制的文件（相对项目文件夹）。要运行 git，放到后台线程。
+#[tauri::command]
+pub async fn setup_preview(state: State<'_, AppState>, project: String) -> Res<SetupPreview> {
+    let root = state
+        .engine()
+        .state()
+        .project(&ProjectId(project))
+        .map(|p| p.root.clone())
+        .ok_or(UserError::ProjectNotFound)?;
+    Ok(tauri::async_runtime::spawn_blocking(move || {
+        let mut preview = SetupPreview { include_file: false, files: Vec::new() };
+        for repo in duolo_engine::repos_in(&root) {
+            preview.include_file |= repo.join(duolo_git::INCLUDE_FILE).is_file();
+            let files = duolo_git::ignored_to_copy(&repo).unwrap_or_default();
+            let prefix = repo.strip_prefix(&root).unwrap_or(&repo).to_path_buf();
+            preview.files.extend(files.into_iter().map(|f| prefix.join(f).display().to_string()));
+        }
+        preview
+    })
+    .await?)
+}
+
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetupPreview {
+    include_file: bool,
+    files: Vec<String>,
+}
+
 /// 仓库的本地分支，当前分支在最前面。
 #[tauri::command]
 pub async fn branches(repo: String) -> Res<Vec<String>> {

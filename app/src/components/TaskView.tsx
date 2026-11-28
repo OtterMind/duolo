@@ -65,9 +65,12 @@ export function TaskView(props: Props) {
   const ref = { task: task.id, agent: agent.id };
   const diff = useDiff(task.id);
   const [menu, setMenu] = useState(false);
-  // 下方的终端面板：开着的话占多高（比例）、选的是哪个终端。有终端在跑时默认打开。
+  // 下方的终端面板：开着的话占多高（比例）、选的是哪个终端。有终端在跑时默认打开；
+  // 新任务的初始化命令还没运行时也打开，终端一挂上就运行，看得到进度和报错。
   const shells = task.agents.filter((a) => a.role === "shell");
-  const [shellOpen, setShellOpen] = useState(() => shells.some((s) => isLive(s.status)));
+  const [shellOpen, setShellOpen] = useState(() =>
+    shells.some((s) => isLive(s.status) || (s.setupPending && s.status === "not_started")),
+  );
   const [shellHeight, setShellHeight] = useState(0.4);
   const [shellPicked, setShellPicked] = useState<number | null>(null);
   const newShell = () => {
@@ -485,7 +488,7 @@ function ShellPanel({
             onKeyDown={(e) => e.key === "Enter" && onPick(shell.id)}
           >
             <StatusIcon status={shell.status} />
-            <span>{t("shell.tab", { n: i + 1 })}</span>
+            <span>{shell.setup ? t("shell.setupTab") : t("shell.tab", { n: i + 1 })}</span>
             <button
               className="icon-btn shell-close"
               title={t("shell.close")}

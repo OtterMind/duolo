@@ -24,6 +24,8 @@ pub struct ProjectView {
     pub id: String,
     pub name: String,
     pub root: String,
+    /// 新任务的初始化命令；没设时为 None。
+    pub setup: Option<String>,
     pub tasks: Vec<TaskView>,
 }
 
@@ -135,6 +137,10 @@ pub struct AgentView {
     pub draft: Option<DraftView>,
     /// 聊天模式下出错的原因（Agent 自己说的，不翻译）。
     pub error: Option<String>,
+    /// 运行项目初始化命令的终端。
+    pub setup: bool,
+    /// 初始化命令还没运行（界面打开任务时打开终端面板，一挂上就运行）。
+    pub setup_pending: bool,
 }
 
 /// 聊天模式下 Agent 正在做的事，还没记成事件。
@@ -297,6 +303,7 @@ pub fn snapshot(engine: &mut Engine) -> Snapshot {
             id: project.id.0.clone(),
             name: project.name.clone(),
             root: project.root.display().to_string(),
+            setup: project.setup.clone(),
             // 正在关闭的任务先不显示（停 Agent、保存改动要几秒）；没关成会再出现。
             tasks: state
                 .tasks_of(&project.id)
@@ -369,6 +376,8 @@ fn task_view(engine: &mut Engine, task: &Task, project_root: &std::path::Path) -
             chat: agent.role == AgentRole::Writer && engine.supports_chat(&agent.kind),
             draft: engine.chat_draft(task.key(agent.id)).map(Into::into),
             error: engine.chat_error(task.key(agent.id)),
+            setup: agent.setup,
+            setup_pending: agent.setup && !agent.launched,
         })
         .collect();
     let state = {

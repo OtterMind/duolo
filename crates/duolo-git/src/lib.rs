@@ -7,6 +7,9 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use duolo_core::UserError;
 
+mod include;
+pub use include::{copy_ignored, ignored_to_copy, INCLUDE_FILE};
+
 /// 这些变量会让 git 不管 `-C` 指的是哪里，去操作别的仓库。从 git 钩子或别名里启动 Duolo 时会继承到。
 const REPO_VARS: [&str; 8] = [
     "GIT_DIR",

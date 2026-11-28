@@ -21,6 +21,7 @@ import type { View } from "../App";
 import { AgentIcon } from "./AgentIcon";
 import { StateIcon, StatusIcon, useStateLabel } from "./StatusIcon";
 import { ContextMenu, type MenuEntry } from "./ContextMenu";
+import { ProjectSetupDialog } from "./ProjectSetupDialog";
 import { isMac, kbd, modKey } from "../lib/platform";
 import { beginPaneDrag } from "../lib/paneDrag";
 
@@ -82,10 +83,13 @@ export function Sidebar(props: Props) {
   const [collapsed, toggleCollapsed] = useCollapsed();
   /** 项目右键（或 ⋯）菜单：哪个项目、在哪里弹出。 */
   const [projectMenu, setProjectMenu] = useState<{ id: string; x: number; y: number } | null>(null);
+  /** 正在设置"新任务的准备"的项目。 */
+  const [setupOf, setSetupOf] = useState<string | null>(null);
   const projectEntries = (project: { id: string; name: string; root: string; tasks: Task[] }): MenuEntry[] => [
     { label: t("sidebar.newTaskIn", { project: project.name }), kbd: "⌘N", run: () => onNewTask(project.id) },
     ...(project.tasks.length >= 2 ? [{ label: t("sidebar.showProject"), run: () => props.onShowProject(project.id) }] : []),
     { label: t("automation.menu"), run: () => props.onAutomations(project.id) },
+    { label: t("projectSetup.menu"), run: () => setSetupOf(project.id) },
     { label: t(isMac ? "task.reveal" : "task.openFolder"), run: () => void api.reveal(project.root) },
     { sep: true },
     { label: t("project.remove"), danger: true, run: () => props.onRemoveProject(project.id) },
@@ -259,6 +263,14 @@ export function Sidebar(props: Props) {
         </button>
       </footer>
       <div className="sidebar-resizer" onMouseDown={startResize} onDoubleClick={() => startResize(null)} />
+      {(() => {
+        const project = projects.find((p) => p.id === setupOf);
+        return (
+          project && (
+            <ProjectSetupDialog project={project} onDone={() => setSetupOf(null)} onError={props.onError} />
+          )
+        );
+      })()}
     </aside>
   );
 }
@@ -395,13 +407,13 @@ function TaskRow({
         className="task-row shell-row"
         role="button"
         tabIndex={0}
-        title={t("shell.tab", { n: i + 1 })}
+        title={shell.setup ? t("shell.setupTab") : t("shell.tab", { n: i + 1 })}
         onClick={() => onOpenShellTab(task.id, shell.id)}
         onKeyDown={(e) => e.key === "Enter" && onOpenShellTab(task.id, shell.id)}
       >
         <div className="task-line">
           <SquareTerminal {...ICON} className="dim" />
-          <span className="grow ellipsis">{t("shell.tab", { n: i + 1 })}</span>
+          <span className="grow ellipsis">{shell.setup ? t("shell.setupTab") : t("shell.tab", { n: i + 1 })}</span>
           <span className="row-actions">
             <button
               className="icon-btn"

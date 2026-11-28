@@ -783,5 +783,8 @@
   "site.cliComment": "整个应用，在 SSH 里用",
   "site.ctaOther": "Windows · Linux",
   "site.ctaPhone": "iPhone · Android",
-  "site.footerNote": "与 Anthropic、OpenAI、Orca、T3 Code 均无关联。"
+  "site.footerNote": "与 Anthropic、OpenAI、Orca、T3 Code 均无关联。",
+  "mobile.push.body": "{state} · {text}",
+  "mobile.push.fallback": "有任务更新了，打开 Duolo 查看。",
+  "mobile.push.channel": "任务"
 }

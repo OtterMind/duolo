@@ -783,5 +783,8 @@
   "site.cliComment": "앱 전체를 SSH로",
   "site.ctaOther": "Windows · Linux",
   "site.ctaPhone": "iPhone · Android",
-  "site.footerNote": "Anthropic, OpenAI, Orca, T3 Code와 제휴 관계가 없습니다."
+  "site.footerNote": "Anthropic, OpenAI, Orca, T3 Code와 제휴 관계가 없습니다.",
+  "mobile.push.body": "{state} · {text}",
+  "mobile.push.fallback": "작업에 새 소식이 있어요. Duolo를 열어 확인하세요.",
+  "mobile.push.channel": "작업"
 }

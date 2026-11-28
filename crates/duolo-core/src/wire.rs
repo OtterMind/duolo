@@ -57,6 +57,26 @@ pub enum DesktopMessage {
     Review { task: TaskId, finished_at: u64, output: String },
     /// 命令的结果。
     Result { id: String, result: CommandResult },
+    /// 推送通知的内容：经服务器交给苹果、谷歌的推送服务，手机解开后显示（不走转发的连接）。
+    Notify(Notice),
+}
+
+/// 一条推送通知：哪个任务、现在什么状态、显示哪句话。文字由手机按自己的语言拼（`state.<code>`）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Notice {
+    pub task: TaskId,
+    pub project: String,
+    pub title: String,
+    #[serde(default)]
+    pub untitled: bool,
+    pub state: TaskState,
+    /// 审出的问题数（`state` 是 `issues` 时，文案里要用）。
+    #[serde(default)]
+    pub issues: u32,
+    /// 在等的提示、审阅的结论或最后一句话（已经截短）；没有时为空。
+    #[serde(default)]
+    pub text: String,
 }
 
 /// 列表页需要的全部内容。

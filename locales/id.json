@@ -783,5 +783,8 @@
   "site.cliComment": "seluruh aplikasi, lewat SSH",
   "site.ctaOther": "Windows · Linux",
   "site.ctaPhone": "iPhone · Android",
-  "site.footerNote": "Tidak berafiliasi dengan Anthropic, OpenAI, Orca, atau T3 Code."
+  "site.footerNote": "Tidak berafiliasi dengan Anthropic, OpenAI, Orca, atau T3 Code.",
+  "mobile.push.body": "{state} · {text}",
+  "mobile.push.fallback": "Ada pembaruan pada tugas. Buka Duolo untuk melihatnya.",
+  "mobile.push.channel": "Tugas"
 }

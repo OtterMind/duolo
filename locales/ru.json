@@ -783,5 +783,8 @@
   "site.cliComment": "всё приложение по SSH",
   "site.ctaOther": "Windows · Linux",
   "site.ctaPhone": "iPhone · Android",
-  "site.footerNote": "Не связано с Anthropic, OpenAI, Orca или T3 Code."
+  "site.footerNote": "Не связано с Anthropic, OpenAI, Orca или T3 Code.",
+  "mobile.push.body": "{state} · {text}",
+  "mobile.push.fallback": "В задаче есть изменения. Откройте Duolo, чтобы посмотреть.",
+  "mobile.push.channel": "Задачи"
 }

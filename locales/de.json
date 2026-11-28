@@ -783,5 +783,8 @@
   "site.cliComment": "die ganze App, über SSH",
   "site.ctaOther": "Windows · Linux",
   "site.ctaPhone": "iPhone · Android",
-  "site.footerNote": "Nicht verbunden mit Anthropic, OpenAI, Orca oder T3 Code."
+  "site.footerNote": "Nicht verbunden mit Anthropic, OpenAI, Orca oder T3 Code.",
+  "mobile.push.body": "{state} · {text}",
+  "mobile.push.fallback": "Bei einer Aufgabe gibt es Neues. Öffne Duolo, um es zu sehen.",
+  "mobile.push.channel": "Aufgaben"
 }

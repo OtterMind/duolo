@@ -783,5 +783,8 @@
   "site.cliComment": "l'intera app, via SSH",
   "site.ctaOther": "Windows · Linux",
   "site.ctaPhone": "iPhone · Android",
-  "site.footerNote": "Non affiliato con Anthropic, OpenAI, Orca o T3 Code."
+  "site.footerNote": "Non affiliato con Anthropic, OpenAI, Orca o T3 Code.",
+  "mobile.push.body": "{state} · {text}",
+  "mobile.push.fallback": "Un'attività è stata aggiornata. Apri Duolo per vederla.",
+  "mobile.push.channel": "Attività"
 }

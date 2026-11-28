@@ -783,5 +783,8 @@
   "site.cliComment": "the whole app, over SSH",
   "site.ctaOther": "Windows · Linux",
   "site.ctaPhone": "iPhone · Android",
-  "site.footerNote": "Not affiliated with Anthropic, OpenAI, Orca or T3 Code."
+  "site.footerNote": "Not affiliated with Anthropic, OpenAI, Orca or T3 Code.",
+  "mobile.push.body": "{state} · {text}",
+  "mobile.push.fallback": "A task has an update. Open Duolo to see it.",
+  "mobile.push.channel": "Tasks"
 }

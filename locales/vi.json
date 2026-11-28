@@ -783,5 +783,8 @@
   "site.cliComment": "toàn bộ ứng dụng, qua SSH",
   "site.ctaOther": "Windows · Linux",
   "site.ctaPhone": "iPhone · Android",
-  "site.footerNote": "Không liên kết với Anthropic, OpenAI, Orca hay T3 Code."
+  "site.footerNote": "Không liên kết với Anthropic, OpenAI, Orca hay T3 Code.",
+  "mobile.push.body": "{state} · {text}",
+  "mobile.push.fallback": "Có tác vụ vừa cập nhật. Mở Duolo để xem.",
+  "mobile.push.channel": "Tác vụ"
 }

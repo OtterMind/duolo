@@ -783,5 +783,8 @@
   "site.cliComment": "toda la app, por SSH",
   "site.ctaOther": "Windows · Linux",
   "site.ctaPhone": "iPhone · Android",
-  "site.footerNote": "Sin relación con Anthropic, OpenAI, Orca ni T3 Code."
+  "site.footerNote": "Sin relación con Anthropic, OpenAI, Orca ni T3 Code.",
+  "mobile.push.body": "{state} · {text}",
+  "mobile.push.fallback": "Hay novedades en una tarea. Abre Duolo para verlas.",
+  "mobile.push.channel": "Tareas"
 }

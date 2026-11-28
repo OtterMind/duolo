@@ -937,5 +937,8 @@
   "cli.mergedCommit": "タスク #{id} を {base} にマージしました（マージコミットを作成）。",
   "cli.mergedHint": "タスク #{id} はまだ開いています。終わったら Duolo で閉じてください。ブランチは残ります。",
   "cli.prCreated": "プルリクエストを作成しました：{url}",
-  "cli.prExisted": "既存のプルリクエストにプッシュしました：{url}"
+  "cli.prExisted": "既存のプルリクエストにプッシュしました：{url}",
+  "mobile.push.body": "{state} · {text}",
+  "mobile.push.fallback": "タスクに更新があります。Duolo を開いて確認してください。",
+  "mobile.push.channel": "タスク"
 }

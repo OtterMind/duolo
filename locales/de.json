@@ -937,5 +937,8 @@
   "cli.mergedCommit": "Aufgabe #{id} mit einem Merge-Commit in {base} gemerged.",
   "cli.mergedHint": "Aufgabe #{id} ist noch offen; schließe sie in Duolo, wenn du fertig bist. Ihr Branch bleibt erhalten.",
   "cli.prCreated": "Pull Request erstellt: {url}",
-  "cli.prExisted": "In den bestehenden Pull Request gepusht: {url}"
+  "cli.prExisted": "In den bestehenden Pull Request gepusht: {url}",
+  "mobile.push.body": "{state} · {text}",
+  "mobile.push.fallback": "Bei einer Aufgabe gibt es Neues. Öffne Duolo, um es zu sehen.",
+  "mobile.push.channel": "Aufgaben"
 }

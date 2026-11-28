@@ -6,8 +6,8 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use duolo_core::wire::{
-    AgentOption, DiffOverview, Overview, ProjectOverview, PromptOverview, ReviewOverview, TaskOverview, TaskState,
-    VoiceOverview,
+    AgentOption, DiffOverview, Notice, Overview, ProjectOverview, PromptOverview, ReviewOverview, TaskOverview,
+    TaskState, VoiceOverview,
 };
 use duolo_core::{AgentKind, AgentRole, Command, CommandResult, TaskEvent, TaskId};
 use duolo_engine::Engine;
@@ -136,6 +136,42 @@ impl AppHost {
             voice: voice_overview(engine),
         }
     }
+}
+
+/// 快照里每个任务的状态，给 `Link::watch` 判断要不要提醒手机。
+pub fn task_states(snapshot: &Snapshot) -> Vec<(TaskId, TaskState)> {
+    snapshot.projects.iter().flat_map(|p| p.tasks.iter().map(|t| (TaskId(t.id), t.state))).collect()
+}
+
+/// 要提醒手机的任务写成通知：在等的提示、审阅的结论，或者最后一句话。
+pub fn notices(engine: &mut Engine, snapshot: &Snapshot, due: &[(TaskId, TaskState)]) -> Vec<Notice> {
+    let mut out = Vec::new();
+    for project in &snapshot.projects {
+        for task in &project.tasks {
+            let id = TaskId(task.id);
+            let Some(&(_, state)) = due.iter().find(|(t, _)| *t == id) else { continue };
+            let digest = engine.digest(id);
+            let review = task.review.as_ref();
+            let text = match state {
+                TaskState::NeedsYou => digest.prompt.as_ref().map(|(_, question, ..)| question.clone()),
+                TaskState::Issues | TaskState::ReviewFailed | TaskState::Passed | TaskState::Reviewed => {
+                    review.map(|r| r.summary.clone()).filter(|s| !s.is_empty())
+                }
+                _ => None,
+            }
+            .unwrap_or(digest.last);
+            out.push(Notice {
+                task: id,
+                project: project.id.clone(),
+                title: task.title.clone(),
+                untitled: task.untitled,
+                state,
+                issues: review.map_or(0, |r| r.issues),
+                text,
+            });
+        }
+    }
+    out
 }
 
 /// 设置 → 语音：没设置过整理时用 `config.toml` 的（和 `commands::voice_config` 一样）。

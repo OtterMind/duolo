@@ -263,7 +263,8 @@ public actor SyncEngine {
                 finishLive(id, .failure(error))
             }
             emit(.outbox)
-        case .unknown:
+        case .notify, .unknown:
+            // 通知只走推送；连接上收到的忽略（开着应用时界面已经显示了）。
             break
         }
     }

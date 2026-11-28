@@ -937,5 +937,8 @@
   "cli.mergedCommit": "Tugas #{id} sudah di-merge ke {base} dengan merge commit.",
   "cli.mergedHint": "Tugas #{id} masih terbuka; tutup di Duolo jika sudah selesai. Branch-nya tetap disimpan.",
   "cli.prCreated": "Pull request dibuat: {url}",
-  "cli.prExisted": "Di-push ke pull request yang sudah ada: {url}"
+  "cli.prExisted": "Di-push ke pull request yang sudah ada: {url}",
+  "mobile.push.body": "{state} · {text}",
+  "mobile.push.fallback": "Ada pembaruan pada tugas. Buka Duolo untuk melihatnya.",
+  "mobile.push.channel": "Tugas"
 }

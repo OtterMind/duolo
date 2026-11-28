@@ -135,5 +135,29 @@
   "backoff": {
     "comment": "第 n 次重连前等多久（毫秒），实际再乘 0.5～1 的随机数",
     "delays": [1000, 2000, 4000, 8000, 16000, 30000, 30000]
+  },
+  "notifications": {
+    "comment": "推送通知怎么显示（en）：标题是任务名，正文是状态名，有话时加上第一句（和列表第二行同一个截法）。解不开时显示 fallback。",
+    "fallback": "mobile.push.fallback",
+    "cases": [
+      {
+        "name": "waiting with a question",
+        "notice": { "task": 3, "project": "shop", "title": "Export orders as CSV", "untitled": false, "state": "needs_you", "issues": 0, "text": "Do you want to proceed?" },
+        "title": "Export orders as CSV",
+        "body": "Needs you · Do you want to proceed?"
+      },
+      {
+        "name": "untitled task finished without a message",
+        "notice": { "task": 5, "project": "shop", "title": "", "untitled": true, "state": "written", "issues": 0, "text": "" },
+        "title": "New Task",
+        "body": "Finished"
+      },
+      {
+        "name": "issues use the count and the first sentence",
+        "notice": { "task": 4, "project": "shop", "title": "Upgrade dependencies", "untitled": false, "state": "issues", "issues": 2, "text": "- **CI** still uses Node 18. Old esbuild too." },
+        "title": "Upgrade dependencies",
+        "body": "Issues: 2 · CI still uses Node 18."
+      }
+    ]
   }
 }

@@ -8,6 +8,7 @@ mobile/
                      localhost.json（打开电脑本机的网页）
   ios/DuoloKit/      核心（Swift 包，不依赖界面和第三方库）
   ios/Duolo/         界面（SwiftUI，iOS 17+）；工程由 XcodeGen 从 project.yml 生成
+  ios/DuoloPush/     通知扩展：解开加密的推送再显示
   android/core/      核心（纯 Kotlin，不依赖 Android）
   android/app/       界面（Compose，Android 8+）
   fonts/  scripts/   共用字体；生成图标、应用图标、iOS 授权说明的脚本
@@ -19,7 +20,9 @@ server/dev/mobile-sandbox.ts   联调沙箱：真的服务端 + 模拟电脑
 - 两个手机端都能配对、收发、回答、新建、审阅、断开，用沙箱端到端测过；还能打开电脑本机的网页（见下面「打开电脑上的网页」）。
 - 桌面应用已经接上服务端（`crates/duolo-link`）：设置 → 手机里显示配对二维码，按下面的约定收发。和真的服务器走一遍的测试在
   `crates/duolo-link/tests/server.rs`（要本机起一台服务器）。
-- 还没有推送通知（服务端也还不会发）；语音的"整理成指令"需要电脑端的整理命令，手机上没有。
+- 推送通知：任务在等你、做完了时提醒没开着应用的手机，内容端到端加密（见下面「推送通知」）。要在服务端配好
+  APNs / FCM 的凭据、Android 构建时有 Firebase 的配置才会发；没配置时安静地不发，别的照常。
+- 语音的"整理成指令"需要电脑端的整理命令，手机上没有。
 - 语音用配对的服务器识别（`/v1/voice`，和电脑端同一个接口），带上打开着的任务的热词和对话（`VoiceHints`，
   规则和电脑端 `duolo-voice/src/hints.rs` 一样，三端测试用同一组样例）；不用系统自带的识别。
 
@@ -58,10 +61,11 @@ server/dev/mobile-sandbox.ts   联调沙箱：真的服务端 + 模拟电脑
 | `events { task, events, latest }` | 任务的事件，编号连续；`latest` 是电脑上最后一条 |
 | `review { task, finishedAt, output }` | 最近一次审阅的全文，`fetch` 时一起发 |
 | `result { id, result }` | 命令的结果 |
+| `notify { task, project, title, untitled, state, issues, text }` | 推送通知的内容，只放在推送里，不走转发的连接（见「推送通知」） |
 
 电脑端要遵守的：
 
-1. **只给在线的手机推送**。离线的手机上线后自己会要，不往离线信箱里堆。
+1. **只给在线的手机推送**。离线的手机上线后自己会要，不往离线信箱里堆（推送通知只发给不在线的，见「推送通知」）。
 2. **同一个命令编号只执行一次**，再来就回同样的结果。执行过的编号至少记 8 天（信箱存 7 天）。
 3. **太晚的不执行**：`Command::is_expired`，回 `commandExpired`。
 4. **回答要核对提示**：`Answer.prompt` 不是现在这条、或者没有这个选项，回 `promptChanged`（`Engine::answer` 已经这样做）。手机发来的 `Answer` 没带 `prompt` 一律拒绝。
@@ -131,6 +135,37 @@ Agent 起的开发服务器（`http://localhost:3000`）在手机上也能看：
 
 链接里的服务器只接受 `https`；`http` 只许本机和局域网地址。点开链接先问用户，不直接连。
 
+## 推送通知
+
+服务器、苹果、谷歌都看不到通知的内容：电脑把 `notify` 消息按上面的办法加密（发送设备是电脑、接收设备是手机，
+编号新生成），交给服务器的 `POST /v1/push`；服务器把 `{ id, from, body }` 原样放进推送。
+
+1. **什么时候提醒**（`crates/duolo-link/src/notify.rs`，纯函数，有测试）：任务变成要你处理（等你确认、审出问题、
+   审阅失败、异常退出）稳定 3 秒，或者做完了（写完、审过）稳定 10 秒；写完马上开始审阅的只在审完时提醒。同一个任务
+   一分钟内只提醒一次，同一种状态十分钟内不重复；电脑端刚启动时看到的状态不提醒。
+2. **提醒谁**：配对了、现在不在线的手机。在线的开着应用，已经看到了；服务器也会再查一次。
+3. **显示什么**：标题是任务名（没有时 `task.untitled`），正文是状态名，有话时加上第一句（`mobile.push.body`，截法和列表
+   第二行一样）。电脑选的话：等你确认时是提示的问题，审阅后是审阅结论，否则是最后一句。样例在
+   `contract/behavior.json` 的 `notifications`，加密的样例是 `contract/crypto.json` 里的 `p-1`。
+4. **iOS**：推送带 `mutable-content`，通知扩展（`DuoloPush`）从和主应用共用的钥匙串（访问组 `io.duolo.shared`，
+   `PushKeychain`）读密钥和界面语言，解开后换上标题和正文；解不开就显示服务器按手机语言给的 `mobile.push.fallback`。
+   配好对后问一次通知权限；令牌每次回到前台重新上报（开发版带 `sandbox`，发到苹果的测试环境）。
+5. **Android**：FCM 只发 data，应用（`PushService`）解开后自己显示，解不开就显示 `mobile.push.fallback`；
+   同一个任务的新通知顶替旧的。Android 13 起配好对后问一次 `POST_NOTIFICATIONS`。
+6. 点通知：换到那台电脑，打开那个任务。
+7. 服务器：每台电脑十分钟最多 30 次；APNs 回 410 / `BadDeviceToken`、FCM 回 `UNREGISTERED` 时删掉令牌；
+   推送在苹果、谷歌那边最多等一天。
+
+要配的东西（都不进仓库）：
+
+- **服务端**环境变量 `APNS_KEY_P8`、`APNS_KEY_ID`、`APNS_TEAM_ID`、`APNS_TOPIC`（`io.duolo.app`）和
+  `FCM_SERVICE_ACCOUNT_JSON`，见 `server/README.zh-CN.md`、`deploy/.env.production.example`。
+- **iOS**：App ID `io.duolo.app` 打开 Push Notifications，`io.duolo.app` 和 `io.duolo.app.push` 都加上钥匙串共享
+  （自动签名会处理）；上架时 Xcode 把 `aps-environment` 换成正式环境。
+- **Android**：从 Firebase 控制台下载 `google-services.json` 放到 `mobile/android/app/`（已被忽略），或者设环境变量
+  `FIREBASE_APP_ID`、`FIREBASE_API_KEY`、`FIREBASE_PROJECT_ID`、`FIREBASE_SENDER_ID`。都没有时照常打包，只是不收推送
+  （不用 google-services 插件，构建时读进 `BuildConfig`，应用启动时手动初始化 Firebase）。
+
 ## 稳定性
 
 - **先存后确认**：收到的消息写进数据库才 `ack`。没存成（手机满了）就不确认，服务器下次补发。
@@ -141,7 +176,7 @@ Agent 起的开发服务器（`http://localhost:3000`）在手机上也能看：
 - **解除**：关闭码 4401 不再重连，提示重新配对。
 - **坏数据不崩溃**：解不开的消息、读不懂的格式都跳过；数据库打不开就改名留着重建（里面只是缓存）。
 - **数据库升级**只往上加，在事务里做。SQL 只用 SQLite 3.18（Android 8）就有的写法。
-- 后台 5 秒后断开连接，回到前台重连并补齐；不做常驻后台。
+- 后台 5 秒后断开连接，回到前台重连并补齐；不做常驻后台，离开应用后靠推送通知提醒。
 
 ## 多语言
 

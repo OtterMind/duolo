@@ -109,7 +109,11 @@
     },
     { "name": "review", "json": { "v": 1, "type": "review", "task": 4, "finishedAt": 1795361000000, "output": "[ISSUES 2] Two problems\n\n- CI uses Node 18\n- Old esbuild" } },
     { "name": "result ok", "json": { "v": 1, "type": "result", "id": "c-1", "result": { "ok": true, "task": 9 } } },
-    { "name": "result error", "json": { "v": 1, "type": "result", "id": "c-3", "result": { "ok": false, "error": "promptChanged" } } }
+    { "name": "result error", "json": { "v": 1, "type": "result", "id": "c-3", "result": { "ok": false, "error": "promptChanged" } } },
+    {
+      "name": "notify",
+      "json": { "v": 1, "type": "notify", "task": 3, "project": "shop", "title": "Export orders as CSV", "untitled": false, "state": "needs_you", "issues": 0, "text": "Do you want to proceed?" }
+    }
   ],
   "tolerated": [
     { "name": "unknown message type is ignored", "json": { "v": 1, "type": "something_new", "x": 1 } },

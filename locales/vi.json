@@ -937,5 +937,8 @@
   "cli.mergedCommit": "Đã gộp tác vụ #{id} vào {base} bằng một merge commit.",
   "cli.mergedHint": "Tác vụ #{id} vẫn đang mở; hãy đóng nó trong Duolo khi xong. Nhánh vẫn được giữ lại.",
   "cli.prCreated": "Đã tạo pull request: {url}",
-  "cli.prExisted": "Đã đẩy lên pull request hiện có: {url}"
+  "cli.prExisted": "Đã đẩy lên pull request hiện có: {url}",
+  "mobile.push.body": "{state} · {text}",
+  "mobile.push.fallback": "Có tác vụ vừa cập nhật. Mở Duolo để xem.",
+  "mobile.push.channel": "Tác vụ"
 }

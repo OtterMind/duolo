@@ -937,5 +937,8 @@
   "cli.mergedCommit": "Merged task #{id} into {base} with a merge commit.",
   "cli.mergedHint": "Task #{id} is still open; close it in Duolo when you're done. Its branch is kept.",
   "cli.prCreated": "Created pull request: {url}",
-  "cli.prExisted": "Pushed to the existing pull request: {url}"
+  "cli.prExisted": "Pushed to the existing pull request: {url}",
+  "mobile.push.body": "{state} · {text}",
+  "mobile.push.fallback": "A task has an update. Open Duolo to see it.",
+  "mobile.push.channel": "Tasks"
 }

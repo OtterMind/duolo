@@ -11,3 +11,6 @@ node_modules/
 .env.*
 !.env.example
 !.env.*.example
+
+# 推送通知（FCM）的配置带项目信息，只放在本机：见 docs/mobile.md「推送通知」。
+mobile/android/app/google-services.json

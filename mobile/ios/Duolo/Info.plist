@@ -37,6 +37,8 @@
 		<string>vi</string>
 		<string>id</string>
 	</array>
+	<key>DuoloKeychainGroup</key>
+	<string>$(AppIdentifierPrefix)io.duolo.shared</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>

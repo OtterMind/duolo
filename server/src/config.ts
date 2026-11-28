@@ -1,5 +1,6 @@
 // 服务端配置，全部来自环境变量。开发时的默认值能直接配合 docker-compose.yml 里的数据库跑起来。
 
+import { pushConfigFromEnv, type PushConfig } from "./push.js";
 import type { VoiceConfig } from "./voice.js";
 
 export interface Config {
@@ -17,6 +18,8 @@ export interface Config {
   maxMessageBytes: number;
   /** 语音识别（豆包），见 voice.ts。 */
   voice: VoiceConfig;
+  /** 推送通知的凭据（APNs、FCM），见 push.ts。没配置的不发。 */
+  push: PushConfig;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -45,5 +48,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
         timeoutMs: Number(env.VOICE_ORGANIZE_TIMEOUT_MS ?? 4000),
       },
     },
+    push: pushConfigFromEnv(env),
   };
 }

@@ -937,5 +937,8 @@
   "cli.mergedCommit": "Задача #{id} слита в {base} коммитом слияния.",
   "cli.mergedHint": "Задача #{id} ещё открыта; закройте её в Duolo, когда закончите. Ветка сохранится.",
   "cli.prCreated": "Pull request создан: {url}",
-  "cli.prExisted": "Отправлено в существующий pull request: {url}"
+  "cli.prExisted": "Отправлено в существующий pull request: {url}",
+  "mobile.push.body": "{state} · {text}",
+  "mobile.push.fallback": "В задаче есть изменения. Откройте Duolo, чтобы посмотреть.",
+  "mobile.push.channel": "Задачи"
 }

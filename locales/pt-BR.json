@@ -937,5 +937,8 @@
   "cli.mergedCommit": "Merge da tarefa #{id} feito em {base} com um commit de merge.",
   "cli.mergedHint": "A tarefa #{id} continua aberta; feche-a no Duolo quando terminar. O branch é mantido.",
   "cli.prCreated": "Pull request criado: {url}",
-  "cli.prExisted": "Enviado para o pull request existente: {url}"
+  "cli.prExisted": "Enviado para o pull request existente: {url}",
+  "mobile.push.body": "{state} · {text}",
+  "mobile.push.fallback": "Uma tarefa foi atualizada. Abra o Duolo para ver.",
+  "mobile.push.channel": "Tarefas"
 }

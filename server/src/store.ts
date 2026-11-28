@@ -3,6 +3,8 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { Pool } from "pg";
 
+import type { PushKind, PushTarget } from "./push.js";
+
 export type Platform = "mac" | "windows" | "linux" | "ios" | "android";
 
 /** 电脑端（运行 Agent、显示配对码的一端）。 */
@@ -16,6 +18,8 @@ export interface Device {
   platform: Platform;
   publicKey: string;
   lastSeen: Date;
+  /** 推送令牌；没上报过时为空。 */
+  push: PushTarget | null;
 }
 
 export interface Envelope {
@@ -40,6 +44,15 @@ const toDevice = (r: Row): Device => ({
   platform: r.platform as Platform,
   publicKey: r.public_key as string,
   lastSeen: r.last_seen as Date,
+  push:
+    r.push_kind && r.push_token
+      ? {
+          kind: r.push_kind as PushKind,
+          token: r.push_token as string,
+          sandbox: r.push_sandbox === true,
+          locale: (r.push_locale as string | null) ?? null,
+        }
+      : null,
 });
 
 export class Store {
@@ -83,8 +96,19 @@ export class Store {
     await this.pool.query("update device set last_seen = now() where id = $1", [id]);
   }
 
-  async setPushToken(id: string, kind: "apns" | "fcm", token: string) {
-    await this.pool.query("update device set push_kind = $2, push_token = $3 where id = $1", [id, kind, token]);
+  async setPushToken(id: string, kind: PushKind, token: string, sandbox = false, locale: string | null = null) {
+    await this.pool.query(
+      "update device set push_kind = $2, push_token = $3, push_sandbox = $4, push_locale = $5 where id = $1",
+      [id, kind, token, sandbox, locale],
+    );
+  }
+
+  /** 不再给这台设备推送（关掉了通知、令牌失效）。带 `token` 时只在还是这个令牌时删，免得删掉刚换上的新令牌。 */
+  async clearPushToken(id: string, token?: string) {
+    await this.pool.query(
+      "update device set push_kind = null, push_token = null where id = $1 and ($2::text is null or push_token = $2)",
+      [id, token ?? null],
+    );
   }
 
   // ---- 配对码 ----

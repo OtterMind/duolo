@@ -15,7 +15,7 @@
 
 - 手机应用已经接入，带端到端加密（见 [docs/mobile.md](../docs/mobile.md)）。桌面应用还没有接入；在那之前，`true mobile-sandbox` 启动服务端和一台模拟电脑。
 - 没有接邮件服务，任何环境下验证码都只打印在日志里。要发真实邮件，实现 `src/mailer.ts` 里的 `Mailer` 接口，并在 `src/main.ts` 里换上。
-- 会保存推送令牌，但还不会发推送。
+- 推送通知：任务在等你、做完了时，电脑端请服务端提醒没开着应用的配对手机。内容由电脑端加密，服务端只是交给 APNs / FCM（`src/push.ts`）。没配置凭据就不发。
 
 ## 本地运行
 
@@ -45,6 +45,8 @@ pnpm test                 # 端到端测试（每次建一个临时数据库，�
 | `VOICE_DAILY_MINUTES` / `VOICE_ANONYMOUS_DAILY_MINUTES` | 每个用户每天能用多少分钟语音输入（登录的 / 匿名的） | `120` / `30` |
 | `VOICE_ORGANIZE_BASE_URL` / `VOICE_ORGANIZE_API_KEY` / `VOICE_ORGANIZE_MODEL` | 把原话整理成指令用的模型（OpenAI 兼容接口，地址到 `/v1` 为止）。有一项为空就不整理 | 空 |
 | `VOICE_ORGANIZE_TIMEOUT_MS` | 整理最多等多久，超时用原话 | `4000` |
+| `APNS_KEY_P8` / `APNS_KEY_ID` / `APNS_TEAM_ID` / `APNS_TOPIC` | iPhone 的推送通知：APNs 密钥（.p8 的内容，换行可以写成 `\n`）、密钥 ID、Apple 团队 ID、应用的 Bundle ID（`io.duolo.app`）。有一项为空就不给 iPhone 发 | 空 |
+| `FCM_SERVICE_ACCOUNT_JSON` | Android 的推送通知：Firebase 服务账号密钥（整个 JSON 写成一行）。为空就不给 Android 发 | 空 |
 
 ## 接口
 
@@ -56,7 +58,8 @@ pnpm test                 # 端到端测试（每次建一个临时数据库，�
 | `POST /v1/devices` | 登记当前设备：`{ name, platform: "mac" \| "windows" \| "linux" \| "ios" \| "android", publicKey }` |
 | `GET /v1/devices` | 我的设备、公钥、是否在线 |
 | `DELETE /v1/devices/:id` | 解除一台设备：它的登录会话失效，连接断开 |
-| `PUT /v1/devices/me/push` | 上报推送令牌：`{ kind: "apns" \| "fcm", token }` |
+| `PUT /v1/devices/me/push` | 上报推送令牌：`{ kind: "apns" \| "fcm", token, sandbox?, locale? }`。`sandbox` 是 iPhone 的开发版，`locale` 用来选通用文案的语言。`DELETE` 不再推送 |
+| `POST /v1/push` | 只有电脑端能调：提醒一台配对的手机，`{ to, id, body }` → `{ sent }`。`body` 和转发的消息一样是加密的（最多 2 KB）。在线的手机不推，失效的令牌删掉，每台电脑十分钟最多 30 次（`rateLimited`） |
 | `POST /v1/pairings` | 电脑端生成一次性配对码（10 分钟有效），放进二维码；手机调用返回 `desktopOnly` |
 | `POST /v1/pairings/claim` | 手机用配对码登录同一个账号：`{ code, device }` → `{ token, device, desktop }`（含电脑端的公钥） |
 | `GET /v1/connect` | WebSocket 转发，协议见 `src/relay.ts` |

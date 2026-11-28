@@ -937,5 +937,8 @@
   "cli.mergedCommit": "已把任務 #{id} 合併到 {base}（建立了合併提交）。",
   "cli.mergedHint": "任務 #{id} 還開著，完成後在 Duolo 裡關閉它，分支會保留。",
   "cli.prCreated": "已建立 pull request：{url}",
-  "cli.prExisted": "已推送到現有的 pull request：{url}"
+  "cli.prExisted": "已推送到現有的 pull request：{url}",
+  "mobile.push.body": "{state} · {text}",
+  "mobile.push.fallback": "有任務更新了，打開 Duolo 查看。",
+  "mobile.push.channel": "任務"
 }

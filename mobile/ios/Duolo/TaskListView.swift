@@ -64,6 +64,13 @@ struct TaskListView: View {
                 }
             }
         }
+        // 点了通知：打开那个任务，需要时换到它的项目。
+        .task(id: model.notificationTask) {
+            guard let id = model.notificationTask else { return }
+            model.notificationTask = nil
+            if let row = model.row(id) { model.choose(project: row.task.project) }
+            path = [id]
+        }
         .fullScreenCover(item: $newTask) { NewTaskView(initial: $0.text).environment(model) }
         .overlay { MenuView(isPresented: $showMenu) }
         #if DEBUG

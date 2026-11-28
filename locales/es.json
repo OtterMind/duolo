@@ -937,5 +937,8 @@
   "cli.mergedCommit": "Tarea #{id} fusionada en {base} con un commit de fusión.",
   "cli.mergedHint": "La tarea #{id} sigue abierta; ciérrala en Duolo cuando termines. Su rama se conserva.",
   "cli.prCreated": "Pull request creado: {url}",
-  "cli.prExisted": "Subido al pull request existente: {url}"
+  "cli.prExisted": "Subido al pull request existente: {url}",
+  "mobile.push.body": "{state} · {text}",
+  "mobile.push.fallback": "Hay novedades en una tarea. Abre Duolo para verlas.",
+  "mobile.push.channel": "Tareas"
 }

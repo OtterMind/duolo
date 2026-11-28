@@ -937,5 +937,8 @@
   "cli.mergedCommit": "작업 #{id}를 {base}에 병합 커밋으로 병합했습니다.",
   "cli.mergedHint": "작업 #{id}는 아직 열려 있습니다. 다 마치면 Duolo에서 닫으세요. 브랜치는 남아 있습니다.",
   "cli.prCreated": "풀 리퀘스트를 만들었습니다: {url}",
-  "cli.prExisted": "기존 풀 리퀘스트에 푸시했습니다: {url}"
+  "cli.prExisted": "기존 풀 리퀘스트에 푸시했습니다: {url}",
+  "mobile.push.body": "{state} · {text}",
+  "mobile.push.fallback": "작업에 새 소식이 있어요. Duolo를 열어 확인하세요.",
+  "mobile.push.channel": "작업"
 }

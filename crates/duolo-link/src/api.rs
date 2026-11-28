@@ -1,4 +1,4 @@
-//! 调服务器的 HTTP 接口（server/src/app.ts）：登录、登记设备、配对码、设备列表。
+//! 调服务器的 HTTP 接口（server/src/app.ts）：登录、登记设备、配对码、设备列表、推送。
 
 use std::time::Duration;
 
@@ -112,6 +112,23 @@ impl Api {
         check(res.status().as_u16())?;
         let pairing: Pairing = res.body_mut().read_json().context("unexpected response")?;
         Ok(pairing.code)
+    }
+
+    /// 请服务器提醒一台手机（推送通知）。`body` 是加密好的。返回发出去没有（手机开着应用、没开通知时不发）。
+    pub fn push(&self, token: &str, to: &str, id: &str, body: &str) -> Result<bool> {
+        #[derive(Deserialize)]
+        struct Pushed {
+            #[serde(default)]
+            sent: bool,
+        }
+        let mut res = self
+            .agent
+            .post(self.url("/v1/push"))
+            .header("authorization", bearer(token))
+            .send_json(json!({ "to": to, "id": id, "body": body }))?;
+        check(res.status().as_u16())?;
+        let pushed: Pushed = res.body_mut().read_json().context("unexpected response")?;
+        Ok(pushed.sent)
     }
 
     /// 解除一台设备：它的登录随之失效。

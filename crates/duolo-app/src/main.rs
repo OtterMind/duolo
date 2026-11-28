@@ -442,7 +442,7 @@ fn spawn_snapshot_loop(app: AppHandle) {
         loop {
             let state = app.state::<AppState>();
             let link = state.link.get();
-            let (snapshot, events, overview) = {
+            let (snapshot, events, overview, notices) = {
                 let mut engine = state.engine();
                 // `duolo new`、终端界面可能刚改过任务。
                 engine.sync();
@@ -453,8 +453,14 @@ fn spawn_snapshot_loop(app: AppHandle) {
                 let overview = link
                     .filter(|(link, _)| link.wants_updates())
                     .map(|(_, host)| host.overview(&mut engine, &snapshot));
-                (snapshot, events, overview)
+                // 任务在等你、做完了：提醒不在线的手机（推送通知，规则见 `duolo_link::notify`）。
+                let due = link.map(|(link, _)| link.watch(&phone::task_states(&snapshot))).unwrap_or_default();
+                let notices = if due.is_empty() { Vec::new() } else { phone::notices(&mut engine, &snapshot, &due) };
+                (snapshot, events, overview, notices)
             };
+            if let Some((link, _)) = link {
+                link.notify(notices);
+            }
             // 任务的事件流（对话、工具调用、状态、等你选……），手机端也用它。
             if let (Some((link, _)), Some(overview)) = (link, overview) {
                 link.publish(overview, &events);

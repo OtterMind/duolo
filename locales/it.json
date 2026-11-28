@@ -937,5 +937,8 @@
   "cli.mergedCommit": "Attività #{id} unita in {base} con un commit di merge.",
   "cli.mergedHint": "L'attività #{id} è ancora aperta; chiudila in Duolo quando hai finito. Il suo branch viene mantenuto.",
   "cli.prCreated": "Pull request creata: {url}",
-  "cli.prExisted": "Push eseguito sulla pull request esistente: {url}"
+  "cli.prExisted": "Push eseguito sulla pull request esistente: {url}",
+  "mobile.push.body": "{state} · {text}",
+  "mobile.push.fallback": "Un'attività è stata aggiornata. Apri Duolo per vederla.",
+  "mobile.push.channel": "Attività"
 }

@@ -937,5 +937,8 @@
   "cli.mergedCommit": "#{id} görevi bir birleştirme commit'iyle {base} dalına birleştirildi.",
   "cli.mergedHint": "#{id} görevi hâlâ açık; işin bitince Duolo'da kapat. Dalı korunur.",
   "cli.prCreated": "Pull request oluşturuldu: {url}",
-  "cli.prExisted": "Mevcut pull request'e gönderildi: {url}"
+  "cli.prExisted": "Mevcut pull request'e gönderildi: {url}",
+  "mobile.push.body": "{state} · {text}",
+  "mobile.push.fallback": "Bir görevde yenilik var. Görmek için Duolo'yu açın.",
+  "mobile.push.channel": "Görevler"
 }

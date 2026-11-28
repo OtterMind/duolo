@@ -176,7 +176,7 @@
   "macos.microphoneUsage": "Duolo 使用麦克风进行语音输入。",
   "agentRole.writer": "{agent} 写",
   "agentRole.reviewer": "{agent} 审",
-  "cli.about": "本地优先的 AI 编程工作台：Claude 写，Codex 审",
+  "cli.about": "让你的编程 Agent 像团队一样干活，在你自己的电脑上",
   "cli.help.path": "打开 Duolo；目录是 git 仓库时加为项目（默认当前目录）",
   "cli.help.tui": "在终端里打开工作台（适合 SSH 远程使用）",
   "cli.help.add": "添加项目（git 仓库）",

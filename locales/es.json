@@ -176,7 +176,7 @@
   "macos.microphoneUsage": "Duolo usa el micrófono para la entrada de voz.",
   "agentRole.writer": "{agent} escribe",
   "agentRole.reviewer": "{agent} revisa",
-  "cli.about": "Un banco de trabajo de código con IA, local primero: Claude escribe, Codex revisa",
+  "cli.about": "Tus agentes de programación, trabajando en equipo, en tu propio equipo",
   "cli.help.path": "Abre Duolo; un repositorio git se añade como proyecto (por defecto: el directorio actual)",
   "cli.help.tui": "Abre el banco de trabajo en la terminal (útil por SSH)",
   "cli.help.add": "Añade un proyecto (un repositorio git)",

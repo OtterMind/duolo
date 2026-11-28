@@ -176,7 +176,7 @@
   "macos.microphoneUsage": "Duolo menggunakan mikrofon untuk input suara.",
   "agentRole.writer": "{agent} menulis",
   "agentRole.reviewer": "{agent} meninjau",
-  "cli.about": "Meja kerja coding AI yang lokal: Claude menulis, Codex meninjau",
+  "cli.about": "Agen coding-mu bekerja sebagai tim, di komputermu sendiri",
   "cli.help.path": "Buka Duolo; repositori git ditambahkan sebagai proyek (bawaan: direktori saat ini)",
   "cli.help.tui": "Buka meja kerja di terminal (praktis lewat SSH)",
   "cli.help.add": "Tambahkan proyek (repositori git)",

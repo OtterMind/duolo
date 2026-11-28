@@ -176,7 +176,7 @@
   "macos.microphoneUsage": "Duolo, sesli giriş için mikrofonu kullanır.",
   "agentRole.writer": "{agent} yazar",
   "agentRole.reviewer": "{agent} inceler",
-  "cli.about": "Yerel öncelikli yapay zekâ kodlama tezgâhı: Claude yazar, Codex inceler",
+  "cli.about": "Kodlama ajanların bir ekip gibi çalışıyor, kendi bilgisayarında",
   "cli.help.path": "Duolo'yu açar; git deposu proje olarak eklenir (varsayılan: geçerli dizin)",
   "cli.help.tui": "Tezgâhı terminalde açar (SSH üzerinden kullanışlı)",
   "cli.help.add": "Proje ekler (bir git deposu)",

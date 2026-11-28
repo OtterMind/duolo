@@ -176,7 +176,7 @@
   "macos.microphoneUsage": "Duolo dùng micrô để nhập bằng giọng nói.",
   "agentRole.writer": "{agent} viết",
   "agentRole.reviewer": "{agent} xem xét",
-  "cli.about": "Bàn làm việc lập trình AI chạy cục bộ: Claude viết, Codex xem xét",
+  "cli.about": "Các agent lập trình của bạn làm việc như một đội, ngay trên máy của bạn",
   "cli.help.path": "Mở Duolo; kho git sẽ được thêm thành dự án (mặc định: thư mục hiện tại)",
   "cli.help.tui": "Mở bàn làm việc trong terminal (tiện khi dùng SSH)",
   "cli.help.add": "Thêm dự án (một kho git)",

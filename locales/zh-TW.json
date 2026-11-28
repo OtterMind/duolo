@@ -176,7 +176,7 @@
   "macos.microphoneUsage": "Duolo 使用麥克風進行語音輸入。",
   "agentRole.writer": "{agent} 寫",
   "agentRole.reviewer": "{agent} 審",
-  "cli.about": "本機優先的 AI 程式設計工作台：Claude 寫，Codex 審",
+  "cli.about": "讓你的程式設計 Agent 像團隊一樣工作，在你自己的電腦上",
   "cli.help.path": "開啟 Duolo；目錄是 git 儲存庫時加入為專案（預設為目前目錄）",
   "cli.help.tui": "在終端機中開啟工作台（適合透過 SSH 使用）",
   "cli.help.add": "新增專案（git 儲存庫）",

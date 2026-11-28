@@ -176,7 +176,7 @@
   "macos.microphoneUsage": "Duolo utilise le micro pour la saisie vocale.",
   "agentRole.writer": "{agent} écrit",
   "agentRole.reviewer": "{agent} relit",
-  "cli.about": "Un atelier de code IA local d’abord : Claude écrit, Codex relit",
+  "cli.about": "Vos agents de code, qui travaillent en équipe, sur votre propre machine",
   "cli.help.path": "Ouvre Duolo ; un dépôt git est ajouté comme projet (par défaut : le dossier courant)",
   "cli.help.tui": "Ouvre l’atelier dans le terminal (pratique via SSH)",
   "cli.help.add": "Ajoute un projet (un dépôt git)",

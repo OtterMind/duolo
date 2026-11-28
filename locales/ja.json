@@ -176,7 +176,7 @@
   "macos.microphoneUsage": "Duolo は音声入力にマイクを使用します。",
   "agentRole.writer": "{agent} が書く",
   "agentRole.reviewer": "{agent} がレビュー",
-  "cli.about": "ローカルファーストの AI コーディング作業台：Claude が書き、Codex がレビュー",
+  "cli.about": "コーディングエージェントを、チームとして。あなたのマシンの上で",
   "cli.help.path": "Duolo を開く。git リポジトリならプロジェクトとして追加（既定は現在のディレクトリ）",
   "cli.help.tui": "ターミナルで作業台を開く（SSH 経由で便利）",
   "cli.help.add": "プロジェクトを追加（git リポジトリ）",

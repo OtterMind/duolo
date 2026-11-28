@@ -176,7 +176,7 @@
   "macos.microphoneUsage": "Duolo verwendet das Mikrofon für die Spracheingabe.",
   "agentRole.writer": "{agent} schreibt",
   "agentRole.reviewer": "{agent} prüft",
-  "cli.about": "Eine lokale KI-Coding-Werkbank: Claude schreibt, Codex prüft",
+  "cli.about": "Deine Coding-Agents als Team, auf deinem eigenen Rechner",
   "cli.help.path": "Öffnet Duolo; ein Git-Repository wird als Projekt hinzugefügt (Standard: aktuelles Verzeichnis)",
   "cli.help.tui": "Öffnet die Werkbank im Terminal (praktisch über SSH)",
   "cli.help.add": "Fügt ein Projekt hinzu (ein Git-Repository)",

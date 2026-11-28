@@ -176,7 +176,7 @@
   "macos.microphoneUsage": "Duolo uses the microphone for voice input.",
   "agentRole.writer": "{agent} writes",
   "agentRole.reviewer": "{agent} reviews",
-  "cli.about": "A local-first AI coding workbench: Claude writes, Codex reviews",
+  "cli.about": "Your coding agents, working as a team, on your own machine",
   "cli.help.path": "Open Duolo; a git repository is added as a project (default: current directory)",
   "cli.help.tui": "Open the workbench in the terminal (handy over SSH)",
   "cli.help.add": "Add a project (a git repository)",

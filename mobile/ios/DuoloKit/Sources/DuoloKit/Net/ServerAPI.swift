@@ -54,6 +54,14 @@ public struct ServerAPI: Sendable {
         return try await call("POST", "/v1/pairings/claim", body: JSONEncoder().encode(body))
     }
 
+    /// 上报推送令牌。`sandbox` 是开发版（发到苹果的测试环境），`locale` 用来选解不开时的通用文案。
+    public func registerPush(token pushToken: String, sandbox: Bool, locale: String, auth: String) async throws {
+        struct Body: Encodable { let kind: String; let token: String; let sandbox: Bool; let locale: String }
+        struct Ok: Decodable {}
+        let body = Body(kind: "apns", token: pushToken, sandbox: sandbox, locale: locale)
+        let _: Ok = try await call("PUT", "/v1/devices/me/push", token: auth, body: JSONEncoder().encode(body))
+    }
+
     /// 解除这台手机：它的登录一起失效。
     public func unlink(device: String, token: String) async throws {
         struct Ok: Decodable {}

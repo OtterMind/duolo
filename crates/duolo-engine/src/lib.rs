@@ -30,7 +30,7 @@ pub mod usage;
 pub use accounts::{account_status, AccountStatus};
 pub use automation::AutomationDraft;
 pub use changes::LineComment;
-pub use duolo_agent::{Account, AccountSource, Plugin, Registry};
+pub use duolo_agent::{Account, AccountSource, Extra, Plugin, Registry};
 pub use duolo_chat::Draft;
 pub use duolo_git::DiffStat;
 pub use duolo_pty::{Session, Size};

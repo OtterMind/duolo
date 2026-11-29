@@ -282,6 +282,7 @@ fn main() {
             commands::auto_switch_account,
             commands::set_auto_switch_account,
             commands::account_usage,
+            commands::agent_usage,
             commands::diff_stat,
             commands::task_changes,
             commands::file_diff,

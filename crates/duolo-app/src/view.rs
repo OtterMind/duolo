@@ -539,7 +539,7 @@ impl AccountView {
     }
 }
 
-/// 一个账号的额度（左下角）。
+/// 一个账号的额度（左下角的摘要和详情、设置里的账号列表）。
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UsageView {
@@ -551,8 +551,20 @@ pub struct UsageView {
     pub source: String,
     /// 登录的邮箱，不知道时为空。
     pub email: String,
-    /// 按窗口从短到长（5 小时、一周）。
+    /// 套餐（`Max 20x`、`Pro`…），不知道时为 null。
+    pub plan: Option<String>,
+    /// 订阅续到什么时候（Unix 秒）。
+    pub renews_at: Option<u64>,
+    /// 按窗口从短到长，按模型的排在后面；还没查到时为空。
     pub windows: Vec<UsageWindowView>,
+    /// 超额用量 / 余额。
+    pub extra: Option<ExtraUsageView>,
+    /// Codex：还能用几次额度重置。
+    pub reset_credits: Option<u32>,
+    /// 显示的数据是什么时候查到的（Unix 秒）。
+    pub checked_at: Option<u64>,
+    /// 最近一次没查到的原因：`signedOut`、`failed`。
+    pub problem: Option<&'static str>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -560,22 +572,44 @@ pub struct UsageView {
 pub struct UsageWindowView {
     /// 窗口多长：300 是 5 小时，10080 是一周。
     pub minutes: u32,
+    /// 只算某个模型的窗口（`Opus`）；null 是所有模型合起来的。
+    pub model: Option<String>,
     /// 用了多少，0–100。
     pub percent: f64,
     /// 什么时候重新计算（Unix 秒），不知道时为 null。
     pub resets_at: Option<u64>,
     /// 颜色：`normal`、`warning`（80% 起）、`critical`（95% 起）。
     pub level: &'static str,
+    /// 节奏：照现在的速度什么时候用完（Unix 秒），早于重新计算时才有；null 是用不完或者看不出来。
+    pub runs_out_at: Option<u64>,
+}
+
+/// 订阅额度之外另外付费的用量。
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum ExtraUsageView {
+    /// Claude 的超额用量：本月花了多少、上限多少。
+    #[serde(rename_all = "camelCase")]
+    Spend { currency: String, spent: f64, limit: Option<f64> },
+    /// Codex 买的 credits。
+    #[serde(rename_all = "camelCase")]
+    Credits { balance: f64, unlimited: bool },
 }
 
 impl UsageView {
     pub fn new(usage: duolo_engine::usage::AccountUsage) -> Self {
-        use duolo_engine::usage::UsageLevel;
+        use duolo_engine::usage::{pace, UsageLevel, UsagePace, UsageProblem};
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
         let windows = usage
             .windows
             .into_iter()
             .map(|w| UsageWindowView {
+                runs_out_at: match pace(&w, now) {
+                    Some(UsagePace::Fast { runs_out_at }) => Some(runs_out_at),
+                    _ => None,
+                },
                 minutes: w.minutes,
+                model: w.model,
                 percent: w.percent,
                 resets_at: w.resets_at,
                 level: match UsageLevel::of(w.percent) {
@@ -590,7 +624,21 @@ impl UsageView {
             account: usage.account.id(),
             source: account_source(&usage.account),
             email: usage.email.unwrap_or_default(),
+            plan: usage.plan,
+            renews_at: usage.renews_at,
             windows,
+            extra: usage.extra.map(|extra| match extra {
+                duolo_engine::Extra::Spend { currency, spent, limit } => {
+                    ExtraUsageView::Spend { currency, spent, limit }
+                }
+                duolo_engine::Extra::Credits { balance, unlimited } => ExtraUsageView::Credits { balance, unlimited },
+            }),
+            reset_credits: usage.reset_credits,
+            checked_at: usage.checked_at,
+            problem: usage.problem.map(|p| match p {
+                UsageProblem::SignedOut => "signedOut",
+                UsageProblem::Failed => "failed",
+            }),
         }
     }
 }

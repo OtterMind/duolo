@@ -1013,18 +1013,34 @@ pub fn remove_account(state: State<'_, AppState>, agent: String, id: String) -> 
     Ok(state.engine().remove_account(&AgentKind(agent), &id)?)
 }
 
-/// 额度用完时自动换账号。
-/// 任务现在用的账号的额度（左下角）；插件不支持、没登录、查不到时为 null。
-/// 第一次查要等一两秒，之后用缓存的、过一两分钟在后台重新查。
+/// 任务现在用的账号的额度（左下角的摘要和详情）；插件不支持查额度时为 null。没查到时带着原因（`problem`）。
+/// 第一次查要等一两秒，之后用缓存的、过几分钟在后台重新查；`force` 马上重新查（两次之间至少隔 30 秒）。
 #[tauri::command]
-pub async fn account_usage(app: AppHandle, task: u64) -> Res<Option<view::UsageView>> {
+pub async fn account_usage(app: AppHandle, task: u64, force: Option<bool>) -> Res<Option<view::UsageView>> {
     blocking(app, move |state| {
         let target = state.engine().usage_target(TaskId(task));
-        Ok(target.and_then(|target| state.usage.get(&target)).map(view::UsageView::new))
+        Ok(target.map(|target| {
+            view::UsageView::new(if force == Some(true) {
+                state.usage.force(&target)
+            } else {
+                state.usage.get(&target)
+            })
+        }))
     })
     .await
 }
 
+/// 一种 Agent 所有账号的额度（详情里的"其他账号"、设置里的账号列表），顺序和 `accounts` 一样。
+#[tauri::command]
+pub async fn agent_usage(app: AppHandle, agent: String, force: Option<bool>) -> Res<Vec<view::UsageView>> {
+    blocking(app, move |state| {
+        let targets = state.engine().usage_targets(&AgentKind(agent));
+        Ok(state.usage.all(&targets, force == Some(true)).into_iter().map(view::UsageView::new).collect())
+    })
+    .await
+}
+
+/// 额度用完时自动换账号。
 #[tauri::command]
 pub fn auto_switch_account(state: State<'_, AppState>) -> bool {
     state.engine().auto_switch_account()

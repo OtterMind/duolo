@@ -461,3 +461,59 @@ class SyncTest {
         }
     }
 }
+
+/** 打开电脑本机的网页：请求不进离线信箱，响应分段拼起来，本机之间的重定向自己跟。 */
+class LocalhostSyncTest {
+    private fun test(body: suspend kotlinx.coroutines.CoroutineScope.() -> Unit) = runBlocking { body() }
+
+    private fun Rig.requests() = received.filter { it.text("type") == "http_request" }
+
+    @Test
+    fun loadsAPageThroughTheComputerAndFollowsLocalRedirects() = test {
+        val rig = Rig()
+        rig.online()
+        val load = async { rig.engine.load(LocalhostTarget(3000, "/")) }
+        until("request") { rig.requests().isNotEmpty() }
+        assertTrue(rig.relay.sent.any { it.text("type") == "send" && it.text("transient") == "true" })
+        val first = rig.requests()[0]
+        assertEquals("GET", first.text("method"))
+        rig.desktop("""{"v":1,"type":"http_response","id":"${first.text("id")}","part":0,"last":0,"status":302,"headers":[["location","/login"]],"body":""}""")
+        until("redirected request") { rig.requests().size == 2 }
+        val second = rig.requests()[1]
+        assertEquals("/login", second.text("path"))
+        val id = second.text("id")
+        rig.desktop("""{"v":1,"type":"http_response","id":"$id","part":1,"last":1,"body":"SGk8L2gxPg=="}""")
+        rig.desktop("""{"v":1,"type":"http_response","id":"$id","part":0,"last":1,"status":200,"headers":[["content-type","text/html; charset=utf-8"]],"body":"PGgxPg=="}""")
+        val response = load.await()
+        assertEquals(200, response.status)
+        assertEquals("<h1>Hi</h1>", response.body.decodeToString())
+        assertEquals("/login", response.target.path)
+        assertEquals("text/html", response.mimeType)
+        assertEquals("utf-8", response.charset)
+    }
+
+    @Test
+    fun reportsErrorsFromTheComputerAndTheServer() = test {
+        val rig = Rig()
+        rig.online()
+        val off = async { errorOf { rig.engine.load(LocalhostTarget(3000, "/")) } }
+        until("request") { rig.requests().isNotEmpty() }
+        rig.desktop("""{"v":1,"type":"http_response","id":"${rig.requests()[0].text("id")}","part":0,"last":0,"error":"localhostOff","body":""}""")
+        assertEquals(AppError("localhostOff"), off.await())
+
+        val offline = async { errorOf { rig.engine.load(LocalhostTarget(3000, "/")) } }
+        until("second request") { rig.requests().size == 2 }
+        val id = rig.relay.sent.last { it.text("type") == "send" }.text("id")
+        rig.relay.push("""{"type":"error","code":"offline","id":"$id"}""")
+        assertEquals(AppError.computerOffline, offline.await())
+    }
+
+    @Test
+    fun refusesWhenTheComputerIsOffline() = test {
+        val rig = Rig()
+        rig.engine.start()
+        rig.hello(false)
+        until("connected") { rig.engine.link.value == SyncEngine.Link.Connected(false) }
+        assertEquals(AppError.computerOffline, errorOf { rig.engine.load(LocalhostTarget(3000, "/")) })
+    }
+}

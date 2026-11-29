@@ -9,6 +9,9 @@ use duolo_core::{AgentKey, AgentKind, Command, CommandResult, ProjectId, TaskId,
 
 use crate::engine::{Closed, Engine, TaskOptions};
 
+// 看改动、合并、提 PR：同样不拿着锁做，见 `changes.rs`。
+pub use crate::changes::{merge_task, pull_request, task_changes, task_diff_text, task_file_diff, MergeResult};
+
 fn lock(engine: &Mutex<Engine>) -> MutexGuard<'_, Engine> {
     engine.lock().unwrap_or_else(|p| p.into_inner())
 }
@@ -73,12 +76,14 @@ pub fn execute(engine: &Mutex<Engine>, command: Command) -> CommandResult {
                 writer: writer.map(AgentKind),
                 reviewer: reviewer.map(AgentKind),
                 surface: None,
+                issue: None,
             };
             create_task(engine, &ProjectId(project), &prompt, &opts).and_then(|id| {
                 // 手机上建的任务没人在电脑前点开，直接启动 Agent。
                 let mut engine = lock(engine);
                 let key = engine.writer_key(id)?;
                 engine.start_agent(key)?;
+                let _ = engine.start_setup(id);
                 Ok(Some(id))
             })
         }

@@ -126,6 +126,11 @@ impl Engine {
         self.accounts.used.insert(key, account);
     }
 
+    /// 这个 Agent 用的账号：启动过的是启动时定下的，没启动过的是下次启动会用的。
+    pub(crate) fn account_of(&self, key: AgentKey, kind: &AgentKind) -> Account {
+        self.accounts.used.get(&key).cloned().unwrap_or_else(|| self.chosen_account(kind))
+    }
+
     /// 这个 Agent 用的账号要设的环境变量。
     pub(crate) fn account_vars(&self, key: AgentKey) -> Vec<(String, String)> {
         match (self.accounts.used.get(&key), self.plugin_of(key)) {

@@ -1,10 +1,13 @@
 import DuoloKit
 import SwiftUI
+import UserNotifications
 
 @main
 struct DuoloApp: App {
-    @State private var model = AppModel()
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @Environment(\.scenePhase) private var phase
+
+    private var model: AppModel { delegate.model }
 
     var body: some Scene {
         WindowGroup {
@@ -22,6 +25,38 @@ struct DuoloApp: App {
                     }
                 }
         }
+    }
+}
+
+/// 推送通知要经过应用的代理：拿到推送令牌、用户点了通知。
+final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+    let model = AppModel()
+
+    func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        UNUserNotificationCenter.current().delegate = self
+        return true
+    }
+
+    func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+        model.registered(deviceToken: deviceToken)
+    }
+
+    func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
+        // 模拟器、没有推送权限的签名拿不到令牌：不发通知，别的照常。
+    }
+
+    /// 点了通知：通知扩展把电脑和任务编号放在了 userInfo 里。
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        let info = response.notification.request.content.userInfo
+        guard let computer = info["computer"] as? String, let task = (info["task"] as? NSNumber)?.int64Value else { return }
+        await MainActor.run { model.openNotification(computer: computer, task: task) }
+    }
+
+    /// 开着应用时连接上已经看到了，不再弹通知。
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async
+        -> UNNotificationPresentationOptions
+    {
+        []
     }
 }
 

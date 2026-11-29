@@ -10,8 +10,8 @@ use duolo_core::hook::HOOK_DIR_ENV;
 use duolo_core::process::OneShot;
 use duolo_core::text::{derive_title, now_secs, slug};
 use duolo_core::{
-    AgentKey, AgentKind, AgentRole, AgentSpec, Config, EventKind, Paths, Project, ProjectId, Review, Settings, Stamp,
-    State, Store, Surface, Task, TaskId, UserError, Verdict,
+    AgentKey, AgentKind, AgentRole, AgentSpec, Config, EventKind, IssueRef, Paths, Project, ProjectId, Review,
+    Settings, Stamp, State, Store, Surface, Task, TaskId, UserError, Verdict,
 };
 use duolo_git::DiffStat;
 use duolo_pty::{OutputHook, OutputSink, Rules, Session, SessionSpec, Size};
@@ -41,6 +41,8 @@ pub struct TaskOptions {
     pub reviewer: Option<AgentKind>,
     /// 写代码的 Agent 在终端里还是聊天模式下运行，默认和上次一样。选了的记下来，下次照着用。
     pub surface: Option<Surface>,
+    /// 从哪个 GitHub issue 建的：记在任务上，没自己定分支名时分支名带上 issue 编号（见 [`crate::issues`]）。
+    pub issue: Option<IssueRef>,
 }
 
 /// 关闭任务的结果。
@@ -62,15 +64,19 @@ pub struct NewTask {
 }
 
 impl NewTask {
-    /// 建分支和 worktree。
+    /// 建分支和 worktree，再把被 git 忽略、又要带过去的文件（`.env` 这些，见 [`duolo_git::copy_ignored`]）
+    /// 从主仓库复制过去；分出的任务从原来那个任务的 worktree 复制。复制不了的不影响建任务。
     pub fn check_out(&self) -> Result<()> {
         match &self.like {
             Some(from) => {
                 let snapshot = duolo_git::snapshot_commit(from, crate::switch::FORK_MESSAGE)?;
-                duolo_git::add_worktree_like(&self.repo, &self.task.worktree, &self.task.branch, &snapshot)
+                duolo_git::add_worktree_like(&self.repo, &self.task.worktree, &self.task.branch, &snapshot)?;
             }
-            None => duolo_git::add_worktree(&self.repo, &self.task.worktree, &self.task.branch, &self.task.base),
+            None => duolo_git::add_worktree(&self.repo, &self.task.worktree, &self.task.branch, &self.task.base)?,
         }
+        let from = self.like.as_deref().unwrap_or(&self.repo);
+        let _ = duolo_git::copy_ignored(from, &self.task.worktree);
+        Ok(())
     }
 }
 
@@ -434,7 +440,7 @@ impl Engine {
                 return Ok(existing.id.clone());
             }
             let id = state.unique_project_id(&name);
-            state.projects.push(Project { id: id.clone(), name, root });
+            state.projects.push(Project { id: id.clone(), name, root, setup: None });
             Ok(id)
         })
     }
@@ -450,6 +456,30 @@ impl Engine {
             state.projects.retain(|p| &p.id != id);
             Ok(())
         })
+    }
+
+    /// 设置项目的初始化命令（新任务建好 worktree 后运行，见 [`Project::setup`]）。空的就是不运行。
+    /// 只影响之后新建的任务。
+    pub fn set_project_setup(&mut self, id: &ProjectId, command: Option<&str>) -> Result<()> {
+        let command = command.map(str::trim).filter(|c| !c.is_empty()).map(String::from);
+        self.update(|state| {
+            state.project_mut(id).ok_or(UserError::ProjectNotFound)?.setup = command;
+            Ok(())
+        })
+    }
+
+    /// 任务里还没启动过的初始化终端（见 [`Engine::finish_task`]）：启动它们。没人在电脑前打开任务时
+    /// （手机上建的、定时任务建的）和写代码的 Agent 一起启动。
+    pub fn start_setup(&mut self, id: TaskId) -> Result<()> {
+        let task = self.state.task(id).ok_or(UserError::TaskNotFound)?;
+        let keys: Vec<AgentKey> =
+            task.agents.iter().filter(|a| a.setup && !a.launched).map(|a| task.key(a.id)).collect();
+        for key in keys {
+            if !self.agent_status(key).is_live() {
+                self.start_agent(key)?;
+            }
+        }
+        Ok(())
     }
 
     /// 在 `parent` 下新建文件夹 `name`，初始化为 git 仓库，并加为项目。
@@ -533,14 +563,19 @@ impl Engine {
         // 先占住编号再建 worktree，别的进程不会拿到同一个。
         let id = self.update(|state| Ok(state.allocate_task_id()))?;
         let title = derive_title(prompt);
+        // 自动起的名字：从 issue 建的带上 issue 编号（`duolo/<编号>-issue-123-<标题>`），否则按需求。
+        let auto = match &opts.issue {
+            Some(issue) => crate::issues::branch_label(issue),
+            None => slug(&title),
+        };
         let branch = match chosen {
             Some(name) => name.to_string(),
-            None => duolo_git::unique_branch(&repo, &format!("duolo/{}-{}", id, slug(&title))),
+            None => duolo_git::unique_branch(&repo, &format!("duolo/{id}-{auto}")),
         };
-        // 工作目录名：自己定了分支名时取分支名的最后一段，否则按需求。
+        // 工作目录名：自己定了分支名时取分支名的最后一段，否则和自动起的分支名一样。
         let label = match chosen {
             Some(_) => slug(branch.rsplit('/').next().unwrap_or(&branch)),
-            None => slug(&title),
+            None => auto,
         };
         let worktree = self.paths.worktrees().join(&project.id.0).join(format!("{id}-{label}"));
         let mut writer = AgentSpec::new(0, writer, AgentRole::Writer);
@@ -564,15 +599,22 @@ impl Engine {
             retired: Vec::new(),
             forked_from: None,
             automation: None,
+            issue: opts.issue.clone(),
         };
         Ok(NewTask { task, repo, like: None })
     }
 
-    /// 新建任务的最后一步：登记。
+    /// 新建任务的最后一步：登记。项目设了初始化命令的，任务里另开一个终端运行它（界面打开任务时启动，
+    /// 见 [`Engine::start_setup`]），Agent 照常启动、不等它。
     pub fn finish_task(&mut self, new: NewTask) -> Result<TaskId> {
-        let NewTask { task, repo, .. } = new;
+        let NewTask { mut task, repo, .. } = new;
         let (id, worktree) = (task.id, task.worktree.clone());
         let added = self.update(|state| {
+            let setup = state.project(&task.project).and_then(|p| p.setup.clone());
+            if let Some(command) = setup.filter(|c| !c.trim().is_empty()) {
+                let shell = AgentSpec::new(task.next_agent_id(), AgentKind::shell(), AgentRole::Shell);
+                task.agents.push(AgentSpec { prompt: Some(command), setup: true, ..shell });
+            }
             state.tasks.push(task);
             Ok(())
         });
@@ -989,6 +1031,10 @@ impl Engine {
                 if let Some(agent) = state.task_mut(key.task).and_then(|t| t.agent_mut(key.agent)) {
                     agent.launched = true;
                     agent.resume_note = None;
+                    // 另开的终端只在第一次运行交给它的命令（初始化命令），重新打开时是一个空的 shell。
+                    if agent.role == AgentRole::Shell {
+                        agent.prompt = None;
+                    }
                     if !resumed {
                         agent.session.clone_from(&assigned);
                     }
@@ -1759,6 +1805,25 @@ mod tests {
         engine.close_task(id).unwrap();
         assert!(!task.worktree.exists());
         assert!(duolo_git::branch_exists(&web, "feat/csv-export"), "关闭任务保留分支");
+    }
+
+    #[test]
+    fn task_from_issue_remembers_it() {
+        let (_dir, mut engine, project) = engine_with_repo();
+        let issue =
+            IssueRef { number: 12, url: "https://github.com/acme/shop/issues/12".into(), title: "Login loops".into() };
+        let opts = TaskOptions { issue: Some(issue.clone()), ..TaskOptions::default() };
+        let id = engine.create_task_with(&project, "Login loops (#12)\n\nGitHub issue: …", &opts).unwrap();
+        let task = engine.state().task(id).unwrap();
+        assert_eq!(task.branch, format!("duolo/{id}-issue-12-login-loops"));
+        assert_eq!(task.title, "Login loops (#12)");
+        assert_eq!(task.issue.as_ref(), Some(&issue));
+        assert!(task.worktree.ends_with(format!("{id}-issue-12-login-loops")));
+
+        // 自己定了分支名就用自己的。
+        let opts = TaskOptions { branch: Some("fix/login".into()), ..opts };
+        let id = engine.create_task_with(&project, "Login loops (#12)", &opts).unwrap();
+        assert_eq!(engine.state().task(id).unwrap().branch, "fix/login");
     }
 
     #[test]

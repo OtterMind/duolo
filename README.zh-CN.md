@@ -41,7 +41,7 @@ Duolo 是一个并行运行编程 Agent 的桌面应用。每个任务有自己�
 | 同一个会话可以用终端看，也可以用聊天看 | ✓ | ✓ | – |
 | 定时任务 | ✓ | ✓ | – |
 | 终端界面和命令行 | ✓ | 命令行 | – |
-| 看 diff、提交、提 PR 的按钮 | 还没有 | ✓ | ✓ |
+| 看 diff、提交、提 PR 的按钮 | ✓ 按行留言交回给 Agent | ✓ | ✓ |
 | 在远程机器上跑 Agent | – | SSH 主机、远程服务器、云虚拟机 | 局域网、Tailscale、T3 Connect |
 | Slack、GitHub、Linear 里的机器人 | – | ✓ | – |
 | 网页版 | – | – | ✓ |
@@ -50,7 +50,7 @@ Duolo 是一个并行运行编程 Agent 的桌面应用。每个任务有自己�
 
 ## 安装
 
-**Mac（Apple 芯片或 Intel）：** 从 [duolo.io](https://duolo.io/?lang=zh-CN) 或 [最新发布](https://github.com/OtterMind/duolo/releases/latest) 下载 dmg，把 Duolo 拖进「应用程序」。安装包签名并公证过；有新版本时「设置 → 关于」里会提示。
+**Mac（Apple 芯片或 Intel）：** 从 [duolo.io](https://duolo.io/?lang=zh-CN) 或 [最新发布](https://github.com/OtterMind/duolo/releases/latest) 下载 dmg，把 Duolo 拖进「应用程序」。安装包签名并公证过，能自己更新：有新版本时设置齿轮旁边会多一个小图标，点一下就更新并重启（不想让它在后台检查，可以在「设置 → 关于」里关掉）。
 
 还需要 git，以及至少一个 Agent CLI：[Claude Code](https://docs.claude.com/en/docs/claude-code)、[Codex](https://github.com/openai/codex)、[OpenCode](https://opencode.ai)、[pi](https://pi.dev) 或 [Grok](https://x.ai/cli)。Duolo 可以替你一键安装 Claude Code 和 Codex，并用你已有的 Claude 或 ChatGPT 账号登录。
 
@@ -81,7 +81,7 @@ cargo install --path ../crates/duolo-cli        # 可选：命令行 duolo
 
 1. **添加项目**（`⌘O`）：打开文件夹、从 GitHub 克隆，或选一个 Duolo 在你电脑上找到的仓库。
 2. **描述任务**（`⌘N`）：打字或说出你要做什么，按回车。Duolo 建好分支和 worktree，启动 Agent；第一句话自动成为任务标题，AI 据此给分支起名。
-3. **审阅**（`⌘⇧R`）：Codex 审阅这个任务改过的全部内容。一键把意见交给写代码的 Agent，然后合并分支。
+3. **审阅**（`⌘⇧R`）：Codex 审阅这个任务改过的全部内容。一键把意见交给写代码的 Agent。然后点顶栏的“改动”看 diff，合并分支或者提 PR。
 
 命令行：
 
@@ -89,28 +89,37 @@ cargo install --path ../crates/duolo-cli        # 可选：命令行 duolo
 cd ~/code/shop
 duolo                          # 打开 Duolo，当前仓库自动加入项目
 duolo new "订单导出 CSV，支持按日期筛选"   # 不打开界面直接建任务
+duolo new --issue 123          # 从 GitHub issue #123 建任务（用 gh）
 duolo ls                       # 列出任务
 duolo remove shop --yes        # 从 Duolo 移除项目（文件夹保留）
+duolo setup pnpm install       # 这个项目的每个新任务都先运行它
 duolo handoff 3 --to codex     # 让 Codex 接手 3 号任务
 duolo handoff 3 --to pi --fork "改成游标分页"  # Pi 在新任务里接着做，3 号任务照旧
+duolo diff 3 --stat            # 3 号任务改了哪些文件（不加 --stat 是完整的 diff）
+duolo merge 3                  # 提交 3 号任务的改动，合并进它的基准分支
+duolo pr 3                     # 推送 3 号任务的分支，用 gh 提 PR
 duolo tui                      # 在终端里打开（适合 SSH 远程）
 ```
 
 ## 功能
 
 - **多任务并行**：每个任务一个新分支和独立的工作目录（git worktree，放在 `~/.duolo/wt/`），互不干扰，也不碰你正在用的那份代码。
+- **新任务开箱就能跑**：被 git 忽略的文件（如 `.env`、`.env.local`）会从项目复制到新任务的文件夹：默认是各层的 `.env` 和 `.env.*`，仓库根目录有 `.worktreeinclude`（写法同 .gitignore，和 Claude Code 的约定一样）时按它来。`node_modules` 这类大目录不碰，除非你写进去。项目还可以设一条初始化命令（例如 `pnpm install`）：每个新任务里另开一个终端标签运行，看得到进度和报错，Agent 照常立即启动。在项目的右键（或 ⋯）菜单「新任务的准备…」里设置，或者用 `duolo setup "pnpm install"`（`--clear` 取消）。
 - **原生 CLI 嵌入**：右侧就是 Claude Code / Codex / OpenCode / pi / Grok 本身，Duolo 不改变它们的任何行为，每个任务都可以换。
 - **终端或聊天**：Claude Code、Codex 和支持 ACP 协议的 Agent（目前是 OpenCode 和 Grok）也可以在聊天模式下运行：对话、工具调用和确认按钮由 Duolo 自己画，回复边写边显示。在任务顶栏的图标上切换，接着同一个会话；新任务沿用上次的选择。
 - **侧边栏看状态**：一个任务一行，左边是模型图标，右边一个状态小图标（运行中 / 等你确认 / 做完了 / 出错），审阅结果也是一个小标记；有任务等你时顶部出现提醒。搜索、折叠项目、双击改名、右键菜单。
+- **系统通知**：任务停下来等你确认或回答、做完了、出错了，或者审阅做完了，发一条系统通知（macOS 是通知中心，Windows、Linux 用系统自己的通知）；点一下打开那个任务（macOS、Linux）。正在看的任务不发，状态一闪而过的不发，同一个任务一分钟内不重复发。Dock 图标上显示等你处理的任务数（Windows 任务栏图标上是个小红点）。"等你处理"和"做完了"可以在设置 → 通用里分别关掉。
 - **一写一审**：在"交给…"里选审阅，Codex 在后台只读审阅这个任务从基准分支分出来之后的全部改动（包括还没提交的和新文件）。审阅在一份临时副本里进行，只给只读的工具：Claude 只能读文件，Codex 在它的只读沙箱里运行，连接的云端应用和插件都关掉。它做什么都碰不到你的代码。结论一键交给 Claude 修改。
+- **改动、合并、提 PR**：点任务顶栏的 diff 图标打开“改动”：任务从基准分支分出来之后改过的每个文件（包括没提交的和新文件），各自的 +/−，点一个看它的 diff。点行号在这一行留言（按住 ⇧ 点可以选几行），攒几条后一起发给写代码的 Agent，带着文件路径、行号和那几行代码。“合并到基准分支”先提交没提交的改动（提交信息可以改），再合并。不会拿你自己的工作目录冒险：它有未提交的改动、正在合并或 rebase、会覆盖没加进 git 或被忽略的文件、或者合并会有冲突时，Duolo 什么都不动，告诉你为什么；基准分支有了新提交时，先问你要不要建合并提交。“提 PR”推送分支，用 GitHub 命令行（`gh`）创建 pull request，标题和说明默认是任务的标题和需求。命令行：`duolo diff`、`duolo merge`、`duolo pr`，针对当前所在的任务或者给出的任务编号。
 - **交给另一个 Agent**：点任务顶栏的"交给…"（或者在侧边栏右键任务），选谁来、做什么：审阅改动、在同一个文件夹里接力，或者分出新任务接着做。分出的新任务把现在的代码（包括没提交的改动）复制到自己的分支，原来的 Agent 继续做原任务，两边并行。不管哪种，新的 Agent 都会拿到需求、最近的对话和你补充的一句话，并先看一遍现在的改动。一天之内换回原来的 Agent，它会接着自己原来的会话，并被告知这期间发生了什么。命令行：`duolo handoff <任务> --to codex [--fork | --review] [补充的话]`；终端界面里按 `t`。
 - **并排看多个任务**：把侧边栏的任务拖到右边（或者 `⌘` 点它），最多同时看六个；放在某一格的边上就排在它旁边，放在中间就换掉它。项目名旁边的网格图标一键并排这个项目的全部任务，等你处理的排在前面。拖格子之间的线调大小（双击线恢复一样大），拖格子左上角的把手换位置，`⌘⇧↵` 放大一格，点格子右上角的 × 关掉这一格（任务不关）。`⌘\` 回到一格。
 - **内置终端**：按 `⌃``（或者点任务顶栏的终端图标），在 Agent 下方打开终端，就在这个任务的文件夹里，用的是你自己的 shell；可以开多个标签，拖上面的线调高度。Agent 退出了（比如按了 `Ctrl+C`），底部的提示条可以接回它的会话，也可以就地打开终端。在终端里粘贴复制的图片或文件（访达里复制的、截图、网页上的图片），给 Agent 的是它的路径，Claude Code、Codex 会当成附件。任何终端输出里的链接，点一下就在浏览器里打开（拖动是选文字）。不会跳到软件外面（「⋯」菜单里还留着「在系统终端中打开」）。任务也可以不用 AI：新建任务时选「终端」，写一条命令（例如 `pnpm dev`、`cargo test`），不写就只开一个 shell。它在任务自己分支里的 shell 中运行，运行完终端还在，可以接着打字。命令行：`duolo new --writer shell "cargo test"`。
 - **项目**：项目就是一个工作文件夹，可以是一个 git 仓库，也可以是装了几个仓库的文件夹。侧边栏顶部"添加项目"（`⌘O`）：打开现有文件夹、新建文件夹、从 GitHub 克隆，或者点这台电脑上找到的仓库；也可以把文件夹拖进窗口。新建和克隆默认放在 `~/DuoloProjects`。右键项目（或点它的 ⋯）可以从 Duolo 移除：先关闭它的任务，改动保存在各自的分支上，磁盘上的文件夹保留（命令行：`duolo remove <项目> --yes`）。
 - **新建任务**：点项目名后面的 +（或 `⌘N`），写一句需求回车就开始。其他都有默认值，想改再点：改项目里的哪个仓库、基于哪个分支、新分支叫什么（AI 根据需求起名，比如 `feat/order-csv-export`），以及谁写、谁审（Claude / Codex，没装的会给出安装命令）。
+- **从 GitHub issue 建任务**：新建任务面板里点 issue 图标，列出仓库打开着的 issue（分配给我的 / 全部），可以搜索，也可以输入 `#123` 或粘贴 issue 链接（在空的需求框里直接粘贴链接也行）。需求自动填好 issue 的标题、正文、链接和最近几条评论，可以再改；分支名带上 issue 编号（`duolo/<任务号>-issue-123-…`）。任务顶栏有 issue 的链接。Agent 只把 issue 当需求，会被告知不要自己关闭或评论 issue。用的是 [GitHub 命令行](https://cli.github.com)（先 `gh auth login` 一次）和仓库的 `origin` 远端。命令行：`duolo new --issue 123`（或链接；后面再写的话作为补充说明）。
 - **定时任务**：点侧边栏顶部的闹钟打开定时任务页面，让 Duolo 按时间表做事（每天、工作日、每周、每小时，或者任意 cron）。每个定时任务选在哪里做：每次在某个项目里新建任务交给你选的 Agent、发进一个已有的任务接着对话，或者不指定项目（任务放在单独的 Automations 项目里）。也可以直接在任务里跟 Agent 说"每个工作日 9 点……"，它会用 Duolo 的 `duolo` 命令建好（目前 Claude 知道这个命令）。可以立即运行、暂停，也能看到最近几次各建了什么任务、为什么跳过。它建的任务带一个闹钟图标。Duolo 开着时才执行（关掉窗口也算开着）；退出了 Duolo 的话，再次打开时补跑一次 12 小时内错过的；上一次还没做完时，这次跳过。命令行：`duolo automation add "修掉最不稳定的测试" --cron "0 9 * * 1-5"`（加 `--here` 发进当前任务、`--no-project` 不指定项目），还有 `ls`、`run`、`pause`、`resume`、`rm`。
-- **账号**：Duolo 可以替你一键安装 Claude Code 和 Codex，并用你已有的 Claude 或 ChatGPT 账号登录；发现电脑上装了 Claude 或 ChatGPT 桌面版时会主动提示。可以登录多个账号（也能直接用 Orca 里登录好的），一个账号额度用完时自动换下一个，接着原来的对话继续做。
-- **手机**：设置 → 手机里显示二维码，用手机上的 Duolo 扫一下，离开电脑也能看任务进度、回答 Agent 的提问、新建任务。手机和电脑之间端到端加密，Duolo 服务器（[server/](server/README.zh-CN.md)）只负责转发。
+- **账号**：Duolo 可以替你一键安装 Claude Code 和 Codex，并用你已有的 Claude 或 ChatGPT 账号登录；发现电脑上装了 Claude 或 ChatGPT 桌面版时会主动提示。可以登录多个账号（也能直接用 Orca 里登录好的），一个账号额度用完时自动换下一个，接着原来的对话继续做。侧边栏左下角显示当前任务用的 Claude 或 ChatGPT 账号在当前 5 小时窗口和本周各用了多少额度，和 Claude Code 的 `/usage` 一样。
+- **手机**：设置 → 手机里显示二维码，用手机上的 Duolo 扫一下，离开电脑也能看任务进度、回答 Agent 的提问、新建任务；任务在等你或者做完了时手机上会收到通知。任务里出现的 `http://localhost:3000` 这种链接点一下（或者输入端口），就能在手机上打开开发服务器的网页：由电脑请求它本机的这个端口，经同一条加密连接传过来。只能访问这台电脑的 localhost，设置 → 手机里可以关掉；不会自动热更新，点刷新即可。消息和通知都在手机和电脑之间端到端加密，Duolo 服务器（[server/](server/README.zh-CN.md)）只负责转发。
 - **语音输入**：按住 `Fn` 说话（Windows / Linux 是 `Ctrl+Shift+Space`），松开插入（按住 Fn 再点空格可以锁定）；识别时认得任务里的文件名和代码名字，拆开说的名字会拼回去（"use state" → `useState`），自己的词可以加在设置 → 语音里。说话时输入块变成录音条，实时出字、显示音量，没声音会提示。整理后填进 Agent 的输入框，可以换回原话或撤销。
 - **启动时不停下来问**：在任务里启动 Agent 之前，Duolo 先在 Claude Code（`~/.claude.json`）和 Codex（`~/.codex/config.toml`，按仓库记）里把这个文件夹记为已信任，并关掉它们启动时的升级提示，它们就不会停下来问。Claude 的那一项在任务关闭时删掉。
 - **会话恢复**：重新打开任务时按会话编号接着这个 Agent 自己的那次会话（`claude --resume <id>` / `codex resume <id>`）；没有可恢复的会话时带着原始需求重新开始。
@@ -198,7 +207,7 @@ duolo-tui ─┴▶ duolo-engine ─▶ duolo-pty   (PTY + 输出订阅 + 状态
 - Duolo 还在早期。macOS 用得最多；Windows 和 Linux 由 CI 编译和测试，还没有在真机上完整用过。
 - 没有独立的守护进程：退出会结束所有 Agent，重新打开任务时自动恢复会话。
 - Agent 自己报告状态；OpenCode 还不报告，它的状态靠看画面识别，可能慢一点。
-- 还没有查看 diff、合并、提 PR 的界面，也没有系统通知和自动更新；iPhone 版在 App Store 审核中，Android 版正在上架 Google Play（[docs/mobile.md](docs/mobile.md)）。
+- 自动更新目前只有 Mac 版，Windows 和 Linux 上「设置 → 关于」给的是下载页；看 diff 是统一 diff 视图，没有语法高亮；提 PR 需要装 GitHub 命令行（`gh`）。iPhone 版在 App Store 审核中，Android 版正在上架 Google Play（[docs/mobile.md](docs/mobile.md)）。
 - Linux 上按住说话的全局快捷键只在 X11 下有效，Wayland 下请点麦克风按钮。
 
 ## 参与开发

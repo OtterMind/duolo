@@ -1,7 +1,7 @@
 //! 检查更新：Duolo 自己（GitHub 上发布的版本）和各个 Agent（npm 上的最新版本）。
 //! 要联网，最长几秒，不要拿着引擎的锁调用。
 
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result};
 use duolo_agent::Registry;
@@ -58,7 +58,84 @@ fn npm_latest(package: &str) -> Result<String> {
     Ok(latest.version)
 }
 
+/// 启动后过多久第一次在后台检查 Duolo 的更新（先让启动时的事做完）。
+pub const UPDATE_FIRST_CHECK: Duration = Duration::from_secs(30);
+/// 查到了（不管有没有新版本）之后，过多久再查。
+pub const UPDATE_CHECK_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
+/// 没查成（网络不通）时，过多久再试。
+pub const UPDATE_RETRY_AFTER: Duration = Duration::from_secs(30 * 60);
+
+/// 后台检查 Duolo 更新的节奏：启动后等一会儿查一次，以后每隔几小时查一次，没查成的过半小时再试。
+/// 按墙上时间算间隔：电脑睡眠醒来后，过了时间的马上补查。
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct UpdateSchedule {
+    /// 上次查的时间，和查成了没有。
+    last: Option<(SystemTime, bool)>,
+}
+
+impl UpdateSchedule {
+    /// 现在该不该查。`uptime` 是程序启动了多久。
+    pub fn due(&self, uptime: Duration, now: SystemTime) -> bool {
+        match self.last {
+            None => uptime >= UPDATE_FIRST_CHECK,
+            Some((at, ok)) => {
+                let wait = if ok { UPDATE_CHECK_EVERY } else { UPDATE_RETRY_AFTER };
+                // 系统时间往回调了（`at` 在将来）时也查，免得一直等下去。
+                now.duration_since(at).map_or(true, |passed| passed >= wait)
+            }
+        }
+    }
+
+    /// 记下这次查的结果（用户在设置里手动查的也算）。
+    pub fn record(&mut self, now: SystemTime, ok: bool) {
+        self.last = Some((now, ok));
+    }
+}
+
 fn agent() -> ureq::Agent {
     // GitHub 的接口要求带 User-Agent。
     ureq::Agent::config_builder().timeout_global(Some(TIMEOUT)).user_agent("duolo").build().into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn first_check_waits_for_startup() {
+        let schedule = UpdateSchedule::default();
+        let now = SystemTime::now();
+        assert!(!schedule.due(Duration::from_secs(5), now));
+        assert!(schedule.due(UPDATE_FIRST_CHECK, now));
+    }
+
+    #[test]
+    fn checks_again_every_few_hours() {
+        let start = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
+        let mut schedule = UpdateSchedule::default();
+        schedule.record(start, true);
+        let uptime = Duration::from_secs(3600);
+        assert!(!schedule.due(uptime, start + Duration::from_secs(60)));
+        assert!(!schedule.due(uptime, start + UPDATE_RETRY_AFTER), "查成了不按重试的间隔");
+        assert!(schedule.due(uptime, start + UPDATE_CHECK_EVERY));
+        // 睡了一夜醒来：过了时间就马上查。
+        assert!(schedule.due(uptime, start + Duration::from_secs(20 * 3600)));
+    }
+
+    #[test]
+    fn failed_check_retries_sooner() {
+        let start = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
+        let mut schedule = UpdateSchedule::default();
+        schedule.record(start, false);
+        assert!(!schedule.due(Duration::ZERO, start + Duration::from_secs(60)));
+        assert!(schedule.due(Duration::ZERO, start + UPDATE_RETRY_AFTER));
+    }
+
+    #[test]
+    fn clock_moved_back_checks() {
+        let start = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
+        let mut schedule = UpdateSchedule::default();
+        schedule.record(start, true);
+        assert!(schedule.due(Duration::ZERO, start - Duration::from_secs(3600)));
+    }
 }

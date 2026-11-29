@@ -4,6 +4,8 @@
 //
 // 设备 → 服务器
 //   { type: "send", to, id, body }   发给自己账号下的另一台设备。body 是加密后的内容（base64），服务器不解析。
+//     加上 transient: true 的不进离线信箱（手机打开电脑本机网页的请求和响应，晚到了也没用）：
+//     对方在线就推，不回 sent；不在线回 { type: "error", code: "offline", id }。
 //   { type: "ack", ids: [...] }      确认收到这些消息，服务器从离线信箱删除。
 //   { type: "ping" }
 // 服务器 → 设备
@@ -22,7 +24,13 @@ import { z } from "zod";
 import type { Device, Store } from "./store.js";
 
 const Incoming = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("send"), to: z.string().min(1), id: z.string().min(1).max(100), body: z.string() }),
+  z.object({
+    type: z.literal("send"),
+    to: z.string().min(1),
+    id: z.string().min(1).max(100),
+    body: z.string(),
+    transient: z.boolean().optional(),
+  }),
   z.object({ type: z.literal("ack"), ids: z.array(z.string()).max(1000) }),
   z.object({ type: z.literal("ping") }),
 ]);
@@ -99,6 +107,12 @@ export class Hub {
         if (Buffer.byteLength(body) > this.maxMessageBytes) return send(socket, { type: "error", code: "tooLarge", id });
         const target = await this.store.device(to);
         if (!target || target.userId !== device.userId) return send(socket, { type: "error", code: "unknownDevice", id });
+        if (parsed.transient) {
+          const online = this.sockets.get(to);
+          if (!online) return send(socket, { type: "error", code: "offline", id });
+          send(online.socket, { type: "message", id, from: device.id, body, at: new Date().toISOString(), transient: true });
+          return;
+        }
         const at = await this.store.putMessage({ id, from: device.id, to, body });
         send(socket, { type: "sent", id });
         // 重复发送的同一条消息不再推第二次。

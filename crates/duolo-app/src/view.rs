@@ -1,7 +1,8 @@
 //! 发给界面的数据。界面只读这些结构，不直接接触领域模型，以后手机端和网页端沿用同一份格式。
 
 use duolo_core::wire::{ReviewFacts, TaskState};
-use duolo_core::{AgentRole, Automation, RunOutcome, RunTrigger, State, Surface, Task, Verdict};
+use duolo_core::{AgentRole, Automation, IssueRef, RunOutcome, RunTrigger, State, Surface, Task, Verdict};
+use duolo_engine::issues::{Issue, IssueSummary};
 use duolo_engine::{AgentStatus, Check, CheckKind, DiffStat, Draft, Engine, Plugin};
 use serde::Serialize;
 
@@ -24,6 +25,8 @@ pub struct ProjectView {
     pub id: String,
     pub name: String,
     pub root: String,
+    /// 新任务的初始化命令；没设时为 None。
+    pub setup: Option<String>,
     pub tasks: Vec<TaskView>,
 }
 
@@ -95,6 +98,8 @@ pub struct TaskView {
     pub forked_from: Option<u64>,
     /// 由哪个定时任务自动建的。
     pub automation: Option<u64>,
+    /// 从哪个 GitHub issue 建的。
+    pub issue: Option<IssueView>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -135,6 +140,10 @@ pub struct AgentView {
     pub draft: Option<DraftView>,
     /// 聊天模式下出错的原因（Agent 自己说的，不翻译）。
     pub error: Option<String>,
+    /// 运行项目初始化命令的终端。
+    pub setup: bool,
+    /// 初始化命令还没运行（界面打开任务时打开终端面板，一挂上就运行）。
+    pub setup_pending: bool,
 }
 
 /// 聊天模式下 Agent 正在做的事，还没记成事件。
@@ -287,6 +296,74 @@ impl From<DiffStat> for DiffView {
     }
 }
 
+/// 任务来源的 GitHub issue（任务页顶栏的链接）；新建任务时界面也用它交回选中的 issue。
+#[derive(Debug, Clone, PartialEq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IssueView {
+    pub number: u64,
+    pub url: String,
+    pub title: String,
+}
+
+impl From<&IssueRef> for IssueView {
+    fn from(issue: &IssueRef) -> Self {
+        Self { number: issue.number, url: issue.url.clone(), title: issue.title.clone() }
+    }
+}
+
+impl From<IssueView> for IssueRef {
+    fn from(issue: IssueView) -> Self {
+        Self { number: issue.number, url: issue.url, title: issue.title }
+    }
+}
+
+/// 新建任务面板里列出的 issue。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IssueSummaryView {
+    pub number: u64,
+    pub title: String,
+    pub url: String,
+    pub author: String,
+    pub labels: Vec<String>,
+    /// ISO 8601。
+    pub updated_at: String,
+}
+
+impl From<IssueSummary> for IssueSummaryView {
+    fn from(s: IssueSummary) -> Self {
+        Self {
+            number: s.number,
+            title: s.title,
+            url: s.url,
+            author: s.author,
+            labels: s.labels,
+            updated_at: s.updated_at,
+        }
+    }
+}
+
+/// 选中的 issue：拼好的需求和分支名里 issue 的那一段，界面填进输入框。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IssueDraftView {
+    pub issue: IssueView,
+    pub prompt: String,
+    /// 例如 `issue-123-fix-login`，新分支是 `duolo/<任务编号>-<它>`。
+    pub branch_label: String,
+}
+
+impl From<Issue> for IssueDraftView {
+    fn from(issue: Issue) -> Self {
+        let reference = issue.reference();
+        Self {
+            branch_label: duolo_engine::issues::branch_label(&reference),
+            prompt: issue.prompt(),
+            issue: (&reference).into(),
+        }
+    }
+}
+
 pub fn snapshot(engine: &mut Engine) -> Snapshot {
     let state: State = engine.state().clone();
     let closing: Vec<_> = state.tasks.iter().map(|t| t.id).filter(|id| engine.is_closing(*id)).collect();
@@ -297,6 +374,7 @@ pub fn snapshot(engine: &mut Engine) -> Snapshot {
             id: project.id.0.clone(),
             name: project.name.clone(),
             root: project.root.display().to_string(),
+            setup: project.setup.clone(),
             // 正在关闭的任务先不显示（停 Agent、保存改动要几秒）；没关成会再出现。
             tasks: state
                 .tasks_of(&project.id)
@@ -369,6 +447,8 @@ fn task_view(engine: &mut Engine, task: &Task, project_root: &std::path::Path) -
             chat: agent.role == AgentRole::Writer && engine.supports_chat(&agent.kind),
             draft: engine.chat_draft(task.key(agent.id)).map(Into::into),
             error: engine.chat_error(task.key(agent.id)),
+            setup: agent.setup,
+            setup_pending: agent.setup && !agent.launched,
         })
         .collect();
     let state = {
@@ -408,6 +488,7 @@ fn task_view(engine: &mut Engine, task: &Task, project_root: &std::path::Path) -
         resumable: engine.resumable_writers(task.id).into_iter().map(|kind| kind.0).collect(),
         forked_from: task.forked_from.map(|id| id.0),
         automation: task.automation.map(|id| id.0),
+        issue: task.issue.as_ref().map(Into::into),
         review: task.review.as_ref().map(|r| ReviewView {
             finished_at: r.finished_at,
             ok: r.ok,
@@ -448,18 +529,77 @@ pub struct AccountView {
 
 impl AccountView {
     pub fn new(account: &duolo_engine::Account, status: duolo_engine::AccountStatus, chosen: &str) -> Self {
-        let source = match &account.source {
-            duolo_engine::AccountSource::Default => "default".to_string(),
-            duolo_engine::AccountSource::Duolo => "duolo".to_string(),
-            duolo_engine::AccountSource::App(name) => name.clone(),
-        };
         Self {
             id: account.id(),
-            source,
+            source: account_source(account),
             email: status.email.unwrap_or_default(),
             signed_in: status.signed_in,
             chosen: account.id() == chosen,
         }
+    }
+}
+
+/// 一个账号的额度（左下角）。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UsageView {
+    /// Agent 的种类。
+    pub agent: String,
+    /// 账号的文件夹，默认账号是空字符串（同 [`AccountView::id`]）。
+    pub account: String,
+    /// 账号从哪里来（同 [`AccountView::source`]）。
+    pub source: String,
+    /// 登录的邮箱，不知道时为空。
+    pub email: String,
+    /// 按窗口从短到长（5 小时、一周）。
+    pub windows: Vec<UsageWindowView>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UsageWindowView {
+    /// 窗口多长：300 是 5 小时，10080 是一周。
+    pub minutes: u32,
+    /// 用了多少，0–100。
+    pub percent: f64,
+    /// 什么时候重新计算（Unix 秒），不知道时为 null。
+    pub resets_at: Option<u64>,
+    /// 颜色：`normal`、`warning`（80% 起）、`critical`（95% 起）。
+    pub level: &'static str,
+}
+
+impl UsageView {
+    pub fn new(usage: duolo_engine::usage::AccountUsage) -> Self {
+        use duolo_engine::usage::UsageLevel;
+        let windows = usage
+            .windows
+            .into_iter()
+            .map(|w| UsageWindowView {
+                minutes: w.minutes,
+                percent: w.percent,
+                resets_at: w.resets_at,
+                level: match UsageLevel::of(w.percent) {
+                    UsageLevel::Normal => "normal",
+                    UsageLevel::Warning => "warning",
+                    UsageLevel::Critical => "critical",
+                },
+            })
+            .collect();
+        Self {
+            agent: usage.agent.0,
+            account: usage.account.id(),
+            source: account_source(&usage.account),
+            email: usage.email.unwrap_or_default(),
+            windows,
+        }
+    }
+}
+
+fn account_source(account: &duolo_engine::Account) -> String {
+    match &account.source {
+        duolo_engine::AccountSource::Default => "default".to_string(),
+        duolo_engine::AccountSource::Duolo => "duolo".to_string(),
+        duolo_engine::AccountSource::App(name) => name.clone(),
     }
 }
 
@@ -479,4 +619,139 @@ pub struct UpdatesView {
 pub struct ReleaseView {
     pub version: String,
     pub url: String,
+    /// 能在应用里直接更新并重启（查到了签过名的更新包）；不能时只能打开下载页。
+    pub installable: bool,
+}
+
+/// 能自动安装的 Duolo 新版本（`app-update` 事件和 `pending_update`）。
+#[derive(Debug, Clone, Serialize)]
+pub struct AppUpdateView {
+    pub version: String,
+    /// 更新说明（`latest.json` 的 `notes`）。
+    pub notes: Option<String>,
+}
+
+/// 任务改了哪些文件（任务页的"改动"面板），见 `duolo_git::Changes`。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangesView {
+    pub from: String,
+    pub to: String,
+    pub files: Vec<FileChangeView>,
+    pub more: usize,
+    pub uncommitted: bool,
+    pub commits: u32,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileChangeView {
+    pub path: String,
+    pub old_path: Option<String>,
+    /// added / modified / deleted / renamed
+    pub kind: &'static str,
+    pub insertions: u32,
+    pub deletions: u32,
+    pub binary: bool,
+}
+
+impl From<duolo_git::Changes> for ChangesView {
+    fn from(c: duolo_git::Changes) -> Self {
+        use duolo_git::ChangeKind;
+        let files = c
+            .files
+            .into_iter()
+            .map(|f| FileChangeView {
+                kind: match f.kind {
+                    ChangeKind::Added => "added",
+                    ChangeKind::Modified => "modified",
+                    ChangeKind::Deleted => "deleted",
+                    ChangeKind::Renamed => "renamed",
+                },
+                path: f.path,
+                old_path: f.old_path,
+                insertions: f.insertions,
+                deletions: f.deletions,
+                binary: f.binary,
+            })
+            .collect();
+        Self { from: c.from, to: c.to, files, more: c.more, uncommitted: c.uncommitted, commits: c.commits }
+    }
+}
+
+/// 一个文件的 diff。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileDiffView {
+    pub hunks: Vec<HunkView>,
+    pub binary: bool,
+    pub too_large: bool,
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HunkView {
+    pub section: String,
+    pub old_start: u32,
+    pub new_start: u32,
+    pub lines: Vec<DiffLineView>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiffLineView {
+    /// context / added / deleted
+    pub kind: &'static str,
+    pub old: Option<u32>,
+    pub new: Option<u32>,
+    pub text: String,
+}
+
+impl From<duolo_git::FileDiff> for FileDiffView {
+    fn from(d: duolo_git::FileDiff) -> Self {
+        use duolo_git::LineKind;
+        let line = |l: duolo_git::DiffLine| DiffLineView {
+            kind: match l.kind {
+                LineKind::Context => "context",
+                LineKind::Added => "added",
+                LineKind::Deleted => "deleted",
+            },
+            old: l.old,
+            new: l.new,
+            text: l.text,
+        };
+        let hunks = d
+            .hunks
+            .into_iter()
+            .map(|h| HunkView {
+                section: h.section,
+                old_start: h.old_start,
+                new_start: h.new_start,
+                lines: h.lines.into_iter().map(line).collect(),
+            })
+            .collect();
+        Self { hunks, binary: d.binary, too_large: d.too_large, truncated: d.truncated }
+    }
+}
+
+/// 合并的结果。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MergedView {
+    pub base: String,
+    pub commit: String,
+    pub fast_forward: bool,
+    /// 先提交了没提交的改动。
+    pub committed: bool,
+    /// 基准分支检出在哪个文件夹（文件跟着更新了）；没检出时为 null。
+    pub worktree: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PullRequestView {
+    pub url: String,
+    /// 这个分支本来就有开着的 PR，只推送了新提交。
+    pub existed: bool,
 }

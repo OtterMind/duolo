@@ -139,6 +139,8 @@ public enum DesktopMessage: Decodable, Hashable, Sendable {
     case events(task: Int64, events: [TaskEvent], latest: Int64)
     case review(task: Int64, finishedAt: Int64, output: String)
     case result(id: String, result: CommandResult)
+    /// 推送通知的内容（只在推送里出现）。
+    case notify(Notice)
     /// 这个版本还不认识的消息，忽略。
     case unknown
 
@@ -157,6 +159,7 @@ public enum DesktopMessage: Decodable, Hashable, Sendable {
                 task: try c.decode(Int64.self, forKey: .task), finishedAt: try c.decode(Int64.self, forKey: .finishedAt),
                 output: try c.decode(String.self, forKey: .output))
         case "result": self = .result(id: try c.decode(String.self, forKey: .id), result: try c.decode(CommandResult.self, forKey: .result))
+        case "notify": self = .notify(try Notice(from: decoder))
         default: self = .unknown
         }
     }

@@ -6,12 +6,15 @@
 //!   第一条消息用这个密码加密，电脑逐个试还没用掉的密码认出它。
 //! - 后台线程连着服务器的 WebSocket（断了自动重连），收手机的消息、回结果、推新的总览和事件。
 //!   只推给在线的手机：离线的上线后自己会来要。
+//! - 任务在等你、做完了时，请服务器给不在线的手机发推送通知（[`notify`] 决定什么时候发，内容加密）。
 //!
 //! 和引擎之间只通过 [`Host`]：桌面应用提供总览、事件和执行命令。
 
 mod api;
 pub mod crypto;
 mod desk;
+pub mod localhost;
+pub mod notify;
 mod relay;
 mod saved;
 
@@ -20,7 +23,7 @@ use std::sync::{mpsc, Arc, Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
-use duolo_core::wire::{DesktopMessage, Overview};
+use duolo_core::wire::{DesktopMessage, Notice, Overview, TaskState};
 use duolo_core::{Account, Paths, TaskEvent};
 use serde::Serialize;
 
@@ -100,6 +103,8 @@ struct Inner {
     options: Options,
     host: Arc<dyn Host>,
     shared: Mutex<Shared>,
+    /// 手机打开电脑本机网页时，同时请求的个数。
+    localhost: Arc<localhost::Gate>,
 }
 
 struct Shared {
@@ -115,6 +120,8 @@ struct Shared {
     /// 最近一次发出的总览（不算 `rev`），变了才加 `rev`。
     overview: Option<Overview>,
     rev: u64,
+    /// 什么时候提醒手机。
+    watch: notify::Watch,
 }
 
 pub(crate) fn now_ms() -> u64 {
@@ -146,9 +153,15 @@ impl Link {
             out: None,
             overview: None,
             rev: now_ms(),
+            watch: notify::Watch::default(),
         };
         let link = Self {
-            inner: Arc::new(Inner { options: Options { server, ..options }, host, shared: Mutex::new(shared) }),
+            inner: Arc::new(Inner {
+                options: Options { server, ..options },
+                host,
+                shared: Mutex::new(shared),
+                localhost: Arc::default(),
+            }),
         };
         if let Err(err) = link.save() {
             eprintln!("link: cannot save: {err:#}");
@@ -235,13 +248,80 @@ impl Link {
 
     /// 加密后放进发送队列。没连上时丢掉：手机上线后自己会要。
     pub(crate) fn send_to(&self, phone: &str, message: DesktopMessage) {
+        self.seal_and_send(phone, &desk::encode(message), false);
+    }
+
+    /// 只给在线的手机、服务器不存进离线信箱的（网页隧道的响应：晚到了也没用）。
+    pub(crate) fn send_transient(&self, phone: &str, plaintext: Vec<u8>) {
+        self.seal_and_send(phone, &plaintext, true);
+    }
+
+    fn seal_and_send(&self, phone: &str, plaintext: &[u8], transient: bool) {
         let shared = self.shared();
         let (Some(out), Some(channel)) = (&shared.out, shared.channels.get(phone)) else { return };
         let id = uuid::Uuid::new_v4().to_string();
         let aad = crypto::header(&id, &shared.saved.device, phone);
-        let body = crypto::seal(&channel.to_phone, &desk::encode(message), &aad);
-        let frame = serde_json::json!({ "type": "send", "to": phone, "id": id, "body": body });
+        let body = crypto::seal(&channel.to_phone, plaintext, &aad);
+        let mut frame = serde_json::json!({ "type": "send", "to": phone, "id": id, "body": body });
+        if transient {
+            frame["transient"] = true.into();
+        }
         let _ = out.send(frame.to_string());
+    }
+
+    /// 看一眼任务的状态，返回该提醒手机的任务（规则见 [`notify`]）。没有配对的手机时也照样跟着，只是不返回。
+    pub fn watch(&self, tasks: &[(duolo_core::TaskId, TaskState)]) -> Vec<(duolo_core::TaskId, TaskState)> {
+        let mut shared = self.shared();
+        let due = shared.watch.observe(tasks, now_ms());
+        if self.inner.options.server.is_empty() || shared.saved.phones.is_empty() {
+            return Vec::new();
+        }
+        due
+    }
+
+    /// 给不在线的手机发推送通知（在后台线程里请求服务器，不挡住调用方）。在线的手机开着应用，已经看到了。
+    pub fn notify(&self, notices: Vec<Notice>) {
+        if notices.is_empty() {
+            return;
+        }
+        let link = self.clone();
+        let spawned = std::thread::Builder::new().name("duolo-push".into()).spawn(move || {
+            for notice in notices {
+                if let Err(err) = link.push(notice) {
+                    eprintln!("link: cannot push: {err:#}");
+                }
+            }
+        });
+        if let Err(err) = spawned {
+            eprintln!("link: cannot start the push thread: {err}");
+        }
+    }
+
+    fn push(&self, notice: Notice) -> Result<()> {
+        let plain = desk::encode(DesktopMessage::Notify(notify::shorten(notice)));
+        let sealed: Vec<(String, String, String)> = {
+            let shared = self.shared();
+            shared
+                .saved
+                .phones
+                .iter()
+                .filter(|p| !shared.online.contains(&p.id))
+                .filter_map(|p| {
+                    let channel = shared.channels.get(&p.id)?;
+                    let id = uuid::Uuid::new_v4().to_string();
+                    let aad = crypto::header(&id, &shared.saved.device, &p.id);
+                    Some((p.id.clone(), id.clone(), crypto::seal(&channel.to_phone, &plain, &aad)))
+                })
+                .collect()
+        };
+        if sealed.is_empty() {
+            return Ok(());
+        }
+        let (token, _) = self.ready()?;
+        for (phone, id, body) in sealed {
+            self.with_token_retry(&token, |api, token| api.push(token, &phone, &id, &body))?;
+        }
+        Ok(())
     }
 
     /// 配好对的手机。

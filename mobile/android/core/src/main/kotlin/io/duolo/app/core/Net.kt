@@ -64,6 +64,15 @@ class ServerApi(private val server: String, http: OkHttpClient) {
         return call("POST", "/v1/pairings/claim", Claim.serializer(), WireJson.encodeToString(body).toRequestBody("application/json".toMediaType()))
     }
 
+    @Serializable
+    private data class PushBody(val kind: String, val token: String, val locale: String)
+
+    /** 上报 FCM 令牌。`locale` 和 iOS 一样一起报上去（Android 自己显示通知，服务器用不上）。 */
+    suspend fun registerPush(pushToken: String, locale: String, token: String) {
+        val body = WireJson.encodeToString(PushBody("fcm", pushToken, locale)).toRequestBody("application/json".toMediaType())
+        call("PUT", "/v1/devices/me/push", JsonObject.serializer(), body, token)
+    }
+
     /** 解除这台手机：它的登录一起失效。 */
     suspend fun unlink(device: String, token: String) {
         call("DELETE", "/v1/devices/$device", JsonObject.serializer(), token = token)
@@ -171,10 +180,12 @@ internal object RelayFrames {
         body()
     }.toString()
 
-    fun send(to: String, id: String, body: String) = frame("send") {
+    /** `transient`：服务器不存进离线信箱，对方不在线就回错误（打开电脑本机网页的请求）。 */
+    fun send(to: String, id: String, body: String, transient: Boolean = false) = frame("send") {
         put("to", to)
         put("id", id)
         put("body", body)
+        if (transient) put("transient", true)
     }
 
     fun ack(id: String) = frame("ack") { put("ids", kotlinx.serialization.json.JsonArray(listOf(JsonPrimitive(id)))) }

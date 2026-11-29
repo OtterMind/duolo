@@ -2,8 +2,13 @@ package io.duolo.app
 
 import io.duolo.app.core.AppError
 import io.duolo.app.core.PairingLink
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -53,6 +58,19 @@ class MainActivity : ComponentActivity() {
     /** 调试时直接打开的界面，见 [handle]。 */
     private var debugRoute by mutableStateOf<String?>(null)
 
+    /** Android 13 起发通知要用户允许。 */
+    private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
+
+    /** 配好对、这个构建能收推送时，问一次能不能发通知（拒绝了不再问，系统设置里可以改）。 */
+    private fun requestNotifications() {
+        if (Build.VERSION.SDK_INT < 33 || !Push.configured) return
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return
+        val prefs = getSharedPreferences("settings", MODE_PRIVATE)
+        if (prefs.getBoolean("askedNotifications", false)) return
+        prefs.edit().putBoolean("askedNotifications", true).apply()
+        askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         model.systemLocaleChanged()
@@ -68,6 +86,7 @@ class MainActivity : ComponentActivity() {
                 val style = if (dark) SystemBarStyle.dark(transparent) else SystemBarStyle.light(transparent, transparent)
                 enableEdgeToEdge(style, style)
             }
+            LaunchedEffect(model.computers.isNotEmpty()) { if (model.computers.isNotEmpty()) requestNotifications() }
             CompositionLocalProvider(LocalModel provides model) { DuoloTheme(model.appearance) { Root(debugRoute) } }
         }
     }
@@ -80,6 +99,8 @@ class MainActivity : ComponentActivity() {
     private fun handle(intent: Intent) {
         // 链接可能来自别的应用：先问用户，不能直接连。
         intent.data?.takeIf { it.scheme == "duolo" }?.let { model.handlePairing(it.toString()) }
+        // 点了通知：打开那个任务。
+        intent.getStringExtra(Push.EXTRA_COMPUTER)?.let { model.openNotification(it, intent.getLongExtra(Push.EXTRA_TASK, 0)) }
         if (BuildConfig.DEBUG) {
             // 自动化检查用：-e duoloPair <链接> 直接配对，-e duoloRoute task/1 打开某一页。
             intent.getStringExtra("duoloPair")?.let(PairingLink::parse)?.let { link ->
@@ -107,6 +128,12 @@ private fun MainScreens(debugRoute: String?) {
     val nav = rememberNavController()
     /** 说完先改再发的话，带到新任务页。 */
     var draft by remember { mutableStateOf("") }
+    LaunchedEffect(model.notificationTask) {
+        val id = model.notificationTask ?: return@LaunchedEffect
+        model.notificationTask = null
+        model.rows.firstOrNull { it.task.id == id }?.let { model.choose(it.task.project) }
+        nav.navigate("task/$id") { launchSingleTop = true }
+    }
     LaunchedEffect(debugRoute, model.rows.isEmpty()) { if (debugRoute != null && model.rows.isNotEmpty()) nav.navigate(debugRoute) { launchSingleTop = true } }
     NavHost(nav, startDestination = "list") {
         composable("list") {
@@ -121,7 +148,14 @@ private fun MainScreens(debugRoute: String?) {
             )
         }
         composable("task/{id}", listOf(navArgument("id") { type = NavType.LongType })) { entry ->
-            TaskScreen(entry.arguments!!.getLong("id"), back = { nav.popBackStack("list", false) })
+            TaskScreen(
+                entry.arguments!!.getLong("id"), back = { nav.popBackStack("list", false) },
+                openLocalhost = { nav.navigate("localhost?url=${android.net.Uri.encode(it.url)}") },
+            )
+        }
+        composable("localhost?url={url}", listOf(navArgument("url") { type = NavType.StringType })) { entry ->
+            val target = entry.arguments?.getString("url")?.let(io.duolo.app.core.LocalhostTarget::link)
+            if (target == null) LaunchedEffect(Unit) { nav.popBackStack() } else LocalhostScreen(target, close = { nav.popBackStack() })
         }
         composable("new") { NewTaskScreen(draft, close = { nav.popBackStack("list", false) }) }
         composable("pair") {

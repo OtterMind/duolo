@@ -4,7 +4,8 @@
 //   POST   /v1/devices          登记当前设备（名字、平台、加密公钥）
 //   GET    /v1/devices          我的设备和是否在线
 //   DELETE /v1/devices/:id      解除一台设备（它的登录会话一起失效）
-//   PUT    /v1/devices/me/push  上报推送令牌
+//   PUT    /v1/devices/me/push  上报推送令牌（DELETE 不再推送）
+//   POST   /v1/push             电脑端请服务器提醒配对的手机（内容是加密的，见 push.ts）
 //   POST   /v1/pairings         电脑端生成配对码（放进二维码）
 //   POST   /v1/pairings/claim   手机用配对码登录同一个账号，并拿到电脑端的公钥
 //   GET    /v1/connect          WebSocket 转发（见 relay.ts）
@@ -18,6 +19,7 @@ import { z } from "zod";
 
 import type { Auth } from "./auth.js";
 import type { Config } from "./config.js";
+import { createPushSender, RateLimiter, type PushSender } from "./push.js";
 import { Hub } from "./relay.js";
 import { registerSite } from "./site.js";
 import { DESKTOP_PLATFORMS, Store, type Device } from "./store.js";
@@ -26,6 +28,12 @@ import type { Pool } from "pg";
 
 /** 配对码有效期。 */
 const PAIRING_TTL_MS = 10 * 60 * 1000;
+
+/** 每台电脑十分钟内最多请求多少次推送。电脑端自己也会克制，这里防的是出错的客户端刷屏。 */
+const PUSH_LIMIT = 30;
+const PUSH_WINDOW_MS = 10 * 60 * 1000;
+/** 推送里的密文最长多少：APNs、FCM 的上限都是 4 KB，还要留出别的字段。 */
+const PUSH_MAX_BODY = 2048;
 
 const DeviceInput = z.object({
   name: z.string().trim().min(1).max(80),
@@ -37,12 +45,15 @@ export interface AppDeps {
   config: Config;
   pool: Pool;
   auth: Auth;
+  /** 发推送的；不给时按配置建（测试里换成假的）。 */
+  push?: PushSender;
 }
 
-export async function buildApp({ config, pool, auth }: AppDeps) {
+export async function buildApp({ config, pool, auth, push = createPushSender(config.push) }: AppDeps) {
   const app = Fastify({ logger: process.env.NODE_ENV !== "test", bodyLimit: 1024 * 1024 });
   const store = new Store(pool);
   const hub = new Hub(store, config.maxMessageBytes);
+  const pushLimit = new RateLimiter(PUSH_LIMIT, PUSH_WINDOW_MS);
   await app.register(websocket, { options: { maxPayload: config.maxMessageBytes + 4096 } });
 
   // 没有请求体的 POST（例如生成配对码）也可能带着 JSON 的 content-type：当作没有内容，不报错。
@@ -128,10 +139,50 @@ export async function buildApp({ config, pool, auth }: AppDeps) {
   app.put("/v1/devices/me/push", async (request, reply) => {
     const me = await requireDevice(request, reply);
     if (!me) return;
-    const input = z.object({ kind: z.enum(["apns", "fcm"]), token: z.string().min(1).max(4096) }).safeParse(request.body);
+    const input = z
+      .object({
+        kind: z.enum(["apns", "fcm"]),
+        token: z.string().min(1).max(4096),
+        sandbox: z.boolean().optional(),
+        locale: z.string().max(35).optional(),
+      })
+      .safeParse(request.body);
     if (!input.success) return reply.status(400).send({ error: "badRequest" });
-    await store.setPushToken(me.id, input.data.kind, input.data.token);
+    const { kind, token, sandbox = false, locale = null } = input.data;
+    await store.setPushToken(me.id, kind, token, sandbox, locale);
     return { ok: true };
+  });
+
+  app.delete("/v1/devices/me/push", async (request, reply) => {
+    const me = await requireDevice(request, reply);
+    if (!me) return;
+    await store.clearPushToken(me.id);
+    return { ok: true };
+  });
+
+  // ---- 推送 ----
+
+  // 电脑端请服务器提醒一台配对的手机。`body` 是加密好的（和转发的消息同一套），这里看不到内容。
+  // 手机在线（开着应用）时不推：它已经在界面上看到了。
+  app.post("/v1/push", async (request, reply) => {
+    const me = await requireDevice(request, reply);
+    if (!me) return;
+    if (!DESKTOP_PLATFORMS.includes(me.platform)) return reply.status(403).send({ error: "desktopOnly" });
+    const input = z
+      .object({ to: z.string().min(1).max(100), id: z.string().min(1).max(100), body: z.string().min(1).max(PUSH_MAX_BODY) })
+      .safeParse(request.body);
+    if (!input.success) return reply.status(400).send({ error: "badRequest" });
+    const { to, id, body } = input.data;
+    const target = await store.device(to);
+    if (!target || target.userId !== me.userId || DESKTOP_PLATFORMS.includes(target.platform)) {
+      return reply.status(404).send({ error: "notFound" });
+    }
+    if (!pushLimit.allow(me.id)) return reply.status(429).send({ error: "rateLimited" });
+    if (!target.push || hub.isOnline(target.id)) return { sent: false };
+    const result = await push.send(target.push, { id, from: me.id, body });
+    // 令牌失效（应用删了、换了手机）：删掉，手机下次打开会上报新的。
+    if (result === "invalidToken") await store.clearPushToken(target.id, target.push.token);
+    return { sent: result === "sent" };
   });
 
   // ---- 配对 ----
@@ -193,6 +244,7 @@ export async function buildApp({ config, pool, auth }: AppDeps) {
   app.addHook("onClose", async () => {
     clearInterval(purge);
     hub.close();
+    push.close?.();
   });
 
   return app;

@@ -5,6 +5,7 @@
 
 mod accounts;
 pub mod automation;
+pub mod changes;
 mod chat;
 #[cfg(test)]
 mod conformance;
@@ -12,8 +13,10 @@ mod diffs;
 mod engine;
 mod env;
 mod events;
+pub mod issues;
 mod live;
 mod naming;
+pub mod notify;
 pub mod ops;
 mod prompt;
 mod review;
@@ -22,9 +25,11 @@ mod shells;
 mod status;
 mod switch;
 mod updates;
+pub mod usage;
 
 pub use accounts::{account_status, AccountStatus};
 pub use automation::AutomationDraft;
+pub use changes::LineComment;
 pub use duolo_agent::{Account, AccountSource, Plugin, Registry};
 pub use duolo_chat::Draft;
 pub use duolo_git::DiffStat;
@@ -35,4 +40,4 @@ pub use live::Digest;
 pub use naming::suggest_branch;
 pub use setup::{signed_in, start_setup, SetupStep};
 pub use status::{AgentStatus, Summary};
-pub use updates::{agent_versions, duolo_update, Release};
+pub use updates::{agent_versions, duolo_update, Release, UpdateSchedule};

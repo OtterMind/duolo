@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlarmClock,
+  CircleArrowUp,
   Command as CommandIcon,
   Ellipsis,
   Folder,
@@ -15,12 +16,14 @@ import {
 } from "lucide-react";
 
 import { useT } from "../i18n";
-import { api, type Diff, type Snapshot, type Task } from "../lib/api";
+import { api, type AppUpdate, type Diff, type Snapshot, type Task } from "../lib/api";
 import { elapsed, writerOf } from "../lib/format";
 import type { View } from "../App";
 import { AgentIcon } from "./AgentIcon";
 import { StateIcon, StatusIcon, useStateLabel } from "./StatusIcon";
 import { ContextMenu, type MenuEntry } from "./ContextMenu";
+import { ProjectSetupDialog } from "./ProjectSetupDialog";
+import { UsageMeter } from "./UsageMeter";
 import { isMac, kbd, modKey } from "../lib/platform";
 import { beginPaneDrag } from "../lib/paneDrag";
 
@@ -28,6 +31,11 @@ interface Props {
   snap: Snapshot | null;
   /** 打开设置。 */
   onOpenSettings(): void;
+  /** 能直接安装的 Duolo 新版本：齿轮旁边多一个"更新并重启"的小图标。 */
+  appUpdate: AppUpdate | null;
+  /** 正在下载、安装新版本。 */
+  updating: boolean;
+  onInstallUpdate(): void;
   view: View;
   /** 每次变化时把焦点放到搜索框（⌘K）。 */
   focusSearch: number;
@@ -82,10 +90,13 @@ export function Sidebar(props: Props) {
   const [collapsed, toggleCollapsed] = useCollapsed();
   /** 项目右键（或 ⋯）菜单：哪个项目、在哪里弹出。 */
   const [projectMenu, setProjectMenu] = useState<{ id: string; x: number; y: number } | null>(null);
+  /** 正在设置"新任务的准备"的项目。 */
+  const [setupOf, setSetupOf] = useState<string | null>(null);
   const projectEntries = (project: { id: string; name: string; root: string; tasks: Task[] }): MenuEntry[] => [
     { label: t("sidebar.newTaskIn", { project: project.name }), kbd: "⌘N", run: () => onNewTask(project.id) },
     ...(project.tasks.length >= 2 ? [{ label: t("sidebar.showProject"), run: () => props.onShowProject(project.id) }] : []),
     { label: t("automation.menu"), run: () => props.onAutomations(project.id) },
+    { label: t("projectSetup.menu"), run: () => setSetupOf(project.id) },
     { label: t(isMac ? "task.reveal" : "task.openFolder"), run: () => void api.reveal(project.root) },
     { sep: true },
     { label: t("project.remove"), danger: true, run: () => props.onRemoveProject(project.id) },
@@ -254,11 +265,31 @@ export function Sidebar(props: Props) {
             </span>
           )}
         </span>
+        <UsageMeter task={view.kind === "task" ? view.task : null} />
+        {props.appUpdate && (
+          <button
+            className="icon-btn update-btn"
+            title={props.updating ? t("update.installing") : t("update.available", { version: props.appUpdate.version })}
+            aria-label={t("update.install")}
+            disabled={props.updating}
+            onClick={props.onInstallUpdate}
+          >
+            <CircleArrowUp {...ICON} />
+          </button>
+        )}
         <button className="icon-btn" title={`${t("settings.title")} (⌘,)`} onClick={props.onOpenSettings}>
           <Settings {...ICON} />
         </button>
       </footer>
       <div className="sidebar-resizer" onMouseDown={startResize} onDoubleClick={() => startResize(null)} />
+      {(() => {
+        const project = projects.find((p) => p.id === setupOf);
+        return (
+          project && (
+            <ProjectSetupDialog project={project} onDone={() => setSetupOf(null)} onError={props.onError} />
+          )
+        );
+      })()}
     </aside>
   );
 }
@@ -395,13 +426,13 @@ function TaskRow({
         className="task-row shell-row"
         role="button"
         tabIndex={0}
-        title={t("shell.tab", { n: i + 1 })}
+        title={shell.setup ? t("shell.setupTab") : t("shell.tab", { n: i + 1 })}
         onClick={() => onOpenShellTab(task.id, shell.id)}
         onKeyDown={(e) => e.key === "Enter" && onOpenShellTab(task.id, shell.id)}
       >
         <div className="task-line">
           <SquareTerminal {...ICON} className="dim" />
-          <span className="grow ellipsis">{t("shell.tab", { n: i + 1 })}</span>
+          <span className="grow ellipsis">{shell.setup ? t("shell.setupTab") : t("shell.tab", { n: i + 1 })}</span>
           <span className="row-actions">
             <button
               className="icon-btn"

@@ -86,6 +86,8 @@ pub struct AccountSpec {
     pub import: Vec<AppSpec>,
     /// 额度用完时它报的错误类型（钩子、聊天协议里的），遇到时可以换个账号接着做。
     pub limit_errors: Vec<String>,
+    /// 怎么查账号的额度（5 小时、每周用了多少），见 `usage.rs`；没写时不显示额度。
+    pub usage: Option<String>,
 }
 
 /// 一个桌面客户端：名字和各系统上可能装在哪里。路径里 `~` 是家目录，`{变量名}` 换成环境变量。
@@ -422,6 +424,10 @@ impl Manifest {
                 account.home_env.is_some() == account.home.is_some(),
                 "account.home_env and account.home go together"
             );
+            if let Some(usage) = &account.usage {
+                ensure!(crate::usage::source(usage).is_some(), "unknown account usage {usage:?}");
+                ensure!(account.home.is_some(), "account.usage needs account.home");
+            }
         }
         if self.start.prompt == PromptVia::Flag {
             ensure!(!self.start.prompt_flag.is_empty(), "prompt = \"flag\" needs prompt_flag");
@@ -526,6 +532,8 @@ mod tests {
         fails(&format!("{MINIMAL}[start]\nresume_session_args = [\"-r\"]\n"), "must contain {session}");
         fails(&format!("{MINIMAL}[start]\nsession_id_args = [\"--id\"]\n"), "session_id_args must contain");
         fails(&format!("{MINIMAL}[chat]\nprotocol = \"smoke-signals\"\n"), "unknown chat protocol");
+        fails(&format!("{MINIMAL}[account]\nusage = \"nope\"\nhome_env = \"X\"\nhome = \"~/.x\"\n"), "account usage");
+        fails(&format!("{MINIMAL}[account]\nusage = \"claude\"\n"), "needs account.home");
         fails(&format!("{MINIMAL}icon_color = \"red;}}\"\n"), "icon_color");
         fails(&format!("{MINIMAL}[transcript]\nformat = \"nope\"\nhome = \".x\"\n"), "transcript format");
         fails(&format!("{MINIMAL}[transcript]\nformat = \"claude\"\nhome = \"../x\"\n"), "home directory");

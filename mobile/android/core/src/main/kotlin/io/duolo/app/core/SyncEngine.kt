@@ -102,6 +102,9 @@ class SyncEngine(
     /** 在等结果的实时命令（回答、打断）。 */
     private val live = mutableMapOf<String, CompletableDeferred<Unit>>()
 
+    /** 打开电脑本机网页时在等的请求（见 [load]）。 */
+    private val localhost = LocalhostTunnel()
+
     private fun emit(change: Change) {
         changeFlow.tryEmit(change)
     }
@@ -119,6 +122,7 @@ class SyncEngine(
         runner = null
         connection = null
         failLive(AppError.network)
+        localhost.failAll(AppError.network)
     }
 
     /** 网络恢复、回到前台：不等退避，马上重连。 */
@@ -135,6 +139,7 @@ class SyncEngine(
             connection?.close()
             connection = null
             failLive(AppError.network)
+            localhost.failAll(AppError.network)
             if (closed == 4401) {
                 linkState.value = Link.Unlinked
                 runner = null
@@ -211,6 +216,7 @@ class SyncEngine(
             }
             "error" -> {
                 val id = field("id") ?: return
+                if (localhost.fail(id, if (field("code") == "offline") AppError.computerOffline else AppError.network)) return
                 val error = if (field("code") == "unknownDevice") AppError.unauthorized else AppError.server
                 live.remove(id)?.completeExceptionally(error)
                 store.mark(id, OutboxItem.State.failed, error.code)
@@ -237,8 +243,10 @@ class SyncEngine(
     }
 
     private fun apply(plaintext: ByteArray) {
+        val json = runCatching { WireJson.parseToJsonElement(plaintext.decodeToString()).jsonObject }.getOrNull() ?: return
+        LocalhostFrame.parse(json)?.let { return localhost.receive(it) }
         // 读不懂的（更新的格式）当作没有，不能卡住后面的消息。
-        val message = runCatching { DesktopMessage.parse(WireJson.parseToJsonElement(plaintext.decodeToString())) }.getOrNull() ?: return
+        val message = runCatching { DesktopMessage.parse(json) }.getOrNull() ?: return
         when (message) {
             is DesktopMessage.OverviewChanged -> if (store.save(message.overview, computer.id)) emit(Change.Overview)
             is DesktopMessage.Events -> {
@@ -278,7 +286,8 @@ class SyncEngine(
                 }
                 emit(Change.Outbox)
             }
-            DesktopMessage.Unknown -> Unit
+            // 通知只走推送；连接上收到的忽略（开着应用时界面已经显示了）。
+            is DesktopMessage.Notify, DesktopMessage.Unknown -> Unit
         }
     }
 
@@ -357,14 +366,58 @@ class SyncEngine(
         send(message, UUID.randomUUID().toString())
     }
 
-    private fun send(message: PhoneMessage, id: String): Boolean {
+    private fun send(message: PhoneMessage, id: String): Boolean = sendPlain(message.toJson(), id)
+
+    private fun sendPlain(json: JsonObject, id: String, transient: Boolean = false): Boolean {
         val connection = connection ?: return false
-        val json: JsonObject = message.toJson()
         val body = channel.seal(json.toString().toByteArray(), id, computer.deviceId, computer.id)
-        val sent = connection.send(RelayFrames.send(computer.id, id, body))
+        val sent = connection.send(RelayFrames.send(computer.id, id, body, transient))
         // 发不出去就是断了，接收那边会发现并重连。
         if (!sent) connection.close()
         return sent
+    }
+
+    /**
+     * 经电脑请求它本机的网页。电脑不在线时抛 `computerOffline`，出错抛错误码（`error.localhost*`）。
+     * `followRedirects`：跟着本机地址之间的重定向走（网页视图没法处理应用给的重定向），跳出本机的原样返回。
+     */
+    suspend fun load(
+        target: LocalhostTarget,
+        method: String = "GET",
+        headers: List<Pair<String, String>> = emptyList(),
+        body: ByteArray = ByteArray(0),
+        followRedirects: Boolean = true,
+    ): LocalhostResponse {
+        if (body.size > Localhost.MAX_REQUEST_BODY) throw AppError("localhostTooLarge")
+        var current = target
+        var verb = method.uppercase()
+        var payload = body
+        repeat(Localhost.MAX_REDIRECTS + 1) {
+            val request = LocalhostRequest(current, verb, headers, payload)
+            val reply = localhost.register(request.id)
+            val sent = withContext(confined) {
+                if (linkState.value != Link.Connected(true)) throw AppError.computerOffline.also { localhost.forget(request.id) }
+                sendPlain(request.toJson(), request.id, transient = true)
+            }
+            if (!sent) {
+                localhost.forget(request.id)
+                throw AppError.network
+            }
+            val done = withTimeoutOrNull(Localhost.TIMEOUT_MS) { reply.await() } ?: run {
+                localhost.forget(request.id)
+                throw AppError.network
+            }
+            val response = LocalhostResponse(done.status, done.headers, done.body, current)
+            val next = if (followRedirects && response.isRedirect) current.redirect(response.header("location").orEmpty()) else null
+            if (next == null) return response
+            // 303，以及 301、302 的 POST，浏览器都改成不带正文的 GET。
+            if (done.status == 303 || (done.status <= 302 && verb == "POST")) {
+                verb = "GET"
+                payload = ByteArray(0)
+            }
+            current = next
+        }
+        throw AppError("localhostBadRequest")
     }
 
     private fun failLive(error: AppError) {

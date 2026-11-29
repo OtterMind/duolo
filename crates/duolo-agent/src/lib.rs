@@ -11,6 +11,7 @@ mod plugin;
 mod registry;
 mod transcript;
 mod trust;
+mod usage;
 
 pub use accounts::{Account, AccountSource};
 pub use hooks::HookEvent;
@@ -18,3 +19,4 @@ pub use manifest::{Keys, Manifest, PromptVia, Screen, CHAT_PROTOCOLS};
 pub use plugin::{ChatLaunch, Launch, Plugin, Start};
 pub use registry::Registry;
 pub use transcript::{Entry, Home, Sessions, Watch};
+pub use usage::{UsageQuery, UsageWindow};

@@ -3,6 +3,7 @@ import Network
 import Observation
 import SwiftUI
 import UIKit
+import UserNotifications
 
 /// 界面用的全部状态。数据都从 `LocalStore` 读，`SyncEngine` 说变了就重新读一遍，界面不直接碰网络。
 @MainActor @Observable
@@ -30,7 +31,13 @@ final class AppModel {
     // MARK: 设置
 
     /// 界面语言：`auto` 跟随系统，和桌面端一样。
-    var language: String { didSet { defaults.set(language, forKey: "language"); t = Self.localizer(language) } }
+    var language: String {
+        didSet {
+            defaults.set(language, forKey: "language")
+            t = Self.localizer(language)
+            refreshPush()
+        }
+    }
     /// `auto`、`light`、`dark`。
     var appearance: String { didSet { defaults.set(appearance, forKey: "appearance") } }
     private(set) var t: Localizer
@@ -42,6 +49,10 @@ final class AppModel {
     private let defaults = UserDefaults.standard
     private let store: LocalStore
     private let secrets: any SecretStore = Keychain()
+    /// 和通知扩展共用的钥匙串：扩展用它解开推送。
+    private let pushKeys = PushKeychain(group: Bundle.main.object(forInfoDictionaryKey: "DuoloKeychainGroup") as? String)
+    /// 点了通知要打开的任务，任务列表看到就打开。
+    var notificationTask: Int64?
     private var engine: SyncEngine?
     private var listener: Task<Void, Never>?
     private let network = NWPathMonitor()
@@ -152,10 +163,13 @@ final class AppModel {
         engine = nil
         current = nil
         select(computer)
+        // 配好对才问能不能发通知：这时用户知道是为了什么。
+        await requestNotifications()
     }
 
     func disconnect(_ computer: Computer) async {
         if computer.id == current?.id { await engine?.stop() }
+        pushKeys.remove(computer.id)
         do {
             try await Pairing(store: store, secrets: secrets).disconnect(computer)
         } catch {
@@ -176,6 +190,56 @@ final class AppModel {
             await engine?.start()
             await engine?.nudge()
         }
+        // 已经允许过通知的，每次回到前台重新登记一次（令牌可能换了）。
+        Task {
+            let settings = await UNUserNotificationCenter.current().notificationSettings()
+            if settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional {
+                UIApplication.shared.registerForRemoteNotifications()
+            }
+        }
+    }
+
+    // MARK: 推送通知
+
+    /// 问用户能不能发通知，允许了就向苹果要推送令牌（拿到后由 `registered(deviceToken:)` 上报）。
+    func requestNotifications() async {
+        guard !computers.isEmpty else { return }
+        let granted = (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])) ?? false
+        if granted { UIApplication.shared.registerForRemoteNotifications() }
+    }
+
+    /// 拿到了推送令牌：交给每台电脑的服务器，解开推送要用的密钥写进和通知扩展共用的钥匙串。
+    func registered(deviceToken: Data) {
+        let token = deviceToken.map { String(format: "%02x", $0) }.joined()
+        defaults.set(token, forKey: "pushToken")
+        refreshPush()
+    }
+
+    /// 重新写一遍扩展要用的密钥（语言变了、配对变了），再上报令牌。
+    private func refreshPush() {
+        let token = defaults.string(forKey: "pushToken")
+        #if DEBUG
+        let sandbox = true
+        #else
+        let sandbox = false
+        #endif
+        for computer in computers {
+            guard let secret = try? secrets.load(computer.id) else { continue }
+            pushKeys.save(
+                PushKeys(
+                    computer: computer.id, device: computer.deviceId, desktopKey: computer.desktopKey,
+                    privateKey: secret.privateKey, secret: secret.secret, language: t.code))
+            guard let token else { continue }
+            let api = ServerAPI(server: computer.server)
+            let locale = t.code
+            Task { try? await api.registerPush(token: token, sandbox: sandbox, locale: locale, auth: secret.token) }
+        }
+    }
+
+    /// 点了通知：换到那台电脑，打开那个任务。
+    func openNotification(computer: String, task: Int64) {
+        if let target = computers.first(where: { $0.id == computer }) { select(target) }
+        notificationTask = task
     }
 
     func wentToBackground() {
@@ -290,6 +354,16 @@ final class AppModel {
         return VoiceHints(
             project: name, title: task.untitled ? nil : task.title, branch: task.branch, events: events,
             voice: overview?.voice ?? VoiceOverview())
+    }
+
+    // MARK: 电脑本机的网页
+
+    /// 经电脑请求它本机的网页（`LocalhostView` 的网页视图用）。
+    func loadLocalhost(
+        _ target: LocalhostTarget, method: String, headers: [(String, String)], body: Data, followRedirects: Bool
+    ) async throws -> LocalhostResponse {
+        guard let engine else { throw AppError.computerOffline }
+        return try await engine.load(target, method: method, headers: headers, body: body, followRedirects: followRedirects)
     }
 
     /// 错误给用户看的说明。

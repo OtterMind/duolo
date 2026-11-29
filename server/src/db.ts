@@ -29,6 +29,9 @@ create table if not exists device (
   last_seen timestamptz not null default now()
 );
 create index if not exists device_user on device (user_id);
+-- 推送：iOS 开发版的令牌要发到苹果的测试环境；语言用来选解不开时的通用文案。
+alter table device add column if not exists push_sandbox boolean not null default false;
+alter table device add column if not exists push_locale text;
 
 -- 手机扫码配对用的一次性配对码（只存哈希）。
 create table if not exists pairing (

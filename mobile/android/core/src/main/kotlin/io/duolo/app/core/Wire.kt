@@ -216,6 +216,9 @@ sealed interface DesktopMessage {
     data class Review(val task: Long, val finishedAt: Long, val output: String) : DesktopMessage
     data class Result(val id: String, val result: CommandResult) : DesktopMessage
 
+    /** 推送通知的内容（只在推送里出现）。 */
+    data class Notify(val notice: Notice) : DesktopMessage
+
     /** 这个版本还不认识的消息，忽略。 */
     data object Unknown : DesktopMessage
 
@@ -229,6 +232,7 @@ sealed interface DesktopMessage {
                 "events" -> Events(number("task"), o.getValue("events").jsonArray.map { TaskEvent.parse(it.jsonObject) }, number("latest"))
                 "review" -> Review(number("task"), number("finishedAt"), text("output"))
                 "result" -> Result(text("id"), WireJson.decodeFromJsonElement(o.getValue("result")))
+                "notify" -> Notify(WireJson.decodeFromJsonElement(o))
                 else -> Unknown
             }
         }

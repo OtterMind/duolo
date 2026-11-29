@@ -21,8 +21,8 @@ use crate::{now_ms, Link, Status};
 type Socket = WebSocket<MaybeTlsStream<TcpStream>>;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
-/// 读一次最多等多久，之后看看有没有要发的。
-const POLL: Duration = Duration::from_millis(200);
+/// 读一次最多等多久，之后看看有没有要发的（网页隧道的响应要等这么久才发出去，不能太长）。
+const POLL: Duration = Duration::from_millis(50);
 /// 这么久没动静就 ping 一下，免得中间的代理断开空闲连接。
 const PING_EVERY: Duration = Duration::from_secs(25);
 /// 重连的等待：从 2 秒开始，每次翻倍，最多 1 分钟。
@@ -178,6 +178,8 @@ fn handle(link: &Link, device: &str, frame: Frame, socket: &mut Socket) -> Resul
             if let Some(plaintext) = link.open_from(&from, &id, &body) {
                 if let Some(message) = desk::decode(&plaintext) {
                     on_phone_message(link, &from, message);
+                } else if let Some(request) = crate::localhost::decode(&plaintext) {
+                    crate::localhost::serve(link, &from, request);
                 }
             } else {
                 eprintln!("link: ignored a message from {from} that cannot be decrypted");

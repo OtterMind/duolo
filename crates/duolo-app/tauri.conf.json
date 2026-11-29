@@ -54,6 +54,15 @@
     ],
     "macOS": {
       "entitlements": "Entitlements.plist"
+    },
+    "createUpdaterArtifacts": false
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDlENDE1NDY3OTk5NjI2MkIKUldRckpwYVpaMVJCbllhaEhGQ05xR1F0Y3IyWGp5SDVvVk9zQ3ljSVRwRitmNDFYdytkbXJ2cFIK",
+      "endpoints": [
+        "https://github.com/OtterMind/duolo/releases/latest/download/latest.json"
+      ]
     }
   }
 }

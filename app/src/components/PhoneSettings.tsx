@@ -16,6 +16,7 @@ export function PhoneSettings({ onError }: { onError(err: unknown): void }) {
   const [pairing, setPairing] = useState<Pairing | null>(null);
   const [making, setMaking] = useState(false);
   const [confirm, setConfirm] = useState<ConfirmSpec | null>(null);
+  const [localhost, setLocalhost] = useState<boolean | null>(null);
   const known = useRef<Set<string> | null>(null);
 
   const refresh = useCallback(() => {
@@ -28,6 +29,10 @@ export function PhoneSettings({ onError }: { onError(err: unknown): void }) {
       setPhones(list);
     }, () => {});
   }, []);
+
+  useEffect(() => {
+    api.linkLocalhost().then(setLocalhost, onError);
+  }, [onError]);
 
   useEffect(() => {
     refresh();
@@ -107,6 +112,23 @@ export function PhoneSettings({ onError }: { onError(err: unknown): void }) {
           </div>
         )}
       </div>
+
+      <label className="settings-card settings-row">
+        <span className="grow">
+          {t("phone.localhost")}
+          <span className="settings-hint">{t("phone.localhostHint")}</span>
+        </span>
+        <input
+          type="checkbox"
+          className="switch"
+          checked={localhost ?? false}
+          disabled={localhost === null}
+          onChange={(e) => {
+            setLocalhost(e.target.checked);
+            api.setLinkLocalhost(e.target.checked).catch(onError);
+          }}
+        />
+      </label>
 
       <div className="settings-group-title">{t("phone.paired")}</div>
       <div className="settings-card">

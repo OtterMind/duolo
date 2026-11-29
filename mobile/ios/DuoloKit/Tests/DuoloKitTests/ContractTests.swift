@@ -64,11 +64,14 @@ extension JSONValue {
             case .result(let id, let result):
                 kinds.append("result")
                 #expect(result.ok ? (id == "c-1" && result.task == 9) : result.error == "promptChanged")
+            case .notify(let n):
+                kinds.append("notify")
+                #expect(n.task == 3 && n.state == "needs_you" && n.text == "Do you want to proceed?")
             case .unknown:
                 Issue.record("\(c["name"].string) was not understood")
             }
         }
-        #expect(kinds == ["overview", "events", "review", "result", "result"])
+        #expect(kinds == ["overview", "events", "review", "result", "result", "notify"])
     }
 
     @Test func newerDesktopsDoNotBreakOldPhones() throws {

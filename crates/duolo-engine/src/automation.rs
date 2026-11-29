@@ -242,6 +242,8 @@ fn launch_one(engine: &Mutex<Engine>, launch: &Launch) -> Result<TaskId> {
     })?;
     let key = engine.writer_key(task)?;
     engine.start_agent(key)?;
+    // 初始化命令没跑起来不影响 Agent 干活，打开任务时还能在终端里看到、重新运行。
+    let _ = engine.start_setup(task);
     Ok(task)
 }
 

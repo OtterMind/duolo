@@ -40,6 +40,15 @@
       "nonce": "TVRbYmlwd36FjJOa",
       "plaintext": "多字节：你好 👋",
       "body": "AU1UW2JpcHd+hYyTmhMWExGi7kEtzSpQIGnyPIg6txvZzllgR9k7LBs7tQVG0xhw68bxvg=="
+    },
+    {
+      "direction": "desktopToPhone",
+      "id": "p-1",
+      "from": "desktop-1",
+      "to": "phone-1",
+      "nonce": "ZWxzeoGIj5adpKuy",
+      "plaintext": "{\"v\":1,\"type\":\"notify\",\"task\":3,\"project\":\"shop\",\"title\":\"Export orders as CSV\",\"untitled\":false,\"state\":\"needs_you\",\"issues\":0,\"text\":\"Do you want to proceed?\"}",
+      "body": "AWVsc3qBiI+WnaSrssA1TwEXx82H0IE2GnhwGaZJ6Diey5U+1AjvOqn9Q1EbeGRD2IG1LKtSw3xpx7/iT9X1Z6zqZfeUz5qCikwRwiZ/p63YvLmWlJ8LMzpX4S+Wfc1CfpC1nKIUm/8mmw739nKA/dmUp1VgSrq1Hct6HbCXCNub+QxxtHR6IZ80DYNIwLhSjSceScXrlOUeYyXFukTos5moR/4BOeammK627LaqmWt4auCAwJGwi23da0BecQ=="
     }
   ]
 }

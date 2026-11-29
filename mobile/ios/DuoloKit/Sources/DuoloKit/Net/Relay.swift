@@ -47,20 +47,22 @@ enum RelayIncoming: Decodable {
 
 /// 手机发给服务器的。
 enum RelayOutgoing: Encodable {
-    case send(to: String, id: String, body: String)
+    /// `transient`：服务器不存进离线信箱，对方不在线就回错误（打开电脑本机网页的请求）。
+    case send(to: String, id: String, body: String, transient: Bool = false)
     case ack([String])
     case ping
 
-    private enum Keys: String, CodingKey { case type, to, id, body, ids }
+    private enum Keys: String, CodingKey { case type, to, id, body, ids, transient }
 
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: Keys.self)
         switch self {
-        case .send(let to, let id, let body):
+        case .send(let to, let id, let body, let transient):
             try c.encode("send", forKey: .type)
             try c.encode(to, forKey: .to)
             try c.encode(id, forKey: .id)
             try c.encode(body, forKey: .body)
+            if transient { try c.encode(true, forKey: .transient) }
         case .ack(let ids):
             try c.encode("ack", forKey: .type)
             try c.encode(ids, forKey: .ids)

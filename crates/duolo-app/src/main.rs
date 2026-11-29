@@ -6,6 +6,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod alerts;
 mod commands;
 mod fnkey;
 mod phone;
@@ -13,6 +14,7 @@ mod platform;
 mod setup;
 #[cfg(unix)]
 mod shell_env;
+mod updater;
 mod view;
 
 use std::collections::BTreeMap;
@@ -55,6 +57,10 @@ pub struct AppState {
     clone_cancel: AtomicBool,
     /// 和手机之间的连接，界面加载前在 setup 里建好。
     link: OnceLock<(duolo_link::Link, Arc<phone::AppHost>)>,
+    /// 系统通知和 Dock 图标上的数字。
+    alerts: alerts::Alerts,
+    /// 各个账号的额度（左下角），按账号缓存。
+    usage: duolo_engine::usage::UsageCache,
 }
 
 impl AppState {
@@ -135,6 +141,7 @@ fn main() {
         }
         engine.set_hook_program(exe);
     }
+    let settings = duolo_core::Settings::load(&engine.paths().settings_file()).unwrap_or_default();
     let state = AppState {
         engine: Mutex::new(engine),
         recorder: Mutex::new(None),
@@ -144,6 +151,8 @@ fn main() {
         setup: setup::Setup::default(),
         clone_cancel: AtomicBool::new(false),
         link: OnceLock::new(),
+        alerts: alerts::Alerts::new(alerts::NotifyPrefs::from_settings(&settings)),
+        usage: duolo_engine::usage::UsageCache::default(),
     };
 
     let builder = tauri::Builder::default()
@@ -156,6 +165,7 @@ fn main() {
             show_main_window(app);
         }))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         // 记住窗口的大小、位置和是否最大化，下次照原样打开（Warp、Orca 都这样）。
         // 不记"是否可见"：macOS 上关窗口只是隐藏，记下来下次启动窗口就出不来了。
         .plugin(
@@ -181,12 +191,18 @@ fn main() {
         .setup(|app| {
             first_launch_size(app);
             start_link(app.handle());
+            let handle = app.handle().clone();
+            platform::init_notifications(move |task| alerts::open_task(&handle, task));
             spawn_snapshot_loop(app.handle().clone());
             spawn_automation_loop(app.handle().clone());
             fnkey::start(app.handle().clone());
+            updater::start(app.handle());
             Ok(())
         })
         .on_window_event(|window, event| {
+            if let WindowEvent::Focused(focused) = event {
+                window.app_handle().state::<AppState>().alerts.set_focused(*focused);
+            }
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
                 if cfg!(target_os = "macos") {
@@ -211,10 +227,16 @@ fn main() {
             commands::set_default_surface,
             commands::app_info,
             commands::check_updates,
+            commands::pending_update,
+            commands::install_update,
+            commands::auto_check_updates,
+            commands::set_auto_check_updates,
             commands::task_events,
             commands::execute,
             commands::rename_task,
             commands::branches,
+            commands::github_issues,
+            commands::github_issue,
             commands::discover_repos,
             commands::clone_project,
             commands::cancel_clone,
@@ -222,6 +244,8 @@ fn main() {
             commands::create_project_folder,
             commands::project_repos,
             commands::add_repo,
+            commands::set_project_setup,
+            commands::setup_preview,
             commands::suggest_branch,
             commands::rename_branch,
             commands::name_task,
@@ -257,12 +281,20 @@ fn main() {
             commands::remove_account,
             commands::auto_switch_account,
             commands::set_auto_switch_account,
+            commands::account_usage,
             commands::diff_stat,
+            commands::task_changes,
+            commands::file_diff,
+            commands::send_comments,
+            commands::merge_task,
+            commands::create_pr,
             commands::reveal,
             commands::open_terminal,
             commands::open_url,
             commands::link_status,
             commands::link_phones,
+            commands::link_localhost,
+            commands::set_link_localhost,
             commands::link_pair,
             commands::link_unpair,
             commands::clipboard_paths,
@@ -282,6 +314,9 @@ fn main() {
             commands::system_languages,
             commands::set_language,
             commands::apply_locale,
+            commands::notification_settings,
+            commands::set_notification_settings,
+            commands::set_viewing,
         ])
         .build(context())
         .expect("cannot start Duolo");
@@ -382,7 +417,7 @@ fn force_quit(app: AppHandle) {
     });
 }
 
-fn show_main_window(app: &AppHandle) {
+pub(crate) fn show_main_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
         let _ = window.unminimize();
@@ -411,7 +446,7 @@ fn spawn_snapshot_loop(app: AppHandle) {
         loop {
             let state = app.state::<AppState>();
             let link = state.link.get();
-            let (snapshot, events, overview) = {
+            let (snapshot, events, overview, notices) = {
                 let mut engine = state.engine();
                 // `duolo new`、终端界面可能刚改过任务。
                 engine.sync();
@@ -422,8 +457,14 @@ fn spawn_snapshot_loop(app: AppHandle) {
                 let overview = link
                     .filter(|(link, _)| link.wants_updates())
                     .map(|(_, host)| host.overview(&mut engine, &snapshot));
-                (snapshot, events, overview)
+                // 任务在等你、做完了：提醒不在线的手机（推送通知，规则见 `duolo_link::notify`）。
+                let due = link.map(|(link, _)| link.watch(&phone::task_states(&snapshot))).unwrap_or_default();
+                let notices = if due.is_empty() { Vec::new() } else { phone::notices(&mut engine, &snapshot, &due) };
+                (snapshot, events, overview, notices)
             };
+            if let Some((link, _)) = link {
+                link.notify(notices);
+            }
             // 任务的事件流（对话、工具调用、状态、等你选……），手机端也用它。
             if let (Some((link, _)), Some(overview)) = (link, overview) {
                 link.publish(overview, &events);
@@ -431,6 +472,7 @@ fn spawn_snapshot_loop(app: AppHandle) {
             if !events.is_empty() {
                 let _ = app.emit("task-events", &events);
             }
+            state.alerts.check(&app, &snapshot);
             if last.as_ref() != Some(&snapshot) {
                 let _ = app.emit("snapshot", &snapshot);
                 last = Some(snapshot);

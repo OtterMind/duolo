@@ -6,11 +6,12 @@ use std::time::{Duration, Instant};
 
 use duolo_core::{AgentKey, AgentKind, AutomationId, Command, CommandResult, ProjectId, TaskEvent, TaskId};
 use duolo_core::{Settings, Surface, UserError, VoiceConfig};
-use duolo_engine::{automation, check_environment, ops, AutomationDraft, Size, TaskOptions};
+use duolo_engine::{automation, check_environment, issues, ops, AutomationDraft, Size, TaskOptions};
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Manager, State};
 
-use crate::view::{self, CheckView, DiffView, PluginView, ReleaseView, Snapshot, UpdatesView};
+use crate::view::{self, AppUpdateView, CheckView, DiffView, PluginView, ReleaseView, Snapshot, UpdatesView};
+use crate::view::{IssueDraftView, IssueSummaryView, IssueView};
 use crate::{AppState, Res};
 
 /// 在后台线程里做费时间的事。
@@ -73,6 +74,7 @@ pub async fn create_task(
     writer: Option<String>,
     reviewer: Option<String>,
     surface: Option<String>,
+    issue: Option<IssueView>,
 ) -> Res<u64> {
     let opts = TaskOptions {
         repo: repo.map(PathBuf::from),
@@ -81,10 +83,26 @@ pub async fn create_task(
         writer: writer.map(AgentKind),
         reviewer: reviewer.map(AgentKind),
         surface: surface.map(|s| if s == "chat" { Surface::Chat } else { Surface::Terminal }),
+        issue: issue.map(Into::into),
     };
     blocking(app, move |state| ops::create_task(&state.engine, &ProjectId(project), &prompt, &opts))
         .await
         .map(|id| id.0)
+}
+
+/// 仓库（`origin` 在 GitHub 上）打开着的 issue，用 `gh` 取，要联网。`mine` 只要分配给自己的。
+#[tauri::command]
+pub async fn github_issues(repo: String, search: String, mine: bool) -> Res<Vec<IssueSummaryView>> {
+    let list =
+        tauri::async_runtime::spawn_blocking(move || issues::list(&PathBuf::from(repo), &search, mine)).await??;
+    Ok(list.into_iter().map(Into::into).collect())
+}
+
+/// 读一个 issue（编号、`#123` 或链接），拼好需求。
+#[tauri::command]
+pub async fn github_issue(repo: String, issue: String) -> Res<IssueDraftView> {
+    let issue = tauri::async_runtime::spawn_blocking(move || issues::fetch(&PathBuf::from(repo), &issue)).await??;
+    Ok(issue.into())
 }
 
 /// 任务第 `after` 条之后的事件（`after` 为 0 时是全部）。新事件通过 `task-events` 推送。
@@ -118,23 +136,57 @@ pub fn set_default_surface(state: State<'_, AppState>, surface: Surface) {
 }
 
 /// 检查 Duolo 和各个 Agent 有没有新版本。要联网，几秒。
+/// Duolo 先按更新清单查能不能直接更新；查不到（这个系统没有更新包、还没发过清单）时按 GitHub 上的最新版本，只给下载页。
 #[tauri::command]
 pub async fn check_updates(app: AppHandle, state: State<'_, AppState>) -> Res<UpdatesView> {
     let agents = state.engine().agents().clone();
     let current = app.package_info().version.to_string();
-    let (duolo, latest) = tauri::async_runtime::spawn_blocking(move || {
+    let others = tauri::async_runtime::spawn_blocking(move || {
         std::thread::scope(|scope| {
             let duolo = scope.spawn(|| duolo_engine::duolo_update(&current));
             let latest = duolo_engine::agent_versions(&agents);
             (duolo.join().unwrap_or_else(|_| Err(anyhow::anyhow!("update check panicked"))), latest)
         })
-    })
-    .await?;
+    });
+    let installable = crate::updater::check(&app).await;
+    let (duolo, latest) = others.await?;
+    let installable = installable.inspect_err(|err| eprintln!("update check: {err:#}")).ok().flatten();
+    let duolo = match installable {
+        Some(update) => Ok(Some(ReleaseView {
+            url: duolo.ok().flatten().map(|r| r.url).unwrap_or_default(),
+            version: update.version,
+            installable: true,
+        })),
+        None => duolo.map(|r| r.map(|r| ReleaseView { version: r.version, url: r.url, installable: false })),
+    };
     Ok(UpdatesView {
         duolo_failed: duolo.is_err(),
-        duolo: duolo.ok().flatten().map(|r| ReleaseView { version: r.version, url: r.url }),
+        duolo: duolo.ok().flatten(),
         agents: latest.into_iter().map(|(kind, version)| (kind.0, version)).collect(),
     })
+}
+
+/// 后台已经查到、能直接安装的 Duolo 新版本。
+#[tauri::command]
+pub fn pending_update(app: AppHandle) -> Option<AppUpdateView> {
+    crate::updater::pending(&app)
+}
+
+/// 下载、安装新版本，结束所有 Agent 并重启。成功时不返回。
+#[tauri::command]
+pub async fn install_update(app: AppHandle) -> Res<()> {
+    Ok(crate::updater::install(app).await?)
+}
+
+/// 是否在后台自动检查 Duolo 的新版本。
+#[tauri::command]
+pub fn auto_check_updates(app: AppHandle) -> bool {
+    crate::updater::auto_check(&app)
+}
+
+#[tauri::command]
+pub fn set_auto_check_updates(app: AppHandle, on: bool) -> Res<()> {
+    Ok(crate::updater::set_auto_check(&app, on)?)
 }
 
 /// 设置的"关于"：版本，数据和配置文件在哪里。
@@ -220,6 +272,42 @@ pub async fn add_repo(app: AppHandle, project: String, name: Option<String>) -> 
     blocking(app, move |state| ops::add_repo(&state.engine, &ProjectId(project), name.as_deref()))
         .await
         .map(|dir| dir.display().to_string())
+}
+
+/// 设置项目的初始化命令（新任务建好 worktree 后在任务里另开的终端里运行）。空的就是不运行。
+#[tauri::command]
+pub fn set_project_setup(state: State<'_, AppState>, project: String, command: Option<String>) -> Res<()> {
+    Ok(state.engine().set_project_setup(&ProjectId(project), command.as_deref())?)
+}
+
+/// 新任务会从项目里复制哪些被 git 忽略的文件：项目里各个仓库有没有 `.worktreeinclude`，
+/// 现在会复制的文件（相对项目文件夹）。要运行 git，放到后台线程。
+#[tauri::command]
+pub async fn setup_preview(state: State<'_, AppState>, project: String) -> Res<SetupPreview> {
+    let root = state
+        .engine()
+        .state()
+        .project(&ProjectId(project))
+        .map(|p| p.root.clone())
+        .ok_or(UserError::ProjectNotFound)?;
+    Ok(tauri::async_runtime::spawn_blocking(move || {
+        let mut preview = SetupPreview { include_file: false, files: Vec::new() };
+        for repo in duolo_engine::repos_in(&root) {
+            preview.include_file |= repo.join(duolo_git::INCLUDE_FILE).is_file();
+            let files = duolo_git::ignored_to_copy(&repo).unwrap_or_default();
+            let prefix = repo.strip_prefix(&root).unwrap_or(&repo).to_path_buf();
+            preview.files.extend(files.into_iter().map(|f| prefix.join(f).display().to_string()));
+        }
+        preview
+    })
+    .await?)
+}
+
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetupPreview {
+    include_file: bool,
+    files: Vec<String>,
 }
 
 /// 仓库的本地分支，当前分支在最前面。
@@ -572,6 +660,66 @@ pub async fn diff_stat(app: AppHandle, task: u64) -> Res<Option<DiffView>> {
     .await
 }
 
+/// 任务改了哪些文件（包括没提交的改动和新文件）。
+#[tauri::command]
+pub async fn task_changes(app: AppHandle, task: u64) -> Res<view::ChangesView> {
+    blocking(app, move |state| ops::task_changes(&state.engine, TaskId(task)).map(Into::into)).await
+}
+
+/// 一个文件的 diff，`from` / `to` 是 `task_changes` 给的。
+#[tauri::command]
+pub async fn file_diff(
+    app: AppHandle,
+    task: u64,
+    from: String,
+    to: String,
+    path: String,
+    old_path: Option<String>,
+) -> Res<view::FileDiffView> {
+    blocking(app, move |state| {
+        ops::task_file_diff(&state.engine, TaskId(task), &from, &to, &path, old_path.as_deref()).map(Into::into)
+    })
+    .await
+}
+
+/// 把 diff 上的留言发给写代码的 Agent。
+#[tauri::command]
+pub fn send_comments(state: State<'_, AppState>, task: u64, comments: Vec<duolo_engine::LineComment>) -> Res<()> {
+    Ok(state.engine().send_comments(TaskId(task), &comments)?)
+}
+
+/// 提交没提交的改动，把任务的分支合并进基准分支。不能快进时 `merge_commit` 为 true 才建合并提交。
+#[tauri::command]
+pub async fn merge_task(app: AppHandle, task: u64, message: String, merge_commit: bool) -> Res<view::MergedView> {
+    blocking(app, move |state| {
+        let result = ops::merge_task(&state.engine, TaskId(task), &message, merge_commit)?;
+        Ok(view::MergedView {
+            base: result.merged.base,
+            commit: result.merged.commit,
+            fast_forward: result.merged.fast_forward,
+            committed: result.committed,
+            worktree: result.merged.worktree.map(|p| p.display().to_string()),
+        })
+    })
+    .await
+}
+
+/// 提交没提交的改动，推送任务的分支，用 `gh` 创建 PR。
+#[tauri::command]
+pub async fn create_pr(
+    app: AppHandle,
+    task: u64,
+    message: String,
+    title: String,
+    body: String,
+) -> Res<view::PullRequestView> {
+    blocking(app, move |state| {
+        let pr = ops::pull_request(&state.engine, TaskId(task), &message, &title, &body)?;
+        Ok(view::PullRequestView { url: pr.url, existed: pr.existed })
+    })
+    .await
+}
+
 /// 在系统的文件管理器里打开目录。
 #[tauri::command]
 pub fn reveal(path: String) -> Res<()> {
@@ -623,6 +771,20 @@ pub async fn link_unpair(app: AppHandle, id: String) -> Res<()> {
 }
 
 /// 连服务器失败：连不上和被拒绝分开说。
+/// 配好对的手机能不能打开这台电脑本机的网页。
+#[tauri::command]
+pub fn link_localhost(state: State<'_, AppState>) -> bool {
+    crate::phone::localhost_enabled(&state.engine().paths().settings_file())
+}
+
+#[tauri::command]
+pub fn set_link_localhost(state: State<'_, AppState>, on: bool) -> Res<()> {
+    let path = state.engine().paths().settings_file();
+    let mut settings = Settings::load(&path)?;
+    settings.phone_localhost = Some(on);
+    Ok(settings.save(&path)?)
+}
+
 fn link_error(err: anyhow::Error) -> anyhow::Error {
     if err.downcast_ref::<UserError>().is_some() {
         return err;
@@ -861,6 +1023,17 @@ pub fn remove_account(state: State<'_, AppState>, agent: String, id: String) -> 
 }
 
 /// 额度用完时自动换账号。
+/// 任务现在用的账号的额度（左下角）；插件不支持、没登录、查不到时为 null。
+/// 第一次查要等一两秒，之后用缓存的、过一两分钟在后台重新查。
+#[tauri::command]
+pub async fn account_usage(app: AppHandle, task: u64) -> Res<Option<view::UsageView>> {
+    blocking(app, move |state| {
+        let target = state.engine().usage_target(TaskId(task));
+        Ok(target.and_then(|target| state.usage.get(&target)).map(view::UsageView::new))
+    })
+    .await
+}
+
 #[tauri::command]
 pub fn auto_switch_account(state: State<'_, AppState>) -> bool {
     state.engine().auto_switch_account()
@@ -869,4 +1042,40 @@ pub fn auto_switch_account(state: State<'_, AppState>) -> bool {
 #[tauri::command]
 pub fn set_auto_switch_account(state: State<'_, AppState>, on: bool) {
     state.engine().set_auto_switch_account(on);
+}
+
+/// 设置里的通知开关，和现在有没有系统的通知权限。
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NotificationSettings {
+    #[serde(flatten)]
+    prefs: crate::alerts::NotifyPrefs,
+    /// `granted`、`denied`、`notDetermined` 或 `unknown`（这个系统上查不到）。
+    permission: &'static str,
+}
+
+#[tauri::command]
+pub async fn notification_settings(app: AppHandle) -> NotificationSettings {
+    let prefs = app.state::<AppState>().alerts.prefs();
+    // 问系统要等它回答，放到后台线程。
+    let permission = tauri::async_runtime::spawn_blocking(crate::platform::notify_permission)
+        .await
+        .unwrap_or(crate::platform::NotifyPermission::Unknown);
+    NotificationSettings { prefs, permission: permission.code() }
+}
+
+#[tauri::command]
+pub fn set_notification_settings(state: State<'_, AppState>, prefs: crate::alerts::NotifyPrefs) -> Res<()> {
+    state.alerts.set_prefs(prefs);
+    let path = state.engine().paths().settings_file();
+    let mut settings = Settings::load(&path)?;
+    settings.notify_needs_you = Some(prefs.needs_you);
+    settings.notify_done = Some(prefs.done);
+    Ok(settings.save(&path)?)
+}
+
+/// 界面右侧正在显示的任务：窗口在前台时，这些任务不发通知。
+#[tauri::command]
+pub fn set_viewing(state: State<'_, AppState>, tasks: Vec<u64>) {
+    state.alerts.set_viewing(tasks);
 }

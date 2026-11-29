@@ -31,6 +31,11 @@
   里面有嵌套仓库，或者子模块有改动、没推送的提交、暂存（git 存不下它们的内容）时报 `nestedRepo`；文件一直在变时报 `stillChanging`。
   `assume-unchanged` / `skip-worktree` 藏起来的改动、rebase 自动暂存的改动也会保存。被 git 忽略的文件会删除，确认框里说明了。
   目录已经不是 worktree（主仓库没了）时不删，告诉用户留在哪里。
+- **合并进基准分支**（`duolo_git::merge_into_base`，任务页的"改动"面板和 `duolo merge`）：基准分支检出在用户自己的工作目录里，
+  先查一遍再动：那里有未提交的改动（包括 `assume-unchanged` 藏起来的）、正在合并或 rebase、合并要新建的文件已经在那里
+  （没加进 git 的或被忽略的，git 会直接盖掉被忽略的）、`git merge-tree` 试合并有冲突，任何一项都什么不改、报错说明。
+  不能快进时先问用户要不要建合并提交。基准分支没检出在任何地方时不碰工作目录，在 git 里算好再 `update-ref`（带原来的值）。
+  看改动（`duolo_git::changed_files` / `file_diff`）用临时暂存区写出 worktree 现在的 tree 对象来比，不动暂存区。
 
 ## 不卡住、不留尾巴
 
@@ -166,6 +171,9 @@ xterm.js 画面 ◀─ Channel（原始字节）◀─ Session::attach ◀─┤
 桌面应用支持 macOS、Windows、Linux，各系统不同的地方集中在：
 
 - `duolo-app/src/platform.rs`：内置语音识别、在文件管理器 / 终端里打开目录、打开系统设置；
+  系统通知（macOS 通知中心，第一次发时申请权限，点了切到任务；Windows 用 PowerShell 发 toast；Linux 用 `notify-send`）
+  和 Dock / 任务栏图标上等你处理的任务数。什么时候发由 `duolo-engine/src/notify.rs` 判断（纯规则，有单元测试），
+  `duolo-app/src/alerts.rs` 每次生成快照后调用；
 - `duolo-app/src/fnkey.rs`：按住说话。macOS 监听 Fn 键（CGEventTap），Windows / Linux 用全局快捷键 Ctrl+Shift+Space；
 - `duolo-app/src/main.rs`：原生菜单只在 macOS 上用；关窗口在 macOS 上是隐藏，在 Windows / Linux 上是退出；
 - `duolo-core/src/process.rs`：按 PATH / PATHEXT 找可执行文件（Windows 上 npm 装的 `claude` 是 `claude.cmd`）、家目录；

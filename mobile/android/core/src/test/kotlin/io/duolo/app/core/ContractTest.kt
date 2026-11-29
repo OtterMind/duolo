@@ -58,10 +58,13 @@ class WireContractTest {
                 }
                 is DesktopMessage.Review -> "review".also { assertTrue(m.output.startsWith("[ISSUES 2]")) }
                 is DesktopMessage.Result -> "result".also { assertEquals(if (m.result.ok) 9L else null, m.result.task) }
+                is DesktopMessage.Notify -> "notify".also {
+                    assertEquals(Notice(3, "shop", "Export orders as CSV", false, "needs_you", 0, "Do you want to proceed?"), m.notice)
+                }
                 DesktopMessage.Unknown -> "unknown"
             }
         }
-        assertEquals(listOf("overview", "events", "review", "result", "result"), kinds)
+        assertEquals(listOf("overview", "events", "review", "result", "result", "notify"), kinds)
     }
 
     @Test

@@ -23,6 +23,7 @@ import { AgentIcon } from "./AgentIcon";
 import { StateIcon, StatusIcon, useStateLabel } from "./StatusIcon";
 import { ContextMenu, type MenuEntry } from "./ContextMenu";
 import { ProjectSetupDialog } from "./ProjectSetupDialog";
+import { rememberSettingsTab } from "./SettingsDialog";
 import { UsageMeter } from "./UsageMeter";
 import { isMac, kbd, modKey } from "../lib/platform";
 import { beginPaneDrag } from "../lib/paneDrag";
@@ -265,7 +266,13 @@ export function Sidebar(props: Props) {
             </span>
           )}
         </span>
-        <UsageMeter task={view.kind === "task" ? view.task : null} />
+        <UsageMeter
+          task={view.kind === "task" ? view.task : null}
+          onManage={() => {
+            rememberSettingsTab("accounts");
+            props.onOpenSettings();
+          }}
+        />
         {props.appUpdate && (
           <button
             className="icon-btn update-btn"

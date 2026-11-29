@@ -611,7 +611,7 @@ body.is-resizing * {
   color: var(--text);
 }
 /* 有能直接安装的新版本：侧边栏底部的小图标和设置里"关于"旁边的小点。 */
-/* 左下角的额度：两行很小的进度条（5h、7d），快用完变黄、用完变红。 */
+/* 左下角的额度：两行很小的进度条（5h、7d），快用完变黄、用完变红；点一下打开详情。 */
 .usage-meter {
   flex: none;
   display: flex;
@@ -619,11 +619,17 @@ body.is-resizing * {
   justify-content: center;
   gap: 3px;
   margin-right: 4px;
+  padding: 3px 5px;
+  border-radius: 5px;
   font-size: 10px;
   line-height: 1;
   font-variant-numeric: tabular-nums;
   color: var(--dim);
-  cursor: default;
+}
+.usage-meter:hover,
+.usage-meter.is-open {
+  background: var(--hover);
+  color: var(--muted);
 }
 .usage-row {
   --usage: var(--muted);
@@ -660,6 +666,198 @@ body.is-resizing * {
 .usage-warning .usage-pct,
 .usage-critical .usage-pct {
   color: var(--usage);
+}
+.usage-row.usage-unknown .usage-label {
+  min-width: 0;
+}
+
+/* 额度详情：从左下角往上弹出 */
+.usage-panel {
+  position: fixed;
+  z-index: 40;
+  width: 320px;
+  max-height: calc(100vh - 80px);
+  overflow-y: auto;
+  background: #262626;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.usage-panel-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 10px 8px 12px;
+}
+.usage-panel-head > svg,
+.usage-panel-head > .agent-icon {
+  margin-top: 2px;
+}
+.usage-who {
+  min-width: 0;
+}
+.usage-who-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--text);
+}
+.usage-plan {
+  flex: none;
+  padding: 0 5px;
+  border-radius: 4px;
+  border: 1px solid var(--line-strong);
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 16px;
+}
+.usage-section {
+  padding: 8px 12px;
+  border-top: 1px solid var(--line-strong);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.usage-section-title {
+  margin-bottom: -2px;
+}
+.usage-window {
+  --usage: var(--ins);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.usage-window.usage-warning {
+  --usage: var(--need);
+}
+.usage-window.usage-critical {
+  --usage: var(--danger);
+}
+.usage-window-line {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+.usage-window-name {
+  flex: none;
+  color: var(--text);
+}
+.usage-window-pct {
+  flex: none;
+  color: var(--text);
+}
+.usage-warning .usage-window-pct,
+.usage-critical .usage-window-pct {
+  color: var(--usage);
+}
+.usage-bar.is-wide {
+  width: 100%;
+  height: 5px;
+  border-radius: 3px;
+}
+.usage-pace {
+  color: var(--dim);
+  font-size: 11px;
+}
+.usage-pace.is-fast {
+  color: var(--need);
+}
+.usage-facts {
+  gap: 6px;
+}
+.usage-facts .usage-bar.is-wide {
+  --usage: var(--muted);
+}
+.usage-fact {
+  display: flex;
+  gap: 8px;
+  color: var(--text);
+}
+.usage-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--line-strong);
+}
+.usage-problem {
+  color: #f0cf98;
+  background: rgba(229, 163, 58, 0.08);
+}
+.usage-other {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.usage-other-main {
+  min-width: 0;
+}
+.usage-other-windows {
+  font-size: 11px;
+}
+.usage-in-use {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--claude);
+  font-size: 11px;
+}
+.usage-foot {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+.usage-auto {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  cursor: pointer;
+}
+.usage-foot .link-btn {
+  flex: none;
+}
+
+/* 设置 → 账号：账号名下面一行额度 */
+.account-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.account-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.account-usage {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+  font-size: 10.5px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  color: var(--dim);
+}
+.account-window {
+  --usage: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.account-window.usage-warning {
+  --usage: var(--need);
+}
+.account-window.usage-critical {
+  --usage: var(--danger);
 }
 .icon-btn.update-btn {
   color: var(--ins);
@@ -863,8 +1061,8 @@ body.is-resizing * {
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 28px;
-  padding: 0 8px;
+  min-height: 28px;
+  padding: 5px 8px;
   border-radius: 6px;
   color: var(--muted);
   text-align: left;

@@ -116,6 +116,15 @@ export function SettingsDialog({
   );
 }
 
+/** 下次打开设置时先显示哪一类（例如从左下角的额度点"管理账号"）。 */
+export function rememberSettingsTab(tab: Tab) {
+  try {
+    localStorage.setItem(TAB_KEY, tab);
+  } catch {
+    // 记不住就打开上次的那一类。
+  }
+}
+
 function readTab(): Tab | null {
   try {
     return localStorage.getItem(TAB_KEY) as Tab | null;

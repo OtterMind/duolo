@@ -289,20 +289,41 @@ export interface AccountUsage {
   source: string;
   /** 登录的邮箱，不知道时为空。 */
   email: string;
-  /** 按窗口从短到长（5 小时、一周）。 */
+  /** 套餐（`Max 20x`、`Pro`…）。 */
+  plan: string | null;
+  /** 订阅续到什么时候（Unix 秒）。 */
+  renewsAt: number | null;
+  /** 按窗口从短到长，按模型的排在后面；还没查到时为空。 */
   windows: UsageWindow[];
+  /** 超额用量 / 余额。 */
+  extra: ExtraUsage | null;
+  /** Codex：还能用几次额度重置。 */
+  resetCredits: number | null;
+  /** 显示的数据是什么时候查到的（Unix 秒）。 */
+  checkedAt: number | null;
+  /** 最近一次没查到的原因。 */
+  problem: "signedOut" | "failed" | null;
 }
 
 export interface UsageWindow {
   /** 窗口多长：300 是 5 小时，10080 是一周。 */
   minutes: number;
+  /** 只算某个模型的窗口（`Opus`）；null 是所有模型合起来的。 */
+  model: string | null;
   /** 用了多少，0–100。 */
   percent: number;
   /** 什么时候重新计算（Unix 秒）。 */
   resetsAt: number | null;
   /** 颜色：80% 起 `warning`，95% 起 `critical`。 */
   level: "normal" | "warning" | "critical";
+  /** 照现在的速度什么时候用完（Unix 秒），早于重新计算时才有。 */
+  runsOutAt: number | null;
 }
+
+/** 订阅额度之外另外付费的用量：Claude 的超额用量（本月）、Codex 的 credits。 */
+export type ExtraUsage =
+  | { kind: "spend"; currency: string; spent: number; limit: number | null }
+  | { kind: "credits"; balance: number; unlimited: boolean };
 
 /** 一种 Agent 的名字和图标。 */
 export interface AgentPlugin {
@@ -678,7 +699,8 @@ export const api = {
   removeAccount: (agent: string, id: string) => invoke<void>("remove_account", { agent, id }),
   autoSwitchAccount: () => invoke<boolean>("auto_switch_account"),
   /** 任务现在用的账号的额度；不支持、查不到时为 null。后端按账号缓存，过一两分钟重新查。 */
-  accountUsage: (task: number) => invoke<AccountUsage | null>("account_usage", { task }),
+  accountUsage: (task: number, force = false) => invoke<AccountUsage | null>("account_usage", { task, force }),
+  agentUsage: (agent: string, force = false) => invoke<AccountUsage[]>("agent_usage", { agent, force }),
   setAutoSwitchAccount: (on: boolean) => invoke<void>("set_auto_switch_account", { on }),
   setupWrite: (data: string) => invoke<void>("setup_write", { data }),
   setupResize: (rows: number, cols: number) => invoke<void>("setup_resize", { rows, cols }),

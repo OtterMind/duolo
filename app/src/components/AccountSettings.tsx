@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { Check, LogIn, Plus, Trash2 } from "lucide-react";
 
-import { useT } from "../i18n";
-import { api, type AgentAccount } from "../lib/api";
+import { useI18n, useT } from "../i18n";
+import { api, type AccountUsage, type AgentAccount } from "../lib/api";
+import { clock, day, extraText, resetCaption, shortName } from "../lib/usage";
 import { allPlugins } from "../lib/plugins";
 import { onSetupReady, requestSetup } from "../lib/setup";
 import { AgentIcon } from "./AgentIcon";
@@ -50,7 +51,12 @@ export function AccountSettings({ onError }: { onError(err: unknown): void }) {
 function AgentAccounts({ agent, name, onError }: { agent: string; name: string; onError(err: unknown): void }) {
   const t = useT();
   const [accounts, setAccounts] = useState<AgentAccount[] | null>(null);
-  const load = useCallback(() => void api.agentAccounts(agent).then(setAccounts, onError), [agent, onError]);
+  const [usage, setUsage] = useState<Map<string, AccountUsage>>(new Map());
+  const load = useCallback(() => {
+    void api.agentAccounts(agent).then(setAccounts, onError);
+    // 各账号的额度（插件不支持查额度时是空的）。慢一点没关系，查到了再补上。
+    void api.agentUsage(agent).then((list) => setUsage(new Map(list.map((u) => [u.account, u]))), () => {});
+  }, [agent, onError]);
 
   useEffect(load, [load]);
   // 添加、登录好一个账号后重新查。
@@ -89,8 +95,14 @@ function AgentAccounts({ agent, name, onError }: { agent: string; name: string; 
             }
           >
             <span className="account-check">{a.chosen && <Check size={12} strokeWidth={2} />}</span>
-            <span className="account-name">{label(a, i)}</span>
-            {(a.email || a.source !== "default") && <span className="account-source">{source(a)}</span>}
+            <span className="account-main">
+              <span className="account-title">
+                <span className="account-name">{label(a, i)}</span>
+                {usage.get(a.id)?.plan && <span className="usage-plan">{usage.get(a.id)!.plan}</span>}
+                {(a.email || a.source !== "default") && <span className="account-source">{source(a)}</span>}
+              </span>
+              {usage.get(a.id) && <AccountUsageLine usage={usage.get(a.id)!} />}
+            </span>
           </button>
           {a.signedIn === false && (
             <button
@@ -115,5 +127,33 @@ function AgentAccounts({ agent, name, onError }: { agent: string; name: string; 
         </div>
       ))}
     </div>
+  );
+}
+
+/** 账号行下面的额度：每个窗口一小段（名字、细条、百分比、多久后重置），超额用量、续费时间。 */
+function AccountUsageLine({ usage }: { usage: AccountUsage }) {
+  const { t, locale } = useI18n();
+  if (usage.windows.length === 0) {
+    return usage.problem === "failed" ? <span className="account-usage meta">{t("usage.failed")}</span> : null;
+  }
+  return (
+    <span className="account-usage">
+      {usage.windows.map((w) => (
+        <span
+          key={`${w.minutes}-${w.model ?? ""}`}
+          className={`account-window usage-${w.level}`}
+          title={w.resetsAt != null ? t("usage.resetsAt", { time: clock(w.resetsAt, locale) }) : undefined}
+        >
+          <span className="usage-label">{shortName(t, w)}</span>
+          <span className="usage-bar">
+            <span style={{ width: `${Math.min(100, Math.max(0, w.percent))}%` }} />
+          </span>
+          <span className="usage-pct">{Math.round(w.percent)}%</span>
+          {resetCaption(t, w) && <span className="meta">{resetCaption(t, w)}</span>}
+        </span>
+      ))}
+      {usage.extra && <span className="meta">{extraText(t, usage.extra, locale)}</span>}
+      {usage.renewsAt != null && <span className="meta">{t("usage.renews", { date: day(usage.renewsAt, locale) })}</span>}
+    </span>
   );
 }

@@ -318,7 +318,13 @@ fn main() {
             commands::set_notification_settings,
             commands::set_viewing,
         ])
-        .build(context())
+        .build({
+            let context = context();
+            // 要在建窗口之前：窗口一建好，WebKit 就在新位置开始存东西了。
+            #[cfg(target_os = "macos")]
+            platform::migrate_bundle_id(&context.config().identifier);
+            context
+        })
         .expect("cannot start Duolo");
 
     app.run(|app, event| match event {

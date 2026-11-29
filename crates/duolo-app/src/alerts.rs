@@ -27,7 +27,7 @@ pub struct NotifyPrefs {
 impl NotifyPrefs {
     /// 没有设置过时都开着。
     pub fn from_settings(settings: &Settings) -> Self {
-        Self { needs_you: settings.notify_needs_you.unwrap_or(true), done: settings.notify_done.unwrap_or(true) }
+        Self { needs_you: settings.notify_needs_you(), done: settings.notify_done() }
     }
 }
 

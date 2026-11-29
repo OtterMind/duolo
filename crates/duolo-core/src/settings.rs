@@ -74,6 +74,31 @@ impl Settings {
     pub fn save(&self, path: &Path) -> Result<()> {
         save_json(path, self)
     }
+
+    /// 改一项再存回去：先读文件里最新的，免得盖掉别处（另一个窗口、命令行）刚改的。
+    pub fn update(path: &Path, change: impl FnOnce(&mut Self)) -> Result<()> {
+        let mut settings = Self::load(path)?;
+        change(&mut settings);
+        settings.save(path)
+    }
+
+    // 下面几个开关没有设置过时都开着，默认值只写在这里。
+
+    pub fn notify_needs_you(&self) -> bool {
+        self.notify_needs_you.unwrap_or(true)
+    }
+
+    pub fn notify_done(&self) -> bool {
+        self.notify_done.unwrap_or(true)
+    }
+
+    pub fn auto_check_updates(&self) -> bool {
+        self.auto_check_updates.unwrap_or(true)
+    }
+
+    pub fn phone_localhost(&self) -> bool {
+        self.phone_localhost.unwrap_or(true)
+    }
 }
 
 #[cfg(test)]
@@ -89,6 +114,20 @@ mod tests {
         let loaded = Settings::load(&path).unwrap();
         assert_eq!(loaded.language, "ja");
         assert_eq!(loaded.voice_organize, None);
+    }
+
+    #[test]
+    fn switches_default_to_on_and_update_keeps_other_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let settings = Settings::default();
+        assert!(settings.notify_needs_you() && settings.notify_done());
+        assert!(settings.auto_check_updates() && settings.phone_localhost());
+        Settings { language: "ja".into(), ..Settings::default() }.save(&path).unwrap();
+        Settings::update(&path, |s| s.phone_localhost = Some(false)).unwrap();
+        let loaded = Settings::load(&path).unwrap();
+        assert!(!loaded.phone_localhost());
+        assert_eq!(loaded.language, "ja");
     }
 
     #[test]

@@ -219,5 +219,5 @@ impl duolo_link::Host for AppHost {
 /// 设置 → 手机 → 打开电脑上的网页：没设置过时开着（能配对的手机本来就能让 Agent 在这台电脑上运行命令，
 /// 这个开关不多给权限，只是省得在手机上看不了开发服务器）。
 pub fn localhost_enabled(settings: &duolo_core::Settings) -> bool {
-    settings.phone_localhost.unwrap_or(true)
+    settings.phone_localhost()
 }

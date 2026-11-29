@@ -53,19 +53,13 @@ pub fn start(app: &AppHandle) {
 
 /// 设置里有没有开着"自动检查更新"（没设置过时开着）。
 pub fn auto_check(app: &AppHandle) -> bool {
-    settings(app).auto_check_updates.unwrap_or(true)
+    let path = app.state::<AppState>().engine().paths().settings_file();
+    Settings::load(&path).unwrap_or_default().auto_check_updates()
 }
 
 pub fn set_auto_check(app: &AppHandle, on: bool) -> Result<()> {
     let path = app.state::<AppState>().engine().paths().settings_file();
-    let mut settings = Settings::load(&path)?;
-    settings.auto_check_updates = Some(on);
-    settings.save(&path)
-}
-
-fn settings(app: &AppHandle) -> Settings {
-    let path = app.state::<AppState>().engine().paths().settings_file();
-    Settings::load(&path).unwrap_or_default()
+    Settings::update(&path, |s| s.auto_check_updates = Some(on))
 }
 
 /// 查一次有没有能自动安装的新版本。查到时记下来并发 `app-update` 事件；没有时清掉之前记下的。

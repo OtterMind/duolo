@@ -768,9 +768,7 @@ pub fn link_localhost(state: State<'_, AppState>) -> bool {
 #[tauri::command]
 pub fn set_link_localhost(state: State<'_, AppState>, on: bool) -> Res<()> {
     let path = state.engine().paths().settings_file();
-    let mut settings = Settings::load(&path)?;
-    settings.phone_localhost = Some(on);
-    settings.save(&path)?;
+    Settings::update(&path, |s| s.phone_localhost = Some(on))?;
     if let Some((_, host)) = state.link.get() {
         host.set_localhost(on);
     }
@@ -1061,10 +1059,10 @@ pub async fn notification_settings(app: AppHandle) -> NotificationSettings {
 pub fn set_notification_settings(state: State<'_, AppState>, prefs: crate::alerts::NotifyPrefs) -> Res<()> {
     state.alerts.set_prefs(prefs);
     let path = state.engine().paths().settings_file();
-    let mut settings = Settings::load(&path)?;
-    settings.notify_needs_you = Some(prefs.needs_you);
-    settings.notify_done = Some(prefs.done);
-    Ok(settings.save(&path)?)
+    Ok(Settings::update(&path, |s| {
+        s.notify_needs_you = Some(prefs.needs_you);
+        s.notify_done = Some(prefs.done);
+    })?)
 }
 
 /// 界面右侧正在显示的任务：窗口在前台时，这些任务不发通知。

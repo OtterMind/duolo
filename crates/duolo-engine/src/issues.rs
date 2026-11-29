@@ -1,14 +1,15 @@
 //! 从 GitHub issue 建任务：用 GitHub 命令行（`gh`）列出、读取项目仓库的 issue，拼成交给 Agent 的需求。
 //!
-//! 仓库看 `origin` 远端是不是 GitHub；登录、权限都交给 `gh` 自己（`gh auth login`），Duolo 不存令牌。
+//! 仓库看 `origin` 远端是不是 GitHub，运行 `gh` 和认出它的失败见 [`duolo_git::Gh`]；登录、权限都交给 `gh` 自己
+//! （`gh auth login`），Duolo 不存令牌。
 //! 每次都要联网，一两秒，调用方不要拿着引擎的锁调用。
 
 use std::path::Path;
-use std::process::Output;
 
 use anyhow::Result;
 use duolo_core::text::{slug, truncate_chars};
 use duolo_core::{IssueRef, UserError};
+use duolo_git::{github_repo, Gh, GitHubRepo};
 use serde::Deserialize;
 
 /// 列表最多取多少个 issue。
@@ -18,53 +19,6 @@ const RECENT_COMMENTS: usize = 3;
 /// 正文、评论太长时截断（字符数），免得把整个讨论串塞给 Agent。
 const BODY_MAX_CHARS: usize = 8000;
 const COMMENT_MAX_CHARS: usize = 2000;
-
-/// GitHub 上的一个仓库。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct GitHubRepo {
-    pub host: String,
-    pub owner: String,
-    pub name: String,
-}
-
-impl GitHubRepo {
-    /// 从远端地址认出 GitHub 仓库：`https://github.com/a/b(.git)`、`git@github.com:a/b.git`、
-    /// `ssh://git@github.com/a/b.git`。GitHub Enterprise（`github.<公司>.com`）也算；
-    /// ssh 配置里的别名（`git@github-work:a/b.git`）当作 github.com。别的网站返回 None。
-    pub fn from_remote(url: &str) -> Option<Self> {
-        let url = url.trim();
-        let (host, path) = match url.split_once("://") {
-            Some((_, rest)) => rest.split_once('/')?,
-            // scp 式写法：`[user@]host:path`
-            None => url.split_once(':')?,
-        };
-        // 去掉 `user[:token]@` 和端口。
-        let host = host.rsplit('@').next()?.split(':').next()?.to_ascii_lowercase();
-        let host = match host.as_str() {
-            "github.com" | "www.github.com" | "ssh.github.com" => "github.com".to_string(),
-            h if h.contains("github") && !h.contains('.') => "github.com".to_string(),
-            h if h.starts_with("github.") => host,
-            _ => return None,
-        };
-        let mut parts = path.trim_matches('/').split('/');
-        let owner = parts.next().filter(|s| !s.is_empty())?;
-        let name = parts.next()?;
-        let name = name.strip_suffix(".git").unwrap_or(name);
-        if name.is_empty() || parts.next().is_some() {
-            return None;
-        }
-        Some(Self { host, owner: owner.into(), name: name.into() })
-    }
-
-    /// 交给 `gh --repo` 的写法：`[HOST/]OWNER/REPO`。
-    pub fn spec(&self) -> String {
-        if self.host == "github.com" {
-            format!("{}/{}", self.owner, self.name)
-        } else {
-            format!("{}/{}/{}", self.host, self.owner, self.name)
-        }
-    }
-}
 
 /// 用户指的是哪个 issue：编号（当前仓库的），或者带着仓库的链接 / `owner/repo#123`。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -187,19 +141,11 @@ pub fn branch_label(issue: &IssueRef) -> String {
     }
 }
 
-/// 仓库在 GitHub 上的哪里（看 `origin` 远端）。
-pub fn github_repo(repo: &Path) -> Result<GitHubRepo> {
-    duolo_git::remote_url(repo, "origin")
-        .as_deref()
-        .and_then(GitHubRepo::from_remote)
-        .ok_or_else(|| UserError::NotGitHubRepo { path: repo.display().to_string() }.into())
-}
-
 /// 仓库打开着的 issue，最近更新的在前。`search` 是 GitHub 的搜索语法（可以只写关键字），
 /// `mine` 只要分配给自己的。
 pub fn list(repo: &Path, search: &str, mine: bool) -> Result<Vec<IssueSummary>> {
-    let github = github_repo(repo)?;
-    let spec = github.spec();
+    let gh = Gh::find()?;
+    let spec = github_repo(repo)?.spec();
     let mut args = vec!["issue", "list", "--repo", &spec, "--state", "open", "--limit", LIST_LIMIT];
     args.extend(["--json", "number,title,url,author,labels,updatedAt"]);
     if mine {
@@ -210,60 +156,35 @@ pub fn list(repo: &Path, search: &str, mine: bool) -> Result<Vec<IssueSummary>> 
     if search.len() > "--search=".len() {
         args.push(&search);
     }
-    let output = gh(repo, &args)?;
-    if !output.status.success() {
-        return Err(gh_error(&output, None));
-    }
-    parse_list(&String::from_utf8_lossy(&output.stdout))
+    parse_list(&gh.run(repo, &args)?)
 }
 
 /// 读一个 issue：`input` 是编号、`#123` 或链接（见 [`parse_query`]）。编号指的是当前仓库的。
 pub fn fetch(repo: &Path, input: &str) -> Result<Issue> {
     let query = parse_query(input).ok_or_else(|| UserError::InvalidIssue { input: input.trim().into() })?;
+    let gh = Gh::find()?;
     let github = match query.repo {
         Some(github) => github,
         None => github_repo(repo)?,
     };
     let (spec, number) = (github.spec(), query.number.to_string());
     let args = ["issue", "view", &number, "--repo", &spec, "--json", "number,title,url,body,author,labels,comments"];
-    let output = gh(repo, &args)?;
-    if !output.status.success() {
-        return Err(gh_error(&output, Some(format!("{spec}#{number}"))));
-    }
-    parse_issue(&String::from_utf8_lossy(&output.stdout))
+    let json = gh.run(repo, &args).map_err(|err| not_found(err, format!("{spec}#{number}")))?;
+    parse_issue(&json)
 }
 
-/// 运行 `gh`：不让它提问、不提示升级、不加颜色。
-fn gh(dir: &Path, args: &[&str]) -> Result<Output> {
-    let mut cmd = duolo_core::process::command("gh");
-    cmd.current_dir(dir)
-        .args(args)
-        .env("GH_PROMPT_DISABLED", "1")
-        .env("GH_NO_UPDATE_NOTIFIER", "1")
-        .env("NO_COLOR", "1")
-        .env("GH_PAGER", "");
-    cmd.output().map_err(|_| UserError::GhMissing.into())
-}
-
-/// `gh` 失败了：没登录、找不到 issue，其他的带上它的报错。
-fn gh_error(output: &Output, issue: Option<String>) -> anyhow::Error {
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    classify_failure(output.status.code(), &stderr, issue).into()
-}
-
-fn classify_failure(code: Option<i32>, stderr: &str, issue: Option<String>) -> UserError {
-    let lower = stderr.to_ascii_lowercase();
-    // gh 需要登录时退出码是 4。
-    if code == Some(4) || lower.contains("gh auth login") || lower.contains("not logged in") {
-        return UserError::GhSignedOut;
-    }
-    if let Some(issue) = issue {
-        if lower.contains("could not resolve to an issue") || lower.contains("could not resolve to a repository") {
-            return UserError::IssueNotFound { issue };
+/// `gh` 的失败里认出"找不到这个 issue"，别的照原样（没登录、其他报错，见 [`duolo_git::Gh::run`]）。
+fn not_found(err: anyhow::Error, issue: String) -> anyhow::Error {
+    match err.downcast_ref::<UserError>() {
+        Some(UserError::GhFailed { detail }) => {
+            let lower = detail.to_ascii_lowercase();
+            if lower.contains("could not resolve to an issue") || lower.contains("could not resolve to a repository") {
+                return UserError::IssueNotFound { issue }.into();
+            }
+            err
         }
+        _ => err,
     }
-    let detail = stderr.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("").to_string();
-    UserError::GhFailed { detail }
 }
 
 #[derive(Deserialize)]
@@ -389,23 +310,6 @@ mod tests {
     }
 
     #[test]
-    fn github_remotes() {
-        let shop = Some(repo("acme", "shop"));
-        assert_eq!(GitHubRepo::from_remote("https://github.com/acme/shop.git"), shop);
-        assert_eq!(GitHubRepo::from_remote("https://github.com/acme/shop/"), shop);
-        assert_eq!(GitHubRepo::from_remote("git@github.com:acme/shop.git"), shop);
-        assert_eq!(GitHubRepo::from_remote("ssh://git@github.com:22/acme/shop.git"), shop);
-        assert_eq!(GitHubRepo::from_remote("https://bot:token@github.com/acme/shop"), shop);
-        assert_eq!(GitHubRepo::from_remote("git@github-work:acme/shop.git"), shop, "ssh 别名");
-        let enterprise = GitHubRepo::from_remote("https://github.corp.example/acme/shop").unwrap();
-        assert_eq!(enterprise.spec(), "github.corp.example/acme/shop");
-        assert_eq!(repo("acme", "shop").spec(), "acme/shop");
-        assert_eq!(GitHubRepo::from_remote("https://gitlab.com/acme/shop.git"), None);
-        assert_eq!(GitHubRepo::from_remote("/srv/git/shop.git"), None);
-        assert_eq!(GitHubRepo::from_remote("https://github.com/acme"), None);
-    }
-
-    #[test]
     fn issue_queries() {
         let local = |n| Some(IssueQuery { repo: None, number: n });
         assert_eq!(parse_query("123"), local(123));
@@ -504,19 +408,12 @@ mod tests {
     }
 
     #[test]
-    fn gh_failures() {
-        assert_eq!(classify_failure(Some(4), "", None), UserError::GhSignedOut);
-        let hint = "To get started with GitHub CLI, please run:  gh auth login";
-        assert_eq!(classify_failure(Some(1), hint, None), UserError::GhSignedOut);
+    fn issue_not_found() {
         let missing =
             "GraphQL: Could not resolve to an issue or pull request with the number of 99. (repository.issue)";
-        assert_eq!(
-            classify_failure(Some(1), missing, Some("acme/shop#99".into())),
-            UserError::IssueNotFound { issue: "acme/shop#99".into() }
-        );
-        assert_eq!(
-            classify_failure(Some(1), "\nHTTP 502: Bad gateway\nmore", None),
-            UserError::GhFailed { detail: "HTTP 502: Bad gateway".into() }
-        );
+        let err = not_found(UserError::GhFailed { detail: missing.into() }.into(), "acme/shop#99".into());
+        assert_eq!(err.downcast_ref(), Some(&UserError::IssueNotFound { issue: "acme/shop#99".into() }));
+        let err = not_found(UserError::GhSignedOut.into(), "acme/shop#99".into());
+        assert_eq!(err.downcast_ref(), Some(&UserError::GhSignedOut));
     }
 }

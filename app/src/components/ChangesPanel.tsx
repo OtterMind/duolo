@@ -409,7 +409,14 @@ function CommitField({ value, onChange }: { value: string; onChange(v: string): 
 }
 
 function defaultMessage(task: Task) {
+  // 任务名可能截短过，从 issue 建的用 issue 的完整标题。
+  if (task.issue) return task.issue.title;
   return task.untitled ? `Duolo task #${task.id}` : task.title;
+}
+
+/** PR 的说明：从 issue 建的只关联 issue（需求里还有写给 Agent 的话，不该贴进 PR）；否则是任务的需求。 */
+function defaultPrBody(task: Task) {
+  return task.issue ? `Fixes ${task.issue.url}` : task.prompt;
 }
 
 /**
@@ -504,12 +511,12 @@ function MergeDialog({
   );
 }
 
-/** 提 PR：标题和说明默认是任务的标题和需求，可以改。用 gh 推送并创建，完成后给出链接。 */
+/** 提 PR：标题和说明默认是任务的标题和需求（从 issue 建的关联 issue），可以改。用 gh 推送并创建，完成后给出链接。 */
 function PrDialog({ task, uncommitted, onDone }: { task: Task; uncommitted: boolean; onDone(): void }) {
   const t = useT();
   const [message, setMessage] = useState(() => defaultMessage(task));
   const [title, setTitle] = useState(() => defaultMessage(task));
-  const [body, setBody] = useState(task.prompt);
+  const [body, setBody] = useState(() => defaultPrBody(task));
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<{ url: string; existed: boolean } | null>(null);

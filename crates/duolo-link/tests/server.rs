@@ -220,6 +220,32 @@ fn pairs_and_talks_through_a_real_server() {
     assert_eq!(String::from_utf8(body).unwrap(), "<h1>hello from the desktop</h1>");
     assert!(responses["h-2"]["error"].as_str().unwrap().starts_with("localhost"), "{}", responses["h-2"]);
 
+    // 推送：手机登记一个（假的）APNs 令牌后离线，电脑请服务器提醒它。服务器会去问苹果（假令牌被拒、令牌删掉）；
+    // 配置或密钥有问题时服务器日志里有 `[push] apns answered …`，跑完去看一眼。
+    let registered = ureq::put(format!("{server}/v1/devices/me/push"))
+        .header("Authorization", &format!("Bearer {token}"))
+        .send_json(json!({ "kind": "apns", "token": "0".repeat(64), "sandbox": true, "locale": "en" }))
+        .unwrap();
+    assert_eq!(registered.status(), 200);
+    socket.close(None).ok();
+    drop(socket);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while link.phones().iter().any(|p| p.id == me && p.online) {
+        assert!(Instant::now() < deadline, "the phone still looks online");
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    let notice = duolo_core::wire::Notice {
+        task: TaskId(7),
+        project: "shop".into(),
+        title: "Export orders as CSV".into(),
+        untitled: false,
+        state: duolo_core::wire::TaskState::NeedsYou,
+        issues: 0,
+        text: "Run the migration?".into(),
+    };
+    link.notify(vec![notice]);
+    std::thread::sleep(Duration::from_secs(5));
+
     // 解除：服务器上删掉，手机的登录随之失效。
     link.unpair(&me).unwrap();
     assert!(link.phones().is_empty());

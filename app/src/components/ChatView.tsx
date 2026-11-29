@@ -95,6 +95,18 @@ export function ChatView({ task, agent, voice, setVoiceTarget, onError }: Props)
     const el = scroller.current;
     if (el) stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
   };
+  // 内容渲染完又变高了（长代码块、Markdown 折行、字体加载完），窗口大小变了：在底部时照样停在最新的地方。
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const follow = () => {
+      if (stick.current) el.scrollTop = el.scrollHeight;
+    };
+    const observer = new ResizeObserver(follow);
+    observer.observe(el);
+    for (const child of Array.from(el.children)) observer.observe(child);
+    return () => observer.disconnect();
+  }, []);
 
   // 输入框跟着内容长高，最多 8 行左右。
   useLayoutEffect(() => {

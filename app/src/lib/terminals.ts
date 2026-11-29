@@ -60,6 +60,8 @@ interface Entry {
   opened: boolean;
   /** 已订阅的进程编号。Agent 重新启动后编号会变，要重新订阅。 */
   attachedSession: number | null;
+  /** 卸载时的滚动位置，挂回来时还原（见 [`mount`]）。 */
+  scrollTop: number;
   /** 输入块位置变化时通知（录音条跟着它）。 */
   blockListeners: Set<() => void>;
   /** 画面往下挪了多少像素，见 `alignBottom`。 */
@@ -280,7 +282,7 @@ function create(ref: AgentRef): Entry {
     }
     return true;
   });
-  const entry: Entry = { term, fit, el, input: { key: "", decorations: [] }, block, opened: false, attachedSession: null, blockListeners: new Set(), shift: 0, hint: null, sent: [] };
+  const entry: Entry = { term, fit, el, input: { key: "", decorations: [] }, block, opened: false, attachedSession: null, scrollTop: 0, blockListeners: new Set(), shift: 0, hint: null, sent: [] };
   term.onData((data) => {
     entry.sent.push({ data, at: performance.now() });
     if (entry.sent.length > 8) entry.sent.shift();
@@ -296,11 +298,21 @@ function create(ref: AgentRef): Entry {
   return entry;
 }
 
-/** 把 Agent 的终端挂到 `container` 里，返回卸载函数。 */
+/**
+ * 把 Agent 的终端挂到 `container` 里，返回卸载函数。切到这个任务时显示最新的输出。
+ *
+ * 换任务时终端的元素从页面上拿下来、再挂到别处，浏览器会把它里面的滚动位置清零；xterm 收到滚动事件时按这个位置
+ * 算该显示哪一行，就跳到了最前面。所以卸载时记下滚动位置，挂回来马上还原（赶在滚动事件之前），再滚到最新。
+ */
 export function mount(ref: AgentRef, container: HTMLElement): () => void {
   const entry = terminalFor(ref);
   container.appendChild(entry.el);
-  if (!entry.opened) {
+  const viewport = () => entry.el.querySelector<HTMLElement>(".xterm-viewport");
+  if (entry.opened) {
+    const el = viewport();
+    if (el) el.scrollTop = entry.scrollTop;
+    entry.term.scrollToBottom();
+  } else {
     entry.opened = true;
     entry.term.open(entry.el);
     if (entry.term.textarea) recoverDroppedInput(entry, entry.term.textarea);
@@ -312,7 +324,10 @@ export function mount(ref: AgentRef, container: HTMLElement): () => void {
       // 不支持 WebGL 时退回默认渲染。
     }
   }
-  return () => entry.el.remove();
+  return () => {
+    entry.scrollTop = viewport()?.scrollTop ?? 0;
+    entry.el.remove();
+  };
 }
 
 export function terminalFor(ref: AgentRef): Entry {

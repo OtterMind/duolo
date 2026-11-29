@@ -358,7 +358,8 @@ mod tests {
         assert_eq!(std::fs::read_to_string(worktree.join(".env")).unwrap(), "KEY=1\n");
         assert_eq!(std::fs::read_to_string(worktree.join("apps/web/.env.development")).unwrap(), "KEY=3\n");
         assert_eq!(std::fs::read_to_string(worktree.join(".env.local")).unwrap(), "mine\n");
-        assert_eq!(std::fs::read_to_string(worktree.join(".env.example")).unwrap(), "KEY=\n");
+        // 提交过的文件，Windows 上签出时可能换成 CRLF。
+        assert_eq!(std::fs::read_to_string(worktree.join(".env.example")).unwrap().replace("\r\n", "\n"), "KEY=\n");
         assert!(!worktree.join("node_modules").exists());
     }
 

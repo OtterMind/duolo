@@ -611,13 +611,12 @@ body.is-resizing * {
   color: var(--text);
 }
 /* 有能直接安装的新版本：侧边栏底部的小图标和设置里"关于"旁边的小点。 */
-/* 左下角的额度：两行很小的进度条（5h、7d），快用完变黄、用完变红；点一下打开详情。 */
+/* 左下角的额度：一行很小的进度条（5h、7d），快用完变黄、用完变红；点一下打开详情。 */
 .usage-meter {
   flex: none;
   display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 3px;
+  align-items: center;
+  gap: 8px;
   margin-right: 4px;
   padding: 3px 5px;
   border-radius: 5px;
@@ -635,7 +634,7 @@ body.is-resizing * {
   --usage: var(--muted);
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
 }
 .usage-row.usage-warning {
   --usage: var(--need);
@@ -647,7 +646,7 @@ body.is-resizing * {
   min-width: 14px;
 }
 .usage-bar {
-  width: 36px;
+  width: 28px;
   height: 3px;
   border-radius: 2px;
   background: var(--line-strong);

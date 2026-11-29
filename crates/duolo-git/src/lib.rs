@@ -888,13 +888,15 @@ mod tests {
     #[test]
     fn deleted_base_falls_back_to_the_default_branch() {
         let (dir, repo, _) = repo_with_worktree();
+        // 默认分支叫什么看 git 的设置（CI 上是 master）。
+        let main = current_branch(&repo).unwrap();
         git(&repo, &["branch", "gone"]).unwrap();
         let wt = dir.path().join("wt2");
         add_worktree(&repo, &wt, "feat2", "gone").unwrap();
         std::fs::write(wt.join("a.txt"), "changed\n").unwrap();
         git(&repo, &["branch", "-D", "gone"]).unwrap();
-        assert_eq!(base_ref(&wt, "gone"), "main");
-        assert_eq!(fork_point(&wt, "gone").unwrap(), git(&repo, &["rev-parse", "main"]).unwrap());
+        assert_eq!(base_ref(&wt, "gone"), main);
+        assert_eq!(fork_point(&wt, "gone").unwrap(), git(&repo, &["rev-parse", &main]).unwrap());
         assert_eq!(diff_stat(&wt, "gone").unwrap().files, 1);
         assert_eq!(changes::changed_files(&wt, "gone").unwrap().files.len(), 1);
     }

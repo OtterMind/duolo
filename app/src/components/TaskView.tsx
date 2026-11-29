@@ -154,7 +154,13 @@ export function TaskView(props: Props) {
         )}
         <span className="grow" data-tauri-drag-region />
         {agent.chat && <SurfaceSwitch task={task} agent={agent} onConfirm={props.onConfirm} onError={onError} />}
-        <ReviewButton task={task} open={reviewOpen} onHandoff={props.onHandoff} onToggle={() => onReviewOpenChange(!reviewOpen)} />
+        <ReviewButton
+          task={task}
+          others={agents.filter((a) => a.installed && a.id !== agent?.kind)}
+          open={reviewOpen}
+          onHandoff={props.onHandoff}
+          onToggle={() => onReviewOpenChange(!reviewOpen)}
+        />
         <button
           className={`icon-btn ${changesOpen ? "is-on" : ""}`}
           title={t("changes.toggle")}
@@ -340,11 +346,14 @@ function SurfaceSwitch({
  */
 function ReviewButton({
   task,
+  others,
   open,
   onHandoff,
   onToggle,
 }: {
   task: Task;
+  /** 可以交给的别的 Agent（装了的，不含现在写代码的）。 */
+  others: AgentOption[];
   open: boolean;
   onHandoff(): void;
   onToggle(): void;
@@ -371,9 +380,19 @@ function ReviewButton({
       </button>
     );
   }
+  // 别的 Agent 的图标叠在一起，审阅的排最前面，一看就知道是交给它们；没有别的装了的时候还是写字。
+  const title = t("handoff.buttonTitle", { agent: task.reviewer.name });
+  const first = (a: AgentOption) => Number(a.id === task.reviewer.kind);
+  const shown = [...others].sort((a, b) => first(b) - first(a)).slice(0, 3);
   return (
-    <button className="review-btn" onClick={onHandoff} title={t("handoff.buttonTitle", { agent: task.reviewer.name })}>
-      {t("handoff.button")}
+    <button className={`review-btn ${shown.length ? "handoff-stack" : ""}`} onClick={onHandoff} title={title} aria-label={title}>
+      {shown.length
+        ? shown.map((a) => (
+            <span key={a.id} className="handoff-avatar">
+              <AgentIcon kind={a.id} size={12} />
+            </span>
+          ))
+        : t("handoff.button")}
     </button>
   );
 }

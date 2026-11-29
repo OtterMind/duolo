@@ -11,9 +11,16 @@ import { AgentIcon } from "./AgentIcon";
 /** 多久问一次后端（后端按账号缓存，过几分钟才真的重新查）。 */
 const POLL_MS = 60_000;
 
+/** 换了账号：左下角马上重新查，不等下一次轮询。 */
+const ACCOUNTS_CHANGED = "duolo:accounts-changed";
+export function accountsChanged() {
+  window.dispatchEvent(new Event(ACCOUNTS_CHANGED));
+}
+
 /**
- * 侧边栏左下角的额度：当前任务的 Agent 用的账号，每个窗口用了多少（和 Claude Code 的 `/usage` 一样），快用完变黄、
- * 用完变红。点一下打开详情（[`UsagePanel`]）。没选任务、Agent 不支持查额度时什么也不显示，不占位置。
+ * 侧边栏左下角的额度：当前任务的 Agent 用的账号（在跑的是它启动时用的，没在跑的是现在选的），每个窗口用了多少
+ * （和 Claude Code 的 `/usage` 一样），排成一行，快用完变黄、用完变红。点一下打开详情（[`UsagePanel`]）。
+ * 没选任务、Agent 不支持查额度时什么也不显示，不占位置。
  */
 export function UsageMeter({ task, onManage }: { task: number | null; onManage(): void }) {
   const { t } = useI18n();
@@ -39,9 +46,11 @@ export function UsageMeter({ task, onManage }: { task: number | null; onManage()
     // 切回窗口时补一次（后端决定要不要真的去查）。
     const focus = () => void load();
     window.addEventListener("focus", focus);
+    window.addEventListener(ACCOUNTS_CHANGED, focus);
     return () => {
       window.clearInterval(timer);
       window.removeEventListener("focus", focus);
+      window.removeEventListener(ACCOUNTS_CHANGED, focus);
     };
   }, [task, load]);
 
@@ -179,7 +188,10 @@ function UsagePanel({
     void Promise.all([onRefresh(), loadAccounts(true)]).finally(() => setRefreshing(false));
   };
   const choose = (id: string) =>
-    api.chooseAccount(agent, id).then(() => setAccounts((list) => list.map((a) => ({ ...a, chosen: a.id === id }))), () => {});
+    api.chooseAccount(agent, id).then(() => {
+      setAccounts((list) => list.map((a) => ({ ...a, chosen: a.id === id })));
+      accountsChanged();
+    }, () => {});
   const now = Date.now() / 1000;
   const chosen = accounts.find((a) => a.chosen)?.id;
 

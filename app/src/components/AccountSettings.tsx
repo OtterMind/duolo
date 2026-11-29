@@ -7,6 +7,7 @@ import { clock, day, extraText, resetCaption, shortName } from "../lib/usage";
 import { allPlugins } from "../lib/plugins";
 import { onSetupReady, requestSetup } from "../lib/setup";
 import { AgentIcon } from "./AgentIcon";
+import { accountsChanged } from "./UsageMeter";
 
 /**
  * 设置里的"AI 账号"（Agent 登录 AI 服务商用的账号，不是 Duolo 的账号）：每种能用多个账号的 Agent 列出它的账号（默认的、在 Duolo 里添加的、别的软件里登录好的，例如 Orca），
@@ -90,7 +91,10 @@ function AgentAccounts({ agent, name, onError }: { agent: string; name: string; 
             onClick={() =>
               api
                 .chooseAccount(agent, a.id)
-                .then(() => setAccounts((list) => list && list.map((x) => ({ ...x, chosen: x.id === a.id }))))
+                .then(() => {
+                  setAccounts((list) => list && list.map((x) => ({ ...x, chosen: x.id === a.id })));
+                  accountsChanged();
+                })
                 .catch(onError)
             }
           >

@@ -1017,6 +1017,7 @@ pub async fn agent_accounts(app: AppHandle, agent: String) -> Res<Vec<view::Acco
             let engine = state.engine();
             (engine.agents().clone(), engine.accounts_of(&kind)?, engine.chosen_account(&kind).id())
         };
+        // 每个账号的登录状态都要读钥匙串，一起查。额度另外查（`agent_usage`），慢一点也不挡着账号列表。
         let statuses: Vec<duolo_engine::AccountStatus> = std::thread::scope(|scope| {
             let running: Vec<_> = accounts
                 .iter()

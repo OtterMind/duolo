@@ -47,6 +47,7 @@ import { useModalFocus } from "../lib/modal";
 import { pluginName, pluginOf } from "../lib/plugins";
 import { AgentIcon } from "./AgentIcon";
 import { AgentMenu, CopyCommand, Popover } from "./AgentMenu";
+import { BranchMenu } from "./BranchMenu";
 import { onSetupReady, requestSetup } from "../lib/setup";
 import { Waveform } from "./VoiceBar";
 import { TALK_KEY } from "../lib/platform";
@@ -379,7 +380,7 @@ export function NewTaskPanel(props: Props) {
                   <BranchName repo={repo} base={base} />
                 </button>
                 {open === "base" && (
-                  <BranchMenu
+                  <RepoBranchMenu
                     repo={repo}
                     selected={base}
                     onPick={(b) => {
@@ -870,7 +871,8 @@ function BranchName({ repo, base }: { repo: string; base: string | null }) {
   return <span className="ellipsis">{base ?? current ?? "…"}</span>;
 }
 
-function BranchMenu({
+/** 新任务从哪个本地分支开始。 */
+function RepoBranchMenu({
   repo,
   selected,
   onPick,
@@ -883,40 +885,10 @@ function BranchMenu({
 }) {
   const t = useT();
   const [branches, setBranches] = useState<string[] | null>(null);
-  const [query, setQuery] = useState("");
   useEffect(() => {
     api.branches(repo).then(setBranches, () => setBranches([]));
   }, [repo]);
-  const q = query.trim().toLowerCase();
-  const list = (branches ?? []).filter((b) => !q || b.toLowerCase().includes(q)).slice(0, 50);
-  const active = selected ?? branches?.[0];
-  return (
-    <Popover onClose={onClose}>
-      <div className="menu-title">{t("newTask.baseBranch")}</div>
-      <div className="menu-search">
-        <Search {...ICON} />
-        <input
-          autoFocus
-          value={query}
-          placeholder={t("newTask.searchBranches")}
-          aria-label={t("newTask.searchBranches")}
-          onChange={(e) => setQuery(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && list[0] && onPick(list[0])}
-        />
-      </div>
-      <div className="menu-list">
-        {branches === null && <div className="menu-empty">…</div>}
-        {list.map((b) => (
-          <button key={b} className="menu-item mono" onClick={() => onPick(b)}>
-            <GitBranch size={12} strokeWidth={1.75} className="dim" />
-            <span className="ellipsis">{b}</span>
-            <span className="grow" />
-            {b === active && <Check size={13} strokeWidth={2} />}
-          </button>
-        ))}
-      </div>
-    </Popover>
-  );
+  return <BranchMenu title={t("newTask.baseBranch")} branches={branches} selected={selected} onPick={onPick} onClose={onClose} />;
 }
 
 /** 本机一个 Agent 都没装：说明要装什么，给出可以复制的安装命令。 */

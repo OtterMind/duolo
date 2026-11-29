@@ -441,7 +441,8 @@ mod tests {
             .output()
             .unwrap();
         assert_eq!(String::from_utf8_lossy(&status.stdout), " M tracked.txt\n?? new.txt\n", "改动照旧没提交");
-        assert_eq!(engine.agent_status(first), AgentStatus::Running, "原来的任务照旧运行");
+        // 分出来要一会儿（Windows 上复制得慢），这期间没输出就算空闲，只要没被结束就行。
+        assert!(engine.agent_status(first).is_live(), "原来的任务照旧运行");
 
         engine.start_agent(engine.writer_key(fork).unwrap()).unwrap();
         let handoff = read_when_written(&task.worktree.join("started-codex"));

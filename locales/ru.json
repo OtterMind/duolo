@@ -948,5 +948,6 @@
   "usage.days": "Текущее окно {n} дн.",
   "usage.week": "Эта неделя",
   "usage.used": "{window}: использовано {percent}%",
-  "usage.usedResets": "{window}: использовано {percent}%, сброс {time}"
+  "usage.usedResets": "{window}: использовано {percent}%, сброс {time}",
+  "changes.binaryShort": "двоичный"
 }

@@ -948,5 +948,6 @@
   "usage.days": "Jendela {n} hari saat ini",
   "usage.week": "Minggu ini",
   "usage.used": "{window}: {percent}% terpakai",
-  "usage.usedResets": "{window}: {percent}% terpakai, diatur ulang {time}"
+  "usage.usedResets": "{window}: {percent}% terpakai, diatur ulang {time}",
+  "changes.binaryShort": "biner"
 }

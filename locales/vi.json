@@ -948,5 +948,6 @@
   "usage.days": "Khung {n} ngày hiện tại",
   "usage.week": "Tuần này",
   "usage.used": "{window}: đã dùng {percent}%",
-  "usage.usedResets": "{window}: đã dùng {percent}%, đặt lại lúc {time}"
+  "usage.usedResets": "{window}: đã dùng {percent}%, đặt lại lúc {time}",
+  "changes.binaryShort": "nhị phân"
 }

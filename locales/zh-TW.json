@@ -948,5 +948,6 @@
   "usage.days": "目前 {n} 天區間",
   "usage.week": "本週",
   "usage.used": "{window}：已用 {percent}%",
-  "usage.usedResets": "{window}：已用 {percent}%，{time} 重置"
+  "usage.usedResets": "{window}：已用 {percent}%，{time} 重置",
+  "changes.binaryShort": "二進位"
 }

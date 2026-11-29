@@ -948,5 +948,6 @@
   "usage.days": "Finestra attuale di {n} giorni",
   "usage.week": "Questa settimana",
   "usage.used": "{window}: {percent}% usato",
-  "usage.usedResets": "{window}: {percent}% usato, si azzera {time}"
+  "usage.usedResets": "{window}: {percent}% usato, si azzera {time}",
+  "changes.binaryShort": "binario"
 }

@@ -948,5 +948,6 @@
   "usage.days": "現在の {n} 日間枠",
   "usage.week": "今週",
   "usage.used": "{window}：{percent}% 使用済み",
-  "usage.usedResets": "{window}：{percent}% 使用済み（{time} にリセット）"
+  "usage.usedResets": "{window}：{percent}% 使用済み（{time} にリセット）",
+  "changes.binaryShort": "バイナリ"
 }

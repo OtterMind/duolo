@@ -948,5 +948,6 @@
   "usage.days": "Janela atual de {n} dias",
   "usage.week": "Esta semana",
   "usage.used": "{window}: {percent}% usado",
-  "usage.usedResets": "{window}: {percent}% usado, reinicia {time}"
+  "usage.usedResets": "{window}: {percent}% usado, reinicia {time}",
+  "changes.binaryShort": "binário"
 }

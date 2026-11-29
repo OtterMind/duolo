@@ -948,5 +948,6 @@
   "usage.days": "Current {n}-day window",
   "usage.week": "Current week",
   "usage.used": "{window}: {percent}% used",
-  "usage.usedResets": "{window}: {percent}% used, resets {time}"
+  "usage.usedResets": "{window}: {percent}% used, resets {time}",
+  "changes.binaryShort": "binary"
 }

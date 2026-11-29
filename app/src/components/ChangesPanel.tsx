@@ -210,7 +210,7 @@ function FileRow({ file, on, comments, onPick }: { file: FileChange; on: boolean
         </span>
         {comments > 0 && <span className="changes-badge">{comments}</span>}
         {file.binary ? (
-          <span className="dim">bin</span>
+          <span className="dim">{t("changes.binaryShort")}</span>
         ) : (
           <span className="changes-count">
             <span className="ins">+{file.insertions}</span> <span className="del">−{file.deletions}</span>

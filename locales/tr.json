@@ -948,5 +948,6 @@
   "usage.days": "Geçerli {n} günlük dönem",
   "usage.week": "Bu hafta",
   "usage.used": "{window}: %{percent} kullanıldı",
-  "usage.usedResets": "{window}: %{percent} kullanıldı, sıfırlanma: {time}"
+  "usage.usedResets": "{window}: %{percent} kullanıldı, sıfırlanma: {time}",
+  "changes.binaryShort": "ikili"
 }

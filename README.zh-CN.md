@@ -2,7 +2,7 @@
 
 <h1 align="center">Duolo</h1>
 
-<p align="center"><b>让你的编程 Agent 像团队一样干活。</b><br>在自己的电脑上并行运行 Claude Code、Codex、OpenCode、pi 和 Grok。一个写，一个审，<br>你在电脑前、手机上或者动动嘴就能指挥。</p>
+<p align="center"><b>让你的编程 Agent 像团队一样干活。</b><br>在你自己的电脑上并行运行 Claude Code、Codex、OpenCode、pi 和 Grok，用的是你已经在付费的订阅。<br>一个写，一个审；你在电脑前、手机上，或者动动嘴就能指挥。<br>Duolo 用 Rust 写成，不是 Electron：安装包约 15 MB，启动快、占内存少，把电脑的力气留给 Agent。</p>
 
 <p align="center">
   <a href="https://github.com/OtterMind/duolo/releases/latest"><img alt="最新版本" src="https://img.shields.io/github/v/release/OtterMind/duolo"></a>

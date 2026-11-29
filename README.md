@@ -2,7 +2,7 @@
 
 <h1 align="center">Duolo</h1>
 
-<p align="center"><b>Your coding agents, working as a team.</b><br>Run Claude Code, Codex, OpenCode, pi and Grok in parallel on your own machine. One writes, another reviews,<br>and you steer from your desk, your phone or your voice.</p>
+<p align="center"><b>Your coding agents, working as a team.</b><br>Run Claude Code, Codex, OpenCode, pi and Grok in parallel on your own machine, with the subscriptions you already pay for.<br>One writes, another reviews, and you steer from your desk, your phone or your voice.<br>Duolo is built in Rust, not Electron: a download of about 15 MB that starts fast and stays light on memory while your agents do the heavy lifting.</p>
 
 <p align="center">
   <a href="https://github.com/OtterMind/duolo/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/OtterMind/duolo"></a>

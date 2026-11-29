@@ -175,6 +175,7 @@ fn write_if_changed(file: &Path, text: &str) -> io::Result<()> {
 }
 
 /// 当命令行用时接上启动它的终端：Windows 的正式版是窗口程序，不接的话输出看不到。其他系统什么也不做。
+#[allow(unsafe_code)]
 pub fn attach_console() {
     #[cfg(windows)]
     // SAFETY: 只是请求接上父进程的控制台，失败（本来就有、或父进程没有）时什么也不变。

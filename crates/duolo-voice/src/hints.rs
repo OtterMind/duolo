@@ -143,7 +143,7 @@ pub(crate) fn fix_names(text: &str, hotwords: &[String]) -> String {
     if names.is_empty() {
         return text.to_string();
     }
-    names.sort_by(|a, b| b.0.len().cmp(&a.0.len()));
+    names.sort_by_key(|n| std::cmp::Reverse(n.0.len()));
     // 文字里的英文、数字段（字节位置）。
     let mut runs = Vec::new();
     let mut start = None;

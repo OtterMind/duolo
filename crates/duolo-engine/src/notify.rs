@@ -156,8 +156,8 @@ mod tests {
     fn quick_work_on_a_new_task_is_announced() {
         let mut w = Watcher::new();
         // 刚建的任务：Agent 只干了两秒就做完了（"干活"还没稳定下来就变成了做完）。
-        let steps = timeline(&[(0, 1_000, NotStarted), (1_250, 3_000, Writing), (3_250, 9_000, Written)]);
-        assert_eq!(run(&mut w, &steps, ALL), vec![(1, Written)]);
+        let steps = timeline(&[(0, 1_000, NotStarted), (1_250, 3_000, Writing), (3_250, 14_000, Written)]);
+        assert_eq!(run(&mut w, &steps), vec![(1, Written)]);
     }
 
     #[test]

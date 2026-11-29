@@ -184,6 +184,10 @@ Speech is recognized by the Duolo server (which passes it to Doubao streaming sp
 - No sign-up: the first time, Duolo gets an anonymous identity from the server and keeps it in `~/.duolo/account.json`. The server limits use per identity per day.
 - Your voice and these hints are sent to the Duolo server and the recognition service. If the server can't be reached, voice input is unavailable and Duolo says why.
 
+## Languages
+
+The app, menus, system permission prompts, error messages, the command line and the terminal UI are available in 14 languages. Duolo follows your system language by default; switch it in Settings (bottom left of the sidebar), and the command line and terminal UI follow. The conventions are in [docs/i18n.md](docs/i18n.md); every new feature has to follow them.
+
 ## Architecture
 
 ```

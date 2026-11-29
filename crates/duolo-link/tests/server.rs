@@ -1,4 +1,5 @@
-//! 和真的服务器走一遍：电脑连上、生成配对码；模拟手机领取配对码、连上转发，加密发 `sync` 和一条命令，收到总览和结果。
+//! 和真的服务器走一遍：电脑连上、生成配对码；模拟手机领取配对码、连上转发，加密发 `sync` 和一条命令，收到总览和结果；
+//! 再经隧道打开电脑本机的网页（本机起一个小网页服务）。
 //!
 //! 要一台本机的服务器（server/，`docker compose up -d` 之后 `pnpm dev`），地址放在 `DUOLO_TEST_SERVER`：
 //!   DUOLO_TEST_SERVER=http://127.0.0.1:8787 cargo test -p duolo-link --test server -- --ignored
@@ -42,6 +43,27 @@ impl Host for FakeHost {
         self.commands.lock().unwrap().push(command);
         CommandResult { ok: true, task: Some(TaskId(7)), error: None }
     }
+    fn localhost_enabled(&self) -> bool {
+        true
+    }
+}
+
+/// 本机的小网页服务：回一次固定的页面。返回端口。
+fn serve_once(page: &'static str) -> u16 {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut request = [0u8; 4096];
+        let _ = stream.read(&mut request);
+        let reply = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}",
+            page.len()
+        );
+        stream.write_all(reply.as_bytes()).unwrap();
+    });
+    port
 }
 
 fn query<'a>(link: &'a str, name: &str) -> &'a str {
@@ -167,6 +189,36 @@ fn pairs_and_talks_through_a_real_server() {
     assert_eq!(host.commands.lock().unwrap().len(), 1, "the command ran once");
     assert_eq!(link.phones().len(), 1);
     assert_eq!(link.phones()[0].name, "Test iPhone");
+
+    // 打开电脑本机的网页：一个有人听的端口、一个没人听的端口，各回一个响应（一段就够）。
+    let port = serve_once("<h1>hello from the desktop</h1>");
+    let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    for (n, (id, port)) in [("h-1", port), ("h-2", closed)].into_iter().enumerate() {
+        let request = json!({ "v": 1, "type": "http_request", "id": id, "port": port, "method": "GET", "path": "/?a=1", "headers": [], "body": "" });
+        send(&mut socket, 10 + n as u32, request);
+    }
+    let mut responses = std::collections::HashMap::new();
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while responses.len() < 2 && Instant::now() < deadline {
+        let Message::Text(text) = socket.read().unwrap() else { continue };
+        let frame: Value = serde_json::from_str(&text).unwrap();
+        if frame["type"] != "message" {
+            continue;
+        }
+        let id = frame["id"].as_str().unwrap();
+        let plaintext =
+            crypto::open(&from_desktop, frame["body"].as_str().unwrap(), &crypto::header(id, &desktop, &me)).unwrap();
+        socket.send(Message::text(json!({ "type": "ack", "ids": [id] }).to_string())).unwrap();
+        let message: Value = serde_json::from_slice(&plaintext).unwrap();
+        if message["type"] == "http_response" {
+            responses.insert(message["id"].as_str().unwrap().to_string(), message);
+        }
+    }
+    let page = &responses["h-1"];
+    assert_eq!(page["status"], 200, "{page}");
+    let body = base64::engine::general_purpose::STANDARD.decode(page["body"].as_str().unwrap()).unwrap();
+    assert_eq!(String::from_utf8(body).unwrap(), "<h1>hello from the desktop</h1>");
+    assert!(responses["h-2"]["error"].as_str().unwrap().starts_with("localhost"), "{}", responses["h-2"]);
 
     // 解除：服务器上删掉，手机的登录随之失效。
     link.unpair(&me).unwrap();

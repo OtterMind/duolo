@@ -748,6 +748,16 @@ pub struct MergedView {
     pub worktree: Option<String>,
 }
 
+/// PR 能合并到哪些分支（见 `duolo_git::PrTarget`）。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PrTargetView {
+    pub remote: String,
+    pub head: String,
+    pub branches: Vec<String>,
+    pub base: String,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PullRequestView {

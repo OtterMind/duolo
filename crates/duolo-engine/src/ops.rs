@@ -10,7 +10,9 @@ use duolo_core::{AgentKey, AgentKind, Command, CommandResult, ProjectId, TaskId,
 use crate::engine::{Closed, Engine, TaskOptions};
 
 // 看改动、合并、提 PR：同样不拿着锁做，见 `changes.rs`。
-pub use crate::changes::{merge_task, pull_request, task_changes, task_diff_text, task_file_diff, MergeResult};
+pub use crate::changes::{
+    merge_task, pr_target, pull_request, task_changes, task_diff_text, task_file_diff, MergeResult,
+};
 
 fn lock(engine: &Mutex<Engine>) -> MutexGuard<'_, Engine> {
     engine.lock().unwrap_or_else(|p| p.into_inner())

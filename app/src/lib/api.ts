@@ -400,6 +400,15 @@ export interface Merged {
   worktree: string | null;
 }
 
+/** PR 能合并到远程的哪些分支，默认哪个。 */
+export interface PrTarget {
+  remote: string;
+  /** 任务所在的分支。 */
+  head: string;
+  branches: string[];
+  base: string;
+}
+
 export interface PullRequest {
   url: string;
   /** 本来就有开着的 PR，只推送了新提交。 */
@@ -597,8 +606,9 @@ export const api = {
   mergeTask: (task: number, message: string, mergeCommit: boolean) =>
     invoke<Merged>("merge_task", { task, message, mergeCommit }),
   /** 提交没提交的改动，推送分支，用 gh 创建 PR。 */
-  createPr: (task: number, message: string, title: string, body: string) =>
-    invoke<PullRequest>("create_pr", { task, message, title, body }),
+  prTarget: (task: number) => invoke<PrTarget>("pr_target", { task }),
+  createPr: (task: number, message: string, title: string, body: string, base: string) =>
+    invoke<PullRequest>("create_pr", { task, message, title, body, base }),
   reveal: (path: string) => invoke<void>("reveal", { path }),
   setDefaultReviewer: (agent: string) => invoke<void>("set_default_reviewer", { agent }),
   setDefaultSurface: (surface: Surface) => invoke<void>("set_default_surface", { surface }),

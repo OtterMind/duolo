@@ -704,7 +704,22 @@ pub async fn merge_task(app: AppHandle, task: u64, message: String, merge_commit
     .await
 }
 
-/// 提交没提交的改动，推送任务的分支，用 `gh` 创建 PR。
+/// PR 能合并到远程的哪些分支、默认哪个。
+#[tauri::command]
+pub async fn pr_target(app: AppHandle, task: u64) -> Res<view::PrTargetView> {
+    blocking(app, move |state| {
+        let target = ops::pr_target(&state.engine, TaskId(task))?;
+        Ok(view::PrTargetView {
+            remote: target.remote,
+            head: target.head,
+            branches: target.branches,
+            base: target.base,
+        })
+    })
+    .await
+}
+
+/// 提交没提交的改动，推送任务的分支，用 `gh` 创建合并到远程 `base` 分支的 PR。
 #[tauri::command]
 pub async fn create_pr(
     app: AppHandle,
@@ -712,9 +727,10 @@ pub async fn create_pr(
     message: String,
     title: String,
     body: String,
+    base: String,
 ) -> Res<view::PullRequestView> {
     blocking(app, move |state| {
-        let pr = ops::pull_request(&state.engine, TaskId(task), &message, &title, &body)?;
+        let pr = ops::pull_request(&state.engine, TaskId(task), &message, &title, &body, Some(&base))?;
         Ok(view::PullRequestView { url: pr.url, existed: pr.existed })
     })
     .await

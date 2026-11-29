@@ -115,6 +115,10 @@ pub enum UserError {
     GhFailed { detail: String },
     #[error("nothing to merge into {base}")]
     NothingToMerge { base: String },
+    #[error("{base} is not a branch on the remote")]
+    PrBaseMissing { base: String },
+    #[error("no commits to open a pull request into {base}")]
+    PrNoCommits { base: String },
     #[error("the task still has uncommitted changes")]
     MergeUncommitted,
     #[error("{base} is not a local branch")]
@@ -191,6 +195,8 @@ impl UserError {
             Self::IssueNotFound { .. } => "issueNotFound",
             Self::GhFailed { .. } => "ghFailed",
             Self::NothingToMerge { .. } => "nothingToMerge",
+            Self::PrBaseMissing { .. } => "prBaseMissing",
+            Self::PrNoCommits { .. } => "prNoCommits",
             Self::MergeUncommitted => "mergeUncommitted",
             Self::MergeBaseMissing { .. } => "mergeBaseMissing",
             Self::MergeNotFastForward { .. } => "mergeNotFastForward",
@@ -264,7 +270,11 @@ impl UserError {
             Self::InvalidBranch { name } | Self::BranchExists { name } => {
                 params.insert("name", name.clone());
             }
-            Self::NothingToMerge { base } | Self::MergeBaseMissing { base } | Self::MergeNotFastForward { base } => {
+            Self::NothingToMerge { base }
+            | Self::MergeBaseMissing { base }
+            | Self::MergeNotFastForward { base }
+            | Self::PrBaseMissing { base }
+            | Self::PrNoCommits { base } => {
                 params.insert("base", base.clone());
             }
             Self::MergeConflict { base, files } => {
@@ -350,6 +360,8 @@ mod tests {
             UserError::IssueNotFound { issue: "#1".into() },
             UserError::GhFailed { detail: "d".into() },
             UserError::NothingToMerge { base: "b".into() },
+            UserError::PrBaseMissing { base: "b".into() },
+            UserError::PrNoCommits { base: "b".into() },
             UserError::MergeUncommitted,
             UserError::MergeBaseMissing { base: "b".into() },
             UserError::MergeNotFastForward { base: "b".into() },

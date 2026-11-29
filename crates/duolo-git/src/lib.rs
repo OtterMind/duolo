@@ -16,7 +16,7 @@ mod merge;
 pub use changes::{
     changed_files, diff_text, file_diff, ChangeKind, Changes, DiffLine, FileChange, FileDiff, Hunk, LineKind,
 };
-pub use github::{create_pull_request, PullRequest, PullRequestDraft};
+pub use github::{create_pull_request, pr_target, PrTarget, PullRequest, PullRequestDraft};
 pub use merge::{commit_changes, merge_into_base, Merged};
 
 /// 这些变量会让 git 不管 `-C` 指的是哪里，去操作别的仓库。从 git 钩子或别名里启动 Duolo 时会继承到。

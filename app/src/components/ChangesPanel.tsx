@@ -2,7 +2,16 @@ import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "
 import { FileMinus2, FilePen, FilePlus2, FileSymlink, GitMerge, GitPullRequest, Plus, RefreshCw, Trash2, X } from "lucide-react";
 
 import { errorMessage, useT } from "../i18n";
-import { api, type Changes, type DiffLine, type FileChange, type FileDiff, type LineComment, type Task } from "../lib/api";
+import {
+  api,
+  type Changes,
+  type DiffLine,
+  type FileChange,
+  type FileDiff,
+  type LineComment,
+  type PrTarget,
+  type Task,
+} from "../lib/api";
 import { writerOf } from "../lib/format";
 import { useModalFocus } from "../lib/modal";
 import { matches } from "../lib/platform";
@@ -537,15 +546,33 @@ function PrDialog({ task, uncommitted, onDone }: { task: Task; uncommitted: bool
   const [message, setMessage] = useState(() => defaultMessage(task));
   const [title, setTitle] = useState(() => defaultMessage(task));
   const [body, setBody] = useState(() => defaultPrBody(task));
+  // 合并到远程的哪个分支：默认值和可选的分支要问远程，几秒。
+  const [target, setTarget] = useState<PrTarget | null>(null);
+  const [base, setBase] = useState("");
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<{ url: string; existed: boolean } | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    api.prTarget(task.id).then(
+      (found) => {
+        if (!alive) return;
+        setTarget(found);
+        setBase((b) => b || found.base);
+      },
+      (err) => alive && setError(errorMessage(t, err)),
+    );
+    return () => {
+      alive = false;
+    };
+  }, [task.id]);
 
   const run = async () => {
     setRunning(true);
     setError(null);
     try {
-      setDone(await api.createPr(task.id, message.trim() || defaultMessage(task), title.trim(), body));
+      setDone(await api.createPr(task.id, message.trim() || defaultMessage(task), title.trim(), body, base.trim()));
     } catch (err) {
       setError(errorMessage(t, err));
     } finally {
@@ -580,7 +607,21 @@ function PrDialog({ task, uncommitted, onDone }: { task: Task; uncommitted: bool
   }
   return (
     <Dialog title={t("changes.prTitle")} onDone={onDone}>
-      <p>{t("changes.prBody", { branch: task.branch, base: task.base })}</p>
+      <p>{t("changes.prBody", { branch: task.branch, base: base.trim() || "…" })}</p>
+      <label className="changes-field">
+        <span className="handoff-label">{t("changes.prFieldBase")}</span>
+        <input
+          className="text-input mono"
+          list="pr-bases"
+          value={base}
+          disabled={!target}
+          placeholder={target ? "" : t("changes.loading")}
+          onChange={(e) => setBase(e.target.value)}
+        />
+        <datalist id="pr-bases">
+          {target?.branches.map((b) => <option key={b} value={b} />)}
+        </datalist>
+      </label>
       <label className="changes-field">
         <span className="handoff-label">{t("changes.prFieldTitle")}</span>
         <input className="text-input" value={title} onChange={(e) => setTitle(e.target.value)} />
@@ -595,7 +636,7 @@ function PrDialog({ task, uncommitted, onDone }: { task: Task; uncommitted: bool
         <button className="btn" onClick={onDone}>
           {t("common.cancel")}
         </button>
-        <button className="btn primary" disabled={running || !title.trim()} onClick={() => void run()}>
+        <button className="btn primary" disabled={running || !title.trim() || !base.trim()} onClick={() => void run()}>
           {running ? t("common.pleaseWait") : t("changes.prAction")}
         </button>
       </div>

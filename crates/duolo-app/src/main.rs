@@ -287,6 +287,7 @@ fn main() {
             commands::file_diff,
             commands::send_comments,
             commands::merge_task,
+            commands::pr_target,
             commands::create_pr,
             commands::reveal,
             commands::open_terminal,

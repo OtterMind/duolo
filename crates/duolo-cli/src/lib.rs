@@ -99,6 +99,8 @@ enum Cmd {
         body: Option<String>,
         #[arg(short, long)]
         message: Option<String>,
+        #[arg(long)]
+        base: Option<String>,
     },
     Doctor,
     #[command(subcommand, disable_help_subcommand = true, disable_help_flag = true)]
@@ -281,6 +283,7 @@ fn localized_command() -> clap::Command {
                 .mut_arg("title", |a| a.help(t("cli.help.prTitle")))
                 .mut_arg("body", |a| a.help(t("cli.help.prBody")))
                 .mut_arg("message", |a| a.help(t("cli.help.commitMessage")))
+                .mut_arg("base", |a| a.help(t("cli.help.prBase")))
         })
         .mut_subcommand("doctor", |c| c.about(t("cli.help.doctor")))
         .mut_subcommand("automation", |c| {
@@ -605,14 +608,11 @@ fn run(cli: Cli) -> Result<()> {
             println!("  {}", tf("cli.mergedHint", &[("id", &id)]));
             Ok(())
         }
-        Some(Cmd::Pr { task, title, body, message }) => {
+        Some(Cmd::Pr { task, title, body, message, base }) => {
             let engine = open_engine(paths)?;
             let id = task_arg(&engine, &cwd, task)?;
-            let (default_title, default_body) = {
-                let t = engine.state().task(id).ok_or(UserError::TaskNotFound)?;
-                (t.title.clone(), t.prompt.clone())
-            };
             let engine = Mutex::new(engine);
+            let (default_title, default_body) = duolo_engine::changes::default_pr_text(&engine, id)?;
             let message = match message {
                 Some(m) => m,
                 None => duolo_engine::changes::default_commit_message(&engine, id)?,
@@ -623,6 +623,7 @@ fn run(cli: Cli) -> Result<()> {
                 &message,
                 &title.unwrap_or(default_title),
                 &body.unwrap_or(default_body),
+                base.as_deref(),
             )?;
             let key = if pr.existed { "cli.prExisted" } else { "cli.prCreated" };
             println!("{}", tf(key, &[("url", &pr.url)]));

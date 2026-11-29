@@ -1,10 +1,11 @@
-//! 系统通知的规则：任务的状态怎么变了才提醒用户，不依赖界面，桌面应用每次生成快照后调用。
+//! 提醒的规则：任务的状态怎么变了才提醒用户。电脑上的系统通知和手机推送用同一套规则，只是渠道不同
+//! （电脑上正在看这个任务时不弹，手机开着应用时服务器不推）。不依赖界面和网络，桌面应用每次生成快照后调用。
 //!
 //! 输入是列表上显示的状态（[`TaskState`]，由 Agent 自己报告的状态和审阅结果推导，不认屏幕上的字）。
 //! 要克制、不打扰：
 //! - 状态要稳定一会儿才算数，短暂变化又回来（Agent 重绘、两次工具调用之间）不提醒；
+//!   "做完了"等得久一些：写完马上开始审阅的，只在审完时提醒一次；
 //! - 只在"在干活"之后变成"等你处理 / 做完了 / 出错"时提醒，刚打开 Duolo 时已经是这样的不提醒；
-//! - 用户正在看这个任务（窗口在前台、任务在右侧显示）时不提醒；
 //! - 同一个任务的同一类提醒，短时间内只发一次。
 
 use std::collections::HashMap;
@@ -12,9 +13,9 @@ use std::collections::HashMap;
 use duolo_core::wire::TaskState;
 
 /// 等你处理、出错要稳定多久才提醒（毫秒）。Agent 自己报告的状态很少抖动，等得短一些。
-const SETTLE_ATTENTION_MS: u64 = 1_500;
-/// 做完了要稳定多久才提醒（毫秒）：一轮里两次调用之间也可能短暂空闲。
-const SETTLE_DONE_MS: u64 = 3_000;
+const SETTLE_ATTENTION_MS: u64 = 2_000;
+/// 做完了要稳定多久才提醒（毫秒）：一轮里两次调用之间会短暂空闲，写完也常常马上开始审阅。
+const SETTLE_DONE_MS: u64 = 8_000;
 /// 同一个任务的同一类提醒，多久之内不再发（毫秒）。
 pub const COOLDOWN_MS: u64 = 60_000;
 
@@ -27,23 +28,12 @@ pub enum NoticeKind {
     Done,
 }
 
-/// 要发的一条提醒。文案由调用方按 `state` 翻译（`notify.<state>`）。
+/// 要发的一条提醒。文案由各个渠道按 `state` 写。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Notice {
     pub task: u64,
     pub state: TaskState,
     pub kind: NoticeKind,
-}
-
-/// 这次判断时的环境。
-#[derive(Debug, Clone, Copy)]
-pub struct Context<'a> {
-    /// 用户正在看的任务（窗口在前台时，右侧显示的那些）；窗口不在前台时为空。
-    pub viewing: &'a [u64],
-    /// 设置里开着"等你处理"。
-    pub needs_you: bool,
-    /// 设置里开着"做完了"。
-    pub done: bool,
 }
 
 /// 从 `from` 稳定地变成 `to` 时要不要提醒、算哪一类。
@@ -55,7 +45,8 @@ pub fn notice_kind(from: TaskState, to: TaskState) -> Option<NoticeKind> {
         (Writing | Reviewing | NeedsYou, Crashed) => Some(NoticeKind::NeedsYou),
         (Reviewing, ReviewFailed) => Some(NoticeKind::NeedsYou),
         (Writing, Written) => Some(NoticeKind::Done),
-        (Reviewing, Passed | Issues | Reviewed) => Some(NoticeKind::Done),
+        // 写完还没稳定就开始审阅的，稳定的状态还是"在写"，审完时照样算。
+        (Reviewing | Writing, Passed | Issues | Reviewed) => Some(NoticeKind::Done),
         _ => None,
     }
 }
@@ -88,9 +79,9 @@ impl Watcher {
         Self::default()
     }
 
-    /// 看一遍所有任务现在的状态（`now` 是单调递增的毫秒数），返回要发的提醒。
+    /// 看一遍所有任务现在的状态（`now` 是单调递增的毫秒数），返回该提醒的变化。
     /// 不在 `tasks` 里的任务（已经关了）忘掉。
-    pub fn observe(&mut self, now: u64, tasks: &[(u64, TaskState)], cx: Context<'_>) -> Vec<Notice> {
+    pub fn observe(&mut self, now: u64, tasks: &[(u64, TaskState)]) -> Vec<Notice> {
         self.tasks.retain(|id, _| tasks.iter().any(|(t, _)| t == id));
         let mut notices = Vec::new();
         for &(id, state) in tasks {
@@ -116,13 +107,6 @@ impl Watcher {
             let from = std::mem::replace(&mut track.stable, state);
             track.pending = None;
             let Some(kind) = notice_kind(from, state) else { continue };
-            let enabled = match kind {
-                NoticeKind::NeedsYou => cx.needs_you,
-                NoticeKind::Done => cx.done,
-            };
-            if !enabled || cx.viewing.contains(&id) {
-                continue;
-            }
             if track.sent.get(&kind).is_some_and(|&at| now.saturating_sub(at) < COOLDOWN_MS) {
                 continue;
             }
@@ -143,15 +127,9 @@ mod tests {
     use super::*;
     use TaskState::*;
 
-    const ALL: Context<'static> = Context { viewing: &[], needs_you: true, done: true };
-
     /// 按时间依次喂状态，收集发出的提醒。
-    fn run(watcher: &mut Watcher, steps: &[(u64, TaskState)], cx: Context<'_>) -> Vec<(u64, TaskState)> {
-        steps
-            .iter()
-            .flat_map(|&(at, state)| watcher.observe(at, &[(1, state)], cx))
-            .map(|n| (n.task, n.state))
-            .collect()
+    fn run(watcher: &mut Watcher, steps: &[(u64, TaskState)]) -> Vec<(u64, TaskState)> {
+        steps.iter().flat_map(|&(at, state)| watcher.observe(at, &[(1, state)])).map(|n| (n.task, n.state)).collect()
     }
 
     /// 每 250ms 一次快照：从 `from` 毫秒到 `to` 毫秒都是 `state`。
@@ -166,42 +144,54 @@ mod tests {
     #[test]
     fn finished_work_is_announced_once_it_settles() {
         let mut w = Watcher::new();
-        let steps = timeline(&[(0, 5_000, Writing), (5_250, 7_000, Written)]);
-        assert!(run(&mut w, &steps, ALL).is_empty(), "not settled yet");
-        let steps = hold(7_250, 9_000, Written);
-        assert_eq!(run(&mut w, &steps, ALL), vec![(1, Written)], "exactly once");
+        let steps = timeline(&[(0, 5_000, Writing), (5_250, 12_000, Written)]);
+        assert!(run(&mut w, &steps).is_empty(), "not settled yet");
+        let steps = hold(13_250, 20_000, Written);
+        assert_eq!(run(&mut w, &steps), vec![(1, Written)], "exactly once");
     }
 
     #[test]
     fn asking_for_you_is_announced_quickly() {
         let mut w = Watcher::new();
-        let steps = timeline(&[(0, 1_000, Writing), (1_250, 3_000, NeedsYou)]);
-        let notices: Vec<_> = steps.iter().flat_map(|&(at, s)| w.observe(at, &[(1, s)], ALL)).collect();
+        let steps = timeline(&[(0, 1_000, Writing), (1_250, 3_500, NeedsYou)]);
+        let notices: Vec<_> = steps.iter().flat_map(|&(at, s)| w.observe(at, &[(1, s)])).collect();
         assert_eq!(notices.len(), 1);
         assert_eq!(notices[0].kind, NoticeKind::NeedsYou);
     }
 
     #[test]
+    fn a_review_right_after_writing_is_announced_once_when_it_ends() {
+        let mut w = Watcher::new();
+        let steps = timeline(&[
+            (0, 5_000, Writing),
+            (5_250, 7_000, Written),
+            (7_250, 60_000, Reviewing),
+            (60_250, 70_000, Passed),
+        ]);
+        assert_eq!(run(&mut w, &steps), vec![(1, Passed)]);
+    }
+
+    #[test]
     fn flicker_is_ignored() {
         let mut w = Watcher::new();
-        // 一轮里短暂空闲两秒又接着干，等你确认只闪了一下。
+        // 一轮里短暂空闲几秒又接着干，等你确认只闪了一下。
         let steps = timeline(&[
             (0, 2_000, Writing),
-            (2_250, 4_000, Written),
-            (4_250, 6_000, Writing),
-            (6_250, 7_000, NeedsYou),
-            (7_250, 9_000, Writing),
+            (2_250, 6_000, Written),
+            (6_250, 8_000, Writing),
+            (8_250, 9_500, NeedsYou),
+            (9_750, 12_000, Writing),
         ]);
-        assert!(run(&mut w, &steps, ALL).is_empty());
+        assert!(run(&mut w, &steps).is_empty());
     }
 
     #[test]
     fn what_was_already_there_at_startup_is_not_announced() {
         let mut w = Watcher::new();
         let steps = timeline(&[(0, 10_000, NeedsYou)]);
-        assert!(run(&mut w, &steps, ALL).is_empty());
+        assert!(run(&mut w, &steps).is_empty());
         // 刚建的任务也一样。
-        assert!(w.observe(10_250, &[(1, NeedsYou), (2, Written)], ALL).is_empty());
+        assert!(w.observe(10_250, &[(1, NeedsYou), (2, Written)]).is_empty());
     }
 
     #[test]
@@ -211,6 +201,7 @@ mod tests {
             (Reviewing, Passed, Some(NoticeKind::Done)),
             (Reviewing, Issues, Some(NoticeKind::Done)),
             (Reviewing, Reviewed, Some(NoticeKind::Done)),
+            (Writing, Passed, Some(NoticeKind::Done)),
             (Reviewing, ReviewFailed, Some(NoticeKind::NeedsYou)),
             (Writing, Crashed, Some(NoticeKind::NeedsYou)),
             (Written, NeedsYou, Some(NoticeKind::NeedsYou)),
@@ -228,56 +219,31 @@ mod tests {
     }
 
     #[test]
-    fn nothing_while_you_are_looking_at_the_task() {
-        let mut w = Watcher::new();
-        let viewing = Context { viewing: &[1], ..ALL };
-        let steps = timeline(&[(0, 1_000, Writing), (1_250, 6_000, Written)]);
-        assert!(run(&mut w, &steps, viewing).is_empty());
-        // 看的是别的任务时照常提醒。
-        let mut w = Watcher::new();
-        let other = Context { viewing: &[2], ..ALL };
-        assert_eq!(run(&mut w, &steps, other), vec![(1, Written)]);
-    }
-
-    #[test]
-    fn each_kind_can_be_turned_off() {
-        let steps = timeline(&[(0, 1_000, Writing), (1_250, 6_000, Written)]);
-        let mut w = Watcher::new();
-        assert!(run(&mut w, &steps, Context { done: false, ..ALL }).is_empty());
-        let mut w = Watcher::new();
-        assert_eq!(run(&mut w, &steps, Context { needs_you: false, ..ALL }), vec![(1, Written)]);
-
-        let steps = timeline(&[(0, 1_000, Writing), (1_250, 6_000, NeedsYou)]);
-        let mut w = Watcher::new();
-        assert!(run(&mut w, &steps, Context { needs_you: false, ..ALL }).is_empty());
-    }
-
-    #[test]
     fn the_same_kind_is_not_repeated_within_the_cooldown() {
         let mut w = Watcher::new();
         let steps = timeline(&[
             (0, 1_000, Writing),
-            (1_250, 6_000, Written),
-            (6_250, 10_000, Writing),
-            (10_250, 15_000, Written),
+            (1_250, 10_000, Written),
+            (10_250, 14_000, Writing),
+            (14_250, 24_000, Written),
             // 等你确认是另一类，照常提醒。
-            (15_250, 20_000, Writing),
-            (20_250, 25_000, NeedsYou),
+            (24_250, 28_000, Writing),
+            (28_250, 32_000, NeedsYou),
             // 过了冷却时间又做完了。
-            (25_250, 80_000, Writing),
-            (80_250, 85_000, Written),
+            (32_250, 80_000, Writing),
+            (80_250, 90_000, Written),
         ]);
-        assert_eq!(run(&mut w, &steps, ALL), vec![(1, Written), (1, NeedsYou), (1, Written)]);
+        assert_eq!(run(&mut w, &steps), vec![(1, Written), (1, NeedsYou), (1, Written)]);
     }
 
     #[test]
     fn closed_tasks_are_forgotten() {
         let mut w = Watcher::new();
-        w.observe(0, &[(1, Writing)], ALL);
-        w.observe(250, &[], ALL);
+        w.observe(0, &[(1, Writing)]);
+        w.observe(250, &[]);
         // 同一个编号再出现当作新任务，不提醒。
-        assert!(w.observe(5_000, &[(1, Written)], ALL).is_empty());
-        assert!(w.observe(10_000, &[(1, Written)], ALL).is_empty());
+        assert!(w.observe(5_000, &[(1, Written)]).is_empty());
+        assert!(w.observe(20_000, &[(1, Written)]).is_empty());
     }
 
     #[test]

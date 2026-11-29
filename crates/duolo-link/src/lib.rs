@@ -23,7 +23,7 @@ use std::sync::{mpsc, Arc, Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
-use duolo_core::wire::{DesktopMessage, Notice, Overview, TaskState};
+use duolo_core::wire::{DesktopMessage, Notice, Overview};
 use duolo_core::{Account, Paths, TaskEvent};
 use serde::Serialize;
 
@@ -120,8 +120,6 @@ struct Shared {
     /// 最近一次发出的总览（不算 `rev`），变了才加 `rev`。
     overview: Option<Overview>,
     rev: u64,
-    /// 什么时候提醒手机。
-    watch: notify::Watch,
 }
 
 pub(crate) fn now_ms() -> u64 {
@@ -153,7 +151,6 @@ impl Link {
             out: None,
             overview: None,
             rev: now_ms(),
-            watch: notify::Watch::default(),
         };
         let link = Self {
             inner: Arc::new(Inner {
@@ -269,14 +266,9 @@ impl Link {
         let _ = out.send(frame.to_string());
     }
 
-    /// 看一眼任务的状态，返回该提醒手机的任务（规则见 [`notify`]）。没有配对的手机时也照样跟着，只是不返回。
-    pub fn watch(&self, tasks: &[(duolo_core::TaskId, TaskState)]) -> Vec<(duolo_core::TaskId, TaskState)> {
-        let mut shared = self.shared();
-        let due = shared.watch.observe(tasks, now_ms());
-        if self.inner.options.server.is_empty() || shared.saved.phones.is_empty() {
-            return Vec::new();
-        }
-        due
+    /// 有没有配好对的手机（没有时不用写推送的内容）。
+    pub fn has_phones(&self) -> bool {
+        !self.inner.options.server.is_empty() && !self.shared().saved.phones.is_empty()
     }
 
     /// 给不在线的手机发推送通知（在后台线程里请求服务器，不挡住调用方）。在线的手机开着应用，已经看到了。

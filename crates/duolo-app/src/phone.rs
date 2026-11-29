@@ -139,17 +139,13 @@ impl AppHost {
 }
 
 /// 快照里每个任务的状态，给 `Link::watch` 判断要不要提醒手机。
-pub fn task_states(snapshot: &Snapshot) -> Vec<(TaskId, TaskState)> {
-    snapshot.projects.iter().flat_map(|p| p.tasks.iter().map(|t| (TaskId(t.id), t.state))).collect()
-}
-
 /// 要提醒手机的任务写成通知：在等的提示、审阅的结论，或者最后一句话。
-pub fn notices(engine: &mut Engine, snapshot: &Snapshot, due: &[(TaskId, TaskState)]) -> Vec<Notice> {
+pub fn notices(engine: &mut Engine, snapshot: &Snapshot, due: &[duolo_engine::notify::Notice]) -> Vec<Notice> {
     let mut out = Vec::new();
     for project in &snapshot.projects {
         for task in &project.tasks {
             let id = TaskId(task.id);
-            let Some(&(_, state)) = due.iter().find(|(t, _)| *t == id) else { continue };
+            let Some(state) = due.iter().find(|n| n.task == task.id).map(|n| n.state) else { continue };
             let digest = engine.digest(id);
             let review = task.review.as_ref();
             let text = match state {

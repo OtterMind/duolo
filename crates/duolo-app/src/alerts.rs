@@ -1,5 +1,6 @@
-//! 系统通知和 Dock 图标上的数字：每次生成快照后看一遍任务的状态（规则在 `duolo_engine::notify`），
-//! 该提醒的发系统通知（`platform::notify`）。点了通知打开 Duolo、切到那个任务（界面收 `open-task`）。
+//! 提醒：每次生成快照后按 `duolo_engine::notify` 的规则看出该提醒的变化，交给两个渠道——这里的系统通知
+//! （`platform::notify`，用户正在看这个任务、设置里关了的不弹）和手机推送（`duolo_link`，手机开着应用时服务器不推）。
+//! 还有 Dock 图标上的数字。点了通知打开 Duolo、切到那个任务（界面收 `open-task`）。
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
@@ -7,7 +8,7 @@ use std::time::Instant;
 
 use duolo_core::wire::TaskState;
 use duolo_core::Settings;
-use duolo_engine::notify::{self, Context, Watcher};
+use duolo_engine::notify::{self, Notice, NoticeKind, Watcher};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -71,10 +72,15 @@ impl Alerts {
         self.focused.store(focused, Ordering::Relaxed);
     }
 
-    /// 看一遍新快照：该提醒的发通知，图标上的数字变了就更新。
-    pub fn check(&self, app: &AppHandle, snapshot: &Snapshot) {
-        let tasks: Vec<&TaskView> = snapshot.projects.iter().flat_map(|p| &p.tasks).collect();
-        let states: Vec<(u64, TaskState)> = tasks.iter().map(|t| (t.id, t.state)).collect();
+    /// 看一遍新快照，返回该提醒的变化（两个渠道共用，见 [`Alerts::show`]）。
+    pub fn observe(&self, snapshot: &Snapshot) -> Vec<Notice> {
+        let states: Vec<(u64, TaskState)> = tasks(snapshot).map(|t| (t.id, t.state)).collect();
+        let now = self.started.elapsed().as_millis() as u64;
+        self.watcher.lock().unwrap_or_else(|p| p.into_inner()).observe(now, &states)
+    }
+
+    /// 电脑上的渠道：发系统通知（用户正在看这个任务、设置里关了这一类的不发），更新图标上的数字。
+    pub fn show(&self, app: &AppHandle, snapshot: &Snapshot, notices: &[Notice]) {
         // 窗口不在前台（隐藏、最小化、切到别的程序）时谁也没在看。
         let viewing = if self.focused.load(Ordering::Relaxed) {
             self.viewing.lock().map(|v| v.clone()).unwrap_or_default()
@@ -82,15 +88,20 @@ impl Alerts {
             Vec::new()
         };
         let prefs = self.prefs();
-        let cx = Context { viewing: &viewing, needs_you: prefs.needs_you, done: prefs.done };
-        let now = self.started.elapsed().as_millis() as u64;
-        let notices = self.watcher.lock().unwrap_or_else(|p| p.into_inner()).observe(now, &states, cx);
         let app_id = app.config().identifier.clone();
         for notice in notices {
-            let Some(task) = tasks.iter().find(|t| t.id == notice.task) else { continue };
+            let enabled = match notice.kind {
+                NoticeKind::NeedsYou => prefs.needs_you,
+                NoticeKind::Done => prefs.done,
+            };
+            if !enabled || viewing.contains(&notice.task) {
+                continue;
+            }
+            let Some(task) = tasks(snapshot).find(|t| t.id == notice.task) else { continue };
             let title = if task.untitled { duolo_core::t("task.untitled") } else { task.title.clone() };
             crate::platform::notify(&app_id, task.id, &title, &body(task, notice.state));
         }
+        let states: Vec<(u64, TaskState)> = tasks(snapshot).map(|t| (t.id, t.state)).collect();
         let count = notify::badge_count(&states);
         if self.badge.swap(count, Ordering::Relaxed) != count {
             if let Some(window) = app.get_webview_window("main") {
@@ -98,6 +109,10 @@ impl Alerts {
             }
         }
     }
+}
+
+fn tasks(snapshot: &Snapshot) -> impl Iterator<Item = &TaskView> {
+    snapshot.projects.iter().flat_map(|p| &p.tasks)
 }
 
 /// 通知的正文：谁、发生了什么。

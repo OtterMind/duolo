@@ -446,7 +446,7 @@ fn spawn_snapshot_loop(app: AppHandle) {
         loop {
             let state = app.state::<AppState>();
             let link = state.link.get();
-            let (snapshot, events, overview, notices) = {
+            let (snapshot, events, overview, due, pushes) = {
                 let mut engine = state.engine();
                 // `duolo new`、终端界面可能刚改过任务。
                 engine.sync();
@@ -457,13 +457,19 @@ fn spawn_snapshot_loop(app: AppHandle) {
                 let overview = link
                     .filter(|(link, _)| link.wants_updates())
                     .map(|(_, host)| host.overview(&mut engine, &snapshot));
-                // 任务在等你、做完了：提醒不在线的手机（推送通知，规则见 `duolo_link::notify`）。
-                let due = link.map(|(link, _)| link.watch(&phone::task_states(&snapshot))).unwrap_or_default();
-                let notices = if due.is_empty() { Vec::new() } else { phone::notices(&mut engine, &snapshot, &due) };
-                (snapshot, events, overview, notices)
+                // 任务在等你、做完了（规则见 `duolo_engine::notify`）：电脑上弹系统通知，手机上推送。
+                let due = state.alerts.observe(&snapshot);
+                let pushes = match link {
+                    Some((link, _)) if !due.is_empty() && link.has_phones() => {
+                        phone::notices(&mut engine, &snapshot, &due)
+                    }
+                    _ => Vec::new(),
+                };
+                (snapshot, events, overview, due, pushes)
             };
+            state.alerts.show(&app, &snapshot, &due);
             if let Some((link, _)) = link {
-                link.notify(notices);
+                link.notify(pushes);
             }
             // 任务的事件流（对话、工具调用、状态、等你选……），手机端也用它。
             if let (Some((link, _)), Some(overview)) = (link, overview) {
@@ -472,7 +478,6 @@ fn spawn_snapshot_loop(app: AppHandle) {
             if !events.is_empty() {
                 let _ = app.emit("task-events", &events);
             }
-            state.alerts.check(&app, &snapshot);
             if last.as_ref() != Some(&snapshot) {
                 let _ = app.emit("snapshot", &snapshot);
                 last = Some(snapshot);

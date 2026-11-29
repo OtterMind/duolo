@@ -124,7 +124,8 @@ fn claude_credentials(at: &Where) -> Option<Value> {
 }
 
 /// Claude Code 在钥匙串里的服务名：默认账号是 `Claude Code-credentials`；设了 `CLAUDE_CONFIG_DIR` 时
-/// 后面加上 `-` 和这个路径 SHA-256 的前 8 位十六进制（Claude Code 2.1 的规则）。
+/// 后面加上 `-` 和这个路径 SHA-256 的前 8 位十六进制（Claude Code 2.1 的规则）。只有 macOS 有钥匙串。
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) fn claude_keychain_service(explicit: Option<&Path>) -> String {
     use sha2::{Digest, Sha256};
     match explicit {

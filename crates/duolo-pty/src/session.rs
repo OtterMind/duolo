@@ -182,6 +182,9 @@ impl Session {
         cmd.env("PWD", &spec.cwd);
         cmd.env("TERM", "xterm-256color");
         cmd.env("COLORTERM", "truecolor");
+        if let Some(path) = duolo_core::process::search_path() {
+            cmd.env("PATH", path);
+        }
         for key in &spec.env_remove {
             cmd.env_remove(key);
         }

@@ -27,4 +27,6 @@
 - 桌面界面在 `app/`，只通过 `src/lib/api.ts` 调用后端；后端命令在 `crates/duolo-app/src/commands.rs`，只做参数转换。
   发给界面的数据结构在 `view.rs`，与 `api.ts` 的类型保持一致。
 - 提交前运行：`cd app && pnpm build`（类型检查），以及 `cargo fmt --all && cargo clippy --all-targets -- -D warnings && cargo test --workspace`。
+- **在 Duolo 的任务里运行时（环境变量里有 `DUOLO_TASK_ID`），不要自己退出或重启 Duolo**：你是 Duolo 的子进程，
+  Duolo 一退出你就跟着结束，对话接不回来，新打开的 Duolo 也可能缺 PATH。构建好之后告诉用户，让用户自己重启。
 - `README.md`（英文，默认）和 `README.zh-CN.md`（中文）内容一致，改一个要同时改另一个；`server/` 下的两份也一样。

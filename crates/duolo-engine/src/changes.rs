@@ -7,7 +7,7 @@ use std::sync::{Mutex, MutexGuard};
 
 use anyhow::Result;
 use duolo_core::{TaskId, UserError};
-use duolo_git::{Changes, FileDiff, Merged, PullRequest, PullRequestDraft};
+use duolo_git::{Changes, FileDiff, Merged, PrTarget, PullRequest, PullRequestDraft};
 
 use crate::engine::Engine;
 
@@ -71,9 +71,38 @@ pub fn merge_task(engine: &Mutex<Engine>, id: TaskId, message: &str, merge_commi
     Ok(MergeResult { merged, committed })
 }
 
-/// 先用 `message` 提交没提交的改动，推送任务的分支，用 `gh` 创建 PR。
-pub fn pull_request(engine: &Mutex<Engine>, id: TaskId, message: &str, title: &str, body: &str) -> Result<PullRequest> {
+/// PR 能合并到远程的哪些分支、默认哪个（要问远程，几秒）。
+pub fn pr_target(engine: &Mutex<Engine>, id: TaskId) -> Result<PrTarget> {
     let (worktree, base) = task_place(engine, id)?;
+    duolo_git::pr_target(&worktree, &base)
+}
+
+/// 没给提交信息时用的 PR 标题和说明：从 issue 建的用 issue 的完整标题、只关联 issue
+/// （需求里还有写给 Agent 的话，不该贴进 PR）；否则是任务的标题和需求。
+pub fn default_pr_text(engine: &Mutex<Engine>, id: TaskId) -> Result<(String, String)> {
+    let engine = lock(engine);
+    let task = engine.state().task(id).ok_or(UserError::TaskNotFound)?;
+    Ok(match &task.issue {
+        Some(issue) => (issue.title.clone(), format!("Fixes {}", issue.url)),
+        None => (task.title.clone(), task.prompt.clone()),
+    })
+}
+
+/// 先用 `message` 提交没提交的改动，推送任务的分支，用 `gh` 创建合并到远程 `base` 分支的 PR；
+/// `base` 为 None 时用 [`pr_target`] 默认的。
+pub fn pull_request(
+    engine: &Mutex<Engine>,
+    id: TaskId,
+    message: &str,
+    title: &str,
+    body: &str,
+    base: Option<&str>,
+) -> Result<PullRequest> {
+    let (worktree, task_base) = task_place(engine, id)?;
+    let base = match base {
+        Some(base) => base.to_string(),
+        None => duolo_git::pr_target(&worktree, &task_base)?.base,
+    };
     duolo_git::commit_changes(&worktree, message)?;
     let draft = PullRequestDraft { title: title.to_string(), body: body.to_string(), base };
     duolo_git::create_pull_request(&worktree, &draft)

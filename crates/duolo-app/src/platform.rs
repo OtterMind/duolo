@@ -174,7 +174,42 @@ fn write_if_changed(file: &Path, text: &str) -> io::Result<()> {
     std::fs::write(file, text)
 }
 
+/// macOS 上桌面版原来的 Bundle ID：和 iOS 应用重名，系统不给它发通知，所以改成了 tauri.macos.conf.json 里的。
+#[cfg(target_os = "macos")]
+const OLD_BUNDLE_ID: &str = "io.duolo.app";
+
+/// 界面的本地设置（WebKit 的存储：侧边栏宽度、分屏、终端字号等）和窗口大小按 Bundle ID 存放。
+/// 第一次用新的 Bundle ID 启动时，从旧位置复制过来；新位置已经有了就什么也不做。旧的留着不删。
+#[cfg(target_os = "macos")]
+pub fn migrate_bundle_id(new_id: &str) {
+    let library = duolo_core::process::home_dir().join("Library");
+    for dir in ["WebKit", "Application Support"] {
+        let (old, new) = (library.join(dir).join(OLD_BUNDLE_ID), library.join(dir).join(new_id));
+        if old.is_dir() && !new.exists() {
+            if let Err(err) = copy_dir(&old, &new) {
+                eprintln!("cannot copy {} to {}: {err}", old.display(), new.display());
+            }
+        }
+    }
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn copy_dir(from: &Path, to: &Path) -> io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_dir(&entry.path(), &target)?;
+        } else {
+            std::fs::copy(entry.path(), &target)?;
+        }
+    }
+    Ok(())
+}
+
 /// 当命令行用时接上启动它的终端：Windows 的正式版是窗口程序，不接的话输出看不到。其他系统什么也不做。
+#[allow(unsafe_code)]
 pub fn attach_console() {
     #[cfg(windows)]
     // SAFETY: 只是请求接上父进程的控制台，失败（本来就有、或父进程没有）时什么也不变。
@@ -448,6 +483,23 @@ mod mac_notify {
             Ok(_) => NotifyPermission::Granted,
             Err(_) => NotifyPermission::Unknown,
         }
+    }
+}
+
+#[cfg(test)]
+mod copy_tests {
+    use super::copy_dir;
+
+    #[test]
+    fn copies_nested_files() {
+        let root = tempfile::tempdir().unwrap();
+        let (from, to) = (root.path().join("old"), root.path().join("new"));
+        std::fs::create_dir_all(from.join("WebsiteData/LocalStorage")).unwrap();
+        std::fs::write(from.join("WebsiteData/LocalStorage/file.sqlite3"), "data").unwrap();
+        std::fs::write(from.join("state.json"), "{}").unwrap();
+        copy_dir(&from, &to).unwrap();
+        assert_eq!(std::fs::read_to_string(to.join("WebsiteData/LocalStorage/file.sqlite3")).unwrap(), "data");
+        assert_eq!(std::fs::read_to_string(to.join("state.json")).unwrap(), "{}");
     }
 }
 

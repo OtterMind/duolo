@@ -108,7 +108,7 @@ fn object_id(id: &str) -> Result<&str> {
 /// 任务相对 `base` 改了哪些文件（见模块说明）。
 pub fn changed_files(worktree: &Path, base: &str) -> Result<Changes> {
     // 没有共同的提交（例如任务新建了孤立分支）时直接和 base 比，和 diff_stat 一样。
-    let from = fork_point(worktree, base).unwrap_or_else(|_| base.to_string());
+    let from = fork_point(worktree, base).unwrap_or_else(|_| crate::base_ref(worktree, base));
     let from = git(worktree, &["rev-parse", "--verify", &format!("{from}^{{commit}}")])?;
     let to = snapshot_tree(worktree)?;
     let diff = |format: &str| {

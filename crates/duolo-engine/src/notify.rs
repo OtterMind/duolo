@@ -53,6 +53,8 @@ pub fn notice_kind(from: TaskState, to: TaskState) -> Option<NoticeKind> {
 
 fn settle_ms(state: TaskState) -> u64 {
     match state {
+        // 开始干活马上算数：只干了一两秒就做完的，也要知道它干过活（不然看成"没开始 → 做完了"，不提醒）。
+        TaskState::Writing | TaskState::Reviewing => 0,
         TaskState::NeedsYou | TaskState::Crashed | TaskState::ReviewFailed => SETTLE_ATTENTION_MS,
         _ => SETTLE_DONE_MS,
     }
@@ -148,6 +150,14 @@ mod tests {
         assert!(run(&mut w, &steps).is_empty(), "not settled yet");
         let steps = hold(13_250, 20_000, Written);
         assert_eq!(run(&mut w, &steps), vec![(1, Written)], "exactly once");
+    }
+
+    #[test]
+    fn quick_work_on_a_new_task_is_announced() {
+        let mut w = Watcher::new();
+        // 刚建的任务：Agent 只干了两秒就做完了（"干活"还没稳定下来就变成了做完）。
+        let steps = timeline(&[(0, 1_000, NotStarted), (1_250, 3_000, Writing), (3_250, 9_000, Written)]);
+        assert_eq!(run(&mut w, &steps, ALL), vec![(1, Written)]);
     }
 
     #[test]

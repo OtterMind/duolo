@@ -61,6 +61,11 @@ impl Paths {
         self.root.join("link.json")
     }
 
+    /// 上次从登录 shell 读到的 PATH：下次启动时读不到（开机时 shell 很慢）就先用它。只存 PATH，不存密钥。
+    pub fn shell_path_file(&self) -> PathBuf {
+        self.root.join("shell-path")
+    }
+
     pub fn state_file(&self) -> PathBuf {
         self.root.join("state.json")
     }

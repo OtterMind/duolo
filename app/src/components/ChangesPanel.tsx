@@ -2,7 +2,16 @@ import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "
 import { FileMinus2, FilePen, FilePlus2, FileSymlink, GitMerge, GitPullRequest, Plus, RefreshCw, Trash2, X } from "lucide-react";
 
 import { errorMessage, useT } from "../i18n";
-import { api, type Changes, type DiffLine, type FileChange, type FileDiff, type LineComment, type Task } from "../lib/api";
+import {
+  api,
+  type Changes,
+  type DiffLine,
+  type FileChange,
+  type FileDiff,
+  type LineComment,
+  type PrTarget,
+  type Task,
+} from "../lib/api";
 import { writerOf } from "../lib/format";
 import { useModalFocus } from "../lib/modal";
 import { matches } from "../lib/platform";
@@ -39,6 +48,7 @@ export function ChangesPanel({
   const writer = writerOf(task)?.name ?? "";
   const [changes, setChanges] = useState<Changes | null>(null);
   const [loading, setLoading] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
   const [diff, setDiff] = useState<FileDiff | null>(null);
   const [comments, setCommentsState] = useState<LineComment[]>(() => drafts.get(task.id) ?? []);
@@ -54,10 +64,13 @@ export function ChangesPanel({
     api
       .taskChanges(task.id)
       .then((c) => {
+        setFailure(null);
         setChanges(c);
         // 选中的文件还在就留着，否则选第一个。
         setPicked((p) => (p && c.files.some((f) => f.path === p) ? p : (c.files[0]?.path ?? null)));
-      }, onError)
+      })
+      // 读不出来就在面板里说明，不然一直显示"正在读取"。
+      .catch((err) => setFailure(errorMessage(t, err)))
       .finally(() => setLoading(false));
   };
   useEffect(load, [task.id, stamp]);
@@ -102,7 +115,9 @@ export function ChangesPanel({
         </button>
       </div>
       <div className="changes-body">
-        {changes == null ? (
+        {changes == null && failure ? (
+          <p className="review-note changes-empty changes-error selectable">{failure}</p>
+        ) : changes == null ? (
           <p className="review-note changes-empty">{t("changes.loading")}</p>
         ) : changes.files.length === 0 ? (
           <p className="review-note changes-empty">{t("changes.none", { base: task.base })}</p>
@@ -241,6 +256,14 @@ function selection(rows: Row[], a: number, b: number) {
   };
 }
 
+/** 和 git、GitHub 一样的 hunk 头：`@@ -起始,行数 +起始,行数 @@`。 */
+function hunkHeader(h: FileDiff["hunks"][number]) {
+  const old = h.lines.filter((l) => l.kind !== "added").length;
+  const now = h.lines.filter((l) => l.kind !== "deleted").length;
+  const range = (start: number, count: number) => (count === 1 ? `${start}` : `${start},${count}`);
+  return `@@ -${range(h.oldStart, old)} +${range(h.newStart, now)} @@`;
+}
+
 function DiffView({
   file,
   diff,
@@ -258,7 +281,7 @@ function DiffView({
   const rows = useMemo<Row[]>(
     () =>
       diff?.hunks.flatMap((h) => [
-        { kind: "hunk" as const, section: h.section, at: `@@ −${h.oldStart} +${h.newStart} @@` },
+        { kind: "hunk" as const, section: h.section, at: hunkHeader(h) },
         ...h.lines.map((line) => ({ kind: "line" as const, line })),
       ]) ?? [],
     [diff],
@@ -287,6 +310,11 @@ function DiffView({
   const hi = picked ? Math.max(picked.a, picked.b) : -1;
   return (
     <div className="diff">
+      <div className="diff-file-head">
+        <span className="diff-file-path ellipsis">{file.path}</span>
+        <span className="diff-file-ins">+{file.insertions}</span>
+        <span className="diff-file-del">−{file.deletions}</span>
+      </div>
       {file.oldPath && <p className="diff-note">{t("changes.renamedFrom", { path: file.oldPath })}</p>}
       {diff.binary && <p className="diff-note">{t("changes.binary")}</p>}
       {diff.tooLarge && <p className="diff-note">{t("changes.tooLarge")}</p>}
@@ -296,8 +324,9 @@ function DiffView({
           {rows.map((row, i) =>
             row.kind === "hunk" ? (
               <tr key={i} className="diff-hunk">
-                <td colSpan={3}>
-                  {row.at} <span className="dim">{row.section}</span>
+                <td className="diff-hunk-num" colSpan={2} />
+                <td className="diff-hunk-text">
+                  {row.at} {row.section}
                 </td>
               </tr>
             ) : (
@@ -315,7 +344,7 @@ function DiffView({
                     {row.line.new ?? ""}
                   </td>
                   <td className="diff-text">
-                    <span className="diff-sign">{row.line.kind === "added" ? "+" : row.line.kind === "deleted" ? "−" : " "}</span>
+                    <span className="diff-sign">{row.line.kind === "added" ? "+" : row.line.kind === "deleted" ? "-" : " "}</span>
                     {row.line.text}
                   </td>
                 </tr>
@@ -409,7 +438,14 @@ function CommitField({ value, onChange }: { value: string; onChange(v: string): 
 }
 
 function defaultMessage(task: Task) {
+  // 任务名可能截短过，从 issue 建的用 issue 的完整标题。
+  if (task.issue) return task.issue.title;
   return task.untitled ? `Duolo task #${task.id}` : task.title;
+}
+
+/** PR 的说明：从 issue 建的只关联 issue（需求里还有写给 Agent 的话，不该贴进 PR）；否则是任务的需求。 */
+function defaultPrBody(task: Task) {
+  return task.issue ? `Fixes ${task.issue.url}` : task.prompt;
 }
 
 /**
@@ -504,21 +540,39 @@ function MergeDialog({
   );
 }
 
-/** 提 PR：标题和说明默认是任务的标题和需求，可以改。用 gh 推送并创建，完成后给出链接。 */
+/** 提 PR：标题和说明默认是任务的标题和需求（从 issue 建的关联 issue），可以改。用 gh 推送并创建，完成后给出链接。 */
 function PrDialog({ task, uncommitted, onDone }: { task: Task; uncommitted: boolean; onDone(): void }) {
   const t = useT();
   const [message, setMessage] = useState(() => defaultMessage(task));
   const [title, setTitle] = useState(() => defaultMessage(task));
-  const [body, setBody] = useState(task.prompt);
+  const [body, setBody] = useState(() => defaultPrBody(task));
+  // 合并到远程的哪个分支：默认值和可选的分支要问远程，几秒。
+  const [target, setTarget] = useState<PrTarget | null>(null);
+  const [base, setBase] = useState("");
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<{ url: string; existed: boolean } | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    api.prTarget(task.id).then(
+      (found) => {
+        if (!alive) return;
+        setTarget(found);
+        setBase((b) => b || found.base);
+      },
+      (err) => alive && setError(errorMessage(t, err)),
+    );
+    return () => {
+      alive = false;
+    };
+  }, [task.id]);
 
   const run = async () => {
     setRunning(true);
     setError(null);
     try {
-      setDone(await api.createPr(task.id, message.trim() || defaultMessage(task), title.trim(), body));
+      setDone(await api.createPr(task.id, message.trim() || defaultMessage(task), title.trim(), body, base.trim()));
     } catch (err) {
       setError(errorMessage(t, err));
     } finally {
@@ -553,7 +607,21 @@ function PrDialog({ task, uncommitted, onDone }: { task: Task; uncommitted: bool
   }
   return (
     <Dialog title={t("changes.prTitle")} onDone={onDone}>
-      <p>{t("changes.prBody", { branch: task.branch, base: task.base })}</p>
+      <p>{t("changes.prBody", { branch: task.branch, base: base.trim() || "…" })}</p>
+      <label className="changes-field">
+        <span className="handoff-label">{t("changes.prFieldBase")}</span>
+        <input
+          className="text-input mono"
+          list="pr-bases"
+          value={base}
+          disabled={!target}
+          placeholder={target ? "" : t("changes.loading")}
+          onChange={(e) => setBase(e.target.value)}
+        />
+        <datalist id="pr-bases">
+          {target?.branches.map((b) => <option key={b} value={b} />)}
+        </datalist>
+      </label>
       <label className="changes-field">
         <span className="handoff-label">{t("changes.prFieldTitle")}</span>
         <input className="text-input" value={title} onChange={(e) => setTitle(e.target.value)} />
@@ -568,7 +636,7 @@ function PrDialog({ task, uncommitted, onDone }: { task: Task; uncommitted: bool
         <button className="btn" onClick={onDone}>
           {t("common.cancel")}
         </button>
-        <button className="btn primary" disabled={running || !title.trim()} onClick={() => void run()}>
+        <button className="btn primary" disabled={running || !title.trim() || !base.trim()} onClick={() => void run()}>
           {running ? t("common.pleaseWait") : t("changes.prAction")}
         </button>
       </div>

@@ -16,7 +16,7 @@ import {
 } from "lucide-react";
 
 import { onTerminalFontSizeChange } from "../lib/terminalFont";
-import { useT } from "../i18n";
+import { errorMessage, useT } from "../i18n";
 
 import { api, type Agent, type Diff, type Surface, type Task } from "../lib/api";
 import type { AgentOption } from "../lib/agents";
@@ -571,6 +571,8 @@ function AgentTerminal({ task, agent, onError }: { task: Task; agent: Agent; onE
   const host = useRef<HTMLDivElement>(null);
   const ref = { task: task.id, agent: agent.id };
   const [starting, setStarting] = useState(false);
+  // 启动没成功的原因：留在原处，等用户处理好了点重试（不然一直显示"正在启动"）。
+  const [failure, setFailure] = useState<string | null>(null);
   const live = isLive(agent.status);
   const ended = agent.status === "exited" || agent.status === "failed";
 
@@ -604,21 +606,27 @@ function AgentTerminal({ task, agent, onError }: { task: Task; agent: Agent; onE
 
   const start = useCallback(async () => {
     setStarting(true);
+    setFailure(null);
     try {
       await api.startAgent(ref);
       terminals.terminalFor(ref).term.focus();
     } catch (err) {
-      onError(err);
+      setFailure(errorMessage(t, err));
     } finally {
       setStarting(false);
     }
-  }, [task.id, agent.id, onError]);
+  }, [task.id, agent.id, t]);
+
+  // 别处启动了它（或者已经跑起来了），之前的失败就不算了。
+  useEffect(() => {
+    if (agent.status !== "not_started") setFailure(null);
+  }, [agent.status]);
 
   // 没有进程就启动；有进程就订阅它的输出（进程换了会重新订阅）。
   useEffect(() => {
     if (agent.session != null) {
       terminals.attach(ref, agent.session).catch(onError);
-    } else if (agent.status === "not_started" && !starting) {
+    } else if (agent.status === "not_started" && !starting && !failure) {
       void start();
     }
   }, [agent.session, agent.status, task.id, agent.id]);
@@ -626,8 +634,16 @@ function AgentTerminal({ task, agent, onError }: { task: Task; agent: Agent; onE
   return (
     <div className="terminal-wrap">
       <div ref={host} className="terminal" />
-      {(starting || agent.status === "not_started") && !live && (
+      {(starting || agent.status === "not_started") && !live && !failure && (
         <div className="terminal-note">{t("task.starting", { agent: agent.name })}</div>
+      )}
+      {failure && !live && !starting && (
+        <div className="terminal-ended">
+          <span>{failure}</span>
+          <button className="btn primary" onClick={() => void start()}>
+            {t("task.retryStart")}
+          </button>
+        </div>
       )}
       {ended && (
         <div className="terminal-ended">

@@ -3,7 +3,7 @@
 //! Windows 上 npm 装的 `claude`、`codex` 实际是 `claude.cmd`，直接 `Command::new("claude")` 只会找 `.exe`，
 //! 会报找不到命令。这里用 `which` 按 PATH 和 PATHEXT 查找，找不到时原样交给系统（报错由调用方处理）。
 
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::process::{Child, Command, ExitStatus, Stdio};
@@ -30,6 +30,17 @@ pub fn add_search_dirs(dirs: impl IntoIterator<Item = PathBuf>) {
     }
 }
 
+/// 给子进程的 PATH：自己的 PATH 后面接上 [`EXTRA_DIRS`]。不然在那些目录里找到的命令跑起来，
+/// 它自己再找别的命令（`#!/usr/bin/env node` 找 node）还是找不到。没有要多找的目录时为 None（照原样继承）。
+pub fn search_path() -> Option<OsString> {
+    let extra = EXTRA_DIRS.read().unwrap_or_else(|p| p.into_inner());
+    let current = std::env::var_os("PATH").unwrap_or_default();
+    let mut dirs: Vec<PathBuf> = std::env::split_paths(&current).collect();
+    let before = dirs.len();
+    dirs.extend(extra.iter().filter(|dir| !std::env::split_paths(&current).any(|d| d == **dir)).cloned());
+    (dirs.len() > before).then(|| std::env::join_paths(dirs).ok()).flatten()
+}
+
 /// 可执行文件的完整路径；找不到时为 None。
 pub fn find(program: impl AsRef<OsStr>) -> Option<PathBuf> {
     let program = program.as_ref();
@@ -50,6 +61,9 @@ pub fn resolve(program: impl AsRef<OsStr>) -> PathBuf {
 pub fn command(program: impl AsRef<OsStr>) -> Command {
     #[allow(unused_mut)]
     let mut cmd = Command::new(resolve(program));
+    if let Some(path) = search_path() {
+        cmd.env("PATH", path);
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -343,6 +357,9 @@ mod tests {
         assert!(find("duolo-test-extra-tool").is_none());
         add_search_dirs([dir.path().to_path_buf()]);
         assert_eq!(find("duolo-test-extra-tool"), Some(tool));
+        // 子进程也找得到。
+        let path = search_path().unwrap();
+        assert!(std::env::split_paths(&path).any(|d| d == dir.path()));
     }
 
     #[test]

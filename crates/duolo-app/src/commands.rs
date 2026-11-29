@@ -529,9 +529,21 @@ pub struct ClosedView {
     left_at: Option<String>,
 }
 
+/// 找不到命令时再读一遍登录 shell 的 PATH 再试一次：启动时可能没读到，或者是刚装好的。
 #[tauri::command]
-pub async fn start_agent(state: State<'_, AppState>, task: u64, agent: u32) -> Res<()> {
-    Ok(state.engine().start_agent(key(task, agent))?)
+pub async fn start_agent(app: AppHandle, task: u64, agent: u32) -> Res<()> {
+    blocking(app, move |state| {
+        let result = state.engine().start_agent(key(task, agent));
+        #[cfg(unix)]
+        if let Err(err) = &result {
+            let not_found = err.chain().any(|e| matches!(e.downcast_ref(), Some(UserError::CommandNotFound { .. })));
+            if not_found && crate::shell_env::refresh_path() {
+                return state.engine().start_agent(key(task, agent));
+            }
+        }
+        result
+    })
+    .await
 }
 
 /// 换个方式运行写代码的 Agent：`terminal` 或 `chat`，接着同一个会话。
@@ -692,7 +704,22 @@ pub async fn merge_task(app: AppHandle, task: u64, message: String, merge_commit
     .await
 }
 
-/// 提交没提交的改动，推送任务的分支，用 `gh` 创建 PR。
+/// PR 能合并到远程的哪些分支、默认哪个。
+#[tauri::command]
+pub async fn pr_target(app: AppHandle, task: u64) -> Res<view::PrTargetView> {
+    blocking(app, move |state| {
+        let target = ops::pr_target(&state.engine, TaskId(task))?;
+        Ok(view::PrTargetView {
+            remote: target.remote,
+            head: target.head,
+            branches: target.branches,
+            base: target.base,
+        })
+    })
+    .await
+}
+
+/// 提交没提交的改动，推送任务的分支，用 `gh` 创建合并到远程 `base` 分支的 PR。
 #[tauri::command]
 pub async fn create_pr(
     app: AppHandle,
@@ -700,9 +727,10 @@ pub async fn create_pr(
     message: String,
     title: String,
     body: String,
+    base: String,
 ) -> Res<view::PullRequestView> {
     blocking(app, move |state| {
-        let pr = ops::pull_request(&state.engine, TaskId(task), &message, &title, &body)?;
+        let pr = ops::pull_request(&state.engine, TaskId(task), &message, &title, &body, Some(&base))?;
         Ok(view::PullRequestView { url: pr.url, existed: pr.existed })
     })
     .await

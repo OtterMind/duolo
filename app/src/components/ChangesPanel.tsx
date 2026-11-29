@@ -247,6 +247,14 @@ function selection(rows: Row[], a: number, b: number) {
   };
 }
 
+/** 和 git、GitHub 一样的 hunk 头：`@@ -起始,行数 +起始,行数 @@`。 */
+function hunkHeader(h: FileDiff["hunks"][number]) {
+  const old = h.lines.filter((l) => l.kind !== "added").length;
+  const now = h.lines.filter((l) => l.kind !== "deleted").length;
+  const range = (start: number, count: number) => (count === 1 ? `${start}` : `${start},${count}`);
+  return `@@ -${range(h.oldStart, old)} +${range(h.newStart, now)} @@`;
+}
+
 function DiffView({
   file,
   diff,
@@ -264,7 +272,7 @@ function DiffView({
   const rows = useMemo<Row[]>(
     () =>
       diff?.hunks.flatMap((h) => [
-        { kind: "hunk" as const, section: h.section, at: `@@ −${h.oldStart} +${h.newStart} @@` },
+        { kind: "hunk" as const, section: h.section, at: hunkHeader(h) },
         ...h.lines.map((line) => ({ kind: "line" as const, line })),
       ]) ?? [],
     [diff],
@@ -293,6 +301,11 @@ function DiffView({
   const hi = picked ? Math.max(picked.a, picked.b) : -1;
   return (
     <div className="diff">
+      <div className="diff-file-head">
+        <span className="diff-file-path ellipsis">{file.path}</span>
+        <span className="diff-file-ins">+{file.insertions}</span>
+        <span className="diff-file-del">−{file.deletions}</span>
+      </div>
       {file.oldPath && <p className="diff-note">{t("changes.renamedFrom", { path: file.oldPath })}</p>}
       {diff.binary && <p className="diff-note">{t("changes.binary")}</p>}
       {diff.tooLarge && <p className="diff-note">{t("changes.tooLarge")}</p>}
@@ -302,8 +315,9 @@ function DiffView({
           {rows.map((row, i) =>
             row.kind === "hunk" ? (
               <tr key={i} className="diff-hunk">
-                <td colSpan={3}>
-                  {row.at} <span className="dim">{row.section}</span>
+                <td className="diff-hunk-num" colSpan={2} />
+                <td className="diff-hunk-text">
+                  {row.at} {row.section}
                 </td>
               </tr>
             ) : (
@@ -321,7 +335,7 @@ function DiffView({
                     {row.line.new ?? ""}
                   </td>
                   <td className="diff-text">
-                    <span className="diff-sign">{row.line.kind === "added" ? "+" : row.line.kind === "deleted" ? "−" : " "}</span>
+                    <span className="diff-sign">{row.line.kind === "added" ? "+" : row.line.kind === "deleted" ? "-" : " "}</span>
                     {row.line.text}
                   </td>
                 </tr>

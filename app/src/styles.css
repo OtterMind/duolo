@@ -3033,20 +3033,50 @@ body.is-dragging-pane * {
   padding: 10px 14px;
   color: var(--dim);
 }
+/* diff 的样式照 GitHub 的暗色主题：行号列有自己的底色，增删行的行号格颜色更深，hunk 头是蓝色的。 */
+.diff-file-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--line-strong);
+  background: var(--raised);
+  font: 12px/1.6 var(--mono);
+}
+.diff-file-ins {
+  color: #3fb950;
+}
+.diff-file-del {
+  color: #f85149;
+}
+.diff-file-path {
+  flex: 1;
+  min-width: 0;
+  color: var(--text);
+}
 .diff-table {
   border-collapse: collapse;
   width: 100%;
-  font: 12px/1.6 var(--mono);
+  font: 12px/20px var(--mono);
 }
-.diff-hunk td {
-  padding: 4px 10px;
+.diff-hunk-num {
+  background: rgba(56, 139, 253, 0.25);
+}
+.diff-hunk-text {
+  padding: 2px 10px;
   color: var(--muted);
-  background: var(--raised);
+  background: rgba(56, 139, 253, 0.1);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .diff-num {
   width: 1%;
-  padding: 0 6px;
-  color: var(--faint);
+  min-width: 42px;
+  padding: 0 8px 0 10px;
+  color: #6e7681;
   text-align: right;
   white-space: nowrap;
   user-select: none;
@@ -3054,18 +3084,21 @@ body.is-dragging-pane * {
 }
 .diff-num.is-new {
   position: relative;
-  padding-left: 18px;
   cursor: pointer;
+}
+.diff-num:hover {
+  color: var(--text);
 }
 .diff-add-comment {
   position: absolute;
-  left: 2px;
-  top: 3px;
+  right: -13px;
+  top: 1px;
+  z-index: 1;
   display: none;
-  width: 14px;
-  height: 14px;
-  border-radius: 3px;
-  background: var(--focus);
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  background: #1f6feb;
   color: #fff;
   align-items: center;
   justify-content: center;
@@ -3074,35 +3107,41 @@ body.is-dragging-pane * {
   display: inline-flex;
 }
 .diff-text {
-  padding: 0 10px 0 4px;
+  padding: 0 10px 0 14px;
   white-space: pre-wrap;
-  word-break: break-all;
+  overflow-wrap: anywhere;
   color: var(--text);
 }
 .diff-sign {
   display: inline-block;
-  width: 1.2em;
-  color: var(--dim);
+  width: 1.4em;
+  margin-left: -4px;
   user-select: none;
 }
-.diff-line.is-added {
-  background: rgba(143, 194, 134, 0.12);
+.diff-line.is-added .diff-text {
+  background: rgba(46, 160, 67, 0.15);
 }
-.diff-line.is-added .diff-sign {
-  color: var(--ins);
+.diff-line.is-added .diff-num {
+  background: rgba(63, 185, 80, 0.3);
 }
-.diff-line.is-deleted {
-  background: rgba(224, 113, 108, 0.12);
+.diff-line.is-deleted .diff-text {
+  background: rgba(248, 81, 73, 0.1);
 }
-.diff-line.is-deleted .diff-sign {
-  color: var(--del);
+.diff-line.is-deleted .diff-num {
+  background: rgba(248, 81, 73, 0.3);
 }
-.diff-line.is-picked {
-  box-shadow: inset 3px 0 0 var(--focus);
-  background: rgba(110, 155, 245, 0.16);
+.diff-line.is-picked .diff-text {
+  background: rgba(187, 128, 9, 0.15);
+}
+.diff-line.is-picked .diff-num {
+  background: rgba(187, 128, 9, 0.4);
+  color: var(--text);
 }
 .diff-comment-row td {
-  padding: 4px 10px 6px 18px;
+  padding: 6px 12px;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  font-family: var(--sans);
 }
 .diff-comment {
   display: flex;

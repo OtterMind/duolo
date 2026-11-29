@@ -432,7 +432,8 @@ fn start_link(app: &AppHandle) {
         let engine = state.engine();
         (engine.paths().clone(), engine.config().server.clone())
     };
-    let host = Arc::new(phone::AppHost::new(app.clone()));
+    let settings = duolo_core::Settings::load(&paths.settings_file()).unwrap_or_default();
+    let host = Arc::new(phone::AppHost::new(app.clone(), &settings));
     let options =
         duolo_link::Options { paths, server, name: platform::device_name(), platform: platform::PLATFORM.into() };
     let link = duolo_link::Link::start(options, host.clone());

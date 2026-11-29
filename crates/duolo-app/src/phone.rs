@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -26,6 +27,8 @@ type Branches = (Instant, String, Vec<String>);
 pub struct AppHost {
     app: AppHandle,
     branches: Mutex<HashMap<String, Branches>>,
+    /// 设置 → 手机 → 打开电脑上的网页。网页的每个请求都要看，放在内存里，不每次读设置文件、拿引擎的锁。
+    localhost: AtomicBool,
 }
 
 impl std::fmt::Debug for AppHost {
@@ -35,8 +38,14 @@ impl std::fmt::Debug for AppHost {
 }
 
 impl AppHost {
-    pub fn new(app: AppHandle) -> Self {
-        Self { app, branches: Mutex::new(HashMap::new()) }
+    pub fn new(app: AppHandle, settings: &duolo_core::Settings) -> Self {
+        let localhost = AtomicBool::new(localhost_enabled(settings));
+        Self { app, branches: Mutex::new(HashMap::new()), localhost }
+    }
+
+    /// 设置里改了"在手机上打开本机网页"。
+    pub fn set_localhost(&self, on: bool) {
+        self.localhost.store(on, Ordering::Relaxed);
     }
 
     fn state(&self) -> tauri::State<'_, AppState> {
@@ -203,13 +212,12 @@ impl duolo_link::Host for AppHost {
     }
 
     fn localhost_enabled(&self) -> bool {
-        let file = self.state().engine().paths().settings_file();
-        localhost_enabled(&file)
+        self.localhost.load(Ordering::Relaxed)
     }
 }
 
 /// 设置 → 手机 → 打开电脑上的网页：没设置过时开着（能配对的手机本来就能让 Agent 在这台电脑上运行命令，
 /// 这个开关不多给权限，只是省得在手机上看不了开发服务器）。
-pub fn localhost_enabled(settings_file: &Path) -> bool {
-    duolo_core::Settings::load(settings_file).unwrap_or_default().phone_localhost.unwrap_or(true)
+pub fn localhost_enabled(settings: &duolo_core::Settings) -> bool {
+    settings.phone_localhost.unwrap_or(true)
 }

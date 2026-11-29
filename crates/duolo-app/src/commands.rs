@@ -758,11 +758,11 @@ pub async fn link_unpair(app: AppHandle, id: String) -> Res<()> {
     .await
 }
 
-/// 连服务器失败：连不上和被拒绝分开说。
 /// 配好对的手机能不能打开这台电脑本机的网页。
 #[tauri::command]
 pub fn link_localhost(state: State<'_, AppState>) -> bool {
-    crate::phone::localhost_enabled(&state.engine().paths().settings_file())
+    let path = state.engine().paths().settings_file();
+    crate::phone::localhost_enabled(&Settings::load(&path).unwrap_or_default())
 }
 
 #[tauri::command]
@@ -770,9 +770,14 @@ pub fn set_link_localhost(state: State<'_, AppState>, on: bool) -> Res<()> {
     let path = state.engine().paths().settings_file();
     let mut settings = Settings::load(&path)?;
     settings.phone_localhost = Some(on);
-    Ok(settings.save(&path)?)
+    settings.save(&path)?;
+    if let Some((_, host)) = state.link.get() {
+        host.set_localhost(on);
+    }
+    Ok(())
 }
 
+/// 连服务器失败：连不上和被拒绝分开说。
 fn link_error(err: anyhow::Error) -> anyhow::Error {
     if err.downcast_ref::<UserError>().is_some() {
         return err;

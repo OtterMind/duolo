@@ -59,6 +59,7 @@
   "task.savedTo": "Незакоммиченные изменения закоммичены в {branch}.",
   "task.leftAt": "Рабочий каталог больше не является git worktree, поэтому он оставлен в {path}.",
   "task.starting": "Запуск {agent}…",
+  "task.retryStart": "Повторить",
   "task.agentExited": "{agent} завершил работу",
   "task.agentFailed": "Сбой {agent}",
   "task.resume": "Продолжить сеанс",

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { listen } from "@tauri-apps/api/event";
 import { ArrowUp, FilePen, FileText, Globe, Mic, Search, Square, SquareTerminal, Trash2, Wrench } from "lucide-react";
 
-import { useT } from "../i18n";
+import { errorMessage, useT } from "../i18n";
 import { api, type Agent, type Task, type TaskEvent } from "../lib/api";
 import { TALK_KEY } from "../lib/platform";
 import type { Voice, VoiceTarget } from "../lib/voice";
@@ -34,24 +34,32 @@ export function ChatView({ task, agent, voice, setVoiceTarget, onError }: Props)
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const [starting, setStarting] = useState(false);
+  // 启动没成功的原因，见 TaskView 的 AgentTerminal。
+  const [failure, setFailure] = useState<string | null>(null);
   const ref = { task: task.id, agent: agent.id };
   const running = agent.status === "running";
   const ended = agent.status === "exited" || agent.status === "failed";
 
   const start = useCallback(async () => {
     setStarting(true);
+    setFailure(null);
     try {
       await api.startAgent(ref);
     } catch (err) {
-      onError(err);
+      setFailure(errorMessage(t, err));
     } finally {
       setStarting(false);
     }
-  }, [task.id, agent.id, onError]);
+  }, [task.id, agent.id, t]);
+
+  // 别处启动了它（或者已经跑起来了），之前的失败就不算了。
+  useEffect(() => {
+    if (agent.status !== "not_started") setFailure(null);
+  }, [agent.status]);
 
   // 没有进程就启动（第一次带需求，之后接着上次的会话）。
   useEffect(() => {
-    if (agent.status === "not_started" && !starting) void start();
+    if (agent.status === "not_started" && !starting && !failure) void start();
   }, [agent.status, task.id, agent.id]);
 
   // 语音文字插到光标处；"插入并发送"时连同输入框里已有的一起发出去。
@@ -140,7 +148,11 @@ export function ChatView({ task, agent, voice, setVoiceTarget, onError }: Props)
         <div className="chat-column">
           {items.length === 0 && !draft?.text && (
             <p className="chat-empty">
-              {starting || agent.status === "not_started" ? t("task.starting", { agent: agent.name }) : t("chat.empty", { agent: agent.name })}
+              {failure && !starting
+                ? failure
+                : starting || agent.status === "not_started"
+                  ? t("task.starting", { agent: agent.name })
+                  : t("chat.empty", { agent: agent.name })}
             </p>
           )}
           {items.map((item) => (
@@ -196,6 +208,14 @@ export function ChatView({ task, agent, voice, setVoiceTarget, onError }: Props)
       </div>
 
       <div className="chat-composer">
+        {failure && !starting && agent.status === "not_started" && (
+          <div className="chat-ended">
+            <span>{failure}</span>
+            <button className="btn" onClick={() => void start()}>
+              {t("task.retryStart")}
+            </button>
+          </div>
+        )}
         {ended && (
           <div className="chat-ended">
             <span>{t(agent.status === "failed" ? "task.agentFailed" : "task.agentExited", { agent: agent.name })}</span>

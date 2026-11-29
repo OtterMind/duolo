@@ -236,8 +236,12 @@ impl Chat {
         for name in &spec.env_remove {
             cmd.env_remove(name);
         }
-        let (mut child, tree) =
-            process::spawn_tree(&mut cmd).with_context(|| format!("cannot start {}", spec.program))?;
+        let (mut child, tree) = process::spawn_tree(&mut cmd).map_err(|err| match err.kind() {
+            std::io::ErrorKind::NotFound => {
+                anyhow::Error::new(duolo_core::UserError::CommandNotFound { program: spec.program.clone() })
+            }
+            _ => anyhow::Error::new(err).context(format!("cannot start {}", spec.program)),
+        })?;
         let stdin = child.stdin.take().context("no stdin")?;
         let stdout = child.stdout.take().context("no stdout")?;
         let stderr = child.stderr.take().context("no stderr")?;

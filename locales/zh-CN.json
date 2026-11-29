@@ -59,6 +59,7 @@
   "task.savedTo": "没提交的改动已提交到 {branch}。",
   "task.leftAt": "工作目录已经不是 git worktree，没有删除，保留在 {path}。",
   "task.starting": "正在启动 {agent}…",
+  "task.retryStart": "重试",
   "task.agentExited": "{agent} 已结束",
   "task.agentFailed": "{agent} 异常退出",
   "task.resume": "继续会话",

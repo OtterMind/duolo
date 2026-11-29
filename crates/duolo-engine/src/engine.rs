@@ -1119,10 +1119,11 @@ impl Engine {
         ))
     }
 
-    /// 交给 Agent 的 PATH：放 `duolo` 命令的目录在前，后面是 Duolo 自己的 PATH。没设置目录时为 None（照常继承）。
+    /// 交给 Agent 的 PATH：放 `duolo` 命令的目录在前，后面是 Duolo 自己找命令的目录（见 `process::search_path`）。
+    /// 没设置目录时为 None（照常继承）。
     pub(crate) fn cli_path_var(&self) -> Option<(String, String)> {
         let dir = self.cli_dir.clone()?;
-        let rest = std::env::var_os("PATH").unwrap_or_default();
+        let rest = duolo_core::process::search_path().or_else(|| std::env::var_os("PATH")).unwrap_or_default();
         let joined = std::env::join_paths(std::iter::once(dir).chain(std::env::split_paths(&rest))).ok()?;
         Some(("PATH".to_string(), joined.into_string().ok()?))
     }

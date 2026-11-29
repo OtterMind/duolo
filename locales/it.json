@@ -59,6 +59,7 @@
   "task.savedTo": "Le modifiche non committate sono state committate su {branch}.",
   "task.leftAt": "La directory di lavoro non è più un worktree git, quindi è stata lasciata in {path}.",
   "task.starting": "Avvio di {agent}…",
+  "task.retryStart": "Riprova",
   "task.agentExited": "{agent} è terminato",
   "task.agentFailed": "{agent} si è arrestato",
   "task.resume": "Riprendi sessione",

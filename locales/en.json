@@ -59,6 +59,7 @@
   "task.savedTo": "Uncommitted changes were committed to {branch}.",
   "task.leftAt": "The working directory is no longer a git worktree, so it was left at {path}.",
   "task.starting": "Starting {agent}…",
+  "task.retryStart": "Try again",
   "task.agentExited": "{agent} ended",
   "task.agentFailed": "{agent} crashed",
   "task.resume": "Resume Session",

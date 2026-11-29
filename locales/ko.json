@@ -59,6 +59,7 @@
   "task.savedTo": "커밋하지 않은 변경 사항을 {branch}에 커밋했습니다.",
   "task.leftAt": "작업 디렉터리가 더 이상 git worktree가 아니어서 삭제하지 않고 {path}에 남겨 두었습니다.",
   "task.starting": "{agent} 시작 중…",
+  "task.retryStart": "다시 시도",
   "task.agentExited": "{agent} 종료됨",
   "task.agentFailed": "{agent} 비정상 종료",
   "task.resume": "세션 이어서 하기",

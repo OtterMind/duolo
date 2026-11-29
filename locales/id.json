@@ -59,6 +59,7 @@
   "task.savedTo": "Perubahan yang belum di-commit sudah di-commit ke {branch}.",
   "task.leftAt": "Direktori kerja bukan lagi git worktree, jadi dibiarkan di {path}.",
   "task.starting": "Memulai {agent}…",
+  "task.retryStart": "Coba lagi",
   "task.agentExited": "{agent} selesai",
   "task.agentFailed": "{agent} gagal",
   "task.resume": "Lanjutkan Sesi",

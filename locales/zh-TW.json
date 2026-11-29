@@ -59,6 +59,7 @@
   "task.savedTo": "尚未提交的變更已提交到 {branch}。",
   "task.leftAt": "工作目錄已經不是 git worktree，沒有刪除，保留在 {path}。",
   "task.starting": "正在啟動 {agent}…",
+  "task.retryStart": "重試",
   "task.agentExited": "{agent} 已結束",
   "task.agentFailed": "{agent} 異常結束",
   "task.resume": "繼續工作階段",

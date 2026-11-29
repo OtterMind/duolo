@@ -59,6 +59,7 @@
   "task.savedTo": "Commit edilmemiş değişiklikler {branch} dalına commit edildi.",
   "task.leftAt": "Çalışma dizini artık bir git worktree değil, bu yüzden {path} konumunda bırakıldı.",
   "task.starting": "{agent} başlatılıyor…",
+  "task.retryStart": "Tekrar dene",
   "task.agentExited": "{agent} sonlandı",
   "task.agentFailed": "{agent} çöktü",
   "task.resume": "Oturumu Sürdür",

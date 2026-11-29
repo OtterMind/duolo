@@ -59,6 +59,7 @@
   "task.savedTo": "未コミットの変更を {branch} にコミットしました。",
   "task.leftAt": "作業ディレクトリは git worktree ではなくなっているため、削除せず {path} に残しました。",
   "task.starting": "{agent} を起動しています…",
+  "task.retryStart": "再試行",
   "task.agentExited": "{agent} は終了しました",
   "task.agentFailed": "{agent} が異常終了しました",
   "task.resume": "セッションを再開",

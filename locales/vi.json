@@ -59,6 +59,7 @@
   "task.savedTo": "Thay đổi chưa commit đã được commit vào {branch}.",
   "task.leftAt": "Thư mục làm việc không còn là git worktree nên được giữ lại tại {path}.",
   "task.starting": "Đang khởi động {agent}…",
+  "task.retryStart": "Thử lại",
   "task.agentExited": "{agent} đã kết thúc",
   "task.agentFailed": "{agent} bị lỗi",
   "task.resume": "Tiếp tục phiên",

@@ -59,6 +59,7 @@
   "task.savedTo": "Nicht committete Änderungen wurden in {branch} committet.",
   "task.leftAt": "Das Arbeitsverzeichnis ist kein git-Worktree mehr und wurde unter {path} belassen.",
   "task.starting": "{agent} wird gestartet …",
+  "task.retryStart": "Erneut versuchen",
   "task.agentExited": "{agent} wurde beendet",
   "task.agentFailed": "{agent} ist abgestürzt",
   "task.resume": "Sitzung fortsetzen",

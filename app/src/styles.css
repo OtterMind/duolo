@@ -1307,6 +1307,27 @@ body.is-dragging-pane * {
   background: var(--hover);
   color: var(--text);
 }
+/* 「交给…」：别的 Agent 的图标叠在一起，像头像组。 */
+.review-btn.handoff-stack {
+  gap: 0;
+  padding: 0 6px;
+}
+.handoff-avatar {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--raised);
+  border: 1.5px solid var(--bg);
+  color: var(--text);
+}
+.handoff-avatar + .handoff-avatar {
+  margin-left: -6px;
+}
+.review-btn.handoff-stack:hover .handoff-avatar {
+  border-color: var(--hover);
+}
 .review-btn.has-result {
   color: var(--muted);
 }

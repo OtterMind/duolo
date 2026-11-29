@@ -21,8 +21,12 @@ use crate::{now_ms, Link, Status};
 type Socket = WebSocket<MaybeTlsStream<TcpStream>>;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
-/// 读一次最多等多久，之后看看有没有要发的（网页隧道的响应要等这么久才发出去，不能太长）。
-const POLL: Duration = Duration::from_millis(50);
+/// 读一次最多等多久，之后看看有没有要发的。刚收发过消息时（手机在用，网页隧道的响应、回答要尽快发出去）等得短，
+/// 闲着时等得长一些，不白白每秒醒来几十次。
+const POLL_BUSY: Duration = Duration::from_millis(50);
+const POLL_IDLE: Duration = Duration::from_millis(200);
+/// 收发过消息后多久内算"在用"。
+const BUSY_FOR: Duration = Duration::from_secs(5);
 /// 这么久没动静就 ping 一下，免得中间的代理断开空闲连接。
 const PING_EVERY: Duration = Duration::from_secs(25);
 /// 重连的等待：从 2 秒开始，每次翻倍，最多 1 分钟。
@@ -71,14 +75,22 @@ fn error_code(err: &anyhow::Error) -> &'static str {
 fn session(link: &Link) -> Result<()> {
     let (token, device) = link.ready()?;
     let mut socket = connect(&link.inner.options.server, &token)?;
-    set_read_timeout(&socket, Some(POLL))?;
+    let mut poll = POLL_IDLE;
+    set_read_timeout(&socket, Some(poll))?;
     let (tx, rx) = mpsc::channel::<String>();
     link.shared().out = Some(tx);
     link.set_status(Status::Online);
     let mut last_sent = Instant::now();
+    let mut last_active = Instant::now() - BUSY_FOR;
     loop {
+        let wanted = if last_active.elapsed() < BUSY_FOR { POLL_BUSY } else { POLL_IDLE };
+        if wanted != poll {
+            poll = wanted;
+            set_read_timeout(&socket, Some(poll))?;
+        }
         match socket.read() {
             Ok(Message::Text(text)) => {
+                last_active = Instant::now();
                 if let Ok(frame) = serde_json::from_str::<Frame>(&text) {
                     handle(link, &device, frame, &mut socket)?;
                 }
@@ -106,6 +118,7 @@ fn session(link: &Link) -> Result<()> {
         while let Ok(frame) = rx.try_recv() {
             socket.send(Message::text(frame))?;
             last_sent = Instant::now();
+            last_active = last_sent;
         }
         if last_sent.elapsed() > PING_EVERY {
             socket.send(Message::text(r#"{"type":"ping"}"#))?;

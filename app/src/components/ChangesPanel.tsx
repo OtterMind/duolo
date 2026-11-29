@@ -39,6 +39,7 @@ export function ChangesPanel({
   const writer = writerOf(task)?.name ?? "";
   const [changes, setChanges] = useState<Changes | null>(null);
   const [loading, setLoading] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
   const [diff, setDiff] = useState<FileDiff | null>(null);
   const [comments, setCommentsState] = useState<LineComment[]>(() => drafts.get(task.id) ?? []);
@@ -54,10 +55,13 @@ export function ChangesPanel({
     api
       .taskChanges(task.id)
       .then((c) => {
+        setFailure(null);
         setChanges(c);
         // 选中的文件还在就留着，否则选第一个。
         setPicked((p) => (p && c.files.some((f) => f.path === p) ? p : (c.files[0]?.path ?? null)));
-      }, onError)
+      })
+      // 读不出来就在面板里说明，不然一直显示"正在读取"。
+      .catch((err) => setFailure(errorMessage(t, err)))
       .finally(() => setLoading(false));
   };
   useEffect(load, [task.id, stamp]);
@@ -102,7 +106,9 @@ export function ChangesPanel({
         </button>
       </div>
       <div className="changes-body">
-        {changes == null ? (
+        {changes == null && failure ? (
+          <p className="review-note changes-empty changes-error selectable">{failure}</p>
+        ) : changes == null ? (
           <p className="review-note changes-empty">{t("changes.loading")}</p>
         ) : changes.files.length === 0 ? (
           <p className="review-note changes-empty">{t("changes.none", { base: task.base })}</p>

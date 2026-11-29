@@ -693,6 +693,7 @@ impl DiffStat {
 /// 任务从 `base` 分出来的那个提交：任务的改动都相对它算。`base` 之后的新提交是别人的，不算进来；
 /// 任务合并过 `base`（或它的远程分支）的话，是最近一次合并的位置。
 pub fn fork_point(worktree: &Path, base: &str) -> Result<String> {
+    let base = &base_ref(worktree, base);
     // 任务合并的往往是远程的 main，本地的 main 可能还是旧的，两个都要看。
     let upstream = git(worktree, &["rev-parse", "--verify", "--quiet", &format!("{base}@{{upstream}}")]).ok();
     let mut args = vec!["merge-base", "HEAD", base];
@@ -700,10 +701,30 @@ pub fn fork_point(worktree: &Path, base: &str) -> Result<String> {
     git(worktree, &args)
 }
 
+/// 拿来比较的基准：基准分支在本地已经没有了（例如合并后删掉了）时，用远程的同名分支；
+/// 远程也没有就用仓库的默认分支（`origin/HEAD` 指的，或者 main / master）。都找不到时原样返回。
+pub fn base_ref(worktree: &Path, base: &str) -> String {
+    let exists =
+        |name: &str| git(worktree, &["rev-parse", "--verify", "--quiet", &format!("{name}^{{commit}}")]).is_ok();
+    if exists(base) {
+        return base.to_string();
+    }
+    let remote = format!("origin/{base}");
+    if exists(&remote) {
+        return remote;
+    }
+    let default = git(worktree, &["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"]).ok();
+    default
+        .into_iter()
+        .chain(["main", "master", "origin/main", "origin/master"].map(String::from))
+        .find(|name| exists(name))
+        .unwrap_or_else(|| base.to_string())
+}
+
 /// 任务相对 `base` 的改动统计，包括没提交的修改和还没加进 git 的新文件。
 pub fn diff_stat(worktree: &Path, base: &str) -> Result<DiffStat> {
     // 没有共同的提交（例如任务新建了孤立分支）时直接和 base 比。
-    let from = fork_point(worktree, base).unwrap_or_else(|_| base.to_string());
+    let from = fork_point(worktree, base).unwrap_or_else(|_| base_ref(worktree, base));
     let mut stat = parse_shortstat(&git(worktree, &["diff", "--shortstat", &from])?);
     let untracked = git(worktree, &["ls-files", "--others", "--exclude-standard", "-z"])?;
     for (i, path) in untracked.split('\0').filter(|p| !p.is_empty()).enumerate() {
@@ -859,6 +880,21 @@ mod tests {
         let wt = dir.path().join("wt");
         add_worktree(&repo, &wt, "feat", "HEAD").unwrap();
         (dir, repo, wt)
+    }
+
+    /// 基准分支合并后被删掉了：改用默认分支算改动，不报错。
+    #[test]
+    fn deleted_base_falls_back_to_the_default_branch() {
+        let (dir, repo, _) = repo_with_worktree();
+        git(&repo, &["branch", "gone"]).unwrap();
+        let wt = dir.path().join("wt2");
+        add_worktree(&repo, &wt, "feat2", "gone").unwrap();
+        std::fs::write(wt.join("a.txt"), "changed\n").unwrap();
+        git(&repo, &["branch", "-D", "gone"]).unwrap();
+        assert_eq!(base_ref(&wt, "gone"), "main");
+        assert_eq!(fork_point(&wt, "gone").unwrap(), git(&repo, &["rev-parse", "main"]).unwrap());
+        assert_eq!(diff_stat(&wt, "gone").unwrap().files, 1);
+        assert_eq!(changes::changed_files(&wt, "gone").unwrap().files.len(), 1);
     }
 
     #[test]

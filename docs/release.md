@@ -30,7 +30,10 @@ Developer ID Application 证书签名，再交给苹果公证，下载后能直�
 
 ## iPhone 版
 
-手动签名：发布证书加上 App Store 描述文件（`IOS_APPSTORE_PROFILE`），导出成上架用的 ipa（`app-store-connect`）。
+手动签名：发布证书加上两个 App Store 描述文件——主应用的（`IOS_APPSTORE_PROFILE`，带推送）和通知扩展的
+（`IOS_APPSTORE_PUSH_PROFILE`），导出成上架用的 ipa（`app-store-connect`）。两个目标各用各的：发布流程把 UUID 传给
+`DUOLO_APP_PROFILE` / `DUOLO_PUSH_PROFILE`，`mobile/ios/project.yml` 里各自的 `PROVISIONING_PROFILE_SPECIFIER` 读它们
+（本地自动签名时为空）。App ID 加了能力（例如推送）后旧的描述文件会作废，要重新生成并更新这两个 Secrets。
 不用 Xcode 的自动签名：API Key 是 App Manager 权限，用不了它的"云端签名"。勾上 TestFlight 时用 API Key 上传。
 构建号是这次运行的编号加 100，每次都比上次大；版本号取标签（`v1.2.3` → `1.2.3`，`v1.2.3-rc1` 也是 `1.2.3`，App Store 只认纯数字），手动运行时用 `mobile/ios/project.yml` 里的。
 
@@ -50,7 +53,8 @@ versionCode 是这次运行的编号加 100，versionName 取标签。
 | `MACOS_CERTIFICATE`、`MACOS_CERTIFICATE_PASSWORD`、`MACOS_SIGNING_IDENTITY` | Developer ID Application 证书（p12，base64）、密码、证书名 |
 | `IOS_CERTIFICATE`、`IOS_CERTIFICATE_PASSWORD` | Apple Development 证书（p12，base64）和密码，装测试手机用；发布流程不用 |
 | `IOS_DISTRIBUTION_CERTIFICATE`、`IOS_DISTRIBUTION_CERTIFICATE_PASSWORD` | Apple Distribution 证书（p12，base64）和密码 |
-| `IOS_APPSTORE_PROFILE` | App Store 描述文件 "Duolo App Store"（base64），和发布证书配对 |
+| `IOS_APPSTORE_PROFILE` | 主应用 `io.duolo.app` 的 App Store 描述文件（base64，带推送），和发布证书配对 |
+| `IOS_APPSTORE_PUSH_PROFILE` | 通知扩展 `io.duolo.app.push` 的 App Store 描述文件（base64），和发布证书配对 |
 | `IOS_PROVISIONING_PROFILE` | 开发描述文件（base64），装测试手机用；发布流程不用 |
 | `ANDROID_UPLOAD_KEYSTORE`、`ANDROID_UPLOAD_KEYSTORE_PASSWORD`、`ANDROID_UPLOAD_KEY_ALIAS` | Google Play 上传密钥（PKCS12，base64）、密码（密钥库和密钥同一个）、别名 |
 | `APPLE_API_KEY_P8`、`APPLE_API_KEY_ID`、`APPLE_API_ISSUER` | App Store Connect API Key（App Manager）：Mac 版公证、iPhone 版传 TestFlight |

@@ -150,12 +150,14 @@ jobs:
       - run: xcodegen
         working-directory: mobile/ios
       # 手动签名：发布证书放进一个临时钥匙串，App Store 描述文件装到 Xcode 找得到的地方。
+      # 主应用（带推送）和通知扩展各一个描述文件。
       # 不用 Xcode 的自动签名：API Key 是 App Manager 权限，用不了它的"云端签名"。
       - name: 证书和描述文件
         env:
           DIST_P12: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE }}
           DIST_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE_PASSWORD }}
           PROFILE: ${{ secrets.IOS_APPSTORE_PROFILE }}
+          PUSH_PROFILE: ${{ secrets.IOS_APPSTORE_PUSH_PROFILE }}
         run: |
           keychain="$RUNNER_TEMP/signing.keychain-db"
           password=$(openssl rand -hex 16)
@@ -167,13 +169,19 @@ jobs:
           rm "$RUNNER_TEMP/dist.p12"
           security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" >/dev/null
           security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
-          printf '%s' "$PROFILE" | base64 --decode > "$RUNNER_TEMP/profile.mobileprovision"
-          uuid=$(security cms -D -i "$RUNNER_TEMP/profile.mobileprovision" | plutil -extract UUID raw -)
-          for dir in "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles" "$HOME/Library/MobileDevice/Provisioning Profiles"; do
-            mkdir -p "$dir"
-            cp "$RUNNER_TEMP/profile.mobileprovision" "$dir/$uuid.mobileprovision"
-          done
-          echo "PROFILE_UUID=$uuid" >> "$GITHUB_ENV"
+          # 装一个描述文件，返回它的 UUID。
+          install_profile() {
+            local file="$RUNNER_TEMP/$1.mobileprovision"
+            printf '%s' "$2" | base64 --decode > "$file"
+            local uuid=$(security cms -D -i "$file" | plutil -extract UUID raw -)
+            for dir in "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles" "$HOME/Library/MobileDevice/Provisioning Profiles"; do
+              mkdir -p "$dir"
+              cp "$file" "$dir/$uuid.mobileprovision"
+            done
+            echo "$uuid"
+          }
+          echo "PROFILE_UUID=$(install_profile app "$PROFILE")" >> "$GITHUB_ENV"
+          echo "PUSH_PROFILE_UUID=$(install_profile push "$PUSH_PROFILE")" >> "$GITHUB_ENV"
       - name: 版本号
         run: |
           # 标签 v1.2.3 → 1.2.3，v1.2.3-rc1 也是 1.2.3（App Store 只认纯数字的版本号）；手动运行时用工程里的。
@@ -189,7 +197,7 @@ jobs:
           xcodebuild archive -project Duolo.xcodeproj -scheme Duolo -configuration Release \
             -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/Duolo.xcarchive" \
             DEVELOPMENT_TEAM="$TEAM_ID" CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="Apple Distribution" \
-            PROVISIONING_PROFILE_SPECIFIER="$PROFILE_UUID" \
+            DUOLO_APP_PROFILE="$PROFILE_UUID" DUOLO_PUSH_PROFILE="$PUSH_PROFILE_UUID" \
             CURRENT_PROJECT_VERSION="$BUILD_NUMBER" $VERSION_ARGS
       - name: 导出 ipa
         run: |
@@ -204,7 +212,10 @@ jobs:
             <key>signingStyle</key><string>manual</string>
             <key>signingCertificate</key><string>Apple Distribution</string>
             <key>provisioningProfiles</key>
-            <dict><key>io.duolo.app</key><string>$PROFILE_UUID</string></dict>
+            <dict>
+              <key>io.duolo.app</key><string>$PROFILE_UUID</string>
+              <key>io.duolo.app.push</key><string>$PUSH_PROFILE_UUID</string>
+            </dict>
             <key>manageAppVersionAndBuildNumber</key><false/>
           </dict>
           </plist>

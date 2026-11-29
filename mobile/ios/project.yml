@@ -40,6 +40,8 @@ targets:
         PRODUCT_NAME: Duolo
         # 推送通知（aps-environment）和与通知扩展共用的钥匙串。上架时 Xcode 自动换成正式环境。
         CODE_SIGN_ENTITLEMENTS: Duolo/Duolo.entitlements
+        # 发布时手动签名：主应用和通知扩展各用各的描述文件（GitHub 发布流程传进来）；本地自动签名时为空。
+        PROVISIONING_PROFILE_SPECIFIER: $(DUOLO_APP_PROFILE)
         TARGETED_DEVICE_FAMILY: "1"
         GENERATE_INFOPLIST_FILE: NO
         INFOPLIST_FILE: Duolo/Info.plist
@@ -64,6 +66,7 @@ targets:
         GENERATE_INFOPLIST_FILE: NO
         INFOPLIST_FILE: DuoloPush/Info.plist
         CODE_SIGN_ENTITLEMENTS: DuoloPush/DuoloPush.entitlements
+        PROVISIONING_PROFILE_SPECIFIER: $(DUOLO_PUSH_PROFILE)
         TARGETED_DEVICE_FAMILY: "1"
 schemes:
   Duolo:

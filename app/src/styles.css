@@ -3172,6 +3172,27 @@ body.is-dragging-pane * {
   gap: 8px;
 }
 
+/* 提 PR 时选合并到哪个分支：长得像输入框的按钮，点开是分支菜单。 */
+.pr-base {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+}
+.pr-base:disabled {
+  color: var(--dim);
+}
+.changes-field .dropdown-anchor {
+  display: block;
+}
+.changes-field .menu.dropdown {
+  top: 36px;
+  left: 0;
+  right: 0;
+  width: auto;
+}
+
 .dialog.changes-dialog {
   width: 480px;
   max-width: calc(100vw - 32px);

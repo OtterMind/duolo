@@ -1,5 +1,18 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { FileMinus2, FilePen, FilePlus2, FileSymlink, GitMerge, GitPullRequest, Plus, RefreshCw, Trash2, X } from "lucide-react";
+import {
+  ChevronDown,
+  FileMinus2,
+  FilePen,
+  FilePlus2,
+  FileSymlink,
+  GitBranch,
+  GitMerge,
+  GitPullRequest,
+  Plus,
+  RefreshCw,
+  Trash2,
+  X,
+} from "lucide-react";
 
 import { errorMessage, useT } from "../i18n";
 import {
@@ -13,6 +26,7 @@ import {
   type Task,
 } from "../lib/api";
 import { writerOf } from "../lib/format";
+import { BranchMenu } from "./BranchMenu";
 import { useModalFocus } from "../lib/modal";
 import { matches } from "../lib/platform";
 
@@ -549,6 +563,7 @@ function PrDialog({ task, uncommitted, onDone }: { task: Task; uncommitted: bool
   // 合并到远程的哪个分支：默认值和可选的分支要问远程，几秒。
   const [target, setTarget] = useState<PrTarget | null>(null);
   const [base, setBase] = useState("");
+  const [picking, setPicking] = useState(false);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<{ url: string; existed: boolean } | null>(null);
@@ -608,20 +623,33 @@ function PrDialog({ task, uncommitted, onDone }: { task: Task; uncommitted: bool
   return (
     <Dialog title={t("changes.prTitle")} onDone={onDone}>
       <p>{t("changes.prBody", { branch: task.branch, base: base.trim() || "…" })}</p>
-      <label className="changes-field">
+      <div className="changes-field">
         <span className="handoff-label">{t("changes.prFieldBase")}</span>
-        <input
-          className="text-input mono"
-          list="pr-bases"
-          value={base}
-          disabled={!target}
-          placeholder={target ? "" : t("changes.loading")}
-          onChange={(e) => setBase(e.target.value)}
-        />
-        <datalist id="pr-bases">
-          {target?.branches.map((b) => <option key={b} value={b} />)}
-        </datalist>
-      </label>
+        <span className="dropdown-anchor">
+          <button
+            type="button"
+            className="text-input mono pr-base"
+            disabled={!target}
+            onClick={() => setPicking((p) => !p)}
+          >
+            <GitBranch size={13} strokeWidth={1.75} className="dim" />
+            <span className="grow ellipsis">{target ? base : t("changes.loading")}</span>
+            <ChevronDown size={13} strokeWidth={1.75} className="dim" />
+          </button>
+          {picking && target && (
+            <BranchMenu
+              title={t("changes.prFieldBase")}
+              branches={target.branches}
+              selected={base}
+              onPick={(b) => {
+                setBase(b);
+                setPicking(false);
+              }}
+              onClose={() => setPicking(false)}
+            />
+          )}
+        </span>
+      </div>
       <label className="changes-field">
         <span className="handoff-label">{t("changes.prFieldTitle")}</span>
         <input className="text-input" value={title} onChange={(e) => setTitle(e.target.value)} />

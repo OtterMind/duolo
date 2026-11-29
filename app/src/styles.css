@@ -611,25 +611,31 @@ body.is-resizing * {
   color: var(--text);
 }
 /* 有能直接安装的新版本：侧边栏底部的小图标和设置里"关于"旁边的小点。 */
-/* 左下角的额度：两行很小的进度条（5h、7d），快用完变黄、用完变红。 */
-.usage-meter {
-  flex: none;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 3px;
-  margin-right: 4px;
+/* 额度：一行小进度条（5h、7d），快用完变黄、用完变红。左下角和设置里每个账号后面都用。 */
+.usage-bars {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   font-size: 10px;
   line-height: 1;
   font-variant-numeric: tabular-nums;
   color: var(--dim);
   cursor: default;
 }
+.usage-meter {
+  flex: none;
+  margin-right: 4px;
+}
+.account-usage {
+  flex: none;
+  margin-left: auto;
+  padding-left: 8px;
+}
 .usage-row {
   --usage: var(--muted);
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
 }
 .usage-row.usage-warning {
   --usage: var(--need);
@@ -641,7 +647,7 @@ body.is-resizing * {
   min-width: 14px;
 }
 .usage-bar {
-  width: 36px;
+  width: 28px;
   height: 3px;
   border-radius: 2px;
   background: var(--line-strong);

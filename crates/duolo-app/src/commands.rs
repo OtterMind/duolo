@@ -1010,18 +1010,27 @@ pub async fn quit(app: AppHandle) {
 pub async fn agent_accounts(app: AppHandle, agent: String) -> Res<Vec<view::AccountView>> {
     blocking(app, move |state| {
         let kind = AgentKind(agent);
-        let (agents, accounts, chosen) = {
+        let (agents, accounts, chosen, targets) = {
             let engine = state.engine();
-            (engine.agents().clone(), engine.accounts_of(&kind)?, engine.chosen_account(&kind).id())
+            let accounts = engine.accounts_of(&kind)?;
+            let targets: Vec<_> = accounts.iter().map(|a| engine.account_usage_target(&kind, a.clone())).collect();
+            (engine.agents().clone(), accounts, engine.chosen_account(&kind).id(), targets)
         };
-        let statuses: Vec<duolo_engine::AccountStatus> = std::thread::scope(|scope| {
+        // 每个账号的登录状态和额度都要读钥匙串、问网络，一起查。
+        let found: Vec<_> = std::thread::scope(|scope| {
             let running: Vec<_> = accounts
                 .iter()
-                .map(|account| scope.spawn(|| duolo_engine::account_status(&agents, &kind, account)))
+                .zip(&targets)
+                .map(|(account, target)| {
+                    scope.spawn(|| {
+                        let usage = target.as_ref().and_then(|t| state.usage.get(t));
+                        (duolo_engine::account_status(&agents, &kind, account), usage)
+                    })
+                })
                 .collect();
             running.into_iter().map(|h| h.join().unwrap_or_default()).collect()
         });
-        Ok(accounts.iter().zip(statuses).map(|(a, s)| view::AccountView::new(a, s, &chosen)).collect())
+        Ok(accounts.iter().zip(found).map(|(a, (s, u))| view::AccountView::new(a, s, &chosen, u)).collect())
     })
     .await
 }

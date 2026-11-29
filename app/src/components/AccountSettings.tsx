@@ -3,6 +3,7 @@ import { Check, LogIn, Plus, Trash2 } from "lucide-react";
 
 import { useT } from "../i18n";
 import { api, type AgentAccount } from "../lib/api";
+import { accountsChanged, UsageBars } from "./UsageMeter";
 import { allPlugins } from "../lib/plugins";
 import { onSetupReady, requestSetup } from "../lib/setup";
 import { AgentIcon } from "./AgentIcon";
@@ -84,13 +85,17 @@ function AgentAccounts({ agent, name, onError }: { agent: string; name: string; 
             onClick={() =>
               api
                 .chooseAccount(agent, a.id)
-                .then(() => setAccounts((list) => list && list.map((x) => ({ ...x, chosen: x.id === a.id }))))
+                .then(() => {
+                  setAccounts((list) => list && list.map((x) => ({ ...x, chosen: x.id === a.id })));
+                  accountsChanged();
+                })
                 .catch(onError)
             }
           >
             <span className="account-check">{a.chosen && <Check size={12} strokeWidth={2} />}</span>
             <span className="account-name">{label(a, i)}</span>
             {(a.email || a.source !== "default") && <span className="account-source">{source(a)}</span>}
+            {a.usage.length > 0 && <UsageBars windows={a.usage} className="account-usage" />}
           </button>
           {a.signedIn === false && (
             <button

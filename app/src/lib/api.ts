@@ -277,6 +277,8 @@ export interface AgentAccount {
   email: string;
   signedIn: boolean | null;
   chosen: boolean;
+  /** 现在的额度（5 小时、一周），查不到、不支持时为空。 */
+  usage: UsageWindow[];
 }
 
 /** 任务现在用的账号的额度（左下角），和 `view.rs` 的 `UsageView` 一致。 */

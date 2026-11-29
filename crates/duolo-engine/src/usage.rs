@@ -60,17 +60,20 @@ impl UsageLevel {
 }
 
 impl Engine {
-    /// 任务写代码的 Agent 现在用的账号（在跑的用启动时定下的，没在跑的用下次启动会用的）；
-    /// 插件不支持查额度时为 None。只看内存和文件夹，很快。
-    pub fn usage_target(&self, task: TaskId) -> Option<UsageTarget> {
+    /// 任务写代码的 Agent 现在用的账号：正在跑的用它启动时定下的，没在跑的用现在选的（下次启动会用的，
+    /// 用户刚换了账号时就是换过的那个）；插件不支持查额度时为 None。只看内存和文件夹，很快。
+    pub fn usage_target(&mut self, task: TaskId) -> Option<UsageTarget> {
         let task = self.state.task(task)?;
         let writer = task.agent_with_role(AgentRole::Writer)?;
-        let plugin = self.agents.get(&writer.kind).ok()?;
-        if !plugin.has_usage() {
-            return None;
-        }
-        let account = self.account_of(task.key(writer.id), &writer.kind);
-        Some(UsageTarget { plugin: plugin.clone(), account, home: self.live.home.clone() })
+        let (key, kind) = (task.key(writer.id), writer.kind.clone());
+        let account = if self.is_running(key) { self.account_of(key, &kind) } else { self.chosen_account(&kind) };
+        self.account_usage_target(&kind, account)
+    }
+
+    /// 查某个账号额度用的；插件不支持查额度时为 None。
+    pub fn account_usage_target(&self, kind: &AgentKind, account: Account) -> Option<UsageTarget> {
+        let plugin = self.agents.get(kind).ok()?;
+        plugin.has_usage().then(|| UsageTarget { plugin: plugin.clone(), account, home: self.live.home.clone() })
     }
 }
 

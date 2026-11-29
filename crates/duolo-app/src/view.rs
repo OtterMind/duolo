@@ -525,16 +525,24 @@ pub struct AccountView {
     pub signed_in: Option<bool>,
     /// 是不是现在选的。
     pub chosen: bool,
+    /// 现在的额度（5 小时、一周），查不到、不支持时为空。
+    pub usage: Vec<UsageWindowView>,
 }
 
 impl AccountView {
-    pub fn new(account: &duolo_engine::Account, status: duolo_engine::AccountStatus, chosen: &str) -> Self {
+    pub fn new(
+        account: &duolo_engine::Account,
+        status: duolo_engine::AccountStatus,
+        chosen: &str,
+        usage: Option<duolo_engine::usage::AccountUsage>,
+    ) -> Self {
         Self {
             id: account.id(),
             source: account_source(account),
             email: status.email.unwrap_or_default(),
             signed_in: status.signed_in,
             chosen: account.id() == chosen,
+            usage: usage.map(|u| UsageView::new(u).windows).unwrap_or_default(),
         }
     }
 }

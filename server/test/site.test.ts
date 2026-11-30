@@ -40,7 +40,7 @@ describe("site", () => {
   });
 
   it("uses the same agent icons as the plugins", async () => {
-    for (const id of ["claude", "codex", "opencode", "pi", "grok"]) {
+    for (const id of ["claude", "codex", "opencode", "pi", "grok", "antigravity"]) {
       const res = await get(`/agents/${id}.svg`);
       expect(res.headers["content-type"]).toBe("image/svg+xml");
       expect(res.body).toBe(readFileSync(new URL(`../../crates/duolo-agent/agents/${id}/icon.svg`, import.meta.url), "utf8"));

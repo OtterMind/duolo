@@ -112,19 +112,25 @@ OpenCode 按 `PWD` 找项目：只改工作目录的话，它会去看 Duolo 被
 最后验证：2026-11-25，macOS。Claude Code 2.1.311、Codex 0.169.1、OpenCode 1.19.6、Grok 1.0.92 都跑过真实的对话；
 pi 1.6.0 没登录模型服务，只验证了启动、参数、状态报告，对话记录的格式按它的文档 docs/session-format.md 写的，还没对过真的文件。
 
-| | Claude Code | Codex | OpenCode | pi | Grok |
-|---|---|---|---|---|---|
-| 状态 | OSC 7501（2.1.295 起） | OSC 7501（0.163 起；空闲时不一定马上报） | 认画面（它不报告） | OSC 7501 | OSC 7501 |
-| 会话编号 | Duolo 定（`--session-id`）+ 钩子 | 从会话记录里认（`payload.id`） | 用它的命令列出会话认（`session list --format json`） | Duolo 定（`--session-id`） | Duolo 定（`--session-id`） |
-| 恢复会话 | `--resume <id>`，不知道编号时 `--continue` | `resume <id>`，不知道时 `resume --last` | 只按编号（`--session <id>`）：它的 `--continue` 会接到同一个仓库里别的任务的会话 | `--session-id <id>`，不知道时 `--continue` | `--resume <id>`，不知道时 `--continue` |
-| 对话记录 | 读会话记录 | 读会话记录 | 没有（存在它的数据库里） | 读会话记录 | 读会话记录（`chat_history.jsonl`，每行没有时间，按读到的位置分新旧） |
-| 信任文件夹 | `~/.claude.json`（或 `$CLAUDE_CONFIG_DIR/.claude.json`），每个任务目录 | `~/.codex/config.toml`（或 `$CODEX_HOME`），主仓库 | 不问 | 只有仓库里有 `.pi/` 的设置、扩展时问，认画面 | 不问 |
-| 升级提示 | `DISABLE_AUTOUPDATER=1` | `-c check_for_update_on_startup=false` | `OPENCODE_DISABLE_AUTOUPDATE=true` | `PI_SKIP_VERSION_CHECK=1` | 没见过启动时的升级提示 |
-| 确认框 | 带编号，手机上能回答 | 带编号 | **不带编号**，按回车就是"允许一次"：认出来，不发消息；手机上回答不了 | 不要求确认 | 单选框写法 `3 (●) Yes, proceed`，编号不连续：按画面上的编号回答，手机上能答 |
-| 只读审阅 | `--restricted`、`--strict-mcp-config`、只给读文件的工具 | 只读沙箱、关掉 MCP 和联网搜索、功能白名单 | 临时定义的 agent：工具先全关（`"*": false`），只开读文件、搜索的；写、运行命令、联网、项目外的目录一律拒绝 | `--tools read,grep,find,ls`，不连 MCP、不加载扩展和技能 | `--tools read_file,grep,list_dir`（只给这些）、`dontAsk`、关掉 MCP、子代理、联网搜索和记忆（实测写不了文件） |
-| 钩子 | `SessionStart`、`PermissionRequest` | 不用 | 不用 | 不用 | 不用 |
-| 最低版本 | 不设（各功能有退路） | 0.136.0 | 不设 | 不设 | 1.0.92 |
-| 聊天模式 | stream-json | app-server | ACP（`opencode acp`） | 没有 | ACP（`grok agent stdio`） |
+| | Claude Code | Codex | OpenCode | pi | Grok | Antigravity |
+|---|---|---|---|---|---|---|
+| 状态 | OSC 7501（2.1.295 起） | OSC 7501（0.163 起；空闲时不一定马上报） | 认画面（它不报告） | OSC 7501 | OSC 7501 | OSC 7501（启动时先问终端支不支持，1.5.16 实测） |
+| 会话编号 | Duolo 定（`--session-id`）+ 钩子 | 从会话记录里认（`payload.id`） | 用它的命令列出会话认（`session list --format json`） | Duolo 定（`--session-id`） | Duolo 定（`--session-id`） | 从聊天协议里拿（ACP 的 `sessionId`）；终端里不知道编号 |
+| 恢复会话 | `--resume <id>`，不知道编号时 `--continue` | `resume <id>`，不知道时 `resume --last` | 只按编号（`--session <id>`）：它的 `--continue` 会接到同一个仓库里别的任务的会话 | `--session-id <id>`，不知道时 `--continue` | `--resume <id>`，不知道时 `--continue` | `--conversation <id>`，不知道时 `--continue`（按工作目录分开） |
+| 对话记录 | 读会话记录 | 读会话记录 | 没有（存在它的数据库里） | 读会话记录 | 读会话记录（`chat_history.jsonl`，每行没有时间，按读到的位置分新旧） | 没读（存在 `~/.gemini/antigravity-cli/conversations`，格式还没对过） |
+| 信任文件夹 | `~/.claude.json`（或 `$CLAUDE_CONFIG_DIR/.claude.json`），每个任务目录 | `~/.codex/config.toml`（或 `$CODEX_HOME`），主仓库 | 不问 | 只有仓库里有 `.pi/` 的设置、扩展时问，认画面 | 不问 | `~/.gemini/antigravity-cli/settings.json` 的 `trustedWorkspaces`（或 `$GEMINI_HOME` 下），每个任务目录 |
+| 升级提示 | `DISABLE_AUTOUPDATER=1` | `-c check_for_update_on_startup=false` | `OPENCODE_DISABLE_AUTOUPDATE=true` | `PI_SKIP_VERSION_CHECK=1` | 没见过启动时的升级提示 | `AGY_CLI_DISABLE_AUTO_UPDATE=1`（关掉后台自动更新） |
+| 确认框 | 带编号，手机上能回答 | 带编号 | **不带编号**，按回车就是"允许一次"：认出来，不发消息；手机上回答不了 | 不要求确认 | 单选框写法 `3 (●) Yes, proceed`，编号不连续：按画面上的编号回答，手机上能答 | 还没实测（账号没通过资格检查），先靠它报告的 `blocked` 状态 |
+| 只读审阅 | `--restricted`、`--strict-mcp-config`、只给读文件的工具 | 只读沙箱、关掉 MCP 和联网搜索、功能白名单 | 临时定义的 agent：工具先全关（`"*": false`），只开读文件、搜索的；写、运行命令、联网、项目外的目录一律拒绝 | `--tools read,grep,find,ls`，不连 MCP、不加载扩展和技能 | `--tools read_file,grep,list_dir`（只给这些）、`dontAsk`、关掉 MCP、子代理、联网搜索和记忆（实测写不了文件） | 不做后台审阅（`--print` 的使用条款没确认）；终端里当审阅者用 `--mode plan` |
+| 钩子 | `SessionStart`、`PermissionRequest` | 不用 | 不用 | 不用 | 不用 | 不用（它的钩子写在全局的 `~/.gemini/config/hooks.json`） |
+| 最低版本 | 不设（各功能有退路） | 0.136.0 | 不设 | 不设 | 1.0.92 | 1.5.16 |
+| 聊天模式 | stream-json | app-server | ACP（`opencode acp`） | 没有 | ACP（`grok agent stdio`） | ACP（`agy acp`，握手和新建会话实测通过） |
+
+Antigravity 1.5.16 要注意的（实测，2026-11-29）：
+- 命令是 `agy`，装 Antigravity 桌面应用不会带上它；`gemini` 是另一个 Agent。
+- 一台电脑只有一个登录（系统钥匙串），换 `GEMINI_HOME` 隔离不了账号，所以不做多账号。
+- 账号没通过 Antigravity 的资格检查时，启动后显示 "Eligibility check failed" 和验证链接，不会开始干活。
+- 聊天模式（`agy acp`）的登录和终端里的分开（Orca 的文档这样写），聊天里没登录时要另外登录。
 
 OpenCode 1.19.6 要注意的（实测）：
 - 按 `PWD` 找项目（见上面"工作目录"）。

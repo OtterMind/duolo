@@ -61,6 +61,7 @@ const AGENTS = [
   { id: "opencode", name: "OpenCode" },
   { id: "pi", name: "pi" },
   { id: "grok", name: "Grok" },
+  { id: "antigravity", name: "Antigravity" },
 ];
 const agentIcon = (id: string, color = "currentColor", size = 18) =>
   `<span class="agent" style="width:${size}px;height:${size}px;background:${color};-webkit-mask:url(/agents/${id}.svg) center/contain no-repeat;mask:url(/agents/${id}.svg) center/contain no-repeat"></span>`;
@@ -138,7 +139,7 @@ function home(locale: Locale): string {
 <div class="actions"><a class="button primary" href="${DOWNLOAD}">${icon("apple", 18)}${tr("site.download")}</a><a class="button code" href="${REPO}"><span class="dim">$</span> git clone OtterMind/duolo</a></div>
 <p class="note mono">${tr("site.downloadNote")}</p>
 ${LANES}
-<div class="stats">${stat("6", "site.statPanes")}${stat(`5<small> ${tr("site.statPlugins")}</small>`, "site.statAgents")}${stat("15 MB", "site.statSize")}${stat("E2E", "site.statE2E")}${stat("14", "site.statLanguages")}</div>
+<div class="stats">${stat("6", "site.statPanes")}${stat(`6<small> ${tr("site.statPlugins")}</small>`, "site.statAgents")}${stat("15 MB", "site.statSize")}${stat("E2E", "site.statE2E")}${stat("14", "site.statLanguages")}</div>
 </section>
 
 <section class="split wrap" id="review">

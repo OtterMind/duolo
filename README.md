@@ -2,7 +2,7 @@
 
 <h1 align="center">Duolo</h1>
 
-<p align="center"><b>Your coding agents, working as a team.</b><br>Run Claude Code, Codex, OpenCode, pi and Grok in parallel on your own machine, with the subscriptions you already pay for.<br>One writes, another reviews, and you steer from your desk, your phone or your voice.<br>Duolo is built in Rust, not Electron: a download of about 15 MB that starts fast and stays light on memory while your agents do the heavy lifting.</p>
+<p align="center"><b>Your coding agents, working as a team.</b><br>Run Claude Code, Codex, OpenCode, pi, Grok and Antigravity in parallel on your own machine, with the subscriptions you already pay for.<br>One writes, another reviews, and you steer from your desk, your phone or your voice.<br>Duolo is built in Rust, not Electron: a download of about 15 MB that starts fast and stays light on memory while your agents do the heavy lifting.</p>
 
 <p align="center">
   <a href="https://github.com/OtterMind/duolo/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/OtterMind/duolo"></a>
@@ -14,7 +14,7 @@
 
 <p align="center"><img src="docs/images/duolo.png" width="900" alt="Duolo: tasks with their state in the sidebar, Claude Code in the main pane and a Codex review of its changes"></p>
 
-Duolo is a desktop app for running coding agents side by side. Every task gets its own git branch and worktree with the real agent CLI inside it: Claude Code, Codex, OpenCode, pi or Grok, in its own terminal or in a chat view. When the work is done, a second model reviews it read-only and you send the findings back with one click. The sidebar shows what each agent is doing and which ones are waiting for you. Agents run on your computer with your own accounts.
+Duolo is a desktop app for running coding agents side by side. Every task gets its own git branch and worktree with the real agent CLI inside it: Claude Code, Codex, OpenCode, pi, Grok or Antigravity, in its own terminal or in a chat view. When the work is done, a second model reviews it read-only and you send the findings back with one click. The sidebar shows what each agent is doing and which ones are waiting for you. Agents run on your computer with your own accounts.
 
 ## Why Duolo
 
@@ -52,12 +52,12 @@ Based on each project's README, website and changelog in November 2026; "–" an
 
 **Mac (Apple silicon or Intel):** download the dmg from [duolo.io](https://duolo.io) or the [latest release](https://github.com/OtterMind/duolo/releases/latest) and drag Duolo into Applications. It's signed and notarized, and it updates itself: when a new version is out, a small icon appears next to the settings gear; click it to update and restart (you can turn off the background check in Settings → About).
 
-You also need git and at least one agent CLI: [Claude Code](https://docs.claude.com/en/docs/claude-code), [Codex](https://github.com/openai/codex), [OpenCode](https://opencode.ai), [pi](https://pi.dev) or [Grok](https://x.ai/cli). Duolo can install Claude Code and Codex for you and sign you in with your existing Claude or ChatGPT account.
+You also need git and at least one agent CLI: [Claude Code](https://docs.claude.com/en/docs/claude-code), [Codex](https://github.com/openai/codex), [OpenCode](https://opencode.ai), [pi](https://pi.dev), [Grok](https://x.ai/cli) or [Antigravity](https://antigravity.google/docs/cli). Duolo can install Claude Code and Codex for you and sign you in with your existing Claude or ChatGPT account.
 
 <details>
 <summary><b>Windows, Linux, or building from source</b></summary>
 
-Install commands for the agents: Claude Code `curl -fsSL https://claude.ai/install.sh | bash`, Codex `curl -fsSL https://chatgpt.com/codex/install.sh | sh`, OpenCode `npm install -g opencode-ai`, pi `npm install -g @earendil-works/pi-coding-agent`, Grok `curl -fsSL https://x.ai/cli/install.sh | bash`. Building needs Rust 1.89+, Node 20+ and pnpm.
+Install commands for the agents: Claude Code `curl -fsSL https://claude.ai/install.sh | bash`, Codex `curl -fsSL https://chatgpt.com/codex/install.sh | sh`, OpenCode `npm install -g opencode-ai`, pi `npm install -g @earendil-works/pi-coding-agent`, Grok `curl -fsSL https://x.ai/cli/install.sh | bash`, Antigravity `curl -fsSL https://antigravity.google/cli/install.sh | bash`. Building needs Rust 1.89+, Node 20+ and pnpm.
 
 ```sh
 git clone https://github.com/OtterMind/duolo.git && cd duolo
@@ -105,8 +105,8 @@ duolo tui                                          # terminal UI, handy over SSH
 
 - **Parallel tasks.** Each task has its own branch and working directory (a git worktree under `~/.duolo/wt/`). Tasks don't affect each other or the checkout you are working in.
 - **New tasks come ready to run.** Files ignored by git, such as `.env` and `.env.local`, are copied from the project into each new task's folder: `.env` and `.env.*` by default, or whatever a `.worktreeinclude` file (gitignore syntax, the same convention as Claude Code) at the repository root lists. Big folders such as `node_modules` are skipped unless you list them. A project can also have a setup command such as `pnpm install`: it runs in a terminal tab of its own in each new task, so you see its progress and errors, while the agent starts right away. Set it from the project's right-click (or ⋯) menu, Prepare new tasks, or with `duolo setup "pnpm install"` (`--clear` to stop).
-- **The real CLIs.** The main pane is Claude Code, Codex, OpenCode, pi or Grok itself, and you can switch between them per task. Duolo doesn't change how they behave.
-- **Terminal or chat.** Claude Code, Codex and agents that speak ACP (OpenCode and Grok for now) can also run in chat mode: Duolo draws the conversation, tool calls and approval buttons itself, and streams the reply as it is written. Switch with the icons in the task's top bar; it continues the same session, and new tasks use your last choice.
+- **The real CLIs.** The main pane is Claude Code, Codex, OpenCode, pi, Grok or Antigravity itself, and you can switch between them per task. Duolo doesn't change how they behave.
+- **Terminal or chat.** Claude Code, Codex and agents that speak ACP (OpenCode, Grok and Antigravity for now) can also run in chat mode: Duolo draws the conversation, tool calls and approval buttons itself, and streams the reply as it is written. Switch with the icons in the task's top bar; it continues the same session, and new tasks use your last choice.
 - **Status at a glance.** One row per task: which model, and whether it is running, waiting for you, done or failed, plus the review result. Search, collapse projects, double-click to rename, right-click for more.
 - **Notifications.** When a task stops to ask you something, finishes, fails, or its review is done, you get a system notification (Notification Center on macOS, toasts on Windows, the desktop's notifications on Linux). Click it to open that task (macOS and Linux). Nothing is sent for the task you're looking at, brief flickers are ignored, and the same task doesn't notify twice in a minute. The Dock icon shows how many tasks are waiting for you (a red dot on the Windows taskbar). Turn "needs you" and "done" on or off separately in Settings → General.
 - **One writes, one reviews.** Pick Review under Hand off and Codex reads everything the task changed since it branched off, including uncommitted work and new files. It reviews in a temporary copy with only read-only tools: Claude can only read files, and Codex runs in its read-only sandbox with connectors and plugins turned off. Nothing it does can touch your work. One click sends the findings to Claude.

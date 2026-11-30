@@ -1,0 +1,51 @@
+# Google Antigravity 的命令行（`agy`）。字段说明见 docs/agents.md，升级后还能用的做法见 docs/agent-compat.md。
+# 参数按 1.5.16 的 `agy --help` 核对过，做法参考 Orca 的实现（docs/site/content/docs/agents/antigravity*.mdx）。
+#
+# 没有后台审阅和"小事"（[review]、[quick]）：替用户在后台跑 `agy --print` 是否符合个人订阅的使用条款还没确认，
+# Orca 也只在终端和聊天里用它。可以当审阅者，在终端里用只读的计划模式（review_args）。
+# 也没有多账号：`agy` 一台电脑只有一个登录（存在系统钥匙串里），换文件夹隔离不了账号。
+schema = 1
+id = "antigravity"
+name = "Antigravity"
+command = "agy"
+icon_color = "#4285f4"
+minimum_version = "1.5.16"
+
+[install]
+default = "curl -fsSL https://antigravity.google/cli/install.sh | bash"
+windows = "irm https://antigravity.google/cli/install.ps1 | iex"
+bin_dirs = ["~/.local/bin"]
+update_args = ["update"]
+
+[start]
+# 关掉它的后台自动更新：不在对话进行中把自己换掉（Orca 也这样做），太旧时用 update_args 一键升级。
+env = { AGY_CLI_DISABLE_AUTO_UPDATE = "1" }
+# 用 Go 的参数解析，`--prompt-interactive=<第一句话>` 是一个参数，不会被当成别的选项。
+prompt = "flag"
+prompt_flag = "--prompt-interactive="
+# 会话按工作目录分开，每个任务一个 worktree，"最近一次"就是这个任务的。
+resume_args = ["--continue"]
+resume_session_args = ["--conversation", "{session}"]
+# 当审阅者时用计划模式：只看、只写计划，不改文件。
+review_args = ["--mode", "plan"]
+
+# "信任这个文件夹吗"：按确切路径记在 settings.json 的 trustedWorkspaces 里，上一级的不算数，
+# 所以每个任务的目录记一项，任务关掉时删掉。设了 GEMINI_HOME 时在它下面。
+[trust]
+format = "antigravity"
+file = ".gemini/antigravity-cli/settings.json"
+env = "GEMINI_HOME"
+env_file = "antigravity-cli/settings.json"
+scope = "worktree"
+
+[screen]
+# 状态靠它自己报告：启动时用 OSC 7501 问终端支不支持（1.5.16 实测），Duolo 回答后它报告 idle / working / blocked。
+# 画面上的字只是兜底。
+approval = []
+busy = []
+choosing = []
+
+# 聊天模式：`agy acp` 用 ACP 对话。
+[chat]
+protocol = "acp"
+args = ["acp"]

@@ -9,7 +9,7 @@ mod detect;
 mod session;
 mod status;
 
-pub use detect::{classify, AgentState, Rules};
+pub use detect::{classify, shows_dialog, AgentState, Rules};
 pub use session::{Exit, OutputHook, OutputSink, Session, SessionSpec, Size};
 pub use status::Reported;
 pub use vt100::Screen;

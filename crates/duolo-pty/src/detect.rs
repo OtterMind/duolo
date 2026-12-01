@@ -42,6 +42,13 @@ pub fn classify(rules: &Rules, tail: &str, quiet_for: Duration) -> AgentState {
     AgentState::Idle
 }
 
+/// 画面底部停着一个确认框：有确认框的字样，又没有正在工作的字样（转圈那一行带着"esc to interrupt"）。
+/// Agent 自己报告"在工作"时也要看这个：Claude Code 的 auto 模式拿不准、弹框问用户时，报告的还是"在工作"。
+pub fn shows_dialog(rules: &Rules, tail: &str) -> bool {
+    let lower = tail.to_lowercase();
+    rules.approval.iter().any(|m| lower.contains(m)) && !rules.busy.iter().any(|m| lower.contains(m))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -64,6 +71,16 @@ mod tests {
     fn spinner_means_running() {
         assert_eq!(classify("✻ Thinking… (Esc to interrupt)", QUIET), AgentState::Running);
         assert_eq!(classify("> ", BUSY), AgentState::Running);
+    }
+
+    #[test]
+    fn a_dialog_is_a_question_without_a_spinner() {
+        let rules = Rules { approval: vec!["do you want to proceed".into()], busy: vec!["esc to interrupt".into()] };
+        let dialog = "Bash command\necho hi\nDo you want to proceed?\n❯ 1. Yes\n  2. No\nEsc to cancel · Tab to amend";
+        assert!(shows_dialog(&rules, dialog));
+        // 干活时它自己写的话里出现这句，底部还有转圈那一行：不算。
+        assert!(!shows_dialog(&rules, "Do you want to proceed? I will ask.\n✻ Zesting… (esc to interrupt)"));
+        assert!(!shows_dialog(&Rules::default(), dialog));
     }
 
     #[test]

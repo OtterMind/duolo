@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use anyhow::Result;
 use duolo_agent::{Entry, Home, HookEvent, Sessions, Watch};
 use duolo_core::{AgentKey, AgentRole, EventKind, Speaker, State, TaskEvent, TaskId, UserError};
+use duolo_pty::Reported;
 
 use crate::engine::Engine;
 use crate::events::EventLog;
@@ -398,6 +399,10 @@ impl Engine {
     /// 现在可以发消息。启动时要看仔细（[`Engine::can_take_message`]）；画出过输入框之后，画面上的编号列表
     /// 可能只是用户自己说过的话，只看它是不是在等用户确认。
     fn accepts_message(&mut self, key: AgentKey) -> bool {
+        // 说在工作、画面上却停着确认框（Claude Code 的 auto 模式弹框问用户时这样）：回车会替用户选，先排着。
+        if self.sessions.get(&key).is_some_and(|s| s.reported() == Some(Reported::Working) && s.shows_dialog()) {
+            return false;
+        }
         if self.live.settled.contains(&key) {
             return !matches!(self.agent_status(key), AgentStatus::NeedsInput);
         }
@@ -798,6 +803,42 @@ mod tests {
         assert!(screen(&engine, key).contains("Yes, delete"), "不能替用户选：{}", screen(&engine, key));
         engine.write(key, b"2\r").unwrap();
         wait_screen(&mut engine, key, "third");
+        let shown = screen(&engine, key);
+        assert!(shown.contains("picked:2") && shown.contains("second"), "{shown}");
+    }
+
+    /// 报告在工作、画面上却停着确认框（Claude Code 的 auto 模式拿不准、弹框问用户时这样）：认成在等用户，消息不替用户选。
+    #[cfg(unix)]
+    #[test]
+    fn dialog_while_reported_working_waits_for_the_user() {
+        let script = "stty raw -echo; printf '\\033]7501;?\\033\\\\'; head -c 9 >/dev/null; \
+                      printf '\\033]7501;state=idle\\033\\\\\\033[?2004h> '; stty -raw; read -r first; \
+                      printf '\\033]7501;state=working\\033\\\\\\033[2J\\033[HDo you want to proceed?\\n❯ 1. Yes, delete\\n  2. No\\n'; \
+                      read -r pick; printf '\\033[2J\\033[Hpicked:%s\\n\\033]7501;state=idle\\033\\\\> ' \"$pick\"; \
+                      while read -r line; do echo \"got:$line\"; done";
+        let (_dir, mut engine, project) = engine(script);
+        let task = engine.create_task(&project, "").unwrap();
+        let key = engine.writer_key(task).unwrap();
+        engine.start_agent(key).unwrap();
+        wait_for(&mut engine, "idle", |all| {
+            all.iter().any(|e| matches!(&e.kind, EventKind::Status { status, .. } if status == "idle"))
+        });
+        engine.submit(key, "go").unwrap();
+        wait_screen(&mut engine, key, "Yes, delete");
+        engine.send_message(task, "second").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while engine.agent_status(key) != AgentStatus::NeedsInput {
+            assert!(Instant::now() < deadline, "没认出它在等用户");
+            engine.poll_events();
+            thread::sleep(Duration::from_millis(50));
+        }
+        assert!(screen(&engine, key).contains("Yes, delete"), "不能替用户选：{}", screen(&engine, key));
+        // 手机上看得到要选什么。
+        wait_for(&mut engine, "prompt", |all| {
+            all.iter().any(|e| matches!(&e.kind, EventKind::Prompt { options, .. } if options.iter().any(|o| o.contains("Yes, delete"))))
+        });
+        engine.write(key, b"2\r").unwrap();
+        wait_screen(&mut engine, key, "got:");
         let shown = screen(&engine, key);
         assert!(shown.contains("picked:2") && shown.contains("second"), "{shown}");
     }

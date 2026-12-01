@@ -396,6 +396,7 @@
   "mobile.prompt.unreadable": "Bunu bilgisayarınızda yanıtlayın.",
   "mobile.review.by": "{agent} inceledi",
   "mobile.pending": "Teslim bekliyor",
+  "mobile.earlier": "Önceki mesajları göster",
   "mobile.notDelivered": "Teslim edilmedi",
   "mobile.retry": "Yeniden dene",
   "mobile.banner.offline": "Bilgisayarınız çevrimdışı. Geri geldiğinde mesajlar teslim edilir.",

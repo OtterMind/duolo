@@ -56,9 +56,15 @@ class DuoloApplication : Application() {
     }
 }
 
+/** 送到了的话对话里一直没出现，最多先显示多久（毫秒）。和 iOS 一样。 */
+private const val ECHO_MILLIS = 60_000L
+
 /** 界面用的全部状态。数据都从 `LocalStore` 读，`SyncEngine` 说变了就重新读一遍，界面不直接碰网络。只在主线程上改。 */
 class AppModel(private val app: Application) : DefaultLifecycleObserver {
     data class OpenedTask(val id: Long, val timeline: Timeline, val review: String?)
+
+    /** 一句送到了电脑的话：`after` 是那时手机上这个任务最后一条事件的编号，之后的对话里出现了同样的话就不再单独显示。 */
+    data class Echo(val id: String, val task: Long, val text: String, val after: Long, val at: Long)
 
     // ---- 数据 ----
 
@@ -75,6 +81,10 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
     var outbox by mutableStateOf<List<OutboxItem>>(emptyList())
         private set
     var opened by mutableStateOf<OpenedTask?>(null)
+        private set
+
+    /** 刚送到电脑、对话里还没出现的话（见 [sent]）。 */
+    var echoes by mutableStateOf<List<Echo>>(emptyList())
         private set
 
     /** 要告诉用户的错误，显示几秒。 */
@@ -297,7 +307,25 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
     }
 
     private fun reloadOutbox() {
+        val before = outbox
         outbox = current?.let { store.outbox(it.id) }.orEmpty()
+        // 送到了（不在发件箱里了，也不是失败后被用户取消的）：电脑把它记成对话推回来之前照样显示，免得一闪不见。
+        val now = System.currentTimeMillis()
+        val computer = current ?: return
+        val delivered = before.filter { old -> old.state != OutboxItem.State.failed && outbox.none { it.id == old.id } }.mapNotNull { item ->
+            val command = item.command as? Command.SendMessage ?: return@mapNotNull null
+            Echo(item.id, command.task, command.text, store.lastSeq(computer.id, command.task), now)
+        }
+        echoes = echoes.filter { now - it.at <= ECHO_MILLIS } + delivered
+    }
+
+    /** 给这个任务、已经送到但对话里还没出现的话。对话里有了、或者过了一分钟（推回来的丢了，下拉刷新会补上）就不再显示。 */
+    fun sent(task: Long, timeline: Timeline): List<Echo> {
+        val now = System.currentTimeMillis()
+        return echoes.filter { echo ->
+            echo.task == task && now - echo.at <= ECHO_MILLIS &&
+                timeline.items.none { it is Timeline.Item.User && it.seq > echo.after && it.text.trim() == echo.text.trim() }
+        }
     }
 
     /** 正在看的仓库：选过的，不然是最近有动静的任务所在的。 */

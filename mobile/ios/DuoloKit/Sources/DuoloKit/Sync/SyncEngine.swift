@@ -54,6 +54,10 @@ public actor SyncEngine {
     /// 第一次打开、还没有事件的任务：要的是从哪条之后（见 `fetch`）。回来之前电脑推来的新事件不存，
     /// 否则手机以为已经有到最新的了，随后回来的前面的事件会被当成旧的丢掉。
     private var opening: [Int64: Int64] = [:]
+    /// 预先取过对话的任务（见 `warmUp`）。
+    private var warmed: Set<Int64> = []
+    /// 预先取对话的任务数。
+    static let warmTasks = 6
     /// 在等结果的实时命令（回答、打断）。
     private var live: [String: CheckedContinuation<Void, any Error>] = [:]
     private var observers: [UUID: AsyncStream<Change>.Continuation] = [:]
@@ -232,11 +236,14 @@ public actor SyncEngine {
         guard let message = try? JSONDecoder().decode(DesktopMessage.self, from: plaintext) else { return }
         switch message {
         case .overview(let overview):
-            if try store.save(overview, for: computer.id) { emit(.overview) }
+            if try store.save(overview, for: computer.id) {
+                emit(.overview)
+                await warmUp()
+            }
         case .events(let task, let events, let latest):
-            // 没打开过的任务不存事件，列表用总览就够了。
+            // 没打开过、也没在预先取的任务不存事件，列表用总览就够了。
             let known = try store.lastSeq(computer.id, task)
-            guard task == focus || known > 0 else { return }
+            guard task == focus || known > 0 || opening[task] != nil else { return }
             if known == 0 {
                 // 还没有这个任务的事件：只认刚才要的那一段（从 `after` 的下一条开始），推来的新事件等它回来再补。
                 guard let after = opening[task], events.min(by: { $0.seq < $1.seq })?.seq == after + 1 else { return }
@@ -286,6 +293,18 @@ public actor SyncEngine {
         }
         if last == 0 { opening[task] = after }
         await request(.fetch(task: task, after: after))
+    }
+
+    /// 最近有动静的几个任务先把最近的对话取回来（之后电脑推来的新事件也存着），点进去马上有内容，不用等网络。
+    /// 每个任务只取一次；已经存着的靠电脑推来的新事件跟上。
+    private func warmUp() async {
+        guard link == .connected(computerOnline: true), let overview = try? store.overview(computer.id) else { return }
+        let recent = overview.tasks.sorted { $0.updatedAt > $1.updatedAt }.prefix(Self.warmTasks)
+        for task in recent where task.seq > 0 && task.id != focus && opening[task.id] == nil && !warmed.contains(task.id) {
+            guard (try? store.lastSeq(computer.id, task.id)) == 0 else { continue }
+            warmed.insert(task.id)
+            await fetch(task.id)
+        }
     }
 
     /// 打开、离开任务。

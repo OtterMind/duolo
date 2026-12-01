@@ -396,6 +396,7 @@
   "mobile.prompt.unreadable": "На этот вопрос ответьте на компьютере.",
   "mobile.review.by": "Проверил {agent}",
   "mobile.pending": "Ожидает доставки",
+  "mobile.earlier": "Показать более ранние сообщения",
   "mobile.notDelivered": "Не доставлено",
   "mobile.retry": "Повторить",
   "mobile.banner.offline": "Компьютер не в сети. Сообщения будут доставлены, когда он вернётся.",

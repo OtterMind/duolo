@@ -396,6 +396,7 @@
   "mobile.prompt.unreadable": "これはコンピュータで回答してください。",
   "mobile.review.by": "{agent} によるレビュー",
   "mobile.pending": "送信待ち",
+  "mobile.earlier": "以前のメッセージを表示",
   "mobile.notDelivered": "未送信",
   "mobile.retry": "再試行",
   "mobile.banner.offline": "コンピュータがオフラインです。オンラインになるとメッセージが届きます。",

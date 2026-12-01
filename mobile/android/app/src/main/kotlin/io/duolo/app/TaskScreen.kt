@@ -90,6 +90,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.material3.Text
+import androidx.compose.runtime.mutableIntStateOf
 
 @Composable
 fun TaskScreen(id: Long, back: () -> Unit, openLocalhost: (LocalhostTarget) -> Unit = {}) {
@@ -101,6 +102,8 @@ fun TaskScreen(id: Long, back: () -> Unit, openLocalhost: (LocalhostTarget) -> U
     var steps by rememberSaveable { mutableStateOf(false) }
     var confirmClose by rememberSaveable { mutableStateOf(false) }
     var pickLocalhost by rememberSaveable { mutableStateOf(false) }
+    // 自己发了几句：每发一句对话都回到底部。
+    var sends by remember { mutableIntStateOf(0) }
 
     DisposableEffect(id) {
         model.open(id)
@@ -114,7 +117,7 @@ fun TaskScreen(id: Long, back: () -> Unit, openLocalhost: (LocalhostTarget) -> U
         } else {
             // 对话里的 http://localhost:端口 在应用里经电脑打开。
             CompositionLocalProvider(LocalOpenLocalhost provides openLocalhost) {
-                Conversation(row, timeline, Modifier.weight(1f)) { steps = true }
+                Conversation(row, timeline, sends, Modifier.weight(1f)) { steps = true }
             }
             LinkNotice(answering = row.state == TaskRow.State.NeedsYou)
             val prompt = row.task.prompt
@@ -130,6 +133,7 @@ fun TaskScreen(id: Long, back: () -> Unit, openLocalhost: (LocalhostTarget) -> U
                     }
                     Activity(row, timeline) { steps = true }
                     Composer(draft, { draft = it }, Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp)) {
+                        sends++
                         model.submit(Command.SendMessage(id, it))
                     }
                 }
@@ -204,25 +208,42 @@ private fun TaskHeader(row: TaskRow?, back: () -> Unit, showSteps: () -> Unit, c
 private fun copy(context: Context, text: String) =
     (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText(text, text))
 
+/** 一次多显示多少段对话，更早的点了再加。和 iOS 一样。 */
+private const val PAGE = 60
+
 @Composable
-private fun Conversation(row: TaskRow, timeline: Timeline, modifier: Modifier, showSteps: () -> Unit) {
+private fun Conversation(row: TaskRow, timeline: Timeline, sends: Int, modifier: Modifier, showSteps: () -> Unit) {
     val model = LocalModel.current
     val pending = model.pending(row.id)
+    // 已经送到、电脑还没把它记进对话推回来的话：先照样显示，免得发完一闪不见。
+    val sent = model.sent(row.id, timeline)
     val review = model.opened?.takeIf { it.id == row.id }?.review?.takeIf { row.state is TaskRow.State.Issues }
     // 最近一次审阅的全文在下面，时间线里不重复。
     val expanded = if (review != null) timeline.items.lastOrNull { it is Timeline.Item.Review }?.seq else null
+    var shown by rememberSaveable(row.id) { mutableIntStateOf(PAGE) }
+    val items = timeline.items.takeLast(shown)
+    val earlier = timeline.items.size > shown
     val list = rememberLazyListState()
-    val count = timeline.items.size + (if (review != null) 1 else 0) + pending.size
-    // 有新内容就滚到底；往上翻着看的时候不动。
-    LaunchedEffect(count) {
+    val count = (if (earlier) 1 else 0) + items.size + (if (review != null) 1 else 0) + sent.size + pending.size
+    // 有新内容就滚到底；往上翻着看的时候不动。自己发了话一定回到底部。
+    LaunchedEffect(count, timeline.items.lastOrNull()?.seq) {
         val last = list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
         if (count > 0 && (last == 0 || last >= list.layoutInfo.totalItemsCount - 3)) list.scrollToItem(count - 1, Int.MAX_VALUE / 2)
     }
+    LaunchedEffect(sends) {
+        if (sends > 0 && count > 0) list.animateScrollToItem(count - 1, Int.MAX_VALUE / 2)
+    }
     LazyColumn(modifier.fillMaxWidth(), list, PaddingValues(horizontal = 24.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        if (earlier) item("earlier") {
+            val t = model.t
+            Box(Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable(role = Role.Button) { shown += PAGE }, Alignment.Center) {
+                Label(t("mobile.earlier"), size = 14.sp, color = palette.greenText, weight = FontWeight.Medium)
+            }
+        }
         if (timeline.items.isEmpty() && row.task.seq > 0) item {
             Box(Modifier.fillMaxWidth().padding(40.dp), Alignment.Center) { CircularProgressIndicator(color = palette.green) }
         }
-        items(timeline.items, { it.seq }) { item ->
+        items(items, { it.seq }) { item ->
             when (item) {
                 is Timeline.Item.User -> Bubble(item.text)
                 is Timeline.Item.Agent -> Markdown(item.text)
@@ -231,6 +252,7 @@ private fun Conversation(row: TaskRow, timeline: Timeline, modifier: Modifier, s
             }
         }
         if (review != null) item("review") { ReviewSection(row, review) }
+        items(sent, { "sent:" + it.id }) { Bubble(it.text) }
         items(pending, { it.id }) { PendingBubble(it) }
     }
 }

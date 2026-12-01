@@ -226,6 +226,20 @@ func events(_ range: ClosedRange<Int>, latest: Int, task: Int = 3) -> String {
         #expect(try rig.store.events("mac", 3).map(\.seq) == Array(1...7))
     }
 
+    @Test func recentTasksAreFetchedBeforeTheyAreOpened() async throws {
+        let rig = try Rig()
+        try await rig.online()
+        rig.desktop(overview(rev: 1, tasks: [(3, 6), (4, 0)]), id: "o")
+        // 没打开也先取回来，点进去马上有内容；还没有事件的不要。
+        try await until("warm fetch") { rig.received.contains { $0["type"].string == "fetch" && $0["task"].int == 3 } }
+        rig.desktop(events(1...6, latest: 6), id: "page")
+        try await until("stored") { try rig.store.lastSeq("mac", 3) == 6 }
+        #expect(!rig.received.contains { $0["type"].string == "fetch" && $0["task"].int == 4 })
+        // 之后推来的新事件接着存。
+        rig.desktop(events(7...7, latest: 7), id: "push")
+        try await until("kept up") { try rig.store.lastSeq("mac", 3) == 7 }
+    }
+
     @Test func startsOverWhenTheComputerLostItsHistory() async throws {
         let rig = try Rig()
         try await rig.online()

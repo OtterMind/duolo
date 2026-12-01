@@ -396,6 +396,7 @@
   "mobile.prompt.unreadable": "Rispondi a questa sul computer.",
   "mobile.review.by": "Revisionato da {agent}",
   "mobile.pending": "In attesa di consegna",
+  "mobile.earlier": "Mostra messaggi precedenti",
   "mobile.notDelivered": "Non consegnato",
   "mobile.retry": "Riprova",
   "mobile.banner.offline": "Il computer è offline. I messaggi saranno consegnati quando torna.",

@@ -245,6 +245,23 @@ class SyncTest {
     }
 
     @Test
+    fun recentTasksAreFetchedBeforeTheyAreOpened() = test {
+        val rig = Rig()
+        rig.online()
+        rig.desktop(overview(1, 3 to 6, 4 to 0), "o")
+        // 没打开也先取回来，点进去马上有内容；还没有事件的不要。
+        fun fetched(task: Long) = rig.received.any { it.text("type") == "fetch" && it["task"]?.jsonPrimitive?.longOrNull == task }
+        until("warm fetch") { fetched(3) }
+        rig.desktop(events(1..6, 6), "page")
+        until("stored") { rig.store.lastSeq("mac", 3) == 6L }
+        assertTrue(!fetched(4))
+        // 之后推来的新事件接着存。
+        rig.desktop(events(7..7, 7), "push")
+        until("kept up") { rig.store.lastSeq("mac", 3) == 7L }
+        rig.engine.stop()
+    }
+
+    @Test
     fun startsOverWhenTheComputerLostItsHistory() = test {
         val rig = Rig()
         rig.online()

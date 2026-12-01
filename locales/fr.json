@@ -396,6 +396,7 @@
   "mobile.prompt.unreadable": "Répondez à cette question sur votre ordinateur.",
   "mobile.review.by": "Relu par {agent}",
   "mobile.pending": "En attente d’envoi",
+  "mobile.earlier": "Afficher les messages précédents",
   "mobile.notDelivered": "Non remis",
   "mobile.retry": "Réessayer",
   "mobile.banner.offline": "Votre ordinateur est hors ligne. Les messages seront remis à son retour.",

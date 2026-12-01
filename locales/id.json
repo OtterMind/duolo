@@ -396,6 +396,7 @@
   "mobile.prompt.unreadable": "Jawab yang ini di komputer.",
   "mobile.review.by": "Ditinjau oleh {agent}",
   "mobile.pending": "Menunggu terkirim",
+  "mobile.earlier": "Tampilkan pesan sebelumnya",
   "mobile.notDelivered": "Tidak terkirim",
   "mobile.retry": "Coba lagi",
   "mobile.banner.offline": "Komputer sedang offline. Pesan terkirim saat komputer kembali.",

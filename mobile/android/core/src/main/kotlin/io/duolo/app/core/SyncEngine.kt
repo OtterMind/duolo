@@ -29,6 +29,9 @@ import java.util.Base64
 import java.util.UUID
 import kotlin.coroutines.coroutineContext
 
+/** 预先取对话的任务数（见 [SyncEngine] 的 warmUp）。和 iOS 一样。 */
+const val WARM_TASKS = 6
+
 /**
  * 和一台电脑的同步。一台电脑一个，全部状态只在自己的单线程上改。和 iOS 的 SyncEngine 行为一致。
  *
@@ -98,6 +101,9 @@ class SyncEngine(
      * 否则手机以为已经有到最新的了，随后回来的前面的事件会被当成旧的丢掉。
      */
     private val opening = mutableMapOf<Long, Long>()
+
+    /** 预先取过对话的任务（见 [warmUp]）。 */
+    private val warmed = mutableSetOf<Long>()
 
     /** 在等结果的实时命令（回答、打断）。 */
     private val live = mutableMapOf<String, CompletableDeferred<Unit>>()
@@ -248,12 +254,15 @@ class SyncEngine(
         // 读不懂的（更新的格式）当作没有，不能卡住后面的消息。
         val message = runCatching { DesktopMessage.parse(json) }.getOrNull() ?: return
         when (message) {
-            is DesktopMessage.OverviewChanged -> if (store.save(message.overview, computer.id)) emit(Change.Overview)
+            is DesktopMessage.OverviewChanged -> if (store.save(message.overview, computer.id)) {
+                emit(Change.Overview)
+                warmUp()
+            }
             is DesktopMessage.Events -> {
-                // 没打开过的任务不存事件，列表用总览就够了。
+                // 没打开过、也没在预先取的任务不存事件，列表用总览就够了。
                 val task = message.task
                 val known = store.lastSeq(computer.id, task)
-                if (task != focus && known == 0L) return
+                if (task != focus && known == 0L && task !in opening) return
                 if (known == 0L) {
                     // 还没有这个任务的事件：只认刚才要的那一段（从 after 的下一条开始），推来的新事件等它回来再补。
                     val after = opening[task] ?: return
@@ -305,6 +314,21 @@ class SyncEngine(
         val after = if (last > 0) last else store.overview(computer.id)?.tasks?.firstOrNull { it.id == task }?.let { maxOf(0, it.seq - 400) } ?: 0
         if (last == 0L) opening[task] = after
         request(PhoneMessage.Fetch(task, after))
+    }
+
+    /**
+     * 最近有动静的几个任务先把最近的对话取回来（之后电脑推来的新事件也存着），点进去马上有内容，不用等网络。
+     * 每个任务只取一次；已经存着的靠电脑推来的新事件跟上。
+     */
+    private fun warmUp() {
+        if (linkState.value != Link.Connected(true)) return
+        val tasks = store.overview(computer.id)?.tasks ?: return
+        for (task in tasks.sortedByDescending { it.updatedAt }.take(WARM_TASKS)) {
+            if (task.seq <= 0 || task.id == focus || task.id in opening || task.id in warmed) continue
+            if (store.lastSeq(computer.id, task.id) != 0L) continue
+            warmed += task.id
+            fetch(task.id)
+        }
     }
 
     /** 打开、离开任务。 */

@@ -396,6 +396,7 @@
   "mobile.prompt.unreadable": "Hãy trả lời câu này trên máy tính.",
   "mobile.review.by": "{agent} duyệt",
   "mobile.pending": "Đang chờ gửi",
+  "mobile.earlier": "Hiện tin nhắn trước đó",
   "mobile.notDelivered": "Chưa gửi được",
   "mobile.retry": "Thử lại",
   "mobile.banner.offline": "Máy tính đang ngoại tuyến. Tin nhắn sẽ được gửi khi máy trở lại.",

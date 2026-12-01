@@ -13,6 +13,17 @@ struct TaskView: View {
     @State private var pickLocalhost = false
     @State private var localhost: LocalhostTarget?
     @FocusState private var composing: Bool
+    /// 显示最近多少段对话，更早的点了再加（见 `messages`）。
+    @State private var shown = TaskView.page
+    /// 正停在对话底部：有新内容时跟着滚到底；往上翻着看的时候不动。
+    @State private var atBottom = true
+
+    /// 一次多显示多少段对话。
+    private static let page = 60
+    /// 对话最底下的位置。
+    private static let end = "end"
+    /// 对话框的坐标，量底部在哪用。
+    private static let viewport = "conversation"
 
     private var row: TaskRow? { model.row(id) }
     private var timeline: DuoloKit.Timeline { model.opened?.timeline ?? DuoloKit.Timeline() }
@@ -104,33 +115,64 @@ struct TaskView: View {
     }
 
     private func conversation(_ row: TaskRow) -> some View {
-        GeometryReader { box in
-            ScrollView { messages(row).frame(minHeight: box.size.height, alignment: .top) }
+        let sent = model.sent(for: id, in: timeline)
+        // 最后一段、发出去还没到的、刚送到的变了：在底部时跟着滚下去。
+        let tail = [timeline.items.count, Int(timeline.items.last?.id ?? 0), model.pending(for: id).count, sent.count]
+        return GeometryReader { box in
+            ScrollViewReader { proxy in
+                ScrollView {
+                    messages(row, sent: sent, proxy: proxy).frame(minHeight: box.size.height, alignment: .top)
+                }
+                .coordinateSpace(name: Self.viewport)
                 .defaultScrollAnchor(.bottom)
                 .scrollDismissesKeyboard(.interactively)
+                .onPreferenceChange(BottomEdge.self) { edge in atBottom = edge <= box.size.height + 80 }
+                .onChange(of: tail) {
+                    if atBottom { withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(Self.end, anchor: .bottom) } }
+                }
+            }
         }
     }
 
+    /// 只排最近的 `shown` 段，全部真的排出来（不是用到才排）：高度都是准的，停在底部时不会出现一片空白。
     /// 内容不满一屏时从顶部排。
-    private func messages(_ row: TaskRow) -> some View {
-        LazyVStack(alignment: .leading, spacing: 18) {
+    private func messages(_ row: TaskRow, sent: [AppModel.Echo], proxy: ScrollViewProxy) -> some View {
+        let items = timeline.items.suffix(shown)
+        return VStack(alignment: .leading, spacing: 18) {
+            if timeline.items.count > shown {
+                Button(model.t("mobile.earlier")) {
+                    let first = items.first?.id
+                    shown += Self.page
+                    // 加上更早的以后，还停在刚才看的那一段。
+                    DispatchQueue.main.async { if let first { proxy.scrollTo(first, anchor: .top) } }
+                }
+                .font(.app(14, .medium, relativeTo: .subheadline)).foregroundStyle(Palette.greenText)
+                .frame(maxWidth: .infinity, minHeight: 44)
+            }
             if timeline.items.isEmpty {
                 ProgressView().frame(maxWidth: .infinity).padding(40).opacity(row.task.seq > 0 ? 1 : 0)
             }
-            ForEach(timeline.items) { item in
-                switch item {
-                case .user(_, let text): Bubble(text: text)
-                case .agent(_, let text): MarkdownText(text)
-                case .steps(let steps): stepsLine(steps)
-                case .review(let seq, let reviewer, let ok, let verdict, let issues, _):
-                    // 最近一次的全文在下面，这里不重复。
-                    if seq != expandedReview(row) {
-                        ReviewLine(reviewer: reviewer, ok: ok, verdict: verdict, issues: issues)
+            ForEach(items) { item in
+                Group {
+                    switch item {
+                    case .user(_, let text): Bubble(text: text)
+                    case .agent(_, let text): MarkdownText(text)
+                    case .steps(let steps): stepsLine(steps)
+                    case .review(let seq, let reviewer, let ok, let verdict, let issues, _):
+                        // 最近一次的全文在下面，这里不重复。
+                        if seq != expandedReview(row) {
+                            ReviewLine(reviewer: reviewer, ok: ok, verdict: verdict, issues: issues)
+                        }
                     }
                 }
+                .id(item.id)
             }
             reviewSection(row)
+            // 已经送到、电脑还没把它记进对话推回来的话：先照样显示，免得发完一闪不见。
+            ForEach(sent) { Bubble(text: $0.text) }
             ForEach(model.pending(for: id)) { PendingBubble(item: $0) }
+            Color.clear.frame(height: 1).id(Self.end)
+                .background(GeometryReader { g in Color.clear.preference(key: BottomEdge.self, value: g.frame(in: .named(Self.viewport)).maxY) })
         }
         .padding(.horizontal, 24).padding(.vertical, 12)
     }
@@ -228,6 +270,8 @@ struct TaskView: View {
 
     private func composer(_ row: TaskRow) -> some View {
         Composer(text: $draft, focused: $composing) { text in
+            // 自己发的话一定要看到：回到底部。
+            atBottom = true
             Task { await model.submit(.sendMessage(task: id, text: text)) }
         }
         .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 8)
@@ -285,6 +329,12 @@ struct Bubble: View {
 }
 
 /// 还没送到、或没成功的话。
+/// 对话最底下那一点在对话框里的位置，用来判断是不是停在底部。
+private struct BottomEdge: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+}
+
 struct PendingBubble: View {
     @Environment(AppModel.self) private var model
     let item: OutboxItem

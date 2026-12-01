@@ -396,6 +396,7 @@
   "mobile.prompt.unreadable": "이 질문은 컴퓨터에서 답하세요.",
   "mobile.review.by": "{agent} 검토",
   "mobile.pending": "전달 대기 중",
+  "mobile.earlier": "이전 대화 보기",
   "mobile.notDelivered": "전달되지 않음",
   "mobile.retry": "다시 시도",
   "mobile.banner.offline": "컴퓨터가 오프라인입니다. 온라인이 되면 메시지가 전달됩니다.",

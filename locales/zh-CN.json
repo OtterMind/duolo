@@ -396,6 +396,7 @@
   "mobile.prompt.unreadable": "这个需要在电脑上回答。",
   "mobile.review.by": "{agent} 审阅",
   "mobile.pending": "等待送达",
+  "mobile.earlier": "显示更早的对话",
   "mobile.notDelivered": "没有送达",
   "mobile.retry": "重试",
   "mobile.banner.offline": "电脑离线，消息会在它上线后送达。",

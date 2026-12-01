@@ -57,6 +57,11 @@ impl Engine {
             }
             Ok(())
         })?;
+        self.relaunch(key)
+    }
+
+    /// 结束现在的进程，接着同一次会话重新启动（换了运行方式、换了权限）。
+    pub(crate) fn relaunch(&mut self, key: AgentKey) -> Result<()> {
         // 丢掉就会在后台结束；还没发出去的话交给新的进程。
         let queued = self.live.pending.remove(&key);
         self.sessions.remove(&key);
@@ -103,6 +108,7 @@ impl Engine {
         // 第一句话只在新开会话时发；接不回原来的会话时也要用，所以总是带上。
         let prompt = agent.prompt.clone().or_else(|| Some(task.prompt.clone()).filter(|p| !p.is_empty()));
         let protocol = Protocol::from_name(&launch.protocol).ok_or(UserError::ChatUnsupported)?;
+        let prefs = self.launch_prefs(key);
         let spec = Spec {
             protocol,
             program: launch.program,
@@ -113,6 +119,7 @@ impl Engine {
                 .into_iter()
                 .chain(self.cli_path_var())
                 .chain(launch.env)
+                .chain(prefs.env)
                 .chain(self.account_vars(key))
                 .collect(),
             env_remove: self.agents.env_remove(),
@@ -121,6 +128,7 @@ impl Engine {
             // 在终端里开过、还没认出编号的会话：接回这个目录里最近的一次。
             resume_latest: resumed && agent.session.is_none(),
             prompt: prompt.clone(),
+            permission: prefs.permission,
         };
         self.trust_folder(key);
         let chat = Chat::spawn(spec)?;
@@ -257,6 +265,7 @@ mod tests {
             fixture.display().to_string(),
         );
         std::fs::write(plugin.join("agent.toml"), manifest).unwrap();
+        crate::engine::tests::own_permissions(&dir.path().join("home"));
         let mut engine = Engine::open(Paths::at(dir.path().join("home"))).unwrap();
         engine.set_agent_home(dir.path().join("user-home"));
         let project = engine.add_project(&repo).unwrap();

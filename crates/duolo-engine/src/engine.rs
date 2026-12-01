@@ -10,8 +10,8 @@ use duolo_core::hook::HOOK_DIR_ENV;
 use duolo_core::process::OneShot;
 use duolo_core::text::{derive_title, now_secs, slug};
 use duolo_core::{
-    AgentKey, AgentKind, AgentRole, AgentSpec, Config, EventKind, IssueRef, Paths, Project, ProjectId, Review,
-    Settings, Stamp, State, Store, Surface, Task, TaskId, UserError, Verdict,
+    AgentKey, AgentKind, AgentRole, AgentSpec, Config, EventKind, IssueRef, Paths, Permission, Project, ProjectId,
+    Review, Settings, Stamp, State, Store, Surface, Task, TaskId, UserError, Verdict,
 };
 use duolo_git::DiffStat;
 use duolo_pty::{OutputHook, OutputSink, Rules, Session, SessionSpec, Size};
@@ -43,6 +43,8 @@ pub struct TaskOptions {
     pub surface: Option<Surface>,
     /// 从哪个 GitHub issue 建的：记在任务上，没自己定分支名时分支名带上 issue 编号（见 [`crate::issues`]）。
     pub issue: Option<IssueRef>,
+    /// 写代码的 Agent 不问你能做多少事，没选时按设置（见 `crate::permissions`）。
+    pub permission: Option<Permission>,
 }
 
 /// 关闭任务的结果。
@@ -600,6 +602,7 @@ impl Engine {
             forked_from: None,
             automation: None,
             issue: opts.issue.clone(),
+            permission: opts.permission,
         };
         Ok(NewTask { task, repo, like: None })
     }
@@ -1218,6 +1221,7 @@ impl Engine {
         let session = if resume { agent.session.as_deref() } else { assigned };
         let hooks = self.prepare_hooks(key, plugin);
         let instructions = self.instructions(task.id).filter(|_| agent.role == AgentRole::Writer);
+        let prefs = self.launch_prefs(key);
         let start = Start {
             role: agent.role,
             resume,
@@ -1225,6 +1229,8 @@ impl Engine {
             hooks: hooks.as_deref(),
             prompt: prompt.as_deref(),
             instructions: instructions.as_deref(),
+            permission: prefs.permission,
+            args: &prefs.args,
         };
         let launch = plugin.launch(start);
         let screen = plugin.screen();
@@ -1237,6 +1243,7 @@ impl Engine {
                 .chain(self.cli_path_var())
                 .chain(hooks.map(|_| (HOOK_DIR_ENV.to_string(), self.hook_dir(key).display().to_string())))
                 .chain(launch.env)
+                .chain(prefs.env)
                 .chain(self.account_vars(key))
                 .collect(),
             env_remove: self.agents.env_remove(),
@@ -1337,7 +1344,7 @@ fn remove_leftovers(worktrees: &Path) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::process::Command;
     use std::thread;
 
@@ -1349,7 +1356,7 @@ mod tests {
     }
 
     /// 用 `sh -c cat` 冒充 Agent，测试不依赖真实的 claude / codex。
-    fn engine_with_repo() -> (tempfile::TempDir, Engine, ProjectId) {
+    pub(crate) fn engine_with_repo() -> (tempfile::TempDir, Engine, ProjectId) {
         let dir = tempfile::tempdir().unwrap();
         let repo = dir.path().join("shop");
         std::fs::create_dir(&repo).unwrap();
@@ -1365,9 +1372,15 @@ mod tests {
              [agents.codex]\ncommand = \"sh\"\nargs = [\"-c\", \"cat\", \"agent\"]\n",
         )
         .unwrap();
+        own_permissions(&home);
         let mut engine = Engine::open(Paths::at(&home)).unwrap();
         let project = engine.add_project(&repo).unwrap();
         (dir, engine, project)
+    }
+
+    /// 测试里的假 Agent 按位置看参数：不加权限参数（默认是都不问，会多一个参数）。
+    pub(crate) fn own_permissions(home: &Path) {
+        std::fs::write(home.join("settings.json"), r#"{"permission": "own"}"#).unwrap();
     }
 
     #[test]

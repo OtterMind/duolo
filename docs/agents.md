@@ -65,6 +65,13 @@ session_id_args = ["--session-id", "{session}"]  # 新开会话时由 Duolo 定�
 review_args = []           # 作为审阅者在终端里启动时追加
 instructions_args = ["--append-system-prompt", "{instructions}"]  # 写代码时追加到系统提示的说明（怎么用 duolo 命令），{instructions} 换成说明；没有"追加"这种参数的不写
 
+[permissions]              # 不问你能做多少事（设置 → Agent、每个任务都能选），每一种在终端里启动时加的参数。没写的那一种不能选
+ask = ["--permission-mode", "default"]   # 什么都先问
+edits = ["--permission-mode", "acceptEdits"]  # 改文件不问，运行命令要问
+auto = ["--permission-mode", "auto"]     # 它自己判断，有风险的再问
+full = ["--dangerously-skip-permissions"]     # 什么都不问
+flags = ["--yolo"]         # 上面没出现、也管权限的参数（别名）：用户自己多带的参数里有管权限的，Duolo 就不加
+
 [review]                   # 后台审阅：在临时副本里只读运行，结论打印到 stdout。没有这一段就不能当审阅者
                            # 改动由 Duolo 写进副本里的 DUOLO_REVIEW.md，审阅者不用自己运行 git
 args = ["-p"]
@@ -123,6 +130,15 @@ env = { TOY_NO_UPDATE = "1" }
 # resume_session_args = ["--resume", "{session}"]  # 只有接回会话靠启动参数的协议（claude）要写
 # resume_args = ["--continue"]                     # 同上，接回这个目录里最近的一次
 ```
+
+权限的规则（在 `crates/duolo-engine/src/permissions.rs`）：
+
+- 写代码的 Agent 用任务自己选的；没选过时用设置里这种 Agent 单独设的，再没有就用所有 Agent 的，**默认什么都不问**。
+  定时任务建的任务总是什么都不问（没人守着回答）。审阅者总是只读，不加权限参数。
+- 设置里每种 Agent 还能多带参数（只在终端里启动时带，在权限参数后面）和环境变量（终端、聊天模式都设），存在 `~/.duolo/settings.json`。
+- 在终端里换了权限要重新启动才生效（界面上会问要不要接着同一次会话重新启动）；聊天模式下马上生效：
+  claude 协议用 `set_permission_mode`，codex 协议每一轮带上 `approvalPolicy` / `sandboxPolicy`，
+  ACP 各家的模式叫法不一样，只支持"什么都不问"（问能不能做时 Duolo 直接回答允许）。
 
 只有 `schema`、`id`、`name`、`command` 必填。写了不认识的字段会报错，免得拼错了没发现。
 图标是单色 SVG（16×16），当作遮罩用，颜色取 `icon_color`；没有图标时显示首字母。

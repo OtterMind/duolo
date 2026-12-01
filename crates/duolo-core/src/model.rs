@@ -121,6 +121,28 @@ pub enum Surface {
     Chat,
 }
 
+/// Agent 不问你能做多少事。启动时换成插件声明的参数（`[permissions]`），聊天模式下由协议设置，见 docs/agents.md。
+/// 写进数据的值不能改。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Permission {
+    /// 不加参数，按 Agent 自己的设置。
+    #[default]
+    Own,
+    /// 什么都先问。
+    Ask,
+    /// 改文件不问，运行命令要问。
+    Edits,
+    /// Agent 自己判断：安全的直接做，有风险的再问。
+    Auto,
+    /// 什么都不问。
+    Full,
+}
+
+impl Permission {
+    pub const ALL: [Self; 5] = [Self::Own, Self::Ask, Self::Edits, Self::Auto, Self::Full];
+}
+
 /// 任务里的一个 Agent。运行时状态（进程、屏幕）不在这里，由调度引擎持有。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AgentSpec {
@@ -215,6 +237,9 @@ pub struct Task {
     /// 从哪个 GitHub issue 建的（见 `duolo_engine::issues`）。
     #[serde(default)]
     pub issue: Option<IssueRef>,
+    /// 写代码的 Agent 不问你能做多少事；没选过时按设置（见 `Settings::permission_for`）。
+    #[serde(default)]
+    pub permission: Option<Permission>,
 }
 
 /// 任务来源的 GitHub issue：只记链接、编号和当时的标题，内容已经写进需求里。

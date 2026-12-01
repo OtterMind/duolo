@@ -29,6 +29,14 @@ resume_session_args = ["--conversation", "{session}"]
 # 当审阅者时用计划模式：只看、只写计划，不改文件。
 review_args = ["--mode", "plan"]
 
+[permissions]
+# 没有"什么都先问"的模式（默认的就是），不能选。
+edits = ["--mode", "accept-edits"]
+auto = ["--mode", "auto"]
+full = ["--dangerously-skip-permissions"]
+# agy 用 Go 的参数解析，单横线的写法也认。
+flags = ["-mode", "-dangerously-skip-permissions"]
+
 # "信任这个文件夹吗"：按确切路径记在 settings.json 的 trustedWorkspaces 里，上一级的不算数，
 # 所以每个任务的目录记一项，任务关掉时删掉。设了 GEMINI_HOME 时在它下面。
 [trust]

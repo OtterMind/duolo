@@ -5,7 +5,7 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use duolo_core::{AgentKey, AgentKind, AutomationId, Command, CommandResult, ProjectId, TaskEvent, TaskId};
-use duolo_core::{Settings, Surface, UserError, VoiceConfig};
+use duolo_core::{Permission, Settings, Surface, UserError, VoiceConfig};
 use duolo_engine::{automation, check_environment, issues, ops, AutomationDraft, Size, TaskOptions};
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Manager, State};
@@ -75,6 +75,7 @@ pub async fn create_task(
     reviewer: Option<String>,
     surface: Option<String>,
     issue: Option<IssueView>,
+    permission: Option<Permission>,
 ) -> Res<u64> {
     let opts = TaskOptions {
         repo: repo.map(PathBuf::from),
@@ -84,6 +85,7 @@ pub async fn create_task(
         reviewer: reviewer.map(AgentKind),
         surface: surface.map(|s| if s == "chat" { Surface::Chat } else { Surface::Terminal }),
         issue: issue.map(Into::into),
+        permission,
     };
     blocking(app, move |state| ops::create_task(&state.engine, &ProjectId(project), &prompt, &opts))
         .await
@@ -551,6 +553,35 @@ pub async fn start_agent(app: AppHandle, task: u64, agent: u32) -> Res<()> {
 pub async fn set_surface(state: State<'_, AppState>, task: u64, surface: String) -> Res<()> {
     let surface = if surface == "chat" { Surface::Chat } else { Surface::Terminal };
     Ok(state.engine().set_surface(TaskId(task), surface)?)
+}
+
+/// 换这个任务的权限（`null` 回到按设置）：聊天模式下马上生效；在终端里运行的下次启动生效，`restart` 时马上重新启动。
+#[tauri::command]
+pub async fn set_task_permission(
+    state: State<'_, AppState>,
+    task: u64,
+    permission: Option<Permission>,
+    restart: bool,
+) -> Res<()> {
+    Ok(state.engine().set_task_permission(TaskId(task), permission, restart)?)
+}
+
+/// 设置里的权限和每种 Agent 多带的参数、环境变量。
+#[tauri::command]
+pub fn launch_settings(state: State<'_, AppState>) -> view::LaunchSettingsView {
+    let path = state.engine().paths().settings_file();
+    Settings::load(&path).unwrap_or_default().into()
+}
+
+#[tauri::command]
+pub fn set_launch_settings(state: State<'_, AppState>, settings: view::LaunchSettingsView) -> Res<()> {
+    let path = state.engine().paths().settings_file();
+    Ok(Settings::update(&path, |s| {
+        s.permission = Some(settings.permission);
+        s.agent_permissions = settings.agent_permissions;
+        s.agent_args = settings.agent_args.into_iter().filter(|(_, args)| !args.trim().is_empty()).collect();
+        s.agent_env = settings.agent_env.into_iter().filter(|(_, env)| !env.is_empty()).collect();
+    })?)
 }
 
 #[tauri::command]

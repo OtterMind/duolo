@@ -20,7 +20,8 @@ use chrono::{DateTime, Local, TimeZone, Utc};
 use croner::Cron;
 use duolo_core::text::{derive_title, now_secs};
 use duolo_core::{
-    AgentKind, Automation, AutomationId, AutomationRun, ProjectId, RunOutcome, RunTrigger, State, TaskId, UserError,
+    AgentKind, Automation, AutomationId, AutomationRun, Permission, ProjectId, RunOutcome, RunTrigger, State, TaskId,
+    UserError,
 };
 
 use crate::engine::{Engine, TaskOptions};
@@ -230,8 +231,13 @@ fn launch_one(engine: &Mutex<Engine>, launch: &Launch) -> Result<TaskId> {
         lock(engine).send_message(task, &automation.prompt)?;
         return Ok(task);
     }
-    let opts =
-        TaskOptions { writer: automation.agent.clone(), base: automation.base.clone(), ..TaskOptions::default() };
+    // 定时任务没人守着回答，什么都不问。
+    let opts = TaskOptions {
+        writer: automation.agent.clone(),
+        base: automation.base.clone(),
+        permission: Some(Permission::Full),
+        ..TaskOptions::default()
+    };
     let task = crate::ops::create_task(engine, &automation.project, &automation.prompt, &opts)?;
     let mut engine = lock(engine);
     engine.update(|state| {
@@ -545,6 +551,7 @@ mod tests {
             let mut guard = lock(&engine);
             let task = guard.state().task(started[0]).unwrap().clone();
             assert_eq!((task.automation, task.prompt.as_str()), (Some(id), "Fix flaky tests"));
+            assert_eq!(task.permission, Some(Permission::Full), "定时任务没人回答，都不问");
             let automation = guard.state().automation(id).unwrap();
             assert!(!automation.run_requested);
             let run = automation.runs.last().unwrap();

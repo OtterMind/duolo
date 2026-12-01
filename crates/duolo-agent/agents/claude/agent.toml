@@ -55,6 +55,13 @@ instructions_args = ["--append-system-prompt", "{instructions}"]
 # 打开"下一步建议"：回答完后把建议的下一句灰着写进输入框（Tab 采用），不然要等服务器分批放开。
 env = { DISABLE_AUTOUPDATER = "1", CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION = "1" }
 
+[permissions]
+# --permission-mode 的 default 在 --help 里叫 manual，default 照样认、旧版本也认。
+ask = ["--permission-mode", "default"]
+edits = ["--permission-mode", "acceptEdits"]
+auto = ["--permission-mode", "auto"]
+full = ["--dangerously-skip-permissions"]
+
 # 钩子（见 docs/agent-compat.md）：会话开始时告诉 Duolo 准确的会话编号（清空对话后也跟得上），
 # 请求授权时告诉它要用什么工具、做什么。设置文件每次启动时交给它，不改用户的配置。
 # 后面是最早支持这个事件的版本：旧版遇到不认识的事件会拒绝整个设置文件（版本取自 Orca 整理的 Claude Code 事件表）。
@@ -133,6 +140,8 @@ args = [
   "--include-partial-messages",
   "--permission-prompt-tool", "stdio",
   "--disallowedTools", "AskUserQuestion",
+  # 只是允许中途切到"都不问"（不加的话会被拒绝），用不用由 Duolo 按选的权限设。
+  "--allow-dangerously-skip-permissions",
 ]
 resume_session_args = ["--resume", "{session}"]
 resume_args = ["--continue"]

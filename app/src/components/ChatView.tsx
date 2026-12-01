@@ -7,6 +7,7 @@ import { api, type Agent, type Task, type TaskEvent } from "../lib/api";
 import { TALK_KEY } from "../lib/platform";
 import type { Voice, VoiceTarget } from "../lib/voice";
 import { Markdown } from "./Markdown";
+import { PermissionMenu, useLaunchSettings } from "./PermissionMenu";
 
 interface Props {
   task: Task;
@@ -37,6 +38,7 @@ export function ChatView({ task, agent, voice, setVoiceTarget, onError }: Props)
   // 启动没成功的原因，见 TaskView 的 AgentTerminal。
   const [failure, setFailure] = useState<string | null>(null);
   const ref = { task: task.id, agent: agent.id };
+  const launchSettings = useLaunchSettings();
   const running = agent.status === "running";
   const ended = agent.status === "exited" || agent.status === "failed";
 
@@ -246,6 +248,19 @@ export function ChatView({ task, agent, voice, setVoiceTarget, onError }: Props)
             onKeyDown={onKey}
             readOnly={recording}
           />
+          {launchSettings && (
+            <PermissionMenu
+              agent={agent.kind}
+              surface="chat"
+              chosen={task.permission}
+              settings={launchSettings}
+              up
+              onPick={(p) => {
+                api.setTaskPermission(task.id, p).catch(onError);
+                input.current?.focus();
+              }}
+            />
+          )}
           {voice.ready && (
             <button className={`icon-btn ${recording ? "is-on" : ""}`} title={t("voice.title", { key: TALK_KEY })} onClick={voice.toggle}>
               <Mic size={15} strokeWidth={1.75} />

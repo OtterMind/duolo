@@ -24,6 +24,13 @@ resume_session_args = ["--resume", "{session}"]
 session_id_args = ["--session-id", "{session}"]
 review_args = ["--permission-mode", "plan"]
 
+[permissions]
+ask = ["--permission-mode", "default"]
+edits = ["--permission-mode", "acceptEdits"]
+auto = ["--permission-mode", "auto"]
+full = ["--permission-mode", "bypassPermissions"]
+flags = ["--always-approve", "--yolo", "--dangerously-skip-permissions"]
+
 # 后台审阅：只给读文件的工具（`--tools` 是"只给这些"，不是在用户设置上追加），要批准的一律拒绝（dontAsk），
 # 关掉 MCP 工具、子代理、联网搜索和跨会话记忆。
 # 不用 `--sandbox read-only`：装了 Docker Desktop 的 Mac 上它因为 /var/run/docker.sock 是链接而拒绝启动（1.0.92）。

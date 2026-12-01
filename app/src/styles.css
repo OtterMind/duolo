@@ -938,6 +938,40 @@ body.is-resizing * {
   outline: none;
   border-color: var(--focus);
 }
+/* 设置 → Agent：多带的参数、环境变量 */
+.agent-launch {
+  padding: 2px 6px 4px;
+}
+.agent-launch input {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line-strong);
+  background: var(--raised);
+  color: var(--text);
+  font: 12px var(--mono);
+}
+.agent-launch input:focus {
+  outline: none;
+  border-color: var(--focus);
+}
+.agent-launch-hint {
+  margin: -4px 6px 4px;
+}
+.account-head select.agent-permission {
+  flex: none;
+  max-width: 200px;
+  height: 24px;
+  padding: 0 6px;
+  border-radius: 6px;
+  border: 1px solid var(--line-strong);
+  background: var(--raised);
+  color: var(--text);
+  font: 12px var(--sans);
+}
 .settings-row select {
   max-width: 190px;
   height: 26px;
@@ -3393,4 +3427,44 @@ body.is-dragging-pane * {
 }
 .dialog a {
   color: var(--focus);
+}
+
+/* 选权限（新建任务、聊天输入框旁边） */
+.permission-anchor > .dropdown {
+  left: auto;
+  right: 0;
+  width: min(330px, calc(100vw - 48px));
+}
+.permission-anchor.is-up > .dropdown {
+  top: auto;
+  bottom: 32px;
+}
+.permission-item {
+  height: auto;
+  align-items: flex-start;
+  padding: 6px 8px;
+  white-space: normal;
+}
+.permission-item .check {
+  flex: none;
+  padding-top: 1px;
+}
+.permission-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.permission-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.permission-item .meta {
+  max-width: none;
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+.icon-btn.permission-full {
+  color: var(--need);
 }

@@ -583,6 +583,7 @@ mod tests {
         std::fs::create_dir(&home).unwrap();
         let config = format!("[agents.claude]\ncommand = \"sh\"\nargs = [\"-c\", {script:?}, \"agent\"]\n{extra}");
         std::fs::write(home.join("config.toml"), config).unwrap();
+        crate::engine::tests::own_permissions(&home);
         let mut engine = Engine::open(Paths::at(&home)).unwrap();
         engine.set_agent_home(dir.path().join("user-home"));
         let project = engine.add_project(&repo).unwrap();

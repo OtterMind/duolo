@@ -38,6 +38,9 @@ pub struct Manifest {
     pub install: Install,
     #[serde(default)]
     pub start: StartSpec,
+    /// 在终端里启动时，每种权限加的参数（见 `duolo_core::Permission`）。
+    #[serde(default)]
+    pub permissions: PermissionsSpec,
     /// 后台审阅：在任务的 worktree 里只读运行，结论从 stdout 读取。没有时不能用来审阅。
     #[serde(default)]
     pub review: Option<HeadlessSpec>,
@@ -195,6 +198,23 @@ pub struct StartSpec {
     pub instructions_args: Vec<String>,
     /// 启动时设置的环境变量，例如关掉启动时的升级提示（在那个界面按回车会选"现在升级"）。
     pub env: std::collections::BTreeMap<String, String>,
+}
+
+/// 每种权限在终端里启动时加的参数。没写的那一种不能选；"按 Agent 自己的设置"什么都不加。
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct PermissionsSpec {
+    /// 什么都先问。
+    pub ask: Vec<String>,
+    /// 改文件不问，运行命令要问。
+    pub edits: Vec<String>,
+    /// Agent 自己判断，有风险的再问。
+    pub auto: Vec<String>,
+    /// 什么都不问。
+    pub full: Vec<String>,
+    /// 上面没出现、也管权限的参数（别名、别的写法）。用户自己多带的参数里有管权限的，Duolo 就不加，
+    /// 两个一起带可能冲突，也可能让 Agent 直接退出。
+    pub flags: Vec<String>,
 }
 
 /// 运行一次就退出的命令。
@@ -381,6 +401,7 @@ impl Manifest {
             install: Install::default(),
             account: None,
             start: StartSpec::default(),
+            permissions: PermissionsSpec::default(),
             review: None,
             quick: None,
             screen: Screen::default(),

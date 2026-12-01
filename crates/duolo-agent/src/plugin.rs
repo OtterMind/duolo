@@ -1,7 +1,7 @@
 //! 一个可以用的 Agent：声明加上用户在 config.toml 里的修改。
 
 use duolo_core::process::{self, FeatureGate, OneShot};
-use duolo_core::{AgentKind, AgentOverride, AgentRole};
+use duolo_core::{AgentKind, AgentOverride, AgentRole, Permission};
 
 use std::path::Path;
 
@@ -38,6 +38,10 @@ pub struct Start<'a> {
     pub prompt: Option<&'a str>,
     /// 给 Agent 的补充说明（例如怎么用 `duolo` 命令），插件声明了 `instructions_args` 时带上，每次启动都带。
     pub instructions: Option<&'a str>,
+    /// 写代码时不问你能做多少事（审阅者总是只读，不看它）。
+    pub permission: Permission,
+    /// 用户在设置里给这种 Agent 多带的参数。
+    pub args: &'a [String],
 }
 
 /// 启动它的命令。
@@ -337,6 +341,16 @@ impl Plugin {
         let mut args = spec.args.clone();
         args.extend(spec.always_args.iter().cloned());
         let mut paste = None;
+        // 用户自己的参数里管权限的说了算；审阅者带了管权限的参数就可能不再只读，那就都不带。
+        let own_permission = self.sets_permission(start.args);
+        match start.role {
+            AgentRole::Writer if !own_permission => {
+                args.extend(self.permission_args(start.permission).iter().cloned());
+                args.extend(start.args.iter().cloned());
+            }
+            AgentRole::Reviewer if own_permission => {}
+            _ => args.extend(start.args.iter().cloned()),
+        }
         if start.role == AgentRole::Reviewer {
             args.extend(spec.review_args.iter().cloned());
         }
@@ -368,6 +382,35 @@ impl Plugin {
         }
         let env = spec.env.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
         Launch { program: self.command().to_string(), args, paste, env }
+    }
+
+    /// 在终端里启动时这种权限加的参数；不能选的、按 Agent 自己设置的为空。
+    pub fn permission_args(&self, permission: Permission) -> &[String] {
+        let spec = &self.manifest.permissions;
+        match permission {
+            Permission::Own => &[],
+            Permission::Ask => &spec.ask,
+            Permission::Edits => &spec.edits,
+            Permission::Auto => &spec.auto,
+            Permission::Full => &spec.full,
+        }
+    }
+
+    /// 在终端里能选的权限（"按 Agent 自己的设置"总能选）。
+    pub fn permissions(&self) -> Vec<Permission> {
+        Permission::ALL.into_iter().filter(|&p| p == Permission::Own || !self.permission_args(p).is_empty()).collect()
+    }
+
+    /// 这些参数里有没有管权限的（插件声明的权限参数和别名，`--x=y` 的写法也认）。
+    pub fn sets_permission(&self, args: &[String]) -> bool {
+        let spec = &self.manifest.permissions;
+        let known: Vec<&str> = [&spec.ask, &spec.edits, &spec.auto, &spec.full, &spec.flags]
+            .into_iter()
+            .flatten()
+            .map(String::as_str)
+            .filter(|a| a.starts_with('-'))
+            .collect();
+        args.iter().any(|a| known.contains(&a.split('=').next().unwrap_or(a)))
     }
 
     /// 带上补充说明的参数（`instructions_args` 里的 `{instructions}` 换成 `text`）；没声明时为空。
@@ -484,6 +527,31 @@ fn expand(path: &str) -> std::path::PathBuf {
 mod tests {
     use super::*;
 
+    #[test]
+    fn permission_and_own_args_come_before_the_prompt() {
+        let p = plugin(
+            "prompt = \"argument\"\nseparator = \"--\"\nreview_args = [\"--plan\"]\n\
+             [permissions]\nask = [\"--mode\", \"ask\"]\nfull = [\"--yolo\"]\nflags = [\"--approve\"]",
+        );
+        assert_eq!(p.permissions(), [Permission::Own, Permission::Ask, Permission::Full]);
+        let model = ["--model".to_string(), "m".to_string()];
+        let start = |role, permission, args| Start { role, permission, args, ..write("fix it") };
+        let launch = p.launch(start(AgentRole::Writer, Permission::Full, &model));
+        assert_eq!(launch.args, ["--yolo", "--model", "m", "--", "fix it"]);
+        // 不能选的、按它自己设置的：什么都不加。
+        assert_eq!(p.launch(start(AgentRole::Writer, Permission::Auto, &[])).args, ["--", "fix it"]);
+        // 自己的参数里管权限的说了算（`--x=y` 也认）。
+        let own = ["--mode=ask".to_string()];
+        assert_eq!(p.launch(start(AgentRole::Writer, Permission::Full, &own)).args, ["--mode=ask", "--", "fix it"]);
+        // 审阅者不加权限参数；带了管权限的参数时连用户的参数也不带，保证只读。
+        assert_eq!(
+            p.launch(start(AgentRole::Reviewer, Permission::Full, &model)).args,
+            ["--model", "m", "--plan", "--", "fix it"]
+        );
+        let approve = ["--approve".to_string()];
+        assert_eq!(p.launch(start(AgentRole::Reviewer, Permission::Full, &approve)).args, ["--plan", "--", "fix it"]);
+    }
+
     fn plugin(start: &str) -> Plugin {
         let text = format!("schema = 1\nid = \"x\"\nname = \"X\"\ncommand = \"x\"\n[start]\n{start}");
         Plugin::new(Manifest::parse(&text).unwrap(), None)
@@ -497,6 +565,8 @@ mod tests {
             hooks: None,
             prompt: Some(prompt),
             instructions: None,
+            permission: Permission::Own,
+            args: &[],
         }
     }
 
@@ -534,6 +604,8 @@ mod tests {
             hooks: None,
             prompt: Some("again"),
             instructions: None,
+            permission: Permission::Own,
+            args: &[],
         };
         assert_eq!(p.launch_as(start, false).args, ["--ro", "-c"]);
     }
@@ -548,6 +620,8 @@ mod tests {
             hooks: None,
             prompt: None,
             instructions: None,
+            permission: Permission::Own,
+            args: &[],
         };
         assert_eq!(p.launch_as(start(Some("ab-12")), false).args, ["-r", "ab-12"]);
         assert_eq!(p.launch_as(start(None), false).args, ["-c"], "还不知道编号时恢复最近的");
@@ -568,6 +642,8 @@ mod tests {
             hooks: None,
             prompt: Some("- fix"),
             instructions: None,
+            permission: Permission::Own,
+            args: &[],
         };
         assert_eq!(p.launch_as(start, false).args, ["--session-id", "u-1", "--", "- fix"]);
         assert!(p.assigns_session() && !plugin("").assigns_session());
@@ -585,6 +661,8 @@ mod tests {
             hooks: None,
             prompt: None,
             instructions: None,
+            permission: Permission::Own,
+            args: &[],
         };
         assert_eq!(p.launch_as(start, false).args, ["-v", "--quiet"]);
         let changed = p.with(&AgentOverride { args: Some(vec!["--model".into(), "x".into()]), ..Default::default() });
@@ -601,6 +679,8 @@ mod tests {
             hooks: None,
             prompt: Some("go"),
             instructions: Some("use duolo"),
+            permission: Permission::Own,
+            args: &[],
         };
         assert_eq!(p.launch_as(start, false).args, ["--append", "use duolo", "--", "go"]);
         assert!(!p.launch_as(start, true).args.contains(&"use duolo".to_string()), "批处理文件不带");
@@ -628,6 +708,8 @@ mod tests {
             hooks: Some("/h/s.json"),
             prompt: Some("go"),
             instructions: None,
+            permission: Permission::Own,
+            args: &[],
         };
         assert_eq!(p.launch_as(start, false).args, ["--settings", "/h/s.json", "go"]);
     }

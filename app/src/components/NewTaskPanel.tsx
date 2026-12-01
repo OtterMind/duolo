@@ -29,6 +29,7 @@ import {
   type IssueDraft,
   type IssueSummary,
   type NewTaskOptions,
+  type Permission,
   type Repo,
   type Snapshot,
   type Surface,
@@ -43,6 +44,7 @@ import {
   type AgentOption,
 } from "../lib/agents";
 import type { Voice, VoiceTarget } from "../lib/voice";
+import { PermissionMenu, useLaunchSettings } from "./PermissionMenu";
 import { useModalFocus } from "../lib/modal";
 import { pluginName, pluginOf } from "../lib/plugins";
 import { AgentIcon } from "./AgentIcon";
@@ -170,6 +172,9 @@ export function NewTaskPanel(props: Props) {
     void api.agentDefaults().then((d) => pickedSurface.current || setSurface(d.surface), () => {});
   }, []);
   const chatCapable = pluginOf(choice.writer)?.chat === true;
+  // 这个任务的权限，null 时按设置。
+  const [permission, setPermission] = useState<Permission | null>(null);
+  const launchSettings = useLaunchSettings();
 
   useModalFocus(input);
   const refocus = () => {
@@ -222,6 +227,7 @@ export function NewTaskPanel(props: Props) {
         ...choice,
         surface: chosen,
         issue: issue?.issue ?? null,
+        permission: shell ? null : permission,
       });
     } finally {
       setCreating(false);
@@ -434,6 +440,18 @@ export function NewTaskPanel(props: Props) {
                 <MessagesSquare {...ICON} />
               </button>
             </div>
+          )}
+          {!shell && launchSettings && (
+            <PermissionMenu
+              agent={choice.writer}
+              surface={chatCapable ? surface : "terminal"}
+              chosen={permission}
+              settings={launchSettings}
+              onPick={(p) => {
+                setPermission(p);
+                refocus();
+              }}
+            />
           )}
           <span className="grow" />
           {repo && (

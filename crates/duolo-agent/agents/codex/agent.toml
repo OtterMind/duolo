@@ -47,6 +47,14 @@ resume_args = ["resume", "--last"]
 resume_session_args = ["resume", "{session}"]
 review_args = ["--sandbox", "read-only"]
 
+[permissions]
+ask = ["-a", "on-request", "-s", "read-only"]
+edits = ["-a", "on-request", "-s", "workspace-write"]
+# 让 Codex 自己审一遍要授权的操作（沙箱照样是 workspace-write）。
+auto = ["--approve-for-me"]
+full = ["--dangerously-bypass-approvals-and-sandbox"]
+flags = ["--ask-for-approval", "--sandbox", "--full-auto", "--yolo"]
+
 # 只读沙箱由系统强制（macOS、Linux）。沙箱管不到的也关掉：MCP 服务、联网搜索；
 # 功能只留下运行只读命令要用的，其余开着的一律关掉（连到云端应用、插件、浏览器、钩子……），以后新加的功能也默认关着。
 # Codex 升级后审阅读不了文件时，看看运行命令是不是换了功能名，补进 allow。

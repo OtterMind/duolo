@@ -43,6 +43,20 @@ export interface Agent {
 
 export type Surface = "terminal" | "chat";
 
+/** Agent 不问你能做多少事：按它自己的设置、什么都先问、改文件不问、它自己判断、什么都不问。 */
+export type Permission = "own" | "ask" | "edits" | "auto" | "full";
+
+/** 设置里的权限，和每种 Agent（插件 id）多带的参数、环境变量。 */
+export interface LaunchSettings {
+  /** 所有 Agent 的权限。 */
+  permission: Permission;
+  /** 单独设了的 Agent。 */
+  agentPermissions: Record<string, Permission>;
+  /** 在终端里启动时多带的参数，照用户写的原样。 */
+  agentArgs: Record<string, string>;
+  agentEnv: Record<string, Record<string, string>>;
+}
+
 export interface Draft {
   text: string;
   thinking: boolean;
@@ -77,6 +91,8 @@ export interface Task {
   automation: number | null;
   /** 从哪个 GitHub issue 建的。 */
   issue: IssueRef | null;
+  /** 这个任务自己选的权限；没选过时为 null，按设置。 */
+  permission: Permission | null;
 }
 
 /** 任务来源的 GitHub issue。 */
@@ -339,6 +355,10 @@ export interface AgentPlugin {
   chat: boolean;
   /** 能不能用多个账号。 */
   accounts: boolean;
+  /** 在终端里能选的权限。 */
+  permissions: Permission[];
+  /** 聊天模式下能选的权限。 */
+  chatPermissions: Permission[];
 }
 
 /** 关闭任务的结果。 */
@@ -487,6 +507,8 @@ export interface NewTaskOptions {
   surface?: Surface;
   /** 从哪个 GitHub issue 建的。 */
   issue?: IssueRef | null;
+  /** 这个任务的权限，不传时按设置。 */
+  permission?: Permission | null;
 }
 
 export interface VoiceStatus {
@@ -556,6 +578,7 @@ export const api = {
       reviewer: opts.reviewer || null,
       surface: opts.surface ?? null,
       issue: opts.issue ?? null,
+      permission: opts.permission ?? null,
     }),
   taskEvents: (task: number, after: number) => invoke<TaskEvent[]>("task_events", { task, after }),
   execute: (command: RemoteCommand) => invoke<CommandResult>("execute", { command }),
@@ -609,6 +632,11 @@ export const api = {
   forkTask: (task: number, kind: string, request: string) => invoke<number>("fork_task", { task, kind, request }),
   /** 换个方式运行写代码的 Agent，接着同一个会话。 */
   setSurface: (task: number, surface: Surface) => invoke<void>("set_surface", { task, surface }),
+  /** `restart`：在终端里运行的马上接着同一次会话重新启动（否则下次启动生效）。 */
+  setTaskPermission: (task: number, permission: Permission | null, restart = false) =>
+    invoke<void>("set_task_permission", { task, permission, restart }),
+  launchSettings: () => invoke<LaunchSettings>("launch_settings"),
+  setLaunchSettings: (settings: LaunchSettings) => invoke<void>("set_launch_settings", { settings }),
   setReviewer: (task: number, kind: string) => invoke<void>("set_reviewer", { task, kind }),
   /** 叫 `reviewer`（不给就是上次叫的）在后台审阅任务的改动。 */
   startReview: (task: number, reviewer?: string) => invoke<void>("start_review", { task, reviewer }),

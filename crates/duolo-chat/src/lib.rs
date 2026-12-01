@@ -26,6 +26,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use duolo_core::process;
 use duolo_core::proctree::ProcessTree;
+use duolo_core::Permission;
 use serde_json::Value;
 
 use conversation::Conversation;
@@ -65,6 +66,14 @@ impl Protocol {
         }
     }
 
+    /// 能设的权限：Claude 和 Codex 都能设；ACP 各家的模式叫法不一样，只能"都不问"（直接回答允许）。
+    pub fn permissions(self) -> &'static [Permission] {
+        match self {
+            Self::Claude | Self::Codex => &Permission::ALL,
+            Self::Acp => &[Permission::Own, Permission::Full],
+        }
+    }
+
     fn driver(self) -> Arc<dyn Driver> {
         match self {
             Self::Acp => Arc::new(acp::Acp),
@@ -100,6 +109,8 @@ pub struct Spec {
     pub resume_latest: bool,
     /// 新开会话时第一句话（需求或交接说明）。接回原来的会话时不发。
     pub prompt: Option<String>,
+    /// 不问你能做多少事，之后可以用 [`Chat::set_permission`] 换。
+    pub permission: Permission,
 }
 
 /// 对话里的一条。
@@ -199,6 +210,8 @@ struct Inner {
     closed: bool,
     /// 握手、开会话失败：Agent 说的原因。
     failed: Option<String>,
+    /// 现在的权限：[`Permission::Full`] 时 Agent 问能不能做，直接回答允许。
+    permission: Permission,
     /// 最近一次出错（一轮对话失败）时 Agent 说的原因。
     error: Option<String>,
     stderr: VecDeque<String>,
@@ -213,6 +226,8 @@ struct PendingAsk {
     answers: Vec<Value>,
     /// 打断时回给 Agent 的内容。
     cancel: Value,
+    /// 哪个选项是"允许（这一次）"：都不问时直接选它；没有这样的选项时为 None。
+    allow: Option<usize>,
 }
 
 impl Chat {
@@ -249,7 +264,11 @@ impl Chat {
         let (out, lines) = mpsc::channel::<String>();
         let rpc = Rpc::new(out, spec.protocol.framing());
         let shared = Arc::new(Shared::default());
-        lock(&shared.inner).conversation = Conversation::new(&spec.cwd);
+        {
+            let mut inner = lock(&shared.inner);
+            inner.conversation = Conversation::new(&spec.cwd);
+            inner.permission = spec.permission;
+        }
         let link = Arc::new(Link { shared: shared.clone(), rpc });
         let driver = spec.protocol.driver();
         let record = Recorder::open();
@@ -323,6 +342,20 @@ impl Chat {
         let mut pending = inner.ask.take().expect("checked above");
         self.link.rpc.respond(pending.request, pending.answers.swap_remove(option));
         true
+    }
+
+    /// 换权限：协议能改的告诉 Agent（之后的操作照新的来），换成都不问时正在问的直接允许。
+    pub fn set_permission(&self, permission: Permission) {
+        let mut inner = self.link.inner();
+        inner.permission = permission;
+        if permission == Permission::Full {
+            if let Some(pending) = inner.ask.take_if(|p| p.allow.is_some()) {
+                let allow = pending.allow.expect("checked above");
+                self.link.rpc.respond(pending.request, pending.answers[allow].clone());
+            }
+        }
+        drop(inner);
+        self.driver.set_permission(&self.link, permission);
     }
 
     /// 在等用户回答的问题。
@@ -516,6 +549,8 @@ trait Driver: Send + Sync {
     fn prompt(&self, link: &Link, text: &str) -> Result<(), String>;
     /// 打断正在干的这一轮。
     fn interrupt(&self, link: &Link);
+    /// 权限换了（[`Link::permission`] 已经是新的）：协议能改的告诉 Agent。改不了的只靠直接回答允许。
+    fn set_permission(&self, _link: &Link, _permission: Permission) {}
 }
 
 /// 协议和共享的状态之间：读线程、流程线程、调用方都通过它改状态。
@@ -586,13 +621,29 @@ impl Link {
         self.inner().updates.push(Update::History(entries));
     }
 
-    /// Agent 问用户：每个选项的名字和选它时回给 Agent 的内容；`cancel` 是打断时回的。
-    fn ask(&self, request: Value, (tool, target): (String, String), options: Vec<(String, Value)>, cancel: Value) {
+    fn permission(&self) -> Permission {
+        self.inner().permission
+    }
+
+    /// Agent 问用户：每个选项的名字和选它时回给 Agent 的内容；`cancel` 是打断时回的，`allow` 是哪个选项
+    /// 表示"允许"。都不问时直接选 `allow`，不问用户。
+    fn ask(
+        &self,
+        request: Value,
+        (tool, target): (String, String),
+        options: Vec<(String, Value)>,
+        cancel: Value,
+        allow: Option<usize>,
+    ) {
         let mut inner = self.inner();
+        let (names, mut answers): (Vec<String>, Vec<Value>) = options.into_iter().unzip();
+        if let Some(allow) = allow.filter(|&i| inner.permission == Permission::Full && i < answers.len()) {
+            self.rpc.respond(request, answers.swap_remove(allow));
+            return;
+        }
         inner.next_ask += 1;
-        let (names, answers) = options.into_iter().unzip();
         let ask = Ask { id: inner.next_ask, tool, target, options: names };
-        if let Some(old) = inner.ask.replace(PendingAsk { ask, request, answers, cancel }) {
+        if let Some(old) = inner.ask.replace(PendingAsk { ask, request, answers, cancel, allow }) {
             self.rpc.respond(old.request, old.cancel);
         }
     }

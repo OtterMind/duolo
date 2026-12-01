@@ -18,7 +18,7 @@ import {
 import { onTerminalFontSizeChange } from "../lib/terminalFont";
 import { errorMessage, useT } from "../i18n";
 
-import { api, type Agent, type Diff, type Surface, type Task } from "../lib/api";
+import { api, type Agent, type Diff, type Permission, type Surface, type Task } from "../lib/api";
 import type { AgentOption } from "../lib/agents";
 import { elapsed, isLive, writerOf } from "../lib/format";
 import * as terminals from "../lib/terminals";
@@ -35,6 +35,7 @@ import { isMac, kbd } from "../lib/platform";
 import { beginPaneDrag } from "../lib/paneDrag";
 import { requestShell, useShellRequests } from "../lib/shellPanel";
 import { PaneDivider } from "./PaneDivider";
+import { PermissionMenu, useLaunchSettings } from "./PermissionMenu";
 
 interface Props {
   task: Task;
@@ -153,6 +154,9 @@ export function TaskView(props: Props) {
           </button>
         )}
         <span className="grow" data-tauri-drag-region />
+        {agent.surface === "terminal" && agent.role === "writer" && agent.kind !== "shell" && (
+          <TerminalPermission task={task} agent={agent} onConfirm={props.onConfirm} onError={onError} />
+        )}
         {agent.chat && <SurfaceSwitch task={task} agent={agent} onConfirm={props.onConfirm} onError={onError} />}
         <ReviewButton
           task={task}
@@ -290,6 +294,43 @@ export function TaskView(props: Props) {
         )}
       </div>
     </div>
+  );
+}
+
+/**
+ * 在终端里运行时换权限：启动参数里带的，要重新启动才生效。它在运行时问要不要现在重新启动（接着同一次会话），
+ * 不重新启动就下次启动时生效。聊天模式下的在输入框旁边，马上生效。
+ */
+function TerminalPermission({
+  task,
+  agent,
+  onConfirm,
+  onError,
+}: {
+  task: Task;
+  agent: Agent;
+  onConfirm(spec: ConfirmSpec): void;
+  onError(err: unknown): void;
+}) {
+  const t = useT();
+  const settings = useLaunchSettings();
+  if (!settings) return null;
+  const pick = async (permission: Permission | null) => {
+    try {
+      await api.setTaskPermission(task.id, permission);
+    } catch (err) {
+      return onError(err);
+    }
+    if (!isLive(agent.status)) return;
+    onConfirm({
+      title: t("permission.restartTitle", { agent: agent.name }),
+      body: t("permission.restartBody", { agent: agent.name }),
+      action: t("permission.restart"),
+      run: () => api.setTaskPermission(task.id, permission, true),
+    });
+  };
+  return (
+    <PermissionMenu agent={agent.kind} surface="terminal" chosen={task.permission} settings={settings} onPick={(p) => void pick(p)} />
   );
 }
 

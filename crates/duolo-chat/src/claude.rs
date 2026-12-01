@@ -2,11 +2,12 @@
 //! `-p --input-format stream-json --output-format stream-json --verbose --include-partial-messages
 //! --permission-prompt-tool stdio`。你说的话是一条 `user` 消息，一轮以 `result` 结束；
 //! 请求授权是 `can_use_tool` 这个 control 请求。接回会话靠启动参数（`--resume`），以前的对话不重放：
-//! 在终端里时已经从会话记录里记下了。只认用得到的字段，不认识的消息忽略。
+//! 在终端里时已经从会话记录里记下了。权限用 `set_permission_mode` 这个 control 请求设（开始时和中途换的时候）。
+//! 只认用得到的字段，不认识的消息忽略。
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use duolo_core::t;
+use duolo_core::{t, Permission};
 use serde_json::{json, Value};
 
 use crate::conversation::Conversation;
@@ -54,7 +55,7 @@ impl Driver for Claude {
                 options.push((t("chat.deny"), deny.clone()));
                 let mut cancel = deny;
                 cancel["interrupt"] = json!(true);
-                link.ask(id, what, options, cancel);
+                link.ask(id, what, options, cancel, Some(0));
             }
             Incoming::Request { id, .. } => link.rpc.respond_error(id, 0, "not supported"),
         }
@@ -62,6 +63,7 @@ impl Driver for Claude {
 
     fn open(&self, link: &Link, spec: &Spec) -> Result<(), Failure> {
         wait(&link.rpc.request("initialize", json!({})), Some(SETUP_TIMEOUT))?;
+        self.set_permission(link, spec.permission);
         match &spec.session {
             // 接回的会话：启动参数里已经带上了。
             Some(id) => link.set_session(id),
@@ -87,6 +89,24 @@ impl Driver for Claude {
         self.interrupted.store(true, Ordering::Relaxed);
         // 不等回复：这一轮结束时会有 `result`。
         drop(link.rpc.request("interrupt", json!({})));
+    }
+
+    fn set_permission(&self, link: &Link, permission: Permission) {
+        // 不等回复：它按顺序处理，后面发的话照新的来。设不上（例如公司的策略不许）时还有直接回答允许兜底。
+        if let Some(mode) = mode(permission) {
+            drop(link.rpc.request("set_permission_mode", json!({"mode": mode})));
+        }
+    }
+}
+
+/// 权限在 Claude Code 里叫什么；按它自己的设置时不设。
+fn mode(permission: Permission) -> Option<&'static str> {
+    match permission {
+        Permission::Own => None,
+        Permission::Ask => Some("default"),
+        Permission::Edits => Some("acceptEdits"),
+        Permission::Auto => Some("auto"),
+        Permission::Full => Some("bypassPermissions"),
     }
 }
 

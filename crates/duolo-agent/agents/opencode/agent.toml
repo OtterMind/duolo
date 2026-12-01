@@ -28,6 +28,10 @@ review_args = ["--agent", "plan"]
 # 不在启动时自己升级。
 env = { OPENCODE_DISABLE_AUTOUPDATE = "true" }
 
+[permissions]
+# 只有"都不问"：没明确拒绝的都允许。其余按 opencode.json 里的 permission。
+full = ["--auto"]
+
 # 后台审阅：临时定义一个 agent，先关掉全部工具（`"*": false`，用户配置的 MCP 工具也一起关掉），只打开读文件、搜索的；
 # 写文件、运行命令、联网、碰项目外的目录一律拒绝：没人回答的询问会让它一直等着。--pure 不加载外部插件。
 [review]

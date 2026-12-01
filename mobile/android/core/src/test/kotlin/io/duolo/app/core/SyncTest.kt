@@ -149,9 +149,9 @@ private class Rig(timing: SyncEngine.Timing = SyncEngine.Timing(backoff = { 5L }
     }
 }
 
-private fun overview(rev: Int, vararg tasks: Pair<Int, Int>) = """{"v":1,"type":"overview","rev":$rev,"tasks":[${
+private fun overview(rev: Int, vararg tasks: Pair<Int, Int>, state: String = "writing") = """{"v":1,"type":"overview","rev":$rev,"tasks":[${
     tasks.joinToString(",") { (id, seq) ->
-        """{"id":$id,"project":"shop","title":"T","status":"running","writer":{"kind":"claude","name":"Claude"},"reviewer":{"kind":"codex","name":"Codex"},"updatedAt":1,"seq":$seq}"""
+        """{"id":$id,"project":"shop","title":"T","status":"${if (state == "written") "idle" else "running"}","state":"$state","writer":{"kind":"claude","name":"Claude"},"reviewer":{"kind":"codex","name":"Codex"},"updatedAt":1,"seq":$seq}"""
     }
 }]}"""
 
@@ -168,6 +168,24 @@ private suspend fun errorOf(body: suspend () -> Unit): AppError? = try {
 
 class SyncTest {
     private fun test(body: suspend kotlinx.coroutines.CoroutineScope.() -> Unit) = runBlocking { body() }
+
+    @Test
+    fun heartbeatChecksTheStoredRevision() = test {
+        val rig = Rig(SyncEngine.Timing(ping = 25))
+        rig.online()
+        rig.desktop(overview(5, 3 to 0))
+        until("check stored revision") {
+            rig.received.any { it.text("type") == "sync" && it["rev"]?.jsonPrimitive?.longOrNull == 5L }
+        }
+        rig.desktop(overview(7, 3 to 0, state = "written"), "done")
+        rig.desktop(overview(6, 3 to 0), "delayed")
+        until("delayed snapshot handled") { "delayed" in rig.acked }
+        assertEquals("written", rig.store.overview("mac")?.tasks?.first()?.state)
+        rig.desktop(overview(8, 3 to 0), "resumed")
+        until("resumed") { "resumed" in rig.acked }
+        assertEquals("writing", rig.store.overview("mac")?.tasks?.first()?.state)
+        rig.engine.stop()
+    }
 
     @Test
     fun asksForAnOverviewWhenTheComputerIsOnline() = test {

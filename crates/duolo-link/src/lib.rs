@@ -117,7 +117,7 @@ struct Shared {
     status: Status,
     /// 连着服务器时，往 WebSocket 里写的队列。
     out: Option<mpsc::Sender<String>>,
-    /// 最近一次发出的总览（不算 `rev`），变了才加 `rev`。
+    /// 最近一次广播的总览，内容变了才加 `rev`。
     overview: Option<Overview>,
     rev: u64,
 }
@@ -224,23 +224,31 @@ impl Link {
     /// 给总览填上 `rev`：和上次发的不一样才加（重启后从当前时间接着往上走）。变了时返回它。
     fn stamp(&self, mut overview: Overview) -> Option<Overview> {
         let mut shared = self.shared();
-        overview.rev = 0;
+        overview.rev = shared.rev;
         if shared.overview.as_ref() == Some(&overview) {
             return None;
         }
         shared.rev = (shared.rev + 1).max(now_ms());
-        shared.overview = Some(overview.clone());
         overview.rev = shared.rev;
+        shared.overview = Some(overview.clone());
         Some(overview)
     }
 
-    /// 现在的总览（手机来要时）。
-    fn current_overview(&self) -> Overview {
-        let overview = self.inner.host.overview();
-        if let Some(stamped) = self.stamp(overview.clone()) {
-            return stamped;
-        }
-        Overview { rev: self.shared().rev, ..overview }
+    /// 同步请求只读广播快照，不能提前消耗其他手机还没收到的变化。
+    fn current_overview(&self, known: Option<u64>) -> Option<Overview> {
+        let initial_rev = {
+            let shared = self.shared();
+            if let Some(overview) = &shared.overview {
+                return (known != Some(overview.rev)).then(|| overview.clone());
+            }
+            shared.rev
+        };
+        // 首次广播之前也能回应配对。读取引擎期间若已有广播，优先用那份；
+        // 否则使用初始版本，下一次广播必定带上更高的版本。
+        let initial = Overview { rev: initial_rev, ..self.inner.host.overview() };
+        let shared = self.shared();
+        let latest = shared.overview.as_ref().unwrap_or(&initial);
+        (known != Some(latest.rev)).then(|| latest.clone())
     }
 
     /// 加密后放进发送队列。没连上时丢掉：手机上线后自己会要。
@@ -528,6 +536,42 @@ fn qr_svg(text: &str) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sync_does_not_consume_the_next_broadcast() {
+        struct TestHost;
+        impl Host for TestHost {
+            fn overview(&self) -> Overview {
+                Overview::default()
+            }
+            fn events_since(&self, _: duolo_core::TaskId, _: u64) -> Vec<TaskEvent> {
+                unreachable!()
+            }
+            fn review(&self, _: duolo_core::TaskId) -> Option<(u64, String)> {
+                unreachable!()
+            }
+            fn execute(&self, _: duolo_core::Command) -> duolo_core::CommandResult {
+                unreachable!()
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let options = Options {
+            paths: Paths::at(dir.path()),
+            server: String::new(),
+            name: "Desktop".into(),
+            platform: "mac".into(),
+        };
+        let link = Link::start(options, Arc::new(TestHost));
+        let initial = link.current_overview(None).unwrap();
+        let first = link.stamp(initial.clone()).expect("other phones still need the first broadcast");
+        assert!(first.rev > initial.rev);
+        let next = link.stamp(Overview { writer: "another".into(), ..initial }).unwrap();
+        assert_eq!(link.current_overview(Some(first.rev)).unwrap(), next);
+        assert!(link.current_overview(Some(next.rev)).is_none());
+        assert!(next.rev > first.rev);
+        assert!(link.stamp(next).is_none());
+    }
 
     #[test]
     fn builds_the_pairing_link_like_the_contract() {

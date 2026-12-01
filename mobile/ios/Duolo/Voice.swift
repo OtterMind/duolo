@@ -4,7 +4,7 @@ import Observation
 import SwiftUI
 
 /// 语音识别：录麦克风，16 kHz PCM 发给配对的 Duolo 服务器识别（和电脑端同一个接口），带上任务的热词和对话。
-/// 按下就开始录，连服务器的同时先把声音存着，连上后一起发过去，开头说的话不会丢。
+/// 长按确认后开始录，连服务器的同时先把声音存着，连上后一起发过去，开头说的话不会丢。
 @MainActor @Observable
 final class VoiceInput {
     enum Phase: Equatable { case idle, starting, listening }
@@ -50,12 +50,13 @@ final class VoiceInput {
         ended = false
         self.hints = hints
         self.failed = failed
-        guard await AVAudioApplication.requestRecordPermission() else {
+        let sessionGeneration = generation
+        let allowed = await AVAudioApplication.requestRecordPermission()
+        guard generation == sessionGeneration, phase == .starting else { return }
+        guard allowed else {
             reset()
             throw AppError("voicePermission")
         }
-        // 等授权弹窗的时候已经松手了。
-        guard phase == .starting else { return }
         let (pcm, feed) = AsyncStream<Data>.makeStream()
         do {
             try listen(feed)
@@ -183,9 +184,10 @@ final class VoiceInput {
         if !ended {
             await withCheckedContinuation { c in
                 finished = c
+                let sessionGeneration = generation
                 Task {
                     try? await Task.sleep(for: Self.finalTimeout)
-                    complete()
+                    if generation == sessionGeneration { complete() }
                 }
             }
         }
@@ -208,6 +210,7 @@ final class VoiceInput {
     }
 
     private func reset() {
+        generation += 1
         engine?.stop()
         engine?.inputNode.removeTap(onBus: 0)
         feed?.finish()
@@ -233,6 +236,7 @@ final class VoiceSession {
     /// 读屏开始的：一直听，用面板上的按钮结束。
     private(set) var handsFree = false
     var target = Target.send
+    private var finishing = false
     private var done: (String, Bool) -> Void = { _, _ in }
 
     /// 按住不到这么久、又什么都没听到的，算误触，不提示"没有识别到内容"。
@@ -240,6 +244,7 @@ final class VoiceSession {
 
     func begin(_ model: AppModel, done: @escaping (_ text: String, _ edit: Bool) -> Void) {
         guard !visible else { return }
+        finishing = false
         self.done = done
         target = .send
         handsFree = false
@@ -271,12 +276,13 @@ final class VoiceSession {
     }
 
     func finish(_ target: Target, _ model: AppModel) {
-        guard visible else { return }
+        guard visible, !finishing else { return }
         guard target != .cancel else {
             input.cancel()
             visible = false
             return
         }
+        finishing = true
         Task {
             let listened = input.phase == .listening ? Date.now.timeIntervalSince(input.startedAt) : 0
             do {
@@ -295,7 +301,7 @@ final class VoiceSession {
     }
 }
 
-/// 按住说话：按下就开始录，松开发送，上滑先改，左滑取消。轻点一下不录，只提示要按住（读屏则一直听，用面板上的按钮结束）。
+/// 按住说话：长按确认后开始录，松开发送，上滑先改，左滑取消。轻点一下不录，只提示要按住（读屏则一直听，用面板上的按钮结束）。
 struct HoldToTalk: View {
     @Environment(AppModel.self) private var model
     /// 列表右下角的大圆按钮。
@@ -303,11 +309,7 @@ struct HoldToTalk: View {
     /// 说完的话；`edit` 为真时先放进输入框。
     let done: (_ text: String, _ edit: Bool) -> Void
 
-    @State private var pressedAt: Date?
     @State private var tip = false
-
-    /// 按住不到这么久就松开，算点了一下。
-    private static let tap: TimeInterval = 0.3
 
     var body: some View {
         Icon("mic", size: 22)
@@ -315,7 +317,25 @@ struct HoldToTalk: View {
             .frame(width: floating ? 56 : 44, height: floating ? 56 : 44)
             .background(floating ? Palette.green : .clear, in: .circle)
             .contentShape(Circle())
-            .gesture(press)
+            .overlay {
+                VoicePress(
+                    tap: { withAnimation { tip = true } },
+                    begin: {
+                        guard !model.voice.visible else { return false }
+                        tip = false
+                        model.voice.begin(model, done: done)
+                        return model.voice.visible
+                    },
+                    move: { next in
+                        if next != model.voice.target {
+                            model.voice.target = next
+                            UISelectionFeedbackGenerator().selectionChanged()
+                        }
+                    },
+                    finish: { target in model.voice.finish(target, model) }
+                )
+                .accessibilityHidden(true)
+            }
             .overlay(alignment: floating ? .topTrailing : .top) {
                 if tip {
                     Text(model.t("mobile.voice.hint"))
@@ -337,36 +357,74 @@ struct HoldToTalk: View {
             .accessibilityLabel(model.t("mobile.voice.hold"))
             .accessibilityAddTraits(.isButton)
             .accessibilityAction {
+                guard !model.voice.visible else { return }
                 model.voice.begin(model, done: done)
                 model.voice.keepListening()
             }
     }
+}
 
-    private var press: some Gesture {
-        DragGesture(minimumDistance: 0, coordinateSpace: .global)
-            .onChanged { drag in
-                if pressedAt == nil {
-                    pressedAt = .now
-                    tip = false
-                    model.voice.begin(model, done: done)
-                }
-                let next: VoiceSession.Target = drag.translation.height < -70 ? .edit : drag.translation.width < -70 ? .cancel : .send
-                if next != model.voice.target {
-                    model.voice.target = next
-                    UISelectionFeedbackGenerator().selectionChanged()
-                }
-            }
-            .onEnded { _ in
-                let held = pressedAt.map { Date.now.timeIntervalSince($0) } ?? 0
-                pressedAt = nil
-                // 点一下多半是误触：不录，提示要按住。
-                if held < Self.tap && model.voice.target == .send {
-                    model.voice.finish(.cancel, model)
-                    withAnimation { tip = true }
+/// 由系统判定长按：轻点、开始长按前滑动、系统中断都不能触发发送。
+private struct VoicePress: UIViewRepresentable {
+    let tap: () -> Void
+    let begin: () -> Bool
+    let move: (VoiceSession.Target) -> Void
+    let finish: (VoiceSession.Target) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIView(context: Context) -> UIView {
+        let view = TouchArea()
+        let hold = UILongPressGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.hold(_:)))
+        hold.minimumPressDuration = 0.3
+        hold.allowableMovement = 12
+        let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tapped))
+        tap.require(toFail: hold)
+        view.addGestureRecognizer(hold)
+        view.addGestureRecognizer(tap)
+        return view
+    }
+
+    func updateUIView(_ view: UIView, context: Context) { context.coordinator.press = self }
+    static func dismantleUIView(_ view: UIView, coordinator: Coordinator) { coordinator.cancel() }
+
+    private final class TouchArea: UIView {
+        override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+            UIBezierPath(ovalIn: bounds).contains(point)
+        }
+    }
+
+    @MainActor final class Coordinator: NSObject {
+        var press: VoicePress
+        var origin: CGPoint?
+        init(_ press: VoicePress) { self.press = press }
+
+        @objc func tapped() { press.tap() }
+
+        func cancel() {
+            guard origin != nil else { return }
+            origin = nil
+            press.finish(.cancel)
+        }
+
+        @objc func hold(_ gesture: UILongPressGestureRecognizer) {
+            let point = gesture.location(in: gesture.view?.window)
+            switch gesture.state {
+            case .began:
+                if press.begin() { origin = point }
+            case .changed, .ended:
+                guard let origin else { return }
+                let target: VoiceSession.Target = point.y < origin.y - 70 ? .edit : point.x < origin.x - 70 ? .cancel : .send
+                if gesture.state == .ended {
+                    self.origin = nil
+                    press.finish(target)
                 } else {
-                    model.voice.finish(model.voice.target, model)
+                    press.move(target)
                 }
+            case .cancelled, .failed: cancel()
+            default: break
             }
+        }
     }
 }
 

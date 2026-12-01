@@ -38,7 +38,11 @@ impl<T> Packet<T> {
 #[serde(tag = "type", rename_all = "snake_case", rename_all_fields = "camelCase")]
 pub enum PhoneMessage {
     /// 要一份最新的总览（打开应用、重新连上时）。
-    Sync,
+    Sync {
+        /// 手机已保存的版本。相同就不用重发；旧手机不带这个字段。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rev: Option<u64>,
+    },
     /// 要任务第 `after` 条之后的事件（打开任务、发现中间缺了几条时）。
     Fetch { task: TaskId, after: u64 },
     /// 执行一条命令。`id` 由手机生成，同一个编号只执行一次；`at` 是发出的时间（Unix 毫秒）。

@@ -147,9 +147,9 @@ func until(_ what: String, _ done: () async throws -> Bool) async throws {
     throw CancellationError()
 }
 
-func overview(rev: Int, tasks: [(id: Int, seq: Int)]) -> String {
+func overview(rev: Int, tasks: [(id: Int, seq: Int)], state: String = "writing") -> String {
     let list = tasks.map {
-        #"{"id":\#($0.id),"project":"shop","title":"T","status":"running","writer":{"kind":"claude","name":"Claude"},"reviewer":{"kind":"codex","name":"Codex"},"updatedAt":1,"seq":\#($0.seq)}"#
+        #"{"id":\#($0.id),"project":"shop","title":"T","status":"\#(state == "written" ? "idle" : "running")","state":"\#(state)","writer":{"kind":"claude","name":"Claude"},"reviewer":{"kind":"codex","name":"Codex"},"updatedAt":1,"seq":\#($0.seq)}"#
     }
     return #"{"v":1,"type":"overview","rev":\#(rev),"tasks":[\#(list.joined(separator: ","))]}"#
 }
@@ -178,6 +178,23 @@ func events(_ range: ClosedRange<Int>, latest: Int, task: Int = 3) -> String {
         #expect(rig.received.isEmpty)
         rig.relay.push(.object(["type": .string("presence"), "device": .string("mac"), "online": .bool(true)]))
         try await until("sync request") { rig.received.contains { $0["type"].string == "sync" } }
+    }
+
+    @Test func heartbeatChecksTheStoredRevision() async throws {
+        let rig = try Rig { $0.ping = .milliseconds(25) }
+        try await rig.online()
+        rig.desktop(overview(rev: 5, tasks: [(3, 0)]))
+        try await until("check stored revision") {
+            rig.received.contains { $0["type"].string == "sync" && $0["rev"].int == 5 }
+        }
+        rig.desktop(overview(rev: 7, tasks: [(3, 0)], state: "written"), id: "done")
+        rig.desktop(overview(rev: 6, tasks: [(3, 0)]), id: "delayed")
+        try await until("delayed snapshot handled") { rig.acked.contains("delayed") }
+        #expect(try rig.store.overview("mac")?.tasks.first?.state == "written")
+        rig.desktop(overview(rev: 8, tasks: [(3, 0)]), id: "resumed")
+        try await until("resumed") { rig.acked.contains("resumed") }
+        #expect(try rig.store.overview("mac")?.tasks.first?.state == "writing")
+        await rig.engine.stop()
     }
 
     @Test func olderOverviewsAreIgnored() async throws {

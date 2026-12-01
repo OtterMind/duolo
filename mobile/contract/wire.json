@@ -2,6 +2,7 @@
   "comment": "电脑和手机之间的消息样例。Rust（crates/duolo-core/src/wire.rs）、Swift、Kotlin 的测试都读这一份。",
   "phone": [
     { "name": "sync", "json": { "v": 1, "type": "sync" } },
+    { "name": "sync known revision", "json": { "v": 1, "type": "sync", "rev": 20 } },
     { "name": "fetch", "json": { "v": 1, "type": "fetch", "task": 3, "after": 41 } },
     {
       "name": "create task with defaults",

@@ -120,6 +120,12 @@ public final class LocalStore: @unchecked Sendable {
 
     // MARK: 总览
 
+    private func storedRevision(_ computer: String) throws -> Int64? {
+        try db.query("select rev from overview where computer = ?", .text(computer)) { $0.int(0) }.first
+    }
+
+    func overviewRevision(_ computer: String) throws -> Int64? { try sync { try storedRevision(computer) } }
+
     public func overview(_ computer: String) throws -> Overview? {
         try sync {
             try db.query("select json from overview where computer = ?", .text(computer)) { $0.text(0) }.first
@@ -132,7 +138,7 @@ public final class LocalStore: @unchecked Sendable {
         let json = try Self.encode(overview)
         return try sync {
             try db.transaction {
-                let current = try db.query("select rev from overview where computer = ?", .text(computer)) { $0.int(0) }.first
+                let current = try storedRevision(computer)
                 if let current, current >= overview.rev { return false }
                 try db.run("insert or replace into overview (computer, rev, json) values (?, ?, ?)", .text(computer), .int(overview.rev), .text(json))
                 let keep = overview.tasks.map { String($0.id) }.joined(separator: ",")

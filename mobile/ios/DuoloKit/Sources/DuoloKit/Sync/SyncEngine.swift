@@ -126,6 +126,7 @@ public actor SyncEngine {
         while !Task.isCancelled {
             set(.connecting)
             let closed = await connectOnce()
+            if Task.isCancelled { return }
             connection?.close()
             connection = nil
             failLive(.network)
@@ -149,6 +150,7 @@ public actor SyncEngine {
     private func connectOnce() async -> Int {
         do {
             let connection = try await transport.open(server: computer.server, token: token)
+            guard !Task.isCancelled else { connection.close(); return 0 }
             self.connection = connection
             lastHeard = .now
             let heartbeat = Task { [weak self] in
@@ -161,6 +163,7 @@ public actor SyncEngine {
             defer { heartbeat.cancel() }
             while !Task.isCancelled {
                 let text = try await connection.receive()
+                guard !Task.isCancelled else { return 0 }
                 lastHeard = .now
                 await handle(text)
             }
@@ -178,6 +181,9 @@ public actor SyncEngine {
             connection?.close()
         } else {
             await transmit(.ping)
+            if link == .connected(computerOnline: true) {
+                await request(.sync(rev: try? store.overviewRevision(computer.id)))
+            }
         }
     }
 
@@ -280,7 +286,7 @@ public actor SyncEngine {
 
     /// 电脑在线了：要最新的总览，接着补打开着的任务。
     private func catchUp() async {
-        await request(.sync)
+        await request(.sync())
         if let focus { await fetch(focus) }
     }
 

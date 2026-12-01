@@ -197,7 +197,8 @@ data class CommandResult(val ok: Boolean, val task: Long? = null, val error: Str
 sealed interface PhoneMessage {
     @Serializable
     @SerialName("sync")
-    data object Sync : PhoneMessage
+    @OptIn(ExperimentalSerializationApi::class)
+    data class Sync(@EncodeDefault(EncodeDefault.Mode.NEVER) val rev: Long? = null) : PhoneMessage
 
     @Serializable
     @SerialName("fetch")

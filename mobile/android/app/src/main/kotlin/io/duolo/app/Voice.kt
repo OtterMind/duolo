@@ -82,7 +82,7 @@ import kotlin.math.sqrt
 
 /**
  * 一次语音输入：从按下到说完。录麦克风，16 kHz PCM 发给配对的 Duolo 服务器识别（和电脑端同一个接口），
- * 带上任务的热词和对话。按下就开始录，连服务器的同时先把声音存着，连上后一起发过去，开头说的话不会丢。
+ * 带上任务的热词和对话。长按确认后开始录，连服务器的同时先把声音存着，连上后一起发过去，开头说的话不会丢。
  * 状态只在主线程上改。
  */
 class VoiceSession(private val app: Application, private val http: OkHttpClient) {
@@ -111,6 +111,7 @@ class VoiceSession(private val app: Application, private val http: OkHttpClient)
 
     /** 已经松手了，在等最终结果。 */
     private var finishing = false
+    private var heldMillis = 0L
     /** 连不上服务器、或识别中途出错。 */
     private var failure: AppError? = null
     private var timeout: Job? = null
@@ -225,6 +226,7 @@ class VoiceSession(private val app: Application, private val http: OkHttpClient)
         if (target == Target.Cancel) return end()
         this.target = target
         finishing = true
+        heldMillis = SystemClock.elapsedRealtime() - startedAt
         recording?.cancel()
         timeout = scope.launch {
             delay(FINAL_TIMEOUT_MS)
@@ -237,7 +239,7 @@ class VoiceSession(private val app: Application, private val http: OkHttpClient)
         val said = hints.fixNames(text.trim())
         val edit = target == Target.Edit
         val failure = failure
-        val brief = SystemClock.elapsedRealtime() - startedAt < BRIEF_MS
+        val brief = heldMillis < BRIEF_MS
         end()
         when {
             said.isNotEmpty() -> done(said, edit)
@@ -281,7 +283,7 @@ class VoiceSession(private val app: Application, private val http: OkHttpClient)
     }
 }
 
-/** 按住说话：按下就开始录，松开发送，上滑先改，左滑取消。轻点一下不录，只提示要按住（读屏则一直听，用面板上的按钮结束）。 */
+/** 按住说话：长按确认后开始录，松开发送，上滑先改，左滑取消。轻点一下不录，只提示要按住（读屏则一直听，用面板上的按钮结束）。 */
 @Composable
 fun HoldToTalk(modifier: Modifier = Modifier, floating: Boolean = false, done: (text: String, edit: Boolean) -> Unit) {
     val model = LocalModel.current
@@ -301,6 +303,7 @@ fun HoldToTalk(modifier: Modifier = Modifier, floating: Boolean = false, done: (
 
     /** 开始听；没有权限时先要权限，这一次不录。 */
     fun begin(): Boolean {
+        if (voice.visible) return false
         if (!voice.allowed) {
             permission.launch(Manifest.permission.RECORD_AUDIO)
             return false
@@ -322,33 +325,49 @@ fun HoldToTalk(modifier: Modifier = Modifier, floating: Boolean = false, done: (
             }
             .pointerInput(Unit) {
                 val slide = 70.dp.toPx()
+                val slop = 12.dp.toPx()
                 awaitEachGesture {
                     val down = awaitFirstDown()
-                    down.consume()
                     tip = false
-                    if (!begin()) return@awaitEachGesture
-                    val pressedAt = SystemClock.elapsedRealtime()
-                    while (true) {
-                        val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
-                        change.consume()
-                        if (!change.pressed) break
-                        val moved = change.position - down.position
-                        val next = when {
-                            moved.y < -slide -> VoiceSession.Target.Edit
-                            moved.x < -slide -> VoiceSession.Target.Cancel
-                            else -> VoiceSession.Target.Send
-                        }
-                        if (next != voice.target) {
-                            voice.target = next
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        }
+                    // 长按前先让滚动手势接管；只有手指稳定停留才开麦。
+                    val released = withTimeoutOrNull(HOLD_MS) {
+                        do {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.singleOrNull() ?: return@withTimeoutOrNull false
+                            if (change.id != down.id || change.isConsumed || (change.position - down.position).getDistance() > slop) {
+                                return@withTimeoutOrNull false
+                            }
+                        } while (change.pressed)
+                        true
                     }
-                    // 点一下多半是误触：不录，提示要按住。
-                    if (SystemClock.elapsedRealtime() - pressedAt < TAP_MS && voice.target == VoiceSession.Target.Send) {
-                        voice.finish(VoiceSession.Target.Cancel)
-                        tip = true
-                    } else {
-                        voice.finish(voice.target)
+                    if (released != null) {
+                        tip = released
+                        return@awaitEachGesture
+                    }
+                    if (!begin()) return@awaitEachGesture
+                    var result = VoiceSession.Target.Cancel
+                    try {
+                        while (true) {
+                            val change = awaitPointerEvent().changes.singleOrNull() ?: break
+                            if (change.id != down.id || change.isConsumed) break
+                            val moved = change.position - down.position
+                            val next = when {
+                                moved.y < -slide -> VoiceSession.Target.Edit
+                                moved.x < -slide -> VoiceSession.Target.Cancel
+                                else -> VoiceSession.Target.Send
+                            }
+                            change.consume()
+                            if (!change.pressed) {
+                                result = next
+                                break
+                            }
+                            if (next != voice.target) {
+                                voice.target = next
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                        }
+                    } finally {
+                        voice.finish(result)
                     }
                 }
             },
@@ -367,7 +386,7 @@ fun HoldToTalk(modifier: Modifier = Modifier, floating: Boolean = false, done: (
 }
 
 /** 按住不到这么久就松开，算点了一下。 */
-private const val TAP_MS = 300L
+private const val HOLD_MS = 300L
 
 /** 说话时的面板，从底部升起；背后的内容不压暗，边看边答。 */
 @Composable

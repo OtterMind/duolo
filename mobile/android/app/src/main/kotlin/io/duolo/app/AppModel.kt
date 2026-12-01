@@ -128,7 +128,7 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         ProcessLifecycleOwner.get().lifecycle.addObserver(this)
         app.getSystemService(ConnectivityManager::class.java)?.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
-                scope.launch { engine?.nudge() }
+                scope.launch { engine?.refresh() }
             }
         })
     }
@@ -284,7 +284,7 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         background?.cancel()
         scope.launch {
             engine?.start()
-            engine?.nudge()
+            engine?.refresh()
         }
     }
 

@@ -83,7 +83,7 @@ final class AppModel {
     private nonisolated static func watch(_ monitor: NWPathMonitor, _ model: AppModel) {
         monitor.pathUpdateHandler = { [weak model] path in
             guard path.status == .satisfied else { return }
-            Task { @MainActor in await model?.engine?.nudge() }
+            Task { @MainActor in await model?.engine?.refresh() }
         }
         monitor.start(queue: .global(qos: .utility))
     }
@@ -200,7 +200,7 @@ final class AppModel {
     func becameActive() {
         Task {
             await engine?.start()
-            await engine?.nudge()
+            await engine?.refresh()
         }
         // 已经允许过通知的，每次回到前台重新登记一次（令牌可能换了）。
         Task {

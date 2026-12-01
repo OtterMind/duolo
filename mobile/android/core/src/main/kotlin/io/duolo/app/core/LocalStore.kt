@@ -111,6 +111,11 @@ class LocalStore(private val db: Db) {
 
     // ---- 总览 ----
 
+    private fun storedRevision(computer: String) =
+        db.query("select rev from overview where computer = ?", computer) { it.long(0) }.firstOrNull()
+
+    internal fun overviewRevision(computer: String): Long? = locked { storedRevision(computer) }
+
     fun overview(computer: String): Overview? = locked {
         db.query("select json from overview where computer = ?", computer) { it.text(0) }.firstOrNull()
             ?.let { runCatching { WireJson.decodeFromString<Overview>(it) }.getOrNull() }
@@ -121,7 +126,7 @@ class LocalStore(private val db: Db) {
         val json = WireJson.encodeToString(overview)
         return locked {
             db.transaction {
-                val current = db.query("select rev from overview where computer = ?", computer) { it.long(0) }.firstOrNull()
+                val current = storedRevision(computer)
                 if (current != null && current >= overview.rev) return@transaction false
                 db.run("insert or replace into overview (computer, rev, json) values (?, ?, ?)", computer, overview.rev, json)
                 val keep = overview.tasks.joinToString(",") { it.id.toString() }

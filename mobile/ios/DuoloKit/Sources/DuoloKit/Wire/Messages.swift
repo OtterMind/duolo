@@ -106,16 +106,16 @@ public struct CommandResult: Codable, Hashable, Sendable {
 
 /// 手机发给电脑的。
 public enum PhoneMessage: Codable, Hashable, Sendable {
-    case sync
+    case sync(rev: Int64? = nil)
     case fetch(task: Int64, after: Int64)
     case command(id: String, at: Int64, command: Command)
 
-    private enum Keys: String, CodingKey { case v, type, task, after, id, at, command }
+    private enum Keys: String, CodingKey { case v, type, task, after, id, at, command, rev }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
         switch try c.decode(String.self, forKey: .type) {
-        case "sync": self = .sync
+        case "sync": self = .sync(rev: try c.decodeIfPresent(Int64.self, forKey: .rev))
         case "fetch": self = .fetch(task: try c.decode(Int64.self, forKey: .task), after: try c.decode(Int64.self, forKey: .after))
         case "command":
             self = .command(
@@ -130,7 +130,9 @@ public enum PhoneMessage: Codable, Hashable, Sendable {
         var c = encoder.container(keyedBy: Keys.self)
         try c.encode(wireVersion, forKey: .v)
         switch self {
-        case .sync: try c.encode("sync", forKey: .type)
+        case .sync(let rev):
+            try c.encode("sync", forKey: .type)
+            try c.encodeIfPresent(rev, forKey: .rev)
         case .fetch(let task, let after):
             try c.encode("fetch", forKey: .type)
             try c.encode(task, forKey: .task)

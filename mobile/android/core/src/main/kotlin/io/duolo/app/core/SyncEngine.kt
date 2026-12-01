@@ -168,7 +168,12 @@ class SyncEngine(
                 while (isActive) {
                     delay(timing.ping)
                     // 太久没有任何消息，说明连接已经断了但系统还没发现。
-                    if ((System.nanoTime() - lastHeard) / 1_000_000 > timing.silence) connection.close() else connection.send(RelayFrames.ping())
+                    if ((System.nanoTime() - lastHeard) / 1_000_000 > timing.silence) {
+                        connection.close()
+                    } else {
+                        connection.send(RelayFrames.ping())
+                        if (linkState.value == Link.Connected(true)) request(PhoneMessage.Sync(store.overviewRevision(computer.id)))
+                    }
                 }
             }
             try {
@@ -304,7 +309,7 @@ class SyncEngine(
 
     /** 电脑在线了：要最新的总览，接着补打开着的任务。 */
     private fun catchUp() {
-        request(PhoneMessage.Sync)
+        request(PhoneMessage.Sync())
         focus?.let(::fetch)
     }
 

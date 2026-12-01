@@ -207,7 +207,11 @@ fn handle(link: &Link, device: &str, frame: Frame, socket: &mut Socket) -> Resul
 
 fn on_phone_message(link: &Link, phone: &str, message: PhoneMessage) {
     match message {
-        PhoneMessage::Sync => link.send_to(phone, DesktopMessage::Overview(link.current_overview())),
+        PhoneMessage::Sync { rev } => {
+            if let Some(overview) = link.current_overview(rev) {
+                link.send_to(phone, DesktopMessage::Overview(overview));
+            }
+        }
         PhoneMessage::Fetch { task, after } => {
             for reply in desk::fetch(link.inner.host.as_ref(), task, after) {
                 link.send_to(phone, reply);

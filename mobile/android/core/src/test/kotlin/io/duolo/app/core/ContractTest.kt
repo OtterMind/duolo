@@ -44,6 +44,8 @@ class WireContractTest {
                     assertEquals(7, m.overview.rev)
                     assertEquals(listOf("main", "develop"), m.overview.projects[0].branches)
                     assertEquals(42L, m.overview.tasks[0].prompt?.seq)
+                    assertEquals(null, m.overview.tasks[0].screen)
+                    assertEquals("Pick one\n❯ Red\n  Blue", m.overview.tasks[2].screen)
                     assertEquals(96, m.overview.tasks[0].diff?.insertions)
                     assertEquals(2, m.overview.tasks[1].review?.issues)
                     assertEquals(VoiceOverview(true, listOf("Tauri", "Claude Code")), m.overview.voice)

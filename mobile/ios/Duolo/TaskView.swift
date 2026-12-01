@@ -51,7 +51,12 @@ struct TaskView: View {
                 if let prompt = row.task.prompt, row.state == .needsYou {
                     PromptPanel(task: row.task, prompt: prompt, answering: $answering)
                 } else {
-                    if row.state == .needsYou { unreadablePrompt }
+                    // 认不出要选什么：有画面时照着画面按键，没有时（旧版电脑）只能去电脑上答。
+                    if row.state == .needsYou, let screen = row.task.screen {
+                        ScreenPanel(task: row.task, screen: screen)
+                    } else if row.state == .needsYou {
+                        unreadablePrompt
+                    }
                     activity(row)
                     composer(row)
                 }
@@ -427,6 +432,69 @@ struct PromptPanel: View {
             await model.submit(.answer(task: task.id, option: option, prompt: prompt.seq))
             answering = false
         }
+    }
+}
+
+/// 电脑认不出 Agent 要用户选什么：显示终端底部的画面，照着按键回答（数字是画面上出现的选项编号）。
+/// 按的时候带上看到的画面，电脑上的已经变了就不按。
+struct ScreenPanel: View {
+    @Environment(AppModel.self) private var model
+    let task: TaskOverview
+    let screen: String
+    @State private var pressing = false
+
+    var body: some View {
+        let t = model.t
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                StatusBadge(style: StatusStyle(.needsYou, t), size: 28)
+                Text(t("mobile.screen.title", ["agent": task.writer.name])).font(.app(14, .medium, relativeTo: .subheadline))
+                    .foregroundStyle(Palette.wait)
+            }
+            ScrollView([.horizontal, .vertical]) {
+                Text(screen).font(.code(12)).fixedSize().textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .defaultScrollAnchor(.bottomLeading)
+            .frame(maxHeight: 220).fixedSize(horizontal: false, vertical: true)
+            .padding(10).background(Palette.bg, in: .rect(cornerRadius: 12))
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(ScreenPanel.numbers(in: screen), id: \.self) { n in key(n, label: n, name: n) }
+                    key("up", label: "↑", name: t("mobile.key.up"))
+                    key("down", label: "↓", name: t("mobile.key.down"))
+                    key("enter", label: "⏎", name: t("mobile.key.enter"))
+                    key("esc", label: "Esc", name: t("mobile.key.esc"))
+                }
+            }
+            .disabled(pressing || !model.computerOnline)
+        }
+        .padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 8)
+    }
+
+    private func key(_ key: String, label: String, name: String) -> some View {
+        Button {
+            pressing = true
+            Task {
+                await model.submit(.pressKeys(task: task.id, keys: [key], screen: screen))
+                pressing = false
+            }
+        } label: {
+            Text(label).font(.code(16)).foregroundStyle(Palette.text).padding(.horizontal, 12)
+                .frame(minWidth: 44, minHeight: 44).background(Palette.button, in: .rect(cornerRadius: 10))
+        }
+        .accessibilityLabel(name)
+    }
+
+    /// 画面上像选项编号的数字（行首的 `1.`、`❯ 2)` 这类），按顺序，最多 9 个。
+    static func numbers(in screen: String) -> [String] {
+        var found: [String] = []
+        for line in screen.split(separator: "\n") {
+            let rest = line.drop { " ❯>›│┃".contains($0) }
+            guard let first = rest.first, first.isNumber, first != "0", let digit = first.wholeNumberValue, digit < 10 else { continue }
+            let after = rest.dropFirst().first
+            if after == "." || after == ")" || after == " ", !found.contains("\(digit)") { found.append("\(digit)") }
+        }
+        return found.sorted()
     }
 }
 

@@ -126,6 +126,8 @@ impl AppHost {
                         deletions,
                     }),
                     seq: digest.seq,
+                    // 认不出要选什么时，手机照着画面按键回答。
+                    screen: (task.state == TaskState::NeedsYou).then(|| engine.waiting_screen(id)).flatten(),
                 });
             }
         }

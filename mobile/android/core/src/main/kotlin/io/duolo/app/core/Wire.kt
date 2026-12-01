@@ -70,6 +70,8 @@ data class TaskOverview(
     val review: ReviewOverview? = null,
     val diff: DiffOverview? = null,
     val seq: Long = 0,
+    /** 在等用户、可是电脑认不出要选什么时，终端底部的画面：照着它按键回答（[Command.PressKeys]）。 */
+    val screen: String? = null,
 )
 
 @Serializable
@@ -164,6 +166,11 @@ sealed interface Command {
     @SerialName("answer")
     data class Answer(override val task: Long, val option: Int, val prompt: Long) : Command
 
+    /** 照着电脑终端的画面按键；`screen` 是按的时候看到的画面，电脑上的已经变了就不按。 */
+    @Serializable
+    @SerialName("press_keys")
+    data class PressKeys(override val task: Long, val keys: List<String>, val screen: String) : Command
+
     @Serializable
     @SerialName("interrupt")
     data class Interrupt(override val task: Long) : Command
@@ -179,7 +186,7 @@ sealed interface Command {
     val task: Long? get() = null
 
     /** 只对当下有意义：电脑不在线就不发，也不排队，晚到的"允许"可能批准另一件事。 */
-    val isLive: Boolean get() = this is Answer || this is Interrupt
+    val isLive: Boolean get() = this is Answer || this is PressKeys || this is Interrupt
 }
 
 @Serializable

@@ -69,6 +69,9 @@ server/dev/mobile-sandbox.ts   联调沙箱：真的服务端 + 模拟电脑
 2. **同一个命令编号只执行一次**，再来就回同样的结果。执行过的编号至少记 8 天（信箱存 7 天）。
 3. **太晚的不执行**：`Command::is_expired`，回 `commandExpired`。
 4. **回答要核对提示**：`Answer.prompt` 不是现在这条、或者没有这个选项，回 `promptChanged`（`Engine::answer` 已经这样做）。手机发来的 `Answer` 没带 `prompt` 一律拒绝。
+   认不出要选什么时（没有 `prompt`），总览里的任务带着终端底部的画面 `screen`，手机显示它和一排按键（画面上的数字编号、↑ ↓ 回车 Esc），
+   发 `press_keys { task, keys, screen }`：只认 `duolo_core::screen_key` 里的键，`screen` 和电脑上现在的不一样、或者已经不在等用户，
+   回 `promptChanged`（`Engine::press_keys`）。和 `Answer` 一样不排队。
 5. 一条消息加密后不超过服务器的上限（默认 256 KB）：`events` 分页，一次最多 200 条，超长的正文截断。
 6. 收到解不开的消息：确认掉，不处理。
 

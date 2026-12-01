@@ -175,6 +175,9 @@ pub struct TaskOverview {
     /// 最后一条事件的编号。
     #[serde(default)]
     pub seq: u64,
+    /// 在等用户、可是认不出要选什么（没有 `prompt`）时，终端底部的画面：手机照着它按键回答（[`crate::Command::PressKeys`]）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screen: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -291,7 +294,7 @@ impl Command {
     /// 到达时（`now`，Unix 毫秒）是不是已经太晚，不该再执行。
     pub fn is_expired(&self, at: u64, now: u64) -> bool {
         let ttl = match self {
-            Self::Answer { .. } | Self::Interrupt { .. } => LIVE_COMMAND_TTL_MS,
+            Self::Answer { .. } | Self::PressKeys { .. } | Self::Interrupt { .. } => LIVE_COMMAND_TTL_MS,
             _ => COMMAND_TTL_MS,
         };
         now.saturating_sub(at) > ttl

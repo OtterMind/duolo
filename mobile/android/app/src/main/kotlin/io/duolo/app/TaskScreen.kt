@@ -125,7 +125,11 @@ fun TaskScreen(id: Long, back: () -> Unit, openLocalhost: (LocalhostTarget) -> U
                 PromptPanel(row.task, prompt)
             } else {
                 Column(Modifier.navigationBarsPadding()) {
-                    if (row.state == TaskRow.State.NeedsYou) {
+                    // 认不出要选什么：有画面时照着画面按键，没有时（旧版电脑）只能去电脑上答。
+                    val screen = row.task.screen
+                    if (row.state == TaskRow.State.NeedsYou && screen != null) {
+                        ScreenPanel(row.task, screen)
+                    } else if (row.state == TaskRow.State.NeedsYou) {
                         Row(Modifier.padding(horizontal = 24.dp, vertical = 6.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
                             StatusBadge(statusStyle(row.state, t), 28.dp)
                             Label(t("mobile.prompt.unreadable"), size = 14.sp, color = palette.wait)
@@ -454,6 +458,64 @@ private fun PromptPanel(task: TaskOverview, prompt: PromptOverview) {
             }
         }
     }
+}
+
+/**
+ * 电脑认不出 Agent 要用户选什么：显示终端底部的画面，照着按键回答（数字是画面上出现的选项编号）。
+ * 按的时候带上看到的画面，电脑上的已经变了就不按。
+ */
+@Composable
+private fun ScreenPanel(task: TaskOverview, screen: String) {
+    val model = LocalModel.current
+    val t = model.t
+    var pressing by remember(screen) { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 8.dp), Arrangement.spacedBy(12.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            StatusBadge(statusStyle(TaskRow.State.NeedsYou, t), 28.dp)
+            Label(t("mobile.screen.title", "agent" to task.writer.name), size = 14.sp, weight = FontWeight.Medium, color = palette.wait)
+        }
+        val vertical = rememberScrollState(Int.MAX_VALUE)
+        SelectionContainer(
+            Modifier.fillMaxWidth().heightIn(max = 220.dp).clip(RoundedCornerShape(12.dp)).background(palette.bg)
+                .verticalScroll(vertical).horizontalScroll(rememberScrollState()).padding(10.dp),
+        ) {
+            Text(screen, color = palette.text, fontFamily = FontFamily.Monospace, fontSize = 12.sp, lineHeight = 16.sp, softWrap = false)
+        }
+        Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
+            val keys = screenNumbers(screen).map { Triple(it, it, it) } + listOf(
+                Triple("up", "↑", t("mobile.key.up")),
+                Triple("down", "↓", t("mobile.key.down")),
+                Triple("enter", "⏎", t("mobile.key.enter")),
+                Triple("esc", "Esc", t("mobile.key.esc")),
+            )
+            for ((key, label, name) in keys) {
+                val enabled = !pressing && model.computerOnline
+                Box(
+                    Modifier.defaultMinSize(minWidth = 44.dp, minHeight = 44.dp).clip(RoundedCornerShape(10.dp)).background(palette.button)
+                        .clickable(enabled, onClickLabel = name, role = Role.Button) {
+                            pressing = true
+                            model.submit(Command.PressKeys(task.id, listOf(key), screen)) { pressing = false }
+                        }
+                        .semantics { contentDescription = name }.padding(horizontal = 12.dp),
+                    Alignment.Center,
+                ) {
+                    Text(label, color = if (enabled) palette.text else palette.dim, fontFamily = FontFamily.Monospace, fontSize = 16.sp)
+                }
+            }
+        }
+    }
+}
+
+/** 画面上像选项编号的数字（行首的 `1.`、`❯ 2)` 这类），按顺序，最多 9 个。和 iOS 的 `ScreenPanel.numbers` 一样。 */
+private fun screenNumbers(screen: String): List<String> {
+    val found = sortedSetOf<String>()
+    for (line in screen.lines()) {
+        val rest = line.dropWhile { it in " ❯>›│┃" }
+        val digit = rest.firstOrNull() ?: continue
+        if (digit !in '1'..'9') continue
+        if (rest.getOrNull(1) in listOf('.', ')', ' ')) found += digit.toString()
+    }
+    return found.toList()
 }
 
 fun stepLabel(kind: Timeline.StepKind, t: Localizer): String = when (kind) {

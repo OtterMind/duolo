@@ -21,7 +21,7 @@ pub mod wire;
 pub use account::Account;
 pub use config::{AgentOverride, Config, VoiceConfig};
 pub use error::UserError;
-pub use event::{Command, CommandResult, EventKind, Speaker, TaskEvent};
+pub use event::{screen_key, Command, CommandResult, EventKind, Speaker, TaskEvent};
 pub use i18n::{t, tf};
 pub use model::{
     AgentKey, AgentKind, AgentRole, AgentSpec, Automation, AutomationId, AutomationRun, Departure, IssueRef,

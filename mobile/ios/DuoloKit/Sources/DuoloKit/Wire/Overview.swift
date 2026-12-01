@@ -96,6 +96,8 @@ public struct TaskOverview: Codable, Hashable, Sendable, Identifiable {
     public var review: ReviewOverview?
     public var diff: DiffOverview?
     public var seq: Int64
+    /// 在等用户、可是电脑认不出要选什么时，终端底部的画面：照着它按键回答（`Command.pressKeys`）。
+    public var screen: String?
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -117,6 +119,7 @@ public struct TaskOverview: Codable, Hashable, Sendable, Identifiable {
         review = try c.decodeIfPresent(ReviewOverview.self, forKey: .review)
         diff = try c.decodeIfPresent(DiffOverview.self, forKey: .diff)
         seq = try c.value(.seq, or: 0)
+        screen = try c.decodeIfPresent(String.self, forKey: .screen)
     }
 }
 

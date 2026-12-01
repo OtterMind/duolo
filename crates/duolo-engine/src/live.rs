@@ -20,6 +20,8 @@ use crate::status::AgentStatus;
 
 /// 状态要稳定这么久才记成事件。
 const STATUS_SETTLE: Duration = Duration::from_millis(1500);
+/// 认不出要选什么时，给手机看终端底部多少行（见 [`Engine::waiting_screen`]）。
+const SCREEN_LINES: usize = 16;
 
 /// 已经记下来、Agent 正在等的提示。
 #[derive(Debug)]
@@ -508,6 +510,33 @@ impl Engine {
         self.write(key, pressed.unwrap_or_else(|| (option + 1).to_string()).as_bytes())
     }
 
+    /// 在等用户、可是认不出要选什么时，终端底部的画面（手机照着它按键，见 [`Engine::press_keys`]）。
+    /// 认出了提示、聊天模式、没在等用户时为 None。
+    pub fn waiting_screen(&mut self, task: TaskId) -> Option<String> {
+        let key = self.writer_key(task).ok()?;
+        if self.chats.contains_key(&key) || self.live.prompt.contains_key(&key) {
+            return None;
+        }
+        if self.agent_status(key) != AgentStatus::NeedsInput {
+            return None;
+        }
+        self.sessions.get(&key).map(|s| s.tail(SCREEN_LINES)).filter(|text| !text.trim().is_empty())
+    }
+
+    /// 照着画面按键（手机上认不出要选什么时）。只在还在等用户、画面还是 `screen` 时按：画面变了说明问的已经不是这个，
+    /// 晚到的按键可能答了别的。`keys` 只能是 [`duolo_core::screen_key`] 认的。
+    pub fn press_keys(&mut self, task: TaskId, keys: &[String], screen: &str) -> Result<()> {
+        let bytes: String = keys
+            .iter()
+            .map(|k| duolo_core::screen_key(k).ok_or(UserError::PromptChanged))
+            .collect::<std::result::Result<_, _>>()?;
+        if bytes.is_empty() || self.waiting_screen(task).as_deref() != Some(screen) {
+            return Err(UserError::PromptChanged.into());
+        }
+        let key = self.writer_key(task)?;
+        self.write(key, bytes.as_bytes())
+    }
+
     /// 打断 Agent 正在做的事。
     pub fn interrupt(&mut self, task: TaskId) -> Result<()> {
         let key = self.writer_key(task)?;
@@ -841,6 +870,36 @@ mod tests {
         wait_screen(&mut engine, key, "got:");
         let shown = screen(&engine, key);
         assert!(shown.contains("picked:2") && shown.contains("second"), "{shown}");
+    }
+
+    /// 认不出要选什么（没有编号的列表）：手机拿到画面，照着按键；画面变了、不认识的键都不按。
+    #[cfg(unix)]
+    #[test]
+    fn keys_are_pressed_only_on_the_screen_that_was_seen() {
+        let script = "stty raw -echo; printf '\\033]7501;?\\033\\\\'; head -c 9 >/dev/null; \
+                      printf '\\033]7501;state=blocked:kind=question\\033\\\\Pick a color\\r\\n❯ Red\\r\\n  Blue\\r\\n'; \
+                      exec perl -e '$|=1; while (sysread(STDIN,$c,1)) { printf(\"got:%d \", ord($c)) }'";
+        let (_dir, mut engine, project) = engine(script);
+        let task = engine.create_task(&project, "").unwrap();
+        let key = engine.writer_key(task).unwrap();
+        engine.start_agent(key).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let screen = loop {
+            engine.poll_events();
+            if let Some(screen) = engine.waiting_screen(task).filter(|s| s.contains("Blue")) {
+                break screen;
+            }
+            assert!(Instant::now() < deadline, "没拿到画面");
+            thread::sleep(Duration::from_millis(20));
+        };
+        assert!(screen.contains("Pick a color") && screen.contains("❯ Red"), "{screen}");
+        let changed = |r: Result<()>| matches!(r.unwrap_err().downcast_ref(), Some(UserError::PromptChanged));
+        assert!(changed(engine.press_keys(task, &["enter".into()], "an older screen")), "画面变了不按");
+        assert!(changed(engine.press_keys(task, &["x".into()], &screen)), "只按认得的键");
+        engine.press_keys(task, &["down".into(), "enter".into()], &screen).unwrap();
+        // ↓ 是 ESC [ B，回车是 \r。
+        wait_screen(&mut engine, key, "got:27 got:91 got:66 got:13");
+        engine.shutdown();
     }
 
     #[test]

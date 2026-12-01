@@ -47,7 +47,8 @@ extension JSONValue {
             switch try c["json"].decoded(DesktopMessage.self) {
             case .overview(let o):
                 kinds.append("overview")
-                #expect(o.rev == 7 && o.tasks.count == 2 && o.projects[0].branches == ["main", "develop"])
+                #expect(o.rev == 7 && o.tasks.count == 3 && o.projects[0].branches == ["main", "develop"])
+                #expect(o.tasks[0].screen == nil && o.tasks[2].screen == "Pick one\n❯ Red\n  Blue")
                 #expect(o.tasks[0].prompt?.seq == 42 && o.tasks[0].diff?.insertions == 96)
                 #expect(o.tasks[1].review?.issues == 2)
                 #expect(o.voice.organize && o.voice.words == ["Tauri", "Claude Code"])

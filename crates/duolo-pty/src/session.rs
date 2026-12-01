@@ -353,6 +353,11 @@ impl Session {
         classify(&self.rules, &tail, self.activity.quiet_for())
     }
 
+    /// 画面底部最多 `lines` 行有字的（行尾空格去掉），手机上照着它按键回答（见 `duolo_engine` 的 `press_keys`）。
+    pub fn tail(&self, lines: usize) -> String {
+        self.with_screen(|screen| tail_text(screen, lines))
+    }
+
     /// 画面底部停着确认框（见 [`shows_dialog`]）：这时回车会替用户选，不能替用户发消息。
     pub fn shows_dialog(&self) -> bool {
         let tail = self.with_screen(|screen| tail_text(screen, DETECT_TAIL_LINES));

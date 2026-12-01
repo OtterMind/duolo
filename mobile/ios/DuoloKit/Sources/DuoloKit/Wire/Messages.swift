@@ -8,6 +8,8 @@ public enum Command: Codable, Hashable, Sendable {
     case createTask(project: String, prompt: String, base: String?, writer: String?, reviewer: String?)
     case sendMessage(task: Int64, text: String)
     case answer(task: Int64, option: Int, prompt: Int64)
+    /// 照着电脑终端的画面按键（`keys` 见 `ScreenKey`）；`screen` 是按的时候看到的画面，电脑上的已经变了就不按。
+    case pressKeys(task: Int64, keys: [String], screen: String)
     case interrupt(task: Int64)
     case startReview(task: Int64)
     case closeTask(task: Int64)
@@ -15,7 +17,7 @@ public enum Command: Codable, Hashable, Sendable {
     /// 只对当下有意义：电脑不在线就不发，也不排队，晚到的"允许"可能批准另一件事。
     public var isLive: Bool {
         switch self {
-        case .answer, .interrupt: true
+        case .answer, .pressKeys, .interrupt: true
         default: false
         }
     }
@@ -23,12 +25,14 @@ public enum Command: Codable, Hashable, Sendable {
     public var task: Int64? {
         switch self {
         case .createTask: nil
-        case .sendMessage(let task, _), .answer(let task, _, _), .interrupt(let task), .startReview(let task), .closeTask(let task): task
+        case .sendMessage(let task, _), .answer(let task, _, _), .pressKeys(let task, _, _), .interrupt(let task), .startReview(let task),
+            .closeTask(let task):
+            task
         }
     }
 
     private enum Keys: String, CodingKey {
-        case type, project, prompt, repo, base, branch, writer, reviewer, task, text, option
+        case type, project, prompt, repo, base, branch, writer, reviewer, task, text, option, keys, screen
     }
 
     public init(from decoder: Decoder) throws {
@@ -43,6 +47,8 @@ public enum Command: Codable, Hashable, Sendable {
         case "send_message": self = .sendMessage(task: try task(), text: try c.decode(String.self, forKey: .text))
         case "answer":
             self = .answer(task: try task(), option: try c.decode(Int.self, forKey: .option), prompt: try c.decode(Int64.self, forKey: .prompt))
+        case "press_keys":
+            self = .pressKeys(task: try task(), keys: try c.decode([String].self, forKey: .keys), screen: try c.decode(String.self, forKey: .screen))
         case "interrupt": self = .interrupt(task: try task())
         case "start_review": self = .startReview(task: try task())
         case "close_task": self = .closeTask(task: try task())
@@ -73,6 +79,11 @@ public enum Command: Codable, Hashable, Sendable {
             try c.encode(task, forKey: .task)
             try c.encode(option, forKey: .option)
             try c.encode(prompt, forKey: .prompt)
+        case .pressKeys(let task, let keys, let screen):
+            try c.encode("press_keys", forKey: .type)
+            try c.encode(task, forKey: .task)
+            try c.encode(keys, forKey: .keys)
+            try c.encode(screen, forKey: .screen)
         case .interrupt(let task):
             try c.encode("interrupt", forKey: .type)
             try c.encode(task, forKey: .task)

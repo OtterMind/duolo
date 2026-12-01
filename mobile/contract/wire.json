@@ -30,6 +30,16 @@
       "name": "answer",
       "json": { "v": 1, "type": "command", "id": "c-3", "at": 1795370000000, "command": { "type": "answer", "task": 3, "option": 0, "prompt": 42 } }
     },
+    {
+      "name": "press keys",
+      "json": {
+        "v": 1,
+        "type": "command",
+        "id": "c-7",
+        "at": 1795370000000,
+        "command": { "type": "press_keys", "task": 5, "keys": ["down", "enter"], "screen": "Pick one\n❯ Red\n  Blue" }
+      }
+    },
     { "name": "interrupt", "json": { "v": 1, "type": "command", "id": "c-4", "at": 1795370000000, "command": { "type": "interrupt", "task": 3 } } },
     { "name": "start review", "json": { "v": 1, "type": "command", "id": "c-5", "at": 1795370000000, "command": { "type": "start_review", "task": 3 } } },
     { "name": "close task", "json": { "v": 1, "type": "command", "id": "c-6", "at": 1795370000000, "command": { "type": "close_task", "task": 3 } } }
@@ -77,6 +87,23 @@
             "last": "Everything is on the latest version.",
             "review": { "finishedAt": 1795361000000, "ok": true, "verdict": "issues", "issues": 2, "summary": "CI still uses Node 18" },
             "seq": 18
+          },
+          {
+            "id": 5,
+            "project": "shop",
+            "title": "Pick a color",
+            "untitled": false,
+            "branch": "feat/color",
+            "status": "needs_input",
+            "state": "needs_you",
+            "repo": "",
+            "writer": { "kind": "claude", "name": "Claude" },
+            "reviewer": { "kind": "codex", "name": "Codex" },
+            "updatedAt": 1795370000000,
+            "since": 1795369990000,
+            "last": "Which one?",
+            "seq": 3,
+            "screen": "Pick one\n❯ Red\n  Blue"
           }
         ],
         "agents": [{ "kind": "claude", "name": "Claude" }, { "kind": "codex", "name": "Codex" }],

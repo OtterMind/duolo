@@ -626,6 +626,9 @@ function ShellPanel({
 }
 
 /** Agent 的 CLI。没有运行时自动启动（第一次带需求，之后接着上次的会话）。 */
+/** 终端大小停止变化多久后才调整（和 Orca 一样）。 */
+const RESIZE_SETTLE_MS = 150;
+
 function AgentTerminal({ task, agent, onError }: { task: Task; agent: Agent; onError(err: unknown): void }) {
   const t = useT();
   const host = useRef<HTMLDivElement>(null);
@@ -653,11 +656,17 @@ function AgentTerminal({ task, agent, onError }: { task: Task; agent: Agent; onE
     };
     resize();
     terminals.terminalFor(ref).term.focus();
-    const observer = new ResizeObserver(resize);
+    // 大小连着变（拖分隔线、开关侧栏）时等停下来再调：每调一次 Agent 都要重画一遍，宽度来回变时回滚区里会留下错位的旧画面。
+    let timer = 0;
+    const observer = new ResizeObserver(() => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(resize, RESIZE_SETTLE_MS);
+    });
     observer.observe(el);
     // 改了终端字号：格子数变了。
     const offFontSize = onTerminalFontSizeChange(() => requestAnimationFrame(resize));
     return () => {
+      window.clearTimeout(timer);
       observer.disconnect();
       offFontSize();
       unmount();

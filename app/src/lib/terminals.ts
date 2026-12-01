@@ -19,6 +19,9 @@ export const THEME: ITheme = {
   cursor: "#d6d6d6",
   cursorAccent: "#161616",
   selectionBackground: "#3a3a3a",
+  scrollbarSliderBackground: "#333333",
+  scrollbarSliderHoverBackground: "#444444",
+  scrollbarSliderActiveBackground: "#4d4d4d",
   black: "#1e1e1e",
   red: "#e0716c",
   green: "#8fc286",
@@ -60,8 +63,10 @@ interface Entry {
   opened: boolean;
   /** 已订阅的进程编号。Agent 重新启动后编号会变，要重新订阅。 */
   attachedSession: number | null;
-  /** 卸载时的滚动位置，挂回来时还原（见 [`mount`]）。 */
-  scrollTop: number;
+  /** 只在显示时有：WebView 能同时用的 WebGL 有限（WebKit 大约 16 个），切走的终端要让出来（见 [`mount`]）。 */
+  webgl: WebglAddon | null;
+  /** 切走时停在最新的输出上：挂回来时照样停在最新（见 [`mount`]）。 */
+  follow: boolean;
   /** 输入块位置变化时通知（录音条跟着它）。 */
   blockListeners: Set<() => void>;
   /** 画面往下挪了多少像素，见 `alignBottom`。 */
@@ -282,7 +287,7 @@ function create(ref: AgentRef): Entry {
     }
     return true;
   });
-  const entry: Entry = { term, fit, el, input: { key: "", decorations: [] }, block, opened: false, attachedSession: null, scrollTop: 0, blockListeners: new Set(), shift: 0, hint: null, sent: [] };
+  const entry: Entry = { term, fit, el, input: { key: "", decorations: [] }, block, opened: false, attachedSession: null, webgl: null, follow: true, blockListeners: new Set(), shift: 0, hint: null, sent: [] };
   term.onData((data) => {
     entry.sent.push({ data, at: performance.now() });
     if (entry.sent.length > 8) entry.sent.shift();
@@ -299,36 +304,47 @@ function create(ref: AgentRef): Entry {
 }
 
 /**
- * 把 Agent 的终端挂到 `container` 里，返回卸载函数。切到这个任务时显示最新的输出。
+ * 把 Agent 的终端挂到 `container` 里，返回卸载函数。切走前停在最新的输出上时，挂回来也停在最新。
  *
- * 换任务时终端的元素从页面上拿下来、再挂到别处，浏览器会把它里面的滚动位置清零；xterm 收到滚动事件时按这个位置
- * 算该显示哪一行，就跳到了最前面。所以卸载时记下滚动位置，挂回来马上还原（赶在滚动事件之前），再滚到最新。
+ * 切走的终端不显示，但 Agent 的输出照样写进去；不再占着 WebGL，挂回来时重新建一个，整屏重画。
  */
 export function mount(ref: AgentRef, container: HTMLElement): () => void {
   const entry = terminalFor(ref);
+  const { term } = entry;
   container.appendChild(entry.el);
-  const viewport = () => entry.el.querySelector<HTMLElement>(".xterm-viewport");
-  if (entry.opened) {
-    const el = viewport();
-    if (el) el.scrollTop = entry.scrollTop;
-    entry.term.scrollToBottom();
-  } else {
+  if (!entry.opened) {
     entry.opened = true;
-    entry.term.open(entry.el);
-    if (entry.term.textarea) recoverDroppedInput(entry, entry.term.textarea);
-    try {
-      const webgl = new WebglAddon();
-      webgl.onContextLoss(() => webgl.dispose());
-      entry.term.loadAddon(webgl);
-    } catch {
-      // 不支持 WebGL 时退回默认渲染。
-    }
+    term.open(entry.el);
+    if (term.textarea) recoverDroppedInput(entry, term.textarea);
   }
+  drawWithWebgl(entry);
+  if (entry.follow) term.scrollToBottom();
   return () => {
-    entry.scrollTop = viewport()?.scrollTop ?? 0;
+    // 这时元素可能已经不在页面上了（React 先拿下元素再清理），所以看 xterm 自己的数据。
+    entry.follow = atBottom(term);
+    entry.webgl?.dispose();
+    entry.webgl = null;
     entry.el.remove();
   };
 }
+
+/** 用 WebGL 画（比默认的快）；不支持或者被系统收回时用默认的。 */
+function drawWithWebgl(entry: Entry) {
+  if (entry.webgl) return;
+  try {
+    const webgl = new WebglAddon();
+    webgl.onContextLoss(() => {
+      webgl.dispose();
+      if (entry.webgl === webgl) entry.webgl = null;
+    });
+    entry.term.loadAddon(webgl);
+    entry.webgl = webgl;
+  } catch {
+    // 不支持 WebGL 时退回默认渲染。
+  }
+}
+
+const atBottom = (term: Terminal) => term.buffer.active.viewportY >= term.buffer.active.baseY;
 
 export function terminalFor(ref: AgentRef): Entry {
   const key = agentKey(ref);
@@ -354,11 +370,13 @@ export async function attach(ref: AgentRef, session: number) {
   }
 }
 
-/** 按容器大小调整列数和行数，返回新的尺寸。 */
+/** 按容器大小调整列数和行数，返回新的尺寸。原来停在最新的输出上时，调整完还停在最新。 */
 export function fit(ref: AgentRef): { rows: number; cols: number } | null {
   const entry = pool.get(agentKey(ref));
   if (!entry || !entry.opened || !entry.el.isConnected) return null;
+  const follow = atBottom(entry.term);
   entry.fit.fit();
+  if (follow) entry.term.scrollToBottom();
   return { rows: entry.term.rows, cols: entry.term.cols };
 }
 

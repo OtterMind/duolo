@@ -1890,11 +1890,8 @@ body.is-dragging-pane * {
   background: #232323;
   pointer-events: none;
 }
-.xterm .xterm-viewport::-webkit-scrollbar {
-  width: 8px;
-}
-.xterm .xterm-viewport::-webkit-scrollbar-thumb {
-  background: #333;
+/* 滚动条是 xterm 自己画的，颜色在 THEME 里。 */
+.xterm .xterm-scrollable-element > .scrollbar > .slider {
   border-radius: 4px;
 }
 .terminal-note {

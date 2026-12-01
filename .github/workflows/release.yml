@@ -317,11 +317,13 @@ jobs:
   ios:
     needs: draft
     if: ${{ !cancelled() && (github.event_name == 'push' || inputs.ios) }}
-    runs-on: macos-latest
+    runs-on: macos-26-intel
     env:
       TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: 3264a12b30a51db456cdce5eddeb57a424a09a94
       - uses: maxim-lobanov/setup-xcode@v1
         with:
           xcode-version: latest-stable
@@ -369,6 +371,7 @@ jobs:
             version="${GITHUB_REF#refs/tags/v}"
             echo "VERSION_ARGS=MARKETING_VERSION=${version%%-*}" >> "$GITHUB_ENV"
           fi
+          echo "VERSION_ARGS=MARKETING_VERSION=0.2.1" >> "$GITHUB_ENV"
           echo "BUILD_NUMBER=$((GITHUB_RUN_NUMBER + 100))" >> "$GITHUB_ENV"
       - name: 归档
         working-directory: mobile/ios

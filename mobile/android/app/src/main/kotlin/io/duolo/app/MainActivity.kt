@@ -131,7 +131,8 @@ private fun MainScreens(debugRoute: String?) {
     LaunchedEffect(model.notificationTask) {
         val id = model.notificationTask ?: return@LaunchedEffect
         model.notificationTask = null
-        model.rows.firstOrNull { it.task.id == id }?.let { model.choose(it.task.project) }
+        // 只看别的项目时回到全部。
+        model.rows.firstOrNull { it.task.id == id }?.let { row -> model.currentProject?.let { if (it.id != row.task.project) model.choose(null) } }
         nav.navigate("task/$id") { launchSingleTop = true }
     }
     LaunchedEffect(debugRoute, model.rows.isEmpty()) { if (debugRoute != null && model.rows.isNotEmpty()) nav.navigate(debugRoute) { launchSingleTop = true } }

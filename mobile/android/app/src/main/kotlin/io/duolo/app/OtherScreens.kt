@@ -171,7 +171,7 @@ fun NewTaskScreen(initial: String, close: () -> Unit) {
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { if (initial.isEmpty()) focus.requestFocus() }
 
-    val chosen = overview?.projects?.firstOrNull { it.id == project } ?: model.currentProject
+    val chosen = overview?.projects?.firstOrNull { it.id == project } ?: model.defaultProject
     val writerKind = writer ?: overview?.writer.orEmpty()
     val reviewerKind = reviewer ?: overview?.reviewer.orEmpty()
     val ready = prompt.isNotBlank() && !sending && chosen != null
@@ -186,7 +186,8 @@ fun NewTaskScreen(initial: String, close: () -> Unit) {
                     model.submit(Command.CreateTask(chosen!!.id, prompt.trim(), base = base, writer = writer, reviewer = reviewer)) { ok ->
                         sending = false
                         if (ok) {
-                            model.choose(chosen.id)
+                            // 只看一个项目时换到新任务的项目，看全部时不动。
+                            if (model.currentProject != null) model.choose(chosen.id)
                             close()
                         }
                     }

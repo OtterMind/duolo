@@ -102,6 +102,12 @@ data class TaskRow(val task: TaskOverview) {
     companion object {
         fun rows(tasks: List<TaskOverview>): List<TaskRow> =
             tasks.map(::TaskRow).sortedWith(compareBy<TaskRow> { it.group }.thenByDescending { it.task.updatedAt }.thenByDescending { it.id })
+
+        /** 项目的顺序：按项目里最近一次有动静的任务排，新的在前；没有任务的排在后面，保持原来的顺序。 */
+        fun projectOrder(projects: List<String>, tasks: List<TaskOverview>): List<String> {
+            val latest = tasks.groupBy { it.project }.mapValues { (_, list) -> list.maxOf { it.updatedAt } }
+            return projects.sortedByDescending { latest[it] ?: Long.MIN_VALUE }
+        }
     }
 }
 

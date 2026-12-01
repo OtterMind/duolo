@@ -37,7 +37,7 @@
     { "name": "a status from a newer desktop", "task": { "status": "dreaming", "since": 0, "last": "" }, "state": "not_started", "group": "done", "detail": "" }
   ],
   "sort": {
-    "comment": "手机的排序：先按组（要处理、进行中、完成），组内新的在前，时间一样编号大的在前。电脑侧边栏按创建先后，不用这条",
+    "comment": "手机的排序：先按组（要处理、进行中、完成），组内新的在前，时间一样编号大的在前。电脑侧边栏的项目内也用这条",
     "tasks": [
       { "id": 1, "status": "idle", "state": "written", "updatedAt": 900 },
       { "id": 2, "status": "running", "state": "writing", "updatedAt": 100 },
@@ -47,6 +47,17 @@
       { "id": 6, "status": "idle", "state": "written", "updatedAt": 950 }
     ],
     "order": [4, 3, 5, 2, 6, 1]
+  },
+  "projects": {
+    "comment": "项目的顺序（手机首页的项目标签、电脑侧边栏）：按项目里最近一次有动静的任务排，新的在前；没有任务的项目排在后面，保持原来的顺序",
+    "projects": ["a", "b", "c", "d"],
+    "tasks": [
+      { "id": 1, "project": "c", "status": "idle", "state": "written", "updatedAt": 5 },
+      { "id": 2, "project": "b", "status": "idle", "state": "written", "updatedAt": 9 },
+      { "id": 3, "project": "c", "status": "idle", "state": "written", "updatedAt": 3 },
+      { "id": 4, "project": "gone", "status": "idle", "state": "written", "updatedAt": 20 }
+    ],
+    "order": ["b", "c", "a", "d"]
   },
   "timeline": [
     {

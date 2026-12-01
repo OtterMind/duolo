@@ -1,9 +1,8 @@
 import DuoloKit
 import SwiftUI
 
+/// 首页：默认看全部项目的任务，按要处理、进行中、完成分组；顶上一排项目标签，点一下只看那个项目。
 struct TaskListView: View {
-    enum Filter: CaseIterable { case all, attention, active, done }
-
     struct NewTask: Identifiable {
         let id = UUID()
         var text = ""
@@ -11,7 +10,6 @@ struct TaskListView: View {
 
     @Environment(AppModel.self) private var model
     @State private var path: [Int64] = []
-    @State private var filter = Filter.all
     @State private var searching = false
     @State private var query = ""
     @State private var showMenu = false
@@ -21,21 +19,20 @@ struct TaskListView: View {
 
     private var all: [TaskRow] { model.rows(in: model.currentProject?.id) }
 
-    private func matches(_ row: TaskRow, _ filter: Filter) -> Bool {
-        switch filter {
-        case .all: true
-        case .attention: row.group == .attention
-        case .active: row.group == .active
-        case .done: row.group == .done
+    private var visible: [TaskRow] {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        guard !q.isEmpty else { return all }
+        return all.filter { row in
+            model.title(row.task).localizedCaseInsensitiveContains(q) || row.detail.localizedCaseInsensitiveContains(q)
+                || row.task.branch.localizedCaseInsensitiveContains(q) || (model.project(row.task.project)?.name.localizedCaseInsensitiveContains(q) ?? false)
         }
     }
 
-    private var visible: [TaskRow] {
-        let q = query.trimmingCharacters(in: .whitespaces)
-        return all.filter { row in
-            matches(row, filter)
-                && (q.isEmpty || model.title(row.task).localizedCaseInsensitiveContains(q) || row.detail.localizedCaseInsensitiveContains(q)
-                    || row.task.branch.localizedCaseInsensitiveContains(q))
+    /// 分好组的任务：组的顺序和组内顺序都是 `TaskRow.rows` 排好的。
+    private var sections: [(group: TaskRow.Group, rows: [TaskRow])] {
+        TaskRow.Group.allCases.compactMap { group in
+            let rows = visible.filter { $0.group == group }
+            return rows.isEmpty ? nil : (group, rows)
         }
     }
 
@@ -43,7 +40,7 @@ struct TaskListView: View {
         NavigationStack(path: $path) {
             VStack(spacing: 0) {
                 if searching { searchBar } else { header }
-                filters
+                projectTabs
                 LinkNotice()
                 if !searching { waitingBanner }
                 list
@@ -52,9 +49,10 @@ struct TaskListView: View {
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: Int64.self) { TaskView(id: $0) }
             .overlay(alignment: .bottomTrailing) {
-                if let project = model.currentProject {
+                if let project = model.defaultProject {
                     HoldToTalk(floating: true) { text, edit in
-                        if edit {
+                        // 看全部时不知道要建在哪个项目，先打开新任务页确认。
+                        if edit || (model.currentProject == nil && model.projects.count > 1) {
                             newTask = NewTask(text: text)
                         } else {
                             Task { await model.submit(.createTask(project: project.id, prompt: text, base: nil, writer: nil, reviewer: nil)) }
@@ -64,11 +62,11 @@ struct TaskListView: View {
                 }
             }
         }
-        // 点了通知：打开那个任务，需要时换到它的项目。
+        // 点了通知：打开那个任务，只看别的项目时回到全部。
         .task(id: model.notificationTask) {
             guard let id = model.notificationTask else { return }
             model.notificationTask = nil
-            if let row = model.row(id) { model.choose(project: row.task.project) }
+            if let row = model.row(id), let shown = model.currentProject?.id, shown != row.task.project { model.choose(project: nil) }
             path = [id]
         }
         .fullScreenCover(item: $newTask) { NewTaskView(initial: $0.text).environment(model) }
@@ -100,19 +98,13 @@ struct TaskListView: View {
                     .contentShape(Rectangle())
             }
             .accessibilityLabel(t("mobile.menu.title"))
-            VStack(alignment: .leading, spacing: 1) {
-                HStack(spacing: 6) {
-                    Icon("file-directory", size: 16).foregroundStyle(Palette.muted)
-                    Text(model.currentProject?.name ?? "Duolo").font(.app(17, .semibold)).lineLimit(1)
-                }
-                HStack(spacing: 6) {
-                    Circle().fill(model.computerOnline ? Palette.green : Palette.dim).frame(width: 7, height: 7)
-                    Text(model.current?.name ?? "").font(.app(12, relativeTo: .caption)).foregroundStyle(Palette.muted).lineLimit(1)
-                }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("\(model.current?.name ?? ""), \(t(model.computerOnline ? "mobile.online" : "mobile.offline"))")
+            HStack(spacing: 8) {
+                Text(model.current?.name ?? "Duolo").font(.app(17, .semibold)).lineLimit(1)
+                Circle().fill(model.computerOnline ? Palette.green : Palette.dim).frame(width: 7, height: 7)
             }
             .padding(.leading, 4)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(model.current?.name ?? ""), \(t(model.computerOnline ? "mobile.online" : "mobile.offline"))")
             Spacer(minLength: 8)
             IconButton(icon: "search", label: t("sidebar.search")) {
                 searching = true
@@ -123,7 +115,7 @@ struct TaskListView: View {
                     .background(Palette.greenSoft, in: .circle).frame(width: 44, height: 44).contentShape(Rectangle())
             }
             .accessibilityLabel(t("sidebar.newTask"))
-            .disabled(model.currentProject == nil)
+            .disabled(model.defaultProject == nil)
         }
         .padding(.horizontal, 6).padding(.top, 4)
     }
@@ -145,47 +137,60 @@ struct TaskListView: View {
         .padding(.horizontal, 16).padding(.top, 4)
     }
 
-    private var filters: some View {
-        let t = model.t
-        return ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(Filter.allCases, id: \.self) { f in
-                    let count = all.filter { matches($0, f) }.count
-                    Button { filter = f } label: {
-                        HStack(spacing: 6) {
-                            Text(label(f, t))
-                            Text("\(count)").monospacedDigit()
-                        }
-                        .font(.app(14, .medium, relativeTo: .subheadline))
-                        .padding(.horizontal, 12).frame(minHeight: 32)
-                        .foregroundStyle(filter == f ? Palette.greenText : Palette.muted)
-                        .background(filter == f ? Palette.greenSoft : Palette.raised, in: .capsule)
-                        .frame(minHeight: 44).contentShape(Rectangle())
+    /// 一排项目标签：全部，然后是各个项目（最近有动静的在前）；有任务在等你的项目带一个点。
+    @ViewBuilder private var projectTabs: some View {
+        let projects = model.projects
+        if projects.count > 1 {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    tab(model.t("mobile.filter.all"), selected: model.currentProject == nil, waiting: false) { model.choose(project: nil) }
+                    ForEach(projects) { project in
+                        let waiting = model.rows(in: project.id).contains { $0.group == .attention }
+                        tab(project.name, selected: model.currentProject?.id == project.id, waiting: waiting) { model.choose(project: project.id) }
                     }
-                    .accessibilityAddTraits(filter == f ? .isSelected : [])
                 }
+                .padding(.horizontal, 16)
             }
-            .padding(.horizontal, 16)
-        }
-        .fixedSize(horizontal: false, vertical: true)
-        .padding(.vertical, 4)
-    }
-
-    private func label(_ f: Filter, _ t: Localizer) -> String {
-        switch f {
-        case .all: t("mobile.filter.all")
-        case .attention: t("mobile.filter.attention")
-        case .active: t("mobile.filter.active")
-        case .done: t("mobile.filter.done")
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.vertical, 4)
         }
     }
 
-    /// 所有项目里在等你确认的任务，和电脑侧边栏顶上的那条一样；点了打开最近的一个，需要时换到它的项目。
+    private func tab(_ name: String, selected: Bool, waiting: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Text(name).lineLimit(1)
+                if waiting { Circle().fill(Palette.wait).frame(width: 7, height: 7) }
+            }
+            .font(.app(14, .medium, relativeTo: .subheadline))
+            .padding(.horizontal, 12).frame(minHeight: 32)
+            .foregroundStyle(selected ? Palette.greenText : Palette.muted)
+            .background(selected ? Palette.greenSoft : Palette.raised, in: .capsule)
+            .frame(minHeight: 44).contentShape(Rectangle())
+        }
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func heading(_ group: TaskRow.Group, _ count: Int) -> some View {
+        let key =
+            switch group {
+            case .attention: "mobile.filter.attention"
+            case .active: "mobile.filter.active"
+            case .done: "mobile.filter.done"
+            }
+        return Text("\(model.t(key)) · \(count)")
+            .font(.app(13, .medium, relativeTo: .footnote)).foregroundStyle(Palette.muted)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 2)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    /// 只看一个项目时，所有项目里在等你确认的任务，和电脑侧边栏顶上的那条一样；点了打开最近的一个。
+    /// 看全部时它们已经排在最上面，不用这条。
     @ViewBuilder private var waitingBanner: some View {
         let waiting = model.rows.filter { $0.state == .needsYou }
-        if let next = waiting.first {
+        if model.currentProject != nil, let next = waiting.first {
             Button {
-                model.choose(project: next.task.project)
                 path = [next.id]
             } label: {
                 HStack(spacing: 10) {
@@ -211,8 +216,11 @@ struct TaskListView: View {
             ScrollView {
                 LazyVStack(spacing: 0) {
                     ForEach(newTasksWaiting) { PendingRow(item: $0) }
-                    ForEach(visible) { row in
-                        NavigationLink(value: row.id) { TaskRowView(row: row) }.buttonStyle(.plain)
+                    ForEach(sections, id: \.group) { section in
+                        heading(section.group, section.rows.count)
+                        ForEach(section.rows) { row in
+                            NavigationLink(value: row.id) { TaskRowView(row: row, showProject: model.currentProject == nil) }.buttonStyle(.plain)
+                        }
                     }
                 }
                 .padding(.bottom, 96)
@@ -233,9 +241,9 @@ struct TaskListView: View {
 
     /// 电脑还没收到的新任务，也要看得到。
     private var newTasksWaiting: [OutboxItem] {
-        guard query.isEmpty, filter == .all else { return [] }
+        guard query.isEmpty else { return [] }
         return model.outbox.filter {
-            if case .createTask(let project, _, _, _, _) = $0.command { return project == model.currentProject?.id }
+            if case .createTask(let project, _, _, _, _) = $0.command { return model.currentProject.map { $0.id == project } ?? true }
             return false
         }
     }
@@ -244,6 +252,15 @@ struct TaskListView: View {
 struct TaskRowView: View {
     @Environment(AppModel.self) private var model
     let row: TaskRow
+    /// 看全部项目时在名字旁边标上项目。
+    var showProject = false
+
+    /// 名字旁边的小标签：项目（看全部时）和仓库。
+    private var tag: String {
+        let project = showProject ? model.project(row.task.project)?.name ?? "" : ""
+        let repo = row.task.repo == project ? "" : row.task.repo
+        return [project, repo].filter { !$0.isEmpty }.joined(separator: " / ")
+    }
 
     var body: some View {
         let style = StatusStyle(row.state, model.t)
@@ -253,7 +270,7 @@ struct TaskRowView: View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(model.title(row.task)).font(.app(16, .semibold)).lineLimit(1)
-                    if !row.task.repo.isEmpty { RepoTag(name: row.task.repo) }
+                    if !tag.isEmpty { RepoTag(name: tag) }
                     Spacer(minLength: 8)
                     TimelineView(.periodic(from: .now, by: 30)) { _ in
                         Text(row.since.map(model.lasting) ?? model.ago(row.task.updatedAt))

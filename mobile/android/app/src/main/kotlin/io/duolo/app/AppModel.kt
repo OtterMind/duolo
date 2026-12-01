@@ -171,7 +171,7 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         opened = null
         link = SyncEngine.Link.Connecting
         prefs.edit { putString("computer", computer?.id) }
-        project = computer?.let { prefs.getString("project.${it.id}", null) }
+        project = computer?.let { prefs.getString("scope.${it.id}", null) }
         reloadOverview()
         reloadOutbox()
         if (computer == null) return
@@ -301,8 +301,8 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
     private fun reloadOverview() {
         overview = current?.let { store.overview(it.id) }
         rows = TaskRow.rows(overview?.tasks.orEmpty())
-        // 没选过（或者选的没了）就定在现在这个，不能看着看着自己跳到别的仓库。
-        currentProject?.id?.let { if (it != project) choose(it) }
+        // 选的项目没了就回到全部。
+        project?.let { id -> if (overview?.projects?.none { it.id == id } == true) choose(null) }
         if (opened != null) reloadTask()
     }
 
@@ -328,24 +328,34 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         }
     }
 
-    /** 正在看的仓库：选过的，不然是最近有动静的任务所在的。 */
+    /** 首页正在看的项目；看全部时为空。 */
     val currentProject: ProjectOverview?
+        get() = project?.let { id -> overview?.projects?.firstOrNull { it.id == id } }
+
+    /** 新任务默认建在哪：正在看的项目，看全部时是最近有动静的项目。 */
+    val defaultProject: ProjectOverview? get() = currentProject ?: projects.firstOrNull()
+
+    /** 所有项目，最近有动静的在前。 */
+    val projects: List<ProjectOverview>
         get() {
-            val projects = overview?.projects.orEmpty()
-            return projects.firstOrNull { it.id == project }
-                ?: overview?.tasks?.maxByOrNull { it.updatedAt }?.let { recent -> projects.firstOrNull { it.id == recent.project } }
-                ?: projects.firstOrNull()
+            val all = overview?.projects.orEmpty()
+            return TaskRow.projectOrder(all.map { it.id }, overview?.tasks.orEmpty()).mapNotNull { id -> all.firstOrNull { it.id == id } }
         }
 
-    fun choose(project: String) {
+    fun project(id: String): ProjectOverview? = overview?.projects?.firstOrNull { it.id == id }
+
+    /** 首页看哪个项目；为空时看全部。 */
+    fun choose(project: String?) {
         this.project = project
-        current?.let { prefs.edit { putString("project.${it.id}", project) } }
+        current?.let { prefs.edit { putString("scope.${it.id}", project) } }
     }
 
-    fun rowsIn(project: String?): List<TaskRow> = rows.filter { it.task.project == project }
+    /** 某个项目的任务；为空时是全部。 */
+    fun rowsIn(project: String?): List<TaskRow> = if (project == null) rows else rows.filter { it.task.project == project }
 
-    /** 别的仓库里有任务在等。 */
-    val othersNeedYou: Boolean get() = rows.any { it.group == TaskRow.Group.Attention && it.task.project != currentProject?.id }
+    /** 只看一个项目时，别的项目里有任务在等。 */
+    val othersNeedYou: Boolean
+        get() = currentProject?.let { p -> rows.any { it.group == TaskRow.Group.Attention && it.task.project != p.id } } ?: false
 
     fun row(id: Long): TaskRow? = rows.firstOrNull { it.id == id }
 
@@ -431,9 +441,9 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         val computer = current
         val task = opened?.id?.let { id -> rows.firstOrNull { it.id == id }?.task }
         val voice = overview?.voice ?: VoiceOverview()
-        if (computer == null || task == null) return VoiceHints.of(currentProject?.name, null, null, emptyList(), voice)
+        if (computer == null || task == null) return VoiceHints.of(defaultProject?.name, null, null, emptyList(), voice)
         val events = runCatching { store.events(computer.id, task.id) }.getOrDefault(emptyList())
-        val name = overview?.projects?.firstOrNull { it.id == task.project }?.name ?: currentProject?.name
+        val name = overview?.projects?.firstOrNull { it.id == task.project }?.name ?: defaultProject?.name
         return VoiceHints.of(name, task.title.takeUnless { task.untitled }, task.branch, events, voice)
     }
 

@@ -57,6 +57,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -71,23 +72,21 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private enum class Filter(val key: String, val group: TaskRow.Group?) {
-    All("mobile.filter.all", null),
-    Attention("mobile.filter.attention", TaskRow.Group.Attention),
-    Active("mobile.filter.active", TaskRow.Group.Active),
-    Done("mobile.filter.done", TaskRow.Group.Done),
-    ;
+/** 分组标题的文案。 */
+private val TaskRow.Group.key
+    get() = when (this) {
+        TaskRow.Group.Attention -> "mobile.filter.attention"
+        TaskRow.Group.Active -> "mobile.filter.active"
+        TaskRow.Group.Done -> "mobile.filter.done"
+    }
 
-    fun matches(row: TaskRow) = group == null || row.group == group
-}
-
+/** 首页：默认看全部项目的任务，按要处理、进行中、完成分组；顶上一排项目标签，点一下只看那个项目。 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TaskListScreen(open: (Long) -> Unit, newTask: (String) -> Unit, addComputer: () -> Unit, settings: () -> Unit) {
     val model = LocalModel.current
     val t = model.t
     val scope = rememberCoroutineScope()
-    var filter by rememberSaveable { mutableStateOf(Filter.All) }
     var searching by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     var menu by rememberSaveable { mutableStateOf(false) }
@@ -97,10 +96,16 @@ fun TaskListScreen(open: (Long) -> Unit, newTask: (String) -> Unit, addComputer:
     val all = model.rowsIn(project?.id)
     val q = query.trim()
     val visible = all.filter { row ->
-        filter.matches(row) && (q.isEmpty() || listOf(model.title(row.task), row.detail, row.task.branch).any { it.contains(q, ignoreCase = true) })
+        q.isEmpty() || listOf(model.title(row.task), row.detail, row.task.branch, model.project(row.task.project)?.name.orEmpty())
+            .any { it.contains(q, ignoreCase = true) }
     }
+    // 分好组的任务：组的顺序和组内顺序都是 TaskRow.rows 排好的。
+    val sections = TaskRow.Group.entries.map { group -> group to visible.filter { it.group == group } }.filter { it.second.isNotEmpty() }
     // 电脑还没收到的新任务，也要看得到。
-    val waiting = model.outbox.filter { item -> q.isEmpty() && filter == Filter.All && (item.command as? Command.CreateTask)?.project == project?.id }
+    val waiting = model.outbox.filter { item ->
+        val create = item.command as? Command.CreateTask
+        q.isEmpty() && create != null && (project == null || create.project == project.id)
+    }
 
     Box(Modifier.fillMaxSize().background(palette.bg)) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
@@ -112,11 +117,7 @@ fun TaskListScreen(open: (Long) -> Unit, newTask: (String) -> Unit, addComputer:
             } else {
                 Header(openMenu = { menu = true }, search = { searching = true }, newTask = { newTask("") })
             }
-            Row(
-                Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 2.dp),
-                Arrangement.spacedBy(8.dp),
-                Alignment.CenterVertically,
-            ) { Filter.entries.forEach { f -> Chip(t(f.key), all.count(f::matches), f == filter) { filter = f } } }
+            ProjectTabs()
             LinkNotice()
             if (!searching) WaitingBanner(open)
             if (model.overview == null) {
@@ -135,7 +136,16 @@ fun TaskListScreen(open: (Long) -> Unit, newTask: (String) -> Unit, addComputer:
                 ) {
                     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 120.dp)) {
                         items(waiting, { it.id }) { PendingRow(it) }
-                        items(visible, { it.id }) { row -> TaskRowView(row) { open(row.id) } }
+                        for ((group, rows) in sections) {
+                            item(group) {
+                                Label(
+                                    "${t(group.key)} · ${rows.size}", Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 2.dp)
+                                        .semantics { heading() },
+                                    size = 13.sp, weight = FontWeight.Medium, color = palette.muted,
+                                )
+                            }
+                            items(rows, { it.id }) { row -> TaskRowView(row, showProject = project == null) { open(row.id) } }
+                        }
                         if (visible.isEmpty() && waiting.isEmpty()) item {
                             Column(Modifier.fillMaxWidth().padding(40.dp), Arrangement.spacedBy(6.dp), Alignment.CenterHorizontally) {
                                 Label(t(if (all.isEmpty()) "sidebar.noTasks" else "mobile.empty.filtered"), weight = FontWeight.Medium)
@@ -146,9 +156,10 @@ fun TaskListScreen(open: (Long) -> Unit, newTask: (String) -> Unit, addComputer:
                 }
             }
         }
-        if (project != null) {
+        model.defaultProject?.let { target ->
             HoldToTalk(Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(16.dp), floating = true) { text, edit ->
-                if (edit) newTask(text) else model.submit(Command.CreateTask(project.id, text))
+                // 看全部时不知道要建在哪个项目，先打开新任务页确认。
+                if (edit || (project == null && model.projects.size > 1)) newTask(text) else model.submit(Command.CreateTask(target.id, text))
             }
         }
         Menu(menu, { menu = false }, addComputer, settings)
@@ -164,24 +175,18 @@ private fun Header(openMenu: () -> Unit, search: () -> Unit, newTask: () -> Unit
             IconButton(R.drawable.ic_three_bars, t("mobile.menu.title"), onClick = openMenu)
             if (model.othersNeedYou) Box(Modifier.align(Alignment.TopEnd).padding(10.dp).size(8.dp).clip(CircleShape).background(palette.wait))
         }
-        Column(Modifier.weight(1f).padding(start = 4.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(R.drawable.ic_file_directory, size = 16.dp, tint = palette.muted)
-                Spacer(Modifier.width(6.dp))
-                Label(model.currentProject?.name ?: "Duolo", size = 17.sp, weight = FontWeight.SemiBold, maxLines = 1)
-            }
-            val name = model.current?.name.orEmpty()
-            Row(
-                Modifier.semantics(mergeDescendants = true) { contentDescription = "$name, ${t(if (model.computerOnline) "mobile.online" else "mobile.offline")}" },
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(Modifier.size(7.dp).clip(CircleShape).background(if (model.computerOnline) palette.green else palette.dim))
-                Spacer(Modifier.width(6.dp))
-                Label(name, size = 12.sp, color = palette.muted, maxLines = 1)
-            }
+        val name = model.current?.name ?: "Duolo"
+        Row(
+            Modifier.weight(1f).padding(start = 4.dp)
+                .semantics(mergeDescendants = true) { contentDescription = "$name, ${t(if (model.computerOnline) "mobile.online" else "mobile.offline")}" },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Label(name, Modifier.weight(1f, fill = false), size = 17.sp, weight = FontWeight.SemiBold, maxLines = 1)
+            Spacer(Modifier.width(8.dp))
+            Box(Modifier.size(7.dp).clip(CircleShape).background(if (model.computerOnline) palette.green else palette.dim))
         }
         IconButton(R.drawable.ic_search, t("sidebar.search"), onClick = search)
-        val enabled = model.currentProject != null
+        val enabled = model.defaultProject != null
         Box(
             Modifier.size(48.dp).clip(CircleShape).clickable(enabled, role = Role.Button, onClick = newTask)
                 .semantics { contentDescription = t("sidebar.newTask") },
@@ -220,8 +225,27 @@ private fun SearchBar(query: String, change: (String) -> Unit, cancel: () -> Uni
     }
 }
 
+/** 一排项目标签：全部，然后是各个项目（最近有动静的在前）；有任务在等你的项目带一个点。只有一个项目时不显示。 */
 @Composable
-private fun Chip(label: String, count: Int, selected: Boolean, onClick: () -> Unit) = Box(
+private fun ProjectTabs() {
+    val model = LocalModel.current
+    val projects = model.projects
+    if (projects.size < 2) return
+    Row(
+        Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 2.dp),
+        Arrangement.spacedBy(8.dp),
+        Alignment.CenterVertically,
+    ) {
+        Chip(model.t("mobile.filter.all"), false, model.currentProject == null) { model.choose(null) }
+        for (p in projects) {
+            val waiting = model.rowsIn(p.id).any { it.group == TaskRow.Group.Attention }
+            Chip(p.name, waiting, model.currentProject?.id == p.id) { model.choose(p.id) }
+        }
+    }
+}
+
+@Composable
+private fun Chip(label: String, waiting: Boolean, selected: Boolean, onClick: () -> Unit) = Box(
     Modifier.defaultMinSize(minHeight = 48.dp).clickable(role = Role.Button, onClick = onClick).semantics { this.selected = selected },
     Alignment.Center,
 ) {
@@ -233,7 +257,7 @@ private fun Chip(label: String, count: Int, selected: Boolean, onClick: () -> Un
         Alignment.CenterVertically,
     ) {
         Label(label, size = 14.sp, weight = FontWeight.Medium, color = color, maxLines = 1)
-        Label("$count", size = 14.sp, weight = FontWeight.Medium, color = color)
+        if (waiting) Box(Modifier.size(7.dp).clip(CircleShape).background(palette.wait))
     }
 }
 
@@ -251,9 +275,12 @@ fun rememberTick(): Long {
 }
 
 @Composable
-private fun TaskRowView(row: TaskRow, onClick: () -> Unit) {
+private fun TaskRowView(row: TaskRow, showProject: Boolean, onClick: () -> Unit) {
     val model = LocalModel.current
     val t = model.t
+    // 名字旁边的小标签：项目（看全部时）和仓库。
+    val projectName = if (showProject) model.project(row.task.project)?.name.orEmpty() else ""
+    val tag = listOf(projectName, row.task.repo.takeIf { it != projectName }.orEmpty()).filter { it.isNotEmpty() }.joinToString(" / ")
     val style = statusStyle(row.state, t)
     val tick = rememberTick()
     // 和电脑侧边栏一样：左边写代码的 Agent 占两行；右边第一行是名字、仓库和时间，第二行是状态和最新的一句话。
@@ -263,7 +290,7 @@ private fun TaskRowView(row: TaskRow, onClick: () -> Unit) {
             Column(Modifier.weight(1f), Arrangement.spacedBy(4.dp)) {
                 Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
                     Label(model.title(row.task), Modifier.weight(1f, fill = false), weight = FontWeight.SemiBold, maxLines = 1)
-                    if (row.task.repo.isNotEmpty()) RepoTag(row.task.repo)
+                    if (tag.isNotEmpty()) RepoTag(tag)
                     Spacer(Modifier.weight(1f).widthIn(min = 2.dp))
                     val time = remember(tick, row, t) { row.since?.let { Times.lasting(t, it) } ?: Times.ago(t, row.task.updatedAt) }
                     Label(time, size = 12.sp, color = palette.dim, maxLines = 1)
@@ -311,18 +338,19 @@ private fun PendingRow(item: OutboxItem) {
     }
 }
 
-/** 所有项目里在等你确认的任务，和电脑侧边栏顶上的那条一样；点了打开最近的一个，需要时换到它的项目。 */
+/**
+ * 只看一个项目时，所有项目里在等你确认的任务，和电脑侧边栏顶上的那条一样；点了打开最近的一个。
+ * 看全部时它们已经排在最上面，不用这条。
+ */
 @Composable
 private fun WaitingBanner(open: (Long) -> Unit) {
     val model = LocalModel.current
+    if (model.currentProject == null) return
     val waiting = model.rows.filter { it.state == TaskRow.State.NeedsYou }
     val next = waiting.firstOrNull() ?: return
     Row(
         Modifier.padding(horizontal = 16.dp, vertical = 4.dp).fillMaxWidth().defaultMinSize(minHeight = 48.dp).clip(RoundedCornerShape(12.dp))
-            .background(palette.wait.copy(alpha = 0.1f)).clickable(role = Role.Button) {
-                model.choose(next.task.project)
-                open(next.id)
-            }.padding(horizontal = 14.dp),
+            .background(palette.wait.copy(alpha = 0.1f)).clickable(role = Role.Button) { open(next.id) }.padding(horizontal = 14.dp),
         Arrangement.spacedBy(10.dp),
         Alignment.CenterVertically,
     ) {

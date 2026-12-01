@@ -52,7 +52,8 @@ final class AppModel {
     /// `auto`、`light`、`dark`。
     var appearance: String { didSet { defaults.set(appearance, forKey: "appearance") } }
     private(set) var t: Localizer
-    private(set) var project: String? { didSet { defaults.set(project, forKey: "project.\(current?.id ?? "")") } }
+    /// 首页只看这个项目；为空时看全部项目。
+    private(set) var project: String? { didSet { defaults.set(project, forKey: "scope.\(current?.id ?? "")") } }
 
     /// 正在进行的语音输入，面板由最上层的界面画。
     let voice = VoiceSession()
@@ -134,7 +135,7 @@ final class AppModel {
         opened = nil
         link = .connecting
         defaults.set(computer?.id, forKey: "computer")
-        project = computer.flatMap { defaults.string(forKey: "project.\($0.id)") }
+        project = computer.flatMap { defaults.string(forKey: "scope.\($0.id)") }
         reloadOverview()
         reloadOutbox()
         guard let computer else { return }
@@ -269,8 +270,8 @@ final class AppModel {
     private func reloadOverview() {
         overview = current.flatMap { try? store.overview($0.id) }
         rows = TaskRow.rows(overview?.tasks ?? [])
-        // 没选过（或者选的没了）就定在现在这个，不能看着看着自己跳到别的仓库。
-        if let shown = currentProject?.id, shown != project { project = shown }
+        // 选的项目没了就回到全部。
+        if let project, overview?.projects.contains(where: { $0.id == project }) == false { self.project = nil }
         if opened != nil { reloadTask() }
     }
 
@@ -299,20 +300,28 @@ final class AppModel {
         }
     }
 
-    /// 正在看的仓库：选过的，不然是最近有动静的任务所在的。
-    var currentProject: ProjectOverview? {
-        let projects = overview?.projects ?? []
-        if let chosen = projects.first(where: { $0.id == project }) { return chosen }
-        let recent = overview?.tasks.max { $0.updatedAt < $1.updatedAt }?.project
-        return projects.first { $0.id == recent } ?? projects.first
+    /// 首页正在看的项目；看全部时为空。
+    var currentProject: ProjectOverview? { project.flatMap { id in overview?.projects.first { $0.id == id } } }
+
+    /// 新任务默认建在哪：正在看的项目，看全部时是最近有动静的项目。
+    var defaultProject: ProjectOverview? { currentProject ?? projects.first }
+
+    /// 所有项目，最近有动静的在前。
+    var projects: [ProjectOverview] {
+        let all = overview?.projects ?? []
+        return TaskRow.projectOrder(all.map(\.id), overview?.tasks ?? []).compactMap { id in all.first { $0.id == id } }
     }
 
-    func choose(project: String) { self.project = project }
+    func project(_ id: String) -> ProjectOverview? { overview?.projects.first { $0.id == id } }
 
-    func rows(in project: String?) -> [TaskRow] { rows.filter { $0.task.project == project } }
+    /// 首页看哪个项目；为空时看全部。
+    func choose(project: String?) { self.project = project }
 
-    /// 别的仓库里有任务在等。
-    var othersNeedYou: Bool { rows.contains { $0.group == .attention && $0.task.project != currentProject?.id } }
+    /// 某个项目的任务；为空时是全部。
+    func rows(in project: String?) -> [TaskRow] { project.map { id in rows.filter { $0.task.project == id } } ?? rows }
+
+    /// 只看一个项目时，别的项目里有任务在等。
+    var othersNeedYou: Bool { currentProject.map { p in rows.contains { $0.group == .attention && $0.task.project != p.id } } ?? false }
 
     func row(_ id: Int64) -> TaskRow? { rows.first { $0.id == id } }
 
@@ -377,7 +386,7 @@ final class AppModel {
 
     /// 给识别服务的提示：打开着的任务的文件名、代码名字和最近的对话；没打开任务时只有项目名。
     func voiceHints() -> VoiceHints {
-        let projectName = overview?.projects.first { $0.id == project }?.name
+        let projectName = defaultProject?.name
         guard let current, let id = opened?.id, let task = rows.first(where: { $0.id == id })?.task else {
             return VoiceHints(project: projectName, title: nil, branch: nil, events: [], voice: overview?.voice ?? VoiceOverview())
         }

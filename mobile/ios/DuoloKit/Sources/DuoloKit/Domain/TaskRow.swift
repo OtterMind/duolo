@@ -100,4 +100,15 @@ public struct TaskRow: Hashable, Sendable, Identifiable {
             return a.id > b.id
         }
     }
+
+    /// 项目的顺序：按项目里最近一次有动静的任务排，新的在前；没有任务的排在后面，保持原来的顺序。
+    public static func projectOrder(_ projects: [String], _ tasks: [TaskOverview]) -> [String] {
+        var latest: [String: Int64] = [:]
+        for task in tasks { latest[task.project] = max(latest[task.project] ?? .min, task.updatedAt) }
+        return projects.enumerated().sorted { a, b in
+            let (x, y) = (latest[a.element], latest[b.element])
+            if x != y { return (x ?? .min) > (y ?? .min) }
+            return a.offset < b.offset
+        }.map(\.element)
+    }
 }

@@ -103,7 +103,9 @@ export function Sidebar(props: Props) {
     { label: t("project.remove"), danger: true, run: () => props.onRemoveProject(project.id) },
   ];
   const search = useRef<HTMLInputElement>(null);
-  const projects = snap?.projects ?? [];
+  // 后端按最近动静排好了项目和任务；鼠标停在侧边栏上时先保持原来的顺序，免得正要点的那一行换了位置。
+  const [hovering, setHovering] = useState(false);
+  const projects = useSteadyOrder(snap?.projects ?? [], hovering);
   /** 项目里开着的定时任务有几个。 */
   const automations = (project: string) => snap?.automations.filter((a) => a.project === project && a.enabled).length ?? 0;
   const waiting = projects.flatMap((p) => p.tasks).filter((task) => writerOf(task)?.status === "needs_input").length;
@@ -123,7 +125,12 @@ export function Sidebar(props: Props) {
   };
 
   return (
-    <aside className="sidebar" style={{ width }}>
+    <aside
+      className="sidebar"
+      style={{ width }}
+      onMouseEnter={() => setHovering(true)}
+      onMouseLeave={() => setHovering(false)}
+    >
       <div className="sidebar-top" data-tauri-drag-region />
       <div className="side-search">
         <label className="search-box">
@@ -624,4 +631,29 @@ function FoldedCounts({ tasks }: { tasks: Task[] }) {
       </span>
     </span>
   );
+}
+
+type ProjectList = Snapshot["projects"];
+
+/** `steady` 为真时，项目和任务保持上一次的顺序（新出现的排在最前面）；为假时照原样，并记下这个顺序。 */
+function useSteadyOrder(projects: ProjectList, steady: boolean): ProjectList {
+  const last = useRef<{ projects: string[]; tasks: Map<string, number[]> } | null>(null);
+  const shown =
+    steady && last.current
+      ? keepOrder(projects, (p) => p.id, last.current.projects).map((project) => ({
+          ...project,
+          tasks: keepOrder(project.tasks, (task) => task.id, last.current?.tasks.get(project.id) ?? []),
+        }))
+      : projects;
+  last.current = {
+    projects: shown.map((p) => p.id),
+    tasks: new Map(shown.map((p) => [p.id, p.tasks.map((task) => task.id)])),
+  };
+  return shown;
+}
+
+function keepOrder<T, K>(items: T[], key: (item: T) => K, order: K[]): T[] {
+  const index = new Map(order.map((k, i) => [k, i]));
+  const rank = (item: T) => index.get(key(item)) ?? -1;
+  return [...items].sort((a, b) => rank(a) - rank(b));
 }

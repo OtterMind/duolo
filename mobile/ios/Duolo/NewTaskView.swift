@@ -20,7 +20,7 @@ struct NewTaskView: View {
     }
 
     private var overview: Overview? { model.overview }
-    private var chosen: ProjectOverview? { overview?.projects.first { $0.id == project } ?? model.currentProject }
+    private var chosen: ProjectOverview? { overview?.projects.first { $0.id == project } ?? model.defaultProject }
     private var writerKind: String { writer ?? overview?.writer ?? "" }
     private var reviewerKind: String { reviewer ?? overview?.reviewer ?? "" }
     private var text: String { prompt.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -108,7 +108,8 @@ struct NewTaskView: View {
             let ok = await model.submit(.createTask(project: chosen.id, prompt: text, base: base, writer: writer, reviewer: reviewer))
             sending = false
             if ok {
-                model.choose(project: chosen.id)
+                // 只看一个项目时换到新任务的项目，看全部时不动。
+                if model.currentProject != nil { model.choose(project: chosen.id) }
                 dismiss()
             }
         }

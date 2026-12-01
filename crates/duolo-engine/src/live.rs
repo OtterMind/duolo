@@ -138,6 +138,13 @@ impl Engine {
         self.live.status_since.get(&key).copied()
     }
 
+    /// 任务最近一次有动静的时间（Unix 毫秒），侧边栏按它排：写代码的 Agent 进入现在这个状态的时间；
+    /// 这次启动后还没记过（做完了的旧任务）时用最后一条事件的时间。都没有时为空。
+    /// 不用每条事件的时间：正在写的任务每秒都有事件，按它排会来回换位置。
+    pub fn active_at(&self, task: TaskId, writer: Option<AgentKey>) -> Option<u64> {
+        writer.and_then(|key| self.status_since(key)).or_else(|| self.live.log.modified_at(task))
+    }
+
     /// 任务事件的摘要。第一次要时读一遍事件文件，之后跟着新事件更新。
     pub fn digest(&mut self, task: TaskId) -> Digest {
         if let Some(digest) = self.live.digests.get(&task) {

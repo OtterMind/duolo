@@ -247,37 +247,29 @@ struct TaskRowView: View {
 
     var body: some View {
         let style = StatusStyle(row.state, model.t)
-        // 状态在行尾，和电脑侧边栏一样：先看到任务名字。
-        HStack(spacing: 14) {
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(alignment: .firstTextBaseline, spacing: 12) {
-                    // 和电脑侧边栏一样：写代码的 Agent、标题、项目里的哪个仓库。状态只看右边的图标。
-                    HStack(spacing: 6) {
-                        AgentMark(agent: row.task.writer).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 2 }
-                        Text(model.title(row.task)).font(.app(16, .semibold)).lineLimit(1)
-                        if !row.task.repo.isEmpty { RepoTag(name: row.task.repo) }
-                    }
-                    Spacer(minLength: 0)
+        // 和电脑侧边栏一样：左边写代码的 Agent 占两行；右边第一行是名字、仓库和时间，第二行是状态和最新的一句话。
+        HStack(spacing: 12) {
+            AgentTile(agent: row.task.writer)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(model.title(row.task)).font(.app(16, .semibold)).lineLimit(1)
+                    if !row.task.repo.isEmpty { RepoTag(name: row.task.repo) }
+                    Spacer(minLength: 8)
                     TimelineView(.periodic(from: .now, by: 30)) { _ in
                         Text(row.since.map(model.lasting) ?? model.ago(row.task.updatedAt))
                     }
                     .font(.app(12, relativeTo: .caption)).foregroundStyle(Palette.dim).lineLimit(1).layoutPriority(1)
                 }
-                // 第二行是最新的一句话；只有等你确认在前面写出状态名，光看问号不知道要你做什么。
-                Group {
-                    if row.state == .needsYou {
-                        let label = Text(style.label).foregroundStyle(style.color).fontWeight(.semibold)
-                        row.detail.isEmpty ? label : Text("\(label) · \(row.detail)")
-                    } else {
-                        Text(row.detail)
-                    }
+                HStack(spacing: 6) {
+                    StatusBadge(style: style, size: 14).accessibilityHidden(true)
+                    let label = Text(style.label).foregroundStyle(style.color).fontWeight(.medium)
+                    Group { row.detail.isEmpty ? label : Text("\(label) · \(row.detail)") }
+                        .font(.app(14, relativeTo: .subheadline)).foregroundStyle(Palette.muted).lineLimit(1)
                 }
-                .font(.app(14, relativeTo: .subheadline)).foregroundStyle(Palette.muted).lineLimit(1)
             }
-            StatusBadge(style: style)
         }
-        .padding(.vertical, 13)
-        .overlay(alignment: .bottom) { Palette.line.frame(height: 1) }
+        .padding(.vertical, 12)
+        .overlay(alignment: .bottom) { Palette.line.frame(height: 1).padding(.leading, 52) }
         .padding(.horizontal, 16)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
@@ -293,15 +285,16 @@ struct PendingRow: View {
         if case .createTask(_, let prompt, _, _, _) = item.command {
             let t = model.t
             let failed = item.state == .failed
-            HStack(spacing: 14) {
-                VStack(alignment: .leading, spacing: 3) {
+            // 和任务行一样：左边的方块占两行（这里是时钟），右边名字和状态。
+            HStack(spacing: 12) {
+                Icon("clock").foregroundStyle(failed ? Palette.bad : Palette.gray).frame(width: 40, height: 40)
+                    .background((failed ? Palette.bad : Palette.gray).opacity(0.13), in: .rect(cornerRadius: 11))
+                VStack(alignment: .leading, spacing: 4) {
                     Text(prompt).font(.app(16, .semibold)).lineLimit(1)
                     Text(failed ? t.error(item.error ?? "internal") : t("mobile.pending"))
                         .font(.app(14, relativeTo: .subheadline)).foregroundStyle(failed ? Palette.bad : Palette.muted)
                 }
                 Spacer(minLength: 0)
-                Icon("clock").foregroundStyle(failed ? Palette.bad : Palette.gray).frame(width: 36, height: 36)
-                    .background((failed ? Palette.bad : Palette.gray).opacity(0.13), in: .rect(cornerRadius: 11))
                 if failed {
                     IconButton(icon: "x", label: t("common.cancel")) { model.discard(item) }
                 }

@@ -323,8 +323,9 @@ body.is-resizing * {
 .side-project .task-row {
   padding-left: 30px;
 }
+/* 另开的终端和任务名字对齐：缩进 30 + Agent 图标 30 + 间距 10。 */
 .side-project .task-row.shell-row {
-  padding-left: 52px;
+  padding-left: 70px;
 }
 .task-row:hover {
   background: var(--hover);
@@ -337,13 +338,44 @@ body.is-resizing * {
 }
 .task-row.is-current {
   background: var(--active);
-  padding-bottom: 6px;
+}
+/* 任务：左边 Agent 图标占两行，右边第一行名字和小图标，第二行状态（手机端一样）。 */
+.task-row:not(.shell-row) {
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  padding-top: 5px;
+  padding-bottom: 5px;
+}
+.task-agent {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  background: #242424;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.task-row.is-current .task-agent {
+  background: #303030;
+}
+.task-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
 }
 .task-line {
   display: flex;
   align-items: center;
   gap: 8px;
   height: 30px;
+}
+.task-text .task-line {
+  gap: 6px;
+  height: 20px;
 }
 .task-row.is-current .task-title,
 .task-row.is-waiting .task-title {
@@ -360,18 +392,45 @@ body.is-resizing * {
 .task-meta {
   display: flex;
   align-items: center;
-  gap: 8px;
-  /* 和名字对齐：Agent 图标 14 + 间距 8。 */
-  padding-left: 22px;
+  gap: 6px;
+  height: 16px;
   color: var(--dim);
   font: 11px var(--mono);
   min-width: 0;
+}
+.task-meta.is-faded {
+  display: flex;
 }
 .task-meta .ins {
   color: var(--ins);
 }
 .task-meta .del {
   color: var(--del);
+}
+/* 状态名字的颜色和状态图标同一组，深色底上调亮一档。 */
+.task-state {
+  flex: none;
+  font: 11.5px var(--sans);
+  color: var(--dim);
+}
+.task-state.tone-wait {
+  color: #e0a93a;
+}
+.task-state.tone-bad {
+  color: #ef6b69;
+}
+.task-state.tone-write {
+  color: #5c9cf0;
+}
+.task-state.tone-review {
+  color: #a586ec;
+}
+.task-state.tone-pass {
+  color: #3fbf7a;
+}
+.task-age {
+  flex: none;
+  color: var(--faint);
 }
 .row-status {
   flex: none;

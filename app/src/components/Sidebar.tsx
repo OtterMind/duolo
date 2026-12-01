@@ -20,7 +20,7 @@ import { api, type AppUpdate, type Diff, type Snapshot, type Task } from "../lib
 import { elapsed, writerOf } from "../lib/format";
 import type { View } from "../App";
 import { AgentIcon } from "./AgentIcon";
-import { StateIcon, StatusIcon, useStateLabel } from "./StatusIcon";
+import { StateIcon, StatusIcon, stateTone, useStateLabel } from "./StatusIcon";
 import { ContextMenu, type MenuEntry } from "./ContextMenu";
 import { ProjectSetupDialog } from "./ProjectSetupDialog";
 import { rememberSettingsTab } from "./SettingsDialog";
@@ -362,68 +362,68 @@ function TaskRow({
       }}
       title={writer ? `${title}\n${writer.name} · ${stateLabel}` : title}
     >
-      <div className="task-line">
-        <span className={untitled ? "is-faded" : ""}>
-          <AgentIcon kind={writer?.kind ?? ""} title={writer?.name} />
-        </span>
-        {renaming ? (
-          <RenameInput
-            initial={untitled ? "" : task.title}
-            onDone={(next) => {
-              setRenaming(false);
-              if (next && next !== task.title) api.renameTask(task.id, next).catch(onError);
-            }}
-          />
-        ) : (
-          <span className={`grow ellipsis task-title ${untitled ? "untitled" : ""}`}>{title}</span>
-        )}
-        {task.repo && <span className="repo-tag">{task.repo}</span>}
-        {task.automation != null && (
-          <span className="automation-tag" title={t("automation.taskTag")}>
-            <AlarmClock size={12} strokeWidth={1.75} />
+      {/* 左边是写代码的 Agent，占两行；右边第一行是名字和小图标，第二行是状态。手机端的列表也是这样。 */}
+      <span className={`task-agent ${untitled ? "is-faded" : ""}`}>
+        <AgentIcon kind={writer?.kind ?? ""} size={18} title={writer?.name} />
+      </span>
+      <div className="task-text">
+        <div className="task-line">
+          {renaming ? (
+            <RenameInput
+              initial={untitled ? "" : task.title}
+              onDone={(next) => {
+                setRenaming(false);
+                if (next && next !== task.title) api.renameTask(task.id, next).catch(onError);
+              }}
+            />
+          ) : (
+            <span className={`grow ellipsis task-title ${untitled ? "untitled" : ""}`}>{title}</span>
+          )}
+          {task.repo && <span className="repo-tag">{task.repo}</span>}
+          {task.automation != null && (
+            <span className="automation-tag" title={t("automation.taskTag")}>
+              <AlarmClock size={12} strokeWidth={1.75} />
+            </span>
+          )}
+          <ReviewChip task={task} onOpen={() => onOpenReview(task.id)} />
+          <span className="row-actions">
+            <button
+              className="icon-btn"
+              title={t("common.more")}
+              onClick={(e) => {
+                e.stopPropagation();
+                const r = e.currentTarget.getBoundingClientRect();
+                setMenu({ x: r.left, y: r.bottom + 4 });
+              }}
+            >
+              <Ellipsis {...ICON} />
+            </button>
+            <button
+              className="icon-btn"
+              title={t("sidebar.closeTask")}
+              onClick={(e) => {
+                e.stopPropagation();
+                onCloseTask(task.id);
+              }}
+            >
+              <X {...ICON} />
+            </button>
           </span>
-        )}
-        <ReviewChip task={task} onOpen={() => onOpenReview(task.id)} />
-        <span className="row-actions">
-          <button
-            className="icon-btn"
-            title={t("common.more")}
-            onClick={(e) => {
-              e.stopPropagation();
-              const r = e.currentTarget.getBoundingClientRect();
-              setMenu({ x: r.left, y: r.bottom + 4 });
-            }}
-          >
-            <Ellipsis {...ICON} />
-          </button>
-          <button
-            className="icon-btn"
-            title={t("sidebar.closeTask")}
-            onClick={(e) => {
-              e.stopPropagation();
-              onCloseTask(task.id);
-            }}
-          >
-            <X {...ICON} />
-          </button>
-        </span>
-        {/* 状态在行尾，和手机端一样：先看到任务名字；名字在悬停提示里。空白任务的状态淡一些。 */}
-        <span className={`row-status ${untitled && task.state !== "needs_you" ? "is-faded" : ""}`}>
-          <StateIcon task={task} />
-        </span>
-      </div>
-      {current && (
-        <div className="task-meta">
-          <span className="ellipsis">{task.branch.replace(/^duolo\//, "")}</span>
-          {diff && diff.files > 0 && (
+        </div>
+        {/* 状态一行：图标和名字；选中的任务再写分支和改了多少。空白任务的状态淡一些。 */}
+        <div className={`task-meta ${untitled && task.state !== "needs_you" ? "is-faded" : ""}`}>
+          <StateIcon task={task} size={12} />
+          <span className={`task-state tone-${stateTone(task.state)}`}>{stateLabel}</span>
+          {current && <span className="ellipsis">{task.branch.replace(/^duolo\//, "")}</span>}
+          {current && diff && diff.files > 0 && (
             <span>
               <span className="ins">+{diff.insertions}</span> <span className="del">−{diff.deletions}</span>
             </span>
           )}
           <span className="grow" />
-          <span>{elapsed(task.createdAt)}</span>
+          <span className="task-age">{elapsed(task.createdAt)}</span>
         </div>
-      )}
+      </div>
       {menu && <ContextMenu at={menu} entries={entries} onDismiss={() => setMenu(null)} />}
     </div>
     {/* 任务里另开的终端：挂在任务下面，点了打开任务并选中它。 */}
@@ -462,7 +462,7 @@ function TaskRow({
   );
 }
 
-/** 打开审阅的小标记（审阅中、审过才有）。结论由行首的状态图标表示，这里不带颜色。 */
+/** 打开审阅的小标记（审阅中、审过才有）。结论由第二行的状态表示，这里不带颜色。 */
 function ReviewChip({ task, onOpen }: { task: Task; onOpen(): void }) {
   const t = useT();
   const running = task.reviewingSince != null;

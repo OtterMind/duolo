@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -53,6 +54,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -254,40 +256,30 @@ private fun TaskRowView(row: TaskRow, onClick: () -> Unit) {
     val t = model.t
     val style = statusStyle(row.state, t)
     val tick = rememberTick()
-    Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp).semantics(mergeDescendants = true) {},
-        Arrangement.spacedBy(14.dp),
-        Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            // 状态在行尾，和电脑侧边栏一样：先看到任务名字。
-            Row(Modifier.padding(vertical = 12.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
-                Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
-                    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-                        // 和电脑侧边栏一样：写代码的 Agent、标题、项目里的哪个仓库。状态只看右边的图标。标题用掉剩下的宽度。
-                        Row(Modifier.weight(1f), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
-                            AgentMark(row.task.writer)
-                            Label(model.title(row.task), Modifier.weight(1f, fill = false), weight = FontWeight.SemiBold, maxLines = 1)
-                            if (row.task.repo.isNotEmpty()) RepoTag(row.task.repo)
-                        }
-                        val time = remember(tick, row, t) { row.since?.let { Times.lasting(t, it) } ?: Times.ago(t, row.task.updatedAt) }
-                        Label(time, size = 12.sp, color = palette.dim, maxLines = 1)
-                    }
-                    // 第二行是最新的一句话；只有等你确认在前面写出状态名，光看问号不知道要你做什么。
-                    val detail = if (row.state == TaskRow.State.NeedsYou) {
-                        buildAnnotatedString {
-                            withStyle(SpanStyle(color = style.color, fontWeight = FontWeight.SemiBold)) { append(style.label) }
-                            if (row.detail.isNotEmpty()) append(" · ${row.detail}")
-                        }
-                    } else {
-                        AnnotatedString(row.detail)
+    // 和电脑侧边栏一样：左边写代码的 Agent 占两行；右边第一行是名字、仓库和时间，第二行是状态和最新的一句话。
+    Column(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp).semantics(mergeDescendants = true) {}) {
+        Row(Modifier.padding(vertical = 12.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+            AgentTile(row.task.writer)
+            Column(Modifier.weight(1f), Arrangement.spacedBy(4.dp)) {
+                Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
+                    Label(model.title(row.task), Modifier.weight(1f, fill = false), weight = FontWeight.SemiBold, maxLines = 1)
+                    if (row.task.repo.isNotEmpty()) RepoTag(row.task.repo)
+                    Spacer(Modifier.weight(1f).widthIn(min = 2.dp))
+                    val time = remember(tick, row, t) { row.since?.let { Times.lasting(t, it) } ?: Times.ago(t, row.task.updatedAt) }
+                    Label(time, size = 12.sp, color = palette.dim, maxLines = 1)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    // 状态名字就在旁边，读屏不再念一遍图标。
+                    Box(Modifier.clearAndSetSemantics {}) { StatusBadge(style, 14.dp) }
+                    val detail = buildAnnotatedString {
+                        withStyle(SpanStyle(color = style.color, fontWeight = FontWeight.Medium)) { append(style.label) }
+                        if (row.detail.isNotEmpty()) append(" · ${row.detail}")
                     }
                     Text(detail, color = palette.muted, fontSize = 14.sp, lineHeight = 21.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                StatusBadge(style)
             }
-            HorizontalDivider(color = palette.line)
         }
+        HorizontalDivider(Modifier.padding(start = 52.dp), color = palette.line)
     }
 }
 
@@ -304,15 +296,16 @@ private fun PendingRow(item: OutboxItem) {
         Arrangement.spacedBy(14.dp),
         Alignment.CenterVertically,
     ) {
-        Column(Modifier.weight(1f)) {
+        // 和任务行一样：左边的方块占两行（这里是时钟），右边名字和状态。
+        Box(Modifier.size(40.dp).clip(RoundedCornerShape(11.dp)).background(color.copy(alpha = 0.13f)), Alignment.Center) {
+            Icon(R.drawable.ic_clock, tint = color)
+        }
+        Column(Modifier.weight(1f), Arrangement.spacedBy(4.dp)) {
             Label(command.prompt, weight = FontWeight.SemiBold, maxLines = 1)
             Label(
                 if (failed) t.error(item.error ?: "internal") else t("mobile.pending"), size = 14.sp,
                 color = if (failed) palette.bad else palette.muted,
             )
-        }
-        Box(Modifier.size(36.dp).clip(RoundedCornerShape(11.dp)).background(color.copy(alpha = 0.13f)), Alignment.Center) {
-            Icon(R.drawable.ic_clock, tint = color)
         }
         if (failed) IconButton(R.drawable.ic_x, t("common.cancel")) { model.discard(item) }
     }

@@ -191,6 +191,14 @@ fun AgentMark(agent: AgentOption, size: Dp = 14.dp) {
     }
 }
 
+/** 列表里任务行左边的 Agent 图标：圆角方块，占名字和状态两行高。 */
+@Composable
+fun AgentTile(agent: AgentOption) {
+    Box(Modifier.size(40.dp).clip(RoundedCornerShape(11.dp)).background(palette.raised), Alignment.Center) {
+        AgentMark(agent, 22.dp)
+    }
+}
+
 /** 项目里的哪个仓库。 */
 @Composable
 fun RepoTag(name: String) = Label(

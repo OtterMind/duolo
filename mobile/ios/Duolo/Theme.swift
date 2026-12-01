@@ -133,6 +133,17 @@ struct AgentMark: View {
     }
 }
 
+/// 列表里任务行左边的 Agent 图标：圆角方块，占名字和状态两行高。
+struct AgentTile: View {
+    let agent: AgentOption
+
+    var body: some View {
+        AgentMark(agent: agent, size: 22)
+            .frame(width: 40, height: 40)
+            .background(Palette.raised, in: .rect(cornerRadius: 11))
+    }
+}
+
 /// 项目里的哪个仓库。
 struct RepoTag: View {
     let name: String

@@ -55,6 +55,9 @@ const LOOK: Record<TaskState, [Tone, keyof typeof GLYPHS | "ask" | "count" | nul
   not_started: ["gray", null],
 };
 
+/** 任务状态的颜色（`tone-*`），状态图标和状态文字用同一个。 */
+export const stateTone = (state: TaskState) => LOOK[state][0];
+
 /**
  * 侧边栏里任务的状态（写代码的 Agent 和审阅合在一起，后端算好），和手机端同一套：纯色圆底加白色图标。
  * 琥珀色只表示等你确认，红色是要你处理的问题，绿色只表示审阅通过，蓝色在写，紫色在审，灰色是没有下一步。

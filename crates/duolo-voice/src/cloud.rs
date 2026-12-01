@@ -115,6 +115,9 @@ type Socket = WebSocket<MaybeTlsStream<TcpStream>>;
 impl Recorder {
     /// 连上服务器、等它说"可以"，再打开麦克风。阻塞最多几秒，请在后台线程调用。
     pub fn start(request: &CloudRequest) -> Result<Self> {
+        // 先开麦克风再连服务器：连的这一会儿说的话攒在 `chunks` 里，连上后一起发，开头不会丢。
+        // 麦克风打不开的错误等连上再报，服务器的问题先说。
+        let mic = Mic::start();
         let mut socket = connect(request)?;
         let hello = serde_json::json!({
             "type": "start",
@@ -125,7 +128,7 @@ impl Recorder {
         socket.send(Message::text(hello.to_string()))?;
         wait_ready(&mut socket)?;
         set_poll(&socket, Some(POLL))?;
-        let (mic, chunks) = Mic::start()?;
+        let (mic, chunks) = mic?;
 
         let shared = Arc::new(Mutex::new(Shared::default()));
         let stop = Arc::new(AtomicBool::new(false));

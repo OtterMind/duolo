@@ -20,6 +20,13 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.height
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -66,6 +73,7 @@ import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -74,7 +82,8 @@ import kotlin.math.sqrt
 
 /**
  * 一次语音输入：从按下到说完。录麦克风，16 kHz PCM 发给配对的 Duolo 服务器识别（和电脑端同一个接口），
- * 带上任务的热词和对话。状态只在主线程上改。
+ * 带上任务的热词和对话。按下就开始录，连服务器的同时先把声音存着，连上后一起发过去，开头说的话不会丢。
+ * 状态只在主线程上改。
  */
 class VoiceSession(private val app: Application, private val http: OkHttpClient) {
     enum class Target { Send, Edit, Cancel }
@@ -82,7 +91,7 @@ class VoiceSession(private val app: Application, private val http: OkHttpClient)
     var visible by mutableStateOf(false)
         private set
 
-    /** 轻点开始的：一直听，用面板上的按钮结束。 */
+    /** 读屏开始的：一直听，用面板上的按钮结束。 */
     var handsFree by mutableStateOf(false)
         private set
     var target by mutableStateOf(Target.Send)
@@ -102,6 +111,8 @@ class VoiceSession(private val app: Application, private val http: OkHttpClient)
 
     /** 已经松手了，在等最终结果。 */
     private var finishing = false
+    /** 连不上服务器、或识别中途出错。 */
+    private var failure: AppError? = null
     private var timeout: Job? = null
     /** 识别完按这些名字改正拆开说的词。 */
     private var hints = VoiceHints()
@@ -119,25 +130,35 @@ class VoiceSession(private val app: Application, private val http: OkHttpClient)
         target = Target.Send
         handsFree = false
         finishing = false
+        failure = null
         text = ""
         level = 0f
         startedAt = SystemClock.elapsedRealtime()
         visible = true
+        // 录到的声音；连上服务器之前先攒在里面。
+        val pcm = Channel<ByteArray>(Channel.UNLIMITED)
+        recording = record(pcm)
         session = scope.launch {
             val opened = try {
                 VoiceStream.open(route.first, route.second, hints, http)
             } catch (e: AppError) {
-                end()
-                return@launch problem(e)
-            }
-            // 连服务器的时候已经取消或松手了。
-            if (!visible || finishing) {
-                opened.cancel()
-                if (finishing) complete()
+                if (finishing) {
+                    failure = e
+                    complete()
+                } else {
+                    end()
+                    problem(e)
+                }
                 return@launch
             }
+            // 连服务器的时候已经取消了。
+            if (!visible) return@launch opened.cancel()
             stream = opened
-            recording = record(opened)
+            // 先发连上之前攒下的，再接着发；松手后告诉服务器说完了。
+            launch {
+                for (chunk in pcm) opened.send(chunk)
+                opened.stop()
+            }
             for (event in opened.events) {
                 when (event) {
                     is VoiceStream.Event.Partial -> text = event.text
@@ -145,18 +166,22 @@ class VoiceSession(private val app: Application, private val http: OkHttpClient)
                         text = event.text
                         if (finishing) complete()
                     }
-                    is VoiceStream.Event.Failed -> if (finishing) complete() else {
+                    is VoiceStream.Event.Failed -> if (finishing) {
+                        failure = event.error
+                        complete()
+                    } else {
                         end()
                         problem(event.error)
                     }
                 }
             }
+            if (finishing) complete()
         }
     }
 
-    /** 在后台线程上录音，每 100 毫秒发一块。 */
+    /** 在后台线程上录音，每 100 毫秒一块放进 `pcm`；停下时关掉 `pcm`。 */
     @SuppressLint("MissingPermission") // 开始前 HoldToTalk 已经确认过权限。
-    private fun record(stream: VoiceStream) = scope.launch(Dispatchers.IO) {
+    private fun record(pcm: Channel<ByteArray>) = scope.launch(Dispatchers.IO) {
         val chunk = RATE / 10 * 2
         val size = maxOf(AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT), chunk * 2)
         val recorder = try {
@@ -166,6 +191,7 @@ class VoiceSession(private val app: Application, private val http: OkHttpClient)
         }
         if (recorder == null || recorder.state != AudioRecord.STATE_INITIALIZED) {
             recorder?.release()
+            pcm.close()
             launch(Dispatchers.Main) {
                 end()
                 problem(AppError("voicePermission"))
@@ -178,13 +204,14 @@ class VoiceSession(private val app: Application, private val http: OkHttpClient)
             while (isActive) {
                 val n = recorder.read(buffer, 0, buffer.size)
                 if (n <= 0) continue
-                stream.send(buffer, n)
+                pcm.trySend(buffer.copyOf(n))
                 val loud = rms(buffer, n)
                 launch(Dispatchers.Main) { level = loud }
             }
         } finally {
             recorder.stop()
             recorder.release()
+            pcm.close()
         }
     }
 
@@ -199,7 +226,6 @@ class VoiceSession(private val app: Application, private val http: OkHttpClient)
         this.target = target
         finishing = true
         recording?.cancel()
-        stream?.stop()
         timeout = scope.launch {
             delay(FINAL_TIMEOUT_MS)
             complete()
@@ -210,8 +236,14 @@ class VoiceSession(private val app: Application, private val http: OkHttpClient)
         if (!visible) return
         val said = hints.fixNames(text.trim())
         val edit = target == Target.Edit
+        val failure = failure
+        val brief = SystemClock.elapsedRealtime() - startedAt < BRIEF_MS
         end()
-        if (said.isEmpty()) problem(AppError("nothingRecognized")) else done(said, edit)
+        when {
+            said.isNotEmpty() -> done(said, edit)
+            failure != null -> problem(failure)
+            !brief -> problem(AppError("nothingRecognized"))
+        }
     }
 
     private fun end() {
@@ -233,6 +265,9 @@ class VoiceSession(private val app: Application, private val http: OkHttpClient)
         /** 说完后等最终结果最长多久。 */
         const val FINAL_TIMEOUT_MS = 20_000L
 
+        /** 按住不到这么久、又什么都没听到的，算误触，不提示"没有识别到内容"。 */
+        const val BRIEF_MS = 1_000L
+
         /** 音量（0~1）：均方根放大后截断。 */
         fun rms(pcm: ByteArray, size: Int): Float {
             var sum = 0.0
@@ -246,13 +281,20 @@ class VoiceSession(private val app: Application, private val http: OkHttpClient)
     }
 }
 
-/** 按住说话：松开发送，上滑先改，左滑取消。轻点一下则一直听，用面板上的按钮结束（读屏也用这个）。 */
+/** 按住说话：按下就开始录，松开发送，上滑先改，左滑取消。轻点一下不录，只提示要按住（读屏则一直听，用面板上的按钮结束）。 */
 @Composable
 fun HoldToTalk(modifier: Modifier = Modifier, floating: Boolean = false, done: (text: String, edit: Boolean) -> Unit) {
     val model = LocalModel.current
     val voice = model.voice
     val haptics = LocalHapticFeedback.current
     val onDone by rememberUpdatedState(done)
+    var tip by remember { mutableStateOf(false) }
+    LaunchedEffect(tip) {
+        if (tip) {
+            delay(1_500)
+            tip = false
+        }
+    }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (!granted) model.problem = AppError("voicePermission")
     }
@@ -283,6 +325,7 @@ fun HoldToTalk(modifier: Modifier = Modifier, floating: Boolean = false, done: (
                 awaitEachGesture {
                     val down = awaitFirstDown()
                     down.consume()
+                    tip = false
                     if (!begin()) return@awaitEachGesture
                     val pressedAt = SystemClock.elapsedRealtime()
                     while (true) {
@@ -300,16 +343,31 @@ fun HoldToTalk(modifier: Modifier = Modifier, floating: Boolean = false, done: (
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         }
                     }
-                    if (SystemClock.elapsedRealtime() - pressedAt < 350 && voice.target == VoiceSession.Target.Send) {
-                        voice.keepListening()
+                    // 点一下多半是误触：不录，提示要按住。
+                    if (SystemClock.elapsedRealtime() - pressedAt < TAP_MS && voice.target == VoiceSession.Target.Send) {
+                        voice.finish(VoiceSession.Target.Cancel)
+                        tip = true
                     } else {
                         voice.finish(voice.target)
                     }
                 }
             },
         Alignment.Center,
-    ) { Icon(R.drawable.ic_mic, size = 22.dp, tint = if (floating) palette.onGreen else palette.text) }
+    ) {
+        Icon(R.drawable.ic_mic, size = 22.dp, tint = if (floating) palette.onGreen else palette.text)
+        if (tip) {
+            Popup(alignment = if (floating) Alignment.TopEnd else Alignment.TopCenter, offset = IntOffset(0, with(LocalDensity.current) { -48.dp.roundToPx() })) {
+                Label(
+                    model.t("mobile.voice.hint"), Modifier.clip(CircleShape).background(palette.raised).padding(horizontal = 12.dp, vertical = 8.dp),
+                    size = 14.sp, color = palette.text,
+                )
+            }
+        }
+    }
 }
+
+/** 按住不到这么久就松开，算点了一下。 */
+private const val TAP_MS = 300L
 
 /** 说话时的面板，从底部升起；背后的内容不压暗，边看边答。 */
 @Composable
@@ -330,16 +388,27 @@ private fun VoicePanel() {
     val editing = voice.target == VoiceSession.Target.Edit
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)).background(palette.raised).navigationBarsPadding().padding(24.dp),
-        Arrangement.spacedBy(24.dp),
+        Arrangement.spacedBy(20.dp),
     ) {
         val empty = voice.text.isEmpty()
         Label(
-            if (empty) t("mobile.voice.hint") else voice.text, Modifier.fillMaxWidth().defaultMinSize(minHeight = 60.dp), size = 20.sp,
+            if (empty) t("mobile.voice.listening") else voice.text, Modifier.fillMaxWidth().defaultMinSize(minHeight = 60.dp), size = 20.sp,
             color = if (empty || cancelling) palette.muted else palette.text,
             style = LocalTextStyle.current.copy(textDecoration = if (cancelling && !empty) TextDecoration.LineThrough else null),
         )
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (voice.handsFree) {
+            if (!voice.handsFree) {
+                // 按住时：音量、时长，和一行说明；滑到修改或取消时这一行变色。
+                LevelBars(voice.level, if (cancelling) palette.bad else palette.green)
+                Clock()
+                Spacer(Modifier.weight(1f))
+                val (hint, color) = when {
+                    editing -> t("mobile.voice.releaseEdit") to palette.greenText
+                    cancelling -> t("mobile.voice.releaseCancel") to palette.bad
+                    else -> t("mobile.voice.gestures") to palette.muted
+                }
+                Label(hint, size = 14.sp, weight = if (editing || cancelling) FontWeight.SemiBold else FontWeight.Normal, color = color)
+            } else {
                 IconButton(R.drawable.ic_x, t("common.cancel")) { voice.finish(VoiceSession.Target.Cancel) }
                 Spacer(Modifier.weight(1f))
                 Clock()
@@ -349,33 +418,21 @@ private fun VoicePanel() {
                         .semantics { contentDescription = t("mobile.send") },
                     Alignment.Center,
                 ) { Icon(R.drawable.ic_arrow_up, size = 24.dp, tint = palette.onGreen) }
-            } else {
-                Column(Modifier.weight(1f), Arrangement.spacedBy(8.dp)) {
-                    Hint(R.drawable.ic_arrow_up, t(if (editing) "mobile.voice.releaseEdit" else "mobile.voice.slideEdit"), editing, palette.greenText)
-                    Hint(R.drawable.ic_arrow_left, t(if (cancelling) "mobile.voice.releaseCancel" else "mobile.voice.slideCancel"), cancelling, palette.bad)
-                }
-                Clock()
-                Box(
-                    Modifier.size(72.dp).clip(CircleShape).background(palette.button.copy(alpha = 0.5f + voice.level / 2))
-                        .semantics { contentDescription = t("mobile.voice.releaseSend") },
-                    Alignment.Center,
-                ) {
-                    Box(Modifier.size(56.dp).clip(CircleShape).background(if (cancelling) palette.bad else palette.green), Alignment.Center) {
-                        val icon = if (cancelling) R.drawable.ic_x else if (editing) R.drawable.ic_pencil else R.drawable.ic_mic
-                        Icon(icon, size = 24.dp, tint = palette.onGreen)
-                    }
-                }
             }
         }
     }
 }
 
+/** 几根随音量起伏的竖条：看得出麦克风在录。 */
 @Composable
-private fun Hint(icon: Int, text: String, on: Boolean, color: Color) =
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(icon, size = 16.dp, tint = if (on) color else palette.muted)
-        Label(text, size = 14.sp, weight = if (on) FontWeight.SemiBold else FontWeight.Normal, color = if (on) color else palette.muted)
+private fun LevelBars(level: Float, color: Color) {
+    val height by animateFloatAsState(level, tween(100), label = "level")
+    Row(Modifier.height(20.dp), Arrangement.spacedBy(3.dp), Alignment.CenterVertically) {
+        for (shape in listOf(0.5f, 0.8f, 1f, 0.7f, 0.4f)) {
+            Box(Modifier.width(3.dp).height(4.dp + 16.dp * height * shape).clip(CircleShape).background(color))
+        }
     }
+}
 
 @Composable
 private fun Clock() {

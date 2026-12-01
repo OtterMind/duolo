@@ -336,7 +336,8 @@ function TaskRow({
     { label: t(isMac ? "task.reveal" : "task.openFolder"), run: () => void api.reveal(task.worktree) },
     { label: t("shell.openHere"), run: () => onOpenShell(task.id) },
     { label: t("task.openTerminal"), run: () => void api.openTerminal(task.worktree) },
-    { label: t("sidebar.copyBranch"), run: () => void navigator.clipboard.writeText(task.branch) },
+    // 直接在项目文件夹里运行的没有分支。
+    ...(task.inPlace ? [] : [{ label: t("sidebar.copyBranch"), run: () => void navigator.clipboard.writeText(task.branch) }]),
     { sep: true },
     { label: t("task.close"), kbd: "⌘⇧W", danger: true, run: () => onCloseTask(task.id) },
   ];

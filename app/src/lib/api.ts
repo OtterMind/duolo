@@ -93,6 +93,8 @@ export interface Task {
   issue: IssueRef | null;
   /** 这个任务自己选的权限；没选过时为 null，按设置。 */
   permission: Permission | null;
+  /** 直接在项目文件夹里运行（没有用 git）：没有分支，看改动、审阅、合并、分出新任务都用不了。 */
+  inPlace: boolean;
 }
 
 /** 任务来源的 GitHub issue。 */

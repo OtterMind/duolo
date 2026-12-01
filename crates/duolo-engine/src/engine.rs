@@ -69,6 +69,10 @@ impl NewTask {
     /// 建分支和 worktree，再把被 git 忽略、又要带过去的文件（`.env` 这些，见 [`duolo_git::copy_ignored`]）
     /// 从主仓库复制过去；分出的任务从原来那个任务的 worktree 复制。复制不了的不影响建任务。
     pub fn check_out(&self) -> Result<()> {
+        // 直接在项目文件夹里运行：没有要建的。
+        if self.task.in_place {
+            return Ok(());
+        }
         match &self.like {
             Some(from) => {
                 let snapshot = duolo_git::snapshot_commit(from, crate::switch::FORK_MESSAGE)?;
@@ -99,6 +103,10 @@ impl Closing {
         stop_all(std::mem::take(&mut self.sessions), std::mem::take(&mut self.chats), self.review.take());
         let task = &self.task;
         let mut closed = Closed::default();
+        // 直接在项目文件夹里运行的：那是用户自己的文件夹，什么都不动。
+        if task.in_place {
+            return Ok(closed);
+        }
         if task.worktree.exists() {
             match &self.repo {
                 Some(repo) if duolo_git::is_worktree(&task.worktree) => {
@@ -540,14 +548,30 @@ impl Engine {
         for kind in std::iter::once(&writer).chain(reviewer.as_ref()) {
             self.agents.get(kind)?;
         }
+        // git 是可选的：项目里没有仓库、或者仓库还没有提交（建不了分支）时，直接在那个文件夹里运行。
         let repo = match &opts.repo {
-            Some(repo) => repo.clone(),
-            None => self.repos_of(project)?.into_iter().next().ok_or(UserError::NoRepository)?,
+            Some(repo) => Some(repo.clone()),
+            None => self.repos_of(project)?.into_iter().next(),
         };
         let project = self.state.project(project).cloned().ok_or(UserError::ProjectNotFound)?;
-        if !repo.starts_with(&project.root) || !duolo_git::is_repo_root(&repo) {
-            return Err(UserError::NoRepository.into());
+        if let Some(repo) = &repo {
+            if !repo.starts_with(&project.root) || !duolo_git::is_repo_root(repo) {
+                return Err(UserError::NoRepository.into());
+            }
         }
+        let repo = match repo {
+            Some(repo) if duolo_git::has_commits(&repo) => repo,
+            folder => {
+                return self.prepare_in_place(
+                    folder.unwrap_or(project.root),
+                    &project.id,
+                    prompt,
+                    writer,
+                    reviewer,
+                    opts,
+                )
+            }
+        };
         // 用户自己定的名字：不合法或已存在都直接告诉用户。
         let chosen = opts.branch.as_deref().map(str::trim).filter(|b| !b.is_empty());
         if let Some(name) = chosen {
@@ -603,15 +627,64 @@ impl Engine {
             automation: None,
             issue: opts.issue.clone(),
             permission: opts.permission,
+            in_place: false,
         };
         Ok(NewTask { task, repo, like: None })
+    }
+
+    /// 新建一个直接在 `folder` 里运行的任务（项目不是 git 仓库，或者仓库还没有提交）：没有分支和工作目录。
+    fn prepare_in_place(
+        &mut self,
+        folder: PathBuf,
+        project: &ProjectId,
+        prompt: &str,
+        writer: AgentKind,
+        reviewer: Option<AgentKind>,
+        opts: &TaskOptions,
+    ) -> Result<NewTask> {
+        let id = self.update(|state| Ok(state.allocate_task_id()))?;
+        let mut writer = AgentSpec::new(0, writer, AgentRole::Writer);
+        if let Some(surface) = opts.surface {
+            self.remember_surface(surface);
+        }
+        writer.surface = self.surface_for(&writer.kind, self.last_surface.unwrap_or_default());
+        let task = Task {
+            id,
+            project: project.clone(),
+            title: derive_title(prompt),
+            prompt: prompt.to_string(),
+            branch: String::new(),
+            base: String::new(),
+            worktree: folder.clone(),
+            created_at: now_secs(),
+            agents: vec![writer],
+            repo: None,
+            reviewer,
+            review: None,
+            retired: Vec::new(),
+            forked_from: None,
+            automation: None,
+            issue: opts.issue.clone(),
+            permission: opts.permission,
+            in_place: true,
+        };
+        Ok(NewTask { task, repo: folder, like: None })
+    }
+
+    /// 要用 git 的功能（审阅、看改动、合并、分出新任务）：直接在项目文件夹里运行的任务做不了。
+    pub(crate) fn needs_git(&self, id: TaskId) -> Result<()> {
+        match self.state.task(id) {
+            Some(task) if task.in_place => Err(UserError::NeedsGit.into()),
+            Some(_) => Ok(()),
+            None => Err(UserError::TaskNotFound.into()),
+        }
     }
 
     /// 新建任务的最后一步：登记。项目设了初始化命令的，任务里另开一个终端运行它（界面打开任务时启动，
     /// 见 [`Engine::start_setup`]），Agent 照常启动、不等它。
     pub fn finish_task(&mut self, new: NewTask) -> Result<TaskId> {
         let NewTask { mut task, repo, .. } = new;
-        let (id, worktree) = (task.id, task.worktree.clone());
+        let (id, worktree, in_place) = (task.id, task.worktree.clone(), task.in_place);
         let added = self.update(|state| {
             let setup = state.project(&task.project).and_then(|p| p.setup.clone());
             if let Some(command) = setup.filter(|c| !c.trim().is_empty()) {
@@ -622,8 +695,10 @@ impl Engine {
             Ok(())
         });
         if let Err(err) = added {
-            // 没能记下来（例如磁盘满了）：刚建的 worktree 里还什么都没有，收拾掉。
-            let _ = duolo_git::remove_worktree(&repo, &worktree, true);
+            // 没能记下来（例如磁盘满了）：刚建的 worktree 里还什么都没有，收拾掉。直接在项目文件夹里的不动。
+            if !in_place {
+                let _ = duolo_git::remove_worktree(&repo, &worktree, true);
+            }
             return Err(err);
         }
         self.record_renamed(id, true);
@@ -639,13 +714,14 @@ impl Engine {
             return Ok(());
         }
         let title = derive_title(prompt);
+        let in_place = task.in_place;
         let wanted = branch
             .map(str::trim)
             .filter(|b| duolo_git::is_valid_branch_name(&task.worktree, b))
             .map(String::from)
             .unwrap_or_else(|| format!("duolo/{}-{}", id, slug(&title)));
         let mut renamed = None;
-        if wanted != task.branch {
+        if !in_place && wanted != task.branch {
             let branch = duolo_git::unique_branch(&task.worktree, &wanted);
             if duolo_git::rename_branch(&task.worktree, &branch).is_ok() {
                 renamed = Some(branch);
@@ -732,14 +808,17 @@ impl Engine {
         self.closing.remove(&id);
         let closed = result?;
         // 任务的目录没了，替它记下的信任也删掉（每种 Agent 都试一下：中途可能换过人）。钩子的事件也不要了。
+        // 直接在项目文件夹里运行的，文件夹还在、别的任务可能也在用，信任留着。
         if let Some(task) = self.state.task(id) {
-            for plugin in self.agents.iter() {
-                let _ = plugin.forget_trust(&self.live.home, &task.worktree);
-            }
-            // 用别的账号运行过的，信任记在那个账号的文件夹里。
-            for agent in task.agents.iter().chain(&task.retired) {
-                if let Ok(plugin) = self.agents.get(&agent.kind) {
-                    let _ = plugin.forget_trust(&self.home_of(task.key(agent.id)), &task.worktree);
+            if !task.in_place {
+                for plugin in self.agents.iter() {
+                    let _ = plugin.forget_trust(&self.live.home, &task.worktree);
+                }
+                // 用别的账号运行过的，信任记在那个账号的文件夹里。
+                for agent in task.agents.iter().chain(&task.retired) {
+                    if let Ok(plugin) = self.agents.get(&agent.kind) {
+                        let _ = plugin.forget_trust(&self.home_of(task.key(agent.id)), &task.worktree);
+                    }
                 }
             }
             for agent in task.agents.iter().chain(&task.retired) {
@@ -763,6 +842,7 @@ impl Engine {
 
     /// 给任务加上审阅 Agent 并启动；已有审阅者时直接启动它。
     pub fn start_reviewer(&mut self, task: TaskId) -> Result<AgentKey> {
+        self.needs_git(task)?;
         let reviewer_kind = self.reviewer_of(task)?;
         let agent_id = self.update(|state| {
             let t = state.task_mut(task).ok_or(UserError::TaskNotFound)?;
@@ -786,6 +866,7 @@ impl Engine {
             return Ok(());
         }
         self.check_open(id)?;
+        self.needs_git(id)?;
         let reviewer = self.reviewer_of(id)?;
         let task = self.state.task(id).ok_or(UserError::TaskNotFound)?;
         let fork = self.fork_of(task);
@@ -1128,7 +1209,7 @@ impl Engine {
     /// 任务相对基准分支的改动统计。在后台算，这里马上返回最近一次的结果；第一次还没算完时是 None，
     /// 见 [`Engine::diff_pending`]。
     pub fn diff_stat(&mut self, task: TaskId) -> Option<DiffStat> {
-        let t = self.state.task(task)?;
+        let t = self.state.task(task).filter(|t| !t.in_place)?;
         self.diffs.get(task, &t.worktree, &t.base)
     }
 
@@ -1376,6 +1457,50 @@ pub(crate) mod tests {
         let mut engine = Engine::open(Paths::at(&home)).unwrap();
         let project = engine.add_project(&repo).unwrap();
         (dir, engine, project)
+    }
+
+    /// git 是可选的：不是仓库的文件夹、还没有提交的仓库，任务都直接在那个文件夹里运行；关掉任务时什么都不动。
+    #[test]
+    fn tasks_run_right_in_a_folder_without_git() {
+        let (dir, mut engine, _) = engine_with_repo();
+        let folder = dir.path().join("notes");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("todo.md"), "buy milk").unwrap();
+        let project = engine.add_project(&folder).unwrap();
+
+        let id = engine.create_task(&project, "Tidy up the notes").unwrap();
+        let task = engine.state().task(id).unwrap().clone();
+        assert!(task.in_place);
+        assert_eq!(task.worktree, engine.state().project(&project).unwrap().root, "就在项目文件夹里");
+        assert!(task.branch.is_empty() && task.repo.is_none());
+        assert!(!folder.join(".git").exists(), "不替用户建 git 仓库");
+
+        let key = engine.writer_key(id).unwrap();
+        engine.start_agent(key).unwrap();
+        assert!(engine.agent_status(key).is_live());
+        // 要用 git 的功能说清楚为什么不行。
+        let needs_git = |err: anyhow::Error| matches!(err.downcast_ref::<UserError>(), Some(UserError::NeedsGit));
+        assert!(needs_git(engine.start_review(id).unwrap_err()));
+        assert!(needs_git(engine.fork_task(id, AgentKind("codex".into()), "").unwrap_err()));
+        assert!(engine.diff_stat(id).is_none());
+
+        // 同一个文件夹里可以再建一个。
+        let second = engine.create_task(&project, "Another one").unwrap();
+        assert_eq!(engine.state().task(second).unwrap().worktree, task.worktree);
+
+        let closed = engine.close_task(id).unwrap();
+        assert!(closed.saved_to.is_none() && closed.left_at.is_none());
+        assert_eq!(std::fs::read_to_string(folder.join("todo.md")).unwrap(), "buy milk", "用户的文件夹不能动");
+        assert!(engine.state().task(id).is_none());
+
+        // 只 `git init` 过、还没有提交的仓库：建不了分支，也直接在里面运行。
+        let fresh = dir.path().join("fresh");
+        std::fs::create_dir(&fresh).unwrap();
+        git(&fresh, &["init", "-q"]);
+        let project = engine.add_project(&fresh).unwrap();
+        let id = engine.create_task(&project, "First steps").unwrap();
+        assert!(engine.state().task(id).unwrap().in_place);
+        engine.shutdown();
     }
 
     /// 测试里的假 Agent 按位置看参数：不加权限参数（默认是都不问，会多一个参数）。
@@ -1795,7 +1920,9 @@ pub(crate) mod tests {
         std::fs::create_dir(&plain).unwrap();
         let project = engine.add_project(&plain).unwrap();
         assert!(engine.repos_of(&project).unwrap().is_empty());
-        assert!(engine.create_task(&project, "x").is_err(), "没有仓库时不能新建任务");
+        // 没有仓库时直接在文件夹里运行（git 是可选的）；建了仓库以后的新任务各开分支。
+        let loose = engine.create_task(&project, "x").unwrap();
+        assert!(engine.state().task(loose).unwrap().in_place);
         let api = engine.add_repo(&project, Some("api")).unwrap();
         let web = engine.add_repo(&project, Some("web")).unwrap();
         assert_eq!(engine.repos_of(&project).unwrap(), vec![api.clone(), web.clone()]);
@@ -1806,7 +1933,7 @@ pub(crate) mod tests {
         let task = engine.state().task(id).unwrap().clone();
         assert_eq!(task.branch, "feat/csv-export");
         assert_eq!(task.repo.as_deref(), Some(web.as_path()));
-        assert!(task.worktree.ends_with("plain/1-csv-export"), "{}", task.worktree.display());
+        assert!(task.worktree.ends_with("plain/2-csv-export"), "{}", task.worktree.display());
 
         // 同名分支、非法分支名都直接报错。
         let err = engine.create_task_with(&project, "again", &opts).unwrap_err();

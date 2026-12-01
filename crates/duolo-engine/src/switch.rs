@@ -149,6 +149,8 @@ impl Engine {
     /// 用 [`NewTask::check_out`] 建 worktree，[`Engine::finish_task`] 登记。
     pub fn prepare_fork(&mut self, id: TaskId, kind: AgentKind, request: &str) -> Result<NewTask> {
         self.check_open(id)?;
+        // 分出来的任务要照着现在的代码另开一份，没有 git 做不到。
+        self.needs_git(id)?;
         let plugin = self.agents().get(&kind)?;
         if !plugin.is_installed() {
             return Err(UserError::CommandNotFound { program: plugin.command().into() }.into());
@@ -188,6 +190,7 @@ impl Engine {
             // 接着做同一件事，来源的 issue、权限也一样。
             issue: parent.issue,
             permission: parent.permission,
+            in_place: false,
         };
         Ok(NewTask { task, repo, like: Some(parent.worktree) })
     }

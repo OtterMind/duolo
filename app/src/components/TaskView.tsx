@@ -5,6 +5,7 @@ import {
   Columns2,
   Ellipsis,
   FileDiff,
+  Folder,
   GitBranch,
   GripVertical,
   Maximize2,
@@ -133,17 +134,25 @@ export function TaskView(props: Props) {
           {task.untitled ? t("task.untitled") : task.title}
         </span>
         <StatusIcon status={agent.status} />
-        <span className="topbar-meta" data-tauri-drag-region title={t("task.basedOn", { base: task.base })}>
-          <GitBranch size={12} strokeWidth={1.75} />
-          {task.repo && `${task.repo} · `}
-          {task.branch}
-          {diff && diff.files > 0 && (
-            <>
-              {"  "}
-              <span className="ins">+{diff.insertions}</span> <span className="del">−{diff.deletions}</span>
-            </>
-          )}
-        </span>
+        {task.inPlace ? (
+          // 没有用 git：没有分支，也算不出改了多少。
+          <span className="topbar-meta" data-tauri-drag-region title={task.worktree}>
+            <Folder size={12} strokeWidth={1.75} />
+            {t("task.inFolder")}
+          </span>
+        ) : (
+          <span className="topbar-meta" data-tauri-drag-region title={t("task.basedOn", { base: task.base })}>
+            <GitBranch size={12} strokeWidth={1.75} />
+            {task.repo && `${task.repo} · `}
+            {task.branch}
+            {diff && diff.files > 0 && (
+              <>
+                {"  "}
+                <span className="ins">+{diff.insertions}</span> <span className="del">−{diff.deletions}</span>
+              </>
+            )}
+          </span>
+        )}
         {task.issue && (
           <button
             className="topbar-issue"
@@ -158,20 +167,25 @@ export function TaskView(props: Props) {
           <TerminalPermission task={task} agent={agent} onConfirm={props.onConfirm} onError={onError} />
         )}
         {agent.chat && <SurfaceSwitch task={task} agent={agent} onConfirm={props.onConfirm} onError={onError} />}
-        <ReviewButton
-          task={task}
-          others={agents.filter((a) => a.installed && a.id !== agent?.kind)}
-          open={reviewOpen}
-          onHandoff={props.onHandoff}
-          onToggle={() => onReviewOpenChange(!reviewOpen)}
-        />
-        <button
-          className={`icon-btn ${changesOpen ? "is-on" : ""}`}
-          title={t("changes.toggle")}
-          onClick={() => setChangesOpen((o) => !o)}
-        >
-          <FileDiff size={15} strokeWidth={1.75} />
-        </button>
+        {/* 审阅和看改动都要用 git：直接在项目文件夹里运行的任务没有。 */}
+        {!task.inPlace && (
+          <>
+            <ReviewButton
+              task={task}
+              others={agents.filter((a) => a.installed && a.id !== agent?.kind)}
+              open={reviewOpen}
+              onHandoff={props.onHandoff}
+              onToggle={() => onReviewOpenChange(!reviewOpen)}
+            />
+            <button
+              className={`icon-btn ${changesOpen ? "is-on" : ""}`}
+              title={t("changes.toggle")}
+              onClick={() => setChangesOpen((o) => !o)}
+            >
+              <FileDiff size={15} strokeWidth={1.75} />
+            </button>
+          </>
+        )}
         {props.onSplit && (
           <button className="icon-btn" title={`${t("task.split")} (${kbd("⌘\\")})`} onClick={props.onSplit}>
             <Columns2 size={15} strokeWidth={1.75} />
@@ -258,7 +272,7 @@ export function TaskView(props: Props) {
             </>
           )}
         </div>
-        {changesOpen && (
+        {changesOpen && !task.inPlace && (
           <>
             <PaneDivider
               vertical

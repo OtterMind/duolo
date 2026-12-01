@@ -79,6 +79,8 @@ pub enum UserError {
     NotAFolder { path: String },
     #[error("this project has no git repository yet")]
     NoRepository,
+    #[error("this task runs right in the project folder, without git")]
+    NeedsGit,
     #[error("\"{name}\" is not a valid branch name")]
     InvalidBranch { name: String },
     #[error("branch \"{name}\" already exists")]
@@ -177,6 +179,7 @@ impl UserError {
             Self::InvalidCloneUrl { .. } => "invalidCloneUrl",
             Self::NotAFolder { .. } => "notAFolder",
             Self::NoRepository => "noRepository",
+            Self::NeedsGit => "needsGit",
             Self::InvalidBranch { .. } => "invalidBranch",
             Self::BranchExists { .. } => "branchExists",
             Self::NestedRepo { .. } => "nestedRepo",
@@ -342,6 +345,7 @@ mod tests {
             UserError::InvalidCloneUrl { url: "u".into() },
             UserError::NotAFolder { path: "/x".into() },
             UserError::NoRepository,
+            UserError::NeedsGit,
             UserError::InvalidBranch { name: "n".into() },
             UserError::BranchExists { name: "n".into() },
             UserError::NestedRepo { path: "/x".into() },

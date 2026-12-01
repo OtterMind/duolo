@@ -212,7 +212,8 @@ export function NewTaskPanel(props: Props) {
 
   // 选「终端」不需要装任何 Agent。
   const shell = choice.writer === "shell";
-  const canStart = !!project && !!repo && (!noAgent || shell) && !creating;
+  // 项目里没有 git 仓库时也能建：任务直接在项目文件夹里运行（git 是可选的）。
+  const canStart = !!project && (!!repo || repos?.length === 0) && (!noAgent || shell) && !creating;
   const submit = async () => {
     if (!canStart || !project) return;
     setCreating(true);
@@ -342,12 +343,12 @@ export function NewTaskPanel(props: Props) {
           {project && repos && repos.length !== 1 && (
             <div className="dropdown-anchor">
               <button
-                className={`chip ${repos.length === 0 ? "is-warn" : ""} ${open === "repo" ? "is-open" : ""}`}
-                title={t("newTask.repo")}
+                className={`chip ${open === "repo" ? "is-open" : ""}`}
+                title={repos.length === 0 ? t("newTask.noRepoHint") : t("newTask.repo")}
                 onClick={() => setOpen(open === "repo" ? null : "repo")}
               >
                 {repos.length === 0 ? (
-                  <TriangleAlert size={13} strokeWidth={1.75} />
+                  <Folder size={13} strokeWidth={1.75} />
                 ) : (
                   <FolderGit2 size={13} strokeWidth={1.75} />
                 )}

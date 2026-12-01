@@ -101,6 +101,11 @@ pub fn is_repo_root(path: &Path) -> bool {
     path.join(".git").is_dir()
 }
 
+/// 仓库里有没有提交（刚 `git init` 的没有，建不了 worktree）。
+pub fn has_commits(repo: &Path) -> bool {
+    git(repo, &["rev-parse", "--verify", "-q", "HEAD"]).is_ok()
+}
+
 /// 把普通文件夹初始化为 git 仓库，并把现有文件做成第一次提交（没有文件时提交一个空提交），
 /// 这样才能基于它创建 worktree。
 pub fn init_repo(path: &Path) -> Result<()> {

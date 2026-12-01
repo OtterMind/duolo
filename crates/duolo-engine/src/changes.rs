@@ -20,6 +20,10 @@ fn task_place(engine: &Mutex<Engine>, id: TaskId) -> Result<(PathBuf, String)> {
     let engine = lock(engine);
     engine.check_open(id)?;
     let task = engine.state().task(id).ok_or(UserError::TaskNotFound)?;
+    // 直接在项目文件夹里运行的任务没有分支，看改动、合并、提 PR 都做不了。
+    if task.in_place {
+        return Err(UserError::NeedsGit.into());
+    }
     Ok((task.worktree.clone(), task.base.clone()))
 }
 

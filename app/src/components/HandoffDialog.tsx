@@ -41,7 +41,8 @@ export function HandoffDialog({
       writer.kind,
   );
   const [what, setWhat] = useState<"review" | "continue">("continue");
-  const [where, setWhere] = useState<"relay" | "fork">("fork");
+  // 直接在项目文件夹里运行的任务没法分出新任务（要照着现在的代码另开一份），默认交给别人接着做。
+  const [where, setWhere] = useState<"relay" | "fork">(task.inPlace ? "relay" : "fork");
   const [request, setRequest] = useState("");
   const [running, setRunning] = useState(false);
   const first = useRef<HTMLButtonElement>(null);
@@ -50,9 +51,11 @@ export function HandoffDialog({
   const picked = installed.find((a) => a.id === agent);
   const name = picked?.name ?? agent;
   const kind: Handoff["kind"] = what === "review" ? "review" : where;
-  // 不能交的情况：审阅时这个 Agent 不能审；接力时就是它在写。
+  // 不能交的情况：审阅、分出新任务要用 git；审阅时这个 Agent 不能审；接力时就是它在写。
   const blocked =
-    kind === "review" && !picked?.reviews
+    task.inPlace && kind !== "relay"
+      ? t("error.needsGit")
+      : kind === "review" && !picked?.reviews
       ? t("handoff.cantReview", { agent: name })
       : kind === "relay" && agent === writer.kind
         ? t("handoff.alreadyWriting", { agent: name })

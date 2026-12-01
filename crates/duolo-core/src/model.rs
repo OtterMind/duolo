@@ -240,6 +240,11 @@ pub struct Task {
     /// 写代码的 Agent 不问你能做多少事；没选过时按设置（见 `Settings::permission_for`）。
     #[serde(default)]
     pub permission: Option<Permission>,
+    /// 直接在项目文件夹里运行：项目不是 git 仓库（或仓库还没有提交），没有自己的分支和工作目录。
+    /// 这时 `worktree` 就是那个文件夹，`branch`、`base` 为空；看改动、审阅、合并、分出新任务都用不了，
+    /// 关闭任务时也不动这个文件夹。
+    #[serde(default)]
+    pub in_place: bool,
 }
 
 /// 任务来源的 GitHub issue：只记链接、编号和当时的标题，内容已经写进需求里。

@@ -338,7 +338,8 @@ fn known_project(engine: &Engine, id: String) -> Result<ProjectId> {
     Ok(id)
 }
 
-/// 命令是在哪个任务里运行的：Agent 启动时带着 `DUOLO_TASK_ID`；没有的话看当前目录在哪个任务的工作目录里。
+/// 命令是在哪个任务里运行的：Agent 启动时带着 `DUOLO_TASK_ID`；没有的话看当前目录在哪个任务的工作目录里
+/// （直接在项目文件夹里运行的任务不算：同一个文件夹里可能有好几个）。
 fn current_task(engine: &Engine, cwd: &Path) -> Option<TaskId> {
     let state = engine.state();
     std::env::var("DUOLO_TASK_ID")
@@ -346,7 +347,7 @@ fn current_task(engine: &Engine, cwd: &Path) -> Option<TaskId> {
         .and_then(|id| id.trim().parse().ok())
         .map(TaskId)
         .filter(|&id| state.task(id).is_some())
-        .or_else(|| state.tasks.iter().find(|t| cwd.starts_with(&t.worktree)).map(|t| t.id))
+        .or_else(|| state.tasks.iter().find(|t| !t.in_place && cwd.starts_with(&t.worktree)).map(|t| t.id))
 }
 
 /// 命令针对的任务：给了编号就是它，没给时是当前所在的任务。
@@ -445,7 +446,11 @@ fn run(cli: Cli) -> Result<()> {
             let id = engine.create_task_with(&project, &prompt, &opts)?;
             let task = engine.state().task(id).expect("task was just created");
             println!("{}", tf("cli.taskCreated", &[("id", &id), ("title", &task.title)]));
-            println!("  {}", tf("cli.taskBranch", &[("branch", &task.branch)]));
+            if task.in_place {
+                println!("  {}", tf("cli.taskInPlace", &[("folder", &task.worktree.display())]));
+            } else {
+                println!("  {}", tf("cli.taskBranch", &[("branch", &task.branch)]));
+            }
             println!("  {}", t("cli.taskHint"));
             Ok(())
         }

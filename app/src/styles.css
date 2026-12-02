@@ -3524,3 +3524,32 @@ body.is-dragging-pane * {
 .icon-btn.permission-full {
   color: var(--need);
 }
+
+/* 项目数据库：连接目录和当前连接的 SQL 工作区。 */
+.dialog.db-dialog { width: min(880px, 94vw); max-width: 94vw; padding: 0; overflow: hidden; }
+.db-dialog > header { display: flex; align-items: center; gap: 10px; padding: 14px 18px; border-bottom: 1px solid var(--line); }
+.db-dialog > header h2, .db-dialog h3 { margin: 0; }
+.db-dialog > header span, .db-dialog small { color: var(--muted); }
+.db-dialog > header button, .db-work > .db-line:first-child button { margin-left: auto; }
+.db-layout { display: grid; grid-template-columns: minmax(120px, 24%) minmax(0,1fr); height: min(580px, 74vh); }
+.db-layout nav, .db-layout main { overflow: auto; padding: 14px; }
+.db-layout nav { border-right: 1px solid var(--line); }
+.db-layout nav button { width: 100%; text-align: left; margin-bottom: 5px; padding: 8px; overflow-wrap: anywhere; }
+.db-layout nav .selected { background: var(--active); border-color: var(--line-strong); }
+.db-layout nav strong, .db-layout nav small { display: block; }
+.db-new, .db-line, .db-check { display: flex; align-items: center; gap: 8px; }
+.db-line { flex-wrap: wrap; }
+.db-line > input { flex: 1; min-width: 0; }
+.db-layout input, .db-layout select, .db-layout textarea { max-width: 100%; box-sizing: border-box; border: 1px solid var(--line-strong); border-radius: 5px; padding: 6px 8px; background: var(--bg); color: var(--text); font: inherit; }
+.db-form { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); align-content: start; gap: 14px; }
+.db-form h3, .db-form p, .db-form label:has(.db-line) { grid-column: 1 / -1; }
+.db-form label:not(.db-check) { display: grid; gap: 5px; color: var(--muted); }
+.db-work { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.db-work .db-sql { width: 100%; min-height: 115px; resize: vertical; font-family: var(--mono,monospace); }
+.db-layout p[role=alert] { color: var(--danger); overflow-wrap: anywhere; white-space: pre-wrap; }
+.db-grid { max-height: 230px; overflow: auto; }
+.db-grid table { border-collapse: collapse; font: 12px/1.5 monospace; }
+.db-grid th, .db-grid td { border: 1px solid var(--line); text-align: left; padding: 5px 8px; max-width: 380px; word-break: break-word; white-space: pre-wrap; }
+.db-grid th { position: sticky; top: 0; background: var(--raised); }
+.db-grid em { color: var(--dim); }
+.db-record { display: grid; gap: 2px; padding: 5px 0; overflow-wrap: anywhere; }

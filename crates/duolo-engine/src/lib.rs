@@ -9,6 +9,7 @@ pub mod changes;
 mod chat;
 #[cfg(test)]
 mod conformance;
+mod database;
 mod diffs;
 mod engine;
 mod env;

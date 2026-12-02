@@ -251,6 +251,7 @@ mod tests {
             name: "shop".into(),
             root: "/r".into(),
             setup: None,
+            databases: vec![],
         });
         state.allocate_task_id();
         store.save(&state).unwrap();

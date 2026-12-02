@@ -413,6 +413,11 @@ impl Plugin {
         args.iter().any(|a| known.contains(&a.split('=').next().unwrap_or(a)))
     }
 
+    pub fn database_args(&self, exe: &std::path::Path) -> Vec<String> {
+        let exe = serde_json::Value::from(exe.to_string_lossy().as_ref()).to_string();
+        self.manifest.start.database_args.iter().map(|arg| arg.replace("{exe_json}", &exe)).collect()
+    }
+
     /// 带上补充说明的参数（`instructions_args` 里的 `{instructions}` 换成 `text`）；没声明时为空。
     pub fn instructions_args(&self, text: &str) -> Vec<String> {
         self.manifest.start.instructions_args.iter().map(|a| a.replace(INSTRUCTIONS, text)).collect()

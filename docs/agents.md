@@ -64,6 +64,9 @@ resume_session_args = ["--resume", "{session}"]  # 按编号恢复，{session} �
 session_id_args = ["--session-id", "{session}"]  # 新开会话时由 Duolo 定编号（UUID）。没有这个参数的，从会话记录里认
 review_args = []           # 作为审阅者在终端里启动时追加
 instructions_args = ["--append-system-prompt", "{instructions}"]  # 写代码时追加到系统提示的说明（怎么用 duolo 命令），{instructions} 换成说明；没有"追加"这种参数的不写
+# 可选。启动写代码的 Agent 时传入本机数据库 MCP 配置，{exe_json} 替换为已加引号的桌面程序路径。
+# MCP 进程运行 <桌面程序> __cli db mcp，继承 DUOLO_DB_PORT 和 DUOLO_DB_SESSION。
+# 未声明 database_args 的插件也可以在任务里通过 duolo db 访问已经授权的连接。
 
 [permissions]              # 不问你能做多少事（设置 → Agent、每个任务都能选），每一种在终端里启动时加的参数。没写的那一种不能选
 ask = ["--permission-mode", "default"]   # 什么都先问

@@ -11,6 +11,10 @@ use std::collections::BTreeMap;
 /// 用户可处理的错误。
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum UserError {
+    #[error("database connection is not available to this task")]
+    DatabaseAccess,
+    #[error("database operation failed: {detail}")]
+    DatabaseFailed { detail: String },
     #[error("{path} is not inside a git repository")]
     NotGitRepo { path: String },
     #[error("git is not installed or not on PATH")]
@@ -145,6 +149,8 @@ impl UserError {
     /// 语言包里的键名后缀：`error.<code>`。
     pub fn code(&self) -> &'static str {
         match self {
+            Self::DatabaseAccess => "databaseAccess",
+            Self::DatabaseFailed { .. } => "databaseFailed",
             Self::NotGitRepo { .. } => "notGitRepo",
             Self::GitMissing => "gitMissing",
             Self::GitFailed { .. } => "gitFailed",
@@ -224,6 +230,9 @@ impl UserError {
     pub fn params(&self) -> BTreeMap<&'static str, String> {
         let mut params = BTreeMap::new();
         match self {
+            Self::DatabaseFailed { detail } => {
+                params.insert("detail", detail.clone());
+            }
             Self::NotGitRepo { path } => {
                 params.insert("path", path.clone());
             }

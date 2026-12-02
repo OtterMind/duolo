@@ -58,6 +58,8 @@ pub struct Project {
     /// Agent 照常启动、不等它。旧数据里没有：不运行。
     #[serde(default)]
     pub setup: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub databases: Vec<crate::database::Connection>,
 }
 
 /// 用哪个 Agent 插件（见 `duolo-agent`）。名字也是配置里 `[agents.<name>]` 的名字。
@@ -541,6 +543,7 @@ mod tests {
             name: "shop".into(),
             root: "/a/shop".into(),
             setup: None,
+            databases: vec![],
         });
         assert_eq!(state.unique_project_id("shop").0, "shop-2");
         assert_eq!(state.unique_project_id("api").0, "api");

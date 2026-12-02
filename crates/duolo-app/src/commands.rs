@@ -452,7 +452,16 @@ pub async fn close_task(app: AppHandle, task: u64) -> Res<ClosedView> {
 /// 返回关掉的任务各自把改动存到了哪个分支。
 #[tauri::command]
 pub async fn remove_project(app: AppHandle, project: String) -> Res<Vec<ClosedView>> {
-    let closed = blocking(app, move |state| ops::remove_project(&state.engine, &ProjectId(project))).await?;
+    let closed = blocking(app, move |state| {
+        let project = ProjectId(project);
+        let connections = state.engine().database_list(&project)?.to_vec();
+        let closed = ops::remove_project(&state.engine, &project)?;
+        for c in connections {
+            crate::database::forget_password(&c)?;
+        }
+        Ok(closed)
+    })
+    .await?;
     Ok(closed
         .into_iter()
         .map(|c| ClosedView { saved_to: c.saved_to, left_at: c.left_at.map(|p| p.display().to_string()) })
@@ -1145,4 +1154,68 @@ pub fn set_notification_settings(state: State<'_, AppState>, prefs: crate::alert
 #[tauri::command]
 pub fn set_viewing(state: State<'_, AppState>, tasks: Vec<u64>) {
     state.alerts.set_viewing(tasks);
+}
+
+#[tauri::command]
+pub fn database_drivers() -> &'static [duolo_core::database::Driver] {
+    duolo_core::database::DRIVERS
+}
+
+pub type DatabaseEntry = (duolo_core::database::Connection, Option<duolo_core::database::Access>);
+
+#[tauri::command]
+pub fn database_list(state: State<'_, AppState>, project: String, task: Option<u64>) -> Res<Vec<DatabaseEntry>> {
+    let engine = state.engine();
+    Ok(engine
+        .database_list(&ProjectId(project))?
+        .iter()
+        .map(|c| (c.clone(), task.and_then(|t| engine.database_access(TaskId(t), &c.id))))
+        .collect())
+}
+
+#[tauri::command]
+pub async fn database_add(
+    app: AppHandle,
+    project: String,
+    name: String,
+    target: duolo_core::database::Target,
+    password: String,
+) -> Res<String> {
+    blocking(app, move |state| crate::database::add(state, ProjectId(project), name, target, password)).await
+}
+
+#[tauri::command]
+pub async fn database_remove(app: AppHandle, project: String, id: String) -> Res<()> {
+    blocking(app, move |state| crate::database::remove(state, ProjectId(project), id)).await
+}
+
+#[tauri::command]
+pub async fn database_run(
+    app: AppHandle,
+    project: String,
+    id: String,
+    operation: duolo_core::database::Operation,
+) -> Res<duolo_db::Output> {
+    blocking(app, move |state| {
+        let c = crate::database::connection(state, &ProjectId(project), &id)?;
+        crate::database::execute(&state.database_history, &c, None, &operation, duolo_core::database::Access::Write)
+    })
+    .await
+}
+
+#[tauri::command]
+pub fn database_grant(
+    state: State<'_, AppState>,
+    project: String,
+    task: u64,
+    id: String,
+    access: Option<duolo_core::database::Access>,
+) -> Res<()> {
+    Ok(state.engine().database_grant(&ProjectId(project), TaskId(task), id, access)?)
+}
+
+#[tauri::command]
+pub fn database_history(state: State<'_, AppState>, project: String, id: String) -> Res<Vec<crate::database::Record>> {
+    crate::database::connection(&state, &ProjectId(project), &id)?;
+    Ok(state.database_history.for_connection(&id))
 }

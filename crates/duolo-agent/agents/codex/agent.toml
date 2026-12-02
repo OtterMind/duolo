@@ -39,6 +39,7 @@ limit_errors = ["usageLimitExceeded"]
 usage = "codex"
 
 [start]
+database_args = ["-c", 'mcp_servers.duolo_db.command={exe_json}', "-c", 'mcp_servers.duolo_db.args=["__cli","db","mcp"]', "-c", 'mcp_servers.duolo_db.env_vars=["DUOLO_DB_PORT","DUOLO_DB_SESSION"]']
 # 启动时的"有新版本"对话框：在那里按回车会选"现在升级"，装完就退出。
 always_args = ["-c", "check_for_update_on_startup=false"]
 prompt = "argument"

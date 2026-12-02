@@ -3,6 +3,8 @@
 //! 独立的 `duolo` 程序和桌面应用共用这些命令：桌面应用启动 Agent 时，把一个叫 `duolo` 的小脚本放进它的 PATH，
 //! 脚本带上 [`CLI_ARG`] 运行桌面应用自己，Agent 不用另外装命令行就能建定时任务、开新任务。
 
+mod database;
+
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -102,6 +104,8 @@ enum Cmd {
         #[arg(long)]
         base: Option<String>,
     },
+    #[command(subcommand, disable_help_subcommand = true, disable_help_flag = true)]
+    Db(database::DbCommand),
     Doctor,
     #[command(subcommand, disable_help_subcommand = true, disable_help_flag = true)]
     Automation(AutomationCmd),
@@ -285,6 +289,7 @@ fn localized_command() -> clap::Command {
                 .mut_arg("message", |a| a.help(t("cli.help.commitMessage")))
                 .mut_arg("base", |a| a.help(t("cli.help.prBase")))
         })
+        .mut_subcommand("db", database::help)
         .mut_subcommand("doctor", |c| c.about(t("cli.help.doctor")))
         .mut_subcommand("automation", |c| {
             let id = |c: clap::Command| c.mut_arg("id", |a| a.help(t("cli.help.automationId")));
@@ -634,6 +639,7 @@ fn run(cli: Cli) -> Result<()> {
             println!("{}", tf(key, &[("url", &pr.url)]));
             Ok(())
         }
+        Some(Cmd::Db(cmd)) => database::run(cmd),
         Some(Cmd::Doctor) => doctor(&paths),
         Some(Cmd::Automation(cmd)) => automation(paths, &cwd, cmd),
     }

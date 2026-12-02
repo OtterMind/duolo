@@ -8,6 +8,7 @@
 
 mod alerts;
 mod commands;
+mod database;
 mod fnkey;
 mod phone;
 mod platform;
@@ -44,6 +45,7 @@ const SNAPSHOT_INTERVAL: Duration = Duration::from_millis(250);
 #[derive(Debug)]
 pub struct AppState {
     engine: Mutex<Engine>,
+    database_history: database::History,
     recorder: Mutex<Option<Recorder>>,
     /// 等界面来取的"打开项目"请求。
     open_request: Mutex<Option<String>>,
@@ -64,6 +66,23 @@ pub struct AppState {
 }
 
 impl AppState {
+    fn new(engine: Engine, open_request: Option<String>) -> Self {
+        let settings = duolo_core::Settings::load(&engine.paths().settings_file()).unwrap_or_default();
+        Self {
+            engine: Mutex::new(engine),
+            database_history: Default::default(),
+            recorder: Mutex::new(None),
+            open_request: Mutex::new(open_request),
+            quit_seen: AtomicBool::new(false),
+            asking_quit: AtomicBool::new(false),
+            setup: setup::Setup::default(),
+            clone_cancel: AtomicBool::new(false),
+            link: OnceLock::new(),
+            alerts: alerts::Alerts::new(alerts::NotifyPrefs::from_settings(&settings)),
+            usage: duolo_engine::usage::UsageCache::default(),
+        }
+    }
+
     fn engine(&self) -> MutexGuard<'_, Engine> {
         self.engine.lock().unwrap_or_else(|p| p.into_inner())
     }
@@ -141,19 +160,8 @@ fn main() {
         }
         engine.set_hook_program(exe);
     }
-    let settings = duolo_core::Settings::load(&engine.paths().settings_file()).unwrap_or_default();
-    let state = AppState {
-        engine: Mutex::new(engine),
-        recorder: Mutex::new(None),
-        open_request: Mutex::new(path_arg(std::env::args().skip(1), None).inspect(|p| eprintln!("open request: {p}"))),
-        quit_seen: AtomicBool::new(false),
-        asking_quit: AtomicBool::new(false),
-        setup: setup::Setup::default(),
-        clone_cancel: AtomicBool::new(false),
-        link: OnceLock::new(),
-        alerts: alerts::Alerts::new(alerts::NotifyPrefs::from_settings(&settings)),
-        usage: duolo_engine::usage::UsageCache::default(),
-    };
+    let state =
+        AppState::new(engine, path_arg(std::env::args().skip(1), None).inspect(|p| eprintln!("open request: {p}")));
 
     let builder = tauri::Builder::default()
         // 必须最先注册：第二次启动（例如 `duolo <目录>`）时把参数交给已运行的实例。
@@ -189,6 +197,9 @@ fn main() {
         });
     let app = builder
         .setup(|app| {
+            if let Err(e) = database::listen(app.handle()) {
+                eprintln!("database listener: {e}");
+            }
             first_launch_size(app);
             start_link(app.handle());
             let handle = app.handle().clone();
@@ -215,6 +226,13 @@ fn main() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            commands::database_drivers,
+            commands::database_list,
+            commands::database_add,
+            commands::database_remove,
+            commands::database_run,
+            commands::database_grant,
+            commands::database_history,
             commands::snapshot,
             commands::startup_notices,
             commands::environment,

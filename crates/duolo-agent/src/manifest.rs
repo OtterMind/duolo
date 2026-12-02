@@ -196,6 +196,8 @@ pub struct StartSpec {
     /// 写代码时给 Agent 补充说明的参数（追加到它的系统提示里，不替换），`{instructions}` 换成说明。
     /// 每次启动（包括恢复会话）都带上。没有这样的参数的不写，Agent 就不知道 Duolo 的命令。
     pub instructions_args: Vec<String>,
+    /// 写代码的会话接上本机数据库工具时追加，{exe_json} 是 JSON 转义后的桌面程序路径。
+    pub database_args: Vec<String>,
     /// 启动时设置的环境变量，例如关掉启动时的升级提示（在那个界面按回车会选"现在升级"）。
     pub env: std::collections::BTreeMap<String, String>,
 }

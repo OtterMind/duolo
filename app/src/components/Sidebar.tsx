@@ -22,6 +22,7 @@ import type { View } from "../App";
 import { AgentIcon } from "./AgentIcon";
 import { StateIcon, StatusIcon, stateTone, useStateLabel } from "./StatusIcon";
 import { ContextMenu, type MenuEntry } from "./ContextMenu";
+import { DatabaseDialog } from "./DatabaseDialog";
 import { ProjectSetupDialog } from "./ProjectSetupDialog";
 import { rememberSettingsTab } from "./SettingsDialog";
 import { UsageMeter } from "./UsageMeter";
@@ -93,10 +94,12 @@ export function Sidebar(props: Props) {
   const [projectMenu, setProjectMenu] = useState<{ id: string; x: number; y: number } | null>(null);
   /** 正在设置"新任务的准备"的项目。 */
   const [setupOf, setSetupOf] = useState<string | null>(null);
+  const [database, setDatabase] = useState<{ project: string; task: number | null } | null>(null);
   const projectEntries = (project: { id: string; name: string; root: string; tasks: Task[] }): MenuEntry[] => [
     { label: t("sidebar.newTaskIn", { project: project.name }), kbd: "⌘N", run: () => onNewTask(project.id) },
     ...(project.tasks.length >= 2 ? [{ label: t("sidebar.showProject"), run: () => props.onShowProject(project.id) }] : []),
     { label: t("automation.menu"), run: () => props.onAutomations(project.id) },
+    { label: t("db.title"), run: () => setDatabase({ project: project.id, task: null }) },
     { label: t("projectSetup.menu"), run: () => setSetupOf(project.id) },
     { label: t(isMac ? "task.reveal" : "task.openFolder"), run: () => void api.reveal(project.root) },
     { sep: true },
@@ -252,6 +255,7 @@ export function Sidebar(props: Props) {
               {!folded &&
                 tasks.map((task) => (
                   <TaskRow
+                    onDatabase={() => setDatabase({ project: project.id, task: task.id })}
                     key={task.id}
                     task={task}
                     current={view.kind === "task" && view.task === task.id}
@@ -296,6 +300,9 @@ export function Sidebar(props: Props) {
         </button>
       </footer>
       <div className="sidebar-resizer" onMouseDown={startResize} onDoubleClick={() => startResize(null)} />
+      {database && projects.filter(p => p.id === database.project).map(project =>
+        <DatabaseDialog key={project.id} project={project} initialTask={database.task} onDone={() => setDatabase(null)} />
+      )}
       {(() => {
         const project = projects.find((p) => p.id === setupOf);
         return (
@@ -310,6 +317,7 @@ export function Sidebar(props: Props) {
 
 /** 一个任务一行：状态、模型图标、标题、审阅的小标记。当前任务多一行：分支、改动、时长。 */
 function TaskRow({
+  onDatabase,
   task,
   current,
   panes,
@@ -322,7 +330,7 @@ function TaskRow({
   onOpenShellTab,
   onCloseTask,
   onError,
-}: Props & { task: Task; current: boolean }) {
+}: Props & { task: Task; current: boolean; onDatabase(): void }) {
   const t = useT();
   const writer = writerOf(task);
   const status = writer?.status ?? "not_started";
@@ -341,6 +349,7 @@ function TaskRow({
     { label: t("sidebar.handoff"), run: () => onHandoff(task.id) },
     { sep: true },
     { label: t(isMac ? "task.reveal" : "task.openFolder"), run: () => void api.reveal(task.worktree) },
+    { label: t("db.title"), run: onDatabase },
     { label: t("shell.openHere"), run: () => onOpenShell(task.id) },
     { label: t("task.openTerminal"), run: () => void api.openTerminal(task.worktree) },
     // 直接在项目文件夹里运行的没有分支。

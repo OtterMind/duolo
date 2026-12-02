@@ -187,6 +187,7 @@ fn rename_when_free(from: &Path, to: &Path) -> std::io::Result<()> {
 }
 
 pub struct Engine {
+    pub(crate) databases: crate::database::DatabaseAccess,
     pub(crate) paths: Paths,
     config: Config,
     pub(crate) agents: Registry,
@@ -208,7 +209,7 @@ pub struct Engine {
     /// 由 Duolo 定了会话编号、还在观察期内的 Agent。
     assigning: HashSet<AgentKey>,
     /// 钩子命令用的程序（Duolo 自己，见 `duolo_core::hook`）；没设置时不装钩子。
-    hook_program: Option<PathBuf>,
+    pub(crate) hook_program: Option<PathBuf>,
     /// 放 `duolo` 命令的目录，排在 Agent 的 PATH 最前面（见 [`Engine::set_cli_dir`]）。
     cli_dir: Option<PathBuf>,
     /// 这次运行里发现不认得"指定会话编号"选项的 Agent（版本太旧，或者以后改了名字），之后不再给它定编号。
@@ -285,6 +286,7 @@ impl Engine {
         let last_reviewer = settings.reviewer.clone().map(AgentKind);
         let last_surface = settings.surface;
         Ok(Self {
+            databases: Default::default(),
             paths,
             config,
             agents,
@@ -386,6 +388,7 @@ impl Engine {
             self.sizes.retain(|key, _| key.task != id);
             self.reviews.remove(&id);
             self.diffs.remove(id);
+            self.databases.forget(id);
             self.forget_task(id);
         }
         let gone: Vec<AgentKey> = self
@@ -450,7 +453,7 @@ impl Engine {
                 return Ok(existing.id.clone());
             }
             let id = state.unique_project_id(&name);
-            state.projects.push(Project { id: id.clone(), name, root, setup: None });
+            state.projects.push(Project { id: id.clone(), name, root, setup: None, databases: vec![] });
             Ok(id)
         })
     }
@@ -1074,7 +1077,8 @@ impl Engine {
             self.plugin_of(key)?.assigns_session() && !kind.is_some_and(|k| self.no_session_ids.contains(&k));
         let assigned = (!resumed && can_assign).then(|| uuid::Uuid::new_v4().to_string());
         self.use_account(key);
-        let (spec, paste_later) = self.session_spec(key, fresh, assigned.as_deref())?;
+        let (mut spec, paste_later) = self.session_spec(key, fresh, assigned.as_deref())?;
+        spec.env.extend(self.database_session(key));
         self.trust_folder(key);
         let session = Session::spawn(spec)?;
         self.sessions.insert(key, session);
@@ -1244,7 +1248,7 @@ impl Engine {
              (every morning, every Monday, hourly...), create a Duolo automation instead of using any other scheduler: \
              `duolo automation add --cron \"<5-field cron, local time>\" \"<what to do each time>\"` starts a new task \
              in this project on each run; add `--here` to send it into this task instead, or `--no-project` when the \
-             job is not about this project. Manage them with `duolo automation ls|run|pause|resume|rm <id>`; they run \
+             job is not about this project. For database access use `duolo db list` and `duolo db --help`. Only connections granted to this task are available. Manage automations with `duolo automation ls|run|pause|resume|rm <id>`; they run \
              while the Duolo app is open and the user sees them on its Automations page. See `duolo automation add --help`."
         ))
     }
@@ -1303,6 +1307,8 @@ impl Engine {
         let hooks = self.prepare_hooks(key, plugin);
         let instructions = self.instructions(task.id).filter(|_| agent.role == AgentRole::Writer);
         let prefs = self.launch_prefs(key);
+        let mut args = prefs.args.clone();
+        args.extend(self.database_args(key, plugin));
         let start = Start {
             role: agent.role,
             resume,
@@ -1311,7 +1317,7 @@ impl Engine {
             prompt: prompt.as_deref(),
             instructions: instructions.as_deref(),
             permission: prefs.permission,
-            args: &prefs.args,
+            args: &args,
         };
         let launch = plugin.launch(start);
         let screen = plugin.screen();

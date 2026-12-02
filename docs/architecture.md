@@ -231,3 +231,15 @@ xterm.js 画面 ◀─ Channel（原始字节）◀─ Session::attach ◀─┤
 - 错误用 `anyhow`，面向用户的提示用中文，说清楚原因和怎么修。
 - 不允许 `unsafe`，只有调用系统接口的地方例外（进程树、按键监听），带 SAFETY 注释。
 - 提交前：`cargo fmt --all`、`cargo clippy --all-targets -- -D warnings`、`cargo test --workspace`。
+
+## 项目数据库
+
+在桌面侧边栏打开项目的「⋯ → 数据库」，添加连接。选择 SQLite 时指定一个已有文件；PostgreSQL、MySQL 和 MariaDB 使用主机、端口、库名和用户名连接。PostgreSQL 默认端口为 5432，MySQL 和 MariaDB 为 3306。Duolo 默认验证服务器的 TLS 证书和主机名，在本机连接未启用 TLS 的开发库时可以取消 TLS。连接测试成功后才会保存。网络数据库的密码存在系统凭据库，Linux 桌面需要可用的 Secret Service。
+
+选中保存的连接后，可以浏览表与列、运行只读查询或执行写入。每次执行打开一个独立连接并运行一条 SQL。需要事务一致性的改动须放在同一条语句内。每次最多展示 200 行，结果数据预算为 512 KiB；截断会显示在结果中。MySQL 和 MariaDB 的部分 DDL 会按服务器规则隐式提交。执行记录只保存在当前桌面进程的内存里。
+
+从任务的右键菜单打开「数据库」，选择连接并给该任务授予「只读」或「可读写」。任务默认没有数据库权限。授权在桌面进程内生效，撤销影响后续请求，桌面重启后需重新授权。数据库用户本身的权限仍然生效。查询返回给 Agent 的数据可能进入该 Agent 的模型上下文，给生产库授权时可以选用只读数据库账号。
+
+- 桌面编辑器和任务工具共用 `duolo-db` 的执行入口。驱动目录在 `duolo_core::database::DRIVERS`，SQLite 使用 rusqlite，PostgreSQL 使用 postgres，MySQL 与 MariaDB 共用 SQLx 的 MySQL 驱动。扩展驱动时需实现连接参数、结构查询和执行，并通过同一组权限和结果测试。
+- 桌面进程在回环地址接受带会话令牌的请求。每次请求检查写代码的 Agent 是否仍在运行、任务所属项目及当前授权，在引擎锁外获取凭据并执行 SQL。
+- 支持 MCP 的插件可提供 `db_list_connections`、`db_describe`、`db_query`、`db_execute`。写代码的 Agent 也可以调用 `duolo db list`，然后用 `duolo db schema <连接ID>` 查看表，用 `duolo db query <连接ID> 'SELECT $1::int' --params '[42]'` 查询 PostgreSQL。SQLite 可用 `SELECT ?1`，MySQL 和 MariaDB 用 `SELECT ?`，每个问号绑定一个值。手机通过原有任务对话使用桌面 Agent 的授权，连接配置和 SQL 编辑器位于桌面端。

@@ -746,3 +746,25 @@ export const api = {
   setupResize: (rows: number, cols: number) => invoke<void>("setup_resize", { rows, cols }),
   setupStop: () => invoke<void>("setup_stop"),
 };
+
+export type DatabaseTarget =
+  | { kind: "sqlite"; path: string }
+  | { kind: "postgres" | "mysql" | "mariadb"; host: string; port: number; database: string; user: string; tls: boolean };
+export type DatabaseAccess = "read" | "write" | null;
+export interface DatabaseDriver { kind: DatabaseTarget["kind"]; name: string; defaultPort: number | null; parameter: string }
+export interface DatabaseConnection { id: string; name: string; target: DatabaseTarget }
+export interface DatabaseOperation { action: "schema" | "query" | "execute"; table?: string; schema?: string; sql?: string; params?: unknown[] }
+export interface DatabaseResult { columns: string[]; rows: (string | null)[][]; affected: number | null; elapsedMs: number; truncated: boolean }
+export interface DatabaseRecord { task: number | null; time: number; sql: string; action: DatabaseOperation["action"]; success: boolean }
+export const databaseApi = {
+  drivers: () => invoke<DatabaseDriver[]>("database_drivers"),
+  list: (project: string, task: number | null) => invoke<[DatabaseConnection, DatabaseAccess][]>("database_list", { project, task }),
+  add: (project: string, name: string, target: DatabaseTarget, password: string) =>
+    invoke<string>("database_add", { project, name, target, password }),
+  remove: (project: string, id: string) => invoke<void>("database_remove", { project, id }),
+  run: (project: string, id: string, operation: DatabaseOperation) =>
+    invoke<DatabaseResult>("database_run", { project, id, operation }),
+  grant: (project: string, task: number, id: string, access: DatabaseAccess) =>
+    invoke<void>("database_grant", { project, task, id, access }),
+  history: (project: string, id: string) => invoke<DatabaseRecord[]>("database_history", { project, id }),
+};

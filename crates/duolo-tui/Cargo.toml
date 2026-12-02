@@ -16,7 +16,6 @@ duolo-engine.workspace = true
 duolo-pty.workspace = true
 duolo-voice.workspace = true
 ratatui.workspace = true
-tui-term.workspace = true
 vt100.workspace = true
 unicode-width.workspace = true
 

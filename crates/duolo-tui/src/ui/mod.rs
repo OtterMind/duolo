@@ -4,6 +4,7 @@
 
 mod overlay;
 mod pane;
+mod screen;
 mod sidebar;
 mod theme;
 

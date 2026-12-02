@@ -64,7 +64,7 @@ fn main() -> Result<()> {
                 std::fs::write(out.join(arg), format!("{}\n", text.trim_end()))?;
                 let cursor = session.with_screen(|screen| {
                     let (row, _) = screen.cursor_position();
-                    screen.contents_between(row, 0, row, screen.size().1)
+                    screen.contents_between(row, 0, row, screen.size().1.get())
                 });
                 println!("==== {arg} (reported: {:?}, cursor row: {cursor:?})\n{text}", session.reported());
             }

@@ -292,18 +292,16 @@ body.is-resizing * {
 .side-project-head:hover .project-add {
   color: var(--muted);
 }
-.project-grid {
+/* 并排看、⋯：鼠标移上来才出现，平时不占位置，收起后的任务数都靠右对齐。 */
+.side-project-head .project-grid {
+  display: none;
   width: 22px;
   height: 22px;
-  color: var(--faint);
-  opacity: 0;
-}
-.side-project-head:hover .project-grid {
-  opacity: 1;
   color: var(--muted);
 }
-.project-grid:focus-visible {
-  opacity: 1;
+.side-project-head:hover .project-grid,
+.side-project-head:focus-within .project-grid {
+  display: inline-flex;
 }
 /* 项目里开着的定时任务：闹钟和个数，点了只看这个项目的定时任务 */
 .project-automations {

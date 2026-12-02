@@ -7,6 +7,7 @@ import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.long
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -39,6 +40,7 @@ class LocalhostContractTest {
                 json.getValue("headers").jsonArray.map { it.jsonArray[0].string to it.jsonArray[1].string },
                 Base64.getDecoder().decode(json.getValue("body").string),
                 json.getValue("id").string,
+                json.getValue("at").jsonPrimitive.long,
             )
             assertEquals(c.at("name").string, json, request.toJson())
         }

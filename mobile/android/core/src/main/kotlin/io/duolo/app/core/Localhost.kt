@@ -143,11 +143,14 @@ data class LocalhostRequest(
     val headers: List<Pair<String, String>> = emptyList(),
     val body: ByteArray = ByteArray(0),
     val id: String = UUID.randomUUID().toString(),
+    /** 发出的时间（Unix 毫秒）：电脑拒绝太旧的和重复的，服务器重放不了。 */
+    val at: Long = System.currentTimeMillis(),
 ) {
     fun toJson(): JsonObject = buildJsonObject {
         put("v", WIRE_VERSION)
         put("type", "http_request")
         put("id", id)
+        put("at", at)
         put("port", target.port)
         put("method", method.uppercase())
         put("path", target.path)

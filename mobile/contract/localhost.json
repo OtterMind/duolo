@@ -1,5 +1,5 @@
 {
-  "comment": "手机上打开电脑本机的网页（localhost 隧道）的样例。Rust（crates/duolo-link/src/localhost.rs）、Swift（DuoloKit/Localhost）、Kotlin（core/Localhost.kt）的测试都读这一份。body 都是标准 base64。",
+  "comment": "手机上打开电脑本机的网页（localhost 隧道）的样例。请求的 at 是手机发出的时间（Unix 毫秒），电脑拒绝太旧、太新和重复编号的请求（防服务器重放）。Rust（crates/duolo-link/src/localhost.rs）、Swift（DuoloKit/Localhost）、Kotlin（core/Localhost.kt）的测试都读这一份。body 都是标准 base64。",
   "limits": {
     "comment": "chunk：响应正文每段多少字节（加密前的原文）；maxResponse：一个响应最多多大；maxRequestBody：请求正文最多多大；running / waiting：一台手机同时在做、在排队的请求数；timeoutMs：电脑等本机服务多久",
     "chunk": 98304,
@@ -17,6 +17,7 @@
           "v": 1,
           "type": "http_request",
           "id": "h-1",
+          "at": 1767225600000,
           "port": 3000,
           "method": "GET",
           "path": "/assets/app.js?v=2",
@@ -30,6 +31,7 @@
           "v": 1,
           "type": "http_request",
           "id": "h-2",
+          "at": 1767225600500,
           "port": 8000,
           "method": "POST",
           "path": "/api/items",

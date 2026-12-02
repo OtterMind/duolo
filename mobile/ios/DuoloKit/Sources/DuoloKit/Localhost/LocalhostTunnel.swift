@@ -16,14 +16,20 @@ public enum Localhost {
 /// 网页视图里的一个请求。
 public struct LocalhostRequest: Encodable, Hashable, Sendable {
     public var id: String
+    /// 发出的时间（Unix 毫秒）：电脑拒绝太旧的和重复的，服务器重放不了。
+    public var at: Int64
     public var port: Int
     public var method: String
     public var path: String
     public var headers: [[String]]
     public var body: Data
 
-    public init(id: String = UUID().uuidString.lowercased(), target: LocalhostTarget, method: String = "GET", headers: [(String, String)] = [], body: Data = Data()) {
+    public init(
+        id: String = UUID().uuidString.lowercased(), at: Int64 = Int64(Date().timeIntervalSince1970 * 1000), target: LocalhostTarget,
+        method: String = "GET", headers: [(String, String)] = [], body: Data = Data()
+    ) {
         self.id = id
+        self.at = at
         port = target.port
         self.method = method.uppercased()
         path = target.path
@@ -31,13 +37,14 @@ public struct LocalhostRequest: Encodable, Hashable, Sendable {
         self.body = body
     }
 
-    private enum Keys: String, CodingKey { case v, type, id, port, method, path, headers, body }
+    private enum Keys: String, CodingKey { case v, type, id, at, port, method, path, headers, body }
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: Keys.self)
         try c.encode(wireVersion, forKey: .v)
         try c.encode("http_request", forKey: .type)
         try c.encode(id, forKey: .id)
+        try c.encode(at, forKey: .at)
         try c.encode(port, forKey: .port)
         try c.encode(method, forKey: .method)
         try c.encode(path, forKey: .path)

@@ -16,7 +16,7 @@ import Testing
         for c in contract["wire"]["phone"].array {
             let json = c["json"]
             let request = LocalhostRequest(
-                id: json["id"].string, target: LocalhostTarget(port: Int(json["port"].int!), path: json["path"].string), method: json["method"].string,
+                id: json["id"].string, at: json["at"].int!, target: LocalhostTarget(port: Int(json["port"].int!), path: json["path"].string), method: json["method"].string,
                 headers: json["headers"].array.map { ($0.array[0].string, $0.array[1].string) }, body: Data(base64Encoded: json["body"].string)!)
             #expect(try JSONValue(encoding: request) == json, "\(c["name"].string)")
         }

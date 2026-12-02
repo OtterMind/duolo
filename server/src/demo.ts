@@ -22,6 +22,7 @@ class Workspace {
   constructor(private locale: Locale) {
     const task = this.addTask("README.md");
     task.waiting = true;
+    this.record(task, "tool", { tool: "Read", target: "README.md" });
     this.record(task, "prompt", this.prompt());
   }
   private prompt() {
@@ -88,13 +89,20 @@ class Workspace {
       return items;
     }
     if (m.type !== "command" || typeof m.id !== "string" || m.id.length > 100 || !m.command || typeof m.command !== "object") return [];
+    const command = m.command as Fields;
+    const changed = this.tasks.find(task => task.id === command.task);
+    const previous = changed?.events.length ?? 0;
     let result = this.results.get(m.id);
     if (!result) {
-      result = this.results.size < 200 ? this.execute(m.command as Fields) : { ok: false, error: "server" };
+      result = this.results.size < 200 ? this.execute(command) : { ok: false, error: "server" };
       if (this.results.size < 200) this.results.set(m.id, result);
       if (result.ok) this.revision++;
     }
-    return [{ v: 1, type: "result", id: m.id, result }, this.overview()];
+    const replies: object[] = [{ v: 1, type: "result", id: m.id, result }];
+    if (changed && changed.events.length > previous) {
+      replies.push({ v: 1, type: "events", task: changed.id, events: changed.events.slice(previous), latest: changed.events.length });
+    }
+    return [...replies, this.overview()];
   }
 }
 

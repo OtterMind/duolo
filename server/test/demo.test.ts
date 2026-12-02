@@ -63,6 +63,7 @@ it("isolates demo phones, consumes each invite once, and answers encrypted reque
     expect(first.state).toBe("needs_you");
     a.send({ type: "command", id: randomUUID(), command: { type: "answer", task: first.id, option: 0, prompt: first.prompt.seq } });
     expect((await a.receive()).result.ok).toBe(true);
+    expect((await a.receive()).events.at(-1).text).toBe("Allow");
     expect((await a.receive()).tasks[0].state).toBe("written");
     a.send({ type: "fetch", task: first.id, after: 0 });
     expect((await a.receive()).events.at(-1).text).toBe("Allow");

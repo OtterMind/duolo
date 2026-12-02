@@ -369,7 +369,7 @@ jobs:
             version="${GITHUB_REF#refs/tags/v}"
             echo "VERSION_ARGS=MARKETING_VERSION=${version%%-*}" >> "$GITHUB_ENV"
           fi
-          echo "BUILD_NUMBER=$((GITHUB_RUN_NUMBER + 100))" >> "$GITHUB_ENV"
+          echo "BUILD_NUMBER=$((GITHUB_RUN_NUMBER + 101))" >> "$GITHUB_ENV"
       - name: 归档
         working-directory: mobile/ios
         run: |
@@ -442,7 +442,7 @@ jobs:
           printf '%s' "$KEYSTORE" | base64 --decode > "$RUNNER_TEMP/upload.keystore"
           echo "DUOLO_UPLOAD_KEYSTORE=$RUNNER_TEMP/upload.keystore" >> "$GITHUB_ENV"
           # versionCode 每次运行加一（Google Play 要求一次比一次大）；versionName 取标签。
-          echo "DUOLO_VERSION_CODE=$((GITHUB_RUN_NUMBER + 100))" >> "$GITHUB_ENV"
+          echo "DUOLO_VERSION_CODE=$((GITHUB_RUN_NUMBER + 101))" >> "$GITHUB_ENV"
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then echo "DUOLO_VERSION_NAME=${GITHUB_REF#refs/tags/v}" >> "$GITHUB_ENV"; fi
       - name: 打包
         working-directory: mobile/android

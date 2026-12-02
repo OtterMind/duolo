@@ -48,17 +48,16 @@ NSIS 安装包（`Duolo_<版本>_x64-setup.exe`，自动更新用它）和 `.msi
 `DUOLO_APP_PROFILE` / `DUOLO_PUSH_PROFILE`，`mobile/ios/project.yml` 里各自的 `PROVISIONING_PROFILE_SPECIFIER` 读它们
 （本地自动签名时为空）。App ID 加了能力（例如推送）后旧的描述文件会作废，要重新生成并更新这两个 Secrets。
 不用 Xcode 的自动签名：API Key 是 App Manager 权限，用不了它的"云端签名"。勾上 TestFlight 时用 API Key 上传。
-构建号是这次运行的编号加 100，每次都比上次大；版本号取标签（`v1.2.3` → `1.2.3`，`v1.2.3-rc1` 也是 `1.2.3`，App Store 只认纯数字），手动运行时用 `mobile/ios/project.yml` 里的。
+0.2.2 的商店构建 117 在本地打包。后续构建号是这次运行的编号加 101，每次都比上次大；版本号取标签（`v1.2.3` → `1.2.3`，`v1.2.3-rc1` 也是 `1.2.3`，App Store 只认纯数字），手动运行时用 `mobile/ios/project.yml` 里的。
 
 传到 TestFlight 之前，App Store Connect 里要先建好 Bundle ID 为 `io.duolo.app` 的 App。
 
 ## Android 版
 
 用上传密钥签名的 apk 和 aab（`mobile/android/app/build.gradle.kts` 从环境变量读密钥），在这次运行的 Artifacts 里；推标签时 apk 放进 Release，
-下载后能直接装到手机上（要允许"安装未知来源应用"），aab 是给 Google Play 的。apk 用的是上传密钥的签名，和 Google Play 上 Google 重新签名的不同，
-两种装法不能互相覆盖安装。
+下载后能直接装到手机上（要允许"安装未知来源应用"），aab 是给 Google Play 的。首次上架时，使用 PEPK 加密导入了 GitHub 版 APK 的签名密钥。两个渠道的应用签名证书相同，较高版本可覆盖更新。
 Google Play 开了"Play 应用签名"：用户装到的包由 Google 重新签名，上传密钥丢了可以在 Play Console 里申请换一把。
-versionCode 是这次运行的编号加 100，versionName 取标签。
+versionCode 是这次运行的编号加 101，versionName 取标签。
 
 ## 仓库里的密钥（Settings → Secrets and variables → Actions）
 

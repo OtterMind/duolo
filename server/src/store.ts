@@ -60,12 +60,13 @@ export class Store {
 
   // ---- 设备 ----
 
-  /** 登记当前会话对应的设备；这个会话已经登记过时更新名字和公钥。 */
+  /** 登记当前会话对应的设备；这个会话已经登记过时更新名字和公钥。平台登记以后不能改：
+   * 电脑才能做的事（生成配对码、请求推送）按它判断，手机不能把自己改成电脑。 */
   async upsertDevice(input: { userId: string; sessionId: string; name: string; platform: Platform; publicKey: string }) {
     const { rows } = await this.pool.query(
       `insert into device (id, user_id, session_id, name, platform, public_key)
        values ($1, $2, $3, $4, $5, $6)
-       on conflict (session_id) do update set name = excluded.name, platform = excluded.platform,
+       on conflict (session_id) do update set name = excluded.name,
          public_key = excluded.public_key, last_seen = now()
        returning *`,
       [randomUUID(), input.userId, input.sessionId, input.name, input.platform, input.publicKey],
@@ -115,8 +116,14 @@ export class Store {
 
   /** 给电脑端生成一次性配对码（8 位，`ttlMs` 内有效）。数据库里只存哈希。 */
   async createPairing(userId: string, desktopDeviceId: string, ttlMs: number) {
-    const bytes = randomBytes(8);
-    const code = Array.from(bytes, (b) => CODE_ALPHABET[b % CODE_ALPHABET.length]).join("");
+    // 只用落在字母表整数倍以内的字节，每个字符的概率一样（直接取余会偏向前面几个）。
+    const limit = 256 - (256 % CODE_ALPHABET.length);
+    let code = "";
+    while (code.length < 8) {
+      for (const b of randomBytes(16)) {
+        if (b < limit && code.length < 8) code += CODE_ALPHABET[b % CODE_ALPHABET.length];
+      }
+    }
     const expiresAt = new Date(Date.now() + ttlMs);
     await this.pool.query("delete from pairing where desktop_device_id = $1", [desktopDeviceId]);
     await this.pool.query("insert into pairing (code_hash, user_id, desktop_device_id, expires_at) values ($1, $2, $3, $4)", [
@@ -162,6 +169,19 @@ export class Store {
       body: r.body,
       createdAt: r.created_at,
     }));
+  }
+
+  /** 信箱里的一条消息（别的实例收下、要这里推给连着的设备时取）。 */
+  async message(device: string, id: string): Promise<Envelope | null> {
+    const { rows } = await this.pool.query("select * from mailbox where to_device = $1 and id = $2", [device, id]);
+    const r = rows[0];
+    return r ? { id: r.id, from: r.from_device, to: r.to_device, body: r.body, createdAt: r.created_at } : null;
+  }
+
+  /** 信箱里有多少条还没确认的。 */
+  async pendingCount(device: string) {
+    const { rows } = await this.pool.query("select count(*)::int as n from mailbox where to_device = $1", [device]);
+    return rows[0].n as number;
   }
 
   async ack(device: string, ids: string[]) {

@@ -20,7 +20,7 @@ import { z } from "zod";
 import type { Auth } from "./auth.js";
 import type { Config } from "./config.js";
 import { createPushSender, RateLimiter, type PushSender } from "./push.js";
-import { Hub } from "./relay.js";
+import { Hub, PgBus, type Bus } from "./relay.js";
 import { registerDemo } from "./demo.js";
 import { registerSite } from "./site.js";
 import { DESKTOP_PLATFORMS, Store, type Device } from "./store.js";
@@ -36,6 +36,20 @@ const PUSH_WINDOW_MS = 10 * 60 * 1000;
 /** 推送里的密文最长多少：APNs、FCM 的上限都是 4 KB，还要留出别的字段。 */
 const PUSH_MAX_BODY = 2048;
 
+/** 每个地址一小时内最多领多少个匿名身份。正常每台电脑只领一次；防的是刷匿名账号白用语音额度。 */
+const ANONYMOUS_LIMIT = 20;
+const ANONYMOUS_WINDOW_MS = 60 * 60 * 1000;
+/** 每个地址十分钟内最多试多少次配对码。 */
+const CLAIM_LIMIT = 30;
+const CLAIM_WINDOW_MS = 10 * 60 * 1000;
+/** 一个用户同时最多几路语音识别（电脑、手机各说一句也够）。 */
+const VOICE_CONCURRENT = 3;
+
+/** 日志里的地址去掉令牌（`?token=`），访问日志不能变成登录凭据的副本。 */
+export function redactUrl(url: string) {
+  return url.replace(/([?&]token=)[^&#]*/gi, "$1[redacted]");
+}
+
 const DeviceInput = z.object({
   name: z.string().trim().min(1).max(80),
   platform: z.enum(["mac", "windows", "linux", "ios", "android"]),
@@ -48,13 +62,30 @@ export interface AppDeps {
   auth: Auth;
   /** 发推送的；不给时按配置建（测试里换成假的）。 */
   push?: PushSender;
+  /** 实例之间的通知；不给时用数据库的 LISTEN/NOTIFY。 */
+  bus?: Bus;
 }
 
-export async function buildApp({ config, pool, auth, push = createPushSender(config.push) }: AppDeps) {
-  const app = Fastify({ logger: process.env.NODE_ENV !== "test", bodyLimit: 1024 * 1024 });
+export async function buildApp({
+  config,
+  pool,
+  auth,
+  push = createPushSender(config.push),
+  bus = new PgBus(config.databaseUrl, pool),
+}: AppDeps) {
+  const logger =
+    process.env.NODE_ENV !== "test" && {
+      serializers: {
+        req: (req: FastifyRequest) => ({ method: req.method, url: redactUrl(req.url), remoteAddress: req.ip }),
+      },
+    };
+  const app = Fastify({ logger, bodyLimit: 1024 * 1024, trustProxy: config.trustProxy });
   const store = new Store(pool);
-  const hub = new Hub(store, config.maxMessageBytes);
+  const hub = new Hub(store, config.maxMessageBytes, bus);
   const pushLimit = new RateLimiter(PUSH_LIMIT, PUSH_WINDOW_MS);
+  const anonymousLimit = new RateLimiter(ANONYMOUS_LIMIT, ANONYMOUS_WINDOW_MS);
+  const claimLimit = new RateLimiter(CLAIM_LIMIT, CLAIM_WINDOW_MS);
+  const voiceSessions = new Map<string, number>();
   await app.register(websocket, { options: { maxPayload: config.maxMessageBytes + 4096 } });
 
   // 没有请求体的 POST（例如生成配对码）也可能带着 JSON 的 content-type：当作没有内容，不报错。
@@ -74,6 +105,9 @@ export async function buildApp({ config, pool, auth, push = createPushSender(con
     url: "/v1/auth/*",
     async handler(request, reply) {
       const url = new URL(request.url, config.publicUrl);
+      if (request.method === "POST" && url.pathname === "/v1/auth/sign-in/anonymous" && !anonymousLimit.allow(request.ip)) {
+        return reply.status(429).send({ error: "rateLimited" });
+      }
       const body = request.body === undefined ? undefined : JSON.stringify(request.body);
       const response = await auth.handler(
         new Request(url, { method: request.method, headers: fromNodeHeaders(request.headers), body }),
@@ -130,6 +164,10 @@ export async function buildApp({ config, pool, auth, push = createPushSender(con
     if (!me) return;
     const target = await store.device(request.params.id);
     if (!target || target.userId !== me.userId) return reply.status(404).send({ error: "notFound" });
+    // 手机只能解除自己；解除别的设备（例如电脑）要在电脑上做。拿到配对码的人因此也解不掉你的电脑。
+    if (target.id !== me.id && !DESKTOP_PLATFORMS.includes(me.platform)) {
+      return reply.status(403).send({ error: "desktopOnly" });
+    }
     const ctx = await auth.$context;
     await ctx.internalAdapter.deleteSession(await sessionToken(pool, target.sessionId));
     await store.deleteDevice(target.id);
@@ -197,6 +235,7 @@ export async function buildApp({ config, pool, auth, push = createPushSender(con
   });
 
   app.post("/v1/pairings/claim", async (request, reply) => {
+    if (!claimLimit.allow(request.ip)) return reply.status(429).send({ error: "rateLimited" });
     const input = z.object({ code: z.string().min(4).max(32), device: DeviceInput }).safeParse(request.body);
     if (!input.success) return reply.status(400).send({ error: "badRequest" });
     if (DESKTOP_PLATFORMS.includes(input.data.device.platform)) return reply.status(400).send({ error: "badRequest" });
@@ -219,13 +258,15 @@ export async function buildApp({ config, pool, auth, push = createPushSender(con
   // ---- 转发 ----
 
   app.get("/v1/connect", { websocket: true }, async (socket, request) => {
-    // 原生客户端用 Authorization 头；不方便设头的环境可以用 ?token=。
+    // 验证身份要等数据库，这期间客户端发来的消息先收着，不能丢。
+    const take = bufferMessages(socket);
+    // 原生客户端用 Authorization 头；不方便设头的环境可以用 ?token=（日志里会去掉，见 redactUrl）。
     const token = (request.query as { token?: string }).token;
     const headers = token ? { ...request.headers, authorization: `Bearer ${token}` } : request.headers;
     const session = await sessionOf(headers);
     const device = session ? await store.deviceBySession(session.session.id) : null;
     if (!device) return socket.close(4401, session ? "deviceNotRegistered" : "unauthorized");
-    await hub.connect(socket, device);
+    await hub.connect(socket, device, take().map(([data]) => data));
   });
 
   // ---- 语音识别 ----
@@ -237,6 +278,18 @@ export async function buildApp({ config, pool, auth, push = createPushSender(con
     const session = await sessionOf(headers);
     if (!session) return socket.close(4401, "unauthorized");
     const user = session.user as { id: string; isAnonymous?: boolean | null };
+    // 额度在开始时查、结束时记：同时开很多路就能超出去，所以限制同时几路。
+    const running = voiceSessions.get(user.id) ?? 0;
+    if (running >= VOICE_CONCURRENT) {
+      socket.send(JSON.stringify({ type: "error", error: "voiceFailed" }));
+      return socket.close(1000);
+    }
+    voiceSessions.set(user.id, running + 1);
+    socket.on("close", () => {
+      const left = (voiceSessions.get(user.id) ?? 1) - 1;
+      if (left > 0) voiceSessions.set(user.id, left);
+      else voiceSessions.delete(user.id);
+    });
     await serveVoice(socket, { id: user.id, anonymous: user.isAnonymous === true }, config.voice, pool, take());
   });
 
@@ -245,6 +298,7 @@ export async function buildApp({ config, pool, auth, push = createPushSender(con
   app.addHook("onClose", async () => {
     clearInterval(purge);
     hub.close();
+    bus.close();
     push.close?.();
   });
 

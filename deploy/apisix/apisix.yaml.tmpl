@@ -1,9 +1,9 @@
 # APISIX 的路由（standalone 模式）。部署脚本把 __NODES__ 换成上游的 Duolo 服务端，__HOST__ 换成域名，
 # 生成 apisix.yaml；APISIX 发现文件变了会自己重新加载，不用重启。文件必须以 #END 结尾。
 #
-# 主备：服务端现在只支持单个实例（在线设备的连接在进程内存里，见 server/src/relay.ts），同一个账号的设备
-# 必须连在同一台上。所以平时只用 priority 最高的节点，它不健康时才用下一个（发布时轮流重启就不断线）。
-# 服务端支持跨实例转发之后，把各节点的 priority 设成一样，就是多台同时分流。
+# 主备：平时只用 priority 最高的节点，它不健康时才用下一个（发布时轮流重启就不断线）。切换期间设备分别连在
+# 两台上时，转发靠 PostgreSQL 的 LISTEN/NOTIFY 接上（见 server/src/relay.ts）。限流计数、演示会话、
+# 本机网页隧道还只在一台实例里，所以先不要把各节点的 priority 设成一样同时分流。
 upstreams:
   - id: duolo-server
     type: roundrobin

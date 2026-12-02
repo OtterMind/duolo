@@ -39,6 +39,7 @@ Production runs in Docker behind APISIX and the host Nginx. The deploy script an
 | `PORT` / `HOST` | Address to listen on | `8787` / `0.0.0.0` |
 | `MAILBOX_TTL_DAYS` | How many days undelivered messages are kept | `7` |
 | `MAX_MESSAGE_BYTES` | Maximum size of one message | `262144` |
+| `TRUST_PROXY` | Take the client address from the leftmost `X-Forwarded-For` entry (for rate limits). Only turn it on behind a proxy that overwrites this header, like the Nginx in `deploy/` | `true` in production, otherwise `false` |
 | `DOUBAO_ASR_API_KEY` | Doubao speech API key for voice input. Empty turns voice input off. Keep keys in the environment, never in the repository | empty |
 | `DOUBAO_ASR_RESOURCE_ID` / `DOUBAO_ASR_URL` | Doubao streaming recognition resource and address | `volc.seedasr.sauc.duration` / `wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_async` |
 | `VOICE_DAILY_MINUTES` / `VOICE_ANONYMOUS_DAILY_MINUTES` | Minutes of voice input per user per day, for signed-in and anonymous users | `120` / `30` |
@@ -71,4 +72,6 @@ Errors are returned as codes, for example `{ "error": "invalidPairingCode" }`, a
 
 Every message is first stored in an offline mailbox (the `mailbox` table). If the recipient is online it is pushed right away, and it is deleted only after the recipient sends an `ack`. When a recipient comes online, unacknowledged messages are sent again. Sending the same message ID twice stores it once. Messages older than 7 days (`MAILBOX_TTL_DAYS`) are removed automatically. Messages sent with `transient: true` (the phone opening a page from the computer's localhost) skip the mailbox: they are pushed if the recipient is online, otherwise the sender gets an `offline` error.
 
-It runs as a single server today. With several servers, PostgreSQL `LISTEN/NOTIFY` would pass messages to the one the recipient is connected to.
+A device's mailbox holds at most 10,000 messages; beyond that the server answers with a `mailboxFull` error. When a device comes back online, it gets 500 queued messages at a time, and the next batch once most of those are acknowledged.
+
+With several servers (for example while the primary fails over to the backup), devices may be connected to different instances: messages still go into the shared mailbox, and PostgreSQL `LISTEN/NOTIFY` tells the instance the recipient is connected to that it should deliver them. Presence and unlinking are passed along the same way. `transient` messages only travel within one instance.

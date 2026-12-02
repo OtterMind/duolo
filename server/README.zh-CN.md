@@ -40,6 +40,7 @@ pnpm test                 # 端到端测试（每次建一个临时数据库，�
 | `PORT` / `HOST` | 监听地址 | `8787` / `0.0.0.0` |
 | `MAILBOX_TTL_DAYS` | 离线消息最多存几天 | `7` |
 | `MAX_MESSAGE_BYTES` | 单条消息上限 | `262144` |
+| `TRUST_PROXY` | 客户端地址取 `X-Forwarded-For` 最左边的（限流用）。只在会覆盖这个头的反向代理后面打开，例如 `deploy/` 里的 Nginx | 生产环境 `true`，否则 `false` |
 | `DOUBAO_ASR_API_KEY` | 语音输入用的豆包语音 API Key。为空时语音输入不可用。密钥只放在环境变量里，不要提交到仓库 | 空 |
 | `DOUBAO_ASR_RESOURCE_ID` / `DOUBAO_ASR_URL` | 豆包流式语音识别的资源和地址 | `volc.seedasr.sauc.duration` / `wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_async` |
 | `VOICE_DAILY_MINUTES` / `VOICE_ANONYMOUS_DAILY_MINUTES` | 每个用户每天能用多少分钟语音输入（登录的 / 匿名的） | `120` / `30` |
@@ -74,4 +75,7 @@ pnpm test                 # 端到端测试（每次建一个临时数据库，�
 对方上线时补发没确认的；同一个消息编号重复发送只存一次。超过 7 天（`MAILBOX_TTL_DAYS`）的消息自动清理。
 带 `transient: true` 的消息（手机打开电脑本机网页的请求和响应）不进信箱：对方在线就推，不在线回 `offline` 错误。
 
-现在是单台服务器。以后多台时，用 PostgreSQL 的 `LISTEN/NOTIFY` 把消息转到对方连着的那台。
+一台设备的信箱最多 1 万条，满了回 `mailboxFull` 错误；上线补发时一次发 500 条，确认得差不多了再发下一批。
+
+有几台服务器（主备切换期间）时，设备可能连在不同的实例上：消息照样存进共享的信箱，再用 PostgreSQL 的
+`LISTEN/NOTIFY` 通知对方连着的那台去推；在线状态、解除设备也这样转告。`transient` 消息只在同一台实例里转。

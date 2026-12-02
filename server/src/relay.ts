@@ -15,13 +15,25 @@
 //   { type: "presence", device, online }
 //   { type: "pong" } / { type: "error", code, id? }
 //
-// 可靠送达：每条消息都先存进离线信箱，对方在线就立刻推，收到 ack 才删；对方上线时补发没确认的。
-// 现在是单台服务器；以后多台时，用 PostgreSQL 的 LISTEN/NOTIFY 把消息转到对方连着的那台。
+// 可靠送达：每条消息都先存进离线信箱，对方在线就立刻推，收到 ack 才删；对方上线时补发没确认的
+// （一次最多 BACKLOG_PAGE 条，确认得差不多了再发下一批）。一台设备的信箱最多 MAILBOX_LIMIT 条，满了回
+// { type: "error", code: "mailboxFull", id }。
+//
+// 多个实例：设备可能连在不同的实例上（主备切换、发布时轮流重启）。消息照样先进共享的离线信箱，再通过
+// PostgreSQL 的 LISTEN/NOTIFY（见 PgBus）告诉别的实例"给某台设备来了消息"，对方连着的那台从信箱取出来推。
+// 在线状态、断开连接（解除设备、同一台设备在别处连上）也这样转告。transient 的消息不进信箱，只在同一实例里转。
 
-import type { WebSocket } from "ws";
+import pg from "pg";
+import type { RawData, WebSocket } from "ws";
+import { randomUUID } from "node:crypto";
 import { z } from "zod";
 
 import type { Device, Store } from "./store.js";
+
+/** 一台设备的离线信箱最多存多少条。正常使用远远到不了，防的是出错的客户端把数据库塞满。 */
+export const MAILBOX_LIMIT = 10_000;
+/** 连上时一次补发多少条。 */
+export const BACKLOG_PAGE = 500;
 
 const Incoming = z.discriminatedUnion("type", [
   z.object({
@@ -43,14 +55,108 @@ export interface PeerView {
   lastSeen: string;
 }
 
+/** 实例之间转告的事。 */
+export type BusEvent =
+  | { kind: "deliver"; to: string; id: string }
+  | { kind: "presence"; user: string; device: string; online: boolean }
+  | { kind: "disconnect"; device: string; code: number; reason: string };
+
+/** 实例之间的通知。只有一个实例时可以不给。 */
+export interface Bus {
+  publish(event: BusEvent): void;
+  subscribe(handler: (event: BusEvent) => void): void;
+  close(): void;
+}
+
+const CHANNEL = "duolo_relay";
+
+/** 用 PostgreSQL 的 LISTEN/NOTIFY 在实例之间转告。监听的连接断了自动重连。 */
+export class PgBus implements Bus {
+  private readonly instance = randomUUID();
+  private readonly handlers: ((event: BusEvent) => void)[] = [];
+  private client: pg.Client | null = null;
+  private closed = false;
+
+  constructor(
+    private readonly databaseUrl: string,
+    private readonly pool: pg.Pool,
+  ) {
+    void this.listen();
+  }
+
+  private async listen() {
+    while (!this.closed) {
+      const client = new pg.Client({ connectionString: this.databaseUrl });
+      try {
+        const ended = new Promise<void>((resolve) => {
+          client.on("end", resolve);
+          client.on("error", (err) => {
+            console.error("[bus]", err.message);
+            void client.end().catch(() => {});
+          });
+        });
+        client.on("notification", (message) => this.dispatch(message.payload));
+        await client.connect();
+        await client.query(`listen ${CHANNEL}`);
+        this.client = client;
+        if (this.closed) await client.end();
+        await ended;
+      } catch (err) {
+        console.error("[bus] cannot listen", (err as Error).message);
+        void client.end().catch(() => {});
+      }
+      this.client = null;
+      if (!this.closed) await new Promise((r) => setTimeout(r, 2000));
+    }
+  }
+
+  private dispatch(payload: string | undefined) {
+    let message: { from?: string; event?: BusEvent };
+    try {
+      message = JSON.parse(payload ?? "");
+    } catch {
+      return;
+    }
+    if (message.from === this.instance || !message.event) return;
+    for (const handler of this.handlers) handler(message.event);
+  }
+
+  publish(event: BusEvent) {
+    const payload = JSON.stringify({ from: this.instance, event });
+    void this.pool.query("select pg_notify($1, $2)", [CHANNEL, payload]).catch((err) => console.error("[bus]", err.message));
+  }
+
+  subscribe(handler: (event: BusEvent) => void) {
+    this.handlers.push(handler);
+  }
+
+  close() {
+    this.closed = true;
+    void this.client?.end().catch(() => {});
+  }
+}
+
+/** 一条连接：补发到哪儿了。 */
+interface Connection {
+  socket: WebSocket;
+  device: Device;
+  /** 补发了、还没确认的消息编号。 */
+  backlog: Set<string>;
+  /** 上一批补发是满的：信箱里可能还有，确认完再取。 */
+  more: boolean;
+}
+
 export class Hub {
   /** 在线设备的连接，每台设备一条（新连接顶掉旧的）。 */
-  private readonly sockets = new Map<string, { socket: WebSocket; device: Device }>();
+  private readonly sockets = new Map<string, Connection>();
 
   constructor(
     private readonly store: Store,
     private readonly maxMessageBytes: number,
-  ) {}
+    private readonly bus?: Bus,
+  ) {
+    bus?.subscribe((event) => void this.onBus(event).catch((err) => console.error("[relay]", err)));
+  }
 
   isOnline(deviceId: string) {
     return this.sockets.has(deviceId);
@@ -60,37 +166,81 @@ export class Hub {
     return { id: d.id, name: d.name, platform: d.platform, online: this.isOnline(d.id), lastSeen: d.lastSeen.toISOString() };
   }
 
-  /** 设备连上来了（身份已经验证过）。 */
-  async connect(socket: WebSocket, device: Device) {
+  /** 设备连上来了（身份已经验证过）。`early` 是验证身份期间已经收到的消息，按顺序先处理。 */
+  async connect(socket: WebSocket, device: Device, early: RawData[] = []) {
     this.sockets.get(device.id)?.socket.close(4000, "replaced");
-    this.sockets.set(device.id, { socket, device });
-    await this.store.touch(device.id);
-
-    socket.on("message", (data) => void this.onMessage(device, data.toString()).catch((err) => this.fail(socket, err)));
+    const conn: Connection = { socket, device, backlog: new Set(), more: false };
+    this.sockets.set(device.id, conn);
+    // 同一台设备连在别的实例上的旧连接也断开。
+    this.bus?.publish({ kind: "disconnect", device: device.id, code: 4000, reason: "replaced" });
+    // 先挂上处理函数：客户端连上就发的消息不能丢。
+    const handle = (data: RawData) => void this.onMessage(device, data.toString()).catch((err) => this.fail(socket, err));
+    socket.on("message", handle);
+    for (const data of early) handle(data);
     socket.on("close", () => {
       if (this.sockets.get(device.id)?.socket !== socket) return;
       this.sockets.delete(device.id);
       void this.store.touch(device.id);
       void this.broadcastPresence(device, false);
     });
-
+    await this.store.touch(device.id);
     const peers = (await this.store.devicesOf(device.userId)).filter((d) => d.id !== device.id);
     send(socket, { type: "hello", device: this.peerView(device), peers: peers.map((p) => this.peerView(p)) });
     await this.broadcastPresence(device, true);
     // 补发离线期间没确认的消息。
-    for (const e of await this.store.pendingFor(device.id)) {
-      send(socket, { type: "message", id: e.id, from: e.from, body: e.body, at: e.createdAt.toISOString() });
+    await this.sendBacklog(conn);
+  }
+
+  /** 补发信箱里还没确认、这条连接也还没发过的消息。 */
+  private async sendBacklog(conn: Connection) {
+    const pending = await this.store.pendingFor(conn.device.id, BACKLOG_PAGE);
+    conn.more = pending.length >= BACKLOG_PAGE;
+    for (const e of pending) {
+      if (conn.backlog.has(e.id)) continue;
+      conn.backlog.add(e.id);
+      send(conn.socket, { type: "message", id: e.id, from: e.from, body: e.body, at: e.createdAt.toISOString() });
     }
   }
 
-  /** 设备被解除（或退出登录）：断开它的连接。 */
+  /** 设备被解除（或退出登录）：断开它的连接，连在别的实例上的也断开。 */
   disconnect(deviceId: string) {
     this.sockets.get(deviceId)?.socket.close(4401, "unlinked");
+    this.bus?.publish({ kind: "disconnect", device: deviceId, code: 4401, reason: "unlinked" });
+  }
+
+  private async onBus(event: BusEvent) {
+    switch (event.kind) {
+      case "deliver": {
+        const conn = this.sockets.get(event.to);
+        if (!conn) return;
+        const e = await this.store.message(event.to, event.id);
+        if (e) send(conn.socket, { type: "message", id: e.id, from: e.from, body: e.body, at: e.createdAt.toISOString() });
+        return;
+      }
+      case "presence":
+        // 设备换到了这台实例上：别处旧连接断开的"离线"不算数。
+        if (!event.online && this.sockets.has(event.device)) return;
+        for (const conn of this.sockets.values()) {
+          if (conn.device.userId === event.user && conn.device.id !== event.device) {
+            send(conn.socket, { type: "presence", device: event.device, online: event.online });
+          }
+        }
+        return;
+      case "disconnect": {
+        const conn = this.sockets.get(event.device);
+        if (!conn) return;
+        // 被别处的新连接顶掉：先摘掉，关闭时不再广播"离线"（它在别处在线）。
+        if (event.code === 4000) this.sockets.delete(event.device);
+        conn.socket.close(event.code, event.reason);
+        return;
+      }
+    }
   }
 
   private async onMessage(device: Device, raw: string) {
-    const socket = this.sockets.get(device.id)?.socket;
-    if (!socket) return;
+    const conn = this.sockets.get(device.id);
+    if (!conn) return;
+    const socket = conn.socket;
     let parsed: z.infer<typeof Incoming>;
     try {
       parsed = Incoming.parse(JSON.parse(raw));
@@ -100,8 +250,15 @@ export class Hub {
     switch (parsed.type) {
       case "ping":
         return send(socket, { type: "pong" });
-      case "ack":
-        return this.store.ack(device.id, parsed.ids);
+      case "ack": {
+        await this.store.ack(device.id, parsed.ids);
+        for (const id of parsed.ids) conn.backlog.delete(id);
+        // 上一批补发确认得差不多了，再取下一批。
+        if (conn.more && conn.backlog.size < BACKLOG_PAGE / 5 && this.sockets.get(device.id) === conn) {
+          await this.sendBacklog(conn);
+        }
+        return;
+      }
       case "send": {
         const { to, id, body } = parsed;
         if (Buffer.byteLength(body) > this.maxMessageBytes) return send(socket, { type: "error", code: "tooLarge", id });
@@ -113,11 +270,14 @@ export class Hub {
           send(online.socket, { type: "message", id, from: device.id, body, at: new Date().toISOString(), transient: true });
           return;
         }
+        if ((await this.store.pendingCount(to)) >= MAILBOX_LIMIT) return send(socket, { type: "error", code: "mailboxFull", id });
         const at = await this.store.putMessage({ id, from: device.id, to, body });
         send(socket, { type: "sent", id });
         // 重复发送的同一条消息不再推第二次。
+        if (!at) return;
         const online = this.sockets.get(to);
-        if (at && online) send(online.socket, { type: "message", id, from: device.id, body, at: at.toISOString() });
+        if (online) send(online.socket, { type: "message", id, from: device.id, body, at: at.toISOString() });
+        else this.bus?.publish({ kind: "deliver", to, id });
         return;
       }
     }
@@ -128,6 +288,7 @@ export class Hub {
       const conn = this.sockets.get(peer.id);
       if (conn && peer.id !== device.id) send(conn.socket, { type: "presence", device: device.id, online });
     }
+    this.bus?.publish({ kind: "presence", user: device.userId, device: device.id, online });
   }
 
   private fail(socket: WebSocket, err: unknown) {

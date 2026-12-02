@@ -231,6 +231,8 @@ export async function serveVoice(client: WebSocket, user: VoiceUser, config: Voi
   };
   const sendAudio = (chunk: Buffer) => {
     if (stopped || done) return;
+    // 一次最多这么长：豆包还没连上、声音先攒在内存里时也一样算，不能无限攒。
+    if (audioBytes >= MAX_SESSION_SECONDS * BYTES_PER_SECOND) return stop();
     audioBytes += chunk.byteLength;
     if (upstream?.readyState !== WebSocket.OPEN) {
       pending.push(chunk);

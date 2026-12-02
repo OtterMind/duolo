@@ -240,6 +240,11 @@ xterm.js 画面 ◀─ Channel（原始字节）◀─ Session::attach ◀─┤
 
 连接的「Agent 权限」一页设置权限：「项目里的任务默认」对所有没单独设过的任务生效（包括以后新建的），默认是不能用；每个任务也可以单独设为不能用、只读或可读写，或恢复默认。权限记在 `state.json`（连接的 `default_access`、任务的 `databases`），重启后仍然有效，撤销影响后续请求。能用数据库的任务在标题栏显示数据库图标，点开就是这个任务的权限；从任务的右键菜单打开「数据库」也一样。数据库用户本身的权限仍然生效。查询返回给 Agent 的数据可能进入该 Agent 的模型上下文，给生产库授权时可以选用只读数据库账号。
 
+「只读」由 Duolo 把查询放进只读事务（SQLite 用只读方式打开并拦下 `ATTACH`、`PRAGMA`、扩展）、并要求查询返回结果列来保证，挡得住误操作，
+但不是数据库的权限边界：只读事务里仍能调用有副作用的函数（例如 PostgreSQL 的 `pg_terminate_backend`）；Agent 和 Duolo 以同一个用户运行，
+在没有按程序区分访问的凭据库上（Linux 的 Secret Service）也能直接读出密码，项目里的 `.env` 通常也写着连接串。
+真正要防住 Agent 改数据时，给这个连接配一个只有只读权限的数据库账号。
+
 - 桌面编辑器和任务工具共用 `duolo-db` 的执行入口。驱动目录在 `duolo_core::database::DRIVERS`，SQLite 使用 rusqlite，PostgreSQL 使用 postgres，MySQL 与 MariaDB 共用 SQLx 的 MySQL 驱动。扩展驱动时需实现连接参数、结构查询和执行，并通过同一组权限和结果测试。
 - 桌面进程在回环地址接受带会话令牌的请求。每次请求检查写代码的 Agent 是否仍在运行、任务所属项目及当前授权，在引擎锁外获取凭据并执行 SQL。
 - 支持 MCP 的插件可提供 `db_list_connections`、`db_describe`、`db_query`、`db_execute`。写代码的 Agent 也可以调用 `duolo db list`，然后用 `duolo db schema <连接ID>` 查看表，用 `duolo db query <连接ID> 'SELECT $1::int' --params '[42]'` 查询 PostgreSQL。SQLite 可用 `SELECT ?1`，MySQL 和 MariaDB 用 `SELECT ?`，每个问号绑定一个值。手机通过原有任务对话使用桌面 Agent 的授权，连接配置和 SQL 编辑器位于桌面端。

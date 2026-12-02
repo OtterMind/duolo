@@ -431,24 +431,42 @@ function paintInputBlock(entry: Entry) {
     entry.blockListeners.forEach((listener) => listener());
   }
 
-  const key = found ? `${top}:${bottom}:${term.cols}` : "";
+  const runs = found ? Array.from({ length: bottom - top - 1 }, (_, i) => plainRuns(term, top + 1 + i)) : [];
+  const key = found ? `${top}:${bottom}:${term.cols}:${JSON.stringify(runs)}` : "";
   if (key === entry.input.key) return;
   entry.input.decorations.forEach((d) => d.dispose());
   entry.input = { key, decorations: [] };
   if (!found) return;
-  for (let y = top; y <= bottom; y++) {
+  const add = (y: number, options: { x?: number; width: number; foregroundColor?: string; backgroundColor?: string }) => {
     const marker = term.registerMarker(y - cursor);
-    const rule = y === top || y === bottom;
-    // 横线染成输入块的颜色藏起来；输入行铺上同样的底色，透明背景上的字形渲染才不会带出黑底。
-    const decoration =
-      marker &&
-      term.registerDecoration(
-        rule
-          ? { marker, width: term.cols, foregroundColor: INPUT_BG }
-          : { marker, width: term.cols, backgroundColor: INPUT_BG },
-      );
+    const decoration = marker && term.registerDecoration({ marker, ...options });
     if (decoration) entry.input.decorations.push(decoration);
+  };
+  // 横线染成输入块的颜色藏起来。
+  add(top, { width: term.cols, foregroundColor: INPUT_BG });
+  add(bottom, { width: term.cols, foregroundColor: INPUT_BG });
+  // 中间的行铺上同样的底色，透明背景上的字形渲染才不会带出黑底。只铺默认背景的格子：装饰的底色会盖掉格子
+  // 自己的背景色，Claude Code 选择题上的标签（蓝底黑字）就只剩黑字了。
+  runs.forEach((row, i) => row.forEach(([x, width]) => add(top + 1 + i, { x, width, backgroundColor: INPUT_BG })));
+}
+
+/** 一行里用默认背景的几段（开始的列、列数）。有自己背景色的格子、反色显示的格子不算。 */
+function plainRuns(term: Terminal, y: number): [number, number][] {
+  const buf = term.buffer.active;
+  const line = buf.getLine(y);
+  if (!line) return [[0, term.cols]];
+  const cell = buf.getNullCell();
+  const runs: [number, number][] = [];
+  let start = -1;
+  for (let x = 0; x <= term.cols; x++) {
+    const plain = x < term.cols && (!line.getCell(x, cell) || (cell.isBgDefault() && !cell.isInverse()));
+    if (plain && start < 0) start = x;
+    if (!plain && start >= 0) {
+      runs.push([start, x - start]);
+      start = -1;
+    }
   }
+  return runs;
 }
 
 /**

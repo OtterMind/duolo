@@ -244,7 +244,7 @@ final class VoiceSession {
 
     let input = VoiceInput()
     private(set) var visible = false
-    /// 读屏开始的：一直听，用面板上的按钮结束。
+    /// 点一下（或读屏）开始的：一直听，用面板上的按钮结束。
     private(set) var handsFree = false
     var target = Target.send
     private var finishing = false
@@ -312,15 +312,21 @@ final class VoiceSession {
     }
 }
 
-/// 按住说话：长按确认后开始录，松开发送，上滑先改，左滑取消。轻点一下不录，只提示要按住（读屏则一直听，用面板上的按钮结束）。
-struct HoldToTalk: View {
+/// 语音输入的按钮。点一下开始一直听，用面板上的按钮取消、先改或发送，手松开也不会发出去；
+/// 也可以按住说话：松开发送，上滑先改，左滑取消。
+struct VoiceButton: View {
     @Environment(AppModel.self) private var model
     /// 列表右下角的大圆按钮。
     var floating = false
     /// 说完的话；`edit` 为真时先放进输入框。
     let done: (_ text: String, _ edit: Bool) -> Void
 
-    @State private var tip = false
+    /// 点一下：开始一直听。
+    private func listen() {
+        guard !model.voice.visible else { return }
+        model.voice.begin(model, done: done)
+        model.voice.keepListening()
+    }
 
     var body: some View {
         Icon("mic", size: 22)
@@ -330,10 +336,9 @@ struct HoldToTalk: View {
             .contentShape(Circle())
             .overlay {
                 VoicePress(
-                    tap: { withAnimation { tip = true } },
+                    tap: listen,
                     begin: {
                         guard !model.voice.visible else { return false }
-                        tip = false
                         model.voice.begin(model, done: done)
                         return model.voice.visible
                     },
@@ -347,35 +352,14 @@ struct HoldToTalk: View {
                 )
                 .accessibilityHidden(true)
             }
-            .overlay(alignment: floating ? .topTrailing : .top) {
-                if tip {
-                    Text(model.t("mobile.voice.hint"))
-                        .font(.app(14, relativeTo: .subheadline)).foregroundStyle(Palette.text).fixedSize()
-                        .padding(.horizontal, 12).padding(.vertical, 8)
-                        .background(Palette.raised, in: .capsule)
-                        .shadow(color: .black.opacity(0.15), radius: 8, y: 2)
-                        .offset(y: -48)
-                        .transition(.opacity)
-                        .allowsHitTesting(false)
-                }
-            }
-            .task(id: tip) {
-                guard tip else { return }
-                try? await Task.sleep(for: .seconds(1.5))
-                withAnimation { tip = false }
-            }
             .accessibilityElement()
-            .accessibilityLabel(model.t("mobile.voice.hold"))
+            .accessibilityLabel(model.t("mobile.voice.input"))
             .accessibilityAddTraits(.isButton)
-            .accessibilityAction {
-                guard !model.voice.visible else { return }
-                model.voice.begin(model, done: done)
-                model.voice.keepListening()
-            }
+            .accessibilityAction { listen() }
     }
 }
 
-/// 由系统判定长按：轻点、开始长按前滑动、系统中断都不能触发发送。
+/// 由系统区分轻点和长按：轻点只开始听，开始长按前滑动、系统中断都不能触发发送。
 private struct VoicePress: UIViewRepresentable {
     let tap: () -> Void
     let begin: () -> Bool
@@ -491,9 +475,10 @@ struct VoiceOverlay: View {
         let t = model.t
         return HStack(spacing: 12) {
             IconButton(icon: "x", label: t("common.cancel")) { finish(.cancel) }
-            Spacer()
+            LevelBars(level: voice.level, color: Palette.green)
             clock
-            IconButton(icon: "pencil", label: t("mobile.voice.releaseEdit")) { finish(.edit) }
+            Spacer()
+            IconButton(icon: "pencil", label: t("mobile.voice.edit")) { finish(.edit) }
             Button { finish(.send) } label: {
                 Icon("arrow-up", size: 24).foregroundStyle(Palette.onGreen).frame(width: 56, height: 56).background(Palette.green, in: .circle)
             }

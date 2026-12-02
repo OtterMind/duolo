@@ -53,7 +53,7 @@ struct NewTaskView: View {
                             .font(.app(14, relativeTo: .subheadline)).foregroundStyle(Palette.muted).frame(minHeight: 44).contentShape(Rectangle())
                         }
                         Spacer(minLength: 0)
-                        HoldToTalk { said, _ in prompt = prompt.isEmpty ? said : prompt + "\n" + said }.frame(width: 44, height: 44)
+                        VoiceButton { said, _ in prompt = prompt.isEmpty ? said : prompt + "\n" + said }.frame(width: 44, height: 44)
                     }
                     if expanded { options }
                     if !model.computerOnline {

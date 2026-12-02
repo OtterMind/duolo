@@ -298,7 +298,7 @@ struct Composer: View {
             TextField(t("mobile.composer"), text: $text, axis: .vertical)
                 .lineLimit(1...6).focused(focused).font(.app(16)).padding(.vertical, 14).padding(.leading, 20)
             if trimmed.isEmpty {
-                HoldToTalk { said, edit in
+                VoiceButton { said, edit in
                     if edit {
                         text = said
                         focused.wrappedValue = true

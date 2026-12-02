@@ -20,9 +20,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
-import androidx.compose.ui.window.Popup
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.height
 import androidx.compose.animation.core.tween
@@ -91,7 +88,7 @@ class VoiceSession(private val app: Application, private val http: OkHttpClient)
     var visible by mutableStateOf(false)
         private set
 
-    /** 读屏开始的：一直听，用面板上的按钮结束。 */
+    /** 点一下（或读屏）开始的：一直听，用面板上的按钮结束。 */
     var handsFree by mutableStateOf(false)
         private set
     var target by mutableStateOf(Target.Send)
@@ -190,7 +187,7 @@ class VoiceSession(private val app: Application, private val http: OkHttpClient)
     }
 
     /** 在后台线程上录音，每 100 毫秒一块放进 `pcm`；停下时关掉 `pcm`。 */
-    @SuppressLint("MissingPermission") // 开始前 HoldToTalk 已经确认过权限。
+    @SuppressLint("MissingPermission") // 开始前 VoiceButton 已经确认过权限。
     private fun record(pcm: Channel<ByteArray>) = scope.launch(Dispatchers.IO) {
         val chunk = RATE / 10 * 2
         val size = maxOf(AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT), chunk * 2)
@@ -295,20 +292,16 @@ class VoiceSession(private val app: Application, private val http: OkHttpClient)
     }
 }
 
-/** 按住说话：长按确认后开始录，松开发送，上滑先改，左滑取消。轻点一下不录，只提示要按住（读屏则一直听，用面板上的按钮结束）。 */
+/**
+ * 语音输入的按钮。点一下开始一直听，用面板上的按钮取消、先改或发送，手松开也不会发出去；
+ * 也可以按住说话：松开发送，上滑先改，左滑取消。
+ */
 @Composable
-fun HoldToTalk(modifier: Modifier = Modifier, floating: Boolean = false, done: (text: String, edit: Boolean) -> Unit) {
+fun VoiceButton(modifier: Modifier = Modifier, floating: Boolean = false, done: (text: String, edit: Boolean) -> Unit) {
     val model = LocalModel.current
     val voice = model.voice
     val haptics = LocalHapticFeedback.current
     val onDone by rememberUpdatedState(done)
-    var tip by remember { mutableStateOf(false) }
-    LaunchedEffect(tip) {
-        if (tip) {
-            delay(1_500)
-            tip = false
-        }
-    }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (!granted) model.problem = AppError("voicePermission")
     }
@@ -328,7 +321,7 @@ fun HoldToTalk(modifier: Modifier = Modifier, floating: Boolean = false, done: (
     Box(
         modifier.size(if (floating) 56.dp else 48.dp).clip(CircleShape).background(if (floating) palette.green else Color.Transparent)
             .semantics {
-                contentDescription = model.t("mobile.voice.hold")
+                contentDescription = model.t("mobile.voice.input")
                 role = Role.Button
                 onClick {
                     if (begin()) voice.keepListening()
@@ -340,7 +333,6 @@ fun HoldToTalk(modifier: Modifier = Modifier, floating: Boolean = false, done: (
                 val slop = 12.dp.toPx()
                 awaitEachGesture {
                     val down = awaitFirstDown()
-                    tip = false
                     // 长按前先让滚动手势接管；只有手指稳定停留才开麦。
                     val released = withTimeoutOrNull(HOLD_MS) {
                         do {
@@ -352,8 +344,9 @@ fun HoldToTalk(modifier: Modifier = Modifier, floating: Boolean = false, done: (
                         } while (change.pressed)
                         true
                     }
+                    // 点一下：开始一直听。
                     if (released != null) {
-                        tip = released
+                        if (released && begin()) voice.keepListening()
                         return@awaitEachGesture
                     }
                     if (!begin()) return@awaitEachGesture
@@ -386,18 +379,10 @@ fun HoldToTalk(modifier: Modifier = Modifier, floating: Boolean = false, done: (
         Alignment.Center,
     ) {
         Icon(R.drawable.ic_mic, size = 22.dp, tint = if (floating) palette.onGreen else palette.text)
-        if (tip) {
-            Popup(alignment = if (floating) Alignment.TopEnd else Alignment.TopCenter, offset = IntOffset(0, with(LocalDensity.current) { -48.dp.roundToPx() })) {
-                Label(
-                    model.t("mobile.voice.hint"), Modifier.clip(CircleShape).background(palette.raised).padding(horizontal = 12.dp, vertical = 8.dp),
-                    size = 14.sp, color = palette.text,
-                )
-            }
-        }
     }
 }
 
-/** 按住不到这么久就松开，算点了一下。 */
+/** 按住不到这么久就松开，算点了一下：开始一直听。 */
 private const val HOLD_MS = 300L
 
 /** 说话时的面板，从底部升起；背后的内容不压暗，边看边答。 */
@@ -441,9 +426,10 @@ private fun VoicePanel() {
                 Label(hint, size = 14.sp, weight = if (editing || cancelling) FontWeight.SemiBold else FontWeight.Normal, color = color)
             } else {
                 IconButton(R.drawable.ic_x, t("common.cancel")) { voice.finish(VoiceSession.Target.Cancel) }
-                Spacer(Modifier.weight(1f))
+                LevelBars(voice.level, palette.green)
                 Clock()
-                IconButton(R.drawable.ic_pencil, t("mobile.voice.releaseEdit")) { voice.finish(VoiceSession.Target.Edit) }
+                Spacer(Modifier.weight(1f))
+                IconButton(R.drawable.ic_pencil, t("mobile.voice.edit")) { voice.finish(VoiceSession.Target.Edit) }
                 Box(
                     Modifier.size(56.dp).clip(CircleShape).background(palette.green).clickable(role = Role.Button) { voice.finish(VoiceSession.Target.Send) }
                         .semantics { contentDescription = t("mobile.send") },

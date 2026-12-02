@@ -405,7 +405,7 @@ private fun Composer(text: String, change: (String) -> Unit, modifier: Modifier,
         }
         Box(Modifier.size(48.dp, 52.dp), Alignment.Center) {
             if (text.isBlank()) {
-                HoldToTalk { said, edit ->
+                VoiceButton { said, edit ->
                     if (edit) {
                         change(said)
                         focus.requestFocus()

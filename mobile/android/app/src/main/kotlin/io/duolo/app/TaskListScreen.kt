@@ -157,7 +157,7 @@ fun TaskListScreen(open: (Long) -> Unit, newTask: (String) -> Unit, addComputer:
             }
         }
         model.defaultProject?.let { target ->
-            HoldToTalk(Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(16.dp), floating = true) { text, edit ->
+            VoiceButton(Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(16.dp), floating = true) { text, edit ->
                 // 看全部时不知道要建在哪个项目，先打开新任务页确认。
                 if (edit || (project == null && model.projects.size > 1)) newTask(text) else model.submit(Command.CreateTask(target.id, text))
             }

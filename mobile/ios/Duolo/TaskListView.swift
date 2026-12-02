@@ -50,7 +50,7 @@ struct TaskListView: View {
             .navigationDestination(for: Int64.self) { TaskView(id: $0) }
             .overlay(alignment: .bottomTrailing) {
                 if let project = model.defaultProject {
-                    HoldToTalk(floating: true) { text, edit in
+                    VoiceButton(floating: true) { text, edit in
                         // 看全部时不知道要建在哪个项目，先打开新任务页确认。
                         if edit || (model.currentProject == nil && model.projects.count > 1) {
                             newTask = NewTask(text: text)

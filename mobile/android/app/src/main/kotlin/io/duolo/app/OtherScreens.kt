@@ -220,7 +220,7 @@ fun NewTaskScreen(initial: String, close: () -> Unit) {
                     )
                     Icon(R.drawable.ic_chevron_down, Modifier.rotate(if (expanded) 180f else 0f), 14.dp, palette.muted)
                 }
-                HoldToTalk { said, _ -> prompt = if (prompt.isEmpty()) said else "$prompt\n$said" }
+                VoiceButton { said, _ -> prompt = if (prompt.isEmpty()) said else "$prompt\n$said" }
             }
             if (expanded) {
                 HorizontalDivider(Modifier.padding(vertical = 8.dp), color = palette.line)

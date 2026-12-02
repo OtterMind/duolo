@@ -140,18 +140,27 @@ class VoiceSession(private val app: Application, private val http: OkHttpClient)
         val pcm = Channel<ByteArray>(Channel.UNLIMITED)
         recording = record(pcm)
         session = scope.launch {
-            val opened = try {
-                VoiceStream.open(route.first, route.second, hints, http)
-            } catch (e: AppError) {
-                if (finishing) {
-                    failure = e
-                    complete()
-                } else {
-                    end()
-                    problem(e)
+            var connected: VoiceStream? = null
+            while (connected == null) {
+                connected = try {
+                    VoiceStream.open(route.first, route.second, hints, http)
+                } catch (e: AppError) {
+                    // 网络慢或断了一下：还按着就接着连，声音一直攒着，连上后一起发。
+                    if (e.code == "voiceOffline" && !finishing && visible) {
+                        delay(RETRY_DELAY_MS)
+                        continue
+                    }
+                    if (finishing) {
+                        failure = e
+                        complete()
+                    } else {
+                        end()
+                        problem(e)
+                    }
+                    return@launch
                 }
-                return@launch
             }
+            val opened = connected
             // 连服务器的时候已经取消了。
             if (!visible) return@launch opened.cancel()
             stream = opened
@@ -263,6 +272,9 @@ class VoiceSession(private val app: Application, private val http: OkHttpClient)
 
     private companion object {
         const val RATE = 16_000
+
+        /** 还按着时连不上，隔多久再连。 */
+        const val RETRY_DELAY_MS = 1_000L
 
         /** 说完后等最终结果最长多久。 */
         const val FINAL_TIMEOUT_MS = 20_000L

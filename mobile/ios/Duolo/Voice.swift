@@ -36,8 +36,10 @@ final class VoiceInput {
 
     /// 说完后等最终结果最长多久。
     private static let finalTimeout: Duration = .seconds(20)
+    /// 还按着时连不上，隔多久再连。
+    private static let retryDelay: Duration = .seconds(1)
 
-    /// 麦克风开起来就返回，连服务器在后台进行；按着的时候连不上时调用 `failed`。
+    /// 麦克风开起来就返回，连服务器在后台进行；按着的时候遇到重连也解决不了的错误时调用 `failed`。
     func start(server: URL, token: String, hints: VoiceHints, failed: @escaping (AppError) -> Void) async throws {
         guard phase == .idle else { return }
         phase = .starting
@@ -72,19 +74,28 @@ final class VoiceInput {
 
     private func connect(server: URL, token: String, pcm: AsyncStream<Data>) async {
         let stream: VoiceStream
-        do {
-            stream = try await VoiceStream.open(server: server, token: token, hints: hints)
-        } catch {
-            guard phase == .listening, !Task.isCancelled else { return }
-            failure = error as? AppError ?? AppError("voiceOffline")
-            if stopping {
-                complete()
-            } else {
-                let failure = failure!
-                reset()
-                failed(failure)
+        while true {
+            do {
+                stream = try await VoiceStream.open(server: server, token: token, hints: hints)
+                break
+            } catch {
+                guard phase == .listening, !Task.isCancelled else { return }
+                let error = error as? AppError ?? AppError("voiceOffline")
+                // 网络慢或断了一下：还按着就接着连，声音一直攒着，连上后一起发。
+                if error.code == "voiceOffline", !stopping {
+                    try? await Task.sleep(for: Self.retryDelay)
+                    guard phase == .listening, !Task.isCancelled else { return }
+                    continue
+                }
+                failure = error
+                if stopping {
+                    complete()
+                } else {
+                    reset()
+                    failed(error)
+                }
+                return
             }
-            return
         }
         guard phase == .listening, !Task.isCancelled else {
             stream.cancel()

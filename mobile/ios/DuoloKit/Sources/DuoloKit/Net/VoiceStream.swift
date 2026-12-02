@@ -11,8 +11,8 @@ public final class VoiceStream: Sendable {
         case failed(AppError)
     }
 
-    /// 连服务器、等它说"可以"最长多久。
-    static let connectTimeout: Duration = .seconds(3)
+    /// 连服务器、等它说"可以"最长多久。手机没有本地识别可退，服务器在海外、走移动网络时几秒很常见，不能像电脑端那样只等 3 秒。
+    static let connectTimeout: Duration = .seconds(10)
     /// 服务器用这个关闭码表示登录凭据无效。
     static let closeUnauthorized = 4401
 

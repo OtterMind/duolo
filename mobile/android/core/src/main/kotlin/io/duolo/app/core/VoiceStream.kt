@@ -49,8 +49,8 @@ class VoiceStream private constructor(private val socket: WebSocket, val events:
     }
 
     companion object {
-        /** 连服务器、等它说"可以"最长多久。 */
-        private const val CONNECT_TIMEOUT_MS = 3_000L
+        /** 连服务器、等它说"可以"最长多久。手机没有本地识别可退，服务器在海外、走移动网络时几秒很常见，不能像电脑端那样只等 3 秒。 */
+        private const val CONNECT_TIMEOUT_MS = 10_000L
 
         /** 服务器用这个关闭码表示登录凭据无效。 */
         private const val CLOSE_UNAUTHORIZED = 4401

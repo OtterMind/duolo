@@ -1038,6 +1038,7 @@
   "db.connections": "Koneksi",
   "db.add": "Tambah koneksi",
   "db.parameterCount": "Jumlah nilai harus sama dengan jumlah parameter SQL.",
+  "db.queryNeedsRows": "Kueri hanya-baca harus mengembalikan baris. Gunakan Jalankan untuk pernyataan yang mengubah data atau pengaturan.",
   "db.driver": "Jenis basis data",
   "db.file": "Berkas basis data",
   "db.host": "Host",

@@ -2,7 +2,7 @@
 use anyhow::{ensure, Result};
 use chrono::{NaiveDate, NaiveDateTime};
 use duolo_core::database::{Action, Operation};
-use duolo_core::{t, UserError};
+use duolo_core::t;
 use futures_util::TryStreamExt;
 use serde_json::Value;
 use sqlx_core::{
@@ -55,9 +55,7 @@ async fn execute(conn: &mut MySqlConnection, database: &str, op: &Operation) -> 
     conn.execute("START TRANSACTION").await?;
     let (sql, params) = statement(op, TABLES, COLUMNS, Some(op.schema.as_deref().unwrap_or(database)));
     let stmt = conn.prepare(sql).await?;
-    if op.action == Action::Query && stmt.columns().is_empty() {
-        return Err(UserError::DatabaseAccess.into());
-    }
+    ensure!(op.action != Action::Query || !stmt.columns().is_empty(), "{}", t("db.queryNeedsRows"));
     ensure!(stmt.parameters() == Some(Either::Right(params.len())), "{}", t("db.parameterCount"));
     let mut q = stmt.query();
     for v in params {

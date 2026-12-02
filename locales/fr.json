@@ -1038,6 +1038,7 @@
   "db.connections": "Connexions",
   "db.add": "Ajouter une connexion",
   "db.parameterCount": "Le nombre de valeurs doit correspondre au nombre de paramètres SQL.",
+  "db.queryNeedsRows": "Une requête en lecture seule doit renvoyer des lignes. Utilisez « Exécuter » pour les instructions qui modifient des données ou des paramètres.",
   "db.driver": "Type de base de données",
   "db.file": "Fichier de base de données",
   "db.host": "Hôte",

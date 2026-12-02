@@ -1038,6 +1038,7 @@
   "db.connections": "連線",
   "db.add": "新增連線",
   "db.parameterCount": "傳入的值與 SQL 參數的數量必須一致。",
+  "db.queryNeedsRows": "唯讀查詢必須回傳結果。修改資料或設定的陳述式請用「執行」。",
   "db.driver": "資料庫類型",
   "db.file": "資料庫檔案",
   "db.host": "主機",

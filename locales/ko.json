@@ -1038,6 +1038,7 @@
   "db.connections": "연결",
   "db.add": "연결 추가",
   "db.parameterCount": "값의 개수가 SQL 매개변수의 개수와 일치해야 합니다.",
+  "db.queryNeedsRows": "읽기 전용 쿼리는 결과를 반환해야 합니다. 데이터나 설정을 바꾸는 문은 '실행'을 사용하세요.",
   "db.driver": "데이터베이스 종류",
   "db.file": "데이터베이스 파일",
   "db.host": "호스트",

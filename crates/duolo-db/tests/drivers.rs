@@ -68,6 +68,11 @@ fn postgres_server() {
     )
     .unwrap();
     assert_eq!(read.rows[0], ["123.4500", "-0.0010", "10000000000000000000", "NaN"].map(|s| Some(s.to_owned())));
+    // 只读查询必须返回结果列：只读事务挡不住 `COPY … TO` 这类副作用，`SET` 也会改掉连接的设置。
+    for sql in ["COPY (SELECT 1) TO STDOUT", "SET search_path TO public", "CHECKPOINT"] {
+        let err = run(&c, &password, &op(Action::Query, sql, vec![]), Access::Read).unwrap_err();
+        assert!(format!("{err:#}").contains("must return rows"), "{sql}: {err:#}");
+    }
 }
 
 fn sqlite_fixture() -> (tempfile::TempDir, Connection) {
@@ -344,6 +349,9 @@ fn mysql_family_server() {
     let read = |sql, params| run(&c, &password, &op(Action::Query, sql, params), Access::Read).unwrap();
     let types = read("SELECT CAST(-7 AS SIGNED), CAST(18446744073709551615 AS UNSIGNED), CAST(12.340 AS DECIMAL(8,3)), CAST('2026-02-01' AS DATE), x'00FF'", vec![]);
     assert_eq!(types.rows[0], ["-7", "18446744073709551615", "12.340", "2026-02-01", "0x00ff"].map(|v| Some(v.into())));
+    // 只读查询必须返回结果列（`SET`、`DO` 这类不返回的也会改东西）。
+    let err = run(&c, &password, &op(Action::Query, "SET @duolo = 1", vec![]), Access::Read).unwrap_err();
+    assert!(format!("{err:#}").contains("must return rows"), "{err:#}");
     let empty = read("SELECT 1 AS n WHERE 1=0", vec![]);
     assert_eq!(empty.columns, ["n"]);
     assert!(empty.rows.is_empty());

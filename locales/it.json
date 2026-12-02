@@ -1038,6 +1038,7 @@
   "db.connections": "Connessioni",
   "db.add": "Aggiungi connessione",
   "db.parameterCount": "Il numero di valori deve corrispondere al numero di parametri SQL.",
+  "db.queryNeedsRows": "Una query di sola lettura deve restituire righe. Usa «Esegui» per le istruzioni che modificano dati o impostazioni.",
   "db.driver": "Tipo di database",
   "db.file": "File del database",
   "db.host": "Host",

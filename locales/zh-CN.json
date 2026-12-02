@@ -1038,6 +1038,7 @@
   "db.connections": "连接",
   "db.add": "添加连接",
   "db.parameterCount": "传入的值与 SQL 参数的数量必须一致。",
+  "db.queryNeedsRows": "只读查询必须返回结果。修改数据或设置的语句请用“执行”。",
   "db.driver": "数据库类型",
   "db.file": "数据库文件",
   "db.host": "主机",

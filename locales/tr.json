@@ -1038,6 +1038,7 @@
   "db.connections": "Bağlantılar",
   "db.add": "Bağlantı ekle",
   "db.parameterCount": "Değer sayısı SQL parametrelerinin sayısıyla eşleşmelidir.",
+  "db.queryNeedsRows": "Salt okunur bir sorgu satır döndürmelidir. Verileri veya ayarları değiştiren ifadeler için “Çalıştır”ı kullanın.",
   "db.driver": "Veritabanı türü",
   "db.file": "Veritabanı dosyası",
   "db.host": "Sunucu",

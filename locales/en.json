@@ -1038,6 +1038,7 @@
   "db.connections": "Connections",
   "db.add": "Add connection",
   "db.parameterCount": "The number of values must match the SQL parameters.",
+  "db.queryNeedsRows": "A read-only query must return rows. Use Execute for statements that change data or settings.",
   "db.driver": "Database type",
   "db.file": "Database file",
   "db.host": "Host",

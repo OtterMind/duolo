@@ -1038,6 +1038,7 @@
   "db.connections": "接続",
   "db.add": "接続を追加",
   "db.parameterCount": "値の数を SQL パラメーターの数に合わせてください。",
+  "db.queryNeedsRows": "読み取り専用クエリは結果を返す必要があります。データや設定を変更する文は「実行」を使ってください。",
   "db.driver": "データベースの種類",
   "db.file": "データベースファイル",
   "db.host": "ホスト",

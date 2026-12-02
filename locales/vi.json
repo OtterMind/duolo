@@ -1038,6 +1038,7 @@
   "db.connections": "Kết nối",
   "db.add": "Thêm kết nối",
   "db.parameterCount": "Số lượng giá trị phải khớp với số tham số SQL.",
+  "db.queryNeedsRows": "Truy vấn chỉ đọc phải trả về hàng. Dùng “Thực thi” cho câu lệnh thay đổi dữ liệu hoặc cài đặt.",
   "db.driver": "Loại cơ sở dữ liệu",
   "db.file": "Tệp cơ sở dữ liệu",
   "db.host": "Máy chủ",

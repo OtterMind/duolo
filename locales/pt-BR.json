@@ -1038,6 +1038,7 @@
   "db.connections": "Conexões",
   "db.add": "Adicionar conexão",
   "db.parameterCount": "O número de valores deve corresponder ao número de parâmetros SQL.",
+  "db.queryNeedsRows": "Uma consulta somente leitura precisa retornar linhas. Use “Executar” para instruções que alteram dados ou configurações.",
   "db.driver": "Tipo de banco",
   "db.file": "Arquivo do banco",
   "db.host": "Servidor",

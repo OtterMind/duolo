@@ -1038,6 +1038,7 @@
   "db.connections": "Verbindungen",
   "db.add": "Verbindung hinzufügen",
   "db.parameterCount": "Die Anzahl der Werte muss der Anzahl der SQL-Parameter entsprechen.",
+  "db.queryNeedsRows": "Eine schreibgeschützte Abfrage muss Zeilen zurückgeben. Verwende „Ausführen“ für Anweisungen, die Daten oder Einstellungen ändern.",
   "db.driver": "Datenbanktyp",
   "db.file": "Datenbankdatei",
   "db.host": "Host",

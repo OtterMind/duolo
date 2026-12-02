@@ -8,6 +8,9 @@ pub struct Connection {
     pub id: String,
     pub name: String,
     pub target: Target,
+    /// 项目里的任务默认能怎么用这个连接；任务自己设过的（[`crate::Task::databases`]）以任务的为准。旧数据里没有：不能用。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_access: Option<Access>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

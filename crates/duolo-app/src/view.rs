@@ -110,6 +110,8 @@ pub struct TaskView {
     pub permission: Option<Permission>,
     /// 直接在项目文件夹里运行（没有用 git）：没有分支，看改动、审阅、合并、分出新任务都用不了。
     pub in_place: bool,
+    /// Agent 能用的数据库连接有几个（只读或可读写）。
+    pub databases: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -553,6 +555,9 @@ fn task_view(engine: &mut Engine, task: &Task, project_root: &std::path::Path) -
         issue: task.issue.as_ref().map(Into::into),
         permission: task.permission,
         in_place: task.in_place,
+        databases: engine
+            .database_list(&task.project)
+            .map_or(0, |list| list.iter().filter(|c| engine.database_access(task.id, &c.id).is_some()).count()),
         review: task.review.as_ref().map(|r| ReviewView {
             finished_at: r.finished_at,
             ok: r.ok,

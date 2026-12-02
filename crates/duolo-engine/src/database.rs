@@ -1,4 +1,4 @@
-//! 数据库连接归项目所有，临时授权归任务所有，每个写代码的进程有独立的本地访问令牌。
+//! 数据库连接归项目所有，权限记在连接（项目里的任务默认）和任务（单独设的）上，每个写代码的进程有独立的本地访问令牌。
 use std::collections::HashMap;
 
 use anyhow::Result;
@@ -12,13 +12,11 @@ use crate::Engine;
 pub(crate) struct DatabaseAccess {
     port: Option<u16>,
     sessions: HashMap<AgentKey, String>,
-    grants: HashMap<(TaskId, String), Access>,
 }
 
 impl DatabaseAccess {
     pub(crate) fn forget(&mut self, task: TaskId) {
         self.sessions.retain(|k, _| k.task != task);
-        self.grants.retain(|(t, _), _| *t != task);
     }
 }
 
@@ -73,10 +71,11 @@ impl Engine {
         self.update(|s| {
             let p = s.projects.iter_mut().find(|p| p.id == *project).ok_or(UserError::ProjectNotFound)?;
             p.databases.retain(|c| c.id != id);
+            for task in s.tasks.iter_mut().filter(|t| t.project == *project) {
+                task.databases.remove(id);
+            }
             Ok(())
-        })?;
-        self.databases.grants.retain(|(_, c), _| c != id);
-        Ok(())
+        })
     }
 
     pub fn database_grant(
@@ -92,17 +91,41 @@ impl Engine {
         {
             return Err(UserError::DatabaseAccess.into());
         }
-        let key = (task, id);
-        if let Some(access) = access {
-            self.databases.grants.insert(key, access);
-        } else {
-            self.databases.grants.remove(&key);
-        }
-        Ok(())
+        self.update(|s| {
+            s.task_mut(task).ok_or(UserError::TaskNotFound)?.databases.insert(id, access);
+            Ok(())
+        })
     }
 
+    /// 任务不再单独设，跟着连接的默认权限走。
+    pub fn database_inherit(&mut self, task: TaskId, id: &str) -> Result<()> {
+        self.update(|s| {
+            s.task_mut(task).ok_or(UserError::TaskNotFound)?.databases.remove(id);
+            Ok(())
+        })
+    }
+
+    /// 项目里的任务默认能怎么用这个连接（单独设过的任务不受影响）。
+    pub fn database_default(&mut self, project: &ProjectId, id: &str, access: Option<Access>) -> Result<()> {
+        self.update(|s| {
+            let p = s.projects.iter_mut().find(|p| p.id == *project).ok_or(UserError::ProjectNotFound)?;
+            p.databases.iter_mut().find(|c| c.id == id).ok_or(UserError::DatabaseAccess)?.default_access = access;
+            Ok(())
+        })
+    }
+
+    /// 任务现在能怎么用这个连接：单独设过的按任务的，没设过的按连接的默认权限。
     pub fn database_access(&self, task: TaskId, id: &str) -> Option<Access> {
-        self.databases.grants.get(&(task, id.to_owned())).copied()
+        let task = self.state.task(task)?;
+        match task.databases.get(id) {
+            Some(access) => *access,
+            None => self.state.project(&task.project)?.databases.iter().find(|c| c.id == id)?.default_access,
+        }
+    }
+
+    /// 任务是不是单独设过这个连接的权限。
+    pub fn database_overridden(&self, task: TaskId, id: &str) -> bool {
+        self.state.task(task).is_some_and(|t| t.databases.contains_key(id))
     }
 }
 
@@ -126,6 +149,7 @@ mod tests {
             .save_database(
                 &project,
                 Connection {
+                    default_access: None,
                     id: id.clone(),
                     name: "Test".into(),
                     target: Target::Sqlite { path: dir.path().join("db") },
@@ -144,6 +168,19 @@ mod tests {
         assert_eq!(engine.database_access(first, &id), Some(Access::Read));
         engine.database_grant(&project, first, id.clone(), None).unwrap();
         assert_eq!(engine.database_access(first, &id), None);
+        // 项目里的任务默认只读；单独设成不让用的任务不受影响，恢复默认后跟着默认走。
+        engine.database_default(&project, &id, Some(Access::Read)).unwrap();
+        assert_eq!(engine.database_access(first, &id), None);
+        assert!(engine.database_overridden(first, &id));
+        engine.database_inherit(first, &id).unwrap();
+        assert_eq!(engine.database_access(first, &id), Some(Access::Read));
+        assert!(!engine.database_overridden(first, &id));
+        let third = engine.create_task(&project, "New task").unwrap();
+        assert_eq!(engine.database_access(third, &id), Some(Access::Read));
+        assert_eq!(engine.database_access(second, &id), None);
+        // 权限记在 state.json 里，重新打开还在。
+        let reopened = Engine::open(engine.paths().clone()).unwrap();
+        assert_eq!(reopened.database_access(third, &id), Some(Access::Read));
         engine.stop_agent(key);
         assert!(engine.database_task(&token).is_err());
         engine.start_agent(key).unwrap();

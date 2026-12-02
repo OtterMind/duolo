@@ -28,6 +28,7 @@ import { rememberSettingsTab } from "./SettingsDialog";
 import { UsageMeter } from "./UsageMeter";
 import { isMac, kbd, modKey } from "../lib/platform";
 import { beginPaneDrag } from "../lib/paneDrag";
+import { onDatabaseRequest } from "../lib/databaseDialog";
 
 interface Props {
   snap: Snapshot | null;
@@ -157,6 +158,16 @@ export function Sidebar(props: Props) {
   useEffect(() => {
     if (props.focusSearch) search.current?.focus();
   }, [props.focusSearch]);
+  // 任务标题栏上的数据库图标：打开任务所在项目的数据库窗口。
+  const allProjects = snap?.projects;
+  useEffect(
+    () =>
+      onDatabaseRequest((task) => {
+        const project = allProjects?.find((p) => p.tasks.some((t) => t.id === task));
+        if (project) setDatabase({ project: project.id, task });
+      }),
+    [allProjects],
+  );
 
   const needle = query.trim().toLowerCase();
   const matches = (task: Task) =>

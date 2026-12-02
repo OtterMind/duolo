@@ -3,6 +3,7 @@
 //! 这些类型会被序列化到 `state.json`，以后也会作为守护进程与客户端之间协议的基础，
 //! 所以字段只增不改，新增字段要带 `#[serde(default)]`。
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::path::PathBuf;
 
@@ -247,6 +248,9 @@ pub struct Task {
     /// 关闭任务时也不动这个文件夹。
     #[serde(default)]
     pub in_place: bool,
+    /// 单独给这个任务设的数据库权限：连接 id → 只读 / 可读写，`None` 是不让用。没设过的连接按连接的默认权限。
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub databases: BTreeMap<String, Option<crate::database::Access>>,
 }
 
 /// 任务来源的 GitHub issue：只记链接、编号和当时的标题，内容已经写进需求里。

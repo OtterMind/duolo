@@ -644,6 +644,7 @@ impl Engine {
             issue: opts.issue.clone(),
             permission: opts.permission,
             in_place: false,
+            databases: Default::default(),
         };
         Ok(NewTask { task, repo, like: None })
     }
@@ -683,6 +684,7 @@ impl Engine {
             issue: opts.issue.clone(),
             permission: opts.permission,
             in_place: true,
+            databases: Default::default(),
         };
         Ok(NewTask { task, repo: folder, like: None })
     }

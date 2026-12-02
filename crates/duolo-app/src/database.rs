@@ -60,7 +60,7 @@ pub fn add(state: &AppState, project: ProjectId, name: String, target: Target, p
         name => name.to_owned(),
     };
     let id = uuid::Uuid::new_v4().to_string();
-    let c = Connection { id: id.clone(), name, target };
+    let c = Connection { default_access: None, id: id.clone(), name, target };
     // 验证真实连接后才保存，保存失败时回收刚写入的密码。
     let probe = match c.target {
         Target::Sqlite { .. } => "SELECT count(*) FROM sqlite_schema",
@@ -333,7 +333,12 @@ args = ["-c", 'printf %s "$DUOLO_DB_SESSION" > session; exec cat', "agent"]
         engine
             .save_database(
                 &project,
-                Connection { id: id.clone(), name: "Local".into(), target: Target::Sqlite { path } },
+                Connection {
+                    default_access: None,
+                    id: id.clone(),
+                    name: "Local".into(),
+                    target: Target::Sqlite { path },
+                },
             )
             .unwrap();
         let socket = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
@@ -396,7 +401,8 @@ args = ["-c", 'printf %s "$DUOLO_DB_SESSION" > session; exec cat', "agent"]
         engine.lock().unwrap().database_grant(&project, task, id.clone(), Some(Access::Read)).unwrap();
         let mut reopened = Engine::open(Paths::at(&home)).unwrap();
         assert_eq!(reopened.database_list(&project).unwrap()[0].id, id);
-        assert_eq!(reopened.database_access(task, &id), None);
+        // 权限记在 state.json 里，重启后还在；访问令牌不保存，旧的作废。
+        assert_eq!(reopened.database_access(task, &id), Some(Access::Read));
         assert!(reopened.database_task(&token).is_err());
         assert!(!fs::read_to_string(home.join("state.json")).unwrap().contains(&token));
         // 可传入打好的桌面程序，验证实际随包分发的 MCP 入口经过本机协议读到 SQLite 的数据。

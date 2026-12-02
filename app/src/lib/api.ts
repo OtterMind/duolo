@@ -95,6 +95,8 @@ export interface Task {
   permission: Permission | null;
   /** 直接在项目文件夹里运行（没有用 git）：没有分支，看改动、审阅、合并、分出新任务都用不了。 */
   inPlace: boolean;
+  /** Agent 能用的数据库连接有几个。 */
+  databases: number;
 }
 
 /** 任务来源的 GitHub issue。 */
@@ -759,7 +761,10 @@ export type DatabaseTarget =
 export type DatabaseAccess = "read" | "write" | null;
 export interface DatabaseDriver { kind: DatabaseTarget["kind"]; name: string; defaultPort: number | null; parameter: string }
 export interface DatabaseFound { file: string; key: string; url: string }
-export interface DatabaseConnection { id: string; name: string; target: DatabaseTarget }
+/** `default_access`：项目里的任务默认能怎么用（存的字段名原样）。 */
+export interface DatabaseConnection { id: string; name: string; target: DatabaseTarget; default_access?: DatabaseAccess }
+/** 一个任务现在能怎么用某个连接；`overridden` 为假时跟着连接的默认权限。 */
+export interface DatabaseGrant { task: number; access: DatabaseAccess; overridden: boolean }
 export interface DatabaseOperation { action: "schema" | "query" | "execute"; table?: string; schema?: string; sql?: string; params?: unknown[] }
 export interface DatabaseResult { columns: string[]; rows: (string | null)[][]; affected: number | null; elapsedMs: number; truncated: boolean }
 export interface DatabaseRecord { task: number | null; time: number; sql: string; action: DatabaseOperation["action"]; success: boolean }
@@ -774,6 +779,11 @@ export const databaseApi = {
   grant: (project: string, task: number, id: string, access: DatabaseAccess) =>
     invoke<void>("database_grant", { project, task, id, access }),
   history: (project: string, id: string) => invoke<DatabaseRecord[]>("database_history", { project, id }),
+  grants: (project: string, id: string) => invoke<DatabaseGrant[]>("database_grants", { project, id }),
+  setDefault: (project: string, id: string, access: DatabaseAccess) =>
+    invoke<void>("database_default", { project, id, access }),
+  /** 任务不再单独设，跟着默认走。 */
+  inherit: (task: number, id: string) => invoke<void>("database_inherit", { task, id }),
   /** 项目的 `.env` 里写着的数据库地址。 */
   detect: (project: string) => invoke<DatabaseFound[]>("database_detect", { project }),
 };

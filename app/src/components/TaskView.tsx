@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ChevronDown,
+  Database,
   CircleDot,
   Columns2,
   Ellipsis,
@@ -34,6 +35,7 @@ import { Markdown } from "./Markdown";
 import { VoiceBar } from "./VoiceBar";
 import { isMac, kbd } from "../lib/platform";
 import { beginPaneDrag } from "../lib/paneDrag";
+import { openDatabaseFor } from "../lib/databaseDialog";
 import { requestShell, useShellRequests } from "../lib/shellPanel";
 import { PaneDivider } from "./PaneDivider";
 import { PermissionMenu, useLaunchSettings } from "./PermissionMenu";
@@ -163,6 +165,15 @@ export function TaskView(props: Props) {
           </button>
         )}
         <span className="grow" data-tauri-drag-region />
+        {task.databases > 0 && (
+          <button
+            className="icon-btn topbar-db"
+            title={t("db.topbar", { count: task.databases })}
+            onClick={() => openDatabaseFor(task.id)}
+          >
+            <Database size={15} strokeWidth={1.75} />
+          </button>
+        )}
         {agent.surface === "terminal" && agent.role === "writer" && agent.kind !== "shell" && (
           <TerminalPermission task={task} agent={agent} onConfirm={props.onConfirm} onError={onError} />
         )}

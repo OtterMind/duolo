@@ -1241,6 +1241,47 @@ pub fn database_grant(
     Ok(state.engine().database_grant(&ProjectId(project), TaskId(task), id, access)?)
 }
 
+/// 项目里每个任务现在能怎么用这个连接，以及是不是单独设过（没设过的跟着连接的默认权限）。
+#[tauri::command]
+pub fn database_grants(state: State<'_, AppState>, project: String, id: String) -> Res<Vec<DatabaseGrantView>> {
+    let engine = state.engine();
+    let project = ProjectId(project);
+    engine.database_list(&project)?.iter().find(|c| c.id == id).ok_or(UserError::DatabaseAccess)?;
+    Ok(engine
+        .state()
+        .tasks_of(&project)
+        .map(|t| DatabaseGrantView {
+            task: t.id.0,
+            access: engine.database_access(t.id, &id),
+            overridden: engine.database_overridden(t.id, &id),
+        })
+        .collect())
+}
+
+#[derive(Debug, serde::Serialize)]
+pub struct DatabaseGrantView {
+    task: u64,
+    access: Option<duolo_core::database::Access>,
+    overridden: bool,
+}
+
+/// 项目里的任务默认能怎么用这个连接。
+#[tauri::command]
+pub fn database_default(
+    state: State<'_, AppState>,
+    project: String,
+    id: String,
+    access: Option<duolo_core::database::Access>,
+) -> Res<()> {
+    Ok(state.engine().database_default(&ProjectId(project), &id, access)?)
+}
+
+/// 任务不再单独设这个连接的权限，跟着默认走。
+#[tauri::command]
+pub fn database_inherit(state: State<'_, AppState>, task: u64, id: String) -> Res<()> {
+    Ok(state.engine().database_inherit(TaskId(task), &id)?)
+}
+
 #[tauri::command]
 pub fn database_history(state: State<'_, AppState>, project: String, id: String) -> Res<Vec<crate::database::Record>> {
     crate::database::connection(&state, &ProjectId(project), &id)?;

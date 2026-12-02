@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Database, Eye, EyeOff, FileSearch, Plus, X } from "lucide-react";
+import { Database, Eye, EyeOff, FileSearch, History, Play, Plus, Search, Table2, Trash2, UserRound, X } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { errorMessage, useT } from "../i18n";
 import {
@@ -10,15 +10,17 @@ import {
   type DatabaseOperation,
   type DatabaseAccess,
   type DatabaseDriver,
-  type DatabaseRecord,
   type DatabaseFound,
+  type DatabaseGrant,
+  type DatabaseRecord,
   type DatabaseTarget,
   type Project,
 } from "../lib/api";
 import { useModalFocus } from "../lib/modal";
+import { kbd, modKey } from "../lib/platform";
 
-type Entry = [DatabaseConnection, DatabaseAccess];
-
+/** 项目的数据库窗口：左边是连接，右边添加连接或者看一个连接（Agent 权限、查询、表结构、执行记录）。
+ *  从任务打开时（`initialTask`）先看权限，这个任务排在最前面。 */
 export function DatabaseDialog({
   project,
   initialTask,
@@ -31,31 +33,27 @@ export function DatabaseDialog({
   const t = useT();
   const close = useRef<HTMLButtonElement>(null);
   useModalFocus(close);
-  const [task, setTask] = useState(initialTask);
   const [drivers, setDrivers] = useState<DatabaseDriver[]>([]);
-  const [loaded, setLoaded] = useState<{ task: number | null; revision: number } | null>(null);
-  const [entries, setEntries] = useState<Entry[]>([]);
+  const [entries, setEntries] = useState<DatabaseConnection[] | null>(null);
   const [selected, setSelected] = useState("");
   const [revision, refresh] = useState(0);
   const [adding, setAdding] = useState(false);
   const [error, setError] = useState("");
   useEffect(() => {
     let live = true;
-    db.list(project.id, task).then(
+    db.list(project.id, null).then(
       (list) => {
         if (!live) return;
-        setEntries(list);
-        setLoaded({ task, revision });
-        setSelected((id) => (list.some(([c]) => c.id === id) ? id : (list[0]?.[0].id ?? "")));
+        const connections = list.map(([c]) => c);
+        setEntries(connections);
+        setSelected((id) => (connections.some((c) => c.id === id) ? id : (connections[0]?.id ?? "")));
       },
-      (e) => {
-        if (live) setError(errorMessage(t, e));
-      },
+      (e) => live && setError(errorMessage(t, e)),
     );
     return () => {
       live = false;
     };
-  }, [project.id, task, revision, t]);
+  }, [project.id, revision, t]);
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
@@ -70,59 +68,54 @@ export function DatabaseDialog({
   useEffect(() => {
     let live = true;
     db.drivers().then(
-      (value) => {
-        if (live) setDrivers(value);
-      },
-      (e) => {
-        if (live) setError(errorMessage(t, e));
-      },
+      (value) => live && setDrivers(value),
+      (e) => live && setError(errorMessage(t, e)),
     );
     return () => {
       live = false;
     };
   }, [t]);
-  const entry = entries.find(([c]) => c.id === selected);
+  const entry = entries?.find((c) => c.id === selected);
+  const driverName = (c: DatabaseConnection) => drivers.find((d) => d.kind === c.target.kind)?.name ?? c.target.kind;
   return createPortal(
     <div className="scrim">
       <section role="dialog" aria-modal="true" aria-labelledby="database-title" className="dialog db-dialog">
         <header>
-          <Database size={18} />
+          <Database size={16} strokeWidth={1.75} />
           <h2 id="database-title">{t("db.title")}</h2>
-          <span>{project.name}</span>
-          <button
-            className="icon-btn"
-            ref={close}
-            onClick={onDone}
-            aria-label={t("common.collapse")}
-            title={t("common.collapse")}
-          >
+          <span className="db-project">{project.name}</span>
+          <button className="icon-btn" ref={close} onClick={onDone} aria-label={t("common.collapse")} title={t("common.collapse")}>
             <X size={16} />
           </button>
         </header>
         <div className="db-layout">
           <nav aria-label={t("db.connections")}>
-            <button className={`db-new${adding || !entries.length ? " selected" : ""}`} onClick={() => setAdding(true)}>
-              <Plus size={14} />
-              {t("db.add")}
-            </button>
-            {entries.map(([c]) => (
+            {entries?.map((c) => (
               <button
                 key={c.id}
-                className={!adding && selected === c.id ? "selected" : ""}
+                className={`db-conn${!adding && selected === c.id ? " selected" : ""}`}
                 onClick={() => {
                   setAdding(false);
                   setSelected(c.id);
                 }}
               >
-                <strong>{c.name}</strong>
-                <small>{drivers.find((driver) => driver.kind === c.target.kind)?.name}</small>
+                <strong className="ellipsis">{c.name}</strong>
+                <small className="ellipsis">{driverName(c)}</small>
               </button>
             ))}
+            <button className={`db-conn db-new${adding || entries?.length === 0 ? " selected" : ""}`} onClick={() => setAdding(true)}>
+              <Plus size={14} />
+              {t("db.add")}
+            </button>
           </nav>
           <main>
-            {error && <p role="alert">{error}</p>}
-            {!loaded || !drivers.length ? (
-              !error && <small>{t("common.pleaseWait")}</small>
+            {error && (
+              <p role="alert" className="db-error">
+                {error}
+              </p>
+            )}
+            {!entries || !drivers.length ? (
+              !error && <small className="db-hint">{t("common.pleaseWait")}</small>
             ) : adding || !entry ? (
               <Connect
                 drivers={drivers}
@@ -137,13 +130,12 @@ export function DatabaseDialog({
               />
             ) : (
               <Workbench
-                key={entry[0].id}
+                key={entry.id}
                 project={project}
-                entry={entry}
-                grantsReady={loaded.task === task && loaded.revision === revision}
-                task={task}
-                setTask={setTask}
-                refresh={() => refresh((v) => v + 1)}
+                connection={entry}
+                driver={driverName(entry)}
+                initialTask={initialTask}
+                onChanged={() => refresh((v) => v + 1)}
               />
             )}
           </main>
@@ -514,201 +506,456 @@ function Connect({
   );
 }
 
+type Tab = "access" | "query" | "schema" | "history";
+
+/** 一个连接：上面是名字和地址，下面分四页。 */
 function Workbench({
   project,
-  entry: [c, access],
-  grantsReady,
-  task,
-  setTask,
-  refresh,
+  connection: c,
+  driver,
+  initialTask,
+  onChanged,
 }: {
   project: Project;
-  entry: Entry;
-  grantsReady: boolean;
-  task: number | null;
-  setTask(id: number | null): void;
-  refresh(): void;
+  connection: DatabaseConnection;
+  driver: string;
+  initialTask: number | null;
+  onChanged(): void;
 }) {
   const t = useT();
+  const [tab, setTab] = useState<Tab>(initialTask !== null ? "access" : "query");
   const [sql, setSql] = useState("");
-  const [result, setResult] = useState<DatabaseResult | null>(null);
-  const [tables, setTables] = useState<DatabaseResult | null>(null);
-  const [history, setHistory] = useState<DatabaseRecord[] | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  /** 表结构页点"查看前 100 行"后，到查询页马上运行。 */
+  const [autoRun, setAutoRun] = useState(false);
   const [removing, setRemoving] = useState(false);
-  const perform = async (fn: () => Promise<void>) => {
-    setBusy(true);
-    setError("");
-    try {
-      await fn();
-    } catch (e) {
-      setError(errorMessage(t, e));
-    } finally {
-      setBusy(false);
-    }
-  };
-  const run = (op: DatabaseOperation) =>
-    perform(async () => {
-      const data = await db.run(project.id, c.id, op);
-      setHistory(null);
-      setResult(data);
-      if (op.action === "schema" && !op.table) setTables(data);
-    });
+  const [error, setError] = useState("");
+  const address =
+    c.target.kind === "sqlite" ? c.target.path : `${c.target.user}@${c.target.host}:${c.target.port}/${c.target.database}`;
+  const tabs: [Tab, string, typeof Database][] = [
+    ["access", t("db.tabAccess"), UserRound],
+    ["query", t("db.tabQuery"), Play],
+    ["schema", t("db.tabSchema"), Table2],
+    ["history", t("db.history"), History],
+  ];
   return (
     <div className="db-work">
-      <div className="db-line">
-        <h3>{c.name}</h3>
-        <button disabled={busy} onClick={() => setRemoving(!removing)}>
-          {t("project.removeAction")}
-        </button>
-      </div>
-      {removing && (
-        <div className="db-line">
-          <span>{t("db.removeNote")}</span>
-          <button
-            disabled={busy}
-            onClick={() =>
-              perform(async () => {
-                await db.remove(project.id, c.id);
-                refresh();
-              })
-            }
-          >
-            {t("project.removeAction")}
-          </button>
-          <button onClick={() => setRemoving(false)}>{t("common.cancel")}</button>
+      <div className="db-head">
+        <div className="grow">
+          <h3 className="ellipsis">{c.name}</h3>
+          <small className="db-address selectable" title={address}>
+            {driver} · {address}
+          </small>
         </div>
+        {removing ? (
+          <span className="db-remove">
+            <span>{t("db.removeNote")}</span>
+            <button className="btn small" onClick={() => setRemoving(false)}>
+              {t("common.cancel")}
+            </button>
+            <button
+              className="btn small primary danger"
+              onClick={() =>
+                void db.remove(project.id, c.id).then(onChanged, (e) => setError(errorMessage(t, e)))
+              }
+            >
+              {t("project.removeAction")}
+            </button>
+          </span>
+        ) : (
+          <button className="icon-btn" title={t("project.removeAction")} aria-label={t("project.removeAction")} onClick={() => setRemoving(true)}>
+            <Trash2 size={15} strokeWidth={1.75} />
+          </button>
+        )}
+      </div>
+      <div className="db-tabs" role="tablist">
+        {tabs.map(([id, label, Icon]) => (
+          <button key={id} role="tab" aria-selected={tab === id} className={tab === id ? "is-on" : ""} onClick={() => setTab(id)}>
+            <Icon size={13} strokeWidth={1.75} />
+            {label}
+          </button>
+        ))}
+      </div>
+      {error && (
+        <p role="alert" className="db-error">
+          {error}
+        </p>
       )}
-      <small className="selectable">
-        {c.target.kind === "sqlite"
-          ? c.target.path
-          : `${c.target.user}@${c.target.host}:${c.target.port}/${c.target.database}`}
-      </small>
-      <div className="db-line">
-        <label>
-          {t("db.task")}{" "}
-          <select value={task ?? ""} disabled={busy} onChange={(e) => setTask(Number(e.target.value) || null)}>
-            <option value="">—</option>
-            {project.tasks.map((v) => (
-              <option key={v.id} value={v.id}>
-                #{v.id} {v.title}
-              </option>
-            ))}
-          </select>
-        </label>
-        {task !== null && (
-          <select
-            aria-label={t("db.task")}
-            value={grantsReady ? (access ?? "") : ""}
-            disabled={busy || !grantsReady}
-            onChange={(e) => {
-              const next = (e.target.value || null) as DatabaseAccess;
-              void perform(async () => {
-                await db.grant(project.id, task, c.id, next);
-                refresh();
-              });
-            }}
-          >
-            <option value="">{t("db.noAccess")}</option>
-            <option value="read">{t("db.read")}</option>
-            <option value="write">{t("db.write")}</option>
-          </select>
-        )}
-      </div>
-      <div className="db-line">
-        <button disabled={busy} onClick={() => run({ action: "schema" })}>
-          {t("db.schema")}
-        </button>
-        {tables && (
-          <select
-            aria-label={t("db.schema")}
-            value=""
-            disabled={busy}
-            onChange={(e) => {
-              const row = tables.rows[Number(e.target.value)];
-              if (row) void run({ action: "schema", schema: row[0]!, table: row[1]! });
-            }}
-          >
-            <option value="" disabled>
-              {t("db.table")}
-            </option>
-            {tables.rows.map((r, i) => (
-              <option key={i} value={i}>
-                {r[0]}.{r[1]}
-              </option>
-            ))}
-          </select>
-        )}
+      {tab === "access" && <Access project={project} connection={c} first={initialTask} onChanged={onChanged} />}
+      {tab === "query" && (
+        <Query project={project.id} connection={c.id} sql={sql} setSql={setSql} autoRun={autoRun} onRan={() => setAutoRun(false)} />
+      )}
+      {tab === "schema" && (
+        <Schema
+          project={project.id}
+          connection={c}
+          onPreview={(text) => {
+            setSql(text);
+            setAutoRun(true);
+            setTab("query");
+          }}
+        />
+      )}
+      {tab === "history" && (
+        <HistoryList
+          project={project.id}
+          connection={c.id}
+          onPick={(text) => {
+            setSql(text);
+            setTab("query");
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+/** 不能用 / 只读 / 可读写，一排三个。 */
+function AccessPicker({ value, onChange, label }: { value: DatabaseAccess; onChange(a: DatabaseAccess): void; label: string }) {
+  const t = useT();
+  const options: [DatabaseAccess, string][] = [
+    [null, t("db.noAccess")],
+    ["read", t("db.read")],
+    ["write", t("db.write")],
+  ];
+  return (
+    <span className="db-access" role="radiogroup" aria-label={label}>
+      {options.map(([access, text]) => (
         <button
-          disabled={busy}
-          onClick={() => perform(async () => setHistory(await db.history(project.id, c.id)))}
+          key={text}
+          role="radio"
+          aria-checked={value === access}
+          className={value === access ? `is-on${access === "write" ? " is-write" : ""}` : ""}
+          onClick={() => value !== access && onChange(access)}
         >
-          {t("db.history")}
+          {text}
         </button>
+      ))}
+    </span>
+  );
+}
+
+/** Agent 权限：项目里的任务默认怎样，各个任务单独怎样。 */
+function Access({
+  project,
+  connection: c,
+  first,
+  onChanged,
+}: {
+  project: Project;
+  connection: DatabaseConnection;
+  first: number | null;
+  onChanged(): void;
+}) {
+  const t = useT();
+  const [grants, setGrants] = useState<DatabaseGrant[] | null>(null);
+  const [revision, refresh] = useState(0);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let live = true;
+    db.grants(project.id, c.id).then(
+      (list) => live && setGrants(list),
+      (e) => live && setError(errorMessage(t, e)),
+    );
+    return () => {
+      live = false;
+    };
+  }, [project.id, c.id, revision, t]);
+  const change = (work: Promise<void>) =>
+    work.then(
+      () => {
+        setError("");
+        refresh((v) => v + 1);
+        onChanged();
+      },
+      (e) => setError(errorMessage(t, e)),
+    );
+  // 从任务打开时那个任务排最前面，其余照侧边栏的顺序。
+  const tasks = [...project.tasks].sort((a, b) => Number(b.id === first) - Number(a.id === first));
+  return (
+    <div className="db-pane">
+      <p className="db-note">{t("db.aiNote")}</p>
+      <div className="db-card">
+        <div className="db-card-row">
+          <span className="grow">
+            {t("db.defaultAccess")}
+            <span className="db-hint">{t("db.defaultAccessHint")}</span>
+          </span>
+          <AccessPicker
+            label={t("db.defaultAccess")}
+            value={c.default_access ?? null}
+            onChange={(a) => void change(db.setDefault(project.id, c.id, a))}
+          />
+        </div>
       </div>
+      {error && (
+        <p role="alert" className="db-error">
+          {error}
+        </p>
+      )}
+      <div className="db-card">
+        {tasks.length === 0 && <div className="db-card-row db-hint">{t("db.noTasks")}</div>}
+        {tasks.map((task) => {
+          const grant = grants?.find((g) => g.task === task.id);
+          return (
+            <div key={task.id} className={`db-card-row${task.id === first ? " is-first" : ""}`}>
+              <span className="grow db-task ellipsis" title={task.title}>
+                <span className="db-task-id">#{task.id}</span> {task.untitled ? t("task.untitled") : task.title}
+              </span>
+              {grant && !grant.overridden && <span className="db-tag">{t("db.inherited")}</span>}
+              {grant?.overridden && (
+                <button className="link-btn" onClick={() => void change(db.inherit(task.id, c.id))}>
+                  {t("db.useDefault")}
+                </button>
+              )}
+              <AccessPicker
+                label={`#${task.id}`}
+                value={grant?.access ?? null}
+                onChange={(a) => void change(db.grant(project.id, task.id, c.id, a))}
+              />
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+/** 查询页：SQL 输入框，⌘↵ 运行只读查询；写入要点另一个按钮。 */
+function Query({
+  project,
+  connection,
+  sql,
+  setSql,
+  autoRun,
+  onRan,
+}: {
+  project: string;
+  connection: string;
+  sql: string;
+  setSql(sql: string): void;
+  autoRun: boolean;
+  onRan(): void;
+}) {
+  const t = useT();
+  const [result, setResult] = useState<DatabaseResult | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const editor = useRef<HTMLTextAreaElement>(null);
+  const run = useCallback(
+    async (action: "query" | "execute", text: string) => {
+      if (!text.trim()) return;
+      setBusy(true);
+      setError("");
+      try {
+        setResult(await db.run(project, connection, { action, sql: text }));
+      } catch (e) {
+        setResult(null);
+        setError(errorMessage(t, e));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [project, connection, t],
+  );
+  useEffect(() => {
+    if (autoRun) {
+      onRan();
+      void run("query", sql);
+    } else editor.current?.focus();
+    // 只在切到这一页时看一次。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  return (
+    <div className="db-pane db-query">
       <textarea
+        ref={editor}
         aria-label="SQL"
         className="db-sql"
         spellCheck={false}
-        placeholder="SELECT …"
+        placeholder={t("db.sqlPlaceholder", { keys: kbd("⌘↵") })}
         value={sql}
         onChange={(e) => setSql(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && modKey(e.nativeEvent)) {
+            e.preventDefault();
+            if (!busy) void run("query", sql);
+          }
+        }}
       />
-      <div className="db-line">
-        <button disabled={busy || !sql.trim()} onClick={() => run({ action: "query", sql })}>
+      <div className="db-actions">
+        <button className="btn primary" disabled={busy || !sql.trim()} onClick={() => void run("query", sql)}>
+          <Play size={13} strokeWidth={2} />
           {t("db.query")}
+          <kbd>{kbd("⌘↵")}</kbd>
         </button>
-        <button disabled={busy || !sql.trim()} onClick={() => run({ action: "execute", sql })}>
+        <button className="btn db-write-btn" disabled={busy || !sql.trim()} onClick={() => void run("execute", sql)}>
           {t("db.execute")}
         </button>
-        {busy && <small>{t("common.pleaseWait")}</small>}
-      </div>
-      {error && <p role="alert">{error}</p>}
-      {history ? (
-        <div className="db-grid">
-          {history.length === 0 && <small>0</small>}
-          {history.map((h, i) => (
-            <div key={i} className="db-record">
-              <small>
-                {new Date(h.time * 1000).toLocaleTimeString()} · {h.task ? `#${h.task}` : "Duolo"} ·{" "}
-                {h.success ? "✓" : "×"}
-              </small>
-              <code>{h.sql || t("db.schema")}</code>
-            </div>
-          ))}
-        </div>
-      ) : (
-        result && (
-          <>
-            <small>
+        <span className="grow" />
+        {busy ? (
+          <small className="db-hint">{t("common.pleaseWait")}</small>
+        ) : (
+          result && (
+            <small className="db-hint">
               {t("db.result", { count: result.rows.length, ms: result.elapsedMs })}
               {result.affected !== null && ` · ${t("db.affected", { count: result.affected })}`}
               {result.truncated && ` · ${t("db.limited")}`}
             </small>
-            <div className="db-grid selectable">
-              <table>
-                <thead>
-                  <tr>
-                    {result.columns.map((v, i) => (
-                      <th key={i}>{v}</th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {result.rows.map((r, i) => (
-                    <tr key={i}>
-                      {r.map((v, j) => (
-                        <td key={j}>{v === null ? <em>NULL</em> : v}</td>
-                      ))}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </>
-        )
+          )
+        )}
+      </div>
+      {error && (
+        <p role="alert" className="db-error">
+          {error}
+        </p>
       )}
+      {result ? <ResultTable result={result} /> : !error && <div className="db-empty">{t("db.emptyResult")}</div>}
+    </div>
+  );
+}
+
+/** 查询结果：表头固定，带行号，NULL 单独标出，长内容截断（悬停看全文）。 */
+function ResultTable({ result }: { result: DatabaseResult }) {
+  if (result.columns.length === 0) return null;
+  return (
+    <div className="db-grid selectable">
+      <table>
+        <thead>
+          <tr>
+            <th className="db-rownum" />
+            {result.columns.map((v, i) => (
+              <th key={i}>{v}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {result.rows.map((r, i) => (
+            <tr key={i}>
+              <td className="db-rownum">{i + 1}</td>
+              {r.map((v, j) => (
+                <td key={j} title={v ?? "NULL"}>
+                  {v === null ? <em>NULL</em> : v}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/** 表结构页：左边是表（可以筛选），右边是选中表的列。 */
+function Schema({
+  project,
+  connection: c,
+  onPreview,
+}: {
+  project: string;
+  connection: DatabaseConnection;
+  onPreview(sql: string): void;
+}) {
+  const t = useT();
+  const [tables, setTables] = useState<DatabaseResult | null>(null);
+  const [picked, setPicked] = useState<{ schema: string; table: string } | null>(null);
+  const [columns, setColumns] = useState<DatabaseResult | null>(null);
+  const [filter, setFilter] = useState("");
+  const [error, setError] = useState("");
+  const run = useCallback((op: DatabaseOperation) => db.run(project, c.id, op), [project, c.id]);
+  useEffect(() => {
+    run({ action: "schema" }).then(setTables, (e) => setError(errorMessage(t, e)));
+  }, [run, t]);
+  useEffect(() => {
+    if (!picked) return;
+    setColumns(null);
+    run({ action: "schema", ...picked }).then(setColumns, (e) => setError(errorMessage(t, e)));
+  }, [picked, run, t]);
+  const needle = filter.trim().toLowerCase();
+  const rows = useMemo(
+    () => (tables?.rows ?? []).filter((r) => !needle || `${r[0]}.${r[1]}`.toLowerCase().includes(needle)),
+    [tables, needle],
+  );
+  // 各家给名字加引号的写法不同；SQLite 的 main 和 PostgreSQL 的 public 不用写出来。
+  const quote = (name: string) =>
+    c.target.kind === "mysql" || c.target.kind === "mariadb" ? `\`${name.replace(/`/g, "``")}\`` : `"${name.replace(/"/g, '""')}"`;
+  const qualified = (p: { schema: string; table: string }) =>
+    ["main", "public", ""].includes(p.schema) ? quote(p.table) : `${quote(p.schema)}.${quote(p.table)}`;
+  return (
+    <div className="db-pane db-schema">
+      <div className="db-tables">
+        <label className="db-filter">
+          <Search size={13} strokeWidth={1.75} />
+          <input value={filter} placeholder={t("db.filterTables")} onChange={(e) => setFilter(e.target.value)} />
+        </label>
+        <div className="db-table-list">
+          {!tables && !error && <small className="db-hint">{t("common.pleaseWait")}</small>}
+          {rows.map((r) => {
+            const item = { schema: r[0] ?? "", table: r[1] ?? "" };
+            const on = picked?.schema === item.schema && picked.table === item.table;
+            return (
+              <button key={`${item.schema}.${item.table}`} className={on ? "is-on" : ""} onClick={() => setPicked(item)}>
+                <Table2 size={13} strokeWidth={1.75} />
+                <span className="ellipsis">
+                  {!["main", "public", ""].includes(item.schema) && <span className="dim">{item.schema}.</span>}
+                  {item.table}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+      <div className="db-columns">
+        {error && (
+          <p role="alert" className="db-error">
+            {error}
+          </p>
+        )}
+        {picked ? (
+          <>
+            <div className="db-actions">
+              <strong className="ellipsis grow">{picked.table}</strong>
+              <button className="btn small" onClick={() => onPreview(`SELECT * FROM ${qualified(picked)} LIMIT 100`)}>
+                <Play size={12} strokeWidth={2} />
+                {t("db.previewRows")}
+              </button>
+            </div>
+            {columns ? <ResultTable result={columns} /> : <small className="db-hint">{t("common.pleaseWait")}</small>}
+          </>
+        ) : (
+          <div className="db-empty">{t("db.pickTable")}</div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** 执行记录（只在这次打开 Duolo 期间）：谁执行的、成没成功，点一条放回查询页。 */
+function HistoryList({ project, connection, onPick }: { project: string; connection: string; onPick(sql: string): void }) {
+  const t = useT();
+  const [history, setHistory] = useState<DatabaseRecord[] | null>(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    db.history(project, connection).then(setHistory, (e) => setError(errorMessage(t, e)));
+  }, [project, connection, t]);
+  if (error)
+    return (
+      <p role="alert" className="db-error">
+        {error}
+      </p>
+    );
+  if (!history) return <small className="db-hint">{t("common.pleaseWait")}</small>;
+  if (history.length === 0) return <div className="db-empty">{t("db.noHistory")}</div>;
+  return (
+    <div className="db-pane db-history">
+      {history.map((h, i) => (
+        <button key={i} className="db-record" disabled={!h.sql} onClick={() => onPick(h.sql)}>
+          <span className="db-record-meta">
+            <span className={h.success ? "ok" : "bad"}>{h.success ? "✓" : "✕"}</span>
+            {new Date(h.time * 1000).toLocaleTimeString()} · {h.task ? `#${h.task}` : t("db.fromYou")}
+          </span>
+          <code>{h.sql || t("db.tabSchema")}</code>
+        </button>
+      ))}
     </div>
   );
 }

@@ -151,6 +151,30 @@ class BehaviorContractTest {
     }
 
     @Test
+    fun markdownBlocks() {
+        fun strings(list: List<String>) = JsonArray(list.map(::JsonPrimitive))
+        fun json(block: MarkdownBlock): JsonElement = when (block) {
+            is MarkdownBlock.Paragraph -> buildJsonObject { put("paragraph", block.text) }
+            is MarkdownBlock.Heading -> buildJsonObject { put("heading", block.text) }
+            is MarkdownBlock.Item -> buildJsonObject {
+                put("item", block.text)
+                put("marker", block.marker)
+            }
+            is MarkdownBlock.Code -> buildJsonObject { put("code", block.text) }
+            is MarkdownBlock.Table -> buildJsonObject {
+                put("table", buildJsonObject {
+                    put("header", strings(block.table.header))
+                    put("align", strings(block.table.alignments.map { it.name.lowercase() }))
+                    put("rows", JsonArray(block.table.rows.map(::strings)))
+                })
+            }
+        }
+        for (c in contract.at("markdown").jsonArray) {
+            assertEquals(c.at("name").string, c.at("blocks"), JsonArray(MarkdownBlocks.parse(c.at("in").string).map(::json)))
+        }
+    }
+
+    @Test
     fun rows() {
         for (c in contract.at("rows").jsonArray) {
             // 状态由电脑算好（Rust 的测试核对规则），这里核对分组和第二行。

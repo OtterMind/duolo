@@ -4,7 +4,7 @@ iOS（Swift / SwiftUI）和 Android（Kotlin / Compose）各用原生语言写�
 
 ```
 mobile/
-  contract/          三端共用的样例：wire.json（消息格式）、crypto.json（加密）、behavior.json（列表、时间线、配对链接、语言匹配）、
+  contract/          三端共用的样例：wire.json（消息格式）、crypto.json（加密）、behavior.json（列表、时间线、配对链接、语言匹配、Agent 的话怎么分块显示）、
                      localhost.json（打开电脑本机的网页）
   ios/DuoloKit/      核心（Swift 包，不依赖界面和第三方库）
   ios/Duolo/         界面（SwiftUI，iOS 17+）；工程由 XcodeGen 从 project.yml 生成

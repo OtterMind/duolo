@@ -2,6 +2,9 @@ package io.duolo.app
 
 import io.duolo.app.core.Command
 import io.duolo.app.core.Localizer
+import io.duolo.app.core.MarkdownBlock
+import io.duolo.app.core.MarkdownBlocks
+import io.duolo.app.core.MarkdownTable
 import io.duolo.app.core.OutboxItem
 import io.duolo.app.core.PromptOverview
 import io.duolo.app.core.TaskOverview
@@ -79,6 +82,8 @@ import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.layout.Layout
 import io.duolo.app.core.LocalhostTarget
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.text.SpanStyle
@@ -563,54 +568,7 @@ private fun StepsSheet(task: TaskOverview?, timeline: Timeline, close: () -> Uni
     }
 }
 
-private sealed interface Block {
-    data class Paragraph(val text: String) : Block
-    data class Heading(val text: String) : Block
-    data class Item(val text: String, val marker: String) : Block
-    data class Code(val text: String) : Block
-}
-
-private val headingLine = Regex("""#{1,6}\s+(.*)""")
-private val itemLine = Regex("""([-*+]|\d+[.)])\s+(.*)""")
 private val inlineMark = Regex("""\*\*(.+?)\*\*|`([^`]+)`|\[([^\]]+)]\(([^)]*)\)""")
-
-private fun parseMarkdown(markdown: String): List<Block> {
-    val blocks = mutableListOf<Block>()
-    val paragraph = mutableListOf<String>()
-    var code: MutableList<String>? = null
-    fun flush() {
-        if (paragraph.isNotEmpty()) blocks += Block.Paragraph(paragraph.joinToString("\n"))
-        paragraph.clear()
-    }
-    for (line in markdown.lines()) {
-        val trimmed = line.trim()
-        val lines = code
-        when {
-            trimmed.startsWith("```") -> if (lines != null) {
-                blocks += Block.Code(lines.joinToString("\n"))
-                code = null
-            } else {
-                flush()
-                code = mutableListOf()
-            }
-            lines != null -> lines += line
-            trimmed.isEmpty() -> flush()
-            headingLine.matches(trimmed) -> {
-                flush()
-                blocks += Block.Heading(headingLine.matchEntire(trimmed)!!.groupValues[1])
-            }
-            itemLine.matches(trimmed) -> {
-                flush()
-                val (marker, text) = itemLine.matchEntire(trimmed)!!.destructured
-                blocks += Block.Item(text, if (marker[0].isDigit()) marker else "•")
-            }
-            else -> paragraph += trimmed
-        }
-    }
-    code?.let { blocks += Block.Code(it.joinToString("\n")) }
-    flush()
-    return blocks
-}
 
 /** 本机地址做成能点的链接，点了在应用里打开（[LocalhostScreen]）。 */
 private class LocalLinks(val open: (LocalhostTarget) -> Unit, val style: TextLinkStyles)
@@ -647,10 +605,10 @@ private fun linked(text: String, links: LocalLinks?): AnnotatedString = buildAnn
     }
 }
 
-/** Agent 的话：段落、标题、列表、代码块。只做常见的格式，其余原样显示。 */
+/** Agent 的话：段落、标题、列表、代码块、表格（分块见 [MarkdownBlocks]）。只做常见的格式，其余原样显示。 */
 @Composable
 fun Markdown(markdown: String) {
-    val blocks = remember(markdown) { parseMarkdown(markdown) }
+    val blocks = remember(markdown) { MarkdownBlocks.parse(markdown) }
     val open = LocalOpenLocalhost.current
     val linkColor = palette.write
     val links = remember(open, linkColor) {
@@ -660,15 +618,74 @@ fun Markdown(markdown: String) {
     SelectionContainer {
         Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp)) {
             for (block in blocks) when (block) {
-                is Block.Paragraph -> Text(inline(block.text), color = palette.text, lineHeight = 26.sp)
-                is Block.Heading -> Text(inline(block.text), color = palette.text, fontWeight = FontWeight.SemiBold)
-                is Block.Item -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                is MarkdownBlock.Paragraph -> Text(inline(block.text), color = palette.text, lineHeight = 26.sp)
+                is MarkdownBlock.Heading -> Text(inline(block.text), color = palette.text, fontWeight = FontWeight.SemiBold)
+                is MarkdownBlock.Item -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Label(block.marker, Modifier.widthIn(min = 10.dp), color = palette.muted)
                     Text(inline(block.text), color = palette.text, lineHeight = 26.sp)
                 }
-                is Block.Code -> Box(Modifier.clip(RoundedCornerShape(10.dp)).background(palette.raised).horizontalScroll(rememberScrollState())) {
+                is MarkdownBlock.Table -> MarkdownTableView(block.table, ::inline)
+                is MarkdownBlock.Code -> Box(Modifier.clip(RoundedCornerShape(10.dp)).background(palette.raised).horizontalScroll(rememberScrollState())) {
                     Text(linked(block.text, links), Modifier.padding(12.dp), color = palette.text, fontFamily = FontFamily.Monospace, fontSize = 13.sp, lineHeight = 19.sp, softWrap = false)
                 }
+            }
+        }
+    }
+}
+
+/** 表格：宽了可以横着滑；格子之间 1dp 的缝露出底下的线色，当作表格线。 */
+@Composable
+private fun MarkdownTableView(table: MarkdownTable, inline: (String) -> AnnotatedString) {
+    @Composable
+    fun Cell(text: String, alignment: MarkdownTable.Alignment, header: Boolean) {
+        val align = when (alignment) {
+            MarkdownTable.Alignment.Center -> TextAlign.Center
+            MarkdownTable.Alignment.Right -> TextAlign.End
+            else -> TextAlign.Start
+        }
+        Text(
+            inline(text),
+            Modifier.background(if (header) palette.raised else palette.bg).padding(horizontal = 10.dp, vertical = 6.dp),
+            color = palette.text,
+            fontWeight = if (header) FontWeight.SemiBold else null,
+            textAlign = align,
+            lineHeight = 22.sp,
+        )
+    }
+    Box(Modifier.horizontalScroll(rememberScrollState())) {
+        TableLayout(
+            table.header.size,
+            Modifier.clip(RoundedCornerShape(8.dp)).background(palette.line).padding(1.dp),
+        ) {
+            table.header.forEachIndexed { column, text -> Cell(text, table.alignments[column], header = true) }
+            for (row in table.rows) row.forEachIndexed { column, text -> Cell(text, table.alignments[column], header = false) }
+        }
+    }
+}
+
+/** 表格的格子按行依次排：每列和这一列最宽的格子一样宽（最宽 240dp，再长折行），每行和这一行最高的格子一样高。 */
+@Composable
+private fun TableLayout(columns: Int, modifier: Modifier, content: @Composable () -> Unit) {
+    Layout(content, modifier) { cells, _ ->
+        val gap = 1.dp.roundToPx()
+        val maxColumn = 240.dp.roundToPx()
+        val widths = IntArray(columns)
+        cells.forEachIndexed { i, cell -> widths[i % columns] = maxOf(widths[i % columns], minOf(cell.maxIntrinsicWidth(Constraints.Infinity), maxColumn)) }
+        val rows = (cells.size + columns - 1) / columns
+        val heights = IntArray(rows)
+        cells.forEachIndexed { i, cell -> heights[i / columns] = maxOf(heights[i / columns], cell.minIntrinsicHeight(widths[i % columns])) }
+        val placeables = cells.mapIndexed { i, cell -> cell.measure(Constraints.fixed(widths[i % columns], heights[i / columns])) }
+        val width = widths.sum() + gap * maxOf(0, columns - 1)
+        val height = heights.sum() + gap * maxOf(0, rows - 1)
+        layout(width, height) {
+            var y = 0
+            for (row in 0 until rows) {
+                var x = 0
+                for (column in 0 until columns) {
+                    placeables.getOrNull(row * columns + column)?.place(x, y)
+                    x += widths[column] + gap
+                }
+                y += heights[row] + gap
             }
         }
     }

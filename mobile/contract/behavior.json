@@ -1,5 +1,5 @@
 {
-  "comment": "必须一致的行为。rows 的状态由 Rust（wire.rs 的 TaskState）测；手机端拿样例里的 state 测分组和第二行。Swift 和 Kotlin 的测试都读这一份。",
+  "comment": "必须一致的行为。rows 的状态由 Rust（wire.rs 的 TaskState）测；手机端拿样例里的 state 测分组和第二行。markdown 是 Agent 的话怎么分块（手机上显示用）。Swift 和 Kotlin 的测试都读这一份。",
   "preview": [
     { "in": "", "out": "" },
     { "in": "Done.", "out": "Done." },
@@ -159,5 +159,17 @@
         "body": "Issues: 2 · CI still uses Node 18."
       }
     ]
-  }
+  },
+  "markdown": [
+    { "name": "段落、标题、列表、代码块", "in": "## Summary\n\nFixed the **guard**.\nAlso tests.\n\n- one\n2. two\n```sh\n  pnpm test\n```", "blocks": [{"heading": "Summary"}, {"paragraph": "Fixed the **guard**.\nAlso tests."}, {"item": "one", "marker": "•"}, {"item": "two", "marker": "2."}, {"code": "  pnpm test"}] },
+    { "name": "没写完的代码块到结尾为止", "in": "```\na\n\nb", "blocks": [{"code": "a\n\nb"}] },
+    { "name": "表格：对齐、两头的竖线、少的格子补空、多的去掉", "in": "Changes:\n| File | Lines | Note |\n|:-----|------:|:----:|\n| `a.ts` | 12 | **new** |\n| b.ts | 3 |\n| c.ts | 1 | x | extra |\n\nDone.", "blocks": [{"paragraph": "Changes:"}, {"table": {"header": ["File", "Lines", "Note"], "align": ["left", "right", "center"], "rows": [["`a.ts`", "12", "**new**"], ["b.ts", "3", ""], ["c.ts", "1", "x"]]}}, {"paragraph": "Done."}] },
+    { "name": "两头不写竖线、格子里的 \\| 是竖线", "in": "Name | Value\n--- | ---\npipe | a \\| b", "blocks": [{"table": {"header": ["Name", "Value"], "align": ["none", "none"], "rows": [["pipe", "a | b"]]}}] },
+    { "name": "只有表头", "in": "| A |\n| - |", "blocks": [{"table": {"header": ["A"], "align": ["none"], "rows": []}}] },
+    { "name": "不带竖线的行结束表格", "in": "| A | B |\n|---|---|\n| 1 | 2 |\nAfter the table\n- item", "blocks": [{"table": {"header": ["A", "B"], "align": ["none", "none"], "rows": [["1", "2"]]}}, {"paragraph": "After the table"}, {"item": "item", "marker": "•"}] },
+    { "name": "列数和分隔行对不上的不是表格", "in": "| A | B |\n|---|\n| 1 | 2 |", "blocks": [{"paragraph": "| A | B |\n|---|\n| 1 | 2 |"}] },
+    { "name": "没有表头的分隔行、普通的横线不是表格", "in": "---\n\n|---|---|", "blocks": [{"paragraph": "---"}, {"paragraph": "|---|---|"}] },
+    { "name": "代码块里的表格照原样", "in": "```\n| A |\n|---|\n```", "blocks": [{"code": "| A |\n|---|"}] },
+    { "name": "表格后面紧跟代码块", "in": "| A |\n|---|\n| 1 |\n```\nx\n```", "blocks": [{"table": {"header": ["A"], "align": ["none"], "rows": [["1"]]}}, {"code": "x"}] }
+  ]
 }

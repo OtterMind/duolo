@@ -167,6 +167,27 @@ extension JSONValue {
         for c in contract["preview"].array { #expect(Excerpt.first(c["in"].string) == c["out"].string, "\(c["in"].string)") }
     }
 
+    @Test func markdownBlocks() {
+        let strings = { (list: [String]) in JSONValue.array(list.map(JSONValue.string)) }
+        func json(_ block: MarkdownBlock) -> JSONValue {
+            switch block {
+            case .paragraph(let text): .object(["paragraph": .string(text)])
+            case .heading(let text): .object(["heading": .string(text)])
+            case .item(let text, let marker): .object(["item": .string(text), "marker": .string(marker)])
+            case .code(let text): .object(["code": .string(text)])
+            case .table(let t):
+                .object(["table": .object([
+                    "header": strings(t.header),
+                    "align": strings(t.alignments.map(\.rawValue)),
+                    "rows": .array(t.rows.map(strings)),
+                ])])
+            }
+        }
+        for c in contract["markdown"].array {
+            #expect(JSONValue.array(MarkdownBlocks.parse(c["in"].string).map(json)) == c["blocks"], "\(c["name"].string)")
+        }
+    }
+
     @Test func rows() throws {
         for c in contract["rows"].array {
             // 状态由电脑算好（Rust 的测试核对规则），这里核对分组和第二行。

@@ -557,19 +557,12 @@ enum ReviewText {
     }
 }
 
-/// Agent 的话：段落、标题、列表、代码块。只做常见的格式，其余原样显示。
+/// Agent 的话：段落、标题、列表、代码块、表格（分块见 [`MarkdownBlocks`]）。只做常见的格式，其余原样显示。
 struct MarkdownText: View {
-    private enum Block: Hashable {
-        case paragraph(String)
-        case heading(String)
-        case item(String, marker: String)
-        case code(String)
-    }
-
-    private let blocks: [Block]
+    private let blocks: [MarkdownBlock]
 
     init(_ markdown: String) {
-        blocks = Self.parse(markdown)
+        blocks = MarkdownBlocks.parse(markdown)
     }
 
     var body: some View {
@@ -586,6 +579,7 @@ struct MarkdownText: View {
                 case .code(let text):
                     ScrollView(.horizontal, showsIndicators: false) { Text(Self.linked(AttributedString(text))).font(.code(13)).padding(12) }
                         .background(Palette.raised, in: .rect(cornerRadius: 10))
+                case .table(let table): tableView(table)
                 }
             }
         }
@@ -609,41 +603,84 @@ struct MarkdownText: View {
         return text
     }
 
-    private static func parse(_ markdown: String) -> [Block] {
-        var blocks: [Block] = []
-        var paragraph: [String] = []
-        var code: [String]?
-        func flush() {
-            if !paragraph.isEmpty { blocks.append(.paragraph(paragraph.joined(separator: "\n"))) }
-            paragraph = []
-        }
-        for line in markdown.components(separatedBy: .newlines) {
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            if trimmed.hasPrefix("```") {
-                if let lines = code {
-                    blocks.append(.code(lines.joined(separator: "\n")))
-                    code = nil
-                } else {
-                    flush()
-                    code = []
+    /// 表格：宽了可以横着滑；格子之间 1pt 的缝露出底下的线色，当作表格线。
+    private func tableView(_ table: MarkdownTable) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            TableLayout(columns: table.header.count) {
+                ForEach(Array(table.header.enumerated()), id: \.offset) { column, text in
+                    cell(text, table.alignments[column], header: true)
                 }
-            } else if code != nil {
-                code?.append(line)
-            } else if trimmed.isEmpty {
-                flush()
-            } else if let m = trimmed.wholeMatch(of: /#{1,6}\s+(.*)/) {
-                flush()
-                blocks.append(.heading(String(m.1)))
-            } else if let m = trimmed.wholeMatch(of: /([-*+]|\d+[.)])\s+(.*)/) {
-                flush()
-                let marker = String(m.1)
-                blocks.append(.item(String(m.2), marker: marker.first?.isNumber == true ? marker : "•"))
-            } else {
-                paragraph.append(trimmed)
+                ForEach(Array(table.rows.enumerated()), id: \.offset) { _, row in
+                    ForEach(Array(row.enumerated()), id: \.offset) { column, text in
+                        cell(text, table.alignments[column], header: false)
+                    }
+                }
             }
+            .padding(1)
+            .background(Palette.line)
+            .clipShape(.rect(cornerRadius: 8))
         }
-        if let code { blocks.append(.code(code.joined(separator: "\n"))) }
-        flush()
-        return blocks
+    }
+
+    private func cell(_ text: String, _ alignment: MarkdownTable.Alignment, header: Bool) -> some View {
+        let (frame, line): (Alignment, TextAlignment) = switch alignment {
+        case .center: (.top, .center)
+        case .right: (.topTrailing, .trailing)
+        case .none, .left: (.topLeading, .leading)
+        }
+        return Text(Self.inline(text))
+            .fontWeight(header ? .semibold : nil)
+            .multilineTextAlignment(line)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: frame)
+            .background(header ? Palette.raised : Palette.bg)
+    }
+
+}
+
+/// 表格的格子按行依次排：每列和这一列最宽的格子一样宽（最宽 240pt，再长折行），每行和这一行最高的格子一样高。
+private struct TableLayout: Layout {
+    let columns: Int
+    var spacing: CGFloat = 1
+    var maxColumn: CGFloat = 240
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let (widths, heights) = grid(subviews)
+        return CGSize(width: total(widths), height: total(heights))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let (widths, heights) = grid(subviews)
+        var y = bounds.minY
+        for (row, height) in heights.enumerated() {
+            var x = bounds.minX
+            for (column, width) in widths.enumerated() {
+                let index = row * columns + column
+                if index < subviews.count {
+                    subviews[index].place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(width: width, height: height))
+                }
+                x += width + spacing
+            }
+            y += height + spacing
+        }
+    }
+
+    private func grid(_ subviews: Subviews) -> (widths: [CGFloat], heights: [CGFloat]) {
+        guard columns > 0 else { return ([], []) }
+        var widths = Array(repeating: CGFloat(0), count: columns)
+        for (index, cell) in subviews.enumerated() {
+            widths[index % columns] = max(widths[index % columns], min(cell.sizeThatFits(.unspecified).width.rounded(.up), maxColumn))
+        }
+        var heights = Array(repeating: CGFloat(0), count: (subviews.count + columns - 1) / columns)
+        for (index, cell) in subviews.enumerated() {
+            let height = cell.sizeThatFits(ProposedViewSize(width: widths[index % columns], height: nil)).height
+            heights[index / columns] = max(heights[index / columns], height.rounded(.up))
+        }
+        return (widths, heights)
+    }
+
+    private func total(_ sizes: [CGFloat]) -> CGFloat {
+        sizes.reduce(0, +) + spacing * CGFloat(max(0, sizes.count - 1))
     }
 }

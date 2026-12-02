@@ -290,13 +290,20 @@ jobs:
           name: release-updater-base
           path: latest.json
           overwrite: true
+      # 推标签时一般等 Windows 签名后的收尾工作流上传；但某个平台补跑（重跑失败的任务）时收尾可能已经跑过，
+      # 草稿里已经有清单了，这里把补跑出来的条目合并进去，不然那个平台收不到更新。
       - name: 上传清单
-        if: github.event_name == 'workflow_dispatch' && !inputs.windows
+        if: (github.event_name == 'workflow_dispatch' && !inputs.windows) || github.event_name == 'push'
         run: |
           if jq -e '.platforms == {}' latest.json >/dev/null; then exit 0; fi
           test "$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft)" = true
-          # 单平台补跑时保留其它桌面平台已发布到草稿的更新签名。
+          published=false
           if gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[].name' | grep -Fx latest.json >/dev/null; then
+            published=true
+          fi
+          if [ "${{ github.event_name }}" = push ] && [ "$published" = false ]; then exit 0; fi
+          # 单平台补跑时保留其它桌面平台已发布到草稿的更新签名。
+          if [ "$published" = true ]; then
             gh release download "$GITHUB_REF_NAME" -p latest.json -D previous
             jq -s '.[1] * {platforms: (.[0].platforms + .[1].platforms)}' previous/latest.json latest.json > merged.json
             mv merged.json latest.json

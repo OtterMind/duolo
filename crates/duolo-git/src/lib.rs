@@ -699,20 +699,48 @@ impl DiffStat {
 
 /// 任务从 `base` 分出来的那个提交：任务的改动都相对它算。`base` 之后的新提交是别人的，不算进来；
 /// 任务合并过 `base`（或它的远程分支）的话，是最近一次合并的位置。
+///
+/// 仓库的默认分支（main）也算上：从功能分支建的任务后来合进了 main 的话，合进来的是别人已经合到 main 的改动，
+/// 不是任务自己的，提 PR 到 main 时也不在里面。几个分支里取离任务最近的分叉点。
 pub fn fork_point(worktree: &Path, base: &str) -> Result<String> {
-    let base = &base_ref(worktree, base);
+    let base = base_ref(worktree, base);
     // 任务合并的往往是远程的 main，本地的 main 可能还是旧的，两个都要看。
     let upstream = git(worktree, &["rev-parse", "--verify", "--quiet", &format!("{base}@{{upstream}}")]).ok();
-    let mut args = vec!["merge-base", "HEAD", base];
-    args.extend(upstream.as_deref());
+    let mut refs = vec![base];
+    refs.extend(upstream);
+    for name in default_branches(worktree) {
+        if !refs.contains(&name) {
+            refs.push(name);
+        }
+    }
+    let mut args = vec!["merge-base", "HEAD"];
+    args.extend(refs.iter().map(String::as_str));
     git(worktree, &args)
+}
+
+/// 仓库的默认分支：本地的和远程的（`origin/HEAD` 指的，或者 main / master）里存在的那些。
+fn default_branches(worktree: &Path) -> Vec<String> {
+    let remote = git(worktree, &["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"]).ok();
+    let local = remote.as_deref().and_then(|r| r.strip_prefix("origin/")).map(String::from);
+    let mut names: Vec<String> = Vec::new();
+    for name in
+        remote.into_iter().chain(local).chain(["main", "master", "origin/main", "origin/master"].map(String::from))
+    {
+        if !names.contains(&name) && ref_exists(worktree, &name) {
+            names.push(name);
+        }
+    }
+    names
+}
+
+fn ref_exists(worktree: &Path, name: &str) -> bool {
+    git(worktree, &["rev-parse", "--verify", "--quiet", &format!("{name}^{{commit}}")]).is_ok()
 }
 
 /// 拿来比较的基准：基准分支在本地已经没有了（例如合并后删掉了）时，用远程的同名分支；
 /// 远程也没有就用仓库的默认分支（`origin/HEAD` 指的，或者 main / master）。都找不到时原样返回。
 pub fn base_ref(worktree: &Path, base: &str) -> String {
-    let exists =
-        |name: &str| git(worktree, &["rev-parse", "--verify", "--quiet", &format!("{name}^{{commit}}")]).is_ok();
+    let exists = |name: &str| ref_exists(worktree, name);
     if exists(base) {
         return base.to_string();
     }
@@ -728,36 +756,14 @@ pub fn base_ref(worktree: &Path, base: &str) -> String {
         .unwrap_or_else(|| base.to_string())
 }
 
-/// 任务相对 `base` 的改动统计，包括没提交的修改和还没加进 git 的新文件。
+/// 任务相对 `base` 的改动统计，包括没提交的修改和还没加进 git 的新文件。和改动列表
+/// （[`changed_files`]）同一个算法：相对同一个提交、比到 worktree 现在的样子、认得出改名，两处的数一样。
 pub fn diff_stat(worktree: &Path, base: &str) -> Result<DiffStat> {
     // 没有共同的提交（例如任务新建了孤立分支）时直接和 base 比。
     let from = fork_point(worktree, base).unwrap_or_else(|_| base_ref(worktree, base));
-    let mut stat = parse_shortstat(&git(worktree, &["diff", "--shortstat", &from])?);
-    let untracked = git(worktree, &["ls-files", "--others", "--exclude-standard", "-z"])?;
-    for (i, path) in untracked.split('\0').filter(|p| !p.is_empty()).enumerate() {
-        stat.files += 1;
-        if i < MAX_COUNTED_FILES {
-            stat.insertions += count_lines(&worktree.join(path));
-        }
-    }
-    Ok(stat)
-}
-
-/// 新文件太多（通常是忘了忽略的生成物）时，只数前这么多个的行数。
-const MAX_COUNTED_FILES: usize = 500;
-/// 比这大的新文件不数行数。
-const MAX_COUNTED_BYTES: u64 = 1024 * 1024;
-
-/// 文本文件的行数；二进制、太大、读不出来的是 0（和 git 一样，二进制不算行数）。
-fn count_lines(path: &Path) -> u32 {
-    let small_file = path.symlink_metadata().is_ok_and(|m| m.is_file() && m.len() <= MAX_COUNTED_BYTES);
-    let Some(bytes) = small_file.then(|| std::fs::read(path).ok()).flatten() else { return 0 };
-    if bytes.contains(&0) {
-        return 0;
-    }
-    let newlines = bytes.iter().filter(|b| **b == b'\n').count();
-    let unfinished = bytes.last().is_some_and(|b| *b != b'\n');
-    u32::try_from(newlines + usize::from(unfinished)).unwrap_or(u32::MAX)
+    let to = snapshot_tree(worktree)?;
+    let args = ["-c", "core.quotePath=false", "diff", "--no-ext-diff", "--shortstat", "--find-renames", &from, &to];
+    Ok(parse_shortstat(&git(worktree, &args)?))
 }
 
 /// 解析 `git diff --shortstat` 的输出，例如
@@ -1142,6 +1148,53 @@ mod tests {
         commit_all(&wt, "more").unwrap();
         git(&wt, &["-c", "user.name=t", "-c", "user.email=t@t", "merge", "-q", &main]).unwrap();
         assert_eq!(diff_stat(&wt, &main).unwrap().files, 4);
+    }
+
+    /// 从功能分支建的任务后来合进了 main：main 上别人的改动不算，只算任务自己的（和提 PR 到 main 时一样）。
+    #[test]
+    fn diff_ignores_main_merged_into_a_task_from_a_feature_branch() {
+        let (dir, repo, _) = repo_with_worktree();
+        let main = current_branch(&repo).unwrap();
+        git(&repo, &["branch", "feature"]).unwrap();
+        let wt = dir.path().join("wt2");
+        add_worktree(&repo, &wt, "task", "feature").unwrap();
+        // 之后 main 上有了别人的改动，任务把 main 合了进来。
+        for name in ["x", "y", "z"] {
+            std::fs::write(repo.join(name), "1\n").unwrap();
+        }
+        commit_all(&repo, "others").unwrap();
+        git(&wt, &["-c", "user.name=t", "-c", "user.email=t@t", "merge", "-q", &main]).unwrap();
+        assert!(diff_stat(&wt, "feature").unwrap().is_empty(), "{:?}", diff_stat(&wt, "feature"));
+        std::fs::write(wt.join("mine.txt"), "1\n2\n").unwrap();
+        commit_all(&wt, "mine").unwrap();
+        assert_eq!(diff_stat(&wt, "feature").unwrap(), DiffStat { files: 1, insertions: 2, deletions: 0 });
+        assert_eq!(changed_files(&wt, "feature").unwrap().files.len(), 1);
+    }
+
+    /// 任务列表上的统计和改动列表一样：改名还没 `git add` 时也认得出是改名，不算成删一个、加一个。
+    #[test]
+    fn stat_matches_the_change_list() {
+        let (dir, repo, _) = repo_with_worktree();
+        let main = current_branch(&repo).unwrap();
+        let lines: String = (1..=50).map(|n| format!("line {n}\n")).collect();
+        std::fs::write(repo.join("old.txt"), &lines).unwrap();
+        commit_all(&repo, "add").unwrap();
+        let wt = dir.path().join("wt2");
+        add_worktree(&repo, &wt, "task", &main).unwrap();
+        std::fs::rename(wt.join("old.txt"), wt.join("new.txt")).unwrap();
+        std::fs::write(wt.join("big.txt"), "x\n".repeat(600_000)).unwrap();
+        let stat = diff_stat(&wt, &main).unwrap();
+        let changes = changed_files(&wt, &main).unwrap();
+        let sum = |f: fn(&FileChange) -> u32| changes.files.iter().map(f).sum::<u32>();
+        assert_eq!(
+            (stat.files as usize, stat.insertions, stat.deletions),
+            (changes.files.len(), sum(|f| f.insertions), sum(|f| f.deletions))
+        );
+        assert_eq!(
+            stat,
+            DiffStat { files: 2, insertions: 600_000, deletions: 0 },
+            "改名的 50 行不算，1MB 以上的新文件照算"
+        );
     }
 
     #[test]

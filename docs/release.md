@@ -24,6 +24,7 @@ Developer ID Application 证书签名，再交给苹果公证，下载后能直�
 - 有 `TAURI_SIGNING_PRIVATE_KEY` 时打包会多出自动更新用的包和它的签名 `.sig`：Mac 是 `Duolo.app.tar.gz`（通用二进制，
   `darwin-aarch64` 和 `darwin-x86_64` 指向同一个包），Windows 是 NSIS 安装包本身（`windows-x86_64`），Linux 是 AppImage 本身（`linux-x86_64`）。
   标签构建先汇总 Mac 和 Linux 条目。Windows 签名通过后，收尾任务补入 Windows 条目并上传完整的 `latest.json`。
+  Mac 或 Linux 的任务失败后重跑时，收尾可能已经跑过：重跑的汇总看到草稿里已有清单，会把新条目合并进去再上传。
   **草稿发布之后** `releases/latest` 才指向它，已装的 Duolo 才会收到。
 - `tauri.conf.json` 里 `bundle.createUpdaterArtifacts` 是 `false`：本地和 CI 的试打包没有私钥也能通过，只有发布时打开。
 - 更新包的签名私钥一旦丢了，已经装好的版本就再也收不到自动更新（只能让用户手动下载装一次带新公钥的版本），私钥要备份好。

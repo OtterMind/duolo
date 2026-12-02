@@ -1,0 +1,115 @@
+name: Verify signed Windows release
+run-name: Verify signed Windows release ${{ github.ref_name }} (build ${{ inputs.run_id }})
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Release workflow run ID
+        required: true
+        type: string
+      artifact_id:
+        description: Unsigned Windows artifact ID
+        required: true
+        type: string
+      digests:
+        description: SHA-256 digests verified by the signing host (JSON)
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  finalize:
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: windows-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      BUILD_ID: ${{ inputs.run_id }}
+      ARTIFACT_ID: ${{ inputs.artifact_id }}
+      SIGNED_DIGESTS: ${{ inputs.digests }}
+      # 公司代码签名证书的 SHA-256 指纹。换证时也要更新发布机配置。
+      CERT_SHA256: C5D1BA82E3883973F4CDFBE720D70B2DF756700B53A41E0BD14968AA9FDFCDA5
+    steps:
+      - name: 核对草稿、源构建和产物
+        shell: bash
+        run: |
+          [[ "$BUILD_ID" =~ ^[0-9]+$ && "$ARTIFACT_ID" =~ ^[0-9]+$ ]]
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]
+          gh api "repos/$GH_REPO/actions/runs/$BUILD_ID" | jq -e --arg sha "$GITHUB_SHA" --arg tag "$GITHUB_REF_NAME" '
+            .head_sha == $sha and .head_branch == $tag and .path == ".github/workflows/release.yml"
+            and (.event == "push" or .event == "workflow_dispatch")'
+          gh api "repos/$GH_REPO/actions/artifacts/$ARTIFACT_ID" | jq -e --arg id "$BUILD_ID" '
+            .name == "duolo-windows-to-sign" and (.workflow_run.id | tostring) == $id and (.expired | not)'
+          test "$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft)" = true
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-updater-base
+          path: manifest
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ github.token }}
+      - name: 下载并验证 Windows 签名和时间戳
+        shell: pwsh
+        run: |
+          $version = $env:GITHUB_REF_NAME.Substring(1)
+          $files = @("Duolo_${version}_x64-setup.exe", "Duolo_${version}_x64_en-US.msi")
+          $release = gh release view $env:GITHUB_REF_NAME --json assets,isDraft | ConvertFrom-Json
+          if (!$release.isDraft) { throw "Expected draft release" }
+          $hashes = $env:SIGNED_DIGESTS | ConvertFrom-Json -AsHashtable
+          if ($hashes.Count -ne $files.Count) { throw "Unexpected signed file count" }
+          foreach ($file in $files) {
+            $asset = @($release.assets | Where-Object { $_.name -ceq $file })
+            if ($asset.Count -ne 1) { throw "Missing signed asset for this build: $file" }
+            gh release download $env:GITHUB_REF_NAME --pattern $file
+            if ($LASTEXITCODE -ne 0) { throw "Download failed: $file" }
+            $digest = (Get-FileHash -Algorithm SHA256 $file).Hash
+            if ("sha256:$digest" -ne $asset[0].digest -or $asset[0].digest -cne $hashes[$file]) { throw "Digest mismatch: $file" }
+            $sig = Get-AuthenticodeSignature $file
+            if ($sig.Status -ne 'Valid' -or !$sig.TimeStamperCertificate -or
+                $sig.SignerCertificate.GetCertHashString([System.Security.Cryptography.HashAlgorithmName]::SHA256) -ne $env:CERT_SHA256) {
+              throw "Invalid Authenticode signature, publisher or timestamp: $file"
+            }
+          }
+          $hashes | ConvertTo-Json | Set-Content verified.json
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+        working-directory: app
+      - name: 签署已验签的自动更新包，最后上传清单
+        shell: bash
+        working-directory: app
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          tag="$GITHUB_REF_NAME"
+          exe="Duolo_${tag#v}_x64-setup.exe"
+          pnpm tauri signer sign --app-version "${tag#v}" "$(cygpath -aw "../$exe")"
+          cd ..
+          jq -e --arg v "${tag#v}" '.version == $v' manifest/latest.json
+          gh release view "$tag" --json isDraft,assets > draft.json
+          jq -e --slurpfile hashes verified.json '
+            .isDraft and ([.assets[] | select(.name as $n | $hashes[0] | has($n)) | {key:.name, value:.digest}] | from_entries) == $hashes[0]' draft.json
+          if jq -e 'any(.assets[]; .name == "latest.json")' draft.json >/dev/null; then
+            gh release download "$tag" -p latest.json -D previous
+            jq -s '.[1] * {platforms: (.[0].platforms + .[1].platforms)}' previous/latest.json manifest/latest.json > base.json
+          else
+            cp manifest/latest.json base.json
+          fi
+          jq --arg sig "$(cat "$exe.sig")" --arg url "https://github.com/$GH_REPO/releases/download/$tag/$exe" \
+            '.platforms["windows-x86_64"] = {signature: $sig, url: $url}' base.json > latest.json
+          test "$(gh release view "$tag" --json isDraft --jq .isDraft)" = true
+          gh release upload "$tag" "$exe.sig" --clobber
+          gh release upload "$tag" latest.json --clobber

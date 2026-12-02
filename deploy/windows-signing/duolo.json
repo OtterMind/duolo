@@ -1,0 +1,14 @@
+{
+  "repository": "OtterMind/duolo",
+  "branch": "main",
+  "workflow": "release.yml",
+  "artifact": "duolo-windows-to-sign",
+  "ready_artifact": "release-updater-base",
+  "finalizer": "windows-signed.yml",
+  "certificate_sha256": "C5D1BA82E3883973F4CDFBE720D70B2DF756700B53A41E0BD14968AA9FDFCDA5",
+  "crl_url": "http://crl.sectigo.com/SectigoPublicCodeSigningCAEVR36.crl",
+  "files": [
+    "nsis/Duolo_{version}_x64-setup.exe",
+    "msi/Duolo_{version}_x64_en-US.msi"
+  ]
+}

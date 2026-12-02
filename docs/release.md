@@ -23,7 +23,7 @@ Developer ID Application 证书签名，再交给苹果公证，下载后能直�
 - 推标签时版本号取标签（`v1.2.3` → `1.2.3`，传给 `tauri build --config`），新旧按它比，所以**每次发版都要打新的标签**。
 - 有 `TAURI_SIGNING_PRIVATE_KEY` 时打包会多出自动更新用的包和它的签名 `.sig`：Mac 是 `Duolo.app.tar.gz`（通用二进制，
   `darwin-aarch64` 和 `darwin-x86_64` 指向同一个包），Windows 是 NSIS 安装包本身（`windows-x86_64`），Linux 是 AppImage 本身（`linux-x86_64`）。
-  三个桌面版都打完后，`manifest` 任务把它们汇总成一份 `latest.json` 放进草稿 Release；哪个系统没打成就不写它。
+  标签构建先汇总 Mac 和 Linux 条目。Windows 签名通过后，收尾任务补入 Windows 条目并上传完整的 `latest.json`。
   **草稿发布之后** `releases/latest` 才指向它，已装的 Duolo 才会收到。
 - `tauri.conf.json` 里 `bundle.createUpdaterArtifacts` 是 `false`：本地和 CI 的试打包没有私钥也能通过，只有发布时打开。
 - 更新包的签名私钥一旦丢了，已经装好的版本就再也收不到自动更新（只能让用户手动下载装一次带新公钥的版本），私钥要备份好。
@@ -33,8 +33,29 @@ Developer ID Application 证书签名，再交给苹果公证，下载后能直�
 
 ## Windows 版
 
-NSIS 安装包（`Duolo_<版本>_x64-setup.exe`，自动更新用它）和 `.msi`。**没有代码签名证书**：第一次打开时 SmartScreen 会提示"未知发布者"，
-点"更多信息 → 仍要运行"。以后买了代码签名证书再在打包时加上签名。
+推送主分支上某个提交的版本标签（如 `v1.2.3`）后，Windows 构建会生成 `duolo-windows-to-sign`。签名 Mac 登录、联网且 USB Key 可用时，每分钟查一次草稿 Release。
+后台服务按源构建和产物 ID 下载，校验 GitHub 的 SHA-256，用公司硬件 Key 签署 NSIS 安装包和 MSI，添加 RFC 3161 时间戳并验签，然后上传到对应草稿。
+
+发布者在 Actions 中等 **Release** 和 **Verify signed Windows release** 成功，再点 **Publish release**。
+后者在 Windows 上验证发布者证书、时间戳和两个安装包的完整性，给最终 EXE 生成 Tauri 更新签名，最后上传 `latest.json`。
+GitHub 网页允许有权限的维护者提前点击发布，草稿发布前请核对这两项状态。普通分支的手动 Windows 构建仍提供未签名测试产物。
+当前签名范围是 EXE 和 MSI 安装包。安装包中的应用主程序如需单独签名，应在 Windows 打包前接入签名步骤。
+
+### 签名机与其他产品
+
+- 服务安装在 `~/Library/Application Support/Duolo Windows Signer/`。当前用户的 LaunchAgent 是 `io.duolo.windows-signing`。
+  查看状态用 `launchctl print gui/$(id -u)/io.duolo.windows-signing`，日志在安装目录的 `listener.log`。两次轮询之间显示未运行是正常的。
+- 在新的 Mac 上先配置能访问对应仓库的 `gh`（Actions 读写、Contents 读写），以及 Python 3.9+、Java、Jsign、硬件驱动、openssl、curl 和 osslsigncode。
+  在安装目录创建私有的可执行文件 `hardware/sign`：它接收一个绝对文件路径，通过本机硬件签 SHA-256 并原地写回。后台服务负责另加时间戳。
+  如果系统的 CA 包缺少颁发机构，可在 `hardware/ca-bundle.pem` 放入受信任的 CA 包及已验证的交叉证书。密钥、PIN、驱动配置都留在签名机上。
+  运行 `python3 deploy/windows-signing/install.py` 安装或更新服务。签名机只执行本地安装的代码。
+- **接入其他产品**：在安装目录的 `products/` 增加独立 JSON，参考仓库中的 `deploy/windows-signing/duolo.json`。指定仓库、受信任发布分支、构建工作流文件名、待签产物名、证书指纹和 ZIP 内允许的文件路径。
+  文件路径支持 `{version}`（如 `1.2.3`）和 `{tag}`（如 `v1.2.3`）。该产品的标签构建需先建同名草稿，通过一个 Actions artifact 提供配置中列出的 EXE/MSI。
+  可选的 `ready_artifact` 用于等待同一构建生成其它发布所需文件。
+  `finalizer` 指定产品自己的 `workflow_dispatch` 工作流。监听服务以发布标签为 ref，传入 `run_id`、`artifact_id`、`digests`（安装包文件名到 `sha256:…` 的 JSON 映射）。该工作流负责独立验签和产品自己的更新清单。
+  新配置在下一轮生效。不同项目共用硬件 Key，各自记录已上传文件和回传进度。
+- 离线时任务保留在 GitHub，恢复后继续（依赖原始 Actions artifact 仍在保留期内）。签名或网络出错时，本机通知并在 15 分钟后重试。若驱动明确报告 PIN 错误，先检查硬件并处理 PIN，再移除安装目录的 `pin-blocked` 恢复。
+  云端复核失败时，在对应的 **Verify signed Windows release** 中重跑失败任务。证书轮换时同步更新产品配置和云端工作流中的指纹。
 
 ## Linux 版
 

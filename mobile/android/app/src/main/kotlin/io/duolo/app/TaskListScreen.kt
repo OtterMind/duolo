@@ -225,7 +225,7 @@ private fun SearchBar(query: String, change: (String) -> Unit, cancel: () -> Uni
     }
 }
 
-/** 一排项目标签：全部，然后是各个项目（最近有动静的在前）；有任务在等你的项目带一个点。只有一个项目时不显示。 */
+/** 一排项目标签：全部，然后是各个项目（和电脑侧边栏同样的顺序）；有任务在等你的项目带一个点。只有一个项目时不显示。 */
 @Composable
 private fun ProjectTabs() {
     val model = LocalModel.current

@@ -453,8 +453,21 @@ impl Engine {
                 return Ok(existing.id.clone());
             }
             let id = state.unique_project_id(&name);
-            state.projects.push(Project { id: id.clone(), name, root, setup: None, databases: vec![] });
+            // 新加的项目排在最前面（侧边栏照这个顺序显示，可以拖动调整）。
+            state.projects.insert(0, Project { id: id.clone(), name, root, setup: None, databases: vec![] });
             Ok(id)
+        })
+    }
+
+    /// 调整项目的顺序：把 `id` 挪到 `before` 前面，`before` 为空时挪到最后。
+    pub fn move_project(&mut self, id: &ProjectId, before: Option<&ProjectId>) -> Result<()> {
+        self.update(|state| {
+            let from = state.projects.iter().position(|p| &p.id == id).ok_or(UserError::ProjectNotFound)?;
+            let project = state.projects.remove(from);
+            let to =
+                before.and_then(|b| state.projects.iter().position(|p| &p.id == b)).unwrap_or(state.projects.len());
+            state.projects.insert(to, project);
+            Ok(())
         })
     }
 

@@ -15,6 +15,8 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
     pub projects: Vec<ProjectView>,
+    /// 项目按你最近动过的排（设置里选的）；否则按拖好的顺序，侧边栏可以拖动。
+    pub projects_by_recent: bool,
     /// 所有定时任务（"定时任务"页面），按建的先后。
     pub automations: Vec<AutomationView>,
     /// 专门放"不针对哪个项目"的定时任务的项目，界面把它的定时任务显示为"不指定项目"。
@@ -401,7 +403,8 @@ impl From<Issue> for IssueDraftView {
     }
 }
 
-pub fn snapshot(engine: &mut Engine) -> Snapshot {
+/// `by_recent`：项目按你最近动过的排，否则按你拖好的顺序（`State::projects` 的顺序）。
+pub fn snapshot(engine: &mut Engine, by_recent: bool) -> Snapshot {
     let state: State = engine.state().clone();
     let closing: Vec<_> = state.tasks.iter().map(|t| t.id).filter(|id| engine.is_closing(*id)).collect();
     let projects = state
@@ -412,11 +415,7 @@ pub fn snapshot(engine: &mut Engine) -> Snapshot {
             let tasks: Vec<_> = state
                 .tasks_of(&project.id)
                 .filter(|task| !closing.contains(&task.id))
-                .map(|task| {
-                    let writer = task.agent_with_role(AgentRole::Writer).map(|a| task.key(a.id));
-                    let at = engine.active_at(task.id, writer).unwrap_or(0).max(task.created_at * 1000);
-                    (at, task_view(engine, task, &project.root))
-                })
+                .map(|task| (engine.touched_at(task.id), task_view(engine, task, &project.root)))
                 .collect();
             let latest = tasks.iter().map(|(at, _)| *at).max();
             let view = ProjectView {
@@ -424,14 +423,16 @@ pub fn snapshot(engine: &mut Engine) -> Snapshot {
                 name: project.name.clone(),
                 root: project.root.display().to_string(),
                 setup: project.setup.clone(),
-                tasks: by_activity(tasks),
+                tasks: by_touch(tasks),
             };
             (latest, view)
         })
         .collect();
+    let projects = if by_recent { projects_by_touch(projects) } else { projects.into_iter().map(|(_, p)| p).collect() };
     let summary = engine.summary();
     Snapshot {
-        projects: projects_by_activity(projects),
+        projects,
+        projects_by_recent: by_recent,
         automations: state.automations.iter().map(automation_view).collect(),
         automations_project: state.automations_project.map(|p| p.0),
         running: summary.running,
@@ -439,18 +440,17 @@ pub fn snapshot(engine: &mut Engine) -> Snapshot {
     }
 }
 
-/// 项目里的任务：要你处理的、进行中的、做完的；同一组里最近有动静（`at`，Unix 毫秒）的在前，一样时编号大的在前。
-/// 和手机列表同一条规则（mobile/contract/behavior.json 的 sort）。
-fn by_activity(mut tasks: Vec<(u64, TaskView)>) -> Vec<TaskView> {
+/// 项目里的任务：要你处理的、进行中的、做完的；同一组里你最近动过的（`at`，Unix 毫秒）在前，一样时编号大的在前。
+/// 不按 Agent 的动静排，免得两个任务同时在做时来回换位置（手机列表看的是谁有更新，见 mobile/contract/behavior.json）。
+fn by_touch(mut tasks: Vec<(u64, TaskView)>) -> Vec<TaskView> {
     tasks.sort_by(|(a_at, a), (b_at, b)| {
         a.state.group().cmp(&b.state.group()).then(b_at.cmp(a_at)).then(b.id.cmp(&a.id))
     });
     tasks.into_iter().map(|(_, task)| task).collect()
 }
 
-/// 项目按里面最近一次有动静的任务排，新的在前；没有任务的排在后面，保持原来的顺序。
-/// 和手机首页的项目标签同一条规则（mobile/contract/behavior.json 的 projects）。
-fn projects_by_activity(mut projects: Vec<(Option<u64>, ProjectView)>) -> Vec<ProjectView> {
+/// 项目按里面你最近动过的任务排，新的在前；没有任务的排在后面，保持原来的顺序。
+fn projects_by_touch(mut projects: Vec<(Option<u64>, ProjectView)>) -> Vec<ProjectView> {
     projects.sort_by(|(a, _), (b, _)| b.cmp(a));
     projects.into_iter().map(|(_, project)| project).collect()
 }
@@ -882,31 +882,13 @@ pub struct PullRequestView {
 mod tests {
     use super::*;
 
-    /// 项目顺序和手机一样：用 mobile/contract/behavior.json 的 projects 一节。
+    /// 按最近排时：动过的新的在前，没有任务的排在后面、保持原来的顺序。
     #[test]
-    fn projects_are_ordered_like_on_the_phone() {
-        let contract: serde_json::Value =
-            serde_json::from_str(include_str!("../../../mobile/contract/behavior.json")).unwrap();
-        let c = &contract["projects"];
-        let mut latest = BTreeMap::<String, u64>::new();
-        for task in c["tasks"].as_array().unwrap() {
-            let at = task["updatedAt"].as_u64().unwrap();
-            let entry = latest.entry(task["project"].as_str().unwrap().to_string()).or_default();
-            *entry = (*entry).max(at);
-        }
-        let projects = c["projects"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|id| {
-                let id = id.as_str().unwrap().to_string();
-                let view =
-                    ProjectView { id: id.clone(), name: id.clone(), root: String::new(), setup: None, tasks: vec![] };
-                (latest.get(&id).copied(), view)
-            })
-            .collect();
-        let order: Vec<_> = projects_by_activity(projects).into_iter().map(|p| p.id).collect();
-        let expected: Vec<_> = c["order"].as_array().unwrap().iter().map(|id| id.as_str().unwrap()).collect();
-        assert_eq!(order, expected);
+    fn projects_by_touch_keeps_empty_projects_in_place() {
+        let view =
+            |id: &str| ProjectView { id: id.into(), name: id.into(), root: String::new(), setup: None, tasks: vec![] };
+        let projects = vec![(None, view("a")), (Some(10), view("b")), (None, view("c")), (Some(20), view("d"))];
+        let order: Vec<_> = projects_by_touch(projects).into_iter().map(|p| p.id).collect();
+        assert_eq!(order, ["d", "b", "a", "c"]);
     }
 }

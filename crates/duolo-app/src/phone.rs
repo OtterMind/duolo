@@ -194,7 +194,7 @@ impl duolo_link::Host for AppHost {
     fn overview(&self) -> Overview {
         let state = self.state();
         let mut engine = state.engine();
-        let snapshot = crate::view::snapshot(&mut engine);
+        let snapshot = state.snapshot(&mut engine);
         self.overview(&mut engine, &snapshot)
     }
 

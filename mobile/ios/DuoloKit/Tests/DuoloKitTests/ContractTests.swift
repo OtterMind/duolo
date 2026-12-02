@@ -184,12 +184,6 @@ extension JSONValue {
         #expect(TaskRow.rows(tasks).map(\.id) == contract["sort"]["order"].array.compactMap(\.int))
     }
 
-    @Test func projectOrder() throws {
-        let c = contract["projects"]
-        let tasks = try c["tasks"].array.map(task)
-        #expect(TaskRow.projectOrder(c["projects"].array.map(\.string), tasks) == c["order"].array.map(\.string))
-    }
-
     @Test func timelines() throws {
         for c in contract["timeline"].array {
             let t = Timeline(try c["events"].decoded([TaskEvent].self))

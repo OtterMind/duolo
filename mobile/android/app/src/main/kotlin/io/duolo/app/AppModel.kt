@@ -332,15 +332,14 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
     val currentProject: ProjectOverview?
         get() = project?.let { id -> overview?.projects?.firstOrNull { it.id == id } }
 
-    /** 新任务默认建在哪：正在看的项目，看全部时是最近有动静的项目。 */
-    val defaultProject: ProjectOverview? get() = currentProject ?: projects.firstOrNull()
+    /** 新任务默认建在哪：正在看的项目，看全部时是最近有动静的任务所在的项目。 */
+    val defaultProject: ProjectOverview?
+        get() = currentProject
+            ?: overview?.tasks?.maxByOrNull { it.updatedAt }?.let { project(it.project) }
+            ?: projects.firstOrNull()
 
-    /** 所有项目，最近有动静的在前。 */
-    val projects: List<ProjectOverview>
-        get() {
-            val all = overview?.projects.orEmpty()
-            return TaskRow.projectOrder(all.map { it.id }, overview?.tasks.orEmpty()).mapNotNull { id -> all.firstOrNull { it.id == id } }
-        }
+    /** 所有项目，和电脑侧边栏的顺序一样（电脑上排好了发过来）。 */
+    val projects: List<ProjectOverview> get() = overview?.projects.orEmpty()
 
     fun project(id: String): ProjectOverview? = overview?.projects?.firstOrNull { it.id == id }
 

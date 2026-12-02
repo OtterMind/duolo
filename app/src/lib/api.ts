@@ -206,6 +206,8 @@ export interface AutomationInput {
 
 export interface Snapshot {
   projects: Project[];
+  /** 项目按你最近动过的排（设置里选的）；否则按拖好的顺序，侧边栏可以拖动。 */
+  projectsByRecent: boolean;
   /** 所有定时任务，按建的先后。 */
   automations: Automation[];
   /** 专门放"不针对哪个项目"的定时任务的项目。 */
@@ -569,6 +571,10 @@ export const api = {
   environment: () => invoke<Check[]>("environment"),
   takeOpenRequest: () => invoke<string | null>("take_open_request"),
   addProject: (path: string) => invoke<string>("add_project", { path }),
+  /** 把项目挪到 `before` 前面，`before` 为 null 时挪到最后。 */
+  moveProject: (project: string, before: string | null) => invoke<void>("move_project", { project, before }),
+  projectsByRecent: () => invoke<boolean>("projects_by_recent"),
+  setProjectsByRecent: (on: boolean) => invoke<void>("set_projects_by_recent", { on }),
   createTask: (project: string, prompt: string, opts: NewTaskOptions) =>
     invoke<number>("create_task", {
       project,

@@ -56,6 +56,9 @@ pub struct Settings {
     /// 每种 Agent 启动时多设的环境变量（终端和聊天模式都设）。
     #[serde(default)]
     pub agent_env: BTreeMap<String, BTreeMap<String, String>>,
+    /// 侧边栏的项目按你最近动过的排；没有设置过时按你拖好的顺序。
+    #[serde(default)]
+    pub projects_by_recent: Option<bool>,
 }
 
 impl Default for Settings {
@@ -76,6 +79,7 @@ impl Default for Settings {
             agent_permissions: BTreeMap::new(),
             agent_args: BTreeMap::new(),
             agent_env: BTreeMap::new(),
+            projects_by_recent: None,
         }
     }
 }
@@ -116,6 +120,10 @@ impl Settings {
 
     pub fn phone_localhost(&self) -> bool {
         self.phone_localhost.unwrap_or(true)
+    }
+
+    pub fn projects_by_recent(&self) -> bool {
+        self.projects_by_recent.unwrap_or(false)
     }
 
     /// 所有 Agent 的权限，没有设置过时什么都不问。

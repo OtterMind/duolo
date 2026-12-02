@@ -73,6 +73,8 @@ pub struct Digest {
     pub prompt: Option<(u64, String, String, Vec<String>)>,
     /// 改动统计：文件数、增加的行、删掉的行。
     pub diff: Option<(u32, u32, u32)>,
+    /// 你最后一次给 Agent 发消息的时间（Unix 毫秒），没发过时为 0。
+    pub user_at: u64,
 }
 
 impl Digest {
@@ -80,7 +82,12 @@ impl Digest {
         self.seq = self.seq.max(event.seq);
         self.at = self.at.max(event.at);
         match &event.kind {
-            EventKind::Message { text, .. } => self.last.clone_from(text),
+            EventKind::Message { speaker, text, .. } => {
+                self.last.clone_from(text);
+                if *speaker == Speaker::User {
+                    self.user_at = self.user_at.max(event.at);
+                }
+            }
             EventKind::Prompt { question, detail, options, .. } => {
                 self.prompt = Some((event.seq, question.clone(), detail.clone(), options.clone()));
             }
@@ -138,11 +145,11 @@ impl Engine {
         self.live.status_since.get(&key).copied()
     }
 
-    /// 任务最近一次有动静的时间（Unix 毫秒），侧边栏按它排：写代码的 Agent 进入现在这个状态的时间；
-    /// 这次启动后还没记过（做完了的旧任务）时用最后一条事件的时间。都没有时为空。
-    /// 不用每条事件的时间：正在写的任务每秒都有事件，按它排会来回换位置。
-    pub fn active_at(&self, task: TaskId, writer: Option<AgentKey>) -> Option<u64> {
-        writer.and_then(|key| self.status_since(key)).or_else(|| self.live.log.modified_at(task))
+    /// 你最近一次动这个任务的时间（Unix 毫秒）：最后一次给 Agent 发消息，没发过时为新建的时间。侧边栏按它排。
+    /// 不看 Agent 自己的动静：两个任务同时在做时，Agent 每换一次状态就换位置，要点的那一行会跑掉。
+    pub fn touched_at(&mut self, task: TaskId) -> u64 {
+        let created = self.state().task(task).map_or(0, |t| t.created_at * 1000);
+        self.digest(task).user_at.max(created)
     }
 
     /// 任务事件的摘要。第一次要时读一遍事件文件，之后跟着新事件更新。

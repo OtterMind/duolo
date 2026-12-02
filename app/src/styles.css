@@ -239,6 +239,18 @@ body.is-resizing * {
   padding-top: 6px;
   border-top: 1px solid var(--line);
 }
+/* 拖动项目：拖着的那个变淡，要放下的位置画一条线。 */
+.side-project.is-dragging {
+  opacity: 0.45;
+}
+.side-project.is-drop-before {
+  box-shadow: inset 0 2px 0 var(--focus);
+}
+.side-drop-end {
+  height: 2px;
+  margin: 2px 0;
+  background: var(--focus);
+}
 .side-project-head {
   display: flex;
   align-items: center;

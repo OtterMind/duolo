@@ -28,7 +28,7 @@ fn key(task: u64, agent: u32) -> AgentKey {
 
 #[tauri::command]
 pub fn snapshot(state: State<'_, AppState>) -> Snapshot {
-    view::snapshot(&mut state.engine())
+    state.snapshot(&mut state.engine())
 }
 
 /// 启动时发现的问题（数据文件损坏后恢复了、配置写错了），界面提示一次。
@@ -58,6 +58,26 @@ pub fn take_open_request(state: State<'_, AppState>) -> Option<String> {
 #[tauri::command]
 pub async fn add_project(state: State<'_, AppState>, path: String) -> Res<String> {
     Ok(state.engine().add_project(&PathBuf::from(path))?.0)
+}
+
+/// 侧边栏里拖动项目：把 `project` 挪到 `before` 前面，`before` 为空时挪到最后。
+#[tauri::command]
+pub fn move_project(state: State<'_, AppState>, project: String, before: Option<String>) -> Res<()> {
+    Ok(state.engine().move_project(&ProjectId(project), before.map(ProjectId).as_ref())?)
+}
+
+/// 侧边栏的项目是否按最近动过的排。
+#[tauri::command]
+pub fn projects_by_recent(state: State<'_, AppState>) -> bool {
+    state.projects_by_recent.load(Ordering::Relaxed)
+}
+
+#[tauri::command]
+pub fn set_projects_by_recent(state: State<'_, AppState>, on: bool) -> Res<()> {
+    let path = state.engine().paths().settings_file();
+    Settings::update(&path, |s| s.projects_by_recent = Some(on))?;
+    state.projects_by_recent.store(on, Ordering::Relaxed);
+    Ok(())
 }
 
 /// 新建任务。没传的选项按配置默认：`repo` 为项目里的第一个仓库，`base` 为仓库的当前分支，

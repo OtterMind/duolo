@@ -63,6 +63,8 @@ pub struct AppState {
     alerts: alerts::Alerts,
     /// 各个账号的额度（左下角），按账号缓存。
     usage: duolo_engine::usage::UsageCache,
+    /// 侧边栏的项目按最近动过的排（设置里选的），否则按拖好的顺序。
+    projects_by_recent: AtomicBool,
 }
 
 impl AppState {
@@ -80,7 +82,13 @@ impl AppState {
             link: OnceLock::new(),
             alerts: alerts::Alerts::new(alerts::NotifyPrefs::from_settings(&settings)),
             usage: duolo_engine::usage::UsageCache::default(),
+            projects_by_recent: AtomicBool::new(settings.projects_by_recent()),
         }
+    }
+
+    /// 给界面和手机的快照。
+    fn snapshot(&self, engine: &mut Engine) -> view::Snapshot {
+        view::snapshot(engine, self.projects_by_recent.load(Ordering::Relaxed))
     }
 
     fn engine(&self) -> MutexGuard<'_, Engine> {
@@ -238,6 +246,9 @@ fn main() {
             commands::environment,
             commands::take_open_request,
             commands::add_project,
+            commands::move_project,
+            commands::projects_by_recent,
+            commands::set_projects_by_recent,
             commands::create_task,
             commands::agent_plugins,
             commands::agent_defaults,
@@ -483,7 +494,7 @@ fn spawn_snapshot_loop(app: AppHandle) {
                 engine.retry_failed_resumes();
                 engine.poll_reviews();
                 let events = engine.poll_events();
-                let snapshot = view::snapshot(&mut engine);
+                let snapshot = state.snapshot(&mut engine);
                 let overview = link
                     .filter(|(link, _)| link.wants_updates())
                     .map(|(_, host)| host.overview(&mut engine, &snapshot));

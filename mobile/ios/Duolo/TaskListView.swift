@@ -137,7 +137,7 @@ struct TaskListView: View {
         .padding(.horizontal, 16).padding(.top, 4)
     }
 
-    /// 一排项目标签：全部，然后是各个项目（最近有动静的在前）；有任务在等你的项目带一个点。
+    /// 一排项目标签：全部，然后是各个项目（和电脑侧边栏同样的顺序）；有任务在等你的项目带一个点。
     @ViewBuilder private var projectTabs: some View {
         let projects = model.projects
         if projects.count > 1 {

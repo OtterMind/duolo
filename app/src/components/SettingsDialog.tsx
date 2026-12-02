@@ -140,8 +140,12 @@ function General({ env, onError }: { env: Check[] | null; onError(err: unknown):
   const { pref, setPref, t } = useI18n();
   const [fontSize, setFontSize] = useState(terminalFontSize);
   const [defaults, setDefaults] = useState<{ writer: string; reviewer: string; surface: Surface } | null>(null);
+  const [byRecent, setByRecent] = useState<boolean | null>(null);
   const installed = agentOptions(env).filter((a) => a.installed);
 
+  useEffect(() => {
+    api.projectsByRecent().then(setByRecent, onError);
+  }, [onError]);
   useEffect(() => {
     api.agentDefaults().then(
       (d) => setDefaults({ ...d, writer: defaultChoice(env, d).writer }),
@@ -194,6 +198,21 @@ function General({ env, onError }: { env: Check[] | null; onError(err: unknown):
                 {size}
               </option>
             ))}
+          </select>
+        </label>
+        <label className="settings-row">
+          <span className="grow">{t("settings.projectOrder")}</span>
+          <select
+            value={byRecent ? "recent" : "manual"}
+            disabled={byRecent === null}
+            onChange={(e) => {
+              const on = e.target.value === "recent";
+              setByRecent(on);
+              api.setProjectsByRecent(on).catch(onError);
+            }}
+          >
+            <option value="manual">{t("settings.projectOrderManual")}</option>
+            <option value="recent">{t("settings.projectOrderRecent")}</option>
           </select>
         </label>
       </div>

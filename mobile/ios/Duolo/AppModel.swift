@@ -303,14 +303,13 @@ final class AppModel {
     /// 首页正在看的项目；看全部时为空。
     var currentProject: ProjectOverview? { project.flatMap { id in overview?.projects.first { $0.id == id } } }
 
-    /// 新任务默认建在哪：正在看的项目，看全部时是最近有动静的项目。
-    var defaultProject: ProjectOverview? { currentProject ?? projects.first }
-
-    /// 所有项目，最近有动静的在前。
-    var projects: [ProjectOverview] {
-        let all = overview?.projects ?? []
-        return TaskRow.projectOrder(all.map(\.id), overview?.tasks ?? []).compactMap { id in all.first { $0.id == id } }
+    /// 新任务默认建在哪：正在看的项目，看全部时是最近有动静的任务所在的项目。
+    var defaultProject: ProjectOverview? {
+        currentProject ?? overview?.tasks.max { $0.updatedAt < $1.updatedAt }.flatMap { project($0.project) } ?? projects.first
     }
+
+    /// 所有项目，和电脑侧边栏的顺序一样（电脑上排好了发过来）。
+    var projects: [ProjectOverview] { overview?.projects ?? [] }
 
     func project(_ id: String) -> ProjectOverview? { overview?.projects.first { $0.id == id } }
 

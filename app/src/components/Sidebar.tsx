@@ -81,7 +81,7 @@ export interface SearchCommand {
 const MIN_WIDTH = 220;
 const MAX_WIDTH = 440;
 const WIDTH_KEY = "duolo.sidebarWidth";
-const COLLAPSED_KEY = "duolo.collapsedProjects";
+const FOLD_KEY = "duolo.projectFold";
 const ICON = { size: 14, strokeWidth: 1.75 } as const;
 
 export function Sidebar(props: Props) {
@@ -89,7 +89,7 @@ export function Sidebar(props: Props) {
   const t = useT();
   const [width, startResize] = useResizableWidth();
   const [query, setQuery] = useState("");
-  const [collapsed, toggleCollapsed] = useCollapsed();
+  const [foldOverrides, setFold] = useFoldOverrides();
   /** 项目右键（或 ⋯）菜单：哪个项目、在哪里弹出。 */
   const [projectMenu, setProjectMenu] = useState<{ id: string; x: number; y: number } | null>(null);
   /** 正在设置"新任务的准备"的项目。 */
@@ -106,9 +106,50 @@ export function Sidebar(props: Props) {
     { label: t("project.remove"), danger: true, run: () => props.onRemoveProject(project.id) },
   ];
   const search = useRef<HTMLInputElement>(null);
-  // 后端按最近动静排好了项目和任务；鼠标停在侧边栏上时先保持原来的顺序，免得正要点的那一行换了位置。
+  // 后端排好了项目和任务（任务按你最近动过的排，项目按你拖好的顺序或最近动过的）。鼠标停在侧边栏上或正在拖时
+  // 先保持原来的顺序，免得正要点的那一行换了位置；拖好的顺序只有你自己改，不用等。
   const [hovering, setHovering] = useState(false);
-  const projects = useSteadyOrder(snap?.projects ?? [], hovering);
+  const [drag, setDrag] = useState<{ id: string; before: string | null } | null>(null);
+  const dragged = useRef(false);
+  const byRecent = snap?.projectsByRecent ?? false;
+  const steady = hovering || drag !== null;
+  const projects = useSteadyOrder(
+    snap?.projects ?? [],
+    byRecent && steady,
+    steady,
+    view.kind === "task" ? view.task : null,
+  );
+  /** 按住项目名拖动，松开时放到指针所在的项目前面（按最近排时不能拖）。 */
+  const startProjectDrag = (e: React.MouseEvent, id: string) => {
+    if (e.button !== 0 || byRecent) return;
+    const [sx, sy] = [e.clientX, e.clientY];
+    let moving = false;
+    let before: string | null = null;
+    const move = (ev: MouseEvent) => {
+      if (!moving && Math.hypot(ev.clientX - sx, ev.clientY - sy) < 6) return;
+      moving = true;
+      // 放到第一个标题中线在指针下面的项目前面，都在上面时放到最后。
+      const heads = [...document.querySelectorAll<HTMLElement>("[data-project-head]")];
+      before =
+        heads.find((head) => {
+          const r = head.getBoundingClientRect();
+          return ev.clientY < r.top + r.height / 2;
+        })?.dataset.projectHead ?? null;
+      setDrag({ id, before });
+    };
+    const up = () => {
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", up);
+      setDrag(null);
+      if (!moving) return;
+      // 松开后浏览器还会补一次点击，别当成收起 / 展开。
+      dragged.current = true;
+      window.setTimeout(() => (dragged.current = false));
+      if (before !== id) api.moveProject(id, before).catch(props.onError);
+    };
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
+  };
   /** 项目里开着的定时任务有几个。 */
   const automations = (project: string) => snap?.automations.filter((a) => a.project === project && a.enabled).length ?? 0;
   const waiting = projects.flatMap((p) => p.tasks).filter((task) => writerOf(task)?.status === "needs_input").length;
@@ -196,18 +237,35 @@ export function Sidebar(props: Props) {
         {projects.map((project) => {
           const tasks = project.tasks.filter(matches);
           if (needle && tasks.length === 0) return null;
-          const folded = !needle && collapsed.has(project.id);
+          // 没有任务在做、也没有在等你的项目自动收起；你点过的以你的为准，直到它忙起来或闲下来。
+          const busy =
+            project.tasks.some((task) => ACTIVE_STATES.has(task.state)) ||
+            (view.kind === "task" && project.tasks.some((task) => task.id === view.task));
+          const override = foldOverrides[project.id];
+          const folded = !needle && (override && override.busy === busy ? override.folded : !busy);
+          const dropHere = drag && drag.before === project.id && drag.id !== project.id;
           return (
-            <section key={project.id} className="side-project">
+            <section
+              key={project.id}
+              className={`side-project${drag?.id === project.id ? " is-dragging" : ""}${dropHere ? " is-drop-before" : ""}`}
+            >
               <div
                 className="side-project-head"
+                data-project-head={project.id}
+                onMouseDown={(e) => {
+                  if ((e.target as HTMLElement).closest(".project-toggle")) startProjectDrag(e, project.id);
+                }}
                 onContextMenu={(e) => {
                   e.preventDefault();
                   setProjectMenu({ id: project.id, x: e.clientX, y: e.clientY });
                 }}
               >
                 {/* 项目是分组标题：文件夹图标（合上 / 打开就是收起 / 展开）加上比任务名醒目的名字。 */}
-                <button className="project-toggle" onClick={() => toggleCollapsed(project.id)} title={project.root}>
+                <button
+                  className="project-toggle"
+                  onClick={() => !dragged.current && setFold(project.id, { folded: !folded, busy })}
+                  title={byRecent ? project.root : `${project.root}\n${t("sidebar.dragToReorder")}`}
+                >
                   {folded ? <Folder {...ICON} className="project-icon" /> : <FolderOpen {...ICON} className="project-icon" />}
                   <span className="ellipsis">{project.name}</span>
                 </button>
@@ -265,6 +323,7 @@ export function Sidebar(props: Props) {
             </section>
           );
         })}
+        {drag && drag.before === null && <div className="side-drop-end" />}
         {snap && projects.length === 0 && <div className="side-empty">{t("sidebar.noProjects")}</div>}
       </div>
 
@@ -543,23 +602,26 @@ function useDiff(task: number | null) {
   return diff;
 }
 
-/** 折叠了的项目，记在本机。 */
-function useCollapsed(): [Set<string>, (id: string) => void] {
-  const [set, setSet] = useState<Set<string>>(() => {
+/** 有任务在做或在等你的项目是忙的，自动展开。 */
+const ACTIVE_STATES = new Set<Task["state"]>(["needs_you", "writing", "reviewing"]);
+
+/** 你自己收起 / 展开过的项目，连同当时忙不忙，记在本机：忙闲变了就重新按自动的来。 */
+type FoldOverride = { folded: boolean; busy: boolean };
+
+function useFoldOverrides(): [Record<string, FoldOverride>, (id: string, fold: FoldOverride) => void] {
+  const [map, setMap] = useState<Record<string, FoldOverride>>(() => {
     try {
-      return new Set(JSON.parse(localStorage.getItem(COLLAPSED_KEY) ?? "[]") as string[]);
+      return JSON.parse(localStorage.getItem(FOLD_KEY) ?? "{}") as Record<string, FoldOverride>;
     } catch {
-      return new Set();
+      return {};
     }
   });
-  const toggle = useMemo(
-    () => (id: string) =>
-      setSet((old) => {
-        const next = new Set(old);
-        if (next.has(id)) next.delete(id);
-        else next.add(id);
+  const set = useMemo(
+    () => (id: string, fold: FoldOverride) =>
+      setMap((old) => {
+        const next = { ...old, [id]: fold };
         try {
-          localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...next]));
+          localStorage.setItem(FOLD_KEY, JSON.stringify(next));
         } catch {
           // 存不了就只在本次生效。
         }
@@ -567,7 +629,7 @@ function useCollapsed(): [Set<string>, (id: string) => void] {
       }),
     [],
   );
-  return [set, toggle];
+  return [map, set];
 }
 
 /** 侧边栏宽度：拖右边缘调整，双击恢复默认，记在本机。 */
@@ -644,16 +706,30 @@ function FoldedCounts({ tasks }: { tasks: Task[] }) {
 
 type ProjectList = Snapshot["projects"];
 
-/** `steady` 为真时，项目和任务保持上一次的顺序（新出现的排在最前面）；为假时照原样，并记下这个顺序。 */
-function useSteadyOrder(projects: ProjectList, steady: boolean): ProjectList {
+/**
+ * `holdProjects` / `holdTasks` 为真时，项目 / 任务保持上一次显示的顺序（新出现的排在最前面）；为假时照后端排的。
+ * 正在看的任务（`current`）一直待在原来的位置，状态变了也不挪，换去看别的任务后再归位。
+ */
+function useSteadyOrder(
+  projects: ProjectList,
+  holdProjects: boolean,
+  holdTasks: boolean,
+  current: number | null,
+): ProjectList {
   const last = useRef<{ projects: string[]; tasks: Map<string, number[]> } | null>(null);
-  const shown =
-    steady && last.current
-      ? keepOrder(projects, (p) => p.id, last.current.projects).map((project) => ({
-          ...project,
-          tasks: keepOrder(project.tasks, (task) => task.id, last.current?.tasks.get(project.id) ?? []),
-        }))
-      : projects;
+  const before = last.current;
+  const ordered = holdProjects && before ? keepOrder(projects, (p) => p.id, before.projects) : projects;
+  const shown = ordered.map((project) => {
+    const previous = before?.tasks.get(project.id) ?? [];
+    const tasks = holdTasks ? keepOrder(project.tasks, (task) => task.id, previous) : [...project.tasks];
+    const was = current === null ? -1 : previous.indexOf(current);
+    const now = tasks.findIndex((task) => task.id === current);
+    if (was >= 0 && now >= 0 && was !== now) {
+      const [task] = tasks.splice(now, 1);
+      tasks.splice(Math.min(was, tasks.length), 0, task);
+    }
+    return { ...project, tasks };
+  });
   last.current = {
     projects: shown.map((p) => p.id),
     tasks: new Map(shown.map((p) => [p.id, p.tasks.map((task) => task.id)])),

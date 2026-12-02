@@ -26,12 +26,6 @@ impl EventLog {
         self.dir.join(format!("{}.jsonl", task.0))
     }
 
-    /// 最后一次记事件的时间（Unix 毫秒）：看文件的修改时间，不读内容。还没有事件时为空。
-    pub fn modified_at(&self, task: TaskId) -> Option<u64> {
-        let modified = std::fs::metadata(self.file(task)).and_then(|m| m.modified()).ok()?;
-        modified.duration_since(std::time::UNIX_EPOCH).ok().map(|d| d.as_millis() as u64)
-    }
-
     /// 记一条事件，返回带编号的事件。
     pub fn append(&mut self, task: TaskId, kind: EventKind) -> Result<TaskEvent> {
         let seq = match self.next_seq.get(&task) {

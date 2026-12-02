@@ -169,14 +169,6 @@ class BehaviorContractTest {
     }
 
     @Test
-    fun projectOrder() {
-        val c = contract.at("projects")
-        val tasks = c.at("tasks").jsonArray.map(::task)
-        val projects = c.at("projects").jsonArray.map { it.jsonPrimitive.content }
-        assertEquals(c.at("order").jsonArray.map { it.jsonPrimitive.content }, TaskRow.projectOrder(projects, tasks))
-    }
-
-    @Test
     fun timelines() {
         for (c in contract.at("timeline").jsonArray) {
             val t = Timeline(c.at("events").jsonArray.map { TaskEvent.parse(it.jsonObject) })

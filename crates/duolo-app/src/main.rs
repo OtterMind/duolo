@@ -41,6 +41,8 @@ const QUIT_REPLY: Duration = Duration::from_secs(3);
 const FORCE_QUIT_AFTER: Duration = Duration::from_secs(8);
 /// 状态推送的间隔。
 const SNAPSHOT_INTERVAL: Duration = Duration::from_millis(250);
+/// 生成一次快照拿着引擎的锁超过这么久就记下来。
+const SLOW_SNAPSHOT: Duration = Duration::from_millis(100);
 
 #[derive(Debug)]
 pub struct AppState {
@@ -491,6 +493,7 @@ fn spawn_snapshot_loop(app: AppHandle) {
         loop {
             let state = app.state::<AppState>();
             let link = state.link.get();
+            let held = std::time::Instant::now();
             let (snapshot, events, overview, due, pushes) = {
                 let mut engine = state.engine();
                 // `duolo new`、终端界面可能刚改过任务。
@@ -512,6 +515,10 @@ fn spawn_snapshot_loop(app: AppHandle) {
                 };
                 (snapshot, events, overview, due, pushes)
             };
+            // 拿着锁的这段挡住所有按键和手机命令，太久时记一笔，方便找界面、手机变慢的原因。
+            if held.elapsed() > SLOW_SNAPSHOT {
+                eprintln!("snapshot: held the engine for {:?}", held.elapsed());
+            }
             state.alerts.show(&app, &snapshot, &due);
             if let Some((link, _)) = link {
                 link.notify(pushes);

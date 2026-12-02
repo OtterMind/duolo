@@ -4,6 +4,7 @@ use anyhow::{ensure, Result};
 use bytes::BytesMut;
 use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, Utc};
 use duolo_core::database::{Action, Operation};
+use duolo_core::UserError;
 use fallible_iterator::FallibleIterator;
 use postgres::config::SslMode;
 use postgres::types::{to_sql_checked, Format, FromSql, IsNull, ToSql, Type};
@@ -141,6 +142,10 @@ pub(super) fn run(
                           AND a.attname=c.column_name AND a.attnum=ANY(i.indkey[0:i.indnkeyatts-1])) AS pk
          FROM information_schema.columns c WHERE c.table_name=$1 AND c.table_schema=$2 ORDER BY c.ordinal_position", Some(op.schema.as_deref().unwrap_or("public")));
     let stmt = tx.prepare(sql)?;
+    // 只读事务挡不住所有副作用（例如 `COPY … TO`）。查询必须返回结果列，和 MySQL 一样。
+    if op.action == Action::Query && stmt.columns().is_empty() {
+        return Err(UserError::DatabaseAccess.into());
+    }
     let params: Vec<_> = values
         .into_iter()
         .map(|v| {

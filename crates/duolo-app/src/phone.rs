@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use duolo_core::wire::{
@@ -20,13 +20,19 @@ use crate::AppState;
 /// 项目的分支列表多久重新读一次（要跑 git，不放进 250 毫秒一次的快照里）。
 const BRANCHES_TTL: Duration = Duration::from_secs(60);
 
-/// 读到分支列表的时间、当前分支、所有分支。
-type Branches = (Instant, String, Vec<String>);
+/// 读到分支列表的时间（还没读到时为空）、当前分支、所有分支，以及是不是正在后台读。
+#[derive(Debug, Default)]
+struct Branches {
+    at: Option<Instant>,
+    branch: String,
+    list: Vec<String>,
+    reading: bool,
+}
 
 /// 给 `duolo_link` 用的电脑端。
 pub struct AppHost {
     app: AppHandle,
-    branches: Mutex<HashMap<String, Branches>>,
+    branches: Arc<Mutex<HashMap<String, Branches>>>,
     /// 设置 → 手机 → 打开电脑上的网页。网页的每个请求都要看，放在内存里，不每次读设置文件、拿引擎的锁。
     localhost: AtomicBool,
 }
@@ -40,7 +46,7 @@ impl std::fmt::Debug for AppHost {
 impl AppHost {
     pub fn new(app: AppHandle, settings: &duolo_core::Settings) -> Self {
         let localhost = AtomicBool::new(localhost_enabled(settings));
-        Self { app, branches: Mutex::new(HashMap::new()), localhost }
+        Self { app, branches: Arc::default(), localhost }
     }
 
     /// 设置里改了"在手机上打开本机网页"。
@@ -52,19 +58,28 @@ impl AppHost {
         self.app.state::<AppState>()
     }
 
-    /// 项目的当前分支（新任务默认从它开始）和所有分支，一分钟读一次。
+    /// 项目的当前分支（新任务默认从它开始）和所有分支，一分钟读一次。调用方拿着引擎的锁，
+    /// 所以这里只回上次读到的，过期了在后台线程里重新读（要跑 git），读到以后下一次总览就带上。
     fn branches_of(&self, root: &str) -> (String, Vec<String>) {
         let mut cache = self.branches.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((at, branch, list)) = cache.get(root) {
-            if at.elapsed() < BRANCHES_TTL {
-                return (branch.clone(), list.clone());
+        let entry = cache.entry(root.to_string()).or_default();
+        let stale = entry.at.is_none_or(|at| at.elapsed() >= BRANCHES_TTL);
+        if stale && !entry.reading {
+            entry.reading = true;
+            let cache = Arc::clone(&self.branches);
+            let root = root.to_string();
+            let spawned = std::thread::Builder::new().name("duolo-branches".into()).spawn(move || {
+                let path = Path::new(&root);
+                let branch = duolo_git::current_branch(path).unwrap_or_default();
+                let list = duolo_git::branches(path).unwrap_or_default();
+                let mut cache = cache.lock().unwrap_or_else(|e| e.into_inner());
+                cache.insert(root, Branches { at: Some(Instant::now()), branch, list, reading: false });
+            });
+            if spawned.is_err() {
+                entry.reading = false;
             }
         }
-        let path = Path::new(root);
-        let branch = duolo_git::current_branch(path).unwrap_or_default();
-        let list = duolo_git::branches(path).unwrap_or_default();
-        cache.insert(root.to_string(), (Instant::now(), branch.clone(), list.clone()));
-        (branch, list)
+        (entry.branch.clone(), entry.list.clone())
     }
 
     /// 总览：快照里已经有的直接用，其余的（最后一句话、在等的提示、改动统计）从引擎的事件摘要拿。

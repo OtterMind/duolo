@@ -26,18 +26,46 @@ pub fn device_name() -> String {
     name.filter(|n| !n.is_empty()).unwrap_or_else(|| "Duolo".into())
 }
 
-/// 在系统的文件管理器里打开目录。
+/// 在系统的文件管理器里打开目录；给的是文件（或 `.app` 这种看着像文件夹的程序包）时打开它所在的目录并选中它，
+/// 不用默认程序打开它，更不运行它。
 pub fn reveal(path: &Path) -> io::Result<()> {
-    let program = if cfg!(target_os = "macos") {
-        "open"
-    } else if cfg!(windows) {
-        "explorer"
-    } else {
-        "xdg-open"
-    };
     // Windows 的资源管理器不认 `C:/Users/…`（git 给出的写法），会打开"文档"。
     let path: PathBuf = path.components().collect();
-    Command::new(program).arg(path).spawn().map(drop)
+    let folder = path.is_dir() && !is_bundle(&path);
+    if cfg!(target_os = "macos") {
+        let mut open = Command::new("open");
+        if !folder {
+            open.arg("-R");
+        }
+        return open.arg(path).spawn().map(drop);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let mut explorer = Command::new("explorer");
+        if folder {
+            explorer.arg(&path);
+        } else {
+            // 资源管理器只认 `/select,"路径"` 这种写法，不能让标准库把整个参数加上引号。
+            explorer.raw_arg(format!("/select,\"{}\"", path.display()));
+        }
+        explorer.spawn().map(drop)
+    }
+    #[cfg(not(windows))]
+    {
+        let target = if folder { path.as_path() } else { path.parent().unwrap_or(&path) };
+        Command::new("xdg-open").arg(target).spawn().map(drop)
+    }
+}
+
+/// macOS 的程序包：在访达里是一个图标，`open` 它会运行。
+fn is_bundle(path: &Path) -> bool {
+    cfg!(target_os = "macos")
+        && path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+            ["app", "command", "workflow", "prefpane", "pkg", "mpkg", "saver", "action"]
+                .iter()
+                .any(|known| e.eq_ignore_ascii_case(known))
+        })
 }
 
 /// 用默认浏览器打开网址。只打开 http / https：终端里的输出是程序写的，不能借它打开本机的文件或别的程序。

@@ -573,7 +573,12 @@ impl Engine {
         };
         let project = self.state.project(project).cloned().ok_or(UserError::ProjectNotFound)?;
         if let Some(repo) = &repo {
-            if !repo.starts_with(&project.root) || !duolo_git::is_repo_root(repo) {
+            // 比真实路径：`<项目>/../别的仓库` 按字面也以项目开头。
+            let inside = match (repo.canonicalize(), project.root.canonicalize()) {
+                (Ok(repo), Ok(root)) => repo.starts_with(root),
+                _ => false,
+            };
+            if !inside || !duolo_git::is_repo_root(repo) {
                 return Err(UserError::NoRepository.into());
             }
         }
@@ -601,6 +606,8 @@ impl Engine {
             }
         }
         let base = match opts.base.as_deref().map(str::trim).filter(|b| !b.is_empty()) {
+            // 基准分支原样交给 git 的命令行，`-` 开头的会被当成选项。
+            Some(base) if base.starts_with('-') => return Err(UserError::InvalidBranch { name: base.into() }.into()),
             Some(base) => base.to_string(),
             None => duolo_git::current_branch(&repo)?,
         };
@@ -1966,6 +1973,14 @@ pub(crate) mod tests {
         let bad = TaskOptions { branch: Some("bad name".into()), ..opts.clone() };
         let err = engine.create_task_with(&project, "again", &bad).unwrap_err();
         assert!(matches!(err.downcast_ref(), Some(UserError::InvalidBranch { .. })));
+        let bad = TaskOptions { branch: None, base: Some("--orphan".into()), ..opts.clone() };
+        let err = engine.create_task_with(&project, "again", &bad).unwrap_err();
+        assert!(matches!(err.downcast_ref(), Some(UserError::InvalidBranch { .. })), "选项不能当基准分支");
+        // 项目外的仓库（别的项目 `work/shop`），写成 `<项目>/../` 也不行。
+        let outside =
+            TaskOptions { repo: Some(plain.join("..").join("work").join("shop")), branch: None, ..opts.clone() };
+        let err = engine.create_task_with(&project, "again", &outside).unwrap_err();
+        assert!(matches!(err.downcast_ref(), Some(UserError::NoRepository)), "{err:#}");
 
         engine.close_task(id).unwrap();
         assert!(!task.worktree.exists());

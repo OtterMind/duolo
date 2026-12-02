@@ -476,7 +476,7 @@ impl Plugin {
             TrustScope::Repo => repo,
         };
         let file = home.config_file(&spec.file, spec.env.as_deref(), spec.env_file.as_deref());
-        store.grant(&file, &trust::real_path(dir))
+        trust::retrying(|| store.grant(&file, &trust::real_path(dir)))
     }
 
     /// 任务关掉后，删掉为它的目录记下的信任。
@@ -485,7 +485,7 @@ impl Plugin {
             return Ok(());
         };
         let file = home.config_file(&spec.file, spec.env.as_deref(), spec.env_file.as_deref());
-        store.revoke(&file, &trust::real_path(worktree))
+        trust::retrying(|| store.revoke(&file, &trust::real_path(worktree)))
     }
 
     fn trust_store(&self) -> Option<(&TrustSpec, &'static dyn trust::Store)> {

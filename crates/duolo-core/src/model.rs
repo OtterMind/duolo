@@ -251,6 +251,10 @@ pub struct Task {
     /// 单独给这个任务设的数据库权限：连接 id → 只读 / 可读写，`None` 是不让用。没设过的连接按连接的默认权限。
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub databases: BTreeMap<String, Option<crate::database::Access>>,
+    /// 别的设备发来的哪条命令建的（命令编号）：电脑在执行完、记下结果之前退出时，手机用同一个编号重发，
+    /// 照它找回已经建好的任务，不再建一个。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
 }
 
 /// 任务来源的 GitHub issue：只记链接、编号和当时的标题，内容已经写进需求里。

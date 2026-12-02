@@ -22,6 +22,8 @@ pub struct Saved {
     pub pairings: Vec<OpenPairing>,
     /// 执行过的命令：同一个编号只执行一次，再来就回同样的结果。
     pub done: Vec<DoneCommand>,
+    /// 开始执行、还没记下结果的命令。电脑在这期间退出时，重发的命令据此知道上次可能已经执行了一部分。
+    pub running: Vec<RunningCommand>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -54,6 +56,20 @@ pub struct DoneCommand {
     /// 执行的时间（Unix 毫秒）。
     pub at: u64,
     pub result: CommandResult,
+    /// 手机发出命令的时间（Unix 毫秒）。手机时钟快时它比 `at` 晚，要记到它过期之后才能忘。
+    #[serde(default)]
+    pub sent: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunningCommand {
+    pub id: String,
+    /// 开始执行的时间（Unix 毫秒）。
+    pub at: u64,
+    /// 手机发出命令的时间（Unix 毫秒）。
+    #[serde(default)]
+    pub sent: u64,
 }
 
 /// 执行过的命令编号至少记这么久（比服务器离线信箱的 7 天多一天）。
@@ -79,7 +95,13 @@ impl Saved {
     /// 去掉过期的配对密码和太旧的命令记录。
     pub fn prune(&mut self, now: u64) {
         self.pairings.retain(|p| p.expires_at > now);
-        self.done.retain(|d| now.saturating_sub(d.at) <= DONE_TTL_MS);
+        let keep = |at: u64, sent: u64| now.saturating_sub(at.max(sent)) <= DONE_TTL_MS;
+        self.done.retain(|d| keep(d.at, d.sent));
+        self.running.retain(|r| keep(r.at, r.sent));
+    }
+
+    pub fn is_running(&self, id: &str) -> bool {
+        self.running.iter().any(|r| r.id == id)
     }
 
     pub fn result_of(&self, id: &str) -> Option<&CommandResult> {
@@ -102,8 +124,14 @@ mod tests {
                 OpenPairing { secret: "new".into(), expires_at: DONE_TTL_MS + 300 },
             ],
             done: vec![
-                DoneCommand { id: "a".into(), at: 0, result: CommandResult::default() },
-                DoneCommand { id: "b".into(), at: DONE_TTL_MS, result: CommandResult::default() },
+                DoneCommand { id: "a".into(), at: 0, result: CommandResult::default(), sent: 0 },
+                DoneCommand { id: "b".into(), at: DONE_TTL_MS, result: CommandResult::default(), sent: 0 },
+                // 手机时钟快：按发出的时间算，还要记着，不然重放时 `is_expired` 也拦不住。
+                DoneCommand { id: "c".into(), at: 0, result: CommandResult::default(), sent: 10 * DONE_TTL_MS },
+            ],
+            running: vec![
+                RunningCommand { id: "r1".into(), at: 0, sent: 0 },
+                RunningCommand { id: "r2".into(), at: DONE_TTL_MS, sent: 0 },
             ],
             ..Saved::default()
         };
@@ -111,6 +139,8 @@ mod tests {
         assert_eq!(saved.pairings.len(), 1);
         assert_eq!(saved.result_of("b"), Some(&CommandResult::default()));
         assert_eq!(saved.result_of("a"), None);
+        assert!(saved.result_of("c").is_some());
+        assert!(!saved.is_running("r1") && saved.is_running("r2"));
         saved.save(&path).unwrap();
         assert_eq!(Saved::load(&path), saved);
         #[cfg(unix)]

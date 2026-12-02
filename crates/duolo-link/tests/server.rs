@@ -39,7 +39,7 @@ impl Host for FakeHost {
     fn review(&self, _task: TaskId) -> Option<(u64, String)> {
         None
     }
-    fn execute(&self, command: Command) -> CommandResult {
+    fn execute(&self, _id: &str, command: Command) -> CommandResult {
         self.commands.lock().unwrap().push(command);
         CommandResult { ok: true, task: Some(TaskId(7)), error: None }
     }
@@ -156,13 +156,13 @@ fn pairs_and_talks_through_a_real_server() {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
     let command = json!({ "type": "send_message", "task": 3, "text": "hello from the phone" });
     send(&mut socket, 2, json!({ "v": 1, "type": "command", "id": "c-1", "at": now, "command": command }));
-    // 同一条命令再来一次：只执行一次，回同样的结果。
+    // 同一条命令再来一次：只执行一次。还在执行时到的不另回，执行完了才到的回同样的结果。
     send(&mut socket, 3, json!({ "v": 1, "type": "command", "id": "c-1", "at": now, "command": command }));
 
     let mut overview = None;
     let mut results = Vec::new();
     let deadline = Instant::now() + Duration::from_secs(60);
-    while (overview.is_none() || results.len() < 2) && Instant::now() < deadline {
+    while (overview.is_none() || results.is_empty()) && Instant::now() < deadline {
         let Message::Text(text) = socket.read().unwrap() else { continue };
         let frame: Value = serde_json::from_str(&text).unwrap();
         if frame["type"] != "message" {
@@ -181,7 +181,7 @@ fn pairs_and_talks_through_a_real_server() {
     let overview = overview.expect("got an overview");
     assert_eq!(overview.projects[0].id, "shop");
     assert!(overview.rev > 0);
-    assert_eq!(results.len(), 2, "got both results");
+    assert!(!results.is_empty(), "got a result");
     for (id, result) in &results {
         assert_eq!(id, "c-1");
         assert_eq!(result.task, Some(TaskId(7)));

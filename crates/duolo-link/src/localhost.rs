@@ -8,7 +8,9 @@
 //! - 只连 127.0.0.1 / ::1：手机只给端口和路径，给不了主机，借不到局域网里别的机器；
 //! - 不跟随重定向（交给手机，手机也只跟到本机地址）、不用系统代理；
 //! - 只有配好对的手机（能解开消息的）才到得了这里；电脑设置 → 手机里可以关掉；
-//! - 请求、响应的大小，同时进行的请求数，等待的时间都有上限。
+//! - 请求、响应的大小，同时进行的请求数，等待的时间都有上限；
+//! - 防重放：服务器看不懂内容，但能把截下的密文再发一遍（再提交一次表单、再删一次）。请求带着手机发出的时间
+//!   `at`，太旧、太新的不发；窗口内同一个编号只发一次（[`Recent`]）。
 //!
 //! 不支持 WebSocket（开发服务器的热更新），手机上点刷新即可。
 
@@ -37,6 +39,10 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 /// 请求、响应的头加起来最多多大，多出来的丢掉。
 const MAX_HEADERS: usize = 32 * 1024;
 const MAX_PATH: usize = 8 * 1024;
+/// 请求的 `at` 和电脑的时间最多差多久（毫秒）。留够手机、电脑时钟的偏差。
+pub const WINDOW_MS: u64 = 10 * 60 * 1000;
+/// 记住多少个处理过的请求编号；再多时说明来得太快，回 `localhostBusy`。
+const MAX_RECENT: usize = 50_000;
 
 /// 错误码（文案是 `error.<code>`）。
 pub mod code {
@@ -69,6 +75,9 @@ pub enum DesktopLocal {
 #[serde(rename_all = "camelCase")]
 pub struct HttpRequest {
     pub id: String,
+    /// 手机发出的时间（Unix 毫秒），用来拒绝重放。旧版本的手机不带。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<u64>,
     pub port: u16,
     pub method: String,
     pub path: String,
@@ -407,6 +416,45 @@ impl Drop for Ticket {
     }
 }
 
+/// 窗口内处理过的请求编号（手机 + 编号 → 收到的时间）。只要记 2 个窗口：比这更早收到的，
+/// 重放时 `at` 一定已经超出窗口。
+#[derive(Debug, Default)]
+pub struct Recent {
+    seen: Mutex<std::collections::HashMap<(String, String), u64>>,
+}
+
+/// 收到一个请求时怎么处理。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Admit {
+    New,
+    /// 同一个编号来过：是重放，不回。
+    Repeated,
+    /// 时间不在窗口内。
+    Stale,
+    Full,
+}
+
+impl Recent {
+    pub fn admit(&self, phone: &str, request: &HttpRequest, now: u64) -> Admit {
+        if request.at.is_some_and(|at| at.saturating_add(WINDOW_MS) < now || at > now.saturating_add(WINDOW_MS)) {
+            return Admit::Stale;
+        }
+        let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
+        let key = (phone.to_string(), request.id.clone());
+        if seen.contains_key(&key) {
+            return Admit::Repeated;
+        }
+        if seen.len() >= MAX_RECENT {
+            seen.retain(|_, at| at.saturating_add(2 * WINDOW_MS) >= now);
+            if seen.len() >= MAX_RECENT {
+                return Admit::Full;
+            }
+        }
+        seen.insert(key, now);
+        Admit::New
+    }
+}
+
 /// 处理手机发来的一个请求：核对、排队，在后台线程里请求本机，结果分段发回。
 pub(crate) fn serve(link: &crate::Link, phone: &str, request: HttpRequest) {
     let reply = |link: &crate::Link, phone: &str, id: &str, result: Result<Fetched, &str>| {
@@ -416,6 +464,12 @@ pub(crate) fn serve(link: &crate::Link, phone: &str, request: HttpRequest) {
     };
     if !link.inner.host.localhost_enabled() {
         return reply(link, phone, &request.id, Err(code::OFF));
+    }
+    match link.inner.recent.admit(phone, &request, crate::now_ms()) {
+        Admit::New => {}
+        Admit::Repeated => return,
+        Admit::Stale => return reply(link, phone, &request.id, Err(code::TIMEOUT)),
+        Admit::Full => return reply(link, phone, &request.id, Err(code::BUSY)),
     }
     let checked = match check(&request) {
         Ok(checked) => checked,
@@ -464,6 +518,24 @@ mod tests {
     }
 
     #[test]
+    fn refuses_replayed_and_stale_requests() {
+        let recent = Recent::default();
+        let now = 100 * WINDOW_MS;
+        let fresh = HttpRequest { at: Some(now - 1000), ..request("/") };
+        assert_eq!(recent.admit("p", &fresh, now), Admit::New);
+        assert_eq!(recent.admit("p", &fresh, now + 5), Admit::Repeated, "服务器重放同一条");
+        assert_eq!(recent.admit("q", &fresh, now), Admit::New, "别的手机的编号互不影响");
+        let old = HttpRequest { id: "old".into(), at: Some(now - WINDOW_MS - 1), ..request("/") };
+        assert_eq!(recent.admit("p", &old, now), Admit::Stale);
+        let ahead = HttpRequest { id: "ahead".into(), at: Some(now + WINDOW_MS + 1), ..request("/") };
+        assert_eq!(recent.admit("p", &ahead, now), Admit::Stale);
+        // 旧版本的手机不带时间：只按编号去重。
+        let legacy = HttpRequest { id: "legacy".into(), ..request("/") };
+        assert_eq!(recent.admit("p", &legacy, now), Admit::New);
+        assert_eq!(recent.admit("p", &legacy, now), Admit::Repeated);
+    }
+
+    #[test]
     fn limits_match_the_contract() {
         let l = &contract()["limits"];
         assert_eq!(l["chunk"], CHUNK);
@@ -477,6 +549,7 @@ mod tests {
     fn request(path: &str) -> HttpRequest {
         HttpRequest {
             id: "h".into(),
+            at: None,
             port: 3000,
             method: "get".into(),
             path: path.into(),

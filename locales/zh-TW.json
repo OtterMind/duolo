@@ -145,6 +145,7 @@
   "error.branchExists": "分支「{name}」已經存在，請換一個名稱。",
   "error.promptChanged": "Agent 已經不在等這個回答了，看看它現在在問什麼。",
   "error.commandExpired": "這條指令送到電腦時已經太晚，沒有執行。",
+  "error.commandUnconfirmed": "電腦還沒確認這條指令有沒有執行就停下了。請先看看任務的狀況，再決定要不要重送。",
   "error.badPairingLink": "這不是 Duolo 的配對碼，請掃描電腦上顯示的那個。",
   "error.invalidPairingCode": "這個碼已經過期或用過了，請在電腦上重新顯示一個。",
   "error.network": "連不上伺服器，請檢查網路後再試。",

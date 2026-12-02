@@ -192,6 +192,7 @@ impl Engine {
             permission: parent.permission,
             in_place: false,
             databases: Default::default(),
+            origin: None,
         };
         Ok(NewTask { task, repo, like: Some(parent.worktree) })
     }

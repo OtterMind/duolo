@@ -105,6 +105,8 @@ struct Inner {
     shared: Mutex<Shared>,
     /// 手机打开电脑本机网页时，同时请求的个数。
     localhost: Arc<localhost::Gate>,
+    /// 最近处理过的网页请求编号，拒绝重放。
+    recent: localhost::Recent,
 }
 
 struct Shared {
@@ -120,6 +122,8 @@ struct Shared {
     /// 最近一次广播的总览，内容变了才加 `rev`。
     overview: Option<Overview>,
     rev: u64,
+    /// 这个进程里正在执行的命令编号。
+    busy: HashSet<String>,
 }
 
 pub(crate) fn now_ms() -> u64 {
@@ -151,6 +155,7 @@ impl Link {
             out: None,
             overview: None,
             rev: now_ms(),
+            busy: HashSet::new(),
         };
         let link = Self {
             inner: Arc::new(Inner {
@@ -158,6 +163,7 @@ impl Link {
                 host,
                 shared: Mutex::new(shared),
                 localhost: Arc::default(),
+                recent: localhost::Recent::default(),
             }),
         };
         if let Err(err) = link.save() {
@@ -272,6 +278,45 @@ impl Link {
             frame["transient"] = true.into();
         }
         let _ = out.send(frame.to_string());
+    }
+
+    /// 收到一条命令：看该怎么处理。要执行的（[`desk::Verdict::Run`]、[`desk::Verdict::Recover`]）
+    /// 在同一把锁里记为执行中并保存，重发的同一条不会再执行；直接回结果的也在这里记下。
+    pub(crate) fn begin(&self, id: &str, at: u64, command: &duolo_core::Command) -> desk::Verdict {
+        let now = now_ms();
+        let verdict = {
+            let mut shared = self.shared();
+            let shared = &mut *shared;
+            let verdict = desk::check(&shared.saved, &shared.busy, id, at, command, now);
+            match &verdict {
+                desk::Verdict::Run | desk::Verdict::Recover => {
+                    shared.busy.insert(id.to_string());
+                    desk::start(&mut shared.saved, id, at, now);
+                }
+                // 上次执行到一半的：记下这次的回答，下次重发回一样的。
+                desk::Verdict::Refuse(result) if shared.saved.is_running(id) => {
+                    desk::remember(&mut shared.saved, id, at, now, result);
+                }
+                _ => return verdict,
+            }
+            verdict
+        };
+        if let Err(err) = self.save() {
+            eprintln!("link: cannot save the running command: {err:#}");
+        }
+        verdict
+    }
+
+    /// 命令执行完：记下结果（要保存），不再算执行中。
+    pub(crate) fn finish(&self, id: &str, at: u64, result: &duolo_core::CommandResult) {
+        {
+            let mut shared = self.shared();
+            shared.busy.remove(id);
+            desk::remember(&mut shared.saved, id, at, now_ms(), result);
+        }
+        if let Err(err) = self.save() {
+            eprintln!("link: cannot save the command result: {err:#}");
+        }
     }
 
     /// 有没有配好对的手机（没有时不用写推送的内容）。
@@ -550,7 +595,7 @@ mod tests {
             fn review(&self, _: duolo_core::TaskId) -> Option<(u64, String)> {
                 unreachable!()
             }
-            fn execute(&self, _: duolo_core::Command) -> duolo_core::CommandResult {
+            fn execute(&self, _: &str, _: duolo_core::Command) -> duolo_core::CommandResult {
                 unreachable!()
             }
         }

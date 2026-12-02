@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context, Result};
 use duolo_core::wire::{DesktopMessage, PhoneMessage};
+use duolo_core::CommandResult;
 use serde::Deserialize;
 use tungstenite::client::IntoClientRequest;
 use tungstenite::protocol::frame::coding::CloseCode;
@@ -217,28 +218,34 @@ fn on_phone_message(link: &Link, phone: &str, message: PhoneMessage) {
                 link.send_to(phone, reply);
             }
         }
-        PhoneMessage::Command { id, at, command } => {
-            let verdict = desk::check(&link.shared().saved, &id, at, &command, now_ms());
-            match verdict {
-                Verdict::Done(result) | Verdict::Refuse(result) => {
-                    link.send_to(phone, DesktopMessage::Result { id, result });
-                }
-                Verdict::Run => {
-                    // 命令可能要几秒（建任务、启动 Agent），不挡住收发。
-                    let link = link.clone();
-                    let phone = phone.to_string();
-                    let host = Arc::clone(&link.inner.host);
-                    thread::spawn(move || {
-                        let result = host.execute(command);
-                        desk::remember(&mut link.shared().saved, &id, now_ms(), &result);
-                        if let Err(err) = link.save() {
-                            eprintln!("link: cannot save the command result: {err:#}");
-                        }
-                        link.send_to(&phone, DesktopMessage::Result { id, result });
-                    });
-                }
+        PhoneMessage::Command { id, at, command } => match link.begin(&id, at, &command) {
+            Verdict::Done(result) | Verdict::Refuse(result) => {
+                link.send_to(phone, DesktopMessage::Result { id, result });
             }
-        }
+            // 正在执行：执行完会回结果。
+            Verdict::Busy => {}
+            verdict @ (Verdict::Run | Verdict::Recover) => {
+                // 命令可能要几秒（建任务、启动 Agent），不挡住收发。
+                let link = link.clone();
+                let phone = phone.to_string();
+                let host = Arc::clone(&link.inner.host);
+                thread::spawn(move || {
+                    let found = match verdict {
+                        Verdict::Recover => host.created_by(&id),
+                        _ => None,
+                    };
+                    let result = match found {
+                        Some(task) => CommandResult { ok: true, task: Some(task), error: None },
+                        None if command.is_expired(at, now_ms()) => {
+                            desk::refused(duolo_core::UserError::CommandExpired.code())
+                        }
+                        None => host.execute(&id, command),
+                    };
+                    link.finish(&id, at, &result);
+                    link.send_to(&phone, DesktopMessage::Result { id, result });
+                });
+            }
+        },
     }
 }
 

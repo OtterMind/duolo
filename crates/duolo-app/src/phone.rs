@@ -209,8 +209,12 @@ impl duolo_link::Host for AppHost {
         Some((review.finished_at * 1000, review.output))
     }
 
-    fn execute(&self, command: Command) -> CommandResult {
-        duolo_engine::ops::execute(&self.state().engine, command)
+    fn execute(&self, id: &str, command: Command) -> CommandResult {
+        duolo_engine::ops::execute_from(&self.state().engine, Some(id), command)
+    }
+
+    fn created_by(&self, id: &str) -> Option<TaskId> {
+        duolo_engine::ops::created_by(&self.state().engine, id)
     }
 
     fn localhost_enabled(&self) -> bool {

@@ -59,6 +59,8 @@ pub enum UserError {
     PromptChanged,
     #[error("the command arrived too late")]
     CommandExpired,
+    #[error("it is not known whether the command was carried out")]
+    CommandUnconfirmed,
     #[error("task not found")]
     TaskNotFound,
     #[error("the task is being closed")]
@@ -173,6 +175,7 @@ impl UserError {
             Self::AccountNotFound => "accountNotFound",
             Self::PromptChanged => "promptChanged",
             Self::CommandExpired => "commandExpired",
+            Self::CommandUnconfirmed => "commandUnconfirmed",
             Self::TaskNotFound => "taskNotFound",
             Self::TaskClosing => "taskClosing",
             Self::ProjectNotFound => "projectNotFound",

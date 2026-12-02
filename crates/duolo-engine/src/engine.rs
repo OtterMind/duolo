@@ -45,6 +45,8 @@ pub struct TaskOptions {
     pub issue: Option<IssueRef>,
     /// 写代码的 Agent 不问你能做多少事，没选时按设置（见 `crate::permissions`）。
     pub permission: Option<Permission>,
+    /// 别的设备发来的哪条命令（命令编号），记在任务上（见 [`Task::origin`]）。
+    pub origin: Option<String>,
 }
 
 /// 关闭任务的结果。
@@ -645,6 +647,7 @@ impl Engine {
             permission: opts.permission,
             in_place: false,
             databases: Default::default(),
+            origin: opts.origin.clone(),
         };
         Ok(NewTask { task, repo, like: None })
     }
@@ -685,6 +688,7 @@ impl Engine {
             permission: opts.permission,
             in_place: true,
             databases: Default::default(),
+            origin: opts.origin.clone(),
         };
         Ok(NewTask { task, repo: folder, like: None })
     }

@@ -106,6 +106,7 @@ pub async fn create_task(
         surface: surface.map(|s| if s == "chat" { Surface::Chat } else { Surface::Terminal }),
         issue: issue.map(Into::into),
         permission,
+        origin: None,
     };
     blocking(app, move |state| ops::create_task(&state.engine, &ProjectId(project), &prompt, &opts))
         .await

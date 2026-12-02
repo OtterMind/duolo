@@ -69,6 +69,11 @@ pub fn add_repo(engine: &Mutex<Engine>, project: &ProjectId, name: Option<&str>)
 
 /// 执行别的设备发来的命令。
 pub fn execute(engine: &Mutex<Engine>, command: Command) -> CommandResult {
+    execute_from(engine, None, command)
+}
+
+/// 执行别的设备发来的命令，`origin` 是命令编号：新建的任务记下它，重发时用 [`created_by`] 找回。
+pub fn execute_from(engine: &Mutex<Engine>, origin: Option<&str>, command: Command) -> CommandResult {
     let result = match command {
         Command::CreateTask { project, prompt, repo, base, branch, writer, reviewer } => {
             let opts = TaskOptions {
@@ -80,13 +85,10 @@ pub fn execute(engine: &Mutex<Engine>, command: Command) -> CommandResult {
                 surface: None,
                 issue: None,
                 permission: None,
+                origin: origin.map(str::to_string),
             };
             create_task(engine, &ProjectId(project), &prompt, &opts).and_then(|id| {
-                // 手机上建的任务没人在电脑前点开，直接启动 Agent。
-                let mut engine = lock(engine);
-                let key = engine.writer_key(id)?;
-                engine.start_agent(key)?;
-                let _ = engine.start_setup(id);
+                start_unattended(engine, id)?;
                 Ok(Some(id))
             })
         }
@@ -111,6 +113,28 @@ pub fn execute(engine: &Mutex<Engine>, command: Command) -> CommandResult {
             CommandResult { ok: false, task: None, error: Some(code.to_string()) }
         }
     }
+}
+
+/// 手机上建的任务没人在电脑前点开，直接启动 Agent（已经在运行的不动）。
+fn start_unattended(engine: &Mutex<Engine>, id: TaskId) -> Result<()> {
+    let mut engine = lock(engine);
+    let key = engine.writer_key(id)?;
+    if !engine.agent_status(key).is_live() {
+        engine.start_agent(key)?;
+    }
+    let _ = engine.start_setup(id);
+    Ok(())
+}
+
+/// 命令编号 `origin` 建过的任务（电脑在执行完、记下结果之前退出过）。找到时把没启动的 Agent 补上启动。
+pub fn created_by(engine: &Mutex<Engine>, origin: &str) -> Option<TaskId> {
+    let id = {
+        let mut engine = lock(engine);
+        engine.sync();
+        engine.state().tasks.iter().find(|t| t.origin.as_deref() == Some(origin)).map(|t| t.id)?
+    };
+    let _ = start_unattended(engine, id);
+    Some(id)
 }
 
 #[cfg(all(test, unix))]
@@ -191,6 +215,47 @@ mod tests {
         assert!(engine.state().task(task).is_none() && !worktree.exists());
         assert_eq!(std::fs::read_to_string(repo.join("a.txt")).unwrap(), "a\n", "项目文件夹原样留着");
         assert!(duolo_git::branch_exists(&repo, &branch), "分支保留");
+    }
+
+    /// 手机发来的建任务：任务记下命令编号；电脑重启后照编号还能找回，不会再建一个。
+    #[test]
+    fn finds_the_task_a_command_created_after_a_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("shop");
+        std::fs::create_dir(&repo).unwrap();
+        std::fs::write(repo.join("a.txt"), "a\n").unwrap();
+        duolo_git::init_repo(&repo).unwrap();
+        let home = dir.path().join("home");
+        std::fs::create_dir(&home).unwrap();
+        std::fs::write(
+            home.join("config.toml"),
+            "[agents.claude]\ncommand = \"sh\"\nargs = [\"-c\", \"cat\", \"agent\"]\n",
+        )
+        .unwrap();
+        let mut opened = Engine::open(Paths::at(&home)).unwrap();
+        let project = opened.add_project(&repo).unwrap();
+        let engine = Mutex::new(opened);
+        let create = Command::CreateTask {
+            project: project.0.clone(),
+            prompt: "Export orders".into(),
+            repo: None,
+            base: None,
+            branch: None,
+            writer: None,
+            reviewer: None,
+        };
+        let result = execute_from(&engine, Some("c-1"), create);
+        assert!(result.ok, "{result:?}");
+        assert_eq!(created_by(&engine, "c-1"), result.task);
+        assert_eq!(created_by(&engine, "c-2"), None);
+        drop(engine);
+
+        let reopened = Mutex::new(Engine::open(Paths::at(&home)).unwrap());
+        assert_eq!(created_by(&reopened, "c-1"), result.task);
+        let mut engine = lock(&reopened);
+        let key = engine.writer_key(result.task.unwrap()).unwrap();
+        assert!(engine.agent_status(key).is_live(), "找回时把 Agent 补上启动");
+        assert_eq!(engine.state().tasks.len(), 1);
     }
 
     #[test]

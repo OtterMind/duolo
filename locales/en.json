@@ -145,6 +145,7 @@
   "error.branchExists": "Branch “{name}” already exists. Pick another name.",
   "error.promptChanged": "The agent is no longer waiting for this. Check what it's asking now.",
   "error.commandExpired": "This reached your computer too late, so it wasn't carried out.",
+  "error.commandUnconfirmed": "Your computer stopped before it could confirm whether this was done. Check the task before sending it again.",
   "error.badPairingLink": "This isn't a Duolo pairing code. Scan the one shown on your computer.",
   "error.invalidPairingCode": "This code has expired or was already used. Show a new one on your computer.",
   "error.network": "Can't reach the server. Check your connection and try again.",

@@ -31,8 +31,8 @@ sys-locale = "0.3"
 which = "8.0.6"
 clap = { version = "4", features = ["derive", "string"] }
 ratatui = "0.30"
-tui-term = "0.3"
-vt100 = "0.16"
+# 0.16 在缩窄终端、正好切开宽字符（中文）时会 panic，0.18 修了。
+vt100 = "0.18"
 portable-pty = "0.9"
 unicode-width = "0.2"
 libc = "0.2"

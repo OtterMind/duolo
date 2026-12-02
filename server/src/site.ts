@@ -274,7 +274,22 @@ function html(reply: FastifyReply, text: string, status = 200) {
     .send(text);
 }
 
-export function registerSite(app: FastifyInstance) {
+export function registerSite(app: FastifyInstance, createDemo?: (locale: Locale) => string | null) {
+  if (createDemo) {
+    app.route({ method: ["GET", "POST"], url: "/review-demo", handler(request, reply) {
+      const locale = localeOf(request);
+      const tr = (key: string) => escape(t(locale, key));
+      const created = request.method === "POST";
+      const link = created ? createDemo(locale) : null;
+      const action = link ? `<p><a class="button primary" href="${escape(link)}">${tr("mobile.pair.connect")}</a></p>
+<p><label>${tr("mobile.pair.paste")}<br><textarea readonly rows="4" style="width:100%">${escape(link)}</textarea></label></p>` : "";
+      const form = `<form method="post" enctype="text/plain" action="/review-demo?lang=${locale}"><button class="button primary">${tr("site.demoCreate")}</button></form>`;
+      return reply.code(created && !link ? 429 : 200).type("text/html; charset=utf-8").header("cache-control", "no-store")
+        .header("referrer-policy", "no-referrer").header("x-robots-tag", "noindex")
+        .header("content-security-policy", "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+        .send(page(locale, tr("site.demo"), `<h1>${tr("site.demo")}</h1><p>${tr("site.demoBody")}</p>${action}${created && !link ? tr("error.server") : ""}${form}`));
+    } });
+  }
   app.get("/", (request, reply) => html(reply, home(localeOf(request))));
   app.get("/privacy", (request, reply) => html(reply, legal(localeOf(request), "privacy")));
   app.get("/terms", (request, reply) => html(reply, legal(localeOf(request), "terms")));

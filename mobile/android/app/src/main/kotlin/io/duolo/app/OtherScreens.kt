@@ -68,6 +68,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -108,6 +109,7 @@ fun PairScreen(cancel: (() -> Unit)? = null) {
             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
             model.handlePairing(clipboard.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty())
         }
+        PrivacyPolicyLink()
         Label(
             t("mobile.pair.privacy"), Modifier.fillMaxWidth().padding(vertical = 16.dp), size = 13.sp, color = palette.dim, align = TextAlign.Center,
         )
@@ -379,6 +381,7 @@ fun SettingsScreen(close: () -> Unit) {
                 Link(t("mobile.settings.disconnect"), palette.bad) { disconnecting = computer }
             }
             HorizontalDivider(Modifier.padding(vertical = 12.dp), color = palette.line)
+            PrivacyPolicyLink()
             Link(t("mobile.settings.licenses")) { licenses = true }
             Label(t("mobile.settings.version", "version" to BuildConfig.VERSION_NAME), size = 13.sp, color = palette.dim)
         }
@@ -400,6 +403,13 @@ fun SettingsScreen(close: () -> Unit) {
             dismissButton = { TextButton({ disconnecting = null }) { Label(t("common.cancel"), weight = FontWeight.Medium) } },
         )
     }
+}
+
+@Composable
+private fun PrivacyPolicyLink() {
+    val t = LocalModel.current.t
+    val uri = LocalUriHandler.current
+    Link(t("site.privacy")) { uri.openUri("https://duolo.io/privacy?lang=${t.code}") }
 }
 
 @Composable

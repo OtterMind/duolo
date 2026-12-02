@@ -24,6 +24,7 @@ struct PairView: View {
             VStack(spacing: 8) {
                 Button(t("mobile.pair.scan")) { scanning = true }.buttonStyle(PrimaryButtonStyle())
                 Button(t("mobile.pair.paste"), action: paste).buttonStyle(SecondaryButtonStyle())
+                PrivacyPolicyLink()
                 Text(t("mobile.pair.privacy")).font(.app(13, relativeTo: .footnote)).foregroundStyle(Palette.dim)
                     .multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(.top, 8)
             }
@@ -182,5 +183,15 @@ private struct CameraPreview: UIViewRepresentable {
             done = true
             Task { @MainActor [found] in found(code) }
         }
+    }
+}
+
+/// 配对前和设置里都能打开同一份隐私政策。
+struct PrivacyPolicyLink: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        Link(model.t("site.privacy"), destination: URL(string: "https://duolo.io/privacy")!
+            .appending(queryItems: [URLQueryItem(name: "lang", value: model.t.locale.identifier)]))
     }
 }

@@ -225,3 +225,9 @@ cd mobile/android && ./gradlew :core:test :app:assembleDebug
 DUOLO_SANDBOX=http://localhost:8788 swift test --package-path mobile/ios/DuoloKit
 DUOLO_SANDBOX=http://localhost:8788 mobile/android/gradlew -p mobile/android :core:test
 ```
+
+### 商店审核用的演示工作区
+
+审核员在手机浏览器打开 https://duolo.io/review-demo ，生成链接后点连接，也可以复制到配对页。链接十分钟内可用一次。
+服务端在独立的 `/demo/v1` 路径下模拟电脑，支持同步列表、查看任务、回答问题、发送消息、创建任务和审阅。每台手机拥有独立的内存会话，90 分钟后过期。
+需要访问本机网页、实时运行 Agent、语音识别或推送通知时，使用正常的桌面配对流程。配对页和设置都提供隐私政策入口。

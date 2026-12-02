@@ -21,6 +21,7 @@ import type { Auth } from "./auth.js";
 import type { Config } from "./config.js";
 import { createPushSender, RateLimiter, type PushSender } from "./push.js";
 import { Hub } from "./relay.js";
+import { registerDemo } from "./demo.js";
 import { registerSite } from "./site.js";
 import { DESKTOP_PLATFORMS, Store, type Device } from "./store.js";
 import { bufferMessages, serveVoice } from "./voice.js";
@@ -104,7 +105,7 @@ export async function buildApp({ config, pool, auth, push = createPushSender(con
   }
 
   app.get("/health", async () => ({ ok: true }));
-  registerSite(app);
+  registerSite(app, registerDemo(app, config.publicUrl));
 
   // ---- 设备 ----
 

@@ -178,6 +178,25 @@ export class Store {
     return r ? { id: r.id, from: r.from_device, to: r.to_device, body: r.body, createdAt: r.created_at } : null;
   }
 
+  /** 转给别的实例上的设备的 transient 消息，等那台取走。 */
+  async putTransient(e: Omit<Envelope, "createdAt">) {
+    await this.pool.query(
+      `insert into relay_transient (to_device, id, from_device, body) values ($1, $2, $3, $4)
+       on conflict (to_device, id) do nothing`,
+      [e.to, e.id, e.from, e.body],
+    );
+  }
+
+  /** 取走一条 transient 消息（只有一台能取到）。 */
+  async takeTransient(device: string, id: string): Promise<Envelope | null> {
+    const { rows } = await this.pool.query(
+      "delete from relay_transient where to_device = $1 and id = $2 returning *",
+      [device, id],
+    );
+    const r = rows[0];
+    return r ? { id: r.id, from: r.from_device, to: r.to_device, body: r.body, createdAt: r.created_at } : null;
+  }
+
   /** 信箱里有多少条还没确认的。 */
   async pendingCount(device: string) {
     const { rows } = await this.pool.query("select count(*)::int as n from mailbox where to_device = $1", [device]);
@@ -193,6 +212,8 @@ export class Store {
   async purge(mailboxTtlMs: number) {
     await this.pool.query("delete from mailbox where created_at < $1", [new Date(Date.now() - mailboxTtlMs)]);
     await this.pool.query("delete from pairing where expires_at < now()");
+    // 没人取走的 transient 消息（对方在那边已经断开了）：晚到了也没用。
+    await this.pool.query("delete from relay_transient where created_at < now() - interval '5 minutes'");
     // 语音用量只用来算每天的额度，留 90 天（隐私政策里写明的期限）。
     await this.pool.query("delete from voice_usage where day < current_date - 90");
   }

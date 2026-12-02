@@ -3,12 +3,14 @@
 //!
 //! 要一台本机的服务器（server/，`docker compose up -d` 之后 `pnpm dev`），地址放在 `DUOLO_TEST_SERVER`：
 //!   DUOLO_TEST_SERVER=http://127.0.0.1:8787 cargo test -p duolo-link --test server -- --ignored
+//!
+//! 再起一个连同一个数据库的实例、地址放在 `DUOLO_TEST_SERVER_2` 时，手机连那一台（主备切换时的样子）。
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
-use duolo_core::wire::{DesktopMessage, Overview, Packet, ProjectOverview};
+use duolo_core::wire::{Overview, ProjectOverview};
 use duolo_core::{Command, CommandResult, Paths, TaskEvent, TaskId};
 use duolo_link::{crypto, Host, Link, Options, Status};
 use hkdf::Hkdf;
@@ -16,6 +18,8 @@ use serde_json::{json, Value};
 use sha2::Sha256;
 use tungstenite::Message;
 use x25519_dalek::{PublicKey, StaticSecret};
+
+type Socket = tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<std::net::TcpStream>>;
 
 #[derive(Default)]
 struct FakeHost {
@@ -41,6 +45,8 @@ impl Host for FakeHost {
     }
     fn execute(&self, _id: &str, command: Command) -> CommandResult {
         self.commands.lock().unwrap().push(command);
+        // 像建任务一样要一会儿：这期间手机重发的同一条不能再执行。
+        std::thread::sleep(Duration::from_secs(1));
         CommandResult { ok: true, task: Some(TaskId(7)), error: None }
     }
     fn localhost_enabled(&self) -> bool {
@@ -130,7 +136,9 @@ fn pairs_and_talks_through_a_real_server() {
     assert_eq!(claim["desktop"]["publicKey"].as_str().unwrap(), crypto::base64(&desktop_key));
     let (to_desktop, from_desktop) = phone_keys(&phone, &desktop_key, &secret);
 
-    let ws_url = server.replacen("http", "ws", 1) + "/v1/connect?token=" + token;
+    // 手机连的实例：给了第二台就连第二台，电脑在第一台上。
+    let phone_server = std::env::var("DUOLO_TEST_SERVER_2").unwrap_or_else(|_| server.clone());
+    let ws_url = phone_server.replacen("http", "ws", 1) + "/v1/connect?token=" + token;
     let (mut socket, _) = tungstenite::connect(ws_url).unwrap();
     if let tungstenite::stream::MaybeTlsStream::Plain(tcp) = socket.get_ref() {
         tcp.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
@@ -145,80 +153,96 @@ fn pairs_and_talks_through_a_real_server() {
             break;
         }
     }
-    let send = |socket: &mut tungstenite::WebSocket<_>, n: u32, plaintext: Value| {
+    let send = |socket: &mut Socket, n: u32, plaintext: Value| {
         let id = format!("phone-{n}");
         let body = crypto::seal(&to_desktop, plaintext.to_string().as_bytes(), &crypto::header(&id, &me, &desktop));
         socket
             .send(Message::text(json!({ "type": "send", "to": desktop, "id": id, "body": body }).to_string()))
             .unwrap();
     };
+    // 收电脑发来的消息（解开、确认），直到 `done` 满意；`wait` 内没有新消息就返回。
+    let mut inbox: Vec<Value> = Vec::new();
+    let mut read_until = |socket: &mut Socket, wait: Duration, done: &dyn Fn(&[Value]) -> bool| {
+        let deadline = Instant::now() + wait;
+        while !done(&inbox) && Instant::now() < deadline {
+            let text = match socket.read() {
+                Ok(Message::Text(text)) => text,
+                Ok(_) => continue,
+                Err(tungstenite::Error::Io(e)) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => continue,
+                Err(e) => panic!("{e}"),
+            };
+            let frame: Value = serde_json::from_str(&text).unwrap();
+            if frame["type"] != "message" {
+                continue;
+            }
+            let id = frame["id"].as_str().unwrap();
+            let plaintext =
+                crypto::open(&from_desktop, frame["body"].as_str().unwrap(), &crypto::header(id, &desktop, &me)).unwrap();
+            socket.send(Message::text(json!({ "type": "ack", "ids": [id] }).to_string())).unwrap();
+            inbox.push(serde_json::from_slice(&plaintext).unwrap());
+        }
+        inbox.clone()
+    };
+    let set_timeout = |socket: &Socket, t: Duration| {
+        if let tungstenite::stream::MaybeTlsStream::Plain(tcp) = socket.get_ref() {
+            tcp.set_read_timeout(Some(t)).unwrap();
+        }
+    };
+    set_timeout(&socket, Duration::from_millis(300));
+    let count = |all: &[Value], kind: &str| all.iter().filter(|m| m["type"] == kind).count();
+
     send(&mut socket, 1, json!({ "v": 1, "type": "sync" }));
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
     let command = json!({ "type": "send_message", "task": 3, "text": "hello from the phone" });
-    send(&mut socket, 2, json!({ "v": 1, "type": "command", "id": "c-1", "at": now, "command": command }));
-    // 同一条命令再来一次：只执行一次。还在执行时到的不另回，执行完了才到的回同样的结果。
-    send(&mut socket, 3, json!({ "v": 1, "type": "command", "id": "c-1", "at": now, "command": command }));
-
-    let mut overview = None;
-    let mut results = Vec::new();
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while (overview.is_none() || results.is_empty()) && Instant::now() < deadline {
-        let Message::Text(text) = socket.read().unwrap() else { continue };
-        let frame: Value = serde_json::from_str(&text).unwrap();
-        if frame["type"] != "message" {
-            continue;
-        }
-        let id = frame["id"].as_str().unwrap();
-        let plaintext =
-            crypto::open(&from_desktop, frame["body"].as_str().unwrap(), &crypto::header(id, &desktop, &me)).unwrap();
-        socket.send(Message::text(json!({ "type": "ack", "ids": [id] }).to_string())).unwrap();
-        match serde_json::from_slice::<Packet<DesktopMessage>>(&plaintext).unwrap().message {
-            DesktopMessage::Overview(o) => overview = Some(o),
-            DesktopMessage::Result { id, result } => results.push((id, result)),
-            _ => {}
-        }
-    }
-    let overview = overview.expect("got an overview");
+    let c1 = json!({ "v": 1, "type": "command", "id": "c-1", "at": now, "command": command });
+    send(&mut socket, 2, c1.clone());
+    // 执行要 1 秒：这期间重发的同一条不执行、也不另回。
+    send(&mut socket, 3, c1.clone());
+    let got = read_until(&mut socket, Duration::from_secs(60), &|all| count(all, "overview") > 0 && count(all, "result") > 0);
+    let overview: Overview = serde_json::from_value(got.iter().find(|m| m["type"] == "overview").unwrap().clone()).unwrap();
     assert_eq!(overview.projects[0].id, "shop");
     assert!(overview.rev > 0);
-    assert!(!results.is_empty(), "got a result");
-    for (id, result) in &results {
-        assert_eq!(id, "c-1");
-        assert_eq!(result.task, Some(TaskId(7)));
+    // 执行完以后再重发：回上次的结果，不再执行。
+    send(&mut socket, 4, c1.clone());
+    read_until(&mut socket, Duration::from_secs(60), &|all| count(all, "result") >= 2);
+    // 电脑按顺序发：再要一次总览，它回来之前该到的结果都到了。
+    send(&mut socket, 5, json!({ "v": 1, "type": "sync" }));
+    let got = read_until(&mut socket, Duration::from_secs(60), &|all| count(all, "overview") >= 2);
+    let results: Vec<&Value> = got.iter().filter(|m| m["type"] == "result").collect();
+    assert_eq!(results.len(), 2, "执行中重发的不另回：{results:?}");
+    for result in &results {
+        assert_eq!(result["id"], "c-1");
+        assert_eq!(result["result"]["task"], 7);
     }
     assert_eq!(host.commands.lock().unwrap().len(), 1, "the command ran once");
     assert_eq!(link.phones().len(), 1);
     assert_eq!(link.phones()[0].name, "Test iPhone");
 
     // 打开电脑本机的网页：一个有人听的端口、一个没人听的端口，各回一个响应（一段就够）。
+    // 服务器把 h-1 原样再转一遍（重放）：不再请求、不再回；`at` 太旧的不请求，回 localhostTimeout。
     let port = serve_once("<h1>hello from the desktop</h1>");
     let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-    for (n, (id, port)) in [("h-1", port), ("h-2", closed)].into_iter().enumerate() {
-        let request = json!({ "v": 1, "type": "http_request", "id": id, "port": port, "method": "GET", "path": "/?a=1", "headers": [], "body": "" });
-        send(&mut socket, 10 + n as u32, request);
-    }
-    let mut responses = std::collections::HashMap::new();
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while responses.len() < 2 && Instant::now() < deadline {
-        let Message::Text(text) = socket.read().unwrap() else { continue };
-        let frame: Value = serde_json::from_str(&text).unwrap();
-        if frame["type"] != "message" {
-            continue;
-        }
-        let id = frame["id"].as_str().unwrap();
-        let plaintext =
-            crypto::open(&from_desktop, frame["body"].as_str().unwrap(), &crypto::header(id, &desktop, &me)).unwrap();
-        socket.send(Message::text(json!({ "type": "ack", "ids": [id] }).to_string())).unwrap();
-        let message: Value = serde_json::from_slice(&plaintext).unwrap();
-        if message["type"] == "http_response" {
-            responses.insert(message["id"].as_str().unwrap().to_string(), message);
-        }
-    }
-    let page = &responses["h-1"];
-    assert_eq!(page["status"], 200, "{page}");
-    let body = base64::engine::general_purpose::STANDARD.decode(page["body"].as_str().unwrap()).unwrap();
+    let request = |id: &str, port: u16, at: u64| {
+        json!({ "v": 1, "type": "http_request", "id": id, "at": at, "port": port, "method": "GET", "path": "/?a=1", "headers": [], "body": "" })
+    };
+    send(&mut socket, 10, request("h-1", port, now));
+    send(&mut socket, 11, request("h-2", closed, now));
+    send(&mut socket, 12, request("h-1", port, now));
+    send(&mut socket, 13, request("h-3", closed, now - 11 * 60 * 1000));
+    let responses = |all: &[Value], id: &str| -> Vec<Value> {
+        all.iter().filter(|m| m["type"] == "http_response" && m["id"] == id).cloned().collect()
+    };
+    read_until(&mut socket, Duration::from_secs(60), &|all| ["h-1", "h-2", "h-3"].iter().all(|id| !responses(all, id).is_empty()));
+    // 再等一会儿，看重放的有没有另外回。
+    let got = read_until(&mut socket, Duration::from_secs(3), &|_| false);
+    let page = responses(&got, "h-1");
+    assert_eq!(page.len(), 1, "重放的请求不再回：{page:?}");
+    assert_eq!(page[0]["status"], 200, "{}", page[0]);
+    let body = base64::engine::general_purpose::STANDARD.decode(page[0]["body"].as_str().unwrap()).unwrap();
     assert_eq!(String::from_utf8(body).unwrap(), "<h1>hello from the desktop</h1>");
-    assert!(responses["h-2"]["error"].as_str().unwrap().starts_with("localhost"), "{}", responses["h-2"]);
+    assert!(responses(&got, "h-2")[0]["error"].as_str().unwrap().starts_with("localhost"));
+    assert_eq!(responses(&got, "h-3")[0]["error"], "localhostTimeout", "太旧的请求");
+    set_timeout(&socket, Duration::from_secs(30));
 
     // 推送：手机登记一个（假的）APNs 令牌后离线，电脑请服务器提醒它。服务器会去问苹果（假令牌被拒、令牌删掉）；
     // 配置或密钥有问题时服务器日志里有 `[push] apns answered …`，跑完去看一眼。

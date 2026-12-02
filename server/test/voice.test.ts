@@ -211,4 +211,53 @@ describe("voice relay", () => {
     expect(llmRequests[0].request.messages[1].content).toContain("exportCsv");
     expect(llmRequests[0].request.messages[1].content).toContain("Which format?");
   });
+  it("limits how many recognitions one user runs at once", async () => {
+    const token = await anonymousToken();
+    const open = async () => {
+      const ws = new WebSocket(`${wsBase}/v1/voice`, { headers: { authorization: `Bearer ${token}` } });
+      const received: { type: string; error?: string }[] = [];
+      ws.on("message", (data) => received.push(JSON.parse(data.toString())));
+      for (let i = 0; i < 100 && received.length === 0; i++) await new Promise((r) => setTimeout(r, 20));
+      return { ws, received };
+    };
+    const running = [await open(), await open(), await open()];
+    expect(running.map((r) => r.received[0])).toEqual([{ type: "ready" }, { type: "ready" }, { type: "ready" }]);
+    const fourth = await open();
+    expect(fourth.received[0]).toEqual({ type: "error", error: "voiceFailed" });
+    // 结束一路就能再开。
+    running[0].ws.close();
+    await new Promise((r) => setTimeout(r, 100));
+    const again = await open();
+    expect(again.received[0]).toEqual({ type: "ready" });
+    for (const r of [...running, again]) r.ws.close();
+  });
+
+  it("does not pile up unlimited audio before the recognizer is connected", async () => {
+    const token = await anonymousToken();
+    const before = fake.audioBytes;
+    const ws = new WebSocket(`${wsBase}/v1/voice`, { headers: { authorization: `Bearer ${token}` } });
+    const received: { type: string }[] = [];
+    ws.on("message", (data) => received.push(JSON.parse(data.toString())));
+    await new Promise((resolve) => ws.once("open", resolve));
+    // 先不发 start，一直发声音：超过一次的上限（5 分钟）就不再收。
+    const chunk = Buffer.alloc(200_000);
+    for (let i = 0; i < 60; i++) ws.send(chunk); // 12 MB，比 5 分钟的 9.6 MB 多
+    ws.send(JSON.stringify({ type: "start" }));
+    await new Promise((resolve) => ws.once("close", resolve));
+    const sent = fake.audioBytes - before;
+    // 查额度期间到的声音也收下了（以前会丢），收到上限为止。
+    expect(sent).toBe(5 * 60 * 32000);
+    expect(received.at(-1)).toMatchObject({ type: "final" });
+  }, 30_000);
+
+  // 放在最后：用掉这个地址领匿名身份的额度。
+  it("limits how many anonymous identities one address can take", async () => {
+    let status = 200;
+    for (let i = 0; i < 30 && status === 200; i++) {
+      const res = await fetch(`${base}/v1/auth/sign-in/anonymous`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+      status = res.status;
+      if (status === 429) expect(await res.json()).toEqual({ error: "rateLimited" });
+    }
+    expect(status).toBe(429);
+  });
 });

@@ -182,8 +182,9 @@ export function bufferMessages(client: WebSocket) {
   };
 }
 
-/** 处理一个客户端连接：等 start，连豆包，转发声音，把结果发回去。`early` 是挂上处理函数之前收到的消息。 */
-export async function serveVoice(client: WebSocket, user: VoiceUser, config: VoiceConfig, pool: Pool, early: [RawData, boolean][]) {
+/** 处理一个客户端连接：等 start，连豆包，转发声音，把结果发回去。`take` 取出挂上处理函数之前收到的消息
+ * （[`bufferMessages`] 收着的）：查额度也要等数据库，所以到挂上处理函数时才取，这期间来的也不丢。 */
+export async function serveVoice(client: WebSocket, user: VoiceUser, config: VoiceConfig, pool: Pool, take: () => [RawData, boolean][]) {
   const send = (message: object) => client.readyState === WebSocket.OPEN && client.send(JSON.stringify(message));
   const fail = (error: VoiceError) => {
     send({ type: "error", error });
@@ -314,6 +315,7 @@ export async function serveVoice(client: WebSocket, user: VoiceUser, config: Voi
       stop();
     }
   };
+  const early = take();
   client.on("message", onMessage);
   for (const [data, binary] of early) onMessage(data, binary);
   // 客户端断开：不再等结果，只记用量。

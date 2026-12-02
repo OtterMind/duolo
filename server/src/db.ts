@@ -51,6 +51,16 @@ create table if not exists mailbox (
   primary key (to_device, id)
 );
 create index if not exists mailbox_created on mailbox (created_at);
+
+-- 发给连在别的实例上的设备的 transient 消息（本机网页隧道）：那台取走就删，见 relay.ts。
+create table if not exists relay_transient (
+  to_device text not null references device (id) on delete cascade,
+  id text not null,
+  from_device text not null,
+  body text not null,
+  created_at timestamptz not null default now(),
+  primary key (to_device, id)
+);
 `;
 
 /** 建表：better-auth 的表和我们自己的表。 */

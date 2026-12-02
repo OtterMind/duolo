@@ -618,6 +618,71 @@ mod tests {
         assert!(link.stamp(next).is_none());
     }
 
+    struct NoHost;
+    impl Host for NoHost {
+        fn overview(&self) -> Overview {
+            Overview::default()
+        }
+        fn events_since(&self, _: duolo_core::TaskId, _: u64) -> Vec<TaskEvent> {
+            Vec::new()
+        }
+        fn review(&self, _: duolo_core::TaskId) -> Option<(u64, String)> {
+            None
+        }
+        fn execute(&self, _: &str, _: duolo_core::Command) -> duolo_core::CommandResult {
+            unreachable!()
+        }
+    }
+
+    fn offline_link(dir: &std::path::Path) -> Link {
+        let options =
+            Options { paths: Paths::at(dir), server: String::new(), name: "Desktop".into(), platform: "mac".into() };
+        Link::start(options, Arc::new(NoHost))
+    }
+
+    /// 执行中重发的不再执行；执行中的记录存进 `link.json`，电脑重启后重发的建任务去找回，别的回"不确定"。
+    #[test]
+    fn running_commands_survive_a_restart() {
+        use desk::Verdict;
+        use duolo_core::{Command, CommandResult, TaskId};
+        let dir = tempfile::tempdir().unwrap();
+        let now = now_ms();
+        let create = Command::CreateTask {
+            project: "p".into(),
+            prompt: "x".into(),
+            repo: None,
+            base: None,
+            branch: None,
+            writer: None,
+            reviewer: None,
+        };
+        let send = Command::SendMessage { task: TaskId(1), text: "go".into() };
+        let ok = CommandResult { ok: true, task: Some(TaskId(1)), error: None };
+
+        let link = offline_link(dir.path());
+        assert_eq!(link.begin("create", now, &create), Verdict::Run);
+        assert_eq!(link.begin("create", now, &create), Verdict::Busy, "执行中重发");
+        assert_eq!(link.begin("send", now, &send), Verdict::Run);
+        assert_eq!(link.begin("done", now, &send), Verdict::Run);
+        link.finish("done", now, &ok);
+        assert_eq!(link.begin("done", now, &send), Verdict::Done(ok.clone()));
+        drop(link);
+
+        // 电脑在 create、send 执行到一半时退出了。
+        let link = offline_link(dir.path());
+        assert_eq!(link.begin("create", now, &create), Verdict::Recover);
+        assert_eq!(link.begin("create", now, &create), Verdict::Busy, "找回期间重发");
+        let Verdict::Refuse(unsure) = link.begin("send", now, &send) else { panic!() };
+        assert_eq!(unsure.error.as_deref(), Some("commandUnconfirmed"));
+        assert_eq!(link.begin("send", now, &send), Verdict::Done(unsure), "以后再来回一样的");
+        assert_eq!(link.begin("done", now, &send), Verdict::Done(ok));
+        link.finish("create", now, &CommandResult { ok: true, task: Some(TaskId(9)), error: None });
+        drop(link);
+        let saved = Saved::load(&dir.path().join("link.json"));
+        assert!(saved.running.is_empty(), "都有了结果");
+        assert_eq!(saved.result_of("create").and_then(|r| r.task), Some(TaskId(9)));
+    }
+
     #[test]
     fn builds_the_pairing_link_like_the_contract() {
         let c: serde_json::Value =

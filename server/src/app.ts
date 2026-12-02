@@ -290,7 +290,7 @@ export async function buildApp({
       if (left > 0) voiceSessions.set(user.id, left);
       else voiceSessions.delete(user.id);
     });
-    await serveVoice(socket, { id: user.id, anonymous: user.isAnonymous === true }, config.voice, pool, take());
+    await serveVoice(socket, { id: user.id, anonymous: user.isAnonymous === true }, config.voice, pool, take);
   });
 
   // 定时清理过期的离线消息和配对码。

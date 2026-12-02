@@ -21,7 +21,8 @@
 //
 // 多个实例：设备可能连在不同的实例上（主备切换、发布时轮流重启）。消息照样先进共享的离线信箱，再通过
 // PostgreSQL 的 LISTEN/NOTIFY（见 PgBus）告诉别的实例"给某台设备来了消息"，对方连着的那台从信箱取出来推。
-// 在线状态、断开连接（解除设备、同一台设备在别处连上）也这样转告。transient 的消息不进信箱，只在同一实例里转。
+// 在线状态、断开连接（解除设备、同一台设备在别处连上）也这样转告。transient 的消息不进信箱：对方连在别的实例上时
+// 放进 relay_transient 表、通知那台取走推送（取走就删，没人取的过几分钟清掉）。
 
 import pg from "pg";
 import type { RawData, WebSocket } from "ws";
@@ -58,13 +59,18 @@ export interface PeerView {
 /** 实例之间转告的事。 */
 export type BusEvent =
   | { kind: "deliver"; to: string; id: string }
+  | { kind: "transient"; to: string; id: string }
   | { kind: "presence"; user: string; device: string; online: boolean }
-  | { kind: "disconnect"; device: string; code: number; reason: string };
+  | { kind: "disconnect"; device: string; code: number; reason: string }
+  /** 刚开始监听的实例点名：别的实例把自己连着的设备重新报一遍在线。 */
+  | { kind: "rollcall" };
 
 /** 实例之间的通知。只有一个实例时可以不给。 */
 export interface Bus {
   publish(event: BusEvent): void;
   subscribe(handler: (event: BusEvent) => void): void;
+  /** 每次（重新）开始监听时调用：断开期间别处的变化收不到，要重新问一遍。 */
+  onListening(handler: () => void): void;
   close(): void;
 }
 
@@ -74,6 +80,7 @@ const CHANNEL = "duolo_relay";
 export class PgBus implements Bus {
   private readonly instance = randomUUID();
   private readonly handlers: ((event: BusEvent) => void)[] = [];
+  private readonly listening: (() => void)[] = [];
   private client: pg.Client | null = null;
   private closed = false;
 
@@ -99,6 +106,7 @@ export class PgBus implements Bus {
         await client.connect();
         await client.query(`listen ${CHANNEL}`);
         this.client = client;
+        for (const handler of this.listening) handler();
         if (this.closed) await client.end();
         await ended;
       } catch (err) {
@@ -130,6 +138,10 @@ export class PgBus implements Bus {
     this.handlers.push(handler);
   }
 
+  onListening(handler: () => void) {
+    this.listening.push(handler);
+  }
+
   close() {
     this.closed = true;
     void this.client?.end().catch(() => {});
@@ -149,6 +161,8 @@ interface Connection {
 export class Hub {
   /** 在线设备的连接，每台设备一条（新连接顶掉旧的）。 */
   private readonly sockets = new Map<string, Connection>();
+  /** 连在别的实例上的设备（从那边转告的在线状态来）。 */
+  private readonly elsewhere = new Set<string>();
 
   constructor(
     private readonly store: Store,
@@ -156,6 +170,7 @@ export class Hub {
     private readonly bus?: Bus,
   ) {
     bus?.subscribe((event) => void this.onBus(event).catch((err) => console.error("[relay]", err)));
+    bus?.onListening(() => bus.publish({ kind: "rollcall" }));
   }
 
   isOnline(deviceId: string) {
@@ -217,13 +232,27 @@ export class Hub {
         if (e) send(conn.socket, { type: "message", id: e.id, from: e.from, body: e.body, at: e.createdAt.toISOString() });
         return;
       }
+      case "transient": {
+        const conn = this.sockets.get(event.to);
+        if (!conn) return;
+        const e = await this.store.takeTransient(event.to, event.id);
+        if (e) send(conn.socket, { type: "message", id: e.id, from: e.from, body: e.body, at: e.createdAt.toISOString(), transient: true });
+        return;
+      }
       case "presence":
         // 设备换到了这台实例上：别处旧连接断开的"离线"不算数。
         if (!event.online && this.sockets.has(event.device)) return;
+        if (event.online) this.elsewhere.add(event.device);
+        else this.elsewhere.delete(event.device);
         for (const conn of this.sockets.values()) {
           if (conn.device.userId === event.user && conn.device.id !== event.device) {
             send(conn.socket, { type: "presence", device: event.device, online: event.online });
           }
+        }
+        return;
+      case "rollcall":
+        for (const conn of this.sockets.values()) {
+          this.bus?.publish({ kind: "presence", user: conn.device.userId, device: conn.device.id, online: true });
         }
         return;
       case "disconnect": {
@@ -266,8 +295,14 @@ export class Hub {
         if (!target || target.userId !== device.userId) return send(socket, { type: "error", code: "unknownDevice", id });
         if (parsed.transient) {
           const online = this.sockets.get(to);
-          if (!online) return send(socket, { type: "error", code: "offline", id });
-          send(online.socket, { type: "message", id, from: device.id, body, at: new Date().toISOString(), transient: true });
+          if (online) {
+            send(online.socket, { type: "message", id, from: device.id, body, at: new Date().toISOString(), transient: true });
+          } else if (this.bus && this.elsewhere.has(to)) {
+            await this.store.putTransient({ id, from: device.id, to, body });
+            this.bus.publish({ kind: "transient", to, id });
+          } else {
+            send(socket, { type: "error", code: "offline", id });
+          }
           return;
         }
         if ((await this.store.pendingCount(to)) >= MAILBOX_LIMIT) return send(socket, { type: "error", code: "mailboxFull", id });

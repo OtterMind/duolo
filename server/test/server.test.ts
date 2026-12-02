@@ -22,6 +22,8 @@ let base = "";
 let wsBase = "";
 /** 同一个数据库上的第二个实例（主备切换时设备会分别连在两台上）。 */
 let wsOther = "";
+/** 再起一个实例（测完关掉），返回它的 WebSocket 地址。 */
+let startInstance: () => Promise<{ ws: string; close: () => Promise<void> }>;
 const mailer = new MemoryMailer();
 let close: () => Promise<void>;
 
@@ -40,6 +42,11 @@ beforeAll(async () => {
   const { port } = app.server.address() as AddressInfo;
   base = `http://127.0.0.1:${port}`;
   wsBase = `ws://127.0.0.1:${port}`;
+  startInstance = async () => {
+    const extra = await buildApp({ config, pool, auth: createAuth(config, pool, mailer) });
+    await extra.listen({ port: 0, host: "127.0.0.1" });
+    return { ws: `ws://127.0.0.1:${(extra.server.address() as AddressInfo).port}`, close: () => extra.close() };
+  };
   const other = await buildApp({ config, pool, auth: createAuth(config, pool, mailer) });
   await other.listen({ port: 0, host: "127.0.0.1" });
   wsOther = `ws://127.0.0.1:${(other.server.address() as AddressInfo).port}`;
@@ -260,6 +267,31 @@ describe("Duolo server", () => {
     const last = mac.received.filter((m) => m.type === "presence" && m.device === phoneId).at(-1);
     expect(last).toMatchObject({ online: true });
     await moved.closeAndWait();
+    await mac.closeAndWait();
+  });
+
+  it("passes transient messages to a device on another instance, even one that started later", async () => {
+    const mac = new Client(macToken, wsBase);
+    await mac.waitFor((m) => m.type === "hello", "mac hello");
+    const phone = new Client(phoneToken, wsOther);
+    await phone.waitFor((m) => m.type === "hello", "phone hello");
+    await mac.waitFor((m) => m.type === "presence" && m.device === phoneId && m.online === true, "phone online elsewhere");
+    mac.send({ type: "send", to: phoneId, id: "tx1", body: "page", transient: true });
+    const got = await phone.waitFor((m) => m.type === "message" && m.id === "tx1", "transient across instances");
+    expect(got).toMatchObject({ from: macId, body: "page", transient: true });
+    await phone.closeAndWait();
+
+    // 新起的实例不知道之前连上的电脑：开始监听时点名，电脑那台重新报一遍。
+    const late = await startInstance();
+    await new Promise((r) => setTimeout(r, 500));
+    const moved = new Client(phoneToken, late.ws);
+    await moved.waitFor((m) => m.type === "hello", "phone hello on the new instance");
+    moved.send({ type: "send", to: macId, id: "tx2", body: "request", transient: true });
+    const request = await mac.waitFor((m) => m.type === "message" && m.id === "tx2", "transient to the computer");
+    expect(request).toMatchObject({ from: phoneId, transient: true });
+    expect(moved.received.some((m) => m.type === "error" && m.id === "tx2")).toBe(false);
+    await moved.closeAndWait();
+    await late.close();
     await mac.closeAndWait();
   });
 

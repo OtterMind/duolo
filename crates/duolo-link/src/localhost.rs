@@ -651,7 +651,17 @@ mod tests {
             let (mut stream, _) = listener.accept().unwrap();
             let mut seen = Vec::new();
             let mut buf = [0; 4096];
-            while !seen.windows(4).any(|w| w == b"\r\n\r\n") {
+            // 读完请求头和请求体再回：没读完就关掉连接，Windows 会发 RST，客户端可能读不到响应。
+            let complete = |seen: &[u8]| {
+                let Some(end) = seen.windows(4).position(|w| w == b"\r\n\r\n") else { return false };
+                let head = String::from_utf8_lossy(&seen[..end]).to_ascii_lowercase();
+                let length = head
+                    .lines()
+                    .find_map(|l| l.strip_prefix("content-length:"))
+                    .map_or(0, |v| v.trim().parse::<usize>().unwrap());
+                seen.len() >= end + 4 + length
+            };
+            while !complete(&seen) {
                 let n = stream.read(&mut buf).unwrap();
                 if n == 0 {
                     break;
@@ -705,6 +715,7 @@ mod tests {
         assert_eq!(fetch(&check(&req).unwrap()).unwrap().status, 201);
         let seen = server.join().unwrap().to_ascii_lowercase();
         assert!(seen.starts_with("post /api http/1.1\r\n") && seen.contains("content-length: 2"), "{seen}");
+        assert!(seen.ends_with("\r\n\r\n{}"), "{seen}");
     }
 
     #[test]

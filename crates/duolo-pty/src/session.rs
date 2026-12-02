@@ -600,6 +600,9 @@ mod tests {
         session.stop();
     }
 
+    /// 和 [`reported_status_wins`] 一样只在 unix 上测：Windows 的伪终端（ConPTY）不转发它不认识的 OSC，
+    /// 程序问"支持 OSC 7501 吗"到不了这里，一直等回答。
+    #[cfg(unix)]
     #[test]
     fn a_dialog_while_reported_working_needs_input() {
         // Claude Code 的 auto 模式弹框问用户时，报告的还是"在工作"。

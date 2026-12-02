@@ -660,9 +660,9 @@ mod tests {
         engine.session(key).map(|s| s.with_screen(|s| s.contents())).unwrap_or_default()
     }
 
-    /// 轮询到画面上出现 `text`。
+    /// 轮询到画面上出现 `text`。等得比较久：Windows 上 Git Bash 起进程慢，测试并行时假 Agent 要好几秒才开始输出。
     fn wait_screen(engine: &mut Engine, key: AgentKey, text: &str) {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(30);
         while !screen(engine, key).contains(text) {
             engine.poll_events();
             assert!(Instant::now() < deadline, "no {text:?} on screen: {}", screen(engine, key));

@@ -397,14 +397,16 @@ mod tests {
         assert!(matches!(m, ServerMessage::Error { error } if error == "voiceUnavailable"));
     }
 
-    /// 没有服务器在听的端口：很快失败，调用方好改用本机识别。
+    /// 没有服务器在听的端口：连接很快失败，调用方好改用本机识别。只给连接计时：`Recorder::start` 还要开麦克风，
+    /// 机器忙时它自己就可能要好几秒。
     #[test]
     fn unreachable_server_fails_fast() {
         let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-        let started = Instant::now();
         let request = CloudRequest { server: format!("http://127.0.0.1:{port}"), ..CloudRequest::default() };
-        assert!(Recorder::start(&request).is_err());
+        let started = Instant::now();
+        assert!(connect(&request).is_err());
         assert!(started.elapsed() < CONNECT_TIMEOUT);
+        assert!(Recorder::start(&request).is_err());
     }
 
     /// 服务器说没有识别服务：返回它的错误码。

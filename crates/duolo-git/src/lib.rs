@@ -1075,12 +1075,15 @@ mod tests {
         let (_dir, _repo, wt) = repo_with_worktree();
         let stop = std::sync::Arc::new(AtomicBool::new(false));
         let (flag, log) = (stop.clone(), wt.join("busy.txt"));
+        // 不停地往后追加：每两次 git 之间都有新的改动，读到的内容也不会和上次一样。
+        // （先清空再写的话，机器忙时线程停在清空之后，git 两次都读到空文件，就当成没改动了。）
         let writer = std::thread::spawn(move || {
+            use std::io::Write;
+            let mut file = std::fs::OpenOptions::new().create(true).append(true).open(&log).unwrap();
             let mut n = 0u64;
             while !flag.load(Ordering::Relaxed) {
                 n += 1;
-                std::fs::write(&log, n.to_string()).unwrap();
-                std::thread::sleep(std::time::Duration::from_millis(2));
+                writeln!(file, "{n}").unwrap();
             }
         });
         std::thread::sleep(std::time::Duration::from_millis(50));

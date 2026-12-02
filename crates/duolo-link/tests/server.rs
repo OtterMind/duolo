@@ -168,7 +168,11 @@ fn pairs_and_talks_through_a_real_server() {
             let text = match socket.read() {
                 Ok(Message::Text(text)) => text,
                 Ok(_) => continue,
-                Err(tungstenite::Error::Io(e)) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => continue,
+                Err(tungstenite::Error::Io(e))
+                    if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) =>
+                {
+                    continue
+                }
                 Err(e) => panic!("{e}"),
             };
             let frame: Value = serde_json::from_str(&text).unwrap();
@@ -177,7 +181,8 @@ fn pairs_and_talks_through_a_real_server() {
             }
             let id = frame["id"].as_str().unwrap();
             let plaintext =
-                crypto::open(&from_desktop, frame["body"].as_str().unwrap(), &crypto::header(id, &desktop, &me)).unwrap();
+                crypto::open(&from_desktop, frame["body"].as_str().unwrap(), &crypto::header(id, &desktop, &me))
+                    .unwrap();
             socket.send(Message::text(json!({ "type": "ack", "ids": [id] }).to_string())).unwrap();
             inbox.push(serde_json::from_slice(&plaintext).unwrap());
         }
@@ -198,8 +203,10 @@ fn pairs_and_talks_through_a_real_server() {
     send(&mut socket, 2, c1.clone());
     // 执行要 1 秒：这期间重发的同一条不执行、也不另回。
     send(&mut socket, 3, c1.clone());
-    let got = read_until(&mut socket, Duration::from_secs(60), &|all| count(all, "overview") > 0 && count(all, "result") > 0);
-    let overview: Overview = serde_json::from_value(got.iter().find(|m| m["type"] == "overview").unwrap().clone()).unwrap();
+    let got =
+        read_until(&mut socket, Duration::from_secs(60), &|all| count(all, "overview") > 0 && count(all, "result") > 0);
+    let overview: Overview =
+        serde_json::from_value(got.iter().find(|m| m["type"] == "overview").unwrap().clone()).unwrap();
     assert_eq!(overview.projects[0].id, "shop");
     assert!(overview.rev > 0);
     // 执行完以后再重发：回上次的结果，不再执行。
@@ -222,9 +229,7 @@ fn pairs_and_talks_through_a_real_server() {
     // 服务器把 h-1 原样再转一遍（重放）：不再请求、不再回；`at` 太旧的不请求，回 localhostTimeout。
     let port = serve_once("<h1>hello from the desktop</h1>");
     let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-    let request = |id: &str, port: u16, at: u64| {
-        json!({ "v": 1, "type": "http_request", "id": id, "at": at, "port": port, "method": "GET", "path": "/?a=1", "headers": [], "body": "" })
-    };
+    let request = |id: &str, port: u16, at: u64| json!({ "v": 1, "type": "http_request", "id": id, "at": at, "port": port, "method": "GET", "path": "/?a=1", "headers": [], "body": "" });
     send(&mut socket, 10, request("h-1", port, now));
     send(&mut socket, 11, request("h-2", closed, now));
     send(&mut socket, 12, request("h-1", port, now));
@@ -232,7 +237,9 @@ fn pairs_and_talks_through_a_real_server() {
     let responses = |all: &[Value], id: &str| -> Vec<Value> {
         all.iter().filter(|m| m["type"] == "http_response" && m["id"] == id).cloned().collect()
     };
-    read_until(&mut socket, Duration::from_secs(60), &|all| ["h-1", "h-2", "h-3"].iter().all(|id| !responses(all, id).is_empty()));
+    read_until(&mut socket, Duration::from_secs(60), &|all| {
+        ["h-1", "h-2", "h-3"].iter().all(|id| !responses(all, id).is_empty())
+    });
     // 再等一会儿，看重放的有没有另外回。
     let got = read_until(&mut socket, Duration::from_secs(3), &|_| false);
     let page = responses(&got, "h-1");

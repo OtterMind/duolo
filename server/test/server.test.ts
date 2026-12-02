@@ -314,6 +314,25 @@ describe("Duolo server", () => {
     await mac.closeAndWait();
   });
 
+  it("refuses to store more once a device's mailbox is full", async () => {
+    const db = new pg.Client({ connectionString: ADMIN_URL.replace(/\/[^/]*$/, `/${dbName}`) });
+    await db.connect();
+    await db.query(
+      "insert into mailbox (to_device, id, from_device, body) select $1, 'fill-' || n, $2, 'x' from generate_series(1, 10000) n",
+      [phoneId, macId],
+    );
+    const mac = new Client(macToken);
+    await mac.waitFor((m) => m.type === "hello", "mac hello");
+    mac.send({ type: "send", to: phoneId, id: "over", body: "x" });
+    await mac.waitFor((m) => m.type === "error" && m.code === "mailboxFull" && m.id === "over", "mailbox full");
+    await db.query("delete from mailbox where to_device = $1", [phoneId]);
+    mac.send({ type: "send", to: phoneId, id: "room", body: "x" });
+    await mac.waitFor((m) => m.type === "sent" && m.id === "room", "stored again");
+    await db.query("delete from mailbox where to_device = $1", [phoneId]);
+    await db.end();
+    await mac.closeAndWait();
+  });
+
   it("does not let a phone act as a computer or unlink the computer", async () => {
     // 平台登记以后改不了：手机重新登记成电脑，也生成不了配对码。
     await call("/v1/devices", { token: phoneToken, body: { name: "iPhone", platform: "mac", publicKey: key("p") } });

@@ -29,10 +29,44 @@ struct Branches {
     reading: bool,
 }
 
+/// 各项目的分支列表。调用方拿着引擎的锁，所以只回上次读到的，过期了在后台线程里重新读（要跑 git），
+/// 读到以后下一次总览就带上。
+#[derive(Debug, Default, Clone)]
+struct BranchCache(Arc<Mutex<HashMap<String, Branches>>>);
+
+/// 读一个项目的当前分支和所有分支。
+type ReadBranches = fn(&Path) -> (String, Vec<String>);
+
+fn read_branches(root: &Path) -> (String, Vec<String>) {
+    (duolo_git::current_branch(root).unwrap_or_default(), duolo_git::branches(root).unwrap_or_default())
+}
+
+impl BranchCache {
+    fn get(&self, root: &str, ttl: Duration, read: ReadBranches) -> (String, Vec<String>) {
+        let mut cache = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let entry = cache.entry(root.to_string()).or_default();
+        let stale = entry.at.is_none_or(|at| at.elapsed() >= ttl);
+        if stale && !entry.reading {
+            entry.reading = true;
+            let cache = self.clone();
+            let root = root.to_string();
+            let spawned = std::thread::Builder::new().name("duolo-branches".into()).spawn(move || {
+                let (branch, list) = read(Path::new(&root));
+                let mut cache = cache.0.lock().unwrap_or_else(|e| e.into_inner());
+                cache.insert(root, Branches { at: Some(Instant::now()), branch, list, reading: false });
+            });
+            if spawned.is_err() {
+                entry.reading = false;
+            }
+        }
+        (entry.branch.clone(), entry.list.clone())
+    }
+}
+
 /// 给 `duolo_link` 用的电脑端。
 pub struct AppHost {
     app: AppHandle,
-    branches: Arc<Mutex<HashMap<String, Branches>>>,
+    branches: BranchCache,
     /// 设置 → 手机 → 打开电脑上的网页。网页的每个请求都要看，放在内存里，不每次读设置文件、拿引擎的锁。
     localhost: AtomicBool,
 }
@@ -46,7 +80,7 @@ impl std::fmt::Debug for AppHost {
 impl AppHost {
     pub fn new(app: AppHandle, settings: &duolo_core::Settings) -> Self {
         let localhost = AtomicBool::new(localhost_enabled(settings));
-        Self { app, branches: Arc::default(), localhost }
+        Self { app, branches: BranchCache::default(), localhost }
     }
 
     /// 设置里改了"在手机上打开本机网页"。
@@ -58,28 +92,9 @@ impl AppHost {
         self.app.state::<AppState>()
     }
 
-    /// 项目的当前分支（新任务默认从它开始）和所有分支，一分钟读一次。调用方拿着引擎的锁，
-    /// 所以这里只回上次读到的，过期了在后台线程里重新读（要跑 git），读到以后下一次总览就带上。
+    /// 项目的当前分支（新任务默认从它开始）和所有分支，一分钟读一次（见 [`BranchCache`]）。
     fn branches_of(&self, root: &str) -> (String, Vec<String>) {
-        let mut cache = self.branches.lock().unwrap_or_else(|e| e.into_inner());
-        let entry = cache.entry(root.to_string()).or_default();
-        let stale = entry.at.is_none_or(|at| at.elapsed() >= BRANCHES_TTL);
-        if stale && !entry.reading {
-            entry.reading = true;
-            let cache = Arc::clone(&self.branches);
-            let root = root.to_string();
-            let spawned = std::thread::Builder::new().name("duolo-branches".into()).spawn(move || {
-                let path = Path::new(&root);
-                let branch = duolo_git::current_branch(path).unwrap_or_default();
-                let list = duolo_git::branches(path).unwrap_or_default();
-                let mut cache = cache.lock().unwrap_or_else(|e| e.into_inner());
-                cache.insert(root, Branches { at: Some(Instant::now()), branch, list, reading: false });
-            });
-            if spawned.is_err() {
-                entry.reading = false;
-            }
-        }
-        (entry.branch.clone(), entry.list.clone())
+        self.branches.get(root, BRANCHES_TTL, read_branches)
     }
 
     /// 总览：快照里已经有的直接用，其余的（最后一句话、在等的提示、改动统计）从引擎的事件摘要拿。
@@ -241,4 +256,34 @@ impl duolo_link::Host for AppHost {
 /// 这个开关不多给权限，只是省得在手机上看不了开发服务器）。
 pub fn localhost_enabled(settings: &duolo_core::Settings) -> bool {
     settings.phone_localhost()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 读分支要 300 毫秒的项目：拿分支列表不等它（调用方拿着引擎的锁），读完以后才有；读的期间不重复读。
+    #[test]
+    fn branches_are_read_in_the_background() {
+        use std::sync::atomic::AtomicUsize;
+        static READS: AtomicUsize = AtomicUsize::new(0);
+        fn slow(_: &Path) -> (String, Vec<String>) {
+            READS.fetch_add(1, Ordering::SeqCst);
+            std::thread::sleep(Duration::from_millis(300));
+            ("main".into(), vec!["dev".into(), "main".into()])
+        }
+        let cache = BranchCache::default();
+        let asked = Instant::now();
+        assert_eq!(cache.get("/p", Duration::from_secs(60), slow), (String::new(), vec![]));
+        assert_eq!(cache.get("/p", Duration::from_secs(60), slow), (String::new(), vec![]));
+        assert!(asked.elapsed() < Duration::from_millis(100), "没等 git");
+        std::thread::sleep(Duration::from_millis(500));
+        let got = cache.get("/p", Duration::from_secs(60), slow);
+        assert_eq!(got, ("main".to_string(), vec!["dev".to_string(), "main".to_string()]));
+        assert_eq!(READS.load(Ordering::SeqCst), 1, "读的期间、没过期时都不重读");
+        // 过期了：先回旧的，后台再读一次。
+        assert_eq!(cache.get("/p", Duration::ZERO, slow).0, "main");
+        std::thread::sleep(Duration::from_millis(500));
+        assert_eq!(READS.load(Ordering::SeqCst), 2);
+    }
 }

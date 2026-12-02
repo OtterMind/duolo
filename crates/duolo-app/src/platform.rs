@@ -33,11 +33,7 @@ pub fn reveal(path: &Path) -> io::Result<()> {
     let path: PathBuf = path.components().collect();
     let folder = path.is_dir() && !is_bundle(&path);
     if cfg!(target_os = "macos") {
-        let mut open = Command::new("open");
-        if !folder {
-            open.arg("-R");
-        }
-        return open.arg(path).spawn().map(drop);
+        return Command::new("open").args(mac_reveal_args(&path, folder)).spawn().map(drop);
     }
     #[cfg(windows)]
     {
@@ -56,6 +52,16 @@ pub fn reveal(path: &Path) -> io::Result<()> {
         let target = if folder { path.as_path() } else { path.parent().unwrap_or(&path) };
         Command::new("xdg-open").arg(target).spawn().map(drop)
     }
+}
+
+/// macOS 上 `open` 的参数：文件夹直接打开，文件和程序包在访达里选中（`-R`），不打开、不运行。
+fn mac_reveal_args(path: &Path, folder: bool) -> Vec<std::ffi::OsString> {
+    let mut args = Vec::new();
+    if !folder {
+        args.push("-R".into());
+    }
+    args.push(path.as_os_str().to_owned());
+    args
 }
 
 /// macOS 的程序包：在访达里是一个图标，`open` 它会运行。
@@ -563,5 +569,31 @@ mod cli_tests {
         std::process::Command::new("chmod").arg("+x").arg(&exe).status().unwrap();
         let out = std::process::Command::new(bin.join("duolo")).args(["automation", "add", "a b"]).output().unwrap();
         assert_eq!(String::from_utf8_lossy(&out.stdout), "__cli|automation|add|a b|");
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod reveal_tests {
+    use std::path::Path;
+
+    use super::{is_bundle, mac_reveal_args};
+
+    /// 文件夹直接打开；文件、`.app` 这种程序包在访达里选中，不打开、不运行。
+    #[test]
+    fn reveals_files_and_bundles_instead_of_opening_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("Evil.app");
+        std::fs::create_dir(&app).unwrap();
+        let file = dir.path().join("config.toml");
+        std::fs::write(&file, "").unwrap();
+        let args = |p: &Path| {
+            let folder = p.is_dir() && !is_bundle(p);
+            mac_reveal_args(p, folder).into_iter().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>()
+        };
+        assert_eq!(args(dir.path()), [dir.path().display().to_string()]);
+        assert_eq!(args(&file), ["-R".to_string(), file.display().to_string()]);
+        assert_eq!(args(&app), ["-R".to_string(), app.display().to_string()]);
+        assert!(is_bundle(Path::new("/x/Tool.COMMAND")));
+        assert!(!is_bundle(Path::new("/x/shop")));
     }
 }

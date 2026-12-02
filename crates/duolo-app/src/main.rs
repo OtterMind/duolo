@@ -237,6 +237,7 @@ fn main() {
             commands::database_drivers,
             commands::database_list,
             commands::database_add,
+            commands::database_detect,
             commands::database_remove,
             commands::database_run,
             commands::database_grant,

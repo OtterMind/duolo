@@ -1058,6 +1058,18 @@
   "db.result": "{count} baris · {ms} ms",
   "db.affected": "{count} terpengaruh",
   "db.limited": "Hasil dipotong",
+  "db.found": "Ditemukan di proyek ini",
+  "db.url": "URL koneksi",
+  "db.urlHint": "Tempel URL seperti postgres://pengguna:sandi@host:5432/db untuk mengisi kolom di bawah.",
+  "db.urlInvalid": "URL ini tidak bisa dibaca. Isi kolom di bawah secara langsung.",
+  "db.pickFile": "Pilih file…",
+  "db.showPassword": "Tampilkan sandi",
+  "db.hidePassword": "Sembunyikan sandi",
+  "db.passwordHint": "Disimpan di penyimpanan kredensial sistem, bukan di file proyek.",
+  "db.tls": "Enkripsi dengan TLS",
+  "db.tlsHint": "Matikan untuk database pengembangan lokal tanpa TLS.",
+  "db.name": "Nama",
+  "db.connecting": "Menghubungkan…",
   "error.databaseAccess": "Tugas ini tidak memiliki akses ke koneksi.",
   "error.databaseFailed": "Operasi basis data gagal: {detail}"
 }

@@ -55,9 +55,12 @@ fn password(c: &Connection) -> Result<String> {
 }
 
 pub fn add(state: &AppState, project: ProjectId, name: String, target: Target, password: String) -> Result<String> {
-    ensure!(!name.trim().is_empty(), "Connection name is required");
+    let name = match name.trim() {
+        "" => default_name(&target),
+        name => name.to_owned(),
+    };
     let id = uuid::Uuid::new_v4().to_string();
-    let c = Connection { id: id.clone(), name: name.trim().to_owned(), target };
+    let c = Connection { id: id.clone(), name, target };
     // 验证真实连接后才保存，保存失败时回收刚写入的密码。
     let probe = match c.target {
         Target::Sqlite { .. } => "SELECT count(*) FROM sqlite_schema",
@@ -80,6 +83,56 @@ pub fn add(state: &AppState, project: ProjectId, name: String, target: Target, p
         return Err(err);
     }
     Ok(id)
+}
+
+/// 没起名字时用库名（SQLite 用文件名），都没有时用主机。
+fn default_name(target: &Target) -> String {
+    match target {
+        Target::Sqlite { path } => path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(),
+        Target::Postgres { host, database, .. }
+        | Target::Mysql { host, database, .. }
+        | Target::Mariadb { host, database, .. } => {
+            if database.is_empty() {
+                host.clone()
+            } else {
+                database.clone()
+            }
+        }
+    }
+}
+
+/// 项目的 `.env` 里写着的数据库地址（添加连接时一点就填好）。
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Found {
+    /// 哪个文件，例如 `.env.local`。
+    pub file: String,
+    /// 哪个变量，例如 `DATABASE_URL`。
+    pub key: String,
+    pub url: String,
+}
+
+/// 只看项目根目录下常见的几个 `.env` 文件，找值是 postgres / mysql / mariadb / sqlite 地址的变量。
+pub fn detect(root: &std::path::Path) -> Vec<Found> {
+    const FILES: &[&str] = &[".env", ".env.local", ".env.development", ".env.development.local"];
+    const SCHEMES: &[&str] = &["postgres://", "postgresql://", "mysql://", "mariadb://", "sqlite:"];
+    let mut found = Vec::new();
+    for file in FILES {
+        let Ok(text) = std::fs::read_to_string(root.join(file)) else { continue };
+        for line in text.lines() {
+            let line = line.trim();
+            let line = line.strip_prefix("export ").unwrap_or(line);
+            let Some((key, value)) = line.split_once('=') else { continue };
+            let url = value.trim().trim_matches(|c| c == '"' || c == '\'');
+            if !key.trim_start().starts_with('#') && SCHEMES.iter().any(|s| url.starts_with(s)) {
+                let entry = Found { file: (*file).into(), key: key.trim().into(), url: url.into() };
+                // 几个文件写着同一个地址时只列一次。
+                if !found.iter().any(|f: &Found| f.url == entry.url) {
+                    found.push(entry);
+                }
+            }
+        }
+    }
+    found
 }
 
 pub fn connection(state: &AppState, project: &ProjectId, id: &str) -> Result<Connection> {
@@ -190,6 +243,30 @@ mod tests {
     use duolo_core::Paths;
     use std::fs;
     use std::thread;
+
+    #[test]
+    fn finds_database_urls_in_env_files() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(
+            root.path().join(".env"),
+            "PORT=3000\nDATABASE_URL=\"postgres://app:secret@localhost:5432/shop\"\n# OLD_URL=mysql://x@y/z\n",
+        )
+        .unwrap();
+        fs::write(
+            root.path().join(".env.local"),
+            "export CACHE_DB='sqlite:./data/cache.db'\nDATABASE_URL=postgres://app:secret@localhost:5432/shop\n",
+        )
+        .unwrap();
+        let found = detect(root.path());
+        let keys: Vec<_> = found.iter().map(|f| (f.file.as_str(), f.key.as_str(), f.url.as_str())).collect();
+        assert_eq!(
+            keys,
+            [
+                (".env", "DATABASE_URL", "postgres://app:secret@localhost:5432/shop"),
+                (".env.local", "CACHE_DB", "sqlite:./data/cache.db"),
+            ]
+        );
+    }
 
     #[test]
     #[ignore = "requires an isolated system credential store and a PostgreSQL test server"]

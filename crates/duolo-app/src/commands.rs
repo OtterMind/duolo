@@ -1204,6 +1204,13 @@ pub async fn database_add(
     blocking(app, move |state| crate::database::add(state, ProjectId(project), name, target, password)).await
 }
 
+/// 项目的 `.env` 里写着的数据库地址。
+#[tauri::command]
+pub fn database_detect(state: State<'_, AppState>, project: String) -> Res<Vec<crate::database::Found>> {
+    let root = state.engine().state().project(&ProjectId(project)).ok_or(UserError::ProjectNotFound)?.root.clone();
+    Ok(crate::database::detect(&root))
+}
+
 #[tauri::command]
 pub async fn database_remove(app: AppHandle, project: String, id: String) -> Res<()> {
     blocking(app, move |state| crate::database::remove(state, ProjectId(project), id)).await

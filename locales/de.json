@@ -1058,6 +1058,18 @@
   "db.result": "{count} Zeilen · {ms} ms",
   "db.affected": "{count} betroffen",
   "db.limited": "Ergebnisse gekürzt",
+  "db.found": "In diesem Projekt gefunden",
+  "db.url": "Verbindungs-URL",
+  "db.urlHint": "Füge eine URL wie postgres://benutzer:passwort@host:5432/db ein, um die Felder unten auszufüllen.",
+  "db.urlInvalid": "Diese URL konnte nicht gelesen werden. Fülle die Felder unten direkt aus.",
+  "db.pickFile": "Datei auswählen…",
+  "db.showPassword": "Passwort anzeigen",
+  "db.hidePassword": "Passwort verbergen",
+  "db.passwordHint": "Wird im Anmeldedatenspeicher des Systems abgelegt, nicht in Projektdateien.",
+  "db.tls": "Mit TLS verschlüsseln",
+  "db.tlsHint": "Für eine lokale Entwicklungsdatenbank ohne TLS ausschalten.",
+  "db.name": "Name",
+  "db.connecting": "Verbinde…",
   "error.databaseAccess": "Diese Aufgabe hat keinen Zugriff auf diese Verbindung.",
   "error.databaseFailed": "Datenbankoperation fehlgeschlagen: {detail}"
 }

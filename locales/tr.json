@@ -1058,6 +1058,18 @@
   "db.result": "{count} satır · {ms} ms",
   "db.affected": "{count} satır etkilendi",
   "db.limited": "Sonuçlar kısaltıldı",
+  "db.found": "Bu projede bulundu",
+  "db.url": "Bağlantı URL’si",
+  "db.urlHint": "Aşağıdaki alanları doldurmak için postgres://kullanıcı:parola@sunucu:5432/vt gibi bir URL yapıştırın.",
+  "db.urlInvalid": "Bu URL okunamadı. Aşağıdaki alanları doğrudan doldurun.",
+  "db.pickFile": "Dosya seç…",
+  "db.showPassword": "Parolayı göster",
+  "db.hidePassword": "Parolayı gizle",
+  "db.passwordHint": "Proje dosyalarında değil, sistemin kimlik bilgisi deposunda saklanır.",
+  "db.tls": "TLS ile şifrele",
+  "db.tlsHint": "TLS kullanmayan yerel bir geliştirme veritabanı için kapatın.",
+  "db.name": "Ad",
+  "db.connecting": "Bağlanılıyor…",
   "error.databaseAccess": "Bu görev bağlantıya erişemiyor.",
   "error.databaseFailed": "Veritabanı işlemi başarısız: {detail}"
 }

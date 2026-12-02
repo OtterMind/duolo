@@ -758,6 +758,7 @@ export type DatabaseTarget =
   | { kind: "postgres" | "mysql" | "mariadb"; host: string; port: number; database: string; user: string; tls: boolean };
 export type DatabaseAccess = "read" | "write" | null;
 export interface DatabaseDriver { kind: DatabaseTarget["kind"]; name: string; defaultPort: number | null; parameter: string }
+export interface DatabaseFound { file: string; key: string; url: string }
 export interface DatabaseConnection { id: string; name: string; target: DatabaseTarget }
 export interface DatabaseOperation { action: "schema" | "query" | "execute"; table?: string; schema?: string; sql?: string; params?: unknown[] }
 export interface DatabaseResult { columns: string[]; rows: (string | null)[][]; affected: number | null; elapsedMs: number; truncated: boolean }
@@ -773,4 +774,6 @@ export const databaseApi = {
   grant: (project: string, task: number, id: string, access: DatabaseAccess) =>
     invoke<void>("database_grant", { project, task, id, access }),
   history: (project: string, id: string) => invoke<DatabaseRecord[]>("database_history", { project, id }),
+  /** 项目的 `.env` 里写着的数据库地址。 */
+  detect: (project: string) => invoke<DatabaseFound[]>("database_detect", { project }),
 };

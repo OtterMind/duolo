@@ -1058,6 +1058,18 @@
   "db.result": "{count} linhas · {ms} ms",
   "db.affected": "{count} afetadas",
   "db.limited": "Resultados truncados",
+  "db.found": "Encontrado neste projeto",
+  "db.url": "URL de conexão",
+  "db.urlHint": "Cole uma URL como postgres://usuario:senha@host:5432/banco para preencher os campos abaixo.",
+  "db.urlInvalid": "Não foi possível ler esta URL. Preencha os campos abaixo diretamente.",
+  "db.pickFile": "Escolher arquivo…",
+  "db.showPassword": "Mostrar senha",
+  "db.hidePassword": "Ocultar senha",
+  "db.passwordHint": "Fica no armazenamento de credenciais do sistema, não nos arquivos do projeto.",
+  "db.tls": "Criptografar com TLS",
+  "db.tlsHint": "Desative para um banco de desenvolvimento local sem TLS.",
+  "db.name": "Nome",
+  "db.connecting": "Conectando…",
   "error.databaseAccess": "Esta tarefa não tem acesso à conexão.",
   "error.databaseFailed": "Falha na operação de banco de dados: {detail}"
 }

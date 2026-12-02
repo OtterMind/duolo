@@ -1058,6 +1058,18 @@
   "db.result": "{count} lignes · {ms} ms",
   "db.affected": "{count} lignes affectées",
   "db.limited": "Résultats tronqués",
+  "db.found": "Trouvé dans ce projet",
+  "db.url": "URL de connexion",
+  "db.urlHint": "Collez une URL comme postgres://utilisateur:motdepasse@hôte:5432/base pour remplir les champs ci-dessous.",
+  "db.urlInvalid": "Impossible de lire cette URL. Remplissez directement les champs ci-dessous.",
+  "db.pickFile": "Choisir un fichier…",
+  "db.showPassword": "Afficher le mot de passe",
+  "db.hidePassword": "Masquer le mot de passe",
+  "db.passwordHint": "Conservé dans le gestionnaire d’identifiants du système, pas dans les fichiers du projet.",
+  "db.tls": "Chiffrer avec TLS",
+  "db.tlsHint": "Désactivez-le pour une base de développement locale sans TLS.",
+  "db.name": "Nom",
+  "db.connecting": "Connexion…",
   "error.databaseAccess": "Cette tâche ne peut pas utiliser cette connexion.",
   "error.databaseFailed": "Échec de l’opération sur la base : {detail}"
 }

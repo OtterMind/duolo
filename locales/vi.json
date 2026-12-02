@@ -1058,6 +1058,18 @@
   "db.result": "{count} hàng · {ms} ms",
   "db.affected": "{count} hàng bị ảnh hưởng",
   "db.limited": "Kết quả đã bị cắt",
+  "db.found": "Tìm thấy trong dự án này",
+  "db.url": "URL kết nối",
+  "db.urlHint": "Dán URL như postgres://người_dùng:mật_khẩu@máy_chủ:5432/csdl để tự điền các ô bên dưới.",
+  "db.urlInvalid": "Không đọc được URL này. Hãy điền trực tiếp các ô bên dưới.",
+  "db.pickFile": "Chọn tệp…",
+  "db.showPassword": "Hiện mật khẩu",
+  "db.hidePassword": "Ẩn mật khẩu",
+  "db.passwordHint": "Được lưu trong kho thông tin xác thực của hệ thống, không nằm trong tệp dự án.",
+  "db.tls": "Mã hóa bằng TLS",
+  "db.tlsHint": "Tắt khi dùng cơ sở dữ liệu phát triển cục bộ không có TLS.",
+  "db.name": "Tên",
+  "db.connecting": "Đang kết nối…",
   "error.databaseAccess": "Tác vụ này không có quyền dùng kết nối.",
   "error.databaseFailed": "Thao tác cơ sở dữ liệu thất bại: {detail}"
 }

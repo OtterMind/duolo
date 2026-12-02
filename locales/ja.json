@@ -1058,6 +1058,18 @@
   "db.result": "{count} 行 · {ms} ミリ秒",
   "db.affected": "対象 {count} 行",
   "db.limited": "結果を一部省略",
+  "db.found": "このプロジェクトで見つかった接続",
+  "db.url": "接続 URL",
+  "db.urlHint": "postgres://ユーザー:パスワード@ホスト:5432/DB のような URL を貼り付けると、下の項目が自動で入力されます。",
+  "db.urlInvalid": "この URL を読み取れませんでした。下の項目を直接入力してください。",
+  "db.pickFile": "ファイルを選択…",
+  "db.showPassword": "パスワードを表示",
+  "db.hidePassword": "パスワードを隠す",
+  "db.passwordHint": "プロジェクトのファイルではなく、システムの資格情報ストアに保存されます。",
+  "db.tls": "TLS で暗号化",
+  "db.tlsHint": "TLS を使っていないローカルの開発用 DB ではオフにします。",
+  "db.name": "名前",
+  "db.connecting": "接続中…",
   "error.databaseAccess": "このタスクには接続する権限がありません。",
   "error.databaseFailed": "データベース操作に失敗しました：{detail}"
 }

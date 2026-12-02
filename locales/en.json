@@ -1058,6 +1058,18 @@
   "db.result": "{count} rows · {ms} ms",
   "db.affected": "{count} affected",
   "db.limited": "Results truncated",
+  "db.found": "Found in this project",
+  "db.url": "Connection URL",
+  "db.urlHint": "Paste a URL like postgres://user:password@host:5432/db to fill in the fields below.",
+  "db.urlInvalid": "Couldn't read this URL. Fill in the fields below instead.",
+  "db.pickFile": "Choose File…",
+  "db.showPassword": "Show password",
+  "db.hidePassword": "Hide password",
+  "db.passwordHint": "Kept in the system's credential store, not in project files.",
+  "db.tls": "Encrypt with TLS",
+  "db.tlsHint": "Turn off for a local development database that doesn't use TLS.",
+  "db.name": "Name",
+  "db.connecting": "Connecting…",
   "error.databaseAccess": "This task has no access to this connection.",
   "error.databaseFailed": "Database operation failed: {detail}"
 }

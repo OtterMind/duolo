@@ -1058,6 +1058,18 @@
   "db.result": "{count} 列 · {ms} 毫秒",
   "db.affected": "影響 {count} 列",
   "db.limited": "結果已截斷",
+  "db.found": "在專案裡找到",
+  "db.url": "連線位址",
+  "db.urlHint": "貼上 postgres://使用者:密碼@主機:5432/資料庫 這樣的位址，自動填好下面各項。",
+  "db.urlInvalid": "認不出這個位址，請直接填寫下面各項。",
+  "db.pickFile": "選擇檔案…",
+  "db.showPassword": "顯示密碼",
+  "db.hidePassword": "隱藏密碼",
+  "db.passwordHint": "存在系統的憑證庫裡，不寫進專案檔案。",
+  "db.tls": "使用 TLS 加密",
+  "db.tlsHint": "連本機沒開 TLS 的開發資料庫時關掉。",
+  "db.name": "名稱",
+  "db.connecting": "正在連線…",
   "error.databaseAccess": "目前的任務無權使用此連線。",
   "error.databaseFailed": "資料庫操作失敗：{detail}"
 }

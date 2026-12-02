@@ -1058,6 +1058,18 @@
   "db.result": "{count} righe · {ms} ms",
   "db.affected": "{count} interessate",
   "db.limited": "Risultati troncati",
+  "db.found": "Trovato in questo progetto",
+  "db.url": "URL di connessione",
+  "db.urlHint": "Incolla un URL come postgres://utente:password@host:5432/db per compilare i campi qui sotto.",
+  "db.urlInvalid": "Impossibile leggere questo URL. Compila direttamente i campi qui sotto.",
+  "db.pickFile": "Scegli file…",
+  "db.showPassword": "Mostra password",
+  "db.hidePassword": "Nascondi password",
+  "db.passwordHint": "Conservata nell’archivio credenziali del sistema, non nei file del progetto.",
+  "db.tls": "Cifra con TLS",
+  "db.tlsHint": "Disattivalo per un database di sviluppo locale senza TLS.",
+  "db.name": "Nome",
+  "db.connecting": "Connessione…",
   "error.databaseAccess": "Questa attività non può usare la connessione.",
   "error.databaseFailed": "Operazione sul database non riuscita: {detail}"
 }

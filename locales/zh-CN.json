@@ -1058,6 +1058,18 @@
   "db.result": "{count} 行 · {ms} 毫秒",
   "db.affected": "影响 {count} 行",
   "db.limited": "结果已截断",
+  "db.found": "在项目里找到",
+  "db.url": "连接地址",
+  "db.urlHint": "粘贴 postgres://用户名:密码@主机:5432/库名 这样的地址，自动填好下面各项。",
+  "db.urlInvalid": "认不出这个地址，请直接填写下面各项。",
+  "db.pickFile": "选择文件…",
+  "db.showPassword": "显示密码",
+  "db.hidePassword": "隐藏密码",
+  "db.passwordHint": "存在系统的凭据库里，不写进项目文件。",
+  "db.tls": "使用 TLS 加密",
+  "db.tlsHint": "连本机没开 TLS 的开发库时关掉。",
+  "db.name": "名称",
+  "db.connecting": "正在连接…",
   "error.databaseAccess": "当前任务无权使用该连接。",
   "error.databaseFailed": "数据库操作失败：{detail}"
 }

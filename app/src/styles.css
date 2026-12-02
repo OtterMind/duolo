@@ -3552,10 +3552,29 @@ body.is-dragging-pane * {
 .db-new, .db-line, .db-check { display: flex; align-items: center; gap: 8px; }
 .db-line { flex-wrap: wrap; }
 .db-line > input { flex: 1; min-width: 0; }
-.db-layout input, .db-layout select, .db-layout textarea { max-width: 100%; box-sizing: border-box; border: 1px solid var(--line-strong); border-radius: 5px; padding: 6px 8px; background: var(--bg); color: var(--text); font: inherit; }
-.db-form { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); align-content: start; gap: 14px; }
-.db-form h3, .db-form p, .db-form label:has(.db-line) { grid-column: 1 / -1; }
-.db-form label:not(.db-check) { display: grid; gap: 5px; color: var(--muted); }
+.db-work input, .db-work select, .db-work textarea { max-width: 100%; box-sizing: border-box; border: 1px solid var(--line-strong); border-radius: 5px; padding: 6px 8px; background: var(--bg); color: var(--text); font: inherit; }
+/* 添加连接：一列表单，主机和端口、库名和用户名各占一行。 */
+.db-form { display: flex; flex-direction: column; gap: 14px; max-width: 520px; }
+.db-form h3 { font-size: 14px; }
+.db-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.db-label { font-size: 12px; color: var(--muted); }
+.db-hint { font-size: 11.5px; line-height: 1.45; color: var(--dim); }
+.db-hint.is-bad { color: var(--need); }
+.db-row { display: flex; align-items: flex-end; gap: 10px; }
+.db-row > .grow, .db-row > .db-field.grow { flex: 1; min-width: 0; }
+.db-port { width: 96px; flex: none; }
+.db-kinds { display: flex; flex-wrap: wrap; gap: 2px; padding: 2px; border-radius: 8px; background: var(--side); border: 1px solid var(--line); align-self: flex-start; }
+.db-kinds button { height: 26px; padding: 0 12px; border-radius: 6px; color: var(--muted); font-size: 12.5px; }
+.db-kinds button:hover { color: var(--text); }
+.db-kinds button.is-on { background: var(--active); color: var(--text); }
+.db-found { display: flex; flex-direction: column; gap: 6px; }
+.db-found-item { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: baseline; gap: 10px; padding: 8px 10px; border-radius: 7px; border: 1px dashed var(--line-strong); text-align: left; }
+.db-found-item:hover { border-style: solid; border-color: var(--focus); background: var(--hover); }
+.db-found-item code { font: 12px var(--mono); color: var(--text); }
+.db-switch { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 8px; background: var(--raised); border: 1px solid var(--line); }
+.db-switch .db-hint { display: block; margin-top: 2px; }
+.db-form .db-error { margin: 0; padding: 8px 10px; border-radius: 7px; background: rgba(224, 113, 108, 0.1); border: 1px solid rgba(224, 113, 108, 0.3); }
+.db-form .dialog-actions { margin-top: 2px; }
 .db-work { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .db-work .db-sql { width: 100%; min-height: 115px; resize: vertical; font-family: var(--mono,monospace); }
 .db-layout p[role=alert] { color: var(--danger); overflow-wrap: anywhere; white-space: pre-wrap; }

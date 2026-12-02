@@ -1058,6 +1058,18 @@
   "db.result": "{count}행 · {ms}ms",
   "db.affected": "영향받은 행 {count}개",
   "db.limited": "일부 결과 생략",
+  "db.found": "이 프로젝트에서 찾음",
+  "db.url": "연결 URL",
+  "db.urlHint": "postgres://사용자:비밀번호@호스트:5432/DB 같은 URL을 붙여 넣으면 아래 항목이 자동으로 채워집니다.",
+  "db.urlInvalid": "이 URL을 읽을 수 없습니다. 아래 항목을 직접 입력하세요.",
+  "db.pickFile": "파일 선택…",
+  "db.showPassword": "비밀번호 표시",
+  "db.hidePassword": "비밀번호 숨기기",
+  "db.passwordHint": "프로젝트 파일이 아니라 시스템 자격 증명 저장소에 보관됩니다.",
+  "db.tls": "TLS로 암호화",
+  "db.tlsHint": "TLS를 쓰지 않는 로컬 개발 DB라면 끄세요.",
+  "db.name": "이름",
+  "db.connecting": "연결 중…",
   "error.databaseAccess": "이 작업에는 연결 권한이 없습니다.",
   "error.databaseFailed": "데이터베이스 작업 실패: {detail}"
 }

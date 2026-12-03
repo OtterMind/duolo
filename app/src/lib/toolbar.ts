@@ -1,0 +1,132 @@
+// The task toolbar as a slot (docs/plugin-p0.md, "Task toolbar"): every button above the terminal is a
+// registered entry, and which ones show, in which order, is decided here from the entries, the task, and what
+// the user hid or moved. Pure functions only, so the rules are tested without a DOM (toolbar.test.ts).
+//
+// Built-in buttons and, from step 4 on, plugins' `task_actions` are the same kind of entry; a plugin entry only
+// adds `source: { plugin }` and is drawn as a plain icon button that runs the plugin's command.
+
+import type { MessageKey } from "../i18n";
+import type { TaskToolbar } from "./api";
+import { When, type WhenContext } from "./when";
+
+export type ToolbarGroup = "agent" | "git" | "view" | "layout";
+
+/** Groups from left to right; entries of one group stay together. */
+export const GROUPS: ToolbarGroup[] = ["agent", "git", "view", "layout"];
+
+export interface ToolbarEntry {
+  id: string;
+  group: ToolbarGroup;
+  /** Position inside the group, smaller first. */
+  order: number;
+  /** When to show it (see lib/when.ts); always when absent. An expression that does not parse hides it. */
+  when?: string;
+  /** Duolo's own layout buttons: always where Duolo puts them, the user can neither hide nor move them. */
+  fixed?: boolean;
+  /** Built into Duolo, or a plugin's `task_actions` entry. */
+  source?: "builtin" | { plugin: string };
+}
+
+/** What the user changed (right-click on the toolbar); saved as `Settings.task_toolbar`. In `order`, entries
+ *  not listed come after the listed ones, in default order. */
+export type ToolbarPrefs = TaskToolbar;
+
+export const NO_PREFS: ToolbarPrefs = { hidden: [], order: [] };
+
+/** The built-in buttons, in the order they were before the toolbar became a slot. `label` names the button in
+ *  the customize menu. */
+const builtin: (Omit<ToolbarEntry, "source"> & { label: MessageKey })[] = [
+  { id: "bot.history", group: "agent", order: 10, when: "task.isBot", label: "bot.history" },
+  { id: "bot.archive", group: "agent", order: 20, when: "task.isBot", label: "bot.archive" },
+  { id: "database", group: "agent", order: 30, when: "task.databases > 0", label: "db.title" },
+  {
+    id: "agent.permission",
+    group: "agent",
+    order: 40,
+    when: "agent.surface == 'terminal' && agent.role == 'writer' && !agent.isShell",
+    label: "toolbar.permission",
+  },
+  { id: "agent.surface", group: "agent", order: 50, when: "agent.chat", label: "toolbar.surface" },
+  // Reviewing and seeing changes need git: tasks that run right in the project folder have neither.
+  { id: "review", group: "git", order: 10, when: "!task.inPlace", label: "toolbar.review" },
+  { id: "changes", group: "git", order: 20, when: "!task.inPlace", label: "changes.title" },
+  { id: "layout.split", group: "view", order: 10, when: "view.canSplit", fixed: true, label: "task.split" },
+  { id: "shell", group: "view", order: 20, label: "shell.toggle" },
+  { id: "layout.zoom", group: "layout", order: 10, when: "view.inPane", fixed: true, label: "pane.zoom" },
+  { id: "layout.unsplit", group: "layout", order: 20, when: "view.inPane", fixed: true, label: "task.unsplit" },
+];
+
+export const BUILTIN: (ToolbarEntry & { label: MessageKey })[] = builtin.map((entry) => ({ ...entry, source: "builtin" }));
+
+/** Group, then order; equal ones keep the order they were registered in. */
+export function defaultOrder<T extends ToolbarEntry>(entries: T[]): T[] {
+  const rank = (e: T) => GROUPS.indexOf(e.group);
+  return entries
+    .map((entry, index) => ({ entry, index }))
+    .sort((a, b) => rank(a.entry) - rank(b.entry) || a.entry.order - b.entry.order || a.index - b.index)
+    .map((x) => x.entry);
+}
+
+/** All entries in display order with the user's order applied, hidden ones included (the customize menu lists
+ *  them). Fixed entries keep their default places; movable ones fill the other places in the user's order. */
+export function arrange<T extends ToolbarEntry>(entries: T[], prefs: ToolbarPrefs): T[] {
+  const ordered = defaultOrder(entries);
+  const position = (e: T) => {
+    const i = prefs.order.indexOf(e.id);
+    return i < 0 ? Number.MAX_SAFE_INTEGER : i;
+  };
+  const movable = ordered
+    .filter((e) => !e.fixed)
+    .map((entry, index) => ({ entry, index }))
+    .sort((a, b) => position(a.entry) - position(b.entry) || a.index - b.index)
+    .map((x) => x.entry);
+  let next = 0;
+  return ordered.map((e) => (e.fixed ? e : movable[next++]));
+}
+
+const parsed = new Map<string, When | null>();
+
+/** Parses each expression once; `null` when it is not valid. */
+function compiled(text: string): When | null {
+  if (!parsed.has(text)) {
+    try {
+      parsed.set(text, When.parse(text));
+    } catch {
+      parsed.set(text, null);
+    }
+  }
+  return parsed.get(text) ?? null;
+}
+
+export function shows(entry: ToolbarEntry, context: WhenContext): boolean {
+  if (!entry.when) return true;
+  return compiled(entry.when)?.eval(context) ?? false;
+}
+
+/** The entries to draw for one task, left to right. */
+export function visible<T extends ToolbarEntry>(entries: T[], context: WhenContext, prefs: ToolbarPrefs): T[] {
+  return arrange(entries, prefs).filter((e) => (e.fixed || !prefs.hidden.includes(e.id)) && shows(e, context));
+}
+
+/** Entries the user may hide or move. */
+export function adjustable<T extends ToolbarEntry>(entries: T[], prefs: ToolbarPrefs): T[] {
+  return arrange(entries, prefs).filter((e) => !e.fixed);
+}
+
+export function toggleHidden(prefs: ToolbarPrefs, id: string): ToolbarPrefs {
+  const hidden = prefs.hidden.includes(id) ? prefs.hidden.filter((x) => x !== id) : [...prefs.hidden, id];
+  return { ...prefs, hidden };
+}
+
+/** Moves a movable entry one place left (`-1`) or right (`1`) among the movable ones. Ids in `prefs.order`
+ *  that are not registered now (a plugin that was removed) are kept at the end, so they come back where they
+ *  were. */
+export function move<T extends ToolbarEntry>(entries: T[], prefs: ToolbarPrefs, id: string, delta: -1 | 1): ToolbarPrefs {
+  const ids = adjustable(entries, prefs).map((e) => e.id);
+  const from = ids.indexOf(id);
+  const to = from + delta;
+  if (from < 0 || to < 0 || to >= ids.length) return prefs;
+  [ids[from], ids[to]] = [ids[to], ids[from]];
+  const gone = prefs.order.filter((x) => !ids.includes(x));
+  return { ...prefs, order: [...ids, ...gone] };
+}

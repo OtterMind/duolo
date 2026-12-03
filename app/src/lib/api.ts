@@ -308,6 +308,13 @@ export interface AutomationInput {
   cron: string;
 }
 
+/** Toolbar buttons the user hid, and the order they put the movable ones in, by button id
+ *  (`duolo_core::TaskToolbar`). */
+export interface TaskToolbar {
+  hidden: string[];
+  order: string[];
+}
+
 export interface Snapshot {
   projects: Project[];
   /** 项目按你最近动过的排（设置里选的）；否则按拖好的顺序，侧边栏可以拖动。 */
@@ -684,6 +691,9 @@ export const api = {
   moveProject: (project: string, before: string | null) => invoke<void>("move_project", { project, before }),
   projectsByRecent: () => invoke<boolean>("projects_by_recent"),
   setProjectsByRecent: (on: boolean) => invoke<void>("set_projects_by_recent", { on }),
+  /** The task toolbar as the user arranged it (`Settings.task_toolbar`). */
+  taskToolbar: () => invoke<TaskToolbar>("task_toolbar"),
+  setTaskToolbar: (toolbar: TaskToolbar) => invoke<void>("set_task_toolbar", { toolbar }),
   createTask: (project: string, prompt: string, opts: NewTaskOptions) =>
     invoke<number>("create_task", {
       project,

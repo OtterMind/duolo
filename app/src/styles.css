@@ -1662,6 +1662,41 @@ body.is-dragging-pane * {
 .topbar-meta .del {
   color: var(--del);
 }
+/* The toolbar's buttons are registered entries (components/TaskToolbar.tsx). The wrapper only catches
+   right-clicks; it does not change the layout of the top bar. */
+.task-toolbar {
+  display: contents;
+}
+/* Right-click on the toolbar: show, hide and move its buttons. */
+.toolbar-customize {
+  min-width: 240px;
+}
+.toolbar-customize-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 28px;
+  padding: 0 4px 0 8px;
+  border-radius: 5px;
+}
+.toolbar-customize-row:hover {
+  background: var(--hover);
+}
+.toolbar-customize-row label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.toolbar-customize-row input {
+  margin: 0;
+  accent-color: var(--focus);
+}
+.toolbar-customize-row .icon-btn:disabled,
+.toolbar-customize .menu-item:disabled {
+  opacity: 0.4;
+  pointer-events: none;
+}
 .untitled {
   color: var(--muted);
 }

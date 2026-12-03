@@ -17,7 +17,7 @@ import {
 
 import { useT } from "../i18n";
 import { api, type AppUpdate, type Diff, type Snapshot, type Task } from "../lib/api";
-import { elapsed, writerOf } from "../lib/format";
+import { writerOf } from "../lib/format";
 import type { View } from "../App";
 import { AgentIcon } from "./AgentIcon";
 import { StateIcon, StatusIcon, stateTone, useStateLabel } from "./StatusIcon";
@@ -385,7 +385,7 @@ export function Sidebar(props: Props) {
   );
 }
 
-/** 一个任务一行：状态、模型图标、标题、审阅的小标记。当前任务多一行：分支、改动、时长。 */
+/** 一个任务一行：左边写代码的模型图标，中间两行（名字；分支和改了多少），右边状态。手机端的列表也是这样。 */
 function TaskRow({
   onDatabase,
   task,
@@ -409,7 +409,8 @@ function TaskRow({
   const title = untitled ? t("task.untitled") : task.title;
   const [renaming, setRenaming] = useState(false);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
-  const diff = useDiff(current ? task.id : null);
+  const live = useDiff(current ? task.id : null);
+  const stat = (current && live) || task.diff;
 
   const entries: MenuEntry[] = [
     panes.includes(task.id)
@@ -449,9 +450,8 @@ function TaskRow({
       }}
       title={writer ? `${title}\n${writer.name} · ${stateLabel}` : title}
     >
-      {/* 左边是写代码的 Agent，占两行；右边第一行是名字和小图标，第二行是状态。手机端的列表也是这样。 */}
       <span className={`task-agent ${untitled ? "is-faded" : ""}`}>
-        <AgentIcon kind={writer?.kind ?? ""} size={18} title={writer?.name} />
+        <AgentIcon kind={writer?.kind ?? ""} size={16} title={writer?.name} />
       </span>
       <div className="task-text">
         <div className="task-line">
@@ -472,8 +472,25 @@ function TaskRow({
               <AlarmClock size={12} strokeWidth={1.75} />
             </span>
           )}
-          <ReviewChip task={task} onOpen={() => onOpenReview(task.id)} />
-          <span className="row-actions">
+        </div>
+        {/* 第二行：分支和改了多少（选中的任务用现算的，其余用最近记下的）；直接在项目文件夹里运行的没有分支，写状态。 */}
+        <div className={`task-meta ${untitled && task.state !== "needs_you" ? "is-faded" : ""}`}>
+          {task.inPlace ? (
+            <span className={`task-state tone-${stateTone(task.state)}`}>{stateLabel}</span>
+          ) : (
+            <span className="ellipsis">{task.branch.replace(/^duolo\//, "")}</span>
+          )}
+          {stat && stat.files > 0 && (
+            <span className="task-diff">
+              <span className="ins">+{stat.insertions}</span> <span className="del">−{stat.deletions}</span>
+            </span>
+          )}
+        </div>
+      </div>
+      {/* 右边：状态；有审阅时点它看审阅。指上去换成更多和关闭。 */}
+      <span className="task-end">
+        <ReviewableState task={task} onOpen={() => onOpenReview(task.id)} />
+        <span className="row-actions">
             <button
               className="icon-btn"
               title={t("common.more")}
@@ -495,22 +512,8 @@ function TaskRow({
             >
               <X {...ICON} />
             </button>
-          </span>
-        </div>
-        {/* 状态一行：图标和名字；选中的任务再写分支和改了多少。空白任务的状态淡一些。 */}
-        <div className={`task-meta ${untitled && task.state !== "needs_you" ? "is-faded" : ""}`}>
-          <StateIcon task={task} size={12} />
-          <span className={`task-state tone-${stateTone(task.state)}`}>{stateLabel}</span>
-          {current && <span className="ellipsis">{task.branch.replace(/^duolo\//, "")}</span>}
-          {current && diff && diff.files > 0 && (
-            <span>
-              <span className="ins">+{diff.insertions}</span> <span className="del">−{diff.deletions}</span>
-            </span>
-          )}
-          <span className="grow" />
-          <span className="task-age">{elapsed(task.createdAt)}</span>
-        </div>
-      </div>
+        </span>
+      </span>
       {menu && <ContextMenu at={menu} entries={entries} onDismiss={() => setMenu(null)} />}
     </div>
     {/* 任务里另开的终端：挂在任务下面，点了打开任务并选中它。 */}
@@ -550,21 +553,22 @@ function TaskRow({
 }
 
 /** 打开审阅的小标记（审阅中、审过才有）。结论由第二行的状态表示，这里不带颜色。 */
-function ReviewChip({ task, onOpen }: { task: Task; onOpen(): void }) {
+/** 任务的状态图标；审阅过或正在审阅时是个按钮，点了看审阅。 */
+function ReviewableState({ task, onOpen }: { task: Task; onOpen(): void }) {
   const t = useT();
   const running = task.reviewingSince != null;
-  if (!running && !task.review) return null;
+  if (!running && !task.review) return <StateIcon task={task} size={16} />;
   const label = running ? t("sidebar.reviewRunning") : task.review?.ok ? task.review.summary : t("sidebar.reviewFailed");
   return (
     <button
-      className="review-chip"
+      className="state-button"
       title={`${t("sidebar.reviewTitle", { agent: task.reviewer.name })} · ${label}`}
       onClick={(e) => {
         e.stopPropagation();
         onOpen();
       }}
     >
-      <AgentIcon kind={task.reviewer.kind} size={11} />
+      <StateIcon task={task} size={16} />
     </button>
   );
 }

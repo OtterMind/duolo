@@ -112,6 +112,8 @@ pub struct TaskView {
     pub in_place: bool,
     /// Agent 能用的数据库连接有几个（只读或可读写）。
     pub databases: usize,
+    /// 最近一次记下的改动统计（事件摘要里的，不现跑 git）；还没改过时为 null。侧边栏每行的第二行用。
+    pub diff: Option<DiffView>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -323,7 +325,7 @@ impl From<Check> for CheckView {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DiffView {
     pub files: u32,
@@ -555,6 +557,11 @@ fn task_view(engine: &mut Engine, task: &Task, project_root: &std::path::Path) -
         issue: task.issue.as_ref().map(Into::into),
         permission: task.permission,
         in_place: task.in_place,
+        diff: engine.digest(task.id).diff.map(|(files, insertions, deletions)| DiffView {
+            files,
+            insertions,
+            deletions,
+        }),
         databases: engine
             .database_list(&task.project)
             .map_or(0, |list| list.iter().filter(|c| engine.database_access(task.id, &c.id).is_some()).count()),

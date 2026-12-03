@@ -97,6 +97,8 @@ export interface Task {
   inPlace: boolean;
   /** Agent 能用的数据库连接有几个。 */
   databases: number;
+  /** 最近一次记下的改动统计（不现跑 git）；还没改过时为 null。 */
+  diff: Diff | null;
 }
 
 /** 任务来源的 GitHub issue。 */

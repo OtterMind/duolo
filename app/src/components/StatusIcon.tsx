@@ -37,11 +37,11 @@ const GLYPHS = {
     "M6.457 1.047c.659-1.234 2.427-1.234 3.086 0l6.082 11.378A1.75 1.75 0 0 1 14.082 15H1.918a1.75 1.75 0 0 1-1.543-2.575Zm1.763.707a.25.25 0 0 0-.44 0L1.698 13.132a.25.25 0 0 0 .22.368h12.164a.25.25 0 0 0 .22-.368Zm.53 3.996v2.5a.75.75 0 0 1-1.5 0v-2.5a.75.75 0 0 1 1.5 0ZM9 11a1 1 0 1 1-2 0 1 1 0 0 1 2 0Z",
   dash: "M2 7.75A.75.75 0 0 1 2.75 7h10a.75.75 0 0 1 0 1.5h-10A.75.75 0 0 1 2 7.75Z",
 } as const;
-/** 圆里的问号不要外圈，自己画的线。 */
-const ASK = "M5.6 6.1a2.4 2.4 0 1 1 3.4 2.2c-.65.32-1 .82-1 1.5v.45M8 12.6v.01";
+/** 圆里的感叹号，自己画的线。 */
+const ASK = "M8 3.6v5.4M8 12.4v.01";
 
 type Tone = "wait" | "bad" | "write" | "review" | "pass" | "gray";
-const LOOK: Record<TaskState, [Tone, keyof typeof GLYPHS | "ask" | "count" | null]> = {
+const LOOK: Record<TaskState, [Tone, keyof typeof GLYPHS | "ask" | "count" | "dot"]> = {
   needs_you: ["wait", "ask"],
   issues: ["bad", "count"],
   review_failed: ["bad", "alert"],
@@ -52,7 +52,7 @@ const LOOK: Record<TaskState, [Tone, keyof typeof GLYPHS | "ask" | "count" | nul
   reviewed: ["gray", "eye"],
   written: ["gray", "check"],
   ended: ["gray", "dash"],
-  not_started: ["gray", null],
+  not_started: ["gray", "dot"],
 };
 
 /** 任务状态的颜色（`tone-*`），状态图标和状态文字用同一个。 */
@@ -60,31 +60,30 @@ export const stateTone = (state: TaskState) => LOOK[state][0];
 
 /**
  * 侧边栏里任务的状态（写代码的 Agent 和审阅合在一起，后端算好），和手机端同一套：纯色圆底加白色图标。
- * 琥珀色只表示等你确认，红色是要你处理的问题，绿色只表示审阅通过，蓝色在写，紫色在审，灰色是没有下一步。
- * 进行中的圆小一圈，外面一段弧线在转；未启动只有一个虚线圈。
+ * 琥珀色只表示等你确认（感叹号），红色是要你处理的问题，绿色只表示审阅通过，蓝色在写，紫色在审，灰色是没有下一步。
+ * 进行中只有一个圈，一段弧线在转；未启动是一个灰色实心圆。
  */
 export function StateIcon({ task, size = 16 }: { task: Task; size?: number }) {
   const label = useStateLabel()(task);
   const [tone, glyph] = LOOK[task.state];
   const active = task.state === "writing" || task.state === "reviewing";
   const issues = task.review?.issues ?? 0;
-  // 侧边栏里只有 16px，图标放大一些才看得清；进行中的圆小一圈，图标跟着小。
-  const scale = (size < 24 ? 1.375 : 1) * (active ? 0.8 : 1);
+  // 侧边栏里只有 16px，图标放大一些才看得清。
+  const scale = size < 24 ? 1.375 : 1;
   const at = 16 - 8 * scale;
   return (
     <svg className={`state-badge tone-${tone}`} width={size} height={size} viewBox="0 0 32 32" role="img" aria-label={label}>
       <title>{label}</title>
-      {glyph === null ? (
-        <circle className="state-dashed" cx="16" cy="16" r="14" />
+      {active ? (
+        <>
+          <circle className="state-track" cx="16" cy="16" r="13" />
+          <path className="state-arc" d="M16 3a13 13 0 0 1 13 13" />
+        </>
+      ) : glyph === "dot" ? (
+        <circle className="state-fill" cx="16" cy="16" r="16" />
       ) : (
         <>
-          {active && (
-            <>
-              <circle className="state-track" cx="16" cy="16" r="14.5" />
-              <path className="state-arc" d="M16 1.5a14.5 14.5 0 0 1 14.5 14.5" />
-            </>
-          )}
-          <circle className="state-fill" cx="16" cy="16" r={active ? 11.5 : 16} />
+          <circle className="state-fill" cx="16" cy="16" r="16" />
           {glyph === "count" ? (
             <text className="state-count" x="16" y="16" dy=".36em" textAnchor="middle" fontSize={issues > 9 ? 15 : 19}>
               {issues > 9 ? "9+" : issues}

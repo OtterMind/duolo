@@ -329,13 +329,13 @@ body.is-resizing * {
   border-radius: 7px;
   outline: none;
 }
-/* 项目下的任务缩进到和项目名对齐（文件夹图标 14 + 间距 6），一眼看出层级。 */
+/* 项目下的任务：模型图标和项目的文件夹图标上下对齐（文件夹图标在 6～20，图标列 18 宽的中心也在 13）。 */
 .side-project .task-row {
-  padding-left: 30px;
+  padding-left: 4px;
 }
-/* 另开的终端和任务名字对齐：缩进 30 + Agent 图标 30 + 间距 10。 */
+/* 另开的终端和任务名字对齐：缩进 4 + 模型图标 18 + 间距 10。 */
 .side-project .task-row.shell-row {
-  padding-left: 70px;
+  padding-left: 32px;
 }
 .task-row:hover {
   background: var(--hover);
@@ -349,26 +349,47 @@ body.is-resizing * {
 .task-row.is-current {
   background: var(--active);
 }
-/* 任务：左边 Agent 图标占两行，右边第一行名字和小图标，第二行状态（手机端一样）。 */
+/* 任务：左边模型图标，中间两行（名字；分支和改了多少），右边状态（手机端一样）。 */
 .task-row:not(.shell-row) {
   flex-direction: row;
   align-items: center;
   gap: 10px;
-  padding-top: 5px;
-  padding-bottom: 5px;
+  padding-top: 6px;
+  padding-bottom: 6px;
 }
+/* 图标不要底块，只占一个固定宽度，名字都对齐。 */
 .task-agent {
   flex: none;
-  width: 30px;
-  height: 30px;
-  border-radius: 8px;
-  background: #242424;
+  width: 18px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
 }
-.task-row.is-current .task-agent {
-  background: #303030;
+/* 右边的状态；指上去换成更多和关闭。 */
+.task-end {
+  flex: none;
+  min-width: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+}
+.task-row:hover .task-end > :not(.row-actions) {
+  display: none;
+}
+.state-button {
+  display: inline-flex;
+  padding: 3px;
+  margin: -3px;
+  border: none;
+  border-radius: 50%;
+  background: none;
+  cursor: pointer;
+}
+.state-button:hover {
+  background: var(--hover);
+}
+.task-diff {
+  flex: none;
 }
 .task-text {
   flex: 1;
@@ -405,7 +426,7 @@ body.is-resizing * {
   gap: 6px;
   height: 16px;
   color: var(--dim);
-  font: 11px var(--mono);
+  font: 11.5px var(--sans);
   min-width: 0;
 }
 .task-meta.is-faded {
@@ -486,22 +507,6 @@ body.is-resizing * {
   font-size: 9px;
   font-weight: 600;
 }
-.review-chip {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  height: 18px;
-  padding: 0 5px;
-  border-radius: 9px;
-  background: #2a2a2a;
-  color: #a9b3c1;
-  font: 11px var(--sans);
-  font-variant-numeric: tabular-nums;
-}
-.review-chip:hover {
-  filter: brightness(1.25);
-}
 .status-glyph {
   flex: none;
   color: var(--dim);
@@ -538,7 +543,7 @@ body.is-resizing * {
 .state-ask {
   fill: none;
   stroke: #fff;
-  stroke-width: 2;
+  stroke-width: 2.2;
   stroke-linecap: round;
   stroke-linejoin: round;
 }
@@ -555,18 +560,12 @@ body.is-resizing * {
   stroke-width: 3;
 }
 .state-track {
-  opacity: 0.3;
+  opacity: 0.35;
 }
 .state-arc {
   stroke-linecap: round;
   transform-origin: 16px 16px;
   animation: spin 1.6s linear infinite;
-}
-.state-dashed {
-  fill: none;
-  stroke: var(--faint);
-  stroke-width: 2.5;
-  stroke-dasharray: 4 4;
 }
 @media (prefers-reduced-motion: reduce) {
   .state-arc {

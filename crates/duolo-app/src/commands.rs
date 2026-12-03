@@ -5,7 +5,7 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use duolo_core::{AgentKey, AgentKind, AutomationId, Command, CommandResult, ProjectId, TaskEvent, TaskId};
-use duolo_core::{Permission, Settings, Surface, UserError, VoiceConfig};
+use duolo_core::{Permission, Settings, Surface, TaskToolbar, UserError, VoiceConfig};
 use duolo_engine::{automation, check_environment, issues, ops, AutomationDraft, Size, TaskOptions};
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Manager, State};
@@ -77,6 +77,20 @@ pub fn set_projects_by_recent(state: State<'_, AppState>, on: bool) -> Res<()> {
     let path = state.engine().paths().settings_file();
     Settings::update(&path, |s| s.projects_by_recent = Some(on))?;
     state.projects_by_recent.store(on, Ordering::Relaxed);
+    Ok(())
+}
+
+/// The task toolbar as the user arranged it: hidden buttons and their order.
+#[tauri::command]
+pub fn task_toolbar(state: State<'_, AppState>) -> TaskToolbar {
+    let path = state.engine().paths().settings_file();
+    Settings::load(&path).unwrap_or_default().task_toolbar.normalized()
+}
+
+#[tauri::command]
+pub fn set_task_toolbar(state: State<'_, AppState>, toolbar: TaskToolbar) -> Res<()> {
+    let path = state.engine().paths().settings_file();
+    Settings::update(&path, |s| s.task_toolbar = toolbar.normalized())?;
     Ok(())
 }
 

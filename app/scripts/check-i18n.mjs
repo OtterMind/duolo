@@ -90,7 +90,7 @@ for (const file of sourceFiles(join(repo, "app/src"), /\.tsx?$/)) {
 }
 
 for (const key of base.keys()) {
-  if (!/^(status|state|error|menu|macos|mobile\.perm|automation\.skip|automation\.result)\./.test(key) && !allSource.includes(`"${key}"`)) problem(`en.json: ${key} is not used anywhere`);
+  if (!/^(status|state|error|menu|macos|mobile\.perm|automation\.skip|automation\.result|automation\.template)\./.test(key) && !allSource.includes(`"${key}"`)) problem(`en.json: ${key} is not used anywhere`);
 }
 
 const strings = spawnSync(process.execPath, [join(repo, "mobile/scripts/gen-ios-strings.mjs"), "--check"], { stdio: "inherit" });

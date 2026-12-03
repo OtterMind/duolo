@@ -27,6 +27,14 @@ const PRESET_LABEL = {
   custom: "schedule.custom",
 } as const;
 
+/** 新建时可以从这些常用的开始：填好需求、名字和时间表，再按自己的改。文案在 `automation.template.<id>.*`。 */
+const TEMPLATES: { id: "audit" | "tests" | "weekly" | "todos"; preset: Preset }[] = [
+  { id: "audit", preset: { kind: "weekdays", hour: 9, minute: 0 } },
+  { id: "tests", preset: { kind: "daily", hour: 2, minute: 0 } },
+  { id: "weekly", preset: { kind: "weekly", day: 5, hour: 17, minute: 0 } },
+  { id: "todos", preset: { kind: "weekly", day: 1, hour: 10, minute: 0 } },
+];
+
 /** 编辑时"在哪里做"的选择：不指定项目、每次在某个项目里新建任务、发进某个任务。 */
 type Place = { kind: "none" } | { kind: "project"; project: string } | { kind: "task"; task: number };
 
@@ -387,6 +395,28 @@ function Editor({
 
   return (
     <>
+      {!automation && (
+        <div className="handoff-field">
+          <span className="handoff-label">{t("automation.templates")}</span>
+          <div className="handoff-agents">
+            {TEMPLATES.map((tpl) => (
+              <button
+                key={tpl.id}
+                className="chip"
+                onClick={() => {
+                  setName(t(`automation.template.${tpl.id}.name`));
+                  setPrompt(t(`automation.template.${tpl.id}.prompt`));
+                  setPreset(tpl.preset);
+                  promptBox.current?.focus();
+                }}
+              >
+                {t(`automation.template.${tpl.id}.name`)}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
       <label className="handoff-field">
         <span className="handoff-label">{t("automation.prompt")}</span>
         <textarea

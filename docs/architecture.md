@@ -219,6 +219,10 @@ xterm.js 画面 ◀─ Channel（原始字节）◀─ Session::attach ◀─┤
 - **连续失败自动暂停**：建任务失败、或任务的结果是失败，连着 3 次（`FAILURES_TO_PAUSE`，跳过的不算也不打断）就暂停、
   记 `Automation.auto_paused`（恢复时清掉），并告诉 bot。**等太久再提醒**：记成等你处理、30 分钟后 Agent 还停在那里的，
   再告诉 bot 一次（`RunResult.reminded`，每次执行只提醒一次）。两件事都在 `run_due` 里顺便检查。
+- **自动归档**：定时任务建的任务，结果正常、没改代码、出结果后你没再给它发过消息、Agent 也没在干活，过 3 天
+  （设置里的 `automation_archive_days`，0 表示不归档）在 `run_due` 里归档（`archive_quiet`，不拿着锁），侧边栏不被同名任务塞满。
+  有问题、等你处理、改了代码的都留着。
+- **模板**：电脑端新建定时任务时可以从几个常用的开始（依赖检查、夜间测试、每周总结、清理 TODO），填好需求、名字和时间表再改。
 - **手机上**：总览带上定时任务和每个最近 5 次的结果（`Overview.automations`），菜单里的"定时任务"页能暂停、恢复、立即运行
   （`Command::SetAutomationEnabled`、`Command::RunAutomation`），点一次结果打开它建的任务。新建、修改让 Duolo Bot 去做。
 

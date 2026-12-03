@@ -14,6 +14,7 @@
 //! 没报告的由桌面应用在任务停下来时按状态记（[`Engine::follow_up_automations`]）。发现问题、没做成、等你处理的
 //! 马上告诉调度 bot；正常的只进每天的汇总（[`send_digest`]，默认早上 9 点），由 bot 写成一段总结给你。
 //! 等你处理超过 [`REMIND_AFTER_SECS`] 还没人管的再提醒一次；连续失败 [`FAILURES_TO_PAUSE`] 次自动暂停，免得每次白跑。
+//! 结果正常、没改代码、你也没再管的任务，过几天自动归档（[`archive_quiet`]），侧边栏不被一串同名任务塞满。
 
 use std::path::Path;
 use std::str::FromStr;
@@ -48,6 +49,8 @@ const DEFAULT_DIGEST_HOUR: u8 = 9;
 pub const FAILURES_TO_PAUSE: usize = 3;
 /// 等你处理多久还没人管，再提醒一次。
 const REMIND_AFTER_SECS: u64 = 30 * 60;
+/// 没设置过时，结果正常又没改代码的任务过几天归档。
+const DEFAULT_ARCHIVE_DAYS: u32 = 3;
 
 /// 一直停在"正在建任务"超过这么久（应用在建任务时退出了），记为中断。
 const STALE_STARTING_SECS: u64 = 10 * 60;
@@ -260,7 +263,57 @@ pub fn run_due(engine: &Mutex<Engine>) -> Vec<TaskId> {
     }
     lock(engine).remind_waiting();
     send_digest(engine);
+    archive_quiet(engine);
     started
+}
+
+/// 可以自动归档的任务（只看状态）：定时任务建的、这次结果正常、结果出来已经过了 `days` 天。
+/// 还要看有没有改动、你有没有再管它，见 [`archive_quiet`]。
+fn quiet_tasks(state: &State, now: u64, days: u32) -> Vec<(TaskId, u64)> {
+    if days == 0 {
+        return Vec::new();
+    }
+    let age = u64::from(days) * 24 * 3600;
+    state
+        .tasks
+        .iter()
+        .filter(|t| t.automation.is_some() && state.bot != Some(t.id) && !t.in_place)
+        .filter_map(|t| {
+            let (_, run) = run_of(state, t.id)?;
+            let result = run.result.as_ref()?;
+            (result.status == RunStatus::Ok && now.saturating_sub(result.at) >= age).then_some((t.id, result.at))
+        })
+        .collect()
+}
+
+/// 把结果正常、没改代码、之后你也没再跟它说话、Agent 也没在干活的定时任务的任务归档（设置里的
+/// `automation_archive_days`，没设置过时 3 天）。改动统计在后台算，还没算好的下次再看。归档要几秒，不拿着锁做。
+pub fn archive_quiet(engine: &Mutex<Engine>) {
+    let quiet: Vec<TaskId> = {
+        let mut engine = lock(engine);
+        let days = Settings::load(&engine.paths().settings_file())
+            .unwrap_or_default()
+            .automation_archive_days
+            .unwrap_or(DEFAULT_ARCHIVE_DAYS);
+        let candidates = quiet_tasks(engine.state(), now_secs(), days);
+        candidates
+            .into_iter()
+            .filter(|&(task, at)| {
+                let busy = engine.writer_key(task).is_ok_and(|key| {
+                    matches!(engine.agent_status(key), AgentStatus::Running | AgentStatus::NeedsInput)
+                });
+                let touched = engine.digest(task).user_at > at * 1000;
+                let unchanged = engine.diff_stat(task).is_some_and(|stat| stat.files == 0);
+                !busy && !touched && unchanged
+            })
+            .map(|(task, _)| task)
+            .collect()
+    };
+    for task in quiet {
+        if let Err(err) = crate::ops::close_task(engine, task) {
+            eprintln!("automation: cannot archive task {task}: {err:#}");
+        }
+    }
 }
 
 /// 建任务、启动写代码的 Agent（第一次启动带着需求）；发进已有任务的，像用户发消息一样发过去
@@ -936,6 +989,41 @@ mod tests {
         b.push_run(run(started(), Some(failed(RunStatus::Failed))));
         b.push_run(run(started(), None));
         assert_eq!(b.failures_in_a_row(), 0);
+    }
+
+    /// 只归档定时任务建的、结果正常、出结果满了天数的；设成 0 天不归档。
+    #[test]
+    fn quiet_tasks_are_old_ok_runs() {
+        use duolo_core::Task;
+        let mut state = State::default();
+        let day = 24 * 3600;
+        let task = |id: u64, automation: Option<AutomationId>| {
+            let mut task: Task = serde_json::from_value(serde_json::json!({
+                "id": id, "project": "shop", "title": "t", "prompt": "", "branch": "b", "base": "main",
+                "worktree": "/tmp/x", "created_at": 0, "agents": []
+            }))
+            .unwrap();
+            task.automation = automation;
+            task
+        };
+        let result =
+            |status, at| Some(RunResult { status, summary: String::new(), at, reported: true, reminded: false });
+        let mut a = automation("0 9 * * *", 0);
+        for (id, status, at) in [(1, RunStatus::Ok, 0), (2, RunStatus::Attention, 0), (3, RunStatus::Ok, 3 * day)] {
+            state.tasks.push(task(id, Some(a.id)));
+            a.push_run(AutomationRun {
+                scheduled_for: id,
+                at: id,
+                trigger: RunTrigger::Scheduled,
+                outcome: RunOutcome::Started { task: TaskId(id) },
+                result: result(status, at),
+            });
+        }
+        state.tasks.push(task(4, None));
+        state.automations.push(a);
+        let now = 4 * day;
+        assert_eq!(quiet_tasks(&state, now, 3), vec![(TaskId(1), 0)], "有问题的、刚出结果的、不是定时任务建的都留着");
+        assert!(quiet_tasks(&state, now, 0).is_empty());
     }
 
     #[test]

@@ -14,6 +14,8 @@ struct DuoloMark: View {
         let u = size / 100
         ZStack {
             RoundedRectangle(cornerRadius: 26 * u).fill(Color(red: 0x1E / 255, green: 0x1E / 255, blue: 0x1E / 255))
+                // 深色背景上方块看不出边：描一圈淡淡的边。
+                .overlay(RoundedRectangle(cornerRadius: 26 * u).stroke(Color.white.opacity(0.1), lineWidth: 1))
             Circle().fill(Color(white: 0.93)).frame(width: 41.6 * u, height: 41.6 * u).offset(x: 6.6 * u)
             Circle().fill(Color(red: 0x1E / 255, green: 0x1E / 255, blue: 0x1E / 255)).frame(width: 32 * u, height: 32 * u).offset(x: 6.6 * u)
             Circle().fill(Color(white: 0.93)).frame(width: 41.6 * u, height: 41.6 * u).offset(x: -6.6 * u)

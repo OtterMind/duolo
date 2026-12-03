@@ -323,8 +323,10 @@ private fun Conversation(row: TaskRow, timeline: Timeline, sends: Int, modifier:
         if (at >= 0) {
             shown = maxOf(shown, all.size - at)
             withFrameNanos { }
-            val start = all.size - shown
-            list.animateScrollToItem((if (all.size > shown) 1 else 0) + (at - start))
+            // 前面的"更早的"、引导各占一行。
+            val start = maxOf(0, all.size - shown)
+            val before = (if (all.size > shown) 1 else 0) + (if (welcome) 1 else 0)
+            list.animateScrollToItem(before + at - start)
         }
         bot.jumped()
     }
@@ -336,7 +338,7 @@ private fun Conversation(row: TaskRow, timeline: Timeline, sends: Int, modifier:
             }
         }
         if (welcome && bot != null) item("welcome") { BotWelcome(bot.say, bot.prefill) }
-        if (timeline.items.isEmpty() && row.task.seq > 0) item {
+        if (timeline.items.isEmpty() && row.task.seq > 0 && !welcome) item {
             Box(Modifier.fillMaxWidth().padding(40.dp), Alignment.Center) { CircularProgressIndicator(color = palette.green) }
         }
         items(items, { it.key }) { entry ->

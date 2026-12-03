@@ -288,10 +288,18 @@ final class AppModel {
         let all = TaskRow.rows(overview?.tasks ?? [])
         rows = all.filter { $0.id != overview?.bot }
         botRow = all.first { $0.id == overview?.bot }
+        // 点了还没建好的 bot：电脑建好推过来了，打开它。
+        if openingBot, let bot = botRow {
+            openingBot = false
+            notificationTask = bot.id
+        }
         // 选的项目没了就回到全部。
         if let project, overview?.projects.contains(where: { $0.id == project }) == false { self.project = nil }
         if opened != nil { reloadTask() }
     }
+
+    /// 发件箱里每句话放进去时，对话到了第几条（见 `reloadOutbox`）。
+    @ObservationIgnored private var queuedAfter: [String: Int64] = [:]
 
     private func reloadOutbox() {
         let before = outbox
@@ -299,12 +307,18 @@ final class AppModel {
         // 送到了（不在发件箱里了，也不是失败后被用户取消的）：电脑把它记成对话推回来之前照样显示，免得一闪不见。
         echoes.removeAll { Date.now.timeIntervalSince($0.at) > 60 }
         guard let current else { return }
+        // 放进发件箱时对话到了第几条：电脑可能先把这句话推回来、再回"送到了"，到那时再记就晚了。
+        for item in outbox where queuedAfter[item.id] == nil {
+            if case .sendMessage(let task, _) = item.command { queuedAfter[item.id] = (try? store.lastSeq(current.id, task)) ?? 0 }
+        }
         for item in before where item.state != .failed && !outbox.contains(where: { $0.id == item.id }) {
             if case .sendMessage(let task, let text) = item.command {
-                let after = (try? store.lastSeq(current.id, task)) ?? 0
+                let after = queuedAfter.removeValue(forKey: item.id) ?? (try? store.lastSeq(current.id, task)) ?? 0
                 echoes.append(Echo(id: item.id, task: task, text: text, after: after, at: .now))
             }
         }
+        let waiting = Set(outbox.map(\.id))
+        queuedAfter = queuedAfter.filter { waiting.contains($0.key) }
     }
 
     /// 给这个任务、已经送到但对话里还没出现的话。对话里有了、或者过了一分钟（推回来的丢了，下拉刷新会补上）就不再显示。
@@ -393,6 +407,18 @@ final class AppModel {
             running > 0 ? t("bot.metaRunning", ["n": "\(running)"]) : nil,
         ].compactMap { $0 }
         return parts.isEmpty ? t("bot.projects", ["n": "\(overview?.projects.count ?? 0)"]) : parts.joined(separator: " · ")
+    }
+
+    private var openingBot = false
+
+    /// 打开 Duolo Bot：电脑上还没有时让电脑建好，建好后自动打开。
+    func openBot() async {
+        if let bot = botRow {
+            notificationTask = bot.id
+            return
+        }
+        openingBot = true
+        if await !submit(.openBot) { openingBot = false }
     }
 
     /// 方案派出去、在等你选的任务：在和 bot 的对话里直接回答。

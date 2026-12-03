@@ -328,22 +328,7 @@ function seed() {
     ],
   };
 
-  openBot();
-  say(bot!, "user", "Add an order export API and document it in the README", now - 3 * minute);
-  say(bot!, "agent", "Split into 2 tasks. The README waits for the API's parameters.", now - 2 * minute);
-  status(bot!, "idle", now - 2 * minute);
-  plans.push({
-    id: 1,
-    title: "Order export",
-    createdAt: now - 2 * minute,
-    items: [
-      { title: "Export API", project: "shop", task: null, writer: "claude", reviewer: "codex", review: true, files: ["src/orders/export.ts", "src/api.ts"], created: null },
-      { title: "Document the export in the README", project: "docs", task: null, writer: "codex", reviewer: "claude", review: false, files: ["README.md"], created: null },
-    ],
-    agreement: "GET /orders/export?format=csv&from=&to=",
-    conflicts: ["Both change src/api.ts; the one merged later resolves it"],
-    status: "proposed",
-  });
+  // Duolo Bot 一开始还没打开过：手机上点它时建好，先看到引导。
 
   const tracking = addTask("shop", "Remove old tracking events", "chore/tracking", 30 * 60 * minute);
   say(tracking, "agent", "Removed the events nobody reports any more.", now - 29 * 60 * minute);
@@ -367,12 +352,42 @@ function openBot(): Task {
   return bot;
 }
 
+/** bot 回一份方案（替换掉还没批准的那份）。 */
+function propose(bot: Task) {
+  for (const old of plans) if (old.status === "proposed") old.status = "discarded";
+  update(bot, () => {
+    say(bot, "agent", "Split into 2 tasks. The interface is agreed up front, so both can run at the same time.");
+    status(bot, "idle");
+  });
+  plans.push({
+    id: plans.length + 1,
+    title: "Order export",
+    createdAt: Date.now(),
+    items: [
+      { title: "Export API", project: "shop", task: null, writer: "claude", reviewer: "codex", review: true, files: ["src/orders/export.ts", "src/api.ts"], created: null },
+      { title: "Front end exportOrders()", project: "docs", task: null, writer: "codex", reviewer: "claude", review: false, files: ["src/client.ts"], created: null },
+    ],
+    agreement: "GET /orders/export → text/csv; header id,total,createdAt",
+    conflicts: ["Both change src/api.ts with #3; the one merged later resolves it"],
+    status: "proposed",
+  });
+  broadcast(overview());
+}
+
+/** 批准：第一项（要审）停下来问你要不要跑测试，第二项（不审）直接做完。 */
 function approvePlan(plan: Plan) {
   plan.status = "approved";
-  for (const item of plan.items) {
+  plan.items.forEach((item, i) => {
     const task = addTask(item.project ?? "shop", item.title, `duolo/${nextId}`, 0, item.writer, item.reviewer);
     item.created = task.id;
     update(task, () => (record(task, "task_created", { title: task.title, branch: task.branch }), status(task, "running"), tool(task, "Read", "README.md")));
+    if (i === 0) later(4000, () => update(task, () => ask(task, "Do you want to proceed?", "npm test", ["Yes", "No"])));
+    else later(6000, () => update(task, () => (say(task, "agent", "Added exportOrders() and its tests."), status(task, "idle"))));
+  });
+  if (bot) {
+    const b = bot;
+    update(b, () => say(b, "user", `Plan ${plan.id} is approved and dispatched.`));
+    later(1500, () => update(b, () => (say(b, "agent", "Both tasks have started. I'll follow up when they stop."), status(b, "idle"))));
   }
 }
 
@@ -467,6 +482,11 @@ function execute(command: Record<string, unknown>): { ok: boolean; task?: number
   if (!task) return { ok: false, error: "taskNotFound" };
   switch (command.type) {
     case "send_message":
+      if (task === bot) {
+        update(task, () => (say(task, "user", String(command.text)), status(task, "running"), tool(task, "Bash", "duolo status --json")));
+        later(2500, () => propose(task));
+        return { ok: true };
+      }
       update(task, () => (say(task, "user", String(command.text)), status(task, "running"), tool(task, "Grep", "TODO")));
       later(5000, () => update(task, () => (say(task, "agent", `Got it: ${command.text}`), status(task, "idle"))));
       return { ok: true };
@@ -479,6 +499,11 @@ function execute(command: Record<string, unknown>): { ok: boolean; task?: number
         if (option < 2) tool(task, "Bash", prompt.detail);
       });
       later(6000, () => update(task, () => (say(task, "agent", option < 2 ? "All tests pass." : "OK, I won't run it."), status(task, "idle"))));
+      // 方案里要审的：做完由 bot 叫审阅，这里直接审过。
+      if (plans.some((p) => p.items.some((i) => i.created === task.id && i.review))) {
+        later(7000, () => update(task, () => ((task.reviewingSince = Date.now()), record(task, "review_started", { reviewer: task.reviewer }))));
+        later(11000, () => update(task, () => finishReview(task, "pass", "No issues found", "[PASS] No issues found")));
+      }
       return { ok: true };
     }
     case "interrupt":

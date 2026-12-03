@@ -215,12 +215,12 @@ struct TaskListView: View {
         } else {
             ScrollView {
                 LazyVStack(spacing: 0) {
-                    // 调度 bot 置顶；电脑上还没打开过调度时点一下让电脑建好。
+                    // Duolo Bot 置顶；电脑上还没有时点一下让电脑建好，建好后打开。
                     if query.isEmpty {
                         if let bot = model.botTask {
                             NavigationLink(value: bot.id) { BotRowView() }.buttonStyle(.plain)
                         } else {
-                            Button { Task { await model.submit(.openBot) } } label: { BotRowView() }.buttonStyle(.plain)
+                            Button { Task { await model.openBot() } } label: { BotRowView() }.buttonStyle(.plain)
                         }
                     }
                     ForEach(newTasksWaiting) { PendingRow(item: $0) }

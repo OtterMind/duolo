@@ -135,10 +135,10 @@ fun TaskListScreen(open: (Long) -> Unit, newTask: (String) -> Unit, addComputer:
                     Modifier.fillMaxSize(),
                 ) {
                     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 120.dp)) {
-                        // 调度 bot 置顶；电脑上还没打开过调度时点一下让电脑建好。
+                        // Duolo Bot 置顶；电脑上还没有时点一下让电脑建好，建好后打开。
                         if (query.isEmpty()) item("bot") {
                             val bot = model.botRow
-                            BotRowView { if (bot != null) open(bot.id) else model.submit(Command.OpenBot) }
+                            BotRowView { if (bot != null) open(bot.id) else model.openBot() }
                         }
                         items(waiting, { it.id }) { PendingRow(it) }
                         for ((group, rows) in sections) {

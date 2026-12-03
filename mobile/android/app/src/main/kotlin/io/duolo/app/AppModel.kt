@@ -90,6 +90,12 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
 
     /** 刚送到电脑、对话里还没出现的话（见 [sent]）。 */
     var echoes by mutableStateOf<List<Echo>>(emptyList())
+
+    /** 发件箱里每句话放进去时，对话到了第几条（见 [reloadOutbox]）。在用它的 init 之前初始化。 */
+    private val queuedAfter = mutableMapOf<String, Long>()
+
+    /** 点了还没建好的 Duolo Bot，等电脑建好推过来后打开（见 [openBot]）。 */
+    private var openingBot = false
         private set
 
     /** 要告诉用户的错误，显示几秒。 */
@@ -314,6 +320,11 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         val all = TaskRow.rows(overview?.tasks.orEmpty())
         rows = all.filter { it.id != overview?.bot }
         botRow = all.firstOrNull { it.id == overview?.bot }
+        // 点了还没建好的 bot：电脑建好推过来了，打开它。
+        if (openingBot) botRow?.let {
+            openingBot = false
+            notificationTask = it.id
+        }
         // 选的项目没了就回到全部。
         project?.let { id -> if (overview?.projects?.none { it.id == id } == true) choose(null) }
         if (opened != null) reloadTask()
@@ -325,10 +336,16 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         // 送到了（不在发件箱里了，也不是失败后被用户取消的）：电脑把它记成对话推回来之前照样显示，免得一闪不见。
         val now = System.currentTimeMillis()
         val computer = current ?: return
+        // 放进发件箱时对话到了第几条：电脑可能先把这句话推回来、再回"送到了"，到那时再记就晚了。
+        for (item in outbox) {
+            val command = item.command as? Command.SendMessage ?: continue
+            if (item.id !in queuedAfter) queuedAfter[item.id] = store.lastSeq(computer.id, command.task)
+        }
         val delivered = before.filter { old -> old.state != OutboxItem.State.failed && outbox.none { it.id == old.id } }.mapNotNull { item ->
             val command = item.command as? Command.SendMessage ?: return@mapNotNull null
-            Echo(item.id, command.task, command.text, store.lastSeq(computer.id, command.task), now)
+            Echo(item.id, command.task, command.text, queuedAfter.remove(item.id) ?: store.lastSeq(computer.id, command.task), now)
         }
+        queuedAfter.keys.retainAll(outbox.map { it.id }.toSet())
         echoes = echoes.filter { now - it.at <= ECHO_MILLIS } + delivered
     }
 
@@ -395,6 +412,16 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
             )
             return parts.ifEmpty { listOf(t("bot.projects", "n" to (overview?.projects?.size ?: 0))) }.joinToString(" · ")
         }
+
+    /** 打开 Duolo Bot：电脑上还没有时让电脑建好，建好后自动打开。 */
+    fun openBot() {
+        botRow?.let {
+            notificationTask = it.id
+            return
+        }
+        openingBot = true
+        submit(Command.OpenBot) { ok -> if (!ok) openingBot = false }
+    }
 
     /** 方案派出去、在等你选的任务：在和 bot 的对话里直接回答。 */
     val botWaiting: List<TaskOverview>

@@ -34,6 +34,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -65,6 +66,8 @@ fun DuoloMark(size: Dp, dot: Boolean = false, ring: Color = palette.bg) {
         Canvas(Modifier.size(size)) {
             val u = this.size.width / 100f
             drawRoundRect(Color(0xFF1E1E1E), cornerRadius = CornerRadius(26 * u))
+            // 深色背景上方块看不出边：描一圈淡淡的边。
+            drawRoundRect(Color.White.copy(alpha = 0.1f), cornerRadius = CornerRadius(26 * u), style = Stroke(width = 1.dp.toPx()))
             val light = Color(0xFFEDEDED)
             drawCircle(light, 20.8f * u, Offset(56.6f * u, 50 * u))
             drawCircle(Color(0xFF1E1E1E), 16f * u, Offset(56.6f * u, 50 * u))

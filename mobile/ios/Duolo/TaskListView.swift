@@ -220,6 +220,9 @@ struct TaskListView: View {
                         heading(section.group, section.rows.count)
                         ForEach(section.rows) { row in
                             NavigationLink(value: row.id) { TaskRowView(row: row, showProject: model.currentProject == nil) }.buttonStyle(.plain)
+                                // 状态变了就当成新的一行：LazyVStack 里一行从一组挪到另一组时会沿用原来画好的样子，
+                                // 分组对了、右边的状态图标还是旧的（进行中显示对勾、完成里还在转）。
+                                .id("\(row.id)-\(row.state.code)")
                         }
                     }
                 }

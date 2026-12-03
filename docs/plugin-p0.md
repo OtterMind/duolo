@@ -378,6 +378,26 @@ action = "command:open-in-editor"      # P0 只能是 command:
 布局按钮不在这个列表里。`order` 里没有的按钮（新装的插件）排在用户排好的后面；插件暂时卸掉时它的 id 留在 `order` 里，装回来还在原来的位置。
 几个分屏共用同一份设置，在一格里改了，其他格马上跟着变。
 
+### 插件按钮实际做成的样子（第 7 步后半）
+
+- **后端**：`duolo-plugin-host/src/actions.rs` 把启用中的插件的 `task_actions`、`task_menu` 整理成界面要的样子
+  （`TaskActionInfo`，`view.rs` 里叫 `TaskActionView`，`api.ts` 里叫 `TaskAction`）：id 是 `plugin:<插件 id>:<按钮 id>`、
+  当前语言的标题（同时是悬停提示和菜单文字）、插件名、图标（`ICONS` 里的名字，或者插件文件夹里 SVG 的内容）、`when`、group、order、
+  要运行的命令、是不是菜单项。按插件 id 排，同一个插件按清单里的顺序。命令 `task_actions` 读宿主当前的插件列表。
+- **刷新**：宿主每次重读插件（启用、停用、装上、删掉、命令行改了 `plugins.json`、崩溃太多被停用）都调 `Desk::plugins_changed`，
+  桌面应用发 `plugins-changed` 事件，界面重新取按钮。插件停用或删掉，它的按钮马上消失。
+- **界面**：`lib/toolbar.ts` 的 `registered()` 把插件的按钮接在内置按钮后面，和内置按钮一样按 group、order 排，
+  一样受 `when`、右键隐藏和排序管。不在的插件的 id 留在 `Settings.task_toolbar` 里，只是匹配不到。右键菜单里插件按钮显示成"标题（插件名）"。
+  `task_menu` 的项按 `when` 进"更多"菜单，放在内置项后面、"关闭任务"之前。
+- **图标**：`lib/pluginIcons.ts` 把 `ICONS` 的名字对到 Lucide 的组件，测试检查两边的列表一样；不认识的名字显示一块拼图。
+  插件自带的 SVG 当遮罩用（和 Agent 图标一样），颜色跟着文字，里面的脚本不会运行。
+- **状态**：点了以后调 `api.pluginRun(插件, 命令, 任务)`，运行中按钮变灰、闪动、不能再点；失败了用现有的报错提示显示
+  （`error.pluginFailed` / `error.pluginUnavailable`），按钮变红，悬停提示写上次的错误，下次运行时清掉。插件发的
+  `taskActions/setState`（`plugin-action-state` 事件）给按钮加角标，`busy` 时也不能点。规则在 `lib/pluginActions.ts`（纯函数，有测试），
+  共享的数据在 `lib/usePluginActions.ts`，所有分屏共用一份。
+- **没做的**：`command/run` 的参数里还没带 `agent`（只带任务）；清单里的 `shortcut` 还没用上；放不下时收进"更多"还没做。
+  改动、终端迁成插件按计划在 P1、P2。
+
 ## 七、命令行
 
 都在 `duolo-cli`，帮助和输出走 `t()`：

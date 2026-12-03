@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="window">#FFFFFF</color>
-    <color name="icon_background">#1E1E1E</color>
+    <color name="icon_background">#0A0A0A</color>
     <style name="Theme.Duolo" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@color/window</item>
     </style>

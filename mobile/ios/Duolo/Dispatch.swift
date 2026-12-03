@@ -12,13 +12,14 @@ struct DuoloMark: View {
 
     var body: some View {
         let u = size / 100
+        let black = Color(red: 0x0A / 255, green: 0x0A / 255, blue: 0x0A / 255)
         ZStack {
-            RoundedRectangle(cornerRadius: 26 * u).fill(Color(red: 0x1E / 255, green: 0x1E / 255, blue: 0x1E / 255))
-                // 深色背景上方块看不出边：描一圈淡淡的边。
-                .overlay(RoundedRectangle(cornerRadius: 26 * u).stroke(Color.white.opacity(0.1), lineWidth: 1))
-            Circle().fill(Color(white: 0.93)).frame(width: 41.6 * u, height: 41.6 * u).offset(x: 6.6 * u)
-            Circle().fill(Color(red: 0x1E / 255, green: 0x1E / 255, blue: 0x1E / 255)).frame(width: 32 * u, height: 32 * u).offset(x: 6.6 * u)
-            Circle().fill(Color(white: 0.93)).frame(width: 41.6 * u, height: 41.6 * u).offset(x: -6.6 * u)
+            RoundedRectangle(cornerRadius: 26 * u).fill(black)
+                // 内侧一圈细亮边：深色背景上也看得出方块的边（和应用图标一样，见 mobile/scripts/gen-app-icon.swift）。
+                .overlay(RoundedRectangle(cornerRadius: 26 * u).strokeBorder(Color.white.opacity(0.22), lineWidth: max(1, 2 * u)))
+            Circle().fill(.white).frame(width: 47.84 * u, height: 47.84 * u).offset(x: 7.59 * u)
+            Circle().fill(black).frame(width: 36.8 * u, height: 36.8 * u).offset(x: 7.59 * u)
+            Circle().fill(.white).frame(width: 47.84 * u, height: 47.84 * u).offset(x: -7.59 * u)
         }
         .frame(width: size, height: size)
         .overlay(alignment: .bottomTrailing) {

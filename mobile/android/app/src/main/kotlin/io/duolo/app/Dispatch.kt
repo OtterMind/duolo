@@ -34,6 +34,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.Role
@@ -66,13 +67,17 @@ fun DuoloMark(size: Dp, dot: Boolean = false, ring: Color = palette.bg) {
     Box(Modifier.size(size)) {
         Canvas(Modifier.size(size)) {
             val u = this.size.width / 100f
-            drawRoundRect(Color(0xFF1E1E1E), cornerRadius = CornerRadius(26 * u))
-            // 深色背景上方块看不出边：描一圈淡淡的边。
-            drawRoundRect(Color.White.copy(alpha = 0.1f), cornerRadius = CornerRadius(26 * u), style = Stroke(width = 1.dp.toPx()))
-            val light = Color(0xFFEDEDED)
-            drawCircle(light, 20.8f * u, Offset(56.6f * u, 50 * u))
-            drawCircle(Color(0xFF1E1E1E), 16f * u, Offset(56.6f * u, 50 * u))
-            drawCircle(light, 20.8f * u, Offset(43.4f * u, 50 * u))
+            val black = Color(0xFF0A0A0A)
+            drawRoundRect(black, cornerRadius = CornerRadius(26 * u))
+            // 内侧一圈细亮边：深色背景上也看得出方块的边（和应用图标一样，见 mobile/scripts/gen-app-icon.swift）。
+            val edge = maxOf(1.dp.toPx(), 2 * u)
+            drawRoundRect(
+                Color.White.copy(alpha = 0.22f), Offset(edge / 2, edge / 2), Size(this.size.width - edge, this.size.height - edge),
+                CornerRadius(26 * u - edge / 2), Stroke(width = edge),
+            )
+            drawCircle(Color.White, 23.92f * u, Offset(57.59f * u, 50 * u))
+            drawCircle(black, 18.4f * u, Offset(57.59f * u, 50 * u))
+            drawCircle(Color.White, 23.92f * u, Offset(42.41f * u, 50 * u))
         }
         if (dot) {
             Box(

@@ -32,7 +32,8 @@ struct DuoloMark: View {
 }
 
 /// 首页底部常驻的输入条：点一下打开和 Duolo Bot 的对话并弹出键盘；点麦克风或按住说话，说完直接发给 bot。
-/// 样子和对话页的输入框一样。等你拍板的事在首页顶上那一条，这里不重复。
+/// 浅绿描边、带一点阴影，麦克风是绿色圆底，在列表上一眼看得出是输入条；贴近屏幕底部。
+/// 等你拍板的事在首页顶上那一条，这里不重复。
 struct BotDock: View {
     @Environment(AppModel.self) private var model
 
@@ -42,7 +43,7 @@ struct BotDock: View {
             Button { Task { await model.openBot(AppModel.BotIntent(focus: true)) } } label: {
                 HStack(spacing: 10) {
                     DuoloMark(size: 28, ring: Palette.raised)
-                    Text(t("bot.dockPlaceholder")).font(.app(16)).foregroundStyle(Palette.muted).lineLimit(1)
+                    Text(t("bot.dockPlaceholder")).font(.app(16)).foregroundStyle(Palette.text).lineLimit(1)
                     Spacer(minLength: 0)
                 }
                 .padding(.leading, 12).frame(minHeight: 52).contentShape(Rectangle())
@@ -50,13 +51,16 @@ struct BotDock: View {
             .buttonStyle(.plain)
             .accessibilityLabel(t("bot.name"))
             .accessibilityHint(t("bot.dockPlaceholder"))
-            VoiceButton { text, edit in Task { await model.tellBot(text, edit: edit) } }
+            VoiceButton(prominent: true) { text, edit in Task { await model.tellBot(text, edit: edit) } }
                 .frame(width: 44, height: 52)
         }
         .padding(.trailing, 4)
         .background(Palette.raised, in: .rect(cornerRadius: 26))
-        .padding(.horizontal, 16).padding(.vertical, 8)
-        .background(Palette.bg)
+        .overlay(RoundedRectangle(cornerRadius: 26).stroke(Palette.green.opacity(0.5), lineWidth: 1.5))
+        .shadow(color: .black.opacity(0.12), radius: 10, y: 3)
+        // 往下压进底部安全区一点点（太多会贴着横条）；底色铺到屏幕底，列表不从下面露出来。
+        .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, -6)
+        .background(Palette.bg.ignoresSafeArea(edges: .bottom))
     }
 }
 

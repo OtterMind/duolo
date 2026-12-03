@@ -31,6 +31,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -84,15 +85,17 @@ fun DuoloMark(size: Dp, dot: Boolean = false, ring: Color = palette.bg) {
 
 /**
  * 首页底部常驻的输入条：点一下打开和 Duolo Bot 的对话并弹出键盘；点麦克风或按住说话，说完直接发给 bot。
- * 样子和对话页的输入框一样。等你拍板的事在首页顶上那一条，这里不重复。
+ * 浅绿描边、带一点阴影，麦克风是绿色圆底，在列表上一眼看得出是输入条；贴近屏幕底部。
+ * 等你拍板的事在首页顶上那一条，这里不重复。
  */
 @Composable
 fun BotDock() {
     val model = LocalModel.current
     val t = model.t
     Row(
-        Modifier.fillMaxWidth().background(palette.bg).navigationBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp)
-            .clip(RoundedCornerShape(26.dp)).background(palette.raised).padding(end = 2.dp),
+        Modifier.fillMaxWidth().background(palette.bg).navigationBarsPadding().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp)
+            .shadow(6.dp, RoundedCornerShape(26.dp)).clip(RoundedCornerShape(26.dp)).background(palette.raised)
+            .border(1.5.dp, palette.green.copy(alpha = 0.5f), RoundedCornerShape(26.dp)).padding(end = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
@@ -104,10 +107,10 @@ fun BotDock() {
             Alignment.CenterVertically,
         ) {
             DuoloMark(28.dp, ring = palette.raised)
-            Label(t("bot.dockPlaceholder"), size = 16.sp, color = palette.muted, maxLines = 1)
+            Label(t("bot.dockPlaceholder"), size = 16.sp, color = palette.text, maxLines = 1)
         }
         Box(Modifier.size(48.dp, 52.dp), Alignment.Center) {
-            VoiceButton { text, edit -> model.tellBot(text, edit) }
+            VoiceButton(prominent = true) { text, edit -> model.tellBot(text, edit) }
         }
     }
 }

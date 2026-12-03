@@ -297,7 +297,7 @@ class VoiceSession(private val app: Application, private val http: OkHttpClient)
  * 也可以按住说话：松开发送，上滑先改，左滑取消。
  */
 @Composable
-fun VoiceButton(modifier: Modifier = Modifier, done: (text: String, edit: Boolean) -> Unit) {
+fun VoiceButton(modifier: Modifier = Modifier, prominent: Boolean = false, done: (text: String, edit: Boolean) -> Unit) {
     val model = LocalModel.current
     val voice = model.voice
     val haptics = LocalHapticFeedback.current
@@ -378,7 +378,14 @@ fun VoiceButton(modifier: Modifier = Modifier, done: (text: String, edit: Boolea
             },
         Alignment.Center,
     ) {
-        Icon(R.drawable.ic_mic, size = 22.dp, tint = palette.text)
+        // prominent：绿色圆底、白色图标（首页底部的输入条用，要一眼看到能说话）。
+        if (prominent) {
+            Box(Modifier.size(36.dp).clip(CircleShape).background(palette.green), Alignment.Center) {
+                Icon(R.drawable.ic_mic, size = 18.dp, tint = palette.onGreen)
+            }
+        } else {
+            Icon(R.drawable.ic_mic, size = 22.dp, tint = palette.text)
+        }
     }
 }
 

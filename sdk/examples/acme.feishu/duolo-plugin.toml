@@ -1,0 +1,15 @@
+schema = 1
+id = "acme.feishu"
+name = "Feishu"
+version = "0.1.0"
+execution = "program"
+capabilities = ["task:read", "storage:own", "net:open.feishu.cn"]
+activation = ["event:status"]
+
+[main]
+command = "node"
+args = ["main.mjs"]
+
+[[contributes.commands]]
+id = "send-test"
+title = "%sendTest%"

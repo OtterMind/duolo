@@ -45,6 +45,7 @@ pub trait Handler: Send + Sync + 'static {
     fn output(&self, stream: &str, line: &str);
     /// The process ended. `expected` is true when the host stopped it.
     fn exited(&self, expected: bool);
+    fn runner_lost(&self) {}
 }
 
 /// A running plugin: a program of its own, or a worker in the shared JS runner. Both speak the same protocol
@@ -139,7 +140,10 @@ impl Process {
         let gone = Arc::new(AtomicBool::new(false));
         let stopping = Arc::new(AtomicBool::new(false));
         let last_active = Arc::new(Mutex::new(Instant::now()));
-        let conn = Arc::new(Connection::new(runner.sender(), Some(plugin.to_string())));
+        static NEXT_WORKER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let mut conn = Connection::new(runner.sender(), Some(plugin.to_string()));
+        conn.worker = Some(NEXT_WORKER.fetch_add(1, Ordering::Relaxed));
+        let conn = Arc::new(conn);
         let route = Route::new(plugin, conn.clone(), handler, last_active.clone());
         runner.load(plugin, main, env, route, gone.clone(), stopping.clone())?;
         Ok(Arc::new(Self {
@@ -200,7 +204,7 @@ impl Process {
             Body::Own { child, tree } => (child, tree),
             Body::Shared { runner, plugin } => {
                 // Ends the worker; the runner process goes when its last plugin does.
-                runner.unload(plugin);
+                runner.unload(plugin, &self.conn);
                 runner.stop_if_empty();
                 return;
             }
@@ -235,9 +239,11 @@ impl Drop for Process {
             }
             Body::Shared { runner, plugin } if !stopped => {
                 self.conn.close();
-                runner.unload(plugin);
-                let runner = runner.clone();
-                thread::spawn(move || runner.stop_if_empty());
+                let (runner, id, conn) = (runner.clone(), plugin.clone(), self.conn.clone());
+                thread::spawn(move || {
+                    runner.unload(&id, &conn);
+                    runner.stop_if_empty()
+                });
             }
             Body::Shared { .. } => {}
         }

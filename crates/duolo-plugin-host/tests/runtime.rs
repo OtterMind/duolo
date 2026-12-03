@@ -453,7 +453,7 @@ fn hooks_run_through_the_plugins_in_order() {
     let changed = host.task_create_before(new_task("Fix login"));
     assert_eq!(changed.prompt, "Fix login [acme.one] [acme.two]");
     assert_eq!(changed.project, "web");
-    let message = host.agent_prompt_before(AgentPromptBefore { task: TaskId(4), agent: 0, text: "go".into() });
+    let (message, _) = host.agent_prompt_before(AgentPromptBefore { task: TaskId(4), agent: 0, text: "go".into() });
     assert_eq!(message.text, "go [acme.one] [acme.two]");
     let log = host.log_tail("acme.one", 50).join("\n");
     assert!(log.contains("task.create.before: changed it"), "{log}");

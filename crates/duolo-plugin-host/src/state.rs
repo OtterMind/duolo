@@ -46,6 +46,7 @@ impl PluginState {
 
     /// Reads the file again, changes it and saves it.
     pub fn update<R>(path: &Path, change: impl FnOnce(&mut Self) -> R) -> Result<R> {
+        let _lock = duolo_core::store::Store::new(path).lock()?;
         let mut state = Self::load(path);
         let result = change(&mut state);
         state.save(path)?;

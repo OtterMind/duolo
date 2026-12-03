@@ -21,6 +21,7 @@ impl fmt::Display for ProjectId {
 }
 
 /// 任务 id，全局递增。
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct TaskId(pub u64);

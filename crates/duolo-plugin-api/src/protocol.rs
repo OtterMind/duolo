@@ -50,6 +50,7 @@ pub const HOOK_TIMEOUT_MS: u64 = 1000;
 pub const HOOK_CHAIN_TIMEOUT_MS: u64 = 2000;
 
 /// `initialize` (host → plugin), the first message.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InitializeParams {
@@ -60,12 +61,14 @@ pub struct InitializeParams {
     /// The user's language, e.g. `zh-CN`.
     pub locale: String,
     /// What the user granted; calls that need anything else are refused.
+    #[cfg_attr(feature = "schema", schemars(with = "Vec<String>"))]
     pub capabilities: Vec<Capability>,
     /// A folder the plugin may keep files in.
     pub data_dir: String,
 }
 
 /// The answer to `initialize`: what the plugin handles. Anything it leaves out is not sent to it.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct InitializeResult {
@@ -76,6 +79,7 @@ pub struct InitializeResult {
 }
 
 /// `event` (host → plugin, notification): new task events, in order per task.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EventParams {
@@ -87,6 +91,7 @@ pub struct EventParams {
 
 /// `command/run` (host → plugin): the user ran one of its commands (⌘K, a toolbar button,
 /// `duolo <plugin> <command>`).
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CommandRunParams {
@@ -110,6 +115,7 @@ pub mod hook {
 }
 
 /// `hook/run` (host → plugin).
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HookRunParams {
@@ -118,12 +124,14 @@ pub struct HookRunParams {
 }
 
 /// The answer to `hook/run`: go on with this payload (changed or not).
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "decision", rename_all = "camelCase")]
 pub enum HookDecision {
     Continue { payload: Value },
 }
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskCreateBefore {
@@ -135,6 +143,7 @@ pub struct TaskCreateBefore {
     pub branch: Option<String>,
 }
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentPromptBefore {
@@ -145,6 +154,7 @@ pub struct AgentPromptBefore {
 
 /// `schedule/fire` (host → plugin): a schedule from the manifest is due. `run` numbers the wake-ups,
 /// so a plugin can tell a repeat from a new one.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ScheduleFireParams {
@@ -153,6 +163,7 @@ pub struct ScheduleFireParams {
 }
 
 /// `locale/changed` (host → plugin, notification).
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LocaleChangedParams {
@@ -160,6 +171,7 @@ pub struct LocaleChangedParams {
 }
 
 /// `events/since` (plugin → host): a task's events after number `after`.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EventsSinceParams {
@@ -169,6 +181,7 @@ pub struct EventsSinceParams {
 
 /// `execute` (plugin → host): run a command. `id` makes it idempotent: a repeat with the same id is
 /// not run twice (the same rule as commands from the phone).
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExecuteParams {
@@ -176,12 +189,14 @@ pub struct ExecuteParams {
     pub command: Command,
 }
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StorageKey {
     pub key: String,
 }
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StorageSetParams {
@@ -189,6 +204,7 @@ pub struct StorageSetParams {
     pub value: Value,
 }
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StorageValue {
@@ -196,6 +212,7 @@ pub struct StorageValue {
     pub value: Value,
 }
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StorageKeys {
@@ -203,6 +220,7 @@ pub struct StorageKeys {
 }
 
 /// `notify` (plugin → host): a system notification; clicking it opens `task` when given.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NotifyParams {
@@ -212,6 +230,7 @@ pub struct NotifyParams {
     pub task: Option<TaskId>,
 }
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum LogLevel {
@@ -222,6 +241,7 @@ pub enum LogLevel {
 }
 
 /// `log` (plugin → host, notification): a line in the plugin's log.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LogParams {
@@ -230,6 +250,7 @@ pub struct LogParams {
 }
 
 /// `taskActions/setState` (plugin → host): the badge and busy state of one of its toolbar buttons on a task.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ActionStateParams {
@@ -244,6 +265,7 @@ pub struct ActionStateParams {
 
 /// Error codes in `error.data.code` of an answer. Like `UserError` codes, they carry no sentences; the SDK
 /// shows them in the user's language.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ErrorCode {

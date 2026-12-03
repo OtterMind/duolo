@@ -1,0 +1,14 @@
+schema = 1
+id = "acme.python"
+name = "Python"
+version = "0.1.0"
+execution = "program"
+
+[main]
+command = "python3"
+args = ["main.py"]
+windows = { command = "python", args = ["main.py"] }
+
+[[contributes.commands]]
+id = "ping"
+title = "%ping%"

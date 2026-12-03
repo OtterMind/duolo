@@ -55,6 +55,7 @@ impl Storage {
         if key.is_empty() || key.len() > MAX_KEY_BYTES {
             return Err(StorageError::BadKey);
         }
+        let _lock = duolo_core::store::Store::new(&self.file).lock().map_err(|e| StorageError::Io(e.to_string()))?;
         let mut all = self.load();
         if value.is_null() {
             all.remove(key);

@@ -1,6 +1,5 @@
-//! `duolo plugin`: list, check, turn on and off, read logs, develop (docs/plugin-p0.md, "Command line").
-//!
-//! These only change `~/.duolo/plugins.json`; a running Duolo notices the change and reloads its plugins.
+//! Plugin scaffolding, validation, consent and development commands. The desktop host watches
+//! the saved plugin state and registered development folders.
 
 use std::io::{BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
@@ -19,6 +18,11 @@ use crate::{pad, Plain};
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum PluginCmd {
+    New {
+        id: String,
+        #[arg(long, value_enum, default_value = "program")]
+        template: Template,
+    },
     Ls,
     Check {
         dir: PathBuf,
@@ -46,6 +50,9 @@ pub(crate) enum PluginCmd {
 pub(crate) fn help(cmd: clap::Command) -> clap::Command {
     let id = |c: clap::Command| c.mut_arg("id", |a| a.help(t("cli.help.pluginId")));
     cmd.about(t("cli.help.plugin"))
+        .mut_subcommand("new", |c| {
+            id(c.about(t("cli.help.pluginNew"))).mut_arg("template", |a| a.help(t("cli.help.pluginTemplate")))
+        })
         .mut_subcommand("ls", |c| c.about(t("cli.help.pluginLs")))
         .mut_subcommand("check", |c| {
             c.about(t("cli.help.pluginCheck")).mut_arg("dir", |a| a.help(t("cli.help.pluginDir")))
@@ -66,6 +73,7 @@ pub(crate) fn help(cmd: clap::Command) -> clap::Command {
 
 pub(crate) fn run(paths: &Paths, cwd: &Path, cmd: PluginCmd) -> Result<()> {
     match cmd {
+        PluginCmd::New { id, template } => scaffold(cwd, &id, template),
         PluginCmd::Ls => list(&paths.plugins()),
         PluginCmd::Check { dir } => check_one(&cwd.join(dir)),
         PluginCmd::Enable { id, yes } => enable(paths, &id, yes),
@@ -78,6 +86,47 @@ pub(crate) fn run(paths: &Paths, cwd: &Path, cmd: PluginCmd) -> Result<()> {
         PluginCmd::Logs { id, follow } => logs(paths, &id, follow),
         PluginCmd::Dev { dir, remove } => dev(paths, &cwd.join(dir), remove),
     }
+}
+
+#[derive(Debug, Clone, Copy, clap::ValueEnum)]
+pub(crate) enum Template {
+    Data,
+    Program,
+}
+
+fn scaffold(cwd: &Path, id: &str, template: Template) -> Result<()> {
+    if !duolo_plugin_api::manifest::valid_plugin_id(id) {
+        return Err(Plain(tf("pluginCheck.idFormat", &[("id", &id)])).into());
+    }
+    if id.starts_with("duolo.") {
+        return Err(Plain(tf("pluginCheck.idReserved", &[("id", &id)])).into());
+    }
+    let dir = cwd.join(id);
+    match std::fs::create_dir(&dir) {
+        Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
+            return Err(UserError::PathExists { path: dir.display().to_string() }.into());
+        }
+        result => result?,
+    }
+    let manifest = match template {
+        Template::Data => include_str!("../../../sdk/templates/data/duolo-plugin.toml"),
+        Template::Program => {
+            let sdk = dir.join("sdk");
+            std::fs::create_dir(&sdk)?;
+            for (name, contents) in [
+                ("errors.mjs", include_str!("../../../sdk/typescript/errors.mjs")),
+                ("index.mjs", include_str!("../../../sdk/typescript/index.mjs")),
+                ("index.d.mts", include_str!("../../../sdk/typescript/index.d.mts")),
+                ("wire.d.mts", include_str!("../../../sdk/typescript/wire.d.mts")),
+            ] {
+                std::fs::write(sdk.join(name), contents)?;
+            }
+            std::fs::write(dir.join("main.mjs"), include_str!("../../../sdk/templates/program/main.mjs"))?;
+            include_str!("../../../sdk/templates/program/duolo-plugin.toml")
+        }
+    };
+    std::fs::write(dir.join(duolo_plugin_api::MANIFEST_FILE), manifest.replace("{{id}}", id))?;
+    check_one(&dir)
 }
 
 fn list(dir: &Path) -> Result<()> {
@@ -135,6 +184,7 @@ fn enable(paths: &Paths, id: &str, yes: bool) -> Result<()> {
     let registry = Registry::load(paths);
     let plugin = known(&registry, id)?;
     let manifest = plugin.manifest.as_ref().ok_or_else(|| UserError::PluginUnavailable { plugin: id.into() })?;
+    node_notice(paths, manifest)?;
     if registry.consent(plugin) != Consent::NotNeeded && manifest.execution != Execution::Data {
         println!("{}", tf("plugin.enableAsk", &[("name", &manifest.name), ("id", &manifest.id)]));
         if manifest.capabilities.is_empty() {
@@ -154,6 +204,21 @@ fn enable(paths: &Paths, id: &str, yes: bool) -> Result<()> {
         state::set_enabled(&paths.plugin_state_file(), id, true)?;
     }
     println!("{}", tf("plugin.enabledOk", &[("id", &id)]));
+    Ok(())
+}
+
+fn node_notice(paths: &Paths, manifest: &duolo_plugin_api::Manifest) -> Result<()> {
+    use duolo_plugin_host::node::{self, Dist};
+    if duolo_plugin_host::host::needs_node(manifest) && node::find(&paths.runtime()).is_none() {
+        let dist = Dist::current().ok_or_else(|| Plain(t("plugin.node.unsupported")))?;
+        println!(
+            "{}",
+            tf(
+                "plugin.node.needed",
+                &[("version", &node::VERSION), ("size", &format!("{:.1} MB", dist.size as f64 / 1e6))]
+            )
+        );
+    }
     Ok(())
 }
 
@@ -221,6 +286,7 @@ fn dev(paths: &Paths, dir: &Path, remove: bool) -> Result<()> {
     let Some(manifest) = checked.manifest.as_ref().filter(|_| checked.ok()) else {
         return Err(Plain(t("plugin.checkFailed")).into());
     };
+    node_notice(paths, manifest)?;
     state::set_dev(&file, &dir, true)?;
     println!("{}", tf("plugin.devAdded", &[("dir", &dir.display()), ("id", &manifest.id)]));
     let log = PluginLog::new(&paths.plugin_data().join(&manifest.id));

@@ -36,7 +36,7 @@ function lines(stream, onLine) {
   createInterface({ input: stream, crlfDelay: Infinity }).on("line", onLine);
 }
 
-function load({ plugin, main, env }) {
+function load({ plugin, worker: token, main, env }) {
   if (typeof plugin !== "string" || typeof main !== "string") return;
   unload({ plugin });
   let worker;
@@ -49,12 +49,13 @@ function load({ plugin, main, env }) {
       resourceLimits: { maxOldGenerationSizeMb: HEAP_MB },
     });
   } catch (err) {
-    send({ method: "runner/exited", params: { plugin, code: null, error: String(err?.message ?? err) } });
+    send({ method: "runner/exited", params: { plugin, worker: token, code: null, error: String(err?.message ?? err) } });
     return;
   }
-  const entry = { worker, ended: false };
+  const entry = { worker, token, ended: false };
   workers.set(plugin, entry);
   lines(worker.stdout, (line) => {
+    if (workers.get(plugin) !== entry) return;
     let message;
     try {
       message = JSON.parse(line);
@@ -63,6 +64,7 @@ function load({ plugin, main, env }) {
     }
     if (message && typeof message === "object" && !Array.isArray(message)) {
       message.plugin = plugin;
+      message.worker = token;
       process.stdout.write(JSON.stringify(message) + "\n");
     } else {
       // Not a message: Duolo keeps it in the plugin's log.
@@ -76,14 +78,15 @@ function load({ plugin, main, env }) {
   });
   worker.on("exit", (code) => {
     entry.ended = true;
-    if (workers.get(plugin) === entry) workers.delete(plugin);
-    send({ method: "runner/exited", params: { plugin, code, error } });
+    if (workers.get(plugin) !== entry) return;
+    workers.delete(plugin);
+    send({ method: "runner/exited", params: { plugin, worker: token, code, error } });
   });
 }
 
-function unload({ plugin }) {
+function unload({ plugin, worker: token }) {
   const entry = workers.get(plugin);
-  if (!entry) return;
+  if (!entry || (token != null && token !== entry.token)) return;
   workers.delete(plugin);
   if (!entry.ended) {
     entry.worker.stdin.end();
@@ -101,7 +104,7 @@ lines(process.stdin, (line) => {
   if (!message || typeof message !== "object") return;
   if (typeof message.plugin === "string") {
     const entry = workers.get(message.plugin);
-    if (entry && !entry.ended) entry.worker.stdin.write(line + "\n");
+    if (entry && !entry.ended && entry.token === message.worker) entry.worker.stdin.write(line + "\n");
     return;
   }
   if (message.method === "runner/load") load(message.params ?? {});

@@ -84,6 +84,7 @@ pub struct Notice {
 }
 
 /// 列表页需要的全部内容。
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Overview {
@@ -123,6 +124,7 @@ pub struct Overview {
 /// Names: `bg`, `raised`, `bubble`, `button`, `text`, `muted`, `dim`, `line`, `green`, `onGreen`,
 /// `greenText`, `greenSoft`, `wait`, `bad`, `write`, `review`, `gray` (see docs/mobile.md). Unknown names are
 /// ignored and missing ones keep the phone's own color.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PhoneTheme {
     #[serde(default)]
@@ -132,6 +134,7 @@ pub struct PhoneTheme {
 }
 
 /// 一个定时任务和最近几次的结果。
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AutomationOverview {
@@ -160,6 +163,7 @@ pub struct AutomationOverview {
 }
 
 /// 定时任务的一次执行。
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AutomationRunOverview {
@@ -179,6 +183,7 @@ pub struct AutomationRunOverview {
 }
 
 /// 调度 bot 拆出来的方案。
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PlanOverview {
@@ -198,6 +203,7 @@ pub struct PlanOverview {
     pub status: String,
 }
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PlanItemOverview {
@@ -227,6 +233,7 @@ pub struct PlanItemOverview {
 }
 
 /// 方案里的一个定时任务：新建，或者删除（`remove`，这时名字和时间表是那个定时任务现在的）。
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PlanAutomationOverview {
@@ -257,6 +264,7 @@ fn yes() -> bool {
 }
 
 /// 语音设置：要认准的词、说完后是否整理成指令（电脑端设置 → 语音）。
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VoiceOverview {
@@ -266,6 +274,7 @@ pub struct VoiceOverview {
     pub words: Vec<String>,
 }
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentOption {
@@ -276,6 +285,7 @@ pub struct AgentOption {
     pub color: Option<String>,
 }
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectOverview {
@@ -288,6 +298,7 @@ pub struct ProjectOverview {
     pub branches: Vec<String>,
 }
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskOverview {
@@ -337,6 +348,7 @@ pub struct TaskOverview {
     pub automation: Option<String>,
 }
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PromptOverview {
@@ -348,6 +360,7 @@ pub struct PromptOverview {
     pub options: Vec<String>,
 }
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReviewOverview {
@@ -378,6 +391,7 @@ fn is_zero(n: &u32) -> bool {
 }
 
 /// 审阅的一条问题，和写代码的 Agent 的回应、你的决定。
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FindingOverview {
@@ -400,6 +414,7 @@ pub struct FindingOverview {
     pub open: bool,
 }
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DiffOverview {
@@ -410,6 +425,7 @@ pub struct DiffOverview {
 
 /// 任务的状态：写代码的 Agent 的状态和审阅结论合在一起。电脑和手机的列表都按它显示，
 /// 规则只有这一份；样例在 mobile/contract/behavior.json。文案是 `state.<code>`。
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TaskState {

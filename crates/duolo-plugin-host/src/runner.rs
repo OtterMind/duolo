@@ -165,14 +165,18 @@ impl Runner {
             return Err(io::Error::other("the plugin runner has stopped"));
         }
         let env: serde_json::Map<String, Value> = env.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
-        let params = json!({ "plugin": plugin, "main": main.display().to_string(), "env": env });
-        if let Some(old) = members.insert(plugin.to_string(), Member { route, gone, stopping }) {
+        let params =
+            json!({ "plugin": plugin, "worker": route.conn.worker, "main": main.display().to_string(), "env": env });
+        let old = members.insert(plugin.to_string(), Member { route, gone, stopping });
+        let sent = self.send("runner/load", params);
+        drop(members);
+        if let Some(old) = old {
             old.stopping.store(true, Ordering::SeqCst);
             old.end();
         }
-        if !self.send("runner/load", params) {
-            if let Some(member) = members.remove(plugin) {
-                drop(members);
+        if !sent {
+            let member = lock(&self.members).remove(plugin);
+            if let Some(member) = member {
                 member.end();
             }
             return Err(io::Error::other("the plugin runner has stopped"));
@@ -181,11 +185,17 @@ impl Runner {
     }
 
     /// Ends `plugin`'s worker. Its handler hears that it exited (expectedly).
-    pub fn unload(&self, plugin: &str) {
-        let member = lock(&self.members).remove(plugin);
+    pub(crate) fn unload(&self, plugin: &str, conn: &Arc<crate::rpc::Connection>) {
+        let member = {
+            let mut members = lock(&self.members);
+            if !members.get(plugin).is_some_and(|m| Arc::ptr_eq(&m.route.conn, conn)) {
+                return;
+            }
+            self.send("runner/unload", json!({ "plugin": plugin, "worker": conn.worker }));
+            members.remove(plugin)
+        };
         if let Some(member) = member {
             member.stopping.store(true, Ordering::SeqCst);
-            self.send("runner/unload", json!({ "plugin": plugin }));
             member.end();
         }
     }
@@ -235,7 +245,10 @@ impl Runner {
         };
         let Ok(Value::Object(message)) = serde_json::from_str::<Value>(text) else { return };
         if let Some(plugin) = message.get("plugin").and_then(Value::as_str) {
-            if let Some(member) = lock(&self.members).get(plugin) {
+            if let Some(member) = lock(&self.members)
+                .get(plugin)
+                .filter(|m| m.route.conn.worker == message.get("worker").and_then(Value::as_u64))
+            {
                 member.route.line(line);
             }
             return;
@@ -251,7 +264,13 @@ impl Runner {
                 }
             }
             Some("runner/exited") => {
-                let member = lock(&self.members).remove(plugin);
+                let member = {
+                    let mut members = lock(&self.members);
+                    if members.get(plugin).is_none_or(|m| m.route.conn.worker != params["worker"].as_u64()) {
+                        return;
+                    }
+                    members.remove(plugin)
+                };
                 if let Some(member) = member {
                     if let Some(error) = params.get("error").and_then(Value::as_str) {
                         for line in error.lines() {
@@ -271,6 +290,9 @@ impl Runner {
         lock(&self.out).take();
         let members: Vec<(String, Member)> = lock(&self.members).drain().collect();
         for (_, member) in members {
+            if !self.stopping.load(Ordering::SeqCst) {
+                member.route.handler.runner_lost();
+            }
             member.end();
         }
     }
@@ -279,6 +301,7 @@ impl Runner {
 impl Drop for Runner {
     fn drop(&mut self) {
         if let Some(mut child) = lock(&self.child).take() {
+            self.tree.kill(None, KILL_WAIT);
             let _ = child.kill();
             let _ = child.wait();
         }

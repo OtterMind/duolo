@@ -241,7 +241,7 @@ impl Engine {
         let mut lines: Vec<String> = events
             .into_iter()
             .filter_map(|e| match e.kind {
-                EventKind::Message { speaker, agent, text } => {
+                EventKind::Message { speaker, agent, text, .. } => {
                     let who = match speaker {
                         Speaker::User => "User".to_string(),
                         Speaker::Agent => self.name_of(task, agent),
@@ -380,7 +380,10 @@ mod tests {
         engine.start_agent(first).unwrap();
         let worktree = engine.state().task(id).unwrap().worktree.clone();
         assert_eq!(read_when_written(&worktree.join("started-claude")), "Export orders as CSV");
-        engine.record(id, EventKind::Message { speaker: Speaker::User, agent: 0, text: "Use semicolons".into() });
+        engine.record(
+            id,
+            EventKind::Message { transform: None, speaker: Speaker::User, agent: 0, text: "Use semicolons".into() },
+        );
 
         let next = engine.switch_writer(id, AgentKind("codex".into())).unwrap();
         assert_ne!(next, first);
@@ -478,7 +481,12 @@ mod tests {
         assert!(left.commit.is_some());
         engine.record(
             id,
-            EventKind::Message { speaker: Speaker::User, agent: codex.agent, text: "Add a total row".into() },
+            EventKind::Message {
+                transform: None,
+                speaker: Speaker::User,
+                agent: codex.agent,
+                text: "Add a total row".into(),
+            },
         );
 
         let back = engine.switch_writer(id, AgentKind("claude".into())).unwrap();

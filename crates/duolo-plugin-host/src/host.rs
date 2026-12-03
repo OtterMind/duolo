@@ -26,7 +26,7 @@ use duolo_plugin_api::protocol::{
     InitializeParams, InitializeResult, LogParams, NotifyParams, ScheduleFireParams, StorageKey, StorageKeys,
     StorageSetParams, StorageValue, TaskCreateBefore,
 };
-use duolo_plugin_api::{Capability, Execution, TaskEvent, API_VERSION, DUOLO_VERSION, MANIFEST_FILE};
+use duolo_plugin_api::{Capability, Execution, TaskEvent, API_VERSION, DUOLO_VERSION};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -216,6 +216,7 @@ struct Slot {
     queue: EventQueue,
     process: Option<Arc<Process>>,
     generation: u64,
+    isolated: bool,
     crashes: Crashes,
     retry_at: Option<Instant>,
     /// A start is under way on the pump.
@@ -223,8 +224,6 @@ struct Slot {
     /// Only one start at a time.
     start_lock: Arc<Mutex<()>>,
     log: Arc<PluginLog>,
-    /// Modification time of a development plugin's manifest, to restart it when it changes.
-    stamp: Option<SystemTime>,
 }
 
 impl Host {
@@ -267,8 +266,26 @@ impl Host {
     pub fn reload(&self) {
         let stop = {
             let mut state = self.state();
-            state.registry = self.load_registry();
-            self.sync_slots(&mut state)
+            let registry = self.load_registry();
+            let changed: Vec<_> = state
+                .slots
+                .keys()
+                .filter(|id| match (state.registry.get(id), registry.get(id)) {
+                    (Some(old), Some(new)) => {
+                        old.origin != new.origin
+                            || old.dir != new.dir
+                            || old.manifest != new.manifest
+                            || state.registry.granted(old) != registry.granted(new)
+                    }
+                    _ => true,
+                })
+                .cloned()
+                .collect();
+            let mut stop: Vec<_> =
+                changed.iter().filter_map(|id| state.slots.remove(id)).filter_map(|s| s.process).collect();
+            state.registry = registry;
+            stop.extend(self.sync_slots(&mut state));
+            stop
         };
         stop_all_in_background(stop);
         self.inner.desk.plugins_changed();
@@ -284,14 +301,21 @@ impl Host {
 
     /// Makes the slots match the runnable plugins; returns processes to stop (plugins turned off or gone).
     fn sync_slots(&self, state: &mut State) -> Vec<Arc<Process>> {
-        let runnable: Vec<(String, BTreeSet<String>, Option<SystemTime>)> = state
+        let runnable: Vec<(String, BTreeSet<String>)> = state
             .registry
             .active()
             .filter(|p| runnable(p))
-            .map(|p| (p.id(), activation_events(p), manifest_stamp(p)))
+            .map(|p| {
+                let events = if state.registry.granted(p).contains(&Capability::TaskRead) {
+                    activation_events(p)
+                } else {
+                    BTreeSet::new()
+                };
+                (p.id(), events)
+            })
             .collect();
         let mut stop = Vec::new();
-        let ids: BTreeSet<&String> = runnable.iter().map(|(id, _, _)| id).collect();
+        let ids: BTreeSet<&String> = runnable.iter().map(|(id, _)| id).collect();
         state.slots.retain(|id, slot| {
             let keep = ids.contains(id);
             if !keep {
@@ -299,18 +323,18 @@ impl Host {
             }
             keep
         });
-        for (id, events, stamp) in runnable {
+        for (id, events) in runnable {
             let data = self.inner.paths.plugin_data().join(&id);
             state.slots.entry(id).or_insert_with(|| Slot {
                 queue: EventQueue::new(events),
                 process: None,
                 generation: 0,
+                isolated: false,
                 crashes: Crashes::default(),
                 retry_at: None,
                 starting: false,
                 start_lock: Arc::new(Mutex::new(())),
                 log: Arc::new(PluginLog::new(&data)),
-                stamp,
             });
         }
         stop
@@ -324,6 +348,16 @@ impl Host {
         for slot in self.state().slots.values_mut() {
             slot.queue.push(events);
         }
+    }
+
+    /// Update already active programs; a cold start receives the current locale in initialize.
+    pub fn locale_changed(&self, locale: &str) {
+        let state = self.state();
+        for process in state.slots.values().filter_map(|slot| slot.process.as_ref()) {
+            process.notify(method::LOCALE_CHANGED, serde_json::json!({ "locale": locale }));
+        }
+        drop(state);
+        self.inner.desk.plugins_changed();
     }
 
     /// Runs one of a plugin's commands (⌘K, a toolbar button, `duolo <plugin> <command>`), starting the
@@ -342,14 +376,18 @@ impl Host {
                 let detail = describe(&err);
                 if err == CallError::TimedOut {
                     self.log(plugin, "error", &format!("{method}: {detail}; stopping it"));
-                    let generation = self.state().slots.get(plugin).map(|s| s.generation);
+                    let generation = self
+                        .state()
+                        .slots
+                        .get(plugin)
+                        .filter(|s| s.process.as_ref().is_some_and(|p| Arc::ptr_eq(p, &process)))
+                        .map(|s| s.generation);
                     if let Some(generation) = generation {
-                        self.forget_process(plugin, generation);
+                        self.inner.crashed(plugin, generation);
                         thread::spawn({
                             let process = process.clone();
                             move || process.stop()
                         });
-                        self.inner.crashed(plugin);
                     }
                 }
                 Err(HostError::Failed { plugin: plugin.into(), detail })
@@ -357,15 +395,12 @@ impl Host {
         }
     }
 
-    fn forget_process(&self, plugin: &str, generation: u64) {
-        if let Some(slot) = self.state().slots.get_mut(plugin).filter(|s| s.generation == generation) {
-            slot.process = None;
-        }
-    }
-
     /// The running process of a plugin, started (and initialized) if it is not running.
     fn ensure_running(&self, id: &str) -> Result<Arc<Process>, HostError> {
         let unavailable = || HostError::Unavailable { plugin: id.into() };
+        if self.inner.stopped.load(Ordering::SeqCst) {
+            return Err(unavailable());
+        }
         let start_lock = {
             let state = self.state();
             let slot = state.slots.get(id).ok_or_else(unavailable)?;
@@ -388,6 +423,12 @@ impl Host {
             if let Some(process) = slot.process.as_ref().filter(|p| p.alive()) {
                 return Ok(process.clone());
             }
+            if !Arc::ptr_eq(&start_lock, &slot.start_lock) || self.inner.stopped.load(Ordering::SeqCst) {
+                return Err(unavailable());
+            }
+            if slot.retry_at.is_some_and(|at| at > Instant::now()) {
+                return Err(HostError::Restarting { plugin: id.into() });
+            }
             slot.generation = generation;
             let data = self.inner.paths.plugin_data().join(id);
             let init = InitializeParams {
@@ -399,7 +440,8 @@ impl Host {
                 data_dir: data.display().to_string(),
             };
             let launch = launch_of(&plugin, &data).ok_or_else(unavailable)?;
-            let shared = plugin.origin != Origin::Dev && shared_script(&launch).is_some();
+            let shared =
+                shared_script(&launch).filter(|_| plugin.origin != Origin::Dev && !slot.isolated).map(str::to_owned);
             (launch, init, plugin.origin, granted, slot.log.clone(), generation, shared)
         };
         let mut launch = launch;
@@ -407,8 +449,10 @@ impl Host {
             match self.node_path() {
                 Some(node) => launch.program = node,
                 None => {
-                    // The user agreed to the plugin, so getting Node for it is expected.
-                    self.install_node();
+                    // A failed download waits for an explicit retry from the plugins page.
+                    if self.node().state == "missing" {
+                        self.install_node();
+                    }
                     return Err(HostError::NeedsNode { plugin: id.into() });
                 }
             }
@@ -424,8 +468,7 @@ impl Host {
             storage: Storage::new(self.inner.paths.plugin_data().join(id)),
         });
         let failed = |detail: String| HostError::Failed { plugin: id.into(), detail };
-        let spawned = if shared {
-            let script = shared_script(&launch).unwrap_or_default();
+        let spawned = if let Some(script) = shared {
             self.runner(&launch.program)
                 .and_then(|runner| Process::spawn_shared(id, &runner, &launch.dir.join(script), &launch.env, handler))
         } else {
@@ -433,31 +476,50 @@ impl Host {
         };
         let process = spawned.map_err(|e| {
             log.write("error", &format!("cannot start {}: {e}", launch.program.display()));
-            self.inner.crashed(id);
+            self.inner.crashed(id, generation);
             failed(e.to_string())
         })?;
         let params = serde_json::to_value(&init).unwrap_or_default();
         let answer = process.call(method::INITIALIZE, params, self.inner.options.init_timeout);
         let result: InitializeResult = match answer.map(serde_json::from_value) {
             Ok(Ok(result)) => result,
-            Ok(Err(e)) => return Err(self.failed_start(id, &process, &log, format!("bad initialize answer: {e}"))),
-            Err(e) => return Err(self.failed_start(id, &process, &log, describe(&e))),
+            Ok(Err(e)) => {
+                return Err(self.failed_start(id, generation, &process, &log, format!("bad initialize answer: {e}")))
+            }
+            Err(e) => return Err(self.failed_start(id, generation, &process, &log, describe(&e))),
         };
         process.notify(method::INITIALIZED, Value::Null);
         log.write("info", &format!("started {} (generation {generation})", launch.program.display()));
         let mut state = self.state();
-        let slot = state.slots.get_mut(id).ok_or_else(unavailable)?;
-        slot.queue.want(result.events);
+        let slot = state
+            .slots
+            .get_mut(id)
+            .filter(|s| s.generation == generation && !self.inner.stopped.load(Ordering::SeqCst))
+            .ok_or_else(unavailable)?;
+        let locale = self.inner.desk.locale();
+        if locale != init.locale {
+            process.notify(method::LOCALE_CHANGED, serde_json::json!({ "locale": locale }));
+        }
+        if init.capabilities.contains(&Capability::TaskRead) {
+            slot.queue.want(result.events);
+        }
         slot.process = Some(process.clone());
         slot.retry_at = None;
         Ok(process)
     }
 
-    fn failed_start(&self, id: &str, process: &Arc<Process>, log: &PluginLog, detail: String) -> HostError {
+    fn failed_start(
+        &self,
+        id: &str,
+        generation: u64,
+        process: &Arc<Process>,
+        log: &PluginLog,
+        detail: String,
+    ) -> HostError {
         log.write("error", &format!("initialize failed: {detail}"));
+        self.inner.crashed(id, generation);
         let process = process.clone();
         thread::spawn(move || process.stop());
-        self.inner.crashed(id);
         HostError::Failed { plugin: id.into(), detail }
     }
 
@@ -526,21 +588,19 @@ impl Host {
 
     /// One round of the pump: deliver queued events, start programs that have work, stop idle ones, and
     /// restart development plugins whose manifest changed.
-    fn tick(&self) {
+    fn tick(&self, watch: &mut crate::dev::Watch) {
         let now = Instant::now();
         let outside = (modified(&self.inner.paths.plugin_state_file()), modified(&self.inner.paths.plugins()));
         let seen = std::mem::replace(&mut self.state().outside, outside);
         if seen != outside {
             self.reload();
         }
-        let changed = {
-            let state = self.state();
-            state.slots.iter().any(|(id, slot)| {
-                slot.stamp.is_some() && state.registry.get(id).and_then(manifest_stamp_of_plugin) != slot.stamp
-            })
-        };
-        if changed {
-            self.restart_changed();
+        if !self.safe_mode() {
+            let dirs = self.state().registry.state().dev.clone();
+            let changed = watch.changed(&dirs, now);
+            if !changed.is_empty() {
+                self.restart_changed(&changed);
+            }
         }
         if self.inner.options.schedules {
             self.check_schedules();
@@ -587,19 +647,17 @@ impl Host {
         }
     }
 
-    /// A development plugin's manifest changed: read everything again and restart it with the new manifest.
-    fn restart_changed(&self) {
-        let stop: Vec<Arc<Process>> = {
+    /// Invalidate programs from edited folders, then rediscover data, translations and manifests.
+    fn restart_changed(&self, folders: &BTreeSet<PathBuf>) {
+        let stop = {
             let mut state = self.state();
-            let changed: Vec<String> = state
-                .slots
+            let changed: Vec<_> = state
+                .registry
                 .iter()
-                .filter(|(id, slot)| {
-                    slot.stamp.is_some() && state.registry.get(id).and_then(manifest_stamp_of_plugin) != slot.stamp
-                })
-                .map(|(id, _)| id.clone())
+                .filter(|p| p.origin == Origin::Dev && p.dir.as_ref().is_some_and(|d| folders.contains(d)))
+                .map(Plugin::id)
                 .collect();
-            changed.iter().filter_map(|id| state.slots.remove(id)).filter_map(|mut s| s.process.take()).collect()
+            changed.iter().filter_map(|id| state.slots.remove(id)).filter_map(|s| s.process).collect()
         };
         stop_all_in_background(stop);
         self.reload();
@@ -650,10 +708,10 @@ impl Host {
     }
 
     /// `agent.prompt.before`: what will be sent to an agent.
-    pub fn agent_prompt_before(&self, message: AgentPromptBefore) -> AgentPromptBefore {
+    pub fn agent_prompt_before(&self, message: AgentPromptBefore) -> (AgentPromptBefore, Vec<String>) {
         let payload = serde_json::to_value(&message).unwrap_or_default();
         let outcome = self.run_hook(hook::AGENT_PROMPT_BEFORE, payload);
-        serde_json::from_value(outcome.payload).unwrap_or(message)
+        (serde_json::from_value(outcome.payload).unwrap_or(message), outcome.changed_by)
     }
 
     /// Calls a plugin and gives up after `timeout`, including the time to start it. A late answer is not a crash:
@@ -661,8 +719,16 @@ impl Host {
     fn call_within(&self, plugin: &str, name: &str, params: Value, timeout: Duration) -> Reply {
         let (tx, rx) = std::sync::mpsc::channel();
         let (host, plugin_id, name) = (self.clone(), plugin.to_string(), name.to_string());
+        let deadline = Instant::now() + timeout;
         thread::spawn(move || {
             let result = host.ensure_running(&plugin_id).and_then(|process| {
+                let timeout = deadline.saturating_duration_since(Instant::now());
+                if timeout.is_zero() {
+                    return Err(HostError::Failed {
+                        plugin: plugin_id.clone(),
+                        detail: describe(&CallError::TimedOut),
+                    });
+                }
                 process
                     .call(&name, params, timeout)
                     .map_err(|e| HostError::Failed { plugin: plugin_id.clone(), detail: describe(&e) })
@@ -817,7 +883,7 @@ fn is_node(program: &std::path::Path) -> bool {
 }
 
 /// The manifest's program is Node, on this system.
-fn needs_node(manifest: &duolo_plugin_api::Manifest) -> bool {
+pub fn needs_node(manifest: &duolo_plugin_api::Manifest) -> bool {
     let Some(main) = &manifest.main else { return false };
     let replacement = if cfg!(windows) {
         main.windows.as_ref()
@@ -862,23 +928,25 @@ fn stop_all_in_background(processes: Vec<Arc<Process>>) {
 
 /// Runs [`Host::tick`] until the host is shut down or dropped.
 fn pump(weak: Weak<Inner>) {
+    let mut watch = crate::dev::Watch::default();
     loop {
         let Some(inner) = weak.upgrade() else { return };
         if inner.stopped.load(Ordering::SeqCst) {
             return;
         }
         let tick = inner.options.tick;
-        Host { inner }.tick();
+        Host { inner }.tick(&mut watch);
         thread::sleep(tick);
     }
 }
 
 impl Inner {
     /// Counts a crash: start again after a pause, or turn the plugin off and tell the user.
-    fn crashed(&self, id: &str) {
+    fn crashed(&self, id: &str, generation: u64) {
         let decision = {
             let mut state = lock(&self.state);
-            let Some(slot) = state.slots.get_mut(id) else { return };
+            let Some(slot) = state.slots.get_mut(id).filter(|s| s.generation == generation) else { return };
+            slot.generation = 0;
             slot.process = None;
             let decision = slot.crashes.record(Instant::now(), self.options.backoff);
             if let Decision::Retry(pause) = decision {
@@ -907,19 +975,10 @@ impl Inner {
 
     /// A process ended. Unexpected ends of the current process count as crashes.
     fn exited(&self, id: &str, generation: u64, expected: bool) {
-        let current = {
-            let mut state = lock(&self.state);
-            match state.slots.get_mut(id).filter(|s| s.generation == generation) {
-                Some(slot) => {
-                    slot.process = None;
-                    true
-                }
-                None => false,
-            }
-        };
-        if current && !expected && !self.stopped.load(Ordering::SeqCst) {
-            PluginLog::new(&self.paths.plugin_data().join(id)).write("error", "the program exited");
-            self.crashed(id);
+        if !expected && !self.stopped.load(Ordering::SeqCst) {
+            self.crashed(id, generation);
+        } else if let Some(slot) = lock(&self.state).slots.get_mut(id).filter(|s| s.generation == generation) {
+            slot.process = None;
         }
     }
 }
@@ -938,15 +997,6 @@ fn activation_events(plugin: &Plugin) -> BTreeSet<String> {
 
 fn modified(path: &std::path::Path) -> Option<SystemTime> {
     std::fs::metadata(path).and_then(|m| m.modified()).ok()
-}
-
-fn manifest_stamp(plugin: &Plugin) -> Option<SystemTime> {
-    (plugin.origin == Origin::Dev).then(|| manifest_stamp_of_plugin(plugin)).flatten()
-}
-
-fn manifest_stamp_of_plugin(plugin: &Plugin) -> Option<SystemTime> {
-    let dir = plugin.dir.as_ref()?;
-    std::fs::metadata(dir.join(MANIFEST_FILE)).and_then(|m| m.modified()).ok()
 }
 
 /// The program to start, with the replacement for this system if there is one.
@@ -1046,6 +1096,17 @@ fn storage_error(err: StorageError) -> (ErrorCode, String) {
 }
 
 impl PluginHandler {
+    fn authorize(&self, name: &str, value: &Value) -> Result<(), ErrorCode> {
+        let inner = self.inner.upgrade().ok_or(ErrorCode::CapabilityDenied)?;
+        let state = lock(&inner.state);
+        if inner.stopped.load(Ordering::SeqCst)
+            || state.slots.get(&self.id).is_none_or(|s| s.generation != self.generation)
+        {
+            return Err(ErrorCode::CapabilityDenied);
+        }
+        authorize(name, value, &self.granted, self.origin)
+    }
+
     fn dispatch(&self, name: &str, value: Value) -> Answer {
         match name {
             method::OVERVIEW => Ok(serde_json::to_value(self.desk.overview()).unwrap_or_default()),
@@ -1102,7 +1163,7 @@ impl PluginHandler {
 
 impl Handler for PluginHandler {
     fn request(&self, name: &str, value: Value) -> Answer {
-        if let Err(code) = authorize(name, &value, &self.granted, self.origin) {
+        if let Err(code) = self.authorize(name, &value) {
             self.log.write("warn", &format!("refused {name}: {code:?}"));
             return Err((code, format!("{name} was refused")));
         }
@@ -1111,7 +1172,7 @@ impl Handler for PluginHandler {
 
     fn notification(&self, name: &str, value: Value) {
         // Notifications get no answer, but pass the same gate.
-        if authorize(name, &value, &self.granted, self.origin).is_err() {
+        if self.authorize(name, &value).is_err() {
             self.log.write("warn", &format!("ignored notification {name}"));
             return;
         }
@@ -1122,6 +1183,14 @@ impl Handler for PluginHandler {
 
     fn output(&self, stream: &str, line: &str) {
         self.log.write(stream, line);
+    }
+
+    fn runner_lost(&self) {
+        if let Some(inner) = self.inner.upgrade() {
+            if let Some(slot) = lock(&inner.state).slots.get_mut(&self.id).filter(|s| s.generation == self.generation) {
+                slot.isolated = true;
+            }
+        }
     }
 
     fn exited(&self, expected: bool) {

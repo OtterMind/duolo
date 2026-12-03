@@ -59,8 +59,11 @@ pub fn events_page(task: TaskId, events: Vec<TaskEvent>, latest: u64) -> Desktop
 
 /// 太长的对话截短，免得一条事件就超过消息的上限。
 fn shorten(mut event: TaskEvent) -> TaskEvent {
-    if let EventKind::Message { text, .. } = &mut event.kind {
-        if text.len() > MAX_TEXT {
+    if let EventKind::Message { text, transform, .. } = &mut event.kind {
+        for text in std::iter::once(text).chain(transform.as_mut().map(|t| &mut t.sent)) {
+            if text.len() <= MAX_TEXT {
+                continue;
+            }
             let mut end = MAX_TEXT;
             while !text.is_char_boundary(end) {
                 end -= 1;
@@ -160,7 +163,7 @@ mod tests {
             task: TaskId(task),
             seq,
             at: seq,
-            kind: EventKind::Message { speaker: Speaker::Agent, agent: 0, text: text.into() },
+            kind: EventKind::Message { transform: None, speaker: Speaker::Agent, agent: 0, text: text.into() },
         }
     }
 

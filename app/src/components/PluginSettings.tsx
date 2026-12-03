@@ -30,7 +30,7 @@ export function PluginSettings({ onError }: { onError(err: unknown): void }) {
   }, [load]);
 
   const toggle = (plugin: PluginInfo, on: boolean) => {
-    if (on && needsConsent(plugin)) {
+    if (on && (needsConsent(plugin) || (plugin.needsNode && view?.node?.state !== "ready"))) {
       setAsking(plugin);
       return;
     }
@@ -41,6 +41,12 @@ export function PluginSettings({ onError }: { onError(err: unknown): void }) {
   const visible = view.plugins.filter((p) => p.origin !== "builtin" || !p.ok);
   return (
     <>
+      {view.node?.state === "downloading" && <p role="status" className="settings-hint">{t("plugin.node.downloading", {
+        version: view.node.version, percent: Math.min(100, Math.floor(100 * view.node.done / view.node.size)),
+      })}</p>}
+      {view.node?.state === "failed" && <p role="alert" className="settings-note">
+        {view.node.error} <button className="btn small" onClick={() => void api.pluginInstallNode().then(load, onError)}>{t("plugin.node.retry")}</button>
+      </p>}
       {view.safe && <p className="settings-note plugin-safe">{t("plugin.safeMode")}</p>}
       {visible.length === 0 && <p className="settings-hint">{t("plugin.empty", { dir: view.dir })}</p>}
       {visible.length > 0 && (
@@ -60,6 +66,7 @@ export function PluginSettings({ onError }: { onError(err: unknown): void }) {
       {asking && (
         <PluginConsent
           plugin={asking}
+          node={view.node}
           onDone={() => {
             setAsking(null);
             load();

@@ -68,6 +68,7 @@ windows-sys = { workspace = true, features = ["Win32_System_Console"] }
 tauri-plugin-global-shortcut = "=2.4.1"
 
 [dev-dependencies]
+duolo-chat.workspace = true
 tempfile.workspace = true
 
 [dependencies.duolo-db]

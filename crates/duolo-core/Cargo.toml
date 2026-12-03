@@ -9,7 +9,11 @@ repository.workspace = true
 [lints]
 workspace = true
 
+[features]
+schema = ["dep:schemars"]
+
 [dependencies]
+schemars = { version = "0.8.22", optional = true }
 anyhow.workspace = true
 thiserror.workspace = true
 serde.workspace = true

@@ -15,6 +15,7 @@ pub mod dispatch;
 mod engine;
 mod env;
 mod events;
+pub mod hooks;
 pub mod issues;
 mod live;
 mod naming;

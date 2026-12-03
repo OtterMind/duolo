@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::model::TaskId;
 
 /// 任务里发生的一件事。
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskEvent {
@@ -21,6 +22,7 @@ pub struct TaskEvent {
 }
 
 /// 说话的一方。
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Speaker {
@@ -28,6 +30,15 @@ pub enum Speaker {
     Agent,
 }
 
+/// The effective prompt and the plugins that changed it, in execution order.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct PromptTransform {
+    pub sent: String,
+    pub plugins: Vec<String>,
+}
+
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum EventKind {
@@ -44,6 +55,8 @@ pub enum EventKind {
     TaskClosed,
     /// 一条对话：你说的话，或者 Agent 的回复。
     Message {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        transform: Option<PromptTransform>,
         speaker: Speaker,
         agent: u32,
         text: String,
@@ -102,6 +115,7 @@ pub enum EventKind {
 }
 
 /// 从别的设备（手机）发给电脑的命令。电脑执行后回一个 [`CommandResult`]。
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Command {
@@ -213,6 +227,7 @@ pub fn screen_key(name: &str) -> Option<&'static str> {
 }
 
 /// 命令的结果。失败时 `error` 是错误码（和桌面界面的 `error.*` 文案对应）。
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CommandResult {

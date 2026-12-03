@@ -24,6 +24,7 @@ tar = "0.4"
 ureq.workspace = true
 zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 
-[dev-dependencies]
 tempfile.workspace = true
+
+[dev-dependencies]
 toml.workspace = true

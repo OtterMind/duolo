@@ -519,7 +519,16 @@ export interface PluginProblem {
 }
 
 /** One plugin on Settings → Plugins (`PluginInfo` in crates/duolo-plugin-host). */
+export interface PluginNode {
+  state: "ready" | "missing" | "downloading" | "failed" | "unsupported";
+  version: string;
+  size: number;
+  done: number;
+  error: string | null;
+}
+
 export interface PluginInfo {
+  needsNode: boolean;
   id: string;
   name: string;
   version: string;
@@ -544,6 +553,7 @@ export interface PluginInfo {
 
 export interface PluginsView {
   plugins: PluginInfo[];
+  node: PluginNode | null;
   /** Safe mode: only built-in plugins are loaded. */
   safe: boolean;
   /** Where plugins are installed (`~/.duolo/plugins`). */
@@ -706,7 +716,7 @@ export interface Repo {
 export type TaskEvent = { task: number; seq: number; at: number } & (
   | { type: "task_created" | "task_renamed"; title: string; branch: string }
   | { type: "task_closed" }
-  | { type: "message"; speaker: "user" | "agent"; agent: number; text: string }
+  | { type: "message"; speaker: "user" | "agent"; agent: number; text: string; transform?: { sent: string; plugins: string[] } }
   | { type: "tool"; agent: number; tool: string; target: string }
   | { type: "status"; agent: number; status: Status }
   | { type: "prompt"; agent: number; question: string; detail: string; options: string[] }
@@ -846,6 +856,7 @@ export const api = {
   /** Settings → Plugins: every plugin and what it may do. */
   plugins: () => invoke<PluginsView>("plugins"),
   /** Turns a plugin on; for one that runs code, call only after the consent dialog. */
+  pluginInstallNode: () => invoke<void>("plugin_install_node"),
   pluginEnable: (id: string) => invoke<void>("plugin_enable", { id }),
   pluginDisable: (id: string) => invoke<void>("plugin_disable", { id }),
   pluginLog: (id: string) => invoke<string[]>("plugin_log", { id }),

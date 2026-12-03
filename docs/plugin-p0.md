@@ -181,10 +181,10 @@ id = "acme.feishu"                  # 发布者.名字，小写字母、数字�
 name = "Feishu notifications"       # 不翻译；要翻译的用 %键%
 description = "%description%"
 version = "0.1.0"
-engines = { duolo = ">=0.9.0" }
+engines = { duolo = ">=0.1.0" }
 execution = "program"
 capabilities = ["task:read", "notify", "storage:own"]
-activation = ["event:task.status", "command:send-test"]   # 不写时按贡献点推导
+activation = ["event:status", "command:send-test"]   # 不写时按贡献点推导
 
 [main]
 command = "node"
@@ -435,8 +435,11 @@ export default definePlugin({
   async activate(duolo) {
     duolo.events.on("status", async (e) => {
       if (e.status !== "idle") return;
-      const task = (await duolo.overview()).tasks.find((t) => t.id === e.task);
-      await fetch(await duolo.storage.get("webhook"), { method: "POST", body: JSON.stringify({ text: task?.title }) });
+      const task = (await duolo.overview()).tasks?.find((t) => t.id === e.task);
+      const webhook = await duolo.storage.get("webhook");
+      if (!task || typeof webhook !== "string") return;
+      await fetch(webhook, { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ msg_type: "text", content: { text: task.title } }) });
     });
     duolo.commands.register("send-test", async () => { /* … */ });
     duolo.hooks.on("task.create.before", (p) => ({ ...p, prompt: p.prompt + "\n\n请遵守 CONTRIBUTING.md" }));
@@ -488,6 +491,14 @@ P0 只做 TypeScript。协议文档写清楚，别的语言照着就能写；示
 - **资源统计**（每个插件的 CPU、内存）还没做。
 - **调用超时**：`command/run` 30 秒，`initialize` 10 秒；超时算一次崩溃，程序会被结束再按退避时间重启。
 - **扩展点**：第 5 步的钩子和定时都走 `Host::call`，和 `run_command` 一样会先启动插件、超时算崩溃。
+
+### 第 5 步的实现和验证
+
+- 第三方的 `node <入口文件>` 插件共用一个 Node 进程，每个插件一个 worker。开发插件、带额外 Node 参数的程序和其他语言的程序单独启动。整个运行器意外退出时，当时加载的插件在本次宿主会话内改用独立进程。开发目录里增删或修改源码、清单、翻译文件会触发重载。程序在下次激活时加载新代码，界面重新读取主题。
+- 设置 → 插件在授权前列出需要下载的 Node 版本和大小，下载中显示进度，失败可以重试。系统 Node 20 或更新版本可以直接运行；下载的版本按平台校验 SHA-256，再发布到运行时目录。
+- 创建任务、桌面聊天、手机发消息和桌面显式提交文本会在引擎锁外调用钩子；在终端直接敲键和未发送的粘贴保持原有行为。会话记录收到改写后消息的回显时，消息正文保留用户原文，附带 `transform.sent` 和按顺序排列的 `transform.plugins`。定时使用桌面本地时区。
+- `duolo plugin new <发布者.名字> --template program|data` 生成可直接校验的目录。程序模板自带离线 SDK。TypeScript 声明来自 Rust 的 JSON Schema，桌面构建检查是否同步。开发和运行示例见 [SDK 使用说明](../sdk/README.md)。npm 包尚未发布。
+- 无界面集成测试启动真实引擎、录制协议的测试 Agent 和共享 Node 运行器，验证两个钩子、聊天记录和飞书示例接收完成事件。测试使用独立的数据目录，webhook 留空。
 
 ## 已经定下的
 

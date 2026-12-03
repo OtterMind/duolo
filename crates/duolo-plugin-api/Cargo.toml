@@ -10,7 +10,11 @@ repository.workspace = true
 [lints]
 workspace = true
 
+[features]
+schema = ["dep:schemars", "duolo-core/schema"]
+
 [dependencies]
+schemars = { version = "0.8.22", optional = true }
 croner = "3"
 duolo-core.workspace = true
 serde.workspace = true
@@ -19,3 +23,7 @@ toml.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+
+[[example]]
+name = "sdk_schema"
+required-features = ["schema"]

@@ -4,6 +4,7 @@ import ReactDOM from "react-dom/client";
 import "@fontsource-variable/roboto";
 import "hack-font/build/web/hack.css";
 
+import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 
 import { App } from "./App";
@@ -29,7 +30,7 @@ window.addEventListener("unhandledrejection", (e) => report(`unhandled: ${String
 await Promise.allSettled([
   ...["13px Hack", "bold 13px Hack"].map((font) => document.fonts.load(font)),
   loadPlugins(),
-  loadAppearance(),
+  listen("plugins-changed", () => void loadAppearance().catch((err) => report(String(err)))).then(loadAppearance),
 ]);
 
 listenForSounds();

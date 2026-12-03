@@ -245,6 +245,8 @@ pub struct Engine {
     closing: HashSet<TaskId>,
     /// 事件流和远程命令用到的状态，见 `live.rs`。
     pub(crate) live: LiveState,
+    /// Hooks that may change a new task's request or a message before it is used (see `hooks.rs`).
+    prompt_hooks: Option<std::sync::Arc<dyn crate::hooks::PromptHooks>>,
 }
 
 impl std::fmt::Debug for Engine {
@@ -327,6 +329,7 @@ impl Engine {
             diffs: Diffs::default(),
             closing: HashSet::new(),
             live,
+            prompt_hooks: None,
         })
     }
 
@@ -759,6 +762,16 @@ impl Engine {
     /// 给还没有需求的任务补上需求：更新标题，并把自动起的分支名换成 `branch`（没给时按需求生成；
     /// 重名时加序号，失败时保留原分支名）。已经有需求的任务不变。
     pub fn name_task(&mut self, id: TaskId, prompt: &str, branch: Option<&str>) -> Result<()> {
+        self.name_task_with_prompt(id, prompt, branch, None)
+    }
+
+    pub(crate) fn name_task_with_prompt(
+        &mut self,
+        id: TaskId,
+        prompt: &str,
+        branch: Option<&str>,
+        initial: Option<(u32, &str)>,
+    ) -> Result<()> {
         let prompt = prompt.trim();
         let task = self.state.task(id).ok_or(UserError::TaskNotFound)?;
         // 调度 bot 的名字是固定的，说什么都不改。
@@ -781,6 +794,11 @@ impl Engine {
         }
         self.update(|state| {
             let task = state.task_mut(id).ok_or(UserError::TaskNotFound)?;
+            if let Some((id, sent)) = initial {
+                if let Some(agent) = task.agent_mut(id) {
+                    agent.prompt = Some(sent.to_string());
+                }
+            }
             task.prompt = prompt.to_string();
             task.title = title;
             task.branch = renamed.unwrap_or_else(|| task.branch.clone());
@@ -1321,6 +1339,16 @@ impl Engine {
     /// Agent 的钩子交给哪个程序：桌面应用、命令行启动时传自己（`std::env::current_exe`）。
     pub fn set_hook_program(&mut self, program: PathBuf) {
         self.hook_program = Some(program);
+    }
+
+    /// Sets the hooks `ops` runs (outside the lock) on new tasks and messages to agents.
+    pub fn set_prompt_hooks(&mut self, hooks: std::sync::Arc<dyn crate::hooks::PromptHooks>) {
+        self.prompt_hooks = Some(hooks);
+    }
+
+    /// The hooks, to call after letting go of the engine lock.
+    pub fn prompt_hooks(&self) -> Option<std::sync::Arc<dyn crate::hooks::PromptHooks>> {
+        self.prompt_hooks.clone()
     }
 
     /// 放 `duolo` 命令的目录：Agent 的 PATH 里排在最前面，它在对话里就能建定时任务、开新任务。

@@ -28,7 +28,33 @@ pub fn start(app: &AppHandle) {
     let paths = state.engine().paths().clone();
     let options = HostOptions { safe: safe_mode(std::env::args()), ..HostOptions::default() };
     let host = Host::start(paths, Arc::new(AppDesk { app: app.clone() }), options);
+    state.engine().set_prompt_hooks(Arc::new(PluginHooks(host.clone())));
     let _ = state.plugins.set(host);
+}
+
+struct PluginHooks(Host);
+
+impl duolo_engine::hooks::PromptHooks for PluginHooks {
+    fn task_create(&self, draft: duolo_engine::hooks::TaskDraft) -> duolo_engine::hooks::TaskDraft {
+        let duolo_engine::hooks::TaskDraft { project, prompt, title, branch } = draft;
+        let changed =
+            self.0.task_create_before(duolo_plugin_api::protocol::TaskCreateBefore { project, prompt, title, branch });
+        duolo_engine::hooks::TaskDraft {
+            project: changed.project,
+            prompt: changed.prompt,
+            title: changed.title,
+            branch: changed.branch,
+        }
+    }
+
+    fn agent_prompt(&self, task: TaskId, agent: u32, text: &str) -> Option<duolo_core::PromptTransform> {
+        let (message, plugins) = self.0.agent_prompt_before(duolo_plugin_api::protocol::AgentPromptBefore {
+            task,
+            agent,
+            text: text.into(),
+        });
+        (!plugins.is_empty()).then_some(duolo_core::PromptTransform { sent: message.text, plugins })
+    }
 }
 
 struct AppDesk {
@@ -88,3 +114,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod workflow;

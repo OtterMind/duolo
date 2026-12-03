@@ -251,6 +251,11 @@ data class VoiceOverview(val organize: Boolean = false, val words: List<String> 
 
 /** 任务里发生的一件事。`raw` 是收到时的原样，保存的是它，升级之后能重新读出以前不认识的。 */
 data class TaskEvent(val task: Long, val seq: Long, val at: Long, val kind: Kind, val raw: JsonObject) {
+    @Serializable
+    data class PromptTransform(val sent: String, val plugins: List<String>)
+    val transform: PromptTransform?
+        get() = raw["transform"]?.let { runCatching { WireJson.decodeFromJsonElement<PromptTransform>(it) }.getOrNull() }
+
     sealed interface Kind {
         data class TaskCreated(val title: String, val branch: String) : Kind
         data class TaskRenamed(val title: String, val branch: String) : Kind

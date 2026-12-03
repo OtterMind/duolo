@@ -164,10 +164,24 @@ fn plugin_host(state: &AppState) -> Result<&duolo_plugin_host::Host, duolo_core:
 
 /// Settings → Plugins.
 #[tauri::command]
-pub fn plugins(state: State<'_, AppState>) -> Res<view::PluginsView> {
-    let host = plugin_host(&state)?;
-    let dir = state.engine().paths().plugins().display().to_string();
-    Ok(view::PluginsView { plugins: host.plugins(), safe: host.safe_mode(), dir })
+pub async fn plugins(app: AppHandle) -> Res<view::PluginsView> {
+    blocking(app, |state| {
+        let host = plugin_host(state)?;
+        let dir = state.engine().paths().plugins().display().to_string();
+        let plugins = host.plugins();
+        let node = plugins.iter().any(|p| p.needs_node).then(|| host.node());
+        Ok(view::PluginsView { plugins, safe: host.safe_mode(), dir, node })
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn plugin_install_node(app: AppHandle) -> Res<()> {
+    blocking(app, |state| {
+        plugin_host(state)?.install_node();
+        Ok(())
+    })
+    .await
 }
 
 /// Turns a plugin on. For one that runs code, the consent dialog has been shown: this records the agreement.
@@ -820,9 +834,16 @@ pub fn newline(state: State<'_, AppState>, task: u64, agent: u32) -> Res<()> {
 }
 
 #[tauri::command]
-pub fn send_text(state: State<'_, AppState>, task: u64, agent: u32, text: String, submit: bool) -> Res<()> {
-    let (mut engine, key) = (state.engine(), key(task, agent));
-    Ok(if submit { engine.submit(key, &text) } else { engine.paste(key, &text, false) }?)
+pub async fn send_text(app: AppHandle, task: u64, agent: u32, text: String, submit: bool) -> Res<()> {
+    blocking(app, move |state| {
+        let key = key(task, agent);
+        if submit {
+            ops::submit(&state.engine, key, &text)
+        } else {
+            state.engine().paste(key, &text, false)
+        }
+    })
+    .await
 }
 
 /// 一个 Agent 终端的尺寸：分屏时两格各是各的。

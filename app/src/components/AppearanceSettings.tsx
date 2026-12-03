@@ -12,6 +12,7 @@ import {
   DEFAULT_DARK,
   DEFAULT_LIGHT,
   endPreview,
+  currentAppearance,
   onAppearanceChange,
   previewTheme,
   reloadAppearance,
@@ -30,7 +31,10 @@ export function AppearanceSettings({ onError }: { onError(err: unknown): void })
 
   useEffect(() => {
     reloadAppearance().then(setAppearance, onError);
-    const off = onAppearanceChange(() => setShown(shownTheme()?.id));
+    const off = onAppearanceChange(() => {
+      setShown(shownTheme()?.id);
+      setAppearance(currentAppearance());
+    });
     // Closing settings during a preview switches back.
     return () => {
       off();

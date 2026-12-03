@@ -5,6 +5,7 @@
 pub mod actions;
 pub mod crash;
 pub mod desk;
+mod dev;
 pub mod files;
 pub mod gate;
 pub mod hooks;

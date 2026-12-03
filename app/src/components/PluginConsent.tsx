@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import { useT, type MessageKey, type Translate } from "../i18n";
-import { api, type PluginInfo } from "../lib/api";
+import { api, type PluginInfo, type PluginNode } from "../lib/api";
 import { useModalFocus } from "../lib/modal";
 
 /** Texts of the fixed capabilities; `net:<domain>` is handled separately. */
@@ -49,10 +49,12 @@ export function CapabilityList({ capabilities }: { capabilities: string[] }) {
 /** Asks before turning `plugin` on; turns it on when the user agrees. ↵ agrees, Esc cancels. */
 export function PluginConsent({
   plugin,
+  node,
   onDone,
   onError,
 }: {
   plugin: PluginInfo;
+  node: PluginNode | null;
   onDone(enabled: boolean): void;
   onError(err: unknown): void;
 }) {
@@ -87,13 +89,17 @@ export function PluginConsent({
       <div className="dialog plugin-consent" role="dialog" onMouseDown={(e) => e.stopPropagation()}>
         <h2>{t("plugin.consentTitle", { name: plugin.name })}</h2>
         <p>{t("plugin.consentProgram", { name: plugin.name })}</p>
+        {plugin.needsNode && node && (node.state === "missing" || node.state === "failed") && <p>{t("plugin.node.needed", {
+          version: node.version, size: new Intl.NumberFormat(undefined, { style: "unit", unit: "megabyte", maximumFractionDigits: 1 }).format(node.size / 1e6),
+        })}</p>}
+        {plugin.needsNode && node?.state === "unsupported" && <p>{t("plugin.node.unsupported")}</p>}
         <CapabilityList capabilities={plugin.capabilities} />
         <p className="settings-hint">{t("plugin.enableHonest")}</p>
         <div className="dialog-actions">
           <button className="btn" onClick={() => onDone(false)}>
             {t("common.cancel")}
           </button>
-          <button ref={button} className="btn primary" disabled={running} onClick={() => void agree()}>
+          <button ref={button} className="btn primary" disabled={running || (plugin.needsNode && node?.state === "unsupported")} onClick={() => void agree()}>
             {running ? t("common.pleaseWait") : t("plugin.consentConfirm")}
           </button>
         </div>

@@ -110,17 +110,21 @@ pub struct Connection {
     waiting: Mutex<HashMap<u64, Sender<Reply>>>,
     /// Written on every outgoing message when talking to the shared runner (step 5).
     plugin: Option<String>,
+    pub(crate) worker: Option<u64>,
 }
 
 impl Connection {
     pub fn new(out: Sender<String>, plugin: Option<String>) -> Self {
-        Self { out: Mutex::new(Some(out)), next: AtomicU64::new(1), waiting: Mutex::default(), plugin }
+        Self { out: Mutex::new(Some(out)), next: AtomicU64::new(1), waiting: Mutex::default(), plugin, worker: None }
     }
 
     fn send(&self, mut message: Map<String, Value>) -> bool {
         message.insert("jsonrpc".into(), json!("2.0"));
         if let Some(plugin) = &self.plugin {
             message.insert("plugin".into(), json!(plugin));
+        }
+        if let Some(worker) = self.worker {
+            message.insert("worker".into(), json!(worker));
         }
         let line = Value::Object(message).to_string();
         lock(&self.out).as_ref().is_some_and(|out| out.send(line).is_ok())

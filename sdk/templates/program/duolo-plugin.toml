@@ -1,0 +1,15 @@
+schema = 1
+id = "{{id}}"
+name = "{{id}}"
+version = "0.1.0"
+execution = "program"
+capabilities = ["task:read"]
+activation = ["event:status"]
+
+[main]
+command = "node"
+args = ["main.mjs"]
+
+[[contributes.commands]]
+id = "overview"
+title = "{{id}}"

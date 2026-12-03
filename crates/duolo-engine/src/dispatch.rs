@@ -785,7 +785,8 @@ mod tests {
         engine.live.stopped.push((first, "idle"));
         engine.follow_up_dispatched();
         assert_eq!(engine.live.pending.get(&bot_key).map_or(0, Vec::len), before);
-        let user = |text: &str| EventKind::Message { speaker: Speaker::User, agent: 0, text: text.into() };
+        let user =
+            |text: &str| EventKind::Message { transform: None, speaker: Speaker::User, agent: 0, text: text.into() };
         engine.record(tasks[0], user("Do API"));
         engine.live.stopped.extend([(first, "idle"), (reviewer, "idle")]);
         engine.follow_up_dispatched();

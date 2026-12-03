@@ -185,7 +185,12 @@ impl Engine {
     /// 没记过的补上。
     fn record_history(&mut self, key: AgentKey, entries: Vec<Entry>) {
         let mut known: HashMap<EventKind, usize> = HashMap::new();
-        for event in self.live.log.since(key.task, 0).unwrap_or_default() {
+        for mut event in self.live.log.since(key.task, 0).unwrap_or_default() {
+            if let EventKind::Message { text, transform, .. } = &mut event.kind {
+                if let Some(audit) = transform.take() {
+                    *text = audit.sent;
+                }
+            }
             *known.entry(event.kind).or_default() += 1;
         }
         for entry in entries {
@@ -220,8 +225,8 @@ impl Engine {
 
 fn event_of(key: AgentKey, entry: Entry) -> EventKind {
     match entry {
-        Entry::User(text) => EventKind::Message { speaker: Speaker::User, agent: key.agent, text },
-        Entry::Agent(text) => EventKind::Message { speaker: Speaker::Agent, agent: key.agent, text },
+        Entry::User(text) => EventKind::Message { transform: None, speaker: Speaker::User, agent: key.agent, text },
+        Entry::Agent(text) => EventKind::Message { transform: None, speaker: Speaker::Agent, agent: key.agent, text },
         Entry::Tool { tool, target } => EventKind::Tool { agent: key.agent, tool, target },
     }
 }
@@ -389,7 +394,10 @@ mod tests {
         let opts = crate::TaskOptions { writer: Some(AgentKind("fake".into())), ..Default::default() };
         let task = engine.create_task_with(&project, "x", &opts).unwrap();
         let key = engine.writer_key(task).unwrap();
-        engine.record(task, EventKind::Message { speaker: Speaker::User, agent: key.agent, text: "hi".into() });
+        engine.record(
+            task,
+            EventKind::Message { transform: None, speaker: Speaker::User, agent: key.agent, text: "hi".into() },
+        );
         let history = vec![
             Entry::User("hi".into()),
             Entry::Agent("hello".into()),

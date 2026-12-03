@@ -39,9 +39,21 @@ fn decide_finding(engine: &Mutex<Engine>, task: TaskId, item: u32, decision: &st
     Ok(())
 }
 
-/// 新建任务，见 [`Engine::create_task_with`]。
+/// Run creation hooks before preparing the checkout, outside the engine lock.
 pub fn create_task(engine: &Mutex<Engine>, project: &ProjectId, prompt: &str, opts: &TaskOptions) -> Result<TaskId> {
-    let new = lock(engine).prepare_task(project, prompt, opts)?;
+    let hooks = lock(engine).prompt_hooks();
+    let new = if let Some(hooks) = hooks {
+        let draft = hooks.task_create(crate::hooks::TaskDraft {
+            project: project.0.clone(),
+            prompt: prompt.into(),
+            title: opts.title.clone(),
+            branch: opts.branch.clone(),
+        });
+        let opts = TaskOptions { title: draft.title, branch: draft.branch, ..opts.clone() };
+        lock(engine).prepare_task(project, &draft.prompt, &opts)?
+    } else {
+        lock(engine).prepare_task(project, prompt, opts)?
+    };
     new.check_out()?;
     lock(engine).finish_task(new)
 }
@@ -88,6 +100,37 @@ pub fn add_repo(engine: &Mutex<Engine>, project: &ProjectId, name: Option<&str>)
     Ok(dir)
 }
 
+/// Sends what the user typed to an agent, after the prompt hooks (run without the lock) had their say. The
+/// agent gets the changed text; the task keeps the user's own words.
+pub fn submit(engine: &Mutex<Engine>, key: AgentKey, text: &str) -> Result<()> {
+    let hooks = lock(engine).prompt_hooks();
+    let transform = crate::hooks::transform(hooks.as_deref(), key, text);
+    let mut engine = lock(engine);
+    engine.submit(key, transform.as_ref().map_or(text, |t| &t.sent))?;
+    engine.remember_transform(key, text, transform);
+    Ok(())
+}
+
+/// Runs the message hook outside the lock and checks the recipient again before delivery.
+pub fn send_message(engine: &Mutex<Engine>, task: TaskId, text: &str) -> Result<()> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Ok(());
+    }
+    let (hooks, key) = {
+        let engine = lock(engine);
+        (engine.prompt_hooks(), engine.writer_key(task)?)
+    };
+    let transform = crate::hooks::transform(hooks.as_deref(), key, text);
+    let mut engine = lock(engine);
+    if engine.writer_key(task)? != key {
+        return Err(UserError::AgentNotRunning.into());
+    }
+    engine.send_message_as(task, text, transform.as_ref().map_or(text, |t| &t.sent))?;
+    engine.remember_transform(key, text, transform);
+    Ok(())
+}
+
 /// 执行别的设备发来的命令。
 pub fn execute(engine: &Mutex<Engine>, command: Command) -> CommandResult {
     execute_from(engine, None, command)
@@ -114,7 +157,7 @@ pub fn execute_from(engine: &Mutex<Engine>, origin: Option<&str>, command: Comma
                 Ok(Some(id))
             })
         }
-        Command::SendMessage { task, text } => lock(engine).send_message(task, &text).map(|()| None),
+        Command::SendMessage { task, text } => send_message(engine, task, &text).map(|()| None),
         Command::Answer { task, option, prompt } => lock(engine).answer(task, option, prompt).map(|()| None),
         Command::PressKeys { task, keys, screen } => lock(engine).press_keys(task, &keys, &screen).map(|()| None),
         Command::Interrupt { task } => lock(engine).interrupt(task).map(|()| None),

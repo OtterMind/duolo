@@ -8,6 +8,11 @@ public struct TaskEvent: Codable, Hashable, Sendable {
     /// Unix 毫秒。
     public var at: Int64
     public var kind: Kind
+    public struct PromptTransform: Codable, Hashable, Sendable {
+        public let sent: String
+        public let plugins: [String]
+    }
+    public let transform: PromptTransform?
 
     public enum Kind: Hashable, Sendable {
         case taskCreated(title: String, branch: String)
@@ -29,7 +34,7 @@ public struct TaskEvent: Codable, Hashable, Sendable {
 
     private enum Keys: String, CodingKey {
         case task, seq, at, type, title, branch, speaker, text, tool, target, status, question, detail, options
-        case reviewer, ok, verdict, issues, summary, files, insertions, deletions
+        case transform, reviewer, ok, verdict, issues, summary, files, insertions, deletions
     }
 
     public init(from decoder: Decoder) throws {
@@ -38,6 +43,7 @@ public struct TaskEvent: Codable, Hashable, Sendable {
         task = try c.decode(Int64.self, forKey: .task)
         seq = try c.decode(Int64.self, forKey: .seq)
         at = try c.value(.at, or: 0)
+        transform = try? c.decode(PromptTransform.self, forKey: .transform)
         kind = (try? Self.kind(c)) ?? .unknown
     }
 

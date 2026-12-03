@@ -201,12 +201,12 @@ pub fn install(
     progress: &mut dyn FnMut(u64, u64),
 ) -> Result<PathBuf, InstallError> {
     std::fs::create_dir_all(runtime).map_err(io_error)?;
-    let part = runtime.join(format!("{}.part", dist.file_name()));
-    let unpack = runtime.join(format!(".unpack-{VERSION}"));
-    let result = download_and_unpack(runtime, dist, url, fetch, progress, &part, &unpack);
-    let _ = std::fs::remove_file(&part);
-    let _ = std::fs::remove_dir_all(&unpack);
-    result
+    if let Some(path) = installed(runtime) {
+        return Ok(path);
+    }
+    let stage = tempfile::tempdir_in(runtime).map_err(io_error)?;
+    let part = stage.path().join("download");
+    download_and_unpack(runtime, dist, url, fetch, progress, &part, stage.path())
 }
 
 fn download_and_unpack(
@@ -227,8 +227,6 @@ fn download_and_unpack(
     if !digest.eq_ignore_ascii_case(&dist.sha256) {
         return Err(InstallError::Checksum);
     }
-    let _ = std::fs::remove_dir_all(unpack);
-    std::fs::create_dir_all(unpack).map_err(io_error)?;
     let archive = File::open(part).map_err(io_error)?;
     match dist.archive {
         Archive::TarGz => unpack_tar_gz(archive, unpack),
@@ -240,8 +238,10 @@ fn download_and_unpack(
         return Err(InstallError::Extract(format!("{} has no node program", dist.file_name())));
     }
     let target = install_dir(runtime);
-    let _ = std::fs::remove_dir_all(&target);
-    std::fs::rename(&top, &target).map_err(io_error)?;
+    if let Err(err) = std::fs::rename(&top, &target) {
+        // A concurrent installer may have already published the same verified version.
+        return installed(runtime).ok_or_else(|| io_error(err));
+    }
     Ok(binary_in(&target))
 }
 
@@ -369,6 +369,16 @@ mod tests {
         }
         assert_eq!(Dist::for_system("windows", "x86_64").unwrap().file_name(), "node-v22.22.1-win-x64.zip");
         assert_eq!(Dist::for_system("freebsd", "x86_64"), None);
+    }
+
+    #[test]
+    #[ignore = "downloads the official Node archive for this computer"]
+    fn official_node_runs_from_a_temporary_installation() {
+        let runtime = tempfile::tempdir().unwrap();
+        let dist = Dist::current().unwrap();
+        let path = install(runtime.path(), &dist, &dist.url(), &HttpFetch, &mut |_, _| {}).unwrap();
+        let version = duolo_core::process::probe(&path.to_string_lossy(), &["--version".into()], PROBE).unwrap();
+        assert_eq!(version.trim(), format!("v{VERSION}"));
     }
 
     #[test]

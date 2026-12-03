@@ -52,6 +52,8 @@ pub(crate) struct LiveState {
     diff: HashMap<TaskId, duolo_git::DiffStat>,
     /// Agent 还没准备好时收到的消息，准备好后再发。
     pub(crate) pending: HashMap<AgentKey, Vec<String>>,
+    /// Original text and audit details for sent prompts awaiting their transcript echo.
+    rewrites: HashMap<AgentKey, std::collections::VecDeque<(String, duolo_core::PromptTransform)>>,
     /// 这次启动之后已经画出过输入框的 Agent。
     settled: HashSet<AgentKey>,
     /// Agent 的家目录：去哪里找它的会话记录、配置文件。
@@ -135,6 +137,7 @@ impl LiveState {
             prompt: HashMap::new(),
             diff: HashMap::new(),
             pending: HashMap::new(),
+            rewrites: HashMap::new(),
             settled: HashSet::new(),
             home: agent_home(),
             digests: HashMap::new(),
@@ -217,8 +220,33 @@ impl Engine {
         self.live.log.since(task, after)
     }
 
-    /// 记一条事件，返回它的编号。写文件失败时只丢这一条，不影响正在做的事。
-    pub(crate) fn record(&mut self, task: TaskId, kind: EventKind) -> Option<u64> {
+    pub(crate) fn remember_transform(
+        &mut self,
+        key: AgentKey,
+        original: &str,
+        transform: Option<duolo_core::PromptTransform>,
+    ) {
+        if let Some(transform) = transform {
+            let queue = self.live.rewrites.entry(key).or_default();
+            if queue.len() >= 1000 {
+                queue.pop_front();
+            }
+            queue.push_back((original.to_string(), transform));
+        }
+    }
+
+    /// Keep the user's words in conversation history and attach the effective input for auditing.
+    pub(crate) fn record(&mut self, task: TaskId, mut kind: EventKind) -> Option<u64> {
+        if let EventKind::Message { speaker: Speaker::User, agent, text, transform } = &mut kind {
+            if let Some(queue) = self.live.rewrites.get_mut(&AgentKey { task, agent: *agent }) {
+                if let Some(i) = queue.iter().position(|(_, t)| t.sent == *text) {
+                    if let Some((original, audit)) = queue.remove(i) {
+                        *text = original;
+                        *transform = Some(audit);
+                    }
+                }
+            }
+        }
         let event = self.live.log.append(task, kind).ok()?;
         let seq = event.seq;
         if let Some(digest) = self.live.digests.get_mut(&task) {
@@ -258,8 +286,12 @@ impl Engine {
         self.remember_sessions(sessions);
         for (key, entry) in found {
             let kind = match entry {
-                Entry::User(text) => EventKind::Message { speaker: Speaker::User, agent: key.agent, text },
-                Entry::Agent(text) => EventKind::Message { speaker: Speaker::Agent, agent: key.agent, text },
+                Entry::User(text) => {
+                    EventKind::Message { transform: None, speaker: Speaker::User, agent: key.agent, text }
+                }
+                Entry::Agent(text) => {
+                    EventKind::Message { transform: None, speaker: Speaker::Agent, agent: key.agent, text }
+                }
                 Entry::Tool { tool, target } => EventKind::Tool { agent: key.agent, tool, target },
             };
             self.record(key.task, kind);
@@ -502,23 +534,31 @@ impl Engine {
     /// 给任务写代码的 Agent 发一句话并发送。Agent 没在运行时接着上次的会话启动，准备好后再发。
     /// 空白任务的第一句话同时成为它的需求和标题。
     pub fn send_message(&mut self, task: TaskId, text: &str) -> Result<()> {
+        self.send_message_as(task, text, text)
+    }
+
+    /// [`Engine::send_message`] where the agent gets `sent` (the text after the prompt hooks) while the task is
+    /// named after what the user wrote. A blank task's first message becomes its request as the user wrote it.
+    pub(crate) fn send_message_as(&mut self, task: TaskId, text: &str, sent: &str) -> Result<()> {
         let text = text.trim();
         if text.is_empty() {
             return Ok(());
         }
+
         let key = self.writer_key(task)?;
         let t = self.state.task(task).ok_or(UserError::TaskNotFound)?;
         // 还没启动过的空白任务：这句话成为它的需求，随启动交给 Agent，不用再发一遍。
         // 调度 bot 没有需求（见 `name_task`），它的第一句话照常发。
         let becomes_prompt =
             t.prompt.is_empty() && t.agent(key.agent).is_some_and(|a| !a.launched) && self.state.bot != Some(task);
-        self.name_task(task, text, None)?;
+        let initial = (becomes_prompt && sent != text).then_some((key.agent, sent));
+        self.name_task_with_prompt(task, text, None, initial)?;
         if self.is_running(key) {
-            self.submit(key, text)
+            self.submit(key, sent)
         } else {
             self.start_agent(key)?;
             if !becomes_prompt {
-                self.queue_message(key, text.to_string());
+                self.queue_message(key, sent.to_string());
             }
             Ok(())
         }
@@ -637,6 +677,9 @@ impl Engine {
         self.live.settling.remove(&key);
         self.live.prompt.remove(&key);
         self.live.settled.remove(&key);
+        if let (Some(rewrites), Some(successor)) = (self.live.rewrites.remove(&key), successor) {
+            self.live.rewrites.entry(successor).or_default().extend(rewrites);
+        }
         if let (Some(queued), Some(successor)) = (self.live.pending.remove(&key), successor) {
             self.live.pending.entry(successor).or_default().extend(queued);
         }
@@ -650,6 +693,7 @@ impl Engine {
         self.live.settling.retain(|k, _| k.task != task);
         self.live.prompt.retain(|k, _| k.task != task);
         self.live.pending.retain(|k, _| k.task != task);
+        self.live.rewrites.retain(|k, _| k.task != task);
         self.live.settled.retain(|k| k.task != task);
         self.live.diff.remove(&task);
     }

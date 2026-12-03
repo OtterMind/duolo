@@ -280,6 +280,7 @@ fn main() {
             commands::set_appearance,
             commands::plugins,
             commands::plugin_enable,
+            commands::plugin_install_node,
             commands::plugin_disable,
             commands::plugin_log,
             commands::plugin_run,
@@ -682,5 +683,8 @@ pub fn apply_locale(app: &AppHandle, locale: &str) -> tauri::Result<()> {
     app.set_menu(build_menu(app, locale)?)?;
     let state = app.state::<AppState>();
     state.engine().set_reply_language(duolo_core::i18n::language_name(locale));
+    if let Some(host) = state.plugins.get() {
+        host.locale_changed(locale);
+    }
     Ok(())
 }

@@ -1,0 +1,11 @@
+schema = 1
+id = "{{id}}"
+name = "{{id}}"
+version = "0.1.0"
+execution = "data"
+
+[[contributes.themes]]
+id = "dark"
+label = "{{id}}"
+base = "dark"
+colors = { bg = "#181822", text = "#eeeef5", accent = "#98aaff" }

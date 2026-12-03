@@ -82,6 +82,7 @@ class WireContractTest {
                 }
                 is DesktopMessage.Events -> {
                     assertEquals((1L..11L).toList(), m.events.map { it.seq })
+                    assertEquals(TaskEvent.PromptTransform("Export orders as CSV", listOf("acme.csv")), m.events[2].transform)
                     assertTrue(m.events.none { it.kind == TaskEvent.Kind.Unknown })
                     assertEquals(TaskEvent.Kind.Prompt("Proceed?", "pnpm test", listOf("Yes", "No")), m.events[6].kind)
                     assertEquals(c.at("json").at("events"), JsonArray(m.events.map { it.raw }))

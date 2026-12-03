@@ -71,6 +71,7 @@ extension JSONValue {
                 kinds.append("events")
                 #expect(task == 3 && latest == 11 && events.map(\.seq) == Array(1...11))
                 #expect(!events.contains { $0.kind == .unknown })
+                #expect(events[2].transform?.sent == "Export orders as CSV" && events[2].transform?.plugins == ["acme.csv"])
                 #expect(events[6].kind == .prompt(question: "Proceed?", detail: "pnpm test", options: ["Yes", "No"]))
                 // 保存的是原样。
                 #expect(try JSONValue(encoding: events) == c["json"]["events"])

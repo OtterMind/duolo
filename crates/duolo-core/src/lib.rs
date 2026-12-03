@@ -24,7 +24,7 @@ pub use account::Account;
 pub use config::{AgentOverride, Config, VoiceConfig};
 pub use dispatch::{Plan, PlanAutomation, PlanId, PlanItem, PlanStatus};
 pub use error::UserError;
-pub use event::{screen_key, Command, CommandResult, EventKind, Speaker, TaskEvent};
+pub use event::{screen_key, Command, CommandResult, EventKind, PromptTransform, Speaker, TaskEvent};
 pub use i18n::{t, tf};
 pub use model::{
     AgentKey, AgentKind, AgentRole, AgentSpec, Automation, AutomationId, AutomationRun, Decision, Departure, Finding,

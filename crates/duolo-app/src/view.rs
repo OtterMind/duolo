@@ -455,6 +455,7 @@ pub use duolo_plugin_host::PluginInfo as PluginInfoView;
 #[serde(rename_all = "camelCase")]
 pub struct PluginsView {
     pub plugins: Vec<PluginInfoView>,
+    pub node: Option<duolo_plugin_host::NodeInfo>,
     pub safe: bool,
     pub dir: String,
 }

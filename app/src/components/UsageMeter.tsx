@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Check, LogIn, RefreshCw } from "lucide-react";
 
 import { useI18n } from "../i18n";
@@ -138,12 +139,23 @@ function UsagePanel({
   const [, tick] = useState(0);
   const agent = usage.agent;
 
-  // 贴着左下角的按钮往上弹出，不超出窗口左边。
+  // Keep the panel above its button as the window or sidebar changes size.
   useLayoutEffect(() => {
-    if (!anchor) return;
-    const rect = anchor.getBoundingClientRect();
-    const width = panel.current?.offsetWidth ?? 320;
-    setPlace({ left: Math.max(8, Math.min(rect.left, window.innerWidth - width - 8)), bottom: window.innerHeight - rect.top + 6 });
+    if (!anchor || !panel.current) return;
+    const update = () => {
+      const rect = anchor.getBoundingClientRect();
+      const width = panel.current!.offsetWidth;
+      setPlace({ left: Math.max(8, Math.min(rect.left, window.innerWidth - width - 8)), bottom: window.innerHeight - rect.top + 6 });
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(anchor.parentElement ?? anchor);
+    observer.observe(anchor);
+    window.addEventListener("resize", update);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", update);
+    };
   }, [anchor]);
 
   const loadAccounts = useCallback(
@@ -195,7 +207,7 @@ function UsagePanel({
   const now = Date.now() / 1000;
   const chosen = accounts.find((a) => a.chosen)?.id;
 
-  return (
+  return createPortal(
     <div
       ref={panel}
       className="usage-panel"
@@ -333,7 +345,8 @@ function UsagePanel({
           {t("usage.manage")}
         </button>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 

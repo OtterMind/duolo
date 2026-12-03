@@ -134,16 +134,6 @@ struct AgentMark: View {
 }
 
 /// 列表里任务行左边的 Agent 图标：圆角方块，占名字和状态两行高。
-struct AgentTile: View {
-    let agent: AgentOption
-
-    var body: some View {
-        AgentMark(agent: agent, size: 22)
-            .frame(width: 40, height: 40)
-            .background(Palette.raised, in: .rect(cornerRadius: 11))
-    }
-}
-
 /// 项目里的哪个仓库。
 struct RepoTag: View {
     let name: String
@@ -168,9 +158,10 @@ enum StateFill {
 }
 
 struct StatusStyle {
-    /// 圆里的白色图标；审出问题时写问题数，未启动时没有。
+    /// 圆里的白色图标；审出问题时写问题数，等你确认是感叹号，未启动时没有。
     let icon: String?
     let count: Int?
+    let exclaim: Bool
     let fill: Color
     /// 写成文字时的颜色。
     let color: Color
@@ -183,9 +174,10 @@ struct StatusStyle {
         var issues: Int?
         if case .issues(let n) = state { issues = n }
         count = issues
+        exclaim = state == .needsYou
         label = t("state.\(state.code)", ["count": "\(issues ?? 0)"])
         switch state {
-        case .needsYou: (icon, fill, color) = ("ask", StateFill.wait, Palette.wait)
+        case .needsYou: (icon, fill, color) = (nil, StateFill.wait, Palette.wait)
         case .issues: (icon, fill, color) = (nil, StateFill.bad, Palette.bad)
         case .reviewFailed: (icon, fill, color) = ("alert", StateFill.bad, Palette.bad)
         case .crashed: (icon, fill, color) = ("x", StateFill.bad, Palette.bad)
@@ -200,8 +192,8 @@ struct StatusStyle {
     }
 }
 
-/// 状态图标：纯色圆底加白色图标（和电脑侧边栏一样）。进行中的圆小一圈，外面一段弧线在转；
-/// 未启动只有一个虚线圈。读屏念状态名。
+/// 状态图标：纯色圆底加白色图标（和电脑侧边栏一样）。进行中只有一个圈，一段弧线在转；
+/// 等你确认是琥珀色感叹号，未启动是灰色实心圆。读屏念状态名。
 struct StatusBadge: View {
     let style: StatusStyle
     var size: CGFloat = 32
@@ -209,24 +201,27 @@ struct StatusBadge: View {
     @State private var turned = false
 
     var body: some View {
-        let ring = size / 16
+        let ring = size / 11
         ZStack {
-            if style.icon == nil && style.count == nil {
-                Circle().strokeBorder(Palette.dim, style: StrokeStyle(lineWidth: ring * 0.75, dash: [ring * 1.5, ring * 1.6]))
-                    .padding(ring * 0.75)
+            if style.active {
+                Circle().stroke(style.fill.opacity(0.35), lineWidth: ring)
+                Circle().trim(from: 0, to: 0.25).stroke(style.fill, style: StrokeStyle(lineWidth: ring, lineCap: .round))
+                    .rotationEffect(.degrees(turned ? 270 : -90))
             } else {
-                if style.active {
-                    Circle().stroke(style.fill.opacity(0.28), lineWidth: ring)
-                    Circle().trim(from: 0, to: 0.25).stroke(style.fill, style: StrokeStyle(lineWidth: ring, lineCap: .round))
-                        .rotationEffect(.degrees(turned ? 270 : -90))
-                }
-                Circle().fill(style.fill).padding(style.active ? size * 0.11 : 0)
+                Circle().fill(style.fill)
                 if let count = style.count {
                     Text(count > 9 ? "9+" : "\(count)").font(.app(size * (count > 9 ? 0.38 : 0.47), .semibold)).monospacedDigit()
                         .foregroundStyle(.white).dynamicTypeSize(.large)
+                } else if style.exclaim {
+                    // 感叹号：一竖加一点，自己画，粗细跟着大小走。
+                    VStack(spacing: size * 0.08) {
+                        Capsule().frame(width: size * 0.12, height: size * 0.34)
+                        Circle().frame(width: size * 0.12, height: size * 0.12)
+                    }
+                    .foregroundStyle(.white)
                 } else if let icon = style.icon {
                     Image(icon).renderingMode(.template).resizable().scaledToFit().foregroundStyle(.white)
-                        .frame(width: size * (style.active ? 0.4 : 0.5), height: size * (style.active ? 0.4 : 0.5))
+                        .frame(width: size * 0.5, height: size * 0.5)
                 }
             }
         }

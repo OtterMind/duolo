@@ -262,31 +262,36 @@ struct TaskRowView: View {
         return [project, repo].filter { !$0.isEmpty }.joined(separator: " / ")
     }
 
+    /// 第二行：分支（去掉 Duolo 加的前缀）；直接在项目文件夹里运行的没有分支，写状态。
+    private var branch: String {
+        let name = row.task.branch.hasPrefix("duolo/") ? String(row.task.branch.dropFirst(6)) : row.task.branch
+        return name.isEmpty ? StatusStyle(row.state, model.t).label : name
+    }
+
     var body: some View {
         let style = StatusStyle(row.state, model.t)
-        // 和电脑侧边栏一样：左边写代码的 Agent 占两行；右边第一行是名字、仓库和时间，第二行是状态和最新的一句话。
+        // 和电脑侧边栏一样：左边写代码的模型图标，中间两行（名字；分支和改了多少），右边状态。
         HStack(spacing: 12) {
-            AgentTile(agent: row.task.writer)
-            VStack(alignment: .leading, spacing: 4) {
+            AgentMark(agent: row.task.writer, size: 22).frame(width: 24)
+            VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(model.title(row.task)).font(.app(16, .semibold)).lineLimit(1)
                     if !tag.isEmpty { RepoTag(name: tag) }
-                    Spacer(minLength: 8)
-                    TimelineView(.periodic(from: .now, by: 30)) { _ in
-                        Text(row.since.map(model.lasting) ?? model.ago(row.task.updatedAt))
-                    }
-                    .font(.app(12, relativeTo: .caption)).foregroundStyle(Palette.dim).lineLimit(1).layoutPriority(1)
                 }
                 HStack(spacing: 6) {
-                    StatusBadge(style: style, size: 14).accessibilityHidden(true)
-                    let label = Text(style.label).foregroundStyle(style.color).fontWeight(.medium)
-                    Group { row.detail.isEmpty ? label : Text("\(label) · \(row.detail)") }
-                        .font(.app(14, relativeTo: .subheadline)).foregroundStyle(Palette.muted).lineLimit(1)
+                    Text(branch).lineLimit(1)
+                    if let diff = row.task.diff, diff.files > 0 {
+                        Text("+\(diff.insertions)").foregroundStyle(Palette.greenText).layoutPriority(1)
+                        Text("−\(diff.deletions)").foregroundStyle(Palette.bad).layoutPriority(1)
+                    }
                 }
+                .font(.app(14, relativeTo: .subheadline)).foregroundStyle(Palette.muted).monospacedDigit()
             }
+            Spacer(minLength: 8)
+            StatusBadge(style: style, size: 22)
         }
         .padding(.vertical, 12)
-        .overlay(alignment: .bottom) { Palette.line.frame(height: 1).padding(.leading, 52) }
+        .overlay(alignment: .bottom) { Palette.line.frame(height: 1).padding(.leading, 36) }
         .padding(.horizontal, 16)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)

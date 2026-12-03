@@ -48,7 +48,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
@@ -192,13 +191,6 @@ fun AgentMark(agent: AgentOption, size: Dp = 14.dp) {
 }
 
 /** 列表里任务行左边的 Agent 图标：圆角方块，占名字和状态两行高。 */
-@Composable
-fun AgentTile(agent: AgentOption) {
-    Box(Modifier.size(40.dp).clip(RoundedCornerShape(11.dp)).background(palette.raised), Alignment.Center) {
-        AgentMark(agent, 22.dp)
-    }
-}
-
 /** 项目里的哪个仓库。 */
 @Composable
 fun RepoTag(name: String) = Label(
@@ -218,15 +210,23 @@ object StateFill {
     val gray = Color(0xFF6E7781)
 }
 
-/** [icon] 是圆里的白色图标；审出问题时写问题数（[count]），未启动时两个都没有。[color] 是写成文字时的颜色。 */
-data class StatusStyle(val icon: Int?, val count: Int?, val fill: Color, val color: Color, val label: String, val active: Boolean)
+/** [icon] 是圆里的白色图标；审出问题时写问题数（[count]），等你确认是感叹号（[exclaim]），未启动时都没有。[color] 是写成文字时的颜色。 */
+data class StatusStyle(
+    val icon: Int?,
+    val count: Int?,
+    val fill: Color,
+    val color: Color,
+    val label: String,
+    val active: Boolean,
+    val exclaim: Boolean = false,
+)
 
 @Composable
 fun statusStyle(state: TaskRow.State, t: Localizer): StatusStyle {
     val p = palette
     val count = (state as? TaskRow.State.Issues)?.count
     val (icon, fill, color) = when (state) {
-        TaskRow.State.NeedsYou -> Triple(R.drawable.ic_ask, StateFill.wait, p.wait)
+        TaskRow.State.NeedsYou -> Triple(null, StateFill.wait, p.wait)
         is TaskRow.State.Issues -> Triple(null, StateFill.bad, p.bad)
         TaskRow.State.ReviewFailed -> Triple(R.drawable.ic_alert, StateFill.bad, p.bad)
         TaskRow.State.Crashed -> Triple(R.drawable.ic_x, StateFill.bad, p.bad)
@@ -240,16 +240,15 @@ fun statusStyle(state: TaskRow.State, t: Localizer): StatusStyle {
     }
     // 文案和电脑共用 state.*。
     val label = t("state.${state.code}", "count" to (count ?: 0))
-    return StatusStyle(icon, count, fill, color, label, state.group == TaskRow.Group.Active)
+    return StatusStyle(icon, count, fill, color, label, state.group == TaskRow.Group.Active, state == TaskRow.State.NeedsYou)
 }
 
 /**
- * 状态图标：纯色圆底加白色图标（和电脑侧边栏一样）。进行中的圆小一圈，外面一段弧线在转（系统关了动画就不转）；
- * 未启动只有一个虚线圈。读屏念状态名。
+ * 状态图标：纯色圆底加白色图标（和电脑侧边栏一样）。进行中只有一个圈，一段弧线在转（系统关了动画就不转）；
+ * 等你确认是琥珀色感叹号，未启动是灰色实心圆。读屏念状态名。
  */
 @Composable
 fun StatusBadge(style: StatusStyle, size: Dp = 32.dp) {
-    val dim = palette.dim
     val still = LocalContext.current.let { Settings.Global.getFloat(it.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }
     val turn = if (style.active && !still) {
         val angle by rememberInfiniteTransition(label = "turn").animateFloat(0f, 360f, infiniteRepeatable(tween(1600, easing = LinearEasing)), "angle")
@@ -259,22 +258,23 @@ fun StatusBadge(style: StatusStyle, size: Dp = 32.dp) {
     }
     Box(Modifier.size(size).semantics { contentDescription = style.label }, Alignment.Center) {
         Canvas(Modifier.matchParentSize()) {
-            val ring = this.size.minDimension / 16
-            when {
-                style.icon == null && style.count == null -> drawCircle(
-                    dim, radius = this.size.minDimension / 2 - ring * 0.75f,
-                    style = Stroke(ring * 0.75f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(ring * 1.5f, ring * 1.6f))),
+            val d = this.size.minDimension
+            if (style.active) {
+                val ring = d / 11
+                val r = d / 2 - ring / 2
+                drawCircle(style.fill.copy(alpha = 0.35f), r, style = Stroke(ring))
+                drawArc(
+                    style.fill, turn - 90f, 90f, false, Offset(ring / 2, ring / 2), Size(r * 2, r * 2),
+                    style = Stroke(ring, cap = StrokeCap.Round),
                 )
-                style.active -> {
-                    val r = this.size.minDimension / 2 - ring / 2
-                    drawCircle(style.fill.copy(alpha = 0.28f), r, style = Stroke(ring))
-                    drawArc(
-                        style.fill, turn - 90f, 90f, false, Offset(ring / 2, ring / 2), Size(r * 2, r * 2),
-                        style = Stroke(ring, cap = StrokeCap.Round),
-                    )
-                    drawCircle(style.fill, this.size.minDimension * 0.39f)
+            } else {
+                drawCircle(style.fill)
+                if (style.exclaim) {
+                    // 感叹号：一竖加一点，自己画，粗细跟着大小走。
+                    val w = d * 0.12f
+                    drawLine(Color.White, Offset(d / 2, d * 0.27f), Offset(d / 2, d * 0.55f), w, StrokeCap.Round)
+                    drawCircle(Color.White, w / 2, Offset(d / 2, d * 0.73f))
                 }
-                else -> drawCircle(style.fill)
             }
         }
         val count = style.count
@@ -284,7 +284,7 @@ fun StatusBadge(style: StatusStyle, size: Dp = 32.dp) {
                 // 按圆的大小换算，不跟着系统字号变大。
                 fontSize = with(LocalDensity.current) { (size * if (count > 9) 0.38f else 0.47f).toSp() },
             )
-            style.icon != null -> Icon(style.icon, size = size * if (style.active) 0.4f else 0.5f, tint = Color.White)
+            style.icon != null && !style.active -> Icon(style.icon, size = size * 0.5f, tint = Color.White)
         }
     }
 }

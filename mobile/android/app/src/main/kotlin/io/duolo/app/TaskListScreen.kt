@@ -282,31 +282,32 @@ private fun TaskRowView(row: TaskRow, showProject: Boolean, onClick: () -> Unit)
     val projectName = if (showProject) model.project(row.task.project)?.name.orEmpty() else ""
     val tag = listOf(projectName, row.task.repo.takeIf { it != projectName }.orEmpty()).filter { it.isNotEmpty() }.joinToString(" / ")
     val style = statusStyle(row.state, t)
-    val tick = rememberTick()
-    // 和电脑侧边栏一样：左边写代码的 Agent 占两行；右边第一行是名字、仓库和时间，第二行是状态和最新的一句话。
+    // 第二行：分支（去掉 Duolo 加的前缀）；直接在项目文件夹里运行的没有分支，写状态。
+    val branch = row.task.branch.removePrefix("duolo/").ifEmpty { style.label }
+    val diff = row.task.diff?.takeIf { it.files > 0 }
+    // 和电脑侧边栏一样：左边写代码的模型图标，中间两行（名字；分支和改了多少），右边状态。
     Column(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp).semantics(mergeDescendants = true) {}) {
         Row(Modifier.padding(vertical = 12.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-            AgentTile(row.task.writer)
-            Column(Modifier.weight(1f), Arrangement.spacedBy(4.dp)) {
-                Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
+            Box(Modifier.width(24.dp), Alignment.Center) { AgentMark(row.task.writer, 22.dp) }
+            Column(Modifier.weight(1f), Arrangement.spacedBy(3.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Label(model.title(row.task), Modifier.weight(1f, fill = false), weight = FontWeight.SemiBold, maxLines = 1)
                     if (tag.isNotEmpty()) RepoTag(tag)
-                    Spacer(Modifier.weight(1f).widthIn(min = 2.dp))
-                    val time = remember(tick, row, t) { row.since?.let { Times.lasting(t, it) } ?: Times.ago(t, row.task.updatedAt) }
-                    Label(time, size = 12.sp, color = palette.dim, maxLines = 1)
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    // 状态名字就在旁边，读屏不再念一遍图标。
-                    Box(Modifier.clearAndSetSemantics {}) { StatusBadge(style, 14.dp) }
-                    val detail = buildAnnotatedString {
-                        withStyle(SpanStyle(color = style.color, fontWeight = FontWeight.Medium)) { append(style.label) }
-                        if (row.detail.isNotEmpty()) append(" · ${row.detail}")
+                val second = buildAnnotatedString {
+                    append(branch)
+                    if (diff != null) {
+                        append("  ")
+                        withStyle(SpanStyle(color = palette.greenText)) { append("+${diff.insertions}") }
+                        append(" ")
+                        withStyle(SpanStyle(color = palette.bad)) { append("−${diff.deletions}") }
                     }
-                    Text(detail, color = palette.muted, fontSize = 14.sp, lineHeight = 21.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
+                Text(second, color = palette.muted, fontSize = 14.sp, lineHeight = 21.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
+            StatusBadge(style, 22.dp)
         }
-        HorizontalDivider(Modifier.padding(start = 52.dp), color = palette.line)
+        HorizontalDivider(Modifier.padding(start = 36.dp), color = palette.line)
     }
 }
 

@@ -31,6 +31,7 @@ import { beginPaneDrag } from "../lib/paneDrag";
 import { requestShell, useShellRequests } from "../lib/shellPanel";
 import { PaneDivider } from "./PaneDivider";
 import { TaskToolbar, useNow } from "./TaskToolbar";
+import { WallpaperLayer } from "./WallpaperLayer";
 
 interface Props {
   task: Task;
@@ -686,6 +687,7 @@ function AgentTerminal({ task, agent, onError }: { task: Task; agent: Agent; onE
 
   return (
     <div className="terminal-wrap">
+      <WallpaperLayer region="terminal" />
       <div ref={host} className="terminal" />
       {(starting || agent.status === "not_started") && !live && !failure && (
         <div className="terminal-note">{t("task.starting", { agent: agent.name })}</div>

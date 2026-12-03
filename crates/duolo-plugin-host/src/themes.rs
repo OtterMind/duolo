@@ -1,7 +1,11 @@
 //! Themes from active plugins, resolved to the CSS variables the desktop app sets, and the user's choice.
 
+use std::collections::BTreeMap;
+
+use duolo_core::wire::PhoneTheme;
 use duolo_core::Settings;
-use duolo_plugin_api::theme::{resolve, Base, Resolved};
+use duolo_plugin_api::manifest::{SoundEvent, Wallpaper};
+use duolo_plugin_api::theme::{contrast, resolve, Base, Resolved, Rgb};
 
 use crate::registry::{Origin, Registry};
 
@@ -21,6 +25,48 @@ pub struct ThemeInfo {
     pub label: String,
     pub base: Base,
     pub resolved: Resolved,
+    pub wallpaper: Option<WallpaperInfo>,
+}
+
+/// A theme's wallpaper with defaults filled in. The file is served as `duolo-plugin://…/<plugin>/<file>`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WallpaperInfo {
+    pub plugin: String,
+    /// Relative to the plugin folder.
+    pub file: String,
+    pub video: bool,
+    /// Pixels, 0–64.
+    pub blur: u32,
+    /// 0–1: how strongly it shows over the background color.
+    pub opacity: f64,
+    /// Where it shows through: `sidebar`, `terminal`.
+    pub behind: Vec<String>,
+}
+
+/// How strongly a wallpaper shows when the theme doesn't say: enough to see, quiet enough to read over.
+pub const WALLPAPER_OPACITY: f64 = 0.3;
+
+impl WallpaperInfo {
+    /// `None` when the manifest names neither an image nor a video (or both: `check` reports that).
+    fn new(plugin: &str, spec: &Wallpaper) -> Option<Self> {
+        let (file, video) = match (&spec.image, &spec.video) {
+            (Some(image), None) => (image.clone(), false),
+            (None, Some(video)) => (video.clone(), true),
+            _ => return None,
+        };
+        let behind = match spec.behind.is_empty() {
+            true => vec!["sidebar".into(), "terminal".into()],
+            false => spec.behind.clone(),
+        };
+        Some(Self {
+            plugin: plugin.to_string(),
+            file,
+            video,
+            blur: spec.blur.unwrap_or(0).min(64),
+            opacity: spec.opacity.unwrap_or(WALLPAPER_OPACITY).clamp(0.0, 1.0),
+            behind,
+        })
+    }
 }
 
 /// Themes of the active plugins: built-ins first, then the others by plugin id.
@@ -37,10 +83,84 @@ pub fn themes(registry: &Registry) -> Vec<ThemeInfo> {
                 label: plugin.text(&spec.label),
                 base: spec.base,
                 resolved: resolve(&spec.id, spec.base, &spec.colors, &spec.terminal),
+                wallpaper: spec.wallpaper.as_ref().and_then(|w| WallpaperInfo::new(&manifest.id, w)),
             });
         }
     }
     out
+}
+
+/// A sound a plugin plays for an event, served as `duolo-plugin://…/<plugin>/<file>`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SoundInfo {
+    pub event: SoundEvent,
+    pub plugin: String,
+    pub file: String,
+}
+
+/// Sounds of the active plugins, in the same order as [`themes`]. The UI prefers the shown theme's plugin
+/// when several offer a sound for the same event.
+pub fn sounds(registry: &Registry) -> Vec<SoundInfo> {
+    let mut plugins: Vec<_> = registry.active().collect();
+    plugins.sort_by_key(|p| (p.origin != Origin::Builtin, p.id()));
+    let mut out = Vec::new();
+    for plugin in plugins {
+        let Some(manifest) = &plugin.manifest else { continue };
+        for spec in &manifest.contributes.sounds {
+            out.push(SoundInfo { event: spec.event, plugin: manifest.id.clone(), file: spec.file.clone() });
+        }
+    }
+    out
+}
+
+/// The phone's palette (names as in the phone apps) from a resolved theme's CSS variables.
+/// Phone-only colors are derived: `greenSoft` tints the background with the brand color, and `greenText` is
+/// the brand color when it reads on the background, else halfway to the text color.
+pub fn phone_palette(vars: &BTreeMap<String, String>) -> BTreeMap<String, String> {
+    const FROM_DESKTOP: &[(&str, &str)] = &[
+        ("bg", "bg"),
+        ("raised", "sunken"),
+        ("bubble", "control"),
+        ("button", "control-hover"),
+        ("text", "text"),
+        ("muted", "muted"),
+        ("dim", "dim"),
+        ("line", "line"),
+        ("green", "brand"),
+        ("onGreen", "on-brand"),
+        ("wait", "need"),
+        ("bad", "danger"),
+        ("write", "write"),
+        ("review", "review"),
+        ("gray", "idle"),
+    ];
+    let color = |name: &str| vars.get(name).and_then(|v| Rgb::parse(v));
+    let mut out: BTreeMap<String, String> = FROM_DESKTOP
+        .iter()
+        .filter_map(|(phone, desktop)| color(desktop).map(|c| (phone.to_string(), c.hex())))
+        .collect();
+    if let (Some(bg), Some(text), Some(brand)) = (color("bg"), color("text"), color("brand")) {
+        let readable = if contrast(brand, bg) >= 3.0 { brand } else { mix(brand, text, 0.5) };
+        out.insert("greenText".into(), readable.hex());
+        out.insert("greenSoft".into(), mix(bg, brand, 0.12).hex());
+    }
+    out
+}
+
+fn mix(a: Rgb, b: Rgb, t: f64) -> Rgb {
+    let channel = |x: u8, y: u8| (f64::from(x) + (f64::from(y) - f64::from(x)) * t).round() as u8;
+    Rgb(channel(a.0, b.0), channel(a.1, b.1), channel(a.2, b.2))
+}
+
+/// The theme to send to the phone: `None` until the user picks a theme on the computer, so phones keep their
+/// own light and dark look by default. Following the system sends the light and the dark theme; a fixed
+/// theme is used for both.
+pub fn phone_theme(themes: &[ThemeInfo], settings: &Settings) -> Option<PhoneTheme> {
+    settings.theme.as_ref()?;
+    let choice = Choice::from_settings(settings);
+    let light = choice.pick(false, themes)?;
+    let dark = choice.pick(true, themes)?;
+    Some(PhoneTheme { light: phone_palette(&light.resolved.vars), dark: phone_palette(&dark.resolved.vars) })
 }
 
 /// The user's theme choice, with defaults filled in.
@@ -103,6 +223,83 @@ mod tests {
         assert_eq!((sakura.label.as_str(), sakura.base), ("Sakura", Base::Light));
         assert_eq!(sakura.resolved.vars["bg"], "#fff5f7");
         assert_eq!(list[0].resolved.vars["bg"], "#161616", "the default dark theme is today's look");
+    }
+
+    #[test]
+    fn wallpapers_get_defaults() {
+        let spec = |text: &str| -> Wallpaper { toml::from_str(text).unwrap() };
+        let image = WallpaperInfo::new("acme.sakura", &spec("image = \"a.webp\"")).unwrap();
+        assert_eq!(
+            (image.file.as_str(), image.video, image.blur, image.opacity),
+            ("a.webp", false, 0, WALLPAPER_OPACITY)
+        );
+        assert_eq!(image.behind, ["sidebar", "terminal"], "both when the theme doesn't say");
+        let video =
+            WallpaperInfo::new("p.x", &spec("video = \"v.mp4\"\nblur = 99\nopacity = 2.0\nbehind = [\"terminal\"]"))
+                .unwrap();
+        assert_eq!((video.video, video.blur, video.opacity, video.behind.len()), (true, 64, 1.0, 1));
+        assert_eq!(WallpaperInfo::new("p.x", &spec("blur = 3")), None);
+        assert_eq!(WallpaperInfo::new("p.x", &spec("image = \"a.webp\"\nvideo = \"v.mp4\"")), None);
+    }
+
+    #[test]
+    fn themes_carry_their_wallpaper() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("acme.sakura");
+        std::fs::create_dir_all(path.join("assets")).unwrap();
+        std::fs::write(path.join("assets/sky.webp"), b"img").unwrap();
+        let manifest = format!("{THEME}wallpaper = {{ image = \"assets/sky.webp\", behind = [\"sidebar\"] }}\n");
+        std::fs::write(path.join(duolo_plugin_api::MANIFEST_FILE), manifest).unwrap();
+        let list = themes(&Registry::load_from(dir.path(), PluginState::default()));
+        let wallpaper = list[2].wallpaper.as_ref().expect("wallpaper");
+        assert_eq!((wallpaper.plugin.as_str(), wallpaper.file.as_str()), ("acme.sakura", "assets/sky.webp"));
+        assert!(list[0].wallpaper.is_none());
+    }
+
+    #[test]
+    fn lists_sounds_of_active_plugins() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("acme.sakura");
+        std::fs::create_dir_all(&path).unwrap();
+        std::fs::write(path.join("ding.ogg"), b"snd").unwrap();
+        let manifest = format!("{THEME}[[contributes.sounds]]\nevent = \"needs_you\"\nfile = \"ding.ogg\"\n");
+        std::fs::write(path.join(duolo_plugin_api::MANIFEST_FILE), manifest).unwrap();
+        let found = sounds(&Registry::load_from(dir.path(), PluginState::default()));
+        assert_eq!(
+            found,
+            [SoundInfo { event: SoundEvent::NeedsYou, plugin: "acme.sakura".into(), file: "ding.ogg".into() }]
+        );
+        let mut state = PluginState::default();
+        state.plugins.insert("acme.sakura".into(), StateEntry { enabled: Some(false), ..Default::default() });
+        assert_eq!(sounds(&Registry::load_from(dir.path(), state)), []);
+    }
+
+    #[test]
+    fn phone_palettes() {
+        let dir = tempfile::tempdir().unwrap();
+        let list = themes(&registry(dir.path(), PluginState::default()));
+        let dark = phone_palette(&list[0].resolved.vars);
+        assert_eq!((dark["bg"].as_str(), dark["text"].as_str()), ("#161616", "#e4e4e4"));
+        assert_eq!((dark["green"].as_str(), dark["greenText"].as_str()), ("#07c160", "#07c160"));
+        assert_eq!(dark["wait"], "#d29922");
+        assert_eq!(dark.len(), 17, "every phone color: {dark:?}");
+        let light = phone_palette(&list[1].resolved.vars);
+        assert_eq!((light["bg"].as_str(), light["button"].as_str()), ("#ffffff", "#e1e5ea"));
+        assert_ne!(light["greenText"], "#07c160", "the brand green is too faint for text on white");
+    }
+
+    #[test]
+    fn phones_follow_only_a_theme_the_user_picked() {
+        let dir = tempfile::tempdir().unwrap();
+        let list = themes(&registry(dir.path(), PluginState::default()));
+        assert_eq!(phone_theme(&list, &Settings::default()), None, "untouched: phones keep their own look");
+        let fixed = Settings { theme: Some("acme.sakura/sakura".into()), ..Default::default() };
+        let theme = phone_theme(&list, &fixed).unwrap();
+        assert_eq!(theme.light["bg"], "#fff5f7");
+        assert_eq!(theme.light, theme.dark, "one theme for both modes");
+        let auto = Settings { theme: Some(AUTO.into()), ..Default::default() };
+        let theme = phone_theme(&list, &auto).unwrap();
+        assert_eq!((theme.light["bg"].as_str(), theme.dark["bg"].as_str()), ("#ffffff", "#161616"));
     }
 
     #[test]

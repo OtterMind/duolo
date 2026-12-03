@@ -9,6 +9,7 @@ use std::time::Instant;
 use duolo_core::wire::TaskState;
 use duolo_core::Settings;
 use duolo_engine::notify::{self, Notice, NoticeKind, Watcher};
+use duolo_plugin_api::manifest::SoundEvent;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -93,19 +94,17 @@ impl Alerts {
         } else {
             Vec::new()
         };
-        let prefs = self.prefs();
         let app_id = app.config().identifier.clone();
-        for notice in notices {
-            let enabled = match notice.kind {
-                NoticeKind::NeedsYou => prefs.needs_you,
-                NoticeKind::Done => prefs.done,
-            };
-            if !enabled || viewing.contains(&notice.task) {
-                continue;
-            }
+        let due = due_here(notices, self.prefs(), &viewing);
+        for notice in &due {
             let Some(task) = tasks(snapshot).find(|t| t.id == notice.task) else { continue };
             let title = if task.untitled { duolo_core::t("task.untitled") } else { task.title.clone() };
             crate::platform::notify(&app_id, task.id, &title, &body(task, notice.state));
+        }
+        // Plugin sounds play at the same moments; the UI picks the file and the volume.
+        let events = sound_events(&due);
+        if !events.is_empty() {
+            let _ = app.emit("alert-sound", AlertSound { events });
         }
         let states: Vec<(u64, TaskState)> = tasks(snapshot).map(|t| (t.id, t.state)).collect();
         let count = notify::badge_count(&states);
@@ -115,6 +114,45 @@ impl Alerts {
             }
         }
     }
+}
+
+/// What the UI hears on `alert-sound`.
+#[derive(Debug, Clone, Serialize)]
+struct AlertSound {
+    events: Vec<SoundEvent>,
+}
+
+/// Notices this computer shows: the user turned that kind on, and isn't looking at the task right now.
+fn due_here(notices: &[Notice], prefs: NotifyPrefs, viewing: &[u64]) -> Vec<Notice> {
+    notices
+        .iter()
+        .filter(|n| match n.kind {
+            NoticeKind::NeedsYou => prefs.needs_you,
+            NoticeKind::Done => prefs.done,
+        })
+        .filter(|n| !viewing.contains(&n.task))
+        .copied()
+        .collect()
+}
+
+/// Which sound a notice plays: something broke, the task needs you, or it is done.
+fn sound_event(notice: &Notice) -> SoundEvent {
+    match (notice.kind, notice.state) {
+        (_, TaskState::Crashed | TaskState::ReviewFailed) => SoundEvent::Failed,
+        (NoticeKind::NeedsYou, _) => SoundEvent::NeedsYou,
+        (NoticeKind::Done, _) => SoundEvent::Done,
+    }
+}
+
+/// One sound per kind, even when several tasks change at once.
+fn sound_events(notices: &[Notice]) -> Vec<SoundEvent> {
+    let mut events = Vec::new();
+    for event in notices.iter().map(sound_event) {
+        if !events.contains(&event) {
+            events.push(event);
+        }
+    }
+    events
 }
 
 fn tasks(snapshot: &Snapshot) -> impl Iterator<Item = &TaskView> {
@@ -141,4 +179,43 @@ fn body(task: &TaskView, state: TaskState) -> String {
 pub fn open_task(app: &AppHandle, task: u64) {
     crate::show_main_window(app);
     let _ = app.emit("open-task", task);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn notice(task: u64, state: TaskState, kind: NoticeKind) -> Notice {
+        Notice { task, state, kind }
+    }
+
+    #[test]
+    fn shows_what_the_user_wants_and_is_not_looking_at() {
+        let notices = [
+            notice(1, TaskState::NeedsYou, NoticeKind::NeedsYou),
+            notice(2, TaskState::Written, NoticeKind::Done),
+            notice(3, TaskState::Passed, NoticeKind::Done),
+        ];
+        let all = NotifyPrefs { needs_you: true, done: true };
+        let ids = |due: Vec<Notice>| due.iter().map(|n| n.task).collect::<Vec<_>>();
+        assert_eq!(ids(due_here(&notices, all, &[])), [1, 2, 3]);
+        assert_eq!(ids(due_here(&notices, all, &[2])), [1, 3], "not for the task on screen");
+        assert_eq!(ids(due_here(&notices, NotifyPrefs { needs_you: true, done: false }, &[])), [1]);
+        assert_eq!(ids(due_here(&notices, NotifyPrefs { needs_you: false, done: false }, &[])), Vec::<u64>::new());
+    }
+
+    #[test]
+    fn picks_one_sound_per_kind() {
+        assert_eq!(sound_event(&notice(1, TaskState::NeedsYou, NoticeKind::NeedsYou)), SoundEvent::NeedsYou);
+        assert_eq!(sound_event(&notice(1, TaskState::Crashed, NoticeKind::NeedsYou)), SoundEvent::Failed);
+        assert_eq!(sound_event(&notice(1, TaskState::ReviewFailed, NoticeKind::NeedsYou)), SoundEvent::Failed);
+        assert_eq!(sound_event(&notice(1, TaskState::Issues, NoticeKind::Done)), SoundEvent::Done);
+        let many = [
+            notice(1, TaskState::Written, NoticeKind::Done),
+            notice(2, TaskState::Passed, NoticeKind::Done),
+            notice(3, TaskState::Crashed, NoticeKind::NeedsYou),
+        ];
+        assert_eq!(sound_events(&many), [SoundEvent::Done, SoundEvent::Failed]);
+        assert_eq!(sound_events(&[]), []);
+    }
 }

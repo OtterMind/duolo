@@ -137,6 +137,7 @@ struct SettingsView: View {
                         Text(t("mobile.settings.light")).tag("light")
                         Text(t("mobile.settings.dark")).tag("dark")
                     }
+                    Toggle(t("mobile.settings.followTheme"), isOn: $model.followTheme)
                 }
                 if let computer = model.current {
                     Section(computer.name) {

@@ -321,6 +321,8 @@ public struct Overview: Codable, Hashable, Sendable {
     public var plans: [PlanOverview]
     /// 定时任务。
     public var automations: [AutomationOverview]
+    /// Colors of the theme picked on the computer; nil when the computer uses its built-in look.
+    public var theme: PhoneTheme?
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -334,6 +336,54 @@ public struct Overview: Codable, Hashable, Sendable {
         bot = try c.decodeIfPresent(Int64.self, forKey: .bot)
         plans = try c.value(.plans, or: [])
         automations = try c.value(.automations, or: [])
+        theme = try? c.decodeIfPresent(PhoneTheme.self, forKey: .theme)
+    }
+}
+
+/// The computer's theme as phone colors (docs/plugin-p0.md 五.6): name → `#rrggbb`, one set per appearance.
+/// Names are the ones in `Palette` (bg, raised, text, green, wait…); unknown names and unreadable values are ignored.
+public struct PhoneTheme: Codable, Hashable, Sendable {
+    public var light: [String: String]
+    public var dark: [String: String]
+
+    public init(light: [String: String] = [:], dark: [String: String] = [:]) {
+        self.light = light
+        self.dark = dark
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        light = Self.strings(try? c.decodeIfPresent(JSONValue.self, forKey: .light))
+        dark = Self.strings(try? c.decodeIfPresent(JSONValue.self, forKey: .dark))
+    }
+
+    /// The string entries of an object; anything else in it, or a set that is not an object, is dropped.
+    private static func strings(_ value: JSONValue??) -> [String: String] {
+        guard case .object(let entries)?? = value else { return [:] }
+        return entries.compactMapValues { if case .string(let s) = $0 { s } else { nil } }
+    }
+
+    /// The readable colors for one appearance, as `0xRRGGBB`.
+    public func colors(dark: Bool) -> [String: UInt32] {
+        (dark ? self.dark : light).compactMapValues(Self.rgb)
+    }
+
+    /// Readable colors of both appearances.
+    public struct Colors: Hashable, Sendable {
+        public var light: [String: UInt32]
+        public var dark: [String: UInt32]
+    }
+
+    /// The colors the phone draws with: the computer's theme when it sent one and the user follows it, otherwise nil (built-in colors).
+    public static func colors(_ theme: PhoneTheme?, follow: Bool) -> Colors? {
+        guard follow, let theme else { return nil }
+        return Colors(light: theme.colors(dark: false), dark: theme.colors(dark: true))
+    }
+
+    /// `#rrggbb` → `0xRRGGBB`; anything else is nil.
+    public static func rgb(_ hex: String) -> UInt32? {
+        guard hex.hasPrefix("#"), hex.count == 7, hex.dropFirst().allSatisfy(\.isHexDigit) else { return nil }
+        return UInt32(hex.dropFirst(), radix: 16)
     }
 }
 

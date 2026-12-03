@@ -11,6 +11,7 @@ import { I18nProvider } from "./i18n";
 import { parkFocusOffInput } from "./lib/focus";
 import { isMac } from "./lib/platform";
 import { loadPlugins } from "./lib/plugins";
+import { listenForSounds } from "./lib/sounds";
 import { loadAppearance } from "./lib/theme";
 import "./styles.css";
 
@@ -30,6 +31,8 @@ await Promise.allSettled([
   loadPlugins(),
   loadAppearance(),
 ]);
+
+listenForSounds();
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>

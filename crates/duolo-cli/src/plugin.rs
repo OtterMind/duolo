@@ -233,7 +233,7 @@ fn name(path: &Path) -> String {
     path.file_name().unwrap_or_default().to_string_lossy().into_owned()
 }
 
-fn line(problem: &Problem) -> String {
+pub(crate) fn line(problem: &Problem) -> String {
     let severity = if problem.is_error() { t("plugin.error") } else { t("plugin.warning") };
     tf("plugin.problemLine", &[("severity", &severity), ("message", &problem.message())])
 }

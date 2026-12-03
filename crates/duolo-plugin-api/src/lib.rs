@@ -12,6 +12,7 @@ pub mod manifest;
 pub mod problem;
 pub mod protocol;
 pub mod theme;
+pub mod vscode;
 pub mod when;
 
 pub use capability::Capability;

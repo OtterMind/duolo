@@ -411,7 +411,15 @@ mod tests {
 
     #[test]
     fn approving_creates_tasks_and_messages_wait_in_the_inbox() {
-        let (_dir, engine, project) = engine_with_repo();
+        let (dir, mut engine, project) = engine_with_repo();
+        let bot = engine.open_bot_in(dir.path()).unwrap();
+        // 冒充 Agent 的 `sh -c cat` 只能在终端里跑。
+        engine
+            .update(|state| {
+                state.task_mut(bot).unwrap().agents[0].surface = Surface::Terminal;
+                Ok(())
+            })
+            .unwrap();
         let engine = Mutex::new(engine);
         let draft = PlanDraft {
             title: "Export".into(),
@@ -429,6 +437,13 @@ mod tests {
         assert_eq!((first.title.as_str(), first.plan), ("API", Some(id)));
         let writer = engine.writer_key(tasks[0]).unwrap();
         assert!(engine.agent_status(writer).is_live(), "批准后就开始干活");
+
+        // 批准后告诉 bot 建好了哪些：bot 还没启动过，这句话等它准备好再发，不当成需求丢掉。
+        let bot_key = engine.writer_key(bot).unwrap();
+        assert!(engine.agent_status(bot_key).is_live());
+        assert!(engine.state().task(bot).unwrap().prompt.is_empty());
+        let told = engine.live.pending.get(&bot_key).cloned().unwrap_or_default();
+        assert!(told.iter().any(|m| m.contains(&format!("#{}", tasks[1]))), "{told:?}");
 
         engine.post_message(tasks[1], "  also add a test ").unwrap();
         assert_eq!(engine.state().task(tasks[1]).unwrap().inbox, ["also add a test"]);

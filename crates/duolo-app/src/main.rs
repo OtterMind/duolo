@@ -305,6 +305,9 @@ fn main() {
             commands::start_review,
             commands::cancel_review,
             commands::decide_finding,
+            commands::open_bot,
+            commands::approve_plan,
+            commands::discard_plan,
             commands::attach,
             commands::write,
             commands::newline,
@@ -491,6 +494,7 @@ fn start_link(app: &AppHandle) {
 fn spawn_snapshot_loop(app: AppHandle) {
     thread::spawn(move || {
         let mut last = None;
+        let mut live_at = std::time::Instant::now() - std::time::Duration::from_secs(60);
         loop {
             let state = app.state::<AppState>();
             let link = state.link.get();
@@ -501,6 +505,8 @@ fn spawn_snapshot_loop(app: AppHandle) {
                 engine.sync();
                 engine.retry_failed_resumes();
                 engine.poll_reviews();
+                // 命令行、调度 bot 发给任务的话（`duolo send`、批准的方案）。
+                engine.deliver_inbox();
                 let events = engine.poll_events();
                 let snapshot = state.snapshot(&mut engine);
                 let overview = link
@@ -516,6 +522,11 @@ fn spawn_snapshot_loop(app: AppHandle) {
                 };
                 (snapshot, events, overview, due, pushes)
             };
+            // 各任务的实时状态写给命令行（调度 bot 的 `duolo status`）。
+            if live_at.elapsed().as_millis() as u64 >= duolo_engine::dispatch::LIVE_EVERY_MS {
+                live_at = std::time::Instant::now();
+                write_live(&state, &snapshot);
+            }
             // 拿着锁的这段挡住所有按键和手机命令，太久时记一笔，方便找界面、手机变慢的原因。
             if held.elapsed() > SLOW_SNAPSHOT {
                 eprintln!("snapshot: held the engine for {:?}", held.elapsed());
@@ -538,6 +549,18 @@ fn spawn_snapshot_loop(app: AppHandle) {
             thread::sleep(SNAPSHOT_INTERVAL);
         }
     });
+}
+
+/// 把快照里各任务的状态写进实时状态文件，见 `duolo_engine::dispatch::write_live`。
+fn write_live(state: &AppState, snapshot: &view::Snapshot) {
+    let paths = state.engine().paths().clone();
+    let tasks = snapshot.projects.iter().flat_map(|p| &p.tasks).map(|task| {
+        let live = duolo_engine::dispatch::LiveTask { state: task.state, reviewing: task.reviewing_since.is_some() };
+        (duolo_core::TaskId(task.id), live)
+    });
+    if let Err(err) = duolo_engine::dispatch::write_live(&paths, tasks) {
+        eprintln!("live: {err:#}");
+    }
 }
 
 /// 后台定时检查定时任务，到点的建任务、启动 Agent（见 `duolo_engine::automation`）。

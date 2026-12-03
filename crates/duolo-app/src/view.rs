@@ -22,6 +22,11 @@ pub struct Snapshot {
     pub automations: Vec<AutomationView>,
     /// 专门放"不针对哪个项目"的定时任务的项目，界面把它的定时任务显示为"不指定项目"。
     pub automations_project: Option<String>,
+    /// 调度 bot 的任务（还没打开过调度时为 null）和它所在的项目：这个项目不在侧边栏的项目列表里，bot 置顶。
+    pub bot: Option<u64>,
+    pub bot_project: Option<String>,
+    /// bot 拆出来的方案，按提出的先后。
+    pub plans: Vec<PlanView>,
     pub running: usize,
     pub needs_input: usize,
 }
@@ -117,6 +122,43 @@ pub struct TaskView {
     pub databases: usize,
     /// 最近一次记下的改动统计（事件摘要里的，不现跑 git）；还没改过时为 null。侧边栏每行的第二行用。
     pub diff: Option<DiffView>,
+    /// 调度 bot 按哪份方案建的。
+    pub plan: Option<u64>,
+}
+
+/// 调度 bot 拆出来的方案。
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanView {
+    pub id: u64,
+    pub title: String,
+    /// Unix 毫秒，界面按它把方案插进和 bot 的对话。
+    pub created_at: u64,
+    pub items: Vec<PlanItemView>,
+    pub agreement: Option<String>,
+    pub conflicts: Vec<String>,
+    /// `proposed`（等你批准）、`approved`、`discarded`。
+    pub status: duolo_core::PlanStatus,
+    pub decided_at: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanItemView {
+    pub title: String,
+    pub prompt: String,
+    /// 新建任务的项目名；接着做已有任务时是那个任务的项目。
+    pub project: Option<String>,
+    /// 接着做的已有任务。
+    pub task: Option<u64>,
+    /// 谁写、谁审，没指定的是默认。
+    pub writer: ReviewerView,
+    pub reviewer: ReviewerView,
+    pub review: bool,
+    pub review_note: Option<String>,
+    pub files: Vec<String>,
+    /// 批准后建好（或接着做）的任务。
+    pub created: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -472,9 +514,46 @@ pub fn snapshot(engine: &mut Engine, by_recent: bool) -> Snapshot {
         projects,
         projects_by_recent: by_recent,
         automations: state.automations.iter().map(automation_view).collect(),
-        automations_project: state.automations_project.map(|p| p.0),
+        automations_project: state.automations_project.clone().map(|p| p.0),
+        bot: state.bot.filter(|id| state.task(*id).is_some()).map(|id| id.0),
+        bot_project: state.bot_project.clone().map(|p| p.0),
+        plans: state.plans.iter().map(|plan| plan_view(engine, &state, plan)).collect(),
         running: summary.running,
         needs_input: summary.needs_input,
+    }
+}
+
+fn plan_view(engine: &Engine, state: &State, plan: &duolo_core::Plan) -> PlanView {
+    let agent = |kind: &duolo_core::AgentKind| ReviewerView { kind: kind.0.clone(), name: engine.agents().name(kind) };
+    let config = engine.config();
+    PlanView {
+        id: plan.id,
+        title: plan.title.clone(),
+        created_at: plan.created_at,
+        items: plan
+            .items
+            .iter()
+            .map(|item| {
+                let project =
+                    item.project.clone().or_else(|| item.task.and_then(|t| state.task(t)).map(|t| t.project.clone()));
+                PlanItemView {
+                    title: item.title.clone(),
+                    prompt: item.prompt.clone(),
+                    project: project.and_then(|p| state.project(&p).map(|p| p.name.clone())),
+                    task: item.task.map(|t| t.0),
+                    writer: agent(item.writer.as_ref().unwrap_or(&config.writer)),
+                    reviewer: agent(item.reviewer.as_ref().unwrap_or(&config.reviewer)),
+                    review: item.review,
+                    review_note: item.review_note.clone(),
+                    files: item.files.clone(),
+                    created: item.created.map(|t| t.0),
+                }
+            })
+            .collect(),
+        agreement: plan.agreement.clone(),
+        conflicts: plan.conflicts.clone(),
+        status: plan.status,
+        decided_at: plan.decided_at,
     }
 }
 
@@ -591,6 +670,7 @@ fn task_view(engine: &mut Engine, task: &Task, project_root: &std::path::Path) -
         issue: task.issue.as_ref().map(Into::into),
         permission: task.permission,
         in_place: task.in_place,
+        plan: task.plan,
         diff: engine.digest(task.id).diff.map(|(files, insertions, deletions)| DiffView {
             files,
             insertions,

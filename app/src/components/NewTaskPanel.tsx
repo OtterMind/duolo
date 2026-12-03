@@ -53,6 +53,7 @@ import { BranchMenu } from "./BranchMenu";
 import { onSetupReady, requestSetup } from "../lib/setup";
 import { Waveform } from "./VoiceBar";
 import { TALK_KEY } from "../lib/platform";
+import { userProjects } from "../lib/format";
 
 interface Props {
   snap: Snapshot;
@@ -97,7 +98,7 @@ function looksLikeIssue(text: string): boolean {
 export function NewTaskPanel(props: Props) {
   const { snap, voice, setVoiceTarget, env, defaults, onCreate, onClose } = props;
   const t = useT();
-  const [project, setProject] = useState(props.project ?? snap.projects[0]?.id ?? null);
+  const [project, setProject] = useState(props.project ?? userProjects(snap)[0]?.id ?? null);
   const [prompt, setPrompt] = useState("");
   const [creating, setCreating] = useState(false);
   const [open, setOpen] = useState<Menu>(null);
@@ -759,10 +760,11 @@ function ProjectMenu({
   const t = useT();
   const [query, setQuery] = useState("");
   const q = query.trim().toLowerCase();
-  const projects = snap.projects.filter((p) => !q || p.name.toLowerCase().includes(q));
+  const all = userProjects(snap);
+  const projects = all.filter((p) => !q || p.name.toLowerCase().includes(q));
   return (
     <Popover onClose={onClose}>
-      {snap.projects.length > 6 && (
+      {all.length > 6 && (
         <div className="menu-search">
           <Search {...ICON} />
           <input

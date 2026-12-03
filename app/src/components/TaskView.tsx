@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  Archive,
   Check,
   ChevronDown,
   ChevronRight,
@@ -23,7 +24,17 @@ import {
 import { onTerminalFontSizeChange } from "../lib/terminalFont";
 import { errorMessage, useT, type MessageKey } from "../i18n";
 
-import { api, type Agent, type Diff, type Finding, type Permission, type Review, type Surface, type Task } from "../lib/api";
+import {
+  api,
+  type Agent,
+  type Diff,
+  type Finding,
+  type Permission,
+  type Plan,
+  type Review,
+  type Surface,
+  type Task,
+} from "../lib/api";
 import type { AgentOption } from "../lib/agents";
 import { awaitingYou, elapsed, isLive, unanswered, writerOf } from "../lib/format";
 import * as terminals from "../lib/terminals";
@@ -35,6 +46,7 @@ import { AgentIcon } from "./AgentIcon";
 import { AgentList, Popover } from "./AgentMenu";
 import type { ConfirmSpec } from "./Confirm";
 import { Markdown } from "./Markdown";
+import { PlanCard } from "./PlanCard";
 import { VoiceBar } from "./VoiceBar";
 import { isMac, kbd } from "../lib/platform";
 import { beginPaneDrag } from "../lib/paneDrag";
@@ -64,6 +76,8 @@ interface Props {
   onConfirm(spec: ConfirmSpec): void;
   onClose(): void;
   onError(err: unknown): void;
+  /** 这是调度 bot：它拆出来的方案，和打开它建的任务。 */
+  bot?: { plans: Plan[]; onOpenTask(id: number): void };
 }
 
 /** 任务页：顶部一行任务信息和审阅入口，下面就是写代码的 Agent 自己的命令行。 */
@@ -155,7 +169,11 @@ export function TaskView(props: Props) {
           {task.untitled ? t("task.untitled") : task.title}
         </span>
         <StatusIcon status={agent.status} />
-        {task.inPlace ? (
+        {props.bot ? (
+          <span className="topbar-meta ellipsis" data-tauri-drag-region>
+            {t("bot.subtitle")}
+          </span>
+        ) : task.inPlace ? (
           // 没有用 git：没有分支，也算不出改了多少。
           <span className="topbar-meta" data-tauri-drag-region title={task.worktree}>
             <Folder size={12} strokeWidth={1.75} />
@@ -184,6 +202,16 @@ export function TaskView(props: Props) {
           </button>
         )}
         <span className="grow" data-tauri-drag-region />
+        {props.bot && (
+          <button
+            className="btn small"
+            title={t("bot.archiveTitle")}
+            onClick={() => void api.execute({ type: "send_message", task: task.id, text: t("bot.askArchive") }).catch(onError)}
+          >
+            <Archive size={13} strokeWidth={1.75} />
+            {!props.compact && t("bot.archive")}
+          </button>
+        )}
         {task.databases > 0 && (
           <button
             className="icon-btn topbar-db"
@@ -273,10 +301,27 @@ export function TaskView(props: Props) {
               agent={agent}
               voice={voice}
               setVoiceTarget={props.setVoiceTarget}
+              bot={props.bot}
               onError={onError}
             />
           ) : (
             <>
+              {/* 调度 bot 在终端里运行时，等批准的方案放在终端上面。 */}
+              {props.bot && props.bot.plans.some((p) => p.status === "proposed") && (
+                <div className="plan-strip">
+                  {props.bot.plans
+                    .filter((p) => p.status === "proposed")
+                    .map((plan) => (
+                      <PlanCard
+                        key={plan.id}
+                        plan={plan}
+                        onOpenTask={props.bot!.onOpenTask}
+                        onRevise={focusTerminal}
+                        onError={onError}
+                      />
+                    ))}
+                </div>
+              )}
               <AgentTerminal key={`${task.id}:${agent.id}`} task={task} agent={agent} onError={onError} />
               <VoiceBar agent={ref} voice={voice} />
             </>

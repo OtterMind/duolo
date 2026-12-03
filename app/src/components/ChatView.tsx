@@ -3,11 +3,12 @@ import { listen } from "@tauri-apps/api/event";
 import { ArrowUp, FilePen, FileText, Globe, Mic, Search, Square, SquareTerminal, Trash2, Wrench } from "lucide-react";
 
 import { errorMessage, useT } from "../i18n";
-import { api, type Agent, type Task, type TaskEvent } from "../lib/api";
+import { api, type Agent, type Plan, type Task, type TaskEvent } from "../lib/api";
 import { TALK_KEY } from "../lib/platform";
 import type { Voice, VoiceTarget } from "../lib/voice";
 import { Markdown } from "./Markdown";
 import { PermissionMenu, useLaunchSettings } from "./PermissionMenu";
+import { PlanCard } from "./PlanCard";
 
 interface Props {
   task: Task;
@@ -15,6 +16,8 @@ interface Props {
   voice: Voice;
   /** 聊天页打开期间，语音文字插到输入框里。 */
   setVoiceTarget(target: VoiceTarget | null): void;
+  /** 调度 bot 的对话：它拆出来的方案按时间插在对话里。 */
+  bot?: { plans: Plan[]; onOpenTask(id: number): void };
   onError(err: unknown): void;
 }
 
@@ -25,7 +28,7 @@ type Item = Extract<TaskEvent, { type: "message" | "tool" | "prompt" }>;
  * 聊天模式下的任务页：对话由 Duolo 自己画（事件流），下面是输入框。和终端里是同一个会话，可以随时切回去。
  * 正在写的话、在用的工具来自快照（`agent.draft`），写完后变成事件。
  */
-export function ChatView({ task, agent, voice, setVoiceTarget, onError }: Props) {
+export function ChatView({ task, agent, voice, setVoiceTarget, bot, onError }: Props) {
   const t = useT();
   const items = useTimeline(task.id);
   const [text, setText] = useState("");
@@ -92,7 +95,7 @@ export function ChatView({ task, agent, voice, setVoiceTarget, onError }: Props)
   useLayoutEffect(() => {
     const el = scroller.current;
     if (el && stick.current) el.scrollTop = el.scrollHeight;
-  }, [items, agent.draft]);
+  }, [items, agent.draft, bot?.plans]);
   const onScroll = () => {
     const el = scroller.current;
     if (el) stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
@@ -169,9 +172,22 @@ export function ChatView({ task, agent, voice, setVoiceTarget, onError }: Props)
                   : t("chat.empty", { agent: agent.name })}
             </p>
           )}
-          {items.map((item) => (
-            <ChatItem key={item.seq} item={item} open={item === asking} />
-          ))}
+          {withPlans(items, bot?.plans ?? []).map((entry) =>
+            "seq" in entry ? (
+              <ChatItem key={entry.seq} item={entry} open={entry === asking} />
+            ) : (
+              <PlanCard
+                key={`plan-${entry.id}`}
+                plan={entry}
+                onOpenTask={(id) => bot?.onOpenTask(id)}
+                onRevise={(plan) => {
+                  setText(t("plan.revisePrefix", { plan: plan.id }) + " ");
+                  input.current?.focus();
+                }}
+                onError={onError}
+              />
+            ),
+          )}
           {asking && (
             <div className="chat-ask">
               <div className="chat-ask-title">{t("chat.asks", { agent: agent.name })}</div>
@@ -279,6 +295,18 @@ export function ChatView({ task, agent, voice, setVoiceTarget, onError }: Props)
       </div>
     </div>
   );
+}
+
+/** 对话和方案按时间排在一起：方案在它提出之前的最后一句之后。 */
+function withPlans(items: Item[], plans: Plan[]): (Item | Plan)[] {
+  if (plans.length === 0) return items;
+  const out: (Item | Plan)[] = [];
+  let p = 0;
+  for (const item of items) {
+    while (p < plans.length && plans[p].createdAt < item.at) out.push(plans[p++]);
+    out.push(item);
+  }
+  return out.concat(plans.slice(p));
 }
 
 function ChatItem({ item, open }: { item: Item; open: boolean }) {

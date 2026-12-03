@@ -36,6 +36,10 @@ export function findTask(snap: Snapshot | null, id: number | null): { task: Task
 
 export const allTasks = (snap: Snapshot | null): Task[] => snap?.projects.flatMap((p) => p.tasks) ?? [];
 
+/** 你的项目：不含调度 bot 所在的那个（bot 置顶显示，不算项目）。 */
+export const userProjects = (snap: Snapshot | null): Project[] =>
+  snap?.projects.filter((p) => p.id !== snap.botProject) ?? [];
+
 export const writerOf = (task: Task): Agent | undefined => task.agents.find((a) => a.role === "writer");
 export const reviewerOf = (task: Task): Agent | undefined => task.agents.find((a) => a.role === "reviewer");
 

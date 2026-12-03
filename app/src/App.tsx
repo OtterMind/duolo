@@ -4,7 +4,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 
 import { errorMessage, useT } from "./i18n";
 import { api, type AgentRef, type AppUpdate, type Check, type NewTaskOptions, type Snapshot, type Task } from "./lib/api";
-import { allTasks, findTask, isLive, reviewState, writerOf } from "./lib/format";
+import { allTasks, findTask, isLive, reviewState, userProjects, writerOf } from "./lib/format";
 import * as firstPrompt from "./lib/firstPrompt";
 import { disposeTask, setInputListener, setLinkHint } from "./lib/terminals";
 import { useVoice, type VoiceTarget } from "./lib/voice";
@@ -249,7 +249,8 @@ export function App() {
   /** 当前任务所在的项目，没有时是第一个项目。 */
   const currentProject = useCallback(() => {
     const s = snapRef.current;
-    return (view.kind === "task" ? findTask(s, view.task)?.project.id : undefined) ?? s?.projects[0]?.id ?? null;
+    const here = view.kind === "task" ? findTask(s, view.task)?.project.id : undefined;
+    return (here !== s?.botProject ? here : undefined) ?? userProjects(s)[0]?.id ?? null;
   }, [view]);
 
   /**
@@ -288,7 +289,7 @@ export function App() {
   /** ⌘N：打开新建任务面板。 */
   const newTask = useCallback(
     (project?: string) => {
-      if (!snapRef.current?.projects.length) return;
+      if (!userProjects(snapRef.current).length) return;
       setPanel({ project: project ?? currentProject() });
     },
     [currentProject],
@@ -396,7 +397,7 @@ export function App() {
         openTask(first);
         const restored = last.grid.filter((id) => findTask(s, id));
         if (restored.length >= 2 && restored.includes(first)) setGrid(restored);
-      } else if (s.projects.length > 0) await createTask(s.projects[0].id, "");
+      } else if (userProjects(s).length > 0) await createTask(userProjects(s)[0].id, "");
     })();
   }, [refresh, addProject, openTask, createTask]);
 
@@ -480,6 +481,18 @@ export function App() {
     setReviewOpen(shown.id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shown?.id, reviewKey, reviewNeedsLook]);
+
+  /** 打开调度 bot：第一次打开时新建，等快照里有了它再打开。 */
+  const openBot = useCallback(async () => {
+    try {
+      const known = snapRef.current?.bot;
+      const id = known ?? (await api.openBot());
+      if (known == null) await refresh();
+      openTask(id);
+    } catch (err) {
+      fail(err);
+    }
+  }, [refresh, openTask, fail]);
 
   /** 交给另一个 Agent：审阅时打开审阅面板，分出新任务时打开新任务。 */
   const runHandoff = useCallback(
@@ -756,6 +769,7 @@ export function App() {
         focusSearch={focusSearch}
         onNewTask={newTask}
         onOpenTask={openTask}
+        onOpenBot={openBot}
         onOpenReview={(task) => {
           openTask(task);
           setReviewOpen(task);
@@ -798,6 +812,7 @@ export function App() {
               return (
                 <TaskView
                   task={task}
+                  bot={snap && task.id === snap.bot ? { plans: snap.plans, onOpenTask: openTask } : undefined}
                   voice={voice}
                   setVoiceTarget={active ? setChatTarget : noVoiceTarget}
                   reviewOpen={reviewOpen === task.id}

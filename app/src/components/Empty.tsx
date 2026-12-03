@@ -5,6 +5,7 @@ import type { Check, Snapshot } from "../lib/api";
 import type { ProjectAdder } from "../lib/projects";
 import { AddProject } from "./AddProject";
 import { kbd } from "../lib/platform";
+import { userProjects } from "../lib/format";
 
 interface Props {
   snap: Snapshot | null;
@@ -23,7 +24,7 @@ const ICON = { size: 14, strokeWidth: 1.75 } as const;
 /** 右侧没有任务可显示时：第一次打开（还没有项目），或者任务都关掉了。 */
 export function Empty({ snap, env, creating, dragging, adder, onNewTask, onProjectAdded }: Props) {
   const t = useT();
-  const noProject = snap !== null && snap.projects.length === 0;
+  const noProject = snap !== null && userProjects(snap).length === 0;
   return (
     <div className="empty">
       <div className="topbar" data-tauri-drag-region />

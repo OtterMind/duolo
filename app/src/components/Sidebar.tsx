@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlarmClock,
+  Bot,
   CircleArrowUp,
   Command as CommandIcon,
   Ellipsis,
@@ -17,7 +18,7 @@ import {
 
 import { useT } from "../i18n";
 import { api, type AppUpdate, type Diff, type Snapshot, type Task } from "../lib/api";
-import { reviewState, writerOf } from "../lib/format";
+import { awaitingYou, reviewState, userProjects, writerOf } from "../lib/format";
 import type { View } from "../App";
 import { AgentIcon } from "./AgentIcon";
 import { StateIcon, StatusIcon, stateTone, useStateLabel } from "./StatusIcon";
@@ -61,6 +62,8 @@ interface Props {
   /** 放在旁边一格（⌘ 点任务）。 */
   onOpenBeside(task: number): void;
   onOpenReview(task: number): void;
+  /** 打开调度 bot（第一次打开时新建）。 */
+  onOpenBot(): void;
   /** 交给另一个 Agent：审阅、接力或分出新任务。 */
   onHandoff(task: number): void;
   onCloseTask(task: number): void;
@@ -114,8 +117,9 @@ export function Sidebar(props: Props) {
   const dragged = useRef(false);
   const byRecent = snap?.projectsByRecent ?? false;
   const steady = hovering || drag !== null;
+  const mine = useMemo(() => userProjects(snap), [snap]);
   const projects = useSteadyOrder(
-    snap?.projects ?? [],
+    mine,
     byRecent && steady,
     steady,
     view.kind === "task" ? view.task : null,
@@ -227,6 +231,13 @@ export function Sidebar(props: Props) {
       </div>
 
       <div className="side-scroll">
+        {snap && !needle && (
+          <BotRow
+            snap={snap}
+            active={view.kind === "task" && view.task === snap.bot}
+            onOpen={props.onOpenBot}
+          />
+        )}
         {waiting > 0 && !needle && (
           <button className="attention" onClick={onJumpToWaiting} title={kbd("⌥↓")}>
             <span className="attention-dot" />
@@ -551,6 +562,51 @@ function TaskRow({
     ))}
     </>
   );
+}
+
+/**
+ * 置顶的调度 bot：第二行是等你拍板的事（等批准的方案、在等你的任务、审阅里等你决定的）和在跑的任务；
+ * 右边有要你拍板的事时显示个数，否则是 bot 自己的状态。
+ */
+function BotRow({ snap, active, onOpen }: { snap: Snapshot; active: boolean; onOpen(): void }) {
+  const t = useT();
+  const tasks = userProjects(snap).flatMap((p) => p.tasks);
+  const decide =
+    snap.plans.filter((p) => p.status === "proposed").length +
+    tasks.filter((task) => task.state === "needs_you" || (task.review?.findings.some(awaitingYou) ?? false)).length;
+  const running = tasks.filter((task) => task.state === "writing" || task.state === "reviewing").length;
+  const bot = snap.bot != null ? taskById(snap, snap.bot) : undefined;
+  const parts = [
+    decide > 0 && t("bot.metaDecide", { n: decide }),
+    running > 0 && t("bot.metaRunning", { n: running }),
+  ].filter(Boolean);
+  return (
+    <div className={`task-row bot-row ${active ? "is-current" : ""}`} onClick={onOpen}>
+      <span className="bot-avatar">
+        <Bot size={13} strokeWidth={2} />
+      </span>
+      <div className="task-text">
+        <div className="task-line">
+          <span className="task-title grow ellipsis">{t("bot.name")}</span>
+        </div>
+        <div className="task-meta">
+          <span className="ellipsis">{parts.length > 0 ? parts.join(" · ") : t("bot.metaIdle")}</span>
+        </div>
+      </div>
+      <span className="task-end">
+        {decide > 0 ? (
+          <span className="bot-badge">{decide}</span>
+        ) : (
+          bot && writerOf(bot) && <StatusIcon status={writerOf(bot)!.status} />
+        )}
+      </span>
+    </div>
+  );
+}
+
+/** 编号对应的任务（包括 bot 所在项目里的）。 */
+function taskById(snap: Snapshot, id: number): Task | undefined {
+  return snap.projects.flatMap((p) => p.tasks).find((t) => t.id === id);
 }
 
 /** 第二行末尾的审阅：谁审的（小图标）和到了哪一步。 */

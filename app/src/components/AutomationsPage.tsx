@@ -4,7 +4,7 @@ import { MessageSquare, Pencil, Play, Plus, Trash2 } from "lucide-react";
 import { useI18n } from "../i18n";
 import type { AgentOption } from "../lib/agents";
 import { api, type Automation, type AutomationRun, type Snapshot } from "../lib/api";
-import { findTask } from "../lib/format";
+import { findTask, userProjects } from "../lib/format";
 import {
   describeSchedule,
   formatWhen,
@@ -82,7 +82,7 @@ export function AutomationsPage({
 
   // 分组：不指定项目的在最前，其余按侧边栏里项目的顺序；项目被移除了的排在最后。
   const shown = snap.automations.filter((a) => filter == null || a.project === filter);
-  const order = [scratch, ...snap.projects.map((p) => p.id)].filter((id): id is string => id != null);
+  const order = [scratch, ...userProjects(snap).map((p) => p.id)].filter((id): id is string => id != null);
   const groups = [...new Set([...order, ...shown.map((a) => a.project)])]
     .map((project) => ({ project, items: shown.filter((a) => a.project === project) }))
     .filter((g) => g.items.length > 0);
@@ -322,8 +322,8 @@ function Editor({
   const promptBox = useRef<HTMLTextAreaElement>(null);
   const cron = toCron(preset);
   const installed = agents.filter((a) => a.installed);
-  const projects = snap.projects.filter((p) => p.id !== scratch);
-  const tasks = snap.projects.flatMap((p) => p.tasks.filter((x) => !x.untitled).map((task) => ({ task, project: p })));
+  const projects = userProjects(snap).filter((p) => p.id !== scratch);
+  const tasks = userProjects(snap).flatMap((p) => p.tasks.filter((x) => !x.untitled).map((task) => ({ task, project: p })));
 
   useEffect(() => promptBox.current?.focus(), []);
 

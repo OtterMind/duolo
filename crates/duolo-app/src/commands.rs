@@ -670,6 +670,24 @@ pub fn cancel_review(state: State<'_, AppState>, task: u64) {
     state.engine().cancel_review(TaskId(task));
 }
 
+/// 打开调度：返回 bot 的任务，第一次打开时新建。
+#[tauri::command]
+pub fn open_bot(state: State<'_, AppState>) -> Res<u64> {
+    Ok(state.engine().open_bot()?.0)
+}
+
+/// 批准 bot 的方案：建任务、启动 Agent（建 worktree 要几秒，不拿着锁），返回建好的任务。
+#[tauri::command]
+pub async fn approve_plan(app: AppHandle, plan: u64) -> Res<Vec<u64>> {
+    let tasks = blocking(app, move |state| duolo_engine::dispatch::approve_plan(&state.engine, plan)).await?;
+    Ok(tasks.into_iter().map(|t| t.0).collect())
+}
+
+#[tauri::command]
+pub fn discard_plan(state: State<'_, AppState>, plan: u64) -> Res<()> {
+    Ok(state.engine().discard_plan(plan)?)
+}
+
 /// 你对审阅里一条"不改"的决定：`accepted` 同意不改，`must_fix` 还是要改。
 #[tauri::command]
 pub fn decide_finding(state: State<'_, AppState>, task: u64, item: u32, decision: String) -> Res<()> {

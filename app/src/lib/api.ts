@@ -101,6 +101,8 @@ export interface Task {
   databases: number;
   /** 最近一次记下的改动统计（不现跑 git）；还没改过时为 null。 */
   diff: Diff | null;
+  /** 调度 bot 按哪份方案建的。 */
+  plan: number | null;
 }
 
 /** 任务来源的 GitHub issue。 */
@@ -146,6 +148,38 @@ export interface Review {
   reason: string | null;
   /** 逐条问题；结论没照格式写时为空，只看整段结论。 */
   findings: Finding[];
+}
+
+/** 调度 bot 拆出来、等你批准的方案。 */
+export interface Plan {
+  id: number;
+  title: string;
+  /** Unix 毫秒，按它插进和 bot 的对话。 */
+  createdAt: number;
+  items: PlanItem[];
+  /** 几个任务之间先定好的接口。 */
+  agreement: string | null;
+  /** 可能冲突的地方和谁来解决。 */
+  conflicts: string[];
+  status: "proposed" | "approved" | "discarded";
+  decidedAt: number | null;
+}
+
+export interface PlanItem {
+  title: string;
+  prompt: string;
+  project: string | null;
+  /** 接着做的已有任务。 */
+  task: number | null;
+  writer: { kind: string; name: string };
+  reviewer: { kind: string; name: string };
+  /** 写完要不要审。 */
+  review: boolean;
+  reviewNote: string | null;
+  /** 预计会改的文件。 */
+  files: string[];
+  /** 批准后建好的任务。 */
+  created: number | null;
 }
 
 export interface Finding {
@@ -240,6 +274,11 @@ export interface Snapshot {
   automations: Automation[];
   /** 专门放"不针对哪个项目"的定时任务的项目。 */
   automationsProject: string | null;
+  /** 调度 bot 的任务（还没打开过调度时为 null）和它所在的项目（不在侧边栏的项目列表里）。 */
+  bot: number | null;
+  botProject: string | null;
+  /** bot 拆出来的方案，按提出的先后。 */
+  plans: Plan[];
   running: number;
   needsInput: number;
 }
@@ -677,6 +716,11 @@ export const api = {
   /** 叫 `reviewer`（不给就是上次叫的）在后台审阅任务的改动。 */
   startReview: (task: number, reviewer?: string) => invoke<void>("start_review", { task, reviewer }),
   cancelReview: (task: number) => invoke<void>("cancel_review", { task }),
+  /** 打开调度：返回 bot 的任务，第一次打开时新建。 */
+  openBot: () => invoke<number>("open_bot"),
+  /** 批准 bot 的方案：建任务、启动 Agent，返回建好的任务。 */
+  approvePlan: (plan: number) => invoke<number[]>("approve_plan", { plan }),
+  discardPlan: (plan: number) => invoke<void>("discard_plan", { plan }),
   /** 对审阅里一条"不改"的决定：同意不改，或者还是要改。 */
   decideFinding: (task: number, item: number, decision: "accepted" | "must_fix") =>
     invoke<void>("decide_finding", { task, item, decision }),

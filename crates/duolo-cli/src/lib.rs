@@ -4,6 +4,7 @@
 //! 脚本带上 [`CLI_ARG`] 运行桌面应用自己，Agent 不用另外装命令行就能建定时任务、开新任务。
 
 mod database;
+mod status;
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -81,6 +82,20 @@ enum Cmd {
         clear: bool,
     },
     Ls,
+    Status {
+        #[arg(long)]
+        json: bool,
+    },
+    Send {
+        task: u64,
+        #[arg(required = true)]
+        message: Vec<String>,
+    },
+    Close {
+        task: u64,
+    },
+    #[command(subcommand, disable_help_subcommand = true, disable_help_flag = true)]
+    Plan(PlanCmd),
     Diff {
         task: Option<u64>,
         #[arg(long)]
@@ -119,6 +134,13 @@ enum Cmd {
     Doctor,
     #[command(subcommand, disable_help_subcommand = true, disable_help_flag = true)]
     Automation(AutomationCmd),
+}
+
+/// `duolo plan`：调度 bot 提方案，等用户在 Duolo 里批准。
+#[derive(Debug, Subcommand)]
+enum PlanCmd {
+    Propose { file: PathBuf },
+    Ls,
 }
 
 /// `duolo review reply`：写代码的 Agent 逐条回应审阅。
@@ -298,6 +320,20 @@ fn localized_command() -> clap::Command {
                 .mut_arg("clear", |a| a.help(t("cli.help.setupClear")))
         })
         .mut_subcommand("ls", |c| c.about(t("cli.help.ls")))
+        .mut_subcommand("status", |c| c.about(t("cli.help.status")).mut_arg("json", |a| a.help(t("cli.help.json"))))
+        .mut_subcommand("send", |c| {
+            c.about(t("cli.help.send"))
+                .mut_arg("task", |a| a.help(t("cli.help.task")))
+                .mut_arg("message", |a| a.help(t("cli.help.sendMessage")))
+        })
+        .mut_subcommand("close", |c| c.about(t("cli.help.close")).mut_arg("task", |a| a.help(t("cli.help.task"))))
+        .mut_subcommand("plan", |c| {
+            c.about(t("cli.help.plan"))
+                .mut_subcommand("propose", |c| {
+                    c.about(t("cli.help.planPropose")).mut_arg("file", |a| a.help(t("cli.help.planFile")))
+                })
+                .mut_subcommand("ls", |c| c.about(t("cli.help.planLs")))
+        })
         .mut_subcommand("diff", |c| {
             c.about(t("cli.help.diff"))
                 .mut_arg("task", |a| a.help(t("cli.help.taskOrHere")))
@@ -614,6 +650,59 @@ fn run(cli: Cli) -> Result<()> {
                     );
                 }
             }
+            Ok(())
+        }
+        Some(Cmd::Status { json }) => {
+            let engine = open_engine(paths)?;
+            let live = duolo_engine::dispatch::read_live(engine.paths());
+            if json {
+                println!("{}", serde_json::to_string_pretty(&status::json(&engine, live.as_ref()))?);
+            } else {
+                status::print(&engine, live.as_ref());
+            }
+            Ok(())
+        }
+        Some(Cmd::Send { task, message }) => {
+            let mut engine = open_engine(paths)?;
+            let id = TaskId(task);
+            if engine.is_bot(id) {
+                bail!(UserError::BotTask);
+            }
+            engine.post_message(id, &message.join(" "))?;
+            let open = duolo_engine::dispatch::read_live(engine.paths()).is_some();
+            println!("{}", tf(if open { "cli.sent" } else { "cli.sentLater" }, &[("id", &id)]));
+            Ok(())
+        }
+        Some(Cmd::Close { task }) => {
+            let engine = open_engine(paths)?;
+            let id = TaskId(task);
+            if engine.is_bot(id) {
+                bail!(UserError::BotTask);
+            }
+            let title = engine.state().task(id).ok_or(UserError::TaskNotFound)?.title.clone();
+            let closed = duolo_engine::ops::close_task(&Mutex::new(engine), id)?;
+            println!("{}", tf("cli.taskClosed", &[("id", &id), ("title", &title)]));
+            if let Some(branch) = closed.saved_to {
+                println!("  {}", tf("task.savedTo", &[("branch", &branch)]));
+            }
+            Ok(())
+        }
+        Some(Cmd::Plan(PlanCmd::Propose { file })) => {
+            let mut engine = open_engine(paths)?;
+            let text = if file.as_os_str() == "-" {
+                std::io::read_to_string(std::io::stdin())?
+            } else {
+                std::fs::read_to_string(&file).with_context(|| format!("cannot read {}", file.display()))?
+            };
+            let draft: duolo_engine::dispatch::PlanDraft =
+                serde_json::from_str(&text).map_err(|e| Plain(tf("cli.planInvalid", &[("error", &e)])))?;
+            let id = engine.propose_plan(draft)?;
+            println!("{}", tf("cli.planProposed", &[("plan", &id)]));
+            Ok(())
+        }
+        Some(Cmd::Plan(PlanCmd::Ls)) => {
+            let engine = open_engine(paths)?;
+            status::print_plans(&engine, false);
             Ok(())
         }
         Some(Cmd::Diff { task, stat }) => {

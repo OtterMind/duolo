@@ -456,7 +456,9 @@ impl Engine {
         let key = self.writer_key(task)?;
         let t = self.state.task(task).ok_or(UserError::TaskNotFound)?;
         // 还没启动过的空白任务：这句话成为它的需求，随启动交给 Agent，不用再发一遍。
-        let becomes_prompt = t.prompt.is_empty() && t.agent(key.agent).is_some_and(|a| !a.launched);
+        // 调度 bot 没有需求（见 `name_task`），它的第一句话照常发。
+        let becomes_prompt =
+            t.prompt.is_empty() && t.agent(key.agent).is_some_and(|a| !a.launched) && self.state.bot != Some(task);
         self.name_task(task, text, None)?;
         if self.is_running(key) {
             self.submit(key, text)

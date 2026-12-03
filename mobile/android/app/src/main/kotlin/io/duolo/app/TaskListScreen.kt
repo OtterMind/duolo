@@ -305,7 +305,7 @@ private fun TaskRowView(row: TaskRow, showProject: Boolean, onClick: () -> Unit)
                 }
                 Text(second, color = palette.muted, fontSize = 14.sp, lineHeight = 21.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            StatusBadge(style, 22.dp)
+            StatusBadge(style, 18.dp)
         }
         HorizontalDivider(Modifier.padding(start = 36.dp), color = palette.line)
     }

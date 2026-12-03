@@ -543,7 +543,7 @@ function TaskRow({
             </button>
           </span>
           <span className="row-status">
-            <StatusIcon status={shell.status} />
+            <StatusIcon status={shell.status} size={12} />
           </span>
         </div>
       </div>
@@ -557,7 +557,7 @@ function TaskRow({
 function ReviewableState({ task, onOpen }: { task: Task; onOpen(): void }) {
   const t = useT();
   const running = task.reviewingSince != null;
-  if (!running && !task.review) return <StateIcon task={task} size={16} />;
+  if (!running && !task.review) return <StateIcon task={task} />;
   const label = running ? t("sidebar.reviewRunning") : task.review?.ok ? task.review.summary : t("sidebar.reviewFailed");
   return (
     <button
@@ -568,7 +568,7 @@ function ReviewableState({ task, onOpen }: { task: Task; onOpen(): void }) {
         onOpen();
       }}
     >
-      <StateIcon task={task} size={16} />
+      <StateIcon task={task} />
     </button>
   );
 }

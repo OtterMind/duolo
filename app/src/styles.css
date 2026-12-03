@@ -438,26 +438,26 @@ body.is-resizing * {
 .task-meta .del {
   color: var(--del);
 }
-/* 状态名字的颜色和状态图标同一组，深色底上调亮一档。 */
+/* 状态名字的颜色和状态图标同一组。 */
 .task-state {
   flex: none;
   font: 11.5px var(--sans);
   color: var(--dim);
 }
 .task-state.tone-wait {
-  color: #e0a93a;
+  color: #d29922;
 }
 .task-state.tone-bad {
-  color: #ef6b69;
+  color: #f85149;
 }
 .task-state.tone-write {
-  color: #5c9cf0;
+  color: #4493f8;
 }
 .task-state.tone-review {
-  color: #a586ec;
+  color: #ab7df8;
 }
 .task-state.tone-pass {
-  color: #3fbf7a;
+  color: #3fb950;
 }
 .task-age {
   flex: none;
@@ -507,48 +507,41 @@ body.is-resizing * {
   font-size: 9px;
   font-weight: 600;
 }
-.status-glyph {
-  flex: none;
-  color: var(--dim);
-}
-.status-glyph.is-failed {
-  color: var(--danger);
-}
-/* 任务状态：纯色圆底加白色图标，和手机端同一组底色（白色图标都看得清）。 */
+/* 任务状态：参照 GitHub（Primer 深色），颜色在图标上；只有等你确认、审出问题是实心圆，上面用墨色。 */
 .state-badge {
   flex: none;
-  --tone: #6e7781;
+  display: block;
+  --tone: #9198a1;
+}
+.state-badge.tone-faint {
+  --tone: #656c76;
 }
 .state-badge.tone-wait {
-  --tone: #b07a00;
+  --tone: #d29922;
 }
 .state-badge.tone-bad {
-  --tone: #e0413f;
+  --tone: #f85149;
 }
 .state-badge.tone-write {
-  --tone: #1f74e0;
+  --tone: #4493f8;
 }
 .state-badge.tone-review {
-  --tone: #8250df;
+  --tone: #ab7df8;
 }
 .state-badge.tone-pass {
-  --tone: #05954a;
+  --tone: #3fb950;
 }
 .state-fill {
   fill: var(--tone);
 }
-.state-glyph {
-  fill: #fff;
-}
 .state-ask {
   fill: none;
-  stroke: #fff;
-  stroke-width: 2.2;
+  stroke: #0d1117;
+  stroke-width: 1.9;
   stroke-linecap: round;
-  stroke-linejoin: round;
 }
 .state-count {
-  fill: #fff;
+  fill: #0d1117;
   font-family: var(--sans);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
@@ -557,14 +550,14 @@ body.is-resizing * {
 .state-arc {
   fill: none;
   stroke: var(--tone);
-  stroke-width: 3;
+  stroke-width: 1.6;
 }
 .state-track {
-  opacity: 0.35;
+  opacity: 0.3;
 }
 .state-arc {
   stroke-linecap: round;
-  transform-origin: 16px 16px;
+  transform-origin: 8px 8px;
   animation: spin 1.6s linear infinite;
 }
 @media (prefers-reduced-motion: reduce) {
@@ -1255,23 +1248,6 @@ body.is-resizing * {
   border: 1.75px solid #3a3a3a;
   border-top-color: var(--claude);
   animation: spin 0.9s linear infinite;
-}
-.status-needs_input {
-  width: 7px;
-  height: 7px;
-  background: var(--need);
-}
-.status-idle {
-  border: 1.5px solid var(--muted);
-}
-.status-not_started {
-  border: 1.5px solid var(--faint);
-}
-.status-exited {
-  background: var(--faint);
-}
-.status-failed {
-  background: var(--danger);
 }
 @keyframes spin {
   to {

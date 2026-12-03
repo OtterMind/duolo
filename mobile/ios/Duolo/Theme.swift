@@ -146,19 +146,31 @@ struct RepoTag: View {
 }
 
 /// 任务状态的颜色、图标和名字，列表和详情都用这一份。
-/// 状态图标的底色：两个主题一样，上面的白色图标都看得清；和电脑侧边栏同一组。
+/// 状态图标的颜色：参照 GitHub（Primer），浅色主题暗一档、深色主题亮一档；和电脑侧边栏同一组。
 enum StateFill {
-    static let wait = Color(red: 0xB0 / 255, green: 0x7A / 255, blue: 0x00 / 255)
-    static let bad = Color(red: 0xE0 / 255, green: 0x41 / 255, blue: 0x3F / 255)
-    static let write = Color(red: 0x1F / 255, green: 0x74 / 255, blue: 0xE0 / 255)
-    static let review = Color(red: 0x82 / 255, green: 0x50 / 255, blue: 0xDF / 255)
-    /// 比微信绿深一档，白色对勾才看得清。
-    static let pass = Color(red: 0x05 / 255, green: 0x95 / 255, blue: 0x4A / 255)
-    static let gray = Color(red: 0x6E / 255, green: 0x77 / 255, blue: 0x81 / 255)
+    static let wait = pair(0x9A6700, 0xD29922)
+    static let bad = pair(0xD1242F, 0xF85149)
+    static let write = pair(0x0969DA, 0x4493F8)
+    static let review = pair(0x8250DF, 0xAB7DF8)
+    static let pass = pair(0x1A7F37, 0x3FB950)
+    static let gray = pair(0x59636E, 0x9198A1)
+    /// 未启动，比灰色再淡一档。
+    static let faint = pair(0x818B98, 0x656C76)
+    /// 实心圆上的感叹号、数字。
+    static let ink = pair(0xFFFFFF, 0x0D1117)
+
+    private static func pair(_ light: UInt32, _ dark: UInt32) -> Color {
+        Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? rgb(dark) : rgb(light) })
+    }
+
+    private static func rgb(_ hex: UInt32) -> UIColor {
+        UIColor(
+            red: CGFloat(hex >> 16 & 0xFF) / 255, green: CGFloat(hex >> 8 & 0xFF) / 255, blue: CGFloat(hex & 0xFF) / 255, alpha: 1)
+    }
 }
 
 struct StatusStyle {
-    /// 圆里的白色图标；审出问题时写问题数，等你确认是感叹号，未启动时没有。
+    /// 上了色的 Octicon；审出问题时是圆里的问题数，等你确认是圆里的感叹号，进行中是转的圈，这几种没有图标。
     let icon: String?
     let count: Int?
     let exclaim: Bool
@@ -180,20 +192,20 @@ struct StatusStyle {
         case .needsYou: (icon, fill, color) = (nil, StateFill.wait, Palette.wait)
         case .issues: (icon, fill, color) = (nil, StateFill.bad, Palette.bad)
         case .reviewFailed: (icon, fill, color) = ("alert", StateFill.bad, Palette.bad)
-        case .crashed: (icon, fill, color) = ("x", StateFill.bad, Palette.bad)
-        case .writing: (icon, fill, color) = ("pencil", StateFill.write, Palette.write)
-        case .reviewing: (icon, fill, color) = ("eye", StateFill.review, Palette.review)
-        case .passed: (icon, fill, color) = ("check", StateFill.pass, Palette.greenText)
+        case .crashed: (icon, fill, color) = ("x-circle-fill", StateFill.bad, Palette.bad)
+        case .writing: (icon, fill, color) = (nil, StateFill.write, Palette.write)
+        case .reviewing: (icon, fill, color) = (nil, StateFill.review, Palette.review)
+        case .passed: (icon, fill, color) = ("check-circle-fill", StateFill.pass, Palette.greenText)
         case .reviewed: (icon, fill, color) = ("eye", StateFill.gray, Palette.gray)
-        case .written: (icon, fill, color) = ("check", StateFill.gray, Palette.gray)
-        case .ended: (icon, fill, color) = ("dash", StateFill.gray, Palette.gray)
-        case .notStarted: (icon, fill, color) = (nil, StateFill.gray, Palette.gray)
+        case .written: (icon, fill, color) = ("check-circle", StateFill.gray, Palette.gray)
+        case .ended: (icon, fill, color) = ("skip", StateFill.gray, Palette.gray)
+        case .notStarted: (icon, fill, color) = ("issue-draft", StateFill.faint, Palette.gray)
         }
     }
 }
 
-/// 状态图标：纯色圆底加白色图标（和电脑侧边栏一样）。进行中只有一个圈，一段弧线在转；
-/// 等你确认是琥珀色感叹号，未启动是灰色实心圆。读屏念状态名。
+/// 状态图标，参照 GitHub：颜色在图标上，不加底；只有等你确认（感叹号）和审出问题（数字）是实心圆。
+/// 进行中只有一个圈，一段弧线在转。读屏念状态名。
 struct StatusBadge: View {
     let style: StatusStyle
     var size: CGFloat = 32
@@ -201,28 +213,26 @@ struct StatusBadge: View {
     @State private var turned = false
 
     var body: some View {
-        let ring = size / 11
+        let ring = size / 10
         ZStack {
             if style.active {
-                Circle().stroke(style.fill.opacity(0.35), lineWidth: ring)
+                Circle().stroke(style.fill.opacity(0.3), lineWidth: ring)
                 Circle().trim(from: 0, to: 0.25).stroke(style.fill, style: StrokeStyle(lineWidth: ring, lineCap: .round))
                     .rotationEffect(.degrees(turned ? 270 : -90))
-            } else {
+            } else if let count = style.count {
                 Circle().fill(style.fill)
-                if let count = style.count {
-                    Text(count > 9 ? "9+" : "\(count)").font(.app(size * (count > 9 ? 0.38 : 0.47), .semibold)).monospacedDigit()
-                        .foregroundStyle(.white).dynamicTypeSize(.large)
-                } else if style.exclaim {
-                    // 感叹号：一竖加一点，自己画，粗细跟着大小走。
-                    VStack(spacing: size * 0.08) {
-                        Capsule().frame(width: size * 0.12, height: size * 0.34)
-                        Circle().frame(width: size * 0.12, height: size * 0.12)
-                    }
-                    .foregroundStyle(.white)
-                } else if let icon = style.icon {
-                    Image(icon).renderingMode(.template).resizable().scaledToFit().foregroundStyle(.white)
-                        .frame(width: size * 0.5, height: size * 0.5)
+                Text(count > 9 ? "9+" : "\(count)").font(.app(size * (count > 9 ? 0.5 : 0.62), .bold)).monospacedDigit()
+                    .foregroundStyle(StateFill.ink).dynamicTypeSize(.large)
+            } else if style.exclaim {
+                Circle().fill(style.fill)
+                // 感叹号：一竖加一点，自己画，粗细跟着大小走。
+                VStack(spacing: size * 0.1) {
+                    Capsule().frame(width: size * 0.12, height: size * 0.34)
+                    Circle().frame(width: size * 0.12, height: size * 0.12)
                 }
+                .foregroundStyle(StateFill.ink)
+            } else if let icon = style.icon {
+                Image(icon).renderingMode(.template).resizable().scaledToFit().foregroundStyle(style.fill)
             }
         }
         .padding(style.active ? ring / 2 : 0)

@@ -615,7 +615,7 @@ function ShellPanel({
             onClick={() => onPick(shell.id)}
             onKeyDown={(e) => e.key === "Enter" && onPick(shell.id)}
           >
-            <StatusIcon status={shell.status} />
+            <StatusIcon status={shell.status} size={12} />
             <span>{shell.setup ? t("shell.setupTab") : t("shell.tab", { n: i + 1 })}</span>
             <button
               className="icon-btn shell-close"

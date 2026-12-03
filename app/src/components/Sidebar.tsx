@@ -23,10 +23,12 @@ import type { View } from "../App";
 import { AgentIcon } from "./AgentIcon";
 import { RunningIcon, StateIcon, StatusIcon, stateTone, useStateLabel } from "./StatusIcon";
 import { ContextMenu, type MenuEntry } from "./ContextMenu";
-import { DatabaseDialog } from "./DatabaseDialog";
+import { DatabaseDialog } from "../plugins/database/DatabaseDialog";
+import { useBundledPlugin } from "../lib/bundledPlugins";
 import { ProjectSetupDialog } from "./ProjectSetupDialog";
 import { rememberSettingsTab } from "./SettingsDialog";
-import { UsageMeter } from "./UsageMeter";
+import { SidebarWidgets, WidgetLauncher } from "../plugins/widgets/Widgets";
+import { ProviderUsageRows, UsageMeter } from "./UsageMeter";
 import { decideCount } from "./Bot";
 import { DuoloMark } from "./DuoloMark";
 import { isMac, kbd, modKey } from "../lib/platform";
@@ -93,6 +95,7 @@ const ICON = { size: 14, strokeWidth: 1.75 } as const;
 
 export function Sidebar(props: Props) {
   const accountPlugins = useAccountPlugins();
+  const automationsEnabled = useBundledPlugin("duolo.automations");
   const { snap, view, onNewTask, onAddProject, onJumpToWaiting } = props;
   const t = useT();
   const [width, startResize] = useResizableWidth();
@@ -102,12 +105,14 @@ export function Sidebar(props: Props) {
   const [projectMenu, setProjectMenu] = useState<{ id: string; x: number; y: number } | null>(null);
   /** 正在设置"新任务的准备"的项目。 */
   const [setupOf, setSetupOf] = useState<string | null>(null);
+  const dispatchEnabled = useBundledPlugin("duolo.dispatch");
+  const databaseEnabled = useBundledPlugin("duolo.database");
   const [database, setDatabase] = useState<{ project: string; task: number | null } | null>(null);
   const projectEntries = (project: { id: string; name: string; root: string; tasks: Task[] }): MenuEntry[] => [
     { label: t("sidebar.newTaskIn", { project: project.name }), kbd: "⌘N", run: () => onNewTask(project.id) },
     ...(project.tasks.length >= 2 ? [{ label: t("sidebar.showProject"), run: () => props.onShowProject(project.id) }] : []),
-    { label: t("automation.menu"), run: () => props.onAutomations(project.id) },
-    { label: t("db.title"), run: () => setDatabase({ project: project.id, task: null }) },
+    ...(automationsEnabled ? [{ label: t("automation.menu"), run: () => props.onAutomations(project.id) }] : []),
+    ...(databaseEnabled ? [{ label: t("db.title"), run: () => setDatabase({ project: project.id, task: null }) }] : []),
     { label: t("projectSetup.menu"), run: () => setSetupOf(project.id) },
     { label: t(isMac ? "task.reveal" : "task.openFolder"), run: () => void api.reveal(project.root) },
     { sep: true },
@@ -166,16 +171,17 @@ export function Sidebar(props: Props) {
   useEffect(() => {
     if (props.focusSearch) search.current?.focus();
   }, [props.focusSearch]);
-  // 任务标题栏上的数据库图标：打开任务所在项目的数据库窗口。
   const allProjects = snap?.projects;
-  useEffect(
-    () =>
-      onDatabaseRequest((task) => {
-        const project = allProjects?.find((p) => p.tasks.some((t) => t.id === task));
-        if (project) setDatabase({ project: project.id, task });
-      }),
-    [allProjects],
-  );
+  useEffect(() => {
+    if (!databaseEnabled) {
+      setDatabase(null);
+      return;
+    }
+    return onDatabaseRequest((task) => {
+      const project = allProjects?.find((p) => p.tasks.some((t) => t.id === task));
+      if (project) setDatabase({ project: project.id, task });
+    });
+  }, [allProjects, databaseEnabled]);
 
   const needle = query.trim().toLowerCase();
   const matches = (task: Task) =>
@@ -189,7 +195,7 @@ export function Sidebar(props: Props) {
 
   return (
     <aside
-      className="sidebar"
+      className="sidebar" data-part="sidebar"
       style={{ width }}
       onMouseEnter={() => setHovering(true)}
       onMouseLeave={() => setHovering(false)}
@@ -222,21 +228,21 @@ export function Sidebar(props: Props) {
           />
           {!query && <kbd>{kbd("⌘K")}</kbd>}
         </label>
-        <button
+        {automationsEnabled && <button
           className={`square-btn ${view.kind === "automations" ? "is-on" : ""}`}
           title={t("automation.title")}
           aria-pressed={view.kind === "automations"}
           onClick={() => props.onAutomations(null)}
         >
           <AlarmClock {...ICON} />
-        </button>
+        </button>}
         <button className="square-btn" title={t("sidebar.addProjectShortcut")} onClick={onAddProject}>
           <FolderPlus {...ICON} />
         </button>
       </div>
 
       <div className="side-scroll">
-        {snap && !needle && (
+        {snap && dispatchEnabled && !needle && (
           <BotRow
             snap={snap}
             active={view.kind === "task" && view.task === snap.bot}
@@ -297,7 +303,7 @@ export function Sidebar(props: Props) {
                   <span className="ellipsis">{project.name}</span>
                 </button>
                 {folded && project.tasks.length > 0 && <FoldedCounts tasks={project.tasks} />}
-                {automations(project.id) > 0 && (
+                {automationsEnabled && automations(project.id) > 0 && (
                   <button
                     className="icon-btn project-automations"
                     title={t("automation.ofProject", { count: automations(project.id) })}
@@ -340,7 +346,7 @@ export function Sidebar(props: Props) {
               {!folded &&
                 tasks.map((task) => (
                   <TaskRow
-                    onDatabase={() => setDatabase({ project: project.id, task: task.id })}
+                    onDatabase={databaseEnabled ? () => setDatabase({ project: project.id, task: task.id }) : undefined}
                     key={task.id}
                     task={task}
                     current={view.kind === "task" && view.task === task.id}
@@ -354,6 +360,8 @@ export function Sidebar(props: Props) {
         {snap && projects.length === 0 && <div className="side-empty">{t("sidebar.noProjects")}</div>}
       </div>
 
+      <SidebarWidgets paused={!!snap?.needsInput} />
+      {accountPlugins.meter && <ProviderUsageRows />}
       <footer className="sidebar-foot">
         <span className="grow foot-stats">
           {snap && snap.running > 0 && (
@@ -363,6 +371,7 @@ export function Sidebar(props: Props) {
             </span>
           )}
         </span>
+        <WidgetLauncher paused={!!snap?.needsInput} />
         {accountPlugins.meter && (
           <UsageMeter
             key={accountPlugins.revision}
@@ -389,7 +398,7 @@ export function Sidebar(props: Props) {
         </button>
       </footer>
       <div className="sidebar-resizer" onMouseDown={startResize} onDoubleClick={() => startResize(null)} />
-      {database && projects.filter(p => p.id === database.project).map(project =>
+      {databaseEnabled && database && projects.filter(p => p.id === database.project).map(project =>
         <DatabaseDialog key={project.id} project={project} initialTask={database.task} onDone={() => setDatabase(null)} />
       )}
       {(() => {
@@ -419,8 +428,9 @@ function TaskRow({
   onOpenShellTab,
   onCloseTask,
   onError,
-}: Props & { task: Task; current: boolean; onDatabase(): void }) {
+}: Props & { task: Task; current: boolean; onDatabase?(): void }) {
   const t = useT();
+  const terminalEnabled = useBundledPlugin("duolo.terminal");
   const writer = writerOf(task);
   const status = writer?.status ?? "not_started";
   const stateLabel = useStateLabel()(task);
@@ -439,8 +449,8 @@ function TaskRow({
     { label: t("sidebar.handoff"), run: () => onHandoff(task.id) },
     { sep: true },
     { label: t(isMac ? "task.reveal" : "task.openFolder"), run: () => void api.reveal(task.worktree) },
-    { label: t("db.title"), run: onDatabase },
-    { label: t("shell.openHere"), run: () => onOpenShell(task.id) },
+    ...(onDatabase ? [{ label: t("db.title"), run: onDatabase }] : []),
+    ...(terminalEnabled ? [{ label: t("shell.openHere"), run: () => onOpenShell(task.id) }] : []),
     { label: t("task.openTerminal"), run: () => void api.openTerminal(task.worktree) },
     // 直接在项目文件夹里运行的没有分支。
     ...(task.inPlace ? [] : [{ label: t("sidebar.copyBranch"), run: () => void navigator.clipboard.writeText(task.branch) }]),
@@ -448,11 +458,11 @@ function TaskRow({
     { label: t("task.close"), kbd: "⌘⇧W", danger: true, run: () => onCloseTask(task.id) },
   ];
 
-  const shells = task.agents.filter((a) => a.role === "shell");
+  const shells = terminalEnabled ? task.agents.filter((a) => a.role === "shell") : [];
   return (
     <>
     <div
-      className={`task-row ${current ? "is-current" : ""} ${panes.includes(task.id) && !current ? "is-beside" : ""} ${status === "needs_input" ? "is-waiting" : ""}`}
+      data-part="task-row" className={`task-row ${current ? "is-current" : ""} ${panes.includes(task.id) && !current ? "is-beside" : ""} ${status === "needs_input" ? "is-waiting" : ""}`}
       role="button"
       tabIndex={0}
       // ⌘ 点：放在旁边一格，两个任务并排看。
@@ -636,8 +646,9 @@ function ReviewMeta({ task }: { task: Task }) {
 /** 任务的状态图标；审阅过或正在审阅时是个按钮，点了看审阅。 */
 function ReviewableState({ task, onOpen }: { task: Task; onOpen(): void }) {
   const t = useT();
+  const reviewEnabled = useBundledPlugin("duolo.review");
   const running = task.reviewingSince != null;
-  if (!running && !task.review) return <StateIcon task={task} />;
+  if (!reviewEnabled || (!running && !task.review)) return <StateIcon task={task} />;
   const label = running ? t("sidebar.reviewRunning") : task.review?.ok ? task.review.summary : t("sidebar.reviewFailed");
   return (
     <button

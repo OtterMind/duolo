@@ -53,13 +53,16 @@ impl Engine {
     /// `restart` 时马上接着同一次会话重新启动（正在干的这一轮会被打断）。
     pub fn set_task_permission(&mut self, task: TaskId, permission: Option<Permission>, restart: bool) -> Result<()> {
         self.state.task(task).ok_or(UserError::TaskNotFound)?;
+        let key = self.writer_key(task)?;
+        if restart && self.sessions.contains_key(&key) {
+            self.available_agent(&self.plugin_of(key)?.kind())?;
+        }
         self.update(|state| {
             if let Some(task) = state.task_mut(task) {
                 task.permission = permission;
             }
             Ok(())
         })?;
-        let key = self.writer_key(task)?;
         let now = self.launch_prefs(key).permission;
         if let Some(chat) = self.chats.get(&key) {
             chat.set_permission(now);

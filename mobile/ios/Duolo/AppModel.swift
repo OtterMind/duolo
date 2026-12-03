@@ -305,6 +305,7 @@ final class AppModel {
 
     private func reloadOverview() {
         overview = current.flatMap { try? store.overview($0.id) }
+        if overview?.voice.disabled == true { voice.disable() }
         applyTheme()
         // 调度 bot 置顶，不放进任务列表。
         let all = TaskRow.rows(overview?.tasks ?? [])

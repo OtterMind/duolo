@@ -11,6 +11,8 @@ use crate::registry::Origin;
 /// What a capability lets a plugin do, in the user's language (consent dialog, `duolo plugin enable`).
 pub fn describe(capability: &Capability) -> String {
     let key = match capability {
+        Capability::UsageProvide => "plugin.capability.usageProvide",
+        Capability::UsageRead => "plugin.capability.usageRead",
         Capability::TaskRead => "plugin.capability.taskRead",
         Capability::TaskCreate => "plugin.capability.taskCreate",
         Capability::TaskWrite => "plugin.capability.taskWrite",
@@ -19,6 +21,7 @@ pub fn describe(capability: &Capability) -> String {
         Capability::Notify => "plugin.capability.notify",
         Capability::Schedule => "plugin.capability.schedule",
         Capability::HooksTransform => "plugin.capability.hooksTransform",
+        Capability::TerminalOpen => "plugin.capability.terminalOpen",
         Capability::UiActions => "plugin.capability.uiActions",
         Capability::Net(domain) => return duolo_core::tf("plugin.capability.net", &[("domain", domain)]),
     };
@@ -71,6 +74,10 @@ mod tests {
         assert_eq!(authorize(method::OVERVIEW, &json!(null), none, Origin::User), Err(ErrorCode::CapabilityDenied));
         assert_eq!(authorize(method::OVERVIEW, &json!(null), read, Origin::User), Ok(()));
         assert_eq!(authorize(method::LOG, &json!({}), none, Origin::User), Ok(()), "anyone may log");
+        for method in [method::TERMINAL_OPEN, method::TERMINAL_WRITE] {
+            assert_eq!(authorize(method, &json!({}), read, Origin::User), Err(ErrorCode::CapabilityDenied));
+            assert_eq!(authorize(method, &json!({}), &[Capability::TerminalOpen], Origin::User), Ok(()));
+        }
         assert_eq!(authorize("terminal/send", &json!({}), read, Origin::User), Err(ErrorCode::UnknownMethod));
         assert_eq!(authorize(method::STORAGE_SET, &json!({}), read, Origin::User), Err(ErrorCode::CapabilityDenied));
     }

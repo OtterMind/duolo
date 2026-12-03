@@ -240,6 +240,7 @@ pub struct Engine {
     /// 多个账号，见 `accounts.rs`。
     pub(crate) account_extensions: Box<dyn Fn() -> crate::usage::AccountExtensions + Send + Sync>,
     pub(crate) accounts: crate::accounts::Accounts,
+    bundled_plugins: Box<dyn Fn(&str) -> bool + Send + Sync>,
     on_output: Option<OutputHook>,
     diffs: Diffs,
     /// 正在关闭的任务：不再启动它的 Agent。
@@ -327,12 +328,29 @@ impl Engine {
             sizes: HashMap::new(),
             account_extensions: Box::new(Default::default),
             accounts: crate::accounts::Accounts::new(&settings),
+            bundled_plugins: Box::new(|_| true),
             on_output: None,
             diffs: Diffs::default(),
             closing: HashSet::new(),
             live,
             prompt_hooks: None,
         })
+    }
+
+    /// Resolve native contributions through the host, which owns plugin discovery and preferences.
+    pub fn set_bundled_plugins(&mut self, enabled: impl Fn(&str) -> bool + Send + Sync + 'static) {
+        self.bundled_plugins = Box::new(enabled);
+    }
+
+    pub fn bundled_enabled(&self, id: &str) -> bool {
+        (self.bundled_plugins)(id)
+    }
+
+    pub fn require_bundled_plugin(&self, id: &str) -> Result<()> {
+        if !self.bundled_enabled(id) {
+            return Err(UserError::PluginUnavailable { plugin: id.into() }.into());
+        }
+        Ok(())
     }
 
     pub fn paths(&self) -> &Paths {
@@ -348,8 +366,42 @@ impl Engine {
         &self.agents
     }
 
+    pub fn available_agents(&self) -> Registry {
+        self.agents.selecting(|p| p.package().is_none_or(|id| self.bundled_enabled(id)))
+    }
+
+    pub fn available_agent(&self, kind: &AgentKind) -> Result<&Plugin> {
+        let plugin = self.agents.get(kind)?;
+        if let Some(id) = plugin.package() {
+            self.require_bundled_plugin(id)?;
+        }
+        Ok(plugin)
+    }
+
+    /// Keep explicit preferences on disk, borrowing another adapter only while a package is disabled.
+    fn preferred_agent(&self, preferred: &AgentKind, reviewing: bool) -> AgentKind {
+        if self.agents.get(preferred).is_ok_and(|p| p.package().is_some_and(|id| !self.bundled_enabled(id))) {
+            let available = self.available_agents();
+            let choices: Vec<_> = available
+                .iter()
+                .filter(|p| !reviewing || !self.config.review_command.is_empty() || p.review().is_some())
+                .collect();
+            if let Some(plugin) = choices.iter().find(|p| p.is_installed()).or_else(|| choices.first()) {
+                return plugin.kind();
+            }
+        }
+        preferred.clone()
+    }
+
+    pub fn default_writer(&self) -> AgentKind {
+        self.preferred_agent(&self.config.writer, false)
+    }
+
     /// 给新分支起名用的命令；不用 AI 起名、没有能用的 Agent 时为 None。
     pub fn namer(&self) -> Option<OneShot> {
+        if !self.bundled_enabled(crate::naming::PLUGIN_ID) {
+            return None;
+        }
         self.small_job(&self.config.namer)
     }
 
@@ -357,7 +409,7 @@ impl Engine {
         match configured {
             Some(argv) if argv.is_empty() => None,
             Some(argv) => Some(self.agents.clean(argv.clone().into())),
-            None => self.agents.quick(),
+            None => self.available_agents().quick().map(|command| self.agents.clean(command)),
         }
     }
 
@@ -580,12 +632,15 @@ impl Engine {
     /// 新建任务的第一步：检查选择、定好名字、占住编号。之后用 [`NewTask::check_out`] 建 worktree（大仓库要好几秒，
     /// 不用拿着引擎），再用 [`Engine::finish_task`] 登记。
     pub fn prepare_task(&mut self, project: &ProjectId, prompt: &str, opts: &TaskOptions) -> Result<NewTask> {
+        if opts.issue.is_some() {
+            self.require_bundled_plugin(crate::issues::PLUGIN_ID)?;
+        }
         let prompt = prompt.trim();
-        let writer = opts.writer.clone().unwrap_or_else(|| self.config.writer.clone());
+        let writer = opts.writer.clone().unwrap_or_else(|| self.default_writer());
         // 审阅者只在明确选了时记在任务上；没选的用时再定（上次叫的、配置的默认），见 `reviewer_of`。
         let reviewer = opts.reviewer.clone();
         for kind in std::iter::once(&writer).chain(reviewer.as_ref()) {
-            self.agents.get(kind)?;
+            self.available_agent(kind)?;
         }
         // git 是可选的：项目里没有仓库、或者仓库还没有提交（建不了分支）时，直接在那个文件夹里运行。
         let repo = match &opts.repo {
@@ -914,8 +969,10 @@ impl Engine {
 
     /// 给任务加上审阅 Agent 并启动；已有审阅者时直接启动它。
     pub fn start_reviewer(&mut self, task: TaskId) -> Result<AgentKey> {
+        self.require_bundled_plugin(crate::REVIEW_PLUGIN)?;
         self.needs_git(task)?;
         let reviewer_kind = self.reviewer_of(task)?;
+        self.available_agent(&reviewer_kind)?;
         let agent_id = self.update(|state| {
             let t = state.task_mut(task).ok_or(UserError::TaskNotFound)?;
             if let Some(existing) = t.agent_with_role(AgentRole::Reviewer) {
@@ -940,12 +997,14 @@ impl Engine {
     /// 同 [`Engine::start_review`]，`reason` 是为什么审（调度或命令行发起时说明），记在结论上。
     /// 上一轮有逐条问题时，这一轮是复审：把那些问题和写代码的 Agent 的回应交给审阅者核对。
     pub fn start_review_for(&mut self, id: TaskId, reason: Option<String>) -> Result<()> {
+        self.require_bundled_plugin(crate::REVIEW_PLUGIN)?;
         if self.reviews.contains_key(&id) {
             return Ok(());
         }
         self.check_open(id)?;
         self.needs_git(id)?;
         let reviewer = self.reviewer_of(id)?;
+        self.available_agent(&reviewer)?;
         let task = self.state.task(id).ok_or(UserError::TaskNotFound)?;
         let fork = self.fork_of(task);
         let mut prompt = self.config.review_prompt_for(&task.base, &fork, &self.reply_language, CHANGES_IN_FILE);
@@ -969,6 +1028,7 @@ impl Engine {
     /// 写代码的 Agent 回应最近一次审阅的第 `item` 条：改了，或者不改（`note` 说明怎么改的、为什么不改）。
     /// 再回应一次覆盖上一次；改了的话之前"还是要改"的决定也就办完了。
     pub fn reply_finding(&mut self, id: TaskId, item: u32, fixed: bool, note: &str) -> Result<()> {
+        self.require_bundled_plugin(crate::REVIEW_PLUGIN)?;
         self.update(|state| {
             let finding = state.task_mut(id).ok_or(UserError::TaskNotFound)?.finding_mut(item)?;
             finding.reply = Some(FindingReply { fixed, note: note.trim().to_string(), at: now_secs() });
@@ -981,6 +1041,7 @@ impl Engine {
 
     /// 你对第 `item` 条的决定：同意不改，或者还是要改（交回写代码的 Agent 由界面发消息）。
     pub fn decide_finding(&mut self, id: TaskId, item: u32, decision: Decision) -> Result<()> {
+        self.require_bundled_plugin(crate::REVIEW_PLUGIN)?;
         self.update(|state| {
             let finding = state.task_mut(id).ok_or(UserError::TaskNotFound)?.finding_mut(item)?;
             finding.decision = Some(decision);
@@ -995,7 +1056,10 @@ impl Engine {
     /// 任务的审阅 Agent：这个任务上次叫的，没有就是上次在任何任务里叫的，再没有按配置默认。
     pub fn reviewer_of(&self, id: TaskId) -> Result<AgentKind> {
         let task = self.state.task(id).ok_or(UserError::TaskNotFound)?;
-        Ok(task.reviewer.clone().or_else(|| self.last_reviewer.clone()).unwrap_or_else(|| self.config.reviewer.clone()))
+        Ok(self.preferred_agent(
+            task.reviewer.as_ref().or(self.last_reviewer.as_ref()).unwrap_or(&self.config.reviewer),
+            true,
+        ))
     }
 
     /// 叫 `kind` 来审阅任务的改动，并记下这次的选择（这个任务和以后的新任务都先用它）。
@@ -1007,11 +1071,13 @@ impl Engine {
 
     /// 没选过审阅 Agent 的任务用谁：上次叫的，没有就按配置。
     pub fn default_reviewer(&self) -> AgentKind {
-        self.last_reviewer.clone().unwrap_or_else(|| self.config.reviewer.clone())
+        self.preferred_agent(self.last_reviewer.as_ref().unwrap_or(&self.config.reviewer), true)
     }
 
     /// 设置里选的默认审阅 Agent（和叫它审阅一次一样记下来）。
     pub fn set_default_reviewer(&mut self, kind: AgentKind) -> Result<()> {
+        self.require_bundled_plugin(crate::REVIEW_PLUGIN)?;
+        self.available_agent(&kind)?;
         if self.last_reviewer.as_ref() != Some(&kind) {
             let path = self.paths.settings_file();
             let mut settings = Settings::load(&path)?;
@@ -1169,13 +1235,20 @@ impl Engine {
 
     /// 启动进程。`fresh` 为真时不恢复会话，重新带上需求。
     pub(crate) fn spawn(&mut self, key: AgentKey, fresh: bool) -> Result<()> {
+        self.require_task_plugin(key.task)?;
         self.check_open(key.task)?;
+        let spec = self.state.task(key.task).and_then(|task| task.agent(key.agent)).cloned();
+        if let Some(agent) = &spec {
+            self.available_agent(&agent.kind)?;
+        }
+        if spec.as_ref().is_some_and(|agent| agent.role == AgentRole::Reviewer) {
+            self.require_bundled_plugin(crate::REVIEW_PLUGIN)?;
+        }
         if self.runs_in_chat(key) {
             return self.spawn_chat(key, fresh);
         }
         self.chats.remove(&key);
         // 启动过的接着上次的会话；恢复不了的（不知道会话编号，插件又不能"恢复最近一次"）带着需求重新开始。
-        let spec = self.state.task(key.task).and_then(|t| t.agent(key.agent)).cloned();
         let resumable =
             spec.as_ref().is_some_and(|a| self.plugin_of(key).is_ok_and(|p| p.can_resume(a.session.as_deref())));
         let resumed = !fresh && resumable && spec.as_ref().is_some_and(|a| a.launched);
@@ -1362,24 +1435,32 @@ impl Engine {
     /// 写给模型看的，用英文。
     pub(crate) fn instructions(&self, task: TaskId) -> Option<String> {
         self.cli_dir.as_ref()?;
-        Some(format!(
-            "You are running inside Duolo, as task #{task}. When the user asks for a scheduled or recurring job \
-             (every morning, every Monday, hourly...), create a Duolo automation instead of using any other scheduler: \
-             `duolo automation add --cron \"<5-field cron, local time>\" \"<what to do each time>\"` starts a new task \
-             in this project on each run; add `--here` to send it into this task instead, or `--no-project` when the \
-             job is not about this project. For database access use `duolo db list` and `duolo db --help`. Only connections granted to this task are available. Manage automations with `duolo automation ls|run|pause|resume|rm <id>`; they run \
-             while the Duolo app is open and the user sees them on its Automations page. See `duolo automation add --help`."
-        ))
-        .map(|common| {
-            let automation = self.state.task(task).and_then(|t| t.automation).and_then(|id| self.state.automation(id));
-            match (self.state.bot == Some(task), automation) {
-                (true, _) => format!("{common}\n\n{}", crate::dispatch::bot_instructions(&self.reply_language)),
-                (false, Some(a)) => {
-                    format!("{common}\n\n{}", crate::automation::report_instructions(&a.name, &self.reply_language))
-                }
-                (false, None) => common,
-            }
-        })
+        let automations = self.bundled_enabled(crate::automation::PLUGIN_ID);
+        let mut instructions = format!("You are running inside Duolo, as task #{task}.");
+        if automations {
+            instructions.push_str(" When the user asks for a scheduled or recurring job, create a Duolo automation: \
+                `duolo automation add --cron \"<5-field cron, local time>\" \"<what to do each time>\"` starts a new task in \
+                this project on each run; add `--here` to send it into this task or `--no-project` for a job outside \
+                a project. Manage automations with `duolo automation ls|run|pause|resume|rm <id>`. They run while \
+                the Duolo app is open. See `duolo automation add --help`.");
+        }
+        if self.bundled_enabled(duolo_core::database::PLUGIN_ID) {
+            instructions.push_str(" For database access use `duolo db list` and `duolo db --help`. Only connections granted to this task are available.");
+        }
+        if self.state.bot == Some(task) && self.bundled_enabled(crate::dispatch::PLUGIN_ID) {
+            instructions.push_str("\n\n");
+            instructions.push_str(&crate::dispatch::bot_instructions(&self.reply_language, automations));
+        } else if let Some(a) = self
+            .state
+            .task(task)
+            .and_then(|t| t.automation)
+            .and_then(|id| self.state.automation(id))
+            .filter(|_| automations)
+        {
+            instructions.push_str("\n\n");
+            instructions.push_str(&crate::automation::report_instructions(&a.name, &self.reply_language));
+        }
+        Some(instructions)
     }
 
     /// 交给 Agent 的 PATH：放 `duolo` 命令的目录在前，后面是 Duolo 自己找命令的目录（见 `process::search_path`）。
@@ -1883,8 +1964,11 @@ pub(crate) mod tests {
         let open = |config: &str| {
             let dir = tempfile::tempdir().unwrap();
             std::fs::write(dir.path().join("config.toml"), config).unwrap();
-            let engine = Engine::open(Paths::at(dir.path())).unwrap();
-            engine.namer().map(|c| c.argv)
+            let mut engine = Engine::open(Paths::at(dir.path())).unwrap();
+            let configured = engine.namer().map(|c| c.argv);
+            engine.set_bundled_plugins(|id| id != crate::naming::PLUGIN_ID);
+            assert!(engine.namer().is_none());
+            configured
         };
         // 别的内置 Agent 本机装没装都不影响结果。
         let fake = "[agents.claude]\ncommand = \"git\"\n[agents.codex]\ncommand = \"duolo-no-such-command\"\n\
@@ -1895,6 +1979,32 @@ pub(crate) mod tests {
         assert_eq!(open(&format!("namer = []\n{fake}")), None, "写成空的就是不用");
         let none = fake.replace("\"git\"", "\"duolo-no-such-command\"");
         assert_eq!(open(&none), None);
+    }
+
+    #[test]
+    fn disabled_review_rejects_new_jobs_and_preserves_the_task() {
+        let (_dir, mut engine, project) = engine_with_repo();
+        let id = engine.create_task(&project, "Export orders as CSV").unwrap();
+        let before = engine.state().task(id).unwrap().clone();
+        engine.set_bundled_plugins(|plugin| plugin != crate::REVIEW_PLUGIN);
+        let expected = UserError::PluginUnavailable { plugin: crate::REVIEW_PLUGIN.into() };
+        for error in [
+            engine.start_reviewer(id).unwrap_err(),
+            engine.start_review_for(id, None).unwrap_err(),
+            engine.review_with(id, AgentKind("other".into())).unwrap_err(),
+            engine.reply_finding(id, 1, true, "done").unwrap_err(),
+            engine.decide_finding(id, 1, Decision::Accepted).unwrap_err(),
+        ] {
+            assert_eq!(error.downcast_ref::<UserError>(), Some(&expected));
+        }
+        assert!(engine.review_started_at(id).is_none());
+        let after = engine.state().task(id).unwrap();
+        assert_eq!(after.agents.len(), before.agents.len());
+        assert_eq!(after.reviewer, before.reviewer);
+        assert_eq!(after.review, before.review);
+        engine.set_bundled_plugins(|plugin| plugin != "duolo.changes");
+        assert!(engine.bundled_enabled(crate::REVIEW_PLUGIN));
+        assert!(!engine.bundled_enabled("duolo.changes"));
     }
 
     #[test]
@@ -2177,6 +2287,22 @@ pub(crate) mod tests {
         let opts = TaskOptions { branch: Some("fix/login".into()), ..opts };
         let id = engine.create_task_with(&project, "Login loops (#12)", &opts).unwrap();
         assert_eq!(engine.state().task(id).unwrap().branch, "fix/login");
+
+        engine.set_bundled_plugins(|id| id != crate::issues::PLUGIN_ID && id != crate::naming::PLUGIN_ID);
+        let denied = engine.create_task_with(&project, "Another import", &opts).unwrap_err();
+        assert_eq!(
+            denied.downcast_ref::<UserError>(),
+            Some(&UserError::PluginUnavailable { plugin: crate::issues::PLUGIN_ID.into() })
+        );
+        assert_eq!(engine.state().task(id).unwrap().issue.as_ref(), Some(&issue));
+        let manual = TaskOptions {
+            branch: Some("docs/manual".into()),
+            title: Some("Manual title".into()),
+            ..Default::default()
+        };
+        let task = engine.create_task_with(&project, "Write documentation", &manual).unwrap();
+        assert_eq!(engine.state().task(task).unwrap().branch, "docs/manual");
+        assert_eq!(engine.state().task(task).unwrap().title, "Manual title");
     }
 
     #[test]

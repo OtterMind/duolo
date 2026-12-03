@@ -3,14 +3,15 @@ import { describe, expect, it } from "vitest";
 import {
   adjustable,
   arrange,
-  BUILTIN,
+  BUILTIN as CORE,
   defaultOrder,
   isPluginEntry,
   move,
   NO_PREFS,
+  overflowIds,
   pluginEntries,
   pluginMenu,
-  registered,
+  registered as fromHost,
   toggleHidden,
   visible,
   type ToolbarEntry,
@@ -18,6 +19,20 @@ import {
 } from "./toolbar";
 import type { TaskAction } from "./api";
 import { When, type WhenContext } from "./when";
+
+/** Native panel actions as returned by the host. The Rust tests verify the bundled manifests. */
+const nativeActions: TaskAction[] = [
+  { id: "database", group: "agent", order: 30, when: "task.databases > 0", native: "database" },
+  { id: "review", group: "git", order: 10, when: "!task.inPlace", native: "review" },
+  { id: "changes", group: "git", order: 20, when: "!task.inPlace", native: "changes" },
+  { id: "shell", group: "view", order: 20, when: null, native: "terminal" },
+].map(({ id, group, order, when, native }) => ({
+  id, plugin: `duolo.${native}`, action: id, pluginName: native,
+  title: id, group: group as TaskAction["group"], order, when, icon: null, iconSvg: null, menu: false, command: "",
+  panel: { id: native, native: native as NonNullable<TaskAction["panel"]>["native"], title: native, blocks: [] },
+}));
+const registered = (actions: TaskAction[]) => fromHost([...nativeActions, ...actions]);
+const BUILTIN = registered([]);
 
 /** A writer agent in a terminal, in a git task, shown on its own (not split). */
 const NORMAL: WhenContext = {
@@ -190,8 +205,8 @@ describe("plugin buttons", () => {
     const entries = registered(actions);
     expect(entries.slice(0, BUILTIN.length)).toEqual(BUILTIN);
     expect(ids(pluginEntries(actions))).toEqual([OPEN, TESTS]);
-    expect(entries.filter(isPluginEntry).map((e) => e.action.command)).toEqual(["open", "open"]);
-    expect(BUILTIN.some(isPluginEntry)).toBe(false);
+    expect(entries.filter(isPluginEntry).filter((e) => e.action.plugin === "acme.editor").map((e) => e.action.command)).toEqual(["open", "open"]);
+    expect(CORE.some(isPluginEntry)).toBe(false);
     expect(ids(visible(entries, NORMAL, NO_PREFS))).toEqual([
       "agent.permission",
       "agent.surface",
@@ -247,4 +262,10 @@ describe("plugin buttons", () => {
     expect(pluginMenu(actions, NORMAL).map((a) => a.action)).toEqual(["always", "git-only"]);
     expect(pluginMenu(actions, { ...NORMAL, "task.inPlace": true }).map((a) => a.action)).toEqual(["always"]);
   });
+});
+
+it("keeps fixed layout controls and restores every action on expansion", () => {
+  const items = ["one", "two", "zoom", "three"].map((id) => ({ id, fixed: id === "zoom", width: 24 }));
+  expect(overflowIds(items, 62, 6)).toEqual(["two", "three"]);
+  expect(overflowIds(items, 120, 6)).toEqual([]);
 });

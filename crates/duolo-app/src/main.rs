@@ -10,11 +10,14 @@ mod alerts;
 mod commands;
 mod database;
 mod fnkey;
+#[path = "../../../plugins/duolo.monitor/sample.rs"]
+mod monitor;
 mod phone;
 mod phone_theme;
 mod platform;
 mod plugin_files;
 mod plugins;
+mod quota_events;
 mod setup;
 #[cfg(unix)]
 mod shell_env;
@@ -52,6 +55,7 @@ pub struct AppState {
     engine: Mutex<Engine>,
     database_history: database::History,
     recorder: Mutex<Option<Recorder>>,
+    voice_cancel: Mutex<Option<Arc<AtomicBool>>>,
     /// 等界面来取的"打开项目"请求。
     open_request: Mutex<Option<String>>,
     /// 界面收到了这次退出请求。
@@ -81,6 +85,7 @@ impl AppState {
             engine: Mutex::new(engine),
             database_history: Default::default(),
             recorder: Mutex::new(None),
+            voice_cancel: Mutex::new(None),
             open_request: Mutex::new(open_request),
             quit_seen: AtomicBool::new(false),
             asking_quit: AtomicBool::new(false),
@@ -176,8 +181,9 @@ fn main() {
         }
         engine.set_hook_program(exe);
     }
-    let plugin_files = std::sync::Arc::new(plugin_files::PluginFiles::new(engine.paths().clone()));
-    phone_theme::refresh(engine.paths());
+    let safe = plugins::safe_mode(std::env::args());
+    let plugin_files = std::sync::Arc::new(plugin_files::PluginFiles::new(engine.paths().clone(), safe));
+    phone_theme::refresh(engine.paths(), &duolo_plugin_host::Registry::for_mode(engine.paths(), safe));
     let state =
         AppState::new(engine, path_arg(std::env::args().skip(1), None).inspect(|p| eprintln!("open request: {p}")));
 
@@ -229,6 +235,7 @@ fn main() {
             first_launch_size(app);
             start_link(app.handle());
             plugins::start(app.handle());
+            quota_events::start(app.handle().clone());
             let handle = app.handle().clone();
             platform::init_notifications(move |task| alerts::open_task(&handle, task));
             spawn_snapshot_loop(app.handle().clone());
@@ -279,6 +286,7 @@ fn main() {
             commands::appearance,
             commands::set_appearance,
             commands::plugins,
+            commands::monitor_sample,
             commands::usage_meter_enabled,
             commands::plugin_enable,
             commands::plugin_install_node,
@@ -355,6 +363,7 @@ fn main() {
             commands::set_auto_switch_account,
             commands::account_usage,
             commands::agent_usage,
+            commands::reported_usage,
             commands::diff_stat,
             commands::task_changes,
             commands::file_diff,
@@ -549,7 +558,7 @@ fn spawn_snapshot_loop(app: AppHandle) {
                     .filter(|(link, _)| link.wants_updates())
                     .map(|(_, host)| host.overview(&mut engine, &snapshot));
                 // 任务在等你、做完了（规则见 `duolo_engine::notify`）：电脑上弹系统通知，手机上推送。
-                let due = state.alerts.observe(&snapshot);
+                let due = state.alerts.observe(&snapshot, engine.bundled_enabled(duolo_engine::notify::PLUGIN_ID));
                 let pushes = match link {
                     Some((link, _)) if !due.is_empty() && link.has_phones() => {
                         phone::notices(&mut engine, &snapshot, &due)
@@ -567,8 +576,9 @@ fn spawn_snapshot_loop(app: AppHandle) {
             if held.elapsed() > SLOW_SNAPSHOT {
                 eprintln!("snapshot: held the engine for {:?}", held.elapsed());
             }
-            state.alerts.show(&app, &snapshot, &due);
-            if let Some((link, _)) = link {
+            let reminders = state.engine().bundled_enabled(duolo_engine::notify::PLUGIN_ID);
+            state.alerts.show(&app, &snapshot, &due, reminders);
+            if let Some((link, _)) = link.filter(|_| reminders) {
                 link.notify(pushes);
             }
             // 任务的事件流（对话、工具调用、状态、等你选……），手机端也用它。
@@ -612,6 +622,19 @@ fn spawn_automation_loop(app: AppHandle) {
     });
 }
 
+#[cfg(target_os = "macos")]
+fn update_native_menu_item(app: &AppHandle, menu_id: &'static str, item_id: &'static str, enabled: bool) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let Some(submenu) = handle.menu().and_then(|menu| menu.get(menu_id)) else { return };
+        if let Some(item) = submenu.as_submenu().and_then(|menu| menu.get(item_id)) {
+            if let Some(item) = item.as_menuitem() {
+                let _ = item.set_enabled(enabled);
+            }
+        }
+    });
+}
+
 /// 应用菜单（只在 macOS 上用），文案按 `locale` 显示。
 /// 自定义项的 id 以 `duolo:` 开头，点击后转发给界面处理，快捷键也在这里注册。
 #[cfg(target_os = "macos")]
@@ -632,8 +655,9 @@ fn build_menu(app: &AppHandle, locale: &str) -> tauri::Result<Menu<tauri::Wry>> 
             &item("quit", &t("menu.quit"), "CmdOrCtrl+Q")?,
         ],
     )?;
-    let task_menu = Submenu::with_items(
+    let task_menu = Submenu::with_id_and_items(
         app,
+        "duolo-task-menu",
         t("menu.task"),
         true,
         &[
@@ -648,8 +672,9 @@ fn build_menu(app: &AppHandle, locale: &str) -> tauri::Result<Menu<tauri::Wry>> 
             &item("close-task", &t("menu.closeTask"), "CmdOrCtrl+Shift+W")?,
         ],
     )?;
-    let edit_menu = Submenu::with_items(
+    let edit_menu = Submenu::with_id_and_items(
         app,
+        "duolo-edit-menu",
         t("menu.edit"),
         true,
         &[
@@ -681,7 +706,23 @@ fn build_menu(app: &AppHandle, locale: &str) -> tauri::Result<Menu<tauri::Wry>> 
 pub fn apply_locale(app: &AppHandle, locale: &str) -> tauri::Result<()> {
     duolo_core::i18n::set_locale(locale);
     #[cfg(target_os = "macos")]
-    app.set_menu(build_menu(app, locale)?)?;
+    {
+        app.set_menu(build_menu(app, locale)?)?;
+        if let Some(host) = app.state::<AppState>().plugins.get() {
+            update_native_menu_item(
+                app,
+                "duolo-task-menu",
+                "duolo:review",
+                host.bundled_enabled(duolo_engine::REVIEW_PLUGIN),
+            );
+            update_native_menu_item(
+                app,
+                "duolo-edit-menu",
+                "duolo:voice",
+                host.bundled_enabled(duolo_voice::PLUGIN_ID),
+            );
+        }
+    }
     let state = app.state::<AppState>();
     state.engine().set_reply_language(duolo_core::i18n::language_name(locale));
     if let Some(host) = state.plugins.get() {

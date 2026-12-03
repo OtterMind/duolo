@@ -222,6 +222,10 @@ class VoiceSession(private val app: Application, private val http: OkHttpClient)
         }
     }
 
+    fun disable() {
+        if (visible) end()
+    }
+
     fun keepListening() {
         handsFree = true
         target = Target.Send
@@ -299,6 +303,7 @@ class VoiceSession(private val app: Application, private val http: OkHttpClient)
 @Composable
 fun VoiceButton(modifier: Modifier = Modifier, prominent: Boolean = false, done: (text: String, edit: Boolean) -> Unit) {
     val model = LocalModel.current
+    if (model.overview?.voice?.disabled == true) return
     val voice = model.voice
     val haptics = LocalHapticFeedback.current
     val onDone by rememberUpdatedState(done)

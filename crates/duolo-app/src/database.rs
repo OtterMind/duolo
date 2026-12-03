@@ -55,6 +55,7 @@ fn password(c: &Connection) -> Result<String> {
 }
 
 pub fn add(state: &AppState, project: ProjectId, name: String, target: Target, password: String) -> Result<String> {
+    state.engine().require_bundled_plugin(duolo_core::database::PLUGIN_ID)?;
     let name = match name.trim() {
         "" => default_name(&target),
         name => name.to_owned(),
@@ -443,6 +444,12 @@ args = ["-c", 'printf %s "$DUOLO_DB_SESSION" > session; exec cat', "agent"]
             let data: Value = serde_json::from_str(reply["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
             assert_eq!(data["rows"], json!([["42"]]));
         }
+        engine.lock().unwrap().set_bundled_plugins(|id| id != duolo_core::database::PLUGIN_ID);
+        assert!(matches!(request(None), Reply::Error(message) if message.contains(duolo_core::database::PLUGIN_ID)));
+        assert!(engine.lock().unwrap().remove_database(&project, &id).is_err());
+        assert!(engine.lock().unwrap().database_default(&project, &id, Some(Access::Write)).is_err());
+        engine.lock().unwrap().set_bundled_plugins(|_| true);
+        assert!(matches!(request(None), Reply::Data(v) if v[0]["id"] == id && v[0]["access"] == "read"));
         engine.lock().unwrap().stop_agent(key);
     }
 }

@@ -1,0 +1,10 @@
+schema = 1
+id = "duolo.puzzle"
+name = "%widgets.puzzle%"
+version = "1.0.0"
+execution = "data"
+
+[[contributes.widgets]]
+id = "puzzle"
+label = "%widgets.puzzle%"
+native = "puzzle"

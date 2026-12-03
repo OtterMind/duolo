@@ -24,6 +24,8 @@ fn main() {
         LocaleChangedParams,
         EventsSinceParams,
         ExecuteParams,
+        TerminalOpenParams,
+        TerminalWriteParams,
         StorageKey,
         StorageSetParams,
         StorageValue,

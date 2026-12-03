@@ -180,9 +180,11 @@ fun NewTaskScreen(initial: String, close: () -> Unit) {
     LaunchedEffect(Unit) { if (initial.isEmpty()) focus.requestFocus() }
 
     val chosen = overview?.projects?.firstOrNull { it.id == project } ?: model.defaultProject
-    val writerKind = writer ?: overview?.writer.orEmpty()
-    val reviewerKind = reviewer ?: overview?.reviewer.orEmpty()
-    val ready = prompt.isNotBlank() && !sending && chosen != null
+    val selectedWriter = writer?.takeIf { kind -> overview?.agents?.any { it.kind == kind } == true }
+    val selectedReviewer = reviewer?.takeIf { kind -> overview?.agents?.any { it.kind == kind } == true }
+    val writerKind = selectedWriter ?: overview?.writer.orEmpty()
+    val reviewerKind = selectedReviewer ?: overview?.reviewer.orEmpty()
+    val ready = prompt.isNotBlank() && !sending && chosen != null && writerKind.isNotEmpty()
 
     Column(Modifier.fillMaxSize().background(palette.bg).statusBarsPadding().imePadding().navigationBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 16.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -191,7 +193,7 @@ fun NewTaskScreen(initial: String, close: () -> Unit) {
             Box(
                 Modifier.defaultMinSize(minHeight = 44.dp).clip(RoundedCornerShape(22.dp)).background(palette.green).clickable(ready, role = Role.Button) {
                     sending = true
-                    model.submit(Command.CreateTask(chosen!!.id, prompt.trim(), base = base, writer = writer, reviewer = reviewer)) { ok ->
+                    model.submit(Command.CreateTask(chosen!!.id, prompt.trim(), base = base, writer = selectedWriter, reviewer = selectedReviewer.takeUnless { overview?.reviewsDisabled == true })) { ok ->
                         sending = false
                         if (ok) {
                             // 只看一个项目时换到新任务的项目，看全部时不动。
@@ -219,7 +221,7 @@ fun NewTaskScreen(initial: String, close: () -> Unit) {
                 ) {
                     Label(
                         t(
-                            "mobile.new.summary", "project" to chosen?.name.orEmpty(), "writer" to model.agentName(writerKind),
+                            if (overview?.reviewsDisabled == true) "mobile.new.writerSummary" else "mobile.new.summary", "project" to chosen?.name.orEmpty(), "writer" to model.agentName(writerKind),
                             "reviewer" to model.agentName(reviewerKind),
                         ),
                         Modifier.weight(1f, fill = false), size = 14.sp, color = palette.muted,
@@ -237,7 +239,9 @@ fun NewTaskScreen(initial: String, close: () -> Unit) {
                 }
                 Choice(t("newTask.baseBranch"), base ?: chosen?.branch.orEmpty(), chosen?.branches.orEmpty().map { it to it }) { base = it }
                 Choice(t("newTask.writerTitle"), model.agentName(writerKind), agents) { writer = it }
-                Choice(t("newTask.reviewerTitle"), model.agentName(reviewerKind), agents) { reviewer = it }
+                if (overview?.reviewsDisabled != true) {
+                    Choice(t("newTask.reviewerTitle"), model.agentName(reviewerKind), agents) { reviewer = it }
+                }
             }
             if (!model.computerOnline) Label(t("mobile.new.queued"), Modifier.padding(top = 8.dp), size = 14.sp, color = palette.muted)
         }
@@ -315,10 +319,12 @@ fun Menu(open: Boolean, close: () -> Unit, addComputer: () -> Unit, settings: ()
                 }
             }
             // 定时任务：有要你看的（自动暂停、最近一次有问题）时在右边标出来。
-            val flagged = model.overview?.automations.orEmpty().count { it.needsLook }
-            MenuItem(R.drawable.ic_clock, t("automation.title"), if (flagged > 0) t("sidebar.needsYou", "count" to flagged) to palette.wait else null) {
-                close()
-                automations()
+            if (model.overview?.automationsDisabled != true) {
+                val flagged = model.overview?.automations.orEmpty().count { it.needsLook }
+                MenuItem(R.drawable.ic_clock, t("automation.title"), if (flagged > 0) t("sidebar.needsYou", "count" to flagged) to palette.wait else null) {
+                    close()
+                    automations()
+                }
             }
             MenuItem(R.drawable.ic_gear, t("settings.title")) {
                 close()
@@ -385,6 +391,10 @@ private val AutomationRunOverview.color: Color
 @Composable
 fun AutomationsScreen(close: () -> Unit, open: (Long) -> Unit) {
     val model = LocalModel.current
+    if (model.overview?.automationsDisabled == true) {
+        LaunchedEffect(Unit) { close() }
+        return
+    }
     val t = model.t
     val automations = model.overview?.automations.orEmpty()
     Column(Modifier.fillMaxSize().background(palette.bg).statusBarsPadding().navigationBarsPadding()) {

@@ -1,3 +1,4 @@
+import { useBundledPlugin } from "./bundledPlugins";
 // 语音输入。
 //
 // - 按住 Fn 说话，松开把文字插入输入框（不发送）；按住 Fn 再点空格锁定，松手继续录，再按一次 Fn 结束。
@@ -38,6 +39,7 @@ export interface Inserted {
 }
 
 export interface Voice {
+  enabled: boolean;
   phase: VoicePhase;
   /** 正在录的这段文字要插到哪种地方。 */
   targetKind: VoiceTarget["kind"] | null;
@@ -86,6 +88,10 @@ const LEVELS = 24;
 const INSERTED_MS = 5000;
 
 export function useVoice(opts: Options): Voice {
+  const enabled = useBundledPlugin("duolo.voice");
+  const active = useRef(enabled);
+  active.current = enabled;
+  const generation = useRef(0);
   const [phase, setPhase] = useState<VoicePhase>({ kind: "idle" });
   const [heard, setHeard] = useState("");
   const [levels, setLevels] = useState<number[]>([]);
@@ -101,8 +107,9 @@ export function useVoice(opts: Options): Voice {
   insertedRef.current = inserted;
 
   const start = useCallback(async (locked: boolean) => {
+    const session = generation.current;
     const { ready, target, onError, onNoTarget } = optsRef.current;
-    if (phaseRef.current.kind !== "idle") return;
+    if (!active.current || phaseRef.current.kind !== "idle") return;
     if (!ready) return onError({ code: "voiceNotConfigured" });
     const to = target();
     if (!to) return onNoTarget();
@@ -119,6 +126,7 @@ export function useVoice(opts: Options): Voice {
       const { context } = optsRef.current;
       await api.voiceStart(to.kind === "agent" ? to.ref.task : undefined, context.project);
     } catch (err) {
+      if (!active.current || generation.current !== session) return;
       phaseRef.current = { kind: "idle" };
       setPhase({ kind: "idle" });
       if (isPermission(err)) setNotice("permission");
@@ -127,13 +135,23 @@ export function useVoice(opts: Options): Voice {
   }, []);
 
   const cancel = useCallback(() => {
+    generation.current++;
     if (phaseRef.current.kind === "recording") void api.voiceCancel();
     phaseRef.current = { kind: "idle" };
     setPhase({ kind: "idle" });
     setNotice((n) => (n === "silent" ? null : n));
   }, []);
 
+  useEffect(() => {
+    if (!enabled) {
+      cancel();
+      setNotice(null);
+      setInserted(null);
+    }
+  }, [enabled, cancel]);
+
   const finish = useCallback((submit: boolean) => {
+    const session = generation.current;
     if (phaseRef.current.kind !== "recording") return;
     const { onError, onInserted } = optsRef.current;
     phaseRef.current = { kind: "processing" };
@@ -142,6 +160,7 @@ export function useVoice(opts: Options): Voice {
     api
       .voiceFinish()
       .then(async ({ raw, organized }) => {
+        if (!active.current || generation.current !== session) return;
         const to = targetRef.current;
         const text = (organized ?? raw).trim();
         if (!to || !text) return;
@@ -153,8 +172,13 @@ export function useVoice(opts: Options): Voice {
         }
         if (!submit) setInserted({ target: to, text, raw: raw.trim(), organized: organized != null });
       })
-      .catch((err) => (isPermission(err) ? setNotice("permission") : onError(err)))
+      .catch((err) => {
+        if (!active.current || generation.current !== session) return;
+        if (isPermission(err)) setNotice("permission");
+        else onError(err);
+      })
       .finally(() => {
+        if (generation.current !== session) return;
         phaseRef.current = { kind: "idle" };
         setPhase({ kind: "idle" });
       });
@@ -240,6 +264,7 @@ export function useVoice(opts: Options): Voice {
     let chord = false;
     let timer = 0;
     let downAt = 0;
+    if (!enabled) return;
     const unlisten = listen<string>("fn-key", ({ payload }) => {
       const p = phaseRef.current;
       switch (payload) {
@@ -277,14 +302,15 @@ export function useVoice(opts: Options): Voice {
       window.clearTimeout(timer);
       void unlisten.then((f) => f());
     };
-  }, [start, finish, toggle]);
+  }, [start, finish, toggle, enabled]);
 
   const dismissNotice = useCallback(() => setNotice(null), []);
 
   return {
     phase,
     targetKind,
-    ready: opts.ready,
+    enabled,
+    ready: enabled && opts.ready,
     heard,
     levels,
     notice,

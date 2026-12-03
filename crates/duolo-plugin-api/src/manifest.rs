@@ -1,7 +1,7 @@
 //! The manifest `duolo-plugin.toml` and the checks behind `duolo plugin check`.
 //!
 //! The format is strict on purpose: unknown fields are errors, so a typo is caught instead of silently
-//! ignored. Contribution points that exist in the design but not in this version (`widgets`, `panels`, …)
+//! ignored. Contribution points that exist in the design but not in this version (`notifiers`, …)
 //! are reserved: they may appear but must be empty, so adding them later is not a format change.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -136,31 +136,159 @@ macro_rules! contributes {
 
 contributes! {
     supported {
-        usage_sources: NativeAccountSpec => Data,
-        account_policies: NativeAccountSpec => Data,
-        sidebar_items: NativeAccountSpec => Data,
+        usage_sources: UsageSourceSpec => Data,
+        account_policies: NativeSpec => Data,
+        sidebar_items: NativeSpec => Data,
+        task_sources: NativeSpec => Data,
+        naming_providers: NativeSpec => Data,
+        agents: NativeSpec => Data,
         themes: ThemeSpec => Data,
         terminal_themes: TerminalThemeSpec => Data,
         sounds: SoundSpec => Data,
         commands: CommandSpec => Program,
         hooks: HookSpec => Program,
         schedules: ScheduleSpec => Program,
-        task_actions: ActionSpec => Program,
-        task_menu: ActionSpec => Program,
+        panels: PanelSpec => Data,
+        widgets: WidgetSpec => Data,
+        fonts: FontSpec => Data,
+        icon_themes: IconThemeSpec => Data,
+        styles: StyleSpec => Data,
+        task_actions: ActionSpec => Data,
+        task_menu: ActionSpec => Data,
     }
     reserved {
-        widgets, panels, wallpapers, task_sources, notifiers, mcp_servers, skills, agents,
-        prompts, reviewers, bot_tools, keybindings, icon_themes, fonts, styles, settings, connections,
+        wallpapers, notifiers, mcp_servers, skills,
+        prompts, reviewers, bot_tools, keybindings, settings, connections,
         mobile_cards, task_badges,
     }
 }
 
-/// A compiled account extension. The native implementation stays inside the host process.
+/// A font assigned to the interface or monospace text, including terminals.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct NativeAccountSpec {
+pub struct FontSpec {
+    pub target: FontTarget,
+    pub file: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FontTarget {
+    Interface,
+    Monospace,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IconThemeSpec {
+    /// Names from the public icon set mapped to SVG masks in the plugin directory.
+    pub icons: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StyleSpec {
+    pub part: String,
+    #[serde(default)]
+    pub radius: Option<u8>,
+    #[serde(default)]
+    pub font_size: Option<u8>,
+}
+
+/// A widget rendered by the host. Compiled widgets and declarative blocks share the same placement.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WidgetSpec {
+    pub id: String,
+    pub label: String,
+    #[serde(default)]
+    pub placement: WidgetPlacement,
+    #[serde(default)]
+    pub native: Option<WidgetNative>,
+    #[serde(default)]
+    pub blocks: Vec<PanelBlock>,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WidgetPlacement {
+    #[default]
+    #[serde(rename = "float")]
+    Float,
+    #[serde(rename = "dock:sidebar")]
+    Sidebar,
+    #[serde(rename = "dock:statusbar")]
+    StatusBar,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WidgetNative {
+    Monitor,
+    Music,
+    Puzzle,
+}
+
+/// A task panel. External panels use host-rendered text blocks. Native views are bundled only.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PanelSpec {
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub native: Option<String>,
+    #[serde(default)]
+    pub blocks: Vec<PanelBlock>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", content = "text", rename_all = "lowercase", deny_unknown_fields)]
+pub enum PanelBlock {
+    Heading(String),
+    Text(String),
+    Code(String),
+}
+
+impl PanelBlock {
+    pub fn text(&self) -> &str {
+        match self {
+            Self::Heading(s) | Self::Text(s) | Self::Code(s) => s,
+        }
+    }
+
+    pub fn localized(&self, text: String) -> Self {
+        match self {
+            Self::Heading(_) => Self::Heading(text),
+            Self::Text(_) => Self::Text(text),
+            Self::Code(_) => Self::Code(text),
+        }
+    }
+}
+
+/// A contribution implemented by a compiled plugin in the host process.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NativeSpec {
     pub native: String,
 }
+
+/// A native source is reserved to the bundled host. Program sources report their own numeric windows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum UsageSourceSpec {
+    Native(NativeSpec),
+    Reported(ReportedSource),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReportedSource {
+    pub id: String,
+    pub title: String,
+    pub command: String,
+}
+
+/// Existing account manifests use the same native identifier format.
+pub type NativeAccountSpec = NativeSpec;
 
 /// A theme: the color table plus, optionally, terminal colors and a wallpaper.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -260,7 +388,7 @@ pub struct ActionSpec {
     pub group: String,
     #[serde(default = "default_order")]
     pub order: i32,
-    /// `command:<id>` in this version; `panel:<id>` and `widget:<id>` come with panels and widgets.
+    /// A local command or panel, prefixed with `command:` or `panel:`.
     pub action: String,
     #[serde(default)]
     pub shortcut: Option<String>,
@@ -321,7 +449,7 @@ pub const ICONS: &[&str] = &[
     "zap",
 ];
 
-/// Event types a plugin can subscribe to: the `type` of [`crate::EventKind`].
+/// Event types for task history and live account quota observations.
 pub const EVENTS: &[&str] = &[
     "task_created",
     "task_renamed",
@@ -336,6 +464,10 @@ pub const EVENTS: &[&str] = &[
     "review_started",
     "review_finished",
     "diff",
+    "quota_changed",
+    "quota_warning",
+    "quota_limit",
+    "quota_reset",
 ];
 
 /// Kinds of files a plugin may ship, by extension, and how large each may be.
@@ -344,6 +476,7 @@ enum Asset {
     Image,
     Video,
     Sound,
+    Font,
     Icon,
 }
 
@@ -353,6 +486,7 @@ impl Asset {
             Self::Image => &["webp", "png", "jpg", "jpeg", "gif", "avif"],
             Self::Video => &["mp4", "webm"],
             Self::Sound => &["ogg", "mp3", "wav", "m4a"],
+            Self::Font => &["woff2", "woff"],
             Self::Icon => &["svg"],
         }
     }
@@ -362,6 +496,7 @@ impl Asset {
             Self::Image => 10 << 20,
             Self::Video => 30 << 20,
             Self::Sound => 2 << 20,
+            Self::Font => 4 << 20,
             Self::Icon => 64 << 10,
         }
     }
@@ -470,9 +605,21 @@ impl Validator<'_> {
             self.error(Code::Reserved, &[("point", &point)]);
         }
         for (point, needed) in m.contributes.used() {
-            if self.dir.is_some() && matches!(point, "usage_sources" | "account_policies" | "sidebar_items") {
+            let native = match point {
+                "usage_sources" => m.contributes.usage_sources.iter().any(|s| matches!(s, UsageSourceSpec::Native(_))),
+                "account_policies" | "sidebar_items" | "task_sources" | "naming_providers" | "agents" => true,
+                _ => false,
+            };
+            if self.dir.is_some() && native {
                 self.error(Code::Reserved, &[("point", &point)]);
             }
+            let actions = match point {
+                "task_actions" => &m.contributes.task_actions[..],
+                "task_menu" => &m.contributes.task_menu[..],
+                _ => &[],
+            };
+            let needed =
+                if actions.iter().any(|a| a.action.starts_with("command:")) { Execution::Program } else { needed };
             if needed > m.execution {
                 self.error(
                     Code::Execution,
@@ -491,7 +638,12 @@ impl Validator<'_> {
             self.error(Code::CapabilityData, &[]);
         }
         let c = &m.contributes;
-        let needs: [(bool, &str, Capability); 2] = [
+        let needs: [(bool, &str, Capability); 3] = [
+            (
+                c.usage_sources.iter().any(|s| matches!(s, UsageSourceSpec::Reported(_))),
+                "usage_sources",
+                Capability::UsageProvide,
+            ),
             (!c.hooks.is_empty(), "hooks", Capability::HooksTransform),
             (!c.schedules.is_empty(), "schedules", Capability::Schedule),
         ];
@@ -505,6 +657,73 @@ impl Validator<'_> {
     fn contributions(&mut self) {
         let m = self.manifest;
         let c = &m.contributes;
+        let sources: Vec<_> = c
+            .usage_sources
+            .iter()
+            .filter_map(|spec| match spec {
+                UsageSourceSpec::Reported(source) => Some(source),
+                _ => None,
+            })
+            .collect();
+        self.unique("usage_sources", sources.iter().map(|source| &source.id));
+        for source in sources {
+            if !c.commands.iter().any(|cmd| cmd.id == source.command) {
+                self.error(Code::Value, &[("field", &"usage_sources.command"), ("value", &source.command)]);
+            }
+        }
+        for font in &c.fonts {
+            self.asset(&font.file, Asset::Font);
+        }
+        for theme in &c.icon_themes {
+            for (name, file) in &theme.icons {
+                if !ICONS.contains(&name.as_str()) {
+                    self.error(Code::Value, &[("field", &"icon_themes.icons"), ("value", name)]);
+                }
+                self.asset(file, Asset::Icon);
+            }
+        }
+        for style in &c.styles {
+            if !["sidebar", "task-row", "toolbar", "composer", "terminal"].contains(&style.part.as_str())
+                || style.radius.is_some_and(|r| r > 24)
+                || style.font_size.is_some_and(|n| !(10..=24).contains(&n))
+                || (style.radius.is_none() && style.font_size.is_none())
+            {
+                self.error(Code::Value, &[("field", &"styles"), ("value", &style.part)]);
+            }
+        }
+        self.unique("widgets", c.widgets.iter().map(|widget| &widget.id));
+        for widget in &c.widgets {
+            if widget.native.is_some() && self.dir.is_some() {
+                self.error(Code::Reserved, &[("point", &"widgets.native")]);
+            }
+            if widget.native.is_some() != widget.blocks.is_empty() || widget.blocks.len() > 128 {
+                self.error(Code::Value, &[("field", &"widgets.blocks"), ("value", &widget.id)]);
+            }
+        }
+        for (point, specs, known) in [
+            ("task_sources", &c.task_sources, "github_issues"),
+            ("naming_providers", &c.naming_providers, "branch_names"),
+        ] {
+            for spec in specs {
+                if spec.native != known {
+                    self.error(Code::Value, &[("field", &point), ("value", &spec.native)]);
+                }
+            }
+        }
+        self.unique("panels", c.panels.iter().map(|p| &p.id));
+        for panel in &c.panels {
+            if let Some(native) = &panel.native {
+                if !matches!(native.as_str(), "terminal" | "changes" | "review" | "database") {
+                    self.error(Code::Value, &[("field", &"panels.native"), ("value", native)]);
+                }
+            }
+            if panel.native.is_some() && self.dir.is_some() {
+                self.error(Code::Reserved, &[("point", &"panels.native")]);
+            }
+            if panel.native.is_some() != panel.blocks.is_empty() || panel.blocks.len() > 128 {
+                self.error(Code::Value, &[("field", &"panels.blocks"), ("value", &panel.id)]);
+            }
+        }
         self.unique("themes", c.themes.iter().map(|t| &t.id));
         self.unique("terminal_themes", c.terminal_themes.iter().map(|t| &t.id));
         self.unique("commands", c.commands.iter().map(|t| &t.id));
@@ -549,6 +768,13 @@ impl Validator<'_> {
                 Some(("hook", name)) => hook::ALL.contains(&name),
                 _ => false,
             };
+            if entry
+                .strip_prefix("event:")
+                .is_some_and(|name| crate::protocol::QuotaKind::ALL.iter().any(|k| k.name() == name))
+                && !m.capabilities.contains(&Capability::UsageRead)
+            {
+                self.error(Code::CapabilityMissing, &[("what", entry), ("capability", &"usage:read")]);
+            }
             if !known {
                 self.error(Code::Activation, &[("value", entry)]);
             }
@@ -602,8 +828,13 @@ impl Validator<'_> {
         if !GROUPS.contains(&spec.group.as_str()) {
             self.error(Code::Group, &[("id", &spec.id), ("group", &spec.group)]);
         }
-        let target = spec.action.strip_prefix("command:");
-        if !target.is_some_and(|id| commands.contains(id)) {
+        let valid = match spec.action.split_once(':') {
+            Some(("command", id)) => commands.contains(id),
+            Some(("widget", id)) => self.manifest.contributes.widgets.iter().any(|w| w.id == id),
+            Some(("panel", id)) => self.manifest.contributes.panels.iter().any(|p| p.id == id),
+            _ => false,
+        };
+        if !valid {
             self.error(Code::Action, &[("id", &spec.id), ("action", &spec.action)]);
         }
     }
@@ -643,9 +874,16 @@ impl Validator<'_> {
             .iter()
             .chain(c.themes.iter().map(|t| &t.label))
             .chain(c.terminal_themes.iter().map(|t| &t.label))
+            .chain(c.panels.iter().map(|p| &p.title))
+            .chain(c.widgets.iter().map(|w| &w.label))
             .chain(c.commands.iter().map(|t| &t.title))
             .chain(c.task_actions.iter().chain(&c.task_menu).map(|t| &t.title));
-        let keys: BTreeSet<&str> = texts.filter_map(|t| text_key(t)).collect();
+        let keys: BTreeSet<&str> = texts
+            .map(String::as_str)
+            .chain(c.widgets.iter().flat_map(|w| w.blocks.iter().map(PanelBlock::text)))
+            .chain(c.panels.iter().flat_map(|p| p.blocks.iter().map(PanelBlock::text)))
+            .filter_map(text_key)
+            .collect();
         let Some(dir) = self.dir.filter(|_| !keys.is_empty()) else { return };
         let read = |locale: &str| -> Option<Result<BTreeMap<String, serde_json::Value>, String>> {
             let path = dir.join("locales").join(format!("{locale}.json"));
@@ -874,17 +1112,88 @@ action = "command:send-test"
     }
 
     #[test]
-    fn reserved_points_must_stay_empty() {
-        let manifest = format!("{PROGRAM}\n[[contributes.widgets]]\nid = \"player\"\n");
-        let root = plugin("x", &manifest, &[]);
-        let checked = check(&root.path().join("x"), false);
-        assert_eq!(codes(&checked), [Code::Reserved]);
-        assert_eq!(checked.problems[0].param("point"), Some("widgets"));
+    fn validates_local_visual_assets_and_the_widget_target() {
+        let manifest = r#"schema = 1
+id = "acme.look"
+name = "Look"
+version = "1.0.0"
+execution = "data"
+[[contributes.fonts]]
+target = "interface"
+file = "face.woff2"
+[[contributes.icon_themes]]
+icons = { settings = "gear.svg" }
+[[contributes.styles]]
+part = "sidebar"
+radius = 4
+[[contributes.widgets]]
+id = "clock"
+label = "Clock"
+blocks = [{type = "heading", text = "Time"}]
+[[contributes.task_menu]]
+id = "show"
+title = "Show clock"
+action = "widget:clock"
+"#;
+        let validate = |text: &str| {
+            let dir = plugin("acme.look", text, &[("face.woff2", b"font"), ("gear.svg", b"<svg/>")]);
+            codes(&check(&dir.path().join("acme.look"), true))
+        };
+        assert!(validate(manifest).is_empty());
+        assert!(validate(&manifest.replace("radius = 4", "radius = 200")).contains(&Code::Value));
+        assert!(validate(&manifest.replace("widget:clock", "widget:unknown")).contains(&Code::Action));
+        assert!(validate(&manifest.replace("face.woff2", "../face.woff2")).contains(&Code::Asset));
+        assert!(validate(
+            &manifest.replace("blocks = [{type = \"heading\", text = \"Time\"}]", "native = \"monitor\"")
+        )
+        .contains(&Code::Reserved));
     }
 
     #[test]
-    fn native_account_extensions_cannot_be_installed_or_loaded_for_development() {
-        for point in ["usage_sources", "account_policies", "sidebar_items"] {
+    fn reserved_points_must_stay_empty() {
+        let manifest = format!("{PROGRAM}\n[[contributes.task_badges]]\nid = \"player\"\n");
+        let root = plugin("x", &manifest, &[]);
+        let checked = check(&root.path().join("x"), false);
+        assert_eq!(codes(&checked), [Code::Reserved]);
+        assert_eq!(checked.problems[0].param("point"), Some("task_badges"));
+    }
+
+    #[test]
+    fn panels_reject_native_views_and_unknown_targets_in_external_manifests() {
+        let panel = r#"
+[[contributes.panels]]
+id = "stats"
+title = "Stats"
+blocks = [{ type = "text", text = "Ready" }]
+[[contributes.task_menu]]
+id = "open"
+title = "Open"
+action = "panel:stats"
+"#;
+        let data = r#"schema = 1
+id = "acme.stats"
+name = "Stats"
+version = "1.0.0"
+execution = "data"
+"#;
+        let manifest = format!("{data}{panel}");
+        for (text, expected) in [
+            (manifest.clone(), None),
+            (manifest.replace("panel:stats", "panel:missing"), Some(Code::Action)),
+            (
+                manifest.replace("blocks = [{ type = \"text\", text = \"Ready\" }]", "native = \"terminal\""),
+                Some(Code::Reserved),
+            ),
+        ] {
+            let root = plugin("acme.stats", &text, &[]);
+            let checked = check(&root.path().join("acme.stats"), false);
+            assert_eq!(checked.problems.iter().find(|p| p.is_error()).map(|p| p.code), expected);
+        }
+    }
+
+    #[test]
+    fn native_extensions_cannot_be_installed_or_loaded_for_development() {
+        for point in ["usage_sources", "account_policies", "sidebar_items", "task_sources", "naming_providers"] {
             let manifest = format!("{THEME}\n[[contributes.{point}]]\nnative = \"sample\"\n");
             let root = plugin("acme.sakura", &manifest, &[]);
             for installed in [false, true] {

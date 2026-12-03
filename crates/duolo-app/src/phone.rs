@@ -161,6 +161,7 @@ impl AppHost {
             name: engine.agents().name(kind),
             color: engine.agents().get(kind).ok().and_then(|p| p.icon_color()).map(str::to_string),
         };
+        let automations_enabled = engine.bundled_enabled(duolo_engine::automation::PLUGIN_ID);
         let automations = snapshot.automations_project.clone();
         let mut projects = Vec::new();
         let mut tasks = Vec::new();
@@ -240,18 +241,19 @@ impl AppHost {
             }
         }
         let agents = engine
-            .agents()
+            .available_agents()
             .iter()
             .filter(|p| p.is_installed())
             .map(|p| option(engine, &AgentKind(p.id().to_string())))
             .collect();
+        let available_id = |kind: AgentKind| engine.available_agent(&kind).map(|_| kind.0).unwrap_or_default();
         Overview {
             rev: 0,
             projects,
             tasks,
             agents,
-            writer: engine.config().writer.0.clone(),
-            reviewer: engine.config().reviewer.0.clone(),
+            writer: available_id(engine.default_writer()),
+            reviewer: available_id(engine.default_reviewer()),
             voice: voice_overview(engine),
             bot: snapshot.bot.map(TaskId),
             plans: snapshot
@@ -303,8 +305,11 @@ impl AppHost {
                     }
                 })
                 .collect(),
-            automations: Self::automations_overview(engine),
+            dispatch_disabled: !engine.bundled_enabled(duolo_engine::dispatch::PLUGIN_ID),
+            automations_disabled: !automations_enabled,
+            automations: if automations_enabled { Self::automations_overview(engine) } else { Vec::new() },
             theme: crate::phone_theme::current(),
+            reviews_disabled: !engine.bundled_enabled(duolo_engine::REVIEW_PLUGIN),
         }
     }
 }
@@ -344,7 +349,11 @@ pub fn notices(engine: &mut Engine, snapshot: &Snapshot, due: &[duolo_engine::no
 /// 设置 → 语音：没设置过整理时用 `config.toml` 的（和 `commands::voice_config` 一样）。
 fn voice_overview(engine: &Engine) -> VoiceOverview {
     let settings = duolo_core::Settings::load(&engine.paths().settings_file()).unwrap_or_default();
+    if !engine.bundled_enabled(duolo_voice::PLUGIN_ID) {
+        return VoiceOverview { disabled: true, ..Default::default() };
+    }
     VoiceOverview {
+        disabled: false,
         organize: settings.voice_organize.unwrap_or(engine.config().voice.organize),
         words: settings.voice_words,
     }

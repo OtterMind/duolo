@@ -44,7 +44,7 @@ pub fn startup_notices(state: State<'_, AppState>) -> Vec<crate::Error> {
 pub async fn environment(state: State<'_, AppState>) -> Res<Vec<CheckView>> {
     let (mut config, agents) = {
         let engine = state.engine();
-        (engine.config().clone(), engine.agents().clone())
+        (engine.config().clone(), engine.available_agents())
     };
     config.voice = voice_config(&state);
     let checks = tauri::async_runtime::spawn_blocking(move || check_environment(&config, &agents)).await?;
@@ -132,7 +132,13 @@ pub async fn create_task(
 
 /// 仓库（`origin` 在 GitHub 上）打开着的 issue，用 `gh` 取，要联网。`mine` 只要分配给自己的。
 #[tauri::command]
-pub async fn github_issues(repo: String, search: String, mine: bool) -> Res<Vec<IssueSummaryView>> {
+pub async fn github_issues(
+    state: State<'_, AppState>,
+    repo: String,
+    search: String,
+    mine: bool,
+) -> Res<Vec<IssueSummaryView>> {
+    state.engine().require_bundled_plugin(issues::PLUGIN_ID)?;
     let list =
         tauri::async_runtime::spawn_blocking(move || issues::list(&PathBuf::from(repo), &search, mine)).await??;
     Ok(list.into_iter().map(Into::into).collect())
@@ -140,7 +146,8 @@ pub async fn github_issues(repo: String, search: String, mine: bool) -> Res<Vec<
 
 /// 读一个 issue（编号、`#123` 或链接），拼好需求。
 #[tauri::command]
-pub async fn github_issue(repo: String, issue: String) -> Res<IssueDraftView> {
+pub async fn github_issue(state: State<'_, AppState>, repo: String, issue: String) -> Res<IssueDraftView> {
+    state.engine().require_bundled_plugin(issues::PLUGIN_ID)?;
     let issue = tauri::async_runtime::spawn_blocking(move || issues::fetch(&PathBuf::from(repo), &issue)).await??;
     Ok(issue.into())
 }
@@ -168,6 +175,22 @@ pub fn usage_meter_enabled(state: State<'_, AppState>) -> Res<bool> {
     Ok(plugin_host(&state)?.native_accounts().usage_meter)
 }
 
+#[tauri::command]
+pub async fn monitor_sample(app: AppHandle) -> Res<crate::monitor::Sample> {
+    blocking(app, |state| {
+        if !plugin_host(state)?.bundled_enabled("duolo.monitor") {
+            return Err(UserError::PluginUnavailable { plugin: "duolo.monitor".into() }.into());
+        }
+        Ok(crate::monitor::sample())
+    })
+    .await
+}
+
+#[tauri::command]
+pub fn reported_usage(state: State<'_, AppState>) -> Res<Vec<duolo_plugin_host::host::ProviderUsage>> {
+    Ok(plugin_host(&state)?.reported_usage())
+}
+
 /// Settings → Plugins.
 #[tauri::command]
 pub async fn plugins(app: AppHandle) -> Res<view::PluginsView> {
@@ -176,7 +199,7 @@ pub async fn plugins(app: AppHandle) -> Res<view::PluginsView> {
         let dir = state.engine().paths().plugins().display().to_string();
         let plugins = host.plugins();
         let node = plugins.iter().any(|p| p.needs_node).then(|| host.node());
-        Ok(view::PluginsView { plugins, safe: host.safe_mode(), dir, node })
+        Ok(view::PluginsView { plugins, widgets: host.widgets(), safe: host.safe_mode(), dir, node })
     })
     .await
 }
@@ -209,14 +232,16 @@ pub fn plugin_log(state: State<'_, AppState>, id: String) -> Res<Vec<String>> {
 
 /// Runs one of a plugin's commands (⌘K), on the task in view when there is one.
 #[tauri::command]
-pub async fn plugin_run(app: AppHandle, plugin: String, command: String, task: Option<u64>) -> Res<serde_json::Value> {
+pub async fn plugin_run(
+    app: AppHandle,
+    plugin: String,
+    command: String,
+    task: Option<u64>,
+    agent: Option<u32>,
+) -> Res<serde_json::Value> {
     blocking(app, move |state| {
-        let params = duolo_plugin_api::protocol::CommandRunParams {
-            command,
-            task: task.map(TaskId),
-            agent: None,
-            args: Vec::new(),
-        };
+        let params =
+            duolo_plugin_api::protocol::CommandRunParams { command, task: task.map(TaskId), agent, args: Vec::new() };
         Ok(plugin_host(state)?.run_command(&plugin, params).map_err(|e| e.into_user_error())?)
     })
     .await
@@ -238,8 +263,9 @@ pub fn agent_plugins(state: State<'_, AppState>) -> Vec<PluginView> {
 #[tauri::command]
 pub fn appearance(state: State<'_, AppState>) -> AppearanceView {
     let paths = state.engine().paths().clone();
-    crate::phone_theme::refresh(&paths);
-    view::appearance(&paths)
+    let registry = duolo_plugin_host::Registry::for_mode(&paths, state.plugins.get().is_some_and(|h| h.safe_mode()));
+    crate::phone_theme::refresh(&paths, &registry);
+    view::appearance(&paths, &registry)
 }
 
 /// Saves the theme choice: a theme id or `auto`, and the themes for light and dark mode.
@@ -252,7 +278,8 @@ pub fn set_appearance(state: State<'_, AppState>, theme: String, theme_light: St
         s.theme_dark = Some(theme_dark);
     })?;
     let paths = state.engine().paths().clone();
-    crate::phone_theme::refresh(&paths);
+    let registry = duolo_plugin_host::Registry::for_mode(&paths, state.plugins.get().is_some_and(|h| h.safe_mode()));
+    crate::phone_theme::refresh(&paths, &registry);
     Ok(())
 }
 
@@ -283,7 +310,7 @@ pub fn set_default_surface(state: State<'_, AppState>, surface: Surface) {
 /// Duolo 先按更新清单查能不能直接更新；查不到（这个系统没有更新包、还没发过清单）时按 GitHub 上的最新版本，只给下载页。
 #[tauri::command]
 pub async fn check_updates(app: AppHandle, state: State<'_, AppState>) -> Res<UpdatesView> {
-    let agents = state.engine().agents().clone();
+    let agents = state.engine().available_agents();
     let current = app.package_info().version.to_string();
     let others = tauri::async_runtime::spawn_blocking(move || {
         std::thread::scope(|scope| {
@@ -356,9 +383,8 @@ pub struct AppInfo {
 #[tauri::command]
 pub fn agent_defaults(state: State<'_, AppState>) -> AgentDefaults {
     let engine = state.engine();
-    let config = engine.config();
     AgentDefaults {
-        writer: config.writer.0.clone(),
+        writer: engine.default_writer().0,
         reviewer: engine.default_reviewer().0,
         surface: engine.default_surface(),
     }
@@ -376,7 +402,9 @@ pub struct AgentDefaults {
 #[tauri::command]
 pub async fn suggest_branch(state: State<'_, AppState>, prompt: String) -> Res<Option<String>> {
     let Some(namer) = state.engine().namer() else { return Ok(None) };
-    Ok(tauri::async_runtime::spawn_blocking(move || duolo_engine::suggest_branch(&namer, &prompt)).await?)
+    let suggestion =
+        tauri::async_runtime::spawn_blocking(move || duolo_engine::suggest_branch(&namer, &prompt)).await?;
+    Ok(suggestion.filter(|_| state.engine().bundled_enabled(duolo_engine::naming::PLUGIN_ID)))
 }
 
 /// AI 起好名字后，换掉任务自动起的分支名。
@@ -596,7 +624,8 @@ pub async fn close_task(app: AppHandle, task: u64) -> Res<ClosedView> {
 pub async fn remove_project(app: AppHandle, project: String) -> Res<Vec<ClosedView>> {
     let closed = blocking(app, move |state| {
         let project = ProjectId(project);
-        let connections = state.engine().database_list(&project)?.to_vec();
+        // Project removal also owns credential cleanup when the database plugin is off.
+        let connections = state.engine().state().project(&project).ok_or(UserError::ProjectNotFound)?.databases.clone();
         let closed = ops::remove_project(&state.engine, &project)?;
         for c in connections {
             crate::database::forget_password(&c)?;
@@ -670,7 +699,8 @@ pub async fn run_automation(app: AppHandle, id: u64) -> Res<Vec<u64>> {
 
 /// 时间表下一次的时间（Unix 秒），编辑时预览用；时间表不合法时报错。
 #[tauri::command]
-pub async fn preview_schedule(cron: String) -> Res<Option<u64>> {
+pub async fn preview_schedule(state: State<'_, AppState>, cron: String) -> Res<Option<u64>> {
+    state.engine().require_bundled_plugin(automation::PLUGIN_ID)?;
     automation::parse_cron(&cron)?;
     Ok(automation::next_run(&cron, duolo_core::text::now_secs()))
 }
@@ -1064,6 +1094,7 @@ pub struct VoiceSettings {
 
 #[tauri::command]
 pub fn get_voice_settings(state: State<'_, AppState>) -> Res<VoiceSettings> {
+    state.engine().require_bundled_plugin(duolo_voice::PLUGIN_ID)?;
     let (organize, path) = {
         let engine = state.engine();
         (engine.config().voice.organize, engine.paths().settings_file())
@@ -1074,6 +1105,7 @@ pub fn get_voice_settings(state: State<'_, AppState>) -> Res<VoiceSettings> {
 
 #[tauri::command]
 pub fn set_voice_settings(state: State<'_, AppState>, voice: VoiceSettings) -> Res<()> {
+    state.engine().require_bundled_plugin(duolo_voice::PLUGIN_ID)?;
     let path = state.engine().paths().settings_file();
     let mut settings = Settings::load(&path)?;
     settings.voice_organize = Some(voice.organize);
@@ -1083,14 +1115,17 @@ pub fn set_voice_settings(state: State<'_, AppState>, voice: VoiceSettings) -> R
 
 /// 按住 Fn 说话是否可用。
 #[tauri::command]
-pub fn fn_key_status() -> crate::fnkey::FnKeyStatus {
-    crate::fnkey::status()
+pub fn fn_key_status() -> Res<crate::fnkey::FnKeyStatus> {
+    crate::fnkey::generation()?;
+    Ok(crate::fnkey::status())
 }
 
 /// 弹出系统的辅助功能授权提示。
 #[tauri::command]
-pub fn request_fn_key_permission() {
+pub fn request_fn_key_permission() -> Res<()> {
+    crate::fnkey::generation()?;
     crate::fnkey::request_permission();
+    Ok(())
 }
 
 /// 打开系统设置的对应页面（麦克风、辅助功能、键盘…）。
@@ -1102,8 +1137,17 @@ pub fn open_system_settings(pane: String) -> Res<()> {
 /// 开始录音：连上 Duolo 服务器，带上 `task` 的热词和最近的对话（新建任务时只有项目名）。
 #[tauri::command]
 pub async fn voice_start(app: AppHandle, task: Option<u64>, project: Option<String>) -> Res<()> {
+    let generation = crate::fnkey::generation()?;
     eprintln!("voice: start (task {task:?})");
     blocking(app, move |state| {
+        let cancelled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        {
+            let mut slot = state.voice_cancel.lock().unwrap_or_else(|p| p.into_inner());
+            crate::fnkey::check(generation)?;
+            if let Some(old) = slot.replace(cancelled.clone()) {
+                old.store(true, Ordering::SeqCst);
+            }
+        }
         let words = Settings::load(&state.engine().paths().settings_file()).unwrap_or_default().voice_words;
         let (paths, server, hints) = {
             let engine = state.engine();
@@ -1120,9 +1164,21 @@ pub async fn voice_start(app: AppHandle, task: Option<u64>, project: Option<Stri
             (engine.paths().clone(), engine.config().server.clone(), hints)
         };
         let organize = voice_config(state).organize;
-        let recorder = duolo_voice::start(&paths, &server, hints, organize)
+        crate::fnkey::check(generation)?;
+        let recorder = duolo_voice::start_cancellable(&paths, &server, hints, organize, cancelled.clone())
             .inspect_err(|e| eprintln!("voice: cannot start: {e:#}"))?;
-        if let Some(old) = state.recorder.lock().unwrap_or_else(|p| p.into_inner()).replace(recorder) {
+        let mut slot = state.recorder.lock().unwrap_or_else(|p| p.into_inner());
+        if let Err(err) = crate::fnkey::check(generation) {
+            drop(slot);
+            recorder.cancel();
+            return Err(err.into());
+        }
+        if cancelled.load(Ordering::SeqCst) {
+            drop(slot);
+            recorder.cancel();
+            return Err(UserError::NotRecording.into());
+        }
+        if let Some(old) = slot.replace(recorder) {
             old.cancel();
         }
         crate::fnkey::set_recording(true);
@@ -1133,12 +1189,13 @@ pub async fn voice_start(app: AppHandle, task: Option<u64>, project: Option<Stri
 
 /// 录音中目前听到的内容和音量。
 #[tauri::command]
-pub fn voice_status(state: State<'_, AppState>) -> VoiceStatus {
+pub fn voice_status(state: State<'_, AppState>) -> Res<VoiceStatus> {
+    crate::fnkey::generation()?;
     let recorder = state.recorder.lock().unwrap_or_else(|p| p.into_inner());
-    match recorder.as_ref() {
+    Ok(match recorder.as_ref() {
         Some(r) => VoiceStatus { text: r.partial(), level: r.level() },
         None => VoiceStatus { text: String::new(), level: None },
-    }
+    })
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -1150,6 +1207,13 @@ pub struct VoiceStatus {
 
 #[tauri::command]
 pub fn voice_cancel(state: State<'_, AppState>) {
+    cancel_recording(&state);
+}
+
+pub(crate) fn cancel_recording(state: &AppState) {
+    if let Some(flag) = state.voice_cancel.lock().unwrap_or_else(|p| p.into_inner()).take() {
+        flag.store(true, Ordering::SeqCst);
+    }
     crate::fnkey::set_recording(false);
     if let Some(recorder) = state.recorder.lock().unwrap_or_else(|p| p.into_inner()).take() {
         recorder.cancel();
@@ -1159,9 +1223,11 @@ pub fn voice_cancel(state: State<'_, AppState>) {
 /// 结束录音，返回原话和服务器整理后的指令（没开整理或整理失败时为 None）。
 #[tauri::command]
 pub async fn voice_finish(state: State<'_, AppState>) -> Res<VoiceResult> {
+    let generation = crate::fnkey::generation()?;
     crate::fnkey::set_recording(false);
     let recorder = state.recorder.lock().unwrap_or_else(|p| p.into_inner()).take().ok_or(UserError::NotRecording)?;
     let transcript = tauri::async_runtime::spawn_blocking(move || recorder.finish()).await??;
+    crate::fnkey::check(generation)?;
     Ok(VoiceResult { raw: transcript.raw, organized: transcript.organized })
 }
 
@@ -1308,17 +1374,19 @@ pub struct NotificationSettings {
 }
 
 #[tauri::command]
-pub async fn notification_settings(app: AppHandle) -> NotificationSettings {
+pub async fn notification_settings(app: AppHandle) -> Res<NotificationSettings> {
+    app.state::<AppState>().engine().require_bundled_plugin(duolo_engine::notify::PLUGIN_ID)?;
     let prefs = app.state::<AppState>().alerts.prefs();
     // 问系统要等它回答，放到后台线程。
     let permission = tauri::async_runtime::spawn_blocking(crate::platform::notify_permission)
         .await
         .unwrap_or(crate::platform::NotifyPermission::Unknown);
-    NotificationSettings { prefs, permission: permission.code() }
+    Ok(NotificationSettings { prefs, permission: permission.code() })
 }
 
 #[tauri::command]
 pub fn set_notification_settings(state: State<'_, AppState>, prefs: crate::alerts::NotifyPrefs) -> Res<()> {
+    state.engine().require_bundled_plugin(duolo_engine::notify::PLUGIN_ID)?;
     state.alerts.set_prefs(prefs);
     let path = state.engine().paths().settings_file();
     Ok(Settings::update(&path, |s| {
@@ -1334,8 +1402,9 @@ pub fn set_viewing(state: State<'_, AppState>, tasks: Vec<u64>) {
 }
 
 #[tauri::command]
-pub fn database_drivers() -> &'static [duolo_core::database::Driver] {
-    duolo_core::database::DRIVERS
+pub fn database_drivers(state: State<'_, AppState>) -> Res<&'static [duolo_core::database::Driver]> {
+    state.engine().require_bundled_plugin(duolo_core::database::PLUGIN_ID)?;
+    Ok(duolo_core::database::DRIVERS)
 }
 
 pub type DatabaseEntry = (duolo_core::database::Connection, Option<duolo_core::database::Access>);
@@ -1364,7 +1433,11 @@ pub async fn database_add(
 /// 项目的 `.env` 里写着的数据库地址。
 #[tauri::command]
 pub fn database_detect(state: State<'_, AppState>, project: String) -> Res<Vec<crate::database::Found>> {
-    let root = state.engine().state().project(&ProjectId(project)).ok_or(UserError::ProjectNotFound)?.root.clone();
+    let root = {
+        let engine = state.engine();
+        engine.require_bundled_plugin(duolo_core::database::PLUGIN_ID)?;
+        engine.state().project(&ProjectId(project)).ok_or(UserError::ProjectNotFound)?.root.clone()
+    };
     Ok(crate::database::detect(&root))
 }
 

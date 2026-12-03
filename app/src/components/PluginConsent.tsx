@@ -17,6 +17,7 @@ const CAPABILITY_TEXT: Record<string, MessageKey> = {
   notify: "plugin.capability.notify",
   schedule: "plugin.capability.schedule",
   "hooks:transform": "plugin.capability.hooksTransform",
+  "terminal:open": "plugin.capability.terminalOpen",
   "ui:actions": "plugin.capability.uiActions",
 };
 

@@ -1,0 +1,19 @@
+schema = 1
+id = "duolo.changes"
+name = "%changes.title%"
+version = "1.0.0"
+execution = "data"
+
+[[contributes.panels]]
+id = "changes"
+title = "%changes.title%"
+native = "changes"
+
+[[contributes.task_actions]]
+id = "changes"
+title = "%changes.title%"
+icon = "file-diff"
+group = "git"
+order = 20
+when = "!task.inPlace"
+action = "panel:changes"

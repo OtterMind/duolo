@@ -39,7 +39,6 @@ export const NO_PREFS: ToolbarPrefs = { hidden: [], order: [] };
 const builtin: (Omit<ToolbarEntry, "source"> & { label: MessageKey })[] = [
   { id: "bot.history", group: "agent", order: 10, when: "task.isBot", label: "bot.history" },
   { id: "bot.archive", group: "agent", order: 20, when: "task.isBot", label: "bot.archive" },
-  { id: "database", group: "agent", order: 30, when: "task.databases > 0", label: "db.title" },
   {
     id: "agent.permission",
     group: "agent",
@@ -48,11 +47,7 @@ const builtin: (Omit<ToolbarEntry, "source"> & { label: MessageKey })[] = [
     label: "toolbar.permission",
   },
   { id: "agent.surface", group: "agent", order: 50, when: "agent.chat", label: "toolbar.surface" },
-  // Reviewing and seeing changes need git: tasks that run right in the project folder have neither.
-  { id: "review", group: "git", order: 10, when: "!task.inPlace", label: "toolbar.review" },
-  { id: "changes", group: "git", order: 20, when: "!task.inPlace", label: "changes.title" },
   { id: "layout.split", group: "view", order: 10, when: "view.canSplit", fixed: true, label: "task.split" },
-  { id: "shell", group: "view", order: 20, label: "shell.toggle" },
   { id: "layout.zoom", group: "layout", order: 10, when: "view.inPane", fixed: true, label: "pane.zoom" },
   { id: "layout.unsplit", group: "layout", order: 20, when: "view.inPane", fixed: true, label: "task.unsplit" },
 ];
@@ -164,4 +159,20 @@ export function registered(actions: TaskAction[]): AnyToolbarEntry[] {
 /** The plugins' "More" menu items to show for one task, in the order the host sent them. */
 export function pluginMenu(actions: TaskAction[], context: WhenContext): TaskAction[] {
   return actions.filter((a) => a.menu && shows({ id: a.id, group: a.group, order: a.order, when: a.when ?? undefined }, context));
+}
+
+/** Keep layout controls in place, fitting other buttons in their configured order. */
+export function overflowIds(items: { id: string; fixed: boolean; width: number }[], available: number, gap: number): string[] {
+  let room = available;
+  for (const item of items) {
+    if (item.fixed && item.width > 0) room -= item.width + gap;
+  }
+  const hidden: string[] = [];
+  for (const item of items) {
+    if (item.fixed || !item.width) continue;
+    const width = item.width + gap;
+    if (width > room || hidden.length) hidden.push(item.id);
+    else room -= width;
+  }
+  return hidden;
 }

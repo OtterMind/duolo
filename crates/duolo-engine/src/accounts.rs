@@ -25,6 +25,8 @@ pub(crate) struct Accounts {
     used: HashMap<AgentKey, Account>,
     /// 额度用完的账号，什么时候发现的。
     exhausted: HashMap<(AgentKind, String), Instant>,
+    /// Distinct agent-reported limits awaiting delivery to local quota observers.
+    reported_limits: Vec<(String, String)>,
 }
 
 impl Accounts {
@@ -144,16 +146,26 @@ impl Engine {
         }
     }
 
-    /// Agent 报了错。额度用完时：记下这个账号用完了，换下一个没用完的账号，接着原来的会话重新启动，让它继续。
-    /// 都用完了、只有一个账号、关掉了自动换时什么也不做（它自己会显示额度什么时候恢复）。
+    pub fn take_quota_limits(&mut self) -> Vec<(String, String)> {
+        std::mem::take(&mut self.accounts.reported_limits)
+    }
+
+    /// Record structured limit errors even when automatic account switching is off.
     pub(crate) fn agent_failed(&mut self, key: AgentKey, error: &str) {
         let Ok(plugin) = self.plugin_of(key) else { return };
-        if !plugin.is_limit_error(error) || !self.accounts.auto_switch {
+        if !plugin.is_limit_error(error) {
+            return;
+        }
+        let kind = plugin.kind();
+        let used = self.accounts.used.get(&key).map(Account::id).unwrap_or_default();
+        let limit = (kind.0.clone(), used.clone());
+        if self.accounts.reported_limits.len() < 256 && !self.accounts.reported_limits.contains(&limit) {
+            self.accounts.reported_limits.push(limit);
+        }
+        if !self.accounts.auto_switch {
             return;
         }
         let Some(choose) = (self.account_extensions)().switch else { return };
-        let kind = plugin.kind();
-        let used = self.accounts.used.get(&key).map(Account::id).unwrap_or_default();
         self.accounts.exhausted.insert((kind.clone(), used.clone()), Instant::now());
         let Ok(accounts) = self.accounts_of(&kind) else { return };
         let exhausted_for = |a: &Account| self.accounts.exhausted.get(&(kind.clone(), a.id())).map(Instant::elapsed);

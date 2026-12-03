@@ -1,11 +1,11 @@
 //! Toolbar buttons and "More" menu items of the active plugins (docs/plugin-p0.md, "Task toolbar"), in the
 //! shape the desktop app draws them. The manifest check has already validated icons, groups, `when`
-//! expressions and that every action names one of the plugin's commands; this only resolves texts and icons.
+//! expressions and local targets. This resolves localized titles, icons and panel content.
 
-use duolo_plugin_api::manifest::ActionSpec;
+use duolo_plugin_api::manifest::{ActionSpec, PanelBlock};
 use serde::Serialize;
 
-use crate::registry::{Plugin, Registry};
+use crate::registry::{Origin, Plugin, Registry};
 
 /// What toolbar ids of plugin entries start with: `plugin:<plugin id>:<action id>`. Settings keep these ids, so
 /// the format never changes.
@@ -14,6 +14,16 @@ pub const ID_PREFIX: &str = "plugin:";
 /// The largest SVG icon sent to the UI; `check` already limits icon files, this only guards against a file that
 /// changed after the check.
 const MAX_SVG: u64 = 64 * 1024;
+
+/// React renders these localized blocks as text in the task panel slot.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PanelInfo {
+    pub id: String,
+    pub title: String,
+    pub blocks: Vec<PanelBlock>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub native: Option<String>,
+}
 
 /// One plugin button or menu item. Mirrors `TaskAction` in `app/src/lib/api.ts`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -28,6 +38,10 @@ pub struct TaskActionInfo {
     pub action: String,
     /// The plugin command a click runs.
     pub command: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub panel: Option<PanelInfo>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub widget: Option<String>,
     /// Tooltip of the button, text of the menu item; in the current language.
     pub title: String,
     /// A name from `duolo_plugin_api::manifest::ICONS`.
@@ -35,6 +49,7 @@ pub struct TaskActionInfo {
     /// The content of a monochrome SVG icon from the plugin folder, used as a mask.
     pub icon_svg: Option<String>,
     pub when: Option<String>,
+    pub shortcut: Option<String>,
     /// `agent`, `git` or `view`.
     pub group: String,
     pub order: i32,
@@ -57,21 +72,48 @@ pub fn task_actions(registry: &Registry) -> Vec<TaskActionInfo> {
 }
 
 fn entry(plugin: &Plugin, name: &str, spec: &ActionSpec, menu: bool) -> Option<TaskActionInfo> {
-    let command = spec.action.strip_prefix("command:")?.to_string();
+    let (command, panel) = match spec.action.split_once(':')? {
+        ("command", command) => (command.to_owned(), None),
+        ("widget", _) => (String::new(), None),
+        ("panel", id) => {
+            let p = plugin.manifest.as_ref()?.contributes.panels.iter().find(|p| p.id == id)?;
+            let panel = PanelInfo {
+                id: p.id.clone(),
+                title: plugin.text(&p.title),
+                native: p.native.clone(),
+                blocks: p.blocks.iter().map(|b| b.localized(plugin.text(b.text()))).collect(),
+            };
+            (String::new(), Some(panel))
+        }
+        _ => return None,
+    };
     let id = plugin.id();
     let (icon, icon_svg) = match &spec.icon {
         Some(file) if file.ends_with(".svg") => (None, plugin.dir.as_deref().and_then(|dir| read_svg(&dir.join(file)))),
         other => (other.clone(), None),
     };
+    // These four bundled panel buttons predate plugins. Their existing preference keys stay valid.
+    let legacy = plugin.origin == Origin::Builtin
+        && !menu
+        && matches!(
+            (spec.id.as_str(), panel.as_ref().and_then(|p| p.native.as_deref())),
+            ("shell", Some("terminal"))
+                | ("database", Some("database"))
+                | ("changes", Some("changes"))
+                | ("review", Some("review"))
+        );
     Some(TaskActionInfo {
-        id: format!("{ID_PREFIX}{id}:{}", spec.id),
+        id: if legacy { spec.id.clone() } else { format!("{ID_PREFIX}{id}:{}", spec.id) },
         plugin_name: plugin.text(name),
+        widget: spec.action.strip_prefix("widget:").map(|w| format!("{id}:{w}")),
         plugin: id,
         action: spec.id.clone(),
         command,
+        panel,
         title: plugin.text(&spec.title),
         icon,
         icon_svg,
+        shortcut: spec.shortcut.clone(),
         when: spec.when.clone().filter(|w| !w.trim().is_empty()),
         group: spec.group.clone(),
         order: spec.order,
@@ -151,7 +193,8 @@ action = "command:open"
         let dir = install(root.path(), "editor-src", EDITOR);
         let registry = Registry::load_from(&root.path().join("none"), dev(&dir));
         let actions = task_actions(&registry);
-        let ids: Vec<(&str, bool)> = actions.iter().map(|a| (a.id.as_str(), a.menu)).collect();
+        let ids: Vec<(&str, bool)> =
+            actions.iter().filter(|a| a.plugin == "acme.editor").map(|a| (a.id.as_str(), a.menu)).collect();
         assert_eq!(
             ids,
             [
@@ -176,21 +219,55 @@ action = "command:open"
     }
 
     #[test]
+    fn a_data_plugin_can_open_its_own_localized_panel() {
+        let root = tempfile::tempdir().unwrap();
+        let manifest = r#"
+schema = 1
+id = "acme.panel"
+name = "Status"
+version = "1.0.0"
+execution = "data"
+[[contributes.panels]]
+id = "status"
+title = "%open%"
+blocks = [{ type = "text", text = "%open%" }, { type = "code", text = "<b>literal</b>" }]
+[[contributes.task_actions]]
+id = "show"
+title = "Status"
+icon = "activity"
+action = "panel:status"
+"#;
+        let dir = install(root.path(), "panel", manifest);
+        let registry = Registry::load_from(&root.path().join("none"), dev(&dir));
+        let actions = task_actions(&registry);
+        let action = actions.iter().find(|a| a.plugin == "acme.panel").unwrap();
+        assert!(action.command.is_empty());
+        let panel = action.panel.as_ref().unwrap();
+        assert_eq!(panel.id, "status");
+        assert_eq!(panel.title, "Open in editor");
+        assert_eq!(
+            panel.blocks,
+            [PanelBlock::Text("Open in editor".into()), PanelBlock::Code("<b>literal</b>".into())]
+        );
+    }
+
+    #[test]
     fn plugins_that_are_off_or_broken_have_no_buttons() {
+        let contains_editor = |registry: Registry| task_actions(&registry).iter().any(|a| a.plugin == "acme.editor");
         let root = tempfile::tempdir().unwrap();
         let dir = install(root.path(), "editor-src", EDITOR);
         let mut state = dev(&dir);
         state.plugins.insert("acme.editor".into(), StateEntry { enabled: Some(false), ..Default::default() });
-        assert!(task_actions(&Registry::load_from(&root.path().join("none"), state)).is_empty());
+        assert!(!contains_editor(Registry::load_from(&root.path().join("none"), state)));
 
         // A broken `when` makes the whole plugin invalid, so none of its buttons show.
         let broken = install(root.path(), "broken-src", &EDITOR.replace("!task.inPlace", "task.inPlace &&"));
-        assert!(task_actions(&Registry::load_from(&root.path().join("none"), dev(&broken))).is_empty());
+        assert!(!contains_editor(Registry::load_from(&root.path().join("none"), dev(&broken))));
 
         // Installed but never agreed to: off.
         let installed = root.path().join("installed");
         install(&installed, "acme.editor", EDITOR);
-        assert!(task_actions(&Registry::load_from(&installed, PluginState::default())).is_empty());
+        assert!(!contains_editor(Registry::load_from(&installed, PluginState::default())));
     }
 
     #[test]
@@ -214,6 +291,7 @@ action = "command:open"
                 "order",
                 "plugin",
                 "pluginName",
+                "shortcut",
                 "title",
                 "when"
             ]
@@ -221,8 +299,16 @@ action = "command:open"
     }
 
     #[test]
-    fn built_in_plugins_have_no_buttons_yet() {
+    fn bundled_panels_preserve_toolbar_preferences_and_hide_when_disabled() {
         let root = tempfile::tempdir().unwrap();
-        assert!(task_actions(&Registry::load_from(root.path(), PluginState::default())).is_empty());
+        let actions = task_actions(&Registry::load_from(root.path(), PluginState::default()));
+        assert_eq!(
+            actions.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(),
+            ["changes", "database", "review", "shell"]
+        );
+        assert!(actions.iter().all(|a| a.panel.as_ref().is_some_and(|p| p.native.is_some())));
+        let mut state = PluginState::default();
+        state.plugins.insert("duolo.terminal".into(), StateEntry { enabled: Some(false), ..Default::default() });
+        assert!(!task_actions(&Registry::load_from(root.path(), state)).iter().any(|a| a.id == "shell"));
     }
 }

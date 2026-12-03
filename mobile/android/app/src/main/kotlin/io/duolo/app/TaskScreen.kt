@@ -254,7 +254,7 @@ private fun TaskHeader(
                 })
                 item(t("mobile.steps.title"), action = showSteps)
                 item(t("mobile.localhost.open"), action = pickLocalhost)
-                if (row != null && row.state != TaskRow.State.Reviewing) {
+                if (row != null && row.state != TaskRow.State.Reviewing && model.overview?.reviewsDisabled != true) {
                     item(t(if (row.task.review == null) "review.start" else "review.rerun")) { model.submit(Command.StartReview(row.id)) }
                 }
                 item(t("sidebar.copyBranch")) { row?.let { copy(context, it.task.branch) } }

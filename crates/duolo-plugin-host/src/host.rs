@@ -43,6 +43,7 @@ use crate::rpc::{lock, CallError};
 use crate::runner::Runner;
 use crate::state;
 use crate::storage::{Storage, StorageError};
+use duolo_plugin_api::protocol::{QuotaEvent, QuotaKind};
 
 #[derive(Debug, Clone)]
 pub struct HostOptions {
@@ -211,8 +212,13 @@ struct State {
     outside: (Option<SystemTime>, Option<SystemTime>),
 }
 
+#[path = "reported_usage.rs"]
+mod reported_usage;
+pub use reported_usage::ProviderUsage;
+
 /// What the host keeps for one program plugin.
 struct Slot {
+    usage: HashMap<String, reported_usage::Reading>,
     queue: EventQueue,
     process: Option<Arc<Process>>,
     generation: u64,
@@ -306,11 +312,8 @@ impl Host {
             .active()
             .filter(|p| runnable(p))
             .map(|p| {
-                let events = if state.registry.granted(p).contains(&Capability::TaskRead) {
-                    activation_events(p)
-                } else {
-                    BTreeSet::new()
-                };
+                let grants = state.registry.granted(p);
+                let events = activation_events(p).into_iter().filter(|name| allows_event(name, &grants)).collect();
                 (p.id(), events)
             })
             .collect();
@@ -326,6 +329,7 @@ impl Host {
         for (id, events) in runnable {
             let data = self.inner.paths.plugin_data().join(&id);
             state.slots.entry(id).or_insert_with(|| Slot {
+                usage: HashMap::new(),
                 queue: EventQueue::new(events),
                 process: None,
                 generation: 0,
@@ -347,6 +351,22 @@ impl Host {
         }
         for slot in self.state().slots.values_mut() {
             slot.queue.push(events);
+        }
+    }
+
+    /// Poll account sources only while a permitted plugin subscribes to quota events.
+    pub fn observes_quota(&self) -> bool {
+        self.state().slots.values().any(|slot| QuotaKind::ALL.iter().any(|kind| slot.queue.wants(kind.name())))
+    }
+
+    pub fn deliver_quota(&self, events: &[QuotaEvent]) {
+        if events.is_empty() {
+            return;
+        }
+        for slot in self.state().slots.values_mut() {
+            for event in events {
+                slot.queue.push_quota(event);
+            }
         }
     }
 
@@ -500,9 +520,7 @@ impl Host {
         if locale != init.locale {
             process.notify(method::LOCALE_CHANGED, serde_json::json!({ "locale": locale }));
         }
-        if init.capabilities.contains(&Capability::TaskRead) {
-            slot.queue.want(result.events);
-        }
+        slot.queue.want(result.events.into_iter().filter(|name| allows_event(name, &init.capabilities)));
         slot.process = Some(process.clone());
         slot.retry_at = None;
         Ok(process)
@@ -557,6 +575,14 @@ impl Host {
         let state = self.state();
         let now = Instant::now();
         state.registry.iter().map(|p| info(&state.registry, p, state.slots.get(&p.id()), now)).collect()
+    }
+
+    pub fn bundled_enabled(&self, id: &str) -> bool {
+        self.state().registry.bundled_enabled(id)
+    }
+
+    pub fn widgets(&self) -> Vec<crate::widgets::WidgetInfo> {
+        crate::widgets::widgets(&self.state().registry)
     }
 
     pub fn native_accounts(&self) -> crate::registry::NativeAccounts {
@@ -993,6 +1019,15 @@ fn runnable(plugin: &Plugin) -> bool {
         && plugin.manifest.as_ref().is_some_and(|m| m.execution == Execution::Program && m.main.is_some())
 }
 
+fn allows_event(name: &str, grants: &[Capability]) -> bool {
+    let needed = if QuotaKind::ALL.iter().any(|kind| kind.name() == name) {
+        Capability::UsageRead
+    } else {
+        Capability::TaskRead
+    };
+    grants.contains(&needed)
+}
+
 /// The event types named in the manifest's `activation` (`event:status` → `status`).
 fn activation_events(plugin: &Plugin) -> BTreeSet<String> {
     let Some(manifest) = &plugin.manifest else { return BTreeSet::new() };
@@ -1035,10 +1070,7 @@ fn info(registry: &Registry, plugin: &Plugin, slot: Option<&Slot>, now: Instant)
     let names = |caps: &[Capability]| caps.iter().map(Capability::name).collect::<Vec<_>>();
     PluginInfo {
         id: plugin.id(),
-        name: manifest.map_or_else(
-            || plugin.id(),
-            |m| if plugin.origin == Origin::Builtin { plugin.text(&m.name) } else { m.name.clone() },
-        ),
+        name: manifest.map_or_else(|| plugin.id(), |m| plugin.text(&m.name)),
         version: manifest.map(|m| m.version.clone()).unwrap_or_default(),
         description: manifest.and_then(|m| m.description.as_deref()).map(|d| plugin.text(d)),
         origin: match plugin.origin {
@@ -1130,6 +1162,20 @@ impl PluginHandler {
                 } else {
                     Err((ErrorCode::CommandFailed, result.error.unwrap_or_default()))
                 }
+            }
+            method::TERMINAL_OPEN => {
+                let p: duolo_plugin_api::protocol::TerminalOpenParams = params(value)?;
+                self.desk
+                    .open_terminal(&self.id, p.task)
+                    .map(Value::from)
+                    .map_err(|err| (ErrorCode::CommandFailed, err))
+            }
+            method::TERMINAL_WRITE => {
+                let p: duolo_plugin_api::protocol::TerminalWriteParams = params(value)?;
+                self.desk
+                    .write_terminal(&self.id, p.task, p.terminal, &p.text)
+                    .map(|()| Value::Null)
+                    .map_err(|err| (ErrorCode::CommandFailed, err))
             }
             method::STORAGE_GET => {
                 let p: StorageKey = params(value)?;

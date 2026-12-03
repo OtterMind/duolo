@@ -3,6 +3,7 @@
 //! 独立的 `duolo` 程序和桌面应用共用这些命令：桌面应用启动 Agent 时，把一个叫 `duolo` 的小脚本放进它的 PATH，
 //! 脚本带上 [`CLI_ARG`] 运行桌面应用自己，Agent 不用另外装命令行就能建定时任务、开新任务。
 
+#[path = "../../../plugins/duolo.database/cli.rs"]
 mod database;
 mod plugin;
 mod status;
@@ -568,9 +569,23 @@ fn review_and_print(engine: &mut Engine, id: TaskId, reason: Option<String>) -> 
     Ok(())
 }
 
-/// CLI and TUI processes have no desktop host. Resolve the stored choice when an account extension is needed.
-fn engine_with_account_plugins(paths: Paths) -> Result<Engine> {
+/// CLI and TUI processes resolve native contributions from the same registry as the desktop host.
+fn engine_with_plugins(paths: Paths) -> Result<Engine> {
     let mut engine = Engine::open(paths.clone())?;
+    let state_file = paths.plugin_state_file();
+    let plugin_dir = paths.plugins();
+    let modified = |path: &Path| std::fs::metadata(path).ok().and_then(|m| m.modified().ok());
+    let stamps = move || (modified(&state_file), modified(&plugin_dir));
+    let cache = Mutex::new((stamps(), duolo_plugin_host::Registry::load(&paths)));
+    let registry_paths = paths.clone();
+    engine.set_bundled_plugins(move |id| {
+        let current = stamps();
+        let mut cache = cache.lock().unwrap_or_else(|p| p.into_inner());
+        if cache.0 != current {
+            *cache = (current, duolo_plugin_host::Registry::load(&registry_paths));
+        }
+        cache.1.bundled_enabled(id)
+    });
     engine.set_account_extensions(move || {
         duolo_account_plugins::resolve(duolo_plugin_host::Registry::load(&paths).native_accounts())
     });
@@ -579,7 +594,7 @@ fn engine_with_account_plugins(paths: Paths) -> Result<Engine> {
 
 /// 终端界面用的引擎：Agent 的钩子交给这个程序（`duolo __hook`）。
 fn engine_with_hooks(paths: Paths) -> Result<Engine> {
-    let mut engine = engine_with_account_plugins(paths)?;
+    let mut engine = engine_with_plugins(paths)?;
     if let Ok(exe) = std::env::current_exe() {
         engine.set_hook_program(exe);
     }
@@ -588,7 +603,7 @@ fn engine_with_hooks(paths: Paths) -> Result<Engine> {
 
 /// 打开引擎，启动时发现的问题写到 stderr。
 fn open_engine(paths: Paths) -> Result<Engine> {
-    let mut engine = engine_with_account_plugins(paths)?;
+    let mut engine = engine_with_plugins(paths)?;
     for notice in engine.take_notices() {
         eprintln!("duolo: {}", notice.localized());
     }
@@ -616,6 +631,9 @@ fn run(cli: Cli) -> Result<()> {
         }
         Some(Cmd::New { prompt, project, issue, writer, reviewer }) => {
             let mut engine = open_engine(paths)?;
+            if issue.is_some() {
+                engine.require_bundled_plugin(duolo_engine::issues::PLUGIN_ID)?;
+            }
             let project = match project {
                 Some(id) => known_project(&engine, id)?,
                 None => current_project(&mut engine, &cwd)?,
@@ -817,6 +835,7 @@ fn run(cli: Cli) -> Result<()> {
         }
         Some(Cmd::Plan(PlanCmd::Ls)) => {
             let engine = open_engine(paths)?;
+            engine.require_bundled_plugin(duolo_engine::dispatch::PLUGIN_ID)?;
             status::print_plans(&engine, false);
             Ok(())
         }
@@ -911,7 +930,7 @@ fn run(cli: Cli) -> Result<()> {
             println!("{}", tf(key, &[("item", &item), ("id", &id)]));
             Ok(())
         }
-        Some(Cmd::Db(cmd)) => database::run(cmd),
+        Some(Cmd::Db(cmd)) => database::run(&paths, cmd),
         Some(Cmd::Doctor) => doctor(&paths),
         Some(Cmd::Automation(cmd)) => automation(paths, &cwd, cmd),
         Some(Cmd::Plugin(cmd)) => plugin::run(&paths, &cwd, cmd),
@@ -922,6 +941,7 @@ fn run(cli: Cli) -> Result<()> {
 /// `duolo automation ...`。
 fn automation(paths: Paths, cwd: &Path, cmd: AutomationCmd) -> Result<()> {
     let mut engine = open_engine(paths)?;
+    engine.require_bundled_plugin(duolo_engine::automation::PLUGIN_ID)?;
     let when = |at: Option<u64>| at.map_or_else(|| t("automation.never"), duolo_engine::automation::local_time);
     match cmd {
         AutomationCmd::Ls => {
@@ -1120,14 +1140,19 @@ fn installed_app() -> Option<std::path::PathBuf> {
 
 fn doctor(paths: &Paths) -> Result<()> {
     let engine = open_engine(paths.clone())?;
-    let (config, agents) = (engine.config(), engine.agents());
+    let (config, agents) = (engine.config(), engine.available_agents());
     println!("{}{}", pad(&t("cli.doctor.data"), 12), paths.root().display());
-    for check in check_environment(config, agents) {
+    let voice = engine.bundled_enabled("duolo.voice");
+    for check in
+        check_environment(config, &agents).into_iter().filter(|c| voice || c.kind != duolo_engine::CheckKind::Voice)
+    {
         println!("{} {}{}", if check.ok { "✓" } else { "✕" }, pad(&check.name, 10), check.detail);
     }
-    println!("{}{}", pad(&t("cli.doctor.writer"), 12), agents.name(&config.writer));
-    println!("{}{}", pad(&t("cli.doctor.reviewer"), 12), agents.name(&config.reviewer));
-    if config.server.is_empty() {
+    println!("{}{}", pad(&t("cli.doctor.writer"), 12), agents.name(&engine.default_writer()));
+    if engine.bundled_enabled(duolo_engine::REVIEW_PLUGIN) {
+        println!("{}{}", pad(&t("cli.doctor.reviewer"), 12), agents.name(&engine.default_reviewer()));
+    }
+    if voice && config.server.is_empty() {
         println!("{}", tf("cli.doctor.voiceHint", &[("path", &paths.config_file().display())]));
     }
     Ok(())

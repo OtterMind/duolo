@@ -102,6 +102,13 @@ pub struct Overview {
     pub writer: String,
     #[serde(default)]
     pub reviewer: String,
+    /// Older desktops always offered reviews. Only send this flag when the plugin is disabled.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reviews_disabled: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub automations_disabled: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dispatch_disabled: bool,
     /// 电脑上的语音设置，手机说话时照着用。
     #[serde(default)]
     pub voice: VoiceOverview,
@@ -268,6 +275,8 @@ fn yes() -> bool {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VoiceOverview {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub disabled: bool,
     #[serde(default)]
     pub organize: bool,
     #[serde(default)]

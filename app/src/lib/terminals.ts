@@ -90,6 +90,16 @@ interface Entry {
 }
 
 const pool = new Map<string, Entry>();
+let pluginFont: string | null = null;
+
+export const terminalFamily = () => pluginFont ? `${pluginFont}, ${FONT_FAMILY}` : FONT_FAMILY;
+
+export function setPluginTerminalFont(font: string | null) {
+  if (pluginFont === font) return;
+  pluginFont = font;
+  for (const entry of pool.values()) entry.term.options.fontFamily = terminalFamily();
+  window.dispatchEvent(new Event("duolo:terminal-font"));
+}
 
 // 改了字号：所有终端跟着换，输入块重画。格子数也变了，界面会重新量（见 TaskView）。
 onTerminalFontSizeChange(() => {
@@ -212,7 +222,7 @@ function create(ref: AgentRef): Entry {
   const term = new Terminal({
     // 和 Warp 一样默认用 Hack；中文等字形回退到系统字体。
     // Windows 回退到 Cascadia Mono / Consolas，Linux 回退到 DejaVu Sans Mono。
-    fontFamily: FONT_FAMILY,
+    fontFamily: terminalFamily(),
     // 字号默认和 Warp 一样（13），可以在设置里改；行高和 Warp 一样。
     fontSize: terminalFontSize(),
     lineHeight: 1.2,

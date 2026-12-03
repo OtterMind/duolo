@@ -1,0 +1,8 @@
+schema = 1
+id = "duolo.automations"
+name = "%automation.title%"
+version = "1.0.0"
+execution = "data"
+
+[[contributes.sidebar_items]]
+native = "automations"

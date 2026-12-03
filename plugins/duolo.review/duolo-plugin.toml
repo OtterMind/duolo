@@ -1,0 +1,19 @@
+schema = 1
+id = "duolo.review"
+name = "%menu.review%"
+version = "1.0.0"
+execution = "data"
+
+[[contributes.panels]]
+id = "review"
+title = "%menu.review%"
+native = "review"
+
+[[contributes.task_actions]]
+id = "review"
+title = "%toolbar.review%"
+icon = "list-checks"
+group = "git"
+order = 10
+when = "!task.inPlace"
+action = "panel:review"

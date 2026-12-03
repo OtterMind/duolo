@@ -3,6 +3,7 @@
 // system's light or dark mode, applies it, and handles previews from Settings → Appearance.
 
 import { api, type Appearance, type ThemeView } from "./api";
+import { applyVisuals } from "./visuals";
 import { refreshTerminalColors } from "./terminals";
 
 import { AUTO, pickTheme } from "./themeChoice";
@@ -35,6 +36,7 @@ function apply() {
   for (const [name, value] of Object.entries(vars)) root.style.setProperty(`--${name}`, value);
   appliedVars = vars;
   root.style.colorScheme = theme?.base ?? "";
+  applyVisuals(appearance?.visuals ?? [], theme?.plugin);
   refreshTerminalColors();
   listeners.forEach((listener) => listener());
 }

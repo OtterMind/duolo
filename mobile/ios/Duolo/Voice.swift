@@ -254,7 +254,7 @@ final class VoiceSession {
     private static let brief: TimeInterval = 1
 
     func begin(_ model: AppModel, done: @escaping (_ text: String, _ edit: Bool) -> Void) {
-        guard !visible else { return }
+        guard !visible, model.overview?.voice.disabled != true else { return }
         finishing = false
         self.done = done
         target = .send
@@ -281,7 +281,14 @@ final class VoiceSession {
         }
     }
 
+    func disable() {
+        guard visible else { return }
+        visible = false
+        input.cancel()
+    }
+
     func keepListening() {
+        guard visible else { return }
         handsFree = true
         target = .send
     }
@@ -298,6 +305,7 @@ final class VoiceSession {
             let listened = input.phase == .listening ? Date.now.timeIntervalSince(input.startedAt) : 0
             do {
                 let text = try await input.stop()
+                guard visible, model.overview?.voice.disabled != true else { return }
                 visible = false
                 if !text.isEmpty {
                     done(text, target == .edit)
@@ -329,6 +337,10 @@ struct VoiceButton: View {
     }
 
     var body: some View {
+        if model.overview?.voice.disabled != true { microphone }
+    }
+
+    private var microphone: some View {
         Icon("mic", size: prominent ? 18 : 22)
             .foregroundStyle(prominent ? Palette.bg : Palette.text)
             .frame(width: prominent ? 36 : 44, height: prominent ? 36 : 44)

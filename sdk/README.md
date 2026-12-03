@@ -47,6 +47,37 @@ Schedules use local time. After downtime the host can fire the latest missed occ
 
 Use `activation = ["event:status"]` and `task:read` to wake a plugin on task status changes. Register its handler with `duolo.events.on("status", (event, dropped) => …)`. Use `eventsSince(task, after)` to read missed events. Command, hook and schedule contributions can activate the program directly.
 
+## Task panels and terminals
+
+A data plugin can put a panel beside a task. Declare the panel and point a toolbar button or a menu item at its ID. The host renders each block as plain text, including code samples. Titles and block text accept the same `%key%` references as other contributions.
+
+```toml
+[[contributes.panels]]
+id = "guide"
+title = "Project guide"
+blocks = [
+  { type = "heading", text = "Run the checks" },
+  { type = "text", text = "Use the project terminal." },
+  { type = "code", text = "npm test" },
+]
+
+[[contributes.task_actions]]
+id = "show-guide"
+title = "Project guide"
+icon = "book-open"
+action = "panel:guide"
+```
+
+A program plugin with the `terminal:open` capability can open a new auxiliary shell in the task folder. The user can watch the command run in the bundled Terminal panel. The returned number belongs to this plugin and task. A plugin can write to its own auxiliary shells while its permission and the bundled Terminal plugin are enabled.
+
+```js
+duolo.commands.register("start-dev", async ({ task }) => {
+  if (task == null) return;
+  const terminal = await duolo.terminal.open(task);
+  await duolo.terminal.write(task, terminal, "npm run dev\r");
+});
+```
+
 ## Trying the examples
 
 The [Feishu example](examples/acme.feishu) sends a task’s title to a configured Feishu bot when its agent reports idle. Install its local SDK dependency in the repository checkout:
@@ -65,3 +96,26 @@ Provide a bot webhook in the desktop process environment as `DUOLO_FEISHU_WEBHOO
 TypeScript consumers can install [@duolo/plugin](typescript) from the local folder, import `definePlugin` and compile their entry point to ESM for Node 20 or newer. Set `main.args` to the generated JS file. Include the SDK dependency when distributing your plugin.
 
 Run `node sdk/typescript/generate.mjs` from the repository root to regenerate wire declarations from the Rust types. The desktop build checks the generated file for drift. The [protocol definitions](../crates/duolo-plugin-api/src/protocol.rs) and [fixtures](../crates/duolo-plugin-api/fixtures/protocol.json) describe the messages used by other languages.
+
+### Account quota events
+
+Request `usage:read` and list the events your plugin needs in `activation`. A listener can wake its own queued work when a quota window resets.
+
+```toml
+capabilities = ["usage:read"]
+activation = ["event:quota_reset"]
+```
+
+```ts
+duolo.events.on("quota_reset", async ({ agent, account, minutes }) => {
+  await retryWaitingWork(agent, account, minutes);
+});
+```
+
+The desktop host sends `quota_changed` for the initial window and subsequent changes, `quota_warning` when usage reaches 80%, `quota_limit` at 100% or when the agent reports a limit, and `quota_reset` when the window rolls over. Each event includes an agent type, an opaque numeric account handle and a Unix timestamp. Window events also include their duration in minutes, the percentage used and a reset time when available. Account handles are local to the running desktop session. The host monitors enabled sources while a plugin subscribes, including when the sidebar meter is hidden.
+
+### Providing quota windows
+
+The [clock-based quota example](examples/acme.quota) runs locally with Python 3 and needs no account. From the repo root, run `duolo plugin dev sdk/examples/acme.quota` to try it in the sidebar.
+
+Declare `usage:provide` and a `[[contributes.usage_sources]]` entry with its own `id`, localized `title` and registered `command`. The host calls that command with no task, agent, arguments or account credentials. Return a JSON object such as `{"windows":[{"minutes":60,"percent":25,"resetsAt":1830000000}]}`. A report can contain up to 32 windows with distinct positive durations and percentages from 0 through 100. The optional reset time is in Unix seconds. The host refreshes at most once per minute while the meter or a quota observer requests data. Reports disappear when the provider is disabled. Other plugins with `usage:read` can observe window changes.

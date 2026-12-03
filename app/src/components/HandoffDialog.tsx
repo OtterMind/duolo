@@ -1,3 +1,4 @@
+import { useBundledPlugin } from "../lib/bundledPlugins";
 import { useEffect, useRef, useState } from "react";
 
 import { useT } from "../i18n";
@@ -31,16 +32,19 @@ export function HandoffDialog({
   onError(err: unknown): void;
 }) {
   const t = useT();
+  const reviewEnabled = useBundledPlugin("duolo.review");
   const writer = writerOf(task) ?? task.agents[0];
   const installed = agents.filter((a) => a.installed);
   // 默认交给上次叫来审阅的、不是现在在写的那个 Agent。
-  const [agent, setAgent] = useState(
+  const [selectedAgent, setAgent] = useState(
     () =>
       installed.find((a) => a.id === task.reviewer.kind && a.id !== writer.kind)?.id ??
       installed.find((a) => a.id !== writer.kind)?.id ??
       writer.kind,
   );
-  const [what, setWhat] = useState<"review" | "continue">("continue");
+  const agent = installed.some((a) => a.id === selectedAgent) ? selectedAgent : installed[0]?.id ?? "";
+  const [selectedWhat, setWhat] = useState<"review" | "continue">("continue");
+  const what = reviewEnabled ? selectedWhat : "continue";
   // 直接在项目文件夹里运行的任务没法分出新任务（要照着现在的代码另开一份），默认交给别人接着做。
   const [where, setWhere] = useState<"relay" | "fork">(task.inPlace ? "relay" : "fork");
   const [request, setRequest] = useState("");
@@ -53,7 +57,7 @@ export function HandoffDialog({
   const kind: Handoff["kind"] = what === "review" ? "review" : where;
   // 不能交的情况：审阅、分出新任务要用 git；审阅时这个 Agent 不能审；接力时就是它在写。
   const blocked =
-    task.inPlace && kind !== "relay"
+    !picked ? t("agentSettings.noneAvailable") : task.inPlace && kind !== "relay"
       ? t("error.needsGit")
       : kind === "review" && !picked?.reviews
       ? t("handoff.cantReview", { agent: name })
@@ -119,13 +123,13 @@ export function HandoffDialog({
           </div>
         </div>
 
-        <div className="handoff-field">
+        {reviewEnabled && <div className="handoff-field">
           <span className="handoff-label">{t("handoff.what")}</span>
           <div className="handoff-choices">
             <Choice on={what === "continue"} title={t("handoff.continue")} note={t("handoff.continueNote")} onPick={() => setWhat("continue")} />
             <Choice on={what === "review"} title={t("handoff.review")} note={t("handoff.reviewNote")} onPick={() => setWhat("review")} />
           </div>
-        </div>
+        </div>}
 
         {what === "continue" && (
           <>

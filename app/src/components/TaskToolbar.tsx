@@ -2,7 +2,7 @@
 // which order is decided by lib/toolbar.ts from registered entries; this file draws them. Right-click the
 // toolbar to hide buttons or move them; Duolo's layout buttons and the "More" menu always stay.
 
-import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   Archive,
@@ -24,7 +24,7 @@ import { api, type Agent, type Permission, type Surface, type Task, type TaskAct
 import type { AgentOption } from "../lib/agents";
 import { openDatabaseFor } from "../lib/databaseDialog";
 import { elapsed, isLive } from "../lib/format";
-import { isMac, kbd } from "../lib/platform";
+import { isMac, kbd, matches } from "../lib/platform";
 import { requestShell } from "../lib/shellPanel";
 import { actionId, clickable, statusOf, type ActionStatus } from "../lib/pluginActions";
 import { pluginIcon } from "../lib/pluginIcons";
@@ -33,6 +33,7 @@ import {
   isPluginEntry,
   move,
   NO_PREFS,
+  overflowIds,
   pluginMenu,
   registered,
   toggleHidden,
@@ -81,7 +82,7 @@ export function TaskToolbar(props: Props) {
   const actions = usePluginActions();
   const statuses = useActionStatuses();
   const entries = registered(actions);
-  const runAction = (action: TaskAction) => void runPluginAction(task.id, action, (err) => errorMessage(t, err), onError);
+  const runAction = (action: TaskAction) => void runPluginAction(task.id, agent.id, action, (err) => errorMessage(t, err), onError);
   const [menu, setMenu] = useState(false);
   const [customize, setCustomize] = useState<{ x: number; y: number } | null>(null);
   const context: WhenContext = {
@@ -97,6 +98,44 @@ export function TaskToolbar(props: Props) {
     "view.inPane": props.pane != null,
     "view.canSplit": props.onSplit != null,
   };
+
+  const toolbar = useRef<HTMLDivElement>(null);
+  const shown = visible(entries, context, prefs);
+  const signature = JSON.stringify(shown.map((entry) => entry.id));
+  const [overflow, setOverflow] = useState<string[]>([]);
+  useLayoutEffect(() => {
+    const node = toolbar.current;
+    if (!node) return;
+    const buttons = Array.from(node.querySelectorAll<HTMLElement>(":scope > [data-entry]"));
+    const more = node.querySelector<HTMLElement>(":scope > .more")!;
+    const measure = () => {
+      const items = buttons.map((el) => ({
+        id: el.dataset.entry!, fixed: el.hasAttribute("data-fixed"), width: el.getBoundingClientRect().width,
+      }));
+      const ids = overflowIds(items, node.clientWidth - more.offsetWidth, parseFloat(getComputedStyle(node).columnGap) || 0);
+      setOverflow((old) => old.length === ids.length && old.every((id, i) => id === ids[i]) ? old : ids);
+    };
+    const observer = new ResizeObserver(measure);
+    [node, more, ...buttons].forEach((el) => observer.observe(el));
+    measure();
+    return () => observer.disconnect();
+  }, [signature]);
+
+  useEffect(() => {
+    const key = (event: Event) => {
+      const e = (event as CustomEvent<KeyboardEvent>).detail;
+      const pane = toolbar.current?.closest(".pane");
+      if (pane?.closest(".panes.is-split") && !pane.classList.contains("is-active")) return;
+      if (e.defaultPrevented || e.isComposing || e.repeat || document.querySelector('[aria-modal="true"], .scrim, .context-menu')) return;
+      const eligible = [...shown.filter(isPluginEntry).map((entry) => entry.action), ...pluginMenu(actions, context)];
+      const action = eligible.find((a) => a.shortcut && /[⌘⌥⌃]/.test(a.shortcut) && matches(e, a.shortcut));
+      if (!action || !clickable(statusOf(statuses, task.id, action.id))) return;
+      e.preventDefault();
+      runAction(action);
+    };
+    window.addEventListener("duolo:task-shortcut", key);
+    return () => window.removeEventListener("duolo:task-shortcut", key);
+  });
 
   const render = (id: string) => {
     switch (id) {
@@ -183,18 +222,22 @@ export function TaskToolbar(props: Props) {
       }
     }
   };
-  const pluginItems = pluginMenu(actions, context).map((action) => ({ label: action.title, run: () => runAction(action) }));
+  const pluginItems = pluginMenu(actions, context).map((action) => ({ label: action.title, kbd: action.shortcut ?? undefined, disabled: !clickable(statusOf(statuses, task.id, action.id)), run: () => runAction(action) }));
 
   return (
     <div
-      className="task-toolbar"
+      ref={toolbar}
+      className="task-toolbar" data-part="toolbar"
       onContextMenu={(e) => {
         e.preventDefault();
         setCustomize({ x: e.clientX, y: e.clientY });
       }}
     >
-      {visible(entries, context, prefs).map((entry) => (
-        <Fragment key={entry.id}>{render(entry.id)}</Fragment>
+      {shown.map((entry) => (
+        <div key={entry.id} className="toolbar-entry" data-entry={entry.id}
+          data-fixed={entry.fixed || undefined} data-overflow={overflow.includes(entry.id) || undefined}>
+          {render(entry.id)}
+        </div>
       ))}
       <div className="more" onMouseDown={(e) => e.stopPropagation()}>
         <button className="icon-btn" title={t("common.more")} onClick={() => setMenu((m) => !m)}>
@@ -203,9 +246,15 @@ export function TaskToolbar(props: Props) {
         {menu && (
           <MoreMenu
             onDismiss={() => setMenu(false)}
+            overflow={shown.filter((entry) => overflow.includes(entry.id)).map((entry) => (
+              <div key={entry.id} className="toolbar-overflow-row">
+                <span>{isPluginEntry(entry) ? entry.action.title : t(entry.label)}</span>
+                {render(entry.id)}
+              </div>
+            ))}
             items={[
               { label: t(isMac ? "task.reveal" : "task.openFolder"), kbd: "⌘⇧F", run: () => void api.reveal(task.worktree) },
-              { label: t("shell.openHere"), kbd: "⌃`", run: () => requestShell(task.id, "new") },
+              ...(entries.some((e) => e.id === "shell") ? [{ label: t("shell.openHere"), kbd: "⌃`", run: () => requestShell(task.id, "new") }] : []),
               { label: t("task.openTerminal"), run: () => void api.openTerminal(task.worktree) },
               { label: t("task.copyPath"), run: () => void navigator.clipboard.writeText(task.worktree) },
               ...(pluginItems.length ? [{ sep: true as const }, ...pluginItems] : []),
@@ -276,7 +325,7 @@ function Customize({
       <div className="menu-title">{t("toolbar.title")}</div>
       {entries.map((entry, i) => {
         const label = isPluginEntry(entry)
-          ? t("toolbar.pluginEntry", { title: entry.action.title, plugin: entry.action.pluginName })
+          ? entry.action.panel?.native ? entry.action.title : t("toolbar.pluginEntry", { title: entry.action.title, plugin: entry.action.pluginName })
           : t(entry.label);
         return (
           <div key={entry.id} className="toolbar-customize-row">
@@ -506,7 +555,7 @@ function PluginButton({ action, status, onRun }: { action: TaskAction; status: A
   return (
     <button
       className={`icon-btn plugin-action ${working ? "is-busy" : ""} ${status.error ? "is-error" : ""}`}
-      title={title}
+      title={action.shortcut ? `${title} (${kbd(action.shortcut)})` : title}
       aria-label={title}
       aria-busy={working}
       disabled={!clickable(status)}
@@ -523,21 +572,24 @@ function PluginButton({ action, status, onRun }: { action: TaskAction; status: A
   );
 }
 
-type MenuItem = { label: string; kbd?: string; run(): void; danger?: boolean } | { sep: true };
+type MenuItem = { label: string; kbd?: string; run(): void; danger?: boolean; disabled?: boolean } | { sep: true };
 
-function MoreMenu({ items, onDismiss }: { items: MenuItem[]; onDismiss(): void }) {
+function MoreMenu({ items, overflow, onDismiss }: { items: MenuItem[]; overflow: ReactNode[]; onDismiss(): void }) {
   useEffect(() => {
     window.addEventListener("mousedown", onDismiss);
     return () => window.removeEventListener("mousedown", onDismiss);
   }, [onDismiss]);
   return (
     <div className="menu more-menu">
+      {overflow}
+      {overflow.length > 0 && <div className="menu-sep" />}
       {items.map((item, i) =>
         "sep" in item ? (
           <div key={i} className="menu-sep" />
         ) : (
           <button
             key={i}
+            disabled={item.disabled}
             className={`menu-item ${item.danger ? "danger" : ""}`}
             onClick={() => {
               onDismiss();

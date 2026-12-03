@@ -210,6 +210,9 @@ data class Overview(
     /** Colors of the theme picked on the computer; null when the computer uses its built-in look. */
     @Serializable(with = PhoneThemeSerializer::class)
     val theme: PhoneTheme? = null,
+    val reviewsDisabled: Boolean = false,
+    val automationsDisabled: Boolean = false,
+    val dispatchDisabled: Boolean = false,
 )
 
 /**
@@ -247,7 +250,7 @@ object PhoneThemeSerializer : JsonTransformingSerializer<PhoneTheme>(PhoneTheme.
 
 /** 语音设置：要认准的词、说完后是否整理成指令（电脑端设置 → 语音）。 */
 @Serializable
-data class VoiceOverview(val organize: Boolean = false, val words: List<String> = emptyList())
+data class VoiceOverview(val organize: Boolean = false, val words: List<String> = emptyList(), val disabled: Boolean = false)
 
 /** 任务里发生的一件事。`raw` 是收到时的原样，保存的是它，升级之后能重新读出以前不认识的。 */
 data class TaskEvent(val task: Long, val seq: Long, val at: Long, val kind: Kind, val raw: JsonObject) {

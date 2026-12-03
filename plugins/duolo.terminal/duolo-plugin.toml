@@ -1,0 +1,18 @@
+schema = 1
+id = "duolo.terminal"
+name = "%shell.toggle%"
+version = "1.0.0"
+execution = "data"
+
+[[contributes.panels]]
+id = "terminal"
+title = "%shell.toggle%"
+native = "terminal"
+
+[[contributes.task_actions]]
+id = "shell"
+title = "%shell.toggle%"
+icon = "terminal"
+group = "view"
+order = 20
+action = "panel:terminal"

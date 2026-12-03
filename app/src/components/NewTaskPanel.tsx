@@ -22,12 +22,13 @@ import {
 } from "lucide-react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 
-import { errorMessage, useT } from "../i18n";
+import { useT } from "../i18n";
+import { useBundledPlugin } from "../lib/bundledPlugins";
+import { looksLikeIssue, IssueMenu } from "../plugins/github-issues/IssueMenu";
 import {
   api,
   type Check as EnvCheck,
   type IssueDraft,
-  type IssueSummary,
   type NewTaskOptions,
   type Permission,
   type Repo,
@@ -46,7 +47,7 @@ import {
 import type { Voice, VoiceTarget } from "../lib/voice";
 import { PermissionMenu, useLaunchSettings } from "./PermissionMenu";
 import { useModalFocus } from "../lib/modal";
-import { pluginName, pluginOf } from "../lib/plugins";
+import { agentEnabled, pluginName, pluginOf } from "../lib/plugins";
 import { AgentIcon } from "./AgentIcon";
 import { AgentMenu, CopyCommand, Popover } from "./AgentMenu";
 import { BranchMenu } from "./BranchMenu";
@@ -78,17 +79,9 @@ const ICON = { size: 14, strokeWidth: 1.75 } as const;
 /** 停止输入多久后让 AI 起分支名。 */
 const NAMING_DELAY_MS = 900;
 const LAST_REPO_KEY = "duolo.lastRepo";
-const ISSUES_MINE_KEY = "duolo.issuesMine";
-/** 停止输入多久后搜索 issue。 */
-const ISSUE_SEARCH_DELAY_MS = 400;
 
 type Menu = "project" | "repo" | "base" | "writer" | "issue" | null;
 
-/** 输入的是不是一个具体的 issue：`123`、`#123`、`owner/repo#123` 或 issue 链接（细节由后端解析）。 */
-function looksLikeIssue(text: string): boolean {
-  const s = text.trim();
-  return /^#?\d+$/.test(s) || /^[\w.-]+\/[\w.-]+#\d+$/.test(s) || /^(https?:\/\/)?[^\s]+\/issues\/\d+\S*$/.test(s);
-}
 
 /**
  * 新建任务（项目后面的 +，或 ⌘N）。写一句需求、回车就开始，其他都有默认值：
@@ -111,10 +104,16 @@ export function NewTaskPanel(props: Props) {
   const [base, setBase] = useState<string | null>(null);
   useEffect(() => setBase(null), [repo]);
 
-  // 从 GitHub issue 建：需求填好 issue 的内容，分支名带上 issue 编号（由后端起），不再让 AI 起名。
+  const issuesEnabled = useBundledPlugin("duolo.github-issues");
+  const namingEnabled = useBundledPlugin("duolo.naming");
+  const issueRequest = useRef(0);
   const [issue, setIssue] = useState<IssueDraft | null>(null);
   const filled = useRef<string | null>(null);
-  useEffect(() => setIssue(null), [repo]);
+  useEffect(() => {
+    setIssue(null);
+    setLoadingIssue(false);
+    return () => { issueRequest.current++; };
+  }, [repo, issuesEnabled]);
   const applyIssue = (draft: IssueDraft) => {
     const own = promptRef.current.trim() === filled.current?.trim() ? "" : promptRef.current.trim();
     const text = own ? `${draft.prompt.trimEnd()}\n\n${own}` : draft.prompt;
@@ -131,24 +130,27 @@ export function NewTaskPanel(props: Props) {
   };
   const [loadingIssue, setLoadingIssue] = useState(false);
   const loadIssue = async (ref: string) => {
-    if (!repo) return;
+    if (!repo || !issuesEnabled) return;
+    const request = ++issueRequest.current;
     setLoadingIssue(true);
     try {
-      applyIssue(await api.githubIssue(repo, ref));
+      const result = await api.githubIssue(repo, ref);
+      if (request === issueRequest.current) applyIssue(result);
     } catch (err) {
-      props.onError(err);
+      if (request === issueRequest.current) props.onError(err);
     } finally {
-      setLoadingIssue(false);
+      if (request === issueRequest.current) setLoadingIssue(false);
     }
   };
-  const branch = useBranchName(prompt, issue !== null);
+  const branch = useBranchName(prompt, issue !== null || !namingEnabled);
 
   const [choice, setChoice] = useState<AgentChoice>(() => defaultChoice(env, defaults));
   // 环境检查晚于面板打开时，按检查结果重新挑一次默认值（之前挑的可能没装）。
   const pickedAgents = useRef(false);
+  const writerEnabled = agentEnabled(choice.writer);
   useEffect(() => {
-    if (!pickedAgents.current) setChoice(defaultChoice(env, defaults));
-  }, [env, defaults]);
+    if (!pickedAgents.current || !writerEnabled) setChoice(defaultChoice(env, defaults));
+  }, [env, defaults, writerEnabled]);
   useEffect(() => props.onRefreshEnv(), []);
   const agents = agentOptions(env);
   const noAgent = noAgentInstalled(env);
@@ -214,7 +216,7 @@ export function NewTaskPanel(props: Props) {
   // 选「终端」不需要装任何 Agent。
   const shell = choice.writer === "shell";
   // 项目里没有 git 仓库时也能建：任务直接在项目文件夹里运行（git 是可选的）。
-  const canStart = !!project && (!!repo || repos?.length === 0) && (!noAgent || shell) && !creating;
+  const canStart = !!project && (!!repo || repos?.length === 0) && (shell || (!noAgent && !!choice.writer && writerEnabled)) && !creating;
   const submit = async () => {
     if (!canStart || !project) return;
     setCreating(true);
@@ -228,7 +230,7 @@ export function NewTaskPanel(props: Props) {
         branch: branch.value,
         ...choice,
         surface: chosen,
-        issue: issue?.issue ?? null,
+        issue: issuesEnabled ? issue?.issue ?? null : null,
         permission: shell ? null : permission,
       });
     } finally {
@@ -270,7 +272,7 @@ export function NewTaskPanel(props: Props) {
           onPaste={(e) => {
             // 空的输入框里粘贴 issue 链接：直接读出这个 issue。
             const text = e.clipboardData.getData("text/plain").trim();
-            if (issue || !repo || prompt.trim() || !text.includes("/issues/") || !looksLikeIssue(text)) return;
+            if (!issuesEnabled || issue || !repo || prompt.trim() || !text.includes("/issues/") || !looksLikeIssue(text)) return;
             e.preventDefault();
             void loadIssue(text);
           }}
@@ -304,7 +306,7 @@ export function NewTaskPanel(props: Props) {
 
         {/* 在哪里改：项目 / 仓库 / 基于哪个分支 → 新分支 */}
         <div className="new-task-where">
-          {issue && (
+          {issuesEnabled && issue && (
             <span className="chip issue-chip" title={issue.issue.url}>
               <CircleDot size={13} strokeWidth={1.75} className="issue-open" />
               <span className="ellipsis">
@@ -400,7 +402,7 @@ export function NewTaskPanel(props: Props) {
                 )}
               </div>
               <ArrowRight size={12} strokeWidth={1.75} className="dim" />
-              <BranchField branch={branch} auto={issue ? `duolo/…-${issue.branchLabel}` : null} />
+              <BranchField branch={branch} namingEnabled={namingEnabled} auto={issue ? `duolo/…-${issue.branchLabel}` : null} />
             </>
           )}
         </div>
@@ -456,7 +458,7 @@ export function NewTaskPanel(props: Props) {
             />
           )}
           <span className="grow" />
-          {repo && (
+          {repo && issuesEnabled && (
             <div className="dropdown-anchor issue-anchor">
               <button
                 className={`icon-btn ${open === "issue" ? "is-on" : ""}`}
@@ -480,13 +482,13 @@ export function NewTaskPanel(props: Props) {
           <button className="icon-btn" title={t("newTask.attach")} onClick={() => void attach()}>
             <Paperclip {...ICON} />
           </button>
-          <button
+          {voice.enabled && <button
             className={`icon-btn ${listening ? "is-recording" : ""}`}
             title={t("voice.title", { key: TALK_KEY })}
             onClick={voice.toggle}
           >
             <Mic {...ICON} />
-          </button>
+          </button>}
           <button
             className="send-btn"
             title={prompt.trim() ? t("newTask.start") : t("newTask.startBlank")}
@@ -568,26 +570,25 @@ function useBranchName(prompt: string, fixed: boolean): BranchNameState {
   const [edited, setEdited] = useState<string | null>(null);
   const [naming, setNaming] = useState(false);
   const [editing, setEditing] = useState(false);
-  const request = useRef(0);
-
   useEffect(() => {
+    let active = true;
     const text = prompt.trim();
-    if (!text || fixed) setSuggested(null);
+    setNaming(false);
+    if (text.length < 4 || fixed) setSuggested(null);
     if (edited !== null || fixed || text.length < 4) return;
-    const id = ++request.current;
     const timer = window.setTimeout(() => {
       setNaming(true);
       api
         .suggestBranch(text)
-        .then((name) => id === request.current && name && setSuggested(name))
+        .then((name) => active && name && setSuggested(name))
         .catch(() => {})
-        .finally(() => id === request.current && setNaming(false));
+        .finally(() => active && setNaming(false));
     }, NAMING_DELAY_MS);
-    return () => window.clearTimeout(timer);
+    return () => { active = false; window.clearTimeout(timer); };
   }, [prompt, edited, fixed]);
 
   return {
-    value: edited ?? suggested,
+    value: edited ?? (fixed ? null : suggested),
     naming: naming && edited === null,
     edited: edited !== null,
     editing,
@@ -597,7 +598,7 @@ function useBranchName(prompt: string, fixed: boolean): BranchNameState {
 }
 
 /** 新分支名：显示 AI 起的名字（起名中有个小动画），点一下可以自己改。 */
-function BranchField({ branch, auto }: { branch: BranchNameState; auto: string | null }) {
+function BranchField({ branch, auto, namingEnabled }: { branch: BranchNameState; auto: string | null; namingEnabled: boolean }) {
   const t = useT();
   const [draft, setDraft] = useState("");
   if (branch.editing) {
@@ -625,7 +626,7 @@ function BranchField({ branch, auto }: { branch: BranchNameState; auto: string |
   return (
     <button
       className={`chip mono branch-chip ${branch.value ? "" : "is-auto"}`}
-      title={t("newTask.newBranchTitle")}
+      title={t(namingEnabled ? "newTask.newBranchTitle" : "newTask.newBranch")}
       onClick={() => {
         setDraft(branch.value ?? "");
         branch.setEditing(true);
@@ -634,7 +635,7 @@ function BranchField({ branch, auto }: { branch: BranchNameState; auto: string |
       {branch.naming ? (
         <span className="status status-running" />
       ) : (
-        !branch.edited && <Sparkles size={12} strokeWidth={1.75} />
+        namingEnabled && !branch.edited && <Sparkles size={12} strokeWidth={1.75} />
       )}
       <span className="ellipsis">{branch.value ?? auto ?? t("newTask.branchAuto")}</span>
       <Pencil size={11} strokeWidth={1.75} className="dim" />
@@ -642,108 +643,6 @@ function BranchField({ branch, auto }: { branch: BranchNameState; auto: string |
   );
 }
 
-/**
- * 从 GitHub issue 建：列出仓库打开着的 issue（分配给我的 / 全部），可以搜索；
- * 输入编号、#123 或粘贴链接直接打开那一个。数据来自 gh 命令行，出错时（没装、没登录、不是 GitHub 仓库）显示原因。
- */
-function IssueMenu({ repo, onPick, onClose }: { repo: string; onPick(ref: string): void; onClose(): void }) {
-  const t = useT();
-  const [query, setQuery] = useState("");
-  const [mine, setMineState] = useState(readMine);
-  const [issues, setIssues] = useState<IssueSummary[] | null>(null);
-  const [error, setError] = useState<unknown>(null);
-  const direct = looksLikeIssue(query);
-  const search = direct ? "" : query.trim();
-  useEffect(() => {
-    let live = true;
-    setError(null);
-    const timer = window.setTimeout(
-      () => {
-        setIssues(null);
-        api.githubIssues(repo, search, mine).then(
-          (list) => live && setIssues(list),
-          (err) => {
-            if (!live) return;
-            setError(err);
-            setIssues([]);
-          },
-        );
-      },
-      search ? ISSUE_SEARCH_DELAY_MS : 0,
-    );
-    return () => {
-      live = false;
-      window.clearTimeout(timer);
-    };
-  }, [repo, search, mine]);
-  const setMine = (value: boolean) => {
-    setMineState(value);
-    try {
-      localStorage.setItem(ISSUES_MINE_KEY, value ? "1" : "0");
-    } catch {
-      // 记不住就下次还是默认。
-    }
-  };
-  return (
-    <Popover onClose={onClose}>
-      <div className="menu-search">
-        <Search {...ICON} />
-        <input
-          autoFocus
-          value={query}
-          placeholder={t("issue.search")}
-          aria-label={t("issue.search")}
-          onChange={(e) => setQuery(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
-            e.preventDefault();
-            if (direct) onPick(query.trim());
-            else if (issues?.[0]) onPick(String(issues[0].number));
-          }}
-        />
-        <div className="segmented" role="group">
-          <button className={`text-seg ${mine ? "is-on" : ""}`} onClick={() => setMine(true)}>
-            {t("issue.mine")}
-          </button>
-          <button className={`text-seg ${mine ? "" : "is-on"}`} onClick={() => setMine(false)}>
-            {t("issue.all")}
-          </button>
-        </div>
-      </div>
-      <div className="menu-list">
-        {direct && (
-          <button className="menu-item" onClick={() => onPick(query.trim())}>
-            <ArrowRight {...ICON} className="dim" />
-            <span className="ellipsis">{t("issue.open", { issue: query.trim() })}</span>
-          </button>
-        )}
-        {error !== null && <div className="menu-empty issue-error">{errorMessage(t, error)}</div>}
-        {issues === null && error === null && <div className="menu-empty">…</div>}
-        {issues?.length === 0 && error === null && !direct && (
-          <div className="menu-empty">{t(mine && !search ? "issue.noneMine" : "issue.none")}</div>
-        )}
-        {issues?.map((i) => (
-          <button key={i.number} className="menu-item" title={i.url} onClick={() => onPick(String(i.number))}>
-            <CircleDot {...ICON} className="issue-open" />
-            <span className="dim mono">#{i.number}</span>
-            <span className="ellipsis grow">{i.title}</span>
-            {i.labels.length > 0 && <span className="meta dim ellipsis">{i.labels.join(", ")}</span>}
-          </button>
-        ))}
-      </div>
-    </Popover>
-  );
-}
-
-function readMine(): boolean {
-  try {
-    return localStorage.getItem(ISSUES_MINE_KEY) !== "0";
-  } catch {
-    return true;
-  }
-}
-
-/** 选项目：已添加的项目，最下面是"添加项目…"。 */
 function ProjectMenu({
   snap,
   selected,
@@ -919,7 +818,7 @@ function NoAgentNotice({ agents, onRecheck }: { agents: AgentOption[]; onRecheck
     <div className="panel-notice no-agent" role="alert">
       <div className="no-agent-head">
         <TriangleAlert size={15} strokeWidth={1.75} className="warn" />
-        <span className="grow">{t("newTask.noAgent")}</span>
+        <span className="grow">{t(agents.length ? "newTask.noAgent" : "agentSettings.noneAvailable")}</span>
         <button className="btn small" onClick={onRecheck}>
           {t("newTask.recheck")}
         </button>

@@ -85,7 +85,7 @@ pub(crate) fn print_plans(engine: &Engine, waiting: bool) {
 pub(crate) fn json(engine: &Engine, live: Option<&Live>) -> Value {
     let state = engine.state();
     let agents: Vec<Value> = engine
-        .agents()
+        .available_agents()
         .iter()
         .filter(|p| p.is_installed())
         .map(|p| json!({ "id": p.id(), "name": p.name() }))
@@ -102,8 +102,8 @@ pub(crate) fn json(engine: &Engine, live: Option<&Live>) -> Value {
     json!({
         "app_open": live.is_some(),
         "agents": agents,
-        "default_writer": engine.config().writer.0,
-        "default_reviewer": engine.config().reviewer.0,
+        "default_writer": engine.default_writer().0,
+        "default_reviewer": engine.default_reviewer().0,
         "projects": projects,
         "plans": state.plans,
         "automations": state.automations.iter().map(automation_json).collect::<Vec<_>>(),

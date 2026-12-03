@@ -35,6 +35,10 @@ export function definePlugin(plugin) {
           execute: (command, id = randomUUID()) => call("execute", { id, command }),
           notify: (options) => call("notify", options),
           log: (level, message) => send({ method: "log", params: { level, message } }),
+          terminal: {
+            open: (task) => call("terminal/open", { task }),
+            write: (task, terminal, text) => call("terminal/write", { task, terminal, text }),
+          },
           taskActions: { setState: (options) => call("taskActions/setState", options) },
           storage: {
             get: async (key) => (await call("storage/get", { key })).value,

@@ -13,7 +13,7 @@ import {
   quotesClosed,
   saveLaunchSettings,
 } from "../lib/permissions";
-import { allPlugins } from "../lib/plugins";
+import { agentEnabled, allPlugins } from "../lib/plugins";
 import { AgentIcon } from "./AgentIcon";
 
 /**
@@ -23,7 +23,7 @@ import { AgentIcon } from "./AgentIcon";
 export function AgentSettings({ onError }: { onError(err: unknown): void }) {
   const t = useT();
   const [settings, setSettings] = useState<LaunchSettings | null>(null);
-  const agents = allPlugins().filter((p) => p.id !== "shell");
+  const agents = allPlugins().filter((p) => p.id !== "shell" && agentEnabled(p.id));
 
   useEffect(() => {
     loadLaunchSettings().then(setSettings, onError);

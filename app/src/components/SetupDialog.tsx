@@ -8,7 +8,7 @@ import { useT } from "../i18n";
 import { api, type Check, type SetupStep } from "../lib/api";
 import { agentOptions, firstSetupStep, type AgentOption } from "../lib/agents";
 import { notifySetupReady } from "../lib/setup";
-import { FONT_FAMILY, terminalTheme } from "../lib/terminals";
+import { terminalFamily, terminalTheme } from "../lib/terminals";
 import { AgentIcon } from "./AgentIcon";
 
 type Phase = { kind: "running" } | { kind: "done" } | { kind: "failed"; why: string };
@@ -61,7 +61,7 @@ export function SetupDialog({
     if (!host.current) return;
     const { step } = run;
     const term = new Terminal({
-      fontFamily: FONT_FAMILY,
+      fontFamily: terminalFamily(),
       fontSize: 12.5,
       lineHeight: 1.2,
       cursorStyle: "bar",

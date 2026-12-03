@@ -1,3 +1,4 @@
+import { useBundledPlugin } from "../lib/bundledPlugins";
 import { useAccountPlugins } from "../lib/accountPlugins";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Bot, Info, Mic, Palette, Puzzle, SlidersHorizontal, Smartphone, TriangleAlert, UserRound, X } from "lucide-react";
@@ -15,7 +16,7 @@ import {
 } from "../lib/api";
 import { agentOptions, defaultChoice, rememberChoice } from "../lib/agents";
 import { isMac, TALK_KEY } from "../lib/platform";
-import { allPlugins } from "../lib/plugins";
+import { agentEnabled, allPlugins } from "../lib/plugins";
 import { requestSetup, requestUpdate } from "../lib/setup";
 import { FONT_SIZES, setTerminalFontSize, terminalFontSize } from "../lib/terminalFont";
 import { AccountSettings } from "./AccountSettings";
@@ -49,13 +50,14 @@ export function SettingsDialog({
 }) {
   const { t } = useI18n();
   const accountPlugins = useAccountPlugins();
+  const voiceEnabled = useBundledPlugin("duolo.voice");
   const ref = useRef<HTMLDivElement>(null);
   const hasAccounts = allPlugins().some((p) => p.accounts);
   const tabs: { id: Tab; label: string; icon: typeof Mic }[] = [
     { id: "general", label: t("settings.general"), icon: SlidersHorizontal },
     { id: "appearance", label: t("settings.appearance"), icon: Palette },
     { id: "agents", label: t("agentSettings.title"), icon: Bot },
-    { id: "voice", label: t("settings.voice"), icon: Mic },
+    ...(voiceEnabled ? [{ id: "voice" as const, label: t("settings.voice"), icon: Mic }] : []),
     { id: "phone", label: t("settings.phone"), icon: Smartphone },
     ...(hasAccounts ? [{ id: "accounts" as const, label: t("account.title"), icon: UserRound }] : []),
     { id: "plugins", label: t("settings.plugins"), icon: Puzzle },
@@ -66,6 +68,7 @@ export function SettingsDialog({
     return tabs.some((x) => x.id === saved) ? saved! : "general";
   });
 
+  useEffect(() => { if (!voiceEnabled && tab === "voice") setTab("general"); }, [voiceEnabled, tab]);
   useEffect(() => ref.current?.focus(), []);
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
@@ -115,7 +118,7 @@ export function SettingsDialog({
             {tab === "about" && (
               <About env={env} appUpdate={appUpdate} updating={updating} onInstallUpdate={onInstallUpdate} onError={onError} />
             )}
-            {tab === "voice" && <Voice onError={onError} />}
+            {voiceEnabled && tab === "voice" && <Voice onError={onError} />}
             {tab === "phone" && <PhoneSettings onError={onError} />}
             {tab === "accounts" && <AccountSettings key={accountPlugins.revision} onError={onError} />}
             {tab === "agents" && <AgentSettings onError={onError} />}
@@ -147,6 +150,8 @@ function readTab(): Tab | null {
 function General({ env, onError }: { env: Check[] | null; onError(err: unknown): void }) {
   const { pref, setPref, t } = useI18n();
   const [fontSize, setFontSize] = useState(terminalFontSize);
+  const reviewEnabled = useBundledPlugin("duolo.review");
+  const notificationsEnabled = useBundledPlugin("duolo.notifications");
   const [defaults, setDefaults] = useState<{ writer: string; reviewer: string; surface: Surface } | null>(null);
   const [byRecent, setByRecent] = useState<boolean | null>(null);
   const installed = agentOptions(env).filter((a) => a.installed);
@@ -164,7 +169,7 @@ function General({ env, onError }: { env: Check[] | null; onError(err: unknown):
   /** 下拉框里要有当前值，哪怕它没装。 */
   const options = (selected: string, filter: (id: string) => boolean = () => true) => {
     const list = installed.filter((a) => filter(a.id));
-    const missing = selected && !list.some((a) => a.id === selected);
+    const missing = selected && agentEnabled(selected) && !list.some((a) => a.id === selected);
     return (
       <>
         {missing && <option value={selected}>{t("settings.notInstalled", { agent: selected })}</option>}
@@ -257,7 +262,7 @@ function General({ env, onError }: { env: Check[] | null; onError(err: unknown):
             <option value="chat">{t("settings.surfaceChat")}</option>
           </select>
         </label>
-        <label className="settings-row">
+        {reviewEnabled && <label className="settings-row">
           <span className="grow">{t("settings.reviewer")}</span>
           <select
             value={defaults?.reviewer ?? ""}
@@ -270,9 +275,9 @@ function General({ env, onError }: { env: Check[] | null; onError(err: unknown):
           >
             {defaults && options(defaults.reviewer, (id) => allPlugins().find((p) => p.id === id)?.reviews ?? true)}
           </select>
-        </label>
+        </label>}
       </div>
-      <Notifications onError={onError} />
+      {notificationsEnabled && <Notifications onError={onError} />}
     </>
   );
 }
@@ -358,7 +363,7 @@ function About({
   useEffect(check, [check]);
 
   const reveal = t(isMac ? "task.reveal" : "task.openFolder");
-  const agents = (env ?? []).filter((c) => c.kind === "agent" && c.agent);
+  const agents = (env ?? []).filter((c) => c.kind === "agent" && c.agent && agentEnabled(c.agent));
   return (
     <>
       <div className="settings-card">

@@ -21,6 +21,7 @@ pub mod schedule;
 pub mod state;
 pub mod storage;
 pub mod themes;
+pub mod widgets;
 
 pub use desk::Desk;
 pub use host::{CommandInfo, Host, HostError, HostOptions, NodeInfo, PluginInfo, ProblemInfo};

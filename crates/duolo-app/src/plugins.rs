@@ -4,6 +4,7 @@
 //! each call, never while the host talks to a plugin.
 
 use duolo_plugin_host::registry::NativeAccounts;
+use std::collections::HashSet;
 use std::sync::{Arc, Mutex, RwLock};
 
 use duolo_core::wire::Overview;
@@ -29,14 +30,21 @@ pub fn start(app: &AppHandle) {
     let paths = state.engine().paths().clone();
     let options = HostOptions { safe: safe_mode(std::env::args()), ..HostOptions::default() };
     let accounts = Arc::new(RwLock::new(NativeAccounts::default()));
-    let desk = Arc::new(AppDesk { app: app.clone(), accounts: accounts.clone(), refresh: Mutex::new(()) });
+    let bundled = Arc::new(RwLock::new(HashSet::<String>::new()));
+    let desk = Arc::new(AppDesk {
+        app: app.clone(),
+        accounts: accounts.clone(),
+        bundled: bundled.clone(),
+        refresh: Mutex::new(()),
+    });
+    state.engine().set_bundled_plugins(move |id| bundled.read().unwrap_or_else(|p| p.into_inner()).contains(id));
     let host = Host::start(paths, desk.clone(), options);
     state.engine().set_account_extensions(move || {
         duolo_account_plugins::resolve(accounts.read().unwrap_or_else(|p| p.into_inner()).clone())
     });
     state.engine().set_prompt_hooks(Arc::new(PluginHooks(host.clone())));
     let _ = state.plugins.set(host);
-    desk.refresh_accounts();
+    desk.refresh_native_plugins();
 }
 
 struct PluginHooks(Host);
@@ -67,15 +75,43 @@ impl duolo_engine::hooks::PromptHooks for PluginHooks {
 struct AppDesk {
     app: AppHandle,
     accounts: Arc<RwLock<NativeAccounts>>,
+    bundled: Arc<RwLock<HashSet<String>>>,
     refresh: Mutex<()>,
 }
 
 impl AppDesk {
-    fn refresh_accounts(&self) {
+    fn refresh_native_plugins(&self) {
         let state = self.app.state::<AppState>();
         let Some(host) = state.plugins.get() else { return };
         // Serialize notifications, without blocking engine readers while the host reloads its files.
         let _updating = self.refresh.lock().unwrap_or_else(|p| p.into_inner());
+        let enabled: HashSet<String> = host
+            .plugins()
+            .into_iter()
+            .filter(|plugin| plugin.origin == "builtin" && plugin.ok && plugin.enabled)
+            .map(|plugin| plugin.id)
+            .collect();
+        #[cfg(target_os = "macos")]
+        {
+            crate::update_native_menu_item(
+                &self.app,
+                "duolo-task-menu",
+                "duolo:review",
+                enabled.contains(duolo_engine::REVIEW_PLUGIN),
+            );
+            crate::update_native_menu_item(
+                &self.app,
+                "duolo-edit-menu",
+                "duolo:voice",
+                enabled.contains(duolo_voice::PLUGIN_ID),
+            );
+        }
+        let voice = enabled.contains(duolo_voice::PLUGIN_ID);
+        if crate::fnkey::set_enabled(voice) && !voice {
+            crate::commands::cancel_recording(&state);
+        }
+        *self.bundled.write().unwrap_or_else(|p| p.into_inner()) = enabled;
+        duolo_engine::dispatch::suspend_if_disabled(&state.engine);
         let next = host.native_accounts();
         let mut active = self.accounts.write().unwrap_or_else(|p| p.into_inner());
         if *active != next {
@@ -113,6 +149,23 @@ impl Desk for AppDesk {
         duolo_engine::ops::execute_from(&self.app.state::<AppState>().engine, Some(id), command)
     }
 
+    fn open_terminal(&self, plugin: &str, task: TaskId) -> Result<u32, String> {
+        let state = self.app.state::<AppState>();
+        let key =
+            state.engine().open_owned_shell(task, Some(plugin)).map_err(|err| duolo_core::error::describe(&err))?;
+        let _ = self.app.emit("plugin-terminal-opened", (task, key.agent));
+        Ok(key.agent)
+    }
+
+    fn write_terminal(&self, plugin: &str, task: TaskId, terminal: u32, text: &str) -> Result<(), String> {
+        let key = duolo_core::AgentKey { task, agent: terminal };
+        self.app
+            .state::<AppState>()
+            .engine()
+            .write_owned_shell(plugin, key, text)
+            .map_err(|err| duolo_core::error::describe(&err))
+    }
+
     fn notify(&self, title: &str, body: &str, task: Option<TaskId>) {
         let app_id = self.app.config().identifier.clone();
         crate::platform::notify(&app_id, task.map_or(0, |t| t.0), title, body);
@@ -122,8 +175,12 @@ impl Desk for AppDesk {
         let _ = self.app.emit("plugin-action-state", ActionState { plugin: plugin.into(), state });
     }
 
+    fn usage_changed(&self) {
+        let _ = self.app.emit("reported-usage-changed", ());
+    }
+
     fn plugins_changed(&self) {
-        self.refresh_accounts();
+        self.refresh_native_plugins();
         let _ = self.app.emit("plugins-changed", ());
     }
 }

@@ -63,12 +63,14 @@ struct MenuView: View {
                 }
             }
             // 定时任务：有要你看的（自动暂停、最近一次有问题）时在右边标出来。
-            let flagged = (model.overview?.automations ?? []).filter(\.needsLook).count
-            item("clock", t("automation.title"), selected: false) {
-                if flagged > 0 { note(t("sidebar.needsYou", ["count": "\(flagged)"]), Palette.wait) }
-            } action: {
-                close()
-                automations()
+            if model.overview?.automationsDisabled != true {
+                let flagged = (model.overview?.automations ?? []).filter(\.needsLook).count
+                item("clock", t("automation.title"), selected: false) {
+                    if flagged > 0 { note(t("sidebar.needsYou", ["count": "\(flagged)"]), Palette.wait) }
+                } action: {
+                    close()
+                    automations()
+                }
             }
             item("gear", t("settings.title"), selected: false) {} action: { showSettings = true }
         }

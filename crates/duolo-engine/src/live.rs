@@ -513,6 +513,7 @@ impl Engine {
     /// 替用户发一句话（粘贴并回车）。Agent 停在要选的列表上（信任目录、是否升级、是否允许）时，
     /// 回车会变成替用户选，所以先排着，等用户选完再发。
     pub fn submit(&mut self, key: AgentKey, text: &str) -> Result<()> {
+        self.require_task_plugin(key.task)?;
         // 聊天模式下没有对话框会被回车选中：正在干活时排在后面，这一轮结束再发。
         if let Some(chat) = self.chats.get_mut(&key) {
             if matches!(chat.status(), duolo_chat::Status::Exited { .. }) {
@@ -540,6 +541,7 @@ impl Engine {
     /// [`Engine::send_message`] where the agent gets `sent` (the text after the prompt hooks) while the task is
     /// named after what the user wrote. A blank task's first message becomes its request as the user wrote it.
     pub(crate) fn send_message_as(&mut self, task: TaskId, text: &str, sent: &str) -> Result<()> {
+        self.require_task_plugin(task)?;
         let text = text.trim();
         if text.is_empty() {
             return Ok(());
@@ -1238,9 +1240,16 @@ mod tests {
         wait_screen(&mut engine, key, "usage limit");
         assert_eq!(engine.chosen_account(&claude).dir.as_deref(), Some(second.as_path()), "之后都用新账号");
 
-        // 关掉自动换时，额度用完就停在那里。
+        // Limit observations also work when automatic switching is disabled.
+        assert!(!engine.take_quota_limits().is_empty());
         engine.set_auto_switch_account(false);
+        engine.agent_failed(key, "unrelated");
+        assert!(engine.take_quota_limits().is_empty());
         engine.agent_failed(key, "rate_limit");
+        engine.agent_failed(key, "rate_limit");
+        let limits = engine.take_quota_limits();
+        assert_eq!(limits.len(), 1);
+        assert_eq!(limits[0].0, claude.0);
         assert_eq!(engine.chosen_account(&claude).dir.as_deref(), Some(second.as_path()));
         engine.close_task(task).unwrap();
     }

@@ -78,6 +78,9 @@ struct TaskListView: View {
         }
         .fullScreenCover(item: $newTask) { NewTaskView(initial: $0.text).environment(model) }
         .overlay { MenuView(isPresented: $showMenu) { showAutomations = true } }
+        .onChange(of: model.overview?.automationsDisabled) { _, disabled in
+            if disabled == true { showAutomations = false }
+        }
         .sheet(isPresented: $showAutomations) {
             AutomationsView { id in
                 showAutomations = false
@@ -275,7 +278,7 @@ struct TaskListView: View {
             .environment(\.defaultMinListRowHeight, 0)
             // 和 Duolo Bot 说话的输入条一直在底部，列表滚到最后不被它挡住。
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                if !searching { BotDock() }
+                if !searching && model.overview?.dispatchDisabled != true { BotDock() }
             }
             .refreshable { await model.refresh() }
         }

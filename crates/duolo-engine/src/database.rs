@@ -2,7 +2,7 @@
 use std::collections::HashMap;
 
 use anyhow::Result;
-use duolo_core::database::{Access, Connection};
+use duolo_core::database::{Access, Connection, PLUGIN_ID};
 use duolo_core::{AgentKey, AgentRole, ProjectId, TaskId, UserError};
 use uuid::Uuid;
 
@@ -27,6 +27,7 @@ impl Engine {
 
     pub(crate) fn database_args(&self, key: AgentKey, plugin: &duolo_agent::Plugin) -> Vec<String> {
         if self.databases.port.is_none()
+            || !self.bundled_enabled(PLUGIN_ID)
             || !self.state.task(key.task).and_then(|t| t.agent(key.agent)).is_some_and(|a| a.role == AgentRole::Writer)
         {
             return vec![];
@@ -36,6 +37,9 @@ impl Engine {
 
     pub(crate) fn database_session(&mut self, key: AgentKey) -> Vec<(String, String)> {
         let Some(port) = self.databases.port else { return vec![] };
+        if !self.bundled_enabled(PLUGIN_ID) {
+            return vec![];
+        }
         let agent = self.state.task(key.task).and_then(|t| t.agent(key.agent));
         if !agent.is_some_and(|a| a.role == AgentRole::Writer && !a.kind.is_shell()) {
             return vec![];
@@ -46,6 +50,7 @@ impl Engine {
     }
 
     pub fn database_task(&mut self, token: &str) -> Result<TaskId> {
+        self.require_bundled_plugin(PLUGIN_ID)?;
         let key = self.databases.sessions.iter().find_map(|(k, v)| (v == token).then_some(*k));
         let key = key.ok_or(UserError::DatabaseAccess)?;
         self.check_open(key.task)?;
@@ -56,10 +61,12 @@ impl Engine {
     }
 
     pub fn database_list(&self, project: &ProjectId) -> Result<&[Connection]> {
+        self.require_bundled_plugin(PLUGIN_ID)?;
         Ok(&self.state.project(project).ok_or(UserError::ProjectNotFound)?.databases)
     }
 
     pub fn save_database(&mut self, project: &ProjectId, connection: Connection) -> Result<()> {
+        self.require_bundled_plugin(PLUGIN_ID)?;
         self.update(|s| {
             let p = s.projects.iter_mut().find(|p| p.id == *project).ok_or(UserError::ProjectNotFound)?;
             p.databases.push(connection);
@@ -68,6 +75,7 @@ impl Engine {
     }
 
     pub fn remove_database(&mut self, project: &ProjectId, id: &str) -> Result<()> {
+        self.require_bundled_plugin(PLUGIN_ID)?;
         self.update(|s| {
             let p = s.projects.iter_mut().find(|p| p.id == *project).ok_or(UserError::ProjectNotFound)?;
             p.databases.retain(|c| c.id != id);
@@ -99,6 +107,7 @@ impl Engine {
 
     /// 任务不再单独设，跟着连接的默认权限走。
     pub fn database_inherit(&mut self, task: TaskId, id: &str) -> Result<()> {
+        self.require_bundled_plugin(PLUGIN_ID)?;
         self.update(|s| {
             s.task_mut(task).ok_or(UserError::TaskNotFound)?.databases.remove(id);
             Ok(())
@@ -107,6 +116,7 @@ impl Engine {
 
     /// 项目里的任务默认能怎么用这个连接（单独设过的任务不受影响）。
     pub fn database_default(&mut self, project: &ProjectId, id: &str, access: Option<Access>) -> Result<()> {
+        self.require_bundled_plugin(PLUGIN_ID)?;
         self.update(|s| {
             let p = s.projects.iter_mut().find(|p| p.id == *project).ok_or(UserError::ProjectNotFound)?;
             p.databases.iter_mut().find(|c| c.id == id).ok_or(UserError::DatabaseAccess)?.default_access = access;
@@ -188,6 +198,14 @@ mod tests {
         let new_token = engine.databases.sessions[&key].clone();
         assert_eq!(engine.database_task(&new_token).unwrap(), first);
         engine.database_grant(&project, first, id.clone(), Some(Access::Write)).unwrap();
+        engine.stop_agent(key);
+        engine.set_bundled_plugins(|id| id != PLUGIN_ID);
+        engine.start_agent(key).unwrap();
+        assert!(engine.database_task(&new_token).is_err());
+        assert!(engine.database_session(key).is_empty());
+        engine.stop_agent(key);
+        engine.set_bundled_plugins(|_| true);
+        assert_eq!(engine.database_access(first, &id), Some(Access::Write));
         engine.remove_database(&project, &id).unwrap();
         assert!(engine.database_list(&project).unwrap().is_empty());
         assert_eq!(engine.database_access(first, &id), None);

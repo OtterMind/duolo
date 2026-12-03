@@ -20,8 +20,8 @@ pub fn current() -> Option<PhoneTheme> {
 }
 
 /// Reads the plugins and settings again. Reads files, so never call it holding the engine lock.
-pub fn refresh(paths: &Paths) {
+pub fn refresh(paths: &Paths, registry: &Registry) {
     let settings = Settings::load(&paths.settings_file()).unwrap_or_default();
-    let theme = phone_theme(&themes(&Registry::load(paths)), &settings);
+    let theme = phone_theme(&themes(registry), &settings);
     *cell().lock().unwrap_or_else(|p| p.into_inner()) = theme;
 }

@@ -19,7 +19,7 @@ export type DiffOverview = { deletions: number; files: number; insertions: numbe
 
 export type ErrorCode = ("capabilityDenied" | "unknownMethod" | "invalidParams" | "tooLarge" | "busy" | "commandFailed");
 
-export type EventParams = { dropped?: number; events: Array<TaskEvent> };
+export type EventParams = { dropped?: number; events: Array<PluginEvent> };
 
 export type EventsSinceParams = { after: number; task: number };
 
@@ -43,7 +43,7 @@ export type LogParams = { level: LogLevel; message: string };
 
 export type NotifyParams = { body: string; task?: number | null; title: string };
 
-export type Overview = { agents?: Array<AgentOption>; automations?: Array<AutomationOverview>; bot?: number | null; plans?: Array<PlanOverview>; projects?: Array<ProjectOverview>; rev: number; reviewer?: string; tasks?: Array<TaskOverview>; theme?: (PhoneTheme | null); voice?: VoiceOverview; writer?: string };
+export type Overview = { agents?: Array<AgentOption>; automations?: Array<AutomationOverview>; automationsDisabled?: boolean; bot?: number | null; dispatchDisabled?: boolean; plans?: Array<PlanOverview>; projects?: Array<ProjectOverview>; rev: number; reviewer?: string; reviewsDisabled?: boolean; tasks?: Array<TaskOverview>; theme?: (PhoneTheme | null); voice?: VoiceOverview; writer?: string };
 
 export type PhoneTheme = { dark?: Record<string, string>; light?: Record<string, string> };
 
@@ -53,11 +53,17 @@ export type PlanItemOverview = { created?: number | null; files?: Array<string>;
 
 export type PlanOverview = { agreement?: string | null; automations?: Array<PlanAutomationOverview>; conflicts?: Array<string>; createdAt: number; id: number; items: Array<PlanItemOverview>; status: string; title: string };
 
+export type PluginEvent = (TaskEvent | QuotaEvent);
+
 export type ProjectOverview = { branch?: string; branches?: Array<string>; id: string; name: string };
 
 export type PromptOverview = { detail?: string; options: Array<string>; question: string; seq: number };
 
 export type PromptTransform = { plugins: Array<string>; sent: string };
+
+export type QuotaEvent = { account: number; agent: string; at: number; minutes?: number | null; percent?: number | null; resetsAt?: number | null; type: QuotaKind };
+
+export type QuotaKind = "quota_changed" | "quota_warning" | "quota_limit" | "quota_reset";
 
 export type ReviewOverview = { findings?: Array<FindingOverview>; finishedAt: number; issues?: number; ok: boolean; reason?: string | null; reviewer?: string | null; round?: number; summary?: string; verdict: string };
 
@@ -81,4 +87,8 @@ export type TaskOverview = { automation?: string | null; branch?: string; diff?:
 
 export type TaskState = ("review_failed" | "writing" | "reviewing" | "passed" | "ended" | "not_started" | "needs_you" | "issues" | "crashed" | "reviewed" | "written");
 
-export type VoiceOverview = { organize?: boolean; words?: Array<string> };
+export type TerminalOpenParams = { task: number };
+
+export type TerminalWriteParams = { task: number; terminal: number; text: string };
+
+export type VoiceOverview = { disabled?: boolean; organize?: boolean; words?: Array<string> };

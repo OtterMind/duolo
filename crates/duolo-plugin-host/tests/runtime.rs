@@ -44,7 +44,7 @@ fn fake_plugin() {
         match method.as_str() {
             "initialize" => send(
                 &mut out,
-                json!({"jsonrpc": "2.0", "id": id, "result": {"commands": ["ping"], "events": ["status"]}}),
+                json!({"jsonrpc": "2.0", "id": id, "result": {"commands": ["ping"], "events": ["status", "quota_reset"]}}),
             ),
             "event" => {
                 events += message["params"]["events"].as_array().map_or(0, |a| a.len() as u64);
@@ -117,6 +117,7 @@ fn fake_plugin() {
                         ask(&mut out, "notify", json!({"title": "Done", "body": "Task 3", "task": 3}));
                         json!(true)
                     }
+                    "report" => json!({"windows":[{"minutes":60,"percent":42.0}]}),
                     "events" => json!({"events": events, "dropped": dropped}),
                     "fired" => json!(fired),
                     "sleep" => {
@@ -185,12 +186,16 @@ fn install(paths: &Paths, id: &str, capabilities: &str) {
 
 /// [`install`] with more manifest lines at the end (hooks, schedules).
 fn install_with(paths: &Paths, id: &str, capabilities: &str, extra: &str) {
+    install_for_event(paths, id, capabilities, extra, "status");
+}
+
+fn install_for_event(paths: &Paths, id: &str, capabilities: &str, extra: &str, event: &str) {
     let dir = paths.plugins().join(id);
     std::fs::create_dir_all(&dir).unwrap();
     let exe = toml::Value::String(std::env::current_exe().unwrap().display().to_string());
     let manifest = format!(
         "schema = 1\nid = \"{id}\"\nname = \"Fake\"\nversion = \"1.0.0\"\nexecution = \"program\"\n\
-         capabilities = {capabilities}\nactivation = [\"event:status\", \"command:ping\"]\n\
+         capabilities = {capabilities}\nactivation = [\"event:{event}\", \"command:ping\"]\n\
          [main]\ncommand = {exe}\nargs = [\"fake_plugin\", \"--exact\", \"--nocapture\", \"--test-threads=1\"]\n\
          [[contributes.commands]]\nid = \"ping\"\ntitle = \"Ping\"\n{extra}"
     );
@@ -237,6 +242,22 @@ fn shutdown(host: &Host) {
 }
 
 // ---- tests ----
+
+#[test]
+fn plugin_list_localizes_external_plugin_names() {
+    let (_root, paths, _desk, host) = setup("acme.echo", quick());
+    let dir = paths.plugins().join("acme.localized");
+    std::fs::create_dir_all(dir.join("locales")).unwrap();
+    std::fs::write(dir.join("locales/en.json"), r#"{"label":"Localized plugin"}"#).unwrap();
+    std::fs::write(
+        dir.join("duolo-plugin.toml"),
+        "schema = 1\nid = \"acme.localized\"\nname = \"%label%\"\nversion = \"1.0.0\"\nexecution = \"data\"",
+    )
+    .unwrap();
+    host.reload();
+    assert_eq!(info(&host, "acme.localized").name, "Localized plugin");
+    shutdown(&host);
+}
 
 #[test]
 fn commands_run_in_the_plugin_process() {
@@ -303,6 +324,51 @@ fn programs_wait_for_consent_and_safe_mode_has_none() {
     assert!(safe.plugins().iter().all(|p| p.origin == "builtin"));
     assert!(matches!(run(&safe, "acme.echo", "ping"), Err(HostError::Unavailable { .. })));
     shutdown(&safe);
+}
+
+#[test]
+fn reported_usage_requires_consent_and_is_removed_when_disabled() {
+    let (_root, paths, _desk, host) = setup("acme.echo", quick());
+    install_with(&paths, "acme.provider", r#"["usage:provide"]"#,
+        "[[contributes.commands]]\nid = \"report\"\ntitle = \"Report\"\n[[contributes.usage_sources]]\nid = \"sample\"\ntitle = \"Sample quota\"\ncommand = \"report\"");
+    host.reload();
+    assert!(host.reported_usage().is_empty());
+    host.enable("acme.provider").unwrap();
+    assert!(eventually(|| host.reported_usage().iter().any(|s| s.id == "sample" && s.windows[0].percent == 42.0)));
+    host.disable("acme.provider").unwrap();
+    assert!(host.reported_usage().is_empty());
+    shutdown(&host);
+}
+
+#[test]
+fn quota_events_start_only_granted_listeners_and_never_grant_task_access() {
+    use duolo_plugin_api::protocol::{QuotaEvent, QuotaKind};
+    let (_root, paths, _desk, host) = setup("acme.echo", quick());
+    run(&host, "acme.echo", "ping").unwrap();
+    assert!(!host.observes_quota());
+    install_for_event(&paths, "acme.usage", r#"["usage:read"]"#, "", "quota_reset");
+    host.reload();
+    host.enable("acme.usage").unwrap();
+    assert!(host.observes_quota());
+    assert!(!info(&host, "acme.usage").running);
+    host.deliver_quota(&[QuotaEvent {
+        kind: QuotaKind::QuotaReset,
+        agent: "agent".into(),
+        account: 1,
+        at: 1,
+        minutes: Some(300),
+        percent: Some(0.0),
+        resets_at: None,
+    }]);
+    assert!(eventually(|| info(&host, "acme.usage").running));
+    assert!(eventually(|| run(&host, "acme.usage", "events").is_ok_and(|v| v["events"] == 1)));
+    assert_eq!(run(&host, "acme.echo", "events").unwrap()["events"], 0);
+    host.deliver(&[status(1)]);
+    assert!(eventually(|| run(&host, "acme.echo", "events").is_ok_and(|v| v["events"] == 1)));
+    assert_eq!(run(&host, "acme.usage", "events").unwrap()["events"], 1);
+    host.disable("acme.usage").unwrap();
+    assert!(!host.observes_quota());
+    shutdown(&host);
 }
 
 #[test]
@@ -450,6 +516,10 @@ fn new_task(prompt: &str) -> TaskCreateBefore {
 #[test]
 fn hooks_run_through_the_plugins_in_order() {
     let (_root, host) = hook_host(&["acme.one", "acme.two"], quick());
+    // Measure registration order independently of OS process scheduling during a parallel build.
+    for id in ["acme.one", "acme.two"] {
+        run(&host, id, "ping").unwrap();
+    }
     let changed = host.task_create_before(new_task("Fix login"));
     assert_eq!(changed.prompt, "Fix login [acme.one] [acme.two]");
     assert_eq!(changed.project, "web");

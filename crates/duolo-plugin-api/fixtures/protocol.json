@@ -1,6 +1,6 @@
 {
   "initialize": {
-    "api": [1, 0],
+    "api": [1, 1],
     "duolo": "0.1.0",
     "plugin": "acme.feishu",
     "locale": "zh-CN",
@@ -23,6 +23,8 @@
   "scheduleFire": { "schedule": "daily", "run": 12 },
   "localeChanged": { "locale": "ja" },
   "eventsSince": { "task": 3, "after": 120 },
+  "terminalOpen": { "task": 3 },
+  "terminalWrite": { "task": 3, "terminal": 2, "text": "npm test\r" },
   "execute": { "id": "acme.feishu-42", "command": { "type": "send_message", "task": 3, "text": "Please rebase on main" } },
   "storageGet": { "key": "webhook" },
   "storageSet": { "key": "webhook", "value": "https://open.feishu.cn/open-apis/bot/v2/hook/x" },

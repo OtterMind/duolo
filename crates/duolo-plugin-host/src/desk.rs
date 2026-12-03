@@ -12,6 +12,12 @@ pub trait Desk: Send + Sync + 'static {
     fn events_since(&self, task: TaskId, after: u64) -> Vec<TaskEvent>;
     /// Runs a command. `id` makes it idempotent: a repeat with the same id is not run twice.
     fn execute(&self, id: &str, command: Command) -> CommandResult;
+    fn open_terminal(&self, _plugin: &str, _task: TaskId) -> Result<u32, String> {
+        Err(duolo_core::UserError::PluginUnavailable { plugin: "duolo.terminal".into() }.localized())
+    }
+    fn write_terminal(&self, _plugin: &str, _task: TaskId, _terminal: u32, _text: &str) -> Result<(), String> {
+        Err(duolo_core::UserError::PluginUnavailable { plugin: "duolo.terminal".into() }.localized())
+    }
     /// A system notification; clicking it opens `task` when given.
     fn notify(&self, title: &str, body: &str, task: Option<TaskId>);
     /// A plugin updated the badge or busy state of one of its toolbar buttons (used from step 7 on).
@@ -21,6 +27,7 @@ pub trait Desk: Send + Sync + 'static {
     /// The plugins were read again (installed, turned on or off, crashed too often): their toolbar buttons
     /// may have changed.
     fn plugins_changed(&self) {}
+    fn usage_changed(&self) {}
     /// The user's language, sent to plugins when they start.
     fn locale(&self) -> String {
         duolo_core::i18n::locale().to_string()

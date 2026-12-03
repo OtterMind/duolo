@@ -1,3 +1,4 @@
+import { useBundledPlugin, useBundledPlugins } from "./lib/bundledPlugins";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
@@ -25,7 +26,7 @@ import { Empty } from "./components/Empty";
 import { TaskView } from "./components/TaskView";
 import { Confirm, type ConfirmSpec } from "./components/Confirm";
 import { HandoffDialog, type Handoff } from "./components/HandoffDialog";
-import { AutomationsPage } from "./components/AutomationsPage";
+import { AutomationsPage } from "./plugins/automations/AutomationsPage";
 import { Notice } from "./components/Notice";
 import { NewTaskPanel } from "./components/NewTaskPanel";
 import { PaneGrid } from "./components/PaneGrid";
@@ -99,7 +100,10 @@ export function App() {
   /** 启动时发现的问题，看过就清空。 */
   const [notices, setNotices] = useState<unknown[]>([]);
   const clearNotices = useCallback(() => setNotices([]), []);
-  /** 打开了审阅面板的任务。 */
+  const adapterPackages = [...useBundledPlugins()].filter((id) => id.startsWith("duolo.agent-")).sort().join(",");
+  const terminalEnabled = useBundledPlugin("duolo.terminal");
+  const reviewEnabled = useBundledPlugin("duolo.review");
+  const automationsEnabled = useBundledPlugin("duolo.automations");
   const [reviewOpen, setReviewOpen] = useState<number | null>(null);
   /** 打开了「交给另一个 Agent」的任务。 */
   const [handoff, setHandoff] = useState<number | null>(null);
@@ -139,8 +143,11 @@ export function App() {
         ? [findTask(snap, zoom)].filter((p) => p != null)
         : grid.map((id) => findTask(snap, id)).filter((p) => p != null);
   const handoffTask = handoff != null ? (findTask(snap, handoff)?.task ?? null) : null;
-  /** 打开定时任务页面，`project` 不为空时只看这个项目的。 */
+  useEffect(() => {
+    if (!automationsEnabled && view.kind === "automations") setView({ kind: "empty" });
+  }, [automationsEnabled, view.kind]);
   const openAutomations = (project: string | null) => {
+    if (!automationsEnabled) return;
     const v = viewRef.current;
     const near = v.kind === "task" ? (findTask(snapRef.current, v.task)?.project.id ?? null) : v.kind === "automations" ? v.near : null;
     setView({ kind: "automations", project, near });
@@ -340,10 +347,15 @@ export function App() {
   useEffect(() => {
     const unlisten = listen<Snapshot>("snapshot", (e) => setSnap(e.payload));
     void api.startupNotices().then((list) => list.length > 0 && setNotices(list), () => {});
-    void api.environment().then(setEnv, () => setEnv([]));
-    void api.agentDefaults().then(setAgentDefaults, () => {});
     return () => void unlisten.then((f) => f());
   }, []);
+
+  useEffect(() => {
+    let current = true;
+    void api.environment().then((checks) => { if (current) setEnv(checks); }, () => { if (current) setEnv([]); });
+    void api.agentDefaults().then((defaults) => { if (current) setAgentDefaults(defaults); }, () => {});
+    return () => { current = false; };
+  }, [adapterPackages]);
 
   /** 重新检查环境，例如用户刚装好 Claude 或 Codex。 */
   const refreshEnv = useCallback(() => void api.environment().then(setEnv, () => {}), []);
@@ -472,7 +484,7 @@ export function App() {
   const toggleReview = useCallback(
     (task: number) => {
       const found = findTask(snapRef.current, task);
-      if (!found) return;
+      if (!reviewEnabled || !found || found.task.inPlace) return;
       if (found.task.review || found.task.reviewingSince != null) {
         setReviewOpen((open) => (open === task ? null : task));
         return;
@@ -480,7 +492,7 @@ export function App() {
       setReviewOpen(task);
       api.startReview(task).catch(fail);
     },
-    [fail],
+    [fail, reviewEnabled],
   );
 
   // 打开的任务正在审阅、或者审阅还有要处理的，右边自动显示审阅。每次审阅只自动打开一次：你关了就不再弹。
@@ -490,11 +502,15 @@ export function App() {
   const reviewKey = shown ? `${shown.reviewingSince ?? ""}|${shown.review?.finishedAt ?? ""}` : "";
   const reviewNeedsLook = !!shownReview && ["review", "wait", "bad"].includes(shownReview.tone);
   useEffect(() => {
+    if (!reviewEnabled) {
+      setReviewOpen(null);
+      return;
+    }
     if (!shown || !reviewNeedsLook || autoOpened.current.get(shown.id) === reviewKey) return;
     autoOpened.current.set(shown.id, reviewKey);
     setReviewOpen(shown.id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [shown?.id, reviewKey, reviewNeedsLook]);
+  }, [shown?.id, reviewKey, reviewNeedsLook, reviewEnabled]);
 
   /** 打开调度 bot：第一次打开时新建，等快照里有了它再打开。 */
   const openBot = useCallback(async () => {
@@ -650,7 +666,7 @@ export function App() {
     quit: requestQuit,
     "new-task": () => void newTask(),
     "add-project": openAddProject,
-    review: () => view.kind === "task" && toggleReview(view.task),
+    ...(reviewEnabled && { review: () => view.kind === "task" && toggleReview(view.task) }),
     "prev-task": () => cycleTask(-1),
     "next-task": () => cycleTask(1),
     reveal: () => current && void api.reveal(current.task.worktree),
@@ -678,7 +694,7 @@ export function App() {
     { id: "prev-task", label: t("menu.prevTask"), keys: "⌘⌥↑", run: run("prev-task") },
     { id: "settings", label: t("settings.title"), keys: "⌘,", run: run("settings") },
     { id: "next-task", label: t("menu.nextTask"), keys: "⌘⌥↓", run: run("next-task") },
-    { id: "automations", label: t("command.automations"), run: () => openAutomations(null) },
+    ...(automationsEnabled ? [{ id: "automations", label: t("command.automations"), run: () => openAutomations(null) }] : []),
     ...(current
       ? [
           {
@@ -705,9 +721,9 @@ export function App() {
                 { id: "prev-pane", label: t("command.prevPane"), keys: "⌘⌥←", run: run("prev-pane") },
               ]
             : []),
-          { id: "review", label: t("menu.review"), keys: "⌘⇧R", run: run("review") },
+          ...(reviewEnabled && !current.task.inPlace ? [{ id: "review", label: t("menu.review"), keys: "⌘⇧R", run: run("review") }] : []),
           { id: "handoff", label: t("command.handoff"), run: () => setHandoff(current.task.id) },
-          { id: "shell", label: t("shell.toggle"), keys: "⌃`", run: () => requestShell(current.task.id, "toggle") },
+          ...(terminalEnabled ? [{ id: "shell", label: t("shell.toggle"), keys: "⌃`", run: () => requestShell(current.task.id, "toggle") }] : []),
           { id: "reveal", label: t(isMac ? "task.reveal" : "task.openFolder"), keys: "⌘⇧F", run: run("reveal") },
           { id: "close-task", label: t("menu.closeTask"), keys: "⌘⇧W", run: run("close-task") },
         ]
@@ -718,7 +734,7 @@ export function App() {
         p.commands.map((c) => ({
           id: `plugin:${p.id}:${c.id}`,
           label: t("plugin.commandLabel", { plugin: p.name, command: c.title }),
-          run: () => void api.pluginRun(p.id, c.id, current?.task.id ?? null).catch(fail),
+          run: () => void api.pluginRun(p.id, c.id, current?.task.id ?? null, current && (writerOf(current.task) ?? current.task.agents[0])?.id).catch(fail),
         })),
       ),
   ];
@@ -729,7 +745,7 @@ export function App() {
     const shortcuts = isMac ? EXTRA_SHORTCUTS : [...MENU_SHORTCUTS, ...EXTRA_SHORTCUTS];
     const onKey = (e: KeyboardEvent) => {
       // ⌃`：开关当前任务下方的终端（各个系统都是 Ctrl，和 VS Code 一样）。
-      if (e.ctrlKey && !e.metaKey && !e.altKey && e.code === "Backquote") {
+      if (terminalEnabled && e.ctrlKey && !e.metaKey && !e.altKey && e.code === "Backquote") {
         e.preventDefault();
         e.stopPropagation();
         const v = viewRef.current;
@@ -737,16 +753,31 @@ export function App() {
         return;
       }
       const hit = shortcuts.find(([, keys]) => matches(e, keys));
-      if (!hit) return;
-      e.preventDefault();
-      e.stopPropagation();
-      handlers.current[hit[0]]?.();
+      if (hit) {
+        if (handlers.current[hit[0]]) {
+          e.preventDefault();
+          e.stopPropagation();
+          handlers.current[hit[0]]?.();
+        }
+        return;
+      }
+      if (isMac && MENU_SHORTCUTS.some(([, keys]) => matches(e, keys))) return;
+      // Let the active toolbar claim its shortcuts before the terminal handles the key.
+      window.dispatchEvent(new CustomEvent("duolo:task-shortcut", { detail: e }));
+      if (e.defaultPrevented) e.stopPropagation();
     };
     window.addEventListener("keydown", onKey, true);
     return () => {
       void unlistenMenu.then((f) => f());
       window.removeEventListener("keydown", onKey, true);
     };
+  }, [terminalEnabled]);
+
+  useEffect(() => {
+    const off = listen<[number, number]>("plugin-terminal-opened", ({ payload: [task, shell] }) => {
+      requestShell(task, { show: shell });
+    });
+    return () => { void off.then((remove) => remove()); };
   }, []);
 
   // 系统通知：正在看的任务不发；点了通知切到那个任务。
@@ -847,7 +878,7 @@ export function App() {
                   }
                   voice={voice}
                   setVoiceTarget={active ? setChatTarget : noVoiceTarget}
-                  reviewOpen={reviewOpen === task.id}
+                  reviewOpen={reviewEnabled && reviewOpen === task.id}
                   agents={agentOptions(env)}
                   compact={panes.length >= 3}
                   pane={
@@ -872,7 +903,7 @@ export function App() {
               );
             }}
           />
-        ) : view.kind === "automations" && snap ? (
+        ) : automationsEnabled && view.kind === "automations" && snap ? (
           <AutomationsPage
             snap={snap}
             filter={view.project}

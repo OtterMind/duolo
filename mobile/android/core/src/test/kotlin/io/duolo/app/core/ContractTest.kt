@@ -43,6 +43,7 @@ class WireContractTest {
                 is DesktopMessage.OverviewChanged if m.overview.bot != null -> {
                     val o = m.overview
                     assertEquals(1L, o.bot)
+                    assertTrue(!o.dispatchDisabled && !o.reviewsDisabled && !o.automationsDisabled)
                     assertNull(o.theme)
                     assertEquals("proposed", o.plans[0].status)
                     assertEquals(listOf(true, false), o.plans[0].items.map { it.review })
@@ -66,6 +67,7 @@ class WireContractTest {
                     null
                 }
                 is DesktopMessage.OverviewChanged -> {
+                    assertTrue(m.overview.dispatchDisabled && m.overview.reviewsDisabled && m.overview.automationsDisabled)
                     assertEquals(7, m.overview.rev)
                     assertEquals(listOf("main", "develop"), m.overview.projects[0].branches)
                     assertEquals(42L, m.overview.tasks[0].prompt?.seq)
@@ -73,7 +75,7 @@ class WireContractTest {
                     assertEquals("Pick one\n❯ Red\n  Blue", m.overview.tasks[2].screen)
                     assertEquals(96, m.overview.tasks[0].diff?.insertions)
                     assertEquals(2, m.overview.tasks[1].review?.issues)
-                    assertEquals(VoiceOverview(true, listOf("Tauri", "Claude Code")), m.overview.voice)
+                    assertEquals(VoiceOverview(true, listOf("Tauri", "Claude Code"), true), m.overview.voice)
                     val theme = m.overview.theme!!
                     assertEquals(mapOf("bg" to 0xFFF5F7L, "text" to 0x3B2A2FL, "green" to 0x07C160L, "greenText" to 0x3B6A4AL), theme.colors(false))
                     assertEquals(0x1E1E2EL, theme.colors(true)["bg"])

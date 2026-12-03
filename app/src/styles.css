@@ -1780,11 +1780,24 @@ body.is-dragging-pane * {
 .topbar-meta .del {
   color: var(--del);
 }
-/* The toolbar's buttons are registered entries (components/TaskToolbar.tsx). The wrapper only catches
-   right-clicks; it does not change the layout of the top bar. */
+/* Keep space for the title and measure each button even while it is in More. */
+.topbar > .grow { display: none; }
 .task-toolbar {
-  display: contents;
+  display: flex;
+  flex: 1 0 52%;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 0;
+  gap: 6px;
 }
+.toolbar-entry { display: inline-flex; flex: none; max-width: 200px; }
+.toolbar-entry:empty { display: none; }
+.toolbar-entry[data-overflow] { position: absolute; visibility: hidden; pointer-events: none; }
+.toolbar-overflow-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 3px 8px; }
+.toolbar-overflow-row > span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.toolbar-overflow-row > .review-btn { min-width: 0; max-width: 48%; }
+.toolbar-overflow-row > .review-btn svg { flex: none; }
+.task-toolbar .more { flex: none; }
 /* Right-click on the toolbar: show, hide and move its buttons. */
 .toolbar-customize {
   min-width: 240px;
@@ -3636,6 +3649,19 @@ body.is-dragging-pane * {
   flex-direction: column;
   background: var(--side);
 }
+.plugin-task-panel {
+  min-width: 0;
+  width: min(42%, 26rem);
+}
+.plugin-task-content {
+  min-height: 0;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding: 0 1rem;
+}
+.plugin-task-content pre {
+  white-space: pre-wrap;
+}
 .changes-body {
   flex: 1;
   min-height: 0;
@@ -4630,3 +4656,37 @@ body.is-dragging-pane * {
 .plugin-consent .plugin-caps {
   margin: 4px 0 10px;
 }
+
+.widget-float, .widget-dock {
+  color: var(--text);
+  background: var(--raised);
+  border: 1px solid var(--line);
+  padding: 10px;
+}
+.widget-float {
+  position: fixed;
+  z-index: 30;
+  border-radius: 9px;
+  box-shadow: 0 8px 28px rgba(var(--shadow-rgb), 0.27);
+  width: min(295px, calc(100vw - 12px));
+  max-height: calc(100vh - 12px);
+  overflow: auto;
+}
+.widget-dock { max-height: 25vh; overflow: auto; }
+.widget-head, .widget-controls { display: flex; align-items: center; gap: 6px; }
+.widget-head { margin-bottom: 10px; }
+.widget-head select { flex: 1; min-width: 0; font: inherit; color: inherit; background: var(--raised); border: 0; }
+.widget-grip { display: inline-flex; cursor: grab; touch-action: none; padding: 5px; color: var(--muted); }
+.widget-status { max-width: 6em; overflow: hidden; text-overflow: ellipsis; }
+.widget-monitor label { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 3px; margin: 7px 0; }
+.widget-monitor progress { width: 100%; grid-column: span 2; height: 6px; accent-color: var(--focus); }
+.widget-music input, .widget-music audio { display: block; width: 100%; margin-top: 7px; }
+.widget-blocks { overflow-wrap: anywhere; user-select: text; }
+.widget-blocks pre { white-space: pre-wrap; }
+.puzzle-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+.puzzle-grid span { display: grid; place-items: center; aspect-ratio: 1.55; border-radius: 4px; background: var(--hover); font: 600 16px var(--mono); }
+.puzzle-grid span[data-filled] { background: var(--focus); color: var(--bg); }
+.widget-controls { margin-top: 7px; font-size: 11px; }
+
+.provider-usage { flex: none; max-height: 8rem; overflow: auto; padding: 4px 12px; }
+.provider-usage-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; align-items: baseline; font-size: 11px; }

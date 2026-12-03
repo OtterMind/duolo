@@ -231,7 +231,7 @@ xterm.js 画面 ◀─ Channel（原始字节）◀─ Session::attach ◀─┤
 
 ## 调度 bot
 
-一个全局的 Agent 任务，替你拆需求、派活、跟进、归档（`duolo-engine/src/dispatch.rs`）。它不写代码，只用 `duolo` 命令：
+一个全局的 Agent 任务，替你拆需求、派活、跟进、归档（`plugins/duolo.dispatch/dispatch.rs`）。它不写代码，只用 `duolo` 命令：
 
 - **方案**：`duolo plan propose` 记一份方案等你批准（`"replaces"` 撤回还没批准的旧版本）；批准后由桌面应用建任务、启动 Agent。
 - **跟进**：bot 只在收到消息时干活。它派的活（批准的方案、`duolo send`）这一轮停下来时（做完、等你选、出错），
@@ -268,6 +268,8 @@ xterm.js 画面 ◀─ Channel（原始字节）◀─ Session::attach ◀─┤
 - 提交前：`cargo fmt --all`、`cargo clippy --all-targets -- -D warnings`、`cargo test --workspace`。
 
 ## 项目数据库
+
+数据库是默认启用的内置插件 `duolo.database`。在「设置 → 插件」关闭后，项目和任务的数据库入口会收起，已打开的窗口会关闭。正在运行的 Agent 的数据库请求随即被拒绝；之后启动的 Agent 不会附带数据库 MCP 配置或令牌。重新启用后可使用原来的连接和任务授权。关闭期间启动的 Agent 需要重新启动才能取得令牌。
 
 在桌面侧边栏打开项目的「⋯ → 数据库」，添加连接。选择 SQLite 时指定一个已有文件；PostgreSQL、MySQL 和 MariaDB 使用主机、端口、库名和用户名连接。PostgreSQL 默认端口为 5432，MySQL 和 MariaDB 为 3306。Duolo 默认验证服务器的 TLS 证书和主机名，在本机连接未启用 TLS 的开发库时可以取消 TLS。连接测试成功后才会保存。网络数据库的密码存在系统凭据库，Linux 桌面需要可用的 Secret Service。
 

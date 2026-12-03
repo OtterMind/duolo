@@ -171,7 +171,7 @@ fun TaskListScreen(open: (Long) -> Unit, newTask: (String) -> Unit, addComputer:
                 }
             }
             // 和 Duolo Bot 说话的输入条一直在底部。
-            if (!searching && model.overview != null) BotDock()
+            if (!searching && model.overview?.dispatchDisabled == false) BotDock()
         }
         Menu(menu, { menu = false }, addComputer, settings, automations)
     }

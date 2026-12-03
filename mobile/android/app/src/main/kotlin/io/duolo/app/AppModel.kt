@@ -329,6 +329,7 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
 
     private fun reloadOverview() {
         overview = current?.let { store.overview(it.id) }
+        if (overview?.voice?.disabled == true) voice.disable()
         // 调度 bot 置顶，不放进任务列表。
         val all = TaskRow.rows(overview?.tasks.orEmpty())
         rows = all.filter { it.id != overview?.bot }

@@ -4,7 +4,7 @@
 // 默认值：上次的选择 → config.toml 的默认 → 任意一个装了的；审阅优先选和写代码不同的 Agent。
 
 import type { Check, SetupStep } from "./api";
-import { pluginOf } from "./plugins";
+import { agentEnabled, pluginOf } from "./plugins";
 
 export interface AgentOption {
   id: string;
@@ -35,7 +35,7 @@ const LAST_KEY = "duolo.lastAgents";
 
 export function agentOptions(env: Check[] | null): AgentOption[] {
   return (env ?? [])
-    .filter((c) => c.kind === "agent" && c.agent)
+    .filter((c) => c.kind === "agent" && c.agent && agentEnabled(c.agent))
     .map((c) => ({
       id: c.agent,
       name: c.name,
@@ -70,9 +70,9 @@ export function isInstalled(env: Check[] | null, id: string) {
 export function defaultChoice(env: Check[] | null, configured: { writer: string } | null): AgentChoice {
   const options = agentOptions(env);
   const installed = options.filter((a) => a.installed).map((a) => a.id);
-  const usable = (id: string | undefined) => !!id && (env === null || installed.includes(id));
+  const usable = (id: string | undefined) => !!id && agentEnabled(id) && (env === null || installed.includes(id));
   const last = loadLast();
-  const writer = [last?.writer, configured?.writer, installed[0], options[0]?.id].find(usable) ?? configured?.writer ?? "";
+  const writer = [last?.writer, configured?.writer, installed[0], options[0]?.id].find(usable) ?? options[0]?.id ?? "";
   return { writer };
 }
 

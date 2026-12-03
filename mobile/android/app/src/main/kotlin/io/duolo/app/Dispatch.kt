@@ -477,7 +477,7 @@ fun FindingsSection(task: TaskOverview, review: ReviewOverview) {
         review.findings.forEach { f ->
             FindingRow(f) { decision -> model.submit(Command.DecideFinding(task.id, f.id, decision)) }
         }
-        if (todo.isNotEmpty()) {
+        if (todo.isNotEmpty() && model.overview?.reviewsDisabled != true) {
             BigButton(t("review.sendItems", "n" to todo.size, "agent" to task.writer.name), enabled = model.pending(task.id).isEmpty()) {
                 val lines = todo.map { f -> "${f.id}. [${f.severity}] ${f.location?.let { "$it — " }.orEmpty()}${f.text}" }
                 val text = t("review.handoffItems", "agent" to reviewer.name) + "\n\n" + lines.joinToString("\n")
@@ -528,7 +528,7 @@ private fun FindingRow(f: FindingOverview, decide: (String) -> Unit) {
         }
         if (f.decision == "accepted") Label(t("review.accepted"), size = 13.sp, color = palette.muted)
         if (f.decision == "must_fix" && f.fixed == null) Label(t("review.sentBack"), size = 13.sp, color = palette.muted)
-        if (f.awaitsYou) {
+        if (f.awaitsYou && LocalModel.current.overview?.reviewsDisabled != true) {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 BigButton(t("review.accept"), Modifier.weight(1f), primary = false) { decide("accepted") }
                 BigButton(t("review.insist"), Modifier.weight(1f), primary = false) { decide("must_fix") }

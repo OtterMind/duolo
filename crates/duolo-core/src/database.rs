@@ -1,7 +1,10 @@
-//! 项目保存的数据库信息。密码只进系统凭据库；任务授权只保存在运行中的桌面应用。
+//! Project database connections and the protocol used by authorized task sessions.
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
+
+/// The bundled plugin that provides database management and task access.
+pub const PLUGIN_ID: &str = "duolo.database";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Connection {

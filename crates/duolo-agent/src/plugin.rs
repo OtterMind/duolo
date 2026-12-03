@@ -20,6 +20,7 @@ use crate::usage::UsageLocation;
 pub struct Plugin {
     manifest: Manifest,
     icon: Option<String>,
+    package: Option<&'static str>,
     /// config.toml 里整条换掉的审阅命令。
     review_command: Option<Vec<String>>,
 }
@@ -69,7 +70,7 @@ pub struct ChatLaunch {
 
 impl Plugin {
     pub(crate) fn new(manifest: Manifest, icon: Option<String>) -> Self {
-        Self { manifest, icon, review_command: None }
+        Self { manifest, icon, package: None, review_command: None }
     }
 
     /// 套用 config.toml 里 `[agents.<id>]` 的修改，没写的沿用原来的。
@@ -98,6 +99,16 @@ impl Plugin {
         }
         self.review_command = changes.review_command.clone().filter(|argv| !argv.is_empty());
         self
+    }
+
+    pub(crate) fn bundled(mut self, id: &'static str) -> Self {
+        self.package = Some(id);
+        self
+    }
+
+    /// The built-in package backing this adapter, including local configuration overrides.
+    pub fn package(&self) -> Option<&'static str> {
+        self.package
     }
 
     pub fn id(&self) -> &str {

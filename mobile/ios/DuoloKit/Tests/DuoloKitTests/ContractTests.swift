@@ -46,6 +46,7 @@ extension JSONValue {
         for c in contract["desktop"].array {
             switch try c["json"].decoded(DesktopMessage.self) {
             case .overview(let o) where o.bot != nil:
+                #expect(!o.dispatchDisabled && !o.reviewsDisabled && !o.automationsDisabled)
                 #expect(o.theme == nil)
                 #expect(o.bot == 1 && o.plans[0].status == "proposed" && o.plans[0].items.count == 2 && !o.plans[0].items[1].review)
                 #expect(o.plans[0].items[0].prompt == "Add GET /orders/export that streams CSV" && o.plans[0].items[1].reviewNote == "Docs only")
@@ -60,11 +61,12 @@ extension JSONValue {
                 #expect(review.findings.map(\.awaitsYou) == [false, true, false] && review.findings[0].location == "src/order.rs:42")
             case .overview(let o):
                 kinds.append("overview")
+                #expect(o.dispatchDisabled && o.reviewsDisabled && o.automationsDisabled)
                 #expect(o.rev == 7 && o.tasks.count == 3 && o.projects[0].branches == ["main", "develop"])
                 #expect(o.tasks[0].screen == nil && o.tasks[2].screen == "Pick one\n❯ Red\n  Blue")
                 #expect(o.tasks[0].prompt?.seq == 42 && o.tasks[0].diff?.insertions == 96)
                 #expect(o.tasks[1].review?.issues == 2)
-                #expect(o.voice.organize && o.voice.words == ["Tauri", "Claude Code"])
+                #expect(o.voice.disabled && o.voice.organize && o.voice.words == ["Tauri", "Claude Code"])
                 #expect(o.theme?.colors(dark: false) == ["bg": 0xFFF5F7, "text": 0x3B2A2F, "green": 0x07C160, "greenText": 0x3B6A4A])
                 #expect(o.theme?.colors(dark: true)["bg"] == 0x1E1E2E && o.theme?.colors(dark: true)["dim"] == nil)
             case .events(let task, let events, let latest):

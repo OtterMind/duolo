@@ -61,6 +61,7 @@ pub fn setup_start(
     let kind = AgentKind(agent);
     let (account, added) = {
         let engine = state.engine();
+        engine.available_agent(&kind)?;
         match account.as_deref() {
             None | Some("") => (None, None),
             Some("new") => {

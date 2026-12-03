@@ -29,7 +29,20 @@ builtin!(
     "duolo.usage-claude",
     "duolo.usage-codex",
     "duolo.account-switch",
-    "duolo.usage-meter"
+    "duolo.usage-meter",
+    "duolo.terminal",
+    "duolo.changes",
+    "duolo.review",
+    "duolo.notifications",
+    "duolo.voice",
+    "duolo.database",
+    "duolo.monitor",
+    "duolo.music",
+    "duolo.puzzle",
+    "duolo.naming",
+    "duolo.github-issues",
+    "duolo.dispatch",
+    "duolo.automations"
 );
 
 /// Where a plugin came from, in increasing priority.
@@ -135,6 +148,14 @@ impl Registry {
         registry
     }
 
+    pub fn for_mode(paths: &Paths, safe: bool) -> Self {
+        if safe {
+            Self::load_safe(paths)
+        } else {
+            Self::load(paths)
+        }
+    }
+
     pub fn load_from(user_dir: &Path, state: PluginState) -> Self {
         let mut registry = Self { plugins: Vec::new(), state };
         registry.add_builtins();
@@ -150,11 +171,27 @@ impl Registry {
     }
 
     fn add_builtins(&mut self) {
-        for (id, text) in BUILTIN {
-            let checked = check_builtin(text);
-            debug_assert!(checked.ok(), "built-in plugin {id}: {:?}", checked.problems);
-            self.put(Plugin::new(Origin::Builtin, None, checked));
-        }
+        // Compiled manifests are immutable. CLI and asset requests can load fresh settings without
+        // repeatedly parsing every bundled adapter and validating its manifest.
+        static PACKAGES: std::sync::LazyLock<Vec<Plugin>> = std::sync::LazyLock::new(|| {
+            let checked = |id: &str, text: &str| {
+                let checked = check_builtin(text);
+                debug_assert!(checked.ok(), "built-in plugin {id}: {:?}", checked.problems);
+                Plugin::new(Origin::Builtin, None, checked)
+            };
+            let mut packages: Vec<_> = BUILTIN.iter().map(|(id, text)| checked(id, text)).collect();
+            let description_key = "agentSettings.packageDescription";
+            for agent in duolo_agent::Registry::builtin().iter() {
+                let id = agent.package().expect("a bundled adapter has a package");
+                let manifest = format!(
+                    "schema = 1\nid = {id:?}\nname = {:?}\ndescription = \"%{description_key}%\"\nversion = {:?}\nexecution = \"data\"\n[[contributes.agents]]\nnative = {:?}\n",
+                    agent.name(), env!("CARGO_PKG_VERSION"), agent.id()
+                );
+                packages.push(checked(id, &manifest));
+            }
+            packages
+        });
+        self.plugins.extend_from_slice(&PACKAGES);
     }
 
     /// Adds a plugin, replacing one with the same id from a lower-priority origin. A plugin whose manifest
@@ -176,6 +213,11 @@ impl Registry {
     /// The working plugin with this id.
     pub fn get(&self, id: &str) -> Option<&Plugin> {
         self.plugins.iter().find(|p| p.ok() && p.id() == id)
+    }
+
+    /// Only the compiled copy may activate native application features.
+    pub fn bundled_enabled(&self, id: &str) -> bool {
+        self.get(id).is_some_and(|plugin| plugin.origin == Origin::Builtin && self.enabled(plugin))
     }
 
     pub fn state(&self) -> &PluginState {
@@ -223,7 +265,10 @@ impl Registry {
         let mut accounts = NativeAccounts::default();
         for m in self.active().filter(|p| p.origin == Origin::Builtin).filter_map(|p| p.manifest.as_ref()) {
             accounts.usage_meter |= m.contributes.sidebar_items.iter().any(|item| item.native == "account_usage");
-            accounts.sources.extend(m.contributes.usage_sources.iter().map(|s| (m.id.clone(), s.native.clone())));
+            accounts.sources.extend(m.contributes.usage_sources.iter().filter_map(|s| match s {
+                duolo_plugin_api::manifest::UsageSourceSpec::Native(s) => Some((m.id.clone(), s.native.clone())),
+                _ => None,
+            }));
             accounts.policies.extend(m.contributes.account_policies.iter().map(|s| s.native.clone()));
         }
         accounts
@@ -283,6 +328,14 @@ mod tests {
         path
     }
 
+    fn builtin_ids() -> Vec<String> {
+        BUILTIN
+            .iter()
+            .map(|(id, _)| id.to_string())
+            .chain(duolo_agent::Registry::builtin().iter().map(|p| p.package().unwrap().to_string()))
+            .collect()
+    }
+
     fn ids(registry: &Registry) -> Vec<(String, Origin)> {
         registry.iter().map(|p| (p.id(), p.origin)).collect()
     }
@@ -291,11 +344,11 @@ mod tests {
     fn built_ins_are_valid_and_on() {
         let dir = tempfile::tempdir().unwrap();
         let registry = Registry::load_from(&dir.path().join("none"), PluginState::default());
-        assert_eq!(ids(&registry), BUILTIN.iter().map(|(id, _)| (id.to_string(), Origin::Builtin)).collect::<Vec<_>>());
+        assert_eq!(ids(&registry), builtin_ids().into_iter().map(|id| (id, Origin::Builtin)).collect::<Vec<_>>());
         for plugin in registry.iter() {
             assert!(plugin.ok(), "{}: {:?}", plugin.id(), plugin.problems);
         }
-        assert_eq!(registry.active().count(), BUILTIN.len());
+        assert_eq!(registry.active().count(), builtin_ids().len());
     }
 
     #[test]
@@ -342,7 +395,7 @@ mod tests {
         let active: Vec<String> = registry.active().map(Plugin::id).collect();
         assert!(active.iter().any(|id| id == "acme.feishu"));
         assert!(!active.iter().any(|id| id == "duolo.theme-light"));
-        assert_eq!(active.len(), BUILTIN.len());
+        assert_eq!(active.len(), builtin_ids().len());
     }
 
     #[test]
@@ -351,8 +404,8 @@ mod tests {
         install(dir.path(), "broken", "schema = 1\nid = ");
         install(dir.path(), "wrong-folder", THEME);
         let registry = Registry::load_from(dir.path(), PluginState::default());
-        assert_eq!(registry.iter().count(), BUILTIN.len() + 2);
-        assert_eq!(registry.active().count(), BUILTIN.len(), "only the built-ins");
+        assert_eq!(registry.iter().count(), builtin_ids().len() + 2);
+        assert_eq!(registry.active().count(), builtin_ids().len(), "only the built-ins");
         let broken: Vec<String> = registry.iter().filter(|p| !p.ok()).map(Plugin::id).collect();
         assert_eq!(broken, ["broken", "acme.sakura"]);
     }
@@ -366,7 +419,7 @@ mod tests {
         let registry = Registry::load_from(&dir.path().join("installed"), state);
         let sakura = registry.get("acme.sakura").unwrap();
         assert_eq!((sakura.origin, sakura.manifest.as_ref().unwrap().version.as_str()), (Origin::Dev, "1.1.0"));
-        assert_eq!(registry.iter().count(), BUILTIN.len() + 1, "replaced, not added");
+        assert_eq!(registry.iter().count(), builtin_ids().len() + 1, "replaced, not added");
     }
 
     #[test]
@@ -427,9 +480,9 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let paths = Paths::at(root.path());
         install(&paths.plugins(), "acme.sakura", THEME);
-        assert_eq!(Registry::load(&paths).iter().count(), BUILTIN.len() + 1);
+        assert_eq!(Registry::load(&paths).iter().count(), builtin_ids().len() + 1);
         let safe = Registry::load_safe(&paths);
         assert!(safe.iter().all(|p| p.origin == Origin::Builtin));
-        assert_eq!(safe.iter().count(), BUILTIN.len());
+        assert_eq!(safe.iter().count(), builtin_ids().len());
     }
 }

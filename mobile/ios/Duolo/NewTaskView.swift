@@ -21,8 +21,12 @@ struct NewTaskView: View {
 
     private var overview: Overview? { model.overview }
     private var chosen: ProjectOverview? { overview?.projects.first { $0.id == project } ?? model.defaultProject }
-    private var writerKind: String { writer ?? overview?.writer ?? "" }
-    private var reviewerKind: String { reviewer ?? overview?.reviewer ?? "" }
+    private func selectedAgent(_ kind: String?) -> String? {
+        overview?.agents.first { $0.kind == kind }?.kind
+    }
+
+    private var writerKind: String { selectedAgent(writer) ?? overview?.writer ?? "" }
+    private var reviewerKind: String { selectedAgent(reviewer) ?? overview?.reviewer ?? "" }
     private var text: String { prompt.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     private func name(_ kind: String) -> String { overview?.agents.first { $0.kind == kind }?.name ?? kind.capitalized }
@@ -35,8 +39,8 @@ struct NewTaskView: View {
                 Spacer()
                 Button(t("mobile.send"), action: send)
                     .font(.app(16, .medium)).foregroundStyle(Palette.onGreen).padding(.horizontal, 20).frame(minHeight: 44)
-                    .background(Palette.green, in: .capsule).opacity(text.isEmpty || sending ? 0.45 : 1)
-                    .disabled(text.isEmpty || sending || chosen == nil)
+                    .background(Palette.green, in: .capsule).opacity(text.isEmpty || sending || writerKind.isEmpty ? 0.45 : 1)
+                    .disabled(text.isEmpty || sending || chosen == nil || writerKind.isEmpty)
             }
             .padding(.leading, 8).padding(.trailing, 16).padding(.top, 4)
             ScrollView {
@@ -46,7 +50,7 @@ struct NewTaskView: View {
                     HStack(spacing: 8) {
                         Button { withAnimation { expanded.toggle() } } label: {
                             HStack(spacing: 6) {
-                                Text(t("mobile.new.summary", ["project": chosen?.name ?? "", "writer": name(writerKind), "reviewer": name(reviewerKind)]))
+                                Text(t(overview?.reviewsDisabled == true ? "mobile.new.writerSummary" : "mobile.new.summary", ["project": chosen?.name ?? "", "writer": name(writerKind), "reviewer": name(reviewerKind)]))
                                     .multilineTextAlignment(.leading)
                                 Icon("chevron-down", size: 14).rotationEffect(.degrees(expanded ? 180 : 0))
                             }
@@ -82,7 +86,9 @@ struct NewTaskView: View {
             }
             picker(t("newTask.baseBranch"), base ?? chosen?.branch ?? "", (chosen?.branches ?? []).map { ($0, $0) }) { base = $0 }
             picker(t("newTask.writerTitle"), name(writerKind), agents.map { ($0.kind, $0.name) }) { writer = $0 }
-            picker(t("newTask.reviewerTitle"), name(reviewerKind), agents.map { ($0.kind, $0.name) }) { reviewer = $0 }
+            if overview?.reviewsDisabled != true {
+                picker(t("newTask.reviewerTitle"), name(reviewerKind), agents.map { ($0.kind, $0.name) }) { reviewer = $0 }
+            }
         }
     }
 
@@ -105,7 +111,7 @@ struct NewTaskView: View {
         guard let chosen else { return }
         sending = true
         Task {
-            let ok = await model.submit(.createTask(project: chosen.id, prompt: text, base: base, writer: writer, reviewer: reviewer))
+            let ok = await model.submit(.createTask(project: chosen.id, prompt: text, base: base, writer: selectedAgent(writer), reviewer: overview?.reviewsDisabled == true ? nil : selectedAgent(reviewer)))
             sending = false
             if ok {
                 // 只看一个项目时换到新任务的项目，看全部时不动。

@@ -17,12 +17,13 @@ const REUSE: Duration = Duration::from_secs(3);
 #[derive(Debug)]
 pub struct PluginFiles {
     paths: Paths,
+    safe: bool,
     cache: Mutex<Option<(Instant, Registry)>>,
 }
 
 impl PluginFiles {
-    pub fn new(paths: Paths) -> Self {
-        Self { paths, cache: Mutex::new(None) }
+    pub fn new(paths: Paths, safe: bool) -> Self {
+        Self { paths, safe, cache: Mutex::new(None) }
     }
 
     fn registry(&self) -> Registry {
@@ -30,7 +31,7 @@ impl PluginFiles {
         match cache.as_ref() {
             Some((at, registry)) if at.elapsed() < REUSE => registry.clone(),
             _ => {
-                let registry = Registry::load(&self.paths);
+                let registry = Registry::for_mode(&self.paths, self.safe);
                 *cache = Some((Instant::now(), registry.clone()));
                 registry
             }
@@ -39,11 +40,18 @@ impl PluginFiles {
 
     pub fn respond(&self, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
         let Some((plugin, file)) = split_request(request.uri().path()) else { return status(StatusCode::NOT_FOUND) };
-        let path = match plugin_file(&self.registry(), &plugin, &file) {
+        let registry = self.registry();
+        let path = match plugin_file(&registry, &plugin, &file) {
             Ok(path) => path,
             Err(FileError::Outside) => return status(StatusCode::FORBIDDEN),
             Err(FileError::UnknownPlugin | FileError::NotFound) => return status(StatusCode::NOT_FOUND),
         };
+        // Browsers require CORS for font faces and cross-origin image masks. Only published
+        // appearance assets are public; other files keep the usual same-origin policy.
+        let public_visual = registry.get(&plugin).and_then(|p| p.manifest.as_ref()).is_some_and(|m| {
+            let c = &m.contributes;
+            c.fonts.iter().any(|f| f.file == file) || c.icon_themes.iter().any(|t| t.icons.values().any(|f| f == &file))
+        });
         let Ok(mut file) = std::fs::File::open(&path) else { return status(StatusCode::NOT_FOUND) };
         let len = file.metadata().map(|m| m.len()).unwrap_or(0);
         let range = request.headers().get(header::RANGE).and_then(|h| h.to_str().ok()).and_then(|h| byte_range(h, len));
@@ -56,6 +64,7 @@ impl PluginFiles {
             .header(header::CONTENT_TYPE, content_type(&path))
             .header(header::ACCEPT_RANGES, "bytes")
             .header(header::CACHE_CONTROL, "no-cache");
+        let builder = if public_visual { builder.header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*") } else { builder };
         let builder = match range {
             Some(_) => builder
                 .status(StatusCode::PARTIAL_CONTENT)
@@ -84,7 +93,7 @@ mod tests {
         let manifest = "schema = 1\nid = \"acme.sakura\"\nname = \"S\"\nversion = \"1.0.0\"\nexecution = \"data\"\n";
         std::fs::write(dir.join("duolo-plugin.toml"), manifest).unwrap();
         std::fs::write(dir.join("clip.mp4"), b"0123456789").unwrap();
-        (root, PluginFiles::new(paths))
+        (root, PluginFiles::new(paths, false))
     }
 
     fn get(files: &PluginFiles, path: &str, range: Option<&str>) -> Response<Vec<u8>> {

@@ -23,7 +23,7 @@ pub use problem::{Code, Problem, Severity};
 
 /// Version of the plugin interface: `(major, minor)`. Adding methods or fields bumps the minor version;
 /// changing the meaning of something that exists bumps the major one.
-pub const API_VERSION: (u32, u32) = (1, 0);
+pub const API_VERSION: (u32, u32) = (1, 1);
 
 /// The Duolo version this build is, which `engines.duolo` in a manifest is compared with.
 pub const DUOLO_VERSION: &str = env!("CARGO_PKG_VERSION");

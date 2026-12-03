@@ -75,10 +75,10 @@ impl Alerts {
 
     /// 看一遍新快照，返回该提醒的变化（两个渠道共用，见 [`Alerts::show`]）。
     /// 定时任务建的任务做完了不提醒：结果交给调度 bot，正常的进每天的汇总，有问题的 bot 会告诉你。
-    pub fn observe(&self, snapshot: &Snapshot) -> Vec<Notice> {
+    pub fn observe(&self, snapshot: &Snapshot, enabled: bool) -> Vec<Notice> {
         let states: Vec<(u64, TaskState)> = tasks(snapshot).map(|t| (t.id, t.state)).collect();
         let now = self.started.elapsed().as_millis() as u64;
-        let mut notices = self.watcher.lock().unwrap_or_else(|p| p.into_inner()).observe(now, &states);
+        let mut notices = self.watcher.lock().unwrap_or_else(|p| p.into_inner()).observe_enabled(enabled, now, &states);
         notices.retain(|n| {
             n.kind != NoticeKind::Done
                 || tasks(snapshot).find(|t| t.id == n.task).is_none_or(|t| t.automation.is_none())
@@ -87,7 +87,7 @@ impl Alerts {
     }
 
     /// 电脑上的渠道：发系统通知（用户正在看这个任务、设置里关了这一类的不发），更新图标上的数字。
-    pub fn show(&self, app: &AppHandle, snapshot: &Snapshot, notices: &[Notice]) {
+    pub fn show(&self, app: &AppHandle, snapshot: &Snapshot, notices: &[Notice], enabled: bool) {
         // 窗口不在前台（隐藏、最小化、切到别的程序）时谁也没在看。
         let viewing = if self.focused.load(Ordering::Relaxed) {
             self.viewing.lock().map(|v| v.clone()).unwrap_or_default()
@@ -95,7 +95,7 @@ impl Alerts {
             Vec::new()
         };
         let app_id = app.config().identifier.clone();
-        let due = due_here(notices, self.prefs(), &viewing);
+        let due = if enabled { due_here(notices, self.prefs(), &viewing) } else { Vec::new() };
         for notice in &due {
             let Some(task) = tasks(snapshot).find(|t| t.id == notice.task) else { continue };
             let title = if task.untitled { duolo_core::t("task.untitled") } else { task.title.clone() };
@@ -107,7 +107,7 @@ impl Alerts {
             let _ = app.emit("alert-sound", AlertSound { events });
         }
         let states: Vec<(u64, TaskState)> = tasks(snapshot).map(|t| (t.id, t.state)).collect();
-        let count = notify::badge_count(&states);
+        let count = if enabled { notify::badge_count(&states) } else { 0 };
         if self.badge.swap(count, Ordering::Relaxed) != count {
             if let Some(window) = app.get_webview_window("main") {
                 crate::platform::set_badge(&window, count);

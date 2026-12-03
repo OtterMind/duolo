@@ -330,6 +330,7 @@ impl From<AgentStatus> for Status {
 #[serde(rename_all = "camelCase")]
 pub struct AppearanceView {
     pub themes: Vec<ThemeView>,
+    pub visuals: Vec<duolo_plugin_host::themes::Visuals>,
     /// A theme id or `auto`.
     pub theme: String,
     pub theme_light: String,
@@ -392,14 +393,13 @@ pub struct PluginProblemView {
 
 /// Reads the plugins again (cheap: a few small files), so a theme copied into `~/.duolo/plugins` shows up
 /// the next time Appearance opens, without restarting.
-pub fn appearance(paths: &Paths) -> AppearanceView {
+pub fn appearance(paths: &Paths, registry: &duolo_plugin_host::Registry) -> AppearanceView {
     use duolo_plugin_host::registry::Origin;
     use duolo_plugin_host::themes::{sounds, themes, Choice};
 
-    let registry = duolo_plugin_host::Registry::load(paths);
     let settings = Settings::load(&paths.settings_file()).unwrap_or_default();
     let choice = Choice::from_settings(&settings);
-    let themes = themes(&registry)
+    let themes = themes(registry)
         .into_iter()
         .map(|t| ThemeView {
             id: t.id,
@@ -438,7 +438,8 @@ pub fn appearance(paths: &Paths) -> AppearanceView {
         theme_dark: choice.dark,
         problems,
         plugins_dir: paths.plugins().display().to_string(),
-        sounds: sounds(&registry)
+        visuals: duolo_plugin_host::themes::visuals(registry),
+        sounds: sounds(registry)
             .into_iter()
             .map(|s| SoundView { event: s.event, plugin: s.plugin, file: s.file })
             .collect(),
@@ -455,6 +456,7 @@ pub use duolo_plugin_host::PluginInfo as PluginInfoView;
 #[serde(rename_all = "camelCase")]
 pub struct PluginsView {
     pub plugins: Vec<PluginInfoView>,
+    pub widgets: Vec<duolo_plugin_host::widgets::WidgetInfo>,
     pub node: Option<duolo_plugin_host::NodeInfo>,
     pub safe: bool,
     pub dir: String,
@@ -468,6 +470,7 @@ pub use duolo_plugin_host::actions::TaskActionInfo as TaskActionView;
 #[serde(rename_all = "camelCase")]
 pub struct PluginView {
     pub id: String,
+    pub package: Option<&'static str>,
     pub name: String,
     /// 单色 SVG，界面当作遮罩用；没有时显示首字母。
     pub icon: Option<String>,
@@ -489,6 +492,7 @@ impl From<&Plugin> for PluginView {
     fn from(plugin: &Plugin) -> Self {
         Self {
             id: plugin.id().into(),
+            package: plugin.package(),
             name: plugin.name().into(),
             icon: plugin.icon().map(Into::into),
             color: plugin.icon_color().map(Into::into),
@@ -664,9 +668,11 @@ impl From<Issue> for IssueDraftView {
 pub fn snapshot(engine: &mut Engine, by_recent: bool) -> Snapshot {
     let state: State = engine.state().clone();
     let closing: Vec<_> = state.tasks.iter().map(|t| t.id).filter(|id| engine.is_closing(*id)).collect();
+    let dispatch = engine.bundled_enabled(duolo_engine::dispatch::PLUGIN_ID);
     let projects = state
         .projects
         .iter()
+        .filter(|project| dispatch || state.bot_project.as_ref() != Some(&project.id))
         .map(|project| {
             // 正在关闭的任务先不显示（停 Agent、保存改动要几秒）；没关成会再出现。
             let tasks: Vec<_> = state
@@ -690,11 +696,19 @@ pub fn snapshot(engine: &mut Engine, by_recent: bool) -> Snapshot {
     Snapshot {
         projects,
         projects_by_recent: by_recent,
-        automations: state.automations.iter().map(automation_view).collect(),
+        automations: if engine.bundled_enabled(duolo_engine::automation::PLUGIN_ID) {
+            state.automations.iter().map(automation_view).collect()
+        } else {
+            Vec::new()
+        },
         automations_project: state.automations_project.clone().map(|p| p.0),
-        bot: state.bot.filter(|id| state.task(*id).is_some()).map(|id| id.0),
+        bot: state.bot.filter(|id| dispatch && state.task(*id).is_some()).map(|id| id.0),
         bot_project: state.bot_project.clone().map(|p| p.0),
-        plans: state.plans.iter().map(|plan| plan_view(engine, &state, plan)).collect(),
+        plans: if dispatch {
+            state.plans.iter().map(|plan| plan_view(engine, &state, plan)).collect()
+        } else {
+            Vec::new()
+        },
         running: summary.running,
         needs_input: summary.needs_input,
     }
@@ -1292,7 +1306,7 @@ mod tests {
         };
         settings.save(&paths.settings_file()).unwrap();
 
-        let view = appearance(&paths);
+        let view = appearance(&paths, &duolo_plugin_host::Registry::load(&paths));
         let ids: Vec<&str> = view.themes.iter().map(|t| t.id.as_str()).collect();
         assert_eq!(ids, ["duolo.theme-dark/dark", "duolo.theme-light/light", "acme.sakura/sakura"]);
         let sakura = &view.themes[2];

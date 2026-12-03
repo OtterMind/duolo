@@ -1,37 +1,36 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { Check, ChevronDown, ChevronRight, CircleSlash, CircleDot, Folder, GitBranch, GripVertical, Plus, X } from "lucide-react";
+import { useBundledPlugin } from "../lib/bundledPlugins";
+import { useEffect, useState } from "react";
+import { ChevronDown, CircleDot, Folder, GitBranch, GripVertical } from "lucide-react";
 
-import { onTerminalFontSizeChange } from "../lib/terminalFont";
-import { errorMessage, useT, type MessageKey } from "../i18n";
+import { useT } from "../i18n";
 
 import {
   api,
-  type Agent,
   type Diff,
-  type Finding,
-  type Review,
   type Task,
 } from "../lib/api";
 import type { AgentOption } from "../lib/agents";
-import { awaitingYou, elapsed, isLive, toSend, writerOf } from "../lib/format";
+import { writerOf } from "../lib/format";
 import * as terminals from "../lib/terminals";
 import type { Voice, VoiceTarget } from "../lib/voice";
-import { ChangesPanel } from "./ChangesPanel";
+import { ChangesPanel } from "../plugins/changes/ChangesPanel";
+import { ReviewPanel } from "../plugins/review/ReviewPanel";
 import { ChatView } from "./ChatView";
 import { StatusIcon } from "./StatusIcon";
 import { AgentIcon } from "./AgentIcon";
-import { AgentList, Popover } from "./AgentMenu";
 import type { ConfirmSpec } from "./Confirm";
-import { Markdown } from "./Markdown";
 import { PlanCard } from "./PlanCard";
 import { useBotStatus, type BotContext } from "./Bot";
 import { DuoloMark } from "./DuoloMark";
 import { VoiceBar } from "./VoiceBar";
 import { beginPaneDrag } from "../lib/paneDrag";
-import { requestShell, useShellRequests } from "../lib/shellPanel";
+import { ShellPanel, useShellPanel } from "../plugins/terminal/ShellPanel";
+import { openDatabaseFor } from "../lib/databaseDialog";
+import { requestShell } from "../lib/shellPanel";
+import { PluginTaskPanel } from "./PluginTaskPanel";
 import { PaneDivider } from "./PaneDivider";
-import { TaskToolbar, useNow } from "./TaskToolbar";
-import { WallpaperLayer } from "./WallpaperLayer";
+import { TaskToolbar } from "./TaskToolbar";
+import { AgentTerminal } from "./AgentTerminal";
 
 interface Props {
   task: Task;
@@ -66,59 +65,16 @@ export function TaskView(props: Props) {
   const chat = agent.surface === "chat";
   const ref = { task: task.id, agent: agent.id };
   const diff = useDiff(task.id);
-  // 右边的"改动"面板：开没开、占任务页多宽（比例）。
+  const changesEnabled = useBundledPlugin("duolo.changes");
   const [changesOpen, setChangesOpen] = useState(false);
+  useEffect(() => {
+    if (!changesEnabled) setChangesOpen(false);
+  }, [changesEnabled]);
   const [changesWidth, setChangesWidth] = useState(0.55);
-  // 下方的终端面板：开着的话占多高（比例）、选的是哪个终端。有终端在跑时默认打开；
-  // 新任务的初始化命令还没运行时也打开，终端一挂上就运行，看得到进度和报错。
-  const shells = task.agents.filter((a) => a.role === "shell");
-  const [shellOpen, setShellOpen] = useState(() =>
-    shells.some((s) => isLive(s.status) || (s.setupPending && s.status === "not_started")),
-  );
-  const [shellHeight, setShellHeight] = useState(0.4);
-  const [shellPicked, setShellPicked] = useState<number | null>(null);
-  const newShell = () => {
-    setShellOpen(true);
-    api.openShell(task.id).then(setShellPicked, onError);
-  };
-  useShellRequests(task.id, (what) => {
-    if (typeof what === "object") {
-      setShellOpen(true);
-      setShellPicked(what.show);
-    } else if (what === "new" || (what === "toggle" && !shellOpen && shells.length === 0)) newShell();
-    else setShellOpen((o) => !o);
-  });
+  const { shells, shellOpen, setShellOpen, shellHeight, setShellHeight, shellPicked, setShellPicked, newShell } =
+    useShellPanel(task, onError);
   const focusTerminal = () => {
     if (!chat) terminals.terminalFor(ref).term.focus();
-  };
-
-  /** 叫 `reviewer`（不给就是上次叫的那个）来审阅。 */
-  const startReview = (reviewer?: string) => {
-    onReviewOpenChange(true);
-    api.startReview(task.id, reviewer).catch(onError);
-  };
-  /** 把审阅交回写代码的 Agent：有逐条问题时只交还要它处理的，并告诉它怎么逐条回应。 */
-  const sendReview = () => {
-    const review = task.review;
-    if (!review) return;
-    const agent = review.reviewer?.name ?? task.reviewer.name;
-    const todo = review.findings.filter(toSend);
-    const text =
-      todo.length > 0
-        ? `${t("review.handoffItems", { agent })}\n\n${todo.map(findingLine).join("\n")}`
-        : `${t("review.handoff", { agent })}\n\n${review.output}`;
-    api.sendText(ref, text, true).catch(onError);
-    onReviewOpenChange(false);
-    focusTerminal();
-  };
-  /** 它说不改的那条，你的决定；还是要改时交回给它。 */
-  const decide = (f: Finding, decision: "accepted" | "must_fix") => {
-    api
-      .decideFinding(task.id, f.id, decision)
-      .then(() => {
-        if (decision === "must_fix") return api.sendText(ref, t("review.mustFix", { id: f.id, text: f.text }), true);
-      })
-      .catch(onError);
   };
 
   return (
@@ -238,7 +194,7 @@ export function TaskView(props: Props) {
                 </div>
               )}
               <AgentTerminal key={`${task.id}:${agent.id}`} task={task} agent={agent} onError={onError} />
-              <VoiceBar agent={ref} voice={voice} />
+              {voice.enabled && <VoiceBar agent={ref} voice={voice} />}
             </>
           )}
           </div>
@@ -262,7 +218,15 @@ export function TaskView(props: Props) {
             </>
           )}
         </div>
-        {changesOpen && !task.inPlace && (
+        <PluginTaskPanel key={task.id} task={task.id} onNative={(view) => {
+          switch (view) {
+            case "terminal": requestShell(task.id, "toggle"); break;
+            case "database": openDatabaseFor(task.id); break;
+            case "changes": if (!task.inPlace) setChangesOpen((open) => !open); break;
+            case "review": if (!task.inPlace) onReviewOpenChange(!reviewOpen); break;
+          }
+        }} />
+        {changesEnabled && changesOpen && !task.inPlace && (
           <>
             <PaneDivider
               vertical
@@ -287,10 +251,7 @@ export function TaskView(props: Props) {
           <ReviewPanel
             task={task}
             agents={agents}
-            onRerun={startReview}
-            onCancel={() => void api.cancelReview(task.id)}
-            onSend={sendReview}
-            onDecide={decide}
+            onError={onError}
             onClose={() => {
               onReviewOpenChange(false);
               focusTerminal();
@@ -298,426 +259,6 @@ export function TaskView(props: Props) {
           />
         )}
       </div>
-    </div>
-  );
-}
-
-/**
- * 在终端里运行时换权限：启动参数里带的，要重新启动才生效。它在运行时问要不要现在重新启动（接着同一次会话），
- * 不重新启动就下次启动时生效。聊天模式下的在输入框旁边，马上生效。
- */
-function ReviewPanel({
-  task,
-  agents,
-  onRerun,
-  onCancel,
-  onSend,
-  onDecide,
-  onClose,
-}: {
-  task: Task;
-  agents: AgentOption[];
-  onRerun(reviewer: string): void;
-  onCancel(): void;
-  onSend(): void;
-  onDecide(f: Finding, decision: "accepted" | "must_fix"): void;
-  onClose(): void;
-}) {
-  const t = useT();
-  const writerName = writerOf(task)?.name ?? "";
-  const running = task.reviewingSince != null;
-  const now = useNow(running);
-  const [picking, setPicking] = useState(false);
-  const [showEarlier, setShowEarlier] = useState(false);
-  const review = task.review;
-  const todo = review?.findings.filter(toSend).length ?? 0;
-  // 没有逐条问题（结论没照格式写）时整段交回；都处理了就不用再交。
-  const canSend = !!review?.ok && (review.findings.length === 0 || todo > 0);
-  const anyFixed = !!review?.findings.some((f) => f.reply?.fixed);
-  return (
-    <aside className="review-panel">
-      <div className="review-head">
-        <span className="grow">
-          {t("review.panelTitle", { agent: task.reviewer.name })}
-          <span className="meta">
-            {running
-              ? ` · ${t("review.inProgress", { time: elapsed(task.reviewingSince!, now) })}`
-              : review
-                ? ` · ${t("common.ago", { time: elapsed(review.finishedAt, now) })}`
-                : ""}
-          </span>
-        </span>
-        <button className="icon-btn" title={t("common.collapse")} onClick={onClose}>
-          <X size={14} strokeWidth={1.75} />
-        </button>
-      </div>
-      <div className="review-body">
-        {running && (
-          <p className="review-note">{t("review.runningNote", {
-              branch: task.branch,
-              base: task.base,
-              reviewer: task.reviewer.name,
-              writer: writerName,
-            })}</p>
-        )}
-        {review && <ReviewRound review={review} now={now} onDecide={onDecide} />}
-        {!running && !review && <p className="review-note">{t("review.none")}</p>}
-        {task.earlierReviews.length > 0 && (
-          <div className="review-earlier">
-            <button className="review-toggle" onClick={() => setShowEarlier((v) => !v)}>
-              {showEarlier ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-              {t("review.earlier", { n: task.earlierReviews.length })}
-            </button>
-            {showEarlier &&
-              task.earlierReviews.map((r) => <ReviewRound key={r.round + ":" + r.finishedAt} review={r} now={now} />)}
-          </div>
-        )}
-      </div>
-      <div className="review-foot">
-        {running ? (
-          <button className="btn" onClick={onCancel}>
-            {t("review.stop")}
-          </button>
-        ) : (
-          <>
-            {canSend && (
-              <button className="btn primary" onClick={onSend}>
-                {todo > 0
-                  ? t("review.sendItems", { n: todo, agent: writerName })
-                  : t("review.sendToWriter", { agent: writerName })}
-              </button>
-            )}
-            <div className="dropdown-anchor">
-              <button className={`btn ${!canSend && anyFixed ? "primary" : ""}`} onClick={() => setPicking((p) => !p)}>
-                {!review ? t("review.start") : anyFixed ? t("review.recheck") : t("review.rerun")}
-              </button>
-              {picking && (
-                <ReviewerPicker
-                  task={task}
-                  agents={agents}
-                  onPick={(id) => {
-                    setPicking(false);
-                    onRerun(id);
-                  }}
-                  onClose={() => setPicking(false)}
-                />
-              )}
-            </div>
-          </>
-        )}
-      </div>
-    </aside>
-  );
-}
-
-/** 一轮审阅：第几轮、谁审的、为什么审，逐条问题和回应；没照格式写的只显示整段结论。
- *  `onDecide` 只给最近一轮：之前的只能看。 */
-function ReviewRound({
-  review,
-  now,
-  onDecide,
-}: {
-  review: Review;
-  now: number;
-  onDecide?(f: Finding, decision: "accepted" | "must_fix"): void;
-}) {
-  const t = useT();
-  const [full, setFull] = useState(false);
-  const structured = review.ok && review.findings.length > 0;
-  return (
-    <section className={`review-round ${onDecide ? "" : "is-earlier"}`}>
-      <div className="review-round-head">
-        {review.reviewer && <AgentIcon kind={review.reviewer.kind} size={12} title={review.reviewer.name} />}
-        <span>{t("review.round", { n: review.round })}</span>
-        {!onDecide && <span className="meta">· {t("common.ago", { time: elapsed(review.finishedAt, now) })}</span>}
-      </div>
-      {review.reason && <p className="review-note">{t("review.reason", { reason: review.reason })}</p>}
-      {structured ? (
-        <>
-          <p className="review-summary">{review.summary}</p>
-          <ol className="findings">
-            {review.findings.map((f) => (
-              <FindingItem key={f.id} finding={f} onDecide={onDecide} />
-            ))}
-          </ol>
-          <button className="review-toggle" onClick={() => setFull((v) => !v)}>
-            {full ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-            {full ? t("review.hideFull") : t("review.showFull")}
-          </button>
-          {full && (
-            <div className="review-text">
-              <Markdown text={review.output} />
-            </div>
-          )}
-        </>
-      ) : (
-        <div className={`review-text ${review.ok ? "" : "is-failed"}`}>
-          <Markdown text={review.output} />
-        </div>
-      )}
-    </section>
-  );
-}
-
-function FindingItem({
-  finding: f,
-  onDecide,
-}: {
-  finding: Finding;
-  onDecide?(f: Finding, decision: "accepted" | "must_fix"): void;
-}) {
-  const t = useT();
-  return (
-    <li className={`finding ${f.open ? "" : "is-settled"}`}>
-      <div className="finding-head">
-        <span className="finding-no">{f.id}</span>
-        <span className={`finding-sev sev-${f.severity}`}>{t(SEVERITY[f.severity])}</span>
-        {f.location && <code className="finding-loc ellipsis">{f.location}</code>}
-      </div>
-      <div className="finding-text">{f.text}</div>
-      {f.reply && (
-        <div className={`finding-reply ${f.reply.fixed ? "is-fixed" : "is-declined"}`}>
-          {f.reply.fixed ? <Check size={12} /> : <CircleSlash size={12} />}
-          <span>
-            <b>{f.reply.fixed ? t("review.replyFixed") : t("review.replyDeclined")}</b>
-            {f.reply.note && ` · ${f.reply.note}`}
-          </span>
-        </div>
-      )}
-      {f.decision === "accepted" && <div className="finding-decision">{t("review.accepted")}</div>}
-      {f.decision === "must_fix" && !f.reply && <div className="finding-decision">{t("review.sentBack")}</div>}
-      {onDecide && awaitingYou(f) && (
-        <div className="finding-actions">
-          <button className="btn small" onClick={() => onDecide(f, "accepted")}>
-            {t("review.accept")}
-          </button>
-          <button className="btn small" onClick={() => onDecide(f, "must_fix")}>
-            {t("review.insist")}
-          </button>
-        </div>
-      )}
-    </li>
-  );
-}
-
-const SEVERITY: Record<Finding["severity"], MessageKey> = {
-  critical: "review.severity.critical",
-  suggestion: "review.severity.suggestion",
-  style: "review.severity.style",
-};
-
-/** 交给写代码的 Agent 的一条问题，和审阅者写的格式一样。 */
-function findingLine(f: Finding): string {
-  return `${f.id}. [${f.severity}] ${f.location ? `${f.location} — ` : ""}${f.text}`;
-}
-
-/** 选谁来审：能审阅的 Agent，上次叫的排在最前并打勾。 */
-function ReviewerPicker({
-  task,
-  agents,
-  onPick,
-  onClose,
-}: {
-  task: Task;
-  agents: AgentOption[];
-  onPick(id: string): void;
-  onClose(): void;
-}) {
-  const t = useT();
-  const reviewers = agents.filter((a) => a.reviews);
-  const ordered = [...reviewers.filter((a) => a.id === task.reviewer.kind), ...reviewers.filter((a) => a.id !== task.reviewer.kind)];
-  return (
-    <Popover onClose={onClose}>
-      <AgentList title={t("newTask.reviewerTitle")} agents={ordered} selected={task.reviewer.kind} onPick={onPick} />
-    </Popover>
-  );
-}
-
-/**
- * 任务下方的终端面板：一排标签（每个是任务里另开的一个终端），下面是选中的那个。
- * 关掉最后一个就收起面板。终端在任务的工作目录里，用的是用户自己的 shell。
- */
-function ShellPanel({
-  task,
-  shells,
-  picked,
-  height,
-  onPick,
-  onNew,
-  onHide,
-  onError,
-}: {
-  task: Task;
-  shells: Agent[];
-  picked: number | null;
-  height: number;
-  onPick(agent: number): void;
-  onNew(): void;
-  onHide(): void;
-  onError(err: unknown): void;
-}) {
-  const t = useT();
-  const current = shells.find((s) => s.id === picked) ?? shells[shells.length - 1];
-  const close = (shell: Agent) => {
-    if (shells.length === 1) onHide();
-    api.closeShell(task.id, shell.id).catch(onError);
-  };
-  return (
-    <div className="shell-panel" style={{ flex: `${height} 1 0` }}>
-      <div className="shell-tabs" role="tablist">
-        {shells.map((shell, i) => (
-          <div
-            key={shell.id}
-            role="tab"
-            tabIndex={0}
-            aria-selected={shell === current}
-            className={`shell-tab ${shell === current ? "is-on" : ""}`}
-            onClick={() => onPick(shell.id)}
-            onKeyDown={(e) => e.key === "Enter" && onPick(shell.id)}
-          >
-            <StatusIcon status={shell.status} size={12} />
-            <span>{shell.setup ? t("shell.setupTab") : t("shell.tab", { n: i + 1 })}</span>
-            <button
-              className="icon-btn shell-close"
-              title={t("shell.close")}
-              onClick={(e) => {
-                e.stopPropagation();
-                close(shell);
-              }}
-            >
-              <X size={12} strokeWidth={1.75} />
-            </button>
-          </div>
-        ))}
-        <button className="icon-btn" title={t("shell.new")} onClick={onNew}>
-          <Plus size={14} strokeWidth={1.75} />
-        </button>
-        <span className="grow" />
-        <button className="icon-btn" title={t("shell.hide")} onClick={onHide}>
-          <ChevronDown size={14} strokeWidth={1.75} />
-        </button>
-      </div>
-      {current ? (
-        <AgentTerminal key={`${task.id}:${current.id}`} task={task} agent={current} onError={onError} />
-      ) : (
-        <div className="shell-empty">
-          <button className="btn" onClick={onNew}>
-            {t("shell.new")}
-          </button>
-        </div>
-      )}
-    </div>
-  );
-}
-
-/** Agent 的 CLI。没有运行时自动启动（第一次带需求，之后接着上次的会话）。 */
-/** 终端大小停止变化多久后才调整（和 Orca 一样）。 */
-const RESIZE_SETTLE_MS = 150;
-
-function AgentTerminal({ task, agent, onError }: { task: Task; agent: Agent; onError(err: unknown): void }) {
-  const t = useT();
-  const host = useRef<HTMLDivElement>(null);
-  const ref = { task: task.id, agent: agent.id };
-  const [starting, setStarting] = useState(false);
-  // 启动没成功的原因：留在原处，等用户处理好了点重试（不然一直显示"正在启动"）。
-  const [failure, setFailure] = useState<string | null>(null);
-  const live = isLive(agent.status);
-  const ended = agent.status === "exited" || agent.status === "failed";
-
-  // 挂上常驻的 xterm，并跟随窗口大小调整。
-  useEffect(() => {
-    const el = host.current;
-    if (!el) return;
-    const unmount = terminals.mount(ref, el);
-    let last = "";
-    const resize = () => {
-      const size = terminals.fit(ref);
-      if (!size) return;
-      const key = `${size.rows}x${size.cols}`;
-      if (key !== last) {
-        last = key;
-        void api.resize(ref, size.rows, size.cols);
-      }
-    };
-    resize();
-    terminals.terminalFor(ref).term.focus();
-    // 大小连着变（拖分隔线、开关侧栏）时等停下来再调：每调一次 Agent 都要重画一遍，宽度来回变时回滚区里会留下错位的旧画面。
-    let timer = 0;
-    const observer = new ResizeObserver(() => {
-      window.clearTimeout(timer);
-      timer = window.setTimeout(resize, RESIZE_SETTLE_MS);
-    });
-    observer.observe(el);
-    // 改了终端字号：格子数变了。
-    const offFontSize = onTerminalFontSizeChange(() => requestAnimationFrame(resize));
-    return () => {
-      window.clearTimeout(timer);
-      observer.disconnect();
-      offFontSize();
-      unmount();
-    };
-  }, [task.id, agent.id]);
-
-  const start = useCallback(async () => {
-    setStarting(true);
-    setFailure(null);
-    try {
-      await api.startAgent(ref);
-      terminals.terminalFor(ref).term.focus();
-    } catch (err) {
-      setFailure(errorMessage(t, err));
-    } finally {
-      setStarting(false);
-    }
-  }, [task.id, agent.id, t]);
-
-  // 别处启动了它（或者已经跑起来了），之前的失败就不算了。
-  useEffect(() => {
-    if (agent.status !== "not_started") setFailure(null);
-  }, [agent.status]);
-
-  // 没有进程就启动；有进程就订阅它的输出（进程换了会重新订阅）。
-  useEffect(() => {
-    if (agent.session != null) {
-      terminals.attach(ref, agent.session).catch(onError);
-    } else if (agent.status === "not_started" && !starting && !failure) {
-      void start();
-    }
-  }, [agent.session, agent.status, task.id, agent.id]);
-
-  return (
-    <div className="terminal-wrap">
-      <WallpaperLayer region="terminal" />
-      <div ref={host} className="terminal" />
-      {(starting || agent.status === "not_started") && !live && !failure && (
-        <div className="terminal-note">{t("task.starting", { agent: agent.name })}</div>
-      )}
-      {failure && !live && !starting && (
-        <div className="terminal-ended">
-          <span>{failure}</span>
-          <button className="btn primary" onClick={() => void start()}>
-            {t("task.retryStart")}
-          </button>
-        </div>
-      )}
-      {ended && (
-        <div className="terminal-ended">
-          <span>
-            {agent.kind === "shell"
-              ? t(agent.status === "failed" ? "shell.failed" : "shell.exited")
-              : t(agent.status === "failed" ? "task.agentFailed" : "task.agentExited", { agent: agent.name })}
-          </span>
-          <button className="btn primary" onClick={() => void start()} disabled={starting}>
-            {t(agent.kind === "shell" ? "shell.reopen" : "task.resume")}
-          </button>
-          {/* Agent 退出了，可能是想在这个文件夹里自己跑点命令：就地开终端，之后还能回到 Agent 的会话。 */}
-          {agent.kind !== "shell" && (
-            <button className="btn" onClick={() => requestShell(task.id, "new")}>
-              {t("shell.openHere")}
-            </button>
-          )}
-        </div>
-      )}
     </div>
   );
 }

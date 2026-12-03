@@ -472,7 +472,7 @@ struct FindingsSection: View {
                     Task { await model.submit(.decideFinding(task: task.id, item: finding.id, decision: decision)) }
                 }
             }
-            if !todo.isEmpty {
+            if !todo.isEmpty, model.overview?.reviewsDisabled != true {
                 Button(t("review.sendItems", ["n": "\(todo.count)", "agent": task.writer.name])) {
                     let lines = todo.map { f in "\(f.id). [\(f.severity)] \(f.location.map { "\($0) — " } ?? "")\(f.text)" }
                     let text = t("review.handoffItems", ["agent": reviewer.name]) + "\n\n" + lines.joined(separator: "\n")
@@ -519,7 +519,7 @@ struct FindingRow: View {
             }
             if f.decision == "accepted" { Text(t("review.accepted")).font(.app(13)).foregroundStyle(Palette.muted) }
             if f.decision == "must_fix" && f.fixed == nil { Text(t("review.sentBack")).font(.app(13)).foregroundStyle(Palette.muted) }
-            if f.awaitsYou {
+            if f.awaitsYou, model.overview?.reviewsDisabled != true {
                 HStack(spacing: 10) {
                     Button(t("review.accept")) { decide("accepted") }.buttonStyle(SecondaryButtonStyle())
                     Button(t("review.insist")) { decide("must_fix") }.buttonStyle(SecondaryButtonStyle())

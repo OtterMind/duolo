@@ -57,6 +57,9 @@
       "json": {
         "v": 1,
         "type": "overview",
+        "reviewsDisabled": true,
+        "automationsDisabled": true,
+        "dispatchDisabled": true,
         "rev": 7,
         "projects": [{ "id": "shop", "name": "shop", "branch": "main", "branches": ["main", "develop"] }],
         "tasks": [
@@ -116,7 +119,7 @@
         "agents": [{ "kind": "claude", "name": "Claude" }, { "kind": "codex", "name": "Codex" }],
         "writer": "claude",
         "reviewer": "codex",
-        "voice": { "organize": true, "words": ["Tauri", "Claude Code"] },
+        "voice": { "disabled": true, "organize": true, "words": ["Tauri", "Claude Code"] },
         "theme": {
           "light": { "bg": "#fff5f7", "text": "#3b2a2f", "green": "#07c160", "greenText": "#3b6a4a" },
           "dark": { "bg": "#1e1e2e", "text": "#cdd6f4", "green": "#07c160", "dim": "rgb(1, 2, 3)", "sparkle": "#123456" }

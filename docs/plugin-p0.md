@@ -66,8 +66,8 @@ duolo-core ◀─ duolo-plugin-api ◀─ duolo-plugin-host ◀─ duolo-app
 
 | 模块 | 内容 |
 |---|---|
-| `version` | `API_VERSION = (1, 0)`。加方法、加字段时升小版本；改了已有的意思才升大版本 |
-| `manifest` | 清单的类型和校验（下文）；`Execution`（`data`、`web`、`program`）；`Contributes`，P0 实现的有 `themes`（壁纸写在主题里）、`terminal_themes`、`sounds`、`commands`、`hooks`、`schedules`、`task_actions`、`task_menu`（`action` 只能是 `command:`），其余（`widgets`、`panels`、`wallpapers`、`usage_sources`、`task_sources`、`notifiers`、`mcp_servers`、`skills`、`agents`…）是预留名，P0 写了非空的会报"这个版本还不支持" |
+| `version` | `API_VERSION = (1, 1)`。加方法、加字段时升小版本；改了已有的意思才升大版本 |
+| `manifest` | 清单类型和校验。支持主题、终端配色、声音、字体、图标、局部样式、面板、小部件、工具栏、钩子、定时器和额度来源。实际可声明的字段以 `duolo-plugin-api/src/manifest.rs` 为准，原生扩展由随应用编译的插件提供。 |
 | `capability` | 能力的枚举、每个能力从哪个版本起有、给用户看的说明对应的文案键 |
 | `protocol` | 宿主和插件之间的消息（下文） |
 | `theme` | 颜色变量表（下文「外观」）：变量名、哪些必填、怎么推导、对比度要求 |
@@ -104,7 +104,7 @@ JSON-RPC 2.0，一行一条，走插件进程的标准输入输出（标准错�
 
 | 方法 | 类型 | 说明 |
 |---|---|---|
-| `event` | 通知 | 一批事件 `{ events: [TaskEvent…] }`，按任务、编号排好 |
+| `event` | 通知 | 一批任务或额度事件；任务内沿用事件编号。额度事件订阅需要 `usage:read`，可订阅的类型和字段见 docs/plugin-design.md「用量统计做成插件」 |
 | `command/run` | 请求 | 用户在 ⌘K 或 `duolo <插件> <命令>` 里运行了它的命令，带参数 |
 | `hook/run` | 请求 | `{ hook, payload }`，回复 `{ decision: "continue", payload }`；P0 只有改写，没有拦截 |
 | `schedule/fire` | 请求 | 到点了，带这次唤醒的编号 |
@@ -361,7 +361,7 @@ title = "%actions.openInEditor%"
 when = "!task.inPlace"
 group = "view"
 order = 50
-action = "command:open-in-editor"      # P0 只能是 command:
+action = "command:open-in-editor"      # 也可写 panel:<id> 或 widget:<id>
 ```
 
 - 点了以后宿主发 `command/run`，参数里带上 `{ task, agent }`。插件的程序没在运行时先启动它。
@@ -369,7 +369,7 @@ action = "command:open-in-editor"      # P0 只能是 command:
   `agent.isShell`、`view.inPane`、`view.canSplit`）、字面量、`== != > < >= <=`、`&& || !`、括号。不能调函数。写错的在 `check` 和加载时报出来，那个按钮不显示。
   Rust（`duolo-plugin-api/src/when.rs`）和界面（`app/src/lib/when.ts`）各实现一份，都跑 `fixtures/when.json`（`cargo test`、`pnpm test`）。
 - 按钮的角标和状态（`ui:actions` 能力的 `taskActions/setState`）P0 先做 `badge` 和 `busy` 两个。
-- 按钮太多、分屏变窄时放不下的收进"更多"菜单（还没做：现在的按钮数量放得下）；`task_menu` 的项直接进"更多"菜单，"关闭任务"永远在最后、由内核画。
+- 按钮太多、分屏变窄时放不下的收进"更多"菜单；`task_menu` 的项直接进"更多"菜单，"关闭任务"永远在最后、由内核画。
 
 ### 用户的调整
 
@@ -391,12 +391,11 @@ action = "command:open-in-editor"      # P0 只能是 command:
   `task_menu` 的项按 `when` 进"更多"菜单，放在内置项后面、"关闭任务"之前。
 - **图标**：`lib/pluginIcons.ts` 把 `ICONS` 的名字对到 Lucide 的组件，测试检查两边的列表一样；不认识的名字显示一块拼图。
   插件自带的 SVG 当遮罩用（和 Agent 图标一样），颜色跟着文字，里面的脚本不会运行。
-- **状态**：点了以后调 `api.pluginRun(插件, 命令, 任务)`，运行中按钮变灰、闪动、不能再点；失败了用现有的报错提示显示
+- **状态**：点了以后调 `api.pluginRun(插件, 命令, 任务, agent)`，运行中按钮变灰、闪动、不能再点；失败了用现有的报错提示显示
   （`error.pluginFailed` / `error.pluginUnavailable`），按钮变红，悬停提示写上次的错误，下次运行时清掉。插件发的
   `taskActions/setState`（`plugin-action-state` 事件）给按钮加角标，`busy` 时也不能点。规则在 `lib/pluginActions.ts`（纯函数，有测试），
   共享的数据在 `lib/usePluginActions.ts`，所有分屏共用一份。
-- **没做的**：`command/run` 的参数里还没带 `agent`（只带任务）；清单里的 `shortcut` 还没用上；放不下时收进"更多"还没做。
-  改动、终端迁成插件按计划在 P1、P2。
+- 当前分屏处理插件声明的 `shortcut`，按该任务和 Agent 执行。分屏缩小时，宿主测量按钮宽度，将放不下的可调按钮收入「更多」。内置终端、改动、审阅和数据库按钮沿用原来的偏好设置键。
 
 ## 七、命令行
 
@@ -484,10 +483,9 @@ P0 只做 TypeScript。协议文档写清楚，别的语言照着就能写；示
   再要的事件类型也会送过去。只写命令的插件，用户运行命令时才启动。
 - **命令行和桌面应用之间**：`duolo plugin enable/disable/dev` 只改 `~/.duolo/plugins.json`。运行中的宿主每一拍看一眼这个文件和
   `~/.duolo/plugins/` 的修改时间，变了就重读，所以在终端里打开插件，开着的 Duolo 马上能用。
-- **开发模式**：`duolo plugin dev <目录>` 登记目录、跟着显示日志；`duolo-plugin.toml` 改了就重启这个插件。程序文件改了还不会自动重启
-  （下次启动时用新的）。开发模式的插件不用另外同意，能用它声明的全部能力（包括 `agent:send`）。
+- **开发模式**：`duolo plugin dev <目录>` 登记目录并跟随日志。清单、源码和翻译文件改动后会重新加载，详见下方第 5 步。开发模式的插件可使用声明的能力（包括 `agent:send`）。
 - **安全模式**：`duolo --safe` 或环境变量 `DUOLO_SAFE_MODE=1`。只在 Duolo 还没在运行时有效；"启动时按住 ⇧"还没做。
-- **设置 → 插件**不列内置插件（现在只有主题，在"外观"里管），内置插件坏了才列出来。
+- **设置 → 插件**列出内置和已安装的插件。每个内置插件都有独立开关，包括主题、额度提供方、任务工具和 Agent 适配器。用户可以在「设置 → 外观」选择已启用的主题。
 - **资源统计**（每个插件的 CPU、内存）还没做。
 - **调用超时**：`command/run` 30 秒，`initialize` 10 秒；超时算一次崩溃，程序会被结束再按退避时间重启。
 - **扩展点**：第 5 步的钩子和定时都走 `Host::call`，和 `run_command` 一样会先启动插件、超时算崩溃。

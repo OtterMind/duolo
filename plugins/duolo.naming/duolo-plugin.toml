@@ -1,0 +1,8 @@
+schema = 1
+id = "duolo.naming"
+name = "%naming.title%"
+version = "1.0.0"
+execution = "data"
+
+[[contributes.naming_providers]]
+native = "branch_names"

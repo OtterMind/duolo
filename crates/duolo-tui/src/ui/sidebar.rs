@@ -146,15 +146,21 @@ fn item_row(
 
 fn footer_lines(app: &mut App) -> Vec<Line<'static>> {
     if app.focus == Focus::Sidebar {
+        let review = app.engine.bundled_enabled(duolo_engine::REVIEW_PLUGIN);
+        let actions: Vec<_> = [
+            ("n", "tui.hint.new"),
+            ("r", "tui.hint.review"),
+            ("x", "tui.hint.close"),
+            ("?", "tui.hint.help"),
+            ("q", "tui.hint.quit"),
+        ]
+        .into_iter()
+        .filter(|(key, _)| *key != "r" || review)
+        .map(|(key, label)| (key, t(label)))
+        .collect();
         return vec![
             hint_line(&[("↑↓", &t("tui.hint.select")), ("↵", &t("tui.hint.open")), ("Esc", &t("tui.hint.back"))]),
-            hint_line(&[
-                ("n", &t("tui.hint.new")),
-                ("r", &t("tui.hint.review")),
-                ("x", &t("tui.hint.close")),
-                ("?", &t("tui.hint.help")),
-                ("q", &t("tui.hint.quit")),
-            ]),
+            hint_line(&actions.iter().map(|(key, label)| (*key, label.as_str())).collect::<Vec<_>>()),
         ];
     }
     let summary = app.engine.summary();

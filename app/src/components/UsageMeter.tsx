@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
 import { createPortal } from "react-dom";
 import { Check, LogIn, RefreshCw } from "lucide-react";
 
 import { useI18n } from "../i18n";
-import { api, type AccountUsage, type AgentAccount, type UsageWindow } from "../lib/api";
+import { api, type ProviderUsage, type AccountUsage, type AgentAccount, type UsageWindow } from "../lib/api";
 import { pluginName } from "../lib/plugins";
 import { requestSetup } from "../lib/setup";
-import { accountName, ago, clock, day, extraText, resetCaption, shortName, windowName } from "../lib/usage";
+import { accountName, ago, clock, day, duration, extraText, resetCaption, shortName, windowName } from "../lib/usage";
 import { AgentIcon } from "./AgentIcon";
 
 /** 多久问一次后端（后端按账号缓存，过几分钟才真的重新查）。 */
@@ -16,6 +17,43 @@ const POLL_MS = 60_000;
 const ACCOUNTS_CHANGED = "duolo:accounts-changed";
 export function accountsChanged() {
   window.dispatchEvent(new Event(ACCOUNTS_CHANGED));
+}
+
+/** Third-party sources report their own windows independently of the selected task. */
+export function ProviderUsageRows() {
+  const { t, locale } = useI18n();
+  const [reports, setReports] = useState<ProviderUsage[]>([]);
+  useEffect(() => {
+    let revision = 0;
+    let mounted = true;
+    const reload = () => {
+      const version = ++revision;
+      void api.reportedUsage().then((rows) => {
+        if (mounted && version === revision) setReports(rows);
+      }).catch(console.error);
+    };
+    const listeners = Promise.all([listen("reported-usage-changed", reload), listen("plugins-changed", reload)]);
+    void listeners.then(reload).catch(console.error);
+    const timer = window.setInterval(reload, POLL_MS);
+    return () => {
+      mounted = false;
+      window.clearInterval(timer);
+      void listeners.then((stops) => stops.forEach((stop) => stop())).catch(console.error);
+    };
+  }, []);
+  if (!reports.some((source) => source.windows.length)) return null;
+  return (
+    <div className="provider-usage">
+      {reports.map((source) => source.windows.map((w) => (
+        <div key={JSON.stringify([source.plugin, source.id, w.minutes])} className="provider-usage-row"
+             title={[source.plugin, w.resetsAt && t("usage.resetsAt", { time: clock(w.resetsAt, locale) })].filter(Boolean).join(" · ")}>
+          <span className="ellipsis">{source.title}</span>
+          <span>{duration(t, w.minutes * 60)}</span>
+          <span className="usage-pct">{Math.round(w.percent)}%</span>
+        </div>
+      )))}
+    </div>
+  );
 }
 
 /**

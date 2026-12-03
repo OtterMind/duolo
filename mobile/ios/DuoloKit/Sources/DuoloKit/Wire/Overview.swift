@@ -313,6 +313,9 @@ public struct Overview: Codable, Hashable, Sendable {
     public var agents: [AgentOption]
     public var writer: String
     public var reviewer: String
+    public var reviewsDisabled: Bool
+    public var dispatchDisabled: Bool
+    public var automationsDisabled: Bool
     /// 电脑上的语音设置，手机说话时照着用。
     public var voice: VoiceOverview
     /// 调度 bot 的任务：置顶，不放进任务列表。
@@ -332,6 +335,9 @@ public struct Overview: Codable, Hashable, Sendable {
         agents = try c.value(.agents, or: [])
         writer = try c.value(.writer, or: "")
         reviewer = try c.value(.reviewer, or: "")
+        dispatchDisabled = try c.value(.dispatchDisabled, or: false)
+        automationsDisabled = try c.value(.automationsDisabled, or: false)
+        reviewsDisabled = try c.value(.reviewsDisabled, or: false)
         voice = try c.value(.voice, or: VoiceOverview())
         bot = try c.decodeIfPresent(Int64.self, forKey: .bot)
         plans = try c.value(.plans, or: [])
@@ -389,6 +395,7 @@ public struct PhoneTheme: Codable, Hashable, Sendable {
 
 /// 语音设置：要认准的词、说完后是否整理成指令（电脑端设置 → 语音）。
 public struct VoiceOverview: Codable, Hashable, Sendable {
+    public var disabled = false
     public var organize = false
     public var words: [String] = []
 
@@ -396,6 +403,7 @@ public struct VoiceOverview: Codable, Hashable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        disabled = try c.value(.disabled, or: false)
         organize = try c.value(.organize, or: false)
         words = try c.value(.words, or: [])
     }

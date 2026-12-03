@@ -11,6 +11,7 @@ repository.workspace = true
 workspace = true
 
 [dependencies]
+duolo-agent.workspace = true
 anyhow.workspace = true
 chrono = "0.4"
 croner = "3"

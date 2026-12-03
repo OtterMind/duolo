@@ -4,12 +4,12 @@
 
 use std::collections::{BTreeSet, VecDeque};
 
-use duolo_plugin_api::protocol::{EventParams, EVENT_PAGE, EVENT_QUEUE};
+use duolo_plugin_api::protocol::{EventParams, PluginEvent, QuotaEvent, EVENT_PAGE, EVENT_QUEUE};
 use duolo_plugin_api::TaskEvent;
 
 #[derive(Debug, Clone)]
 pub struct EventQueue {
-    events: VecDeque<TaskEvent>,
+    events: VecDeque<PluginEvent>,
     dropped: u64,
     capacity: usize,
     /// Event types (`status`, `message`, …) the plugin listens to.
@@ -28,15 +28,27 @@ impl EventQueue {
     /// Adds the events the plugin listens to; returns how many were added.
     pub fn push(&mut self, events: &[TaskEvent]) -> usize {
         let mut added = 0;
-        for event in events.iter().filter(|e| self.wanted.contains(&event_type(e))) {
-            if self.events.len() == self.capacity {
-                self.events.pop_front();
-                self.dropped += 1;
+        for event in events {
+            if self.wants(&event_type(event)) {
+                self.append(PluginEvent::Task(event.clone()));
+                added += 1;
             }
-            self.events.push_back(event.clone());
-            added += 1;
         }
         added
+    }
+
+    pub fn push_quota(&mut self, event: &QuotaEvent) {
+        if self.wants(event.kind.name()) {
+            self.append(PluginEvent::Quota(event.clone()));
+        }
+    }
+
+    fn append(&mut self, event: PluginEvent) {
+        if self.events.len() == self.capacity {
+            self.events.pop_front();
+            self.dropped += 1;
+        }
+        self.events.push_back(event);
     }
 
     /// The next batch, with the number of events dropped since the last one.
@@ -97,13 +109,24 @@ mod tests {
         kinds.iter().map(|k| k.to_string()).collect()
     }
 
+    fn sequences(batch: EventParams) -> Vec<u64> {
+        batch
+            .events
+            .into_iter()
+            .filter_map(|event| match event {
+                PluginEvent::Task(task) => Some(task.seq),
+                PluginEvent::Quota(_) => None,
+            })
+            .collect()
+    }
+
     #[test]
     fn only_wanted_types_are_queued() {
         let mut queue = EventQueue::new(wanted(&["status"]));
         assert_eq!(queue.push(&[status(1), tool(2), status(3)]), 2);
         let batch = queue.take().unwrap();
-        assert_eq!(batch.events.iter().map(|e| e.seq).collect::<Vec<_>>(), [1, 3]);
         assert_eq!(batch.dropped, 0);
+        assert_eq!(sequences(batch), [1, 3]);
         assert!(queue.take().is_none());
         assert_eq!(event_type(&tool(1)), "tool");
     }
@@ -114,8 +137,8 @@ mod tests {
         let events: Vec<TaskEvent> = (1..=5).map(status).collect();
         queue.push(&events);
         let batch = queue.take().unwrap();
-        assert_eq!(batch.events.iter().map(|e| e.seq).collect::<Vec<_>>(), [3, 4, 5]);
         assert_eq!(batch.dropped, 2);
+        assert_eq!(sequences(batch), [3, 4, 5]);
         assert!(queue.is_empty());
     }
 

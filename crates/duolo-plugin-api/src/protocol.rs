@@ -32,6 +32,8 @@ pub mod method {
     pub const STORAGE_KEYS: &str = "storage/keys";
     pub const NOTIFY: &str = "notify";
     pub const LOG: &str = "log";
+    pub const TERMINAL_OPEN: &str = "terminal/open";
+    pub const TERMINAL_WRITE: &str = "terminal/write";
     pub const ACTION_STATE: &str = "taskActions/setState";
 }
 
@@ -78,12 +80,61 @@ pub struct InitializeResult {
     pub events: Vec<String>,
 }
 
-/// `event` (host → plugin, notification): new task events, in order per task.
+/// Events about quota windows contain only normalized usage and a process-local account handle.
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum QuotaKind {
+    QuotaChanged,
+    QuotaWarning,
+    QuotaLimit,
+    QuotaReset,
+}
+
+impl QuotaKind {
+    pub const ALL: [Self; 4] = [Self::QuotaChanged, Self::QuotaWarning, Self::QuotaLimit, Self::QuotaReset];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::QuotaChanged => "quota_changed",
+            Self::QuotaWarning => "quota_warning",
+            Self::QuotaLimit => "quota_limit",
+            Self::QuotaReset => "quota_reset",
+        }
+    }
+}
+
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuotaEvent {
+    #[serde(rename = "type")]
+    pub kind: QuotaKind,
+    pub at: u64,
+    pub agent: String,
+    pub account: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub minutes: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub percent: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resets_at: Option<u64>,
+}
+
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum PluginEvent {
+    Task(TaskEvent),
+    Quota(QuotaEvent),
+}
+
+/// `event` (host → plugin, notification): observed task or quota events.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EventParams {
-    pub events: Vec<TaskEvent>,
+    pub events: Vec<PluginEvent>,
     /// Events dropped since the last batch because the plugin's queue was full.
     #[serde(default)]
     pub dropped: u64,
@@ -168,6 +219,22 @@ pub struct ScheduleFireParams {
 #[serde(rename_all = "camelCase")]
 pub struct LocaleChangedParams {
     pub locale: String,
+}
+
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TerminalOpenParams {
+    pub task: TaskId,
+}
+
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TerminalWriteParams {
+    pub task: TaskId,
+    pub terminal: u32,
+    pub text: String,
 }
 
 /// `events/since` (plugin → host): a task's events after number `after`.
@@ -286,6 +353,7 @@ pub fn method_capability(name: &str) -> Option<Option<Capability>> {
         OVERVIEW | EVENTS_SINCE => Some(Capability::TaskRead),
         STORAGE_GET | STORAGE_SET | STORAGE_DELETE | STORAGE_KEYS => Some(Capability::StorageOwn),
         NOTIFY => Some(Capability::Notify),
+        TERMINAL_OPEN | TERMINAL_WRITE => Some(Capability::TerminalOpen),
         ACTION_STATE => Some(Capability::UiActions),
         // Checked per command, see `command_capability`.
         EXECUTE | LOG => None,
@@ -342,6 +410,8 @@ mod tests {
                 "scheduleFire" => check::<ScheduleFireParams>(sample),
                 "localeChanged" => check::<LocaleChangedParams>(sample),
                 "eventsSince" => check::<EventsSinceParams>(sample),
+                "terminalOpen" => check::<TerminalOpenParams>(sample),
+                "terminalWrite" => check::<TerminalWriteParams>(sample),
                 "execute" => check::<ExecuteParams>(sample),
                 "storageGet" => check::<StorageKey>(sample),
                 "storageSet" => check::<StorageSetParams>(sample),
@@ -354,7 +424,7 @@ mod tests {
                 other => panic!("no type for sample {other}"),
             }
         }
-        assert_eq!(samples.len(), 20);
+        assert_eq!(samples.len(), 22);
     }
 
     #[test]

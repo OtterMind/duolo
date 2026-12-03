@@ -143,7 +143,7 @@ struct TaskView: View {
             Menu {
                 Button(t("mobile.steps.title")) { showSteps = true }
                 Button(t("mobile.localhost.open")) { pickLocalhost = true }
-                if let row, row.state != .reviewing {
+                if let row, row.state != .reviewing, model.overview?.reviewsDisabled != true {
                     Button(t(row.task.review == nil ? "review.start" : "review.rerun")) { Task { await model.submit(.startReview(task: id)) } }
                 }
                 Button(t("sidebar.copyBranch")) { UIPasteboard.general.string = row?.task.branch }

@@ -11,14 +11,17 @@ mod chat;
 mod conformance;
 mod database;
 mod diffs;
+#[path = "../../../plugins/duolo.dispatch/dispatch.rs"]
 pub mod dispatch;
 mod engine;
 mod env;
 mod events;
 pub mod hooks;
-pub mod issues;
+mod task_status;
+pub use duolo_github_issues as issues;
 mod live;
-mod naming;
+pub use duolo_naming as naming;
+#[path = "../../../plugins/duolo.notifications/policy.rs"]
 pub mod notify;
 pub mod ops;
 mod permissions;
@@ -34,7 +37,7 @@ pub mod usage;
 pub use accounts::{account_status, AccountStatus};
 pub use automation::AutomationDraft;
 pub use changes::LineComment;
-pub use duolo_agent::{Account, AccountSource, Extra, Plugin, Registry};
+pub use duolo_agent::{Account, AccountSource, Extra, Plugin, Registry, UsageWindow};
 pub use duolo_chat::Draft;
 pub use duolo_git::DiffStat;
 pub use duolo_pty::{Session, Size};
@@ -46,3 +49,6 @@ pub use permissions::chat_permissions;
 pub use setup::{signed_in, start_setup, SetupStep};
 pub use status::{AgentStatus, Summary};
 pub use updates::{agent_versions, duolo_update, Release, UpdateSchedule};
+
+/// Compiled plugin that provides task reviews.
+pub const REVIEW_PLUGIN: &str = "duolo.review";

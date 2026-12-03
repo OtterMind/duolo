@@ -441,6 +441,13 @@ export interface AccountUsage {
   problem: "signedOut" | "failed" | null;
 }
 
+export interface ProviderUsage {
+  plugin: string;
+  id: string;
+  title: string;
+  windows: { minutes: number; percent: number; resetsAt: number | null }[];
+}
+
 export interface UsageWindow {
   /** 窗口多长：300 是 5 小时，10080 是一周。 */
   minutes: number;
@@ -463,7 +470,15 @@ export type ExtraUsage =
 
 /** 一种 Agent 的名字和图标。 */
 /** Settings → Appearance (see docs/plugin-p0.md, "Appearance"). */
+export interface PluginVisuals {
+  plugin: string;
+  fonts: { target: "interface" | "monospace"; file: string }[];
+  icons: Record<string, string>;
+  styles: { part: string; radius: number | null; font_size: number | null }[];
+}
+
 export interface Appearance {
+  visuals?: PluginVisuals[];
   themes: ThemeView[];
   /** A theme id, or "auto" to follow the system with themeLight / themeDark. */
   theme: string;
@@ -551,13 +566,29 @@ export interface PluginInfo {
   commands: { id: string; title: string }[];
 }
 
+export interface PluginWidget {
+  id: string;
+  label: string;
+  placement: "float" | "dock:sidebar" | "dock:statusbar";
+  native: "monitor" | "music" | "puzzle" | null;
+  blocks: TaskPanel["blocks"];
+}
+
 export interface PluginsView {
+  widgets: PluginWidget[];
   plugins: PluginInfo[];
   node: PluginNode | null;
   /** Safe mode: only built-in plugins are loaded. */
   safe: boolean;
   /** Where plugins are installed (`~/.duolo/plugins`). */
   dir: string;
+}
+
+export interface TaskPanel {
+  native?: "terminal" | "changes" | "review" | "database";
+  id: string;
+  title: string;
+  blocks: { type: "heading" | "text" | "code"; text: string }[];
 }
 
 /** A plugin's toolbar button or "More" menu item (`TaskActionInfo` in crates/duolo-plugin-host/src/actions.rs). */
@@ -570,6 +601,7 @@ export interface TaskAction {
   action: string;
   /** The plugin command a click runs. */
   command: string;
+  panel?: TaskPanel;
   /** Tooltip of the button, text of the menu item; in the current language. */
   title: string;
   /** A name from the manifest's allowed icons. */
@@ -577,6 +609,8 @@ export interface TaskAction {
   /** A monochrome SVG from the plugin folder, used as a mask. */
   iconSvg: string | null;
   when: string | null;
+  shortcut?: string | null;
+  widget?: string;
   group: "agent" | "git" | "view";
   order: number;
   /** An item of the "More" menu rather than a toolbar button. */
@@ -594,6 +628,7 @@ export interface PluginActionState {
 
 export interface AgentPlugin {
   id: string;
+  package?: string | null;
   name: string;
   /** 单色 SVG，没有时显示首字母。 */
   icon: string | null;
@@ -856,13 +891,14 @@ export const api = {
   /** Settings → Plugins: every plugin and what it may do. */
   plugins: () => invoke<PluginsView>("plugins"),
   /** Turns a plugin on; for one that runs code, call only after the consent dialog. */
+  monitorSample: () => invoke<{ cpu: number; used: number; total: number }>("monitor_sample"),
   pluginInstallNode: () => invoke<void>("plugin_install_node"),
   pluginEnable: (id: string) => invoke<void>("plugin_enable", { id }),
   pluginDisable: (id: string) => invoke<void>("plugin_disable", { id }),
   pluginLog: (id: string) => invoke<string[]>("plugin_log", { id }),
   /** Runs one of a plugin's commands, on `task` when given. */
-  pluginRun: (plugin: string, command: string, task: number | null) =>
-    invoke<unknown>("plugin_run", { plugin, command, task }),
+  pluginRun: (plugin: string, command: string, task: number | null, agent: number | null = null) =>
+    invoke<unknown>("plugin_run", { plugin, command, task, agent }),
   /** Toolbar buttons and "More" menu items of the plugins that are on; read again on `plugins-changed`. */
   taskActions: () => invoke<TaskAction[]>("task_actions"),
   setSound: (volume: number, muted: boolean) => invoke<void>("set_sound", { volume, muted }),
@@ -1019,6 +1055,7 @@ export const api = {
   usageMeterEnabled: () => invoke<boolean>("usage_meter_enabled"),
   autoSwitchAccount: () => invoke<boolean | null>("auto_switch_account"),
   /** 任务现在用的账号的额度；不支持、查不到时为 null。后端按账号缓存，过一两分钟重新查。 */
+  reportedUsage: () => invoke<ProviderUsage[]>("reported_usage"),
   accountUsage: (task: number, force = false) => invoke<AccountUsage | null>("account_usage", { task, force }),
   agentUsage: (agent: string, force = false) => invoke<AccountUsage[]>("agent_usage", { agent, force }),
   setAutoSwitchAccount: (on: boolean) => invoke<void>("set_auto_switch_account", { on }),

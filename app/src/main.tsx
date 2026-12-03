@@ -13,6 +13,7 @@ import { parkFocusOffInput } from "./lib/focus";
 import { isMac } from "./lib/platform";
 import { loadPlugins } from "./lib/plugins";
 import { listenForSounds } from "./lib/sounds";
+import { loadBundledPlugins } from "./lib/bundledPlugins";
 import { loadAccountPlugins } from "./lib/accountPlugins";
 import { loadAppearance } from "./lib/theme";
 import "./styles.css";
@@ -32,6 +33,7 @@ await Promise.allSettled([
   ...["13px Hack", "bold 13px Hack"].map((font) => document.fonts.load(font)),
   loadPlugins(),
   loadAccountPlugins(),
+  loadBundledPlugins(),
   listen("plugins-changed", () => void loadAppearance().catch((err) => report(String(err)))).then(loadAppearance),
 ]);
 

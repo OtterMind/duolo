@@ -122,14 +122,24 @@ definePlugin({activate(api) {
     fs::create_dir(&project_dir).unwrap();
     let project = engine.add_project(&project_dir).unwrap();
     let engine = Arc::new(Mutex::new(engine));
-    let host = Host::start(paths, Arc::new(HeadlessDesk(Arc::downgrade(&engine))), HostOptions::default());
+    // Cold-starting Node and a worker can exceed the interactive hook budget on a busy builder.
+    let options = HostOptions {
+        hooks: duolo_plugin_host::hooks::Budget { per_plugin: Duration::from_secs(5), total: Duration::from_secs(8) },
+        ..HostOptions::default()
+    };
+    let host = Host::start(paths, Arc::new(HeadlessDesk(Arc::downgrade(&engine))), options);
     host.enable("acme.rules").unwrap();
     host.enable("acme.feishu").unwrap();
     engine.lock().unwrap().set_prompt_hooks(Arc::new(PluginHooks(host.clone())));
     let opts =
         TaskOptions { writer: Some(AgentKind("fake".into())), surface: Some(Surface::Chat), ..Default::default() };
     let task = ops::create_task(&engine, &project, "", &opts).unwrap();
-    assert_eq!(engine.lock().unwrap().state().task(task).unwrap().title, "Hooked");
+    assert_eq!(
+        engine.lock().unwrap().state().task(task).unwrap().title,
+        "Hooked",
+        "{:?}",
+        host.log_tail("acme.rules", 20)
+    );
     ops::send_message(&engine, task, "Implement search").unwrap();
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {

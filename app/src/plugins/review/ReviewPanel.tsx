@@ -1,0 +1,247 @@
+import { useState } from "react";
+import { Check, ChevronDown, ChevronRight, CircleSlash, X } from "lucide-react";
+import { useT, type MessageKey } from "../../i18n";
+import { api, type Finding, type Review, type Task } from "../../lib/api";
+import type { AgentOption } from "../../lib/agents";
+import { awaitingYou, elapsed, toSend, writerOf } from "../../lib/format";
+import { AgentIcon } from "../../components/AgentIcon";
+import { AgentList, Popover } from "../../components/AgentMenu";
+import { Markdown } from "../../components/Markdown";
+import { useNow } from "../../components/TaskToolbar";
+
+export function ReviewPanel({
+  task,
+  agents,
+  onError,
+  onClose,
+}: {
+  task: Task;
+  agents: AgentOption[];
+  onError(err: unknown): void;
+  onClose(): void;
+}) {
+  const t = useT();
+  const writer = writerOf(task) ?? task.agents[0];
+  const writerName = writer?.name ?? "";
+  const running = task.reviewingSince != null;
+  const now = useNow(running);
+  const [picking, setPicking] = useState(false);
+  const [showEarlier, setShowEarlier] = useState(false);
+  const review = task.review;
+  const remaining = review?.findings.filter(toSend) ?? [];
+  const todo = remaining.length;
+  const sendToWriter = (text: string) => api.sendText({ task: task.id, agent: writer.id }, text, true);
+  const onSend = () => {
+    if (!review || !writer) return;
+    const agent = review.reviewer?.name ?? task.reviewer.name;
+    const text = todo
+      ? `${t("review.handoffItems", { agent })}\n\n${remaining.map(findingLine).join("\n")}`
+      : `${t("review.handoff", { agent })}\n\n${review.output}`;
+    void sendToWriter(text).catch(onError);
+    onClose();
+  };
+  const onDecide = (f: Finding, decision: "accepted" | "must_fix") => {
+    void api.decideFinding(task.id, f.id, decision).then(() => {
+      if (decision === "must_fix" && writer) return sendToWriter(t("review.mustFix", { id: f.id, text: f.text }));
+    }).catch(onError);
+  };
+  // Send unstructured reviews in full and only unresolved items from structured reviews.
+  const canSend = !!review?.ok && (review.findings.length === 0 || todo > 0);
+  const anyFixed = !!review?.findings.some((f) => f.reply?.fixed);
+  return (
+    <aside className="review-panel">
+      <div className="review-head">
+        <span className="grow">
+          {t("review.panelTitle", { agent: task.reviewer.name })}
+          <span className="meta">
+            {running
+              ? ` · ${t("review.inProgress", { time: elapsed(task.reviewingSince!, now) })}`
+              : review
+                ? ` · ${t("common.ago", { time: elapsed(review.finishedAt, now) })}`
+                : ""}
+          </span>
+        </span>
+        <button className="icon-btn" title={t("common.collapse")} onClick={onClose}>
+          <X size={14} strokeWidth={1.75} />
+        </button>
+      </div>
+      <div className="review-body">
+        {running && (
+          <p className="review-note">{t("review.runningNote", {
+              branch: task.branch,
+              base: task.base,
+              reviewer: task.reviewer.name,
+              writer: writerName,
+            })}</p>
+        )}
+        {review && <ReviewRound review={review} now={now} onDecide={onDecide} />}
+        {!running && !review && <p className="review-note">{t("review.none")}</p>}
+        {task.earlierReviews.length > 0 && (
+          <div className="review-earlier">
+            <button className="review-toggle" onClick={() => setShowEarlier((v) => !v)}>
+              {showEarlier ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+              {t("review.earlier", { n: task.earlierReviews.length })}
+            </button>
+            {showEarlier &&
+              task.earlierReviews.map((r) => <ReviewRound key={r.round + ":" + r.finishedAt} review={r} now={now} />)}
+          </div>
+        )}
+      </div>
+      <div className="review-foot">
+        {running ? (
+          <button className="btn" onClick={() => void api.cancelReview(task.id).catch(onError)}>
+            {t("review.stop")}
+          </button>
+        ) : (
+          <>
+            {canSend && (
+              <button className="btn primary" onClick={onSend}>
+                {todo > 0
+                  ? t("review.sendItems", { n: todo, agent: writerName })
+                  : t("review.sendToWriter", { agent: writerName })}
+              </button>
+            )}
+            <div className="dropdown-anchor">
+              <button className={`btn ${!canSend && anyFixed ? "primary" : ""}`} onClick={() => setPicking((p) => !p)}>
+                {!review ? t("review.start") : anyFixed ? t("review.recheck") : t("review.rerun")}
+              </button>
+              {picking && (
+                <ReviewerPicker
+                  task={task}
+                  agents={agents}
+                  onPick={(id) => {
+                    setPicking(false);
+                    void api.startReview(task.id, id).catch(onError);
+                  }}
+                  onClose={() => setPicking(false)}
+                />
+              )}
+            </div>
+          </>
+        )}
+      </div>
+    </aside>
+  );
+}
+
+/** Earlier rounds are read-only. */
+function ReviewRound({
+  review,
+  now,
+  onDecide,
+}: {
+  review: Review;
+  now: number;
+  onDecide?(f: Finding, decision: "accepted" | "must_fix"): void;
+}) {
+  const t = useT();
+  const [full, setFull] = useState(false);
+  const structured = review.ok && review.findings.length > 0;
+  return (
+    <section className={`review-round ${onDecide ? "" : "is-earlier"}`}>
+      <div className="review-round-head">
+        {review.reviewer && <AgentIcon kind={review.reviewer.kind} size={12} title={review.reviewer.name} />}
+        <span>{t("review.round", { n: review.round })}</span>
+        {!onDecide && <span className="meta">· {t("common.ago", { time: elapsed(review.finishedAt, now) })}</span>}
+      </div>
+      {review.reason && <p className="review-note">{t("review.reason", { reason: review.reason })}</p>}
+      {structured ? (
+        <>
+          <p className="review-summary">{review.summary}</p>
+          <ol className="findings">
+            {review.findings.map((f) => (
+              <FindingItem key={f.id} finding={f} onDecide={onDecide} />
+            ))}
+          </ol>
+          <button className="review-toggle" onClick={() => setFull((v) => !v)}>
+            {full ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+            {full ? t("review.hideFull") : t("review.showFull")}
+          </button>
+          {full && (
+            <div className="review-text">
+              <Markdown text={review.output} />
+            </div>
+          )}
+        </>
+      ) : (
+        <div className={`review-text ${review.ok ? "" : "is-failed"}`}>
+          <Markdown text={review.output} />
+        </div>
+      )}
+    </section>
+  );
+}
+
+function FindingItem({
+  finding: f,
+  onDecide,
+}: {
+  finding: Finding;
+  onDecide?(f: Finding, decision: "accepted" | "must_fix"): void;
+}) {
+  const t = useT();
+  return (
+    <li className={`finding ${f.open ? "" : "is-settled"}`}>
+      <div className="finding-head">
+        <span className="finding-no">{f.id}</span>
+        <span className={`finding-sev sev-${f.severity}`}>{t(SEVERITY[f.severity])}</span>
+        {f.location && <code className="finding-loc ellipsis">{f.location}</code>}
+      </div>
+      <div className="finding-text">{f.text}</div>
+      {f.reply && (
+        <div className={`finding-reply ${f.reply.fixed ? "is-fixed" : "is-declined"}`}>
+          {f.reply.fixed ? <Check size={12} /> : <CircleSlash size={12} />}
+          <span>
+            <b>{f.reply.fixed ? t("review.replyFixed") : t("review.replyDeclined")}</b>
+            {f.reply.note && ` · ${f.reply.note}`}
+          </span>
+        </div>
+      )}
+      {f.decision === "accepted" && <div className="finding-decision">{t("review.accepted")}</div>}
+      {f.decision === "must_fix" && !f.reply && <div className="finding-decision">{t("review.sentBack")}</div>}
+      {onDecide && awaitingYou(f) && (
+        <div className="finding-actions">
+          <button className="btn small" onClick={() => onDecide(f, "accepted")}>
+            {t("review.accept")}
+          </button>
+          <button className="btn small" onClick={() => onDecide(f, "must_fix")}>
+            {t("review.insist")}
+          </button>
+        </div>
+      )}
+    </li>
+  );
+}
+
+const SEVERITY: Record<Finding["severity"], MessageKey> = {
+  critical: "review.severity.critical",
+  suggestion: "review.severity.suggestion",
+  style: "review.severity.style",
+};
+
+/** Preserve finding IDs when handing review feedback to the writer. */
+function findingLine(f: Finding): string {
+  return `${f.id}. [${f.severity}] ${f.location ? `${f.location} — ` : ""}${f.text}`;
+}
+
+/** List review-capable agents, with the current reviewer first. */
+function ReviewerPicker({
+  task,
+  agents,
+  onPick,
+  onClose,
+}: {
+  task: Task;
+  agents: AgentOption[];
+  onPick(id: string): void;
+  onClose(): void;
+}) {
+  const t = useT();
+  const reviewers = agents.filter((a) => a.reviews);
+  const ordered = [...reviewers.filter((a) => a.id === task.reviewer.kind), ...reviewers.filter((a) => a.id !== task.reviewer.kind)];
+  return (
+    <Popover onClose={onClose}>
+      <AgentList title={t("newTask.reviewerTitle")} agents={ordered} selected={task.reviewer.kind} onPick={onPick} />
+    </Popover>
+  );
+}

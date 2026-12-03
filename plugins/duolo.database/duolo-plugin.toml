@@ -1,0 +1,19 @@
+schema = 1
+id = "duolo.database"
+name = "%db.title%"
+version = "1.0.0"
+execution = "data"
+
+[[contributes.panels]]
+id = "database"
+title = "%db.title%"
+native = "database"
+
+[[contributes.task_actions]]
+id = "database"
+title = "%db.title%"
+icon = "database"
+group = "agent"
+order = 30
+when = "task.databases > 0"
+action = "panel:database"

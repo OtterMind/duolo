@@ -2,6 +2,8 @@
 
 import { api, type AgentPlugin } from "./api";
 
+import { bundledPluginEnabled } from "./bundledPlugins";
+
 const plugins = new Map<string, AgentPlugin>();
 
 /** 取插件列表，界面显示之前调用。取不到时图标显示首字母，不影响使用。 */
@@ -11,7 +13,12 @@ export async function loadPlugins() {
 
 export const pluginOf = (id: string) => plugins.get(id);
 
-/** 所有插件。 */
+export function agentEnabled(id: string) {
+  const packageId = plugins.get(id)?.package;
+  return !packageId || bundledPluginEnabled(packageId);
+}
+
+/** Full metadata remains available for accounts, existing sessions, and historical transcripts. */
 export const allPlugins = () => [...plugins.values()];
 
 /** 显示名；插件已经不在了时用 id，首字母大写。 */

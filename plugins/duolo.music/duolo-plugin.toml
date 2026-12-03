@@ -1,0 +1,10 @@
+schema = 1
+id = "duolo.music"
+name = "%widgets.music%"
+version = "1.0.0"
+execution = "data"
+
+[[contributes.widgets]]
+id = "music"
+label = "%widgets.music%"
+native = "music"

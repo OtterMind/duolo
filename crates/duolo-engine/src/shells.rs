@@ -10,24 +10,45 @@ use duolo_core::{AgentKey, AgentKind, AgentRole, AgentSpec, TaskId, UserError};
 use crate::engine::Engine;
 
 impl Engine {
-    /// 在任务里开一个终端并启动它。返回它的编号。
+    /// Opens a user-owned auxiliary terminal in the task directory.
     pub fn open_shell(&mut self, id: TaskId) -> Result<AgentKey> {
+        self.open_owned_shell(id, None)
+    }
+
+    pub fn open_owned_shell(&mut self, id: TaskId, owner: Option<&str>) -> Result<AgentKey> {
+        self.require_bundled_plugin("duolo.terminal")?;
         self.check_open(id)?;
         let agent = self.update(|state| {
             let task = state.task_mut(id).ok_or(UserError::TaskNotFound)?;
             let agent = task.next_agent_id();
-            task.agents.push(AgentSpec::new(agent, AgentKind::shell(), AgentRole::Shell));
+            let mut spec = AgentSpec::new(agent, AgentKind::shell(), AgentRole::Shell);
+            spec.shell_owner = owner.map(str::to_owned);
+            task.agents.push(spec);
             Ok(agent)
         })?;
         let key = AgentKey { task: id, agent };
-        self.start_agent(key)?;
+        if let Err(err) = self.start_agent(key) {
+            self.close_shell(key)?;
+            return Err(err);
+        }
         Ok(key)
     }
 
-    /// 关掉任务里另开的终端：结束它的 shell，从任务里去掉。记在换下来的 Agent 里，事件里的编号还能对上，
-    /// 编号也不再分给新的。
+    /// Plugin input is confined to auxiliary shells that were explicitly created by this plugin.
+    pub fn write_owned_shell(&mut self, owner: &str, key: AgentKey, text: &str) -> Result<()> {
+        self.require_bundled_plugin("duolo.terminal")?;
+        self.check_open(key.task)?;
+        let owned = self.state().task(key.task).and_then(|t| t.agent(key.agent)).is_some_and(|a| {
+            a.role == AgentRole::Shell && a.kind == AgentKind::shell() && a.shell_owner.as_deref() == Some(owner)
+        });
+        if !owned {
+            return Err(UserError::AgentNotRunning.into());
+        }
+        self.write(key, text.as_bytes())
+    }
+
+    /// Retire the auxiliary shell before stopping its PTY. A stale tab can never stop the writer.
     pub fn close_shell(&mut self, key: AgentKey) -> Result<()> {
-        self.stop_agent(key);
         self.update(|state| {
             let task = state.task_mut(key.task).ok_or(UserError::TaskNotFound)?;
             let at = task
@@ -38,7 +59,9 @@ impl Engine {
             let closed = task.agents.remove(at);
             task.retired.push(closed);
             Ok(())
-        })
+        })?;
+        self.stop_agent(key);
+        Ok(())
     }
 }
 
@@ -79,6 +102,26 @@ mod tests {
             assert!(Instant::now() < deadline, "timed out waiting for {what}");
             std::thread::sleep(Duration::from_millis(100));
         }
+    }
+
+    #[test]
+    fn plugin_input_only_reaches_its_own_auxiliary_shell() {
+        let (_dir, mut engine, project) = engine();
+        let opts = TaskOptions { writer: Some(AgentKind::shell()), ..Default::default() };
+        let id = engine.create_task_with(&project, "", &opts).unwrap();
+        let writer = engine.writer_key(id).unwrap();
+        let owned = engine.open_owned_shell(id, Some("acme.one")).unwrap();
+        let other = engine.open_shell(id).unwrap();
+        assert!(engine.write_owned_shell("acme.two", owned, "x").is_err());
+        assert!(engine.write_owned_shell("acme.one", other, "x").is_err());
+        assert!(engine.write_owned_shell("acme.one", writer, "x").is_err());
+        engine.write_owned_shell("acme.one", owned, "echo ready > plugin.txt\r").unwrap();
+        let folder = engine.state().task(id).unwrap().worktree.clone();
+        wait("plugin shell input", || folder.join("plugin.txt").exists());
+        engine.set_bundled_plugins(|plugin| plugin != "duolo.terminal");
+        assert!(engine.write_owned_shell("acme.one", owned, "x").is_err());
+        assert!(engine.open_owned_shell(id, Some("acme.one")).is_err());
+        engine.shutdown();
     }
 
     /// 终端任务：需求就是命令，在任务的 worktree 里的 shell 里运行；运行完 shell 还在，可以接着打字。

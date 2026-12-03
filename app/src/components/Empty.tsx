@@ -1,3 +1,4 @@
+import { useBundledPlugin } from "../lib/bundledPlugins";
 import { Check as CheckIcon, Mic, Plus, Upload, X } from "lucide-react";
 
 import { useT } from "../i18n";
@@ -77,7 +78,9 @@ function Welcome({
 /** 环境检查：git、Agent CLI、语音。缺少 Agent 时提示安装。 */
 function EnvLine({ env }: { env: Check[] | null }) {
   const t = useT();
+  const voiceEnabled = useBundledPlugin("duolo.voice");
   if (!env || env.length === 0) return null;
+  env = env.filter((c) => voiceEnabled || c.kind !== "voice");
   const missing = env.filter((c) => !c.ok && c.kind !== "voice");
   return (
     <p className="env">

@@ -59,7 +59,7 @@ pub fn check_environment(config: &Config, agents: &Registry) -> Vec<Check> {
     let mut kinds: Vec<AgentKind> = vec![config.writer.clone(), config.reviewer.clone()];
     kinds.extend(agents.iter().map(|plugin| plugin.kind()));
     let mut seen = std::collections::HashSet::new();
-    kinds.retain(|k| seen.insert(k.clone()));
+    kinds.retain(|k| !agents.excluded(k) && seen.insert(k.clone()));
     let mut checks: Vec<Check> = thread::scope(|scope| {
         let git = scope.spawn(|| command_check(CheckKind::Git, "git", "git"));
         let found: Vec<_> = kinds.iter().map(|kind| scope.spawn(|| agent_check(agents, kind))).collect();

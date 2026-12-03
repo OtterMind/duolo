@@ -56,7 +56,7 @@ impl Engine {
     /// 换人前的检查。返回要记下样子的 worktree；已经是它时为 None。
     pub(crate) fn prepare_switch(&self, id: TaskId, kind: &AgentKind) -> Result<Option<PathBuf>> {
         self.check_open(id)?;
-        let plugin = self.agents().get(kind)?;
+        let plugin = self.available_agent(kind)?;
         if !plugin.is_installed() {
             return Err(UserError::CommandNotFound { program: plugin.command().into() }.into());
         }
@@ -151,7 +151,7 @@ impl Engine {
         self.check_open(id)?;
         // 分出来的任务要照着现在的代码另开一份，没有 git 做不到。
         self.needs_git(id)?;
-        let plugin = self.agents().get(&kind)?;
+        let plugin = self.available_agent(&kind)?;
         if !plugin.is_installed() {
             return Err(UserError::CommandNotFound { program: plugin.command().into() }.into());
         }
@@ -202,11 +202,11 @@ impl Engine {
 
     /// 换审阅的 Agent，下一次审阅起生效。正在进行的审阅不受影响。
     pub fn set_reviewer(&mut self, id: TaskId, kind: AgentKind) -> Result<()> {
-        // 不能审阅的（插件没写审阅命令）不让选；config.toml 里整条换掉了审阅命令时谁都可以。
+        self.require_bundled_plugin(crate::REVIEW_PLUGIN)?;
+        self.available_agent(&kind)?;
+        // A custom review command also works with agents without their own review command.
         if self.config().review_command.is_empty() {
             self.agents().review(&kind)?;
-        } else {
-            self.agents().get(&kind)?;
         }
         if self.reviewer_of(id)? == kind {
             return Ok(());
@@ -399,6 +399,42 @@ mod tests {
         assert_eq!(task.retired[0].id, first.agent, "事件里的编号还能对上");
         assert_eq!(engine.writer_key(id).unwrap(), next);
         assert_eq!(engine.switch_writer(id, AgentKind("codex".into())).unwrap(), next, "已经是它了");
+        engine.shutdown();
+    }
+
+    #[test]
+    fn disabling_an_adapter_preserves_running_sessions_and_handoffs() {
+        let (_dir, mut engine, project) = engine();
+        let id = engine.create_task(&project, "Keep this context").unwrap();
+        let first = engine.writer_key(id).unwrap();
+        engine.post_message(id, "Queued before launch").unwrap();
+        engine.set_bundled_plugins(|id| id != "duolo.agent-claude");
+        assert!(engine.deliver_inbox().is_empty());
+        assert_eq!(engine.state().task(id).unwrap().inbox, ["Queued before launch"]);
+        engine.set_bundled_plugins(|_| true);
+        engine.start_agent(first).unwrap();
+        let worktree = engine.state().task(id).unwrap().worktree.clone();
+        read_when_written(&worktree.join("started-claude"));
+        let session = engine.session_id(first);
+        engine.set_bundled_plugins(|id| id != "duolo.agent-claude");
+        let original = AgentKind("claude".into());
+        assert_ne!(engine.default_writer(), original);
+        assert!(engine.available_agents().get(&original).is_err());
+        assert_eq!(engine.agents().get(&original).unwrap().name(), "Claude");
+        assert!(engine.available_agent(&AgentKind("toy".into())).is_ok());
+        assert!(engine.start_agent(first).is_ok());
+        assert!(engine.set_task_permission(id, None, true).is_err());
+        assert_eq!(engine.session_id(first), session);
+        let opts = crate::TaskOptions { writer: Some(original.clone()), ..Default::default() };
+        assert!(engine.create_task_with(&project, "No new launch", &opts).is_err());
+        let next = engine.switch_writer(id, AgentKind("codex".into())).unwrap();
+        assert!(read_when_written(&worktree.join("started-codex")).contains("Keep this context"));
+        assert!(engine.switch_writer(id, original.clone()).is_err());
+        assert_eq!(engine.writer_key(id).unwrap(), next);
+        assert_eq!(engine.state().task(id).unwrap().retired[0].kind, original);
+        engine.set_bundled_plugins(|_| true);
+        assert_eq!(engine.default_writer(), original);
+        assert!(engine.switch_writer(id, original).is_ok());
         engine.shutdown();
     }
 

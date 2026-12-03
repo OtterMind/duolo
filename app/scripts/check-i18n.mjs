@@ -70,7 +70,7 @@ for (const file of sourceFiles(join(repo, "mobile"), /\.(swift|kt)$/)) {
     else if (next === ")" && placeholders(base.get(key))) problem(`${file.slice(repo.length)}: t("${key}") needs {${placeholders(base.get(key))}}`);
   }
 }
-for (const file of rustFiles(join(repo, "crates"))) {
+for (const file of [...rustFiles(join(repo, "crates")), ...rustFiles(join(repo, "plugins"))]) {
   const text = readFileSync(file, "utf8");
   allSource += text;
   for (const [, key] of text.matchAll(/\bt[f]?\(\s*"([a-zA-Z]+\.[\w.]+)"/g)) {

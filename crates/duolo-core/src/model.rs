@@ -174,6 +174,9 @@ pub struct AgentSpec {
     /// 运行项目初始化命令的终端（见 [`Project::setup`]），界面上显示成"初始化"。
     #[serde(default)]
     pub setup: bool,
+    /// Only the plugin that created an auxiliary shell may write to it through the plugin API.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shell_owner: Option<String>,
 }
 
 impl AgentSpec {
@@ -189,6 +192,7 @@ impl AgentSpec {
             resume_note: None,
             surface: Surface::Terminal,
             setup: false,
+            shell_owner: None,
         }
     }
 }

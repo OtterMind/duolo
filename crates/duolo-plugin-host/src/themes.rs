@@ -90,6 +90,35 @@ pub fn themes(registry: &Registry) -> Vec<ThemeInfo> {
     out
 }
 
+/// Only validated, local resources and bounded metrics reach the desktop renderer.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct Visuals {
+    pub plugin: String,
+    pub fonts: Vec<duolo_plugin_api::manifest::FontSpec>,
+    pub icons: BTreeMap<String, String>,
+    pub styles: Vec<duolo_plugin_api::manifest::StyleSpec>,
+}
+
+pub fn visuals(registry: &Registry) -> Vec<Visuals> {
+    let mut result: Vec<_> = registry
+        .active()
+        .filter_map(|plugin| {
+            let c = &plugin.manifest.as_ref()?.contributes;
+            if c.fonts.is_empty() && c.icon_themes.is_empty() && c.styles.is_empty() {
+                return None;
+            }
+            Some(Visuals {
+                plugin: plugin.id(),
+                fonts: c.fonts.clone(),
+                icons: c.icon_themes.iter().flat_map(|t| t.icons.clone()).collect(),
+                styles: c.styles.clone(),
+            })
+        })
+        .collect();
+    result.sort_by(|a, b| a.plugin.cmp(&b.plugin));
+    result
+}
+
 /// A sound a plugin plays for an event, served as `duolo-plugin://…/<plugin>/<file>`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SoundInfo {

@@ -41,7 +41,13 @@ pub enum HandoffKind {
 }
 
 impl HandoffKind {
-    pub const ALL: [Self; 3] = [Self::Fork, Self::Relay, Self::Review];
+    pub fn available(review: bool) -> &'static [Self] {
+        if review {
+            &[Self::Fork, Self::Relay, Self::Review]
+        } else {
+            &[Self::Fork, Self::Relay]
+        }
+    }
 
     /// 当前语言的名字，和桌面应用一样。
     pub fn label(self) -> String {
@@ -134,7 +140,7 @@ impl App {
         let env = Arc::new(Mutex::new(None));
         {
             let env = Arc::clone(&env);
-            let (config, agents) = (engine.config().clone(), engine.agents().clone());
+            let (config, agents) = (engine.config().clone(), engine.available_agents());
             thread::spawn(move || {
                 let checks = check_environment(&config, &agents);
                 *env.lock().unwrap_or_else(|p| p.into_inner()) = Some(checks);
@@ -433,7 +439,7 @@ impl App {
         };
         let agents: Vec<(AgentKind, String)> = self
             .engine
-            .agents()
+            .available_agents()
             .iter()
             .filter(|p| p.is_installed())
             .map(|p| (p.kind(), p.name().to_string()))
@@ -560,6 +566,9 @@ impl App {
     // ---- 语音 ----
 
     pub fn toggle_voice(&mut self, target: VoiceTarget) {
+        if !self.engine.bundled_enabled(duolo_voice::PLUGIN_ID) {
+            return;
+        }
         if self.voice.recording_elapsed().is_some() {
             self.voice.stop();
             return;
@@ -586,6 +595,9 @@ impl App {
 
     /// 确认语音文字：写进 Agent 的输入行，`submit` 为真时同时回车发送。
     pub fn commit_voice(&mut self, key: AgentKey, submit: bool) {
+        if !self.engine.bundled_enabled(duolo_voice::PLUGIN_ID) {
+            return;
+        }
         let Some(text) = self.voice.take_pending() else { return };
         let result = if submit { self.engine.submit(key, &text) } else { self.engine.paste(key, &text, false) };
         if let Err(err) = result {
@@ -601,6 +613,12 @@ impl App {
             self.engine.poll_events();
         }
         if !self.engine.retry_failed_resumes().is_empty() {
+            return true;
+        }
+        if !self.voice.is_idle() && !self.engine.bundled_enabled(duolo_voice::PLUGIN_ID) {
+            self.voice.cancel();
+            // Discard the receiver so an outstanding transcription cannot deliver after disable.
+            self.voice = Voice::default();
             return true;
         }
         let Some(delivery) = self.voice.poll() else {

@@ -258,7 +258,7 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onError }: P
         </div>
       </div>
 
-      <div className="chat-composer">
+      <div className="chat-composer" data-part="composer">
         {failure && !starting && agent.status === "not_started" && (
           <div className="chat-ended">
             <span>{failure}</span>

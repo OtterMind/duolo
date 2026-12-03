@@ -10,7 +10,7 @@
 //! - `space`：录音中按住 Fn 时按了空格（锁定录音，松手继续录），这个空格不会传给其他程序；
 //! - `chord`：按住 Fn 时按了别的键（例如 Fn+↑ 翻页），这次按 Fn 不是要说话。
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread;
 use std::time::Duration;
 
@@ -19,6 +19,28 @@ use tauri::{AppHandle, Emitter};
 
 /// 没有权限时重试的间隔。
 const RETRY_INTERVAL: Duration = Duration::from_secs(3);
+
+// Odd generations are enabled. A transition invalidates pending starts and transcriptions.
+static GENERATION: AtomicU64 = AtomicU64::new(0);
+
+pub fn set_enabled(enabled: bool) -> bool {
+    GENERATION
+        .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| ((n % 2 == 1) != enabled).then_some(n.wrapping_add(1)))
+        .is_ok()
+}
+
+pub fn generation() -> Result<u64, duolo_core::UserError> {
+    let n = GENERATION.load(Ordering::SeqCst);
+    (n % 2 == 1).then_some(n).ok_or_else(unavailable)
+}
+
+pub fn unavailable() -> duolo_core::UserError {
+    duolo_core::UserError::PluginUnavailable { plugin: duolo_voice::PLUGIN_ID.into() }
+}
+
+pub fn check(n: u64) -> Result<(), duolo_core::UserError> {
+    (generation()? == n).then_some(()).ok_or_else(unavailable)
+}
 
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 /// 正在录音。只有录音中 Fn+空格才会被拦下，其他时候按键原样传给系统。
@@ -58,7 +80,9 @@ pub fn start(app: AppHandle) {
     }
     thread::spawn(move || loop {
         // 正常情况下 run 不会返回；返回说明还没有权限，过一会儿再试。
-        platform::run(&app);
+        if generation().is_ok() {
+            platform::run(&app);
+        }
         thread::sleep(RETRY_INTERVAL);
     });
 }
@@ -69,7 +93,8 @@ fn fn_conflict() -> bool {
     if !cfg!(target_os = "macos") {
         return false;
     }
-    let out = std::process::Command::new("defaults").args(["read", "com.apple.HIToolbox", "AppleFnUsageType"]).output();
+    let out =
+        duolo_core::process::command("defaults").args(["read", "com.apple.HIToolbox", "AppleFnUsageType"]).output();
     match out {
         Ok(out) if out.status.success() => String::from_utf8_lossy(&out.stdout).trim() != "0",
         _ => cfg!(target_os = "macos"),
@@ -77,7 +102,9 @@ fn fn_conflict() -> bool {
 }
 
 fn emit(app: &AppHandle, what: &str) {
-    let _ = app.emit("fn-key", what);
+    if generation().is_ok() {
+        let _ = app.emit("fn-key", what);
+    }
 }
 
 // 系统按键监听和辅助功能权限只有 C 接口，这里是整个项目里唯一需要 unsafe 的地方。
@@ -88,7 +115,7 @@ mod platform {
     use core_foundation::base::TCFType;
     use core_foundation::boolean::CFBoolean;
     use core_foundation::dictionary::{CFDictionary, CFDictionaryRef};
-    use core_foundation::runloop::{kCFRunLoopCommonModes, CFRunLoop};
+    use core_foundation::runloop::{kCFRunLoopCommonModes, kCFRunLoopDefaultMode, CFRunLoop};
     use core_foundation::string::CFString;
     use core_graphics::event::{
         CGEventField, CGEventFlags, CGEventTap, CGEventTapLocation, CGEventTapOptions, CGEventTapPlacement,
@@ -140,6 +167,9 @@ mod platform {
             CGEventTapOptions::Default,
             vec![CGEventType::FlagsChanged, CGEventType::KeyDown],
             move |_proxy, kind, event| {
+                if generation().is_err() {
+                    return CallbackResult::Keep;
+                }
                 match kind {
                     CGEventType::FlagsChanged if event.get_integer_value_field(KEYCODE) == KEY_FN => {
                         let down = event.get_flags().contains(CGEventFlags::CGEventFlagSecondaryFn);
@@ -176,7 +206,10 @@ mod platform {
         tap.enable();
         ACTIVE.store(true, Ordering::SeqCst);
         eprintln!("fn key: listening");
-        CFRunLoop::run_current();
+        while generation().is_ok() {
+            CFRunLoop::run_in_mode(unsafe { kCFRunLoopDefaultMode }, Duration::from_millis(200), false);
+        }
+        CFRunLoop::get_current().remove_source(&source, unsafe { kCFRunLoopCommonModes });
         ACTIVE.store(false, Ordering::SeqCst);
         PORT.store(std::ptr::null_mut(), Ordering::SeqCst);
     }
@@ -195,19 +228,27 @@ mod platform {
 
     pub fn run(app: &AppHandle) {
         let shortcut = Shortcut::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::Space);
-        let plugin = tauri_plugin_global_shortcut::Builder::new()
-            .with_handler(move |app, pressed, event| {
-                if *pressed == shortcut {
-                    emit(app, if event.state() == ShortcutState::Pressed { "down" } else { "up" });
-                }
-            })
-            .build();
-        if app.plugin(plugin).is_ok() && app.global_shortcut().register(shortcut).is_ok() {
-            ACTIVE.store(true, Ordering::SeqCst);
+        static INITIALIZED: AtomicBool = AtomicBool::new(false);
+        if !INITIALIZED.load(Ordering::SeqCst) {
+            let plugin = tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(move |app, pressed, event| {
+                    if *pressed == shortcut {
+                        emit(app, if event.state() == ShortcutState::Pressed { "down" } else { "up" });
+                    }
+                })
+                .build();
+            if app.plugin(plugin).is_err() {
+                return;
+            }
+            INITIALIZED.store(true, Ordering::SeqCst);
         }
-        // 注册失败（快捷键被别的程序占用）也不重试：麦克风按钮照样能用。
-        loop {
-            thread::park();
+        if app.global_shortcut().register(shortcut).is_ok() {
+            ACTIVE.store(true, Ordering::SeqCst);
+            while generation().is_ok() {
+                thread::sleep(Duration::from_millis(200));
+            }
+            let _ = app.global_shortcut().unregister(shortcut);
+            ACTIVE.store(false, Ordering::SeqCst);
         }
     }
 }

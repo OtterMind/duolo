@@ -47,6 +47,9 @@ impl Engine {
         if surface == Surface::Chat && !self.supports_chat(&kind) {
             return Err(UserError::ChatUnsupported.into());
         }
+        if self.surface_of(key) != surface {
+            self.available_agent(&kind)?;
+        }
         self.remember_surface(surface);
         if self.surface_of(key) == surface {
             return self.start_agent(key);
@@ -63,6 +66,7 @@ impl Engine {
     /// 结束现在的进程，接着同一次会话重新启动（换了运行方式、换了权限）。
     pub(crate) fn relaunch(&mut self, key: AgentKey) -> Result<()> {
         // 丢掉就会在后台结束；还没发出去的话交给新的进程。
+        self.available_agent(&self.plugin_of(key)?.kind())?;
         let queued = self.live.pending.remove(&key);
         self.sessions.remove(&key);
         self.chats.remove(&key);

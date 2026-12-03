@@ -13,8 +13,8 @@ use crate::plugin::Plugin;
 /// 内置插件。界面按这个顺序列出；起名、整理这样的小事用第一个装了的，所以快的在前面。
 macro_rules! builtin {
     ($($id:literal),* $(,)?) => {
-        const BUILTIN: &[(&str, &str, &str)] = &[$((
-            $id,
+        const BUILTIN: &[(&str, &str, &str, &str)] = &[$((
+            $id, concat!("duolo.agent-", $id),
             include_str!(concat!("../agents/", $id, "/agent.toml")),
             include_str!(concat!("../agents/", $id, "/icon.svg")),
         )),*];
@@ -26,6 +26,8 @@ builtin!("claude", "codex", "opencode", "pi", "grok", "antigravity");
 #[derive(Debug, Clone, Default)]
 pub struct Registry {
     plugins: Vec<Arc<Plugin>>,
+    /// Excluded by a package switch, so diagnostics can still report genuinely unknown config entries.
+    excluded: Vec<String>,
     /// 内置的终端（用户自己的 shell）。能按 `shell` 找到、启动，但不是 AI，不在 [`Registry::iter`] 里：
     /// 不出现在选 Agent、环境检查、审阅这些地方。
     shell: Option<Arc<Plugin>>,
@@ -60,11 +62,12 @@ impl Registry {
         (found, problems)
     }
 
-    pub(crate) fn builtin() -> Self {
+    /// Adapters compiled from the shipped agent manifests in display order.
+    pub fn builtin() -> Self {
         let mut registry = Self { shell: Some(Arc::new(Plugin::new(Manifest::shell(), None))), ..Self::default() };
-        for (id, manifest, icon) in BUILTIN {
+        for (id, package, manifest, icon) in BUILTIN {
             match Manifest::parse(manifest) {
-                Ok(manifest) => registry.put(Plugin::new(manifest, Some((*icon).to_string()))),
+                Ok(manifest) => registry.put(Plugin::new(manifest, Some((*icon).to_string())).bundled(package)),
                 // 内置的写错了测试会发现，见 tests/conformance.rs。
                 Err(err) => debug_assert!(false, "built-in agent {id}: {err:#}"),
             }
@@ -90,6 +93,24 @@ impl Registry {
             return self.shell.as_ref();
         }
         self.plugins.iter().find(|p| p.id() == id)
+    }
+
+    /// A snapshot for discovering available commands. Historical lookups use the original registry.
+    pub fn selecting(&self, enabled: impl Fn(&Plugin) -> bool) -> Self {
+        let mut selected = self.clone();
+        selected.plugins.retain(|plugin| {
+            if enabled(plugin) {
+                true
+            } else {
+                selected.excluded.push(plugin.id().to_string());
+                false
+            }
+        });
+        selected
+    }
+
+    pub fn excluded(&self, kind: &AgentKind) -> bool {
+        self.excluded.contains(&kind.0)
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &Plugin> {
@@ -227,6 +248,27 @@ mod tests {
         assert_eq!(registry.name(&AgentKind("gemini".into())), "Gemini");
         assert_eq!(registry.name(&AgentKind("removed-one".into())), "Removed-one");
         assert!(matches!(registry.get(&AgentKind("nope".into())), Err(UserError::UnknownAgent { .. })));
+    }
+
+    #[test]
+    fn only_overrides_of_the_bundled_manifest_share_its_switch() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = config("[agents.codex]\ncommand = 'custom-codex'\n[agents.mine]\ncommand = 'my-agent'");
+        let kind = AgentKind("codex".into());
+        let (registry, _) = Registry::load(&cfg, dir.path());
+        let bundled = registry.get(&kind).unwrap();
+        assert_eq!(bundled.package(), Some("duolo.agent-codex"));
+        assert_eq!(bundled.command(), "custom-codex");
+        let selected = registry.selecting(|p| p.package() != bundled.package());
+        assert!(selected.get(&kind).is_err() && selected.excluded(&kind));
+        assert!(selected.get(&AgentKind("mine".into())).unwrap().package().is_none());
+
+        install(dir.path(), "codex", "schema = 1\nid = 'codex'\nname = 'Local Codex'\ncommand = 'codex'");
+        let (local, _) = Registry::load(&cfg, dir.path());
+        let replacement = local.get(&kind).unwrap();
+        assert_eq!(replacement.package(), None);
+        assert_eq!(replacement.command(), "custom-codex");
+        assert_eq!(replacement.name(), "Local Codex");
     }
 
     #[test]

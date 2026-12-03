@@ -1,0 +1,5 @@
+schema = 1
+id = "duolo.voice"
+name = "%settings.voice%"
+version = "1.0.0"
+execution = "data"

@@ -177,8 +177,9 @@ pub fn execute_from(engine: &Mutex<Engine>, origin: Option<&str>, command: Comma
             lock(engine).set_automation_enabled(AutomationId(automation), enabled).map(|()| None)
         }
         Command::RunAutomation { automation } => {
-            // 和桌面应用里点立即运行一样：记下要求，马上检查一次。
-            lock(engine).request_automation_run(AutomationId(automation)).map(|()| {
+            // Drop the guard before the scheduler acquires it to claim the request.
+            let requested = lock(engine).request_automation_run(AutomationId(automation));
+            requested.map(|()| {
                 crate::automation::run_due(engine);
                 None
             })

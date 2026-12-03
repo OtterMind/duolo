@@ -17,24 +17,20 @@
 //! 结果正常、没改代码、你也没再管的任务，过几天自动归档（[`archive_quiet`]），侧边栏不被一串同名任务塞满。
 
 use std::path::Path;
-use std::str::FromStr;
 use std::sync::{Mutex, MutexGuard};
-use std::time::Duration;
 
 use anyhow::Result;
 use chrono::{DateTime, Local, TimeZone, Utc};
-use croner::Cron;
+use duolo_automations::{claim, next_in, Cron, Launch};
+pub use duolo_automations::{next_run, parse_cron, skip, CHECK_EVERY, PLUGIN_ID};
 use duolo_core::text::{derive_title, now_secs, truncate_chars};
 use duolo_core::{
     t, tf, AgentKind, Automation, AutomationId, AutomationRun, Permission, ProjectId, RunOutcome, RunResult, RunStatus,
-    RunTrigger, Settings, State, TaskId, UserError,
+    Settings, State, TaskId, UserError,
 };
 
 use crate::engine::{Engine, TaskOptions};
 use crate::status::AgentStatus;
-
-/// 桌面应用多久检查一次。时间表精确到分钟，半分钟查一次不会错过。
-pub const CHECK_EVERY: Duration = Duration::from_secs(30);
 
 /// 专门放"不针对哪个项目"的定时任务的文件夹，在 `~/DuoloProjects` 里。
 pub const AUTOMATIONS_FOLDER: &str = "Automations";
@@ -52,19 +48,6 @@ const REMIND_AFTER_SECS: u64 = 30 * 60;
 /// 没设置过时，结果正常又没改代码的任务过几天归档。
 const DEFAULT_ARCHIVE_DAYS: u32 = 3;
 
-/// 一直停在"正在建任务"超过这么久（应用在建任务时退出了），记为中断。
-const STALE_STARTING_SECS: u64 = 10 * 60;
-
-/// 跳过的原因，对应语言包里的 `automation.skip.<reason>`。
-pub mod skip {
-    /// 错过了宽限期（应用没开、电脑睡着了）。
-    pub const MISSED: &str = "missed";
-    /// 上一次建的任务还在干活。
-    pub const BUSY: &str = "busy";
-    /// 建任务时应用退出了。
-    pub const INTERRUPTED: &str = "interrupted";
-}
-
 /// 新建、修改定时任务时填的内容。
 #[derive(Debug, Clone)]
 pub struct AutomationDraft {
@@ -78,35 +61,6 @@ pub struct AutomationDraft {
     pub agent: Option<AgentKind>,
     pub base: Option<String>,
     pub cron: String,
-}
-
-/// 解析时间表：5 段的 cron（分 时 日 月 星期），或者 `@daily` 这样的别名。不接受精确到秒的 6 段写法。
-pub fn parse_cron(expr: &str) -> Result<Cron, UserError> {
-    let expr = expr.trim();
-    let invalid = || UserError::InvalidSchedule { expr: expr.to_string() };
-    if !expr.starts_with('@') && expr.split_whitespace().count() != 5 {
-        return Err(invalid());
-    }
-    Cron::from_str(expr).map_err(|_| invalid())
-}
-
-/// `after` 之后（不含）下一次的时间，按 `tz` 时区。算不出来（例如 2 月 30 日）时为 None。
-fn next_in<Tz: TimeZone>(cron: &Cron, after: u64, tz: &Tz) -> Option<u64> {
-    let from = DateTime::<Utc>::from_timestamp(i64::try_from(after).ok()?, 0)?.with_timezone(tz);
-    let next = cron.find_next_occurrence(&from, false).ok()?;
-    u64::try_from(next.timestamp()).ok()
-}
-
-/// `now` 之前（含）最近一次的时间。
-fn latest_in<Tz: TimeZone>(cron: &Cron, now: u64, tz: &Tz) -> Option<u64> {
-    let at = DateTime::<Utc>::from_timestamp(i64::try_from(now).ok()?, 0)?.with_timezone(tz);
-    let latest = cron.find_previous_occurrence(&at, true).ok()?;
-    u64::try_from(latest.timestamp()).ok()
-}
-
-/// 按这台电脑的时区，`after` 之后下一次的时间。
-pub fn next_run(expr: &str, after: u64) -> Option<u64> {
-    next_in(&parse_cron(expr).ok()?, after, &Local)
 }
 
 /// 这台电脑时区的"月-日 时:分"，定时任务建的任务标题用。
@@ -134,79 +88,6 @@ pub fn local_time(secs: u64) -> String {
         .unwrap_or_default()
 }
 
-/// 一个定时任务这次检查要做的事。
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct Plan {
-    scheduled_for: u64,
-    trigger: RunTrigger,
-    /// 跳过时的原因；None 时去建任务。
-    skip: Option<&'static str>,
-}
-
-/// 决定一个定时任务这次要不要执行，以及下一次的时间。`busy`：上一次建的任务还在干活。
-/// 返回 None 表示这次什么都不做。
-fn plan<Tz: TimeZone>(automation: &Automation, now: u64, tz: &Tz, busy: bool) -> Option<(Plan, Option<u64>)> {
-    let skip_if_busy = |plan: Plan| Plan { skip: plan.skip.or(busy.then_some(skip::BUSY)), ..plan };
-    if automation.run_requested {
-        let plan = Plan { scheduled_for: now, trigger: RunTrigger::Manual, skip: None };
-        return Some((skip_if_busy(plan), automation.next_run_at));
-    }
-    let due = automation.next_run_at.filter(|&at| at <= now)?;
-    if !automation.enabled {
-        return None;
-    }
-    let cron = parse_cron(&automation.cron).ok()?;
-    // 错过了好几次（应用关了几天）只算最近一次。
-    let scheduled_for = latest_in(&cron, now, tz).unwrap_or(due).max(due);
-    let next = next_in(&cron, now, tz);
-    let grace = u64::from(automation.missed_grace_minutes) * 60 + 2 * CHECK_EVERY.as_secs();
-    let plan = Plan { scheduled_for, trigger: RunTrigger::Scheduled, skip: None };
-    if now.saturating_sub(scheduled_for) > grace {
-        return Some((Plan { skip: Some(skip::MISSED), ..plan }, next));
-    }
-    Some((skip_if_busy(plan), next))
-}
-
-/// 领到、要去建任务的一次执行。
-#[derive(Debug, Clone)]
-struct Launch {
-    automation: Automation,
-    scheduled_for: u64,
-}
-
-/// 在锁里领取到点的执行：记下这次执行（跳过的直接记结果），把下一次往后推。
-fn claim<Tz: TimeZone>(state: &mut State, now: u64, tz: &Tz, busy: &[AutomationId]) -> Vec<Launch> {
-    let mut launches = Vec::new();
-    for automation in &mut state.automations {
-        for run in &mut automation.runs {
-            if run.outcome == RunOutcome::Starting && now.saturating_sub(run.at) > STALE_STARTING_SECS {
-                run.outcome = RunOutcome::Skipped { reason: skip::INTERRUPTED.into() };
-            }
-        }
-        let starting = automation.runs.iter().any(|r| r.outcome == RunOutcome::Starting);
-        let Some((plan, next)) = plan(automation, now, tz, starting || busy.contains(&automation.id)) else {
-            continue;
-        };
-        automation.next_run_at = next;
-        automation.run_requested = false;
-        let outcome = match plan.skip {
-            Some(reason) => RunOutcome::Skipped { reason: reason.into() },
-            None => RunOutcome::Starting,
-        };
-        if outcome == RunOutcome::Starting {
-            launches.push(Launch { automation: automation.clone(), scheduled_for: plan.scheduled_for });
-        }
-        automation.push_run(AutomationRun {
-            scheduled_for: plan.scheduled_for,
-            at: now,
-            trigger: plan.trigger,
-            outcome,
-            result: None,
-        });
-    }
-    launches
-}
-
 fn lock(engine: &Mutex<Engine>) -> MutexGuard<'_, Engine> {
     engine.lock().unwrap_or_else(|p| p.into_inner())
 }
@@ -216,6 +97,9 @@ fn lock(engine: &Mutex<Engine>) -> MutexGuard<'_, Engine> {
 pub fn run_due(engine: &Mutex<Engine>) -> Vec<TaskId> {
     let launches = {
         let mut engine = lock(engine);
+        if !engine.bundled_enabled(PLUGIN_ID) {
+            return Vec::new();
+        }
         let busy = engine.busy_automations();
         let now = now_secs();
         match engine.update(|state| Ok(claim(state, now, &Local, &busy))) {
@@ -291,6 +175,9 @@ fn quiet_tasks(state: &State, now: u64, days: u32) -> Vec<(TaskId, u64)> {
 pub fn archive_quiet(engine: &Mutex<Engine>) {
     let quiet: Vec<TaskId> = {
         let mut engine = lock(engine);
+        if !engine.bundled_enabled(PLUGIN_ID) {
+            return;
+        }
         let days = Settings::load(&engine.paths().settings_file())
             .unwrap_or_default()
             .automation_archive_days
@@ -310,6 +197,9 @@ pub fn archive_quiet(engine: &Mutex<Engine>) {
             .collect()
     };
     for task in quiet {
+        if !lock(engine).bundled_enabled(PLUGIN_ID) {
+            break;
+        }
         if let Err(err) = crate::ops::close_task(engine, task) {
             eprintln!("automation: cannot archive task {task}: {err:#}");
         }
@@ -319,6 +209,7 @@ pub fn archive_quiet(engine: &Mutex<Engine>) {
 /// 建任务、启动写代码的 Agent（第一次启动带着需求）；发进已有任务的，像用户发消息一样发过去
 /// （Agent 没在运行时接着上次的会话启动）。
 fn launch_one(engine: &Mutex<Engine>, launch: &Launch) -> Result<TaskId> {
+    lock(engine).require_bundled_plugin(PLUGIN_ID)?;
     let automation = &launch.automation;
     if let Some(task) = automation.task {
         // 已有的任务启动时没带定时任务的说明，报告结果的要求跟着需求一起发过去。
@@ -367,6 +258,7 @@ impl Engine {
     /// 专门放"不针对哪个项目"的定时任务的项目：`~/DuoloProjects/Automations`，第一次用时新建。
     /// 它在侧边栏里和别的项目一样，这些定时任务建的任务都在这里，不混进用户的代码项目。
     pub fn automations_project(&mut self) -> Result<ProjectId> {
+        self.require_bundled_plugin(PLUGIN_ID)?;
         self.automations_project_in(&duolo_core::process::projects_dir())
     }
 
@@ -393,8 +285,9 @@ impl Engine {
 
     /// 检查填的内容，补上默认的名字，定下在哪个项目。
     pub(crate) fn check_draft(&mut self, draft: &AutomationDraft) -> Result<(String, Cron, ProjectId)> {
+        self.require_bundled_plugin(PLUGIN_ID)?;
         if let Some(agent) = &draft.agent {
-            self.agents.get(agent)?;
+            self.available_agent(agent)?;
         }
         let cron = parse_cron(&draft.cron)?;
         let name = match draft.name.trim() {
@@ -462,6 +355,7 @@ impl Engine {
 
     /// 删除定时任务。它建过的任务留着。
     pub fn remove_automation(&mut self, id: AutomationId) -> Result<()> {
+        self.require_bundled_plugin(PLUGIN_ID)?;
         self.update(|state| {
             state.automation(id).ok_or(UserError::AutomationNotFound)?;
             state.automations.retain(|a| a.id != id);
@@ -471,6 +365,7 @@ impl Engine {
 
     /// 暂停或恢复。恢复时从现在起算下一次，暂停期间的不补跑。
     pub fn set_automation_enabled(&mut self, id: AutomationId, enabled: bool) -> Result<()> {
+        self.require_bundled_plugin(PLUGIN_ID)?;
         let now = now_secs();
         self.update(|state| {
             let automation = state.automation_mut(id).ok_or(UserError::AutomationNotFound)?;
@@ -485,6 +380,7 @@ impl Engine {
 
     /// 要求立即运行一次，由桌面应用下一次检查时执行（桌面应用里点的会马上检查）。
     pub fn request_automation_run(&mut self, id: AutomationId) -> Result<()> {
+        self.require_bundled_plugin(PLUGIN_ID)?;
         self.update(|state| {
             state.automation_mut(id).ok_or(UserError::AutomationNotFound)?.run_requested = true;
             Ok(())
@@ -587,6 +483,9 @@ fn digest_lines(state: &State, since: u64) -> Vec<String> {
 /// 由它写成一段总结。这段时间没有执行的不打扰 bot。桌面应用检查定时任务时顺便调用。
 pub fn send_digest(engine: &Mutex<Engine>) {
     let mut engine = lock(engine);
+    if !engine.bundled_enabled(PLUGIN_ID) {
+        return;
+    }
     let hour = Settings::load(&engine.paths().settings_file())
         .unwrap_or_default()
         .automation_digest_hour
@@ -617,6 +516,7 @@ pub fn send_digest(engine: &Mutex<Engine>) {
 impl Engine {
     /// Agent 报告定时任务这次执行的结果（`duolo report`）。发现问题、没做成的马上告诉 bot。
     pub fn report_run(&mut self, task: TaskId, status: RunStatus, summary: &str) -> Result<AutomationId> {
+        self.require_bundled_plugin(PLUGIN_ID)?;
         let (run, name) = {
             let (run, _) = run_of(self.state(), task).ok_or(UserError::NotAutomationRun)?;
             let name = self.state().automation(run.automation).map(|a| a.name.clone()).unwrap_or_default();
@@ -639,6 +539,9 @@ impl Engine {
 
     /// 这个任务有没有在等结果的定时任务执行：还没有结果，或者 Duolo 替它记了"等你处理"（答完会接着做）。
     pub(crate) fn awaits_run_result(&self, task: TaskId) -> bool {
+        if !self.bundled_enabled(PLUGIN_ID) {
+            return false;
+        }
         run_of(self.state(), task).is_some_and(|(_, run)| match &run.result {
             None => true,
             Some(r) => !r.reported && r.status == RunStatus::Waiting,
@@ -648,7 +551,11 @@ impl Engine {
     /// 定时任务建的任务这一轮停下来了，Agent 没有报告结果：按停下来时的状态记，最后一句话（等你处理的：问题）
     /// 当总结。等你处理、出错的马上告诉 bot；做完的只进每天的汇总。
     pub(crate) fn follow_up_automations(&mut self) {
-        for (key, code) in std::mem::take(&mut self.live.run_stops) {
+        let stopped = std::mem::take(&mut self.live.run_stops);
+        if stopped.is_empty() || !self.bundled_enabled(PLUGIN_ID) {
+            return;
+        }
+        for (key, code) in stopped {
             if self.writer_key(key.task).ok() != Some(key) || !self.awaits_run_result(key.task) {
                 continue;
             }
@@ -686,6 +593,9 @@ impl Engine {
 
     /// 等你处理超过 [`REMIND_AFTER_SECS`]、Agent 还停在那里的，再告诉 bot 一次（每次执行只提醒一次）。
     pub(crate) fn remind_waiting(&mut self) {
+        if !self.bundled_enabled(PLUGIN_ID) {
+            return;
+        }
         let now = now_secs();
         let due: Vec<(RunRef, TaskId, String, u64)> = self
             .state()
@@ -746,6 +656,7 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use chrono::FixedOffset;
+    use duolo_core::RunTrigger;
 
     use super::*;
 
@@ -777,79 +688,6 @@ mod tests {
             created_at: 0,
             runs: Vec::new(),
         }
-    }
-
-    #[test]
-    fn parses_five_fields_and_aliases_only() {
-        assert!(parse_cron("0 9 * * 1-5").is_ok());
-        assert!(parse_cron(" @daily ").is_ok());
-        for bad in ["", "0 9 * *", "0 0 9 * * *", "61 9 * * *", "every day"] {
-            assert!(matches!(parse_cron(bad), Err(UserError::InvalidSchedule { .. })), "{bad}");
-        }
-    }
-
-    #[test]
-    fn next_time_follows_the_time_zone() {
-        let cron = parse_cron("0 9 * * 1-5").unwrap();
-        // 2026-11-27 是星期五。
-        assert_eq!(next_in(&cron, at(2026, 11, 27, 8, 0), &tz()), Some(at(2026, 11, 27, 9, 0)));
-        assert_eq!(next_in(&cron, at(2026, 11, 27, 9, 0), &tz()), Some(at(2026, 11, 30, 9, 0)), "跳过周末，不含当前");
-        assert_eq!(latest_in(&cron, at(2026, 11, 29, 12, 0), &tz()), Some(at(2026, 11, 27, 9, 0)));
-    }
-
-    #[test]
-    fn runs_when_due_and_moves_on() {
-        let a = automation("0 9 * * *", at(2026, 11, 27, 9, 0));
-        assert_eq!(plan(&a, at(2026, 11, 27, 8, 59), &tz(), false), None, "还没到");
-        let (plan_, next) = plan(&a, at(2026, 11, 27, 9, 0) + 20, &tz(), false).unwrap();
-        assert_eq!(plan_, Plan { scheduled_for: at(2026, 11, 27, 9, 0), trigger: RunTrigger::Scheduled, skip: None });
-        assert_eq!(next, Some(at(2026, 11, 28, 9, 0)));
-    }
-
-    #[test]
-    fn catches_up_once_within_grace_and_skips_older() {
-        // 应用关了三天，12 点打开：只补最近一次（当天 9 点）。
-        let a = automation("0 9 * * *", at(2026, 11, 24, 9, 0));
-        let (p, next) = plan(&a, at(2026, 11, 27, 12, 0), &tz(), false).unwrap();
-        assert_eq!((p.scheduled_for, p.skip), (at(2026, 11, 27, 9, 0), None));
-        assert_eq!(next, Some(at(2026, 11, 28, 9, 0)));
-        // 每周一次，错过了 3 天：超过 12 小时宽限，记为错过。
-        let weekly = automation("0 9 * * 1", at(2026, 11, 23, 9, 0));
-        let (p, next) = plan(&weekly, at(2026, 11, 26, 9, 0), &tz(), false).unwrap();
-        assert_eq!(p.skip, Some(skip::MISSED));
-        assert_eq!(next, Some(at(2026, 11, 30, 9, 0)));
-    }
-
-    #[test]
-    fn busy_and_paused() {
-        let a = automation("0 9 * * *", at(2026, 11, 27, 9, 0));
-        let (p, _) = plan(&a, at(2026, 11, 27, 9, 1), &tz(), true).unwrap();
-        assert_eq!(p.skip, Some(skip::BUSY));
-        let paused = Automation { enabled: false, ..a.clone() };
-        assert_eq!(plan(&paused, at(2026, 11, 27, 9, 1), &tz(), false), None);
-        // 暂停了也能手动运行，下一次的时间不变。
-        let manual = Automation { run_requested: true, ..paused };
-        let (p, next) = plan(&manual, at(2026, 11, 27, 9, 1), &tz(), false).unwrap();
-        assert_eq!((p.trigger, p.skip, next), (RunTrigger::Manual, None, Some(at(2026, 11, 27, 9, 0))));
-    }
-
-    #[test]
-    fn claims_once_and_records_runs() {
-        let mut state = State::default();
-        state.automations.push(automation("0 9 * * *", at(2026, 11, 27, 9, 0)));
-        let now = at(2026, 11, 27, 9, 0) + 5;
-        let launches = claim(&mut state, now, &tz(), &[]);
-        assert_eq!(launches.len(), 1);
-        let a = &state.automations[0];
-        assert_eq!(a.runs.last().map(|r| &r.outcome), Some(&RunOutcome::Starting));
-        assert_eq!(a.next_run_at, Some(at(2026, 11, 28, 9, 0)));
-        assert!(claim(&mut state, now + 30, &tz(), &[]).is_empty(), "同一次不会领两遍");
-        // 一直停在"正在建任务"（应用退出了）：过一阵记为中断，之后照常执行。
-        let later = at(2026, 11, 28, 9, 0) + 5;
-        assert_eq!(claim(&mut state, later, &tz(), &[]).len(), 1);
-        let runs = &state.automations[0].runs;
-        assert_eq!(runs[0].outcome, RunOutcome::Skipped { reason: skip::INTERRUPTED.into() });
-        assert_eq!(runs[1].outcome, RunOutcome::Starting);
     }
 
     #[test]
@@ -902,6 +740,13 @@ mod tests {
         assert!(run_due(&engine).is_empty(), "没到点");
 
         lock(&engine).request_automation_run(id).unwrap();
+        lock(&engine).set_bundled_plugins(|id| id != PLUGIN_ID);
+        let pending = lock(&engine).state().automation(id).unwrap().clone();
+        assert!(run_due(&engine).is_empty());
+        assert!(lock(&engine).request_automation_run(id).is_err());
+        assert!(lock(&engine).remove_automation(id).is_err());
+        assert_eq!(lock(&engine).state().automation(id), Some(&pending));
+        lock(&engine).set_bundled_plugins(|_| true);
         let started = run_due(&engine);
         assert_eq!(started.len(), 1);
         let (existing, in_task, tasks) = {

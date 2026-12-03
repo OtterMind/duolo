@@ -40,7 +40,7 @@ fn render_home(frame: &mut Frame, app: &mut App, area: Rect) {
     let [content, input] = Layout::vertical([Constraint::Min(1), Constraint::Length(5)]).areas(area);
 
     let adding = app.home.adding_project;
-    let (config, agents) = (app.engine.config(), app.engine.agents());
+    let agents = app.engine.agents();
     let mut lines = if adding {
         vec![
             Line::styled(t("tui.addProjectTitle"), theme::strong()),
@@ -54,8 +54,15 @@ fn render_home(frame: &mut Frame, app: &mut App, area: Rect) {
             Line::default(),
             Line::styled(
                 tf(
-                    "tui.homeBody",
-                    &[("writer", &agents.name(&config.writer)), ("reviewer", &agents.name(&config.reviewer))],
+                    if app.engine.bundled_enabled(duolo_engine::REVIEW_PLUGIN) {
+                        "tui.homeBody"
+                    } else {
+                        "tui.homeWriter"
+                    },
+                    &[
+                        ("writer", &agents.name(&app.engine.default_writer())),
+                        ("reviewer", &agents.name(&app.engine.default_reviewer())),
+                    ],
                 ),
                 theme::dim(),
             ),
@@ -75,7 +82,11 @@ fn env_line(app: &App) -> Line<'static> {
         return Line::styled(t("tui.checkingEnv"), theme::faint());
     };
     let mut spans = Vec::new();
+    let voice_enabled = app.engine.bundled_enabled(duolo_voice::PLUGIN_ID);
     for check in checks {
+        if !voice_enabled && check.kind == duolo_engine::CheckKind::Voice {
+            continue;
+        }
         if !spans.is_empty() {
             spans.push(Span::raw("    "));
         }
@@ -135,7 +146,10 @@ fn render_home_input(frame: &mut Frame, app: &App, area: Rect) {
     // 第四行：按键提示。
     let enter = if app.home.adding_project { t("tui.hint.add") } else { t("tui.hint.createStart") };
     let (speak, back, sidebar) = (t("tui.hint.speak"), t("tui.hint.back"), t("tui.hint.sidebar"));
-    let mut items: Vec<(&str, &str)> = vec![("↵", &enter), ("⌃Space", &speak)];
+    let mut items: Vec<(&str, &str)> = vec![("↵", &enter)];
+    if app.engine.bundled_enabled(duolo_voice::PLUGIN_ID) {
+        items.push(("⌃Space", &speak));
+    }
     if app.has_previous_task() || (app.home.adding_project && !app.engine.state().projects.is_empty()) {
         items.push(("Esc", &back));
     }
@@ -279,7 +293,11 @@ fn render_agent(frame: &mut Frame, app: &mut App, area: Rect) {
             if focused && !cursor_hidden {
                 frame.set_cursor_position(at_cursor);
             }
-            if focused && status == AgentStatus::Idle && row_tail_empty {
+            if focused
+                && status == AgentStatus::Idle
+                && row_tail_empty
+                && app.engine.bundled_enabled(duolo_voice::PLUGIN_ID)
+            {
                 let hint = format!("⌃Space {}", t("tui.hint.speak"));
                 draw_right(frame.buffer_mut(), area, at_cursor.y, &hint, theme::faint());
             }

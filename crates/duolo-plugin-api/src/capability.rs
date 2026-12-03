@@ -14,12 +14,18 @@ use serde::{Deserialize, Serialize};
 pub enum Capability {
     /// Read the overview (the same one the phone sees) and task events.
     TaskRead,
+    /// Observe anonymized account quota windows and limits.
+    UsageRead,
+    /// Publish numeric quota windows under the plugin's own source IDs.
+    UsageProvide,
     /// Create tasks.
     TaskCreate,
     /// Start reviews, switch agents, close tasks.
     TaskWrite,
     /// Send messages to an agent or interrupt it, on the user's behalf. High risk.
     AgentSend,
+    /// Create auxiliary terminals and write only to terminals created by this plugin.
+    TerminalOpen,
     /// A private key-value store.
     StorageOwn,
     /// Show system notifications.
@@ -37,9 +43,12 @@ pub enum Capability {
 /// The fixed capabilities, in the order they are shown to the user.
 pub const FIXED: &[Capability] = &[
     Capability::TaskRead,
+    Capability::UsageRead,
+    Capability::UsageProvide,
     Capability::TaskCreate,
     Capability::TaskWrite,
     Capability::AgentSend,
+    Capability::TerminalOpen,
     Capability::StorageOwn,
     Capability::Notify,
     Capability::Schedule,
@@ -50,9 +59,12 @@ pub const FIXED: &[Capability] = &[
 impl Capability {
     pub fn name(&self) -> String {
         match self {
+            Self::UsageProvide => "usage:provide".into(),
+            Self::UsageRead => "usage:read".into(),
             Self::TaskRead => "task:read".into(),
             Self::TaskCreate => "task:create".into(),
             Self::TaskWrite => "task:write".into(),
+            Self::TerminalOpen => "terminal:open".into(),
             Self::AgentSend => "agent:send".into(),
             Self::StorageOwn => "storage:own".into(),
             Self::Notify => "notify".into(),
@@ -78,7 +90,10 @@ impl Capability {
 
     /// The interface version this capability arrived in.
     pub fn since(&self) -> (u32, u32) {
-        (1, 0)
+        match self {
+            Self::TerminalOpen => (1, 1),
+            _ => (1, 0),
+        }
     }
 }
 

@@ -60,6 +60,8 @@ pub fn inside(dir: &Path, file: &str) -> Result<PathBuf, FileError> {
 pub fn content_type(path: &Path) -> &'static str {
     let ext = path.extension().unwrap_or_default().to_string_lossy().to_ascii_lowercase();
     match ext.as_str() {
+        "woff2" => "font/woff2",
+        "woff" => "font/woff",
         "webp" => "image/webp",
         "png" => "image/png",
         "jpg" | "jpeg" => "image/jpeg",

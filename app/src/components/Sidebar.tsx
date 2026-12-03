@@ -462,11 +462,12 @@ function TaskRow({
       }}
       title={writer ? `${title}\n${writer.name} · ${stateLabel}` : title}
     >
-      <span className={`task-agent ${untitled ? "is-faded" : ""}`}>
-        <AgentIcon kind={writer?.kind ?? ""} size={16} title={writer?.name} />
-      </span>
       <div className="task-text">
+        {/* 第一行：写代码的模型图标和名字，两行文字都顶到左边。 */}
         <div className="task-line">
+          <span className={`task-agent ${untitled ? "is-faded" : ""}`}>
+            <AgentIcon kind={writer?.kind ?? ""} size={12} title={writer?.name} />
+          </span>
           {renaming ? (
             <RenameInput
               initial={untitled ? "" : task.title}

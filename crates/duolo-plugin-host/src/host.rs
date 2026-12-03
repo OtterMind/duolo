@@ -33,7 +33,7 @@ use crate::process::{describe, Handler, Launch, Process};
 use crate::queue::EventQueue;
 use crate::registry::{Consent, Origin, Plugin, Registry};
 use crate::rpc::{lock, CallError};
-use crate::state::{fingerprint, PluginState};
+use crate::state;
 use crate::storage::{Storage, StorageError};
 
 #[derive(Debug, Clone)]
@@ -152,6 +152,9 @@ struct State {
     slots: HashMap<String, Slot>,
     /// Numbers each start, so an old process's exit is not mistaken for the new one's.
     next_generation: u64,
+    /// Modification times of `plugins.json` and the plugins folder: when the command line turns a plugin
+    /// on or off, or a plugin is installed, the running host notices and reads everything again.
+    outside: (Option<SystemTime>, Option<SystemTime>),
 }
 
 /// What the host keeps for one program plugin.
@@ -178,7 +181,7 @@ impl Host {
             paths,
             desk,
             options,
-            state: Mutex::new(State { registry, slots: HashMap::new(), next_generation: 1 }),
+            state: Mutex::new(State { registry, slots: HashMap::new(), next_generation: 1, outside: (None, None) }),
             stopped: AtomicBool::new(false),
         });
         let host = Self { inner };
@@ -389,12 +392,7 @@ impl Host {
             state.registry.get(id).and_then(|p| p.manifest.clone())
         }
         .ok_or_else(|| HostError::Unavailable { plugin: id.into() })?;
-        let saved = PluginState::update(&self.inner.paths.plugin_state_file(), |s| {
-            let entry = s.plugins.entry(id.to_string()).or_default();
-            entry.enabled = Some(true);
-            entry.granted = manifest.capabilities.clone();
-            entry.fingerprint = Some(fingerprint(&manifest));
-        });
+        let saved = state::agree(&self.inner.paths.plugin_state_file(), &manifest);
         saved.map_err(|e| HostError::Failed { plugin: id.into(), detail: format!("{e:#}") })?;
         self.reload();
         if let Some(slot) = self.state().slots.get_mut(id) {
@@ -406,7 +404,7 @@ impl Host {
 
     /// Turns a plugin off and stops its program.
     pub fn disable(&self, id: &str) -> Result<(), HostError> {
-        set_enabled(&self.inner.paths, id, false)
+        state::set_enabled(&self.inner.paths.plugin_state_file(), id, false)
             .map_err(|e| HostError::Failed { plugin: id.into(), detail: format!("{e:#}") })?;
         self.reload();
         Ok(())
@@ -442,6 +440,11 @@ impl Host {
     /// restart development plugins whose manifest changed.
     fn tick(&self) {
         let now = Instant::now();
+        let outside = (modified(&self.inner.paths.plugin_state_file()), modified(&self.inner.paths.plugins()));
+        let seen = std::mem::replace(&mut self.state().outside, outside);
+        if seen != outside {
+            self.reload();
+        }
         let changed = {
             let state = self.state();
             state.slots.iter().any(|(id, slot)| {
@@ -551,7 +554,7 @@ impl Inner {
                 state.registry.get(id).and_then(|p| p.manifest.as_ref().map(|m| m.name.clone())).unwrap_or(id.into())
             };
             PluginLog::new(&self.paths.plugin_data().join(id)).write("error", "crashed too often; turned off");
-            let _ = set_enabled(&self.paths, id, false);
+            let _ = state::set_enabled(&self.paths.plugin_state_file(), id, false);
             {
                 let mut state = lock(&self.state);
                 state.registry =
@@ -581,10 +584,6 @@ impl Inner {
     }
 }
 
-fn set_enabled(paths: &Paths, id: &str, on: bool) -> anyhow::Result<()> {
-    PluginState::update(&paths.plugin_state_file(), |s| s.plugins.entry(id.to_string()).or_default().enabled = Some(on))
-}
-
 /// A plugin with a program to run.
 fn runnable(plugin: &Plugin) -> bool {
     plugin.dir.is_some()
@@ -595,6 +594,10 @@ fn runnable(plugin: &Plugin) -> bool {
 fn activation_events(plugin: &Plugin) -> BTreeSet<String> {
     let Some(manifest) = &plugin.manifest else { return BTreeSet::new() };
     manifest.activation.iter().filter_map(|a| a.strip_prefix("event:")).map(str::to_string).collect()
+}
+
+fn modified(path: &std::path::Path) -> Option<SystemTime> {
+    std::fs::metadata(path).and_then(|m| m.modified()).ok()
 }
 
 fn manifest_stamp(plugin: &Plugin) -> Option<SystemTime> {

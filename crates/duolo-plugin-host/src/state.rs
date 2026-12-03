@@ -57,6 +57,35 @@ impl PluginState {
     }
 }
 
+/// Turns a plugin on and records that the user agreed to what its manifest asks for now. The desktop app
+/// shows the consent dialog first; `duolo plugin enable` asks on the terminal.
+pub fn agree(path: &Path, manifest: &Manifest) -> Result<()> {
+    PluginState::update(path, |s| {
+        let entry = s.plugins.entry(manifest.id.clone()).or_default();
+        entry.enabled = Some(true);
+        entry.granted = manifest.capabilities.clone();
+        entry.fingerprint = Some(fingerprint(manifest));
+    })
+}
+
+/// Turns a plugin on or off without changing what was agreed to.
+pub fn set_enabled(path: &Path, id: &str, on: bool) -> Result<()> {
+    PluginState::update(path, |s| s.plugins.entry(id.to_string()).or_default().enabled = Some(on))
+}
+
+/// Registers a folder for development (`duolo plugin dev`), or removes it. Returns whether anything changed.
+pub fn set_dev(path: &Path, dir: &Path, on: bool) -> Result<bool> {
+    PluginState::update(path, |s| {
+        let present = s.dev.iter().any(|d| d == dir);
+        match (on, present) {
+            (true, false) => s.dev.push(dir.to_path_buf()),
+            (false, true) => s.dev.retain(|d| d != dir),
+            _ => return false,
+        }
+        true
+    })
+}
+
 /// What the user agrees to when enabling a plugin: how much it runs and the capabilities it asks for.
 /// Anything else in the manifest may change without asking again.
 pub fn fingerprint(manifest: &Manifest) -> String {
@@ -99,6 +128,23 @@ mod tests {
         assert_eq!(PluginState::load(&path), PluginState::default());
         std::fs::write(&path, r#"{"plugins": {"a.b": {"enabled": true, "later": 1}}, "fromTheFuture": []}"#).unwrap();
         assert_eq!(PluginState::load(&path).entry("a.b").unwrap().enabled, Some(true));
+    }
+
+    #[test]
+    fn agreeing_turning_off_and_development_folders() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("plugins.json");
+        let m = manifest("program", "\"task:read\"");
+        agree(&path, &m).unwrap();
+        set_enabled(&path, "a.b", false).unwrap();
+        let entry = PluginState::load(&path).entry("a.b").cloned().unwrap();
+        assert_eq!(entry.enabled, Some(false));
+        assert_eq!(entry.granted, [Capability::TaskRead], "turning off keeps the agreement");
+        assert_eq!(entry.fingerprint.as_deref(), Some("program|task:read"));
+        assert!(set_dev(&path, Path::new("/src/a"), true).unwrap());
+        assert!(!set_dev(&path, Path::new("/src/a"), true).unwrap(), "added once");
+        assert!(set_dev(&path, Path::new("/src/a"), false).unwrap());
+        assert!(PluginState::load(&path).dev.is_empty());
     }
 
     #[test]

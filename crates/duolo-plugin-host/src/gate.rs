@@ -8,6 +8,23 @@ use serde_json::Value;
 
 use crate::registry::Origin;
 
+/// What a capability lets a plugin do, in the user's language (consent dialog, `duolo plugin enable`).
+pub fn describe(capability: &Capability) -> String {
+    let key = match capability {
+        Capability::TaskRead => "plugin.capability.taskRead",
+        Capability::TaskCreate => "plugin.capability.taskCreate",
+        Capability::TaskWrite => "plugin.capability.taskWrite",
+        Capability::AgentSend => "plugin.capability.agentSend",
+        Capability::StorageOwn => "plugin.capability.storageOwn",
+        Capability::Notify => "plugin.capability.notify",
+        Capability::Schedule => "plugin.capability.schedule",
+        Capability::HooksTransform => "plugin.capability.hooksTransform",
+        Capability::UiActions => "plugin.capability.uiActions",
+        Capability::Net(domain) => return duolo_core::tf("plugin.capability.net", &[("domain", domain)]),
+    };
+    duolo_core::t(key)
+}
+
 /// Whether a plugin with `granted` capabilities, from `origin`, may call `method` with `params`.
 pub fn authorize(method: &str, params: &Value, granted: &[Capability], origin: Origin) -> Result<(), ErrorCode> {
     match method_capability(method) {
@@ -35,6 +52,16 @@ mod tests {
 
     fn execute(command: Value) -> Value {
         json!({ "id": "1", "command": command })
+    }
+
+    #[test]
+    fn every_capability_is_described() {
+        duolo_core::i18n::set_locale("en");
+        for capability in duolo_plugin_api::capability::FIXED {
+            let text = describe(capability);
+            assert!(!text.starts_with("plugin.capability."), "{capability} has no text");
+        }
+        assert!(describe(&Capability::Net("x.io".into())).contains("x.io"));
     }
 
     #[test]

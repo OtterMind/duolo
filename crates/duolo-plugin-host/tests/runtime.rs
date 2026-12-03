@@ -364,6 +364,23 @@ fn logs_keep_what_the_plugin_and_host_say() {
 }
 
 #[test]
+fn changes_from_the_command_line_reach_the_running_host() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = Paths::at(root.path());
+    let host = Host::start(paths.clone(), Arc::new(FakeDesk::default()), quick());
+    assert!(host.plugins().iter().all(|p| p.id != "acme.echo"));
+    // Installed and agreed to while Duolo is open, the way `duolo plugin enable` does it.
+    install(&paths, "acme.echo", CAPABILITIES);
+    let manifest: duolo_plugin_api::Manifest =
+        toml::from_str(&std::fs::read_to_string(paths.plugins().join("acme.echo/duolo-plugin.toml")).unwrap()).unwrap();
+    duolo_plugin_host::state::agree(&paths.plugin_state_file(), &manifest).unwrap();
+    assert!(eventually(|| run(&host, "acme.echo", "ping") == Ok(json!("pong"))));
+    duolo_plugin_host::state::set_enabled(&paths.plugin_state_file(), "acme.echo", false).unwrap();
+    assert!(eventually(|| host.plugins().iter().any(|p| p.id == "acme.echo" && !p.enabled && !p.running)));
+    shutdown(&host);
+}
+
+#[test]
 fn disabling_stops_the_program() {
     let (_root, _paths, _desk, host) = setup("acme.echo", quick());
     run(&host, "acme.echo", "ping").unwrap();

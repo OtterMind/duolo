@@ -283,6 +283,7 @@ fn main() {
             commands::plugin_disable,
             commands::plugin_log,
             commands::plugin_run,
+            commands::task_actions,
             commands::set_sound,
             commands::agent_defaults,
             commands::set_default_reviewer,

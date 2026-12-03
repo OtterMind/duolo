@@ -35,7 +35,7 @@ struct AppDesk {
     app: AppHandle,
 }
 
-/// A plugin updated one of its toolbar buttons (shown from step 7 on).
+/// A plugin updated one of its toolbar buttons (`plugin-action-state`; `PluginActionState` in `lib/api.ts`).
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ActionState {
@@ -68,6 +68,10 @@ impl Desk for AppDesk {
 
     fn action_state(&self, plugin: &str, state: ActionStateParams) {
         let _ = self.app.emit("plugin-action-state", ActionState { plugin: plugin.into(), state });
+    }
+
+    fn plugins_changed(&self) {
+        let _ = self.app.emit("plugins-changed", ());
     }
 }
 

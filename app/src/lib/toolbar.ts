@@ -2,11 +2,12 @@
 // registered entry, and which ones show, in which order, is decided here from the entries, the task, and what
 // the user hid or moved. Pure functions only, so the rules are tested without a DOM (toolbar.test.ts).
 //
-// Built-in buttons and, from step 4 on, plugins' `task_actions` are the same kind of entry; a plugin entry only
-// adds `source: { plugin }` and is drawn as a plain icon button that runs the plugin's command.
+// Built-in buttons and plugins' `task_actions` are the same kind of entry; a plugin entry adds
+// `source: { plugin }` and the action from the host, and is drawn as a plain icon button that runs the plugin's
+// command. Plugins' `task_menu` items go into the "More" menu (`pluginMenu`).
 
 import type { MessageKey } from "../i18n";
-import type { TaskToolbar } from "./api";
+import type { TaskAction, TaskToolbar } from "./api";
 import { When, type WhenContext } from "./when";
 
 export type ToolbarGroup = "agent" | "git" | "view" | "layout";
@@ -129,4 +130,38 @@ export function move<T extends ToolbarEntry>(entries: T[], prefs: ToolbarPrefs, 
   [ids[from], ids[to]] = [ids[to], ids[from]];
   const gone = prefs.order.filter((x) => !ids.includes(x));
   return { ...prefs, order: [...ids, ...gone] };
+}
+
+// ---- Plugin entries (step 7) ----
+
+/** A plugin's `task_actions` entry as a toolbar entry. */
+export interface PluginToolbarEntry extends ToolbarEntry {
+  source: { plugin: string };
+  action: TaskAction;
+}
+
+export type BuiltinToolbarEntry = (typeof BUILTIN)[number];
+export type AnyToolbarEntry = BuiltinToolbarEntry | PluginToolbarEntry;
+
+export function isPluginEntry(entry: ToolbarEntry): entry is PluginToolbarEntry {
+  return typeof entry.source === "object";
+}
+
+/** The toolbar buttons of the plugins that are on. The host only sends checked entries; the group check keeps
+ *  Duolo's layout group to itself even so. */
+export function pluginEntries(actions: TaskAction[]): PluginToolbarEntry[] {
+  return actions
+    .filter((a) => !a.menu && GROUPS.includes(a.group) && (a.group as ToolbarGroup) !== "layout")
+    .map((a) => ({ id: a.id, group: a.group, order: a.order, when: a.when ?? undefined, source: { plugin: a.plugin }, action: a }));
+}
+
+/** Every registered entry: the built-ins, then the plugins' buttons. Ids are unique (plugin ids start with
+ *  `plugin:`). Preferences of plugins that are not there now stay saved but match nothing. */
+export function registered(actions: TaskAction[]): AnyToolbarEntry[] {
+  return [...BUILTIN, ...pluginEntries(actions)];
+}
+
+/** The plugins' "More" menu items to show for one task, in the order the host sent them. */
+export function pluginMenu(actions: TaskAction[], context: WhenContext): TaskAction[] {
+  return actions.filter((a) => a.menu && shows({ id: a.id, group: a.group, order: a.order, when: a.when ?? undefined }, context));
 }

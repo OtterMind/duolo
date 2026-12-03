@@ -16,6 +16,9 @@ pub trait Desk: Send + Sync + 'static {
     fn notify(&self, title: &str, body: &str, task: Option<TaskId>);
     /// A plugin updated the badge or busy state of one of its toolbar buttons (used from step 7 on).
     fn action_state(&self, _plugin: &str, _state: ActionStateParams) {}
+    /// The plugins were read again (installed, turned on or off, crashed too often): their toolbar buttons
+    /// may have changed.
+    fn plugins_changed(&self) {}
     /// The user's language, sent to plugins when they start.
     fn locale(&self) -> String {
         duolo_core::i18n::locale().to_string()

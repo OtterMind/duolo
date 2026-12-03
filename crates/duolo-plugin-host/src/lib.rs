@@ -2,6 +2,7 @@
 //! and runs their programs. It never depends on the engine: the desktop app hands it what it needs through
 //! [`Desk`], the same way `duolo-link` works, so it can be tested on its own and later move into a daemon.
 
+pub mod actions;
 pub mod crash;
 pub mod desk;
 pub mod files;

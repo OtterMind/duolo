@@ -459,6 +459,9 @@ pub struct PluginsView {
     pub dir: String,
 }
 
+/// A plugin's toolbar button or "More" menu item (docs/plugin-p0.md, step 7). Mirrors `TaskAction` in `lib/api.ts`.
+pub use duolo_plugin_host::actions::TaskActionInfo as TaskActionView;
+
 /// 一种 Agent 的名字和图标。
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]

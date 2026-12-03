@@ -202,6 +202,12 @@ pub async fn plugin_run(app: AppHandle, plugin: String, command: String, task: O
     .await
 }
 
+/// Toolbar buttons and "More" menu items of the plugins that are on; none before the host has started.
+#[tauri::command]
+pub fn task_actions(state: State<'_, AppState>) -> Vec<view::TaskActionView> {
+    state.plugins.get().map(|host| host.task_actions()).unwrap_or_default()
+}
+
 /// 可用的 Agent 插件：名字和图标。
 #[tauri::command]
 pub fn agent_plugins(state: State<'_, AppState>) -> Vec<PluginView> {

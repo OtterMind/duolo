@@ -68,7 +68,7 @@ final class AppModel {
     private var engine: SyncEngine?
     private var listener: Task<Void, Never>?
     private let network = NWPathMonitor()
-    /// 上次的网络接口：变了说明换了网络。
+    /// 上次首选的网络接口：变了说明换了网络。
     @ObservationIgnored private var interfaces: String?
 
     init() {
@@ -85,8 +85,9 @@ final class AppModel {
     private nonisolated static func watch(_ monitor: NWPathMonitor, _ model: AppModel) {
         monitor.pathUpdateHandler = { [weak model] path in
             guard path.status == .satisfied else { return }
-            let interfaces = path.availableInterfaces.map(\.name).joined(separator: ",")
-            Task { @MainActor in await model?.networkChanged(interfaces) }
+            // 只看首选的那个：连着 Wi-Fi 时蜂窝网络时有时无，不算换了网络。
+            let primary = path.availableInterfaces.first?.name ?? ""
+            Task { @MainActor in await model?.networkChanged(primary) }
         }
         monitor.start(queue: .global(qos: .utility))
     }

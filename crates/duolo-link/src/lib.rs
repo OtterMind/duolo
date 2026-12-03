@@ -202,6 +202,16 @@ impl Link {
         shared.out.is_some() && shared.saved.phones.iter().any(|p| shared.online.contains(&p.id))
     }
 
+    pub(crate) fn is_online(&self, phone: &str) -> bool {
+        self.shared().online.contains(phone)
+    }
+
+    /// 现算一份总览，变了时推给在线的手机（存下来，下一次同步请求拿到的就是它）。
+    pub(crate) fn refresh_overview(&self) {
+        let overview = self.inner.host.overview();
+        self.publish(overview, &[]);
+    }
+
     /// 电脑上有了变化：新的总览和事件推给在线的手机。
     pub fn publish(&self, overview: Overview, events: &[TaskEvent]) {
         let changed = self.stamp(overview);
@@ -616,6 +626,44 @@ mod tests {
         assert!(link.current_overview(Some(next.rev)).is_none());
         assert!(next.rev > first.rev);
         assert!(link.stamp(next).is_none());
+    }
+
+    #[test]
+    fn a_refresh_replaces_an_overview_that_went_stale_while_nobody_was_listening() {
+        // 写代码的 Agent 换过一次：第二次现算的总览和第一次不一样。
+        struct ChangingHost(std::sync::atomic::AtomicBool);
+        impl Host for ChangingHost {
+            fn overview(&self) -> Overview {
+                let changed = self.0.swap(true, std::sync::atomic::Ordering::SeqCst);
+                Overview { writer: if changed { "codex" } else { "claude" }.into(), ..Overview::default() }
+            }
+            fn events_since(&self, _: duolo_core::TaskId, _: u64) -> Vec<TaskEvent> {
+                unreachable!()
+            }
+            fn review(&self, _: duolo_core::TaskId) -> Option<(u64, String)> {
+                unreachable!()
+            }
+            fn execute(&self, _: &str, _: duolo_core::Command) -> duolo_core::CommandResult {
+                unreachable!()
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let options = Options {
+            paths: Paths::at(dir.path()),
+            server: String::new(),
+            name: "Desktop".into(),
+            platform: "mac".into(),
+        };
+        let link = Link::start(options, Arc::new(ChangingHost(Default::default())));
+        let stale = link.stamp(link.inner.host.overview()).unwrap();
+        // 手机已经有这一份，没人推送时同步请求什么也拿不到。
+        assert!(link.current_overview(Some(stale.rev)).is_none());
+        assert!(!link.is_online("phone"));
+        link.refresh_overview();
+        let fresh = link.current_overview(Some(stale.rev)).expect("the phone gets the current state");
+        assert_eq!(fresh.writer, "codex");
+        assert!(fresh.rev > stale.rev);
     }
 
     struct NoHost;

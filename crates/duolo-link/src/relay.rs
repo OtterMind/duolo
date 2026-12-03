@@ -121,15 +121,17 @@ fn session(link: &Link) -> Result<()> {
                 bail!("the server closed the connection");
             }
             Ok(_) => {}
-            Err(err) if timed_out(&err) => {}
+            // 只在确实没有可读的时候算沉默：处理上一条消息花了很久时，期间到的消息还在缓冲区里，不能误判为断了。
+            Err(err) if timed_out(&err) => {
+                if last_heard.elapsed() > SILENCE {
+                    bail!("no reply from the server for {}s", SILENCE.as_secs());
+                }
+            }
             Err(err) => return Err(err).context("connection lost"),
         }
         while let Ok(frame) = rx.try_recv() {
             socket.send(Message::text(frame))?;
             last_active = Instant::now();
-        }
-        if last_heard.elapsed() > SILENCE {
-            bail!("no reply from the server for {}s", SILENCE.as_secs());
         }
         if last_ping.elapsed() > PING_EVERY {
             socket.send(Message::text(r#"{"type":"ping"}"#))?;
@@ -200,8 +202,6 @@ fn handle(link: &Link, device: &str, frame: Frame, socket: &mut Socket) -> Resul
         Frame::Message { id, from, body } => {
             // 解不开的（不认识的设备、坏了的消息）也确认掉，不然服务器一直补发。
             if let Some(plaintext) = link.open_from(&from, &id, &body) {
-                // 手机发来了消息，它当然在线：漏掉了"上线"的通知也照样给它推最新的总览和事件。
-                link.shared().online.insert(from.clone());
                 if let Some(message) = desk::decode(&plaintext) {
                     on_phone_message(link, &from, message);
                 } else if let Some(request) = crate::localhost::decode(&plaintext) {
@@ -221,6 +221,11 @@ fn handle(link: &Link, device: &str, frame: Frame, socket: &mut Socket) -> Resul
 fn on_phone_message(link: &Link, phone: &str, message: PhoneMessage) {
     match message {
         PhoneMessage::Sync { rev } => {
+            // 以为它不在线（漏了"上线"通知）时没在推送，存着的总览可能是旧的：现算一份。
+            // 在线的不用：后台每 250 毫秒都在更新、推送。
+            if !link.is_online(phone) {
+                link.refresh_overview();
+            }
             if let Some(overview) = link.current_overview(rev) {
                 link.send_to(phone, DesktopMessage::Overview(overview));
             }

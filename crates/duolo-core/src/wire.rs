@@ -121,6 +121,9 @@ pub struct PlanOverview {
     /// Unix 毫秒。
     pub created_at: u64,
     pub items: Vec<PlanItemOverview>,
+    /// 新建、删除的定时任务。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub automations: Vec<PlanAutomationOverview>,
     #[serde(default)]
     pub agreement: Option<String>,
     #[serde(default)]
@@ -155,6 +158,32 @@ pub struct PlanItemOverview {
     /// 为什么（不）审阅。只在等批准时带上。
     #[serde(default)]
     pub review_note: Option<String>,
+}
+
+/// 方案里的一个定时任务：新建，或者删除（`remove`，这时名字和时间表是那个定时任务现在的）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanAutomationOverview {
+    #[serde(default)]
+    pub remove: bool,
+    pub name: String,
+    /// 5 段的 cron，按电脑的时区。
+    pub cron: String,
+    /// 每次在哪个项目里新建任务（项目名）。
+    #[serde(default)]
+    pub project: Option<String>,
+    /// 每次发进的已有任务。
+    #[serde(default)]
+    pub task: Option<TaskId>,
+    /// 接下来几次的时间（Unix 毫秒），批准前看清楚时间表写得对不对。
+    #[serde(default)]
+    pub next_runs: Vec<u64>,
+    /// 每次交给 Agent 的需求。只在等批准时带上，太长的截断。
+    #[serde(default)]
+    pub prompt: Option<String>,
+    /// 批准后建好的定时任务编号。
+    #[serde(default)]
+    pub created: Option<u64>,
 }
 
 fn yes() -> bool {
@@ -237,6 +266,9 @@ pub struct TaskOverview {
     /// 在等用户、可是认不出要选什么（没有 `prompt`）时，终端底部的画面：手机照着它按键回答（[`crate::Command::PressKeys`]）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub screen: Option<String>,
+    /// 由哪个定时任务建的（定时任务的名字），列表上带个时钟标记。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub automation: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

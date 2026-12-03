@@ -3248,8 +3248,22 @@ body.is-dragging-pane * {
   flex: none;
   color: var(--dim);
 }
-.automation-run.is-failed {
+.automation-run.is-failed,
+.automation-run.is-attention {
   color: var(--text);
+}
+.automation-result {
+  flex: none;
+  padding: 0 6px;
+  border-radius: 5px;
+  background: var(--hover);
+}
+.automation-run.is-attention .automation-result,
+.automation-run.is-waiting .automation-result {
+  background: color-mix(in srgb, var(--need) 18%, transparent);
+}
+.automation-run.is-failed .automation-result {
+  background: color-mix(in srgb, var(--danger) 18%, transparent);
 }
 .automations-body p.automation-note {
   font-size: 12px;

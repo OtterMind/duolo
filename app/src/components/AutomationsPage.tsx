@@ -245,7 +245,7 @@ function When({ automation: a, snap, onOpenTask }: { automation: Automation; sna
   );
 }
 
-/** 一次执行的结果：什么时候、建了（发进了）哪个任务，或者为什么没执行。 */
+/** 一次执行的结果：什么时候、建了（发进了）哪个任务，或者为什么没执行；任务停下来后是结果和总结（悬停看全文）。 */
 function RunLine({ run, snap, onOpenTask }: { run: AutomationRun; snap: Snapshot; onOpenTask(task: number): void }) {
   const { t, locale } = useI18n();
   const when = formatWhen(locale, run.manual ? run.at : run.scheduledFor);
@@ -268,18 +268,22 @@ function RunLine({ run, snap, onOpenTask }: { run: AutomationRun; snap: Snapshot
           : t("automation.runFailedUnknown");
       break;
   }
+  const result = run.result;
   return (
-    <div className={`automation-run is-${run.outcome}`}>
+    <div className={`automation-run is-${run.outcome} ${result ? `is-${result.status}` : ""}`}>
       <span className="automation-run-when">
         {when}
         {run.manual && ` · ${t("automation.manual")}`}
       </span>
+      {result && <span className="automation-result">{t(`automation.result.${result.status}`)}</span>}
       {task ? (
-        <button className="link-btn ellipsis" onClick={() => onOpenTask(task.id)}>
-          {text}
+        <button className="link-btn ellipsis" title={result?.summary} onClick={() => onOpenTask(task.id)}>
+          {result?.summary.trim() || text}
         </button>
       ) : (
-        <span className="ellipsis">{text}</span>
+        <span className="ellipsis" title={result?.summary}>
+          {result?.summary.trim() || text}
+        </span>
       )}
     </div>
   );

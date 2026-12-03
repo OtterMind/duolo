@@ -14,7 +14,9 @@ use std::sync::Mutex;
 use anyhow::{bail, Context, Result};
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
 use duolo_core::text::{format_elapsed, now_secs};
-use duolo_core::{i18n, t, tf, AgentKind, AutomationId, Paths, ProjectId, RunOutcome, Settings, TaskId, UserError};
+use duolo_core::{
+    i18n, t, tf, AgentKind, AutomationId, Paths, ProjectId, RunOutcome, RunStatus, Settings, TaskId, UserError,
+};
 use duolo_engine::{check_environment, Engine, TaskOptions};
 
 #[derive(Debug, Parser)]
@@ -94,6 +96,18 @@ enum Cmd {
     Close {
         task: u64,
     },
+    Rename {
+        task: u64,
+        #[arg(required = true)]
+        title: Vec<String>,
+    },
+    Report {
+        status: ReportStatus,
+        #[arg(required = true)]
+        summary: Vec<String>,
+        #[arg(short, long)]
+        task: Option<u64>,
+    },
     #[command(subcommand, disable_help_subcommand = true, disable_help_flag = true)]
     Plan(PlanCmd),
     Diff {
@@ -155,6 +169,24 @@ enum ReviewCmd {
     },
 }
 
+/// `duolo report` 的结果：定时任务建的 Agent 做完时报告（见 `duolo_engine::automation`）。
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum ReportStatus {
+    Ok,
+    Attention,
+    Failed,
+}
+
+impl From<ReportStatus> for RunStatus {
+    fn from(status: ReportStatus) -> Self {
+        match status {
+            ReportStatus::Ok => RunStatus::Ok,
+            ReportStatus::Attention => RunStatus::Attention,
+            ReportStatus::Failed => RunStatus::Failed,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, ValueEnum)]
 enum ReplyOutcome {
     Fixed,
@@ -180,6 +212,26 @@ enum AutomationCmd {
         agent: Option<String>,
         #[arg(short, long)]
         name: Option<String>,
+    },
+    Edit {
+        id: u64,
+        #[arg(short, long)]
+        cron: Option<String>,
+        #[arg(short, long)]
+        name: Option<String>,
+        #[arg(short, long)]
+        agent: Option<String>,
+        #[arg(long)]
+        prompt: Option<String>,
+        #[arg(short, long, conflicts_with = "no_project")]
+        project: Option<String>,
+        #[arg(long)]
+        no_project: bool,
+    },
+    Show {
+        id: u64,
+        #[arg(long)]
+        json: bool,
     },
     Rm {
         id: u64,
@@ -327,6 +379,17 @@ fn localized_command() -> clap::Command {
                 .mut_arg("message", |a| a.help(t("cli.help.sendMessage")))
         })
         .mut_subcommand("close", |c| c.about(t("cli.help.close")).mut_arg("task", |a| a.help(t("cli.help.task"))))
+        .mut_subcommand("rename", |c| {
+            c.about(t("cli.help.rename"))
+                .mut_arg("task", |a| a.help(t("cli.help.task")))
+                .mut_arg("title", |a| a.help(t("cli.help.renameTitle")))
+        })
+        .mut_subcommand("report", |c| {
+            c.about(t("cli.help.report"))
+                .mut_arg("status", |a| a.help(t("cli.help.reportStatus")))
+                .mut_arg("summary", |a| a.help(t("cli.help.reportSummary")))
+                .mut_arg("task", |a| a.help(t("cli.help.taskOrHere")))
+        })
         .mut_subcommand("plan", |c| {
             c.about(t("cli.help.plan"))
                 .mut_subcommand("propose", |c| {
@@ -381,6 +444,18 @@ fn localized_command() -> clap::Command {
                         .mut_arg("no_project", |a| a.help(t("cli.help.automationNoProject")))
                         .mut_arg("agent", |a| a.help(t("cli.help.automationAgent")))
                         .mut_arg("name", |a| a.help(t("cli.help.automationName")))
+                })
+                .mut_subcommand("edit", |c| {
+                    id(c.about(t("cli.help.automationEdit")))
+                        .mut_arg("cron", |a| a.help(t("cli.help.automationCron")))
+                        .mut_arg("name", |a| a.help(t("cli.help.automationName")))
+                        .mut_arg("agent", |a| a.help(t("cli.help.automationAgent")))
+                        .mut_arg("prompt", |a| a.help(t("cli.help.automationEditPrompt")))
+                        .mut_arg("project", |a| a.help(t("cli.help.automationProject")))
+                        .mut_arg("no_project", |a| a.help(t("cli.help.automationNoProject")))
+                })
+                .mut_subcommand("show", |c| {
+                    id(c.about(t("cli.help.automationShow"))).mut_arg("json", |a| a.help(t("cli.help.json")))
                 })
                 .mut_subcommand("rm", |c| id(c.about(t("cli.help.automationRm"))))
                 .mut_subcommand("run", |c| id(c.about(t("cli.help.automationRun"))))
@@ -673,6 +748,25 @@ fn run(cli: Cli) -> Result<()> {
             println!("{}", tf(if open { "cli.sent" } else { "cli.sentLater" }, &[("id", &id)]));
             Ok(())
         }
+        Some(Cmd::Rename { task, title }) => {
+            let mut engine = open_engine(paths)?;
+            let id = TaskId(task);
+            if engine.is_bot(id) {
+                bail!(UserError::BotTask);
+            }
+            let title = title.join(" ");
+            engine.rename_task(id, &title)?;
+            println!("{}", tf("cli.taskRenamed", &[("id", &id), ("title", &title.trim())]));
+            Ok(())
+        }
+        Some(Cmd::Report { status, summary, task }) => {
+            let mut engine = open_engine(paths)?;
+            let id = task_arg(&engine, &cwd, task)?;
+            let automation = engine.report_run(id, status.into(), &summary.join(" "))?;
+            let name = engine.state().automation(automation).map(|a| a.name.clone()).unwrap_or_default();
+            println!("{}", tf("cli.reported", &[("name", &name)]));
+            Ok(())
+        }
         Some(Cmd::Close { task }) => {
             let engine = open_engine(paths)?;
             let id = TaskId(task);
@@ -828,6 +922,7 @@ fn automation(paths: Paths, cwd: &Path, cmd: AutomationCmd) -> Result<()> {
             }
         }
         AutomationCmd::Add { prompt, cron, project, here, no_project, agent, name } => {
+            refuse_bot(&engine, cwd)?;
             let task = if here {
                 Some(current_task(&engine, cwd).ok_or_else(|| Plain(t("cli.automationNotInTask")))?)
             } else {
@@ -855,7 +950,58 @@ fn automation(paths: Paths, cwd: &Path, cmd: AutomationCmd) -> Result<()> {
             );
             println!("  {}", t("automation.note"));
         }
+        AutomationCmd::Edit { id, cron, name, agent, prompt, project, no_project } => {
+            let a = engine.state().automation(AutomationId(id)).ok_or(UserError::AutomationNotFound)?.clone();
+            let project = match (project, no_project) {
+                (Some(p), _) => Some(known_project(&engine, p)?),
+                (None, true) => None,
+                (None, false) => {
+                    Some(a.project.clone()).filter(|p| engine.state().automations_project.as_ref() != Some(p))
+                }
+            };
+            let draft = duolo_engine::AutomationDraft {
+                name: name.unwrap_or(a.name),
+                project,
+                task: a.task,
+                prompt: prompt.unwrap_or(a.prompt),
+                agent: agent.map(AgentKind).or(a.agent),
+                base: a.base,
+                cron: cron.unwrap_or(a.cron),
+            };
+            engine.update_automation(AutomationId(id), draft)?;
+            let next = engine.state().automation(AutomationId(id)).and_then(|a| a.next_run_at);
+            println!("{}", tf("cli.automationEdited", &[("id", &id), ("when", &when(next))]));
+        }
+        AutomationCmd::Show { id, json } => {
+            let a = engine.state().automation(AutomationId(id)).ok_or(UserError::AutomationNotFound)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&status::automation_json(a))?);
+                return Ok(());
+            }
+            println!("#{} {}  ·  {}", a.id.0, a.name, a.cron);
+            println!(
+                "  {}",
+                if a.enabled {
+                    tf("automation.next", &[("when", &when(a.next_run_at))])
+                } else {
+                    t("automation.paused")
+                }
+            );
+            println!("  {}", a.prompt);
+            for run in a.runs.iter().rev() {
+                let at = duolo_engine::automation::local_time(run.scheduled_for);
+                let what = match &run.result {
+                    Some(r) => t(&format!("automation.result.{}", r.status.code())),
+                    None => run_text(&run.outcome),
+                };
+                println!("  {at}  {what}");
+                if let Some(summary) = run.result.as_ref().map(|r| r.summary.trim()).filter(|s| !s.is_empty()) {
+                    println!("      {}", summary.replace('\n', "\n      "));
+                }
+            }
+        }
         AutomationCmd::Rm { id } => {
+            refuse_bot(&engine, cwd)?;
             engine.remove_automation(AutomationId(id))?;
             println!("{}", tf("cli.automationRemoved", &[("id", &id)]));
         }
@@ -874,6 +1020,14 @@ fn automation(paths: Paths, cwd: &Path, cmd: AutomationCmd) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// 调度 bot 新建、删除定时任务要放进方案等你批准，不直接改。
+fn refuse_bot(engine: &Engine, cwd: &Path) -> Result<()> {
+    match current_task(engine, cwd) {
+        Some(task) if engine.is_bot(task) => bail!(UserError::BotProposesAutomations),
+        _ => Ok(()),
+    }
 }
 
 /// 一次执行的结果，用和桌面应用一样的说法。

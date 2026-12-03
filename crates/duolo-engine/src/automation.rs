@@ -9,6 +9,10 @@
 //! 由桌面应用下一次检查时执行。应用没开的时候不执行；重新打开后，错过不超过宽限期
 //! （`missed_grace_minutes`，默认 12 小时）的补跑一次，更早的记为错过。同一个定时任务上一次建的任务
 //! 还在干活时，这次跳过，不排队。
+//!
+//! 结果：建的任务标题是"定时任务名 · 月-日 时:分"，Agent 做完时用 `duolo report` 报告结果（[`report_instructions`]），
+//! 没报告的由桌面应用在任务停下来时按状态记（[`Engine::follow_up_automations`]）。发现问题、没做成、等你处理的
+//! 马上告诉调度 bot；正常的只进每天的汇总（[`send_digest`]，默认早上 9 点），由 bot 写成一段总结给你。
 
 use std::path::Path;
 use std::str::FromStr;
@@ -18,10 +22,10 @@ use std::time::Duration;
 use anyhow::Result;
 use chrono::{DateTime, Local, TimeZone, Utc};
 use croner::Cron;
-use duolo_core::text::{derive_title, now_secs};
+use duolo_core::text::{derive_title, now_secs, truncate_chars};
 use duolo_core::{
-    AgentKind, Automation, AutomationId, AutomationRun, Permission, ProjectId, RunOutcome, RunTrigger, State, TaskId,
-    UserError,
+    t, tf, AgentKind, Automation, AutomationId, AutomationRun, Permission, ProjectId, RunOutcome, RunResult, RunStatus,
+    RunTrigger, Settings, State, TaskId, UserError,
 };
 
 use crate::engine::{Engine, TaskOptions};
@@ -32,6 +36,13 @@ pub const CHECK_EVERY: Duration = Duration::from_secs(30);
 
 /// 专门放"不针对哪个项目"的定时任务的文件夹，在 `~/DuoloProjects` 里。
 pub const AUTOMATIONS_FOLDER: &str = "Automations";
+
+/// Agent 没报告时，记下它最后一句话的前多少个字当总结。
+const SUMMARY_CHARS: usize = 800;
+/// 每天的汇总里，每次执行的总结带前多少个字（bot 要细节可以自己去看任务）。
+const DIGEST_SUMMARY_CHARS: usize = 300;
+/// 没设置过时几点汇总。
+const DEFAULT_DIGEST_HOUR: u8 = 9;
 
 /// 一直停在"正在建任务"超过这么久（应用在建任务时退出了），记为中断。
 const STALE_STARTING_SECS: u64 = 10 * 60;
@@ -88,6 +99,22 @@ fn latest_in<Tz: TimeZone>(cron: &Cron, now: u64, tz: &Tz) -> Option<u64> {
 /// 按这台电脑的时区，`after` 之后下一次的时间。
 pub fn next_run(expr: &str, after: u64) -> Option<u64> {
     next_in(&parse_cron(expr).ok()?, after, &Local)
+}
+
+/// 这台电脑时区的"月-日 时:分"，定时任务建的任务标题用。
+fn short_time(secs: u64) -> String {
+    local_time(secs).get(5..).unwrap_or_default().to_string()
+}
+
+/// 告诉定时任务建的 Agent 没人在旁边看着、做完时用 `duolo report` 报告结果。写给模型看的，用英文。
+pub(crate) fn report_instructions(name: &str, language: &str) -> String {
+    format!(
+        "This was started by the Duolo automation \"{name}\", and nobody is watching it live. When you have \
+         finished, run `duolo report <ok|attention|failed> \"<summary>\"`: ok when all is well and nothing needs the \
+         user, attention when you found something the user should look at or decide, failed when you could not do \
+         the job. Write the summary in {language}, in a few lines: what you did or checked, what you found, and what \
+         the user needs to do, if anything."
+    )
 }
 
 /// 这台电脑时区的"年-月-日 时:分"，命令行显示用。
@@ -166,6 +193,7 @@ fn claim<Tz: TimeZone>(state: &mut State, now: u64, tz: &Tz, busy: &[AutomationI
             at: now,
             trigger: plan.trigger,
             outcome,
+            result: None,
         });
     }
     launches
@@ -175,7 +203,8 @@ fn lock(engine: &Mutex<Engine>) -> MutexGuard<'_, Engine> {
     engine.lock().unwrap_or_else(|p| p.into_inner())
 }
 
-/// 执行到点的定时任务，返回新建的任务。桌面应用定期调用；建任务要几秒，不拿着锁做。
+/// 执行到点的定时任务，返回新建的任务；到了汇总的时间顺便汇总（[`send_digest`]）。桌面应用定期调用；
+/// 建任务要几秒，不拿着锁做。
 pub fn run_due(engine: &Mutex<Engine>) -> Vec<TaskId> {
     let launches = {
         let mut engine = lock(engine);
@@ -220,6 +249,7 @@ pub fn run_due(engine: &Mutex<Engine>) -> Vec<TaskId> {
         }
         started.extend(result.ok());
     }
+    send_digest(engine);
     started
 }
 
@@ -228,11 +258,15 @@ pub fn run_due(engine: &Mutex<Engine>) -> Vec<TaskId> {
 fn launch_one(engine: &Mutex<Engine>, launch: &Launch) -> Result<TaskId> {
     let automation = &launch.automation;
     if let Some(task) = automation.task {
-        lock(engine).send_message(task, &automation.prompt)?;
+        // 已有的任务启动时没带定时任务的说明，报告结果的要求跟着需求一起发过去。
+        let mut engine = lock(engine);
+        let report = report_instructions(&automation.name, engine.reply_language());
+        engine.send_message(task, &format!("{}\n\n{report}", automation.prompt))?;
         return Ok(task);
     }
-    // 定时任务没人守着回答，什么都不问。
+    // 定时任务没人守着回答，什么都不问。标题带上时间，一个定时任务建的一串任务分得清是哪一次。
     let opts = TaskOptions {
+        title: Some(format!("{} · {}", automation.name, short_time(launch.scheduled_for))),
         writer: automation.agent.clone(),
         base: automation.base.clone(),
         permission: Some(Permission::Full),
@@ -295,7 +329,7 @@ impl Engine {
     }
 
     /// 检查填的内容，补上默认的名字，定下在哪个项目。
-    fn check_draft(&mut self, draft: &AutomationDraft) -> Result<(String, Cron, ProjectId)> {
+    pub(crate) fn check_draft(&mut self, draft: &AutomationDraft) -> Result<(String, Cron, ProjectId)> {
         if let Some(agent) = &draft.agent {
             self.agents.get(agent)?;
         }
@@ -390,6 +424,191 @@ impl Engine {
             state.automation_mut(id).ok_or(UserError::AutomationNotFound)?.run_requested = true;
             Ok(())
         })
+    }
+}
+
+/// 定时任务的一次执行在状态里的位置：哪个定时任务、它的第几条执行记录。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct RunRef {
+    pub automation: AutomationId,
+    /// 执行记录在 `runs` 里的位置（锁外拿到的，写之前按 `at` 再认一次）。
+    pub at: u64,
+}
+
+/// 这个任务是哪个定时任务哪一次建的（发进已有任务的：最近一次发给它的）。
+fn run_of(state: &State, task: TaskId) -> Option<(RunRef, &AutomationRun)> {
+    state
+        .automations
+        .iter()
+        .flat_map(|a| a.runs.iter().map(move |r| (a.id, r)))
+        .filter(|(_, r)| r.outcome == RunOutcome::Started { task })
+        .max_by_key(|(_, r)| r.at)
+        .map(|(automation, run)| (RunRef { automation, at: run.at }, run))
+}
+
+/// 把结果记到这次执行上。
+fn set_result(state: &mut State, run: RunRef, result: RunResult) {
+    if let Some(r) = state.automation_mut(run.automation).and_then(|a| a.runs.iter_mut().find(|r| r.at == run.at)) {
+        r.result = Some(result);
+    }
+}
+
+/// 一次执行现在怎么样，给 bot 看的一句话：有结果的说结果，没有的说执行到哪了。
+fn run_status_text(run: &AutomationRun) -> String {
+    match (&run.result, &run.outcome) {
+        (Some(result), _) => t(&format!("automation.result.{}", result.status.code())),
+        (None, RunOutcome::Started { .. } | RunOutcome::Starting) => t("automation.result.running"),
+        (None, RunOutcome::Skipped { reason }) => t(&format!("automation.skip.{reason}")),
+        (None, RunOutcome::Failed { .. }) => t("automation.runFailedUnknown"),
+    }
+}
+
+/// 该汇总了吗：到了今天（按 `tz`）的 `hour` 点、上次汇总（`last`）在那之前时为 true。
+fn digest_due<Tz: TimeZone>(last: u64, now: u64, hour: u8, tz: &Tz) -> bool {
+    let target = DateTime::<Utc>::from_timestamp(i64::try_from(now).unwrap_or(i64::MAX), 0)
+        .map(|local| local.with_timezone(tz).date_naive())
+        .and_then(|day| day.and_hms_opt(u32::from(hour.min(23)), 0, 0))
+        .and_then(|at| tz.from_local_datetime(&at).earliest())
+        .and_then(|at| u64::try_from(at.timestamp()).ok());
+    target.is_some_and(|target| now >= target && last < target)
+}
+
+/// 汇总里的每一行：`since` 之后（不含）开始的每次执行。
+fn digest_lines(state: &State, since: u64) -> Vec<String> {
+    let mut runs: Vec<(&Automation, &AutomationRun)> = state
+        .automations
+        .iter()
+        .flat_map(|a| a.runs.iter().map(move |r| (a, r)))
+        .filter(|(_, r)| r.at > since && r.outcome != RunOutcome::Starting)
+        .collect();
+    runs.sort_by_key(|(_, r)| r.scheduled_for);
+    runs.into_iter()
+        .map(|(a, r)| {
+            let task = match r.outcome {
+                RunOutcome::Started { task } => format!(" #{task}"),
+                _ => String::new(),
+            };
+            let summary = r.result.as_ref().map(|x| truncate_chars(x.summary.trim(), DIGEST_SUMMARY_CHARS));
+            let mut line = tf(
+                "bot.digestLine",
+                &[
+                    ("name", &a.name),
+                    ("when", &short_time(r.scheduled_for)),
+                    ("task", &task),
+                    ("status", &run_status_text(r)),
+                ],
+            );
+            if let Some(summary) = summary.filter(|s| !s.is_empty()) {
+                line.push_str("\n  ");
+                line.push_str(&summary.replace('\n', "\n  "));
+            }
+            line
+        })
+        .collect()
+}
+
+/// 每天到点（设置里的 `automation_digest_hour`，没设置过时 9 点）把上次汇总以来定时任务的执行发给 bot，
+/// 由它写成一段总结。这段时间没有执行的不打扰 bot。桌面应用检查定时任务时顺便调用。
+pub fn send_digest(engine: &Mutex<Engine>) {
+    let mut engine = lock(engine);
+    let hour = Settings::load(&engine.paths().settings_file())
+        .unwrap_or_default()
+        .automation_digest_hour
+        .unwrap_or(DEFAULT_DIGEST_HOUR);
+    let now = now_secs();
+    let lines = engine.update(|state| match state.automation_digest_at {
+        // 第一次：从现在开始算，下一次到点再汇总。
+        None => {
+            state.automation_digest_at = Some(now);
+            Ok(None)
+        }
+        Some(since) if digest_due(since, now, hour, &Local) => {
+            state.automation_digest_at = Some(now);
+            Ok(Some(digest_lines(state, since)))
+        }
+        Some(_) => Ok(None),
+    });
+    match lines {
+        Ok(Some(lines)) if !lines.is_empty() => {
+            let note = tf("bot.automationDigest", &[("count", &lines.len()), ("runs", &lines.join("\n"))]);
+            engine.tell_bot_later(&note);
+        }
+        Ok(_) => {}
+        Err(err) => eprintln!("automation digest: {err:#}"),
+    }
+}
+
+impl Engine {
+    /// Agent 报告定时任务这次执行的结果（`duolo report`）。发现问题、没做成的马上告诉 bot。
+    pub fn report_run(&mut self, task: TaskId, status: RunStatus, summary: &str) -> Result<AutomationId> {
+        let (run, name) = {
+            let (run, _) = run_of(self.state(), task).ok_or(UserError::NotAutomationRun)?;
+            let name = self.state().automation(run.automation).map(|a| a.name.clone()).unwrap_or_default();
+            (run, name)
+        };
+        let result = RunResult { status, summary: summary.trim().to_string(), at: now_secs(), reported: true };
+        self.update(|state| {
+            set_result(state, run, result.clone());
+            Ok(())
+        })?;
+        if status.urgent() {
+            self.tell_bot_about_run(&name, task, &result);
+        }
+        Ok(run.automation)
+    }
+
+    /// 这个任务有没有在等结果的定时任务执行：还没有结果，或者 Duolo 替它记了"等你处理"（答完会接着做）。
+    pub(crate) fn awaits_run_result(&self, task: TaskId) -> bool {
+        run_of(self.state(), task).is_some_and(|(_, run)| match &run.result {
+            None => true,
+            Some(r) => !r.reported && r.status == RunStatus::Waiting,
+        })
+    }
+
+    /// 定时任务建的任务这一轮停下来了，Agent 没有报告结果：按停下来时的状态记，最后一句话（等你处理的：问题）
+    /// 当总结。等你处理、出错的马上告诉 bot；做完的只进每天的汇总。
+    pub(crate) fn follow_up_automations(&mut self) {
+        for (key, code) in std::mem::take(&mut self.live.run_stops) {
+            if self.writer_key(key.task).ok() != Some(key) || !self.awaits_run_result(key.task) {
+                continue;
+            }
+            let Some((run, _)) = run_of(self.state(), key.task) else { continue };
+            let digest = self.digest(key.task);
+            // 需求还没送到就停下来了（Agent 刚启动，先空闲一下才接需求）：不算这一轮做完。
+            if matches!(code, "idle" | "exited") && digest.user_at < run.at * 1000 {
+                continue;
+            }
+            let (status, summary) = match code {
+                "needs_input" => (RunStatus::Waiting, crate::dispatch::prompt_text(&digest)),
+                "idle" => (RunStatus::Ok, truncate_chars(digest.last.trim(), SUMMARY_CHARS)),
+                _ => (RunStatus::Failed, truncate_chars(digest.last.trim(), SUMMARY_CHARS)),
+            };
+            let result = RunResult { status, summary, at: now_secs(), reported: false };
+            let name = self.state().automation(run.automation).map(|a| a.name.clone()).unwrap_or_default();
+            if let Err(err) = self.update(|state| {
+                set_result(state, run, result.clone());
+                Ok(())
+            }) {
+                eprintln!("automation {}: {err:#}", run.automation);
+                continue;
+            }
+            if status.urgent() {
+                self.tell_bot_about_run(&name, key.task, &result);
+            }
+        }
+    }
+
+    fn tell_bot_about_run(&mut self, name: &str, task: TaskId, result: &RunResult) {
+        let note = tf(
+            "bot.automationResult",
+            &[
+                ("name", &name),
+                ("task", &task),
+                ("status", &t(&format!("automation.result.{}", result.status.code()))),
+                ("summary", &result.summary),
+            ],
+        );
+        self.tell_bot_later(&note);
     }
 }
 
@@ -506,7 +725,13 @@ mod tests {
         let mut a = automation("@hourly", 0);
         for i in 0..(Automation::KEEP_RUNS as u64 + 5) {
             let outcome = RunOutcome::Skipped { reason: skip::BUSY.into() };
-            a.push_run(AutomationRun { scheduled_for: i, at: i, trigger: RunTrigger::Scheduled, outcome });
+            a.push_run(AutomationRun {
+                scheduled_for: i,
+                at: i,
+                trigger: RunTrigger::Scheduled,
+                outcome,
+                result: None,
+            });
         }
         assert_eq!(a.runs.len(), Automation::KEEP_RUNS);
         assert_eq!(a.runs[0].scheduled_for, 5);
@@ -551,6 +776,8 @@ mod tests {
             let mut guard = lock(&engine);
             let task = guard.state().task(started[0]).unwrap().clone();
             assert_eq!((task.automation, task.prompt.as_str()), (Some(id), "Fix flaky tests"));
+            assert!(task.title.starts_with("Fix flaky tests · "), "标题带上时间：{}", task.title);
+            assert!(guard.instructions(task.id).is_none_or(|i| i.contains("duolo report")));
             assert_eq!(task.permission, Some(Permission::Full), "定时任务没人回答，都不问");
             let automation = guard.state().automation(id).unwrap();
             assert!(!automation.run_requested);
@@ -584,6 +811,41 @@ mod tests {
         let run = guard.state().automation(in_task).unwrap().runs.last().unwrap();
         assert_eq!(run.outcome, RunOutcome::Started { task: existing });
         guard.shutdown();
+    }
+
+    #[test]
+    fn digest_once_a_day_after_the_hour() {
+        let nine = at(2026, 12, 3, 9, 0);
+        assert!(!digest_due(at(2026, 12, 2, 9, 1), at(2026, 12, 3, 8, 59), 9, &tz()), "还没到点");
+        assert!(digest_due(at(2026, 12, 2, 9, 1), nine, 9, &tz()));
+        assert!(digest_due(at(2026, 12, 1, 9, 0), at(2026, 12, 3, 15, 0), 9, &tz()), "电脑睡了一上午，醒来补发");
+        assert!(!digest_due(nine + 30, at(2026, 12, 3, 23, 0), 9, &tz()), "今天发过了");
+        assert!(digest_due(at(2026, 12, 3, 9, 0), at(2026, 12, 3, 18, 0), 18, &tz()), "改成晚上 6 点");
+    }
+
+    #[test]
+    fn digest_lists_runs_since_the_last_one() {
+        let mut state = State::default();
+        let mut a = automation("0 9 * * *", 0);
+        let run = |at: u64, outcome: RunOutcome, result: Option<RunResult>| AutomationRun {
+            scheduled_for: at,
+            at,
+            trigger: RunTrigger::Scheduled,
+            outcome,
+            result,
+        };
+        let ok = RunResult { status: RunStatus::Ok, summary: "No flaky tests\ntoday".into(), at: 0, reported: true };
+        a.push_run(run(100, RunOutcome::Started { task: TaskId(7) }, None));
+        a.push_run(run(200, RunOutcome::Started { task: TaskId(8) }, Some(ok)));
+        a.push_run(run(300, RunOutcome::Skipped { reason: skip::BUSY.into() }, None));
+        a.push_run(run(400, RunOutcome::Starting, None));
+        state.automations.push(a);
+        let lines = digest_lines(&state, 100);
+        assert_eq!(lines.len(), 2, "上次之前的、正在建任务的不算：{lines:?}");
+        assert!(lines[0].contains("Nightly") && lines[0].contains("#8"), "{}", lines[0]);
+        assert!(lines[0].contains(&t("automation.result.ok")));
+        assert!(lines[0].ends_with("No flaky tests\n  today"), "总结缩进在下面：{}", lines[0]);
+        assert!(lines[1].contains(&t("automation.skip.busy")));
     }
 
     /// 不针对哪个项目的定时任务：第一次用时建专门的项目，之后接着用；被移除了再用时重新加回来。

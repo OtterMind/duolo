@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 
 use duolo_core::text::truncate_chars;
 use duolo_core::wire::{
-    AgentOption, DiffOverview, FindingOverview, Notice, Overview, PlanItemOverview, PlanOverview, ProjectOverview,
-    PromptOverview, ReviewOverview, TaskOverview, TaskState, VoiceOverview,
+    AgentOption, DiffOverview, FindingOverview, Notice, Overview, PlanAutomationOverview, PlanItemOverview,
+    PlanOverview, ProjectOverview, PromptOverview, ReviewOverview, TaskOverview, TaskState, VoiceOverview,
 };
 use duolo_core::{AgentKind, AgentRole, Command, CommandResult, TaskEvent, TaskId};
 use duolo_engine::Engine;
@@ -182,6 +182,7 @@ impl AppHost {
                     seq: digest.seq,
                     // 认不出要选什么时，手机照着画面按键回答。
                     screen: (task.state == TaskState::NeedsYou).then(|| engine.waiting_screen(id)).flatten(),
+                    automation: model.automation.and_then(|a| engine.state().automation(a)).map(|a| a.name.clone()),
                 });
             }
         }
@@ -224,6 +225,20 @@ impl AppHost {
                                 created: i.created.map(TaskId),
                                 prompt: proposed.then(|| truncate_chars(&i.prompt, PLAN_PROMPT_CHARS)),
                                 review_note: i.review_note.clone().filter(|_| proposed),
+                            })
+                            .collect(),
+                        automations: p
+                            .automations
+                            .iter()
+                            .map(|a| PlanAutomationOverview {
+                                remove: a.remove.is_some(),
+                                name: a.name.clone(),
+                                cron: a.cron.clone(),
+                                project: a.project.clone(),
+                                task: a.task.map(TaskId),
+                                next_runs: a.next_runs.iter().map(|s| s * 1000).collect(),
+                                prompt: proposed.then(|| truncate_chars(&a.prompt, PLAN_PROMPT_CHARS)),
+                                created: a.created,
                             })
                             .collect(),
                         agreement: p.agreement.clone(),

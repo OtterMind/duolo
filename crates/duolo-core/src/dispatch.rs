@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::model::{AgentKind, ProjectId, TaskId};
+use crate::model::{AgentKind, AutomationId, ProjectId, TaskId};
 
 /// 调度方案的编号，全局递增。
 pub type PlanId = u64;
@@ -19,6 +19,9 @@ pub struct Plan {
     /// Unix 毫秒，和对话事件的时间一样，界面按它把方案插进对话。
     pub created_at: u64,
     pub items: Vec<PlanItem>,
+    /// 新建、删除的定时任务：会在没人看着时反复运行，和任务一样等你批准。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub automations: Vec<PlanAutomation>,
     /// 几个任务之间先定好的接口（跨仓库、前后端），各自照着做。
     #[serde(default)]
     pub agreement: Option<String>,
@@ -60,6 +63,33 @@ pub struct PlanItem {
     /// 批准后建好（或接着做）的任务。
     #[serde(default)]
     pub created: Option<TaskId>,
+}
+
+/// 方案里的一个定时任务：`remove` 有值时删除它，否则新建一个。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlanAutomation {
+    /// 删除这个定时任务；这时其他字段不用填。
+    #[serde(default)]
+    pub remove: Option<AutomationId>,
+    #[serde(default)]
+    pub name: String,
+    /// 5 段的 cron，按这台电脑的时区。
+    #[serde(default)]
+    pub cron: String,
+    /// 每次交给 Agent 的需求。
+    #[serde(default)]
+    pub prompt: String,
+    /// 每次在哪个项目里新建任务；和 `task` 都不填时不针对哪个项目。
+    #[serde(default)]
+    pub project: Option<ProjectId>,
+    /// 每次发进这个任务接着对话。
+    #[serde(default)]
+    pub task: Option<TaskId>,
+    #[serde(default)]
+    pub agent: Option<AgentKind>,
+    /// 批准后建好的定时任务。
+    #[serde(default)]
+    pub created: Option<AutomationId>,
 }
 
 fn yes() -> bool {

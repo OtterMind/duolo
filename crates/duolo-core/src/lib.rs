@@ -22,14 +22,14 @@ pub mod wire;
 
 pub use account::Account;
 pub use config::{AgentOverride, Config, VoiceConfig};
-pub use dispatch::{Plan, PlanId, PlanItem, PlanStatus};
+pub use dispatch::{Plan, PlanAutomation, PlanId, PlanItem, PlanStatus};
 pub use error::UserError;
 pub use event::{screen_key, Command, CommandResult, EventKind, Speaker, TaskEvent};
 pub use i18n::{t, tf};
 pub use model::{
     AgentKey, AgentKind, AgentRole, AgentSpec, Automation, AutomationId, AutomationRun, Decision, Departure, Finding,
-    FindingReply, IssueRef, Permission, Project, ProjectId, Review, RunOutcome, RunTrigger, Severity, State, Surface,
-    Task, TaskId, Verdict,
+    FindingReply, IssueRef, Permission, Project, ProjectId, Review, RunOutcome, RunResult, RunStatus, RunTrigger,
+    Severity, State, Surface, Task, TaskId, Verdict,
 };
 pub use paths::Paths;
 pub use settings::Settings;

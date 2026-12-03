@@ -62,6 +62,8 @@ pub(crate) struct LiveState {
     pub(crate) dispatched: HashMap<TaskId, u64>,
     /// 派了活的任务从运行中停下来了：写代码的 Agent 和停下来时的状态码，等着告诉 bot。
     pub(crate) stopped: Vec<(AgentKey, &'static str)>,
+    /// 定时任务建的、还没有结果的任务从运行中停下来了（见 `crate::automation`）。
+    pub(crate) run_stops: Vec<(AgentKey, &'static str)>,
 }
 
 /// 任务事件的摘要：手机的列表要用的最后一句话、最后一条的编号和时间、在等你选的提示、改动统计。
@@ -138,6 +140,7 @@ impl LiveState {
             digests: HashMap::new(),
             dispatched: HashMap::new(),
             stopped: Vec::new(),
+            run_stops: Vec::new(),
         }
     }
 }
@@ -151,6 +154,7 @@ impl Engine {
         self.poll_chats();
         self.poll_agent_states();
         self.follow_up_dispatched();
+        self.follow_up_automations();
         self.poll_diffs();
         std::mem::take(&mut self.live.fresh)
     }
@@ -377,6 +381,9 @@ impl Engine {
                     let was = self.live.status.insert(key, code.to_string());
                     if was.as_deref() == Some("running") && self.live.dispatched.contains_key(&key.task) {
                         self.live.stopped.push((key, code));
+                    }
+                    if was.as_deref() == Some("running") && self.awaits_run_result(key.task) {
+                        self.live.run_stops.push((key, code));
                     }
                     self.live.status_since.insert(key, crate::events::now_millis());
                     self.record(key.task, EventKind::Status { agent: key.agent, status: code.into() });

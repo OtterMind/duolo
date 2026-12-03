@@ -73,10 +73,16 @@ impl Alerts {
     }
 
     /// 看一遍新快照，返回该提醒的变化（两个渠道共用，见 [`Alerts::show`]）。
+    /// 定时任务建的任务做完了不提醒：结果交给调度 bot，正常的进每天的汇总，有问题的 bot 会告诉你。
     pub fn observe(&self, snapshot: &Snapshot) -> Vec<Notice> {
         let states: Vec<(u64, TaskState)> = tasks(snapshot).map(|t| (t.id, t.state)).collect();
         let now = self.started.elapsed().as_millis() as u64;
-        self.watcher.lock().unwrap_or_else(|p| p.into_inner()).observe(now, &states)
+        let mut notices = self.watcher.lock().unwrap_or_else(|p| p.into_inner()).observe(now, &states);
+        notices.retain(|n| {
+            n.kind != NoticeKind::Done
+                || tasks(snapshot).find(|t| t.id == n.task).is_none_or(|t| t.automation.is_none())
+        });
+        notices
     }
 
     /// 电脑上的渠道：发系统通知（用户正在看这个任务、设置里关了这一类的不发），更新图标上的数字。

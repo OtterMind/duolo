@@ -109,12 +109,13 @@ Hermes 的 Agent 主循环、工具调度、审批，VS Code 的扩展宿主，�
 | `duolo-core`：模型、`state.json`、事件格式 | `duolo-agent/agents/*`（已经是插件）、`setup.rs` 里各家的安装和登录命令（执行它们的终端留在内核） |
 | `duolo-pty`、进程树、`Engine::submit` 的发消息队列 | `usage.rs`（额度）、`accounts.rs`（额度用完换账号） |
 | `Engine::update`、`ops.rs`、`events.rs`、`live.rs`、`status.rs` | `automation.rs` 定时任务（模板、连续失败暂停、自动归档、结果上报都是产品逻辑） |
-| `duolo-git` 里保存、关闭、合并的安全检查；`changes.rs` 的合并 | `dispatch.rs` Duolo Bot、`naming.rs` 起名、`issues.rs` |
+| `duolo-git` 里保存、关闭、合并的安全检查；改动的算法（`fork_point`、`changed_files`、`file_diff`）；合并和提 PR 的执行 | `dispatch.rs` Duolo Bot、`naming.rs` 起名、`issues.rs` |
+| | **改动面板**（`ChangesPanel.tsx`：文件列表、diff、按行留言、合并和 PR 的对话框），见下面「任务工具栏」 |
 | `permissions.rs`、凭据、`duolo-link` 远程控制的认证 | `notify.rs` 的提醒规则（发系统通知、手机推送的渠道留在内核） |
 | `review.rs` 里建只读副本的机制 | `review.rs` 的审阅规则；`database.rs`、`duolo-db`、`duolo-voice` |
 | `duolo-chat` 的 ACP（默认协议） | Claude、Codex 的聊天协议适配器 |
 | 界面骨架、主题变量、组件树渲染器、确认框和授权框 | 各个面板、浮层、侧边栏卡片、设置页的各项 |
-| `shells.rs`、`switch.rs`、`env.rs`、`updates.rs`（Duolo 自己的部分） | `updates.rs` 里各家 Agent 的新版本检查（npm），由 Agent 插件声明 |
+| `shells.rs` 里开 PTY、结束进程树的部分；`switch.rs`、`env.rs`、`updates.rs`（Duolo 自己的部分） | `updates.rs` 里各家 Agent 的新版本检查（npm），由 Agent 插件声明；**任务里的终端**（终端按钮、下方的终端面板、多个标签），见下面「任务工具栏」 |
 
 **工作区**是 Duolo 的看家本领，先不开放：建 worktree、保存、删除、合并都在内核里。
 等插件接口稳定了，再把"怎么建工作区"做成提供者（jj、Docker 容器、远程 SSH、云端沙箱），
@@ -159,7 +160,7 @@ duolo 命令 ┼─▶ 同一套协议（命令 + 事件 + 查询，JSON-RPC）�
 | | 第三方插件 | 内置插件 |
 |---|---|---|
 | 程序 | 单独的进程，JSON-RPC 走标准输入输出，用 `duolo_core::process` 启动、`ProcessTree` 结束 | 可以和内核在同一个进程里（Rust，性能好），但只能通过 `duolo-plugin-api` 调用，测试检查这一点；要拆出去随时能拆 |
-| 网页界面 | 单独来源（`duolo-plugin://<id>/`）的 iframe，CSP 限制联网 | 同样的槽位和接口；还没迁完的界面（例如 SQL 编辑器）暂时用桌面应用的代码 |
+| 网页界面 | 单独来源（`duolo-plugin://<id>/`）的 iframe，CSP 限制联网 | 同样的槽位和接口。复杂的界面（改动面板、SQL 编辑器）可以是编进桌面应用的 React 组件，但只能用注入给它的插件接口（和 SDK 同一套），不能 `import` `lib/api.ts`，构建时检查 |
 | 什么时候启动 | 学 VS Code 的激活事件：清单写明什么时候需要（打开某个面板、收到某个事件、定时唤醒），用到之前不启动 | 同左 |
 
 插件宿主**先放在桌面应用的进程里**，跑通加载、能力检查、单独的进程、钩子、定时唤醒。守护进程 `duolod` 放到后面做，
@@ -270,6 +271,7 @@ Linux 的 Landlock），但不能把还没有的保护写进文案。
 
 - ★ `commands`：⌘K 和命令行里都能运行的命令（`duolo <插件> <命令>`）。
 - ★ `panels`：任务旁边的面板，用组件树或网页做。
+- ★ `task_actions`、`task_menu`：终端上方工具栏的按钮、"更多"菜单里的项，见下面「任务工具栏」。
 - `task_badges`：任务列表和标题栏上的小标记，比如 CI 状态、预览链接。
 - `settings`：插件自己的设置项，在 Duolo 的设置页里统一显示。
 - ★ `widgets`：浮在 Duolo 上面的浮层，里面放什么都行，详见下面「个性化」一节。
@@ -289,6 +291,69 @@ Linux 的 Landlock），但不能把还没有的保护写进文案。
 - ★ `notifiers`：任务完成、等你确认时发到飞书、钉钉、企业微信、Slack、Telegram。
 - `connections`：账号登录由宿主做（OAuth 跳浏览器），插件只拿到令牌，自己不接触密码。
 - ★ `usage_sources`：查某家服务的额度和余额（Claude、Codex、DeepSeek、OpenRouter、Kimi、智谱），见「用量统计做成插件」。
+
+### 任务工具栏
+
+终端上方那一排按钮是最自然的插件位置：用户每次看任务都会看到它，按钮又是针对"这个任务"的。
+现在这一排全是写死的（`TaskView.tsx` 的 `<header>`）：Duolo Bot 归档、数据库、终端权限、终端 / 对话切换、审阅、改动、
+分屏、另开终端、放大、关闭分屏、"更多"菜单，每个按钮用一个 `if` 判断要不要显示。改成插件槽位：
+
+```toml
+[[contributes.task_actions]]
+id = "changes"
+icon = "file-diff"                     # 固定的一套图标（Lucide 的名字），或者插件自带的单色 SVG
+title = "%actions.changes%"            # 悬停提示，要翻译
+when = "!task.inPlace"                 # 什么时候显示，见下文
+group = "git"                          # agent / git / view / layout，同组的放在一起
+order = 20
+action = "panel:changes"               # command:<id> 运行命令；panel:<id> 打开或收起面板；widget:<id> 显示浮层
+shortcut = "⌘⇧D"
+
+[[contributes.task_menu]]              # "更多"菜单里的项，字段一样
+id = "open-in-editor"
+title = "%menu.openInEditor%"
+action = "command:open-in-editor"
+```
+
+- **`when` 是一个简单的条件表达式**（学 VS Code 的 when 子句），只能用任务和 Agent 的公开字段：
+  `task.inPlace`、`task.databases > 0`、`task.isBot`、`agent.surface == "terminal"`、`agent.role == "writer"`、`agent.chat`。
+  宿主自己算，**不用启动插件的程序**就能决定显示不显示，所以按钮多了也不拖慢。
+- **按钮的状态由插件更新**：数字角标（3 条审阅意见）、亮着还是暗着（面板开着）、转圈（审阅中）。插件调
+  `task_actions/set_state { task, action, badge, on, busy }`，宿主转给界面。
+- **用户说了算**：在工具栏上点右键，可以隐藏某个按钮、拖动调换顺序，记在 `settings.json`。按钮太多或者分屏时变窄，
+  放不下的自动收进"更多"菜单。
+- **内核留下的**：分屏、放大、关闭分屏这几个布局按钮，"更多"菜单的骨架，以及"关闭任务"（会删工作区，走内核的保存检查和确认框）。
+  其余的都改成内置插件，用同一个槽位：
+
+| 现在的按钮 | 变成 | 用到的接口 |
+|---|---|---|
+| 改动（diff） | 内置插件 `duolo.changes` | `git:read` 读改动和 diff；`agent:send` 把按行留言交回给 Agent；`git:write` 合并、提 PR |
+| 终端（另开一个 shell） | 内置插件 `duolo.terminal` | `terminal:open` 在任务目录里开终端 |
+| 审阅 | 内置插件 `duolo.review` | 审阅的事件、`StartReview` 命令、审阅意见 |
+| 数据库 | 数据库插件 | 按任务授权（见数据库一节） |
+| 归档（Duolo Bot） | Duolo Bot 插件 | `agent:send` |
+| 终端权限、终端 / 对话切换 | 跟着 Agent 插件走，按钮由宿主根据 Agent 插件的声明画 | |
+
+**改动做成插件**以后，别人可以做另一种看改动的方式，用户在工具栏上二选一或者两个都留：
+左右对照的 diff、按语法比较（difftastic）、按提交一条条看、让 AI 讲一遍改了什么、前端改动前后截图对比、
+把测试覆盖率标在 diff 上。拆的原则：
+
+- **算改动的算法留在内核**：`fork_point`、`changed_files`、`file_diff`。任务列表上的 +/− 统计、审阅、合并都要和面板里看到的一样，
+  不能每个插件算出不同的数。插件通过 `git:read` 拿结果。
+- **合并和提 PR 留在内核**：合并前那一串检查（未提交的改动、冲突、被忽略的文件）不能交给插件。插件发命令 `MergeTask`、`CreatePr`，
+  **确认框由内核弹**，写着要合并到哪、会建什么提交，插件画不了也改不了。要 `git:write` 能力。
+- **面板、按行留言、对话框做成插件**。
+
+**终端做成插件**的拆法一样：开 PTY、结束整棵进程树、任务关掉时一起结束，这些留在内核（`duolo-pty`、`proctree`）；
+"工具栏上一个按钮、下方一个终端面板、可以开好几个标签"是内置插件 `duolo.terminal`，通过 `terminal:open` 让内核在任务目录里开一个终端，
+画面由内核的终端组件画（和 Agent 的终端同一个）。有了这个接口，别的插件可以做：
+
+- 一键启动开发服务器，按钮上显示端口，点一下在浏览器里打开；
+- 跑测试的按钮，失败的测试数显示在角标上；
+- 连到这个项目的服务器（`ssh`）、看线上日志（`kubectl logs -f`）；
+- 把常用命令做成按钮（`make lint`、`docker compose up`）。
+
+插件开的终端只能往**自己开的**终端里写，碰不到 Agent 的终端（往 Agent 的终端里写等于替用户打字，那是 `agent:send`，而且要走 `Engine::submit`）。
 
 ### 插件自己定义扩展点
 
@@ -433,7 +498,10 @@ media = ["audio"]                    # 要放声音
 | `agent:read` | Agent 状态、对话记录（手机端看的那份） | 读状态 |
 | `agent:send` | 替用户给 Agent 发消息 | `Engine::submit`，不直接往终端粘贴、按回车 |
 | `terminal:read` | 读终端画面 | 只读 |
-| `git:read` | 改动、提交记录 | `duolo-git`，不在引擎的锁里做 |
+| `git:read` | 改动、diff、提交记录 | `duolo-git`，和任务列表的统计同一个算法；不在引擎的锁里做 |
+| `git:write` | 合并进基准分支、提 PR | 内核的命令，内核先做检查、弹确认框 |
+| `terminal:open` | 在任务目录里开终端、往自己开的终端里写 | 内核开 PTY，任务关掉时一起结束；碰不到 Agent 的终端 |
+| `ui:actions` | 更新自己的工具栏按钮的角标和状态 | 宿主转给界面 |
 | `notify` | 系统通知 | 宿主 |
 | `schedule` | 按 cron 定时唤醒 | 内核在锁里领取，同一次只唤醒一次（见「什么放内核」里的定时任务） |
 | `credentials:<来源>` | 用某个 Agent 或服务的登录凭据查东西 | **插件拿不到凭据**：宿主读凭据、发请求，只发到声明过的域名，插件只拿到结果 |
@@ -569,13 +637,16 @@ minutes = 300
 
 ## 分几步做
 
+P0 的细化方案见 [plugin-p0.md](plugin-p0.md)。
+
 | 阶段 | 内容 | 做完的标志 |
 |---|---|---|
 | P0 地基 | `duolo-plugin-api`（从现有的 `Command`、事件、快照整理出来，只挪类型不改行为）；插件宿主放在桌面应用里：清单和校验、加载和停用、单独的进程、激活事件、能力授权和同意框；`commands`、旁观事件、少量拦截和改写钩子、`schedule`；安全模式、每个插件的日志；内核和内置插件互不引用的测试；插件自带语言包；TypeScript SDK；`duolo plugin new/dev/check` | 外面的人半小时内写出一个"任务完成发飞书"的插件 |
 | P0 外观 | 写死的颜色全部换成变量、公开变量表、`data-part` 名字；`themes`（推导、对比度检查、预览、浅色）、`terminal_themes`、`wallpapers`、`sounds`；VS Code 主题导入；手机端套用主题 | 不改 Duolo 代码就能做出一套浅色主题，桌面、终端、手机一起换 |
 | P1 用量 | 统一的用量格式、`usage_sources`、宿主替插件用凭据（`credentials:*`）、额度快用完 / 撞到上限 / 重置的事件；`usage.rs`、`accounts.rs` 迁成内置插件，左下角的显示改成默认的浮层 | 加一个 DeepSeek 余额只写一份声明；额度重置后排队的任务自动接着干 |
+| P1 工具栏和面板 | 工具栏按钮能打开面板（`panel:<id>`）、按钮的角标和状态；终端旁边的面板槽位（网页和组件树）；`terminal:open`；内置插件 `duolo.terminal` | 一个第三方插件在工具栏上加"启动开发服务器"，点了在下方开终端跑 `npm run dev`，角标显示端口 |
 | P1 浮层 | `widgets`：网页浮层（单独来源、CSP、拖动、贴边、穿透、收起）、状态栏和侧边栏的固定位置、`media`、`agent:read`；确认框永远在上层 | 音乐播放器、2048、服务器监控三个示例插件能跑，游戏在 Agent 等你时会暂停 |
-| P2 迁移内置功能 | 按风险从低到高：`notify.rs` 的提醒规则 → `automation.rs`（用 `schedule`）→ `naming.rs` → `issues.rs`（变成 `task_sources`）→ 数据库（`mcp_servers`、按任务授权、任务令牌、`secrets`）→ `duolo-voice` → `dispatch.rs` Duolo Bot → `review.rs` 的审阅规则 | 每迁一个，去掉它 Duolo 照常运行、装回来功能不变；内核的代码里少一块 |
+| P2 迁移内置功能 | 按风险从低到高：`notify.rs` 的提醒规则 → `automation.rs`（用 `schedule`）→ `naming.rs` → `issues.rs`（变成 `task_sources`）→ 改动面板（`duolo.changes`，加上 `git:read`、`git:write` 和内核的合并确认框）→ 数据库（`mcp_servers`、按任务授权、任务令牌、`secrets`）→ `duolo-voice` → `dispatch.rs` Duolo Bot → `review.rs` 的审阅规则 | 每迁一个，去掉它 Duolo 照常运行、装回来功能不变；内核的代码里少一块 |
 | P3 生态 | 第三方的 `task_sources`、`notifiers`；`panels`（组件树，桌面和手机）；从 git 安装、扫描、未审核默认停用、升级时重新同意、`duolo://` 安装链接；认现成的格式（`SKILL.md`、`mcp.json`、iTerm2 配色）；Agent 插件补齐会话记录、钩子、信任的写法 | 有 5 个以上外部插件，官方写一半 |
 | P4 市场和守护进程 | 官方目录和插件页（主题、浮层单独一栏，带截图和预览）、吊销名单、网页面板、`reviewers`、`bot_tools`、插件自己定义扩展点（数据库驱动）、`styles`、`icon_themes`、配置包分享；守护进程 `duolod`（宿主整个搬过去）；工作区提供者 | 有人给别人的插件写扩展；有人分享自己的整套配置 |
 

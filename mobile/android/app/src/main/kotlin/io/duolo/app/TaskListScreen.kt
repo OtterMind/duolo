@@ -285,12 +285,13 @@ private fun TaskRowView(row: TaskRow, showProject: Boolean, onClick: () -> Unit)
     // 第二行：分支（去掉 Duolo 加的前缀）；直接在项目文件夹里运行的没有分支，写状态。
     val branch = row.task.branch.removePrefix("duolo/").ifEmpty { style.label }
     val diff = row.task.diff?.takeIf { it.files > 0 }
-    // 和电脑侧边栏一样：左边写代码的模型图标，中间两行（名字；分支和改了多少），右边状态。
+    // 和电脑侧边栏一样：左边两行（写代码的模型图标和名字；分支和改了多少），右边状态。
+    // 模型图标放在名字前面、和名字一样高，两行文字都顶到左边，不单独占一列。
     Column(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp).semantics(mergeDescendants = true) {}) {
         Row(Modifier.padding(vertical = 12.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-            Box(Modifier.width(24.dp), Alignment.Center) { AgentMark(row.task.writer, 22.dp) }
             Column(Modifier.weight(1f), Arrangement.spacedBy(3.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    AgentMark(row.task.writer, 15.dp)
                     Label(model.title(row.task), Modifier.weight(1f, fill = false), weight = FontWeight.SemiBold, maxLines = 1)
                     if (tag.isNotEmpty()) RepoTag(tag)
                 }
@@ -307,7 +308,7 @@ private fun TaskRowView(row: TaskRow, showProject: Boolean, onClick: () -> Unit)
             }
             StatusBadge(style, 18.dp)
         }
-        HorizontalDivider(Modifier.padding(start = 36.dp), color = palette.line)
+        HorizontalDivider(color = palette.line)
     }
 }
 
@@ -320,16 +321,16 @@ private fun PendingRow(item: OutboxItem) {
     val failed = item.state == OutboxItem.State.failed
     val color = if (failed) palette.bad else palette.gray
     Row(
-        Modifier.fillMaxWidth().clickable(failed) { model.retry(item) }.padding(start = 16.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
-        Arrangement.spacedBy(14.dp),
+        Modifier.fillMaxWidth().clickable(failed) { model.retry(item) }.padding(start = 16.dp, top = 12.dp, bottom = 12.dp, end = 4.dp),
+        Arrangement.spacedBy(12.dp),
         Alignment.CenterVertically,
     ) {
-        // 和任务行一样：左边的方块占两行（这里是时钟），右边名字和状态。
-        Box(Modifier.size(40.dp).clip(RoundedCornerShape(11.dp)).background(color.copy(alpha = 0.13f)), Alignment.Center) {
-            Icon(R.drawable.ic_clock, tint = color)
-        }
-        Column(Modifier.weight(1f), Arrangement.spacedBy(4.dp)) {
-            Label(command.prompt, weight = FontWeight.SemiBold, maxLines = 1)
+        // 和任务行一样：名字前面一个小图标（这里是时钟），第二行是状态。
+        Column(Modifier.weight(1f), Arrangement.spacedBy(3.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(R.drawable.ic_clock, size = 15.dp, tint = color)
+                Label(command.prompt, weight = FontWeight.SemiBold, maxLines = 1)
+            }
             Label(
                 if (failed) t.error(item.error ?: "internal") else t("mobile.pending"), size = 14.sp,
                 color = if (failed) palette.bad else palette.muted,

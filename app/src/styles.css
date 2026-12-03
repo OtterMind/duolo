@@ -334,9 +334,9 @@ body.is-resizing * {
 .side-project .task-row {
   padding-left: 4px;
 }
-/* 另开的终端和任务名字对齐：缩进 4 + 模型图标 18 + 间距 10。 */
+/* 另开的终端和任务名字对齐：缩进 4 + 模型图标 12 + 间距 6。 */
 .side-project .task-row.shell-row {
-  padding-left: 32px;
+  padding-left: 22px;
 }
 .task-row:hover {
   background: var(--hover);
@@ -350,7 +350,7 @@ body.is-resizing * {
 .task-row.is-current {
   background: var(--active);
 }
-/* 任务：左边模型图标，中间两行（名字；分支和改了多少），右边状态（手机端一样）。 */
+/* 任务：左边两行（模型图标和名字；分支和改了多少），右边状态（手机端一样）。 */
 .task-row:not(.shell-row) {
   flex-direction: row;
   align-items: center;
@@ -358,10 +358,9 @@ body.is-resizing * {
   padding-top: 6px;
   padding-bottom: 6px;
 }
-/* 图标不要底块，只占一个固定宽度，名字都对齐。 */
+/* 模型图标放在名字前面，和名字一样高，不要底块。 */
 .task-agent {
   flex: none;
-  width: 18px;
   display: inline-flex;
   align-items: center;
   justify-content: center;

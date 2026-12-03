@@ -273,11 +273,12 @@ struct TaskRowView: View {
 
     var body: some View {
         let style = StatusStyle(row.state, model.t)
-        // 和电脑侧边栏一样：左边写代码的模型图标，中间两行（名字；分支和改了多少），右边状态。
+        // 和电脑侧边栏一样：左边两行（写代码的模型图标和名字；分支和改了多少），右边状态。
+        // 模型图标放在名字前面、和名字一样高，两行文字都顶到左边，不单独占一列。
         HStack(spacing: 12) {
-            AgentMark(agent: row.task.writer, size: 22).frame(width: 24)
             VStack(alignment: .leading, spacing: 3) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                HStack(spacing: 6) {
+                    AgentMark(agent: row.task.writer, size: 15)
                     Text(model.title(row.task)).font(.app(16, .semibold)).lineLimit(1)
                     if !tag.isEmpty { RepoTag(name: tag) }
                 }
@@ -294,7 +295,7 @@ struct TaskRowView: View {
             StatusBadge(style: style, size: 18)
         }
         .padding(.vertical, 12)
-        .overlay(alignment: .bottom) { Palette.line.frame(height: 1).padding(.leading, 36) }
+        .overlay(alignment: .bottom) { Palette.line.frame(height: 1) }
         .padding(.horizontal, 16)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
@@ -310,12 +311,13 @@ struct PendingRow: View {
         if case .createTask(_, let prompt, _, _, _) = item.command {
             let t = model.t
             let failed = item.state == .failed
-            // 和任务行一样：左边的方块占两行（这里是时钟），右边名字和状态。
+            // 和任务行一样：名字前面一个小图标（这里是时钟），第二行是状态。
             HStack(spacing: 12) {
-                Icon("clock").foregroundStyle(failed ? Palette.bad : Palette.gray).frame(width: 40, height: 40)
-                    .background((failed ? Palette.bad : Palette.gray).opacity(0.13), in: .rect(cornerRadius: 11))
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(prompt).font(.app(16, .semibold)).lineLimit(1)
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                        Icon("clock", size: 15).foregroundStyle(failed ? Palette.bad : Palette.gray)
+                        Text(prompt).font(.app(16, .semibold)).lineLimit(1)
+                    }
                     Text(failed ? t.error(item.error ?? "internal") : t("mobile.pending"))
                         .font(.app(14, relativeTo: .subheadline)).foregroundStyle(failed ? Palette.bad : Palette.muted)
                 }
@@ -324,7 +326,7 @@ struct PendingRow: View {
                     IconButton(icon: "x", label: t("common.cancel")) { model.discard(item) }
                 }
             }
-            .padding(.horizontal, 16).padding(.vertical, 8)
+            .padding(.horizontal, 16).padding(.vertical, 12)
             .contentShape(Rectangle())
             .onTapGesture { if failed { model.retry(item) } }
         }

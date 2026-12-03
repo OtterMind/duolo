@@ -468,6 +468,7 @@
   "mobile.settings.system": "Как в системе",
   "mobile.settings.light": "Светлое",
   "mobile.settings.dark": "Тёмное",
+  "mobile.settings.followTheme": "Тема как на компьютере",
   "mobile.settings.disconnect": "Отключить этот компьютер",
   "mobile.settings.disconnectTitle": "Отключить {computer}?",
   "mobile.settings.disconnectBody": "Телефон забудет его задачи и сообщения. На компьютере ничего не изменится.",

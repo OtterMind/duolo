@@ -468,6 +468,7 @@
   "mobile.settings.system": "Theo hệ thống",
   "mobile.settings.light": "Sáng",
   "mobile.settings.dark": "Tối",
+  "mobile.settings.followTheme": "Dùng chủ đề của máy tính",
   "mobile.settings.disconnect": "Ngắt máy tính này",
   "mobile.settings.disconnectTitle": "Ngắt {computer}?",
   "mobile.settings.disconnectBody": "Điện thoại này sẽ quên các tác vụ và tin nhắn. Không có gì thay đổi trên máy tính.",

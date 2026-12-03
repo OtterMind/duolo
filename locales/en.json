@@ -468,6 +468,7 @@
   "mobile.settings.system": "Same as system",
   "mobile.settings.light": "Light",
   "mobile.settings.dark": "Dark",
+  "mobile.settings.followTheme": "Use the Computer's Theme",
   "mobile.settings.disconnect": "Disconnect This Computer",
   "mobile.settings.disconnectTitle": "Disconnect {computer}?",
   "mobile.settings.disconnectBody": "This phone forgets its tasks and messages. Nothing on your computer changes.",

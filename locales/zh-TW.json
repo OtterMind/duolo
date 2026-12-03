@@ -468,6 +468,7 @@
   "mobile.settings.system": "跟隨系統",
   "mobile.settings.light": "淺色",
   "mobile.settings.dark": "深色",
+  "mobile.settings.followTheme": "跟隨電腦的主題",
   "mobile.settings.disconnect": "中斷這台電腦",
   "mobile.settings.disconnectTitle": "中斷 {computer}？",
   "mobile.settings.disconnectBody": "這支手機會清除它的任務和訊息，電腦上的內容不受影響。",

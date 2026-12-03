@@ -15,6 +15,7 @@ import io.duolo.app.core.ServerApi
 import io.duolo.app.core.OkHttpTransport
 import io.duolo.app.core.OutboxItem
 import io.duolo.app.core.Overview
+import io.duolo.app.core.PhoneTheme
 import io.duolo.app.core.Pairing
 import io.duolo.app.core.PairingLink
 import io.duolo.app.core.ProjectOverview
@@ -115,6 +116,13 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
     /** `auto`、`light`、`dark`。 */
     var appearance by mutableStateOf(prefs.getString("appearance", "auto") ?: "auto")
         private set
+
+    /** Use the colors of the theme picked on the computer (on by default). */
+    var followTheme by mutableStateOf(prefs.getBoolean("followTheme", true))
+        private set
+
+    /** The theme colors the palette is drawn with. */
+    val themeColors: PhoneTheme.Colors? get() = PhoneTheme.colors(overview?.theme, followTheme)
     var t by mutableStateOf(localizer())
         private set
     private var project by mutableStateOf<String?>(null)
@@ -159,6 +167,11 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
     fun setAppearancePreference(value: String) {
         appearance = value
         prefs.edit { putString("appearance", value) }
+    }
+
+    fun setFollowThemePreference(value: Boolean) {
+        followTheme = value
+        prefs.edit { putBoolean("followTheme", value) }
     }
 
     /** 系统语言变了（应用重新建界面时调用）。 */

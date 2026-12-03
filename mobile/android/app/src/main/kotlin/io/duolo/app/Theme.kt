@@ -2,6 +2,7 @@ package io.duolo.app
 
 import io.duolo.app.core.AgentOption
 import io.duolo.app.core.Localizer
+import io.duolo.app.core.PhoneTheme
 import io.duolo.app.core.TaskRow
 import android.icu.text.DisplayContext
 import android.icu.text.MeasureFormat
@@ -68,7 +69,10 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-/** 颜色，浅色和深色成对。和 iOS 的 Theme.swift 一致。 */
+/**
+ * 颜色，浅色和深色成对。和 iOS 的 Theme.swift 一致。
+ * When the computer sends its theme (and the user follows it), the theme's color of the same name replaces the built-in one.
+ */
 @Immutable
 data class Palette(
     val bg: Color, val raised: Color, val bubble: Color, val button: Color, val text: Color, val muted: Color, val dim: Color, val line: Color,
@@ -79,8 +83,19 @@ data class Palette(
     val greenSoft: Color,
     /** 状态色，参照 GitHub（Primer）：浅色主题暗一档、深色主题亮一档；状态图标和状态文字用同一组，和电脑一致。 */
     val wait: Color, val bad: Color, val write: Color, val review: Color, val gray: Color,
+    val green: Color = Color(0xFF07C160),
 ) {
-    val green = Color(0xFF07C160)
+    /** This palette with the theme's colors (name → `0xRRGGBB`) in place of the built-in ones. */
+    fun with(colors: Map<String, Long>): Palette {
+        fun pick(name: String, color: Color) = colors[name]?.let { Color(0xFF000000 or it) } ?: color
+        return Palette(
+            bg = pick("bg", bg), raised = pick("raised", raised), bubble = pick("bubble", bubble), button = pick("button", button),
+            text = pick("text", text), muted = pick("muted", muted), dim = pick("dim", dim), line = pick("line", line),
+            onGreen = pick("onGreen", onGreen), greenText = pick("greenText", greenText), greenSoft = pick("greenSoft", greenSoft),
+            wait = pick("wait", wait), bad = pick("bad", bad), write = pick("write", write), review = pick("review", review),
+            gray = pick("gray", gray), green = pick("green", green),
+        )
+    }
 
     companion object {
         val Light = Palette(
@@ -110,13 +125,13 @@ private fun mona(weight: Int) = Font(R.font.mona_sans, FontWeight(weight), varia
 val MonaSans = FontFamily(mona(400), mona(500), mona(600))
 
 @Composable
-fun DuoloTheme(appearance: String, content: @Composable () -> Unit) {
+fun DuoloTheme(appearance: String, theme: PhoneTheme.Colors?, content: @Composable () -> Unit) {
     val dark = when (appearance) {
         "light" -> false
         "dark" -> true
         else -> isSystemInDarkTheme()
     }
-    val p = if (dark) Palette.Dark else Palette.Light
+    val p = if (dark) Palette.Dark.with(theme?.dark.orEmpty()) else Palette.Light.with(theme?.light.orEmpty())
     // Material 的弹窗、菜单也用同一套颜色。
     val scheme = (if (dark) darkColorScheme() else lightColorScheme()).copy(
         primary = p.greenText, onPrimary = p.onGreen, background = p.bg, onBackground = p.text, surface = p.bg, onSurface = p.text,

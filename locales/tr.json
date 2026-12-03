@@ -468,6 +468,7 @@
   "mobile.settings.system": "Sistemle aynı",
   "mobile.settings.light": "Açık",
   "mobile.settings.dark": "Koyu",
+  "mobile.settings.followTheme": "Bilgisayarın temasını kullan",
   "mobile.settings.disconnect": "Bu bilgisayarın bağlantısını kes",
   "mobile.settings.disconnectTitle": "{computer} bağlantısı kesilsin mi?",
   "mobile.settings.disconnectBody": "Bu telefon görevleri ve mesajları unutur. Bilgisayarınızda hiçbir şey değişmez.",

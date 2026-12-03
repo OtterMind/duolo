@@ -468,6 +468,7 @@
   "mobile.settings.system": "Comme le système",
   "mobile.settings.light": "Clair",
   "mobile.settings.dark": "Sombre",
+  "mobile.settings.followTheme": "Utiliser le thème de l'ordinateur",
   "mobile.settings.disconnect": "Déconnecter cet ordinateur",
   "mobile.settings.disconnectTitle": "Déconnecter {computer} ?",
   "mobile.settings.disconnectBody": "Ce téléphone oubliera ses tâches et ses messages. Rien ne change sur votre ordinateur.",

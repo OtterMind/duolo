@@ -468,6 +468,7 @@
   "mobile.settings.system": "Wie das System",
   "mobile.settings.light": "Hell",
   "mobile.settings.dark": "Dunkel",
+  "mobile.settings.followTheme": "Design des Computers verwenden",
   "mobile.settings.disconnect": "Diesen Computer trennen",
   "mobile.settings.disconnectTitle": "{computer} trennen?",
   "mobile.settings.disconnectBody": "Dieses Telefon vergisst seine Aufgaben und Nachrichten. Auf deinem Computer ändert sich nichts.",

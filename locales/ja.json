@@ -468,6 +468,7 @@
   "mobile.settings.system": "システムに合わせる",
   "mobile.settings.light": "ライト",
   "mobile.settings.dark": "ダーク",
+  "mobile.settings.followTheme": "パソコンのテーマに合わせる",
   "mobile.settings.disconnect": "このコンピュータとの接続を解除",
   "mobile.settings.disconnectTitle": "{computer} との接続を解除しますか？",
   "mobile.settings.disconnectBody": "このスマートフォンからタスクとメッセージが消去されます。コンピュータ側は変わりません。",

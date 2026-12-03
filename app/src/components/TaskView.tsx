@@ -1,25 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import {
-  Archive,
-  Check,
-  ChevronDown,
-  ChevronRight,
-  CircleSlash,
-  Database,
-  CircleDot,
-  Columns2,
-  Ellipsis,
-  FileDiff,
-  Folder,
-  GitBranch,
-  GripVertical,
-  Maximize2,
-  MessagesSquare,
-  Minimize2,
-  Plus,
-  SquareTerminal,
-  X,
-} from "lucide-react";
+import { Check, ChevronDown, ChevronRight, CircleSlash, CircleDot, Folder, GitBranch, GripVertical, Plus, X } from "lucide-react";
 
 import { onTerminalFontSizeChange } from "../lib/terminalFont";
 import { errorMessage, useT, type MessageKey } from "../i18n";
@@ -29,9 +9,7 @@ import {
   type Agent,
   type Diff,
   type Finding,
-  type Permission,
   type Review,
-  type Surface,
   type Task,
 } from "../lib/api";
 import type { AgentOption } from "../lib/agents";
@@ -40,21 +18,19 @@ import * as terminals from "../lib/terminals";
 import type { Voice, VoiceTarget } from "../lib/voice";
 import { ChangesPanel } from "./ChangesPanel";
 import { ChatView } from "./ChatView";
-import { ReviewIcon, RunningIcon, StatusIcon } from "./StatusIcon";
+import { StatusIcon } from "./StatusIcon";
 import { AgentIcon } from "./AgentIcon";
 import { AgentList, Popover } from "./AgentMenu";
 import type { ConfirmSpec } from "./Confirm";
 import { Markdown } from "./Markdown";
 import { PlanCard } from "./PlanCard";
-import { BotHistory, useBotStatus, type BotContext } from "./Bot";
+import { useBotStatus, type BotContext } from "./Bot";
 import { DuoloMark } from "./DuoloMark";
 import { VoiceBar } from "./VoiceBar";
-import { isMac, kbd } from "../lib/platform";
 import { beginPaneDrag } from "../lib/paneDrag";
-import { openDatabaseFor } from "../lib/databaseDialog";
 import { requestShell, useShellRequests } from "../lib/shellPanel";
 import { PaneDivider } from "./PaneDivider";
-import { PermissionMenu, useLaunchSettings } from "./PermissionMenu";
+import { TaskToolbar, useNow } from "./TaskToolbar";
 
 interface Props {
   task: Task;
@@ -89,7 +65,6 @@ export function TaskView(props: Props) {
   const chat = agent.surface === "chat";
   const ref = { task: task.id, agent: agent.id };
   const diff = useDiff(task.id);
-  const [menu, setMenu] = useState(false);
   // 右边的"改动"面板：开没开、占任务页多宽（比例）。
   const [changesOpen, setChangesOpen] = useState(false);
   const [changesWidth, setChangesWidth] = useState(0.55);
@@ -208,94 +183,24 @@ export function TaskView(props: Props) {
           </button>
         )}
         <span className="grow" data-tauri-drag-region />
-        {props.bot && <BotHistory bot={props.bot} onJump={jumpToPlan} />}
-        {props.bot && (
-          <button
-            className="btn small"
-            title={t("bot.archiveTitle")}
-            onClick={() => void api.execute({ type: "send_message", task: task.id, text: t("bot.askArchive") }).catch(onError)}
-          >
-            <Archive size={13} strokeWidth={1.75} />
-            {!props.compact && t("bot.archive")}
-          </button>
-        )}
-        {task.databases > 0 && (
-          <button
-            className="icon-btn topbar-db"
-            title={t("db.topbar", { count: task.databases })}
-            onClick={() => openDatabaseFor(task.id)}
-          >
-            <Database size={15} strokeWidth={1.75} />
-          </button>
-        )}
-        {agent.surface === "terminal" && agent.role === "writer" && agent.kind !== "shell" && (
-          <TerminalPermission task={task} agent={agent} onConfirm={props.onConfirm} onError={onError} />
-        )}
-        {agent.chat && <SurfaceSwitch task={task} agent={agent} onConfirm={props.onConfirm} onError={onError} />}
-        {/* 审阅和看改动都要用 git：直接在项目文件夹里运行的任务没有。 */}
-        {!task.inPlace && (
-          <>
-            <ReviewButton
-              task={task}
-              others={agents.filter((a) => a.installed && a.id !== agent?.kind)}
-              open={reviewOpen}
-              onHandoff={props.onHandoff}
-              onToggle={() => onReviewOpenChange(!reviewOpen)}
-            />
-            <button
-              className={`icon-btn ${changesOpen ? "is-on" : ""}`}
-              title={t("changes.toggle")}
-              onClick={() => setChangesOpen((o) => !o)}
-            >
-              <FileDiff size={15} strokeWidth={1.75} />
-            </button>
-          </>
-        )}
-        {props.onSplit && (
-          <button className="icon-btn" title={`${t("task.split")} (${kbd("⌘\\")})`} onClick={props.onSplit}>
-            <Columns2 size={15} strokeWidth={1.75} />
-          </button>
-        )}
-        <button
-          className={`icon-btn ${shellOpen ? "is-on" : ""}`}
-          title={`${t("shell.toggle")} (${kbd("⌃`")})`}
-          onClick={() => requestShell(task.id, "toggle")}
-        >
-          <SquareTerminal size={15} strokeWidth={1.75} />
-        </button>
-        {props.pane && (
-          <button
-            className="icon-btn"
-            title={`${t(props.pane.zoomed ? "pane.unzoom" : "pane.zoom")} (${kbd("⌘⇧↵")})`}
-            onClick={props.pane.onZoom}
-          >
-            {props.pane.zoomed ? <Minimize2 size={14} strokeWidth={1.75} /> : <Maximize2 size={14} strokeWidth={1.75} />}
-          </button>
-        )}
-        {props.pane && (
-          <button className="icon-btn" title={t("task.unsplit")} onClick={props.pane.onClose}>
-            <X size={15} strokeWidth={1.75} />
-          </button>
-        )}
-        <div className="more" onMouseDown={(e) => e.stopPropagation()}>
-          <button className="icon-btn" title={t("common.more")} onClick={() => setMenu((m) => !m)}>
-            <Ellipsis size={15} strokeWidth={1.75} />
-          </button>
-          {menu && (
-            <MoreMenu
-              onDismiss={() => setMenu(false)}
-              items={[
-                { label: t(isMac ? "task.reveal" : "task.openFolder"), kbd: "⌘⇧F", run: () => void api.reveal(task.worktree) },
-                { label: t("shell.openHere"), kbd: "⌃`", run: () => requestShell(task.id, "new") },
-                { label: t("task.openTerminal"), run: () => void api.openTerminal(task.worktree) },
-                { label: t("task.copyPath"), run: () => void navigator.clipboard.writeText(task.worktree) },
-                { sep: true },
-                ...(props.pane ? [{ label: t("task.unsplit"), run: props.pane.onClose }] : []),
-                { label: t("task.close"), kbd: "⌘⇧W", run: onClose, danger: true },
-              ]}
-            />
-          )}
-        </div>
+        <TaskToolbar
+          task={task}
+          agent={agent}
+          agents={agents}
+          reviewOpen={reviewOpen}
+          onReviewToggle={() => onReviewOpenChange(!reviewOpen)}
+          onHandoff={props.onHandoff}
+          changesOpen={changesOpen}
+          onChangesToggle={() => setChangesOpen((o) => !o)}
+          shellOpen={shellOpen}
+          onSplit={props.onSplit}
+          pane={props.pane}
+          compact={props.compact}
+          bot={props.bot}
+          onConfirm={props.onConfirm}
+          onClose={onClose}
+          onError={onError}
+        />
       </header>
 
       <div className="task-body">
@@ -400,143 +305,6 @@ export function TaskView(props: Props) {
  * 在终端里运行时换权限：启动参数里带的，要重新启动才生效。它在运行时问要不要现在重新启动（接着同一次会话），
  * 不重新启动就下次启动时生效。聊天模式下的在输入框旁边，马上生效。
  */
-function TerminalPermission({
-  task,
-  agent,
-  onConfirm,
-  onError,
-}: {
-  task: Task;
-  agent: Agent;
-  onConfirm(spec: ConfirmSpec): void;
-  onError(err: unknown): void;
-}) {
-  const t = useT();
-  const settings = useLaunchSettings();
-  if (!settings) return null;
-  const pick = async (permission: Permission | null) => {
-    try {
-      await api.setTaskPermission(task.id, permission);
-    } catch (err) {
-      return onError(err);
-    }
-    if (!isLive(agent.status)) return;
-    onConfirm({
-      title: t("permission.restartTitle", { agent: agent.name }),
-      body: t("permission.restartBody", { agent: agent.name }),
-      action: t("permission.restart"),
-      run: () => api.setTaskPermission(task.id, permission, true),
-    });
-  };
-  return (
-    <PermissionMenu agent={agent.kind} surface="terminal" chosen={task.permission} settings={settings} onPick={(p) => void pick(p)} />
-  );
-}
-
-/** 终端 / 聊天：同一个会话换个方式继续，Agent 会重新启动。 */
-/** 在终端和聊天之间切换：换个方式重新启动，接着同一个会话。它正在干活时先确认（这一轮会被打断）。 */
-function SurfaceSwitch({
-  task,
-  agent,
-  onConfirm,
-  onError,
-}: {
-  task: Task;
-  agent: Agent;
-  onConfirm(spec: ConfirmSpec): void;
-  onError(err: unknown): void;
-}) {
-  const t = useT();
-  const pick = (surface: Surface) => {
-    if (surface === agent.surface) return;
-    const busy = agent.status === "running" || agent.status === "needs_input";
-    if (!busy) return void api.setSurface(task.id, surface).catch(onError);
-    onConfirm({
-      title: t(surface === "chat" ? "task.surfaceChatTitle" : "task.surfaceTerminalTitle"),
-      body: t("task.surfaceBusyBody", { agent: agent.name }),
-      action: t("task.switchWriterAction"),
-      run: async () => {
-        await api.setSurface(task.id, surface);
-      },
-    });
-  };
-  return (
-    <div className="segmented" role="group">
-      <button
-        className={`icon-btn ${agent.surface === "terminal" ? "is-on" : ""}`}
-        title={t("task.surfaceTerminal", { agent: agent.name })}
-        onClick={() => pick("terminal")}
-      >
-        <SquareTerminal size={14} strokeWidth={1.75} />
-      </button>
-      <button
-        className={`icon-btn ${agent.surface === "chat" ? "is-on" : ""}`}
-        title={t("task.surfaceChat", { agent: agent.name })}
-        onClick={() => pick("chat")}
-      >
-        <MessagesSquare size={14} strokeWidth={1.75} />
-      </button>
-    </div>
-  );
-}
-
-/**
- * 顶部的「交给…」入口：平时点开交给另一个 Agent（审阅、接力或分出新任务）；审阅中显示用时，有结论时显示摘要，
- * 点了开关审阅面板。
- */
-function ReviewButton({
-  task,
-  others,
-  open,
-  onHandoff,
-  onToggle,
-}: {
-  task: Task;
-  /** 可以交给的别的 Agent（装了的，不含现在写代码的）。 */
-  others: AgentOption[];
-  open: boolean;
-  onHandoff(): void;
-  onToggle(): void;
-}) {
-  const t = useT();
-  const now = useNow(task.reviewingSince != null);
-  if (task.reviewingSince != null) {
-    return (
-      <button className={`review-btn is-running ${open ? "is-open" : ""}`} onClick={onToggle} title={t("review.runningTitle", { agent: task.reviewer.name })}>
-        <RunningIcon reviewing label={t("state.reviewing")} />
-        {t("review.running", { time: elapsed(task.reviewingSince, now) })}
-      </button>
-    );
-  }
-  if (task.review) {
-    return (
-      <button
-        className={`review-btn has-result ${task.review.ok ? "" : "is-failed"} ${open ? "is-open" : ""}`}
-        onClick={onToggle}
-        title={t("review.resultTitle")}
-      >
-        <ReviewIcon review={task.review} />
-        <span className="ellipsis">{task.review.ok ? task.review.summary : t("review.failed")}</span>
-      </button>
-    );
-  }
-  // 别的 Agent 的图标叠在一起，审阅的排最前面，一看就知道是交给它们；没有别的装了的时候还是写字。
-  const title = t("handoff.buttonTitle", { agent: task.reviewer.name });
-  const first = (a: AgentOption) => Number(a.id === task.reviewer.kind);
-  const shown = [...others].sort((a, b) => first(b) - first(a)).slice(0, 3);
-  return (
-    <button className={`review-btn ${shown.length ? "handoff-stack" : ""}`} onClick={onHandoff} title={title} aria-label={title}>
-      {shown.length
-        ? shown.map((a) => (
-            <span key={a.id} className="handoff-avatar">
-              <AgentIcon kind={a.id} size={12} />
-            </span>
-          ))
-        : t("handoff.button")}
-    </button>
-  );
-}
-
 function ReviewPanel({
   task,
   agents,
@@ -952,48 +720,6 @@ function AgentTerminal({ task, agent, onError }: { task: Task; agent: Agent; onE
   );
 }
 
-type MenuItem = { label: string; kbd?: string; run(): void; danger?: boolean } | { sep: true };
-
-function MoreMenu({ items, onDismiss }: { items: MenuItem[]; onDismiss(): void }) {
-  useEffect(() => {
-    window.addEventListener("mousedown", onDismiss);
-    return () => window.removeEventListener("mousedown", onDismiss);
-  }, [onDismiss]);
-  return (
-    <div className="menu more-menu">
-      {items.map((item, i) =>
-        "sep" in item ? (
-          <div key={i} className="menu-sep" />
-        ) : (
-          <button
-            key={i}
-            className={`menu-item ${item.danger ? "danger" : ""}`}
-            onClick={() => {
-              onDismiss();
-              item.run();
-            }}
-          >
-            <span className="grow">{item.label}</span>
-            {item.kbd && <kbd>{kbd(item.kbd)}</kbd>}
-          </button>
-        ),
-      )}
-    </div>
-  );
-}
-
-/** `active` 时每秒刷新一次的当前时间（秒）。 */
-function useNow(active: boolean) {
-  const [now, setNow] = useState(() => Date.now() / 1000);
-  useEffect(() => {
-    if (!active) return;
-    setNow(Date.now() / 1000);
-    const id = window.setInterval(() => setNow(Date.now() / 1000), 1000);
-    return () => window.clearInterval(id);
-  }, [active]);
-  return now;
-}
-
 /** 每 3 秒刷新一次改动统计。 */
 function useDiff(task: number) {
   const [diff, setDiff] = useState<Diff | null>(null);
@@ -1018,14 +744,4 @@ function BotMeta({ bot }: { bot: BotContext }) {
       {status}
     </span>
   );
-}
-
-/** 需求记录里点了一份方案：滚到对话里那张卡，闪一下。 */
-function jumpToPlan(id: number) {
-  const card = document.getElementById(`plan-${id}`);
-  if (!card) return;
-  card.scrollIntoView({ behavior: "smooth", block: "center" });
-  card.classList.remove("is-flash");
-  void card.offsetWidth;
-  card.classList.add("is-flash");
 }

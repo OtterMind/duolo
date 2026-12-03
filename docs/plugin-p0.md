@@ -301,18 +301,24 @@ Linux 上的 WebKitGTK 版本参差不齐。
 内置按钮的 `action` 暂时指向界面里现有的函数（打开改动面板、另开终端……），**行为不变**，只是换了画法。
 这一步做完，插件的按钮和内置按钮就是同一种东西，P2 把改动、终端迁成插件时只是换掉 `action` 的实现。
 
-现有按钮的登记：
+现有按钮的登记（`app/src/lib/toolbar.ts` 的 `BUILTIN`，画法在 `components/TaskToolbar.tsx`）。先按 group（agent → git → view → layout）、
+再按 order 排；顺序和改之前完全一样：
 
 | id | group | when | 现在的 action |
 |---|---|---|---|
+| `bot.history` | agent | `task.isBot` | Duolo Bot 的需求记录 |
 | `bot.archive` | agent | `task.isBot` | 给 bot 发"归档" |
 | `database` | agent | `task.databases > 0` | 打开数据库 |
 | `agent.permission` | agent | `agent.surface == "terminal" && agent.role == "writer" && !agent.isShell` | 终端权限菜单 |
 | `agent.surface` | agent | `agent.chat` | 终端 / 对话切换 |
 | `review` | git | `!task.inPlace` | 审阅按钮（有自己的状态：审阅中、有结果） |
 | `changes` | git | `!task.inPlace` | 打开或收起改动面板 |
-| `shell` | view | `true` | 打开或收起终端（⌃ 加反引号） |
-| `layout.split`、`layout.zoom`、`layout.unsplit` | layout | 看分屏的状态 | 内核的布局按钮，用户不能隐藏 |
+| `layout.split` | view | `view.canSplit` | 在旁边再开一个任务。内核的按钮（`fixed`），用户不能隐藏、不能挪 |
+| `shell` | view | 总是 | 打开或收起终端（⌃ 加反引号） |
+| `layout.zoom`、`layout.unsplit` | layout | `view.inPane` | 分屏时放大、关闭这一格。内核的按钮（`fixed`） |
+
+`layout.split` 放在 view 组、排在终端按钮前面，是为了和改之前的顺序一样。`fixed` 的按钮永远在默认的位置，
+用户挪动的只是其他按钮，它们填剩下的位置。
 
 ### 插件的按钮
 
@@ -329,14 +335,17 @@ action = "command:open-in-editor"      # P0 只能是 command:
 
 - 点了以后宿主发 `command/run`，参数里带上 `{ task, agent }`。插件的程序没在运行时先启动它。
 - `when` 的语法：字段（`task.inPlace`、`task.databases`、`task.isBot`、`task.state`、`agent.kind`、`agent.surface`、`agent.role`、`agent.chat`、
-  `agent.isShell`）、字面量、`== != > < >= <=`、`&& || !`、括号。不能调函数。写错的在 `check` 和加载时报出来，那个按钮不显示。
+  `agent.isShell`、`view.inPane`、`view.canSplit`）、字面量、`== != > < >= <=`、`&& || !`、括号。不能调函数。写错的在 `check` 和加载时报出来，那个按钮不显示。
+  Rust（`duolo-plugin-api/src/when.rs`）和界面（`app/src/lib/when.ts`）各实现一份，都跑 `fixtures/when.json`（`cargo test`、`pnpm test`）。
 - 按钮的角标和状态（`ui:actions` 能力的 `taskActions/setState`）P0 先做 `badge` 和 `busy` 两个。
-- 按钮太多、分屏变窄时放不下的收进"更多"菜单；`task_menu` 的项直接进"更多"菜单，"关闭任务"永远在最后、由内核画。
+- 按钮太多、分屏变窄时放不下的收进"更多"菜单（还没做：现在的按钮数量放得下）；`task_menu` 的项直接进"更多"菜单，"关闭任务"永远在最后、由内核画。
 
 ### 用户的调整
 
-在工具栏上点右键：每个按钮一行，可以勾掉不显示，可以拖动调换顺序；"恢复默认"。存在 `Settings.task_toolbar`
-（`#[serde(default)]`）：`{ hidden: [id…], order: [id…] }`。布局按钮不在这个列表里。
+在工具栏上点右键：每个按钮一行，可以勾掉不显示，用左移、右移按钮调换顺序；"恢复默认"。存在 `Settings.task_toolbar`
+（`#[serde(default)]`）：`{ hidden: [id…], order: [id…] }`，读写用 `task_toolbar` / `set_task_toolbar` 两个命令，保存前去重、限制长度。
+布局按钮不在这个列表里。`order` 里没有的按钮（新装的插件）排在用户排好的后面；插件暂时卸掉时它的 id 留在 `order` 里，装回来还在原来的位置。
+几个分屏共用同一份设置，在一格里改了，其他格马上跟着变。
 
 ## 七、命令行
 

@@ -1,0 +1,517 @@
+// The buttons above a task's terminal, as a slot (docs/plugin-p0.md, "Task toolbar"). Which buttons show and in
+// which order is decided by lib/toolbar.ts from registered entries; this file draws them. Right-click the
+// toolbar to hide buttons or move them; Duolo's layout buttons and the "More" menu always stay.
+
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import {
+  Archive,
+  ChevronLeft,
+  ChevronRight,
+  Columns2,
+  Database,
+  Ellipsis,
+  FileDiff,
+  Maximize2,
+  MessagesSquare,
+  Minimize2,
+  SquareTerminal,
+  X,
+} from "lucide-react";
+
+import { useT } from "../i18n";
+import { api, type Agent, type Permission, type Surface, type Task } from "../lib/api";
+import type { AgentOption } from "../lib/agents";
+import { openDatabaseFor } from "../lib/databaseDialog";
+import { elapsed, isLive } from "../lib/format";
+import { isMac, kbd } from "../lib/platform";
+import { requestShell } from "../lib/shellPanel";
+import { adjustable, BUILTIN, move, NO_PREFS, toggleHidden, visible, type ToolbarPrefs } from "../lib/toolbar";
+import type { WhenContext } from "../lib/when";
+import { AgentIcon } from "./AgentIcon";
+import { BotHistory, type BotContext } from "./Bot";
+import type { ConfirmSpec } from "./Confirm";
+import { PermissionMenu, useLaunchSettings } from "./PermissionMenu";
+import { ReviewIcon, RunningIcon } from "./StatusIcon";
+
+interface Props {
+  task: Task;
+  /** The agent the task page shows (the writer, or the first agent). */
+  agent: Agent;
+  /** Agents the task could be handed to. */
+  agents: AgentOption[];
+  reviewOpen: boolean;
+  onReviewToggle(): void;
+  onHandoff(): void;
+  changesOpen: boolean;
+  onChangesToggle(): void;
+  shellOpen: boolean;
+  /** Not split: open another task beside this one (⌘\). */
+  onSplit?(): void;
+  /** Split: zoom and close this pane. */
+  pane?: { zoomed: boolean; onZoom(): void; onClose(): void };
+  /** Three or more panes side by side: keep only what matters. */
+  compact?: boolean;
+  /** This task is Duolo Bot. */
+  bot?: BotContext;
+  onConfirm(spec: ConfirmSpec): void;
+  onClose(): void;
+  onError(err: unknown): void;
+}
+
+/** The registered entries. Plugins' `task_actions` join this list once the plugin runtime exists (step 4). */
+const ENTRIES = BUILTIN;
+
+export function TaskToolbar(props: Props) {
+  const { task, agent, onError } = props;
+  const t = useT();
+  const [prefs, savePrefs] = useToolbarPrefs(onError);
+  const [menu, setMenu] = useState(false);
+  const [customize, setCustomize] = useState<{ x: number; y: number } | null>(null);
+  const context: WhenContext = {
+    "task.inPlace": task.inPlace,
+    "task.isBot": props.bot != null,
+    "task.databases": task.databases,
+    "task.state": task.state,
+    "agent.kind": agent.kind,
+    "agent.surface": agent.surface,
+    "agent.role": agent.role,
+    "agent.chat": agent.chat,
+    "agent.isShell": agent.kind === "shell",
+    "view.inPane": props.pane != null,
+    "view.canSplit": props.onSplit != null,
+  };
+
+  const render = (id: string) => {
+    switch (id) {
+      case "bot.history":
+        return props.bot && <BotHistory bot={props.bot} onJump={jumpToPlan} />;
+      case "bot.archive":
+        return (
+          <button
+            className="btn small"
+            title={t("bot.archiveTitle")}
+            onClick={() => void api.execute({ type: "send_message", task: task.id, text: t("bot.askArchive") }).catch(onError)}
+          >
+            <Archive size={13} strokeWidth={1.75} />
+            {!props.compact && t("bot.archive")}
+          </button>
+        );
+      case "database":
+        return (
+          <button className="icon-btn topbar-db" title={t("db.topbar", { count: task.databases })} onClick={() => openDatabaseFor(task.id)}>
+            <Database size={15} strokeWidth={1.75} />
+          </button>
+        );
+      case "agent.permission":
+        return <TerminalPermission task={task} agent={agent} onConfirm={props.onConfirm} onError={onError} />;
+      case "agent.surface":
+        return <SurfaceSwitch task={task} agent={agent} onConfirm={props.onConfirm} onError={onError} />;
+      case "review":
+        return (
+          <ReviewButton
+            task={task}
+            others={props.agents.filter((a) => a.installed && a.id !== agent?.kind)}
+            open={props.reviewOpen}
+            onHandoff={props.onHandoff}
+            onToggle={props.onReviewToggle}
+          />
+        );
+      case "changes":
+        return (
+          <button className={`icon-btn ${props.changesOpen ? "is-on" : ""}`} title={t("changes.toggle")} onClick={props.onChangesToggle}>
+            <FileDiff size={15} strokeWidth={1.75} />
+          </button>
+        );
+      case "layout.split":
+        return (
+          <button className="icon-btn" title={`${t("task.split")} (${kbd("⌘\\")})`} onClick={props.onSplit}>
+            <Columns2 size={15} strokeWidth={1.75} />
+          </button>
+        );
+      case "shell":
+        return (
+          <button
+            className={`icon-btn ${props.shellOpen ? "is-on" : ""}`}
+            title={`${t("shell.toggle")} (${kbd("⌃`")})`}
+            onClick={() => requestShell(task.id, "toggle")}
+          >
+            <SquareTerminal size={15} strokeWidth={1.75} />
+          </button>
+        );
+      case "layout.zoom":
+        return (
+          props.pane && (
+            <button
+              className="icon-btn"
+              title={`${t(props.pane.zoomed ? "pane.unzoom" : "pane.zoom")} (${kbd("⌘⇧↵")})`}
+              onClick={props.pane.onZoom}
+            >
+              {props.pane.zoomed ? <Minimize2 size={14} strokeWidth={1.75} /> : <Maximize2 size={14} strokeWidth={1.75} />}
+            </button>
+          )
+        );
+      case "layout.unsplit":
+        return (
+          props.pane && (
+            <button className="icon-btn" title={t("task.unsplit")} onClick={props.pane.onClose}>
+              <X size={15} strokeWidth={1.75} />
+            </button>
+          )
+        );
+      // Plugin entries (step 4) are drawn here as an icon button that runs the plugin's command.
+      default:
+        return null;
+    }
+  };
+
+  return (
+    <div
+      className="task-toolbar"
+      onContextMenu={(e) => {
+        e.preventDefault();
+        setCustomize({ x: e.clientX, y: e.clientY });
+      }}
+    >
+      {visible(ENTRIES, context, prefs).map((entry) => (
+        <Fragment key={entry.id}>{render(entry.id)}</Fragment>
+      ))}
+      <div className="more" onMouseDown={(e) => e.stopPropagation()}>
+        <button className="icon-btn" title={t("common.more")} onClick={() => setMenu((m) => !m)}>
+          <Ellipsis size={15} strokeWidth={1.75} />
+        </button>
+        {menu && (
+          <MoreMenu
+            onDismiss={() => setMenu(false)}
+            items={[
+              { label: t(isMac ? "task.reveal" : "task.openFolder"), kbd: "⌘⇧F", run: () => void api.reveal(task.worktree) },
+              { label: t("shell.openHere"), kbd: "⌃`", run: () => requestShell(task.id, "new") },
+              { label: t("task.openTerminal"), run: () => void api.openTerminal(task.worktree) },
+              { label: t("task.copyPath"), run: () => void navigator.clipboard.writeText(task.worktree) },
+              { sep: true },
+              ...(props.pane ? [{ label: t("task.unsplit"), run: props.pane.onClose }] : []),
+              { label: t("task.close"), kbd: "⌘⇧W", run: props.onClose, danger: true },
+            ]}
+          />
+        )}
+      </div>
+      {customize && <Customize at={customize} prefs={prefs} onChange={savePrefs} onDismiss={() => setCustomize(null)} />}
+    </div>
+  );
+}
+
+/** The right-click menu: show or hide each movable button, move it left or right, or restore the default. */
+function Customize({
+  at,
+  prefs,
+  onChange,
+  onDismiss,
+}: {
+  at: { x: number; y: number };
+  prefs: ToolbarPrefs;
+  onChange(prefs: ToolbarPrefs): void;
+  onDismiss(): void;
+}) {
+  const t = useT();
+  const ref = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState(at);
+  const entries = adjustable(ENTRIES, prefs);
+
+  // Stay inside the window, like the other context menus.
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const { width, height } = el.getBoundingClientRect();
+    setPos({
+      x: Math.min(at.x, window.innerWidth - width - 8),
+      y: at.y + height > window.innerHeight - 8 ? Math.max(8, at.y - height) : at.y,
+    });
+  }, [at.x, at.y]);
+
+  useEffect(() => {
+    const close = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && onDismiss();
+    const key = (e: KeyboardEvent) => e.key === "Escape" && onDismiss();
+    window.addEventListener("mousedown", close, true);
+    window.addEventListener("keydown", key, true);
+    window.addEventListener("blur", onDismiss);
+    return () => {
+      window.removeEventListener("mousedown", close, true);
+      window.removeEventListener("keydown", key, true);
+      window.removeEventListener("blur", onDismiss);
+    };
+  }, [onDismiss]);
+
+  return createPortal(
+    <div
+      ref={ref}
+      className="menu context-menu toolbar-customize"
+      role="menu"
+      aria-label={t("toolbar.title")}
+      style={{ left: pos.x, top: pos.y }}
+      onContextMenu={(e) => e.preventDefault()}
+    >
+      <div className="menu-title">{t("toolbar.title")}</div>
+      {entries.map((entry, i) => {
+        const label = t(entry.label);
+        return (
+          <div key={entry.id} className="toolbar-customize-row">
+            <label className="grow">
+              <input
+                type="checkbox"
+                checked={!prefs.hidden.includes(entry.id)}
+                onChange={() => onChange(toggleHidden(prefs, entry.id))}
+              />
+              <span className="ellipsis">{label}</span>
+            </label>
+            <button
+              className="icon-btn"
+              title={t("toolbar.moveLeft")}
+              aria-label={`${t("toolbar.moveLeft")}: ${label}`}
+              disabled={i === 0}
+              onClick={() => onChange(move(ENTRIES, prefs, entry.id, -1))}
+            >
+              <ChevronLeft size={14} strokeWidth={1.75} />
+            </button>
+            <button
+              className="icon-btn"
+              title={t("toolbar.moveRight")}
+              aria-label={`${t("toolbar.moveRight")}: ${label}`}
+              disabled={i === entries.length - 1}
+              onClick={() => onChange(move(ENTRIES, prefs, entry.id, 1))}
+            >
+              <ChevronRight size={14} strokeWidth={1.75} />
+            </button>
+          </div>
+        );
+      })}
+      <div className="menu-sep" />
+      <button
+        className="menu-item"
+        role="menuitem"
+        disabled={prefs.hidden.length === 0 && prefs.order.length === 0}
+        onClick={() => {
+          onChange(NO_PREFS);
+          onDismiss();
+        }}
+      >
+        <span className="grow">{t("toolbar.restore")}</span>
+      </button>
+    </div>,
+    document.body,
+  );
+}
+
+// One copy of the preferences for every pane: changing them in one updates the others.
+let shared: ToolbarPrefs | null = null;
+let loading: Promise<void> | null = null;
+const listeners = new Set<(prefs: ToolbarPrefs) => void>();
+
+function publish(prefs: ToolbarPrefs) {
+  shared = prefs;
+  listeners.forEach((listener) => listener(prefs));
+}
+
+function useToolbarPrefs(onError: (err: unknown) => void): [ToolbarPrefs, (prefs: ToolbarPrefs) => void] {
+  const [prefs, setPrefs] = useState<ToolbarPrefs>(shared ?? NO_PREFS);
+  useEffect(() => {
+    listeners.add(setPrefs);
+    // Unreadable preferences just mean the default toolbar; no need to bother the user.
+    loading ??= api.taskToolbar().then(publish, () => publish(NO_PREFS));
+    if (shared) setPrefs(shared);
+    return () => void listeners.delete(setPrefs);
+  }, []);
+  const save = (next: ToolbarPrefs) => {
+    publish(next);
+    api.setTaskToolbar(next).catch(onError);
+  };
+  return [prefs, save];
+}
+
+function TerminalPermission({
+  task,
+  agent,
+  onConfirm,
+  onError,
+}: {
+  task: Task;
+  agent: Agent;
+  onConfirm(spec: ConfirmSpec): void;
+  onError(err: unknown): void;
+}) {
+  const t = useT();
+  const settings = useLaunchSettings();
+  if (!settings) return null;
+  const pick = async (permission: Permission | null) => {
+    try {
+      await api.setTaskPermission(task.id, permission);
+    } catch (err) {
+      return onError(err);
+    }
+    if (!isLive(agent.status)) return;
+    onConfirm({
+      title: t("permission.restartTitle", { agent: agent.name }),
+      body: t("permission.restartBody", { agent: agent.name }),
+      action: t("permission.restart"),
+      run: () => api.setTaskPermission(task.id, permission, true),
+    });
+  };
+  return (
+    <PermissionMenu agent={agent.kind} surface="terminal" chosen={task.permission} settings={settings} onPick={(p) => void pick(p)} />
+  );
+}
+
+/** Switch between terminal and chat: restart the other way and continue the same session. Asks first while
+ *  the agent is working (that turn gets interrupted). */
+function SurfaceSwitch({
+  task,
+  agent,
+  onConfirm,
+  onError,
+}: {
+  task: Task;
+  agent: Agent;
+  onConfirm(spec: ConfirmSpec): void;
+  onError(err: unknown): void;
+}) {
+  const t = useT();
+  const pick = (surface: Surface) => {
+    if (surface === agent.surface) return;
+    const busy = agent.status === "running" || agent.status === "needs_input";
+    if (!busy) return void api.setSurface(task.id, surface).catch(onError);
+    onConfirm({
+      title: t(surface === "chat" ? "task.surfaceChatTitle" : "task.surfaceTerminalTitle"),
+      body: t("task.surfaceBusyBody", { agent: agent.name }),
+      action: t("task.switchWriterAction"),
+      run: async () => {
+        await api.setSurface(task.id, surface);
+      },
+    });
+  };
+  return (
+    <div className="segmented" role="group">
+      <button
+        className={`icon-btn ${agent.surface === "terminal" ? "is-on" : ""}`}
+        title={t("task.surfaceTerminal", { agent: agent.name })}
+        onClick={() => pick("terminal")}
+      >
+        <SquareTerminal size={14} strokeWidth={1.75} />
+      </button>
+      <button
+        className={`icon-btn ${agent.surface === "chat" ? "is-on" : ""}`}
+        title={t("task.surfaceChat", { agent: agent.name })}
+        onClick={() => pick("chat")}
+      >
+        <MessagesSquare size={14} strokeWidth={1.75} />
+      </button>
+    </div>
+  );
+}
+
+/**
+ * The "Hand off…" entry: normally hands the task to another agent (review, take over, or a new task); while a
+ * review runs it shows the time, and once there is a verdict its summary. Then a click toggles the review panel.
+ */
+function ReviewButton({
+  task,
+  others,
+  open,
+  onHandoff,
+  onToggle,
+}: {
+  task: Task;
+  /** Other agents it can go to (installed, not the current writer). */
+  others: AgentOption[];
+  open: boolean;
+  onHandoff(): void;
+  onToggle(): void;
+}) {
+  const t = useT();
+  const now = useNow(task.reviewingSince != null);
+  if (task.reviewingSince != null) {
+    return (
+      <button className={`review-btn is-running ${open ? "is-open" : ""}`} onClick={onToggle} title={t("review.runningTitle", { agent: task.reviewer.name })}>
+        <RunningIcon reviewing label={t("state.reviewing")} />
+        {t("review.running", { time: elapsed(task.reviewingSince, now) })}
+      </button>
+    );
+  }
+  if (task.review) {
+    return (
+      <button
+        className={`review-btn has-result ${task.review.ok ? "" : "is-failed"} ${open ? "is-open" : ""}`}
+        onClick={onToggle}
+        title={t("review.resultTitle")}
+      >
+        <ReviewIcon review={task.review} />
+        <span className="ellipsis">{task.review.ok ? task.review.summary : t("review.failed")}</span>
+      </button>
+    );
+  }
+  // The other agents' icons stacked, the reviewer first, so it is clear who it goes to; text when there is none.
+  const title = t("handoff.buttonTitle", { agent: task.reviewer.name });
+  const first = (a: AgentOption) => Number(a.id === task.reviewer.kind);
+  const shown = [...others].sort((a, b) => first(b) - first(a)).slice(0, 3);
+  return (
+    <button className={`review-btn ${shown.length ? "handoff-stack" : ""}`} onClick={onHandoff} title={title} aria-label={title}>
+      {shown.length
+        ? shown.map((a) => (
+            <span key={a.id} className="handoff-avatar">
+              <AgentIcon kind={a.id} size={12} />
+            </span>
+          ))
+        : t("handoff.button")}
+    </button>
+  );
+}
+
+type MenuItem = { label: string; kbd?: string; run(): void; danger?: boolean } | { sep: true };
+
+function MoreMenu({ items, onDismiss }: { items: MenuItem[]; onDismiss(): void }) {
+  useEffect(() => {
+    window.addEventListener("mousedown", onDismiss);
+    return () => window.removeEventListener("mousedown", onDismiss);
+  }, [onDismiss]);
+  return (
+    <div className="menu more-menu">
+      {items.map((item, i) =>
+        "sep" in item ? (
+          <div key={i} className="menu-sep" />
+        ) : (
+          <button
+            key={i}
+            className={`menu-item ${item.danger ? "danger" : ""}`}
+            onClick={() => {
+              onDismiss();
+              item.run();
+            }}
+          >
+            <span className="grow">{item.label}</span>
+            {item.kbd && <kbd>{kbd(item.kbd)}</kbd>}
+          </button>
+        ),
+      )}
+    </div>
+  );
+}
+
+/** The current time in seconds, refreshed every second while `active`. */
+export function useNow(active: boolean) {
+  const [now, setNow] = useState(() => Date.now() / 1000);
+  useEffect(() => {
+    if (!active) return;
+    setNow(Date.now() / 1000);
+    const id = window.setInterval(() => setNow(Date.now() / 1000), 1000);
+    return () => window.clearInterval(id);
+  }, [active]);
+  return now;
+}
+
+/** A plan was picked in the request history: scroll to its card in the conversation and flash it. */
+function jumpToPlan(id: number) {
+  const card = document.getElementById(`plan-${id}`);
+  if (!card) return;
+  card.scrollIntoView({ behavior: "smooth", block: "center" });
+  card.classList.remove("is-flash");
+  void card.offsetWidth;
+  card.classList.add("is-flash");
+}

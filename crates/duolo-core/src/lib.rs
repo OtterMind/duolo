@@ -32,5 +32,5 @@ pub use model::{
     Severity, State, Surface, Task, TaskId, Verdict,
 };
 pub use paths::Paths;
-pub use settings::Settings;
+pub use settings::{Settings, TaskToolbar};
 pub use store::{Loaded, Stamp, Store};

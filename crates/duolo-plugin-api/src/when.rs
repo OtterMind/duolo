@@ -45,6 +45,9 @@ pub const FIELDS: &[(&str, Kind)] = &[
     ("agent.role", Kind::Text),
     ("agent.chat", Kind::Bool),
     ("agent.isShell", Kind::Bool),
+    // Where the task is shown: inside a split pane, and whether another task can be opened beside it.
+    ("view.inPane", Kind::Bool),
+    ("view.canSplit", Kind::Bool),
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

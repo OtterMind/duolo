@@ -255,6 +255,8 @@ fn main() {
             commands::move_project,
             commands::projects_by_recent,
             commands::set_projects_by_recent,
+            commands::task_toolbar,
+            commands::set_task_toolbar,
             commands::create_task,
             commands::agent_plugins,
             commands::appearance,

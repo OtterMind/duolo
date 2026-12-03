@@ -75,6 +75,33 @@ pub struct Settings {
     /// 定时任务建的、结果正常又没改代码的任务，过几天自动归档；0 表示不归档，没有设置过时 3 天。
     #[serde(default)]
     pub automation_archive_days: Option<u32>,
+    /// The task toolbar as the user arranged it (right-click on the toolbar).
+    #[serde(default)]
+    pub task_toolbar: TaskToolbar,
+}
+
+/// Which toolbar buttons the user hid and the order they put them in, by button id. Ids that no longer exist
+/// (a plugin was removed) are kept, so the button comes back where it was when the plugin returns.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TaskToolbar {
+    pub hidden: Vec<String>,
+    pub order: Vec<String>,
+}
+
+/// More ids than any toolbar will ever have; a bound keeps a damaged file from growing without end.
+const TOOLBAR_MAX_IDS: usize = 256;
+
+impl TaskToolbar {
+    /// Without duplicates or empty ids, and within a sane size.
+    pub fn normalized(mut self) -> Self {
+        for list in [&mut self.hidden, &mut self.order] {
+            let mut seen = std::collections::BTreeSet::new();
+            list.retain(|id| !id.trim().is_empty() && seen.insert(id.clone()));
+            list.truncate(TOOLBAR_MAX_IDS);
+        }
+        self
+    }
 }
 
 impl Default for Settings {
@@ -101,6 +128,7 @@ impl Default for Settings {
             theme_dark: None,
             automation_digest_hour: None,
             automation_archive_days: None,
+            task_toolbar: TaskToolbar::default(),
         }
     }
 }
@@ -209,6 +237,32 @@ mod tests {
         let loaded = Settings::load(&path).unwrap();
         assert_eq!(loaded.language, "ja");
         assert_eq!(loaded.voice_organize, None);
+    }
+
+    #[test]
+    fn task_toolbar_defaults_to_empty_and_round_trips() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        // Files written before the field existed still load.
+        std::fs::write(&path, r#"{"language": "en"}"#).unwrap();
+        assert_eq!(Settings::load(&path).unwrap().task_toolbar, TaskToolbar::default());
+        let toolbar = TaskToolbar { hidden: vec!["database".into()], order: vec!["changes".into(), "review".into()] };
+        Settings::update(&path, |s| s.task_toolbar = toolbar.clone()).unwrap();
+        assert_eq!(Settings::load(&path).unwrap().task_toolbar, toolbar);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("\"task_toolbar\""), "{text}");
+    }
+
+    #[test]
+    fn task_toolbar_is_normalized() {
+        let messy = TaskToolbar {
+            hidden: vec!["a".into(), "".into(), "a".into(), " ".into()],
+            order: (0..300).map(|i| format!("id{}", i % 280)).collect(),
+        };
+        let clean = messy.normalized();
+        assert_eq!(clean.hidden, ["a"]);
+        assert_eq!(clean.order.len(), TOOLBAR_MAX_IDS);
+        assert_eq!(clean.order[0], "id0");
     }
 
     #[test]

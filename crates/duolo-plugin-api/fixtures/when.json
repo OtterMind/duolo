@@ -18,7 +18,15 @@
     { "expr": "task.state != 1", "context": { "task.state": "1" }, "result": true },
     { "expr": "task.state > 'a'", "context": { "task.state": "b" }, "result": false },
     { "expr": "task.state", "context": { "task.state": "" }, "result": false },
-    { "expr": "!!agent.chat", "context": { "agent.chat": true }, "result": true }
+    { "expr": "!!agent.chat", "context": { "agent.chat": true }, "result": true },
+    { "expr": "view.canSplit", "context": { "view.canSplit": true, "view.inPane": false }, "result": true },
+    { "expr": "view.inPane && !view.canSplit", "context": { "view.inPane": true, "view.canSplit": false }, "result": true },
+    { "expr": "view.inPane", "context": {}, "result": false },
+    { "expr": "task.databases < 2 && task.databases <= 1 && task.databases != 0", "context": { "task.databases": 1 }, "result": true },
+    { "expr": "agent.surface == 'chat' || (agent.role == \"writer\" && task.databases > 0)", "context": { "agent.surface": "terminal", "agent.role": "writer", "task.databases": 0 }, "result": false },
+    { "expr": "1 == 1.0", "context": {}, "result": true },
+    { "expr": "'x' == \"x\"", "context": {}, "result": true },
+    { "expr": "false || 0 || ''", "context": {}, "result": false }
   ],
   "errors": [
     { "expr": "", "at": 0 },
@@ -29,6 +37,11 @@
     { "expr": "task.state == 'open", "at": 14 },
     { "expr": "task.databases = 1", "at": 15 },
     { "expr": "alert(1)", "at": 0 },
-    { "expr": "task.databases > 0 task.inPlace", "at": 19 }
+    { "expr": "task.databases > 0 task.inPlace", "at": 19 },
+    { "expr": "view.panes", "at": 0 },
+    { "expr": "!", "at": 1 },
+    { "expr": "task.databases > 1.2.3", "at": 17 },
+    { "expr": "task.inPlace & task.isBot", "at": 13 },
+    { "expr": "()", "at": 1 }
   ]
 }

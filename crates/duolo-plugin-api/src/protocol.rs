@@ -1,0 +1,353 @@
+//! Messages between the host and a plugin program: JSON-RPC 2.0, one message per line on the program's
+//! stdin and stdout (stderr goes to the plugin's log). See docs/plugin-p0.md, "Protocol".
+//!
+//! Third-party JS plugins share one runner process; there every message carries a `plugin` field that the
+//! runner fills in, never the plugin's own code. A plugin with a process of its own leaves it out.
+//! Field names are camelCase, like the phone protocol (`duolo_core::wire`).
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::capability::Capability;
+use crate::{Command, TaskEvent, TaskId};
+
+/// Method names.
+pub mod method {
+    // Host → plugin.
+    pub const INITIALIZE: &str = "initialize";
+    pub const INITIALIZED: &str = "initialized";
+    pub const EVENT: &str = "event";
+    pub const COMMAND_RUN: &str = "command/run";
+    pub const HOOK_RUN: &str = "hook/run";
+    pub const SCHEDULE_FIRE: &str = "schedule/fire";
+    pub const LOCALE_CHANGED: &str = "locale/changed";
+    pub const SHUTDOWN: &str = "shutdown";
+    // Plugin → host.
+    pub const OVERVIEW: &str = "overview";
+    pub const EVENTS_SINCE: &str = "events/since";
+    pub const EXECUTE: &str = "execute";
+    pub const STORAGE_GET: &str = "storage/get";
+    pub const STORAGE_SET: &str = "storage/set";
+    pub const STORAGE_DELETE: &str = "storage/delete";
+    pub const STORAGE_KEYS: &str = "storage/keys";
+    pub const NOTIFY: &str = "notify";
+    pub const LOG: &str = "log";
+    pub const ACTION_STATE: &str = "taskActions/setState";
+}
+
+/// Largest message, either way.
+pub const MAX_MESSAGE_BYTES: usize = 1024 * 1024;
+/// Requests a plugin may have waiting for an answer at once.
+pub const MAX_PENDING: usize = 16;
+/// Size of a plugin's key-value store.
+pub const STORAGE_LIMIT_BYTES: usize = 5 * 1024 * 1024;
+/// Events per `event` notification (the same page size as the phone).
+pub const EVENT_PAGE: usize = 200;
+/// Events queued per plugin; when full the oldest are dropped and the next batch says how many.
+pub const EVENT_QUEUE: usize = 1000;
+/// Time one plugin gets to answer a hook, and the whole chain of plugins on one hook.
+pub const HOOK_TIMEOUT_MS: u64 = 1000;
+pub const HOOK_CHAIN_TIMEOUT_MS: u64 = 2000;
+
+/// `initialize` (host → plugin), the first message.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InitializeParams {
+    /// [`crate::API_VERSION`].
+    pub api: (u32, u32),
+    pub duolo: String,
+    pub plugin: String,
+    /// The user's language, e.g. `zh-CN`.
+    pub locale: String,
+    /// What the user granted; calls that need anything else are refused.
+    pub capabilities: Vec<Capability>,
+    /// A folder the plugin may keep files in.
+    pub data_dir: String,
+}
+
+/// The answer to `initialize`: what the plugin handles. Anything it leaves out is not sent to it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct InitializeResult {
+    pub commands: Vec<String>,
+    pub hooks: Vec<String>,
+    /// Event types (`status`, `message`, …, as in [`crate::EventKind`]) it wants.
+    pub events: Vec<String>,
+}
+
+/// `event` (host → plugin, notification): new task events, in order per task.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EventParams {
+    pub events: Vec<TaskEvent>,
+    /// Events dropped since the last batch because the plugin's queue was full.
+    #[serde(default)]
+    pub dropped: u64,
+}
+
+/// `command/run` (host → plugin): the user ran one of its commands (⌘K, a toolbar button,
+/// `duolo <plugin> <command>`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommandRunParams {
+    pub command: String,
+    /// The task whose toolbar the button was on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<TaskId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<u32>,
+    #[serde(default)]
+    pub args: Vec<String>,
+}
+
+/// The transform hooks of P0. There are no blocking hooks yet.
+pub mod hook {
+    /// Payload [`super::TaskCreateBefore`]: may change the request, title and branch of a new task.
+    pub const TASK_CREATE_BEFORE: &str = "task.create.before";
+    /// Payload [`super::AgentPromptBefore`]: may change what is sent to an agent.
+    pub const AGENT_PROMPT_BEFORE: &str = "agent.prompt.before";
+    pub const ALL: &[&str] = &[TASK_CREATE_BEFORE, AGENT_PROMPT_BEFORE];
+}
+
+/// `hook/run` (host → plugin).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HookRunParams {
+    pub hook: String,
+    pub payload: Value,
+}
+
+/// The answer to `hook/run`: go on with this payload (changed or not).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "decision", rename_all = "camelCase")]
+pub enum HookDecision {
+    Continue { payload: Value },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskCreateBefore {
+    pub project: String,
+    pub prompt: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentPromptBefore {
+    pub task: TaskId,
+    pub agent: u32,
+    pub text: String,
+}
+
+/// `schedule/fire` (host → plugin): a schedule from the manifest is due. `run` numbers the wake-ups,
+/// so a plugin can tell a repeat from a new one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScheduleFireParams {
+    pub schedule: String,
+    pub run: u64,
+}
+
+/// `locale/changed` (host → plugin, notification).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocaleChangedParams {
+    pub locale: String,
+}
+
+/// `events/since` (plugin → host): a task's events after number `after`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EventsSinceParams {
+    pub task: TaskId,
+    pub after: u64,
+}
+
+/// `execute` (plugin → host): run a command. `id` makes it idempotent: a repeat with the same id is
+/// not run twice (the same rule as commands from the phone).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExecuteParams {
+    pub id: String,
+    pub command: Command,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageKey {
+    pub key: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageSetParams {
+    pub key: String,
+    pub value: Value,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageValue {
+    /// `null` when the key is not set.
+    pub value: Value,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageKeys {
+    pub keys: Vec<String>,
+}
+
+/// `notify` (plugin → host): a system notification; clicking it opens `task` when given.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NotifyParams {
+    pub title: String,
+    pub body: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<TaskId>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LogLevel {
+    Debug,
+    Info,
+    Warn,
+    Error,
+}
+
+/// `log` (plugin → host, notification): a line in the plugin's log.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LogParams {
+    pub level: LogLevel,
+    pub message: String,
+}
+
+/// `taskActions/setState` (plugin → host): the badge and busy state of one of its toolbar buttons on a task.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ActionStateParams {
+    pub task: TaskId,
+    pub action: String,
+    /// A short text in the corner of the button (`3`); `null` removes it.
+    #[serde(default)]
+    pub badge: Option<String>,
+    #[serde(default)]
+    pub busy: bool,
+}
+
+/// Error codes in `error.data.code` of an answer. Like `UserError` codes, they carry no sentences; the SDK
+/// shows them in the user's language.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ErrorCode {
+    CapabilityDenied,
+    UnknownMethod,
+    InvalidParams,
+    TooLarge,
+    Busy,
+    /// The command ran and failed; the message carries its `UserError` code.
+    CommandFailed,
+}
+
+/// The capability a plugin needs to call a host method; `None` means anyone may. Unknown methods are not
+/// in here and get [`ErrorCode::UnknownMethod`].
+pub fn method_capability(name: &str) -> Option<Option<Capability>> {
+    use method::*;
+    Some(match name {
+        OVERVIEW | EVENTS_SINCE => Some(Capability::TaskRead),
+        STORAGE_GET | STORAGE_SET | STORAGE_DELETE | STORAGE_KEYS => Some(Capability::StorageOwn),
+        NOTIFY => Some(Capability::Notify),
+        ACTION_STATE => Some(Capability::UiActions),
+        // Checked per command, see `command_capability`.
+        EXECUTE | LOG => None,
+        _ => return None,
+    })
+}
+
+/// The capability a plugin needs to run a command through `execute`; `None` means plugins may not run it.
+/// Answering an agent's question, pressing keys on its screen and approving plans decide for the user, so
+/// no plugin gets them in P0 (docs/plugin-p0.md, "duolo-plugin-api").
+pub fn command_capability(command: &Command) -> Option<Capability> {
+    match command {
+        Command::CreateTask { .. } => Some(Capability::TaskCreate),
+        Command::StartReview { .. }
+        | Command::SwitchWriter { .. }
+        | Command::SetReviewer { .. }
+        | Command::CloseTask { .. } => Some(Capability::TaskWrite),
+        Command::SendMessage { .. } | Command::Interrupt { .. } => Some(Capability::AgentSend),
+        Command::Answer { .. }
+        | Command::PressKeys { .. }
+        | Command::ApprovePlan { .. }
+        | Command::DiscardPlan { .. }
+        | Command::DecideFinding { .. }
+        | Command::OpenBot
+        | Command::SetAutomationEnabled { .. }
+        | Command::RunAutomation { .. } => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every sample in `fixtures/protocol.json` reads into its type and writes back unchanged, so the SDK
+    /// (which is generated from the same samples' shapes) and the host agree on the wire format.
+    #[test]
+    fn samples_round_trip() {
+        fn check<T: serde::de::DeserializeOwned + Serialize>(sample: &Value) {
+            let typed: T = serde_json::from_value(sample.clone()).unwrap_or_else(|e| panic!("{sample}: {e}"));
+            assert_eq!(&serde_json::to_value(typed).unwrap(), sample);
+        }
+        let samples: Value = serde_json::from_str(include_str!("../fixtures/protocol.json")).unwrap();
+        let samples = samples.as_object().unwrap();
+        for (name, sample) in samples {
+            match name.as_str() {
+                "initialize" => check::<InitializeParams>(sample),
+                "initializeResult" => check::<InitializeResult>(sample),
+                "event" => check::<EventParams>(sample),
+                "commandRun" => check::<CommandRunParams>(sample),
+                "hookRun" => check::<HookRunParams>(sample),
+                "hookDecision" => check::<HookDecision>(sample),
+                "taskCreateBefore" => check::<TaskCreateBefore>(sample),
+                "agentPromptBefore" => check::<AgentPromptBefore>(sample),
+                "scheduleFire" => check::<ScheduleFireParams>(sample),
+                "localeChanged" => check::<LocaleChangedParams>(sample),
+                "eventsSince" => check::<EventsSinceParams>(sample),
+                "execute" => check::<ExecuteParams>(sample),
+                "storageGet" => check::<StorageKey>(sample),
+                "storageSet" => check::<StorageSetParams>(sample),
+                "storageValue" => check::<StorageValue>(sample),
+                "storageKeys" => check::<StorageKeys>(sample),
+                "notify" => check::<NotifyParams>(sample),
+                "log" => check::<LogParams>(sample),
+                "actionState" => check::<ActionStateParams>(sample),
+                "errorCode" => check::<ErrorCode>(sample),
+                other => panic!("no type for sample {other}"),
+            }
+        }
+        assert_eq!(samples.len(), 20);
+    }
+
+    #[test]
+    fn host_methods_need_capabilities() {
+        assert_eq!(method_capability(method::OVERVIEW), Some(Some(Capability::TaskRead)));
+        assert_eq!(method_capability(method::LOG), Some(None));
+        assert_eq!(method_capability("terminal/send"), None);
+    }
+
+    #[test]
+    fn plugins_cannot_decide_for_the_user() {
+        let task = TaskId(1);
+        assert_eq!(command_capability(&Command::SendMessage { task, text: "hi".into() }), Some(Capability::AgentSend));
+        assert_eq!(command_capability(&Command::CloseTask { task }), Some(Capability::TaskWrite));
+        assert_eq!(command_capability(&Command::Answer { task, option: 0, prompt: None }), None);
+        assert_eq!(command_capability(&Command::ApprovePlan { plan: 1 }), None);
+    }
+}

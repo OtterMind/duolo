@@ -20,6 +20,7 @@ duolo-link = { path = "crates/duolo-link" }
 duolo-engine = { path = "crates/duolo-engine" }
 duolo-tui = { path = "crates/duolo-tui" }
 duolo-cli = { path = "crates/duolo-cli" }
+duolo-plugin-api = { path = "crates/duolo-plugin-api" }
 
 anyhow = "1"
 thiserror = "2"

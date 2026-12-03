@@ -1,0 +1,35 @@
+{
+  "initialize": {
+    "api": [1, 0],
+    "duolo": "0.1.0",
+    "plugin": "acme.feishu",
+    "locale": "zh-CN",
+    "capabilities": ["task:read", "notify", "storage:own", "net:open.feishu.cn"],
+    "dataDir": "/Users/a/.duolo/plugin-data/acme.feishu"
+  },
+  "initializeResult": { "commands": ["send-test"], "hooks": ["task.create.before"], "events": ["status"] },
+  "event": {
+    "events": [
+      { "task": 3, "seq": 7, "at": 1764700000000, "type": "status", "agent": 0, "status": "idle" },
+      { "task": 3, "seq": 8, "at": 1764700000100, "type": "tool", "agent": 0, "tool": "Edit", "target": "src/guard.ts" }
+    ],
+    "dropped": 0
+  },
+  "commandRun": { "command": "send-test", "task": 3, "agent": 0, "args": [] },
+  "hookRun": { "hook": "agent.prompt.before", "payload": { "task": 3, "agent": 0, "text": "Add tests" } },
+  "hookDecision": { "decision": "continue", "payload": { "task": 3, "agent": 0, "text": "Add tests. Follow CONTRIBUTING.md." } },
+  "taskCreateBefore": { "project": "shop", "prompt": "Add Stripe subscriptions", "title": "Stripe subscriptions" },
+  "agentPromptBefore": { "task": 3, "agent": 0, "text": "Add tests" },
+  "scheduleFire": { "schedule": "daily", "run": 12 },
+  "localeChanged": { "locale": "ja" },
+  "eventsSince": { "task": 3, "after": 120 },
+  "execute": { "id": "acme.feishu-42", "command": { "type": "send_message", "task": 3, "text": "Please rebase on main" } },
+  "storageGet": { "key": "webhook" },
+  "storageSet": { "key": "webhook", "value": "https://open.feishu.cn/open-apis/bot/v2/hook/x" },
+  "storageValue": { "value": null },
+  "storageKeys": { "keys": ["webhook"] },
+  "notify": { "title": "Task 3 is done", "body": "Stripe subscriptions", "task": 3 },
+  "log": { "level": "warn", "message": "webhook returned 429, retrying" },
+  "actionState": { "task": 3, "action": "tests", "badge": "2", "busy": false },
+  "errorCode": "capabilityDenied"
+}

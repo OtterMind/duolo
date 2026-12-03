@@ -67,7 +67,7 @@ duolo-core ◀─ duolo-plugin-api ◀─ duolo-plugin-host ◀─ duolo-app
 | 模块 | 内容 |
 |---|---|
 | `version` | `API_VERSION = (1, 0)`。加方法、加字段时升小版本；改了已有的意思才升大版本 |
-| `manifest` | 清单的类型和校验（下文）；`Execution`（`data`、`web`、`program`）；`Contributes`，P0 实现的有 `themes`、`terminal_themes`、`wallpapers`、`sounds`、`commands`、`hooks`、`schedules`、`task_actions`、`task_menu`（`action` 只能是 `command:`），其余（`widgets`、`panels`、`usage_sources`、`task_sources`、`notifiers`、`mcp_servers`、`skills`、`agents`…）是预留名，P0 写了非空的会报"这个版本还不支持" |
+| `manifest` | 清单的类型和校验（下文）；`Execution`（`data`、`web`、`program`）；`Contributes`，P0 实现的有 `themes`（壁纸写在主题里）、`terminal_themes`、`sounds`、`commands`、`hooks`、`schedules`、`task_actions`、`task_menu`（`action` 只能是 `command:`），其余（`widgets`、`panels`、`wallpapers`、`usage_sources`、`task_sources`、`notifiers`、`mcp_servers`、`skills`、`agents`…）是预留名，P0 写了非空的会报"这个版本还不支持" |
 | `capability` | 能力的枚举、每个能力从哪个版本起有、给用户看的说明对应的文案键 |
 | `protocol` | 宿主和插件之间的消息（下文） |
 | `theme` | 颜色变量表（下文「外观」）：变量名、哪些必填、怎么推导、对比度要求 |
@@ -220,7 +220,7 @@ cron = "0 18 * * 1-5"
 | 状态 | `need`、`danger`、`ins`、`del`、`write`、`review` | | 用基础主题（`base`）的值。和手机的 `wait`、`bad`、`write`、`review` 对上 |
 | 品牌 | `brand` | | `#07c160`（手机的主色，现在 `styles.css` 里写死了 8 处） |
 | 遮罩和阴影 | `backdrop`、`shadow` | | 按 `base` |
-| 终端 | `terminal.background`…`terminal.brightWhite`（xterm 的 20 项） | | 从上面的颜色推导；ANSI 16 色用基础主题的 |
+| 终端 | `term-foreground`、`term-cursor`…`term-bright-white`（xterm 的 23 项，背景透明、由外层画）；主题里写在 `[terminal]` 表，去掉 `term-` 前缀（`foreground = "…"`） | | 从上面的颜色推导；ANSI 16 色用基础主题的 |
 | 形状和字体 | `radius`、`sans`、`mono` | | 默认值 |
 
 推导在 Rust 里做（`duolo-plugin-api::theme`），算出完整的一份再交给界面和手机，用 OKLCH 调亮度。不用 CSS 的 `color-mix()`：
@@ -268,7 +268,7 @@ Linux 上的 WebKitGTK 版本参差不齐。
 | `focusBorder`，没有时 `button.background` | `accent` |
 | `list.hoverBackground`、`list.activeSelectionBackground` | `hover`、`active` |
 | `panel.border` / `sideBar.border` | `line` |
-| `terminal.ansi*`、`terminal.background`、`terminal.foreground` | 终端那 20 项 |
+| `terminal.ansi*`、`terminal.foreground` | 终端那 23 项（`terminal.background` 不用，终端背景跟着 `bg`） |
 | `gitDecoration.addedResourceForeground`、`deletedResourceForeground` | `ins`、`del` |
 
 `tokenColors`（语法高亮）P0 不用。主题自带的许可证文件一起拷过去，生成的插件里写明来源。
@@ -325,7 +325,7 @@ action = "command:open-in-editor"      # P0 只能是 command:
 - 点了以后宿主发 `command/run`，参数里带上 `{ task, agent }`。插件的程序没在运行时先启动它。
 - `when` 的语法：字段（`task.inPlace`、`task.databases`、`task.isBot`、`task.state`、`agent.kind`、`agent.surface`、`agent.role`、`agent.chat`、
   `agent.isShell`）、字面量、`== != > < >= <=`、`&& || !`、括号。不能调函数。写错的在 `check` 和加载时报出来，那个按钮不显示。
-- 按钮的角标和状态（`ui:actions` 能力的 `task_actions/set_state`）P0 先做 `badge` 和 `busy` 两个。
+- 按钮的角标和状态（`ui:actions` 能力的 `taskActions/setState`）P0 先做 `badge` 和 `busy` 两个。
 - 按钮太多、分屏变窄时放不下的收进"更多"菜单；`task_menu` 的项直接进"更多"菜单，"关闭任务"永远在最后、由内核画。
 
 ### 用户的调整
@@ -402,7 +402,7 @@ P0 只做 TypeScript。协议文档写清楚，别的语言照着就能写；示
 | 4 | 宿主的进程、协议、能力检查、事件分发、命令、存储、通知、日志、崩溃处理、安全模式；设置 → 插件、授权确认框 | 1 |
 | 5 | 两个改写钩子、定时；TypeScript SDK、模板、`plugin new/dev`；飞书示例 | 4 |
 | 6 | 壁纸、提示音、`duolo-plugin://`、VS Code 导入；手机端换主题 | 3 |
-| 7 | 工具栏改成登记的（行为不变）、`when`、右键隐藏和排序；插件的 `task_actions`、`task_menu`、`set_state` | 1；插件按钮要 4 |
+| 7 | 工具栏改成登记的（行为不变）、`when`、右键隐藏和排序；插件的 `task_actions`、`task_menu`、`taskActions/setState` | 1；插件按钮要 4 |
 
 每一步都单独能合并、单独能发版。步骤 2 和步骤 7 的前半（改成登记的）对用户没有可见变化，可以先合。
 

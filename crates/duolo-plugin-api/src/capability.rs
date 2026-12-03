@@ -1,0 +1,147 @@
+//! What a plugin may ask Duolo to do. A manifest lists the capabilities it needs; the user grants them when
+//! enabling the plugin, and the host refuses any call that needs one that was not granted.
+//!
+//! Capabilities only limit what a plugin does *through Duolo*. A plugin program is an ordinary process on
+//! the user's computer, and the consent dialog says so.
+
+use std::fmt;
+
+use serde::{Deserialize, Serialize};
+
+/// A capability, written in manifests as a string such as `"task:read"` or `"net:api.example.com"`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub enum Capability {
+    /// Read the overview (the same one the phone sees) and task events.
+    TaskRead,
+    /// Create tasks.
+    TaskCreate,
+    /// Start reviews, switch agents, close tasks.
+    TaskWrite,
+    /// Send messages to an agent or interrupt it, on the user's behalf. High risk.
+    AgentSend,
+    /// A private key-value store.
+    StorageOwn,
+    /// Show system notifications.
+    Notify,
+    /// Be woken up on a cron schedule.
+    Schedule,
+    /// Rewrite what passes through the transform hooks (a new task's request, a message to an agent).
+    HooksTransform,
+    /// Update the badge and busy state of its own toolbar buttons.
+    UiActions,
+    /// Declares a site the plugin talks to. Enforced for web plugins (CSP); only disclosed for programs.
+    Net(String),
+}
+
+/// The fixed capabilities, in the order they are shown to the user.
+pub const FIXED: &[Capability] = &[
+    Capability::TaskRead,
+    Capability::TaskCreate,
+    Capability::TaskWrite,
+    Capability::AgentSend,
+    Capability::StorageOwn,
+    Capability::Notify,
+    Capability::Schedule,
+    Capability::HooksTransform,
+    Capability::UiActions,
+];
+
+impl Capability {
+    pub fn name(&self) -> String {
+        match self {
+            Self::TaskRead => "task:read".into(),
+            Self::TaskCreate => "task:create".into(),
+            Self::TaskWrite => "task:write".into(),
+            Self::AgentSend => "agent:send".into(),
+            Self::StorageOwn => "storage:own".into(),
+            Self::Notify => "notify".into(),
+            Self::Schedule => "schedule".into(),
+            Self::HooksTransform => "hooks:transform".into(),
+            Self::UiActions => "ui:actions".into(),
+            Self::Net(domain) => format!("net:{domain}"),
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        if let Some(domain) = text.strip_prefix("net:") {
+            return valid_domain(domain).then(|| Self::Net(domain.to_ascii_lowercase()));
+        }
+        FIXED.iter().find(|c| c.name() == text).cloned()
+    }
+
+    /// Acts for the user in a way they might not expect. Until there is a reviewed catalog, only plugins
+    /// in development mode get these (see docs/plugin-p0.md, "Decisions").
+    pub fn high_risk(&self) -> bool {
+        matches!(self, Self::AgentSend)
+    }
+
+    /// The interface version this capability arrived in.
+    pub fn since(&self) -> (u32, u32) {
+        (1, 0)
+    }
+}
+
+/// `example.com`, `api.example.com` or `*.example.com`: lowercase letters, digits, dots and dashes.
+fn valid_domain(domain: &str) -> bool {
+    let rest = domain.strip_prefix("*.").unwrap_or(domain);
+    let labels: Vec<&str> = rest.split('.').collect();
+    labels.len() >= 2
+        && labels.iter().all(|l| {
+            !l.is_empty()
+                && l.len() <= 63
+                && !l.starts_with('-')
+                && !l.ends_with('-')
+                && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+        })
+}
+
+impl fmt::Display for Capability {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.name())
+    }
+}
+
+impl TryFrom<String> for Capability {
+    type Error = String;
+
+    fn try_from(text: String) -> Result<Self, String> {
+        Self::parse(&text).ok_or_else(|| format!("unknown capability {text:?}"))
+    }
+}
+
+impl From<Capability> for String {
+    fn from(capability: Capability) -> Self {
+        capability.name()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_round_trip() {
+        for capability in FIXED {
+            assert_eq!(Capability::parse(&capability.name()).as_ref(), Some(capability));
+        }
+        assert_eq!(Capability::parse("net:API.example.com"), Some(Capability::Net("api.example.com".into())));
+        assert_eq!(Capability::parse("net:*.cdn.example.com").unwrap().name(), "net:*.cdn.example.com");
+    }
+
+    #[test]
+    fn rejects_unknown_and_bad_domains() {
+        for text in ["task", "terminal:send", "net:", "net:localhost", "net:-a.com", "net:a..com", "net:a b.com"] {
+            assert_eq!(Capability::parse(text), None, "{text}");
+        }
+        let parsed: Result<Vec<Capability>, _> = serde_json::from_str(r#"["task:read", "net:x.io"]"#);
+        assert_eq!(parsed.unwrap(), [Capability::TaskRead, Capability::Net("x.io".into())]);
+        assert!(serde_json::from_str::<Capability>(r#""agent:approve""#).is_err());
+    }
+
+    #[test]
+    fn only_agent_send_is_high_risk() {
+        let risky: Vec<_> = FIXED.iter().filter(|c| c.high_risk()).collect();
+        assert_eq!(risky, [&Capability::AgentSend]);
+    }
+}

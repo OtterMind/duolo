@@ -1642,6 +1642,7 @@ dependencies = [
  "duolo-core",
  "duolo-engine",
  "duolo-git",
+ "duolo-plugin-api",
  "duolo-tui",
  "serde_json",
  "tempfile",
@@ -1739,6 +1740,18 @@ dependencies = [
  "uuid",
  "webpki-roots 1.0.12",
  "x25519-dalek",
+]
+
+[[package]]
+name = "duolo-plugin-api"
+version = "0.1.0"
+dependencies = [
+ "croner",
+ "duolo-core",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml 0.9.12+spec-1.1.0",
 ]
 
 [[package]]

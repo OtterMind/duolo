@@ -4,6 +4,7 @@
 //! 脚本带上 [`CLI_ARG`] 运行桌面应用自己，Agent 不用另外装命令行就能建定时任务、开新任务。
 
 mod database;
+mod plugin;
 mod status;
 
 use std::ffi::OsString;
@@ -148,6 +149,8 @@ enum Cmd {
     Doctor,
     #[command(subcommand, disable_help_subcommand = true, disable_help_flag = true)]
     Automation(AutomationCmd),
+    #[command(subcommand, disable_help_subcommand = true, disable_help_flag = true)]
+    Plugin(plugin::PluginCmd),
 }
 
 /// `duolo plan`：调度 bot 提方案，等用户在 Duolo 里批准。
@@ -430,6 +433,7 @@ fn localized_command() -> clap::Command {
                 })
         })
         .mut_subcommand("db", database::help)
+        .mut_subcommand("plugin", plugin::help)
         .mut_subcommand("doctor", |c| c.about(t("cli.help.doctor")))
         .mut_subcommand("automation", |c| {
             let id = |c: clap::Command| c.mut_arg("id", |a| a.help(t("cli.help.automationId")));
@@ -893,6 +897,7 @@ fn run(cli: Cli) -> Result<()> {
         Some(Cmd::Db(cmd)) => database::run(cmd),
         Some(Cmd::Doctor) => doctor(&paths),
         Some(Cmd::Automation(cmd)) => automation(paths, &cwd, cmd),
+        Some(Cmd::Plugin(cmd)) => plugin::run(&paths, &cwd, cmd),
     }
 }
 

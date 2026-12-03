@@ -75,6 +75,11 @@ impl Paths {
         self.root.join("agents")
     }
 
+    /// Plugins the user installed: `plugins/<id>/duolo-plugin.toml` (see docs/plugin-p0.md).
+    pub fn plugins(&self) -> PathBuf {
+        self.root.join("plugins")
+    }
+
     pub fn worktrees(&self) -> PathBuf {
         self.root.join("wt")
     }

@@ -1,0 +1,34 @@
+{
+  "eval": [
+    { "expr": "true", "context": {}, "result": true },
+    { "expr": "!task.inPlace", "context": { "task.inPlace": false }, "result": true },
+    { "expr": "!task.inPlace", "context": { "task.inPlace": true }, "result": false },
+    { "expr": "task.inPlace", "context": {}, "result": false },
+    { "expr": "task.databases > 0", "context": { "task.databases": 2 }, "result": true },
+    { "expr": "task.databases > 0", "context": { "task.databases": 0 }, "result": false },
+    { "expr": "task.databases", "context": { "task.databases": 3 }, "result": true },
+    { "expr": "task.databases >= 1.5", "context": { "task.databases": 1 }, "result": false },
+    { "expr": "agent.surface == \"terminal\" && agent.role == 'writer' && !agent.isShell", "context": { "agent.surface": "terminal", "agent.role": "writer", "agent.isShell": false }, "result": true },
+    { "expr": "agent.surface == \"terminal\" && agent.role == 'writer' && !agent.isShell", "context": { "agent.surface": "chat", "agent.role": "writer", "agent.isShell": false }, "result": false },
+    { "expr": "agent.kind != 'shell'", "context": { "agent.kind": "codex" }, "result": true },
+    { "expr": "task.isBot || agent.chat", "context": { "task.isBot": false, "agent.chat": true }, "result": true },
+    { "expr": "!(task.isBot || agent.chat)", "context": { "task.isBot": false, "agent.chat": true }, "result": false },
+    { "expr": "task.isBot || agent.chat && task.inPlace", "context": { "task.isBot": true, "agent.chat": false, "task.inPlace": false }, "result": true },
+    { "expr": "task.state == 1", "context": { "task.state": "1" }, "result": false },
+    { "expr": "task.state != 1", "context": { "task.state": "1" }, "result": true },
+    { "expr": "task.state > 'a'", "context": { "task.state": "b" }, "result": false },
+    { "expr": "task.state", "context": { "task.state": "" }, "result": false },
+    { "expr": "!!agent.chat", "context": { "agent.chat": true }, "result": true }
+  ],
+  "errors": [
+    { "expr": "", "at": 0 },
+    { "expr": "task.nope", "at": 0 },
+    { "expr": "task.inPlace &&", "at": 15 },
+    { "expr": "(task.inPlace", "at": 13 },
+    { "expr": "task.inPlace)", "at": 12 },
+    { "expr": "task.state == 'open", "at": 14 },
+    { "expr": "task.databases = 1", "at": 15 },
+    { "expr": "alert(1)", "at": 0 },
+    { "expr": "task.databases > 0 task.inPlace", "at": 19 }
+  ]
+}

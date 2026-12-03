@@ -422,8 +422,7 @@ accent = "#e45c8a"                   # 选中、焦点、链接
 side = "#ffe9ef"                     # 侧边栏，不写就由 bg 推导
 need = "#d97706"                     # "等你确认"，不写用默认的；对比度不够时会被换回默认值
 
-[contributes.themes.terminal]        # 不写就由上面的颜色推导
-background = "#fff5f7"
+[contributes.themes.terminal]        # 不写就由上面的颜色推导；终端背景跟着 bg，不单独设
 foreground = "#3b2a2f"
 
 [contributes.themes.wallpaper]

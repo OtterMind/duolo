@@ -19,7 +19,7 @@ export function cssColor(name: string) {
 
 /** Which color variable each xterm theme entry comes from. */
 const TERMINAL_COLORS: [keyof ITheme, string][] = [
-  ["foreground", "term-fg"],
+  ["foreground", "term-foreground"],
   ["cursor", "term-cursor"],
   ["cursorAccent", "term-cursor-accent"],
   ["selectionBackground", "term-selection"],

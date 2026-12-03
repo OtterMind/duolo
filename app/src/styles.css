@@ -68,7 +68,7 @@
   --tint-rgb: 255, 255, 255;
   --shadow-rgb: 0, 0, 0;
   /* Terminal (xterm.js colors, see lib/terminals.ts). The background is transparent; the surrounding element paints it. */
-  --term-fg: #d6d6d6;
+  --term-foreground: #d6d6d6;
   --term-cursor: #d6d6d6;
   --term-cursor-accent: #161616;
   --term-selection: #3a3a3a;

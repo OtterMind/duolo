@@ -104,6 +104,55 @@ pub struct Overview {
     /// 电脑上的语音设置，手机说话时照着用。
     #[serde(default)]
     pub voice: VoiceOverview,
+    /// 调度 bot 的任务：手机把它置顶，不放进任务列表；还没打开过调度时没有（见 `crate::dispatch`）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot: Option<TaskId>,
+    /// bot 拆出来的方案，按提出的先后；手机按时间插进和 bot 的对话。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub plans: Vec<PlanOverview>,
+}
+
+/// 调度 bot 拆出来的方案。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanOverview {
+    pub id: u64,
+    pub title: String,
+    /// Unix 毫秒。
+    pub created_at: u64,
+    pub items: Vec<PlanItemOverview>,
+    #[serde(default)]
+    pub agreement: Option<String>,
+    #[serde(default)]
+    pub conflicts: Vec<String>,
+    /// `proposed`（等你批准）、`approved`、`discarded`。
+    pub status: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanItemOverview {
+    pub title: String,
+    /// 项目名；接着做已有任务时是那个任务的项目。
+    #[serde(default)]
+    pub project: Option<String>,
+    /// 接着做的已有任务。
+    #[serde(default)]
+    pub task: Option<TaskId>,
+    pub writer: AgentOption,
+    pub reviewer: AgentOption,
+    /// 写完要不要审。
+    #[serde(default = "yes")]
+    pub review: bool,
+    #[serde(default)]
+    pub files: Vec<String>,
+    /// 批准后建好的任务。
+    #[serde(default)]
+    pub created: Option<TaskId>,
+}
+
+fn yes() -> bool {
+    true
 }
 
 /// 语音设置：要认准的词、说完后是否整理成指令（电脑端设置 → 语音）。
@@ -207,6 +256,44 @@ pub struct ReviewOverview {
     pub issues: u32,
     #[serde(default)]
     pub summary: String,
+    /// 第几轮，从 1 开始；旧的电脑不发，当成 1。
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub round: u32,
+    /// 谁审的（Agent 的种类）和为什么审。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reviewer: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// 逐条问题；结论没照格式写时为空，手机只显示整段结论。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub findings: Vec<FindingOverview>,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
+
+/// 审阅的一条问题，和写代码的 Agent 的回应、你的决定。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FindingOverview {
+    pub id: u32,
+    /// `critical`、`suggestion` 或 `style`。
+    pub severity: String,
+    #[serde(default)]
+    pub location: Option<String>,
+    pub text: String,
+    /// 改了没有：true 改了，false 不改（理由在 `note`）；还没回应时为 null。
+    #[serde(default)]
+    pub fixed: Option<bool>,
+    #[serde(default)]
+    pub note: String,
+    /// `accepted`（同意不改）或 `must_fix`（还是要改）。
+    #[serde(default)]
+    pub decision: Option<String>,
+    /// 还要处理：没改，也没有被同意不改。
+    #[serde(default)]
+    pub open: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

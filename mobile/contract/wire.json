@@ -43,7 +43,11 @@
     },
     { "name": "interrupt", "json": { "v": 1, "type": "command", "id": "c-4", "at": 1795370000000, "command": { "type": "interrupt", "task": 3 } } },
     { "name": "start review", "json": { "v": 1, "type": "command", "id": "c-5", "at": 1795370000000, "command": { "type": "start_review", "task": 3 } } },
-    { "name": "close task", "json": { "v": 1, "type": "command", "id": "c-6", "at": 1795370000000, "command": { "type": "close_task", "task": 3 } } }
+    { "name": "close task", "json": { "v": 1, "type": "command", "id": "c-6", "at": 1795370000000, "command": { "type": "close_task", "task": 3 } } },
+    { "name": "open bot", "json": {"v": 1, "type": "command", "id": "c-7", "at": 1795370000000, "command": {"type": "open_bot"}} },
+    { "name": "approve plan", "json": {"v": 1, "type": "command", "id": "c-8", "at": 1795370000000, "command": {"type": "approve_plan", "plan": 2}} },
+    { "name": "discard plan", "json": {"v": 1, "type": "command", "id": "c-9", "at": 1795370000000, "command": {"type": "discard_plan", "plan": 2}} },
+    { "name": "decide finding", "json": {"v": 1, "type": "command", "id": "c-10", "at": 1795370000000, "command": {"type": "decide_finding", "task": 4, "item": 2, "decision": "accepted"}} }
   ],
   "desktop": [
     {
@@ -113,6 +117,7 @@
         "voice": { "organize": true, "words": ["Tauri", "Claude Code"] }
       }
     },
+    { "name": "overview with dispatch bot and review findings", "json": {"v": 1, "type": "overview", "rev": 8, "projects": [{"id": "shop", "name": "shop", "branch": "main", "branches": ["main"]}], "tasks": [{"id": 1, "project": "dispatch", "title": "Dispatch", "untitled": false, "branch": "", "status": "idle", "state": "written", "repo": "", "writer": {"kind": "claude", "name": "Claude"}, "reviewer": {"kind": "codex", "name": "Codex"}, "updatedAt": 1795370000000, "since": 1795370000000, "last": "Split into 2 tasks.", "seq": 9}, {"id": 4, "project": "shop", "title": "Stripe subscriptions", "untitled": false, "branch": "feat/stripe", "status": "idle", "state": "issues", "repo": "", "writer": {"kind": "claude", "name": "Claude"}, "reviewer": {"kind": "codex", "name": "Codex"}, "updatedAt": 1795360000000, "since": 1795360000000, "last": "Replied to the review.", "review": {"finishedAt": 1795361000000, "ok": true, "verdict": "issues", "issues": 1, "summary": "1 critical issue", "round": 2, "reviewer": "codex", "reason": "touches payments", "findings": [{"id": 1, "severity": "critical", "location": "src/order.rs:42", "text": "Amounts use floats", "fixed": true, "note": "Use integer cents", "decision": null, "open": false}, {"id": 2, "severity": "suggestion", "location": null, "text": "Split createSubscription()", "fixed": false, "note": "Out of scope", "decision": null, "open": true}, {"id": 3, "severity": "style", "location": "web/a.ts", "text": "Trailing comma", "fixed": false, "note": "", "decision": "accepted", "open": false}]}, "seq": 30}], "agents": [{"kind": "claude", "name": "Claude"}, {"kind": "codex", "name": "Codex"}], "writer": "claude", "reviewer": "codex", "voice": {"organize": false, "words": []}, "bot": 1, "plans": [{"id": 2, "title": "Order export", "createdAt": 1795369000000, "items": [{"title": "Export API", "project": "shop", "task": null, "writer": {"kind": "claude", "name": "Claude"}, "reviewer": {"kind": "codex", "name": "Codex"}, "review": true, "files": ["export.rs"], "created": null}, {"title": "README", "project": "shop", "task": null, "writer": {"kind": "claude", "name": "Claude"}, "reviewer": {"kind": "codex", "name": "Codex"}, "review": false, "files": [], "created": null}], "agreement": "GET /orders/export?format=csv", "conflicts": ["Both change api.ts; the one merged later resolves it"], "status": "proposed"}]} },
     {
       "name": "every event kind",
       "json": {

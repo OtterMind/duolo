@@ -162,6 +162,21 @@ pub enum Command {
     CloseTask {
         task: TaskId,
     },
+    /// 打开调度：没有 bot 时新建，结果里带 bot 的任务。
+    OpenBot,
+    /// 批准调度 bot 的方案：建任务、启动 Agent。
+    ApprovePlan {
+        plan: u64,
+    },
+    DiscardPlan {
+        plan: u64,
+    },
+    /// 对审阅里写代码的 Agent 不改的那条：`accepted` 同意不改，`must_fix` 还是要改（交回给它）。
+    DecideFinding {
+        task: TaskId,
+        item: u32,
+        decision: String,
+    },
 }
 
 /// 照着画面按键时能按的键（[`Command::PressKeys`]）和发给终端的字节：数字选项、方向键、回车、Esc、Tab。

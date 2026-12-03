@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
 
 use anyhow::Result;
-use duolo_core::{AgentKey, AgentKind, Command, CommandResult, ProjectId, TaskId, UserError};
+use duolo_core::{tf, AgentKey, AgentKind, Command, CommandResult, Decision, ProjectId, TaskId, UserError};
 
 use crate::engine::{Closed, Engine, TaskOptions};
 
@@ -16,6 +16,25 @@ pub use crate::changes::{
 
 fn lock(engine: &Mutex<Engine>) -> MutexGuard<'_, Engine> {
     engine.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// 别的设备发来的决定：还是要改时把这条交回给写代码的 Agent（桌面界面自己发这句话）。
+fn decide_finding(engine: &Mutex<Engine>, task: TaskId, item: u32, decision: &str) -> Result<()> {
+    let mut engine = lock(engine);
+    let must_fix = decision == "must_fix";
+    let decision = if must_fix { Decision::MustFix } else { Decision::Accepted };
+    engine.decide_finding(task, item, decision)?;
+    if must_fix {
+        let text = engine
+            .state()
+            .task(task)
+            .and_then(|t| t.review.as_ref())
+            .and_then(|r| r.findings.iter().find(|f| f.id == item))
+            .map(|f| f.text.clone())
+            .unwrap_or_default();
+        engine.send_message(task, &tf("review.mustFix", &[("id", &item), ("text", &text)]))?;
+    }
+    Ok(())
 }
 
 /// 新建任务，见 [`Engine::create_task_with`]。
@@ -105,6 +124,10 @@ pub fn execute_from(engine: &Mutex<Engine>, origin: Option<&str>, command: Comma
         }
         Command::SetReviewer { task, agent } => lock(engine).set_reviewer(task, AgentKind(agent)).map(|()| None),
         Command::CloseTask { task } => close_task(engine, task).map(|_| None),
+        Command::OpenBot => lock(engine).open_bot().map(Some),
+        Command::ApprovePlan { plan } => crate::dispatch::approve_plan(engine, plan).map(|_| None),
+        Command::DiscardPlan { plan } => lock(engine).discard_plan(plan).map(|()| None),
+        Command::DecideFinding { task, item, decision } => decide_finding(engine, task, item, &decision).map(|()| None),
     };
     match result {
         Ok(task) => CommandResult { ok: true, task, error: None },

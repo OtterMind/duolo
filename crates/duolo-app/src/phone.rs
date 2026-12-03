@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use duolo_core::wire::{
-    AgentOption, DiffOverview, Notice, Overview, ProjectOverview, PromptOverview, ReviewOverview, TaskOverview,
-    TaskState, VoiceOverview,
+    AgentOption, DiffOverview, FindingOverview, Notice, Overview, PlanItemOverview, PlanOverview, ProjectOverview,
+    PromptOverview, ReviewOverview, TaskOverview, TaskState, VoiceOverview,
 };
 use duolo_core::{AgentKind, AgentRole, Command, CommandResult, TaskEvent, TaskId};
 use duolo_engine::Engine;
@@ -112,8 +112,11 @@ impl AppHost {
             if automations.as_deref() == Some(project.id.as_str()) && project.tasks.is_empty() {
                 continue;
             }
-            let (branch, branches) = self.branches_of(&project.root);
-            projects.push(ProjectOverview { id: project.id.clone(), name: project.name.clone(), branch, branches });
+            // 调度 bot 所在的项目也不算项目：bot 置顶，见 `Overview::bot`。
+            if snapshot.bot_project.as_deref() != Some(project.id.as_str()) {
+                let (branch, branches) = self.branches_of(&project.root);
+                projects.push(ProjectOverview { id: project.id.clone(), name: project.name.clone(), branch, branches });
+            }
             for task in &project.tasks {
                 let id = TaskId(task.id);
                 let digest = engine.digest(id);
@@ -149,6 +152,23 @@ impl AppHost {
                         verdict: r.verdict.to_string(),
                         issues: r.issues,
                         summary: r.summary.clone(),
+                        round: r.round,
+                        reviewer: r.reviewer.as_ref().map(|r| r.kind.clone()),
+                        reason: r.reason.clone(),
+                        findings: r
+                            .findings
+                            .iter()
+                            .map(|f| FindingOverview {
+                                id: f.id,
+                                severity: f.severity.to_string(),
+                                location: f.location.clone(),
+                                text: f.text.clone(),
+                                fixed: f.reply.as_ref().map(|r| r.fixed),
+                                note: f.reply.as_ref().map(|r| r.note.clone()).unwrap_or_default(),
+                                decision: f.decision.map(str::to_string),
+                                open: f.open,
+                            })
+                            .collect(),
                     }),
                     diff: digest.diff.map(|(files, insertions, deletions)| DiffOverview {
                         files,
@@ -175,6 +195,36 @@ impl AppHost {
             writer: engine.config().writer.0.clone(),
             reviewer: engine.config().reviewer.0.clone(),
             voice: voice_overview(engine),
+            bot: snapshot.bot.map(TaskId),
+            plans: snapshot
+                .plans
+                .iter()
+                .map(|p| PlanOverview {
+                    id: p.id,
+                    title: p.title.clone(),
+                    created_at: p.created_at,
+                    items: p
+                        .items
+                        .iter()
+                        .map(|i| PlanItemOverview {
+                            title: i.title.clone(),
+                            project: i.project.clone(),
+                            task: i.task.map(TaskId),
+                            writer: option(engine, &AgentKind(i.writer.kind.clone())),
+                            reviewer: option(engine, &AgentKind(i.reviewer.kind.clone())),
+                            review: i.review,
+                            files: i.files.clone(),
+                            created: i.created.map(TaskId),
+                        })
+                        .collect(),
+                    agreement: p.agreement.clone(),
+                    conflicts: p.conflicts.clone(),
+                    status: serde_json::to_value(p.status)
+                        .ok()
+                        .and_then(|v| v.as_str().map(String::from))
+                        .unwrap_or_default(),
+                })
+                .collect(),
         }
     }
 }

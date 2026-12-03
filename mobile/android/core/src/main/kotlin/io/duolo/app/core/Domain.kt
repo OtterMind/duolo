@@ -149,6 +149,9 @@ class Timeline(events: List<TaskEvent> = emptyList()) {
 
     val items: List<Item>
 
+    /** 每段内容是什么时候的（段的编号 → Unix 毫秒）：调度 bot 的方案卡按时间插进对话。 */
+    val times: Map<Long, Long>
+
     /** 最后一次工具调用；之后说过话就没有了。 */
     var activity: Step? = null
         private set
@@ -159,6 +162,7 @@ class Timeline(events: List<TaskEvent> = emptyList()) {
 
     init {
         val list = mutableListOf<Item>()
+        val at = mutableMapOf<Long, Long>()
         val run = mutableListOf<Step>()
         var reviewer = ""
         fun endRun() {
@@ -171,8 +175,10 @@ class Timeline(events: List<TaskEvent> = emptyList()) {
                     endRun()
                     activity = null
                     list += if (kind.fromUser) Item.User(event.seq, kind.text) else Item.Agent(event.seq, kind.text)
+                    at[event.seq] = event.at
                 }
                 is TaskEvent.Kind.Tool -> Step(event.seq, kindOf(kind.name), kind.name, kind.target).let {
+                    if (run.isEmpty()) at[event.seq] = event.at
                     activity = it
                     run += it
                 }
@@ -180,6 +186,7 @@ class Timeline(events: List<TaskEvent> = emptyList()) {
                 is TaskEvent.Kind.ReviewFinished -> {
                     endRun()
                     list += Item.Review(event.seq, reviewer, kind.ok, kind.verdict, kind.issues, kind.summary)
+                    at[event.seq] = event.at
                 }
                 is TaskEvent.Kind.Diff -> diff = kind.stat
                 TaskEvent.Kind.TaskClosed -> closed = true
@@ -188,6 +195,7 @@ class Timeline(events: List<TaskEvent> = emptyList()) {
         }
         endRun()
         items = list
+        times = at
     }
 
     val steps: List<Step> get() = items.filterIsInstance<Item.Steps>().flatMap { it.steps }

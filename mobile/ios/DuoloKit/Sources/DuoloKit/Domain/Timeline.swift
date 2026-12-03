@@ -27,6 +27,8 @@ public struct Timeline: Hashable, Sendable {
     }
 
     public private(set) var items: [Item] = []
+    /// 每段内容是什么时候的（段的编号 → Unix 毫秒）：调度 bot 的方案卡按时间插进对话。
+    public private(set) var times: [Int64: Int64] = [:]
     /// 最后一次工具调用；之后说过话就没有了。
     public private(set) var activity: Step?
     public private(set) var diff: DiffOverview?
@@ -49,6 +51,7 @@ public struct Timeline: Hashable, Sendable {
         case .message(let fromUser, let text):
             activity = nil
             items.append(fromUser ? .user(seq: event.seq, text: text) : .agent(seq: event.seq, text: text))
+            times[event.seq] = event.at
         case .tool(let name, let target):
             let step = Step(seq: event.seq, kind: Self.kind(of: name), tool: name, target: target)
             activity = step
@@ -56,11 +59,13 @@ public struct Timeline: Hashable, Sendable {
                 items[items.count - 1] = .steps(steps + [step])
             } else {
                 items.append(.steps([step]))
+                times[event.seq] = event.at
             }
         case .reviewStarted(let name):
             reviewer = name
         case .reviewFinished(let ok, let verdict, let issues, let summary):
             items.append(.review(seq: event.seq, reviewer: reviewer, ok: ok, verdict: verdict, issues: issues, summary: summary))
+            times[event.seq] = event.at
         case .diff(let stat):
             diff = stat
         case .taskClosed:

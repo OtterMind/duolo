@@ -205,6 +205,27 @@ extension JSONValue {
         }
     }
 
+    @Test func plans() throws {
+        let agent: JSONValue = .object(["kind": .string("claude"), "name": .string("Claude")])
+        for c in contract["plans"]["cases"].array {
+            let items: [JSONValue] = c["plan"]["items"].array.map { item in
+                guard case .object(var o) = item else { return item }
+                o["writer"] = agent
+                o["reviewer"] = agent
+                return .object(o)
+            }
+            let plan = try JSONValue.object(["id": .int(1), "status": c["plan"]["status"], "items": .array(items)]).decoded(PlanOverview.self)
+            let p = PlanProgress(plan, tasks: try c["tasks"].array.map(task))
+            let out = c["out"]
+            let name = c["name"].string
+            let rows: [JSONValue] = p.rows.map { .object(["task": .int($0.id), "state": .string($0.state), "done": .bool($0.done)]) }
+            #expect(JSONValue.array(rows) == out["rows"], "\(name)")
+            #expect(Int64(p.done) == out["done"].int, "\(name)")
+            #expect(.bool(p.finished) == out["finished"], "\(name)")
+            #expect(p.group.rawValue == out["group"].string, "\(name)")
+        }
+    }
+
     @Test func order() throws {
         let tasks = try contract["sort"]["tasks"].array.map(task)
         #expect(TaskRow.rows(tasks).map(\.id) == contract["sort"]["order"].array.compactMap(\.int))

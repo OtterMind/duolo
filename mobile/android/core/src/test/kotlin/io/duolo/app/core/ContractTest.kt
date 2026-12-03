@@ -198,6 +198,38 @@ class BehaviorContractTest {
     }
 
     @Test
+    fun plans() {
+        for (c in contract.at("plans").at("cases").jsonArray) {
+            val plan = buildJsonObject {
+                put("id", 1)
+                put("status", c.at("plan").at("status"))
+                put("items", JsonArray(c.at("plan").at("items").jsonArray.map { item ->
+                    val agent = buildJsonObject {
+                        put("kind", "claude")
+                        put("name", "Claude")
+                    }
+                    JsonObject(item.jsonObject + mapOf("writer" to agent, "reviewer" to agent))
+                }))
+            }
+            val tasks = c.at("tasks").jsonArray.map(::task)
+            val p = PlanProgress.of(WireJson.decodeFromJsonElement(plan), tasks)
+            val out = c.at("out")
+            val name = c.at("name").string
+            val rows = JsonArray(p.rows.map { r ->
+                buildJsonObject {
+                    put("task", r.id)
+                    put("state", r.state)
+                    put("done", r.done)
+                }
+            })
+            assertEquals(name, out.at("rows"), rows)
+            assertEquals(name, out.at("done").jsonPrimitive.int, p.done)
+            assertEquals(name, out.at("finished").jsonPrimitive.boolean, p.finished)
+            assertEquals(name, out.at("group").string, p.group.name.lowercase())
+        }
+    }
+
+    @Test
     fun order() {
         val tasks = contract.at("sort").at("tasks").jsonArray.map(::task)
         assertEquals(contract.at("sort").at("order").jsonArray.map { it.jsonPrimitive.long }, TaskRow.rows(tasks).map { it.id })

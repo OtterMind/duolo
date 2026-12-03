@@ -101,6 +101,7 @@ pub async fn create_task(
         repo: repo.map(PathBuf::from),
         base,
         branch,
+        title: None,
         writer: writer.map(AgentKind),
         reviewer: reviewer.map(AgentKind),
         surface: surface.map(|s| if s == "chat" { Surface::Chat } else { Surface::Terminal }),

@@ -338,8 +338,12 @@ pub fn home_dir() -> PathBuf {
 }
 
 /// Duolo 新建文件夹和克隆仓库的默认位置：`~/DuoloProjects`，不和用户自己的 `~/projects` 混在一起。
+/// 设了 `DUOLO_HOME`（测试、多开一份）时放在数据目录里，调度 bot、定时任务的文件夹不和正式的共用。
 pub fn projects_dir() -> PathBuf {
-    home_dir().join("DuoloProjects")
+    match std::env::var_os(crate::paths::HOME_ENV).filter(|dir| !dir.is_empty()) {
+        Some(dir) => PathBuf::from(dir).join("DuoloProjects"),
+        None => home_dir().join("DuoloProjects"),
+    }
 }
 
 #[cfg(test)]

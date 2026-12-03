@@ -7,12 +7,16 @@
 //! bot 和命令行是别的进程，Agent 进程属于桌面应用：发给任务的话先记在任务的 `inbox` 里，
 //! 由桌面应用取出来发送（[`Engine::deliver_inbox`]）；各任务的实时状态由桌面应用写进
 //! [`Paths::live_file`]，给 `duolo status` 读（[`write_live`]、[`read_live`]）。
+//!
+//! bot 只在收到消息时干活：它派的活（批准的方案、`duolo send`）这一轮停下来时（做完、等你选、出错），
+//! 由 Duolo 告诉它（[`Engine::follow_up_dispatched`]），它好接着审阅、汇报。
 
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 
 use anyhow::Result;
+use duolo_core::text::truncate_chars;
 use duolo_core::wire::TaskState;
 use duolo_core::{t, tf, Paths, Plan, PlanId, PlanItem, PlanStatus, ProjectId, Surface, TaskId, UserError};
 use serde::{Deserialize, Serialize};
@@ -22,6 +26,9 @@ use crate::events::now_millis;
 
 /// bot 所在的文件夹，在 `~/DuoloProjects` 下。
 pub const BOT_FOLDER: &str = "Dispatch";
+
+/// 告诉 bot 任务做完时，带上它最后一句话的前多少个字。
+const LAST_MESSAGE_CHARS: usize = 800;
 
 /// 实时状态文件多久没更新就当桌面应用没开（它每 [`LIVE_EVERY_MS`] 写一次）。
 const LIVE_STALE_MS: u64 = 10_000;
@@ -37,6 +44,9 @@ pub struct PlanDraft {
     pub agreement: Option<String>,
     #[serde(default)]
     pub conflicts: Vec<String>,
+    /// 替换掉的方案：在对话里改方案时，还没批准的旧方案同时取消。
+    #[serde(default)]
+    pub replaces: Option<PlanId>,
 }
 
 fn lock(engine: &Mutex<Engine>) -> MutexGuard<'_, Engine> {
@@ -59,14 +69,14 @@ impl Engine {
             return Ok(task.id);
         }
         let project = self.bot_project_in(parent)?;
-        let id = self.create_task_with(&project, "", &TaskOptions::default())?;
+        let opts = TaskOptions { title: Some(t("bot.name")), ..TaskOptions::default() };
+        let id = self.create_task_with(&project, "", &opts)?;
         let key = self.writer_key(id)?;
         let kind = self.state().task(id).and_then(|t| t.agent(key.agent)).map(|a| a.kind.clone());
         let surface = kind.map_or(Surface::Terminal, |kind| self.surface_for(&kind, Surface::Chat));
         self.update(|state| {
             state.bot = Some(id);
             if let Some(task) = state.task_mut(id) {
-                task.title = t("bot.name");
                 if let Some(writer) = task.agents.iter_mut().find(|a| a.id == key.agent) {
                     writer.surface = surface;
                 }
@@ -123,7 +133,20 @@ impl Engine {
                 self.agents().get(kind)?;
             }
         }
+        if let Some(old) = draft.replaces {
+            match self.state().plan(old) {
+                None => return Err(UserError::PlanNotFound { plan: old }.into()),
+                Some(plan) if plan.status != PlanStatus::Proposed => {
+                    return Err(UserError::PlanDecided { plan: old }.into())
+                }
+                Some(_) => {}
+            }
+        }
         self.update(|state| {
+            if let Some(old) = draft.replaces.and_then(|old| state.plan_mut(old)) {
+                old.status = PlanStatus::Discarded;
+                old.decided_at = Some(now_millis());
+            }
             let id = state.next_plan_id;
             state.next_plan_id += 1;
             state.plans.push(Plan {
@@ -198,12 +221,56 @@ impl Engine {
         for (id, messages) in taken.unwrap_or_default() {
             for text in messages {
                 match self.send_message(id, &text) {
-                    Ok(()) => sent.push(id),
+                    Ok(()) => {
+                        self.follow(id);
+                        sent.push(id);
+                    }
                     Err(err) => eprintln!("dispatch: cannot deliver to task {id}: {err:#}"),
                 }
             }
         }
         sent
+    }
+}
+
+impl Engine {
+    /// 跟着这个任务：bot 派了活，这一轮停下来时告诉 bot。没有 bot 或者就是 bot 时不跟。
+    fn follow(&mut self, task: TaskId) {
+        if self.state().bot.is_some_and(|bot| bot != task) {
+            self.live.dispatched.insert(task);
+        }
+    }
+
+    /// 派了活的任务这一轮停下来了（做完、等你选、出错）：一起告诉 bot。等你选的接着跟，答完还会再停。
+    pub(crate) fn follow_up_dispatched(&mut self) {
+        let stopped = std::mem::take(&mut self.live.stopped);
+        let mut notes = Vec::new();
+        for (key, code) in stopped {
+            if self.writer_key(key.task).ok() != Some(key) {
+                continue;
+            }
+            let Some(title) = self.state().task(key.task).map(|t| t.title.clone()) else { continue };
+            let id = key.task;
+            let digest = self.digest(id);
+            let note = match code {
+                "needs_input" => {
+                    let question = digest.prompt.map(|(_, question, ..)| question).unwrap_or_default();
+                    tf("bot.taskWaiting", &[("id", &id), ("title", &title), ("question", &question)])
+                }
+                "failed" => tf("bot.taskFailed", &[("id", &id), ("title", &title)]),
+                _ => {
+                    let last = truncate_chars(digest.last.trim(), LAST_MESSAGE_CHARS);
+                    tf("bot.taskFinished", &[("id", &id), ("title", &title), ("text", &last)])
+                }
+            };
+            if code != "needs_input" {
+                self.live.dispatched.remove(&id);
+            }
+            notes.push(note);
+        }
+        if !notes.is_empty() {
+            self.tell_bot(&notes.join("\n\n"));
+        }
     }
 }
 
@@ -257,21 +324,27 @@ fn start_item(engine: &Mutex<Engine>, plan: PlanId, item: &PlanItem) -> Result<T
             engine.set_reviewer(task, reviewer)?;
         }
         engine.send_message(task, &item.prompt)?;
+        engine.follow(task);
         return Ok(task);
     }
     let project = item.project.clone().ok_or(UserError::PlanItemIncomplete { item: 0 })?;
-    let opts = TaskOptions { writer: item.writer.clone(), reviewer: item.reviewer.clone(), ..TaskOptions::default() };
+    let opts = TaskOptions {
+        title: Some(item.title.clone()),
+        writer: item.writer.clone(),
+        reviewer: item.reviewer.clone(),
+        ..TaskOptions::default()
+    };
     let task = crate::ops::create_task(engine, &project, &item.prompt, &opts)?;
     let mut engine = lock(engine);
     engine.update(|state| {
         if let Some(t) = state.task_mut(task) {
             t.plan = Some(plan);
-            t.title = item.title.trim().to_string();
         }
         Ok(())
     })?;
     let key = engine.writer_key(task)?;
     engine.start_agent(key)?;
+    engine.follow(task);
     // 初始化命令没跑起来不影响 Agent 干活，打开任务时还能在终端里看到、重新运行。
     let _ = engine.start_setup(task);
     Ok(task)
@@ -291,7 +364,12 @@ each other\", \"conflicts\": [\"files two tasks may both change, and who resolve
 \"...\", \"prompt\": \"...\", \"project\": \"<project id>\", \"writer\": \"<agent id>\", \"reviewer\": \"<agent id>\", \
 \"review\": true, \"review_note\": \"why (not) review\", \"files\": [\"files it will likely change\"]}}]}}. To continue \
 an existing task instead of creating one, give \"task\": <number> and leave out \"project\". Agent ids and projects \
-are in `duolo status --json`; leave writer and reviewer out to use the defaults.\n\
+are in `duolo status --json`; leave writer and reviewer out to use the defaults. When the user changes a plan they \
+have not approved yet, propose the new version with \"replaces\": <old plan number>; the old one is withdrawn.\n\
+- You only act when you get a message, so never say you will do something later: do it now. Duolo tells you when \
+a task you dispatched (an approved plan, or `duolo send`) stops: it finished, waits for the user, or failed. Then \
+follow up right away: review it if the plan says so, send it back to fix findings, and tell the user what is done \
+and what needs their decision.\n\
 - Splitting: one task per piece of work that can be done on its own, each in its own worktree. Work that depends on \
 other work stays in the same task. When parts in different repositories depend on each other, agree the interface \
 in \"agreement\" so they can proceed in parallel. If two tasks may change the same files, list it in \"conflicts\": \
@@ -307,7 +385,7 @@ when the user asks.\n\
 - `duolo close <task>` archives a task; uncommitted changes are saved to its branch. Suggest archiving tasks that \
 are merged or abandoned, and close them only after the user agrees.\n\
 - Be brief. Report progress per request in a few lines, and say clearly what needs the user's decision.\n\
-Reply in {language}."
+Always reply in {language}, even when what tasks tell you is in another language."
     )
 }
 
@@ -355,6 +433,7 @@ pub fn proposed(engine: &Engine) -> Vec<&Plan> {
 mod tests {
     use super::*;
     use crate::engine::tests::engine_with_repo;
+    use duolo_core::AgentKey;
 
     fn item(title: &str, project: &ProjectId) -> PlanItem {
         serde_json::from_value(serde_json::json!({"title": title, "prompt": format!("Do {title}"), "project": project}))
@@ -407,6 +486,20 @@ mod tests {
         assert!(proposed(&engine).is_empty());
         let again = engine.discard_plan(id).unwrap_err();
         assert_eq!(again.downcast_ref::<UserError>(), Some(&UserError::PlanDecided { plan: id }));
+
+        // 在对话里改方案：新方案替换掉还没批准的旧方案；定过的不能替换。
+        let draft = |replaces| PlanDraft {
+            title: "Export".into(),
+            items: vec![item("API", &project)],
+            replaces,
+            ..PlanDraft::default()
+        };
+        let old = engine.propose_plan(draft(None)).unwrap();
+        let new = engine.propose_plan(draft(Some(old))).unwrap();
+        assert_eq!(engine.state().plan(old).unwrap().status, PlanStatus::Discarded);
+        assert_eq!(proposed(&engine).iter().map(|p| p.id).collect::<Vec<_>>(), [new]);
+        let err = engine.propose_plan(draft(Some(old))).unwrap_err();
+        assert_eq!(err.downcast_ref::<UserError>(), Some(&UserError::PlanDecided { plan: old }));
     }
 
     #[test]
@@ -444,6 +537,19 @@ mod tests {
         assert!(engine.state().task(bot).unwrap().prompt.is_empty());
         let told = engine.live.pending.get(&bot_key).cloned().unwrap_or_default();
         assert!(told.iter().any(|m| m.contains(&format!("#{}", tasks[1]))), "{told:?}");
+
+        // 派出去的任务这一轮停下来时告诉 bot：做完的带上最后一句话，审阅的 Agent 停下来不算。
+        assert!(tasks.iter().all(|t| engine.live.dispatched.contains(t)));
+        let first = engine.writer_key(tasks[0]).unwrap();
+        let reviewer = AgentKey { task: tasks[1], agent: 9 };
+        engine.live.stopped.extend([(first, "idle"), (reviewer, "idle")]);
+        engine.follow_up_dispatched();
+        let told = engine.live.pending.get(&bot_key).cloned().unwrap_or_default();
+        let note = told.last().unwrap();
+        assert!(note.starts_with(&format!("#{} API", tasks[0])), "{note}");
+        assert!(!note.contains(&format!("#{}", tasks[1])), "{note}");
+        assert!(!engine.live.dispatched.contains(&tasks[0]), "这一轮跟完了");
+        assert!(engine.live.dispatched.contains(&tasks[1]));
 
         engine.post_message(tasks[1], "  also add a test ").unwrap();
         assert_eq!(engine.state().task(tasks[1]).unwrap().inbox, ["also add a test"]);

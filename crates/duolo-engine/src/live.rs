@@ -58,6 +58,10 @@ pub(crate) struct LiveState {
     pub(crate) home: Home,
     /// 每个任务的事件摘要（读过一次事件文件之后跟着新事件更新）。
     digests: HashMap<TaskId, Digest>,
+    /// 调度 bot 派了活、还没做完这一轮的任务（见 `crate::dispatch`）。
+    pub(crate) dispatched: HashSet<TaskId>,
+    /// 派了活的任务从运行中停下来了：写代码的 Agent 和停下来时的状态码，等着告诉 bot。
+    pub(crate) stopped: Vec<(AgentKey, &'static str)>,
 }
 
 /// 任务事件的摘要：手机的列表要用的最后一句话、最后一条的编号和时间、在等你选的提示、改动统计。
@@ -125,6 +129,8 @@ impl LiveState {
             settled: HashSet::new(),
             home: agent_home(),
             digests: HashMap::new(),
+            dispatched: HashSet::new(),
+            stopped: Vec::new(),
         }
     }
 }
@@ -132,12 +138,25 @@ impl LiveState {
 impl Engine {
     /// 收集新事件并记下来，返回这次新增的（界面每次刷新时调用）。
     pub fn poll_events(&mut self) -> Vec<TaskEvent> {
+        self.poll_foreign_events();
         self.poll_hooks();
         self.poll_transcripts();
         self.poll_chats();
         self.poll_agent_states();
+        self.follow_up_dispatched();
         self.poll_diffs();
         std::mem::take(&mut self.live.fresh)
+    }
+
+    /// 别的进程（命令行、调度 bot 叫的审阅）记的事件：更新摘要，和这里记的一样交给界面。
+    fn poll_foreign_events(&mut self) {
+        let tasks: Vec<TaskId> = self.state.tasks.iter().map(|t| t.id).collect();
+        for event in self.live.log.foreign(&tasks) {
+            if let Some(digest) = self.live.digests.get_mut(&event.task) {
+                digest.apply(&event);
+            }
+            self.live.fresh.push(event);
+        }
     }
 
     /// Agent 进入现在这个状态的时间（Unix 毫秒）；这次启动之后还没记过时为空。
@@ -331,7 +350,10 @@ impl Engine {
                 let urgent = matches!(status, AgentStatus::NeedsInput | AgentStatus::Exited(_));
                 if urgent || since.elapsed() >= STATUS_SETTLE {
                     self.live.settling.remove(&key);
-                    self.live.status.insert(key, code.to_string());
+                    let was = self.live.status.insert(key, code.to_string());
+                    if was.as_deref() == Some("running") && self.live.dispatched.contains(&key.task) {
+                        self.live.stopped.push((key, code));
+                    }
                     self.live.status_since.insert(key, crate::events::now_millis());
                     self.record(key.task, EventKind::Status { agent: key.agent, status: code.into() });
                 }

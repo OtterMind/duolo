@@ -36,6 +36,8 @@ pub struct TaskOptions {
     pub base: Option<String>,
     /// 新分支的名字，默认是 `duolo/<编号>-<需求>`。
     pub branch: Option<String>,
+    /// 任务的标题，默认取需求的第一行（调度 bot 的方案里每项有自己的标题）。
+    pub title: Option<String>,
     /// 写代码的 Agent。
     pub writer: Option<AgentKind>,
     /// 审阅的 Agent。
@@ -48,6 +50,14 @@ pub struct TaskOptions {
     pub permission: Option<Permission>,
     /// 别的设备发来的哪条命令（命令编号），记在任务上（见 [`Task::origin`]）。
     pub origin: Option<String>,
+}
+
+/// 新任务的标题：选项里给了就用它，否则取需求的第一行。
+fn title_of(prompt: &str, opts: &TaskOptions) -> String {
+    match opts.title.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
+        Some(title) => title.to_string(),
+        None => derive_title(prompt),
+    }
 }
 
 /// 关闭任务的结果。
@@ -614,11 +624,11 @@ impl Engine {
         };
         // 先占住编号再建 worktree，别的进程不会拿到同一个。
         let id = self.update(|state| Ok(state.allocate_task_id()))?;
-        let title = derive_title(prompt);
+        let title = title_of(prompt, opts);
         // 自动起的名字：从 issue 建的带上 issue 编号（`duolo/<编号>-issue-123-<标题>`），否则按需求。
         let auto = match &opts.issue {
             Some(issue) => crate::issues::branch_label(issue),
-            None => slug(&title),
+            None => slug(&derive_title(prompt)),
         };
         let branch = match chosen {
             Some(name) => name.to_string(),
@@ -682,7 +692,7 @@ impl Engine {
         let task = Task {
             id,
             project: project.clone(),
-            title: derive_title(prompt),
+            title: title_of(prompt, opts),
             prompt: prompt.to_string(),
             branch: String::new(),
             base: String::new(),

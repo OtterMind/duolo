@@ -99,6 +99,7 @@ pub fn execute_from(engine: &Mutex<Engine>, origin: Option<&str>, command: Comma
                 repo: repo.map(PathBuf::from),
                 base,
                 branch,
+                title: None,
                 writer: writer.map(AgentKind),
                 reviewer: reviewer.map(AgentKind),
                 surface: None,

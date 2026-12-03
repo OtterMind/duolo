@@ -140,6 +140,10 @@ public struct PlanItemOverview: Codable, Hashable, Sendable {
     public var files: [String]
     /// 批准后建好的任务。
     public var created: Int64?
+    /// 交给写代码的 Agent 的需求，只在等批准时有。
+    public var prompt: String?
+    /// 为什么（不）审阅，只在等批准时有。
+    public var reviewNote: String?
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -151,6 +155,8 @@ public struct PlanItemOverview: Codable, Hashable, Sendable {
         review = try c.value(.review, or: true)
         files = try c.value(.files, or: [])
         created = try c.decodeIfPresent(Int64.self, forKey: .created)
+        prompt = try c.decodeIfPresent(String.self, forKey: .prompt)
+        reviewNote = try c.decodeIfPresent(String.self, forKey: .reviewNote)
     }
 }
 

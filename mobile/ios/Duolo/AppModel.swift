@@ -355,9 +355,6 @@ final class AppModel {
     /// 某个项目的任务；为空时是全部。
     func rows(in project: String?) -> [TaskRow] { project.map { id in rows.filter { $0.task.project == id } } ?? rows }
 
-    /// 只看一个项目时，别的项目里有任务在等。
-    var othersNeedYou: Bool { currentProject.map { p in rows.contains { $0.group == .attention && $0.task.project != p.id } } ?? false }
-
     func row(_ id: Int64) -> TaskRow? { rows.first { $0.id == id } ?? botRow.flatMap { $0.id == id ? $0 : nil } }
 
     func title(_ task: TaskOverview) -> String {
@@ -388,10 +385,53 @@ final class AppModel {
     /// 调度 bot 的任务，电脑上打开过调度才有。
     var botTask: TaskOverview? { overview?.bot.flatMap { id in overview?.tasks.first { $0.id == id } } }
 
-    /// 等你拍板的事：等批准的方案、在等你的任务、审阅里它说不改等你决定的。
-    var botDecide: Int {
-        let plans = overview?.plans.filter { $0.status == "proposed" }.count ?? 0
-        return plans + rows.filter { $0.state == .needsYou || ($0.task.review?.findings.contains { $0.awaitsYou } ?? false) }.count
+    /// 等你拍板的一件事。
+    enum Decision: Hashable {
+        /// 等批准的方案。
+        case plan(id: Int64, title: String)
+        /// 在等你选的任务。
+        case waiting(TaskOverview)
+        /// 审阅里有它说不改、等你决定的。
+        case review(TaskOverview)
+    }
+
+    /// 所有项目里等你拍板的事，首页顶上那一条按这个顺序一件件打开：先是方案，再按任务列表的顺序。
+    var decisions: [Decision] {
+        let plans = botPlans.filter { $0.status == "proposed" }.map { Decision.plan(id: $0.id, title: $0.title) }
+        let tasks = rows.compactMap { row -> Decision? in
+            if row.state == .needsYou { return .waiting(row.task) }
+            if row.task.review?.findings.contains(where: \.awaitsYou) ?? false { return .review(row.task) }
+            return nil
+        }
+        return plans + tasks
+    }
+
+    /// 等你拍板的件数，和电脑上 Duolo Bot 那一行的数字一样。
+    var botDecide: Int { decisions.count }
+
+    /// 打开 Duolo Bot 时顺带要做的：输入框里先写好的话、要不要弹出键盘、滚到哪份方案。
+    struct BotIntent: Equatable {
+        var draft = ""
+        var focus = false
+        var plan: Int64?
+    }
+
+    /// 还没被对话页取走的 `BotIntent`。
+    var botIntent: BotIntent?
+
+    /// 打开 Duolo Bot，并且做 `intent` 里的事。
+    func openBot(_ intent: BotIntent) async {
+        botIntent = intent
+        await openBot()
+    }
+
+    /// 底部输入条说完的话：直接发给 bot 并打开对话；`edit` 时先放进输入框。bot 还没建好时都先放进输入框。
+    func tellBot(_ text: String, edit: Bool) async {
+        guard !edit, let bot = botRow else {
+            await openBot(BotIntent(draft: text, focus: true))
+            return
+        }
+        if await submit(.sendMessage(task: bot.id, text: text)) { notificationTask = bot.id }
     }
 
     /// 方案卡片上点建好的任务：和点通知一样打开它。

@@ -316,8 +316,6 @@ final class VoiceSession {
 /// 也可以按住说话：松开发送，上滑先改，左滑取消。
 struct VoiceButton: View {
     @Environment(AppModel.self) private var model
-    /// 列表右下角的大圆按钮。
-    var floating = false
     /// 说完的话；`edit` 为真时先放进输入框。
     let done: (_ text: String, _ edit: Bool) -> Void
 
@@ -330,9 +328,8 @@ struct VoiceButton: View {
 
     var body: some View {
         Icon("mic", size: 22)
-            .foregroundStyle(floating ? Palette.onGreen : Palette.text)
-            .frame(width: floating ? 56 : 44, height: floating ? 56 : 44)
-            .background(floating ? Palette.green : .clear, in: .circle)
+            .foregroundStyle(Palette.text)
+            .frame(width: 44, height: 44)
             .contentShape(Circle())
             .overlay {
                 VoicePress(

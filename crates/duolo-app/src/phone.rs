@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use duolo_core::text::truncate_chars;
 use duolo_core::wire::{
     AgentOption, DiffOverview, FindingOverview, Notice, Overview, PlanItemOverview, PlanOverview, ProjectOverview,
     PromptOverview, ReviewOverview, TaskOverview, TaskState, VoiceOverview,
@@ -16,6 +17,9 @@ use tauri::{AppHandle, Manager};
 
 use crate::view::Snapshot;
 use crate::AppState;
+
+/// 等批准的方案里，每项需求最多带多少字给手机（总览一条消息有大小上限）。
+const PLAN_PROMPT_CHARS: usize = 2_000;
 
 /// 项目的分支列表多久重新读一次（要跑 git，不放进 250 毫秒一次的快照里）。
 const BRANCHES_TTL: Duration = Duration::from_secs(60);
@@ -199,30 +203,36 @@ impl AppHost {
             plans: snapshot
                 .plans
                 .iter()
-                .map(|p| PlanOverview {
-                    id: p.id,
-                    title: p.title.clone(),
-                    created_at: p.created_at,
-                    items: p
-                        .items
-                        .iter()
-                        .map(|i| PlanItemOverview {
-                            title: i.title.clone(),
-                            project: i.project.clone(),
-                            task: i.task.map(TaskId),
-                            writer: option(engine, &AgentKind(i.writer.kind.clone())),
-                            reviewer: option(engine, &AgentKind(i.reviewer.kind.clone())),
-                            review: i.review,
-                            files: i.files.clone(),
-                            created: i.created.map(TaskId),
-                        })
-                        .collect(),
-                    agreement: p.agreement.clone(),
-                    conflicts: p.conflicts.clone(),
-                    status: serde_json::to_value(p.status)
-                        .ok()
-                        .and_then(|v| v.as_str().map(String::from))
-                        .unwrap_or_default(),
+                .map(|p| {
+                    // 需求全文只在等批准时要看，批准后方案卡变成进度，不再带。
+                    let proposed = p.status == duolo_core::PlanStatus::Proposed;
+                    PlanOverview {
+                        id: p.id,
+                        title: p.title.clone(),
+                        created_at: p.created_at,
+                        items: p
+                            .items
+                            .iter()
+                            .map(|i| PlanItemOverview {
+                                title: i.title.clone(),
+                                project: i.project.clone(),
+                                task: i.task.map(TaskId),
+                                writer: option(engine, &AgentKind(i.writer.kind.clone())),
+                                reviewer: option(engine, &AgentKind(i.reviewer.kind.clone())),
+                                review: i.review,
+                                files: i.files.clone(),
+                                created: i.created.map(TaskId),
+                                prompt: proposed.then(|| truncate_chars(&i.prompt, PLAN_PROMPT_CHARS)),
+                                review_note: i.review_note.clone().filter(|_| proposed),
+                            })
+                            .collect(),
+                        agreement: p.agreement.clone(),
+                        conflicts: p.conflicts.clone(),
+                        status: serde_json::to_value(p.status)
+                            .ok()
+                            .and_then(|v| v.as_str().map(String::from))
+                            .unwrap_or_default(),
+                    }
                 })
                 .collect(),
         }

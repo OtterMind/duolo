@@ -45,6 +45,8 @@ class WireContractTest {
                     assertEquals(1L, o.bot)
                     assertEquals("proposed", o.plans[0].status)
                     assertEquals(listOf(true, false), o.plans[0].items.map { it.review })
+                    assertEquals("Add GET /orders/export that streams CSV", o.plans[0].items[0].prompt)
+                    assertEquals("Docs only", o.plans[0].items[1].reviewNote)
                     val review = o.tasks[1].review!!
                     assertEquals(2, review.round)
                     assertEquals("touches payments", review.reason)

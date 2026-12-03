@@ -103,6 +103,18 @@ struct TaskView: View {
             return .handled
         })
         .onAppear { model.open(id) }
+        // 从首页打开 bot 时顺带要做的：写好输入框、弹出键盘、滚到那份方案。做完再清掉（清掉会取消这个 task）。
+        .task(id: isBot ? model.botIntent : nil) {
+            guard isBot, let intent = model.botIntent else { return }
+            if !intent.draft.isEmpty { draft = intent.draft }
+            if let plan = intent.plan { jumpTo = plan }
+            if intent.focus {
+                // 等推进来的动画走完再弹键盘，不然焦点会丢。
+                try? await Task.sleep(for: .milliseconds(450))
+                composing = true
+            }
+            model.botIntent = nil
+        }
         #if DEBUG
         // 模拟器里截图走查：打开 bot 时直接弹出需求记录。
         .task { if isBot && DebugLaunch.value("duoloScreen") == "history" { history = true } }
@@ -487,6 +499,32 @@ struct ReviewLine: View {
 }
 
 /// Agent 在等你选：选项代替输入框，来自 Agent，原样显示。
+/// 首页右滑回答：上面是任务名，下面和任务页底部一样的回答面板；答完（不再等你）就收起。
+struct AnswerSheet: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let id: Int64
+    @State private var answering = false
+
+    var body: some View {
+        Group {
+            if let row = model.row(id), row.state == .needsYou, let prompt = row.task.prompt {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(model.title(row.task)).font(.app(17, .semibold)).lineLimit(2)
+                        .padding(.horizontal, 20).padding(.top, 24)
+                    LinkNotice(answering: true)
+                    PromptPanel(task: row.task, prompt: prompt, answering: $answering)
+                    Spacer(minLength: 0)
+                }
+            } else {
+                Color.clear.onAppear { dismiss() }
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationBackground(Palette.raised)
+    }
+}
+
 struct PromptPanel: View {
     @Environment(AppModel.self) private var model
     let task: TaskOverview

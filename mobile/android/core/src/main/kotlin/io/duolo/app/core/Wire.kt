@@ -102,6 +102,10 @@ data class PlanItemOverview(
     val review: Boolean = true,
     val files: List<String> = emptyList(),
     val created: Long? = null,
+    /** 交给写代码的 Agent 的需求，只在等批准时有。 */
+    val prompt: String? = null,
+    /** 为什么（不）审阅，只在等批准时有。 */
+    val reviewNote: String? = null,
 )
 
 @Serializable

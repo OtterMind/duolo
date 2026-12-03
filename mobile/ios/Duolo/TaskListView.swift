@@ -2,10 +2,16 @@ import DuoloKit
 import SwiftUI
 
 /// 首页：默认看全部项目的任务，按要处理、进行中、完成分组；顶上一排项目标签，点一下只看那个项目。
+/// 等你拍板的事汇总在顶上一条；底部常驻和 Duolo Bot 说话的输入条。任务行左滑关闭，在等你选时右滑回答。
 struct TaskListView: View {
     struct NewTask: Identifiable {
         let id = UUID()
         var text = ""
+    }
+
+    /// 右滑要回答的任务。
+    struct Answering: Identifiable {
+        let id: Int64
     }
 
     @Environment(AppModel.self) private var model
@@ -15,6 +21,9 @@ struct TaskListView: View {
     @State private var showMenu = false
     /// 打开新任务页；`text` 是说完先改再发的话。
     @State private var newTask: NewTask?
+    @State private var answering: Answering?
+    /// 左滑要关闭的任务，确认后关闭。
+    @State private var closing: TaskOverview?
     @FocusState private var searchFocused: Bool
 
     private var all: [TaskRow] { model.rows(in: model.currentProject?.id) }
@@ -37,30 +46,27 @@ struct TaskListView: View {
     }
 
     var body: some View {
+        let t = model.t
         NavigationStack(path: $path) {
             VStack(spacing: 0) {
                 if searching { searchBar } else { header }
                 projectTabs
                 LinkNotice()
-                if !searching { waitingBanner }
+                if !searching { decisionBanner }
                 list
             }
             .background(Palette.bg)
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: Int64.self) { TaskView(id: $0) }
-            .overlay(alignment: .bottomTrailing) {
-                if let project = model.defaultProject {
-                    VoiceButton(floating: true) { text, edit in
-                        // 看全部时不知道要建在哪个项目，先打开新任务页确认。
-                        if edit || (model.currentProject == nil && model.projects.count > 1) {
-                            newTask = NewTask(text: text)
-                        } else {
-                            Task { await model.submit(.createTask(project: project.id, prompt: text, base: nil, writer: nil, reviewer: nil)) }
-                        }
-                    }
-                    .padding(.trailing, 16).padding(.bottom, 8)
-                }
+        }
+        .sheet(item: $answering) { AnswerSheet(id: $0.id).environment(model) }
+        .alert(t("confirm.closeTitle", ["title": closing.map { model.title($0) } ?? ""]), isPresented: Binding(get: { closing != nil }, set: { if !$0 { closing = nil } })) {
+            Button(t("confirm.closeAction"), role: .destructive) {
+                if let task = closing { Task { await model.submit(.closeTask(task: task.id)) } }
             }
+            Button(t("common.cancel"), role: .cancel) {}
+        } message: {
+            Text(t("confirm.closeBody", ["branch": closing?.branch ?? ""]))
         }
         // 点了通知：打开那个任务，只看别的项目时回到全部。
         .task(id: model.notificationTask) {
@@ -91,11 +97,7 @@ struct TaskListView: View {
         let t = model.t
         return HStack(spacing: 0) {
             Button { showMenu = true } label: {
-                Icon("three-bars").frame(width: 44, height: 44)
-                    .overlay(alignment: .topTrailing) {
-                        if model.othersNeedYou { Circle().fill(Palette.wait).frame(width: 8, height: 8).padding(9) }
-                    }
-                    .contentShape(Rectangle())
+                Icon("three-bars").frame(width: 44, height: 44).contentShape(Rectangle())
             }
             .accessibilityLabel(t("mobile.menu.title"))
             HStack(spacing: 8) {
@@ -185,21 +187,23 @@ struct TaskListView: View {
             .accessibilityAddTraits(.isHeader)
     }
 
-    /// 只看一个项目时，所有项目里在等你确认的任务，和电脑侧边栏顶上的那条一样；点了打开最近的一个。
-    /// 看全部时它们已经排在最上面，不用这条。
-    @ViewBuilder private var waitingBanner: some View {
-        let waiting = model.rows.filter { $0.state == .needsYou }
-        if model.currentProject != nil, let next = waiting.first {
-            Button {
-                path = [next.id]
-            } label: {
+    /// 所有项目里等你拍板的事汇成一条（方案等批准、任务等你选、审阅等你定），第二行是下一件；
+    /// 点了打开下一件，处理完再点就是再下一件。
+    @ViewBuilder private var decisionBanner: some View {
+        let t = model.t
+        let decisions = model.decisions
+        if let next = decisions.first {
+            Button { open(next) } label: {
                 HStack(spacing: 10) {
                     Circle().fill(Palette.wait).frame(width: 8, height: 8)
-                    Text(model.t("sidebar.waiting", ["count": "\(waiting.count)"])).font(.app(14, .medium, relativeTo: .subheadline))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(t("bot.metaDecide", ["n": "\(decisions.count)"])).font(.app(14, .medium, relativeTo: .subheadline))
+                        Text(describe(next)).font(.app(13, relativeTo: .footnote)).foregroundStyle(Palette.muted).lineLimit(1)
+                    }
                     Spacer(minLength: 8)
                     Icon("chevron-right", size: 14).foregroundStyle(Palette.muted)
                 }
-                .padding(.horizontal, 14).frame(minHeight: 44)
+                .padding(.horizontal, 14).padding(.vertical, 8).frame(minHeight: 52)
                 .background(Palette.wait.opacity(0.1), in: .rect(cornerRadius: 12))
                 .contentShape(Rectangle())
             }
@@ -208,43 +212,71 @@ struct TaskListView: View {
         }
     }
 
+    private func describe(_ decision: AppModel.Decision) -> String {
+        let t = model.t
+        switch decision {
+        case .plan(_, let title): return t("mobile.decide.plan", ["title": title])
+        case .waiting(let task): return t("mobile.decide.waiting", ["title": model.title(task)])
+        case .review(let task): return t("mobile.decide.review", ["title": model.title(task)])
+        }
+    }
+
+    private func open(_ decision: AppModel.Decision) {
+        switch decision {
+        case .plan(let id, _): Task { await model.openBot(AppModel.BotIntent(plan: id)) }
+        case .waiting(let task), .review(let task): path = [task.id]
+        }
+    }
+
     @ViewBuilder private var list: some View {
         let t = model.t
         if model.overview == nil {
             ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
-            ScrollView {
-                LazyVStack(spacing: 0) {
-                    // Duolo Bot 置顶；电脑上还没有时点一下让电脑建好，建好后打开。
-                    if query.isEmpty {
-                        if let bot = model.botTask {
-                            NavigationLink(value: bot.id) { BotRowView() }.buttonStyle(.plain)
-                        } else {
-                            Button { Task { await model.openBot() } } label: { BotRowView() }.buttonStyle(.plain)
-                        }
-                    }
+            // 用 List 才有系统的左滑、右滑；行的样子还是自己画的，不要分隔线和缩进。
+            List {
+                Group {
                     ForEach(newTasksWaiting) { PendingRow(item: $0) }
                     ForEach(sections, id: \.group) { section in
                         heading(section.group, section.rows.count)
                         ForEach(section.rows) { row in
-                            NavigationLink(value: row.id) { TaskRowView(row: row, showProject: model.currentProject == nil) }.buttonStyle(.plain)
-                                // 状态变了就当成新的一行：LazyVStack 里一行从一组挪到另一组时会沿用原来画好的样子，
+                            Button { path = [row.id] } label: { TaskRowView(row: row, showProject: model.currentProject == nil) }
+                                .buttonStyle(.plain)
+                                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                    Button(t("confirm.closeAction")) { closing = row.task }.tint(Palette.bad)
+                                }
+                                .swipeActions(edge: .leading, allowsFullSwipe: false) {
+                                    if row.state == .needsYou && row.task.prompt != nil {
+                                        Button(t("mobile.swipe.answer")) { answering = Answering(id: row.id) }.tint(Palette.wait)
+                                    }
+                                }
+                                // 状态变了就当成新的一行：一行从一组挪到另一组时会沿用原来画好的样子，
                                 // 分组对了、右边的状态图标还是旧的（进行中显示对勾、完成里还在转）。
                                 .id("\(row.id)-\(row.state.code)")
                         }
                     }
-                }
-                .padding(.bottom, 96)
-                if visible.isEmpty && newTasksWaiting.isEmpty {
-                    VStack(spacing: 6) {
-                        Text(all.isEmpty ? t("sidebar.noTasks") : t("mobile.empty.filtered")).font(.app(16, .medium))
-                        if all.isEmpty {
-                            Text(t("mobile.empty.hint")).font(.app(14, relativeTo: .subheadline)).foregroundStyle(Palette.muted)
-                                .multilineTextAlignment(.center)
+                    if visible.isEmpty && newTasksWaiting.isEmpty {
+                        VStack(spacing: 6) {
+                            Text(all.isEmpty ? t("sidebar.noTasks") : t("mobile.empty.filtered")).font(.app(16, .medium))
+                            if all.isEmpty {
+                                Text(t("mobile.empty.hint")).font(.app(14, relativeTo: .subheadline)).foregroundStyle(Palette.muted)
+                                    .multilineTextAlignment(.center)
+                            }
                         }
+                        .frame(maxWidth: .infinity)
+                        .padding(40)
                     }
-                    .padding(40)
                 }
+                .listRowInsets(EdgeInsets())
+                .listRowSeparator(.hidden)
+                .listRowBackground(Palette.bg)
+            }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .environment(\.defaultMinListRowHeight, 0)
+            // 和 Duolo Bot 说话的输入条一直在底部，列表滚到最后不被它挡住。
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if !searching { BotDock() }
             }
             .refreshable { await model.refresh() }
         }

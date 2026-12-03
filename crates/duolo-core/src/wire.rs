@@ -149,6 +149,12 @@ pub struct PlanItemOverview {
     /// 批准后建好的任务。
     #[serde(default)]
     pub created: Option<TaskId>,
+    /// 交给写代码的 Agent 的需求，批准前看清楚要做什么。只在等批准时带上，太长的截断。
+    #[serde(default)]
+    pub prompt: Option<String>,
+    /// 为什么（不）审阅。只在等批准时带上。
+    #[serde(default)]
+    pub review_note: Option<String>,
 }
 
 fn yes() -> bool {

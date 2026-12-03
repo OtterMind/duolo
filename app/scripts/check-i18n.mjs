@@ -79,6 +79,18 @@ for (const file of rustFiles(join(repo, "crates"))) {
   }
 }
 
+// Built-in plugins (plugins/<id>/duolo-plugin.toml) take their %key% texts from these locales.
+const pluginsDir = join(repo, "plugins");
+for (const name of readdirSync(pluginsDir)) {
+  const manifest = join(pluginsDir, name, "duolo-plugin.toml");
+  if (!statSync(join(pluginsDir, name)).isDirectory()) continue;
+  const text = readFileSync(manifest, "utf8");
+  for (const [, key] of text.matchAll(/"%([\w.-]+)%"/g)) {
+    allSource += `"${key}"`;
+    if (!base.has(key)) problem(`plugins/${name}/duolo-plugin.toml: unknown key ${key}`);
+  }
+}
+
 // TypeScript 里调用 t("key") 却没传参数，而文案里有占位符：显示出来会是 {name} 原样。
 for (const file of sourceFiles(join(repo, "app/src"), /\.tsx?$/)) {
   const text = readFileSync(file, "utf8");

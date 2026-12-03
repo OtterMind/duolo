@@ -1,0 +1,12 @@
+# The default light theme, after GitHub Primer light and the phone app's light palette.
+schema = 1
+id = "duolo.theme-light"
+name = "Duolo Light"
+version = "1.0.0"
+execution = "data"
+
+[[contributes.themes]]
+id = "light"
+label = "%theme.light%"
+base = "light"
+colors = { bg = "#ffffff", text = "#1f2328", accent = "#0969da" }

@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 use anyhow::Result;
 use clap::Subcommand;
 use duolo_core::{t, tf, Paths};
-use duolo_plugin_api::{check, Checked, Problem, MANIFEST_FILE};
+use duolo_plugin_api::{check, Checked, Problem};
+use duolo_plugin_host::registry::folders;
 
 use crate::{pad, Plain};
 
@@ -30,21 +31,8 @@ pub(crate) fn run(paths: &Paths, cwd: &Path, cmd: PluginCmd) -> Result<()> {
     }
 }
 
-/// Folders under `dir` that contain a manifest, sorted by name.
-fn installed(dir: &Path) -> Vec<PathBuf> {
-    let mut found: Vec<PathBuf> = std::fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.join(MANIFEST_FILE).is_file())
-        .collect();
-    found.sort();
-    found
-}
-
 fn list(dir: &Path) -> Result<()> {
-    let plugins: Vec<(PathBuf, Checked)> = installed(dir).into_iter().map(|p| (p.clone(), check(&p, true))).collect();
+    let plugins: Vec<(PathBuf, Checked)> = folders(dir).into_iter().map(|p| (p.clone(), check(&p, true))).collect();
     if plugins.is_empty() {
         println!("{}", tf("plugin.lsEmpty", &[("dir", &dir.display())]));
         return Ok(());

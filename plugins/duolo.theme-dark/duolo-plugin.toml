@@ -1,0 +1,12 @@
+# The default dark theme: what Duolo looked like before themes existed.
+schema = 1
+id = "duolo.theme-dark"
+name = "Duolo Dark"
+version = "1.0.0"
+execution = "data"
+
+[[contributes.themes]]
+id = "dark"
+label = "%theme.dark%"
+base = "dark"
+colors = { bg = "#161616", text = "#e4e4e4", accent = "#6e9bf5" }

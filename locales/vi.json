@@ -290,6 +290,8 @@
   "settings.general": "Chung",
   "settings.language": "Ngôn ngữ",
   "settings.about": "Giới thiệu",
+  "theme.dark": "Tối",
+  "theme.light": "Sáng",
   "settings.newTasks": "Tác vụ mới",
   "settings.writer": "Viết mã",
   "settings.writerHint": "Dùng khi bạn không chọn cho tác vụ",

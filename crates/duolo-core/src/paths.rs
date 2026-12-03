@@ -80,6 +80,16 @@ impl Paths {
         self.root.join("plugins")
     }
 
+    /// Which plugins are on, what they were granted, and plugin folders in development (`plugins.json`).
+    pub fn plugin_state_file(&self) -> PathBuf {
+        self.root.join("plugins.json")
+    }
+
+    /// Files a plugin keeps for itself (storage, logs): `plugin-data/<id>/`.
+    pub fn plugin_data(&self) -> PathBuf {
+        self.root.join("plugin-data")
+    }
+
     pub fn worktrees(&self) -> PathBuf {
         self.root.join("wt")
     }

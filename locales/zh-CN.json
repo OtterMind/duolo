@@ -290,6 +290,8 @@
   "settings.general": "通用",
   "settings.language": "界面语言",
   "settings.about": "关于",
+  "theme.dark": "深色",
+  "theme.light": "浅色",
   "settings.newTasks": "新任务",
   "settings.writer": "写代码",
   "settings.writerHint": "新建任务时没选就用它",

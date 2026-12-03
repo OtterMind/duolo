@@ -382,7 +382,17 @@ pub fn check(dir: &Path, installed: bool) -> Checked {
             return Checked { manifest: None, problems: vec![problem] };
         }
     };
-    let manifest = match toml::from_str::<Manifest>(&text) {
+    check_text(&text, Some(dir), installed)
+}
+
+/// Checks a plugin that ships inside Duolo: only its manifest text, no folder. It may use the `duolo.` prefix,
+/// may not reference files, and takes `%key%` texts from Duolo's own `locales/` (checked by `pnpm build`).
+pub fn check_builtin(text: &str) -> Checked {
+    check_text(text, None, false)
+}
+
+fn check_text(text: &str, dir: Option<&Path>, installed: bool) -> Checked {
+    let manifest = match toml::from_str::<Manifest>(text) {
         Ok(manifest) => manifest,
         Err(err) => {
             let detail = err.to_string().trim().to_string();
@@ -395,7 +405,8 @@ pub fn check(dir: &Path, installed: bool) -> Checked {
 }
 
 struct Validator<'a> {
-    dir: &'a Path,
+    /// `None` for a built-in plugin.
+    dir: Option<&'a Path>,
     manifest: &'a Manifest,
     problems: &'a mut Vec<Problem>,
 }
@@ -416,8 +427,8 @@ impl Validator<'_> {
         } else if m.id.starts_with(RESERVED_PREFIX) && installed {
             self.error(Code::IdReserved, &[("id", &m.id)]);
         }
-        if installed {
-            let folder = self.dir.file_name().unwrap_or_default().to_string_lossy().to_string();
+        if let Some(dir) = self.dir.filter(|_| installed) {
+            let folder = dir.file_name().unwrap_or_default().to_string_lossy().to_string();
             if folder != m.id {
                 self.error(Code::IdFolder, &[("id", &m.id), ("folder", &folder)]);
             }
@@ -586,11 +597,15 @@ impl Validator<'_> {
 
     /// A file the plugin ships: a relative path inside the folder, of the right type and size.
     fn asset(&mut self, file: &str, kind: Asset) {
+        let Some(dir) = self.dir else {
+            self.error(Code::Asset, &[("path", &file)]);
+            return;
+        };
         let relative = Path::new(file);
         let inside = !file.is_empty() && relative.components().all(|c| matches!(c, Component::Normal(_)));
-        let full = self.dir.join(relative);
+        let full = dir.join(relative);
         // Resolve links too: a link inside the folder must not point outside it.
-        let resolved = full.canonicalize().ok().zip(self.dir.canonicalize().ok());
+        let resolved = full.canonicalize().ok().zip(dir.canonicalize().ok());
         if !inside || !resolved.as_ref().is_some_and(|(f, d)| f.starts_with(d) && f.is_file()) {
             self.error(Code::Asset, &[("path", &file)]);
             return;
@@ -618,10 +633,7 @@ impl Validator<'_> {
             .chain(c.commands.iter().map(|t| &t.title))
             .chain(c.task_actions.iter().chain(&c.task_menu).map(|t| &t.title));
         let keys: BTreeSet<&str> = texts.filter_map(|t| text_key(t)).collect();
-        if keys.is_empty() {
-            return;
-        }
-        let dir = self.dir;
+        let Some(dir) = self.dir.filter(|_| !keys.is_empty()) else { return };
         let read = |locale: &str| -> Option<Result<BTreeMap<String, serde_json::Value>, String>> {
             let path = dir.join("locales").join(format!("{locale}.json"));
             let text = std::fs::read_to_string(&path).ok()?;
@@ -908,6 +920,16 @@ action = "command:send-test"
         let assets: Vec<Code> =
             checked.problems.iter().map(|p| p.code).filter(|c| matches!(c, Code::Asset | Code::AssetType)).collect();
         assert_eq!(assets, [Code::AssetType, Code::Asset]);
+    }
+
+    #[test]
+    fn built_in_plugins_are_checked_without_a_folder() {
+        let wallpaper = THEME.lines().find(|l| l.starts_with("wallpaper")).unwrap();
+        let manifest = THEME.replace("acme.sakura", "duolo.sakura").replace(wallpaper, "");
+        let checked = check_builtin(&manifest);
+        // The reserved prefix is fine and %key% texts are not looked up, but a built-in cannot ship files.
+        assert_eq!(codes(&checked), [Code::Asset]);
+        assert_eq!(checked.problems[0].param("path"), Some("assets/ding.ogg"));
     }
 
     #[test]

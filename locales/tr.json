@@ -290,6 +290,8 @@
   "settings.general": "Genel",
   "settings.language": "Dil",
   "settings.about": "Hakkında",
+  "theme.dark": "Koyu",
+  "theme.light": "Açık",
   "settings.newTasks": "Yeni görevler",
   "settings.writer": "Kod yazar",
   "settings.writerHint": "Görevde seçmediğinizde kullanılır",

@@ -290,6 +290,8 @@
   "settings.general": "Общие",
   "settings.language": "Язык",
   "settings.about": "О программе",
+  "theme.dark": "Тёмная",
+  "theme.light": "Светлая",
   "settings.newTasks": "Новые задачи",
   "settings.writer": "Пишет код",
   "settings.writerHint": "Используется, если в задаче не выбран другой",

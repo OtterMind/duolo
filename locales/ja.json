@@ -290,6 +290,8 @@
   "settings.general": "一般",
   "settings.language": "表示言語",
   "settings.about": "情報",
+  "theme.dark": "ダーク",
+  "theme.light": "ライト",
   "settings.newTasks": "新しいタスク",
   "settings.writer": "コードを書く",
   "settings.writerHint": "タスクで選ばなかったときに使います",

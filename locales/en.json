@@ -290,6 +290,8 @@
   "settings.general": "General",
   "settings.language": "Language",
   "settings.about": "About",
+  "theme.dark": "Dark",
+  "theme.light": "Light",
   "settings.newTasks": "New tasks",
   "settings.writer": "Writes code",
   "settings.writerHint": "Used when you don't pick one for a task",

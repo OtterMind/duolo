@@ -1643,6 +1643,7 @@ dependencies = [
  "duolo-engine",
  "duolo-git",
  "duolo-plugin-api",
+ "duolo-plugin-host",
  "duolo-tui",
  "serde_json",
  "tempfile",
@@ -1748,6 +1749,19 @@ version = "0.1.0"
 dependencies = [
  "croner",
  "duolo-core",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml 0.9.12+spec-1.1.0",
+]
+
+[[package]]
+name = "duolo-plugin-host"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "duolo-core",
+ "duolo-plugin-api",
  "serde",
  "serde_json",
  "tempfile",

@@ -290,6 +290,8 @@
   "settings.general": "Umum",
   "settings.language": "Bahasa",
   "settings.about": "Tentang",
+  "theme.dark": "Gelap",
+  "theme.light": "Terang",
   "settings.newTasks": "Tugas baru",
   "settings.writer": "Menulis kode",
   "settings.writerHint": "Dipakai jika Anda tidak memilih di tugas",

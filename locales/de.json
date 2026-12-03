@@ -290,6 +290,8 @@
   "settings.general": "Allgemein",
   "settings.language": "Sprache",
   "settings.about": "Über",
+  "theme.dark": "Dunkel",
+  "theme.light": "Hell",
   "settings.newTasks": "Neue Aufgaben",
   "settings.writer": "Schreibt Code",
   "settings.writerHint": "Wird verwendet, wenn du bei einer Aufgabe keinen wählst",

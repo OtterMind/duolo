@@ -194,6 +194,9 @@ interface PlanItem {
   review: boolean;
   files: string[];
   created: number | null;
+  /** 交给写代码的 Agent 的需求和不审阅的理由，只在等批准时发给手机。 */
+  prompt: string;
+  reviewNote: string | null;
 }
 interface Plan {
   id: number;
@@ -364,8 +367,15 @@ function propose(bot: Task) {
     title: "Order export",
     createdAt: Date.now(),
     items: [
-      { title: "Export API", project: "shop", task: null, writer: "claude", reviewer: "codex", review: true, files: ["src/orders/export.ts", "src/api.ts"], created: null },
-      { title: "Front end exportOrders()", project: "docs", task: null, writer: "codex", reviewer: "claude", review: false, files: ["src/client.ts"], created: null },
+      {
+        title: "Export API", project: "shop", task: null, writer: "claude", reviewer: "codex", review: true, files: ["src/orders/export.ts", "src/api.ts"], created: null,
+        prompt: "Add GET /orders/export that streams all orders as CSV (id,total,createdAt). Page through the database 500 rows at a time. Add a test.",
+        reviewNote: "Touches the public API",
+      },
+      {
+        title: "Front end exportOrders()", project: "docs", task: null, writer: "codex", reviewer: "claude", review: false, files: ["src/client.ts"], created: null,
+        prompt: "Add exportOrders() to the client that calls GET /orders/export and saves the file.", reviewNote: "Small wrapper, no review needed",
+      },
     ],
     agreement: "GET /orders/export → text/csv; header id,total,createdAt",
     conflicts: ["Both change src/api.ts with #3; the one merged later resolves it"],
@@ -412,7 +422,17 @@ function overview() {
     writer: "claude",
     reviewer: "codex",
     ...(bot ? { bot: bot.id } : {}),
-    plans: plans.map((p) => ({ ...p, items: p.items.map((i) => ({ ...i, writer: agent(i.writer), reviewer: agent(i.reviewer) })) })),
+    plans: plans.map((p) => ({
+      ...p,
+      items: p.items.map(({ prompt, reviewNote, ...i }) => ({
+        ...i,
+        writer: agent(i.writer),
+        reviewer: agent(i.reviewer),
+        // 和电脑一样：需求只在等批准时带上。
+        prompt: p.status === "proposed" ? prompt : null,
+        reviewNote: p.status === "proposed" ? reviewNote : null,
+      })),
+    })),
   };
 }
 

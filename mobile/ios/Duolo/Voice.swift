@@ -316,7 +316,7 @@ final class VoiceSession {
 /// 也可以按住说话：松开发送，上滑先改，左滑取消。
 struct VoiceButton: View {
     @Environment(AppModel.self) private var model
-    /// 绿色圆底、白色图标（首页底部的输入条用，要一眼看到能说话）。
+    /// 实心圆底（浅色主题黑底白图标，深色反过来），首页底部的输入条用，要一眼看到能说话。
     var prominent = false
     /// 说完的话；`edit` 为真时先放进输入框。
     let done: (_ text: String, _ edit: Bool) -> Void
@@ -330,9 +330,9 @@ struct VoiceButton: View {
 
     var body: some View {
         Icon("mic", size: prominent ? 18 : 22)
-            .foregroundStyle(prominent ? Palette.onGreen : Palette.text)
+            .foregroundStyle(prominent ? Palette.bg : Palette.text)
             .frame(width: prominent ? 36 : 44, height: prominent ? 36 : 44)
-            .background(prominent ? Palette.green : .clear, in: .circle)
+            .background(prominent ? Palette.text : .clear, in: .circle)
             .frame(width: 44, height: 44)
             .contentShape(Circle())
             .overlay {

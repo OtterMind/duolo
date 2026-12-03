@@ -378,10 +378,10 @@ fun VoiceButton(modifier: Modifier = Modifier, prominent: Boolean = false, done:
             },
         Alignment.Center,
     ) {
-        // prominent：绿色圆底、白色图标（首页底部的输入条用，要一眼看到能说话）。
+        // prominent：实心圆底（浅色主题黑底白图标，深色反过来），首页底部的输入条用，要一眼看到能说话。
         if (prominent) {
-            Box(Modifier.size(36.dp).clip(CircleShape).background(palette.green), Alignment.Center) {
-                Icon(R.drawable.ic_mic, size = 18.dp, tint = palette.onGreen)
+            Box(Modifier.size(36.dp).clip(CircleShape).background(palette.text), Alignment.Center) {
+                Icon(R.drawable.ic_mic, size = 18.dp, tint = palette.bg)
             }
         } else {
             Icon(R.drawable.ic_mic, size = 22.dp, tint = palette.text)

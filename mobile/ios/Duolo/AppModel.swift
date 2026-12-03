@@ -231,6 +231,10 @@ final class AppModel {
     /// 问用户能不能发通知，允许了就向苹果要推送令牌（拿到后由 `registered(deviceToken:)` 上报）。
     func requestNotifications() async {
         guard !computers.isEmpty else { return }
+        #if DEBUG
+        // 模拟器里截图走查：不弹通知授权框挡住界面。
+        if DebugLaunch.value("duoloNoPush") != nil { return }
+        #endif
         let granted = (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])) ?? false
         if granted { UIApplication.shared.registerForRemoteNotifications() }
     }

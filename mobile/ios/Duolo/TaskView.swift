@@ -103,6 +103,10 @@ struct TaskView: View {
             return .handled
         })
         .onAppear { model.open(id) }
+        #if DEBUG
+        // 模拟器里截图走查：打开 bot 时直接弹出需求记录。
+        .task { if isBot && DebugLaunch.value("duoloScreen") == "history" { history = true } }
+        #endif
         .onDisappear { model.leave(id) }
     }
 

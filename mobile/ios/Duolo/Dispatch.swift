@@ -204,9 +204,10 @@ struct PlanCardView: View {
             if proposed {
                 Palette.line.frame(height: 1)
                 HStack(spacing: 10) {
-                    Button(t("plan.revise"), action: revise).buttonStyle(SecondaryButtonStyle())
+                    // 改一改按字的宽度，批准占满剩下的。
+                    Button(t("plan.revise"), action: revise).buttonStyle(SecondaryButtonStyle()).fixedSize(horizontal: true, vertical: false)
                     Button(t("plan.approve")) { Task { await model.submit(.approvePlan(plan: plan.id)) } }
-                        .buttonStyle(PrimaryButtonStyle()).layoutPriority(1)
+                        .buttonStyle(PrimaryButtonStyle())
                 }
                 .padding(14)
             }

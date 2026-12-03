@@ -82,31 +82,32 @@ fun DuoloMark(size: Dp, dot: Boolean = false, ring: Color = palette.bg) {
     }
 }
 
-/** 首页置顶的 Duolo Bot：浅灰底；第二行先是等你拍板的件数，后面是它最后说的话；右边有要你拍板的事时显示个数。 */
+/**
+ * 首页底部常驻的输入条：点一下打开和 Duolo Bot 的对话并弹出键盘；点麦克风或按住说话，说完直接发给 bot。
+ * 样子和对话页的输入框一样。等你拍板的事在首页顶上那一条，这里不重复。
+ */
 @Composable
-fun BotRowView(onClick: () -> Unit) {
+fun BotDock() {
     val model = LocalModel.current
     val t = model.t
-    val decide = model.botDecide
-    val last = Excerpt.first(model.botRow?.task?.last.orEmpty())
     Row(
-        Modifier.fillMaxWidth().background(palette.raised).clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 12.dp).semantics(mergeDescendants = true) {},
-        Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
+        Modifier.fillMaxWidth().background(palette.bg).navigationBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp)
+            .clip(RoundedCornerShape(26.dp)).background(palette.raised).padding(end = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        DuoloMark(46.dp, dot = true, ring = palette.raised)
-        Column(Modifier.weight(1f), Arrangement.spacedBy(3.dp)) {
-            Label(t("bot.name"), weight = FontWeight.SemiBold, maxLines = 1)
-            val line = buildAnnotatedString {
-                if (decide > 0) withStyle(SpanStyle(color = palette.wait, fontWeight = FontWeight.Medium)) { append(t("bot.rowDecide", "n" to decide) + " ") }
-                append(last.ifEmpty { if (decide > 0) "" else t("bot.metaIdle") })
-            }
-            Text(line, color = palette.muted, fontSize = 14.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        Row(
+            Modifier.weight(1f).defaultMinSize(minHeight = 52.dp)
+                .clickable(role = Role.Button) { model.openBot(AppModel.BotIntent(focus = true)) }
+                .semantics(mergeDescendants = true) { contentDescription = t("bot.name") }
+                .padding(start = 12.dp),
+            Arrangement.spacedBy(10.dp),
+            Alignment.CenterVertically,
+        ) {
+            DuoloMark(28.dp, ring = palette.raised)
+            Label(t("bot.dockPlaceholder"), size = 16.sp, color = palette.muted, maxLines = 1)
         }
-        if (decide > 0) {
-            Box(Modifier.defaultMinSize(20.dp, 20.dp).clip(CircleShape).background(palette.green).padding(horizontal = 6.dp), Alignment.Center) {
-                Label("$decide", size = 12.sp, weight = FontWeight.SemiBold, color = palette.onGreen)
-            }
+        Box(Modifier.size(48.dp, 52.dp), Alignment.Center) {
+            VoiceButton { text, edit -> model.tellBot(text, edit) }
         }
     }
 }
@@ -169,6 +170,8 @@ fun PlanCard(plan: PlanOverview, open: (Long) -> Unit, revise: () -> Unit, say: 
     val proposed = plan.status == "proposed"
     val progress = PlanProgress.of(plan, model.botTasks)
     val approved = plan.status == "approved" && progress.rows.isNotEmpty()
+    // 点开看需求全文的几项；只有一项时一开始就展开。
+    var expanded by rememberSaveable(plan.id) { mutableStateOf(emptySet<Int>()) }
     Column(Modifier.fillMaxWidth().alpha(if (plan.status == "discarded") 0.55f else 1f).clip(RoundedCornerShape(16.dp)).background(palette.raised)) {
         Row(Modifier.padding(start = 14.dp, top = 12.dp, bottom = 12.dp, end = 6.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
             Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
@@ -213,7 +216,13 @@ fun PlanCard(plan: PlanOverview, open: (Long) -> Unit, revise: () -> Unit, say: 
         } else {
             plan.items.forEachIndexed { i, item ->
                 HorizontalDivider(color = palette.line)
-                Row(Modifier.padding(14.dp), Arrangement.spacedBy(10.dp)) {
+                val open = i in expanded || plan.items.size == 1
+                val canOpen = item.prompt != null && plan.items.size > 1
+                Row(
+                    Modifier.fillMaxWidth().clickable(canOpen, role = Role.Button) { expanded = if (open) expanded - i else expanded + i }
+                        .padding(14.dp),
+                    Arrangement.spacedBy(10.dp),
+                ) {
                     Label("${i + 1}", size = 13.sp, color = palette.muted)
                     Column(Modifier.weight(1f), Arrangement.spacedBy(4.dp)) {
                         Label(item.title, size = 15.sp, weight = FontWeight.SemiBold, maxLines = 2)
@@ -228,9 +237,23 @@ fun PlanCard(plan: PlanOverview, open: (Long) -> Unit, revise: () -> Unit, say: 
                             else Label(t("plan.noReview"), size = 13.sp, color = palette.muted)
                         }
                         if (item.files.isNotEmpty()) {
-                            Text(item.files.joinToString(" · "), color = palette.muted, fontSize = 12.sp, fontFamily = FontFamily.Monospace, maxLines = 1)
+                            Text(
+                                item.files.joinToString(" · "), color = palette.muted, fontSize = 12.sp, fontFamily = FontFamily.Monospace,
+                                maxLines = if (open) Int.MAX_VALUE else 1,
+                            )
+                        }
+                        // 交给写代码的 Agent 的需求和不审阅的理由：批准前看清楚要做什么。
+                        val prompt = item.prompt
+                        if (open && prompt != null) {
+                            Label(
+                                prompt, Modifier.padding(top = 4.dp).fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(palette.bg)
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                size = 14.sp,
+                            )
+                            item.reviewNote?.takeIf { it.isNotEmpty() }?.let { Label(it, size = 13.sp, color = palette.muted) }
                         }
                     }
+                    if (canOpen) Icon(if (open) R.drawable.ic_chevron_down else R.drawable.ic_chevron_right, size = 14.dp, tint = palette.muted)
                 }
             }
         }

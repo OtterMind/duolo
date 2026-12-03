@@ -297,7 +297,7 @@ class VoiceSession(private val app: Application, private val http: OkHttpClient)
  * 也可以按住说话：松开发送，上滑先改，左滑取消。
  */
 @Composable
-fun VoiceButton(modifier: Modifier = Modifier, floating: Boolean = false, done: (text: String, edit: Boolean) -> Unit) {
+fun VoiceButton(modifier: Modifier = Modifier, done: (text: String, edit: Boolean) -> Unit) {
     val model = LocalModel.current
     val voice = model.voice
     val haptics = LocalHapticFeedback.current
@@ -319,7 +319,7 @@ fun VoiceButton(modifier: Modifier = Modifier, floating: Boolean = false, done: 
     }
 
     Box(
-        modifier.size(if (floating) 56.dp else 48.dp).clip(CircleShape).background(if (floating) palette.green else Color.Transparent)
+        modifier.size(48.dp).clip(CircleShape)
             .semantics {
                 contentDescription = model.t("mobile.voice.input")
                 role = Role.Button
@@ -378,7 +378,7 @@ fun VoiceButton(modifier: Modifier = Modifier, floating: Boolean = false, done: 
             },
         Alignment.Center,
     ) {
-        Icon(R.drawable.ic_mic, size = 22.dp, tint = if (floating) palette.onGreen else palette.text)
+        Icon(R.drawable.ic_mic, size = 22.dp, tint = palette.text)
     }
 }
 

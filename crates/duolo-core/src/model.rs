@@ -298,6 +298,9 @@ pub struct Automation {
     /// 时间表：5 段的 cron（分 时 日 月 星期），按这台电脑的时区。
     pub cron: String,
     pub enabled: bool,
+    /// 连续失败好几次被自动暂停的（恢复时清掉），界面上说明为什么停了。
+    #[serde(default)]
+    pub auto_paused: bool,
     /// 下一次的时间（Unix 秒）。时间表不合法时为 None。
     #[serde(default)]
     pub next_run_at: Option<u64>,
@@ -330,6 +333,20 @@ impl Automation {
     }
 
     /// 最近一次建了任务的执行所建的任务。
+    /// 最近连着失败了几次（建任务失败，或建的任务没做成）；跳过的不算，也不打断。
+    pub fn failures_in_a_row(&self) -> usize {
+        self.runs
+            .iter()
+            .rev()
+            .filter(|r| !matches!(r.outcome, RunOutcome::Skipped { .. } | RunOutcome::Starting))
+            .take_while(|r| match (&r.result, &r.outcome) {
+                (_, RunOutcome::Failed { .. }) => true,
+                (Some(result), _) => result.status == RunStatus::Failed,
+                (None, _) => false,
+            })
+            .count()
+    }
+
     pub fn last_task(&self) -> Option<TaskId> {
         self.runs.iter().rev().find_map(|r| match r.outcome {
             RunOutcome::Started { task } => Some(task),
@@ -347,6 +364,56 @@ pub struct AutomationRun {
     pub at: u64,
     pub trigger: RunTrigger,
     pub outcome: RunOutcome,
+    /// 建的任务这一轮停下来后的结果（见 [`RunResult`]）；还在干活、没建成任务时没有。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result: Option<RunResult>,
+}
+
+/// 定时任务一次执行最后怎么样：Agent 自己用 `duolo report` 报告的；没报告时 Duolo 按任务停下来时的状态
+/// 和 Agent 最后一句话记。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunResult {
+    pub status: RunStatus,
+    /// 做了什么、发现了什么、要你做什么，几行字。
+    pub summary: String,
+    /// Unix 秒。
+    pub at: u64,
+    /// Agent 自己报告的；false 时是 Duolo 替它记的。报告过的不再被停下来时的状态覆盖。
+    #[serde(default)]
+    pub reported: bool,
+    /// 等你太久，已经再提醒过一次（只提醒一次）。
+    #[serde(default)]
+    pub reminded: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RunStatus {
+    /// 一切正常，不用你管；只进每天的汇总。
+    Ok,
+    /// 发现了要你看、要你定的事。
+    Attention,
+    /// 没做成。
+    Failed,
+    /// 停在等你确认、回答问题（还没做完，答完会接着做）。
+    Waiting,
+}
+
+impl RunStatus {
+    /// 要马上告诉你（和 bot）的，不等每天的汇总。
+    pub fn urgent(self) -> bool {
+        self != RunStatus::Ok
+    }
+
+    /// 语言包里的键后缀（`automation.result.<code>`）和命令行参数。
+    pub fn code(self) -> &'static str {
+        match self {
+            RunStatus::Ok => "ok",
+            RunStatus::Attention => "attention",
+            RunStatus::Failed => "failed",
+            RunStatus::Waiting => "waiting",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -623,6 +690,9 @@ pub struct State {
     pub plans: Vec<crate::dispatch::Plan>,
     #[serde(default = "State::first_task_id")]
     pub next_plan_id: u64,
+    /// 上次把定时任务的结果汇总给 bot 的时间（Unix 秒，见 `duolo_engine::automation`）。
+    #[serde(default)]
+    pub automation_digest_at: Option<u64>,
 }
 
 impl Default for State {
@@ -638,6 +708,7 @@ impl Default for State {
             bot_project: None,
             plans: Vec::new(),
             next_plan_id: Self::first_task_id(),
+            automation_digest_at: None,
         }
     }
 }

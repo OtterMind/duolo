@@ -170,6 +170,8 @@ interface Task {
     findings?: Finding[];
   };
   diff?: { files: number; insertions: number; deletions: number };
+  /** 由哪个定时任务建的（定时任务的名字）。 */
+  automation?: string;
   events: Event[];
 }
 
@@ -194,12 +196,27 @@ interface PlanItem {
   review: boolean;
   files: string[];
   created: number | null;
+  /** 交给写代码的 Agent 的需求和不审阅的理由，只在等批准时发给手机。 */
+  prompt: string;
+  reviewNote: string | null;
+}
+/** 方案里的定时任务，和 wire.rs 的 PlanAutomationOverview 一样；需求只在等批准时发给手机。 */
+interface PlanAutomation {
+  remove: boolean;
+  name: string;
+  cron: string;
+  project: string | null;
+  task: number | null;
+  nextRuns: number[];
+  prompt: string;
+  created: number | null;
 }
 interface Plan {
   id: number;
   title: string;
   createdAt: number;
   items: PlanItem[];
+  automations: PlanAutomation[];
   agreement: string | null;
   conflicts: string[];
   status: string;
@@ -232,6 +249,28 @@ function stateOf(t: Task): string {
 const minute = 60_000;
 const tasks: Task[] = [];
 const plans: Plan[] = [];
+
+/** 定时任务，和 wire.rs 的 AutomationOverview 一样（最近的执行在前）。 */
+interface AutomationRun {
+  at: number;
+  task: number | null;
+  status: string;
+  reason: string | null;
+  summary: string;
+}
+interface Automation {
+  id: number;
+  name: string;
+  cron: string;
+  enabled: boolean;
+  autoPaused: boolean;
+  nextRunAt: number | null;
+  project: string | null;
+  task: number | null;
+  prompt: string;
+  runs: AutomationRun[];
+}
+const automations: Automation[] = [];
 /** 调度 bot 的任务；手机发 open_bot 前没有。 */
 let bot: Task | null = null;
 let rev = Date.now();
@@ -315,6 +354,33 @@ function seed() {
   say(search, "agent", "Matching words are highlighted.", now - 20 * minute);
   status(search, "idle", now - 20 * minute);
 
+  const audit = addTask("shop", "Dependency audit · 12-03 09:00", "duolo/audit", 60 * minute);
+  audit.automation = "Dependency audit";
+  say(audit, "agent", "No known vulnerabilities. 3 packages have minor updates.", now - 50 * minute);
+  status(audit, "idle", now - 50 * minute);
+
+  const day = 24 * 60 * minute;
+  automations.push(
+    {
+      id: 1, name: "Dependency audit", cron: "0 9 * * 1-5", enabled: true, autoPaused: false, nextRunAt: nextNine(1)[0],
+      project: "shop", task: null, prompt: "Check dependencies for known vulnerabilities.",
+      runs: [
+        { at: now - 60 * minute, task: audit.id, status: "ok", reason: null, summary: "No known vulnerabilities. 3 packages have minor updates." },
+        { at: now - day, task: null, status: "attention", reason: null, summary: "lodash 4.17.20 has a prototype pollution advisory; upgrade to 4.17.21." },
+        { at: now - 2 * day, task: null, status: "skipped", reason: "missed", summary: "" },
+      ],
+    },
+    {
+      id: 2, name: "Staging smoke test", cron: "0 * * * *", enabled: false, autoPaused: true, nextRunAt: null,
+      project: null, task: null, prompt: "Open staging and check the login page loads.",
+      runs: [
+        { at: now - 2 * 60 * minute, task: null, status: "failed", reason: null, summary: "staging.example.com timed out after 30 s." },
+        { at: now - 3 * 60 * minute, task: null, status: "failed", reason: null, summary: "staging.example.com timed out after 30 s." },
+        { at: now - 4 * 60 * minute, task: null, status: "error", reason: null, summary: "" },
+      ],
+    },
+  );
+
   // 第二轮审阅：一条改了、一条它说不改等你决定、一条你已经同意不改。
   deps.review = {
     ...deps.review!,
@@ -364,14 +430,40 @@ function propose(bot: Task) {
     title: "Order export",
     createdAt: Date.now(),
     items: [
-      { title: "Export API", project: "shop", task: null, writer: "claude", reviewer: "codex", review: true, files: ["src/orders/export.ts", "src/api.ts"], created: null },
-      { title: "Front end exportOrders()", project: "docs", task: null, writer: "codex", reviewer: "claude", review: false, files: ["src/client.ts"], created: null },
+      {
+        title: "Export API", project: "shop", task: null, writer: "claude", reviewer: "codex", review: true, files: ["src/orders/export.ts", "src/api.ts"], created: null,
+        prompt: "Add GET /orders/export that streams all orders as CSV (id,total,createdAt). Page through the database 500 rows at a time. Add a test.",
+        reviewNote: "Touches the public API",
+      },
+      {
+        title: "Front end exportOrders()", project: "docs", task: null, writer: "codex", reviewer: "claude", review: false, files: ["src/client.ts"], created: null,
+        prompt: "Add exportOrders() to the client that calls GET /orders/export and saves the file.", reviewNote: "Small wrapper, no review needed",
+      },
+    ],
+    automations: [
+      {
+        remove: false, name: "Export smoke test", cron: "0 9 * * 1-5", project: "shop", task: null, created: null,
+        nextRuns: nextNine(3),
+        prompt: "Call GET /orders/export on staging and check the CSV has a header and at least one row. Report attention if not.",
+      },
     ],
     agreement: "GET /orders/export → text/csv; header id,total,createdAt",
     conflicts: ["Both change src/api.ts with #3; the one merged later resolves it"],
     status: "proposed",
   });
   broadcast(overview());
+}
+
+/** 接下来 `n` 个工作日早上 9 点（Unix 毫秒），给方案里的定时任务用。 */
+function nextNine(n: number): number[] {
+  const runs: number[] = [];
+  const at = new Date();
+  at.setHours(9, 0, 0, 0);
+  while (runs.length < n) {
+    if (at.getTime() > Date.now() && at.getDay() !== 0 && at.getDay() !== 6) runs.push(at.getTime());
+    at.setDate(at.getDate() + 1);
+  }
+  return runs;
 }
 
 /** 批准：第一项（要审）停下来问你要不要跑测试，第二项（不审）直接做完。 */
@@ -412,7 +504,19 @@ function overview() {
     writer: "claude",
     reviewer: "codex",
     ...(bot ? { bot: bot.id } : {}),
-    plans: plans.map((p) => ({ ...p, items: p.items.map((i) => ({ ...i, writer: agent(i.writer), reviewer: agent(i.reviewer) })) })),
+    plans: plans.map((p) => ({
+      ...p,
+      items: p.items.map(({ prompt, reviewNote, ...i }) => ({
+        ...i,
+        writer: agent(i.writer),
+        reviewer: agent(i.reviewer),
+        // 和电脑一样：需求只在等批准时带上。
+        prompt: p.status === "proposed" ? prompt : null,
+        reviewNote: p.status === "proposed" ? reviewNote : null,
+      })),
+      automations: p.automations.map((a) => ({ ...a, prompt: p.status === "proposed" ? a.prompt : null })),
+    })),
+    automations,
   };
 }
 
@@ -475,6 +579,19 @@ function execute(command: Record<string, unknown>): { ok: boolean; task?: number
     if (!plan || plan.status !== "proposed") return { ok: false, error: "internal" };
     if (command.type === "approve_plan") approvePlan(plan);
     else plan.status = "discarded";
+    broadcast(overview());
+    return { ok: true };
+  }
+  if (command.type === "set_automation_enabled" || command.type === "run_automation") {
+    const a = automations.find((x) => x.id === command.automation);
+    if (!a) return { ok: false, error: "automationNotFound" };
+    if (command.type === "set_automation_enabled") {
+      a.enabled = Boolean(command.enabled);
+      a.autoPaused = false;
+      a.nextRunAt = a.enabled ? nextNine(1)[0] : null;
+    } else {
+      a.runs.unshift({ at: Date.now(), task: null, status: "running", reason: null, summary: "" });
+    }
     broadcast(overview());
     return { ok: true };
   }

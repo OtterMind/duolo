@@ -31,8 +31,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.Role
@@ -50,6 +52,7 @@ import io.duolo.app.core.AgentOption
 import io.duolo.app.core.Command
 import io.duolo.app.core.Excerpt
 import io.duolo.app.core.FindingOverview
+import io.duolo.app.core.PlanAutomationOverview
 import io.duolo.app.core.PlanOverview
 import io.duolo.app.core.PlanProgress
 import io.duolo.app.core.ReviewOverview
@@ -65,13 +68,17 @@ fun DuoloMark(size: Dp, dot: Boolean = false, ring: Color = palette.bg) {
     Box(Modifier.size(size)) {
         Canvas(Modifier.size(size)) {
             val u = this.size.width / 100f
-            drawRoundRect(Color(0xFF1E1E1E), cornerRadius = CornerRadius(26 * u))
-            // 深色背景上方块看不出边：描一圈淡淡的边。
-            drawRoundRect(Color.White.copy(alpha = 0.1f), cornerRadius = CornerRadius(26 * u), style = Stroke(width = 1.dp.toPx()))
-            val light = Color(0xFFEDEDED)
-            drawCircle(light, 20.8f * u, Offset(56.6f * u, 50 * u))
-            drawCircle(Color(0xFF1E1E1E), 16f * u, Offset(56.6f * u, 50 * u))
-            drawCircle(light, 20.8f * u, Offset(43.4f * u, 50 * u))
+            val black = Color(0xFF0A0A0A)
+            drawRoundRect(black, cornerRadius = CornerRadius(26 * u))
+            // 内侧一圈细亮边：深色背景上也看得出方块的边（和应用图标一样，见 mobile/scripts/gen-app-icon.swift）。
+            val edge = maxOf(1.dp.toPx(), 2 * u)
+            drawRoundRect(
+                Color.White.copy(alpha = 0.22f), Offset(edge / 2, edge / 2), Size(this.size.width - edge, this.size.height - edge),
+                CornerRadius(26 * u - edge / 2), Stroke(width = edge),
+            )
+            drawCircle(Color.White, 23.92f * u, Offset(57.59f * u, 50 * u))
+            drawCircle(black, 18.4f * u, Offset(57.59f * u, 50 * u))
+            drawCircle(Color.White, 23.92f * u, Offset(42.41f * u, 50 * u))
         }
         if (dot) {
             Box(
@@ -82,31 +89,34 @@ fun DuoloMark(size: Dp, dot: Boolean = false, ring: Color = palette.bg) {
     }
 }
 
-/** 首页置顶的 Duolo Bot：浅灰底；第二行先是等你拍板的件数，后面是它最后说的话；右边有要你拍板的事时显示个数。 */
+/**
+ * 首页底部常驻的输入条：点一下打开和 Duolo Bot 的对话并弹出键盘；点麦克风或按住说话，说完直接发给 bot。
+ * 黑白为主：和页面同色的底、淡淡的细边和阴影浮在列表上，麦克风是实心黑圆；贴近屏幕底部。
+ * 等你拍板的事在首页顶上那一条，这里不重复。
+ */
 @Composable
-fun BotRowView(onClick: () -> Unit) {
+fun BotDock() {
     val model = LocalModel.current
     val t = model.t
-    val decide = model.botDecide
-    val last = Excerpt.first(model.botRow?.task?.last.orEmpty())
     Row(
-        Modifier.fillMaxWidth().background(palette.raised).clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 12.dp).semantics(mergeDescendants = true) {},
-        Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
+        Modifier.fillMaxWidth().background(palette.bg).navigationBarsPadding().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp)
+            .shadow(6.dp, RoundedCornerShape(26.dp)).clip(RoundedCornerShape(26.dp)).background(palette.bg)
+            .border(1.dp, palette.text.copy(alpha = 0.14f), RoundedCornerShape(26.dp)).padding(end = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        DuoloMark(46.dp, dot = true, ring = palette.raised)
-        Column(Modifier.weight(1f), Arrangement.spacedBy(3.dp)) {
-            Label(t("bot.name"), weight = FontWeight.SemiBold, maxLines = 1)
-            val line = buildAnnotatedString {
-                if (decide > 0) withStyle(SpanStyle(color = palette.wait, fontWeight = FontWeight.Medium)) { append(t("bot.rowDecide", "n" to decide) + " ") }
-                append(last.ifEmpty { if (decide > 0) "" else t("bot.metaIdle") })
-            }
-            Text(line, color = palette.muted, fontSize = 14.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        Row(
+            Modifier.weight(1f).defaultMinSize(minHeight = 52.dp)
+                .clickable(role = Role.Button) { model.openBot(AppModel.BotIntent(focus = true)) }
+                .semantics(mergeDescendants = true) { contentDescription = t("bot.name") }
+                .padding(start = 12.dp),
+            Arrangement.spacedBy(10.dp),
+            Alignment.CenterVertically,
+        ) {
+            DuoloMark(28.dp, ring = palette.bg)
+            Label(t("bot.dockPlaceholder"), size = 16.sp, color = palette.text, maxLines = 1)
         }
-        if (decide > 0) {
-            Box(Modifier.defaultMinSize(20.dp, 20.dp).clip(CircleShape).background(palette.green).padding(horizontal = 6.dp), Alignment.Center) {
-                Label("$decide", size = 12.sp, weight = FontWeight.SemiBold, color = palette.onGreen)
-            }
+        Box(Modifier.size(48.dp, 52.dp), Alignment.Center) {
+            VoiceButton(prominent = true) { text, edit -> model.tellBot(text, edit) }
         }
     }
 }
@@ -169,14 +179,18 @@ fun PlanCard(plan: PlanOverview, open: (Long) -> Unit, revise: () -> Unit, say: 
     val proposed = plan.status == "proposed"
     val progress = PlanProgress.of(plan, model.botTasks)
     val approved = plan.status == "approved" && progress.rows.isNotEmpty()
+    // 点开看需求全文的几项；只有一项时一开始就展开。
+    var expanded by rememberSaveable(plan.id) { mutableStateOf(emptySet<Int>()) }
     Column(Modifier.fillMaxWidth().alpha(if (plan.status == "discarded") 0.55f else 1f).clip(RoundedCornerShape(16.dp)).background(palette.raised)) {
         Row(Modifier.padding(start = 14.dp, top = 12.dp, bottom = 12.dp, end = 6.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
             Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
                 Label(plan.title, size = 16.sp, weight = FontWeight.SemiBold, maxLines = 2)
-                Label(
-                    if (approved) t("plan.progress", "done" to progress.done, "n" to progress.rows.size) else t("plan.count", "n" to plan.items.size),
-                    size = 13.sp, color = palette.muted,
-                )
+                if (approved || plan.items.isNotEmpty()) {
+                    Label(
+                        if (approved) t("plan.progress", "done" to progress.done, "n" to progress.rows.size) else t("plan.count", "n" to plan.items.size),
+                        size = 13.sp, color = palette.muted,
+                    )
+                }
             }
             val (status, soft) = when {
                 proposed -> "plan.statusProposed" to true
@@ -213,7 +227,13 @@ fun PlanCard(plan: PlanOverview, open: (Long) -> Unit, revise: () -> Unit, say: 
         } else {
             plan.items.forEachIndexed { i, item ->
                 HorizontalDivider(color = palette.line)
-                Row(Modifier.padding(14.dp), Arrangement.spacedBy(10.dp)) {
+                val open = i in expanded || plan.items.size == 1
+                val canOpen = item.prompt != null && plan.items.size > 1
+                Row(
+                    Modifier.fillMaxWidth().clickable(canOpen, role = Role.Button) { expanded = if (open) expanded - i else expanded + i }
+                        .padding(14.dp),
+                    Arrangement.spacedBy(10.dp),
+                ) {
                     Label("${i + 1}", size = 13.sp, color = palette.muted)
                     Column(Modifier.weight(1f), Arrangement.spacedBy(4.dp)) {
                         Label(item.title, size = 15.sp, weight = FontWeight.SemiBold, maxLines = 2)
@@ -228,11 +248,29 @@ fun PlanCard(plan: PlanOverview, open: (Long) -> Unit, revise: () -> Unit, say: 
                             else Label(t("plan.noReview"), size = 13.sp, color = palette.muted)
                         }
                         if (item.files.isNotEmpty()) {
-                            Text(item.files.joinToString(" · "), color = palette.muted, fontSize = 12.sp, fontFamily = FontFamily.Monospace, maxLines = 1)
+                            Text(
+                                item.files.joinToString(" · "), color = palette.muted, fontSize = 12.sp, fontFamily = FontFamily.Monospace,
+                                maxLines = if (open) Int.MAX_VALUE else 1,
+                            )
+                        }
+                        // 交给写代码的 Agent 的需求和不审阅的理由：批准前看清楚要做什么。
+                        val prompt = item.prompt
+                        if (open && prompt != null) {
+                            Label(
+                                prompt, Modifier.padding(top = 4.dp).fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(palette.bg)
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                size = 14.sp,
+                            )
+                            item.reviewNote?.takeIf { it.isNotEmpty() }?.let { Label(it, size = 13.sp, color = palette.muted) }
                         }
                     }
+                    if (canOpen) Icon(if (open) R.drawable.ic_chevron_down else R.drawable.ic_chevron_right, size = 14.dp, tint = palette.muted)
                 }
             }
+        }
+        plan.automations.forEach {
+            HorizontalDivider(color = palette.line)
+            PlanAutomationRow(it)
         }
         plan.agreement?.let { PlanNote(R.drawable.ic_link, t("plan.agreement"), it, warn = false) }
         plan.conflicts.forEach { PlanNote(R.drawable.ic_git_merge, t("plan.conflict"), it, warn = true) }
@@ -249,6 +287,36 @@ fun PlanCard(plan: PlanOverview, open: (Long) -> Unit, revise: () -> Unit, say: 
             Row(Modifier.padding(14.dp), Arrangement.spacedBy(10.dp)) {
                 BigButton(t("plan.openPr"), Modifier.weight(1f), primary = false) { say(t("plan.askPr", "tasks" to left)) }
                 BigButton(t("plan.merge"), Modifier.weight(1f)) { say(t("plan.askMerge", "tasks" to left)) }
+            }
+        }
+    }
+}
+
+/** 方案里的一个定时任务：新建的写清楚在哪里做、接下来几次的时间和每次的需求，批准前看得出时间表写得对不对。 */
+@Composable
+private fun PlanAutomationRow(a: PlanAutomationOverview) {
+    val t = LocalModel.current.t
+    Row(Modifier.fillMaxWidth().padding(14.dp).semantics(mergeDescendants = true) {}, Arrangement.spacedBy(10.dp)) {
+        Icon(if (a.remove) R.drawable.ic_x else R.drawable.ic_clock, Modifier.padding(top = 2.dp), size = 14.dp, tint = palette.muted)
+        Column(Modifier.weight(1f), Arrangement.spacedBy(4.dp)) {
+            Label("${t(if (a.remove) "plan.automationRemove" else "plan.automationAdd")} · ${a.name}", size = 15.sp, weight = FontWeight.SemiBold, maxLines = 2)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Label(
+                    a.task?.let { t("plan.continues", "id" to it) } ?: a.project ?: t("automation.noProject"),
+                    Modifier.clip(RoundedCornerShape(6.dp)).background(palette.bg).padding(horizontal = 6.dp),
+                    size = 12.sp, color = palette.muted, weight = FontWeight.Medium, maxLines = 1,
+                )
+                Text(a.cron, color = palette.muted, fontSize = 12.sp, fontFamily = FontFamily.Monospace, maxLines = 1)
+            }
+            if (!a.remove && a.nextRuns.isNotEmpty()) {
+                Label(t("automation.next", "when" to a.nextRuns.joinToString(" · ") { Times.at(t, it) }), size = 13.sp)
+            }
+            a.prompt?.takeIf { it.isNotEmpty() }?.let {
+                Label(
+                    it, Modifier.padding(top = 4.dp).fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(palette.bg)
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    size = 14.sp,
+                )
             }
         }
     }

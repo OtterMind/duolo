@@ -18,7 +18,10 @@ use std::sync::{Mutex, MutexGuard};
 use anyhow::Result;
 use duolo_core::text::truncate_chars;
 use duolo_core::wire::TaskState;
-use duolo_core::{t, tf, Paths, Plan, PlanId, PlanItem, PlanStatus, ProjectId, Surface, TaskId, UserError};
+use duolo_core::{
+    t, tf, AutomationId, Paths, Plan, PlanAutomation, PlanId, PlanItem, PlanStatus, ProjectId, Surface, TaskId,
+    UserError,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::engine::{Engine, TaskOptions};
@@ -41,7 +44,11 @@ pub const LIVE_EVERY_MS: u64 = 2_000;
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct PlanDraft {
     pub title: String,
+    #[serde(default)]
     pub items: Vec<PlanItem>,
+    /// 新建、删除的定时任务。
+    #[serde(default)]
+    pub automations: Vec<PlanAutomation>,
     #[serde(default)]
     pub agreement: Option<String>,
     #[serde(default)]
@@ -108,8 +115,29 @@ impl Engine {
 
     /// 记下 bot 提的方案，等你批准。检查每一项：接着做的任务要在，新建的要有项目，Agent 要认识。
     pub fn propose_plan(&mut self, draft: PlanDraft) -> Result<PlanId> {
-        if draft.items.is_empty() {
+        if draft.items.is_empty() && draft.automations.is_empty() {
             return Err(UserError::PlanItemIncomplete { item: 1 }.into());
+        }
+        // 定时任务接着任务往后编号，报错时说的第几项和界面上一致。
+        for (n, automation) in draft.automations.iter().enumerate() {
+            let n = (draft.items.len() + n) as u32 + 1;
+            match automation.remove {
+                Some(id) => {
+                    self.state().automation(id).ok_or(UserError::AutomationNotFound)?;
+                }
+                None => {
+                    if automation.prompt.trim().is_empty() || automation.cron.trim().is_empty() {
+                        return Err(UserError::PlanItemIncomplete { item: n }.into());
+                    }
+                    let bot = self.state().bot_project.clone();
+                    if automation.task.is_some_and(|t| self.is_bot(t))
+                        || (automation.project.is_some() && automation.project == bot)
+                    {
+                        return Err(UserError::BotTask.into());
+                    }
+                    self.check_draft(&automation_draft(automation))?;
+                }
+            }
         }
         for (n, item) in draft.items.iter().enumerate() {
             let n = n as u32 + 1;
@@ -156,6 +184,7 @@ impl Engine {
                 title: draft.title.trim().to_string(),
                 created_at: now_millis(),
                 items: draft.items.into_iter().map(|item| PlanItem { created: None, ..item }).collect(),
+                automations: draft.automations.into_iter().map(|a| PlanAutomation { created: None, ..a }).collect(),
                 agreement: draft.agreement.filter(|a| !a.trim().is_empty()),
                 conflicts: draft.conflicts,
                 status: PlanStatus::Proposed,
@@ -191,6 +220,15 @@ impl Engine {
             if let Err(err) = self.send_message(bot, text) {
                 eprintln!("dispatch: cannot tell the bot: {err:#}");
             }
+        }
+    }
+
+    /// 给 bot 发一句话（定时任务的结果、每天的汇总），命令行里也能用：记在 bot 的收件箱里，由桌面应用发送。
+    /// 还没有 bot 时先建一个，结果才有人整理。
+    pub(crate) fn tell_bot_later(&mut self, text: &str) {
+        let sent = self.open_bot().and_then(|bot| self.post_message(bot, text));
+        if let Err(err) = sent {
+            eprintln!("dispatch: cannot tell the bot: {err:#}");
         }
     }
 
@@ -262,18 +300,7 @@ impl Engine {
             }
             let note = match code {
                 "needs_input" => {
-                    // 问题、说明（要运行的命令、要改的内容）和选项都带上，bot 才说得清要你选什么。
-                    let (_, question, detail, options) = digest.prompt.unwrap_or_default();
-                    let mut text = question;
-                    if !detail.trim().is_empty() {
-                        text.push('\n');
-                        text.push_str(&truncate_chars(detail.trim(), PROMPT_DETAIL_CHARS));
-                    }
-                    if !options.is_empty() {
-                        text.push('\n');
-                        text.push_str(&options.join(" / "));
-                    }
-                    tf("bot.taskWaiting", &[("id", &id), ("title", &title), ("question", &text)])
+                    tf("bot.taskWaiting", &[("id", &id), ("title", &title), ("question", &prompt_text(&digest))])
                 }
                 "failed" => tf("bot.taskFailed", &[("id", &id), ("title", &title)]),
                 _ => {
@@ -290,6 +317,21 @@ impl Engine {
             self.tell_bot(&notes.join("\n\n"));
         }
     }
+}
+
+/// 任务在等你选什么：问题、说明（要运行的命令、要改的内容）和选项都带上，bot 才说得清要你选什么。
+pub(crate) fn prompt_text(digest: &crate::live::Digest) -> String {
+    let (_, question, detail, options) = digest.prompt.clone().unwrap_or_default();
+    let mut text = question;
+    if !detail.trim().is_empty() {
+        text.push('\n');
+        text.push_str(&truncate_chars(detail.trim(), PROMPT_DETAIL_CHARS));
+    }
+    if !options.is_empty() {
+        text.push('\n');
+        text.push_str(&options.join(" / "));
+    }
+    text
 }
 
 /// 批准方案：逐项新建任务（或者把需求发给已有的任务）、启动写代码的 Agent，再告诉 bot 建好了哪些。
@@ -316,12 +358,24 @@ pub fn approve_plan(engine: &Mutex<Engine>, id: PlanId) -> Result<Vec<TaskId>> {
         }
     }
     let mut engine = lock(engine);
-    let list: Vec<String> = plan
+    let mut list: Vec<String> = plan
         .items
         .iter()
         .zip(&created)
         .map(|(item, task)| tf("bot.planTask", &[("id", task), ("title", &item.title)]))
         .collect();
+    // 定时任务只改状态，很快，任务都建好了才做（有任务没建成就不动定时任务）。
+    if failure.is_none() {
+        for (n, automation) in plan.automations.iter().enumerate() {
+            match apply_automation(&mut engine, id, n, automation) {
+                Ok(line) => list.push(line),
+                Err(err) => {
+                    failure = Some((plan.items.len() + n + 1, err));
+                    break;
+                }
+            }
+        }
+    }
     let mut note = tf("bot.planApproved", &[("plan", &id), ("tasks", &list.join("\n"))]);
     if let Some((n, err)) = &failure {
         note.push_str("\n\n");
@@ -332,6 +386,38 @@ pub fn approve_plan(engine: &Mutex<Engine>, id: PlanId) -> Result<Vec<TaskId>> {
         Some((_, err)) => Err(err),
         None => Ok(created),
     }
+}
+
+/// 方案里的定时任务交给 [`Engine::check_draft`] 检查、建出来时的内容。
+fn automation_draft(a: &PlanAutomation) -> crate::AutomationDraft {
+    crate::AutomationDraft {
+        name: a.name.clone(),
+        project: a.project.clone(),
+        task: a.task,
+        prompt: a.prompt.clone(),
+        agent: a.agent.clone(),
+        base: None,
+        cron: a.cron.clone(),
+    }
+}
+
+/// 批准的方案里的一个定时任务：新建或删除，返回告诉 bot 的一行。
+fn apply_automation(engine: &mut Engine, plan: PlanId, n: usize, a: &PlanAutomation) -> Result<String> {
+    if let Some(id) = a.remove {
+        let name = engine.state().automation(id).map(|a| a.name.clone()).unwrap_or_default();
+        engine.remove_automation(id)?;
+        return Ok(tf("bot.planAutomationRemoved", &[("id", &id), ("name", &name)]));
+    }
+    let id: AutomationId = engine.add_automation(automation_draft(a))?;
+    engine.update(|state| {
+        if let Some(a) = state.plan_mut(plan).and_then(|p| p.automations.get_mut(n)) {
+            a.created = Some(id);
+        }
+        Ok(())
+    })?;
+    let added = engine.state().automation(id).cloned().ok_or(UserError::AutomationNotFound)?;
+    let when = added.next_run_at.map_or_else(|| t("automation.never"), crate::automation::local_time);
+    Ok(tf("bot.planAutomationAdded", &[("id", &id), ("name", &added.name), ("when", &when)]))
 }
 
 /// 方案里的一项：接着做的发一句话，新建的建任务、记上方案编号、启动 Agent。
@@ -402,8 +488,24 @@ most twice; after that, ask the user.\n\
 the user's decisions.\n\
 - `duolo diff <task> --stat` shows a task's changes. Merge (`duolo merge`) or open pull requests (`duolo pr`) only \
 when the user asks.\n\
+- Changing a task: `duolo rename <task> \"title\"` renames it, `duolo switch <task> --writer <agent>` hands it to \
+another writing agent.\n\
 - `duolo close <task>` archives a task; uncommitted changes are saved to its branch. Suggest archiving tasks that \
 are merged or abandoned, and close them only after the user agrees.\n\
+- Automations run a prompt on a schedule (5-field cron, the computer's local time), each time in a new task of a \
+project, or sent into one existing task. `duolo automation ls` lists them; `duolo automation show <id> --json` \
+shows one with its recent runs and their results. Pause, resume, run now and edit directly: `duolo automation \
+pause|resume|run <id>`, `duolo automation edit <id> [--cron ...] [--name ...] [--agent ...] [--prompt ...]`, then \
+tell the user what changed. To add or delete automations, put them in a plan so the user approves them: \
+\"automations\": [{{\"name\": \"...\", \"cron\": \"0 9 * * 1-5\", \"prompt\": \"...\", \"project\": \"<project \
+id>\"}}, {{\"remove\": <automation id>}}] (\"items\" may then be empty; give \"task\" instead of \"project\" to send \
+into an existing task, or neither for a job not about any project). Turn what the user says (\"every weekday at 9\") \
+into cron yourself, check `duolo automation ls` for a similar one first, and write prompts that stand on their \
+own: they run unattended.\n\
+- Automation results reach you as messages: right away when a run found something, failed or waits for the user, \
+and once a day as a digest of all runs. For a result, say what happened and what the user needs to do. For the \
+digest, write a short daily summary: what ran, what is fine (in one line), and what needs the user, with task \
+numbers; do not repeat every detail.\n\
 - Be brief. Report progress per request in a few lines, and say clearly what needs the user's decision.\n\
 Always reply in {language}, even when what tasks tell you is in another language."
     )
@@ -453,7 +555,7 @@ pub fn proposed(engine: &Engine) -> Vec<&Plan> {
 mod tests {
     use super::*;
     use crate::engine::tests::engine_with_repo;
-    use duolo_core::{AgentKey, EventKind, Speaker};
+    use duolo_core::{AgentKey, EventKind, RunStatus, Speaker};
 
     fn item(title: &str, project: &ProjectId) -> PlanItem {
         serde_json::from_value(serde_json::json!({"title": title, "prompt": format!("Do {title}"), "project": project}))
@@ -520,6 +622,122 @@ mod tests {
         assert_eq!(proposed(&engine).iter().map(|p| p.id).collect::<Vec<_>>(), [new]);
         let err = engine.propose_plan(draft(Some(old))).unwrap_err();
         assert_eq!(err.downcast_ref::<UserError>(), Some(&UserError::PlanDecided { plan: old }));
+    }
+
+    /// 定时任务建的任务：Agent 报告的结果记在执行上，等你处理、发现问题的马上告诉 bot；报告过的不再被状态覆盖。
+    #[test]
+    fn automation_results_reach_the_bot() {
+        let (dir, mut engine, project) = engine_with_repo();
+        let bot = engine.open_bot_in(dir.path()).unwrap();
+        let draft = crate::AutomationDraft {
+            name: "Audit deps".into(),
+            project: Some(project.clone()),
+            task: None,
+            prompt: "Check dependencies for known vulnerabilities".into(),
+            agent: None,
+            base: None,
+            cron: "0 9 * * *".into(),
+        };
+        let automation = engine.add_automation(draft).unwrap();
+        let task = engine.create_task_with(&project, "Check dependencies", &TaskOptions::default()).unwrap();
+        let other = engine.create_task_with(&project, "Something else", &TaskOptions::default()).unwrap();
+        engine
+            .update(|state| {
+                state.task_mut(task).unwrap().automation = Some(automation);
+                state.automation_mut(automation).unwrap().push_run(duolo_core::AutomationRun {
+                    scheduled_for: 1,
+                    at: 1,
+                    trigger: duolo_core::RunTrigger::Scheduled,
+                    outcome: duolo_core::RunOutcome::Started { task },
+                    result: None,
+                });
+                Ok(())
+            })
+            .unwrap();
+        let result = |engine: &Engine| engine.state().automation(automation).unwrap().runs[0].result.clone();
+        let inbox = |engine: &Engine| engine.state().task(bot).unwrap().inbox.clone();
+        assert!(engine.awaits_run_result(task) && !engine.awaits_run_result(other));
+        let err = engine.report_run(other, RunStatus::Ok, "fine").unwrap_err();
+        assert_eq!(err.downcast_ref::<UserError>(), Some(&UserError::NotAutomationRun));
+
+        // 停在等你确认：记成等你，告诉 bot；答完还会接着做，所以还在等结果。
+        let writer = engine.writer_key(task).unwrap();
+        engine.live.run_stops.push((writer, "needs_input"));
+        engine.follow_up_automations();
+        assert_eq!(result(&engine).map(|r| (r.status, r.reported)), Some((RunStatus::Waiting, false)));
+        assert!(inbox(&engine).last().is_some_and(|m| m.contains("Audit deps")), "{:?}", inbox(&engine));
+        assert!(engine.awaits_run_result(task));
+
+        // Agent 自己报告了：记下总结，发现问题的告诉 bot。
+        engine.report_run(task, RunStatus::Attention, "2 packages have known vulnerabilities").unwrap();
+        let reported = result(&engine).unwrap();
+        assert_eq!((reported.status, reported.reported), (RunStatus::Attention, true));
+        assert!(inbox(&engine).last().is_some_and(|m| m.contains("2 packages have known vulnerabilities")));
+        assert!(!engine.awaits_run_result(task));
+        let told = inbox(&engine).len();
+        engine.live.run_stops.push((writer, "failed"));
+        engine.follow_up_automations();
+        assert_eq!(result(&engine).map(|r| r.status), Some(RunStatus::Attention), "报告过的不被覆盖");
+        assert_eq!(inbox(&engine).len(), told);
+
+        // 正常的只记下来，不打扰 bot（进每天的汇总）。
+        engine.report_run(task, RunStatus::Ok, "All good").unwrap();
+        assert_eq!(inbox(&engine).len(), told);
+    }
+
+    /// 方案里新建、删除定时任务：提方案时检查时间表，批准后才建、才删。
+    #[test]
+    fn plans_add_and_remove_automations() {
+        let (dir, mut engine, project) = engine_with_repo();
+        let bot = engine.open_bot_in(dir.path()).unwrap();
+        engine
+            .update(|state| {
+                state.task_mut(bot).unwrap().agents[0].surface = Surface::Terminal;
+                Ok(())
+            })
+            .unwrap();
+        let add = |cron: &str| PlanDraft {
+            title: "Weekly cleanup".into(),
+            automations: vec![serde_json::from_value(serde_json::json!({
+                "name": "Clean branches", "cron": cron, "prompt": "Delete merged branches", "project": project
+            }))
+            .unwrap()],
+            ..PlanDraft::default()
+        };
+        let err = engine.propose_plan(add("every monday")).unwrap_err();
+        assert!(matches!(err.downcast_ref::<UserError>(), Some(UserError::InvalidSchedule { .. })));
+        let id = engine.propose_plan(add("0 9 * * 1")).unwrap();
+        assert!(engine.state().automations.is_empty(), "批准前不建");
+
+        let engine = Mutex::new(engine);
+        assert!(approve_plan(&engine, id).unwrap().is_empty(), "没有任务要建");
+        let created = {
+            let engine = lock(&engine);
+            let automation = engine.state().automations.first().unwrap();
+            assert_eq!((automation.name.as_str(), &automation.project), ("Clean branches", &project));
+            assert_eq!(engine.state().plan(id).unwrap().automations[0].created, Some(automation.id));
+            automation.id
+        };
+
+        let remove = PlanDraft {
+            title: "Stop cleanup".into(),
+            automations: vec![PlanAutomation { remove: Some(created), ..PlanAutomation::default() }],
+            ..PlanDraft::default()
+        };
+        let id = lock(&engine).propose_plan(remove).unwrap();
+        approve_plan(&engine, id).unwrap();
+        let mut engine = lock(&engine);
+        assert!(engine.state().automations.is_empty());
+        let gone = PlanDraft {
+            title: "x".into(),
+            automations: vec![PlanAutomation { remove: Some(created), ..PlanAutomation::default() }],
+            ..PlanDraft::default()
+        };
+        assert_eq!(
+            engine.propose_plan(gone).unwrap_err().downcast_ref::<UserError>(),
+            Some(&UserError::AutomationNotFound)
+        );
+        engine.shutdown();
     }
 
     #[test]

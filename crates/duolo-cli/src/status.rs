@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use duolo_core::text::{format_elapsed, now_secs};
-use duolo_core::{t, tf, PlanStatus, Review, Task, TaskId, Verdict};
+use duolo_core::{t, tf, Automation, PlanStatus, Review, Task, TaskId, Verdict};
 use duolo_engine::dispatch::LiveTask;
 use duolo_engine::Engine;
 use serde_json::{json, Value};
@@ -72,6 +72,12 @@ pub(crate) fn print_plans(engine: &Engine, waiting: bool) {
             };
             println!("  - {}  ({target})", item.title);
         }
+        for a in &plan.automations {
+            match a.remove {
+                Some(id) => println!("  - {}", tf("cli.planAutomationRemove", &[("id", &id)])),
+                None => println!("  - {}", tf("cli.planAutomationAdd", &[("name", &a.name), ("cron", &a.cron)])),
+            }
+        }
     }
 }
 
@@ -100,6 +106,27 @@ pub(crate) fn json(engine: &Engine, live: Option<&Live>) -> Value {
         "default_reviewer": engine.config().reviewer.0,
         "projects": projects,
         "plans": state.plans,
+        "automations": state.automations.iter().map(automation_json).collect::<Vec<_>>(),
+    })
+}
+
+/// 一个定时任务和它最近几次执行的结果，`duolo automation show --json` 也用。
+pub(crate) fn automation_json(a: &Automation) -> Value {
+    json!({
+        "id": a.id.0,
+        "name": a.name,
+        "cron": a.cron,
+        "enabled": a.enabled,
+        "next_run": a.next_run_at.map(duolo_engine::automation::local_time),
+        "project": a.project.0,
+        "task": a.task,
+        "agent": a.agent.as_ref().map(|k| k.0.clone()),
+        "prompt": a.prompt,
+        "runs": a.runs.iter().rev().map(|r| json!({
+            "scheduled_for": duolo_engine::automation::local_time(r.scheduled_for),
+            "outcome": r.outcome,
+            "result": r.result,
+        })).collect::<Vec<_>>(),
     })
 }
 

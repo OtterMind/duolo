@@ -5,7 +5,9 @@ use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
 
 use anyhow::Result;
-use duolo_core::{tf, AgentKey, AgentKind, Command, CommandResult, Decision, ProjectId, TaskId, UserError};
+use duolo_core::{
+    tf, AgentKey, AgentKind, AutomationId, Command, CommandResult, Decision, ProjectId, TaskId, UserError,
+};
 
 use crate::engine::{Closed, Engine, TaskOptions};
 
@@ -128,6 +130,16 @@ pub fn execute_from(engine: &Mutex<Engine>, origin: Option<&str>, command: Comma
         Command::OpenBot => lock(engine).open_bot().map(Some),
         Command::ApprovePlan { plan } => crate::dispatch::approve_plan(engine, plan).map(|_| None),
         Command::DiscardPlan { plan } => lock(engine).discard_plan(plan).map(|()| None),
+        Command::SetAutomationEnabled { automation, enabled } => {
+            lock(engine).set_automation_enabled(AutomationId(automation), enabled).map(|()| None)
+        }
+        Command::RunAutomation { automation } => {
+            // 和桌面应用里点立即运行一样：记下要求，马上检查一次。
+            lock(engine).request_automation_run(AutomationId(automation)).map(|()| {
+                crate::automation::run_due(engine);
+                None
+            })
+        }
         Command::DecideFinding { task, item, decision } => decide_finding(engine, task, item, &decision).map(|()| None),
     };
     match result {

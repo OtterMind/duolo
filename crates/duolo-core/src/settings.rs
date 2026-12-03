@@ -59,6 +59,12 @@ pub struct Settings {
     /// 侧边栏的项目按你最近动过的排；没有设置过时按你拖好的顺序。
     #[serde(default)]
     pub projects_by_recent: Option<bool>,
+    /// 每天几点把定时任务的结果汇总给调度 bot（0–23，这台电脑的时区）；没有设置过时早上 9 点。
+    #[serde(default)]
+    pub automation_digest_hour: Option<u8>,
+    /// 定时任务建的、结果正常又没改代码的任务，过几天自动归档；0 表示不归档，没有设置过时 3 天。
+    #[serde(default)]
+    pub automation_archive_days: Option<u32>,
 }
 
 impl Default for Settings {
@@ -80,6 +86,8 @@ impl Default for Settings {
             agent_args: BTreeMap::new(),
             agent_env: BTreeMap::new(),
             projects_by_recent: None,
+            automation_digest_hour: None,
+            automation_archive_days: None,
         }
     }
 }

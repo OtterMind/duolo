@@ -169,6 +169,8 @@ export interface Plan {
   /** Unix 毫秒，按它插进和 bot 的对话。 */
   createdAt: number;
   items: PlanItem[];
+  /** 新建、删除的定时任务。 */
+  automations: PlanAutomation[];
   /** 几个任务之间先定好的接口。 */
   agreement: string | null;
   /** 可能冲突的地方和谁来解决。 */
@@ -191,6 +193,22 @@ export interface PlanItem {
   /** 预计会改的文件。 */
   files: string[];
   /** 批准后建好的任务。 */
+  created: number | null;
+}
+
+/** 方案里的一个定时任务：新建，或者删除（`remove` 是它的编号，名字和时间表是它现在的）。 */
+export interface PlanAutomation {
+  remove: number | null;
+  name: string;
+  cron: string;
+  prompt: string;
+  /** 每次在哪个项目里新建任务（项目名）。 */
+  project: string | null;
+  /** 每次发进的已有任务。 */
+  task: number | null;
+  /** 接下来几次的时间（Unix 秒）。 */
+  nextRuns: number[];
+  /** 批准后建好的定时任务。 */
   created: number | null;
 }
 
@@ -247,6 +265,8 @@ export interface Automation {
   /** 5 段 cron，按这台电脑的时区。 */
   cron: string;
   enabled: boolean;
+  /** 连续失败好几次被自动暂停的。 */
+  autoPaused: boolean;
   /** 下一次（Unix 秒）；暂停了或时间表算不出来时为 null。 */
   nextRunAt: number | null;
   runRequested: boolean;
@@ -264,6 +284,16 @@ export interface AutomationRun {
   code: string | null;
   /** 失败时填进错误文案的参数。 */
   params: Record<string, string>;
+  /** 建的任务停下来后的结果：Agent 自己报告的（reported），或 Duolo 按状态记的。 */
+  result: RunResult | null;
+}
+
+export interface RunResult {
+  status: "ok" | "attention" | "failed" | "waiting";
+  summary: string;
+  /** Unix 秒。 */
+  at: number;
+  reported: boolean;
 }
 
 export interface AutomationInput {

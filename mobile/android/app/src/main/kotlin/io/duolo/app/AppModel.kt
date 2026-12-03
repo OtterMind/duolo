@@ -382,16 +382,59 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
     /** 某个项目的任务；为空时是全部。 */
     fun rowsIn(project: String?): List<TaskRow> = if (project == null) rows else rows.filter { it.task.project == project }
 
-    /** 只看一个项目时，别的项目里有任务在等。 */
-    val othersNeedYou: Boolean
-        get() = currentProject?.let { p -> rows.any { it.group == TaskRow.Group.Attention && it.task.project != p.id } } ?: false
-
     fun row(id: Long): TaskRow? = rows.firstOrNull { it.id == id } ?: botRow?.takeIf { it.id == id }
 
-    /** 等你拍板的事：等批准的方案、在等你的任务、审阅里它说不改等你决定的。 */
+    /** 等你拍板的一件事。 */
+    sealed interface Decision {
+        /** 等批准的方案。 */
+        data class Plan(val id: Long, val title: String) : Decision
+
+        /** 在等你选的任务。 */
+        data class Waiting(val task: TaskOverview) : Decision
+
+        /** 审阅里有它说不改、等你决定的。 */
+        data class Review(val task: TaskOverview) : Decision
+    }
+
+    /** 所有项目里等你拍板的事，首页顶上那一条按这个顺序一件件打开：先是方案，再按任务列表的顺序。 */
+    val decisions: List<Decision>
+        get() {
+            val plans = botPlans.filter { it.status == "proposed" }.sortedBy { it.createdAt }.map { Decision.Plan(it.id, it.title) }
+            val tasks = rows.mapNotNull { r ->
+                when {
+                    r.state == TaskRow.State.NeedsYou -> Decision.Waiting(r.task)
+                    r.task.review?.findings.orEmpty().any { it.awaitsYou } -> Decision.Review(r.task)
+                    else -> null
+                }
+            }
+            return plans + tasks
+        }
+
+    /** 等你拍板的件数，和电脑上 Duolo Bot 那一行的数字一样。 */
     val botDecide: Int
-        get() = overview?.plans.orEmpty().count { it.status == "proposed" } +
-            rows.count { r -> r.state == TaskRow.State.NeedsYou || r.task.review?.findings.orEmpty().any { it.awaitsYou } }
+        get() = decisions.size
+
+    /** 打开 Duolo Bot 时顺带要做的：输入框里先写好的话、要不要弹出键盘、滚到哪份方案。 */
+    data class BotIntent(val draft: String = "", val focus: Boolean = false, val plan: Long? = null)
+
+    /** 还没被对话页取走的 [BotIntent]。 */
+    var botIntent by mutableStateOf<BotIntent?>(null)
+
+    /** 打开 Duolo Bot，并且做 [intent] 里的事。 */
+    fun openBot(intent: BotIntent) {
+        botIntent = intent
+        openBot()
+    }
+
+    /** 底部输入条说完的话：直接发给 bot 并打开对话；[edit] 时先放进输入框。bot 还没建好时都先放进输入框。 */
+    fun tellBot(text: String, edit: Boolean) {
+        val bot = botRow
+        if (edit || bot == null) {
+            openBot(BotIntent(draft = text, focus = true))
+            return
+        }
+        submit(Command.SendMessage(bot.id, text)) { ok -> if (ok) notificationTask = bot.id }
+    }
 
     /** bot 的方案，按提出的先后；在对话里按时间插进去。 */
     val botPlans: List<PlanOverview>

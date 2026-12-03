@@ -86,6 +86,8 @@ data class PlanOverview(
     /** Unix 毫秒。 */
     val createdAt: Long = 0,
     val items: List<PlanItemOverview> = emptyList(),
+    /** 新建、删除的定时任务。 */
+    val automations: List<PlanAutomationOverview> = emptyList(),
     val agreement: String? = null,
     val conflicts: List<String> = emptyList(),
     val status: String = "proposed",
@@ -102,6 +104,60 @@ data class PlanItemOverview(
     val review: Boolean = true,
     val files: List<String> = emptyList(),
     val created: Long? = null,
+    /** 交给写代码的 Agent 的需求，只在等批准时有。 */
+    val prompt: String? = null,
+    /** 为什么（不）审阅，只在等批准时有。 */
+    val reviewNote: String? = null,
+)
+
+/** 方案里的一个定时任务：新建，或者删除（`remove`，这时名字和时间表是它现在的）。 */
+@Serializable
+data class PlanAutomationOverview(
+    val remove: Boolean = false,
+    val name: String = "",
+    /** 5 段的 cron，按电脑的时区。 */
+    val cron: String = "",
+    val project: String? = null,
+    val task: Long? = null,
+    /** 接下来几次的时间（Unix 毫秒）。 */
+    val nextRuns: List<Long> = emptyList(),
+    /** 每次交给 Agent 的需求，只在等批准时有。 */
+    val prompt: String? = null,
+    /** 批准后建好的定时任务编号。 */
+    val created: Long? = null,
+)
+
+/** 一个定时任务和最近几次的结果（新的在前）。 */
+@Serializable
+data class AutomationOverview(
+    val id: Long,
+    val name: String = "",
+    /** 5 段的 cron，按电脑的时区。 */
+    val cron: String = "",
+    val enabled: Boolean = true,
+    /** 连续失败好几次被自动暂停的。 */
+    val autoPaused: Boolean = false,
+    /** 下一次（Unix 毫秒）。 */
+    val nextRunAt: Long? = null,
+    /** 每次在哪个项目里新建任务（项目名）；不针对哪个项目的没有。 */
+    val project: String? = null,
+    val task: Long? = null,
+    val prompt: String = "",
+    val runs: List<AutomationRunOverview> = emptyList(),
+)
+
+/**
+ * 定时任务的一次执行。`status`：`ok`、`attention`、`failed`、`waiting`、还在做的 `running`、
+ * 没执行的 `skipped`（原因在 `reason`）、没建成任务的 `error`。
+ */
+@Serializable
+data class AutomationRunOverview(
+    /** Unix 毫秒。 */
+    val at: Long,
+    val task: Long? = null,
+    val status: String = "running",
+    val reason: String? = null,
+    val summary: String = "",
 )
 
 @Serializable
@@ -131,6 +187,8 @@ data class TaskOverview(
     val seq: Long = 0,
     /** 在等用户、可是电脑认不出要选什么时，终端底部的画面：照着它按键回答（[Command.PressKeys]）。 */
     val screen: String? = null,
+    /** 由哪个定时任务建的（定时任务的名字）。 */
+    val automation: String? = null,
 )
 
 @Serializable
@@ -147,6 +205,7 @@ data class Overview(
     val bot: Long? = null,
     /** bot 拆出来的方案，按提出的先后。 */
     val plans: List<PlanOverview> = emptyList(),
+    val automations: List<AutomationOverview> = emptyList(),
 )
 
 /** 语音设置：要认准的词、说完后是否整理成指令（电脑端设置 → 语音）。 */
@@ -263,6 +322,16 @@ sealed interface Command {
     @Serializable
     @SerialName("decide_finding")
     data class DecideFinding(override val task: Long, val item: Int, val decision: String) : Command
+
+    /** 暂停、恢复定时任务。 */
+    @Serializable
+    @SerialName("set_automation_enabled")
+    data class SetAutomationEnabled(val automation: Long, val enabled: Boolean) : Command
+
+    /** 立即运行一次定时任务。 */
+    @Serializable
+    @SerialName("run_automation")
+    data class RunAutomation(val automation: Long) : Command
 
     val task: Long? get() = null
 

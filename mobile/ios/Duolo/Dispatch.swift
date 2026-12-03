@@ -12,13 +12,14 @@ struct DuoloMark: View {
 
     var body: some View {
         let u = size / 100
+        let black = Color(red: 0x0A / 255, green: 0x0A / 255, blue: 0x0A / 255)
         ZStack {
-            RoundedRectangle(cornerRadius: 26 * u).fill(Color(red: 0x1E / 255, green: 0x1E / 255, blue: 0x1E / 255))
-                // 深色背景上方块看不出边：描一圈淡淡的边。
-                .overlay(RoundedRectangle(cornerRadius: 26 * u).stroke(Color.white.opacity(0.1), lineWidth: 1))
-            Circle().fill(Color(white: 0.93)).frame(width: 41.6 * u, height: 41.6 * u).offset(x: 6.6 * u)
-            Circle().fill(Color(red: 0x1E / 255, green: 0x1E / 255, blue: 0x1E / 255)).frame(width: 32 * u, height: 32 * u).offset(x: 6.6 * u)
-            Circle().fill(Color(white: 0.93)).frame(width: 41.6 * u, height: 41.6 * u).offset(x: -6.6 * u)
+            RoundedRectangle(cornerRadius: 26 * u).fill(black)
+                // 内侧一圈细亮边：深色背景上也看得出方块的边（和应用图标一样，见 mobile/scripts/gen-app-icon.swift）。
+                .overlay(RoundedRectangle(cornerRadius: 26 * u).strokeBorder(Color.white.opacity(0.22), lineWidth: max(1, 2 * u)))
+            Circle().fill(.white).frame(width: 47.84 * u, height: 47.84 * u).offset(x: 7.59 * u)
+            Circle().fill(black).frame(width: 36.8 * u, height: 36.8 * u).offset(x: 7.59 * u)
+            Circle().fill(.white).frame(width: 47.84 * u, height: 47.84 * u).offset(x: -7.59 * u)
         }
         .frame(width: size, height: size)
         .overlay(alignment: .bottomTrailing) {
@@ -31,32 +32,36 @@ struct DuoloMark: View {
     }
 }
 
-/// 首页置顶的 Duolo Bot：浅灰底；第二行先是等你拍板的件数，后面是它最后说的话；右边有要你拍板的事时显示个数。
-struct BotRowView: View {
+/// 首页底部常驻的输入条：点一下打开和 Duolo Bot 的对话并弹出键盘；点麦克风或按住说话，说完直接发给 bot。
+/// 黑白为主：和页面同色的底、淡淡的细边和阴影浮在列表上，麦克风是实心黑圆；贴近屏幕底部。
+/// 等你拍板的事在首页顶上那一条，这里不重复。
+struct BotDock: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
         let t = model.t
-        let decide = model.botDecide
-        let last = Excerpt.first(model.botTask?.last ?? "")
-        HStack(spacing: 12) {
-            DuoloMark(size: 46, dot: true, ring: Palette.raised)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(t("bot.name")).font(.app(16, .semibold)).lineLimit(1)
-                (Text(decide > 0 ? t("bot.rowDecide", ["n": "\(decide)"]) + " " : "").foregroundColor(Palette.wait).fontWeight(.medium)
-                    + Text(last.isEmpty && decide == 0 ? t("bot.metaIdle") : last).foregroundColor(Palette.muted))
-                    .font(.app(14, relativeTo: .subheadline)).lineLimit(1)
+        HStack(spacing: 4) {
+            Button { Task { await model.openBot(AppModel.BotIntent(focus: true)) } } label: {
+                HStack(spacing: 10) {
+                    DuoloMark(size: 28, ring: Palette.bg)
+                    Text(t("bot.dockPlaceholder")).font(.app(16)).foregroundStyle(Palette.text).lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+                .padding(.leading, 12).frame(minHeight: 52).contentShape(Rectangle())
             }
-            Spacer(minLength: 8)
-            if decide > 0 {
-                Text("\(decide)").font(.app(12, .semibold)).foregroundStyle(Palette.onGreen)
-                    .padding(.horizontal, 6).frame(minWidth: 20, minHeight: 20).background(Palette.green, in: .capsule)
-            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(t("bot.name"))
+            .accessibilityHint(t("bot.dockPlaceholder"))
+            VoiceButton(prominent: true) { text, edit in Task { await model.tellBot(text, edit: edit) } }
+                .frame(width: 44, height: 52)
         }
-        .padding(.horizontal, 16).padding(.vertical, 12)
-        .background(Palette.raised)
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .combine)
+        .padding(.trailing, 4)
+        .background(Palette.bg, in: .rect(cornerRadius: 26))
+        .overlay(RoundedRectangle(cornerRadius: 26).stroke(Palette.text.opacity(0.14), lineWidth: 1))
+        .shadow(color: .black.opacity(0.10), radius: 12, y: 4)
+        // 往下压进底部安全区一点点（太多会贴着横条）；底色铺到屏幕底，列表不从下面露出来。
+        .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, -6)
+        .background(Palette.bg.ignoresSafeArea(edges: .bottom))
     }
 }
 
@@ -122,6 +127,8 @@ struct PlanCardView: View {
     var revise: () -> Void = {}
     /// 替你给 bot 发一句话（合并、开 PR）。
     var say: (String) -> Void = { _ in }
+    /// 点开看需求全文的几项；只有一项时一开始就展开。
+    @State private var expanded: Set<Int> = []
 
     var body: some View {
         let t = model.t
@@ -133,8 +140,10 @@ struct PlanCardView: View {
             HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(plan.title).font(.app(16, .semibold)).lineLimit(2)
-                    Text(approved ? t("plan.progress", ["done": "\(progress.done)", "n": "\(progress.rows.count)"]) : t("plan.count", ["n": "\(plan.items.count)"]))
-                        .font(.app(13, relativeTo: .footnote)).foregroundStyle(Palette.muted)
+                    if approved || !plan.items.isEmpty {
+                        Text(approved ? t("plan.progress", ["done": "\(progress.done)", "n": "\(progress.rows.count)"]) : t("plan.count", ["n": "\(plan.items.count)"]))
+                            .font(.app(13, relativeTo: .footnote)).foregroundStyle(Palette.muted)
+                    }
                 }
                 Spacer(minLength: 8)
                 let soft = proposed || progress.finished
@@ -171,31 +180,55 @@ struct PlanCardView: View {
             } else {
                 ForEach(Array(plan.items.enumerated()), id: \.offset) { i, item in
                     Palette.line.frame(height: 1)
-                    HStack(alignment: .top, spacing: 10) {
-                        Text("\(i + 1)").font(.app(13)).foregroundStyle(Palette.muted)
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(item.title).font(.app(15, .semibold)).lineLimit(2)
-                            HStack(spacing: 8) {
-                                Text(item.task.map { t("plan.continues", ["id": "\($0)"]) } ?? item.project ?? "")
-                                    .font(.app(12, .medium)).foregroundStyle(Palette.muted)
-                                    .padding(.horizontal, 6).background(Palette.bg, in: .rect(cornerRadius: 6))
-                                HStack(spacing: 4) { AgentMark(agent: item.writer, size: 12); Text(t("plan.writes", ["agent": item.writer.name])) }
-                                if item.review {
-                                    HStack(spacing: 4) { AgentMark(agent: item.reviewer, size: 12); Text(t("plan.reviews", ["agent": item.reviewer.name])) }
-                                } else {
-                                    Text(t("plan.noReview")).foregroundStyle(Palette.muted)
+                    let open = expanded.contains(i) || plan.items.count == 1
+                    let canOpen = item.prompt != nil && plan.items.count > 1
+                    Button { if canOpen { expanded.formSymmetricDifference([i]) } } label: {
+                        HStack(alignment: .top, spacing: 10) {
+                            Text("\(i + 1)").font(.app(13)).foregroundStyle(Palette.muted)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(item.title).font(.app(15, .semibold)).lineLimit(2)
+                                HStack(spacing: 8) {
+                                    Text(item.task.map { t("plan.continues", ["id": "\($0)"]) } ?? item.project ?? "")
+                                        .font(.app(12, .medium)).foregroundStyle(Palette.muted)
+                                        .padding(.horizontal, 6).background(Palette.bg, in: .rect(cornerRadius: 6))
+                                    HStack(spacing: 4) { AgentMark(agent: item.writer, size: 12); Text(t("plan.writes", ["agent": item.writer.name])) }
+                                    if item.review {
+                                        HStack(spacing: 4) { AgentMark(agent: item.reviewer, size: 12); Text(t("plan.reviews", ["agent": item.reviewer.name])) }
+                                    } else {
+                                        Text(t("plan.noReview")).foregroundStyle(Palette.muted)
+                                    }
+                                }
+                                .font(.app(13, relativeTo: .footnote)).lineLimit(1)
+                                if !item.files.isEmpty {
+                                    Text(item.files.joined(separator: " · ")).font(.system(size: 12, design: .monospaced))
+                                        .foregroundStyle(Palette.muted).lineLimit(open ? nil : 1)
+                                }
+                                // 交给写代码的 Agent 的需求和不审阅的理由：批准前看清楚要做什么。
+                                if open, let prompt = item.prompt {
+                                    Text(prompt).font(.app(14, relativeTo: .subheadline)).foregroundStyle(Palette.text)
+                                        .multilineTextAlignment(.leading)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .padding(.horizontal, 10).padding(.vertical, 8).background(Palette.bg, in: .rect(cornerRadius: 8))
+                                        .padding(.top, 4)
+                                    if let note = item.reviewNote, !note.isEmpty {
+                                        Text(note).font(.app(13, relativeTo: .footnote)).foregroundStyle(Palette.muted)
+                                    }
                                 }
                             }
-                            .font(.app(13, relativeTo: .footnote)).lineLimit(1)
-                            if !item.files.isEmpty {
-                                Text(item.files.joined(separator: " · ")).font(.system(size: 12, design: .monospaced))
-                                    .foregroundStyle(Palette.muted).lineLimit(1)
+                            Spacer(minLength: 0)
+                            if canOpen {
+                                Icon(open ? "chevron-down" : "chevron-right", size: 14).foregroundStyle(Palette.muted).padding(.top, 2)
                             }
                         }
-                        Spacer(minLength: 0)
+                        .padding(14).contentShape(Rectangle())
                     }
-                    .padding(14)
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(canOpen ? .isButton : [])
                 }
+            }
+            ForEach(Array(plan.automations.enumerated()), id: \.offset) { _, automation in
+                Palette.line.frame(height: 1)
+                PlanAutomationRow(automation: automation)
             }
             if let agreement = plan.agreement {
                 PlanNote(icon: "link", title: t("plan.agreement"), text: agreement, warn: false)
@@ -222,6 +255,43 @@ struct PlanCardView: View {
         }
         .background(Palette.raised, in: .rect(cornerRadius: 16))
         .opacity(plan.status == "discarded" ? 0.55 : 1)
+    }
+}
+
+/// 方案里的一个定时任务：新建的写清楚在哪里做、接下来几次的时间和每次的需求，批准前看得出时间表写得对不对。
+private struct PlanAutomationRow: View {
+    @Environment(AppModel.self) private var model
+    let automation: PlanAutomationOverview
+
+    var body: some View {
+        let t = model.t
+        let a = automation
+        HStack(alignment: .top, spacing: 10) {
+            Icon(a.remove ? "x" : "clock", size: 14).foregroundStyle(Palette.muted).padding(.top, 2)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("\(t(a.remove ? "plan.automationRemove" : "plan.automationAdd")) · \(a.name)").font(.app(15, .semibold)).lineLimit(2)
+                HStack(spacing: 8) {
+                    Text(a.task.map { t("plan.continues", ["id": "\($0)"]) } ?? a.project ?? t("automation.noProject"))
+                        .font(.app(12, .medium)).foregroundStyle(Palette.muted)
+                        .padding(.horizontal, 6).background(Palette.bg, in: .rect(cornerRadius: 6))
+                    Text(a.cron).font(.system(size: 12, design: .monospaced)).foregroundStyle(Palette.muted)
+                }
+                .lineLimit(1)
+                if !a.remove, !a.nextRuns.isEmpty {
+                    Text(t("automation.next", ["when": a.nextRuns.map(model.when).joined(separator: " · ")]))
+                        .font(.app(13, relativeTo: .footnote)).foregroundStyle(Palette.text)
+                }
+                if let prompt = a.prompt, !prompt.isEmpty {
+                    Text(prompt).font(.app(14, relativeTo: .subheadline)).foregroundStyle(Palette.text)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 10).padding(.vertical, 8).background(Palette.bg, in: .rect(cornerRadius: 8))
+                        .padding(.top, 4)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(14)
+        .accessibilityElement(children: .combine)
     }
 }
 

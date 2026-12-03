@@ -1,6 +1,11 @@
 package io.duolo.app
 
 import io.duolo.app.core.AppError
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Switch
+import io.duolo.app.core.AutomationRunOverview
+import io.duolo.app.core.AutomationOverview
 import io.duolo.app.core.Command
 import io.duolo.app.core.Computer
 import io.duolo.app.core.Localizer
@@ -269,7 +274,7 @@ private fun Choice(label: String, value: String, items: List<Pair<String, String
 
 /** 左边滑出的菜单：切换仓库和电脑、设置。 */
 @Composable
-fun Menu(open: Boolean, close: () -> Unit, addComputer: () -> Unit, settings: () -> Unit) {
+fun Menu(open: Boolean, close: () -> Unit, addComputer: () -> Unit, settings: () -> Unit, automations: () -> Unit) {
     BackHandler(open, close)
     AnimatedVisibility(open, enter = fadeIn(), exit = fadeOut()) {
         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)).clickable(remember { MutableInteractionSource() }, null, onClick = close))
@@ -308,6 +313,12 @@ fun Menu(open: Boolean, close: () -> Unit, addComputer: () -> Unit, settings: ()
                     addComputer()
                 }
             }
+            // 定时任务：有要你看的（自动暂停、最近一次有问题）时在右边标出来。
+            val flagged = model.overview?.automations.orEmpty().count { it.needsLook }
+            MenuItem(R.drawable.ic_clock, t("automation.title"), if (flagged > 0) t("sidebar.needsYou", "count" to flagged) to palette.wait else null) {
+                close()
+                automations()
+            }
             MenuItem(R.drawable.ic_gear, t("settings.title")) {
                 close()
                 settings()
@@ -339,6 +350,120 @@ private fun MenuItem(icon: Int, label: String, note: Pair<String, Color>? = null
     Icon(icon, tint = if (selected) palette.greenText else palette.muted)
     Label(label, Modifier.weight(1f), weight = FontWeight.Medium, maxLines = 1)
     note?.let { (text, color) -> Label(text, size = 13.sp, weight = FontWeight.SemiBold, color = color, maxLines = 1) }
+}
+
+// ---- 定时任务 ----
+
+/** 连续失败几次自动暂停，和 crates/duolo-engine/src/automation.rs 的 `FAILURES_TO_PAUSE` 一致。 */
+private const val FAILURES_TO_PAUSE = 3
+
+/** 要你看一下：连续失败被自动暂停了，或者最近一次发现问题、没做成、在等你。 */
+val AutomationOverview.needsLook: Boolean
+    get() = autoPaused || runs.firstOrNull()?.status in setOf("attention", "failed", "waiting", "error")
+
+/** 这次怎么样：有结果的说结果，没执行的说为什么。 */
+private fun AutomationRunOverview.label(t: Localizer) = when (status) {
+    "ok", "attention", "failed", "waiting" -> t("automation.result.$status")
+    "skipped" -> t("automation.skip.${reason ?: "missed"}")
+    "error" -> t("automation.runFailedUnknown")
+    else -> t("automation.result.running")
+}
+
+private val AutomationRunOverview.color: Color
+    @Composable get() = when (status) {
+        "ok" -> palette.greenText
+        "attention", "waiting" -> palette.wait
+        "failed", "error" -> palette.bad
+        else -> palette.muted
+    }
+
+/**
+ * 定时任务页：每个定时任务的时间表、下一次、最近几次的结果和总结；能暂停、恢复、立即运行，点一次结果打开它建的任务。
+ * 新建、修改交给 Duolo Bot（它提方案等你批准），这里不放表单。
+ */
+@Composable
+fun AutomationsScreen(close: () -> Unit, open: (Long) -> Unit) {
+    val model = LocalModel.current
+    val t = model.t
+    val automations = model.overview?.automations.orEmpty()
+    Column(Modifier.fillMaxSize().background(palette.bg).statusBarsPadding().navigationBarsPadding()) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(R.drawable.ic_chevron_left, t("mobile.back"), onClick = close)
+            Label(t("automation.title"), Modifier.weight(1f).semantics { heading() }, weight = FontWeight.SemiBold, align = TextAlign.Center)
+            Spacer(Modifier.size(48.dp))
+        }
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), Arrangement.spacedBy(12.dp)) {
+            if (automations.isEmpty()) {
+                Label(t("automation.empty"), size = 15.sp)
+                Label(t("mobile.automation.askBot"), size = 14.sp, color = palette.muted)
+            }
+            automations.forEach { AutomationCard(it, open) }
+        }
+    }
+}
+
+@Composable
+private fun AutomationCard(a: AutomationOverview, open: (Long) -> Unit) {
+    val model = LocalModel.current
+    val t = model.t
+    val state = when {
+        !a.enabled && a.autoPaused -> t("automation.autoPaused", "count" to FAILURES_TO_PAUSE)
+        !a.enabled -> t("automation.paused")
+        else -> a.nextRunAt?.let { t("automation.next", "when" to Times.at(t, it)) } ?: t("automation.never")
+    }
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(palette.raised)) {
+        Row(Modifier.padding(14.dp), Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.weight(1f), Arrangement.spacedBy(4.dp)) {
+                Label(a.name, size = 16.sp, weight = FontWeight.SemiBold, maxLines = 2)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Label(
+                        a.task?.let { t("plan.continues", "id" to it) } ?: a.project ?: t("automation.noProject"),
+                        Modifier.clip(RoundedCornerShape(6.dp)).background(palette.bg).padding(horizontal = 6.dp),
+                        size = 12.sp, color = palette.muted, weight = FontWeight.Medium, maxLines = 1,
+                    )
+                    Text(a.cron, color = palette.muted, fontSize = 12.sp, fontFamily = FontFamily.Monospace, maxLines = 1)
+                }
+                Label(state, size = 13.sp, color = if (!a.enabled && a.autoPaused) palette.bad else palette.muted)
+            }
+            Switch(
+                a.enabled, { model.submit(Command.SetAutomationEnabled(a.id, it)) },
+                Modifier.semantics { contentDescription = t(if (a.enabled) "automation.pause" else "automation.resume") },
+                colors = SwitchDefaults.colors(checkedTrackColor = palette.green, checkedThumbColor = Color.White),
+            )
+        }
+        if (a.runs.isEmpty()) {
+            HorizontalDivider(color = palette.line)
+            Label(t("mobile.automation.noRuns"), Modifier.padding(14.dp), size = 14.sp, color = palette.muted)
+        }
+        a.runs.take(3).forEach { run ->
+            HorizontalDivider(color = palette.line)
+            val task = run.task?.let { id -> model.overview?.tasks?.firstOrNull { it.id == id } }
+            Column(
+                Modifier.fillMaxWidth().clickable(task != null, role = Role.Button) { task?.let { open(it.id) } }
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                Arrangement.spacedBy(4.dp),
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Label(Times.at(t, run.at), size = 13.sp, color = palette.muted)
+                    val color = run.color
+                    Label(
+                        run.label(t), Modifier.clip(CircleShape).background(color.copy(alpha = 0.12f)).padding(horizontal = 6.dp, vertical = 1.dp),
+                        size = 12.sp, weight = FontWeight.Medium, color = color, maxLines = 1,
+                    )
+                    Spacer(Modifier.weight(1f))
+                    if (task != null) Icon(R.drawable.ic_chevron_right, size = 13.dp, tint = palette.muted)
+                }
+                if (run.summary.isNotEmpty()) Label(run.summary, size = 14.sp, maxLines = 3)
+            }
+        }
+        HorizontalDivider(color = palette.line)
+        Label(
+            t("automation.runNow"),
+            Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable(role = Role.Button) { model.submit(Command.RunAutomation(a.id)) }
+                .padding(vertical = 12.dp),
+            size = 15.sp, weight = FontWeight.Medium, align = TextAlign.Center,
+        )
+    }
 }
 
 // ---- 设置 ----

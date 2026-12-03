@@ -58,6 +58,8 @@ pub struct AutomationView {
     pub base: Option<String>,
     pub cron: String,
     pub enabled: bool,
+    /// 连续失败好几次被自动暂停的。
+    pub auto_paused: bool,
     /// 下一次（Unix 秒）。
     pub next_run_at: Option<u64>,
     /// 已经要求立即运行、还没执行。
@@ -80,6 +82,8 @@ pub struct RunView {
     pub code: Option<String>,
     /// 失败时填进错误文案的参数。
     pub params: std::collections::BTreeMap<String, String>,
+    /// 建的任务停下来后的结果（Agent 报告的，或 Duolo 按状态记的）。
+    pub result: Option<duolo_core::RunResult>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -149,6 +153,8 @@ pub struct PlanView {
     /// Unix 毫秒，界面按它把方案插进和 bot 的对话。
     pub created_at: u64,
     pub items: Vec<PlanItemView>,
+    /// 新建、删除的定时任务。
+    pub automations: Vec<PlanAutomationView>,
     pub agreement: Option<String>,
     pub conflicts: Vec<String>,
     /// `proposed`（等你批准）、`approved`、`discarded`。
@@ -172,6 +178,25 @@ pub struct PlanItemView {
     pub review_note: Option<String>,
     pub files: Vec<String>,
     /// 批准后建好（或接着做）的任务。
+    pub created: Option<u64>,
+}
+
+/// 方案里的一个定时任务。删除的带着那个定时任务现在的名字和时间表。
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanAutomationView {
+    /// 删除的定时任务编号；新建时为 None。
+    pub remove: Option<u64>,
+    pub name: String,
+    pub cron: String,
+    pub prompt: String,
+    /// 每次在哪个项目里新建任务（项目名）；发进已有任务的是那个任务的项目。
+    pub project: Option<String>,
+    /// 每次发进的已有任务。
+    pub task: Option<u64>,
+    /// 接下来几次的时间（Unix 秒），批准前看清楚时间表写得对不对。
+    pub next_runs: Vec<u64>,
+    /// 批准后建好的定时任务。
     pub created: Option<u64>,
 }
 
@@ -564,11 +589,44 @@ fn plan_view(engine: &Engine, state: &State, plan: &duolo_core::Plan) -> PlanVie
                 }
             })
             .collect(),
+        automations: plan.automations.iter().map(|a| plan_automation_view(state, a)).collect(),
         agreement: plan.agreement.clone(),
         conflicts: plan.conflicts.clone(),
         status: plan.status,
         decided_at: plan.decided_at,
     }
+}
+
+fn plan_automation_view(state: &State, a: &duolo_core::PlanAutomation) -> PlanAutomationView {
+    let existing = a.remove.and_then(|id| state.automation(id));
+    let name = existing.map_or_else(|| a.name.clone(), |e| e.name.clone());
+    let cron = existing.map_or_else(|| a.cron.clone(), |e| e.cron.clone());
+    let project = existing
+        .map(|e| e.project.clone())
+        .or_else(|| a.project.clone())
+        .or_else(|| a.task.and_then(|t| state.task(t)).map(|t| t.project.clone()));
+    PlanAutomationView {
+        remove: a.remove.map(|id| id.0),
+        name,
+        prompt: existing.map_or_else(|| a.prompt.clone(), |e| e.prompt.clone()),
+        project: project.and_then(|p| state.project(&p).map(|p| p.name.clone())),
+        task: existing.and_then(|e| e.task).or(a.task).map(|t| t.0),
+        next_runs: next_runs(&cron, 3),
+        cron,
+        created: a.created.map(|id| id.0),
+    }
+}
+
+/// 时间表接下来的 `n` 次（Unix 秒），写错了的为空。
+pub fn next_runs(cron: &str, n: usize) -> Vec<u64> {
+    let mut at = duolo_core::text::now_secs();
+    let mut runs = Vec::new();
+    while runs.len() < n {
+        let Some(next) = duolo_engine::automation::next_run(cron, at) else { break };
+        runs.push(next);
+        at = next;
+    }
+    runs
 }
 
 /// 项目里的任务：要你处理的、进行中的、做完的；同一组里你最近动过的（`at`，Unix 毫秒）在前，一样时编号大的在前。
@@ -599,7 +657,8 @@ fn automation_view(automation: &Automation) -> AutomationView {
                 RunOutcome::Failed { error, params } => ("failed", None, Some(error.clone()), params.clone()),
             };
             let manual = run.trigger == RunTrigger::Manual;
-            RunView { scheduled_for: run.scheduled_for, at: run.at, manual, outcome, task, code, params }
+            let result = run.result.clone();
+            RunView { scheduled_for: run.scheduled_for, at: run.at, manual, outcome, task, code, params, result }
         })
         .collect();
     AutomationView {
@@ -612,6 +671,7 @@ fn automation_view(automation: &Automation) -> AutomationView {
         base: automation.base.clone(),
         cron: automation.cron.clone(),
         enabled: automation.enabled,
+        auto_paused: automation.auto_paused,
         next_run_at: automation.enabled.then_some(automation.next_run_at).flatten(),
         run_requested: automation.run_requested,
         runs,

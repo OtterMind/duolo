@@ -1,8 +1,9 @@
 import { useState } from "react";
-import { ChevronRight, FileText, GitMerge, Link2, X } from "lucide-react";
+import { ChevronRight, Clock, FileText, GitMerge, Link2, Trash2, X } from "lucide-react";
 
-import { useT, type MessageKey } from "../i18n";
-import { api, type Plan, type Task } from "../lib/api";
+import { useI18n, useT, type MessageKey } from "../i18n";
+import { api, type Plan, type PlanAutomation, type Task } from "../lib/api";
+import { describeSchedule, formatWhen } from "../lib/schedule";
 import { planProgress, type PlanRow } from "../lib/plans";
 import { AgentIcon } from "./AgentIcon";
 import { StateIcon } from "./StatusIcon";
@@ -22,7 +23,7 @@ interface Props {
 
 /**
  * 调度 bot 拆出来的方案：等批准时是几个任务、各自谁写谁审、接口约定和冲突；批准后原地变成进度，
- * 每个建好的任务一行，全部做完了可以直接让 bot 合并或开 PR。
+ * 每个建好的任务一行，全部做完了可以直接让 bot 合并或开 PR。新建、删除的定时任务列在任务后面。
  */
 export function PlanCard({ plan, tasks, onOpenTask, onRevise, onSay, onError }: Props) {
   const t = useT();
@@ -50,7 +51,7 @@ export function PlanCard({ plan, tasks, onOpenTask, onRevise, onSay, onError }: 
           <span className="meta">
             {plan.status === "approved" && progress.rows.length > 0
               ? t("plan.progress", { done: progress.done, n: progress.rows.length })
-              : t("plan.count", { n: plan.items.length }) + (parallel ? ` · ${t("plan.parallel")}` : "")}
+              : plan.items.length > 0 && t("plan.count", { n: plan.items.length }) + (parallel ? ` · ${t("plan.parallel")}` : "")}
           </span>
         </div>
         <span className={`plan-status is-${progress.finished ? "finished" : plan.status}`}>{t(status)}</span>
@@ -105,6 +106,13 @@ export function PlanCard({ plan, tasks, onOpenTask, onRevise, onSay, onError }: 
           ))}
         </div>
       )}
+      {plan.automations.length > 0 && (
+        <div className="plan-items">
+          {plan.automations.map((a, i) => (
+            <AutomationRow key={i} automation={a} />
+          ))}
+        </div>
+      )}
       {plan.agreement && <PlanNote icon={<Link2 size={13} strokeWidth={1.75} />} title={t("plan.agreement")} text={plan.agreement} />}
       {plan.conflicts.map((c, i) => (
         <PlanNote key={i} warn icon={<GitMerge size={13} strokeWidth={1.75} />} title={t("plan.conflict")} text={c} />
@@ -129,6 +137,31 @@ export function PlanCard({ plan, tasks, onOpenTask, onRevise, onSay, onError }: 
           </button>
         </div>
       )}
+    </div>
+  );
+}
+
+/** 方案里的一个定时任务：新建的写清楚时间表、接下来几次的时间和在哪里做，批准前看得出时间表写得对不对。 */
+function AutomationRow({ automation: a }: { automation: PlanAutomation }) {
+  const { t, locale } = useI18n();
+  const remove = a.remove != null;
+  return (
+    <div className="plan-item">
+      <span className="plan-no">{remove ? <Trash2 size={13} strokeWidth={1.75} /> : <Clock size={13} strokeWidth={1.75} />}</span>
+      <div className="plan-item-main">
+        <div className="plan-item-title">
+          <span className="ellipsis" title={a.prompt}>
+            {t(remove ? "plan.automationRemove" : "plan.automationAdd")} · {a.name}
+          </span>
+        </div>
+        <div className="plan-item-meta">
+          <span className="plan-project">{a.task != null ? t("plan.continues", { id: a.task }) : (a.project ?? t("automation.noProject"))}</span>
+          <span>{describeSchedule(t, locale, a.cron)}</span>
+          {!remove && a.nextRuns.length > 0 && (
+            <span>{t("automation.next", { when: a.nextRuns.map((s) => formatWhen(locale, s)).join(" · ") })}</span>
+          )}
+        </div>
+      </div>
     </div>
   );
 }

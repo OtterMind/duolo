@@ -85,6 +85,10 @@ pub enum UserError {
     Cancelled,
     #[error("automation not found")]
     AutomationNotFound,
+    #[error("this task was not started by an automation")]
+    NotAutomationRun,
+    #[error("the dispatch bot proposes automations in a plan")]
+    BotProposesAutomations,
     #[error("\"{expr}\" is not a valid schedule")]
     InvalidSchedule { expr: String },
     #[error("no agent named \"{kind}\" in config")]
@@ -200,6 +204,8 @@ impl UserError {
             Self::ProjectHasTasks => "projectHasTasks",
             Self::Cancelled => "cancelled",
             Self::AutomationNotFound => "automationNotFound",
+            Self::NotAutomationRun => "notAutomationRun",
+            Self::BotProposesAutomations => "botProposesAutomations",
             Self::InvalidSchedule { .. } => "invalidSchedule",
             Self::UnknownAgent { .. } => "unknownAgent",
             Self::PathExists { .. } => "pathExists",
@@ -381,6 +387,8 @@ mod tests {
             UserError::ProjectHasTasks,
             UserError::Cancelled,
             UserError::AutomationNotFound,
+            UserError::NotAutomationRun,
+            UserError::BotProposesAutomations,
             UserError::InvalidSchedule { expr: "e".into() },
             UserError::UnknownAgent { kind: "k".into() },
             UserError::PathExists { path: "/x".into() },

@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 标志：实心圆叠一个圆环，和桌面端的图标一致。 -->
+<!-- 标志：纯白的实心圆叠一个圆环，比例和桌面端、iOS 的图标一致（mobile/scripts/gen-app-icon.swift）。
+     启动器会把图标切成不同形状，所以不画方块的亮边。 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-    <path android:fillColor="#FFEDEDED" android:fillType="evenOdd" android:pathData="M59,54m-15.2,0a15.2,15.2 0,1 1,30.4 0a15.2,15.2 0,1 1,-30.4 0M59,54m-11.7,0a11.7,11.7 0,1 1,23.4 0a11.7,11.7 0,1 1,-23.4 0" />
-    <path android:fillColor="#FFEDEDED" android:pathData="M49.4,54m-15.2,0a15.2,15.2 0,1 1,30.4 0a15.2,15.2 0,1 1,-30.4 0" />
+    <path android:fillColor="#FFFFFFFF" android:fillType="evenOdd" android:pathData="M59.52,54m-17.48,0a17.48,17.48 0,1 1,34.96 0a17.48,17.48 0,1 1,-34.96 0M59.52,54m-13.46,0a13.46,13.46 0,1 1,26.92 0a13.46,13.46 0,1 1,-26.92 0" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M48.48,54m-17.48,0a17.48,17.48 0,1 1,34.96 0a17.48,17.48 0,1 1,-34.96 0" />
 </vector>

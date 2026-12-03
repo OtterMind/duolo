@@ -44,6 +44,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import kotlinx.coroutines.delay
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -115,6 +116,20 @@ fun TaskScreen(id: Long, back: () -> Unit, openLocalhost: (LocalhostTarget) -> U
     var jumpTo by remember { mutableStateOf<Long?>(null) }
     // 自己发了几句：每发一句对话都回到底部。
     var sends by remember { mutableIntStateOf(0) }
+    val composerFocus = remember { FocusRequester() }
+
+    // 从首页打开 bot 时顺带要做的：写好输入框、弹出键盘、滚到那份方案。做完再清掉（清掉会取消这个 effect）。
+    LaunchedEffect(bot, model.botIntent) {
+        val intent = model.botIntent?.takeIf { bot } ?: return@LaunchedEffect
+        if (intent.draft.isNotEmpty()) draft = intent.draft
+        intent.plan?.let { jumpTo = it }
+        if (intent.focus) {
+            // 等推进来的动画走完、输入框排好再要焦点。
+            delay(450)
+            runCatching { composerFocus.requestFocus() }
+        }
+        model.botIntent = null
+    }
 
     DisposableEffect(id) {
         model.open(id)
@@ -159,7 +174,7 @@ fun TaskScreen(id: Long, back: () -> Unit, openLocalhost: (LocalhostTarget) -> U
                     Activity(row, timeline) { steps = true }
                     Composer(
                         draft, { draft = it }, Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp),
-                        placeholder = if (bot) t("bot.placeholder") else t("mobile.composer"),
+                        placeholder = if (bot) t("bot.placeholder") else t("mobile.composer"), focus = composerFocus,
                     ) {
                         sends++
                         model.submit(Command.SendMessage(id, it))
@@ -491,9 +506,11 @@ private fun Activity(row: TaskRow, timeline: Timeline, showSteps: () -> Unit) {
 
 /** 输入框：有字时是发送，没字时按住说话。 */
 @Composable
-private fun Composer(text: String, change: (String) -> Unit, modifier: Modifier, placeholder: String, send: (String) -> Unit) {
+private fun Composer(
+    text: String, change: (String) -> Unit, modifier: Modifier, placeholder: String, focus: FocusRequester = remember { FocusRequester() },
+    send: (String) -> Unit,
+) {
     val t = LocalModel.current.t
-    val focus = remember { FocusRequester() }
     Row(
         modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp)).background(palette.raised).padding(start = 20.dp, end = 2.dp),
         verticalAlignment = Alignment.Bottom,
@@ -529,6 +546,24 @@ private fun Composer(text: String, change: (String) -> Unit, modifier: Modifier,
                 }
             }
         }
+    }
+}
+
+/** 首页右滑回答：上面是任务名，下面和任务页底部一样的回答面板；答完（不再等你）就收起。 */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AnswerSheet(id: Long, close: () -> Unit) {
+    val model = LocalModel.current
+    val row = model.row(id)
+    val prompt = row?.task?.prompt
+    if (row == null || row.state != TaskRow.State.NeedsYou || prompt == null) {
+        LaunchedEffect(Unit) { close() }
+        return
+    }
+    ModalBottomSheet(close, containerColor = palette.raised, contentColor = palette.text) {
+        Label(model.title(row.task), Modifier.padding(horizontal = 20.dp), size = 17.sp, weight = FontWeight.SemiBold, maxLines = 2)
+        LinkNotice(answering = true)
+        PromptPanel(row.task, prompt)
     }
 }
 

@@ -426,6 +426,11 @@ impl Engine {
         self.reply_language = language.to_string();
     }
 
+    /// 回复用的语言（英文名），写给 Agent 的说明里用。
+    pub(crate) fn reply_language(&self) -> &str {
+        &self.reply_language
+    }
+
     /// Agent 有新输出时调用，界面层用来触发重绘。
     pub fn set_output_hook(&mut self, hook: OutputHook) {
         self.on_output = Some(hook);
@@ -1335,9 +1340,15 @@ impl Engine {
              job is not about this project. For database access use `duolo db list` and `duolo db --help`. Only connections granted to this task are available. Manage automations with `duolo automation ls|run|pause|resume|rm <id>`; they run \
              while the Duolo app is open and the user sees them on its Automations page. See `duolo automation add --help`."
         ))
-        .map(|common| match self.state.bot == Some(task) {
-            true => format!("{common}\n\n{}", crate::dispatch::bot_instructions(&self.reply_language)),
-            false => common,
+        .map(|common| {
+            let automation = self.state.task(task).and_then(|t| t.automation).and_then(|id| self.state.automation(id));
+            match (self.state.bot == Some(task), automation) {
+                (true, _) => format!("{common}\n\n{}", crate::dispatch::bot_instructions(&self.reply_language)),
+                (false, Some(a)) => {
+                    format!("{common}\n\n{}", crate::automation::report_instructions(&a.name, &self.reply_language))
+                }
+                (false, None) => common,
+            }
         })
     }
 

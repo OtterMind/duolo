@@ -146,7 +146,15 @@ private fun MainScreens(debugRoute: String?) {
                 },
                 addComputer = { nav.navigate("pair") },
                 settings = { nav.navigate("settings") },
+                automations = { nav.navigate("automations") },
             )
+        }
+        composable("automations") {
+            AutomationsScreen(close = { nav.popBackStack("list", false) }, open = { id ->
+                // 只看别的项目时回到全部。
+                model.rows.firstOrNull { it.task.id == id }?.let { row -> model.currentProject?.let { if (it.id != row.task.project) model.choose(null) } }
+                nav.navigate("task/$id")
+            })
         }
         composable("task/{id}", listOf(navArgument("id") { type = NavType.LongType })) { entry ->
             TaskScreen(

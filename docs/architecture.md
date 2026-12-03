@@ -208,6 +208,23 @@ xterm.js 画面 ◀─ Channel（原始字节）◀─ Session::attach ◀─┤
   再用 `ops::create_task` 建任务、启动 Agent（或者发进已有任务），最后把结果写回。建任务时应用退出了，10 分钟后记为中断。
 - **错过和重叠**：错过了好几次只算最近一次；离现在超过宽限期（默认 12 小时）记为错过，不补跑。上一次建的任务
   （发进已有任务的：那个任务）还在干活（在跑或在等用户）时这次跳过，不排队。暂停期间的不补跑。
+- **结果**：建的任务标题是"定时任务名 · 月-日 时:分"。Agent 的说明里要求它做完时运行 `duolo report ok|attention|failed "总结"`
+  （发进已有任务的跟着需求一起发），记在这次执行的 `AutomationRun.result` 上；没报告的，桌面应用在任务从运行中停下来时
+  按状态记（做完记正常、出错记失败、等你确认记等你，最后一句话当总结，见 `Engine::follow_up_automations`）。报告过的不再被覆盖。
+- **和调度 bot 结合**：发现问题、失败、等你处理的，马上记进 bot 的收件箱（`tell_bot_later`，命令行里也能用，没有 bot 时先建一个）；
+  正常的不打扰，每天到点（`settings.json` 的 `automation_digest_hour`，默认 9 点）把上次汇总以来的执行一起发给 bot，由它写成日报
+  （`automation::send_digest`，上次汇总的时间记在 `State.automation_digest_at`）。定时任务建的任务做完不再单独发通知。
+- **bot 管理定时任务**：暂停、恢复、立即运行、修改（`duolo automation edit`）直接做；新建、删除只能写进方案的 `automations`，
+  批准后才生效（`approve_plan` 在任务都建好之后处理），bot 直接 `duolo automation add/rm` 会被拒绝。方案卡上列出时间表和接下来几次的时间。
+- **连续失败自动暂停**：建任务失败、或任务的结果是失败，连着 3 次（`FAILURES_TO_PAUSE`，跳过的不算也不打断）就暂停、
+  记 `Automation.auto_paused`（恢复时清掉），并告诉 bot。**等太久再提醒**：记成等你处理、30 分钟后 Agent 还停在那里的，
+  再告诉 bot 一次（`RunResult.reminded`，每次执行只提醒一次）。两件事都在 `run_due` 里顺便检查。
+- **自动归档**：定时任务建的任务，结果正常、没改代码、出结果后你没再给它发过消息、Agent 也没在干活，过 3 天
+  （设置里的 `automation_archive_days`，0 表示不归档）在 `run_due` 里归档（`archive_quiet`，不拿着锁），侧边栏不被同名任务塞满。
+  有问题、等你处理、改了代码的都留着。
+- **模板**：电脑端新建定时任务时可以从几个常用的开始（依赖检查、夜间测试、每周总结、清理 TODO），填好需求、名字和时间表再改。
+- **手机上**：总览带上定时任务和每个最近 5 次的结果（`Overview.automations`），菜单里的"定时任务"页能暂停、恢复、立即运行
+  （`Command::SetAutomationEnabled`、`Command::RunAutomation`），点一次结果打开它建的任务。新建、修改让 Duolo Bot 去做。
 
 ## 调度 bot
 

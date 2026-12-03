@@ -408,7 +408,7 @@ private fun VoicePanel() {
     ) {
         val empty = voice.text.isEmpty()
         Label(
-            if (empty) t("mobile.voice.listening") else voice.text, Modifier.fillMaxWidth().defaultMinSize(minHeight = 60.dp), size = 20.sp,
+            if (empty) t("mobile.voice.listening") else voice.text, Modifier.fillMaxWidth().defaultMinSize(minHeight = 60.dp), size = 17.sp,
             color = if (empty || cancelling) palette.muted else palette.text,
             style = LocalTextStyle.current.copy(textDecoration = if (cancelling && !empty) TextDecoration.LineThrough else null),
         )

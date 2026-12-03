@@ -288,7 +288,7 @@ struct TaskRowView: View {
                 .font(.app(14, relativeTo: .subheadline)).foregroundStyle(Palette.muted).monospacedDigit()
             }
             Spacer(minLength: 8)
-            StatusBadge(style: style, size: 22)
+            StatusBadge(style: style, size: 18)
         }
         .padding(.vertical, 12)
         .overlay(alignment: .bottom) { Palette.line.frame(height: 1).padding(.leading, 36) }

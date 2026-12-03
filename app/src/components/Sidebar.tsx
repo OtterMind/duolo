@@ -21,7 +21,7 @@ import { api, type AppUpdate, type Diff, type Snapshot, type Task } from "../lib
 import { awaitingYou, reviewState, userProjects, writerOf } from "../lib/format";
 import type { View } from "../App";
 import { AgentIcon } from "./AgentIcon";
-import { StateIcon, StatusIcon, stateTone, useStateLabel } from "./StatusIcon";
+import { RunningIcon, StateIcon, StatusIcon, stateTone, useStateLabel } from "./StatusIcon";
 import { ContextMenu, type MenuEntry } from "./ContextMenu";
 import { DatabaseDialog } from "./DatabaseDialog";
 import { ProjectSetupDialog } from "./ProjectSetupDialog";
@@ -353,7 +353,7 @@ export function Sidebar(props: Props) {
         <span className="grow foot-stats">
           {snap && snap.running > 0 && (
             <span title={t("sidebar.running", { count: snap.running })}>
-              <span className="status status-running" />
+              <RunningIcon label={t("sidebar.running", { count: snap.running })} />
               {snap.running}
             </span>
           )}
@@ -555,7 +555,7 @@ function TaskRow({
             </button>
           </span>
           <span className="row-status">
-            <StatusIcon status={shell.status} />
+            <StatusIcon status={shell.status} size={12} />
           </span>
         </div>
       </div>
@@ -627,7 +627,7 @@ function ReviewMeta({ task }: { task: Task }) {
 function ReviewableState({ task, onOpen }: { task: Task; onOpen(): void }) {
   const t = useT();
   const running = task.reviewingSince != null;
-  if (!running && !task.review) return <StateIcon task={task} size={16} />;
+  if (!running && !task.review) return <StateIcon task={task} />;
   const label = running ? t("sidebar.reviewRunning") : task.review?.ok ? task.review.summary : t("sidebar.reviewFailed");
   return (
     <button
@@ -638,7 +638,7 @@ function ReviewableState({ task, onOpen }: { task: Task; onOpen(): void }) {
         onOpen();
       }}
     >
-      <StateIcon task={task} size={16} />
+      <StateIcon task={task} />
     </button>
   );
 }
@@ -778,7 +778,7 @@ function FoldedCounts({ tasks }: { tasks: Task[] }) {
       )}
       {running > 0 && (
         <span title={t("sidebar.running", { count: running })}>
-          <span className="status status-running" />
+          <RunningIcon label={t("sidebar.running", { count: running })} />
           {running}
         </span>
       )}

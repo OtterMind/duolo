@@ -77,6 +77,7 @@ data class Palette(
     /** 写成文字的绿：浅色主题用深一档，不然看不清。 */
     val greenText: Color,
     val greenSoft: Color,
+    /** 状态色，参照 GitHub（Primer）：浅色主题暗一档、深色主题亮一档；状态图标和状态文字用同一组，和电脑一致。 */
     val wait: Color, val bad: Color, val write: Color, val review: Color, val gray: Color,
 ) {
     val green = Color(0xFF07C160)
@@ -85,14 +86,14 @@ data class Palette(
         val Light = Palette(
             bg = Color(0xFFFFFFFF), raised = Color(0xFFF3F5F7), bubble = Color(0xFFEEF1F4), button = Color(0xFFE1E5EA), text = Color(0xFF1C2127),
             muted = Color(0xFF57606E), dim = Color(0xFF66707E), line = Color(0xFFE7EAEE), onGreen = Color(0xFF04210F), greenText = Color(0xFF007A3A),
-            greenSoft = Color(0xFFE6F8EF), wait = Color(0xFFA15C00), bad = Color(0xFFCF2F4A), write = Color(0xFF0B6BCB), review = Color(0xFF7A4FD6),
-            gray = Color(0xFF5F6B7A),
+            greenSoft = Color(0xFFE6F8EF), wait = Color(0xFF9A6700), bad = Color(0xFFD1242F), write = Color(0xFF0969DA), review = Color(0xFF8250DF),
+            gray = Color(0xFF59636E),
         )
         val Dark = Palette(
             bg = Color(0xFF161616), raised = Color(0xFF222222), bubble = Color(0xFF262626), button = Color(0xFF2E2E2E), text = Color(0xFFE4E4E4),
             muted = Color(0xFFA3A3A3), dim = Color(0xFF8C8C8C), line = Color(0xFF2A2A2A), onGreen = Color(0xFF04210F), greenText = Color(0xFF07C160),
-            greenSoft = Color(0xFF14301F), wait = Color(0xFFFFC24B), bad = Color(0xFFFF7A85), write = Color(0xFF5CB8FF), review = Color(0xFFB69CFF),
-            gray = Color(0xFF9AA4B2),
+            greenSoft = Color(0xFF14301F), wait = Color(0xFFD29922), bad = Color(0xFFF85149), write = Color(0xFF4493F8), review = Color(0xFFAB7DF8),
+            gray = Color(0xFF9198A1),
         )
     }
 }
@@ -200,17 +201,22 @@ fun RepoTag(name: String) = Label(
 
 /** 任务状态的颜色、图标和名字，列表和详情都用这一份。 */
 /** 状态图标的底色：两个主题一样，上面的白色图标都看得清；和电脑侧边栏同一组。 */
-object StateFill {
-    val wait = Color(0xFFB07A00)
-    val bad = Color(0xFFE0413F)
-    val write = Color(0xFF1F74E0)
-    val review = Color(0xFF8250DF)
-    /** 比微信绿深一档，白色对勾才看得清。 */
-    val pass = Color(0xFF05954A)
-    val gray = Color(0xFF6E7781)
+/** 状态图标的颜色，和状态文字同一组（[Palette]）；审阅通过用 GitHub 的绿，不用主题的微信绿。[ink] 是实心圆上的感叹号、数字。 */
+@Immutable
+data class StateFill(val wait: Color, val bad: Color, val write: Color, val review: Color, val pass: Color, val gray: Color, val faint: Color, val ink: Color) {
+    companion object {
+        val Light = Palette.Light.let {
+            StateFill(it.wait, it.bad, it.write, it.review, pass = Color(0xFF1A7F37), gray = it.gray, faint = Color(0xFF818B98), ink = Color.White)
+        }
+        val Dark = Palette.Dark.let {
+            StateFill(it.wait, it.bad, it.write, it.review, pass = Color(0xFF3FB950), gray = it.gray, faint = Color(0xFF656C76), ink = Color(0xFF0D1117))
+        }
+    }
 }
 
-/** [icon] 是圆里的白色图标；审出问题时写问题数（[count]），等你确认是感叹号（[exclaim]），未启动时都没有。[color] 是写成文字时的颜色。 */
+val stateFill: StateFill @Composable get() = if (palette == Palette.Dark) StateFill.Dark else StateFill.Light
+
+/** [icon] 是上了色的 Octicon；审出问题时是圆里的问题数（[count]），等你确认是圆里的感叹号（[exclaim]），进行中是转的圈，这几种没有图标。[color] 是写成文字时的颜色。 */
 data class StatusStyle(
     val icon: Int?,
     val count: Int?,
@@ -224,19 +230,20 @@ data class StatusStyle(
 @Composable
 fun statusStyle(state: TaskRow.State, t: Localizer): StatusStyle {
     val p = palette
+    val f = stateFill
     val count = (state as? TaskRow.State.Issues)?.count
     val (icon, fill, color) = when (state) {
-        TaskRow.State.NeedsYou -> Triple(null, StateFill.wait, p.wait)
-        is TaskRow.State.Issues -> Triple(null, StateFill.bad, p.bad)
-        TaskRow.State.ReviewFailed -> Triple(R.drawable.ic_alert, StateFill.bad, p.bad)
-        TaskRow.State.Crashed -> Triple(R.drawable.ic_x, StateFill.bad, p.bad)
-        TaskRow.State.Writing -> Triple(R.drawable.ic_pencil, StateFill.write, p.write)
-        TaskRow.State.Reviewing -> Triple(R.drawable.ic_eye, StateFill.review, p.review)
-        TaskRow.State.Passed -> Triple(R.drawable.ic_check, StateFill.pass, p.greenText)
-        TaskRow.State.Reviewed -> Triple(R.drawable.ic_eye, StateFill.gray, p.gray)
-        TaskRow.State.Written -> Triple(R.drawable.ic_check, StateFill.gray, p.gray)
-        TaskRow.State.Ended -> Triple(R.drawable.ic_dash, StateFill.gray, p.gray)
-        TaskRow.State.NotStarted -> Triple(null, StateFill.gray, p.gray)
+        TaskRow.State.NeedsYou -> Triple(null, f.wait, p.wait)
+        is TaskRow.State.Issues -> Triple(null, f.bad, p.bad)
+        TaskRow.State.ReviewFailed -> Triple(R.drawable.ic_alert, f.bad, p.bad)
+        TaskRow.State.Crashed -> Triple(R.drawable.ic_x_circle_fill, f.bad, p.bad)
+        TaskRow.State.Writing -> Triple(null, f.write, p.write)
+        TaskRow.State.Reviewing -> Triple(null, f.review, p.review)
+        TaskRow.State.Passed -> Triple(R.drawable.ic_check_circle_fill, f.pass, p.greenText)
+        TaskRow.State.Reviewed -> Triple(R.drawable.ic_eye, f.gray, p.gray)
+        TaskRow.State.Written -> Triple(R.drawable.ic_check_circle, f.gray, p.gray)
+        TaskRow.State.Ended -> Triple(R.drawable.ic_skip, f.gray, p.gray)
+        TaskRow.State.NotStarted -> Triple(R.drawable.ic_issue_draft, f.faint, p.gray)
     }
     // 文案和电脑共用 state.*。
     val label = t("state.${state.code}", "count" to (count ?: 0))
@@ -244,8 +251,8 @@ fun statusStyle(state: TaskRow.State, t: Localizer): StatusStyle {
 }
 
 /**
- * 状态图标：纯色圆底加白色图标（和电脑侧边栏一样）。进行中只有一个圈，一段弧线在转（系统关了动画就不转）；
- * 等你确认是琥珀色感叹号，未启动是灰色实心圆。读屏念状态名。
+ * 状态图标，参照 GitHub：颜色在图标上，不加底；只有等你确认（感叹号）和审出问题（数字）是实心圆。
+ * 进行中只有一个圈，一段弧线在转（系统关了动画就不转）。读屏念状态名。
  */
 @Composable
 fun StatusBadge(style: StatusStyle, size: Dp = 32.dp) {
@@ -256,35 +263,36 @@ fun StatusBadge(style: StatusStyle, size: Dp = 32.dp) {
     } else {
         0f
     }
+    val ink = stateFill.ink
     Box(Modifier.size(size).semantics { contentDescription = style.label }, Alignment.Center) {
         Canvas(Modifier.matchParentSize()) {
             val d = this.size.minDimension
             if (style.active) {
-                val ring = d / 11
+                val ring = d / 10
                 val r = d / 2 - ring / 2
-                drawCircle(style.fill.copy(alpha = 0.35f), r, style = Stroke(ring))
+                drawCircle(style.fill.copy(alpha = 0.3f), r, style = Stroke(ring))
                 drawArc(
                     style.fill, turn - 90f, 90f, false, Offset(ring / 2, ring / 2), Size(r * 2, r * 2),
                     style = Stroke(ring, cap = StrokeCap.Round),
                 )
-            } else {
+            } else if (style.exclaim || style.count != null) {
                 drawCircle(style.fill)
                 if (style.exclaim) {
                     // 感叹号：一竖加一点，自己画，粗细跟着大小走。
                     val w = d * 0.12f
-                    drawLine(Color.White, Offset(d / 2, d * 0.27f), Offset(d / 2, d * 0.55f), w, StrokeCap.Round)
-                    drawCircle(Color.White, w / 2, Offset(d / 2, d * 0.73f))
+                    drawLine(ink, Offset(d / 2, d * 0.26f), Offset(d / 2, d * 0.56f), w, StrokeCap.Round)
+                    drawCircle(ink, w / 2, Offset(d / 2, d * 0.74f))
                 }
             }
         }
         val count = style.count
         when {
             count != null -> Text(
-                if (count > 9) "9+" else "$count", color = Color.White, fontFamily = MonaSans, fontWeight = FontWeight.SemiBold,
+                if (count > 9) "9+" else "$count", color = ink, fontFamily = MonaSans, fontWeight = FontWeight.Bold,
                 // 按圆的大小换算，不跟着系统字号变大。
-                fontSize = with(LocalDensity.current) { (size * if (count > 9) 0.38f else 0.47f).toSp() },
+                fontSize = with(LocalDensity.current) { (size * if (count > 9) 0.5f else 0.62f).toSp() },
             )
-            style.icon != null && !style.active -> Icon(style.icon, size = size * 0.5f, tint = Color.White)
+            style.icon != null && !style.active -> Icon(style.icon, size = size, tint = style.fill)
         }
     }
 }

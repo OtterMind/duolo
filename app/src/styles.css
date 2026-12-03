@@ -12,12 +12,13 @@
   --muted: #a3a3a3;
   --dim: #767676;
   --faint: #555555;
-  --need: #e0a84a;
-  --danger: #e0716c;
+  /* 琥珀和红参照 GitHub（Primer 深色）：attention、danger，和状态图标同一组。 */
+  --need: #d29922;
+  --danger: #f85149;
   --ins: #8fc286;
   --focus: #6e9bf5;
   --claude: #d97757;
-  --del: #e0716c;
+  --del: #f85149;
   --radius: 8px;
   /* Roboto 没有的字（中日韩等）落到各系统自己的字体。 */
   --sans: "Roboto Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans", "Apple SD Gothic Neo",
@@ -191,25 +192,25 @@ body.is-resizing * {
   gap: 8px;
   padding: 7px 10px;
   border-radius: 8px;
-  background: rgba(229, 163, 58, 0.08);
-  border: 1px solid rgba(229, 163, 58, 0.22);
-  color: #f0cf98;
+  background: rgba(210, 153, 34, 0.08);
+  border: 1px solid rgba(210, 153, 34, 0.22);
+  color: #e3b341;
   font-size: 12.5px;
   text-align: left;
 }
 .attention:hover {
-  background: rgba(229, 163, 58, 0.13);
+  background: rgba(210, 153, 34, 0.13);
 }
 .attention kbd {
-  color: #c79a52;
-  border-color: rgba(229, 163, 58, 0.3);
+  color: #bb8009;
+  border-color: rgba(210, 153, 34, 0.3);
 }
 .attention-dot {
   width: 7px;
   height: 7px;
   border-radius: 50%;
   background: var(--need);
-  box-shadow: 0 0 0 3px rgba(229, 163, 58, 0.2);
+  box-shadow: 0 0 0 3px rgba(210, 153, 34, 0.2);
 }
 .folded-counts {
   display: inline-flex;
@@ -438,7 +439,7 @@ body.is-resizing * {
 .task-meta .del {
   color: var(--del);
 }
-/* 第二行末尾的审阅：谁审的和到了哪一步，靠右。 */
+/* 第二行末尾的审阅：谁审的和到了哪一步，靠右；颜色和状态图标同一组。 */
 .task-review {
   margin-left: auto;
   display: inline-flex;
@@ -448,37 +449,37 @@ body.is-resizing * {
   flex-shrink: 1;
 }
 .task-review.tone-review {
-  color: #a586ec;
+  color: #ab7df8;
 }
 .task-review.tone-wait {
-  color: #e0a93a;
+  color: var(--need);
 }
 .task-review.tone-bad {
-  color: #ef6b69;
+  color: var(--danger);
 }
 .task-review.tone-pass {
-  color: #3fbf7a;
+  color: #3fb950;
 }
-/* 状态名字的颜色和状态图标同一组，深色底上调亮一档。 */
+/* 状态名字的颜色和状态图标同一组。 */
 .task-state {
   flex: none;
   font: 11.5px var(--sans);
   color: var(--dim);
 }
 .task-state.tone-wait {
-  color: #e0a93a;
+  color: var(--need);
 }
 .task-state.tone-bad {
-  color: #ef6b69;
+  color: var(--danger);
 }
 .task-state.tone-write {
-  color: #5c9cf0;
+  color: #4493f8;
 }
 .task-state.tone-review {
-  color: #a586ec;
+  color: #ab7df8;
 }
 .task-state.tone-pass {
-  color: #3fbf7a;
+  color: #3fb950;
 }
 .task-age {
   flex: none;
@@ -528,48 +529,41 @@ body.is-resizing * {
   font-size: 9px;
   font-weight: 600;
 }
-.status-glyph {
-  flex: none;
-  color: var(--dim);
-}
-.status-glyph.is-failed {
-  color: var(--danger);
-}
-/* 任务状态：纯色圆底加白色图标，和手机端同一组底色（白色图标都看得清）。 */
+/* 任务状态：参照 GitHub（Primer 深色），颜色在图标上；只有等你确认、审出问题是实心圆，上面用墨色。 */
 .state-badge {
   flex: none;
-  --tone: #6e7781;
+  display: block;
+  --tone: #9198a1;
+}
+.state-badge.tone-faint {
+  --tone: #656c76;
 }
 .state-badge.tone-wait {
-  --tone: #b07a00;
+  --tone: var(--need);
 }
 .state-badge.tone-bad {
-  --tone: #e0413f;
+  --tone: var(--danger);
 }
 .state-badge.tone-write {
-  --tone: #1f74e0;
+  --tone: #4493f8;
 }
 .state-badge.tone-review {
-  --tone: #8250df;
+  --tone: #ab7df8;
 }
 .state-badge.tone-pass {
-  --tone: #05954a;
+  --tone: #3fb950;
 }
 .state-fill {
   fill: var(--tone);
 }
-.state-glyph {
-  fill: #fff;
-}
 .state-ask {
   fill: none;
-  stroke: #fff;
-  stroke-width: 2.2;
+  stroke: #0d1117;
+  stroke-width: 1.9;
   stroke-linecap: round;
-  stroke-linejoin: round;
 }
 .state-count {
-  fill: #fff;
+  fill: #0d1117;
   font-family: var(--sans);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
@@ -578,14 +572,14 @@ body.is-resizing * {
 .state-arc {
   fill: none;
   stroke: var(--tone);
-  stroke-width: 3;
+  stroke-width: 1.6;
 }
 .state-track {
-  opacity: 0.35;
+  opacity: 0.3;
 }
 .state-arc {
   stroke-linecap: round;
-  transform-origin: 16px 16px;
+  transform-origin: 8px 8px;
   animation: spin 1.6s linear infinite;
 }
 @media (prefers-reduced-motion: reduce) {
@@ -873,8 +867,8 @@ body.is-resizing * {
   border-top: 1px solid var(--line-strong);
 }
 .usage-problem {
-  color: #f0cf98;
-  background: rgba(229, 163, 58, 0.08);
+  color: #e3b341;
+  background: rgba(210, 153, 34, 0.08);
 }
 .usage-other {
   display: flex;
@@ -1216,8 +1210,8 @@ body.is-resizing * {
   gap: 8px;
   padding: 8px 10px;
   border-radius: 7px;
-  background: rgba(229, 163, 58, 0.08);
-  color: #f0cf98;
+  background: rgba(210, 153, 34, 0.08);
+  color: #e3b341;
   font-size: 12px;
   line-height: 1.5;
 }
@@ -1276,23 +1270,6 @@ body.is-resizing * {
   border: 1.75px solid #3a3a3a;
   border-top-color: var(--claude);
   animation: spin 0.9s linear infinite;
-}
-.status-needs_input {
-  width: 7px;
-  height: 7px;
-  background: var(--need);
-}
-.status-idle {
-  border: 1.5px solid var(--muted);
-}
-.status-not_started {
-  border: 1.5px solid var(--faint);
-}
-.status-exited {
-  background: var(--faint);
-}
-.status-failed {
-  background: var(--danger);
 }
 @keyframes spin {
   to {
@@ -1624,16 +1601,6 @@ body.is-dragging-pane * {
 .review-btn.has-result {
   color: var(--muted);
 }
-.review-dot {
-  flex: none;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--muted);
-}
-.review-btn.is-failed .review-dot {
-  background: var(--danger);
-}
 
 .task-body {
   flex: 1;
@@ -1768,12 +1735,12 @@ body.is-dragging-pane * {
   line-height: 18px;
 }
 .finding-sev.sev-critical {
-  color: #ef6b69;
-  background: rgba(239, 107, 105, 0.14);
+  color: var(--danger);
+  background: rgba(248, 81, 73, 0.14);
 }
 .finding-sev.sev-suggestion {
-  color: #e0a93a;
-  background: rgba(224, 169, 58, 0.14);
+  color: var(--need);
+  background: rgba(210, 153, 34, 0.14);
 }
 .finding-sev.sev-style {
   color: var(--dim);
@@ -1802,10 +1769,10 @@ body.is-dragging-pane * {
   margin-top: 3px;
 }
 .finding-reply.is-fixed b {
-  color: #3fbf7a;
+  color: #3fb950;
 }
 .finding-reply.is-declined b {
-  color: #e0a93a;
+  color: var(--need);
 }
 .finding-reply b {
   font-weight: 500;
@@ -1985,10 +1952,10 @@ body.is-dragging-pane * {
   flex-direction: column;
   align-items: stretch;
   gap: 8px;
-  box-shadow: inset 0 0 0 1px rgba(224, 113, 108, 0.45);
+  box-shadow: inset 0 0 0 1px rgba(248, 81, 73, 0.45);
 }
 .voice-bar.is-warn {
-  box-shadow: inset 0 0 0 1px rgba(229, 163, 58, 0.35);
+  box-shadow: inset 0 0 0 1px rgba(210, 153, 34, 0.35);
   color: var(--text);
 }
 .voice-warn-icon {
@@ -2011,7 +1978,7 @@ body.is-dragging-pane * {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  color: #f0b8b4;
+  color: #ffa198;
   font-family: var(--sans);
 }
 .voice-controls {
@@ -2740,8 +2707,8 @@ body.is-dragging-pane * {
   padding: 0 14px 8px;
 }
 .chip.is-warn {
-  color: #f0cf98;
-  border-color: rgba(229, 163, 58, 0.4);
+  color: #e3b341;
+  border-color: rgba(210, 153, 34, 0.4);
 }
 .branch-chip.is-auto {
   color: var(--dim);
@@ -3704,7 +3671,7 @@ body.is-dragging-pane * {
 .db-conn strong { max-width: 100%; font-weight: 500; font-size: 13px; }
 .db-conn small { max-width: 100%; font-size: 11.5px; color: var(--dim); }
 .db-conn.db-new { flex-direction: row; align-items: center; gap: 6px; margin-top: 4px; font-size: 12.5px; color: var(--dim); }
-.db-error { margin: 0; padding: 8px 10px; border-radius: 7px; color: var(--danger); background: rgba(224, 113, 108, 0.1); border: 1px solid rgba(224, 113, 108, 0.3); overflow-wrap: anywhere; white-space: pre-wrap; font-size: 12.5px; }
+.db-error { margin: 0; padding: 8px 10px; border-radius: 7px; color: var(--danger); background: rgba(248, 81, 73, 0.1); border: 1px solid rgba(248, 81, 73, 0.3); overflow-wrap: anywhere; white-space: pre-wrap; font-size: 12.5px; }
 .db-empty { display: grid; place-items: center; flex: 1; min-height: 120px; color: var(--dim); font-size: 12.5px; border: 1px dashed var(--line); border-radius: 8px; }
 
 /* 添加连接：一列表单，主机和端口、库名和用户名各占一行。 */

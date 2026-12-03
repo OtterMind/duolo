@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Bot, Info, Mic, SlidersHorizontal, Smartphone, TriangleAlert, UserRound, X } from "lucide-react";
+import { Bot, Info, Mic, Puzzle, SlidersHorizontal, Smartphone, TriangleAlert, UserRound, X } from "lucide-react";
 
 import { LOCALES, useI18n, type LanguagePref } from "../i18n";
 import {
@@ -21,8 +21,9 @@ import { AccountSettings } from "./AccountSettings";
 import { AgentSettings } from "./AgentSettings";
 import { AgentIcon } from "./AgentIcon";
 import { PhoneSettings } from "./PhoneSettings";
+import { PluginSettings } from "./PluginSettings";
 
-type Tab = "general" | "agents" | "voice" | "phone" | "accounts" | "about";
+type Tab = "general" | "agents" | "voice" | "phone" | "accounts" | "plugins" | "about";
 
 const TAB_KEY = "duolo.settingsTab";
 
@@ -53,6 +54,7 @@ export function SettingsDialog({
     { id: "voice", label: t("settings.voice"), icon: Mic },
     { id: "phone", label: t("settings.phone"), icon: Smartphone },
     ...(hasAccounts ? [{ id: "accounts" as const, label: t("account.title"), icon: UserRound }] : []),
+    { id: "plugins", label: t("settings.plugins"), icon: Puzzle },
     { id: "about", label: t("settings.about"), icon: Info },
   ];
   const [tab, setTab] = useState<Tab>(() => {
@@ -112,6 +114,7 @@ export function SettingsDialog({
             {tab === "phone" && <PhoneSettings onError={onError} />}
             {tab === "accounts" && <AccountSettings onError={onError} />}
             {tab === "agents" && <AgentSettings onError={onError} />}
+            {tab === "plugins" && <PluginSettings onError={onError} />}
           </div>
         </section>
       </div>

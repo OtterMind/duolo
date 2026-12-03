@@ -455,6 +455,38 @@ export type ExtraUsage =
   | { kind: "credits"; balance: number; unlimited: boolean };
 
 /** 一种 Agent 的名字和图标。 */
+/** One plugin on Settings → Plugins (`PluginInfo` in crates/duolo-plugin-host). */
+export interface PluginInfo {
+  id: string;
+  name: string;
+  version: string;
+  description: string | null;
+  origin: "builtin" | "user" | "dev";
+  /** `data`, `web` or `program`; empty when the manifest could not be read. */
+  execution: string;
+  ok: boolean;
+  enabled: boolean;
+  /** Whether the user agreed to what it may do now. */
+  consent: "notNeeded" | "given" | "needed" | "changed";
+  /** Capability names, e.g. `task:read`, `net:api.example.com`. */
+  capabilities: string[];
+  granted: string[];
+  problems: { error: boolean; message: string }[];
+  running: boolean;
+  /** Crashes in the last ten minutes. */
+  crashes: number;
+  dir: string | null;
+  commands: { id: string; title: string }[];
+}
+
+export interface PluginsView {
+  plugins: PluginInfo[];
+  /** Safe mode: only built-in plugins are loaded. */
+  safe: boolean;
+  /** Where plugins are installed (`~/.duolo/plugins`). */
+  dir: string;
+}
+
 export interface AgentPlugin {
   id: string;
   name: string;
@@ -710,6 +742,15 @@ export const api = {
   createProjectFolder: (name: string, parent: string | null) =>
     invoke<string>("create_project_folder", { name, parent }),
   agentPlugins: () => invoke<AgentPlugin[]>("agent_plugins"),
+  /** Settings → Plugins: every plugin and what it may do. */
+  plugins: () => invoke<PluginsView>("plugins"),
+  /** Turns a plugin on; for one that runs code, call only after the consent dialog. */
+  pluginEnable: (id: string) => invoke<void>("plugin_enable", { id }),
+  pluginDisable: (id: string) => invoke<void>("plugin_disable", { id }),
+  pluginLog: (id: string) => invoke<string[]>("plugin_log", { id }),
+  /** Runs one of a plugin's commands, on `task` when given. */
+  pluginRun: (plugin: string, command: string, task: number | null) =>
+    invoke<unknown>("plugin_run", { plugin, command, task }),
   agentDefaults: () => invoke<{ writer: string; reviewer: string; surface: Surface }>("agent_defaults"),
   renameTask: (task: number, title: string) => invoke<void>("rename_task", { task, title }),
   branches: (repo: string) => invoke<string[]>("branches", { repo }),

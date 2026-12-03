@@ -1,0 +1,86 @@
+//! Plugins in the desktop app (docs/plugin-p0.md, step 4): the plugin host runs with this app as its
+//! [`Desk`]. Plugins see the same overview as the phone and run commands through the same path
+//! (`ops::execute_from`), so they get exactly the checks the UI gets. The engine lock is only taken inside
+//! each call, never while the host talks to a plugin.
+
+use std::sync::Arc;
+
+use duolo_core::wire::Overview;
+use duolo_core::{Command, CommandResult, TaskEvent, TaskId};
+use duolo_plugin_api::protocol::ActionStateParams;
+use duolo_plugin_host::{Desk, Host, HostOptions};
+use serde::Serialize;
+use tauri::{AppHandle, Emitter, Manager};
+
+use crate::AppState;
+
+/// Set by the app's environment to start in safe mode, like `duolo --safe`.
+const SAFE_ENV: &str = "DUOLO_SAFE_MODE";
+
+/// Safe mode: only built-in plugins, so a misbehaving one can be turned off from inside Duolo.
+pub fn safe_mode(mut args: impl Iterator<Item = String>) -> bool {
+    args.any(|a| a == duolo_cli::SAFE_ARG) || std::env::var(SAFE_ENV).is_ok_and(|v| v == "1")
+}
+
+/// Starts the host. Call after the phone link is set up: the overview comes from it.
+pub fn start(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let paths = state.engine().paths().clone();
+    let options = HostOptions { safe: safe_mode(std::env::args()), ..HostOptions::default() };
+    let host = Host::start(paths, Arc::new(AppDesk { app: app.clone() }), options);
+    let _ = state.plugins.set(host);
+}
+
+struct AppDesk {
+    app: AppHandle,
+}
+
+/// A plugin updated one of its toolbar buttons (shown from step 7 on).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ActionState {
+    plugin: String,
+    #[serde(flatten)]
+    state: ActionStateParams,
+}
+
+impl Desk for AppDesk {
+    fn overview(&self) -> Overview {
+        let state = self.app.state::<AppState>();
+        match state.link.get() {
+            Some((_, host)) => duolo_link::Host::overview(host.as_ref()),
+            None => Overview::default(),
+        }
+    }
+
+    fn events_since(&self, task: TaskId, after: u64) -> Vec<TaskEvent> {
+        self.app.state::<AppState>().engine().events_since(task, after).unwrap_or_default()
+    }
+
+    fn execute(&self, id: &str, command: Command) -> CommandResult {
+        duolo_engine::ops::execute_from(&self.app.state::<AppState>().engine, Some(id), command)
+    }
+
+    fn notify(&self, title: &str, body: &str, task: Option<TaskId>) {
+        let app_id = self.app.config().identifier.clone();
+        crate::platform::notify(&app_id, task.map_or(0, |t| t.0), title, body);
+    }
+
+    fn action_state(&self, plugin: &str, state: ActionStateParams) {
+        let _ = self.app.emit("plugin-action-state", ActionState { plugin: plugin.into(), state });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn safe_mode_from_the_command_line() {
+        let args = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>().into_iter();
+        assert!(safe_mode(args(&["Duolo", "--safe", "/repo"])));
+        if std::env::var(SAFE_ENV).is_err() {
+            assert!(!safe_mode(args(&["Duolo", "/repo"])));
+        }
+    }
+}

@@ -141,6 +141,51 @@ pub async fn execute(app: AppHandle, command: Command) -> Res<CommandResult> {
     blocking(app, move |state| Ok(ops::execute(&state.engine, command))).await
 }
 
+/// The plugin host, or "unavailable" before it has started.
+fn plugin_host(state: &AppState) -> Result<&duolo_plugin_host::Host, duolo_core::UserError> {
+    state.plugins.get().ok_or(duolo_core::UserError::PluginUnavailable { plugin: String::new() })
+}
+
+/// Settings → Plugins.
+#[tauri::command]
+pub fn plugins(state: State<'_, AppState>) -> Res<view::PluginsView> {
+    let host = plugin_host(&state)?;
+    let dir = state.engine().paths().plugins().display().to_string();
+    Ok(view::PluginsView { plugins: host.plugins(), safe: host.safe_mode(), dir })
+}
+
+/// Turns a plugin on. For one that runs code, the consent dialog has been shown: this records the agreement.
+#[tauri::command]
+pub async fn plugin_enable(app: AppHandle, id: String) -> Res<()> {
+    blocking(app, move |state| Ok(plugin_host(state)?.enable(&id).map_err(|e| e.into_user_error())?)).await
+}
+
+#[tauri::command]
+pub async fn plugin_disable(app: AppHandle, id: String) -> Res<()> {
+    blocking(app, move |state| Ok(plugin_host(state)?.disable(&id).map_err(|e| e.into_user_error())?)).await
+}
+
+/// The last lines of a plugin's log.
+#[tauri::command]
+pub fn plugin_log(state: State<'_, AppState>, id: String) -> Res<Vec<String>> {
+    Ok(plugin_host(&state)?.log_tail(&id, 200))
+}
+
+/// Runs one of a plugin's commands (⌘K), on the task in view when there is one.
+#[tauri::command]
+pub async fn plugin_run(app: AppHandle, plugin: String, command: String, task: Option<u64>) -> Res<serde_json::Value> {
+    blocking(app, move |state| {
+        let params = duolo_plugin_api::protocol::CommandRunParams {
+            command,
+            task: task.map(TaskId),
+            agent: None,
+            args: Vec::new(),
+        };
+        Ok(plugin_host(state)?.run_command(&plugin, params).map_err(|e| e.into_user_error())?)
+    })
+    .await
+}
+
 /// 可用的 Agent 插件：名字和图标。
 #[tauri::command]
 pub fn agent_plugins(state: State<'_, AppState>) -> Vec<PluginView> {

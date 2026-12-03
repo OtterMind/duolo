@@ -1601,6 +1601,8 @@ dependencies = [
  "duolo-engine",
  "duolo-git",
  "duolo-link",
+ "duolo-plugin-api",
+ "duolo-plugin-host",
  "duolo-voice",
  "keyring",
  "objc2",

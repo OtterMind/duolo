@@ -43,7 +43,66 @@ data class ProjectOverview(val id: String, val name: String, val branch: String 
 data class PromptOverview(val seq: Long, val question: String, val detail: String = "", val options: List<String>)
 
 @Serializable
-data class ReviewOverview(val finishedAt: Long, val ok: Boolean, val verdict: String, val issues: Int = 0, val summary: String = "")
+data class ReviewOverview(
+    val finishedAt: Long,
+    val ok: Boolean,
+    val verdict: String,
+    val issues: Int = 0,
+    val summary: String = "",
+    /** 第几轮，旧的电脑不发时是 1。 */
+    val round: Int = 1,
+    /** 谁审的（Agent 的种类）、为什么审。 */
+    val reviewer: String? = null,
+    val reason: String? = null,
+    /** 逐条问题；结论没照格式写时为空，只显示整段结论。 */
+    val findings: List<FindingOverview> = emptyList(),
+)
+
+/** 审阅的一条问题，和写代码的 Agent 的回应、你的决定。 */
+@Serializable
+data class FindingOverview(
+    val id: Int,
+    /** `critical`、`suggestion` 或 `style`。 */
+    val severity: String = "suggestion",
+    val location: String? = null,
+    val text: String = "",
+    /** 改了（true）、不改（false，理由在 `note`）；还没回应时为空。 */
+    val fixed: Boolean? = null,
+    val note: String = "",
+    /** `accepted`（同意不改）或 `must_fix`（还是要改）。 */
+    val decision: String? = null,
+    /** 还要处理：没改，也没有被同意不改。 */
+    val open: Boolean = false,
+) {
+    /** 等你决定：它说不改，你还没表态。 */
+    val awaitsYou: Boolean get() = open && fixed == false
+}
+
+/** 调度 bot 拆出来的方案；`status` 是 `proposed`（等你批准）、`approved`、`discarded`。 */
+@Serializable
+data class PlanOverview(
+    val id: Long,
+    val title: String = "",
+    /** Unix 毫秒。 */
+    val createdAt: Long = 0,
+    val items: List<PlanItemOverview> = emptyList(),
+    val agreement: String? = null,
+    val conflicts: List<String> = emptyList(),
+    val status: String = "proposed",
+)
+
+/** `task` 是接着做的已有任务，`created` 是批准后建好的任务。 */
+@Serializable
+data class PlanItemOverview(
+    val title: String = "",
+    val project: String? = null,
+    val task: Long? = null,
+    val writer: AgentOption,
+    val reviewer: AgentOption,
+    val review: Boolean = true,
+    val files: List<String> = emptyList(),
+    val created: Long? = null,
+)
 
 @Serializable
 data class DiffOverview(val files: Int, val insertions: Int, val deletions: Int)
@@ -84,6 +143,10 @@ data class Overview(
     val reviewer: String = "",
     /** 电脑上的语音设置，手机说话时照着用。 */
     val voice: VoiceOverview = VoiceOverview(),
+    /** 调度 bot 的任务：置顶，不放进任务列表。 */
+    val bot: Long? = null,
+    /** bot 拆出来的方案，按提出的先后。 */
+    val plans: List<PlanOverview> = emptyList(),
 )
 
 /** 语音设置：要认准的词、说完后是否整理成指令（电脑端设置 → 语音）。 */
@@ -182,6 +245,24 @@ sealed interface Command {
     @Serializable
     @SerialName("close_task")
     data class CloseTask(override val task: Long) : Command
+
+    /** 打开调度：电脑上还没有 bot 时新建。 */
+    @Serializable
+    @SerialName("open_bot")
+    data object OpenBot : Command
+
+    @Serializable
+    @SerialName("approve_plan")
+    data class ApprovePlan(val plan: Long) : Command
+
+    @Serializable
+    @SerialName("discard_plan")
+    data class DiscardPlan(val plan: Long) : Command
+
+    /** 写代码的 Agent 不改的那条：`accepted` 同意不改，`must_fix` 还是要改。 */
+    @Serializable
+    @SerialName("decide_finding")
+    data class DecideFinding(override val task: Long, val item: Int, val decision: String) : Command
 
     val task: Long? get() = null
 

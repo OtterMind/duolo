@@ -1,6 +1,7 @@
 package io.duolo.app
 
 import io.duolo.app.core.AppError
+import io.duolo.app.core.PlanOverview
 import io.duolo.app.core.VoiceHints
 import io.duolo.app.core.VoiceOverview
 import io.duolo.app.core.Command
@@ -75,6 +76,10 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
     var overview by mutableStateOf<Overview?>(null)
         private set
     var rows by mutableStateOf<List<TaskRow>>(emptyList())
+        private set
+
+    /** 调度 bot 那一行，不在 [rows] 里。 */
+    var botRow by mutableStateOf<TaskRow?>(null)
         private set
     var link by mutableStateOf<SyncEngine.Link>(SyncEngine.Link.Connecting)
         private set
@@ -305,7 +310,10 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
 
     private fun reloadOverview() {
         overview = current?.let { store.overview(it.id) }
-        rows = TaskRow.rows(overview?.tasks.orEmpty())
+        // 调度 bot 置顶，不放进任务列表。
+        val all = TaskRow.rows(overview?.tasks.orEmpty())
+        rows = all.filter { it.id != overview?.bot }
+        botRow = all.firstOrNull { it.id == overview?.bot }
         // 选的项目没了就回到全部。
         project?.let { id -> if (overview?.projects?.none { it.id == id } == true) choose(null) }
         if (opened != null) reloadTask()
@@ -361,7 +369,20 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
     val othersNeedYou: Boolean
         get() = currentProject?.let { p -> rows.any { it.group == TaskRow.Group.Attention && it.task.project != p.id } } ?: false
 
-    fun row(id: Long): TaskRow? = rows.firstOrNull { it.id == id }
+    fun row(id: Long): TaskRow? = rows.firstOrNull { it.id == id } ?: botRow?.takeIf { it.id == id }
+
+    /** 等你拍板的事：等批准的方案、在等你的任务、审阅里它说不改等你决定的。 */
+    val botDecide: Int
+        get() = overview?.plans.orEmpty().count { it.status == "proposed" } +
+            rows.count { r -> r.state == TaskRow.State.NeedsYou || r.task.review?.findings.orEmpty().any { it.awaitsYou } }
+
+    /** 和 bot 的对话里显示的方案：等批准的，和最近一份定下来的。 */
+    val botPlans: List<PlanOverview>
+        get() {
+            val plans = overview?.plans.orEmpty()
+            val decided = plans.lastOrNull { it.status != "proposed" }
+            return plans.filter { it.status == "proposed" || it.id == decided?.id }
+        }
 
     fun title(task: TaskOverview): String = if (task.untitled) t("task.untitled") else task.title
 

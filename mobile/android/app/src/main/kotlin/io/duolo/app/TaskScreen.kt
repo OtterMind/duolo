@@ -226,14 +226,17 @@ private fun Conversation(row: TaskRow, timeline: Timeline, sends: Int, modifier:
     val pending = model.pending(row.id)
     // 已经送到、电脑还没把它记进对话推回来的话：先照样显示，免得发完一闪不见。
     val sent = model.sent(row.id, timeline)
-    val review = model.opened?.takeIf { it.id == row.id }?.review?.takeIf { row.state is TaskRow.State.Issues }
+    // 有逐条问题时按条显示，没有时显示整段结论。
+    val findings = row.task.review?.takeIf { it.findings.isNotEmpty() && row.state != TaskRow.State.Reviewing }
+    val review = model.opened?.takeIf { it.id == row.id }?.review?.takeIf { row.state is TaskRow.State.Issues && findings == null }
+    val plans = if (row.id == model.overview?.bot) model.botPlans else emptyList()
     // 最近一次审阅的全文在下面，时间线里不重复。
     val expanded = if (review != null) timeline.items.lastOrNull { it is Timeline.Item.Review }?.seq else null
     var shown by rememberSaveable(row.id) { mutableIntStateOf(PAGE) }
     val items = timeline.items.takeLast(shown)
     val earlier = timeline.items.size > shown
     val list = rememberLazyListState()
-    val count = (if (earlier) 1 else 0) + items.size + (if (review != null) 1 else 0) + sent.size + pending.size
+    val count = (if (earlier) 1 else 0) + items.size + (if (review != null || findings != null) 1 else 0) + plans.size + sent.size + pending.size
     // 有新内容就滚到底；往上翻着看的时候不动。自己发了话一定回到底部。
     LaunchedEffect(count, timeline.items.lastOrNull()?.seq) {
         val last = list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
@@ -261,6 +264,8 @@ private fun Conversation(row: TaskRow, timeline: Timeline, sends: Int, modifier:
             }
         }
         if (review != null) item("review") { ReviewSection(row, review) }
+        if (findings != null) item("findings") { FindingsSection(row.task, findings) }
+        items(plans, { "plan:" + it.id }) { plan -> PlanCard(plan) { model.notificationTask = it } }
         items(sent, { "sent:" + it.id }) { Bubble(it.text) }
         items(pending, { it.id }) { PendingBubble(it) }
     }

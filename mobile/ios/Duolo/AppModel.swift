@@ -14,6 +14,8 @@ final class AppModel {
     private(set) var current: Computer?
     private(set) var overview: Overview?
     private(set) var rows: [TaskRow] = []
+    /// 调度 bot 那一行，不在 `rows` 里。
+    private(set) var botRow: TaskRow?
     private(set) var link: SyncEngine.Link = .connecting
     private(set) var outbox: [OutboxItem] = []
     private(set) var opened: OpenedTask?
@@ -283,7 +285,9 @@ final class AppModel {
     private func reloadOverview() {
         overview = current.flatMap { try? store.overview($0.id) }
         // 调度 bot 置顶，不放进任务列表。
-        rows = TaskRow.rows((overview?.tasks ?? []).filter { $0.id != overview?.bot })
+        let all = TaskRow.rows(overview?.tasks ?? [])
+        rows = all.filter { $0.id != overview?.bot }
+        botRow = all.first { $0.id == overview?.bot }
         // 选的项目没了就回到全部。
         if let project, overview?.projects.contains(where: { $0.id == project }) == false { self.project = nil }
         if opened != nil { reloadTask() }
@@ -336,7 +340,7 @@ final class AppModel {
     /// 只看一个项目时，别的项目里有任务在等。
     var othersNeedYou: Bool { currentProject.map { p in rows.contains { $0.group == .attention && $0.task.project != p.id } } ?? false }
 
-    func row(_ id: Int64) -> TaskRow? { rows.first { $0.id == id } }
+    func row(_ id: Int64) -> TaskRow? { rows.first { $0.id == id } ?? botRow.flatMap { $0.id == id ? $0 : nil } }
 
     func title(_ task: TaskOverview) -> String { task.untitled ? t("task.untitled") : task.title }
 

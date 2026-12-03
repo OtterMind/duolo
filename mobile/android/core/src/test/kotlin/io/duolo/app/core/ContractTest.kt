@@ -38,8 +38,19 @@ class WireContractTest {
 
     @Test
     fun desktopMessagesAreUnderstood() {
-        val kinds = contract.at("desktop").jsonArray.map { c ->
+        val kinds = contract.at("desktop").jsonArray.mapNotNull { c ->
             when (val m = DesktopMessage.parse(c.at("json"))) {
+                is DesktopMessage.OverviewChanged if m.overview.bot != null -> {
+                    val o = m.overview
+                    assertEquals(1L, o.bot)
+                    assertEquals("proposed", o.plans[0].status)
+                    assertEquals(listOf(true, false), o.plans[0].items.map { it.review })
+                    val review = o.tasks[1].review!!
+                    assertEquals(2, review.round)
+                    assertEquals("touches payments", review.reason)
+                    assertEquals(listOf(false, true, false), review.findings.map { it.awaitsYou })
+                    null
+                }
                 is DesktopMessage.OverviewChanged -> {
                     assertEquals(7, m.overview.rev)
                     assertEquals(listOf("main", "develop"), m.overview.projects[0].branches)

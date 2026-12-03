@@ -2,10 +2,11 @@
 // Clicking a theme previews it for PREVIEW_SECONDS; "Keep" saves it, otherwise it switches back.
 
 import { useEffect, useState } from "react";
-import { Check } from "lucide-react";
+import { Check, Play } from "lucide-react";
 
 import { useI18n } from "../i18n";
 import type { Appearance, ThemeView } from "../lib/api";
+import { pickSound, playSound } from "../lib/sounds";
 import {
   AUTO,
   DEFAULT_DARK,
@@ -15,6 +16,7 @@ import {
   previewTheme,
   reloadAppearance,
   saveAppearance,
+  saveSound,
   shownTheme,
 } from "../lib/theme";
 
@@ -49,6 +51,13 @@ export function AppearanceSettings({ onError }: { onError(err: unknown): void })
 
   if (!appearance) return null;
   const { themes, theme, themeLight, themeDark } = appearance;
+  const saveVolume = (soundVolume: number, soundMuted: boolean) => {
+    setAppearance({ ...appearance, soundVolume, soundMuted });
+    saveSound(soundVolume, soundMuted).catch(onError);
+  };
+  // A sample to hear the volume with: the "done" sound, or whatever there is.
+  const sample =
+    pickSound(appearance.sounds, "done", shownTheme()?.plugin) ?? pickSound(appearance.sounds, "needs_you", shownTheme()?.plugin);
 
   const save = (next: { theme?: string; themeLight?: string; themeDark?: string }) => {
     const choice = { theme, themeLight, themeDark, ...next };
@@ -109,6 +118,48 @@ export function AppearanceSettings({ onError }: { onError(err: unknown): void })
             </label>
           </>
         )}
+      </div>
+
+      <div className="settings-group-title">{t("appearance.sounds")}</div>
+      <div className="settings-card">
+        {appearance.sounds.length === 0 && (
+          <div className="settings-row">
+            <span className="grow settings-hint">{t("appearance.noSounds")}</span>
+          </div>
+        )}
+        <label className="settings-row">
+          <span className="grow">{t("appearance.volume")}</span>
+          <input
+            type="range"
+            className="sound-volume"
+            min={0}
+            max={100}
+            step={5}
+            value={appearance.soundVolume}
+            disabled={appearance.soundMuted}
+            onChange={(e) => setAppearance({ ...appearance, soundVolume: Number(e.target.value) })}
+            onPointerUp={(e) => saveVolume(Number(e.currentTarget.value), appearance.soundMuted)}
+            onKeyUp={(e) => saveVolume(Number(e.currentTarget.value), appearance.soundMuted)}
+          />
+          <button
+            className="icon-btn"
+            title={t("appearance.playSound")}
+            aria-label={t("appearance.playSound")}
+            disabled={!sample || appearance.soundMuted}
+            onClick={() => sample && playSound(sample, appearance.soundVolume)}
+          >
+            <Play size={14} strokeWidth={1.75} />
+          </button>
+        </label>
+        <label className="settings-row">
+          <span className="grow">{t("appearance.mute")}</span>
+          <input
+            type="checkbox"
+            className="switch"
+            checked={appearance.soundMuted}
+            onChange={(e) => saveVolume(appearance.soundVolume, e.target.checked)}
+          />
+        </label>
       </div>
 
       <div className="settings-group-title">{t("appearance.themes")}</div>

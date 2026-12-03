@@ -1,7 +1,7 @@
 //! Themes from active plugins, resolved to the CSS variables the desktop app sets, and the user's choice.
 
 use duolo_core::Settings;
-use duolo_plugin_api::manifest::Wallpaper;
+use duolo_plugin_api::manifest::{SoundEvent, Wallpaper};
 use duolo_plugin_api::theme::{resolve, Base, Resolved};
 
 use crate::registry::{Origin, Registry};
@@ -82,6 +82,29 @@ pub fn themes(registry: &Registry) -> Vec<ThemeInfo> {
                 resolved: resolve(&spec.id, spec.base, &spec.colors, &spec.terminal),
                 wallpaper: spec.wallpaper.as_ref().and_then(|w| WallpaperInfo::new(&manifest.id, w)),
             });
+        }
+    }
+    out
+}
+
+/// A sound a plugin plays for an event, served as `duolo-plugin://…/<plugin>/<file>`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SoundInfo {
+    pub event: SoundEvent,
+    pub plugin: String,
+    pub file: String,
+}
+
+/// Sounds of the active plugins, in the same order as [`themes`]. The UI prefers the shown theme's plugin
+/// when several offer a sound for the same event.
+pub fn sounds(registry: &Registry) -> Vec<SoundInfo> {
+    let mut plugins: Vec<_> = registry.active().collect();
+    plugins.sort_by_key(|p| (p.origin != Origin::Builtin, p.id()));
+    let mut out = Vec::new();
+    for plugin in plugins {
+        let Some(manifest) = &plugin.manifest else { continue };
+        for spec in &manifest.contributes.sounds {
+            out.push(SoundInfo { event: spec.event, plugin: manifest.id.clone(), file: spec.file.clone() });
         }
     }
     out
@@ -178,6 +201,24 @@ mod tests {
         let wallpaper = list[2].wallpaper.as_ref().expect("wallpaper");
         assert_eq!((wallpaper.plugin.as_str(), wallpaper.file.as_str()), ("acme.sakura", "assets/sky.webp"));
         assert!(list[0].wallpaper.is_none());
+    }
+
+    #[test]
+    fn lists_sounds_of_active_plugins() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("acme.sakura");
+        std::fs::create_dir_all(&path).unwrap();
+        std::fs::write(path.join("ding.ogg"), b"snd").unwrap();
+        let manifest = format!("{THEME}[[contributes.sounds]]\nevent = \"needs_you\"\nfile = \"ding.ogg\"\n");
+        std::fs::write(path.join(duolo_plugin_api::MANIFEST_FILE), manifest).unwrap();
+        let found = sounds(&Registry::load_from(dir.path(), PluginState::default()));
+        assert_eq!(
+            found,
+            [SoundInfo { event: SoundEvent::NeedsYou, plugin: "acme.sakura".into(), file: "ding.ogg".into() }]
+        );
+        let mut state = PluginState::default();
+        state.plugins.insert("acme.sakura".into(), StateEntry { enabled: Some(false), ..Default::default() });
+        assert_eq!(sounds(&Registry::load_from(dir.path(), state)), []);
     }
 
     #[test]

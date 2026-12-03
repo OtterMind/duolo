@@ -269,6 +269,7 @@ fn main() {
             commands::agent_plugins,
             commands::appearance,
             commands::set_appearance,
+            commands::set_sound,
             commands::agent_defaults,
             commands::set_default_reviewer,
             commands::set_default_surface,

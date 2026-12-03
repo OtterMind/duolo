@@ -75,6 +75,12 @@ pub struct Settings {
     /// 定时任务建的、结果正常又没改代码的任务，过几天自动归档；0 表示不归档，没有设置过时 3 天。
     #[serde(default)]
     pub automation_archive_days: Option<u32>,
+    /// Volume of plugin sounds (0–100); unset is [`Settings::DEFAULT_SOUND_VOLUME`].
+    #[serde(default)]
+    pub sound_volume: Option<u8>,
+    /// Plugin sounds are off; unset means on.
+    #[serde(default)]
+    pub sound_muted: Option<bool>,
 }
 
 impl Default for Settings {
@@ -101,6 +107,8 @@ impl Default for Settings {
             theme_dark: None,
             automation_digest_hour: None,
             automation_archive_days: None,
+            sound_volume: None,
+            sound_muted: None,
         }
     }
 }
@@ -133,6 +141,16 @@ impl Settings {
 
     pub fn notify_done(&self) -> bool {
         self.notify_done.unwrap_or(true)
+    }
+
+    pub const DEFAULT_SOUND_VOLUME: u8 = 60;
+
+    pub fn sound_volume(&self) -> u8 {
+        self.sound_volume.unwrap_or(Self::DEFAULT_SOUND_VOLUME).min(100)
+    }
+
+    pub fn sound_muted(&self) -> bool {
+        self.sound_muted.unwrap_or(false)
     }
 
     pub fn auto_check_updates(&self) -> bool {

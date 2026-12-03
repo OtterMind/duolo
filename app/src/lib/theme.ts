@@ -76,6 +76,12 @@ export async function saveAppearance(theme: string, themeLight: string, themeDar
   apply();
 }
 
+/** Saves the volume (0–100) and mute switch of plugin sounds. */
+export async function saveSound(volume: number, muted: boolean) {
+  await api.setSound(volume, muted);
+  if (appearance) appearance = { ...appearance, soundVolume: volume, soundMuted: muted };
+}
+
 /** Called whenever the shown theme or the choice changes. */
 export function onAppearanceChange(listener: () => void) {
   listeners.add(listener);

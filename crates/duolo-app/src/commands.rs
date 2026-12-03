@@ -168,6 +168,17 @@ pub fn set_appearance(state: State<'_, AppState>, theme: String, theme_light: St
     Ok(())
 }
 
+/// Saves the volume (0–100) of plugin sounds and whether they are muted.
+#[tauri::command]
+pub fn set_sound(state: State<'_, AppState>, volume: u8, muted: bool) -> Res<()> {
+    let path = state.engine().paths().settings_file();
+    Settings::update(&path, |s| {
+        s.sound_volume = Some(volume.min(100));
+        s.sound_muted = Some(muted);
+    })?;
+    Ok(())
+}
+
 /// 设置里选的默认审阅 Agent。
 #[tauri::command]
 pub fn set_default_reviewer(state: State<'_, AppState>, agent: String) -> Res<()> {

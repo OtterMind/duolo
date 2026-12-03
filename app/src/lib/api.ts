@@ -466,6 +466,19 @@ export interface Appearance {
   problems: PluginProblem[];
   /** Where theme plugins go. */
   pluginsDir: string;
+  /** Sounds plugins play for alerts. */
+  sounds: PluginSound[];
+  /** 0–100. */
+  soundVolume: number;
+  soundMuted: boolean;
+}
+
+export type SoundEvent = "needs_you" | "done" | "failed";
+
+export interface PluginSound {
+  event: SoundEvent;
+  plugin: string;
+  file: string;
 }
 
 export interface ThemeView {
@@ -756,6 +769,7 @@ export const api = {
   appearance: () => invoke<Appearance>("appearance"),
   setAppearance: (theme: string, themeLight: string, themeDark: string) =>
     invoke<void>("set_appearance", { theme, themeLight, themeDark }),
+  setSound: (volume: number, muted: boolean) => invoke<void>("set_sound", { volume, muted }),
   agentDefaults: () => invoke<{ writer: string; reviewer: string; surface: Surface }>("agent_defaults"),
   renameTask: (task: number, title: string) => invoke<void>("rename_task", { task, title }),
   branches: (repo: string) => invoke<string[]>("branches", { repo }),

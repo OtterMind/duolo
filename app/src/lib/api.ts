@@ -473,6 +473,19 @@ export interface Appearance {
   problems: PluginProblem[];
   /** Where theme plugins go. */
   pluginsDir: string;
+  /** Sounds plugins play for alerts. */
+  sounds: PluginSound[];
+  /** 0–100. */
+  soundVolume: number;
+  soundMuted: boolean;
+}
+
+export type SoundEvent = "needs_you" | "done" | "failed";
+
+export interface PluginSound {
+  event: SoundEvent;
+  plugin: string;
+  file: string;
 }
 
 export interface ThemeView {
@@ -483,6 +496,20 @@ export interface ThemeView {
   base: "light" | "dark";
   /** CSS variable (without `--`) → value. */
   vars: Record<string, string>;
+  wallpaper: Wallpaper | null;
+}
+
+/** A theme's wallpaper: a file in the plugin folder, see `pluginFileUrl`. */
+export interface Wallpaper {
+  plugin: string;
+  file: string;
+  video: boolean;
+  /** Pixels. */
+  blur: number;
+  /** 0–1. */
+  opacity: number;
+  /** "sidebar", "terminal". */
+  behind: string[];
 }
 
 export interface PluginProblem {
@@ -521,6 +548,38 @@ export interface PluginsView {
   safe: boolean;
   /** Where plugins are installed (`~/.duolo/plugins`). */
   dir: string;
+}
+
+/** A plugin's toolbar button or "More" menu item (`TaskActionInfo` in crates/duolo-plugin-host/src/actions.rs). */
+export interface TaskAction {
+  /** `plugin:<plugin id>:<action id>`: the toolbar entry id, kept in `TaskToolbar`. */
+  id: string;
+  plugin: string;
+  pluginName: string;
+  /** The action id inside the plugin, as `taskActions/setState` names it. */
+  action: string;
+  /** The plugin command a click runs. */
+  command: string;
+  /** Tooltip of the button, text of the menu item; in the current language. */
+  title: string;
+  /** A name from the manifest's allowed icons. */
+  icon: string | null;
+  /** A monochrome SVG from the plugin folder, used as a mask. */
+  iconSvg: string | null;
+  when: string | null;
+  group: "agent" | "git" | "view";
+  order: number;
+  /** An item of the "More" menu rather than a toolbar button. */
+  menu: boolean;
+}
+
+/** `plugin-action-state` event: a plugin set the badge or busy state of one of its buttons on a task. */
+export interface PluginActionState {
+  plugin: string;
+  task: number;
+  action: string;
+  badge: string | null;
+  busy: boolean;
 }
 
 export interface AgentPlugin {
@@ -793,6 +852,9 @@ export const api = {
   /** Runs one of a plugin's commands, on `task` when given. */
   pluginRun: (plugin: string, command: string, task: number | null) =>
     invoke<unknown>("plugin_run", { plugin, command, task }),
+  /** Toolbar buttons and "More" menu items of the plugins that are on; read again on `plugins-changed`. */
+  taskActions: () => invoke<TaskAction[]>("task_actions"),
+  setSound: (volume: number, muted: boolean) => invoke<void>("set_sound", { volume, muted }),
   agentDefaults: () => invoke<{ writer: string; reviewer: string; surface: Surface }>("agent_defaults"),
   renameTask: (task: number, title: string) => invoke<void>("rename_task", { task, title }),
   branches: (repo: string) => invoke<string[]>("branches", { repo }),

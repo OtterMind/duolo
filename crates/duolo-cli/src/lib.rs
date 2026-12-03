@@ -6,6 +6,7 @@
 mod database;
 mod plugin;
 mod status;
+mod theme;
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -154,6 +155,8 @@ enum Cmd {
     Automation(AutomationCmd),
     #[command(subcommand, disable_help_subcommand = true, disable_help_flag = true)]
     Plugin(plugin::PluginCmd),
+    #[command(subcommand, disable_help_subcommand = true, disable_help_flag = true)]
+    Theme(theme::ThemeCmd),
 }
 
 /// `duolo plan`：调度 bot 提方案，等用户在 Duolo 里批准。
@@ -438,6 +441,7 @@ fn localized_command() -> clap::Command {
         })
         .mut_subcommand("db", database::help)
         .mut_subcommand("plugin", plugin::help)
+        .mut_subcommand("theme", theme::help)
         .mut_subcommand("doctor", |c| c.about(t("cli.help.doctor")))
         .mut_subcommand("automation", |c| {
             let id = |c: clap::Command| c.mut_arg("id", |a| a.help(t("cli.help.automationId")));
@@ -902,6 +906,7 @@ fn run(cli: Cli) -> Result<()> {
         Some(Cmd::Doctor) => doctor(&paths),
         Some(Cmd::Automation(cmd)) => automation(paths, &cwd, cmd),
         Some(Cmd::Plugin(cmd)) => plugin::run(&paths, &cwd, cmd),
+        Some(Cmd::Theme(cmd)) => theme::run(&paths, &cwd, cmd),
     }
 }
 

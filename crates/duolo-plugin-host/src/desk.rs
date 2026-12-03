@@ -18,6 +18,9 @@ pub trait Desk: Send + Sync + 'static {
     fn action_state(&self, _plugin: &str, _state: ActionStateParams) {}
     /// Node for JS plugins is being downloaded, or the download ended (see `Host::install_node`).
     fn node_progress(&self, _node: &crate::host::NodeInfo) {}
+    /// The plugins were read again (installed, turned on or off, crashed too often): their toolbar buttons
+    /// may have changed.
+    fn plugins_changed(&self) {}
     /// The user's language, sent to plugins when they start.
     fn locale(&self) -> String {
         duolo_core::i18n::locale().to_string()

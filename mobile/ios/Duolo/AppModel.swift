@@ -53,6 +53,15 @@ final class AppModel {
     }
     /// `auto`、`light`、`dark`。
     var appearance: String { didSet { defaults.set(appearance, forKey: "appearance") } }
+    /// Use the colors of the theme picked on the computer (on by default).
+    var followTheme: Bool {
+        didSet {
+            defaults.set(followTheme, forKey: "followTheme")
+            applyTheme()
+        }
+    }
+    /// The theme colors `Palette` draws with; changing them redraws the whole interface.
+    private(set) var themeColors: PhoneTheme.Colors?
     private(set) var t: Localizer
     /// 首页只看这个项目；为空时看全部项目。
     private(set) var project: String? { didSet { defaults.set(project, forKey: "scope.\(current?.id ?? "")") } }
@@ -77,6 +86,7 @@ final class AppModel {
         store = Self.openStore()
         language = UserDefaults.standard.string(forKey: "language") ?? "auto"
         appearance = UserDefaults.standard.string(forKey: "appearance") ?? "auto"
+        followTheme = UserDefaults.standard.object(forKey: "followTheme") as? Bool ?? true
         t = Self.localizer(UserDefaults.standard.string(forKey: "language") ?? "auto")
         reloadComputers()
         select(computers.first { $0.id == defaults.string(forKey: "computer") } ?? computers.first)
@@ -124,6 +134,13 @@ final class AppModel {
     private static func localizer(_ language: String) -> Localizer {
         let code = language == "auto" ? Localizer.match(Locale.preferredLanguages) : Localizer.match([language])
         return Localizer(code: code, directory: Bundle.main.bundleURL.appending(path: "locales"))
+    }
+
+    private func applyTheme() {
+        let colors = PhoneTheme.colors(overview?.theme, follow: followTheme)
+        guard colors != themeColors else { return }
+        Palette.theme = colors
+        themeColors = colors
     }
 
     var colorScheme: ColorScheme? {
@@ -288,6 +305,7 @@ final class AppModel {
 
     private func reloadOverview() {
         overview = current.flatMap { try? store.overview($0.id) }
+        applyTheme()
         // 调度 bot 置顶，不放进任务列表。
         let all = TaskRow.rows(overview?.tasks ?? [])
         rows = all.filter { $0.id != overview?.bot }

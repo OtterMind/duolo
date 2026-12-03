@@ -12,6 +12,7 @@ struct DuoloApp: App {
     var body: some Scene {
         WindowGroup {
             RootView()
+                .id(model.themeColors)
                 .environment(model)
                 .environment(\.locale, model.t.locale)
                 .preferredColorScheme(model.colorScheme)

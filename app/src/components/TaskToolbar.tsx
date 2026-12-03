@@ -19,14 +19,28 @@ import {
   X,
 } from "lucide-react";
 
-import { useT } from "../i18n";
-import { api, type Agent, type Permission, type Surface, type Task } from "../lib/api";
+import { errorMessage, useT } from "../i18n";
+import { api, type Agent, type Permission, type Surface, type Task, type TaskAction } from "../lib/api";
 import type { AgentOption } from "../lib/agents";
 import { openDatabaseFor } from "../lib/databaseDialog";
 import { elapsed, isLive } from "../lib/format";
 import { isMac, kbd } from "../lib/platform";
 import { requestShell } from "../lib/shellPanel";
-import { adjustable, BUILTIN, move, NO_PREFS, toggleHidden, visible, type ToolbarPrefs } from "../lib/toolbar";
+import { actionId, clickable, statusOf, type ActionStatus } from "../lib/pluginActions";
+import { pluginIcon } from "../lib/pluginIcons";
+import {
+  adjustable,
+  isPluginEntry,
+  move,
+  NO_PREFS,
+  pluginMenu,
+  registered,
+  toggleHidden,
+  visible,
+  type AnyToolbarEntry,
+  type ToolbarPrefs,
+} from "../lib/toolbar";
+import { runPluginAction, useActionStatuses, usePluginActions } from "../lib/usePluginActions";
 import type { WhenContext } from "../lib/when";
 import { AgentIcon } from "./AgentIcon";
 import { BotHistory, type BotContext } from "./Bot";
@@ -59,13 +73,15 @@ interface Props {
   onError(err: unknown): void;
 }
 
-/** The registered entries. Plugins' `task_actions` join this list once the plugin runtime exists (step 4). */
-const ENTRIES = BUILTIN;
-
 export function TaskToolbar(props: Props) {
   const { task, agent, onError } = props;
   const t = useT();
   const [prefs, savePrefs] = useToolbarPrefs(onError);
+  // The registered entries: the built-ins and the buttons of the plugins that are on.
+  const actions = usePluginActions();
+  const statuses = useActionStatuses();
+  const entries = registered(actions);
+  const runAction = (action: TaskAction) => void runPluginAction(task.id, action, (err) => errorMessage(t, err), onError);
   const [menu, setMenu] = useState(false);
   const [customize, setCustomize] = useState<{ x: number; y: number } | null>(null);
   const context: WhenContext = {
@@ -159,11 +175,15 @@ export function TaskToolbar(props: Props) {
             </button>
           )
         );
-      // Plugin entries (step 4) are drawn here as an icon button that runs the plugin's command.
-      default:
-        return null;
+      // Plugin entries: an icon button that runs the plugin's command.
+      default: {
+        const entry = entries.find((e) => e.id === id);
+        if (!entry || !isPluginEntry(entry)) return null;
+        return <PluginButton action={entry.action} status={statusOf(statuses, task.id, id)} onRun={runAction} />;
+      }
     }
   };
+  const pluginItems = pluginMenu(actions, context).map((action) => ({ label: action.title, run: () => runAction(action) }));
 
   return (
     <div
@@ -173,7 +193,7 @@ export function TaskToolbar(props: Props) {
         setCustomize({ x: e.clientX, y: e.clientY });
       }}
     >
-      {visible(ENTRIES, context, prefs).map((entry) => (
+      {visible(entries, context, prefs).map((entry) => (
         <Fragment key={entry.id}>{render(entry.id)}</Fragment>
       ))}
       <div className="more" onMouseDown={(e) => e.stopPropagation()}>
@@ -188,6 +208,7 @@ export function TaskToolbar(props: Props) {
               { label: t("shell.openHere"), kbd: "⌃`", run: () => requestShell(task.id, "new") },
               { label: t("task.openTerminal"), run: () => void api.openTerminal(task.worktree) },
               { label: t("task.copyPath"), run: () => void navigator.clipboard.writeText(task.worktree) },
+              ...(pluginItems.length ? [{ sep: true as const }, ...pluginItems] : []),
               { sep: true },
               ...(props.pane ? [{ label: t("task.unsplit"), run: props.pane.onClose }] : []),
               { label: t("task.close"), kbd: "⌘⇧W", run: props.onClose, danger: true },
@@ -195,7 +216,7 @@ export function TaskToolbar(props: Props) {
           />
         )}
       </div>
-      {customize && <Customize at={customize} prefs={prefs} onChange={savePrefs} onDismiss={() => setCustomize(null)} />}
+      {customize && <Customize at={customize} entries={entries} prefs={prefs} onChange={savePrefs} onDismiss={() => setCustomize(null)} />}
     </div>
   );
 }
@@ -203,11 +224,13 @@ export function TaskToolbar(props: Props) {
 /** The right-click menu: show or hide each movable button, move it left or right, or restore the default. */
 function Customize({
   at,
+  entries: registeredEntries,
   prefs,
   onChange,
   onDismiss,
 }: {
   at: { x: number; y: number };
+  entries: AnyToolbarEntry[];
   prefs: ToolbarPrefs;
   onChange(prefs: ToolbarPrefs): void;
   onDismiss(): void;
@@ -215,7 +238,7 @@ function Customize({
   const t = useT();
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState(at);
-  const entries = adjustable(ENTRIES, prefs);
+  const entries = adjustable(registeredEntries, prefs);
 
   // Stay inside the window, like the other context menus.
   useLayoutEffect(() => {
@@ -252,7 +275,9 @@ function Customize({
     >
       <div className="menu-title">{t("toolbar.title")}</div>
       {entries.map((entry, i) => {
-        const label = t(entry.label);
+        const label = isPluginEntry(entry)
+          ? t("toolbar.pluginEntry", { title: entry.action.title, plugin: entry.action.pluginName })
+          : t(entry.label);
         return (
           <div key={entry.id} className="toolbar-customize-row">
             <label className="grow">
@@ -268,7 +293,7 @@ function Customize({
               title={t("toolbar.moveLeft")}
               aria-label={`${t("toolbar.moveLeft")}: ${label}`}
               disabled={i === 0}
-              onClick={() => onChange(move(ENTRIES, prefs, entry.id, -1))}
+              onClick={() => onChange(move(registeredEntries, prefs, entry.id, -1))}
             >
               <ChevronLeft size={14} strokeWidth={1.75} />
             </button>
@@ -277,7 +302,7 @@ function Customize({
               title={t("toolbar.moveRight")}
               aria-label={`${t("toolbar.moveRight")}: ${label}`}
               disabled={i === entries.length - 1}
-              onClick={() => onChange(move(ENTRIES, prefs, entry.id, 1))}
+              onClick={() => onChange(move(registeredEntries, prefs, entry.id, 1))}
             >
               <ChevronRight size={14} strokeWidth={1.75} />
             </button>
@@ -460,6 +485,40 @@ function ReviewButton({
             </span>
           ))
         : t("handoff.button")}
+    </button>
+  );
+}
+
+/** A plugin's toolbar button: its icon, a badge the plugin set, disabled while its command runs or the plugin
+ *  says it is busy, marked after a failed run (the tooltip says what went wrong; the toast already did). */
+function PluginButton({ action, status, onRun }: { action: TaskAction; status: ActionStatus; onRun(action: TaskAction): void }) {
+  const t = useT();
+  const working = status.running || status.busy;
+  const title = status.error
+    ? t("toolbar.pluginFailed", { title: action.title, error: status.error })
+    : working
+      ? t("toolbar.pluginRunning", { title: action.title })
+      : action.title;
+  const Icon = pluginIcon(action.icon);
+  // An SVG from the plugin folder is a mask, not inserted into the page: it follows the text color and its
+  // scripts never run.
+  const mask = action.iconSvg && `url("data:image/svg+xml,${encodeURIComponent(action.iconSvg)}") center / contain no-repeat`;
+  return (
+    <button
+      className={`icon-btn plugin-action ${working ? "is-busy" : ""} ${status.error ? "is-error" : ""}`}
+      title={title}
+      aria-label={title}
+      aria-busy={working}
+      disabled={!clickable(status)}
+      data-action={actionId(action.plugin, action.action)}
+      onClick={() => onRun(action)}
+    >
+      {mask ? (
+        <span className="plugin-action-mask" style={{ mask, WebkitMask: mask }} />
+      ) : (
+        <Icon size={15} strokeWidth={1.75} />
+      )}
+      {status.badge && <span className="plugin-action-badge">{status.badge}</span>}
     </button>
   );
 }

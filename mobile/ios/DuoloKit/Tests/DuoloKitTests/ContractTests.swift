@@ -46,6 +46,7 @@ extension JSONValue {
         for c in contract["desktop"].array {
             switch try c["json"].decoded(DesktopMessage.self) {
             case .overview(let o) where o.bot != nil:
+                #expect(o.theme == nil)
                 #expect(o.bot == 1 && o.plans[0].status == "proposed" && o.plans[0].items.count == 2 && !o.plans[0].items[1].review)
                 #expect(o.plans[0].items[0].prompt == "Add GET /orders/export that streams CSV" && o.plans[0].items[1].reviewNote == "Docs only")
                 let automations = o.plans[0].automations
@@ -64,6 +65,8 @@ extension JSONValue {
                 #expect(o.tasks[0].prompt?.seq == 42 && o.tasks[0].diff?.insertions == 96)
                 #expect(o.tasks[1].review?.issues == 2)
                 #expect(o.voice.organize && o.voice.words == ["Tauri", "Claude Code"])
+                #expect(o.theme?.colors(dark: false) == ["bg": 0xFFF5F7, "text": 0x3B2A2F, "green": 0x07C160, "greenText": 0x3B6A4A])
+                #expect(o.theme?.colors(dark: true)["bg"] == 0x1E1E2E && o.theme?.colors(dark: true)["dim"] == nil)
             case .events(let task, let events, let latest):
                 kinds.append("events")
                 #expect(task == 3 && latest == 11 && events.map(\.seq) == Array(1...11))

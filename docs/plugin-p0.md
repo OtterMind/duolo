@@ -261,6 +261,19 @@ Linux 上的 WebKitGTK 版本参差不齐。
 - 提示音：`[[contributes.sounds]] event = "needs_you" | "done" | "failed"`，`file = "assets/ding.ogg"`。设置里有音量和静音。
   沿用 `notify.rs` 的规则判断什么时候响，和系统通知同一个时机。
 
+实现时定下的细节：
+
+- 链接：macOS、Linux 是 `duolo-plugin://localhost/<插件 id>/<路径>`，Windows 上 WebView2 要写成
+  `http://duolo-plugin.localhost/<插件 id>/<路径>`，界面用 `platform.ts` 的 `pluginFileUrl` 拼，不自己写。
+  路径检查是 `duolo-plugin-host/src/files.rs` 的纯函数（每一段都是普通名字、没有反斜杠，解析链接后还在插件目录里，是文件），
+  内置插件没有目录，一律 404。支持 `Range`（视频要用），回 206。插件列表最多 3 秒重读一次。
+- 壁纸：`opacity` 没写时 0.3，`blur` 最大 64，`behind` 没写时侧边栏和终端都垫；image 和 video 同时写或都不写时没有壁纸
+  （`check` 会报）。大小上限由 `check` 管，超了插件不生效。视频静音、循环，窗口看不见（`visibilitychange`）时暂停。
+  壁纸是侧边栏、终端外层里 `z-index: -1` 的一层（外层 `isolation: isolate`），颜色全用变量。
+- 提示音：`crashed`、审阅失败 → `failed`，等你确认 → `needs_you`，写完、审完 → `done`；同一批里一种只响一次。
+  只在系统通知会弹的时候响（同样的开关、正在看的任务不响）。同一个事件有几个插件给了声音时，先用当前主题所在插件的（主题包的声音跟着它的样子），再用排在最前的（内置在前，其余按插件 id）。
+  音量、静音存在 `Settings` 末尾的 `sound_volume`（0–100，默认 60）、`sound_muted`。设置 → 外观里有试听按钮。
+
 ### 5. VS Code 主题导入
 
 `duolo theme import <主题.json> [--name …]`：读 VS Code 主题的 `colors`，生成一个主题插件文件夹放进 `~/.duolo/plugins/`。
@@ -278,6 +291,12 @@ Linux 上的 WebKitGTK 版本参差不齐。
 
 `tokenColors`（语法高亮）P0 不用。主题自带的许可证文件一起拷过去，生成的插件里写明来源。
 
+实现时定下的细节：转换在 `duolo-plugin-api/src/vscode.rs`（纯函数，能测），命令在 `duolo-cli/src/theme.rs`。
+允许 JSONC（注释、末尾逗号）。插件 id 是 `imported.<名字转成小写连字符>`，描述写"Imported from the VS Code theme <文件名>"。
+带透明度的颜色（`#rrggbbaa`）先叠到背景上再用。`type` 是 `light` / `dark` 时照着定 `base`，没有时按背景亮度判断；
+没有可用的强调色时用这个 `base` 的默认值。缺 `editor.background` 或前景色时报错不生成。同名文件夹已存在时不覆盖。
+同一文件夹或上一级里的 `LICENSE*` / `LICENCE*` 一起拷过去。生成后跑一遍 `check`，不通过就删掉生成的文件夹并报错。
+
 ### 6. 手机端
 
 - `wire::Overview` 加一个字段 `theme`（`#[serde(default)]`，旧手机忽略）：当前主题算好的完整颜色表，浅色、深色各一份
@@ -286,6 +305,18 @@ Linux 上的 WebKitGTK 版本参差不齐。
   `text`→`text`、`muted`→`muted`、`dim`→`dim`、`line`→`line`、`brand`→`green`、`need`→`wait`、`danger`→`bad`、`write`、`review`。
   `bubble`、`button`、`greenSoft` 这几个手机独有的，由宿主一起推导出来。
 - 手机设置里加一个开关"跟随电脑的主题"，默认开。
+
+实现时定下的细节：
+
+- 只有用户在电脑上选过主题（`Settings::theme` 有值）才发 `theme`，没选过时手机保持自己的浅色、深色。
+  跟随系统时发浅色、深色两个主题；选了一个固定的主题时两份都是它。
+- 对应关系在 `duolo-plugin-host/src/themes.rs` 的 `phone_palette`：`bg`←`bg`、`raised`←`sunken`、`bubble`←`control`、
+  `button`←`control-hover`、`text`、`muted`、`dim`、`line`、`green`←`brand`、`onGreen`←`on-brand`、`wait`←`need`、
+  `bad`←`danger`、`write`、`review`、`gray`←`idle`；`greenText` 是 `brand`（和背景对比度不到 3 时和文字色各半混合），
+  `greenSoft` 是背景里混 12% 的 `brand`。电脑在启动和改外观时重算一次，放在 `duolo-app/src/phone_theme.rs`。
+- 手机只认 `#rrggbb`，不认识的名字和读不出的值忽略（用自带的颜色）；`theme` 本身坏了也不影响总览的其他内容。
+  两端的核心库里是 `PhoneTheme`（`colors(dark:)`、`colors(_:follow:)`），界面的 `Palette` 按名字替换。
+  iOS 的颜色换了之后整个界面重建一次（会回到首页），只在电脑换主题或切开关时发生。
 
 ### 7. 固定的界面名字
 
@@ -346,6 +377,26 @@ action = "command:open-in-editor"      # P0 只能是 command:
 （`#[serde(default)]`）：`{ hidden: [id…], order: [id…] }`，读写用 `task_toolbar` / `set_task_toolbar` 两个命令，保存前去重、限制长度。
 布局按钮不在这个列表里。`order` 里没有的按钮（新装的插件）排在用户排好的后面；插件暂时卸掉时它的 id 留在 `order` 里，装回来还在原来的位置。
 几个分屏共用同一份设置，在一格里改了，其他格马上跟着变。
+
+### 插件按钮实际做成的样子（第 7 步后半）
+
+- **后端**：`duolo-plugin-host/src/actions.rs` 把启用中的插件的 `task_actions`、`task_menu` 整理成界面要的样子
+  （`TaskActionInfo`，`view.rs` 里叫 `TaskActionView`，`api.ts` 里叫 `TaskAction`）：id 是 `plugin:<插件 id>:<按钮 id>`、
+  当前语言的标题（同时是悬停提示和菜单文字）、插件名、图标（`ICONS` 里的名字，或者插件文件夹里 SVG 的内容）、`when`、group、order、
+  要运行的命令、是不是菜单项。按插件 id 排，同一个插件按清单里的顺序。命令 `task_actions` 读宿主当前的插件列表。
+- **刷新**：宿主每次重读插件（启用、停用、装上、删掉、命令行改了 `plugins.json`、崩溃太多被停用）都调 `Desk::plugins_changed`，
+  桌面应用发 `plugins-changed` 事件，界面重新取按钮。插件停用或删掉，它的按钮马上消失。
+- **界面**：`lib/toolbar.ts` 的 `registered()` 把插件的按钮接在内置按钮后面，和内置按钮一样按 group、order 排，
+  一样受 `when`、右键隐藏和排序管。不在的插件的 id 留在 `Settings.task_toolbar` 里，只是匹配不到。右键菜单里插件按钮显示成"标题（插件名）"。
+  `task_menu` 的项按 `when` 进"更多"菜单，放在内置项后面、"关闭任务"之前。
+- **图标**：`lib/pluginIcons.ts` 把 `ICONS` 的名字对到 Lucide 的组件，测试检查两边的列表一样；不认识的名字显示一块拼图。
+  插件自带的 SVG 当遮罩用（和 Agent 图标一样），颜色跟着文字，里面的脚本不会运行。
+- **状态**：点了以后调 `api.pluginRun(插件, 命令, 任务)`，运行中按钮变灰、闪动、不能再点；失败了用现有的报错提示显示
+  （`error.pluginFailed` / `error.pluginUnavailable`），按钮变红，悬停提示写上次的错误，下次运行时清掉。插件发的
+  `taskActions/setState`（`plugin-action-state` 事件）给按钮加角标，`busy` 时也不能点。规则在 `lib/pluginActions.ts`（纯函数，有测试），
+  共享的数据在 `lib/usePluginActions.ts`，所有分屏共用一份。
+- **没做的**：`command/run` 的参数里还没带 `agent`（只带任务）；清单里的 `shortcut` 还没用上；放不下时收进"更多"还没做。
+  改动、终端迁成插件按计划在 P1、P2。
 
 ## 七、命令行
 

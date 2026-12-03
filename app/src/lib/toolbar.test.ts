@@ -5,13 +5,18 @@ import {
   arrange,
   BUILTIN,
   defaultOrder,
+  isPluginEntry,
   move,
   NO_PREFS,
+  pluginEntries,
+  pluginMenu,
+  registered,
   toggleHidden,
   visible,
   type ToolbarEntry,
   type ToolbarPrefs,
 } from "./toolbar";
+import type { TaskAction } from "./api";
 import { When, type WhenContext } from "./when";
 
 /** A writer agent in a terminal, in a git task, shown on its own (not split). */
@@ -157,5 +162,89 @@ describe("user preferences", () => {
     const moved = move(BUILTIN, prefs, "shell", 1);
     expect(moved.order).toContain("acme.gone");
     expect(moved.order[moved.order.length - 1]).toBe("acme.gone");
+  });
+});
+
+describe("plugin buttons", () => {
+  /** What the host sends for one plugin action (`task_actions` from crates/duolo-plugin-host/src/actions.rs). */
+  const action = (id: string, change: Partial<TaskAction> = {}): TaskAction => ({
+    id: `plugin:acme.editor:${id}`,
+    plugin: "acme.editor",
+    pluginName: "Editor",
+    action: id,
+    command: "open",
+    title: "Open in editor",
+    icon: "code",
+    iconSvg: null,
+    when: null,
+    group: "view",
+    order: 100,
+    menu: false,
+    ...change,
+  });
+  const OPEN = "plugin:acme.editor:open";
+  const TESTS = "plugin:acme.editor:tests";
+
+  it("join the built-ins as entries, menu items aside", () => {
+    const actions = [action("open"), action("tests", { group: "git", order: 15 }), action("menu", { menu: true })];
+    const entries = registered(actions);
+    expect(entries.slice(0, BUILTIN.length)).toEqual(BUILTIN);
+    expect(ids(pluginEntries(actions))).toEqual([OPEN, TESTS]);
+    expect(entries.filter(isPluginEntry).map((e) => e.action.command)).toEqual(["open", "open"]);
+    expect(BUILTIN.some(isPluginEntry)).toBe(false);
+    expect(ids(visible(entries, NORMAL, NO_PREFS))).toEqual([
+      "agent.permission",
+      "agent.surface",
+      "review",
+      TESTS,
+      "changes",
+      "layout.split",
+      "shell",
+      OPEN,
+    ]);
+  });
+
+  it("never take Duolo's layout group", () => {
+    const sneaky = action("open", { group: "layout" as TaskAction["group"] });
+    expect(pluginEntries([sneaky])).toEqual([]);
+  });
+
+  it("show only when their condition holds", () => {
+    const entries = registered([action("open", { when: "!task.inPlace && agent.kind == 'toy'" })]);
+    expect(ids(visible(entries, NORMAL, NO_PREFS))).toContain(OPEN);
+    expect(ids(visible(entries, { ...NORMAL, "task.inPlace": true }, NO_PREFS))).not.toContain(OPEN);
+    expect(ids(visible(entries, { ...NORMAL, "agent.kind": "other" }, NO_PREFS))).not.toContain(OPEN);
+  });
+
+  it("are hidden and moved like built-in buttons", () => {
+    const entries = registered([action("open")]);
+    expect(ids(visible(entries, NORMAL, { hidden: [OPEN], order: [] }))).not.toContain(OPEN);
+    const prefs = { hidden: [], order: [OPEN, "changes"] };
+    expect(ids(adjustable(entries, prefs)).slice(0, 2)).toEqual([OPEN, "changes"]);
+    const moved = move(entries, NO_PREFS, OPEN, -1);
+    const movable = ids(adjustable(entries, moved));
+    expect(movable.indexOf(OPEN)).toBe(movable.indexOf("shell") - 1);
+  });
+
+  it("leave saved preferences alone while their plugin is gone", () => {
+    const prefs = { hidden: [OPEN], order: [OPEN, "shell"] };
+    // The plugin is off: its id matches nothing, the rest of the order still applies.
+    expect(ids(adjustable(registered([]), prefs))[0]).toBe("shell");
+    const moved = move(registered([]), prefs, "shell", 1);
+    expect(moved.hidden).toEqual([OPEN]);
+    expect(moved.order).toContain(OPEN);
+    // Back on: still hidden.
+    expect(ids(visible(registered([action("open")]), NORMAL, moved))).not.toContain(OPEN);
+  });
+
+  it("put menu items whose condition holds into the More menu", () => {
+    const actions = [
+      action("open"),
+      action("always", { menu: true, icon: null }),
+      action("git-only", { menu: true, when: "!task.inPlace" }),
+      action("broken", { menu: true, when: "task.nope" }),
+    ];
+    expect(pluginMenu(actions, NORMAL).map((a) => a.action)).toEqual(["always", "git-only"]);
+    expect(pluginMenu(actions, { ...NORMAL, "task.inPlace": true }).map((a) => a.action)).toEqual(["always"]);
   });
 });

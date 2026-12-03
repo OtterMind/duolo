@@ -271,6 +271,7 @@ impl Host {
             self.sync_slots(&mut state)
         };
         stop_all_in_background(stop);
+        self.inner.desk.plugins_changed();
     }
 
     fn load_registry(&self) -> Registry {
@@ -494,6 +495,11 @@ impl Host {
         let state = self.state();
         let now = Instant::now();
         state.registry.iter().map(|p| info(&state.registry, p, state.slots.get(&p.id()), now)).collect()
+    }
+
+    /// Toolbar buttons and "More" menu items of the active plugins.
+    pub fn task_actions(&self) -> Vec<crate::actions::TaskActionInfo> {
+        crate::actions::task_actions(&self.state().registry)
     }
 
     /// The last `n` lines of a plugin's log.
@@ -894,6 +900,7 @@ impl Inner {
                     if self.options.safe { Registry::load_safe(&self.paths) } else { Registry::load(&self.paths) };
                 state.slots.remove(id);
             }
+            self.desk.plugins_changed();
             self.desk.notify(&t("plugin.crashedTitle"), &tf("plugin.crashedBody", &[("plugin", &name)]), None);
         }
     }

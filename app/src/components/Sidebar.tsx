@@ -31,6 +31,7 @@ import { DuoloMark } from "./DuoloMark";
 import { isMac, kbd, modKey } from "../lib/platform";
 import { beginPaneDrag } from "../lib/paneDrag";
 import { onDatabaseRequest } from "../lib/databaseDialog";
+import { WallpaperLayer } from "./WallpaperLayer";
 
 interface Props {
   snap: Snapshot | null;
@@ -191,6 +192,7 @@ export function Sidebar(props: Props) {
       onMouseEnter={() => setHovering(true)}
       onMouseLeave={() => setHovering(false)}
     >
+      <WallpaperLayer region="sidebar" />
       <div className="sidebar-top" data-tauri-drag-region />
       <div className="side-search">
         <label className="search-box">

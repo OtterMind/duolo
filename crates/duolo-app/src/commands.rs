@@ -202,6 +202,12 @@ pub async fn plugin_run(app: AppHandle, plugin: String, command: String, task: O
     .await
 }
 
+/// Toolbar buttons and "More" menu items of the plugins that are on; none before the host has started.
+#[tauri::command]
+pub fn task_actions(state: State<'_, AppState>) -> Vec<view::TaskActionView> {
+    state.plugins.get().map(|host| host.task_actions()).unwrap_or_default()
+}
+
 /// 可用的 Agent 插件：名字和图标。
 #[tauri::command]
 pub fn agent_plugins(state: State<'_, AppState>) -> Vec<PluginView> {
@@ -212,6 +218,7 @@ pub fn agent_plugins(state: State<'_, AppState>) -> Vec<PluginView> {
 #[tauri::command]
 pub fn appearance(state: State<'_, AppState>) -> AppearanceView {
     let paths = state.engine().paths().clone();
+    crate::phone_theme::refresh(&paths);
     view::appearance(&paths)
 }
 
@@ -223,6 +230,19 @@ pub fn set_appearance(state: State<'_, AppState>, theme: String, theme_light: St
         s.theme = Some(theme);
         s.theme_light = Some(theme_light);
         s.theme_dark = Some(theme_dark);
+    })?;
+    let paths = state.engine().paths().clone();
+    crate::phone_theme::refresh(&paths);
+    Ok(())
+}
+
+/// Saves the volume (0–100) of plugin sounds and whether they are muted.
+#[tauri::command]
+pub fn set_sound(state: State<'_, AppState>, volume: u8, muted: bool) -> Res<()> {
+    let path = state.engine().paths().settings_file();
+    Settings::update(&path, |s| {
+        s.sound_volume = Some(volume.min(100));
+        s.sound_muted = Some(muted);
     })?;
     Ok(())
 }

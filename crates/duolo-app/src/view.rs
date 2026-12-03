@@ -337,6 +337,20 @@ pub struct AppearanceView {
     pub problems: Vec<PluginProblemView>,
     /// Where theme plugins go (`~/.duolo/plugins`), shown as a hint.
     pub plugins_dir: String,
+    /// Sounds plugins play when a task needs you, is done, or failed.
+    pub sounds: Vec<SoundView>,
+    /// 0–100.
+    pub sound_volume: u8,
+    pub sound_muted: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SoundView {
+    /// `needs_you`, `done`, `failed`.
+    pub event: duolo_plugin_api::manifest::SoundEvent,
+    pub plugin: String,
+    pub file: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -350,6 +364,20 @@ pub struct ThemeView {
     pub base: &'static str,
     /// CSS variable (without `--`) → value.
     pub vars: BTreeMap<String, String>,
+    pub wallpaper: Option<WallpaperView>,
+}
+
+/// A theme's wallpaper; the UI loads it from `duolo-plugin://…/<plugin>/<file>`.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WallpaperView {
+    pub plugin: String,
+    pub file: String,
+    pub video: bool,
+    pub blur: u32,
+    pub opacity: f64,
+    /// `sidebar`, `terminal`.
+    pub behind: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -366,13 +394,28 @@ pub struct PluginProblemView {
 /// the next time Appearance opens, without restarting.
 pub fn appearance(paths: &Paths) -> AppearanceView {
     use duolo_plugin_host::registry::Origin;
-    use duolo_plugin_host::themes::{themes, Choice};
+    use duolo_plugin_host::themes::{sounds, themes, Choice};
 
     let registry = duolo_plugin_host::Registry::load(paths);
-    let choice = Choice::from_settings(&Settings::load(&paths.settings_file()).unwrap_or_default());
+    let settings = Settings::load(&paths.settings_file()).unwrap_or_default();
+    let choice = Choice::from_settings(&settings);
     let themes = themes(&registry)
         .into_iter()
-        .map(|t| ThemeView { id: t.id, label: t.label, plugin: t.plugin, base: t.base.name(), vars: t.resolved.vars })
+        .map(|t| ThemeView {
+            id: t.id,
+            label: t.label,
+            plugin: t.plugin,
+            base: t.base.name(),
+            vars: t.resolved.vars,
+            wallpaper: t.wallpaper.map(|w| WallpaperView {
+                plugin: w.plugin,
+                file: w.file,
+                video: w.video,
+                blur: w.blur,
+                opacity: w.opacity,
+                behind: w.behind,
+            }),
+        })
         .collect();
     // Problems of plugins that offer themes, or whose manifest could not be read (they might).
     let problems = registry
@@ -395,6 +438,12 @@ pub fn appearance(paths: &Paths) -> AppearanceView {
         theme_dark: choice.dark,
         problems,
         plugins_dir: paths.plugins().display().to_string(),
+        sounds: sounds(&registry)
+            .into_iter()
+            .map(|s| SoundView { event: s.event, plugin: s.plugin, file: s.file })
+            .collect(),
+        sound_volume: settings.sound_volume(),
+        sound_muted: settings.sound_muted(),
     }
 }
 
@@ -409,6 +458,9 @@ pub struct PluginsView {
     pub safe: bool,
     pub dir: String,
 }
+
+/// A plugin's toolbar button or "More" menu item (docs/plugin-p0.md, step 7). Mirrors `TaskAction` in `lib/api.ts`.
+pub use duolo_plugin_host::actions::TaskActionInfo as TaskActionView;
 
 /// 一种 Agent 的名字和图标。
 #[derive(Debug, Clone, Serialize)]
@@ -1252,5 +1304,7 @@ mod tests {
         let broken: Vec<(&str, bool)> = view.problems.iter().map(|p| (p.plugin.as_str(), p.error)).collect();
         assert_eq!(broken, [("acme.other", true), ("broken", true)]);
         assert_eq!(view.plugins_dir, paths.plugins().display().to_string());
+        assert_eq!((view.sound_volume, view.sound_muted), (Settings::DEFAULT_SOUND_VOLUME, false));
+        assert!(view.sounds.is_empty());
     }
 }

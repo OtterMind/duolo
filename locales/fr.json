@@ -722,6 +722,7 @@
   "error.linkOffline": "Impossible de joindre le serveur Duolo. Duolo réessaie ; vérifiez votre connexion.",
   "error.linkRefused": "Le serveur Duolo a refusé la requête. Réessayez plus tard.",
   "error.linkSignedOut": "Déconnecté du serveur Duolo. Rouvrez Duolo pour vous reconnecter.",
+  "error.linkElsewhere": "Un autre Duolo sur cet ordinateur est déjà connecté à votre téléphone, celui-ci ne se connecte donc pas. Quittez l'autre et celui-ci se connectera automatiquement.",
   "site.heroLine1": "Vos agents de code,",
   "site.heroLine2": "qui travaillent en équipe.",
   "site.heroStatus": "3 agents au travail · 1 vous attend",

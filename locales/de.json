@@ -722,6 +722,7 @@
   "error.linkOffline": "Der Duolo-Server ist nicht erreichbar. Duolo versucht es weiter; prüfe deine Verbindung.",
   "error.linkRefused": "Der Duolo-Server hat die Anfrage abgelehnt. Versuch es später noch einmal.",
   "error.linkSignedOut": "Vom Duolo-Server abgemeldet. Öffne Duolo neu, um dich wieder anzumelden.",
+  "error.linkElsewhere": "Ein anderes Duolo auf diesem Computer ist bereits mit deinem Handy verbunden, daher verbindet sich dieses nicht. Beende das andere, dann verbindet sich dieses automatisch.",
   "site.heroLine1": "Deine Coding-Agents,",
   "site.heroLine2": "als Team.",
   "site.heroStatus": "3 Agents arbeiten · 1 wartet auf dich",

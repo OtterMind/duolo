@@ -722,6 +722,7 @@
   "error.linkOffline": "Tidak bisa terhubung ke server Duolo. Duolo terus mencoba; periksa koneksi Anda.",
   "error.linkRefused": "Server Duolo menolak permintaan. Coba lagi nanti.",
   "error.linkSignedOut": "Keluar dari server Duolo. Buka Duolo lagi untuk masuk kembali.",
+  "error.linkElsewhere": "Duolo lain di komputer ini sudah terhubung ke ponsel Anda, jadi yang ini tidak terhubung. Tutup yang lain dan yang ini akan terhubung otomatis.",
   "site.heroLine1": "Agen coding-mu,",
   "site.heroLine2": "bekerja sebagai tim.",
   "site.heroStatus": "3 agen bekerja · 1 menunggumu",

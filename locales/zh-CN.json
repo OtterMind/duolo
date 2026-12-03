@@ -722,6 +722,7 @@
   "error.linkOffline": "连不上 Duolo 服务器，Duolo 会一直重试，请检查网络。",
   "error.linkRefused": "Duolo 服务器拒绝了请求，请稍后再试。",
   "error.linkSignedOut": "已经退出 Duolo 服务器的登录，重新打开 Duolo 即可再次登录。",
+  "error.linkElsewhere": "这台电脑上另一个 Duolo 已经连着手机，这个就不连了。关掉另一个后，这个会自动连上。",
   "site.heroLine1": "让你的编程 Agent",
   "site.heroLine2": "像团队一样干活。",
   "site.heroStatus": "3 个 Agent 在干活 · 1 个在等你",

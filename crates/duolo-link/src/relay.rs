@@ -38,11 +38,23 @@ const BACKOFF_MIN: Duration = Duration::from_secs(2);
 const BACKOFF_MAX: Duration = Duration::from_secs(60);
 /// 服务器关连接的原因：没登录或设备没登记（server/src/app.ts）。
 const CLOSE_UNLINKED: u16 = 4401;
+/// 另一个 Duolo 占着连接时，隔多久再看一次它退出了没有。
+const CLAIM_RETRY: Duration = Duration::from_secs(5);
 
 pub(crate) fn spawn(link: Link) {
     thread::Builder::new()
         .name("duolo-link".into())
         .spawn(move || {
+            // 拿到之前不连：两个 Duolo 用同一个设备身份会在服务器上互相顶掉，各自报给手机的状态也不一样。
+            let _claim = loop {
+                match claim(&link) {
+                    Some(claim) => break claim,
+                    None => {
+                        link.set_status(Status::Offline { error: "linkElsewhere".into() });
+                        thread::sleep(CLAIM_RETRY);
+                    }
+                }
+            };
             let mut backoff = BACKOFF_MIN;
             loop {
                 link.set_status(Status::Connecting);
@@ -64,6 +76,27 @@ pub(crate) fn spawn(link: Link) {
             }
         })
         .expect("can start the link thread");
+}
+
+/// 同一个数据目录（同一个设备身份）只让一个 Duolo 连手机：独占 `link.lock`，进程退出时系统自动放开。
+/// 别的 Duolo（例如同时开着的另一个版本）占着时返回 `None`；文件系统不支持文件锁、打不开时照常连。
+fn claim(link: &Link) -> Option<Option<std::fs::File>> {
+    let path = link.inner.options.paths.link_file().with_file_name("link.lock");
+    let file = match std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(&path) {
+        Ok(file) => file,
+        Err(err) => {
+            eprintln!("link: cannot open {}: {err}", path.display());
+            return Some(None);
+        }
+    };
+    match file.try_lock() {
+        Ok(()) => Some(Some(file)),
+        Err(std::fs::TryLockError::WouldBlock) => None,
+        Err(std::fs::TryLockError::Error(err)) => {
+            eprintln!("link: cannot lock {}: {err}", path.display());
+            Some(None)
+        }
+    }
 }
 
 /// 给界面看的错误码。

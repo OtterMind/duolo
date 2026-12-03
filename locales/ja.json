@@ -722,6 +722,7 @@
   "error.linkOffline": "Duolo サーバーに接続できません。再試行を続けます。ネットワークを確認してください。",
   "error.linkRefused": "Duolo サーバーがリクエストを拒否しました。しばらくしてからもう一度お試しください。",
   "error.linkSignedOut": "Duolo サーバーからサインアウトされました。Duolo を開き直すと再びサインインします。",
+  "error.linkElsewhere": "このコンピュータの別の Duolo がすでにスマートフォンに接続しているため、こちらは接続しません。もう一方を終了すると、自動的に接続されます。",
   "site.heroLine1": "コーディングエージェントを、",
   "site.heroLine2": "チームとして。",
   "site.heroStatus": "3 つのエージェントが作業中 · 1 つがあなたを待っています",

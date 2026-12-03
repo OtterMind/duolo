@@ -521,13 +521,18 @@ fn task_view(engine: &mut Engine, task: &Task, project_root: &std::path::Path) -
         let writer = task.agent_with_role(AgentRole::Writer).map(|a| task.key(a.id));
         let status = writer.map_or(AgentStatus::NotStarted, |key| engine.agent_status(key));
         let since = writer.and_then(|key| engine.status_since(key)).unwrap_or(0);
+        // 以前启动过、这次还没恢复的：照上次记下的状态显示，不算未启动。
+        let (code, since) = match (status, writer) {
+            (AgentStatus::NotStarted, Some(key)) => engine.resting_status(key).unwrap_or((status.code(), since)),
+            _ => (status.code(), since),
+        };
         let verdict = task.review.as_ref().map(|r| (r.ok, r.verdict()));
         let review = task.review.as_ref().zip(verdict).map(|(r, (ok, verdict))| ReviewFacts {
             ok,
             verdict: verdict_code(verdict),
             finished_at: r.finished_at * 1000,
         });
-        TaskState::of(status.code(), engine.review_started_at(task.id).is_some(), review, since)
+        TaskState::of(code, engine.review_started_at(task.id).is_some(), review, since)
     };
     TaskView {
         id: task.id.0,

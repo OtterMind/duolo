@@ -4,7 +4,7 @@
 //! 引擎自己（任务建好、改名、审阅、改动统计）。界面定期调用 [`Engine::poll_events`] 取新事件。
 //! 别的设备能对这台电脑做的事（`Command`）统一由 [`crate::ops::execute`] 执行。
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -75,6 +75,8 @@ pub struct Digest {
     pub diff: Option<(u32, u32, u32)>,
     /// 你最后一次给 Agent 发消息的时间（Unix 毫秒），没发过时为 0。
     pub user_at: u64,
+    /// 每个 Agent 最后记下的状态和时间（Unix 毫秒）：重新打开 Duolo、还没恢复时照它显示。
+    pub statuses: BTreeMap<u32, (String, u64)>,
 }
 
 impl Digest {
@@ -91,7 +93,12 @@ impl Digest {
             EventKind::Prompt { question, detail, options, .. } => {
                 self.prompt = Some((event.seq, question.clone(), detail.clone(), options.clone()));
             }
-            EventKind::Status { status, .. } if status != "needs_input" => self.prompt = None,
+            EventKind::Status { agent, status } => {
+                if status != "needs_input" {
+                    self.prompt = None;
+                }
+                self.statuses.insert(*agent, (status.clone(), event.at));
+            }
             EventKind::Diff { files, insertions, deletions } => self.diff = Some((*files, *insertions, *deletions)),
             _ => {}
         }
@@ -143,6 +150,23 @@ impl Engine {
     /// Agent 进入现在这个状态的时间（Unix 毫秒）；这次启动之后还没记过时为空。
     pub fn status_since(&self, key: AgentKey) -> Option<u64> {
         self.live.status_since.get(&key).copied()
+    }
+
+    /// 这次打开 Duolo 后还没有进程、以前启动过的 Agent 该显示的状态和变成它的时间（Unix 毫秒）：照上次记下的。
+    /// 停在空闲的还是写完了，异常退出的还是异常退出；其余（自己退出了、Duolo 关掉时还在干活）算已结束。
+    /// 没启动过的为空（就是未启动）。
+    pub fn resting_status(&mut self, key: AgentKey) -> Option<(&'static str, u64)> {
+        let launched = self.state.task(key.task).and_then(|t| t.agent(key.agent)).is_some_and(|a| a.launched);
+        if !launched {
+            return None;
+        }
+        let last = self.digest(key.task).statuses.get(&key.agent).cloned();
+        Some(match last {
+            Some((status, at)) if status == "idle" => ("idle", at),
+            Some((status, at)) if status == "failed" => ("failed", at),
+            Some((_, at)) => ("exited", at),
+            None => ("exited", 0),
+        })
     }
 
     /// 你最近一次动这个任务的时间（Unix 毫秒）：最后一次给 Agent 发消息，没发过时为新建的时间。侧边栏按它排。
@@ -726,6 +750,29 @@ mod tests {
 
         assert!(execute(&engine, Command::CloseTask { task }).ok);
         assert!(engine.lock().unwrap().state().task(task).is_none());
+    }
+
+    #[test]
+    fn a_launched_agent_without_a_process_shows_its_last_status() {
+        let (_dir, mut engine, project) = engine("cat");
+        let task = engine.create_task(&project, "Export orders as CSV").unwrap();
+        let agent = engine.state().task(task).unwrap().agents[0].id;
+        let key = AgentKey { task, agent };
+        assert_eq!(engine.resting_status(key), None, "没启动过的还是未启动");
+
+        engine
+            .update(|state| {
+                state.task_mut(task).unwrap().agents[0].launched = true;
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(engine.resting_status(key).map(|s| s.0), Some("exited"), "启动过、没记过状态的算已结束");
+
+        engine.record(task, EventKind::Status { agent, status: "idle".into() });
+        assert_eq!(engine.resting_status(key).map(|s| s.0), Some("idle"), "上次停在空闲：还是写完了");
+
+        engine.record(task, EventKind::Status { agent, status: "running".into() });
+        assert_eq!(engine.resting_status(key).map(|s| s.0), Some("exited"), "关掉 Duolo 时还在干活：已结束");
     }
 
     #[test]

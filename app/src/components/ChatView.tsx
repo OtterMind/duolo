@@ -8,6 +8,7 @@ import { TALK_KEY } from "../lib/platform";
 import type { Voice, VoiceTarget } from "../lib/voice";
 import { Markdown } from "./Markdown";
 import { PermissionMenu, useLaunchSettings } from "./PermissionMenu";
+import { RunningIcon } from "./StatusIcon";
 
 interface Props {
   task: Task;
@@ -200,7 +201,7 @@ export function ChatView({ task, agent, voice, setVoiceTarget, onError }: Props)
           )}
           {running && !draft?.text && (
             <div className="chat-working">
-              <span className="status status-running" />
+              <RunningIcon label={t("chat.working")} />
               {draft?.tool ? (
                 <>
                   <ToolIcon tool={draft.tool} />

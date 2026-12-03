@@ -27,7 +27,7 @@ import * as terminals from "../lib/terminals";
 import type { Voice, VoiceTarget } from "../lib/voice";
 import { ChangesPanel } from "./ChangesPanel";
 import { ChatView } from "./ChatView";
-import { StatusIcon } from "./StatusIcon";
+import { ReviewIcon, RunningIcon, StatusIcon } from "./StatusIcon";
 import { AgentIcon } from "./AgentIcon";
 import { AgentList, Popover } from "./AgentMenu";
 import type { ConfirmSpec } from "./Confirm";
@@ -429,7 +429,7 @@ function ReviewButton({
   if (task.reviewingSince != null) {
     return (
       <button className={`review-btn is-running ${open ? "is-open" : ""}`} onClick={onToggle} title={t("review.runningTitle", { agent: task.reviewer.name })}>
-        <span className="status status-running" />
+        <RunningIcon reviewing label={t("state.reviewing")} />
         {t("review.running", { time: elapsed(task.reviewingSince, now) })}
       </button>
     );
@@ -441,7 +441,7 @@ function ReviewButton({
         onClick={onToggle}
         title={t("review.resultTitle")}
       >
-        <span className="review-dot" />
+        <ReviewIcon review={task.review} />
         <span className="ellipsis">{task.review.ok ? task.review.summary : t("review.failed")}</span>
       </button>
     );

@@ -77,6 +77,7 @@ data class Palette(
     /** 写成文字的绿：浅色主题用深一档，不然看不清。 */
     val greenText: Color,
     val greenSoft: Color,
+    /** 状态色，参照 GitHub（Primer）：浅色主题暗一档、深色主题亮一档；状态图标和状态文字用同一组，和电脑一致。 */
     val wait: Color, val bad: Color, val write: Color, val review: Color, val gray: Color,
 ) {
     val green = Color(0xFF07C160)
@@ -85,14 +86,14 @@ data class Palette(
         val Light = Palette(
             bg = Color(0xFFFFFFFF), raised = Color(0xFFF3F5F7), bubble = Color(0xFFEEF1F4), button = Color(0xFFE1E5EA), text = Color(0xFF1C2127),
             muted = Color(0xFF57606E), dim = Color(0xFF66707E), line = Color(0xFFE7EAEE), onGreen = Color(0xFF04210F), greenText = Color(0xFF007A3A),
-            greenSoft = Color(0xFFE6F8EF), wait = Color(0xFFA15C00), bad = Color(0xFFCF2F4A), write = Color(0xFF0B6BCB), review = Color(0xFF7A4FD6),
-            gray = Color(0xFF5F6B7A),
+            greenSoft = Color(0xFFE6F8EF), wait = Color(0xFF9A6700), bad = Color(0xFFD1242F), write = Color(0xFF0969DA), review = Color(0xFF8250DF),
+            gray = Color(0xFF59636E),
         )
         val Dark = Palette(
             bg = Color(0xFF161616), raised = Color(0xFF222222), bubble = Color(0xFF262626), button = Color(0xFF2E2E2E), text = Color(0xFFE4E4E4),
             muted = Color(0xFFA3A3A3), dim = Color(0xFF8C8C8C), line = Color(0xFF2A2A2A), onGreen = Color(0xFF04210F), greenText = Color(0xFF07C160),
-            greenSoft = Color(0xFF14301F), wait = Color(0xFFFFC24B), bad = Color(0xFFFF7A85), write = Color(0xFF5CB8FF), review = Color(0xFFB69CFF),
-            gray = Color(0xFF9AA4B2),
+            greenSoft = Color(0xFF14301F), wait = Color(0xFFD29922), bad = Color(0xFFF85149), write = Color(0xFF4493F8), review = Color(0xFFAB7DF8),
+            gray = Color(0xFF9198A1),
         )
     }
 }
@@ -200,18 +201,16 @@ fun RepoTag(name: String) = Label(
 
 /** 任务状态的颜色、图标和名字，列表和详情都用这一份。 */
 /** 状态图标的底色：两个主题一样，上面的白色图标都看得清；和电脑侧边栏同一组。 */
-/** 状态图标的颜色：参照 GitHub（Primer），浅色主题暗一档、深色主题亮一档；和电脑侧边栏同一组。[ink] 是实心圆上的感叹号、数字。 */
+/** 状态图标的颜色，和状态文字同一组（[Palette]）；审阅通过用 GitHub 的绿，不用主题的微信绿。[ink] 是实心圆上的感叹号、数字。 */
 @Immutable
 data class StateFill(val wait: Color, val bad: Color, val write: Color, val review: Color, val pass: Color, val gray: Color, val faint: Color, val ink: Color) {
     companion object {
-        val Light = StateFill(
-            wait = Color(0xFF9A6700), bad = Color(0xFFD1242F), write = Color(0xFF0969DA), review = Color(0xFF8250DF), pass = Color(0xFF1A7F37),
-            gray = Color(0xFF59636E), faint = Color(0xFF818B98), ink = Color.White,
-        )
-        val Dark = StateFill(
-            wait = Color(0xFFD29922), bad = Color(0xFFF85149), write = Color(0xFF4493F8), review = Color(0xFFAB7DF8), pass = Color(0xFF3FB950),
-            gray = Color(0xFF9198A1), faint = Color(0xFF656C76), ink = Color(0xFF0D1117),
-        )
+        val Light = Palette.Light.let {
+            StateFill(it.wait, it.bad, it.write, it.review, pass = Color(0xFF1A7F37), gray = it.gray, faint = Color(0xFF818B98), ink = Color.White)
+        }
+        val Dark = Palette.Dark.let {
+            StateFill(it.wait, it.bad, it.write, it.review, pass = Color(0xFF3FB950), gray = it.gray, faint = Color(0xFF656C76), ink = Color(0xFF0D1117))
+        }
     }
 }
 

@@ -20,7 +20,7 @@ import { api, type AppUpdate, type Diff, type Snapshot, type Task } from "../lib
 import { writerOf } from "../lib/format";
 import type { View } from "../App";
 import { AgentIcon } from "./AgentIcon";
-import { StateIcon, StatusIcon, stateTone, useStateLabel } from "./StatusIcon";
+import { RunningIcon, StateIcon, StatusIcon, stateTone, useStateLabel } from "./StatusIcon";
 import { ContextMenu, type MenuEntry } from "./ContextMenu";
 import { DatabaseDialog } from "./DatabaseDialog";
 import { ProjectSetupDialog } from "./ProjectSetupDialog";
@@ -342,7 +342,7 @@ export function Sidebar(props: Props) {
         <span className="grow foot-stats">
           {snap && snap.running > 0 && (
             <span title={t("sidebar.running", { count: snap.running })}>
-              <span className="status status-running" />
+              <RunningIcon label={t("sidebar.running", { count: snap.running })} />
               {snap.running}
             </span>
           )}
@@ -708,7 +708,7 @@ function FoldedCounts({ tasks }: { tasks: Task[] }) {
       )}
       {running > 0 && (
         <span title={t("sidebar.running", { count: running })}>
-          <span className="status status-running" />
+          <RunningIcon label={t("sidebar.running", { count: running })} />
           {running}
         </span>
       )}

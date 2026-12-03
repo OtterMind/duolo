@@ -1,4 +1,4 @@
-import type { Status, Task, TaskState } from "../lib/api";
+import type { Review, Status, Task, TaskState } from "../lib/api";
 import { statusKey } from "../lib/format";
 import { useT, type MessageKey } from "../i18n";
 
@@ -99,4 +99,17 @@ export function StatusIcon({ status, size = 14 }: { status: Status; size?: numbe
   if (status === "not_started") return null;
   const [tone, glyph] = STATUS_LOOK[status];
   return <Badge tone={tone} glyph={glyph} label={t(statusKey(status))} size={size} />;
+}
+
+/** 审阅结论的图标，和手机端时间线里审阅那一行同一套。 */
+export function ReviewIcon({ review, size = 12 }: { review: Review; size?: number }) {
+  const t = useT();
+  const state: TaskState = !review.ok ? "review_failed" : review.verdict === "issues" ? "issues" : review.verdict === "pass" ? "passed" : "reviewed";
+  const [tone, glyph] = LOOK[state];
+  return <Badge tone={tone} glyph={glyph} label={t(`state.${state}` as MessageKey, { count: review.issues })} size={size} count={review.issues} />;
+}
+
+/** 在干活的转圈（汇总里的数字、对话里的「正在处理」），在写是蓝色，在审是紫色。读屏念 `label`。 */
+export function RunningIcon({ label, reviewing = false, size = 12 }: { label: string; reviewing?: boolean; size?: number }) {
+  return <Badge tone={reviewing ? "review" : "write"} glyph="spin" label={label} size={size} />;
 }

@@ -20,11 +20,12 @@ enum Palette {
     static let greenText = pair(0x007A3A, 0x07C160)
     static let greenSoft = pair(0xE6F8EF, 0x14301F)
 
-    static let wait = pair(0xA15C00, 0xFFC24B)
-    static let bad = pair(0xCF2F4A, 0xFF7A85)
-    static let write = pair(0x0B6BCB, 0x5CB8FF)
-    static let review = pair(0x7A4FD6, 0xB69CFF)
-    static let gray = pair(0x5F6B7A, 0x9AA4B2)
+    /// 状态色，参照 GitHub（Primer）：浅色主题暗一档、深色主题亮一档；状态图标和状态文字用同一组，和电脑一致。
+    static let wait = pair(0x9A6700, 0xD29922)
+    static let bad = pair(0xD1242F, 0xF85149)
+    static let write = pair(0x0969DA, 0x4493F8)
+    static let review = pair(0x8250DF, 0xAB7DF8)
+    static let gray = pair(0x59636E, 0x9198A1)
 
     private static func pair(_ light: UInt32, _ dark: UInt32) -> Color {
         Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? rgb(dark) : rgb(light) })
@@ -146,14 +147,14 @@ struct RepoTag: View {
 }
 
 /// 任务状态的颜色、图标和名字，列表和详情都用这一份。
-/// 状态图标的颜色：参照 GitHub（Primer），浅色主题暗一档、深色主题亮一档；和电脑侧边栏同一组。
+/// 状态图标的颜色，和状态文字同一组（Palette）；审阅通过用 GitHub 的绿，不用主题的微信绿。
 enum StateFill {
-    static let wait = pair(0x9A6700, 0xD29922)
-    static let bad = pair(0xD1242F, 0xF85149)
-    static let write = pair(0x0969DA, 0x4493F8)
-    static let review = pair(0x8250DF, 0xAB7DF8)
+    static let wait = Palette.wait
+    static let bad = Palette.bad
+    static let write = Palette.write
+    static let review = Palette.review
     static let pass = pair(0x1A7F37, 0x3FB950)
-    static let gray = pair(0x59636E, 0x9198A1)
+    static let gray = Palette.gray
     /// 未启动，比灰色再淡一档。
     static let faint = pair(0x818B98, 0x656C76)
     /// 实心圆上的感叹号、数字。

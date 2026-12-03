@@ -200,9 +200,9 @@ fun NewTaskScreen(initial: String, close: () -> Unit) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(start = 24.dp, end = 24.dp, top = 16.dp)) {
             BasicTextField(
                 prompt, { prompt = it }, Modifier.fillMaxWidth().defaultMinSize(minHeight = 120.dp).focusRequester(focus),
-                textStyle = LocalTextStyle.current.copy(fontSize = 20.sp, lineHeight = 30.sp), cursorBrush = SolidColor(palette.green),
+                textStyle = LocalTextStyle.current.copy(fontSize = 17.sp, lineHeight = 26.sp), cursorBrush = SolidColor(palette.green),
             ) { field ->
-                if (prompt.isEmpty()) Label(t("mobile.new.prompt"), size = 20.sp, color = palette.muted)
+                if (prompt.isEmpty()) Label(t("mobile.new.prompt"), size = 17.sp, color = palette.muted)
                 field()
             }
             Row(verticalAlignment = Alignment.CenterVertically) {

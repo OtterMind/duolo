@@ -1579,16 +1579,6 @@ body.is-dragging-pane * {
 .review-btn.has-result {
   color: var(--muted);
 }
-.review-dot {
-  flex: none;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--muted);
-}
-.review-btn.is-failed .review-dot {
-  background: var(--danger);
-}
 
 .task-body {
   flex: 1;

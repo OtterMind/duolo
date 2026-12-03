@@ -438,7 +438,7 @@ struct VoiceOverlay: View {
                 Spacer()
                 VStack(alignment: .leading, spacing: 20) {
                     Text(voice.text.isEmpty ? model.t("mobile.voice.listening") : voice.text)
-                        .font(.app(20)).foregroundStyle(voice.text.isEmpty || target == .cancel ? Palette.muted : Palette.text)
+                        .font(.app(17)).foregroundStyle(voice.text.isEmpty || target == .cancel ? Palette.muted : Palette.text)
                         .strikethrough(target == .cancel && !voice.text.isEmpty)
                         .frame(maxWidth: .infinity, minHeight: 60, alignment: .topLeading)
                     if model.voice.handsFree { buttons } else { status }

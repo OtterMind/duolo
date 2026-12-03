@@ -42,7 +42,7 @@ struct NewTaskView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     TextField(t("mobile.new.prompt"), text: $prompt, axis: .vertical)
-                        .font(.app(20)).lineLimit(4...16).focused($focused)
+                        .font(.app(17)).lineLimit(4...16).focused($focused)
                     HStack(spacing: 8) {
                         Button { withAnimation { expanded.toggle() } } label: {
                             HStack(spacing: 6) {

@@ -10,9 +10,9 @@ use std::path::{Path, PathBuf};
 
 use duolo_core::Paths;
 use duolo_plugin_api::manifest::text_key;
-use duolo_plugin_api::{check, check_builtin, Checked, Execution, Manifest, Problem, MANIFEST_FILE};
+use duolo_plugin_api::{check, check_builtin, Capability, Checked, Execution, Manifest, Problem, MANIFEST_FILE};
 
-use crate::state::PluginState;
+use crate::state::{fingerprint, PluginState};
 
 macro_rules! builtin {
     ($($id:literal),* $(,)?) => {
@@ -31,6 +31,19 @@ pub enum Origin {
     Builtin,
     User,
     Dev,
+}
+
+/// Whether the user has agreed to what a plugin may do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Consent {
+    /// Runs nothing (data, built-ins), or registered by the user for development.
+    NotNeeded,
+    /// Agreed to what it asks for now.
+    Given,
+    /// Never agreed to.
+    Needed,
+    /// Agreed to earlier, but it asks for more now: off until agreed again.
+    Changed,
 }
 
 /// Texts of one language: key → text.
@@ -98,13 +111,17 @@ impl Registry {
         Self::load_from(&paths.plugins(), PluginState::load(&paths.plugin_state_file()))
     }
 
+    /// Safe mode (`duolo --safe`): only the built-ins, so a misbehaving plugin can be turned off from inside
+    /// Duolo. The saved state is kept, so leaving safe mode brings everything back as it was.
+    pub fn load_safe(paths: &Paths) -> Self {
+        let mut registry = Self { plugins: Vec::new(), state: PluginState::load(&paths.plugin_state_file()) };
+        registry.add_builtins();
+        registry
+    }
+
     pub fn load_from(user_dir: &Path, state: PluginState) -> Self {
         let mut registry = Self { plugins: Vec::new(), state };
-        for (id, text) in BUILTIN {
-            let checked = check_builtin(text);
-            debug_assert!(checked.ok(), "built-in plugin {id}: {:?}", checked.problems);
-            registry.put(Plugin::new(Origin::Builtin, None, checked));
-        }
+        registry.add_builtins();
         for dir in folders(user_dir) {
             let checked = check(&dir, true);
             registry.put(Plugin::new(Origin::User, Some(dir), checked));
@@ -114,6 +131,14 @@ impl Registry {
             registry.put(Plugin::new(Origin::Dev, Some(dir), checked));
         }
         registry
+    }
+
+    fn add_builtins(&mut self) {
+        for (id, text) in BUILTIN {
+            let checked = check_builtin(text);
+            debug_assert!(checked.ok(), "built-in plugin {id}: {:?}", checked.problems);
+            self.put(Plugin::new(Origin::Builtin, None, checked));
+        }
     }
 
     /// Adds a plugin, replacing one with the same id from a lower-priority origin. A plugin whose manifest
@@ -141,13 +166,40 @@ impl Registry {
         &self.state
     }
 
-    /// On or off. The user's choice wins; until they make one, built-ins and data plugins are on (they run
-    /// nothing), while plugins that run code stay off until the user agrees to their capabilities (step 4).
-    pub fn enabled(&self, plugin: &Plugin) -> bool {
-        if let Some(on) = self.state.entry(&plugin.id()).and_then(|e| e.enabled) {
-            return on;
+    /// Whether the user agreed to what the plugin does now (see [`fingerprint`]).
+    pub fn consent(&self, plugin: &Plugin) -> Consent {
+        let Some(manifest) = &plugin.manifest else { return Consent::Needed };
+        if plugin.origin != Origin::User || manifest.execution == Execution::Data {
+            return Consent::NotNeeded;
         }
-        plugin.origin == Origin::Builtin || plugin.execution() == Some(Execution::Data)
+        match self.state.entry(&manifest.id).and_then(|e| e.fingerprint.as_deref()) {
+            Some(agreed) if agreed == fingerprint(manifest) => Consent::Given,
+            Some(_) => Consent::Changed,
+            None => Consent::Needed,
+        }
+    }
+
+    /// On or off. A plugin that needs (new) consent is off. Otherwise the user's choice wins; until they make
+    /// one, everything that needs no consent is on.
+    pub fn enabled(&self, plugin: &Plugin) -> bool {
+        if matches!(self.consent(plugin), Consent::Needed | Consent::Changed) {
+            return false;
+        }
+        self.state.entry(&plugin.id()).and_then(|e| e.enabled).unwrap_or(true)
+    }
+
+    /// What the plugin may use: everything it asks for in development mode, what the user agreed to for an
+    /// installed plugin (only while that agreement holds), nothing otherwise.
+    pub fn granted(&self, plugin: &Plugin) -> Vec<Capability> {
+        let Some(manifest) = &plugin.manifest else { return Vec::new() };
+        match self.consent(plugin) {
+            Consent::NotNeeded if plugin.origin == Origin::Dev => manifest.capabilities.clone(),
+            Consent::Given => {
+                let agreed = self.state.entry(&manifest.id).map(|e| e.granted.clone()).unwrap_or_default();
+                manifest.capabilities.iter().filter(|c| agreed.contains(c)).cloned().collect()
+            }
+            _ => Vec::new(),
+        }
     }
 
     /// Plugins that are working and on.
@@ -255,7 +307,12 @@ mod tests {
         let registry = Registry::load_from(dir.path(), PluginState::default());
         assert!(!registry.enabled(registry.get("acme.feishu").unwrap()));
         let mut state = PluginState::default();
+        // Turned on without agreeing (an older or hand-edited file) is still off.
         state.plugins.insert("acme.feishu".into(), StateEntry { enabled: Some(true), ..Default::default() });
+        let registry = Registry::load_from(dir.path(), state.clone());
+        assert!(!registry.enabled(registry.get("acme.feishu").unwrap()));
+        let feishu = registry.get("acme.feishu").unwrap().manifest.clone().unwrap();
+        state.plugins.get_mut("acme.feishu").unwrap().fingerprint = Some(fingerprint(&feishu));
         state.plugins.insert("duolo.theme-light".into(), StateEntry { enabled: Some(false), ..Default::default() });
         let registry = Registry::load_from(dir.path(), state);
         let active: Vec<String> = registry.active().map(Plugin::id).collect();
@@ -295,5 +352,58 @@ mod tests {
         let registry = Registry::load_from(&dir.path().join("installed"), state);
         assert_eq!(registry.get("acme.sakura").unwrap().origin, Origin::User);
         assert_eq!(registry.iter().filter(|p| p.id() == "acme.sakura").count(), 2);
+    }
+
+    #[test]
+    fn asking_for_more_needs_new_consent() {
+        let dir = tempfile::tempdir().unwrap();
+        let with = |caps: &str| PROGRAM.replace("[main]", &format!("capabilities = [{caps}]\n[main]"));
+        install(dir.path(), "acme.feishu", &with("\"task:read\""));
+        let agreed = {
+            let registry = Registry::load_from(dir.path(), PluginState::default());
+            let plugin = registry.get("acme.feishu").unwrap();
+            assert_eq!(registry.consent(plugin), Consent::Needed);
+            assert!(registry.granted(plugin).is_empty());
+            fingerprint(plugin.manifest.as_ref().unwrap())
+        };
+        let mut state = PluginState::default();
+        state.plugins.insert(
+            "acme.feishu".into(),
+            StateEntry { enabled: Some(true), granted: vec![Capability::TaskRead], fingerprint: Some(agreed) },
+        );
+        let registry = Registry::load_from(dir.path(), state.clone());
+        let plugin = registry.get("acme.feishu").unwrap();
+        assert_eq!((registry.consent(plugin), registry.enabled(plugin)), (Consent::Given, true));
+        assert_eq!(registry.granted(plugin), [Capability::TaskRead]);
+
+        // An update asks for notify too: off until the user agrees again, and nothing granted meanwhile.
+        install(dir.path(), "acme.feishu", &with("\"task:read\", \"notify\""));
+        let registry = Registry::load_from(dir.path(), state);
+        let plugin = registry.get("acme.feishu").unwrap();
+        assert_eq!((registry.consent(plugin), registry.enabled(plugin)), (Consent::Changed, false));
+        assert!(registry.granted(plugin).is_empty());
+    }
+
+    #[test]
+    fn development_plugins_get_what_they_ask_for() {
+        let dir = tempfile::tempdir().unwrap();
+        let manifest = PROGRAM.replace("[main]", "capabilities = [\"agent:send\"]\n[main]");
+        let dev = install(dir.path(), "feishu-src", &manifest);
+        let registry =
+            Registry::load_from(&dir.path().join("none"), PluginState { dev: vec![dev], ..Default::default() });
+        let plugin = registry.get("acme.feishu").unwrap();
+        assert_eq!((registry.consent(plugin), registry.enabled(plugin)), (Consent::NotNeeded, true));
+        assert_eq!(registry.granted(plugin), [Capability::AgentSend]);
+    }
+
+    #[test]
+    fn safe_mode_loads_only_built_ins() {
+        let root = tempfile::tempdir().unwrap();
+        let paths = Paths::at(root.path());
+        install(&paths.plugins(), "acme.sakura", THEME);
+        assert_eq!(Registry::load(&paths).iter().count(), 3);
+        let safe = Registry::load_safe(&paths);
+        assert!(safe.iter().all(|p| p.origin == Origin::Builtin));
+        assert_eq!(safe.iter().count(), 2);
     }
 }

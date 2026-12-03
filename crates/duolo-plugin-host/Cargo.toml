@@ -12,6 +12,7 @@ workspace = true
 
 [dependencies]
 anyhow.workspace = true
+chrono = "0.4"
 duolo-core.workspace = true
 duolo-plugin-api.workspace = true
 serde.workspace = true

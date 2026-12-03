@@ -1,0 +1,104 @@
+//! The capability gate: every call a plugin makes to the host passes here first. A call needing a capability
+//! the user did not grant is refused with `capabilityDenied`; high-risk commands (sending messages to an
+//! agent) are only for plugins in development mode until there is a reviewed catalog.
+
+use duolo_plugin_api::protocol::{command_capability, method_capability, ErrorCode, ExecuteParams};
+use duolo_plugin_api::Capability;
+use serde_json::Value;
+
+use crate::registry::Origin;
+
+/// What a capability lets a plugin do, in the user's language (consent dialog, `duolo plugin enable`).
+pub fn describe(capability: &Capability) -> String {
+    let key = match capability {
+        Capability::TaskRead => "plugin.capability.taskRead",
+        Capability::TaskCreate => "plugin.capability.taskCreate",
+        Capability::TaskWrite => "plugin.capability.taskWrite",
+        Capability::AgentSend => "plugin.capability.agentSend",
+        Capability::StorageOwn => "plugin.capability.storageOwn",
+        Capability::Notify => "plugin.capability.notify",
+        Capability::Schedule => "plugin.capability.schedule",
+        Capability::HooksTransform => "plugin.capability.hooksTransform",
+        Capability::UiActions => "plugin.capability.uiActions",
+        Capability::Net(domain) => return duolo_core::tf("plugin.capability.net", &[("domain", domain)]),
+    };
+    duolo_core::t(key)
+}
+
+/// Whether a plugin with `granted` capabilities, from `origin`, may call `method` with `params`.
+pub fn authorize(method: &str, params: &Value, granted: &[Capability], origin: Origin) -> Result<(), ErrorCode> {
+    match method_capability(method) {
+        None => Err(ErrorCode::UnknownMethod),
+        Some(Some(capability)) if !granted.contains(&capability) => Err(ErrorCode::CapabilityDenied),
+        Some(_) if method == duolo_plugin_api::protocol::method::EXECUTE => {
+            let execute: ExecuteParams =
+                serde_json::from_value(params.clone()).map_err(|_| ErrorCode::InvalidParams)?;
+            match command_capability(&execute.command) {
+                None => Err(ErrorCode::CapabilityDenied),
+                Some(c) if !granted.contains(&c) => Err(ErrorCode::CapabilityDenied),
+                Some(c) if c.high_risk() && origin != Origin::Dev => Err(ErrorCode::CapabilityDenied),
+                Some(_) => Ok(()),
+            }
+        }
+        Some(_) => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use duolo_plugin_api::protocol::method;
+    use serde_json::json;
+
+    fn execute(command: Value) -> Value {
+        json!({ "id": "1", "command": command })
+    }
+
+    #[test]
+    fn every_capability_is_described() {
+        duolo_core::i18n::set_locale("en");
+        for capability in duolo_plugin_api::capability::FIXED {
+            let text = describe(capability);
+            assert!(!text.starts_with("plugin.capability."), "{capability} has no text");
+        }
+        assert!(describe(&Capability::Net("x.io".into())).contains("x.io"));
+    }
+
+    #[test]
+    fn methods_need_their_capability() {
+        let none: &[Capability] = &[];
+        let read = &[Capability::TaskRead];
+        assert_eq!(authorize(method::OVERVIEW, &json!(null), none, Origin::User), Err(ErrorCode::CapabilityDenied));
+        assert_eq!(authorize(method::OVERVIEW, &json!(null), read, Origin::User), Ok(()));
+        assert_eq!(authorize(method::LOG, &json!({}), none, Origin::User), Ok(()), "anyone may log");
+        assert_eq!(authorize("terminal/send", &json!({}), read, Origin::User), Err(ErrorCode::UnknownMethod));
+        assert_eq!(authorize(method::STORAGE_SET, &json!({}), read, Origin::User), Err(ErrorCode::CapabilityDenied));
+    }
+
+    #[test]
+    fn commands_need_their_capability() {
+        let create = execute(json!({ "type": "create_task", "project": "p", "prompt": "x" }));
+        assert_eq!(authorize(method::EXECUTE, &create, &[], Origin::User), Err(ErrorCode::CapabilityDenied));
+        assert_eq!(authorize(method::EXECUTE, &create, &[Capability::TaskCreate], Origin::User), Ok(()));
+        assert_eq!(
+            authorize(method::EXECUTE, &json!({"id": "1"}), &[Capability::TaskCreate], Origin::User),
+            Err(ErrorCode::InvalidParams)
+        );
+    }
+
+    #[test]
+    fn deciding_for_the_user_is_never_allowed() {
+        let answer = execute(json!({ "type": "answer", "task": 1, "option": 0 }));
+        let all: Vec<Capability> = duolo_plugin_api::capability::FIXED.to_vec();
+        assert_eq!(authorize(method::EXECUTE, &answer, &all, Origin::Dev), Err(ErrorCode::CapabilityDenied));
+    }
+
+    #[test]
+    fn agent_send_is_only_for_development_plugins() {
+        let send = execute(json!({ "type": "send_message", "task": 1, "text": "hi" }));
+        let granted = &[Capability::AgentSend];
+        assert_eq!(authorize(method::EXECUTE, &send, granted, Origin::User), Err(ErrorCode::CapabilityDenied));
+        assert_eq!(authorize(method::EXECUTE, &send, granted, Origin::Dev), Ok(()));
+        assert_eq!(authorize(method::EXECUTE, &send, &[], Origin::Dev), Err(ErrorCode::CapabilityDenied));
+    }
+}

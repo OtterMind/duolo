@@ -3,7 +3,16 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 
 import { errorMessage, useT } from "./i18n";
-import { api, type AgentRef, type AppUpdate, type Check, type NewTaskOptions, type Snapshot, type Task } from "./lib/api";
+import {
+  api,
+  type AgentRef,
+  type AppUpdate,
+  type Check,
+  type NewTaskOptions,
+  type PluginInfo,
+  type Snapshot,
+  type Task,
+} from "./lib/api";
 import { allTasks, findTask, isLive, reviewState, userProjects, writerOf } from "./lib/format";
 import * as firstPrompt from "./lib/firstPrompt";
 import { disposeTask, setInputListener, setLinkHint } from "./lib/terminals";
@@ -343,6 +352,11 @@ export function App() {
   const [setup, setSetup] = useState<SetupRequest | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   useEffect(() => onSetupRequest(setSetup), []);
+  /** Commands of the plugins that are on, for ⌘K; read again after Settings closes (plugins may change there). */
+  const [plugins, setPlugins] = useState<PluginInfo[]>([]);
+  useEffect(() => {
+    if (!settingsOpen) void api.plugins().then((v) => setPlugins(v.plugins), () => {});
+  }, [settingsOpen]);
 
   // ---- Duolo 自己的更新 ----
 
@@ -698,6 +712,15 @@ export function App() {
           { id: "close-task", label: t("menu.closeTask"), keys: "⌘⇧W", run: run("close-task") },
         ]
       : []),
+    ...plugins
+      .filter((p) => p.enabled)
+      .flatMap((p) =>
+        p.commands.map((c) => ({
+          id: `plugin:${p.id}:${c.id}`,
+          label: t("plugin.commandLabel", { plugin: p.name, command: c.title }),
+          run: () => void api.pluginRun(p.id, c.id, current?.task.id ?? null).catch(fail),
+        })),
+      ),
   ];
 
   useEffect(() => {

@@ -4465,3 +4465,108 @@ body.is-dragging-pane * {
   gap: 10px;
   border-bottom: 1px solid var(--line);
 }
+
+/* ---- Settings → Plugins and the consent dialog (docs/plugin-p0.md, step 4) ---- */
+.plugin-item + .plugin-item {
+  border-top: 1px solid var(--line);
+}
+.plugin-row {
+  gap: 10px;
+}
+.plugin-open {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+  text-align: left;
+  color: var(--text);
+}
+.plugin-open > svg {
+  flex: none;
+  color: var(--dim);
+}
+.plugin-title {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.plugin-name {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.plugin-title .meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 8px;
+}
+.plugin-running {
+  color: var(--pass);
+}
+.plugin-errors {
+  color: var(--danger-text);
+  font-size: 12px;
+}
+.plugin-details {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 0 12px 12px 32px;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.plugin-details p {
+  margin: 0;
+}
+.plugin-heading {
+  display: flex;
+  align-self: stretch;
+  align-items: center;
+  margin-top: 4px;
+  color: var(--dim);
+  font-size: 11.5px;
+}
+.plugin-caps,
+.plugin-problems {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--text-soft);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+.plugin-problems .is-error {
+  color: var(--danger-text);
+}
+.plugin-problems .is-warning {
+  color: var(--need-text);
+}
+.plugin-risk {
+  margin-left: 8px;
+  color: var(--need-text);
+  font-size: 11.5px;
+}
+.plugin-log {
+  align-self: stretch;
+  max-height: 180px;
+  margin: 0;
+  padding: 8px 10px;
+  overflow: auto;
+  border-radius: 6px;
+  background: var(--sunken);
+  color: var(--text-soft);
+  font: 11.5px/1.5 var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.plugin-safe {
+  margin: 0 0 10px;
+}
+.plugin-consent {
+  max-width: 460px;
+}
+.plugin-consent .plugin-caps {
+  margin: 4px 0 10px;
+}

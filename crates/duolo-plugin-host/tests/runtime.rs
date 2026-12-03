@@ -1,0 +1,392 @@
+//! The host with real plugin processes. The plugin is this test binary itself: when the host starts it, it
+//! runs only the `fake_plugin` test, which sees `DUOLO_PLUGIN_ID` and speaks the protocol on stdin/stdout.
+//! That keeps the tests free of Node, Python or shell scripts, on every system.
+
+use std::io::{BufRead, Write};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use duolo_core::Paths;
+use duolo_plugin_api::protocol::CommandRunParams;
+use duolo_plugin_api::{Command, CommandResult, EventKind, Overview, TaskEvent, TaskId};
+use duolo_plugin_host::{Desk, Host, HostError, HostOptions, PluginState};
+use serde_json::{json, Value};
+
+// ---- the fake plugin ----
+
+/// Runs as the plugin when the host started this binary; does nothing in a normal test run.
+#[test]
+fn fake_plugin() {
+    let Ok(id) = std::env::var("DUOLO_PLUGIN_ID") else { return };
+    // The test harness printed "test fake_plugin ... " without a newline; end that line first.
+    println!();
+    if id == "acme.silent" {
+        // Never answers initialize.
+        std::thread::sleep(Duration::from_secs(30));
+        return;
+    }
+    let stdin = std::io::stdin();
+    let mut lines = stdin.lock().lines();
+    let mut out = std::io::stdout();
+    let mut events = 0u64;
+    let mut dropped = 0u64;
+    let mut next_id = 1000u64;
+    let send = |out: &mut std::io::Stdout, v: Value| {
+        writeln!(out, "{v}").unwrap();
+        out.flush().unwrap();
+    };
+    while let Some(Ok(line)) = lines.next() {
+        let Ok(message) = serde_json::from_str::<Value>(&line) else { continue };
+        let id = message.get("id").cloned();
+        let method = message["method"].as_str().unwrap_or_default().to_string();
+        match method.as_str() {
+            "initialize" => send(
+                &mut out,
+                json!({"jsonrpc": "2.0", "id": id, "result": {"commands": ["ping"], "events": ["status"]}}),
+            ),
+            "event" => {
+                events += message["params"]["events"].as_array().map_or(0, |a| a.len() as u64);
+                dropped += message["params"]["dropped"].as_u64().unwrap_or(0);
+            }
+            "shutdown" => {
+                send(&mut out, json!({"jsonrpc": "2.0", "id": id, "result": null}));
+                return;
+            }
+            "command/run" => {
+                let command = message["params"]["command"].as_str().unwrap_or_default().to_string();
+                // Asks the host something and waits for the answer, counting events that arrive meanwhile.
+                let mut ask = |out: &mut std::io::Stdout, method: &str, params: Value| -> Value {
+                    next_id += 1;
+                    let me = next_id;
+                    send(out, json!({"jsonrpc": "2.0", "id": me, "method": method, "params": params}));
+                    while let Some(Ok(line)) = lines.next() {
+                        let Ok(reply) = serde_json::from_str::<Value>(&line) else { continue };
+                        if reply["id"] == json!(me) && reply.get("method").is_none() {
+                            return reply;
+                        }
+                        if reply["method"] == "event" {
+                            events += reply["params"]["events"].as_array().map_or(0, |a| a.len() as u64);
+                        }
+                    }
+                    Value::Null
+                };
+                let result = match command.as_str() {
+                    "ping" => json!("pong"),
+                    "overview" => ask(&mut out, "overview", Value::Null)["result"].clone(),
+                    "deny" => {
+                        let params = json!({"id": "1", "command": {"type": "send_message", "task": 1, "text": "hi"}});
+                        ask(&mut out, "execute", params)["error"]["data"]["code"].clone()
+                    }
+                    "answer" => {
+                        let params = json!({"id": "2", "command": {"type": "answer", "task": 1, "option": 0}});
+                        ask(&mut out, "execute", params)["error"]["data"]["code"].clone()
+                    }
+                    "create" => {
+                        let params =
+                            json!({"id": "3", "command": {"type": "create_task", "project": "p", "prompt": "x"}});
+                        ask(&mut out, "execute", params)["result"].clone()
+                    }
+                    "store" => {
+                        ask(&mut out, "storage/set", json!({"key": "webhook", "value": "https://x"}));
+                        ask(&mut out, "storage/get", json!({"key": "webhook"}))["result"]["value"].clone()
+                    }
+                    "notify" => {
+                        ask(&mut out, "notify", json!({"title": "Done", "body": "Task 3", "task": 3}));
+                        json!(true)
+                    }
+                    "events" => json!({"events": events, "dropped": dropped}),
+                    "sleep" => {
+                        std::thread::sleep(Duration::from_secs(20));
+                        json!(null)
+                    }
+                    "exit" => std::process::exit(3),
+                    _ => json!(null),
+                };
+                send(&mut out, json!({"jsonrpc": "2.0", "id": id, "result": result}));
+            }
+            _ => {}
+        }
+    }
+}
+
+// ---- helpers ----
+
+#[derive(Default)]
+struct FakeDesk {
+    notices: Mutex<Vec<(String, String, Option<TaskId>)>>,
+    executed: Mutex<Vec<(String, Command)>>,
+}
+
+impl Desk for FakeDesk {
+    fn overview(&self) -> Overview {
+        Overview { rev: 42, ..Default::default() }
+    }
+
+    fn events_since(&self, _task: TaskId, _after: u64) -> Vec<TaskEvent> {
+        Vec::new()
+    }
+
+    fn execute(&self, id: &str, command: Command) -> CommandResult {
+        self.executed.lock().unwrap().push((id.to_string(), command));
+        CommandResult { ok: true, task: Some(TaskId(9)), error: None }
+    }
+
+    fn notify(&self, title: &str, body: &str, task: Option<TaskId>) {
+        self.notices.lock().unwrap().push((title.into(), body.into(), task));
+    }
+}
+
+fn quick() -> HostOptions {
+    HostOptions {
+        idle: Duration::from_secs(60),
+        init_timeout: Duration::from_secs(20),
+        call_timeout: Duration::from_secs(20),
+        backoff: Duration::from_millis(1),
+        tick: Duration::from_millis(20),
+        safe: false,
+    }
+}
+
+const CAPABILITIES: &str = r#"["task:read", "task:create", "storage:own", "notify", "agent:send"]"#;
+
+/// Installs a program plugin whose program is this test binary.
+fn install(paths: &Paths, id: &str, capabilities: &str) {
+    let dir = paths.plugins().join(id);
+    std::fs::create_dir_all(&dir).unwrap();
+    let exe = toml::Value::String(std::env::current_exe().unwrap().display().to_string());
+    let manifest = format!(
+        "schema = 1\nid = \"{id}\"\nname = \"Fake\"\nversion = \"1.0.0\"\nexecution = \"program\"\n\
+         capabilities = {capabilities}\nactivation = [\"event:status\", \"command:ping\"]\n\
+         [main]\ncommand = {exe}\nargs = [\"fake_plugin\", \"--exact\", \"--nocapture\", \"--test-threads=1\"]\n\
+         [[contributes.commands]]\nid = \"ping\"\ntitle = \"Ping\"\n"
+    );
+    std::fs::write(dir.join("duolo-plugin.toml"), manifest).unwrap();
+}
+
+fn setup(id: &str, options: HostOptions) -> (tempfile::TempDir, Paths, Arc<FakeDesk>, Host) {
+    let root = tempfile::tempdir().unwrap();
+    let paths = Paths::at(root.path());
+    install(&paths, id, CAPABILITIES);
+    let desk = Arc::new(FakeDesk::default());
+    let host = Host::start(paths.clone(), desk.clone(), options);
+    host.enable(id).unwrap();
+    (root, paths, desk, host)
+}
+
+fn run(host: &Host, plugin: &str, command: &str) -> Result<Value, HostError> {
+    let params = CommandRunParams { command: command.into(), task: None, agent: None, args: vec![] };
+    host.run_command(plugin, params)
+}
+
+fn info(host: &Host, id: &str) -> duolo_plugin_host::PluginInfo {
+    host.plugins().into_iter().find(|p| p.id == id).unwrap()
+}
+
+/// Waits up to five seconds for `check` to hold.
+fn eventually(mut check: impl FnMut() -> bool) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        if check() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    false
+}
+
+fn status(seq: u64) -> TaskEvent {
+    TaskEvent { task: TaskId(1), seq, at: 0, kind: EventKind::Status { agent: 0, status: "idle".into() } }
+}
+
+fn shutdown(host: &Host) {
+    host.shutdown();
+}
+
+// ---- tests ----
+
+#[test]
+fn commands_run_in_the_plugin_process() {
+    let (_root, _paths, _desk, host) = setup("acme.echo", quick());
+    assert!(!info(&host, "acme.echo").running, "started only when needed");
+    assert_eq!(run(&host, "acme.echo", "ping"), Ok(json!("pong")));
+    let info = info(&host, "acme.echo");
+    assert!(info.running && info.enabled);
+    assert_eq!(info.consent, "given");
+    shutdown(&host);
+}
+
+#[test]
+fn plugins_call_the_host_within_their_capabilities() {
+    let (_root, _paths, desk, host) = setup("acme.echo", quick());
+    assert_eq!(run(&host, "acme.echo", "overview").unwrap()["rev"], 42);
+    assert_eq!(run(&host, "acme.echo", "store"), Ok(json!("https://x")));
+    // agent:send is granted, but only development plugins may use it.
+    assert_eq!(run(&host, "acme.echo", "deny"), Ok(json!("capabilityDenied")));
+    // Answering an agent's question is never available to plugins.
+    assert_eq!(run(&host, "acme.echo", "answer"), Ok(json!("capabilityDenied")));
+    assert_eq!(run(&host, "acme.echo", "create").unwrap()["task"], 9);
+    let executed = desk.executed.lock().unwrap().clone();
+    assert_eq!(executed.len(), 1);
+    assert_eq!(executed[0].0, "plugin:acme.echo:3", "ids are made per plugin");
+    run(&host, "acme.echo", "notify").unwrap();
+    assert_eq!(desk.notices.lock().unwrap()[0], ("Done".into(), "Task 3".into(), Some(TaskId(3))));
+    shutdown(&host);
+}
+
+#[test]
+fn calls_without_the_capability_are_refused() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = Paths::at(root.path());
+    install(&paths, "acme.echo", r#"["notify"]"#);
+    let host = Host::start(paths.clone(), Arc::new(FakeDesk::default()), quick());
+    host.enable("acme.echo").unwrap();
+    assert_eq!(run(&host, "acme.echo", "overview"), Ok(Value::Null), "the plugin got an error, no overview");
+    let log = host.log_tail("acme.echo", 50).join("\n");
+    assert!(log.contains("refused overview: CapabilityDenied"), "{log}");
+    shutdown(&host);
+}
+
+#[test]
+fn programs_wait_for_consent_and_safe_mode_has_none() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = Paths::at(root.path());
+    install(&paths, "acme.echo", CAPABILITIES);
+    let host = Host::start(paths.clone(), Arc::new(FakeDesk::default()), quick());
+    assert_eq!(info(&host, "acme.echo").consent, "needed");
+    assert!(matches!(run(&host, "acme.echo", "ping"), Err(HostError::Unavailable { .. })));
+    host.enable("acme.echo").unwrap();
+    assert_eq!(run(&host, "acme.echo", "ping"), Ok(json!("pong")));
+
+    // The plugin now asks for more: it is turned off until the user agrees again.
+    install(&paths, "acme.echo", r#"["task:read", "task:write"]"#);
+    host.reload();
+    let changed = info(&host, "acme.echo");
+    assert_eq!((changed.consent.as_str(), changed.enabled), ("changed", false));
+    assert!(eventually(|| !info(&host, "acme.echo").running), "its program was stopped");
+    shutdown(&host);
+
+    let safe = Host::start(paths.clone(), Arc::new(FakeDesk::default()), HostOptions { safe: true, ..quick() });
+    assert!(safe.plugins().iter().all(|p| p.origin == "builtin"));
+    assert!(matches!(run(&safe, "acme.echo", "ping"), Err(HostError::Unavailable { .. })));
+    shutdown(&safe);
+}
+
+#[test]
+fn events_are_delivered_by_type() {
+    let (_root, _paths, _desk, host) = setup("acme.echo", quick());
+    let tool = TaskEvent {
+        task: TaskId(1),
+        seq: 9,
+        at: 0,
+        kind: EventKind::Tool { agent: 0, tool: "Edit".into(), target: "a".into() },
+    };
+    // Not running yet: the status events start it (activation `event:status`); the tool event is not wanted.
+    host.deliver(&[status(1), tool, status(2), status(3)]);
+    assert!(eventually(|| run(&host, "acme.echo", "events").is_ok_and(|v| v["events"] == 3)));
+    shutdown(&host);
+}
+
+#[test]
+fn a_full_queue_drops_the_oldest_events() {
+    let (_root, _paths, _desk, host) = setup("acme.echo", quick());
+    let many: Vec<TaskEvent> = (0..(duolo_plugin_api::protocol::EVENT_QUEUE as u64 + 50)).map(status).collect();
+    host.deliver(&many);
+    assert!(eventually(|| run(&host, "acme.echo", "events")
+        .is_ok_and(|v| v["events"] == duolo_plugin_api::protocol::EVENT_QUEUE as u64 && v["dropped"] == 50)));
+    shutdown(&host);
+}
+
+#[test]
+fn a_plugin_that_does_not_answer_is_stopped_and_started_again() {
+    let options = HostOptions { call_timeout: Duration::from_millis(500), ..quick() };
+    let (_root, _paths, _desk, host) = setup("acme.echo", options);
+    assert!(matches!(run(&host, "acme.echo", "sleep"), Err(HostError::Failed { .. })));
+    assert_eq!(info(&host, "acme.echo").crashes, 1);
+    assert!(eventually(|| run(&host, "acme.echo", "ping") == Ok(json!("pong"))));
+    shutdown(&host);
+}
+
+#[test]
+fn a_plugin_that_never_starts_fails_in_time() {
+    let options = HostOptions { init_timeout: Duration::from_millis(500), ..quick() };
+    let (_root, _paths, _desk, host) = setup("acme.silent", options);
+    let started = Instant::now();
+    assert!(matches!(run(&host, "acme.silent", "ping"), Err(HostError::Failed { .. })));
+    assert!(started.elapsed() < Duration::from_secs(10));
+    shutdown(&host);
+}
+
+#[test]
+fn crashes_pause_then_turn_the_plugin_off() {
+    let options = HostOptions { backoff: Duration::from_millis(300), ..quick() };
+    let (_root, paths, desk, host) = setup("acme.echo", options);
+    assert!(run(&host, "acme.echo", "exit").is_err());
+    assert!(eventually(|| info(&host, "acme.echo").crashes == 1));
+    // Right after a crash it waits before starting again.
+    assert!(matches!(run(&host, "acme.echo", "ping"), Err(HostError::Restarting { .. })));
+    for n in 2..=5 {
+        assert!(eventually(|| run(&host, "acme.echo", "ping").is_ok()), "restarted before crash {n}");
+        assert!(run(&host, "acme.echo", "exit").is_err());
+        assert!(eventually(|| n == 5 || info(&host, "acme.echo").crashes == n), "crash {n} counted");
+    }
+    assert!(eventually(|| !info(&host, "acme.echo").enabled), "turned off after five crashes");
+    let state = PluginState::load(&paths.plugin_state_file());
+    assert_eq!(state.entry("acme.echo").unwrap().enabled, Some(false));
+    assert!(eventually(|| desk.notices.lock().unwrap().len() == 1), "the user is told once");
+    // Turning it back on starts with a clean slate.
+    host.enable("acme.echo").unwrap();
+    assert_eq!(info(&host, "acme.echo").crashes, 0);
+    assert_eq!(run(&host, "acme.echo", "ping"), Ok(json!("pong")));
+    shutdown(&host);
+}
+
+#[test]
+fn idle_programs_are_stopped() {
+    let options = HostOptions { idle: Duration::from_millis(300), ..quick() };
+    let (_root, _paths, _desk, host) = setup("acme.echo", options);
+    assert_eq!(run(&host, "acme.echo", "ping"), Ok(json!("pong")));
+    assert!(eventually(|| !info(&host, "acme.echo").running));
+    assert_eq!(info(&host, "acme.echo").crashes, 0, "an idle stop is not a crash");
+    // And it starts again when needed.
+    assert_eq!(run(&host, "acme.echo", "ping"), Ok(json!("pong")));
+    shutdown(&host);
+}
+
+#[test]
+fn logs_keep_what_the_plugin_and_host_say() {
+    let (_root, _paths, _desk, host) = setup("acme.echo", quick());
+    run(&host, "acme.echo", "ping").unwrap();
+    let log = host.log_tail("acme.echo", 100).join("\n");
+    assert!(log.contains("info started"), "{log}");
+    // The test harness banner on stdout is not a protocol message; it is kept as output.
+    assert!(log.contains("stdout running 1 test"), "{log}");
+    shutdown(&host);
+}
+
+#[test]
+fn changes_from_the_command_line_reach_the_running_host() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = Paths::at(root.path());
+    let host = Host::start(paths.clone(), Arc::new(FakeDesk::default()), quick());
+    assert!(host.plugins().iter().all(|p| p.id != "acme.echo"));
+    // Installed and agreed to while Duolo is open, the way `duolo plugin enable` does it.
+    install(&paths, "acme.echo", CAPABILITIES);
+    let manifest: duolo_plugin_api::Manifest =
+        toml::from_str(&std::fs::read_to_string(paths.plugins().join("acme.echo/duolo-plugin.toml")).unwrap()).unwrap();
+    duolo_plugin_host::state::agree(&paths.plugin_state_file(), &manifest).unwrap();
+    assert!(eventually(|| run(&host, "acme.echo", "ping") == Ok(json!("pong"))));
+    duolo_plugin_host::state::set_enabled(&paths.plugin_state_file(), "acme.echo", false).unwrap();
+    assert!(eventually(|| host.plugins().iter().any(|p| p.id == "acme.echo" && !p.enabled && !p.running)));
+    shutdown(&host);
+}
+
+#[test]
+fn disabling_stops_the_program() {
+    let (_root, _paths, _desk, host) = setup("acme.echo", quick());
+    run(&host, "acme.echo", "ping").unwrap();
+    host.disable("acme.echo").unwrap();
+    assert!(!info(&host, "acme.echo").enabled);
+    assert!(eventually(|| !info(&host, "acme.echo").running));
+    assert!(matches!(run(&host, "acme.echo", "ping"), Err(HostError::Unavailable { .. })));
+    shutdown(&host);
+}

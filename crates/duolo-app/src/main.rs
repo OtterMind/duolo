@@ -12,6 +12,7 @@ mod database;
 mod fnkey;
 mod phone;
 mod platform;
+mod plugins;
 mod setup;
 #[cfg(unix)]
 mod shell_env;
@@ -61,6 +62,8 @@ pub struct AppState {
     clone_cancel: AtomicBool,
     /// 和手机之间的连接，界面加载前在 setup 里建好。
     link: OnceLock<(duolo_link::Link, Arc<phone::AppHost>)>,
+    /// The plugin host, started in setup after the phone link (see `plugins::start`).
+    plugins: OnceLock<duolo_plugin_host::Host>,
     /// 系统通知和 Dock 图标上的数字。
     alerts: alerts::Alerts,
     /// 各个账号的额度（左下角），按账号缓存。
@@ -82,6 +85,7 @@ impl AppState {
             setup: setup::Setup::default(),
             clone_cancel: AtomicBool::new(false),
             link: OnceLock::new(),
+            plugins: OnceLock::new(),
             alerts: alerts::Alerts::new(alerts::NotifyPrefs::from_settings(&settings)),
             usage: duolo_engine::usage::UsageCache::default(),
             projects_by_recent: AtomicBool::new(settings.projects_by_recent()),
@@ -212,6 +216,7 @@ fn main() {
             }
             first_launch_size(app);
             start_link(app.handle());
+            plugins::start(app.handle());
             let handle = app.handle().clone();
             platform::init_notifications(move |task| alerts::open_task(&handle, task));
             spawn_snapshot_loop(app.handle().clone());
@@ -261,6 +266,11 @@ fn main() {
             commands::agent_plugins,
             commands::appearance,
             commands::set_appearance,
+            commands::plugins,
+            commands::plugin_enable,
+            commands::plugin_disable,
+            commands::plugin_log,
+            commands::plugin_run,
             commands::agent_defaults,
             commands::set_default_reviewer,
             commands::set_default_surface,
@@ -378,7 +388,13 @@ fn main() {
     app.run(|app, event| match event {
         #[cfg(target_os = "macos")]
         RunEvent::Reopen { .. } => show_main_window(app),
-        RunEvent::Exit => app.state::<AppState>().engine().shutdown(),
+        RunEvent::Exit => {
+            let state = app.state::<AppState>();
+            if let Some(plugins) = state.plugins.get() {
+                plugins.shutdown();
+            }
+            state.engine().shutdown();
+        }
         _ => {}
     });
 }
@@ -542,6 +558,10 @@ fn spawn_snapshot_loop(app: AppHandle) {
             // 任务的事件流（对话、工具调用、状态、等你选……），手机端也用它。
             if let (Some((link, _)), Some(overview)) = (link, overview) {
                 link.publish(overview, &events);
+            }
+            // Plugins get the same events, queued per plugin; the engine lock is already released here.
+            if let Some(plugins) = state.plugins.get() {
+                plugins.deliver(&events);
             }
             if !events.is_empty() {
                 let _ = app.emit("task-events", &events);

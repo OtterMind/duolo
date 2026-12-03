@@ -398,6 +398,18 @@ pub fn appearance(paths: &Paths) -> AppearanceView {
     }
 }
 
+/// One plugin on Settings → Plugins (docs/plugin-p0.md, step 4). Mirrors `PluginInfo` in `lib/api.ts`.
+pub use duolo_plugin_host::PluginInfo as PluginInfoView;
+
+/// Settings → Plugins: every plugin, whether this is safe mode, and where plugins are installed.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginsView {
+    pub plugins: Vec<PluginInfoView>,
+    pub safe: bool,
+    pub dir: String,
+}
+
 /// 一种 Agent 的名字和图标。
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]

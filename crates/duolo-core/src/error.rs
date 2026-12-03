@@ -161,6 +161,12 @@ pub enum UserError {
     NoRemote,
     #[error("the task is not on a branch")]
     NotOnBranch,
+    /// A plugin is not installed, is off, or is being restarted after a crash.
+    #[error("the plugin {plugin} is not available right now")]
+    PluginUnavailable { plugin: String },
+    /// A plugin could not be started or did not answer.
+    #[error("the plugin {plugin} did not work: {detail}")]
+    PluginFailed { plugin: String, detail: String },
 }
 
 impl UserError {
@@ -242,6 +248,8 @@ impl UserError {
             Self::MergeWouldOverwrite { .. } => "mergeWouldOverwrite",
             Self::NoRemote => "noRemote",
             Self::NotOnBranch => "notOnBranch",
+            Self::PluginUnavailable { .. } => "pluginUnavailable",
+            Self::PluginFailed { .. } => "pluginFailed",
         }
     }
 
@@ -332,6 +340,13 @@ impl UserError {
             Self::MergeWouldOverwrite { path, files } => {
                 params.insert("path", path.clone());
                 params.insert("files", files.clone());
+            }
+            Self::PluginUnavailable { plugin } => {
+                params.insert("plugin", plugin.clone());
+            }
+            Self::PluginFailed { plugin, detail } => {
+                params.insert("plugin", plugin.clone());
+                params.insert("detail", detail.clone());
             }
             _ => {}
         }
@@ -425,6 +440,8 @@ mod tests {
             UserError::MergeWouldOverwrite { path: "/x".into(), files: "f".into() },
             UserError::NoRemote,
             UserError::NotOnBranch,
+            UserError::PluginUnavailable { plugin: "a.b".into() },
+            UserError::PluginFailed { plugin: "a.b".into(), detail: "d".into() },
         ];
         for err in all {
             let key = format!("error.{}", err.code());

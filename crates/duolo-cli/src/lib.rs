@@ -33,6 +33,9 @@ struct Cli {
     #[command(subcommand)]
     command: Option<Cmd>,
     path: Option<PathBuf>,
+    /// Start the desktop app with only the built-in plugins.
+    #[arg(long)]
+    safe: bool,
 }
 
 #[derive(Debug, Subcommand)]
@@ -339,6 +342,7 @@ fn localized_command() -> clap::Command {
     let cmd = Cli::command()
         .about(t("cli.about"))
         .mut_arg("path", |a| a.help(t("cli.help.path")))
+        .mut_arg("safe", |a| a.help(t("cli.help.safe")))
         .mut_subcommand("tui", |c| c.about(t("cli.help.tui")).mut_arg("path", |a| a.help(t("cli.help.path"))))
         .mut_subcommand("add", |c| c.about(t("cli.help.add")))
         .mut_subcommand("new", |c| {
@@ -584,7 +588,7 @@ fn run(cli: Cli) -> Result<()> {
     match cli.command {
         None => {
             let dir = cli.path.unwrap_or(cwd);
-            if open_app(&dir)? {
+            if open_app(&dir, cli.safe)? {
                 return Ok(());
             }
             eprintln!("{}", t("cli.appNotFound"));
@@ -1054,11 +1058,18 @@ fn run_text(outcome: &RunOutcome) -> String {
 const APP_BUNDLE_ID: &str = "io.duolo.desktop";
 
 /// 打开桌面应用；`dir` 是 git 仓库时交给应用加入项目。没有安装应用时返回 false。
-fn open_app(dir: &std::path::Path) -> Result<bool> {
+/// The argument that starts the desktop app in safe mode (only built-in plugins). It only takes effect when
+/// Duolo is not running yet.
+pub const SAFE_ARG: &str = "--safe";
+
+fn open_app(dir: &std::path::Path, safe: bool) -> Result<bool> {
     if !cfg!(target_os = "macos") {
         // Windows / Linux：直接启动应用程序；已经在运行时，新实例会把目录转交给它后退出。
         let Some(app) = installed_app() else { return Ok(false) };
         let mut cmd = std::process::Command::new(app);
+        if safe {
+            cmd.arg(SAFE_ARG);
+        }
         if let Ok(root) = duolo_git::repo_root(dir) {
             cmd.arg(root);
         }
@@ -1069,10 +1080,12 @@ fn open_app(dir: &std::path::Path) -> Result<bool> {
         return Ok(true);
     }
     let mut cmd = std::process::Command::new("open");
+    let safe: &[&str] = if safe { &[SAFE_ARG] } else { &[] };
     match duolo_git::repo_root(dir) {
         // -n 启动新实例，新实例会把目录转交给已经在运行的 Duolo 后退出。
-        Ok(root) => cmd.args(["-n", "-b", APP_BUNDLE_ID, "--args"]).arg(root),
-        Err(_) => cmd.args(["-b", APP_BUNDLE_ID]),
+        Ok(root) => cmd.args(["-n", "-b", APP_BUNDLE_ID, "--args"]).args(safe).arg(root),
+        Err(_) if safe.is_empty() => cmd.args(["-b", APP_BUNDLE_ID]),
+        Err(_) => cmd.args(["-b", APP_BUNDLE_ID, "--args"]).args(safe),
     };
     let status = cmd.stderr(std::process::Stdio::null()).status().context("cannot run open")?;
     Ok(status.success())

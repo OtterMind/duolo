@@ -12,6 +12,7 @@ mod database;
 mod fnkey;
 mod phone;
 mod platform;
+mod plugin_files;
 mod setup;
 #[cfg(unix)]
 mod shell_env;
@@ -170,6 +171,7 @@ fn main() {
         }
         engine.set_hook_program(exe);
     }
+    let plugin_files = std::sync::Arc::new(plugin_files::PluginFiles::new(engine.paths().clone()));
     let state =
         AppState::new(engine, path_arg(std::env::args().skip(1), None).inspect(|p| eprintln!("open request: {p}")));
 
@@ -191,7 +193,15 @@ fn main() {
                 .with_state_flags(StateFlags::SIZE | StateFlags::POSITION | StateFlags::MAXIMIZED)
                 .build(),
         )
-        .manage(state);
+        .manage(state)
+        // Files from plugin folders (wallpapers, sounds), answered on a thread so the UI never waits on disk.
+        .register_asynchronous_uri_scheme_protocol(
+            duolo_plugin_host::files::SCHEME,
+            move |_ctx, request, responder| {
+                let files = plugin_files.clone();
+                std::thread::spawn(move || responder.respond(files.respond(&request)));
+            },
+        );
     // 原生菜单只在 macOS 上用（菜单在屏幕顶部）。Windows / Linux 上菜单会出现在窗口里，
     // 而且它的 Ctrl 快捷键会抢走终端的按键，所以那边的快捷键由界面自己处理（见 app/src/lib/platform.ts）。
     #[cfg(target_os = "macos")]

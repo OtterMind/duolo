@@ -230,7 +230,7 @@ struct TaskView: View {
 
     private var unreadablePrompt: some View {
         HStack(spacing: 10) {
-            StatusBadge(style: StatusStyle(.needsYou, model.t), size: 28)
+            StatusBadge(style: StatusStyle(.needsYou, model.t), size: 18)
             Text(model.t("mobile.prompt.unreadable")).font(.app(14, relativeTo: .subheadline)).foregroundStyle(Palette.wait)
             Spacer()
         }
@@ -244,7 +244,7 @@ struct TaskView: View {
             HStack(spacing: 0) {
                 Button { showSteps = true } label: {
                     HStack(spacing: 10) {
-                        StatusBadge(style: StatusStyle(row.state, t), size: 28)
+                        StatusBadge(style: StatusStyle(row.state, t), size: 18)
                         Text(activityText(row)).lineLimit(1)
                         Spacer(minLength: 4)
                         if let since = row.since {
@@ -397,7 +397,7 @@ struct PromptPanel: View {
         let t = model.t
         VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 10) {
-                StatusBadge(style: StatusStyle(.needsYou, t), size: 28)
+                StatusBadge(style: StatusStyle(.needsYou, t), size: 18)
                 Text(t("mobile.prompt.title", ["agent": task.writer.name])).font(.app(14, .medium, relativeTo: .subheadline))
                     .foregroundStyle(Palette.wait)
             }
@@ -447,7 +447,7 @@ struct ScreenPanel: View {
         let t = model.t
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
-                StatusBadge(style: StatusStyle(.needsYou, t), size: 28)
+                StatusBadge(style: StatusStyle(.needsYou, t), size: 18)
                 Text(t("mobile.screen.title", ["agent": task.writer.name])).font(.app(14, .medium, relativeTo: .subheadline))
                     .foregroundStyle(Palette.wait)
             }

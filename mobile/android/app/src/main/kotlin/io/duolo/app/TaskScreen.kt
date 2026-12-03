@@ -136,7 +136,7 @@ fun TaskScreen(id: Long, back: () -> Unit, openLocalhost: (LocalhostTarget) -> U
                         ScreenPanel(row.task, screen)
                     } else if (row.state == TaskRow.State.NeedsYou) {
                         Row(Modifier.padding(horizontal = 24.dp, vertical = 6.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
-                            StatusBadge(statusStyle(row.state, t), 28.dp)
+                            StatusBadge(statusStyle(row.state, t), 18.dp)
                             Label(t("mobile.prompt.unreadable"), size = 14.sp, color = palette.wait)
                         }
                     }
@@ -375,7 +375,7 @@ private fun Activity(row: TaskRow, timeline: Timeline, showSteps: () -> Unit) {
             Arrangement.spacedBy(10.dp),
             Alignment.CenterVertically,
         ) {
-            StatusBadge(statusStyle(row.state, t), 28.dp)
+            StatusBadge(statusStyle(row.state, t), 18.dp)
             Label(text, Modifier.weight(1f), size = 14.sp, color = palette.muted, maxLines = 1)
             row.since?.let { since -> Label(remember(tick, since, t) { Times.lasting(t, since) }, size = 14.sp, color = palette.muted, maxLines = 1) }
         }
@@ -442,7 +442,7 @@ private fun PromptPanel(task: TaskOverview, prompt: PromptOverview) {
         Arrangement.spacedBy(16.dp),
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            StatusBadge(statusStyle(TaskRow.State.NeedsYou, t), 28.dp)
+            StatusBadge(statusStyle(TaskRow.State.NeedsYou, t), 18.dp)
             Label(t("mobile.prompt.title", "agent" to task.writer.name), size = 14.sp, weight = FontWeight.Medium, color = palette.wait)
         }
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -476,7 +476,7 @@ private fun ScreenPanel(task: TaskOverview, screen: String) {
     var pressing by remember(screen) { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 8.dp), Arrangement.spacedBy(12.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            StatusBadge(statusStyle(TaskRow.State.NeedsYou, t), 28.dp)
+            StatusBadge(statusStyle(TaskRow.State.NeedsYou, t), 18.dp)
             Label(t("mobile.screen.title", "agent" to task.writer.name), size = 14.sp, weight = FontWeight.Medium, color = palette.wait)
         }
         val vertical = rememberScrollState(Int.MAX_VALUE)

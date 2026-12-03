@@ -7,7 +7,6 @@ import io.duolo.app.core.TaskOverview
 import io.duolo.app.core.TaskRow
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,11 +21,8 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -34,6 +30,8 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LocalTextStyle
@@ -62,7 +60,6 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
@@ -87,7 +84,8 @@ private val TaskRow.Group.key
     }
 
 /**
- * 首页：默认看全部项目的任务，按要处理、进行中、完成分组；顶上一排项目标签，点一下只看那个项目。
+ * 首页：默认看全部项目的任务，按要处理、进行中、完成分组；点标题下拉选只看哪个项目。头部黑白为主，
+ * 连着哪台电脑在左边菜单里看、切换。
  * 等你拍板的事汇总在顶上一条；底部常驻和 Duolo Bot 说话的输入条。任务行左滑关闭，在等你选时右滑回答。
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -129,7 +127,6 @@ fun TaskListScreen(open: (Long) -> Unit, newTask: (String) -> Unit, addComputer:
             } else {
                 Header(openMenu = { menu = true }, search = { searching = true }, newTask = { newTask("") })
             }
-            ProjectTabs()
             LinkNotice()
             if (!searching) DecisionBanner(open)
             if (model.overview == null) {
@@ -232,25 +229,45 @@ private fun Header(openMenu: () -> Unit, search: () -> Unit, newTask: () -> Unit
     val t = model.t
     Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton(R.drawable.ic_three_bars, t("mobile.menu.title"), onClick = openMenu)
-        val name = model.current?.name ?: "Duolo"
-        Row(
-            Modifier.weight(1f).padding(start = 4.dp)
-                .semantics(mergeDescendants = true) { contentDescription = "$name, ${t(if (model.computerOnline) "mobile.online" else "mobile.offline")}" },
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Label(name, Modifier.weight(1f, fill = false), size = 17.sp, weight = FontWeight.SemiBold, maxLines = 1)
-            Spacer(Modifier.width(8.dp))
-            Box(Modifier.size(7.dp).clip(CircleShape).background(if (model.computerOnline) palette.green else palette.dim))
-        }
+        ProjectPicker(Modifier.weight(1f).padding(start = 4.dp))
         IconButton(R.drawable.ic_search, t("sidebar.search"), onClick = search)
-        val enabled = model.defaultProject != null
-        Box(
-            Modifier.size(48.dp).clip(CircleShape).clickable(enabled, role = Role.Button, onClick = newTask)
-                .semantics { contentDescription = t("sidebar.newTask") },
-            Alignment.Center,
+        IconButton(R.drawable.ic_plus, t("sidebar.newTask"), enabled = model.defaultProject != null, onClick = newTask)
+    }
+}
+
+/** 标题：全部或正在看的项目，有好几个项目时点了下拉选（和电脑侧边栏同样的顺序）；有任务在等你的项目下面写一行"等你"。 */
+@Composable
+private fun ProjectPicker(modifier: Modifier) {
+    val model = LocalModel.current
+    val t = model.t
+    val projects = model.projects
+    var open by remember { mutableStateOf(false) }
+    Box(modifier) {
+        Row(
+            Modifier.defaultMinSize(minHeight = 48.dp).clickable(projects.size > 1, role = Role.Button) { open = true },
+            Arrangement.spacedBy(6.dp),
+            Alignment.CenterVertically,
         ) {
-            Box(Modifier.size(36.dp).clip(CircleShape).background(palette.greenSoft), Alignment.Center) {
-                Icon(R.drawable.ic_plus, tint = palette.greenText)
+            Label(model.currentProject?.name ?: t("mobile.filter.all"), Modifier.weight(1f, fill = false), size = 17.sp, weight = FontWeight.SemiBold, maxLines = 1)
+            if (projects.size > 1) Icon(R.drawable.ic_chevron_down, size = 14.dp, tint = palette.muted)
+        }
+        DropdownMenu(open, { open = false }, containerColor = palette.bg) {
+            val choices = listOf(null to t("mobile.filter.all")) + projects.map { it.id to it.name }
+            choices.forEach { (id, name) ->
+                val waiting = id != null && model.rowsIn(id).any { it.group == TaskRow.Group.Attention }
+                DropdownMenuItem(
+                    {
+                        Column {
+                            Label(name, maxLines = 1)
+                            if (waiting) Label(t("mobile.filter.attention"), size = 13.sp, color = palette.muted)
+                        }
+                    },
+                    {
+                        open = false
+                        model.choose(id)
+                    },
+                    trailingIcon = { if (model.currentProject?.id == id) Icon(R.drawable.ic_check, size = 14.dp, tint = palette.text) },
+                )
             }
         }
     }
@@ -279,42 +296,6 @@ private fun SearchBar(query: String, change: (String) -> Unit, cancel: () -> Uni
             }
         }
         IconButton(R.drawable.ic_x, t("common.cancel"), onClick = cancel)
-    }
-}
-
-/** 一排项目标签：全部，然后是各个项目（和电脑侧边栏同样的顺序）；有任务在等你的项目带一个点。只有一个项目时不显示。 */
-@Composable
-private fun ProjectTabs() {
-    val model = LocalModel.current
-    val projects = model.projects
-    if (projects.size < 2) return
-    Row(
-        Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 2.dp),
-        Arrangement.spacedBy(8.dp),
-        Alignment.CenterVertically,
-    ) {
-        Chip(model.t("mobile.filter.all"), false, model.currentProject == null) { model.choose(null) }
-        for (p in projects) {
-            val waiting = model.rowsIn(p.id).any { it.group == TaskRow.Group.Attention }
-            Chip(p.name, waiting, model.currentProject?.id == p.id) { model.choose(p.id) }
-        }
-    }
-}
-
-@Composable
-private fun Chip(label: String, waiting: Boolean, selected: Boolean, onClick: () -> Unit) = Box(
-    Modifier.defaultMinSize(minHeight = 48.dp).clickable(role = Role.Button, onClick = onClick).semantics { this.selected = selected },
-    Alignment.Center,
-) {
-    val color = if (selected) palette.greenText else palette.muted
-    Row(
-        Modifier.defaultMinSize(minHeight = 32.dp).clip(RoundedCornerShape(16.dp)).background(if (selected) palette.greenSoft else palette.raised)
-            .padding(horizontal = 12.dp, vertical = 5.dp),
-        Arrangement.spacedBy(6.dp),
-        Alignment.CenterVertically,
-    ) {
-        Label(label, size = 14.sp, weight = FontWeight.Medium, color = color, maxLines = 1)
-        if (waiting) Box(Modifier.size(7.dp).clip(CircleShape).background(palette.wait))
     }
 }
 

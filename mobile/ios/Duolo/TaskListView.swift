@@ -1,7 +1,8 @@
 import DuoloKit
 import SwiftUI
 
-/// 首页：默认看全部项目的任务，按要处理、进行中、完成分组；顶上一排项目标签，点一下只看那个项目。
+/// 首页：默认看全部项目的任务，按要处理、进行中、完成分组；点标题下拉选只看哪个项目。头部黑白为主，
+/// 连着哪台电脑在左边菜单里看、切换。
 /// 等你拍板的事汇总在顶上一条；底部常驻和 Duolo Bot 说话的输入条。任务行左滑关闭，在等你选时右滑回答。
 struct TaskListView: View {
     struct NewTask: Identifiable {
@@ -50,7 +51,6 @@ struct TaskListView: View {
         NavigationStack(path: $path) {
             VStack(spacing: 0) {
                 if searching { searchBar } else { header }
-                projectTabs
                 LinkNotice()
                 if !searching { decisionBanner }
                 list
@@ -100,26 +100,49 @@ struct TaskListView: View {
                 Icon("three-bars").frame(width: 44, height: 44).contentShape(Rectangle())
             }
             .accessibilityLabel(t("mobile.menu.title"))
-            HStack(spacing: 8) {
-                Text(model.current?.name ?? "Duolo").font(.app(17, .semibold)).lineLimit(1)
-                Circle().fill(model.computerOnline ? Palette.green : Palette.dim).frame(width: 7, height: 7)
-            }
-            .padding(.leading, 4)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(model.current?.name ?? ""), \(t(model.computerOnline ? "mobile.online" : "mobile.offline"))")
+            projectPicker.padding(.leading, 4)
             Spacer(minLength: 8)
             IconButton(icon: "search", label: t("sidebar.search")) {
                 searching = true
                 searchFocused = true
             }
-            Button { newTask = NewTask() } label: {
-                Icon("plus").foregroundStyle(Palette.greenText).frame(width: 36, height: 36)
-                    .background(Palette.greenSoft, in: .circle).frame(width: 44, height: 44).contentShape(Rectangle())
-            }
-            .accessibilityLabel(t("sidebar.newTask"))
-            .disabled(model.defaultProject == nil)
+            IconButton(icon: "plus", label: t("sidebar.newTask")) { newTask = NewTask() }
+                .disabled(model.defaultProject == nil)
         }
+        .foregroundStyle(Palette.text)
         .padding(.horizontal, 6).padding(.top, 4)
+    }
+
+    /// 标题：全部或正在看的项目，有好几个项目时点了下拉选（和电脑侧边栏同样的顺序）；有任务在等你的项目下面写一行"等你"。
+    @ViewBuilder private var projectPicker: some View {
+        let t = model.t
+        let title = Text(model.currentProject?.name ?? t("mobile.filter.all")).font(.app(17, .semibold)).lineLimit(1)
+        if model.projects.count > 1 {
+            Menu {
+                pick(t("mobile.filter.all"), selected: model.currentProject == nil, waiting: false) { model.choose(project: nil) }
+                ForEach(model.projects) { project in
+                    let waiting = model.rows(in: project.id).contains { $0.group == .attention }
+                    pick(project.name, selected: model.currentProject?.id == project.id, waiting: waiting) { model.choose(project: project.id) }
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    title
+                    Icon("chevron-down", size: 14).foregroundStyle(Palette.muted)
+                }
+                .frame(minHeight: 44).contentShape(Rectangle())
+            }
+        } else {
+            title
+        }
+    }
+
+    private func pick(_ name: String, selected: Bool, waiting: Bool, action: @escaping () -> Void) -> some View {
+        // 系统菜单：第一个 Text 是名字，第二个是下面一行小字，图片放在右边。
+        Button(action: action) {
+            Text(name)
+            if waiting { Text(model.t("mobile.filter.attention")) }
+            if selected { Image(systemName: "checkmark") }
+        }
     }
 
     private var searchBar: some View {
@@ -137,40 +160,6 @@ struct TaskListView: View {
             .frame(minHeight: 44)
         }
         .padding(.horizontal, 16).padding(.top, 4)
-    }
-
-    /// 一排项目标签：全部，然后是各个项目（和电脑侧边栏同样的顺序）；有任务在等你的项目带一个点。
-    @ViewBuilder private var projectTabs: some View {
-        let projects = model.projects
-        if projects.count > 1 {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    tab(model.t("mobile.filter.all"), selected: model.currentProject == nil, waiting: false) { model.choose(project: nil) }
-                    ForEach(projects) { project in
-                        let waiting = model.rows(in: project.id).contains { $0.group == .attention }
-                        tab(project.name, selected: model.currentProject?.id == project.id, waiting: waiting) { model.choose(project: project.id) }
-                    }
-                }
-                .padding(.horizontal, 16)
-            }
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.vertical, 4)
-        }
-    }
-
-    private func tab(_ name: String, selected: Bool, waiting: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 6) {
-                Text(name).lineLimit(1)
-                if waiting { Circle().fill(Palette.wait).frame(width: 7, height: 7) }
-            }
-            .font(.app(14, .medium, relativeTo: .subheadline))
-            .padding(.horizontal, 12).frame(minHeight: 32)
-            .foregroundStyle(selected ? Palette.greenText : Palette.muted)
-            .background(selected ? Palette.greenSoft : Palette.raised, in: .capsule)
-            .frame(minHeight: 44).contentShape(Rectangle())
-        }
-        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private func heading(_ group: TaskRow.Group, _ count: Int) -> some View {

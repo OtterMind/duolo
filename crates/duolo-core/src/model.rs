@@ -258,6 +258,12 @@ pub struct Task {
     /// 照它找回已经建好的任务，不再建一个。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<String>,
+    /// 调度 bot 按哪份方案建的（见 [`crate::dispatch`]），侧边栏按它把同一个需求的任务放在一起。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan: Option<crate::dispatch::PlanId>,
+    /// 别的进程（命令行、调度 bot）要发给写代码的 Agent 的话，由桌面应用取出来发送（Agent 进程属于它）。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inbox: Vec<String>,
 }
 
 /// 任务来源的 GitHub issue：只记链接、编号和当时的标题，内容已经写进需求里。
@@ -606,6 +612,17 @@ pub struct State {
     /// 专门放"不针对哪个项目"的定时任务所建任务的项目（第一次用时在 `~/DuoloProjects/Automations` 建）。
     #[serde(default)]
     pub automations_project: Option<ProjectId>,
+    /// 调度 bot 的任务和它所在的项目（第一次打开时在 `~/DuoloProjects/Dispatch` 建）。
+    /// 这个项目不在侧边栏的项目列表里，bot 置顶显示。
+    #[serde(default)]
+    pub bot: Option<TaskId>,
+    #[serde(default)]
+    pub bot_project: Option<ProjectId>,
+    /// bot 拆出来的方案，新的在后。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub plans: Vec<crate::dispatch::Plan>,
+    #[serde(default = "State::first_task_id")]
+    pub next_plan_id: u64,
 }
 
 impl Default for State {
@@ -617,6 +634,10 @@ impl Default for State {
             automations: Vec::new(),
             next_automation_id: Self::first_task_id(),
             automations_project: None,
+            bot: None,
+            bot_project: None,
+            plans: Vec::new(),
+            next_plan_id: Self::first_task_id(),
         }
     }
 }
@@ -650,6 +671,19 @@ impl State {
 
     pub fn task(&self, id: TaskId) -> Option<&Task> {
         self.tasks.iter().find(|t| t.id == id)
+    }
+
+    pub fn plan(&self, id: crate::dispatch::PlanId) -> Option<&crate::dispatch::Plan> {
+        self.plans.iter().find(|p| p.id == id)
+    }
+
+    pub fn plan_mut(&mut self, id: crate::dispatch::PlanId) -> Option<&mut crate::dispatch::Plan> {
+        self.plans.iter_mut().find(|p| p.id == id)
+    }
+
+    /// 调度 bot 的任务，还在的话。
+    pub fn bot_task(&self) -> Option<&Task> {
+        self.bot.and_then(|id| self.task(id))
     }
 
     pub fn task_mut(&mut self, id: TaskId) -> Option<&mut Task> {

@@ -6,6 +6,7 @@
 pub mod account;
 pub mod config;
 pub mod database;
+pub mod dispatch;
 pub mod error;
 pub mod event;
 pub mod hook;
@@ -21,6 +22,7 @@ pub mod wire;
 
 pub use account::Account;
 pub use config::{AgentOverride, Config, VoiceConfig};
+pub use dispatch::{Plan, PlanId, PlanItem, PlanStatus};
 pub use error::UserError;
 pub use event::{screen_key, Command, CommandResult, EventKind, Speaker, TaskEvent};
 pub use i18n::{t, tf};

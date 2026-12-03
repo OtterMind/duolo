@@ -194,6 +194,8 @@ impl Engine {
             in_place: false,
             databases: Default::default(),
             origin: None,
+            plan: None,
+            inbox: Vec::new(),
         };
         Ok(NewTask { task, repo, like: Some(parent.worktree) })
     }

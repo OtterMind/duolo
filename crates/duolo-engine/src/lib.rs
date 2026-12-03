@@ -11,6 +11,7 @@ mod chat;
 mod conformance;
 mod database;
 mod diffs;
+pub mod dispatch;
 mod engine;
 mod env;
 mod events;

@@ -53,6 +53,14 @@ pub enum UserError {
     NoReview,
     #[error("the latest review has no item {item}")]
     FindingNotFound { item: u32 },
+    #[error("plan {plan} not found")]
+    PlanNotFound { plan: u64 },
+    #[error("plan {plan} was already approved or discarded")]
+    PlanDecided { plan: u64 },
+    #[error("plan item {item} needs a project or an existing task")]
+    PlanItemIncomplete { item: u32 },
+    #[error("this is the dispatch bot's own task")]
+    BotTask,
     #[error("the agent is not running")]
     AgentNotRunning,
     #[error("this agent cannot run in chat mode")]
@@ -176,6 +184,10 @@ impl UserError {
             Self::ReviewNotConfigured => "reviewNotConfigured",
             Self::NoReview => "noReview",
             Self::FindingNotFound { .. } => "findingNotFound",
+            Self::PlanNotFound { .. } => "planNotFound",
+            Self::PlanDecided { .. } => "planDecided",
+            Self::PlanItemIncomplete { .. } => "planItemIncomplete",
+            Self::BotTask => "botTask",
             Self::AgentNotRunning => "agentNotRunning",
             Self::ChatUnsupported => "chatUnsupported",
             Self::AccountNotFound => "accountNotFound",
@@ -252,8 +264,11 @@ impl UserError {
             Self::CommandNotFound { program } => {
                 params.insert("program", program.clone());
             }
-            Self::FindingNotFound { item } => {
+            Self::FindingNotFound { item } | Self::PlanItemIncomplete { item } => {
                 params.insert("item", item.to_string());
+            }
+            Self::PlanNotFound { plan } | Self::PlanDecided { plan } => {
+                params.insert("plan", plan.to_string());
             }
             Self::UnknownAgent { kind } => {
                 params.insert("kind", kind.clone());
@@ -353,6 +368,10 @@ mod tests {
             UserError::ReviewNotConfigured,
             UserError::NoReview,
             UserError::FindingNotFound { item: 1 },
+            UserError::PlanNotFound { plan: 1 },
+            UserError::PlanDecided { plan: 1 },
+            UserError::PlanItemIncomplete { item: 1 },
+            UserError::BotTask,
             UserError::AgentNotRunning,
             UserError::ChatUnsupported,
             UserError::AccountNotFound,

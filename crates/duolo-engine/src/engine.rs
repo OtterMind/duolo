@@ -657,6 +657,8 @@ impl Engine {
             in_place: false,
             databases: Default::default(),
             origin: opts.origin.clone(),
+            plan: None,
+            inbox: Vec::new(),
         };
         Ok(NewTask { task, repo, like: None })
     }
@@ -699,6 +701,8 @@ impl Engine {
             in_place: true,
             databases: Default::default(),
             origin: opts.origin.clone(),
+            plan: None,
+            inbox: Vec::new(),
         };
         Ok(NewTask { task, repo: folder, like: None })
     }
@@ -742,7 +746,8 @@ impl Engine {
     pub fn name_task(&mut self, id: TaskId, prompt: &str, branch: Option<&str>) -> Result<()> {
         let prompt = prompt.trim();
         let task = self.state.task(id).ok_or(UserError::TaskNotFound)?;
-        if prompt.is_empty() || !task.prompt.is_empty() {
+        // 调度 bot 的名字是固定的，说什么都不改。
+        if prompt.is_empty() || !task.prompt.is_empty() || self.state.bot == Some(id) {
             return Ok(());
         }
         let title = derive_title(prompt);
@@ -1320,6 +1325,10 @@ impl Engine {
              job is not about this project. For database access use `duolo db list` and `duolo db --help`. Only connections granted to this task are available. Manage automations with `duolo automation ls|run|pause|resume|rm <id>`; they run \
              while the Duolo app is open and the user sees them on its Automations page. See `duolo automation add --help`."
         ))
+        .map(|common| match self.state.bot == Some(task) {
+            true => format!("{common}\n\n{}", crate::dispatch::bot_instructions(&self.reply_language)),
+            false => common,
+        })
     }
 
     /// 交给 Agent 的 PATH：放 `duolo` 命令的目录在前，后面是 Duolo 自己找命令的目录（见 `process::search_path`）。

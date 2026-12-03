@@ -89,6 +89,11 @@ impl Paths {
         self.root.join("review")
     }
 
+    /// 桌面应用定时写下的各任务实时状态，给命令行（调度 bot 用的 `duolo status`）读，见 `duolo_engine::dispatch`。
+    pub fn live_file(&self) -> PathBuf {
+        self.root.join("live.json")
+    }
+
     /// 每个任务的事件流：`events/<任务编号>.jsonl`，一行一个事件。
     pub fn events(&self) -> PathBuf {
         self.root.join("events")

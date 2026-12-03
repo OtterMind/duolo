@@ -47,6 +47,13 @@ class WireContractTest {
                     assertEquals(listOf(true, false), o.plans[0].items.map { it.review })
                     assertEquals("Add GET /orders/export that streams CSV", o.plans[0].items[0].prompt)
                     assertEquals("Docs only", o.plans[0].items[1].reviewNote)
+                    val automations = o.plans[0].automations
+                    assertEquals(listOf(false, true), automations.map { it.remove })
+                    assertEquals("0 9 * * 1-5", automations[0].cron)
+                    assertEquals(2, automations[0].nextRuns.size)
+                    assertEquals(4L, automations[1].task)
+                    assertEquals("Nightly audit", o.tasks[1].automation)
+                    assertEquals(null, o.tasks[0].automation)
                     val review = o.tasks[1].review!!
                     assertEquals(2, review.round)
                     assertEquals("touches payments", review.reason)

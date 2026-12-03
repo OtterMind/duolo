@@ -313,6 +313,12 @@ object Times {
         }
     }
 
+    /** "12月4日 周四 09:00"：定时任务接下来运行的时间。 */
+    fun at(t: Localizer, ms: Long): String {
+        val pattern = android.text.format.DateFormat.getBestDateTimePattern(t.locale, "MMMdEEEHHmm")
+        return java.text.SimpleDateFormat(pattern, t.locale).format(java.util.Date(ms))
+    }
+
     /** "2 分钟"。 */
     fun lasting(t: Localizer, since: Long): String {
         val minutes = maxOf(1, (System.currentTimeMillis() - since) / 60_000)

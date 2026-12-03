@@ -86,6 +86,8 @@ data class PlanOverview(
     /** Unix 毫秒。 */
     val createdAt: Long = 0,
     val items: List<PlanItemOverview> = emptyList(),
+    /** 新建、删除的定时任务。 */
+    val automations: List<PlanAutomationOverview> = emptyList(),
     val agreement: String? = null,
     val conflicts: List<String> = emptyList(),
     val status: String = "proposed",
@@ -106,6 +108,23 @@ data class PlanItemOverview(
     val prompt: String? = null,
     /** 为什么（不）审阅，只在等批准时有。 */
     val reviewNote: String? = null,
+)
+
+/** 方案里的一个定时任务：新建，或者删除（`remove`，这时名字和时间表是它现在的）。 */
+@Serializable
+data class PlanAutomationOverview(
+    val remove: Boolean = false,
+    val name: String = "",
+    /** 5 段的 cron，按电脑的时区。 */
+    val cron: String = "",
+    val project: String? = null,
+    val task: Long? = null,
+    /** 接下来几次的时间（Unix 毫秒）。 */
+    val nextRuns: List<Long> = emptyList(),
+    /** 每次交给 Agent 的需求，只在等批准时有。 */
+    val prompt: String? = null,
+    /** 批准后建好的定时任务编号。 */
+    val created: Long? = null,
 )
 
 @Serializable
@@ -135,6 +154,8 @@ data class TaskOverview(
     val seq: Long = 0,
     /** 在等用户、可是电脑认不出要选什么时，终端底部的画面：照着它按键回答（[Command.PressKeys]）。 */
     val screen: String? = null,
+    /** 由哪个定时任务建的（定时任务的名字）。 */
+    val automation: String? = null,
 )
 
 @Serializable

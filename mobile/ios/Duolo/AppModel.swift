@@ -555,6 +555,12 @@ final class AppModel {
         return f.localizedString(for: min(date, .now), relativeTo: .now)
     }
 
+    /// "12月4日 周四 09:00"：定时任务接下来运行的时间。
+    func when(_ ms: Int64) -> String {
+        Date(timeIntervalSince1970: Double(ms) / 1000)
+            .formatted(.dateTime.month(.abbreviated).day().weekday(.abbreviated).hour().minute().locale(t.locale))
+    }
+
     func lasting(since ms: Int64) -> String {
         let f = DateComponentsFormatter()
         var calendar = Calendar.current

@@ -140,8 +140,10 @@ struct PlanCardView: View {
             HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(plan.title).font(.app(16, .semibold)).lineLimit(2)
-                    Text(approved ? t("plan.progress", ["done": "\(progress.done)", "n": "\(progress.rows.count)"]) : t("plan.count", ["n": "\(plan.items.count)"]))
-                        .font(.app(13, relativeTo: .footnote)).foregroundStyle(Palette.muted)
+                    if approved || !plan.items.isEmpty {
+                        Text(approved ? t("plan.progress", ["done": "\(progress.done)", "n": "\(progress.rows.count)"]) : t("plan.count", ["n": "\(plan.items.count)"]))
+                            .font(.app(13, relativeTo: .footnote)).foregroundStyle(Palette.muted)
+                    }
                 }
                 Spacer(minLength: 8)
                 let soft = proposed || progress.finished
@@ -224,6 +226,10 @@ struct PlanCardView: View {
                     .accessibilityAddTraits(canOpen ? .isButton : [])
                 }
             }
+            ForEach(Array(plan.automations.enumerated()), id: \.offset) { _, automation in
+                Palette.line.frame(height: 1)
+                PlanAutomationRow(automation: automation)
+            }
             if let agreement = plan.agreement {
                 PlanNote(icon: "link", title: t("plan.agreement"), text: agreement, warn: false)
             }
@@ -249,6 +255,43 @@ struct PlanCardView: View {
         }
         .background(Palette.raised, in: .rect(cornerRadius: 16))
         .opacity(plan.status == "discarded" ? 0.55 : 1)
+    }
+}
+
+/// 方案里的一个定时任务：新建的写清楚在哪里做、接下来几次的时间和每次的需求，批准前看得出时间表写得对不对。
+private struct PlanAutomationRow: View {
+    @Environment(AppModel.self) private var model
+    let automation: PlanAutomationOverview
+
+    var body: some View {
+        let t = model.t
+        let a = automation
+        HStack(alignment: .top, spacing: 10) {
+            Icon(a.remove ? "x" : "clock", size: 14).foregroundStyle(Palette.muted).padding(.top, 2)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("\(t(a.remove ? "plan.automationRemove" : "plan.automationAdd")) · \(a.name)").font(.app(15, .semibold)).lineLimit(2)
+                HStack(spacing: 8) {
+                    Text(a.task.map { t("plan.continues", ["id": "\($0)"]) } ?? a.project ?? t("automation.noProject"))
+                        .font(.app(12, .medium)).foregroundStyle(Palette.muted)
+                        .padding(.horizontal, 6).background(Palette.bg, in: .rect(cornerRadius: 6))
+                    Text(a.cron).font(.system(size: 12, design: .monospaced)).foregroundStyle(Palette.muted)
+                }
+                .lineLimit(1)
+                if !a.remove, !a.nextRuns.isEmpty {
+                    Text(t("automation.next", ["when": a.nextRuns.map(model.when).joined(separator: " · ")]))
+                        .font(.app(13, relativeTo: .footnote)).foregroundStyle(Palette.text)
+                }
+                if let prompt = a.prompt, !prompt.isEmpty {
+                    Text(prompt).font(.app(14, relativeTo: .subheadline)).foregroundStyle(Palette.text)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 10).padding(.vertical, 8).background(Palette.bg, in: .rect(cornerRadius: 8))
+                        .padding(.top, 4)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(14)
+        .accessibilityElement(children: .combine)
     }
 }
 

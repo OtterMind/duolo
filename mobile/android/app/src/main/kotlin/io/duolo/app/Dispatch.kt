@@ -52,6 +52,7 @@ import io.duolo.app.core.AgentOption
 import io.duolo.app.core.Command
 import io.duolo.app.core.Excerpt
 import io.duolo.app.core.FindingOverview
+import io.duolo.app.core.PlanAutomationOverview
 import io.duolo.app.core.PlanOverview
 import io.duolo.app.core.PlanProgress
 import io.duolo.app.core.ReviewOverview
@@ -184,10 +185,12 @@ fun PlanCard(plan: PlanOverview, open: (Long) -> Unit, revise: () -> Unit, say: 
         Row(Modifier.padding(start = 14.dp, top = 12.dp, bottom = 12.dp, end = 6.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
             Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
                 Label(plan.title, size = 16.sp, weight = FontWeight.SemiBold, maxLines = 2)
-                Label(
-                    if (approved) t("plan.progress", "done" to progress.done, "n" to progress.rows.size) else t("plan.count", "n" to plan.items.size),
-                    size = 13.sp, color = palette.muted,
-                )
+                if (approved || plan.items.isNotEmpty()) {
+                    Label(
+                        if (approved) t("plan.progress", "done" to progress.done, "n" to progress.rows.size) else t("plan.count", "n" to plan.items.size),
+                        size = 13.sp, color = palette.muted,
+                    )
+                }
             }
             val (status, soft) = when {
                 proposed -> "plan.statusProposed" to true
@@ -265,6 +268,10 @@ fun PlanCard(plan: PlanOverview, open: (Long) -> Unit, revise: () -> Unit, say: 
                 }
             }
         }
+        plan.automations.forEach {
+            HorizontalDivider(color = palette.line)
+            PlanAutomationRow(it)
+        }
         plan.agreement?.let { PlanNote(R.drawable.ic_link, t("plan.agreement"), it, warn = false) }
         plan.conflicts.forEach { PlanNote(R.drawable.ic_git_merge, t("plan.conflict"), it, warn = true) }
         if (proposed) {
@@ -280,6 +287,36 @@ fun PlanCard(plan: PlanOverview, open: (Long) -> Unit, revise: () -> Unit, say: 
             Row(Modifier.padding(14.dp), Arrangement.spacedBy(10.dp)) {
                 BigButton(t("plan.openPr"), Modifier.weight(1f), primary = false) { say(t("plan.askPr", "tasks" to left)) }
                 BigButton(t("plan.merge"), Modifier.weight(1f)) { say(t("plan.askMerge", "tasks" to left)) }
+            }
+        }
+    }
+}
+
+/** 方案里的一个定时任务：新建的写清楚在哪里做、接下来几次的时间和每次的需求，批准前看得出时间表写得对不对。 */
+@Composable
+private fun PlanAutomationRow(a: PlanAutomationOverview) {
+    val t = LocalModel.current.t
+    Row(Modifier.fillMaxWidth().padding(14.dp).semantics(mergeDescendants = true) {}, Arrangement.spacedBy(10.dp)) {
+        Icon(if (a.remove) R.drawable.ic_x else R.drawable.ic_clock, Modifier.padding(top = 2.dp), size = 14.dp, tint = palette.muted)
+        Column(Modifier.weight(1f), Arrangement.spacedBy(4.dp)) {
+            Label("${t(if (a.remove) "plan.automationRemove" else "plan.automationAdd")} · ${a.name}", size = 15.sp, weight = FontWeight.SemiBold, maxLines = 2)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Label(
+                    a.task?.let { t("plan.continues", "id" to it) } ?: a.project ?: t("automation.noProject"),
+                    Modifier.clip(RoundedCornerShape(6.dp)).background(palette.bg).padding(horizontal = 6.dp),
+                    size = 12.sp, color = palette.muted, weight = FontWeight.Medium, maxLines = 1,
+                )
+                Text(a.cron, color = palette.muted, fontSize = 12.sp, fontFamily = FontFamily.Monospace, maxLines = 1)
+            }
+            if (!a.remove && a.nextRuns.isNotEmpty()) {
+                Label(t("automation.next", "when" to a.nextRuns.joinToString(" · ") { Times.at(t, it) }), size = 13.sp)
+            }
+            a.prompt?.takeIf { it.isNotEmpty() }?.let {
+                Label(
+                    it, Modifier.padding(top = 4.dp).fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(palette.bg)
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    size = 14.sp,
+                )
             }
         }
     }

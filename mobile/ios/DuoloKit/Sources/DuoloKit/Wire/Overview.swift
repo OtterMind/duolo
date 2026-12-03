@@ -112,6 +112,8 @@ public struct PlanOverview: Codable, Hashable, Sendable, Identifiable {
     /// Unix 毫秒，按它插进和 bot 的对话。
     public var createdAt: Int64
     public var items: [PlanItemOverview]
+    /// 新建、删除的定时任务。
+    public var automations: [PlanAutomationOverview]
     public var agreement: String?
     public var conflicts: [String]
     /// `proposed`（等你批准）、`approved`、`discarded`。
@@ -123,6 +125,7 @@ public struct PlanOverview: Codable, Hashable, Sendable, Identifiable {
         title = try c.value(.title, or: "")
         createdAt = try c.value(.createdAt, or: 0)
         items = try c.value(.items, or: [])
+        automations = try c.value(.automations, or: [])
         agreement = try c.decodeIfPresent(String.self, forKey: .agreement)
         conflicts = try c.value(.conflicts, or: [])
         status = try c.value(.status, or: "proposed")
@@ -157,6 +160,34 @@ public struct PlanItemOverview: Codable, Hashable, Sendable {
         created = try c.decodeIfPresent(Int64.self, forKey: .created)
         prompt = try c.decodeIfPresent(String.self, forKey: .prompt)
         reviewNote = try c.decodeIfPresent(String.self, forKey: .reviewNote)
+    }
+}
+
+/// 方案里的一个定时任务：新建，或者删除（`remove`，这时名字和时间表是它现在的）。
+public struct PlanAutomationOverview: Codable, Hashable, Sendable {
+    public var remove: Bool
+    public var name: String
+    /// 5 段的 cron，按电脑的时区。
+    public var cron: String
+    public var project: String?
+    public var task: Int64?
+    /// 接下来几次的时间（Unix 毫秒）。
+    public var nextRuns: [Int64]
+    /// 每次交给 Agent 的需求，只在等批准时有。
+    public var prompt: String?
+    /// 批准后建好的定时任务编号。
+    public var created: Int64?
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        remove = try c.value(.remove, or: false)
+        name = try c.value(.name, or: "")
+        cron = try c.value(.cron, or: "")
+        project = try c.decodeIfPresent(String.self, forKey: .project)
+        task = try c.decodeIfPresent(Int64.self, forKey: .task)
+        nextRuns = try c.value(.nextRuns, or: [])
+        prompt = try c.decodeIfPresent(String.self, forKey: .prompt)
+        created = try c.decodeIfPresent(Int64.self, forKey: .created)
     }
 }
 
@@ -195,6 +226,8 @@ public struct TaskOverview: Codable, Hashable, Sendable, Identifiable {
     public var seq: Int64
     /// 在等用户、可是电脑认不出要选什么时，终端底部的画面：照着它按键回答（`Command.pressKeys`）。
     public var screen: String?
+    /// 由哪个定时任务建的（定时任务的名字）。
+    public var automation: String?
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -217,6 +250,7 @@ public struct TaskOverview: Codable, Hashable, Sendable, Identifiable {
         diff = try c.decodeIfPresent(DiffOverview.self, forKey: .diff)
         seq = try c.value(.seq, or: 0)
         screen = try c.decodeIfPresent(String.self, forKey: .screen)
+        automation = try c.decodeIfPresent(String.self, forKey: .automation)
     }
 }
 

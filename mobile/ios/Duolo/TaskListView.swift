@@ -309,6 +309,10 @@ struct TaskRowView: View {
                 HStack(spacing: 6) {
                     AgentMark(agent: row.task.writer, size: 15)
                     Text(model.title(row.task)).font(.app(16, .semibold)).lineLimit(1)
+                    // 定时任务建的：名字后面一个时钟。
+                    if row.task.automation != nil {
+                        Icon("clock", size: 13).foregroundStyle(Palette.muted).accessibilityLabel(model.t("automation.taskTag"))
+                    }
                     if !tag.isEmpty { RepoTag(name: tag) }
                 }
                 HStack(spacing: 6) {

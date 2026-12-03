@@ -48,6 +48,9 @@ extension JSONValue {
             case .overview(let o) where o.bot != nil:
                 #expect(o.bot == 1 && o.plans[0].status == "proposed" && o.plans[0].items.count == 2 && !o.plans[0].items[1].review)
                 #expect(o.plans[0].items[0].prompt == "Add GET /orders/export that streams CSV" && o.plans[0].items[1].reviewNote == "Docs only")
+                let automations = o.plans[0].automations
+                #expect(automations.map(\.remove) == [false, true] && automations[0].cron == "0 9 * * 1-5" && automations[0].nextRuns.count == 2)
+                #expect(automations[1].task == 4 && automations[1].prompt == nil && o.tasks[1].automation == "Nightly audit" && o.tasks[0].automation == nil)
                 let review = o.tasks[1].review!
                 #expect(review.round == 2 && review.reviewer == "codex" && review.reason == "touches payments")
                 #expect(review.findings.map(\.awaitsYou) == [false, true, false] && review.findings[0].location == "src/order.rs:42")

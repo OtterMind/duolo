@@ -170,6 +170,8 @@ interface Task {
     findings?: Finding[];
   };
   diff?: { files: number; insertions: number; deletions: number };
+  /** 由哪个定时任务建的（定时任务的名字）。 */
+  automation?: string;
   events: Event[];
 }
 
@@ -198,11 +200,23 @@ interface PlanItem {
   prompt: string;
   reviewNote: string | null;
 }
+/** 方案里的定时任务，和 wire.rs 的 PlanAutomationOverview 一样；需求只在等批准时发给手机。 */
+interface PlanAutomation {
+  remove: boolean;
+  name: string;
+  cron: string;
+  project: string | null;
+  task: number | null;
+  nextRuns: number[];
+  prompt: string;
+  created: number | null;
+}
 interface Plan {
   id: number;
   title: string;
   createdAt: number;
   items: PlanItem[];
+  automations: PlanAutomation[];
   agreement: string | null;
   conflicts: string[];
   status: string;
@@ -318,6 +332,11 @@ function seed() {
   say(search, "agent", "Matching words are highlighted.", now - 20 * minute);
   status(search, "idle", now - 20 * minute);
 
+  const audit = addTask("shop", "Dependency audit · 12-03 09:00", "duolo/audit", 60 * minute);
+  audit.automation = "Dependency audit";
+  say(audit, "agent", "No known vulnerabilities. 3 packages have minor updates.", now - 50 * minute);
+  status(audit, "idle", now - 50 * minute);
+
   // 第二轮审阅：一条改了、一条它说不改等你决定、一条你已经同意不改。
   deps.review = {
     ...deps.review!,
@@ -377,11 +396,30 @@ function propose(bot: Task) {
         prompt: "Add exportOrders() to the client that calls GET /orders/export and saves the file.", reviewNote: "Small wrapper, no review needed",
       },
     ],
+    automations: [
+      {
+        remove: false, name: "Export smoke test", cron: "0 9 * * 1-5", project: "shop", task: null, created: null,
+        nextRuns: nextNine(3),
+        prompt: "Call GET /orders/export on staging and check the CSV has a header and at least one row. Report attention if not.",
+      },
+    ],
     agreement: "GET /orders/export → text/csv; header id,total,createdAt",
     conflicts: ["Both change src/api.ts with #3; the one merged later resolves it"],
     status: "proposed",
   });
   broadcast(overview());
+}
+
+/** 接下来 `n` 个工作日早上 9 点（Unix 毫秒），给方案里的定时任务用。 */
+function nextNine(n: number): number[] {
+  const runs: number[] = [];
+  const at = new Date();
+  at.setHours(9, 0, 0, 0);
+  while (runs.length < n) {
+    if (at.getTime() > Date.now() && at.getDay() !== 0 && at.getDay() !== 6) runs.push(at.getTime());
+    at.setDate(at.getDate() + 1);
+  }
+  return runs;
 }
 
 /** 批准：第一项（要审）停下来问你要不要跑测试，第二项（不审）直接做完。 */
@@ -432,6 +470,7 @@ function overview() {
         prompt: p.status === "proposed" ? prompt : null,
         reviewNote: p.status === "proposed" ? reviewNote : null,
       })),
+      automations: p.automations.map((a) => ({ ...a, prompt: p.status === "proposed" ? a.prompt : null })),
     })),
   };
 }

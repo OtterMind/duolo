@@ -331,6 +331,10 @@ private fun TaskRowView(row: TaskRow, showProject: Boolean, onClick: () -> Unit)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     AgentMark(row.task.writer, 15.dp)
                     Label(model.title(row.task), Modifier.weight(1f, fill = false), weight = FontWeight.SemiBold, maxLines = 1)
+                    // 定时任务建的：名字后面一个时钟。
+                    if (row.task.automation != null) {
+                        Icon(R.drawable.ic_clock, Modifier.semantics { contentDescription = t("automation.taskTag") }, size = 13.dp, tint = palette.muted)
+                    }
                     if (tag.isNotEmpty()) RepoTag(tag)
                 }
                 val second = buildAnnotatedString {

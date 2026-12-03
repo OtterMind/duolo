@@ -8,10 +8,10 @@ use std::time::Duration;
 use anyhow::Result;
 use clap::Subcommand;
 use duolo_core::{t, tf, Paths, UserError};
-use duolo_plugin_api::{check, Checked, Execution, Problem};
+use duolo_plugin_api::{check, Execution, Problem};
 use duolo_plugin_host::gate::describe;
 use duolo_plugin_host::log::PluginLog;
-use duolo_plugin_host::registry::folders;
+use duolo_plugin_host::registry::Origin;
 use duolo_plugin_host::{state, Consent, Plugin, Registry};
 
 use crate::{pad, Plain};
@@ -74,7 +74,10 @@ pub(crate) fn help(cmd: clap::Command) -> clap::Command {
 pub(crate) fn run(paths: &Paths, cwd: &Path, cmd: PluginCmd) -> Result<()> {
     match cmd {
         PluginCmd::New { id, template } => scaffold(cwd, &id, template),
-        PluginCmd::Ls => list(&paths.plugins()),
+        PluginCmd::Ls => {
+            list(&Registry::load(paths));
+            Ok(())
+        }
         PluginCmd::Check { dir } => check_one(&cwd.join(dir)),
         PluginCmd::Enable { id, yes } => enable(paths, &id, yes),
         PluginCmd::Disable { id } => {
@@ -129,27 +132,28 @@ fn scaffold(cwd: &Path, id: &str, template: Template) -> Result<()> {
     check_one(&dir)
 }
 
-fn list(dir: &Path) -> Result<()> {
-    let plugins: Vec<(PathBuf, Checked)> = folders(dir).into_iter().map(|p| (p.clone(), check(&p, true))).collect();
-    if plugins.is_empty() {
-        println!("{}", tf("plugin.lsEmpty", &[("dir", &dir.display())]));
-        return Ok(());
-    }
-    let width = plugins.iter().map(|(p, _)| name(p).len()).max().unwrap_or(0) + 2;
-    for (path, checked) in &plugins {
+fn list(registry: &Registry) {
+    let width = registry.iter().map(|p| p.id().len()).max().unwrap_or(0) + 2;
+    for plugin in registry.iter() {
         let (version, execution) =
-            checked.manifest.as_ref().map(|m| (m.version.as_str(), m.execution.name())).unwrap_or(("-", "-"));
-        let status = if checked.problems.is_empty() {
+            plugin.manifest.as_ref().map(|m| (m.version.as_str(), m.execution.name())).unwrap_or(("-", "-"));
+        let origin = t(match plugin.origin {
+            Origin::Builtin => "plugin.origin.builtin",
+            Origin::User => "plugin.origin.user",
+            Origin::Dev => "plugin.origin.dev",
+        });
+        let status = if !plugin.problems.is_empty() {
+            tf("plugin.statusProblems", &[("count", &plugin.problems.len())])
+        } else if registry.enabled(plugin) {
             t("plugin.statusOk")
         } else {
-            tf("plugin.statusProblems", &[("count", &checked.problems.len())])
+            t("plugin.statusOff")
         };
-        println!("{}{}{}{status}", pad(&name(path), width), pad(version, 10), pad(execution, 9));
-        for problem in &checked.problems {
+        println!("{}{}{}{origin}  {status}", pad(&plugin.id(), width), pad(version, 10), pad(execution, 9));
+        for problem in &plugin.problems {
             println!("  {}", line(problem));
         }
     }
-    Ok(())
 }
 
 fn check_one(dir: &Path) -> Result<()> {
@@ -292,11 +296,6 @@ fn dev(paths: &Paths, dir: &Path, remove: bool) -> Result<()> {
     let log = PluginLog::new(&paths.plugin_data().join(&manifest.id));
     follow_log(&log, log.tail(1000));
     Ok(())
-}
-
-/// The folder name, which is the plugin id when it is installed correctly.
-fn name(path: &Path) -> String {
-    path.file_name().unwrap_or_default().to_string_lossy().into_owned()
 }
 
 pub(crate) fn line(problem: &Problem) -> String {

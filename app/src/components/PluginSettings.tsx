@@ -38,7 +38,7 @@ export function PluginSettings({ onError }: { onError(err: unknown): void }) {
   };
 
   if (!view) return null;
-  const visible = view.plugins.filter((p) => p.origin !== "builtin" || !p.ok);
+  const { plugins } = view;
   return (
     <>
       {view.node?.state === "downloading" && <p role="status" className="settings-hint">{t("plugin.node.downloading", {
@@ -48,10 +48,10 @@ export function PluginSettings({ onError }: { onError(err: unknown): void }) {
         {view.node.error} <button className="btn small" onClick={() => void api.pluginInstallNode().then(load, onError)}>{t("plugin.node.retry")}</button>
       </p>}
       {view.safe && <p className="settings-note plugin-safe">{t("plugin.safeMode")}</p>}
-      {visible.length === 0 && <p className="settings-hint">{t("plugin.empty", { dir: view.dir })}</p>}
-      {visible.length > 0 && (
+      {plugins.length === 0 && <p className="settings-hint">{t("plugin.empty", { dir: view.dir })}</p>}
+      {plugins.length > 0 && (
         <div className="settings-card">
-          {visible.map((plugin) => (
+          {plugins.map((plugin) => (
             <PluginRow
               key={`${plugin.origin}:${plugin.id}:${plugin.dir ?? ""}`}
               plugin={plugin}
@@ -112,17 +112,15 @@ function PluginRow({
             </span>
           </span>
         </button>
-        {plugin.origin !== "builtin" && (
-          <input
-            type="checkbox"
-            className="switch"
-            title={t("plugin.toggle")}
-            aria-label={t("plugin.toggle")}
-            checked={plugin.enabled}
-            disabled={!plugin.ok}
-            onChange={(e) => onToggle(e.target.checked)}
-          />
-        )}
+        <input
+          type="checkbox"
+          className="switch"
+          title={t("plugin.toggle")}
+          aria-label={t("plugin.toggle")}
+          checked={plugin.enabled}
+          disabled={!plugin.ok}
+          onChange={(e) => onToggle(e.target.checked)}
+        />
       </div>
       {open && <PluginDetails plugin={plugin} onError={onError} />}
     </div>

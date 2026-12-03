@@ -190,7 +190,11 @@ impl Choice {
             theme => (theme, DEFAULT_DARK),
         };
         let find = |id: &str| available.iter().find(|t| t.id == id);
-        find(wanted).or_else(|| find(fallback))
+        let base = if fallback == DEFAULT_LIGHT { Base::Light } else { Base::Dark };
+        find(wanted)
+            .or_else(|| find(fallback))
+            .or_else(|| available.iter().find(|t| t.base == base))
+            .or_else(|| available.first())
     }
 }
 
@@ -308,6 +312,21 @@ mod tests {
         let mut state = PluginState::default();
         state.plugins.insert("acme.sakura".into(), StateEntry { enabled: Some(false), ..Default::default() });
         assert_eq!(themes(&registry(dir.path(), state)).len(), 2);
+    }
+
+    #[test]
+    fn disabled_builtins_stay_listed_but_offer_no_theme() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = duolo_core::Paths::at(tmp.path());
+        for id in ["duolo.theme-dark", "duolo.theme-light"] {
+            crate::state::set_enabled(&paths.plugin_state_file(), id, false).unwrap();
+        }
+        let registry = Registry::load(&paths);
+        assert_eq!(registry.iter().count(), 2);
+        assert!(themes(&registry).is_empty());
+        crate::state::set_enabled(&paths.plugin_state_file(), "duolo.theme-light", true).unwrap();
+        let available = themes(&Registry::load(&paths));
+        assert_eq!(Choice::from_settings(&Settings::default()).pick(true, &available).unwrap().id, DEFAULT_LIGHT);
     }
 
     #[test]

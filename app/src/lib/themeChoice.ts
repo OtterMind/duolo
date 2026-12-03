@@ -12,5 +12,7 @@ export const DEFAULT_LIGHT = "duolo.theme-light/light";
 export function pickTheme(a: Pick<Appearance, "themes" | "theme" | "themeLight" | "themeDark">, systemDark: boolean) {
   const [wanted, fallback] =
     a.theme === AUTO ? (systemDark ? [a.themeDark, DEFAULT_DARK] : [a.themeLight, DEFAULT_LIGHT]) : [a.theme, DEFAULT_DARK];
-  return a.themes.find((t) => t.id === wanted) ?? a.themes.find((t) => t.id === fallback);
+  const base = fallback === DEFAULT_LIGHT ? "light" : "dark";
+  return a.themes.find((t) => t.id === wanted) ?? a.themes.find((t) => t.id === fallback)
+    ?? a.themes.find((t) => t.base === base) ?? a.themes[0];
 }

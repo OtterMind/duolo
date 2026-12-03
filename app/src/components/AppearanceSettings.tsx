@@ -14,8 +14,9 @@ import {
   endPreview,
   currentAppearance,
   onAppearanceChange,
+  pickTheme,
   previewTheme,
-  reloadAppearance,
+  loadAppearance,
   saveAppearance,
   saveSound,
   shownTheme,
@@ -25,15 +26,17 @@ const PREVIEW_SECONDS = 30;
 
 export function AppearanceSettings({ onError }: { onError(err: unknown): void }) {
   const { t } = useI18n();
-  const [appearance, setAppearance] = useState<Appearance | null>(null);
+  const [appearance, setAppearance] = useState<Appearance | null>(currentAppearance);
   const [shown, setShown] = useState(shownTheme()?.id);
   const [preview, setPreview] = useState<{ theme: ThemeView; left: number } | null>(null);
 
   useEffect(() => {
-    reloadAppearance().then(setAppearance, onError);
+    void loadAppearance().catch(onError);
     const off = onAppearanceChange(() => {
       setShown(shownTheme()?.id);
-      setAppearance(currentAppearance());
+      const next = currentAppearance();
+      setAppearance(next);
+      setPreview((p) => p && next?.themes.some((x) => x.id === p.theme.id) ? p : null);
     });
     // Closing settings during a preview switches back.
     return () => {
@@ -98,31 +101,33 @@ export function AppearanceSettings({ onError }: { onError(err: unknown): void })
           </button>
         </div>
       )}
-      <div className="settings-card">
-        <label className="settings-row">
-          <span className="grow">{t("appearance.theme")}</span>
-          <select value={theme} onChange={(e) => save({ theme: e.target.value })}>
-            <option value={AUTO}>{t("appearance.matchSystem")}</option>
-            {options(themes)}
-          </select>
-        </label>
-        {theme === AUTO && (
-          <>
-            <label className="settings-row">
-              <span className="grow">{t("appearance.lightMode")}</span>
-              <select value={themeLight} onChange={(e) => save({ themeLight: e.target.value })}>
-                {options(themes)}
-              </select>
-            </label>
-            <label className="settings-row">
-              <span className="grow">{t("appearance.darkMode")}</span>
-              <select value={themeDark} onChange={(e) => save({ themeDark: e.target.value })}>
-                {options(themes)}
-              </select>
-            </label>
-          </>
-        )}
-      </div>
+      {themes.length === 0 ? <p className="settings-hint">{t("appearance.noThemes")}</p> : (
+        <div className="settings-card">
+          <label className="settings-row">
+            <span className="grow">{t("appearance.theme")}</span>
+            <select value={theme === AUTO ? AUTO : pickTheme(appearance, false)?.id} onChange={(e) => save({ theme: e.target.value })}>
+              <option value={AUTO}>{t("appearance.matchSystem")}</option>
+              {options(themes)}
+            </select>
+          </label>
+          {theme === AUTO && (
+            <>
+              <label className="settings-row">
+                <span className="grow">{t("appearance.lightMode")}</span>
+                <select value={pickTheme(appearance, false)?.id} onChange={(e) => save({ themeLight: e.target.value })}>
+                  {options(themes)}
+                </select>
+              </label>
+              <label className="settings-row">
+                <span className="grow">{t("appearance.darkMode")}</span>
+                <select value={pickTheme(appearance, true)?.id} onChange={(e) => save({ themeDark: e.target.value })}>
+                  {options(themes)}
+                </select>
+              </label>
+            </>
+          )}
+        </div>
+      )}
 
       <div className="settings-group-title">{t("appearance.sounds")}</div>
       <div className="settings-card">
@@ -166,7 +171,7 @@ export function AppearanceSettings({ onError }: { onError(err: unknown): void })
         </label>
       </div>
 
-      <div className="settings-group-title">{t("appearance.themes")}</div>
+      {themes.length > 0 && <div className="settings-group-title">{t("appearance.themes")}</div>}
       <div className="theme-grid">
         {themes.map((x) => (
           <button

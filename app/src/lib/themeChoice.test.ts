@@ -26,6 +26,12 @@ describe("pickTheme", () => {
     expect(pickTheme(choice("removed/x"), false)?.id).toBe(DEFAULT_DARK);
   });
 
+  it("uses an enabled theme when the built-in fallback is off", () => {
+    const enabled = [themes[2]];
+    expect(pickTheme({ ...choice(DEFAULT_DARK), themes: enabled }, true)).toBe(enabled[0]);
+    expect(pickTheme({ ...choice(AUTO), themes: enabled }, false)).toBe(enabled[0]);
+  });
+
   it("returns nothing when there are no themes at all", () => {
     expect(pickTheme({ ...choice(AUTO), themes: [] }, true)).toBeUndefined();
   });

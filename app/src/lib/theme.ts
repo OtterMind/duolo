@@ -11,6 +11,8 @@ export { AUTO, DEFAULT_DARK, DEFAULT_LIGHT, pickTheme } from "./themeChoice";
 
 let appearance: Appearance | null = null;
 let preview: ThemeView | null = null;
+let appliedVars: Record<string, string> = {};
+let appearanceRequest = 0;
 const listeners = new Set<() => void>();
 const media = window.matchMedia("(prefers-color-scheme: dark)");
 
@@ -25,27 +27,29 @@ export function currentAppearance() {
 
 function apply() {
   const theme = shownTheme();
-  if (theme) {
-    const root = document.documentElement;
-    for (const [name, value] of Object.entries(theme.vars)) root.style.setProperty(`--${name}`, value);
-    root.style.colorScheme = theme.base;
-    refreshTerminalColors();
+  const root = document.documentElement;
+  const vars = theme?.vars ?? {};
+  for (const name of Object.keys(appliedVars)) {
+    if (!(name in vars)) root.style.removeProperty(`--${name}`);
   }
+  for (const [name, value] of Object.entries(vars)) root.style.setProperty(`--${name}`, value);
+  appliedVars = vars;
+  root.style.colorScheme = theme?.base ?? "";
+  refreshTerminalColors();
   listeners.forEach((listener) => listener());
 }
 
 /** Loads the themes and applies the chosen one. Call before the first render so the app doesn't flash. */
 export async function loadAppearance() {
-  appearance = await api.appearance();
-  apply();
+  const request = ++appearanceRequest;
+  const next = await api.appearance();
+  if (request === appearanceRequest) {
+    appearance = next;
+    if (preview) preview = next.themes.find((t) => t.id === preview?.id) ?? null;
+    apply();
+  }
 }
 media.addEventListener("change", () => appearance?.theme === AUTO && apply());
-
-/** Reads the themes again (a plugin may have been added) and applies the choice. */
-export async function reloadAppearance() {
-  await loadAppearance();
-  return appearance!;
-}
 
 /** Shows a theme without saving it, until `keepPreview` or `endPreview`. */
 export function previewTheme(theme: ThemeView) {

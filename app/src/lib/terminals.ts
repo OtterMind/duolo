@@ -12,40 +12,52 @@ import { agentKey, api, type AgentRef } from "./api";
 import { isMac } from "./platform";
 import { onTerminalFontSizeChange, terminalFontSize } from "./terminalFont";
 
-export const THEME: ITheme = {
-  // 背景透明，由外层元素提供底色，这样输入块可以垫在文字下面。
-  background: "rgba(0, 0, 0, 0)",
-  foreground: "#d6d6d6",
-  cursor: "#d6d6d6",
-  cursorAccent: "#161616",
-  selectionBackground: "#3a3a3a",
-  scrollbarSliderBackground: "#333333",
-  scrollbarSliderHoverBackground: "#444444",
-  scrollbarSliderActiveBackground: "#4d4d4d",
-  black: "#1e1e1e",
-  red: "#e0716c",
-  green: "#8fc286",
-  yellow: "#d9b45f",
-  blue: "#7aa2d6",
-  magenta: "#c493d1",
-  cyan: "#71bcbc",
-  white: "#d6d6d6",
-  brightBlack: "#6b6b6b",
-  brightRed: "#ec8a85",
-  brightGreen: "#a6d49d",
-  brightYellow: "#e6c57a",
-  brightBlue: "#94b8e6",
-  brightMagenta: "#d4aade",
-  brightCyan: "#8dd0d0",
-  brightWhite: "#f2f2f2",
-};
+/** Reads a color variable from the `:root` block in styles.css (themes will change it). */
+export function cssColor(name: string) {
+  return getComputedStyle(document.documentElement).getPropertyValue(`--${name}`).trim();
+}
+
+/** Which color variable each xterm theme entry comes from. */
+const TERMINAL_COLORS: [keyof ITheme, string][] = [
+  ["foreground", "term-fg"],
+  ["cursor", "term-cursor"],
+  ["cursorAccent", "term-cursor-accent"],
+  ["selectionBackground", "term-selection"],
+  ["scrollbarSliderBackground", "term-scrollbar"],
+  ["scrollbarSliderHoverBackground", "term-scrollbar-hover"],
+  ["scrollbarSliderActiveBackground", "term-scrollbar-active"],
+  ["black", "term-black"],
+  ["red", "term-red"],
+  ["green", "term-green"],
+  ["yellow", "term-yellow"],
+  ["blue", "term-blue"],
+  ["magenta", "term-magenta"],
+  ["cyan", "term-cyan"],
+  ["white", "term-white"],
+  ["brightBlack", "term-bright-black"],
+  ["brightRed", "term-bright-red"],
+  ["brightGreen", "term-bright-green"],
+  ["brightYellow", "term-bright-yellow"],
+  ["brightBlue", "term-bright-blue"],
+  ["brightMagenta", "term-bright-magenta"],
+  ["brightCyan", "term-bright-cyan"],
+  ["brightWhite", "term-bright-white"],
+];
+
+/** The terminal colors, read from the `--term-*` variables. */
+export function terminalTheme(): ITheme {
+  const theme: ITheme = {
+    // Transparent: the surrounding element paints the background, so the input block can sit under the text.
+    background: "rgba(0, 0, 0, 0)", // fixed: transparent, not a color
+  };
+  for (const [key, name] of TERMINAL_COLORS) (theme as Record<string, string>)[key] = cssColor(name);
+  return theme;
+}
 
 /** 终端字体：和 Warp 一样默认用 Hack；中文等字形回退到系统字体。 */
 export const FONT_FAMILY =
   'Hack, "SF Mono", Menlo, "Cascadia Mono", Consolas, "DejaVu Sans Mono", "PingFang SC", "Hiragino Sans", "Apple SD Gothic Neo", "Microsoft YaHei", "Noto Sans CJK SC", monospace';
 
-/** 输入框底色：比终端背景浅一档，参考 Warp 的输入区。 */
-const INPUT_BG = "#232323";
 /** 输入块在输入行上下留出的内边距（像素），参考 Warp。要大于半行，才能盖住被隐藏的横线。 */
 const INPUT_PAD_Y = 12;
 /** 只在光标上下这么多行里找输入框的分隔线。 */
@@ -200,7 +212,7 @@ function create(ref: AgentRef): Entry {
     scrollback: 10000,
     allowProposedApi: true,
     macOptionClickForcesSelection: true,
-    theme: THEME,
+    theme: terminalTheme(),
   });
   const fit = new FitAddon();
   term.loadAddon(fit);
@@ -442,12 +454,14 @@ function paintInputBlock(entry: Entry) {
     const decoration = marker && term.registerDecoration({ marker, ...options });
     if (decoration) entry.input.decorations.push(decoration);
   };
-  // 横线染成输入块的颜色藏起来。
-  add(top, { width: term.cols, foregroundColor: INPUT_BG });
-  add(bottom, { width: term.cols, foregroundColor: INPUT_BG });
+  // The input box color (`--input`), one step lighter than the terminal, like Warp's input area.
+  // The rule lines are painted in it to hide them.
+  const inputBg = cssColor("input");
+  add(top, { width: term.cols, foregroundColor: inputBg });
+  add(bottom, { width: term.cols, foregroundColor: inputBg });
   // 中间的行铺上同样的底色，透明背景上的字形渲染才不会带出黑底。只铺默认背景的格子：装饰的底色会盖掉格子
   // 自己的背景色，Claude Code 选择题上的标签（蓝底黑字）就只剩黑字了。
-  runs.forEach((row, i) => row.forEach(([x, width]) => add(top + 1 + i, { x, width, backgroundColor: INPUT_BG })));
+  runs.forEach((row, i) => row.forEach(([x, width]) => add(top + 1 + i, { x, width, backgroundColor: inputBg })));
 }
 
 /** 一行里用默认背景的几段（开始的列、列数）。有自己背景色的格子、反色显示的格子不算。 */

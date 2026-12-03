@@ -8,7 +8,7 @@ import { useT } from "../i18n";
 import { api, type Check, type SetupStep } from "../lib/api";
 import { agentOptions, firstSetupStep, type AgentOption } from "../lib/agents";
 import { notifySetupReady } from "../lib/setup";
-import { FONT_FAMILY, THEME } from "../lib/terminals";
+import { FONT_FAMILY, terminalTheme } from "../lib/terminals";
 import { AgentIcon } from "./AgentIcon";
 
 type Phase = { kind: "running" } | { kind: "done" } | { kind: "failed"; why: string };
@@ -67,7 +67,7 @@ export function SetupDialog({
       cursorStyle: "bar",
       allowTransparency: true,
       scrollback: 2000,
-      theme: THEME,
+      theme: terminalTheme(),
     });
     const fit = new FitAddon();
     term.loadAddon(fit);

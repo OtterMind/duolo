@@ -670,6 +670,16 @@ pub fn cancel_review(state: State<'_, AppState>, task: u64) {
     state.engine().cancel_review(TaskId(task));
 }
 
+/// 你对审阅里一条"不改"的决定：`accepted` 同意不改，`must_fix` 还是要改。
+#[tauri::command]
+pub fn decide_finding(state: State<'_, AppState>, task: u64, item: u32, decision: String) -> Res<()> {
+    let decision = match decision.as_str() {
+        "accepted" => duolo_core::Decision::Accepted,
+        _ => duolo_core::Decision::MustFix,
+    };
+    Ok(state.engine().decide_finding(TaskId(task), item, decision)?)
+}
+
 /// 订阅 Agent 的原始输出：先重放已有输出，之后实时推送。
 #[tauri::command]
 pub fn attach(state: State<'_, AppState>, task: u64, agent: u32, on_data: Channel<InvokeResponseBody>) -> Res<()> {

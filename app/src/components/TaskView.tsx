@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  Check,
   ChevronDown,
+  ChevronRight,
+  CircleSlash,
   Database,
   CircleDot,
   Columns2,
@@ -18,11 +21,11 @@ import {
 } from "lucide-react";
 
 import { onTerminalFontSizeChange } from "../lib/terminalFont";
-import { errorMessage, useT } from "../i18n";
+import { errorMessage, useT, type MessageKey } from "../i18n";
 
-import { api, type Agent, type Diff, type Permission, type Surface, type Task } from "../lib/api";
+import { api, type Agent, type Diff, type Finding, type Permission, type Review, type Surface, type Task } from "../lib/api";
 import type { AgentOption } from "../lib/agents";
-import { elapsed, isLive, writerOf } from "../lib/format";
+import { awaitingYou, elapsed, isLive, unanswered, writerOf } from "../lib/format";
 import * as terminals from "../lib/terminals";
 import type { Voice, VoiceTarget } from "../lib/voice";
 import { ChangesPanel } from "./ChangesPanel";
@@ -103,12 +106,28 @@ export function TaskView(props: Props) {
     onReviewOpenChange(true);
     api.startReview(task.id, reviewer).catch(onError);
   };
+  /** 把审阅交回写代码的 Agent：有逐条问题时只交还要它处理的，并告诉它怎么逐条回应。 */
   const sendReview = () => {
-    if (!task.review) return;
-    const text = `${t("review.handoff", { agent: task.reviewer.name })}\n\n${task.review.output}`;
+    const review = task.review;
+    if (!review) return;
+    const agent = review.reviewer?.name ?? task.reviewer.name;
+    const todo = review.findings.filter(unanswered);
+    const text =
+      todo.length > 0
+        ? `${t("review.handoffItems", { agent })}\n\n${todo.map(findingLine).join("\n")}`
+        : `${t("review.handoff", { agent })}\n\n${review.output}`;
     api.sendText(ref, text, true).catch(onError);
     onReviewOpenChange(false);
     focusTerminal();
+  };
+  /** 它说不改的那条，你的决定；还是要改时交回给它。 */
+  const decide = (f: Finding, decision: "accepted" | "must_fix") => {
+    api
+      .decideFinding(task.id, f.id, decision)
+      .then(() => {
+        if (decision === "must_fix") return api.sendText(ref, t("review.mustFix", { id: f.id, text: f.text }), true);
+      })
+      .catch(onError);
   };
 
   return (
@@ -311,6 +330,7 @@ export function TaskView(props: Props) {
             onRerun={startReview}
             onCancel={() => void api.cancelReview(task.id)}
             onSend={sendReview}
+            onDecide={decide}
             onClose={() => {
               onReviewOpenChange(false);
               focusTerminal();
@@ -469,6 +489,7 @@ function ReviewPanel({
   onRerun,
   onCancel,
   onSend,
+  onDecide,
   onClose,
 }: {
   task: Task;
@@ -476,6 +497,7 @@ function ReviewPanel({
   onRerun(reviewer: string): void;
   onCancel(): void;
   onSend(): void;
+  onDecide(f: Finding, decision: "accepted" | "must_fix"): void;
   onClose(): void;
 }) {
   const t = useT();
@@ -483,6 +505,12 @@ function ReviewPanel({
   const running = task.reviewingSince != null;
   const now = useNow(running);
   const [picking, setPicking] = useState(false);
+  const [showEarlier, setShowEarlier] = useState(false);
+  const review = task.review;
+  const todo = review?.findings.filter(unanswered).length ?? 0;
+  // 没有逐条问题（结论没照格式写）时整段交回；都处理了就不用再交。
+  const canSend = !!review?.ok && (review.findings.length === 0 || todo > 0);
+  const anyFixed = !!review?.findings.some((f) => f.reply?.fixed);
   return (
     <aside className="review-panel">
       <div className="review-head">
@@ -491,8 +519,8 @@ function ReviewPanel({
           <span className="meta">
             {running
               ? ` · ${t("review.inProgress", { time: elapsed(task.reviewingSince!, now) })}`
-              : task.review
-                ? ` · ${t("common.ago", { time: elapsed(task.review.finishedAt, now) })}`
+              : review
+                ? ` · ${t("common.ago", { time: elapsed(review.finishedAt, now) })}`
                 : ""}
           </span>
         </span>
@@ -501,7 +529,7 @@ function ReviewPanel({
         </button>
       </div>
       <div className="review-body">
-        {running && !task.review && (
+        {running && (
           <p className="review-note">{t("review.runningNote", {
               branch: task.branch,
               base: task.base,
@@ -509,12 +537,18 @@ function ReviewPanel({
               writer: writerName,
             })}</p>
         )}
-        {task.review && (
-          <div className={`review-text ${task.review.ok ? "" : "is-failed"}`}>
-            <Markdown text={task.review.output} />
+        {review && <ReviewRound review={review} now={now} onDecide={onDecide} />}
+        {!running && !review && <p className="review-note">{t("review.none")}</p>}
+        {task.earlierReviews.length > 0 && (
+          <div className="review-earlier">
+            <button className="review-toggle" onClick={() => setShowEarlier((v) => !v)}>
+              {showEarlier ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+              {t("review.earlier", { n: task.earlierReviews.length })}
+            </button>
+            {showEarlier &&
+              task.earlierReviews.map((r) => <ReviewRound key={r.round + ":" + r.finishedAt} review={r} now={now} />)}
           </div>
         )}
-        {!running && !task.review && <p className="review-note">{t("review.none")}</p>}
       </div>
       <div className="review-foot">
         {running ? (
@@ -523,14 +557,16 @@ function ReviewPanel({
           </button>
         ) : (
           <>
-            {task.review?.ok && (
+            {canSend && (
               <button className="btn primary" onClick={onSend}>
-                {t("review.sendToWriter", { agent: writerName })}
+                {todo > 0
+                  ? t("review.sendItems", { n: todo, agent: writerName })
+                  : t("review.sendToWriter", { agent: writerName })}
               </button>
             )}
             <div className="dropdown-anchor">
-              <button className="btn" onClick={() => setPicking((p) => !p)}>
-                {task.review ? t("review.rerun") : t("review.start")}
+              <button className={`btn ${!canSend && anyFixed ? "primary" : ""}`} onClick={() => setPicking((p) => !p)}>
+                {!review ? t("review.start") : anyFixed ? t("review.recheck") : t("review.rerun")}
               </button>
               {picking && (
                 <ReviewerPicker
@@ -549,6 +585,107 @@ function ReviewPanel({
       </div>
     </aside>
   );
+}
+
+/** 一轮审阅：第几轮、谁审的、为什么审，逐条问题和回应；没照格式写的只显示整段结论。
+ *  `onDecide` 只给最近一轮：之前的只能看。 */
+function ReviewRound({
+  review,
+  now,
+  onDecide,
+}: {
+  review: Review;
+  now: number;
+  onDecide?(f: Finding, decision: "accepted" | "must_fix"): void;
+}) {
+  const t = useT();
+  const [full, setFull] = useState(false);
+  const structured = review.ok && review.findings.length > 0;
+  return (
+    <section className={`review-round ${onDecide ? "" : "is-earlier"}`}>
+      <div className="review-round-head">
+        {review.reviewer && <AgentIcon kind={review.reviewer.kind} size={12} title={review.reviewer.name} />}
+        <span>{t("review.round", { n: review.round })}</span>
+        {!onDecide && <span className="meta">· {t("common.ago", { time: elapsed(review.finishedAt, now) })}</span>}
+      </div>
+      {review.reason && <p className="review-note">{t("review.reason", { reason: review.reason })}</p>}
+      {structured ? (
+        <>
+          <p className="review-summary">{review.summary}</p>
+          <ol className="findings">
+            {review.findings.map((f) => (
+              <FindingItem key={f.id} finding={f} onDecide={onDecide} />
+            ))}
+          </ol>
+          <button className="review-toggle" onClick={() => setFull((v) => !v)}>
+            {full ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+            {full ? t("review.hideFull") : t("review.showFull")}
+          </button>
+          {full && (
+            <div className="review-text">
+              <Markdown text={review.output} />
+            </div>
+          )}
+        </>
+      ) : (
+        <div className={`review-text ${review.ok ? "" : "is-failed"}`}>
+          <Markdown text={review.output} />
+        </div>
+      )}
+    </section>
+  );
+}
+
+function FindingItem({
+  finding: f,
+  onDecide,
+}: {
+  finding: Finding;
+  onDecide?(f: Finding, decision: "accepted" | "must_fix"): void;
+}) {
+  const t = useT();
+  return (
+    <li className={`finding ${f.open ? "" : "is-settled"}`}>
+      <div className="finding-head">
+        <span className="finding-no">{f.id}</span>
+        <span className={`finding-sev sev-${f.severity}`}>{t(SEVERITY[f.severity])}</span>
+        {f.location && <code className="finding-loc ellipsis">{f.location}</code>}
+      </div>
+      <div className="finding-text">{f.text}</div>
+      {f.reply && (
+        <div className={`finding-reply ${f.reply.fixed ? "is-fixed" : "is-declined"}`}>
+          {f.reply.fixed ? <Check size={12} /> : <CircleSlash size={12} />}
+          <span>
+            <b>{f.reply.fixed ? t("review.replyFixed") : t("review.replyDeclined")}</b>
+            {f.reply.note && ` · ${f.reply.note}`}
+          </span>
+        </div>
+      )}
+      {f.decision === "accepted" && <div className="finding-decision">{t("review.accepted")}</div>}
+      {f.decision === "must_fix" && !f.reply && <div className="finding-decision">{t("review.sentBack")}</div>}
+      {onDecide && awaitingYou(f) && (
+        <div className="finding-actions">
+          <button className="btn small" onClick={() => onDecide(f, "accepted")}>
+            {t("review.accept")}
+          </button>
+          <button className="btn small" onClick={() => onDecide(f, "must_fix")}>
+            {t("review.insist")}
+          </button>
+        </div>
+      )}
+    </li>
+  );
+}
+
+const SEVERITY: Record<Finding["severity"], MessageKey> = {
+  critical: "review.severity.critical",
+  suggestion: "review.severity.suggestion",
+  style: "review.severity.style",
+};
+
+/** 交给写代码的 Agent 的一条问题，和审阅者写的格式一样。 */
+function findingLine(f: Finding): string {
+  return `${f.id}. [${f.severity}] ${f.location ? `${f.location} — ` : ""}${f.text}`;
 }
 
 /** 选谁来审：能审阅的 Agent，上次叫的排在最前并打勾。 */

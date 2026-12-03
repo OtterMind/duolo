@@ -438,6 +438,27 @@ body.is-resizing * {
 .task-meta .del {
   color: var(--del);
 }
+/* 第二行末尾的审阅：谁审的和到了哪一步，靠右。 */
+.task-review {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  flex-shrink: 1;
+}
+.task-review.tone-review {
+  color: #a586ec;
+}
+.task-review.tone-wait {
+  color: #e0a93a;
+}
+.task-review.tone-bad {
+  color: #ef6b69;
+}
+.task-review.tone-pass {
+  color: #3fbf7a;
+}
 /* 状态名字的颜色和状态图标同一组，深色底上调亮一档。 */
 .task-state {
   flex: none;
@@ -1665,6 +1686,139 @@ body.is-dragging-pane * {
 }
 .review-text.is-failed {
   color: var(--danger);
+}
+/* 一轮审阅：最近一轮在上，之前的折起来。 */
+.review-round + .review-round,
+.review-round.is-earlier {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.review-round.is-earlier {
+  opacity: 0.75;
+}
+.review-round-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+  font-weight: 500;
+}
+.review-round-head .meta {
+  color: var(--dim);
+  font-weight: 400;
+}
+.review-round .review-note {
+  margin-bottom: 8px;
+}
+.review-summary {
+  margin: 0 0 10px;
+  line-height: 1.6;
+}
+.review-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 4px;
+  padding: 2px 0;
+  border: none;
+  background: none;
+  color: var(--dim);
+  font: inherit;
+  cursor: pointer;
+}
+.review-toggle:hover {
+  color: var(--text);
+}
+.review-earlier {
+  margin-top: 16px;
+}
+.findings {
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.finding {
+  padding: 9px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+}
+.finding.is-settled {
+  opacity: 0.6;
+}
+.finding-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin-bottom: 4px;
+  font-size: 11.5px;
+}
+.finding-no {
+  color: var(--dim);
+}
+.finding-sev {
+  flex: none;
+  padding: 0 6px;
+  border-radius: 4px;
+  line-height: 18px;
+}
+.finding-sev.sev-critical {
+  color: #ef6b69;
+  background: rgba(239, 107, 105, 0.14);
+}
+.finding-sev.sev-suggestion {
+  color: #e0a93a;
+  background: rgba(224, 169, 58, 0.14);
+}
+.finding-sev.sev-style {
+  color: var(--dim);
+  background: var(--hover);
+}
+.finding-loc {
+  min-width: 0;
+  color: var(--dim);
+  font: 11px var(--mono);
+}
+.finding-text {
+  line-height: 1.6;
+  word-break: break-word;
+}
+.finding-reply {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  margin-top: 6px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--dim);
+}
+.finding-reply svg {
+  flex: none;
+  margin-top: 3px;
+}
+.finding-reply.is-fixed b {
+  color: #3fbf7a;
+}
+.finding-reply.is-declined b {
+  color: #e0a93a;
+}
+.finding-reply b {
+  font-weight: 500;
+}
+.finding-decision {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--dim);
+}
+.finding-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
 }
 .review-foot {
   display: flex;

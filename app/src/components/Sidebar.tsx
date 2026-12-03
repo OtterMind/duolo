@@ -17,7 +17,7 @@ import {
 
 import { useT } from "../i18n";
 import { api, type AppUpdate, type Diff, type Snapshot, type Task } from "../lib/api";
-import { writerOf } from "../lib/format";
+import { reviewState, writerOf } from "../lib/format";
 import type { View } from "../App";
 import { AgentIcon } from "./AgentIcon";
 import { StateIcon, StatusIcon, stateTone, useStateLabel } from "./StatusIcon";
@@ -485,6 +485,7 @@ function TaskRow({
               <span className="ins">+{stat.insertions}</span> <span className="del">−{stat.deletions}</span>
             </span>
           )}
+          <ReviewMeta task={task} />
         </div>
       </div>
       {/* 右边：状态；有审阅时点它看审阅。指上去换成更多和关闭。 */}
@@ -552,7 +553,20 @@ function TaskRow({
   );
 }
 
-/** 打开审阅的小标记（审阅中、审过才有）。结论由第二行的状态表示，这里不带颜色。 */
+/** 第二行末尾的审阅：谁审的（小图标）和到了哪一步。 */
+function ReviewMeta({ task }: { task: Task }) {
+  const t = useT();
+  const state = reviewState(task);
+  if (!state) return null;
+  const reviewer = task.review?.reviewer ?? (task.reviewingSince != null ? task.reviewer : null);
+  return (
+    <span className={`task-review tone-${state.tone}`} title={t("sidebar.reviewTitle", { agent: reviewer?.name ?? task.reviewer.name })}>
+      {reviewer && <AgentIcon kind={reviewer.kind} size={11} />}
+      <span className="ellipsis">{t(state.key, { n: state.n })}</span>
+    </span>
+  );
+}
+
 /** 任务的状态图标；审阅过或正在审阅时是个按钮，点了看审阅。 */
 function ReviewableState({ task, onOpen }: { task: Task; onOpen(): void }) {
   const t = useT();

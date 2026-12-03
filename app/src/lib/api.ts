@@ -82,6 +82,8 @@ export interface Task {
   /** 正在后台审阅时的开始时间（Unix 秒）。 */
   reviewingSince: number | null;
   review: Review | null;
+  /** 之前几轮的审阅，新的在前。 */
+  earlierReviews: Review[];
   state: TaskState;
   /** 换回来时能接着原来会话的 Agent。 */
   resumable: string[];
@@ -136,6 +138,28 @@ export interface Review {
   /** 结论第一行。 */
   summary: string;
   output: string;
+  /** 第几轮，从 1 开始。 */
+  round: number;
+  /** 谁审的；旧数据里没有。 */
+  reviewer: { kind: string; name: string } | null;
+  /** 为什么审（调度或命令行发起时说明的）。 */
+  reason: string | null;
+  /** 逐条问题；结论没照格式写时为空，只看整段结论。 */
+  findings: Finding[];
+}
+
+export interface Finding {
+  id: number;
+  severity: "critical" | "suggestion" | "style";
+  /** 文件和行号，例如 `src/order.rs:42`。 */
+  location: string | null;
+  text: string;
+  /** 写代码的 Agent 的回应：改了，或者不改和理由。 */
+  reply: { fixed: boolean; note: string; at: number } | null;
+  /** 你对"不改"的决定。 */
+  decision: "accepted" | "must_fix" | null;
+  /** 还要处理：没改、也没有被同意不改。 */
+  open: boolean;
 }
 
 export interface Project {
@@ -653,6 +677,9 @@ export const api = {
   /** 叫 `reviewer`（不给就是上次叫的）在后台审阅任务的改动。 */
   startReview: (task: number, reviewer?: string) => invoke<void>("start_review", { task, reviewer }),
   cancelReview: (task: number) => invoke<void>("cancel_review", { task }),
+  /** 对审阅里一条"不改"的决定：同意不改，或者还是要改。 */
+  decideFinding: (task: number, item: number, decision: "accepted" | "must_fix") =>
+    invoke<void>("decide_finding", { task, item, decision }),
   write: (r: AgentRef, data: string) => invoke<void>("write", { ...r, data }),
   newline: (r: AgentRef) => invoke<void>("newline", { ...r }),
   sendText: (r: AgentRef, text: string, submit: boolean) => invoke<void>("send_text", { ...r, text, submit }),

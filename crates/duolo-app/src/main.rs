@@ -304,6 +304,7 @@ fn main() {
             commands::set_reviewer,
             commands::start_review,
             commands::cancel_review,
+            commands::decide_finding,
             commands::attach,
             commands::write,
             commands::newline,

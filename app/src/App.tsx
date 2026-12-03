@@ -4,7 +4,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 
 import { errorMessage, useT } from "./i18n";
 import { api, type AgentRef, type AppUpdate, type Check, type NewTaskOptions, type Snapshot, type Task } from "./lib/api";
-import { allTasks, findTask, isLive, writerOf } from "./lib/format";
+import { allTasks, findTask, isLive, reviewState, writerOf } from "./lib/format";
 import * as firstPrompt from "./lib/firstPrompt";
 import { disposeTask, setInputListener, setLinkHint } from "./lib/terminals";
 import { useVoice, type VoiceTarget } from "./lib/voice";
@@ -467,6 +467,19 @@ export function App() {
     },
     [fail],
   );
+
+  // 打开的任务正在审阅、或者审阅还有要处理的，右边自动显示审阅。每次审阅只自动打开一次：你关了就不再弹。
+  const autoOpened = useRef(new Map<number, string>());
+  const shown = view.kind === "task" ? findTask(snap, view.task)?.task : undefined;
+  const shownReview = shown ? reviewState(shown) : null;
+  const reviewKey = shown ? `${shown.reviewingSince ?? ""}|${shown.review?.finishedAt ?? ""}` : "";
+  const reviewNeedsLook = !!shownReview && ["review", "wait", "bad"].includes(shownReview.tone);
+  useEffect(() => {
+    if (!shown || !reviewNeedsLook || autoOpened.current.get(shown.id) === reviewKey) return;
+    autoOpened.current.set(shown.id, reviewKey);
+    setReviewOpen(shown.id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shown?.id, reviewKey, reviewNeedsLook]);
 
   /** 交给另一个 Agent：审阅时打开审阅面板，分出新任务时打开新任务。 */
   const runHandoff = useCallback(

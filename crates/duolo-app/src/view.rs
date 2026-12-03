@@ -4,7 +4,8 @@ use duolo_core::wire::{ReviewFacts, TaskState};
 use std::collections::BTreeMap;
 
 use duolo_core::{
-    AgentRole, Automation, IssueRef, Permission, RunOutcome, RunTrigger, Settings, State, Surface, Task, Verdict,
+    AgentRole, Automation, Decision, Finding, IssueRef, Permission, Review, RunOutcome, RunTrigger, Settings, Severity,
+    State, Surface, Task, Verdict,
 };
 use duolo_engine::issues::{Issue, IssueSummary};
 use duolo_engine::{AgentStatus, Check, CheckKind, DiffStat, Draft, Engine, Plugin};
@@ -96,6 +97,8 @@ pub struct TaskView {
     /// 正在后台审阅时的开始时间（Unix 秒）。
     pub reviewing_since: Option<u64>,
     pub review: Option<ReviewView>,
+    /// 之前几轮的审阅，新的在前。
+    pub earlier_reviews: Vec<ReviewView>,
     /// 列表上显示的状态（写代码的 Agent 和审阅合在一起），和手机端同一套规则。
     pub state: TaskState,
     /// 换回来时能接着原来会话的 Agent（插件 id）。
@@ -134,6 +137,37 @@ pub struct ReviewView {
     pub issues: u32,
     pub summary: String,
     pub output: String,
+    /// 第几轮，从 1 开始。
+    pub round: u32,
+    /// 谁审的；旧数据里没有时为 null。
+    pub reviewer: Option<ReviewerView>,
+    /// 为什么审（调度或命令行发起时说明的）。
+    pub reason: Option<String>,
+    /// 逐条问题；结论没照格式写时为空，只显示整段结论。
+    pub findings: Vec<FindingView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FindingView {
+    pub id: u32,
+    /// `critical`、`suggestion` 或 `style`。
+    pub severity: &'static str,
+    pub location: Option<String>,
+    pub text: String,
+    pub reply: Option<FindingReplyView>,
+    /// `accepted`（同意不改）、`must_fix`（还是要改）；没决定过时为 null。
+    pub decision: Option<&'static str>,
+    /// 还要处理：没改、也没有被同意不改。
+    pub open: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FindingReplyView {
+    pub fixed: bool,
+    pub note: String,
+    pub at: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -565,17 +599,48 @@ fn task_view(engine: &mut Engine, task: &Task, project_root: &std::path::Path) -
         databases: engine
             .database_list(&task.project)
             .map_or(0, |list| list.iter().filter(|c| engine.database_access(task.id, &c.id).is_some()).count()),
-        review: task.review.as_ref().map(|r| ReviewView {
-            finished_at: r.finished_at,
-            ok: r.ok,
-            verdict: verdict_code(r.verdict()),
-            issues: match r.verdict() {
-                Verdict::Issues(n) => n,
-                _ => 0,
-            },
-            summary: r.summary().to_string(),
-            output: r.output.clone(),
+        review: task.review.as_ref().map(|r| review_view(engine, r)),
+        earlier_reviews: task.earlier_reviews.iter().rev().map(|r| review_view(engine, r)).collect(),
+    }
+}
+
+fn review_view(engine: &Engine, r: &Review) -> ReviewView {
+    ReviewView {
+        finished_at: r.finished_at,
+        ok: r.ok,
+        verdict: verdict_code(r.verdict()),
+        issues: match r.verdict() {
+            Verdict::Issues(n) => n,
+            _ => 0,
+        },
+        summary: r.summary().to_string(),
+        output: r.output.clone(),
+        round: r.round.max(1),
+        reviewer: r
+            .reviewer
+            .as_ref()
+            .map(|kind| ReviewerView { name: engine.agents().name(kind), kind: kind.0.clone() }),
+        reason: r.reason.clone(),
+        findings: r.findings.iter().map(finding_view).collect(),
+    }
+}
+
+fn finding_view(f: &Finding) -> FindingView {
+    FindingView {
+        id: f.id,
+        severity: match f.severity {
+            Severity::Critical => "critical",
+            Severity::Suggestion => "suggestion",
+            Severity::Style => "style",
+        },
+        location: f.location.clone(),
+        text: f.text.clone(),
+        reply: f.reply.as_ref().map(|r| FindingReplyView { fixed: r.fixed, note: r.note.clone(), at: r.at }),
+        decision: f.decision.map(|d| match d {
+            Decision::Accepted => "accepted",
+            Decision::MustFix => "must_fix",
         }),
+        open: f.open(),
     }
 }
 

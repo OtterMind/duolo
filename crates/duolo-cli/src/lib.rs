@@ -11,7 +11,7 @@ use std::process::ExitCode;
 use std::sync::Mutex;
 
 use anyhow::{bail, Context, Result};
-use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
+use clap::{CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
 use duolo_core::text::{format_elapsed, now_secs};
 use duolo_core::{i18n, t, tf, AgentKind, AutomationId, Paths, ProjectId, RunOutcome, Settings, TaskId, UserError};
 use duolo_engine::{check_environment, Engine, TaskOptions};
@@ -104,11 +104,39 @@ enum Cmd {
         #[arg(long)]
         base: Option<String>,
     },
+    #[command(args_conflicts_with_subcommands = true, disable_help_subcommand = true, disable_help_flag = true)]
+    Review {
+        #[command(subcommand)]
+        action: Option<ReviewCmd>,
+        task: Option<u64>,
+        #[arg(short, long)]
+        reviewer: Option<String>,
+        #[arg(long)]
+        reason: Option<String>,
+    },
     #[command(subcommand, disable_help_subcommand = true, disable_help_flag = true)]
     Db(database::DbCommand),
     Doctor,
     #[command(subcommand, disable_help_subcommand = true, disable_help_flag = true)]
     Automation(AutomationCmd),
+}
+
+/// `duolo review reply`：写代码的 Agent 逐条回应审阅。
+#[derive(Debug, Subcommand)]
+enum ReviewCmd {
+    Reply {
+        item: u32,
+        outcome: ReplyOutcome,
+        note: Vec<String>,
+        #[arg(short, long)]
+        task: Option<u64>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum ReplyOutcome {
+    Fixed,
+    Declined,
 }
 
 /// `duolo automation`：定时任务。命令行只改设置，到点由桌面应用执行（见 `duolo_engine::automation`）。
@@ -289,6 +317,19 @@ fn localized_command() -> clap::Command {
                 .mut_arg("message", |a| a.help(t("cli.help.commitMessage")))
                 .mut_arg("base", |a| a.help(t("cli.help.prBase")))
         })
+        .mut_subcommand("review", |c| {
+            c.about(t("cli.help.review"))
+                .mut_arg("task", |a| a.help(t("cli.help.taskOrHere")))
+                .mut_arg("reviewer", |a| a.help(t("cli.help.reviewReviewer")))
+                .mut_arg("reason", |a| a.help(t("cli.help.reviewReason")))
+                .mut_subcommand("reply", |c| {
+                    c.about(t("cli.help.reviewReply"))
+                        .mut_arg("item", |a| a.help(t("cli.help.reviewItem")))
+                        .mut_arg("outcome", |a| a.help(t("cli.help.reviewOutcome")))
+                        .mut_arg("note", |a| a.help(t("cli.help.reviewNote")))
+                        .mut_arg("task", |a| a.help(t("cli.help.taskOrHere")))
+                })
+        })
         .mut_subcommand("db", database::help)
         .mut_subcommand("doctor", |c| c.about(t("cli.help.doctor")))
         .mut_subcommand("automation", |c| {
@@ -380,8 +421,15 @@ fn current_project(engine: &mut Engine, cwd: &Path) -> Result<ProjectId> {
 
 /// 叫 `kind` 审阅任务的改动，等它审完，把结论打出来。审阅失败时报错。
 fn review_now(engine: &mut Engine, id: TaskId, kind: AgentKind) -> Result<()> {
-    let name = engine.agents().name(&kind);
-    engine.review_with(id, kind)?;
+    engine.set_reviewer(id, kind.clone())?;
+    engine.set_default_reviewer(kind)?;
+    review_and_print(engine, id, None)
+}
+
+/// 审阅任务的改动，等它审完，把结论打出来；有逐条问题时提示怎么回应。审阅失败时报错。
+fn review_and_print(engine: &mut Engine, id: TaskId, reason: Option<String>) -> Result<()> {
+    let name = engine.agents().name(&engine.reviewer_of(id)?);
+    engine.start_review_for(id, reason)?;
     eprintln!("{}", tf("cli.reviewing", &[("id", &id), ("agent", &name)]));
     while !engine.poll_reviews().contains(&id) {
         std::thread::sleep(std::time::Duration::from_millis(500));
@@ -391,6 +439,9 @@ fn review_now(engine: &mut Engine, id: TaskId, kind: AgentKind) -> Result<()> {
         bail!(Plain(review.output));
     }
     println!("{}", review.output.trim_end());
+    if review.findings.iter().any(|f| f.open()) {
+        println!("\n{}", t("cli.reviewReplyHint"));
+    }
     Ok(())
 }
 
@@ -637,6 +688,23 @@ fn run(cli: Cli) -> Result<()> {
             )?;
             let key = if pr.existed { "cli.prExisted" } else { "cli.prCreated" };
             println!("{}", tf(key, &[("url", &pr.url)]));
+            Ok(())
+        }
+        Some(Cmd::Review { action: None, task, reviewer, reason }) => {
+            let mut engine = open_engine(paths)?;
+            let id = task_arg(&engine, &cwd, task)?;
+            if let Some(kind) = reviewer.map(AgentKind) {
+                engine.set_reviewer(id, kind)?;
+            }
+            review_and_print(&mut engine, id, reason)
+        }
+        Some(Cmd::Review { action: Some(ReviewCmd::Reply { item, outcome, note, task }), .. }) => {
+            let mut engine = open_engine(paths)?;
+            let id = task_arg(&engine, &cwd, task)?;
+            let fixed = matches!(outcome, ReplyOutcome::Fixed);
+            engine.reply_finding(id, item, fixed, &note.join(" "))?;
+            let key = if fixed { "cli.reviewReplyFixed" } else { "cli.reviewReplyDeclined" };
+            println!("{}", tf(key, &[("item", &item), ("id", &id)]));
             Ok(())
         }
         Some(Cmd::Db(cmd)) => database::run(cmd),

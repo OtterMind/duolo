@@ -184,6 +184,7 @@ impl Engine {
             repo: Some(repo.clone()),
             reviewer: parent.reviewer,
             review: None,
+            earlier_reviews: Vec::new(),
             retired: Vec::new(),
             forked_from: Some(id),
             automation: None,

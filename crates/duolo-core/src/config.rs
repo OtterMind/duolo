@@ -62,7 +62,16 @@ You are a read-only reviewer: do not modify any files.\n\
 Write your review in {language}.\n\
 On the first line, write `[PASS]` if nothing must be fixed, or `[ISSUES n]` where n is the number of critical issues, \
 followed by a one-sentence summary, e.g. \"[ISSUES 2] 2 critical issues, 3 suggestions\" or \"[PASS] No issues found\".\n\
-Then list issues grouped as Critical / Suggestion / Style. For each, give the file and line number and how to fix it.";
+Then list every issue on its own line, numbered from 1, in this form: \
+`1. [critical] path/to/file.rs:42 — what is wrong and how to fix it`. \
+Use [critical] for issues that must be fixed, [suggestion] or [style] for the rest; \
+leave out the file and line when they don't apply. Put any explanation after the list.";
+
+/// 第二轮起加在审阅提示词后面：上一轮的问题和写代码的 Agent 的回应，`{findings}` 换成它们。
+pub const REVIEW_FOLLOW_UP: &str = "This is a follow-up review. The previous review raised the issues below, \
+and the author replied to each one:\n{findings}\n\
+Check whether each issue marked fixed is really fixed, and whether a declined issue's reason holds. \
+Also review anything changed since. List only issues that still stand or are new, in the same numbered form.";
 
 /// 后台审阅时，Duolo 把改动写进副本里的这个文件（审阅者不一定能运行命令）。
 pub const REVIEW_FILE: &str = "DUOLO_REVIEW.md";

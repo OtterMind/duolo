@@ -228,6 +228,9 @@ pub struct Task {
     /// 最近一次后台审阅的结果。
     #[serde(default)]
     pub review: Option<Review>,
+    /// 之前几轮的审阅，旧的在前，只留最近 [`Task::KEEP_REVIEWS`] 轮。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub earlier_reviews: Vec<Review>,
     /// 中途换下来的 Agent。事件里的 Agent 编号还指着它们，编号也不再分给新的。
     #[serde(default)]
     pub retired: Vec<AgentSpec>,
@@ -375,6 +378,114 @@ pub struct Review {
     /// 审阅命令是否正常结束。失败时 `output` 是错误说明。
     pub ok: bool,
     pub output: String,
+    /// 这个任务的第几次审阅，从 1 开始。旧数据里没有（0），当作第 1 轮。
+    #[serde(default)]
+    pub round: u32,
+    /// 谁审的。旧数据里没有。
+    #[serde(default)]
+    pub reviewer: Option<AgentKind>,
+    /// 为什么审（调度或命令行发起时说明的）；你在界面上点的没有。
+    #[serde(default)]
+    pub reason: Option<String>,
+    /// 从结论里读出的逐条问题（见 [`parse_findings`]）；自定义提示词没照格式写时为空，只看整段结论。
+    #[serde(default)]
+    pub findings: Vec<Finding>,
+}
+
+/// 审阅提出的一条问题，以及之后的处理。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Finding {
+    /// 结论里的编号，写代码的 Agent 回应时用它。
+    pub id: u32,
+    pub severity: Severity,
+    /// 文件和行号，例如 `src/order.rs:42`；没有时为 None。
+    #[serde(default)]
+    pub location: Option<String>,
+    pub text: String,
+    /// 写代码的 Agent 的回应。
+    #[serde(default)]
+    pub reply: Option<FindingReply>,
+    /// 你对"不改"的决定。
+    #[serde(default)]
+    pub decision: Option<Decision>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Severity {
+    /// 必须改。
+    Critical,
+    Suggestion,
+    Style,
+}
+
+/// 写代码的 Agent 对一条问题的回应（`duolo review reply`）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FindingReply {
+    /// 改了；false 是不改。
+    pub fixed: bool,
+    /// 怎么改的，或者为什么不改。
+    #[serde(default)]
+    pub note: String,
+    /// Unix 秒。
+    pub at: u64,
+}
+
+/// 写代码的 Agent 不改时，你的决定。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Decision {
+    /// 同意不改。
+    Accepted,
+    /// 还是要改（已经交回给写代码的 Agent）。
+    MustFix,
+}
+
+impl Finding {
+    /// 还要处理：没改、也没有被你同意不改。
+    pub fn open(&self) -> bool {
+        !matches!(
+            (&self.reply, self.decision),
+            (Some(FindingReply { fixed: true, .. }), _) | (_, Some(Decision::Accepted))
+        )
+    }
+}
+
+/// 从审阅结论里读出逐条问题。格式见 `DEFAULT_REVIEW_PROMPT`：每条一行，
+/// `1. [critical] src/order.rs:42 — 问题和怎么改`，位置可以省略。不是这个格式的行跳过。
+pub fn parse_findings(output: &str) -> Vec<Finding> {
+    output.lines().filter_map(parse_finding).collect()
+}
+
+fn parse_finding(line: &str) -> Option<Finding> {
+    let line = line.trim().trim_start_matches(['-', '*']).trim_start();
+    let digits = line.find(|c: char| !c.is_ascii_digit())?;
+    let id: u32 = line[..digits].parse().ok()?;
+    let rest = line[digits..].strip_prefix(['.', ')'])?.trim_start();
+    let rest = rest.strip_prefix('[')?;
+    let (tag, rest) = rest.split_once(']')?;
+    let severity = match tag.trim().to_ascii_lowercase().as_str() {
+        "critical" => Severity::Critical,
+        "suggestion" => Severity::Suggestion,
+        "style" => Severity::Style,
+        _ => return None,
+    };
+    let rest = rest.trim();
+    // 位置是分隔符前面不带空格的一段，看起来像路径（有 `/`、`.` 或 `:行号`）。
+    let split = ["—", "–", " - ", ": "].iter().filter_map(|sep| rest.find(sep).map(|at| (at, sep.len()))).min();
+    let (location, text) = match split {
+        Some((at, len)) => {
+            let head = rest[..at].trim().trim_matches('`');
+            let looks_like_path = !head.is_empty() && !head.contains(' ') && head.contains(['/', '.', ':']);
+            if looks_like_path {
+                (Some(head.to_string()), rest[at + len..].trim())
+            } else {
+                (None, rest)
+            }
+        }
+        None => (None, rest),
+    };
+    (!text.is_empty()).then(|| Finding { id, severity, location, text: text.to_string(), reply: None, decision: None })
 }
 
 /// 审阅结论的判断，来自结论第一行的标记（见 `DEFAULT_REVIEW_PROMPT`）。
@@ -389,6 +500,12 @@ pub enum Verdict {
 }
 
 impl Review {
+    /// 刚结束的一次审阅：读出逐条问题，轮次由 [`Task::push_review`] 定。
+    pub fn new(finished_at: u64, ok: bool, output: String) -> Self {
+        let findings = if ok { parse_findings(&output) } else { Vec::new() };
+        Self { finished_at, ok, output, round: 0, reviewer: None, reason: None, findings }
+    }
+
     /// 带判断标记的那一行；有的 Agent 在结论前先说一句"我先看看"，所以不只看第一行。没有标记时取第一行。
     fn first_line(&self) -> &str {
         let mut lines = self.output.lines().map(str::trim).filter(|l| !l.is_empty());
@@ -431,6 +548,27 @@ impl Review {
 }
 
 impl Task {
+    /// 留几轮之前的审阅。
+    pub const KEEP_REVIEWS: usize = 10;
+
+    /// 换上新一轮审阅，之前的那轮收进 `earlier_reviews`。
+    pub fn push_review(&mut self, mut review: Review) {
+        let last_round = self.review.as_ref().map_or(0, |r| r.round.max(1));
+        review.round = last_round + 1;
+        if let Some(old) = self.review.take() {
+            self.earlier_reviews.push(old);
+            let extra = self.earlier_reviews.len().saturating_sub(Self::KEEP_REVIEWS);
+            self.earlier_reviews.drain(..extra);
+        }
+        self.review = Some(review);
+    }
+
+    /// 最近一次审阅里编号为 `id` 的问题。
+    pub fn finding_mut(&mut self, id: u32) -> Result<&mut Finding, crate::UserError> {
+        let review = self.review.as_mut().ok_or(crate::UserError::NoReview)?;
+        review.findings.iter_mut().find(|f| f.id == id).ok_or(crate::UserError::FindingNotFound { item: id })
+    }
+
     pub fn agent(&self, id: u32) -> Option<&AgentSpec> {
         self.agents.iter().find(|a| a.id == id)
     }
@@ -589,7 +727,7 @@ mod tests {
 
     #[test]
     fn review_verdict() {
-        let review = |output: &str| Review { finished_at: 0, ok: true, output: output.into() };
+        let review = |output: &str| Review::new(0, true, output.into());
         assert_eq!(review("[PASS] No issues found\n").verdict(), Verdict::Pass);
         assert_eq!(review("[PASS] No issues found").summary(), "No issues found");
         let r = review("\n[ISSUES 2] 2 critical issues, 3 suggestions\n- a");
@@ -599,8 +737,62 @@ mod tests {
         assert_eq!((chatty.verdict(), chatty.summary()), (Verdict::Issues(1), "1 critical issue"), "前面多说了一句");
         assert_eq!(review("Looks good").verdict(), Verdict::Unknown);
         assert_eq!(review("Looks good").summary(), "Looks good");
-        let failed = Review { finished_at: 0, ok: false, output: "[PASS] x".into() };
+        let failed = Review::new(0, false, "[PASS] x".into());
         assert_eq!(failed.verdict(), Verdict::Unknown);
+    }
+
+    #[test]
+    fn findings_are_read_from_numbered_lines() {
+        let output = "[ISSUES 1] 1 critical issue\n\
+            1. [critical] `src/order.rs:42` — amounts use floats; use integer cents\n\
+            2) [Suggestion] split createSubscription(): it is 180 lines\n\
+            - 3. [style] web/a.ts - trailing comma\n\
+            Some closing words.\n\
+            4. [nit] ignored";
+        let found = parse_findings(output);
+        let got: Vec<_> = found.iter().map(|f| (f.id, f.severity, f.location.as_deref(), f.text.as_str())).collect();
+        assert_eq!(
+            got,
+            [
+                (1, Severity::Critical, Some("src/order.rs:42"), "amounts use floats; use integer cents"),
+                (2, Severity::Suggestion, None, "split createSubscription(): it is 180 lines"),
+                (3, Severity::Style, Some("web/a.ts"), "trailing comma"),
+            ]
+        );
+        assert!(Review::new(0, false, output.into()).findings.is_empty(), "失败的审阅没有问题列表");
+    }
+
+    #[test]
+    fn rounds_count_up_and_old_reviews_are_kept() {
+        let old = r#"{"id":1,"project":"shop","title":"t","prompt":"p","branch":"b","base":"main",
+            "worktree":"/w","created_at":0,"agents":[],"review":{"finished_at":1,"ok":true,"output":"[PASS] x"}}"#;
+        let mut task: Task = serde_json::from_str(old).unwrap();
+        assert_eq!(task.review.as_ref().unwrap().round, 0, "旧数据没有轮次");
+        task.push_review(Review::new(2, true, "1. [critical] a.rs:1 — x".into()));
+        assert_eq!((task.review.as_ref().unwrap().round, task.earlier_reviews.len()), (2, 1));
+        for at in 0..20 {
+            task.push_review(Review::new(at, true, String::new()));
+        }
+        assert_eq!(task.earlier_reviews.len(), Task::KEEP_REVIEWS);
+        assert_eq!(task.review.as_ref().unwrap().round, 22);
+    }
+
+    #[test]
+    fn a_finding_is_settled_when_fixed_or_accepted() {
+        let mut task: Task = serde_json::from_str(
+            r#"{"id":1,"project":"shop","title":"t","prompt":"p","branch":"b","base":"main","worktree":"/w","created_at":0,"agents":[]}"#,
+        )
+        .unwrap();
+        assert_eq!(task.finding_mut(1).unwrap_err(), crate::UserError::NoReview);
+        task.push_review(Review::new(0, true, "1. [critical] a.rs:1 — x\n2. [suggestion] y".into()));
+        assert_eq!(task.finding_mut(3).unwrap_err(), crate::UserError::FindingNotFound { item: 3 });
+        let reply = |fixed| Some(FindingReply { fixed, note: String::new(), at: 0 });
+        task.finding_mut(1).unwrap().reply = reply(true);
+        task.finding_mut(2).unwrap().reply = reply(false);
+        let open: Vec<bool> = task.review.as_ref().unwrap().findings.iter().map(Finding::open).collect();
+        assert_eq!(open, [false, true], "不改的要等你决定");
+        task.finding_mut(2).unwrap().decision = Some(Decision::Accepted);
+        assert!(!task.review.as_ref().unwrap().findings[1].open());
     }
 
     #[test]

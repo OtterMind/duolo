@@ -49,6 +49,10 @@ pub enum UserError {
     LinkSignedOut,
     #[error("review command is not configured (review_command)")]
     ReviewNotConfigured,
+    #[error("this task has not been reviewed yet")]
+    NoReview,
+    #[error("the latest review has no item {item}")]
+    FindingNotFound { item: u32 },
     #[error("the agent is not running")]
     AgentNotRunning,
     #[error("this agent cannot run in chat mode")]
@@ -170,6 +174,8 @@ impl UserError {
             Self::LinkRefused => "linkRefused",
             Self::LinkSignedOut => "linkSignedOut",
             Self::ReviewNotConfigured => "reviewNotConfigured",
+            Self::NoReview => "noReview",
+            Self::FindingNotFound { .. } => "findingNotFound",
             Self::AgentNotRunning => "agentNotRunning",
             Self::ChatUnsupported => "chatUnsupported",
             Self::AccountNotFound => "accountNotFound",
@@ -245,6 +251,9 @@ impl UserError {
             }
             Self::CommandNotFound { program } => {
                 params.insert("program", program.clone());
+            }
+            Self::FindingNotFound { item } => {
+                params.insert("item", item.to_string());
             }
             Self::UnknownAgent { kind } => {
                 params.insert("kind", kind.clone());
@@ -342,6 +351,8 @@ mod tests {
             UserError::LinkRefused,
             UserError::LinkSignedOut,
             UserError::ReviewNotConfigured,
+            UserError::NoReview,
+            UserError::FindingNotFound { item: 1 },
             UserError::AgentNotRunning,
             UserError::ChatUnsupported,
             UserError::AccountNotFound,

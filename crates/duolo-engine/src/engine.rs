@@ -5,13 +5,14 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use duolo_agent::{Plugin, Registry, Start};
 use duolo_chat::Chat;
-use duolo_core::config::{CHANGES_IN_FILE, CHANGES_IN_GIT};
+use duolo_core::config::{CHANGES_IN_FILE, CHANGES_IN_GIT, REVIEW_FOLLOW_UP};
 use duolo_core::hook::HOOK_DIR_ENV;
 use duolo_core::process::OneShot;
 use duolo_core::text::{derive_title, now_secs, slug};
 use duolo_core::{
-    AgentKey, AgentKind, AgentRole, AgentSpec, Config, EventKind, IssueRef, Paths, Permission, Project, ProjectId,
-    Review, Settings, Stamp, State, Store, Surface, Task, TaskId, UserError, Verdict,
+    AgentKey, AgentKind, AgentRole, AgentSpec, Config, Decision, EventKind, Finding, FindingReply, IssueRef, Paths,
+    Permission, Project, ProjectId, Review, Settings, Severity, Stamp, State, Store, Surface, Task, TaskId, UserError,
+    Verdict,
 };
 use duolo_git::DiffStat;
 use duolo_pty::{OutputHook, OutputSink, Rules, Session, SessionSpec, Size};
@@ -647,6 +648,7 @@ impl Engine {
             repo: Some(repo.clone()),
             reviewer,
             review: None,
+            earlier_reviews: Vec::new(),
             retired: Vec::new(),
             forked_from: None,
             automation: None,
@@ -688,6 +690,7 @@ impl Engine {
             repo: None,
             reviewer,
             review: None,
+            earlier_reviews: Vec::new(),
             retired: Vec::new(),
             forked_from: None,
             automation: None,
@@ -891,6 +894,12 @@ impl Engine {
 
     /// 在后台审阅任务相对基准分支的全部改动。已经在审阅时什么也不做。
     pub fn start_review(&mut self, id: TaskId) -> Result<()> {
+        self.start_review_for(id, None)
+    }
+
+    /// 同 [`Engine::start_review`]，`reason` 是为什么审（调度或命令行发起时说明），记在结论上。
+    /// 上一轮有逐条问题时，这一轮是复审：把那些问题和写代码的 Agent 的回应交给审阅者核对。
+    pub fn start_review_for(&mut self, id: TaskId, reason: Option<String>) -> Result<()> {
         if self.reviews.contains_key(&id) {
             return Ok(());
         }
@@ -899,17 +908,48 @@ impl Engine {
         let reviewer = self.reviewer_of(id)?;
         let task = self.state.task(id).ok_or(UserError::TaskNotFound)?;
         let fork = self.fork_of(task);
-        let prompt = self.config.review_prompt_for(&task.base, &fork, &self.reply_language, CHANGES_IN_FILE);
+        let mut prompt = self.config.review_prompt_for(&task.base, &fork, &self.reply_language, CHANGES_IN_FILE);
+        if let Some(previous) = task.review.as_ref().filter(|r| r.ok && !r.findings.is_empty()) {
+            prompt = format!("{prompt}\n\n{}", REVIEW_FOLLOW_UP.replace("{findings}", &follow_up_lines(previous)));
+        }
         // config.toml 里写了 review_command 时用它，否则用审阅 Agent 自己的只读审阅命令。
         let command = match &self.config.review_command {
             custom if !custom.is_empty() => self.agents.clean(custom.clone().into()),
             _ => self.agents.review(&reviewer)?,
         };
         let copy = crate::review::copy_dir(&self.paths.reviews(), id.0);
-        let job = ReviewJob::spawn(&command, &prompt, task.worktree.clone(), copy, fork)?;
+        let mut job = ReviewJob::spawn(&command, &prompt, task.worktree.clone(), copy, fork)?;
+        job.reviewer = Some(reviewer.clone());
+        job.reason = reason.map(|r| r.trim().to_string()).filter(|r| !r.is_empty());
         self.reviews.insert(id, job);
         self.record(id, EventKind::ReviewStarted { reviewer: reviewer.0 });
         Ok(())
+    }
+
+    /// 写代码的 Agent 回应最近一次审阅的第 `item` 条：改了，或者不改（`note` 说明怎么改的、为什么不改）。
+    /// 再回应一次覆盖上一次；改了的话之前"还是要改"的决定也就办完了。
+    pub fn reply_finding(&mut self, id: TaskId, item: u32, fixed: bool, note: &str) -> Result<()> {
+        self.update(|state| {
+            let finding = state.task_mut(id).ok_or(UserError::TaskNotFound)?.finding_mut(item)?;
+            finding.reply = Some(FindingReply { fixed, note: note.trim().to_string(), at: now_secs() });
+            if fixed {
+                finding.decision = None;
+            }
+            Ok(())
+        })
+    }
+
+    /// 你对第 `item` 条的决定：同意不改，或者还是要改（交回写代码的 Agent 由界面发消息）。
+    pub fn decide_finding(&mut self, id: TaskId, item: u32, decision: Decision) -> Result<()> {
+        self.update(|state| {
+            let finding = state.task_mut(id).ok_or(UserError::TaskNotFound)?.finding_mut(item)?;
+            finding.decision = Some(decision);
+            if decision == Decision::MustFix {
+                // 交回去重新改，等它再回应。
+                finding.reply = None;
+            }
+            Ok(())
+        })
     }
 
     /// 任务的审阅 Agent：这个任务上次叫的，没有就是上次在任何任务里叫的，再没有按配置默认。
@@ -960,7 +1000,10 @@ impl Engine {
                     Ok(output) => (true, output),
                     Err(err) => (false, err),
                 };
-                results.push((id, Review { finished_at: now_secs(), ok, output }));
+                let mut review = Review::new(now_secs(), ok, output);
+                review.reviewer = job.reviewer.clone();
+                review.reason = job.reason.clone();
+                results.push((id, review));
             }
         }
         if results.is_empty() {
@@ -969,7 +1012,7 @@ impl Engine {
         let put = |state: &mut State| {
             for (id, review) in &results {
                 if let Some(task) = state.task_mut(*id) {
-                    task.review = Some(review.clone());
+                    task.push_review(review.clone());
                 }
             }
         };
@@ -1456,6 +1499,32 @@ fn remove_leftovers(worktrees: &Path) {
     }
 }
 
+/// 复审提示词里上一轮的问题，一条一行，带上写代码的 Agent 的回应。
+fn follow_up_lines(review: &Review) -> String {
+    review
+        .findings
+        .iter()
+        .map(|f: &Finding| {
+            let severity = match f.severity {
+                Severity::Critical => "critical",
+                Severity::Suggestion => "suggestion",
+                Severity::Style => "style",
+            };
+            let place = f.location.as_deref().map(|l| format!("{l} — ")).unwrap_or_default();
+            let reply = match (&f.reply, f.decision) {
+                (Some(FindingReply { fixed: true, note, .. }), _) => format!("fixed: {note}"),
+                (Some(FindingReply { fixed: false, note, .. }), Some(Decision::Accepted)) => {
+                    format!("declined, and the owner agreed: {note}")
+                }
+                (Some(FindingReply { fixed: false, note, .. }), _) => format!("declined: {note}"),
+                (None, _) => "no reply".to_string(),
+            };
+            format!("{}. [{severity}] {place}{} → {reply}", f.id, f.text)
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use std::process::Command;
@@ -1792,6 +1861,50 @@ pub(crate) mod tests {
         assert!(review.ok, "{}", review.output);
         assert_eq!(review.summary(), "No issues found");
         assert!(engine.review_started_at(id).is_none());
+    }
+
+    /// 审阅按轮次记下逐条问题；写代码的 Agent 逐条回应，你决定不改的那条；下一轮复审拿到这些。
+    #[cfg(unix)]
+    #[test]
+    fn reviews_go_in_rounds_with_replies() {
+        let (dir, mut engine, project) = engine_with_repo();
+        let id = engine.create_task(&project, "Export orders as CSV").unwrap();
+        drop(engine);
+        let home = dir.path().join("home");
+        // 第一轮提两条；复审时提示词里有上一轮的问题和回应，确认后通过。
+        let script =
+            "if echo \"$0\" | grep -q 'declined, and the owner agreed: not now'; then echo '[PASS] all good'; \
+                      else printf '[ISSUES 1] one\\n1. [critical] a.rs:3 — bad\\n2. [suggestion] split it\\n'; fi";
+        std::fs::write(home.join("config.toml"), format!("review_command = [\"sh\", \"-c\", {script:?}]\n")).unwrap();
+        let mut engine = Engine::open(Paths::at(&home)).unwrap();
+        let finish = |engine: &mut Engine| {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while engine.poll_reviews().is_empty() {
+                assert!(Instant::now() < deadline, "review timed out");
+                thread::sleep(Duration::from_millis(50));
+            }
+            engine.state().task(id).unwrap().review.clone().unwrap()
+        };
+
+        engine.start_review_for(id, Some(" touches payments ".into())).unwrap();
+        let first = finish(&mut engine);
+        assert_eq!((first.round, first.reason.as_deref()), (1, Some("touches payments")));
+        assert_eq!(first.reviewer, Some(engine.reviewer_of(id).unwrap()));
+        assert_eq!(first.findings.len(), 2);
+
+        engine.reply_finding(id, 1, true, "fixed the check").unwrap();
+        engine.reply_finding(id, 2, false, "not now").unwrap();
+        let missing = engine.reply_finding(id, 9, true, "").unwrap_err();
+        assert_eq!(missing.downcast_ref::<UserError>(), Some(&UserError::FindingNotFound { item: 9 }));
+        engine.decide_finding(id, 2, Decision::Accepted).unwrap();
+
+        engine.start_review(id).unwrap();
+        let second = finish(&mut engine);
+        assert_eq!(second.verdict(), Verdict::Pass, "{}", second.output);
+        assert_eq!((second.round, second.reason.as_ref()), (2, None));
+        let task = engine.state().task(id).unwrap();
+        assert_eq!(task.earlier_reviews.len(), 1);
+        assert!(task.earlier_reviews[0].findings.iter().all(|f| !f.open()), "上一轮的回应和决定都留着");
     }
 
     /// 叫谁来审阅随时选：记在任务上，也成为以后新任务的默认，重开引擎也记得。

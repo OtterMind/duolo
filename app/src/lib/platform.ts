@@ -8,6 +8,17 @@
 
 export const isMac = navigator.userAgent.includes("Mac");
 
+const isWindows = navigator.userAgent.includes("Windows");
+
+/**
+ * The URL of a file a plugin ships (served by crates/duolo-app/src/plugin_files.rs). WebView2 on Windows
+ * serves custom schemes as `http://<scheme>.localhost/`; macOS and Linux use `<scheme>://localhost/`.
+ */
+export function pluginFileUrl(plugin: string, file: string) {
+  const path = [plugin, ...file.split("/")].map(encodeURIComponent).join("/");
+  return isWindows ? `http://duolo-plugin.localhost/${path}` : `duolo-plugin://localhost/${path}`;
+}
+
 /** 按住说话的键：macOS 是 Fn，Windows / Linux 是全局快捷键（见 crates/duolo-app/src/fnkey.rs）。 */
 export const TALK_KEY = isMac ? "Fn" : "Ctrl+Shift+Space";
 

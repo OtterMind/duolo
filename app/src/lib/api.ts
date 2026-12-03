@@ -476,6 +476,20 @@ export interface ThemeView {
   base: "light" | "dark";
   /** CSS variable (without `--`) → value. */
   vars: Record<string, string>;
+  wallpaper: Wallpaper | null;
+}
+
+/** A theme's wallpaper: a file in the plugin folder, see `pluginFileUrl`. */
+export interface Wallpaper {
+  plugin: string;
+  file: string;
+  video: boolean;
+  /** Pixels. */
+  blur: number;
+  /** 0–1. */
+  opacity: number;
+  /** "sidebar", "terminal". */
+  behind: string[];
 }
 
 export interface PluginProblem {

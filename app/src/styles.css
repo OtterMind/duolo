@@ -1201,6 +1201,25 @@ body.is-resizing * {
   font-family: var(--mono);
   font-size: 11.5px;
 }
+/* Wallpaper (components/WallpaperLayer.tsx): under the sidebar and terminals, above their background color. */
+.sidebar,
+.terminal-wrap {
+  isolation: isolate;
+}
+.wallpaper {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-size: cover;
+  background-position: center;
+  background-attachment: fixed;
+}
+.wallpaper.is-video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
 /* 设置 → Agent：多带的参数、环境变量 */
 .agent-launch {
   padding: 2px 6px 4px;

@@ -350,6 +350,20 @@ pub struct ThemeView {
     pub base: &'static str,
     /// CSS variable (without `--`) → value.
     pub vars: BTreeMap<String, String>,
+    pub wallpaper: Option<WallpaperView>,
+}
+
+/// A theme's wallpaper; the UI loads it from `duolo-plugin://…/<plugin>/<file>`.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WallpaperView {
+    pub plugin: String,
+    pub file: String,
+    pub video: bool,
+    pub blur: u32,
+    pub opacity: f64,
+    /// `sidebar`, `terminal`.
+    pub behind: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -372,7 +386,21 @@ pub fn appearance(paths: &Paths) -> AppearanceView {
     let choice = Choice::from_settings(&Settings::load(&paths.settings_file()).unwrap_or_default());
     let themes = themes(&registry)
         .into_iter()
-        .map(|t| ThemeView { id: t.id, label: t.label, plugin: t.plugin, base: t.base.name(), vars: t.resolved.vars })
+        .map(|t| ThemeView {
+            id: t.id,
+            label: t.label,
+            plugin: t.plugin,
+            base: t.base.name(),
+            vars: t.resolved.vars,
+            wallpaper: t.wallpaper.map(|w| WallpaperView {
+                plugin: w.plugin,
+                file: w.file,
+                video: w.video,
+                blur: w.blur,
+                opacity: w.opacity,
+                behind: w.behind,
+            }),
+        })
         .collect();
     // Problems of plugins that offer themes, or whose manifest could not be read (they might).
     let problems = registry

@@ -1,6 +1,7 @@
 //! Themes from active plugins, resolved to the CSS variables the desktop app sets, and the user's choice.
 
 use duolo_core::Settings;
+use duolo_plugin_api::manifest::Wallpaper;
 use duolo_plugin_api::theme::{resolve, Base, Resolved};
 
 use crate::registry::{Origin, Registry};
@@ -21,6 +22,48 @@ pub struct ThemeInfo {
     pub label: String,
     pub base: Base,
     pub resolved: Resolved,
+    pub wallpaper: Option<WallpaperInfo>,
+}
+
+/// A theme's wallpaper with defaults filled in. The file is served as `duolo-plugin://…/<plugin>/<file>`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WallpaperInfo {
+    pub plugin: String,
+    /// Relative to the plugin folder.
+    pub file: String,
+    pub video: bool,
+    /// Pixels, 0–64.
+    pub blur: u32,
+    /// 0–1: how strongly it shows over the background color.
+    pub opacity: f64,
+    /// Where it shows through: `sidebar`, `terminal`.
+    pub behind: Vec<String>,
+}
+
+/// How strongly a wallpaper shows when the theme doesn't say: enough to see, quiet enough to read over.
+pub const WALLPAPER_OPACITY: f64 = 0.3;
+
+impl WallpaperInfo {
+    /// `None` when the manifest names neither an image nor a video (or both: `check` reports that).
+    fn new(plugin: &str, spec: &Wallpaper) -> Option<Self> {
+        let (file, video) = match (&spec.image, &spec.video) {
+            (Some(image), None) => (image.clone(), false),
+            (None, Some(video)) => (video.clone(), true),
+            _ => return None,
+        };
+        let behind = match spec.behind.is_empty() {
+            true => vec!["sidebar".into(), "terminal".into()],
+            false => spec.behind.clone(),
+        };
+        Some(Self {
+            plugin: plugin.to_string(),
+            file,
+            video,
+            blur: spec.blur.unwrap_or(0).min(64),
+            opacity: spec.opacity.unwrap_or(WALLPAPER_OPACITY).clamp(0.0, 1.0),
+            behind,
+        })
+    }
 }
 
 /// Themes of the active plugins: built-ins first, then the others by plugin id.
@@ -37,6 +80,7 @@ pub fn themes(registry: &Registry) -> Vec<ThemeInfo> {
                 label: plugin.text(&spec.label),
                 base: spec.base,
                 resolved: resolve(&spec.id, spec.base, &spec.colors, &spec.terminal),
+                wallpaper: spec.wallpaper.as_ref().and_then(|w| WallpaperInfo::new(&manifest.id, w)),
             });
         }
     }
@@ -103,6 +147,37 @@ mod tests {
         assert_eq!((sakura.label.as_str(), sakura.base), ("Sakura", Base::Light));
         assert_eq!(sakura.resolved.vars["bg"], "#fff5f7");
         assert_eq!(list[0].resolved.vars["bg"], "#161616", "the default dark theme is today's look");
+    }
+
+    #[test]
+    fn wallpapers_get_defaults() {
+        let spec = |text: &str| -> Wallpaper { toml::from_str(text).unwrap() };
+        let image = WallpaperInfo::new("acme.sakura", &spec("image = \"a.webp\"")).unwrap();
+        assert_eq!(
+            (image.file.as_str(), image.video, image.blur, image.opacity),
+            ("a.webp", false, 0, WALLPAPER_OPACITY)
+        );
+        assert_eq!(image.behind, ["sidebar", "terminal"], "both when the theme doesn't say");
+        let video =
+            WallpaperInfo::new("p.x", &spec("video = \"v.mp4\"\nblur = 99\nopacity = 2.0\nbehind = [\"terminal\"]"))
+                .unwrap();
+        assert_eq!((video.video, video.blur, video.opacity, video.behind.len()), (true, 64, 1.0, 1));
+        assert_eq!(WallpaperInfo::new("p.x", &spec("blur = 3")), None);
+        assert_eq!(WallpaperInfo::new("p.x", &spec("image = \"a.webp\"\nvideo = \"v.mp4\"")), None);
+    }
+
+    #[test]
+    fn themes_carry_their_wallpaper() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("acme.sakura");
+        std::fs::create_dir_all(path.join("assets")).unwrap();
+        std::fs::write(path.join("assets/sky.webp"), b"img").unwrap();
+        let manifest = format!("{THEME}wallpaper = {{ image = \"assets/sky.webp\", behind = [\"sidebar\"] }}\n");
+        std::fs::write(path.join(duolo_plugin_api::MANIFEST_FILE), manifest).unwrap();
+        let list = themes(&Registry::load_from(dir.path(), PluginState::default()));
+        let wallpaper = list[2].wallpaper.as_ref().expect("wallpaper");
+        assert_eq!((wallpaper.plugin.as_str(), wallpaper.file.as_str()), ("acme.sakura", "assets/sky.webp"));
+        assert!(list[0].wallpaper.is_none());
     }
 
     #[test]

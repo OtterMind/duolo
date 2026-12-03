@@ -1,0 +1,750 @@
+//! 电脑和手机之间的连接（约定见 docs/mobile.md，服务器见 server/）。
+//!
+//! - 这台电脑在服务器上有一个身份（和语音识别共用 `~/.duolo/account.json`，没有就领一个匿名的）
+//!   和一台登记过的设备（X25519 公钥）。
+//! - 配对：生成配对码，连同电脑的公钥和一个随机密码做成二维码；手机扫码后用配对码登录同一个账号，
+//!   第一条消息用这个密码加密，电脑逐个试还没用掉的密码认出它。
+//! - 后台线程连着服务器的 WebSocket（断了自动重连），收手机的消息、回结果、推新的总览和事件。
+//!   只推给在线的手机：离线的上线后自己会来要。
+//! - 任务在等你、做完了时，请服务器给不在线的手机发推送通知（[`notify`] 决定什么时候发，内容加密）。
+//!
+//! 和引擎之间只通过 [`Host`]：桌面应用提供总览、事件和执行命令。
+
+mod api;
+pub mod crypto;
+mod desk;
+pub mod localhost;
+pub mod notify;
+mod relay;
+mod saved;
+
+use std::collections::{HashMap, HashSet};
+use std::sync::{mpsc, Arc, Mutex, MutexGuard};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use anyhow::{Context, Result};
+use duolo_core::wire::{DesktopMessage, Notice, Overview};
+use duolo_core::{Account, Paths, TaskEvent};
+use serde::Serialize;
+
+pub use api::ApiError;
+pub use desk::Host;
+
+use crate::api::{api_error, Api};
+use crate::crypto::{Channel, KeyPair};
+use crate::saved::{OpenPairing, PhoneRecord, Saved};
+
+/// 配对码在服务器上的有效期（和 server/src/app.ts 一致）。
+const PAIRING_TTL_MS: u64 = 10 * 60 * 1000;
+
+/// 这台电脑的信息，登记到服务器上。
+#[derive(Debug, Clone)]
+pub struct Options {
+    pub paths: Paths,
+    /// 服务器地址；空的表示不连。
+    pub server: String,
+    /// 设备名（例如"张三的 MacBook Pro"），手机上显示。
+    pub name: String,
+    /// `mac`、`windows` 或 `linux`。
+    pub platform: String,
+}
+
+/// 连接现在怎么样，设置里显示。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase", tag = "state")]
+pub enum Status {
+    /// 没有配置服务器。
+    Off,
+    Connecting,
+    Online,
+    /// 连不上，过一会儿再试。`error` 是错误码（`error.*` 文案）。
+    Offline {
+        error: String,
+    },
+}
+
+/// 配好对的一台手机。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PhoneView {
+    pub id: String,
+    pub name: String,
+    pub platform: String,
+    pub online: bool,
+    /// Unix 毫秒。
+    pub paired_at: u64,
+}
+
+/// 给手机扫的配对二维码。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Pairing {
+    /// `duolo://pair?...`
+    pub link: String,
+    /// 二维码（SVG）。
+    pub svg: String,
+    /// Unix 毫秒。
+    pub expires_at: u64,
+}
+
+/// 和服务器、手机之间的连接。克隆的都是同一个。
+#[derive(Clone)]
+pub struct Link {
+    inner: Arc<Inner>,
+}
+
+impl std::fmt::Debug for Link {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Link").field("server", &self.inner.options.server).finish_non_exhaustive()
+    }
+}
+
+struct Inner {
+    options: Options,
+    host: Arc<dyn Host>,
+    shared: Mutex<Shared>,
+    /// 手机打开电脑本机网页时，同时请求的个数。
+    localhost: Arc<localhost::Gate>,
+    /// 最近处理过的网页请求编号，拒绝重放。
+    recent: localhost::Recent,
+}
+
+struct Shared {
+    saved: Saved,
+    key: KeyPair,
+    /// 和每台手机之间的密钥（从保存的公钥和密码算出来）。
+    channels: HashMap<String, Channel>,
+    token: Option<String>,
+    online: HashSet<String>,
+    status: Status,
+    /// 连着服务器时，往 WebSocket 里写的队列。
+    out: Option<mpsc::Sender<String>>,
+    /// 最近一次广播的总览，内容变了才加 `rev`。
+    overview: Option<Overview>,
+    rev: u64,
+    /// 这个进程里正在执行的命令编号。
+    busy: HashSet<String>,
+}
+
+pub(crate) fn now_ms() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+}
+
+impl Link {
+    /// 读保存的身份，后台连服务器。没有配置服务器时什么也不做。
+    pub fn start(options: Options, host: Arc<dyn Host>) -> Self {
+        let file = options.paths.link_file();
+        let mut saved = Saved::load(&file);
+        let server = options.server.trim_end_matches('/').to_string();
+        // 换了服务器：之前的设备和手机都在旧服务器上。
+        if saved.server != server {
+            saved = Saved { server: server.clone(), key: saved.key, ..Saved::default() };
+        }
+        let key = KeyPair::from_base64(&saved.key).unwrap_or_else(|_| KeyPair::generate());
+        saved.key = key.secret_base64();
+        saved.prune(now_ms());
+        let channels = channels_of(&key, &saved.phones);
+        let status = if server.is_empty() { Status::Off } else { Status::Connecting };
+        let shared = Shared {
+            saved,
+            key,
+            channels,
+            token: None,
+            online: HashSet::new(),
+            status,
+            out: None,
+            overview: None,
+            rev: now_ms(),
+            busy: HashSet::new(),
+        };
+        let link = Self {
+            inner: Arc::new(Inner {
+                options: Options { server, ..options },
+                host,
+                shared: Mutex::new(shared),
+                localhost: Arc::default(),
+                recent: localhost::Recent::default(),
+            }),
+        };
+        if let Err(err) = link.save() {
+            eprintln!("link: cannot save: {err:#}");
+        }
+        if !link.inner.options.server.is_empty() {
+            relay::spawn(link.clone());
+        }
+        link
+    }
+
+    fn shared(&self) -> MutexGuard<'_, Shared> {
+        self.inner.shared.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn save(&self) -> Result<()> {
+        let saved = self.shared().saved.clone();
+        saved.save(&self.inner.options.paths.link_file())
+    }
+
+    fn api(&self) -> Api {
+        Api::new(&self.inner.options.server)
+    }
+
+    pub fn status(&self) -> Status {
+        self.shared().status.clone()
+    }
+
+    fn set_status(&self, status: Status) {
+        self.shared().status = status;
+    }
+
+    /// 有在线的手机：值得算总览推过去。
+    pub fn wants_updates(&self) -> bool {
+        let shared = self.shared();
+        shared.out.is_some() && shared.saved.phones.iter().any(|p| shared.online.contains(&p.id))
+    }
+
+    pub(crate) fn is_online(&self, phone: &str) -> bool {
+        self.shared().online.contains(phone)
+    }
+
+    /// 现算一份总览，变了时推给在线的手机（存下来，下一次同步请求拿到的就是它）。
+    pub(crate) fn refresh_overview(&self) {
+        let overview = self.inner.host.overview();
+        self.publish(overview, &[]);
+    }
+
+    /// 电脑上有了变化：新的总览和事件推给在线的手机。
+    pub fn publish(&self, overview: Overview, events: &[TaskEvent]) {
+        let changed = self.stamp(overview);
+        let mut by_task: Vec<(duolo_core::TaskId, Vec<TaskEvent>)> = Vec::new();
+        for event in events {
+            match by_task.iter_mut().find(|(task, _)| *task == event.task) {
+                Some((_, list)) => list.push(event.clone()),
+                None => by_task.push((event.task, vec![event.clone()])),
+            }
+        }
+        let online: Vec<String> = {
+            let shared = self.shared();
+            shared.saved.phones.iter().filter(|p| shared.online.contains(&p.id)).map(|p| p.id.clone()).collect()
+        };
+        for phone in online {
+            for (task, list) in &by_task {
+                let latest = list.last().map_or(0, |e| e.seq);
+                self.send_to(&phone, desk::events_page(*task, list.clone(), latest));
+            }
+            if let Some(overview) = &changed {
+                self.send_to(&phone, DesktopMessage::Overview(overview.clone()));
+            }
+        }
+    }
+
+    /// 给总览填上 `rev`：和上次发的不一样才加（重启后从当前时间接着往上走）。变了时返回它。
+    fn stamp(&self, mut overview: Overview) -> Option<Overview> {
+        let mut shared = self.shared();
+        overview.rev = shared.rev;
+        if shared.overview.as_ref() == Some(&overview) {
+            return None;
+        }
+        shared.rev = (shared.rev + 1).max(now_ms());
+        overview.rev = shared.rev;
+        shared.overview = Some(overview.clone());
+        Some(overview)
+    }
+
+    /// 同步请求只读广播快照，不能提前消耗其他手机还没收到的变化。
+    fn current_overview(&self, known: Option<u64>) -> Option<Overview> {
+        let initial_rev = {
+            let shared = self.shared();
+            if let Some(overview) = &shared.overview {
+                return (known != Some(overview.rev)).then(|| overview.clone());
+            }
+            shared.rev
+        };
+        // 首次广播之前也能回应配对。读取引擎期间若已有广播，优先用那份；
+        // 否则使用初始版本，下一次广播必定带上更高的版本。
+        let initial = Overview { rev: initial_rev, ..self.inner.host.overview() };
+        let shared = self.shared();
+        let latest = shared.overview.as_ref().unwrap_or(&initial);
+        (known != Some(latest.rev)).then(|| latest.clone())
+    }
+
+    /// 加密后放进发送队列。没连上时丢掉：手机上线后自己会要。
+    pub(crate) fn send_to(&self, phone: &str, message: DesktopMessage) {
+        self.seal_and_send(phone, &desk::encode(message), false);
+    }
+
+    /// 只给在线的手机、服务器不存进离线信箱的（网页隧道的响应：晚到了也没用）。
+    pub(crate) fn send_transient(&self, phone: &str, plaintext: Vec<u8>) {
+        self.seal_and_send(phone, &plaintext, true);
+    }
+
+    fn seal_and_send(&self, phone: &str, plaintext: &[u8], transient: bool) {
+        let shared = self.shared();
+        let (Some(out), Some(channel)) = (&shared.out, shared.channels.get(phone)) else { return };
+        let id = uuid::Uuid::new_v4().to_string();
+        let aad = crypto::header(&id, &shared.saved.device, phone);
+        let body = crypto::seal(&channel.to_phone, plaintext, &aad);
+        let mut frame = serde_json::json!({ "type": "send", "to": phone, "id": id, "body": body });
+        if transient {
+            frame["transient"] = true.into();
+        }
+        let _ = out.send(frame.to_string());
+    }
+
+    /// 收到一条命令：看该怎么处理。要执行的（[`desk::Verdict::Run`]、[`desk::Verdict::Recover`]）
+    /// 在同一把锁里记为执行中并保存，重发的同一条不会再执行；直接回结果的也在这里记下。
+    pub(crate) fn begin(&self, id: &str, at: u64, command: &duolo_core::Command) -> desk::Verdict {
+        let now = now_ms();
+        let verdict = {
+            let mut shared = self.shared();
+            let shared = &mut *shared;
+            let verdict = desk::check(&shared.saved, &shared.busy, id, at, command, now);
+            match &verdict {
+                desk::Verdict::Run | desk::Verdict::Recover => {
+                    shared.busy.insert(id.to_string());
+                    desk::start(&mut shared.saved, id, at, now);
+                }
+                // 上次执行到一半的：记下这次的回答，下次重发回一样的。
+                desk::Verdict::Refuse(result) if shared.saved.is_running(id) => {
+                    desk::remember(&mut shared.saved, id, at, now, result);
+                }
+                _ => return verdict,
+            }
+            verdict
+        };
+        if let Err(err) = self.save() {
+            eprintln!("link: cannot save the running command: {err:#}");
+        }
+        verdict
+    }
+
+    /// 命令执行完：记下结果（要保存），不再算执行中。
+    pub(crate) fn finish(&self, id: &str, at: u64, result: &duolo_core::CommandResult) {
+        {
+            let mut shared = self.shared();
+            shared.busy.remove(id);
+            desk::remember(&mut shared.saved, id, at, now_ms(), result);
+        }
+        if let Err(err) = self.save() {
+            eprintln!("link: cannot save the command result: {err:#}");
+        }
+    }
+
+    /// 有没有配好对的手机（没有时不用写推送的内容）。
+    pub fn has_phones(&self) -> bool {
+        !self.inner.options.server.is_empty() && !self.shared().saved.phones.is_empty()
+    }
+
+    /// 给不在线的手机发推送通知（在后台线程里请求服务器，不挡住调用方）。在线的手机开着应用，已经看到了。
+    pub fn notify(&self, notices: Vec<Notice>) {
+        if notices.is_empty() {
+            return;
+        }
+        let link = self.clone();
+        let spawned = std::thread::Builder::new().name("duolo-push".into()).spawn(move || {
+            for notice in notices {
+                if let Err(err) = link.push(notice) {
+                    eprintln!("link: cannot push: {err:#}");
+                }
+            }
+        });
+        if let Err(err) = spawned {
+            eprintln!("link: cannot start the push thread: {err}");
+        }
+    }
+
+    fn push(&self, notice: Notice) -> Result<()> {
+        let plain = desk::encode(DesktopMessage::Notify(notify::shorten(notice)));
+        let sealed: Vec<(String, String, String)> = {
+            let shared = self.shared();
+            shared
+                .saved
+                .phones
+                .iter()
+                .filter(|p| !shared.online.contains(&p.id))
+                .filter_map(|p| {
+                    let channel = shared.channels.get(&p.id)?;
+                    let id = uuid::Uuid::new_v4().to_string();
+                    let aad = crypto::header(&id, &shared.saved.device, &p.id);
+                    Some((p.id.clone(), id.clone(), crypto::seal(&channel.to_phone, &plain, &aad)))
+                })
+                .collect()
+        };
+        if sealed.is_empty() {
+            return Ok(());
+        }
+        let (token, _) = self.ready()?;
+        for (phone, id, body) in sealed {
+            self.with_token_retry(&token, |api, token| api.push(token, &phone, &id, &body))?;
+        }
+        Ok(())
+    }
+
+    /// 配好对的手机。
+    pub fn phones(&self) -> Vec<PhoneView> {
+        let shared = self.shared();
+        shared
+            .saved
+            .phones
+            .iter()
+            .map(|p| PhoneView {
+                id: p.id.clone(),
+                name: p.name.clone(),
+                platform: p.platform.clone(),
+                online: shared.online.contains(&p.id),
+                paired_at: p.paired_at,
+            })
+            .collect()
+    }
+
+    /// 生成一个配对二维码（要连服务器，请在后台线程调用）。
+    pub fn pair(&self) -> Result<Pairing> {
+        let (token, _) = self.ready()?;
+        let code = self.with_token_retry(&token, |api, token| api.create_pairing(token))?;
+        let secret = crypto::random_secret();
+        let expires_at = now_ms() + PAIRING_TTL_MS;
+        let public = {
+            let mut shared = self.shared();
+            shared.saved.prune(now_ms());
+            shared.saved.pairings.push(OpenPairing { secret: crypto::base64(&secret), expires_at });
+            shared.key.public_bytes()
+        };
+        self.save()?;
+        let link = pairing_link(&self.inner.options.server, &code, &public, &secret);
+        Ok(Pairing { svg: qr_svg(&link)?, link, expires_at })
+    }
+
+    /// 解除一台手机：服务器上删掉它（它的登录随之失效），本机也忘掉。
+    pub fn unpair(&self, id: &str) -> Result<()> {
+        let (token, _) = self.ready()?;
+        self.with_token_retry(&token, |api, token| api.remove_device(token, id))?;
+        {
+            let mut shared = self.shared();
+            shared.saved.phones.retain(|p| p.id != id);
+            shared.channels.remove(id);
+            shared.online.remove(id);
+        }
+        self.save()
+    }
+
+    /// 确保有令牌、这台电脑登记过，返回令牌和设备编号。
+    fn ready(&self) -> Result<(String, String)> {
+        let token = self.token()?;
+        let device = self.shared().saved.device.clone();
+        if !device.is_empty() {
+            return Ok((token, device));
+        }
+        let device = self.register(&token)?;
+        Ok((token, device))
+    }
+
+    /// 在服务器上的令牌：和语音识别共用，没有就领一个匿名的。
+    fn token(&self) -> Result<String> {
+        if let Some(token) = self.shared().token.clone() {
+            return Ok(token);
+        }
+        let file = self.inner.options.paths.account_file();
+        let server = &self.inner.options.server;
+        let token = match Account::load(&file).token_for(server) {
+            Some(token) => token.to_string(),
+            None => self.sign_in_again()?,
+        };
+        self.shared().token = Some(token.clone());
+        Ok(token)
+    }
+
+    /// 领一个新的匿名身份。是新的账号了：之前的设备和手机都不算数。
+    fn sign_in_again(&self) -> Result<String> {
+        let file = self.inner.options.paths.account_file();
+        let server = self.inner.options.server.clone();
+        let saved = Account::load(&file);
+        if saved.token_for(&server).is_some() && !saved.anonymous {
+            // 用邮箱登录的账号不悄悄换掉，让用户重新登录。
+            anyhow::bail!(ApiError::Unauthorized);
+        }
+        let token = self.api().sign_in_anonymous().context("cannot sign in to the Duolo server")?;
+        Account { server, token: token.clone(), anonymous: true }.save(&file)?;
+        {
+            let mut shared = self.shared();
+            shared.token = Some(token.clone());
+            shared.saved.device.clear();
+            shared.saved.phones.clear();
+            shared.saved.pairings.clear();
+            shared.channels.clear();
+        }
+        self.save()?;
+        Ok(token)
+    }
+
+    /// 登记这台电脑，记下设备编号。
+    fn register(&self, token: &str) -> Result<String> {
+        let public = self.shared().key.public_base64();
+        let o = &self.inner.options;
+        let device = self.api().register(token, &o.name, &o.platform, &public)?;
+        self.shared().saved.device = device.clone();
+        self.save()?;
+        Ok(device)
+    }
+
+    /// 调一个要登录的接口；令牌失效时重新领一次、没登记时登记一次，再试。
+    fn with_token_retry<T>(&self, token: &str, call: impl Fn(&Api, &str) -> Result<T>) -> Result<T> {
+        let api = self.api();
+        match call(&api, token) {
+            Err(err) if api_error(&err) == Some(&ApiError::Unauthorized) => {
+                self.shared().token = None;
+                let token = self.sign_in_again()?;
+                self.register(&token)?;
+                call(&api, &token)
+            }
+            Err(err) if api_error(&err) == Some(&ApiError::NotRegistered) => {
+                self.register(token)?;
+                call(&api, token)
+            }
+            result => result,
+        }
+    }
+
+    /// 认出发消息的手机并解开：认识的用它的密钥；第一次来的，用还没用掉的配对密码逐个试。
+    fn open_from(&self, from: &str, id: &str, body: &str) -> Option<Vec<u8>> {
+        let (aad, known) = {
+            let shared = self.shared();
+            (crypto::header(id, from, &shared.saved.device), shared.channels.get(from).cloned())
+        };
+        if let Some(channel) = known {
+            return crypto::open(&channel.from_phone, body, &aad).ok();
+        }
+        if self.shared().saved.pairings.is_empty() {
+            return None;
+        }
+        // 新手机：从服务器拿它的公钥。
+        let token = self.token().ok()?;
+        let (_, devices) = self.with_token_retry(&token, |api, token| api.devices(token)).ok()?;
+        let device = devices.into_iter().find(|d| d.id == from)?;
+        let phone_key = crypto::key32(&device.public_key).ok()?;
+        let mut shared = self.shared();
+        let now = now_ms();
+        let found = shared.saved.pairings.iter().filter(|p| p.expires_at > now).find_map(|pairing| {
+            let secret = crypto::from_base64(&pairing.secret).ok()?;
+            let channel = shared.key.channel(&phone_key, &secret);
+            let plaintext = crypto::open(&channel.from_phone, body, &aad).ok()?;
+            Some((pairing.secret.clone(), channel, plaintext))
+        });
+        let (secret, channel, plaintext) = found?;
+        shared.saved.pairings.retain(|p| p.secret != secret);
+        shared.saved.phones.retain(|p| p.id != from);
+        shared.saved.phones.push(PhoneRecord {
+            id: device.id.clone(),
+            name: device.name,
+            platform: device.platform,
+            key: device.public_key,
+            secret,
+            paired_at: now,
+        });
+        shared.channels.insert(device.id.clone(), channel);
+        shared.online.insert(device.id);
+        drop(shared);
+        if let Err(err) = self.save() {
+            eprintln!("link: cannot save the new phone: {err:#}");
+        }
+        Some(plaintext)
+    }
+}
+
+fn channels_of(key: &KeyPair, phones: &[PhoneRecord]) -> HashMap<String, Channel> {
+    phones
+        .iter()
+        .filter_map(|p| {
+            let phone = crypto::key32(&p.key).ok()?;
+            let secret = crypto::from_base64(&p.secret).ok()?;
+            Some((p.id.clone(), key.channel(&phone, &secret)))
+        })
+        .collect()
+}
+
+/// 配对链接，格式见 mobile/contract/behavior.json 的 `pairing`。
+fn pairing_link(server: &str, code: &str, public: &[u8; 32], secret: &[u8]) -> String {
+    format!(
+        "duolo://pair?v=1&server={}&code={}&key={}&secret={}",
+        percent_encode(server),
+        percent_encode(code),
+        crypto::base64url(public),
+        crypto::base64url(secret)
+    )
+}
+
+fn percent_encode(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(byte as char),
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
+}
+
+fn qr_svg(text: &str) -> Result<String> {
+    use qrcode::render::svg;
+    let code = qrcode::QrCode::new(text.as_bytes()).context("cannot make the QR code")?;
+    Ok(code.render::<svg::Color<'_>>().min_dimensions(220, 220).quiet_zone(true).build())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sync_does_not_consume_the_next_broadcast() {
+        struct TestHost;
+        impl Host for TestHost {
+            fn overview(&self) -> Overview {
+                Overview::default()
+            }
+            fn events_since(&self, _: duolo_core::TaskId, _: u64) -> Vec<TaskEvent> {
+                unreachable!()
+            }
+            fn review(&self, _: duolo_core::TaskId) -> Option<(u64, String)> {
+                unreachable!()
+            }
+            fn execute(&self, _: &str, _: duolo_core::Command) -> duolo_core::CommandResult {
+                unreachable!()
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let options = Options {
+            paths: Paths::at(dir.path()),
+            server: String::new(),
+            name: "Desktop".into(),
+            platform: "mac".into(),
+        };
+        let link = Link::start(options, Arc::new(TestHost));
+        let initial = link.current_overview(None).unwrap();
+        let first = link.stamp(initial.clone()).expect("other phones still need the first broadcast");
+        assert!(first.rev > initial.rev);
+        let next = link.stamp(Overview { writer: "another".into(), ..initial }).unwrap();
+        assert_eq!(link.current_overview(Some(first.rev)).unwrap(), next);
+        assert!(link.current_overview(Some(next.rev)).is_none());
+        assert!(next.rev > first.rev);
+        assert!(link.stamp(next).is_none());
+    }
+
+    #[test]
+    fn a_refresh_replaces_an_overview_that_went_stale_while_nobody_was_listening() {
+        // 写代码的 Agent 换过一次：第二次现算的总览和第一次不一样。
+        struct ChangingHost(std::sync::atomic::AtomicBool);
+        impl Host for ChangingHost {
+            fn overview(&self) -> Overview {
+                let changed = self.0.swap(true, std::sync::atomic::Ordering::SeqCst);
+                Overview { writer: if changed { "codex" } else { "claude" }.into(), ..Overview::default() }
+            }
+            fn events_since(&self, _: duolo_core::TaskId, _: u64) -> Vec<TaskEvent> {
+                unreachable!()
+            }
+            fn review(&self, _: duolo_core::TaskId) -> Option<(u64, String)> {
+                unreachable!()
+            }
+            fn execute(&self, _: &str, _: duolo_core::Command) -> duolo_core::CommandResult {
+                unreachable!()
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let options = Options {
+            paths: Paths::at(dir.path()),
+            server: String::new(),
+            name: "Desktop".into(),
+            platform: "mac".into(),
+        };
+        let link = Link::start(options, Arc::new(ChangingHost(Default::default())));
+        let stale = link.stamp(link.inner.host.overview()).unwrap();
+        // 手机已经有这一份，没人推送时同步请求什么也拿不到。
+        assert!(link.current_overview(Some(stale.rev)).is_none());
+        assert!(!link.is_online("phone"));
+        link.refresh_overview();
+        let fresh = link.current_overview(Some(stale.rev)).expect("the phone gets the current state");
+        assert_eq!(fresh.writer, "codex");
+        assert!(fresh.rev > stale.rev);
+    }
+
+    struct NoHost;
+    impl Host for NoHost {
+        fn overview(&self) -> Overview {
+            Overview::default()
+        }
+        fn events_since(&self, _: duolo_core::TaskId, _: u64) -> Vec<TaskEvent> {
+            Vec::new()
+        }
+        fn review(&self, _: duolo_core::TaskId) -> Option<(u64, String)> {
+            None
+        }
+        fn execute(&self, _: &str, _: duolo_core::Command) -> duolo_core::CommandResult {
+            unreachable!()
+        }
+    }
+
+    fn offline_link(dir: &std::path::Path) -> Link {
+        let options =
+            Options { paths: Paths::at(dir), server: String::new(), name: "Desktop".into(), platform: "mac".into() };
+        Link::start(options, Arc::new(NoHost))
+    }
+
+    /// 执行中重发的不再执行；执行中的记录存进 `link.json`，电脑重启后重发的建任务去找回，别的回"不确定"。
+    #[test]
+    fn running_commands_survive_a_restart() {
+        use desk::Verdict;
+        use duolo_core::{Command, CommandResult, TaskId};
+        let dir = tempfile::tempdir().unwrap();
+        let now = now_ms();
+        let create = Command::CreateTask {
+            project: "p".into(),
+            prompt: "x".into(),
+            repo: None,
+            base: None,
+            branch: None,
+            writer: None,
+            reviewer: None,
+        };
+        let send = Command::SendMessage { task: TaskId(1), text: "go".into() };
+        let ok = CommandResult { ok: true, task: Some(TaskId(1)), error: None };
+
+        let link = offline_link(dir.path());
+        assert_eq!(link.begin("create", now, &create), Verdict::Run);
+        assert_eq!(link.begin("create", now, &create), Verdict::Busy, "执行中重发");
+        assert_eq!(link.begin("send", now, &send), Verdict::Run);
+        assert_eq!(link.begin("done", now, &send), Verdict::Run);
+        link.finish("done", now, &ok);
+        assert_eq!(link.begin("done", now, &send), Verdict::Done(ok.clone()));
+        drop(link);
+
+        // 电脑在 create、send 执行到一半时退出了。
+        let link = offline_link(dir.path());
+        assert_eq!(link.begin("create", now, &create), Verdict::Recover);
+        assert_eq!(link.begin("create", now, &create), Verdict::Busy, "找回期间重发");
+        let Verdict::Refuse(unsure) = link.begin("send", now, &send) else { panic!() };
+        assert_eq!(unsure.error.as_deref(), Some("commandUnconfirmed"));
+        assert_eq!(link.begin("send", now, &send), Verdict::Done(unsure), "以后再来回一样的");
+        assert_eq!(link.begin("done", now, &send), Verdict::Done(ok));
+        link.finish("create", now, &CommandResult { ok: true, task: Some(TaskId(9)), error: None });
+        drop(link);
+        let saved = Saved::load(&dir.path().join("link.json"));
+        assert!(saved.running.is_empty(), "都有了结果");
+        assert_eq!(saved.result_of("create").and_then(|r| r.task), Some(TaskId(9)));
+    }
+
+    #[test]
+    fn builds_the_pairing_link_like_the_contract() {
+        let c: serde_json::Value =
+            serde_json::from_str(include_str!("../../../mobile/contract/behavior.json")).unwrap();
+        let sample = &c["pairing"]["valid"][0];
+        let text = |key: &str| sample[key].as_str().unwrap().to_string();
+        let public = crypto::key32(&text("key")).unwrap();
+        let secret = crypto::from_base64(&text("secret")).unwrap();
+        assert_eq!(pairing_link(&text("server"), &text("code"), &public, &secret), text("link"));
+    }
+
+    #[test]
+    fn renders_a_qr_code() {
+        let svg = qr_svg("duolo://pair?v=1").unwrap();
+        assert!(svg.starts_with("<?xml") && svg.contains("<svg"));
+    }
+}

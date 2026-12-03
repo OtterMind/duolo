@@ -27,8 +27,9 @@ public actor SyncEngine {
     }
 
     public struct Timing: Sendable {
-        public var ping: Duration = .seconds(25)
-        public var silence: Duration = .seconds(60)
+        /// 心跳间隔，和多久没收到任何消息就算断了：网络悄悄断掉时（换网络、进电梯）半分钟左右发现，不让列表停在旧状态。
+        public var ping: Duration = .seconds(15)
+        public var silence: Duration = .seconds(35)
         public var reply: Duration = .seconds(15)
         public var backoff: @Sendable (Int) -> Duration = { Backoff.jittered($0) }
 
@@ -51,9 +52,18 @@ public actor SyncEngine {
     private var sleeper: Task<Void, Never>?
     /// 打开着的任务，电脑上线后接着补它的事件。
     private var focus: Int64?
+    /// 第一次打开、还没有事件的任务：要的是从哪条之后（见 `fetch`）。回来之前电脑推来的新事件不存，
+    /// 否则手机以为已经有到最新的了，随后回来的前面的事件会被当成旧的丢掉。
+    private var opening: [Int64: Int64] = [:]
+    /// 预先取过对话的任务（见 `warmUp`）。
+    private var warmed: Set<Int64> = []
+    /// 预先取对话的任务数。
+    static let warmTasks = 6
     /// 在等结果的实时命令（回答、打断）。
     private var live: [String: CheckedContinuation<Void, any Error>] = [:]
     private var observers: [UUID: AsyncStream<Change>.Continuation] = [:]
+    /// 打开电脑本机网页时在等的请求（见 `SyncEngine+Localhost.swift`）。
+    let localhost = LocalhostTunnel()
 
     public init(
         computer: Computer, secrets: Secrets, store: LocalStore, transport: any RelayTransport = URLSessionTransport(), timing: Timing = Timing(),
@@ -83,12 +93,19 @@ public actor SyncEngine {
         connection?.close()
         connection = nil
         failLive(.network)
+        Task { [localhost] in await localhost.failAll(.network) }
     }
 
     /// 网络恢复、回到前台：不等退避，马上重连。
     public func nudge() {
         attempt = 0
         sleeper?.cancel()
+    }
+
+    /// 换了网络（Wi-Fi 和蜂窝网络之间）：旧连接多半已经不通但系统还没发现，断开马上重连。
+    public func reconnect() {
+        attempt = 0
+        if let connection { connection.close() } else { sleeper?.cancel() }
     }
 
     public func changes() -> AsyncStream<Change> {
@@ -116,9 +133,11 @@ public actor SyncEngine {
         while !Task.isCancelled {
             set(.connecting)
             let closed = await connectOnce()
+            if Task.isCancelled { return }
             connection?.close()
             connection = nil
             failLive(.network)
+            await localhost.failAll(.network)
             if Task.isCancelled { return }
             if closed == 4401 {
                 set(.unlinked)
@@ -138,6 +157,7 @@ public actor SyncEngine {
     private func connectOnce() async -> Int {
         do {
             let connection = try await transport.open(server: computer.server, token: token)
+            guard !Task.isCancelled else { connection.close(); return 0 }
             self.connection = connection
             lastHeard = .now
             let heartbeat = Task { [weak self] in
@@ -150,6 +170,7 @@ public actor SyncEngine {
             defer { heartbeat.cancel() }
             while !Task.isCancelled {
                 let text = try await connection.receive()
+                guard !Task.isCancelled else { return 0 }
                 lastHeard = .now
                 await handle(text)
             }
@@ -167,6 +188,9 @@ public actor SyncEngine {
             connection?.close()
         } else {
             await transmit(.ping)
+            if link == .connected(computerOnline: true) {
+                await request(.sync(rev: try? store.overviewRevision(computer.id)))
+            }
         }
     }
 
@@ -206,6 +230,7 @@ public actor SyncEngine {
             }
         case .error(let code, let id):
             guard let id else { return }
+            if await localhost.fail(id, code == "offline" ? .computerOffline : .network) { return }
             let error = AppError(code == "unknownDevice" ? "unauthorized" : "server")
             finishLive(id, .failure(error))
             try? store.mark(id, .failed, error: error.code)
@@ -216,15 +241,27 @@ public actor SyncEngine {
     }
 
     private func apply(_ plaintext: Data) async throws {
+        if let frame = LocalhostFrame.decode(plaintext) {
+            await localhost.receive(frame)
+            return
+        }
         // 读不懂的（更新的格式）当作没有，不能卡住后面的消息。
         guard let message = try? JSONDecoder().decode(DesktopMessage.self, from: plaintext) else { return }
         switch message {
         case .overview(let overview):
-            if try store.save(overview, for: computer.id) { emit(.overview) }
+            if try store.save(overview, for: computer.id) {
+                emit(.overview)
+                await warmUp()
+            }
         case .events(let task, let events, let latest):
-            // 没打开过的任务不存事件，列表用总览就够了。
+            // 没打开过、也没在预先取的任务不存事件，列表用总览就够了。
             let known = try store.lastSeq(computer.id, task)
-            guard task == focus || known > 0 else { return }
+            guard task == focus || known > 0 || opening[task] != nil else { return }
+            if known == 0 {
+                // 还没有这个任务的事件：只认刚才要的那一段（从 `after` 的下一条开始），推来的新事件等它回来再补。
+                guard let after = opening[task], events.min(by: { $0.seq < $1.seq })?.seq == after + 1 else { return }
+                opening[task] = nil
+            }
             switch try store.append(events, task: task, latest: latest, for: computer.id) {
             case .applied(let more):
                 emit(.task(task))
@@ -246,7 +283,8 @@ public actor SyncEngine {
                 finishLive(id, .failure(error))
             }
             emit(.outbox)
-        case .unknown:
+        case .notify, .unknown:
+            // 通知只走推送；连接上收到的忽略（开着应用时界面已经显示了）。
             break
         }
     }
@@ -255,7 +293,7 @@ public actor SyncEngine {
 
     /// 电脑在线了：要最新的总览，接着补打开着的任务。
     private func catchUp() async {
-        await request(.sync)
+        await request(.sync())
         if let focus { await fetch(focus) }
     }
 
@@ -266,7 +304,20 @@ public actor SyncEngine {
             // 第一次打开：只要最近的一段，很长的任务不从头拉。
             after = max(0, seq - 400)
         }
+        if last == 0 { opening[task] = after }
         await request(.fetch(task: task, after: after))
+    }
+
+    /// 最近有动静的几个任务先把最近的对话取回来（之后电脑推来的新事件也存着），点进去马上有内容，不用等网络。
+    /// 每个任务只取一次；已经存着的靠电脑推来的新事件跟上。
+    private func warmUp() async {
+        guard link == .connected(computerOnline: true), let overview = try? store.overview(computer.id) else { return }
+        let recent = overview.tasks.sorted { $0.updatedAt > $1.updatedAt }.prefix(Self.warmTasks)
+        for task in recent where task.seq > 0 && task.id != focus && opening[task.id] == nil && !warmed.contains(task.id) {
+            guard (try? store.lastSeq(computer.id, task.id)) == 0 else { continue }
+            warmed.insert(task.id)
+            await fetch(task.id)
+        }
     }
 
     /// 打开、离开任务。
@@ -338,6 +389,12 @@ public actor SyncEngine {
             let body = try? channel.seal(plaintext, id: id, from: computer.deviceId, to: computer.id)
         else { return false }
         return await transmit(.send(to: computer.id, id: id, body: body))
+    }
+
+    /// 不进离线信箱的消息（打开电脑本机网页的请求）。
+    func sendTransient(_ plaintext: Data, id: String) async -> Bool {
+        guard let body = try? channel.seal(plaintext, id: id, from: computer.deviceId, to: computer.id) else { return false }
+        return await transmit(.send(to: computer.id, id: id, body: body, transient: true))
     }
 
     @discardableResult

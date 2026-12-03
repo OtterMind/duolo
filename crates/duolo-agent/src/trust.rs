@@ -46,7 +46,7 @@ struct ClaudeJson;
 
 impl Store for ClaudeJson {
     fn grant(&self, file: &Path, dir: &Path) -> Result<()> {
-        let Some(mut config) = read_json(file)? else { return Ok(()) };
+        let Some((text, mut config)) = read_json(file)? else { return Ok(()) };
         let key = dir.display().to_string();
         let Some(projects) =
             config.as_object_mut().map(|c| c.entry("projects").or_insert_with(|| Value::Object(Default::default())))
@@ -60,11 +60,11 @@ impl Store for ClaudeJson {
             return Ok(());
         }
         entry.insert("hasTrustDialogAccepted".into(), Value::Bool(true));
-        replace(file, &serde_json::to_string_pretty(&config)?)
+        replace(file, &text, &serde_json::to_string_pretty(&config)?)
     }
 
     fn revoke(&self, file: &Path, dir: &Path) -> Result<()> {
-        let Some(mut config) = read_json(file)? else { return Ok(()) };
+        let Some((text, mut config)) = read_json(file)? else { return Ok(()) };
         let key = dir.display().to_string();
         let removed = config
             .get_mut("projects")
@@ -72,7 +72,7 @@ impl Store for ClaudeJson {
             .and_then(|projects| projects.shift_remove(&key))
             .is_some();
         if removed {
-            replace(file, &serde_json::to_string_pretty(&config)?)?;
+            replace(file, &text, &serde_json::to_string_pretty(&config)?)?;
         }
         Ok(())
     }
@@ -86,7 +86,7 @@ const TRUSTED_WORKSPACES: &str = "trustedWorkspaces";
 
 impl Store for AntigravityJson {
     fn grant(&self, file: &Path, dir: &Path) -> Result<()> {
-        let Some(mut config) = read_json(file)? else { return Ok(()) };
+        let Some((text, mut config)) = read_json(file)? else { return Ok(()) };
         let key = dir.display().to_string();
         let Some(list) = config
             .as_object_mut()
@@ -99,26 +99,26 @@ impl Store for AntigravityJson {
             return Ok(());
         }
         list.push(Value::String(key));
-        replace(file, &serde_json::to_string_pretty(&config)?)
+        replace(file, &text, &serde_json::to_string_pretty(&config)?)
     }
 
     fn revoke(&self, file: &Path, dir: &Path) -> Result<()> {
-        let Some(mut config) = read_json(file)? else { return Ok(()) };
+        let Some((text, mut config)) = read_json(file)? else { return Ok(()) };
         let key = dir.display().to_string();
         let Some(list) = config.get_mut(TRUSTED_WORKSPACES).and_then(Value::as_array_mut) else { return Ok(()) };
         let before = list.len();
         list.retain(|e| e.as_str() != Some(key.as_str()));
         if list.len() != before {
-            replace(file, &serde_json::to_string_pretty(&config)?)?;
+            replace(file, &text, &serde_json::to_string_pretty(&config)?)?;
         }
         Ok(())
     }
 }
 
-/// 文件不在时为 None；读不懂时也是 None（不动用户的文件）。
-fn read_json(file: &Path) -> Result<Option<Value>> {
+/// 文件不在时为 None；读不懂时也是 None（不动用户的文件）。连同读到的原文一起返回，写回前用来核对。
+fn read_json(file: &Path) -> Result<Option<(String, Value)>> {
     match fs::read_to_string(file) {
-        Ok(text) => Ok(serde_json::from_str::<Value>(&text).ok().filter(Value::is_object)),
+        Ok(text) => Ok(serde_json::from_str::<Value>(&text).ok().filter(Value::is_object).map(|v| (text, v))),
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(err) => Err(err).with_context(|| format!("cannot read {}", file.display())),
     }
@@ -150,7 +150,7 @@ impl Store for CodexToml {
         if let Some(parent) = file.parent() {
             fs::create_dir_all(parent)?;
         }
-        replace(file, &updated)
+        replace(file, &text, &updated)
     }
 
     /// 信任的是主仓库（用户的项目），不删。
@@ -159,13 +159,47 @@ impl Store for CodexToml {
     }
 }
 
+/// 读了以后、写回之前，文件被别人改了（Agent 自己也常写这个文件）。重新读一遍再改，不盖掉别人刚写的。
+#[derive(Debug)]
+pub(crate) struct Changed;
+
+impl std::fmt::Display for Changed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the config file changed while it was being updated")
+    }
+}
+
+impl std::error::Error for Changed {}
+
+/// 做一次改动，碰上 [`Changed`] 时重来几次。
+pub(crate) fn retrying(change: impl Fn() -> Result<()>) -> Result<()> {
+    for _ in 0..5 {
+        match change() {
+            Err(err) if err.is::<Changed>() => continue,
+            result => return result,
+        }
+    }
+    change()
+}
+
 /// 先写到旁边的临时文件再换过去，写到一半出错也不会留下半个文件；保留原来的权限（里面可能有登录信息）。
-fn replace(file: &Path, content: &str) -> Result<()> {
+/// `before` 是读到的原文：换过去之前再读一遍，变了就报 [`Changed`]。
+/// 文件是软链接时（dotfiles 管理的配置）改它指向的文件，不把链接换成普通文件。
+fn replace(file: &Path, before: &str, content: &str) -> Result<()> {
+    let file = &fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
     let dir = file.parent().context("config file has no parent")?;
     let mut temp = tempfile::NamedTempFile::new_in(dir)?;
     temp.write_all(content.as_bytes())?;
     if let Ok(meta) = fs::metadata(file) {
         fs::set_permissions(temp.path(), meta.permissions())?;
+    }
+    let now = match fs::read_to_string(file) {
+        Ok(text) => text,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(err) => return Err(err).with_context(|| format!("cannot read {}", file.display())),
+    };
+    if now != before {
+        return Err(Changed.into());
     }
     temp.persist(file).map_err(|err| err.error)?;
     Ok(())
@@ -174,6 +208,42 @@ fn replace(file: &Path, content: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 读了以后 Agent 又写了这个文件：不盖掉它写的，重读再改。
+    #[test]
+    fn does_not_overwrite_a_concurrent_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(".claude.json");
+        fs::write(&file, r#"{"a": 1}"#).unwrap();
+        let err = replace(&file, r#"{"a": 0}"#, "{}").unwrap_err();
+        assert!(err.is::<Changed>());
+        assert_eq!(fs::read_to_string(&file).unwrap(), r#"{"a": 1}"#, "没动");
+        let tries = std::cell::Cell::new(0);
+        retrying(|| {
+            tries.set(tries.get() + 1);
+            if tries.get() < 3 {
+                return Err(Changed.into());
+            }
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(tries.get(), 3);
+    }
+
+    /// 配置文件是软链接：改链接指向的文件，链接还在。
+    #[cfg(unix)]
+    #[test]
+    fn keeps_a_symlinked_config() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("dotfiles.json");
+        fs::write(&real, "{}").unwrap();
+        let link = dir.path().join(".claude.json");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        ClaudeJson.grant(&link, Path::new("/w/shop/1-x")).unwrap();
+        assert!(fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
+        let config: Value = serde_json::from_str(&fs::read_to_string(&real).unwrap()).unwrap();
+        assert_eq!(config["projects"]["/w/shop/1-x"]["hasTrustDialogAccepted"], true);
+    }
 
     #[test]
     fn claude_trust_is_added_and_removed() {

@@ -1,0 +1,576 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Bot, Info, Mic, SlidersHorizontal, Smartphone, TriangleAlert, UserRound, X } from "lucide-react";
+
+import { LOCALES, useI18n, type LanguagePref } from "../i18n";
+import {
+  api,
+  type AppUpdate,
+  type Check,
+  type FnKeyStatus,
+  type NotificationSettings,
+  type Surface,
+  type Updates,
+  type VoiceSettings,
+} from "../lib/api";
+import { agentOptions, defaultChoice, rememberChoice } from "../lib/agents";
+import { isMac, TALK_KEY } from "../lib/platform";
+import { allPlugins } from "../lib/plugins";
+import { requestSetup, requestUpdate } from "../lib/setup";
+import { FONT_SIZES, setTerminalFontSize, terminalFontSize } from "../lib/terminalFont";
+import { AccountSettings } from "./AccountSettings";
+import { AgentSettings } from "./AgentSettings";
+import { AgentIcon } from "./AgentIcon";
+import { PhoneSettings } from "./PhoneSettings";
+
+type Tab = "general" | "agents" | "voice" | "phone" | "accounts" | "about";
+
+const TAB_KEY = "duolo.settingsTab";
+
+/** 设置（左下角齿轮、⌘,）：左边分类，右边内容。打开时回到上次看的那一类。 */
+export function SettingsDialog({
+  env,
+  appUpdate,
+  updating,
+  onInstallUpdate,
+  onClose,
+  onError,
+}: {
+  /** 环境检查的结果：哪些 Agent 装了（默认 Agent 只能选装了的）。 */
+  env: Check[] | null;
+  /** 能直接安装的 Duolo 新版本（后台查到的，或者在"关于"里查到的）。 */
+  appUpdate: AppUpdate | null;
+  updating: boolean;
+  onInstallUpdate(): void;
+  onClose(): void;
+  onError(err: unknown): void;
+}) {
+  const { t } = useI18n();
+  const ref = useRef<HTMLDivElement>(null);
+  const hasAccounts = allPlugins().some((p) => p.accounts);
+  const tabs: { id: Tab; label: string; icon: typeof Mic }[] = [
+    { id: "general", label: t("settings.general"), icon: SlidersHorizontal },
+    { id: "agents", label: t("agentSettings.title"), icon: Bot },
+    { id: "voice", label: t("settings.voice"), icon: Mic },
+    { id: "phone", label: t("settings.phone"), icon: Smartphone },
+    ...(hasAccounts ? [{ id: "accounts" as const, label: t("account.title"), icon: UserRound }] : []),
+    { id: "about", label: t("settings.about"), icon: Info },
+  ];
+  const [tab, setTab] = useState<Tab>(() => {
+    const saved = readTab();
+    return tabs.some((x) => x.id === saved) ? saved! : "general";
+  });
+
+  useEffect(() => ref.current?.focus(), []);
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      // 上面叠着别的窗口（例如在"关于"里升级 Agent）时，Esc 归那个窗口。
+      const above = document.activeElement?.closest(".dialog");
+      if (e.key === "Escape" && (!above || above === ref.current)) {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", key, true);
+    return () => window.removeEventListener("keydown", key, true);
+  }, [onClose]);
+
+  const pick = (id: Tab) => {
+    setTab(id);
+    try {
+      localStorage.setItem(TAB_KEY, id);
+    } catch {
+      // 记不住就下次从"通用"开始。
+    }
+  };
+
+  return (
+    <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div ref={ref} tabIndex={-1} className="dialog settings-dialog" role="dialog" aria-label={t("settings.title")}>
+        <nav className="settings-nav">
+          <div className="settings-title">{t("settings.title")}</div>
+          {tabs.map(({ id, label, icon: Icon }) => (
+            <button key={id} className={tab === id ? "settings-tab is-active" : "settings-tab"} onClick={() => pick(id)}>
+              <Icon size={14} strokeWidth={1.75} />
+              {label}
+              {id === "about" && appUpdate && <span className="settings-tab-dot" title={t("update.available", { version: appUpdate.version })} />}
+            </button>
+          ))}
+        </nav>
+        <section className="settings-body">
+          <header className="settings-body-head">
+            <h2>{tabs.find((x) => x.id === tab)?.label}</h2>
+            <button className="icon-btn" title={t("common.collapse")} aria-label={t("common.collapse")} onClick={onClose}>
+              <X size={15} strokeWidth={1.75} />
+            </button>
+          </header>
+          <div className="settings-pane">
+            {tab === "general" && <General env={env} onError={onError} />}
+            {tab === "about" && (
+              <About env={env} appUpdate={appUpdate} updating={updating} onInstallUpdate={onInstallUpdate} onError={onError} />
+            )}
+            {tab === "voice" && <Voice onError={onError} />}
+            {tab === "phone" && <PhoneSettings onError={onError} />}
+            {tab === "accounts" && <AccountSettings onError={onError} />}
+            {tab === "agents" && <AgentSettings onError={onError} />}
+          </div>
+        </section>
+      </div>
+    </div>
+  );
+}
+
+/** 下次打开设置时先显示哪一类（例如从左下角的额度点"管理账号"）。 */
+export function rememberSettingsTab(tab: Tab) {
+  try {
+    localStorage.setItem(TAB_KEY, tab);
+  } catch {
+    // 记不住就打开上次的那一类。
+  }
+}
+
+function readTab(): Tab | null {
+  try {
+    return localStorage.getItem(TAB_KEY) as Tab | null;
+  } catch {
+    return null;
+  }
+}
+
+function General({ env, onError }: { env: Check[] | null; onError(err: unknown): void }) {
+  const { pref, setPref, t } = useI18n();
+  const [fontSize, setFontSize] = useState(terminalFontSize);
+  const [defaults, setDefaults] = useState<{ writer: string; reviewer: string; surface: Surface } | null>(null);
+  const [byRecent, setByRecent] = useState<boolean | null>(null);
+  const installed = agentOptions(env).filter((a) => a.installed);
+
+  useEffect(() => {
+    api.projectsByRecent().then(setByRecent, onError);
+  }, [onError]);
+  useEffect(() => {
+    api.agentDefaults().then(
+      (d) => setDefaults({ ...d, writer: defaultChoice(env, d).writer }),
+      onError,
+    );
+  }, [env, onError]);
+
+  /** 下拉框里要有当前值，哪怕它没装。 */
+  const options = (selected: string, filter: (id: string) => boolean = () => true) => {
+    const list = installed.filter((a) => filter(a.id));
+    const missing = selected && !list.some((a) => a.id === selected);
+    return (
+      <>
+        {missing && <option value={selected}>{t("settings.notInstalled", { agent: selected })}</option>}
+        {list.map((a) => (
+          <option key={a.id} value={a.id}>
+            {a.name}
+          </option>
+        ))}
+      </>
+    );
+  };
+
+  return (
+    <>
+      <div className="settings-card">
+        <label className="settings-row">
+          <span className="grow">{t("settings.language")}</span>
+          <select value={pref} onChange={(e) => setPref(e.target.value as LanguagePref)}>
+            <option value="auto">{t("sidebar.languageAuto")}</option>
+            {LOCALES.map((l) => (
+              <option key={l.code} value={l.code}>
+                {l.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="settings-row">
+          <span className="grow">{t("settings.fontSize")}</span>
+          <select
+            value={fontSize}
+            onChange={(e) => {
+              const size = Number(e.target.value);
+              setTerminalFontSize(size);
+              setFontSize(size);
+            }}
+          >
+            {FONT_SIZES.map((size) => (
+              <option key={size} value={size}>
+                {size}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="settings-row">
+          <span className="grow">{t("settings.projectOrder")}</span>
+          <select
+            value={byRecent ? "recent" : "manual"}
+            disabled={byRecent === null}
+            onChange={(e) => {
+              const on = e.target.value === "recent";
+              setByRecent(on);
+              api.setProjectsByRecent(on).catch(onError);
+            }}
+          >
+            <option value="manual">{t("settings.projectOrderManual")}</option>
+            <option value="recent">{t("settings.projectOrderRecent")}</option>
+          </select>
+        </label>
+      </div>
+      <div className="settings-group-title">{t("settings.newTasks")}</div>
+      <div className="settings-card">
+        <label className="settings-row">
+          <span className="grow">
+            {t("settings.writer")}
+            <span className="settings-hint">{t("settings.writerHint")}</span>
+          </span>
+          <select
+            value={defaults?.writer ?? ""}
+            disabled={!defaults}
+            onChange={(e) => {
+              rememberChoice({ writer: e.target.value });
+              setDefaults((d) => d && { ...d, writer: e.target.value });
+            }}
+          >
+            {defaults && options(defaults.writer)}
+          </select>
+        </label>
+        <label className="settings-row">
+          <span className="grow">{t("settings.surface")}</span>
+          <select
+            value={defaults?.surface ?? "terminal"}
+            disabled={!defaults}
+            onChange={(e) => {
+              const surface = e.target.value as Surface;
+              setDefaults((d) => d && { ...d, surface });
+              api.setDefaultSurface(surface).catch(onError);
+            }}
+          >
+            <option value="terminal">{t("settings.surfaceTerminal")}</option>
+            <option value="chat">{t("settings.surfaceChat")}</option>
+          </select>
+        </label>
+        <label className="settings-row">
+          <span className="grow">{t("settings.reviewer")}</span>
+          <select
+            value={defaults?.reviewer ?? ""}
+            disabled={!defaults}
+            onChange={(e) => {
+              const reviewer = e.target.value;
+              setDefaults((d) => d && { ...d, reviewer });
+              api.setDefaultReviewer(reviewer).catch(onError);
+            }}
+          >
+            {defaults && options(defaults.reviewer, (id) => allPlugins().find((p) => p.id === id)?.reviews ?? true)}
+          </select>
+        </label>
+      </div>
+      <Notifications onError={onError} />
+    </>
+  );
+}
+
+/** 系统通知的开关：任务等你处理、做完时提醒（规则见 `crates/duolo-engine/src/notify.rs`）。 */
+function Notifications({ onError }: { onError(err: unknown): void }) {
+  const { t } = useI18n();
+  const [settings, setSettings] = useState<NotificationSettings | null>(null);
+
+  useEffect(() => {
+    api.notificationSettings().then(setSettings, onError);
+  }, [onError]);
+
+  const save = (next: NotificationSettings) => {
+    setSettings(next);
+    api.setNotificationSettings({ needsYou: next.needsYou, done: next.done }).catch(onError);
+  };
+  const toggle = (key: "needsYou" | "done", label: string, hint: string) => (
+    <label className="settings-row">
+      <span className="grow">
+        {label}
+        <span className="settings-hint">{hint}</span>
+      </span>
+      <input
+        type="checkbox"
+        className="switch"
+        checked={settings?.[key] ?? false}
+        disabled={!settings}
+        onChange={(e) => settings && save({ ...settings, [key]: e.target.checked })}
+      />
+    </label>
+  );
+
+  return (
+    <>
+      <div className="settings-group-title">{t("settings.notifications")}</div>
+      {settings?.permission === "denied" && (
+        <div className="settings-note">
+          <TriangleAlert size={13} strokeWidth={1.75} />
+          <span className="grow">{t("settings.notifyDenied")}</span>
+          <button className="link-btn" onClick={() => void api.openSystemSettings("notifications")}>
+            {t("settings.notifyTurnOn")}
+          </button>
+        </div>
+      )}
+      <div className="settings-card">
+        {toggle("needsYou", t("settings.notifyNeedsYou"), t("settings.notifyNeedsYouHint"))}
+        {toggle("done", t("settings.notifyDone"), t("settings.notifyDoneHint"))}
+      </div>
+    </>
+  );
+}
+
+function About({
+  env,
+  appUpdate,
+  updating,
+  onInstallUpdate,
+  onError,
+}: {
+  env: Check[] | null;
+  appUpdate: AppUpdate | null;
+  updating: boolean;
+  onInstallUpdate(): void;
+  onError(err: unknown): void;
+}) {
+  const { t } = useI18n();
+  const [info, setInfo] = useState<{ version: string; dataDir: string; configFile: string } | null>(null);
+  const [autoCheck, setAutoCheck] = useState<boolean | null>(null);
+  /** null：正在查。 */
+  const [updates, setUpdates] = useState<Updates | null>(null);
+  const check = useCallback(() => {
+    setUpdates(null);
+    // 查不到时当作网络不通，各个 Agent 只显示装的版本。
+    api.checkUpdates().then(setUpdates, () => setUpdates({ duolo: null, duoloFailed: true, agents: {} }));
+  }, []);
+
+  useEffect(() => {
+    api.appInfo().then(setInfo, onError);
+    api.autoCheckUpdates().then(setAutoCheck, onError);
+  }, [onError]);
+  // 打开这一页就查一次。
+  useEffect(check, [check]);
+
+  const reveal = t(isMac ? "task.reveal" : "task.openFolder");
+  const agents = (env ?? []).filter((c) => c.kind === "agent" && c.agent);
+  return (
+    <>
+      <div className="settings-card">
+        <div className="settings-row">
+          <span className="grow">
+            Duolo {info?.version ?? ""}
+            <span className="settings-hint">
+              {appUpdate
+                ? t("settings.newVersion", { version: appUpdate.version })
+                : updates === null
+                  ? t("settings.checking")
+                  : updates.duolo
+                    ? t("settings.newVersion", { version: updates.duolo.version })
+                    : updates.duoloFailed
+                      ? t("settings.checkFailed")
+                      : t("settings.upToDate")}
+            </span>
+          </span>
+          {/* 能直接装的（后台查到的，或者这次查到时也会通过事件传过来）：更新并重启；不能的：打开下载页。 */}
+          {appUpdate ? (
+            <button className="btn small primary" disabled={updating} onClick={onInstallUpdate}>
+              {updating ? t("update.installing") : t("update.install")}
+            </button>
+          ) : updates?.duolo && !updates.duolo.installable ? (
+            <button className="btn small primary" onClick={() => api.openUrl(updates.duolo!.url).catch(onError)}>
+              {t("settings.download")}
+            </button>
+          ) : (
+            <button className="btn small" disabled={updates === null} onClick={check}>
+              {t("settings.checkUpdates")}
+            </button>
+          )}
+        </div>
+        <label className="settings-row">
+          <span className="grow">
+            {t("update.autoCheck")}
+            <span className="settings-hint">{t("update.autoCheckHint")}</span>
+          </span>
+          <input
+            type="checkbox"
+            className="switch"
+            checked={autoCheck ?? false}
+            disabled={autoCheck === null}
+            onChange={(e) => {
+              setAutoCheck(e.target.checked);
+              api.setAutoCheckUpdates(e.target.checked).catch(onError);
+            }}
+          />
+        </label>
+      </div>
+      {agents.length > 0 && (
+        <>
+          <div className="settings-group-title">{t("settings.agentVersions")}</div>
+          <div className="settings-card">
+            {agents.map((c) => (
+              <AgentVersion key={c.agent} check={c} latest={updates?.agents[c.agent]} />
+            ))}
+          </div>
+        </>
+      )}
+      <div className="settings-card">
+        <div className="settings-row">
+          <span className="grow">
+            {t("settings.configFile")}
+            <span className="settings-hint">{info?.configFile}</span>
+          </span>
+          <button className="btn small" disabled={!info} onClick={() => info && api.reveal(info.configFile).catch(onError)}>
+            {reveal}
+          </button>
+        </div>
+        <div className="settings-row">
+          <span className="grow">
+            {t("settings.dataDir")}
+            <span className="settings-hint">{info?.dataDir}</span>
+          </span>
+          <button className="btn small" disabled={!info} onClick={() => info && api.reveal(info.dataDir).catch(onError)}>
+            {reveal}
+          </button>
+        </div>
+      </div>
+    </>
+  );
+}
+
+/** 一个 Agent 装的版本：有新版本时能一键升级，没装的能一键安装。 */
+function AgentVersion({ check, latest }: { check: Check; latest: string | undefined }) {
+  const { t } = useI18n();
+  const newer = check.ok && !!latest && isOlder(check.version, latest);
+  const hint = !check.ok
+    ? t("newTask.notInstalled")
+    : newer
+      ? t("settings.agentNewer", { version: check.version, latest: latest! })
+      : check.version;
+  return (
+    <div className="settings-row">
+      <AgentIcon kind={check.agent} size={14} />
+      <span className="grow">
+        {check.name}
+        <span className="settings-hint">{hint}</span>
+      </span>
+      {newer && check.updatable && (
+        <button className="btn small" onClick={() => requestUpdate(check.agent)}>
+          {t("setup.update")}
+        </button>
+      )}
+      {!check.ok && check.canInstall && (
+        <button className="btn small" onClick={() => requestSetup(check.agent)}>
+          {t("setup.install")}
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** 版本号按数字逐段比（和 Rust 的 `duolo_core::text::is_older` 一样）。 */
+function isOlder(version: string, than: string) {
+  const parse = (v: string) => v.match(/\d+(\.\d+)*/)?.[0].split(".").map(Number);
+  const [a, b] = [parse(version), parse(than)];
+  if (!a || !b) return false;
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    const [x, y] = [a[i] ?? 0, b[i] ?? 0];
+    if (x !== y) return x < y;
+  }
+  return false;
+}
+
+function Voice({ onError }: { onError(err: unknown): void }) {
+  const { t } = useI18n();
+  const [voice, setVoice] = useState<VoiceSettings | null>(null);
+  // 编辑中的词（逗号、换行分开），离开输入框时保存，后端负责拆开去重。
+  const [words, setWords] = useState("");
+  const fn = useFnKeyStatus();
+
+  useEffect(() => {
+    api.getVoiceSettings().then((v) => {
+      setVoice(v);
+      setWords(v.words.join(", "));
+    }, onError);
+  }, [onError]);
+
+  const saveVoice = (next: VoiceSettings) => {
+    setVoice(next);
+    api.setVoiceSettings(next).catch(onError);
+  };
+
+  return (
+    <>
+      {fn && !fn.trusted && (
+        <div className="settings-note">
+          <TriangleAlert size={13} strokeWidth={1.75} />
+          <span className="grow">{t("settings.fnNeedsPermission")}</span>
+          <button
+            className="link-btn"
+            onClick={() => {
+              void api.requestFnKeyPermission();
+              void api.openSystemSettings("accessibility");
+            }}
+          >
+            {t("settings.allow")}
+          </button>
+        </div>
+      )}
+      {fn && fn.conflict && (
+        <div className="settings-note">
+          <TriangleAlert size={13} strokeWidth={1.75} />
+          <span className="grow">{t("settings.fnConflict")}</span>
+          <button className="link-btn" onClick={() => void api.openSystemSettings("keyboard")}>
+            {t("settings.change")}
+          </button>
+        </div>
+      )}
+      <div className="settings-card">
+        <div className="settings-row">
+          <span className="grow">{t("settings.hotkey")}</span>
+          <span className="meta">
+            {t("settings.holdKey")} <kbd>{TALK_KEY}</kbd>
+          </span>
+        </div>
+        <label className="settings-row">
+          <span className="grow">{t("settings.organize")}</span>
+          <input
+            type="checkbox"
+            className="switch"
+            checked={voice?.organize ?? false}
+            disabled={!voice}
+            onChange={(e) => voice && saveVoice({ ...voice, organize: e.target.checked })}
+          />
+        </label>
+      </div>
+      <div className="settings-group-title">{t("settings.voiceWords")}</div>
+      <div className="settings-card">
+        <div className="settings-words">
+          <textarea
+            value={words}
+            disabled={!voice}
+            rows={3}
+            spellCheck={false}
+            placeholder={t("settings.voiceWordsPlaceholder")}
+            onChange={(e) => setWords(e.target.value)}
+            onBlur={() => voice && saveVoice({ ...voice, words: [words] })}
+          />
+          <span className="settings-hint">{t("settings.voiceWordsHint")}</span>
+        </div>
+      </div>
+    </>
+  );
+}
+
+/** 按住 Fn 说话的状态。用户可能正在系统设置里授权，打开期间每 2 秒刷新一次。 */
+export function useFnKeyStatus() {
+  const [status, setStatus] = useState<FnKeyStatus | null>(null);
+  useEffect(() => {
+    let alive = true;
+    const load = () => api.fnKeyStatus().then((s) => alive && setStatus(s), () => {});
+    void load();
+    const id = window.setInterval(load, 2000);
+    return () => {
+      alive = false;
+      window.clearInterval(id);
+    };
+  }, []);
+  return status;
+}

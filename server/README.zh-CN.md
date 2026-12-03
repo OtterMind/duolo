@@ -15,7 +15,7 @@
 
 - 手机应用已经接入，带端到端加密（见 [docs/mobile.md](../docs/mobile.md)）。桌面应用还没有接入；在那之前，`true mobile-sandbox` 启动服务端和一台模拟电脑。
 - 没有接邮件服务，任何环境下验证码都只打印在日志里。要发真实邮件，实现 `src/mailer.ts` 里的 `Mailer` 接口，并在 `src/main.ts` 里换上。
-- 会保存推送令牌，但还不会发推送。
+- 推送通知：任务在等你、做完了时，电脑端请服务端提醒没开着应用的配对手机。内容由电脑端加密，服务端只是交给 APNs / FCM（`src/push.ts`）。没配置凭据就不发。
 
 ## 本地运行
 
@@ -25,6 +25,10 @@ pnpm install
 pnpm dev                  # http://localhost:8787，启动时自动建表
 pnpm test                 # 端到端测试（每次建一个临时数据库，跑完删掉）
 ```
+
+## 部署
+
+生产环境跑在 Docker 里，前面是 APISIX 和宿主机的 Nginx。部署脚本和配置见 [deploy/](../deploy/README.md)；服务器地址、密钥只放在本机不提交的文件里。
 
 ## 环境变量
 
@@ -36,11 +40,15 @@ pnpm test                 # 端到端测试（每次建一个临时数据库，�
 | `PORT` / `HOST` | 监听地址 | `8787` / `0.0.0.0` |
 | `MAILBOX_TTL_DAYS` | 离线消息最多存几天 | `7` |
 | `MAX_MESSAGE_BYTES` | 单条消息上限 | `262144` |
+| `RELAY_HEARTBEAT_SECONDS` | 多久 ping 一次在线设备；上一次也没回应的断开，并通知其他设备它离线了 | `30` |
+| `TRUST_PROXY` | 客户端地址取 `X-Forwarded-For` 最左边的（限流用）。只在会覆盖这个头的反向代理后面打开，例如 `deploy/` 里的 Nginx | 生产环境 `true`，否则 `false` |
 | `DOUBAO_ASR_API_KEY` | 语音输入用的豆包语音 API Key。为空时语音输入不可用。密钥只放在环境变量里，不要提交到仓库 | 空 |
 | `DOUBAO_ASR_RESOURCE_ID` / `DOUBAO_ASR_URL` | 豆包流式语音识别的资源和地址 | `volc.seedasr.sauc.duration` / `wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_async` |
 | `VOICE_DAILY_MINUTES` / `VOICE_ANONYMOUS_DAILY_MINUTES` | 每个用户每天能用多少分钟语音输入（登录的 / 匿名的） | `120` / `30` |
 | `VOICE_ORGANIZE_BASE_URL` / `VOICE_ORGANIZE_API_KEY` / `VOICE_ORGANIZE_MODEL` | 把原话整理成指令用的模型（OpenAI 兼容接口，地址到 `/v1` 为止）。有一项为空就不整理 | 空 |
 | `VOICE_ORGANIZE_TIMEOUT_MS` | 整理最多等多久，超时用原话 | `4000` |
+| `APNS_KEY_P8` / `APNS_KEY_ID` / `APNS_TEAM_ID` / `APNS_TOPIC` | iPhone 的推送通知：APNs 密钥（.p8 的内容，换行可以写成 `\n`）、密钥 ID、Apple 团队 ID、应用的 Bundle ID（`io.duolo.app`）。有一项为空就不给 iPhone 发 | 空 |
+| `FCM_SERVICE_ACCOUNT_JSON` | Android 的推送通知：Firebase 服务账号密钥（整个 JSON 写成一行）。为空就不给 Android 发 | 空 |
 
 ## 接口
 
@@ -52,11 +60,13 @@ pnpm test                 # 端到端测试（每次建一个临时数据库，�
 | `POST /v1/devices` | 登记当前设备：`{ name, platform: "mac" \| "windows" \| "linux" \| "ios" \| "android", publicKey }` |
 | `GET /v1/devices` | 我的设备、公钥、是否在线 |
 | `DELETE /v1/devices/:id` | 解除一台设备：它的登录会话失效，连接断开 |
-| `PUT /v1/devices/me/push` | 上报推送令牌：`{ kind: "apns" \| "fcm", token }` |
+| `PUT /v1/devices/me/push` | 上报推送令牌：`{ kind: "apns" \| "fcm", token, sandbox?, locale? }`。`sandbox` 是 iPhone 的开发版，`locale` 用来选通用文案的语言。`DELETE` 不再推送 |
+| `POST /v1/push` | 只有电脑端能调：提醒一台配对的手机，`{ to, id, body }` → `{ sent }`。`body` 和转发的消息一样是加密的（最多 2 KB）。在线的手机不推，失效的令牌删掉，每台电脑十分钟最多 30 次（`rateLimited`） |
 | `POST /v1/pairings` | 电脑端生成一次性配对码（10 分钟有效），放进二维码；手机调用返回 `desktopOnly` |
 | `POST /v1/pairings/claim` | 手机用配对码登录同一个账号：`{ code, device }` → `{ token, device, desktop }`（含电脑端的公钥） |
 | `GET /v1/connect` | WebSocket 转发，协议见 `src/relay.ts` |
 | `GET /v1/voice` | WebSocket 语音识别，匿名会话也能用。声音连同任务的热词和最近的对话一起交给豆包识别，协议见 `src/voice.ts` |
+| `GET /`、`/privacy`、`/terms`、`/support` | duolo.io 的网页（`src/site.ts`）。首页和支持页的文案在 `locales/` 的 `site.*`；隐私政策和使用条款是法律文本，在 `site/` 下，只有英文和简体中文 |
 
 错误统一返回错误码，例如 `{ "error": "invalidPairingCode" }`，客户端按自己的语言显示。
 
@@ -64,5 +74,9 @@ pnpm test                 # 端到端测试（每次建一个临时数据库，�
 
 每条消息先存进离线信箱（`mailbox` 表），对方在线就立刻推，收到对方的 `ack` 才删除；
 对方上线时补发没确认的；同一个消息编号重复发送只存一次。超过 7 天（`MAILBOX_TTL_DAYS`）的消息自动清理。
+带 `transient: true` 的消息（手机打开电脑本机网页的请求和响应）不进信箱：对方在线就推，不在线回 `offline` 错误。
 
-现在是单台服务器。以后多台时，用 PostgreSQL 的 `LISTEN/NOTIFY` 把消息转到对方连着的那台。
+一台设备的信箱最多 1 万条，满了回 `mailboxFull` 错误；上线补发时一次发 500 条，确认得差不多了再发下一批。
+
+有几台服务器（主备切换期间）时，设备可能连在不同的实例上：消息照样存进共享的信箱，再用 PostgreSQL 的
+`LISTEN/NOTIFY` 通知对方连着的那台去推；在线状态、解除设备也这样转告。`transient` 消息对方连在别的实例上时，先放进 `relay_transient` 表，再通知那台取走推送（取走就删，没人取的五分钟后清掉）；新起的实例开始监听时会请别的实例把连着的设备重新报一遍在线。

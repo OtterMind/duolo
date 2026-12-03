@@ -27,26 +27,40 @@ pub struct Prompt {
     pub keys: Vec<String>,
 }
 
+/// 选项之间最多隔几行不是选项的：选项下面的说明、折行、分隔线（Claude 问用户问题时每个选项下面有一行说明，
+/// 最后一个"Chat about this"前面还有一条分隔线）。
+const MAX_GAP: usize = 3;
+
 /// 从画面文字里找最下面的一组带编号的选项：至少两个，从 1 开始；`1.` 写法要连续，单选框写法只要递增。
 pub fn parse_prompt(screen: &str) -> Option<Prompt> {
     let lines: Vec<String> = screen.lines().map(clean).collect();
     let last = lines.iter().rposition(|l| option_of(l).is_some())?;
-    // 往上找连续的选项，中间允许折行的续行。
-    let mut first = last;
+    let radio = option_of(&lines[last])?.radio;
+    // 往上找编号更小的选项，中间允许隔几行说明、折行、分隔线；编号接不上（例如上面对话里的列表）就停。
+    let mut picked = vec![last];
+    let mut gap = 0;
     let mut i = last;
     while i > 0 {
         i -= 1;
-        if option_of(&lines[i]).is_some() {
-            first = i;
-        } else if lines[i].is_empty() || i + 1 < first {
-            break;
+        let below = option_of(&lines[picked[picked.len() - 1]])?.n;
+        match option_of(&lines[i]) {
+            Some(o) if o.radio == radio && (if radio { o.n < below } else { o.n + 1 == below }) => {
+                picked.push(i);
+                gap = 0;
+            }
+            Some(_) => break,
+            None => {
+                gap += 1;
+                if gap > MAX_GAP {
+                    break;
+                }
+            }
         }
     }
-    let options: Vec<Choice> = lines[first..=last].iter().filter_map(|l| option_of(l)).collect();
-    let radio = options.iter().all(|o| o.radio);
-    let numbered = options.first().is_some_and(|o| o.n == 1)
-        && options.windows(2).all(|w| if radio { w[1].n > w[0].n } else { w[1].n == w[0].n + 1 });
-    if options.len() < 2 || !numbered {
+    picked.reverse();
+    let first = picked[0];
+    let options: Vec<Choice> = picked.iter().filter_map(|&i| option_of(&lines[i])).collect();
+    if options.len() < 2 || options[0].n != 1 {
         return None;
     }
     // 按键说明（`←/→ widen scope`、`↑/↓ Navigate`）不是问题。
@@ -83,9 +97,9 @@ pub fn is_choosing(screen: &str, markers: &[String]) -> bool {
     })
 }
 
-/// 去掉框线和首尾空白。
+/// 去掉框线（包括 Claude Code 2.1 框住命令的虚线）和首尾空白。
 fn clean(line: &str) -> String {
-    line.trim_matches(|c: char| c.is_whitespace() || "│┃╭╮╰╯─━┌┐└┘|".contains(c)).to_string()
+    line.trim_matches(|c: char| c.is_whitespace() || "│┃╭╮╰╯─━┌┐└┘|╌┄┈".contains(c)).to_string()
 }
 
 /// `❯ 1. Yes` / `2. No` / `3 (●) Yes, proceed` → 编号和文字。
@@ -133,6 +147,67 @@ mod tests {
         assert_eq!(p.detail, "pnpm test --filter orders\nRun order tests");
         assert_eq!(p.options, ["Yes", "Yes, and don't ask again for pnpm", "No, and tell Claude what to do"]);
         assert_eq!(p.keys, ["1", "2", "3"]);
+    }
+
+    /// Claude Code 2.1 问用户问题（AskUserQuestion）：选项下面有说明，最后一个前面隔着分隔线。
+    #[test]
+    fn claude_question_with_descriptions() {
+        let screen = "\
+❯ Pick a deployment target
+────────────────────────────────────────
+ ☐ Deploy target
+Which deployment target do you prefer?
+❯ 1. Staging
+     Deploy to the staging cluster first.
+  2. Production
+     Deploy straight to production.
+  3. Local only
+     Just run it locally.
+  4. Type something.
+────────────────────────────────────────
+  5. Chat about this
+Enter to select · ↑/↓ to navigate · Esc to cancel
+";
+        let p = parse_prompt(screen).unwrap();
+        assert_eq!(p.question, "Which deployment target do you prefer?");
+        assert_eq!(p.detail, "☐ Deploy target");
+        assert_eq!(p.options, ["Staging", "Production", "Local only", "Type something.", "Chat about this"]);
+        assert_eq!(p.keys, ["1", "2", "3", "4", "5"]);
+    }
+
+    /// Claude Code 2.1 的授权框：命令夹在虚线里，第三个选项很长。
+    #[test]
+    fn claude_permission_box_2_1() {
+        let screen = "\
+ Bash command
+ Write \"hi\" to the probe file in /tmp
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ echo hi > /tmp/probe.txt
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and always allow access to /tmp from this project
+   3. Yes, and switch to auto mode · auto mode handles these
+      prompts for you
+   4. No
+
+ Esc to cancel · Tab to amend
+";
+        let p = parse_prompt(screen).unwrap();
+        assert_eq!(p.question, "Do you want to proceed?");
+        assert_eq!(p.detail, "echo hi > /tmp/probe.txt", "虚线是框，不是要运行的命令");
+        assert_eq!(p.options.len(), 4);
+        assert_eq!(p.options[3], "No");
+        assert_eq!(p.keys, ["1", "2", "3", "4"]);
+    }
+
+    /// 对话里的编号列表和下面的确认框连不起来：只要确认框的。
+    #[test]
+    fn a_list_above_is_not_part_of_the_box() {
+        let screen = "Plan:\n1. Read\n2. Write\n\nDo you want to proceed?\n❯ 1. Yes\n  2. No\n";
+        let p = parse_prompt(screen).unwrap();
+        assert_eq!(p.options, ["Yes", "No"]);
+        assert_eq!(p.question, "Do you want to proceed?");
     }
 
     #[test]

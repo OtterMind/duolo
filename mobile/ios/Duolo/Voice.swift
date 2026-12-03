@@ -4,6 +4,7 @@ import Observation
 import SwiftUI
 
 /// 语音识别：录麦克风，16 kHz PCM 发给配对的 Duolo 服务器识别（和电脑端同一个接口），带上任务的热词和对话。
+/// 长按确认后开始录，连服务器的同时先把声音存着，连上后一起发过去，开头说的话不会丢。
 @MainActor @Observable
 final class VoiceInput {
     enum Phase: Equatable { case idle, starting, listening }
@@ -14,39 +15,104 @@ final class VoiceInput {
     private(set) var startedAt = Date.now
 
     private var engine: AVAudioEngine?
+    /// 录到的声音；连上服务器之前先攒在里面。
+    private var feed: AsyncStream<Data>.Continuation?
     private var stream: VoiceStream?
+    private var connection: Task<Void, Never>?
     private var final: String?
+    /// 连不上服务器、或识别中途出错。
+    private var failure: AppError?
+    /// 已经松手，在等最终结果。
+    private var stopping = false
+    /// 不会再有结果了。
+    private var ended = false
+    /// 识别完按这些名字改正拆开说的词。
+    private var hints = VoiceHints()
     private var finished: CheckedContinuation<Void, Never>?
+    /// 还按着的时候连不上服务器。
+    private var failed: (AppError) -> Void = { _ in }
+    /// 第几次录音；上一次留下的回调对不上就不理。
+    private var generation = 0
 
     /// 说完后等最终结果最长多久。
     private static let finalTimeout: Duration = .seconds(20)
+    /// 还按着时连不上，隔多久再连。
+    private static let retryDelay: Duration = .seconds(1)
 
-    func start(server: URL, token: String, hints: VoiceHints) async throws {
+    /// 麦克风开起来就返回，连服务器在后台进行；按着的时候遇到重连也解决不了的错误时调用 `failed`。
+    func start(server: URL, token: String, hints: VoiceHints, failed: @escaping (AppError) -> Void) async throws {
         guard phase == .idle else { return }
         phase = .starting
+        generation += 1
         text = ""
         level = 0
         final = nil
+        failure = nil
+        stopping = false
+        ended = false
+        self.hints = hints
+        self.failed = failed
+        let sessionGeneration = generation
+        let allowed = await AVAudioApplication.requestRecordPermission()
+        guard generation == sessionGeneration, phase == .starting else { return }
+        guard allowed else {
+            reset()
+            throw AppError("voicePermission")
+        }
+        let (pcm, feed) = AsyncStream<Data>.makeStream()
         do {
-            guard await AVAudioApplication.requestRecordPermission() else { throw AppError("voicePermission") }
-            let stream = try await VoiceStream.open(server: server, token: token, hints: hints)
-            // 等授权弹窗或连服务器的时候已经松手了。
-            guard phase == .starting else {
-                stream.cancel()
-                return
-            }
-            self.stream = stream
-            try listen(stream)
-            phase = .listening
-            startedAt = .now
-            Task { [weak self] in
-                for await event in stream.events { self?.receive(event) }
-                self?.complete()
-            }
+            try listen(feed)
         } catch {
             reset()
             throw error
         }
+        self.feed = feed
+        phase = .listening
+        startedAt = .now
+        connection = Task { await connect(server: server, token: token, pcm: pcm) }
+    }
+
+    private func connect(server: URL, token: String, pcm: AsyncStream<Data>) async {
+        let stream: VoiceStream
+        while true {
+            do {
+                stream = try await VoiceStream.open(server: server, token: token, hints: hints)
+                break
+            } catch {
+                guard phase == .listening, !Task.isCancelled else { return }
+                let error = error as? AppError ?? AppError("voiceOffline")
+                // 网络慢或断了一下：还按着就接着连，声音一直攒着，连上后一起发。
+                if error.code == "voiceOffline", !stopping {
+                    try? await Task.sleep(for: Self.retryDelay)
+                    guard phase == .listening, !Task.isCancelled else { return }
+                    continue
+                }
+                failure = error
+                if stopping {
+                    complete()
+                } else {
+                    reset()
+                    failed(error)
+                }
+                return
+            }
+        }
+        guard phase == .listening, !Task.isCancelled else {
+            stream.cancel()
+            return
+        }
+        self.stream = stream
+        let generation = generation
+        Task { [weak self] in
+            for await event in stream.events {
+                guard self?.generation == generation else { return }
+                self?.receive(event)
+            }
+            if self?.generation == generation { self?.complete() }
+        }
+        // 先发连上之前攒下的，再接着发；松手后告诉服务器说完了。
+        for await chunk in pcm { stream.send(chunk) }
+        if phase == .listening { stream.stop() }
     }
 
     private func receive(_ event: VoiceStream.Event) {
@@ -56,11 +122,13 @@ final class VoiceInput {
             text = said
             final = said
             complete()
-        case .failed: complete()
+        case .failed(let error):
+            failure = error
+            complete()
         }
     }
 
-    private func listen(_ stream: VoiceStream) throws {
+    private func listen(_ feed: AsyncStream<Data>.Continuation) throws {
         let session = AVAudioSession.sharedInstance()
         // 戴着蓝牙耳机时用耳机的麦克风。
         let bluetooth: AVAudioSession.CategoryOptions = if #available(iOS 26, *) { .allowBluetoothHFP } else { .allowBluetooth }
@@ -74,7 +142,7 @@ final class VoiceInput {
             let target = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16000, channels: 1, interleaved: true),
             let converter = AVAudioConverter(from: format, to: target)
         else { throw AppError("voicePermission") }
-        Self.tap(input, format: format, converter: converter, target: target, stream: stream) { [weak self] value in
+        Self.tap(input, format: format, converter: converter, target: target, feed: feed) { [weak self] value in
             Task { @MainActor in self?.level = value }
         }
         engine.prepare()
@@ -84,11 +152,13 @@ final class VoiceInput {
 
     /// 在音频线程上被调用，不能带主线程隔离。
     private nonisolated static func tap(
-        _ input: AVAudioInputNode, format: AVAudioFormat, converter: AVAudioConverter, target: AVAudioFormat, stream: VoiceStream,
-        level: @escaping @Sendable (CGFloat) -> Void
+        _ input: AVAudioInputNode, format: AVAudioFormat, converter: AVAudioConverter, target: AVAudioFormat,
+        feed: AsyncStream<Data>.Continuation, level: @escaping @Sendable (CGFloat) -> Void
     ) {
         nonisolated(unsafe) let converter = converter
-        input.installTap(onBus: 0, bufferSize: 4096, format: format) { buffer, _ in
+        // 每块约 100 毫秒，按下后很快就有声音进来。
+        let size = AVAudioFrameCount(format.sampleRate / 10)
+        input.installTap(onBus: 0, bufferSize: size, format: format) { buffer, _ in
             if let samples = buffer.floatChannelData?[0], buffer.frameLength > 0 {
                 var sum: Float = 0
                 for i in 0..<Int(buffer.frameLength) { sum += samples[i] * samples[i] }
@@ -108,30 +178,34 @@ final class VoiceInput {
                 return buffer
             }
             guard error == nil, out.frameLength > 0, let pcm = out.int16ChannelData?[0] else { return }
-            stream.send(Data(bytes: pcm, count: Int(out.frameLength) * MemoryLayout<Int16>.size))
+            feed.yield(Data(bytes: pcm, count: Int(out.frameLength) * MemoryLayout<Int16>.size))
         }
     }
 
-    /// 停止录音，等服务器的最终结果。
-    func stop() async -> String {
-        guard phase == .listening, let stream else {
+    /// 停止录音，等服务器的最终结果。连不上服务器时抛出原因。
+    func stop() async throws -> String {
+        guard phase == .listening else {
             reset()
             return ""
         }
+        stopping = true
         engine?.stop()
         engine?.inputNode.removeTap(onBus: 0)
-        stream.stop()
-        if final == nil {
+        feed?.finish()
+        if !ended {
             await withCheckedContinuation { c in
                 finished = c
+                let sessionGeneration = generation
                 Task {
                     try? await Task.sleep(for: Self.finalTimeout)
-                    complete()
+                    if generation == sessionGeneration { complete() }
                 }
             }
         }
-        let said = (final ?? text).trimmingCharacters(in: .whitespacesAndNewlines)
+        let said = hints.fixNames((final ?? text).trimmingCharacters(in: .whitespacesAndNewlines))
+        let failure = failure
         reset()
+        if said.isEmpty, let failure { throw failure }
         return said
     }
 
@@ -141,15 +215,21 @@ final class VoiceInput {
     }
 
     private func complete() {
+        ended = true
         finished?.resume()
         finished = nil
     }
 
     private func reset() {
+        generation += 1
         engine?.stop()
         engine?.inputNode.removeTap(onBus: 0)
+        feed?.finish()
+        connection?.cancel()
         stream?.cancel()
         engine = nil
+        feed = nil
+        connection = nil
         stream = nil
         phase = .idle
         level = 0
@@ -164,27 +244,36 @@ final class VoiceSession {
 
     let input = VoiceInput()
     private(set) var visible = false
-    /// 轻点开始的：一直听，用面板上的按钮结束。
+    /// 点一下（或读屏）开始的：一直听，用面板上的按钮结束。
     private(set) var handsFree = false
     var target = Target.send
+    private var finishing = false
     private var done: (String, Bool) -> Void = { _, _ in }
+
+    /// 按住不到这么久、又什么都没听到的，算误触，不提示"没有识别到内容"。
+    private static let brief: TimeInterval = 1
 
     func begin(_ model: AppModel, done: @escaping (_ text: String, _ edit: Bool) -> Void) {
         guard !visible else { return }
+        finishing = false
         self.done = done
         target = .send
         handsFree = false
-        visible = true
-        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         guard let route = model.voiceRoute() else {
-            visible = false
             model.problem = .unauthorized
             return
         }
+        visible = true
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         let hints = model.voiceHints()
         Task {
+            // 还没开始就已经松手取消了。
+            guard visible else { return }
             do {
-                try await input.start(server: route.server, token: route.token, hints: hints)
+                try await input.start(server: route.server, token: route.token, hints: hints) { [weak self] error in
+                    self?.visible = false
+                    model.problem = error
+                }
             } catch {
                 visible = false
                 model.problem = error as? AppError ?? AppError("voiceFailed")
@@ -198,34 +287,46 @@ final class VoiceSession {
     }
 
     func finish(_ target: Target, _ model: AppModel) {
-        guard visible else { return }
+        guard visible, !finishing else { return }
         guard target != .cancel else {
             input.cancel()
             visible = false
             return
         }
+        finishing = true
         Task {
-            let wasListening = input.phase == .listening
-            let text = await input.stop()
-            visible = false
-            if !text.isEmpty {
-                done(text, target == .edit)
-            } else if wasListening {
-                model.problem = AppError("nothingRecognized")
+            let listened = input.phase == .listening ? Date.now.timeIntervalSince(input.startedAt) : 0
+            do {
+                let text = try await input.stop()
+                visible = false
+                if !text.isEmpty {
+                    done(text, target == .edit)
+                } else if listened >= Self.brief {
+                    model.problem = AppError("nothingRecognized")
+                }
+            } catch {
+                visible = false
+                model.problem = error as? AppError ?? AppError("voiceFailed")
             }
         }
     }
 }
 
-/// 按住说话：松开发送，上滑先改，左滑取消。轻点一下则一直听，用面板上的按钮结束（读屏也用这个）。
-struct HoldToTalk: View {
+/// 语音输入的按钮。点一下开始一直听，用面板上的按钮取消、先改或发送，手松开也不会发出去；
+/// 也可以按住说话：松开发送，上滑先改，左滑取消。
+struct VoiceButton: View {
     @Environment(AppModel.self) private var model
     /// 列表右下角的大圆按钮。
     var floating = false
     /// 说完的话；`edit` 为真时先放进输入框。
     let done: (_ text: String, _ edit: Bool) -> Void
 
-    @State private var pressedAt: Date?
+    /// 点一下：开始一直听。
+    private func listen() {
+        guard !model.voice.visible else { return }
+        model.voice.begin(model, done: done)
+        model.voice.keepListening()
+    }
 
     var body: some View {
         Icon("mic", size: 22)
@@ -233,42 +334,96 @@ struct HoldToTalk: View {
             .frame(width: floating ? 56 : 44, height: floating ? 56 : 44)
             .background(floating ? Palette.green : .clear, in: .circle)
             .contentShape(Circle())
-            .gesture(press)
+            .overlay {
+                VoicePress(
+                    tap: listen,
+                    begin: {
+                        guard !model.voice.visible else { return false }
+                        model.voice.begin(model, done: done)
+                        return model.voice.visible
+                    },
+                    move: { next in
+                        if next != model.voice.target {
+                            model.voice.target = next
+                            UISelectionFeedbackGenerator().selectionChanged()
+                        }
+                    },
+                    finish: { target in model.voice.finish(target, model) }
+                )
+                .accessibilityHidden(true)
+            }
             .accessibilityElement()
-            .accessibilityLabel(model.t("mobile.voice.hold"))
+            .accessibilityLabel(model.t("mobile.voice.input"))
             .accessibilityAddTraits(.isButton)
-            .accessibilityAction {
-                model.voice.begin(model, done: done)
-                model.voice.keepListening()
-            }
-    }
-
-    private var press: some Gesture {
-        DragGesture(minimumDistance: 0, coordinateSpace: .global)
-            .onChanged { drag in
-                if pressedAt == nil {
-                    pressedAt = .now
-                    model.voice.begin(model, done: done)
-                }
-                let next: VoiceSession.Target = drag.translation.height < -70 ? .edit : drag.translation.width < -70 ? .cancel : .send
-                if next != model.voice.target {
-                    model.voice.target = next
-                    UISelectionFeedbackGenerator().selectionChanged()
-                }
-            }
-            .onEnded { _ in
-                let held = pressedAt.map { Date.now.timeIntervalSince($0) } ?? 0
-                pressedAt = nil
-                if held < 0.35 && model.voice.target == .send {
-                    model.voice.keepListening()
-                } else {
-                    model.voice.finish(model.voice.target, model)
-                }
-            }
+            .accessibilityAction { listen() }
     }
 }
 
-/// 说话时的面板，从底部升起；背后的内容不压暗，边看边答。
+/// 由系统区分轻点和长按：轻点只开始听，开始长按前滑动、系统中断都不能触发发送。
+private struct VoicePress: UIViewRepresentable {
+    let tap: () -> Void
+    let begin: () -> Bool
+    let move: (VoiceSession.Target) -> Void
+    let finish: (VoiceSession.Target) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIView(context: Context) -> UIView {
+        let view = TouchArea()
+        let hold = UILongPressGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.hold(_:)))
+        hold.minimumPressDuration = 0.3
+        hold.allowableMovement = 12
+        let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tapped))
+        tap.require(toFail: hold)
+        view.addGestureRecognizer(hold)
+        view.addGestureRecognizer(tap)
+        return view
+    }
+
+    func updateUIView(_ view: UIView, context: Context) { context.coordinator.press = self }
+    static func dismantleUIView(_ view: UIView, coordinator: Coordinator) { coordinator.cancel() }
+
+    private final class TouchArea: UIView {
+        override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+            UIBezierPath(ovalIn: bounds).contains(point)
+        }
+    }
+
+    @MainActor final class Coordinator: NSObject {
+        var press: VoicePress
+        var origin: CGPoint?
+        init(_ press: VoicePress) { self.press = press }
+
+        @objc func tapped() { press.tap() }
+
+        func cancel() {
+            guard origin != nil else { return }
+            origin = nil
+            press.finish(.cancel)
+        }
+
+        @objc func hold(_ gesture: UILongPressGestureRecognizer) {
+            let point = gesture.location(in: gesture.view?.window)
+            switch gesture.state {
+            case .began:
+                if press.begin() { origin = point }
+            case .changed, .ended:
+                guard let origin else { return }
+                let target: VoiceSession.Target = point.y < origin.y - 70 ? .edit : point.x < origin.x - 70 ? .cancel : .send
+                if gesture.state == .ended {
+                    self.origin = nil
+                    press.finish(target)
+                } else {
+                    press.move(target)
+                }
+            case .cancelled, .failed: cancel()
+            default: break
+            }
+        }
+    }
+}
+
+/// 说话时的面板，从底部升起；背后的内容不压暗，边看边答。只放说出来的字、音量、时长和一行操作说明。
 struct VoiceOverlay: View {
     @Environment(AppModel.self) private var model
 
@@ -281,12 +436,12 @@ struct VoiceOverlay: View {
         if model.voice.visible {
             VStack {
                 Spacer()
-                VStack(alignment: .leading, spacing: 24) {
-                    Text(voice.text.isEmpty ? model.t("mobile.voice.hint") : voice.text)
-                        .font(.app(20)).foregroundStyle(voice.text.isEmpty || target == .cancel ? Palette.muted : Palette.text)
+                VStack(alignment: .leading, spacing: 20) {
+                    Text(voice.text.isEmpty ? model.t("mobile.voice.listening") : voice.text)
+                        .font(.app(17)).foregroundStyle(voice.text.isEmpty || target == .cancel ? Palette.muted : Palette.text)
                         .strikethrough(target == .cancel && !voice.text.isEmpty)
                         .frame(maxWidth: .infinity, minHeight: 60, alignment: .topLeading)
-                    if model.voice.handsFree { buttons } else { hints }
+                    if model.voice.handsFree { buttons } else { status }
                 }
                 .padding(24)
                 .background(Palette.raised, in: UnevenRoundedRectangle(topLeadingRadius: 24, topTrailingRadius: 24))
@@ -299,20 +454,20 @@ struct VoiceOverlay: View {
         }
     }
 
-    private var hints: some View {
+    /// 按住时：音量、时长，和一行说明；滑到修改或取消时这一行变色。
+    private var status: some View {
         let t = model.t
-        return HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 8) {
-                hint("arrow-up", t(target == .edit ? "mobile.voice.releaseEdit" : "mobile.voice.slideEdit"), on: target == .edit, Palette.greenText)
-                hint("arrow-left", t(target == .cancel ? "mobile.voice.releaseCancel" : "mobile.voice.slideCancel"), on: target == .cancel, Palette.bad)
+        let (text, color): (String, Color) =
+            switch target {
+            case .send: (t("mobile.voice.gestures"), Palette.muted)
+            case .edit: (t("mobile.voice.releaseEdit"), Palette.greenText)
+            case .cancel: (t("mobile.voice.releaseCancel"), Palette.bad)
             }
-            Spacer(minLength: 8)
+        return HStack(spacing: 12) {
+            LevelBars(level: voice.level, color: target == .cancel ? Palette.bad : Palette.green)
             clock
-            Icon(target == .cancel ? "x" : target == .edit ? "pencil" : "mic", size: 24)
-                .foregroundStyle(Palette.onGreen).frame(width: 56, height: 56)
-                .background(target == .cancel ? Palette.bad : Palette.green, in: .circle)
-                .padding(8).background(Palette.button.opacity(0.5 + voice.level / 2), in: .circle)
-                .accessibilityLabel(t("mobile.voice.releaseSend"))
+            Spacer(minLength: 8)
+            Text(text).font(.app(14, target == .send ? .regular : .semibold, relativeTo: .subheadline)).foregroundStyle(color)
         }
     }
 
@@ -320,9 +475,10 @@ struct VoiceOverlay: View {
         let t = model.t
         return HStack(spacing: 12) {
             IconButton(icon: "x", label: t("common.cancel")) { finish(.cancel) }
-            Spacer()
+            LevelBars(level: voice.level, color: Palette.green)
             clock
-            IconButton(icon: "pencil", label: t("mobile.voice.releaseEdit")) { finish(.edit) }
+            Spacer()
+            IconButton(icon: "pencil", label: t("mobile.voice.edit")) { finish(.edit) }
             Button { finish(.send) } label: {
                 Icon("arrow-up", size: 24).foregroundStyle(Palette.onGreen).frame(width: 56, height: 56).background(Palette.green, in: .circle)
             }
@@ -336,12 +492,23 @@ struct VoiceOverlay: View {
                 .font(.app(14, relativeTo: .subheadline)).monospacedDigit().foregroundStyle(Palette.muted)
         }
     }
+}
 
-    private func hint(_ icon: String, _ text: String, on: Bool, _ color: Color) -> some View {
-        HStack(spacing: 6) {
-            Icon(icon, size: 16)
-            Text(text)
+/// 几根随音量起伏的竖条：看得出麦克风在录。
+private struct LevelBars: View {
+    let level: CGFloat
+    let color: Color
+
+    private static let shape: [CGFloat] = [0.5, 0.8, 1, 0.7, 0.4]
+
+    var body: some View {
+        HStack(spacing: 3) {
+            ForEach(Self.shape.indices, id: \.self) { i in
+                Capsule().fill(color).frame(width: 3, height: 4 + 16 * level * Self.shape[i])
+            }
         }
-        .font(.app(14, on ? .semibold : .regular, relativeTo: .subheadline)).foregroundStyle(on ? color : Palette.muted)
+        .frame(height: 20)
+        .animation(.easeOut(duration: 0.1), value: level)
+        .accessibilityHidden(true)
     }
 }

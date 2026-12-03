@@ -1,12 +1,12 @@
-import { Fragment, useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 
 import { errorMessage, useT } from "./i18n";
-import { api, type AgentRef, type Check, type NewTaskOptions, type Snapshot } from "./lib/api";
-import { allTasks, findTask, isLive, writerOf } from "./lib/format";
+import { api, type AgentRef, type AppUpdate, type Check, type NewTaskOptions, type Snapshot, type Task } from "./lib/api";
+import { allTasks, findTask, isLive, reviewState, userProjects, writerOf } from "./lib/format";
 import * as firstPrompt from "./lib/firstPrompt";
-import { disposeTask, setInputListener } from "./lib/terminals";
+import { disposeTask, setInputListener, setLinkHint } from "./lib/terminals";
 import { useVoice, type VoiceTarget } from "./lib/voice";
 import { useProjectAdder } from "./lib/projects";
 import { AddProjectDialog } from "./components/AddProject";
@@ -15,12 +15,18 @@ import { Sidebar, type SearchCommand } from "./components/Sidebar";
 import { Empty } from "./components/Empty";
 import { TaskView } from "./components/TaskView";
 import { Confirm, type ConfirmSpec } from "./components/Confirm";
+import { HandoffDialog, type Handoff } from "./components/HandoffDialog";
+import { AutomationsPage } from "./components/AutomationsPage";
 import { Notice } from "./components/Notice";
 import { NewTaskPanel } from "./components/NewTaskPanel";
-import { PaneDivider } from "./components/PaneDivider";
+import { PaneGrid } from "./components/PaneGrid";
+import { PaneDragGhost } from "./components/PaneDragGhost";
 import { SetupDialog } from "./components/SetupDialog";
-import { onSetupRequest } from "./lib/setup";
-import { loadLayout, saveLayout } from "./lib/layout";
+import { SettingsDialog } from "./components/SettingsDialog";
+import { onSetupRequest, type SetupRequest } from "./lib/setup";
+import { loadLayout, MAX_PANES, saveLayout, type PaneSizes } from "./lib/layout";
+import { setDropHandler, type DropZone } from "./lib/paneDrag";
+import { requestShell } from "./lib/shellPanel";
 import { isMac, matches } from "./lib/platform";
 
 /** 右侧显示什么：某个任务的某个 Agent，或者没有任务时的空状态。 */
@@ -36,15 +42,23 @@ const MENU_SHORTCUTS: [string, string][] = [
   ["close-task", "⌘⇧W"],
 ];
 
-/** 菜单里不列的快捷键：⌘1…⌘9 跳到第 n 个任务，⌘K 搜索任务，⌥↓ 跳到下一个等你确认的任务，⌘\ 开关分屏。 */
+/** 菜单里不列的快捷键：⌘1…⌘9 跳到第 n 个任务，⌘K 搜索任务，⌥↓ 跳到下一个等你确认的任务，⌘\ 开关分屏，⌘, 设置。 */
 const EXTRA_SHORTCUTS: [string, string][] = [
   ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n): [string, string] => [`task-${n}`, `⌘${n}`]),
   ["search", "⌘K"],
   ["next-waiting", "⌥↓"],
   ["split", "⌘\\"],
+  ["zoom-pane", "⌘⇧↵"],
+  ["prev-pane", "⌘⌥←"],
+  ["next-pane", "⌘⌥→"],
+  ["settings", "⌘,"],
 ];
 
-export type View = { kind: "empty" } | { kind: "task"; task: number };
+export type View =
+  | { kind: "empty" }
+  | { kind: "task"; task: number }
+  /** 定时任务页面：`project` 只看这个项目的；`near` 是打开前在看的任务所在的项目（新建时默认用它）。 */
+  | { kind: "automations"; project: string | null; near: string | null };
 
 export function App() {
   const t = useT();
@@ -54,18 +68,20 @@ export function App() {
   const [agentDefaults, setAgentDefaults] = useState<AgentChoice | null>(null);
   const [view, setView] = useState<View>({ kind: "empty" });
   /**
-   * 分屏：旁边的另一个任务，和它在左边还是右边。正在操作的任务是 `view.task`；
-   * 点旁边那一格就换成操作它，两格的位置不变。
+   * 并排看的任务，按排列顺序；少于两个时不并排，只看 `view.task`。并排时正在操作的是 `view.task`（它总在里面），
+   * 点哪一格就换成操作它，格子的位置不变。
    */
-  const [beside, setBeside] = useState<{ task: number; left: boolean } | null>(null);
+  const [grid, setGrid] = useState<number[]>([]);
+  /** 并排时放大占满右侧的那一格，其他格照常在后台运行。 */
+  const [zoom, setZoom] = useState<number | null>(null);
   /** 上次关掉应用时的样子，启动时还原。 */
   const saved = useRef(loadLayout());
-  /** 分屏时左边一格占的比例（拖中间的线调整）。 */
-  const [ratio, setRatio] = useState(saved.current.ratio);
+  /** 格子的大小（拖格子之间的线调整）。 */
+  const [sizes, setSizes] = useState<PaneSizes | null>(saved.current.sizes);
   const viewRef = useRef(view);
   viewRef.current = view;
-  const besideRef = useRef(beside);
-  besideRef.current = beside;
+  const gridRef = useRef(grid);
+  gridRef.current = grid;
   /** 上一个操作过的任务：⌘\ 分屏时放在旁边。 */
   const lastTask = useRef<number | null>(null);
   const [creating, setCreating] = useState(false);
@@ -76,6 +92,8 @@ export function App() {
   const clearNotices = useCallback(() => setNotices([]), []);
   /** 打开了审阅面板的任务。 */
   const [reviewOpen, setReviewOpen] = useState<number | null>(null);
+  /** 打开了「交给另一个 Agent」的任务。 */
+  const [handoff, setHandoff] = useState<number | null>(null);
   /** 新建任务面板（⌘N）和它预选的项目。 */
   const [panel, setPanel] = useState<{ project: string | null } | null>(null);
   /** 正在把文件夹拖进窗口。 */
@@ -102,48 +120,137 @@ export function App() {
   }, []);
 
   const current = view.kind === "task" ? findTask(snap, view.task) : null;
-  const besideTask = beside && current ? findTask(snap, beside.task) : null;
-  /** 分屏时关掉一格：关的是正在操作的那格，就换成操作另一格。 */
+  /** 右侧的格子：并排时是 `grid` 里还在的任务（放大时只有那一格），否则只有当前任务。 */
+  const split = current != null && grid.length >= 2;
+  const panes = !current
+    ? []
+    : !split
+      ? [current]
+      : zoom != null && grid.includes(zoom)
+        ? [findTask(snap, zoom)].filter((p) => p != null)
+        : grid.map((id) => findTask(snap, id)).filter((p) => p != null);
+  const handoffTask = handoff != null ? (findTask(snap, handoff)?.task ?? null) : null;
+  /** 打开定时任务页面，`project` 不为空时只看这个项目的。 */
+  const openAutomations = (project: string | null) => {
+    const v = viewRef.current;
+    const near = v.kind === "task" ? (findTask(snapRef.current, v.task)?.project.id ?? null) : v.kind === "automations" ? v.near : null;
+    setView({ kind: "automations", project, near });
+  };
+  /** 并排时关掉一格（任务不关）：关的是正在操作的那格，就换成操作旁边一格；只剩一格时不再并排。 */
   const closePane = (task: number) => {
-    if (beside && view.kind === "task" && task === view.task) setView({ kind: "task", task: beside.task });
-    setBeside(null);
+    const g = gridRef.current;
+    const at = g.indexOf(task);
+    if (at < 0) return;
+    const rest = g.filter((id) => id !== task);
+    const v = viewRef.current;
+    if (v.kind === "task" && v.task === task && rest.length > 0) setView({ kind: "task", task: rest[Math.min(at, rest.length - 1)] });
+    setGrid(rest.length >= 2 ? rest : []);
+    setZoom(null);
   };
 
   // ---- 打开和新建任务 ----
 
   const openTask = useCallback((task: number) => {
     if (!findTask(snapRef.current, task)) return;
-    const [v, b] = [viewRef.current, besideRef.current];
+    const [v, g] = [viewRef.current, gridRef.current];
     if (v.kind === "task" && v.task !== task) lastTask.current = v.task;
-    // 打开的是旁边那一格的任务：两格换一下谁在操作，位置不变。
-    if (b && b.task === task && v.kind === "task") setBeside({ task: v.task, left: !b.left });
+    // 并排时打开不在格子里的任务：换掉正在操作的那一格，其他格不动。
+    if (g.length >= 2 && !g.includes(task) && v.kind === "task") setGrid(g.map((id) => (id === v.task ? task : id)));
+    if (g.includes(task)) setZoom((z) => (z != null && z !== task ? task : z));
     setView({ kind: "task", task });
   }, []);
 
-  /** 把任务放在旁边一格（⌘ 点侧边栏的任务、右键菜单）。 */
-  const openBeside = useCallback(
-    (task: number) => {
+  /**
+   * 把任务放进右侧并排看（⌘ 点侧边栏的任务、右键菜单、拖进来）。`target` 是落在哪一格上：落在边上插到它前面或后面，
+   * 落在中间换掉它（拖的是已经在格子里的任务时两格对调）；不给时放在正在操作的那一格后面。
+   */
+  const addPane = useCallback(
+    (task: number, target: number | null = null, zone: DropZone = "right") => {
       const v = viewRef.current;
-      if (v.kind !== "task" || v.task === task) return openTask(task);
-      if (findTask(snapRef.current, task)) setBeside({ task, left: false });
+      if (!findTask(snapRef.current, task)) return;
+      if (v.kind !== "task") return openTask(task);
+      const g = gridRef.current.length >= 2 ? [...gridRef.current] : [v.task];
+      const from = g.indexOf(task);
+      const to = target != null && g.includes(target) ? target : v.task;
+      if (to === task) return openTask(task);
+      if (zone === "center" && target != null) {
+        if (from >= 0) [g[from], g[g.indexOf(to)]] = [to, task];
+        else g[g.indexOf(to)] = task;
+      } else {
+        if (from >= 0) g.splice(from, 1);
+        else if (g.length >= MAX_PANES) return flash(t("pane.full", { count: MAX_PANES }));
+        const before = target != null && (zone === "left" || zone === "top");
+        g.splice(g.indexOf(to) + (before ? 0 : 1), 0, task);
+      }
+      setGrid(g.length >= 2 ? g : []);
+      setZoom(null);
+      if (v.task !== task) lastTask.current = v.task;
+      setView({ kind: "task", task });
     },
-    [openTask],
+    [openTask, flash, t],
   );
 
-  /** ⌘\：开着分屏就关上，否则把上一个任务（没有就下一个任务）放在旁边。 */
+  /** ⌘\：并排着就只留正在操作的那一格，否则把上一个任务（没有就下一个任务）放在旁边。 */
   const toggleSplit = useCallback(() => {
-    if (besideRef.current) return setBeside(null);
+    if (gridRef.current.length >= 2) {
+      setGrid([]);
+      setZoom(null);
+      return;
+    }
     const v = viewRef.current;
     if (v.kind !== "task") return;
     const others = allTasks(snapRef.current).filter((t) => t.id !== v.task);
     const pick = others.find((t) => t.id === lastTask.current) ?? others[0];
-    if (pick) openBeside(pick.id);
-  }, [openBeside]);
+    if (pick) addPane(pick.id);
+  }, [addPane]);
+
+  /** 并排看一个项目的全部任务：等你处理的在前，然后是在运行的，最多放 `MAX_PANES` 个。 */
+  const showProject = useCallback(
+    (projectId: string) => {
+      const project = snapRef.current?.projects.find((p) => p.id === projectId);
+      if (!project || project.tasks.length === 0) return;
+      const rank = (task: Task) =>
+        task.state === "needs_you" ? 0 : isLive(writerOf(task)?.status ?? "not_started") ? 1 : 2;
+      const ordered = [...project.tasks].sort((a, b) => rank(a) - rank(b));
+      const shown = ordered.slice(0, MAX_PANES).map((task) => task.id);
+      const v = viewRef.current;
+      setGrid(shown.length >= 2 ? shown : []);
+      setZoom(null);
+      setView({ kind: "task", task: v.kind === "task" && shown.includes(v.task) ? v.task : shown[0] });
+      if (ordered.length > shown.length) {
+        flash(t("pane.someLeft", { shown: shown.length, more: ordered.length - shown.length }));
+      }
+    },
+    [flash, t],
+  );
+
+  /** 并排时换到前一格或后一格（⌘⌥← / ⌘⌥→）。 */
+  const cyclePane = useCallback((delta: number) => {
+    const [v, g] = [viewRef.current, gridRef.current];
+    if (v.kind !== "task" || g.length < 2) return;
+    const at = g.indexOf(v.task);
+    setZoom((z) => (z != null ? g[(at + delta + g.length) % g.length] : z));
+    setView({ kind: "task", task: g[(at + delta + g.length) % g.length] });
+  }, []);
+
+  /** 并排时放大正在操作的那一格，再按一次回到并排（⌘⇧↵）。 */
+  const toggleZoom = useCallback(() => {
+    const v = viewRef.current;
+    if (v.kind !== "task" || gridRef.current.length < 2) return;
+    setZoom((z) => (z === v.task ? null : v.task));
+  }, []);
+
+  // 拖到右侧松开：放进格子；没有任务（空白页）时直接打开它。
+  useEffect(() => {
+    setDropHandler((drop) => addPane(drop.task, drop.target, drop.zone));
+    return () => setDropHandler(null);
+  }, [addPane]);
 
   /** 当前任务所在的项目，没有时是第一个项目。 */
   const currentProject = useCallback(() => {
     const s = snapRef.current;
-    return (view.kind === "task" ? findTask(s, view.task)?.project.id : undefined) ?? s?.projects[0]?.id ?? null;
+    const here = view.kind === "task" ? findTask(s, view.task)?.project.id : undefined;
+    return (here !== s?.botProject ? here : undefined) ?? userProjects(s)[0]?.id ?? null;
   }, [view]);
 
   /**
@@ -182,7 +289,7 @@ export function App() {
   /** ⌘N：打开新建任务面板。 */
   const newTask = useCallback(
     (project?: string) => {
-      if (!snapRef.current?.projects.length) return;
+      if (!userProjects(snapRef.current).length) return;
       setPanel({ project: project ?? currentProject() });
     },
     [currentProject],
@@ -232,10 +339,46 @@ export function App() {
   /** 重新检查环境，例如用户刚装好 Claude 或 Codex。 */
   const refreshEnv = useCallback(() => void api.environment().then(setEnv, () => {}), []);
 
-  /** 正在一键安装或登录的 Agent。 */
-  const [setupAgent, setSetupAgent] = useState<string | null>(null);
-  useEffect(() => onSetupRequest(setSetupAgent), []);
-  const setupOption = setupAgent ? agentOptions(env).find((a) => a.id === setupAgent) : undefined;
+  /** 正在一键安装或登录的 Agent（和账号）。 */
+  const [setup, setSetup] = useState<SetupRequest | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  useEffect(() => onSetupRequest(setSetup), []);
+
+  // ---- Duolo 自己的更新 ----
+
+  /** 后台查到的、能直接安装的新版本：侧边栏底部显示一个小图标。 */
+  const [appUpdate, setAppUpdate] = useState<AppUpdate | null>(null);
+  const [updating, setUpdating] = useState(false);
+  useEffect(() => {
+    const unlisten = listen<AppUpdate>("app-update", (e) => setAppUpdate(e.payload));
+    void api.pendingUpdate().then((u) => u && setAppUpdate(u), () => {});
+    return () => void unlisten.then((f) => f());
+  }, []);
+  /** 更新并重启：和退出一样，有 Agent 在运行时先确认。 */
+  const installUpdate = useCallback(() => {
+    const run = async () => {
+      setUpdating(true);
+      try {
+        // 成功时程序直接重启，不会回到这里。
+        await api.installUpdate();
+      } catch (err) {
+        console.error("update failed", err);
+        flash(t("update.failed"));
+      }
+      setUpdating(false);
+    };
+    const live = allTasks(snapRef.current)
+      .flatMap((task) => task.agents)
+      .filter((a) => isLive(a.status)).length;
+    if (live === 0) return void run();
+    setConfirm({
+      title: t("update.confirmTitle"),
+      body: t("update.confirmBody", { count: live }),
+      action: t("update.install"),
+      run,
+    });
+  }, [flash, t]);
+  const setupOption = setup ? agentOptions(env).find((a) => a.id === setup.agent) : undefined;
 
   // 打开应用直接进入命令行：有任务就打开最近的那个，没有就新建一个。
   const booted = useRef(false);
@@ -252,19 +395,23 @@ export function App() {
       const first = last.task !== null && findTask(s, last.task) ? last.task : latest?.id;
       if (first !== undefined) {
         openTask(first);
-        if (last.beside && last.beside.task !== first && findTask(s, last.beside.task)) setBeside(last.beside);
-      } else if (s.projects.length > 0) await createTask(s.projects[0].id, "");
+        const restored = last.grid.filter((id) => findTask(s, id));
+        if (restored.length >= 2 && restored.includes(first)) setGrid(restored);
+      } else if (userProjects(s).length > 0) await createTask(userProjects(s)[0].id, "");
     })();
   }, [refresh, addProject, openTask, createTask]);
 
   useEffect(() => {
-    if (view.kind === "task") saveLayout({ task: view.task, beside, ratio });
-  }, [view, beside, ratio]);
+    if (view.kind === "task") saveLayout({ task: view.task, grid, ratio: 0.5, sizes });
+  }, [view, grid, sizes]);
 
-  // 旁边那个任务关掉了（或者和正在操作的是同一个）：不再分屏。
+  // 格子里的任务关掉了：去掉那一格，只剩一格时不再并排。
   useEffect(() => {
-    if (beside && (view.kind !== "task" || beside.task === view.task || !findTask(snap, beside.task))) setBeside(null);
-  }, [snap, view, beside]);
+    if (grid.length === 0 || !snap) return;
+    const alive = grid.filter((id) => findTask(snap, id));
+    if (view.kind !== "task" || alive.length < 2) setGrid([]);
+    else if (alive.length !== grid.length) setGrid(alive);
+  }, [snap, view, grid]);
 
   // 当前任务被关闭后，打开同项目里最近的任务。
   useEffect(() => {
@@ -302,6 +449,9 @@ export function App() {
     return () => setInputListener(null);
   }, [nameIfUntitled]);
 
+  // 终端里链接的悬停提示跟着界面语言。
+  useEffect(() => setLinkHint(t("terminal.openLink")), [t]);
+
   // ---- 其他操作 ----
 
   /** ⌘⇧R：有结论或正在审阅时开关面板，否则开始审阅。 */
@@ -317,6 +467,48 @@ export function App() {
       api.startReview(task).catch(fail);
     },
     [fail],
+  );
+
+  // 打开的任务正在审阅、或者审阅还有要处理的，右边自动显示审阅。每次审阅只自动打开一次：你关了就不再弹。
+  const autoOpened = useRef(new Map<number, string>());
+  const shown = view.kind === "task" ? findTask(snap, view.task)?.task : undefined;
+  const shownReview = shown ? reviewState(shown) : null;
+  const reviewKey = shown ? `${shown.reviewingSince ?? ""}|${shown.review?.finishedAt ?? ""}` : "";
+  const reviewNeedsLook = !!shownReview && ["review", "wait", "bad"].includes(shownReview.tone);
+  useEffect(() => {
+    if (!shown || !reviewNeedsLook || autoOpened.current.get(shown.id) === reviewKey) return;
+    autoOpened.current.set(shown.id, reviewKey);
+    setReviewOpen(shown.id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shown?.id, reviewKey, reviewNeedsLook]);
+
+  /** 打开调度 bot：第一次打开时新建，等快照里有了它再打开。 */
+  const openBot = useCallback(async () => {
+    try {
+      const known = snapRef.current?.bot;
+      const id = known ?? (await api.openBot());
+      if (known == null) await refresh();
+      openTask(id);
+    } catch (err) {
+      fail(err);
+    }
+  }, [refresh, openTask, fail]);
+
+  /** 交给另一个 Agent：审阅时打开审阅面板，分出新任务时打开新任务。 */
+  const runHandoff = useCallback(
+    async (task: number, h: Handoff) => {
+      if (h.kind === "review") {
+        setReviewOpen(task);
+        await api.startReview(task, h.agent);
+      } else if (h.kind === "relay") {
+        await api.switchWriter(task, h.agent, h.request);
+      } else {
+        const id = await api.forkTask(task, h.agent, h.request);
+        await refresh();
+        openTask(id);
+      }
+    },
+    [refresh, openTask],
   );
 
   const requestClose = useCallback(
@@ -347,6 +539,31 @@ export function App() {
       });
     },
     [refresh, openTask, fail, flash, t],
+  );
+
+  /** 从 Duolo 移除项目（确认后）：它的任务先关掉，磁盘上的文件夹不动。 */
+  const requestRemoveProject = useCallback(
+    (projectId: string) => {
+      const project = snapRef.current?.projects.find((p) => p.id === projectId);
+      if (!project) return;
+      const count = project.tasks.length;
+      setConfirm({
+        title: t("project.removeTitle", { project: project.name }),
+        body: count > 0 ? t("project.removeBodyTasks", { count, root: project.root }) : t("project.removeBody", { root: project.root }),
+        action: t("project.removeAction"),
+        danger: true,
+        run: async () => {
+          const closed = await api.removeProject(projectId).finally(() => void refresh());
+          project.tasks.forEach((task) => {
+            disposeTask(task.id);
+            firstPrompt.forget(task.id);
+          });
+          const saved = closed.filter((c) => c.savedTo).length;
+          flash(saved > 0 ? t("project.removedSaved", { project: project.name, count: saved }) : t("project.removed", { project: project.name }));
+        },
+      });
+    },
+    [refresh, flash, t],
   );
 
   const requestQuit = useCallback(() => {
@@ -433,6 +650,10 @@ export function App() {
   handlers.current["search"] = () => setFocusSearch((n) => n + 1);
   handlers.current["next-waiting"] = jumpToWaiting;
   handlers.current["split"] = toggleSplit;
+  handlers.current["zoom-pane"] = toggleZoom;
+  handlers.current["prev-pane"] = () => cyclePane(-1);
+  handlers.current["next-pane"] = () => cyclePane(1);
+  handlers.current["settings"] = () => setSettingsOpen(true);
 
   /** ⌘K 搜索框里能搜到的命令，和菜单、快捷键做的事一样。 */
   const run = (id: string) => () => handlers.current[id]?.();
@@ -441,16 +662,38 @@ export function App() {
     { id: "add-project", label: t("menu.addProject"), keys: "⌘O", run: run("add-project") },
     { id: "next-waiting", label: t("command.nextWaiting"), keys: "⌥↓", run: run("next-waiting") },
     { id: "prev-task", label: t("menu.prevTask"), keys: "⌘⌥↑", run: run("prev-task") },
+    { id: "settings", label: t("settings.title"), keys: "⌘,", run: run("settings") },
     { id: "next-task", label: t("menu.nextTask"), keys: "⌘⌥↓", run: run("next-task") },
+    { id: "automations", label: t("command.automations"), run: () => openAutomations(null) },
     ...(current
       ? [
           {
             id: "split",
-            label: t(beside ? "command.unsplit" : "command.split"),
+            label: t(split ? "command.unsplit" : "command.split"),
             keys: "⌘\\",
             run: run("split"),
           },
+          {
+            id: "remove-project",
+            label: t("command.removeProject", { project: current.project.name }),
+            run: () => requestRemoveProject(current.project.id),
+          },
+          {
+            id: "show-project",
+            label: t("command.showProject", { project: current.project.name }),
+            run: () => showProject(current.project.id),
+          },
+          ...(split
+            ? [
+                { id: "zoom-pane", label: t(zoom != null ? "command.unzoomPane" : "command.zoomPane"), keys: "⌘⇧↵", run: run("zoom-pane") },
+                { id: "next-pane", label: t("command.nextPane"), keys: "⌘⌥→", run: run("next-pane") },
+                { id: "close-pane", label: t("task.unsplit"), run: () => closePane(current.task.id) },
+                { id: "prev-pane", label: t("command.prevPane"), keys: "⌘⌥←", run: run("prev-pane") },
+              ]
+            : []),
           { id: "review", label: t("menu.review"), keys: "⌘⇧R", run: run("review") },
+          { id: "handoff", label: t("command.handoff"), run: () => setHandoff(current.task.id) },
+          { id: "shell", label: t("shell.toggle"), keys: "⌃`", run: () => requestShell(current.task.id, "toggle") },
           { id: "reveal", label: t(isMac ? "task.reveal" : "task.openFolder"), keys: "⌘⇧F", run: run("reveal") },
           { id: "close-task", label: t("menu.closeTask"), keys: "⌘⇧W", run: run("close-task") },
         ]
@@ -462,6 +705,14 @@ export function App() {
     // macOS 上菜单里的快捷键由原生菜单处理；Windows / Linux 没有原生菜单，全部在这里处理。
     const shortcuts = isMac ? EXTRA_SHORTCUTS : [...MENU_SHORTCUTS, ...EXTRA_SHORTCUTS];
     const onKey = (e: KeyboardEvent) => {
+      // ⌃`：开关当前任务下方的终端（各个系统都是 Ctrl，和 VS Code 一样）。
+      if (e.ctrlKey && !e.metaKey && !e.altKey && e.code === "Backquote") {
+        e.preventDefault();
+        e.stopPropagation();
+        const v = viewRef.current;
+        if (v.kind === "task") requestShell(v.task, "toggle");
+        return;
+      }
       const hit = shortcuts.find(([, keys]) => matches(e, keys));
       if (!hit) return;
       e.preventDefault();
@@ -473,6 +724,18 @@ export function App() {
       void unlistenMenu.then((f) => f());
       window.removeEventListener("keydown", onKey, true);
     };
+  }, []);
+
+  // 系统通知：正在看的任务不发；点了通知切到那个任务。
+  const viewing = panes.map((p) => p.task.id).join(",");
+  useEffect(() => {
+    void api.setViewing(viewing ? viewing.split(",").map(Number) : []).catch(() => {});
+  }, [viewing]);
+  const openTaskRef = useRef(openTask);
+  openTaskRef.current = openTask;
+  useEffect(() => {
+    const unlisten = listen<number>("open-task", (e) => openTaskRef.current(e.payload));
+    return () => void unlisten.then((f) => f());
   }, []);
 
   // `duolo <目录>` 打开的项目，以及拖进窗口的文件夹：交给最新的 addProject 处理。
@@ -498,20 +761,37 @@ export function App() {
     <div className="app">
       <Sidebar
         snap={snap}
+        onOpenSettings={() => setSettingsOpen(true)}
+        appUpdate={appUpdate}
+        updating={updating}
+        onInstallUpdate={installUpdate}
         view={view}
         focusSearch={focusSearch}
         onNewTask={newTask}
         onOpenTask={openTask}
+        onOpenBot={openBot}
         onOpenReview={(task) => {
           openTask(task);
           setReviewOpen(task);
         }}
-        onStartReview={(task) => {
+        onHandoff={(task) => {
           openTask(task);
-          toggleReview(task);
+          setHandoff(task);
         }}
-        beside={beside?.task ?? null}
-        onOpenBeside={openBeside}
+        panes={split ? grid : []}
+        onOpenBeside={(task) => addPane(task)}
+        onShowProject={showProject}
+        onRemoveProject={requestRemoveProject}
+        onAutomations={openAutomations}
+        onClosePane={closePane}
+        onOpenShell={(task) => {
+          openTask(task);
+          requestShell(task, "new");
+        }}
+        onOpenShellTab={(task, agent) => {
+          openTask(task);
+          requestShell(task, { show: agent });
+        }}
         onCloseTask={requestClose}
         onAddProject={openAddProject}
         onJumpToWaiting={jumpToWaiting}
@@ -520,36 +800,65 @@ export function App() {
       />
       <main className="main">
         {view.kind === "task" && current ? (
-          <div className="panes">
-            {(besideTask ? (beside?.left ? [besideTask, current] : [current, besideTask]) : [current]).map(({ task }, i) => {
-              const active = task.id === current.task.id;
+          <PaneGrid
+            tasks={panes.map((p) => p.task.id)}
+            active={current.task.id}
+            sizes={sizes}
+            onSizes={setSizes}
+            onActivate={openTask}
+            render={(id) => {
+              const task = panes.find((p) => p.task.id === id)!.task;
+              const active = id === current.task.id;
               return (
-                <Fragment key={task.id}>
-                  {i > 0 && <PaneDivider ratio={ratio} onChange={setRatio} />}
-                <div
-                  className={`pane ${besideTask && active ? "is-active" : ""}`}
-                  style={besideTask ? { flex: `${i === 0 ? ratio : 1 - ratio} 1 0` } : undefined}
-                  // 点旁边那一格（包括里面的按钮、终端）就换成操作它。
-                  onMouseDownCapture={() => !active && openTask(task.id)}
-                >
-                  <TaskView
-                    task={task}
-                    voice={voice}
-                    setVoiceTarget={active ? setChatTarget : noVoiceTarget}
-                    reviewOpen={reviewOpen === task.id}
-                    agents={agentOptions(env)}
-                    onReviewOpenChange={(open) => setReviewOpen(open ? task.id : null)}
-                    onSplit={besideTask ? undefined : toggleSplit}
-                    onUnsplit={besideTask ? () => closePane(task.id) : undefined}
-                    onConfirm={setConfirm}
-                    onClose={() => requestClose(task.id)}
-                    onError={fail}
-                  />
-                </div>
-                </Fragment>
+                <TaskView
+                  task={task}
+                  bot={
+                    snap && task.id === snap.bot
+                      ? {
+                          plans: snap.plans,
+                          tasks: userProjects(snap).flatMap((p) => p.tasks),
+                          projects: userProjects(snap).length,
+                          onOpenTask: openTask,
+                        }
+                      : undefined
+                  }
+                  voice={voice}
+                  setVoiceTarget={active ? setChatTarget : noVoiceTarget}
+                  reviewOpen={reviewOpen === task.id}
+                  agents={agentOptions(env)}
+                  compact={panes.length >= 3}
+                  pane={
+                    split
+                      ? {
+                          zoomed: zoom === task.id,
+                          onZoom: () => {
+                            openTask(task.id);
+                            setZoom((z) => (z === task.id ? null : task.id));
+                          },
+                          onClose: () => closePane(task.id),
+                        }
+                      : undefined
+                  }
+                  onReviewOpenChange={(open) => setReviewOpen(open ? task.id : null)}
+                  onHandoff={() => setHandoff(task.id)}
+                  onSplit={split ? undefined : toggleSplit}
+                  onConfirm={setConfirm}
+                  onClose={() => requestClose(task.id)}
+                  onError={fail}
+                />
               );
-            })}
-          </div>
+            }}
+          />
+        ) : view.kind === "automations" && snap ? (
+          <AutomationsPage
+            snap={snap}
+            filter={view.project}
+            currentProject={view.near}
+            agents={agentOptions(env)}
+            onFilter={(project) => setView({ ...view, project })}
+            onOpenTask={openTask}
+            onError={fail}
+          />
         ) : (
           <Empty
             snap={snap}
@@ -562,12 +871,27 @@ export function App() {
           />
         )}
       </main>
+      {settingsOpen && (
+        <SettingsDialog
+          env={env}
+          appUpdate={appUpdate}
+          updating={updating}
+          onInstallUpdate={installUpdate}
+          onClose={() => {
+            setSettingsOpen(false);
+            void api.agentDefaults().then(setAgentDefaults, () => {});
+          }}
+          onError={fail}
+        />
+      )}
       {setupOption && (
         <SetupDialog
           agent={setupOption}
+          account={setup?.account}
+          step={setup?.step}
           onEnv={setEnv}
           onClose={() => {
-            setSetupAgent(null);
+            setSetup(null);
             refreshEnv();
           }}
         />
@@ -596,6 +920,16 @@ export function App() {
             projectAdded(id, known);
           }}
           onClose={() => setAddingProject(null)}
+        />
+      )}
+      <PaneDragGhost />
+      {handoffTask && (
+        <HandoffDialog
+          task={handoffTask}
+          agents={agentOptions(env)}
+          onRun={(h) => runHandoff(handoffTask.id, h)}
+          onDone={() => setHandoff(null)}
+          onError={fail}
         />
       )}
       {confirm && <Confirm spec={confirm} onDone={() => setConfirm(null)} onError={fail} />}

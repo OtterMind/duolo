@@ -20,11 +20,12 @@ enum Palette {
     static let greenText = pair(0x007A3A, 0x07C160)
     static let greenSoft = pair(0xE6F8EF, 0x14301F)
 
-    static let wait = pair(0xA15C00, 0xFFC24B)
-    static let bad = pair(0xCF2F4A, 0xFF7A85)
-    static let write = pair(0x0B6BCB, 0x5CB8FF)
-    static let review = pair(0x7A4FD6, 0xB69CFF)
-    static let gray = pair(0x5F6B7A, 0x9AA4B2)
+    /// 状态色，参照 GitHub（Primer）：浅色主题暗一档、深色主题亮一档；状态图标和状态文字用同一组，和电脑一致。
+    static let wait = pair(0x9A6700, 0xD29922)
+    static let bad = pair(0xD1242F, 0xF85149)
+    static let write = pair(0x0969DA, 0x4493F8)
+    static let review = pair(0x8250DF, 0xAB7DF8)
+    static let gray = pair(0x59636E, 0x9198A1)
 
     private static func pair(_ light: UInt32, _ dark: UInt32) -> Color {
         Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? rgb(dark) : rgb(light) })
@@ -133,6 +134,7 @@ struct AgentMark: View {
     }
 }
 
+/// 列表里任务行左边的 Agent 图标：圆角方块，占名字和状态两行高。
 /// 项目里的哪个仓库。
 struct RepoTag: View {
     let name: String
@@ -145,21 +147,34 @@ struct RepoTag: View {
 }
 
 /// 任务状态的颜色、图标和名字，列表和详情都用这一份。
-/// 状态图标的底色：两个主题一样，上面的白色图标都看得清；和电脑侧边栏同一组。
+/// 状态图标的颜色，和状态文字同一组（Palette）；审阅通过用 GitHub 的绿，不用主题的微信绿。
 enum StateFill {
-    static let wait = Color(red: 0xB0 / 255, green: 0x7A / 255, blue: 0x00 / 255)
-    static let bad = Color(red: 0xE0 / 255, green: 0x41 / 255, blue: 0x3F / 255)
-    static let write = Color(red: 0x1F / 255, green: 0x74 / 255, blue: 0xE0 / 255)
-    static let review = Color(red: 0x82 / 255, green: 0x50 / 255, blue: 0xDF / 255)
-    /// 比微信绿深一档，白色对勾才看得清。
-    static let pass = Color(red: 0x05 / 255, green: 0x95 / 255, blue: 0x4A / 255)
-    static let gray = Color(red: 0x6E / 255, green: 0x77 / 255, blue: 0x81 / 255)
+    static let wait = Palette.wait
+    static let bad = Palette.bad
+    static let write = Palette.write
+    static let review = Palette.review
+    static let pass = pair(0x1A7F37, 0x3FB950)
+    static let gray = Palette.gray
+    /// 未启动，比灰色再淡一档。
+    static let faint = pair(0x818B98, 0x656C76)
+    /// 实心圆上的感叹号、数字。
+    static let ink = pair(0xFFFFFF, 0x0D1117)
+
+    private static func pair(_ light: UInt32, _ dark: UInt32) -> Color {
+        Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? rgb(dark) : rgb(light) })
+    }
+
+    private static func rgb(_ hex: UInt32) -> UIColor {
+        UIColor(
+            red: CGFloat(hex >> 16 & 0xFF) / 255, green: CGFloat(hex >> 8 & 0xFF) / 255, blue: CGFloat(hex & 0xFF) / 255, alpha: 1)
+    }
 }
 
 struct StatusStyle {
-    /// 圆里的白色图标；审出问题时写问题数，未启动时没有。
+    /// 上了色的 Octicon；审出问题时是圆里的问题数，等你确认是圆里的感叹号，进行中是转的圈，这几种没有图标。
     let icon: String?
     let count: Int?
+    let exclaim: Bool
     let fill: Color
     /// 写成文字时的颜色。
     let color: Color
@@ -172,60 +187,63 @@ struct StatusStyle {
         var issues: Int?
         if case .issues(let n) = state { issues = n }
         count = issues
+        exclaim = state == .needsYou
         label = t("state.\(state.code)", ["count": "\(issues ?? 0)"])
         switch state {
-        case .needsYou: (icon, fill, color) = ("ask", StateFill.wait, Palette.wait)
+        case .needsYou: (icon, fill, color) = (nil, StateFill.wait, Palette.wait)
         case .issues: (icon, fill, color) = (nil, StateFill.bad, Palette.bad)
         case .reviewFailed: (icon, fill, color) = ("alert", StateFill.bad, Palette.bad)
-        case .crashed: (icon, fill, color) = ("x", StateFill.bad, Palette.bad)
-        case .writing: (icon, fill, color) = ("pencil", StateFill.write, Palette.write)
-        case .reviewing: (icon, fill, color) = ("eye", StateFill.review, Palette.review)
-        case .passed: (icon, fill, color) = ("check", StateFill.pass, Palette.greenText)
+        case .crashed: (icon, fill, color) = ("x-circle-fill", StateFill.bad, Palette.bad)
+        case .writing: (icon, fill, color) = (nil, StateFill.write, Palette.write)
+        case .reviewing: (icon, fill, color) = (nil, StateFill.review, Palette.review)
+        case .passed: (icon, fill, color) = ("check-circle-fill", StateFill.pass, Palette.greenText)
         case .reviewed: (icon, fill, color) = ("eye", StateFill.gray, Palette.gray)
-        case .written: (icon, fill, color) = ("check", StateFill.gray, Palette.gray)
-        case .ended: (icon, fill, color) = ("dash", StateFill.gray, Palette.gray)
-        case .notStarted: (icon, fill, color) = (nil, StateFill.gray, Palette.gray)
+        case .written: (icon, fill, color) = ("check-circle", StateFill.gray, Palette.gray)
+        case .ended: (icon, fill, color) = ("skip", StateFill.gray, Palette.gray)
+        case .notStarted: (icon, fill, color) = ("issue-draft", StateFill.faint, Palette.gray)
         }
     }
 }
 
-/// 状态图标：纯色圆底加白色图标（和电脑侧边栏一样）。进行中的圆小一圈，外面一段弧线在转；
-/// 未启动只有一个虚线圈。读屏念状态名。
+/// 状态图标，参照 GitHub：颜色在图标上，不加底；只有等你确认（感叹号）和审出问题（数字）是实心圆。
+/// 进行中只有一个圈，一段弧线在转。读屏念状态名。
 struct StatusBadge: View {
     let style: StatusStyle
     var size: CGFloat = 32
     @Environment(\.accessibilityReduceMotion) private var still
-    @State private var turned = false
 
     var body: some View {
-        let ring = size / 16
+        let ring = size / 10
         ZStack {
-            if style.icon == nil && style.count == nil {
-                Circle().strokeBorder(Palette.dim, style: StrokeStyle(lineWidth: ring * 0.75, dash: [ring * 1.5, ring * 1.6]))
-                    .padding(ring * 0.75)
-            } else {
-                if style.active {
-                    Circle().stroke(style.fill.opacity(0.28), lineWidth: ring)
-                    Circle().trim(from: 0, to: 0.25).stroke(style.fill, style: StrokeStyle(lineWidth: ring, lineCap: .round))
-                        .rotationEffect(.degrees(turned ? 270 : -90))
+            if style.active {
+                // 角度按时间算，不用 withAnimation(.repeatForever)：那种动画会带到同一次刷新里的别的变化上，
+                // 任务换了分组、状态变了，旧的图标一直"动画"着换不下来（进行中显示对勾、已完成里还在转）。
+                TimelineView(.animation(minimumInterval: 1 / 30, paused: still)) { context in
+                    let turn = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.6) / 1.6
+                    ZStack {
+                        Circle().stroke(style.fill.opacity(0.3), lineWidth: ring)
+                        Circle().trim(from: 0, to: 0.25).stroke(style.fill, style: StrokeStyle(lineWidth: ring, lineCap: .round))
+                            .rotationEffect(.degrees(still ? -90 : turn * 360 - 90))
+                    }
                 }
-                Circle().fill(style.fill).padding(style.active ? size * 0.11 : 0)
-                if let count = style.count {
-                    Text(count > 9 ? "9+" : "\(count)").font(.app(size * (count > 9 ? 0.38 : 0.47), .semibold)).monospacedDigit()
-                        .foregroundStyle(.white).dynamicTypeSize(.large)
-                } else if let icon = style.icon {
-                    Image(icon).renderingMode(.template).resizable().scaledToFit().foregroundStyle(.white)
-                        .frame(width: size * (style.active ? 0.4 : 0.5), height: size * (style.active ? 0.4 : 0.5))
+            } else if let count = style.count {
+                Circle().fill(style.fill)
+                Text(count > 9 ? "9+" : "\(count)").font(.app(size * (count > 9 ? 0.5 : 0.62), .bold)).monospacedDigit()
+                    .foregroundStyle(StateFill.ink).dynamicTypeSize(.large)
+            } else if style.exclaim {
+                Circle().fill(style.fill)
+                // 感叹号：一竖加一点，自己画，粗细跟着大小走。
+                VStack(spacing: size * 0.1) {
+                    Capsule().frame(width: size * 0.12, height: size * 0.34)
+                    Circle().frame(width: size * 0.12, height: size * 0.12)
                 }
+                .foregroundStyle(StateFill.ink)
+            } else if let icon = style.icon {
+                Image(icon).renderingMode(.template).resizable().scaledToFit().foregroundStyle(style.fill)
             }
         }
         .padding(style.active ? ring / 2 : 0)
         .frame(width: size, height: size)
-        .onAppear {
-            guard style.active, !still else { return }
-            withAnimation(.linear(duration: 1.6).repeatForever(autoreverses: false)) { turned = true }
-        }
-        .id("\(style.label)\(style.active)")
         .accessibilityElement()
         .accessibilityLabel(style.label)
     }

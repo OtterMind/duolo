@@ -134,6 +134,14 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         prompt: Option<u64>,
     },
+    /// 认不出 Agent 要用户选什么时，照着终端画面按键（见 [`crate::wire::TaskOverview::screen`]）。
+    /// `keys` 只能是 [`screen_key`] 认的那几个；`screen` 是按键的人看到的画面，和现在的不一样就不按，
+    /// 避免画面已经变了、晚到的按键答了别的。
+    PressKeys {
+        task: TaskId,
+        keys: Vec<String>,
+        screen: String,
+    },
     /// 打断 Agent 正在做的事（相当于在终端里按 Esc）。
     Interrupt {
         task: TaskId,
@@ -154,10 +162,49 @@ pub enum Command {
     CloseTask {
         task: TaskId,
     },
+    /// 打开调度：没有 bot 时新建，结果里带 bot 的任务。
+    OpenBot,
+    /// 批准调度 bot 的方案：建任务、启动 Agent。
+    ApprovePlan {
+        plan: u64,
+    },
+    DiscardPlan {
+        plan: u64,
+    },
+    /// 对审阅里写代码的 Agent 不改的那条：`accepted` 同意不改，`must_fix` 还是要改（交回给它）。
+    DecideFinding {
+        task: TaskId,
+        item: u32,
+        decision: String,
+    },
+}
+
+/// 照着画面按键时能按的键（[`Command::PressKeys`]）和发给终端的字节：数字选项、方向键、回车、Esc、Tab。
+/// 只有这几个，不能借它打字、发命令。
+pub fn screen_key(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "1" => "1",
+        "2" => "2",
+        "3" => "3",
+        "4" => "4",
+        "5" => "5",
+        "6" => "6",
+        "7" => "7",
+        "8" => "8",
+        "9" => "9",
+        "enter" => "\r",
+        "esc" => "\u{1b}",
+        "tab" => "\t",
+        "up" => "\u{1b}[A",
+        "down" => "\u{1b}[B",
+        "right" => "\u{1b}[C",
+        "left" => "\u{1b}[D",
+        _ => return None,
+    })
 }
 
 /// 命令的结果。失败时 `error` 是错误码（和桌面界面的 `error.*` 文案对应）。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CommandResult {
     pub ok: bool,

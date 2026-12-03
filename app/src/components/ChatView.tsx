@@ -2,11 +2,15 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { listen } from "@tauri-apps/api/event";
 import { ArrowUp, FilePen, FileText, Globe, Mic, Search, Square, SquareTerminal, Trash2, Wrench } from "lucide-react";
 
-import { useT } from "../i18n";
-import { api, type Agent, type Task, type TaskEvent } from "../lib/api";
+import { errorMessage, useT } from "../i18n";
+import { api, type Agent, type Plan, type Task, type TaskEvent } from "../lib/api";
+import { BotWaiting, BotWelcome, type BotContext } from "./Bot";
 import { TALK_KEY } from "../lib/platform";
 import type { Voice, VoiceTarget } from "../lib/voice";
 import { Markdown } from "./Markdown";
+import { PermissionMenu, useLaunchSettings } from "./PermissionMenu";
+import { PlanCard } from "./PlanCard";
+import { RunningIcon } from "./StatusIcon";
 
 interface Props {
   task: Task;
@@ -14,6 +18,8 @@ interface Props {
   voice: Voice;
   /** 聊天页打开期间，语音文字插到输入框里。 */
   setVoiceTarget(target: VoiceTarget | null): void;
+  /** Duolo Bot 的对话：它拆出来的方案按时间插在对话里，派出去的任务在等你选时也在这里回答。 */
+  bot?: BotContext;
   onError(err: unknown): void;
 }
 
@@ -24,7 +30,7 @@ type Item = Extract<TaskEvent, { type: "message" | "tool" | "prompt" }>;
  * 聊天模式下的任务页：对话由 Duolo 自己画（事件流），下面是输入框。和终端里是同一个会话，可以随时切回去。
  * 正在写的话、在用的工具来自快照（`agent.draft`），写完后变成事件。
  */
-export function ChatView({ task, agent, voice, setVoiceTarget, onError }: Props) {
+export function ChatView({ task, agent, voice, setVoiceTarget, bot, onError }: Props) {
   const t = useT();
   const items = useTimeline(task.id);
   const [text, setText] = useState("");
@@ -34,24 +40,33 @@ export function ChatView({ task, agent, voice, setVoiceTarget, onError }: Props)
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const [starting, setStarting] = useState(false);
+  // 启动没成功的原因，见 TaskView 的 AgentTerminal。
+  const [failure, setFailure] = useState<string | null>(null);
   const ref = { task: task.id, agent: agent.id };
+  const launchSettings = useLaunchSettings();
   const running = agent.status === "running";
   const ended = agent.status === "exited" || agent.status === "failed";
 
   const start = useCallback(async () => {
     setStarting(true);
+    setFailure(null);
     try {
       await api.startAgent(ref);
     } catch (err) {
-      onError(err);
+      setFailure(errorMessage(t, err));
     } finally {
       setStarting(false);
     }
-  }, [task.id, agent.id, onError]);
+  }, [task.id, agent.id, t]);
+
+  // 别处启动了它（或者已经跑起来了），之前的失败就不算了。
+  useEffect(() => {
+    if (agent.status !== "not_started") setFailure(null);
+  }, [agent.status]);
 
   // 没有进程就启动（第一次带需求，之后接着上次的会话）。
   useEffect(() => {
-    if (agent.status === "not_started" && !starting) void start();
+    if (agent.status === "not_started" && !starting && !failure) void start();
   }, [agent.status, task.id, agent.id]);
 
   // 语音文字插到光标处；"插入并发送"时连同输入框里已有的一起发出去。
@@ -82,11 +97,23 @@ export function ChatView({ task, agent, voice, setVoiceTarget, onError }: Props)
   useLayoutEffect(() => {
     const el = scroller.current;
     if (el && stick.current) el.scrollTop = el.scrollHeight;
-  }, [items, agent.draft]);
+  }, [items, agent.draft, bot?.plans]);
   const onScroll = () => {
     const el = scroller.current;
     if (el) stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
   };
+  // 内容渲染完又变高了（长代码块、Markdown 折行、字体加载完），窗口大小变了：在底部时照样停在最新的地方。
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const follow = () => {
+      if (stick.current) el.scrollTop = el.scrollHeight;
+    };
+    const observer = new ResizeObserver(follow);
+    observer.observe(el);
+    for (const child of Array.from(el.children)) observer.observe(child);
+    return () => observer.disconnect();
+  }, []);
 
   // 输入框跟着内容长高，最多 8 行左右。
   useLayoutEffect(() => {
@@ -133,19 +160,55 @@ export function ChatView({ task, agent, voice, setVoiceTarget, onError }: Props)
   const asking = agent.status === "needs_input" && lastPrompt?.type === "prompt" ? lastPrompt : null;
   const draft = agent.draft;
   const recording = voice.phase.kind === "recording" && voice.targetKind === "text";
+  // 还没和 bot 说过话：显示它是谁、能做什么。
+  const welcome = bot && !items.some((i) => i.type === "message") && !draft?.text;
+  // 最后一份等批准的方案下面给几句常用的改法。
+  const lastProposed = bot && [...bot.plans].reverse().find((p) => p.status === "proposed");
+  const prefill = (value: string) => {
+    setText(value);
+    input.current?.focus();
+  };
 
   return (
     <div className="chat">
       <div className="chat-scroll" ref={scroller} onScroll={onScroll}>
         <div className="chat-column">
-          {items.length === 0 && !draft?.text && (
+          {welcome && <BotWelcome onSend={(value) => void sendText(value)} onPrefill={prefill} />}
+          {!bot && items.length === 0 && !draft?.text && (
             <p className="chat-empty">
-              {starting || agent.status === "not_started" ? t("task.starting", { agent: agent.name }) : t("chat.empty", { agent: agent.name })}
+              {failure && !starting
+                ? failure
+                : starting || agent.status === "not_started"
+                  ? t("task.starting", { agent: agent.name })
+                  : t("chat.empty", { agent: agent.name })}
             </p>
           )}
-          {items.map((item) => (
-            <ChatItem key={item.seq} item={item} open={item === asking} />
-          ))}
+          {withPlans(items, bot?.plans ?? []).map((entry) =>
+            "seq" in entry ? (
+              <ChatItem key={entry.seq} item={entry} open={entry === asking} />
+            ) : (
+              <div className="plan-entry" key={`plan-${entry.id}`}>
+                <PlanCard
+                  plan={entry}
+                  tasks={bot?.tasks ?? []}
+                  onOpenTask={(id) => bot?.onOpenTask(id)}
+                  onRevise={(plan) => prefill(t("plan.revisePrefix", { plan: plan.id }) + " ")}
+                  onSay={(value) => void sendText(value)}
+                  onError={onError}
+                />
+                {entry === lastProposed && (
+                  <div className="bot-quick">
+                    {[t("plan.quickNoReview"), t("plan.quickOneTask")].map((q) => (
+                      <button key={q} className="chip" onClick={() => void sendText(t("plan.revisePrefix", { plan: entry.id }) + " " + q)}>
+                        {q}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ),
+          )}
+          {bot && <BotWaiting bot={bot} onError={onError} />}
           {asking && (
             <div className="chat-ask">
               <div className="chat-ask-title">{t("chat.asks", { agent: agent.name })}</div>
@@ -174,7 +237,7 @@ export function ChatView({ task, agent, voice, setVoiceTarget, onError }: Props)
           )}
           {running && !draft?.text && (
             <div className="chat-working">
-              <span className="status status-running" />
+              <RunningIcon label={t("chat.working")} />
               {draft?.tool ? (
                 <>
                   <ToolIcon tool={draft.tool} />
@@ -196,6 +259,14 @@ export function ChatView({ task, agent, voice, setVoiceTarget, onError }: Props)
       </div>
 
       <div className="chat-composer">
+        {failure && !starting && agent.status === "not_started" && (
+          <div className="chat-ended">
+            <span>{failure}</span>
+            <button className="btn" onClick={() => void start()}>
+              {t("task.retryStart")}
+            </button>
+          </div>
+        )}
         {ended && (
           <div className="chat-ended">
             <span>{t(agent.status === "failed" ? "task.agentFailed" : "task.agentExited", { agent: agent.name })}</span>
@@ -209,11 +280,24 @@ export function ChatView({ task, agent, voice, setVoiceTarget, onError }: Props)
             ref={input}
             rows={1}
             value={recording ? voice.heard : text}
-            placeholder={recording ? t("voice.listening") : t("chat.placeholder", { agent: agent.name })}
+            placeholder={recording ? t("voice.listening") : bot ? t("bot.placeholder") : t("chat.placeholder", { agent: agent.name })}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={onKey}
             readOnly={recording}
           />
+          {launchSettings && (
+            <PermissionMenu
+              agent={agent.kind}
+              surface="chat"
+              chosen={task.permission}
+              settings={launchSettings}
+              up
+              onPick={(p) => {
+                api.setTaskPermission(task.id, p).catch(onError);
+                input.current?.focus();
+              }}
+            />
+          )}
           {voice.ready && (
             <button className={`icon-btn ${recording ? "is-on" : ""}`} title={t("voice.title", { key: TALK_KEY })} onClick={voice.toggle}>
               <Mic size={15} strokeWidth={1.75} />
@@ -232,6 +316,18 @@ export function ChatView({ task, agent, voice, setVoiceTarget, onError }: Props)
       </div>
     </div>
   );
+}
+
+/** 对话和方案按时间排在一起：方案在它提出之前的最后一句之后。 */
+function withPlans(items: Item[], plans: Plan[]): (Item | Plan)[] {
+  if (plans.length === 0) return items;
+  const out: (Item | Plan)[] = [];
+  let p = 0;
+  for (const item of items) {
+    while (p < plans.length && plans[p].createdAt < item.at) out.push(plans[p++]);
+    out.push(item);
+  }
+  return out.concat(plans.slice(p));
 }
 
 function ChatItem({ item, open }: { item: Item; open: boolean }) {

@@ -7,6 +7,20 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use duolo_core::UserError;
 
+mod include;
+pub use include::{copy_ignored, ignored_to_copy, INCLUDE_FILE};
+mod changes;
+mod github;
+mod merge;
+
+pub use changes::{
+    changed_files, diff_text, file_diff, ChangeKind, Changes, DiffLine, FileChange, FileDiff, Hunk, LineKind,
+};
+pub use github::{
+    create_pull_request, github_repo, pr_target, Gh, GitHubRepo, PrTarget, PullRequest, PullRequestDraft,
+};
+pub use merge::{commit_changes, merge_into_base, Merged};
+
 /// 这些变量会让 git 不管 `-C` 指的是哪里，去操作别的仓库。从 git 钩子或别名里启动 Duolo 时会继承到。
 const REPO_VARS: [&str; 8] = [
     "GIT_DIR",
@@ -25,6 +39,11 @@ fn git(dir: &Path, args: &[&str]) -> Result<String> {
 
 /// 带上环境变量运行 git（在 [`REPO_VARS`] 去掉之后设置）。
 fn git_with(dir: &Path, args: &[&str], env: &[(&str, &std::ffi::OsStr)]) -> Result<String> {
+    git_raw(dir, args, env).map(|out| out.trim().to_string())
+}
+
+/// 和 [`git_with`] 一样，但输出原样返回（不去掉首尾的空白）：diff 的最后一行可能就是一个空格，文件名也可能以空格结尾。
+fn git_raw(dir: &Path, args: &[&str], env: &[(&str, &std::ffi::OsStr)]) -> Result<String> {
     let mut cmd = duolo_core::process::command("git");
     cmd.arg("-C").arg(dir).args(args);
     for var in REPO_VARS {
@@ -36,7 +55,7 @@ fn git_with(dir: &Path, args: &[&str], env: &[(&str, &std::ffi::OsStr)]) -> Resu
         let detail = String::from_utf8_lossy(&output.stderr).trim().to_string();
         return Err(UserError::GitFailed { command: args.join(" "), detail }.into());
     }
-    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
 /// 返回包含 `path` 的仓库根目录。
@@ -82,6 +101,11 @@ pub fn is_repo_root(path: &Path) -> bool {
     path.join(".git").is_dir()
 }
 
+/// 仓库里有没有提交（刚 `git init` 的没有，建不了 worktree）。
+pub fn has_commits(repo: &Path) -> bool {
+    git(repo, &["rev-parse", "--verify", "-q", "HEAD"]).is_ok()
+}
+
 /// 把普通文件夹初始化为 git 仓库，并把现有文件做成第一次提交（没有文件时提交一个空提交），
 /// 这样才能基于它创建 worktree。
 pub fn init_repo(path: &Path) -> Result<()> {
@@ -102,11 +126,161 @@ pub fn clone(url: &str, dest: &Path) -> Result<()> {
     Ok(())
 }
 
+/// 克隆进行到哪一步。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClonePhase {
+    /// 连接服务器（还没有进度）。
+    Connecting,
+    /// 服务器在清点、压缩要发的内容。
+    Preparing,
+    /// 下载。
+    Receiving,
+    /// 在本地整理下载的内容。
+    Resolving,
+    /// 把文件放进工作目录。
+    CheckingOut,
+}
+
+/// 克隆的进度：哪一步、这一步的百分比，下载时还有已下载的大小和速度（git 的写法，例如 `12.30 MiB | 2.10 MiB/s`）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CloneProgress {
+    pub phase: ClonePhase,
+    pub percent: Option<u8>,
+    pub detail: String,
+}
+
+/// 从 git 的一行进度里认出是哪一步、多少（`Receiving objects:  45% (450/1000), 1.20 MiB | 2.00 MiB/s`）。
+/// 不是进度的行为 None。git 用英文输出（运行时设了 `LC_ALL=C`）。
+pub fn parse_clone_progress(line: &str) -> Option<CloneProgress> {
+    let line = line.trim();
+    let body = line.strip_prefix("remote:").map(str::trim).unwrap_or(line);
+    let phase = if body.starts_with("Cloning into") {
+        ClonePhase::Connecting
+    } else if ["Enumerating objects", "Counting objects", "Compressing objects", "Total "]
+        .iter()
+        .any(|p| body.starts_with(p))
+    {
+        ClonePhase::Preparing
+    } else if body.starts_with("Receiving objects") {
+        ClonePhase::Receiving
+    } else if body.starts_with("Resolving deltas") {
+        ClonePhase::Resolving
+    } else if body.starts_with("Updating files") || body.starts_with("Checking out files") {
+        ClonePhase::CheckingOut
+    } else {
+        return None;
+    };
+    let percent = body.find('%').and_then(|end| {
+        let digits = body[..end].trim_end().rsplit(|c: char| !c.is_ascii_digit()).next()?;
+        digits.parse::<u8>().ok().filter(|p| *p <= 100)
+    });
+    // 下载时 `(450/1000), ` 后面是大小和速度；done 之前的部分去掉。
+    let detail = match phase {
+        ClonePhase::Receiving => body
+            .split_once("), ")
+            .map(|(_, rest)| rest.trim_end_matches(", done.").trim().to_string())
+            .unwrap_or_default(),
+        _ => String::new(),
+    };
+    Some(CloneProgress { phase, percent, detail })
+}
+
+/// 克隆 `url` 到 `dest`，边下载边把进度交给 `on`。`cancel` 变成 true 时结束 git（连同它启动的进程），
+/// 删掉克隆了一半的目录，返回 [`UserError::Cancelled`]。失败时也删掉克隆了一半的目录。
+/// `dest` 应该还不存在。
+pub fn clone_with_progress(
+    url: &str,
+    dest: &Path,
+    cancel: &std::sync::atomic::AtomicBool,
+    mut on: impl FnMut(&CloneProgress),
+) -> Result<()> {
+    use std::io::Read;
+    use std::sync::atomic::Ordering;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let parent = dest.parent().context("clone destination has no parent")?;
+    std::fs::create_dir_all(parent)?;
+    let mut cmd = duolo_core::process::command("git");
+    cmd.arg("-C").arg(parent).args(["clone", "--progress", url]).arg(dest);
+    for var in REPO_VARS {
+        cmd.env_remove(var);
+    }
+    // 进度按英文认；没有终端时不要等着输入用户名密码（会一直卡住），直接失败告诉用户。
+    cmd.env("LC_ALL", "C").env("GIT_TERMINAL_PROMPT", "0");
+    cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::piped());
+    let (mut child, tree) = duolo_core::process::spawn_tree(&mut cmd).map_err(|_| UserError::GitMissing)?;
+    let mut stderr = child.stderr.take().context("no stderr")?;
+    // git 用 \r 刷新同一行进度，换行才是新的一行。
+    let (tx, rx) = mpsc::channel::<String>();
+    let reader = std::thread::spawn(move || {
+        let (mut buf, mut line) = ([0u8; 4096], Vec::new());
+        while let Ok(n) = stderr.read(&mut buf) {
+            if n == 0 {
+                break;
+            }
+            for &b in &buf[..n] {
+                if b == b'\r' || b == b'\n' {
+                    if !line.is_empty() && tx.send(String::from_utf8_lossy(&line).into_owned()).is_err() {
+                        return;
+                    }
+                    line.clear();
+                } else {
+                    line.push(b);
+                }
+            }
+        }
+        if !line.is_empty() {
+            let _ = tx.send(String::from_utf8_lossy(&line).into_owned());
+        }
+    });
+    let mut messages: Vec<String> = Vec::new();
+    let cleanup = || {
+        let _ = std::fs::remove_dir_all(dest);
+    };
+    let status = loop {
+        match rx.recv_timeout(Duration::from_millis(100)) {
+            Ok(line) => match parse_clone_progress(&line) {
+                Some(progress) => on(&progress),
+                // 不是进度的行留着，失败时告诉用户。
+                None => {
+                    messages.push(line.trim().to_string());
+                    if messages.len() > 20 {
+                        messages.remove(0);
+                    }
+                }
+            },
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => break child.wait()?,
+        }
+        if cancel.load(Ordering::SeqCst) {
+            tree.kill(None, Duration::from_secs(2));
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = reader.join();
+            cleanup();
+            return Err(UserError::Cancelled.into());
+        }
+    };
+    let _ = reader.join();
+    if !status.success() {
+        cleanup();
+        let detail = messages.iter().filter(|m| !m.is_empty()).cloned().collect::<Vec<_>>().join("\n");
+        return Err(UserError::GitFailed { command: format!("clone {url}"), detail }.into());
+    }
+    Ok(())
+}
+
 /// 从克隆地址推出目录名：`git@github.com:a/shop.git` → `shop`。
 pub fn repo_name_from_url(url: &str) -> Option<String> {
     let last = url.trim().trim_end_matches('/').rsplit(['/', ':']).next()?;
     let name = last.strip_suffix(".git").unwrap_or(last);
     (!name.is_empty()).then(|| name.to_string())
+}
+
+/// 远端 `name` 的地址；没有这个远端时为 None。
+pub fn remote_url(repo: &Path, name: &str) -> Option<String> {
+    git(repo, &["remote", "get-url", name]).ok().filter(|url| !url.is_empty())
 }
 
 /// 文件的身份：同一个目录不管路径怎么写（大小写、符号链接）都一样。
@@ -178,6 +352,15 @@ pub fn add_worktree(root: &Path, path: &Path, branch: &str, base: &str) -> Resul
     Ok(())
 }
 
+/// 照着另一个 worktree 的样子新建一个：`snapshot`（[`snapshot_commit`] 记下的）的父提交上新建分支 `branch`，
+/// 在 `path` 创建 worktree，再把快照里的文件放进去。没提交的改动照旧是没提交的，新文件照旧没加进 git。
+pub fn add_worktree_like(root: &Path, path: &Path, branch: &str, snapshot: &str) -> Result<()> {
+    add_worktree(root, path, branch, &format!("{snapshot}^"))?;
+    // 只改工作目录，不改暂存区；快照里没有的文件也会删掉。
+    git(path, &["restore", &format!("--source={snapshot}"), "--worktree", "--", "."])?;
+    Ok(())
+}
+
 /// 重命名 worktree 当前所在的分支。
 pub fn rename_branch(worktree: &Path, new_name: &str) -> Result<()> {
     git(worktree, &["branch", "-m", new_name])?;
@@ -198,6 +381,15 @@ pub fn remove_worktree(root: &Path, path: &Path, force: bool) -> Result<()> {
 /// 记下 worktree 现在的样子（包括没提交的改动和新文件，不包括被 git 忽略的）：一个以 `HEAD` 为父提交的提交，
 /// 只写进 git 的对象库，不改 worktree、分支和暂存区。没有分支指着它，git 至少两周后才会清理。
 pub fn snapshot_commit(worktree: &Path, message: &str) -> Result<String> {
+    let tree = snapshot_tree(worktree)?;
+    let mut args = identity(worktree);
+    args.extend(["commit-tree", &tree, "-p", "HEAD", "-m", message]);
+    git(worktree, &args)
+}
+
+/// worktree 现在的样子（包括没提交的改动和新文件，不包括被 git 忽略的）写成一个 tree 对象，返回它的编号。
+/// 用一份临时的暂存区，不改 worktree、分支和暂存区。
+pub fn snapshot_tree(worktree: &Path) -> Result<String> {
     let temp = tempfile::Builder::new().prefix("duolo-index").tempdir().context("cannot create a temporary index")?;
     let index = temp.path().join("index");
     // 从现在的暂存区开始，git 已经算好的文件信息不用重算。
@@ -205,10 +397,7 @@ pub fn snapshot_commit(worktree: &Path, message: &str) -> Result<String> {
     let _ = std::fs::copy(current, &index);
     let env = [("GIT_INDEX_FILE", index.as_os_str())];
     git_with(worktree, &["add", "-A"], &env)?;
-    let tree = git_with(worktree, &["write-tree"], &env)?;
-    let mut args = identity(worktree);
-    args.extend(["commit-tree", &tree, "-p", "HEAD", "-m", message]);
-    git(worktree, &args)
+    git_with(worktree, &["write-tree"], &env)
 }
 
 /// 把 worktree 现在的样子检出到 `dest`，给审阅这样只读的事用，返回检出的提交（见 [`snapshot_commit`]）。
@@ -510,44 +699,71 @@ impl DiffStat {
 
 /// 任务从 `base` 分出来的那个提交：任务的改动都相对它算。`base` 之后的新提交是别人的，不算进来；
 /// 任务合并过 `base`（或它的远程分支）的话，是最近一次合并的位置。
+///
+/// 仓库的默认分支（main）也算上：从功能分支建的任务后来合进了 main 的话，合进来的是别人已经合到 main 的改动，
+/// 不是任务自己的，提 PR 到 main 时也不在里面。几个分支里取离任务最近的分叉点。
 pub fn fork_point(worktree: &Path, base: &str) -> Result<String> {
+    let base = base_ref(worktree, base);
     // 任务合并的往往是远程的 main，本地的 main 可能还是旧的，两个都要看。
     let upstream = git(worktree, &["rev-parse", "--verify", "--quiet", &format!("{base}@{{upstream}}")]).ok();
-    let mut args = vec!["merge-base", "HEAD", base];
-    args.extend(upstream.as_deref());
+    let mut refs = vec![base];
+    refs.extend(upstream);
+    for name in default_branches(worktree) {
+        if !refs.contains(&name) {
+            refs.push(name);
+        }
+    }
+    let mut args = vec!["merge-base", "HEAD"];
+    args.extend(refs.iter().map(String::as_str));
     git(worktree, &args)
 }
 
-/// 任务相对 `base` 的改动统计，包括没提交的修改和还没加进 git 的新文件。
-pub fn diff_stat(worktree: &Path, base: &str) -> Result<DiffStat> {
-    // 没有共同的提交（例如任务新建了孤立分支）时直接和 base 比。
-    let from = fork_point(worktree, base).unwrap_or_else(|_| base.to_string());
-    let mut stat = parse_shortstat(&git(worktree, &["diff", "--shortstat", &from])?);
-    let untracked = git(worktree, &["ls-files", "--others", "--exclude-standard", "-z"])?;
-    for (i, path) in untracked.split('\0').filter(|p| !p.is_empty()).enumerate() {
-        stat.files += 1;
-        if i < MAX_COUNTED_FILES {
-            stat.insertions += count_lines(&worktree.join(path));
+/// 仓库的默认分支：本地的和远程的（`origin/HEAD` 指的，或者 main / master）里存在的那些。
+fn default_branches(worktree: &Path) -> Vec<String> {
+    let remote = git(worktree, &["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"]).ok();
+    let local = remote.as_deref().and_then(|r| r.strip_prefix("origin/")).map(String::from);
+    let mut names: Vec<String> = Vec::new();
+    for name in
+        remote.into_iter().chain(local).chain(["main", "master", "origin/main", "origin/master"].map(String::from))
+    {
+        if !names.contains(&name) && ref_exists(worktree, &name) {
+            names.push(name);
         }
     }
-    Ok(stat)
+    names
 }
 
-/// 新文件太多（通常是忘了忽略的生成物）时，只数前这么多个的行数。
-const MAX_COUNTED_FILES: usize = 500;
-/// 比这大的新文件不数行数。
-const MAX_COUNTED_BYTES: u64 = 1024 * 1024;
+fn ref_exists(worktree: &Path, name: &str) -> bool {
+    git(worktree, &["rev-parse", "--verify", "--quiet", &format!("{name}^{{commit}}")]).is_ok()
+}
 
-/// 文本文件的行数；二进制、太大、读不出来的是 0（和 git 一样，二进制不算行数）。
-fn count_lines(path: &Path) -> u32 {
-    let small_file = path.symlink_metadata().is_ok_and(|m| m.is_file() && m.len() <= MAX_COUNTED_BYTES);
-    let Some(bytes) = small_file.then(|| std::fs::read(path).ok()).flatten() else { return 0 };
-    if bytes.contains(&0) {
-        return 0;
+/// 拿来比较的基准：基准分支在本地已经没有了（例如合并后删掉了）时，用远程的同名分支；
+/// 远程也没有就用仓库的默认分支（`origin/HEAD` 指的，或者 main / master）。都找不到时原样返回。
+pub fn base_ref(worktree: &Path, base: &str) -> String {
+    let exists = |name: &str| ref_exists(worktree, name);
+    if exists(base) {
+        return base.to_string();
     }
-    let newlines = bytes.iter().filter(|b| **b == b'\n').count();
-    let unfinished = bytes.last().is_some_and(|b| *b != b'\n');
-    u32::try_from(newlines + usize::from(unfinished)).unwrap_or(u32::MAX)
+    let remote = format!("origin/{base}");
+    if exists(&remote) {
+        return remote;
+    }
+    let default = git(worktree, &["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"]).ok();
+    default
+        .into_iter()
+        .chain(["main", "master", "origin/main", "origin/master"].map(String::from))
+        .find(|name| exists(name))
+        .unwrap_or_else(|| base.to_string())
+}
+
+/// 任务相对 `base` 的改动统计，包括没提交的修改和还没加进 git 的新文件。和改动列表
+/// （[`changed_files`]）同一个算法：相对同一个提交、比到 worktree 现在的样子、认得出改名，两处的数一样。
+pub fn diff_stat(worktree: &Path, base: &str) -> Result<DiffStat> {
+    // 没有共同的提交（例如任务新建了孤立分支）时直接和 base 比。
+    let from = fork_point(worktree, base).unwrap_or_else(|_| base_ref(worktree, base));
+    let to = snapshot_tree(worktree)?;
+    let args = ["-c", "core.quotePath=false", "diff", "--no-ext-diff", "--shortstat", "--find-renames", &from, &to];
+    Ok(parse_shortstat(&git(worktree, &args)?))
 }
 
 /// 解析 `git diff --shortstat` 的输出，例如
@@ -572,6 +788,54 @@ fn parse_shortstat(text: &str) -> DiffStat {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clone_progress_lines() {
+        let p = |line| parse_clone_progress(line).map(|p| (p.phase, p.percent, p.detail));
+        assert_eq!(p("Cloning into '/x/shop'..."), Some((ClonePhase::Connecting, None, String::new())));
+        assert_eq!(p("remote: Counting objects:  12% (3/25)"), Some((ClonePhase::Preparing, Some(12), String::new())));
+        assert_eq!(
+            p("Receiving objects:  45% (450/1000), 1.20 MiB | 2.00 MiB/s"),
+            Some((ClonePhase::Receiving, Some(45), "1.20 MiB | 2.00 MiB/s".into()))
+        );
+        assert_eq!(
+            p("Receiving objects: 100% (1000/1000), 3.10 MiB | 2.40 MiB/s, done."),
+            Some((ClonePhase::Receiving, Some(100), "3.10 MiB | 2.40 MiB/s".into()))
+        );
+        assert_eq!(p("Resolving deltas:  30% (3/10)"), Some((ClonePhase::Resolving, Some(30), String::new())));
+        assert_eq!(p("Updating files:  80% (8/10)"), Some((ClonePhase::CheckingOut, Some(80), String::new())));
+        assert_eq!(p("fatal: repository 'x' not found"), None);
+    }
+
+    /// 从另一个仓库克隆（走 file://，和网络克隆一样有进度），收到下载的进度；取消后不留下克隆了一半的目录。
+    #[test]
+    fn clone_reports_progress_and_can_be_cancelled() {
+        use std::sync::atomic::AtomicBool;
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("src");
+        std::fs::create_dir(&src).unwrap();
+        for i in 0..50 {
+            std::fs::write(src.join(format!("f{i}.txt")), format!("{i}\n").repeat(200)).unwrap();
+        }
+        init_repo(&src).unwrap();
+        let url = format!("file://{}", src.display()).replace('\\', "/");
+
+        let dest = dir.path().join("out").join("shop");
+        let mut phases = Vec::new();
+        clone_with_progress(&url, &dest, &AtomicBool::new(false), |p| phases.push(p.phase)).unwrap();
+        assert!(dest.join("f0.txt").exists());
+        assert!(phases.contains(&ClonePhase::Receiving), "{phases:?}");
+
+        let again = dir.path().join("out").join("again");
+        let err = clone_with_progress(&url, &again, &AtomicBool::new(true), |_| {}).unwrap_err();
+        assert!(matches!(err.downcast_ref(), Some(UserError::Cancelled)), "{err:#}");
+        assert!(!again.exists(), "取消后不留下克隆了一半的目录");
+
+        let missing = dir.path().join("out").join("missing");
+        let err = clone_with_progress("file:///nowhere/at/all", &missing, &AtomicBool::new(false), |_| {}).unwrap_err();
+        assert!(matches!(err.downcast_ref(), Some(UserError::GitFailed { .. })), "{err:#}");
+        assert!(!missing.exists());
+    }
 
     #[test]
     fn shortstat() {
@@ -629,6 +893,23 @@ mod tests {
         let wt = dir.path().join("wt");
         add_worktree(&repo, &wt, "feat", "HEAD").unwrap();
         (dir, repo, wt)
+    }
+
+    /// 基准分支合并后被删掉了：改用默认分支算改动，不报错。
+    #[test]
+    fn deleted_base_falls_back_to_the_default_branch() {
+        let (dir, repo, _) = repo_with_worktree();
+        // 默认分支叫什么看 git 的设置（CI 上是 master）。
+        let main = current_branch(&repo).unwrap();
+        git(&repo, &["branch", "gone"]).unwrap();
+        let wt = dir.path().join("wt2");
+        add_worktree(&repo, &wt, "feat2", "gone").unwrap();
+        std::fs::write(wt.join("a.txt"), "changed\n").unwrap();
+        git(&repo, &["branch", "-D", "gone"]).unwrap();
+        assert_eq!(base_ref(&wt, "gone"), main);
+        assert_eq!(fork_point(&wt, "gone").unwrap(), git(&repo, &["rev-parse", &main]).unwrap());
+        assert_eq!(diff_stat(&wt, "gone").unwrap().files, 1);
+        assert_eq!(changes::changed_files(&wt, "gone").unwrap().files.len(), 1);
     }
 
     #[test]
@@ -800,12 +1081,15 @@ mod tests {
         let (_dir, _repo, wt) = repo_with_worktree();
         let stop = std::sync::Arc::new(AtomicBool::new(false));
         let (flag, log) = (stop.clone(), wt.join("busy.txt"));
+        // 不停地往后追加：每两次 git 之间都有新的改动，读到的内容也不会和上次一样。
+        // （先清空再写的话，机器忙时线程停在清空之后，git 两次都读到空文件，就当成没改动了。）
         let writer = std::thread::spawn(move || {
+            use std::io::Write;
+            let mut file = std::fs::OpenOptions::new().create(true).append(true).open(&log).unwrap();
             let mut n = 0u64;
             while !flag.load(Ordering::Relaxed) {
                 n += 1;
-                std::fs::write(&log, n.to_string()).unwrap();
-                std::thread::sleep(std::time::Duration::from_millis(2));
+                writeln!(file, "{n}").unwrap();
             }
         });
         std::thread::sleep(std::time::Duration::from_millis(50));
@@ -864,6 +1148,53 @@ mod tests {
         commit_all(&wt, "more").unwrap();
         git(&wt, &["-c", "user.name=t", "-c", "user.email=t@t", "merge", "-q", &main]).unwrap();
         assert_eq!(diff_stat(&wt, &main).unwrap().files, 4);
+    }
+
+    /// 从功能分支建的任务后来合进了 main：main 上别人的改动不算，只算任务自己的（和提 PR 到 main 时一样）。
+    #[test]
+    fn diff_ignores_main_merged_into_a_task_from_a_feature_branch() {
+        let (dir, repo, _) = repo_with_worktree();
+        let main = current_branch(&repo).unwrap();
+        git(&repo, &["branch", "feature"]).unwrap();
+        let wt = dir.path().join("wt2");
+        add_worktree(&repo, &wt, "task", "feature").unwrap();
+        // 之后 main 上有了别人的改动，任务把 main 合了进来。
+        for name in ["x", "y", "z"] {
+            std::fs::write(repo.join(name), "1\n").unwrap();
+        }
+        commit_all(&repo, "others").unwrap();
+        git(&wt, &["-c", "user.name=t", "-c", "user.email=t@t", "merge", "-q", &main]).unwrap();
+        assert!(diff_stat(&wt, "feature").unwrap().is_empty(), "{:?}", diff_stat(&wt, "feature"));
+        std::fs::write(wt.join("mine.txt"), "1\n2\n").unwrap();
+        commit_all(&wt, "mine").unwrap();
+        assert_eq!(diff_stat(&wt, "feature").unwrap(), DiffStat { files: 1, insertions: 2, deletions: 0 });
+        assert_eq!(changed_files(&wt, "feature").unwrap().files.len(), 1);
+    }
+
+    /// 任务列表上的统计和改动列表一样：改名还没 `git add` 时也认得出是改名，不算成删一个、加一个。
+    #[test]
+    fn stat_matches_the_change_list() {
+        let (dir, repo, _) = repo_with_worktree();
+        let main = current_branch(&repo).unwrap();
+        let lines: String = (1..=50).map(|n| format!("line {n}\n")).collect();
+        std::fs::write(repo.join("old.txt"), &lines).unwrap();
+        commit_all(&repo, "add").unwrap();
+        let wt = dir.path().join("wt2");
+        add_worktree(&repo, &wt, "task", &main).unwrap();
+        std::fs::rename(wt.join("old.txt"), wt.join("new.txt")).unwrap();
+        std::fs::write(wt.join("big.txt"), "x\n".repeat(600_000)).unwrap();
+        let stat = diff_stat(&wt, &main).unwrap();
+        let changes = changed_files(&wt, &main).unwrap();
+        let sum = |f: fn(&FileChange) -> u32| changes.files.iter().map(f).sum::<u32>();
+        assert_eq!(
+            (stat.files as usize, stat.insertions, stat.deletions),
+            (changes.files.len(), sum(|f| f.insertions), sum(|f| f.deletions))
+        );
+        assert_eq!(
+            stat,
+            DiffStat { files: 2, insertions: 600_000, deletions: 0 },
+            "改名的 50 行不算，1MB 以上的新文件照算"
+        );
     }
 
     #[test]

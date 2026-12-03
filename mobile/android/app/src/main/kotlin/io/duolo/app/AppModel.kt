@@ -1,0 +1,547 @@
+package io.duolo.app
+
+import io.duolo.app.core.AppError
+import io.duolo.app.core.PlanOverview
+import io.duolo.app.core.VoiceHints
+import io.duolo.app.core.VoiceOverview
+import io.duolo.app.core.Command
+import io.duolo.app.core.Computer
+import io.duolo.app.core.LocalStore
+import io.duolo.app.core.Localizer
+import io.duolo.app.core.Notice
+import io.duolo.app.core.PushEnvelope
+import io.duolo.app.core.SecureChannel
+import io.duolo.app.core.ServerApi
+import io.duolo.app.core.OkHttpTransport
+import io.duolo.app.core.OutboxItem
+import io.duolo.app.core.Overview
+import io.duolo.app.core.Pairing
+import io.duolo.app.core.PairingLink
+import io.duolo.app.core.ProjectOverview
+import io.duolo.app.core.SyncEngine
+import io.duolo.app.core.TaskOverview
+import io.duolo.app.core.TaskRow
+import io.duolo.app.core.Timeline
+import io.duolo.app.core.defaultHttp
+import android.app.Application
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.os.Build
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.core.content.edit
+import androidx.core.os.ConfigurationCompat
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.ProcessLifecycleOwner
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.Base64
+
+class DuoloApplication : Application() {
+    lateinit var model: AppModel
+        private set
+
+    override fun onCreate() {
+        super.onCreate()
+        Push.start(this)
+        model = AppModel(this)
+        model.refreshPush()
+    }
+}
+
+/** 送到了的话对话里一直没出现，最多先显示多久（毫秒）。和 iOS 一样。 */
+private const val ECHO_MILLIS = 60_000L
+
+/** 界面用的全部状态。数据都从 `LocalStore` 读，`SyncEngine` 说变了就重新读一遍，界面不直接碰网络。只在主线程上改。 */
+class AppModel(private val app: Application) : DefaultLifecycleObserver {
+    data class OpenedTask(val id: Long, val timeline: Timeline, val review: String?)
+
+    /** 一句送到了电脑的话：`after` 是那时手机上这个任务最后一条事件的编号，之后的对话里出现了同样的话就不再单独显示。 */
+    data class Echo(val id: String, val task: Long, val text: String, val after: Long, val at: Long)
+
+    // ---- 数据 ----
+
+    var computers by mutableStateOf<List<Computer>>(emptyList())
+        private set
+    var current by mutableStateOf<Computer?>(null)
+        private set
+    var overview by mutableStateOf<Overview?>(null)
+        private set
+    var rows by mutableStateOf<List<TaskRow>>(emptyList())
+        private set
+
+    /** 调度 bot 那一行，不在 [rows] 里。 */
+    var botRow by mutableStateOf<TaskRow?>(null)
+        private set
+    var link by mutableStateOf<SyncEngine.Link>(SyncEngine.Link.Connecting)
+        private set
+    var outbox by mutableStateOf<List<OutboxItem>>(emptyList())
+        private set
+    var opened by mutableStateOf<OpenedTask?>(null)
+        private set
+
+    /** 刚送到电脑、对话里还没出现的话（见 [sent]）。 */
+    var echoes by mutableStateOf<List<Echo>>(emptyList())
+
+    /** 发件箱里每句话放进去时，对话到了第几条（见 [reloadOutbox]）。在用它的 init 之前初始化。 */
+    private val queuedAfter = mutableMapOf<String, Long>()
+
+    /** 点了还没建好的 Duolo Bot，等电脑建好推过来后打开（见 [openBot]）。 */
+    private var openingBot = false
+        private set
+
+    /** 要告诉用户的错误，显示几秒。 */
+    var problem by mutableStateOf<AppError?>(null)
+
+    /** 等用户确认的配对链接。 */
+    var pendingPairing by mutableStateOf<PairingLink?>(null)
+
+    // ---- 设置 ----
+
+    private val prefs = app.getSharedPreferences("settings", Context.MODE_PRIVATE)
+
+    /** 界面语言：`auto` 跟随系统，和桌面端一样。 */
+    var language by mutableStateOf(prefs.getString("language", "auto") ?: "auto")
+        private set
+
+    /** `auto`、`light`、`dark`。 */
+    var appearance by mutableStateOf(prefs.getString("appearance", "auto") ?: "auto")
+        private set
+    var t by mutableStateOf(localizer())
+        private set
+    private var project by mutableStateOf<String?>(null)
+
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val store = LocalStore(AndroidDb.open(app))
+    private val secrets = KeystoreSecrets(app)
+    private val http = defaultHttp()
+
+    /** 正在进行的语音输入，面板由最上层的界面画。 */
+    val voice = VoiceSession(app, http)
+    private val transport = OkHttpTransport(http)
+    private val pairing = Pairing(store, secrets, http)
+    private var engine: SyncEngine? = null
+    private var listener: Job? = null
+    private var background: Job? = null
+
+    init {
+        computers = store.computers()
+        select(computers.firstOrNull { it.id == prefs.getString("computer", null) } ?: computers.firstOrNull())
+        ProcessLifecycleOwner.get().lifecycle.addObserver(this)
+        // 网络恢复时马上要最新的；换了网络时旧连接多半不通了，断开重连。
+        app.getSystemService(ConnectivityManager::class.java)?.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+            private var last: Network? = null
+
+            override fun onAvailable(network: Network) {
+                val changed = last != null && last != network
+                last = network
+                scope.launch { if (changed) engine?.reconnect() else engine?.refresh() }
+            }
+        })
+    }
+
+    fun setLanguagePreference(code: String) {
+        language = code
+        prefs.edit { putString("language", code) }
+        t = localizer()
+        refreshPush()
+    }
+
+    fun setAppearancePreference(value: String) {
+        appearance = value
+        prefs.edit { putString("appearance", value) }
+    }
+
+    /** 系统语言变了（应用重新建界面时调用）。 */
+    fun systemLocaleChanged() {
+        if (language == "auto") t = localizer()
+    }
+
+    private fun localizer(): Localizer {
+        val tags = if (language == "auto") {
+            val locales = ConfigurationCompat.getLocales(app.resources.configuration)
+            (0 until locales.size()).mapNotNull { locales[it]?.toLanguageTag() }
+        } else {
+            listOf(language)
+        }
+        return Localizer(Localizer.match(tags)) { app.assets.open("locales/$it") }
+    }
+
+    // ---- 电脑 ----
+
+    fun select(computer: Computer?) {
+        if (computer?.id == current?.id && engine != null) return
+        listener?.cancel()
+        engine?.let { old -> scope.launch { old.stop() } }
+        engine = null
+        current = computer
+        opened = null
+        link = SyncEngine.Link.Connecting
+        prefs.edit { putString("computer", computer?.id) }
+        project = computer?.let { prefs.getString("scope.${it.id}", null) }
+        reloadOverview()
+        reloadOutbox()
+        if (computer == null) return
+        val secret = secrets.load(computer.id)
+        val next = secret?.let { runCatching { SyncEngine(computer, it, store, transport) }.getOrNull() }
+        if (next == null) {
+            // 密钥库里没有（例如换了手机）：要重新配对。
+            link = SyncEngine.Link.Unlinked
+            return
+        }
+        engine = next
+        listener = scope.launch {
+            launch {
+                next.link.collect {
+                    link = it
+                    computers = store.computers()
+                    current = computers.firstOrNull { c -> c.id == computer.id } ?: current
+                }
+            }
+            launch { next.changes.collect(::apply) }
+            next.start()
+        }
+    }
+
+    private fun apply(change: SyncEngine.Change) {
+        when (change) {
+            SyncEngine.Change.Overview -> reloadOverview()
+            is SyncEngine.Change.Task -> if (opened?.id == change.id) reloadTask()
+            SyncEngine.Change.Outbox -> reloadOutbox()
+            is SyncEngine.Change.Failure -> problem = change.error
+        }
+    }
+
+    suspend fun pair(link: PairingLink) {
+        val name = "${Build.MANUFACTURER.replaceFirstChar { it.uppercase() }} ${Build.MODEL}"
+        val computer = withContext(Dispatchers.IO) { pairing.connect(link, name, "android", System.currentTimeMillis()) }
+        computers = store.computers()
+        // 重新配对同一台时也要换上新的密钥。
+        engine?.stop()
+        engine = null
+        current = null
+        select(computer)
+        refreshPush()
+    }
+
+    suspend fun disconnect(computer: Computer) {
+        if (computer.id == current?.id) engine?.stop()
+        try {
+            withContext(Dispatchers.IO) { pairing.disconnect(computer) }
+        } catch (e: AppError) {
+            problem = e
+        }
+        computers = store.computers()
+        if (computer.id == current?.id) {
+            engine = null
+            current = null
+            select(computers.firstOrNull())
+        }
+    }
+
+    // ---- 推送通知 ----
+
+    /** 点了通知要打开的任务，界面看到就打开。 */
+    var notificationTask by mutableStateOf<Long?>(null)
+
+    /** 要推送令牌，交给每台电脑的服务器（启动、配好对、换了语言时）。 */
+    fun refreshPush() {
+        if (computers.isNotEmpty()) Push.token(::pushTokenChanged)
+    }
+
+    /** 拿到（或换了）推送令牌：上报给每台电脑的服务器。 */
+    fun pushTokenChanged(token: String) {
+        prefs.edit { putString("pushToken", token) }
+        val locale = t.code
+        for (computer in computers) {
+            val secret = secrets.load(computer.id) ?: continue
+            scope.launch(Dispatchers.IO) {
+                runCatching { ServerApi(computer.server, http).registerPush(token, locale, secret.token) }
+            }
+        }
+    }
+
+    /** 收到推送：用那台电脑的密钥解开再显示；解不开时只说有任务更新了，不显示内容。 */
+    fun showNotification(context: Context, envelope: PushEnvelope) {
+        val computer = computers.firstOrNull { it.id == envelope.from }
+        val notice = computer?.let { c ->
+            secrets.load(c.id)?.let { secret ->
+                runCatching { SecureChannel(secret.privateKeyBytes(), Base64.getDecoder().decode(c.desktopKey), secret.secretBytes()) }.getOrNull()
+                    ?.let { envelope.open(it, c.deviceId) }
+            }
+        }
+        if (notice == null) {
+            val fallback = Notice(task = 0)
+            Push.show(context, envelope.from, fallback, "Duolo", t("mobile.push.fallback"), t("mobile.push.channel"))
+            return
+        }
+        val (title, body) = notice.display(t)
+        Push.show(context, envelope.from, notice, title, body, t("mobile.push.channel"))
+    }
+
+    /** 点了通知：换到那台电脑，打开那个任务。 */
+    fun openNotification(computer: String, task: Long) {
+        computers.firstOrNull { it.id == computer }?.let(::select)
+        if (task > 0) notificationTask = task
+    }
+
+    // ---- 前后台 ----
+
+    override fun onStart(owner: LifecycleOwner) {
+        background?.cancel()
+        scope.launch {
+            engine?.start()
+            engine?.refresh()
+        }
+    }
+
+    override fun onStop(owner: LifecycleOwner) {
+        // 留一点时间把刚发的送出去，再断开。
+        background = scope.launch {
+            delay(5_000)
+            engine?.stop()
+        }
+    }
+
+    // ---- 任务 ----
+
+    private fun reloadOverview() {
+        overview = current?.let { store.overview(it.id) }
+        // 调度 bot 置顶，不放进任务列表。
+        val all = TaskRow.rows(overview?.tasks.orEmpty())
+        rows = all.filter { it.id != overview?.bot }
+        botRow = all.firstOrNull { it.id == overview?.bot }
+        // 点了还没建好的 bot：电脑建好推过来了，打开它。
+        if (openingBot) botRow?.let {
+            openingBot = false
+            notificationTask = it.id
+        }
+        // 选的项目没了就回到全部。
+        project?.let { id -> if (overview?.projects?.none { it.id == id } == true) choose(null) }
+        if (opened != null) reloadTask()
+    }
+
+    private fun reloadOutbox() {
+        val before = outbox
+        outbox = current?.let { store.outbox(it.id) }.orEmpty()
+        // 送到了（不在发件箱里了，也不是失败后被用户取消的）：电脑把它记成对话推回来之前照样显示，免得一闪不见。
+        val now = System.currentTimeMillis()
+        val computer = current ?: return
+        // 放进发件箱时对话到了第几条：电脑可能先把这句话推回来、再回"送到了"，到那时再记就晚了。
+        for (item in outbox) {
+            val command = item.command as? Command.SendMessage ?: continue
+            if (item.id !in queuedAfter) queuedAfter[item.id] = store.lastSeq(computer.id, command.task)
+        }
+        val delivered = before.filter { old -> old.state != OutboxItem.State.failed && outbox.none { it.id == old.id } }.mapNotNull { item ->
+            val command = item.command as? Command.SendMessage ?: return@mapNotNull null
+            Echo(item.id, command.task, command.text, queuedAfter.remove(item.id) ?: store.lastSeq(computer.id, command.task), now)
+        }
+        queuedAfter.keys.retainAll(outbox.map { it.id }.toSet())
+        echoes = echoes.filter { now - it.at <= ECHO_MILLIS } + delivered
+    }
+
+    /** 给这个任务、已经送到但对话里还没出现的话。对话里有了、或者过了一分钟（推回来的丢了，下拉刷新会补上）就不再显示。 */
+    fun sent(task: Long, timeline: Timeline): List<Echo> {
+        val now = System.currentTimeMillis()
+        return echoes.filter { echo ->
+            echo.task == task && now - echo.at <= ECHO_MILLIS &&
+                timeline.items.none { it is Timeline.Item.User && it.seq > echo.after && it.text.trim() == echo.text.trim() }
+        }
+    }
+
+    /** 首页正在看的项目；看全部时为空。 */
+    val currentProject: ProjectOverview?
+        get() = project?.let { id -> overview?.projects?.firstOrNull { it.id == id } }
+
+    /** 新任务默认建在哪：正在看的项目，看全部时是最近有动静的任务所在的项目。 */
+    val defaultProject: ProjectOverview?
+        get() = currentProject
+            ?: overview?.tasks?.maxByOrNull { it.updatedAt }?.let { project(it.project) }
+            ?: projects.firstOrNull()
+
+    /** 所有项目，和电脑侧边栏的顺序一样（电脑上排好了发过来）。 */
+    val projects: List<ProjectOverview> get() = overview?.projects.orEmpty()
+
+    fun project(id: String): ProjectOverview? = overview?.projects?.firstOrNull { it.id == id }
+
+    /** 首页看哪个项目；为空时看全部。 */
+    fun choose(project: String?) {
+        this.project = project
+        current?.let { prefs.edit { putString("scope.${it.id}", project) } }
+    }
+
+    /** 某个项目的任务；为空时是全部。 */
+    fun rowsIn(project: String?): List<TaskRow> = if (project == null) rows else rows.filter { it.task.project == project }
+
+    /** 只看一个项目时，别的项目里有任务在等。 */
+    val othersNeedYou: Boolean
+        get() = currentProject?.let { p -> rows.any { it.group == TaskRow.Group.Attention && it.task.project != p.id } } ?: false
+
+    fun row(id: Long): TaskRow? = rows.firstOrNull { it.id == id } ?: botRow?.takeIf { it.id == id }
+
+    /** 等你拍板的事：等批准的方案、在等你的任务、审阅里它说不改等你决定的。 */
+    val botDecide: Int
+        get() = overview?.plans.orEmpty().count { it.status == "proposed" } +
+            rows.count { r -> r.state == TaskRow.State.NeedsYou || r.task.review?.findings.orEmpty().any { it.awaitsYou } }
+
+    /** bot 的方案，按提出的先后；在对话里按时间插进去。 */
+    val botPlans: List<PlanOverview>
+        get() = overview?.plans.orEmpty()
+
+    /** 你所有项目里的任务（不含 bot 自己），方案的进度按它们算。 */
+    val botTasks: List<TaskOverview>
+        get() = rows.map { it.task }
+
+    /** bot 对话页顶部的第二行：等你拍板的、在跑的；都没有时是管着几个项目。 */
+    val botStatus: String
+        get() {
+            val decide = botDecide
+            val running = rows.count { it.state == TaskRow.State.Writing || it.state == TaskRow.State.Reviewing }
+            val parts = listOfNotNull(
+                decide.takeIf { it > 0 }?.let { t("bot.metaDecide", "n" to it) },
+                running.takeIf { it > 0 }?.let { t("bot.metaRunning", "n" to it) },
+            )
+            return parts.ifEmpty { listOf(t("bot.projects", "n" to (overview?.projects?.size ?: 0))) }.joinToString(" · ")
+        }
+
+    /** 打开 Duolo Bot：电脑上还没有时让电脑建好，建好后自动打开。 */
+    fun openBot() {
+        botRow?.let {
+            notificationTask = it.id
+            return
+        }
+        openingBot = true
+        submit(Command.OpenBot) { ok -> if (!ok) openingBot = false }
+    }
+
+    /** 方案派出去、在等你选的任务：在和 bot 的对话里直接回答。 */
+    val botWaiting: List<TaskOverview>
+        get() {
+            val dispatched = botPlans.flatMap { p -> p.items.mapNotNull { it.created } }.toSet()
+            return rows.filter { it.state == TaskRow.State.NeedsYou && it.task.prompt != null && it.id in dispatched }.map { it.task }
+        }
+
+    fun title(task: TaskOverview): String = when {
+        task.id == overview?.bot -> t("bot.name")
+        task.untitled -> t("task.untitled")
+        else -> task.title
+    }
+
+    fun agentName(kind: String): String =
+        overview?.agents?.firstOrNull { it.kind == kind }?.name ?: kind.replaceFirstChar { it.uppercase() }
+
+    fun open(id: Long) {
+        opened = OpenedTask(id, Timeline(), null)
+        reloadTask()
+        scope.launch { engine?.open(id) }
+    }
+
+    fun leave(id: Long) {
+        if (opened?.id != id) return
+        opened = null
+        scope.launch { engine?.open(null) }
+    }
+
+    private fun reloadTask() {
+        val computer = current ?: return
+        val id = opened?.id ?: return
+        scope.launch {
+            val (timeline, review) = withContext(Dispatchers.IO) { Timeline(store.events(computer.id, id)) to store.review(computer.id, id) }
+            if (opened?.id == id) opened = OpenedTask(id, timeline, review)
+        }
+    }
+
+    suspend fun refresh() {
+        engine?.refresh()
+        delay(600)
+    }
+
+    /** 让电脑做一件事，出错时告诉用户。`done` 的参数是有没有成功交出去。 */
+    fun submit(command: Command, done: (Boolean) -> Unit = {}) {
+        val engine = engine
+        if (engine == null) {
+            problem = AppError.unauthorized
+            done(false)
+            return
+        }
+        scope.launch {
+            val ok = try {
+                engine.submit(command)
+                true
+            } catch (e: AppError) {
+                problem = e
+                false
+            }
+            done(ok)
+        }
+    }
+
+    fun retry(item: OutboxItem) {
+        scope.launch {
+            try {
+                engine?.retry(item.id)
+            } catch (e: AppError) {
+                problem = e
+            }
+        }
+    }
+
+    fun discard(item: OutboxItem) {
+        scope.launch { engine?.discard(item.id) }
+    }
+
+    /** 给这个任务的、还没送到或没成功的。 */
+    fun pending(task: Long): List<OutboxItem> = outbox.filter { it.command.task == task }
+
+    val computerOnline: Boolean get() = link == SyncEngine.Link.Connected(true)
+
+    /** 语音识别用当前电脑配对的服务器和登录凭据；没配对时为空。 */
+    fun voiceRoute(): Pair<String, String>? {
+        val computer = current ?: return null
+        val secret = runCatching { secrets.load(computer.id) }.getOrNull() ?: return null
+        return computer.server to secret.token
+    }
+
+    /** 给识别服务的提示：打开着的任务的文件名、代码名字和最近的对话；没打开任务时只有项目名。 */
+    fun voiceHints(): VoiceHints {
+        val computer = current
+        val task = opened?.id?.let { id -> rows.firstOrNull { it.id == id }?.task }
+        val voice = overview?.voice ?: VoiceOverview()
+        if (computer == null || task == null) return VoiceHints.of(defaultProject?.name, null, null, emptyList(), voice)
+        val events = runCatching { store.events(computer.id, task.id) }.getOrDefault(emptyList())
+        val name = overview?.projects?.firstOrNull { it.id == task.project }?.name ?: defaultProject?.name
+        return VoiceHints.of(name, task.title.takeUnless { task.untitled }, task.branch, events, voice)
+    }
+
+    /** 经电脑请求它本机的网页（[LocalhostScreen] 的网页视图用，在后台线程上调用）。 */
+    suspend fun loadLocalhost(
+        target: io.duolo.app.core.LocalhostTarget,
+        method: String,
+        headers: List<Pair<String, String>>,
+        followRedirects: Boolean,
+    ): io.duolo.app.core.LocalhostResponse {
+        val engine = engine ?: throw AppError.computerOffline
+        return engine.load(target, method, headers, followRedirects = followRedirects)
+    }
+
+    /** 错误给用户看的说明。 */
+    fun message(problem: AppError): String = when (problem.code) {
+        "voicePermission" -> t("mobile.voice.permission")
+        else -> t.error(problem.code)
+    }
+
+    /** 扫到、粘贴的内容，或者点开的链接。 */
+    fun handlePairing(text: String) {
+        val link = PairingLink.parse(text)
+        if (link != null) pendingPairing = link else problem = AppError.badPairingLink
+    }
+}

@@ -14,6 +14,8 @@ bin_dirs = ["~/.local/bin"]
 # `codex update` 照原来的安装方式升级；0.126.0 起才有（Orca 的资料）。
 update_args = ["update"]
 update_since = "0.126.0"
+# 查最新版本用（设置的"关于"）；不管用什么方式装的，版本号都和 npm 上的一致。
+npm = "@openai/codex"
 
 # ChatGPT 的账号（Plus、Pro、Team）直接登录 Codex，用的是同一份额度。
 # 装了 ChatGPT 或 Codex 的桌面客户端，就说明用户有这个账号。
@@ -24,8 +26,20 @@ apps = [
   { name = "ChatGPT", macos = ["/Applications/ChatGPT.app", "~/Applications/ChatGPT.app"] },
   { name = "Codex", macos = ["/Applications/Codex.app", "~/Applications/Codex.app"] },
 ]
+# 多个账号：每个账号一个 CODEX_HOME。对话记录、配置链接到 ~/.codex，换了账号能接着做。
+home_env = "CODEX_HOME"
+home = "~/.codex"
+share = ["sessions", "archived_sessions", "history.jsonl", "config.toml", "AGENTS.md", "prompts", "skills", "rules"]
+import = [
+  { name = "Orca", macos = ["~/Library/Application Support/orca/codex-accounts/*/home"], linux = ["~/.config/orca/codex-accounts/*/home"], windows = ["{APPDATA}/orca/codex-accounts/*/home"] },
+]
+# 聊天模式（app-server）里一轮失败时的 codexErrorInfo。终端里没有钩子报这个，只能手动换。
+limit_errors = ["usageLimitExceeded"]
+# 左下角的额度：用 ChatGPT 登录时读 auth.json 里的令牌（只读、不刷新），查 /status 用的同一个接口。
+usage = "codex"
 
 [start]
+database_args = ["-c", 'mcp_servers.duolo_db.command={exe_json}', "-c", 'mcp_servers.duolo_db.args=["__cli","db","mcp"]', "-c", 'mcp_servers.duolo_db.env_vars=["DUOLO_DB_PORT","DUOLO_DB_SESSION"]']
 # 启动时的"有新版本"对话框：在那里按回车会选"现在升级"，装完就退出。
 always_args = ["-c", "check_for_update_on_startup=false"]
 prompt = "argument"
@@ -33,6 +47,14 @@ separator = "--"
 resume_args = ["resume", "--last"]
 resume_session_args = ["resume", "{session}"]
 review_args = ["--sandbox", "read-only"]
+
+[permissions]
+ask = ["-a", "on-request", "-s", "read-only"]
+edits = ["-a", "on-request", "-s", "workspace-write"]
+# 让 Codex 自己审一遍要授权的操作（沙箱照样是 workspace-write）。
+auto = ["--approve-for-me"]
+full = ["--dangerously-bypass-approvals-and-sandbox"]
+flags = ["--ask-for-approval", "--sandbox", "--full-auto", "--yolo"]
 
 # 只读沙箱由系统强制（macOS、Linux）。沙箱管不到的也关掉：MCP 服务、联网搜索；
 # 功能只留下运行只读命令要用的，其余开着的一律关掉（连到云端应用、插件、浏览器、钩子……），以后新加的功能也默认关着。

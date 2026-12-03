@@ -17,7 +17,7 @@ export type TaskState =
   | "written"
   | "ended"
   | "not_started";
-export type Role = "writer" | "reviewer";
+export type Role = "writer" | "reviewer" | "shell";
 
 export interface Agent {
   id: number;
@@ -33,11 +33,29 @@ export interface Agent {
   chat: boolean;
   /** 聊天模式下正在写的话、在想、在用的工具（还没记成事件）。 */
   draft: Draft | null;
+  /** 运行项目初始化命令的终端。 */
+  setup: boolean;
+  /** 初始化命令还没运行。 */
+  setupPending: boolean;
   /** 聊天模式下出错的原因（Agent 自己说的）。 */
   error: string | null;
 }
 
 export type Surface = "terminal" | "chat";
+
+/** Agent 不问你能做多少事：按它自己的设置、什么都先问、改文件不问、它自己判断、什么都不问。 */
+export type Permission = "own" | "ask" | "edits" | "auto" | "full";
+
+/** 设置里的权限，和每种 Agent（插件 id）多带的参数、环境变量。 */
+export interface LaunchSettings {
+  /** 所有 Agent 的权限。 */
+  permission: Permission;
+  /** 单独设了的 Agent。 */
+  agentPermissions: Record<string, Permission>;
+  /** 在终端里启动时多带的参数，照用户写的原样。 */
+  agentArgs: Record<string, string>;
+  agentEnv: Record<string, Record<string, string>>;
+}
 
 export interface Draft {
   text: string;
@@ -64,9 +82,64 @@ export interface Task {
   /** 正在后台审阅时的开始时间（Unix 秒）。 */
   reviewingSince: number | null;
   review: Review | null;
+  /** 之前几轮的审阅，新的在前。 */
+  earlierReviews: Review[];
   state: TaskState;
   /** 换回来时能接着原来会话的 Agent。 */
   resumable: string[];
+  /** 从哪个任务分出来的。 */
+  forkedFrom: number | null;
+  /** 由哪个定时任务自动建的。 */
+  automation: number | null;
+  /** 从哪个 GitHub issue 建的。 */
+  issue: IssueRef | null;
+  /** 这个任务自己选的权限；没选过时为 null，按设置。 */
+  permission: Permission | null;
+  /** 直接在项目文件夹里运行（没有用 git）：没有分支，看改动、审阅、合并、分出新任务都用不了。 */
+  inPlace: boolean;
+  /** Agent 能用的数据库连接有几个。 */
+  databases: number;
+  /** 最近一次记下的改动统计（不现跑 git）；还没改过时为 null。 */
+  diff: Diff | null;
+  /** 调度 bot 按哪份方案建的。 */
+  plan: number | null;
+  /** 最后一句对话。Duolo Bot 那一行的第二行用。 */
+  last: string;
+  /** 在等你选的提示（状态是等你时才有）：在和 bot 的对话里直接回答。 */
+  waiting: Waiting | null;
+}
+
+/** 写代码的 Agent 在等你选：提示的事件编号（回答时带上）、问题、说明和选项。 */
+export interface Waiting {
+  seq: number;
+  question: string;
+  detail: string;
+  options: string[];
+}
+
+/** 任务来源的 GitHub issue。 */
+export interface IssueRef {
+  number: number;
+  url: string;
+  title: string;
+}
+
+/** 新建任务面板里列出的 issue。 */
+export interface IssueSummary {
+  number: number;
+  title: string;
+  url: string;
+  author: string;
+  labels: string[];
+  /** ISO 8601。 */
+  updatedAt: string;
+}
+
+/** 选中的 issue：拼好的需求，和分支名里 issue 的那一段（`issue-123-fix-login`）。 */
+export interface IssueDraft {
+  issue: IssueRef;
+  prompt: string;
+  branchLabel: string;
 }
 
 export interface Review {
@@ -79,17 +152,145 @@ export interface Review {
   /** 结论第一行。 */
   summary: string;
   output: string;
+  /** 第几轮，从 1 开始。 */
+  round: number;
+  /** 谁审的；旧数据里没有。 */
+  reviewer: { kind: string; name: string } | null;
+  /** 为什么审（调度或命令行发起时说明的）。 */
+  reason: string | null;
+  /** 逐条问题；结论没照格式写时为空，只看整段结论。 */
+  findings: Finding[];
+}
+
+/** 调度 bot 拆出来、等你批准的方案。 */
+export interface Plan {
+  id: number;
+  title: string;
+  /** Unix 毫秒，按它插进和 bot 的对话。 */
+  createdAt: number;
+  items: PlanItem[];
+  /** 几个任务之间先定好的接口。 */
+  agreement: string | null;
+  /** 可能冲突的地方和谁来解决。 */
+  conflicts: string[];
+  status: "proposed" | "approved" | "discarded";
+  decidedAt: number | null;
+}
+
+export interface PlanItem {
+  title: string;
+  prompt: string;
+  project: string | null;
+  /** 接着做的已有任务。 */
+  task: number | null;
+  writer: { kind: string; name: string };
+  reviewer: { kind: string; name: string };
+  /** 写完要不要审。 */
+  review: boolean;
+  reviewNote: string | null;
+  /** 预计会改的文件。 */
+  files: string[];
+  /** 批准后建好的任务。 */
+  created: number | null;
+}
+
+export interface Finding {
+  id: number;
+  severity: "critical" | "suggestion" | "style";
+  /** 文件和行号，例如 `src/order.rs:42`。 */
+  location: string | null;
+  text: string;
+  /** 写代码的 Agent 的回应：改了，或者不改和理由。 */
+  reply: { fixed: boolean; note: string; at: number } | null;
+  /** 你对"不改"的决定。 */
+  decision: "accepted" | "must_fix" | null;
+  /** 还要处理：没改、也没有被同意不改。 */
+  open: boolean;
 }
 
 export interface Project {
   id: string;
   name: string;
   root: string;
+  /** 新任务的初始化命令；没设时为 null。 */
+  setup: string | null;
   tasks: Task[];
+}
+
+/** 新任务会从项目里复制哪些被 git 忽略的文件。 */
+export interface SetupPreview {
+  /** 项目里的仓库有 `.worktreeinclude`，按它来；没有时复制 `.env`、`.env.*`。 */
+  includeFile: boolean;
+  /** 现在会复制的文件（相对项目文件夹）。 */
+  files: string[];
+}
+
+/** 克隆的进度：哪一步、这一步的百分比，下载时还有已下载的大小和速度。 */
+export interface CloneProgress {
+  phase: "connecting" | "preparing" | "receiving" | "resolving" | "checkingOut";
+  percent: number | null;
+  detail: string;
+}
+
+/** 定时任务：按时间表交给 Agent 一个需求，每次在项目里新建任务，或者发进一个已有的任务。 */
+export interface Automation {
+  id: number;
+  name: string;
+  /** 在哪个项目（不针对哪个项目的是 `Snapshot.automationsProject`）。 */
+  project: string;
+  /** 发进这个任务接着对话；null 时每次新建任务。 */
+  task: number | null;
+  prompt: string;
+  /** 写代码的 Agent；null 时用默认的。 */
+  agent: string | null;
+  base: string | null;
+  /** 5 段 cron，按这台电脑的时区。 */
+  cron: string;
+  enabled: boolean;
+  /** 下一次（Unix 秒）；暂停了或时间表算不出来时为 null。 */
+  nextRunAt: number | null;
+  runRequested: boolean;
+  /** 最近的执行，新的在前。 */
+  runs: AutomationRun[];
+}
+
+export interface AutomationRun {
+  scheduledFor: number;
+  at: number;
+  manual: boolean;
+  outcome: "starting" | "started" | "skipped" | "failed";
+  task: number | null;
+  /** 跳过的原因（automation.skip.*）或失败的错误码（error.*）。 */
+  code: string | null;
+  /** 失败时填进错误文案的参数。 */
+  params: Record<string, string>;
+}
+
+export interface AutomationInput {
+  name: string;
+  /** 每次在这个项目里新建任务；null 时不针对哪个项目。 */
+  project: string | null;
+  /** 发进这个任务接着对话。 */
+  task: number | null;
+  prompt: string;
+  agent: string | null;
+  base: string | null;
+  cron: string;
 }
 
 export interface Snapshot {
   projects: Project[];
+  /** 项目按你最近动过的排（设置里选的）；否则按拖好的顺序，侧边栏可以拖动。 */
+  projectsByRecent: boolean;
+  /** 所有定时任务，按建的先后。 */
+  automations: Automation[];
+  /** 专门放"不针对哪个项目"的定时任务的项目。 */
+  automationsProject: string | null;
+  /** 调度 bot 的任务（还没打开过调度时为 null）和它所在的项目（不在侧边栏的项目列表里）。 */
+  bot: number | null;
+  botProject: string | null;
+  /** bot 拆出来的方案，按提出的先后。 */
+  plans: Plan[];
   running: number;
   needsInput: number;
 }
@@ -115,10 +316,113 @@ export interface Check {
   canInstall: boolean;
   canUpdate: boolean;
   canSignIn: boolean;
+  /** 装了的能一键升级（不管旧不旧），有新版本时用。 */
+  updatable: boolean;
+}
+
+/** 检查更新的结果。 */
+/** 和手机之间的连接（`duolo_link::Status`）。`error` 是错误码。 */
+export type LinkStatus =
+  | { state: "off" }
+  | { state: "connecting" }
+  | { state: "online" }
+  | { state: "offline"; error: string };
+
+/** 配好对的手机（`duolo_link::PhoneView`）。 */
+export interface PhoneView {
+  id: string;
+  name: string;
+  platform: string;
+  online: boolean;
+  /** Unix 毫秒。 */
+  pairedAt: number;
+}
+
+/** 给手机扫的配对二维码（`duolo_link::Pairing`）。 */
+export interface Pairing {
+  link: string;
+  /** 二维码（SVG）。 */
+  svg: string;
+  /** Unix 毫秒。 */
+  expiresAt: number;
+}
+
+export interface Updates {
+  /** Duolo 的新版本，已经是最新时为 null。 */
+  duolo: { version: string; url: string; /** 能在应用里直接更新并重启；否则只能打开下载页。 */ installable: boolean } | null;
+  /** 没查到 Duolo 有没有新版本（网络不通）。 */
+  duoloFailed: boolean;
+  /** 各个 Agent 的最新版本，按 Agent 的种类；查不到的不在里面。 */
+  agents: Record<string, string>;
+}
+
+/** 能直接安装的 Duolo 新版本（后台查到时发 `app-update` 事件）。 */
+export interface AppUpdate {
+  version: string;
+  /** 更新说明。 */
+  notes: string | null;
 }
 
 /** 一键安装、升级 Agent，或者登录它的账号。 */
 export type SetupStep = "install" | "update" | "login";
+
+/** 一种 Agent 的一个账号。 */
+export interface AgentAccount {
+  /** 账号的文件夹，默认账号是空字符串。 */
+  id: string;
+  /** 从哪里来：`default`、`duolo`，或者别的软件的名字（例如 Orca）。 */
+  source: string;
+  /** 登录的邮箱，查不出来时为空。 */
+  email: string;
+  signedIn: boolean | null;
+  chosen: boolean;
+}
+
+/** 任务现在用的账号的额度（左下角），和 `view.rs` 的 `UsageView` 一致。 */
+export interface AccountUsage {
+  /** Agent 的种类。 */
+  agent: string;
+  /** 账号的文件夹，默认账号是空字符串。 */
+  account: string;
+  /** 账号从哪里来，同 `AgentAccount.source`。 */
+  source: string;
+  /** 登录的邮箱，不知道时为空。 */
+  email: string;
+  /** 套餐（`Max 20x`、`Pro`…）。 */
+  plan: string | null;
+  /** 订阅续到什么时候（Unix 秒）。 */
+  renewsAt: number | null;
+  /** 按窗口从短到长，按模型的排在后面；还没查到时为空。 */
+  windows: UsageWindow[];
+  /** 超额用量 / 余额。 */
+  extra: ExtraUsage | null;
+  /** Codex：还能用几次额度重置。 */
+  resetCredits: number | null;
+  /** 显示的数据是什么时候查到的（Unix 秒）。 */
+  checkedAt: number | null;
+  /** 最近一次没查到的原因。 */
+  problem: "signedOut" | "failed" | null;
+}
+
+export interface UsageWindow {
+  /** 窗口多长：300 是 5 小时，10080 是一周。 */
+  minutes: number;
+  /** 只算某个模型的窗口（`Opus`）；null 是所有模型合起来的。 */
+  model: string | null;
+  /** 用了多少，0–100。 */
+  percent: number;
+  /** 什么时候重新计算（Unix 秒）。 */
+  resetsAt: number | null;
+  /** 颜色：80% 起 `warning`，95% 起 `critical`。 */
+  level: "normal" | "warning" | "critical";
+  /** 照现在的速度什么时候用完（Unix 秒），早于重新计算时才有。 */
+  runsOutAt: number | null;
+}
+
+/** 订阅额度之外另外付费的用量：Claude 的超额用量（本月）、Codex 的 credits。 */
+export type ExtraUsage =
+  | { kind: "spend"; currency: string; spent: number; limit: number | null }
+  | { kind: "credits"; balance: number; unlimited: boolean };
 
 /** 一种 Agent 的名字和图标。 */
 export interface AgentPlugin {
@@ -132,6 +436,12 @@ export interface AgentPlugin {
   reviews: boolean;
   /** 能不能在聊天模式下运行。 */
   chat: boolean;
+  /** 能不能用多个账号。 */
+  accounts: boolean;
+  /** 在终端里能选的权限。 */
+  permissions: Permission[];
+  /** 聊天模式下能选的权限。 */
+  chatPermissions: Permission[];
 }
 
 /** 关闭任务的结果。 */
@@ -146,6 +456,87 @@ export interface Diff {
   files: number;
   insertions: number;
   deletions: number;
+}
+
+/** 任务改了哪些文件（包括没提交的改动和新文件），相对任务分出来的提交。 */
+export interface Changes {
+  /** 从哪个提交算起。 */
+  from: string;
+  /** 算到哪里（worktree 现在的样子）。看某个文件的 diff 时原样交回。 */
+  to: string;
+  files: FileChange[];
+  /** 文件太多时没列出来的个数。 */
+  more: number;
+  uncommitted: boolean;
+  /** 分出来之后的提交数。 */
+  commits: number;
+}
+
+export interface FileChange {
+  path: string;
+  oldPath: string | null;
+  kind: "added" | "modified" | "deleted" | "renamed";
+  insertions: number;
+  deletions: number;
+  binary: boolean;
+}
+
+export interface FileDiff {
+  hunks: Hunk[];
+  binary: boolean;
+  /** 文件太大，没有算 diff。 */
+  tooLarge: boolean;
+  /** diff 太长，后面截掉了。 */
+  truncated: boolean;
+}
+
+export interface Hunk {
+  section: string;
+  oldStart: number;
+  newStart: number;
+  lines: DiffLine[];
+}
+
+export interface DiffLine {
+  kind: "context" | "added" | "deleted";
+  old: number | null;
+  new: number | null;
+  text: string;
+}
+
+/** diff 上的一条留言。`old` 为 true 时留在删掉的行上，行号是原来的文件里的。 */
+export interface LineComment {
+  path: string;
+  start: number;
+  end: number;
+  old: boolean;
+  code: string;
+  body: string;
+}
+
+export interface Merged {
+  base: string;
+  commit: string;
+  fastForward: boolean;
+  /** 先提交了没提交的改动。 */
+  committed: boolean;
+  /** 基准分支检出在哪个文件夹；没检出时为 null。 */
+  worktree: string | null;
+}
+
+/** PR 能合并到远程的哪些分支，默认哪个。 */
+export interface PrTarget {
+  remote: string;
+  /** 任务所在的分支。 */
+  head: string;
+  branches: string[];
+  base: string;
+}
+
+export interface PullRequest {
+  url: string;
+  /** 本来就有开着的 PR，只推送了新提交。 */
+  existed: boolean;
 }
 
 /** 一个 git 仓库。在项目里时 `name` 是相对项目文件夹的路径（项目本身就是仓库时为空）。 */
@@ -197,6 +588,10 @@ export interface NewTaskOptions {
   reviewer?: string;
   /** 在终端里还是聊天模式下运行，默认和上次一样。 */
   surface?: Surface;
+  /** 从哪个 GitHub issue 建的。 */
+  issue?: IssueRef | null;
+  /** 这个任务的权限，不传时按设置。 */
+  permission?: Permission | null;
 }
 
 export interface VoiceStatus {
@@ -207,6 +602,8 @@ export interface VoiceStatus {
 
 export interface VoiceSettings {
   organize: boolean;
+  /** 要认准的词，识别时当热词。 */
+  words: string[];
 }
 
 export interface FnKeyStatus {
@@ -218,7 +615,20 @@ export interface FnKeyStatus {
   conflict: boolean;
 }
 
-export type SettingsPane = "keyboard" | "accessibility" | "microphone" | "speech" | "sound";
+export type SettingsPane = "keyboard" | "accessibility" | "microphone" | "speech" | "sound" | "notifications";
+
+/** 系统通知的开关（设置 → 通用），和 `commands.rs` 的 `NotificationSettings` 一致。 */
+export interface NotificationPrefs {
+  /** 等你确认、回答问题，或者出错了。 */
+  needsYou: boolean;
+  /** 写完了、审完了。 */
+  done: boolean;
+}
+
+export interface NotificationSettings extends NotificationPrefs {
+  /** 系统的通知权限；`unknown` 是这个系统上查不到。 */
+  permission: "granted" | "denied" | "notDetermined" | "unknown";
+}
 
 export interface VoiceResult {
   raw: string;
@@ -240,6 +650,10 @@ export const api = {
   environment: () => invoke<Check[]>("environment"),
   takeOpenRequest: () => invoke<string | null>("take_open_request"),
   addProject: (path: string) => invoke<string>("add_project", { path }),
+  /** 把项目挪到 `before` 前面，`before` 为 null 时挪到最后。 */
+  moveProject: (project: string, before: string | null) => invoke<void>("move_project", { project, before }),
+  projectsByRecent: () => invoke<boolean>("projects_by_recent"),
+  setProjectsByRecent: (on: boolean) => invoke<void>("set_projects_by_recent", { on }),
   createTask: (project: string, prompt: string, opts: NewTaskOptions) =>
     invoke<number>("create_task", {
       project,
@@ -250,6 +664,8 @@ export const api = {
       writer: opts.writer || null,
       reviewer: opts.reviewer || null,
       surface: opts.surface ?? null,
+      issue: opts.issue ?? null,
+      permission: opts.permission ?? null,
     }),
   taskEvents: (task: number, after: number) => invoke<TaskEvent[]>("task_events", { task, after }),
   execute: (command: RemoteCommand) => invoke<CommandResult>("execute", { command }),
@@ -257,6 +673,9 @@ export const api = {
   renameBranch: (task: number, branch: string) => invoke<void>("rename_branch", { task, branch }),
   projectRepos: (project: string) => invoke<Repo[]>("project_repos", { project }),
   addRepo: (project: string, name: string | null) => invoke<string>("add_repo", { project, name }),
+  /** 设置新任务的初始化命令，null 就是不运行。 */
+  setProjectSetup: (project: string, command: string | null) => invoke<void>("set_project_setup", { project, command }),
+  setupPreview: (project: string) => invoke<SetupPreview>("setup_preview", { project }),
   projectsHome: () => invoke<string>("projects_home"),
   createProjectFolder: (name: string, parent: string | null) =>
     invoke<string>("create_project_folder", { name, parent }),
@@ -264,26 +683,100 @@ export const api = {
   agentDefaults: () => invoke<{ writer: string; reviewer: string; surface: Surface }>("agent_defaults"),
   renameTask: (task: number, title: string) => invoke<void>("rename_task", { task, title }),
   branches: (repo: string) => invoke<string[]>("branches", { repo }),
+  /** 仓库（origin 在 GitHub 上）打开着的 issue，用 gh 取，要联网。 */
+  githubIssues: (repo: string, search: string, mine: boolean) =>
+    invoke<IssueSummary[]>("github_issues", { repo, search, mine }),
+  /** 读一个 issue（编号、#123 或链接），拼好需求。 */
+  githubIssue: (repo: string, issue: string) => invoke<IssueDraft>("github_issue", { repo, issue }),
   discoverRepos: () => invoke<Repo[]>("discover_repos"),
-  cloneProject: (url: string) => invoke<string>("clone_project", { url }),
+  /** 克隆仓库并加为项目，进度交给 `onProgress`；`cancelClone` 取消（报错码 `cancelled`）。 */
+  cloneProject: (url: string, onProgress: (p: CloneProgress) => void) => {
+    const channel = new Channel<CloneProgress>();
+    channel.onmessage = onProgress;
+    return invoke<string>("clone_project", { url, onProgress: channel });
+  },
+  cancelClone: () => invoke<void>("cancel_clone"),
   nameTask: (task: number, prompt: string) => invoke<void>("name_task", { task, prompt, branch: null }),
   closeTask: (task: number) => invoke<Closed>("close_task", { task }),
+  /** 移除项目：先关闭它的任务（改动存到各自的分支），再从列表里去掉；磁盘上的文件夹不动。 */
+  removeProject: (project: string) => invoke<Closed[]>("remove_project", { project }),
+  /** 新建（id 为 null）或修改定时任务，返回它的编号。 */
+  saveAutomation: (id: number | null, input: AutomationInput) => invoke<number>("save_automation", { id, input }),
+  removeAutomation: (id: number) => invoke<void>("remove_automation", { id }),
+  setAutomationEnabled: (id: number, enabled: boolean) => invoke<void>("set_automation_enabled", { id, enabled }),
+  /** 立即运行一次，返回新建的任务。 */
+  runAutomation: (id: number) => invoke<number[]>("run_automation", { id }),
+  /** 时间表下一次的时间（Unix 秒）；不合法时报错。 */
+  previewSchedule: (cron: string) => invoke<number | null>("preview_schedule", { cron }),
   startAgent: (r: AgentRef) => invoke<void>("start_agent", { ...r }),
   /** 换写代码的 Agent，返回接手的 Agent 的编号。 */
-  switchWriter: (task: number, kind: string) => invoke<number>("switch_writer", { task, kind }),
+  switchWriter: (task: number, kind: string, request?: string) =>
+    invoke<number>("switch_writer", { task, kind, request }),
+  /** 在任务里开一个终端（用户自己的 shell，在任务的工作目录里）。返回它的编号。 */
+  openShell: (task: number) => invoke<number>("open_shell", { task }),
+  closeShell: (task: number, agent: number) => invoke<void>("close_shell", { task, agent }),
+  /** 分出新任务：照着现在的代码新建工作区，`kind` 带着交接说明接着做，原来的任务不停。返回新任务。 */
+  forkTask: (task: number, kind: string, request: string) => invoke<number>("fork_task", { task, kind, request }),
   /** 换个方式运行写代码的 Agent，接着同一个会话。 */
   setSurface: (task: number, surface: Surface) => invoke<void>("set_surface", { task, surface }),
+  /** `restart`：在终端里运行的马上接着同一次会话重新启动（否则下次启动生效）。 */
+  setTaskPermission: (task: number, permission: Permission | null, restart = false) =>
+    invoke<void>("set_task_permission", { task, permission, restart }),
+  launchSettings: () => invoke<LaunchSettings>("launch_settings"),
+  setLaunchSettings: (settings: LaunchSettings) => invoke<void>("set_launch_settings", { settings }),
   setReviewer: (task: number, kind: string) => invoke<void>("set_reviewer", { task, kind }),
   /** 叫 `reviewer`（不给就是上次叫的）在后台审阅任务的改动。 */
   startReview: (task: number, reviewer?: string) => invoke<void>("start_review", { task, reviewer }),
   cancelReview: (task: number) => invoke<void>("cancel_review", { task }),
+  /** 打开调度：返回 bot 的任务，第一次打开时新建。 */
+  openBot: () => invoke<number>("open_bot"),
+  /** 批准 bot 的方案：建任务、启动 Agent，返回建好的任务。 */
+  approvePlan: (plan: number) => invoke<number[]>("approve_plan", { plan }),
+  discardPlan: (plan: number) => invoke<void>("discard_plan", { plan }),
+  /** 对审阅里一条"不改"的决定：同意不改，或者还是要改。 */
+  decideFinding: (task: number, item: number, decision: "accepted" | "must_fix") =>
+    invoke<void>("decide_finding", { task, item, decision }),
   write: (r: AgentRef, data: string) => invoke<void>("write", { ...r, data }),
   newline: (r: AgentRef) => invoke<void>("newline", { ...r }),
   sendText: (r: AgentRef, text: string, submit: boolean) => invoke<void>("send_text", { ...r, text, submit }),
   resize: (r: AgentRef, rows: number, cols: number) => invoke<void>("resize", { ...r, rows, cols }),
   diffStat: (task: number) => invoke<Diff | null>("diff_stat", { task }),
+  taskChanges: (task: number) => invoke<Changes>("task_changes", { task }),
+  fileDiff: (task: number, from: string, to: string, path: string, oldPath: string | null) =>
+    invoke<FileDiff>("file_diff", { task, from, to, path, oldPath }),
+  /** 把 diff 上的留言组成一条消息发给写代码的 Agent。 */
+  sendComments: (task: number, comments: LineComment[]) => invoke<void>("send_comments", { task, comments }),
+  /** 提交没提交的改动，合并进基准分支。不能快进时 `mergeCommit` 为 true 才建合并提交。 */
+  mergeTask: (task: number, message: string, mergeCommit: boolean) =>
+    invoke<Merged>("merge_task", { task, message, mergeCommit }),
+  /** 提交没提交的改动，推送分支，用 gh 创建 PR。 */
+  prTarget: (task: number) => invoke<PrTarget>("pr_target", { task }),
+  createPr: (task: number, message: string, title: string, body: string, base: string) =>
+    invoke<PullRequest>("create_pr", { task, message, title, body, base }),
   reveal: (path: string) => invoke<void>("reveal", { path }),
+  setDefaultReviewer: (agent: string) => invoke<void>("set_default_reviewer", { agent }),
+  setDefaultSurface: (surface: Surface) => invoke<void>("set_default_surface", { surface }),
+  /** 版本，数据和配置文件在哪里。 */
+  /** 检查 Duolo 和各个 Agent 有没有新版本，要联网，几秒。 */
+  checkUpdates: () => invoke<Updates>("check_updates"),
+  /** 后台已经查到的新版本。 */
+  pendingUpdate: () => invoke<AppUpdate | null>("pending_update"),
+  /** 下载、校验、安装新版本，结束所有 Agent 并重启；成功时不会返回。 */
+  installUpdate: () => invoke<void>("install_update"),
+  autoCheckUpdates: () => invoke<boolean>("auto_check_updates"),
+  setAutoCheckUpdates: (on: boolean) => invoke<void>("set_auto_check_updates", { on }),
+  appInfo: () => invoke<{ version: string; dataDir: string; configFile: string }>("app_info"),
   openTerminal: (path: string) => invoke<void>("open_terminal", { path }),
+  /** 剪贴板里的文件或图片对应的路径（复制的图片先存成临时 PNG）；只有文字时为空。 */
+  clipboardPaths: () => invoke<string[]>("clipboard_paths"),
+  /** 用默认浏览器打开网址（只打开 http / https）。 */
+  openUrl: (url: string) => invoke<void>("open_url", { url }),
+  linkStatus: () => invoke<LinkStatus>("link_status"),
+  linkPhones: () => invoke<PhoneView[]>("link_phones"),
+  linkPair: () => invoke<Pairing>("link_pair"),
+  linkUnpair: (id: string) => invoke<void>("link_unpair", { id }),
+  linkLocalhost: () => invoke<boolean>("link_localhost"),
+  setLinkLocalhost: (on: boolean) => invoke<void>("set_link_localhost", { on }),
   /** 连上服务器开始录音；`task` 用来带上热词和最近的对话。 */
   voiceStart: (task?: number, project?: string) => invoke<void>("voice_start", { task, project }),
   voiceCancel: () => invoke<void>("voice_cancel"),
@@ -293,6 +786,10 @@ export const api = {
   fnKeyStatus: () => invoke<FnKeyStatus>("fn_key_status"),
   requestFnKeyPermission: () => invoke<void>("request_fn_key_permission"),
   openSystemSettings: (pane: SettingsPane) => invoke<void>("open_system_settings", { pane }),
+  notificationSettings: () => invoke<NotificationSettings>("notification_settings"),
+  setNotificationSettings: (prefs: NotificationPrefs) => invoke<void>("set_notification_settings", { prefs }),
+  /** 右侧正在显示的任务：窗口在前台时，这些任务不发系统通知。 */
+  setViewing: (tasks: number[]) => invoke<void>("set_viewing", { tasks }),
   voiceFinish: () => invoke<VoiceResult>("voice_finish"),
   quit: () => invoke<void>("quit"),
 
@@ -303,15 +800,75 @@ export const api = {
     return invoke<void>("attach", { ...r, onData: channel });
   },
 
-  /** 在单独的终端里安装、升级 Agent 或登录账号，返回这是第几次；结束时发带着这个编号的 `setup-exit` 事件。 */
-  setupStart(agent: string, step: SetupStep, rows: number, cols: number, onData: (bytes: Uint8Array) => void) {
+  /**
+   * 在单独的终端里安装、升级 Agent 或登录账号，返回这是第几次（结束时发带着这个编号的 `setup-exit` 事件）。
+   * 登录时 `account` 是要登录的账号，`new` 是新添加一个，返回里的 `account` 是新账号的文件夹。
+   */
+  setupStart(
+    agent: string,
+    step: SetupStep,
+    account: string | undefined,
+    rows: number,
+    cols: number,
+    onData: (bytes: Uint8Array) => void,
+  ) {
     const channel = new Channel<ArrayBuffer | number[]>();
     channel.onmessage = (data) => onData(data instanceof ArrayBuffer ? new Uint8Array(data) : Uint8Array.from(data));
-    return invoke<number>("setup_start", { agent, step, rows, cols, onData: channel });
+    return invoke<{ run: number; account: string | null }>("setup_start", {
+      agent,
+      step,
+      account: account ?? null,
+      rows,
+      cols,
+      onData: channel,
+    });
   },
-  /** 现在登录了没有，不知道时为 null。 */
-  setupSignedIn: (agent: string) => invoke<boolean | null>("setup_signed_in", { agent }),
+  /** 现在登录了没有（`account` 没有时是默认账号），不知道时为 null。 */
+  setupSignedIn: (agent: string, account?: string) =>
+    invoke<boolean | null>("setup_signed_in", { agent, account: account ?? null }),
+  /** 一种 Agent 的账号和登录状态（要查一会儿）。 */
+  agentAccounts: (agent: string) => invoke<AgentAccount[]>("agent_accounts", { agent }),
+  chooseAccount: (agent: string, id: string) => invoke<void>("choose_account", { agent, id }),
+  removeAccount: (agent: string, id: string) => invoke<void>("remove_account", { agent, id }),
+  autoSwitchAccount: () => invoke<boolean>("auto_switch_account"),
+  /** 任务现在用的账号的额度；不支持、查不到时为 null。后端按账号缓存，过一两分钟重新查。 */
+  accountUsage: (task: number, force = false) => invoke<AccountUsage | null>("account_usage", { task, force }),
+  agentUsage: (agent: string, force = false) => invoke<AccountUsage[]>("agent_usage", { agent, force }),
+  setAutoSwitchAccount: (on: boolean) => invoke<void>("set_auto_switch_account", { on }),
   setupWrite: (data: string) => invoke<void>("setup_write", { data }),
   setupResize: (rows: number, cols: number) => invoke<void>("setup_resize", { rows, cols }),
   setupStop: () => invoke<void>("setup_stop"),
+};
+
+export type DatabaseTarget =
+  | { kind: "sqlite"; path: string }
+  | { kind: "postgres" | "mysql" | "mariadb"; host: string; port: number; database: string; user: string; tls: boolean };
+export type DatabaseAccess = "read" | "write" | null;
+export interface DatabaseDriver { kind: DatabaseTarget["kind"]; name: string; defaultPort: number | null; parameter: string }
+export interface DatabaseFound { file: string; key: string; url: string }
+/** `default_access`：项目里的任务默认能怎么用（存的字段名原样）。 */
+export interface DatabaseConnection { id: string; name: string; target: DatabaseTarget; default_access?: DatabaseAccess }
+/** 一个任务现在能怎么用某个连接；`overridden` 为假时跟着连接的默认权限。 */
+export interface DatabaseGrant { task: number; access: DatabaseAccess; overridden: boolean }
+export interface DatabaseOperation { action: "schema" | "query" | "execute"; table?: string; schema?: string; sql?: string; params?: unknown[] }
+export interface DatabaseResult { columns: string[]; rows: (string | null)[][]; affected: number | null; elapsedMs: number; truncated: boolean }
+export interface DatabaseRecord { task: number | null; time: number; sql: string; action: DatabaseOperation["action"]; success: boolean }
+export const databaseApi = {
+  drivers: () => invoke<DatabaseDriver[]>("database_drivers"),
+  list: (project: string, task: number | null) => invoke<[DatabaseConnection, DatabaseAccess][]>("database_list", { project, task }),
+  add: (project: string, name: string, target: DatabaseTarget, password: string) =>
+    invoke<string>("database_add", { project, name, target, password }),
+  remove: (project: string, id: string) => invoke<void>("database_remove", { project, id }),
+  run: (project: string, id: string, operation: DatabaseOperation) =>
+    invoke<DatabaseResult>("database_run", { project, id, operation }),
+  grant: (project: string, task: number, id: string, access: DatabaseAccess) =>
+    invoke<void>("database_grant", { project, task, id, access }),
+  history: (project: string, id: string) => invoke<DatabaseRecord[]>("database_history", { project, id }),
+  grants: (project: string, id: string) => invoke<DatabaseGrant[]>("database_grants", { project, id }),
+  setDefault: (project: string, id: string, access: DatabaseAccess) =>
+    invoke<void>("database_default", { project, id, access }),
+  /** 任务不再单独设，跟着默认走。 */
+  inherit: (task: number, id: string) => invoke<void>("database_inherit", { task, id }),
+  /** 项目的 `.env` 里写着的数据库地址。 */
+  detect: (project: string) => invoke<DatabaseFound[]>("database_detect", { project }),
 };

@@ -14,6 +14,8 @@ pub const SCHEMA: u32 = 1;
 pub(crate) const SESSION: &str = "{session}";
 /// `hooks.args` 里换成设置文件路径的占位符。
 pub(crate) const SETTINGS: &str = "{settings}";
+/// `instructions_args` 里换成给 Agent 的补充说明。
+pub(crate) const INSTRUCTIONS: &str = "{instructions}";
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -36,6 +38,9 @@ pub struct Manifest {
     pub install: Install,
     #[serde(default)]
     pub start: StartSpec,
+    /// 在终端里启动时，每种权限加的参数（见 `duolo_core::Permission`）。
+    #[serde(default)]
+    pub permissions: PermissionsSpec,
     /// 后台审阅：在任务的 worktree 里只读运行，结论从 stdout 读取。没有时不能用来审阅。
     #[serde(default)]
     pub review: Option<HeadlessSpec>,
@@ -74,6 +79,18 @@ pub struct AccountSpec {
     pub login_args: Vec<String>,
     /// 用同一个账号的桌面客户端。
     pub apps: Vec<AppSpec>,
+    /// 多个账号：选账号的环境变量，指向账号的文件夹（例如 `CLAUDE_CONFIG_DIR`）。没写时只有默认账号。
+    pub home_env: Option<String>,
+    /// 不设 `home_env` 时它用的文件夹（`~` 是家目录），也就是默认账号的。
+    pub home: Option<String>,
+    /// 新账号的文件夹里链接到默认文件夹的（对话记录等）：换了账号，以前的对话还在，能接着做。
+    pub share: Vec<String>,
+    /// 别的软件里登录好的账号文件夹，路径里可以有一段 `*`（每个账号一个）。`name` 是软件名。
+    pub import: Vec<AppSpec>,
+    /// 额度用完时它报的错误类型（钩子、聊天协议里的），遇到时可以换个账号接着做。
+    pub limit_errors: Vec<String>,
+    /// 怎么查账号的额度（5 小时、每周用了多少），见 `usage.rs`；没写时不显示额度。
+    pub usage: Option<String>,
 }
 
 /// 一个桌面客户端：名字和各系统上可能装在哪里。路径里 `~` 是家目录，`{变量名}` 换成环境变量。
@@ -114,6 +131,8 @@ pub struct Install {
     pub update_args: Vec<String>,
     /// 从哪个版本起才有 `update_args`；更旧的只能手动升级。
     pub update_since: Option<String>,
+    /// 在 npm 上发布的包名，用来查最新版本（设置的"关于"里显示有没有新版本）。没写时不查。
+    pub npm: Option<String>,
 }
 
 impl Install {
@@ -174,8 +193,30 @@ pub struct StartSpec {
     pub session_id_args: Vec<String>,
     /// 作为审阅者启动时追加的参数，例如只读沙箱。
     pub review_args: Vec<String>,
+    /// 写代码时给 Agent 补充说明的参数（追加到它的系统提示里，不替换），`{instructions}` 换成说明。
+    /// 每次启动（包括恢复会话）都带上。没有这样的参数的不写，Agent 就不知道 Duolo 的命令。
+    pub instructions_args: Vec<String>,
+    /// 写代码的会话接上本机数据库工具时追加，{exe_json} 是 JSON 转义后的桌面程序路径。
+    pub database_args: Vec<String>,
     /// 启动时设置的环境变量，例如关掉启动时的升级提示（在那个界面按回车会选"现在升级"）。
     pub env: std::collections::BTreeMap<String, String>,
+}
+
+/// 每种权限在终端里启动时加的参数。没写的那一种不能选；"按 Agent 自己的设置"什么都不加。
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct PermissionsSpec {
+    /// 什么都先问。
+    pub ask: Vec<String>,
+    /// 改文件不问，运行命令要问。
+    pub edits: Vec<String>,
+    /// Agent 自己判断，有风险的再问。
+    pub auto: Vec<String>,
+    /// 什么都不问。
+    pub full: Vec<String>,
+    /// 上面没出现、也管权限的参数（别名、别的写法）。用户自己多带的参数里有管权限的，Duolo 就不加，
+    /// 两个一起带可能冲突，也可能让 Agent 直接退出。
+    pub flags: Vec<String>,
 }
 
 /// 运行一次就退出的命令。
@@ -362,6 +403,7 @@ impl Manifest {
             install: Install::default(),
             account: None,
             start: StartSpec::default(),
+            permissions: PermissionsSpec::default(),
             review: None,
             quick: None,
             screen: Screen::default(),
@@ -375,6 +417,24 @@ impl Manifest {
         }
     }
 
+    /// 内置的终端：用户自己的 shell（macOS / Linux 是 `$SHELL`，Windows 是 PowerShell）。
+    /// 总是一个能打字的 shell；带着命令启动时，等它准备好把命令打进去运行，运行完终端还在，可以接着用。
+    pub fn shell() -> Self {
+        let mut manifest = Self::plain(duolo_core::AgentKind::SHELL);
+        let (command, args) = if cfg!(windows) {
+            ("powershell".to_string(), vec!["-NoLogo".to_string()])
+        } else {
+            let fallback = if cfg!(target_os = "macos") { "/bin/zsh" } else { "/bin/sh" };
+            // 登录 shell：读用户的配置，PATH 里有 nvm、Homebrew 装的命令。
+            (std::env::var("SHELL").unwrap_or_else(|_| fallback.into()), vec!["-l".to_string()])
+        };
+        manifest.command = command;
+        manifest.start.args = args;
+        manifest.start.prompt = PromptVia::Paste;
+        manifest.keys = Keys { interrupt: "\u{3}".into(), newline: "\r".into() };
+        manifest
+    }
+
     fn validate(&self) -> Result<()> {
         let id_ok = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_';
         ensure!(!self.id.is_empty() && self.id.chars().all(id_ok), "invalid id {:?}: use a-z, 0-9, - and _", self.id);
@@ -382,6 +442,15 @@ impl Manifest {
         ensure!(!self.command.trim().is_empty(), "command is empty");
         if let Some(account) = &self.account {
             ensure!(account.apps.iter().all(|a| !a.name.trim().is_empty()), "account.apps: name is empty");
+            ensure!(account.import.iter().all(|a| !a.name.trim().is_empty()), "account.import: name is empty");
+            ensure!(
+                account.home_env.is_some() == account.home.is_some(),
+                "account.home_env and account.home go together"
+            );
+            if let Some(usage) = &account.usage {
+                ensure!(crate::usage::source(usage).is_some(), "unknown account usage {usage:?}");
+                ensure!(account.home.is_some(), "account.usage needs account.home");
+            }
         }
         if self.start.prompt == PromptVia::Flag {
             ensure!(!self.start.prompt_flag.is_empty(), "prompt = \"flag\" needs prompt_flag");
@@ -391,6 +460,11 @@ impl Manifest {
         {
             ensure!(args.is_empty() || args.iter().any(|a| a.contains(SESSION)), "{name} must contain {SESSION}");
         }
+        let instructions = &self.start.instructions_args;
+        ensure!(
+            instructions.is_empty() || instructions.iter().any(|a| a.contains(INSTRUCTIONS)),
+            "instructions_args must contain {INSTRUCTIONS}"
+        );
         for features in [&self.review, &self.quick].into_iter().flatten().filter_map(|h| h.features.as_ref()) {
             ensure!(!features.list.is_empty(), "features.list is empty");
             ensure!(
@@ -403,6 +477,9 @@ impl Manifest {
         }
         if let Some(since) = &self.install.update_since {
             ensure!(duolo_core::text::parse_version(since).is_some(), "install.update_since must look like 1.2.3");
+        }
+        if let Some(npm) = &self.install.npm {
+            ensure!(!npm.trim().is_empty() && !npm.contains(char::is_whitespace), "install.npm must be a package name");
         }
         if let Some(hooks) = &self.hooks {
             ensure!(crate::hooks::format(&hooks.format).is_some(), "unknown hooks format {:?}", hooks.format);
@@ -478,6 +555,8 @@ mod tests {
         fails(&format!("{MINIMAL}[start]\nresume_session_args = [\"-r\"]\n"), "must contain {session}");
         fails(&format!("{MINIMAL}[start]\nsession_id_args = [\"--id\"]\n"), "session_id_args must contain");
         fails(&format!("{MINIMAL}[chat]\nprotocol = \"smoke-signals\"\n"), "unknown chat protocol");
+        fails(&format!("{MINIMAL}[account]\nusage = \"nope\"\nhome_env = \"X\"\nhome = \"~/.x\"\n"), "account usage");
+        fails(&format!("{MINIMAL}[account]\nusage = \"claude\"\n"), "needs account.home");
         fails(&format!("{MINIMAL}icon_color = \"red;}}\"\n"), "icon_color");
         fails(&format!("{MINIMAL}[transcript]\nformat = \"nope\"\nhome = \".x\"\n"), "transcript format");
         fails(&format!("{MINIMAL}[transcript]\nformat = \"claude\"\nhome = \"../x\"\n"), "home directory");

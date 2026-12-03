@@ -3,6 +3,7 @@ import Network
 import Observation
 import SwiftUI
 import UIKit
+import UserNotifications
 
 /// 界面用的全部状态。数据都从 `LocalStore` 读，`SyncEngine` 说变了就重新读一遍，界面不直接碰网络。
 @MainActor @Observable
@@ -13,9 +14,13 @@ final class AppModel {
     private(set) var current: Computer?
     private(set) var overview: Overview?
     private(set) var rows: [TaskRow] = []
+    /// 调度 bot 那一行，不在 `rows` 里。
+    private(set) var botRow: TaskRow?
     private(set) var link: SyncEngine.Link = .connecting
     private(set) var outbox: [OutboxItem] = []
     private(set) var opened: OpenedTask?
+    /// 刚送到电脑、对话里还没出现的话（见 `sent(for:)`）。
+    private(set) var echoes: [Echo] = []
     /// 要告诉用户的错误，显示几秒。
     var problem: AppError?
     /// 等用户确认的配对链接。
@@ -27,14 +32,30 @@ final class AppModel {
         var review: String?
     }
 
+    /// 一句送到了电脑的话：`after` 是那时手机上这个任务最后一条事件的编号，之后的对话里出现了同样的话就不再单独显示。
+    struct Echo: Identifiable {
+        let id: String
+        let task: Int64
+        let text: String
+        let after: Int64
+        let at: Date
+    }
+
     // MARK: 设置
 
     /// 界面语言：`auto` 跟随系统，和桌面端一样。
-    var language: String { didSet { defaults.set(language, forKey: "language"); t = Self.localizer(language) } }
+    var language: String {
+        didSet {
+            defaults.set(language, forKey: "language")
+            t = Self.localizer(language)
+            refreshPush()
+        }
+    }
     /// `auto`、`light`、`dark`。
     var appearance: String { didSet { defaults.set(appearance, forKey: "appearance") } }
     private(set) var t: Localizer
-    private(set) var project: String? { didSet { defaults.set(project, forKey: "project.\(current?.id ?? "")") } }
+    /// 首页只看这个项目；为空时看全部项目。
+    private(set) var project: String? { didSet { defaults.set(project, forKey: "scope.\(current?.id ?? "")") } }
 
     /// 正在进行的语音输入，面板由最上层的界面画。
     let voice = VoiceSession()
@@ -42,9 +63,15 @@ final class AppModel {
     private let defaults = UserDefaults.standard
     private let store: LocalStore
     private let secrets: any SecretStore = Keychain()
+    /// 和通知扩展共用的钥匙串：扩展用它解开推送。
+    private let pushKeys = PushKeychain(group: Bundle.main.object(forInfoDictionaryKey: "DuoloKeychainGroup") as? String)
+    /// 点了通知要打开的任务，任务列表看到就打开。
+    var notificationTask: Int64?
     private var engine: SyncEngine?
     private var listener: Task<Void, Never>?
     private let network = NWPathMonitor()
+    /// 上次首选的网络接口：变了说明换了网络。
+    @ObservationIgnored private var interfaces: String?
 
     init() {
         store = Self.openStore()
@@ -56,13 +83,24 @@ final class AppModel {
         Self.watch(network, self)
     }
 
-    /// 网络恢复时马上重连。回调在后台线程，所以在不带主线程隔离的地方建（理由同 `VoiceInput.allowed`）。
+    /// 网络恢复时马上要最新的，换了网络时断开重连。回调在后台线程，所以在不带主线程隔离的地方建（理由同 `VoiceInput.allowed`）。
     private nonisolated static func watch(_ monitor: NWPathMonitor, _ model: AppModel) {
         monitor.pathUpdateHandler = { [weak model] path in
             guard path.status == .satisfied else { return }
-            Task { @MainActor in await model?.engine?.nudge() }
+            // 只看首选的那个：连着 Wi-Fi 时蜂窝网络时有时无，不算换了网络。
+            let primary = path.availableInterfaces.first?.name ?? ""
+            Task { @MainActor in await model?.networkChanged(primary) }
         }
         monitor.start(queue: .global(qos: .utility))
+    }
+
+    private func networkChanged(_ now: String) async {
+        defer { interfaces = now }
+        if let interfaces, interfaces != now {
+            await engine?.reconnect()
+        } else {
+            await engine?.refresh()
+        }
     }
 
     /// 打开数据库。坏了就挪到一边重新建：里面只是缓存，配对信息丢了重新扫码即可，不能让应用打不开。
@@ -112,7 +150,7 @@ final class AppModel {
         opened = nil
         link = .connecting
         defaults.set(computer?.id, forKey: "computer")
-        project = computer.flatMap { defaults.string(forKey: "project.\($0.id)") }
+        project = computer.flatMap { defaults.string(forKey: "scope.\($0.id)") }
         reloadOverview()
         reloadOutbox()
         guard let computer else { return }
@@ -152,10 +190,13 @@ final class AppModel {
         engine = nil
         current = nil
         select(computer)
+        // 配好对才问能不能发通知：这时用户知道是为了什么。
+        await requestNotifications()
     }
 
     func disconnect(_ computer: Computer) async {
         if computer.id == current?.id { await engine?.stop() }
+        pushKeys.remove(computer.id)
         do {
             try await Pairing(store: store, secrets: secrets).disconnect(computer)
         } catch {
@@ -174,8 +215,62 @@ final class AppModel {
     func becameActive() {
         Task {
             await engine?.start()
-            await engine?.nudge()
+            await engine?.refresh()
         }
+        // 已经允许过通知的，每次回到前台重新登记一次（令牌可能换了）。
+        Task {
+            let settings = await UNUserNotificationCenter.current().notificationSettings()
+            if settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional {
+                UIApplication.shared.registerForRemoteNotifications()
+            }
+        }
+    }
+
+    // MARK: 推送通知
+
+    /// 问用户能不能发通知，允许了就向苹果要推送令牌（拿到后由 `registered(deviceToken:)` 上报）。
+    func requestNotifications() async {
+        guard !computers.isEmpty else { return }
+        #if DEBUG
+        // 模拟器里截图走查：不弹通知授权框挡住界面。
+        if DebugLaunch.value("duoloNoPush") != nil { return }
+        #endif
+        let granted = (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])) ?? false
+        if granted { UIApplication.shared.registerForRemoteNotifications() }
+    }
+
+    /// 拿到了推送令牌：交给每台电脑的服务器，解开推送要用的密钥写进和通知扩展共用的钥匙串。
+    func registered(deviceToken: Data) {
+        let token = deviceToken.map { String(format: "%02x", $0) }.joined()
+        defaults.set(token, forKey: "pushToken")
+        refreshPush()
+    }
+
+    /// 重新写一遍扩展要用的密钥（语言变了、配对变了），再上报令牌。
+    private func refreshPush() {
+        let token = defaults.string(forKey: "pushToken")
+        #if DEBUG
+        let sandbox = true
+        #else
+        let sandbox = false
+        #endif
+        for computer in computers {
+            guard let secret = try? secrets.load(computer.id) else { continue }
+            pushKeys.save(
+                PushKeys(
+                    computer: computer.id, device: computer.deviceId, desktopKey: computer.desktopKey,
+                    privateKey: secret.privateKey, secret: secret.secret, language: t.code))
+            guard let token else { continue }
+            let api = ServerAPI(server: computer.server)
+            let locale = t.code
+            Task { try? await api.registerPush(token: token, sandbox: sandbox, locale: locale, auth: secret.token) }
+        }
+    }
+
+    /// 点了通知：换到那台电脑，打开那个任务。
+    func openNotification(computer: String, task: Int64) {
+        if let target = computers.first(where: { $0.id == computer }) { select(target) }
+        notificationTask = task
     }
 
     func wentToBackground() {
@@ -193,34 +288,82 @@ final class AppModel {
 
     private func reloadOverview() {
         overview = current.flatMap { try? store.overview($0.id) }
-        rows = TaskRow.rows(overview?.tasks ?? [])
-        // 没选过（或者选的没了）就定在现在这个，不能看着看着自己跳到别的仓库。
-        if let shown = currentProject?.id, shown != project { project = shown }
+        // 调度 bot 置顶，不放进任务列表。
+        let all = TaskRow.rows(overview?.tasks ?? [])
+        rows = all.filter { $0.id != overview?.bot }
+        botRow = all.first { $0.id == overview?.bot }
+        // 点了还没建好的 bot：电脑建好推过来了，打开它。
+        if openingBot, let bot = botRow {
+            openingBot = false
+            notificationTask = bot.id
+        }
+        // 选的项目没了就回到全部。
+        if let project, overview?.projects.contains(where: { $0.id == project }) == false { self.project = nil }
         if opened != nil { reloadTask() }
     }
 
+    /// 发件箱里每句话放进去时，对话到了第几条（见 `reloadOutbox`）。
+    @ObservationIgnored private var queuedAfter: [String: Int64] = [:]
+
     private func reloadOutbox() {
+        let before = outbox
         outbox = current.flatMap { try? store.outbox($0.id) } ?? []
+        // 送到了（不在发件箱里了，也不是失败后被用户取消的）：电脑把它记成对话推回来之前照样显示，免得一闪不见。
+        echoes.removeAll { Date.now.timeIntervalSince($0.at) > 60 }
+        guard let current else { return }
+        // 放进发件箱时对话到了第几条：电脑可能先把这句话推回来、再回"送到了"，到那时再记就晚了。
+        for item in outbox where queuedAfter[item.id] == nil {
+            if case .sendMessage(let task, _) = item.command { queuedAfter[item.id] = (try? store.lastSeq(current.id, task)) ?? 0 }
+        }
+        for item in before where item.state != .failed && !outbox.contains(where: { $0.id == item.id }) {
+            if case .sendMessage(let task, let text) = item.command {
+                let after = queuedAfter.removeValue(forKey: item.id) ?? (try? store.lastSeq(current.id, task)) ?? 0
+                echoes.append(Echo(id: item.id, task: task, text: text, after: after, at: .now))
+            }
+        }
+        let waiting = Set(outbox.map(\.id))
+        queuedAfter = queuedAfter.filter { waiting.contains($0.key) }
     }
 
-    /// 正在看的仓库：选过的，不然是最近有动静的任务所在的。
-    var currentProject: ProjectOverview? {
-        let projects = overview?.projects ?? []
-        if let chosen = projects.first(where: { $0.id == project }) { return chosen }
-        let recent = overview?.tasks.max { $0.updatedAt < $1.updatedAt }?.project
-        return projects.first { $0.id == recent } ?? projects.first
+    /// 给这个任务、已经送到但对话里还没出现的话。对话里有了、或者过了一分钟（推回来的丢了，下拉刷新会补上）就不再显示。
+    func sent(for task: Int64, in timeline: Timeline) -> [Echo] {
+        echoes.filter { echo in
+            echo.task == task && Date.now.timeIntervalSince(echo.at) <= 60
+                && !timeline.items.contains { item in
+                    if case .user(let seq, let text) = item { return seq > echo.after && text.trimmingCharacters(in: .whitespacesAndNewlines) == echo.text.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    return false
+                }
+        }
     }
 
-    func choose(project: String) { self.project = project }
+    /// 首页正在看的项目；看全部时为空。
+    var currentProject: ProjectOverview? { project.flatMap { id in overview?.projects.first { $0.id == id } } }
 
-    func rows(in project: String?) -> [TaskRow] { rows.filter { $0.task.project == project } }
+    /// 新任务默认建在哪：正在看的项目，看全部时是最近有动静的任务所在的项目。
+    var defaultProject: ProjectOverview? {
+        currentProject ?? overview?.tasks.max { $0.updatedAt < $1.updatedAt }.flatMap { project($0.project) } ?? projects.first
+    }
 
-    /// 别的仓库里有任务在等。
-    var othersNeedYou: Bool { rows.contains { $0.group == .attention && $0.task.project != currentProject?.id } }
+    /// 所有项目，和电脑侧边栏的顺序一样（电脑上排好了发过来）。
+    var projects: [ProjectOverview] { overview?.projects ?? [] }
 
-    func row(_ id: Int64) -> TaskRow? { rows.first { $0.id == id } }
+    func project(_ id: String) -> ProjectOverview? { overview?.projects.first { $0.id == id } }
 
-    func title(_ task: TaskOverview) -> String { task.untitled ? t("task.untitled") : task.title }
+    /// 首页看哪个项目；为空时看全部。
+    func choose(project: String?) { self.project = project }
+
+    /// 某个项目的任务；为空时是全部。
+    func rows(in project: String?) -> [TaskRow] { project.map { id in rows.filter { $0.task.project == id } } ?? rows }
+
+    /// 只看一个项目时，别的项目里有任务在等。
+    var othersNeedYou: Bool { currentProject.map { p in rows.contains { $0.group == .attention && $0.task.project != p.id } } ?? false }
+
+    func row(_ id: Int64) -> TaskRow? { rows.first { $0.id == id } ?? botRow.flatMap { $0.id == id ? $0 : nil } }
+
+    func title(_ task: TaskOverview) -> String {
+        if task.id == overview?.bot { return t("bot.name") }
+        return task.untitled ? t("task.untitled") : task.title
+    }
 
     func open(_ id: Int64) {
         opened = OpenedTask(id: id, timeline: Timeline())
@@ -241,6 +384,52 @@ final class AppModel {
     }
 
     func refresh() async { await engine?.refresh() }
+
+    /// 调度 bot 的任务，电脑上打开过调度才有。
+    var botTask: TaskOverview? { overview?.bot.flatMap { id in overview?.tasks.first { $0.id == id } } }
+
+    /// 等你拍板的事：等批准的方案、在等你的任务、审阅里它说不改等你决定的。
+    var botDecide: Int {
+        let plans = overview?.plans.filter { $0.status == "proposed" }.count ?? 0
+        return plans + rows.filter { $0.state == .needsYou || ($0.task.review?.findings.contains { $0.awaitsYou } ?? false) }.count
+    }
+
+    /// 方案卡片上点建好的任务：和点通知一样打开它。
+    func openFromPlan(_ task: Int64) { notificationTask = task }
+
+    /// bot 的方案，按提出的先后；在对话里按时间插进去。
+    var botPlans: [PlanOverview] { (overview?.plans ?? []).sorted { $0.createdAt < $1.createdAt } }
+
+    /// 你所有项目里的任务（不含 bot 自己），方案的进度按它们算。
+    var botTasks: [TaskOverview] { rows.map(\.task) }
+
+    /// bot 对话页顶部的第二行：等你拍板的、在跑的；都没有时是管着几个项目。
+    var botStatus: String {
+        let running = rows.filter { $0.state == .writing || $0.state == .reviewing }.count
+        let parts = [
+            botDecide > 0 ? t("bot.metaDecide", ["n": "\(botDecide)"]) : nil,
+            running > 0 ? t("bot.metaRunning", ["n": "\(running)"]) : nil,
+        ].compactMap { $0 }
+        return parts.isEmpty ? t("bot.projects", ["n": "\(overview?.projects.count ?? 0)"]) : parts.joined(separator: " · ")
+    }
+
+    private var openingBot = false
+
+    /// 打开 Duolo Bot：电脑上还没有时让电脑建好，建好后自动打开。
+    func openBot() async {
+        if let bot = botRow {
+            notificationTask = bot.id
+            return
+        }
+        openingBot = true
+        if await !submit(.openBot) { openingBot = false }
+    }
+
+    /// 方案派出去、在等你选的任务：在和 bot 的对话里直接回答。
+    var botWaiting: [TaskOverview] {
+        let dispatched = Set(botPlans.flatMap { $0.items.compactMap(\.created) })
+        return rows.filter { $0.state == .needsYou && $0.task.prompt != nil && dispatched.contains($0.id) }.map(\.task)
+    }
 
     /// 让电脑做一件事，出错时告诉用户。返回有没有成功交出去。
     @discardableResult
@@ -281,13 +470,25 @@ final class AppModel {
 
     /// 给识别服务的提示：打开着的任务的文件名、代码名字和最近的对话；没打开任务时只有项目名。
     func voiceHints() -> VoiceHints {
-        let projectName = overview?.projects.first { $0.id == project }?.name
+        let projectName = defaultProject?.name
         guard let current, let id = opened?.id, let task = rows.first(where: { $0.id == id })?.task else {
-            return VoiceHints(project: projectName, title: nil, branch: nil, events: [])
+            return VoiceHints(project: projectName, title: nil, branch: nil, events: [], voice: overview?.voice ?? VoiceOverview())
         }
         let events = (try? store.events(current.id, id)) ?? []
         let name = overview?.projects.first { $0.id == task.project }?.name ?? projectName
-        return VoiceHints(project: name, title: task.untitled ? nil : task.title, branch: task.branch, events: events)
+        return VoiceHints(
+            project: name, title: task.untitled ? nil : task.title, branch: task.branch, events: events,
+            voice: overview?.voice ?? VoiceOverview())
+    }
+
+    // MARK: 电脑本机的网页
+
+    /// 经电脑请求它本机的网页（`LocalhostView` 的网页视图用）。
+    func loadLocalhost(
+        _ target: LocalhostTarget, method: String, headers: [(String, String)], body: Data, followRedirects: Bool
+    ) async throws -> LocalhostResponse {
+        guard let engine else { throw AppError.computerOffline }
+        return try await engine.load(target, method: method, headers: headers, body: body, followRedirects: followRedirects)
     }
 
     /// 错误给用户看的说明。

@@ -33,6 +33,7 @@ windows = "irm https://toy.dev/install.ps1 | iex"        # 还可以有 macos、
 bin_dirs = ["~/.local/bin"]      # 安装脚本把命令放在哪里：脚本不一定改 shell 的 PATH，Duolo 自己也去找（排在 PATH 后面）
 update_args = ["update"]   # 太旧时一键升级：用它自己的升级命令，照原来的安装方式（npm、Homebrew、脚本）来，不会再装一份
 update_since = "0.126.0"   # 从这个版本起才有 update_args；更旧的只能手动升级
+npm = "@openai/codex"      # 在 npm 上发布的包名：设置的"关于"里查最新版本，有新版本时能一键升级（用 update_args）
 
 [account]                  # 账号：一键登录，以及认出用同一个账号的桌面客户端
 status_args = ["auth", "status"] # 查有没有登录：已登录时退出码为 0。没有这种命令就不写，装好后直接接着登录
@@ -40,6 +41,16 @@ login_args = ["auth", "login"]   # 登录：在终端窗口里运行，带着 [s
 apps = [                   # 装了这些客户端，说明用户有这个账号：没装 CLI 时提示一键装上、用同一个账号登录
   { name = "Toy", macos = ["/Applications/Toy.app", "~/Applications/Toy.app"], windows = ["{LOCALAPPDATA}/Toy/toy.exe"] },
 ]                          # 路径里 ~ 是家目录，{变量名} 换成环境变量
+# 多个账号（设置里的"账号"）：每个账号一个文件夹，启动时用 home_env 指过去；不写时只有默认账号
+home_env = "TOY_HOME"      # 选账号的环境变量
+home = "~/.toy"            # 不设 home_env 时它用的文件夹（默认账号）
+share = ["sessions"]       # 新账号的文件夹里链接到默认文件夹的：对话记录共用，换了账号能接着做
+import = [                 # 别的软件里登录好的账号文件夹，一段 * 是每个账号一个；直接用，不复制令牌
+  { name = "Other", macos = ["~/Library/Application Support/other/toy-accounts/*/home"] },
+]
+limit_errors = ["rate_limit"]  # 额度用完时它报的错误类型（钩子、聊天协议里的）：自动换下一个账号，接着原来的会话继续
+usage = "claude"           # 怎么查账号的额度（左下角的 5 小时、每周用量），写法见 crates/duolo-agent/src/usage.rs：
+                           # 只读 Agent 存下的令牌问它自己查额度的接口，绝不刷新令牌；没写时不显示
 
 [start]                    # 在终端里启动
 args = []                  # 每次都带上；config.toml 的 args 会换掉它们
@@ -52,6 +63,17 @@ resume_args = ["--continue"]     # 恢复这个目录里上一次会话（还不
 resume_session_args = ["--resume", "{session}"]  # 按编号恢复，{session} 换成会话编号
 session_id_args = ["--session-id", "{session}"]  # 新开会话时由 Duolo 定编号（UUID）。没有这个参数的，从会话记录里认
 review_args = []           # 作为审阅者在终端里启动时追加
+instructions_args = ["--append-system-prompt", "{instructions}"]  # 写代码时追加到系统提示的说明（怎么用 duolo 命令），{instructions} 换成说明；没有"追加"这种参数的不写
+# 可选。启动写代码的 Agent 时传入本机数据库 MCP 配置，{exe_json} 替换为已加引号的桌面程序路径。
+# MCP 进程运行 <桌面程序> __cli db mcp，继承 DUOLO_DB_PORT 和 DUOLO_DB_SESSION。
+# 未声明 database_args 的插件也可以在任务里通过 duolo db 访问已经授权的连接。
+
+[permissions]              # 不问你能做多少事（设置 → Agent、每个任务都能选），每一种在终端里启动时加的参数。没写的那一种不能选
+ask = ["--permission-mode", "default"]   # 什么都先问
+edits = ["--permission-mode", "acceptEdits"]  # 改文件不问，运行命令要问
+auto = ["--permission-mode", "auto"]     # 它自己判断，有风险的再问
+full = ["--dangerously-skip-permissions"]     # 什么都不问
+flags = ["--yolo"]         # 上面没出现、也管权限的参数（别名）：用户自己多带的参数里有管权限的，Duolo 就不加
 
 [review]                   # 后台审阅：在临时副本里只读运行，结论打印到 stdout。没有这一段就不能当审阅者
                            # 改动由 Duolo 写进副本里的 DUOLO_REVIEW.md，审阅者不用自己运行 git
@@ -92,6 +114,7 @@ home_env = "TOY_HOME"      # 设置了这个环境变量时用它
 format = "claude"          # 用哪段代码拼设置、读事件，见 crates/duolo-agent/src/hooks.rs
 args = ["--settings", "{settings}"]   # 怎么把设置文件交给它
 events = { SessionStart = "1.0.62" }  # 要的事件和最早支持它的版本；更旧、读不出版本时不装
+                                      # StopFailure 带着错误类型，额度用完时换账号要用（见 [account].limit_errors）
 
 [trust]                    # 它把"信任这个文件夹"记在哪里，Duolo 启动它之前替用户记下
 format = "claude"          # 用哪段代码写，见 crates/duolo-agent/src/trust.rs
@@ -110,6 +133,15 @@ env = { TOY_NO_UPDATE = "1" }
 # resume_session_args = ["--resume", "{session}"]  # 只有接回会话靠启动参数的协议（claude）要写
 # resume_args = ["--continue"]                     # 同上，接回这个目录里最近的一次
 ```
+
+权限的规则（在 `crates/duolo-engine/src/permissions.rs`）：
+
+- 写代码的 Agent 用任务自己选的；没选过时用设置里这种 Agent 单独设的，再没有就用所有 Agent 的，**默认什么都不问**。
+  定时任务建的任务总是什么都不问（没人守着回答）。审阅者总是只读，不加权限参数。
+- 设置里每种 Agent 还能多带参数（只在终端里启动时带，在权限参数后面）和环境变量（终端、聊天模式都设），存在 `~/.duolo/settings.json`。
+- 在终端里换了权限要重新启动才生效（界面上会问要不要接着同一次会话重新启动）；聊天模式下马上生效：
+  claude 协议用 `set_permission_mode`，codex 协议每一轮带上 `approvalPolicy` / `sandboxPolicy`，
+  ACP 各家的模式叫法不一样，只支持"什么都不问"（问能不能做时 Duolo 直接回答允许）。
 
 只有 `schema`、`id`、`name`、`command` 必填。写了不认识的字段会报错，免得拼错了没发现。
 图标是单色 SVG（16×16），当作遮罩用，颜色取 `icon_color`；没有图标时显示首字母。
@@ -154,4 +186,3 @@ env = { TOY_NO_UPDATE = "1" }
   `item/tool/requestUserInput`、MCP 的表单请求也还不支持。
 - 聊天模式下的审阅者：后台审阅照旧用 `[review]`，在终端里打开的审阅者也照旧在终端里。
 - 没有编号的确认框不能在手机上回答。
-- 终端界面里还不能换写代码的 Agent（可以在另一个终端里用 `duolo switch`）。

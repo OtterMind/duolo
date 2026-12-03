@@ -19,24 +19,61 @@ tauri-build = { version = "2", features = [] }
 serde_json.workspace = true
 
 [dependencies]
+sha2.workspace = true
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+duolo-cli.workspace = true
 duolo-core.workspace = true
 duolo-engine.workspace = true
 duolo-git.workspace = true
+duolo-link.workspace = true
 duolo-voice.workspace = true
 which.workspace = true
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 tauri-plugin-single-instance = "2"
+tauri-plugin-updater = "2"
 tauri-plugin-window-state = "=2.4.1"
 sys-locale.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 core-foundation = "0.10"
 core-graphics = "0.25"
+# 系统通知（通知中心）：申请权限、发通知、点了通知切到对应的任务（见 platform.rs）。
+objc2 = "0.6"
+block2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSBundle", "NSError", "NSString"] }
+objc2-user-notifications = { version = "0.3", default-features = false, features = [
+  "std",
+  "bitflags",
+  "block2",
+  "UNNotification",
+  "UNNotificationContent",
+  "UNNotificationRequest",
+  "UNNotificationResponse",
+  "UNNotificationSettings",
+  "UNNotificationSound",
+  "UNNotificationTrigger",
+  "UNUserNotificationCenter",
+] }
 
 # Windows / Linux 上按住说话用全局快捷键（macOS 监听 Fn 键，见 fnkey.rs）。
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_System_Console"] }
+
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 tauri-plugin-global-shortcut = "=2.4.1"
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[dependencies.duolo-db]
+path = "../duolo-db"
+
+[dependencies.keyring]
+version = "3"
+features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"]
+
+[dependencies.uuid]
+workspace = true

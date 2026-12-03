@@ -1,0 +1,794 @@
+package io.duolo.app
+
+import io.duolo.app.core.Command
+import io.duolo.app.core.Localizer
+import io.duolo.app.core.MarkdownBlock
+import io.duolo.app.core.MarkdownBlocks
+import io.duolo.app.core.MarkdownTable
+import io.duolo.app.core.OutboxItem
+import io.duolo.app.core.PromptOverview
+import io.duolo.app.core.TaskOverview
+import io.duolo.app.core.TaskRow
+import io.duolo.app.core.Timeline
+import io.duolo.app.core.reviewBody
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LocalTextStyle
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.withLink
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.layout.Layout
+import io.duolo.app.core.LocalhostTarget
+import io.duolo.app.core.PlanOverview
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.material3.Text
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.withFrameNanos
+
+@Composable
+fun TaskScreen(id: Long, back: () -> Unit, openLocalhost: (LocalhostTarget) -> Unit = {}) {
+    val model = LocalModel.current
+    val t = model.t
+    val row = model.row(id)
+    val timeline = model.opened?.takeIf { it.id == id }?.timeline ?: Timeline()
+    var draft by rememberSaveable { mutableStateOf("") }
+    var steps by rememberSaveable { mutableStateOf(false) }
+    var confirmClose by rememberSaveable { mutableStateOf(false) }
+    var pickLocalhost by rememberSaveable { mutableStateOf(false) }
+    // Duolo Bot：需求记录，和要跳到的方案。
+    val bot = id == model.overview?.bot
+    var history by rememberSaveable { mutableStateOf(false) }
+    var jumpTo by remember { mutableStateOf<Long?>(null) }
+    // 自己发了几句：每发一句对话都回到底部。
+    var sends by remember { mutableIntStateOf(0) }
+
+    DisposableEffect(id) {
+        model.open(id)
+        onDispose { model.leave(id) }
+    }
+
+    Column(Modifier.fillMaxSize().background(palette.bg).statusBarsPadding().imePadding()) {
+        TaskHeader(
+            row, back, showSteps = { steps = true }, close = { confirmClose = true }, pickLocalhost = { pickLocalhost = true },
+            history = if (bot) ({ history = true }) else null,
+        )
+        if (row == null) {
+            Box(Modifier.fillMaxSize(), Alignment.Center) { Label(t("error.taskNotFound"), color = palette.muted) }
+        } else {
+            // 对话里的 http://localhost:端口 在应用里经电脑打开。
+            CompositionLocalProvider(LocalOpenLocalhost provides openLocalhost) {
+                val say: (String) -> Unit = {
+                    sends++
+                    model.submit(Command.SendMessage(id, it))
+                }
+                Conversation(
+                    row, timeline, sends, Modifier.weight(1f),
+                    bot = if (bot) BotChat(say, prefill = { draft = it }, jumpTo = jumpTo, jumped = { jumpTo = null }) else null,
+                ) { steps = true }
+            }
+            LinkNotice(answering = row.state == TaskRow.State.NeedsYou)
+            val prompt = row.task.prompt
+            if (row.state == TaskRow.State.NeedsYou && prompt != null) {
+                PromptPanel(row.task, prompt)
+            } else {
+                Column(Modifier.navigationBarsPadding()) {
+                    // 认不出要选什么：有画面时照着画面按键，没有时（旧版电脑）只能去电脑上答。
+                    val screen = row.task.screen
+                    if (row.state == TaskRow.State.NeedsYou && screen != null) {
+                        ScreenPanel(row.task, screen)
+                    } else if (row.state == TaskRow.State.NeedsYou) {
+                        Row(Modifier.padding(horizontal = 24.dp, vertical = 6.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+                            StatusBadge(statusStyle(row.state, t), 18.dp)
+                            Label(t("mobile.prompt.unreadable"), size = 14.sp, color = palette.wait)
+                        }
+                    }
+                    Activity(row, timeline) { steps = true }
+                    Composer(
+                        draft, { draft = it }, Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp),
+                        placeholder = if (bot) t("bot.placeholder") else t("mobile.composer"),
+                    ) {
+                        sends++
+                        model.submit(Command.SendMessage(id, it))
+                    }
+                }
+            }
+        }
+    }
+    if (steps) StepsSheet(row?.task, timeline) { steps = false }
+    if (history) BotHistorySheet(jump = {
+        history = false
+        jumpTo = it
+    }) { history = false }
+    if (pickLocalhost) {
+        // 对话里出现过的本机地址，新的在前。
+        val links = remember(timeline) {
+            timeline.items.reversed().flatMap {
+                when (it) {
+                    is Timeline.Item.User -> LocalhostTarget.find(it.text)
+                    is Timeline.Item.Agent -> LocalhostTarget.find(it.text)
+                    else -> emptyList()
+                }
+            }.distinct()
+        }
+        LocalhostPicker(links, open = {
+            pickLocalhost = false
+            openLocalhost(it)
+        }) { pickLocalhost = false }
+    }
+    if (confirmClose && row != null) {
+        AlertDialog(
+            onDismissRequest = { confirmClose = false },
+            title = { Label(t("confirm.closeTitle", "title" to model.title(row.task)), size = 18.sp, weight = FontWeight.SemiBold) },
+            text = { Label(t("confirm.closeBody", "branch" to row.task.branch), size = 14.sp, color = palette.muted) },
+            confirmButton = {
+                TextButton({
+                    confirmClose = false
+                    model.submit(Command.CloseTask(id)) { ok -> if (ok) back() }
+                }) { Label(t("confirm.closeAction"), color = palette.bad, weight = FontWeight.Medium) }
+            },
+            dismissButton = { TextButton({ confirmClose = false }) { Label(t("common.cancel"), weight = FontWeight.Medium) } },
+        )
+    }
+}
+
+@Composable
+private fun TaskHeader(
+    row: TaskRow?, back: () -> Unit, showSteps: () -> Unit, close: () -> Unit, pickLocalhost: () -> Unit, history: (() -> Unit)? = null,
+) {
+    val model = LocalModel.current
+    val t = model.t
+    val context = LocalContext.current
+    var menu by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        IconButton(R.drawable.ic_chevron_left, t("mobile.back"), onClick = back)
+        if (history != null) {
+            // Duolo Bot：标志、名字和它现在的状态，右边是需求记录。
+            DuoloMark(32.dp)
+            Column(Modifier.weight(1f).padding(start = 10.dp).semantics(mergeDescendants = true) { heading() }) {
+                Label(t("bot.name"), weight = FontWeight.SemiBold, maxLines = 1)
+                Label(model.botStatus, size = 12.sp, color = palette.muted, maxLines = 1)
+            }
+            IconButton(R.drawable.ic_clock, t("bot.history"), onClick = history)
+        } else {
+            Label(
+                row?.let { model.title(it.task) }.orEmpty(), Modifier.weight(1f).semantics { heading() }, weight = FontWeight.SemiBold, maxLines = 1,
+                align = TextAlign.Center,
+            )
+        }
+        Box {
+            IconButton(R.drawable.ic_kebab_horizontal, t("common.more"), enabled = row != null) { menu = true }
+            DropdownMenu(menu, { menu = false }) {
+                @Composable
+                fun item(text: String, color: Color = palette.text, action: () -> Unit) = DropdownMenuItem({ Label(text, color = color) }, {
+                    menu = false
+                    action()
+                })
+                item(t("mobile.steps.title"), action = showSteps)
+                item(t("mobile.localhost.open"), action = pickLocalhost)
+                if (row != null && row.state != TaskRow.State.Reviewing) {
+                    item(t(if (row.task.review == null) "review.start" else "review.rerun")) { model.submit(Command.StartReview(row.id)) }
+                }
+                item(t("sidebar.copyBranch")) { row?.let { copy(context, it.task.branch) } }
+                item(t("confirm.closeAction"), palette.bad, close)
+            }
+        }
+    }
+}
+
+private fun copy(context: Context, text: String) =
+    (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText(text, text))
+
+/** 一次多显示多少段对话，更早的点了再加。和 iOS 一样。 */
+private const val PAGE = 60
+
+/** 和 Duolo Bot 对话时要的：替你说一句、把话填进输入框、需求记录里点了要跳到的方案。 */
+class BotChat(val say: (String) -> Unit, val prefill: (String) -> Unit, val jumpTo: Long?, val jumped: () -> Unit)
+
+/** 对话里的一段：说的话、工具、审阅，或者 bot 的一份方案。 */
+private sealed interface Entry {
+    val key: String
+
+    data class Said(val item: Timeline.Item) : Entry {
+        override val key get() = "seq:" + item.seq
+    }
+
+    data class Plan(val plan: PlanOverview) : Entry {
+        override val key get() = "plan:" + plan.id
+    }
+}
+
+/** 对话和方案按时间排在一起：方案在它提出之后的第一段之前。和电脑一样。 */
+private fun entries(timeline: Timeline, plans: List<PlanOverview>): List<Entry> {
+    val out = mutableListOf<Entry>()
+    var p = 0
+    for (item in timeline.items) {
+        val at = timeline.times[item.seq] ?: 0
+        while (p < plans.size && plans[p].createdAt < at) out += Entry.Plan(plans[p++])
+        out += Entry.Said(item)
+    }
+    while (p < plans.size) out += Entry.Plan(plans[p++])
+    return out
+}
+
+@Composable
+private fun Conversation(row: TaskRow, timeline: Timeline, sends: Int, modifier: Modifier, bot: BotChat? = null, showSteps: () -> Unit) {
+    val model = LocalModel.current
+    val pending = model.pending(row.id)
+    // 已经送到、电脑还没把它记进对话推回来的话：先照样显示，免得发完一闪不见。
+    val sent = model.sent(row.id, timeline)
+    // 有逐条问题时按条显示，没有时显示整段结论。
+    val findings = row.task.review?.takeIf { it.findings.isNotEmpty() && row.state != TaskRow.State.Reviewing }
+    val review = model.opened?.takeIf { it.id == row.id }?.review?.takeIf { row.state is TaskRow.State.Issues && findings == null }
+    val plans = if (bot != null) model.botPlans.sortedBy { it.createdAt } else emptyList()
+    val all = entries(timeline, plans)
+    // 还没和 bot 说过话：显示它是谁、能做什么。
+    val welcome = bot != null && timeline.items.none { it is Timeline.Item.User || it is Timeline.Item.Agent } && pending.isEmpty() && sent.isEmpty()
+    val waiting = if (bot != null) model.botWaiting else emptyList()
+    // 最后一份等批准的方案下面给几句常用的改法。
+    val quick = plans.lastOrNull { it.status == "proposed" }?.id
+    // 最近一次审阅的全文在下面，时间线里不重复。
+    val expanded = if (review != null) timeline.items.lastOrNull { it is Timeline.Item.Review }?.seq else null
+    var shown by rememberSaveable(row.id) { mutableIntStateOf(PAGE) }
+    val items = all.takeLast(shown)
+    val earlier = all.size > shown
+    val list = rememberLazyListState()
+    val count = (if (earlier) 1 else 0) + (if (welcome) 1 else 0) + items.size + (if (review != null || findings != null) 1 else 0) +
+        waiting.size + sent.size + pending.size
+    // 有新内容就滚到底；往上翻着看的时候不动。自己发了话一定回到底部。
+    LaunchedEffect(count, timeline.items.lastOrNull()?.seq) {
+        val last = list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+        if (count > 0 && (last == 0 || last >= list.layoutInfo.totalItemsCount - 3)) list.scrollToItem(count - 1, Int.MAX_VALUE / 2)
+    }
+    LaunchedEffect(sends) {
+        if (sends > 0 && count > 0) list.animateScrollToItem(count - 1, Int.MAX_VALUE / 2)
+    }
+    // 需求记录里点了一份方案：没显示出来的先加载出来，再滚过去。
+    LaunchedEffect(bot?.jumpTo) {
+        val target = bot?.jumpTo ?: return@LaunchedEffect
+        val at = all.indexOfFirst { it is Entry.Plan && it.plan.id == target }
+        if (at >= 0) {
+            shown = maxOf(shown, all.size - at)
+            withFrameNanos { }
+            // 前面的"更早的"、引导各占一行。
+            val start = maxOf(0, all.size - shown)
+            val before = (if (all.size > shown) 1 else 0) + (if (welcome) 1 else 0)
+            list.animateScrollToItem(before + at - start)
+        }
+        bot.jumped()
+    }
+    LazyColumn(modifier.fillMaxWidth(), list, PaddingValues(horizontal = 24.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        if (earlier) item("earlier") {
+            val t = model.t
+            Box(Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable(role = Role.Button) { shown += PAGE }, Alignment.Center) {
+                Label(t("mobile.earlier"), size = 14.sp, color = palette.greenText, weight = FontWeight.Medium)
+            }
+        }
+        if (welcome && bot != null) item("welcome") { BotWelcome(bot.say, bot.prefill) }
+        if (timeline.items.isEmpty() && row.task.seq > 0 && !welcome) item {
+            Box(Modifier.fillMaxWidth().padding(40.dp), Alignment.Center) { CircularProgressIndicator(color = palette.green) }
+        }
+        items(items, { it.key }) { entry ->
+            when (entry) {
+                is Entry.Said -> when (val item = entry.item) {
+                    is Timeline.Item.User -> Bubble(item.text)
+                    is Timeline.Item.Agent -> Markdown(item.text)
+                    is Timeline.Item.Steps -> StepsLine(item.steps, showSteps)
+                    is Timeline.Item.Review -> if (item.seq != expanded) ReviewLine(item)
+                }
+                is Entry.Plan -> Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    val plan = entry.plan
+                    PlanCard(
+                        plan, open = { model.notificationTask = it },
+                        revise = { bot?.prefill(model.t("plan.revisePrefix", "plan" to plan.id) + " ") },
+                        say = { bot?.say(it) },
+                    )
+                    if (plan.id == quick && bot != null) PlanQuick(plan, bot.say)
+                }
+            }
+        }
+        if (review != null) item("review") { ReviewSection(row, review) }
+        if (findings != null) item("findings") { FindingsSection(row.task, findings) }
+        items(waiting, { "wait:" + it.id }) { BotWaitingCard(it) { id -> model.notificationTask = id } }
+        items(sent, { "sent:" + it.id }) { Bubble(it.text) }
+        items(pending, { it.id }) { PendingBubble(it) }
+    }
+}
+
+@Composable
+private fun StepsLine(steps: List<Timeline.Step>, onClick: () -> Unit) {
+    val t = LocalModel.current.t
+    val n = Timeline.Counts.of(steps)
+    val text = listOfNotNull(
+        n.read.takeIf { it > 0 }?.let { t("mobile.steps.read", "count" to it) },
+        n.edit.takeIf { it > 0 }?.let { t("mobile.steps.edit", "count" to it) },
+        n.run.takeIf { it > 0 }?.let { t("mobile.steps.run", "count" to it) },
+        n.other.takeIf { it > 0 }?.let { t("mobile.steps.other", "count" to it) },
+    ).joinToString(" · ")
+    Row(
+        Modifier.clickable(role = Role.Button, onClick = onClick).defaultMinSize(minHeight = 40.dp),
+        Arrangement.spacedBy(4.dp),
+        Alignment.CenterVertically,
+    ) {
+        Label(text, size = 14.sp, color = palette.muted)
+        Icon(R.drawable.ic_chevron_right, size = 14.dp, tint = palette.muted)
+    }
+}
+
+/** 最近一次审阅的全文，以及交回修改。 */
+@Composable
+private fun ReviewSection(row: TaskRow, output: String) {
+    val model = LocalModel.current
+    val t = model.t
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        HorizontalDivider(color = palette.line)
+        Row(Modifier.padding(top = 8.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+            Icon(R.drawable.ic_issue_opened, tint = palette.bad)
+            Label(t("mobile.review.by", "agent" to row.task.reviewer.name), weight = FontWeight.SemiBold)
+        }
+        Markdown(reviewBody(output))
+        BigButton(t("review.sendToWriter", "agent" to row.task.writer.name), enabled = model.pending(row.id).isEmpty()) {
+            val text = t("review.handoff", "agent" to row.task.reviewer.name) + "\n\n" + output
+            model.submit(Command.SendMessage(row.id, text))
+        }
+    }
+}
+
+@Composable
+private fun ReviewLine(item: Timeline.Item.Review) {
+    val model = LocalModel.current
+    val state = when {
+        !item.ok -> TaskRow.State.ReviewFailed
+        item.verdict == "issues" -> TaskRow.State.Issues(item.issues)
+        item.verdict == "pass" -> TaskRow.State.Passed
+        else -> TaskRow.State.Reviewed
+    }
+    val style = statusStyle(state, model.t)
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        StatusBadge(style, 16.dp)
+        Label("${model.agentName(item.reviewer)} · ${style.label}", size = 14.sp, weight = FontWeight.Medium, color = style.color)
+    }
+}
+
+@Composable
+private fun Bubble(text: String) = Box(Modifier.fillMaxWidth().padding(start = 48.dp), Alignment.CenterEnd) {
+    SelectionContainer {
+        Label(text, Modifier.clip(RoundedCornerShape(20.dp)).background(palette.bubble).padding(horizontal = 16.dp, vertical = 10.dp))
+    }
+}
+
+/** 还没送到、或没成功的话。 */
+@Composable
+private fun PendingBubble(item: OutboxItem) {
+    val model = LocalModel.current
+    val t = model.t
+    val failed = item.state == OutboxItem.State.failed
+    val outline = if (failed) palette.bad else palette.dim
+    Column(Modifier.fillMaxWidth().padding(start = 48.dp), Arrangement.spacedBy(6.dp), Alignment.End) {
+        (item.command as? Command.SendMessage)?.let {
+            val stroke = Stroke(3f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 9f)))
+            Label(
+                it.text,
+                Modifier.drawBehind { drawRoundRect(outline, style = stroke, cornerRadius = CornerRadius(20.dp.toPx())) }
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                color = palette.muted,
+            )
+        }
+        Label(
+            if (failed) "${t("mobile.notDelivered")} · ${t.error(item.error ?: "internal")}" else t("mobile.pending"),
+            size = 13.sp, color = if (failed) palette.bad else palette.muted, align = TextAlign.End,
+        )
+        if (failed) Row {
+            TextButton({ model.discard(item) }) { Label(t("common.cancel"), size = 14.sp, weight = FontWeight.Medium) }
+            TextButton({ model.retry(item) }) { Label(t("mobile.retry"), size = 14.sp, weight = FontWeight.Medium, color = palette.greenText) }
+        }
+    }
+}
+
+/** 此刻在做什么，右边停止。 */
+@Composable
+private fun Activity(row: TaskRow, timeline: Timeline, showSteps: () -> Unit) {
+    if (row.group != TaskRow.Group.Active) return
+    val model = LocalModel.current
+    val t = model.t
+    val tick = rememberTick()
+    val step = timeline.activity
+    val text = when {
+        row.state == TaskRow.State.Reviewing -> "${t("state.reviewing")} · ${row.task.reviewer.name}"
+        step == null || step.target.isEmpty() -> t("mobile.working", "agent" to row.task.writer.name)
+        else -> "${stepLabel(step.kind, t)} ${step.target}"
+    }
+    Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.weight(1f).clickable(role = Role.Button, onClick = showSteps).defaultMinSize(minHeight = 48.dp),
+            Arrangement.spacedBy(10.dp),
+            Alignment.CenterVertically,
+        ) {
+            StatusBadge(statusStyle(row.state, t), 18.dp)
+            Label(text, Modifier.weight(1f), size = 14.sp, color = palette.muted, maxLines = 1)
+            row.since?.let { since -> Label(remember(tick, since, t) { Times.lasting(t, since) }, size = 14.sp, color = palette.muted, maxLines = 1) }
+        }
+        if (row.state == TaskRow.State.Writing) {
+            IconButton(R.drawable.ic_square_fill, t("mobile.stop"), tint = palette.muted, enabled = model.computerOnline) {
+                model.submit(Command.Interrupt(row.id))
+            }
+        }
+    }
+}
+
+/** 输入框：有字时是发送，没字时按住说话。 */
+@Composable
+private fun Composer(text: String, change: (String) -> Unit, modifier: Modifier, placeholder: String, send: (String) -> Unit) {
+    val t = LocalModel.current.t
+    val focus = remember { FocusRequester() }
+    Row(
+        modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp)).background(palette.raised).padding(start = 20.dp, end = 2.dp),
+        verticalAlignment = Alignment.Bottom,
+    ) {
+        BasicTextField(
+            text, change, Modifier.weight(1f).padding(vertical = 14.dp).focusRequester(focus), maxLines = 6, textStyle = LocalTextStyle.current,
+            cursorBrush = SolidColor(palette.green),
+        ) { field ->
+            if (text.isEmpty()) Label(placeholder, color = palette.muted, maxLines = 1)
+            field()
+        }
+        Box(Modifier.size(48.dp, 52.dp), Alignment.Center) {
+            if (text.isBlank()) {
+                VoiceButton { said, edit ->
+                    if (edit) {
+                        change(said)
+                        focus.requestFocus()
+                    } else {
+                        send(said)
+                    }
+                }
+            } else {
+                Box(
+                    Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button) {
+                        send(text.trim())
+                        change("")
+                    }.semantics { contentDescription = t("mobile.send") },
+                    Alignment.Center,
+                ) {
+                    Box(Modifier.size(36.dp).clip(CircleShape).background(palette.green), Alignment.Center) {
+                        Icon(R.drawable.ic_arrow_up, tint = palette.onGreen)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Agent 在等你选：选项代替输入框，来自 Agent，原样显示。 */
+@Composable
+private fun PromptPanel(task: TaskOverview, prompt: PromptOverview) {
+    val model = LocalModel.current
+    val t = model.t
+    var answering by remember(prompt.seq) { mutableStateOf(false) }
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)).background(palette.raised).navigationBarsPadding()
+            .padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 12.dp),
+        Arrangement.spacedBy(16.dp),
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            StatusBadge(statusStyle(TaskRow.State.NeedsYou, t), 18.dp)
+            Label(t("mobile.prompt.title", "agent" to task.writer.name), size = 14.sp, weight = FontWeight.Medium, color = palette.wait)
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (prompt.detail.isNotEmpty()) {
+                SelectionContainer(Modifier.heightIn(max = 180.dp).verticalScroll(rememberScrollState())) {
+                    Text(prompt.detail, color = palette.text, fontFamily = FontFamily.Monospace, fontSize = 15.sp, lineHeight = 22.sp)
+                }
+            }
+            val plain = prompt.detail.isEmpty()
+            Label(prompt.question, size = if (plain) 16.sp else 14.sp, color = if (plain) palette.text else palette.muted)
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            prompt.options.forEachIndexed { i, option ->
+                BigButton(option, primary = i == 0, enabled = !answering && model.computerOnline) {
+                    answering = true
+                    model.submit(Command.Answer(task.id, i, prompt.seq)) { answering = false }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 电脑认不出 Agent 要用户选什么：显示终端底部的画面，照着按键回答（数字是画面上出现的选项编号）。
+ * 按的时候带上看到的画面，电脑上的已经变了就不按。
+ */
+@Composable
+private fun ScreenPanel(task: TaskOverview, screen: String) {
+    val model = LocalModel.current
+    val t = model.t
+    var pressing by remember(screen) { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 8.dp), Arrangement.spacedBy(12.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            StatusBadge(statusStyle(TaskRow.State.NeedsYou, t), 18.dp)
+            Label(t("mobile.screen.title", "agent" to task.writer.name), size = 14.sp, weight = FontWeight.Medium, color = palette.wait)
+        }
+        val vertical = rememberScrollState(Int.MAX_VALUE)
+        SelectionContainer(
+            Modifier.fillMaxWidth().heightIn(max = 220.dp).clip(RoundedCornerShape(12.dp)).background(palette.bg)
+                .verticalScroll(vertical).horizontalScroll(rememberScrollState()).padding(10.dp),
+        ) {
+            Text(screen, color = palette.text, fontFamily = FontFamily.Monospace, fontSize = 12.sp, lineHeight = 16.sp, softWrap = false)
+        }
+        Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
+            val keys = screenNumbers(screen).map { Triple(it, it, it) } + listOf(
+                Triple("up", "↑", t("mobile.key.up")),
+                Triple("down", "↓", t("mobile.key.down")),
+                Triple("enter", "⏎", t("mobile.key.enter")),
+                Triple("esc", "Esc", t("mobile.key.esc")),
+            )
+            for ((key, label, name) in keys) {
+                val enabled = !pressing && model.computerOnline
+                Box(
+                    Modifier.defaultMinSize(minWidth = 44.dp, minHeight = 44.dp).clip(RoundedCornerShape(10.dp)).background(palette.button)
+                        .clickable(enabled, onClickLabel = name, role = Role.Button) {
+                            pressing = true
+                            model.submit(Command.PressKeys(task.id, listOf(key), screen)) { pressing = false }
+                        }
+                        .semantics { contentDescription = name }.padding(horizontal = 12.dp),
+                    Alignment.Center,
+                ) {
+                    Text(label, color = if (enabled) palette.text else palette.dim, fontFamily = FontFamily.Monospace, fontSize = 16.sp)
+                }
+            }
+        }
+    }
+}
+
+/** 画面上像选项编号的数字（行首的 `1.`、`❯ 2)` 这类），按顺序，最多 9 个。和 iOS 的 `ScreenPanel.numbers` 一样。 */
+private fun screenNumbers(screen: String): List<String> {
+    val found = sortedSetOf<String>()
+    for (line in screen.lines()) {
+        val rest = line.dropWhile { it in " ❯>›│┃" }
+        val digit = rest.firstOrNull() ?: continue
+        if (digit !in '1'..'9') continue
+        if (rest.getOrNull(1) in listOf('.', ')', ' ')) found += digit.toString()
+    }
+    return found.toList()
+}
+
+fun stepLabel(kind: Timeline.StepKind, t: Localizer): String = when (kind) {
+    Timeline.StepKind.Read -> t("mobile.step.read")
+    Timeline.StepKind.Edit -> t("mobile.step.edit")
+    Timeline.StepKind.Run -> t("mobile.step.run")
+    Timeline.StepKind.Search -> t("mobile.step.search")
+    Timeline.StepKind.Other -> t("mobile.step.other")
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun StepsSheet(task: TaskOverview?, timeline: Timeline, close: () -> Unit) {
+    val t = LocalModel.current.t
+    ModalBottomSheet(close, containerColor = palette.bg, contentColor = palette.text) {
+        LazyColumn(contentPadding = PaddingValues(start = 24.dp, end = 24.dp, bottom = 32.dp)) {
+            item {
+                Label(t("mobile.steps.title"), Modifier.padding(bottom = 12.dp).semantics { heading() }, size = 18.sp, weight = FontWeight.SemiBold)
+                (timeline.diff ?: task?.diff)?.let { diff ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Label(t("mobile.steps.files", "count" to diff.files))
+                        Label("+${diff.insertions}", color = palette.greenText)
+                        Label("−${diff.deletions}", color = palette.bad)
+                    }
+                }
+                task?.branch?.takeIf { it.isNotEmpty() }?.let {
+                    SelectionContainer { Text(it, color = palette.muted, fontFamily = FontFamily.Monospace, fontSize = 13.sp) }
+                }
+                VSpace(12)
+            }
+            items(timeline.steps, { it.seq }) { step ->
+                Row(
+                    Modifier.fillMaxWidth().defaultMinSize(minHeight = 40.dp).semantics(mergeDescendants = true) {},
+                    Arrangement.spacedBy(12.dp),
+                    Alignment.CenterVertically,
+                ) {
+                    Label(stepLabel(step.kind, t), Modifier.width(72.dp), size = 14.sp, color = palette.muted, maxLines = 1)
+                    Text(
+                        if (step.target.isEmpty() || step.target.startsWith("***")) step.tool else step.target,
+                        color = palette.text, fontFamily = FontFamily.Monospace, fontSize = 14.sp, maxLines = 2,
+                    )
+                }
+            }
+        }
+    }
+}
+
+private val inlineMark = Regex("""\*\*(.+?)\*\*|`([^`]+)`|\[([^\]]+)]\(([^)]*)\)""")
+
+/** 本机地址做成能点的链接，点了在应用里打开（[LocalhostScreen]）。 */
+private class LocalLinks(val open: (LocalhostTarget) -> Unit, val style: TextLinkStyles)
+
+private fun inline(text: String, links: LocalLinks? = null): AnnotatedString = buildAnnotatedString {
+    var at = 0
+    for (m in inlineMark.findAll(text)) {
+        append(text.substring(at, m.range.first))
+        val (bold, code, label, url) = m.destructured
+        when {
+            bold.isNotEmpty() -> withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(inline(bold, links)) }
+            code.isNotEmpty() -> withStyle(SpanStyle(fontFamily = FontFamily.Monospace, fontSize = 14.sp)) { append(linked(code, links)) }
+            else -> {
+                val target = LocalhostTarget.link(url)
+                if (links != null && target != null) {
+                    withLink(LinkAnnotation.Clickable(url, links.style) { links.open(target) }) { append(label) }
+                } else {
+                    append(label)
+                }
+            }
+        }
+        at = m.range.last + 1
+    }
+    append(linked(text.substring(at), links))
+}
+
+/** 没写成链接的本机地址（`http://localhost:3000`）也能点。 */
+private fun linked(text: String, links: LocalLinks?): AnnotatedString = buildAnnotatedString {
+    append(text)
+    if (links == null) return@buildAnnotatedString
+    for (range in LocalhostTarget.ranges(text)) {
+        val target = LocalhostTarget.link(text.substring(range)) ?: continue
+        addLink(LinkAnnotation.Clickable(target.url, links.style) { links.open(target) }, range.first, range.last + 1)
+    }
+}
+
+/** Agent 的话：段落、标题、列表、代码块、表格（分块见 [MarkdownBlocks]）。只做常见的格式，其余原样显示。 */
+@Composable
+fun Markdown(markdown: String) {
+    val blocks = remember(markdown) { MarkdownBlocks.parse(markdown) }
+    val open = LocalOpenLocalhost.current
+    val linkColor = palette.write
+    val links = remember(open, linkColor) {
+        open?.let { LocalLinks(it, TextLinkStyles(SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline))) }
+    }
+    fun inline(text: String) = inline(text, links)
+    SelectionContainer {
+        Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp)) {
+            for (block in blocks) when (block) {
+                is MarkdownBlock.Paragraph -> Text(inline(block.text), color = palette.text, lineHeight = 26.sp)
+                is MarkdownBlock.Heading -> Text(inline(block.text), color = palette.text, fontWeight = FontWeight.SemiBold)
+                is MarkdownBlock.Item -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Label(block.marker, Modifier.widthIn(min = 10.dp), color = palette.muted)
+                    Text(inline(block.text), color = palette.text, lineHeight = 26.sp)
+                }
+                is MarkdownBlock.Table -> MarkdownTableView(block.table, ::inline)
+                is MarkdownBlock.Code -> Box(Modifier.clip(RoundedCornerShape(10.dp)).background(palette.raised).horizontalScroll(rememberScrollState())) {
+                    Text(linked(block.text, links), Modifier.padding(12.dp), color = palette.text, fontFamily = FontFamily.Monospace, fontSize = 13.sp, lineHeight = 19.sp, softWrap = false)
+                }
+            }
+        }
+    }
+}
+
+/** 表格：宽了可以横着滑；格子之间 1dp 的缝露出底下的线色，当作表格线。 */
+@Composable
+private fun MarkdownTableView(table: MarkdownTable, inline: (String) -> AnnotatedString) {
+    @Composable
+    fun Cell(text: String, alignment: MarkdownTable.Alignment, header: Boolean) {
+        val align = when (alignment) {
+            MarkdownTable.Alignment.Center -> TextAlign.Center
+            MarkdownTable.Alignment.Right -> TextAlign.End
+            else -> TextAlign.Start
+        }
+        Text(
+            inline(text),
+            Modifier.background(if (header) palette.raised else palette.bg).padding(horizontal = 10.dp, vertical = 6.dp),
+            color = palette.text,
+            fontWeight = if (header) FontWeight.SemiBold else null,
+            textAlign = align,
+            lineHeight = 22.sp,
+        )
+    }
+    Box(Modifier.horizontalScroll(rememberScrollState())) {
+        TableLayout(
+            table.header.size,
+            Modifier.clip(RoundedCornerShape(8.dp)).background(palette.line).padding(1.dp),
+        ) {
+            table.header.forEachIndexed { column, text -> Cell(text, table.alignments[column], header = true) }
+            for (row in table.rows) row.forEachIndexed { column, text -> Cell(text, table.alignments[column], header = false) }
+        }
+    }
+}
+
+/** 表格的格子按行依次排：每列和这一列最宽的格子一样宽（最宽 240dp，再长折行），每行和这一行最高的格子一样高。 */
+@Composable
+private fun TableLayout(columns: Int, modifier: Modifier, content: @Composable () -> Unit) {
+    Layout(content, modifier) { cells, _ ->
+        val gap = 1.dp.roundToPx()
+        val maxColumn = 240.dp.roundToPx()
+        val widths = IntArray(columns)
+        cells.forEachIndexed { i, cell -> widths[i % columns] = maxOf(widths[i % columns], minOf(cell.maxIntrinsicWidth(Constraints.Infinity), maxColumn)) }
+        val rows = (cells.size + columns - 1) / columns
+        val heights = IntArray(rows)
+        cells.forEachIndexed { i, cell -> heights[i / columns] = maxOf(heights[i / columns], cell.minIntrinsicHeight(widths[i % columns])) }
+        val placeables = cells.mapIndexed { i, cell -> cell.measure(Constraints.fixed(widths[i % columns], heights[i / columns])) }
+        val width = widths.sum() + gap * maxOf(0, columns - 1)
+        val height = heights.sum() + gap * maxOf(0, rows - 1)
+        layout(width, height) {
+            var y = 0
+            for (row in 0 until rows) {
+                var x = 0
+                for (column in 0 until columns) {
+                    placeables.getOrNull(row * columns + column)?.place(x, y)
+                    x += widths[column] + gap
+                }
+                y += heights[row] + gap
+            }
+        }
+    }
+}

@@ -10,7 +10,7 @@ use anyhow::{Context, Result};
 use duolo_core::proctree::{Members, ProcessTree};
 use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
 
-use crate::detect::{classify, AgentState, Rules};
+use crate::detect::{classify, shows_dialog, AgentState, Rules};
 use crate::status::{Message, Reported, Scanner, QUERY_REPLY};
 
 /// 保留的回滚行数。
@@ -25,6 +25,8 @@ const STOP_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// 不支持括号粘贴的 Agent，启动多久之后才当作准备好了。
 const PLAIN_READY_AFTER: Duration = Duration::from_secs(1);
+/// 报告"在工作"、画面上却停着确认框，要持续多久才当作在等用户（见 [`Session::state`]）。
+const DIALOG_SETTLE: Duration = Duration::from_secs(2);
 
 /// 终端尺寸（字符格）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -146,6 +148,8 @@ pub struct Session {
     size: Size,
     rules: Rules,
     exit: Option<Exit>,
+    /// 报告"在工作"、画面上停着确认框，从什么时候开始。
+    dialog_since: Option<Instant>,
 }
 
 impl std::fmt::Debug for Session {
@@ -182,6 +186,9 @@ impl Session {
         cmd.env("PWD", &spec.cwd);
         cmd.env("TERM", "xterm-256color");
         cmd.env("COLORTERM", "truecolor");
+        if let Some(path) = duolo_core::process::search_path() {
+            cmd.env("PATH", path);
+        }
         for key in &spec.env_remove {
             cmd.env_remove(key);
         }
@@ -228,6 +235,7 @@ impl Session {
             size: spec.size,
             rules: spec.rules,
             exit: None,
+            dialog_since: None,
         })
     }
 
@@ -325,14 +333,35 @@ impl Session {
             return AgentState::Exited(exit);
         }
         if let Some(reported) = self.reported() {
-            return match reported {
+            let state = match reported {
                 Reported::Working => AgentState::Running,
                 Reported::Blocked => AgentState::NeedsInput,
                 Reported::Idle | Reported::Done | Reported::Error => AgentState::Idle,
             };
+            // 说在工作，画面上却停着确认框：Claude Code 的 auto 模式拿不准、弹框问用户时不报告（还是"在工作"）。
+            // 确认框稳定一会儿才算，免得把一闪而过的画面当真。
+            if state == AgentState::Running && self.shows_dialog() {
+                if self.dialog_since.get_or_insert_with(Instant::now).elapsed() >= DIALOG_SETTLE {
+                    return AgentState::NeedsInput;
+                }
+            } else {
+                self.dialog_since = None;
+            }
+            return state;
         }
         let tail = self.with_screen(|screen| tail_text(screen, DETECT_TAIL_LINES));
         classify(&self.rules, &tail, self.activity.quiet_for())
+    }
+
+    /// 画面底部最多 `lines` 行有字的（行尾空格去掉），手机上照着它按键回答（见 `duolo_engine` 的 `press_keys`）。
+    pub fn tail(&self, lines: usize) -> String {
+        self.with_screen(|screen| tail_text(screen, lines))
+    }
+
+    /// 画面底部停着确认框（见 [`shows_dialog`]）：这时回车会替用户选，不能替用户发消息。
+    pub fn shows_dialog(&self) -> bool {
+        let tail = self.with_screen(|screen| tail_text(screen, DETECT_TAIL_LINES));
+        shows_dialog(&self.rules, &tail)
     }
 
     /// 画面上有内容、而且已经可以接收粘贴了。Claude Code、Codex 准备好输入框时会打开括号粘贴模式；
@@ -568,6 +597,26 @@ mod tests {
         wait_until(|| session.state() == AgentState::NeedsInput);
         wait_until(|| session.state() == AgentState::Idle);
         assert!(session.is_ready_for_input());
+        session.stop();
+    }
+
+    /// 和 [`reported_status_wins`] 一样只在 unix 上测：Windows 的伪终端（ConPTY）不转发它不认识的 OSC，
+    /// 程序问"支持 OSC 7501 吗"到不了这里，一直等回答。
+    #[cfg(unix)]
+    #[test]
+    fn a_dialog_while_reported_working_needs_input() {
+        // Claude Code 的 auto 模式弹框问用户时，报告的还是"在工作"。
+        let script = "stty raw -echo; printf '\\033]7501;?\\033\\\\'; head -c 9 > /dev/null; \
+                      printf '\\033]7501;state=working\\033\\\\✻ Thinking (esc to interrupt)\\r\\n'; sleep 1; \
+                      printf '\\033[2J\\033[HDo you want to proceed?\\r\\n> 1. Yes\\r\\n  2. No\\r\\n'; sleep 10";
+        let mut spec = spec("sh", &["-c", script]);
+        spec.rules = Rules { approval: vec!["do you want to proceed".into()], busy: vec!["esc to interrupt".into()] };
+        let mut session = Session::spawn(spec).unwrap();
+        wait_until(|| session.reported() == Some(Reported::Working));
+        assert_eq!(session.state(), AgentState::Running, "转圈的时候在工作");
+        wait_until(|| session.shows_dialog());
+        assert_eq!(session.state(), AgentState::Running, "确认框刚出现，还要稳定一会儿");
+        wait_until(|| session.state() == AgentState::NeedsInput);
         session.stop();
     }
 

@@ -5,6 +5,8 @@
 
 pub mod account;
 pub mod config;
+pub mod database;
+pub mod dispatch;
 pub mod error;
 pub mod event;
 pub mod hook;
@@ -20,12 +22,14 @@ pub mod wire;
 
 pub use account::Account;
 pub use config::{AgentOverride, Config, VoiceConfig};
+pub use dispatch::{Plan, PlanId, PlanItem, PlanStatus};
 pub use error::UserError;
-pub use event::{Command, CommandResult, EventKind, Speaker, TaskEvent};
+pub use event::{screen_key, Command, CommandResult, EventKind, Speaker, TaskEvent};
 pub use i18n::{t, tf};
 pub use model::{
-    AgentKey, AgentKind, AgentRole, AgentSpec, Departure, Project, ProjectId, Review, State, Surface, Task, TaskId,
-    Verdict,
+    AgentKey, AgentKind, AgentRole, AgentSpec, Automation, AutomationId, AutomationRun, Decision, Departure, Finding,
+    FindingReply, IssueRef, Permission, Project, ProjectId, Review, RunOutcome, RunTrigger, Severity, State, Surface,
+    Task, TaskId, Verdict,
 };
 pub use paths::Paths;
 pub use settings::Settings;

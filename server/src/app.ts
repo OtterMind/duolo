@@ -4,11 +4,13 @@
 //   POST   /v1/devices          登记当前设备（名字、平台、加密公钥）
 //   GET    /v1/devices          我的设备和是否在线
 //   DELETE /v1/devices/:id      解除一台设备（它的登录会话一起失效）
-//   PUT    /v1/devices/me/push  上报推送令牌
+//   PUT    /v1/devices/me/push  上报推送令牌（DELETE 不再推送）
+//   POST   /v1/push             电脑端请服务器提醒配对的手机（内容是加密的，见 push.ts）
 //   POST   /v1/pairings         电脑端生成配对码（放进二维码）
 //   POST   /v1/pairings/claim   手机用配对码登录同一个账号，并拿到电脑端的公钥
 //   GET    /v1/connect          WebSocket 转发（见 relay.ts）
 //   GET    /v1/voice            WebSocket 语音识别（见 voice.ts），匿名登录的也能用
+//   GET    /、/privacy、/terms、/support   duolo.io 的网页（见 site.ts）
 
 import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
 import websocket from "@fastify/websocket";
@@ -17,13 +19,36 @@ import { z } from "zod";
 
 import type { Auth } from "./auth.js";
 import type { Config } from "./config.js";
-import { Hub } from "./relay.js";
+import { createPushSender, RateLimiter, type PushSender } from "./push.js";
+import { Hub, PgBus, type Bus } from "./relay.js";
+import { registerDemo } from "./demo.js";
+import { registerSite } from "./site.js";
 import { DESKTOP_PLATFORMS, Store, type Device } from "./store.js";
 import { bufferMessages, serveVoice } from "./voice.js";
 import type { Pool } from "pg";
 
 /** 配对码有效期。 */
 const PAIRING_TTL_MS = 10 * 60 * 1000;
+
+/** 每台电脑十分钟内最多请求多少次推送。电脑端自己也会克制，这里防的是出错的客户端刷屏。 */
+const PUSH_LIMIT = 30;
+const PUSH_WINDOW_MS = 10 * 60 * 1000;
+/** 推送里的密文最长多少：APNs、FCM 的上限都是 4 KB，还要留出别的字段。 */
+const PUSH_MAX_BODY = 2048;
+
+/** 每个地址一小时内最多领多少个匿名身份。正常每台电脑只领一次；防的是刷匿名账号白用语音额度。 */
+const ANONYMOUS_LIMIT = 20;
+const ANONYMOUS_WINDOW_MS = 60 * 60 * 1000;
+/** 每个地址十分钟内最多试多少次配对码。 */
+const CLAIM_LIMIT = 30;
+const CLAIM_WINDOW_MS = 10 * 60 * 1000;
+/** 一个用户同时最多几路语音识别（电脑、手机各说一句也够）。 */
+const VOICE_CONCURRENT = 3;
+
+/** 日志里的地址去掉令牌（`?token=`），访问日志不能变成登录凭据的副本。 */
+export function redactUrl(url: string) {
+  return url.replace(/([?&]token=)[^&#]*/gi, "$1[redacted]");
+}
 
 const DeviceInput = z.object({
   name: z.string().trim().min(1).max(80),
@@ -35,12 +60,32 @@ export interface AppDeps {
   config: Config;
   pool: Pool;
   auth: Auth;
+  /** 发推送的；不给时按配置建（测试里换成假的）。 */
+  push?: PushSender;
+  /** 实例之间的通知；不给时用数据库的 LISTEN/NOTIFY。 */
+  bus?: Bus;
 }
 
-export async function buildApp({ config, pool, auth }: AppDeps) {
-  const app = Fastify({ logger: process.env.NODE_ENV !== "test", bodyLimit: 1024 * 1024 });
+export async function buildApp({
+  config,
+  pool,
+  auth,
+  push = createPushSender(config.push),
+  bus = new PgBus(config.databaseUrl, pool),
+}: AppDeps) {
+  const logger =
+    process.env.NODE_ENV !== "test" && {
+      serializers: {
+        req: (req: FastifyRequest) => ({ method: req.method, url: redactUrl(req.url), remoteAddress: req.ip }),
+      },
+    };
+  const app = Fastify({ logger, bodyLimit: 1024 * 1024, trustProxy: config.trustProxy });
   const store = new Store(pool);
-  const hub = new Hub(store, config.maxMessageBytes);
+  const hub = new Hub(store, config.maxMessageBytes, bus, config.heartbeatMs);
+  const pushLimit = new RateLimiter(PUSH_LIMIT, PUSH_WINDOW_MS);
+  const anonymousLimit = new RateLimiter(ANONYMOUS_LIMIT, ANONYMOUS_WINDOW_MS);
+  const claimLimit = new RateLimiter(CLAIM_LIMIT, CLAIM_WINDOW_MS);
+  const voiceSessions = new Map<string, number>();
   await app.register(websocket, { options: { maxPayload: config.maxMessageBytes + 4096 } });
 
   // 没有请求体的 POST（例如生成配对码）也可能带着 JSON 的 content-type：当作没有内容，不报错。
@@ -60,6 +105,9 @@ export async function buildApp({ config, pool, auth }: AppDeps) {
     url: "/v1/auth/*",
     async handler(request, reply) {
       const url = new URL(request.url, config.publicUrl);
+      if (request.method === "POST" && url.pathname === "/v1/auth/sign-in/anonymous" && !anonymousLimit.allow(request.ip)) {
+        return reply.status(429).send({ error: "rateLimited" });
+      }
       const body = request.body === undefined ? undefined : JSON.stringify(request.body);
       const response = await auth.handler(
         new Request(url, { method: request.method, headers: fromNodeHeaders(request.headers), body }),
@@ -91,6 +139,7 @@ export async function buildApp({ config, pool, auth }: AppDeps) {
   }
 
   app.get("/health", async () => ({ ok: true }));
+  registerSite(app, registerDemo(app, config.publicUrl));
 
   // ---- 设备 ----
 
@@ -115,6 +164,10 @@ export async function buildApp({ config, pool, auth }: AppDeps) {
     if (!me) return;
     const target = await store.device(request.params.id);
     if (!target || target.userId !== me.userId) return reply.status(404).send({ error: "notFound" });
+    // 手机只能解除自己；解除别的设备（例如电脑）要在电脑上做。拿到配对码的人因此也解不掉你的电脑。
+    if (target.id !== me.id && !DESKTOP_PLATFORMS.includes(me.platform)) {
+      return reply.status(403).send({ error: "desktopOnly" });
+    }
     const ctx = await auth.$context;
     await ctx.internalAdapter.deleteSession(await sessionToken(pool, target.sessionId));
     await store.deleteDevice(target.id);
@@ -125,10 +178,50 @@ export async function buildApp({ config, pool, auth }: AppDeps) {
   app.put("/v1/devices/me/push", async (request, reply) => {
     const me = await requireDevice(request, reply);
     if (!me) return;
-    const input = z.object({ kind: z.enum(["apns", "fcm"]), token: z.string().min(1).max(4096) }).safeParse(request.body);
+    const input = z
+      .object({
+        kind: z.enum(["apns", "fcm"]),
+        token: z.string().min(1).max(4096),
+        sandbox: z.boolean().optional(),
+        locale: z.string().max(35).optional(),
+      })
+      .safeParse(request.body);
     if (!input.success) return reply.status(400).send({ error: "badRequest" });
-    await store.setPushToken(me.id, input.data.kind, input.data.token);
+    const { kind, token, sandbox = false, locale = null } = input.data;
+    await store.setPushToken(me.id, kind, token, sandbox, locale);
     return { ok: true };
+  });
+
+  app.delete("/v1/devices/me/push", async (request, reply) => {
+    const me = await requireDevice(request, reply);
+    if (!me) return;
+    await store.clearPushToken(me.id);
+    return { ok: true };
+  });
+
+  // ---- 推送 ----
+
+  // 电脑端请服务器提醒一台配对的手机。`body` 是加密好的（和转发的消息同一套），这里看不到内容。
+  // 手机在线（开着应用）时不推：它已经在界面上看到了。
+  app.post("/v1/push", async (request, reply) => {
+    const me = await requireDevice(request, reply);
+    if (!me) return;
+    if (!DESKTOP_PLATFORMS.includes(me.platform)) return reply.status(403).send({ error: "desktopOnly" });
+    const input = z
+      .object({ to: z.string().min(1).max(100), id: z.string().min(1).max(100), body: z.string().min(1).max(PUSH_MAX_BODY) })
+      .safeParse(request.body);
+    if (!input.success) return reply.status(400).send({ error: "badRequest" });
+    const { to, id, body } = input.data;
+    const target = await store.device(to);
+    if (!target || target.userId !== me.userId || DESKTOP_PLATFORMS.includes(target.platform)) {
+      return reply.status(404).send({ error: "notFound" });
+    }
+    if (!pushLimit.allow(me.id)) return reply.status(429).send({ error: "rateLimited" });
+    if (!target.push || hub.isOnline(target.id)) return { sent: false };
+    const result = await push.send(target.push, { id, from: me.id, body });
+    // 令牌失效（应用删了、换了手机）：删掉，手机下次打开会上报新的。
+    if (result === "invalidToken") await store.clearPushToken(target.id, target.push.token);
+    return { sent: result === "sent" };
   });
 
   // ---- 配对 ----
@@ -142,6 +235,7 @@ export async function buildApp({ config, pool, auth }: AppDeps) {
   });
 
   app.post("/v1/pairings/claim", async (request, reply) => {
+    if (!claimLimit.allow(request.ip)) return reply.status(429).send({ error: "rateLimited" });
     const input = z.object({ code: z.string().min(4).max(32), device: DeviceInput }).safeParse(request.body);
     if (!input.success) return reply.status(400).send({ error: "badRequest" });
     if (DESKTOP_PLATFORMS.includes(input.data.device.platform)) return reply.status(400).send({ error: "badRequest" });
@@ -164,13 +258,15 @@ export async function buildApp({ config, pool, auth }: AppDeps) {
   // ---- 转发 ----
 
   app.get("/v1/connect", { websocket: true }, async (socket, request) => {
-    // 原生客户端用 Authorization 头；不方便设头的环境可以用 ?token=。
+    // 验证身份要等数据库，这期间客户端发来的消息先收着，不能丢。
+    const take = bufferMessages(socket);
+    // 原生客户端用 Authorization 头；不方便设头的环境可以用 ?token=（日志里会去掉，见 redactUrl）。
     const token = (request.query as { token?: string }).token;
     const headers = token ? { ...request.headers, authorization: `Bearer ${token}` } : request.headers;
     const session = await sessionOf(headers);
     const device = session ? await store.deviceBySession(session.session.id) : null;
     if (!device) return socket.close(4401, session ? "deviceNotRegistered" : "unauthorized");
-    await hub.connect(socket, device);
+    await hub.connect(socket, device, take().map(([data]) => data));
   });
 
   // ---- 语音识别 ----
@@ -182,7 +278,19 @@ export async function buildApp({ config, pool, auth }: AppDeps) {
     const session = await sessionOf(headers);
     if (!session) return socket.close(4401, "unauthorized");
     const user = session.user as { id: string; isAnonymous?: boolean | null };
-    await serveVoice(socket, { id: user.id, anonymous: user.isAnonymous === true }, config.voice, pool, take());
+    // 额度在开始时查、结束时记：同时开很多路就能超出去，所以限制同时几路。
+    const running = voiceSessions.get(user.id) ?? 0;
+    if (running >= VOICE_CONCURRENT) {
+      socket.send(JSON.stringify({ type: "error", error: "voiceFailed" }));
+      return socket.close(1000);
+    }
+    voiceSessions.set(user.id, running + 1);
+    socket.on("close", () => {
+      const left = (voiceSessions.get(user.id) ?? 1) - 1;
+      if (left > 0) voiceSessions.set(user.id, left);
+      else voiceSessions.delete(user.id);
+    });
+    await serveVoice(socket, { id: user.id, anonymous: user.isAnonymous === true }, config.voice, pool, take);
   });
 
   // 定时清理过期的离线消息和配对码。
@@ -190,6 +298,8 @@ export async function buildApp({ config, pool, auth }: AppDeps) {
   app.addHook("onClose", async () => {
     clearInterval(purge);
     hub.close();
+    bus.close();
+    push.close?.();
   });
 
   return app;

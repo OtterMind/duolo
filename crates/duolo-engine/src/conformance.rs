@@ -6,7 +6,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use duolo_agent::{Entry, Home, Plugin, Registry, Sessions, Start};
 use duolo_core::process::Prompted;
-use duolo_core::{AgentRole, Config};
+use duolo_core::{AgentRole, Config, Permission};
 use duolo_pty::{classify, AgentState, Rules};
 
 use crate::prompt::{is_choosing, parse_prompt};
@@ -76,6 +76,9 @@ fn prompt_arrives_whole_and_is_never_an_option() {
                 session: None,
                 hooks: None,
                 prompt: Some(prompt),
+                instructions: None,
+                permission: Permission::Own,
+                args: &[],
             });
             match launch.paste {
                 Some(paste) => assert_eq!(paste, prompt),
@@ -87,11 +90,27 @@ fn prompt_arrives_whole_and_is_never_an_option() {
                 }
             }
         }
-        let blank =
-            p.launch(Start { role: AgentRole::Writer, resume: false, session: None, hooks: None, prompt: None });
+        let blank = p.launch(Start {
+            role: AgentRole::Writer,
+            resume: false,
+            session: None,
+            hooks: None,
+            prompt: None,
+            instructions: None,
+            permission: Permission::Own,
+            args: &[],
+        });
         assert!(blank.paste.is_none() && !blank.args.iter().any(|a| a == "--"), "{}: {:?}", p.id(), blank.args);
-        let resumed =
-            p.launch(Start { role: AgentRole::Writer, resume: true, session: None, hooks: None, prompt: None });
+        let resumed = p.launch(Start {
+            role: AgentRole::Writer,
+            resume: true,
+            session: None,
+            hooks: None,
+            prompt: None,
+            instructions: None,
+            permission: Permission::Own,
+            args: &[],
+        });
         if p.can_resume(None) {
             assert_ne!(resumed.args, blank.args, "{} 不能恢复会话", p.id());
         }
@@ -102,6 +121,9 @@ fn prompt_arrives_whole_and_is_never_an_option() {
             session: Some(SESSION),
             hooks: None,
             prompt: None,
+            instructions: None,
+            permission: Permission::Own,
+            args: &[],
         });
         assert!(by_id.args.iter().any(|a| a.contains(SESSION)), "{} 不能按编号恢复会话", p.id());
         if p.assigns_session() {
@@ -111,6 +133,9 @@ fn prompt_arrives_whole_and_is_never_an_option() {
                 session: Some(SESSION),
                 hooks: None,
                 prompt: Some("- x"),
+                instructions: None,
+                permission: Permission::Own,
+                args: &[],
             };
             let launch = p.launch(start);
             let at = launch.args.iter().position(|a| a.contains(SESSION)).expect("定好的会话编号要交给它");

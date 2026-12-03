@@ -6,18 +6,22 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod alerts;
 mod commands;
+mod database;
 mod fnkey;
+mod phone;
 mod platform;
 mod setup;
 #[cfg(unix)]
 mod shell_env;
+mod updater;
 mod view;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::thread;
 use std::time::Duration;
 
@@ -37,10 +41,13 @@ const QUIT_REPLY: Duration = Duration::from_secs(3);
 const FORCE_QUIT_AFTER: Duration = Duration::from_secs(8);
 /// 状态推送的间隔。
 const SNAPSHOT_INTERVAL: Duration = Duration::from_millis(250);
+/// 生成一次快照拿着引擎的锁超过这么久就记下来。
+const SLOW_SNAPSHOT: Duration = Duration::from_millis(100);
 
 #[derive(Debug)]
 pub struct AppState {
     engine: Mutex<Engine>,
+    database_history: database::History,
     recorder: Mutex<Option<Recorder>>,
     /// 等界面来取的"打开项目"请求。
     open_request: Mutex<Option<String>>,
@@ -50,9 +57,42 @@ pub struct AppState {
     asking_quit: AtomicBool,
     /// 正在运行的一键安装或登录。
     setup: setup::Setup,
+    /// 取消正在进行的克隆（界面上点了取消）。
+    clone_cancel: AtomicBool,
+    /// 和手机之间的连接，界面加载前在 setup 里建好。
+    link: OnceLock<(duolo_link::Link, Arc<phone::AppHost>)>,
+    /// 系统通知和 Dock 图标上的数字。
+    alerts: alerts::Alerts,
+    /// 各个账号的额度（左下角），按账号缓存。
+    usage: duolo_engine::usage::UsageCache,
+    /// 侧边栏的项目按最近动过的排（设置里选的），否则按拖好的顺序。
+    projects_by_recent: AtomicBool,
 }
 
 impl AppState {
+    fn new(engine: Engine, open_request: Option<String>) -> Self {
+        let settings = duolo_core::Settings::load(&engine.paths().settings_file()).unwrap_or_default();
+        Self {
+            engine: Mutex::new(engine),
+            database_history: Default::default(),
+            recorder: Mutex::new(None),
+            open_request: Mutex::new(open_request),
+            quit_seen: AtomicBool::new(false),
+            asking_quit: AtomicBool::new(false),
+            setup: setup::Setup::default(),
+            clone_cancel: AtomicBool::new(false),
+            link: OnceLock::new(),
+            alerts: alerts::Alerts::new(alerts::NotifyPrefs::from_settings(&settings)),
+            usage: duolo_engine::usage::UsageCache::default(),
+            projects_by_recent: AtomicBool::new(settings.projects_by_recent()),
+        }
+    }
+
+    /// 给界面和手机的快照。
+    fn snapshot(&self, engine: &mut Engine) -> view::Snapshot {
+        view::snapshot(engine, self.projects_by_recent.load(Ordering::Relaxed))
+    }
+
     fn engine(&self) -> MutexGuard<'_, Engine> {
         self.engine.lock().unwrap_or_else(|p| p.into_inner())
     }
@@ -107,6 +147,15 @@ fn main() {
     if std::env::args_os().nth(1).is_some_and(|arg| arg == duolo_core::hook::HOOK_ARG) {
         return duolo_core::hook::run();
     }
+    // Agent 在对话里运行 `duolo` 时也是这个程序（PATH 里的小脚本带上 `__cli`，见 platform::install_cli）：
+    // 当命令行用，什么界面都不开。
+    if std::env::args_os().nth(1).is_some_and(|arg| arg == duolo_cli::CLI_ARG) {
+        platform::attach_console();
+        // 帮助里的用法写成 `duolo`，不写应用程序的名字。
+        let args = std::iter::once("duolo".into()).chain(std::env::args_os().skip(2));
+        let code = duolo_cli::main(args);
+        std::process::exit(i32::from(code != std::process::ExitCode::SUCCESS));
+    }
     #[cfg(unix)]
     shell_env::load();
     let mut engine = match Paths::discover().and_then(Engine::open) {
@@ -114,16 +163,15 @@ fn main() {
         Err(err) => return cannot_start(&err),
     };
     if let Ok(exe) = std::env::current_exe() {
+        let bin = engine.paths().root().join("bin");
+        match platform::install_cli(&bin, &exe) {
+            Ok(()) => engine.set_cli_dir(bin),
+            Err(err) => eprintln!("cannot install the duolo command: {err}"),
+        }
         engine.set_hook_program(exe);
     }
-    let state = AppState {
-        engine: Mutex::new(engine),
-        recorder: Mutex::new(None),
-        open_request: Mutex::new(path_arg(std::env::args().skip(1), None).inspect(|p| eprintln!("open request: {p}"))),
-        quit_seen: AtomicBool::new(false),
-        asking_quit: AtomicBool::new(false),
-        setup: setup::Setup::default(),
-    };
+    let state =
+        AppState::new(engine, path_arg(std::env::args().skip(1), None).inspect(|p| eprintln!("open request: {p}")));
 
     let builder = tauri::Builder::default()
         // 必须最先注册：第二次启动（例如 `duolo <目录>`）时把参数交给已运行的实例。
@@ -135,6 +183,7 @@ fn main() {
             show_main_window(app);
         }))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         // 记住窗口的大小、位置和是否最大化，下次照原样打开（Warp、Orca 都这样）。
         // 不记"是否可见"：macOS 上关窗口只是隐藏，记下来下次启动窗口就出不来了。
         .plugin(
@@ -158,12 +207,23 @@ fn main() {
         });
     let app = builder
         .setup(|app| {
+            if let Err(e) = database::listen(app.handle()) {
+                eprintln!("database listener: {e}");
+            }
             first_launch_size(app);
+            start_link(app.handle());
+            let handle = app.handle().clone();
+            platform::init_notifications(move |task| alerts::open_task(&handle, task));
             spawn_snapshot_loop(app.handle().clone());
+            spawn_automation_loop(app.handle().clone());
             fnkey::start(app.handle().clone());
+            updater::start(app.handle());
             Ok(())
         })
         .on_window_event(|window, event| {
+            if let WindowEvent::Focused(focused) = event {
+                window.app_handle().state::<AppState>().alerts.set_focused(*focused);
+            }
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
                 if cfg!(target_os = "macos") {
@@ -176,35 +236,78 @@ fn main() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            commands::database_drivers,
+            commands::database_list,
+            commands::database_add,
+            commands::database_detect,
+            commands::database_grants,
+            commands::database_default,
+            commands::database_inherit,
+            commands::database_remove,
+            commands::database_run,
+            commands::database_grant,
+            commands::database_history,
             commands::snapshot,
             commands::startup_notices,
             commands::environment,
             commands::take_open_request,
             commands::add_project,
+            commands::move_project,
+            commands::projects_by_recent,
+            commands::set_projects_by_recent,
             commands::create_task,
             commands::agent_plugins,
             commands::agent_defaults,
+            commands::set_default_reviewer,
+            commands::set_default_surface,
+            commands::app_info,
+            commands::check_updates,
+            commands::pending_update,
+            commands::install_update,
+            commands::auto_check_updates,
+            commands::set_auto_check_updates,
             commands::task_events,
             commands::execute,
             commands::rename_task,
             commands::branches,
+            commands::github_issues,
+            commands::github_issue,
             commands::discover_repos,
             commands::clone_project,
+            commands::cancel_clone,
             commands::projects_home,
             commands::create_project_folder,
             commands::project_repos,
             commands::add_repo,
+            commands::set_project_setup,
+            commands::setup_preview,
             commands::suggest_branch,
             commands::rename_branch,
             commands::name_task,
             commands::close_task,
+            commands::remove_project,
+            commands::save_automation,
+            commands::remove_automation,
+            commands::set_automation_enabled,
+            commands::run_automation,
+            commands::preview_schedule,
             commands::start_agent,
             commands::start_reviewer,
             commands::switch_writer,
+            commands::fork_task,
+            commands::open_shell,
+            commands::close_shell,
             commands::set_surface,
+            commands::set_task_permission,
+            commands::launch_settings,
+            commands::set_launch_settings,
             commands::set_reviewer,
             commands::start_review,
             commands::cancel_review,
+            commands::decide_finding,
+            commands::open_bot,
+            commands::approve_plan,
+            commands::discard_plan,
             commands::attach,
             commands::write,
             commands::newline,
@@ -215,9 +318,30 @@ fn main() {
             setup::setup_resize,
             setup::setup_stop,
             setup::setup_signed_in,
+            commands::agent_accounts,
+            commands::choose_account,
+            commands::remove_account,
+            commands::auto_switch_account,
+            commands::set_auto_switch_account,
+            commands::account_usage,
+            commands::agent_usage,
             commands::diff_stat,
+            commands::task_changes,
+            commands::file_diff,
+            commands::send_comments,
+            commands::merge_task,
+            commands::pr_target,
+            commands::create_pr,
             commands::reveal,
             commands::open_terminal,
+            commands::open_url,
+            commands::link_status,
+            commands::link_phones,
+            commands::link_localhost,
+            commands::set_link_localhost,
+            commands::link_pair,
+            commands::link_unpair,
+            commands::clipboard_paths,
             commands::voice_start,
             commands::voice_cancel,
             commands::voice_status,
@@ -234,8 +358,17 @@ fn main() {
             commands::system_languages,
             commands::set_language,
             commands::apply_locale,
+            commands::notification_settings,
+            commands::set_notification_settings,
+            commands::set_viewing,
         ])
-        .build(context())
+        .build({
+            let context = context();
+            // 要在建窗口之前：窗口一建好，WebKit 就在新位置开始存东西了。
+            #[cfg(target_os = "macos")]
+            platform::migrate_bundle_id(&context.config().identifier);
+            context
+        })
         .expect("cannot start Duolo");
 
     app.run(|app, event| match event {
@@ -334,7 +467,7 @@ fn force_quit(app: AppHandle) {
     });
 }
 
-fn show_main_window(app: &AppHandle) {
+pub(crate) fn show_main_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
         let _ = window.unminimize();
@@ -342,22 +475,70 @@ fn show_main_window(app: &AppHandle) {
     }
 }
 
-/// 后台定时生成状态快照，变化时推送给界面。
+/// 连上服务器，等手机来配对、收发（见 `duolo_link`）。没配置服务器时什么也不做。
+fn start_link(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let (paths, server) = {
+        let engine = state.engine();
+        (engine.paths().clone(), engine.config().server.clone())
+    };
+    let settings = duolo_core::Settings::load(&paths.settings_file()).unwrap_or_default();
+    let host = Arc::new(phone::AppHost::new(app.clone(), &settings));
+    let options =
+        duolo_link::Options { paths, server, name: platform::device_name(), platform: platform::PLATFORM.into() };
+    let link = duolo_link::Link::start(options, host.clone());
+    let _ = state.link.set((link, host));
+}
+
+/// 后台定时生成状态快照，变化时推送给界面；有在线的手机时也推给它们。
 fn spawn_snapshot_loop(app: AppHandle) {
     thread::spawn(move || {
         let mut last = None;
+        let mut live_at = std::time::Instant::now() - std::time::Duration::from_secs(60);
         loop {
             let state = app.state::<AppState>();
-            let (snapshot, events) = {
+            let link = state.link.get();
+            let held = std::time::Instant::now();
+            let (snapshot, events, overview, due, pushes) = {
                 let mut engine = state.engine();
                 // `duolo new`、终端界面可能刚改过任务。
                 engine.sync();
                 engine.retry_failed_resumes();
                 engine.poll_reviews();
+                // 命令行、调度 bot 发给任务的话（`duolo send`、批准的方案）。
+                engine.deliver_inbox();
                 let events = engine.poll_events();
-                (view::snapshot(&mut engine), events)
+                let snapshot = state.snapshot(&mut engine);
+                let overview = link
+                    .filter(|(link, _)| link.wants_updates())
+                    .map(|(_, host)| host.overview(&mut engine, &snapshot));
+                // 任务在等你、做完了（规则见 `duolo_engine::notify`）：电脑上弹系统通知，手机上推送。
+                let due = state.alerts.observe(&snapshot);
+                let pushes = match link {
+                    Some((link, _)) if !due.is_empty() && link.has_phones() => {
+                        phone::notices(&mut engine, &snapshot, &due)
+                    }
+                    _ => Vec::new(),
+                };
+                (snapshot, events, overview, due, pushes)
             };
-            // 任务的事件流（对话、工具调用、状态、等你选……），以后手机端也用它。
+            // 各任务的实时状态写给命令行（调度 bot 的 `duolo status`）。
+            if live_at.elapsed().as_millis() as u64 >= duolo_engine::dispatch::LIVE_EVERY_MS {
+                live_at = std::time::Instant::now();
+                write_live(&state, &snapshot);
+            }
+            // 拿着锁的这段挡住所有按键和手机命令，太久时记一笔，方便找界面、手机变慢的原因。
+            if held.elapsed() > SLOW_SNAPSHOT {
+                eprintln!("snapshot: held the engine for {:?}", held.elapsed());
+            }
+            state.alerts.show(&app, &snapshot, &due);
+            if let Some((link, _)) = link {
+                link.notify(pushes);
+            }
+            // 任务的事件流（对话、工具调用、状态、等你选……），手机端也用它。
+            if let (Some((link, _)), Some(overview)) = (link, overview) {
+                link.publish(overview, &events);
+            }
             if !events.is_empty() {
                 let _ = app.emit("task-events", &events);
             }
@@ -367,6 +548,27 @@ fn spawn_snapshot_loop(app: AppHandle) {
             }
             thread::sleep(SNAPSHOT_INTERVAL);
         }
+    });
+}
+
+/// 把快照里各任务的状态写进实时状态文件，见 `duolo_engine::dispatch::write_live`。
+fn write_live(state: &AppState, snapshot: &view::Snapshot) {
+    let paths = state.engine().paths().clone();
+    let tasks = snapshot.projects.iter().flat_map(|p| &p.tasks).map(|task| {
+        let live = duolo_engine::dispatch::LiveTask { state: task.state, reviewing: task.reviewing_since.is_some() };
+        (duolo_core::TaskId(task.id), live)
+    });
+    if let Err(err) = duolo_engine::dispatch::write_live(&paths, tasks) {
+        eprintln!("live: {err:#}");
+    }
+}
+
+/// 后台定时检查定时任务，到点的建任务、启动 Agent（见 `duolo_engine::automation`）。
+/// 和快照分开：建任务要几秒，不能拖慢 250ms 一次的快照。
+fn spawn_automation_loop(app: AppHandle) {
+    thread::spawn(move || loop {
+        duolo_engine::automation::run_due(&app.state::<AppState>().engine);
+        thread::sleep(duolo_engine::automation::CHECK_EVERY);
     });
 }
 

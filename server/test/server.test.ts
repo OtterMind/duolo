@@ -9,8 +9,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import WebSocket from "ws";
 
 import { authOptions, createAuth } from "../src/auth.js";
-import { buildApp } from "../src/app.js";
-import { loadConfig } from "../src/config.js";
+import { buildApp, redactUrl } from "../src/app.js";
+import { loadConfig, type Config } from "../src/config.js";
 import { migrate } from "../src/db.js";
 import { MemoryMailer } from "../src/mailer.js";
 
@@ -20,6 +20,10 @@ const dbName = `duolo_test_${randomUUID().replace(/-/g, "").slice(0, 12)}`;
 
 let base = "";
 let wsBase = "";
+/** 同一个数据库上的第二个实例（主备切换时设备会分别连在两台上）。 */
+let wsOther = "";
+/** 再起一个实例（测完关掉），返回它的 WebSocket 地址。 */
+let startInstance: (overrides?: Partial<Config>) => Promise<{ ws: string; close: () => Promise<void> }>;
 const mailer = new MemoryMailer();
 let close: () => Promise<void>;
 
@@ -38,7 +42,16 @@ beforeAll(async () => {
   const { port } = app.server.address() as AddressInfo;
   base = `http://127.0.0.1:${port}`;
   wsBase = `ws://127.0.0.1:${port}`;
+  startInstance = async (overrides = {}) => {
+    const extra = await buildApp({ config: { ...config, ...overrides }, pool, auth: createAuth(config, pool, mailer) });
+    await extra.listen({ port: 0, host: "127.0.0.1" });
+    return { ws: `ws://127.0.0.1:${(extra.server.address() as AddressInfo).port}`, close: () => extra.close() };
+  };
+  const other = await buildApp({ config, pool, auth: createAuth(config, pool, mailer) });
+  await other.listen({ port: 0, host: "127.0.0.1" });
+  wsOther = `ws://127.0.0.1:${(other.server.address() as AddressInfo).port}`;
   close = async () => {
+    await other.close();
     await app.close();
     await pool.end();
     const admin = new pg.Client({ connectionString: ADMIN_URL });
@@ -80,8 +93,10 @@ class Client {
   readonly received: Record<string, unknown>[] = [];
   readonly socket: WebSocket;
   closed: number | null = null;
-  constructor(token: string) {
-    this.socket = new WebSocket(`${wsBase}/v1/connect`, { headers: { authorization: `Bearer ${token}` } });
+  constructor(token: string, server = wsBase, early?: object, autoPong = true) {
+    this.socket = new WebSocket(`${server}/v1/connect`, { headers: { authorization: `Bearer ${token}` }, autoPong });
+    // 连上就发，不等 hello（服务器还在验证身份）。
+    if (early) this.socket.on("open", () => this.send(early));
     this.socket.on("message", (data) => this.received.push(JSON.parse(data.toString())));
     this.socket.on("close", (code) => (this.closed = code));
   }
@@ -175,6 +190,47 @@ describe("Duolo server", () => {
     await mac.closeAndWait();
   });
 
+  it("drops connections that stop answering pings and reports them offline", async () => {
+    const instance = await startInstance({ heartbeatMs: 100 });
+    const mac = new Client(macToken, instance.ws);
+    await mac.waitFor((m) => m.type === "hello", "mac hello");
+    // 网络悄悄断了的手机：连接还在，但不再回应 ping。
+    const phone = new Client(phoneToken, instance.ws, undefined, false);
+    await phone.waitFor((m) => m.type === "hello", "phone hello");
+    await mac.waitFor((m) => m.type === "presence" && m.online === true, "phone online");
+    await mac.waitFor((m) => m.type === "presence" && m.online === false, "phone offline");
+    expect(phone.closed).not.toBeNull();
+    // 正常回应 ping 的一直连着。
+    expect(mac.closed).toBeNull();
+    await mac.closeAndWait();
+    await instance.close();
+  });
+
+  it("relays transient messages only to online devices and never stores them", async () => {
+    const mac = new Client(macToken);
+    await mac.waitFor((m) => m.type === "hello", "mac hello");
+    mac.send({ type: "send", to: phoneId, id: "t1", body: "page", transient: true });
+    await mac.waitFor((m) => m.type === "error" && m.code === "offline" && m.id === "t1", "offline");
+
+    const phone = new Client(phoneToken);
+    await phone.waitFor((m) => m.type === "hello", "phone hello");
+    await mac.waitFor((m) => m.type === "presence" && m.online === true, "phone online");
+    expect(phone.received.some((m) => m.id === "t1")).toBe(false);
+    mac.send({ type: "send", to: phoneId, id: "t2", body: "page", transient: true });
+    const got = await phone.waitFor((m) => m.type === "message" && m.id === "t2", "transient message");
+    expect(got).toMatchObject({ from: macId, body: "page", transient: true });
+    expect(mac.received.some((m) => m.type === "sent" && m.id === "t2")).toBe(false);
+
+    // 没确认也不补发：重新连上后收不到。
+    await phone.closeAndWait();
+    const back = new Client(phoneToken);
+    await back.waitFor((m) => m.type === "hello", "phone hello again");
+    await new Promise((r) => setTimeout(r, 200));
+    expect(back.received.some((m) => m.id === "t2")).toBe(false);
+    await back.closeAndWait();
+    await mac.closeAndWait();
+  });
+
   it("lets Windows and Linux desktops pair too, but not phones", async () => {
     const denied = await call("/v1/pairings", { token: phoneToken, method: "POST" });
     expect(denied).toEqual({ status: 403, json: { error: "desktopOnly" } });
@@ -194,6 +250,125 @@ describe("Duolo server", () => {
     eve.send({ type: "send", to: phoneId, id: "x", body: "hi" });
     await eve.waitFor((m) => m.type === "error" && m.code === "unknownDevice", "rejected");
     await eve.closeAndWait();
+  });
+
+  it("keeps messages sent right after connecting, before the server has checked who it is", async () => {
+    const mac = new Client(macToken, wsBase, { type: "send", to: phoneId, id: "early-1", body: "early" });
+    await mac.waitFor((m) => m.type === "sent" && m.id === "early-1", "sent");
+    const phone = new Client(phoneToken, wsBase, { type: "ping" });
+    await phone.waitFor((m) => m.type === "pong", "pong");
+    await phone.waitFor((m) => m.type === "message" && m.id === "early-1", "early message");
+    phone.send({ type: "ack", ids: ["early-1"] });
+    await phone.closeAndWait();
+    await mac.closeAndWait();
+  });
+
+  it("relays between devices connected to different instances", async () => {
+    const mac = new Client(macToken, wsBase);
+    await mac.waitFor((m) => m.type === "hello", "mac hello");
+    const phone = new Client(phoneToken, wsOther);
+    await phone.waitFor((m) => m.type === "hello", "phone hello");
+    await mac.waitFor((m) => m.type === "presence" && m.device === phoneId && m.online === true, "phone online elsewhere");
+    mac.send({ type: "send", to: phoneId, id: "x1", body: "across" });
+    const got = await phone.waitFor((m) => m.type === "message" && m.id === "x1", "message across instances");
+    expect(got).toMatchObject({ from: macId, body: "across" });
+    phone.send({ type: "ack", ids: ["x1"] });
+
+    // 手机换到另一台实例上：旧连接断开，但不算离线。
+    const moved = new Client(phoneToken, wsBase);
+    await moved.waitFor((m) => m.type === "hello", "phone hello again");
+    for (let i = 0; i < 100 && phone.closed === null; i++) await new Promise((r) => setTimeout(r, 20));
+    expect(phone.closed).toBe(4000);
+    await new Promise((r) => setTimeout(r, 200));
+    const last = mac.received.filter((m) => m.type === "presence" && m.device === phoneId).at(-1);
+    expect(last).toMatchObject({ online: true });
+    await moved.closeAndWait();
+    await mac.closeAndWait();
+  });
+
+  it("passes transient messages to a device on another instance, even one that started later", async () => {
+    const mac = new Client(macToken, wsBase);
+    await mac.waitFor((m) => m.type === "hello", "mac hello");
+    const phone = new Client(phoneToken, wsOther);
+    await phone.waitFor((m) => m.type === "hello", "phone hello");
+    await mac.waitFor((m) => m.type === "presence" && m.device === phoneId && m.online === true, "phone online elsewhere");
+    mac.send({ type: "send", to: phoneId, id: "tx1", body: "page", transient: true });
+    const got = await phone.waitFor((m) => m.type === "message" && m.id === "tx1", "transient across instances");
+    expect(got).toMatchObject({ from: macId, body: "page", transient: true });
+    await phone.closeAndWait();
+
+    // 新起的实例不知道之前连上的电脑：开始监听时点名，电脑那台重新报一遍。
+    const late = await startInstance();
+    await new Promise((r) => setTimeout(r, 500));
+    const moved = new Client(phoneToken, late.ws);
+    await moved.waitFor((m) => m.type === "hello", "phone hello on the new instance");
+    moved.send({ type: "send", to: macId, id: "tx2", body: "request", transient: true });
+    const request = await mac.waitFor((m) => m.type === "message" && m.id === "tx2", "transient to the computer");
+    expect(request).toMatchObject({ from: phoneId, transient: true });
+    expect(moved.received.some((m) => m.type === "error" && m.id === "tx2")).toBe(false);
+    await moved.closeAndWait();
+    await late.close();
+    await mac.closeAndWait();
+  });
+
+  it("delivers a long backlog in batches as they are acknowledged", async () => {
+    const mac = new Client(macToken);
+    await mac.waitFor((m) => m.type === "hello", "mac hello");
+    const total = 620;
+    for (let i = 0; i < total; i++) mac.send({ type: "send", to: phoneId, id: `b${i}`, body: "x" });
+    await mac.waitFor((m) => m.type === "sent" && m.id === `b${total - 1}`, "all stored");
+    const phone = new Client(phoneToken);
+    const seen = new Set<string>();
+    for (let round = 0; round < 50 && seen.size < total; round++) {
+      await new Promise((r) => setTimeout(r, 50));
+      const fresh = phone.received.filter((m) => m.type === "message" && !seen.has(m.id as string)).map((m) => m.id as string);
+      fresh.forEach((id) => seen.add(id));
+      if (fresh.length) phone.send({ type: "ack", ids: fresh });
+    }
+    expect(seen.size).toBe(total);
+    await phone.closeAndWait();
+    await mac.closeAndWait();
+  });
+
+  it("refuses to store more once a device's mailbox is full", async () => {
+    const db = new pg.Client({ connectionString: ADMIN_URL.replace(/\/[^/]*$/, `/${dbName}`) });
+    await db.connect();
+    await db.query(
+      "insert into mailbox (to_device, id, from_device, body) select $1, 'fill-' || n, $2, 'x' from generate_series(1, 10000) n",
+      [phoneId, macId],
+    );
+    const mac = new Client(macToken);
+    await mac.waitFor((m) => m.type === "hello", "mac hello");
+    mac.send({ type: "send", to: phoneId, id: "over", body: "x" });
+    await mac.waitFor((m) => m.type === "error" && m.code === "mailboxFull" && m.id === "over", "mailbox full");
+    await db.query("delete from mailbox where to_device = $1", [phoneId]);
+    mac.send({ type: "send", to: phoneId, id: "room", body: "x" });
+    await mac.waitFor((m) => m.type === "sent" && m.id === "room", "stored again");
+    await db.query("delete from mailbox where to_device = $1", [phoneId]);
+    await db.end();
+    await mac.closeAndWait();
+  });
+
+  it("does not let a phone act as a computer or unlink the computer", async () => {
+    // 平台登记以后改不了：手机重新登记成电脑，也生成不了配对码。
+    await call("/v1/devices", { token: phoneToken, body: { name: "iPhone", platform: "mac", publicKey: key("p") } });
+    const pairing = await call("/v1/pairings", { token: phoneToken, method: "POST" });
+    expect(pairing).toEqual({ status: 403, json: { error: "desktopOnly" } });
+    const unlink = await call(`/v1/devices/${macId}`, { token: phoneToken, method: "DELETE" });
+    expect(unlink).toEqual({ status: 403, json: { error: "desktopOnly" } });
+  });
+
+  it("limits how often pairing codes can be guessed", async () => {
+    const guess = () =>
+      call("/v1/pairings/claim", { body: { code: "AAAAAAAA", device: { name: "x", platform: "ios", publicKey: key("g") } } });
+    let last = await guess();
+    for (let i = 0; i < 40 && last.status !== 429; i++) last = await guess();
+    expect(last).toEqual({ status: 429, json: { error: "rateLimited" } });
+  });
+
+  it("keeps tokens out of the logs", () => {
+    expect(redactUrl("/v1/connect?token=secret&x=1")).toBe("/v1/connect?token=[redacted]&x=1");
+    expect(redactUrl("/v1/voice?a=1&TOKEN=s")).toBe("/v1/voice?a=1&TOKEN=[redacted]");
   });
 
   it("unlinking a device signs it out and disconnects it", async () => {

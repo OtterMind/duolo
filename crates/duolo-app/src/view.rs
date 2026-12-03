@@ -1,15 +1,32 @@
 //! 发给界面的数据。界面只读这些结构，不直接接触领域模型，以后手机端和网页端沿用同一份格式。
 
 use duolo_core::wire::{ReviewFacts, TaskState};
-use duolo_core::{AgentRole, State, Surface, Task, Verdict};
+use std::collections::BTreeMap;
+
+use duolo_core::{
+    AgentRole, Automation, Decision, Finding, IssueRef, Permission, Review, RunOutcome, RunTrigger, Settings, Severity,
+    State, Surface, Task, Verdict,
+};
+use duolo_engine::issues::{Issue, IssueSummary};
 use duolo_engine::{AgentStatus, Check, CheckKind, DiffStat, Draft, Engine, Plugin};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// 侧边栏和首页需要的全部状态。后台定时生成，内容变化时推送给界面。
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
     pub projects: Vec<ProjectView>,
+    /// 项目按你最近动过的排（设置里选的）；否则按拖好的顺序，侧边栏可以拖动。
+    pub projects_by_recent: bool,
+    /// 所有定时任务（"定时任务"页面），按建的先后。
+    pub automations: Vec<AutomationView>,
+    /// 专门放"不针对哪个项目"的定时任务的项目，界面把它的定时任务显示为"不指定项目"。
+    pub automations_project: Option<String>,
+    /// 调度 bot 的任务（还没打开过调度时为 null）和它所在的项目：这个项目不在侧边栏的项目列表里，bot 置顶。
+    pub bot: Option<u64>,
+    pub bot_project: Option<String>,
+    /// bot 拆出来的方案，按提出的先后。
+    pub plans: Vec<PlanView>,
     pub running: usize,
     pub needs_input: usize,
 }
@@ -20,7 +37,49 @@ pub struct ProjectView {
     pub id: String,
     pub name: String,
     pub root: String,
+    /// 新任务的初始化命令；没设时为 None。
+    pub setup: Option<String>,
     pub tasks: Vec<TaskView>,
+}
+
+/// 定时任务。
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AutomationView {
+    pub id: u64,
+    pub name: String,
+    /// 在哪个项目。
+    pub project: String,
+    /// 发进这个任务接着对话；为 None 时每次在项目里新建任务。
+    pub task: Option<u64>,
+    pub prompt: String,
+    /// 写代码的 Agent（插件 id）；用默认的时为 None。
+    pub agent: Option<String>,
+    pub base: Option<String>,
+    pub cron: String,
+    pub enabled: bool,
+    /// 下一次（Unix 秒）。
+    pub next_run_at: Option<u64>,
+    /// 已经要求立即运行、还没执行。
+    pub run_requested: bool,
+    /// 最近的执行，新的在前。
+    pub runs: Vec<RunView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunView {
+    pub scheduled_for: u64,
+    pub at: u64,
+    pub manual: bool,
+    /// `starting`、`started`、`skipped` 或 `failed`。
+    pub outcome: &'static str,
+    /// 建的任务（`started`）。
+    pub task: Option<u64>,
+    /// 跳过的原因（`automation.skip.<code>`）或失败的错误码（`error.<code>`）。
+    pub code: Option<String>,
+    /// 失败时填进错误文案的参数。
+    pub params: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -43,10 +102,77 @@ pub struct TaskView {
     /// 正在后台审阅时的开始时间（Unix 秒）。
     pub reviewing_since: Option<u64>,
     pub review: Option<ReviewView>,
+    /// 之前几轮的审阅，新的在前。
+    pub earlier_reviews: Vec<ReviewView>,
     /// 列表上显示的状态（写代码的 Agent 和审阅合在一起），和手机端同一套规则。
     pub state: TaskState,
     /// 换回来时能接着原来会话的 Agent（插件 id）。
     pub resumable: Vec<String>,
+    /// 从哪个任务分出来的。
+    pub forked_from: Option<u64>,
+    /// 由哪个定时任务自动建的。
+    pub automation: Option<u64>,
+    /// 从哪个 GitHub issue 建的。
+    pub issue: Option<IssueView>,
+    /// 这个任务自己选的权限；没选过时为 null，按设置（界面按 [`LaunchSettingsView`] 算出来）。
+    pub permission: Option<Permission>,
+    /// 直接在项目文件夹里运行（没有用 git）：没有分支，看改动、审阅、合并、分出新任务都用不了。
+    pub in_place: bool,
+    /// Agent 能用的数据库连接有几个（只读或可读写）。
+    pub databases: usize,
+    /// 最近一次记下的改动统计（事件摘要里的，不现跑 git）；还没改过时为 null。侧边栏每行的第二行用。
+    pub diff: Option<DiffView>,
+    /// 调度 bot 按哪份方案建的。
+    pub plan: Option<u64>,
+    /// 最后一句对话（事件摘要里的）。调度 bot 那一行的第二行用。
+    pub last: String,
+    /// 在等你选的提示（列表状态是"等你"时才有）：和 bot 的对话里直接回答。
+    pub waiting: Option<WaitingView>,
+}
+
+/// 写代码的 Agent 在等你选：提示的事件编号（回答时带上）、问题、说明和选项。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WaitingView {
+    pub seq: u64,
+    pub question: String,
+    pub detail: String,
+    pub options: Vec<String>,
+}
+
+/// 调度 bot 拆出来的方案。
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanView {
+    pub id: u64,
+    pub title: String,
+    /// Unix 毫秒，界面按它把方案插进和 bot 的对话。
+    pub created_at: u64,
+    pub items: Vec<PlanItemView>,
+    pub agreement: Option<String>,
+    pub conflicts: Vec<String>,
+    /// `proposed`（等你批准）、`approved`、`discarded`。
+    pub status: duolo_core::PlanStatus,
+    pub decided_at: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanItemView {
+    pub title: String,
+    pub prompt: String,
+    /// 新建任务的项目名；接着做已有任务时是那个任务的项目。
+    pub project: Option<String>,
+    /// 接着做的已有任务。
+    pub task: Option<u64>,
+    /// 谁写、谁审，没指定的是默认。
+    pub writer: ReviewerView,
+    pub reviewer: ReviewerView,
+    pub review: bool,
+    pub review_note: Option<String>,
+    pub files: Vec<String>,
+    /// 批准后建好（或接着做）的任务。
+    pub created: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -67,6 +193,37 @@ pub struct ReviewView {
     pub issues: u32,
     pub summary: String,
     pub output: String,
+    /// 第几轮，从 1 开始。
+    pub round: u32,
+    /// 谁审的；旧数据里没有时为 null。
+    pub reviewer: Option<ReviewerView>,
+    /// 为什么审（调度或命令行发起时说明的）。
+    pub reason: Option<String>,
+    /// 逐条问题；结论没照格式写时为空，只显示整段结论。
+    pub findings: Vec<FindingView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FindingView {
+    pub id: u32,
+    /// `critical`、`suggestion` 或 `style`。
+    pub severity: &'static str,
+    pub location: Option<String>,
+    pub text: String,
+    pub reply: Option<FindingReplyView>,
+    /// `accepted`（同意不改）、`must_fix`（还是要改）；没决定过时为 null。
+    pub decision: Option<&'static str>,
+    /// 还要处理：没改、也没有被同意不改。
+    pub open: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FindingReplyView {
+    pub fixed: bool,
+    pub note: String,
+    pub at: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -87,6 +244,10 @@ pub struct AgentView {
     pub draft: Option<DraftView>,
     /// 聊天模式下出错的原因（Agent 自己说的，不翻译）。
     pub error: Option<String>,
+    /// 运行项目初始化命令的终端。
+    pub setup: bool,
+    /// 初始化命令还没运行（界面打开任务时打开终端面板，一挂上就运行）。
+    pub setup_pending: bool,
 }
 
 /// 聊天模式下 Agent 正在做的事，还没记成事件。
@@ -111,6 +272,8 @@ impl From<Draft> for DraftView {
 pub enum Role {
     Writer,
     Reviewer,
+    /// 任务里另开的终端。
+    Shell,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -151,6 +314,12 @@ pub struct PluginView {
     pub reviews: bool,
     /// 能不能在聊天模式下运行。
     pub chat: bool,
+    /// 能不能用多个账号。
+    pub accounts: bool,
+    /// 在终端里能选的权限。
+    pub permissions: Vec<Permission>,
+    /// 聊天模式下能选的权限。
+    pub chat_permissions: Vec<Permission>,
 }
 
 impl From<&Plugin> for PluginView {
@@ -162,6 +331,32 @@ impl From<&Plugin> for PluginView {
             color: plugin.icon_color().map(Into::into),
             reviews: plugin.review().is_some(),
             chat: plugin.chat().is_some(),
+            accounts: plugin.account_env().is_some(),
+            permissions: plugin.permissions(),
+            chat_permissions: duolo_engine::chat_permissions(plugin),
+        }
+    }
+}
+
+/// 设置里的权限，和每种 Agent（插件 id）多带的参数、环境变量。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LaunchSettingsView {
+    /// 所有 Agent 的权限（没设置过时是都不问）。
+    pub permission: Permission,
+    pub agent_permissions: BTreeMap<String, Permission>,
+    /// 照用户写的原样。
+    pub agent_args: BTreeMap<String, String>,
+    pub agent_env: BTreeMap<String, BTreeMap<String, String>>,
+}
+
+impl From<Settings> for LaunchSettingsView {
+    fn from(s: Settings) -> Self {
+        Self {
+            permission: s.permission(),
+            agent_permissions: s.agent_permissions,
+            agent_args: s.agent_args,
+            agent_env: s.agent_env,
         }
     }
 }
@@ -190,6 +385,8 @@ pub struct CheckView {
     pub can_install: bool,
     pub can_update: bool,
     pub can_sign_in: bool,
+    /// 装了的能一键升级（不管旧不旧），有新版本时用。
+    pub updatable: bool,
 }
 
 impl From<Check> for CheckView {
@@ -213,11 +410,12 @@ impl From<Check> for CheckView {
             can_install: check.can_install,
             can_update: check.can_update,
             can_sign_in: check.can_sign_in,
+            updatable: check.updatable,
         }
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DiffView {
     pub files: u32,
@@ -231,26 +429,193 @@ impl From<DiffStat> for DiffView {
     }
 }
 
-pub fn snapshot(engine: &mut Engine) -> Snapshot {
+/// 任务来源的 GitHub issue（任务页顶栏的链接）；新建任务时界面也用它交回选中的 issue。
+#[derive(Debug, Clone, PartialEq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IssueView {
+    pub number: u64,
+    pub url: String,
+    pub title: String,
+}
+
+impl From<&IssueRef> for IssueView {
+    fn from(issue: &IssueRef) -> Self {
+        Self { number: issue.number, url: issue.url.clone(), title: issue.title.clone() }
+    }
+}
+
+impl From<IssueView> for IssueRef {
+    fn from(issue: IssueView) -> Self {
+        Self { number: issue.number, url: issue.url, title: issue.title }
+    }
+}
+
+/// 新建任务面板里列出的 issue。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IssueSummaryView {
+    pub number: u64,
+    pub title: String,
+    pub url: String,
+    pub author: String,
+    pub labels: Vec<String>,
+    /// ISO 8601。
+    pub updated_at: String,
+}
+
+impl From<IssueSummary> for IssueSummaryView {
+    fn from(s: IssueSummary) -> Self {
+        Self {
+            number: s.number,
+            title: s.title,
+            url: s.url,
+            author: s.author,
+            labels: s.labels,
+            updated_at: s.updated_at,
+        }
+    }
+}
+
+/// 选中的 issue：拼好的需求和分支名里 issue 的那一段，界面填进输入框。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IssueDraftView {
+    pub issue: IssueView,
+    pub prompt: String,
+    /// 例如 `issue-123-fix-login`，新分支是 `duolo/<任务编号>-<它>`。
+    pub branch_label: String,
+}
+
+impl From<Issue> for IssueDraftView {
+    fn from(issue: Issue) -> Self {
+        let reference = issue.reference();
+        Self {
+            branch_label: duolo_engine::issues::branch_label(&reference),
+            prompt: issue.prompt(),
+            issue: (&reference).into(),
+        }
+    }
+}
+
+/// `by_recent`：项目按你最近动过的排，否则按你拖好的顺序（`State::projects` 的顺序）。
+pub fn snapshot(engine: &mut Engine, by_recent: bool) -> Snapshot {
     let state: State = engine.state().clone();
     let closing: Vec<_> = state.tasks.iter().map(|t| t.id).filter(|id| engine.is_closing(*id)).collect();
     let projects = state
         .projects
         .iter()
-        .map(|project| ProjectView {
-            id: project.id.0.clone(),
-            name: project.name.clone(),
-            root: project.root.display().to_string(),
+        .map(|project| {
             // 正在关闭的任务先不显示（停 Agent、保存改动要几秒）；没关成会再出现。
-            tasks: state
+            let tasks: Vec<_> = state
                 .tasks_of(&project.id)
                 .filter(|task| !closing.contains(&task.id))
-                .map(|task| task_view(engine, task, &project.root))
-                .collect(),
+                .map(|task| (engine.touched_at(task.id), task_view(engine, task, &project.root)))
+                .collect();
+            let latest = tasks.iter().map(|(at, _)| *at).max();
+            let view = ProjectView {
+                id: project.id.0.clone(),
+                name: project.name.clone(),
+                root: project.root.display().to_string(),
+                setup: project.setup.clone(),
+                tasks: by_touch(tasks),
+            };
+            (latest, view)
         })
         .collect();
+    let projects = if by_recent { projects_by_touch(projects) } else { projects.into_iter().map(|(_, p)| p).collect() };
     let summary = engine.summary();
-    Snapshot { projects, running: summary.running, needs_input: summary.needs_input }
+    Snapshot {
+        projects,
+        projects_by_recent: by_recent,
+        automations: state.automations.iter().map(automation_view).collect(),
+        automations_project: state.automations_project.clone().map(|p| p.0),
+        bot: state.bot.filter(|id| state.task(*id).is_some()).map(|id| id.0),
+        bot_project: state.bot_project.clone().map(|p| p.0),
+        plans: state.plans.iter().map(|plan| plan_view(engine, &state, plan)).collect(),
+        running: summary.running,
+        needs_input: summary.needs_input,
+    }
+}
+
+fn plan_view(engine: &Engine, state: &State, plan: &duolo_core::Plan) -> PlanView {
+    let agent = |kind: &duolo_core::AgentKind| ReviewerView { kind: kind.0.clone(), name: engine.agents().name(kind) };
+    let config = engine.config();
+    PlanView {
+        id: plan.id,
+        title: plan.title.clone(),
+        created_at: plan.created_at,
+        items: plan
+            .items
+            .iter()
+            .map(|item| {
+                let project =
+                    item.project.clone().or_else(|| item.task.and_then(|t| state.task(t)).map(|t| t.project.clone()));
+                PlanItemView {
+                    title: item.title.clone(),
+                    prompt: item.prompt.clone(),
+                    project: project.and_then(|p| state.project(&p).map(|p| p.name.clone())),
+                    task: item.task.map(|t| t.0),
+                    writer: agent(item.writer.as_ref().unwrap_or(&config.writer)),
+                    reviewer: agent(item.reviewer.as_ref().unwrap_or(&config.reviewer)),
+                    review: item.review,
+                    review_note: item.review_note.clone(),
+                    files: item.files.clone(),
+                    created: item.created.map(|t| t.0),
+                }
+            })
+            .collect(),
+        agreement: plan.agreement.clone(),
+        conflicts: plan.conflicts.clone(),
+        status: plan.status,
+        decided_at: plan.decided_at,
+    }
+}
+
+/// 项目里的任务：要你处理的、进行中的、做完的；同一组里你最近动过的（`at`，Unix 毫秒）在前，一样时编号大的在前。
+/// 不按 Agent 的动静排，免得两个任务同时在做时来回换位置（手机列表看的是谁有更新，见 mobile/contract/behavior.json）。
+fn by_touch(mut tasks: Vec<(u64, TaskView)>) -> Vec<TaskView> {
+    tasks.sort_by(|(a_at, a), (b_at, b)| {
+        a.state.group().cmp(&b.state.group()).then(b_at.cmp(a_at)).then(b.id.cmp(&a.id))
+    });
+    tasks.into_iter().map(|(_, task)| task).collect()
+}
+
+/// 项目按里面你最近动过的任务排，新的在前；没有任务的排在后面，保持原来的顺序。
+fn projects_by_touch(mut projects: Vec<(Option<u64>, ProjectView)>) -> Vec<ProjectView> {
+    projects.sort_by(|(a, _), (b, _)| b.cmp(a));
+    projects.into_iter().map(|(_, project)| project).collect()
+}
+
+fn automation_view(automation: &Automation) -> AutomationView {
+    let runs = automation
+        .runs
+        .iter()
+        .rev()
+        .map(|run| {
+            let (outcome, task, code, params) = match &run.outcome {
+                RunOutcome::Starting => ("starting", None, None, Default::default()),
+                RunOutcome::Started { task } => ("started", Some(task.0), None, Default::default()),
+                RunOutcome::Skipped { reason } => ("skipped", None, Some(reason.clone()), Default::default()),
+                RunOutcome::Failed { error, params } => ("failed", None, Some(error.clone()), params.clone()),
+            };
+            let manual = run.trigger == RunTrigger::Manual;
+            RunView { scheduled_for: run.scheduled_for, at: run.at, manual, outcome, task, code, params }
+        })
+        .collect();
+    AutomationView {
+        id: automation.id.0,
+        name: automation.name.clone(),
+        project: automation.project.0.clone(),
+        task: automation.task.map(|t| t.0),
+        prompt: automation.prompt.clone(),
+        agent: automation.agent.as_ref().map(|a| a.0.clone()),
+        base: automation.base.clone(),
+        cron: automation.cron.clone(),
+        enabled: automation.enabled,
+        next_run_at: automation.enabled.then_some(automation.next_run_at).flatten(),
+        run_requested: automation.run_requested,
+        runs,
+    }
 }
 
 fn task_view(engine: &mut Engine, task: &Task, project_root: &std::path::Path) -> TaskView {
@@ -264,6 +629,7 @@ fn task_view(engine: &mut Engine, task: &Task, project_root: &std::path::Path) -
             role: match agent.role {
                 AgentRole::Writer => Role::Writer,
                 AgentRole::Reviewer => Role::Reviewer,
+                AgentRole::Shell => Role::Shell,
             },
             status: engine.agent_status(task.key(agent.id)).into(),
             session: engine.session_id(task.key(agent.id)),
@@ -274,20 +640,28 @@ fn task_view(engine: &mut Engine, task: &Task, project_root: &std::path::Path) -
             chat: agent.role == AgentRole::Writer && engine.supports_chat(&agent.kind),
             draft: engine.chat_draft(task.key(agent.id)).map(Into::into),
             error: engine.chat_error(task.key(agent.id)),
+            setup: agent.setup,
+            setup_pending: agent.setup && !agent.launched,
         })
         .collect();
     let state = {
         let writer = task.agent_with_role(AgentRole::Writer).map(|a| task.key(a.id));
         let status = writer.map_or(AgentStatus::NotStarted, |key| engine.agent_status(key));
         let since = writer.and_then(|key| engine.status_since(key)).unwrap_or(0);
+        // 以前启动过、这次还没恢复的：照上次记下的状态显示，不算未启动。
+        let (code, since) = match (status, writer) {
+            (AgentStatus::NotStarted, Some(key)) => engine.resting_status(key).unwrap_or((status.code(), since)),
+            _ => (status.code(), since),
+        };
         let verdict = task.review.as_ref().map(|r| (r.ok, r.verdict()));
         let review = task.review.as_ref().zip(verdict).map(|(r, (ok, verdict))| ReviewFacts {
             ok,
             verdict: verdict_code(verdict),
             finished_at: r.finished_at * 1000,
         });
-        TaskState::of(status.code(), engine.review_started_at(task.id).is_some(), review, since)
+        TaskState::of(code, engine.review_started_at(task.id).is_some(), review, since)
     };
+    let digest = engine.digest(task.id);
     TaskView {
         id: task.id.0,
         title: task.title.clone(),
@@ -311,17 +685,63 @@ fn task_view(engine: &mut Engine, task: &Task, project_root: &std::path::Path) -
         reviewing_since: engine.review_started_at(task.id),
         state,
         resumable: engine.resumable_writers(task.id).into_iter().map(|kind| kind.0).collect(),
-        review: task.review.as_ref().map(|r| ReviewView {
-            finished_at: r.finished_at,
-            ok: r.ok,
-            verdict: verdict_code(r.verdict()),
-            issues: match r.verdict() {
-                Verdict::Issues(n) => n,
-                _ => 0,
-            },
-            summary: r.summary().to_string(),
-            output: r.output.clone(),
+        forked_from: task.forked_from.map(|id| id.0),
+        automation: task.automation.map(|id| id.0),
+        issue: task.issue.as_ref().map(Into::into),
+        permission: task.permission,
+        in_place: task.in_place,
+        plan: task.plan,
+        diff: digest.diff.map(|(files, insertions, deletions)| DiffView { files, insertions, deletions }),
+        last: digest.last,
+        waiting: digest
+            .prompt
+            .filter(|_| state == TaskState::NeedsYou)
+            .map(|(seq, question, detail, options)| WaitingView { seq, question, detail, options }),
+        databases: engine
+            .database_list(&task.project)
+            .map_or(0, |list| list.iter().filter(|c| engine.database_access(task.id, &c.id).is_some()).count()),
+        review: task.review.as_ref().map(|r| review_view(engine, r)),
+        earlier_reviews: task.earlier_reviews.iter().rev().map(|r| review_view(engine, r)).collect(),
+    }
+}
+
+fn review_view(engine: &Engine, r: &Review) -> ReviewView {
+    ReviewView {
+        finished_at: r.finished_at,
+        ok: r.ok,
+        verdict: verdict_code(r.verdict()),
+        issues: match r.verdict() {
+            Verdict::Issues(n) => n,
+            _ => 0,
+        },
+        summary: r.summary().to_string(),
+        output: r.output.clone(),
+        round: r.round.max(1),
+        reviewer: r
+            .reviewer
+            .as_ref()
+            .map(|kind| ReviewerView { name: engine.agents().name(kind), kind: kind.0.clone() }),
+        reason: r.reason.clone(),
+        findings: r.findings.iter().map(finding_view).collect(),
+    }
+}
+
+fn finding_view(f: &Finding) -> FindingView {
+    FindingView {
+        id: f.id,
+        severity: match f.severity {
+            Severity::Critical => "critical",
+            Severity::Suggestion => "suggestion",
+            Severity::Style => "style",
+        },
+        location: f.location.clone(),
+        text: f.text.clone(),
+        reply: f.reply.as_ref().map(|r| FindingReplyView { fixed: r.fixed, note: r.note.clone(), at: r.at }),
+        decision: f.decision.map(|d| match d {
+            Decision::Accepted => "accepted",
+            Decision::MustFix => "must_fix",
         }),
+        open: f.open(),
     }
 }
 
@@ -330,5 +750,323 @@ fn verdict_code(verdict: Verdict) -> &'static str {
         Verdict::Pass => "pass",
         Verdict::Issues(_) => "issues",
         Verdict::Unknown => "unknown",
+    }
+}
+
+/// 一种 Agent 的一个账号。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountView {
+    /// 账号的文件夹，默认账号是空字符串。
+    pub id: String,
+    /// 从哪里来：`default`、`duolo`，或者别的软件的名字（例如 Orca）。
+    pub source: String,
+    /// 登录的邮箱，查不出来时为空。
+    pub email: String,
+    /// 有没有登录；不知道时为 null。
+    pub signed_in: Option<bool>,
+    /// 是不是现在选的。
+    pub chosen: bool,
+}
+
+impl AccountView {
+    pub fn new(account: &duolo_engine::Account, status: duolo_engine::AccountStatus, chosen: &str) -> Self {
+        Self {
+            id: account.id(),
+            source: account_source(account),
+            email: status.email.unwrap_or_default(),
+            signed_in: status.signed_in,
+            chosen: account.id() == chosen,
+        }
+    }
+}
+
+/// 一个账号的额度（左下角的摘要和详情、设置里的账号列表）。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UsageView {
+    /// Agent 的种类。
+    pub agent: String,
+    /// 账号的文件夹，默认账号是空字符串（同 [`AccountView::id`]）。
+    pub account: String,
+    /// 账号从哪里来（同 [`AccountView::source`]）。
+    pub source: String,
+    /// 登录的邮箱，不知道时为空。
+    pub email: String,
+    /// 套餐（`Max 20x`、`Pro`…），不知道时为 null。
+    pub plan: Option<String>,
+    /// 订阅续到什么时候（Unix 秒）。
+    pub renews_at: Option<u64>,
+    /// 按窗口从短到长，按模型的排在后面；还没查到时为空。
+    pub windows: Vec<UsageWindowView>,
+    /// 超额用量 / 余额。
+    pub extra: Option<ExtraUsageView>,
+    /// Codex：还能用几次额度重置。
+    pub reset_credits: Option<u32>,
+    /// 显示的数据是什么时候查到的（Unix 秒）。
+    pub checked_at: Option<u64>,
+    /// 最近一次没查到的原因：`signedOut`、`failed`。
+    pub problem: Option<&'static str>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UsageWindowView {
+    /// 窗口多长：300 是 5 小时，10080 是一周。
+    pub minutes: u32,
+    /// 只算某个模型的窗口（`Opus`）；null 是所有模型合起来的。
+    pub model: Option<String>,
+    /// 用了多少，0–100。
+    pub percent: f64,
+    /// 什么时候重新计算（Unix 秒），不知道时为 null。
+    pub resets_at: Option<u64>,
+    /// 颜色：`normal`、`warning`（80% 起）、`critical`（95% 起）。
+    pub level: &'static str,
+    /// 节奏：照现在的速度什么时候用完（Unix 秒），早于重新计算时才有；null 是用不完或者看不出来。
+    pub runs_out_at: Option<u64>,
+}
+
+/// 订阅额度之外另外付费的用量。
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum ExtraUsageView {
+    /// Claude 的超额用量：本月花了多少、上限多少。
+    #[serde(rename_all = "camelCase")]
+    Spend { currency: String, spent: f64, limit: Option<f64> },
+    /// Codex 买的 credits。
+    #[serde(rename_all = "camelCase")]
+    Credits { balance: f64, unlimited: bool },
+}
+
+impl UsageView {
+    pub fn new(usage: duolo_engine::usage::AccountUsage) -> Self {
+        use duolo_engine::usage::{pace, UsageLevel, UsagePace, UsageProblem};
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let windows = usage
+            .windows
+            .into_iter()
+            .map(|w| UsageWindowView {
+                runs_out_at: match pace(&w, now) {
+                    Some(UsagePace::Fast { runs_out_at }) => Some(runs_out_at),
+                    _ => None,
+                },
+                minutes: w.minutes,
+                model: w.model,
+                percent: w.percent,
+                resets_at: w.resets_at,
+                level: match UsageLevel::of(w.percent) {
+                    UsageLevel::Normal => "normal",
+                    UsageLevel::Warning => "warning",
+                    UsageLevel::Critical => "critical",
+                },
+            })
+            .collect();
+        Self {
+            agent: usage.agent.0,
+            account: usage.account.id(),
+            source: account_source(&usage.account),
+            email: usage.email.unwrap_or_default(),
+            plan: usage.plan,
+            renews_at: usage.renews_at,
+            windows,
+            extra: usage.extra.map(|extra| match extra {
+                duolo_engine::Extra::Spend { currency, spent, limit } => {
+                    ExtraUsageView::Spend { currency, spent, limit }
+                }
+                duolo_engine::Extra::Credits { balance, unlimited } => ExtraUsageView::Credits { balance, unlimited },
+            }),
+            reset_credits: usage.reset_credits,
+            checked_at: usage.checked_at,
+            problem: usage.problem.map(|p| match p {
+                UsageProblem::SignedOut => "signedOut",
+                UsageProblem::Failed => "failed",
+            }),
+        }
+    }
+}
+
+fn account_source(account: &duolo_engine::Account) -> String {
+    match &account.source {
+        duolo_engine::AccountSource::Default => "default".to_string(),
+        duolo_engine::AccountSource::Duolo => "duolo".to_string(),
+        duolo_engine::AccountSource::App(name) => name.clone(),
+    }
+}
+
+/// 检查更新的结果（设置的"关于"）。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdatesView {
+    /// Duolo 的新版本，已经是最新时为 null。
+    pub duolo: Option<ReleaseView>,
+    /// 没查到 Duolo 有没有新版本（网络不通）。
+    pub duolo_failed: bool,
+    /// 各个 Agent 的最新版本，按 Agent 的种类；查不到的不在里面。
+    pub agents: std::collections::BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ReleaseView {
+    pub version: String,
+    pub url: String,
+    /// 能在应用里直接更新并重启（查到了签过名的更新包）；不能时只能打开下载页。
+    pub installable: bool,
+}
+
+/// 能自动安装的 Duolo 新版本（`app-update` 事件和 `pending_update`）。
+#[derive(Debug, Clone, Serialize)]
+pub struct AppUpdateView {
+    pub version: String,
+    /// 更新说明（`latest.json` 的 `notes`）。
+    pub notes: Option<String>,
+}
+
+/// 任务改了哪些文件（任务页的"改动"面板），见 `duolo_git::Changes`。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangesView {
+    pub from: String,
+    pub to: String,
+    pub files: Vec<FileChangeView>,
+    pub more: usize,
+    pub uncommitted: bool,
+    pub commits: u32,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileChangeView {
+    pub path: String,
+    pub old_path: Option<String>,
+    /// added / modified / deleted / renamed
+    pub kind: &'static str,
+    pub insertions: u32,
+    pub deletions: u32,
+    pub binary: bool,
+}
+
+impl From<duolo_git::Changes> for ChangesView {
+    fn from(c: duolo_git::Changes) -> Self {
+        use duolo_git::ChangeKind;
+        let files = c
+            .files
+            .into_iter()
+            .map(|f| FileChangeView {
+                kind: match f.kind {
+                    ChangeKind::Added => "added",
+                    ChangeKind::Modified => "modified",
+                    ChangeKind::Deleted => "deleted",
+                    ChangeKind::Renamed => "renamed",
+                },
+                path: f.path,
+                old_path: f.old_path,
+                insertions: f.insertions,
+                deletions: f.deletions,
+                binary: f.binary,
+            })
+            .collect();
+        Self { from: c.from, to: c.to, files, more: c.more, uncommitted: c.uncommitted, commits: c.commits }
+    }
+}
+
+/// 一个文件的 diff。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileDiffView {
+    pub hunks: Vec<HunkView>,
+    pub binary: bool,
+    pub too_large: bool,
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HunkView {
+    pub section: String,
+    pub old_start: u32,
+    pub new_start: u32,
+    pub lines: Vec<DiffLineView>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiffLineView {
+    /// context / added / deleted
+    pub kind: &'static str,
+    pub old: Option<u32>,
+    pub new: Option<u32>,
+    pub text: String,
+}
+
+impl From<duolo_git::FileDiff> for FileDiffView {
+    fn from(d: duolo_git::FileDiff) -> Self {
+        use duolo_git::LineKind;
+        let line = |l: duolo_git::DiffLine| DiffLineView {
+            kind: match l.kind {
+                LineKind::Context => "context",
+                LineKind::Added => "added",
+                LineKind::Deleted => "deleted",
+            },
+            old: l.old,
+            new: l.new,
+            text: l.text,
+        };
+        let hunks = d
+            .hunks
+            .into_iter()
+            .map(|h| HunkView {
+                section: h.section,
+                old_start: h.old_start,
+                new_start: h.new_start,
+                lines: h.lines.into_iter().map(line).collect(),
+            })
+            .collect();
+        Self { hunks, binary: d.binary, too_large: d.too_large, truncated: d.truncated }
+    }
+}
+
+/// 合并的结果。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MergedView {
+    pub base: String,
+    pub commit: String,
+    pub fast_forward: bool,
+    /// 先提交了没提交的改动。
+    pub committed: bool,
+    /// 基准分支检出在哪个文件夹（文件跟着更新了）；没检出时为 null。
+    pub worktree: Option<String>,
+}
+
+/// PR 能合并到哪些分支（见 `duolo_git::PrTarget`）。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PrTargetView {
+    pub remote: String,
+    pub head: String,
+    pub branches: Vec<String>,
+    pub base: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PullRequestView {
+    pub url: String,
+    /// 这个分支本来就有开着的 PR，只推送了新提交。
+    pub existed: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 按最近排时：动过的新的在前，没有任务的排在后面、保持原来的顺序。
+    #[test]
+    fn projects_by_touch_keeps_empty_projects_in_place() {
+        let view =
+            |id: &str| ProjectView { id: id.into(), name: id.into(), root: String::new(), setup: None, tasks: vec![] };
+        let projects = vec![(None, view("a")), (Some(10), view("b")), (None, view("c")), (Some(20), view("d"))];
+        let order: Vec<_> = projects_by_touch(projects).into_iter().map(|p| p.id).collect();
+        assert_eq!(order, ["d", "b", "a", "c"]);
     }
 }

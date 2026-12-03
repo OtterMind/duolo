@@ -42,6 +42,15 @@ const out = {
     message("phoneToDesktop", 3, '{"v":1,"type":"sync"}', "m-1", "phone-1", "desktop-1"),
     message("desktopToPhone", 50, '{"v":1,"type":"result","id":"c-1","result":{"ok":true}}', "m-2", "desktop-1", "phone-1"),
     message("desktopToPhone", 77, "多字节：你好 👋", "m-3", "desktop-1", "phone-1"),
+    // 推送通知：手机从推送里拿到编号、发送设备和密文，解开后显示。
+    message(
+      "desktopToPhone",
+      101,
+      '{"v":1,"type":"notify","task":3,"project":"shop","title":"Export orders as CSV","untitled":false,"state":"needs_you","issues":0,"text":"Do you want to proceed?"}',
+      "p-1",
+      "desktop-1",
+      "phone-1",
+    ),
   ],
 };
 writeFileSync(fileURLToPath(new URL("crypto.json", import.meta.url)), JSON.stringify(out, null, 2) + "\n");

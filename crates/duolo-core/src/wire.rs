@@ -38,7 +38,11 @@ impl<T> Packet<T> {
 #[serde(tag = "type", rename_all = "snake_case", rename_all_fields = "camelCase")]
 pub enum PhoneMessage {
     /// 要一份最新的总览（打开应用、重新连上时）。
-    Sync,
+    Sync {
+        /// 手机已保存的版本。相同就不用重发；旧手机不带这个字段。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rev: Option<u64>,
+    },
     /// 要任务第 `after` 条之后的事件（打开任务、发现中间缺了几条时）。
     Fetch { task: TaskId, after: u64 },
     /// 执行一条命令。`id` 由手机生成，同一个编号只执行一次；`at` 是发出的时间（Unix 毫秒）。
@@ -57,6 +61,26 @@ pub enum DesktopMessage {
     Review { task: TaskId, finished_at: u64, output: String },
     /// 命令的结果。
     Result { id: String, result: CommandResult },
+    /// 推送通知的内容：经服务器交给苹果、谷歌的推送服务，手机解开后显示（不走转发的连接）。
+    Notify(Notice),
+}
+
+/// 一条推送通知：哪个任务、现在什么状态、显示哪句话。文字由手机按自己的语言拼（`state.<code>`）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Notice {
+    pub task: TaskId,
+    pub project: String,
+    pub title: String,
+    #[serde(default)]
+    pub untitled: bool,
+    pub state: TaskState,
+    /// 审出的问题数（`state` 是 `issues` 时，文案里要用）。
+    #[serde(default)]
+    pub issues: u32,
+    /// 在等的提示、审阅的结论或最后一句话（已经截短）；没有时为空。
+    #[serde(default)]
+    pub text: String,
 }
 
 /// 列表页需要的全部内容。
@@ -77,6 +101,68 @@ pub struct Overview {
     pub writer: String,
     #[serde(default)]
     pub reviewer: String,
+    /// 电脑上的语音设置，手机说话时照着用。
+    #[serde(default)]
+    pub voice: VoiceOverview,
+    /// 调度 bot 的任务：手机把它置顶，不放进任务列表；还没打开过调度时没有（见 `crate::dispatch`）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot: Option<TaskId>,
+    /// bot 拆出来的方案，按提出的先后；手机按时间插进和 bot 的对话。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub plans: Vec<PlanOverview>,
+}
+
+/// 调度 bot 拆出来的方案。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanOverview {
+    pub id: u64,
+    pub title: String,
+    /// Unix 毫秒。
+    pub created_at: u64,
+    pub items: Vec<PlanItemOverview>,
+    #[serde(default)]
+    pub agreement: Option<String>,
+    #[serde(default)]
+    pub conflicts: Vec<String>,
+    /// `proposed`（等你批准）、`approved`、`discarded`。
+    pub status: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanItemOverview {
+    pub title: String,
+    /// 项目名；接着做已有任务时是那个任务的项目。
+    #[serde(default)]
+    pub project: Option<String>,
+    /// 接着做的已有任务。
+    #[serde(default)]
+    pub task: Option<TaskId>,
+    pub writer: AgentOption,
+    pub reviewer: AgentOption,
+    /// 写完要不要审。
+    #[serde(default = "yes")]
+    pub review: bool,
+    #[serde(default)]
+    pub files: Vec<String>,
+    /// 批准后建好的任务。
+    #[serde(default)]
+    pub created: Option<TaskId>,
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// 语音设置：要认准的词、说完后是否整理成指令（电脑端设置 → 语音）。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceOverview {
+    #[serde(default)]
+    pub organize: bool,
+    #[serde(default)]
+    pub words: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -142,6 +228,9 @@ pub struct TaskOverview {
     /// 最后一条事件的编号。
     #[serde(default)]
     pub seq: u64,
+    /// 在等用户、可是认不出要选什么（没有 `prompt`）时，终端底部的画面：手机照着它按键回答（[`crate::Command::PressKeys`]）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screen: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -167,6 +256,44 @@ pub struct ReviewOverview {
     pub issues: u32,
     #[serde(default)]
     pub summary: String,
+    /// 第几轮，从 1 开始；旧的电脑不发，当成 1。
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub round: u32,
+    /// 谁审的（Agent 的种类）和为什么审。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reviewer: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// 逐条问题；结论没照格式写时为空，手机只显示整段结论。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub findings: Vec<FindingOverview>,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
+
+/// 审阅的一条问题，和写代码的 Agent 的回应、你的决定。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FindingOverview {
+    pub id: u32,
+    /// `critical`、`suggestion` 或 `style`。
+    pub severity: String,
+    #[serde(default)]
+    pub location: Option<String>,
+    pub text: String,
+    /// 改了没有：true 改了，false 不改（理由在 `note`）；还没回应时为 null。
+    #[serde(default)]
+    pub fixed: Option<bool>,
+    #[serde(default)]
+    pub note: String,
+    /// `accepted`（同意不改）或 `must_fix`（还是要改）。
+    #[serde(default)]
+    pub decision: Option<String>,
+    /// 还要处理：没改，也没有被同意不改。
+    #[serde(default)]
+    pub open: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -258,7 +385,7 @@ impl Command {
     /// 到达时（`now`，Unix 毫秒）是不是已经太晚，不该再执行。
     pub fn is_expired(&self, at: u64, now: u64) -> bool {
         let ttl = match self {
-            Self::Answer { .. } | Self::Interrupt { .. } => LIVE_COMMAND_TTL_MS,
+            Self::Answer { .. } | Self::PressKeys { .. } | Self::Interrupt { .. } => LIVE_COMMAND_TTL_MS,
             _ => COMMAND_TTL_MS,
         };
         now.saturating_sub(at) > ttl

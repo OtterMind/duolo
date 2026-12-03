@@ -1,5 +1,5 @@
 {
-  "comment": "必须一致的行为。rows 的状态由 Rust（wire.rs 的 TaskState）测；手机端拿样例里的 state 测分组和第二行。Swift 和 Kotlin 的测试都读这一份。",
+  "comment": "必须一致的行为。rows 的状态由 Rust（wire.rs 的 TaskState）测；手机端拿样例里的 state 测分组和第二行。markdown 是 Agent 的话怎么分块（手机上显示用）。Swift 和 Kotlin 的测试都读这一份。",
   "preview": [
     { "in": "", "out": "" },
     { "in": "Done.", "out": "Done." },
@@ -37,7 +37,7 @@
     { "name": "a status from a newer desktop", "task": { "status": "dreaming", "since": 0, "last": "" }, "state": "not_started", "group": "done", "detail": "" }
   ],
   "sort": {
-    "comment": "手机的排序：先按组（要处理、进行中、完成），组内新的在前，时间一样编号大的在前。电脑侧边栏按创建先后，不用这条",
+    "comment": "手机任务列表的排序：先按组（要处理、进行中、完成），组内最近有更新的在前，时间一样编号大的在前。项目标签照电脑发来的顺序（电脑侧边栏的顺序），不在手机上重排",
     "tasks": [
       { "id": 1, "status": "idle", "state": "written", "updatedAt": 900 },
       { "id": 2, "status": "running", "state": "writing", "updatedAt": 100 },
@@ -135,5 +135,53 @@
   "backoff": {
     "comment": "第 n 次重连前等多久（毫秒），实际再乘 0.5～1 的随机数",
     "delays": [1000, 2000, 4000, 8000, 16000, 30000, 30000]
+  },
+  "notifications": {
+    "comment": "推送通知怎么显示（en）：标题是任务名，正文是状态名，有话时加上第一句（和列表第二行同一个截法）。解不开时显示 fallback。",
+    "fallback": "mobile.push.fallback",
+    "cases": [
+      {
+        "name": "waiting with a question",
+        "notice": { "task": 3, "project": "shop", "title": "Export orders as CSV", "untitled": false, "state": "needs_you", "issues": 0, "text": "Do you want to proceed?" },
+        "title": "Export orders as CSV",
+        "body": "Needs you · Do you want to proceed?"
+      },
+      {
+        "name": "untitled task finished without a message",
+        "notice": { "task": 5, "project": "shop", "title": "", "untitled": true, "state": "written", "issues": 0, "text": "" },
+        "title": "New Task",
+        "body": "Finished"
+      },
+      {
+        "name": "issues use the count and the first sentence",
+        "notice": { "task": 4, "project": "shop", "title": "Upgrade dependencies", "untitled": false, "state": "issues", "issues": 2, "text": "- **CI** still uses Node 18. Old esbuild too." },
+        "title": "Upgrade dependencies",
+        "body": "Issues: 2 · CI still uses Node 18."
+      }
+    ]
+  },
+  "markdown": [
+    { "name": "段落、标题、列表、代码块", "in": "## Summary\n\nFixed the **guard**.\nAlso tests.\n\n- one\n2. two\n```sh\n  pnpm test\n```", "blocks": [{"heading": "Summary"}, {"paragraph": "Fixed the **guard**.\nAlso tests."}, {"item": "one", "marker": "•"}, {"item": "two", "marker": "2."}, {"code": "  pnpm test"}] },
+    { "name": "没写完的代码块到结尾为止", "in": "```\na\n\nb", "blocks": [{"code": "a\n\nb"}] },
+    { "name": "表格：对齐、两头的竖线、少的格子补空、多的去掉", "in": "Changes:\n| File | Lines | Note |\n|:-----|------:|:----:|\n| `a.ts` | 12 | **new** |\n| b.ts | 3 |\n| c.ts | 1 | x | extra |\n\nDone.", "blocks": [{"paragraph": "Changes:"}, {"table": {"header": ["File", "Lines", "Note"], "align": ["left", "right", "center"], "rows": [["`a.ts`", "12", "**new**"], ["b.ts", "3", ""], ["c.ts", "1", "x"]]}}, {"paragraph": "Done."}] },
+    { "name": "两头不写竖线、格子里的 \\| 是竖线", "in": "Name | Value\n--- | ---\npipe | a \\| b", "blocks": [{"table": {"header": ["Name", "Value"], "align": ["none", "none"], "rows": [["pipe", "a | b"]]}}] },
+    { "name": "只有表头", "in": "| A |\n| - |", "blocks": [{"table": {"header": ["A"], "align": ["none"], "rows": []}}] },
+    { "name": "不带竖线的行结束表格", "in": "| A | B |\n|---|---|\n| 1 | 2 |\nAfter the table\n- item", "blocks": [{"table": {"header": ["A", "B"], "align": ["none", "none"], "rows": [["1", "2"]]}}, {"paragraph": "After the table"}, {"item": "item", "marker": "•"}] },
+    { "name": "列数和分隔行对不上的不是表格", "in": "| A | B |\n|---|\n| 1 | 2 |", "blocks": [{"paragraph": "| A | B |\n|---|\n| 1 | 2 |"}] },
+    { "name": "没有表头的分隔行、普通的横线不是表格", "in": "---\n\n|---|---|", "blocks": [{"paragraph": "---"}, {"paragraph": "|---|---|"}] },
+    { "name": "代码块里的表格照原样", "in": "```\n| A |\n|---|\n```", "blocks": [{"code": "| A |\n|---|"}] },
+    { "name": "表格后面紧跟代码块", "in": "| A |\n|---|\n| 1 |\n```\nx\n```", "blocks": [{"table": {"header": ["A"], "align": ["none"], "rows": [["1"]]}}, {"code": "x"}] }
+  ],
+  "plans": {
+    "comment": "调度 bot 的方案卡和需求记录（电脑、手机一样）：批准后每个建好的任务一行。任务已关闭的是 closed；审阅通过（passed、reviewed）算做完，不用审阅的写完（written、ended）也算；全部做完是 finished。需求记录里取消了的和 finished 的在「已完成」（done），其余在「进行中」（active）。",
+    "cases": [
+      {"name": "proposed: no rows yet", "plan": {"status": "proposed", "items": [{"review": true, "created": null}]}, "tasks": [], "out": {"rows": [], "done": 0, "finished": false, "group": "active"}},
+      {"name": "reviewed one done, the other still writing", "plan": {"status": "approved", "items": [{"review": true, "created": 5}, {"review": true, "created": 6}]}, "tasks": [{"id": 5, "status": "idle", "state": "passed"}, {"id": 6, "status": "idle", "state": "writing"}], "out": {"rows": [{"task": 5, "state": "passed", "done": true}, {"task": 6, "state": "writing", "done": false}], "done": 1, "finished": false, "group": "active"}},
+      {"name": "written counts only when no review is planned", "plan": {"status": "approved", "items": [{"review": false, "created": 7}, {"review": true, "created": 8}]}, "tasks": [{"id": 7, "status": "idle", "state": "written"}, {"id": 8, "status": "idle", "state": "written"}], "out": {"rows": [{"task": 7, "state": "written", "done": true}, {"task": 8, "state": "written", "done": false}], "done": 1, "finished": false, "group": "active"}},
+      {"name": "closed tasks are archived and done", "plan": {"status": "approved", "items": [{"review": true, "created": 9}, {"review": false, "created": 10}]}, "tasks": [{"id": 10, "status": "idle", "state": "ended"}], "out": {"rows": [{"task": 9, "state": "closed", "done": true}, {"task": 10, "state": "ended", "done": true}], "done": 2, "finished": true, "group": "done"}},
+      {"name": "an item that could not start has no row", "plan": {"status": "approved", "items": [{"review": true, "created": 11}, {"review": true, "created": null}]}, "tasks": [{"id": 11, "status": "idle", "state": "reviewed"}], "out": {"rows": [{"task": 11, "state": "reviewed", "done": true}], "done": 1, "finished": true, "group": "done"}},
+      {"name": "issues are not done", "plan": {"status": "approved", "items": [{"review": true, "created": 12}]}, "tasks": [{"id": 12, "status": "idle", "state": "issues"}], "out": {"rows": [{"task": 12, "state": "issues", "done": false}], "done": 0, "finished": false, "group": "active"}},
+      {"name": "discarded plans are done", "plan": {"status": "discarded", "items": [{"review": true, "created": null}]}, "tasks": [], "out": {"rows": [], "done": 0, "finished": false, "group": "done"}}
+    ]
   }
 }

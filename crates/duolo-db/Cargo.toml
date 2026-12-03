@@ -1,0 +1,32 @@
+[package]
+name = "duolo-db"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+duolo-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+bytes = "1"
+postgres = { version = "0.19", features = ["with-chrono-0_4", "with-uuid-1", "with-serde_json-1"] }
+chrono = "0.4"
+uuid.workspace = true
+postgres-native-tls = "0.5"
+native-tls = "0.2"
+rusqlite = { version = "0.37", features = ["bundled", "hooks", "limits", "extra_check"] }
+fallible-iterator = "0.2"
+
+# 直接使用同版 SQLx 组件，避免其可选 SQLite 依赖与现有 rusqlite 争用系统库。
+sqlx-core = { version = "=0.8.6", features = ["_rt-tokio", "_tls-native-tls"] }
+sqlx-mysql = { version = "=0.8.6", features = ["chrono"] }
+tokio = { version = "1", features = ["rt", "time"] }
+futures-util = "0.3"
+
+[dev-dependencies]
+tempfile.workspace = true

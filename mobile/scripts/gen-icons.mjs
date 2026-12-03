@@ -10,7 +10,8 @@ const source = process.argv[2];
 const root = fileURLToPath(new URL("..", import.meta.url));
 const ICONS = [
   "three-bars", "search", "plus", "repo", "device-desktop", "gear", "issue-opened", "pencil", "eye", "chevron-right", "chevron-left", "chevron-down", "kebab-horizontal", "x", "arrow-up", "arrow-left",
-  "square-fill", "clock", "check", "file-directory", "alert", "dash",
+  "square-fill", "clock", "check", "file-directory", "alert", "dash", "sync", "browser",
+  "check-circle", "check-circle-fill", "x-circle-fill", "skip", "issue-draft", "dependabot", "git-merge", "link",
 ];
 // Octicons 里没有麦克风，用一组声波代替；状态圆里的问号不要外圈，自己画。
 const CUSTOM = {

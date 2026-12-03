@@ -14,7 +14,7 @@ In development, not ready for production:
 
 - The mobile apps connect to it with end-to-end encryption (see [docs/mobile.md](../docs/mobile.md)). The desktop app does not connect yet; until it does, `true mobile-sandbox` runs the server with a simulated desktop.
 - No email service is wired up. Sign-in codes are only printed to the log, in every environment. To send real email, implement the `Mailer` interface from `src/mailer.ts` and use it in `src/main.ts`.
-- Push tokens are stored, but no push notifications are sent.
+- Push notifications: when a task needs you or finishes, the computer asks the server to notify paired phones that are not open. The content is encrypted by the computer; the server only hands it to APNs / FCM (`src/push.ts`). Without credentials, nothing is sent.
 
 ## Run locally
 
@@ -24,6 +24,10 @@ pnpm install
 pnpm dev                  # http://localhost:8787, creates tables on startup
 pnpm test                 # end-to-end tests, each run uses a temporary database
 ```
+
+## Deploy
+
+Production runs in Docker behind APISIX and the host Nginx. The deploy script and its configuration are in [deploy/](../deploy/README.md) (in Chinese); server addresses and keys stay in local files that are not committed.
 
 ## Environment variables
 
@@ -35,11 +39,15 @@ pnpm test                 # end-to-end tests, each run uses a temporary database
 | `PORT` / `HOST` | Address to listen on | `8787` / `0.0.0.0` |
 | `MAILBOX_TTL_DAYS` | How many days undelivered messages are kept | `7` |
 | `MAX_MESSAGE_BYTES` | Maximum size of one message | `262144` |
+| `RELAY_HEARTBEAT_SECONDS` | How often to ping each connected device; a device that misses a ping is disconnected and reported offline | `30` |
+| `TRUST_PROXY` | Take the client address from the leftmost `X-Forwarded-For` entry (for rate limits). Only turn it on behind a proxy that overwrites this header, like the Nginx in `deploy/` | `true` in production, otherwise `false` |
 | `DOUBAO_ASR_API_KEY` | Doubao speech API key for voice input. Empty turns voice input off. Keep keys in the environment, never in the repository | empty |
 | `DOUBAO_ASR_RESOURCE_ID` / `DOUBAO_ASR_URL` | Doubao streaming recognition resource and address | `volc.seedasr.sauc.duration` / `wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_async` |
 | `VOICE_DAILY_MINUTES` / `VOICE_ANONYMOUS_DAILY_MINUTES` | Minutes of voice input per user per day, for signed-in and anonymous users | `120` / `30` |
 | `VOICE_ORGANIZE_BASE_URL` / `VOICE_ORGANIZE_API_KEY` / `VOICE_ORGANIZE_MODEL` | The model that turns what was said into a clean instruction (an OpenAI-compatible API; the address ends at `/v1`). If any is empty, nothing is cleaned up | empty |
 | `VOICE_ORGANIZE_TIMEOUT_MS` | How long to wait for the clean-up before using what was said | `4000` |
+| `APNS_KEY_P8` / `APNS_KEY_ID` / `APNS_TEAM_ID` / `APNS_TOPIC` | iPhone push notifications: the APNs key (.p8 contents; newlines may be written as `\n`), its key ID, your Apple team ID, and the app's bundle ID (`io.duolo.app`). If any is empty, nothing is sent to iPhones | empty |
+| `FCM_SERVICE_ACCOUNT_JSON` | Android push notifications: the Firebase service account key (the whole JSON on one line). Empty sends nothing to Android | empty |
 
 ## API
 
@@ -51,16 +59,20 @@ pnpm test                 # end-to-end tests, each run uses a temporary database
 | `POST /v1/devices` | Register the current device: `{ name, platform: "mac" \| "windows" \| "linux" \| "ios" \| "android", publicKey }` |
 | `GET /v1/devices` | My devices, their public keys, and whether they are online |
 | `DELETE /v1/devices/:id` | Remove a device: its session is revoked and its connection closed |
-| `PUT /v1/devices/me/push` | Report a push token: `{ kind: "apns" \| "fcm", token }` |
+| `PUT /v1/devices/me/push` | Report a push token: `{ kind: "apns" \| "fcm", token, sandbox?, locale? }`. `sandbox` is for development iPhone builds; `locale` picks the language of the fallback text. `DELETE` stops notifications |
+| `POST /v1/push` | Computers only: notify a paired phone, `{ to, id, body }` → `{ sent }`. `body` is encrypted like a relayed message (at most 2 KB). Phones that are online are skipped, dead tokens are forgotten, and each computer may ask 30 times per 10 minutes (`rateLimited`) |
 | `POST /v1/pairings` | Desktop creates a one-time pairing code (valid for 10 minutes) to show as a QR code. Phones get `desktopOnly` |
 | `POST /v1/pairings/claim` | A phone signs in to the same account with the pairing code: `{ code, device }` → `{ token, device, desktop }` (includes the desktop's public key) |
 | `GET /v1/connect` | WebSocket relay. The protocol is described in `src/relay.ts` |
 | `GET /v1/voice` | WebSocket voice recognition, anonymous sessions allowed. Audio goes to Doubao with the task's hot words and recent conversation. The protocol is described in `src/voice.ts` |
+| `GET /`, `/privacy`, `/terms`, `/support` | The duolo.io web pages (`src/site.ts`). The home and support pages use `site.*` in `locales/`; the privacy policy and terms are legal texts in `site/`, in English and Simplified Chinese only |
 
 Errors are returned as codes, for example `{ "error": "invalidPairingCode" }`, and clients show them in their own language.
 
 ## How delivery is guaranteed
 
-Every message is first stored in an offline mailbox (the `mailbox` table). If the recipient is online it is pushed right away, and it is deleted only after the recipient sends an `ack`. When a recipient comes online, unacknowledged messages are sent again. Sending the same message ID twice stores it once. Messages older than 7 days (`MAILBOX_TTL_DAYS`) are removed automatically.
+Every message is first stored in an offline mailbox (the `mailbox` table). If the recipient is online it is pushed right away, and it is deleted only after the recipient sends an `ack`. When a recipient comes online, unacknowledged messages are sent again. Sending the same message ID twice stores it once. Messages older than 7 days (`MAILBOX_TTL_DAYS`) are removed automatically. Messages sent with `transient: true` (the phone opening a page from the computer's localhost) skip the mailbox: they are pushed if the recipient is online, otherwise the sender gets an `offline` error.
 
-It runs as a single server today. With several servers, PostgreSQL `LISTEN/NOTIFY` would pass messages to the one the recipient is connected to.
+A device's mailbox holds at most 10,000 messages; beyond that the server answers with a `mailboxFull` error. When a device comes back online, it gets 500 queued messages at a time, and the next batch once most of those are acknowledged.
+
+With several servers (for example while the primary fails over to the backup), devices may be connected to different instances: messages still go into the shared mailbox, and PostgreSQL `LISTEN/NOTIFY` tells the instance the recipient is connected to that it should deliver them. Presence and unlinking are passed along the same way. When a `transient` message is for a device on another instance, it is put in the `relay_transient` table and that instance is told to take and push it (taken rows are deleted; rows nobody takes are removed after five minutes). A newly started instance asks the others to announce the devices connected to them again.

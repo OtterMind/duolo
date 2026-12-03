@@ -5,10 +5,12 @@ import { Terminal, type IDecoration, type ITheme } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { WebglAddon } from "@xterm/addon-webgl";
+import { WebLinksAddon } from "@xterm/addon-web-links";
 import "@xterm/xterm/css/xterm.css";
 
 import { agentKey, api, type AgentRef } from "./api";
 import { isMac } from "./platform";
+import { onTerminalFontSizeChange, terminalFontSize } from "./terminalFont";
 
 export const THEME: ITheme = {
   // 背景透明，由外层元素提供底色，这样输入块可以垫在文字下面。
@@ -17,6 +19,9 @@ export const THEME: ITheme = {
   cursor: "#d6d6d6",
   cursorAccent: "#161616",
   selectionBackground: "#3a3a3a",
+  scrollbarSliderBackground: "#333333",
+  scrollbarSliderHoverBackground: "#444444",
+  scrollbarSliderActiveBackground: "#4d4d4d",
   black: "#1e1e1e",
   red: "#e0716c",
   green: "#8fc286",
@@ -58,15 +63,54 @@ interface Entry {
   opened: boolean;
   /** 已订阅的进程编号。Agent 重新启动后编号会变，要重新订阅。 */
   attachedSession: number | null;
+  /** 只在显示时有：WebView 能同时用的 WebGL 有限（WebKit 大约 16 个），切走的终端要让出来（见 [`mount`]）。 */
+  webgl: WebglAddon | null;
+  /** 切走时停在最新的输出上：挂回来时照样停在最新（见 [`mount`]）。 */
+  follow: boolean;
   /** 输入块位置变化时通知（录音条跟着它）。 */
   blockListeners: Set<() => void>;
   /** 画面往下挪了多少像素，见 `alignBottom`。 */
   shift: number;
   /** 输入框空着（连 Agent 的灰字提示都没有）时，提示文字放在哪；不该显示时为 null。 */
   hint: { left: number; top: number; height: number } | null;
+  /** 最近发给 Agent 的几段输入，见 `recoverDroppedInput`。 */
+  sent: { data: string; at: number }[];
 }
 
 const pool = new Map<string, Entry>();
+
+// 改了字号：所有终端跟着换，输入块重画。格子数也变了，界面会重新量（见 TaskView）。
+onTerminalFontSizeChange(() => {
+  for (const entry of pool.values()) {
+    entry.term.options.fontSize = terminalFontSize();
+    entry.input = { key: "", decorations: entry.input.decorations };
+    paintInputBlock(entry);
+  }
+});
+
+/**
+ * macOS 的 WebView 里开着中文输入法时，要按 Shift 的标点（？！：）第一下会被 xterm 丢掉，要按两次。
+ *
+ * Safari 内核先发输入法交来的字（input 事件），后发这个键的 keydown。xterm 看到之前按下的 Shift
+ * 还没松开，以为这个字已经由按键处理过，就不发；随后 keydown 的 keyCode 是 229，xterm 去比对输入框
+ * 前后的内容，可字已经在里面了，比不出差别，也不发（xterm.js #5374，修复 #5614 还没合并）。
+ *
+ * 办法：输入法交来字以后稍等一下，xterm 各条路（按键、输入事件、输入法组字、比对输入框）都没把它发出去，
+ * 就由我们补发。xterm 发过的不会重复发。
+ */
+function recoverDroppedInput(entry: Entry, textarea: HTMLTextAreaElement) {
+  textarea.addEventListener("input", (e) => {
+    const ev = e as InputEvent;
+    if (ev.inputType !== "insertText" || !ev.data || ev.isComposing) return;
+    const data = ev.data;
+    const at = performance.now();
+    // xterm 自己的补发也是 setTimeout(0)，等它之后再看。
+    window.setTimeout(() => {
+      if (entry.sent.some((s) => s.at >= at - 50 && s.data.includes(data))) return;
+      entry.term.input(data, true);
+    }, 20);
+  });
+}
 
 /**
  * xterm 按下鼠标开始拖选，等 document 收到 mouseup 才结束。macOS 的 WebView 有时收不到这个 mouseup
@@ -84,6 +128,18 @@ window.addEventListener("wheel", releaseIfUp, { capture: true, passive: true });
 window.addEventListener("mouseup", () => (pressedInTerminal = false), true);
 
 /** 用户在终端里的输入（发给 Agent 之前），App 用它给新任务起名。 */
+/**
+ * 文字里的网址：和 WebLinksAddon 自带的一样，另外遇到非 ASCII 字符就结束。中文里网址后面紧跟着的
+ * "，看到"这类全角标点和汉字不算进网址，否则打开的是一个不存在的地址。
+ */
+export const URL_IN_TEXT = /(https?|HTTPS?):[/]{2}[^\s"'!*(){}|\\^<>`\u0080-\uffff]*[^\s"':,.!?{}|\\^~[\]`()<>\u0080-\uffff]/;
+
+/** 鼠标停在链接上时的提示（当前语言，由界面设置）。 */
+let linkHint = "";
+export function setLinkHint(text: string) {
+  linkHint = text;
+}
+
 let inputListener: ((ref: AgentRef, data: string) => void) | null = null;
 export function setInputListener(listener: typeof inputListener) {
   inputListener = listener;
@@ -114,13 +170,29 @@ function pcClipboard(term: Terminal, e: KeyboardEvent) {
   return e.code === "KeyV";
 }
 
+/**
+ * 剪贴板里是文件或图片时，把路径粘贴进终端（复制的图片先存成临时 PNG），返回粘贴了没有。
+ * 路径里的空格等字符照访达拖文件进终端的写法转义，Agent 能认出这是一个路径。
+ */
+async function pasteFiles(term: Terminal): Promise<boolean> {
+  const paths = await api.clipboardPaths().catch(() => [] as string[]);
+  if (paths.length === 0) return false;
+  term.paste(paths.map(quotePath).join(" ") + " ");
+  return true;
+}
+
+function quotePath(path: string): string {
+  if (!isMac && path.includes("\\")) return /\s/.test(path) ? `"${path}"` : path;
+  return path.replace(/([\s'"()&;|<>$`!*?[\]{}#~\\])/g, "\\$1");
+}
+
 function create(ref: AgentRef): Entry {
   const term = new Terminal({
     // 和 Warp 一样默认用 Hack；中文等字形回退到系统字体。
     // Windows 回退到 Cascadia Mono / Consolas，Linux 回退到 DejaVu Sans Mono。
     fontFamily: FONT_FAMILY,
-    // 字号、行高和 Warp 的默认一样。
-    fontSize: 13,
+    // 字号默认和 Warp 一样（13），可以在设置里改；行高和 Warp 一样。
+    fontSize: terminalFontSize(),
     lineHeight: 1.2,
     cursorStyle: "bar",
     allowTransparency: true,
@@ -133,18 +205,80 @@ function create(ref: AgentRef): Entry {
   const fit = new FitAddon();
   term.loadAddon(fit);
   term.loadAddon(new Unicode11Addon());
+  // 输出里的网址：点一下用默认浏览器打开。按住拖动是选文字，不打开。
+  // 两种链接：文字里看起来像网址的（WebLinksAddon），和程序用终端超链接（OSC 8）标出来的（Claude Code
+  // 就这样输出链接）。后一种 xterm 默认先弹浏览器的确认框再 window.open，在桌面应用里打不开，换成一样的处理。
+  //
+  // 不用 xterm 的"点了链接"：它要同一个链接上先收到按下、再收到松开。macOS 的 WebView 里终端有焦点、开着第三方
+  // 输入法时，按下要先经过输入法、比松开晚到（见 lib/focus.ts），xterm 就认为没点中。改成记住指针停在哪个链接上，
+  // 自己看松开的那一下。
+  let hovered: string | null = null;
+  const hover = (_event: MouseEvent, uri: string) => {
+    hovered = uri;
+    if (linkHint) el.title = linkHint;
+  };
+  const leave = () => {
+    hovered = null;
+    el.removeAttribute("title");
+  };
+  const none = () => {};
+  term.loadAddon(new WebLinksAddon(none, { hover, leave, urlRegex: URL_IN_TEXT }));
+  term.options.linkHandler = { activate: none, hover, leave };
   term.unicode.activeVersion = "11";
 
   const el = document.createElement("div");
   el.className = "xterm-host";
   // 指针离开终端时暂时拿走它的焦点，见 lib/focus.ts。
   el.dataset.focusHome = "";
-  el.addEventListener("mousedown", () => (pressedInTerminal = true), true);
+  // 按下的位置：松开时离得远（拖动选文字）就不算点链接。
+  let down = { x: 0, y: 0 };
+  el.addEventListener(
+    "mousedown",
+    (e) => {
+      pressedInTerminal = true;
+      down = { x: e.clientX, y: e.clientY };
+    },
+    true,
+  );
+  el.addEventListener(
+    "mouseup",
+    (e) => {
+      if (!hovered || e.button !== 0 || term.hasSelection()) return;
+      if (Math.abs(e.clientX - down.x) > 4 || Math.abs(e.clientY - down.y) > 4) return;
+      void api.openUrl(hovered).catch(() => {});
+    },
+    true,
+  );
   const block = document.createElement("div");
   block.className = "input-block";
   el.appendChild(block);
 
+  // 粘贴（⌘V，Windows / Linux 上 Ctrl+V）：剪贴板里是文件或图片时，粘贴它们的路径，Agent 会当成附件；
+  // 只有文字时照常粘贴。见 `pasteFiles`。
+  el.addEventListener(
+    "paste",
+    (e) => {
+      // 不看网页给的类型：从访达复制文件时 WebKit 可能只给出文件名文字。问系统的剪贴板（不到 0.1 秒）。
+      e.preventDefault();
+      e.stopPropagation();
+      const text = e.clipboardData?.getData("text/plain") ?? "";
+      void pasteFiles(term).then((pasted) => {
+        if (!pasted && text) term.paste(text);
+      });
+    },
+    true,
+  );
   term.attachCustomKeyEventHandler((e) => {
+    // macOS 上 ⌃V 是 Claude Code 这些 Agent 自己读剪贴板里的图片。复制的是文件时它读到的是文件图标，
+    // 所以先看剪贴板：有文件或图片就粘贴路径，没有再把 ⌃V 交给 Agent。
+    if (isMac && e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && e.code === "KeyV") {
+      if (e.type === "keydown") {
+        void pasteFiles(term).then((pasted) => {
+          if (!pasted) void api.write(ref, "\x16").catch(() => {});
+        });
+      }
+      return false;
+    }
     if (pcClipboard(term, e) || isAppShortcut(e)) return false;
     // ⇧↵ 换行：各个 Agent 的按键不同，由插件决定。
     if (e.type === "keydown" && e.key === "Enter" && e.shiftKey) {
@@ -153,12 +287,13 @@ function create(ref: AgentRef): Entry {
     }
     return true;
   });
+  const entry: Entry = { term, fit, el, input: { key: "", decorations: [] }, block, opened: false, attachedSession: null, webgl: null, follow: true, blockListeners: new Set(), shift: 0, hint: null, sent: [] };
   term.onData((data) => {
+    entry.sent.push({ data, at: performance.now() });
+    if (entry.sent.length > 8) entry.sent.shift();
     inputListener?.(ref, data);
     void api.write(ref, data).catch(() => {});
   });
-
-  const entry: Entry = { term, fit, el, input: { key: "", decorations: [] }, block, opened: false, attachedSession: null, blockListeners: new Set(), shift: 0, hint: null };
   let frame = 0;
   const schedule = () => {
     if (!frame) frame = requestAnimationFrame(() => ((frame = 0), paintInputBlock(entry)));
@@ -168,23 +303,48 @@ function create(ref: AgentRef): Entry {
   return entry;
 }
 
-/** 把 Agent 的终端挂到 `container` 里，返回卸载函数。 */
+/**
+ * 把 Agent 的终端挂到 `container` 里，返回卸载函数。切走前停在最新的输出上时，挂回来也停在最新。
+ *
+ * 切走的终端不显示，但 Agent 的输出照样写进去；不再占着 WebGL，挂回来时重新建一个，整屏重画。
+ */
 export function mount(ref: AgentRef, container: HTMLElement): () => void {
   const entry = terminalFor(ref);
+  const { term } = entry;
   container.appendChild(entry.el);
   if (!entry.opened) {
     entry.opened = true;
-    entry.term.open(entry.el);
-    try {
-      const webgl = new WebglAddon();
-      webgl.onContextLoss(() => webgl.dispose());
-      entry.term.loadAddon(webgl);
-    } catch {
-      // 不支持 WebGL 时退回默认渲染。
-    }
+    term.open(entry.el);
+    if (term.textarea) recoverDroppedInput(entry, term.textarea);
   }
-  return () => entry.el.remove();
+  drawWithWebgl(entry);
+  if (entry.follow) term.scrollToBottom();
+  return () => {
+    // 这时元素可能已经不在页面上了（React 先拿下元素再清理），所以看 xterm 自己的数据。
+    entry.follow = atBottom(term);
+    entry.webgl?.dispose();
+    entry.webgl = null;
+    entry.el.remove();
+  };
 }
+
+/** 用 WebGL 画（比默认的快）；不支持或者被系统收回时用默认的。 */
+function drawWithWebgl(entry: Entry) {
+  if (entry.webgl) return;
+  try {
+    const webgl = new WebglAddon();
+    webgl.onContextLoss(() => {
+      webgl.dispose();
+      if (entry.webgl === webgl) entry.webgl = null;
+    });
+    entry.term.loadAddon(webgl);
+    entry.webgl = webgl;
+  } catch {
+    // 不支持 WebGL 时退回默认渲染。
+  }
+}
+
+const atBottom = (term: Terminal) => term.buffer.active.viewportY >= term.buffer.active.baseY;
 
 export function terminalFor(ref: AgentRef): Entry {
   const key = agentKey(ref);
@@ -210,11 +370,13 @@ export async function attach(ref: AgentRef, session: number) {
   }
 }
 
-/** 按容器大小调整列数和行数，返回新的尺寸。 */
+/** 按容器大小调整列数和行数，返回新的尺寸。原来停在最新的输出上时，调整完还停在最新。 */
 export function fit(ref: AgentRef): { rows: number; cols: number } | null {
   const entry = pool.get(agentKey(ref));
   if (!entry || !entry.opened || !entry.el.isConnected) return null;
+  const follow = atBottom(entry.term);
   entry.fit.fit();
+  if (follow) entry.term.scrollToBottom();
   return { rows: entry.term.rows, cols: entry.term.cols };
 }
 
@@ -269,24 +431,42 @@ function paintInputBlock(entry: Entry) {
     entry.blockListeners.forEach((listener) => listener());
   }
 
-  const key = found ? `${top}:${bottom}:${term.cols}` : "";
+  const runs = found ? Array.from({ length: bottom - top - 1 }, (_, i) => plainRuns(term, top + 1 + i)) : [];
+  const key = found ? `${top}:${bottom}:${term.cols}:${JSON.stringify(runs)}` : "";
   if (key === entry.input.key) return;
   entry.input.decorations.forEach((d) => d.dispose());
   entry.input = { key, decorations: [] };
   if (!found) return;
-  for (let y = top; y <= bottom; y++) {
+  const add = (y: number, options: { x?: number; width: number; foregroundColor?: string; backgroundColor?: string }) => {
     const marker = term.registerMarker(y - cursor);
-    const rule = y === top || y === bottom;
-    // 横线染成输入块的颜色藏起来；输入行铺上同样的底色，透明背景上的字形渲染才不会带出黑底。
-    const decoration =
-      marker &&
-      term.registerDecoration(
-        rule
-          ? { marker, width: term.cols, foregroundColor: INPUT_BG }
-          : { marker, width: term.cols, backgroundColor: INPUT_BG },
-      );
+    const decoration = marker && term.registerDecoration({ marker, ...options });
     if (decoration) entry.input.decorations.push(decoration);
+  };
+  // 横线染成输入块的颜色藏起来。
+  add(top, { width: term.cols, foregroundColor: INPUT_BG });
+  add(bottom, { width: term.cols, foregroundColor: INPUT_BG });
+  // 中间的行铺上同样的底色，透明背景上的字形渲染才不会带出黑底。只铺默认背景的格子：装饰的底色会盖掉格子
+  // 自己的背景色，Claude Code 选择题上的标签（蓝底黑字）就只剩黑字了。
+  runs.forEach((row, i) => row.forEach(([x, width]) => add(top + 1 + i, { x, width, backgroundColor: INPUT_BG })));
+}
+
+/** 一行里用默认背景的几段（开始的列、列数）。有自己背景色的格子、反色显示的格子不算。 */
+function plainRuns(term: Terminal, y: number): [number, number][] {
+  const buf = term.buffer.active;
+  const line = buf.getLine(y);
+  if (!line) return [[0, term.cols]];
+  const cell = buf.getNullCell();
+  const runs: [number, number][] = [];
+  let start = -1;
+  for (let x = 0; x <= term.cols; x++) {
+    const plain = x < term.cols && (!line.getCell(x, cell) || (cell.isBgDefault() && !cell.isInverse()));
+    if (plain && start < 0) start = x;
+    if (!plain && start >= 0) {
+      runs.push([start, x - start]);
+      start = -1;
+    }
   }
+  return runs;
 }
 
 /**

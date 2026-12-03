@@ -1,5 +1,6 @@
 //! ACP（Agent Client Protocol，<https://agentclientprotocol.com>）：JSON-RPC，OpenCode、Grok、Antigravity 等都支持。
 //! 只认用得到的字段，不认识的更新忽略：Agent 升级加了新的更新类型也不会出错。
+//! 权限的模式各家叫法不一样，不设；选了都不问时，问能不能做直接回答允许。
 
 use std::path::Path;
 
@@ -20,6 +21,9 @@ impl Driver for Acp {
             Incoming::Request { id, method, params } if method == "session/request_permission" => {
                 let what = link.conversation(|c| permission(c, &params["toolCall"]));
                 let options = params["options"].as_array().cloned().unwrap_or_default();
+                // 都不问时选"总是允许"，免得同样的事再问；没有就选"允许这一次"。
+                let kind = |k: &str| options.iter().position(|o| o["kind"] == k);
+                let allow = kind("allow_always").or_else(|| kind("allow_once"));
                 let options = options
                     .iter()
                     .map(|o| {
@@ -27,7 +31,7 @@ impl Driver for Acp {
                         (name, json!({"outcome": {"outcome": "selected", "optionId": o["optionId"]}}))
                     })
                     .collect();
-                link.ask(id, what, options, json!({"outcome": {"outcome": "cancelled"}}));
+                link.ask(id, what, options, json!({"outcome": {"outcome": "cancelled"}}), allow);
             }
             // 没说过支持的（读写文件、开终端）：告诉它不支持，它会自己做。
             Incoming::Request { id, .. } => link.rpc.respond_error(id, -32601, "method not supported"),

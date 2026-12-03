@@ -11,6 +11,10 @@ use std::collections::BTreeMap;
 /// 用户可处理的错误。
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum UserError {
+    #[error("database connection is not available to this task")]
+    DatabaseAccess,
+    #[error("database operation failed: {detail}")]
+    DatabaseFailed { detail: String },
     #[error("{path} is not inside a git repository")]
     NotGitRepo { path: String },
     #[error("git is not installed or not on PATH")]
@@ -35,22 +39,54 @@ pub enum UserError {
     VoiceOffline,
     #[error("not recording")]
     NotRecording,
+    #[error("no Duolo server is configured")]
+    LinkNotConfigured,
+    #[error("cannot reach the Duolo server")]
+    LinkOffline,
+    #[error("the Duolo server refused the request")]
+    LinkRefused,
+    #[error("signed out of the Duolo server")]
+    LinkSignedOut,
     #[error("review command is not configured (review_command)")]
     ReviewNotConfigured,
+    #[error("this task has not been reviewed yet")]
+    NoReview,
+    #[error("the latest review has no item {item}")]
+    FindingNotFound { item: u32 },
+    #[error("plan {plan} not found")]
+    PlanNotFound { plan: u64 },
+    #[error("plan {plan} was already approved or discarded")]
+    PlanDecided { plan: u64 },
+    #[error("plan item {item} needs a project or an existing task")]
+    PlanItemIncomplete { item: u32 },
+    #[error("this is the dispatch bot's own task")]
+    BotTask,
     #[error("the agent is not running")]
     AgentNotRunning,
     #[error("this agent cannot run in chat mode")]
     ChatUnsupported,
+    #[error("the account is gone")]
+    AccountNotFound,
     #[error("the agent is no longer waiting for this answer")]
     PromptChanged,
     #[error("the command arrived too late")]
     CommandExpired,
+    #[error("it is not known whether the command was carried out")]
+    CommandUnconfirmed,
     #[error("task not found")]
     TaskNotFound,
     #[error("the task is being closed")]
     TaskClosing,
     #[error("project not found")]
     ProjectNotFound,
+    #[error("the project still has tasks")]
+    ProjectHasTasks,
+    #[error("cancelled")]
+    Cancelled,
+    #[error("automation not found")]
+    AutomationNotFound,
+    #[error("\"{expr}\" is not a valid schedule")]
+    InvalidSchedule { expr: String },
     #[error("no agent named \"{kind}\" in config")]
     UnknownAgent { kind: String },
     #[error("{path} already exists")]
@@ -61,6 +97,8 @@ pub enum UserError {
     NotAFolder { path: String },
     #[error("this project has no git repository yet")]
     NoRepository,
+    #[error("this task runs right in the project folder, without git")]
+    NeedsGit,
     #[error("\"{name}\" is not a valid branch name")]
     InvalidBranch { name: String },
     #[error("branch \"{name}\" already exists")]
@@ -83,12 +121,50 @@ pub enum UserError {
     AgentPluginInvalid { path: String, detail: String },
     #[error("Duolo cannot start: {detail}")]
     CannotStart { detail: String },
+    #[error("the GitHub CLI (gh) is not installed or not on PATH")]
+    GhMissing,
+    #[error("the GitHub CLI (gh) is not signed in")]
+    GhSignedOut,
+    #[error("{path} has no GitHub remote named origin")]
+    NotGitHubRepo { path: String },
+    #[error("\"{input}\" is not an issue number or link")]
+    InvalidIssue { input: String },
+    #[error("issue {issue} was not found")]
+    IssueNotFound { issue: String },
+    #[error("gh failed: {detail}")]
+    GhFailed { detail: String },
+    #[error("nothing to merge into {base}")]
+    NothingToMerge { base: String },
+    #[error("{base} is not a branch on the remote")]
+    PrBaseMissing { base: String },
+    #[error("no commits to open a pull request into {base}")]
+    PrNoCommits { base: String },
+    #[error("the task still has uncommitted changes")]
+    MergeUncommitted,
+    #[error("{base} is not a local branch")]
+    MergeBaseMissing { base: String },
+    #[error("{base} has new commits; a merge commit is needed")]
+    MergeNotFastForward { base: String },
+    #[error("merging into {base} conflicts in {files}")]
+    MergeConflict { base: String, files: String },
+    #[error("{path} has uncommitted changes")]
+    MergeBaseDirty { path: String },
+    #[error("{path} is in the middle of a merge, rebase or similar")]
+    MergeBaseBusy { path: String },
+    #[error("merging would overwrite files in {path}: {files}")]
+    MergeWouldOverwrite { path: String, files: String },
+    #[error("the repository has no remote")]
+    NoRemote,
+    #[error("the task is not on a branch")]
+    NotOnBranch,
 }
 
 impl UserError {
     /// 语言包里的键名后缀：`error.<code>`。
     pub fn code(&self) -> &'static str {
         match self {
+            Self::DatabaseAccess => "databaseAccess",
+            Self::DatabaseFailed { .. } => "databaseFailed",
             Self::NotGitRepo { .. } => "notGitRepo",
             Self::GitMissing => "gitMissing",
             Self::GitFailed { .. } => "gitFailed",
@@ -101,19 +177,36 @@ impl UserError {
             Self::VoiceQuotaExceeded => "voiceQuotaExceeded",
             Self::VoiceOffline => "voiceOffline",
             Self::NotRecording => "notRecording",
+            Self::LinkNotConfigured => "linkNotConfigured",
+            Self::LinkOffline => "linkOffline",
+            Self::LinkRefused => "linkRefused",
+            Self::LinkSignedOut => "linkSignedOut",
             Self::ReviewNotConfigured => "reviewNotConfigured",
+            Self::NoReview => "noReview",
+            Self::FindingNotFound { .. } => "findingNotFound",
+            Self::PlanNotFound { .. } => "planNotFound",
+            Self::PlanDecided { .. } => "planDecided",
+            Self::PlanItemIncomplete { .. } => "planItemIncomplete",
+            Self::BotTask => "botTask",
             Self::AgentNotRunning => "agentNotRunning",
             Self::ChatUnsupported => "chatUnsupported",
+            Self::AccountNotFound => "accountNotFound",
             Self::PromptChanged => "promptChanged",
             Self::CommandExpired => "commandExpired",
+            Self::CommandUnconfirmed => "commandUnconfirmed",
             Self::TaskNotFound => "taskNotFound",
             Self::TaskClosing => "taskClosing",
             Self::ProjectNotFound => "projectNotFound",
+            Self::ProjectHasTasks => "projectHasTasks",
+            Self::Cancelled => "cancelled",
+            Self::AutomationNotFound => "automationNotFound",
+            Self::InvalidSchedule { .. } => "invalidSchedule",
             Self::UnknownAgent { .. } => "unknownAgent",
             Self::PathExists { .. } => "pathExists",
             Self::InvalidCloneUrl { .. } => "invalidCloneUrl",
             Self::NotAFolder { .. } => "notAFolder",
             Self::NoRepository => "noRepository",
+            Self::NeedsGit => "needsGit",
             Self::InvalidBranch { .. } => "invalidBranch",
             Self::BranchExists { .. } => "branchExists",
             Self::NestedRepo { .. } => "nestedRepo",
@@ -125,6 +218,24 @@ impl UserError {
             Self::ConfigInvalid { .. } => "configInvalid",
             Self::AgentPluginInvalid { .. } => "agentPluginInvalid",
             Self::CannotStart { .. } => "cannotStart",
+            Self::GhMissing => "ghMissing",
+            Self::GhSignedOut => "ghSignedOut",
+            Self::NotGitHubRepo { .. } => "notGitHubRepo",
+            Self::InvalidIssue { .. } => "invalidIssue",
+            Self::IssueNotFound { .. } => "issueNotFound",
+            Self::GhFailed { .. } => "ghFailed",
+            Self::NothingToMerge { .. } => "nothingToMerge",
+            Self::PrBaseMissing { .. } => "prBaseMissing",
+            Self::PrNoCommits { .. } => "prNoCommits",
+            Self::MergeUncommitted => "mergeUncommitted",
+            Self::MergeBaseMissing { .. } => "mergeBaseMissing",
+            Self::MergeNotFastForward { .. } => "mergeNotFastForward",
+            Self::MergeConflict { .. } => "mergeConflict",
+            Self::MergeBaseDirty { .. } => "mergeBaseDirty",
+            Self::MergeBaseBusy { .. } => "mergeBaseBusy",
+            Self::MergeWouldOverwrite { .. } => "mergeWouldOverwrite",
+            Self::NoRemote => "noRemote",
+            Self::NotOnBranch => "notOnBranch",
         }
     }
 
@@ -140,6 +251,9 @@ impl UserError {
     pub fn params(&self) -> BTreeMap<&'static str, String> {
         let mut params = BTreeMap::new();
         match self {
+            Self::DatabaseFailed { detail } => {
+                params.insert("detail", detail.clone());
+            }
             Self::NotGitRepo { path } => {
                 params.insert("path", path.clone());
             }
@@ -149,6 +263,12 @@ impl UserError {
             }
             Self::CommandNotFound { program } => {
                 params.insert("program", program.clone());
+            }
+            Self::FindingNotFound { item } | Self::PlanItemIncomplete { item } => {
+                params.insert("item", item.to_string());
+            }
+            Self::PlanNotFound { plan } | Self::PlanDecided { plan } => {
+                params.insert("plan", plan.to_string());
             }
             Self::UnknownAgent { kind } => {
                 params.insert("kind", kind.clone());
@@ -161,12 +281,24 @@ impl UserError {
             | Self::StateReset { path } => {
                 params.insert("path", path.clone());
             }
-            Self::SaveChangesFailed { detail } | Self::CannotStart { detail } => {
+            Self::NotGitHubRepo { path } => {
+                params.insert("path", path.clone());
+            }
+            Self::InvalidIssue { input } => {
+                params.insert("input", input.clone());
+            }
+            Self::IssueNotFound { issue } => {
+                params.insert("issue", issue.clone());
+            }
+            Self::SaveChangesFailed { detail } | Self::CannotStart { detail } | Self::GhFailed { detail } => {
                 params.insert("detail", detail.clone());
             }
             Self::ConfigInvalid { path, detail } | Self::AgentPluginInvalid { path, detail } => {
                 params.insert("path", path.clone());
                 params.insert("detail", detail.clone());
+            }
+            Self::InvalidSchedule { expr } => {
+                params.insert("expr", expr.clone());
             }
             Self::InvalidCloneUrl { url } => {
                 params.insert("url", url.clone());
@@ -176,6 +308,24 @@ impl UserError {
             }
             Self::InvalidBranch { name } | Self::BranchExists { name } => {
                 params.insert("name", name.clone());
+            }
+            Self::NothingToMerge { base }
+            | Self::MergeBaseMissing { base }
+            | Self::MergeNotFastForward { base }
+            | Self::PrBaseMissing { base }
+            | Self::PrNoCommits { base } => {
+                params.insert("base", base.clone());
+            }
+            Self::MergeConflict { base, files } => {
+                params.insert("base", base.clone());
+                params.insert("files", files.clone());
+            }
+            Self::MergeBaseDirty { path } | Self::MergeBaseBusy { path } => {
+                params.insert("path", path.clone());
+            }
+            Self::MergeWouldOverwrite { path, files } => {
+                params.insert("path", path.clone());
+                params.insert("files", files.clone());
             }
             _ => {}
         }
@@ -211,17 +361,33 @@ mod tests {
             UserError::VoiceQuotaExceeded,
             UserError::VoiceOffline,
             UserError::NotRecording,
+            UserError::LinkNotConfigured,
+            UserError::LinkOffline,
+            UserError::LinkRefused,
+            UserError::LinkSignedOut,
             UserError::ReviewNotConfigured,
+            UserError::NoReview,
+            UserError::FindingNotFound { item: 1 },
+            UserError::PlanNotFound { plan: 1 },
+            UserError::PlanDecided { plan: 1 },
+            UserError::PlanItemIncomplete { item: 1 },
+            UserError::BotTask,
             UserError::AgentNotRunning,
             UserError::ChatUnsupported,
+            UserError::AccountNotFound,
             UserError::TaskNotFound,
             UserError::TaskClosing,
             UserError::ProjectNotFound,
+            UserError::ProjectHasTasks,
+            UserError::Cancelled,
+            UserError::AutomationNotFound,
+            UserError::InvalidSchedule { expr: "e".into() },
             UserError::UnknownAgent { kind: "k".into() },
             UserError::PathExists { path: "/x".into() },
             UserError::InvalidCloneUrl { url: "u".into() },
             UserError::NotAFolder { path: "/x".into() },
             UserError::NoRepository,
+            UserError::NeedsGit,
             UserError::InvalidBranch { name: "n".into() },
             UserError::BranchExists { name: "n".into() },
             UserError::NestedRepo { path: "/x".into() },
@@ -233,6 +399,24 @@ mod tests {
             UserError::ConfigInvalid { path: "/x".into(), detail: "d".into() },
             UserError::AgentPluginInvalid { path: "/x".into(), detail: "d".into() },
             UserError::CannotStart { detail: "d".into() },
+            UserError::GhMissing,
+            UserError::GhSignedOut,
+            UserError::NotGitHubRepo { path: "/x".into() },
+            UserError::InvalidIssue { input: "i".into() },
+            UserError::IssueNotFound { issue: "#1".into() },
+            UserError::GhFailed { detail: "d".into() },
+            UserError::NothingToMerge { base: "b".into() },
+            UserError::PrBaseMissing { base: "b".into() },
+            UserError::PrNoCommits { base: "b".into() },
+            UserError::MergeUncommitted,
+            UserError::MergeBaseMissing { base: "b".into() },
+            UserError::MergeNotFastForward { base: "b".into() },
+            UserError::MergeConflict { base: "b".into(), files: "f".into() },
+            UserError::MergeBaseDirty { path: "/x".into() },
+            UserError::MergeBaseBusy { path: "/x".into() },
+            UserError::MergeWouldOverwrite { path: "/x".into(), files: "f".into() },
+            UserError::NoRemote,
+            UserError::NotOnBranch,
         ];
         for err in all {
             let key = format!("error.{}", err.code());

@@ -56,6 +56,16 @@ impl Paths {
         self.root.join("account.json")
     }
 
+    /// 和手机之间的连接：这台电脑的密钥、配好对的手机（见 `duolo-link`）。
+    pub fn link_file(&self) -> PathBuf {
+        self.root.join("link.json")
+    }
+
+    /// 上次从登录 shell 读到的 PATH：下次启动时读不到（开机时 shell 很慢）就先用它。只存 PATH，不存密钥。
+    pub fn shell_path_file(&self) -> PathBuf {
+        self.root.join("shell-path")
+    }
+
     pub fn state_file(&self) -> PathBuf {
         self.root.join("state.json")
     }
@@ -77,6 +87,11 @@ impl Paths {
     /// 审阅时的临时副本：`review/<开始时间>-<任务>-<序号>`。
     pub fn reviews(&self) -> PathBuf {
         self.root.join("review")
+    }
+
+    /// 桌面应用定时写下的各任务实时状态，给命令行（调度 bot 用的 `duolo status`）读，见 `duolo_engine::dispatch`。
+    pub fn live_file(&self) -> PathBuf {
+        self.root.join("live.json")
     }
 
     /// 每个任务的事件流：`events/<任务编号>.jsonl`，一行一个事件。

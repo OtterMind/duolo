@@ -147,9 +147,9 @@ func until(_ what: String, _ done: () async throws -> Bool) async throws {
     throw CancellationError()
 }
 
-func overview(rev: Int, tasks: [(id: Int, seq: Int)]) -> String {
+func overview(rev: Int, tasks: [(id: Int, seq: Int)], state: String = "writing") -> String {
     let list = tasks.map {
-        #"{"id":\#($0.id),"project":"shop","title":"T","status":"running","writer":{"kind":"claude","name":"Claude"},"reviewer":{"kind":"codex","name":"Codex"},"updatedAt":1,"seq":\#($0.seq)}"#
+        #"{"id":\#($0.id),"project":"shop","title":"T","status":"\#(state == "written" ? "idle" : "running")","state":"\#(state)","writer":{"kind":"claude","name":"Claude"},"reviewer":{"kind":"codex","name":"Codex"},"updatedAt":1,"seq":\#($0.seq)}"#
     }
     return #"{"v":1,"type":"overview","rev":\#(rev),"tasks":[\#(list.joined(separator: ","))]}"#
 }
@@ -180,6 +180,23 @@ func events(_ range: ClosedRange<Int>, latest: Int, task: Int = 3) -> String {
         try await until("sync request") { rig.received.contains { $0["type"].string == "sync" } }
     }
 
+    @Test func heartbeatChecksTheStoredRevision() async throws {
+        let rig = try Rig { $0.ping = .milliseconds(25) }
+        try await rig.online()
+        rig.desktop(overview(rev: 5, tasks: [(3, 0)]))
+        try await until("check stored revision") {
+            rig.received.contains { $0["type"].string == "sync" && $0["rev"].int == 5 }
+        }
+        rig.desktop(overview(rev: 7, tasks: [(3, 0)], state: "written"), id: "done")
+        rig.desktop(overview(rev: 6, tasks: [(3, 0)]), id: "delayed")
+        try await until("delayed snapshot handled") { rig.acked.contains("delayed") }
+        #expect(try rig.store.overview("mac")?.tasks.first?.state == "written")
+        rig.desktop(overview(rev: 8, tasks: [(3, 0)]), id: "resumed")
+        try await until("resumed") { rig.acked.contains("resumed") }
+        #expect(try rig.store.overview("mac")?.tasks.first?.state == "writing")
+        await rig.engine.stop()
+    }
+
     @Test func olderOverviewsAreIgnored() async throws {
         let rig = try Rig()
         try await rig.online()
@@ -206,6 +223,38 @@ func events(_ range: ClosedRange<Int>, latest: Int, task: Int = 3) -> String {
         rig.desktop(events(4...6, latest: 6), id: "rest")
         try await until("all") { try rig.store.lastSeq("mac", 3) == 6 }
         #expect(try rig.store.events("mac", 3).map(\.seq) == Array(1...6))
+    }
+
+    @Test func aNewEventPushedBeforeTheFirstPageDoesNotHideTheHistory() async throws {
+        let rig = try Rig()
+        try await rig.online()
+        rig.desktop(overview(rev: 1, tasks: [(3, 6)]), id: "o")
+        try await until("overview") { rig.acked.contains("o") }
+        await rig.engine.open(3)
+        try await until("fetch") { rig.received.contains { $0["type"].string == "fetch" && $0["after"].int == 0 } }
+        // Agent 正在写：要的那一段回来之前，电脑先推来一条新的。
+        rig.desktop(events(7...7, latest: 7), id: "push")
+        try await until("push acked") { rig.acked.contains("push") }
+        #expect(try rig.store.lastSeq("mac", 3) == 0, "先不存，免得把前面的当成旧的丢掉")
+        rig.desktop(events(1...6, latest: 7), id: "page")
+        try await until("the rest") { rig.received.contains { $0["type"].string == "fetch" && $0["after"].int == 6 } }
+        rig.desktop(events(7...7, latest: 7), id: "rest")
+        try await until("all") { try rig.store.lastSeq("mac", 3) == 7 }
+        #expect(try rig.store.events("mac", 3).map(\.seq) == Array(1...7))
+    }
+
+    @Test func recentTasksAreFetchedBeforeTheyAreOpened() async throws {
+        let rig = try Rig()
+        try await rig.online()
+        rig.desktop(overview(rev: 1, tasks: [(3, 6), (4, 0)]), id: "o")
+        // 没打开也先取回来，点进去马上有内容；还没有事件的不要。
+        try await until("warm fetch") { rig.received.contains { $0["type"].string == "fetch" && $0["task"].int == 3 } }
+        rig.desktop(events(1...6, latest: 6), id: "page")
+        try await until("stored") { try rig.store.lastSeq("mac", 3) == 6 }
+        #expect(!rig.received.contains { $0["type"].string == "fetch" && $0["task"].int == 4 })
+        // 之后推来的新事件接着存。
+        rig.desktop(events(7...7, latest: 7), id: "push")
+        try await until("kept up") { try rig.store.lastSeq("mac", 3) == 7 }
     }
 
     @Test func startsOverWhenTheComputerLostItsHistory() async throws {
@@ -347,6 +396,14 @@ func events(_ range: ClosedRange<Int>, latest: Int, task: Int = 3) -> String {
         }
         try await rig.online()
         try await until("ping") { rig.relay.sent.contains { $0["type"].string == "ping" } }
+        try await until("reconnect") { rig.relay.openCount >= 2 }
+        await rig.engine.stop()
+    }
+
+    @Test func reconnectsRightAwayWhenTheNetworkChanges() async throws {
+        let rig = try Rig { $0.backoff = { _ in .milliseconds(5) } }
+        try await rig.online()
+        await rig.engine.reconnect()
         try await until("reconnect") { rig.relay.openCount >= 2 }
         await rig.engine.stop()
     }

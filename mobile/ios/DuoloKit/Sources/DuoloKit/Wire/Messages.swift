@@ -8,27 +8,38 @@ public enum Command: Codable, Hashable, Sendable {
     case createTask(project: String, prompt: String, base: String?, writer: String?, reviewer: String?)
     case sendMessage(task: Int64, text: String)
     case answer(task: Int64, option: Int, prompt: Int64)
+    /// 照着电脑终端的画面按键（`keys` 见 `ScreenKey`）；`screen` 是按的时候看到的画面，电脑上的已经变了就不按。
+    case pressKeys(task: Int64, keys: [String], screen: String)
     case interrupt(task: Int64)
     case startReview(task: Int64)
     case closeTask(task: Int64)
+    /// 打开调度：电脑上还没有 bot 时新建，结果里带 bot 的任务。
+    case openBot
+    /// 批准、取消调度 bot 的方案。
+    case approvePlan(plan: Int64)
+    case discardPlan(plan: Int64)
+    /// 写代码的 Agent 不改的那条：`accepted` 同意不改，`must_fix` 还是要改。
+    case decideFinding(task: Int64, item: Int, decision: String)
 
     /// 只对当下有意义：电脑不在线就不发，也不排队，晚到的"允许"可能批准另一件事。
     public var isLive: Bool {
         switch self {
-        case .answer, .interrupt: true
+        case .answer, .pressKeys, .interrupt: true
         default: false
         }
     }
 
     public var task: Int64? {
         switch self {
-        case .createTask: nil
-        case .sendMessage(let task, _), .answer(let task, _, _), .interrupt(let task), .startReview(let task), .closeTask(let task): task
+        case .createTask, .openBot, .approvePlan, .discardPlan: nil
+        case .sendMessage(let task, _), .answer(let task, _, _), .pressKeys(let task, _, _), .interrupt(let task), .startReview(let task),
+            .closeTask(let task), .decideFinding(let task, _, _):
+            task
         }
     }
 
     private enum Keys: String, CodingKey {
-        case type, project, prompt, repo, base, branch, writer, reviewer, task, text, option
+        case type, project, prompt, repo, base, branch, writer, reviewer, task, text, option, keys, screen, plan, item, decision
     }
 
     public init(from decoder: Decoder) throws {
@@ -43,9 +54,17 @@ public enum Command: Codable, Hashable, Sendable {
         case "send_message": self = .sendMessage(task: try task(), text: try c.decode(String.self, forKey: .text))
         case "answer":
             self = .answer(task: try task(), option: try c.decode(Int.self, forKey: .option), prompt: try c.decode(Int64.self, forKey: .prompt))
+        case "press_keys":
+            self = .pressKeys(task: try task(), keys: try c.decode([String].self, forKey: .keys), screen: try c.decode(String.self, forKey: .screen))
         case "interrupt": self = .interrupt(task: try task())
         case "start_review": self = .startReview(task: try task())
         case "close_task": self = .closeTask(task: try task())
+        case "open_bot": self = .openBot
+        case "approve_plan": self = .approvePlan(plan: try c.decode(Int64.self, forKey: .plan))
+        case "discard_plan": self = .discardPlan(plan: try c.decode(Int64.self, forKey: .plan))
+        case "decide_finding":
+            self = .decideFinding(
+                task: try task(), item: try c.decode(Int.self, forKey: .item), decision: try c.decode(String.self, forKey: .decision))
         case let type:
             throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "unknown command \(type)")
         }
@@ -73,6 +92,11 @@ public enum Command: Codable, Hashable, Sendable {
             try c.encode(task, forKey: .task)
             try c.encode(option, forKey: .option)
             try c.encode(prompt, forKey: .prompt)
+        case .pressKeys(let task, let keys, let screen):
+            try c.encode("press_keys", forKey: .type)
+            try c.encode(task, forKey: .task)
+            try c.encode(keys, forKey: .keys)
+            try c.encode(screen, forKey: .screen)
         case .interrupt(let task):
             try c.encode("interrupt", forKey: .type)
             try c.encode(task, forKey: .task)
@@ -82,6 +106,19 @@ public enum Command: Codable, Hashable, Sendable {
         case .closeTask(let task):
             try c.encode("close_task", forKey: .type)
             try c.encode(task, forKey: .task)
+        case .openBot:
+            try c.encode("open_bot", forKey: .type)
+        case .approvePlan(let plan):
+            try c.encode("approve_plan", forKey: .type)
+            try c.encode(plan, forKey: .plan)
+        case .discardPlan(let plan):
+            try c.encode("discard_plan", forKey: .type)
+            try c.encode(plan, forKey: .plan)
+        case .decideFinding(let task, let item, let decision):
+            try c.encode("decide_finding", forKey: .type)
+            try c.encode(task, forKey: .task)
+            try c.encode(item, forKey: .item)
+            try c.encode(decision, forKey: .decision)
         }
     }
 }
@@ -95,16 +132,16 @@ public struct CommandResult: Codable, Hashable, Sendable {
 
 /// 手机发给电脑的。
 public enum PhoneMessage: Codable, Hashable, Sendable {
-    case sync
+    case sync(rev: Int64? = nil)
     case fetch(task: Int64, after: Int64)
     case command(id: String, at: Int64, command: Command)
 
-    private enum Keys: String, CodingKey { case v, type, task, after, id, at, command }
+    private enum Keys: String, CodingKey { case v, type, task, after, id, at, command, rev }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
         switch try c.decode(String.self, forKey: .type) {
-        case "sync": self = .sync
+        case "sync": self = .sync(rev: try c.decodeIfPresent(Int64.self, forKey: .rev))
         case "fetch": self = .fetch(task: try c.decode(Int64.self, forKey: .task), after: try c.decode(Int64.self, forKey: .after))
         case "command":
             self = .command(
@@ -119,7 +156,9 @@ public enum PhoneMessage: Codable, Hashable, Sendable {
         var c = encoder.container(keyedBy: Keys.self)
         try c.encode(wireVersion, forKey: .v)
         switch self {
-        case .sync: try c.encode("sync", forKey: .type)
+        case .sync(let rev):
+            try c.encode("sync", forKey: .type)
+            try c.encodeIfPresent(rev, forKey: .rev)
         case .fetch(let task, let after):
             try c.encode("fetch", forKey: .type)
             try c.encode(task, forKey: .task)
@@ -139,6 +178,8 @@ public enum DesktopMessage: Decodable, Hashable, Sendable {
     case events(task: Int64, events: [TaskEvent], latest: Int64)
     case review(task: Int64, finishedAt: Int64, output: String)
     case result(id: String, result: CommandResult)
+    /// 推送通知的内容（只在推送里出现）。
+    case notify(Notice)
     /// 这个版本还不认识的消息，忽略。
     case unknown
 
@@ -157,6 +198,7 @@ public enum DesktopMessage: Decodable, Hashable, Sendable {
                 task: try c.decode(Int64.self, forKey: .task), finishedAt: try c.decode(Int64.self, forKey: .finishedAt),
                 output: try c.decode(String.self, forKey: .output))
         case "result": self = .result(id: try c.decode(String.self, forKey: .id), result: try c.decode(CommandResult.self, forKey: .result))
+        case "notify": self = .notify(try Notice(from: decoder))
         default: self = .unknown
         }
     }

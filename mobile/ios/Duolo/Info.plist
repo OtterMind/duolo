@@ -37,17 +37,22 @@
 		<string>vi</string>
 		<string>id</string>
 	</array>
+	<key>DuoloKeychainGroup</key>
+	<string>$(AppIdentifierPrefix)io.duolo.shared</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
 			<key>CFBundleURLName</key>
-			<string>ai.ottermind.duolo.pair</string>
+			<string>io.duolo.app.pair</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
 				<string>duolo</string>
 			</array>
 		</dict>
 	</array>
+	<!-- 只用系统自带的 HTTPS / WSS 加密，上传时不用再回答出口合规问题。 -->
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSAppTransportSecurity</key>

@@ -3,6 +3,7 @@
 //! 这些类型会被序列化到 `state.json`，以后也会作为守护进程与客户端之间协议的基础，
 //! 所以字段只增不改，新增字段要带 `#[serde(default)]`。
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::path::PathBuf;
 
@@ -30,6 +31,17 @@ impl fmt::Display for TaskId {
     }
 }
 
+/// 定时任务（自动运行）的 id，全局递增。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct AutomationId(pub u64);
+
+impl fmt::Display for AutomationId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
 /// 一个任务里某个 Agent 的全局标识。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct AgentKey {
@@ -43,6 +55,12 @@ pub struct Project {
     pub id: ProjectId,
     pub name: String,
     pub root: PathBuf,
+    /// 新任务的初始化命令（例如 `pnpm install`）：建好 worktree 后在任务里另开一个终端运行，
+    /// Agent 照常启动、不等它。旧数据里没有：不运行。
+    #[serde(default)]
+    pub setup: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub databases: Vec<crate::database::Connection>,
 }
 
 /// 用哪个 Agent 插件（见 `duolo-agent`）。名字也是配置里 `[agents.<name>]` 的名字。
@@ -51,6 +69,17 @@ pub struct Project {
 pub struct AgentKind(pub String);
 
 impl AgentKind {
+    /// 内置的终端：不是 AI，就是用户自己的 shell（见 `duolo_agent::Registry`）。
+    pub const SHELL: &'static str = "shell";
+
+    pub fn shell() -> Self {
+        Self(Self::SHELL.into())
+    }
+
+    pub fn is_shell(&self) -> bool {
+        self.0 == Self::SHELL
+    }
+
     /// 找不到对应的插件时显示的名字：首字母大写。
     pub fn fallback_name(&self) -> String {
         let mut chars = self.0.chars();
@@ -69,6 +98,8 @@ pub enum AgentRole {
     Writer,
     /// 只读审阅。
     Reviewer,
+    /// 任务里另开的终端（用户自己的 shell），不是 AI。
+    Shell,
 }
 
 impl AgentRole {
@@ -77,6 +108,7 @@ impl AgentRole {
         match self {
             Self::Writer => crate::tf("agentRole.writer", &[("agent", &agent)]),
             Self::Reviewer => crate::tf("agentRole.reviewer", &[("agent", &agent)]),
+            Self::Shell => crate::t("agentRole.shell"),
         }
     }
 }
@@ -90,6 +122,28 @@ pub enum Surface {
     Terminal,
     /// 通过它的结构化协议对话，界面由 Duolo 画（插件要有 `[chat]`）。
     Chat,
+}
+
+/// Agent 不问你能做多少事。启动时换成插件声明的参数（`[permissions]`），聊天模式下由协议设置，见 docs/agents.md。
+/// 写进数据的值不能改。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Permission {
+    /// 不加参数，按 Agent 自己的设置。
+    #[default]
+    Own,
+    /// 什么都先问。
+    Ask,
+    /// 改文件不问，运行命令要问。
+    Edits,
+    /// Agent 自己判断：安全的直接做，有风险的再问。
+    Auto,
+    /// 什么都不问。
+    Full,
+}
+
+impl Permission {
+    pub const ALL: [Self; 5] = [Self::Own, Self::Ask, Self::Edits, Self::Auto, Self::Full];
 }
 
 /// 任务里的一个 Agent。运行时状态（进程、屏幕）不在这里，由调度引擎持有。
@@ -116,6 +170,9 @@ pub struct AgentSpec {
     /// 在终端里还是聊天模式下运行。旧数据里没有：终端。
     #[serde(default)]
     pub surface: Surface,
+    /// 运行项目初始化命令的终端（见 [`Project::setup`]），界面上显示成"初始化"。
+    #[serde(default)]
+    pub setup: bool,
 }
 
 impl AgentSpec {
@@ -130,6 +187,7 @@ impl AgentSpec {
             left: None,
             resume_note: None,
             surface: Surface::Terminal,
+            setup: false,
         }
     }
 }
@@ -170,9 +228,152 @@ pub struct Task {
     /// 最近一次后台审阅的结果。
     #[serde(default)]
     pub review: Option<Review>,
+    /// 之前几轮的审阅，旧的在前，只留最近 [`Task::KEEP_REVIEWS`] 轮。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub earlier_reviews: Vec<Review>,
     /// 中途换下来的 Agent。事件里的 Agent 编号还指着它们，编号也不再分给新的。
     #[serde(default)]
     pub retired: Vec<AgentSpec>,
+    /// 从哪个任务分出来的（见 `Engine::fork_task`）。
+    #[serde(default)]
+    pub forked_from: Option<TaskId>,
+    /// 由哪个定时任务自动建的（见 `duolo_engine::automation`）。
+    #[serde(default)]
+    pub automation: Option<AutomationId>,
+    /// 从哪个 GitHub issue 建的（见 `duolo_engine::issues`）。
+    #[serde(default)]
+    pub issue: Option<IssueRef>,
+    /// 写代码的 Agent 不问你能做多少事；没选过时按设置（见 `Settings::permission_for`）。
+    #[serde(default)]
+    pub permission: Option<Permission>,
+    /// 直接在项目文件夹里运行：项目不是 git 仓库（或仓库还没有提交），没有自己的分支和工作目录。
+    /// 这时 `worktree` 就是那个文件夹，`branch`、`base` 为空；看改动、审阅、合并、分出新任务都用不了，
+    /// 关闭任务时也不动这个文件夹。
+    #[serde(default)]
+    pub in_place: bool,
+    /// 单独给这个任务设的数据库权限：连接 id → 只读 / 可读写，`None` 是不让用。没设过的连接按连接的默认权限。
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub databases: BTreeMap<String, Option<crate::database::Access>>,
+    /// 别的设备发来的哪条命令建的（命令编号）：电脑在执行完、记下结果之前退出时，手机用同一个编号重发，
+    /// 照它找回已经建好的任务，不再建一个。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
+    /// 调度 bot 按哪份方案建的（见 [`crate::dispatch`]），侧边栏按它把同一个需求的任务放在一起。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan: Option<crate::dispatch::PlanId>,
+    /// 别的进程（命令行、调度 bot）要发给写代码的 Agent 的话，由桌面应用取出来发送（Agent 进程属于它）。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inbox: Vec<String>,
+}
+
+/// 任务来源的 GitHub issue：只记链接、编号和当时的标题，内容已经写进需求里。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IssueRef {
+    pub number: u64,
+    pub url: String,
+    #[serde(default)]
+    pub title: String,
+}
+
+/// 定时任务：按时间表交给 Agent 一个需求。由桌面应用到点执行（Agent 进程属于启动它的进程）。
+///
+/// 在哪里做：`task` 有值时发进这个任务，接着上次的对话；否则每次在 `project` 里新建一个任务。
+/// 不针对哪个项目的，`project` 是专门放定时任务的项目（[`State::automations_project`]）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Automation {
+    pub id: AutomationId,
+    pub name: String,
+    pub project: ProjectId,
+    /// 每次交给 Agent 的需求。
+    pub prompt: String,
+    /// 每次发进这个任务（接着对话），不新建任务。`project` 是它所在的项目。
+    #[serde(default)]
+    pub task: Option<TaskId>,
+    /// 写代码的 Agent；没有时用配置里的默认。
+    #[serde(default)]
+    pub agent: Option<AgentKind>,
+    /// 基于哪个分支；没有时用仓库当时的分支。
+    #[serde(default)]
+    pub base: Option<String>,
+    /// 时间表：5 段的 cron（分 时 日 月 星期），按这台电脑的时区。
+    pub cron: String,
+    pub enabled: bool,
+    /// 下一次的时间（Unix 秒）。时间表不合法时为 None。
+    #[serde(default)]
+    pub next_run_at: Option<u64>,
+    /// 错过了多久以内还补跑一次（分钟），超过了记为错过。
+    #[serde(default = "Automation::default_grace")]
+    pub missed_grace_minutes: u32,
+    /// 有人要求立即运行一次（命令行发的，桌面应用下一次检查时执行）。
+    #[serde(default)]
+    pub run_requested: bool,
+    /// Unix 秒。
+    pub created_at: u64,
+    /// 最近几次执行，旧的在前，只留最近 [`Automation::KEEP_RUNS`] 次。
+    #[serde(default)]
+    pub runs: Vec<AutomationRun>,
+}
+
+impl Automation {
+    /// 留多少次执行记录。
+    pub const KEEP_RUNS: usize = 20;
+
+    pub fn default_grace() -> u32 {
+        12 * 60
+    }
+
+    /// 记下一次执行，超出的旧记录丢掉。
+    pub fn push_run(&mut self, run: AutomationRun) {
+        self.runs.push(run);
+        let extra = self.runs.len().saturating_sub(Self::KEEP_RUNS);
+        self.runs.drain(..extra);
+    }
+
+    /// 最近一次建了任务的执行所建的任务。
+    pub fn last_task(&self) -> Option<TaskId> {
+        self.runs.iter().rev().find_map(|r| match r.outcome {
+            RunOutcome::Started { task } => Some(task),
+            _ => None,
+        })
+    }
+}
+
+/// 定时任务的一次执行。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AutomationRun {
+    /// 按时间表本该执行的时间（Unix 秒）；立即运行时是点的时间。
+    pub scheduled_for: u64,
+    /// 实际处理的时间（Unix 秒）。
+    pub at: u64,
+    pub trigger: RunTrigger,
+    pub outcome: RunOutcome,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RunTrigger {
+    /// 按时间表。
+    Scheduled,
+    /// 用户点了立即运行。
+    Manual,
+}
+
+/// 一次执行的结果。原因都是错误码，界面按语言显示。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum RunOutcome {
+    /// 正在建任务（应用在这期间退出的话，下次检查时改成失败）。
+    Starting,
+    /// 建好了任务，Agent 开始干活。
+    Started { task: TaskId },
+    /// 没有执行：`reason` 是 `automation.skip.<reason>` 的后缀。
+    Skipped { reason: String },
+    /// 建任务失败：`error` 是 `error.<code>` 的后缀，`params` 是填进文案的参数。
+    Failed {
+        error: String,
+        #[serde(default)]
+        params: std::collections::BTreeMap<String, String>,
+    },
 }
 
 /// 一次后台审阅的结果。
@@ -183,6 +384,114 @@ pub struct Review {
     /// 审阅命令是否正常结束。失败时 `output` 是错误说明。
     pub ok: bool,
     pub output: String,
+    /// 这个任务的第几次审阅，从 1 开始。旧数据里没有（0），当作第 1 轮。
+    #[serde(default)]
+    pub round: u32,
+    /// 谁审的。旧数据里没有。
+    #[serde(default)]
+    pub reviewer: Option<AgentKind>,
+    /// 为什么审（调度或命令行发起时说明的）；你在界面上点的没有。
+    #[serde(default)]
+    pub reason: Option<String>,
+    /// 从结论里读出的逐条问题（见 [`parse_findings`]）；自定义提示词没照格式写时为空，只看整段结论。
+    #[serde(default)]
+    pub findings: Vec<Finding>,
+}
+
+/// 审阅提出的一条问题，以及之后的处理。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Finding {
+    /// 结论里的编号，写代码的 Agent 回应时用它。
+    pub id: u32,
+    pub severity: Severity,
+    /// 文件和行号，例如 `src/order.rs:42`；没有时为 None。
+    #[serde(default)]
+    pub location: Option<String>,
+    pub text: String,
+    /// 写代码的 Agent 的回应。
+    #[serde(default)]
+    pub reply: Option<FindingReply>,
+    /// 你对"不改"的决定。
+    #[serde(default)]
+    pub decision: Option<Decision>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Severity {
+    /// 必须改。
+    Critical,
+    Suggestion,
+    Style,
+}
+
+/// 写代码的 Agent 对一条问题的回应（`duolo review reply`）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FindingReply {
+    /// 改了；false 是不改。
+    pub fixed: bool,
+    /// 怎么改的，或者为什么不改。
+    #[serde(default)]
+    pub note: String,
+    /// Unix 秒。
+    pub at: u64,
+}
+
+/// 写代码的 Agent 不改时，你的决定。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Decision {
+    /// 同意不改。
+    Accepted,
+    /// 还是要改（已经交回给写代码的 Agent）。
+    MustFix,
+}
+
+impl Finding {
+    /// 还要处理：没改、也没有被你同意不改。
+    pub fn open(&self) -> bool {
+        !matches!(
+            (&self.reply, self.decision),
+            (Some(FindingReply { fixed: true, .. }), _) | (_, Some(Decision::Accepted))
+        )
+    }
+}
+
+/// 从审阅结论里读出逐条问题。格式见 `DEFAULT_REVIEW_PROMPT`：每条一行，
+/// `1. [critical] src/order.rs:42 — 问题和怎么改`，位置可以省略。不是这个格式的行跳过。
+pub fn parse_findings(output: &str) -> Vec<Finding> {
+    output.lines().filter_map(parse_finding).collect()
+}
+
+fn parse_finding(line: &str) -> Option<Finding> {
+    let line = line.trim().trim_start_matches(['-', '*']).trim_start();
+    let digits = line.find(|c: char| !c.is_ascii_digit())?;
+    let id: u32 = line[..digits].parse().ok()?;
+    let rest = line[digits..].strip_prefix(['.', ')'])?.trim_start();
+    let rest = rest.strip_prefix('[')?;
+    let (tag, rest) = rest.split_once(']')?;
+    let severity = match tag.trim().to_ascii_lowercase().as_str() {
+        "critical" => Severity::Critical,
+        "suggestion" => Severity::Suggestion,
+        "style" => Severity::Style,
+        _ => return None,
+    };
+    let rest = rest.trim();
+    // 位置是分隔符前面不带空格的一段，看起来像路径（有 `/`、`.` 或 `:行号`）。
+    let split = ["—", "–", " - ", ": "].iter().filter_map(|sep| rest.find(sep).map(|at| (at, sep.len()))).min();
+    let (location, text) = match split {
+        Some((at, len)) => {
+            let head = rest[..at].trim().trim_matches('`');
+            let looks_like_path = !head.is_empty() && !head.contains(' ') && head.contains(['/', '.', ':']);
+            if looks_like_path {
+                (Some(head.to_string()), rest[at + len..].trim())
+            } else {
+                (None, rest)
+            }
+        }
+        None => (None, rest),
+    };
+    (!text.is_empty()).then(|| Finding { id, severity, location, text: text.to_string(), reply: None, decision: None })
 }
 
 /// 审阅结论的判断，来自结论第一行的标记（见 `DEFAULT_REVIEW_PROMPT`）。
@@ -197,6 +506,12 @@ pub enum Verdict {
 }
 
 impl Review {
+    /// 刚结束的一次审阅：读出逐条问题，轮次由 [`Task::push_review`] 定。
+    pub fn new(finished_at: u64, ok: bool, output: String) -> Self {
+        let findings = if ok { parse_findings(&output) } else { Vec::new() };
+        Self { finished_at, ok, output, round: 0, reviewer: None, reason: None, findings }
+    }
+
     /// 带判断标记的那一行；有的 Agent 在结论前先说一句"我先看看"，所以不只看第一行。没有标记时取第一行。
     fn first_line(&self) -> &str {
         let mut lines = self.output.lines().map(str::trim).filter(|l| !l.is_empty());
@@ -239,6 +554,27 @@ impl Review {
 }
 
 impl Task {
+    /// 留几轮之前的审阅。
+    pub const KEEP_REVIEWS: usize = 10;
+
+    /// 换上新一轮审阅，之前的那轮收进 `earlier_reviews`。
+    pub fn push_review(&mut self, mut review: Review) {
+        let last_round = self.review.as_ref().map_or(0, |r| r.round.max(1));
+        review.round = last_round + 1;
+        if let Some(old) = self.review.take() {
+            self.earlier_reviews.push(old);
+            let extra = self.earlier_reviews.len().saturating_sub(Self::KEEP_REVIEWS);
+            self.earlier_reviews.drain(..extra);
+        }
+        self.review = Some(review);
+    }
+
+    /// 最近一次审阅里编号为 `id` 的问题。
+    pub fn finding_mut(&mut self, id: u32) -> Result<&mut Finding, crate::UserError> {
+        let review = self.review.as_mut().ok_or(crate::UserError::NoReview)?;
+        review.findings.iter_mut().find(|f| f.id == id).ok_or(crate::UserError::FindingNotFound { item: id })
+    }
+
     pub fn agent(&self, id: u32) -> Option<&AgentSpec> {
         self.agents.iter().find(|a| a.id == id)
     }
@@ -269,11 +605,40 @@ pub struct State {
     pub projects: Vec<Project>,
     #[serde(default)]
     pub tasks: Vec<Task>,
+    #[serde(default)]
+    pub automations: Vec<Automation>,
+    #[serde(default = "State::first_task_id")]
+    pub next_automation_id: u64,
+    /// 专门放"不针对哪个项目"的定时任务所建任务的项目（第一次用时在 `~/DuoloProjects/Automations` 建）。
+    #[serde(default)]
+    pub automations_project: Option<ProjectId>,
+    /// 调度 bot 的任务和它所在的项目（第一次打开时在 `~/DuoloProjects/Dispatch` 建）。
+    /// 这个项目不在侧边栏的项目列表里，bot 置顶显示。
+    #[serde(default)]
+    pub bot: Option<TaskId>,
+    #[serde(default)]
+    pub bot_project: Option<ProjectId>,
+    /// bot 拆出来的方案，新的在后。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub plans: Vec<crate::dispatch::Plan>,
+    #[serde(default = "State::first_task_id")]
+    pub next_plan_id: u64,
 }
 
 impl Default for State {
     fn default() -> Self {
-        Self { next_task_id: Self::first_task_id(), projects: Vec::new(), tasks: Vec::new() }
+        Self {
+            next_task_id: Self::first_task_id(),
+            projects: Vec::new(),
+            tasks: Vec::new(),
+            automations: Vec::new(),
+            next_automation_id: Self::first_task_id(),
+            automations_project: None,
+            bot: None,
+            bot_project: None,
+            plans: Vec::new(),
+            next_plan_id: Self::first_task_id(),
+        }
     }
 }
 
@@ -282,12 +647,43 @@ impl State {
         1
     }
 
+    pub fn automation(&self, id: AutomationId) -> Option<&Automation> {
+        self.automations.iter().find(|a| a.id == id)
+    }
+
+    pub fn automation_mut(&mut self, id: AutomationId) -> Option<&mut Automation> {
+        self.automations.iter_mut().find(|a| a.id == id)
+    }
+
+    pub fn allocate_automation_id(&mut self) -> AutomationId {
+        let id = AutomationId(self.next_automation_id);
+        self.next_automation_id += 1;
+        id
+    }
+
     pub fn project(&self, id: &ProjectId) -> Option<&Project> {
         self.projects.iter().find(|p| &p.id == id)
     }
 
+    pub fn project_mut(&mut self, id: &ProjectId) -> Option<&mut Project> {
+        self.projects.iter_mut().find(|p| &p.id == id)
+    }
+
     pub fn task(&self, id: TaskId) -> Option<&Task> {
         self.tasks.iter().find(|t| t.id == id)
+    }
+
+    pub fn plan(&self, id: crate::dispatch::PlanId) -> Option<&crate::dispatch::Plan> {
+        self.plans.iter().find(|p| p.id == id)
+    }
+
+    pub fn plan_mut(&mut self, id: crate::dispatch::PlanId) -> Option<&mut crate::dispatch::Plan> {
+        self.plans.iter_mut().find(|p| p.id == id)
+    }
+
+    /// 调度 bot 的任务，还在的话。
+    pub fn bot_task(&self) -> Option<&Task> {
+        self.bot.and_then(|id| self.task(id))
     }
 
     pub fn task_mut(&mut self, id: TaskId) -> Option<&mut Task> {
@@ -322,9 +718,32 @@ mod tests {
     #[test]
     fn project_ids_do_not_collide() {
         let mut state = State::default();
-        state.projects.push(Project { id: ProjectId("shop".into()), name: "shop".into(), root: "/a/shop".into() });
+        state.projects.push(Project {
+            id: ProjectId("shop".into()),
+            name: "shop".into(),
+            root: "/a/shop".into(),
+            setup: None,
+            databases: vec![],
+        });
         assert_eq!(state.unique_project_id("shop").0, "shop-2");
         assert_eq!(state.unique_project_id("api").0, "api");
+    }
+
+    /// 初始化命令：旧的 state.json 里没有这两个字段，读出来是不运行；设了的存下来再读回来不变。
+    #[test]
+    fn setup_command_is_optional_and_persists() {
+        let old = r#"{"projects":[{"id":"shop","name":"shop","root":"/a/shop"}],
+            "tasks":[{"id":1,"project":"shop","title":"t","prompt":"","branch":"b","base":"main",
+            "worktree":"/w","created_at":0,"agents":[{"id":0,"kind":"shell","role":"shell"}]}]}"#;
+        let mut state: State = serde_json::from_str(old).unwrap();
+        assert_eq!(state.projects[0].setup, None);
+        assert!(!state.tasks[0].agents[0].setup);
+
+        state.projects[0].setup = Some("pnpm install".into());
+        state.tasks[0].agents[0].setup = true;
+        let again: State = serde_json::from_str(&serde_json::to_string(&state).unwrap()).unwrap();
+        assert_eq!(again.projects[0].setup.as_deref(), Some("pnpm install"));
+        assert!(again.tasks[0].agents[0].setup);
     }
 
     #[test]
@@ -342,7 +761,7 @@ mod tests {
 
     #[test]
     fn review_verdict() {
-        let review = |output: &str| Review { finished_at: 0, ok: true, output: output.into() };
+        let review = |output: &str| Review::new(0, true, output.into());
         assert_eq!(review("[PASS] No issues found\n").verdict(), Verdict::Pass);
         assert_eq!(review("[PASS] No issues found").summary(), "No issues found");
         let r = review("\n[ISSUES 2] 2 critical issues, 3 suggestions\n- a");
@@ -352,7 +771,72 @@ mod tests {
         assert_eq!((chatty.verdict(), chatty.summary()), (Verdict::Issues(1), "1 critical issue"), "前面多说了一句");
         assert_eq!(review("Looks good").verdict(), Verdict::Unknown);
         assert_eq!(review("Looks good").summary(), "Looks good");
-        let failed = Review { finished_at: 0, ok: false, output: "[PASS] x".into() };
+        let failed = Review::new(0, false, "[PASS] x".into());
         assert_eq!(failed.verdict(), Verdict::Unknown);
+    }
+
+    #[test]
+    fn findings_are_read_from_numbered_lines() {
+        let output = "[ISSUES 1] 1 critical issue\n\
+            1. [critical] `src/order.rs:42` — amounts use floats; use integer cents\n\
+            2) [Suggestion] split createSubscription(): it is 180 lines\n\
+            - 3. [style] web/a.ts - trailing comma\n\
+            Some closing words.\n\
+            4. [nit] ignored";
+        let found = parse_findings(output);
+        let got: Vec<_> = found.iter().map(|f| (f.id, f.severity, f.location.as_deref(), f.text.as_str())).collect();
+        assert_eq!(
+            got,
+            [
+                (1, Severity::Critical, Some("src/order.rs:42"), "amounts use floats; use integer cents"),
+                (2, Severity::Suggestion, None, "split createSubscription(): it is 180 lines"),
+                (3, Severity::Style, Some("web/a.ts"), "trailing comma"),
+            ]
+        );
+        assert!(Review::new(0, false, output.into()).findings.is_empty(), "失败的审阅没有问题列表");
+    }
+
+    #[test]
+    fn rounds_count_up_and_old_reviews_are_kept() {
+        let old = r#"{"id":1,"project":"shop","title":"t","prompt":"p","branch":"b","base":"main",
+            "worktree":"/w","created_at":0,"agents":[],"review":{"finished_at":1,"ok":true,"output":"[PASS] x"}}"#;
+        let mut task: Task = serde_json::from_str(old).unwrap();
+        assert_eq!(task.review.as_ref().unwrap().round, 0, "旧数据没有轮次");
+        task.push_review(Review::new(2, true, "1. [critical] a.rs:1 — x".into()));
+        assert_eq!((task.review.as_ref().unwrap().round, task.earlier_reviews.len()), (2, 1));
+        for at in 0..20 {
+            task.push_review(Review::new(at, true, String::new()));
+        }
+        assert_eq!(task.earlier_reviews.len(), Task::KEEP_REVIEWS);
+        assert_eq!(task.review.as_ref().unwrap().round, 22);
+    }
+
+    #[test]
+    fn a_finding_is_settled_when_fixed_or_accepted() {
+        let mut task: Task = serde_json::from_str(
+            r#"{"id":1,"project":"shop","title":"t","prompt":"p","branch":"b","base":"main","worktree":"/w","created_at":0,"agents":[]}"#,
+        )
+        .unwrap();
+        assert_eq!(task.finding_mut(1).unwrap_err(), crate::UserError::NoReview);
+        task.push_review(Review::new(0, true, "1. [critical] a.rs:1 — x\n2. [suggestion] y".into()));
+        assert_eq!(task.finding_mut(3).unwrap_err(), crate::UserError::FindingNotFound { item: 3 });
+        let reply = |fixed| Some(FindingReply { fixed, note: String::new(), at: 0 });
+        task.finding_mut(1).unwrap().reply = reply(true);
+        task.finding_mut(2).unwrap().reply = reply(false);
+        let open: Vec<bool> = task.review.as_ref().unwrap().findings.iter().map(Finding::open).collect();
+        assert_eq!(open, [false, true], "不改的要等你决定");
+        task.finding_mut(2).unwrap().decision = Some(Decision::Accepted);
+        assert!(!task.review.as_ref().unwrap().findings[1].open());
+    }
+
+    #[test]
+    fn old_tasks_have_no_issue() {
+        let old = r#"{"id":1,"project":"shop","title":"t","prompt":"p","branch":"b","base":"main",
+            "worktree":"/w","created_at":0,"agents":[]}"#;
+        let mut task: Task = serde_json::from_str(old).unwrap();
+        assert_eq!(task.issue, None);
+        task.issue = Some(IssueRef { number: 7, url: "https://github.com/a/b/issues/7".into(), title: "Bug".into() });
+        let back: Task = serde_json::from_str(&serde_json::to_string(&task).unwrap()).unwrap();
+        assert_eq!(back.issue, task.issue);
     }
 }

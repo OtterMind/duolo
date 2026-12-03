@@ -1,0 +1,339 @@
+//! 手机端：把引擎接到 `duolo_link` 上。总览由这里按快照算出来，命令交给 `duolo_engine::ops::execute`。
+
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use duolo_core::wire::{
+    AgentOption, DiffOverview, FindingOverview, Notice, Overview, PlanItemOverview, PlanOverview, ProjectOverview,
+    PromptOverview, ReviewOverview, TaskOverview, TaskState, VoiceOverview,
+};
+use duolo_core::{AgentKind, AgentRole, Command, CommandResult, TaskEvent, TaskId};
+use duolo_engine::Engine;
+use tauri::{AppHandle, Manager};
+
+use crate::view::Snapshot;
+use crate::AppState;
+
+/// 项目的分支列表多久重新读一次（要跑 git，不放进 250 毫秒一次的快照里）。
+const BRANCHES_TTL: Duration = Duration::from_secs(60);
+
+/// 读到分支列表的时间（还没读到时为空）、当前分支、所有分支，以及是不是正在后台读。
+#[derive(Debug, Default)]
+struct Branches {
+    at: Option<Instant>,
+    branch: String,
+    list: Vec<String>,
+    reading: bool,
+}
+
+/// 各项目的分支列表。调用方拿着引擎的锁，所以只回上次读到的，过期了在后台线程里重新读（要跑 git），
+/// 读到以后下一次总览就带上。
+#[derive(Debug, Default, Clone)]
+struct BranchCache(Arc<Mutex<HashMap<String, Branches>>>);
+
+/// 读一个项目的当前分支和所有分支。
+type ReadBranches = fn(&Path) -> (String, Vec<String>);
+
+fn read_branches(root: &Path) -> (String, Vec<String>) {
+    (duolo_git::current_branch(root).unwrap_or_default(), duolo_git::branches(root).unwrap_or_default())
+}
+
+impl BranchCache {
+    fn get(&self, root: &str, ttl: Duration, read: ReadBranches) -> (String, Vec<String>) {
+        let mut cache = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let entry = cache.entry(root.to_string()).or_default();
+        let stale = entry.at.is_none_or(|at| at.elapsed() >= ttl);
+        if stale && !entry.reading {
+            entry.reading = true;
+            let cache = self.clone();
+            let root = root.to_string();
+            let spawned = std::thread::Builder::new().name("duolo-branches".into()).spawn(move || {
+                let (branch, list) = read(Path::new(&root));
+                let mut cache = cache.0.lock().unwrap_or_else(|e| e.into_inner());
+                cache.insert(root, Branches { at: Some(Instant::now()), branch, list, reading: false });
+            });
+            if spawned.is_err() {
+                entry.reading = false;
+            }
+        }
+        (entry.branch.clone(), entry.list.clone())
+    }
+}
+
+/// 给 `duolo_link` 用的电脑端。
+pub struct AppHost {
+    app: AppHandle,
+    branches: BranchCache,
+    /// 设置 → 手机 → 打开电脑上的网页。网页的每个请求都要看，放在内存里，不每次读设置文件、拿引擎的锁。
+    localhost: AtomicBool,
+}
+
+impl std::fmt::Debug for AppHost {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("AppHost")
+    }
+}
+
+impl AppHost {
+    pub fn new(app: AppHandle, settings: &duolo_core::Settings) -> Self {
+        let localhost = AtomicBool::new(localhost_enabled(settings));
+        Self { app, branches: BranchCache::default(), localhost }
+    }
+
+    /// 设置里改了"在手机上打开本机网页"。
+    pub fn set_localhost(&self, on: bool) {
+        self.localhost.store(on, Ordering::Relaxed);
+    }
+
+    fn state(&self) -> tauri::State<'_, AppState> {
+        self.app.state::<AppState>()
+    }
+
+    /// 项目的当前分支（新任务默认从它开始）和所有分支，一分钟读一次（见 [`BranchCache`]）。
+    fn branches_of(&self, root: &str) -> (String, Vec<String>) {
+        self.branches.get(root, BRANCHES_TTL, read_branches)
+    }
+
+    /// 总览：快照里已经有的直接用，其余的（最后一句话、在等的提示、改动统计）从引擎的事件摘要拿。
+    pub fn overview(&self, engine: &mut Engine, snapshot: &Snapshot) -> Overview {
+        let option = |engine: &Engine, kind: &AgentKind| AgentOption {
+            kind: kind.0.clone(),
+            name: engine.agents().name(kind),
+            color: engine.agents().get(kind).ok().and_then(|p| p.icon_color()).map(str::to_string),
+        };
+        let automations = snapshot.automations_project.clone();
+        let mut projects = Vec::new();
+        let mut tasks = Vec::new();
+        for project in &snapshot.projects {
+            // 定时任务专用的项目不给手机看（里面的任务照样显示在各自的列表里）。
+            if automations.as_deref() == Some(project.id.as_str()) && project.tasks.is_empty() {
+                continue;
+            }
+            // 调度 bot 所在的项目也不算项目：bot 置顶，见 `Overview::bot`。
+            if snapshot.bot_project.as_deref() != Some(project.id.as_str()) {
+                let (branch, branches) = self.branches_of(&project.root);
+                projects.push(ProjectOverview { id: project.id.clone(), name: project.name.clone(), branch, branches });
+            }
+            for task in &project.tasks {
+                let id = TaskId(task.id);
+                let digest = engine.digest(id);
+                let Some(model) = engine.state().task(id).cloned() else { continue };
+                let writer = model.agent_with_role(AgentRole::Writer);
+                let writer_kind = writer.map_or_else(|| engine.config().writer.clone(), |a| a.kind.clone());
+                let status = writer.map_or("not_started", |a| engine.agent_status(model.key(a.id)).code());
+                let since = writer.and_then(|a| engine.status_since(model.key(a.id))).unwrap_or(0);
+                let reviewer = AgentKind(task.reviewer.kind.clone());
+                tasks.push(TaskOverview {
+                    id,
+                    project: project.id.clone(),
+                    title: task.title.clone(),
+                    untitled: task.untitled,
+                    branch: task.branch.clone(),
+                    status: status.to_string(),
+                    state: task.state,
+                    repo: task.repo.clone(),
+                    writer: option(engine, &writer_kind),
+                    reviewer: option(engine, &reviewer),
+                    updated_at: digest.at.max(task.created_at * 1000),
+                    since,
+                    last: digest.last.clone(),
+                    prompt: digest
+                        .prompt
+                        .clone()
+                        .filter(|_| task.state == TaskState::NeedsYou)
+                        .map(|(seq, question, detail, options)| PromptOverview { seq, question, detail, options }),
+                    reviewing_since: task.reviewing_since.map(|s| s * 1000),
+                    review: task.review.as_ref().map(|r| ReviewOverview {
+                        finished_at: r.finished_at * 1000,
+                        ok: r.ok,
+                        verdict: r.verdict.to_string(),
+                        issues: r.issues,
+                        summary: r.summary.clone(),
+                        round: r.round,
+                        reviewer: r.reviewer.as_ref().map(|r| r.kind.clone()),
+                        reason: r.reason.clone(),
+                        findings: r
+                            .findings
+                            .iter()
+                            .map(|f| FindingOverview {
+                                id: f.id,
+                                severity: f.severity.to_string(),
+                                location: f.location.clone(),
+                                text: f.text.clone(),
+                                fixed: f.reply.as_ref().map(|r| r.fixed),
+                                note: f.reply.as_ref().map(|r| r.note.clone()).unwrap_or_default(),
+                                decision: f.decision.map(str::to_string),
+                                open: f.open,
+                            })
+                            .collect(),
+                    }),
+                    diff: digest.diff.map(|(files, insertions, deletions)| DiffOverview {
+                        files,
+                        insertions,
+                        deletions,
+                    }),
+                    seq: digest.seq,
+                    // 认不出要选什么时，手机照着画面按键回答。
+                    screen: (task.state == TaskState::NeedsYou).then(|| engine.waiting_screen(id)).flatten(),
+                });
+            }
+        }
+        let agents = engine
+            .agents()
+            .iter()
+            .filter(|p| p.is_installed())
+            .map(|p| option(engine, &AgentKind(p.id().to_string())))
+            .collect();
+        Overview {
+            rev: 0,
+            projects,
+            tasks,
+            agents,
+            writer: engine.config().writer.0.clone(),
+            reviewer: engine.config().reviewer.0.clone(),
+            voice: voice_overview(engine),
+            bot: snapshot.bot.map(TaskId),
+            plans: snapshot
+                .plans
+                .iter()
+                .map(|p| PlanOverview {
+                    id: p.id,
+                    title: p.title.clone(),
+                    created_at: p.created_at,
+                    items: p
+                        .items
+                        .iter()
+                        .map(|i| PlanItemOverview {
+                            title: i.title.clone(),
+                            project: i.project.clone(),
+                            task: i.task.map(TaskId),
+                            writer: option(engine, &AgentKind(i.writer.kind.clone())),
+                            reviewer: option(engine, &AgentKind(i.reviewer.kind.clone())),
+                            review: i.review,
+                            files: i.files.clone(),
+                            created: i.created.map(TaskId),
+                        })
+                        .collect(),
+                    agreement: p.agreement.clone(),
+                    conflicts: p.conflicts.clone(),
+                    status: serde_json::to_value(p.status)
+                        .ok()
+                        .and_then(|v| v.as_str().map(String::from))
+                        .unwrap_or_default(),
+                })
+                .collect(),
+        }
+    }
+}
+
+/// 快照里每个任务的状态，给 `Link::watch` 判断要不要提醒手机。
+/// 要提醒手机的任务写成通知：在等的提示、审阅的结论，或者最后一句话。
+pub fn notices(engine: &mut Engine, snapshot: &Snapshot, due: &[duolo_engine::notify::Notice]) -> Vec<Notice> {
+    let mut out = Vec::new();
+    for project in &snapshot.projects {
+        for task in &project.tasks {
+            let id = TaskId(task.id);
+            let Some(state) = due.iter().find(|n| n.task == task.id).map(|n| n.state) else { continue };
+            let digest = engine.digest(id);
+            let review = task.review.as_ref();
+            let text = match state {
+                TaskState::NeedsYou => digest.prompt.as_ref().map(|(_, question, ..)| question.clone()),
+                TaskState::Issues | TaskState::ReviewFailed | TaskState::Passed | TaskState::Reviewed => {
+                    review.map(|r| r.summary.clone()).filter(|s| !s.is_empty())
+                }
+                _ => None,
+            }
+            .unwrap_or(digest.last);
+            out.push(Notice {
+                task: id,
+                project: project.id.clone(),
+                title: task.title.clone(),
+                untitled: task.untitled,
+                state,
+                issues: review.map_or(0, |r| r.issues),
+                text,
+            });
+        }
+    }
+    out
+}
+
+/// 设置 → 语音：没设置过整理时用 `config.toml` 的（和 `commands::voice_config` 一样）。
+fn voice_overview(engine: &Engine) -> VoiceOverview {
+    let settings = duolo_core::Settings::load(&engine.paths().settings_file()).unwrap_or_default();
+    VoiceOverview {
+        organize: settings.voice_organize.unwrap_or(engine.config().voice.organize),
+        words: settings.voice_words,
+    }
+}
+
+impl duolo_link::Host for AppHost {
+    fn overview(&self) -> Overview {
+        let state = self.state();
+        let mut engine = state.engine();
+        let snapshot = state.snapshot(&mut engine);
+        self.overview(&mut engine, &snapshot)
+    }
+
+    fn events_since(&self, task: TaskId, after: u64) -> Vec<TaskEvent> {
+        self.state().engine().events_since(task, after).unwrap_or_default()
+    }
+
+    fn review(&self, task: TaskId) -> Option<(u64, String)> {
+        let state = self.state();
+        let engine = state.engine();
+        let review = engine.state().task(task)?.review.clone()?;
+        Some((review.finished_at * 1000, review.output))
+    }
+
+    fn execute(&self, id: &str, command: Command) -> CommandResult {
+        duolo_engine::ops::execute_from(&self.state().engine, Some(id), command)
+    }
+
+    fn created_by(&self, id: &str) -> Option<TaskId> {
+        duolo_engine::ops::created_by(&self.state().engine, id)
+    }
+
+    fn localhost_enabled(&self) -> bool {
+        self.localhost.load(Ordering::Relaxed)
+    }
+}
+
+/// 设置 → 手机 → 打开电脑上的网页：没设置过时开着（能配对的手机本来就能让 Agent 在这台电脑上运行命令，
+/// 这个开关不多给权限，只是省得在手机上看不了开发服务器）。
+pub fn localhost_enabled(settings: &duolo_core::Settings) -> bool {
+    settings.phone_localhost()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 读分支要 300 毫秒的项目：拿分支列表不等它（调用方拿着引擎的锁），读完以后才有；读的期间不重复读。
+    #[test]
+    fn branches_are_read_in_the_background() {
+        use std::sync::atomic::AtomicUsize;
+        static READS: AtomicUsize = AtomicUsize::new(0);
+        fn slow(_: &Path) -> (String, Vec<String>) {
+            READS.fetch_add(1, Ordering::SeqCst);
+            std::thread::sleep(Duration::from_millis(300));
+            ("main".into(), vec!["dev".into(), "main".into()])
+        }
+        let cache = BranchCache::default();
+        let asked = Instant::now();
+        assert_eq!(cache.get("/p", Duration::from_secs(60), slow), (String::new(), vec![]));
+        assert_eq!(cache.get("/p", Duration::from_secs(60), slow), (String::new(), vec![]));
+        assert!(asked.elapsed() < Duration::from_millis(100), "没等 git");
+        std::thread::sleep(Duration::from_millis(500));
+        let got = cache.get("/p", Duration::from_secs(60), slow);
+        assert_eq!(got, ("main".to_string(), vec!["dev".to_string(), "main".to_string()]));
+        assert_eq!(READS.load(Ordering::SeqCst), 1, "读的期间、没过期时都不重读");
+        // 过期了：先回旧的，后台再读一次。
+        assert_eq!(cache.get("/p", Duration::ZERO, slow).0, "main");
+        std::thread::sleep(Duration::from_millis(500));
+        assert_eq!(READS.load(Ordering::SeqCst), 2);
+    }
+}

@@ -57,6 +57,11 @@ impl Engine {
             }
             Ok(())
         })?;
+        self.relaunch(key)
+    }
+
+    /// 结束现在的进程，接着同一次会话重新启动（换了运行方式、换了权限）。
+    pub(crate) fn relaunch(&mut self, key: AgentKey) -> Result<()> {
         // 丢掉就会在后台结束；还没发出去的话交给新的进程。
         let queued = self.live.pending.remove(&key);
         self.sessions.remove(&key);
@@ -79,6 +84,11 @@ impl Engine {
         self.last_surface = Some(surface);
     }
 
+    /// 设置里选的新任务默认运行方式。
+    pub fn set_default_surface(&mut self, surface: Surface) {
+        self.remember_surface(surface);
+    }
+
     /// 新任务默认用什么方式运行（上次选的）。
     pub fn default_surface(&self) -> Surface {
         self.last_surface.unwrap_or_default()
@@ -86,27 +96,42 @@ impl Engine {
 
     /// 在聊天模式下启动。`fresh` 为真时不接回会话。
     pub(crate) fn spawn_chat(&mut self, key: AgentKey, fresh: bool) -> Result<()> {
+        self.use_account(key);
         let task = self.state.task(key.task).ok_or(UserError::TaskNotFound)?;
         let agent = task.agent(key.agent).context("agent not found")?.clone();
-        let launch = self.agents.get(&agent.kind)?.chat().ok_or(UserError::ChatUnsupported)?;
+        let plugin = self.agents.get(&agent.kind)?;
+        let mut launch = plugin.chat().ok_or(UserError::ChatUnsupported)?;
+        if let Some(text) = self.instructions(task.id).filter(|_| agent.role == AgentRole::Writer) {
+            launch.args.extend(plugin.instructions_args(&text));
+        }
+        launch.args.extend(self.database_args(key, plugin));
         let resumed = !fresh && agent.launched;
         // 第一句话只在新开会话时发；接不回原来的会话时也要用，所以总是带上。
         let prompt = agent.prompt.clone().or_else(|| Some(task.prompt.clone()).filter(|p| !p.is_empty()));
         let protocol = Protocol::from_name(&launch.protocol).ok_or(UserError::ChatUnsupported)?;
-        let spec = Spec {
+        let prefs = self.launch_prefs(key);
+        let mut spec = Spec {
             protocol,
             program: launch.program,
             args: launch.args,
             resume_session_args: launch.resume_session_args,
             resume_args: launch.resume_args,
-            env: [("DUOLO_TASK_ID".to_string(), task.id.to_string())].into_iter().chain(launch.env).collect(),
+            env: [("DUOLO_TASK_ID".to_string(), task.id.to_string())]
+                .into_iter()
+                .chain(self.cli_path_var())
+                .chain(launch.env)
+                .chain(prefs.env)
+                .chain(self.account_vars(key))
+                .collect(),
             env_remove: self.agents.env_remove(),
             cwd: task.worktree.clone(),
             session: agent.session.clone().filter(|_| resumed),
             // 在终端里开过、还没认出编号的会话：接回这个目录里最近的一次。
             resume_latest: resumed && agent.session.is_none(),
             prompt: prompt.clone(),
+            permission: prefs.permission,
         };
+        spec.env.extend(self.database_session(key));
         self.trust_folder(key);
         let chat = Chat::spawn(spec)?;
         self.sessions.remove(&key);
@@ -150,6 +175,7 @@ impl Engine {
                     Update::Entry(entry) => {
                         self.record(key.task, event_of(key, entry));
                     }
+                    Update::Failed(error) => self.agent_failed(key, &error),
                 }
             }
         }
@@ -241,6 +267,7 @@ mod tests {
             fixture.display().to_string(),
         );
         std::fs::write(plugin.join("agent.toml"), manifest).unwrap();
+        crate::engine::tests::own_permissions(&dir.path().join("home"));
         let mut engine = Engine::open(Paths::at(dir.path().join("home"))).unwrap();
         engine.set_agent_home(dir.path().join("user-home"));
         let project = engine.add_project(&repo).unwrap();

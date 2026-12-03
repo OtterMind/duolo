@@ -134,6 +134,7 @@ struct SettingsView: View {
                     }
                 }
                 Section {
+                    PrivacyPolicyLink()
                     Button(t("mobile.settings.licenses")) { showLicenses = true }.foregroundStyle(Palette.text)
                 } footer: {
                     Text(t("mobile.settings.version", ["version": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""]))

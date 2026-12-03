@@ -1,22 +1,129 @@
-//! 各个系统不一样的地方：在文件管理器 / 终端里打开目录、打开系统设置。
+//! 各个系统不一样的地方：在文件管理器 / 终端里打开目录、打开系统设置、给 Agent 用的 `duolo` 命令、
+//! 系统通知和 Dock / 任务栏图标上的数字。
 
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// 在系统的文件管理器里打开目录。
-pub fn reveal(path: &Path) -> io::Result<()> {
-    let program = if cfg!(target_os = "macos") {
-        "open"
-    } else if cfg!(windows) {
-        "explorer"
+/// 登记到 Duolo 服务器上的平台名（手机上按它显示图标）。
+pub const PLATFORM: &str = if cfg!(target_os = "macos") {
+    "mac"
+} else if cfg!(windows) {
+    "windows"
+} else {
+    "linux"
+};
+
+/// 这台电脑的名字（手机上显示）：macOS 上是"电脑名称"，别的系统是主机名。
+pub fn device_name() -> String {
+    let output = if cfg!(target_os = "macos") {
+        duolo_core::process::command("scutil").args(["--get", "ComputerName"]).output()
     } else {
-        "xdg-open"
+        duolo_core::process::command("hostname").output()
     };
+    let name =
+        output.ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
+    name.filter(|n| !n.is_empty()).unwrap_or_else(|| "Duolo".into())
+}
+
+/// 在系统的文件管理器里打开目录；给的是文件（或 `.app` 这种看着像文件夹的程序包）时打开它所在的目录并选中它，
+/// 不用默认程序打开它，更不运行它。
+pub fn reveal(path: &Path) -> io::Result<()> {
     // Windows 的资源管理器不认 `C:/Users/…`（git 给出的写法），会打开"文档"。
     let path: PathBuf = path.components().collect();
-    Command::new(program).arg(path).spawn().map(drop)
+    let folder = path.is_dir() && !is_bundle(&path);
+    if cfg!(target_os = "macos") {
+        return Command::new("open").args(mac_reveal_args(&path, folder)).spawn().map(drop);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let mut explorer = Command::new("explorer");
+        if folder {
+            explorer.arg(&path);
+        } else {
+            // 资源管理器只认 `/select,"路径"` 这种写法，不能让标准库把整个参数加上引号。
+            explorer.raw_arg(format!("/select,\"{}\"", path.display()));
+        }
+        explorer.spawn().map(drop)
+    }
+    #[cfg(not(windows))]
+    {
+        let target = if folder { path.as_path() } else { path.parent().unwrap_or(&path) };
+        Command::new("xdg-open").arg(target).spawn().map(drop)
+    }
 }
+
+/// macOS 上 `open` 的参数：文件夹直接打开，文件和程序包在访达里选中（`-R`），不打开、不运行。
+fn mac_reveal_args(path: &Path, folder: bool) -> Vec<std::ffi::OsString> {
+    let mut args = Vec::new();
+    if !folder {
+        args.push("-R".into());
+    }
+    args.push(path.as_os_str().to_owned());
+    args
+}
+
+/// macOS 的程序包：在访达里是一个图标，`open` 它会运行。
+fn is_bundle(path: &Path) -> bool {
+    cfg!(target_os = "macos")
+        && path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+            ["app", "command", "workflow", "prefpane", "pkg", "mpkg", "saver", "action"]
+                .iter()
+                .any(|known| e.eq_ignore_ascii_case(known))
+        })
+}
+
+/// 用默认浏览器打开网址。只打开 http / https：终端里的输出是程序写的，不能借它打开本机的文件或别的程序。
+pub fn open_url(url: &str) -> io::Result<()> {
+    let lower = url.to_ascii_lowercase();
+    if !(lower.starts_with("http://") || lower.starts_with("https://")) {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "only http and https links are opened"));
+    }
+    if cfg!(target_os = "macos") {
+        return Command::new("open").arg(url).spawn().map(drop);
+    }
+    if cfg!(windows) {
+        // 不经过 cmd：网址里的 & 会被它当成分隔符。
+        return duolo_core::process::command("rundll32").arg("url.dll,FileProtocolHandler").arg(url).spawn().map(drop);
+    }
+    Command::new("xdg-open").arg(url).spawn().map(drop)
+}
+
+/// 剪贴板里的文件或图片，变成要粘贴给 Agent 的路径：复制的文件给它的路径，复制的图片先存成临时 PNG。
+/// 都没有（只是文字）时为空，照常粘贴文字。Agent（Claude Code、Codex）认得出图片路径，会当成附件。
+///
+/// 不让 Agent 自己读剪贴板：在访达里复制文件时，剪贴板里附带的图像是文件图标，它读到的就是图标。
+pub fn clipboard_paths() -> io::Result<Vec<String>> {
+    let dir = std::env::temp_dir().join("duolo-paste");
+    std::fs::create_dir_all(&dir)?;
+    let millis = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
+    let image = dir.join(format!("{millis}.png"));
+    let image = image.to_string_lossy().to_string();
+    let output = if cfg!(target_os = "macos") {
+        Command::new("osascript").args(["-l", "JavaScript", "-e", CLIPBOARD_SCRIPT, &image]).output()?
+    } else if cfg!(windows) {
+        let script = format!(
+            "Add-Type -AssemblyName System.Windows.Forms, System.Drawing; \
+             $f = [Windows.Forms.Clipboard]::GetFileDropList(); \
+             if ($f.Count -gt 0) {{ $f }} elseif ([Windows.Forms.Clipboard]::ContainsImage()) {{ \
+             [Windows.Forms.Clipboard]::GetImage().Save('{}', [Drawing.Imaging.ImageFormat]::Png); '{}' }}",
+            image.replace('\'', "''"),
+            image.replace('\'', "''"),
+        );
+        duolo_core::process::command("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-STA", "-Command", &script])
+            .output()?
+    } else {
+        // Linux 先只粘贴文字。
+        return Ok(Vec::new());
+    };
+    let text = String::from_utf8_lossy(&output.stdout);
+    Ok(text.lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect())
+}
+
+/// 见 clipboard.js。osascript 用 `-e` 运行时，后面的参数就是 `run(argv)` 的 argv。
+const CLIPBOARD_SCRIPT: &str = include_str!("clipboard.js");
 
 /// 在终端里打开目录：macOS 用"终端"，Windows 优先 Windows Terminal，Linux 依次试常见的终端。
 pub fn open_terminal(path: &Path) -> io::Result<()> {
@@ -52,15 +159,441 @@ pub fn open_settings(pane: &str) -> io::Result<()> {
         "microphone" => "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone",
         "speech" => "x-apple.systempreferences:com.apple.preference.security?Privacy_SpeechRecognition",
         "sound" => "x-apple.systempreferences:com.apple.Sound-Settings.extension",
+        "notifications" => "x-apple.systempreferences:com.apple.Notifications-Settings.extension",
         _ => return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("unknown settings pane {pane}"))),
     };
     if cfg!(target_os = "macos") {
         Command::new("open").arg(url).spawn().map(drop)
     } else if cfg!(windows) {
-        // Windows 的对应页面：麦克风隐私设置、声音设置。
-        let page = if pane == "sound" { "ms-settings:sound" } else { "ms-settings:privacy-microphone" };
+        // Windows 的对应页面：麦克风隐私设置、声音设置、通知设置。
+        let page = match pane {
+            "sound" => "ms-settings:sound",
+            "notifications" => "ms-settings:notifications",
+            _ => "ms-settings:privacy-microphone",
+        };
         duolo_core::process::command("cmd").args(["/C", "start", "", page]).spawn().map(drop)
     } else {
         Err(io::Error::new(io::ErrorKind::Unsupported, "system settings are not available"))
+    }
+}
+
+/// 在 `dir` 里放一个叫 `duolo` 的小脚本，带上 `__cli` 运行桌面应用自己（`exe`）：Agent 的 PATH 里有这个目录，
+/// 在对话里就能用 `duolo automation add` 之类的命令。每次启动都重写，应用换了位置也跟得上。
+pub fn install_cli(dir: &Path, exe: &Path) -> io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    let exe = exe.display().to_string();
+    if cfg!(windows) {
+        // 批处理里 % 要写成 %%。
+        let script = format!("@\"{}\" {} %*\r\n@exit /b %ERRORLEVEL%\r\n", exe.replace('%', "%%"), duolo_cli::CLI_ARG);
+        return write_if_changed(&dir.join("duolo.cmd"), &script);
+    }
+    // 单引号里的单引号写成 '\''。
+    let quoted = format!("'{}'", exe.replace('\'', "'\\''"));
+    let script =
+        format!("#!/bin/sh\n# Duolo 的命令行，由桌面应用生成。\nexec {quoted} {} \"$@\"\n", duolo_cli::CLI_ARG);
+    let file = dir.join("duolo");
+    write_if_changed(&file, &script)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755))?;
+    }
+    Ok(())
+}
+
+fn write_if_changed(file: &Path, text: &str) -> io::Result<()> {
+    if std::fs::read_to_string(file).is_ok_and(|old| old == text) {
+        return Ok(());
+    }
+    std::fs::write(file, text)
+}
+
+/// macOS 上桌面版原来的 Bundle ID：和 iOS 应用重名，系统不给它发通知，所以改成了 tauri.macos.conf.json 里的。
+#[cfg(target_os = "macos")]
+const OLD_BUNDLE_ID: &str = "io.duolo.app";
+
+/// 界面的本地设置（WebKit 的存储：侧边栏宽度、分屏、终端字号等）和窗口大小按 Bundle ID 存放。
+/// 第一次用新的 Bundle ID 启动时，从旧位置复制过来；新位置已经有了就什么也不做。旧的留着不删。
+#[cfg(target_os = "macos")]
+pub fn migrate_bundle_id(new_id: &str) {
+    let library = duolo_core::process::home_dir().join("Library");
+    for dir in ["WebKit", "Application Support"] {
+        let (old, new) = (library.join(dir).join(OLD_BUNDLE_ID), library.join(dir).join(new_id));
+        if old.is_dir() && !new.exists() {
+            if let Err(err) = copy_dir(&old, &new) {
+                eprintln!("cannot copy {} to {}: {err}", old.display(), new.display());
+            }
+        }
+    }
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn copy_dir(from: &Path, to: &Path) -> io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_dir(&entry.path(), &target)?;
+        } else {
+            std::fs::copy(entry.path(), &target)?;
+        }
+    }
+    Ok(())
+}
+
+/// 当命令行用时接上启动它的终端：Windows 的正式版是窗口程序，不接的话输出看不到。其他系统什么也不做。
+#[allow(unsafe_code)]
+pub fn attach_console() {
+    #[cfg(windows)]
+    // SAFETY: 只是请求接上父进程的控制台，失败（本来就有、或父进程没有）时什么也不变。
+    unsafe {
+        windows_sys::Win32::System::Console::AttachConsole(windows_sys::Win32::System::Console::ATTACH_PARENT_PROCESS);
+    }
+}
+
+/// 系统通知的权限。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub enum NotifyPermission {
+    Granted,
+    Denied,
+    /// 还没问过用户（第一次发通知时问）。
+    NotDetermined,
+    /// 这个系统上查不到（Windows、Linux，或者没有打包成 .app 的开发版）。
+    Unknown,
+}
+
+impl NotifyPermission {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Granted => "granted",
+            Self::Denied => "denied",
+            Self::NotDetermined => "notDetermined",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
+/// 点了通知要做的事（切到那个任务），启动时登记一次。
+type OnClick = Box<dyn Fn(u64) + Send + Sync>;
+static ON_NOTICE_CLICK: std::sync::OnceLock<OnClick> = std::sync::OnceLock::new();
+
+#[cfg_attr(windows, allow(dead_code))]
+fn notice_clicked(task: u64) {
+    if let Some(on_click) = ON_NOTICE_CLICK.get() {
+        on_click(task);
+    }
+}
+
+/// 准备发通知：登记点了通知以后做什么。macOS 上同时接管通知中心的回调（点了哪条、应用在前台时也显示）。
+pub fn init_notifications(on_click: impl Fn(u64) + Send + Sync + 'static) {
+    let _ = ON_NOTICE_CLICK.set(Box::new(on_click));
+    #[cfg(target_os = "macos")]
+    mac_notify::init();
+}
+
+/// 发一条系统通知，`task` 是点了以后要打开的任务；同一个任务的新通知替换旧的。`app_id` 是应用的标识
+/// （Windows 用它找到开始菜单里的 Duolo）。macOS 上第一次发时系统会问用户允不允许。不等系统，马上返回。
+pub fn notify(app_id: &str, task: u64, title: &str, body: &str) {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = app_id;
+        if !mac_notify::show(task, title, body) {
+            // 没打包成 .app 的开发版用不了通知中心，改用 AppleScript 的通知（点了不会切任务）。
+            let script = format!("display notification {} with title {}", apple_string(body), apple_string(title));
+            let _ = Command::new("osascript").args(["-e", &script]).spawn();
+        }
+    }
+    #[cfg(windows)]
+    {
+        // 用 PowerShell 调系统的通知接口，标题和正文从环境变量传，不拼进脚本。
+        // 点了通知系统会唤起 Duolo，但切不到那个任务。
+        let _ = duolo_core::process::command("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", WINDOWS_TOAST])
+            .env("DUOLO_NOTIFY_APP", app_id)
+            .env("DUOLO_NOTIFY_TAG", format!("task-{task}"))
+            .env("DUOLO_NOTIFY_TITLE", title)
+            .env("DUOLO_NOTIFY_BODY", body)
+            .spawn();
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let _ = app_id;
+        let (title, body) = (title.to_string(), body.to_string());
+        std::thread::spawn(move || {
+            // 新版的 notify-send 能等用户点：点了输出动作名（default）。旧版不认这两个参数，就只发通知。
+            let action = format!("--action=default={}", duolo_core::t("notify.open"));
+            let args = ["--app-name=Duolo", action.as_str(), "--wait", "--", title.as_str(), body.as_str()];
+            match duolo_core::process::command("notify-send").args(args).output() {
+                Ok(out) if out.status.success() => {
+                    if String::from_utf8_lossy(&out.stdout).trim() == "default" {
+                        notice_clicked(task);
+                    }
+                }
+                Ok(_) => {
+                    let _ = duolo_core::process::command("notify-send")
+                        .args(["--app-name=Duolo", "--", title.as_str(), body.as_str()])
+                        .status();
+                }
+                Err(_) => {}
+            }
+        });
+    }
+}
+
+/// 现在有没有发通知的权限。macOS 上要问系统（最多等一秒），其他系统查不到。
+pub fn notify_permission() -> NotifyPermission {
+    #[cfg(target_os = "macos")]
+    return mac_notify::permission();
+    #[cfg(not(target_os = "macos"))]
+    NotifyPermission::Unknown
+}
+
+/// Dock / 任务栏图标上显示等你处理的任务数，0 时去掉。macOS、Linux（支持的桌面）显示数字；
+/// Windows 的任务栏图标不能显示数字，改成在图标上叠一个小红点。
+pub fn set_badge(window: &tauri::WebviewWindow, count: usize) {
+    #[cfg(windows)]
+    {
+        let _ = window.set_overlay_icon((count > 0).then(red_dot));
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = window.set_badge_count((count > 0).then_some(count as i64));
+    }
+}
+
+/// 16×16 的红色圆点（叠在任务栏图标右下角）。
+#[cfg(windows)]
+fn red_dot() -> tauri::image::Image<'static> {
+    const SIZE: u32 = 16;
+    let mut rgba = Vec::with_capacity((SIZE * SIZE * 4) as usize);
+    for y in 0..SIZE {
+        for x in 0..SIZE {
+            let (dx, dy) = (x as f32 - 7.5, y as f32 - 7.5);
+            let inside = dx * dx + dy * dy <= 7.5 * 7.5;
+            rgba.extend_from_slice(if inside { &[0xE5, 0x48, 0x4D, 0xFF] } else { &[0, 0, 0, 0] });
+        }
+    }
+    tauri::image::Image::new_owned(rgba, SIZE, SIZE)
+}
+
+/// 标题和正文从环境变量读，转义后放进通知的 XML。
+#[cfg(windows)]
+const WINDOWS_TOAST: &str = r#"
+$ErrorActionPreference = 'Stop'
+[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
+[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null
+$t = [Security.SecurityElement]::Escape($env:DUOLO_NOTIFY_TITLE)
+$b = [Security.SecurityElement]::Escape($env:DUOLO_NOTIFY_BODY)
+$x = New-Object Windows.Data.Xml.Dom.XmlDocument
+$x.LoadXml("<toast><visual><binding template=""ToastGeneric""><text>$t</text><text>$b</text></binding></visual></toast>")
+$n = [Windows.UI.Notifications.ToastNotification]::new($x)
+$n.Tag = $env:DUOLO_NOTIFY_TAG
+[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($env:DUOLO_NOTIFY_APP).Show($n)
+"#;
+
+/// AppleScript 的字符串：引号和反斜杠要转义。
+#[cfg(target_os = "macos")]
+fn apple_string(text: &str) -> String {
+    format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+/// macOS 的通知中心（UserNotifications）。只有 Objective-C 接口，这里要用 unsafe。
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+mod mac_notify {
+    use std::ptr::NonNull;
+    use std::time::Duration;
+
+    use block2::RcBlock;
+    use objc2::rc::Retained;
+    use objc2::runtime::{Bool, NSObject, NSObjectProtocol, ProtocolObject};
+    use objc2::{define_class, msg_send, AllocAnyThread};
+    use objc2_foundation::{NSBundle, NSError, NSString};
+    use objc2_user_notifications::{
+        UNAuthorizationOptions, UNAuthorizationStatus, UNMutableNotificationContent, UNNotification,
+        UNNotificationPresentationOptions, UNNotificationRequest, UNNotificationResponse, UNNotificationSettings,
+        UNNotificationSound, UNUserNotificationCenter, UNUserNotificationCenterDelegate,
+    };
+
+    use super::NotifyPermission;
+
+    /// 通知的编号：`duolo-task-<任务编号>`。
+    const PREFIX: &str = "duolo-task-";
+
+    define_class!(
+        // SAFETY: NSObject 没有子类要遵守的额外规则；这个类没有实例变量，也不实现 Drop。
+        #[unsafe(super(NSObject))]
+        #[name = "DuoloNotificationDelegate"]
+        struct Delegate;
+
+        unsafe impl NSObjectProtocol for Delegate {}
+
+        unsafe impl UNUserNotificationCenterDelegate for Delegate {
+            /// Duolo 在前台时也显示：用户可能正在看另一个任务（在看这个任务时根本不会发）。
+            #[unsafe(method(userNotificationCenter:willPresentNotification:withCompletionHandler:))]
+            fn will_present(
+                &self,
+                _center: &UNUserNotificationCenter,
+                _notification: &UNNotification,
+                handler: &block2::DynBlock<dyn Fn(UNNotificationPresentationOptions)>,
+            ) {
+                handler.call((UNNotificationPresentationOptions::Banner
+                    | UNNotificationPresentationOptions::List
+                    | UNNotificationPresentationOptions::Sound,));
+            }
+
+            /// 点了通知：切到那个任务。
+            #[unsafe(method(userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:))]
+            fn did_receive(
+                &self,
+                _center: &UNUserNotificationCenter,
+                response: &UNNotificationResponse,
+                handler: &block2::DynBlock<dyn Fn()>,
+            ) {
+                let id = response.notification().request().identifier().to_string();
+                if let Some(task) = id.strip_prefix(PREFIX).and_then(|t| t.parse().ok()) {
+                    super::notice_clicked(task);
+                }
+                handler.call(());
+            }
+        }
+    );
+
+    /// 只有打包好的 Duolo.app 能用通知中心：`cargo run` 出来的程序没有包标识，取通知中心会直接崩溃。
+    fn center() -> Option<Retained<UNUserNotificationCenter>> {
+        let bundle = NSBundle::mainBundle();
+        bundle.bundleIdentifier()?;
+        if !bundle.bundlePath().to_string().ends_with(".app") {
+            return None;
+        }
+        Some(UNUserNotificationCenter::currentNotificationCenter())
+    }
+
+    pub fn init() {
+        let Some(center) = center() else { return };
+        // SAFETY: 这个类没有实例变量，用 NSObject 的 init 初始化就行。
+        let delegate: Retained<Delegate> = unsafe { msg_send![Delegate::alloc(), init] };
+        center.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+        // 通知中心只弱引用代理，一直留着它。
+        std::mem::forget(delegate);
+    }
+
+    /// 发通知；用不了通知中心时返回 false。先申请权限：第一次会弹出系统的询问，以后直接返回用户的选择。
+    pub fn show(task: u64, title: &str, body: &str) -> bool {
+        let Some(center) = center() else { return false };
+        let content = UNMutableNotificationContent::new();
+        content.setTitle(&NSString::from_str(title));
+        content.setBody(&NSString::from_str(body));
+        content.setSound(Some(&UNNotificationSound::defaultSound()));
+        // 同一个任务用同一个编号：新的替换旧的，通知中心里不会堆一串。
+        let id = NSString::from_str(&format!("{PREFIX}{task}"));
+        let request = UNNotificationRequest::requestWithIdentifier_content_trigger(&id, &content, None);
+        let target = center.clone();
+        let handler = RcBlock::new(move |granted: Bool, _error: *mut NSError| {
+            if granted.as_bool() {
+                target.addNotificationRequest_withCompletionHandler(&request, None);
+            }
+        });
+        center.requestAuthorizationWithOptions_completionHandler(
+            UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound,
+            &handler,
+        );
+        true
+    }
+
+    pub fn permission() -> NotifyPermission {
+        let Some(center) = center() else { return NotifyPermission::Unknown };
+        let (tx, rx) = std::sync::mpsc::channel();
+        let handler = RcBlock::new(move |settings: NonNull<UNNotificationSettings>| {
+            // SAFETY: 系统交来的设置对象在回调期间一直有效。
+            let _ = tx.send(unsafe { settings.as_ref() }.authorizationStatus());
+        });
+        center.getNotificationSettingsWithCompletionHandler(&handler);
+        match rx.recv_timeout(Duration::from_secs(1)) {
+            Ok(UNAuthorizationStatus::NotDetermined) => NotifyPermission::NotDetermined,
+            Ok(UNAuthorizationStatus::Denied) => NotifyPermission::Denied,
+            Ok(_) => NotifyPermission::Granted,
+            Err(_) => NotifyPermission::Unknown,
+        }
+    }
+}
+
+#[cfg(test)]
+mod copy_tests {
+    use super::copy_dir;
+
+    #[test]
+    fn copies_nested_files() {
+        let root = tempfile::tempdir().unwrap();
+        let (from, to) = (root.path().join("old"), root.path().join("new"));
+        std::fs::create_dir_all(from.join("WebsiteData/LocalStorage")).unwrap();
+        std::fs::write(from.join("WebsiteData/LocalStorage/file.sqlite3"), "data").unwrap();
+        std::fs::write(from.join("state.json"), "{}").unwrap();
+        copy_dir(&from, &to).unwrap();
+        assert_eq!(std::fs::read_to_string(to.join("WebsiteData/LocalStorage/file.sqlite3")).unwrap(), "data");
+        assert_eq!(std::fs::read_to_string(to.join("state.json")).unwrap(), "{}");
+    }
+}
+
+#[cfg(test)]
+mod url_tests {
+    use super::open_url;
+
+    /// 终端输出里的链接只打开网页，不打开本机文件或别的程序。
+    #[test]
+    fn only_web_links_are_opened() {
+        for url in ["file:///etc/passwd", "javascript:alert(1)", "ssh://host", "/Applications/Calculator.app"] {
+            assert_eq!(open_url(url).unwrap_err().kind(), std::io::ErrorKind::InvalidInput, "{url}");
+        }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod cli_tests {
+    use super::install_cli;
+
+    /// 脚本带上 `__cli` 和原来的参数运行应用；路径里有空格、单引号也不出错。
+    #[test]
+    fn the_script_runs_the_app_as_cli() {
+        let dir = tempfile::tempdir().unwrap();
+        let app_dir = dir.path().join("It's an app");
+        std::fs::create_dir(&app_dir).unwrap();
+        let exe = app_dir.join("Duolo");
+        std::fs::write(&exe, "#!/bin/sh\nprintf '%s|' \"$@\"\n").unwrap();
+        let bin = dir.path().join("bin");
+        for _ in 0..2 {
+            install_cli(&bin, &exe).unwrap();
+        }
+        std::process::Command::new("chmod").arg("+x").arg(&exe).status().unwrap();
+        let out = std::process::Command::new(bin.join("duolo")).args(["automation", "add", "a b"]).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "__cli|automation|add|a b|");
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod reveal_tests {
+    use std::path::Path;
+
+    use super::{is_bundle, mac_reveal_args};
+
+    /// 文件夹直接打开；文件、`.app` 这种程序包在访达里选中，不打开、不运行。
+    #[test]
+    fn reveals_files_and_bundles_instead_of_opening_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("Evil.app");
+        std::fs::create_dir(&app).unwrap();
+        let file = dir.path().join("config.toml");
+        std::fs::write(&file, "").unwrap();
+        let args = |p: &Path| {
+            let folder = p.is_dir() && !is_bundle(p);
+            mac_reveal_args(p, folder).into_iter().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>()
+        };
+        assert_eq!(args(dir.path()), [dir.path().display().to_string()]);
+        assert_eq!(args(&file), ["-R".to_string(), file.display().to_string()]);
+        assert_eq!(args(&app), ["-R".to_string(), app.display().to_string()]);
+        assert!(is_bundle(Path::new("/x/Tool.COMMAND")));
+        assert!(!is_bundle(Path::new("/x/shop")));
     }
 }

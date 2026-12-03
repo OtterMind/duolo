@@ -17,7 +17,7 @@ use anyhow::Result;
 use duolo_core::config::REVIEW_FILE;
 use duolo_core::process::{self, OneShot, Prompted};
 use duolo_core::proctree::ProcessTree;
-use duolo_core::{t, tf, UserError};
+use duolo_core::{t, tf, AgentKind, UserError};
 
 /// 审阅最长运行时间，超过就结束它。
 const TIMEOUT: Duration = Duration::from_secs(30 * 60);
@@ -41,6 +41,9 @@ pub(crate) struct ReviewJob {
     /// 取消了：还在准备副本时取消的，准备好也不再启动。
     cancelled: Arc<AtomicBool>,
     result: Arc<Mutex<Option<Result<String, String>>>>,
+    /// 谁在审，为什么审：审完记在结论上。
+    pub(crate) reviewer: Option<AgentKind>,
+    pub(crate) reason: Option<String>,
 }
 
 impl ReviewJob {
@@ -69,6 +72,8 @@ impl ReviewJob {
             running: Arc::clone(&running),
             cancelled: Arc::clone(&cancelled),
             result: Arc::clone(&result),
+            reviewer: None,
+            reason: None,
         };
         thread::Builder::new().name("duolo-review".into()).spawn(move || {
             let outcome = match prepare(&worktree, &copy, &fork) {

@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use duolo_agent::Registry;
 use duolo_chat::testing::{serve_if_asked, FIXTURE_ENV};
 use duolo_chat::{Chat, Entry, Protocol, Spec, Status, Update};
-use duolo_core::{AgentKind, Config};
+use duolo_core::{AgentKind, Config, Permission};
 
 /// 被当成假 Agent 运行时，照着录下来的回答；平时什么也不做。
 #[test]
@@ -69,6 +69,25 @@ fn first_prompt_runs_and_permission_is_answered() {
 }
 
 #[test]
+fn full_access_allows_without_asking() {
+    let spec = Spec { prompt: Some("Run the tests".into()), permission: Permission::Full, ..Spec::default() };
+    let mut c = chat("permission.txt", spec);
+    let updates = until(&mut c, "the reply", |c, u| c.status() == Status::Idle && u.len() >= 4);
+    assert_eq!(updates[3], Update::Entry(Entry::Agent("You chose once.".into())));
+    c.stop();
+}
+
+#[test]
+fn switching_to_full_access_answers_the_open_question() {
+    let mut c = chat("permission.txt", Spec { prompt: Some("Run the tests".into()), ..Spec::default() });
+    until(&mut c, "the question", |c, _| c.status() == Status::Asking);
+    c.set_permission(Permission::Full);
+    let updates = until(&mut c, "the reply", |c, u| c.status() == Status::Idle && !u.is_empty());
+    assert!(updates.contains(&Update::Entry(Entry::Agent("You chose once.".into()))), "{updates:?}");
+    c.stop();
+}
+
+#[test]
 fn earlier_session_is_loaded_with_its_history() {
     let mut c = chat(
         "opencode-1.19.6.txt",
@@ -110,6 +129,25 @@ fn claude_turn_with_permission() {
         matches!(updates.last(), Some(Update::Entry(Entry::Agent(text))) if text.contains("README.md")),
         "{updates:#?}"
     );
+}
+
+/// 都不问：Claude 和 Codex 设上权限，问能不能做时直接允许，照样做完。
+#[test]
+fn full_access_on_claude_and_codex() {
+    for (protocol, fixture) in [(Protocol::Claude, "claude-2.1.311.txt"), (Protocol::Codex, "codex-0.169.1.txt")] {
+        let spec =
+            Spec { protocol, prompt: Some("Create a file".into()), permission: Permission::Full, ..Spec::default() };
+        let mut c = chat(fixture, spec);
+        let updates = until(&mut c, "the reply", |c, u| {
+            assert_ne!(c.status(), Status::Asking, "不该问");
+            c.status() == Status::Idle && u.iter().any(|u| matches!(u, Update::Entry(Entry::Agent(_))))
+        });
+        assert!(
+            matches!(updates.last(), Some(Update::Entry(Entry::Agent(text))) if text.contains("README.md")),
+            "{updates:#?}"
+        );
+        c.stop();
+    }
 }
 
 #[test]
@@ -235,6 +273,18 @@ fn real_claude() {
 }
 
 #[test]
+#[ignore = "needs a logged-in claude"]
+fn real_claude_full_access() {
+    real_full_access("claude");
+}
+
+#[test]
+#[ignore = "needs a logged-in codex"]
+fn real_codex_full_access() {
+    real_full_access("codex");
+}
+
+#[test]
 #[ignore = "needs a logged-in codex"]
 fn real_codex() {
     real_agent("codex");
@@ -250,4 +300,33 @@ fn real_grok() {
 #[ignore = "needs a logged-in agy"]
 fn real_antigravity() {
     real_agent("antigravity");
+}
+
+/// 都不问：真的 Agent 建文件、运行命令，一次也不问。
+fn real_full_access(agent: &str) {
+    let dir = std::env::temp_dir().join(format!("duolo-chat-full-{agent}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (registry, _) = Registry::load(&Config::default(), &dir.join("no-plugins"));
+    let launch = registry.get(&AgentKind(agent.into())).unwrap().chat().unwrap();
+    let mut c = Chat::spawn(Spec {
+        protocol: Protocol::from_name(&launch.protocol).unwrap(),
+        program: launch.program.clone(),
+        args: launch.args.clone(),
+        env: launch.env.clone(),
+        env_remove: registry.env_remove(),
+        cwd: dir.clone(),
+        prompt: Some(
+            "Create a file hello.txt containing 'hi', then run `ls` and tell me the result in one sentence.".into(),
+        ),
+        permission: Permission::Full,
+        ..Spec::default()
+    })
+    .unwrap();
+    let updates = until(&mut c, "the turn", |c, u| {
+        assert!(c.ask().is_none(), "不该问：{:?}", c.ask());
+        c.status() == Status::Idle && u.iter().any(|u| matches!(u, Update::Entry(Entry::Agent(_))))
+    });
+    assert!(std::fs::read_to_string(dir.join("hello.txt")).unwrap().contains("hi"), "{updates:#?}");
+    c.stop();
+    let _ = std::fs::remove_dir_all(&dir);
 }

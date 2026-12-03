@@ -1,7 +1,7 @@
 # Xcode 工程由 XcodeGen 生成（工程文件不进仓库）：cd mobile/ios && xcodegen
 name: Duolo
 options:
-  bundleIdPrefix: ai.ottermind
+  bundleIdPrefix: io.duolo
   deploymentTarget:
     iOS: "17.0"
   developmentLanguage: en
@@ -11,7 +11,7 @@ packages:
 settings:
   base:
     SWIFT_VERSION: "6.0"
-    MARKETING_VERSION: 0.1.0
+    MARKETING_VERSION: 0.1.1
     CURRENT_PROJECT_VERSION: 1
     CODE_SIGN_STYLE: Automatic
 targets:
@@ -32,15 +32,42 @@ targets:
         buildPhase: resources
     dependencies:
       - package: DuoloKit
+      # 通知扩展：解开电脑加密的推送内容再显示（见 docs/mobile.md「推送通知」）。
+      - target: DuoloPush
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: ai.ottermind.duolo
+        PRODUCT_BUNDLE_IDENTIFIER: io.duolo.app
         PRODUCT_NAME: Duolo
+        # 推送通知（aps-environment）和与通知扩展共用的钥匙串。上架时 Xcode 自动换成正式环境。
+        CODE_SIGN_ENTITLEMENTS: Duolo/Duolo.entitlements
+        # 发布时手动签名：主应用和通知扩展各用各的描述文件（GitHub 发布流程传进来）；本地自动签名时为空。
+        PROVISIONING_PROFILE_SPECIFIER: $(DUOLO_APP_PROFILE)
         TARGETED_DEVICE_FAMILY: "1"
         GENERATE_INFOPLIST_FILE: NO
         INFOPLIST_FILE: Duolo/Info.plist
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: ""
+  DuoloPush:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: DuoloPush
+        excludes: ["*.entitlements"]
+      # 扩展按用户在应用里选的语言显示，语言包也要打包一份。
+      - path: ../../locales
+        type: folder
+        buildPhase: resources
+    dependencies:
+      - package: DuoloKit
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.duolo.app.push
+        PRODUCT_NAME: DuoloPush
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: DuoloPush/Info.plist
+        CODE_SIGN_ENTITLEMENTS: DuoloPush/DuoloPush.entitlements
+        PROVISIONING_PROFILE_SPECIFIER: $(DUOLO_PUSH_PROFILE)
+        TARGETED_DEVICE_FAMILY: "1"
 schemes:
   Duolo:
     build:

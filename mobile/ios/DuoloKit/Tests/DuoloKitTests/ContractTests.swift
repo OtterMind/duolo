@@ -45,11 +45,18 @@ extension JSONValue {
         var kinds: [String] = []
         for c in contract["desktop"].array {
             switch try c["json"].decoded(DesktopMessage.self) {
+            case .overview(let o) where o.bot != nil:
+                #expect(o.bot == 1 && o.plans[0].status == "proposed" && o.plans[0].items.count == 2 && !o.plans[0].items[1].review)
+                let review = o.tasks[1].review!
+                #expect(review.round == 2 && review.reviewer == "codex" && review.reason == "touches payments")
+                #expect(review.findings.map(\.awaitsYou) == [false, true, false] && review.findings[0].location == "src/order.rs:42")
             case .overview(let o):
                 kinds.append("overview")
-                #expect(o.rev == 7 && o.tasks.count == 2 && o.projects[0].branches == ["main", "develop"])
+                #expect(o.rev == 7 && o.tasks.count == 3 && o.projects[0].branches == ["main", "develop"])
+                #expect(o.tasks[0].screen == nil && o.tasks[2].screen == "Pick one\n❯ Red\n  Blue")
                 #expect(o.tasks[0].prompt?.seq == 42 && o.tasks[0].diff?.insertions == 96)
                 #expect(o.tasks[1].review?.issues == 2)
+                #expect(o.voice.organize && o.voice.words == ["Tauri", "Claude Code"])
             case .events(let task, let events, let latest):
                 kinds.append("events")
                 #expect(task == 3 && latest == 11 && events.map(\.seq) == Array(1...11))
@@ -63,11 +70,14 @@ extension JSONValue {
             case .result(let id, let result):
                 kinds.append("result")
                 #expect(result.ok ? (id == "c-1" && result.task == 9) : result.error == "promptChanged")
+            case .notify(let n):
+                kinds.append("notify")
+                #expect(n.task == 3 && n.state == "needs_you" && n.text == "Do you want to proceed?")
             case .unknown:
                 Issue.record("\(c["name"].string) was not understood")
             }
         }
-        #expect(kinds == ["overview", "events", "review", "result", "result"])
+        #expect(kinds == ["overview", "events", "review", "result", "result", "notify"])
     }
 
     @Test func newerDesktopsDoNotBreakOldPhones() throws {
@@ -162,6 +172,27 @@ extension JSONValue {
         for c in contract["preview"].array { #expect(Excerpt.first(c["in"].string) == c["out"].string, "\(c["in"].string)") }
     }
 
+    @Test func markdownBlocks() {
+        let strings = { (list: [String]) in JSONValue.array(list.map(JSONValue.string)) }
+        func json(_ block: MarkdownBlock) -> JSONValue {
+            switch block {
+            case .paragraph(let text): .object(["paragraph": .string(text)])
+            case .heading(let text): .object(["heading": .string(text)])
+            case .item(let text, let marker): .object(["item": .string(text), "marker": .string(marker)])
+            case .code(let text): .object(["code": .string(text)])
+            case .table(let t):
+                .object(["table": .object([
+                    "header": strings(t.header),
+                    "align": strings(t.alignments.map(\.rawValue)),
+                    "rows": .array(t.rows.map(strings)),
+                ])])
+            }
+        }
+        for c in contract["markdown"].array {
+            #expect(JSONValue.array(MarkdownBlocks.parse(c["in"].string).map(json)) == c["blocks"], "\(c["name"].string)")
+        }
+    }
+
     @Test func rows() throws {
         for c in contract["rows"].array {
             // 状态由电脑算好（Rust 的测试核对规则），这里核对分组和第二行。
@@ -171,6 +202,27 @@ extension JSONValue {
             #expect(row.state.code == c["state"].string, "\(c["name"].string)")
             #expect(row.group.rawValue == c["group"].string, "\(c["name"].string)")
             #expect(row.detail == c["detail"].string, "\(c["name"].string)")
+        }
+    }
+
+    @Test func plans() throws {
+        let agent: JSONValue = .object(["kind": .string("claude"), "name": .string("Claude")])
+        for c in contract["plans"]["cases"].array {
+            let items: [JSONValue] = c["plan"]["items"].array.map { item in
+                guard case .object(var o) = item else { return item }
+                o["writer"] = agent
+                o["reviewer"] = agent
+                return .object(o)
+            }
+            let plan = try JSONValue.object(["id": .int(1), "status": c["plan"]["status"], "items": .array(items)]).decoded(PlanOverview.self)
+            let p = PlanProgress(plan, tasks: try c["tasks"].array.map(task))
+            let out = c["out"]
+            let name = c["name"].string
+            let rows: [JSONValue] = p.rows.map { .object(["task": .int($0.id), "state": .string($0.state), "done": .bool($0.done)]) }
+            #expect(JSONValue.array(rows) == out["rows"], "\(name)")
+            #expect(Int64(p.done) == out["done"].int, "\(name)")
+            #expect(.bool(p.finished) == out["finished"], "\(name)")
+            #expect(p.group.rawValue == out["group"].string, "\(name)")
         }
     }
 

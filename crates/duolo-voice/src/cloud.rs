@@ -20,6 +20,7 @@ use tungstenite::protocol::frame::coding::CloseCode;
 use tungstenite::stream::MaybeTlsStream;
 use tungstenite::{Connector, Message, WebSocket};
 
+use crate::hints::fix_names;
 use crate::mic::{Chunk, Mic};
 
 /// 连服务器、等它说"可以"最长多久；超过就改用本机识别，免得用户等。
@@ -101,6 +102,8 @@ struct Shared {
 #[derive(Debug)]
 pub struct Recorder {
     started: Instant,
+    /// 识别完按这些名字改正拆开说的词。
+    hotwords: Vec<String>,
     shared: Arc<Mutex<Shared>>,
     stop: Arc<AtomicBool>,
     cancel: Arc<AtomicBool>,
@@ -112,6 +115,9 @@ type Socket = WebSocket<MaybeTlsStream<TcpStream>>;
 impl Recorder {
     /// 连上服务器、等它说"可以"，再打开麦克风。阻塞最多几秒，请在后台线程调用。
     pub fn start(request: &CloudRequest) -> Result<Self> {
+        // 先开麦克风再连服务器：连的这一会儿说的话攒在 `chunks` 里，连上后一起发，开头不会丢。
+        // 麦克风打不开的错误等连上再报，服务器的问题先说。
+        let mic = Mic::start();
         let mut socket = connect(request)?;
         let hello = serde_json::json!({
             "type": "start",
@@ -122,7 +128,7 @@ impl Recorder {
         socket.send(Message::text(hello.to_string()))?;
         wait_ready(&mut socket)?;
         set_poll(&socket, Some(POLL))?;
-        let (mic, chunks) = Mic::start()?;
+        let (mic, chunks) = mic?;
 
         let shared = Arc::new(Mutex::new(Shared::default()));
         let stop = Arc::new(AtomicBool::new(false));
@@ -136,7 +142,14 @@ impl Recorder {
                 lock(&shared).result = Some(result.map_err(|e| format!("{e:#}")));
             })
         };
-        Ok(Self { started: Instant::now(), shared, stop, cancel, worker: Some(worker) })
+        Ok(Self {
+            started: Instant::now(),
+            hotwords: request.hotwords.clone(),
+            shared,
+            stop,
+            cancel,
+            worker: Some(worker),
+        })
     }
 
     pub fn elapsed(&self) -> Duration {
@@ -168,11 +181,12 @@ impl Recorder {
             }
             None => return Err(UserError::VoiceFailed.into()),
         };
-        let raw = transcript.raw.trim().to_string();
+        let raw = fix_names(transcript.raw.trim(), &self.hotwords);
         if raw.is_empty() {
             return Err(UserError::NothingRecognized.into());
         }
-        let organized = transcript.organized.map(|o| o.trim().to_string()).filter(|o| !o.is_empty() && *o != raw);
+        let organized =
+            transcript.organized.map(|o| fix_names(o.trim(), &self.hotwords)).filter(|o| !o.is_empty() && *o != raw);
         Ok(Transcript { raw, organized })
     }
 
@@ -383,14 +397,16 @@ mod tests {
         assert!(matches!(m, ServerMessage::Error { error } if error == "voiceUnavailable"));
     }
 
-    /// 没有服务器在听的端口：很快失败，调用方好改用本机识别。
+    /// 没有服务器在听的端口：连接很快失败，调用方好改用本机识别。只给连接计时：`Recorder::start` 还要开麦克风，
+    /// 机器忙时它自己就可能要好几秒。
     #[test]
     fn unreachable_server_fails_fast() {
         let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-        let started = Instant::now();
         let request = CloudRequest { server: format!("http://127.0.0.1:{port}"), ..CloudRequest::default() };
-        assert!(Recorder::start(&request).is_err());
+        let started = Instant::now();
+        assert!(connect(&request).is_err());
         assert!(started.elapsed() < CONNECT_TIMEOUT);
+        assert!(Recorder::start(&request).is_err());
     }
 
     /// 服务器说没有识别服务：返回它的错误码。

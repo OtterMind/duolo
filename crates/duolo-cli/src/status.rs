@@ -1,0 +1,186 @@
+//! `duolo status`：所有项目和任务现在怎么样，调度 bot 回答进度前先看这个。
+//! 实时状态（在写、等你、审阅中）由桌面应用写下，应用没开时只有记在状态里的（审阅结论、方案）。
+
+use std::collections::BTreeMap;
+
+use duolo_core::text::{format_elapsed, now_secs};
+use duolo_core::{t, tf, PlanStatus, Review, Task, TaskId, Verdict};
+use duolo_engine::dispatch::LiveTask;
+use duolo_engine::Engine;
+use serde_json::{json, Value};
+
+type Live = BTreeMap<TaskId, LiveTask>;
+
+/// 给人看的。
+pub(crate) fn print(engine: &Engine, live: Option<&Live>) {
+    let state = engine.state();
+    if live.is_none() {
+        println!("{}\n", t("cli.statusAppClosed"));
+    }
+    let now = now_secs();
+    let mut any = false;
+    for project in state.projects.iter().filter(|p| state.bot_project.as_ref() != Some(&p.id)) {
+        println!("{}  {}", project.id, project.root.display());
+        for task in state.tasks_of(&project.id) {
+            any = true;
+            let mut parts = vec![format!("#{:<4} {}", task.id.0, task.title)];
+            if let Some(live) = live.and_then(|l| l.get(&task.id)) {
+                parts.push(tf(&format!("state.{}", state_code(live)), &[("count", &issues(task))]));
+            }
+            parts.push(agents(engine, task));
+            if let Some(review) = review_text(task, live.and_then(|l| l.get(&task.id)).is_some_and(|l| l.reviewing)) {
+                parts.push(review);
+            }
+            if let Some(plan) = task.plan {
+                parts.push(tf("cli.statusPlan", &[("plan", &plan)]));
+            }
+            parts.push(format_elapsed(now.saturating_sub(task.created_at)));
+            println!("  {}", parts.join("  ·  "));
+            if !task.branch.is_empty() {
+                println!("        {}", task.branch);
+            }
+        }
+    }
+    if !any {
+        println!("{}", t("cli.noTasks"));
+    }
+    print_plans(engine, true);
+}
+
+/// 方案：`waiting` 时只列还等批准的。
+pub(crate) fn print_plans(engine: &Engine, waiting: bool) {
+    let plans: Vec<_> = engine.state().plans.iter().filter(|p| !waiting || p.status == PlanStatus::Proposed).collect();
+    if plans.is_empty() {
+        if !waiting {
+            println!("{}", t("cli.planNone"));
+        }
+        return;
+    }
+    println!();
+    for plan in plans {
+        let status = match plan.status {
+            PlanStatus::Proposed => t("cli.planWaiting"),
+            PlanStatus::Approved => t("cli.planApproved"),
+            PlanStatus::Discarded => t("cli.planDiscarded"),
+        };
+        println!("{}  ·  {status}", tf("cli.planLine", &[("plan", &plan.id), ("title", &plan.title)]));
+        for item in &plan.items {
+            let target = match (item.created, item.task, &item.project) {
+                (Some(task), _, _) | (None, Some(task), _) => format!("#{task}"),
+                (None, None, Some(project)) => project.to_string(),
+                _ => String::new(),
+            };
+            println!("  - {}  ({target})", item.title);
+        }
+    }
+}
+
+/// 给调度 bot 读的。
+pub(crate) fn json(engine: &Engine, live: Option<&Live>) -> Value {
+    let state = engine.state();
+    let agents: Vec<Value> = engine
+        .agents()
+        .iter()
+        .filter(|p| p.is_installed())
+        .map(|p| json!({ "id": p.id(), "name": p.name() }))
+        .collect();
+    let projects: Vec<Value> = state
+        .projects
+        .iter()
+        .filter(|p| state.bot_project.as_ref() != Some(&p.id))
+        .map(|p| {
+            let tasks: Vec<Value> = state.tasks_of(&p.id).map(|task| task_json(task, live)).collect();
+            json!({ "id": p.id.0, "name": p.name, "root": p.root, "tasks": tasks })
+        })
+        .collect();
+    json!({
+        "app_open": live.is_some(),
+        "agents": agents,
+        "default_writer": engine.config().writer.0,
+        "default_reviewer": engine.config().reviewer.0,
+        "projects": projects,
+        "plans": state.plans,
+    })
+}
+
+fn task_json(task: &Task, live: Option<&Live>) -> Value {
+    let live = live.and_then(|l| l.get(&task.id));
+    let writer = task.agents.iter().find(|a| a.role == duolo_core::AgentRole::Writer).map(|a| a.kind.0.clone());
+    json!({
+        "id": task.id.0,
+        "title": task.title,
+        "state": live.map(state_code),
+        "reviewing": live.map(|l| l.reviewing),
+        "writer": writer,
+        "reviewer": task.reviewer.as_ref().map(|k| k.0.clone()),
+        "branch": task.branch,
+        "base": task.base,
+        "plan": task.plan,
+        "created_at": task.created_at,
+        "review": task.review.as_ref().map(review_json),
+        "earlier_rounds": task.earlier_reviews.len(),
+    })
+}
+
+fn review_json(r: &Review) -> Value {
+    json!({
+        "round": r.round.max(1),
+        "ok": r.ok,
+        "summary": r.summary(),
+        "reviewer": r.reviewer.as_ref().map(|k| k.0.clone()),
+        "reason": r.reason,
+        "findings": r.findings,
+        "open_findings": r.findings.iter().filter(|f| f.open()).count(),
+    })
+}
+
+fn state_code(live: &LiveTask) -> String {
+    serde_json::to_value(live.state).ok().and_then(|v| v.as_str().map(String::from)).unwrap_or_default()
+}
+
+fn issues(task: &Task) -> u32 {
+    match task.review.as_ref().map(Review::verdict) {
+        Some(Verdict::Issues(n)) => n,
+        _ => 0,
+    }
+}
+
+fn agents(engine: &Engine, task: &Task) -> String {
+    let writer = task.agents.iter().find(|a| a.role == duolo_core::AgentRole::Writer);
+    let mut text = writer.map(|a| engine.agents().name(&a.kind)).unwrap_or_default();
+    if let Some(reviewer) = &task.reviewer {
+        text.push_str(&format!(" → {}", engine.agents().name(reviewer)));
+    }
+    text
+}
+
+/// 审阅到了哪一步，和桌面侧边栏第二行一样的说法（`app/src/lib/format.ts` 的 `reviewState`）。
+fn review_text(task: &Task, reviewing: bool) -> Option<String> {
+    if reviewing {
+        return Some(t("review.metaRunning"));
+    }
+    let r = task.review.as_ref()?;
+    let n = |key: &str, n: usize| tf(key, &[("n", &n)]);
+    let text = if !r.ok {
+        t("review.metaFailed")
+    } else if r.findings.is_empty() {
+        match r.verdict() {
+            Verdict::Pass => t("review.metaPass"),
+            Verdict::Issues(count) => n("review.metaIssues", count as usize),
+            Verdict::Unknown => t("review.metaDone"),
+        }
+    } else {
+        let todo = r.findings.iter().filter(|f| f.open() && f.reply.is_none()).count();
+        let decide = r.findings.iter().filter(|f| f.open() && f.reply.as_ref().is_some_and(|x| !x.fixed)).count();
+        if todo > 0 {
+            n("review.metaIssues", todo)
+        } else if decide > 0 {
+            n("review.metaDecide", decide)
+        } else if r.findings.iter().any(|f| f.reply.as_ref().is_some_and(|x| x.fixed)) {
+            t("review.metaReplied")
+        } else {
+            t("review.metaSettled")
+        }
+    };
+    Some(format!("{} ({})", text, tf("review.round", &[("n", &r.round.max(1))])))
+}

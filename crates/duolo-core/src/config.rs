@@ -27,7 +27,7 @@ pub struct Config {
     /// 根据需求给新分支起名的命令，提示词作为最后一个参数，结果从 stdout 读取。
     /// 没写时用装了的 Agent；写成空的表示不用 AI 起名。
     pub namer: Option<Vec<String>>,
-    /// Duolo 服务器的地址（语音识别等）。写成空的表示不用服务器，语音只用本机的识别。
+    /// Duolo 服务器的地址（语音识别、手机配对和转发）。写成空的表示不用服务器：语音输入和手机都用不了。
     pub server: String,
 }
 
@@ -46,8 +46,8 @@ impl Default for Config {
     }
 }
 
-/// 默认的 Duolo 服务器。
-pub const DEFAULT_SERVER: &str = "";
+/// 默认的 Duolo 服务器（语音识别、手机配对和转发）。
+pub const DEFAULT_SERVER: &str = "https://duolo.io";
 
 /// 没有配置时谁写、谁审。
 const DEFAULT_WRITER: &str = "claude";
@@ -62,7 +62,16 @@ You are a read-only reviewer: do not modify any files.\n\
 Write your review in {language}.\n\
 On the first line, write `[PASS]` if nothing must be fixed, or `[ISSUES n]` where n is the number of critical issues, \
 followed by a one-sentence summary, e.g. \"[ISSUES 2] 2 critical issues, 3 suggestions\" or \"[PASS] No issues found\".\n\
-Then list issues grouped as Critical / Suggestion / Style. For each, give the file and line number and how to fix it.";
+Then list every issue on its own line, numbered from 1, in this form: \
+`1. [critical] path/to/file.rs:42 — what is wrong and how to fix it`. \
+Use [critical] for issues that must be fixed, [suggestion] or [style] for the rest; \
+leave out the file and line when they don't apply. Put any explanation after the list.";
+
+/// 第二轮起加在审阅提示词后面：上一轮的问题和写代码的 Agent 的回应，`{findings}` 换成它们。
+pub const REVIEW_FOLLOW_UP: &str = "This is a follow-up review. The previous review raised the issues below, \
+and the author replied to each one:\n{findings}\n\
+Check whether each issue marked fixed is really fixed, and whether a declined issue's reason holds. \
+Also review anything changed since. List only issues that still stand or are new, in the same numbered form.";
 
 /// 后台审阅时，Duolo 把改动写进副本里的这个文件（审阅者不一定能运行命令）。
 pub const REVIEW_FILE: &str = "DUOLO_REVIEW.md";

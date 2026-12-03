@@ -31,6 +31,14 @@
   里面有嵌套仓库，或者子模块有改动、没推送的提交、暂存（git 存不下它们的内容）时报 `nestedRepo`；文件一直在变时报 `stillChanging`。
   `assume-unchanged` / `skip-worktree` 藏起来的改动、rebase 自动暂存的改动也会保存。被 git 忽略的文件会删除，确认框里说明了。
   目录已经不是 worktree（主仓库没了）时不删，告诉用户留在哪里。
+- **git 是可选的**：项目里没有 git 仓库、或者仓库还没有提交时，任务直接在那个文件夹里运行（`Task.in_place`）：
+  不建分支和 worktree，关闭时什么都不动，信任记录也留着；看改动、审阅、合并、提 PR、分出新任务回 `needsGit`。
+  同一个文件夹里的几个任务会改同一批文件。
+- **合并进基准分支**（`duolo_git::merge_into_base`，任务页的"改动"面板和 `duolo merge`）：基准分支检出在用户自己的工作目录里，
+  先查一遍再动：那里有未提交的改动（包括 `assume-unchanged` 藏起来的）、正在合并或 rebase、合并要新建的文件已经在那里
+  （没加进 git 的或被忽略的，git 会直接盖掉被忽略的）、`git merge-tree` 试合并有冲突，任何一项都什么不改、报错说明。
+  不能快进时先问用户要不要建合并提交。基准分支没检出在任何地方时不碰工作目录，在 git 里算好再 `update-ref`（带原来的值）。
+  看改动（`duolo_git::changed_files` / `file_diff`）用临时暂存区写出 worktree 现在的 tree 对象来比，不动暂存区。
 
 ## 不卡住、不留尾巴
 
@@ -44,6 +52,9 @@
 - **替用户发消息**用 `Engine::submit`，不直接粘贴加回车：Agent 停在对话框上（信任目录、是否升级、是否允许）时，
   回车会变成替用户选。这时先排队，等画出输入框（打开括号粘贴）、没有在等用户选什么之后才发。
 - **改动从哪里算**：`duolo_git::fork_point`，任务从基准分支分出来（或最近一次合并它）的提交；统计和审阅都相对它，包括新文件。
+  仓库的默认分支（本地的、`origin` 上的 main）也算进去，取离任务最近的分叉点：从功能分支建的任务后来合进了 main，
+  合进来的是别人的改动，不算（和提 PR 到 main 时看到的一样）。任务列表上的统计（`diff_stat`）和改动列表（`changed_files`）
+  是同一个算法：都比到 worktree 现在的样子（`snapshot_tree`），认得出改名，两处的数一样。
 - **退出**：`request_quit` 请界面处理，3 秒没有回应（界面崩溃、卡死）就用系统弹窗问。
 - **环境变量**：macOS / Linux 启动时从登录 shell 读一遍（`shell_env.rs`），PATH 用 shell 的，其他的只补没有的。
 
@@ -166,12 +177,48 @@ xterm.js 画面 ◀─ Channel（原始字节）◀─ Session::attach ◀─┤
 桌面应用支持 macOS、Windows、Linux，各系统不同的地方集中在：
 
 - `duolo-app/src/platform.rs`：内置语音识别、在文件管理器 / 终端里打开目录、打开系统设置；
+  系统通知（macOS 通知中心，第一次发时申请权限，点了切到任务；Windows 用 PowerShell 发 toast；Linux 用 `notify-send`）
+  和 Dock / 任务栏图标上等你处理的任务数。什么时候发由 `duolo-engine/src/notify.rs` 判断（纯规则，有单元测试），
+  `duolo-app/src/alerts.rs` 每次生成快照后调用；
 - `duolo-app/src/fnkey.rs`：按住说话。macOS 监听 Fn 键（CGEventTap），Windows / Linux 用全局快捷键 Ctrl+Shift+Space；
 - `duolo-app/src/main.rs`：原生菜单只在 macOS 上用；关窗口在 macOS 上是隐藏，在 Windows / Linux 上是退出；
 - `duolo-core/src/process.rs`：按 PATH / PATHEXT 找可执行文件（Windows 上 npm 装的 `claude` 是 `claude.cmd`）、家目录；
 - `app/src/lib/platform.ts`：快捷键。统一按 macOS 写法定义，Windows / Linux 上 ⌘ 换成 Ctrl，⌘ 加字母再加 Shift，
   文案里的快捷键也自动换算（Rust 侧见 `duolo_core::i18n::pc_keys`）；
 - 打包配置：`tauri.conf.json` 是公共部分，`tauri.{macos,windows,linux}.conf.json` 是各系统的安装包格式和资源。
+
+## 定时任务
+
+按时间表交给 Agent 一个需求（`duolo-engine/src/automation.rs`，参考了 Orca 的 Automations）。
+
+- **在哪里做**：每次在项目里新建任务（默认）；发进一个已有的任务接着对话（`Automation.task`，像用户发消息一样用
+  `Engine::send_message`）；不针对哪个项目的，放在专门的项目里（`~/DuoloProjects/Automations`，第一次用时新建，
+  记在 `State.automations_project`），这些任务不混进用户的代码项目。界面上是一个单独的页面（侧边栏顶部的闹钟），按在哪里做分组。
+- **Agent 在对话里建**：桌面应用启动时在 `~/.duolo/bin` 放一个叫 `duolo` 的小脚本（Windows 是 `duolo.cmd`），带上 `__cli`
+  运行桌面应用自己，命令都在 `duolo-cli` 库里；这个目录排在 Agent 的 PATH 最前面，不用另外装命令行。命令行按 `DUOLO_TASK_ID`
+  （或当前目录在哪个任务的工作目录里）认出当前任务和项目，`--here` 发进当前任务，`--no-project` 不针对项目。
+  插件用 `instructions_args` 把怎么用这个命令追加到 Agent 的系统提示里（Claude 是 `--append-system-prompt`）；
+  没有"追加"这种参数的 Agent 不写，免得换掉用户自己的设置。
+
+- **存在 `state.json`**：`State.automations`，每个记最近 20 次执行（时间、手动还是按时、结果：建了哪个任务 / 跳过的原因 / 失败的错误码）。
+  时间表是 5 段 cron，按电脑的时区，用 `croner` 计算。任务上的 `automation` 记着是哪个定时任务建的。
+- **只有桌面应用执行**：Agent 进程属于启动它的进程。桌面应用每 30 秒调一次 `automation::run_due`；终端界面和命令行只改设置，
+  命令行的"立即运行"记成 `run_requested`，桌面应用下一次检查时执行。
+- **领取在锁里，建任务在锁外**：`run_due` 先在 `Engine::update` 里把到点的记成"正在建任务"、把下一次往后推，同一次只会被领一次；
+  再用 `ops::create_task` 建任务、启动 Agent（或者发进已有任务），最后把结果写回。建任务时应用退出了，10 分钟后记为中断。
+- **错过和重叠**：错过了好几次只算最近一次；离现在超过宽限期（默认 12 小时）记为错过，不补跑。上一次建的任务
+  （发进已有任务的：那个任务）还在干活（在跑或在等用户）时这次跳过，不排队。暂停期间的不补跑。
+
+## 调度 bot
+
+一个全局的 Agent 任务，替你拆需求、派活、跟进、归档（`duolo-engine/src/dispatch.rs`）。它不写代码，只用 `duolo` 命令：
+
+- **方案**：`duolo plan propose` 记一份方案等你批准（`"replaces"` 撤回还没批准的旧版本）；批准后由桌面应用建任务、启动 Agent。
+- **跟进**：bot 只在收到消息时干活。它派的活（批准的方案、`duolo send`）这一轮停下来时（做完、等你选、出错），
+  `Engine::follow_up_dispatched` 一起告诉它，它接着审阅、交回去改、汇报。你直接在任务里说的话不算，不打扰 bot。
+- **单独测一遍**：`DUOLO_HOME` 指向一个空目录（项目文件夹 `DuoloProjects` 也跟着放进去，不和正式的共用），
+  运行 `duolo-engine/examples/headless.rs`：它照桌面应用的后台循环跑引擎，命令从一个目录读，过程打到标准输出。
+  从 Claude Code 里启动时先去掉 `CLAUDE_*`、`DUOLO_*` 环境变量。
 
 ## 事件流和远程命令（手机端的基础）
 
@@ -181,7 +228,8 @@ xterm.js 画面 ◀─ Channel（原始字节）◀─ Session::attach ◀─┤
   变成"你说的话 / Agent 的回复 / 工具调用"；终端画面变成状态和"等你选"的提示（问题、说明、选项）；
   引擎自己记任务建好、改名、关闭、审阅、改动统计。见 `duolo-engine/src/live.rs`、`prompt.rs` 和 `duolo-agent/src/transcript/`。
 - **编号**：每个任务从 1 递增，存在 `~/.duolo/events/<任务编号>.jsonl`。断线重连的客户端说"我有到第几条"，
-  用 `events_since` 补齐。事件里只有数据（文件路径、命令、状态码），不放句子，客户端按自己的语言显示。
+  用 `events_since` 补齐。命令行（例如调度 bot 叫的 `duolo review`）也往同一个文件里记：记之前先读进别的进程记的，
+  编号接着排，读到的和自己记的一样推给界面（`EventLog::foreign`）。事件里只有数据（文件路径、命令、状态码），不放句子，客户端按自己的语言显示。
 - **状态**要稳定 1.5 秒才记（Agent 界面重绘时会在"运行中 / 空闲"间来回跳）；"等你确认"和"退出"马上记。
 - **命令**（`Command`）是别的设备能对这台电脑做的事：新建任务、发消息（Agent 没运行时先启动，准备好再发）、
   回答"等你选"（发对应的数字键）、打断、开始审阅、关闭任务。统一由 `Engine::execute` 执行，失败时返回错误码。
@@ -198,3 +246,20 @@ xterm.js 画面 ◀─ Channel（原始字节）◀─ Session::attach ◀─┤
 - 错误用 `anyhow`，面向用户的提示用中文，说清楚原因和怎么修。
 - 不允许 `unsafe`，只有调用系统接口的地方例外（进程树、按键监听），带 SAFETY 注释。
 - 提交前：`cargo fmt --all`、`cargo clippy --all-targets -- -D warnings`、`cargo test --workspace`。
+
+## 项目数据库
+
+在桌面侧边栏打开项目的「⋯ → 数据库」，添加连接。选择 SQLite 时指定一个已有文件；PostgreSQL、MySQL 和 MariaDB 使用主机、端口、库名和用户名连接。PostgreSQL 默认端口为 5432，MySQL 和 MariaDB 为 3306。Duolo 默认验证服务器的 TLS 证书和主机名，在本机连接未启用 TLS 的开发库时可以取消 TLS。连接测试成功后才会保存。网络数据库的密码存在系统凭据库，Linux 桌面需要可用的 Secret Service。
+
+选中保存的连接后，在「查询」页运行只读查询（⌘↵）或执行写入，在「表结构」页浏览表与列，在「执行记录」页把执行过的 SQL 放回查询页。每次执行打开一个独立连接并运行一条 SQL。需要事务一致性的改动须放在同一条语句内。每次最多展示 200 行，结果数据预算为 512 KiB；截断会显示在结果中。MySQL 和 MariaDB 的部分 DDL 会按服务器规则隐式提交。执行记录只保存在当前桌面进程的内存里。
+
+连接的「Agent 权限」一页设置权限：「项目里的任务默认」对所有没单独设过的任务生效（包括以后新建的），默认是不能用；每个任务也可以单独设为不能用、只读或可读写，或恢复默认。权限记在 `state.json`（连接的 `default_access`、任务的 `databases`），重启后仍然有效，撤销影响后续请求。能用数据库的任务在标题栏显示数据库图标，点开就是这个任务的权限；从任务的右键菜单打开「数据库」也一样。数据库用户本身的权限仍然生效。查询返回给 Agent 的数据可能进入该 Agent 的模型上下文，给生产库授权时可以选用只读数据库账号。
+
+「只读」由 Duolo 把查询放进只读事务（SQLite 用只读方式打开并拦下 `ATTACH`、`PRAGMA`、扩展）、并要求查询返回结果列来保证，挡得住误操作，
+但不是数据库的权限边界：只读事务里仍能调用有副作用的函数（例如 PostgreSQL 的 `pg_terminate_backend`）；Agent 和 Duolo 以同一个用户运行，
+在没有按程序区分访问的凭据库上（Linux 的 Secret Service）也能直接读出密码，项目里的 `.env` 通常也写着连接串。
+真正要防住 Agent 改数据时，给这个连接配一个只有只读权限的数据库账号。
+
+- 桌面编辑器和任务工具共用 `duolo-db` 的执行入口。驱动目录在 `duolo_core::database::DRIVERS`，SQLite 使用 rusqlite，PostgreSQL 使用 postgres，MySQL 与 MariaDB 共用 SQLx 的 MySQL 驱动。扩展驱动时需实现连接参数、结构查询和执行，并通过同一组权限和结果测试。
+- 桌面进程在回环地址接受带会话令牌的请求。每次请求检查写代码的 Agent 是否仍在运行、任务所属项目及当前授权，在引擎锁外获取凭据并执行 SQL。
+- 支持 MCP 的插件可提供 `db_list_connections`、`db_describe`、`db_query`、`db_execute`。写代码的 Agent 也可以调用 `duolo db list`，然后用 `duolo db schema <连接ID>` 查看表，用 `duolo db query <连接ID> 'SELECT $1::int' --params '[42]'` 查询 PostgreSQL。SQLite 可用 `SELECT ?1`，MySQL 和 MariaDB 用 `SELECT ?`，每个问号绑定一个值。手机通过原有任务对话使用桌面 Agent 的授权，连接配置和 SQL 编辑器位于桌面端。

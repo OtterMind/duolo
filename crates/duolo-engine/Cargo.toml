@@ -11,12 +11,16 @@ workspace = true
 
 [dependencies]
 anyhow.workspace = true
+chrono = "0.4"
+croner = "3"
 duolo-agent.workspace = true
 duolo-chat.workspace = true
 duolo-core.workspace = true
 duolo-git.workspace = true
 duolo-pty.workspace = true
+serde.workspace = true
 serde_json.workspace = true
+ureq.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]

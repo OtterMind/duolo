@@ -1,8 +1,9 @@
 //! Codex 的 app-server（`codex app-server`，VS Code 插件用的同一套）：JSON-RPC。会话叫 thread，编号和
 //! `codex resume` 用的一样；一轮（turn）用 `turn/start` 开始、`turn/completed` 通知结束；
-//! 运行命令、改文件前的授权是它发来的请求。只认用得到的字段，不认识的通知忽略。
+//! 运行命令、改文件前的授权是它发来的请求。权限（什么时候问、沙箱）开会话和每一轮开始时都带上，中途换了下一轮生效。
+//! 只认用得到的字段，不认识的通知忽略。
 
-use duolo_core::t;
+use duolo_core::{t, Permission};
 use serde_json::{json, Value};
 
 use crate::conversation::Conversation;
@@ -29,6 +30,14 @@ impl Driver for Codex {
                             Some("failed") => Err(turn["error"]["message"].as_str().unwrap_or("failed").to_string()),
                             _ => Ok(()),
                         };
+                        // 错误类型：`"usageLimitExceeded"`，或者带详情的 `{"usageLimitExceeded": {…}}`。
+                        let info = &turn["error"]["codexErrorInfo"];
+                        let kind = info
+                            .as_str()
+                            .or_else(|| info.as_object().and_then(|o| o.keys().next()).map(String::as_str));
+                        if let Some(kind) = kind {
+                            link.failed(kind);
+                        }
                         link.end_turn(result);
                     }
                     _ => link.conversation(|c| notified(c, &method, &params)),
@@ -55,7 +64,7 @@ impl Driver for Codex {
                     (t("chat.allowSession"), json!({"decision": "acceptForSession"})),
                     (t("chat.deny"), json!({"decision": "decline"})),
                 ];
-                link.ask(id, what, options, json!({"decision": "cancel"}));
+                link.ask(id, what, options, json!({"decision": "cancel"}), Some(0));
             }
         }
     }
@@ -74,15 +83,23 @@ impl Driver for Codex {
             }
             None => None,
         };
+        let policy = |mut params: Value| {
+            if let Some((approval, sandbox, reviewer)) = policy(link.permission()) {
+                params["approvalPolicy"] = json!(approval);
+                params["sandbox"] = json!(sandbox);
+                params["approvalsReviewer"] = json!(reviewer);
+            }
+            params
+        };
         if let Some(id) = earlier {
-            let resume = json!({"threadId": id, "cwd": cwd});
+            let resume = policy(json!({"threadId": id, "cwd": cwd}));
             if let Ok(resumed) = wait(&link.rpc.request("thread/resume", resume), Some(SETUP_TIMEOUT)) {
                 link.history(history(&resumed["thread"]));
                 link.set_session(resumed["thread"]["id"].as_str().unwrap_or(&id));
                 return Ok(());
             }
         }
-        let started = wait(&link.rpc.request("thread/start", json!({"cwd": cwd})), Some(SETUP_TIMEOUT))?;
+        let started = wait(&link.rpc.request("thread/start", policy(json!({"cwd": cwd}))), Some(SETUP_TIMEOUT))?;
         let id = started["thread"]["id"]
             .as_str()
             .ok_or_else(|| Failure::Rejected(RpcError { code: 0, message: "no thread id".into() }))?;
@@ -93,7 +110,12 @@ impl Driver for Codex {
 
     fn prompt(&self, link: &Link, text: &str) -> Result<(), String> {
         let input = json!([{"type": "text", "text": text, "text_elements": []}]);
-        let start = json!({"threadId": link.session(), "input": input});
+        let mut start = json!({"threadId": link.session(), "input": input});
+        if let Some((approval, sandbox, reviewer)) = policy(link.permission()) {
+            start["approvalPolicy"] = json!(approval);
+            start["sandboxPolicy"] = json!({"type": sandbox_policy(sandbox)});
+            start["approvalsReviewer"] = json!(reviewer);
+        }
         match wait(&link.rpc.request("turn/start", start), Some(SETUP_TIMEOUT)) {
             Ok(started) => link.set_turn(started["turn"]["id"].as_str().map(str::to_string)),
             Err(Failure::Rejected(err)) => return Err(err.message),
@@ -106,6 +128,26 @@ impl Driver for Codex {
         if let (Some(thread), Some(turn)) = (link.session(), link.turn()) {
             drop(link.rpc.request("turn/interrupt", json!({"threadId": thread, "turnId": turn})));
         }
+    }
+}
+
+/// 权限在 app-server 里怎么说：什么时候问、沙箱、谁来批准；按它自己的设置时都不带。
+fn policy(permission: Permission) -> Option<(&'static str, &'static str, &'static str)> {
+    match permission {
+        Permission::Own => None,
+        Permission::Ask => Some(("on-request", "read-only", "user")),
+        Permission::Edits => Some(("on-request", "workspace-write", "user")),
+        Permission::Auto => Some(("on-request", "workspace-write", "auto_review")),
+        Permission::Full => Some(("never", "danger-full-access", "user")),
+    }
+}
+
+/// `turn/start` 里的沙箱是另一种写法。
+fn sandbox_policy(mode: &str) -> &'static str {
+    match mode {
+        "read-only" => "readOnly",
+        "workspace-write" => "workspaceWrite",
+        _ => "dangerFullAccess",
     }
 }
 

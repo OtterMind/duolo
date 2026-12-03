@@ -246,7 +246,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::new(dir.path().join("state.json"));
         let mut state = State::default();
-        state.projects.push(Project { id: ProjectId("shop".into()), name: "shop".into(), root: "/r".into() });
+        state.projects.push(Project {
+            id: ProjectId("shop".into()),
+            name: "shop".into(),
+            root: "/r".into(),
+            setup: None,
+            databases: vec![],
+        });
         state.allocate_task_id();
         store.save(&state).unwrap();
         (dir, store)

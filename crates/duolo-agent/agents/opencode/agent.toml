@@ -9,6 +9,8 @@ default = "npm install -g opencode-ai"
 # 官方安装脚本（curl https://opencode.ai/install）装在这里。
 bin_dirs = ["~/.opencode/bin"]
 update_args = ["upgrade"]
+# 查最新版本用（设置的"关于"）；不管用什么方式装的，版本号都和 npm 上的一致。
+npm = "opencode-ai"
 
 # 登录是选一家模型服务、填它的账号或密钥；没有查登录状态的命令，装好后直接接着登录。
 [account]
@@ -25,6 +27,10 @@ resume_session_args = ["--session", "{session}"]
 review_args = ["--agent", "plan"]
 # 不在启动时自己升级。
 env = { OPENCODE_DISABLE_AUTOUPDATE = "true" }
+
+[permissions]
+# 只有"都不问"：没明确拒绝的都允许。其余按 opencode.json 里的 permission。
+full = ["--auto"]
 
 # 后台审阅：临时定义一个 agent，先关掉全部工具（`"*": false`，用户配置的 MCP 工具也一起关掉），只打开读文件、搜索的；
 # 写文件、运行命令、联网、碰项目外的目录一律拒绝：没人回答的询问会让它一直等着。--pure 不加载外部插件。

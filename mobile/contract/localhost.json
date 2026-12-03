@@ -1,0 +1,150 @@
+{
+  "comment": "手机上打开电脑本机的网页（localhost 隧道）的样例。请求的 at 是手机发出的时间（Unix 毫秒），电脑拒绝太旧、太新和重复编号的请求（防服务器重放）。Rust（crates/duolo-link/src/localhost.rs）、Swift（DuoloKit/Localhost）、Kotlin（core/Localhost.kt）的测试都读这一份。body 都是标准 base64。",
+  "limits": {
+    "comment": "chunk：响应正文每段多少字节（加密前的原文）；maxResponse：一个响应最多多大；maxRequestBody：请求正文最多多大；running / waiting：一台手机同时在做、在排队的请求数；timeoutMs：电脑等本机服务多久",
+    "chunk": 98304,
+    "maxResponse": 8388608,
+    "maxRequestBody": 98304,
+    "running": 6,
+    "waiting": 32,
+    "timeoutMs": 20000
+  },
+  "wire": {
+    "phone": [
+      {
+        "name": "get",
+        "json": {
+          "v": 1,
+          "type": "http_request",
+          "id": "h-1",
+          "at": 1767225600000,
+          "port": 3000,
+          "method": "GET",
+          "path": "/assets/app.js?v=2",
+          "headers": [["accept", "*/*"], ["cookie", "a=1"]],
+          "body": ""
+        }
+      },
+      {
+        "name": "post with a body",
+        "json": {
+          "v": 1,
+          "type": "http_request",
+          "id": "h-2",
+          "at": 1767225600500,
+          "port": 8000,
+          "method": "POST",
+          "path": "/api/items",
+          "headers": [["content-type", "application/json"]],
+          "body": "eyJuYW1lIjoiZGVtbyJ9"
+        }
+      }
+    ],
+    "desktop": [
+      {
+        "name": "first part",
+        "json": {
+          "v": 1,
+          "type": "http_response",
+          "id": "h-1",
+          "part": 0,
+          "last": 1,
+          "status": 200,
+          "headers": [["content-type", "text/html; charset=utf-8"], ["set-cookie", "a=1"], ["set-cookie", "b=2"]],
+          "body": "PGgxPg=="
+        }
+      },
+      { "name": "later part", "json": { "v": 1, "type": "http_response", "id": "h-1", "part": 1, "last": 1, "body": "SGk8L2gxPg==" } },
+      { "name": "error", "json": { "v": 1, "type": "http_response", "id": "h-2", "part": 0, "last": 0, "error": "localhostUnreachable", "body": "" } }
+    ]
+  },
+  "links": [
+    { "input": "http://localhost:3000", "port": 3000, "path": "/" },
+    { "input": "http://localhost:5173/", "port": 5173, "path": "/" },
+    { "input": "http://127.0.0.1:8000/api/items?page=2#top", "port": 8000, "path": "/api/items?page=2" },
+    { "input": "http://0.0.0.0:4321/docs", "port": 4321, "path": "/docs" },
+    { "input": "http://[::1]:8080/x", "port": 8080, "path": "/x" },
+    { "input": "HTTP://LocalHost:3000/A", "port": 3000, "path": "/A" },
+    { "input": "http://localhost/", "port": 80, "path": "/" },
+    { "input": "http://localhost:3000?tab=1", "port": 3000, "path": "/?tab=1" },
+    { "input": "duolo-local://localhost:3000/app.js?v=1", "port": 3000, "path": "/app.js?v=1" },
+    { "input": "https://localhost:3000/", "port": null },
+    { "input": "http://192.168.1.5:3000/", "port": null },
+    { "input": "http://localhost.evil.com:3000/", "port": null },
+    { "input": "http://user@localhost:3000/", "port": null },
+    { "input": "http://localhost:0/", "port": null },
+    { "input": "http://localhost:70000/", "port": null },
+    { "input": "http://localhost:3000/a b", "port": null },
+    { "input": "ftp://localhost:21/", "port": null }
+  ],
+  "inputs": [
+    { "input": "3000", "port": 3000, "path": "/" },
+    { "input": " :5173 ", "port": 5173, "path": "/" },
+    { "input": "localhost:8080/admin", "port": 8080, "path": "/admin" },
+    { "input": "127.0.0.1:9000", "port": 9000, "path": "/" },
+    { "input": "http://localhost:3000/x", "port": 3000, "path": "/x" },
+    { "input": "abc", "port": null },
+    { "input": "0", "port": null },
+    { "input": "65536", "port": null },
+    { "input": "example.com:3000", "port": null },
+    { "input": "", "port": null }
+  ],
+  "addresses": [
+    { "port": 3000, "path": "/", "url": "http://localhost:3000/", "local": "duolo-local://localhost:3000/" },
+    { "port": 80, "path": "/a?b=1", "url": "http://localhost:80/a?b=1", "local": "duolo-local://localhost:80/a?b=1" }
+  ],
+  "find": [
+    { "text": "Server running at http://localhost:5173/ and http://127.0.0.1:8000.", "found": ["http://localhost:5173/", "http://127.0.0.1:8000"] },
+    { "text": "Open [the app](http://localhost:3000/dashboard) now", "found": ["http://localhost:3000/dashboard"] },
+    { "text": "`http://0.0.0.0:4321`, or https://example.com", "found": ["http://0.0.0.0:4321"] },
+    { "text": "**http://localhost:8080/api?x=1&y=2**", "found": ["http://localhost:8080/api?x=1&y=2"] },
+    { "text": "Local:   http://localhost:5173/\n  Network: http://192.168.1.5:5173/", "found": ["http://localhost:5173/"] },
+    { "text": "see http://localhost.evil.com:3000 or HTTP://LOCALHOST:3000!", "found": ["HTTP://LOCALHOST:3000"] },
+    { "text": "http://localhost:3000 then http://localhost:3000 again", "found": ["http://localhost:3000"] },
+    { "text": "nothing here", "found": [] }
+  ],
+  "redirects": [
+    { "port": 3000, "path": "/a/b", "location": "/login", "to": { "port": 3000, "path": "/login" } },
+    { "port": 3000, "path": "/a/b", "location": "c?d=1", "to": { "port": 3000, "path": "/a/c?d=1" } },
+    { "port": 3000, "path": "/a/b/c", "location": "../x", "to": { "port": 3000, "path": "/a/x" } },
+    { "port": 3000, "path": "/a?q=1", "location": "?page=2", "to": { "port": 3000, "path": "/a?page=2" } },
+    { "port": 3000, "path": "/", "location": "http://localhost:4000/x", "to": { "port": 4000, "path": "/x" } },
+    { "port": 3000, "path": "/a", "location": "http://127.0.0.1:3000/b", "to": { "port": 3000, "path": "/b" } },
+    { "port": 3000, "path": "/", "location": "https://github.com/login", "to": null },
+    { "port": 3000, "path": "/a", "location": "//evil.com/x", "to": null }
+  ],
+  "assembly": [
+    {
+      "name": "one part",
+      "frames": [{ "v": 1, "type": "http_response", "id": "h-1", "part": 0, "last": 0, "status": 200, "headers": [["content-type", "text/html"]], "body": "PGgxPkhpPC9oMT4=" }],
+      "expect": { "status": 200, "headers": [["content-type", "text/html"]], "body": "PGgxPkhpPC9oMT4=" }
+    },
+    {
+      "name": "two parts in order",
+      "frames": [
+        { "v": 1, "type": "http_response", "id": "h-1", "part": 0, "last": 1, "status": 200, "headers": [["content-type", "text/html"]], "body": "PGgxPg==" },
+        { "v": 1, "type": "http_response", "id": "h-1", "part": 1, "last": 1, "body": "SGk8L2gxPg==" }
+      ],
+      "expect": { "status": 200, "headers": [["content-type", "text/html"]], "body": "PGgxPkhpPC9oMT4=" }
+    },
+    {
+      "name": "parts out of order and repeated",
+      "frames": [
+        { "v": 1, "type": "http_response", "id": "h-1", "part": 1, "last": 1, "body": "SGk8L2gxPg==" },
+        { "v": 1, "type": "http_response", "id": "h-1", "part": 1, "last": 1, "body": "SGk8L2gxPg==" },
+        { "v": 1, "type": "http_response", "id": "h-1", "part": 0, "last": 1, "status": 404, "headers": [], "body": "PGgxPg==" }
+      ],
+      "expect": { "status": 404, "headers": [], "body": "PGgxPkhpPC9oMT4=" }
+    },
+    {
+      "name": "a part is missing",
+      "frames": [{ "v": 1, "type": "http_response", "id": "h-1", "part": 0, "last": 2, "status": 200, "headers": [], "body": "PGgxPg==" }],
+      "expect": { "pending": true }
+    },
+    {
+      "name": "error",
+      "frames": [{ "v": 1, "type": "http_response", "id": "h-1", "part": 0, "last": 0, "error": "localhostOff", "body": "" }],
+      "expect": { "error": "localhostOff" }
+    }
+  ]
+}

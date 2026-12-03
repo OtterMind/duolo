@@ -1,4 +1,4 @@
-import type { Agent, Project, Snapshot, Status, Task } from "./api";
+import type { Agent, Finding, Project, Review, Snapshot, Status, Task } from "./api";
 import type { MessageKey } from "../i18n";
 
 /** Agent 状态对应的文案键。 */
@@ -36,5 +36,41 @@ export function findTask(snap: Snapshot | null, id: number | null): { task: Task
 
 export const allTasks = (snap: Snapshot | null): Task[] => snap?.projects.flatMap((p) => p.tasks) ?? [];
 
+/** 你的项目：不含调度 bot 所在的那个（bot 置顶显示，不算项目）。 */
+export const userProjects = (snap: Snapshot | null): Project[] =>
+  snap?.projects.filter((p) => p.id !== snap.botProject) ?? [];
+
 export const writerOf = (task: Task): Agent | undefined => task.agents.find((a) => a.role === "writer");
 export const reviewerOf = (task: Task): Agent | undefined => task.agents.find((a) => a.role === "reviewer");
+
+/** 审阅到了哪一步，侧边栏第二行和审阅面板用。没有审阅过时为 null。 */
+export interface ReviewState {
+  key: MessageKey;
+  n: number;
+  tone: "review" | "bad" | "wait" | "pass" | "dim";
+}
+
+/** 等写代码的 Agent 处理的：没回应过（包括你说还是要改的）。 */
+export const unanswered = (f: Finding) => f.open && !f.reply;
+/** 还要交给写代码的 Agent 的：没回应过，也不是你说还是要改、已经交回去的那条。 */
+export const toSend = (f: Finding) => unanswered(f) && f.decision !== "must_fix";
+/** 等你决定的：它说不改，你还没表态。 */
+export const awaitingYou = (f: Finding) => f.open && !!f.reply && !f.reply.fixed;
+
+export function reviewState(task: Task): ReviewState | null {
+  if (task.reviewingSince != null) return { key: "review.metaRunning", n: 0, tone: "review" };
+  const r: Review | null = task.review;
+  if (!r) return null;
+  if (!r.ok) return { key: "review.metaFailed", n: 0, tone: "bad" };
+  if (r.findings.length === 0) {
+    if (r.verdict === "pass") return { key: "review.metaPass", n: 0, tone: "pass" };
+    if (r.verdict === "issues") return { key: "review.metaIssues", n: r.issues, tone: "wait" };
+    return { key: "review.metaDone", n: 0, tone: "dim" };
+  }
+  const todo = r.findings.filter(unanswered).length;
+  if (todo > 0) return { key: "review.metaIssues", n: todo, tone: "wait" };
+  const decide = r.findings.filter(awaitingYou).length;
+  if (decide > 0) return { key: "review.metaDecide", n: decide, tone: "wait" };
+  if (r.findings.some((f) => f.reply?.fixed)) return { key: "review.metaReplied", n: 0, tone: "review" };
+  return { key: "review.metaSettled", n: 0, tone: "pass" };
+}

@@ -4,13 +4,14 @@
 //! 引擎自己（任务建好、改名、审阅、改动统计）。界面定期调用 [`Engine::poll_events`] 取新事件。
 //! 别的设备能对这台电脑做的事（`Command`）统一由 [`crate::ops::execute`] 执行。
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use duolo_agent::{Entry, Home, HookEvent, Sessions, Watch};
 use duolo_core::{AgentKey, AgentRole, EventKind, Speaker, State, TaskEvent, TaskId, UserError};
+use duolo_pty::Reported;
 
 use crate::engine::Engine;
 use crate::events::EventLog;
@@ -19,6 +20,8 @@ use crate::status::AgentStatus;
 
 /// 状态要稳定这么久才记成事件。
 const STATUS_SETTLE: Duration = Duration::from_millis(1500);
+/// 认不出要选什么时，给手机看终端底部多少行（见 [`Engine::waiting_screen`]）。
+const SCREEN_LINES: usize = 16;
 
 /// 已经记下来、Agent 正在等的提示。
 #[derive(Debug)]
@@ -53,6 +56,57 @@ pub(crate) struct LiveState {
     settled: HashSet<AgentKey>,
     /// Agent 的家目录：去哪里找它的会话记录、配置文件。
     pub(crate) home: Home,
+    /// 每个任务的事件摘要（读过一次事件文件之后跟着新事件更新）。
+    digests: HashMap<TaskId, Digest>,
+    /// 调度 bot 派了活、还没做完这一轮的任务，和派活的时间（Unix 毫秒，见 `crate::dispatch`）。
+    pub(crate) dispatched: HashMap<TaskId, u64>,
+    /// 派了活的任务从运行中停下来了：写代码的 Agent 和停下来时的状态码，等着告诉 bot。
+    pub(crate) stopped: Vec<(AgentKey, &'static str)>,
+}
+
+/// 任务事件的摘要：手机的列表要用的最后一句话、最后一条的编号和时间、在等你选的提示、改动统计。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Digest {
+    /// 最后一条事件的编号，没有事件时为 0。
+    pub seq: u64,
+    /// 最后一条事件的时间（Unix 毫秒）。
+    pub at: u64,
+    /// 最后一句对话。
+    pub last: String,
+    /// 还在等回答的提示：提示的编号和内容。回答了（状态变了）就清掉。
+    pub prompt: Option<(u64, String, String, Vec<String>)>,
+    /// 改动统计：文件数、增加的行、删掉的行。
+    pub diff: Option<(u32, u32, u32)>,
+    /// 你最后一次给 Agent 发消息的时间（Unix 毫秒），没发过时为 0。
+    pub user_at: u64,
+    /// 每个 Agent 最后记下的状态和时间（Unix 毫秒）：重新打开 Duolo、还没恢复时照它显示。
+    pub statuses: BTreeMap<u32, (String, u64)>,
+}
+
+impl Digest {
+    fn apply(&mut self, event: &TaskEvent) {
+        self.seq = self.seq.max(event.seq);
+        self.at = self.at.max(event.at);
+        match &event.kind {
+            EventKind::Message { speaker, text, .. } => {
+                self.last.clone_from(text);
+                if *speaker == Speaker::User {
+                    self.user_at = self.user_at.max(event.at);
+                }
+            }
+            EventKind::Prompt { question, detail, options, .. } => {
+                self.prompt = Some((event.seq, question.clone(), detail.clone(), options.clone()));
+            }
+            EventKind::Status { agent, status } => {
+                if status != "needs_input" {
+                    self.prompt = None;
+                }
+                self.statuses.insert(*agent, (status.clone(), event.at));
+            }
+            EventKind::Diff { files, insertions, deletions } => self.diff = Some((*files, *insertions, *deletions)),
+            _ => {}
+        }
+    }
 }
 
 /// 环境变量 `DUOLO_AGENT_HOME` 指定的目录，没设置时是用户的家目录。
@@ -81,6 +135,9 @@ impl LiveState {
             pending: HashMap::new(),
             settled: HashSet::new(),
             home: agent_home(),
+            digests: HashMap::new(),
+            dispatched: HashMap::new(),
+            stopped: Vec::new(),
         }
     }
 }
@@ -88,17 +145,67 @@ impl LiveState {
 impl Engine {
     /// 收集新事件并记下来，返回这次新增的（界面每次刷新时调用）。
     pub fn poll_events(&mut self) -> Vec<TaskEvent> {
+        self.poll_foreign_events();
         self.poll_hooks();
         self.poll_transcripts();
         self.poll_chats();
         self.poll_agent_states();
+        self.follow_up_dispatched();
         self.poll_diffs();
         std::mem::take(&mut self.live.fresh)
+    }
+
+    /// 别的进程（命令行、调度 bot 叫的审阅）记的事件：更新摘要，和这里记的一样交给界面。
+    fn poll_foreign_events(&mut self) {
+        let tasks: Vec<TaskId> = self.state.tasks.iter().map(|t| t.id).collect();
+        for event in self.live.log.foreign(&tasks) {
+            if let Some(digest) = self.live.digests.get_mut(&event.task) {
+                digest.apply(&event);
+            }
+            self.live.fresh.push(event);
+        }
     }
 
     /// Agent 进入现在这个状态的时间（Unix 毫秒）；这次启动之后还没记过时为空。
     pub fn status_since(&self, key: AgentKey) -> Option<u64> {
         self.live.status_since.get(&key).copied()
+    }
+
+    /// 这次打开 Duolo 后还没有进程、以前启动过的 Agent 该显示的状态和变成它的时间（Unix 毫秒）：照上次记下的。
+    /// 停在空闲的还是写完了，异常退出的还是异常退出；其余（自己退出了、Duolo 关掉时还在干活）算已结束。
+    /// 没启动过的为空（就是未启动）。
+    pub fn resting_status(&mut self, key: AgentKey) -> Option<(&'static str, u64)> {
+        let launched = self.state.task(key.task).and_then(|t| t.agent(key.agent)).is_some_and(|a| a.launched);
+        if !launched {
+            return None;
+        }
+        let last = self.digest(key.task).statuses.get(&key.agent).cloned();
+        Some(match last {
+            Some((status, at)) if status == "idle" => ("idle", at),
+            Some((status, at)) if status == "failed" => ("failed", at),
+            Some((_, at)) => ("exited", at),
+            None => ("exited", 0),
+        })
+    }
+
+    /// 你最近一次动这个任务的时间（Unix 毫秒）：最后一次给 Agent 发消息，没发过时为新建的时间。侧边栏按它排。
+    /// 不看 Agent 自己的动静：两个任务同时在做时，Agent 每换一次状态就换位置，要点的那一行会跑掉。
+    pub fn touched_at(&mut self, task: TaskId) -> u64 {
+        let created = self.state().task(task).map_or(0, |t| t.created_at * 1000);
+        self.digest(task).user_at.max(created)
+    }
+
+    /// 任务事件的摘要。第一次要时读一遍事件文件，之后跟着新事件更新。
+    pub fn digest(&mut self, task: TaskId) -> Digest {
+        if let Some(digest) = self.live.digests.get(&task) {
+            return digest.clone();
+        }
+        let mut digest = Digest::default();
+        for event in self.live.log.since(task, 0).unwrap_or_default() {
+            digest.apply(&event);
+        }
+        self.live.digests.insert(task, digest.clone());
+        digest
     }
 
     /// 任务第 `after` 条之后的事件（断线重连时补齐用）。
@@ -110,6 +217,9 @@ impl Engine {
     pub(crate) fn record(&mut self, task: TaskId, kind: EventKind) -> Option<u64> {
         let event = self.live.log.append(task, kind).ok()?;
         let seq = event.seq;
+        if let Some(digest) = self.live.digests.get_mut(&task) {
+            digest.apply(&event);
+        }
         self.live.fresh.push(event);
         Some(seq)
     }
@@ -121,7 +231,7 @@ impl Engine {
         let others =
             task.agents.iter().chain(&task.retired).filter(|a| a.id != key.agent).filter_map(|a| a.session.clone());
         let sessions = Sessions { own, others: others.collect() };
-        match self.plugin_of(key).ok().and_then(|plugin| plugin.watch(&task.worktree, &self.live.home, sessions)) {
+        match self.plugin_of(key).ok().and_then(|plugin| plugin.watch(&task.worktree, &self.home_of(key), sessions)) {
             Some(watch) => self.live.watchers.insert(key, watch),
             None => self.live.watchers.remove(&key),
         };
@@ -168,6 +278,7 @@ impl Engine {
                     HookEvent::Approval { tool, target } => {
                         self.record(key.task, EventKind::Approval { agent: key.agent, tool, target });
                     }
+                    HookEvent::Failed(error) => self.agent_failed(key, &error),
                 }
             }
         }
@@ -263,7 +374,10 @@ impl Engine {
                 let urgent = matches!(status, AgentStatus::NeedsInput | AgentStatus::Exited(_));
                 if urgent || since.elapsed() >= STATUS_SETTLE {
                     self.live.settling.remove(&key);
-                    self.live.status.insert(key, code.to_string());
+                    let was = self.live.status.insert(key, code.to_string());
+                    if was.as_deref() == Some("running") && self.live.dispatched.contains_key(&key.task) {
+                        self.live.stopped.push((key, code));
+                    }
                     self.live.status_since.insert(key, crate::events::now_millis());
                     self.record(key.task, EventKind::Status { agent: key.agent, status: code.into() });
                 }
@@ -347,6 +461,10 @@ impl Engine {
     /// 现在可以发消息。启动时要看仔细（[`Engine::can_take_message`]）；画出过输入框之后，画面上的编号列表
     /// 可能只是用户自己说过的话，只看它是不是在等用户确认。
     fn accepts_message(&mut self, key: AgentKey) -> bool {
+        // 说在工作、画面上却停着确认框（Claude Code 的 auto 模式弹框问用户时这样）：回车会替用户选，先排着。
+        if self.sessions.get(&key).is_some_and(|s| s.reported() == Some(Reported::Working) && s.shows_dialog()) {
+            return false;
+        }
         if self.live.settled.contains(&key) {
             return !matches!(self.agent_status(key), AgentStatus::NeedsInput);
         }
@@ -384,7 +502,9 @@ impl Engine {
         let key = self.writer_key(task)?;
         let t = self.state.task(task).ok_or(UserError::TaskNotFound)?;
         // 还没启动过的空白任务：这句话成为它的需求，随启动交给 Agent，不用再发一遍。
-        let becomes_prompt = t.prompt.is_empty() && t.agent(key.agent).is_some_and(|a| !a.launched);
+        // 调度 bot 没有需求（见 `name_task`），它的第一句话照常发。
+        let becomes_prompt =
+            t.prompt.is_empty() && t.agent(key.agent).is_some_and(|a| !a.launched) && self.state.bot != Some(task);
         self.name_task(task, text, None)?;
         if self.is_running(key) {
             self.submit(key, text)
@@ -450,6 +570,33 @@ impl Engine {
         // 画面上认出的提示按它的编号；没认出来时（不带提示的回答）按序号。
         let pressed = self.live.prompt.get(&key).and_then(|p| p.keys.get(option).cloned());
         self.write(key, pressed.unwrap_or_else(|| (option + 1).to_string()).as_bytes())
+    }
+
+    /// 在等用户、可是认不出要选什么时，终端底部的画面（手机照着它按键，见 [`Engine::press_keys`]）。
+    /// 认出了提示、聊天模式、没在等用户时为 None。
+    pub fn waiting_screen(&mut self, task: TaskId) -> Option<String> {
+        let key = self.writer_key(task).ok()?;
+        if self.chats.contains_key(&key) || self.live.prompt.contains_key(&key) {
+            return None;
+        }
+        if self.agent_status(key) != AgentStatus::NeedsInput {
+            return None;
+        }
+        self.sessions.get(&key).map(|s| s.tail(SCREEN_LINES)).filter(|text| !text.trim().is_empty())
+    }
+
+    /// 照着画面按键（手机上认不出要选什么时）。只在还在等用户、画面还是 `screen` 时按：画面变了说明问的已经不是这个，
+    /// 晚到的按键可能答了别的。`keys` 只能是 [`duolo_core::screen_key`] 认的。
+    pub fn press_keys(&mut self, task: TaskId, keys: &[String], screen: &str) -> Result<()> {
+        let bytes: String = keys
+            .iter()
+            .map(|k| duolo_core::screen_key(k).ok_or(UserError::PromptChanged))
+            .collect::<std::result::Result<_, _>>()?;
+        if bytes.is_empty() || self.waiting_screen(task).as_deref() != Some(screen) {
+            return Err(UserError::PromptChanged.into());
+        }
+        let key = self.writer_key(task)?;
+        self.write(key, bytes.as_bytes())
     }
 
     /// 打断 Agent 正在做的事。
@@ -532,6 +679,7 @@ mod tests {
         std::fs::create_dir(&home).unwrap();
         let config = format!("[agents.claude]\ncommand = \"sh\"\nargs = [\"-c\", {script:?}, \"agent\"]\n{extra}");
         std::fs::write(home.join("config.toml"), config).unwrap();
+        crate::engine::tests::own_permissions(&home);
         let mut engine = Engine::open(Paths::at(&home)).unwrap();
         engine.set_agent_home(dir.path().join("user-home"));
         let project = engine.add_project(&repo).unwrap();
@@ -560,9 +708,9 @@ mod tests {
         engine.session(key).map(|s| s.with_screen(|s| s.contents())).unwrap_or_default()
     }
 
-    /// 轮询到画面上出现 `text`。
+    /// 轮询到画面上出现 `text`。等得比较久：Windows 上 Git Bash 起进程慢，测试并行时假 Agent 要好几秒才开始输出。
     fn wait_screen(engine: &mut Engine, key: AgentKey, text: &str) {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(30);
         while !screen(engine, key).contains(text) {
             engine.poll_events();
             assert!(Instant::now() < deadline, "no {text:?} on screen: {}", screen(engine, key));
@@ -626,6 +774,29 @@ mod tests {
 
         assert!(execute(&engine, Command::CloseTask { task }).ok);
         assert!(engine.lock().unwrap().state().task(task).is_none());
+    }
+
+    #[test]
+    fn a_launched_agent_without_a_process_shows_its_last_status() {
+        let (_dir, mut engine, project) = engine("cat");
+        let task = engine.create_task(&project, "Export orders as CSV").unwrap();
+        let agent = engine.state().task(task).unwrap().agents[0].id;
+        let key = AgentKey { task, agent };
+        assert_eq!(engine.resting_status(key), None, "没启动过的还是未启动");
+
+        engine
+            .update(|state| {
+                state.task_mut(task).unwrap().agents[0].launched = true;
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(engine.resting_status(key).map(|s| s.0), Some("exited"), "启动过、没记过状态的算已结束");
+
+        engine.record(task, EventKind::Status { agent, status: "idle".into() });
+        assert_eq!(engine.resting_status(key).map(|s| s.0), Some("idle"), "上次停在空闲：还是写完了");
+
+        engine.record(task, EventKind::Status { agent, status: "running".into() });
+        assert_eq!(engine.resting_status(key).map(|s| s.0), Some("exited"), "关掉 Duolo 时还在干活：已结束");
     }
 
     #[test]
@@ -748,6 +919,72 @@ mod tests {
         wait_screen(&mut engine, key, "third");
         let shown = screen(&engine, key);
         assert!(shown.contains("picked:2") && shown.contains("second"), "{shown}");
+    }
+
+    /// 报告在工作、画面上却停着确认框（Claude Code 的 auto 模式拿不准、弹框问用户时这样）：认成在等用户，消息不替用户选。
+    #[cfg(unix)]
+    #[test]
+    fn dialog_while_reported_working_waits_for_the_user() {
+        let script = "stty raw -echo; printf '\\033]7501;?\\033\\\\'; head -c 9 >/dev/null; \
+                      printf '\\033]7501;state=idle\\033\\\\\\033[?2004h> '; stty -raw; read -r first; \
+                      printf '\\033]7501;state=working\\033\\\\\\033[2J\\033[HDo you want to proceed?\\n❯ 1. Yes, delete\\n  2. No\\n'; \
+                      read -r pick; printf '\\033[2J\\033[Hpicked:%s\\n\\033]7501;state=idle\\033\\\\> ' \"$pick\"; \
+                      while read -r line; do echo \"got:$line\"; done";
+        let (_dir, mut engine, project) = engine(script);
+        let task = engine.create_task(&project, "").unwrap();
+        let key = engine.writer_key(task).unwrap();
+        engine.start_agent(key).unwrap();
+        wait_for(&mut engine, "idle", |all| {
+            all.iter().any(|e| matches!(&e.kind, EventKind::Status { status, .. } if status == "idle"))
+        });
+        engine.submit(key, "go").unwrap();
+        wait_screen(&mut engine, key, "Yes, delete");
+        engine.send_message(task, "second").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while engine.agent_status(key) != AgentStatus::NeedsInput {
+            assert!(Instant::now() < deadline, "没认出它在等用户");
+            engine.poll_events();
+            thread::sleep(Duration::from_millis(50));
+        }
+        assert!(screen(&engine, key).contains("Yes, delete"), "不能替用户选：{}", screen(&engine, key));
+        // 手机上看得到要选什么。
+        wait_for(&mut engine, "prompt", |all| {
+            all.iter().any(|e| matches!(&e.kind, EventKind::Prompt { options, .. } if options.iter().any(|o| o.contains("Yes, delete"))))
+        });
+        engine.write(key, b"2\r").unwrap();
+        wait_screen(&mut engine, key, "got:");
+        let shown = screen(&engine, key);
+        assert!(shown.contains("picked:2") && shown.contains("second"), "{shown}");
+    }
+
+    /// 认不出要选什么（没有编号的列表）：手机拿到画面，照着按键；画面变了、不认识的键都不按。
+    #[cfg(unix)]
+    #[test]
+    fn keys_are_pressed_only_on_the_screen_that_was_seen() {
+        let script = "stty raw -echo; printf '\\033]7501;?\\033\\\\'; head -c 9 >/dev/null; \
+                      printf '\\033]7501;state=blocked:kind=question\\033\\\\Pick a color\\r\\n❯ Red\\r\\n  Blue\\r\\n'; \
+                      exec perl -e '$|=1; while (sysread(STDIN,$c,1)) { printf(\"got:%d \", ord($c)) }'";
+        let (_dir, mut engine, project) = engine(script);
+        let task = engine.create_task(&project, "").unwrap();
+        let key = engine.writer_key(task).unwrap();
+        engine.start_agent(key).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let screen = loop {
+            engine.poll_events();
+            if let Some(screen) = engine.waiting_screen(task).filter(|s| s.contains("Blue")) {
+                break screen;
+            }
+            assert!(Instant::now() < deadline, "没拿到画面");
+            thread::sleep(Duration::from_millis(20));
+        };
+        assert!(screen.contains("Pick a color") && screen.contains("❯ Red"), "{screen}");
+        let changed = |r: Result<()>| matches!(r.unwrap_err().downcast_ref(), Some(UserError::PromptChanged));
+        assert!(changed(engine.press_keys(task, &["enter".into()], "an older screen")), "画面变了不按");
+        assert!(changed(engine.press_keys(task, &["x".into()], &screen)), "只按认得的键");
+        engine.press_keys(task, &["down".into(), "enter".into()], &screen).unwrap();
+        // ↓ 是 ESC [ B，回车是 \r。
+        wait_screen(&mut engine, key, "got:27 got:91 got:66 got:13");
+        engine.shutdown();
     }
 
     #[test]
@@ -900,6 +1137,57 @@ mod tests {
         assert_eq!(engine.state().task(task).unwrap().agents[0].session.as_deref(), Some("zz-1"));
         engine.close_task(task).unwrap();
         assert!(!std::path::Path::new(&settings_file).exists(), "关任务时清掉");
+    }
+
+    /// 额度用完（钩子报的 StopFailure）：换下一个账号，接着同一次会话启动，让它继续；之后新启动的也用这个账号。
+    #[cfg(unix)]
+    #[test]
+    fn switches_account_when_usage_runs_out() {
+        let (dir, engine, project) = engine("cat");
+        drop(engine);
+        let hook = dir.path().join("hook.sh");
+        std::fs::write(
+            &hook,
+            "f=\"$DUOLO_HOOK_DIR/$(date +%s)$$-$1.json\"; cat > \"$f.tmp\" && mv \"$f.tmp\" \"$f\"\n",
+        )
+        .unwrap();
+        // 在 Duolo 里添加过的另一个账号。
+        let second = dir.path().join("home/accounts/claude/000000000000001");
+        std::fs::create_dir_all(&second).unwrap();
+        // 用默认账号时：说了会话编号就报额度用完。换到另一个账号（CLAUDE_CONFIG_DIR 指向它）就正常运行。
+        let script = format!(
+            "echo \"args:$* home:${{CLAUDE_CONFIG_DIR:-none}}\"; \
+             if [ \"$CLAUDE_CONFIG_DIR\" != {second:?} ]; then \
+               printf '%s' '{{\"hook_event_name\":\"SessionStart\",\"session_id\":\"zz-1\"}}' | sh {hook} 1; \
+               printf '%s' '{{\"hook_event_name\":\"StopFailure\",\"error\":\"rate_limit\"}}' | sh {hook} 2; \
+             fi; cat",
+            hook = hook.display(),
+            second = second.display().to_string()
+        );
+        let config = format!(
+            "[agents.claude]\ncommand = \"sh\"\nargs = [\"-c\", {script:?}, \"agent\"]\nsession_id_args = []\n"
+        );
+        std::fs::write(dir.path().join("home/config.toml"), config).unwrap();
+        let mut engine = Engine::open(Paths::at(dir.path().join("home"))).unwrap();
+        engine.set_agent_home(dir.path().join("user-home"));
+        duolo_core::process::remember("sh", &["--version".to_string()], "2.1.300 (Claude Code)");
+        engine.set_hook_program(hook.clone());
+        let claude = duolo_core::AgentKind("claude".into());
+        assert_eq!(engine.accounts_of(&claude).unwrap().len(), 2);
+
+        let task = engine.create_task(&project, "Export orders").unwrap();
+        let key = engine.writer_key(task).unwrap();
+        engine.start_agent(key).unwrap();
+        wait_screen(&mut engine, key, &format!("home:{}", second.display()));
+        assert!(screen(&engine, key).contains("--resume zz-1"), "接着原来的会话：{}", screen(&engine, key));
+        wait_screen(&mut engine, key, "usage limit");
+        assert_eq!(engine.chosen_account(&claude).dir.as_deref(), Some(second.as_path()), "之后都用新账号");
+
+        // 关掉自动换时，额度用完就停在那里。
+        engine.set_auto_switch_account(false);
+        engine.agent_failed(key, "rate_limit");
+        assert_eq!(engine.chosen_account(&claude).dir.as_deref(), Some(second.as_path()));
+        engine.close_task(task).unwrap();
     }
 
     /// 能定会话编号的：启动时就定好、记下，下次按它恢复；重新开始时换一个新的。

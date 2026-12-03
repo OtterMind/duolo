@@ -3,6 +3,8 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { Pool } from "pg";
 
+import type { PushKind, PushTarget } from "./push.js";
+
 export type Platform = "mac" | "windows" | "linux" | "ios" | "android";
 
 /** 电脑端（运行 Agent、显示配对码的一端）。 */
@@ -16,6 +18,8 @@ export interface Device {
   platform: Platform;
   publicKey: string;
   lastSeen: Date;
+  /** 推送令牌；没上报过时为空。 */
+  push: PushTarget | null;
 }
 
 export interface Envelope {
@@ -40,6 +44,15 @@ const toDevice = (r: Row): Device => ({
   platform: r.platform as Platform,
   publicKey: r.public_key as string,
   lastSeen: r.last_seen as Date,
+  push:
+    r.push_kind && r.push_token
+      ? {
+          kind: r.push_kind as PushKind,
+          token: r.push_token as string,
+          sandbox: r.push_sandbox === true,
+          locale: (r.push_locale as string | null) ?? null,
+        }
+      : null,
 });
 
 export class Store {
@@ -47,12 +60,13 @@ export class Store {
 
   // ---- 设备 ----
 
-  /** 登记当前会话对应的设备；这个会话已经登记过时更新名字和公钥。 */
+  /** 登记当前会话对应的设备；这个会话已经登记过时更新名字和公钥。平台登记以后不能改：
+   * 电脑才能做的事（生成配对码、请求推送）按它判断，手机不能把自己改成电脑。 */
   async upsertDevice(input: { userId: string; sessionId: string; name: string; platform: Platform; publicKey: string }) {
     const { rows } = await this.pool.query(
       `insert into device (id, user_id, session_id, name, platform, public_key)
        values ($1, $2, $3, $4, $5, $6)
-       on conflict (session_id) do update set name = excluded.name, platform = excluded.platform,
+       on conflict (session_id) do update set name = excluded.name,
          public_key = excluded.public_key, last_seen = now()
        returning *`,
       [randomUUID(), input.userId, input.sessionId, input.name, input.platform, input.publicKey],
@@ -83,16 +97,33 @@ export class Store {
     await this.pool.query("update device set last_seen = now() where id = $1", [id]);
   }
 
-  async setPushToken(id: string, kind: "apns" | "fcm", token: string) {
-    await this.pool.query("update device set push_kind = $2, push_token = $3 where id = $1", [id, kind, token]);
+  async setPushToken(id: string, kind: PushKind, token: string, sandbox = false, locale: string | null = null) {
+    await this.pool.query(
+      "update device set push_kind = $2, push_token = $3, push_sandbox = $4, push_locale = $5 where id = $1",
+      [id, kind, token, sandbox, locale],
+    );
+  }
+
+  /** 不再给这台设备推送（关掉了通知、令牌失效）。带 `token` 时只在还是这个令牌时删，免得删掉刚换上的新令牌。 */
+  async clearPushToken(id: string, token?: string) {
+    await this.pool.query(
+      "update device set push_kind = null, push_token = null where id = $1 and ($2::text is null or push_token = $2)",
+      [id, token ?? null],
+    );
   }
 
   // ---- 配对码 ----
 
   /** 给电脑端生成一次性配对码（8 位，`ttlMs` 内有效）。数据库里只存哈希。 */
   async createPairing(userId: string, desktopDeviceId: string, ttlMs: number) {
-    const bytes = randomBytes(8);
-    const code = Array.from(bytes, (b) => CODE_ALPHABET[b % CODE_ALPHABET.length]).join("");
+    // 只用落在字母表整数倍以内的字节，每个字符的概率一样（直接取余会偏向前面几个）。
+    const limit = 256 - (256 % CODE_ALPHABET.length);
+    let code = "";
+    while (code.length < 8) {
+      for (const b of randomBytes(16)) {
+        if (b < limit && code.length < 8) code += CODE_ALPHABET[b % CODE_ALPHABET.length];
+      }
+    }
     const expiresAt = new Date(Date.now() + ttlMs);
     await this.pool.query("delete from pairing where desktop_device_id = $1", [desktopDeviceId]);
     await this.pool.query("insert into pairing (code_hash, user_id, desktop_device_id, expires_at) values ($1, $2, $3, $4)", [
@@ -140,6 +171,38 @@ export class Store {
     }));
   }
 
+  /** 信箱里的一条消息（别的实例收下、要这里推给连着的设备时取）。 */
+  async message(device: string, id: string): Promise<Envelope | null> {
+    const { rows } = await this.pool.query("select * from mailbox where to_device = $1 and id = $2", [device, id]);
+    const r = rows[0];
+    return r ? { id: r.id, from: r.from_device, to: r.to_device, body: r.body, createdAt: r.created_at } : null;
+  }
+
+  /** 转给别的实例上的设备的 transient 消息，等那台取走。 */
+  async putTransient(e: Omit<Envelope, "createdAt">) {
+    await this.pool.query(
+      `insert into relay_transient (to_device, id, from_device, body) values ($1, $2, $3, $4)
+       on conflict (to_device, id) do nothing`,
+      [e.to, e.id, e.from, e.body],
+    );
+  }
+
+  /** 取走一条 transient 消息（只有一台能取到）。 */
+  async takeTransient(device: string, id: string): Promise<Envelope | null> {
+    const { rows } = await this.pool.query(
+      "delete from relay_transient where to_device = $1 and id = $2 returning *",
+      [device, id],
+    );
+    const r = rows[0];
+    return r ? { id: r.id, from: r.from_device, to: r.to_device, body: r.body, createdAt: r.created_at } : null;
+  }
+
+  /** 信箱里有多少条还没确认的。 */
+  async pendingCount(device: string) {
+    const { rows } = await this.pool.query("select count(*)::int as n from mailbox where to_device = $1", [device]);
+    return rows[0].n as number;
+  }
+
   async ack(device: string, ids: string[]) {
     if (ids.length === 0) return;
     await this.pool.query("delete from mailbox where to_device = $1 and id = any($2)", [device, ids]);
@@ -149,5 +212,9 @@ export class Store {
   async purge(mailboxTtlMs: number) {
     await this.pool.query("delete from mailbox where created_at < $1", [new Date(Date.now() - mailboxTtlMs)]);
     await this.pool.query("delete from pairing where expires_at < now()");
+    // 没人取走的 transient 消息（对方在那边已经断开了）：晚到了也没用。
+    await this.pool.query("delete from relay_transient where created_at < now() - interval '5 minutes'");
+    // 语音用量只用来算每天的额度，留 90 天（隐私政策里写明的期限）。
+    await this.pool.query("delete from voice_usage where day < current_date - 90");
   }
 }

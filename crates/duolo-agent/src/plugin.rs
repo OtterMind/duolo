@@ -1,16 +1,20 @@
 //! 一个可以用的 Agent：声明加上用户在 config.toml 里的修改。
 
 use duolo_core::process::{self, FeatureGate, OneShot};
-use duolo_core::{AgentKind, AgentOverride, AgentRole};
+use duolo_core::{AgentKind, AgentOverride, AgentRole, Permission};
 
 use std::path::Path;
 
 use duolo_core::text::{is_older, version_in};
 
+use crate::accounts::{self, Account};
 use crate::hooks::{self, HookEvent};
-use crate::manifest::{HeadlessSpec, Keys, Manifest, PromptVia, Screen, TrustScope, TrustSpec, SESSION, SETTINGS};
+use crate::manifest::{
+    HeadlessSpec, Keys, Manifest, PromptVia, Screen, TrustScope, TrustSpec, INSTRUCTIONS, SESSION, SETTINGS,
+};
 use crate::transcript::{self, Home, Sessions, Watch};
 use crate::trust;
+use crate::usage::{self, UsageQuery};
 
 #[derive(Debug, Clone)]
 pub struct Plugin {
@@ -32,6 +36,12 @@ pub struct Start<'a> {
     /// 钩子设置文件（见 [`Plugin::hook_settings`]）；不装钩子时为 None。
     pub hooks: Option<&'a str>,
     pub prompt: Option<&'a str>,
+    /// 给 Agent 的补充说明（例如怎么用 `duolo` 命令），插件声明了 `instructions_args` 时带上，每次启动都带。
+    pub instructions: Option<&'a str>,
+    /// 写代码时不问你能做多少事（审阅者总是只读，不看它）。
+    pub permission: Permission,
+    /// 用户在设置里给这种 Agent 多带的参数。
+    pub args: &'a [String],
 }
 
 /// 启动它的命令。
@@ -141,6 +151,11 @@ impl Plugin {
         self.manifest.install.runnable()
     }
 
+    /// 在 npm 上发布的包名（查最新版本用），见 `[install].npm`。
+    pub fn npm_package(&self) -> Option<&str> {
+        self.manifest.install.npm.as_deref()
+    }
+
     /// 官方安装脚本放命令的目录。
     pub fn bin_dirs(&self) -> Vec<std::path::PathBuf> {
         self.manifest.install.bin_dirs.iter().map(|d| expand(d)).collect()
@@ -170,6 +185,13 @@ impl Plugin {
         })
     }
 
+    /// 查某个账号有没有登录的命令。
+    pub fn account_status_of(&self, account: &Account) -> Option<OneShot> {
+        let mut status = self.account_status()?;
+        status.env.extend(self.account_vars(account));
+        Some(status)
+    }
+
     /// 启动时设置的环境变量（插件的 `[start].env`）。登录时也带上，免得它趁登录自动升级。
     pub fn start_env(&self) -> Vec<(String, String)> {
         self.manifest.start.env.iter().map(|(k, v)| (k.clone(), v.clone())).collect()
@@ -179,6 +201,73 @@ impl Plugin {
     pub fn login_args(&self) -> Option<&[String]> {
         let args = &self.manifest.account.as_ref()?.login_args;
         (!args.is_empty()).then_some(args.as_slice())
+    }
+
+    /// 选账号的环境变量；插件不支持多个账号时为 None。
+    pub fn account_env(&self) -> Option<&str> {
+        self.manifest.account.as_ref()?.home_env.as_deref()
+    }
+
+    /// 能用的账号：默认的、在 Duolo 里添加的（`own_root` 下）、别的软件里登录好的（`home` 是用户的家目录时）。
+    /// 不支持多个账号时只有默认的。只看文件夹，很快。
+    pub fn accounts(&self, own_root: &Path, home: &Home) -> Vec<Account> {
+        let mut found = vec![Account::default_account()];
+        let Some(spec) = self.manifest.account.as_ref().filter(|a| a.home_env.is_some()) else { return found };
+        found.extend(accounts::own(own_root));
+        if matches!(home, Home::User) {
+            for app in &spec.import {
+                found.extend(accounts::imported(app, expand));
+            }
+        }
+        // 同一个文件夹只算一次（例如导入的路径和自己的重了）。
+        let mut seen = std::collections::HashSet::new();
+        found.retain(|a| seen.insert(a.id()));
+        found
+    }
+
+    /// 用这个账号启动时要设的环境变量。
+    pub fn account_vars(&self, account: &Account) -> Vec<(String, String)> {
+        match (self.account_env(), &account.dir) {
+            (Some(env), Some(dir)) => vec![(env.to_string(), dir.display().to_string())],
+            _ => Vec::new(),
+        }
+    }
+
+    /// 准备新账号的文件夹，见 [`accounts::prepare`]。
+    pub fn prepare_account(&self, dir: &Path) -> std::io::Result<()> {
+        let spec = self.manifest.account.as_ref();
+        let home = spec.and_then(|a| a.home.as_deref()).map(expand).unwrap_or_default();
+        accounts::prepare(dir, &home, spec.map(|a| a.share.as_slice()).unwrap_or_default())
+    }
+
+    /// 它报的这个错误是不是额度用完了，见 `[account].limit_errors`。
+    pub fn is_limit_error(&self, error: &str) -> bool {
+        self.manifest.account.as_ref().is_some_and(|a| a.limit_errors.iter().any(|e| e == error))
+    }
+
+    /// 能不能查账号的额度（`[account].usage`）。
+    pub fn has_usage(&self) -> bool {
+        self.manifest.account.as_ref().is_some_and(|a| a.usage.is_some())
+    }
+
+    /// 查这个账号额度的请求（带着它的令牌）；不支持、没登录、令牌过期时为 None。`now` 是 Unix 秒。
+    /// 要读钥匙串、文件，不要拿着引擎的锁调用。测试用的指定目录（`Home::At`）不查。
+    pub fn usage_query(&self, home: &Home, account: &Account, now: u64) -> Option<UsageQuery> {
+        let spec = self.manifest.account.as_ref()?;
+        let source = usage::source(spec.usage.as_deref()?)?;
+        if matches!(home, Home::At(_)) {
+            return None;
+        }
+        let explicit = account.dir.clone().or_else(|| spec.home_env.as_deref().and_then(|var| home.env_dir(var)));
+        source.query(&usage::Where { explicit, default: expand(spec.home.as_deref()?) }, now)
+    }
+
+    /// 用某个账号时的数据目录（读会话记录、写信任）。
+    pub fn home_for(&self, home: &Home, account: &Account) -> Home {
+        match (home, self.account_env(), &account.dir) {
+            (Home::User, Some(var), Some(dir)) => Home::With { var: var.to_string(), dir: dir.clone() },
+            _ => home.clone(),
+        }
     }
 
     /// 本机装了的、用同一个账号的桌面客户端的名字。
@@ -252,8 +341,22 @@ impl Plugin {
         let mut args = spec.args.clone();
         args.extend(spec.always_args.iter().cloned());
         let mut paste = None;
+        // 用户自己的参数里管权限的说了算；审阅者带了管权限的参数就可能不再只读，那就都不带。
+        let own_permission = self.sets_permission(start.args);
+        match start.role {
+            AgentRole::Writer if !own_permission => {
+                args.extend(self.permission_args(start.permission).iter().cloned());
+                args.extend(start.args.iter().cloned());
+            }
+            AgentRole::Reviewer if own_permission => {}
+            _ => args.extend(start.args.iter().cloned()),
+        }
         if start.role == AgentRole::Reviewer {
             args.extend(spec.review_args.iter().cloned());
+        }
+        // 批处理文件经过 cmd.exe，带不了长句子，不带。
+        if let Some(text) = start.instructions.filter(|_| !batch) {
+            args.extend(self.instructions_args(text));
         }
         if let (Some(file), Some(spec)) = (start.hooks, &self.manifest.hooks) {
             args.extend(spec.args.iter().map(|a| a.replace(SETTINGS, file)));
@@ -279,6 +382,45 @@ impl Plugin {
         }
         let env = spec.env.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
         Launch { program: self.command().to_string(), args, paste, env }
+    }
+
+    /// 在终端里启动时这种权限加的参数；不能选的、按 Agent 自己设置的为空。
+    pub fn permission_args(&self, permission: Permission) -> &[String] {
+        let spec = &self.manifest.permissions;
+        match permission {
+            Permission::Own => &[],
+            Permission::Ask => &spec.ask,
+            Permission::Edits => &spec.edits,
+            Permission::Auto => &spec.auto,
+            Permission::Full => &spec.full,
+        }
+    }
+
+    /// 在终端里能选的权限（"按 Agent 自己的设置"总能选）。
+    pub fn permissions(&self) -> Vec<Permission> {
+        Permission::ALL.into_iter().filter(|&p| p == Permission::Own || !self.permission_args(p).is_empty()).collect()
+    }
+
+    /// 这些参数里有没有管权限的（插件声明的权限参数和别名，`--x=y` 的写法也认）。
+    pub fn sets_permission(&self, args: &[String]) -> bool {
+        let spec = &self.manifest.permissions;
+        let known: Vec<&str> = [&spec.ask, &spec.edits, &spec.auto, &spec.full, &spec.flags]
+            .into_iter()
+            .flatten()
+            .map(String::as_str)
+            .filter(|a| a.starts_with('-'))
+            .collect();
+        args.iter().any(|a| known.contains(&a.split('=').next().unwrap_or(a)))
+    }
+
+    pub fn database_args(&self, exe: &std::path::Path) -> Vec<String> {
+        let exe = serde_json::Value::from(exe.to_string_lossy().as_ref()).to_string();
+        self.manifest.start.database_args.iter().map(|arg| arg.replace("{exe_json}", &exe)).collect()
+    }
+
+    /// 带上补充说明的参数（`instructions_args` 里的 `{instructions}` 换成 `text`）；没声明时为空。
+    pub fn instructions_args(&self, text: &str) -> Vec<String> {
+        self.manifest.start.instructions_args.iter().map(|a| a.replace(INSTRUCTIONS, text)).collect()
     }
 
     /// 在聊天模式下启动它的命令；只能在终端里用时为 None。
@@ -334,7 +476,7 @@ impl Plugin {
             TrustScope::Repo => repo,
         };
         let file = home.config_file(&spec.file, spec.env.as_deref(), spec.env_file.as_deref());
-        store.grant(&file, &trust::real_path(dir))
+        trust::retrying(|| store.grant(&file, &trust::real_path(dir)))
     }
 
     /// 任务关掉后，删掉为它的目录记下的信任。
@@ -343,7 +485,7 @@ impl Plugin {
             return Ok(());
         };
         let file = home.config_file(&spec.file, spec.env.as_deref(), spec.env_file.as_deref());
-        store.revoke(&file, &trust::real_path(worktree))
+        trust::retrying(|| store.revoke(&file, &trust::real_path(worktree)))
     }
 
     fn trust_store(&self) -> Option<(&TrustSpec, &'static dyn trust::Store)> {
@@ -390,13 +532,47 @@ fn expand(path: &str) -> std::path::PathBuf {
 mod tests {
     use super::*;
 
+    #[test]
+    fn permission_and_own_args_come_before_the_prompt() {
+        let p = plugin(
+            "prompt = \"argument\"\nseparator = \"--\"\nreview_args = [\"--plan\"]\n\
+             [permissions]\nask = [\"--mode\", \"ask\"]\nfull = [\"--yolo\"]\nflags = [\"--approve\"]",
+        );
+        assert_eq!(p.permissions(), [Permission::Own, Permission::Ask, Permission::Full]);
+        let model = ["--model".to_string(), "m".to_string()];
+        let start = |role, permission, args| Start { role, permission, args, ..write("fix it") };
+        let launch = p.launch(start(AgentRole::Writer, Permission::Full, &model));
+        assert_eq!(launch.args, ["--yolo", "--model", "m", "--", "fix it"]);
+        // 不能选的、按它自己设置的：什么都不加。
+        assert_eq!(p.launch(start(AgentRole::Writer, Permission::Auto, &[])).args, ["--", "fix it"]);
+        // 自己的参数里管权限的说了算（`--x=y` 也认）。
+        let own = ["--mode=ask".to_string()];
+        assert_eq!(p.launch(start(AgentRole::Writer, Permission::Full, &own)).args, ["--mode=ask", "--", "fix it"]);
+        // 审阅者不加权限参数；带了管权限的参数时连用户的参数也不带，保证只读。
+        assert_eq!(
+            p.launch(start(AgentRole::Reviewer, Permission::Full, &model)).args,
+            ["--model", "m", "--plan", "--", "fix it"]
+        );
+        let approve = ["--approve".to_string()];
+        assert_eq!(p.launch(start(AgentRole::Reviewer, Permission::Full, &approve)).args, ["--plan", "--", "fix it"]);
+    }
+
     fn plugin(start: &str) -> Plugin {
         let text = format!("schema = 1\nid = \"x\"\nname = \"X\"\ncommand = \"x\"\n[start]\n{start}");
         Plugin::new(Manifest::parse(&text).unwrap(), None)
     }
 
     fn write(prompt: &str) -> Start<'_> {
-        Start { role: AgentRole::Writer, resume: false, session: None, hooks: None, prompt: Some(prompt) }
+        Start {
+            role: AgentRole::Writer,
+            resume: false,
+            session: None,
+            hooks: None,
+            prompt: Some(prompt),
+            instructions: None,
+            permission: Permission::Own,
+            args: &[],
+        }
     }
 
     #[test]
@@ -426,15 +602,32 @@ mod tests {
     #[test]
     fn resuming_does_not_repeat_the_prompt() {
         let p = plugin("resume_args = [\"-c\"]\nreview_args = [\"--ro\"]");
-        let start =
-            Start { role: AgentRole::Reviewer, resume: true, session: None, hooks: None, prompt: Some("again") };
+        let start = Start {
+            role: AgentRole::Reviewer,
+            resume: true,
+            session: None,
+            hooks: None,
+            prompt: Some("again"),
+            instructions: None,
+            permission: Permission::Own,
+            args: &[],
+        };
         assert_eq!(p.launch_as(start, false).args, ["--ro", "-c"]);
     }
 
     #[test]
     fn resumes_the_known_session() {
         let p = plugin("resume_args = [\"-c\"]\nresume_session_args = [\"-r\", \"{session}\"]");
-        let start = |session| Start { role: AgentRole::Writer, resume: true, session, hooks: None, prompt: None };
+        let start = |session| Start {
+            role: AgentRole::Writer,
+            resume: true,
+            session,
+            hooks: None,
+            prompt: None,
+            instructions: None,
+            permission: Permission::Own,
+            args: &[],
+        };
         assert_eq!(p.launch_as(start(Some("ab-12")), false).args, ["-r", "ab-12"]);
         assert_eq!(p.launch_as(start(None), false).args, ["-c"], "还不知道编号时恢复最近的");
         // 没写按编号怎么恢复的插件，有编号也只能恢复最近的。
@@ -447,8 +640,16 @@ mod tests {
     #[test]
     fn fresh_start_can_take_our_session_id() {
         let p = plugin("separator = \"--\"\nsession_id_args = [\"--session-id\", \"{session}\"]");
-        let start =
-            Start { role: AgentRole::Writer, resume: false, session: Some("u-1"), hooks: None, prompt: Some("- fix") };
+        let start = Start {
+            role: AgentRole::Writer,
+            resume: false,
+            session: Some("u-1"),
+            hooks: None,
+            prompt: Some("- fix"),
+            instructions: None,
+            permission: Permission::Own,
+            args: &[],
+        };
         assert_eq!(p.launch_as(start, false).args, ["--session-id", "u-1", "--", "- fix"]);
         assert!(p.assigns_session() && !plugin("").assigns_session());
         let off = p.with(&AgentOverride { session_id_args: Some(Vec::new()), ..Default::default() });
@@ -458,10 +659,37 @@ mod tests {
     #[test]
     fn some_args_cannot_be_replaced() {
         let p = plugin("always_args = [\"--quiet\"]\nargs = [\"-v\"]");
-        let start = Start { role: AgentRole::Writer, resume: false, session: None, hooks: None, prompt: None };
+        let start = Start {
+            role: AgentRole::Writer,
+            resume: false,
+            session: None,
+            hooks: None,
+            prompt: None,
+            instructions: None,
+            permission: Permission::Own,
+            args: &[],
+        };
         assert_eq!(p.launch_as(start, false).args, ["-v", "--quiet"]);
         let changed = p.with(&AgentOverride { args: Some(vec!["--model".into(), "x".into()]), ..Default::default() });
         assert_eq!(changed.launch_as(start, false).args, ["--model", "x", "--quiet"], "config.toml 的 args 换不掉它");
+    }
+
+    #[test]
+    fn instructions_go_before_the_prompt() {
+        let p = plugin("instructions_args = [\"--append\", \"{instructions}\"]\nseparator = \"--\"");
+        let start = Start {
+            role: AgentRole::Writer,
+            resume: false,
+            session: None,
+            hooks: None,
+            prompt: Some("go"),
+            instructions: Some("use duolo"),
+            permission: Permission::Own,
+            args: &[],
+        };
+        assert_eq!(p.launch_as(start, false).args, ["--append", "use duolo", "--", "go"]);
+        assert!(!p.launch_as(start, true).args.contains(&"use duolo".to_string()), "批处理文件不带");
+        assert!(plugin("").instructions_args("x").is_empty());
     }
 
     #[test]
@@ -484,6 +712,9 @@ mod tests {
             session: None,
             hooks: Some("/h/s.json"),
             prompt: Some("go"),
+            instructions: None,
+            permission: Permission::Own,
+            args: &[],
         };
         assert_eq!(p.launch_as(start, false).args, ["--settings", "/h/s.json", "go"]);
     }

@@ -20,7 +20,7 @@ struct NewTaskView: View {
     }
 
     private var overview: Overview? { model.overview }
-    private var chosen: ProjectOverview? { overview?.projects.first { $0.id == project } ?? model.currentProject }
+    private var chosen: ProjectOverview? { overview?.projects.first { $0.id == project } ?? model.defaultProject }
     private var writerKind: String { writer ?? overview?.writer ?? "" }
     private var reviewerKind: String { reviewer ?? overview?.reviewer ?? "" }
     private var text: String { prompt.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -42,7 +42,7 @@ struct NewTaskView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     TextField(t("mobile.new.prompt"), text: $prompt, axis: .vertical)
-                        .font(.app(20)).lineLimit(4...16).focused($focused)
+                        .font(.app(17)).lineLimit(4...16).focused($focused)
                     HStack(spacing: 8) {
                         Button { withAnimation { expanded.toggle() } } label: {
                             HStack(spacing: 6) {
@@ -53,7 +53,7 @@ struct NewTaskView: View {
                             .font(.app(14, relativeTo: .subheadline)).foregroundStyle(Palette.muted).frame(minHeight: 44).contentShape(Rectangle())
                         }
                         Spacer(minLength: 0)
-                        HoldToTalk { said, _ in prompt = prompt.isEmpty ? said : prompt + "\n" + said }.frame(width: 44, height: 44)
+                        VoiceButton { said, _ in prompt = prompt.isEmpty ? said : prompt + "\n" + said }.frame(width: 44, height: 44)
                     }
                     if expanded { options }
                     if !model.computerOnline {
@@ -108,7 +108,8 @@ struct NewTaskView: View {
             let ok = await model.submit(.createTask(project: chosen.id, prompt: text, base: base, writer: writer, reviewer: reviewer))
             sending = false
             if ok {
-                model.choose(project: chosen.id)
+                // 只看一个项目时换到新任务的项目，看全部时不动。
+                if model.currentProject != nil { model.choose(project: chosen.id) }
                 dismiss()
             }
         }

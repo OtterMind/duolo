@@ -2,11 +2,13 @@
 //!
 //! 和 `config.toml` 分开：`config.toml` 由用户手写，程序只读不写；这里的内容由界面修改。
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
+use crate::model::Permission;
 use crate::store::{load_json, save_json};
 
 /// 跟随系统语言。
@@ -19,15 +21,66 @@ pub struct Settings {
     pub language: String,
     /// 说完后是否整理成指令；没有设置过时用 `config.toml` 里的 `voice.organize`。
     pub voice_organize: Option<bool>,
+    /// 语音输入要认准的词（产品名、库名、人名……），识别时当热词发给服务器。
+    #[serde(default)]
+    pub voice_words: Vec<String>,
     /// 上次叫来审阅的 Agent（插件 id）。任务自己没选过时用它，再没有就用 `config.toml` 的 `reviewer`。
     pub reviewer: Option<String>,
     /// 上次选的运行方式（`terminal` / `chat`），新任务的 Agent 支持的话照着用。
     pub surface: Option<crate::Surface>,
+    /// 每种 Agent（插件 id）用哪个账号：账号文件夹的路径，没有记录时用默认账号（不设插件的 `[account].home_env`）。
+    pub accounts: BTreeMap<String, String>,
+    /// 一个账号的额度用完时自动换下一个账号接着做；没有设置过时开着。
+    pub auto_switch_account: Option<bool>,
+    /// 任务等你确认、回答问题或出错时发系统通知；没有设置过时开着。
+    #[serde(default)]
+    pub notify_needs_you: Option<bool>,
+    /// 任务写完、审完时发系统通知；没有设置过时开着。
+    #[serde(default)]
+    pub notify_done: Option<bool>,
+    /// 在后台自动检查 Duolo 的新版本；没有设置过时开着。
+    #[serde(default)]
+    pub auto_check_updates: Option<bool>,
+    /// 配好对的手机能不能打开这台电脑本机的网页（localhost 预览）；没有设置过时开着。
+    #[serde(default)]
+    pub phone_localhost: Option<bool>,
+    /// 所有 Agent 不问你能做多少事；没有设置过时什么都不问（[`Permission::Full`]）。
+    #[serde(default)]
+    pub permission: Option<Permission>,
+    /// 单独设了的 Agent（插件 id）。
+    #[serde(default)]
+    pub agent_permissions: BTreeMap<String, Permission>,
+    /// 每种 Agent 在终端里启动时多带的参数，照用户写的原样保存（按 shell 的写法拆开，见 [`Settings::args_for`]）。
+    #[serde(default)]
+    pub agent_args: BTreeMap<String, String>,
+    /// 每种 Agent 启动时多设的环境变量（终端和聊天模式都设）。
+    #[serde(default)]
+    pub agent_env: BTreeMap<String, BTreeMap<String, String>>,
+    /// 侧边栏的项目按你最近动过的排；没有设置过时按你拖好的顺序。
+    #[serde(default)]
+    pub projects_by_recent: Option<bool>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { language: LANGUAGE_AUTO.into(), voice_organize: None, reviewer: None, surface: None }
+        Self {
+            language: LANGUAGE_AUTO.into(),
+            voice_organize: None,
+            voice_words: Vec::new(),
+            reviewer: None,
+            surface: None,
+            accounts: Default::default(),
+            auto_switch_account: None,
+            notify_needs_you: None,
+            notify_done: None,
+            auto_check_updates: None,
+            phone_localhost: None,
+            permission: None,
+            agent_permissions: BTreeMap::new(),
+            agent_args: BTreeMap::new(),
+            agent_env: BTreeMap::new(),
+            projects_by_recent: None,
+        }
     }
 }
 
@@ -43,6 +96,83 @@ impl Settings {
     pub fn save(&self, path: &Path) -> Result<()> {
         save_json(path, self)
     }
+
+    /// 改一项再存回去：先读文件里最新的，免得盖掉别处（另一个窗口、命令行）刚改的。
+    pub fn update(path: &Path, change: impl FnOnce(&mut Self)) -> Result<()> {
+        let mut settings = Self::load(path)?;
+        change(&mut settings);
+        settings.save(path)
+    }
+
+    // 下面几个开关没有设置过时都开着，默认值只写在这里。
+
+    pub fn notify_needs_you(&self) -> bool {
+        self.notify_needs_you.unwrap_or(true)
+    }
+
+    pub fn notify_done(&self) -> bool {
+        self.notify_done.unwrap_or(true)
+    }
+
+    pub fn auto_check_updates(&self) -> bool {
+        self.auto_check_updates.unwrap_or(true)
+    }
+
+    pub fn phone_localhost(&self) -> bool {
+        self.phone_localhost.unwrap_or(true)
+    }
+
+    pub fn projects_by_recent(&self) -> bool {
+        self.projects_by_recent.unwrap_or(false)
+    }
+
+    /// 所有 Agent 的权限，没有设置过时什么都不问。
+    pub fn permission(&self) -> Permission {
+        self.permission.unwrap_or(Permission::Full)
+    }
+
+    /// 这种 Agent 的权限：单独设了的，否则所有 Agent 的。
+    pub fn permission_for(&self, agent: &str) -> Permission {
+        self.agent_permissions.get(agent).copied().unwrap_or_else(|| self.permission())
+    }
+
+    /// 这种 Agent 多带的参数，按 shell 的写法拆开；写得不对（引号没配对）时不带。
+    pub fn args_for(&self, agent: &str) -> Vec<String> {
+        self.agent_args.get(agent).and_then(|text| split_args(text)).unwrap_or_default()
+    }
+
+    /// 这种 Agent 多设的环境变量。
+    pub fn env_for(&self, agent: &str) -> Vec<(String, String)> {
+        self.agent_env.get(agent).into_iter().flatten().map(|(k, v)| (k.clone(), v.clone())).collect()
+    }
+}
+
+/// 按 shell 的写法拆开参数：空白分隔，单引号、双引号括起来的算一个。反斜杠转义只在 Windows 以外认，
+/// Windows 的路径里是反斜杠。引号没配对时为 None。
+pub fn split_args(text: &str) -> Option<Vec<String>> {
+    let escapes = !cfg!(windows);
+    let mut args = Vec::new();
+    let mut current: Option<String> = None;
+    let mut quote = None;
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        match (quote, c) {
+            (Some(q), c) if c == q => quote = None,
+            (None | Some('"'), '\\') if escapes => current.get_or_insert_with(String::new).push(chars.next()?),
+            (Some(_), c) => current.get_or_insert_with(String::new).push(c),
+            (None, '\'' | '"') => {
+                quote = Some(c);
+                current.get_or_insert_with(String::new);
+            }
+            (None, c) if c.is_whitespace() => args.extend(current.take()),
+            (None, c) => current.get_or_insert_with(String::new).push(c),
+        }
+    }
+    if quote.is_some() {
+        return None;
+    }
+    args.extend(current);
+    Some(args)
 }
 
 #[cfg(test)]
@@ -58,6 +188,44 @@ mod tests {
         let loaded = Settings::load(&path).unwrap();
         assert_eq!(loaded.language, "ja");
         assert_eq!(loaded.voice_organize, None);
+    }
+
+    #[test]
+    fn switches_default_to_on_and_update_keeps_other_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let settings = Settings::default();
+        assert!(settings.notify_needs_you() && settings.notify_done());
+        assert!(settings.auto_check_updates() && settings.phone_localhost());
+        Settings { language: "ja".into(), ..Settings::default() }.save(&path).unwrap();
+        Settings::update(&path, |s| s.phone_localhost = Some(false)).unwrap();
+        let loaded = Settings::load(&path).unwrap();
+        assert!(!loaded.phone_localhost());
+        assert_eq!(loaded.language, "ja");
+    }
+
+    #[test]
+    fn permission_defaults_to_full_and_agents_can_differ() {
+        let mut settings = Settings::default();
+        assert_eq!(settings.permission_for("claude"), Permission::Full);
+        settings.permission = Some(Permission::Ask);
+        settings.agent_permissions.insert("codex".into(), Permission::Auto);
+        assert_eq!(settings.permission_for("claude"), Permission::Ask);
+        assert_eq!(settings.permission_for("codex"), Permission::Auto);
+    }
+
+    #[test]
+    fn args_are_split_like_a_shell() {
+        let mut settings = Settings::default();
+        settings.agent_args.insert("claude".into(), r#"--model opus --append-system-prompt "be brief""#.into());
+        settings.agent_args.insert("codex".into(), r#"--model "unclosed"#.into());
+        assert_eq!(settings.args_for("claude"), ["--model", "opus", "--append-system-prompt", "be brief"]);
+        assert!(settings.args_for("codex").is_empty());
+        assert!(settings.args_for("pi").is_empty());
+        assert_eq!(split_args("a '' 'b c'd").unwrap(), ["a", "", "b cd"]);
+        if !cfg!(windows) {
+            assert_eq!(split_args(r#"a\ b "c\"d""#).unwrap(), ["a b", "c\"d"]);
+        }
     }
 
     #[test]

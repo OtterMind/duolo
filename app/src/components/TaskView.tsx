@@ -30,7 +30,6 @@ import {
   type Diff,
   type Finding,
   type Permission,
-  type Plan,
   type Review,
   type Surface,
   type Task,
@@ -47,6 +46,8 @@ import { AgentList, Popover } from "./AgentMenu";
 import type { ConfirmSpec } from "./Confirm";
 import { Markdown } from "./Markdown";
 import { PlanCard } from "./PlanCard";
+import { BotHistory, useBotStatus, type BotContext } from "./Bot";
+import { DuoloMark } from "./DuoloMark";
 import { VoiceBar } from "./VoiceBar";
 import { isMac, kbd } from "../lib/platform";
 import { beginPaneDrag } from "../lib/paneDrag";
@@ -76,8 +77,8 @@ interface Props {
   onConfirm(spec: ConfirmSpec): void;
   onClose(): void;
   onError(err: unknown): void;
-  /** 这是调度 bot：它拆出来的方案，和打开它建的任务。 */
-  bot?: { plans: Plan[]; onOpenTask(id: number): void };
+  /** 这是 Duolo Bot：它拆出来的方案、你的任务，和打开它建的任务。 */
+  bot?: BotContext;
 }
 
 /** 任务页：顶部一行任务信息和审阅入口，下面就是写代码的 Agent 自己的命令行。 */
@@ -161,18 +162,23 @@ export function TaskView(props: Props) {
           {!props.compact && <span>{agent.name}</span>}
           <ChevronDown size={12} strokeWidth={1.75} className="dim" />
         </button>
-        <span
-          className={`topbar-title ellipsis ${task.untitled ? "untitled" : ""}`}
-          title={props.compact ? `${task.prompt}\n${task.branch}` : task.prompt}
-          data-tauri-drag-region
-        >
-          {task.untitled ? t("task.untitled") : task.title}
-        </span>
+        {props.bot ? (
+          <span className="topbar-title bot-title ellipsis" data-tauri-drag-region>
+            <DuoloMark size={18} />
+            {t("bot.name")}
+          </span>
+        ) : (
+          <span
+            className={`topbar-title ellipsis ${task.untitled ? "untitled" : ""}`}
+            title={props.compact ? `${task.prompt}\n${task.branch}` : task.prompt}
+            data-tauri-drag-region
+          >
+            {task.untitled ? t("task.untitled") : task.title}
+          </span>
+        )}
         <StatusIcon status={agent.status} />
         {props.bot ? (
-          <span className="topbar-meta ellipsis" data-tauri-drag-region>
-            {t("bot.subtitle")}
-          </span>
+          <BotMeta bot={props.bot} />
         ) : task.inPlace ? (
           // 没有用 git：没有分支，也算不出改了多少。
           <span className="topbar-meta" data-tauri-drag-region title={task.worktree}>
@@ -202,6 +208,7 @@ export function TaskView(props: Props) {
           </button>
         )}
         <span className="grow" data-tauri-drag-region />
+        {props.bot && <BotHistory bot={props.bot} onJump={jumpToPlan} />}
         {props.bot && (
           <button
             className="btn small"
@@ -315,8 +322,10 @@ export function TaskView(props: Props) {
                       <PlanCard
                         key={plan.id}
                         plan={plan}
+                        tasks={props.bot!.tasks}
                         onOpenTask={props.bot!.onOpenTask}
                         onRevise={focusTerminal}
+                        onSay={(text) => void api.execute({ type: "send_message", task: task.id, text }).catch(onError)}
                         onError={onError}
                       />
                     ))}
@@ -999,4 +1008,24 @@ function useDiff(task: number) {
     };
   }, [task]);
   return diff;
+}
+
+/** Duolo Bot 的副标题：等你拍板的、在跑的，或者管着几个项目。 */
+function BotMeta({ bot }: { bot: BotContext }) {
+  const status = useBotStatus(bot);
+  return (
+    <span className="topbar-meta ellipsis" data-tauri-drag-region>
+      {status}
+    </span>
+  );
+}
+
+/** 需求记录里点了一份方案：滚到对话里那张卡，闪一下。 */
+function jumpToPlan(id: number) {
+  const card = document.getElementById(`plan-${id}`);
+  if (!card) return;
+  card.scrollIntoView({ behavior: "smooth", block: "center" });
+  card.classList.remove("is-flash");
+  void card.offsetWidth;
+  card.classList.add("is-flash");
 }

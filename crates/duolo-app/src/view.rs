@@ -124,6 +124,20 @@ pub struct TaskView {
     pub diff: Option<DiffView>,
     /// 调度 bot 按哪份方案建的。
     pub plan: Option<u64>,
+    /// 最后一句对话（事件摘要里的）。调度 bot 那一行的第二行用。
+    pub last: String,
+    /// 在等你选的提示（列表状态是"等你"时才有）：和 bot 的对话里直接回答。
+    pub waiting: Option<WaitingView>,
+}
+
+/// 写代码的 Agent 在等你选：提示的事件编号（回答时带上）、问题、说明和选项。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WaitingView {
+    pub seq: u64,
+    pub question: String,
+    pub detail: String,
+    pub options: Vec<String>,
 }
 
 /// 调度 bot 拆出来的方案。
@@ -647,6 +661,7 @@ fn task_view(engine: &mut Engine, task: &Task, project_root: &std::path::Path) -
         });
         TaskState::of(code, engine.review_started_at(task.id).is_some(), review, since)
     };
+    let digest = engine.digest(task.id);
     TaskView {
         id: task.id.0,
         title: task.title.clone(),
@@ -676,11 +691,12 @@ fn task_view(engine: &mut Engine, task: &Task, project_root: &std::path::Path) -
         permission: task.permission,
         in_place: task.in_place,
         plan: task.plan,
-        diff: engine.digest(task.id).diff.map(|(files, insertions, deletions)| DiffView {
-            files,
-            insertions,
-            deletions,
-        }),
+        diff: digest.diff.map(|(files, insertions, deletions)| DiffView { files, insertions, deletions }),
+        last: digest.last,
+        waiting: digest
+            .prompt
+            .filter(|_| state == TaskState::NeedsYou)
+            .map(|(seq, question, detail, options)| WaitingView { seq, question, detail, options }),
         databases: engine
             .database_list(&task.project)
             .map_or(0, |list| list.iter().filter(|c| engine.database_access(task.id, &c.id).is_some()).count()),

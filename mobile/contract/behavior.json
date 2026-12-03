@@ -171,5 +171,17 @@
     { "name": "没有表头的分隔行、普通的横线不是表格", "in": "---\n\n|---|---|", "blocks": [{"paragraph": "---"}, {"paragraph": "|---|---|"}] },
     { "name": "代码块里的表格照原样", "in": "```\n| A |\n|---|\n```", "blocks": [{"code": "| A |\n|---|"}] },
     { "name": "表格后面紧跟代码块", "in": "| A |\n|---|\n| 1 |\n```\nx\n```", "blocks": [{"table": {"header": ["A"], "align": ["none"], "rows": [["1"]]}}, {"code": "x"}] }
-  ]
+  ],
+  "plans": {
+    "comment": "调度 bot 的方案卡和需求记录（电脑、手机一样）：批准后每个建好的任务一行。任务已关闭的是 closed；审阅通过（passed、reviewed）算做完，不用审阅的写完（written、ended）也算；全部做完是 finished。需求记录里取消了的和 finished 的在「已完成」（done），其余在「进行中」（active）。",
+    "cases": [
+      {"name": "proposed: no rows yet", "plan": {"status": "proposed", "items": [{"review": true, "created": null}]}, "tasks": [], "out": {"rows": [], "done": 0, "finished": false, "group": "active"}},
+      {"name": "reviewed one done, the other still writing", "plan": {"status": "approved", "items": [{"review": true, "created": 5}, {"review": true, "created": 6}]}, "tasks": [{"id": 5, "state": "passed"}, {"id": 6, "state": "writing"}], "out": {"rows": [{"task": 5, "state": "passed", "done": true}, {"task": 6, "state": "writing", "done": false}], "done": 1, "finished": false, "group": "active"}},
+      {"name": "written counts only when no review is planned", "plan": {"status": "approved", "items": [{"review": false, "created": 7}, {"review": true, "created": 8}]}, "tasks": [{"id": 7, "state": "written"}, {"id": 8, "state": "written"}], "out": {"rows": [{"task": 7, "state": "written", "done": true}, {"task": 8, "state": "written", "done": false}], "done": 1, "finished": false, "group": "active"}},
+      {"name": "closed tasks are archived and done", "plan": {"status": "approved", "items": [{"review": true, "created": 9}, {"review": false, "created": 10}]}, "tasks": [{"id": 10, "state": "ended"}], "out": {"rows": [{"task": 9, "state": "closed", "done": true}, {"task": 10, "state": "ended", "done": true}], "done": 2, "finished": true, "group": "done"}},
+      {"name": "an item that could not start has no row", "plan": {"status": "approved", "items": [{"review": true, "created": 11}, {"review": true, "created": null}]}, "tasks": [{"id": 11, "state": "reviewed"}], "out": {"rows": [{"task": 11, "state": "reviewed", "done": true}], "done": 1, "finished": true, "group": "done"}},
+      {"name": "issues are not done", "plan": {"status": "approved", "items": [{"review": true, "created": 12}]}, "tasks": [{"id": 12, "state": "issues"}], "out": {"rows": [{"task": 12, "state": "issues", "done": false}], "done": 0, "finished": false, "group": "active"}},
+      {"name": "discarded plans are done", "plan": {"status": "discarded", "items": [{"review": true, "created": null}]}, "tasks": [], "out": {"rows": [], "done": 0, "finished": false, "group": "done"}}
+    ]
+  }
 }

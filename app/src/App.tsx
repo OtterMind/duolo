@@ -812,7 +812,16 @@ export function App() {
               return (
                 <TaskView
                   task={task}
-                  bot={snap && task.id === snap.bot ? { plans: snap.plans, onOpenTask: openTask } : undefined}
+                  bot={
+                    snap && task.id === snap.bot
+                      ? {
+                          plans: snap.plans,
+                          tasks: userProjects(snap).flatMap((p) => p.tasks),
+                          projects: userProjects(snap).length,
+                          onOpenTask: openTask,
+                        }
+                      : undefined
+                  }
                   voice={voice}
                   setVoiceTarget={active ? setChatTarget : noVoiceTarget}
                   reviewOpen={reviewOpen === task.id}

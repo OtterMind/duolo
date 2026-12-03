@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlarmClock,
-  Bot,
   CircleArrowUp,
   Command as CommandIcon,
   Ellipsis,
@@ -18,7 +17,7 @@ import {
 
 import { useT } from "../i18n";
 import { api, type AppUpdate, type Diff, type Snapshot, type Task } from "../lib/api";
-import { awaitingYou, reviewState, userProjects, writerOf } from "../lib/format";
+import { reviewState, userProjects, writerOf } from "../lib/format";
 import type { View } from "../App";
 import { AgentIcon } from "./AgentIcon";
 import { RunningIcon, StateIcon, StatusIcon, stateTone, useStateLabel } from "./StatusIcon";
@@ -27,6 +26,8 @@ import { DatabaseDialog } from "./DatabaseDialog";
 import { ProjectSetupDialog } from "./ProjectSetupDialog";
 import { rememberSettingsTab } from "./SettingsDialog";
 import { UsageMeter } from "./UsageMeter";
+import { decideCount } from "./Bot";
+import { DuoloMark } from "./DuoloMark";
 import { isMac, kbd, modKey } from "../lib/platform";
 import { beginPaneDrag } from "../lib/paneDrag";
 import { onDatabaseRequest } from "../lib/databaseDialog";
@@ -565,32 +566,27 @@ function TaskRow({
 }
 
 /**
- * 置顶的调度 bot：第二行是等你拍板的事（等批准的方案、在等你的任务、审阅里等你决定的）和在跑的任务；
- * 右边有要你拍板的事时显示个数，否则是 bot 自己的状态。
+ * 置顶的 Duolo Bot：头像是 Duolo 的标志；第二行先是等你拍板的件数（等批准的方案、在等你的任务、
+ * 审阅里等你决定的），后面是它最后说的话。右边有要你拍板的事时显示个数，否则是 bot 自己的状态。
  */
 function BotRow({ snap, active, onOpen }: { snap: Snapshot; active: boolean; onOpen(): void }) {
   const t = useT();
   const tasks = userProjects(snap).flatMap((p) => p.tasks);
-  const decide =
-    snap.plans.filter((p) => p.status === "proposed").length +
-    tasks.filter((task) => task.state === "needs_you" || (task.review?.findings.some(awaitingYou) ?? false)).length;
-  const running = tasks.filter((task) => task.state === "writing" || task.state === "reviewing").length;
+  const decide = decideCount(snap.plans, tasks);
   const bot = snap.bot != null ? taskById(snap, snap.bot) : undefined;
-  const parts = [
-    decide > 0 && t("bot.metaDecide", { n: decide }),
-    running > 0 && t("bot.metaRunning", { n: running }),
-  ].filter(Boolean);
+  const last = firstLine(bot?.last ?? "");
   return (
     <div className={`task-row bot-row ${active ? "is-current" : ""}`} onClick={onOpen}>
-      <span className="bot-avatar">
-        <Bot size={13} strokeWidth={2} />
-      </span>
+      <DuoloMark size={22} dot />
       <div className="task-text">
         <div className="task-line">
           <span className="task-title grow ellipsis">{t("bot.name")}</span>
         </div>
         <div className="task-meta">
-          <span className="ellipsis">{parts.length > 0 ? parts.join(" · ") : t("bot.metaIdle")}</span>
+          <span className="ellipsis">
+            {decide > 0 && <span className="bot-decide">{t("bot.rowDecide", { n: decide })} </span>}
+            {last || (decide > 0 ? "" : t("bot.metaIdle"))}
+          </span>
         </div>
       </div>
       <span className="task-end">
@@ -602,6 +598,12 @@ function BotRow({ snap, active, onOpen }: { snap: Snapshot; active: boolean; onO
       </span>
     </div>
   );
+}
+
+/** 一段话的第一行，去掉 Markdown 的记号，放在列表第二行。 */
+function firstLine(text: string): string {
+  const line = text.split("\n").map((l) => l.trim()).find((l) => l !== "") ?? "";
+  return line.replace(/^#+\s*|^[-*]\s+|^\d+\.\s+/, "").replace(/[*_`]/g, "");
 }
 
 /** 编号对应的任务（包括 bot 所在项目里的）。 */

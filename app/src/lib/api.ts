@@ -103,6 +103,18 @@ export interface Task {
   diff: Diff | null;
   /** 调度 bot 按哪份方案建的。 */
   plan: number | null;
+  /** 最后一句对话。Duolo Bot 那一行的第二行用。 */
+  last: string;
+  /** 在等你选的提示（状态是等你时才有）：在和 bot 的对话里直接回答。 */
+  waiting: Waiting | null;
+}
+
+/** 写代码的 Agent 在等你选：提示的事件编号（回答时带上）、问题、说明和选项。 */
+export interface Waiting {
+  seq: number;
+  question: string;
+  detail: string;
+  options: string[];
 }
 
 /** 任务来源的 GitHub issue。 */

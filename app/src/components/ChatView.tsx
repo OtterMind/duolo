@@ -4,6 +4,7 @@ import { ArrowUp, FilePen, FileText, Globe, Mic, Search, Square, SquareTerminal,
 
 import { errorMessage, useT } from "../i18n";
 import { api, type Agent, type Plan, type Task, type TaskEvent } from "../lib/api";
+import { BotWaiting, BotWelcome, type BotContext } from "./Bot";
 import { TALK_KEY } from "../lib/platform";
 import type { Voice, VoiceTarget } from "../lib/voice";
 import { Markdown } from "./Markdown";
@@ -17,8 +18,8 @@ interface Props {
   voice: Voice;
   /** 聊天页打开期间，语音文字插到输入框里。 */
   setVoiceTarget(target: VoiceTarget | null): void;
-  /** 调度 bot 的对话：它拆出来的方案按时间插在对话里。 */
-  bot?: { plans: Plan[]; onOpenTask(id: number): void };
+  /** Duolo Bot 的对话：它拆出来的方案按时间插在对话里，派出去的任务在等你选时也在这里回答。 */
+  bot?: BotContext;
   onError(err: unknown): void;
 }
 
@@ -159,12 +160,21 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onError }: P
   const asking = agent.status === "needs_input" && lastPrompt?.type === "prompt" ? lastPrompt : null;
   const draft = agent.draft;
   const recording = voice.phase.kind === "recording" && voice.targetKind === "text";
+  // 还没和 bot 说过话：显示它是谁、能做什么。
+  const welcome = bot && !items.some((i) => i.type === "message") && !draft?.text;
+  // 最后一份等批准的方案下面给几句常用的改法。
+  const lastProposed = bot && [...bot.plans].reverse().find((p) => p.status === "proposed");
+  const prefill = (value: string) => {
+    setText(value);
+    input.current?.focus();
+  };
 
   return (
     <div className="chat">
       <div className="chat-scroll" ref={scroller} onScroll={onScroll}>
         <div className="chat-column">
-          {items.length === 0 && !draft?.text && (
+          {welcome && <BotWelcome onSend={(value) => void sendText(value)} onPrefill={prefill} />}
+          {!bot && items.length === 0 && !draft?.text && (
             <p className="chat-empty">
               {failure && !starting
                 ? failure
@@ -177,18 +187,28 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onError }: P
             "seq" in entry ? (
               <ChatItem key={entry.seq} item={entry} open={entry === asking} />
             ) : (
-              <PlanCard
-                key={`plan-${entry.id}`}
-                plan={entry}
-                onOpenTask={(id) => bot?.onOpenTask(id)}
-                onRevise={(plan) => {
-                  setText(t("plan.revisePrefix", { plan: plan.id }) + " ");
-                  input.current?.focus();
-                }}
-                onError={onError}
-              />
+              <div className="plan-entry" key={`plan-${entry.id}`}>
+                <PlanCard
+                  plan={entry}
+                  tasks={bot?.tasks ?? []}
+                  onOpenTask={(id) => bot?.onOpenTask(id)}
+                  onRevise={(plan) => prefill(t("plan.revisePrefix", { plan: plan.id }) + " ")}
+                  onSay={(value) => void sendText(value)}
+                  onError={onError}
+                />
+                {entry === lastProposed && (
+                  <div className="bot-quick">
+                    {[t("plan.quickNoReview"), t("plan.quickOneTask")].map((q) => (
+                      <button key={q} className="chip" onClick={() => void sendText(t("plan.revisePrefix", { plan: entry.id }) + " " + q)}>
+                        {q}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
             ),
           )}
+          {bot && <BotWaiting bot={bot} onError={onError} />}
           {asking && (
             <div className="chat-ask">
               <div className="chat-ask-title">{t("chat.asks", { agent: agent.name })}</div>
@@ -260,7 +280,7 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onError }: P
             ref={input}
             rows={1}
             value={recording ? voice.heard : text}
-            placeholder={recording ? t("voice.listening") : t("chat.placeholder", { agent: agent.name })}
+            placeholder={recording ? t("voice.listening") : bot ? t("bot.placeholder") : t("chat.placeholder", { agent: agent.name })}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={onKey}
             readOnly={recording}

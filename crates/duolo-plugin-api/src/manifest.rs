@@ -51,7 +51,7 @@ pub struct Manifest {
     pub schema: u32,
     /// `publisher.name`, e.g. `acme.feishu`. Kept in the user's settings, so it never changes.
     pub id: String,
-    /// Shown as is; not translated.
+    /// Display name. Bundled plugins may use a key from the application catalog.
     pub name: String,
     /// `%key%` takes the text from the plugin's `locales/*.json`.
     #[serde(default)]
@@ -136,6 +136,9 @@ macro_rules! contributes {
 
 contributes! {
     supported {
+        usage_sources: NativeAccountSpec => Data,
+        account_policies: NativeAccountSpec => Data,
+        sidebar_items: NativeAccountSpec => Data,
         themes: ThemeSpec => Data,
         terminal_themes: TerminalThemeSpec => Data,
         sounds: SoundSpec => Data,
@@ -146,10 +149,17 @@ contributes! {
         task_menu: ActionSpec => Program,
     }
     reserved {
-        widgets, panels, wallpapers, usage_sources, task_sources, notifiers, mcp_servers, skills, agents,
+        widgets, panels, wallpapers, task_sources, notifiers, mcp_servers, skills, agents,
         prompts, reviewers, bot_tools, keybindings, icon_themes, fonts, styles, settings, connections,
         mobile_cards, task_badges,
     }
+}
+
+/// A compiled account extension. The native implementation stays inside the host process.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NativeAccountSpec {
+    pub native: String,
 }
 
 /// A theme: the color table plus, optionally, terminal colors and a wallpaper.
@@ -460,6 +470,9 @@ impl Validator<'_> {
             self.error(Code::Reserved, &[("point", &point)]);
         }
         for (point, needed) in m.contributes.used() {
+            if self.dir.is_some() && matches!(point, "usage_sources" | "account_policies" | "sidebar_items") {
+                self.error(Code::Reserved, &[("point", &point)]);
+            }
             if needed > m.execution {
                 self.error(
                     Code::Execution,
@@ -867,6 +880,18 @@ action = "command:send-test"
         let checked = check(&root.path().join("x"), false);
         assert_eq!(codes(&checked), [Code::Reserved]);
         assert_eq!(checked.problems[0].param("point"), Some("widgets"));
+    }
+
+    #[test]
+    fn native_account_extensions_cannot_be_installed_or_loaded_for_development() {
+        for point in ["usage_sources", "account_policies", "sidebar_items"] {
+            let manifest = format!("{THEME}\n[[contributes.{point}]]\nnative = \"sample\"\n");
+            let root = plugin("acme.sakura", &manifest, &[]);
+            for installed in [false, true] {
+                let result = check(&root.path().join("acme.sakura"), installed);
+                assert!(codes(&result).contains(&Code::Reserved));
+            }
+        }
     }
 
     #[test]

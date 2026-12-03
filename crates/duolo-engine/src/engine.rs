@@ -238,6 +238,7 @@ pub struct Engine {
     /// 每个 Agent 终端自己的尺寸：分屏时两格宽度不同，不能共用一个。没有时用 `pane`。
     sizes: HashMap<AgentKey, Size>,
     /// 多个账号，见 `accounts.rs`。
+    pub(crate) account_extensions: Box<dyn Fn() -> crate::usage::AccountExtensions + Send + Sync>,
     pub(crate) accounts: crate::accounts::Accounts,
     on_output: Option<OutputHook>,
     diffs: Diffs,
@@ -324,6 +325,7 @@ impl Engine {
             last_surface,
             pane: Size::new(24, 80),
             sizes: HashMap::new(),
+            account_extensions: Box::new(Default::default),
             accounts: crate::accounts::Accounts::new(&settings),
             on_output: None,
             diffs: Diffs::default(),

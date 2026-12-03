@@ -1,0 +1,8 @@
+schema = 1
+id = "duolo.usage-meter"
+name = "%accountPlugin.meter%"
+version = "1.0.0"
+execution = "data"
+
+[[contributes.sidebar_items]]
+native = "account_usage"

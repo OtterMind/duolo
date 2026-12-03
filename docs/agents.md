@@ -49,8 +49,8 @@ import = [                 # 别的软件里登录好的账号文件夹，一段
   { name = "Other", macos = ["~/Library/Application Support/other/toy-accounts/*/home"] },
 ]
 limit_errors = ["rate_limit"]  # 额度用完时它报的错误类型（钩子、聊天协议里的）：自动换下一个账号，接着原来的会话继续
-usage = "claude"           # 怎么查账号的额度（左下角的 5 小时、每周用量），写法见 crates/duolo-agent/src/usage.rs：
-                           # 只读 Agent 存下的令牌问它自己查额度的接口，绝不刷新令牌；没写时不显示
+usage = "claude"           # Usage source id supplied by the bundled duolo.usage-claude plugin.
+                           # A disabled or missing source leaves account management available.
 
 [start]                    # 在终端里启动
 args = []                  # 每次都带上；config.toml 的 args 会换掉它们

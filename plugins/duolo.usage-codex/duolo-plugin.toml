@@ -1,0 +1,8 @@
+schema = 1
+id = "duolo.usage-codex"
+name = "%accountPlugin.codex%"
+version = "1.0.0"
+execution = "data"
+
+[[contributes.usage_sources]]
+native = "codex"

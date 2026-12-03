@@ -1572,16 +1572,28 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "92773504d58c093f6de2459af4af33faa518c13451eb8f2b5698ed3d36e7c813"
 
 [[package]]
+name = "duolo-account-plugins"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "chrono",
+ "duolo-agent",
+ "duolo-core",
+ "duolo-engine",
+ "duolo-plugin-host",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+]
+
+[[package]]
 name = "duolo-agent"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "base64 0.22.1",
- "chrono",
  "duolo-core",
  "serde",
  "serde_json",
- "sha2 0.10.9",
  "tempfile",
  "toml 0.9.12+spec-1.1.0",
  "uuid",
@@ -1595,6 +1607,7 @@ dependencies = [
  "block2",
  "core-foundation 0.10.1",
  "core-graphics",
+ "duolo-account-plugins",
  "duolo-chat",
  "duolo-cli",
  "duolo-core",
@@ -1642,6 +1655,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
+ "duolo-account-plugins",
  "duolo-core",
  "duolo-engine",
  "duolo-git",

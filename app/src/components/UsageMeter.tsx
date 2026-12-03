@@ -329,18 +329,19 @@ function UsagePanel({
       )}
 
       <div className="usage-section usage-foot">
-        <label className="usage-auto">
-          <input
-            type="checkbox"
-            checked={auto ?? false}
-            disabled={auto === null}
-            onChange={(e) => {
-              setAuto(e.target.checked);
-              api.setAutoSwitchAccount(e.target.checked).catch(() => {});
-            }}
-          />
-          {t("account.autoSwitch")}
-        </label>
+        {auto !== null && (
+          <label className="usage-auto">
+            <input
+              type="checkbox"
+              checked={auto}
+              onChange={(e) => {
+                setAuto(e.target.checked);
+                api.setAutoSwitchAccount(e.target.checked).catch(() => {});
+              }}
+            />
+            {t("account.autoSwitch")}
+          </label>
+        )}
         <button className="link-btn" onClick={onManage}>
           {t("usage.manage")}
         </button>

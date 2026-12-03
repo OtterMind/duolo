@@ -559,6 +559,10 @@ impl Host {
         state.registry.iter().map(|p| info(&state.registry, p, state.slots.get(&p.id()), now)).collect()
     }
 
+    pub fn native_accounts(&self) -> crate::registry::NativeAccounts {
+        self.state().registry.native_accounts()
+    }
+
     /// Toolbar buttons and "More" menu items of the active plugins.
     pub fn task_actions(&self) -> Vec<crate::actions::TaskActionInfo> {
         crate::actions::task_actions(&self.state().registry)
@@ -1031,7 +1035,10 @@ fn info(registry: &Registry, plugin: &Plugin, slot: Option<&Slot>, now: Instant)
     let names = |caps: &[Capability]| caps.iter().map(Capability::name).collect::<Vec<_>>();
     PluginInfo {
         id: plugin.id(),
-        name: manifest.map_or_else(|| plugin.id(), |m| m.name.clone()),
+        name: manifest.map_or_else(
+            || plugin.id(),
+            |m| if plugin.origin == Origin::Builtin { plugin.text(&m.name) } else { m.name.clone() },
+        ),
         version: manifest.map(|m| m.version.clone()).unwrap_or_default(),
         description: manifest.and_then(|m| m.description.as_deref()).map(|d| plugin.text(d)),
         origin: match plugin.origin {

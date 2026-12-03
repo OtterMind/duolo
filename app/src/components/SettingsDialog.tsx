@@ -1,3 +1,4 @@
+import { useAccountPlugins } from "../lib/accountPlugins";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Bot, Info, Mic, Palette, Puzzle, SlidersHorizontal, Smartphone, TriangleAlert, UserRound, X } from "lucide-react";
 
@@ -47,6 +48,7 @@ export function SettingsDialog({
   onError(err: unknown): void;
 }) {
   const { t } = useI18n();
+  const accountPlugins = useAccountPlugins();
   const ref = useRef<HTMLDivElement>(null);
   const hasAccounts = allPlugins().some((p) => p.accounts);
   const tabs: { id: Tab; label: string; icon: typeof Mic }[] = [
@@ -115,7 +117,7 @@ export function SettingsDialog({
             )}
             {tab === "voice" && <Voice onError={onError} />}
             {tab === "phone" && <PhoneSettings onError={onError} />}
-            {tab === "accounts" && <AccountSettings onError={onError} />}
+            {tab === "accounts" && <AccountSettings key={accountPlugins.revision} onError={onError} />}
             {tab === "agents" && <AgentSettings onError={onError} />}
             {tab === "plugins" && <PluginSettings onError={onError} />}
           </div>

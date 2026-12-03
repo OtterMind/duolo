@@ -568,9 +568,18 @@ fn review_and_print(engine: &mut Engine, id: TaskId, reason: Option<String>) -> 
     Ok(())
 }
 
+/// CLI and TUI processes have no desktop host. Resolve the stored choice when an account extension is needed.
+fn engine_with_account_plugins(paths: Paths) -> Result<Engine> {
+    let mut engine = Engine::open(paths.clone())?;
+    engine.set_account_extensions(move || {
+        duolo_account_plugins::resolve(duolo_plugin_host::Registry::load(&paths).native_accounts())
+    });
+    Ok(engine)
+}
+
 /// 终端界面用的引擎：Agent 的钩子交给这个程序（`duolo __hook`）。
 fn engine_with_hooks(paths: Paths) -> Result<Engine> {
-    let mut engine = Engine::open(paths)?;
+    let mut engine = engine_with_account_plugins(paths)?;
     if let Ok(exe) = std::env::current_exe() {
         engine.set_hook_program(exe);
     }
@@ -579,7 +588,7 @@ fn engine_with_hooks(paths: Paths) -> Result<Engine> {
 
 /// 打开引擎，启动时发现的问题写到 stderr。
 fn open_engine(paths: Paths) -> Result<Engine> {
-    let mut engine = Engine::open(paths)?;
+    let mut engine = engine_with_account_plugins(paths)?;
     for notice in engine.take_notices() {
         eprintln!("duolo: {}", notice.localized());
     }

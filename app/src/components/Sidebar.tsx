@@ -1,3 +1,4 @@
+import { useAccountPlugins } from "../lib/accountPlugins";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlarmClock,
@@ -91,6 +92,7 @@ const FOLD_KEY = "duolo.projectFold";
 const ICON = { size: 14, strokeWidth: 1.75 } as const;
 
 export function Sidebar(props: Props) {
+  const accountPlugins = useAccountPlugins();
   const { snap, view, onNewTask, onAddProject, onJumpToWaiting } = props;
   const t = useT();
   const [width, startResize] = useResizableWidth();
@@ -361,13 +363,16 @@ export function Sidebar(props: Props) {
             </span>
           )}
         </span>
-        <UsageMeter
-          task={view.kind === "task" ? view.task : null}
-          onManage={() => {
-            rememberSettingsTab("accounts");
-            props.onOpenSettings();
-          }}
-        />
+        {accountPlugins.meter && (
+          <UsageMeter
+            key={accountPlugins.revision}
+            task={view.kind === "task" ? view.task : null}
+            onManage={() => {
+              rememberSettingsTab("accounts");
+              props.onOpenSettings();
+            }}
+          />
+        )}
         {props.appUpdate && (
           <button
             className="icon-btn update-btn"

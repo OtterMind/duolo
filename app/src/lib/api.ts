@@ -1016,7 +1016,8 @@ export const api = {
   agentAccounts: (agent: string) => invoke<AgentAccount[]>("agent_accounts", { agent }),
   chooseAccount: (agent: string, id: string) => invoke<void>("choose_account", { agent, id }),
   removeAccount: (agent: string, id: string) => invoke<void>("remove_account", { agent, id }),
-  autoSwitchAccount: () => invoke<boolean>("auto_switch_account"),
+  usageMeterEnabled: () => invoke<boolean>("usage_meter_enabled"),
+  autoSwitchAccount: () => invoke<boolean | null>("auto_switch_account"),
   /** 任务现在用的账号的额度；不支持、查不到时为 null。后端按账号缓存，过一两分钟重新查。 */
   accountUsage: (task: number, force = false) => invoke<AccountUsage | null>("account_usage", { task, force }),
   agentUsage: (agent: string, force = false) => invoke<AccountUsage[]>("agent_usage", { agent, force }),

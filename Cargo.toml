@@ -10,6 +10,7 @@ license = "MIT"
 repository = "https://github.com/OtterMind/duolo"
 
 [workspace.dependencies]
+duolo-account-plugins = { path = "crates/duolo-account-plugins" }
 duolo-core = { path = "crates/duolo-core" }
 duolo-agent = { path = "crates/duolo-agent" }
 duolo-chat = { path = "crates/duolo-chat" }

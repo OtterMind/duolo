@@ -1,0 +1,8 @@
+schema = 1
+id = "duolo.account-switch"
+name = "%account.autoSwitch%"
+version = "1.0.0"
+execution = "data"
+
+[[contributes.account_policies]]
+native = "rotate_on_limit"

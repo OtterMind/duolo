@@ -1224,6 +1224,10 @@ mod tests {
         duolo_core::process::remember("sh", &["--version".to_string()], "2.1.300 (Claude Code)");
         engine.set_hook_program(hook.clone());
         let claude = duolo_core::AgentKind("claude".into());
+        engine.set_account_extensions(|| crate::usage::AccountExtensions {
+            switch: Some(|accounts, used, _| accounts.iter().find(|a| a.id() != used).cloned()),
+            ..Default::default()
+        });
         assert_eq!(engine.accounts_of(&claude).unwrap().len(), 2);
 
         let task = engine.create_task(&project, "Export orders").unwrap();

@@ -3,7 +3,8 @@
 //! (`ops::execute_from`), so they get exactly the checks the UI gets. The engine lock is only taken inside
 //! each call, never while the host talks to a plugin.
 
-use std::sync::Arc;
+use duolo_plugin_host::registry::NativeAccounts;
+use std::sync::{Arc, Mutex, RwLock};
 
 use duolo_core::wire::Overview;
 use duolo_core::{Command, CommandResult, TaskEvent, TaskId};
@@ -27,9 +28,15 @@ pub fn start(app: &AppHandle) {
     let state = app.state::<AppState>();
     let paths = state.engine().paths().clone();
     let options = HostOptions { safe: safe_mode(std::env::args()), ..HostOptions::default() };
-    let host = Host::start(paths, Arc::new(AppDesk { app: app.clone() }), options);
+    let accounts = Arc::new(RwLock::new(NativeAccounts::default()));
+    let desk = Arc::new(AppDesk { app: app.clone(), accounts: accounts.clone(), refresh: Mutex::new(()) });
+    let host = Host::start(paths, desk.clone(), options);
+    state.engine().set_account_extensions(move || {
+        duolo_account_plugins::resolve(accounts.read().unwrap_or_else(|p| p.into_inner()).clone())
+    });
     state.engine().set_prompt_hooks(Arc::new(PluginHooks(host.clone())));
     let _ = state.plugins.set(host);
+    desk.refresh_accounts();
 }
 
 struct PluginHooks(Host);
@@ -59,6 +66,25 @@ impl duolo_engine::hooks::PromptHooks for PluginHooks {
 
 struct AppDesk {
     app: AppHandle,
+    accounts: Arc<RwLock<NativeAccounts>>,
+    refresh: Mutex<()>,
+}
+
+impl AppDesk {
+    fn refresh_accounts(&self) {
+        let state = self.app.state::<AppState>();
+        let Some(host) = state.plugins.get() else { return };
+        // Serialize notifications, without blocking engine readers while the host reloads its files.
+        let _updating = self.refresh.lock().unwrap_or_else(|p| p.into_inner());
+        let next = host.native_accounts();
+        let mut active = self.accounts.write().unwrap_or_else(|p| p.into_inner());
+        if *active != next {
+            let meter = next.usage_meter;
+            *active = next;
+            drop(active);
+            let _ = self.app.emit("account-plugins-changed", meter);
+        }
+    }
 }
 
 /// A plugin updated one of its toolbar buttons (`plugin-action-state`; `PluginActionState` in `lib/api.ts`).
@@ -97,6 +123,7 @@ impl Desk for AppDesk {
     }
 
     fn plugins_changed(&self) {
+        self.refresh_accounts();
         let _ = self.app.emit("plugins-changed", ());
     }
 }

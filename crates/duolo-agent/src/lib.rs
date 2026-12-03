@@ -19,4 +19,4 @@ pub use manifest::{Keys, Manifest, PromptVia, Screen, CHAT_PROTOCOLS};
 pub use plugin::{ChatLaunch, Launch, Plugin, Start};
 pub use registry::Registry;
 pub use transcript::{Entry, Home, Sessions, Watch};
-pub use usage::{Extra, UsageQuery, UsageReport, UsageWindow};
+pub use usage::{Extra, UsageLocation, UsageQuery, UsageReport, UsageSource, UsageWindow};

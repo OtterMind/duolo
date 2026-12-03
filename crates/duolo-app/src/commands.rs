@@ -162,6 +162,12 @@ fn plugin_host(state: &AppState) -> Result<&duolo_plugin_host::Host, duolo_core:
     state.plugins.get().ok_or(duolo_core::UserError::PluginUnavailable { plugin: String::new() })
 }
 
+/// Whether an enabled sidebar contribution supplies the account usage meter.
+#[tauri::command]
+pub fn usage_meter_enabled(state: State<'_, AppState>) -> Res<bool> {
+    Ok(plugin_host(&state)?.native_accounts().usage_meter)
+}
+
 /// Settings → Plugins.
 #[tauri::command]
 pub async fn plugins(app: AppHandle) -> Res<view::PluginsView> {
@@ -1282,7 +1288,7 @@ pub async fn agent_usage(app: AppHandle, agent: String, force: Option<bool>) -> 
 
 /// 额度用完时自动换账号。
 #[tauri::command]
-pub fn auto_switch_account(state: State<'_, AppState>) -> bool {
+pub fn auto_switch_account(state: State<'_, AppState>) -> Option<bool> {
     state.engine().auto_switch_account()
 }
 

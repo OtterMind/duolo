@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use anyhow::Result;
 use duolo_agent::{Account, Home, Registry};
@@ -14,9 +14,6 @@ use duolo_core::process::{output_within, OneShot, Prompted};
 use duolo_core::{t, AgentKey, AgentKind, Settings, UserError};
 
 use crate::engine::Engine;
-
-/// 额度用完的账号多久之内不再换回去（之后再用时还没恢复，会再报一次）。
-const EXHAUSTED_FOR: Duration = Duration::from_secs(60 * 60);
 
 #[derive(Debug, Default)]
 pub(crate) struct Accounts {
@@ -72,8 +69,8 @@ impl Engine {
         Ok(())
     }
 
-    pub fn auto_switch_account(&self) -> bool {
-        self.accounts.auto_switch
+    pub fn auto_switch_account(&self) -> Option<bool> {
+        (self.account_extensions)().switch.map(|_| self.accounts.auto_switch)
     }
 
     pub fn set_auto_switch_account(&mut self, on: bool) {
@@ -154,10 +151,13 @@ impl Engine {
         if !plugin.is_limit_error(error) || !self.accounts.auto_switch {
             return;
         }
+        let Some(choose) = (self.account_extensions)().switch else { return };
         let kind = plugin.kind();
         let used = self.accounts.used.get(&key).map(Account::id).unwrap_or_default();
         self.accounts.exhausted.insert((kind.clone(), used.clone()), Instant::now());
-        let Some(next) = self.next_account(&kind, &used) else { return };
+        let Ok(accounts) = self.accounts_of(&kind) else { return };
+        let exhausted_for = |a: &Account| self.accounts.exhausted.get(&(kind.clone(), a.id())).map(Instant::elapsed);
+        let Some(next) = choose(&accounts, &used, &exhausted_for) else { return };
         // 别的任务已经换过了（选的已经不是用完的那个）就跟着它，不再往后换。
         if self.chosen_account(&kind).id() == used {
             self.accounts.chosen.insert(kind.0.clone(), next.id());
@@ -167,16 +167,6 @@ impl Engine {
         if self.spawn(key, false).is_ok() {
             self.queue_message(key, t("account.continue"));
         }
-    }
-
-    /// `used` 之后第一个没用完的账号。
-    fn next_account(&self, kind: &AgentKind, used: &str) -> Option<Account> {
-        let accounts = self.accounts_of(kind).ok()?;
-        let start = accounts.iter().position(|a| a.id() == used).unwrap_or(0);
-        let fresh = |a: &Account| {
-            self.accounts.exhausted.get(&(kind.clone(), a.id())).is_none_or(|at| at.elapsed() >= EXHAUSTED_FOR)
-        };
-        (1..accounts.len()).map(|i| &accounts[(start + i) % accounts.len()]).find(|a| fresh(a)).cloned()
     }
 }
 

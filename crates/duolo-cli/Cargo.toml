@@ -19,6 +19,7 @@ path = "src/main.rs"
 workspace = true
 
 [dependencies]
+duolo-account-plugins.workspace = true
 which.workspace = true
 unicode-width.workspace = true
 anyhow.workspace = true

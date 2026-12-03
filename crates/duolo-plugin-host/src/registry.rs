@@ -23,7 +23,14 @@ macro_rules! builtin {
         )),*];
     };
 }
-builtin!("duolo.theme-dark", "duolo.theme-light");
+builtin!(
+    "duolo.theme-dark",
+    "duolo.theme-light",
+    "duolo.usage-claude",
+    "duolo.usage-codex",
+    "duolo.account-switch",
+    "duolo.usage-meter"
+);
 
 /// Where a plugin came from, in increasing priority.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -96,6 +103,15 @@ impl Plugin {
             None => key.to_string(),
         }
     }
+}
+
+/// Identifiers of enabled, compiled account providers and policies.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct NativeAccounts {
+    /// (Bundled plugin id, source id referenced by an agent manifest).
+    pub sources: Vec<(String, String)>,
+    pub policies: Vec<String>,
+    pub usage_meter: bool,
 }
 
 /// Every plugin the host knows about, plus the saved state.
@@ -202,6 +218,17 @@ impl Registry {
         }
     }
 
+    /// Native account contributions are only bound from active, compiled manifests.
+    pub fn native_accounts(&self) -> NativeAccounts {
+        let mut accounts = NativeAccounts::default();
+        for m in self.active().filter(|p| p.origin == Origin::Builtin).filter_map(|p| p.manifest.as_ref()) {
+            accounts.usage_meter |= m.contributes.sidebar_items.iter().any(|item| item.native == "account_usage");
+            accounts.sources.extend(m.contributes.usage_sources.iter().map(|s| (m.id.clone(), s.native.clone())));
+            accounts.policies.extend(m.contributes.account_policies.iter().map(|s| s.native.clone()));
+        }
+        accounts
+    }
+
     /// Plugins that are working and on.
     pub fn active(&self) -> impl Iterator<Item = &Plugin> {
         self.plugins.iter().filter(|p| p.ok() && self.enabled(p))
@@ -264,14 +291,11 @@ mod tests {
     fn built_ins_are_valid_and_on() {
         let dir = tempfile::tempdir().unwrap();
         let registry = Registry::load_from(&dir.path().join("none"), PluginState::default());
-        assert_eq!(
-            ids(&registry),
-            [("duolo.theme-dark".into(), Origin::Builtin), ("duolo.theme-light".into(), Origin::Builtin)]
-        );
+        assert_eq!(ids(&registry), BUILTIN.iter().map(|(id, _)| (id.to_string(), Origin::Builtin)).collect::<Vec<_>>());
         for plugin in registry.iter() {
             assert!(plugin.ok(), "{}: {:?}", plugin.id(), plugin.problems);
         }
-        assert_eq!(registry.active().count(), 2);
+        assert_eq!(registry.active().count(), BUILTIN.len());
     }
 
     #[test]
@@ -316,7 +340,9 @@ mod tests {
         state.plugins.insert("duolo.theme-light".into(), StateEntry { enabled: Some(false), ..Default::default() });
         let registry = Registry::load_from(dir.path(), state);
         let active: Vec<String> = registry.active().map(Plugin::id).collect();
-        assert_eq!(active, ["duolo.theme-dark", "acme.feishu"]);
+        assert!(active.iter().any(|id| id == "acme.feishu"));
+        assert!(!active.iter().any(|id| id == "duolo.theme-light"));
+        assert_eq!(active.len(), BUILTIN.len());
     }
 
     #[test]
@@ -325,8 +351,8 @@ mod tests {
         install(dir.path(), "broken", "schema = 1\nid = ");
         install(dir.path(), "wrong-folder", THEME);
         let registry = Registry::load_from(dir.path(), PluginState::default());
-        assert_eq!(registry.iter().count(), 4);
-        assert_eq!(registry.active().count(), 2, "only the built-ins");
+        assert_eq!(registry.iter().count(), BUILTIN.len() + 2);
+        assert_eq!(registry.active().count(), BUILTIN.len(), "only the built-ins");
         let broken: Vec<String> = registry.iter().filter(|p| !p.ok()).map(Plugin::id).collect();
         assert_eq!(broken, ["broken", "acme.sakura"]);
     }
@@ -340,7 +366,7 @@ mod tests {
         let registry = Registry::load_from(&dir.path().join("installed"), state);
         let sakura = registry.get("acme.sakura").unwrap();
         assert_eq!((sakura.origin, sakura.manifest.as_ref().unwrap().version.as_str()), (Origin::Dev, "1.1.0"));
-        assert_eq!(registry.iter().count(), 3, "replaced, not added");
+        assert_eq!(registry.iter().count(), BUILTIN.len() + 1, "replaced, not added");
     }
 
     #[test]
@@ -401,9 +427,9 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let paths = Paths::at(root.path());
         install(&paths.plugins(), "acme.sakura", THEME);
-        assert_eq!(Registry::load(&paths).iter().count(), 3);
+        assert_eq!(Registry::load(&paths).iter().count(), BUILTIN.len() + 1);
         let safe = Registry::load_safe(&paths);
         assert!(safe.iter().all(|p| p.origin == Origin::Builtin));
-        assert_eq!(safe.iter().count(), 2);
+        assert_eq!(safe.iter().count(), BUILTIN.len());
     }
 }

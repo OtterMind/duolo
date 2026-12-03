@@ -322,7 +322,7 @@ mod tests {
             crate::state::set_enabled(&paths.plugin_state_file(), id, false).unwrap();
         }
         let registry = Registry::load(&paths);
-        assert_eq!(registry.iter().count(), 2);
+        assert!(registry.get("duolo.theme-light").is_some() && registry.get("duolo.theme-dark").is_some());
         assert!(themes(&registry).is_empty());
         crate::state::set_enabled(&paths.plugin_state_file(), "duolo.theme-light", true).unwrap();
         let available = themes(&Registry::load(&paths));

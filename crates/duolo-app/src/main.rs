@@ -279,6 +279,7 @@ fn main() {
             commands::appearance,
             commands::set_appearance,
             commands::plugins,
+            commands::usage_meter_enabled,
             commands::plugin_enable,
             commands::plugin_install_node,
             commands::plugin_disable,

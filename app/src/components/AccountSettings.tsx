@@ -26,22 +26,23 @@ export function AccountSettings({ onError }: { onError(err: unknown): void }) {
   return (
     <>
       <p className="settings-hint account-intro">{t("account.intro")}</p>
-      <label className="settings-card settings-row">
-        <span className="grow">
-          {t("account.autoSwitch")}
-          <span className="settings-hint">{t("account.addedBody")}</span>
-        </span>
-        <input
-          type="checkbox"
-          className="switch"
-          checked={auto ?? false}
-          disabled={auto === null}
-          onChange={(e) => {
-            setAuto(e.target.checked);
-            api.setAutoSwitchAccount(e.target.checked).catch(onError);
-          }}
-        />
-      </label>
+      {auto !== null && (
+        <label className="settings-card settings-row">
+          <span className="grow">
+            {t("account.autoSwitch")}
+            <span className="settings-hint">{t("account.addedBody")}</span>
+          </span>
+          <input
+            type="checkbox"
+            className="switch"
+            checked={auto}
+            onChange={(e) => {
+              setAuto(e.target.checked);
+              api.setAutoSwitchAccount(e.target.checked).catch(onError);
+            }}
+          />
+        </label>
+      )}
       {agents.map((p) => (
         <AgentAccounts key={p.id} agent={p.id} name={p.name} onError={onError} />
       ))}

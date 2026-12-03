@@ -1,11 +1,8 @@
-//! 账号的额度（桌面应用左下角的摘要、点开的详情、设置里的账号列表）：每个窗口用了多少、什么时候重新计算，
-//! 套餐、超额用量，查不到时为什么。
-//!
-//! 怎么读凭据、问哪个接口由插件决定（`[account].usage`，见 `duolo_agent::Plugin::usage_query`）；这里管按账号缓存、
-//! 定时和手动刷新。读钥匙串和网络请求都不拿引擎的锁：先用 [`Engine::usage_target`] / [`Engine::usage_targets`]
-//! 取出要查哪些账号（很快），再在锁外调用 [`UsageCache`]。令牌只在请求里用，不记日志、不存下来。
+//! Account quota queries and caching for the sidebar and account settings.
+//! The agent declares the source id and the application supplies enabled providers. Credential reads and
+//! network requests run outside the engine lock. Only parsed usage data is cached or returned to the UI.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -25,6 +22,7 @@ const TIMEOUT: Duration = Duration::from_secs(10);
 /// 要查的账号：哪种 Agent、哪个账号。
 #[derive(Debug, Clone)]
 pub struct UsageTarget {
+    source: &'static dyn duolo_agent::UsageSource,
     plugin: Plugin,
     account: Account,
     home: Home,
@@ -111,7 +109,20 @@ pub fn pace(window: &UsageWindow, now: u64) -> Option<UsagePace> {
     Some(if runs_out_at < resets_at { UsagePace::Fast { runs_out_at } } else { UsagePace::Steady })
 }
 
+/// Native extensions are supplied by the application. An empty set leaves manual account management available.
+#[derive(Default, Clone, Debug)]
+pub struct AccountExtensions {
+    pub sources: BTreeMap<String, &'static dyn duolo_agent::UsageSource>,
+    pub switch: Option<SwitchAccount>,
+}
+
+pub type SwitchAccount = fn(&[Account], &str, &dyn Fn(&Account) -> Option<Duration>) -> Option<Account>;
+
 impl Engine {
+    pub fn set_account_extensions(&mut self, resolve: impl Fn() -> AccountExtensions + Send + Sync + 'static) {
+        self.account_extensions = Box::new(resolve);
+    }
+
     /// 任务写代码的 Agent 现在用的账号：正在跑的用它启动时定下的，没在跑的用现在选的（下次启动会用的，
     /// 用户刚换了账号时就是换过的那个）；插件不支持查额度时为 None。只看内存和文件夹，很快。
     pub fn usage_target(&mut self, task: TaskId) -> Option<UsageTarget> {
@@ -125,7 +136,8 @@ impl Engine {
     /// 查某个账号额度用的；插件不支持查额度时为 None。
     pub fn account_usage_target(&self, kind: &AgentKind, account: Account) -> Option<UsageTarget> {
         let plugin = self.agents.get(kind).ok()?;
-        plugin.has_usage().then(|| UsageTarget { plugin: plugin.clone(), account, home: self.live.home.clone() })
+        let source = *(self.account_extensions)().sources.get(plugin.usage_source()?)?;
+        Some(UsageTarget { source, plugin: plugin.clone(), account, home: self.live.home.clone() })
     }
 
     /// 一种 Agent 所有账号（设置里的账号列表、详情里的"其他账号"）；插件不支持查额度时为空。
@@ -315,8 +327,10 @@ impl UsageCache {
 
 /// 读凭据、问接口。不带令牌的错误原因。
 fn fetch(target: &UsageTarget) -> Result<Fetched, UsageProblem> {
-    let query = target.plugin.usage_query(&target.home, &target.account, unix_now()).ok_or(UsageProblem::SignedOut)?;
+    let at = target.plugin.usage_location(&target.home, &target.account).ok_or(UsageProblem::SignedOut)?;
+    let query = target.source.query(&at, unix_now()).ok_or(UsageProblem::SignedOut)?;
     let agent: ureq::Agent = ureq::Agent::config_builder()
+        .max_redirects(0)
         .timeout_global(Some(TIMEOUT))
         .http_status_as_error(false)
         .user_agent("duolo")
@@ -436,32 +450,5 @@ mod tests {
             pace(&window(300, 100.0, Some(resets)), start + 9_000),
             Some(UsagePace::Fast { runs_out_at: start + 9_000 })
         );
-    }
-
-    /// 用本机真的登录查一次（`cargo test -p duolo-engine real_usage -- --ignored --nocapture`），不打印令牌。
-    #[test]
-    #[ignore]
-    fn real_usage() {
-        let (registry, _) =
-            duolo_agent::Registry::load(&duolo_core::Config::default(), std::path::Path::new("no-such-dir"));
-        for plugin in registry.iter().filter(|p| p.has_usage()) {
-            let target = UsageTarget { plugin: plugin.clone(), account: Account::default_account(), home: Home::User };
-            match fetch(&target) {
-                Ok(f) => {
-                    println!(
-                        "{}: plan {:?} renews {:?} extra {:?} resets {:?}",
-                        plugin.id(),
-                        f.plan,
-                        f.renews_at,
-                        f.report.extra,
-                        f.report.reset_credits
-                    );
-                    for w in f.report.windows {
-                        println!("  {} min {:?} {:.0}% resets {:?}", w.minutes, w.model, w.percent, w.resets_at);
-                    }
-                }
-                Err(err) => println!("{}: {err:?}", plugin.id()),
-            }
-        }
     }
 }

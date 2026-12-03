@@ -14,7 +14,7 @@ use crate::manifest::{
 };
 use crate::transcript::{self, Home, Sessions, Watch};
 use crate::trust;
-use crate::usage::{self, UsageQuery};
+use crate::usage::UsageLocation;
 
 #[derive(Debug, Clone)]
 pub struct Plugin {
@@ -245,21 +245,19 @@ impl Plugin {
         self.manifest.account.as_ref().is_some_and(|a| a.limit_errors.iter().any(|e| e == error))
     }
 
-    /// 能不能查账号的额度（`[account].usage`）。
-    pub fn has_usage(&self) -> bool {
-        self.manifest.account.as_ref().is_some_and(|a| a.usage.is_some())
+    /// Identifier of the native provider selected by this agent's account declaration.
+    pub fn usage_source(&self) -> Option<&str> {
+        self.manifest.account.as_ref()?.usage.as_deref()
     }
 
-    /// 查这个账号额度的请求（带着它的令牌）；不支持、没登录、令牌过期时为 None。`now` 是 Unix 秒。
-    /// 要读钥匙串、文件，不要拿着引擎的锁调用。测试用的指定目录（`Home::At`）不查。
-    pub fn usage_query(&self, home: &Home, account: &Account, now: u64) -> Option<UsageQuery> {
+    /// Resolve the account location before the provider reads credentials outside the engine lock.
+    pub fn usage_location(&self, home: &Home, account: &Account) -> Option<UsageLocation> {
         let spec = self.manifest.account.as_ref()?;
-        let source = usage::source(spec.usage.as_deref()?)?;
         if matches!(home, Home::At(_)) {
             return None;
         }
         let explicit = account.dir.clone().or_else(|| spec.home_env.as_deref().and_then(|var| home.env_dir(var)));
-        source.query(&usage::Where { explicit, default: expand(spec.home.as_deref()?) }, now)
+        Some(UsageLocation { explicit, default: expand(spec.home.as_deref()?) })
     }
 
     /// 用某个账号时的数据目录（读会话记录、写信任）。

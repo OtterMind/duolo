@@ -40,6 +40,7 @@ pnpm test                 # 端到端测试（每次建一个临时数据库，�
 | `PORT` / `HOST` | 监听地址 | `8787` / `0.0.0.0` |
 | `MAILBOX_TTL_DAYS` | 离线消息最多存几天 | `7` |
 | `MAX_MESSAGE_BYTES` | 单条消息上限 | `262144` |
+| `RELAY_HEARTBEAT_SECONDS` | 多久 ping 一次在线设备；上一次也没回应的断开，并通知其他设备它离线了 | `30` |
 | `TRUST_PROXY` | 客户端地址取 `X-Forwarded-For` 最左边的（限流用）。只在会覆盖这个头的反向代理后面打开，例如 `deploy/` 里的 Nginx | 生产环境 `true`，否则 `false` |
 | `DOUBAO_ASR_API_KEY` | 语音输入用的豆包语音 API Key。为空时语音输入不可用。密钥只放在环境变量里，不要提交到仓库 | 空 |
 | `DOUBAO_ASR_RESOURCE_ID` / `DOUBAO_ASR_URL` | 豆包流式语音识别的资源和地址 | `volc.seedasr.sauc.duration` / `wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_async` |

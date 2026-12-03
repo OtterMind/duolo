@@ -409,6 +409,7 @@
   "mobile.notDelivered": "Nicht zugestellt",
   "mobile.retry": "Erneut versuchen",
   "mobile.banner.offline": "Dein Computer ist offline. Nachrichten werden zugestellt, sobald er wieder da ist.",
+  "mobile.banner.connecting": "Wird aktualisiert…",
   "mobile.banner.network": "Keine Verbindung. Verbindung wird wiederhergestellt…",
   "mobile.banner.unlinked": "Dieses Telefon wurde getrennt. Scanne den Code erneut, um es zu verbinden.",
   "mobile.new.prompt": "Was soll gemacht werden?",

@@ -409,6 +409,7 @@
   "mobile.notDelivered": "Teslim edilmedi",
   "mobile.retry": "Yeniden dene",
   "mobile.banner.offline": "Bilgisayarınız çevrimdışı. Geri geldiğinde mesajlar teslim edilir.",
+  "mobile.banner.connecting": "Güncelleniyor…",
   "mobile.banner.network": "Bağlantı yok. Yeniden bağlanıyor…",
   "mobile.banner.unlinked": "Bu telefonun bağlantısı kesildi. Yeniden bağlamak için kodu tarayın.",
   "mobile.new.prompt": "Ne yapılsın?",

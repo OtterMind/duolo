@@ -370,10 +370,12 @@ fun LinkNotice(answering: Boolean = false) {
     var settled by remember { mutableStateOf(false) }
     LaunchedEffect(link) {
         settled = false
-        delay(3_000)
+        delay(if (link == SyncEngine.Link.Connecting) 1_000 else 3_000)
         settled = true
     }
     val text = when (link) {
+        // 连上之前列表是上次存下的：连得慢时说一声，别当成最新的。
+        SyncEngine.Link.Connecting -> if (settled) t("mobile.banner.connecting") else null
         SyncEngine.Link.Connected(false) -> t(if (answering) "error.computerOffline" else "mobile.banner.offline")
         SyncEngine.Link.Waiting -> if (settled) t("mobile.banner.network") else null
         SyncEngine.Link.Unlinked -> t("mobile.banner.unlinked")

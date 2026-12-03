@@ -409,6 +409,7 @@
   "mobile.notDelivered": "Not delivered",
   "mobile.retry": "Try Again",
   "mobile.banner.offline": "Your computer is offline. Messages are delivered when it's back.",
+  "mobile.banner.connecting": "Updating…",
   "mobile.banner.network": "No connection. Reconnecting…",
   "mobile.banner.unlinked": "This phone was disconnected. Scan the code again to reconnect.",
   "mobile.new.prompt": "What should it do?",

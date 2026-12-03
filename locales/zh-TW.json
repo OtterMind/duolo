@@ -409,6 +409,7 @@
   "mobile.notDelivered": "未送達",
   "mobile.retry": "重試",
   "mobile.banner.offline": "電腦離線，訊息會在它上線後送達。",
+  "mobile.banner.connecting": "正在更新…",
   "mobile.banner.network": "沒有網路，正在重新連線…",
   "mobile.banner.unlinked": "這支手機已中斷連線，重新掃碼即可連接。",
   "mobile.new.prompt": "要做什麼？",

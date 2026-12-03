@@ -10,7 +10,7 @@ import WebSocket from "ws";
 
 import { authOptions, createAuth } from "../src/auth.js";
 import { buildApp, redactUrl } from "../src/app.js";
-import { loadConfig } from "../src/config.js";
+import { loadConfig, type Config } from "../src/config.js";
 import { migrate } from "../src/db.js";
 import { MemoryMailer } from "../src/mailer.js";
 
@@ -23,7 +23,7 @@ let wsBase = "";
 /** 同一个数据库上的第二个实例（主备切换时设备会分别连在两台上）。 */
 let wsOther = "";
 /** 再起一个实例（测完关掉），返回它的 WebSocket 地址。 */
-let startInstance: () => Promise<{ ws: string; close: () => Promise<void> }>;
+let startInstance: (overrides?: Partial<Config>) => Promise<{ ws: string; close: () => Promise<void> }>;
 const mailer = new MemoryMailer();
 let close: () => Promise<void>;
 
@@ -42,8 +42,8 @@ beforeAll(async () => {
   const { port } = app.server.address() as AddressInfo;
   base = `http://127.0.0.1:${port}`;
   wsBase = `ws://127.0.0.1:${port}`;
-  startInstance = async () => {
-    const extra = await buildApp({ config, pool, auth: createAuth(config, pool, mailer) });
+  startInstance = async (overrides = {}) => {
+    const extra = await buildApp({ config: { ...config, ...overrides }, pool, auth: createAuth(config, pool, mailer) });
     await extra.listen({ port: 0, host: "127.0.0.1" });
     return { ws: `ws://127.0.0.1:${(extra.server.address() as AddressInfo).port}`, close: () => extra.close() };
   };
@@ -93,8 +93,8 @@ class Client {
   readonly received: Record<string, unknown>[] = [];
   readonly socket: WebSocket;
   closed: number | null = null;
-  constructor(token: string, server = wsBase, early?: object) {
-    this.socket = new WebSocket(`${server}/v1/connect`, { headers: { authorization: `Bearer ${token}` } });
+  constructor(token: string, server = wsBase, early?: object, autoPong = true) {
+    this.socket = new WebSocket(`${server}/v1/connect`, { headers: { authorization: `Bearer ${token}` }, autoPong });
     // 连上就发，不等 hello（服务器还在验证身份）。
     if (early) this.socket.on("open", () => this.send(early));
     this.socket.on("message", (data) => this.received.push(JSON.parse(data.toString())));
@@ -188,6 +188,22 @@ describe("Duolo server", () => {
     back.send({ type: "ack", ids: ["e2"] });
     await back.closeAndWait();
     await mac.closeAndWait();
+  });
+
+  it("drops connections that stop answering pings and reports them offline", async () => {
+    const instance = await startInstance({ heartbeatMs: 100 });
+    const mac = new Client(macToken, instance.ws);
+    await mac.waitFor((m) => m.type === "hello", "mac hello");
+    // 网络悄悄断了的手机：连接还在，但不再回应 ping。
+    const phone = new Client(phoneToken, instance.ws, undefined, false);
+    await phone.waitFor((m) => m.type === "hello", "phone hello");
+    await mac.waitFor((m) => m.type === "presence" && m.online === true, "phone online");
+    await mac.waitFor((m) => m.type === "presence" && m.online === false, "phone offline");
+    expect(phone.closed).not.toBeNull();
+    // 正常回应 ping 的一直连着。
+    expect(mac.closed).toBeNull();
+    await mac.closeAndWait();
+    await instance.close();
   });
 
   it("relays transient messages only to online devices and never stores them", async () => {

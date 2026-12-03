@@ -39,6 +39,7 @@ Production runs in Docker behind APISIX and the host Nginx. The deploy script an
 | `PORT` / `HOST` | Address to listen on | `8787` / `0.0.0.0` |
 | `MAILBOX_TTL_DAYS` | How many days undelivered messages are kept | `7` |
 | `MAX_MESSAGE_BYTES` | Maximum size of one message | `262144` |
+| `RELAY_HEARTBEAT_SECONDS` | How often to ping each connected device; a device that misses a ping is disconnected and reported offline | `30` |
 | `TRUST_PROXY` | Take the client address from the leftmost `X-Forwarded-For` entry (for rate limits). Only turn it on behind a proxy that overwrites this header, like the Nginx in `deploy/` | `true` in production, otherwise `false` |
 | `DOUBAO_ASR_API_KEY` | Doubao speech API key for voice input. Empty turns voice input off. Keep keys in the environment, never in the repository | empty |
 | `DOUBAO_ASR_RESOURCE_ID` / `DOUBAO_ASR_URL` | Doubao streaming recognition resource and address | `volc.seedasr.sauc.duration` / `wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_async` |

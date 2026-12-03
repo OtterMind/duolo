@@ -400,6 +400,14 @@ func events(_ range: ClosedRange<Int>, latest: Int, task: Int = 3) -> String {
         await rig.engine.stop()
     }
 
+    @Test func reconnectsRightAwayWhenTheNetworkChanges() async throws {
+        let rig = try Rig { $0.backoff = { _ in .milliseconds(5) } }
+        try await rig.online()
+        await rig.engine.reconnect()
+        try await until("reconnect") { rig.relay.openCount >= 2 }
+        await rig.engine.stop()
+    }
+
     @Test func dataSurvivesARestart() async throws {
         let path = FileManager.default.temporaryDirectory.appending(path: "duolo-\(UUID().uuidString).sqlite").path
         defer { try? FileManager.default.removeItem(atPath: path) }

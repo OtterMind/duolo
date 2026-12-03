@@ -70,9 +70,10 @@ class SyncEngine(
         data class Failure(val error: AppError) : Change
     }
 
+    /** `ping`、`silence`：心跳间隔，和多久没收到任何消息就算断了。网络悄悄断掉时（换网络、进电梯）半分钟左右发现，不让列表停在旧状态。 */
     data class Timing(
-        val ping: Long = 25_000,
-        val silence: Long = 60_000,
+        val ping: Long = 15_000,
+        val silence: Long = 35_000,
         val reply: Long = 15_000,
         val backoff: (Int) -> Long = Backoff::jittered,
     )
@@ -135,6 +136,14 @@ class SyncEngine(
     suspend fun nudge() = withContext(confined) {
         attempt = 0
         wake.complete(Unit)
+        Unit
+    }
+
+    /** 换了网络（Wi-Fi 和移动网络之间）：旧连接多半已经不通但系统还没发现，断开马上重连。 */
+    suspend fun reconnect() = withContext(confined) {
+        attempt = 0
+        val current = connection
+        if (current != null) current.close() else wake.complete(Unit)
         Unit
     }
 

@@ -16,6 +16,8 @@ export interface Config {
   mailboxTtlMs: number;
   /** 一条消息最大多少字节（加密后的内容）。 */
   maxMessageBytes: number;
+  /** 多久 ping 一次在线设备，连着两次没回应的算断了（见 relay.ts 的 `Hub`）。 */
+  heartbeatMs: number;
   /** 前面有反向代理（Nginx → APISIX），客户端的地址按 X-Forwarded-For 最左边的算（限流用）。
    * 生产环境默认信任：deploy/ 里的 Nginx 会用真实地址覆盖这个头。 */
   trustProxy: boolean;
@@ -38,6 +40,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     authSecret,
     mailboxTtlMs: Number(env.MAILBOX_TTL_DAYS ?? 7) * 24 * 60 * 60 * 1000,
     maxMessageBytes: Number(env.MAX_MESSAGE_BYTES ?? 256 * 1024),
+    heartbeatMs: Number(env.RELAY_HEARTBEAT_SECONDS ?? 30) * 1000,
     trustProxy: env.TRUST_PROXY ? env.TRUST_PROXY === "true" : production,
     voice: {
       url: env.DOUBAO_ASR_URL ?? "wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_async",

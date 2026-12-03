@@ -126,9 +126,14 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         computers = store.computers()
         select(computers.firstOrNull { it.id == prefs.getString("computer", null) } ?: computers.firstOrNull())
         ProcessLifecycleOwner.get().lifecycle.addObserver(this)
+        // 网络恢复时马上要最新的；换了网络时旧连接多半不通了，断开重连。
         app.getSystemService(ConnectivityManager::class.java)?.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+            private var last: Network? = null
+
             override fun onAvailable(network: Network) {
-                scope.launch { engine?.refresh() }
+                val changed = last != null && last != network
+                last = network
+                scope.launch { if (changed) engine?.reconnect() else engine?.refresh() }
             }
         })
     }

@@ -28,8 +28,11 @@ const POLL_BUSY: Duration = Duration::from_millis(50);
 const POLL_IDLE: Duration = Duration::from_millis(200);
 /// 收发过消息后多久内算"在用"。
 const BUSY_FOR: Duration = Duration::from_secs(5);
-/// 这么久没动静就 ping 一下，免得中间的代理断开空闲连接。
+/// 每隔这么久 ping 一下：免得中间的代理断开空闲连接，服务器的回应也说明连接还活着。
 const PING_EVERY: Duration = Duration::from_secs(25);
+/// 这么久什么都没收到（连 ping 的回应都没有），说明连接已经断了但系统还没发现：断开重连。
+/// 不然网络、代理悄悄断掉时会一直往断了的连接里发，手机上的状态停在旧的。
+const SILENCE: Duration = Duration::from_secs(60);
 /// 重连的等待：从 2 秒开始，每次翻倍，最多 1 分钟。
 const BACKOFF_MIN: Duration = Duration::from_secs(2);
 const BACKOFF_MAX: Duration = Duration::from_secs(60);
@@ -81,7 +84,8 @@ fn session(link: &Link) -> Result<()> {
     let (tx, rx) = mpsc::channel::<String>();
     link.shared().out = Some(tx);
     link.set_status(Status::Online);
-    let mut last_sent = Instant::now();
+    let mut last_ping = Instant::now();
+    let mut last_heard = Instant::now();
     let mut last_active = Instant::now() - BUSY_FOR;
     loop {
         let wanted = if last_active.elapsed() < BUSY_FOR { POLL_BUSY } else { POLL_IDLE };
@@ -89,7 +93,11 @@ fn session(link: &Link) -> Result<()> {
             poll = wanted;
             set_read_timeout(&socket, Some(poll))?;
         }
-        match socket.read() {
+        let read = socket.read();
+        if read.is_ok() {
+            last_heard = Instant::now();
+        }
+        match read {
             Ok(Message::Text(text)) => {
                 last_active = Instant::now();
                 if let Ok(frame) = serde_json::from_str::<Frame>(&text) {
@@ -118,12 +126,14 @@ fn session(link: &Link) -> Result<()> {
         }
         while let Ok(frame) = rx.try_recv() {
             socket.send(Message::text(frame))?;
-            last_sent = Instant::now();
-            last_active = last_sent;
+            last_active = Instant::now();
         }
-        if last_sent.elapsed() > PING_EVERY {
+        if last_heard.elapsed() > SILENCE {
+            bail!("no reply from the server for {}s", SILENCE.as_secs());
+        }
+        if last_ping.elapsed() > PING_EVERY {
             socket.send(Message::text(r#"{"type":"ping"}"#))?;
-            last_sent = Instant::now();
+            last_ping = Instant::now();
         }
     }
 }
@@ -190,6 +200,8 @@ fn handle(link: &Link, device: &str, frame: Frame, socket: &mut Socket) -> Resul
         Frame::Message { id, from, body } => {
             // 解不开的（不认识的设备、坏了的消息）也确认掉，不然服务器一直补发。
             if let Some(plaintext) = link.open_from(&from, &id, &body) {
+                // 手机发来了消息，它当然在线：漏掉了"上线"的通知也照样给它推最新的总览和事件。
+                link.shared().online.insert(from.clone());
                 if let Some(message) = desk::decode(&plaintext) {
                     on_phone_message(link, &from, message);
                 } else if let Some(request) = crate::localhost::decode(&plaintext) {

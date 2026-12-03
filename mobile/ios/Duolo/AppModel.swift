@@ -68,6 +68,8 @@ final class AppModel {
     private var engine: SyncEngine?
     private var listener: Task<Void, Never>?
     private let network = NWPathMonitor()
+    /// 上次的网络接口：变了说明换了网络。
+    @ObservationIgnored private var interfaces: String?
 
     init() {
         store = Self.openStore()
@@ -79,13 +81,23 @@ final class AppModel {
         Self.watch(network, self)
     }
 
-    /// 网络恢复时马上重连。回调在后台线程，所以在不带主线程隔离的地方建（理由同 `VoiceInput.allowed`）。
+    /// 网络恢复时马上要最新的，换了网络时断开重连。回调在后台线程，所以在不带主线程隔离的地方建（理由同 `VoiceInput.allowed`）。
     private nonisolated static func watch(_ monitor: NWPathMonitor, _ model: AppModel) {
         monitor.pathUpdateHandler = { [weak model] path in
             guard path.status == .satisfied else { return }
-            Task { @MainActor in await model?.engine?.refresh() }
+            let interfaces = path.availableInterfaces.map(\.name).joined(separator: ",")
+            Task { @MainActor in await model?.networkChanged(interfaces) }
         }
         monitor.start(queue: .global(qos: .utility))
+    }
+
+    private func networkChanged(_ now: String) async {
+        defer { interfaces = now }
+        if let interfaces, interfaces != now {
+            await engine?.reconnect()
+        } else {
+            await engine?.refresh()
+        }
     }
 
     /// 打开数据库。坏了就挪到一边重新建：里面只是缓存，配对信息丢了重新扫码即可，不能让应用打不开。

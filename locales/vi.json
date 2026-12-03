@@ -409,6 +409,7 @@
   "mobile.notDelivered": "Chưa gửi được",
   "mobile.retry": "Thử lại",
   "mobile.banner.offline": "Máy tính đang ngoại tuyến. Tin nhắn sẽ được gửi khi máy trở lại.",
+  "mobile.banner.connecting": "Đang cập nhật…",
   "mobile.banner.network": "Không có kết nối. Đang kết nối lại…",
   "mobile.banner.unlinked": "Điện thoại này đã bị ngắt. Quét lại mã để kết nối.",
   "mobile.new.prompt": "Cần làm gì?",

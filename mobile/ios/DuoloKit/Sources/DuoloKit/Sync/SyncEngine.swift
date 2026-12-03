@@ -27,8 +27,9 @@ public actor SyncEngine {
     }
 
     public struct Timing: Sendable {
-        public var ping: Duration = .seconds(25)
-        public var silence: Duration = .seconds(60)
+        /// 心跳间隔，和多久没收到任何消息就算断了：网络悄悄断掉时（换网络、进电梯）半分钟左右发现，不让列表停在旧状态。
+        public var ping: Duration = .seconds(15)
+        public var silence: Duration = .seconds(35)
         public var reply: Duration = .seconds(15)
         public var backoff: @Sendable (Int) -> Duration = { Backoff.jittered($0) }
 
@@ -99,6 +100,12 @@ public actor SyncEngine {
     public func nudge() {
         attempt = 0
         sleeper?.cancel()
+    }
+
+    /// 换了网络（Wi-Fi 和蜂窝网络之间）：旧连接多半已经不通但系统还没发现，断开马上重连。
+    public func reconnect() {
+        attempt = 0
+        if let connection { connection.close() } else { sleeper?.cancel() }
     }
 
     public func changes() -> AsyncStream<Change> {

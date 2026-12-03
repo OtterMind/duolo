@@ -409,6 +409,7 @@
   "mobile.notDelivered": "Не доставлено",
   "mobile.retry": "Повторить",
   "mobile.banner.offline": "Компьютер не в сети. Сообщения будут доставлены, когда он вернётся.",
+  "mobile.banner.connecting": "Обновление…",
   "mobile.banner.network": "Нет соединения. Переподключение…",
   "mobile.banner.unlinked": "Телефон был отключён. Отсканируйте код ещё раз, чтобы подключить его.",
   "mobile.new.prompt": "Что нужно сделать?",

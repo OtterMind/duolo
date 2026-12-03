@@ -431,6 +431,15 @@ class SyncTest {
     }
 
     @Test
+    fun reconnectsRightAwayWhenTheNetworkChanges() = test {
+        val rig = Rig(SyncEngine.Timing(backoff = { 5L }))
+        rig.online()
+        rig.engine.reconnect()
+        until("reconnect") { rig.relay.opens.get() >= 2 }
+        rig.engine.stop()
+    }
+
+    @Test
     fun dataSurvivesARestart() = test {
         val file = File.createTempFile("duolo", ".sqlite")
         val db = JdbcDb(file.path)

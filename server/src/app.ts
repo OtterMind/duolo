@@ -81,7 +81,7 @@ export async function buildApp({
     };
   const app = Fastify({ logger, bodyLimit: 1024 * 1024, trustProxy: config.trustProxy });
   const store = new Store(pool);
-  const hub = new Hub(store, config.maxMessageBytes, bus);
+  const hub = new Hub(store, config.maxMessageBytes, bus, config.heartbeatMs);
   const pushLimit = new RateLimiter(PUSH_LIMIT, PUSH_WINDOW_MS);
   const anonymousLimit = new RateLimiter(ANONYMOUS_LIMIT, ANONYMOUS_WINDOW_MS);
   const claimLimit = new RateLimiter(CLAIM_LIMIT, CLAIM_WINDOW_MS);

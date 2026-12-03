@@ -156,6 +156,8 @@ interface Connection {
   backlog: Set<string>;
   /** 上一批补发是满的：信箱里可能还有，确认完再取。 */
   more: boolean;
+  /** 上次检查以来收到过回应（pong 或消息）。 */
+  alive: boolean;
 }
 
 export class Hub {
@@ -163,14 +165,32 @@ export class Hub {
   private readonly sockets = new Map<string, Connection>();
   /** 连在别的实例上的设备（从那边转告的在线状态来）。 */
   private readonly elsewhere = new Set<string>();
+  private readonly heartbeat: NodeJS.Timeout;
 
+  /** `heartbeatMs`：每隔这么久 ping 一次每条连接，上一次的也没回应的断掉。网络悄悄断了的设备
+   * （换了网络、代理断开）不然要等系统超时才算离线，期间它的"在线"是假的，发给它的都丢了。 */
   constructor(
     private readonly store: Store,
     private readonly maxMessageBytes: number,
     private readonly bus?: Bus,
+    heartbeatMs = 30_000,
   ) {
     bus?.subscribe((event) => void this.onBus(event).catch((err) => console.error("[relay]", err)));
     bus?.onListening(() => bus.publish({ kind: "rollcall" }));
+    this.heartbeat = setInterval(() => this.sweep(), heartbeatMs);
+    this.heartbeat.unref();
+  }
+
+  /** 没回应的连接断掉（关闭时照常广播离线），其余的再 ping 一次。 */
+  private sweep() {
+    for (const conn of this.sockets.values()) {
+      if (!conn.alive) {
+        conn.socket.terminate();
+        continue;
+      }
+      conn.alive = false;
+      conn.socket.ping();
+    }
   }
 
   isOnline(deviceId: string) {
@@ -184,12 +204,16 @@ export class Hub {
   /** 设备连上来了（身份已经验证过）。`early` 是验证身份期间已经收到的消息，按顺序先处理。 */
   async connect(socket: WebSocket, device: Device, early: RawData[] = []) {
     this.sockets.get(device.id)?.socket.close(4000, "replaced");
-    const conn: Connection = { socket, device, backlog: new Set(), more: false };
+    const conn: Connection = { socket, device, backlog: new Set(), more: false, alive: true };
+    socket.on("pong", () => (conn.alive = true));
     this.sockets.set(device.id, conn);
     // 同一台设备连在别的实例上的旧连接也断开。
     this.bus?.publish({ kind: "disconnect", device: device.id, code: 4000, reason: "replaced" });
     // 先挂上处理函数：客户端连上就发的消息不能丢。
-    const handle = (data: RawData) => void this.onMessage(device, data.toString()).catch((err) => this.fail(socket, err));
+    const handle = (data: RawData) => {
+      conn.alive = true;
+      void this.onMessage(device, data.toString()).catch((err) => this.fail(socket, err));
+    };
     socket.on("message", handle);
     for (const data of early) handle(data);
     socket.on("close", () => {
@@ -332,6 +356,7 @@ export class Hub {
   }
 
   close() {
+    clearInterval(this.heartbeat);
     for (const { socket } of this.sockets.values()) socket.close(1001, "server shutting down");
     this.sockets.clear();
   }

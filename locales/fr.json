@@ -409,6 +409,7 @@
   "mobile.notDelivered": "Non remis",
   "mobile.retry": "Réessayer",
   "mobile.banner.offline": "Votre ordinateur est hors ligne. Les messages seront remis à son retour.",
+  "mobile.banner.connecting": "Mise à jour…",
   "mobile.banner.network": "Pas de connexion. Reconnexion…",
   "mobile.banner.unlinked": "Ce téléphone a été déconnecté. Scannez à nouveau le code pour le reconnecter.",
   "mobile.new.prompt": "Que faut-il faire ?",

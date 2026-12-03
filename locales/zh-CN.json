@@ -409,6 +409,7 @@
   "mobile.notDelivered": "没有送达",
   "mobile.retry": "重试",
   "mobile.banner.offline": "电脑离线，消息会在它上线后送达。",
+  "mobile.banner.connecting": "正在更新…",
   "mobile.banner.network": "没有网络，正在重新连接…",
   "mobile.banner.unlinked": "这台手机已断开，重新扫码即可连接。",
   "mobile.new.prompt": "要做什么？",

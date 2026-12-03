@@ -334,7 +334,9 @@ struct LinkNotice: View {
     private var text: String? {
         let t = model.t
         switch model.link {
-        case .connected(true), .connecting: return nil
+        case .connected(true): return nil
+        // 连上之前列表是上次存下的：连得慢时说一声，别当成最新的。
+        case .connecting: return settled ? t("mobile.banner.connecting") : nil
         case .connected(false): return t(answering ? "error.computerOffline" : "mobile.banner.offline")
         case .waiting: return settled ? t("mobile.banner.network") : nil
         case .unlinked: return t("mobile.banner.unlinked")
@@ -350,7 +352,7 @@ struct LinkNotice: View {
         }
         .task(id: model.link) {
             settled = false
-            try? await Task.sleep(for: .seconds(3))
+            try? await Task.sleep(for: .seconds(model.link == .connecting ? 1 : 3))
             if !Task.isCancelled { settled = true }
         }
     }

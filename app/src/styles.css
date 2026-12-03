@@ -12,12 +12,13 @@
   --muted: #a3a3a3;
   --dim: #767676;
   --faint: #555555;
-  --need: #e0a84a;
-  --danger: #e0716c;
+  /* 琥珀和红参照 GitHub（Primer 深色）：attention、danger，和状态图标同一组。 */
+  --need: #d29922;
+  --danger: #f85149;
   --ins: #8fc286;
   --focus: #6e9bf5;
   --claude: #d97757;
-  --del: #e0716c;
+  --del: #f85149;
   --radius: 8px;
   /* Roboto 没有的字（中日韩等）落到各系统自己的字体。 */
   --sans: "Roboto Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans", "Apple SD Gothic Neo",
@@ -191,25 +192,25 @@ body.is-resizing * {
   gap: 8px;
   padding: 7px 10px;
   border-radius: 8px;
-  background: rgba(229, 163, 58, 0.08);
-  border: 1px solid rgba(229, 163, 58, 0.22);
-  color: #f0cf98;
+  background: rgba(210, 153, 34, 0.08);
+  border: 1px solid rgba(210, 153, 34, 0.22);
+  color: #e3b341;
   font-size: 12.5px;
   text-align: left;
 }
 .attention:hover {
-  background: rgba(229, 163, 58, 0.13);
+  background: rgba(210, 153, 34, 0.13);
 }
 .attention kbd {
-  color: #c79a52;
-  border-color: rgba(229, 163, 58, 0.3);
+  color: #bb8009;
+  border-color: rgba(210, 153, 34, 0.3);
 }
 .attention-dot {
   width: 7px;
   height: 7px;
   border-radius: 50%;
   background: var(--need);
-  box-shadow: 0 0 0 3px rgba(229, 163, 58, 0.2);
+  box-shadow: 0 0 0 3px rgba(210, 153, 34, 0.2);
 }
 .folded-counts {
   display: inline-flex;
@@ -445,10 +446,10 @@ body.is-resizing * {
   color: var(--dim);
 }
 .task-state.tone-wait {
-  color: #d29922;
+  color: var(--need);
 }
 .task-state.tone-bad {
-  color: #f85149;
+  color: var(--danger);
 }
 .task-state.tone-write {
   color: #4493f8;
@@ -517,10 +518,10 @@ body.is-resizing * {
   --tone: #656c76;
 }
 .state-badge.tone-wait {
-  --tone: #d29922;
+  --tone: var(--need);
 }
 .state-badge.tone-bad {
-  --tone: #f85149;
+  --tone: var(--danger);
 }
 .state-badge.tone-write {
   --tone: #4493f8;
@@ -845,8 +846,8 @@ body.is-resizing * {
   border-top: 1px solid var(--line-strong);
 }
 .usage-problem {
-  color: #f0cf98;
-  background: rgba(229, 163, 58, 0.08);
+  color: #e3b341;
+  background: rgba(210, 153, 34, 0.08);
 }
 .usage-other {
   display: flex;
@@ -1188,8 +1189,8 @@ body.is-resizing * {
   gap: 8px;
   padding: 8px 10px;
   border-radius: 7px;
-  background: rgba(229, 163, 58, 0.08);
-  color: #f0cf98;
+  background: rgba(210, 153, 34, 0.08);
+  color: #e3b341;
   font-size: 12px;
   line-height: 1.5;
 }
@@ -1797,10 +1798,10 @@ body.is-dragging-pane * {
   flex-direction: column;
   align-items: stretch;
   gap: 8px;
-  box-shadow: inset 0 0 0 1px rgba(224, 113, 108, 0.45);
+  box-shadow: inset 0 0 0 1px rgba(248, 81, 73, 0.45);
 }
 .voice-bar.is-warn {
-  box-shadow: inset 0 0 0 1px rgba(229, 163, 58, 0.35);
+  box-shadow: inset 0 0 0 1px rgba(210, 153, 34, 0.35);
   color: var(--text);
 }
 .voice-warn-icon {
@@ -1823,7 +1824,7 @@ body.is-dragging-pane * {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  color: #f0b8b4;
+  color: #ffa198;
   font-family: var(--sans);
 }
 .voice-controls {
@@ -2552,8 +2553,8 @@ body.is-dragging-pane * {
   padding: 0 14px 8px;
 }
 .chip.is-warn {
-  color: #f0cf98;
-  border-color: rgba(229, 163, 58, 0.4);
+  color: #e3b341;
+  border-color: rgba(210, 153, 34, 0.4);
 }
 .branch-chip.is-auto {
   color: var(--dim);
@@ -3516,7 +3517,7 @@ body.is-dragging-pane * {
 .db-conn strong { max-width: 100%; font-weight: 500; font-size: 13px; }
 .db-conn small { max-width: 100%; font-size: 11.5px; color: var(--dim); }
 .db-conn.db-new { flex-direction: row; align-items: center; gap: 6px; margin-top: 4px; font-size: 12.5px; color: var(--dim); }
-.db-error { margin: 0; padding: 8px 10px; border-radius: 7px; color: var(--danger); background: rgba(224, 113, 108, 0.1); border: 1px solid rgba(224, 113, 108, 0.3); overflow-wrap: anywhere; white-space: pre-wrap; font-size: 12.5px; }
+.db-error { margin: 0; padding: 8px 10px; border-radius: 7px; color: var(--danger); background: rgba(248, 81, 73, 0.1); border: 1px solid rgba(248, 81, 73, 0.3); overflow-wrap: anywhere; white-space: pre-wrap; font-size: 12.5px; }
 .db-empty { display: grid; place-items: center; flex: 1; min-height: 120px; color: var(--dim); font-size: 12.5px; border: 1px dashed var(--line); border-radius: 8px; }
 
 /* 添加连接：一列表单，主机和端口、库名和用户名各占一行。 */

@@ -150,7 +150,8 @@ fun FindingsSection(task: TaskOverview, review: ReviewOverview) {
     val model = LocalModel.current
     val t = model.t
     val reviewer = review.reviewer?.let { kind -> model.overview?.agents?.firstOrNull { it.kind == kind } } ?: task.reviewer
-    val todo = review.findings.filter { it.open && it.fixed == null }
+    // 你说还是要改的那条电脑已经交回去了，不再发。
+    val todo = review.findings.filter { it.open && it.fixed == null && it.decision != "must_fix" }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         HorizontalDivider(color = palette.line)
         Row(Modifier.padding(top = 4.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {

@@ -133,7 +133,8 @@ struct FindingsSection: View {
 
     var body: some View {
         let t = model.t
-        let todo = review.findings.filter { $0.open && $0.fixed == nil }
+        // 你说还是要改的那条电脑已经交回去了，不再发。
+        let todo = review.findings.filter { $0.open && $0.fixed == nil && $0.decision != "must_fix" }
         VStack(alignment: .leading, spacing: 12) {
             Palette.line.frame(height: 1)
             HStack(spacing: 8) {

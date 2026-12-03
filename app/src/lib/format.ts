@@ -52,6 +52,8 @@ export interface ReviewState {
 
 /** 等写代码的 Agent 处理的：没回应过（包括你说还是要改的）。 */
 export const unanswered = (f: Finding) => f.open && !f.reply;
+/** 还要交给写代码的 Agent 的：没回应过，也不是你说还是要改、已经交回去的那条。 */
+export const toSend = (f: Finding) => unanswered(f) && f.decision !== "must_fix";
 /** 等你决定的：它说不改，你还没表态。 */
 export const awaitingYou = (f: Finding) => f.open && !!f.reply && !f.reply.fixed;
 

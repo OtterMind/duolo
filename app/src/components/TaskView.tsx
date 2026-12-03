@@ -36,7 +36,7 @@ import {
   type Task,
 } from "../lib/api";
 import type { AgentOption } from "../lib/agents";
-import { awaitingYou, elapsed, isLive, unanswered, writerOf } from "../lib/format";
+import { awaitingYou, elapsed, isLive, toSend, writerOf } from "../lib/format";
 import * as terminals from "../lib/terminals";
 import type { Voice, VoiceTarget } from "../lib/voice";
 import { ChangesPanel } from "./ChangesPanel";
@@ -125,7 +125,7 @@ export function TaskView(props: Props) {
     const review = task.review;
     if (!review) return;
     const agent = review.reviewer?.name ?? task.reviewer.name;
-    const todo = review.findings.filter(unanswered);
+    const todo = review.findings.filter(toSend);
     const text =
       todo.length > 0
         ? `${t("review.handoffItems", { agent })}\n\n${todo.map(findingLine).join("\n")}`
@@ -552,7 +552,7 @@ function ReviewPanel({
   const [picking, setPicking] = useState(false);
   const [showEarlier, setShowEarlier] = useState(false);
   const review = task.review;
-  const todo = review?.findings.filter(unanswered).length ?? 0;
+  const todo = review?.findings.filter(toSend).length ?? 0;
   // 没有逐条问题（结论没照格式写）时整段交回；都处理了就不用再交。
   const canSend = !!review?.ok && (review.findings.length === 0 || todo > 0);
   const anyFixed = !!review?.findings.some((f) => f.reply?.fixed);

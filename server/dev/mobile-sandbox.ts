@@ -157,9 +157,52 @@ interface Task {
   updatedAt: number;
   prompt?: { seq: number; question: string; detail: string; options: string[] };
   reviewingSince?: number;
-  review?: { finishedAt: number; ok: boolean; verdict: string; issues: number; summary: string; output: string };
+  review?: {
+    finishedAt: number;
+    ok: boolean;
+    verdict: string;
+    issues: number;
+    summary: string;
+    output: string;
+    round?: number;
+    reviewer?: string;
+    reason?: string;
+    findings?: Finding[];
+  };
   diff?: { files: number; insertions: number; deletions: number };
   events: Event[];
+}
+
+interface Finding {
+  id: number;
+  severity: string;
+  location: string | null;
+  text: string;
+  fixed: boolean | null;
+  note: string;
+  decision: string | null;
+  open: boolean;
+}
+
+/** 调度 bot 拆出来的方案，和 wire.rs 的 PlanOverview 一样；Agent 存种类，发出去时换成 AgentOption。 */
+interface PlanItem {
+  title: string;
+  project: string | null;
+  task: number | null;
+  writer: string;
+  reviewer: string;
+  review: boolean;
+  files: string[];
+  created: number | null;
+}
+interface Plan {
+  id: number;
+  title: string;
+  createdAt: number;
+  items: PlanItem[];
+  agreement: string | null;
+  conflicts: string[];
+  status: string;
 }
 
 const NAMES: Record<string, string> = { claude: "Claude", codex: "Codex" };
@@ -188,6 +231,9 @@ function stateOf(t: Task): string {
 }
 const minute = 60_000;
 const tasks: Task[] = [];
+const plans: Plan[] = [];
+/** 调度 bot 的任务；手机发 open_bot 前没有。 */
+let bot: Task | null = null;
 let rev = Date.now();
 let nextId = 1;
 
@@ -269,6 +315,36 @@ function seed() {
   say(search, "agent", "Matching words are highlighted.", now - 20 * minute);
   status(search, "idle", now - 20 * minute);
 
+  // 第二轮审阅：一条改了、一条它说不改等你决定、一条你已经同意不改。
+  deps.review = {
+    ...deps.review!,
+    round: 2,
+    reviewer: "claude",
+    reason: "touches the build",
+    findings: [
+      { id: 1, severity: "critical", location: ".github/workflows/ci.yml:12", text: "CI still uses Node 18; the new Vite needs 20.19 or later.", fixed: true, note: "Bumped to Node 22", decision: null, open: false },
+      { id: 2, severity: "suggestion", location: "pnpm-lock.yaml", text: "Two copies of esbuild get installed.", fixed: false, note: "Comes from storybook; goes away when it upgrades next month", decision: null, open: true },
+      { id: 3, severity: "style", location: null, text: "Sort the dependencies alphabetically.", fixed: false, note: "", decision: "accepted", open: false },
+    ],
+  };
+
+  openBot();
+  say(bot!, "user", "Add an order export API and document it in the README", now - 3 * minute);
+  say(bot!, "agent", "Split into 2 tasks. The README waits for the API's parameters.", now - 2 * minute);
+  status(bot!, "idle", now - 2 * minute);
+  plans.push({
+    id: 1,
+    title: "Order export",
+    createdAt: now - 2 * minute,
+    items: [
+      { title: "Export API", project: "shop", task: null, writer: "claude", reviewer: "codex", review: true, files: ["src/orders/export.ts", "src/api.ts"], created: null },
+      { title: "Document the export in the README", project: "docs", task: null, writer: "codex", reviewer: "claude", review: false, files: ["README.md"], created: null },
+    ],
+    agreement: "GET /orders/export?format=csv&from=&to=",
+    conflicts: ["Both change src/api.ts; the one merged later resolves it"],
+    status: "proposed",
+  });
+
   const tracking = addTask("shop", "Remove old tracking events", "chore/tracking", 30 * 60 * minute);
   say(tracking, "agent", "Removed the events nobody reports any more.", now - 29 * 60 * minute);
   status(tracking, "exited", now - 29 * 60 * minute);
@@ -281,6 +357,23 @@ function finishReview(task: Task, verdict: string, summary: string, output: stri
   task.reviewingSince = undefined;
   task.review = { finishedAt: at, ok: true, verdict, issues, summary, output };
   record(task, "review_finished", { ok: true, verdict, issues, summary }, at);
+}
+
+function openBot(): Task {
+  if (!bot) {
+    bot = addTask("dispatch", "Dispatch", "", 0);
+    status(bot, "idle");
+  }
+  return bot;
+}
+
+function approvePlan(plan: Plan) {
+  plan.status = "approved";
+  for (const item of plan.items) {
+    const task = addTask(item.project ?? "shop", item.title, `duolo/${nextId}`, 0, item.writer, item.reviewer);
+    item.created = task.id;
+    update(task, () => (record(task, "task_created", { title: task.title, branch: task.branch }), status(task, "running"), tool(task, "Read", "README.md")));
+  }
 }
 
 const agent = (kind: string) => ({ kind, name: NAMES[kind] ?? kind, ...(colorOf(kind) ? { color: colorOf(kind) } : {}) });
@@ -303,6 +396,8 @@ function overview() {
     agents: Object.keys(NAMES).map(agent),
     writer: "claude",
     reviewer: "codex",
+    ...(bot ? { bot: bot.id } : {}),
+    plans: plans.map((p) => ({ ...p, items: p.items.map((i) => ({ ...i, writer: agent(i.writer), reviewer: agent(i.reviewer) })) })),
   };
 }
 
@@ -354,6 +449,20 @@ function execute(command: Record<string, unknown>): { ok: boolean; task?: number
     later(6000, () => update(task, () => (say(task, "agent", "Done. Have a look."), status(task, "idle"))));
     return { ok: true, task: task.id };
   }
+  if (command.type === "open_bot") {
+    const had = bot != null;
+    const task = openBot();
+    if (!had) broadcast(overview());
+    return { ok: true, task: task.id };
+  }
+  if (command.type === "approve_plan" || command.type === "discard_plan") {
+    const plan = plans.find((p) => p.id === command.plan);
+    if (!plan || plan.status !== "proposed") return { ok: false, error: "internal" };
+    if (command.type === "approve_plan") approvePlan(plan);
+    else plan.status = "discarded";
+    broadcast(overview());
+    return { ok: true };
+  }
   const task = tasks.find((t) => t.id === command.task);
   if (!task) return { ok: false, error: "taskNotFound" };
   switch (command.type) {
@@ -379,6 +488,24 @@ function execute(command: Record<string, unknown>): { ok: boolean; task?: number
       update(task, () => ((task.reviewingSince = Date.now()), record(task, "review_started", { reviewer: task.reviewer })));
       later(5000, () => update(task, () => finishReview(task, "pass", "No issues found", "[PASS] No issues found")));
       return { ok: true };
+    case "decide_finding": {
+      const finding = task.review?.findings?.find((f) => f.id === command.item);
+      if (!finding) return { ok: false, error: "internal" };
+      finding.decision = String(command.decision);
+      finding.open = finding.decision === "must_fix";
+      if (finding.decision === "must_fix") {
+        // 交回给写代码的 Agent，它改完再回应。
+        finding.fixed = null;
+        update(task, () => (say(task, "user", `Please fix item ${finding.id} after all: ${finding.text}`), status(task, "running")));
+        later(5000, () => {
+          finding.fixed = true;
+          finding.open = false;
+          finding.note = "Fixed";
+          update(task, () => (say(task, "agent", `Fixed item ${finding.id}.`), status(task, "idle")));
+        });
+      } else broadcast(overview());
+      return { ok: true };
+    }
     case "close_task":
       update(task, () => record(task, "task_closed"));
       tasks.splice(tasks.indexOf(task), 1);

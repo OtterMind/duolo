@@ -1166,7 +1166,6 @@
   "bot.historyEmpty": "Запросов пока нет",
   "bot.waiting": "#{id} ждёт вас",
   "bot.openTask": "Открыть задачу",
-  "plan.title": "Запрос: {title}",
   "plan.count": "Задач: {n}",
   "plan.parallel": "можно параллельно",
   "plan.statusProposed": "Ждёт одобрения",

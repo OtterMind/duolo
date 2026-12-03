@@ -376,15 +376,38 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         get() = overview?.plans.orEmpty().count { it.status == "proposed" } +
             rows.count { r -> r.state == TaskRow.State.NeedsYou || r.task.review?.findings.orEmpty().any { it.awaitsYou } }
 
-    /** 和 bot 的对话里显示的方案：等批准的，和最近一份定下来的。 */
+    /** bot 的方案，按提出的先后；在对话里按时间插进去。 */
     val botPlans: List<PlanOverview>
+        get() = overview?.plans.orEmpty()
+
+    /** 你所有项目里的任务（不含 bot 自己），方案的进度按它们算。 */
+    val botTasks: List<TaskOverview>
+        get() = rows.map { it.task }
+
+    /** bot 对话页顶部的第二行：等你拍板的、在跑的；都没有时是管着几个项目。 */
+    val botStatus: String
         get() {
-            val plans = overview?.plans.orEmpty()
-            val decided = plans.lastOrNull { it.status != "proposed" }
-            return plans.filter { it.status == "proposed" || it.id == decided?.id }
+            val decide = botDecide
+            val running = rows.count { it.state == TaskRow.State.Writing || it.state == TaskRow.State.Reviewing }
+            val parts = listOfNotNull(
+                decide.takeIf { it > 0 }?.let { t("bot.metaDecide", "n" to it) },
+                running.takeIf { it > 0 }?.let { t("bot.metaRunning", "n" to it) },
+            )
+            return parts.ifEmpty { listOf(t("bot.projects", "n" to (overview?.projects?.size ?: 0))) }.joinToString(" · ")
         }
 
-    fun title(task: TaskOverview): String = if (task.untitled) t("task.untitled") else task.title
+    /** 方案派出去、在等你选的任务：在和 bot 的对话里直接回答。 */
+    val botWaiting: List<TaskOverview>
+        get() {
+            val dispatched = botPlans.flatMap { p -> p.items.mapNotNull { it.created } }.toSet()
+            return rows.filter { it.state == TaskRow.State.NeedsYou && it.task.prompt != null && it.id in dispatched }.map { it.task }
+        }
+
+    fun title(task: TaskOverview): String = when {
+        task.id == overview?.bot -> t("bot.name")
+        task.untitled -> t("task.untitled")
+        else -> task.title
+    }
 
     fun agentName(kind: String): String =
         overview?.agents?.firstOrNull { it.kind == kind }?.name ?: kind.replaceFirstChar { it.uppercase() }

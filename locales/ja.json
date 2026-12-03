@@ -1166,7 +1166,6 @@
   "bot.historyEmpty": "まだ依頼はありません",
   "bot.waiting": "#{id} があなたを待っています",
   "bot.openTask": "タスクを開く",
-  "plan.title": "依頼：{title}",
   "plan.count": "{n} 件のタスク",
   "plan.parallel": "並行実行可",
   "plan.statusProposed": "承認待ち",

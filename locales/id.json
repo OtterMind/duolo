@@ -1166,7 +1166,6 @@
   "bot.historyEmpty": "Belum ada permintaan",
   "bot.waiting": "#{id} menunggu Anda",
   "bot.openTask": "Buka tugas",
-  "plan.title": "Permintaan: {title}",
   "plan.count": "{n} tugas",
   "plan.parallel": "bisa paralel",
   "plan.statusProposed": "Menunggu persetujuan",

@@ -1166,7 +1166,6 @@
   "bot.historyEmpty": "Noch keine Anfragen",
   "bot.waiting": "#{id} wartet auf dich",
   "bot.openTask": "Aufgabe öffnen",
-  "plan.title": "Anliegen: {title}",
   "plan.count": "{n} Aufgaben",
   "plan.parallel": "parallel möglich",
   "plan.statusProposed": "Wartet auf Freigabe",

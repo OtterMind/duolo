@@ -85,6 +85,7 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.layout.Layout
 import io.duolo.app.core.LocalhostTarget
+import io.duolo.app.core.PlanOverview
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -96,6 +97,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.material3.Text
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.withFrameNanos
 
 @Composable
 fun TaskScreen(id: Long, back: () -> Unit, openLocalhost: (LocalhostTarget) -> Unit = {}) {
@@ -107,6 +109,10 @@ fun TaskScreen(id: Long, back: () -> Unit, openLocalhost: (LocalhostTarget) -> U
     var steps by rememberSaveable { mutableStateOf(false) }
     var confirmClose by rememberSaveable { mutableStateOf(false) }
     var pickLocalhost by rememberSaveable { mutableStateOf(false) }
+    // Duolo Bot：需求记录，和要跳到的方案。
+    val bot = id == model.overview?.bot
+    var history by rememberSaveable { mutableStateOf(false) }
+    var jumpTo by remember { mutableStateOf<Long?>(null) }
     // 自己发了几句：每发一句对话都回到底部。
     var sends by remember { mutableIntStateOf(0) }
 
@@ -116,13 +122,23 @@ fun TaskScreen(id: Long, back: () -> Unit, openLocalhost: (LocalhostTarget) -> U
     }
 
     Column(Modifier.fillMaxSize().background(palette.bg).statusBarsPadding().imePadding()) {
-        TaskHeader(row, back, showSteps = { steps = true }, close = { confirmClose = true }, pickLocalhost = { pickLocalhost = true })
+        TaskHeader(
+            row, back, showSteps = { steps = true }, close = { confirmClose = true }, pickLocalhost = { pickLocalhost = true },
+            history = if (bot) ({ history = true }) else null,
+        )
         if (row == null) {
             Box(Modifier.fillMaxSize(), Alignment.Center) { Label(t("error.taskNotFound"), color = palette.muted) }
         } else {
             // 对话里的 http://localhost:端口 在应用里经电脑打开。
             CompositionLocalProvider(LocalOpenLocalhost provides openLocalhost) {
-                Conversation(row, timeline, sends, Modifier.weight(1f)) { steps = true }
+                val say: (String) -> Unit = {
+                    sends++
+                    model.submit(Command.SendMessage(id, it))
+                }
+                Conversation(
+                    row, timeline, sends, Modifier.weight(1f),
+                    bot = if (bot) BotChat(say, prefill = { draft = it }, jumpTo = jumpTo, jumped = { jumpTo = null }) else null,
+                ) { steps = true }
             }
             LinkNotice(answering = row.state == TaskRow.State.NeedsYou)
             val prompt = row.task.prompt
@@ -141,7 +157,10 @@ fun TaskScreen(id: Long, back: () -> Unit, openLocalhost: (LocalhostTarget) -> U
                         }
                     }
                     Activity(row, timeline) { steps = true }
-                    Composer(draft, { draft = it }, Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp)) {
+                    Composer(
+                        draft, { draft = it }, Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp),
+                        placeholder = if (bot) t("bot.placeholder") else t("mobile.composer"),
+                    ) {
                         sends++
                         model.submit(Command.SendMessage(id, it))
                     }
@@ -150,6 +169,10 @@ fun TaskScreen(id: Long, back: () -> Unit, openLocalhost: (LocalhostTarget) -> U
         }
     }
     if (steps) StepsSheet(row?.task, timeline) { steps = false }
+    if (history) BotHistorySheet(jump = {
+        history = false
+        jumpTo = it
+    }) { history = false }
     if (pickLocalhost) {
         // 对话里出现过的本机地址，新的在前。
         val links = remember(timeline) {
@@ -183,17 +206,29 @@ fun TaskScreen(id: Long, back: () -> Unit, openLocalhost: (LocalhostTarget) -> U
 }
 
 @Composable
-private fun TaskHeader(row: TaskRow?, back: () -> Unit, showSteps: () -> Unit, close: () -> Unit, pickLocalhost: () -> Unit) {
+private fun TaskHeader(
+    row: TaskRow?, back: () -> Unit, showSteps: () -> Unit, close: () -> Unit, pickLocalhost: () -> Unit, history: (() -> Unit)? = null,
+) {
     val model = LocalModel.current
     val t = model.t
     val context = LocalContext.current
     var menu by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton(R.drawable.ic_chevron_left, t("mobile.back"), onClick = back)
-        Label(
-            row?.let { model.title(it.task) }.orEmpty(), Modifier.weight(1f).semantics { heading() }, weight = FontWeight.SemiBold, maxLines = 1,
-            align = TextAlign.Center,
-        )
+        if (history != null) {
+            // Duolo Bot：标志、名字和它现在的状态，右边是需求记录。
+            DuoloMark(32.dp)
+            Column(Modifier.weight(1f).padding(start = 10.dp).semantics(mergeDescendants = true) { heading() }) {
+                Label(t("bot.name"), weight = FontWeight.SemiBold, maxLines = 1)
+                Label(model.botStatus, size = 12.sp, color = palette.muted, maxLines = 1)
+            }
+            IconButton(R.drawable.ic_clock, t("bot.history"), onClick = history)
+        } else {
+            Label(
+                row?.let { model.title(it.task) }.orEmpty(), Modifier.weight(1f).semantics { heading() }, weight = FontWeight.SemiBold, maxLines = 1,
+                align = TextAlign.Center,
+            )
+        }
         Box {
             IconButton(R.drawable.ic_kebab_horizontal, t("common.more"), enabled = row != null) { menu = true }
             DropdownMenu(menu, { menu = false }) {
@@ -220,8 +255,37 @@ private fun copy(context: Context, text: String) =
 /** 一次多显示多少段对话，更早的点了再加。和 iOS 一样。 */
 private const val PAGE = 60
 
+/** 和 Duolo Bot 对话时要的：替你说一句、把话填进输入框、需求记录里点了要跳到的方案。 */
+class BotChat(val say: (String) -> Unit, val prefill: (String) -> Unit, val jumpTo: Long?, val jumped: () -> Unit)
+
+/** 对话里的一段：说的话、工具、审阅，或者 bot 的一份方案。 */
+private sealed interface Entry {
+    val key: String
+
+    data class Said(val item: Timeline.Item) : Entry {
+        override val key get() = "seq:" + item.seq
+    }
+
+    data class Plan(val plan: PlanOverview) : Entry {
+        override val key get() = "plan:" + plan.id
+    }
+}
+
+/** 对话和方案按时间排在一起：方案在它提出之后的第一段之前。和电脑一样。 */
+private fun entries(timeline: Timeline, plans: List<PlanOverview>): List<Entry> {
+    val out = mutableListOf<Entry>()
+    var p = 0
+    for (item in timeline.items) {
+        val at = timeline.times[item.seq] ?: 0
+        while (p < plans.size && plans[p].createdAt < at) out += Entry.Plan(plans[p++])
+        out += Entry.Said(item)
+    }
+    while (p < plans.size) out += Entry.Plan(plans[p++])
+    return out
+}
+
 @Composable
-private fun Conversation(row: TaskRow, timeline: Timeline, sends: Int, modifier: Modifier, showSteps: () -> Unit) {
+private fun Conversation(row: TaskRow, timeline: Timeline, sends: Int, modifier: Modifier, bot: BotChat? = null, showSteps: () -> Unit) {
     val model = LocalModel.current
     val pending = model.pending(row.id)
     // 已经送到、电脑还没把它记进对话推回来的话：先照样显示，免得发完一闪不见。
@@ -229,14 +293,21 @@ private fun Conversation(row: TaskRow, timeline: Timeline, sends: Int, modifier:
     // 有逐条问题时按条显示，没有时显示整段结论。
     val findings = row.task.review?.takeIf { it.findings.isNotEmpty() && row.state != TaskRow.State.Reviewing }
     val review = model.opened?.takeIf { it.id == row.id }?.review?.takeIf { row.state is TaskRow.State.Issues && findings == null }
-    val plans = if (row.id == model.overview?.bot) model.botPlans else emptyList()
+    val plans = if (bot != null) model.botPlans.sortedBy { it.createdAt } else emptyList()
+    val all = entries(timeline, plans)
+    // 还没和 bot 说过话：显示它是谁、能做什么。
+    val welcome = bot != null && timeline.items.none { it is Timeline.Item.User || it is Timeline.Item.Agent } && pending.isEmpty() && sent.isEmpty()
+    val waiting = if (bot != null) model.botWaiting else emptyList()
+    // 最后一份等批准的方案下面给几句常用的改法。
+    val quick = plans.lastOrNull { it.status == "proposed" }?.id
     // 最近一次审阅的全文在下面，时间线里不重复。
     val expanded = if (review != null) timeline.items.lastOrNull { it is Timeline.Item.Review }?.seq else null
     var shown by rememberSaveable(row.id) { mutableIntStateOf(PAGE) }
-    val items = timeline.items.takeLast(shown)
-    val earlier = timeline.items.size > shown
+    val items = all.takeLast(shown)
+    val earlier = all.size > shown
     val list = rememberLazyListState()
-    val count = (if (earlier) 1 else 0) + items.size + (if (review != null || findings != null) 1 else 0) + plans.size + sent.size + pending.size
+    val count = (if (earlier) 1 else 0) + (if (welcome) 1 else 0) + items.size + (if (review != null || findings != null) 1 else 0) +
+        waiting.size + sent.size + pending.size
     // 有新内容就滚到底；往上翻着看的时候不动。自己发了话一定回到底部。
     LaunchedEffect(count, timeline.items.lastOrNull()?.seq) {
         val last = list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
@@ -245,6 +316,18 @@ private fun Conversation(row: TaskRow, timeline: Timeline, sends: Int, modifier:
     LaunchedEffect(sends) {
         if (sends > 0 && count > 0) list.animateScrollToItem(count - 1, Int.MAX_VALUE / 2)
     }
+    // 需求记录里点了一份方案：没显示出来的先加载出来，再滚过去。
+    LaunchedEffect(bot?.jumpTo) {
+        val target = bot?.jumpTo ?: return@LaunchedEffect
+        val at = all.indexOfFirst { it is Entry.Plan && it.plan.id == target }
+        if (at >= 0) {
+            shown = maxOf(shown, all.size - at)
+            withFrameNanos { }
+            val start = all.size - shown
+            list.animateScrollToItem((if (all.size > shown) 1 else 0) + (at - start))
+        }
+        bot.jumped()
+    }
     LazyColumn(modifier.fillMaxWidth(), list, PaddingValues(horizontal = 24.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         if (earlier) item("earlier") {
             val t = model.t
@@ -252,20 +335,32 @@ private fun Conversation(row: TaskRow, timeline: Timeline, sends: Int, modifier:
                 Label(t("mobile.earlier"), size = 14.sp, color = palette.greenText, weight = FontWeight.Medium)
             }
         }
+        if (welcome && bot != null) item("welcome") { BotWelcome(bot.say, bot.prefill) }
         if (timeline.items.isEmpty() && row.task.seq > 0) item {
             Box(Modifier.fillMaxWidth().padding(40.dp), Alignment.Center) { CircularProgressIndicator(color = palette.green) }
         }
-        items(items, { it.seq }) { item ->
-            when (item) {
-                is Timeline.Item.User -> Bubble(item.text)
-                is Timeline.Item.Agent -> Markdown(item.text)
-                is Timeline.Item.Steps -> StepsLine(item.steps, showSteps)
-                is Timeline.Item.Review -> if (item.seq != expanded) ReviewLine(item)
+        items(items, { it.key }) { entry ->
+            when (entry) {
+                is Entry.Said -> when (val item = entry.item) {
+                    is Timeline.Item.User -> Bubble(item.text)
+                    is Timeline.Item.Agent -> Markdown(item.text)
+                    is Timeline.Item.Steps -> StepsLine(item.steps, showSteps)
+                    is Timeline.Item.Review -> if (item.seq != expanded) ReviewLine(item)
+                }
+                is Entry.Plan -> Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    val plan = entry.plan
+                    PlanCard(
+                        plan, open = { model.notificationTask = it },
+                        revise = { bot?.prefill(model.t("plan.revisePrefix", "plan" to plan.id) + " ") },
+                        say = { bot?.say(it) },
+                    )
+                    if (plan.id == quick && bot != null) PlanQuick(plan, bot.say)
+                }
             }
         }
         if (review != null) item("review") { ReviewSection(row, review) }
         if (findings != null) item("findings") { FindingsSection(row.task, findings) }
-        items(plans, { "plan:" + it.id }) { plan -> PlanCard(plan) { model.notificationTask = it } }
+        items(waiting, { "wait:" + it.id }) { BotWaitingCard(it) { id -> model.notificationTask = id } }
         items(sent, { "sent:" + it.id }) { Bubble(it.text) }
         items(pending, { it.id }) { PendingBubble(it) }
     }
@@ -394,7 +489,7 @@ private fun Activity(row: TaskRow, timeline: Timeline, showSteps: () -> Unit) {
 
 /** 输入框：有字时是发送，没字时按住说话。 */
 @Composable
-private fun Composer(text: String, change: (String) -> Unit, modifier: Modifier, send: (String) -> Unit) {
+private fun Composer(text: String, change: (String) -> Unit, modifier: Modifier, placeholder: String, send: (String) -> Unit) {
     val t = LocalModel.current.t
     val focus = remember { FocusRequester() }
     Row(
@@ -405,7 +500,7 @@ private fun Composer(text: String, change: (String) -> Unit, modifier: Modifier,
             text, change, Modifier.weight(1f).padding(vertical = 14.dp).focusRequester(focus), maxLines = 6, textStyle = LocalTextStyle.current,
             cursorBrush = SolidColor(palette.green),
         ) { field ->
-            if (text.isEmpty()) Label(t("mobile.composer"), color = palette.muted, maxLines = 1)
+            if (text.isEmpty()) Label(placeholder, color = palette.muted, maxLines = 1)
             field()
         }
         Box(Modifier.size(48.dp, 52.dp), Alignment.Center) {

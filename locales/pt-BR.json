@@ -1166,7 +1166,6 @@
   "bot.historyEmpty": "Nenhum pedido ainda",
   "bot.waiting": "#{id} está esperando você",
   "bot.openTask": "Abrir tarefa",
-  "plan.title": "Pedido: {title}",
   "plan.count": "{n} tarefas",
   "plan.parallel": "em paralelo",
   "plan.statusProposed": "Aguardando aprovação",

@@ -1166,7 +1166,6 @@
   "bot.historyEmpty": "Chưa có yêu cầu",
   "bot.waiting": "#{id} đang chờ bạn",
   "bot.openTask": "Mở tác vụ",
-  "plan.title": "Yêu cầu: {title}",
   "plan.count": "{n} nhiệm vụ",
   "plan.parallel": "làm song song được",
   "plan.statusProposed": "Chờ duyệt",

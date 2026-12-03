@@ -1166,7 +1166,6 @@
   "bot.historyEmpty": "No requests yet",
   "bot.waiting": "#{id} is waiting for you",
   "bot.openTask": "Open task",
-  "plan.title": "Request: {title}",
   "plan.count": "{n} tasks",
   "plan.parallel": "can run in parallel",
   "plan.statusProposed": "Waiting for approval",

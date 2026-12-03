@@ -1166,7 +1166,6 @@
   "bot.historyEmpty": "아직 요청이 없습니다",
   "bot.waiting": "#{id}이(가) 기다리고 있습니다",
   "bot.openTask": "작업 열기",
-  "plan.title": "요청: {title}",
   "plan.count": "작업 {n}개",
   "plan.parallel": "병렬 진행 가능",
   "plan.statusProposed": "승인 대기",

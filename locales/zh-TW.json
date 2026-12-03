@@ -1166,7 +1166,6 @@
   "bot.historyEmpty": "還沒有需求",
   "bot.waiting": "#{id} 在等你選",
   "bot.openTask": "開啟任務",
-  "plan.title": "需求：{title}",
   "plan.count": "{n} 個任務",
   "plan.parallel": "可並行",
   "plan.statusProposed": "等你核准",

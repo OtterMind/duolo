@@ -17,6 +17,9 @@ struct TaskView: View {
     @State private var shown = TaskView.page
     /// 正停在对话底部：有新内容时跟着滚到底；往上翻着看的时候不动。
     @State private var atBottom = true
+    /// Duolo Bot：需求记录，和里面点了要跳到的方案。
+    @State private var history = false
+    @State private var jumpTo: Int64?
 
     /// 一次多显示多少段对话。
     private static let page = 60
@@ -26,6 +29,7 @@ struct TaskView: View {
     private static let viewport = "conversation"
 
     private var row: TaskRow? { model.row(id) }
+    private var isBot: Bool { id == model.overview?.bot }
     private var timeline: DuoloKit.Timeline { model.opened?.timeline ?? DuoloKit.Timeline() }
     /// 对话里出现过的本机地址，新的在前。
     private var localhostLinks: [String] {
@@ -85,6 +89,13 @@ struct TaskView: View {
             .environment(model).presentationDetents([.medium, .large])
         }
         .fullScreenCover(item: $localhost) { LocalhostView(target: $0).environment(model) }
+        .sheet(isPresented: $history) {
+            BotHistorySheet { plan in
+                history = false
+                jumpTo = plan
+            }
+            .environment(model).presentationDetents([.medium, .large])
+        }
         // 对话里的 http://localhost:端口 在应用里经电脑打开，别的链接照常交给系统。
         .environment(\.openURL, OpenURLAction { url in
             guard let target = LocalhostTarget(link: url.absoluteString) else { return .systemAction }
@@ -99,8 +110,20 @@ struct TaskView: View {
         let t = model.t
         return HStack(spacing: 4) {
             IconButton(icon: "chevron-left", label: t("mobile.back")) { dismiss() }
-            Text(row.map { model.title($0.task) } ?? "").font(.app(16, .semibold)).lineLimit(1).frame(maxWidth: .infinity)
-                .accessibilityAddTraits(.isHeader)
+            if isBot {
+                // Duolo Bot：标志、名字和它现在的状态，右边是需求记录。
+                DuoloMark(size: 32)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(t("bot.name")).font(.app(16, .semibold)).lineLimit(1)
+                    Text(model.botStatus).font(.app(12, relativeTo: .caption)).foregroundStyle(Palette.muted).lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 6)
+                .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
+                IconButton(icon: "clock", label: t("bot.history")) { history = true }
+            } else {
+                Text(row.map { model.title($0.task) } ?? "").font(.app(16, .semibold)).lineLimit(1).frame(maxWidth: .infinity)
+                    .accessibilityAddTraits(.isHeader)
+            }
             Menu {
                 Button(t("mobile.steps.title")) { showSteps = true }
                 Button(t("mobile.localhost.open")) { pickLocalhost = true }
@@ -122,7 +145,10 @@ struct TaskView: View {
     private func conversation(_ row: TaskRow) -> some View {
         let sent = model.sent(for: id, in: timeline)
         // 最后一段、发出去还没到的、刚送到的变了：在底部时跟着滚下去。
-        let tail = [timeline.items.count, Int(timeline.items.last?.id ?? 0), model.pending(for: id).count, sent.count]
+        let tail = [
+            timeline.items.count, Int(timeline.items.last?.id ?? 0), model.pending(for: id).count, sent.count,
+            isBot ? model.botPlans.count : 0, isBot ? model.botWaiting.count : 0,
+        ]
         return GeometryReader { box in
             ScrollViewReader { proxy in
                 ScrollView {
@@ -135,6 +161,14 @@ struct TaskView: View {
                 .onChange(of: tail) {
                     if atBottom { withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(Self.end, anchor: .bottom) } }
                 }
+                // 需求记录里点了一份方案：没显示出来的先加载出来，再滚过去。
+                .onChange(of: jumpTo) {
+                    guard let plan = jumpTo else { return }
+                    jumpTo = nil
+                    let all = entries
+                    if let at = all.firstIndex(where: { $0.id == "plan:\(plan)" }) { shown = max(shown, all.count - at) }
+                    DispatchQueue.main.async { withAnimation { proxy.scrollTo("plan:\(plan)", anchor: .center) } }
+                }
             }
         }
     }
@@ -142,9 +176,15 @@ struct TaskView: View {
     /// 只排最近的 `shown` 段，全部真的排出来（不是用到才排）：高度都是准的，停在底部时不会出现一片空白。
     /// 内容不满一屏时从顶部排。
     private func messages(_ row: TaskRow, sent: [AppModel.Echo], proxy: ScrollViewProxy) -> some View {
-        let items = timeline.items.suffix(shown)
+        let all = entries
+        let items = all.suffix(shown)
+        // 还没和 bot 说过话：显示它是谁、能做什么。
+        let welcome = isBot && !timeline.items.contains { if case .steps = $0 { false } else if case .review = $0 { false } else { true } }
+            && model.pending(for: id).isEmpty && sent.isEmpty
+        // 最后一份等批准的方案下面给几句常用的改法。
+        let quick = model.botPlans.last { $0.status == "proposed" }?.id
         return VStack(alignment: .leading, spacing: 18) {
-            if timeline.items.count > shown {
+            if all.count > shown {
                 Button(model.t("mobile.earlier")) {
                     let first = items.first?.id
                     shown += Self.page
@@ -154,29 +194,41 @@ struct TaskView: View {
                 .font(.app(14, .medium, relativeTo: .subheadline)).foregroundStyle(Palette.greenText)
                 .frame(maxWidth: .infinity, minHeight: 44)
             }
-            if timeline.items.isEmpty {
+            if welcome {
+                BotWelcome(send: say) { text in
+                    draft = text
+                    composing = true
+                }
+            }
+            if timeline.items.isEmpty && !welcome {
                 ProgressView().frame(maxWidth: .infinity).padding(40).opacity(row.task.seq > 0 ? 1 : 0)
             }
-            ForEach(items) { item in
+            ForEach(items) { entry in
                 Group {
-                    switch item {
-                    case .user(_, let text): Bubble(text: text)
-                    case .agent(_, let text): MarkdownText(text)
-                    case .steps(let steps): stepsLine(steps)
-                    case .review(let seq, let reviewer, let ok, let verdict, let issues, _):
+                    switch entry {
+                    case .said(.user(_, let text)): Bubble(text: text)
+                    case .said(.agent(_, let text)): MarkdownText(text)
+                    case .said(.steps(let steps)): stepsLine(steps)
+                    case .said(.review(let seq, let reviewer, let ok, let verdict, let issues, _)):
                         // 最近一次的全文在下面，这里不重复。
                         if seq != expandedReview(row) {
                             ReviewLine(reviewer: reviewer, ok: ok, verdict: verdict, issues: issues)
                         }
+                    case .plan(let plan):
+                        VStack(alignment: .leading, spacing: 10) {
+                            PlanCardView(plan: plan, open: { model.openFromPlan($0) }, revise: {
+                                draft = model.t("plan.revisePrefix", ["plan": "\(plan.id)"]) + " "
+                                composing = true
+                            }, say: say)
+                            if plan.id == quick { PlanQuick(plan: plan, say: say) }
+                        }
                     }
                 }
-                .id(item.id)
+                .id(entry.id)
             }
             reviewSection(row)
-            if row.task.id == model.overview?.bot {
-                ForEach(model.botPlans) { plan in
-                    PlanCardView(plan: plan) { model.openFromPlan($0) }
-                }
+            if isBot {
+                ForEach(model.botWaiting) { BotWaitingCard(task: $0) }
             }
             // 已经送到、电脑还没把它记进对话推回来的话：先照样显示，免得发完一闪不见。
             ForEach(sent) { Bubble(text: $0.text) }
@@ -280,8 +332,44 @@ struct TaskView: View {
         return "\(StepsSheet.label(step.kind, t)) \(step.target)"
     }
 
+    /// 对话里的一段：说的话、工具、审阅，或者 bot 的一份方案。
+    enum Entry: Identifiable {
+        case said(DuoloKit.Timeline.Item)
+        case plan(PlanOverview)
+
+        var id: String {
+            switch self {
+            case .said(let item): "seq:\(item.id)"
+            case .plan(let plan): "plan:\(plan.id)"
+            }
+        }
+    }
+
+    /// 对话和方案按时间排在一起：方案在它提出之后的第一段之前。和电脑一样。
+    private var entries: [Entry] {
+        let plans = isBot ? model.botPlans : []
+        var out: [Entry] = []
+        var p = 0
+        for item in timeline.items {
+            let at = timeline.times[item.id] ?? 0
+            while p < plans.count && plans[p].createdAt < at {
+                out.append(.plan(plans[p]))
+                p += 1
+            }
+            out.append(.said(item))
+        }
+        out += plans[p...].map(Entry.plan)
+        return out
+    }
+
+    /// 替你给 bot 发一句话：引导里点的、方案卡上的合并、开 PR。
+    private func say(_ text: String) {
+        atBottom = true
+        Task { await model.submit(.sendMessage(task: id, text: text)) }
+    }
+
     private func composer(_ row: TaskRow) -> some View {
-        Composer(text: $draft, focused: $composing) { text in
+        Composer(text: $draft, focused: $composing, placeholder: isBot ? model.t("bot.placeholder") : model.t("mobile.composer")) { text in
             // 自己发的话一定要看到：回到底部。
             atBottom = true
             Task { await model.submit(.sendMessage(task: id, text: text)) }
@@ -295,6 +383,7 @@ struct Composer: View {
     @Environment(AppModel.self) private var model
     @Binding var text: String
     var focused: FocusState<Bool>.Binding
+    let placeholder: String
     let send: (String) -> Void
 
     private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -302,7 +391,7 @@ struct Composer: View {
     var body: some View {
         let t = model.t
         HStack(alignment: .bottom, spacing: 4) {
-            TextField(t("mobile.composer"), text: $text, axis: .vertical)
+            TextField(placeholder, text: $text, axis: .vertical)
                 .lineLimit(1...6).focused(focused).font(.app(16)).padding(.vertical, 14).padding(.leading, 20)
             if trimmed.isEmpty {
                 VoiceButton { said, edit in

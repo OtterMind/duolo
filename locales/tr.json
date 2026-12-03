@@ -1166,7 +1166,6 @@
   "bot.historyEmpty": "Henüz istek yok",
   "bot.waiting": "#{id} seni bekliyor",
   "bot.openTask": "Görevi aç",
-  "plan.title": "İstek: {title}",
   "plan.count": "{n} görev",
   "plan.parallel": "paralel yapılabilir",
   "plan.statusProposed": "Onay bekliyor",

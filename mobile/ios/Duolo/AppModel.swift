@@ -342,7 +342,10 @@ final class AppModel {
 
     func row(_ id: Int64) -> TaskRow? { rows.first { $0.id == id } ?? botRow.flatMap { $0.id == id ? $0 : nil } }
 
-    func title(_ task: TaskOverview) -> String { task.untitled ? t("task.untitled") : task.title }
+    func title(_ task: TaskOverview) -> String {
+        if task.id == overview?.bot { return t("bot.name") }
+        return task.untitled ? t("task.untitled") : task.title
+    }
 
     func open(_ id: Int64) {
         opened = OpenedTask(id: id, timeline: Timeline())
@@ -376,11 +379,26 @@ final class AppModel {
     /// 方案卡片上点建好的任务：和点通知一样打开它。
     func openFromPlan(_ task: Int64) { notificationTask = task }
 
-    /// 和 bot 的对话里显示的方案：等批准的，和最近一份定下来的。
-    var botPlans: [PlanOverview] {
-        let plans = overview?.plans ?? []
-        let decided = plans.last { $0.status != "proposed" }
-        return plans.filter { $0.status == "proposed" || $0.id == decided?.id }
+    /// bot 的方案，按提出的先后；在对话里按时间插进去。
+    var botPlans: [PlanOverview] { (overview?.plans ?? []).sorted { $0.createdAt < $1.createdAt } }
+
+    /// 你所有项目里的任务（不含 bot 自己），方案的进度按它们算。
+    var botTasks: [TaskOverview] { rows.map(\.task) }
+
+    /// bot 对话页顶部的第二行：等你拍板的、在跑的；都没有时是管着几个项目。
+    var botStatus: String {
+        let running = rows.filter { $0.state == .writing || $0.state == .reviewing }.count
+        let parts = [
+            botDecide > 0 ? t("bot.metaDecide", ["n": "\(botDecide)"]) : nil,
+            running > 0 ? t("bot.metaRunning", ["n": "\(running)"]) : nil,
+        ].compactMap { $0 }
+        return parts.isEmpty ? t("bot.projects", ["n": "\(overview?.projects.count ?? 0)"]) : parts.joined(separator: " · ")
+    }
+
+    /// 方案派出去、在等你选的任务：在和 bot 的对话里直接回答。
+    var botWaiting: [TaskOverview] {
+        let dispatched = Set(botPlans.flatMap { $0.items.compactMap(\.created) })
+        return rows.filter { $0.state == .needsYou && $0.task.prompt != nil && dispatched.contains($0.id) }.map(\.task)
     }
 
     /// 让电脑做一件事，出错时告诉用户。返回有没有成功交出去。

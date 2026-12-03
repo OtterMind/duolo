@@ -34,6 +34,8 @@ pub enum Rule {
     Input,
     /// A neutral between the background and the text: keeps its position between the two from the base palette.
     Neutral,
+    /// Uses an explicitly configured parent color, otherwise scales its own base shade.
+    Variant(&'static str),
     /// Moves with the accent by the same amount.
     Accent,
     /// Between the background and the accent, like a selection highlight.
@@ -80,24 +82,36 @@ pub const TOKENS: &[Token] = &[
     token("bg", Surface, Input, "#161616", "#ffffff"),
     token("side", Surface, Neutral, "#1b1b1b", "#f6f8fa"),
     token("sunken", Surface, Neutral, "#1f1f1f", "#f6f8fa"),
+    token("code-block", Surface, Rule::Variant("sunken"), "#1d1d1d", "#f6f8fa"),
+    token("composer", Surface, Rule::Variant("sunken"), "#1e1e1e", "#f6f8fa"),
     token("raised", Surface, Neutral, "#222222", "#ffffff"),
     token("input", Surface, Neutral, "#232323", "#f6f8fa"),
     token("hover", Surface, Neutral, "#262626", "#eff2f5"),
     token("popover", Surface, Neutral, "#262626", "#ffffff"),
+    token("dropdown", Surface, Rule::Variant("popover"), "#252525", "#ffffff"),
     token("control", Surface, Neutral, "#2a2a2a", "#eff2f5"),
     token("active", Surface, Neutral, "#2e2e2e", "#e6eaef"),
     token("control-hover", Surface, Neutral, "#343434", "#e1e5ea"),
+    token("scroll-thumb", Surface, Rule::Variant("control-hover"), "#333333", "#e1e5ea"),
+    token("chip-hover", Surface, Rule::Variant("control-hover"), "#313131", "#e1e5ea"),
+    token("button-hover", Surface, Rule::Variant("control-hover"), "#353535", "#e1e5ea"),
     token("line", Surface, Neutral, "#2a2a2a", "#e7eaee"),
     token("border", Surface, Neutral, "#343434", "#d8dee4"),
+    token("picker-border", Surface, Rule::Variant("border"), "#303030", "#d8dee4"),
+    token("menu-divider", Surface, Rule::Variant("border"), "#333333", "#d8dee4"),
+    token("chip-border", Surface, Rule::Variant("border"), "#353535", "#d8dee4"),
     token("line-strong", Surface, Neutral, "#383838", "#d0d7de"),
+    token("control-track", Surface, Rule::Variant("line-strong"), "#3a3a3a", "#d0d7de"),
     token("line-focus", Surface, Neutral, "#4a4a4a", "#afb8c1"),
     token("selection", Surface, AccentMix, "#34507a", "#ddf4ff"),
     token("text-strong", Text, Neutral, "#f2f2f2", "#0d1117"),
     token("text", Text, Input, "#e4e4e4", "#1f2328"),
+    token("chip-text", Text, Neutral, "#dcdcdc", "#1f2328"),
     token("text-soft", Text, Neutral, "#cfcfcf", "#31363c"),
     token("muted", Text, Neutral, "#a3a3a3", "#59636e"),
     token("dim", Text, Neutral, "#767676", "#6e7781"),
     token("placeholder", Text, Neutral, "#6f6f6f", "#8c959f"),
+    token("voice-hint", Text, Rule::Variant("placeholder"), "#6b6b6b", "#8c959f"),
     token("faint", Text, Neutral, "#555555", "#afb8c1"),
     token("code", Text, Fixed, "#e8c08a", "#953800"),
     token("link", Text, Accent, "#8fb2f7", "#0969da"),
@@ -105,8 +119,10 @@ pub const TOKENS: &[Token] = &[
     with_rgb("focus", Text, Input, "#6e9bf5", "#0969da"),
     token("accent-strong", Text, Accent, "#1f6feb", "#0969da"),
     token("inverse", Surface, Neutral, "#e8e8e8", "#1f2328"),
+    token("primary-button", Surface, Rule::Variant("inverse"), "#e4e4e4", "#1f2328"),
     token("inverse-hover", Surface, Neutral, "#ffffff", "#0d1117"),
     token("on-inverse", Text, Neutral, "#141414", "#ffffff"),
+    token("on-primary-button", Text, Rule::Variant("on-inverse"), "#161616", "#ffffff"),
     token("on-accent", Text, Fixed, "#ffffff", "#ffffff"),
     token("on-status", Text, Fixed, "#0d1117", "#ffffff"),
     with_rgb("need", Status, Fixed, "#d29922", "#9a6700"),
@@ -122,6 +138,7 @@ pub const TOKENS: &[Token] = &[
     token("review-soft", Status, Fixed, "#c9a7f5", "#a475f9"),
     token("idle", Status, Fixed, "#9198a1", "#59636e"),
     token("idle-dim", Status, Fixed, "#656c76", "#818b98"),
+    token("diff-line-number", Status, Rule::Variant("idle-dim"), "#6e7681", "#818b98"),
     token("ins", Status, Fixed, "#8fc286", "#1a7f37"),
     token("del", Status, Fixed, "#f85149", "#d1242f"),
     token("orange", Status, Fixed, "#d97757", "#bc4c00"),
@@ -301,7 +318,10 @@ pub fn resolve(
             Some(&rgb) => rgb,
             None => match token.rule {
                 Rule::Input => input(token.name),
-                Rule::Neutral => between(base.value(token), base.named("bg"), base.named("text"), bg, text),
+                Rule::Variant(parent) if given.contains_key(parent) => given[parent],
+                Rule::Neutral | Rule::Variant(_) => {
+                    between(base.value(token), base.named("bg"), base.named("text"), bg, text)
+                }
                 Rule::AccentMix => between(base.value(token), base.named("bg"), base.named("focus"), bg, accent),
                 Rule::Accent => shift(base.value(token), base.named("focus"), accent),
                 Rule::Tint if text.luminance() > bg.luminance() => Rgb(255, 255, 255),
@@ -501,6 +521,20 @@ mod tests {
             .chain([("accent".to_string(), "#0969da".to_string())])
             .collect();
         assert_eq!(check_colors("light", &light, &BTreeMap::new()), []);
+    }
+
+    #[test]
+    fn default_task_surface_shades_and_custom_parent_overrides() {
+        let mut colors = map(&[("bg", "#161616"), ("text", "#e4e4e4"), ("accent", "#6e9bf5")]);
+        let resolved = resolve("dark", Base::Dark, &colors, &BTreeMap::new()).vars;
+        assert_eq!(resolved["composer"], "#1e1e1e");
+        assert_eq!(resolved["code-block"], "#1d1d1d");
+        assert_eq!(resolved["chip-text"], "#dcdcdc");
+        colors.insert("sunken".into(), "#292939".into());
+        colors.insert("code-block".into(), "#303040".into());
+        let custom = resolve("custom", Base::Dark, &colors, &BTreeMap::new()).vars;
+        assert_eq!(custom["composer"], "#292939");
+        assert_eq!(custom["code-block"], "#303040");
     }
 
     #[test]

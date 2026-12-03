@@ -7,24 +7,36 @@
   --bg: #161616;
   --side: #1b1b1b;
   --sunken: #1f1f1f;
+  --code-block: #1d1d1d;
+  --composer: #1e1e1e;
   --raised: #222222;
   --input: #232323;
   --hover: #262626;
   --popover: #262626;
+  --dropdown: #252525;
   --control: #2a2a2a;
   --active: #2e2e2e;
   --control-hover: #343434;
+  --scroll-thumb: #333333;
+  --chip-hover: #313131;
+  --button-hover: #353535;
   --line: #2a2a2a;
   --border: #343434;
+  --picker-border: #303030;
+  --menu-divider: #333333;
+  --chip-border: #353535;
   --line-strong: #383838;
+  --control-track: #3a3a3a;
   --line-focus: #4a4a4a;
   --selection: #34507a;
   --text-strong: #f2f2f2;
   --text: #e4e4e4;
+  --chip-text: #dcdcdc;
   --text-soft: #cfcfcf;
   --muted: #a3a3a3;
   --dim: #767676;
   --placeholder: #6f6f6f;
+  --voice-hint: #6b6b6b;
   --faint: #555555;
   --code: #e8c08a;
   --link: #8fb2f7;
@@ -32,8 +44,10 @@
   --focus: #6e9bf5;
   --accent-strong: #1f6feb;
   --inverse: #e8e8e8;
+  --primary-button: #e4e4e4;
   --inverse-hover: #ffffff;
   --on-inverse: #141414;
+  --on-primary-button: #161616;
   --on-accent: #ffffff;
   --on-status: #0d1117;
   /* Status colors follow GitHub Primer (dark): attention, danger, success; shared with the status icons and the phone app. */
@@ -50,6 +64,7 @@
   --review-soft: #c9a7f5;
   --idle: #9198a1;
   --idle-dim: #656c76;
+  --diff-line-number: #6e7681;
   --ins: #8fc286;
   --del: #f85149;
   --orange: #d97757;
@@ -1437,7 +1452,7 @@ body.is-resizing * {
   width: 30px;
   height: 18px;
   border-radius: 9px;
-  background: var(--line-strong);
+  background: var(--control-track);
   position: relative;
   transition: background 0.15s;
 }
@@ -1471,7 +1486,7 @@ body.is-resizing * {
 .status-running {
   width: 11px;
   height: 11px;
-  border: 1.75px solid var(--line-strong);
+  border: 1.75px solid var(--control-track);
   border-top-color: var(--orange);
   animation: spin 0.9s linear infinite;
 }
@@ -1780,24 +1795,25 @@ body.is-dragging-pane * {
 .topbar-meta .del {
   color: var(--del);
 }
-/* Keep space for the title and measure each button even while it is in More. */
-.topbar > .grow { display: none; }
-.task-toolbar {
+/* Let the header lay out its original controls directly whenever they fit. */
+.task-toolbar, .toolbar-entry { display: contents; }
+.topbar:has(> .task-toolbar[data-constrained]) > .grow { display: none; }
+.task-toolbar[data-constrained] {
   display: flex;
   flex: 1 0 52%;
   align-items: center;
   justify-content: flex-end;
   min-width: 0;
-  gap: 6px;
+  gap: inherit;
 }
-.toolbar-entry { display: inline-flex; flex: none; max-width: 200px; }
-.toolbar-entry:empty { display: none; }
-.toolbar-entry[data-overflow] { position: absolute; visibility: hidden; pointer-events: none; }
+.task-toolbar[data-constrained] > .toolbar-entry { display: inline-flex; flex: none; max-width: 200px; }
+.task-toolbar[data-constrained] > .toolbar-entry:empty { display: none; }
+.task-toolbar[data-constrained] > [data-overflow] { position: absolute; visibility: hidden; pointer-events: none; }
 .toolbar-overflow-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 3px 8px; }
 .toolbar-overflow-row > span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .toolbar-overflow-row > .review-btn { min-width: 0; max-width: 48%; }
 .toolbar-overflow-row > .review-btn svg { flex: none; }
-.task-toolbar .more { flex: none; }
+.task-toolbar[data-constrained] .more { flex: none; }
 /* Right-click on the toolbar: show, hide and move its buttons. */
 .toolbar-customize {
   min-width: 240px;
@@ -2166,7 +2182,7 @@ body.is-dragging-pane * {
 .md pre {
   padding: 10px 12px;
   border-radius: var(--radius);
-  background: var(--sunken);
+  background: var(--code-block);
   border: 1px solid var(--line);
   overflow-x: auto;
 }
@@ -2217,7 +2233,7 @@ body.is-dragging-pane * {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  color: var(--placeholder);
+  color: var(--voice-hint);
   font: 13px var(--sans);
   pointer-events: none;
   white-space: nowrap;
@@ -2425,12 +2441,12 @@ body.is-dragging-pane * {
   color: var(--text);
 }
 .btn:hover {
-  background: var(--control-hover);
+  background: var(--button-hover);
 }
 .btn.primary {
-  background: var(--inverse);
-  border-color: var(--inverse);
-  color: var(--on-inverse);
+  background: var(--primary-button);
+  border-color: var(--primary-button);
+  color: var(--on-primary-button);
   font-weight: 500;
 }
 .btn.primary:hover {
@@ -2651,8 +2667,8 @@ body.is-dragging-pane * {
   padding: 0 8px;
   border-radius: 6px;
   background: var(--control);
-  border: 1px solid var(--border);
-  color: var(--text);
+  border: 1px solid var(--chip-border);
+  color: var(--chip-text);
   font-size: 12.5px;
 }
 .chip.mono {
@@ -2660,7 +2676,7 @@ body.is-dragging-pane * {
 }
 .chip:hover,
 .chip.is-open {
-  background: var(--control-hover);
+  background: var(--chip-hover);
 }
 .chip.is-open {
   box-shadow: 0 0 0 2px rgba(var(--focus-rgb), 0.45);
@@ -2695,8 +2711,8 @@ body.is-dragging-pane * {
   left: 0;
   width: 340px;
   padding: 6px;
-  background: var(--popover);
-  border-color: var(--line-strong);
+  background: var(--dropdown);
+  border-color: var(--control-track);
 }
 .menu-search {
   display: flex;
@@ -2705,7 +2721,7 @@ body.is-dragging-pane * {
   height: 32px;
   margin: -2px -2px 4px;
   padding: 0 10px;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--menu-divider);
   color: var(--dim);
 }
 .menu-search input {
@@ -2741,7 +2757,7 @@ body.is-dragging-pane * {
   gap: 2px;
   margin: 4px -2px -2px;
   padding: 4px 4px 0;
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--menu-divider);
 }
 .panel-notice {
   width: min(600px, calc(100vw - 32px));
@@ -2846,7 +2862,7 @@ body.is-dragging-pane * {
   padding: 2px;
   border-radius: 8px;
   background: var(--raised);
-  border: 1px solid var(--border);
+  border: 1px solid var(--picker-border);
 }
 .agent-pill {
   display: inline-flex;
@@ -3079,7 +3095,7 @@ body.is-dragging-pane * {
   width: 8px;
 }
 .chat-scroll::-webkit-scrollbar-thumb {
-  background: var(--control-hover);
+  background: var(--scroll-thumb);
   border-radius: 4px;
 }
 .chat-column {
@@ -3212,7 +3228,7 @@ body.is-dragging-pane * {
   gap: 4px;
   padding: 8px 8px 8px 14px;
   border-radius: 12px;
-  background: var(--sunken);
+  background: var(--composer);
   border: 1px solid var(--line-strong);
 }
 .chat-input:focus-within {
@@ -3626,7 +3642,7 @@ body.is-dragging-pane * {
   color: var(--dim);
 }
 .chip-x:hover {
-  background: var(--line-strong);
+  background: var(--control-track);
   color: var(--text);
 }
 .topbar-issue {
@@ -3808,7 +3824,7 @@ body.is-dragging-pane * {
   width: 1%;
   min-width: 42px;
   padding: 0 8px 0 10px;
-  color: var(--idle-dim);
+  color: var(--diff-line-number);
   text-align: right;
   white-space: nowrap;
   user-select: none;

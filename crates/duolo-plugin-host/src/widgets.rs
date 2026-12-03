@@ -37,9 +37,11 @@ mod tests {
     use crate::{PluginState, StateEntry};
 
     #[test]
-    fn disabling_a_widget_removes_only_its_contributions() {
+    fn bundled_widgets_appear_only_after_the_user_enables_them() {
         let dir = tempfile::tempdir().unwrap();
         let mut state = PluginState::default();
+        assert!(widgets(&Registry::load_from(dir.path(), state.clone())).is_empty());
+        state.plugins.insert("duolo.monitor".into(), StateEntry { enabled: Some(true), ..Default::default() });
         state.plugins.insert("duolo.music".into(), StateEntry { enabled: Some(false), ..Default::default() });
         let items = widgets(&Registry::load_from(dir.path(), state));
         assert!(items.iter().any(|w| w.id == "duolo.monitor:monitor"));

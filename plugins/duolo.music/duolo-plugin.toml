@@ -3,6 +3,7 @@ id = "duolo.music"
 name = "%widgets.music%"
 version = "1.0.0"
 execution = "data"
+default_enabled = false
 
 [[contributes.widgets]]
 id = "music"

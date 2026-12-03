@@ -60,6 +60,9 @@ pub struct Manifest {
     #[serde(default)]
     pub engines: Engines,
     pub execution: Execution,
+    /// Initial enablement when the user has never chosen a state. Consent still applies to programs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_enabled: Option<bool>,
     #[serde(default)]
     pub capabilities: Vec<Capability>,
     /// When to start the program: `event:<type>`, `command:<id>`, `schedule:<id>`, `hook:<name>`.

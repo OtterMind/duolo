@@ -79,7 +79,7 @@ export function TaskView(props: Props) {
 
   return (
     <div className="task">
-      <header className={`topbar ${props.compact ? "is-compact" : ""}`} data-tauri-drag-region>
+      <header className={`topbar ${props.compact ? "is-compact" : ""}`} data-part="toolbar" data-tauri-drag-region>
         {props.pane && (
           <span
             className="pane-grip"

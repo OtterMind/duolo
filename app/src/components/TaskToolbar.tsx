@@ -106,17 +106,25 @@ export function TaskToolbar(props: Props) {
   useLayoutEffect(() => {
     const node = toolbar.current;
     if (!node) return;
+    const header = node.parentElement!;
     const buttons = Array.from(node.querySelectorAll<HTMLElement>(":scope > [data-entry]"));
     const more = node.querySelector<HTMLElement>(":scope > .more")!;
     const measure = () => {
+      // Measure the original flex layout first, including actions currently in More.
+      node.removeAttribute("data-constrained");
+      const right = header.getBoundingClientRect().right - parseFloat(getComputedStyle(header).paddingRight);
+      const crowded = more.getBoundingClientRect().right > right + 1;
+      node.toggleAttribute("data-constrained", crowded);
       const items = buttons.map((el) => ({
         id: el.dataset.entry!, fixed: el.hasAttribute("data-fixed"), width: el.getBoundingClientRect().width,
       }));
-      const ids = overflowIds(items, node.clientWidth - more.offsetWidth, parseFloat(getComputedStyle(node).columnGap) || 0);
+      const ids = crowded
+        ? overflowIds(items, node.clientWidth - more.offsetWidth, parseFloat(getComputedStyle(header).columnGap) || 0)
+        : [];
       setOverflow((old) => old.length === ids.length && old.every((id, i) => id === ids[i]) ? old : ids);
     };
     const observer = new ResizeObserver(measure);
-    [node, more, ...buttons].forEach((el) => observer.observe(el));
+    [header, more, ...buttons.flatMap((el) => Array.from(el.children))].forEach((el) => observer.observe(el));
     measure();
     return () => observer.disconnect();
   }, [signature]);
@@ -227,7 +235,7 @@ export function TaskToolbar(props: Props) {
   return (
     <div
       ref={toolbar}
-      className="task-toolbar" data-part="toolbar"
+      className="task-toolbar"
       onContextMenu={(e) => {
         e.preventDefault();
         setCustomize({ x: e.clientX, y: e.clientY });

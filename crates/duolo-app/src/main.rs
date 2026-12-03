@@ -11,6 +11,7 @@ mod commands;
 mod database;
 mod fnkey;
 mod phone;
+mod phone_theme;
 mod platform;
 mod plugin_files;
 mod setup;
@@ -172,6 +173,7 @@ fn main() {
         engine.set_hook_program(exe);
     }
     let plugin_files = std::sync::Arc::new(plugin_files::PluginFiles::new(engine.paths().clone()));
+    phone_theme::refresh(engine.paths());
     let state =
         AppState::new(engine, path_arg(std::env::args().skip(1), None).inspect(|p| eprintln!("open request: {p}")));
 

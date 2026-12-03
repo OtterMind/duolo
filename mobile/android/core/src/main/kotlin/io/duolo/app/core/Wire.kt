@@ -8,6 +8,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.JsonTransformingSerializer
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.decodeFromJsonElement
@@ -206,7 +207,43 @@ data class Overview(
     /** bot 拆出来的方案，按提出的先后。 */
     val plans: List<PlanOverview> = emptyList(),
     val automations: List<AutomationOverview> = emptyList(),
+    /** Colors of the theme picked on the computer; null when the computer uses its built-in look. */
+    @Serializable(with = PhoneThemeSerializer::class)
+    val theme: PhoneTheme? = null,
 )
+
+/**
+ * The computer's theme as phone colors (docs/plugin-p0.md 五.6): name → `#rrggbb`, one set per appearance.
+ * Names are the ones in `Palette` (bg, raised, text, green, wait…); unknown names and unreadable values are ignored.
+ */
+@Serializable
+data class PhoneTheme(val light: Map<String, String> = emptyMap(), val dark: Map<String, String> = emptyMap()) {
+    /** The readable colors for one appearance, as `0xRRGGBB`. */
+    fun colors(dark: Boolean): Map<String, Long> =
+        (if (dark) this.dark else light).mapNotNull { (name, hex) -> rgb(hex)?.let { name to it } }.toMap()
+
+    /** Readable colors of both appearances. */
+    data class Colors(val light: Map<String, Long>, val dark: Map<String, Long>)
+
+    companion object {
+        /** The colors the phone draws with: the computer's theme when it sent one and the user follows it, otherwise null (built-in colors). */
+        fun colors(theme: PhoneTheme?, follow: Boolean): Colors? =
+            if (follow && theme != null) Colors(theme.colors(false), theme.colors(true)) else null
+
+        /** `#rrggbb` → `0xRRGGBB`; anything else is null. */
+        fun rgb(hex: String): Long? =
+            if (hex.length == 7 && hex[0] == '#' && hex.drop(1).all { it.isDigit() || it.lowercaseChar() in 'a'..'f' }) hex.drop(1).toLong(16) else null
+    }
+}
+
+/** Keeps only the string entries of `light` and `dark`, so a broken theme never breaks the overview. */
+object PhoneThemeSerializer : JsonTransformingSerializer<PhoneTheme>(PhoneTheme.serializer()) {
+    override fun transformDeserialize(element: JsonElement): JsonElement {
+        fun strings(set: JsonElement?) = JsonObject((set as? JsonObject).orEmpty().filterValues { it is JsonPrimitive && it.isString })
+        val theme = element as? JsonObject
+        return JsonObject(mapOf("light" to strings(theme?.get("light")), "dark" to strings(theme?.get("dark"))))
+    }
+}
 
 /** 语音设置：要认准的词、说完后是否整理成指令（电脑端设置 → 语音）。 */
 @Serializable

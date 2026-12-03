@@ -1,8 +1,11 @@
 //! Themes from active plugins, resolved to the CSS variables the desktop app sets, and the user's choice.
 
+use std::collections::BTreeMap;
+
+use duolo_core::wire::PhoneTheme;
 use duolo_core::Settings;
 use duolo_plugin_api::manifest::{SoundEvent, Wallpaper};
-use duolo_plugin_api::theme::{resolve, Base, Resolved};
+use duolo_plugin_api::theme::{contrast, resolve, Base, Resolved, Rgb};
 
 use crate::registry::{Origin, Registry};
 
@@ -108,6 +111,56 @@ pub fn sounds(registry: &Registry) -> Vec<SoundInfo> {
         }
     }
     out
+}
+
+/// The phone's palette (names as in the phone apps) from a resolved theme's CSS variables.
+/// Phone-only colors are derived: `greenSoft` tints the background with the brand color, and `greenText` is
+/// the brand color when it reads on the background, else halfway to the text color.
+pub fn phone_palette(vars: &BTreeMap<String, String>) -> BTreeMap<String, String> {
+    const FROM_DESKTOP: &[(&str, &str)] = &[
+        ("bg", "bg"),
+        ("raised", "sunken"),
+        ("bubble", "control"),
+        ("button", "control-hover"),
+        ("text", "text"),
+        ("muted", "muted"),
+        ("dim", "dim"),
+        ("line", "line"),
+        ("green", "brand"),
+        ("onGreen", "on-brand"),
+        ("wait", "need"),
+        ("bad", "danger"),
+        ("write", "write"),
+        ("review", "review"),
+        ("gray", "idle"),
+    ];
+    let color = |name: &str| vars.get(name).and_then(|v| Rgb::parse(v));
+    let mut out: BTreeMap<String, String> = FROM_DESKTOP
+        .iter()
+        .filter_map(|(phone, desktop)| color(desktop).map(|c| (phone.to_string(), c.hex())))
+        .collect();
+    if let (Some(bg), Some(text), Some(brand)) = (color("bg"), color("text"), color("brand")) {
+        let readable = if contrast(brand, bg) >= 3.0 { brand } else { mix(brand, text, 0.5) };
+        out.insert("greenText".into(), readable.hex());
+        out.insert("greenSoft".into(), mix(bg, brand, 0.12).hex());
+    }
+    out
+}
+
+fn mix(a: Rgb, b: Rgb, t: f64) -> Rgb {
+    let channel = |x: u8, y: u8| (f64::from(x) + (f64::from(y) - f64::from(x)) * t).round() as u8;
+    Rgb(channel(a.0, b.0), channel(a.1, b.1), channel(a.2, b.2))
+}
+
+/// The theme to send to the phone: `None` until the user picks a theme on the computer, so phones keep their
+/// own light and dark look by default. Following the system sends the light and the dark theme; a fixed
+/// theme is used for both.
+pub fn phone_theme(themes: &[ThemeInfo], settings: &Settings) -> Option<PhoneTheme> {
+    settings.theme.as_ref()?;
+    let choice = Choice::from_settings(settings);
+    let light = choice.pick(false, themes)?;
+    let dark = choice.pick(true, themes)?;
+    Some(PhoneTheme { light: phone_palette(&light.resolved.vars), dark: phone_palette(&dark.resolved.vars) })
 }
 
 /// The user's theme choice, with defaults filled in.
@@ -219,6 +272,34 @@ mod tests {
         let mut state = PluginState::default();
         state.plugins.insert("acme.sakura".into(), StateEntry { enabled: Some(false), ..Default::default() });
         assert_eq!(sounds(&Registry::load_from(dir.path(), state)), []);
+    }
+
+    #[test]
+    fn phone_palettes() {
+        let dir = tempfile::tempdir().unwrap();
+        let list = themes(&registry(dir.path(), PluginState::default()));
+        let dark = phone_palette(&list[0].resolved.vars);
+        assert_eq!((dark["bg"].as_str(), dark["text"].as_str()), ("#161616", "#e4e4e4"));
+        assert_eq!((dark["green"].as_str(), dark["greenText"].as_str()), ("#07c160", "#07c160"));
+        assert_eq!(dark["wait"], "#d29922");
+        assert_eq!(dark.len(), 17, "every phone color: {dark:?}");
+        let light = phone_palette(&list[1].resolved.vars);
+        assert_eq!((light["bg"].as_str(), light["button"].as_str()), ("#ffffff", "#e1e5ea"));
+        assert_ne!(light["greenText"], "#07c160", "the brand green is too faint for text on white");
+    }
+
+    #[test]
+    fn phones_follow_only_a_theme_the_user_picked() {
+        let dir = tempfile::tempdir().unwrap();
+        let list = themes(&registry(dir.path(), PluginState::default()));
+        assert_eq!(phone_theme(&list, &Settings::default()), None, "untouched: phones keep their own look");
+        let fixed = Settings { theme: Some("acme.sakura/sakura".into()), ..Default::default() };
+        let theme = phone_theme(&list, &fixed).unwrap();
+        assert_eq!(theme.light["bg"], "#fff5f7");
+        assert_eq!(theme.light, theme.dark, "one theme for both modes");
+        let auto = Settings { theme: Some(AUTO.into()), ..Default::default() };
+        let theme = phone_theme(&list, &auto).unwrap();
+        assert_eq!((theme.light["bg"].as_str(), theme.dark["bg"].as_str()), ("#ffffff", "#161616"));
     }
 
     #[test]

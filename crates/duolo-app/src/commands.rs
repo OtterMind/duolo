@@ -153,6 +153,7 @@ pub fn agent_plugins(state: State<'_, AppState>) -> Vec<PluginView> {
 #[tauri::command]
 pub fn appearance(state: State<'_, AppState>) -> AppearanceView {
     let paths = state.engine().paths().clone();
+    crate::phone_theme::refresh(&paths);
     view::appearance(&paths)
 }
 
@@ -165,6 +166,8 @@ pub fn set_appearance(state: State<'_, AppState>, theme: String, theme_light: St
         s.theme_light = Some(theme_light);
         s.theme_dark = Some(theme_dark);
     })?;
+    let paths = state.engine().paths().clone();
+    crate::phone_theme::refresh(&paths);
     Ok(())
 }
 

@@ -5,7 +5,7 @@
 //! handled on their own threads so a slow `execute` never holds up replies), and one for stderr. Nothing here
 //! ever takes the engine lock; the [`Handler`] decides what a request does.
 
-use std::io::{self, BufRead, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::{Child, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -19,6 +19,7 @@ use duolo_plugin_api::protocol::{method, ErrorCode, MAX_MESSAGE_BYTES, MAX_PENDI
 use serde_json::{json, Value};
 
 use crate::rpc::{lock, parse, CallError, Connection, Incoming, ParseError};
+use crate::runner::Runner;
 
 /// How long a plugin gets to exit by itself after `shutdown` and a closed stdin.
 const GRACE: Duration = Duration::from_secs(1);
@@ -46,14 +47,21 @@ pub trait Handler: Send + Sync + 'static {
     fn exited(&self, expected: bool);
 }
 
+/// A running plugin: a program of its own, or a worker in the shared JS runner. Both speak the same protocol
+/// and are used the same way.
 #[derive(Debug)]
 pub struct Process {
     conn: Arc<Connection>,
-    child: Mutex<Option<Child>>,
-    tree: ProcessTree,
+    body: Body,
     stopping: Arc<AtomicBool>,
     gone: Arc<AtomicBool>,
     last_active: Arc<Mutex<Instant>>,
+}
+
+#[derive(Debug)]
+enum Body {
+    Own { child: Mutex<Option<Child>>, tree: ProcessTree },
+    Shared { runner: Arc<Runner>, plugin: String },
 }
 
 impl Process {
@@ -76,8 +84,7 @@ impl Process {
         let (tx, rx) = mpsc::channel::<String>();
         let process = Arc::new(Self {
             conn: Arc::new(Connection::new(tx, None)),
-            child: Mutex::new(Some(child)),
-            tree,
+            body: Body::Own { child: Mutex::new(Some(child)), tree },
             stopping: Arc::new(AtomicBool::new(false)),
             gone: Arc::new(AtomicBool::new(false)),
             last_active: Arc::new(Mutex::new(Instant::now())),
@@ -105,18 +112,43 @@ impl Process {
             });
         }
         if let Some(stdout) = stdout {
-            let reader = Reader {
-                plugin: plugin.to_string(),
-                conn: process.conn.clone(),
-                handler,
-                stopping: process.stopping.clone(),
-                gone: process.gone.clone(),
-                last_active: process.last_active.clone(),
-                in_flight: Arc::new(AtomicUsize::new(0)),
-            };
-            thread::spawn(move || reader.run(stdout));
+            let route = Route::new(plugin, process.conn.clone(), handler, process.last_active.clone());
+            let (stopping, gone) = (process.stopping.clone(), process.gone.clone());
+            thread::spawn(move || {
+                let mut stdout = BufReader::new(stdout);
+                while let Some(line) = read_line(&mut stdout, MAX_MESSAGE_BYTES) {
+                    route.line(line);
+                }
+                gone.store(true, Ordering::SeqCst);
+                route.conn.close();
+                route.handler.exited(stopping.load(Ordering::SeqCst));
+            });
         }
         Ok(process)
+    }
+
+    /// A plugin inside the shared runner: `runner` starts a worker running `main`. Messages to it go through
+    /// the runner's stdin with `plugin` set; its messages come back through [`Runner`]'s reader.
+    pub fn spawn_shared(
+        plugin: &str,
+        runner: &Arc<Runner>,
+        main: &std::path::Path,
+        env: &[(String, String)],
+        handler: Arc<dyn Handler>,
+    ) -> io::Result<Arc<Self>> {
+        let gone = Arc::new(AtomicBool::new(false));
+        let stopping = Arc::new(AtomicBool::new(false));
+        let last_active = Arc::new(Mutex::new(Instant::now()));
+        let conn = Arc::new(Connection::new(runner.sender(), Some(plugin.to_string())));
+        let route = Route::new(plugin, conn.clone(), handler, last_active.clone());
+        runner.load(plugin, main, env, route, gone.clone(), stopping.clone())?;
+        Ok(Arc::new(Self {
+            conn,
+            body: Body::Shared { runner: runner.clone(), plugin: plugin.to_string() },
+            stopping,
+            gone,
+            last_active,
+        }))
     }
 
     pub fn call(&self, method: &str, params: Value, timeout: Duration) -> Result<Value, CallError> {
@@ -143,6 +175,15 @@ impl Process {
     /// Whether the program is still there (its stdout is still open).
     pub fn alive(&self) -> bool {
         !self.gone.load(Ordering::SeqCst)
+            && match &self.body {
+                Body::Own { .. } => true,
+                Body::Shared { runner, .. } => runner.alive(),
+            }
+    }
+
+    /// Runs in the shared runner.
+    pub fn shared(&self) -> bool {
+        matches!(self.body, Body::Shared { .. })
     }
 
     /// Asks the plugin to stop, closes its stdin, then ends the whole process tree. Takes up to a few seconds;
@@ -155,12 +196,21 @@ impl Process {
             let _ = self.conn.call(method::SHUTDOWN, Value::Null, GRACE);
         }
         self.conn.close();
-        let Some(mut child) = lock(&self.child).take() else { return };
-        let members = self.tree.members();
+        let (child, tree) = match &self.body {
+            Body::Own { child, tree } => (child, tree),
+            Body::Shared { runner, plugin } => {
+                // Ends the worker; the runner process goes when its last plugin does.
+                runner.unload(plugin);
+                runner.stop_if_empty();
+                return;
+            }
+        };
+        let Some(mut child) = lock(child).take() else { return };
+        let members = tree.members();
         if !wait_exit(&mut child, GRACE) {
-            self.tree.hang_up();
+            tree.hang_up();
         }
-        self.tree.kill(Some(members), KILL_WAIT);
+        tree.kill(Some(members), KILL_WAIT);
         if !wait_exit(&mut child, Duration::ZERO) {
             let _ = child.kill();
             wait_exit(&mut child, KILL_WAIT);
@@ -170,15 +220,26 @@ impl Process {
 
 impl Drop for Process {
     fn drop(&mut self) {
-        if let Some(mut child) = lock(&self.child).take() {
-            self.stopping.store(true, Ordering::SeqCst);
-            self.conn.close();
-            let tree = std::mem::replace(&mut self.tree, ProcessTree::empty());
-            thread::spawn(move || {
-                tree.kill(None, KILL_WAIT);
-                let _ = child.kill();
-                let _ = child.wait();
-            });
+        let stopped = self.stopping.swap(true, Ordering::SeqCst);
+        match &mut self.body {
+            Body::Own { child, tree } => {
+                if let Some(mut child) = lock(child).take() {
+                    self.conn.close();
+                    let tree = std::mem::replace(tree, ProcessTree::empty());
+                    thread::spawn(move || {
+                        tree.kill(None, KILL_WAIT);
+                        let _ = child.kill();
+                        let _ = child.wait();
+                    });
+                }
+            }
+            Body::Shared { runner, plugin } if !stopped => {
+                self.conn.close();
+                runner.unload(plugin);
+                let runner = runner.clone();
+                thread::spawn(move || runner.stop_if_empty());
+            }
+            Body::Shared { .. } => {}
         }
     }
 }
@@ -195,42 +256,45 @@ fn wait_exit(child: &mut Child, timeout: Duration) -> bool {
     }
 }
 
-struct Reader {
+/// Where one plugin's messages go: replies to whoever waits, requests and notifications to the handler.
+pub(crate) struct Route {
     plugin: String,
-    conn: Arc<Connection>,
-    handler: Arc<dyn Handler>,
-    stopping: Arc<AtomicBool>,
-    gone: Arc<AtomicBool>,
+    pub(crate) conn: Arc<Connection>,
+    pub(crate) handler: Arc<dyn Handler>,
     last_active: Arc<Mutex<Instant>>,
     in_flight: Arc<AtomicUsize>,
 }
 
-impl Reader {
-    fn run(self, stdout: impl Read) {
-        let mut stdout = BufReader::new(stdout);
-        while let Some(line) = read_line(&mut stdout, MAX_MESSAGE_BYTES) {
-            *lock(&self.last_active) = Instant::now();
-            let line = match line {
-                Ok(line) => line,
-                Err(()) => {
-                    self.handler.output("stdout", "(message larger than the limit, ignored)");
-                    continue;
-                }
-            };
-            if line.trim().is_empty() {
-                continue;
+impl Route {
+    pub(crate) fn new(
+        plugin: &str,
+        conn: Arc<Connection>,
+        handler: Arc<dyn Handler>,
+        last_active: Arc<Mutex<Instant>>,
+    ) -> Self {
+        Self { plugin: plugin.to_string(), conn, handler, last_active, in_flight: Arc::new(AtomicUsize::new(0)) }
+    }
+
+    /// One line from the plugin (`Err` for a line over the size limit).
+    pub(crate) fn line(&self, line: Result<String, ()>) {
+        *lock(&self.last_active) = Instant::now();
+        let line = match line {
+            Ok(line) => line,
+            Err(()) => {
+                self.handler.output("stdout", "(message larger than the limit, ignored)");
+                return;
             }
-            match parse(&line, &self.plugin) {
-                Ok(Incoming::Reply { id, result }) => self.conn.deliver(id, result),
-                Ok(Incoming::Notification { method, params }) => self.handler.notification(&method, params),
-                Ok(Incoming::Request { id, method, params }) => self.request(id, method, params),
-                Err(ParseError::NotMessage) => self.handler.output("stdout", &line),
-                Err(err) => self.handler.output("stdout", &format!("(ignored: {err:?}) {line}")),
-            }
+        };
+        if line.trim().is_empty() {
+            return;
         }
-        self.gone.store(true, Ordering::SeqCst);
-        self.conn.close();
-        self.handler.exited(self.stopping.load(Ordering::SeqCst));
+        match parse(&line, &self.plugin) {
+            Ok(Incoming::Reply { id, result }) => self.conn.deliver(id, result),
+            Ok(Incoming::Notification { method, params }) => self.handler.notification(&method, params),
+            Ok(Incoming::Request { id, method, params }) => self.request(id, method, params),
+            Err(ParseError::NotMessage) => self.handler.output("stdout", &line),
+            Err(err) => self.handler.output("stdout", &format!("(ignored: {err:?}) {line}")),
+        }
     }
 
     /// Handles a request on its own thread, at most [`MAX_PENDING`] at a time per plugin.
@@ -253,7 +317,7 @@ impl Reader {
 
 /// Reads one line without keeping more than `cap` bytes of it. `None` at the end of the stream;
 /// `Some(Err(()))` for a line that was longer than `cap` (the rest of it is skipped).
-fn read_line(reader: &mut impl BufRead, cap: usize) -> Option<Result<String, ()>> {
+pub(crate) fn read_line(reader: &mut impl BufRead, cap: usize) -> Option<Result<String, ()>> {
     let mut line = Vec::new();
     let mut too_long = false;
     loop {

@@ -5,17 +5,21 @@
 pub mod crash;
 pub mod desk;
 pub mod gate;
+pub mod hooks;
 pub mod host;
 pub mod log;
+pub mod node;
 pub mod process;
 pub mod queue;
 pub mod registry;
 pub mod rpc;
+pub mod runner;
+pub mod schedule;
 pub mod state;
 pub mod storage;
 pub mod themes;
 
 pub use desk::Desk;
-pub use host::{CommandInfo, Host, HostError, HostOptions, PluginInfo, ProblemInfo};
+pub use host::{CommandInfo, Host, HostError, HostOptions, NodeInfo, PluginInfo, ProblemInfo};
 pub use registry::{Consent, Origin, Plugin, Registry};
 pub use state::{fingerprint, PluginState, StateEntry};

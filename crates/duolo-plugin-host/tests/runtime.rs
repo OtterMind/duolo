@@ -7,8 +7,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use duolo_core::Paths;
-use duolo_plugin_api::protocol::CommandRunParams;
+use duolo_plugin_api::protocol::{AgentPromptBefore, CommandRunParams, TaskCreateBefore};
 use duolo_plugin_api::{Command, CommandResult, EventKind, Overview, TaskEvent, TaskId};
+use duolo_plugin_host::hooks::Budget;
 use duolo_plugin_host::{Desk, Host, HostError, HostOptions, PluginState};
 use serde_json::{json, Value};
 
@@ -31,6 +32,7 @@ fn fake_plugin() {
     let mut events = 0u64;
     let mut dropped = 0u64;
     let mut next_id = 1000u64;
+    let mut fired: Vec<Value> = Vec::new();
     let send = |out: &mut std::io::Stdout, v: Value| {
         writeln!(out, "{v}").unwrap();
         out.flush().unwrap();
@@ -47,6 +49,27 @@ fn fake_plugin() {
             "event" => {
                 events += message["params"]["events"].as_array().map_or(0, |a| a.len() as u64);
                 dropped += message["params"]["dropped"].as_u64().unwrap_or(0);
+            }
+            "hook/run" => {
+                if id_is_slow(&id) {
+                    std::thread::sleep(Duration::from_secs(3));
+                }
+                let mut payload = message["params"]["payload"].clone();
+                let field = if payload.get("prompt").is_some() { "prompt" } else { "text" };
+                let text = format!(
+                    "{} [{}]",
+                    payload[field].as_str().unwrap_or_default(),
+                    std::env::var("DUOLO_PLUGIN_ID").unwrap()
+                );
+                payload[field] = json!(text);
+                send(
+                    &mut out,
+                    json!({"jsonrpc": "2.0", "id": id, "result": {"decision": "continue", "payload": payload}}),
+                );
+            }
+            "schedule/fire" => {
+                fired.push(message["params"].clone());
+                send(&mut out, json!({"jsonrpc": "2.0", "id": id, "result": null}));
             }
             "shutdown" => {
                 send(&mut out, json!({"jsonrpc": "2.0", "id": id, "result": null}));
@@ -95,6 +118,7 @@ fn fake_plugin() {
                         json!(true)
                     }
                     "events" => json!({"events": events, "dropped": dropped}),
+                    "fired" => json!(fired),
                     "sleep" => {
                         std::thread::sleep(Duration::from_secs(20));
                         json!(null)
@@ -107,6 +131,11 @@ fn fake_plugin() {
             _ => {}
         }
     }
+}
+
+/// The fake plugin with this id answers hooks slowly.
+fn id_is_slow(_id: &Option<Value>) -> bool {
+    std::env::var("DUOLO_PLUGIN_ID").is_ok_and(|id| id.contains("slow"))
 }
 
 // ---- helpers ----
@@ -143,7 +172,7 @@ fn quick() -> HostOptions {
         call_timeout: Duration::from_secs(20),
         backoff: Duration::from_millis(1),
         tick: Duration::from_millis(20),
-        safe: false,
+        ..HostOptions::default()
     }
 }
 
@@ -151,6 +180,11 @@ const CAPABILITIES: &str = r#"["task:read", "task:create", "storage:own", "notif
 
 /// Installs a program plugin whose program is this test binary.
 fn install(paths: &Paths, id: &str, capabilities: &str) {
+    install_with(paths, id, capabilities, "");
+}
+
+/// [`install`] with more manifest lines at the end (hooks, schedules).
+fn install_with(paths: &Paths, id: &str, capabilities: &str, extra: &str) {
     let dir = paths.plugins().join(id);
     std::fs::create_dir_all(&dir).unwrap();
     let exe = toml::Value::String(std::env::current_exe().unwrap().display().to_string());
@@ -158,7 +192,7 @@ fn install(paths: &Paths, id: &str, capabilities: &str) {
         "schema = 1\nid = \"{id}\"\nname = \"Fake\"\nversion = \"1.0.0\"\nexecution = \"program\"\n\
          capabilities = {capabilities}\nactivation = [\"event:status\", \"command:ping\"]\n\
          [main]\ncommand = {exe}\nargs = [\"fake_plugin\", \"--exact\", \"--nocapture\", \"--test-threads=1\"]\n\
-         [[contributes.commands]]\nid = \"ping\"\ntitle = \"Ping\"\n"
+         [[contributes.commands]]\nid = \"ping\"\ntitle = \"Ping\"\n{extra}"
     );
     std::fs::write(dir.join("duolo-plugin.toml"), manifest).unwrap();
 }
@@ -388,5 +422,105 @@ fn disabling_stops_the_program() {
     assert!(!info(&host, "acme.echo").enabled);
     assert!(eventually(|| !info(&host, "acme.echo").running));
     assert!(matches!(run(&host, "acme.echo", "ping"), Err(HostError::Unavailable { .. })));
+    shutdown(&host);
+}
+
+// ---- hooks and schedules ----
+
+const HOOKS: &str =
+    "[[contributes.hooks]]\nhook = \"task.create.before\"\n[[contributes.hooks]]\nhook = \"agent.prompt.before\"\n";
+
+fn hook_host(ids: &[&str], options: HostOptions) -> (tempfile::TempDir, Host) {
+    let root = tempfile::tempdir().unwrap();
+    let paths = Paths::at(root.path());
+    for id in ids {
+        install_with(&paths, id, r#"["hooks:transform"]"#, HOOKS);
+    }
+    let host = Host::start(paths, Arc::new(FakeDesk::default()), options);
+    for id in ids {
+        host.enable(id).unwrap();
+    }
+    (root, host)
+}
+
+fn new_task(prompt: &str) -> TaskCreateBefore {
+    TaskCreateBefore { project: "web".into(), prompt: prompt.into(), title: None, branch: None }
+}
+
+#[test]
+fn hooks_run_through_the_plugins_in_order() {
+    let (_root, host) = hook_host(&["acme.one", "acme.two"], quick());
+    let changed = host.task_create_before(new_task("Fix login"));
+    assert_eq!(changed.prompt, "Fix login [acme.one] [acme.two]");
+    assert_eq!(changed.project, "web");
+    let message = host.agent_prompt_before(AgentPromptBefore { task: TaskId(4), agent: 0, text: "go".into() });
+    assert_eq!(message.text, "go [acme.one] [acme.two]");
+    let log = host.log_tail("acme.one", 50).join("\n");
+    assert!(log.contains("task.create.before: changed it"), "{log}");
+    shutdown(&host);
+}
+
+#[test]
+fn a_slow_hook_is_skipped_and_the_action_goes_on() {
+    let options = HostOptions {
+        hooks: Budget { per_plugin: Duration::from_millis(1500), total: Duration::from_secs(2) },
+        ..quick()
+    };
+    let (_root, host) = hook_host(&["acme.fast", "acme.slow"], options);
+    // Warm both up, so the timing below is about answering, not starting.
+    run(&host, "acme.fast", "ping").unwrap();
+    run(&host, "acme.slow", "ping").unwrap();
+    let started = Instant::now();
+    let changed = host.task_create_before(new_task("Fix login"));
+    assert!(started.elapsed() < Duration::from_millis(2500), "{:?}", started.elapsed());
+    assert_eq!(changed.prompt, "Fix login [acme.fast]", "the slow plugin is skipped, the fast one counts");
+    let log = host.log_tail("acme.slow", 50).join("\n");
+    assert!(log.contains("did not answer the hook in time"), "{log}");
+    assert_eq!(info(&host, "acme.slow").crashes, 0, "a slow hook is not a crash");
+    shutdown(&host);
+}
+
+#[test]
+fn without_hook_plugins_the_payload_passes_at_once() {
+    let (_root, _paths, _desk, host) = setup("acme.echo", quick());
+    let started = Instant::now();
+    assert_eq!(host.task_create_before(new_task("Fix login")), new_task("Fix login"));
+    assert!(started.elapsed() < Duration::from_millis(100));
+    assert!(!info(&host, "acme.echo").running, "plugins without the hook are not started");
+    shutdown(&host);
+}
+
+#[test]
+fn schedules_wake_the_plugin() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = Paths::at(root.path());
+    let schedule = "[[contributes.schedules]]\nid = \"every-minute\"\ncron = \"* * * * *\"\n";
+    install_with(&paths, "acme.clock", r#"["schedule"]"#, schedule);
+    // Last fired two minutes ago, so this minute is due.
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let book = json!({ "every-minute": { "last": now - 120, "run": 6 } });
+    let data = paths.plugin_data().join("acme.clock");
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::write(data.join("schedules.json"), book.to_string()).unwrap();
+    let host = Host::start(paths.clone(), Arc::new(FakeDesk::default()), quick());
+    host.enable("acme.clock").unwrap();
+    assert!(eventually(
+        || run(&host, "acme.clock", "fired").is_ok_and(|v| v == json!([{ "schedule": "every-minute", "run": 7 }]))
+    ));
+    let saved: Value = serde_json::from_slice(&std::fs::read(data.join("schedules.json")).unwrap()).unwrap();
+    assert_eq!(saved["every-minute"]["run"], 7);
+    shutdown(&host);
+}
+
+#[test]
+fn schedules_need_the_capability_granted_and_the_desktop_app() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = Paths::at(root.path());
+    let schedule = "[[contributes.schedules]]\nid = \"m\"\ncron = \"* * * * *\"\n";
+    install_with(&paths, "acme.clock", r#"["schedule"]"#, schedule);
+    let host = Host::start(paths.clone(), Arc::new(FakeDesk::default()), HostOptions { schedules: false, ..quick() });
+    host.enable("acme.clock").unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!paths.plugin_data().join("acme.clock/schedules.json").exists(), "a host without schedules never looks");
     shutdown(&host);
 }

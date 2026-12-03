@@ -6,8 +6,12 @@
 //! Locks: `state` is held only for bookkeeping, never while starting, stopping or waiting for a plugin. The
 //! engine lock is never taken here at all; the [`Desk`] takes it briefly inside each call.
 //!
-//! Hooks (`hook/run`) and schedules (`schedule/fire`) arrive in step 5: they will call [`Host::call`] on the
-//! plugins that declare them, the same way [`Host::run_command`] does.
+//! Hooks (`hook/run`, see [`crate::hooks`]) and schedules (`schedule/fire`, see [`crate::schedule`]) call the
+//! plugins that declare them through the same path as [`Host::run_command`].
+//!
+//! Third-party JS plugins (`command = "node"` with one script) run as workers of one shared runner process
+//! ([`crate::runner`]); everything else, and plugins in development mode, get a process of their own. Node is
+//! the user's own when new enough, else downloaded once ([`crate::node`]).
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
@@ -18,8 +22,9 @@ use std::time::{Duration, Instant, SystemTime};
 
 use duolo_core::{t, tf, Paths};
 use duolo_plugin_api::protocol::{
-    method, ActionStateParams, CommandRunParams, ErrorCode, EventsSinceParams, ExecuteParams, InitializeParams,
-    InitializeResult, LogParams, NotifyParams, StorageKey, StorageKeys, StorageSetParams, StorageValue,
+    hook, method, ActionStateParams, AgentPromptBefore, CommandRunParams, ErrorCode, EventsSinceParams, ExecuteParams,
+    InitializeParams, InitializeResult, LogParams, NotifyParams, ScheduleFireParams, StorageKey, StorageKeys,
+    StorageSetParams, StorageValue, TaskCreateBefore,
 };
 use duolo_plugin_api::{Capability, Execution, TaskEvent, API_VERSION, DUOLO_VERSION, MANIFEST_FILE};
 use serde::Serialize;
@@ -28,11 +33,14 @@ use serde_json::Value;
 use crate::crash::{Crashes, Decision};
 use crate::desk::Desk;
 use crate::gate::authorize;
+use crate::hooks::{Budget, Outcome, Reply};
 use crate::log::PluginLog;
+use crate::node::{Dist, Fetch, HttpFetch};
 use crate::process::{describe, Handler, Launch, Process};
 use crate::queue::EventQueue;
 use crate::registry::{Consent, Origin, Plugin, Registry};
 use crate::rpc::{lock, CallError};
+use crate::runner::Runner;
 use crate::state;
 use crate::storage::{Storage, StorageError};
 
@@ -50,6 +58,10 @@ pub struct HostOptions {
     pub tick: Duration,
     /// Safe mode: built-in plugins only.
     pub safe: bool,
+    /// Wake plugins on their schedules. Only the desktop app does; a second host (tests, tools) must not.
+    pub schedules: bool,
+    /// Time budgets of a hook chain.
+    pub hooks: Budget,
 }
 
 impl Default for HostOptions {
@@ -61,6 +73,8 @@ impl Default for HostOptions {
             backoff: Duration::from_secs(1),
             tick: Duration::from_millis(250),
             safe: false,
+            schedules: true,
+            hooks: Budget::default(),
         }
     }
 }
@@ -74,6 +88,8 @@ pub enum HostError {
     Restarting { plugin: String },
     /// It could not be started or did not answer.
     Failed { plugin: String, detail: String },
+    /// A JS plugin, and Node is not there yet (being downloaded, or the download failed).
+    NeedsNode { plugin: String },
 }
 
 impl HostError {
@@ -83,6 +99,7 @@ impl HostError {
                 duolo_core::UserError::PluginUnavailable { plugin }
             }
             Self::Failed { plugin, detail } => duolo_core::UserError::PluginFailed { plugin, detail },
+            Self::NeedsNode { plugin } => duolo_core::UserError::PluginNeedsNode { plugin },
         }
     }
 }
@@ -111,6 +128,37 @@ pub struct PluginInfo {
     pub crashes: usize,
     pub dir: Option<String>,
     pub commands: Vec<CommandInfo>,
+    /// Runs with Node (see [`Host::node`]).
+    pub needs_node: bool,
+}
+
+/// Node for JS plugins, for the plugins page and the consent dialog.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NodeInfo {
+    /// `ready`, `missing` (would be downloaded), `downloading`, `failed` or `unsupported`.
+    pub state: String,
+    /// The version Duolo downloads.
+    pub version: String,
+    /// Bytes to download.
+    pub size: u64,
+    /// Bytes downloaded so far.
+    pub done: u64,
+    /// Why the last download failed, in the user's language.
+    pub error: Option<String>,
+}
+
+/// Where Node stands; kept by the host.
+#[derive(Debug, Clone, Default)]
+enum NodeState {
+    #[default]
+    Unknown,
+    Ready(PathBuf),
+    Missing,
+    Downloading {
+        done: u64,
+    },
+    Failed(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -145,6 +193,12 @@ struct Inner {
     options: HostOptions,
     state: Mutex<State>,
     stopped: AtomicBool,
+    /// The shared JS runner, while it runs.
+    runner: Mutex<Option<Arc<Runner>>>,
+    node: Mutex<NodeState>,
+    fetch: Arc<dyn Fetch>,
+    /// When schedules were last looked at.
+    schedules_seen: Mutex<Option<Instant>>,
 }
 
 struct State {
@@ -176,6 +230,11 @@ struct Slot {
 impl Host {
     /// Loads the plugins and starts the pump thread that delivers events and stops idle programs.
     pub fn start(paths: Paths, desk: Arc<dyn Desk>, options: HostOptions) -> Self {
+        Self::start_with(paths, desk, options, Arc::new(HttpFetch))
+    }
+
+    /// [`Host::start`], downloading Node through `fetch`.
+    pub fn start_with(paths: Paths, desk: Arc<dyn Desk>, options: HostOptions, fetch: Arc<dyn Fetch>) -> Self {
         let registry = if options.safe { Registry::load_safe(&paths) } else { Registry::load(&paths) };
         let inner = Arc::new(Inner {
             paths,
@@ -183,6 +242,10 @@ impl Host {
             options,
             state: Mutex::new(State { registry, slots: HashMap::new(), next_generation: 1, outside: (None, None) }),
             stopped: AtomicBool::new(false),
+            runner: Mutex::new(None),
+            node: Mutex::new(NodeState::Unknown),
+            fetch,
+            schedules_seen: Mutex::new(None),
         });
         let host = Self { inner };
         let stop = host.sync_slots(&mut host.state());
@@ -314,7 +377,7 @@ impl Host {
             slot.start_lock.clone()
         };
         let _one_at_a_time = lock(&start_lock);
-        let (launch, init, origin, granted, log, generation) = {
+        let (launch, init, origin, granted, log, generation, shared) = {
             let mut state = self.state();
             let plugin = state.registry.get(id).filter(|p| runnable(p)).cloned().ok_or_else(unavailable)?;
             let granted = state.registry.granted(&plugin);
@@ -334,15 +397,21 @@ impl Host {
                 capabilities: granted.clone(),
                 data_dir: data.display().to_string(),
             };
-            (
-                launch_of(&plugin, &data).ok_or_else(unavailable)?,
-                init,
-                plugin.origin,
-                granted,
-                slot.log.clone(),
-                generation,
-            )
+            let launch = launch_of(&plugin, &data).ok_or_else(unavailable)?;
+            let shared = plugin.origin != Origin::Dev && shared_script(&launch).is_some();
+            (launch, init, plugin.origin, granted, slot.log.clone(), generation, shared)
         };
+        let mut launch = launch;
+        if is_node(&launch.program) {
+            match self.node_path() {
+                Some(node) => launch.program = node,
+                None => {
+                    // The user agreed to the plugin, so getting Node for it is expected.
+                    self.install_node();
+                    return Err(HostError::NeedsNode { plugin: id.into() });
+                }
+            }
+        }
         let handler = Arc::new(PluginHandler {
             inner: Arc::downgrade(&self.inner),
             id: id.to_string(),
@@ -354,7 +423,14 @@ impl Host {
             storage: Storage::new(self.inner.paths.plugin_data().join(id)),
         });
         let failed = |detail: String| HostError::Failed { plugin: id.into(), detail };
-        let process = Process::spawn(id, &launch, handler).map_err(|e| {
+        let spawned = if shared {
+            let script = shared_script(&launch).unwrap_or_default();
+            self.runner(&launch.program)
+                .and_then(|runner| Process::spawn_shared(id, &runner, &launch.dir.join(script), &launch.env, handler))
+        } else {
+            Process::spawn(id, &launch, handler)
+        };
+        let process = spawned.map_err(|e| {
             log.write("error", &format!("cannot start {}: {e}", launch.program.display()));
             self.inner.crashed(id);
             failed(e.to_string())
@@ -399,6 +475,9 @@ impl Host {
             slot.crashes.clear();
             slot.retry_at = None;
         }
+        if needs_node(&manifest) && self.node_path().is_none() {
+            self.install_node();
+        }
         Ok(())
     }
 
@@ -434,6 +513,9 @@ impl Host {
         for stop in stops {
             let _ = stop.join();
         }
+        if let Some(runner) = lock(&self.inner.runner).take() {
+            runner.stop();
+        }
     }
 
     /// One round of the pump: deliver queued events, start programs that have work, stop idle ones, and
@@ -453,6 +535,9 @@ impl Host {
         };
         if changed {
             self.restart_changed();
+        }
+        if self.inner.options.schedules {
+            self.check_schedules();
         }
         let mut send = Vec::new();
         let mut stop = Vec::new();
@@ -513,6 +598,254 @@ impl Host {
         stop_all_in_background(stop);
         self.reload();
     }
+}
+
+/// Hooks, schedules, the shared runner and Node.
+impl Host {
+    /// Runs `payload` through the plugins that declare `hook` and were granted `hooks:transform`, in load order.
+    /// Returns at once when there are none. Blocks for at most the chain's budget; never call it while
+    /// holding the engine lock.
+    pub fn run_hook(&self, hook_name: &str, payload: Value) -> Outcome {
+        let plugins: Vec<String> = {
+            let state = self.state();
+            state
+                .registry
+                .active()
+                .filter(|p| runnable(p) && state.slots.contains_key(&p.id()))
+                .filter(|p| {
+                    p.manifest.as_ref().is_some_and(|m| m.contributes.hooks.iter().any(|h| h.hook == hook_name))
+                })
+                .filter(|p| state.registry.granted(p).contains(&Capability::HooksTransform))
+                .map(|p| p.id())
+                .collect()
+        };
+        if plugins.is_empty() {
+            return Outcome { payload, changed_by: Vec::new() };
+        }
+        let outcome = crate::hooks::chain(
+            hook_name,
+            &plugins,
+            payload,
+            self.inner.options.hooks,
+            |plugin, params, timeout| self.call_within(plugin, method::HOOK_RUN, params, timeout),
+            |plugin, why| self.log(plugin, "warn", &format!("{hook_name}: {}", why.describe())),
+        );
+        for plugin in &outcome.changed_by {
+            self.log(plugin, "info", &format!("{hook_name}: changed it"));
+        }
+        outcome
+    }
+
+    /// `task.create.before`: what a new task will be created with.
+    pub fn task_create_before(&self, new: TaskCreateBefore) -> TaskCreateBefore {
+        let payload = serde_json::to_value(&new).unwrap_or_default();
+        let outcome = self.run_hook(hook::TASK_CREATE_BEFORE, payload);
+        serde_json::from_value(outcome.payload).unwrap_or(new)
+    }
+
+    /// `agent.prompt.before`: what will be sent to an agent.
+    pub fn agent_prompt_before(&self, message: AgentPromptBefore) -> AgentPromptBefore {
+        let payload = serde_json::to_value(&message).unwrap_or_default();
+        let outcome = self.run_hook(hook::AGENT_PROMPT_BEFORE, payload);
+        serde_json::from_value(outcome.payload).unwrap_or(message)
+    }
+
+    /// Calls a plugin and gives up after `timeout`, including the time to start it. A late answer is not a crash:
+    /// the start (or the call) goes on in the background and the plugin is warm next time.
+    fn call_within(&self, plugin: &str, name: &str, params: Value, timeout: Duration) -> Reply {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (host, plugin_id, name) = (self.clone(), plugin.to_string(), name.to_string());
+        thread::spawn(move || {
+            let result = host.ensure_running(&plugin_id).and_then(|process| {
+                process
+                    .call(&name, params, timeout)
+                    .map_err(|e| HostError::Failed { plugin: plugin_id.clone(), detail: describe(&e) })
+            });
+            let _ = tx.send(result);
+        });
+        match rx.recv_timeout(timeout) {
+            Ok(Ok(value)) => Reply::Answer(value),
+            Ok(Err(HostError::Failed { detail, .. })) if detail == describe(&CallError::TimedOut) => Reply::TimedOut,
+            Ok(Err(err)) => Reply::Failed(format!("{err:?}")),
+            Err(_) => Reply::TimedOut,
+        }
+    }
+
+    /// Wakes plugins whose schedules are due. Looks once a second at most.
+    fn check_schedules(&self) {
+        {
+            let mut seen = lock(&self.inner.schedules_seen);
+            if seen.is_some_and(|at| at.elapsed() < Duration::from_secs(1)) {
+                return;
+            }
+            *seen = Some(Instant::now());
+        }
+        let scheduled: Vec<(String, Vec<(String, String)>)> = {
+            let state = self.state();
+            state
+                .registry
+                .active()
+                .filter(|p| runnable(p) && state.slots.contains_key(&p.id()))
+                .filter(|p| state.registry.granted(p).contains(&Capability::Schedule))
+                .filter_map(|p| {
+                    let m = p.manifest.as_ref()?;
+                    let list: Vec<(String, String)> =
+                        m.contributes.schedules.iter().map(|s| (s.id.clone(), s.cron.clone())).collect();
+                    (!list.is_empty()).then(|| (p.id(), list))
+                })
+                .collect()
+        };
+        let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        for (plugin, schedules) in scheduled {
+            let data = self.inner.paths.plugin_data().join(&plugin);
+            let mut book = crate::schedule::Book::load(&data);
+            let (wakes, changed) = crate::schedule::check(&mut book, &schedules, now, &chrono::Local);
+            if changed {
+                if let Err(err) = book.save() {
+                    // Without the record the same time would fire again; wait until it can be written.
+                    self.log(&plugin, "error", &format!("cannot save schedules: {err:#}"));
+                    continue;
+                }
+            }
+            for wake in wakes {
+                let host = self.clone();
+                let plugin = plugin.clone();
+                thread::spawn(move || {
+                    let params = ScheduleFireParams { schedule: wake.schedule.clone(), run: wake.run };
+                    host.log(&plugin, "info", &format!("schedule {} (run {})", wake.schedule, wake.run));
+                    if let Err(err) =
+                        host.call(&plugin, method::SCHEDULE_FIRE, serde_json::to_value(params).unwrap_or_default())
+                    {
+                        host.log(&plugin, "warn", &format!("schedule {}: {err:?}", wake.schedule));
+                    }
+                });
+            }
+        }
+    }
+
+    /// The shared runner, started if it is not running.
+    fn runner(&self, node: &std::path::Path) -> std::io::Result<Arc<Runner>> {
+        let mut current = lock(&self.inner.runner);
+        if let Some(runner) = current.as_ref().filter(|r| r.alive()) {
+            return Ok(runner.clone());
+        }
+        let script = crate::runner::install_script(&self.inner.paths.runtime().join("runner"))?;
+        let log = PluginLog::new(&self.inner.paths.plugin_data().join("_runner"));
+        let runner = Runner::spawn(node, &script, move |line| log.write("stderr", line))?;
+        *current = Some(runner.clone());
+        Ok(runner)
+    }
+
+    /// Plugins running in the shared runner right now.
+    pub fn runner_plugins(&self) -> Vec<String> {
+        lock(&self.inner.runner).as_ref().filter(|r| r.alive()).map(|r| r.plugins()).unwrap_or_default()
+    }
+
+    /// Node to run JS plugins with, when there is one.
+    fn node_path(&self) -> Option<PathBuf> {
+        if let NodeState::Ready(path) = &*lock(&self.inner.node) {
+            if path.is_file() {
+                return Some(path.clone());
+            }
+        }
+        let found = crate::node::find(&self.inner.paths.runtime());
+        let mut node = lock(&self.inner.node);
+        match (&found, &*node) {
+            (Some(path), _) => *node = NodeState::Ready(path.clone()),
+            (None, NodeState::Downloading { .. } | NodeState::Failed(_)) => {}
+            (None, _) => *node = NodeState::Missing,
+        }
+        found
+    }
+
+    /// Where Node stands, for the plugins page and the consent dialog.
+    pub fn node(&self) -> NodeInfo {
+        if matches!(*lock(&self.inner.node), NodeState::Unknown) {
+            self.node_path();
+        }
+        node_info(&lock(&self.inner.node))
+    }
+
+    /// Downloads Node in the background unless it is there or on its way. Progress goes to
+    /// [`Desk::node_progress`].
+    pub fn install_node(&self) {
+        let Some(dist) = Dist::current() else {
+            *lock(&self.inner.node) = NodeState::Failed(crate::node::InstallError::Unsupported.message());
+            self.inner.desk.node_progress(&self.node());
+            return;
+        };
+        {
+            let mut node = lock(&self.inner.node);
+            if matches!(*node, NodeState::Ready(_) | NodeState::Downloading { .. }) {
+                return;
+            }
+            *node = NodeState::Downloading { done: 0 };
+        }
+        self.inner.desk.node_progress(&self.node());
+        let host = self.clone();
+        thread::spawn(move || {
+            let runtime = host.inner.paths.runtime();
+            let mut reported = 0u64;
+            let mut progress = |done: u64, total: u64| {
+                *lock(&host.inner.node) = NodeState::Downloading { done };
+                // About every 1%.
+                if done.saturating_sub(reported) >= (total / 100).max(1) {
+                    reported = done;
+                    host.inner.desk.node_progress(&node_info(&lock(&host.inner.node)));
+                }
+            };
+            let result = crate::node::install(&runtime, &dist, &dist.url(), host.inner.fetch.as_ref(), &mut progress);
+            *lock(&host.inner.node) = match result {
+                Ok(path) => NodeState::Ready(path),
+                Err(err) => NodeState::Failed(err.message()),
+            };
+            host.inner.desk.node_progress(&host.node());
+        });
+    }
+}
+
+/// The program is plain `node` (or `node.exe`), to be replaced by the Node Duolo found or downloaded. A full
+/// path to some Node is used as written.
+fn is_node(program: &std::path::Path) -> bool {
+    program.file_stem().is_some_and(|s| s.eq_ignore_ascii_case("node")) && program.components().count() == 1
+}
+
+/// The manifest's program is Node, on this system.
+fn needs_node(manifest: &duolo_plugin_api::Manifest) -> bool {
+    let Some(main) = &manifest.main else { return false };
+    let replacement = if cfg!(windows) {
+        main.windows.as_ref()
+    } else if cfg!(target_os = "macos") {
+        main.macos.as_ref()
+    } else {
+        main.linux.as_ref()
+    };
+    is_node(std::path::Path::new(replacement.map_or(&main.command, |r| &r.command)))
+}
+
+/// The script of a plugin that can run in the shared runner: `node <one .js/.mjs/.cjs file>` and nothing else.
+fn shared_script(launch: &Launch) -> Option<&str> {
+    if !is_node(&launch.program) {
+        return None;
+    }
+    match launch.args.as_slice() {
+        [script] if [".js", ".mjs", ".cjs"].iter().any(|ext| script.ends_with(ext)) && !script.starts_with('-') => {
+            Some(script)
+        }
+        _ => None,
+    }
+}
+
+fn node_info(state: &NodeState) -> NodeInfo {
+    let dist = Dist::current();
+    let (name, done, error) = match state {
+        NodeState::Ready(_) => ("ready", 0, None),
+        NodeState::Unknown | NodeState::Missing if dist.is_none() => ("unsupported", 0, None),
+        NodeState::Unknown | NodeState::Missing => ("missing", 0, None),
+        NodeState::Downloading { done } => ("downloading", *done, None),
+        NodeState::Failed(error) => ("failed", 0, Some(error.clone())),
+    };
+    NodeInfo { state: name.into(), version: crate::node::VERSION.into(), size: dist.map_or(0, |d| d.size), done, error }
 }
 
 fn stop_all_in_background(processes: Vec<Arc<Process>>) {
@@ -675,6 +1008,7 @@ fn info(registry: &Registry, plugin: &Plugin, slot: Option<&Slot>, now: Instant)
                     .collect()
             })
             .unwrap_or_default(),
+        needs_node: manifest.is_some_and(needs_node),
     }
 }
 

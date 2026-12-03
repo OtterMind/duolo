@@ -167,6 +167,9 @@ pub enum UserError {
     /// A plugin could not be started or did not answer.
     #[error("the plugin {plugin} did not work: {detail}")]
     PluginFailed { plugin: String, detail: String },
+    /// A JS plugin cannot start until Node has been downloaded.
+    #[error("the plugin {plugin} needs Node.js, which is not ready yet")]
+    PluginNeedsNode { plugin: String },
 }
 
 impl UserError {
@@ -250,6 +253,7 @@ impl UserError {
             Self::NotOnBranch => "notOnBranch",
             Self::PluginUnavailable { .. } => "pluginUnavailable",
             Self::PluginFailed { .. } => "pluginFailed",
+            Self::PluginNeedsNode { .. } => "pluginNeedsNode",
         }
     }
 
@@ -341,7 +345,7 @@ impl UserError {
                 params.insert("path", path.clone());
                 params.insert("files", files.clone());
             }
-            Self::PluginUnavailable { plugin } => {
+            Self::PluginUnavailable { plugin } | Self::PluginNeedsNode { plugin } => {
                 params.insert("plugin", plugin.clone());
             }
             Self::PluginFailed { plugin, detail } => {
@@ -442,6 +446,7 @@ mod tests {
             UserError::NotOnBranch,
             UserError::PluginUnavailable { plugin: "a.b".into() },
             UserError::PluginFailed { plugin: "a.b".into(), detail: "d".into() },
+            UserError::PluginNeedsNode { plugin: "a.b".into() },
         ];
         for err in all {
             let key = format!("error.{}", err.code());

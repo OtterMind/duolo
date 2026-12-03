@@ -90,6 +90,11 @@ impl Paths {
         self.root.join("plugin-data")
     }
 
+    /// Programs Duolo downloads to run plugins (`runtime/node-<version>/`) and the shared JS plugin runner.
+    pub fn runtime(&self) -> PathBuf {
+        self.root.join("runtime")
+    }
+
     pub fn worktrees(&self) -> PathBuf {
         self.root.join("wt")
     }

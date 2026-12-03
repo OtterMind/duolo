@@ -722,6 +722,7 @@
   "error.linkOffline": "Không kết nối được máy chủ Duolo. Duolo vẫn đang thử lại; hãy kiểm tra mạng.",
   "error.linkRefused": "Máy chủ Duolo đã từ chối yêu cầu. Hãy thử lại sau.",
   "error.linkSignedOut": "Đã đăng xuất khỏi máy chủ Duolo. Mở lại Duolo để đăng nhập lại.",
+  "error.linkElsewhere": "Một Duolo khác trên máy tính này đã kết nối với điện thoại của bạn nên Duolo này không kết nối. Hãy thoát Duolo kia, Duolo này sẽ tự động kết nối.",
   "site.heroLine1": "Các agent lập trình của bạn,",
   "site.heroLine2": "làm việc như một đội.",
   "site.heroStatus": "3 agent đang làm · 1 đang chờ bạn",

@@ -722,6 +722,7 @@
   "error.linkOffline": "Can't reach the Duolo server. Duolo keeps trying; check your network.",
   "error.linkRefused": "The Duolo server refused the request. Try again later.",
   "error.linkSignedOut": "Signed out of the Duolo server. Restart Duolo to sign in again.",
+  "error.linkElsewhere": "Another Duolo on this computer is already connected to your phone, so this one isn't. Quit the other one and this one connects automatically.",
   "site.heroLine1": "Your coding agents,",
   "site.heroLine2": "working as a team.",
   "site.heroStatus": "3 agents running · 1 waiting for you",

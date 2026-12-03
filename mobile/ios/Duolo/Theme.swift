@@ -211,15 +211,21 @@ struct StatusBadge: View {
     let style: StatusStyle
     var size: CGFloat = 32
     @Environment(\.accessibilityReduceMotion) private var still
-    @State private var turned = false
 
     var body: some View {
         let ring = size / 10
         ZStack {
             if style.active {
-                Circle().stroke(style.fill.opacity(0.3), lineWidth: ring)
-                Circle().trim(from: 0, to: 0.25).stroke(style.fill, style: StrokeStyle(lineWidth: ring, lineCap: .round))
-                    .rotationEffect(.degrees(turned ? 270 : -90))
+                // 角度按时间算，不用 withAnimation(.repeatForever)：那种动画会带到同一次刷新里的别的变化上，
+                // 任务换了分组、状态变了，旧的图标一直"动画"着换不下来（进行中显示对勾、已完成里还在转）。
+                TimelineView(.animation(minimumInterval: 1 / 30, paused: still)) { context in
+                    let turn = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.6) / 1.6
+                    ZStack {
+                        Circle().stroke(style.fill.opacity(0.3), lineWidth: ring)
+                        Circle().trim(from: 0, to: 0.25).stroke(style.fill, style: StrokeStyle(lineWidth: ring, lineCap: .round))
+                            .rotationEffect(.degrees(still ? -90 : turn * 360 - 90))
+                    }
+                }
             } else if let count = style.count {
                 Circle().fill(style.fill)
                 Text(count > 9 ? "9+" : "\(count)").font(.app(size * (count > 9 ? 0.5 : 0.62), .bold)).monospacedDigit()
@@ -238,11 +244,6 @@ struct StatusBadge: View {
         }
         .padding(style.active ? ring / 2 : 0)
         .frame(width: size, height: size)
-        .onAppear {
-            guard style.active, !still else { return }
-            withAnimation(.linear(duration: 1.6).repeatForever(autoreverses: false)) { turned = true }
-        }
-        .id("\(style.label)\(style.active)")
         .accessibilityElement()
         .accessibilityLabel(style.label)
     }

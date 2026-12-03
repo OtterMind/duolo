@@ -722,6 +722,7 @@
   "error.linkOffline": "Duolo sunucusuna ulaşılamıyor. Duolo denemeye devam ediyor; bağlantını kontrol et.",
   "error.linkRefused": "Duolo sunucusu isteği reddetti. Daha sonra tekrar dene.",
   "error.linkSignedOut": "Duolo sunucusundaki oturum kapandı. Yeniden giriş yapmak için Duolo'yu tekrar aç.",
+  "error.linkElsewhere": "Bu bilgisayardaki başka bir Duolo telefonunuza zaten bağlı, bu yüzden bu bağlanmıyor. Diğerini kapatın, bu otomatik olarak bağlanır.",
   "site.heroLine1": "Kodlama ajanların,",
   "site.heroLine2": "bir ekip gibi çalışıyor.",
   "site.heroStatus": "3 ajan çalışıyor · 1'i seni bekliyor",

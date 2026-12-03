@@ -215,6 +215,14 @@ struct TaskListView: View {
         } else {
             ScrollView {
                 LazyVStack(spacing: 0) {
+                    // 调度 bot 置顶；电脑上还没打开过调度时点一下让电脑建好。
+                    if query.isEmpty {
+                        if let bot = model.botTask {
+                            NavigationLink(value: bot.id) { BotRowView() }.buttonStyle(.plain)
+                        } else {
+                            Button { Task { await model.submit(.openBot) } } label: { BotRowView() }.buttonStyle(.plain)
+                        }
+                    }
                     ForEach(newTasksWaiting) { PendingRow(item: $0) }
                     ForEach(sections, id: \.group) { section in
                         heading(section.group, section.rows.count)

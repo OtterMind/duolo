@@ -52,6 +52,13 @@ public struct ReviewOverview: Codable, Hashable, Sendable {
     public var verdict: String
     public var issues: Int
     public var summary: String
+    /// 第几轮，旧的电脑不发时是 1。
+    public var round: Int
+    /// 谁审的（Agent 的种类）、为什么审。
+    public var reviewer: String?
+    public var reason: String?
+    /// 逐条问题；结论没照格式写时为空，只显示整段结论。
+    public var findings: [FindingOverview]
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -60,6 +67,90 @@ public struct ReviewOverview: Codable, Hashable, Sendable {
         verdict = try c.decode(String.self, forKey: .verdict)
         issues = try c.value(.issues, or: 0)
         summary = try c.value(.summary, or: "")
+        round = max(1, try c.value(.round, or: 1))
+        reviewer = try c.decodeIfPresent(String.self, forKey: .reviewer)
+        reason = try c.decodeIfPresent(String.self, forKey: .reason)
+        findings = try c.value(.findings, or: [])
+    }
+}
+
+/// 审阅的一条问题，和写代码的 Agent 的回应、你的决定。
+public struct FindingOverview: Codable, Hashable, Sendable, Identifiable {
+    public var id: Int
+    /// `critical`、`suggestion` 或 `style`。
+    public var severity: String
+    public var location: String?
+    public var text: String
+    /// 改了（true）、不改（false，理由在 `note`）；还没回应时为空。
+    public var fixed: Bool?
+    public var note: String
+    /// `accepted`（同意不改）或 `must_fix`（还是要改）。
+    public var decision: String?
+    /// 还要处理：没改，也没有被同意不改。
+    public var open: Bool
+
+    /// 等你决定：它说不改，你还没表态。
+    public var awaitsYou: Bool { open && fixed == false }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(Int.self, forKey: .id)
+        severity = try c.value(.severity, or: "suggestion")
+        location = try c.decodeIfPresent(String.self, forKey: .location)
+        text = try c.value(.text, or: "")
+        fixed = try c.decodeIfPresent(Bool.self, forKey: .fixed)
+        note = try c.value(.note, or: "")
+        decision = try c.decodeIfPresent(String.self, forKey: .decision)
+        open = try c.value(.open, or: false)
+    }
+}
+
+/// 调度 bot 拆出来的方案。
+public struct PlanOverview: Codable, Hashable, Sendable, Identifiable {
+    public var id: Int64
+    public var title: String
+    /// Unix 毫秒，按它插进和 bot 的对话。
+    public var createdAt: Int64
+    public var items: [PlanItemOverview]
+    public var agreement: String?
+    public var conflicts: [String]
+    /// `proposed`（等你批准）、`approved`、`discarded`。
+    public var status: String
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(Int64.self, forKey: .id)
+        title = try c.value(.title, or: "")
+        createdAt = try c.value(.createdAt, or: 0)
+        items = try c.value(.items, or: [])
+        agreement = try c.decodeIfPresent(String.self, forKey: .agreement)
+        conflicts = try c.value(.conflicts, or: [])
+        status = try c.value(.status, or: "proposed")
+    }
+}
+
+public struct PlanItemOverview: Codable, Hashable, Sendable {
+    public var title: String
+    public var project: String?
+    /// 接着做的已有任务。
+    public var task: Int64?
+    public var writer: AgentOption
+    public var reviewer: AgentOption
+    public var review: Bool
+    public var files: [String]
+    /// 批准后建好的任务。
+    public var created: Int64?
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        title = try c.value(.title, or: "")
+        project = try c.decodeIfPresent(String.self, forKey: .project)
+        task = try c.decodeIfPresent(Int64.self, forKey: .task)
+        writer = try c.decode(AgentOption.self, forKey: .writer)
+        reviewer = try c.decode(AgentOption.self, forKey: .reviewer)
+        review = try c.value(.review, or: true)
+        files = try c.value(.files, or: [])
+        created = try c.decodeIfPresent(Int64.self, forKey: .created)
     }
 }
 
@@ -132,6 +223,10 @@ public struct Overview: Codable, Hashable, Sendable {
     public var reviewer: String
     /// 电脑上的语音设置，手机说话时照着用。
     public var voice: VoiceOverview
+    /// 调度 bot 的任务：置顶，不放进任务列表。
+    public var bot: Int64?
+    /// bot 拆出来的方案，按提出的先后。
+    public var plans: [PlanOverview]
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -142,6 +237,8 @@ public struct Overview: Codable, Hashable, Sendable {
         writer = try c.value(.writer, or: "")
         reviewer = try c.value(.reviewer, or: "")
         voice = try c.value(.voice, or: VoiceOverview())
+        bot = try c.decodeIfPresent(Int64.self, forKey: .bot)
+        plans = try c.value(.plans, or: [])
     }
 }
 

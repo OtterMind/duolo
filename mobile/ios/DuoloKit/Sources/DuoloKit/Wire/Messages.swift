@@ -13,6 +13,13 @@ public enum Command: Codable, Hashable, Sendable {
     case interrupt(task: Int64)
     case startReview(task: Int64)
     case closeTask(task: Int64)
+    /// 打开调度：电脑上还没有 bot 时新建，结果里带 bot 的任务。
+    case openBot
+    /// 批准、取消调度 bot 的方案。
+    case approvePlan(plan: Int64)
+    case discardPlan(plan: Int64)
+    /// 写代码的 Agent 不改的那条：`accepted` 同意不改，`must_fix` 还是要改。
+    case decideFinding(task: Int64, item: Int, decision: String)
 
     /// 只对当下有意义：电脑不在线就不发，也不排队，晚到的"允许"可能批准另一件事。
     public var isLive: Bool {
@@ -24,15 +31,15 @@ public enum Command: Codable, Hashable, Sendable {
 
     public var task: Int64? {
         switch self {
-        case .createTask: nil
+        case .createTask, .openBot, .approvePlan, .discardPlan: nil
         case .sendMessage(let task, _), .answer(let task, _, _), .pressKeys(let task, _, _), .interrupt(let task), .startReview(let task),
-            .closeTask(let task):
+            .closeTask(let task), .decideFinding(let task, _, _):
             task
         }
     }
 
     private enum Keys: String, CodingKey {
-        case type, project, prompt, repo, base, branch, writer, reviewer, task, text, option, keys, screen
+        case type, project, prompt, repo, base, branch, writer, reviewer, task, text, option, keys, screen, plan, item, decision
     }
 
     public init(from decoder: Decoder) throws {
@@ -52,6 +59,12 @@ public enum Command: Codable, Hashable, Sendable {
         case "interrupt": self = .interrupt(task: try task())
         case "start_review": self = .startReview(task: try task())
         case "close_task": self = .closeTask(task: try task())
+        case "open_bot": self = .openBot
+        case "approve_plan": self = .approvePlan(plan: try c.decode(Int64.self, forKey: .plan))
+        case "discard_plan": self = .discardPlan(plan: try c.decode(Int64.self, forKey: .plan))
+        case "decide_finding":
+            self = .decideFinding(
+                task: try task(), item: try c.decode(Int.self, forKey: .item), decision: try c.decode(String.self, forKey: .decision))
         case let type:
             throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "unknown command \(type)")
         }
@@ -93,6 +106,19 @@ public enum Command: Codable, Hashable, Sendable {
         case .closeTask(let task):
             try c.encode("close_task", forKey: .type)
             try c.encode(task, forKey: .task)
+        case .openBot:
+            try c.encode("open_bot", forKey: .type)
+        case .approvePlan(let plan):
+            try c.encode("approve_plan", forKey: .type)
+            try c.encode(plan, forKey: .plan)
+        case .discardPlan(let plan):
+            try c.encode("discard_plan", forKey: .type)
+            try c.encode(plan, forKey: .plan)
+        case .decideFinding(let task, let item, let decision):
+            try c.encode("decide_finding", forKey: .type)
+            try c.encode(task, forKey: .task)
+            try c.encode(item, forKey: .item)
+            try c.encode(decision, forKey: .decision)
         }
     }
 }

@@ -45,6 +45,11 @@ extension JSONValue {
         var kinds: [String] = []
         for c in contract["desktop"].array {
             switch try c["json"].decoded(DesktopMessage.self) {
+            case .overview(let o) where o.bot != nil:
+                #expect(o.bot == 1 && o.plans[0].status == "proposed" && o.plans[0].items.count == 2 && !o.plans[0].items[1].review)
+                let review = o.tasks[1].review!
+                #expect(review.round == 2 && review.reviewer == "codex" && review.reason == "touches payments")
+                #expect(review.findings.map(\.awaitsYou) == [false, true, false] && review.findings[0].location == "src/order.rs:42")
             case .overview(let o):
                 kinds.append("overview")
                 #expect(o.rev == 7 && o.tasks.count == 3 && o.projects[0].branches == ["main", "develop"])

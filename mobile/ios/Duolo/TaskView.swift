@@ -173,6 +173,11 @@ struct TaskView: View {
                 .id(item.id)
             }
             reviewSection(row)
+            if row.task.id == model.overview?.bot {
+                ForEach(model.botPlans) { plan in
+                    PlanCardView(plan: plan) { model.openFromPlan($0) }
+                }
+            }
             // 已经送到、电脑还没把它记进对话推回来的话：先照样显示，免得发完一闪不见。
             ForEach(sent) { Bubble(text: $0.text) }
             ForEach(model.pending(for: id)) { PendingBubble(item: $0) }
@@ -208,7 +213,9 @@ struct TaskView: View {
     /// 最近一次审阅的全文，以及交回修改。
     @ViewBuilder private func reviewSection(_ row: TaskRow) -> some View {
         let t = model.t
-        if case .issues = row.state, let output = model.opened?.review {
+        if row.state != .reviewing, let review = row.task.review, !review.findings.isEmpty {
+            FindingsSection(task: row.task, review: review)
+        } else if case .issues = row.state, let output = model.opened?.review {
             let body = ReviewText.body(output)
             VStack(alignment: .leading, spacing: 14) {
                 Palette.line.frame(height: 1)

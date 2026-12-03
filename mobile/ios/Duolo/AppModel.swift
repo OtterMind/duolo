@@ -282,7 +282,8 @@ final class AppModel {
 
     private func reloadOverview() {
         overview = current.flatMap { try? store.overview($0.id) }
-        rows = TaskRow.rows(overview?.tasks ?? [])
+        // 调度 bot 置顶，不放进任务列表。
+        rows = TaskRow.rows((overview?.tasks ?? []).filter { $0.id != overview?.bot })
         // 选的项目没了就回到全部。
         if let project, overview?.projects.contains(where: { $0.id == project }) == false { self.project = nil }
         if opened != nil { reloadTask() }
@@ -358,6 +359,25 @@ final class AppModel {
     }
 
     func refresh() async { await engine?.refresh() }
+
+    /// 调度 bot 的任务，电脑上打开过调度才有。
+    var botTask: TaskOverview? { overview?.bot.flatMap { id in overview?.tasks.first { $0.id == id } } }
+
+    /// 等你拍板的事：等批准的方案、在等你的任务、审阅里它说不改等你决定的。
+    var botDecide: Int {
+        let plans = overview?.plans.filter { $0.status == "proposed" }.count ?? 0
+        return plans + rows.filter { $0.state == .needsYou || ($0.task.review?.findings.contains { $0.awaitsYou } ?? false) }.count
+    }
+
+    /// 方案卡片上点建好的任务：和点通知一样打开它。
+    func openFromPlan(_ task: Int64) { notificationTask = task }
+
+    /// 和 bot 的对话里显示的方案：等批准的，和最近一份定下来的。
+    var botPlans: [PlanOverview] {
+        let plans = overview?.plans ?? []
+        let decided = plans.last { $0.status != "proposed" }
+        return plans.filter { $0.status == "proposed" || $0.id == decided?.id }
+    }
 
     /// 让电脑做一件事，出错时告诉用户。返回有没有成功交出去。
     @discardableResult

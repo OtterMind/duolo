@@ -40,6 +40,12 @@ impl Size {
         Self { rows: rows.max(2), cols: cols.max(10) }
     }
 
+    /// vt100 要的非零行列数。`Size::new` 保证了下限，直接构造的 0 也按 1 处理。
+    fn dims(self) -> (std::num::NonZeroU16, std::num::NonZeroU16) {
+        let nz = |n: u16| std::num::NonZeroU16::new(n).unwrap_or(std::num::NonZeroU16::MIN);
+        (nz(self.rows), nz(self.cols))
+    }
+
     fn to_pty(self) -> PtySize {
         PtySize { rows: self.rows, cols: self.cols, pixel_width: 0, pixel_height: 0 }
     }
@@ -204,7 +210,7 @@ impl Session {
         let pid = child.process_id();
         let tree = process_tree(child.as_ref());
 
-        let terminal = Arc::new(Mutex::new(vt100::Parser::new(spec.size.rows, spec.size.cols, SCROLLBACK_LINES)));
+        let terminal = Arc::new(Mutex::new(new_parser(spec.size)));
         let activity = Arc::new(Activity { origin: Instant::now(), last_output_ms: AtomicU64::new(0) });
         let tap = Arc::new(Mutex::new(Tap::default()));
         let reported = Arc::new(Mutex::new(None));
@@ -263,7 +269,8 @@ impl Session {
             return Ok(());
         }
         self.master.resize(size.to_pty()).context("cannot resize the pseudo terminal")?;
-        self.screen().set_size(size.rows, size.cols);
+        let (rows, cols) = size.dims();
+        self.screen().set_size(rows, cols);
         self.size = size;
         Ok(())
     }
@@ -284,7 +291,7 @@ impl Session {
         let parser = self.lock();
         let mut tap = self.tap.lock().unwrap_or_else(|p| p.into_inner());
         if tap.truncated {
-            sink(&parser.screen().state_formatted());
+            sink(parser.screen().state_formatted().as_bytes());
         } else {
             sink(&tap.history);
         }
@@ -512,7 +519,7 @@ fn spawn_reader(
                             }
                         }
                         let mut parser = terminal.lock().unwrap_or_else(|p| p.into_inner());
-                        parser.process(&bytes);
+                        process_or_reset(&mut parser, &bytes);
                         tap.lock().unwrap_or_else(|p| p.into_inner()).push(&bytes);
                         drop(parser);
                         activity.touch();
@@ -536,10 +543,28 @@ fn without_cursor_query(bytes: &[u8]) -> Option<Vec<u8>> {
     Some([&bytes[..at], &bytes[at + QUERY.len()..]].concat())
 }
 
+/// 新的 VT 解析器。
+fn new_parser(size: Size) -> vt100::Parser {
+    let (rows, cols) = size.dims();
+    vt100::Parser::new(rows, cols, SCROLLBACK_LINES)
+}
+
+/// 把一段输出交给解析器。解析器 panic 时换一个同样大小的空白解析器接着用：
+/// 读线程不能死，它一死就没人读 Agent 的输出，Agent 写满缓冲区后会一直卡住。
+/// 这一段输出和之前的画面会丢掉，Agent 下次重绘时画面就回来了。
+fn process_or_reset(parser: &mut vt100::Parser, bytes: &[u8]) {
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| parser.process(bytes)));
+    if result.is_err() {
+        let (rows, cols) = parser.screen().size();
+        eprintln!("duolo-pty: terminal parser panicked at {rows}x{cols}; screen reset");
+        *parser = vt100::Parser::new(rows, cols, SCROLLBACK_LINES);
+    }
+}
+
 /// 屏幕底部 `lines` 行非空文本。
 fn tail_text(screen: &vt100::Screen, lines: usize) -> String {
     let (_, cols) = screen.size();
-    let rows: Vec<String> = screen.rows(0, cols).collect();
+    let rows: Vec<String> = screen.rows(0, cols.get()).collect();
     let mut tail: Vec<&str> = rows.iter().rev().map(|r| r.trim_end()).filter(|r| !r.is_empty()).take(lines).collect();
     tail.reverse();
     tail.join("\n")
@@ -705,9 +730,25 @@ mod tests {
         s.write(b"duolo\r").unwrap();
         wait_until(|| s.with_screen(|scr| scr.contents().contains("duolo")));
         s.resize(Size::new(20, 60)).unwrap();
-        assert_eq!(s.with_screen(|scr| scr.size()), (20, 60));
+        assert_eq!(s.with_screen(|scr| (scr.size().0.get(), scr.size().1.get())), (20, 60));
         s.stop();
         assert!(s.poll_exit().is_some());
+    }
+
+    /// 缩窄终端时正好切开一个宽字符（中文），之后又往那一行写：解析器不能 panic，后面的输出照样读得到。
+    /// vt100 0.16 在这里 panic，读线程一死，Agent 写满缓冲区后就一直卡住。
+    #[test]
+    fn narrowing_through_a_wide_character_keeps_reading() {
+        let script = r"printf 'abcdefghi\344\270\255\346\226\207'; read x; printf '\033[1;10HX\r\nafter'; read y";
+        let mut spec = spec("sh", &["-c", script]);
+        spec.size = Size::new(10, 20);
+        let mut s = Session::spawn(spec).unwrap();
+        wait_until(|| s.with_screen(|scr| scr.contents().contains('中')));
+        // "中" 在第 9、10 列，缩到 10 列把它切成两半。
+        s.resize(Size::new(10, 10)).unwrap();
+        s.write(b"\r").unwrap();
+        wait_until(|| s.with_screen(|scr| scr.contents().contains("after")));
+        s.stop();
     }
 
     #[test]

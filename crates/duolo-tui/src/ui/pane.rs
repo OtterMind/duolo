@@ -11,9 +11,9 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Paragraph};
 use ratatui::Frame;
-use tui_term::widget::{Cursor, PseudoTerminal};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
+use super::screen::ScreenView;
 use super::sidebar::hint_line;
 use super::theme;
 use crate::app::{App, Focus, Mode};
@@ -225,12 +225,10 @@ fn render_agent(frame: &mut Frame, app: &mut App, area: Rect) {
     let Some(session) = app.engine.session(key) else { return };
     let just_started = session.started().elapsed() < STARTING_GRACE;
     let (cursor, cursor_hidden, row_tail_empty, blank) = session.with_screen(|screen| {
-        let mut cursor = Cursor::default();
-        cursor.hide();
-        frame.render_widget(PseudoTerminal::new(screen).cursor(cursor), area);
+        frame.render_widget(ScreenView(screen), area);
         let (row, col) = screen.cursor_position();
         let tail_empty = screen
-            .rows(col, screen.size().1.saturating_sub(col))
+            .rows(col, screen.size().1.get().saturating_sub(col))
             .nth(usize::from(row))
             .is_some_and(|t| t.trim().is_empty());
         ((row, col), screen.hide_cursor(), tail_empty, screen.contents().trim().is_empty())

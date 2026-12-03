@@ -1309,5 +1309,9 @@
   "pluginCheck.text": "locales/en.json 裡沒有文案 %{key}%。",
   "pluginCheck.localeMissing": "沒有這些語言的翻譯：{locales}，會顯示英文。",
   "pluginCheck.localeKeys": "locales/{locale}.json 缺了 {count} 條文案，這幾條會顯示英文。",
-  "pluginCheck.value": "{field} 不能是 {value}。"
+  "pluginCheck.value": "{field} 不能是 {value}。",
+  "plugin.crashedTitle": "有個外掛被關閉了",
+  "plugin.crashedBody": "{plugin} 連續當掉好幾次。可以在 設定 → 外掛 裡重新開啟。",
+  "error.pluginUnavailable": "外掛 {plugin} 目前無法使用。請在 設定 → 外掛 裡確認它已安裝並開啟。",
+  "error.pluginFailed": "外掛 {plugin} 沒有正常運作：{detail}"
 }

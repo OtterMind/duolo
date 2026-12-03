@@ -1309,5 +1309,9 @@
   "pluginCheck.text": "locales/en.json にテキスト %{key}% がありません。",
   "pluginCheck.localeMissing": "次の言語の翻訳がありません：{locales}。代わりに英語で表示されます。",
   "pluginCheck.localeKeys": "locales/{locale}.json にはテキストが {count} 件足りません。それらは英語で表示されます。",
-  "pluginCheck.value": "{field} を {value} にはできません。"
+  "pluginCheck.value": "{field} を {value} にはできません。",
+  "plugin.crashedTitle": "プラグインをオフにしました",
+  "plugin.crashedBody": "{plugin} が何度も続けてクラッシュしました。設定 → プラグイン からもう一度オンにできます。",
+  "error.pluginUnavailable": "プラグイン {plugin} は今は使えません。設定 → プラグイン でインストールされてオンになっているか確認してください。",
+  "error.pluginFailed": "プラグイン {plugin} が正しく動きませんでした：{detail}"
 }

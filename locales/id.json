@@ -1309,5 +1309,9 @@
   "pluginCheck.text": "Teks %{key}% tidak ada di locales/en.json.",
   "pluginCheck.localeMissing": "Belum ada terjemahan untuk {locales}. Bahasa Inggris ditampilkan sebagai gantinya.",
   "pluginCheck.localeKeys": "locales/{locale}.json kekurangan {count} teks. Teks tersebut ditampilkan dalam bahasa Inggris.",
-  "pluginCheck.value": "{field} tidak boleh {value}."
+  "pluginCheck.value": "{field} tidak boleh {value}.",
+  "plugin.crashedTitle": "Sebuah plugin dimatikan",
+  "plugin.crashedBody": "{plugin} mogok beberapa kali berturut-turut. Nyalakan lagi di Pengaturan → Plugin.",
+  "error.pluginUnavailable": "Plugin {plugin} sedang tidak tersedia. Periksa di Pengaturan → Plugin bahwa plugin terpasang dan menyala.",
+  "error.pluginFailed": "Plugin {plugin} tidak berjalan: {detail}"
 }

@@ -1309,5 +1309,9 @@
   "pluginCheck.text": "Thiếu văn bản %{key}% trong locales/en.json.",
   "pluginCheck.localeMissing": "Chưa có bản dịch cho {locales}. Tiếng Anh sẽ được hiển thị thay thế.",
   "pluginCheck.localeKeys": "locales/{locale}.json thiếu {count} văn bản. Những văn bản đó sẽ hiển thị bằng tiếng Anh.",
-  "pluginCheck.value": "{field} không thể là {value}."
+  "pluginCheck.value": "{field} không thể là {value}.",
+  "plugin.crashedTitle": "Một plugin đã bị tắt",
+  "plugin.crashedBody": "{plugin} bị lỗi nhiều lần liên tiếp. Bật lại trong Cài đặt → Plugin.",
+  "error.pluginUnavailable": "Plugin {plugin} hiện không dùng được. Hãy kiểm tra trong Cài đặt → Plugin xem nó đã được cài và bật chưa.",
+  "error.pluginFailed": "Plugin {plugin} không hoạt động: {detail}"
 }

@@ -1309,5 +1309,9 @@
   "pluginCheck.text": "Il testo %{key}% manca in locales/en.json.",
   "pluginCheck.localeMissing": "Nessuna traduzione per {locales}. Viene mostrato l’inglese.",
   "pluginCheck.localeKeys": "In locales/{locale}.json mancano {count} testi. Questi vengono mostrati in inglese.",
-  "pluginCheck.value": "{field} non può essere {value}."
+  "pluginCheck.value": "{field} non può essere {value}.",
+  "plugin.crashedTitle": "Un plugin è stato disattivato",
+  "plugin.crashedBody": "{plugin} si è bloccato più volte di seguito. Riattivalo in Impostazioni → Plugin.",
+  "error.pluginUnavailable": "Il plugin {plugin} non è disponibile ora. Controlla in Impostazioni → Plugin che sia installato e attivo.",
+  "error.pluginFailed": "Il plugin {plugin} non ha funzionato: {detail}"
 }

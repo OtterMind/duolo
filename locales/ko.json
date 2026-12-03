@@ -1309,5 +1309,9 @@
   "pluginCheck.text": "locales/en.json에 텍스트 %{key}%이(가) 없습니다.",
   "pluginCheck.localeMissing": "다음 언어의 번역이 없습니다: {locales}. 대신 영어로 표시됩니다.",
   "pluginCheck.localeKeys": "locales/{locale}.json에 텍스트가 {count}개 빠져 있습니다. 그 부분은 영어로 표시됩니다.",
-  "pluginCheck.value": "{field}은(는) {value}일 수 없습니다."
+  "pluginCheck.value": "{field}은(는) {value}일 수 없습니다.",
+  "plugin.crashedTitle": "플러그인을 껐습니다",
+  "plugin.crashedBody": "{plugin}이(가) 연속으로 여러 번 멈췄습니다. 설정 → 플러그인에서 다시 켤 수 있습니다.",
+  "error.pluginUnavailable": "플러그인 {plugin}을(를) 지금은 쓸 수 없습니다. 설정 → 플러그인에서 설치되어 있고 켜져 있는지 확인하세요.",
+  "error.pluginFailed": "플러그인 {plugin}이(가) 제대로 동작하지 않았습니다: {detail}"
 }

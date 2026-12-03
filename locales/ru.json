@@ -1309,5 +1309,9 @@
   "pluginCheck.text": "В locales/en.json нет текста %{key}%.",
   "pluginCheck.localeMissing": "Нет перевода на: {locales}. Вместо него показывается английский.",
   "pluginCheck.localeKeys": "В locales/{locale}.json не хватает текстов: {count}. Они показываются на английском.",
-  "pluginCheck.value": "{field} не может быть {value}."
+  "pluginCheck.value": "{field} не может быть {value}.",
+  "plugin.crashedTitle": "Плагин выключен",
+  "plugin.crashedBody": "{plugin} несколько раз подряд завершился с ошибкой. Включите его снова в Настройки → Плагины.",
+  "error.pluginUnavailable": "Плагин {plugin} сейчас недоступен. Проверьте в Настройки → Плагины, что он установлен и включён.",
+  "error.pluginFailed": "Плагин {plugin} не сработал: {detail}"
 }

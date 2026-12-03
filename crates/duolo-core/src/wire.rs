@@ -113,6 +113,22 @@ pub struct Overview {
     /// 定时任务，手机上看、暂停、立即运行。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub automations: Vec<AutomationOverview>,
+    /// The computer's theme, when the user picked one there; the phone uses it unless its own setting says
+    /// not to. Old phones ignore it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub theme: Option<PhoneTheme>,
+}
+
+/// Phone palette colors (`#rrggbb`) by name, for light and dark mode (the same when the theme has one mode).
+/// Names: `bg`, `raised`, `bubble`, `button`, `text`, `muted`, `dim`, `line`, `green`, `onGreen`,
+/// `greenText`, `greenSoft`, `wait`, `bad`, `write`, `review`, `gray` (see docs/mobile.md). Unknown names are
+/// ignored and missing ones keep the phone's own color.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PhoneTheme {
+    #[serde(default)]
+    pub light: std::collections::BTreeMap<String, String>,
+    #[serde(default)]
+    pub dark: std::collections::BTreeMap<String, String>,
 }
 
 /// 一个定时任务和最近几次的结果。

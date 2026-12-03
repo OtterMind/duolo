@@ -304,6 +304,7 @@ impl AppHost {
                 })
                 .collect(),
             automations: Self::automations_overview(engine),
+            theme: crate::phone_theme::current(),
         }
     }
 }

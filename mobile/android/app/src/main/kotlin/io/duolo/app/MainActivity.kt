@@ -87,7 +87,7 @@ class MainActivity : ComponentActivity() {
                 enableEdgeToEdge(style, style)
             }
             LaunchedEffect(model.computers.isNotEmpty()) { if (model.computers.isNotEmpty()) requestNotifications() }
-            CompositionLocalProvider(LocalModel provides model) { DuoloTheme(model.appearance) { Root(debugRoute) } }
+            CompositionLocalProvider(LocalModel provides model) { DuoloTheme(model.appearance, model.themeColors) { Root(debugRoute) } }
         }
     }
 

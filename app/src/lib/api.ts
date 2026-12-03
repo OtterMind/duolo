@@ -473,6 +473,19 @@ export interface Appearance {
   problems: PluginProblem[];
   /** Where theme plugins go. */
   pluginsDir: string;
+  /** Sounds plugins play for alerts. */
+  sounds: PluginSound[];
+  /** 0–100. */
+  soundVolume: number;
+  soundMuted: boolean;
+}
+
+export type SoundEvent = "needs_you" | "done" | "failed";
+
+export interface PluginSound {
+  event: SoundEvent;
+  plugin: string;
+  file: string;
 }
 
 export interface ThemeView {
@@ -483,6 +496,20 @@ export interface ThemeView {
   base: "light" | "dark";
   /** CSS variable (without `--`) → value. */
   vars: Record<string, string>;
+  wallpaper: Wallpaper | null;
+}
+
+/** A theme's wallpaper: a file in the plugin folder, see `pluginFileUrl`. */
+export interface Wallpaper {
+  plugin: string;
+  file: string;
+  video: boolean;
+  /** Pixels. */
+  blur: number;
+  /** 0–1. */
+  opacity: number;
+  /** "sidebar", "terminal". */
+  behind: string[];
 }
 
 export interface PluginProblem {
@@ -793,6 +820,7 @@ export const api = {
   /** Runs one of a plugin's commands, on `task` when given. */
   pluginRun: (plugin: string, command: string, task: number | null) =>
     invoke<unknown>("plugin_run", { plugin, command, task }),
+  setSound: (volume: number, muted: boolean) => invoke<void>("set_sound", { volume, muted }),
   agentDefaults: () => invoke<{ writer: string; reviewer: string; surface: Surface }>("agent_defaults"),
   renameTask: (task: number, title: string) => invoke<void>("rename_task", { task, title }),
   branches: (repo: string) => invoke<string[]>("branches", { repo }),

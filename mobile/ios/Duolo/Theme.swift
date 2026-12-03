@@ -3,32 +3,37 @@ import SwiftUI
 import UIKit
 
 /// 颜色，浅色和深色成对，跟随系统。和 Android 的 Theme.kt 一致。
+/// When the computer sends its theme (and the user follows it), the theme's color of the same name replaces the built-in one.
 enum Palette {
-    static let bg = pair(0xFFFFFF, 0x161616)
-    static let raised = pair(0xF3F5F7, 0x222222)
-    static let bubble = pair(0xEEF1F4, 0x262626)
-    static let button = pair(0xE1E5EA, 0x2E2E2E)
-    static let text = pair(0x1C2127, 0xE4E4E4)
-    static let muted = pair(0x57606E, 0xA3A3A3)
-    static let dim = pair(0x66707E, 0x8C8C8C)
-    static let line = pair(0xE7EAEE, 0x2A2A2A)
+    /// The computer's theme colors by name, set by `RootView`; nil uses the built-in pairs.
+    nonisolated(unsafe) static var theme: PhoneTheme.Colors?
+    static let bg = pair("bg", 0xFFFFFF, 0x161616)
+    static let raised = pair("raised", 0xF3F5F7, 0x222222)
+    static let bubble = pair("bubble", 0xEEF1F4, 0x262626)
+    static let button = pair("button", 0xE1E5EA, 0x2E2E2E)
+    static let text = pair("text", 0x1C2127, 0xE4E4E4)
+    static let muted = pair("muted", 0x57606E, 0xA3A3A3)
+    static let dim = pair("dim", 0x66707E, 0x8C8C8C)
+    static let line = pair("line", 0xE7EAEE, 0x2A2A2A)
 
-    static let green = pair(0x07C160, 0x07C160)
+    static let green = pair("green", 0x07C160, 0x07C160)
     /// 绿色按钮上的字。
-    static let onGreen = pair(0x04210F, 0x04210F)
+    static let onGreen = pair("onGreen", 0x04210F, 0x04210F)
     /// 写成文字的绿：浅色主题用深一档，不然看不清。
-    static let greenText = pair(0x007A3A, 0x07C160)
-    static let greenSoft = pair(0xE6F8EF, 0x14301F)
+    static let greenText = pair("greenText", 0x007A3A, 0x07C160)
+    static let greenSoft = pair("greenSoft", 0xE6F8EF, 0x14301F)
 
     /// 状态色，参照 GitHub（Primer）：浅色主题暗一档、深色主题亮一档；状态图标和状态文字用同一组，和电脑一致。
-    static let wait = pair(0x9A6700, 0xD29922)
-    static let bad = pair(0xD1242F, 0xF85149)
-    static let write = pair(0x0969DA, 0x4493F8)
-    static let review = pair(0x8250DF, 0xAB7DF8)
-    static let gray = pair(0x59636E, 0x9198A1)
+    static let wait = pair("wait", 0x9A6700, 0xD29922)
+    static let bad = pair("bad", 0xD1242F, 0xF85149)
+    static let write = pair("write", 0x0969DA, 0x4493F8)
+    static let review = pair("review", 0x8250DF, 0xAB7DF8)
+    static let gray = pair("gray", 0x59636E, 0x9198A1)
 
-    private static func pair(_ light: UInt32, _ dark: UInt32) -> Color {
-        Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? rgb(dark) : rgb(light) })
+    private static func pair(_ name: String, _ light: UInt32, _ dark: UInt32) -> Color {
+        Color(uiColor: UIColor {
+            $0.userInterfaceStyle == .dark ? rgb(theme?.dark[name] ?? dark) : rgb(theme?.light[name] ?? light)
+        })
     }
 
     private static func rgb(_ hex: UInt32) -> UIColor {

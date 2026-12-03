@@ -78,6 +78,12 @@ pub struct Settings {
     /// The task toolbar as the user arranged it (right-click on the toolbar).
     #[serde(default)]
     pub task_toolbar: TaskToolbar,
+    /// Volume of plugin sounds (0–100); unset is [`Settings::DEFAULT_SOUND_VOLUME`].
+    #[serde(default)]
+    pub sound_volume: Option<u8>,
+    /// Plugin sounds are off; unset means on.
+    #[serde(default)]
+    pub sound_muted: Option<bool>,
 }
 
 /// Which toolbar buttons the user hid and the order they put them in, by button id. Ids that no longer exist
@@ -129,6 +135,8 @@ impl Default for Settings {
             automation_digest_hour: None,
             automation_archive_days: None,
             task_toolbar: TaskToolbar::default(),
+            sound_volume: None,
+            sound_muted: None,
         }
     }
 }
@@ -161,6 +169,16 @@ impl Settings {
 
     pub fn notify_done(&self) -> bool {
         self.notify_done.unwrap_or(true)
+    }
+
+    pub const DEFAULT_SOUND_VOLUME: u8 = 60;
+
+    pub fn sound_volume(&self) -> u8 {
+        self.sound_volume.unwrap_or(Self::DEFAULT_SOUND_VOLUME).min(100)
+    }
+
+    pub fn sound_muted(&self) -> bool {
+        self.sound_muted.unwrap_or(false)
     }
 
     pub fn auto_check_updates(&self) -> bool {

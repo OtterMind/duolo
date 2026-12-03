@@ -4,6 +4,7 @@
 
 pub mod crash;
 pub mod desk;
+pub mod files;
 pub mod gate;
 pub mod host;
 pub mod log;

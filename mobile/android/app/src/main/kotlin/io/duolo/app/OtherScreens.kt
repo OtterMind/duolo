@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -500,6 +501,14 @@ fun SettingsScreen(close: () -> Unit) {
             Choice(t("settings.language"), languages.first { it.first == model.language }.second, languages, model::setLanguagePreference)
             val looks = listOf("auto" to t("mobile.settings.system"), "light" to t("mobile.settings.light"), "dark" to t("mobile.settings.dark"))
             Choice(t("mobile.settings.appearance"), looks.first { it.first == model.appearance }.second, looks, model::setAppearancePreference)
+            Row(
+                Modifier.fillMaxWidth().toggleable(model.followTheme, role = Role.Switch, onValueChange = model::setFollowThemePreference)
+                    .padding(vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Label(t("mobile.settings.followTheme"), Modifier.weight(1f))
+                Switch(model.followTheme, null, colors = SwitchDefaults.colors(checkedTrackColor = palette.green, checkedThumbColor = Color.White))
+            }
             model.current?.let { computer ->
                 HorizontalDivider(Modifier.padding(vertical = 12.dp), color = palette.line)
                 Label(computer.name, size = 13.sp, color = palette.dim)

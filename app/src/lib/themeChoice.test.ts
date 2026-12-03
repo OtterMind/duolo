@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { ThemeView } from "./api";
 import { AUTO, DEFAULT_DARK, DEFAULT_LIGHT, pickTheme } from "./themeChoice";
 
-const theme = (id: string, base: "light" | "dark"): ThemeView => ({ id, label: id, plugin: id.split("/")[0], base, vars: {} });
+const theme = (id: string, base: "light" | "dark"): ThemeView => ({ id, label: id, plugin: id.split("/")[0], base, vars: {}, wallpaper: null });
 const themes = [theme(DEFAULT_DARK, "dark"), theme(DEFAULT_LIGHT, "light"), theme("acme.sakura/sakura", "light")];
 const choice = (theme: string, themeLight = DEFAULT_LIGHT, themeDark = DEFAULT_DARK) => ({ themes, theme, themeLight, themeDark });
 

@@ -1791,6 +1791,42 @@ body.is-dragging-pane * {
   opacity: 0.4;
   pointer-events: none;
 }
+/* A plugin's button: busy while its command runs, red after a failed run, with the badge the plugin set. */
+.plugin-action {
+  position: relative;
+}
+.plugin-action:disabled {
+  cursor: default;
+}
+.plugin-action.is-busy {
+  animation: pulse 1.2s ease-in-out infinite;
+}
+.plugin-action.is-error {
+  color: var(--danger);
+}
+.plugin-action-mask {
+  width: 15px;
+  height: 15px;
+  background-color: currentColor;
+}
+.plugin-action-badge {
+  position: absolute;
+  top: 0;
+  right: 0;
+  min-width: 12px;
+  max-width: 24px;
+  height: 12px;
+  padding: 0 3px;
+  overflow: hidden;
+  border-radius: 6px;
+  background: var(--focus);
+  color: var(--on-accent);
+  font-size: 9px;
+  line-height: 12px;
+  text-align: center;
+  white-space: nowrap;
+  pointer-events: none;
+}
 .untitled {
   color: var(--muted);
 }

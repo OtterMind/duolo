@@ -523,6 +523,38 @@ export interface PluginsView {
   dir: string;
 }
 
+/** A plugin's toolbar button or "More" menu item (`TaskActionInfo` in crates/duolo-plugin-host/src/actions.rs). */
+export interface TaskAction {
+  /** `plugin:<plugin id>:<action id>`: the toolbar entry id, kept in `TaskToolbar`. */
+  id: string;
+  plugin: string;
+  pluginName: string;
+  /** The action id inside the plugin, as `taskActions/setState` names it. */
+  action: string;
+  /** The plugin command a click runs. */
+  command: string;
+  /** Tooltip of the button, text of the menu item; in the current language. */
+  title: string;
+  /** A name from the manifest's allowed icons. */
+  icon: string | null;
+  /** A monochrome SVG from the plugin folder, used as a mask. */
+  iconSvg: string | null;
+  when: string | null;
+  group: "agent" | "git" | "view";
+  order: number;
+  /** An item of the "More" menu rather than a toolbar button. */
+  menu: boolean;
+}
+
+/** `plugin-action-state` event: a plugin set the badge or busy state of one of its buttons on a task. */
+export interface PluginActionState {
+  plugin: string;
+  task: number;
+  action: string;
+  badge: string | null;
+  busy: boolean;
+}
+
 export interface AgentPlugin {
   id: string;
   name: string;
@@ -793,6 +825,8 @@ export const api = {
   /** Runs one of a plugin's commands, on `task` when given. */
   pluginRun: (plugin: string, command: string, task: number | null) =>
     invoke<unknown>("plugin_run", { plugin, command, task }),
+  /** Toolbar buttons and "More" menu items of the plugins that are on; read again on `plugins-changed`. */
+  taskActions: () => invoke<TaskAction[]>("task_actions"),
   agentDefaults: () => invoke<{ writer: string; reviewer: string; surface: Surface }>("agent_defaults"),
   renameTask: (task: number, title: string) => invoke<void>("rename_task", { task, title }),
   branches: (repo: string) => invoke<string[]>("branches", { repo }),

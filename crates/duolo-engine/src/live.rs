@@ -58,8 +58,8 @@ pub(crate) struct LiveState {
     pub(crate) home: Home,
     /// 每个任务的事件摘要（读过一次事件文件之后跟着新事件更新）。
     digests: HashMap<TaskId, Digest>,
-    /// 调度 bot 派了活、还没做完这一轮的任务（见 `crate::dispatch`）。
-    pub(crate) dispatched: HashSet<TaskId>,
+    /// 调度 bot 派了活、还没做完这一轮的任务，和派活的时间（Unix 毫秒，见 `crate::dispatch`）。
+    pub(crate) dispatched: HashMap<TaskId, u64>,
     /// 派了活的任务从运行中停下来了：写代码的 Agent 和停下来时的状态码，等着告诉 bot。
     pub(crate) stopped: Vec<(AgentKey, &'static str)>,
 }
@@ -129,7 +129,7 @@ impl LiveState {
             settled: HashSet::new(),
             home: agent_home(),
             digests: HashMap::new(),
-            dispatched: HashSet::new(),
+            dispatched: HashMap::new(),
             stopped: Vec::new(),
         }
     }
@@ -351,7 +351,7 @@ impl Engine {
                 if urgent || since.elapsed() >= STATUS_SETTLE {
                     self.live.settling.remove(&key);
                     let was = self.live.status.insert(key, code.to_string());
-                    if was.as_deref() == Some("running") && self.live.dispatched.contains(&key.task) {
+                    if was.as_deref() == Some("running") && self.live.dispatched.contains_key(&key.task) {
                         self.live.stopped.push((key, code));
                     }
                     self.live.status_since.insert(key, crate::events::now_millis());

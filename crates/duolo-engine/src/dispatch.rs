@@ -29,6 +29,8 @@ pub const BOT_FOLDER: &str = "Dispatch";
 
 /// 告诉 bot 任务做完时，带上它最后一句话的前多少个字。
 const LAST_MESSAGE_CHARS: usize = 800;
+/// 告诉 bot 任务在等你选时，带上说明的前多少个字。
+const PROMPT_DETAIL_CHARS: usize = 400;
 
 /// 实时状态文件多久没更新就当桌面应用没开（它每 [`LIVE_EVERY_MS`] 写一次）。
 const LIVE_STALE_MS: u64 = 10_000;
@@ -220,9 +222,10 @@ impl Engine {
         let mut sent = Vec::new();
         for (id, messages) in taken.unwrap_or_default() {
             for text in messages {
+                let since = now_millis();
                 match self.send_message(id, &text) {
                     Ok(()) => {
-                        self.follow(id);
+                        self.follow(id, since);
                         sent.push(id);
                     }
                     Err(err) => eprintln!("dispatch: cannot deliver to task {id}: {err:#}"),
@@ -234,10 +237,10 @@ impl Engine {
 }
 
 impl Engine {
-    /// 跟着这个任务：bot 派了活，这一轮停下来时告诉 bot。没有 bot 或者就是 bot 时不跟。
-    fn follow(&mut self, task: TaskId) {
+    /// 跟着这个任务：bot 在 `since`（开始发之前的时间）派了活，这一轮停下来时告诉 bot。没有 bot 或者就是 bot 时不跟。
+    fn follow(&mut self, task: TaskId, since: u64) {
         if self.state().bot.is_some_and(|bot| bot != task) {
-            self.live.dispatched.insert(task);
+            self.live.dispatched.insert(task, since);
         }
     }
 
@@ -252,10 +255,25 @@ impl Engine {
             let Some(title) = self.state().task(key.task).map(|t| t.title.clone()) else { continue };
             let id = key.task;
             let digest = self.digest(id);
+            // 派的话还没送到就停下来了（Agent 刚启动，先空闲一下才接需求）：不算这一轮做完。
+            let since = self.live.dispatched.get(&id).copied().unwrap_or(0);
+            if matches!(code, "idle" | "exited") && digest.user_at < since {
+                continue;
+            }
             let note = match code {
                 "needs_input" => {
-                    let question = digest.prompt.map(|(_, question, ..)| question).unwrap_or_default();
-                    tf("bot.taskWaiting", &[("id", &id), ("title", &title), ("question", &question)])
+                    // 问题、说明（要运行的命令、要改的内容）和选项都带上，bot 才说得清要你选什么。
+                    let (_, question, detail, options) = digest.prompt.unwrap_or_default();
+                    let mut text = question;
+                    if !detail.trim().is_empty() {
+                        text.push('\n');
+                        text.push_str(&truncate_chars(detail.trim(), PROMPT_DETAIL_CHARS));
+                    }
+                    if !options.is_empty() {
+                        text.push('\n');
+                        text.push_str(&options.join(" / "));
+                    }
+                    tf("bot.taskWaiting", &[("id", &id), ("title", &title), ("question", &text)])
                 }
                 "failed" => tf("bot.taskFailed", &[("id", &id), ("title", &title)]),
                 _ => {
@@ -323,8 +341,9 @@ fn start_item(engine: &Mutex<Engine>, plan: PlanId, item: &PlanItem) -> Result<T
         if let Some(reviewer) = item.reviewer.clone() {
             engine.set_reviewer(task, reviewer)?;
         }
+        let since = now_millis();
         engine.send_message(task, &item.prompt)?;
-        engine.follow(task);
+        engine.follow(task, since);
         return Ok(task);
     }
     let project = item.project.clone().ok_or(UserError::PlanItemIncomplete { item: 0 })?;
@@ -334,6 +353,7 @@ fn start_item(engine: &Mutex<Engine>, plan: PlanId, item: &PlanItem) -> Result<T
         reviewer: item.reviewer.clone(),
         ..TaskOptions::default()
     };
+    let since = now_millis();
     let task = crate::ops::create_task(engine, &project, &item.prompt, &opts)?;
     let mut engine = lock(engine);
     engine.update(|state| {
@@ -344,7 +364,7 @@ fn start_item(engine: &Mutex<Engine>, plan: PlanId, item: &PlanItem) -> Result<T
     })?;
     let key = engine.writer_key(task)?;
     engine.start_agent(key)?;
-    engine.follow(task);
+    engine.follow(task, since);
     // 初始化命令没跑起来不影响 Agent 干活，打开任务时还能在终端里看到、重新运行。
     let _ = engine.start_setup(task);
     Ok(task)
@@ -433,7 +453,7 @@ pub fn proposed(engine: &Engine) -> Vec<&Plan> {
 mod tests {
     use super::*;
     use crate::engine::tests::engine_with_repo;
-    use duolo_core::AgentKey;
+    use duolo_core::{AgentKey, EventKind, Speaker};
 
     fn item(title: &str, project: &ProjectId) -> PlanItem {
         serde_json::from_value(serde_json::json!({"title": title, "prompt": format!("Do {title}"), "project": project}))
@@ -539,17 +559,38 @@ mod tests {
         assert!(told.iter().any(|m| m.contains(&format!("#{}", tasks[1]))), "{told:?}");
 
         // 派出去的任务这一轮停下来时告诉 bot：做完的带上最后一句话，审阅的 Agent 停下来不算。
-        assert!(tasks.iter().all(|t| engine.live.dispatched.contains(t)));
+        assert!(tasks.iter().all(|t| engine.live.dispatched.contains_key(t)));
         let first = engine.writer_key(tasks[0]).unwrap();
         let reviewer = AgentKey { task: tasks[1], agent: 9 };
+        // 需求还没送到时的空闲不算做完。
+        let before = engine.live.pending.get(&bot_key).map_or(0, Vec::len);
+        engine.live.stopped.push((first, "idle"));
+        engine.follow_up_dispatched();
+        assert_eq!(engine.live.pending.get(&bot_key).map_or(0, Vec::len), before);
+        let user = |text: &str| EventKind::Message { speaker: Speaker::User, agent: 0, text: text.into() };
+        engine.record(tasks[0], user("Do API"));
         engine.live.stopped.extend([(first, "idle"), (reviewer, "idle")]);
         engine.follow_up_dispatched();
         let told = engine.live.pending.get(&bot_key).cloned().unwrap_or_default();
         let note = told.last().unwrap();
         assert!(note.starts_with(&format!("#{} API", tasks[0])), "{note}");
         assert!(!note.contains(&format!("#{}", tasks[1])), "{note}");
-        assert!(!engine.live.dispatched.contains(&tasks[0]), "这一轮跟完了");
-        assert!(engine.live.dispatched.contains(&tasks[1]));
+        assert!(!engine.live.dispatched.contains_key(&tasks[0]), "这一轮跟完了");
+        assert!(engine.live.dispatched.contains_key(&tasks[1]));
+
+        // 等你选：带上问题、说明和选项，接着跟（答完还会再停）。
+        let second = engine.writer_key(tasks[1]).unwrap();
+        let options = vec!["Yes".to_string(), "No".to_string()];
+        engine.record(
+            tasks[1],
+            EventKind::Prompt { agent: 0, question: "Run it?".into(), detail: "npm test".into(), options },
+        );
+        engine.live.stopped.push((second, "needs_input"));
+        engine.follow_up_dispatched();
+        let told = engine.live.pending.get(&bot_key).cloned().unwrap_or_default();
+        let note = told.last().unwrap();
+        assert!(note.contains("Run it?\nnpm test\nYes / No"), "{note}");
+        assert!(engine.live.dispatched.contains_key(&tasks[1]));
 
         engine.post_message(tasks[1], "  also add a test ").unwrap();
         assert_eq!(engine.state().task(tasks[1]).unwrap().inbox, ["also add a test"]);

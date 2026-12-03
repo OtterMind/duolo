@@ -241,6 +241,11 @@ Linux 上的 WebKitGTK 版本参差不齐。
 ### 3. 主题怎么生效
 
 - `Settings` 加三个字段（`#[serde(default)]`）：`theme`（主题 id，`auto` 跟随系统）、`theme_light`、`theme_dark`（跟随系统时各用哪个）。
+  主题 id 写成 `<插件 id>/<主题 id>`。**没选过时仍是默认深色**（不自动跟随系统），老用户打开后看到的和以前一样；
+  选的主题不在了（插件删了、关了）时退回同一明暗的内置主题。
+- 推导规则写在颜色表的每一项上（`theme::Rule`）：中性灰按它在基础主题里"背景到文字之间的位置"重新混合，
+  强调色系跟着 `accent` 平移，选中色在背景和 `accent` 之间混合，`tint` 按明暗取白或黑，状态色、ANSI 色、品牌色沿用基础主题。
+  内置主题只写三个颜色就能精确还原自己的整套调色板（有测试）。对比度不够时先换基础主题的颜色，还不够再换另一套的。
 - 宿主算出完整的颜色表，通过 `view.rs` 发给界面；`lib/theme.ts` 写到 `document.documentElement.style`，同时设 `color-scheme`。
 - 内置两个主题插件 `plugins/duolo.theme-dark`（就是现在的颜色）、`plugins/duolo.theme-light`（新做，颜色参照手机端的浅色）。
   它们是普通的数据插件，用来证明机制能用，也给作者当例子。

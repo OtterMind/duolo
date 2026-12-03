@@ -11,6 +11,7 @@ import { I18nProvider } from "./i18n";
 import { parkFocusOffInput } from "./lib/focus";
 import { isMac } from "./lib/platform";
 import { loadPlugins } from "./lib/plugins";
+import { loadAppearance } from "./lib/theme";
 import "./styles.css";
 
 // 样式里按系统区分的地方（标题栏留白等）用 .mac / .pc。
@@ -23,9 +24,11 @@ window.addEventListener("error", (e) => report(`${e.message} @ ${e.filename}:${e
 window.addEventListener("unhandledrejection", (e) => report(`unhandled: ${String(e.reason)}`));
 
 // 终端按字形测量格子大小，字体要先加载好再创建终端。Agent 的图标也先取好，免得闪一下首字母。
+// The theme is applied before the first render too, so a light theme doesn't flash dark.
 await Promise.allSettled([
   ...["13px Hack", "bold 13px Hack"].map((font) => document.fonts.load(font)),
   loadPlugins(),
+  loadAppearance(),
 ]);
 
 ReactDOM.createRoot(document.getElementById("root")!).render(

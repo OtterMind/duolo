@@ -455,6 +455,35 @@ export type ExtraUsage =
   | { kind: "credits"; balance: number; unlimited: boolean };
 
 /** 一种 Agent 的名字和图标。 */
+/** Settings → Appearance (see docs/plugin-p0.md, "Appearance"). */
+export interface Appearance {
+  themes: ThemeView[];
+  /** A theme id, or "auto" to follow the system with themeLight / themeDark. */
+  theme: string;
+  themeLight: string;
+  themeDark: string;
+  /** What is wrong with theme plugins, in the current language. */
+  problems: PluginProblem[];
+  /** Where theme plugins go. */
+  pluginsDir: string;
+}
+
+export interface ThemeView {
+  /** `<plugin id>/<theme id>`. */
+  id: string;
+  label: string;
+  plugin: string;
+  base: "light" | "dark";
+  /** CSS variable (without `--`) → value. */
+  vars: Record<string, string>;
+}
+
+export interface PluginProblem {
+  plugin: string;
+  error: boolean;
+  message: string;
+}
+
 export interface AgentPlugin {
   id: string;
   name: string;
@@ -710,6 +739,9 @@ export const api = {
   createProjectFolder: (name: string, parent: string | null) =>
     invoke<string>("create_project_folder", { name, parent }),
   agentPlugins: () => invoke<AgentPlugin[]>("agent_plugins"),
+  appearance: () => invoke<Appearance>("appearance"),
+  setAppearance: (theme: string, themeLight: string, themeDark: string) =>
+    invoke<void>("set_appearance", { theme, themeLight, themeDark }),
   agentDefaults: () => invoke<{ writer: string; reviewer: string; surface: Surface }>("agent_defaults"),
   renameTask: (task: number, title: string) => invoke<void>("rename_task", { task, title }),
   branches: (repo: string) => invoke<string[]>("branches", { repo }),

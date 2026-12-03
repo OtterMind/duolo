@@ -12,7 +12,7 @@ import { agentKey, api, type AgentRef } from "./api";
 import { isMac } from "./platform";
 import { onTerminalFontSizeChange, terminalFontSize } from "./terminalFont";
 
-/** Reads a color variable from the `:root` block in styles.css (themes will change it). */
+/** Reads a color variable: the `:root` block in styles.css, or the theme set on top of it (lib/theme.ts). */
 export function cssColor(name: string) {
   return getComputedStyle(document.documentElement).getPropertyValue(`--${name}`).trim();
 }
@@ -99,6 +99,16 @@ onTerminalFontSizeChange(() => {
     paintInputBlock(entry);
   }
 });
+
+/** Repaints every terminal in the current theme's colors, including the input block's decorations. */
+export function refreshTerminalColors() {
+  const theme = terminalTheme();
+  for (const entry of pool.values()) {
+    entry.term.options.theme = theme;
+    entry.input = { key: "", decorations: entry.input.decorations };
+    paintInputBlock(entry);
+  }
+}
 
 /**
  * macOS 的 WebView 里开着中文输入法时，要按 Shift 的标点（？！：）第一下会被 xterm 丢掉，要按两次。

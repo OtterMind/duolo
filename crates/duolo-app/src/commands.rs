@@ -10,7 +10,9 @@ use duolo_engine::{automation, check_environment, issues, ops, AutomationDraft, 
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Manager, State};
 
-use crate::view::{self, AppUpdateView, CheckView, DiffView, PluginView, ReleaseView, Snapshot, UpdatesView};
+use crate::view::{
+    self, AppUpdateView, AppearanceView, CheckView, DiffView, PluginView, ReleaseView, Snapshot, UpdatesView,
+};
 use crate::view::{IssueDraftView, IssueSummaryView, IssueView};
 use crate::{AppState, Res};
 
@@ -145,6 +147,25 @@ pub async fn execute(app: AppHandle, command: Command) -> Res<CommandResult> {
 #[tauri::command]
 pub fn agent_plugins(state: State<'_, AppState>) -> Vec<PluginView> {
     state.engine().agents().iter().map(Into::into).collect()
+}
+
+/// Settings → Appearance: themes and the current choice. Reads plugin files, so not under the engine lock.
+#[tauri::command]
+pub fn appearance(state: State<'_, AppState>) -> AppearanceView {
+    let paths = state.engine().paths().clone();
+    view::appearance(&paths)
+}
+
+/// Saves the theme choice: a theme id or `auto`, and the themes for light and dark mode.
+#[tauri::command]
+pub fn set_appearance(state: State<'_, AppState>, theme: String, theme_light: String, theme_dark: String) -> Res<()> {
+    let path = state.engine().paths().settings_file();
+    Settings::update(&path, |s| {
+        s.theme = Some(theme);
+        s.theme_light = Some(theme_light);
+        s.theme_dark = Some(theme_dark);
+    })?;
+    Ok(())
 }
 
 /// 设置里选的默认审阅 Agent。

@@ -1,8 +1,8 @@
 //! The color table that themes fill in. These are the CSS variables at the top of `app/src/styles.css`
 //! (a test keeps the two identical); the phone app maps the same names to its own palette.
 //!
-//! A theme must set `bg`, `text` and `accent`. Everything else is optional and, from step 3 of
-//! docs/plugin-p0.md on, derived from those three and the theme's `base` (light or dark).
+//! A theme must set `bg`, `text` and `accent`. Everything else is optional: [`resolve`] derives it from those
+//! three and the theme's `base` (light or dark), following each token's [`Rule`].
 
 use std::collections::BTreeMap;
 
@@ -27,113 +27,134 @@ pub enum Group {
     Terminal,
 }
 
+/// How a color is filled in when a theme doesn't set it (see [`resolve`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rule {
+    /// `bg`, `text` and `accent` (`focus`): the three a theme sets.
+    Input,
+    /// A neutral between the background and the text: keeps its position between the two from the base palette.
+    Neutral,
+    /// Moves with the accent by the same amount.
+    Accent,
+    /// Between the background and the accent, like a selection highlight.
+    AccentMix,
+    /// White on dark backgrounds, black on light ones.
+    Tint,
+    /// Status colors, terminal ANSI colors, the brand: taken from the base palette as they are.
+    Fixed,
+}
+
 /// One color of the table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Token {
     pub name: &'static str,
     pub group: Group,
-    /// The value in the default dark theme (what Duolo looks like today).
+    pub rule: Rule,
+    /// The value in the default dark theme (what Duolo looked like before themes).
     pub dark: &'static str,
+    /// The value in the default light theme.
+    pub light: &'static str,
     /// Written to CSS as `--<name>`. Some colors only exist in their `rgb` form.
     pub hex: bool,
     /// Also written as `--<name>-rgb: r, g, b`, for translucent uses (`rgba(var(--need-rgb), 0.1)`).
     pub rgb: bool,
 }
 
-const fn token(name: &'static str, group: Group, dark: &'static str) -> Token {
-    Token { name, group, dark, hex: true, rgb: false }
+const fn token(name: &'static str, group: Group, rule: Rule, dark: &'static str, light: &'static str) -> Token {
+    Token { name, group, rule, dark, light, hex: true, rgb: false }
 }
 
-const fn with_rgb(name: &'static str, group: Group, dark: &'static str) -> Token {
-    Token { name, group, dark, hex: true, rgb: true }
+const fn with_rgb(name: &'static str, group: Group, rule: Rule, dark: &'static str, light: &'static str) -> Token {
+    Token { name, group, rule, dark, light, hex: true, rgb: true }
 }
 
-const fn rgb_only(name: &'static str, group: Group, dark: &'static str) -> Token {
-    Token { name, group, dark, hex: false, rgb: true }
+const fn rgb_only(name: &'static str, group: Group, rule: Rule, dark: &'static str, light: &'static str) -> Token {
+    Token { name, group, rule, dark, light, hex: false, rgb: true }
 }
 
 use Group::{Status, Surface, Terminal, Text};
+use Rule::{Accent, AccentMix, Fixed, Input, Neutral, Tint};
 
 /// Every color, in the order of `styles.css`. Additive-only: themes and the phone app depend on the names.
 pub const TOKENS: &[Token] = &[
-    token("bg", Surface, "#161616"),
-    token("side", Surface, "#1b1b1b"),
-    token("sunken", Surface, "#1f1f1f"),
-    token("raised", Surface, "#222222"),
-    token("input", Surface, "#232323"),
-    token("hover", Surface, "#262626"),
-    token("popover", Surface, "#262626"),
-    token("control", Surface, "#2a2a2a"),
-    token("active", Surface, "#2e2e2e"),
-    token("control-hover", Surface, "#343434"),
-    token("line", Surface, "#2a2a2a"),
-    token("border", Surface, "#343434"),
-    token("line-strong", Surface, "#383838"),
-    token("line-focus", Surface, "#4a4a4a"),
-    token("selection", Surface, "#34507a"),
-    token("text-strong", Text, "#f2f2f2"),
-    token("text", Text, "#e4e4e4"),
-    token("text-soft", Text, "#cfcfcf"),
-    token("muted", Text, "#a3a3a3"),
-    token("dim", Text, "#767676"),
-    token("placeholder", Text, "#6f6f6f"),
-    token("faint", Text, "#555555"),
-    token("code", Text, "#e8c08a"),
-    token("link", Text, "#8fb2f7"),
-    token("link-strong", Text, "#c9d8fb"),
-    with_rgb("focus", Text, "#6e9bf5"),
-    token("accent-strong", Text, "#1f6feb"),
-    token("inverse", Surface, "#e8e8e8"),
-    token("inverse-hover", Surface, "#ffffff"),
-    token("on-inverse", Text, "#141414"),
-    token("on-accent", Text, "#ffffff"),
-    token("on-status", Text, "#0d1117"),
-    with_rgb("need", Status, "#d29922"),
-    token("need-text", Status, "#e3b341"),
-    with_rgb("need-deep", Status, "#bb8009"),
-    with_rgb("danger", Status, "#f85149"),
-    token("danger-text", Status, "#ffa198"),
-    token("danger-strong", Status, "#b9504b"),
-    token("danger-bg", Status, "#7a3a37"),
-    with_rgb("pass", Status, "#3fb950"),
-    token("write", Status, "#4493f8"),
-    token("review", Status, "#ab7df8"),
-    token("review-soft", Status, "#c9a7f5"),
-    token("idle", Status, "#9198a1"),
-    token("idle-dim", Status, "#656c76"),
-    token("ins", Status, "#8fc286"),
-    token("del", Status, "#f85149"),
-    token("orange", Status, "#d97757"),
-    with_rgb("brand", Status, "#07c160"),
-    token("brand-hover", Status, "#19cf6f"),
-    token("on-brand", Text, "#04210f"),
-    rgb_only("diff-add", Status, "#2ea043"),
-    rgb_only("diff-hunk", Status, "#388bfd"),
-    rgb_only("tint", Surface, "#ffffff"),
-    rgb_only("shadow", Surface, "#000000"),
-    token("term-foreground", Terminal, "#d6d6d6"),
-    token("term-cursor", Terminal, "#d6d6d6"),
-    token("term-cursor-accent", Terminal, "#161616"),
-    token("term-selection", Terminal, "#3a3a3a"),
-    token("term-scrollbar", Terminal, "#333333"),
-    token("term-scrollbar-hover", Terminal, "#444444"),
-    token("term-scrollbar-active", Terminal, "#4d4d4d"),
-    token("term-black", Terminal, "#1e1e1e"),
-    token("term-red", Terminal, "#e0716c"),
-    token("term-green", Terminal, "#8fc286"),
-    token("term-yellow", Terminal, "#d9b45f"),
-    token("term-blue", Terminal, "#7aa2d6"),
-    token("term-magenta", Terminal, "#c493d1"),
-    token("term-cyan", Terminal, "#71bcbc"),
-    token("term-white", Terminal, "#d6d6d6"),
-    token("term-bright-black", Terminal, "#6b6b6b"),
-    token("term-bright-red", Terminal, "#ec8a85"),
-    token("term-bright-green", Terminal, "#a6d49d"),
-    token("term-bright-yellow", Terminal, "#e6c57a"),
-    token("term-bright-blue", Terminal, "#94b8e6"),
-    token("term-bright-magenta", Terminal, "#d4aade"),
-    token("term-bright-cyan", Terminal, "#8dd0d0"),
-    token("term-bright-white", Terminal, "#f2f2f2"),
+    token("bg", Surface, Input, "#161616", "#ffffff"),
+    token("side", Surface, Neutral, "#1b1b1b", "#f6f8fa"),
+    token("sunken", Surface, Neutral, "#1f1f1f", "#f6f8fa"),
+    token("raised", Surface, Neutral, "#222222", "#ffffff"),
+    token("input", Surface, Neutral, "#232323", "#f6f8fa"),
+    token("hover", Surface, Neutral, "#262626", "#eff2f5"),
+    token("popover", Surface, Neutral, "#262626", "#ffffff"),
+    token("control", Surface, Neutral, "#2a2a2a", "#eff2f5"),
+    token("active", Surface, Neutral, "#2e2e2e", "#e6eaef"),
+    token("control-hover", Surface, Neutral, "#343434", "#e1e5ea"),
+    token("line", Surface, Neutral, "#2a2a2a", "#e7eaee"),
+    token("border", Surface, Neutral, "#343434", "#d8dee4"),
+    token("line-strong", Surface, Neutral, "#383838", "#d0d7de"),
+    token("line-focus", Surface, Neutral, "#4a4a4a", "#afb8c1"),
+    token("selection", Surface, AccentMix, "#34507a", "#ddf4ff"),
+    token("text-strong", Text, Neutral, "#f2f2f2", "#0d1117"),
+    token("text", Text, Input, "#e4e4e4", "#1f2328"),
+    token("text-soft", Text, Neutral, "#cfcfcf", "#31363c"),
+    token("muted", Text, Neutral, "#a3a3a3", "#59636e"),
+    token("dim", Text, Neutral, "#767676", "#6e7781"),
+    token("placeholder", Text, Neutral, "#6f6f6f", "#8c959f"),
+    token("faint", Text, Neutral, "#555555", "#afb8c1"),
+    token("code", Text, Fixed, "#e8c08a", "#953800"),
+    token("link", Text, Accent, "#8fb2f7", "#0969da"),
+    token("link-strong", Text, Accent, "#c9d8fb", "#0550ae"),
+    with_rgb("focus", Text, Input, "#6e9bf5", "#0969da"),
+    token("accent-strong", Text, Accent, "#1f6feb", "#0969da"),
+    token("inverse", Surface, Neutral, "#e8e8e8", "#1f2328"),
+    token("inverse-hover", Surface, Neutral, "#ffffff", "#0d1117"),
+    token("on-inverse", Text, Neutral, "#141414", "#ffffff"),
+    token("on-accent", Text, Fixed, "#ffffff", "#ffffff"),
+    token("on-status", Text, Fixed, "#0d1117", "#ffffff"),
+    with_rgb("need", Status, Fixed, "#d29922", "#9a6700"),
+    token("need-text", Status, Fixed, "#e3b341", "#9a6700"),
+    with_rgb("need-deep", Status, Fixed, "#bb8009", "#7d4e00"),
+    with_rgb("danger", Status, Fixed, "#f85149", "#d1242f"),
+    token("danger-text", Status, Fixed, "#ffa198", "#d1242f"),
+    token("danger-strong", Status, Fixed, "#b9504b", "#cf222e"),
+    token("danger-bg", Status, Fixed, "#7a3a37", "#ffebe9"),
+    with_rgb("pass", Status, Fixed, "#3fb950", "#1a7f37"),
+    token("write", Status, Fixed, "#4493f8", "#0969da"),
+    token("review", Status, Fixed, "#ab7df8", "#8250df"),
+    token("review-soft", Status, Fixed, "#c9a7f5", "#a475f9"),
+    token("idle", Status, Fixed, "#9198a1", "#59636e"),
+    token("idle-dim", Status, Fixed, "#656c76", "#818b98"),
+    token("ins", Status, Fixed, "#8fc286", "#1a7f37"),
+    token("del", Status, Fixed, "#f85149", "#d1242f"),
+    token("orange", Status, Fixed, "#d97757", "#bc4c00"),
+    with_rgb("brand", Status, Fixed, "#07c160", "#07c160"),
+    token("brand-hover", Status, Fixed, "#19cf6f", "#06ad56"),
+    token("on-brand", Text, Fixed, "#04210f", "#04210f"),
+    rgb_only("diff-add", Status, Fixed, "#2ea043", "#2da44e"),
+    rgb_only("diff-hunk", Status, Fixed, "#388bfd", "#0969da"),
+    rgb_only("tint", Surface, Tint, "#ffffff", "#000000"),
+    rgb_only("shadow", Surface, Fixed, "#000000", "#000000"),
+    token("term-foreground", Terminal, Neutral, "#d6d6d6", "#1f2328"),
+    token("term-cursor", Terminal, Neutral, "#d6d6d6", "#1f2328"),
+    token("term-cursor-accent", Terminal, Neutral, "#161616", "#ffffff"),
+    token("term-selection", Terminal, Neutral, "#3a3a3a", "#c8e1ff"),
+    token("term-scrollbar", Terminal, Neutral, "#333333", "#d0d7de"),
+    token("term-scrollbar-hover", Terminal, Neutral, "#444444", "#afb8c1"),
+    token("term-scrollbar-active", Terminal, Neutral, "#4d4d4d", "#8c959f"),
+    token("term-black", Terminal, Fixed, "#1e1e1e", "#24292f"),
+    token("term-red", Terminal, Fixed, "#e0716c", "#cf222e"),
+    token("term-green", Terminal, Fixed, "#8fc286", "#116329"),
+    token("term-yellow", Terminal, Fixed, "#d9b45f", "#4d2d00"),
+    token("term-blue", Terminal, Fixed, "#7aa2d6", "#0969da"),
+    token("term-magenta", Terminal, Fixed, "#c493d1", "#8250df"),
+    token("term-cyan", Terminal, Fixed, "#71bcbc", "#1b7c83"),
+    token("term-white", Terminal, Fixed, "#d6d6d6", "#6e7781"),
+    token("term-bright-black", Terminal, Fixed, "#6b6b6b", "#57606a"),
+    token("term-bright-red", Terminal, Fixed, "#ec8a85", "#a40e26"),
+    token("term-bright-green", Terminal, Fixed, "#a6d49d", "#1a7f37"),
+    token("term-bright-yellow", Terminal, Fixed, "#e6c57a", "#633c01"),
+    token("term-bright-blue", Terminal, Fixed, "#94b8e6", "#218bff"),
+    token("term-bright-magenta", Terminal, Fixed, "#d4aade", "#a475f9"),
+    token("term-bright-cyan", Terminal, Fixed, "#8dd0d0", "#3192aa"),
+    token("term-bright-white", Terminal, Fixed, "#f2f2f2", "#8c959f"),
 ];
 
 /// The colors every theme must set. `accent` is the public name of `focus`.
@@ -161,6 +182,35 @@ pub fn terminal_token(key: &str) -> Option<&'static Token> {
 /// An opaque color.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Rgb(pub u8, pub u8, pub u8);
+
+impl Base {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Light => "light",
+            Self::Dark => "dark",
+        }
+    }
+
+    fn other(self) -> Self {
+        match self {
+            Self::Light => Self::Dark,
+            Self::Dark => Self::Light,
+        }
+    }
+
+    /// A token's value in this base palette.
+    fn value(self, token: &Token) -> Rgb {
+        let hex = match self {
+            Self::Light => token.light,
+            Self::Dark => token.dark,
+        };
+        Rgb::parse(hex).unwrap_or(Rgb(0, 0, 0))
+    }
+
+    fn named(self, name: &str) -> Rgb {
+        token_named(name).map_or(Rgb(0, 0, 0), |t| self.value(t))
+    }
+}
 
 impl Rgb {
     /// `#rgb` or `#rrggbb`. Themes don't use transparency: translucent uses are derived (`--x-rgb`).
@@ -207,6 +257,110 @@ impl Rgb {
 pub fn contrast(a: Rgb, b: Rgb) -> f64 {
     let (a, b) = (a.luminance(), b.luminance());
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+/// A theme with every color filled in.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Resolved {
+    pub base: Base,
+    /// CSS variable name (without `--`) → value: `#rrggbb`, or `r, g, b` for the `-rgb` forms.
+    pub vars: BTreeMap<String, String>,
+    /// Colors replaced because they were hard to read (warnings).
+    pub problems: Vec<Problem>,
+}
+
+/// Fills in every color of a theme. Colors the theme sets are used as they are; the rest follow their
+/// [`Rule`] from `bg`, `text` and `accent`, so a theme that only sets those three still looks coherent, and
+/// the built-in themes reproduce their palettes exactly. Text and status colors that end up hard to read on
+/// the background are replaced with the base palette's (or, if that fails too, the other palette's) color.
+/// Invalid or unknown entries are ignored here; [`check_colors`] reports them.
+pub fn resolve(
+    theme: &str,
+    base: Base,
+    colors: &BTreeMap<String, String>,
+    terminal: &BTreeMap<String, String>,
+) -> Resolved {
+    let mut given: BTreeMap<&str, Rgb> = BTreeMap::new();
+    for (key, value) in colors {
+        if let (Some(token), Some(rgb)) = (token_named(key), Rgb::parse(value)) {
+            if token.group != Terminal {
+                given.insert(token.name, rgb);
+            }
+        }
+    }
+    for (key, value) in terminal {
+        if let (Some(token), Some(rgb)) = (terminal_token(key), Rgb::parse(value)) {
+            given.insert(token.name, rgb);
+        }
+    }
+    let input = |name: &str| given.get(name).copied().unwrap_or_else(|| base.named(name));
+    let (bg, text, accent) = (input("bg"), input("text"), input("focus"));
+    let mut values: BTreeMap<&str, Rgb> = BTreeMap::new();
+    for token in TOKENS {
+        let value = match given.get(token.name) {
+            Some(&rgb) => rgb,
+            None => match token.rule {
+                Rule::Input => input(token.name),
+                Rule::Neutral => between(base.value(token), base.named("bg"), base.named("text"), bg, text),
+                Rule::AccentMix => between(base.value(token), base.named("bg"), base.named("focus"), bg, accent),
+                Rule::Accent => shift(base.value(token), base.named("focus"), accent),
+                Rule::Tint if text.luminance() > bg.luminance() => Rgb(255, 255, 255),
+                Rule::Tint => Rgb(0, 0, 0),
+                Rule::Fixed => base.value(token),
+            },
+        };
+        values.insert(token.name, value);
+    }
+    let mut problems = Vec::new();
+    for (name, minimum) in
+        std::iter::once(("text", TEXT_CONTRAST)).chain(STATUS_TOKENS.iter().map(|t| (*t, STATUS_CONTRAST)))
+    {
+        let color = values[name];
+        let ratio = contrast(color, bg);
+        if ratio >= minimum {
+            continue;
+        }
+        let readable = [base, base.other()].into_iter().map(|b| b.named(name)).find(|c| contrast(*c, bg) >= minimum);
+        values.insert(name, readable.unwrap_or_else(|| base.named(name)));
+        problems.push(Problem::warning(
+            Code::Contrast,
+            &[("theme", &theme), ("token", &name), ("ratio", &format!("{ratio:.1}")), ("minimum", &minimum)],
+        ));
+    }
+    let mut vars = BTreeMap::new();
+    for token in TOKENS {
+        let rgb = values[token.name];
+        if token.hex {
+            vars.insert(token.name.to_string(), rgb.hex());
+        }
+        if token.rgb {
+            vars.insert(format!("{}-rgb", token.name), rgb.triplet());
+        }
+    }
+    Resolved { base, vars, problems }
+}
+
+/// `value` sits somewhere between `from` and `to` in the base palette; put it at the same place between
+/// `new_from` and `new_to`, channel by channel (it may lie a little beyond either end, like `text-strong`).
+fn between(value: Rgb, from: Rgb, to: Rgb, new_from: Rgb, new_to: Rgb) -> Rgb {
+    let channel = |v: u8, a: u8, b: u8, na: u8, nb: u8| {
+        if a == b {
+            return v;
+        }
+        let t = (f64::from(v) - f64::from(a)) / (f64::from(b) - f64::from(a));
+        (f64::from(na) + t * (f64::from(nb) - f64::from(na))).round().clamp(0.0, 255.0) as u8
+    };
+    Rgb(
+        channel(value.0, from.0, to.0, new_from.0, new_to.0),
+        channel(value.1, from.1, to.1, new_from.1, new_to.1),
+        channel(value.2, from.2, to.2, new_from.2, new_to.2),
+    )
+}
+
+/// `value` moved by the same amount as `from` → `to`.
+fn shift(value: Rgb, from: Rgb, to: Rgb) -> Rgb {
+    let channel = |v: u8, a: u8, b: u8| (i16::from(v) + i16::from(b) - i16::from(a)).clamp(0, 255) as u8;
+    Rgb(channel(value.0, from.0, to.0), channel(value.1, from.1, to.1), channel(value.2, from.2, to.2))
 }
 
 /// Checks the colors of one theme: known names, valid values, the required three, and contrast.
@@ -303,6 +457,97 @@ mod tests {
             }
         }
         assert_eq!(in_css, expected);
+    }
+
+    fn palette(base: Base) -> BTreeMap<String, String> {
+        let mut vars = BTreeMap::new();
+        for token in TOKENS {
+            let rgb = base.value(token);
+            if token.hex {
+                vars.insert(token.name.to_string(), rgb.hex());
+            }
+            if token.rgb {
+                vars.insert(format!("{}-rgb", token.name), rgb.triplet());
+            }
+        }
+        vars
+    }
+
+    fn colors_of(base: Base) -> BTreeMap<String, String> {
+        let named = |n: &str| base.named(n).hex();
+        map(&[("bg", &named("bg")), ("text", &named("text")), ("accent", &named("focus"))])
+    }
+
+    /// Setting only `bg`, `text` and `accent` of a built-in palette gives back the whole palette, exactly.
+    #[test]
+    fn built_in_palettes_are_reproduced_from_three_colors() {
+        for base in [Base::Dark, Base::Light] {
+            let resolved = resolve("x", base, &colors_of(base), &BTreeMap::new());
+            assert_eq!(resolved.vars, palette(base), "{base:?}");
+            assert_eq!(resolved.problems, [], "{base:?}");
+        }
+    }
+
+    #[test]
+    fn light_values_are_valid_and_readable() {
+        for token in TOKENS {
+            let rgb = Rgb::parse(token.light).unwrap_or_else(|| panic!("{} light is not a color", token.name));
+            assert_eq!(rgb.hex(), token.light, "{} must be written as lowercase #rrggbb", token.name);
+        }
+        let light: BTreeMap<String, String> = TOKENS
+            .iter()
+            .filter(|t| t.group != Terminal && t.name != "focus")
+            .map(|t| (t.name.to_string(), t.light.to_string()))
+            .chain([("accent".to_string(), "#0969da".to_string())])
+            .collect();
+        assert_eq!(check_colors("light", &light, &BTreeMap::new()), []);
+    }
+
+    #[test]
+    fn a_three_color_theme_gets_a_coherent_palette() {
+        let theme = map(&[("bg", "#1e1e2e"), ("text", "#cdd6f4"), ("accent", "#89b4fa")]);
+        let vars = resolve("mocha", Base::Dark, &theme, &BTreeMap::new()).vars;
+        let rgb = |name: &str| Rgb::parse(&vars[name]).unwrap();
+        let (bg, text) = (rgb("bg").luminance(), rgb("text").luminance());
+        // Neutrals keep their order between the background and the text.
+        let order = ["bg", "side", "raised", "line-strong", "dim", "muted", "text-soft", "text", "text-strong"];
+        let lum: Vec<f64> = order.iter().map(|n| rgb(n).luminance()).collect();
+        assert!(lum.windows(2).all(|w| w[0] <= w[1] + 1e-9), "{order:?} {lum:?}");
+        assert!(bg < rgb("side").luminance() && rgb("muted").luminance() < text);
+        // The blue tint of the background carries over to derived surfaces.
+        assert!(rgb("raised").2 > rgb("raised").0);
+        // Accent-relative colors move with the accent; status colors stay.
+        assert_eq!(vars["focus"], "#89b4fa");
+        assert_ne!(vars["link"], "#8fb2f7");
+        assert_eq!(vars["need"], "#d29922");
+        assert_eq!(vars["tint-rgb"], "255, 255, 255");
+    }
+
+    #[test]
+    fn colors_the_theme_sets_win_and_terminal_keys_map_to_tokens() {
+        let mut theme = colors_of(Base::Dark);
+        theme.insert("side".into(), "#101010".into());
+        let terminal = map(&[("foreground", "#aaaaaa"), ("bright-red", "#ff0000")]);
+        let vars = resolve("x", Base::Dark, &theme, &terminal).vars;
+        assert_eq!((vars["side"].as_str(), vars["term-foreground"].as_str()), ("#101010", "#aaaaaa"));
+        assert_eq!(vars["term-bright-red"], "#ff0000");
+        assert_eq!(vars["raised"], "#222222", "others are unaffected");
+    }
+
+    #[test]
+    fn unreadable_colors_are_replaced() {
+        // A dark-based theme on a white background: dark status colors would be too faint, the light ones work.
+        let theme = map(&[("bg", "#ffffff"), ("text", "#222222"), ("accent", "#0969da"), ("del", "#ffeeee")]);
+        let resolved = resolve("x", Base::Dark, &theme, &BTreeMap::new());
+        assert_eq!(resolved.vars["need"], Base::Light.named("need").hex());
+        assert_eq!(resolved.vars["ins"], Base::Light.named("ins").hex());
+        // The base palette comes first: its red still reads on white (3.4:1), so it replaces the faint one.
+        assert_eq!(resolved.vars["del"], Base::Dark.named("del").hex());
+        assert_eq!(resolved.vars["danger"], Base::Dark.named("danger").hex(), "readable, so not replaced");
+        assert_eq!(resolved.vars["tint-rgb"], "0, 0, 0", "overlays darken on a light background");
+        let replaced: Vec<Option<&str>> = resolved.problems.iter().map(|p| p.param("token")).collect();
+        assert_eq!(replaced, [Some("need"), Some("ins"), Some("del")]);
+        assert!(resolved.problems.iter().all(|p| !p.is_error()));
     }
 
     #[test]

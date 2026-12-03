@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Bot, Info, Mic, SlidersHorizontal, Smartphone, TriangleAlert, UserRound, X } from "lucide-react";
+import { Bot, Info, Mic, Palette, SlidersHorizontal, Smartphone, TriangleAlert, UserRound, X } from "lucide-react";
 
 import { LOCALES, useI18n, type LanguagePref } from "../i18n";
 import {
@@ -20,9 +20,10 @@ import { FONT_SIZES, setTerminalFontSize, terminalFontSize } from "../lib/termin
 import { AccountSettings } from "./AccountSettings";
 import { AgentSettings } from "./AgentSettings";
 import { AgentIcon } from "./AgentIcon";
+import { AppearanceSettings } from "./AppearanceSettings";
 import { PhoneSettings } from "./PhoneSettings";
 
-type Tab = "general" | "agents" | "voice" | "phone" | "accounts" | "about";
+type Tab = "general" | "appearance" | "agents" | "voice" | "phone" | "accounts" | "about";
 
 const TAB_KEY = "duolo.settingsTab";
 
@@ -49,6 +50,7 @@ export function SettingsDialog({
   const hasAccounts = allPlugins().some((p) => p.accounts);
   const tabs: { id: Tab; label: string; icon: typeof Mic }[] = [
     { id: "general", label: t("settings.general"), icon: SlidersHorizontal },
+    { id: "appearance", label: t("settings.appearance"), icon: Palette },
     { id: "agents", label: t("agentSettings.title"), icon: Bot },
     { id: "voice", label: t("settings.voice"), icon: Mic },
     { id: "phone", label: t("settings.phone"), icon: Smartphone },
@@ -105,6 +107,7 @@ export function SettingsDialog({
           </header>
           <div className="settings-pane">
             {tab === "general" && <General env={env} onError={onError} />}
+            {tab === "appearance" && <AppearanceSettings onError={onError} />}
             {tab === "about" && (
               <About env={env} appUpdate={appUpdate} updating={updating} onInstallUpdate={onInstallUpdate} onError={onError} />
             )}

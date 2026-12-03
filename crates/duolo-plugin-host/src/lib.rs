@@ -4,6 +4,7 @@
 
 pub mod registry;
 pub mod state;
+pub mod themes;
 
 pub use registry::{Origin, Plugin, Registry};
 pub use state::{fingerprint, PluginState, StateEntry};

@@ -257,6 +257,8 @@ fn main() {
             commands::set_projects_by_recent,
             commands::create_task,
             commands::agent_plugins,
+            commands::appearance,
+            commands::set_appearance,
             commands::agent_defaults,
             commands::set_default_reviewer,
             commands::set_default_surface,

@@ -59,6 +59,16 @@ pub struct Settings {
     /// 侧边栏的项目按你最近动过的排；没有设置过时按你拖好的顺序。
     #[serde(default)]
     pub projects_by_recent: Option<bool>,
+    /// The theme, as `<plugin id>/<theme id>`, or `auto` to follow the system with `theme_light` and
+    /// `theme_dark`. Unset keeps the default dark theme (see `duolo_plugin_host::themes`).
+    #[serde(default)]
+    pub theme: Option<String>,
+    /// The theme used in light mode when `theme` is `auto`.
+    #[serde(default)]
+    pub theme_light: Option<String>,
+    /// The theme used in dark mode when `theme` is `auto`.
+    #[serde(default)]
+    pub theme_dark: Option<String>,
     /// 每天几点把定时任务的结果汇总给调度 bot（0–23，这台电脑的时区）；没有设置过时早上 9 点。
     #[serde(default)]
     pub automation_digest_hour: Option<u8>,
@@ -86,6 +96,9 @@ impl Default for Settings {
             agent_args: BTreeMap::new(),
             agent_env: BTreeMap::new(),
             projects_by_recent: None,
+            theme: None,
+            theme_light: None,
+            theme_dark: None,
             automation_digest_hour: None,
             automation_archive_days: None,
         }

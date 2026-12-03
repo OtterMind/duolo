@@ -4,8 +4,8 @@ use duolo_core::wire::{ReviewFacts, TaskState};
 use std::collections::BTreeMap;
 
 use duolo_core::{
-    AgentRole, Automation, Decision, Finding, IssueRef, Permission, Review, RunOutcome, RunTrigger, Settings, Severity,
-    State, Surface, Task, Verdict,
+    AgentRole, Automation, Decision, Finding, IssueRef, Paths, Permission, Review, RunOutcome, RunTrigger, Settings,
+    Severity, State, Surface, Task, Verdict,
 };
 use duolo_engine::issues::{Issue, IssueSummary};
 use duolo_engine::{AgentStatus, Check, CheckKind, DiffStat, Draft, Engine, Plugin};
@@ -322,6 +322,79 @@ impl From<AgentStatus> for Status {
             AgentStatus::Exited(exit) if exit.success => Self::Exited,
             AgentStatus::Exited(_) => Self::Failed,
         }
+    }
+}
+
+/// Settings → Appearance: the themes to pick from, the user's choice, and what is wrong with theme plugins.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppearanceView {
+    pub themes: Vec<ThemeView>,
+    /// A theme id or `auto`.
+    pub theme: String,
+    pub theme_light: String,
+    pub theme_dark: String,
+    pub problems: Vec<PluginProblemView>,
+    /// Where theme plugins go (`~/.duolo/plugins`), shown as a hint.
+    pub plugins_dir: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThemeView {
+    /// `<plugin id>/<theme id>`.
+    pub id: String,
+    pub label: String,
+    pub plugin: String,
+    /// `light` or `dark`: the page's `color-scheme`.
+    pub base: &'static str,
+    /// CSS variable (without `--`) → value.
+    pub vars: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginProblemView {
+    /// Plugin id, or its folder when the manifest could not be read.
+    pub plugin: String,
+    pub error: bool,
+    /// In the current language.
+    pub message: String,
+}
+
+/// Reads the plugins again (cheap: a few small files), so a theme copied into `~/.duolo/plugins` shows up
+/// the next time Appearance opens, without restarting.
+pub fn appearance(paths: &Paths) -> AppearanceView {
+    use duolo_plugin_host::registry::Origin;
+    use duolo_plugin_host::themes::{themes, Choice};
+
+    let registry = duolo_plugin_host::Registry::load(paths);
+    let choice = Choice::from_settings(&Settings::load(&paths.settings_file()).unwrap_or_default());
+    let themes = themes(&registry)
+        .into_iter()
+        .map(|t| ThemeView { id: t.id, label: t.label, plugin: t.plugin, base: t.base.name(), vars: t.resolved.vars })
+        .collect();
+    // Problems of plugins that offer themes, or whose manifest could not be read (they might).
+    let problems = registry
+        .iter()
+        .filter(|p| p.origin != Origin::Builtin)
+        .filter(|p| p.manifest.as_ref().is_none_or(|m| !m.contributes.themes.is_empty()))
+        .flat_map(|p| {
+            let id = p.id();
+            p.problems.iter().map(move |problem| PluginProblemView {
+                plugin: id.clone(),
+                error: problem.is_error(),
+                message: problem.message(),
+            })
+        })
+        .collect();
+    AppearanceView {
+        themes,
+        theme: choice.theme,
+        theme_light: choice.light,
+        theme_dark: choice.dark,
+        problems,
+        plugins_dir: paths.plugins().display().to_string(),
     }
 }
 
@@ -1128,5 +1201,44 @@ mod tests {
         let projects = vec![(None, view("a")), (Some(10), view("b")), (None, view("c")), (Some(20), view("d"))];
         let order: Vec<_> = projects_by_touch(projects).into_iter().map(|p| p.id).collect();
         assert_eq!(order, ["d", "b", "a", "c"]);
+    }
+
+    /// Appearance lists the built-in themes and installed theme plugins, reports broken theme plugins, and
+    /// reads the choice from settings.
+    #[test]
+    fn appearance_lists_themes_problems_and_the_choice() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path());
+        let install = |folder: &str, manifest: &str| {
+            let path = paths.plugins().join(folder);
+            std::fs::create_dir_all(&path).unwrap();
+            std::fs::write(path.join("duolo-plugin.toml"), manifest).unwrap();
+        };
+        let theme = "schema = 1\nid = \"acme.sakura\"\nname = \"Sakura\"\nversion = \"1.0.0\"\nexecution = \"data\"\n\
+            [[contributes.themes]]\nid = \"sakura\"\nlabel = \"Sakura\"\nbase = \"light\"\n\
+            colors = { bg = \"#fff5f7\", text = \"#3b2a2f\", accent = \"#e45c8a\" }\n";
+        install("acme.sakura", theme);
+        install("broken", "schema = 1\nid = ");
+        install("acme.other", &theme.replace("acme.sakura", "acme.other").replace("\"#fff5f7\"", "\"pink\""));
+        let settings = Settings {
+            theme: Some("auto".into()),
+            theme_light: Some("acme.sakura/sakura".into()),
+            ..Default::default()
+        };
+        settings.save(&paths.settings_file()).unwrap();
+
+        let view = appearance(&paths);
+        let ids: Vec<&str> = view.themes.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(ids, ["duolo.theme-dark/dark", "duolo.theme-light/light", "acme.sakura/sakura"]);
+        let sakura = &view.themes[2];
+        assert_eq!((sakura.base, sakura.vars["bg"].as_str()), ("light", "#fff5f7"));
+        assert_eq!(view.themes[0].vars["bg"], "#161616");
+        assert_eq!(
+            (view.theme.as_str(), view.theme_light.as_str(), view.theme_dark.as_str()),
+            ("auto", "acme.sakura/sakura", "duolo.theme-dark/dark")
+        );
+        let broken: Vec<(&str, bool)> = view.problems.iter().map(|p| (p.plugin.as_str(), p.error)).collect();
+        assert_eq!(broken, [("acme.other", true), ("broken", true)]);
+        assert_eq!(view.plugins_dir, paths.plugins().display().to_string());
     }
 }

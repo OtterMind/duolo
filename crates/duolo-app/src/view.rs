@@ -58,6 +58,8 @@ pub struct AutomationView {
     pub base: Option<String>,
     pub cron: String,
     pub enabled: bool,
+    /// 连续失败好几次被自动暂停的。
+    pub auto_paused: bool,
     /// 下一次（Unix 秒）。
     pub next_run_at: Option<u64>,
     /// 已经要求立即运行、还没执行。
@@ -669,6 +671,7 @@ fn automation_view(automation: &Automation) -> AutomationView {
         base: automation.base.clone(),
         cron: automation.cron.clone(),
         enabled: automation.enabled,
+        auto_paused: automation.auto_paused,
         next_run_at: automation.enabled.then_some(automation.next_run_at).flatten(),
         run_requested: automation.run_requested,
         runs,

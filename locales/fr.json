@@ -1246,5 +1246,10 @@
   "cli.planAutomationAdd": "Nouvelle automatisation : {name} ({cron})",
   "cli.planAutomationRemove": "Supprimer l’automatisation #{id}",
   "plan.automationAdd": "Nouvelle automatisation",
-  "plan.automationRemove": "Supprimer l’automatisation"
+  "plan.automationRemove": "Supprimer l’automatisation",
+  "automation.autoPaused": "Mise en pause après {count} échecs d’affilée",
+  "bot.automationPaused": "L’automatisation « {name} » a échoué {count} fois d’affilée et a été mise en pause. Trouvez pourquoi et dites-le à l’utilisateur ; relancez-la avec `duolo automation resume` une fois corrigée.",
+  "bot.automationStillWaiting": "L’automatisation « {name} » (tâche #{task}) attend l’utilisateur depuis {minutes} minutes. Rappelez-lui ce dont elle a besoin.",
+  "mobile.automation.askBot": "Dites au Duolo Bot quoi lancer et quand, par exemple « chaque jour ouvré à 9 h, vérifier les vulnérabilités des dépendances ».",
+  "mobile.automation.noRuns": "Pas encore exécutée"
 }

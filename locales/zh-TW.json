@@ -1246,5 +1246,10 @@
   "cli.planAutomationAdd": "新增排程任務：{name}（{cron}）",
   "cli.planAutomationRemove": "刪除排程任務 #{id}",
   "plan.automationAdd": "新增排程任務",
-  "plan.automationRemove": "刪除排程任務"
+  "plan.automationRemove": "刪除排程任務",
+  "automation.autoPaused": "連續失敗 {count} 次，已自動暫停",
+  "bot.automationPaused": "排程任務「{name}」連續失敗 {count} 次，已自動暫停。查一下原因告訴使用者；修好後用 `duolo automation resume` 恢復。",
+  "bot.automationStillWaiting": "排程任務「{name}」（任務 #{task}）已經等使用者 {minutes} 分鐘了，提醒使用者它要什麼。",
+  "mobile.automation.askBot": "告訴 Duolo Bot 要定時做什麼，例如「每個工作日 9 點檢查依賴有沒有漏洞」。",
+  "mobile.automation.noRuns": "還沒執行過"
 }

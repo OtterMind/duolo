@@ -265,6 +265,8 @@ export interface Automation {
   /** 5 段 cron，按这台电脑的时区。 */
   cron: string;
   enabled: boolean;
+  /** 连续失败好几次被自动暂停的。 */
+  autoPaused: boolean;
   /** 下一次（Unix 秒）；暂停了或时间表算不出来时为 null。 */
   nextRunAt: number | null;
   runRequested: boolean;

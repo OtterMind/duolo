@@ -20,6 +20,7 @@ struct TaskListView: View {
     @State private var searching = false
     @State private var query = ""
     @State private var showMenu = false
+    @State private var showAutomations = false
     /// 打开新任务页；`text` 是说完先改再发的话。
     @State private var newTask: NewTask?
     @State private var answering: Answering?
@@ -76,7 +77,15 @@ struct TaskListView: View {
             path = [id]
         }
         .fullScreenCover(item: $newTask) { NewTaskView(initial: $0.text).environment(model) }
-        .overlay { MenuView(isPresented: $showMenu) }
+        .overlay { MenuView(isPresented: $showMenu) { showAutomations = true } }
+        .sheet(isPresented: $showAutomations) {
+            AutomationsView { id in
+                showAutomations = false
+                if let row = model.row(id), let shown = model.currentProject?.id, shown != row.task.project { model.choose(project: nil) }
+                path = [id]
+            }
+            .environment(model)
+        }
         #if DEBUG
         .task(id: model.rows.isEmpty) {
             guard !model.rows.isEmpty else { return }
@@ -84,6 +93,7 @@ struct TaskListView: View {
             switch DebugLaunch.value("duoloScreen") {
             case "new": newTask = NewTask(text: DebugLaunch.value("duoloDraft") ?? "")
             case "menu", "settings", "pair": showMenu = true
+            case "automations": showAutomations = true
             case "voice":
                 model.voice.begin(model) { _, _ in }
                 model.voice.keepListening()

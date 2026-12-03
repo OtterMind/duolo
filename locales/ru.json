@@ -1246,5 +1246,10 @@
   "cli.planAutomationAdd": "Новая автоматизация: {name} ({cron})",
   "cli.planAutomationRemove": "Удалить автоматизацию #{id}",
   "plan.automationAdd": "Новая автоматизация",
-  "plan.automationRemove": "Удалить автоматизацию"
+  "plan.automationRemove": "Удалить автоматизацию",
+  "automation.autoPaused": "Приостановлена после {count} неудач подряд",
+  "bot.automationPaused": "Автоматизация «{name}» не удалась {count} раза подряд и была приостановлена. Выясните причину и сообщите пользователю; после исправления возобновите её командой `duolo automation resume`.",
+  "bot.automationStillWaiting": "Автоматизация «{name}» (задача #{task}) ждёт пользователя уже {minutes} мин. Напомните, что ей нужно.",
+  "mobile.automation.askBot": "Скажите Duolo Bot, что и когда запускать, например «по будням в 9 проверять зависимости на уязвимости».",
+  "mobile.automation.noRuns": "Ещё не запускалась"
 }

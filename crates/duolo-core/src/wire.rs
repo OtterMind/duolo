@@ -110,6 +110,56 @@ pub struct Overview {
     /// bot 拆出来的方案，按提出的先后；手机按时间插进和 bot 的对话。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub plans: Vec<PlanOverview>,
+    /// 定时任务，手机上看、暂停、立即运行。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub automations: Vec<AutomationOverview>,
+}
+
+/// 一个定时任务和最近几次的结果。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AutomationOverview {
+    pub id: u64,
+    pub name: String,
+    /// 5 段的 cron，按电脑的时区。
+    pub cron: String,
+    pub enabled: bool,
+    /// 连续失败好几次被自动暂停的。
+    #[serde(default)]
+    pub auto_paused: bool,
+    /// 下一次（Unix 毫秒）；暂停了、时间表写错了没有。
+    #[serde(default)]
+    pub next_run_at: Option<u64>,
+    /// 每次在哪个项目里新建任务（项目名）；不针对哪个项目的没有。
+    #[serde(default)]
+    pub project: Option<String>,
+    /// 每次发进的已有任务。
+    #[serde(default)]
+    pub task: Option<TaskId>,
+    #[serde(default)]
+    pub prompt: String,
+    /// 最近几次，新的在前。
+    #[serde(default)]
+    pub runs: Vec<AutomationRunOverview>,
+}
+
+/// 定时任务的一次执行。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AutomationRunOverview {
+    /// 按时间表本该执行的时间，立即运行时是点的时间（Unix 毫秒）。
+    pub at: u64,
+    /// 建的（发进的）任务。
+    #[serde(default)]
+    pub task: Option<TaskId>,
+    /// `ok`、`attention`、`failed`、`waiting`（见 `automation.result.*`），还在做的 `running`，
+    /// 没执行的 `skipped`（原因在 `reason`，见 `automation.skip.*`），没建成任务的 `error`。不认识的当作 `running`。
+    pub status: String,
+    #[serde(default)]
+    pub reason: Option<String>,
+    /// Agent 报告的（或最后一句话）总结。
+    #[serde(default)]
+    pub summary: String,
 }
 
 /// 调度 bot 拆出来的方案。

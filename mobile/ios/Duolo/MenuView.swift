@@ -6,6 +6,8 @@ struct MenuView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var still
     @Binding var isPresented: Bool
+    /// 打开定时任务页。
+    var automations: () -> Void = {}
     @State private var showSettings = false
     @State private var showPair = false
 
@@ -59,6 +61,14 @@ struct MenuView: View {
                     }
                     item("plus", t("mobile.menu.add"), selected: false) {} action: { showPair = true }
                 }
+            }
+            // 定时任务：有要你看的（自动暂停、最近一次有问题）时在右边标出来。
+            let flagged = (model.overview?.automations ?? []).filter(\.needsLook).count
+            item("clock", t("automation.title"), selected: false) {
+                if flagged > 0 { note(t("sidebar.needsYou", ["count": "\(flagged)"]), Palette.wait) }
+            } action: {
+                close()
+                automations()
             }
             item("gear", t("settings.title"), selected: false) {} action: { showSettings = true }
         }
@@ -170,5 +180,134 @@ struct SettingsView: View {
     private static var licenses: String {
         [("LICENSES", "md"), ("OFL", "txt")].compactMap { Bundle.main.url(forResource: $0.0, withExtension: $0.1) }
             .compactMap { try? String(contentsOf: $0, encoding: .utf8) }.joined(separator: "\n\n")
+    }
+}
+
+extension AutomationOverview {
+    /// 要你看一下：连续失败被自动暂停了，或者最近一次发现问题、没做成、在等你。
+    var needsLook: Bool {
+        autoPaused || ["attention", "failed", "waiting", "error"].contains(runs.first?.status ?? "")
+    }
+}
+
+extension AutomationRunOverview {
+    /// 这次怎么样：有结果的说结果，没执行的说为什么。
+    func label(_ t: Localizer) -> String {
+        switch status {
+        case "ok", "attention", "failed", "waiting": t("automation.result.\(status)")
+        case "skipped": t("automation.skip.\(reason ?? "missed")")
+        case "error": t("automation.runFailedUnknown")
+        default: t("automation.result.running")
+        }
+    }
+
+    var color: Color {
+        switch status {
+        case "ok": Palette.greenText
+        case "attention", "waiting": Palette.wait
+        case "failed", "error": Palette.bad
+        default: Palette.muted
+        }
+    }
+}
+
+/// 定时任务页：每个定时任务的时间表、下一次、最近几次的结果和总结；能暂停、恢复、立即运行，点一次结果打开它建的任务。
+/// 新建、修改交给 Duolo Bot（它提方案等你批准），这里不放表单。
+struct AutomationsView: View {
+    /// 连续失败几次自动暂停，和 crates/duolo-engine/src/automation.rs 的 `FAILURES_TO_PAUSE` 一致。
+    private let failuresToPause = 3
+
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    /// 打开定时任务建的任务。
+    var open: (Int64) -> Void
+
+    var body: some View {
+        let t = model.t
+        let automations = model.overview?.automations ?? []
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    if automations.isEmpty {
+                        Text(t("automation.empty")).font(.app(15)).foregroundStyle(Palette.text)
+                        Text(t("mobile.automation.askBot")).font(.app(14, relativeTo: .subheadline)).foregroundStyle(Palette.muted)
+                    }
+                    ForEach(automations) { card($0) }
+                }
+                .padding(16)
+            }
+            .background(Palette.bg)
+            .navigationTitle(t("automation.title"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    IconButton(icon: "x", label: t("common.collapse")) { dismiss() }.foregroundStyle(Palette.text)
+                }
+            }
+        }
+    }
+
+    private func card(_ a: AutomationOverview) -> some View {
+        let t = model.t
+        let state = !a.enabled ? (a.autoPaused ? t("automation.autoPaused", ["count": "\(failuresToPause)"]) : t("automation.paused"))
+            : a.nextRunAt.map { t("automation.next", ["when": model.when($0)]) } ?? t("automation.never")
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .top, spacing: 10) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(a.name).font(.app(16, .semibold)).lineLimit(2)
+                    HStack(spacing: 8) {
+                        Text(a.task.map { t("plan.continues", ["id": "\($0)"]) } ?? a.project ?? t("automation.noProject"))
+                            .font(.app(12, .medium)).foregroundStyle(Palette.muted)
+                            .padding(.horizontal, 6).background(Palette.bg, in: .rect(cornerRadius: 6))
+                        Text(a.cron).font(.system(size: 12, design: .monospaced)).foregroundStyle(Palette.muted)
+                    }
+                    .lineLimit(1)
+                    Text(state).font(.app(13, relativeTo: .footnote)).foregroundStyle(a.autoPaused && !a.enabled ? Palette.bad : Palette.muted)
+                }
+                Spacer(minLength: 8)
+                Toggle(t(a.enabled ? "automation.pause" : "automation.resume"), isOn: Binding(
+                    get: { a.enabled },
+                    set: { on in Task { await model.submit(.setAutomationEnabled(automation: a.id, enabled: on)) } }
+                ))
+                .labelsHidden().tint(Palette.green)
+            }
+            .padding(14)
+            if a.runs.isEmpty {
+                Palette.line.frame(height: 1)
+                Text(t("mobile.automation.noRuns")).font(.app(14, relativeTo: .subheadline)).foregroundStyle(Palette.muted).padding(14)
+            }
+            ForEach(Array(a.runs.prefix(3).enumerated()), id: \.offset) { _, run in
+                Palette.line.frame(height: 1)
+                runRow(run)
+            }
+            Palette.line.frame(height: 1)
+            Button(t("automation.runNow")) { Task { await model.submit(.runAutomation(automation: a.id)) } }
+                .font(.app(15, .medium)).foregroundStyle(Palette.text)
+                .frame(maxWidth: .infinity, minHeight: 44)
+        }
+        .background(Palette.raised, in: .rect(cornerRadius: 16))
+    }
+
+    private func runRow(_ run: AutomationRunOverview) -> some View {
+        let t = model.t
+        let task = run.task.flatMap { id in model.overview?.tasks.first { $0.id == id } }
+        return Button { if let task { open(task.id) } } label: {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 8) {
+                    Text(model.when(run.at)).font(.app(13, relativeTo: .footnote)).foregroundStyle(Palette.muted)
+                    Text(run.label(t)).font(.app(12, .medium)).foregroundStyle(run.color)
+                        .padding(.horizontal, 6).padding(.vertical, 1).background(run.color.opacity(0.12), in: .capsule)
+                    Spacer(minLength: 4)
+                    if task != nil { Icon("chevron-right", size: 13).foregroundStyle(Palette.muted) }
+                }
+                if !run.summary.isEmpty {
+                    Text(run.summary).font(.app(14, relativeTo: .subheadline)).foregroundStyle(Palette.text).lineLimit(3)
+                        .multilineTextAlignment(.leading)
+                }
+            }
+            .padding(.horizontal, 14).padding(.vertical, 10).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+        }
+        // 没有任务可开的不用 disabled（会变灰，看着像过时了），只是点了没反应。
+        .buttonStyle(.plain).allowsHitTesting(task != nil)
     }
 }

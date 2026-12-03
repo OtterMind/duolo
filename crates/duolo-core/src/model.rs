@@ -298,6 +298,9 @@ pub struct Automation {
     /// 时间表：5 段的 cron（分 时 日 月 星期），按这台电脑的时区。
     pub cron: String,
     pub enabled: bool,
+    /// 连续失败好几次被自动暂停的（恢复时清掉），界面上说明为什么停了。
+    #[serde(default)]
+    pub auto_paused: bool,
     /// 下一次的时间（Unix 秒）。时间表不合法时为 None。
     #[serde(default)]
     pub next_run_at: Option<u64>,
@@ -330,6 +333,20 @@ impl Automation {
     }
 
     /// 最近一次建了任务的执行所建的任务。
+    /// 最近连着失败了几次（建任务失败，或建的任务没做成）；跳过的不算，也不打断。
+    pub fn failures_in_a_row(&self) -> usize {
+        self.runs
+            .iter()
+            .rev()
+            .filter(|r| !matches!(r.outcome, RunOutcome::Skipped { .. } | RunOutcome::Starting))
+            .take_while(|r| match (&r.result, &r.outcome) {
+                (_, RunOutcome::Failed { .. }) => true,
+                (Some(result), _) => result.status == RunStatus::Failed,
+                (None, _) => false,
+            })
+            .count()
+    }
+
     pub fn last_task(&self) -> Option<TaskId> {
         self.runs.iter().rev().find_map(|r| match r.outcome {
             RunOutcome::Started { task } => Some(task),
@@ -364,6 +381,9 @@ pub struct RunResult {
     /// Agent 自己报告的；false 时是 Duolo 替它记的。报告过的不再被停下来时的状态覆盖。
     #[serde(default)]
     pub reported: bool,
+    /// 等你太久，已经再提醒过一次（只提醒一次）。
+    #[serde(default)]
+    pub reminded: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

@@ -1246,5 +1246,10 @@
   "cli.planAutomationAdd": "新建定时任务：{name}（{cron}）",
   "cli.planAutomationRemove": "删除定时任务 #{id}",
   "plan.automationAdd": "新建定时任务",
-  "plan.automationRemove": "删除定时任务"
+  "plan.automationRemove": "删除定时任务",
+  "automation.autoPaused": "连续失败 {count} 次，已自动暂停",
+  "bot.automationPaused": "定时任务「{name}」连续失败 {count} 次，已自动暂停。查一下原因告诉用户；修好后用 `duolo automation resume` 恢复。",
+  "bot.automationStillWaiting": "定时任务「{name}」（任务 #{task}）已经等用户 {minutes} 分钟了，提醒用户它要什么。",
+  "mobile.automation.askBot": "告诉 Duolo Bot 要定时做什么，例如“每个工作日 9 点检查依赖有没有漏洞”。",
+  "mobile.automation.noRuns": "还没运行过"
 }

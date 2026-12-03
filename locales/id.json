@@ -1246,5 +1246,10 @@
   "cli.planAutomationAdd": "Otomasi baru: {name} ({cron})",
   "cli.planAutomationRemove": "Hapus otomasi #{id}",
   "plan.automationAdd": "Otomasi baru",
-  "plan.automationRemove": "Hapus otomasi"
+  "plan.automationRemove": "Hapus otomasi",
+  "automation.autoPaused": "Dijeda setelah {count} kali gagal berturut-turut",
+  "bot.automationPaused": "Otomasi \"{name}\" gagal {count} kali berturut-turut sehingga dijeda. Cari tahu penyebabnya dan beri tahu pengguna; lanjutkan dengan `duolo automation resume` setelah diperbaiki.",
+  "bot.automationStillWaiting": "Otomasi \"{name}\" (tugas #{task}) sudah menunggu pengguna selama {minutes} menit. Ingatkan pengguna apa yang dibutuhkannya.",
+  "mobile.automation.askBot": "Beri tahu Duolo Bot apa yang dijalankan dan kapan, misalnya “setiap hari kerja jam 9, periksa kerentanan dependensi”.",
+  "mobile.automation.noRuns": "Belum pernah berjalan"
 }

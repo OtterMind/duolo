@@ -127,6 +127,39 @@ data class PlanAutomationOverview(
     val created: Long? = null,
 )
 
+/** 一个定时任务和最近几次的结果（新的在前）。 */
+@Serializable
+data class AutomationOverview(
+    val id: Long,
+    val name: String = "",
+    /** 5 段的 cron，按电脑的时区。 */
+    val cron: String = "",
+    val enabled: Boolean = true,
+    /** 连续失败好几次被自动暂停的。 */
+    val autoPaused: Boolean = false,
+    /** 下一次（Unix 毫秒）。 */
+    val nextRunAt: Long? = null,
+    /** 每次在哪个项目里新建任务（项目名）；不针对哪个项目的没有。 */
+    val project: String? = null,
+    val task: Long? = null,
+    val prompt: String = "",
+    val runs: List<AutomationRunOverview> = emptyList(),
+)
+
+/**
+ * 定时任务的一次执行。`status`：`ok`、`attention`、`failed`、`waiting`、还在做的 `running`、
+ * 没执行的 `skipped`（原因在 `reason`）、没建成任务的 `error`。
+ */
+@Serializable
+data class AutomationRunOverview(
+    /** Unix 毫秒。 */
+    val at: Long,
+    val task: Long? = null,
+    val status: String = "running",
+    val reason: String? = null,
+    val summary: String = "",
+)
+
 @Serializable
 data class DiffOverview(val files: Int, val insertions: Int, val deletions: Int)
 
@@ -172,6 +205,7 @@ data class Overview(
     val bot: Long? = null,
     /** bot 拆出来的方案，按提出的先后。 */
     val plans: List<PlanOverview> = emptyList(),
+    val automations: List<AutomationOverview> = emptyList(),
 )
 
 /** 语音设置：要认准的词、说完后是否整理成指令（电脑端设置 → 语音）。 */
@@ -288,6 +322,16 @@ sealed interface Command {
     @Serializable
     @SerialName("decide_finding")
     data class DecideFinding(override val task: Long, val item: Int, val decision: String) : Command
+
+    /** 暂停、恢复定时任务。 */
+    @Serializable
+    @SerialName("set_automation_enabled")
+    data class SetAutomationEnabled(val automation: Long, val enabled: Boolean) : Command
+
+    /** 立即运行一次定时任务。 */
+    @Serializable
+    @SerialName("run_automation")
+    data class RunAutomation(val automation: Long) : Command
 
     val task: Long? get() = null
 

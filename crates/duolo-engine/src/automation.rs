@@ -13,6 +13,7 @@
 //! 结果：建的任务标题是"定时任务名 · 月-日 时:分"，Agent 做完时用 `duolo report` 报告结果（[`report_instructions`]），
 //! 没报告的由桌面应用在任务停下来时按状态记（[`Engine::follow_up_automations`]）。发现问题、没做成、等你处理的
 //! 马上告诉调度 bot；正常的只进每天的汇总（[`send_digest`]，默认早上 9 点），由 bot 写成一段总结给你。
+//! 等你处理超过 [`REMIND_AFTER_SECS`] 还没人管的再提醒一次；连续失败 [`FAILURES_TO_PAUSE`] 次自动暂停，免得每次白跑。
 
 use std::path::Path;
 use std::str::FromStr;
@@ -43,6 +44,10 @@ const SUMMARY_CHARS: usize = 800;
 const DIGEST_SUMMARY_CHARS: usize = 300;
 /// 没设置过时几点汇总。
 const DEFAULT_DIGEST_HOUR: u8 = 9;
+/// 连续失败几次自动暂停。
+pub const FAILURES_TO_PAUSE: usize = 3;
+/// 等你处理多久还没人管，再提醒一次。
+const REMIND_AFTER_SECS: u64 = 30 * 60;
 
 /// 一直停在"正在建任务"超过这么久（应用在建任务时退出了），记为中断。
 const STALE_STARTING_SECS: u64 = 10 * 60;
@@ -235,20 +240,25 @@ pub fn run_due(engine: &Mutex<Engine>) -> Vec<TaskId> {
             }
         };
         let id = launch.automation.id;
-        let recorded = lock(engine).update(|state| {
+        let mut guard = lock(engine);
+        let recorded = guard.update(|state| {
             if let Some(run) = state
                 .automation_mut(id)
                 .and_then(|a| a.runs.iter_mut().rev().find(|r| r.scheduled_for == launch.scheduled_for))
             {
                 run.outcome = outcome;
             }
-            Ok(())
+            Ok(pause_if_failing(state, id))
         });
-        if let Err(err) = recorded {
-            eprintln!("automation {id}: {err:#}");
+        match recorded {
+            Ok(Some(name)) => guard.tell_bot_paused(&name),
+            Ok(None) => {}
+            Err(err) => eprintln!("automation {id}: {err:#}"),
         }
+        drop(guard);
         started.extend(result.ok());
     }
+    lock(engine).remind_waiting();
     send_digest(engine);
     started
 }
@@ -366,6 +376,7 @@ impl Engine {
                 base: draft.base.filter(|b| !in_task && !b.trim().is_empty()),
                 cron: draft.cron.trim().to_string(),
                 enabled: true,
+                auto_paused: false,
                 next_run_at: next_in(&cron, now, &Local),
                 missed_grace_minutes: Automation::default_grace(),
                 run_requested: false,
@@ -414,6 +425,7 @@ impl Engine {
                 automation.next_run_at = parse_cron(&automation.cron).ok().and_then(|c| next_in(&c, now, &Local));
             }
             automation.enabled = enabled;
+            automation.auto_paused = false;
             Ok(())
         })
     }
@@ -451,6 +463,17 @@ fn set_result(state: &mut State, run: RunRef, result: RunResult) {
     if let Some(r) = state.automation_mut(run.automation).and_then(|a| a.runs.iter_mut().find(|r| r.at == run.at)) {
         r.result = Some(result);
     }
+}
+
+/// 连续失败到 [`FAILURES_TO_PAUSE`] 次就自动暂停，返回刚暂停的定时任务的名字（要告诉 bot）。
+fn pause_if_failing(state: &mut State, id: AutomationId) -> Option<String> {
+    let automation = state.automation_mut(id)?;
+    if !automation.enabled || automation.failures_in_a_row() < FAILURES_TO_PAUSE {
+        return None;
+    }
+    automation.enabled = false;
+    automation.auto_paused = true;
+    Some(automation.name.clone())
 }
 
 /// 一次执行现在怎么样，给 bot 看的一句话：有结果的说结果，没有的说执行到哪了。
@@ -546,13 +569,17 @@ impl Engine {
             let name = self.state().automation(run.automation).map(|a| a.name.clone()).unwrap_or_default();
             (run, name)
         };
-        let result = RunResult { status, summary: summary.trim().to_string(), at: now_secs(), reported: true };
-        self.update(|state| {
+        let result =
+            RunResult { status, summary: summary.trim().to_string(), at: now_secs(), reported: true, reminded: false };
+        let paused = self.update(|state| {
             set_result(state, run, result.clone());
-            Ok(())
+            Ok(pause_if_failing(state, run.automation))
         })?;
         if status.urgent() {
             self.tell_bot_about_run(&name, task, &result);
+        }
+        if let Some(name) = paused {
+            self.tell_bot_paused(&name);
         }
         Ok(run.automation)
     }
@@ -583,19 +610,70 @@ impl Engine {
                 "idle" => (RunStatus::Ok, truncate_chars(digest.last.trim(), SUMMARY_CHARS)),
                 _ => (RunStatus::Failed, truncate_chars(digest.last.trim(), SUMMARY_CHARS)),
             };
-            let result = RunResult { status, summary, at: now_secs(), reported: false };
+            let result = RunResult { status, summary, at: now_secs(), reported: false, reminded: false };
             let name = self.state().automation(run.automation).map(|a| a.name.clone()).unwrap_or_default();
-            if let Err(err) = self.update(|state| {
+            let paused = match self.update(|state| {
                 set_result(state, run, result.clone());
-                Ok(())
+                Ok(pause_if_failing(state, run.automation))
             }) {
-                eprintln!("automation {}: {err:#}", run.automation);
-                continue;
-            }
+                Ok(paused) => paused,
+                Err(err) => {
+                    eprintln!("automation {}: {err:#}", run.automation);
+                    continue;
+                }
+            };
             if status.urgent() {
                 self.tell_bot_about_run(&name, key.task, &result);
             }
+            if let Some(name) = paused {
+                self.tell_bot_paused(&name);
+            }
         }
+    }
+
+    /// 等你处理超过 [`REMIND_AFTER_SECS`]、Agent 还停在那里的，再告诉 bot 一次（每次执行只提醒一次）。
+    pub(crate) fn remind_waiting(&mut self) {
+        let now = now_secs();
+        let due: Vec<(RunRef, TaskId, String, u64)> = self
+            .state()
+            .automations
+            .iter()
+            .flat_map(|a| a.runs.iter().map(move |r| (a, r)))
+            .filter_map(|(a, r)| {
+                let RunOutcome::Started { task } = r.outcome else { return None };
+                let result = r.result.as_ref()?;
+                let stale = now.saturating_sub(result.at) >= REMIND_AFTER_SECS;
+                (result.status == RunStatus::Waiting && !result.reported && !result.reminded && stale)
+                    .then(|| (RunRef { automation: a.id, at: r.at }, task, a.name.clone(), result.at))
+            })
+            .collect();
+        for (run, task, name, since) in due {
+            let still = self.writer_key(task).is_ok_and(|key| self.agent_status(key) == AgentStatus::NeedsInput);
+            if !still {
+                continue;
+            }
+            let marked = self.update(|state| {
+                if let Some(r) =
+                    state.automation_mut(run.automation).and_then(|a| a.runs.iter_mut().find(|r| r.at == run.at))
+                {
+                    if let Some(result) = r.result.as_mut() {
+                        result.reminded = true;
+                    }
+                }
+                Ok(())
+            });
+            if marked.is_ok() {
+                let minutes = now.saturating_sub(since) / 60;
+                self.tell_bot_later(&tf(
+                    "bot.automationStillWaiting",
+                    &[("name", &name), ("task", &task), ("minutes", &minutes)],
+                ));
+            }
+        }
+    }
+
+    fn tell_bot_paused(&mut self, name: &str) {
+        self.tell_bot_later(&tf("bot.automationPaused", &[("name", &name), ("count", &FAILURES_TO_PAUSE)]));
     }
 
     fn tell_bot_about_run(&mut self, name: &str, task: TaskId, result: &RunResult) {
@@ -639,6 +717,7 @@ mod tests {
             base: None,
             cron: cron.into(),
             enabled: true,
+            auto_paused: false,
             next_run_at: Some(next),
             missed_grace_minutes: Automation::default_grace(),
             run_requested: false,
@@ -823,6 +902,42 @@ mod tests {
         assert!(digest_due(at(2026, 12, 3, 9, 0), at(2026, 12, 3, 18, 0), 18, &tz()), "改成晚上 6 点");
     }
 
+    /// 连续失败（建任务失败、或任务没做成）到 3 次自动暂停；跳过的不算也不打断，成功一次就重新数。
+    #[test]
+    fn pauses_after_failures_in_a_row() {
+        let failed = |status| RunResult { status, summary: String::new(), at: 0, reported: true, reminded: false };
+        let run = |outcome: RunOutcome, result: Option<RunResult>| AutomationRun {
+            scheduled_for: 0,
+            at: 0,
+            trigger: RunTrigger::Scheduled,
+            outcome,
+            result,
+        };
+        let started = || RunOutcome::Started { task: TaskId(1) };
+        let mut state = State::default();
+        let mut a = automation("0 9 * * *", 0);
+        a.push_run(run(RunOutcome::Failed { error: "internal".into(), params: Default::default() }, None));
+        a.push_run(run(started(), Some(failed(RunStatus::Ok))));
+        a.push_run(run(started(), Some(failed(RunStatus::Failed))));
+        a.push_run(run(RunOutcome::Skipped { reason: skip::MISSED.into() }, None));
+        a.push_run(run(RunOutcome::Failed { error: "internal".into(), params: Default::default() }, None));
+        assert_eq!(a.failures_in_a_row(), 2, "成功之前的不算，跳过的不打断");
+        state.automations.push(a);
+        assert_eq!(pause_if_failing(&mut state, AutomationId(1)), None);
+
+        state.automations[0].push_run(run(started(), Some(failed(RunStatus::Failed))));
+        assert_eq!(pause_if_failing(&mut state, AutomationId(1)).as_deref(), Some("Nightly"));
+        let a = &state.automations[0];
+        assert!(!a.enabled && a.auto_paused);
+        assert_eq!(pause_if_failing(&mut state, AutomationId(1)), None, "已经停了，不再告诉 bot");
+
+        // 还在做、在等你的不算失败。
+        let mut b = automation("0 9 * * *", 0);
+        b.push_run(run(started(), Some(failed(RunStatus::Failed))));
+        b.push_run(run(started(), None));
+        assert_eq!(b.failures_in_a_row(), 0);
+    }
+
     #[test]
     fn digest_lists_runs_since_the_last_one() {
         let mut state = State::default();
@@ -834,7 +949,13 @@ mod tests {
             outcome,
             result,
         };
-        let ok = RunResult { status: RunStatus::Ok, summary: "No flaky tests\ntoday".into(), at: 0, reported: true };
+        let ok = RunResult {
+            status: RunStatus::Ok,
+            summary: "No flaky tests\ntoday".into(),
+            at: 0,
+            reported: true,
+            reminded: false,
+        };
         a.push_run(run(100, RunOutcome::Started { task: TaskId(7) }, None));
         a.push_run(run(200, RunOutcome::Started { task: TaskId(8) }, Some(ok)));
         a.push_run(run(300, RunOutcome::Skipped { reason: skip::BUSY.into() }, None));

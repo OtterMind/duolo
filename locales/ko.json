@@ -1246,5 +1246,10 @@
   "cli.planAutomationAdd": "새 자동 실행: {name} ({cron})",
   "cli.planAutomationRemove": "자동 실행 #{id} 삭제",
   "plan.automationAdd": "새 자동 실행",
-  "plan.automationRemove": "자동 실행 삭제"
+  "plan.automationRemove": "자동 실행 삭제",
+  "automation.autoPaused": "{count}번 연속 실패해서 자동으로 일시 중지됨",
+  "bot.automationPaused": "자동 실행 \"{name}\"이(가) {count}번 연속 실패해서 일시 중지했습니다. 원인을 찾아 사용자에게 알리고, 고친 뒤 `duolo automation resume`으로 다시 시작하세요.",
+  "bot.automationStillWaiting": "자동 실행 \"{name}\"(작업 #{task})이(가) {minutes}분째 사용자를 기다리고 있습니다. 무엇이 필요한지 사용자에게 알려 주세요.",
+  "mobile.automation.askBot": "Duolo Bot에게 언제 무엇을 할지 알려 주세요. 예: “평일 9시에 의존성 취약점 확인”",
+  "mobile.automation.noRuns": "아직 실행되지 않음"
 }

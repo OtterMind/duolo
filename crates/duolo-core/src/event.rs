@@ -171,6 +171,15 @@ pub enum Command {
     DiscardPlan {
         plan: u64,
     },
+    /// 暂停或恢复定时任务。
+    SetAutomationEnabled {
+        automation: u64,
+        enabled: bool,
+    },
+    /// 立即运行一次定时任务。
+    RunAutomation {
+        automation: u64,
+    },
     /// 对审阅里写代码的 Agent 不改的那条：`accepted` 同意不改，`must_fix` 还是要改（交回给它）。
     DecideFinding {
         task: TaskId,

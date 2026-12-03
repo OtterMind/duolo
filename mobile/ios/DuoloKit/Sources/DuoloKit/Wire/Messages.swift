@@ -20,6 +20,9 @@ public enum Command: Codable, Hashable, Sendable {
     case discardPlan(plan: Int64)
     /// 写代码的 Agent 不改的那条：`accepted` 同意不改，`must_fix` 还是要改。
     case decideFinding(task: Int64, item: Int, decision: String)
+    /// 暂停、恢复、立即运行定时任务。
+    case setAutomationEnabled(automation: Int64, enabled: Bool)
+    case runAutomation(automation: Int64)
 
     /// 只对当下有意义：电脑不在线就不发，也不排队，晚到的"允许"可能批准另一件事。
     public var isLive: Bool {
@@ -31,7 +34,7 @@ public enum Command: Codable, Hashable, Sendable {
 
     public var task: Int64? {
         switch self {
-        case .createTask, .openBot, .approvePlan, .discardPlan: nil
+        case .createTask, .openBot, .approvePlan, .discardPlan, .setAutomationEnabled, .runAutomation: nil
         case .sendMessage(let task, _), .answer(let task, _, _), .pressKeys(let task, _, _), .interrupt(let task), .startReview(let task),
             .closeTask(let task), .decideFinding(let task, _, _):
             task
@@ -40,6 +43,7 @@ public enum Command: Codable, Hashable, Sendable {
 
     private enum Keys: String, CodingKey {
         case type, project, prompt, repo, base, branch, writer, reviewer, task, text, option, keys, screen, plan, item, decision
+        case automation, enabled
     }
 
     public init(from decoder: Decoder) throws {
@@ -62,6 +66,9 @@ public enum Command: Codable, Hashable, Sendable {
         case "open_bot": self = .openBot
         case "approve_plan": self = .approvePlan(plan: try c.decode(Int64.self, forKey: .plan))
         case "discard_plan": self = .discardPlan(plan: try c.decode(Int64.self, forKey: .plan))
+        case "set_automation_enabled":
+            self = .setAutomationEnabled(automation: try c.decode(Int64.self, forKey: .automation), enabled: try c.decode(Bool.self, forKey: .enabled))
+        case "run_automation": self = .runAutomation(automation: try c.decode(Int64.self, forKey: .automation))
         case "decide_finding":
             self = .decideFinding(
                 task: try task(), item: try c.decode(Int.self, forKey: .item), decision: try c.decode(String.self, forKey: .decision))
@@ -119,6 +126,13 @@ public enum Command: Codable, Hashable, Sendable {
             try c.encode(task, forKey: .task)
             try c.encode(item, forKey: .item)
             try c.encode(decision, forKey: .decision)
+        case .setAutomationEnabled(let automation, let enabled):
+            try c.encode("set_automation_enabled", forKey: .type)
+            try c.encode(automation, forKey: .automation)
+            try c.encode(enabled, forKey: .enabled)
+        case .runAutomation(let automation):
+            try c.encode("run_automation", forKey: .type)
+            try c.encode(automation, forKey: .automation)
         }
     }
 }

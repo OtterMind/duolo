@@ -8,10 +8,11 @@ use std::time::{Duration, Instant};
 
 use duolo_core::text::truncate_chars;
 use duolo_core::wire::{
-    AgentOption, DiffOverview, FindingOverview, Notice, Overview, PlanAutomationOverview, PlanItemOverview,
-    PlanOverview, ProjectOverview, PromptOverview, ReviewOverview, TaskOverview, TaskState, VoiceOverview,
+    AgentOption, AutomationOverview, AutomationRunOverview, DiffOverview, FindingOverview, Notice, Overview,
+    PlanAutomationOverview, PlanItemOverview, PlanOverview, ProjectOverview, PromptOverview, ReviewOverview,
+    TaskOverview, TaskState, VoiceOverview,
 };
-use duolo_core::{AgentKind, AgentRole, Command, CommandResult, TaskEvent, TaskId};
+use duolo_core::{AgentKind, AgentRole, Command, CommandResult, RunOutcome, RunTrigger, TaskEvent, TaskId};
 use duolo_engine::Engine;
 use tauri::{AppHandle, Manager};
 
@@ -20,6 +21,8 @@ use crate::AppState;
 
 /// 等批准的方案里，每项需求最多带多少字给手机（总览一条消息有大小上限）。
 const PLAN_PROMPT_CHARS: usize = 2_000;
+/// 手机上每个定时任务带最近几次执行。
+const AUTOMATION_RUNS: usize = 5;
 
 /// 项目的分支列表多久重新读一次（要跑 git，不放进 250 毫秒一次的快照里）。
 const BRANCHES_TTL: Duration = Duration::from_secs(60);
@@ -99,6 +102,56 @@ impl AppHost {
     /// 项目的当前分支（新任务默认从它开始）和所有分支，一分钟读一次（见 [`BranchCache`]）。
     fn branches_of(&self, root: &str) -> (String, Vec<String>) {
         self.branches.get(root, BRANCHES_TTL, read_branches)
+    }
+
+    /// 手机上的定时任务列表：每个带最近 [`AUTOMATION_RUNS`] 次，总结太长的截断。
+    fn automations_overview(engine: &Engine) -> Vec<AutomationOverview> {
+        let state = engine.state();
+        state
+            .automations
+            .iter()
+            .map(|a| AutomationOverview {
+                id: a.id.0,
+                name: a.name.clone(),
+                cron: a.cron.clone(),
+                enabled: a.enabled,
+                auto_paused: a.auto_paused,
+                next_run_at: a.next_run_at.filter(|_| a.enabled).map(|s| s * 1000),
+                project: Some(&a.project)
+                    .filter(|p| state.automations_project.as_ref() != Some(*p))
+                    .and_then(|p| state.project(p))
+                    .map(|p| p.name.clone()),
+                task: a.task,
+                prompt: a.prompt.clone(),
+                runs: a
+                    .runs
+                    .iter()
+                    .rev()
+                    .take(AUTOMATION_RUNS)
+                    .map(|r| {
+                        let (status, reason, task) = match (&r.result, &r.outcome) {
+                            (Some(result), RunOutcome::Started { task }) => (result.status.code(), None, Some(*task)),
+                            (None, RunOutcome::Started { task }) => ("running", None, Some(*task)),
+                            (_, RunOutcome::Starting) => ("running", None, None),
+                            (_, RunOutcome::Skipped { reason }) => ("skipped", Some(reason.clone()), None),
+                            (_, RunOutcome::Failed { .. }) => ("error", None, None),
+                        };
+                        let at = if r.trigger == RunTrigger::Manual { r.at } else { r.scheduled_for };
+                        AutomationRunOverview {
+                            at: at * 1000,
+                            task,
+                            status: status.into(),
+                            reason,
+                            summary: r
+                                .result
+                                .as_ref()
+                                .map(|x| truncate_chars(x.summary.trim(), PLAN_PROMPT_CHARS))
+                                .unwrap_or_default(),
+                        }
+                    })
+                    .collect(),
+            })
+            .collect()
     }
 
     /// 总览：快照里已经有的直接用，其余的（最后一句话、在等的提示、改动统计）从引擎的事件摘要拿。
@@ -250,6 +303,7 @@ impl AppHost {
                     }
                 })
                 .collect(),
+            automations: Self::automations_overview(engine),
         }
     }
 }

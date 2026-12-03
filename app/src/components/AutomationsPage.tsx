@@ -219,6 +219,9 @@ export function AutomationsPage({
   );
 }
 
+/** 连续失败几次自动暂停，和 duolo_engine::automation::FAILURES_TO_PAUSE 一致。 */
+const FAILURES_TO_PAUSE = 3;
+
 /** 时间表、下一次的时间；发进已有任务的再写是哪个任务。 */
 function When({ automation: a, snap, onOpenTask }: { automation: Automation; snap: Snapshot; onOpenTask(task: number): void }) {
   const { t, locale } = useI18n();
@@ -228,7 +231,9 @@ function When({ automation: a, snap, onOpenTask }: { automation: Automation; sna
       {describeSchedule(t, locale, a.cron)}
       {" · "}
       {!a.enabled
-        ? t("automation.paused")
+        ? a.autoPaused
+          ? t("automation.autoPaused", { count: FAILURES_TO_PAUSE })
+          : t("automation.paused")
         : a.nextRunAt != null
           ? t("automation.next", { when: formatWhen(locale, a.nextRunAt) })
           : t("automation.never")}

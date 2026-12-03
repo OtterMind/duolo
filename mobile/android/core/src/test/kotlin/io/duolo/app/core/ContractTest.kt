@@ -54,6 +54,10 @@ class WireContractTest {
                     assertEquals(4L, automations[1].task)
                     assertEquals("Nightly audit", o.tasks[1].automation)
                     assertEquals(null, o.tasks[0].automation)
+                    val audit = o.automations[0]
+                    assertEquals(listOf(false, true), listOf(audit.enabled, audit.autoPaused))
+                    assertEquals(listOf("failed", "skipped"), audit.runs.map { it.status })
+                    assertEquals("missed", audit.runs[1].reason)
                     val review = o.tasks[1].review!!
                     assertEquals(2, review.round)
                     assertEquals("touches payments", review.reason)

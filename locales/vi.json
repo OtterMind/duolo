@@ -1246,5 +1246,10 @@
   "cli.planAutomationAdd": "Tự động hóa mới: {name} ({cron})",
   "cli.planAutomationRemove": "Xóa tự động hóa #{id}",
   "plan.automationAdd": "Tự động hóa mới",
-  "plan.automationRemove": "Xóa tự động hóa"
+  "plan.automationRemove": "Xóa tự động hóa",
+  "automation.autoPaused": "Đã tạm dừng sau {count} lần thất bại liên tiếp",
+  "bot.automationPaused": "Tự động hóa \"{name}\" thất bại {count} lần liên tiếp nên đã bị tạm dừng. Hãy tìm nguyên nhân và báo cho người dùng; sửa xong thì tiếp tục bằng `duolo automation resume`.",
+  "bot.automationStillWaiting": "Tự động hóa \"{name}\" (tác vụ #{task}) đã chờ người dùng {minutes} phút. Hãy nhắc người dùng nó cần gì.",
+  "mobile.automation.askBot": "Hãy nói với Duolo Bot cần chạy gì và khi nào, ví dụ “9 giờ mỗi ngày làm việc, kiểm tra lỗ hổng trong các gói phụ thuộc”.",
+  "mobile.automation.noRuns": "Chưa chạy lần nào"
 }

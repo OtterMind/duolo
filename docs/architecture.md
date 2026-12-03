@@ -216,6 +216,11 @@ xterm.js 画面 ◀─ Channel（原始字节）◀─ Session::attach ◀─┤
   （`automation::send_digest`，上次汇总的时间记在 `State.automation_digest_at`）。定时任务建的任务做完不再单独发通知。
 - **bot 管理定时任务**：暂停、恢复、立即运行、修改（`duolo automation edit`）直接做；新建、删除只能写进方案的 `automations`，
   批准后才生效（`approve_plan` 在任务都建好之后处理），bot 直接 `duolo automation add/rm` 会被拒绝。方案卡上列出时间表和接下来几次的时间。
+- **连续失败自动暂停**：建任务失败、或任务的结果是失败，连着 3 次（`FAILURES_TO_PAUSE`，跳过的不算也不打断）就暂停、
+  记 `Automation.auto_paused`（恢复时清掉），并告诉 bot。**等太久再提醒**：记成等你处理、30 分钟后 Agent 还停在那里的，
+  再告诉 bot 一次（`RunResult.reminded`，每次执行只提醒一次）。两件事都在 `run_due` 里顺便检查。
+- **手机上**：总览带上定时任务和每个最近 5 次的结果（`Overview.automations`），菜单里的"定时任务"页能暂停、恢复、立即运行
+  （`Command::SetAutomationEnabled`、`Command::RunAutomation`），点一次结果打开它建的任务。新建、修改让 Duolo Bot 去做。
 
 ## 调度 bot
 

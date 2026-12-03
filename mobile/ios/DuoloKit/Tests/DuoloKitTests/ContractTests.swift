@@ -51,6 +51,9 @@ extension JSONValue {
                 let automations = o.plans[0].automations
                 #expect(automations.map(\.remove) == [false, true] && automations[0].cron == "0 9 * * 1-5" && automations[0].nextRuns.count == 2)
                 #expect(automations[1].task == 4 && automations[1].prompt == nil && o.tasks[1].automation == "Nightly audit" && o.tasks[0].automation == nil)
+                let audit = o.automations[0]
+                #expect(!audit.enabled && audit.autoPaused && audit.nextRunAt == nil && audit.runs.map(\.status) == ["failed", "skipped"])
+                #expect(audit.runs[0].task == 4 && audit.runs[1].reason == "missed")
                 let review = o.tasks[1].review!
                 #expect(review.round == 2 && review.reviewer == "codex" && review.reason == "touches payments")
                 #expect(review.findings.map(\.awaitsYou) == [false, true, false] && review.findings[0].location == "src/order.rs:42")

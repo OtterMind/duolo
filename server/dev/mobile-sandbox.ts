@@ -249,6 +249,28 @@ function stateOf(t: Task): string {
 const minute = 60_000;
 const tasks: Task[] = [];
 const plans: Plan[] = [];
+
+/** 定时任务，和 wire.rs 的 AutomationOverview 一样（最近的执行在前）。 */
+interface AutomationRun {
+  at: number;
+  task: number | null;
+  status: string;
+  reason: string | null;
+  summary: string;
+}
+interface Automation {
+  id: number;
+  name: string;
+  cron: string;
+  enabled: boolean;
+  autoPaused: boolean;
+  nextRunAt: number | null;
+  project: string | null;
+  task: number | null;
+  prompt: string;
+  runs: AutomationRun[];
+}
+const automations: Automation[] = [];
 /** 调度 bot 的任务；手机发 open_bot 前没有。 */
 let bot: Task | null = null;
 let rev = Date.now();
@@ -336,6 +358,28 @@ function seed() {
   audit.automation = "Dependency audit";
   say(audit, "agent", "No known vulnerabilities. 3 packages have minor updates.", now - 50 * minute);
   status(audit, "idle", now - 50 * minute);
+
+  const day = 24 * 60 * minute;
+  automations.push(
+    {
+      id: 1, name: "Dependency audit", cron: "0 9 * * 1-5", enabled: true, autoPaused: false, nextRunAt: nextNine(1)[0],
+      project: "shop", task: null, prompt: "Check dependencies for known vulnerabilities.",
+      runs: [
+        { at: now - 60 * minute, task: audit.id, status: "ok", reason: null, summary: "No known vulnerabilities. 3 packages have minor updates." },
+        { at: now - day, task: null, status: "attention", reason: null, summary: "lodash 4.17.20 has a prototype pollution advisory; upgrade to 4.17.21." },
+        { at: now - 2 * day, task: null, status: "skipped", reason: "missed", summary: "" },
+      ],
+    },
+    {
+      id: 2, name: "Staging smoke test", cron: "0 * * * *", enabled: false, autoPaused: true, nextRunAt: null,
+      project: null, task: null, prompt: "Open staging and check the login page loads.",
+      runs: [
+        { at: now - 2 * 60 * minute, task: null, status: "failed", reason: null, summary: "staging.example.com timed out after 30 s." },
+        { at: now - 3 * 60 * minute, task: null, status: "failed", reason: null, summary: "staging.example.com timed out after 30 s." },
+        { at: now - 4 * 60 * minute, task: null, status: "error", reason: null, summary: "" },
+      ],
+    },
+  );
 
   // 第二轮审阅：一条改了、一条它说不改等你决定、一条你已经同意不改。
   deps.review = {
@@ -472,6 +516,7 @@ function overview() {
       })),
       automations: p.automations.map((a) => ({ ...a, prompt: p.status === "proposed" ? a.prompt : null })),
     })),
+    automations,
   };
 }
 
@@ -534,6 +579,19 @@ function execute(command: Record<string, unknown>): { ok: boolean; task?: number
     if (!plan || plan.status !== "proposed") return { ok: false, error: "internal" };
     if (command.type === "approve_plan") approvePlan(plan);
     else plan.status = "discarded";
+    broadcast(overview());
+    return { ok: true };
+  }
+  if (command.type === "set_automation_enabled" || command.type === "run_automation") {
+    const a = automations.find((x) => x.id === command.automation);
+    if (!a) return { ok: false, error: "automationNotFound" };
+    if (command.type === "set_automation_enabled") {
+      a.enabled = Boolean(command.enabled);
+      a.autoPaused = false;
+      a.nextRunAt = a.enabled ? nextNine(1)[0] : null;
+    } else {
+      a.runs.unshift({ at: Date.now(), task: null, status: "running", reason: null, summary: "" });
+    }
     broadcast(overview());
     return { ok: true };
   }

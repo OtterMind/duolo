@@ -191,6 +191,58 @@ public struct PlanAutomationOverview: Codable, Hashable, Sendable {
     }
 }
 
+/// 一个定时任务和最近几次的结果（新的在前）。
+public struct AutomationOverview: Codable, Hashable, Sendable, Identifiable {
+    public var id: Int64
+    public var name: String
+    /// 5 段的 cron，按电脑的时区。
+    public var cron: String
+    public var enabled: Bool
+    /// 连续失败好几次被自动暂停的。
+    public var autoPaused: Bool
+    /// 下一次（Unix 毫秒）。
+    public var nextRunAt: Int64?
+    /// 每次在哪个项目里新建任务（项目名）；不针对哪个项目的没有。
+    public var project: String?
+    public var task: Int64?
+    public var prompt: String
+    public var runs: [AutomationRunOverview]
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(Int64.self, forKey: .id)
+        name = try c.value(.name, or: "")
+        cron = try c.value(.cron, or: "")
+        enabled = try c.value(.enabled, or: true)
+        autoPaused = try c.value(.autoPaused, or: false)
+        nextRunAt = try c.decodeIfPresent(Int64.self, forKey: .nextRunAt)
+        project = try c.decodeIfPresent(String.self, forKey: .project)
+        task = try c.decodeIfPresent(Int64.self, forKey: .task)
+        prompt = try c.value(.prompt, or: "")
+        runs = try c.value(.runs, or: [])
+    }
+}
+
+/// 定时任务的一次执行。`status`：`ok`、`attention`、`failed`、`waiting`、还在做的 `running`、
+/// 没执行的 `skipped`（原因在 `reason`）、没建成任务的 `error`。
+public struct AutomationRunOverview: Codable, Hashable, Sendable {
+    /// Unix 毫秒。
+    public var at: Int64
+    public var task: Int64?
+    public var status: String
+    public var reason: String?
+    public var summary: String
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        at = try c.value(.at, or: 0)
+        task = try c.decodeIfPresent(Int64.self, forKey: .task)
+        status = try c.value(.status, or: "running")
+        reason = try c.decodeIfPresent(String.self, forKey: .reason)
+        summary = try c.value(.summary, or: "")
+    }
+}
+
 public struct DiffOverview: Codable, Hashable, Sendable {
     public var files: Int
     public var insertions: Int
@@ -267,6 +319,8 @@ public struct Overview: Codable, Hashable, Sendable {
     public var bot: Int64?
     /// bot 拆出来的方案，按提出的先后。
     public var plans: [PlanOverview]
+    /// 定时任务。
+    public var automations: [AutomationOverview]
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -279,6 +333,7 @@ public struct Overview: Codable, Hashable, Sendable {
         voice = try c.value(.voice, or: VoiceOverview())
         bot = try c.decodeIfPresent(Int64.self, forKey: .bot)
         plans = try c.value(.plans, or: [])
+        automations = try c.value(.automations, or: [])
     }
 }
 

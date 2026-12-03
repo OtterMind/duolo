@@ -90,7 +90,7 @@ private val TaskRow.Group.key
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun TaskListScreen(open: (Long) -> Unit, newTask: (String) -> Unit, addComputer: () -> Unit, settings: () -> Unit) {
+fun TaskListScreen(open: (Long) -> Unit, newTask: (String) -> Unit, addComputer: () -> Unit, settings: () -> Unit, automations: () -> Unit) {
     val model = LocalModel.current
     val t = model.t
     val scope = rememberCoroutineScope()
@@ -173,7 +173,7 @@ fun TaskListScreen(open: (Long) -> Unit, newTask: (String) -> Unit, addComputer:
             // 和 Duolo Bot 说话的输入条一直在底部。
             if (!searching && model.overview != null) BotDock()
         }
-        Menu(menu, { menu = false }, addComputer, settings)
+        Menu(menu, { menu = false }, addComputer, settings, automations)
     }
     answering?.let { id -> AnswerSheet(id) { answering = null } }
     closing?.let { task ->

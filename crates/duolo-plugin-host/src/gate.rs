@@ -89,6 +89,11 @@ mod tests {
         }
         assert_eq!(authorize("terminal/send", &json!({}), read, Origin::User), Err(ErrorCode::UnknownMethod));
         assert_eq!(authorize(method::STORAGE_SET, &json!({}), read, Origin::User), Err(ErrorCode::CapabilityDenied));
+        assert_eq!(
+            authorize(method::USAGE_ACCOUNTS, &json!(null), read, Origin::User),
+            Err(ErrorCode::CapabilityDenied)
+        );
+        assert_eq!(authorize(method::USAGE_ACCOUNTS, &json!(null), &[Capability::UsageRead], Origin::User), Ok(()));
     }
 
     #[test]

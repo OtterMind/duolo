@@ -628,8 +628,6 @@
   "account.sourceDuolo": "In Duolo angemeldet",
   "account.sourceApp": "Aus {app}",
   "accountPlugin.meter": "Kontonutzung in der Seitenleiste",
-  "accountPlugin.claude": "Claude-Kontonutzung",
-  "accountPlugin.codex": "Codex-Kontonutzung",
   "account.autoSwitch": "Konto wechseln, wenn das Kontingent aufgebraucht ist",
   "account.default": "Standard",
   "account.unnamed": "Konto {n}",

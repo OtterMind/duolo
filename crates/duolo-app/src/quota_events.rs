@@ -13,19 +13,27 @@ use crate::AppState;
 type AccountKey = (String, String);
 type Windows = HashMap<(u32, Option<String>), UsageWindow>;
 
+/// The number plugins know an account by, in quota events and `usage/accounts` alike: given out in order,
+/// stable while Duolo runs, and never the account's folder or email.
+static HANDLES: std::sync::Mutex<(u64, Option<HashMap<AccountKey, u64>>)> = std::sync::Mutex::new((0, None));
+
+fn account_handle(key: &AccountKey) -> u64 {
+    let mut handles = HANDLES.lock().unwrap_or_else(|p| p.into_inner());
+    let (next, map) = &mut *handles;
+    *map.get_or_insert_with(HashMap::new).entry(key.clone()).or_insert_with(|| {
+        *next += 1;
+        *next
+    })
+}
+
 #[derive(Default)]
 struct Observer {
-    next: u64,
-    handles: HashMap<AccountKey, u64>,
     windows: HashMap<u64, Windows>,
 }
 
 impl Observer {
     fn handle(&mut self, key: &AccountKey) -> u64 {
-        *self.handles.entry(key.clone()).or_insert_with(|| {
-            self.next += 1;
-            self.next
-        })
+        account_handle(key)
     }
 
     fn limit(&mut self, key: &AccountKey, now: u64) -> QuotaEvent {
@@ -106,15 +114,46 @@ impl Observer {
     }
 
     fn retain(&mut self, present: &HashSet<AccountKey>) {
-        self.handles.retain(|key, handle| {
-            if present.contains(key) {
-                true
-            } else {
-                self.windows.remove(handle);
-                false
-            }
-        });
+        let handles = HANDLES.lock().unwrap_or_else(|p| p.into_inner());
+        let kept: HashSet<u64> =
+            handles.1.iter().flatten().filter(|(key, _)| present.contains(*key)).map(|(_, h)| *h).collect();
+        self.windows.retain(|handle, _| kept.contains(handle));
     }
+}
+
+/// Every account's quota as last read, for plugins (`usage/accounts`). Cached values; a read is started in the
+/// background when one is old.
+pub fn usage_accounts(state: &AppState) -> Vec<duolo_plugin_api::protocol::UsageAccount> {
+    let targets = {
+        let engine = state.engine();
+        engine
+            .agents()
+            .iter()
+            .filter(|p| p.usage_source().is_some())
+            .flat_map(|p| engine.usage_targets(&p.kind()))
+            .collect::<Vec<_>>()
+    };
+    state
+        .usage
+        .all(&targets, false)
+        .into_iter()
+        .map(|usage| duolo_plugin_api::protocol::UsageAccount {
+            account: account_handle(&(usage.agent.0.clone(), usage.account.id())),
+            agent: usage.agent.0,
+            plan: usage.plan,
+            windows: usage
+                .windows
+                .into_iter()
+                .map(|w| duolo_plugin_api::protocol::UsageWindowInfo {
+                    minutes: w.minutes,
+                    percent: w.percent,
+                    resets_at: w.resets_at,
+                    model: w.model,
+                })
+                .collect(),
+            checked_at: usage.checked_at,
+        })
+        .collect()
 }
 
 pub fn start(app: AppHandle) {

@@ -628,8 +628,6 @@
   "account.sourceDuolo": "Signed in via Duolo",
   "account.sourceApp": "From {app}",
   "accountPlugin.meter": "Sidebar account usage",
-  "accountPlugin.claude": "Claude account usage",
-  "accountPlugin.codex": "Codex account usage",
   "account.autoSwitch": "Switch accounts when usage runs out",
   "account.default": "Default",
   "account.unnamed": "Account {n}",

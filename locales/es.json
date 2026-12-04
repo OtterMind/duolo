@@ -628,8 +628,6 @@
   "account.sourceDuolo": "Iniciada en Duolo",
   "account.sourceApp": "De {app}",
   "accountPlugin.meter": "Uso de la cuenta en la barra lateral",
-  "accountPlugin.claude": "Uso de la cuenta de Claude",
-  "accountPlugin.codex": "Uso de la cuenta de Codex",
   "account.autoSwitch": "Cambiar de cuenta al agotar el uso",
   "account.default": "Predeterminada",
   "account.unnamed": "Cuenta {n}",

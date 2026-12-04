@@ -15,7 +15,6 @@ duolo-notifications = { path = "plugins/duolo.notifications" }
 duolo-monitor = { path = "plugins/duolo.monitor" }
 duolo-github-issues = { path = "plugins/duolo.github-issues" }
 duolo-automations = { path = "plugins/duolo.automations" }
-duolo-account-plugins = { path = "crates/duolo-account-plugins" }
 duolo-core = { path = "crates/duolo-core" }
 duolo-db = { path = "plugins/duolo.database" }
 duolo-agent = { path = "crates/duolo-agent" }

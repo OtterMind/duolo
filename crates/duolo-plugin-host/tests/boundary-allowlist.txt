@@ -22,16 +22,11 @@ asks-if-plugin-on  crates/duolo-tui/src/ui/pane.rs  bundled_enabled  x1
 asks-if-plugin-on  crates/duolo-tui/src/ui/sidebar.rs  bundled_enabled  x1
 depends-on-plugin  crates/duolo-app/Cargo.toml  duolo-db  x1
 depends-on-plugin  crates/duolo-engine/Cargo.toml  duolo-automations  x1
-names-plugin  crates/duolo-account-plugins/src/lib.rs  duolo.usage-claude  x1
-names-plugin  crates/duolo-account-plugins/src/lib.rs  duolo.usage-codex  x1
 names-plugin  crates/duolo-core/src/database.rs  duolo.database  x1
 names-plugin  crates/duolo-engine/src/engine.rs  duolo.changes  x2
 names-plugin  crates/duolo-engine/src/lib.rs  duolo.review  x1
 names-plugin  crates/duolo-engine/src/shells.rs  duolo.terminal  x3
 names-plugin  crates/duolo-plugin-host/src/desk.rs  duolo.terminal  x2
-path-into-plugins  crates/duolo-account-plugins/src/lib.rs  duolo.account-switch/policy.rs  x1
-path-into-plugins  crates/duolo-account-plugins/src/lib.rs  duolo.usage-claude/provider.rs  x1
-path-into-plugins  crates/duolo-account-plugins/src/lib.rs  duolo.usage-codex/provider.rs  x1
 path-into-plugins  crates/duolo-cli/src/lib.rs  duolo.database/cli.rs  x1
 path-into-plugins  crates/duolo-engine/src/lib.rs  duolo.dispatch/dispatch.rs  x1
 plugin-ui-imports-app  app/src/plugins/automations/AutomationsPage.tsx  ../../components/AgentIcon  x1

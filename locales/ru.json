@@ -628,8 +628,6 @@
   "account.sourceDuolo": "Вход через Duolo",
   "account.sourceApp": "Из {app}",
   "accountPlugin.meter": "Квота аккаунта в боковой панели",
-  "accountPlugin.claude": "Использование квоты Claude",
-  "accountPlugin.codex": "Использование квоты Codex",
   "account.autoSwitch": "Переключать аккаунт, когда лимит исчерпан",
   "account.default": "По умолчанию",
   "account.unnamed": "Аккаунт {n}",

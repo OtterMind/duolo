@@ -628,8 +628,6 @@
   "account.sourceDuolo": "Masuk lewat Duolo",
   "account.sourceApp": "Dari {app}",
   "accountPlugin.meter": "Penggunaan akun di bilah sisi",
-  "accountPlugin.claude": "Penggunaan akun Claude",
-  "accountPlugin.codex": "Penggunaan akun Codex",
   "account.autoSwitch": "Ganti akun saat kuota habis",
   "account.default": "Bawaan",
   "account.unnamed": "Akun {n}",

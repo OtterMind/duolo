@@ -179,6 +179,28 @@ impl Settings {
         self.voice_enabled.unwrap_or(true)
     }
 
+    /// Switching accounts when one runs out used to be a plugin (`duolo.account-switch`), and turning it off on
+    /// the plugins page turned switching off. Now it is only this setting: whoever turned the plugin off gets the
+    /// setting off. The plugin's entry is then removed from `plugins.json`, so this happens once and a later
+    /// choice in settings stays.
+    pub fn migrate_account_switch(paths: &crate::Paths) -> Result<()> {
+        const OLD: &str = "duolo.account-switch";
+        let file = paths.plugin_state_file();
+        let _lock = crate::store::Store::new(&file).lock()?;
+        let mut plugins: serde_json::Value = match load_json(&file) {
+            Ok(value) => value,
+            Err(_) => return Ok(()),
+        };
+        let Some(entries) = plugins.get_mut("plugins").and_then(serde_json::Value::as_object_mut) else {
+            return Ok(());
+        };
+        let Some(old) = entries.remove(OLD) else { return Ok(()) };
+        if old["enabled"] == serde_json::Value::Bool(false) {
+            Self::update(&paths.settings_file(), |s| s.auto_switch_account = Some(false))?;
+        }
+        save_json(&file, &plugins)
+    }
+
     /// Voice input used to be a plugin, turned off on the plugins page (`plugins.json`). Someone who did that
     /// keeps it off: the first time this version runs, that choice becomes the setting. Nothing changes when
     /// the setting is already there.
@@ -367,5 +389,24 @@ mod tests {
         Settings::update(&paths.settings_file(), |s| s.voice_enabled = Some(true)).unwrap();
         Settings::migrate_voice_switch(&paths).unwrap();
         assert!(Settings::load(&paths.settings_file()).unwrap().voice_enabled());
+    }
+
+    #[test]
+    fn account_switching_turned_off_as_a_plugin_stays_off_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = crate::Paths::at(dir.path());
+        Settings::migrate_account_switch(&paths).unwrap();
+        let other = r#"{"plugins": {"duolo.account-switch": {"enabled": false}, "acme.x": {"enabled": true}}}"#;
+        std::fs::write(paths.plugin_state_file(), other).unwrap();
+        Settings::migrate_account_switch(&paths).unwrap();
+        assert_eq!(Settings::load(&paths.settings_file()).unwrap().auto_switch_account, Some(false));
+        let left: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(paths.plugin_state_file()).unwrap()).unwrap();
+        assert!(left["plugins"].get("duolo.account-switch").is_none());
+        assert_eq!(left["plugins"]["acme.x"]["enabled"], true, "other plugins are kept");
+        // The user turns it back on: the migration doesn't run again.
+        Settings::update(&paths.settings_file(), |s| s.auto_switch_account = Some(true)).unwrap();
+        Settings::migrate_account_switch(&paths).unwrap();
+        assert_eq!(Settings::load(&paths.settings_file()).unwrap().auto_switch_account, Some(true));
     }
 }

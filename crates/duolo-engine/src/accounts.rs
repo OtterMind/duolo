@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use duolo_agent::{Account, Home, Registry};
@@ -72,7 +72,7 @@ impl Engine {
     }
 
     pub fn auto_switch_account(&self) -> Option<bool> {
-        (self.account_extensions)().switch.map(|_| self.accounts.auto_switch)
+        Some(self.accounts.auto_switch)
     }
 
     pub fn set_auto_switch_account(&mut self, on: bool) {
@@ -165,11 +165,10 @@ impl Engine {
         if !self.accounts.auto_switch {
             return;
         }
-        let Some(choose) = (self.account_extensions)().switch else { return };
         self.accounts.exhausted.insert((kind.clone(), used.clone()), Instant::now());
         let Ok(accounts) = self.accounts_of(&kind) else { return };
         let exhausted_for = |a: &Account| self.accounts.exhausted.get(&(kind.clone(), a.id())).map(Instant::elapsed);
-        let Some(next) = choose(&accounts, &used, &exhausted_for) else { return };
+        let Some(next) = next_account(&accounts, &used, &exhausted_for) else { return };
         // 别的任务已经换过了（选的已经不是用完的那个）就跟着它，不再往后换。
         if self.chosen_account(&kind).id() == used {
             self.accounts.chosen.insert(kind.0.clone(), next.id());
@@ -180,6 +179,20 @@ impl Engine {
             self.queue_message(key, t("account.continue"));
         }
     }
+}
+
+/// The account to switch to when `used` ran out: the next ones in order, skipping accounts that ran out within
+/// the last hour.
+fn next_account(
+    accounts: &[Account],
+    used: &str,
+    exhausted_for: &dyn Fn(&Account) -> Option<Duration>,
+) -> Option<Account> {
+    let start = accounts.iter().position(|a| a.id() == used).unwrap_or(0);
+    (1..accounts.len())
+        .map(|i| &accounts[(start + i) % accounts.len()])
+        .find(|a| exhausted_for(a).is_none_or(|elapsed| elapsed >= Duration::from_secs(3600)))
+        .cloned()
 }
 
 /// 一个账号登录了没有、登录的是谁。
@@ -206,4 +219,23 @@ pub fn account_status(agents: &Registry, kind: &AgentKind, account: &Account) ->
         .and_then(|v| v["email"].as_str().map(str::to_string))
         .filter(|e| !e.is_empty());
     AccountStatus { signed_in: Some(exit.success()), email }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use duolo_agent::AccountSource;
+
+    #[test]
+    fn rotation_skips_recently_exhausted_accounts_and_wraps() {
+        let accounts: Vec<_> =
+            ["a", "b", "c"].map(|id| Account { dir: Some(id.into()), source: AccountSource::Duolo }).into();
+        assert_eq!(
+            next_account(&accounts, "a", &|a| (a.id() == "b").then_some(Duration::ZERO)),
+            Some(accounts[2].clone())
+        );
+        assert_eq!(next_account(&accounts, "c", &|_| Some(Duration::from_secs(3600))), Some(accounts[0].clone()));
+        assert_eq!(next_account(&accounts, "c", &|_| Some(Duration::ZERO)), None);
+        assert_eq!(next_account(&accounts[..1], "a", &|_| None), None);
+    }
 }

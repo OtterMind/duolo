@@ -46,9 +46,6 @@ pub fn start(app: &AppHandle) {
     });
     state.engine().set_bundled_plugins(move |id| bundled.read().unwrap_or_else(|p| p.into_inner()).contains(id));
     let host = Host::start(paths, desk.clone(), options);
-    state.engine().set_account_extensions(move || {
-        duolo_account_plugins::resolve(accounts.read().unwrap_or_else(|p| p.into_inner()).clone())
-    });
     state.engine().set_prompt_hooks(Arc::new(PluginHooks(host.clone())));
     let _ = state.plugins.set(host);
     desk.refresh_native_plugins();
@@ -257,6 +254,10 @@ impl Desk for AppDesk {
             }
             other => anyhow::bail!("{other} is not a task method"),
         }
+    }
+
+    fn usage_accounts(&self) -> Vec<duolo_plugin_api::protocol::UsageAccount> {
+        crate::quota_events::usage_accounts(&self.app.state::<AppState>())
     }
 
     fn ask_agent(&self, prompt: &str) -> Result<String, String> {

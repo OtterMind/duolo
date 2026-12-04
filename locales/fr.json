@@ -628,8 +628,6 @@
   "account.sourceDuolo": "Connecté via Duolo",
   "account.sourceApp": "Depuis {app}",
   "accountPlugin.meter": "Utilisation du compte dans la barre latérale",
-  "accountPlugin.claude": "Utilisation du compte Claude",
-  "accountPlugin.codex": "Utilisation du compte Codex",
   "account.autoSwitch": "Changer de compte quand le quota est épuisé",
   "account.default": "Par défaut",
   "account.unnamed": "Compte {n}",

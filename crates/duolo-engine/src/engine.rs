@@ -238,7 +238,6 @@ pub struct Engine {
     /// 每个 Agent 终端自己的尺寸：分屏时两格宽度不同，不能共用一个。没有时用 `pane`。
     sizes: HashMap<AgentKey, Size>,
     /// 多个账号，见 `accounts.rs`。
-    pub(crate) account_extensions: Box<dyn Fn() -> crate::usage::AccountExtensions + Send + Sync>,
     pub(crate) accounts: crate::accounts::Accounts,
     bundled_plugins: Box<dyn Fn(&str) -> bool + Send + Sync>,
     /// Whether voice input is on, read from the settings file again only when the file changed (the terminal UI
@@ -304,6 +303,7 @@ impl Engine {
         crate::review::remove_leftovers(&paths.reviews());
         // Voice input was a plugin once; whoever turned it off there keeps it off.
         let _ = Settings::migrate_voice_switch(&paths);
+        let _ = Settings::migrate_account_switch(&paths);
         let settings = Settings::load(&paths.settings_file()).unwrap_or_default();
         let last_reviewer = settings.reviewer.clone().map(AgentKind);
         let last_surface = settings.surface;
@@ -331,7 +331,6 @@ impl Engine {
             last_surface,
             pane: Size::new(24, 80),
             sizes: HashMap::new(),
-            account_extensions: Box::new(Default::default),
             accounts: crate::accounts::Accounts::new(&settings),
             bundled_plugins: Box::new(|_| true),
             voice: std::sync::Mutex::new((None, settings.voice_enabled())),

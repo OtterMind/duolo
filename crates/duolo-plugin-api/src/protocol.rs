@@ -47,6 +47,8 @@ pub mod method {
     pub const REVIEW_DECIDE: &str = "review/decide";
     pub const SHELL_OPEN: &str = "shell/open";
     pub const SHELL_CLOSE: &str = "shell/close";
+    /// Every account's quota as Duolo last read it (`Vec<UsageAccount>`); quota events say when it changes.
+    pub const USAGE_ACCOUNTS: &str = "usage/accounts";
     /// What the user wrote in a plugin's panel, to an agent of the task, as if typed (prompt hooks apply).
     pub const MESSAGE_SEND: &str = "message/send";
     /// The task methods above, which the host hands to the desktop app as they are.
@@ -216,6 +218,40 @@ pub enum NoticeKind {
 #[serde(rename_all = "camelCase")]
 pub struct BadgeParams {
     pub count: u32,
+}
+
+/// One account's quota, for plugins that draw it (`usage/accounts`). Duolo reads it from the agent's own
+/// login; plugins never see credentials or who the account belongs to: `account` is a number that stays the
+/// same while Duolo runs, the same as in quota events.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UsageAccount {
+    /// The agent kind (`claude`, `codex`).
+    pub agent: String,
+    pub account: u64,
+    /// The plan (`Max 20x`, `Pro`), when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan: Option<String>,
+    /// Shortest window first; empty until read.
+    pub windows: Vec<UsageWindowInfo>,
+    /// When it was read (Unix seconds); `None` until then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checked_at: Option<u64>,
+}
+
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UsageWindowInfo {
+    pub minutes: u32,
+    /// 0–100.
+    pub percent: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resets_at: Option<u64>,
+    /// A window for one model only (`Opus`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
 }
 
 /// `git/changes` (plugin → host): a task's changes against where it started, as the changes panel lists them
@@ -597,6 +633,7 @@ pub fn method_capability(name: &str) -> Option<Option<Capability>> {
         STORAGE_GET | STORAGE_SET | STORAGE_DELETE | STORAGE_KEYS => Some(Capability::StorageOwn),
         NOTIFY | TASK_NOTICE | BADGE => Some(Capability::Notify),
         AGENT_ASK => Some(Capability::AgentAsk),
+        USAGE_ACCOUNTS => Some(Capability::UsageRead),
         GIT_CHANGES | GIT_FILE_DIFF => Some(Capability::GitRead),
         // Sending to the agent on the user's behalf: high risk.
         COMMENTS_SEND | REVIEW_DECIDE | MESSAGE_SEND => Some(Capability::AgentSend),

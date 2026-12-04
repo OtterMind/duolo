@@ -43,6 +43,10 @@ pub trait Desk: Send + Sync + 'static {
     fn task_call(&self, method: &str, _params: serde_json::Value) -> anyhow::Result<serde_json::Value> {
         anyhow::bail!("{method} is not available here")
     }
+    /// Every account's quota as last read (`usage/accounts`).
+    fn usage_accounts(&self) -> Vec<duolo_plugin_api::protocol::UsageAccount> {
+        Vec::new()
+    }
     /// The user's language, sent to plugins when they start.
     fn locale(&self) -> String {
         duolo_core::i18n::locale().to_string()

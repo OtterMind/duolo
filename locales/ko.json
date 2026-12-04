@@ -628,8 +628,6 @@
   "account.sourceDuolo": "Duolo에서 로그인",
   "account.sourceApp": "{app}에서 가져옴",
   "accountPlugin.meter": "사이드바 계정 사용량",
-  "accountPlugin.claude": "Claude 계정 사용량",
-  "accountPlugin.codex": "Codex 계정 사용량",
   "account.autoSwitch": "사용 한도에 도달하면 계정 전환",
   "account.default": "기본",
   "account.unnamed": "계정 {n}",

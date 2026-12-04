@@ -628,8 +628,6 @@
   "account.sourceDuolo": "Conectada pelo Duolo",
   "account.sourceApp": "Do {app}",
   "accountPlugin.meter": "Uso da conta na barra lateral",
-  "accountPlugin.claude": "Uso da conta Claude",
-  "accountPlugin.codex": "Uso da conta Codex",
   "account.autoSwitch": "Trocar de conta quando o uso acabar",
   "account.default": "Padrão",
   "account.unnamed": "Conta {n}",

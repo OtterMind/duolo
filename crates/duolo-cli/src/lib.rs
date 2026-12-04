@@ -586,9 +586,6 @@ fn engine_with_plugins(paths: Paths) -> Result<Engine> {
         }
         cache.1.bundled_enabled(id)
     });
-    engine.set_account_extensions(move || {
-        duolo_account_plugins::resolve(duolo_plugin_host::Registry::load(&paths).native_accounts())
-    });
     Ok(engine)
 }
 

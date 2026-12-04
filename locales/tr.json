@@ -628,8 +628,6 @@
   "account.sourceDuolo": "Duolo ile giriş yapıldı",
   "account.sourceApp": "{app} kaynaklı",
   "accountPlugin.meter": "Kenar çubuğunda hesap kullanımı",
-  "accountPlugin.claude": "Claude hesap kullanımı",
-  "accountPlugin.codex": "Codex hesap kullanımı",
   "account.autoSwitch": "Kullanım bitince hesap değiştir",
   "account.default": "Varsayılan",
   "account.unnamed": "Hesap {n}",

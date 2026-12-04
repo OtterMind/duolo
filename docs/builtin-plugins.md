@@ -206,3 +206,22 @@ pub trait HostApi: Send + Sync {
 - 还没做：内核的界面（`TaskView`、设置页）仍按插件 id 判断开关、挂面板；界面的面板注册表放到后面。旧的 Tauri 命令
   （`task_changes`、`start_review` 等）内核别处还在用，保留。
 - 测试：`tests/ui_call.rs`（有能力的调用交给桌面应用、没有的被拒且不会到桌面应用、错误码保留），`pluginContext.test.ts`。
+
+## 第 5 步实际做成的样子（额度、换账号）：放回内核
+
+和方案不同（已确认）：查额度全部放在内核，只给插件提供读结果的接口，插件负责做好看的界面。
+
+- **额度来源**：Claude、Codex 的查询代码从 `plugins/duolo.usage-*` 挪到 `crates/duolo-agent/src/usage_sources/`，
+  由 `agent.toml` 的 `[account] usage` 按名字找到（`duolo_agent::usage_source`）。凭据只在这段代码里读、只发往固定地址。
+- **自动换账号**：换号规则挪进引擎（`accounts.rs` 的 `next_account`），开关就是设置里的 `auto_switch_account`。
+  以前在插件页关掉过 `duolo.account-switch` 的，第一次运行新版本时迁移成"关"，并从 `plugins.json` 里去掉这一项，只迁移一次。
+- 去掉了 `duolo.usage-claude`、`duolo.usage-codex`、`duolo.account-switch` 三个插件和 `duolo-account-plugins` crate；
+  引擎不再需要外面注入账号扩展（`set_account_extensions` 删了）。
+- **给插件的接口**：新方法 `usage/accounts`（能力 `usage:read`），返回每个账号的套餐和额度窗口；账号是会话内的匿名编号，
+  和额度事件里的一致（两边共用一份编号表），不给邮箱和凭据。额度事件照旧。
+- `duolo.usage-meter`（左下角的入口）是界面，仍然是插件。
+- 以前单独关掉某个额度来源插件的，现在那种 Agent 的额度会照常显示（这个选项没有了）。
+- 边界名单少了 5 条（35 条）。
+
+P0 计划的五步到这里做完了。名单里剩下的 35 条是 P1 的工作：定时任务、数据库、调度 bot（第 6–8 步），以及内核界面里
+按插件 id 挂面板、判断开关的地方。

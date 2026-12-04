@@ -628,8 +628,6 @@
   "account.sourceDuolo": "Duolo でサインイン",
   "account.sourceApp": "{app} から",
   "accountPlugin.meter": "サイドバーのアカウント使用量",
-  "accountPlugin.claude": "Claude のアカウント使用量",
-  "accountPlugin.codex": "Codex のアカウント使用量",
   "account.autoSwitch": "使用上限に達したらアカウントを切り替える",
   "account.default": "デフォルト",
   "account.unnamed": "アカウント {n}",

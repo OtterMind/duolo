@@ -2,7 +2,7 @@
 //! The agent declares the source id and the application supplies enabled providers. Credential reads and
 //! network requests run outside the engine lock. Only parsed usage data is cached or returned to the UI.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -109,20 +109,7 @@ pub fn pace(window: &UsageWindow, now: u64) -> Option<UsagePace> {
     Some(if runs_out_at < resets_at { UsagePace::Fast { runs_out_at } } else { UsagePace::Steady })
 }
 
-/// Native extensions are supplied by the application. An empty set leaves manual account management available.
-#[derive(Default, Clone, Debug)]
-pub struct AccountExtensions {
-    pub sources: BTreeMap<String, &'static dyn duolo_agent::UsageSource>,
-    pub switch: Option<SwitchAccount>,
-}
-
-pub type SwitchAccount = fn(&[Account], &str, &dyn Fn(&Account) -> Option<Duration>) -> Option<Account>;
-
 impl Engine {
-    pub fn set_account_extensions(&mut self, resolve: impl Fn() -> AccountExtensions + Send + Sync + 'static) {
-        self.account_extensions = Box::new(resolve);
-    }
-
     /// 任务写代码的 Agent 现在用的账号：正在跑的用它启动时定下的，没在跑的用现在选的（下次启动会用的，
     /// 用户刚换了账号时就是换过的那个）；插件不支持查额度时为 None。只看内存和文件夹，很快。
     pub fn usage_target(&mut self, task: TaskId) -> Option<UsageTarget> {
@@ -136,7 +123,7 @@ impl Engine {
     /// 查某个账号额度用的；插件不支持查额度时为 None。
     pub fn account_usage_target(&self, kind: &AgentKind, account: Account) -> Option<UsageTarget> {
         let plugin = self.agents.get(kind).ok()?;
-        let source = *(self.account_extensions)().sources.get(plugin.usage_source()?)?;
+        let source = duolo_agent::usage_source(plugin.usage_source()?)?;
         Some(UsageTarget { source, plugin: plugin.clone(), account, home: self.live.home.clone() })
     }
 

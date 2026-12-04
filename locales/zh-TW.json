@@ -628,8 +628,6 @@
   "account.sourceDuolo": "在 Duolo 裡登入",
   "account.sourceApp": "來自 {app}",
   "accountPlugin.meter": "側邊欄帳號額度",
-  "accountPlugin.claude": "Claude 帳號額度",
-  "accountPlugin.codex": "Codex 帳號額度",
   "account.autoSwitch": "額度用完時自動換帳號",
   "account.default": "預設",
   "account.unnamed": "帳號 {n}",

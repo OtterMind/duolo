@@ -1450,6 +1450,7 @@ impl PluginHandler {
                 self.log.write(&format!("{:?}", p.level).to_lowercase(), &p.message);
                 Ok(Value::Null)
             }
+            method::USAGE_ACCOUNTS => Ok(serde_json::to_value(self.desk.usage_accounts()).unwrap_or_default()),
             method::TASK_NOTICE => {
                 self.desk.task_notice(&self.id, params(value)?);
                 Ok(Value::Null)

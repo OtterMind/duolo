@@ -1,8 +1,0 @@
-schema = 1
-id = "duolo.usage-claude"
-name = "%accountPlugin.claude%"
-version = "1.0.0"
-execution = "data"
-
-[[contributes.usage_sources]]
-native = "claude"

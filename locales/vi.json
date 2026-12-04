@@ -628,8 +628,6 @@
   "account.sourceDuolo": "Đăng nhập qua Duolo",
   "account.sourceApp": "Từ {app}",
   "accountPlugin.meter": "Mức sử dụng tài khoản ở thanh bên",
-  "accountPlugin.claude": "Mức sử dụng tài khoản Claude",
-  "accountPlugin.codex": "Mức sử dụng tài khoản Codex",
   "account.autoSwitch": "Đổi tài khoản khi hết hạn mức",
   "account.default": "Mặc định",
   "account.unnamed": "Tài khoản {n}",

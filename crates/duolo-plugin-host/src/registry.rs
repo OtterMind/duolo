@@ -26,9 +26,6 @@ macro_rules! builtin {
 builtin!(
     "duolo.theme-dark",
     "duolo.theme-light",
-    "duolo.usage-claude",
-    "duolo.usage-codex",
-    "duolo.account-switch",
     "duolo.usage-meter",
     "duolo.terminal",
     "duolo.changes",
@@ -117,12 +114,11 @@ impl Plugin {
     }
 }
 
-/// Identifiers of enabled, compiled account providers and policies.
+/// Account features that built-in plugins put in the UI. Quota sources and switching accounts are part of
+/// Duolo itself (`duolo_agent::usage_source`), not plugins.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct NativeAccounts {
-    /// (Bundled plugin id, source id referenced by an agent manifest).
-    pub sources: Vec<(String, String)>,
-    pub policies: Vec<String>,
+    /// The usage meter in the sidebar is on.
     pub usage_meter: bool,
 }
 
@@ -282,11 +278,6 @@ impl Registry {
         let mut accounts = NativeAccounts::default();
         for m in self.active().filter(|p| p.origin == Origin::Builtin).filter_map(|p| p.manifest.as_ref()) {
             accounts.usage_meter |= m.contributes.sidebar_items.iter().any(|item| item.native == "account_usage");
-            accounts.sources.extend(m.contributes.usage_sources.iter().filter_map(|s| match s {
-                duolo_plugin_api::manifest::UsageSourceSpec::Native(s) => Some((m.id.clone(), s.native.clone())),
-                _ => None,
-            }));
-            accounts.policies.extend(m.contributes.account_policies.iter().map(|s| s.native.clone()));
         }
         accounts
     }

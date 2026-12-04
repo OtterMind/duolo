@@ -6,7 +6,7 @@
 //! server. Which tasks may use a connection are grants: `read` or `write`, the project's default and each
 //! task's own setting, kept by Duolo.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 
 use duolo_plugin_api::protocol::{
@@ -54,6 +54,8 @@ struct ConnectionView {
     #[serde(flatten)]
     connection: Connection,
     default_access: Option<Access>,
+    /// Whether it connected the last time it was tried in this run of Duolo; `None` before that.
+    ok: Option<bool>,
 }
 
 /// A task of the project and what it may do with one connection; `overridden` when set on the task.
@@ -62,6 +64,9 @@ struct GrantView {
     task: TaskId,
     access: Option<Access>,
     overridden: bool,
+    /// Statements the task's agent ran on the connection since Duolo started, and when the last one ran.
+    used: usize,
+    last: Option<u64>,
 }
 
 #[derive(Default)]
@@ -69,6 +74,8 @@ struct Database {
     host: Option<Arc<dyn HostApi>>,
     /// Shared with the statements running as jobs.
     history: Arc<Mutex<VecDeque<(String, Record)>>>,
+    /// Connection id → whether it connected the last time; shared with the jobs.
+    status: Arc<Mutex<HashMap<String, bool>>>,
 }
 
 fn failed(err: impl std::fmt::Display) -> PluginError {
@@ -192,7 +199,7 @@ impl Database {
     /// Runs one statement and keeps it in the history, as a job: a statement may take seconds, and the
     /// panel and other agents' statements don't wait behind it.
     fn execute(&self, c: Connection, task: Option<TaskId>, op: Operation, access: Access) -> Result<Job, PluginError> {
-        let (host, history) = (self.host()?.clone(), self.history.clone());
+        let (host, history, status) = (self.host()?.clone(), self.history.clone(), self.status.clone());
         Ok(Box::new(move || {
             let result = password(host.as_ref(), &c).and_then(|password| {
                 crate::run(&c, &password, &op, access).map_err(|e| match e.downcast::<crate::Refusal>() {
@@ -213,6 +220,9 @@ impl Database {
                 history.pop_front();
             }
             drop(history);
+            if result.is_ok() {
+                status.lock().unwrap_or_else(|p| p.into_inner()).insert(c.id.clone(), true);
+            }
             serde_json::to_value(result?).map_err(failed)
         }))
     }
@@ -310,15 +320,7 @@ impl Database {
         };
         let c = Connection { default_access: None, id: uuid::Uuid::new_v4().to_string(), name, target };
         // Saved only after it connects; the password is taken back when saving the connection fails.
-        let probe = match c.target {
-            Target::Sqlite { .. } => "SELECT count(*) FROM sqlite_schema",
-            _ => "SELECT 1",
-        };
-        let op = Operation { action: Action::Query, sql: probe.into(), params: vec![], table: None, schema: None };
-        crate::run(&c, &password, &op, Access::Read).map_err(|e| match e.downcast::<crate::Refusal>() {
-            Ok(user) => refused(user),
-            Err(e) => failed(format!("{e:#}")),
-        })?;
+        self.check(&c, &password)?;
         if c.target.needs_password() {
             let params = SecretSetParams { key: secret_key(&c), value: password };
             self.host()?.call(method::SECRETS_SET, json!(params))?;
@@ -330,6 +332,100 @@ impl Database {
             return Err(err);
         }
         Ok(json!(c.id))
+    }
+
+    /// Changes a saved connection in place, so the tasks' grants stay. An empty password keeps the saved one,
+    /// but only for the same server and account: a saved password never goes to another server.
+    fn update(&self, args: Value) -> Result<Value, PluginError> {
+        #[derive(Deserialize)]
+        struct Update {
+            project: String,
+            id: String,
+            name: String,
+            target: Target,
+            #[serde(default)]
+            password: String,
+        }
+        let Update { project, id, name, target, password: typed } = parse(args)?;
+        let old = self.connection(&project, &id)?;
+        let name = match name.trim() {
+            "" => default_name(&target),
+            name => name.to_owned(),
+        };
+        let c = Connection { default_access: None, id, name, target };
+        let password = self.resolve_password(Some(&old), &c.target, typed)?;
+        self.check(&c, &password)?;
+        let moved = secret_key(&old) != secret_key(&c);
+        if c.target.needs_password() {
+            let params = SecretSetParams { key: secret_key(&c), value: password };
+            self.host()?.call(method::SECRETS_SET, json!(params))?;
+        }
+        let connections: Vec<Connection> = self
+            .connections(&project)?
+            .into_iter()
+            .map(|saved| if saved.id == c.id { c.clone() } else { saved })
+            .collect();
+        if let Err(err) = self.save_connections(&project, &connections) {
+            if moved {
+                let _ = self.forget_password(&c, false);
+            }
+            return Err(err);
+        }
+        if moved {
+            self.forget_password(&old, false)?;
+        }
+        Ok(json!(c.id))
+    }
+
+    /// The password to connect with: the one typed, or else the saved one of the connection being edited, but
+    /// only for the same server and account.
+    fn resolve_password(&self, old: Option<&Connection>, target: &Target, typed: String) -> Result<String, PluginError> {
+        if !target.needs_password() {
+            return Ok(String::new());
+        }
+        if !typed.is_empty() {
+            return Ok(typed);
+        }
+        match old {
+            Some(old) if same_account(&old.target, target) => password(self.host()?.as_ref(), old),
+            Some(_) => Err(refused(crate::Refusal(duolo_core::t("db.error.passwordNeeded")))),
+            None => Ok(String::new()),
+        }
+    }
+
+    /// Connects once, remembers whether it worked, and says what it reached: the server's version and how
+    /// many tables it has.
+    fn check(&self, c: &Connection, password: &str) -> Result<Value, PluginError> {
+        let result = check(c, password);
+        self.status.lock().unwrap_or_else(|p| p.into_inner()).insert(c.id.clone(), result.is_ok());
+        result
+    }
+
+    /// The panel's "Test connection": a connection being added (no `id`) or edited, nothing saved. A job:
+    /// connecting may take seconds.
+    fn test(&self, args: Value) -> Result<Job, PluginError> {
+        #[derive(Deserialize)]
+        struct Test {
+            project: String,
+            #[serde(default)]
+            id: Option<String>,
+            target: Target,
+            #[serde(default)]
+            password: String,
+        }
+        let Test { project, id, target, password: typed } = parse(args)?;
+        let old = id.map(|id| self.connection(&project, &id)).transpose()?;
+        let password = self.resolve_password(old.as_ref(), &target, typed)?;
+        let c = Connection { default_access: None, id: old.map(|c| c.id).unwrap_or_default(), name: String::new(), target };
+        let status = self.status.clone();
+        Ok(Box::new(move || {
+            let result = check(&c, &password);
+            // Only a saved connection has a status; a new one is not in the list yet.
+            if !c.id.is_empty() {
+                status.lock().unwrap_or_else(|p| p.into_inner()).insert(c.id.clone(), result.is_ok());
+            }
+            result
+        }))
     }
 
     fn remove(&self, project: &str, id: &str) -> Result<(), PluginError> {
@@ -352,13 +448,16 @@ impl Database {
         self.connection(project, id)?;
         let grants = self.grants(project)?;
         let overview = self.host()?.overview()?;
+        let history = self.history.lock().unwrap_or_else(|p| p.into_inner());
         Ok(overview
             .tasks
             .iter()
             .filter(|t| t.project == project)
             .map(|t| {
                 let (access, overridden) = task_access(&grants, t.id, id);
-                GrantView { task: t.id, access, overridden }
+                let runs = history.iter().filter(|(c, r)| c == id && r.task == Some(t.id));
+                let (used, last) = runs.fold((0, None), |(n, _), (_, r)| (n + 1, Some(r.time)));
+                GrantView { task: t.id, access, overridden, used, last }
             })
             .collect())
     }
@@ -409,6 +508,44 @@ fn password(host: &dyn HostApi, c: &Connection) -> Result<String, PluginError> {
     Ok(password)
 }
 
+/// Connects and asks for the server's version and its tables: a connection is saved only when it works.
+fn check(c: &Connection, password: &str) -> Result<Value, PluginError> {
+    let sql = match c.target {
+        Target::Sqlite { .. } => "SELECT sqlite_version()",
+        Target::Postgres { .. } => "SHOW server_version",
+        Target::Mysql { .. } | Target::Mariadb { .. } => "SELECT VERSION()",
+    };
+    let run = |action, sql: &str| {
+        let op = Operation { action, sql: sql.into(), params: vec![], table: None, schema: None };
+        crate::run(c, password, &op, Access::Read).map_err(|e| match e.downcast::<crate::Refusal>() {
+            Ok(user) => refused(user),
+            Err(e) => failed(format!("{e:#}")),
+        })
+    };
+    let first = run(Action::Query, sql)?;
+    let tables = run(Action::Schema, "")?;
+    let text = first.rows.first().and_then(|row| row.first().cloned().flatten()).unwrap_or_default();
+    // "16.2 (Debian 16.2-1)" → "16.2".
+    let version = text.split_whitespace().next().unwrap_or_default();
+    Ok(json!({ "version": version, "tables": tables.rows.len(), "elapsedMs": first.elapsed_ms }))
+}
+
+/// The same server and account, whose saved password may be kept when other settings change.
+fn same_account(a: &Target, b: &Target) -> bool {
+    match (a, b) {
+        (
+            Target::Postgres { host: h1, port: p1, user: u1, .. },
+            Target::Postgres { host: h2, port: p2, user: u2, .. },
+        )
+        | (Target::Mysql { host: h1, port: p1, user: u1, .. }, Target::Mysql { host: h2, port: p2, user: u2, .. })
+        | (
+            Target::Mariadb { host: h1, port: p1, user: u1, .. },
+            Target::Mariadb { host: h2, port: p2, user: u2, .. },
+        ) => h1 == h2 && p1 == p2 && u1 == u2,
+        _ => false,
+    }
+}
+
 /// Without a name: the database's (SQLite: the file's), or else the host.
 fn default_name(target: &Target) -> String {
     match target {
@@ -427,7 +564,7 @@ fn default_name(target: &Target) -> String {
 
 /// The panel's commands; each takes one argument, a JSON object.
 const COMMANDS: &[&str] =
-    &["drivers", "list", "add", "remove", "run", "history", "grants", "grant", "setDefault", "inherit", "detect"];
+    &["drivers", "list", "add", "update", "test", "remove", "run", "history", "grants", "grant", "setDefault", "inherit", "detect"];
 
 impl NativePlugin for Database {
     fn activate(&mut self, host: Arc<dyn HostApi>) -> Result<InitializeResult, PluginError> {
@@ -439,7 +576,12 @@ impl NativePlugin for Database {
     }
 
     fn command_job(&mut self, params: &CommandRunParams) -> Option<Job> {
-        (params.command == "run").then(|| as_job(command_args(params).and_then(|args| self.run_statement(args))))
+        let prepare = match params.command.as_str() {
+            "run" => Self::run_statement,
+            "test" => Self::test,
+            _ => return None,
+        };
+        Some(as_job(command_args(params).and_then(|args| prepare(self, args))))
     }
 
     fn command(&mut self, params: CommandRunParams) -> Result<Value, PluginError> {
@@ -455,18 +597,22 @@ impl NativePlugin for Database {
                 }
                 let List { project, task } = parse(args)?;
                 let grants = self.grants(&project)?;
+                let status = self.status.lock().unwrap_or_else(|p| p.into_inner()).clone();
                 let list: Vec<(ConnectionView, Option<Access>)> = self
                     .connections(&project)?
                     .into_iter()
                     .map(|connection| {
                         let default_access = access(grants.defaults.get(&connection.id));
                         let now = task.and_then(|t| task_access(&grants, t, &connection.id).0);
-                        (ConnectionView { connection, default_access }, now)
+                        let ok = status.get(&connection.id).copied();
+                        (ConnectionView { connection, default_access, ok }, now)
                     })
                     .collect();
                 to_value(list)
             }
             "add" => self.add(args),
+            "update" => self.update(args),
+            "test" => self.test(args)?(),
             "remove" => {
                 let ConnectionArgs { project, id } = parse(args)?;
                 self.remove(&project, &id).map(|()| Value::Null)
@@ -755,6 +901,49 @@ mod tests {
         run(&mut plugin, "remove", json!({ "project": "shop", "id": id })).unwrap();
         let grants = host.grants.lock().unwrap()["shop"].clone();
         assert!(grants.defaults.is_empty() && grants.tasks.iter().all(|t| t.grants.is_empty()), "{grants:?}");
+    }
+
+    #[test]
+    fn editing_a_connection_keeps_its_grants_but_not_its_password_on_another_server() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut plugin, host) = start(json!({ "projects": [{ "id": "shop" }], "tasks": [] }));
+        let (first, second) = (dir.path().join("a.db"), dir.path().join("b.db"));
+        for file in [&first, &second] {
+            rusqlite::Connection::open(file).unwrap().execute_batch("CREATE TABLE t (n INTEGER)").unwrap();
+        }
+        let target = json!({ "kind": "sqlite", "path": first });
+        let id = run(&mut plugin, "add", json!({ "project": "shop", "name": "A", "target": target, "password": "" }))
+            .unwrap();
+        run(&mut plugin, "setDefault", json!({ "project": "shop", "id": id, "access": "read" })).unwrap();
+        let target = json!({ "kind": "sqlite", "path": second });
+        let edit = json!({ "project": "shop", "id": id, "name": "", "target": target });
+        assert_eq!(run(&mut plugin, "update", edit).unwrap(), id, "the same connection");
+        let list = run(&mut plugin, "list", json!({ "project": "shop" })).unwrap();
+        assert_eq!(list.as_array().unwrap().len(), 1);
+        assert_eq!(list[0][0]["name"], "b", "named after the new file");
+        assert_eq!(list[0][0]["default_access"], "read", "grants stay");
+        let tested = run(&mut plugin, "test", json!({ "project": "shop", "target": { "kind": "sqlite", "path": first } }))
+            .unwrap();
+        assert!(!tested["version"].as_str().unwrap().is_empty());
+        assert_eq!(tested["tables"], 1);
+        assert_eq!(run(&mut plugin, "list", json!({ "project": "shop" })).unwrap()[0][0]["ok"], true);
+        let missing = json!({ "kind": "sqlite", "path": dir.path().join("none/c.db") });
+        let edit = json!({ "project": "shop", "id": id, "name": "C", "target": missing });
+        assert!(run(&mut plugin, "update", edit).is_err(), "only a connection that works is saved");
+        assert_eq!(run(&mut plugin, "list", json!({ "project": "shop" })).unwrap()[0][0]["name"], "b");
+
+        // Another server with the password left empty: the saved one is not sent there.
+        let pg = |server: &str| {
+            json!({ "kind": "postgres", "host": server, "port": 5432, "database": "shop", "user": "app", "tls": true })
+        };
+        let c = Connection { id: "c1".into(), name: "Shop".into(), target: parse(pg("db.local")).unwrap(), default_access: None };
+        host.storage.lock().unwrap().insert("connections/shop".into(), json!([c]));
+        host.secrets.lock().unwrap().insert(secret_key(&c), "s3cret".into());
+        let edit = json!({ "project": "shop", "id": "c1", "name": "Shop", "target": pg("evil.example") });
+        let err = run(&mut plugin, "update", edit).unwrap_err();
+        assert_eq!(err.message, duolo_core::t("db.error.passwordNeeded"));
+        assert!(same_account(&c.target, &parse(pg("db.local")).unwrap()));
+        assert_eq!(host.secrets.lock().unwrap().len(), 1);
     }
 
     #[test]

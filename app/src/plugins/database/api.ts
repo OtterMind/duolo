@@ -8,10 +8,20 @@ export type DatabaseTarget =
 export type DatabaseAccess = "read" | "write" | null;
 export interface DatabaseDriver { kind: DatabaseTarget["kind"]; name: string; defaultPort: number | null; parameter: string }
 export interface DatabaseFound { file: string; key: string; url: string }
-/** `default_access`：项目里的任务默认能怎么用（存的字段名原样）。 */
-export interface DatabaseConnection { id: string; name: string; target: DatabaseTarget; default_access?: DatabaseAccess }
-/** 一个任务现在能怎么用某个连接；`overridden` 为假时跟着连接的默认权限。 */
-export interface DatabaseGrant { task: number; access: DatabaseAccess; overridden: boolean }
+/** `default_access`: what the project's tasks may do by default (the stored field name as is). `ok`: whether it
+ *  connected the last time it was tried since Duolo started. */
+export interface DatabaseConnection {
+  id: string;
+  name: string;
+  target: DatabaseTarget;
+  default_access?: DatabaseAccess;
+  ok?: boolean | null;
+}
+/** What a task may do with a connection; not `overridden`, it follows the default. `used`: statements its agent
+ *  ran since Duolo started, the last one at `last` (Unix seconds). */
+export interface DatabaseGrant { task: number; access: DatabaseAccess; overridden: boolean; used: number; last: number | null }
+/** What "Test connection" reached. */
+export interface DatabaseCheck { version: string; tables: number; elapsedMs: number }
 export interface DatabaseOperation { action: "schema" | "query" | "execute"; table?: string; schema?: string; sql?: string; params?: unknown[] }
 export interface DatabaseResult { columns: string[]; rows: (string | null)[][]; affected: number | null; elapsedMs: number; truncated: boolean }
 export interface DatabaseRecord { task: number | null; time: number; sql: string; action: DatabaseOperation["action"]; success: boolean }
@@ -23,6 +33,12 @@ export function databaseApi(ctx: PanelContext) {
   list: (project: string, task: number | null) => ctx.command<[DatabaseConnection, DatabaseAccess][]>("list", { project, task }),
   add: (project: string, name: string, target: DatabaseTarget, password: string) =>
     ctx.command<string>("add", { project, name, target, password }),
+  /** Changes a saved connection; an empty password keeps the saved one (same server and user only). */
+  update: (project: string, id: string, name: string, target: DatabaseTarget, password: string) =>
+    ctx.command<string>("update", { project, id, name, target, password }),
+  /** Connects without saving; `id` is the connection being edited, for its saved password. */
+  test: (project: string, id: string | null, target: DatabaseTarget, password: string) =>
+    ctx.command<DatabaseCheck>("test", { project, id, target, password }),
   remove: (project: string, id: string) => ctx.command<void>("remove", { project, id }),
   run: (project: string, id: string, operation: DatabaseOperation) => ctx.command<DatabaseResult>("run", { project, id, operation }),
   grant: (project: string, task: number, id: string, access: DatabaseAccess) =>

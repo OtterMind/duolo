@@ -4689,20 +4689,13 @@ body.is-dragging-pane * {
   overflow: auto;
 }
 .widget-dock { max-height: 25vh; overflow: auto; }
-.widget-head, .widget-controls { display: flex; align-items: center; gap: 6px; }
+.widget-head { display: flex; align-items: center; gap: 6px; }
 .widget-head { margin-bottom: 10px; }
 .widget-head select { flex: 1; min-width: 0; font: inherit; color: inherit; background: var(--raised); border: 0; }
 .widget-grip { display: inline-flex; cursor: grab; touch-action: none; padding: 5px; color: var(--muted); }
 .widget-status { max-width: 6em; overflow: hidden; text-overflow: ellipsis; }
-.widget-monitor label { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 3px; margin: 7px 0; }
-.widget-monitor progress { width: 100%; grid-column: span 2; height: 6px; accent-color: var(--focus); }
-.widget-music input, .widget-music audio { display: block; width: 100%; margin-top: 7px; }
 .widget-blocks { overflow-wrap: anywhere; user-select: text; }
 .widget-blocks pre { white-space: pre-wrap; }
-.puzzle-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
-.puzzle-grid span { display: grid; place-items: center; aspect-ratio: 1.55; border-radius: 4px; background: var(--hover); font: 600 16px var(--mono); }
-.puzzle-grid span[data-filled] { background: var(--focus); color: var(--bg); }
-.widget-controls { margin-top: 7px; font-size: 11px; }
 
 .provider-usage { flex: none; max-height: 8rem; overflow: auto; padding: 4px 12px; }
 .provider-usage-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; align-items: baseline; font-size: 11px; }

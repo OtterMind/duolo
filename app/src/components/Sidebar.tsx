@@ -363,7 +363,7 @@ export function Sidebar(props: Props) {
         {snap && projects.length === 0 && <div className="side-empty">{t("sidebar.noProjects")}</div>}
       </div>
 
-      <SidebarWidgets paused={!!snap?.needsInput} />
+      <SidebarWidgets />
       {accountPlugins.meter && <ProviderUsageRows />}
       <footer className="sidebar-foot">
         <span className="grow foot-stats">
@@ -374,7 +374,7 @@ export function Sidebar(props: Props) {
             </span>
           )}
         </span>
-        <WidgetLauncher paused={!!snap?.needsInput} />
+        <WidgetLauncher />
         {accountPlugins.meter && (
           <UsageMeter
             key={accountPlugins.revision}

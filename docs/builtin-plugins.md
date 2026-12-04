@@ -167,6 +167,8 @@ pub trait HostApi: Send + Sync {
   一秒内重复问返回同一份），小组件界面用 `pluginRun` 调自己插件的这个命令；`monitor_sample` 命令和桌面应用对 `sysinfo`
   的依赖删掉了。
 - 边界名单少了 3 条（56 条）。
+- 后来（2026-12-04）monitor、music、puzzle 三个小组件整个删掉了：用处不大。它们是仅有的"原生"小组件，
+  清单里的 `widgets.native` 也一起去掉，小组件只剩 `blocks` 一种。
 
 ## 第 3 步实际做成的样子（github-issues）
 

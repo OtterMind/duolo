@@ -15,13 +15,13 @@ function savedPosition(): Point | null {
   } catch { return null; }
 }
 
-export function SidebarWidgets({ paused }: { paused: boolean }) {
+export function SidebarWidgets() {
   return <>{usePluginWidgets().filter((w) => w.placement === "dock:sidebar").map((widget) =>
-    <section key={widget.id} className="widget-dock"><strong>{widget.label}</strong><WidgetContent widget={widget} paused={paused} /></section>,
+    <section key={widget.id} className="widget-dock"><strong>{widget.label}</strong><WidgetContent widget={widget} /></section>,
   )}</>;
 }
 
-export function WidgetLauncher({ paused }: { paused: boolean }) {
+export function WidgetLauncher() {
   const t = useT();
   const widgets = usePluginWidgets();
   const [selected, setSelected] = useState<string | null>(null);
@@ -86,7 +86,7 @@ export function WidgetLauncher({ paused }: { paused: boolean }) {
         </select>
         <button className="icon-btn" title={t("common.collapse")} onClick={() => setSelected(null)}><X size={14} /></button>
       </div>
-      <WidgetContent key={active.id} widget={active} paused={paused} />
+      <WidgetContent key={active.id} widget={active} />
     </div>, document.body)}
   </>;
 }

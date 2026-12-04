@@ -32,9 +32,6 @@ builtin!(
     "duolo.review",
     "duolo.notifications",
     "duolo.database",
-    "duolo.monitor",
-    "duolo.music",
-    "duolo.puzzle",
     "duolo.naming",
     "duolo.github-issues"
 );
@@ -342,26 +339,19 @@ mod tests {
             .collect()
     }
 
-    fn default_builtin_ids() -> Vec<String> {
-        builtin_ids()
-            .into_iter()
-            .filter(|id| !matches!(id.as_str(), "duolo.monitor" | "duolo.music" | "duolo.puzzle"))
-            .collect()
-    }
-
     fn ids(registry: &Registry) -> Vec<(String, Origin)> {
         registry.iter().map(|p| (p.id(), p.origin)).collect()
     }
 
     #[test]
-    fn built_ins_are_valid_and_only_optional_widgets_start_off() {
+    fn built_ins_are_valid_and_start_on() {
         let dir = tempfile::tempdir().unwrap();
         let registry = Registry::load_from(&dir.path().join("none"), PluginState::default());
         assert_eq!(ids(&registry), builtin_ids().into_iter().map(|id| (id, Origin::Builtin)).collect::<Vec<_>>());
         for plugin in registry.iter() {
             assert!(plugin.ok(), "{}: {:?}", plugin.id(), plugin.problems);
         }
-        assert_eq!(registry.active().map(Plugin::id).collect::<Vec<_>>(), default_builtin_ids());
+        assert_eq!(registry.active().map(Plugin::id).collect::<Vec<_>>(), builtin_ids());
     }
 
     #[test]
@@ -408,7 +398,7 @@ mod tests {
         let active: Vec<String> = registry.active().map(Plugin::id).collect();
         assert!(active.iter().any(|id| id == "acme.feishu"));
         assert!(!active.iter().any(|id| id == "duolo.theme-light"));
-        assert_eq!(active.len(), default_builtin_ids().len());
+        assert_eq!(active.len(), builtin_ids().len());
     }
 
     #[test]
@@ -418,7 +408,7 @@ mod tests {
         install(dir.path(), "wrong-folder", THEME);
         let registry = Registry::load_from(dir.path(), PluginState::default());
         assert_eq!(registry.iter().count(), builtin_ids().len() + 2);
-        assert_eq!(registry.active().map(Plugin::id).collect::<Vec<_>>(), default_builtin_ids());
+        assert_eq!(registry.active().map(Plugin::id).collect::<Vec<_>>(), builtin_ids());
         let broken: Vec<String> = registry.iter().filter(|p| !p.ok()).map(Plugin::id).collect();
         assert_eq!(broken, ["broken", "acme.sakura"]);
     }

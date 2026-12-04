@@ -1,6 +1,6 @@
 //! Localized widgets exposed by active plugins.
 
-use duolo_plugin_api::manifest::{PanelBlock, WidgetNative, WidgetPlacement};
+use duolo_plugin_api::manifest::{PanelBlock, WidgetPlacement};
 use serde::Serialize;
 
 use crate::Registry;
@@ -10,7 +10,6 @@ pub struct WidgetInfo {
     pub id: String,
     pub label: String,
     pub placement: WidgetPlacement,
-    pub native: Option<WidgetNative>,
     pub blocks: Vec<PanelBlock>,
 }
 
@@ -23,7 +22,6 @@ pub fn widgets(registry: &Registry) -> Vec<WidgetInfo> {
                     id: format!("{}:{}", m.id, w.id),
                     label: plugin.text(&w.label),
                     placement: w.placement,
-                    native: w.native,
                     blocks: w.blocks.iter().map(|b| b.localized(plugin.text(b.text()))).collect(),
                 })
             })
@@ -37,14 +35,20 @@ mod tests {
     use crate::{PluginState, StateEntry};
 
     #[test]
-    fn bundled_widgets_appear_only_after_the_user_enables_them() {
+    fn widgets_of_enabled_plugins_only() {
         let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("acme.clock");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(
+            folder.join(duolo_plugin_api::MANIFEST_FILE),
+            "schema = 1\nid = \"acme.clock\"\nname = \"Clock\"\nversion = \"1.0.0\"\nexecution = \"data\"\n\
+             [[contributes.widgets]]\nid = \"clock\"\nlabel = \"Clock\"\nblocks = [{type = \"heading\", text = \"Time\"}]\n",
+        )
+        .unwrap();
         let mut state = PluginState::default();
-        assert!(widgets(&Registry::load_from(dir.path(), state.clone())).is_empty());
-        state.plugins.insert("duolo.monitor".into(), StateEntry { enabled: Some(true), ..Default::default() });
-        state.plugins.insert("duolo.music".into(), StateEntry { enabled: Some(false), ..Default::default() });
-        let items = widgets(&Registry::load_from(dir.path(), state));
-        assert!(items.iter().any(|w| w.id == "duolo.monitor:monitor"));
-        assert!(!items.iter().any(|w| w.id == "duolo.music:music"));
+        let items = widgets(&Registry::load_from(dir.path(), state.clone()));
+        assert_eq!(items.iter().map(|w| w.id.as_str()).collect::<Vec<_>>(), ["acme.clock:clock"]);
+        state.plugins.insert("acme.clock".into(), StateEntry { enabled: Some(false), ..Default::default() });
+        assert!(widgets(&Registry::load_from(dir.path(), state)).is_empty());
     }
 }

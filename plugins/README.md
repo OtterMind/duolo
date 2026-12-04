@@ -11,7 +11,7 @@ To add one, create `<id>/duolo-plugin.toml` here and list the id in the `builtin
 Built-in terminal, changes, review and database panels register their toolbar entries in their
 manifests. Disabling a panel removes its entry. A plugin can contribute a host-rendered panel or
 widget without running a program. Text, heading and code blocks render as plain text and support
-the plugin's locale keys. The host rejects native renderer names in external packages.
+the plugin's locale keys.
 
 ```toml
 [[contributes.widgets]]
@@ -27,9 +27,7 @@ action = "widget:notes"
 ```
 
 The sidebar widget button opens floating widgets. Drag the grip to move the window. The host also
-supports `dock:sidebar` cards and `dock:statusbar` launchers. The built-in system monitor samples
-local CPU and memory while open, the music player opens a local audio file, and 2048 pauses when
-an agent needs input. All three can be disabled separately in Settings → Plugins.
+supports `dock:sidebar` cards and `dock:statusbar` launchers. Duolo ships no widgets of its own.
 
 ### Appearance extensions
 

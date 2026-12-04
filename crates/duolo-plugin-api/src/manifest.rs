@@ -201,7 +201,7 @@ pub struct StyleSpec {
     pub font_size: Option<u8>,
 }
 
-/// A widget rendered by the host. Compiled widgets and declarative blocks share the same placement.
+/// A widget the host draws from declarative blocks.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WidgetSpec {
@@ -209,8 +209,6 @@ pub struct WidgetSpec {
     pub label: String,
     #[serde(default)]
     pub placement: WidgetPlacement,
-    #[serde(default)]
-    pub native: Option<WidgetNative>,
     #[serde(default)]
     pub blocks: Vec<PanelBlock>,
 }
@@ -224,14 +222,6 @@ pub enum WidgetPlacement {
     Sidebar,
     #[serde(rename = "dock:statusbar")]
     StatusBar,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum WidgetNative {
-    Monitor,
-    Music,
-    Puzzle,
 }
 
 /// A task panel. External panels use host-rendered text blocks. Native views are bundled only.
@@ -803,10 +793,7 @@ impl Validator<'_> {
         }
         self.unique("widgets", c.widgets.iter().map(|widget| &widget.id));
         for widget in &c.widgets {
-            if widget.native.is_some() && self.dir.is_some() {
-                self.error(Code::Reserved, &[("point", &"widgets.native")]);
-            }
-            if widget.native.is_some() != widget.blocks.is_empty()
+            if widget.blocks.is_empty()
                 || widget.blocks.len() > 128
                 || widget.blocks.iter().any(|b| b.text().chars().count() > MAX_BLOCK_CHARS)
             {
@@ -1301,10 +1288,9 @@ action = "widget:clock"
         assert!(validate(&manifest.replace("text = \"Time\"", &long)).contains(&Code::Value));
         assert!(validate(&manifest.replace("widget:clock", "widget:unknown")).contains(&Code::Action));
         assert!(validate(&manifest.replace("face.woff2", "../face.woff2")).contains(&Code::Asset));
-        assert!(validate(
-            &manifest.replace("blocks = [{type = \"heading\", text = \"Time\"}]", "native = \"monitor\"")
-        )
-        .contains(&Code::Reserved));
+        assert!(
+            validate(&manifest.replace("blocks = [{type = \"heading\", text = \"Time\"}]", "")).contains(&Code::Value)
+        );
     }
 
     #[test]

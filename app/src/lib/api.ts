@@ -587,7 +587,6 @@ export interface PluginWidget {
   id: string;
   label: string;
   placement: "float" | "dock:sidebar" | "dock:statusbar";
-  native: "monitor" | "music" | "puzzle" | null;
   blocks: TaskPanel["blocks"];
 }
 

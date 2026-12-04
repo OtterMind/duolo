@@ -3,11 +3,11 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { pluginName, rememberPluginNames, withPluginName } from "./pluginNames";
 
 describe("plugin names in errors", () => {
-  beforeEach(() => rememberPluginNames([{ id: "duolo.monitor", name: "System monitor" }]));
+  beforeEach(() => rememberPluginNames([{ id: "acme.clock", name: "Clock" }]));
 
   it("names a known plugin and keeps the id of an unknown one", () => {
-    expect(withPluginName("pluginUnavailable", { plugin: "duolo.monitor" }))
-      .toEqual({ code: "pluginUnavailable", params: { plugin: "System monitor" } });
+    expect(withPluginName("pluginUnavailable", { plugin: "acme.clock" }))
+      .toEqual({ code: "pluginUnavailable", params: { plugin: "Clock" } });
     expect(withPluginName("pluginFailed", { plugin: "acme.gone", detail: "d" }))
       .toEqual({ code: "pluginFailed", params: { plugin: "acme.gone", detail: "d" } });
   });
@@ -23,6 +23,6 @@ describe("plugin names in errors", () => {
 
   it("forgets plugins that are gone when the list is read again", () => {
     rememberPluginNames([]);
-    expect(pluginName("duolo.monitor")).toBe("duolo.monitor");
+    expect(pluginName("acme.clock")).toBe("acme.clock");
   });
 });

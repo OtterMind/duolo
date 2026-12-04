@@ -4,7 +4,8 @@ import { ArrowUp, FilePen, FileText, Globe, Mic, Search, Square, SquareTerminal,
 
 import { errorMessage, useT } from "../i18n";
 import { api, type Agent, type Plan, type Task, type TaskEvent } from "../lib/api";
-import { BotWaiting, BotWelcome, type BotContext } from "./Bot";
+import { BotHome, BotWaiting, type BotContext } from "./Bot";
+import { onBotHomeRequest, takeBotHomeRequest } from "../lib/botHome";
 import { TALK_KEY } from "../lib/platform";
 import type { Voice, VoiceTarget } from "../lib/voice";
 import { Markdown } from "./Markdown";
@@ -40,6 +41,15 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onError }: P
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const [starting, setStarting] = useState(false);
+  // bot 的首页：对话还空着时总是显示；之后从顶部的按钮、⌘K 回来。
+  const [home, setHome] = useState(() => !!bot && takeBotHomeRequest());
+  useEffect(() => {
+    if (!bot) return;
+    return onBotHomeRequest(() => {
+      setHome(true);
+      scroller.current?.scrollTo({ top: 0 });
+    });
+  }, [!!bot]);
   // 启动没成功的原因，见 TaskView 的 AgentTerminal。
   const [failure, setFailure] = useState<string | null>(null);
   const ref = { task: task.id, agent: agent.id };
@@ -137,6 +147,7 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onError }: P
   const sendText = async (value: string) => {
     const said = value.trim();
     if (!said) return;
+    setHome(false);
     stick.current = true;
     setText("");
     if (!(await run({ type: "send_message", task: task.id, text: said }))) setText(said);
@@ -168,12 +179,26 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onError }: P
     setText(value);
     input.current?.focus();
   };
+  // 对话里已经有内容时，首页盖住对话，点"回到对话"回来。
+  const covering = !!bot && home && !welcome;
+  const closeHome = () => {
+    stick.current = true;
+    setHome(false);
+  };
 
   return (
     <div className="chat">
       <div className="chat-scroll" ref={scroller} onScroll={onScroll}>
         <div className="chat-column">
-          {welcome && <BotWelcome onSend={(value) => void sendText(value)} onPrefill={prefill} />}
+          {bot && (welcome || home) && (
+            <BotHome
+              bot={bot}
+              onSend={(value) => void sendText(value)}
+              onPrefill={prefill}
+              onClose={covering ? closeHome : undefined}
+              onError={onError}
+            />
+          )}
           {!bot && items.length === 0 && !draft?.text && (
             <p className="chat-empty">
               {failure && !starting
@@ -183,7 +208,7 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onError }: P
                   : t("chat.empty", { agent: agent.name })}
             </p>
           )}
-          {withPlans(items, bot?.plans ?? []).map((entry) =>
+          {!covering && withPlans(items, bot?.plans ?? []).map((entry) =>
             "seq" in entry ? (
               <ChatItem key={entry.seq} item={entry} open={entry === asking} />
             ) : (

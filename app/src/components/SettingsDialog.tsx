@@ -6,10 +6,14 @@ import { Bot, Info, Mic, Minus, Palette, Plus, Puzzle, Search, SlidersHorizontal
 import { LOCALES, useI18n, type LanguagePref, type MessageKey } from "../i18n";
 import {
   api,
+  RISK_TEXT,
+  RISKS,
   type AppUpdate,
+  type BotHome,
   type Check,
   type FnKeyStatus,
   type NotificationSettings,
+  type Risk,
   type Surface,
   type Updates,
   type VoiceSettings,
@@ -40,6 +44,7 @@ const KEYWORDS: Record<Tab, MessageKey[]> = {
     "settings.surface",
     "settings.reviewer",
     "settings.dispatch",
+    "settings.bot",
     "settings.notifications",
     "settings.notifyNeedsYou",
     "settings.notifyDone",
@@ -410,8 +415,53 @@ function General({ env, onError }: { env: Check[] | null; onError(err: unknown):
           />
         </label>
       </div>
+      {dispatch && <BotSettings onError={onError} />}
       {/* Duolo's notification channels; plugins only decide when to remind (`notify/task`). */}
       <Notifications onError={onError} />
+    </>
+  );
+}
+
+/**
+ * Duolo Bot：每个风险等级做之前要不要你批准（在代码里拦，见 docs/dispatch-bot.md），每日巡检的开关。
+ * 只读的从来不用批准，不列出来。
+ */
+function BotSettings({ onError }: { onError(err: unknown): void }) {
+  const { t } = useI18n();
+  const [approval, setApproval] = useState<Record<Risk, boolean> | null>(null);
+  const [home, setHome] = useState<BotHome | null>(null);
+  useEffect(() => {
+    api.botApproval().then(setApproval, onError);
+    api.botHome().then(setHome, onError);
+  }, [onError]);
+  const row = (key: string, label: string, hint: string, checked: boolean, disabled: boolean, set: (on: boolean) => void) => (
+    <label className="settings-row" key={key}>
+      <span className="grow">
+        {label}
+        <span className="settings-hint">{hint}</span>
+      </span>
+      <input type="checkbox" className="switch" checked={checked} disabled={disabled} onChange={(e) => set(e.target.checked)} />
+    </label>
+  );
+  return (
+    <>
+      <div className="settings-group-title">{t("settings.bot")}</div>
+      <div className="settings-card">
+        {RISKS.map((risk) => {
+          const text = RISK_TEXT[risk];
+          if (!text.hint) return null;
+          return row(risk, t("settings.botApprove", { risk: t(text.name) }), t(text.hint), approval?.[risk] ?? true, !approval, (on) => {
+            setApproval((old) => old && { ...old, [risk]: on });
+            api.setBotApproval(risk, on).catch(onError);
+          });
+        })}
+        {home?.patrols.map((p) =>
+          row(p.id, t("settings.botPatrol", { patrol: p.title }), p.body, p.enabled, false, (on) => {
+            setHome((old) => old && { ...old, patrols: old.patrols.map((x) => (x.id === p.id ? { ...x, enabled: on } : x)) });
+            api.setPatrolEnabled(p.id, on).catch(onError);
+          }),
+        )}
+      </div>
     </>
   );
 }

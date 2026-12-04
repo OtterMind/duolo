@@ -54,7 +54,12 @@ pub(crate) fn patrol_help(cmd: clap::Command) -> clap::Command {
 
 /// 风险等级的名字，和设置页一样。
 fn risk_text(risk: Risk) -> String {
-    t(&format!("bot.risk.{}", risk.name()))
+    t(match risk {
+        Risk::Read => "bot.risk.read",
+        Risk::Reversible => "bot.risk.reversible",
+        Risk::Hard => "bot.risk.hard",
+        Risk::External => "bot.risk.external",
+    })
 }
 
 pub(crate) fn action(engine: Engine, cwd: &Path, cmd: ActionCmd) -> Result<()> {

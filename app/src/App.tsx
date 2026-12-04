@@ -36,6 +36,7 @@ import { PaneDragGhost } from "./components/PaneDragGhost";
 import { SetupDialog } from "./components/SetupDialog";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { onSetupRequest, type SetupRequest } from "./lib/setup";
+import { requestBotHome } from "./lib/botHome";
 import { loadLayout, MAX_PANES, saveLayout, type PaneSizes } from "./lib/layout";
 import { setDropHandler, type DropZone } from "./lib/paneDrag";
 import { requestShell } from "./lib/shellPanel";
@@ -704,6 +705,18 @@ export function App() {
     { id: "settings", label: t("settings.title"), keys: "⌘,", run: run("settings") },
     { id: "next-task", label: t("menu.nextTask"), keys: "⌘⌥↓", run: run("next-task") },
     { id: "automations", label: t("command.automations"), run: () => openAutomations(null) },
+    ...(snap?.dispatch
+      ? [
+          {
+            id: "bot-home",
+            label: t("home.title"),
+            run: () => {
+              requestBotHome();
+              void openBot();
+            },
+          },
+        ]
+      : []),
     ...(current
       ? [
           {

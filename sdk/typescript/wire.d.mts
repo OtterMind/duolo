@@ -9,7 +9,7 @@ export type AutomationOverview = { autoPaused?: boolean; cron: string; enabled: 
 
 export type AutomationRunOverview = { at: number; reason?: string | null; status: string; summary?: string; task?: number | null };
 
-export type Command = ({ base?: string | null; branch?: string | null; project: string; prompt: string; repo?: string | null; reviewer?: string | null; type: "create_task"; writer?: string | null } | { task: number; text: string; type: "send_message" } | { option: number; prompt?: number | null; task: number; type: "answer" } | { keys: Array<string>; screen: string; task: number; type: "press_keys" } | { task: number; type: "interrupt" } | { task: number; type: "start_review" } | { agent: string; task: number; type: "switch_writer" } | { agent: string; task: number; type: "set_reviewer" } | { task: number; type: "close_task" } | { type: "open_bot" } | { plan: number; type: "approve_plan" } | { plan: number; type: "discard_plan" } | { automation: number; enabled: boolean; type: "set_automation_enabled" } | { automation: number; type: "run_automation" } | { decision: string; item: number; task: number; type: "decide_finding" });
+export type Command = ({ base?: string | null; branch?: string | null; project: string; prompt: string; repo?: string | null; reviewer?: string | null; type: "create_task"; writer?: string | null } | { task: number; text: string; type: "send_message" } | { option: number; prompt?: number | null; task: number; type: "answer" } | { keys: Array<string>; screen: string; task: number; type: "press_keys" } | { task: number; type: "interrupt" } | { task: number; type: "start_review" } | { agent: string; task: number; type: "switch_writer" } | { agent: string; task: number; type: "set_reviewer" } | { task: number; type: "close_task" } | { type: "open_bot" } | { items?: Array<number> | null; plan: number; type: "approve_plan" } | { plan: number; type: "discard_plan" } | { automation: number; enabled: boolean; type: "set_automation_enabled" } | { automation: number; type: "run_automation" } | { decision: string; item: number; task: number; type: "decide_finding" });
 
 export type CommandResult = { error?: string | null; ok: boolean; task?: number | null };
 
@@ -53,11 +53,13 @@ export type Overview = { agents?: Array<AgentOption>; automations?: Array<Automa
 
 export type PhoneTheme = { dark?: Record<string, string>; light?: Record<string, string> };
 
-export type PlanAutomationOverview = { created?: number | null; cron: string; name: string; nextRuns?: Array<number>; project?: string | null; prompt?: string | null; remove?: boolean; task?: number | null };
+export type PlanActionOverview = { detail?: string; kind: string; note?: string; reason?: string | null; risk?: string | null; status?: string | null; task?: number | null; title: string };
 
-export type PlanItemOverview = { created?: number | null; files?: Array<string>; project?: string | null; prompt?: string | null; review?: boolean; reviewNote?: string | null; reviewer: AgentOption; task?: number | null; title: string; writer: AgentOption };
+export type PlanAutomationOverview = { created?: number | null; cron: string; name: string; nextRuns?: Array<number>; project?: string | null; prompt?: string | null; remove?: boolean; skipped?: boolean; task?: number | null };
 
-export type PlanOverview = { agreement?: string | null; automations?: Array<PlanAutomationOverview>; conflicts?: Array<string>; createdAt: number; id: number; items: Array<PlanItemOverview>; status: string; title: string };
+export type PlanItemOverview = { created?: number | null; files?: Array<string>; project?: string | null; prompt?: string | null; review?: boolean; reviewNote?: string | null; reviewer: AgentOption; skipped?: boolean; task?: number | null; title: string; writer: AgentOption };
+
+export type PlanOverview = { actions?: Array<PlanActionOverview>; agreement?: string | null; automations?: Array<PlanAutomationOverview>; conflicts?: Array<string>; createdAt: number; direct?: boolean; id: number; items: Array<PlanItemOverview>; status: string; title: string };
 
 export type PluginEvent = (TaskEvent | QuotaEvent | TaskStates);
 

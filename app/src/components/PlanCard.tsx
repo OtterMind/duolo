@@ -1,8 +1,8 @@
 import { useState } from "react";
-import { ChevronRight, Clock, FileText, GitMerge, Link2, Trash2, X } from "lucide-react";
+import { Check, ChevronRight, Clock, FileText, GitMerge, Link2, Minus, ShieldAlert, Trash2, X, Zap } from "lucide-react";
 
 import { useI18n, useT, type MessageKey } from "../i18n";
-import { api, type Plan, type PlanAutomation, type Task } from "../lib/api";
+import { api, RISK_TEXT, type Plan, type PlanAction, type PlanAutomation, type Task } from "../lib/api";
 import { describeSchedule, formatWhen } from "../lib/schedule";
 import { planProgress, type PlanRow } from "../lib/plans";
 import { AgentIcon } from "./AgentIcon";
@@ -23,11 +23,15 @@ interface Props {
 
 /**
  * 调度 bot 拆出来的方案：等批准时是几个任务、各自谁写谁审、接口约定和冲突；批准后原地变成进度，
- * 每个建好的任务一行，全部做完了可以直接让 bot 合并或开 PR。新建、删除的定时任务列在任务后面。
+ * 每个建好的任务一行，全部做完了可以直接让 bot 合并或开 PR。新建、删除的定时任务、通用的动作（清理、归档……）
+ * 列在任务后面。不止一项时每项可以勾掉，只批准勾上的。bot 直接做了的动作（`direct`）只列出做了什么。
  */
 export function PlanCard({ plan, tasks, onOpenTask, onRevise, onSay, onError }: Props) {
   const t = useT();
   const [busy, setBusy] = useState(false);
+  // 没勾上的项。编号从 1 数，按任务、定时任务、动作的顺序，和后端一致。
+  const [unticked, setUnticked] = useState<Set<number>>(new Set());
+  if (plan.direct) return <DirectCard plan={plan} onOpenTask={onOpenTask} />;
   const proposed = plan.status === "proposed";
   const progress = planProgress(plan, tasks);
   const parallel = plan.items.filter((i) => i.task == null).length > 1;
@@ -35,6 +39,22 @@ export function PlanCard({ plan, tasks, onOpenTask, onRevise, onSay, onError }: 
     setBusy(true);
     work.catch(onError).finally(() => setBusy(false));
   };
+  const count = plan.items.length + plan.automations.length + plan.actions.length;
+  const chosen = count - unticked.size;
+  const tick = (n: number) =>
+    setUnticked((old) => {
+      const next = new Set(old);
+      if (!next.delete(n)) next.add(n);
+      return next;
+    });
+  // 不止一项时才能勾掉。
+  const box = (n: number) =>
+    proposed &&
+    count > 1 && (
+      <input type="checkbox" className="plan-tick" checked={!unticked.has(n)} title={t("plan.tick")} aria-label={t("plan.tick")} onChange={() => tick(n)} />
+    );
+  const approve = () =>
+    act(api.approvePlan(plan.id, unticked.size === 0 ? undefined : numbers(count).filter((n) => !unticked.has(n))));
   const open = progress.rows.filter((r) => r.state !== "closed").map((r) => `#${r.task}`);
   const status: MessageKey = proposed
     ? "plan.statusProposed"
@@ -49,9 +69,11 @@ export function PlanCard({ plan, tasks, onOpenTask, onRevise, onSay, onError }: 
         <div className="plan-title">
           <span className="ellipsis">{plan.title}</span>
           <span className="meta">
-            {plan.status === "approved" && progress.rows.length > 0
-              ? t("plan.progress", { done: progress.done, n: progress.rows.length })
-              : plan.items.length > 0 && t("plan.count", { n: plan.items.length }) + (parallel ? ` · ${t("plan.parallel")}` : "")}
+            {plan.status === "approved" && progress.total > 0
+              ? t("plan.progress", { done: progress.done, n: progress.total })
+              : plan.items.length > 0
+                ? t("plan.count", { n: plan.items.length }) + (parallel ? ` · ${t("plan.parallel")}` : "")
+                : plan.actions.length > 0 && t("plan.actionCount", { n: plan.actions.length })}
           </span>
         </div>
         <span className={`plan-status is-${progress.finished ? "finished" : plan.status}`}>{t(status)}</span>
@@ -70,7 +92,8 @@ export function PlanCard({ plan, tasks, onOpenTask, onRevise, onSay, onError }: 
       ) : (
         <div className="plan-items">
           {plan.items.map((item, i) => (
-            <div className="plan-item" key={i}>
+            <div className={`plan-item ${item.skipped || unticked.has(i + 1) ? "is-skipped" : ""}`} key={i}>
+              {box(i + 1)}
               <span className="plan-no">{i + 1}</span>
               <div className="plan-item-main">
                 <div className="plan-item-title">
@@ -108,9 +131,18 @@ export function PlanCard({ plan, tasks, onOpenTask, onRevise, onSay, onError }: 
       )}
       {plan.automations.length > 0 && (
         <div className="plan-items">
-          {plan.automations.map((a, i) => (
-            <AutomationRow key={i} automation={a} />
-          ))}
+          {plan.automations.map((a, i) => {
+            const n = plan.items.length + i + 1;
+            return <AutomationRow key={i} automation={a} tick={box(n)} skipped={a.skipped || unticked.has(n)} />;
+          })}
+        </div>
+      )}
+      {plan.actions.length > 0 && (
+        <div className="plan-items">
+          {plan.actions.map((a, i) => {
+            const n = plan.items.length + plan.automations.length + i + 1;
+            return <ActionRow key={i} action={a} tick={box(n)} skipped={unticked.has(n)} onOpenTask={onOpenTask} />;
+          })}
         </div>
       )}
       {plan.agreement && <PlanNote icon={<Link2 size={13} strokeWidth={1.75} />} title={t("plan.agreement")} text={plan.agreement} />}
@@ -122,8 +154,8 @@ export function PlanCard({ plan, tasks, onOpenTask, onRevise, onSay, onError }: 
           <button className="btn" disabled={busy} onClick={() => onRevise(plan)}>
             {t("plan.revise")}
           </button>
-          <button className="btn bot-go grow" disabled={busy} onClick={() => act(api.approvePlan(plan.id))}>
-            {t("plan.approve")}
+          <button className="btn bot-go grow" disabled={busy || chosen === 0} onClick={approve}>
+            {chosen < count ? t("plan.approveSome", { n: chosen }) : t("plan.approve")}
           </button>
         </div>
       )}
@@ -141,12 +173,18 @@ export function PlanCard({ plan, tasks, onOpenTask, onRevise, onSay, onError }: 
   );
 }
 
+/** 1 到 `n`。 */
+function numbers(n: number): number[] {
+  return Array.from({ length: n }, (_, i) => i + 1);
+}
+
 /** 方案里的一个定时任务：新建的写清楚时间表、接下来几次的时间和在哪里做，批准前看得出时间表写得对不对。 */
-function AutomationRow({ automation: a }: { automation: PlanAutomation }) {
+function AutomationRow({ automation: a, tick, skipped }: { automation: PlanAutomation; tick: React.ReactNode; skipped: boolean }) {
   const { t, locale } = useI18n();
   const remove = a.remove != null;
   return (
-    <div className="plan-item">
+    <div className={`plan-item ${skipped ? "is-skipped" : ""}`}>
+      {tick}
       <span className="plan-no">{remove ? <Trash2 size={13} strokeWidth={1.75} /> : <Clock size={13} strokeWidth={1.75} />}</span>
       <div className="plan-item-main">
         <div className="plan-item-title">
@@ -161,6 +199,84 @@ function AutomationRow({ automation: a }: { automation: PlanAutomation }) {
             <span>{t("automation.next", { when: a.nextRuns.map((s) => formatWhen(locale, s)).join(" · ") })}</span>
           )}
         </div>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * 方案里的一个动作：后端写好的标题和说明、bot 的理由；要批准的风险等级（难撤销、对外）标出来。
+ * 做了之后显示结果：做完打勾、失败带原因、没勾上的跳过。
+ */
+function ActionRow({
+  action: a,
+  tick,
+  skipped = false,
+  onOpenTask,
+}: {
+  action: PlanAction;
+  tick?: React.ReactNode;
+  skipped?: boolean;
+  onOpenTask(id: number): void;
+}) {
+  const t = useT();
+  const risky = a.risk === "hard" || a.risk === "external";
+  const mark =
+    a.status === "done" ? (
+      <Check size={13} strokeWidth={2.2} className="plan-action-done" />
+    ) : a.status === "failed" ? (
+      <X size={13} strokeWidth={2.2} className="plan-action-failed" />
+    ) : a.status === "skipped" ? (
+      <Minus size={13} strokeWidth={2} />
+    ) : (
+      <Zap size={13} strokeWidth={1.75} />
+    );
+  return (
+    <div className={`plan-item ${skipped || a.status === "skipped" ? "is-skipped" : ""}`}>
+      {tick}
+      <span className="plan-no">{mark}</span>
+      <div className="plan-item-main">
+        <div className="plan-item-title">
+          <span className="ellipsis" title={a.title}>
+            {a.title}
+          </span>
+          {a.task != null && (
+            <button className="plan-task-link" onClick={() => onOpenTask(a.task!)}>
+              #{a.task}
+            </button>
+          )}
+        </div>
+        <div className="plan-item-meta">
+          {a.risk && (
+            <span className={`plan-risk ${risky ? "is-risky" : ""}`} title={t("plan.riskHint")}>
+              {risky && <ShieldAlert size={11} strokeWidth={1.75} />}
+              {t(RISK_TEXT[a.risk].name)}
+            </span>
+          )}
+          {a.detail && <span className="ellipsis">{a.detail}</span>}
+          {a.reason && <span className="plan-reason ellipsis">{a.reason}</span>}
+          {a.status === "skipped" && <span>{t("plan.skipped")}</span>}
+        </div>
+        {a.note && a.status !== "skipped" && <div className={`plan-action-note ${a.status === "failed" ? "is-failed" : ""}`}>{a.note}</div>}
+      </div>
+    </div>
+  );
+}
+
+/** bot 按设置直接做了的事：一张小卡，列出做了什么。 */
+function DirectCard({ plan, onOpenTask }: { plan: Plan; onOpenTask(id: number): void }) {
+  const t = useT();
+  return (
+    <div className="plan-card is-direct" id={`plan-${plan.id}`}>
+      <div className="plan-head">
+        <div className="plan-title">
+          <span className="meta">{t("plan.direct")}</span>
+        </div>
+      </div>
+      <div className="plan-items">
+        {plan.actions.map((a, i) => (
+          <ActionRow key={i} action={a} onOpenTask={onOpenTask} />
+        ))}
       </div>
     </div>
   );

@@ -37,6 +37,7 @@ export const NO_PREFS: ToolbarPrefs = { hidden: [], order: [] };
 /** The built-in buttons, in the order they were before the toolbar became a slot. `label` names the button in
  *  the customize menu. */
 const builtin: (Omit<ToolbarEntry, "source"> & { label: MessageKey })[] = [
+  { id: "bot.home", group: "agent", order: 5, when: "task.isBot && agent.surface == 'chat'", label: "home.title" },
   { id: "bot.history", group: "agent", order: 10, when: "task.isBot", label: "bot.history" },
   { id: "bot.archive", group: "agent", order: 20, when: "task.isBot", label: "bot.archive" },
   {

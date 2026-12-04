@@ -19,6 +19,7 @@ import tr from "../../../locales/tr.json";
 import vi from "../../../locales/vi.json";
 import id from "../../../locales/id.json";
 import { localizeKeys } from "../lib/platform";
+import { withPluginName } from "../lib/pluginNames";
 
 /** 英文是基准语言：所有键都先加在 locales/en.json，其他语言必须提供同样的键。 */
 export type MessageKey = keyof typeof en;
@@ -122,7 +123,10 @@ export const useT = () => useContext(Context).t;
 /** 后端命令的错误：有错误码时按当前语言显示，否则显示通用文案和英文详情。 */
 export function errorMessage(t: Translate, err: unknown): string {
   if (err && typeof err === "object" && "code" in err) {
-    const { code, params, message } = err as { code: string; params?: Record<string, string>; message?: string };
+    const raw = err as { code: string; params?: Record<string, string>; message?: string };
+    const { message } = raw;
+    // Plugin errors name the plugin, not its id.
+    const { code, params } = withPluginName(raw.code, raw.params);
     const key = `error.${code}` as MessageKey;
     if (code !== "internal" && key in en) return t(key, params);
     return t("error.internal", { message: message ?? "" });

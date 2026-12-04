@@ -78,8 +78,8 @@ function Monitor() {
   if (!sample) return <p>{t("common.pleaseWait")}</p>;
   const gib = (bytes: number) => (bytes / 1024 ** 3).toLocaleString(undefined, { maximumFractionDigits: 1 });
   return <div className="widget-monitor">
-    <label><span>CPU</span><strong>{Math.round(sample.cpu)}%</strong><progress max={100} value={sample.cpu} /></label>
-    <label><span>{t("widgets.memory")}</span><strong>{gib(sample.used)} / {gib(sample.total)} GiB</strong>
+    <label><span>{t("widgets.cpu")}</span><strong>{Math.round(sample.cpu)}%</strong><progress max={100} value={sample.cpu} /></label>
+    <label><span>{t("widgets.memory")}</span><strong>{t("widgets.memoryAmount", { used: gib(sample.used), total: gib(sample.total) })}</strong>
       <progress max={sample.total || 1} value={sample.used} /></label>
   </div>;
 }

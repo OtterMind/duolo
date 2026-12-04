@@ -542,6 +542,15 @@ export interface PluginNode {
   error: string | null;
 }
 
+/** What a capability lets a plugin do (`CapabilityView` in crates/duolo-app/src/view.rs). */
+export interface CapabilityInfo {
+  name: string;
+  /** In the user's language; an unknown name as it is. */
+  text: string;
+  /** Acts for the user in a way they might not expect. */
+  highRisk: boolean;
+}
+
 export interface PluginInfo {
   needsNode: boolean;
   id: string;
@@ -557,6 +566,8 @@ export interface PluginInfo {
   consent: "notNeeded" | "given" | "needed" | "changed";
   /** Capability names, e.g. `task:read`, `net:api.example.com`. */
   capabilities: string[];
+  /** `capabilities`, in the same order, described in the user's language by the backend. */
+  capabilityInfo: CapabilityInfo[];
   granted: string[];
   problems: { error: boolean; message: string }[];
   running: boolean;

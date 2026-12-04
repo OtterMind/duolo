@@ -448,8 +448,48 @@ pub fn appearance(paths: &Paths, registry: &duolo_plugin_host::Registry) -> Appe
     }
 }
 
-/// One plugin on Settings → Plugins (docs/plugin-p0.md, step 4). Mirrors `PluginInfo` in `lib/api.ts`.
-pub use duolo_plugin_host::PluginInfo as PluginInfoView;
+/// One plugin on Settings → Plugins (docs/plugin-p0.md, step 4). Mirrors `PluginInfo` in `lib/api.ts`: the host's
+/// `PluginInfo`, plus each capability described in the user's language with the backend's high-risk flag.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginInfoView {
+    #[serde(flatten)]
+    pub info: duolo_plugin_host::PluginInfo,
+    /// `capabilities`, in the same order, ready to show.
+    pub capability_info: Vec<CapabilityView>,
+}
+
+impl From<duolo_plugin_host::PluginInfo> for PluginInfoView {
+    fn from(info: duolo_plugin_host::PluginInfo) -> Self {
+        let capability_info = info.capabilities.iter().map(|name| CapabilityView::new(name)).collect();
+        Self { info, capability_info }
+    }
+}
+
+/// What a capability lets a plugin do (`CapabilityInfo` in `lib/api.ts`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CapabilityView {
+    /// As the manifest names it, e.g. `task:read`.
+    pub name: String,
+    /// In the user's language; an unknown name is shown as it is.
+    pub text: String,
+    /// Acts for the user in a way they might not expect (`Capability::high_risk`).
+    pub high_risk: bool,
+}
+
+impl CapabilityView {
+    pub fn new(name: &str) -> Self {
+        match duolo_plugin_api::Capability::parse(name) {
+            Some(capability) => Self {
+                name: name.into(),
+                text: duolo_plugin_host::gate::describe(&capability),
+                high_risk: capability.high_risk(),
+            },
+            None => Self { name: name.into(), text: name.into(), high_risk: false },
+        }
+    }
+}
 
 /// Settings → Plugins: every plugin, whether this is safe mode, and where plugins are installed.
 #[derive(Debug, Clone, Serialize)]
@@ -1280,6 +1320,25 @@ mod tests {
         let projects = vec![(None, view("a")), (Some(10), view("b")), (None, view("c")), (Some(20), view("d"))];
         let order: Vec<_> = projects_by_touch(projects).into_iter().map(|p| p.id).collect();
         assert_eq!(order, ["d", "b", "a", "c"]);
+    }
+
+    /// Every capability comes with its text and the backend's risk flag, including the usage ones the UI
+    /// once showed as raw codes.
+    #[test]
+    fn capabilities_are_described_with_the_backend_risk_flag() {
+        for capability in duolo_plugin_api::capability::FIXED {
+            let view = CapabilityView::new(&capability.name());
+            assert_ne!(view.text, view.name, "{} has no text", view.name);
+            assert!(!view.text.starts_with("plugin.capability."), "{} has no text", view.name);
+            assert_eq!(view.high_risk, capability.high_risk());
+        }
+        assert!(CapabilityView::new("agent:send").high_risk);
+        let usage = CapabilityView::new("usage:read");
+        assert_eq!(usage.text, duolo_core::t("plugin.capability.usageRead"));
+        let net = CapabilityView::new("net:api.example.com");
+        assert!(net.text.contains("api.example.com") && !net.high_risk);
+        let unknown = CapabilityView::new("future:thing");
+        assert_eq!((unknown.text.as_str(), unknown.high_risk), ("future:thing", false));
     }
 
     /// Appearance lists the built-in themes and installed theme plugins, reports broken theme plugins, and

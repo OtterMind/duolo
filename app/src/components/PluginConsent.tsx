@@ -3,44 +3,20 @@
 
 import { useEffect, useRef, useState } from "react";
 
-import { useT, type MessageKey, type Translate } from "../i18n";
-import { api, type PluginInfo, type PluginNode } from "../lib/api";
+import { useT } from "../i18n";
+import { api, type CapabilityInfo, type PluginInfo, type PluginNode } from "../lib/api";
 import { useModalFocus } from "../lib/modal";
 
-/** Texts of the fixed capabilities; `net:<domain>` is handled separately. */
-const CAPABILITY_TEXT: Record<string, MessageKey> = {
-  "task:read": "plugin.capability.taskRead",
-  "task:create": "plugin.capability.taskCreate",
-  "task:write": "plugin.capability.taskWrite",
-  "agent:send": "plugin.capability.agentSend",
-  "storage:own": "plugin.capability.storageOwn",
-  notify: "plugin.capability.notify",
-  schedule: "plugin.capability.schedule",
-  "hooks:transform": "plugin.capability.hooksTransform",
-  "terminal:open": "plugin.capability.terminalOpen",
-  "ui:actions": "plugin.capability.uiActions",
-};
-
-/** Capabilities that act for the user in ways they might not expect; only development plugins get them. */
-const HIGH_RISK = new Set(["agent:send"]);
-
-/** What a capability lets a plugin do, in the user's language. Unknown names are shown as they are. */
-export function capabilityText(t: Translate, name: string) {
-  if (name.startsWith("net:")) return t("plugin.capability.net", { domain: name.slice(4) });
-  const key = CAPABILITY_TEXT[name];
-  return key ? t(key) : name;
-}
-
-/** The list of what a plugin may do, with high-risk ones marked. */
-export function CapabilityList({ capabilities }: { capabilities: string[] }) {
+/** The list of what a plugin may do, with high-risk ones marked. The backend gives the texts and the risk. */
+export function CapabilityList({ capabilities }: { capabilities: CapabilityInfo[] }) {
   const t = useT();
   if (capabilities.length === 0) return <p className="settings-hint">{t("plugin.noCapabilities")}</p>;
   return (
     <ul className="plugin-caps">
-      {capabilities.map((name) => (
-        <li key={name}>
-          {capabilityText(t, name)}
-          {HIGH_RISK.has(name) && <span className="plugin-risk">{t("plugin.highRisk")}</span>}
+      {capabilities.map((capability) => (
+        <li key={capability.name}>
+          {capability.text}
+          {capability.highRisk && <span className="plugin-risk">{t("plugin.highRisk")}</span>}
         </li>
       ))}
     </ul>
@@ -94,7 +70,7 @@ export function PluginConsent({
           version: node.version, size: new Intl.NumberFormat(undefined, { style: "unit", unit: "megabyte", maximumFractionDigits: 1 }).format(node.size / 1e6),
         })}</p>}
         {plugin.needsNode && node?.state === "unsupported" && <p>{t("plugin.node.unsupported")}</p>}
-        <CapabilityList capabilities={plugin.capabilities} />
+        <CapabilityList capabilities={plugin.capabilityInfo} />
         <p className="settings-hint">{t("plugin.enableHonest")}</p>
         <div className="dialog-actions">
           <button className="btn" onClick={() => onDone(false)}>

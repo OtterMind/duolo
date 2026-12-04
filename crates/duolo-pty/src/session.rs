@@ -1,6 +1,6 @@
 use std::io::{Read, Write};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
@@ -22,6 +22,8 @@ const DETECT_TAIL_LINES: usize = 14;
 const GRACE: Duration = Duration::from_millis(800);
 /// 强制结束后最长等多久。
 const STOP_TIMEOUT: Duration = Duration::from_secs(2);
+/// How much the writer thread writes at a time (see [`spawn_writer`]).
+const WRITE_CHUNK: usize = 4 * 1024;
 
 /// 不支持括号粘贴的 Agent，启动多久之后才当作准备好了。
 const PLAIN_READY_AFTER: Duration = Duration::from_secs(1);
@@ -139,6 +141,8 @@ pub struct Session {
     activity: Arc<Activity>,
     /// 要写给 Agent 的内容，由写线程写（见 [`spawn_writer`]）。
     writer: Sender<Vec<u8>>,
+    /// Set when stopping: the writer thread drops what it hasn't written yet.
+    stopping: Arc<AtomicBool>,
     master: Box<dyn MasterPty + Send>,
     /// 停止后为 None。
     child: Option<Box<dyn Child + Send + Sync>>,
@@ -212,7 +216,8 @@ impl Session {
         let reported = Arc::new(Mutex::new(None));
         let reader = pair.master.try_clone_reader().context("cannot read from the pseudo terminal")?;
         let writer = pair.master.take_writer().context("cannot write to the pseudo terminal")?;
-        let writer = spawn_writer(writer);
+        let stopping = Arc::new(AtomicBool::new(false));
+        let writer = spawn_writer(writer, Arc::clone(&stopping));
         spawn_reader(
             reader,
             writer.clone(),
@@ -229,6 +234,7 @@ impl Session {
             tap,
             activity,
             writer,
+            stopping,
             master: pair.master,
             child: Some(child),
             tree,
@@ -379,6 +385,7 @@ impl Session {
     /// 结束 Agent 和它启动的所有进程，等它们真的消失。会等一会儿，不要拿着锁调用。
     pub fn stop(&mut self) {
         let Some(mut child) = self.child.take() else { return };
+        self.stopping.store(true, Ordering::Relaxed);
         let members = self.tree.members();
         stop_process(child.as_mut(), &self.tree, members, self.exit.is_some());
         if let Ok(Some(status)) = child.try_wait() {
@@ -403,6 +410,7 @@ impl Drop for Session {
             return;
         }
         let Some(mut child) = self.child.take() else { return };
+        self.stopping.store(true, Ordering::Relaxed);
         let tree = std::mem::replace(&mut self.tree, ProcessTree::empty());
         thread::spawn(move || stop_process(child.as_mut(), &tree, tree.members(), false));
     }
@@ -444,14 +452,23 @@ fn process_tree(child: &(dyn Child + Send + Sync)) -> ProcessTree {
 }
 
 /// 写线程：Agent 不读输入时，往终端里写会一直阻塞（例如粘贴一大段文字）。写失败（Agent 退出了）时线程结束。
-fn spawn_writer(mut writer: Box<dyn Write + Send>) -> Sender<Vec<u8>> {
+///
+/// Writes in chunks and gives up the rest once `stopping` is set. A program in line mode that doesn't read its input
+/// makes the kernel echo a bell for every byte that no longer fits, holding the terminal for the whole write, and the
+/// program cannot exit until that write is done: seconds for a paste of megabytes.
+fn spawn_writer(mut writer: Box<dyn Write + Send>, stopping: Arc<AtomicBool>) -> Sender<Vec<u8>> {
     let (sender, receiver) = mpsc::channel::<Vec<u8>>();
     thread::Builder::new()
         .name("duolo-pty-writer".into())
         .spawn(move || {
             for bytes in receiver {
-                if writer.write_all(&bytes).and_then(|()| writer.flush()).is_err() {
-                    break;
+                for chunk in bytes.chunks(WRITE_CHUNK) {
+                    if stopping.load(Ordering::Relaxed) || writer.write_all(chunk).is_err() {
+                        return;
+                    }
+                }
+                if writer.flush().is_err() {
+                    return;
                 }
             }
         })
@@ -732,6 +749,20 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(1));
         s.stop();
         assert!(s.poll_exit().is_some());
+    }
+
+    /// A program in line mode that doesn't read its input: stopping it doesn't wait for a big paste to be written.
+    #[test]
+    #[cfg(unix)]
+    fn stop_drops_unwritten_input() {
+        let mut s = Session::spawn(spec("sleep", &["30"])).unwrap();
+        // Written whole, this holds up the exit for seconds even on an idle machine.
+        s.write(&vec![b'x'; 64 * 1024 * 1024]).unwrap();
+        thread::sleep(Duration::from_millis(100));
+        let started = Instant::now();
+        s.stop();
+        assert!(s.poll_exit().is_some());
+        assert!(started.elapsed() < Duration::from_secs(1), "took {:?}", started.elapsed());
     }
 
     #[test]

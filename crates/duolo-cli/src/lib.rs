@@ -935,7 +935,6 @@ fn run(cli: Cli) -> Result<()> {
 /// `duolo automation ...`。
 fn automation(paths: Paths, cwd: &Path, cmd: AutomationCmd) -> Result<()> {
     let mut engine = open_engine(paths)?;
-    engine.require_bundled_plugin(duolo_engine::automation::PLUGIN_ID)?;
     let when = |at: Option<u64>| at.map_or_else(|| t("automation.never"), duolo_engine::automation::local_time);
     match cmd {
         AutomationCmd::Ls => {

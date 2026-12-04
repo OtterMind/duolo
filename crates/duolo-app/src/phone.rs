@@ -161,7 +161,6 @@ impl AppHost {
             name: engine.agents().name(kind),
             color: engine.agents().get(kind).ok().and_then(|p| p.icon_color()).map(str::to_string),
         };
-        let automations_enabled = engine.bundled_enabled(duolo_engine::automation::PLUGIN_ID);
         let automations = snapshot.automations_project.clone();
         let mut projects = Vec::new();
         let mut tasks = Vec::new();
@@ -306,8 +305,8 @@ impl AppHost {
                 })
                 .collect(),
             dispatch_disabled: !engine.bundled_enabled(duolo_engine::dispatch::PLUGIN_ID),
-            automations_disabled: !automations_enabled,
-            automations: if automations_enabled { Self::automations_overview(engine) } else { Vec::new() },
+            automations_disabled: false,
+            automations: Self::automations_overview(engine),
             theme: crate::phone_theme::current(),
             reviews_disabled: !engine.bundled_enabled(duolo_engine::REVIEW_PLUGIN),
         }

@@ -732,11 +732,7 @@ pub fn snapshot(engine: &mut Engine, by_recent: bool) -> Snapshot {
     Snapshot {
         projects,
         projects_by_recent: by_recent,
-        automations: if engine.bundled_enabled(duolo_engine::automation::PLUGIN_ID) {
-            state.automations.iter().map(automation_view).collect()
-        } else {
-            Vec::new()
-        },
+        automations: state.automations.iter().map(automation_view).collect(),
         automations_project: state.automations_project.clone().map(|p| p.0),
         bot: state.bot.filter(|id| dispatch && state.task(*id).is_some()).map(|id| id.0),
         bot_project: state.bot_project.clone().map(|p| p.0),

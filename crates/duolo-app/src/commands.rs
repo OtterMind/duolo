@@ -703,8 +703,7 @@ pub async fn run_automation(app: AppHandle, id: u64) -> Res<Vec<u64>> {
 
 /// 时间表下一次的时间（Unix 秒），编辑时预览用；时间表不合法时报错。
 #[tauri::command]
-pub async fn preview_schedule(state: State<'_, AppState>, cron: String) -> Res<Option<u64>> {
-    state.engine().require_bundled_plugin(automation::PLUGIN_ID)?;
+pub async fn preview_schedule(cron: String) -> Res<Option<u64>> {
     automation::parse_cron(&cron)?;
     Ok(automation::next_run(&cron, duolo_core::text::now_secs()))
 }

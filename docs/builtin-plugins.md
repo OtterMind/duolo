@@ -105,7 +105,7 @@ pub trait HostApi: Send + Sync {
 | 3 | github-issues、voice | 中 | 已基本独立的 crate，改成只依赖 plugin-api |
 | 4 | terminal、changes、review | 中 | 前端改用 `ctx`；新增 `git:read`、`terminal/shell` |
 | 5 | usage-claude、usage-codex、account-switch | 中 | 宿主代读凭据（`credentials/read`）、`account/switch` |
-| 6 | automations | 大 | 数据迁移、改用 `schedule` + `execute` |
+| 6 | automations | 大 | 数据迁移、改用 `schedule` + `execute`（实际：放回内核，见文末） |
 | 7 | database | 大 | 连接管理整体移出内核、`db:query` |
 | 8 | dispatch（调度 bot） | 最大 | bot 任务、计划、`ApprovePlan`；需要先单独出一份设计 |
 
@@ -225,3 +225,18 @@ pub trait HostApi: Send + Sync {
 
 P0 计划的五步到这里做完了。名单里剩下的 35 条是 P1 的工作：定时任务、数据库、调度 bot（第 6–8 步），以及内核界面里
 按插件 id 挂面板、判断开关的地方。
+
+## 第 6 步实际做成的样子（定时任务）：放回内核
+
+和方案不同（已确认）：定时任务和任务模型绑得很深（任务上记着 `automation`、`State` 里存定义和执行记录，Agent 用
+`duolo automation` / `duolo report` 建定时任务、报告结果，结果汇总给调度 bot，还有自动归档、自动暂停、手机端），
+它是 Duolo 自己的功能，不是插件。第三方要做自己的定时功能，用现有的 `schedule` + `execute(CreateTask)`。
+
+- crate 从 `plugins/duolo.automations` 挪到 `crates/duolo-automations`，去掉了插件清单，插件页上不再出现。
+- 没有开关：侧边栏的闹钟、项目菜单、命令面板、命令行、手机端、给 Agent 和 bot 的说明都不再判断插件开没开。
+  不想用就不建，或者暂停已有的。
+- 以前在插件页关掉过 `duolo.automations` 的，第一次运行新版本时把已有的定时任务全部暂停（而不是突然又跑起来），
+  并从 `plugins.json` 里去掉这一项，只迁移一次（`automation::old_plugin_switch`，在 `Engine::open` 里）。
+- 发给手机的 `automations_disabled` 字段保留（只增不改），总是不发。
+- 界面：`AutomationsPage` 从 `app/src/plugins/automations/` 挪到 `app/src/components/`。
+- 边界名单少了 5 条（30 条）。

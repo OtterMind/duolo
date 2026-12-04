@@ -27,7 +27,7 @@ import { Empty } from "./components/Empty";
 import { TaskView } from "./components/TaskView";
 import { Confirm, type ConfirmSpec } from "./components/Confirm";
 import { HandoffDialog, type Handoff } from "./components/HandoffDialog";
-import { AutomationsPage } from "./plugins/automations/AutomationsPage";
+import { AutomationsPage } from "./components/AutomationsPage";
 import { Notice } from "./components/Notice";
 import { NewTaskPanel } from "./components/NewTaskPanel";
 import { PaneGrid } from "./components/PaneGrid";
@@ -104,7 +104,6 @@ export function App() {
   const adapterPackages = [...useBundledPlugins()].filter((id) => id.startsWith("duolo.agent-")).sort().join(",");
   const terminalEnabled = useBundledPlugin("duolo.terminal");
   const reviewEnabled = useBundledPlugin("duolo.review");
-  const automationsEnabled = useBundledPlugin("duolo.automations");
   const [reviewOpen, setReviewOpen] = useState<number | null>(null);
   /** 打开了「交给另一个 Agent」的任务。 */
   const [handoff, setHandoff] = useState<number | null>(null);
@@ -144,11 +143,7 @@ export function App() {
         ? [findTask(snap, zoom)].filter((p) => p != null)
         : grid.map((id) => findTask(snap, id)).filter((p) => p != null);
   const handoffTask = handoff != null ? (findTask(snap, handoff)?.task ?? null) : null;
-  useEffect(() => {
-    if (!automationsEnabled && view.kind === "automations") setView({ kind: "empty" });
-  }, [automationsEnabled, view.kind]);
   const openAutomations = (project: string | null) => {
-    if (!automationsEnabled) return;
     const v = viewRef.current;
     const near = v.kind === "task" ? (findTask(snapRef.current, v.task)?.project.id ?? null) : v.kind === "automations" ? v.near : null;
     setView({ kind: "automations", project, near });
@@ -712,7 +707,7 @@ export function App() {
     { id: "prev-task", label: t("menu.prevTask"), keys: "⌘⌥↑", run: run("prev-task") },
     { id: "settings", label: t("settings.title"), keys: "⌘,", run: run("settings") },
     { id: "next-task", label: t("menu.nextTask"), keys: "⌘⌥↓", run: run("next-task") },
-    ...(automationsEnabled ? [{ id: "automations", label: t("command.automations"), run: () => openAutomations(null) }] : []),
+    { id: "automations", label: t("command.automations"), run: () => openAutomations(null) },
     ...(current
       ? [
           {
@@ -921,7 +916,7 @@ export function App() {
               );
             }}
           />
-        ) : automationsEnabled && view.kind === "automations" && snap ? (
+        ) : view.kind === "automations" && snap ? (
           <AutomationsPage
             snap={snap}
             filter={view.project}

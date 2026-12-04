@@ -95,7 +95,6 @@ const ICON = { size: 14, strokeWidth: 1.75 } as const;
 
 export function Sidebar(props: Props) {
   const accountPlugins = useAccountPlugins();
-  const automationsEnabled = useBundledPlugin("duolo.automations");
   const { snap, view, onNewTask, onAddProject, onJumpToWaiting } = props;
   const t = useT();
   const [width, startResize] = useResizableWidth();
@@ -111,7 +110,7 @@ export function Sidebar(props: Props) {
   const projectEntries = (project: { id: string; name: string; root: string; tasks: Task[] }): MenuEntry[] => [
     { label: t("sidebar.newTaskIn", { project: project.name }), kbd: "⌘N", run: () => onNewTask(project.id) },
     ...(project.tasks.length >= 2 ? [{ label: t("sidebar.showProject"), run: () => props.onShowProject(project.id) }] : []),
-    ...(automationsEnabled ? [{ label: t("automation.menu"), run: () => props.onAutomations(project.id) }] : []),
+    { label: t("automation.menu"), run: () => props.onAutomations(project.id) },
     ...(databaseEnabled ? [{ label: t("db.title"), run: () => setDatabase({ project: project.id, task: null }) }] : []),
     { label: t("projectSetup.menu"), run: () => setSetupOf(project.id) },
     { label: t(isMac ? "task.reveal" : "task.openFolder"), run: () => void api.reveal(project.root) },
@@ -228,14 +227,14 @@ export function Sidebar(props: Props) {
           />
           {!query && <kbd>{kbd("⌘K")}</kbd>}
         </label>
-        {automationsEnabled && <button
+        <button
           className={`square-btn ${view.kind === "automations" ? "is-on" : ""}`}
           title={t("automation.title")}
           aria-pressed={view.kind === "automations"}
           onClick={() => props.onAutomations(null)}
         >
           <AlarmClock {...ICON} />
-        </button>}
+        </button>
         <button className="square-btn" title={t("sidebar.addProjectShortcut")} onClick={onAddProject}>
           <FolderPlus {...ICON} />
         </button>
@@ -303,7 +302,7 @@ export function Sidebar(props: Props) {
                   <span className="ellipsis">{project.name}</span>
                 </button>
                 {folded && project.tasks.length > 0 && <FoldedCounts tasks={project.tasks} />}
-                {automationsEnabled && automations(project.id) > 0 && (
+                {automations(project.id) > 0 && (
                   <button
                     className="icon-btn project-automations"
                     title={t("automation.ofProject", { count: automations(project.id) })}

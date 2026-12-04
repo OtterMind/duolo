@@ -22,11 +22,12 @@ use std::sync::{Mutex, MutexGuard};
 use anyhow::Result;
 use chrono::{DateTime, Local, TimeZone, Utc};
 use duolo_automations::{claim, next_in, Cron, Launch};
-pub use duolo_automations::{next_run, parse_cron, skip, CHECK_EVERY, PLUGIN_ID};
+pub use duolo_automations::{next_run, parse_cron, skip, CHECK_EVERY};
+use duolo_core::store::{load_json, save_json};
 use duolo_core::text::{derive_title, now_secs, truncate_chars};
 use duolo_core::{
-    t, tf, AgentKind, Automation, AutomationId, AutomationRun, Permission, ProjectId, RunOutcome, RunResult, RunStatus,
-    Settings, State, TaskId, UserError,
+    t, tf, AgentKind, Automation, AutomationId, AutomationRun, Paths, Permission, ProjectId, RunOutcome, RunResult,
+    RunStatus, Settings, State, Store, TaskId, UserError,
 };
 
 use crate::engine::{Engine, TaskOptions};
@@ -47,6 +48,8 @@ pub const FAILURES_TO_PAUSE: usize = 3;
 const REMIND_AFTER_SECS: u64 = 30 * 60;
 /// 没设置过时，结果正常又没改代码的任务过几天归档。
 const DEFAULT_ARCHIVE_DAYS: u32 = 3;
+/// The plugin automations used to be (see [`old_plugin_switch`]).
+const OLD_PLUGIN: &str = "duolo.automations";
 
 /// 新建、修改定时任务时填的内容。
 #[derive(Debug, Clone)]
@@ -97,9 +100,6 @@ fn lock(engine: &Mutex<Engine>) -> MutexGuard<'_, Engine> {
 pub fn run_due(engine: &Mutex<Engine>) -> Vec<TaskId> {
     let launches = {
         let mut engine = lock(engine);
-        if !engine.bundled_enabled(PLUGIN_ID) {
-            return Vec::new();
-        }
         let busy = engine.busy_automations();
         let now = now_secs();
         match engine.update(|state| Ok(claim(state, now, &Local, &busy))) {
@@ -175,9 +175,6 @@ fn quiet_tasks(state: &State, now: u64, days: u32) -> Vec<(TaskId, u64)> {
 pub fn archive_quiet(engine: &Mutex<Engine>) {
     let quiet: Vec<TaskId> = {
         let mut engine = lock(engine);
-        if !engine.bundled_enabled(PLUGIN_ID) {
-            return;
-        }
         let days = Settings::load(&engine.paths().settings_file())
             .unwrap_or_default()
             .automation_archive_days
@@ -197,9 +194,6 @@ pub fn archive_quiet(engine: &Mutex<Engine>) {
             .collect()
     };
     for task in quiet {
-        if !lock(engine).bundled_enabled(PLUGIN_ID) {
-            break;
-        }
         if let Err(err) = crate::ops::close_task(engine, task) {
             eprintln!("automation: cannot archive task {task}: {err:#}");
         }
@@ -209,7 +203,6 @@ pub fn archive_quiet(engine: &Mutex<Engine>) {
 /// 建任务、启动写代码的 Agent（第一次启动带着需求）；发进已有任务的，像用户发消息一样发过去
 /// （Agent 没在运行时接着上次的会话启动）。
 fn launch_one(engine: &Mutex<Engine>, launch: &Launch) -> Result<TaskId> {
-    lock(engine).require_bundled_plugin(PLUGIN_ID)?;
     let automation = &launch.automation;
     if let Some(task) = automation.task {
         // An existing task wasn't started with the automation's instructions, so the report request goes with
@@ -241,6 +234,29 @@ fn launch_one(engine: &Mutex<Engine>, launch: &Launch) -> Result<TaskId> {
     Ok(task)
 }
 
+/// Automations were a plugin once (`duolo.automations`); turning it off on the plugins page stopped them all.
+/// They are part of Duolo now and have no switch, so whoever turned the plugin off finds them paused rather
+/// than running again. `Some(off)` while `plugins.json` still has the plugin's entry; [`forget_old_plugin`]
+/// removes it once the state is saved, so this happens once.
+pub(crate) fn old_plugin_switch(paths: &Paths) -> Option<bool> {
+    let plugins: serde_json::Value = load_json(&paths.plugin_state_file()).ok()?;
+    let old = plugins.get("plugins")?.get(OLD_PLUGIN)?;
+    Some(old["enabled"] == serde_json::Value::Bool(false))
+}
+
+/// See [`old_plugin_switch`]. Other plugins' entries are kept.
+pub(crate) fn forget_old_plugin(paths: &Paths) -> Result<()> {
+    let file = paths.plugin_state_file();
+    let _lock = Store::new(&file).lock()?;
+    let mut plugins: serde_json::Value = load_json(&file)?;
+    if let Some(entries) = plugins.get_mut("plugins").and_then(serde_json::Value::as_object_mut) {
+        if entries.remove(OLD_PLUGIN).is_some() {
+            save_json(&file, &plugins)?;
+        }
+    }
+    Ok(())
+}
+
 impl Engine {
     /// 上一次建的任务（发进已有任务的：那个任务）还在干活（在跑、或在等用户回答）的定时任务。
     fn busy_automations(&mut self) -> Vec<AutomationId> {
@@ -258,7 +274,6 @@ impl Engine {
     /// 专门放"不针对哪个项目"的定时任务的项目：`~/DuoloProjects/Automations`，第一次用时新建。
     /// 它在侧边栏里和别的项目一样，这些定时任务建的任务都在这里，不混进用户的代码项目。
     pub fn automations_project(&mut self) -> Result<ProjectId> {
-        self.require_bundled_plugin(PLUGIN_ID)?;
         self.automations_project_in(&duolo_core::process::projects_dir())
     }
 
@@ -285,7 +300,6 @@ impl Engine {
 
     /// 检查填的内容，补上默认的名字，定下在哪个项目。
     pub(crate) fn check_draft(&mut self, draft: &AutomationDraft) -> Result<(String, Cron, ProjectId)> {
-        self.require_bundled_plugin(PLUGIN_ID)?;
         if let Some(agent) = &draft.agent {
             self.available_agent(agent)?;
         }
@@ -355,7 +369,6 @@ impl Engine {
 
     /// 删除定时任务。它建过的任务留着。
     pub fn remove_automation(&mut self, id: AutomationId) -> Result<()> {
-        self.require_bundled_plugin(PLUGIN_ID)?;
         self.update(|state| {
             state.automation(id).ok_or(UserError::AutomationNotFound)?;
             state.automations.retain(|a| a.id != id);
@@ -365,7 +378,6 @@ impl Engine {
 
     /// 暂停或恢复。恢复时从现在起算下一次，暂停期间的不补跑。
     pub fn set_automation_enabled(&mut self, id: AutomationId, enabled: bool) -> Result<()> {
-        self.require_bundled_plugin(PLUGIN_ID)?;
         let now = now_secs();
         self.update(|state| {
             let automation = state.automation_mut(id).ok_or(UserError::AutomationNotFound)?;
@@ -380,7 +392,6 @@ impl Engine {
 
     /// 要求立即运行一次，由桌面应用下一次检查时执行（桌面应用里点的会马上检查）。
     pub fn request_automation_run(&mut self, id: AutomationId) -> Result<()> {
-        self.require_bundled_plugin(PLUGIN_ID)?;
         self.update(|state| {
             state.automation_mut(id).ok_or(UserError::AutomationNotFound)?.run_requested = true;
             Ok(())
@@ -483,9 +494,6 @@ fn digest_lines(state: &State, since: u64) -> Vec<String> {
 /// 由它写成一段总结。这段时间没有执行的不打扰 bot。桌面应用检查定时任务时顺便调用。
 pub fn send_digest(engine: &Mutex<Engine>) {
     let mut engine = lock(engine);
-    if !engine.bundled_enabled(PLUGIN_ID) {
-        return;
-    }
     let hour = Settings::load(&engine.paths().settings_file())
         .unwrap_or_default()
         .automation_digest_hour
@@ -516,7 +524,6 @@ pub fn send_digest(engine: &Mutex<Engine>) {
 impl Engine {
     /// Agent 报告定时任务这次执行的结果（`duolo report`）。发现问题、没做成的马上告诉 bot。
     pub fn report_run(&mut self, task: TaskId, status: RunStatus, summary: &str) -> Result<AutomationId> {
-        self.require_bundled_plugin(PLUGIN_ID)?;
         let (run, name) = {
             let (run, _) = run_of(self.state(), task).ok_or(UserError::NotAutomationRun)?;
             let name = self.state().automation(run.automation).map(|a| a.name.clone()).unwrap_or_default();
@@ -539,9 +546,6 @@ impl Engine {
 
     /// 这个任务有没有在等结果的定时任务执行：还没有结果，或者 Duolo 替它记了"等你处理"（答完会接着做）。
     pub(crate) fn awaits_run_result(&self, task: TaskId) -> bool {
-        if !self.bundled_enabled(PLUGIN_ID) {
-            return false;
-        }
         run_of(self.state(), task).is_some_and(|(_, run)| match &run.result {
             None => true,
             Some(r) => !r.reported && r.status == RunStatus::Waiting,
@@ -552,7 +556,7 @@ impl Engine {
     /// 当总结。等你处理、出错的马上告诉 bot；做完的只进每天的汇总。
     pub(crate) fn follow_up_automations(&mut self) {
         let stopped = std::mem::take(&mut self.live.run_stops);
-        if stopped.is_empty() || !self.bundled_enabled(PLUGIN_ID) {
+        if stopped.is_empty() {
             return;
         }
         for (key, code) in stopped {
@@ -593,9 +597,6 @@ impl Engine {
 
     /// 等你处理超过 [`REMIND_AFTER_SECS`]、Agent 还停在那里的，再告诉 bot 一次（每次执行只提醒一次）。
     pub(crate) fn remind_waiting(&mut self) {
-        if !self.bundled_enabled(PLUGIN_ID) {
-            return;
-        }
         let now = now_secs();
         let due: Vec<(RunRef, TaskId, String, u64)> = self
             .state()
@@ -740,13 +741,6 @@ mod tests {
         assert!(run_due(&engine).is_empty(), "没到点");
 
         lock(&engine).request_automation_run(id).unwrap();
-        lock(&engine).set_bundled_plugins(|id| id != PLUGIN_ID);
-        let pending = lock(&engine).state().automation(id).unwrap().clone();
-        assert!(run_due(&engine).is_empty());
-        assert!(lock(&engine).request_automation_run(id).is_err());
-        assert!(lock(&engine).remove_automation(id).is_err());
-        assert_eq!(lock(&engine).state().automation(id), Some(&pending));
-        lock(&engine).set_bundled_plugins(|_| true);
         let started = run_due(&engine);
         assert_eq!(started.len(), 1);
         let (existing, in_task, tasks) = {
@@ -918,5 +912,42 @@ mod tests {
         engine.remove_project(&id).unwrap();
         assert_eq!(engine.automations_project_in(&parent).unwrap(), id, "文件夹还在，加回来");
         assert_eq!(engine.state().projects.len(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn turned_off_as_a_plugin_stays_paused_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        std::fs::create_dir(&home).unwrap();
+        let paths = duolo_core::Paths::at(&home);
+        let mut engine = Engine::open(paths.clone()).unwrap();
+        let project = engine.automations_project_in(&dir.path().join("DuoloProjects")).unwrap();
+        let draft = AutomationDraft {
+            name: String::new(),
+            project: Some(project),
+            task: None,
+            prompt: "Fix flaky tests".into(),
+            agent: None,
+            base: None,
+            cron: "0 9 * * *".into(),
+        };
+        let id = engine.add_automation(draft).unwrap();
+        drop(engine);
+
+        let plugins = r#"{"plugins": {"duolo.automations": {"enabled": false}, "acme.x": {"enabled": true}}}"#;
+        std::fs::write(paths.plugin_state_file(), plugins).unwrap();
+        let mut engine = Engine::open(paths.clone()).unwrap();
+        assert!(!engine.state().automation(id).unwrap().enabled, "paused like the plugin left them");
+        let left: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(paths.plugin_state_file()).unwrap()).unwrap();
+        assert!(left["plugins"].get(OLD_PLUGIN).is_none());
+        assert_eq!(left["plugins"]["acme.x"]["enabled"], true, "other plugins are kept");
+
+        // Resumed afterwards: the migration doesn't run again.
+        engine.set_automation_enabled(id, true).unwrap();
+        drop(engine);
+        let engine = Engine::open(paths).unwrap();
+        assert!(engine.state().automation(id).unwrap().enabled);
     }
 }

@@ -137,9 +137,6 @@ impl Engine {
     /// 记下 bot 提的方案，等你批准。检查每一项：接着做的任务要在，新建的要有项目，Agent 要认识。
     pub fn propose_plan(&mut self, draft: PlanDraft) -> Result<PlanId> {
         self.require_bundled_plugin(PLUGIN_ID)?;
-        if !draft.automations.is_empty() {
-            self.require_bundled_plugin(crate::automation::PLUGIN_ID)?;
-        }
         if draft.items.is_empty() && draft.automations.is_empty() {
             return Err(UserError::PlanItemIncomplete { item: 1 }.into());
         }
@@ -229,7 +226,6 @@ impl Engine {
     /// 把方案记成已批准或已取消；已经定过的报错（两个设备同时点了批准，只算一次）。
     fn decide_plan(&mut self, id: PlanId, status: PlanStatus) -> Result<Plan> {
         self.require_bundled_plugin(PLUGIN_ID)?;
-        let automations = self.bundled_enabled(crate::automation::PLUGIN_ID);
         let disabled: std::collections::HashMap<_, _> = self
             .agents()
             .iter()
@@ -242,9 +238,6 @@ impl Engine {
             let plan = state.plan_mut(id).ok_or(UserError::PlanNotFound { plan: id })?;
             if plan.status != PlanStatus::Proposed {
                 return Err(UserError::PlanDecided { plan: id }.into());
-            }
-            if status == PlanStatus::Approved && !automations && !plan.automations.is_empty() {
-                return Err(UserError::PluginUnavailable { plugin: crate::automation::PLUGIN_ID.into() }.into());
             }
             if status == PlanStatus::Approved {
                 let choices = plan
@@ -531,9 +524,8 @@ fn start_item(engine: &Mutex<Engine>, plan: PlanId, item: &PlanItem) -> Result<T
 }
 
 /// 给 bot 的职责说明，加在 Duolo 给每个写代码的 Agent 的说明后面。`language` 是界面语言的英文名。
-pub(crate) fn bot_instructions(language: &str, automations: bool) -> String {
-    let schedules = if automations {
-        "- Automations run a prompt on a schedule (5-field cron, the computer's local time), each time in a new task of a \
+pub(crate) fn bot_instructions(language: &str) -> String {
+    let schedules = "- Automations run a prompt on a schedule (5-field cron, the computer's local time), each time in a new task of a \
 project, or sent into one existing task. `duolo automation ls` lists them; `duolo automation show <id> --json` \
 shows one with its recent runs and their results. Pause, resume, run now and edit directly: `duolo automation \
 pause|resume|run <id>`, `duolo automation edit <id> [--cron ...] [--name ...] [--agent ...] [--prompt ...]`, then \
@@ -547,10 +539,7 @@ own: they run unattended.\n\
 and once a day as a digest of all runs. For a result, say what happened and what the user needs to do. For the \
 digest, write a short daily summary: what ran, what is fine (in one line), and what needs the user, with task \
 numbers; do not repeat every detail.\n\
-"
-    } else {
-        ""
-    };
+";
     format!(
         "You are the Duolo dispatch bot, the user's coordinator for coding work across all their projects. \
 You do not write code or edit files yourself: you plan, dispatch, follow up and archive, using the `duolo` command.\n\
@@ -778,12 +767,6 @@ mod tests {
         assert!(engine.state().automations.is_empty(), "批准前不建");
 
         let engine = Mutex::new(engine);
-        lock(&engine).set_bundled_plugins(|id| id != crate::automation::PLUGIN_ID);
-        let disabled = approve_plan(&engine, id).unwrap_err();
-        assert!(matches!(disabled.downcast_ref::<UserError>(), Some(UserError::PluginUnavailable { .. })));
-        assert_eq!(lock(&engine).state().plan(id).unwrap().status, PlanStatus::Proposed);
-        assert!(lock(&engine).state().automations.is_empty());
-        lock(&engine).set_bundled_plugins(|_| true);
         assert!(approve_plan(&engine, id).unwrap().is_empty(), "没有任务要建");
         let created = {
             let engine = lock(&engine);

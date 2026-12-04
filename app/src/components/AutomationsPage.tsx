@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { MessageSquare, Pencil, Play, Plus, Trash2 } from "lucide-react";
 
-import { useI18n } from "../../i18n";
-import type { AgentOption } from "../../lib/agents";
-import { api, type Automation, type AutomationRun, type Snapshot } from "../../lib/api";
-import { findTask, userProjects } from "../../lib/format";
+import { useI18n } from "../i18n";
+import type { AgentOption } from "../lib/agents";
+import { api, type Automation, type AutomationRun, type Snapshot } from "../lib/api";
+import { findTask, userProjects } from "../lib/format";
 import {
   describeSchedule,
   formatWhen,
@@ -14,8 +14,8 @@ import {
   toCron,
   weekdayName,
   type Preset,
-} from "../../lib/schedule";
-import { AgentIcon } from "../../components/AgentIcon";
+} from "../lib/schedule";
+import { AgentIcon } from "./AgentIcon";
 
 const ICON = { size: 14, strokeWidth: 1.75 };
 

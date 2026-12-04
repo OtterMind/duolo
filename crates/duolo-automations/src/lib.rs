@@ -1,12 +1,10 @@
-//! Local-time schedules, catch-up rules and run claims for the bundled Automations plugin.
+//! Local-time schedules, catch-up rules and run claims for automations.
 
 use chrono::{DateTime, Local, TimeZone, Utc};
 pub use croner::Cron;
 use duolo_core::{Automation, AutomationId, AutomationRun, RunOutcome, RunTrigger, State, UserError};
 use std::str::FromStr;
 use std::time::Duration;
-
-pub const PLUGIN_ID: &str = "duolo.automations";
 
 pub const CHECK_EVERY: Duration = Duration::from_secs(30);
 

@@ -297,6 +297,13 @@ impl Engine {
                 store.ensure_backup(&state);
                 live.log.prune(&state.tasks.iter().map(|t| t.id).collect::<Vec<_>>());
             }
+            if let Some(off) = crate::automation::old_plugin_switch(&paths) {
+                if off && state.automations.iter().any(|a| a.enabled) {
+                    state.automations.iter_mut().for_each(|a| a.enabled = false);
+                    store.save(&state)?;
+                }
+                crate::automation::forget_old_plugin(&paths)?;
+            }
             (state, store.stamp())
         };
         remove_leftovers(&paths.worktrees());
@@ -1455,27 +1462,20 @@ impl Engine {
     /// 写给模型看的，用英文。
     pub(crate) fn instructions(&self, task: TaskId) -> Option<String> {
         self.cli_dir.as_ref()?;
-        let automations = self.bundled_enabled(crate::automation::PLUGIN_ID);
         let mut instructions = format!("You are running inside Duolo, as task #{task}.");
-        if automations {
-            instructions.push_str(" When the user asks for a scheduled or recurring job, create a Duolo automation: \
+        instructions.push_str(" When the user asks for a scheduled or recurring job, create a Duolo automation: \
                 `duolo automation add --cron \"<5-field cron, local time>\" \"<what to do each time>\"` starts a new task in \
                 this project on each run; add `--here` to send it into this task or `--no-project` for a job outside \
                 a project. Manage automations with `duolo automation ls|run|pause|resume|rm <id>`. They run while \
                 the Duolo app is open. See `duolo automation add --help`.");
-        }
         if self.bundled_enabled(duolo_core::database::PLUGIN_ID) {
             instructions.push_str(" For database access use `duolo db list` and `duolo db --help`. Only connections granted to this task are available.");
         }
         if self.state.bot == Some(task) && self.bundled_enabled(crate::dispatch::PLUGIN_ID) {
             instructions.push_str("\n\n");
-            instructions.push_str(&crate::dispatch::bot_instructions(&self.reply_language, automations));
-        } else if let Some(a) = self
-            .state
-            .task(task)
-            .and_then(|t| t.automation)
-            .and_then(|id| self.state.automation(id))
-            .filter(|_| automations)
+            instructions.push_str(&crate::dispatch::bot_instructions(&self.reply_language));
+        } else if let Some(a) =
+            self.state.task(task).and_then(|t| t.automation).and_then(|id| self.state.automation(id))
         {
             instructions.push_str("\n\n");
             instructions.push_str(&crate::automation::report_instructions(&a.name, &self.reply_language));

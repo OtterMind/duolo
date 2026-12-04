@@ -966,6 +966,7 @@ function QueryPane({
   const [openTable, setOpenTable] = useState<string | null>(null);
   const [columns, setColumns] = useState<Record<string, [string, string][] | undefined>>({});
   const editor = useRef<HTMLTextAreaElement>(null);
+  const colors = useRef<HTMLPreElement>(null);
   const loaded = useRef(false);
 
   useEffect(() => {
@@ -1077,11 +1078,20 @@ function QueryPane({
         </div>
       </aside>
       <section className="db-editor">
+        <div className="db-sql-box">
+        <pre className="db-sql db-sql-colors" aria-hidden="true" ref={colors}>
+          {highlight(sql)}
+          {"\n"}
+        </pre>
         <textarea
           ref={editor}
           aria-label="SQL"
-          className="db-sql"
+          className="db-sql db-sql-input"
           spellCheck={false}
+          onScroll={(e) => {
+            // The colored copy underneath follows the text box.
+            colors.current?.scrollTo(e.currentTarget.scrollLeft, e.currentTarget.scrollTop);
+          }}
           placeholder={t("db.sqlPlaceholder", { keys: kbd("⌘↵") })}
           value={sql}
           onChange={(e) => setSql(e.target.value)}
@@ -1097,6 +1107,7 @@ function QueryPane({
             }
           }}
         />
+        </div>
         <div className="db-actions">
           <button className="btn primary" disabled={busy || !sql.trim()} onClick={() => void run("query", statement())}>
             <Play size={12} strokeWidth={2} />
@@ -1143,6 +1154,37 @@ function QueryPane({
       </section>
     </div>
   );
+}
+
+const KEYWORDS = new Set(
+  (
+    "select from where and or not in is null as order by group having limit offset insert into values update set " +
+    "delete create table alter drop index view join left right inner outer full cross on using distinct union all " +
+    "case when then else end asc desc between like ilike exists with returning primary key foreign references " +
+    "default true false interval begin commit rollback explain analyze show describe pragma add column constraint " +
+    "unique check cascade if replace truncate grant revoke"
+  ).split(" "),
+);
+
+/** SQL colored for the copy under the editor: keywords, strings, numbers and comments. Quoted names stay plain. */
+function highlight(sql: string) {
+  const parts: React.ReactNode[] = [];
+  const token = /(--[^\n]*|\/\*[\s\S]*?(?:\*\/|$))|('(?:[^']|'')*'?)|("(?:[^"]|"")*"?|`[^`]*`?)|(\b\d+(?:\.\d+)?\b)|(\b[A-Za-z_]+\b)/g;
+  let at = 0;
+  for (const m of sql.matchAll(token)) {
+    const [text, comment, string, , number, word] = m;
+    const kind = comment ? "cmt" : string ? "str" : number ? "num" : word && KEYWORDS.has(word.toLowerCase()) ? "kw" : null;
+    if (!kind) continue;
+    if (m.index > at) parts.push(sql.slice(at, m.index));
+    parts.push(
+      <span key={m.index} className={`db-tok-${kind}`}>
+        {text}
+      </span>,
+    );
+    at = m.index + text.length;
+  }
+  parts.push(sql.slice(at));
+  return parts;
 }
 
 /** 查询结果：表头固定，带行号，NULL 单独标出，长内容截断（悬停看全文）。 */

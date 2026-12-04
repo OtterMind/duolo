@@ -633,6 +633,7 @@
   "account.count": "Аккаунтов: {count} · доступно: {available}",
   "account.column": "Аккаунт",
   "account.use": "Использовать этот аккаунт",
+  "account.restoresIn": "Снова доступно через {duration}",
   "account.intro": "Аккаунты, через которые агенты входят к своим ИИ-провайдерам. Подписка и лимиты использования относятся к этим аккаунтам. Самому Duolo аккаунт не нужен.",
   "account.sourceDuolo": "Вход через Duolo",
   "account.sourceApp": "Из {app}",

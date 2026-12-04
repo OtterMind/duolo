@@ -633,6 +633,7 @@
   "account.count": "{count} account · {available} disponibili",
   "account.column": "Account",
   "account.use": "Usa questo account",
+  "account.restoresIn": "Di nuovo disponibile tra {duration}",
   "account.intro": "Gli account con cui i tuoi agenti accedono ai fornitori di IA. Abbonamento e limiti di utilizzo appartengono a questi account. Duolo non richiede un account.",
   "account.sourceDuolo": "Accesso da Duolo",
   "account.sourceApp": "Da {app}",

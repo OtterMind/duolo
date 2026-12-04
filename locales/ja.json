@@ -633,6 +633,7 @@
   "account.count": "アカウント {count} 件 · 利用可能 {available} 件",
   "account.column": "アカウント",
   "account.use": "このアカウントを使う",
+  "account.restoresIn": "{duration}後に回復",
   "account.intro": "Agent が AI サービスにサインインするためのアカウントです。プランと利用上限はこれらのアカウントに属します。Duolo 自体にアカウントは不要です。",
   "account.sourceDuolo": "Duolo でサインイン",
   "account.sourceApp": "{app} から",

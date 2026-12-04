@@ -633,6 +633,7 @@
   "account.count": "{count} accounts · {available} available",
   "account.column": "Account",
   "account.use": "Use this account",
+  "account.restoresIn": "Available again in {duration}",
   "account.intro": "The accounts your agents use to sign in to their AI providers. Your plan and usage limits belong to these accounts. Duolo itself doesn't need an account.",
   "account.sourceDuolo": "Signed in via Duolo",
   "account.sourceApp": "From {app}",

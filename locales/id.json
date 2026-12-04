@@ -633,6 +633,7 @@
   "account.count": "{count} akun · {available} tersedia",
   "account.column": "Akun",
   "account.use": "Pakai akun ini",
+  "account.restoresIn": "Tersedia lagi dalam {duration}",
   "account.intro": "Akun yang dipakai agen untuk masuk ke penyedia AI. Paket dan batas penggunaan Anda milik akun-akun ini. Duolo sendiri tidak memerlukan akun.",
   "account.sourceDuolo": "Masuk lewat Duolo",
   "account.sourceApp": "Dari {app}",

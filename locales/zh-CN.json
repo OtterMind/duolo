@@ -633,6 +633,7 @@
   "account.count": "{count} 个账号 · {available} 个可用",
   "account.column": "账号",
   "account.use": "用这个账号",
+  "account.restoresIn": "{duration}后恢复",
   "account.intro": "Agent 登录 AI 服务商用的账号，订阅和额度都属于这些账号。Duolo 本身不需要账号。",
   "account.sourceDuolo": "在 Duolo 里登录",
   "account.sourceApp": "来自 {app}",

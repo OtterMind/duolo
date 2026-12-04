@@ -1139,7 +1139,11 @@ body.is-resizing * {
   white-space: nowrap;
 }
 .account-row.is-out .account-name {
-  color: var(--muted);
+  color: var(--dim);
+}
+.account-row.is-out .account-meta,
+.account-row.is-out .account-cell:not(.usage-critical) {
+  opacity: 0.6;
 }
 .account-tag {
   flex: none;
@@ -4313,8 +4317,18 @@ body.is-dragging-pane * {
 .db-columns-list > span { display: flex; gap: 8px; font: 11.5px/20px var(--mono); color: var(--text-soft); overflow: hidden; white-space: nowrap; }
 .db-columns-list .dim { color: var(--dim); }
 .db-editor { display: flex; flex-direction: column; gap: 10px; flex: 1; min-width: 0; min-height: 0; padding: 12px 16px 14px; }
-.db-sql { width: 100%; min-height: 110px; max-height: 40%; flex: none; resize: vertical; box-sizing: border-box; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--line-strong); background: var(--bg); color: var(--text); font: 12.5px/1.6 var(--mono); outline: none; }
-.db-sql:focus { border-color: var(--focus); }
+/* The editor is a plain text box over a colored copy of its text: same box, font and wrapping, so they line up. */
+.db-sql-box { position: relative; flex: none; display: flex; }
+.db-sql { width: 100%; box-sizing: border-box; margin: 0; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--line-strong); font: 12.5px/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: break-word; tab-size: 4; scrollbar-gutter: stable; }
+.db-sql-colors { position: absolute; inset: 0; overflow: hidden; background: var(--bg); color: var(--text); pointer-events: none; }
+.db-sql-input { position: relative; min-height: 110px; max-height: 40vh; resize: vertical; overflow: auto; background: transparent; color: transparent; caret-color: var(--text); outline: none; }
+.db-sql-input::placeholder { color: var(--placeholder); }
+.db-sql-input::selection { color: transparent; background: var(--selection); }
+.db-sql-input:focus { border-color: var(--focus); }
+.db-tok-kw { color: var(--review-soft); }
+.db-tok-str { color: var(--ins); }
+.db-tok-num { color: var(--code); }
+.db-tok-cmt { color: var(--dim); font-style: italic; }
 .db-write-btn { color: var(--need-text); border-color: rgba(var(--need-rgb), 0.35); }
 .db-grid { flex: 1; min-height: 80px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
 .db-grid table { border-collapse: separate; border-spacing: 0; min-width: 100%; font: 12px/1.5 var(--mono); }

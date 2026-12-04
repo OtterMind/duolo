@@ -3,7 +3,7 @@ import { LogIn, MoreHorizontal, Plus, TriangleAlert } from "lucide-react";
 
 import { useI18n, useT } from "../i18n";
 import { api, type AccountUsage, type AgentAccount, type UsageWindow } from "../lib/api";
-import { clock, day, extraText, resetCaption, windowName } from "../lib/usage";
+import { clock, day, duration, extraText, resetCaption, windowName } from "../lib/usage";
 import { allPlugins } from "../lib/plugins";
 import { onSetupReady, requestSetup } from "../lib/setup";
 import { AgentIcon } from "./AgentIcon";
@@ -204,7 +204,11 @@ function AgentAccounts({ agent, name, onError }: { agent: string; name: string; 
 function WindowCell({ window: w }: { window: UsageWindow | undefined }) {
   const { t, locale } = useI18n();
   if (!w) return <span className="account-cell meta">—</span>;
-  const caption = resetCaption(t, w);
+  // Used up: when it can be used again, rather than when the count starts over.
+  const caption =
+    w.percent >= 100 && w.resetsAt != null
+      ? t("account.restoresIn", { duration: duration(t, w.resetsAt - Date.now() / 1000) })
+      : resetCaption(t, w);
   return (
     <span
       className={`account-cell usage-${w.level}`}

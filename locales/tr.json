@@ -633,6 +633,7 @@
   "account.count": "{count} hesap · {available} kullanılabilir",
   "account.column": "Hesap",
   "account.use": "Bu hesabı kullan",
+  "account.restoresIn": "{duration} sonra yeniden kullanılabilir",
   "account.intro": "Ajanlarınızın yapay zekâ sağlayıcılarına giriş yaptığı hesaplar. Planınız ve kullanım sınırlarınız bu hesaplara aittir. Duolo'nun kendisi hesap gerektirmez.",
   "account.sourceDuolo": "Duolo ile giriş yapıldı",
   "account.sourceApp": "{app} kaynaklı",

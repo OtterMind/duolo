@@ -23,6 +23,8 @@ review 发现现在做到的只是"编译进来、带开关的功能模块"：
 3. 内置插件 crate **只依赖** `duolo-plugin-api`（以及 `duolo-core` 里纯数据、纯工具的部分，如 `text`、`i18n`），
    不依赖 engine、app、plugin-host。
 4. `app/src/plugins/**` **不 import** `lib/api.ts` 和 `components/` 下的业务组件，只用注入进来的插件上下文和公共 UI 组件库。
+   （后来收紧成白名单：除了只导入类型和自己目录里的文件，只能 import `PUBLIC_UI` 里的公共模块和几个包；
+   也不能自己构造别的插件的上下文。见 `boundary.rs`，往白名单里加模块要过 review。）
 5. 停用任意一个内置插件，对应功能整体消失，其余功能不受影响；这条用一组"逐个停用"的集成测试覆盖。
 
 ## 技术方案

@@ -3,7 +3,9 @@
 //! 1. kernel crates don't depend on plugin crates, and don't compile files from `plugins/` with `#[path]`;
 //! 2. kernel code doesn't name built-in plugins (`"duolo.<id>"`) or ask whether one is on;
 //! 3. plugin crates depend only on `duolo-plugin-api` and `duolo-core`;
-//! 4. the UI of built-in plugins (`app/src/plugins/`) doesn't import `lib/api` or the app's components.
+//! 4. the UI of built-in plugins (`app/src/plugins/`) imports only the public UI modules ([`PUBLIC_UI`]) and a few
+//!    packages ([`UI_PACKAGES`]): what it does goes through the context Duolo hands it, never `lib/api`, the
+//!    app's components, or another plugin's context. Type-only imports are fine.
 //!
 //! What breaks these rules today is listed in `boundary-allowlist.txt`. The list may only shrink: a new
 //! violation fails, and so does a fixed one that is still listed (remove its line). To see the current list,
@@ -98,6 +100,34 @@ fn kernel_line(line: &str, ids: &[String]) -> Vec<(&'static str, String)> {
     found
 }
 
+/// What the UI of built-in plugins may import from the app (paths under `app/src`, without extension): modules
+/// that show things and call nothing in the backend on a plugin's behalf. Adding one is a review point.
+const PUBLIC_UI: &[&str] = &["ui", "i18n", "lib/format", "lib/platform", "lib/modal", "lib/shellPanel"];
+
+/// The packages it may import.
+const UI_PACKAGES: &[&str] = &["react", "react-dom", "lucide-react", "@tauri-apps/plugin-dialog"];
+
+/// What a value import (`from`) in `file` (a path under `app/src/plugins`, like `plugins/x/Panel.tsx`) reaches
+/// that the UI of built-in plugins may not; `None` when it is allowed.
+fn plugin_ui_import(file: &str, from: &str) -> Option<String> {
+    if !from.starts_with('.') {
+        return (!UI_PACKAGES.contains(&from)).then(|| from.to_string());
+    }
+    let mut parts: Vec<&str> = file.split('/').collect();
+    parts.pop();
+    for part in from.split('/') {
+        match part {
+            "." => {}
+            ".." => {
+                parts.pop();
+            }
+            part => parts.push(part),
+        }
+    }
+    let target = parts.join("/");
+    (!target.starts_with("plugins/") && !PUBLIC_UI.contains(&target.as_str())).then_some(target)
+}
+
 /// The plugin UI a line of Duolo's own UI imports, other than through `plugins/views`.
 fn app_imports_plugin_ui(line: &str) -> Option<&str> {
     let from = line.rsplit("from ").next().filter(|_| line.contains(" from \""))?;
@@ -188,8 +218,9 @@ fn violations() -> BTreeMap<String, usize> {
             else {
                 continue;
             };
-            if !type_only && (from.ends_with("lib/api") || from.contains("/components/") || from.ends_with("/App")) {
-                add("plugin-ui-imports-app", &rel, from);
+            let under_src = rel.strip_prefix("app/src/").unwrap_or(&rel);
+            if let Some(target) = plugin_ui_import(under_src, from).filter(|_| !type_only) {
+                add("plugin-ui-imports-app", &rel, &target);
             }
         }
     }
@@ -294,4 +325,13 @@ fn the_checks_see_violations() {
     assert_eq!(app_imports_plugin_ui("import { X } from \"../plugins/views\";"), None);
     assert_eq!(app_asks_if_plugin_on("  const on = useBundledPlugin(\"duolo.naming\");"), Some("duolo.naming"));
     assert_eq!(app_asks_if_plugin_on("  const on = useNative(\"naming_providers\", \"branch_names\");"), None);
+    let ui = |from: &str| plugin_ui_import("plugins/database/DatabaseDialog.tsx", from);
+    assert_eq!(ui("../../lib/api"), Some("lib/api".into()));
+    assert_eq!(ui("../../lib/pluginContext"), Some("lib/pluginContext".into()), "another plugin's context");
+    assert_eq!(ui("../../components/AgentTerminal"), Some("components/AgentTerminal".into()));
+    assert_eq!(ui("@tauri-apps/api/core"), Some("@tauri-apps/api/core".into()));
+    assert_eq!(ui("./api"), None, "its own files");
+    assert_eq!(ui("../../ui"), None);
+    assert_eq!(ui("../../i18n"), None);
+    assert_eq!(ui("react"), None);
 }

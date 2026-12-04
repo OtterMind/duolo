@@ -1,9 +1,9 @@
 import { GripHorizontal, PanelsTopLeft, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { useT } from "../../i18n";
-import { usePluginWidgets } from "../../lib/bundledPlugins";
-import { WidgetContent } from "./Content";
+import { useT } from "../i18n";
+import { usePluginWidgets } from "../lib/bundledPlugins";
+import { WidgetContent } from "./WidgetContent";
 
 type Point = { x: number; y: number };
 const positionKey = "duolo.widgetPosition";

@@ -1,4 +1,4 @@
-import type { PluginWidget } from "../../lib/api";
+import type { PluginWidget } from "../lib/api";
 
 export function WidgetContent({ widget }: { widget: PluginWidget }) {
   return <div className="widget-blocks">{widget.blocks.map((b, i) => {

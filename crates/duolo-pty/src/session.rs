@@ -717,7 +717,14 @@ mod tests {
 
     #[test]
     fn writing_never_blocks() {
-        // 一直不读输入的 Agent：粘贴很长的文字也要马上返回。
+        // An agent that never reads its input: pasting a long text still returns at once.
+        // Raw mode like real agents: in line mode the kernel echoes a bell for every byte that no longer fits, holding
+        // the terminal while it does, and on a busy machine the agent cannot exit for seconds after `stop`.
+        #[cfg(unix)]
+        let mut s = Session::spawn(spec("sh", &["-c", "stty raw -echo; printf ready; exec sleep 30"])).unwrap();
+        #[cfg(unix)]
+        wait_until(|| s.with_screen(|scr| scr.contents().contains("ready")));
+        #[cfg(windows)]
         let mut s = Session::spawn(spec("sleep", &["30"])).unwrap();
         let started = Instant::now();
         s.paste(&"x".repeat(4 * 1024 * 1024)).unwrap();

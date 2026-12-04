@@ -12,7 +12,7 @@ function memory() {
 const theme = (id: string, base: "light" | "dark", bg: string): ThemeView =>
   ({ id, label: id, plugin: id.split("/")[0], base, vars: { bg }, wallpaper: null });
 const appearance: Appearance = {
-  themes: [theme(DEFAULT_DARK, "dark", "#161616"), theme(DEFAULT_LIGHT, "light", "#ffffff"), theme("acme.sakura/sakura", "light", "#fff5f7")],
+  themes: [theme(DEFAULT_DARK, "dark", "night"), theme(DEFAULT_LIGHT, "light", "day"), theme("acme.sakura/sakura", "light", "pink")],
   theme: "auto", themeLight: "acme.sakura/sakura", themeDark: DEFAULT_DARK,
   problems: [], pluginsDir: "", sounds: [], soundVolume: 100, soundMuted: false,
 };
@@ -21,14 +21,14 @@ describe("theme cache", () => {
   it("remembers the theme for each system mode", () => {
     const store = memory();
     writeThemeCache(appearance, store);
-    expect(readThemeCache(false, store)).toEqual({ vars: { bg: "#fff5f7" }, base: "light" });
-    expect(readThemeCache(true, store)).toEqual({ vars: { bg: "#161616" }, base: "dark" });
+    expect(readThemeCache(false, store)).toEqual({ vars: { bg: "pink" }, base: "light" });
+    expect(readThemeCache(true, store)).toEqual({ vars: { bg: "night" }, base: "dark" });
   });
 
   it("uses one theme for both modes when the user fixed it", () => {
     const store = memory();
     writeThemeCache({ ...appearance, theme: "acme.sakura/sakura" }, store);
-    expect(readThemeCache(true, store)?.vars.bg).toBe("#fff5f7");
+    expect(readThemeCache(true, store)?.vars.bg).toBe("pink");
   });
 
   it("starts with the defaults when there is nothing usable", () => {

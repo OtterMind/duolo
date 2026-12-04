@@ -2,6 +2,8 @@
 
 - 架构和依赖方向见 docs/architecture.md：`core` 不依赖任何 crate，`engine` 不依赖 UI。
 - 新功能先想清楚放在哪一层；和进程、终端相关的放 `duolo-pty`，和任务生命周期相关的放 `duolo-engine`。
+- **内核不认识内置插件**：内核代码不依赖 `plugins/` 下的 crate、不写插件 id、不判断某个插件开没开；内置插件只通过
+  `duolo-plugin-api` 和内核打交道，见 docs/builtin-plugins.md。`duolo-plugin-host/tests/boundary-allowlist.txt` 只许减不许增。
 - **不写死任何 Agent 产品**：按 Agent 区分的事写进插件的声明（`crates/duolo-agent/agents/<id>/`），见 docs/agents.md。
   不靠认画面上的字：状态用 Agent 自己报告的、对话框提前避免，原则见 docs/agent-compat.md。
   替用户给 Agent 发消息用 `Engine::submit`，不直接粘贴加回车（会替用户选对话框里的选项）。

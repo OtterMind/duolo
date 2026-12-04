@@ -1,0 +1,225 @@
+//! The boundary between Duolo's kernel and its built-in plugins (docs/builtin-plugins.md, "Rules"):
+//!
+//! 1. kernel crates don't depend on plugin crates, and don't compile files from `plugins/` with `#[path]`;
+//! 2. kernel code doesn't name built-in plugins (`"duolo.<id>"`) or ask whether one is on;
+//! 3. plugin crates depend only on `duolo-plugin-api` and `duolo-core`;
+//! 4. the UI of built-in plugins (`app/src/plugins/`) doesn't import `lib/api` or the app's components.
+//!
+//! What breaks these rules today is listed in `boundary-allowlist.txt`. The list may only shrink: a new
+//! violation fails, and so does a fixed one that is still listed (remove its line). To see the current list,
+//! run with `DUOLO_BOUNDARY_WRITE=1`, which rewrites the file; only commit that when it lost lines.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+fn repo() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap()
+}
+
+fn read(path: &Path) -> String {
+    std::fs::read_to_string(path).unwrap_or_default()
+}
+
+fn files(dir: &Path, ext: &[&str], out: &mut Vec<PathBuf>) {
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if path.is_dir() {
+            if !matches!(name.as_str(), "target" | "node_modules" | "tests" | "fixtures" | "dist") {
+                files(&path, ext, out);
+            }
+        } else if ext.iter().any(|e| name.ends_with(e)) {
+            out.push(path);
+        }
+    }
+}
+
+fn relative(path: &Path) -> String {
+    path.strip_prefix(repo()).unwrap_or(path).to_string_lossy().replace('\\', "/")
+}
+
+/// The code of a Rust file without its test module (tests may name anything).
+fn without_tests(text: &str) -> &str {
+    text.find("#[cfg(test)]").map_or(text, |i| &text[..i])
+}
+
+/// `name = "…"` of each plugin crate.
+fn plugin_crates(root: &Path) -> Vec<String> {
+    let mut names = Vec::new();
+    for entry in std::fs::read_dir(root.join("plugins")).into_iter().flatten().flatten() {
+        let toml = read(&entry.path().join("Cargo.toml"));
+        if let Some(name) = toml.lines().find_map(|l| l.strip_prefix("name = \"")?.strip_suffix('"')) {
+            names.push(name.to_string());
+        }
+    }
+    names
+}
+
+/// `duolo-*` dependencies of a Cargo.toml.
+fn duolo_dependencies(toml: &str) -> Vec<String> {
+    toml.lines()
+        .filter_map(|l| {
+            let name = l.split(['.', ' ', '=']).next()?.trim();
+            name.starts_with("duolo-").then(|| name.to_string())
+        })
+        .collect()
+}
+
+/// Plugin ids written in kernel code are data only for these: the default themes.
+const DATA_IDS: &[&str] = &["duolo.theme-dark", "duolo.theme-light"];
+
+/// Every violation, as `rule  file  detail` → how many times.
+fn violations() -> BTreeMap<String, usize> {
+    let root = repo();
+    let mut found: BTreeMap<String, usize> = BTreeMap::new();
+    let mut add =
+        |rule: &str, file: &str, detail: &str| *found.entry(format!("{rule}  {file}  {detail}")).or_default() += 1;
+    let plugins = plugin_crates(&root);
+    let ids: Vec<String> = std::fs::read_dir(root.join("plugins"))
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.starts_with("duolo.") && !DATA_IDS.contains(&name.as_str()))
+        .collect();
+
+    // 1 and 2: the kernel crates.
+    for entry in std::fs::read_dir(root.join("crates")).unwrap().flatten() {
+        let krate = entry.path();
+        let toml_path = krate.join("Cargo.toml");
+        for dep in duolo_dependencies(&read(&toml_path)) {
+            if plugins.contains(&dep) {
+                add("depends-on-plugin", &relative(&toml_path), &dep);
+            }
+        }
+        let mut sources = Vec::new();
+        files(&krate.join("src"), &[".rs"], &mut sources);
+        for file in sources {
+            let rel = relative(&file);
+            // The list of built-in manifests is how the host finds them: that is its job.
+            if rel == "crates/duolo-plugin-host/src/registry.rs" {
+                continue;
+            }
+            let text = read(&file);
+            let code = without_tests(&text);
+            for line in code.lines() {
+                if let Some(target) = line.trim().strip_prefix("#[path = \"").and_then(|t| t.split("plugins/").nth(1)) {
+                    add("path-into-plugins", &rel, target.trim_end_matches("\"]"));
+                }
+                for (i, _) in line.match_indices("\"duolo.") {
+                    let id: String = line[i + 1..]
+                        .chars()
+                        .take_while(|c| c.is_ascii_alphanumeric() || *c == '.' || *c == '-')
+                        .collect();
+                    if ids.contains(&id) {
+                        add("names-plugin", &rel, &id);
+                    }
+                }
+                for gate in ["bundled_enabled(", "require_bundled_plugin("] {
+                    if line.contains(gate)
+                        && !line.trim_start().starts_with("pub fn")
+                        && !line.trim_start().starts_with("fn ")
+                    {
+                        add("asks-if-plugin-on", &rel, gate.trim_end_matches('('));
+                    }
+                }
+            }
+        }
+    }
+
+    // 3: the plugin crates.
+    for entry in std::fs::read_dir(root.join("plugins")).unwrap().flatten() {
+        let toml_path = entry.path().join("Cargo.toml");
+        for dep in duolo_dependencies(&read(&toml_path)) {
+            if dep != "duolo-plugin-api" && dep != "duolo-core" && !plugins.contains(&dep) {
+                add("plugin-depends-on-kernel", &relative(&toml_path), &dep);
+            }
+        }
+    }
+
+    // 4: the UI of built-in plugins.
+    let mut ui = Vec::new();
+    files(&root.join("app/src/plugins"), &[".ts", ".tsx"], &mut ui);
+    for file in ui {
+        let rel = relative(&file);
+        // `from "…"` ends every import, also one spread over several lines.
+        for line in read(&file).lines().filter(|l| l.contains(" from \"") || l.trim_start().starts_with("} from \"")) {
+            let Some(from) = line.rsplit("from ").next().map(|f| f.trim().trim_end_matches(';').trim_matches('"'))
+            else {
+                continue;
+            };
+            if from.ends_with("lib/api") || from.contains("/components/") || from.ends_with("/App") {
+                add("plugin-ui-imports-app", &rel, from);
+            }
+        }
+    }
+    found
+}
+
+fn allowlist_path() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/boundary-allowlist.txt")
+}
+
+fn format(found: &BTreeMap<String, usize>) -> String {
+    let mut out = String::from(
+        "# Boundary violations between Duolo's kernel and its built-in plugins that still exist\n\
+         # (docs/builtin-plugins.md). This list may only shrink; see tests/boundary.rs.\n",
+    );
+    for (line, n) in found {
+        out.push_str(&format!("{line}  x{n}\n"));
+    }
+    out
+}
+
+fn parse(text: &str) -> BTreeMap<String, usize> {
+    text.lines()
+        .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
+        .filter_map(|l| {
+            let (line, n) = l.rsplit_once("  x")?;
+            Some((line.to_string(), n.trim().parse().ok()?))
+        })
+        .collect()
+}
+
+#[test]
+fn the_kernel_and_built_in_plugins_keep_to_their_boundary() {
+    let found = violations();
+    if std::env::var_os("DUOLO_BOUNDARY_WRITE").is_some() {
+        std::fs::write(allowlist_path(), format(&found)).unwrap();
+        return;
+    }
+    let allowed = parse(&read(&allowlist_path()));
+    let mut problems = Vec::new();
+    for (line, n) in &found {
+        match allowed.get(line) {
+            None => problems.push(format!("new: {line} (x{n})")),
+            Some(max) if n > max => problems.push(format!("more than allowed ({n} > {max}): {line}")),
+            Some(_) => {}
+        }
+    }
+    for (line, max) in &allowed {
+        match found.get(line) {
+            None => problems.push(format!("fixed, remove it from the allowlist: {line}")),
+            Some(n) if n < max => problems.push(format!("fewer now ({n} < {max}), lower it in the allowlist: {line}")),
+            Some(_) => {}
+        }
+    }
+    assert!(problems.is_empty(), "boundary between the kernel and built-in plugins:\n{}", problems.join("\n"));
+}
+
+/// The checks themselves must find what they look for.
+#[test]
+fn the_checks_see_violations() {
+    assert_eq!(
+        duolo_dependencies(
+            "[dependencies]\nduolo-core.workspace = true\nserde = \"1\"\nduolo-naming = { path = \"x\" }\n"
+        ),
+        ["duolo-core", "duolo-naming"]
+    );
+    assert_eq!(without_tests("fn a() {}\n#[cfg(test)]\nmod tests { \"duolo.x\" }"), "fn a() {}\n");
+    let list = format(&BTreeMap::from([("names-plugin  a.rs  duolo.x".to_string(), 2)]));
+    assert_eq!(parse(&list).get("names-plugin  a.rs  duolo.x"), Some(&2));
+    assert!(
+        !violations().is_empty(),
+        "today's code still has violations; this guards against a check that finds nothing"
+    );
+}

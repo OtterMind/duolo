@@ -1,4 +1,4 @@
-# 内置插件重构到位（方案，待确认）
+# 内置插件重构到位
 
 插件化设计（[plugin-design.md](plugin-design.md)）说"一切都是插件、内置插件只通过 `duolo-plugin-api` 和内核打交道"。
 review 发现现在做到的只是"编译进来、带开关的功能模块"：
@@ -11,7 +11,7 @@ review 发现现在做到的只是"编译进来、带开关的功能模块"：
 - 界面这边，`app/src/plugins/` 下 7 个内置插件直接 `import` `lib/api.ts`，用的是整个后端，不是插件接口。
 - 所以插件接口本身没有被真实使用验证过；停用一个内置插件，要靠每一处都记得加判断。
 
-这份文档写怎么改到"内核不认识任何插件、内置插件和第三方插件走同一套接口"。**确认之后再动代码**。
+这份文档写怎么改到"内核不认识任何插件、内置插件和第三方插件走同一套接口"。方案已确认（四点都按建议）：P0 做到第 5 步，第 6–8 步放到 P1，调度 bot 评估后可能留在内核。
 
 ## 目标和边界规则
 
@@ -125,3 +125,17 @@ pub trait HostApi: Send + Sync {
 2. 新增能力的命名：`git:read`、`db:query`、`account:switch`、`credentials:<agent>`（高风险）。
 3. 第 6–8 步（定时任务、数据库、调度 bot）是否放到 P1，P0 先做到第 5 步。
 4. 调度 bot 是否接受"可能最终留在内核"这个结论。
+
+## 第 0 步实际做成的样子
+
+- `duolo-plugin-api/src/native.rs`：`NativePlugin`（宿主 → 插件）、`HostApi` / `HostApiExt`（插件 → 宿主）、`NativeEntry`，
+  以及把一条协议消息交给 `NativePlugin` 的 `dispatch`。`HostApi` 只有一个 `call(method, params)`，就是协议本身；类型化的
+  `overview`、`execute`、`notify`、`log` 是在它上面的默认方法。
+- 宿主：`Process::spawn_native` 给内置插件和程序一样的 `Connection` / `Route`，只是消息交给它自己的线程而不是管道。
+  所以超时、卡死检测、崩溃退避、能力检查都是同一套代码。panic 被捕获、算一次崩溃，重启时换一个新实例；卡死的调用
+  没法结束线程，宿主放弃它、换新实例。
+- 内置插件的代码由桌面应用通过 `HostOptions::natives` 交给宿主，内核别处不引用。内置插件拿到清单里申请的全部能力，
+  可以用高风险能力（和开发模式的插件一样）；清单可以是 `execution = "program"` 而没有 `main`。
+- 边界测试：`crates/duolo-plugin-host/tests/boundary.rs`。现存的越界（57 处）记在同目录的 `boundary-allowlist.txt`，
+  只许减不许增：新增的越界、修好了却还列着的、数量变了的，都会让测试失败。看现状用 `DUOLO_BOUNDARY_WRITE=1` 重写这个文件。
+- 测试：`tests/native.rs`（命令、能力检查、事件、高风险能力、panic、卡死），`tests/boundary.rs`。

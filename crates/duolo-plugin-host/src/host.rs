@@ -45,6 +45,9 @@ use crate::state;
 use crate::storage::{Storage, StorageError};
 use duolo_plugin_api::protocol::{QuotaEvent, QuotaKind};
 
+/// How long a JS plugin waits before looking for Node again when it is missing.
+const NODE_RETRY: Duration = Duration::from_secs(10);
+
 #[derive(Debug, Clone)]
 pub struct HostOptions {
     /// Stop a program after this long without messages either way.
@@ -63,6 +66,9 @@ pub struct HostOptions {
     pub schedules: bool,
     /// Time budgets of a hook chain.
     pub hooks: Budget,
+    /// A program that reads nothing of what was sent to it for this long is hung: it is stopped and counts
+    /// as a crash.
+    pub stuck: Duration,
 }
 
 impl Default for HostOptions {
@@ -76,6 +82,7 @@ impl Default for HostOptions {
             safe: false,
             schedules: true,
             hooks: Budget::default(),
+            stuck: Duration::from_secs(30),
         }
     }
 }
@@ -460,8 +467,8 @@ impl Host {
                 data_dir: data.display().to_string(),
             };
             let launch = launch_of(&plugin, &data).ok_or_else(unavailable)?;
-            let shared =
-                shared_script(&launch).filter(|_| plugin.origin != Origin::Dev && !slot.isolated).map(str::to_owned);
+            let alone = runs_alone(plugin.origin, slot.isolated, &granted);
+            let shared = shared_script(&launch).filter(|_| !alone).map(str::to_owned);
             (launch, init, plugin.origin, granted, slot.log.clone(), generation, shared)
         };
         let mut launch = launch;
@@ -472,6 +479,10 @@ impl Host {
                     // A failed download waits for an explicit retry from the plugins page.
                     if self.node().state == "missing" {
                         self.install_node();
+                    }
+                    // Don't look for Node again on every tick while events wait.
+                    if let Some(slot) = self.state().slots.get_mut(id) {
+                        slot.retry_at = Some(Instant::now() + NODE_RETRY);
                     }
                     return Err(HostError::NeedsNode { plugin: id.into() });
                 }
@@ -638,13 +649,21 @@ impl Host {
         let mut send = Vec::new();
         let mut stop = Vec::new();
         let mut start = Vec::new();
+        let mut hung = Vec::new();
         {
             let mut state = self.state();
             for (id, slot) in state.slots.iter_mut() {
                 match slot.process.clone().filter(|p| p.alive()) {
+                    Some(process) if process.stuck_for() >= self.inner.options.stuck => {
+                        hung.push((id.clone(), slot.generation, process));
+                    }
+                    // One batch at a time, and only once the last one was read: events wait in the bounded
+                    // queue (which drops the oldest), never in the pipe, so a slow plugin costs fixed memory.
                     Some(process) if !slot.queue.is_empty() => {
-                        while let Some(batch) = slot.queue.take() {
-                            send.push((process.clone(), batch));
+                        if process.backlog() == 0 {
+                            if let Some(batch) = slot.queue.take() {
+                                send.push((process, batch));
+                            }
                         }
                     }
                     Some(process) if process.idle_for() >= self.inner.options.idle => {
@@ -664,6 +683,11 @@ impl Host {
         }
         for (process, batch) in send {
             process.notify(method::EVENT, serde_json::to_value(batch).unwrap_or_default());
+        }
+        for (id, generation, process) in hung {
+            self.log(&id, "error", "stopped reading its input; stopping it");
+            self.inner.crashed(&id, generation);
+            stop.push(process);
         }
         stop_all_in_background(stop);
         for id in start {
@@ -926,6 +950,13 @@ pub fn needs_node(manifest: &duolo_plugin_api::Manifest) -> bool {
 }
 
 /// The script of a plugin that can run in the shared runner: `node <one .js/.mjs/.cjs file>` and nothing else.
+/// A JS plugin that may not share the runner: plugins in development (restarted on every edit), plugins that
+/// crashed it before, and plugins holding a high-risk capability, because the shared runner is not a security
+/// boundary (a worker can read and write the process's pipes).
+fn runs_alone(origin: Origin, isolated: bool, granted: &[Capability]) -> bool {
+    origin == Origin::Dev || isolated || granted.iter().any(Capability::high_risk)
+}
+
 fn shared_script(launch: &Launch) -> Option<&str> {
     if !is_node(&launch.program) {
         return None;
@@ -1224,6 +1255,12 @@ impl Handler for PluginHandler {
     }
 
     fn notification(&self, name: &str, value: Value) {
+        // Notifications are handled on the reader thread (one per runner for JS plugins), so only quick ones
+        // are taken; anything that may take a while (`execute` builds worktrees) must be a request.
+        if !matches!(name, method::LOG | method::ACTION_STATE) {
+            self.log.write("warn", &format!("ignored notification {name}: send it as a request"));
+            return;
+        }
         // Notifications get no answer, but pass the same gate.
         if self.authorize(name, &value).is_err() {
             self.log.write("warn", &format!("ignored notification {name}"));
@@ -1250,5 +1287,18 @@ impl Handler for PluginHandler {
         if let Some(inner) = self.inner.upgrade() {
             inner.exited(&self.id, self.generation, expected);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn high_risk_plugins_never_share_the_runner() {
+        assert!(!runs_alone(Origin::User, false, &[Capability::TaskRead, Capability::Notify]));
+        assert!(runs_alone(Origin::User, false, &[Capability::TaskRead, Capability::AgentSend]));
+        assert!(runs_alone(Origin::User, true, &[]), "a plugin that crashed the runner");
+        assert!(runs_alone(Origin::Dev, false, &[]));
     }
 }

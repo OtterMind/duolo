@@ -7,7 +7,7 @@
 //! When the runner process itself ends, every plugin in it has ended.
 
 use std::collections::HashMap;
-use std::io::{self, BufRead, BufReader, Write};
+use std::io::{self, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -20,8 +20,8 @@ use duolo_core::proctree::ProcessTree;
 use duolo_plugin_api::protocol::MAX_MESSAGE_BYTES;
 use serde_json::{json, Value};
 
-use crate::process::{read_line, Route};
-use crate::rpc::lock;
+use crate::process::{drain_lines, read_line, Route};
+use crate::rpc::{lock, write_lines, Backlog, Outgoing};
 
 /// The runner script, shipped inside Duolo.
 pub const SCRIPT: &str = include_str!("../../../sdk/runner/runner.mjs");
@@ -56,7 +56,7 @@ impl Member {
 }
 
 pub struct Runner {
-    out: Mutex<Option<Sender<String>>>,
+    out: Mutex<Option<Sender<Outgoing>>>,
     child: Mutex<Option<Child>>,
     tree: ProcessTree,
     members: Mutex<HashMap<String, Member>>,
@@ -81,7 +81,7 @@ impl Runner {
             .stderr(Stdio::piped());
         let (mut child, tree) = duolo_core::process::spawn_tree(&mut cmd)?;
         let (stdin, stdout, stderr) = (child.stdin.take(), child.stdout.take(), child.stderr.take());
-        let (tx, rx) = mpsc::channel::<String>();
+        let (tx, rx) = mpsc::channel::<Outgoing>();
         let runner = Arc::new(Self {
             out: Mutex::new(Some(tx)),
             child: Mutex::new(Some(child)),
@@ -90,26 +90,11 @@ impl Runner {
             gone: AtomicBool::new(false),
             stopping: AtomicBool::new(false),
         });
-        if let Some(mut stdin) = stdin {
-            thread::spawn(move || {
-                for line in rx {
-                    if stdin
-                        .write_all(line.as_bytes())
-                        .and_then(|_| stdin.write_all(b"\n"))
-                        .and_then(|_| stdin.flush())
-                        .is_err()
-                    {
-                        break;
-                    }
-                }
-            });
+        if let Some(stdin) = stdin {
+            thread::spawn(move || write_lines(rx, stdin));
         }
         if let Some(stderr) = stderr {
-            thread::spawn(move || {
-                for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-                    output(&line);
-                }
-            });
+            thread::spawn(move || drain_lines(stderr, output));
         }
         if let Some(stdout) = stdout {
             let weak = Arc::downgrade(&runner);
@@ -128,7 +113,7 @@ impl Runner {
     }
 
     /// A sender for messages to the runner. Plugin connections write through clones of it.
-    pub(crate) fn sender(&self) -> Sender<String> {
+    pub(crate) fn sender(&self) -> Sender<Outgoing> {
         match lock(&self.out).as_ref() {
             Some(tx) => tx.clone(),
             // Already closed: a sender whose receiver is gone, so every send fails.
@@ -137,7 +122,9 @@ impl Runner {
     }
 
     fn send(&self, method: &str, params: Value) -> bool {
-        let line = json!({ "jsonrpc": "2.0", "method": method, "params": params }).to_string();
+        let text = json!({ "jsonrpc": "2.0", "method": method, "params": params }).to_string();
+        // The runner's own messages are not any plugin's backlog.
+        let line = Outgoing { text, backlog: Arc::new(Backlog::default()) };
         lock(&self.out).as_ref().is_some_and(|tx| tx.send(line).is_ok())
     }
 
@@ -247,7 +234,7 @@ impl Runner {
         if let Some(plugin) = message.get("plugin").and_then(Value::as_str) {
             if let Some(member) = lock(&self.members)
                 .get(plugin)
-                .filter(|m| m.route.conn.worker == message.get("worker").and_then(Value::as_u64))
+                .filter(|m| m.route.conn.worker.as_deref() == message.get("worker").and_then(Value::as_str))
             {
                 member.route.line(line);
             }
@@ -266,7 +253,7 @@ impl Runner {
             Some("runner/exited") => {
                 let member = {
                     let mut members = lock(&self.members);
-                    if members.get(plugin).is_none_or(|m| m.route.conn.worker != params["worker"].as_u64()) {
+                    if members.get(plugin).is_none_or(|m| m.route.conn.worker.as_deref() != params["worker"].as_str()) {
                         return;
                     }
                     members.remove(plugin)

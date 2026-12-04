@@ -5,10 +5,11 @@
 //! are not errors: the caller logs them and moves on.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{self, RecvTimeoutError, Sender};
-use std::sync::{Mutex, MutexGuard};
-use std::time::Duration;
+use std::io::Write;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 use duolo_plugin_api::protocol::{ErrorCode, MAX_MESSAGE_BYTES};
 use serde_json::{json, Map, Value};
@@ -101,21 +102,91 @@ pub enum CallError {
 
 type Reply = Result<Value, RpcError>;
 
+/// A line on its way to a plugin's stdin, and the backlog of the connection that sent it.
+#[derive(Debug)]
+pub struct Outgoing {
+    pub text: String,
+    pub backlog: Arc<Backlog>,
+}
+
+/// Lines a connection queued that the writer thread has not written yet. A plugin that stops reading its
+/// stdin shows up here: the host holds back further events and, when nothing moves for a while, treats the
+/// plugin as hung (docs/plugin-p0.md, "Plugin host").
+#[derive(Debug, Default)]
+pub struct Backlog {
+    queued: AtomicUsize,
+    /// Since when lines have been waiting without the writer making progress.
+    stuck_since: Mutex<Option<Instant>>,
+}
+
+impl Backlog {
+    fn queued(&self) {
+        if self.queued.fetch_add(1, Ordering::SeqCst) == 0 {
+            *lock(&self.stuck_since) = Some(Instant::now());
+        }
+    }
+
+    fn written(&self) {
+        let left = self.queued.fetch_sub(1, Ordering::SeqCst).saturating_sub(1);
+        *lock(&self.stuck_since) = (left > 0).then(Instant::now);
+    }
+
+    /// Lines not written yet.
+    pub fn len(&self) -> usize {
+        self.queued.load(Ordering::SeqCst)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// How long lines have been waiting without any being written; zero when nothing waits.
+    pub fn stuck_for(&self) -> Duration {
+        lock(&self.stuck_since).map(|at| at.elapsed()).unwrap_or_default()
+    }
+}
+
+/// The writer thread of a plugin (or of the shared runner): writes each line to `stdin` and counts it off its
+/// connection's backlog. Ends when every sender is gone or the pipe breaks.
+pub(crate) fn write_lines(rx: Receiver<Outgoing>, mut stdin: impl Write) {
+    for line in rx {
+        let ok = stdin
+            .write_all(line.text.as_bytes())
+            .and_then(|_| stdin.write_all(b"\n"))
+            .and_then(|_| stdin.flush())
+            .is_ok();
+        line.backlog.written();
+        if !ok {
+            break;
+        }
+    }
+}
+
 /// Sends to one plugin process. Lines go through a channel to a writer thread, so a plugin that does not
-/// read its stdin never blocks the caller.
+/// read its stdin never blocks the caller; [`Backlog`] tells how far behind it is.
 #[derive(Debug)]
 pub struct Connection {
-    out: Mutex<Option<Sender<String>>>,
+    out: Mutex<Option<Sender<Outgoing>>>,
+    pub(crate) backlog: Arc<Backlog>,
     next: AtomicU64,
     waiting: Mutex<HashMap<u64, Sender<Reply>>>,
     /// Written on every outgoing message when talking to the shared runner (step 5).
     plugin: Option<String>,
-    pub(crate) worker: Option<u64>,
+    /// The worker's token in the shared runner: random, so plugin code that writes to the runner's stdout
+    /// directly cannot guess another plugin's and speak for it.
+    pub(crate) worker: Option<String>,
 }
 
 impl Connection {
-    pub fn new(out: Sender<String>, plugin: Option<String>) -> Self {
-        Self { out: Mutex::new(Some(out)), next: AtomicU64::new(1), waiting: Mutex::default(), plugin, worker: None }
+    pub fn new(out: Sender<Outgoing>, plugin: Option<String>) -> Self {
+        Self {
+            out: Mutex::new(Some(out)),
+            backlog: Arc::default(),
+            next: AtomicU64::new(1),
+            waiting: Mutex::default(),
+            plugin,
+            worker: None,
+        }
     }
 
     fn send(&self, mut message: Map<String, Value>) -> bool {
@@ -123,11 +194,18 @@ impl Connection {
         if let Some(plugin) = &self.plugin {
             message.insert("plugin".into(), json!(plugin));
         }
-        if let Some(worker) = self.worker {
+        if let Some(worker) = &self.worker {
             message.insert("worker".into(), json!(worker));
         }
-        let line = Value::Object(message).to_string();
-        lock(&self.out).as_ref().is_some_and(|out| out.send(line).is_ok())
+        let text = Value::Object(message).to_string();
+        let out = lock(&self.out);
+        let Some(out) = out.as_ref() else { return false };
+        self.backlog.queued();
+        let sent = out.send(Outgoing { text, backlog: self.backlog.clone() }).is_ok();
+        if !sent {
+            self.backlog.written();
+        }
+        sent
     }
 
     /// Sends a request and waits for its answer.
@@ -232,7 +310,7 @@ mod tests {
         let conn = std::sync::Arc::new(Connection::new(tx, Some("a.b".into())));
         let peer = conn.clone();
         let answer = thread::spawn(move || {
-            let line: Value = serde_json::from_str(&rx.recv().unwrap()).unwrap();
+            let line: Value = serde_json::from_str(&rx.recv().unwrap().text).unwrap();
             assert_eq!(line["plugin"], "a.b", "the runner field is written when set");
             assert_eq!(line["method"], "command/run");
             peer.deliver(line["id"].as_u64().unwrap(), Ok(json!("pong")));
@@ -251,11 +329,36 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         let conn = Connection::new(tx, None);
         conn.respond_error(json!(9), ErrorCode::CapabilityDenied, "needs task:read");
-        let line: Value = serde_json::from_str(&rx.recv().unwrap()).unwrap();
+        let line: Value = serde_json::from_str(&rx.recv().unwrap().text).unwrap();
         assert_eq!(line["error"]["data"]["code"], "capabilityDenied");
         assert_eq!(line["error"]["code"], -32000);
         assert!(line.get("plugin").is_none());
         conn.close();
         assert!(!conn.notify("event", json!({})));
+    }
+
+    #[test]
+    fn the_backlog_counts_lines_until_they_are_written() {
+        let (tx, rx) = mpsc::channel();
+        let conn = Connection::new(tx, None);
+        assert!(conn.backlog.is_empty());
+        assert_eq!(conn.backlog.stuck_for(), Duration::ZERO);
+        conn.notify("event", json!({}));
+        conn.notify("event", json!({}));
+        assert_eq!(conn.backlog.len(), 2);
+        thread::sleep(Duration::from_millis(20));
+        assert!(conn.backlog.stuck_for() >= Duration::from_millis(20), "nothing was written yet");
+        drop(conn);
+        let mut written = Vec::new();
+        let first = rx.recv().unwrap();
+        let backlog = first.backlog.clone();
+        let (tx2, rx2) = mpsc::channel();
+        tx2.send(first).unwrap();
+        tx2.send(rx.recv().unwrap()).unwrap();
+        drop(tx2);
+        write_lines(rx2, &mut written);
+        assert!(backlog.is_empty());
+        assert_eq!(backlog.stuck_for(), Duration::ZERO);
+        assert_eq!(String::from_utf8(written).unwrap().lines().count(), 2);
     }
 }

@@ -20,10 +20,13 @@
 // dependencies besides Node itself.
 
 import { Worker } from "node:worker_threads";
-import { createInterface } from "node:readline";
 
 /** Heap limit of one plugin, in MB. */
 const HEAP_MB = 256;
+/** Longest line read from Duolo or from a worker; longer ones are dropped (Duolo's own limit is lower). */
+const MAX_LINE = Number(process.env.DUOLO_RUNNER_MAX_LINE) || 4 * 1024 * 1024;
+/** A worker that leaves this much of its input unread has stopped reading: it is ended as hung. */
+const MAX_UNREAD = Number(process.env.DUOLO_RUNNER_MAX_UNREAD) || 8 * 1024 * 1024;
 
 /** plugin id → { worker, ended } */
 const workers = new Map();
@@ -32,8 +35,35 @@ function send(message) {
   process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\n");
 }
 
+// Splits a stream into lines without ever holding more than MAX_LINE of one (readline has no limit).
 function lines(stream, onLine) {
-  createInterface({ input: stream, crlfDelay: Infinity }).on("line", onLine);
+  let parts = [];
+  let size = 0;
+  let skipping = false;
+  stream.on("data", (chunk) => {
+    let start = 0;
+    for (let i = chunk.indexOf(10); i !== -1; i = chunk.indexOf(10, start)) {
+      if (!skipping && size + i - start <= MAX_LINE) {
+        parts.push(chunk.subarray(start, i));
+        let line = Buffer.concat(parts).toString("utf8");
+        if (line.endsWith("\r")) line = line.slice(0, -1);
+        onLine(line);
+      }
+      parts = [];
+      size = 0;
+      skipping = false;
+      start = i + 1;
+    }
+    const rest = chunk.subarray(start);
+    if (skipping || size + rest.length > MAX_LINE) {
+      parts = [];
+      size = 0;
+      skipping = true;
+    } else if (rest.length > 0) {
+      parts.push(rest);
+      size += rest.length;
+    }
+  });
 }
 
 function load({ plugin, worker: token, main, env }) {
@@ -104,7 +134,17 @@ lines(process.stdin, (line) => {
   if (!message || typeof message !== "object") return;
   if (typeof message.plugin === "string") {
     const entry = workers.get(message.plugin);
-    if (entry && !entry.ended && entry.token === message.worker) entry.worker.stdin.write(line + "\n");
+    if (entry && !entry.ended && entry.token === message.worker) {
+      if (entry.worker.stdin.writableLength > MAX_UNREAD) {
+        // Its input piles up in this process's memory, outside the worker's heap limit: end it.
+        entry.ended = true;
+        workers.delete(message.plugin);
+        entry.worker.terminate();
+        send({ method: "runner/exited", params: { plugin: message.plugin, worker: entry.token, code: null, error: "stopped reading its input" } });
+      } else {
+        entry.worker.stdin.write(line + "\n");
+      }
+    }
     return;
   }
   if (message.method === "runner/load") load(message.params ?? {});

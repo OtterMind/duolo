@@ -5,7 +5,7 @@
 //! handled on their own threads so a slow `execute` never holds up replies), and one for stderr. Nothing here
 //! ever takes the engine lock; the [`Handler`] decides what a request does.
 
-use std::io::{self, BufRead, BufReader, Write};
+use std::io::{self, BufRead, BufReader, Read};
 use std::path::PathBuf;
 use std::process::{Child, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -18,7 +18,7 @@ use duolo_core::proctree::ProcessTree;
 use duolo_plugin_api::protocol::{method, ErrorCode, MAX_MESSAGE_BYTES, MAX_PENDING};
 use serde_json::{json, Value};
 
-use crate::rpc::{lock, parse, CallError, Connection, Incoming, ParseError};
+use crate::rpc::{lock, parse, write_lines, CallError, Connection, Incoming, Outgoing, ParseError};
 use crate::runner::Runner;
 
 /// How long a plugin gets to exit by itself after `shutdown` and a closed stdin.
@@ -82,7 +82,7 @@ impl Process {
             .stderr(Stdio::piped());
         let (mut child, tree) = duolo_core::process::spawn_tree(&mut cmd)?;
         let (stdin, stdout, stderr) = (child.stdin.take(), child.stdout.take(), child.stderr.take());
-        let (tx, rx) = mpsc::channel::<String>();
+        let (tx, rx) = mpsc::channel::<Outgoing>();
         let process = Arc::new(Self {
             conn: Arc::new(Connection::new(tx, None)),
             body: Body::Own { child: Mutex::new(Some(child)), tree },
@@ -90,27 +90,12 @@ impl Process {
             gone: Arc::new(AtomicBool::new(false)),
             last_active: Arc::new(Mutex::new(Instant::now())),
         });
-        if let Some(mut stdin) = stdin {
-            thread::spawn(move || {
-                for line in rx {
-                    if stdin
-                        .write_all(line.as_bytes())
-                        .and_then(|_| stdin.write_all(b"\n"))
-                        .and_then(|_| stdin.flush())
-                        .is_err()
-                    {
-                        break;
-                    }
-                }
-            });
+        if let Some(stdin) = stdin {
+            thread::spawn(move || write_lines(rx, stdin));
         }
         if let Some(stderr) = stderr {
             let handler = handler.clone();
-            thread::spawn(move || {
-                for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-                    handler.output("stderr", &line);
-                }
-            });
+            thread::spawn(move || drain_lines(stderr, |line| handler.output("stderr", line)));
         }
         if let Some(stdout) = stdout {
             let route = Route::new(plugin, process.conn.clone(), handler, process.last_active.clone());
@@ -140,9 +125,8 @@ impl Process {
         let gone = Arc::new(AtomicBool::new(false));
         let stopping = Arc::new(AtomicBool::new(false));
         let last_active = Arc::new(Mutex::new(Instant::now()));
-        static NEXT_WORKER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let mut conn = Connection::new(runner.sender(), Some(plugin.to_string()));
-        conn.worker = Some(NEXT_WORKER.fetch_add(1, Ordering::Relaxed));
+        conn.worker = Some(uuid::Uuid::new_v4().simple().to_string());
         let conn = Arc::new(conn);
         let route = Route::new(plugin, conn.clone(), handler, last_active.clone());
         runner.load(plugin, main, env, route, gone.clone(), stopping.clone())?;
@@ -169,6 +153,17 @@ impl Process {
 
     fn touch(&self) {
         *lock(&self.last_active) = Instant::now();
+    }
+
+    /// Messages queued for the plugin that it has not read yet.
+    pub fn backlog(&self) -> usize {
+        self.conn.backlog.len()
+    }
+
+    /// How long messages have waited without the plugin reading any of them: a plugin that stopped reading
+    /// its stdin is hung.
+    pub fn stuck_for(&self) -> Duration {
+        self.conn.backlog.stuck_for()
     }
 
     /// Time since the last message either way.
@@ -310,14 +305,41 @@ impl Route {
             self.conn.respond_error(id, ErrorCode::Busy, "too many requests at once");
             return;
         }
-        let (conn, handler, in_flight) = (self.conn.clone(), self.handler.clone(), self.in_flight.clone());
+        let (conn, handler) = (self.conn.clone(), self.handler.clone());
+        let slot = InFlight(self.in_flight.clone());
         thread::spawn(move || {
+            // Released even if the handler panics, so a panic never uses up the plugin's slots.
+            let _slot = slot;
             match handler.request(&method, params) {
                 Ok(result) => conn.respond(id, result),
                 Err((code, message)) => conn.respond_error(id, code, &message),
             }
-            in_flight.fetch_sub(1, Ordering::SeqCst);
         });
+    }
+}
+
+/// One request being handled; gives its slot back when dropped.
+struct InFlight(Arc<AtomicUsize>);
+
+impl Drop for InFlight {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// Longest stderr line kept; the rest of a longer line is dropped.
+const MAX_OUTPUT_LINE: usize = 8 * 1024;
+
+/// Reads a plugin's stderr (or the runner's) to the end, line by line. Bytes that aren't UTF-8 are replaced
+/// and long lines are cut short rather than ending the reader: a reader that stops would close the pipe, and
+/// the plugin would die of SIGPIPE on its next write.
+pub(crate) fn drain_lines(stream: impl Read, mut each: impl FnMut(&str)) {
+    let mut reader = BufReader::new(stream);
+    while let Some(line) = read_line(&mut reader, MAX_OUTPUT_LINE) {
+        match line {
+            Ok(line) => each(&line),
+            Err(()) => each("(line longer than the limit, cut)"),
+        }
     }
 }
 
@@ -391,6 +413,49 @@ mod tests {
     fn lines(input: &str, cap: usize) -> Vec<Result<String, ()>> {
         let mut reader = BufReader::with_capacity(4, input.as_bytes());
         std::iter::from_fn(|| read_line(&mut reader, cap)).collect()
+    }
+
+    #[test]
+    fn stderr_survives_bad_bytes_and_long_lines() {
+        let mut input = b"before\n\xff\xfe broken\n".to_vec();
+        input.extend(vec![b'x'; MAX_OUTPUT_LINE + 10]);
+        input.extend(b"\nafter\n");
+        let mut seen = Vec::new();
+        drain_lines(&input[..], |line| seen.push(line.to_string()));
+        assert_eq!(seen.len(), 4, "{seen:?}");
+        assert_eq!(seen[0], "before");
+        assert!(seen[1].ends_with(" broken"));
+        assert!(seen[2].contains("limit"));
+        assert_eq!(seen[3], "after", "reading goes on after the bad lines");
+    }
+
+    struct Panics;
+    impl Handler for Panics {
+        fn request(&self, _: &str, _: Value) -> Result<Value, (ErrorCode, String)> {
+            panic!("bug in the handler")
+        }
+        fn notification(&self, _: &str, _: Value) {}
+        fn output(&self, _: &str, _: &str) {}
+        fn exited(&self, _: bool) {}
+    }
+
+    #[test]
+    fn a_panicking_handler_gives_its_slot_back() {
+        let (tx, _rx) = mpsc::channel();
+        let route = Route::new(
+            "a.b",
+            Arc::new(Connection::new(tx, None)),
+            Arc::new(Panics),
+            Arc::new(Mutex::new(Instant::now())),
+        );
+        for i in 0..MAX_PENDING + 2 {
+            route.request(json!(i), "log".into(), Value::Null);
+        }
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while route.in_flight.load(Ordering::SeqCst) > 0 && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(route.in_flight.load(Ordering::SeqCst), 0);
     }
 
     #[test]

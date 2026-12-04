@@ -125,6 +125,12 @@ fn fake_plugin() {
                         json!(null)
                     }
                     "exit" => std::process::exit(3),
+                    "deaf" => {
+                        // Answers, then stops reading its input for good.
+                        send(&mut out, json!({"jsonrpc": "2.0", "id": id, "result": null}));
+                        std::thread::sleep(Duration::from_secs(60));
+                        return;
+                    }
                     _ => json!(null),
                 };
                 send(&mut out, json!({"jsonrpc": "2.0", "id": id, "result": result}));
@@ -393,6 +399,25 @@ fn a_full_queue_drops_the_oldest_events() {
     host.deliver(&many);
     assert!(eventually(|| run(&host, "acme.echo", "events")
         .is_ok_and(|v| v["events"] == duolo_plugin_api::protocol::EVENT_QUEUE as u64 && v["dropped"] == 50)));
+    shutdown(&host);
+}
+
+/// A plugin that stops reading its stdin must not make the host pile events up in memory: events wait in the
+/// bounded queue, and once nothing is read for a while the plugin counts as hung.
+#[test]
+fn a_plugin_that_stops_reading_is_stopped_as_hung() {
+    let options = HostOptions { stuck: Duration::from_millis(500), ..quick() };
+    let (_root, _paths, _desk, host) = setup("acme.echo", options);
+    assert_eq!(run(&host, "acme.echo", "deaf"), Ok(Value::Null));
+    let started = std::time::Instant::now();
+    let mut n = 0;
+    while info(&host, "acme.echo").crashes == 0 && started.elapsed() < Duration::from_secs(15) {
+        let batch: Vec<TaskEvent> = (n..n + 200).map(status).collect();
+        n += 200;
+        host.deliver(&batch);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(info(&host, "acme.echo").crashes, 1, "the hung plugin was stopped and counted");
     shutdown(&host);
 }
 

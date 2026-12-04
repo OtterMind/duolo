@@ -176,17 +176,6 @@ pub fn usage_meter_enabled(state: State<'_, AppState>) -> Res<bool> {
 }
 
 #[tauri::command]
-pub async fn monitor_sample(app: AppHandle) -> Res<crate::monitor::Sample> {
-    blocking(app, |state| {
-        if !plugin_host(state)?.bundled_enabled("duolo.monitor") {
-            return Err(UserError::PluginUnavailable { plugin: "duolo.monitor".into() }.into());
-        }
-        Ok(crate::monitor::sample())
-    })
-    .await
-}
-
-#[tauri::command]
 pub fn reported_usage(state: State<'_, AppState>) -> Res<Vec<duolo_plugin_host::host::ProviderUsage>> {
     Ok(plugin_host(&state)?.reported_usage())
 }

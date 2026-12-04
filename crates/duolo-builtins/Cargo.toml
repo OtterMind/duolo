@@ -13,6 +13,7 @@ workspace = true
 duolo-plugin-api.workspace = true
 duolo-naming.workspace = true
 duolo-notifications.workspace = true
+duolo-monitor.workspace = true
 
 [dev-dependencies]
 duolo-core.workspace = true

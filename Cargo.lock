@@ -1627,7 +1627,6 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "sys-locale",
- "sysinfo",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
@@ -1655,6 +1654,7 @@ name = "duolo-builtins"
 version = "0.1.0"
 dependencies = [
  "duolo-core",
+ "duolo-monitor",
  "duolo-naming",
  "duolo-notifications",
  "duolo-plugin-api",
@@ -1794,6 +1794,16 @@ dependencies = [
  "uuid",
  "webpki-roots 1.0.12",
  "x25519-dalek",
+]
+
+[[package]]
+name = "duolo-monitor"
+version = "0.1.0"
+dependencies = [
+ "duolo-plugin-api",
+ "serde",
+ "serde_json",
+ "sysinfo",
 ]
 
 [[package]]

@@ -52,9 +52,16 @@ function Music() {
   </div>;
 }
 
+/** What the monitor plugin's `sample` command answers: CPU use in percent, memory in bytes. */
+interface MonitorSample {
+  cpu: number;
+  used: number;
+  total: number;
+}
+
 function Monitor() {
   const t = useT();
-  const [sample, setSample] = useState<Awaited<ReturnType<typeof api.monitorSample>>>();
+  const [sample, setSample] = useState<MonitorSample>();
   const [error, setError] = useState("");
   const translate = useRef(t);
   translate.current = t;
@@ -63,7 +70,8 @@ function Monitor() {
     let timer: ReturnType<typeof setTimeout>;
     const poll = async () => {
       try {
-        const next = await api.monitorSample();
+        // The widget's own plugin samples the counters (plugins/duolo.monitor).
+        const next = (await api.pluginRun("duolo.monitor", "sample", null)) as MonitorSample;
         if (active) { setSample(next); setError(""); }
       } catch (e) {
         if (active) setError(errorMessage(translate.current, e));

@@ -157,3 +157,13 @@ pub trait HostApi: Send + Sync {
   越界（引擎里的调度 bot、`duolo.changes`、`duolo.review`）。
 - 测试：两个插件各自的单元测试；`crates/duolo-builtins/tests/end_to_end.rs` 用真实的宿主跑两个插件，从任务状态到提醒和图标数字、
   从起名请求到分支名。
+
+## 第 2 步实际做成的样子（小组件、主题）
+
+- usage-meter、music、puzzle、两个主题在内核里本来就没有越界：用量条走 `sidebar_items` 扩展点，音乐和拼图只有界面，
+  主题 id 是默认值数据。这一步只需要改 monitor。
+- **monitor**（`plugins/duolo.monitor`，crate `duolo-monitor`）：采样代码原来用 `#[path]` 编进桌面应用，
+  桌面应用里有专门的 `monitor_sample` 命令并写死了插件 id。现在采样是插件的 `sample` 命令（每个实例自己的 `System`，
+  一秒内重复问返回同一份），小组件界面用 `pluginRun` 调自己插件的这个命令；`monitor_sample` 命令和桌面应用对 `sysinfo`
+  的依赖删掉了。
+- 边界名单少了 3 条（56 条）。

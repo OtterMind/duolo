@@ -10,8 +10,6 @@ mod alerts;
 mod commands;
 mod database;
 mod fnkey;
-#[path = "../../../plugins/duolo.monitor/sample.rs"]
-mod monitor;
 mod phone;
 mod phone_theme;
 mod platform;
@@ -287,7 +285,6 @@ fn main() {
             commands::appearance,
             commands::set_appearance,
             commands::plugins,
-            commands::monitor_sample,
             commands::usage_meter_enabled,
             commands::plugin_enable,
             commands::plugin_install_node,

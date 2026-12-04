@@ -904,7 +904,6 @@ export const api = {
   /** Settings → Plugins: every plugin and what it may do. */
   plugins: () => invoke<PluginsView>("plugins"),
   /** Turns a plugin on; for one that runs code, call only after the consent dialog. */
-  monitorSample: () => invoke<{ cpu: number; used: number; total: number }>("monitor_sample"),
   pluginInstallNode: () => invoke<void>("plugin_install_node"),
   /** `fingerprint` is the plugin's as the user was shown it; if it changed since, this fails with `pluginChanged`. */
   pluginEnable: (id: string, fingerprint: string | null) => invoke<void>("plugin_enable", { id, fingerprint }),

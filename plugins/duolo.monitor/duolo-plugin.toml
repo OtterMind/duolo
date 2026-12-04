@@ -2,7 +2,7 @@ schema = 1
 id = "duolo.monitor"
 name = "%widgets.monitor%"
 version = "1.0.0"
-execution = "data"
+execution = "program"
 default_enabled = false
 
 [[contributes.widgets]]

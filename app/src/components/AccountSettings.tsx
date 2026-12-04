@@ -1,17 +1,19 @@
 import { useCallback, useEffect, useState } from "react";
-import { Check, LogIn, Plus, Trash2 } from "lucide-react";
+import { LogIn, MoreHorizontal, Plus, TriangleAlert } from "lucide-react";
 
 import { useI18n, useT } from "../i18n";
-import { api, type AccountUsage, type AgentAccount } from "../lib/api";
-import { clock, day, extraText, resetCaption, shortName } from "../lib/usage";
+import { api, type AccountUsage, type AgentAccount, type UsageWindow } from "../lib/api";
+import { clock, day, extraText, resetCaption, windowName } from "../lib/usage";
 import { allPlugins } from "../lib/plugins";
 import { onSetupReady, requestSetup } from "../lib/setup";
 import { AgentIcon } from "./AgentIcon";
+import { ContextMenu, type MenuEntry } from "./ContextMenu";
 import { accountsChanged } from "./UsageMeter";
 
 /**
- * 设置里的"AI 账号"（Agent 登录 AI 服务商用的账号，不是 Duolo 的账号）：每种能用多个账号的 Agent 列出它的账号（默认的、在 Duolo 里添加的、别的软件里登录好的，例如 Orca），
- * 选一个用；额度用完时自动换下一个（见 `crates/duolo-engine/src/accounts.rs`）。
+ * 设置里的"AI 账号"（Agent 登录 AI 服务商用的账号，不是 Duolo 的账号）：每种能用多个账号的 Agent 一张表，
+ * 一行一个账号（默认的、在 Duolo 里添加的、别的软件里登录好的，例如 Orca），每个额度窗口一列。点一行就用它；
+ * 额度用完时自动换下一个（见 `crates/duolo-engine/src/accounts.rs`）。
  */
 export function AccountSettings({ onError }: { onError(err: unknown): void }) {
   const t = useT();
@@ -25,23 +27,24 @@ export function AccountSettings({ onError }: { onError(err: unknown): void }) {
   if (agents.length === 0) return null;
   return (
     <>
-      <p className="settings-hint account-intro">{t("account.intro")}</p>
       {auto !== null && (
-        <label className="settings-card settings-row">
-          <span className="grow">
-            {t("account.autoSwitch")}
-            <span className="settings-hint">{t("account.addedBody")}</span>
-          </span>
-          <input
-            type="checkbox"
-            className="switch"
-            checked={auto}
-            onChange={(e) => {
-              setAuto(e.target.checked);
-              api.setAutoSwitchAccount(e.target.checked).catch(onError);
-            }}
-          />
-        </label>
+        <div className="settings-card">
+          <label className="settings-row">
+            <span className="grow">
+              {t("account.autoSwitch")}
+              <span className="settings-hint">{t("account.addedBody")}</span>
+            </span>
+            <input
+              type="checkbox"
+              className="switch"
+              checked={auto}
+              onChange={(e) => {
+                setAuto(e.target.checked);
+                api.setAutoSwitchAccount(e.target.checked).catch(onError);
+              }}
+            />
+          </label>
+        </div>
       )}
       {agents.map((p) => (
         <AgentAccounts key={p.id} agent={p.id} name={p.name} onError={onError} />
@@ -50,20 +53,37 @@ export function AccountSettings({ onError }: { onError(err: unknown): void }) {
   );
 }
 
+/** A window's column: the same length and model across the agent's accounts. */
+const windowKey = (w: UsageWindow) => `${w.minutes}-${w.model ?? ""}`;
+/** Used up in any window: it can't be used until that one resets. */
+const usedUp = (u: AccountUsage | undefined) => !!u?.windows.some((w) => w.percent >= 100);
+
 function AgentAccounts({ agent, name, onError }: { agent: string; name: string; onError(err: unknown): void }) {
-  const t = useT();
+  const { t, locale } = useI18n();
   const [accounts, setAccounts] = useState<AgentAccount[] | null>(null);
   const [usage, setUsage] = useState<Map<string, AccountUsage>>(new Map());
-  const load = useCallback(() => {
-    void api.agentAccounts(agent).then(setAccounts, onError);
-    // 各账号的额度（插件不支持查额度时是空的）。慢一点没关系，查到了再补上。
-    void api.agentUsage(agent).then((list) => setUsage(new Map(list.map((u) => [u.account, u]))), () => {});
-  }, [agent, onError]);
+  const [menu, setMenu] = useState<{ account: AgentAccount; at: { x: number; y: number } } | null>(null);
+  const load = useCallback(
+    (force = false) => {
+      void api.agentAccounts(agent).then(setAccounts, onError);
+      // 各账号的额度（插件不支持查额度时是空的）。慢一点没关系，查到了再补上。
+      void api.agentUsage(agent, force).then((list) => setUsage(new Map(list.map((u) => [u.account, u]))), () => {});
+    },
+    [agent, onError],
+  );
 
   useEffect(load, [load]);
   // 添加、登录好一个账号后重新查。
   useEffect(() => onSetupReady((id) => id === agent && load()), [agent, load]);
 
+  const choose = (a: AgentAccount) =>
+    api
+      .chooseAccount(agent, a.id)
+      .then(() => {
+        setAccounts((list) => list && list.map((x) => ({ ...x, chosen: x.id === a.id })));
+        accountsChanged();
+      })
+      .catch(onError);
   const label = (a: AgentAccount, i: number) =>
     a.email || (a.source === "default" ? t("account.default") : t("account.unnamed", { n: i }));
   const source = (a: AgentAccount) =>
@@ -73,92 +93,130 @@ function AgentAccounts({ agent, name, onError }: { agent: string; name: string; 
         ? t("account.sourceDuolo")
         : t("account.sourceApp", { app: a.source });
 
+  // Columns: every window any account reports, shortest first.
+  const columns = [...new Map([...usage.values()].flatMap((u) => u.windows.map((w) => [windowKey(w), w] as const))).values()]
+    .sort((a, b) => a.minutes - b.minutes || (a.model ?? "").localeCompare(b.model ?? ""))
+    .slice(0, 3);
+  const grid = { gridTemplateColumns: `minmax(0, 1fr) ${columns.map(() => "128px").join(" ")} 28px` };
+  // In use first, then the ones that still have quota, the used-up ones last; otherwise as listed.
+  const rank = (a: AgentAccount) => (a.chosen ? 0 : a.signedIn === false || usedUp(usage.get(a.id)) ? 2 : 1);
+  const sorted = accounts?.map((a, i) => ({ a, i })).sort((x, y) => rank(x.a) - rank(y.a) || x.i - y.i);
+  const available = accounts?.filter((a) => a.signedIn !== false && !usedUp(usage.get(a.id))).length ?? 0;
+
+  const entries = (a: AgentAccount): MenuEntry[] => [
+    ...(a.chosen ? [] : [{ label: t("account.use"), run: () => void choose(a) }]),
+    { label: t("usage.signIn"), run: () => requestSetup(agent, a.id) },
+    { label: t("usage.refresh"), run: () => load(true) },
+    ...(a.source === "duolo"
+      ? [{ sep: true as const }, { label: t("account.remove"), danger: true, run: () => void api.removeAccount(agent, a.id).then(() => load(), onError) }]
+      : []),
+  ];
+
   return (
-    <div className="settings-card account-group">
+    <section className="account-section">
       <div className="account-head">
         <AgentIcon kind={agent} size={14} />
-        <span className="grow">{name}</span>
+        <h3>{name}</h3>
+        {accounts && <span className="meta">{t("account.count", { count: accounts.length, available })}</span>}
+        <span className="grow" />
         <button className="btn small" onClick={() => requestSetup(agent, "new")}>
           <Plus size={12} strokeWidth={2} />
           {t("account.add")}
         </button>
       </div>
-      {accounts === null && <div className="account-row meta">{t("common.pleaseWait")}</div>}
-      {accounts?.map((a, i) => (
-        <div key={a.id} className={a.chosen ? "account-row is-chosen" : "account-row"}>
-          <button
-            className="account-pick"
-            title={a.id || undefined}
-            onClick={() =>
-              api
-                .chooseAccount(agent, a.id)
-                .then(() => {
-                  setAccounts((list) => list && list.map((x) => ({ ...x, chosen: x.id === a.id })));
-                  accountsChanged();
-                })
-                .catch(onError)
-            }
-          >
-            <span className="account-check">{a.chosen && <Check size={12} strokeWidth={2} />}</span>
-            <span className="account-main">
-              <span className="account-title">
-                <span className="account-name">{label(a, i)}</span>
-                {usage.get(a.id)?.plan && <span className="usage-plan">{usage.get(a.id)!.plan}</span>}
-                {(a.email || a.source !== "default") && <span className="account-source">{source(a)}</span>}
-              </span>
-              {usage.get(a.id) && <AccountUsageLine usage={usage.get(a.id)!} />}
-            </span>
-          </button>
-          {a.signedIn === false && (
-            <button
-              className="icon-btn"
-              title={t("setup.signInTitle", { agent: name })}
-              aria-label={t("setup.signInTitle", { agent: name })}
-              onClick={() => requestSetup(agent, a.id)}
-            >
-              <LogIn size={13} strokeWidth={1.75} />
-            </button>
-          )}
-          {a.source === "duolo" && (
-            <button
-              className="icon-btn"
-              title={t("account.remove")}
-              aria-label={t("account.remove")}
-              onClick={() => api.removeAccount(agent, a.id).then(load, onError)}
-            >
-              <Trash2 size={13} strokeWidth={1.75} />
-            </button>
-          )}
-        </div>
-      ))}
-    </div>
+      <div className="settings-card account-table">
+        {columns.length > 0 && (
+          <div className="account-row account-columns" style={grid}>
+            <span className="account-col-name">{t("account.column")}</span>
+            {columns.map((w) => (
+              <span key={windowKey(w)}>{windowName(t, w)}</span>
+            ))}
+            <span />
+          </div>
+        )}
+        {accounts === null && <div className="account-row meta">{t("common.pleaseWait")}</div>}
+        {sorted?.map(({ a, i }) => {
+          const u = usage.get(a.id);
+          const meta = [
+            u?.plan,
+            a.email || a.source !== "default" ? source(a) : null,
+            u?.extra ? extraText(t, u.extra, locale) : null,
+            u?.renewsAt != null ? t("usage.renews", { date: day(u.renewsAt, locale) }) : null,
+          ]
+            .filter(Boolean)
+            .join(" · ");
+          const out = a.signedIn === false || usedUp(u);
+          return (
+            <div key={a.id} className={`account-row${a.chosen ? " is-chosen" : ""}${out && !a.chosen ? " is-out" : ""}`} style={grid}>
+              <button
+                className="account-pick"
+                aria-pressed={a.chosen}
+                title={a.chosen ? t("usage.chosenHint") : t("usage.switchHint")}
+                onClick={() => !a.chosen && void choose(a)}
+              >
+                <span className="account-radio" />
+                <span className="account-main">
+                  <span className="account-title">
+                    <span className="account-name">{label(a, i)}</span>
+                    {a.chosen && <span className="account-tag">{t("usage.chosen")}</span>}
+                  </span>
+                  {meta && <span className="account-meta">{meta}</span>}
+                </span>
+              </button>
+              {a.signedIn === false ? (
+                <span className="account-signed-out" style={{ gridColumn: `span ${Math.max(1, columns.length)}` }}>
+                  <TriangleAlert size={13} strokeWidth={2} />
+                  <span className="grow">{t("usage.signedOut")}</span>
+                  <button className="btn small" onClick={() => requestSetup(agent, a.id)}>
+                    <LogIn size={12} strokeWidth={2} />
+                    {t("usage.signIn")}
+                  </button>
+                </span>
+              ) : u?.problem === "failed" && u.windows.length === 0 && columns.length > 0 ? (
+                <span className="account-cell meta" style={{ gridColumn: `span ${columns.length}` }}>
+                  {t("usage.failed")}
+                </span>
+              ) : (
+                columns.map((c) => <WindowCell key={windowKey(c)} window={u?.windows.find((w) => windowKey(w) === windowKey(c))} />)
+              )}
+              {columns.length === 0 && a.signedIn !== false && <span />}
+              <button
+                className="icon-btn"
+                title={t("common.more")}
+                aria-label={t("common.more")}
+                onClick={(e) => {
+                  const box = e.currentTarget.getBoundingClientRect();
+                  setMenu({ account: a, at: { x: box.right - 180, y: box.bottom + 4 } });
+                }}
+              >
+                <MoreHorizontal size={15} strokeWidth={1.75} />
+              </button>
+            </div>
+          );
+        })}
+      </div>
+      {menu && <ContextMenu at={menu.at} entries={entries(menu.account)} onDismiss={() => setMenu(null)} />}
+    </section>
   );
 }
 
-/** 账号行下面的额度：每个窗口一小段（名字、细条、百分比、多久后重置），超额用量、续费时间。 */
-function AccountUsageLine({ usage }: { usage: AccountUsage }) {
+/** One window of one account: a short bar, the percentage, and when it resets. */
+function WindowCell({ window: w }: { window: UsageWindow | undefined }) {
   const { t, locale } = useI18n();
-  if (usage.windows.length === 0) {
-    return usage.problem === "failed" ? <span className="account-usage meta">{t("usage.failed")}</span> : null;
-  }
+  if (!w) return <span className="account-cell meta">—</span>;
+  const caption = resetCaption(t, w);
   return (
-    <span className="account-usage">
-      {usage.windows.map((w) => (
-        <span
-          key={`${w.minutes}-${w.model ?? ""}`}
-          className={`account-window usage-${w.level}`}
-          title={w.resetsAt != null ? t("usage.resetsAt", { time: clock(w.resetsAt, locale) }) : undefined}
-        >
-          <span className="usage-label">{shortName(t, w)}</span>
-          <span className="usage-bar">
-            <span style={{ width: `${Math.min(100, Math.max(0, w.percent))}%` }} />
-          </span>
-          <span className="usage-pct">{Math.round(w.percent)}%</span>
-          {resetCaption(t, w) && <span className="meta">{resetCaption(t, w)}</span>}
+    <span
+      className={`account-cell usage-${w.level}`}
+      title={w.resetsAt != null ? t("usage.resetsAt", { time: clock(w.resetsAt, locale) }) : undefined}
+    >
+      <span className="account-cell-line">
+        <span className="usage-bar">
+          <span style={{ width: `${Math.min(100, Math.max(0, w.percent))}%` }} />
         </span>
-      ))}
-      {usage.extra && <span className="meta">{extraText(t, usage.extra, locale)}</span>}
-      {usage.renewsAt != null && <span className="meta">{t("usage.renews", { date: day(usage.renewsAt, locale) })}</span>}
+        <span className="usage-pct">{Math.round(w.percent)}%</span>
+      </span>
+      {caption && <span className="account-cell-caption">{caption}</span>}
     </span>
   );
 }

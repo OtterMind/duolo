@@ -379,7 +379,12 @@ impl Database {
 
     /// The password to connect with: the one typed, or else the saved one of the connection being edited, but
     /// only for the same server and account.
-    fn resolve_password(&self, old: Option<&Connection>, target: &Target, typed: String) -> Result<String, PluginError> {
+    fn resolve_password(
+        &self,
+        old: Option<&Connection>,
+        target: &Target,
+        typed: String,
+    ) -> Result<String, PluginError> {
         if !target.needs_password() {
             return Ok(String::new());
         }
@@ -416,7 +421,8 @@ impl Database {
         let Test { project, id, target, password: typed } = parse(args)?;
         let old = id.map(|id| self.connection(&project, &id)).transpose()?;
         let password = self.resolve_password(old.as_ref(), &target, typed)?;
-        let c = Connection { default_access: None, id: old.map(|c| c.id).unwrap_or_default(), name: String::new(), target };
+        let c =
+            Connection { default_access: None, id: old.map(|c| c.id).unwrap_or_default(), name: String::new(), target };
         let status = self.status.clone();
         Ok(Box::new(move || {
             let result = check(&c, &password);
@@ -563,8 +569,21 @@ fn default_name(target: &Target) -> String {
 }
 
 /// The panel's commands; each takes one argument, a JSON object.
-const COMMANDS: &[&str] =
-    &["drivers", "list", "add", "update", "test", "remove", "run", "history", "grants", "grant", "setDefault", "inherit", "detect"];
+const COMMANDS: &[&str] = &[
+    "drivers",
+    "list",
+    "add",
+    "update",
+    "test",
+    "remove",
+    "run",
+    "history",
+    "grants",
+    "grant",
+    "setDefault",
+    "inherit",
+    "detect",
+];
 
 impl NativePlugin for Database {
     fn activate(&mut self, host: Arc<dyn HostApi>) -> Result<InitializeResult, PluginError> {
@@ -922,8 +941,9 @@ mod tests {
         assert_eq!(list.as_array().unwrap().len(), 1);
         assert_eq!(list[0][0]["name"], "b", "named after the new file");
         assert_eq!(list[0][0]["default_access"], "read", "grants stay");
-        let tested = run(&mut plugin, "test", json!({ "project": "shop", "target": { "kind": "sqlite", "path": first } }))
-            .unwrap();
+        let tested =
+            run(&mut plugin, "test", json!({ "project": "shop", "target": { "kind": "sqlite", "path": first } }))
+                .unwrap();
         assert!(!tested["version"].as_str().unwrap().is_empty());
         assert_eq!(tested["tables"], 1);
         assert_eq!(run(&mut plugin, "list", json!({ "project": "shop" })).unwrap()[0][0]["ok"], true);
@@ -933,10 +953,13 @@ mod tests {
         assert_eq!(run(&mut plugin, "list", json!({ "project": "shop" })).unwrap()[0][0]["name"], "b");
 
         // Another server with the password left empty: the saved one is not sent there.
-        let pg = |server: &str| {
-            json!({ "kind": "postgres", "host": server, "port": 5432, "database": "shop", "user": "app", "tls": true })
+        let pg = |server: &str| json!({ "kind": "postgres", "host": server, "port": 5432, "database": "shop", "user": "app", "tls": true });
+        let c = Connection {
+            id: "c1".into(),
+            name: "Shop".into(),
+            target: parse(pg("db.local")).unwrap(),
+            default_access: None,
         };
-        let c = Connection { id: "c1".into(), name: "Shop".into(), target: parse(pg("db.local")).unwrap(), default_access: None };
         host.storage.lock().unwrap().insert("connections/shop".into(), json!([c]));
         host.secrets.lock().unwrap().insert(secret_key(&c), "s3cret".into());
         let edit = json!({ "project": "shop", "id": "c1", "name": "Shop", "target": pg("evil.example") });

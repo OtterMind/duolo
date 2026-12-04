@@ -1,9 +1,9 @@
 import { setVoiceEnabled, useVoiceEnabled } from "../lib/voiceSwitch";
 import { useAccountPlugins } from "../lib/accountPlugins";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Bot, Info, Mic, Palette, Puzzle, SlidersHorizontal, Smartphone, TriangleAlert, UserRound, X } from "lucide-react";
+import { Bot, Info, Mic, Minus, Palette, Plus, Puzzle, Search, SlidersHorizontal, Smartphone, TriangleAlert, UserRound, X } from "lucide-react";
 
-import { LOCALES, useI18n, type LanguagePref } from "../i18n";
+import { LOCALES, useI18n, type LanguagePref, type MessageKey } from "../i18n";
 import {
   api,
   type AppUpdate,
@@ -30,7 +30,38 @@ type Tab = "general" | "appearance" | "agents" | "voice" | "phone" | "accounts" 
 
 const TAB_KEY = "duolo.settingsTab";
 
-/** 设置（左下角齿轮、⌘,）：左边分类，右边内容。打开时回到上次看的那一类。 */
+/** Words each page answers to in the search box, besides its name: the names of its settings. */
+const KEYWORDS: Record<Tab, MessageKey[]> = {
+  general: [
+    "settings.language",
+    "settings.fontSize",
+    "settings.projectOrder",
+    "settings.writer",
+    "settings.surface",
+    "settings.reviewer",
+    "settings.dispatch",
+    "settings.notifications",
+    "settings.notifyNeedsYou",
+    "settings.notifyDone",
+  ],
+  appearance: ["appearance.theme", "appearance.sounds", "appearance.volume"],
+  agents: ["agentSettings.permission", "agentSettings.args", "agentSettings.env"],
+  accounts: ["account.autoSwitch", "account.add", "usage.title"],
+  voice: ["settings.voiceOn", "settings.hotkey", "settings.organize", "settings.voiceWords"],
+  phone: ["phone.pair", "phone.paired", "phone.localhost"],
+  plugins: [],
+  about: ["settings.checkUpdates", "update.autoCheck", "settings.configFile", "settings.dataDir", "settings.agentVersions"],
+};
+
+/** One line under each page's title; pages without one explain themselves. */
+const INTROS: Partial<Record<Tab, MessageKey>> = {
+  general: "settings.generalIntro",
+  agents: "agentSettings.intro",
+  accounts: "account.intro",
+  plugins: "plugin.intro",
+};
+
+/** 设置（左下角齿轮、⌘,）：左边分类（可以搜），右边内容。打开时回到上次看的那一类。 */
 export function SettingsDialog({
   env,
   appUpdate,
@@ -51,28 +82,50 @@ export function SettingsDialog({
   const { t } = useI18n();
   const accountPlugins = useAccountPlugins();
   const ref = useRef<HTMLDivElement>(null);
+  const nav = useRef<HTMLElement>(null);
   const hasAccounts = allPlugins().some((p) => p.accounts);
-  const tabs: { id: Tab; label: string; icon: typeof Mic }[] = [
-    { id: "general", label: t("settings.general"), icon: SlidersHorizontal },
-    { id: "appearance", label: t("settings.appearance"), icon: Palette },
-    { id: "agents", label: t("agentSettings.title"), icon: Bot },
-    { id: "voice" as const, label: t("settings.voice"), icon: Mic },
-    { id: "phone", label: t("settings.phone"), icon: Smartphone },
-    ...(hasAccounts ? [{ id: "accounts" as const, label: t("account.title"), icon: UserRound }] : []),
-    { id: "plugins", label: t("settings.plugins"), icon: Puzzle },
-    { id: "about", label: t("settings.about"), icon: Info },
+  // Groups, separated by a line: the app, agents and their accounts, input and the phone, plugins and about.
+  const groups: { id: Tab; label: string; icon: typeof Mic }[][] = [
+    [
+      { id: "general", label: t("settings.general"), icon: SlidersHorizontal },
+      { id: "appearance", label: t("settings.appearance"), icon: Palette },
+    ],
+    [
+      { id: "agents", label: t("agentSettings.title"), icon: Bot },
+      ...(hasAccounts ? [{ id: "accounts" as const, label: t("account.title"), icon: UserRound }] : []),
+    ],
+    [
+      { id: "voice", label: t("settings.voice"), icon: Mic },
+      { id: "phone", label: t("settings.phone"), icon: Smartphone },
+    ],
+    [
+      { id: "plugins", label: t("settings.plugins"), icon: Puzzle },
+      { id: "about", label: t("settings.about"), icon: Info },
+    ],
   ];
+  const tabs = groups.flat();
   const [tab, setTab] = useState<Tab>(() => {
     const saved = readTab();
     return tabs.some((x) => x.id === saved) ? saved! : "general";
   });
+  const [query, setQuery] = useState("");
+  const needle = query.trim().toLowerCase();
+  const words = (id: Tab) => [
+    ...KEYWORDS[id].map((key) => t(key)),
+    ...(id === "plugins" ? allPlugins().map((p) => p.name) : []),
+  ];
+  const matching = (x: { id: Tab; label: string }) =>
+    !needle || [x.label, ...words(x.id)].some((w) => w.toLowerCase().includes(needle));
+  const shown = groups.map((g) => g.filter(matching)).filter((g) => g.length > 0);
 
   useEffect(() => ref.current?.focus(), []);
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      // 上面叠着别的窗口（例如在"关于"里升级 Agent）时，Esc 归那个窗口。
+      // Above it may sit another window (upgrading an agent from About) or a menu: Esc is theirs. While
+      // composing with an input method, Esc only ends the composition.
       const above = document.activeElement?.closest(".dialog");
-      if (e.key === "Escape" && (!above || above === ref.current)) {
+      if (e.key !== "Escape" || e.isComposing || document.querySelector(".context-menu")) return;
+      if (!above || above === ref.current) {
         e.stopPropagation();
         onClose();
       }
@@ -89,23 +142,68 @@ export function SettingsDialog({
       // 记不住就下次从"通用"开始。
     }
   };
+  /** Typing in the search box shows the first page that matches. */
+  const search = (text: string) => {
+    setQuery(text);
+    const n = text.trim().toLowerCase();
+    const first = tabs.find((x) => !n || [x.label, ...words(x.id)].some((w) => w.toLowerCase().includes(n)));
+    if (first && n && !tabs.some((x) => x.id === tab && [x.label, ...words(x.id)].some((w) => w.toLowerCase().includes(n)))) {
+      setTab(first.id);
+    }
+  };
+  /** ↑ and ↓ move between the pages shown. */
+  const step = (e: React.KeyboardEvent) => {
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    const list = shown.flat();
+    const at = list.findIndex((x) => x.id === tab);
+    const next = list[(at + (e.key === "ArrowDown" ? 1 : list.length - 1)) % list.length];
+    if (!next) return;
+    e.preventDefault();
+    pick(next.id);
+    nav.current?.querySelector<HTMLElement>(`[data-tab="${next.id}"]`)?.focus();
+  };
+  const intro = INTROS[tab];
 
   return (
     <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div ref={ref} tabIndex={-1} className="dialog settings-dialog" role="dialog" aria-label={t("settings.title")}>
-        <nav className="settings-nav">
+        <nav ref={nav} className="settings-nav" onKeyDown={step}>
           <div className="settings-title">{t("settings.title")}</div>
-          {tabs.map(({ id, label, icon: Icon }) => (
-            <button key={id} className={tab === id ? "settings-tab is-active" : "settings-tab"} onClick={() => pick(id)}>
-              <Icon size={14} strokeWidth={1.75} />
-              {label}
-              {id === "about" && appUpdate && <span className="settings-tab-dot" title={t("update.available", { version: appUpdate.version })} />}
-            </button>
+          <label className="settings-search">
+            <Search size={12} strokeWidth={2} />
+            <input
+              value={query}
+              placeholder={t("settings.search")}
+              aria-label={t("settings.search")}
+              spellCheck={false}
+              onChange={(e) => search(e.target.value)}
+            />
+          </label>
+          {shown.length === 0 && <span className="settings-hint settings-no-match">{t("settings.noMatch")}</span>}
+          {shown.map((group, i) => (
+            <div key={i} className="settings-tab-group">
+              {group.map(({ id, label, icon: Icon }) => (
+                <button
+                  key={id}
+                  data-tab={id}
+                  className={tab === id ? "settings-tab is-active" : "settings-tab"}
+                  aria-current={tab === id ? "page" : undefined}
+                  onClick={() => pick(id)}
+                >
+                  <Icon size={14} strokeWidth={1.75} />
+                  {label}
+                  {id === "about" && appUpdate && <span className="settings-tab-dot" title={t("update.available", { version: appUpdate.version })} />}
+                </button>
+              ))}
+            </div>
           ))}
         </nav>
         <section className="settings-body">
           <header className="settings-body-head">
-            <h2>{tabs.find((x) => x.id === tab)?.label}</h2>
+            <div className="grow">
+              <h2>{tabs.find((x) => x.id === tab)?.label}</h2>
+              {intro && <p>{t(intro)}</p>}
+            </div>
             <button className="icon-btn" title={t("common.collapse")} aria-label={t("common.collapse")} onClick={onClose}>
               <X size={15} strokeWidth={1.75} />
             </button>
@@ -180,8 +278,15 @@ function General({ env, onError }: { env: Check[] | null; onError(err: unknown):
     );
   };
 
+  const sizeAt = FONT_SIZES.indexOf(fontSize as (typeof FONT_SIZES)[number]);
+  const setSize = (size: number) => {
+    setTerminalFontSize(size);
+    setFontSize(size);
+  };
+
   return (
     <>
+      <div className="settings-group-title">{t("settings.display")}</div>
       <div className="settings-card">
         <label className="settings-row">
           <span className="grow">{t("settings.language")}</span>
@@ -194,23 +299,28 @@ function General({ env, onError }: { env: Check[] | null; onError(err: unknown):
             ))}
           </select>
         </label>
-        <label className="settings-row">
+        <div className="settings-row">
           <span className="grow">{t("settings.fontSize")}</span>
-          <select
-            value={fontSize}
-            onChange={(e) => {
-              const size = Number(e.target.value);
-              setTerminalFontSize(size);
-              setFontSize(size);
-            }}
-          >
-            {FONT_SIZES.map((size) => (
-              <option key={size} value={size}>
-                {size}
-              </option>
-            ))}
-          </select>
-        </label>
+          <span className="settings-stepper">
+            <button
+              title={t("settings.fontSmaller")}
+              aria-label={t("settings.fontSmaller")}
+              disabled={sizeAt <= 0}
+              onClick={() => setSize(FONT_SIZES[sizeAt - 1])}
+            >
+              <Minus size={12} strokeWidth={2} />
+            </button>
+            <span>{fontSize}</span>
+            <button
+              title={t("settings.fontLarger")}
+              aria-label={t("settings.fontLarger")}
+              disabled={sizeAt < 0 || sizeAt >= FONT_SIZES.length - 1}
+              onClick={() => setSize(FONT_SIZES[sizeAt + 1])}
+            >
+              <Plus size={12} strokeWidth={2} />
+            </button>
+          </span>
+        </div>
         <label className="settings-row">
           <span className="grow">{t("settings.projectOrder")}</span>
           <select
@@ -245,23 +355,31 @@ function General({ env, onError }: { env: Check[] | null; onError(err: unknown):
             {defaults && options(defaults.writer)}
           </select>
         </label>
-        <label className="settings-row">
+        <div className="settings-row">
           <span className="grow">{t("settings.surface")}</span>
-          <select
-            value={defaults?.surface ?? "terminal"}
-            disabled={!defaults}
-            onChange={(e) => {
-              const surface = e.target.value as Surface;
-              setDefaults((d) => d && { ...d, surface });
-              api.setDefaultSurface(surface).catch(onError);
-            }}
-          >
-            <option value="terminal">{t("settings.surfaceTerminal")}</option>
-            <option value="chat">{t("settings.surfaceChat")}</option>
-          </select>
-        </label>
+          <span className="settings-segmented" role="radiogroup" aria-label={t("settings.surface")}>
+            {(["terminal", "chat"] as const).map((surface) => (
+              <button
+                key={surface}
+                role="radio"
+                aria-checked={defaults?.surface === surface}
+                className={defaults?.surface === surface ? "is-on" : ""}
+                disabled={!defaults}
+                onClick={() => {
+                  setDefaults((d) => d && { ...d, surface });
+                  api.setDefaultSurface(surface).catch(onError);
+                }}
+              >
+                {t(surface === "terminal" ? "settings.surfaceTerminal" : "settings.surfaceChat")}
+              </button>
+            ))}
+          </span>
+        </div>
         <label className="settings-row">
-          <span className="grow">{t("settings.reviewer")}</span>
+          <span className="grow">
+            {t("settings.reviewer")}
+            <span className="settings-hint">{t("settings.reviewerHint")}</span>
+          </span>
           <select
             value={defaults?.reviewer ?? ""}
             disabled={!defaults}
@@ -274,8 +392,6 @@ function General({ env, onError }: { env: Check[] | null; onError(err: unknown):
             {defaults && options(defaults.reviewer, (id) => allPlugins().find((p) => p.id === id)?.reviews ?? true)}
           </select>
         </label>
-      </div>
-      <div className="settings-card">
         <label className="settings-row">
           <span className="grow">
             {t("settings.dispatch")}
@@ -527,6 +643,16 @@ function Voice({ onError }: { onError(err: unknown): void }) {
     api.setVoiceSettings(next).catch(onError);
   };
   const on = useVoiceEnabled();
+  // Closing settings (Esc, another page) doesn't blur the box first: save what was typed on the way out.
+  const pending = useRef({ voice, words });
+  pending.current = { voice, words };
+  useEffect(
+    () => () => {
+      const { voice: last, words: typed } = pending.current;
+      if (last && typed !== last.words.join(", ")) api.setVoiceSettings({ ...last, words: [typed] }).catch(onError);
+    },
+    [onError],
+  );
 
   return (
     <>

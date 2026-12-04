@@ -1646,6 +1646,7 @@ dependencies = [
  "duolo-notifications",
  "duolo-plugin-api",
  "duolo-plugin-host",
+ "serde_json",
  "tempfile",
 ]
 

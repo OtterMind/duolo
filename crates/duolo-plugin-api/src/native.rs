@@ -5,7 +5,8 @@
 //!
 //! The host calls a native plugin on a thread of its own, one call at a time, and treats a panic as a crash
 //! and a call that never returns as a hang, as it does for programs. So a built-in plugin can no more take
-//! Duolo down than a third-party one.
+//! Duolo down than a third-party one. Work that takes a while (a database query) is a [`Job`]: it runs on a
+//! thread of its own, so the plugin's other calls don't wait behind it.
 
 use std::sync::Arc;
 
@@ -77,6 +78,10 @@ pub trait HostApiExt: HostApi {
 
 impl<T: HostApi + ?Sized> HostApiExt for T {}
 
+/// Work that may take a while, done off the plugin's thread: it takes what it needs along and cannot use the
+/// plugin itself. Its result is the call's answer.
+pub type Job = Box<dyn FnOnce() -> Result<Value, PluginError> + Send>;
+
 /// A plugin compiled into Duolo: the host → plugin half of the protocol. Every method but
 /// [`NativePlugin::activate`] has a default, so a plugin implements only what its manifest declares.
 pub trait NativePlugin: Send + 'static {
@@ -85,6 +90,12 @@ pub trait NativePlugin: Send + 'static {
 
     /// `event`: a batch of the events it asked for.
     fn event(&mut self, _batch: EventParams) {}
+
+    /// `command/run` as a [`Job`], for a command that takes a while; `None` (the default) answers it with
+    /// [`NativePlugin::command`] on the plugin's thread.
+    fn command_job(&mut self, _params: &CommandRunParams) -> Option<Job> {
+        None
+    }
 
     /// `command/run`.
     fn command(&mut self, params: CommandRunParams) -> Result<Value, PluginError> {
@@ -99,6 +110,11 @@ pub trait NativePlugin: Send + 'static {
     /// `schedule/fire`.
     fn schedule(&mut self, _params: ScheduleFireParams) -> Result<(), PluginError> {
         Ok(())
+    }
+
+    /// `tool/call` as a [`Job`], like [`NativePlugin::command_job`].
+    fn tool_job(&mut self, _params: &ToolCallParams) -> Option<Job> {
+        None
     }
 
     /// `tool/call`: an agent uses one of its `agent_tools`. The error's message reaches the agent as it is, so
@@ -132,14 +148,40 @@ impl std::fmt::Debug for NativeEntry {
     }
 }
 
-/// Answers one host → plugin message (a JSON-RPC line) with `plugin`. Returns the reply line for a request,
-/// `None` for a notification. Used by the host's native runner; kept here so the mapping from protocol to
-/// trait sits next to the trait.
-pub fn dispatch(plugin: &mut dyn NativePlugin, host: &Arc<dyn HostApi>, line: &str) -> Option<Value> {
-    let message: Value = serde_json::from_str(line).ok()?;
+/// How [`dispatch`] answered a message.
+pub enum Dispatched {
+    /// The reply to a request, or `None` for a notification.
+    Now(Option<Value>),
+    /// A request answered by a job: run it, then send [`reply`]`(id, result)`.
+    Later { id: Value, job: Job },
+}
+
+impl std::fmt::Debug for Dispatched {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Now(reply) => f.debug_tuple("Now").field(reply).finish(),
+            Self::Later { id, .. } => f.debug_struct("Later").field("id", id).finish_non_exhaustive(),
+        }
+    }
+}
+
+/// Answers one host → plugin message (a JSON-RPC line) with `plugin`. Used by the host's native runner; kept
+/// here so the mapping from protocol to trait sits next to the trait.
+pub fn dispatch(plugin: &mut dyn NativePlugin, host: &Arc<dyn HostApi>, line: &str) -> Dispatched {
+    let Ok(message) = serde_json::from_str::<Value>(line) else { return Dispatched::Now(None) };
     let id = message.get("id").cloned();
     let name = message.get("method").and_then(Value::as_str).unwrap_or_default().to_string();
     let params = message.get("params").cloned().unwrap_or(Value::Null);
+    if let Some(id) = id.clone() {
+        let job = match name.as_str() {
+            method::COMMAND_RUN => parse(params.clone()).ok().and_then(|p| plugin.command_job(&p)),
+            method::TOOL_CALL => parse(params.clone()).ok().and_then(|p| plugin.tool_job(&p)),
+            _ => None,
+        };
+        if let Some(job) = job {
+            return Dispatched::Later { id, job };
+        }
+    }
     let result: Result<Value, PluginError> = match name.as_str() {
         method::INITIALIZE => plugin.activate(host.clone()).and_then(to_value),
         method::EVENT => {
@@ -165,8 +207,12 @@ pub fn dispatch(plugin: &mut dyn NativePlugin, host: &Arc<dyn HostApi>, line: &s
         method::INITIALIZED => Ok(Value::Null),
         other => Err(PluginError::new(ErrorCode::UnknownMethod, format!("unknown method {other}"))),
     };
-    let id = id?;
-    Some(match result {
+    Dispatched::Now(id.map(|id| reply(id, result)))
+}
+
+/// The reply to request `id`.
+pub fn reply(id: Value, result: Result<Value, PluginError>) -> Value {
+    match result {
         Ok(value) => serde_json::json!({ "jsonrpc": "2.0", "id": id, "result": value }),
         Err(err) => {
             // JSON-RPC's own codes where there is one, as the host writes them for programs.
@@ -181,7 +227,7 @@ pub fn dispatch(plugin: &mut dyn NativePlugin, host: &Arc<dyn HostApi>, line: &s
                 "error": { "code": rpc, "message": err.message, "data": { "code": err.code } },
             })
         }
-    })
+    }
 }
 
 fn parse<T: DeserializeOwned>(params: Value) -> Result<T, PluginError> {

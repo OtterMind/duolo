@@ -901,6 +901,7 @@
   "error.invalidIssue": "“{input}” bir issue değil. 123 veya #123 gibi bir numara girin ya da issue bağlantısı yapıştırın.",
   "error.issueNotFound": "{issue} issue'su bulunamadı ya da erişim izniniz yok.",
   "error.ghFailed": "GitHub CLI başarısız oldu: {detail}",
+  "error.ghTimedOut": "GitHub CLI {seconds} saniye içinde yanıt vermedi. Ağ bağlantınızı kontrol edin ve tekrar deneyin.",
   "cli.help.issue": "Bir GitHub issue'sundan başla: numara, #123 veya bağlantı (gh CLI kullanılır); istek isteğe bağlıdır, yazılırsa ek talimat olarak eklenir",
   "issue.fromIssue": "GitHub issue'sundan başla",
   "issue.search": "Issue ara ya da #123 veya bağlantı gir",

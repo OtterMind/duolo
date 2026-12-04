@@ -901,6 +901,7 @@
   "error.invalidIssue": "«{input}» — не issue. Введите номер, например 123 или #123, или вставьте ссылку на issue.",
   "error.issueNotFound": "Issue {issue} не найден, или у вас нет к нему доступа.",
   "error.ghFailed": "Ошибка GitHub CLI: {detail}",
+  "error.ghTimedOut": "GitHub CLI не ответил за {seconds} с. Проверьте подключение к сети и попробуйте снова.",
   "cli.help.issue": "Создать задачу из GitHub issue: номер, #123 или ссылка (через gh CLI); запрос необязателен и добавляется как дополнительные указания",
   "issue.fromIssue": "Создать из GitHub issue",
   "issue.search": "Найдите issue или введите #123 либо ссылку",

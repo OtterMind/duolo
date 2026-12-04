@@ -901,6 +901,7 @@
   "error.invalidIssue": "「{input}」不是 issue。請輸入編號（如 123 或 #123），或貼上 issue 連結。",
   "error.issueNotFound": "找不到 issue {issue}，或者你沒有權限檢視。",
   "error.ghFailed": "GitHub 命令列出錯：{detail}",
+  "error.ghTimedOut": "GitHub 命令列 {seconds} 秒內沒有回應。請檢查網路後再試。",
   "cli.help.issue": "從 GitHub issue 建立任務：編號、#123 或連結（使用 gh 命令列）；需求可不填，填了作為補充說明",
   "issue.fromIssue": "從 GitHub issue 建立任務",
   "issue.search": "搜尋 issue，或輸入 #123、貼上連結",

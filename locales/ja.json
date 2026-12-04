@@ -901,6 +901,7 @@
   "error.invalidIssue": "「{input}」は Issue ではありません。123 や #123 のような番号を入力するか、Issue のリンクを貼り付けてください。",
   "error.issueNotFound": "Issue {issue} が見つからないか、アクセス権がありません。",
   "error.ghFailed": "GitHub CLI でエラーが発生しました：{detail}",
+  "error.ghTimedOut": "GitHub CLI が {seconds} 秒以内に応答しませんでした。ネットワークを確認してからもう一度お試しください。",
   "cli.help.issue": "GitHub Issue からタスクを作成：番号、#123 またはリンク（gh CLI を使用）。依頼内容は省略可能で、書いた場合は追加の指示になります",
   "issue.fromIssue": "GitHub Issue から作成",
   "issue.search": "Issue を検索、または #123 やリンクを入力",

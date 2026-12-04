@@ -8,7 +8,8 @@ use std::time::{Duration, Instant};
 use duolo_core::Paths;
 use duolo_plugin_api::protocol::{CommandRunParams, ErrorCode, EventParams, InitializeResult, NotifyParams};
 use duolo_plugin_api::{
-    Command, CommandResult, HostApi, HostApiExt, NativeEntry, NativePlugin, Overview, PluginError, TaskEvent, TaskId,
+    Command, CommandResult, HostApi, HostApiExt, Job, NativeEntry, NativePlugin, Overview, PluginError, TaskEvent,
+    TaskId,
 };
 use duolo_plugin_host::{Desk, Host, HostError, HostOptions};
 use serde_json::{json, Value};
@@ -56,6 +57,17 @@ impl NativePlugin for Echo {
         self.events += batch.events.len();
     }
 
+    fn command_job(&mut self, params: &CommandRunParams) -> Option<Job> {
+        match params.command.as_str() {
+            "job" => Some(Box::new(|| {
+                std::thread::sleep(Duration::from_millis(200));
+                Ok(json!("done"))
+            })),
+            "job-panic" => Some(Box::new(|| panic!("bug in a job"))),
+            _ => None,
+        }
+    }
+
     fn command(&mut self, params: CommandRunParams) -> Result<Value, PluginError> {
         let host = self.host.clone().unwrap();
         match params.command.as_str() {
@@ -72,6 +84,10 @@ impl NativePlugin for Echo {
             "send" => {
                 let command = Command::SendMessage { task: TaskId(1), text: "hi".into() };
                 Ok(json!(host.execute("1", command)?.ok))
+            }
+            "slow" => {
+                std::thread::sleep(Duration::from_millis(200));
+                Ok(json!("done"))
             }
             "panic" => panic!("bug in a built-in plugin"),
             "hang" => {
@@ -192,4 +208,52 @@ fn a_call_that_never_returns_times_out_and_counts_as_a_crash() {
     assert!(eventually(|| run(&host, "ping") == Ok(json!("pong"))), "a fresh instance answers");
     assert_eq!(starts.load(Ordering::SeqCst), 2);
     host.shutdown();
+}
+
+/// Runs `command` `n` times at once.
+fn run_together(host: &Arc<Host>, command: &'static str, n: usize) -> Vec<Result<Value, HostError>> {
+    let calls: Vec<_> = (0..n)
+        .map(|_| {
+            let host = host.clone();
+            std::thread::spawn(move || run(&host, command))
+        })
+        .collect();
+    calls.into_iter().map(|c| c.join().unwrap()).collect()
+}
+
+#[test]
+fn a_call_that_only_waited_behind_others_is_not_a_crash() {
+    let (_root, _desk, host, starts) =
+        host(HostOptions { call_timeout: Duration::from_millis(300), ..HostOptions::default() });
+    assert_eq!(run(&host, "ping"), Ok(json!("pong")));
+    let host = Arc::new(host);
+    // One at a time: the second waits 200 ms, then takes 200 ms itself, past the limit.
+    let answers = run_together(&host, "slow", 2);
+    assert!(answers.iter().any(Result::is_ok) && answers.iter().any(Result::is_err), "{answers:?}");
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(crashes(&host), 0);
+    assert_eq!(run(&host, "ping"), Ok(json!("pong")));
+    assert_eq!(starts.load(Ordering::SeqCst), 1, "still the same instance");
+}
+
+#[test]
+fn jobs_run_side_by_side() {
+    let (_root, _desk, host, _) =
+        host(HostOptions { call_timeout: Duration::from_millis(500), ..HostOptions::default() });
+    assert_eq!(run(&host, "ping"), Ok(json!("pong")));
+    let host = Arc::new(host);
+    let started = Instant::now();
+    let answers = run_together(&host, "job", 4);
+    assert!(answers.iter().all(|a| *a == Ok(json!("done"))), "{answers:?}");
+    assert!(started.elapsed() < Duration::from_millis(500), "not one after another: {:?}", started.elapsed());
+}
+
+#[test]
+fn a_jobs_panic_is_its_calls_error() {
+    let (_root, _desk, host, starts) = host(HostOptions::default());
+    assert!(run(&host, "job-panic").is_err());
+    assert_eq!(run(&host, "ping"), Ok(json!("pong")));
+    assert_eq!((crashes(&host), starts.load(Ordering::SeqCst)), (0, 1));
+    let log = host.log_tail("test.echo", 50).join("\n");
+    assert!(log.contains("a job panicked: bug in a job"), "{log}");
 }

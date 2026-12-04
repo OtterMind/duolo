@@ -11,6 +11,10 @@ use anyhow::Result;
 use duolo_core::github::{Gh, GitHubRepo, REPO_VARS};
 use duolo_core::text::truncate_chars;
 use duolo_core::{IssueRef, UserError};
+
+/// How long a `gh` command may take: less than the host waits for a call, so a stuck network is the user's
+/// error (`ghTimedOut`), not a plugin the host takes for hung.
+const GH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
 use duolo_plugin_api::protocol::{task_source, CommandRunParams, ErrorCode, InitializeResult, SourceDraft, SourceItem};
 use duolo_plugin_api::{HostApi, NativeEntry, NativePlugin, PluginError};
 use serde::Deserialize;
@@ -193,7 +197,7 @@ pub fn with_note(prompt: &str, note: &str) -> String {
 
 /// List open issues. Call outside the engine lock because gh contacts GitHub.
 pub fn list(repo: &Path, search: &str, mine: bool) -> Result<Vec<IssueSummary>> {
-    let gh = Gh::find()?;
+    let gh = Gh::find()?.within(GH_TIMEOUT);
     let spec = github_repo(repo)?.spec();
     let mut args = vec!["issue", "list", "--repo", &spec, "--state", "open", "--limit", LIST_LIMIT];
     args.extend(["--json", "number,title,url,author,labels,updatedAt"]);
@@ -212,7 +216,7 @@ pub fn list(repo: &Path, search: &str, mine: bool) -> Result<Vec<IssueSummary>> 
 /// Fetch a single issue and its recent comments.
 pub fn fetch(repo: &Path, input: &str) -> Result<Issue> {
     let query = parse_query(input).ok_or_else(|| UserError::InvalidIssue { input: input.trim().into() })?;
-    let gh = Gh::find()?;
+    let gh = Gh::find()?.within(GH_TIMEOUT);
     let github = match query.repo {
         Some(github) => github,
         None => github_repo(repo)?,

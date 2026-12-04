@@ -126,3 +126,40 @@ fn issues_come_from_the_task_source_plugin() {
     assert_eq!(err, duolo_plugin_host::HostError::NoTaskSource);
     host.shutdown();
 }
+
+#[test]
+fn database_statements_run_side_by_side() {
+    use duolo_plugin_api::protocol::CommandRunParams;
+    use serde_json::{json, Value};
+    let (root, _desk, host) = host();
+    let host = Arc::new(host);
+    let run = |host: &Host, command: &str, args: Value| {
+        let params =
+            CommandRunParams { command: command.into(), task: None, agent: None, args: vec![args.to_string()] };
+        host.run_command("duolo.database", params)
+    };
+    let file = root.path().join("shop.db");
+    // An empty file is an empty SQLite database.
+    std::fs::write(&file, b"").unwrap();
+    let target = json!({ "kind": "sqlite", "path": file });
+    let id = run(&host, "add", json!({ "project": "shop", "name": "", "target": target, "password": "" })).unwrap();
+    let statement =
+        |sql: &str| json!({ "project": "shop", "id": id, "operation": { "action": "execute", "sql": sql } });
+    run(&host, "run", statement("CREATE TABLE t (n INTEGER)")).unwrap();
+    // Statements are jobs: the panel's other calls and other statements don't wait for each other.
+    let calls: Vec<_> = (0..4)
+        .map(|n| {
+            let (host, args) = (host.clone(), statement(&format!("INSERT INTO t VALUES ({n})")));
+            std::thread::spawn(move || run(&host, "run", args))
+        })
+        .collect();
+    for call in calls {
+        call.join().unwrap().unwrap();
+    }
+    let count =
+        json!({ "project": "shop", "id": id, "operation": { "action": "query", "sql": "SELECT count(*) FROM t" } });
+    assert_eq!(run(&host, "run", count).unwrap()["rows"], json!([["4"]]));
+    let history = run(&host, "history", json!({ "project": "shop", "id": id })).unwrap();
+    assert_eq!(history.as_array().unwrap().len(), 6, "the jobs keep the history too");
+    host.shutdown();
+}

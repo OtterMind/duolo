@@ -137,6 +137,8 @@ pub enum UserError {
     IssueNotFound { issue: String },
     #[error("gh failed: {detail}")]
     GhFailed { detail: String },
+    #[error("gh did not answer within {seconds} s")]
+    GhTimedOut { seconds: u64 },
     #[error("nothing to merge into {base}")]
     NothingToMerge { base: String },
     #[error("{base} is not a branch on the remote")]
@@ -260,6 +262,7 @@ impl UserError {
             Self::InvalidIssue { .. } => "invalidIssue",
             Self::IssueNotFound { .. } => "issueNotFound",
             Self::GhFailed { .. } => "ghFailed",
+            Self::GhTimedOut { .. } => "ghTimedOut",
             Self::NothingToMerge { .. } => "nothingToMerge",
             Self::PrBaseMissing { .. } => "prBaseMissing",
             Self::PrNoCommits { .. } => "prNoCommits",
@@ -338,6 +341,9 @@ impl UserError {
             }
             Self::SaveChangesFailed { detail } | Self::CannotStart { detail } | Self::GhFailed { detail } => {
                 params.insert("detail", detail.clone());
+            }
+            Self::GhTimedOut { seconds } => {
+                params.insert("seconds", seconds.to_string());
             }
             Self::ConfigInvalid { path, detail } | Self::AgentPluginInvalid { path, detail } => {
                 params.insert("path", path.clone());
@@ -463,6 +469,7 @@ mod tests {
             UserError::InvalidIssue { input: "i".into() },
             UserError::IssueNotFound { issue: "#1".into() },
             UserError::GhFailed { detail: "d".into() },
+            UserError::GhTimedOut { seconds: 20 },
             UserError::NothingToMerge { base: "b".into() },
             UserError::PrBaseMissing { base: "b".into() },
             UserError::PrNoCommits { base: "b".into() },

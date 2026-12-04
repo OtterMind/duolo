@@ -901,6 +901,7 @@
   "error.invalidIssue": "“{input}” bukan issue. Masukkan nomor seperti 123 atau #123, atau tempel tautan issue.",
   "error.issueNotFound": "Issue {issue} tidak ditemukan, atau kamu tidak punya akses.",
   "error.ghFailed": "GitHub CLI gagal: {detail}",
+  "error.ghTimedOut": "GitHub CLI tidak merespons dalam {seconds} detik. Periksa jaringan Anda, lalu coba lagi.",
   "cli.help.issue": "Mulai dari issue GitHub: nomor, #123, atau tautan (memakai gh CLI); permintaan opsional dan ditambahkan sebagai instruksi tambahan",
   "issue.fromIssue": "Mulai dari issue GitHub",
   "issue.search": "Cari issue, atau masukkan #123 atau tautan",

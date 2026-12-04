@@ -2,6 +2,7 @@
 //! remote URL points to. No git state is read here, so plugins can use it too (the GitHub Issues plugin).
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use anyhow::Result;
 
@@ -67,26 +68,35 @@ impl GitHubRepo {
     }
 }
 
+/// How long a `gh` command may take unless said otherwise: a stuck network never holds Duolo forever.
+pub const GH_TIMEOUT: Duration = Duration::from_secs(120);
+
 /// GitHub's command line, as the user installed and signed in to it (Duolo keeps no token).
 #[derive(Debug, Clone)]
 pub struct Gh {
     program: PathBuf,
+    timeout: Duration,
 }
 
 impl Gh {
     /// 找到装好的 `gh`；没装时报 `ghMissing`。
     pub fn find() -> Result<Self> {
         let program = crate::process::find("gh").ok_or(UserError::GhMissing)?;
-        Ok(Self { program })
+        Ok(Self { program, timeout: GH_TIMEOUT })
     }
 
     /// 用指定的程序（测试里换成假的）。
     pub fn at(program: &Path) -> Self {
-        Self { program: program.to_path_buf() }
+        Self { program: program.to_path_buf(), timeout: GH_TIMEOUT }
+    }
+
+    /// Each command may take at most `timeout`; past it, `gh` and what it started are ended (`ghTimedOut`).
+    pub fn within(self, timeout: Duration) -> Self {
+        Self { timeout, ..self }
     }
 
     /// 在 `dir` 里运行，返回标准输出。不让它提问（没有终端，会一直等着）、不提示升级、不加颜色、不分页。
-    /// 失败时：要登录的报 `ghSignedOut`，别的报 `ghFailed`，带上它报错的第一行。
+    /// 失败时：要登录的报 `ghSignedOut`，超时报 `ghTimedOut`，别的报 `ghFailed`，带上它报错的第一行。
     pub fn run(&self, dir: &Path, args: &[&str]) -> Result<String> {
         let mut cmd = crate::process::command(&self.program);
         cmd.current_dir(dir).args(args);
@@ -99,7 +109,10 @@ impl Gh {
             .env("NO_COLOR", "1")
             .env("GH_PAGER", "")
             .stdin(std::process::Stdio::null());
-        let output = cmd.output().map_err(|_| UserError::GhMissing)?;
+        let output = crate::process::output_tree_within(&mut cmd, self.timeout).map_err(|err| match err.kind() {
+            std::io::ErrorKind::TimedOut => UserError::GhTimedOut { seconds: self.timeout.as_secs() },
+            _ => UserError::GhMissing,
+        })?;
         if !output.status.success() {
             return Err(classify(output.status.code(), &String::from_utf8_lossy(&output.stderr)).into());
         }
@@ -120,6 +133,26 @@ fn classify(code: Option<i32>, stderr: &str) -> UserError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A `gh` that never answers is ended in time, and so is what it started.
+    #[cfg(unix)]
+    #[test]
+    fn a_stuck_gh_times_out() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("gh");
+        let started = dir.path().join("started");
+        std::fs::write(&script, format!("#!/bin/sh\nsleep 30 &\necho $! > {}\nwait\n", started.display())).unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let gh = Gh::at(&script).within(Duration::from_secs(2));
+        let begun = std::time::Instant::now();
+        let err = gh.run(dir.path(), &["issue", "list"]).unwrap_err();
+        assert_eq!(err.downcast_ref(), Some(&UserError::GhTimedOut { seconds: 2 }));
+        assert!(begun.elapsed() < Duration::from_secs(8));
+        let pid = std::fs::read_to_string(&started).unwrap().trim().to_string();
+        let alive = std::process::Command::new("kill").args(["-0", &pid]).status().unwrap().success();
+        assert!(!alive, "what it started is gone too");
+    }
 
     #[test]
     fn github_remotes() {

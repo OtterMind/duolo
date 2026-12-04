@@ -901,6 +901,7 @@
   "error.invalidIssue": "“{input}” không phải là issue. Hãy nhập số như 123 hoặc #123, hoặc dán liên kết issue.",
   "error.issueNotFound": "Không tìm thấy issue {issue}, hoặc bạn không có quyền truy cập.",
   "error.ghFailed": "GitHub CLI bị lỗi: {detail}",
+  "error.ghTimedOut": "GitHub CLI không phản hồi trong {seconds} giây. Hãy kiểm tra kết nối mạng rồi thử lại.",
   "cli.help.issue": "Bắt đầu từ một issue GitHub: số, #123 hoặc liên kết (dùng gh CLI); yêu cầu có thể bỏ trống, nếu có sẽ thành hướng dẫn bổ sung",
   "issue.fromIssue": "Bắt đầu từ issue GitHub",
   "issue.search": "Tìm issue, hoặc nhập #123 hay liên kết",

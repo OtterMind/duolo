@@ -570,7 +570,8 @@ impl Host {
     }
 
     /// Calls a plugin, starting it if needed. A plugin that does not answer in time is stopped and counted
-    /// as a crash. Step 5's hooks and schedules go through here too.
+    /// as a crash, unless it was busy answering other calls ([`Process::hung`]). Step 5's hooks and schedules
+    /// go through here too.
     pub fn call(&self, plugin: &str, method: &str, params: Value) -> Result<Value, HostError> {
         let process = self.ensure_running(plugin)?;
         match process.call(method, params, self.inner.options.call_timeout) {
@@ -580,7 +581,10 @@ impl Host {
             }
             Err(err) => {
                 let detail = describe(&err);
-                if err == CallError::TimedOut {
+                if err == CallError::TimedOut && !process.hung(self.inner.options.call_timeout) {
+                    // Waited behind its other calls: busy, not hung.
+                    self.log(plugin, "warn", &format!("{method}: {detail} (busy with other calls)"));
+                } else if err == CallError::TimedOut {
                     self.log(plugin, "error", &format!("{method}: {detail}; stopping it"));
                     let generation = self
                         .state()

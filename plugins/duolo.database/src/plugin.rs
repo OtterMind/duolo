@@ -7,7 +7,7 @@
 //! task's own setting, kept by Duolo.
 
 use std::collections::{BTreeMap, VecDeque};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use duolo_core::UserError;
 use duolo_plugin_api::protocol::{
@@ -15,7 +15,7 @@ use duolo_plugin_api::protocol::{
     ProjectGrants, SecretSetParams, SecretValue, StorageKey, StorageKeys, StorageSetParams, StorageValue,
     ToolCallParams,
 };
-use duolo_plugin_api::{HostApi, HostApiExt, NativeEntry, NativePlugin, PluginError, TaskId};
+use duolo_plugin_api::{HostApi, HostApiExt, Job, NativeEntry, NativePlugin, PluginError, TaskId};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -65,7 +65,8 @@ struct GrantView {
 #[derive(Default)]
 struct Database {
     host: Option<Arc<dyn HostApi>>,
-    history: VecDeque<(String, Record)>,
+    /// Shared with the statements running as jobs.
+    history: Arc<Mutex<VecDeque<(String, Record)>>>,
 }
 
 fn failed(err: impl std::fmt::Display) -> PluginError {
@@ -168,22 +169,9 @@ impl Database {
         self.host()?.call(method::GRANTS_SET, json!(params)).map(|_| ())
     }
 
+    #[cfg(test)]
     fn password(&self, c: &Connection) -> Result<String, PluginError> {
-        if !c.target.needs_password() {
-            return Ok(String::new());
-        }
-        let key = secret_key(c);
-        let saved: SecretValue = self.host()?.call_as(method::SECRETS_GET, StorageKey { key: key.clone() })?;
-        if let Some(password) = saved.value {
-            return Ok(password);
-        }
-        // Saved before the database was a plugin: move it over the first time it is used.
-        let old = keyring::Entry::new("io.duolo.database", &key).and_then(|e| e.get_password());
-        let password = old.map_err(|_| refused(UserError::DatabaseFailed { detail: "no saved password".into() }))?;
-        let params = SecretSetParams { key, value: password.clone() };
-        // The old entry stays: an older Duolo still reads it there.
-        self.host()?.call(method::SECRETS_SET, json!(params))?;
-        Ok(password)
+        password(self.host()?.as_ref(), c)
     }
 
     /// Deletes the saved password. `old_too` also deletes the one saved before the database was a plugin, which
@@ -200,32 +188,68 @@ impl Database {
         Ok(())
     }
 
-    /// Runs one statement and keeps it in the history.
-    fn execute(
-        &mut self,
-        c: &Connection,
-        task: Option<TaskId>,
-        op: &Operation,
-        access: Access,
-    ) -> Result<Value, PluginError> {
-        let result = self.password(c).and_then(|password| {
-            crate::run(c, &password, op, access).map_err(|e| match e.downcast::<UserError>() {
-                Ok(user) => refused(user),
-                Err(e) => failed(format!("{e:#}")),
-            })
-        });
-        let record = Record {
-            task,
-            action: op.action,
-            sql: op.sql.chars().take(2048).collect(),
-            success: result.is_ok(),
-            time: duolo_core::text::now_secs(),
-        };
-        self.history.push_back((c.id.clone(), record));
-        if self.history.len() > HISTORY {
-            self.history.pop_front();
+    /// Runs one statement and keeps it in the history, as a job: a statement may take seconds, and the
+    /// panel and other agents' statements don't wait behind it.
+    fn execute(&self, c: Connection, task: Option<TaskId>, op: Operation, access: Access) -> Result<Job, PluginError> {
+        let (host, history) = (self.host()?.clone(), self.history.clone());
+        Ok(Box::new(move || {
+            let result = password(host.as_ref(), &c).and_then(|password| {
+                crate::run(&c, &password, &op, access).map_err(|e| match e.downcast::<UserError>() {
+                    Ok(user) => refused(user),
+                    Err(e) => failed(format!("{e:#}")),
+                })
+            });
+            let record = Record {
+                task,
+                action: op.action,
+                sql: op.sql.chars().take(2048).collect(),
+                success: result.is_ok(),
+                time: duolo_core::text::now_secs(),
+            };
+            let mut history = history.lock().unwrap_or_else(|p| p.into_inner());
+            history.push_back((c.id.clone(), record));
+            if history.len() > HISTORY {
+                history.pop_front();
+            }
+            drop(history);
+            serde_json::to_value(result?).map_err(failed)
+        }))
+    }
+
+    /// The panel's `run`: the user's own editor, everything the connection allows.
+    fn run_statement(&self, args: Value) -> Result<Job, PluginError> {
+        #[derive(Deserialize)]
+        struct Run {
+            project: String,
+            id: String,
+            operation: Operation,
         }
-        serde_json::to_value(result?).map_err(failed)
+        let Run { project, id, operation } = parse(args)?;
+        let c = self.connection(&project, &id)?;
+        self.execute(c, None, operation, Access::Write)
+    }
+
+    /// An agent's `db_describe`, `db_query` or `db_execute`; `None` for another tool.
+    fn tool_statement(&self, params: &ToolCallParams) -> Option<Result<Job, PluginError>> {
+        let action = match params.tool.as_str() {
+            "db_describe" => Action::Schema,
+            "db_query" => Action::Query,
+            "db_execute" => Action::Execute,
+            _ => return None,
+        };
+        let prepared = self.granted(params).and_then(|(c, access)| {
+            let args = &params.arguments;
+            let text = |key: &str| args[key].as_str().map(str::to_string);
+            let op = Operation {
+                action,
+                table: text("table"),
+                schema: text("schema"),
+                sql: text("sql").unwrap_or_default(),
+                params: args["params"].as_array().cloned().unwrap_or_default(),
+            };
+            self.execute(c, Some(params.task), op, access)
+        });
+        Some(prepared)
     }
 
     /// Before it was a plugin, connections were kept with the projects in Duolo's state and the grants on the
@@ -351,6 +375,38 @@ impl Database {
     }
 }
 
+/// A command's arguments: one JSON text, or none.
+fn command_args(params: &CommandRunParams) -> Result<Value, PluginError> {
+    match params.args.first() {
+        Some(text) => serde_json::from_str(text).map_err(|e| PluginError::new(ErrorCode::InvalidParams, e.to_string())),
+        None => Ok(json!({})),
+    }
+}
+
+/// A job that answers with the error when preparing it failed.
+fn as_job(prepared: Result<Job, PluginError>) -> Job {
+    prepared.unwrap_or_else(|err| Box::new(move || Err(err)))
+}
+
+/// A connection's saved password.
+fn password(host: &dyn HostApi, c: &Connection) -> Result<String, PluginError> {
+    if !c.target.needs_password() {
+        return Ok(String::new());
+    }
+    let key = secret_key(c);
+    let saved: SecretValue = host.call_as(method::SECRETS_GET, StorageKey { key: key.clone() })?;
+    if let Some(password) = saved.value {
+        return Ok(password);
+    }
+    // Saved before the database was a plugin: move it over the first time it is used.
+    let old = keyring::Entry::new("io.duolo.database", &key).and_then(|e| e.get_password());
+    let password = old.map_err(|_| refused(UserError::DatabaseFailed { detail: "no saved password".into() }))?;
+    let params = SecretSetParams { key, value: password.clone() };
+    // The old entry stays: an older Duolo still reads it there.
+    host.call(method::SECRETS_SET, json!(params))?;
+    Ok(password)
+}
+
 /// Without a name: the database's (SQLite: the file's), or else the host.
 fn default_name(target: &Target) -> String {
     match target {
@@ -380,13 +436,12 @@ impl NativePlugin for Database {
         Ok(InitializeResult { commands: COMMANDS.iter().map(|c| c.to_string()).collect(), ..Default::default() })
     }
 
+    fn command_job(&mut self, params: &CommandRunParams) -> Option<Job> {
+        (params.command == "run").then(|| as_job(command_args(params).and_then(|args| self.run_statement(args))))
+    }
+
     fn command(&mut self, params: CommandRunParams) -> Result<Value, PluginError> {
-        let args: Value = match params.args.first() {
-            Some(text) => {
-                serde_json::from_str(text).map_err(|e| PluginError::new(ErrorCode::InvalidParams, e.to_string()))?
-            }
-            None => json!({}),
-        };
+        let args = command_args(&params)?;
         match params.command.as_str() {
             "drivers" => Ok(json!(DRIVERS)),
             "list" => {
@@ -414,23 +469,13 @@ impl NativePlugin for Database {
                 let ConnectionArgs { project, id } = parse(args)?;
                 self.remove(&project, &id).map(|()| Value::Null)
             }
-            "run" => {
-                #[derive(Deserialize)]
-                struct Run {
-                    project: String,
-                    id: String,
-                    operation: Operation,
-                }
-                let Run { project, id, operation } = parse(args)?;
-                let c = self.connection(&project, &id)?;
-                // The user's own editor: everything the connection allows.
-                self.execute(&c, None, &operation, Access::Write)
-            }
+            // A job when the host runs it (`command_job`).
+            "run" => self.run_statement(args)?(),
             "history" => {
                 let ConnectionArgs { project, id } = parse(args)?;
                 self.connection(&project, &id)?;
-                let records: Vec<&Record> =
-                    self.history.iter().rev().filter(|(c, _)| *c == id).map(|(_, r)| r).collect();
+                let history = self.history.lock().unwrap_or_else(|p| p.into_inner());
+                let records: Vec<&Record> = history.iter().rev().filter(|(c, _)| *c == id).map(|(_, r)| r).collect();
                 to_value(records)
             }
             "grants" => {
@@ -477,8 +522,16 @@ impl NativePlugin for Database {
         }
     }
 
+    fn tool_job(&mut self, params: &ToolCallParams) -> Option<Job> {
+        self.tool_statement(params).map(as_job)
+    }
+
     fn tool(&mut self, params: ToolCallParams) -> Result<Value, PluginError> {
-        let action = match params.tool.as_str() {
+        if let Some(job) = self.tool_statement(&params) {
+            // A job when the host runs it (`tool_job`).
+            return job?();
+        }
+        match params.tool.as_str() {
             "db_list_connections" => {
                 let mut list = Vec::new();
                 for project in self.projects()? {
@@ -492,24 +545,10 @@ impl NativePlugin for Database {
                         }
                     }
                 }
-                return Ok(Value::Array(list));
+                Ok(Value::Array(list))
             }
-            "db_describe" => Action::Schema,
-            "db_query" => Action::Query,
-            "db_execute" => Action::Execute,
-            other => return Err(PluginError::new(ErrorCode::UnknownMethod, format!("no tool {other}"))),
-        };
-        let (c, access) = self.granted(&params)?;
-        let args = &params.arguments;
-        let text = |key: &str| args[key].as_str().map(str::to_string);
-        let op = Operation {
-            action,
-            table: text("table"),
-            schema: text("schema"),
-            sql: text("sql").unwrap_or_default(),
-            params: args["params"].as_array().cloned().unwrap_or_default(),
-        };
-        self.execute(&c, Some(params.task), &op, access)
+            other => Err(PluginError::new(ErrorCode::UnknownMethod, format!("no tool {other}"))),
+        }
     }
 }
 
@@ -645,7 +684,7 @@ mod tests {
         *host.storage.lock().unwrap().get_mut("connections/shop").unwrap() =
             json!([{ "id": "c9", "name": "Gone", "target": { "kind": "sqlite", "path": "/z.db" } }]);
         host.storage.lock().unwrap().insert("connections/old".into(), json!([]));
-        let mut third = Database { host: None, history: VecDeque::new() };
+        let mut third = Database::default();
         third.activate(host.clone()).unwrap();
         assert!(!host.storage.lock().unwrap().contains_key("connections/old"));
     }

@@ -69,8 +69,11 @@ enum Body {
         runner: Arc<Runner>,
         plugin: String,
     },
-    /// A plugin compiled into Duolo, running on a thread of its own.
-    Native,
+    /// A plugin compiled into Duolo, running on a thread of its own. `working` is when the call it is on
+    /// started; its jobs run on threads of their own and don't count.
+    Native {
+        working: Arc<Mutex<Option<Instant>>>,
+    },
 }
 
 impl Process {
@@ -126,42 +129,66 @@ impl Process {
     /// calls the plugin and its answers come back through the same route. So it is checked, timed out,
     /// counted as busy and restarted exactly like a program. A panic ends the thread and counts as a crash;
     /// a call that never returns is a hang (the thread can't be killed, so it is abandoned and a new instance
-    /// started).
+    /// started). Jobs (calls that take a while) run on threads of their own, at most [`MAX_PENDING`] at a time;
+    /// a job's panic is that call's error, not a crash.
     pub fn spawn_native(
         plugin: &str,
         make: &duolo_plugin_api::NativeFactory,
         handler: Arc<dyn Handler>,
     ) -> io::Result<Arc<Self>> {
+        use duolo_plugin_api::native::{dispatch, reply, Dispatched};
         let (tx, rx) = mpsc::channel::<Outgoing>();
+        let working = Arc::new(Mutex::new(None));
         let process = Arc::new(Self {
             conn: Arc::new(Connection::new(tx, None)),
-            body: Body::Native,
+            body: Body::Native { working: working.clone() },
             stopping: Arc::new(AtomicBool::new(false)),
             gone: Arc::new(AtomicBool::new(false)),
             last_active: Arc::new(Mutex::new(Instant::now())),
         });
-        let route = Route::new(plugin, process.conn.clone(), handler.clone(), process.last_active.clone());
+        let route = Arc::new(Route::new(plugin, process.conn.clone(), handler.clone(), process.last_active.clone()));
         let host: Arc<dyn duolo_plugin_api::HostApi> = Arc::new(NativeHost(handler));
         let (stopping, gone) = (process.stopping.clone(), process.gone.clone());
         let make = make.clone();
+        let name = plugin.to_string();
         thread::Builder::new().name(format!("plugin {plugin}")).spawn(move || {
             let mut instance = None;
+            let jobs = Arc::new(AtomicUsize::new(0));
             for line in rx {
+                *lock(&working) = Some(Instant::now());
                 let answer = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     let plugin = instance.get_or_insert_with(|| make());
-                    duolo_plugin_api::native::dispatch(plugin.as_mut(), &host, &line.text)
+                    dispatch(plugin.as_mut(), &host, &line.text)
                 }));
+                *lock(&working) = None;
                 line.backlog.written();
                 match answer {
-                    Ok(Some(reply)) => route.line(Ok(reply.to_string())),
-                    Ok(None) => {}
+                    Ok(Dispatched::Now(Some(reply))) => route.line(Ok(reply.to_string())),
+                    Ok(Dispatched::Now(None)) => {}
+                    Ok(Dispatched::Later { id, job }) => {
+                        if jobs.fetch_add(1, Ordering::SeqCst) >= MAX_PENDING {
+                            jobs.fetch_sub(1, Ordering::SeqCst);
+                            route.conn.respond_error(id, ErrorCode::Busy, "too many calls at once");
+                            continue;
+                        }
+                        let (job_route, slot, job_id) = (route.clone(), InFlight(jobs.clone()), id.clone());
+                        let spawned = thread::Builder::new().name(format!("plugin {name} job")).spawn(move || {
+                            let _slot = slot;
+                            let route = job_route;
+                            let result =
+                                std::panic::catch_unwind(std::panic::AssertUnwindSafe(job)).unwrap_or_else(|panic| {
+                                    let what = panic_text(&panic);
+                                    route.handler.output("stderr", &format!("a job panicked: {what}"));
+                                    Err(duolo_plugin_api::PluginError::new(ErrorCode::CommandFailed, what))
+                                });
+                            route.line(Ok(reply(job_id, result).to_string()));
+                        });
+                        if let Err(err) = spawned {
+                            route.conn.respond_error(id, ErrorCode::Busy, &format!("cannot start a thread: {err}"));
+                        }
+                    }
                     Err(panic) => {
-                        let what = panic
-                            .downcast_ref::<&str>()
-                            .map(|s| s.to_string())
-                            .or_else(|| panic.downcast_ref::<String>().cloned())
-                            .unwrap_or_default();
-                        route.handler.output("stderr", &format!("panicked: {what}"));
+                        route.handler.output("stderr", &format!("panicked: {}", panic_text(&panic)));
                         break;
                     }
                 }
@@ -226,6 +253,16 @@ impl Process {
         self.conn.backlog.stuck_for()
     }
 
+    /// Whether a call that ran out of `time` means the plugin is hung. A plugin compiled into Duolo answers
+    /// one call at a time, so a call may run out of time waiting behind others: it is hung only when the call
+    /// it is on has taken that long. A program answers calls side by side, so any call that runs out is.
+    pub fn hung(&self, time: Duration) -> bool {
+        match &self.body {
+            Body::Native { working } => lock(working).is_some_and(|since| since.elapsed() >= time),
+            Body::Own { .. } | Body::Shared { .. } => true,
+        }
+    }
+
     /// Time since the last message either way.
     pub fn idle_for(&self) -> Duration {
         lock(&self.last_active).elapsed()
@@ -235,7 +272,7 @@ impl Process {
     pub fn alive(&self) -> bool {
         !self.gone.load(Ordering::SeqCst)
             && match &self.body {
-                Body::Own { .. } | Body::Native => true,
+                Body::Own { .. } | Body::Native { .. } => true,
                 Body::Shared { runner, .. } => runner.alive(),
             }
     }
@@ -264,7 +301,7 @@ impl Process {
                 return;
             }
             // Closing the connection ends its thread once the current call returns.
-            Body::Native => return,
+            Body::Native { .. } => return,
         };
         let Some(mut child) = lock(child).take() else { return };
         let members = tree.members();
@@ -303,7 +340,7 @@ impl Drop for Process {
                 });
             }
             Body::Shared { .. } => {}
-            Body::Native => self.conn.close(),
+            Body::Native { .. } => self.conn.close(),
         }
     }
 }
@@ -394,6 +431,15 @@ impl duolo_plugin_api::HostApi for NativeHost {
     fn call(&self, method: &str, params: Value) -> Result<Value, duolo_plugin_api::PluginError> {
         self.0.request(method, params).map_err(|(code, message)| duolo_plugin_api::PluginError::new(code, message))
     }
+}
+
+/// The message of a panic.
+fn panic_text(panic: &Box<dyn std::any::Any + Send>) -> String {
+    panic
+        .downcast_ref::<&str>()
+        .map(|s| s.to_string())
+        .or_else(|| panic.downcast_ref::<String>().cloned())
+        .unwrap_or_default()
 }
 
 /// One request being handled; gives its slot back when dropped.

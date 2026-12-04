@@ -901,6 +901,7 @@
   "error.invalidIssue": "“{input}” non è una issue. Inserisci un numero come 123 o #123, oppure incolla il link di una issue.",
   "error.issueNotFound": "La issue {issue} non è stata trovata, oppure non hai accesso.",
   "error.ghFailed": "La CLI di GitHub non è riuscita: {detail}",
+  "error.ghTimedOut": "La CLI di GitHub non ha risposto entro {seconds} secondi. Controlla la connessione di rete e riprova.",
   "cli.help.issue": "Parti da una issue di GitHub: numero, #123 o link (usa la CLI gh); la richiesta è facoltativa e viene aggiunta come istruzioni extra",
   "issue.fromIssue": "Parti da una issue di GitHub",
   "issue.search": "Cerca issue, oppure inserisci #123 o un link",

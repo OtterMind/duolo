@@ -250,5 +250,15 @@ P0 计划的五步到这里做完了。名单里剩下的 35 条是 P1 的工作
 - 数据库插件只用这些接口；core、引擎、桌面应用、命令行里的数据库代码都删了。老用户的连接、授权、密码自动迁过去。
 - `sdk/examples/acme.notes`：第三方不改 Duolo，就能给 Agent 加工具、让用户按任务授权。
 - 边界名单从 30 条减到 22 条。
-- 还没做：侧边栏的项目菜单、任务旁的数据库窗口仍由桌面应用按插件 id 挂上（`Sidebar.tsx`），和终端、改动、审阅面板一起
-  放到"面板注册表"里做。
+
+## 面板注册表（界面不再按插件 id 挂面板）
+
+- 宿主告诉界面每种编进桌面应用的视图（`terminal`、`changes`、`review`、`database`）现在由哪个插件提供
+  （`Host::views`）。任务页、侧边栏只在提供它的插件开着时显示这个视图，并以那个插件的身份调用（`useViewPlugin`）。
+- 新贡献点 `project_menu`：侧边栏项目菜单（和它的任务的菜单）里的一项，打开插件的面板。目前只能打开桌面应用画的窗口
+  （内置插件的 `database`），清单检查会拦下别的。数据库的入口改由它提供。
+- 打开窗口统一走 `openViewFor(view, task)`（原来的 `openDatabaseFor` 删了），侧边栏按视图名挂上窗口。
+- `app/src/plugins/views.tsx` 是 Duolo 自己的界面引用内置插件界面的唯一入口；边界测试新增第 5 条检查
+  （`app-imports-plugin-ui`），现在没有越界。
+- 界面上按插件 id 判断的只剩功能开关：起分支名（`duolo.naming`）、从 issue 建任务（`duolo.github-issues`）、
+  提醒（`duolo.notifications`）、调度 bot（`duolo.dispatch`），和 Rust 那边同类的判断一起，留给第 8 步之后处理。

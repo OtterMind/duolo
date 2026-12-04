@@ -497,6 +497,10 @@ impl CapabilityView {
 pub struct PluginsView {
     pub plugins: Vec<PluginInfoView>,
     pub widgets: Vec<duolo_plugin_host::widgets::WidgetInfo>,
+    /// Which plugin draws each view compiled into the app (`terminal`, `changes`, `review`, `database`).
+    pub views: Vec<duolo_plugin_host::actions::ViewInfo>,
+    /// Items of the sidebar's project and task menus (`project_menu`).
+    pub project_actions: Vec<duolo_plugin_host::actions::ProjectActionInfo>,
     pub node: Option<duolo_plugin_host::NodeInfo>,
     pub safe: bool,
     pub dir: String,

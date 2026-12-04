@@ -589,6 +589,10 @@ export interface PluginWidget {
 
 export interface PluginsView {
   widgets: PluginWidget[];
+  /** Which plugin draws each view compiled into the app (`ViewInfo` in crates/duolo-plugin-host/src/actions.rs). */
+  views: { view: NativeView; plugin: string }[];
+  /** Items of the sidebar's project and task menus (`project_menu`). */
+  projectActions: ProjectAction[];
   plugins: PluginInfo[];
   node: PluginNode | null;
   /** Safe mode: only built-in plugins are loaded. */
@@ -597,8 +601,20 @@ export interface PluginsView {
   dir: string;
 }
 
+/** Views compiled into the app that built-in plugins draw (`plugins/views.tsx`). */
+export type NativeView = "terminal" | "changes" | "review" | "database";
+
+/** An item of a project's menu in the sidebar, also on its tasks' menus (`ProjectActionInfo`). */
+export interface ProjectAction {
+  /** `<plugin id>:<item id>`. */
+  id: string;
+  plugin: string;
+  title: string;
+  panel: TaskPanel;
+}
+
 export interface TaskPanel {
-  native?: "terminal" | "changes" | "review" | "database";
+  native?: NativeView;
   id: string;
   title: string;
   blocks: { type: "heading" | "text" | "code"; text: string }[];

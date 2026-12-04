@@ -811,6 +811,16 @@ impl Host {
         self.state().registry.native_accounts()
     }
 
+    /// Which plugin draws each view compiled into the desktop app.
+    pub fn views(&self) -> Vec<crate::actions::ViewInfo> {
+        crate::actions::views(&self.state().registry)
+    }
+
+    /// Items of a project's menu from the active plugins (`project_menu`).
+    pub fn project_actions(&self) -> Vec<crate::actions::ProjectActionInfo> {
+        crate::actions::project_actions(&self.state().registry)
+    }
+
     /// Toolbar buttons and "More" menu items of the active plugins.
     pub fn task_actions(&self) -> Vec<crate::actions::TaskActionInfo> {
         crate::actions::task_actions(&self.state().registry)

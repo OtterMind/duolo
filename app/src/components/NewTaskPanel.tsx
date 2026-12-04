@@ -24,7 +24,7 @@ import { open as openDialog } from "@tauri-apps/plugin-dialog";
 
 import { useT } from "../i18n";
 import { useBundledPlugin } from "../lib/bundledPlugins";
-import { looksLikeIssue, IssueMenu } from "../plugins/github-issues/IssueMenu";
+import { looksLikeIssue, IssueMenu } from "../plugins/views";
 import {
   api,
   type Check as EnvCheck,

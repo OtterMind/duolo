@@ -44,3 +44,8 @@ input_schema = { type = "object", properties = { connection = { type = "string" 
 name = "db_execute"
 description = "Execute one SQL statement with write access granted by the user."
 input_schema = { type = "object", properties = { connection = { type = "string" }, sql = { type = "string" }, params = { type = "array", items = {} } }, required = ["connection", "sql"] }
+
+[[contributes.project_menu]]
+id = "database"
+title = "%db.title%"
+action = "panel:database"

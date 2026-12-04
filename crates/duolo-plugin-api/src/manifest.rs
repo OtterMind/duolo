@@ -160,6 +160,7 @@ contributes! {
         task_menu: ActionSpec => Data,
         agent_tools: AgentToolSpec => Program,
         grants: GrantSpec => Program,
+        project_menu: ProjectMenuSpec => Data,
     }
     reserved {
         wallpapers, notifiers, mcp_servers, skills,
@@ -287,6 +288,16 @@ pub struct AgentToolSpec {
     pub description: String,
     /// JSON Schema of the arguments, an object.
     pub input_schema: toml::Value,
+}
+
+/// An item in a project's menu in the sidebar (and a task's, for that task) that opens one of the plugin's
+/// panels: `action = "panel:<id>"`. For now only a window the app draws (a built-in plugin's native panel).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectMenuSpec {
+    pub id: String,
+    pub title: String,
+    pub action: String,
 }
 
 /// Resources of the plugin that the user lets tasks use, one level at a time (`read`, then `write`): set per
@@ -842,6 +853,14 @@ impl Validator<'_> {
                 self.error(Code::Value, &[("field", &"agent_tools.input_schema"), ("value", &tool.name)]);
             }
         }
+        self.unique("project_menu", c.project_menu.iter().map(|m| &m.id));
+        for item in &c.project_menu {
+            // Only the windows the app draws for now (built-in plugins' native panels).
+            let panel = item.action.strip_prefix("panel:");
+            if !panel.is_some_and(|id| c.panels.iter().any(|p| p.id == id && p.native.as_deref() == Some("database"))) {
+                self.error(Code::Action, &[("id", &item.id), ("action", &item.action)]);
+            }
+        }
         self.unique("grants", c.grants.iter().map(|g| &g.kind));
         for grant in &c.grants {
             if grant.levels.is_empty() {
@@ -1009,7 +1028,8 @@ impl Validator<'_> {
             .chain(c.panels.iter().map(|p| &p.title))
             .chain(c.widgets.iter().map(|w| &w.label))
             .chain(c.commands.iter().map(|t| &t.title))
-            .chain(c.task_actions.iter().chain(&c.task_menu).map(|t| &t.title));
+            .chain(c.task_actions.iter().chain(&c.task_menu).map(|t| &t.title))
+            .chain(c.project_menu.iter().map(|m| &m.title));
         let keys: BTreeSet<&str> = texts
             .map(String::as_str)
             .chain(c.widgets.iter().flat_map(|w| w.blocks.iter().map(PanelBlock::text)))

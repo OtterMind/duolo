@@ -57,6 +57,67 @@ pub struct TaskActionInfo {
     pub menu: bool,
 }
 
+fn panel_info(plugin: &Plugin, id: &str) -> Option<PanelInfo> {
+    let p = plugin.manifest.as_ref()?.contributes.panels.iter().find(|p| p.id == id)?;
+    Some(PanelInfo {
+        id: p.id.clone(),
+        title: plugin.text(&p.title),
+        native: p.native.clone(),
+        blocks: p.blocks.iter().map(|b| b.localized(plugin.text(b.text()))).collect(),
+    })
+}
+
+/// Which plugin draws one of the views compiled into the desktop app (`terminal`, `changes`, `review`,
+/// `database`): the app shows a view only while a plugin offering it is on, and calls it as that plugin.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ViewInfo {
+    pub view: String,
+    pub plugin: String,
+}
+
+/// The native views of the active built-in plugins (only built-in plugins may have them).
+pub fn views(registry: &Registry) -> Vec<ViewInfo> {
+    let builtin = registry.active().filter(|p| p.origin == Origin::Builtin);
+    builtin
+        .flat_map(|p| {
+            let panels = p.manifest.as_ref().map(|m| m.contributes.panels.clone()).unwrap_or_default();
+            panels.into_iter().filter_map(move |panel| Some(ViewInfo { view: panel.native?, plugin: p.id() }))
+        })
+        .collect()
+}
+
+/// An item of a project's (and a task's) menu in the sidebar. Mirrors `ProjectAction` in `app/src/lib/api.ts`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ProjectActionInfo {
+    /// `<plugin id>:<item id>`.
+    pub id: String,
+    pub plugin: String,
+    pub title: String,
+    pub panel: PanelInfo,
+}
+
+/// The `project_menu` items of the active plugins, by plugin id, each plugin's in manifest order.
+pub fn project_actions(registry: &Registry) -> Vec<ProjectActionInfo> {
+    let mut plugins: Vec<&Plugin> = registry.active().collect();
+    plugins.sort_by_key(|p| p.id());
+    let mut out = Vec::new();
+    for plugin in plugins {
+        let Some(manifest) = &plugin.manifest else { continue };
+        for item in &manifest.contributes.project_menu {
+            let Some(panel) = item.action.strip_prefix("panel:").and_then(|id| panel_info(plugin, id)) else {
+                continue;
+            };
+            out.push(ProjectActionInfo {
+                id: format!("{}:{}", plugin.id(), item.id),
+                plugin: plugin.id(),
+                title: plugin.text(&item.title),
+                panel,
+            });
+        }
+    }
+    out
+}
+
 /// Buttons and menu items of the active plugins, by plugin id, each plugin's in manifest order.
 pub fn task_actions(registry: &Registry) -> Vec<TaskActionInfo> {
     let mut plugins: Vec<&Plugin> = registry.active().collect();
@@ -75,16 +136,7 @@ fn entry(plugin: &Plugin, name: &str, spec: &ActionSpec, menu: bool) -> Option<T
     let (command, panel) = match spec.action.split_once(':')? {
         ("command", command) => (command.to_owned(), None),
         ("widget", _) => (String::new(), None),
-        ("panel", id) => {
-            let p = plugin.manifest.as_ref()?.contributes.panels.iter().find(|p| p.id == id)?;
-            let panel = PanelInfo {
-                id: p.id.clone(),
-                title: plugin.text(&p.title),
-                native: p.native.clone(),
-                blocks: p.blocks.iter().map(|b| b.localized(plugin.text(b.text()))).collect(),
-            };
-            (String::new(), Some(panel))
-        }
+        ("panel", id) => (String::new(), Some(panel_info(plugin, id)?)),
         _ => return None,
     };
     let id = plugin.id();
@@ -268,6 +320,29 @@ action = "panel:status"
         let installed = root.path().join("installed");
         install(&installed, "acme.editor", EDITOR);
         assert!(!contains_editor(Registry::load_from(&installed, PluginState::default())));
+    }
+
+    /// The app draws a view only while the built-in plugin offering it is on, and opens windows from the
+    /// sidebar's menus through `project_menu`.
+    #[test]
+    fn views_and_project_menus_follow_their_plugins() {
+        let none = tempfile::tempdir().unwrap();
+        let registry = Registry::load_from(none.path(), PluginState::default());
+        let drawn: Vec<(String, String)> = views(&registry).into_iter().map(|v| (v.view, v.plugin)).collect();
+        for (view, plugin) in
+            [("terminal", "duolo.terminal"), ("changes", "duolo.changes"), ("database", "duolo.database")]
+        {
+            assert!(drawn.contains(&(view.into(), plugin.into())), "{drawn:?}");
+        }
+        let items = project_actions(&registry);
+        let database = items.iter().find(|a| a.id == "duolo.database:database").unwrap();
+        assert_eq!(database.panel.native.as_deref(), Some("database"));
+
+        let mut off = PluginState::default();
+        off.plugins.insert("duolo.database".into(), StateEntry { enabled: Some(false), ..Default::default() });
+        let registry = Registry::load_from(none.path(), off);
+        assert!(!views(&registry).iter().any(|v| v.view == "database"));
+        assert!(project_actions(&registry).is_empty());
     }
 
     #[test]

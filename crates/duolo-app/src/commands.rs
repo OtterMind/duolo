@@ -194,7 +194,15 @@ pub async fn plugins(app: AppHandle) -> Res<view::PluginsView> {
         let dir = state.engine().paths().plugins().display().to_string();
         let plugins: Vec<view::PluginInfoView> = host.plugins().into_iter().map(Into::into).collect();
         let node = plugins.iter().any(|p| p.info.needs_node).then(|| host.node());
-        Ok(view::PluginsView { plugins, widgets: host.widgets(), safe: host.safe_mode(), dir, node })
+        Ok(view::PluginsView {
+            plugins,
+            widgets: host.widgets(),
+            views: host.views(),
+            project_actions: host.project_actions(),
+            safe: host.safe_mode(),
+            dir,
+            node,
+        })
     })
     .await
 }

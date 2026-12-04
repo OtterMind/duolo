@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { errorMessage, useT } from "../i18n";
 import { api, type Agent, type Task } from "../lib/api";
-import { useBundledPlugin } from "../lib/bundledPlugins";
+import { useViewPlugin } from "../lib/bundledPlugins";
 import { isLive } from "../lib/format";
 import { requestShell } from "../lib/shellPanel";
 import { onTerminalFontSizeChange } from "../lib/terminalFont";
@@ -13,7 +13,7 @@ const RESIZE_SETTLE_MS = 150;
 
 export function AgentTerminal({ task, agent, onError }: { task: Task; agent: Agent; onError(err: unknown): void }) {
   const t = useT();
-  const terminalEnabled = useBundledPlugin("duolo.terminal");
+  const terminalEnabled = useViewPlugin("terminal") != null;
   const host = useRef<HTMLDivElement>(null);
   const ref = { task: task.id, agent: agent.id };
   const [starting, setStarting] = useState(false);

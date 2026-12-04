@@ -1,4 +1,4 @@
-import { useBundledPlugin } from "../lib/bundledPlugins";
+import { useViewPlugin } from "../lib/bundledPlugins";
 import { useEffect, useRef, useState } from "react";
 
 import { useT } from "../i18n";
@@ -32,7 +32,7 @@ export function HandoffDialog({
   onError(err: unknown): void;
 }) {
   const t = useT();
-  const reviewEnabled = useBundledPlugin("duolo.review");
+  const reviewEnabled = useViewPlugin("review") != null;
   const writer = writerOf(task) ?? task.agents[0];
   const installed = agents.filter((a) => a.installed);
   // 默认交给上次叫来审阅的、不是现在在写的那个 Agent。

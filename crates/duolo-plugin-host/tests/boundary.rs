@@ -174,6 +174,20 @@ fn violations() -> BTreeMap<String, usize> {
             }
         }
     }
+
+    // 5: Duolo's own UI reaches the built-in plugins' UI through `app/src/plugins/views.tsx` only.
+    let mut app = Vec::new();
+    files(&root.join("app/src"), &[".ts", ".tsx"], &mut app);
+    for file in app.into_iter().filter(|f| !f.starts_with(root.join("app/src/plugins"))) {
+        let rel = relative(&file);
+        for line in read(&file).lines() {
+            let Some(from) = line.rsplit("from ").next().filter(|_| line.contains(" from \"")) else { continue };
+            let from = from.trim().trim_end_matches(';').trim_matches('"');
+            if from.contains("plugins/") && !from.ends_with("plugins/views") {
+                add("app-imports-plugin-ui", &rel, from);
+            }
+        }
+    }
     found
 }
 

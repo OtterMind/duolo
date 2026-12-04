@@ -1,4 +1,4 @@
-import { useBundledPlugin } from "../lib/bundledPlugins";
+import { useBundledPlugin, useViewPlugin } from "../lib/bundledPlugins";
 import { setVoiceEnabled, useVoiceEnabled } from "../lib/voiceSwitch";
 import { useAccountPlugins } from "../lib/accountPlugins";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -149,7 +149,7 @@ function readTab(): Tab | null {
 function General({ env, onError }: { env: Check[] | null; onError(err: unknown): void }) {
   const { pref, setPref, t } = useI18n();
   const [fontSize, setFontSize] = useState(terminalFontSize);
-  const reviewEnabled = useBundledPlugin("duolo.review");
+  const reviewEnabled = useViewPlugin("review") != null;
   const notificationsEnabled = useBundledPlugin("duolo.notifications");
   const [defaults, setDefaults] = useState<{ writer: string; reviewer: string; surface: Surface } | null>(null);
   const [byRecent, setByRecent] = useState<boolean | null>(null);

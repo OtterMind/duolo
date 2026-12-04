@@ -1,4 +1,4 @@
-import { useBundledPlugin, useBundledPlugins } from "./lib/bundledPlugins";
+import { useBundledPlugins, useViewPlugin } from "./lib/bundledPlugins";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
@@ -102,8 +102,8 @@ export function App() {
   const [notices, setNotices] = useState<unknown[]>([]);
   const clearNotices = useCallback(() => setNotices([]), []);
   const adapterPackages = [...useBundledPlugins()].filter((id) => id.startsWith("duolo.agent-")).sort().join(",");
-  const terminalEnabled = useBundledPlugin("duolo.terminal");
-  const reviewEnabled = useBundledPlugin("duolo.review");
+  const terminalEnabled = useViewPlugin("terminal") != null;
+  const reviewEnabled = useViewPlugin("review") != null;
   const [reviewOpen, setReviewOpen] = useState<number | null>(null);
   /** 打开了「交给另一个 Agent」的任务。 */
   const [handoff, setHandoff] = useState<number | null>(null);

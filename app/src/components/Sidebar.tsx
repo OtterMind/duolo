@@ -17,23 +17,22 @@ import {
 } from "lucide-react";
 
 import { useT } from "../i18n";
-import { api, type AppUpdate, type Diff, type Snapshot, type Task } from "../lib/api";
+import { api, type AppUpdate, type Diff, type NativeView, type ProjectAction, type Snapshot, type Task } from "../lib/api";
 import { reviewState, userProjects, writerOf } from "../lib/format";
 import type { View } from "../App";
 import { AgentIcon } from "./AgentIcon";
 import { RunningIcon, StateIcon, StatusIcon, stateTone, useStateLabel } from "./StatusIcon";
 import { ContextMenu, type MenuEntry } from "./ContextMenu";
-import { DatabaseDialog } from "../plugins/database/DatabaseDialog";
-import { useBundledPlugin } from "../lib/bundledPlugins";
+import { SidebarWidgets, WidgetLauncher, WINDOWS } from "../plugins/views";
+import { useBundledPlugin, useProjectActions, useViewPlugin, useViews } from "../lib/bundledPlugins";
 import { ProjectSetupDialog } from "./ProjectSetupDialog";
 import { rememberSettingsTab } from "./SettingsDialog";
-import { SidebarWidgets, WidgetLauncher } from "../plugins/widgets/Widgets";
 import { ProviderUsageRows, UsageMeter } from "./UsageMeter";
 import { decideCount } from "./Bot";
 import { DuoloMark } from "./DuoloMark";
 import { isMac, kbd, modKey } from "../lib/platform";
 import { beginPaneDrag } from "../lib/paneDrag";
-import { onDatabaseRequest } from "../lib/databaseDialog";
+import { onViewRequest } from "../lib/viewRequests";
 import { WallpaperLayer } from "./WallpaperLayer";
 
 interface Props {
@@ -105,13 +104,18 @@ export function Sidebar(props: Props) {
   /** 正在设置"新任务的准备"的项目。 */
   const [setupOf, setSetupOf] = useState<string | null>(null);
   const dispatchEnabled = useBundledPlugin("duolo.dispatch");
-  const databaseEnabled = useBundledPlugin("duolo.database");
-  const [database, setDatabase] = useState<{ project: string; task: number | null } | null>(null);
+  // A plugin's window over the app (the database's), for a project and maybe one of its tasks.
+  const views = useViews();
+  const [opened, setOpened] = useState<{ view: NativeView; project: string; task: number | null } | null>(null);
+  // Plugins' items for a project's menu, and a task's: the ones opening a window this app draws.
+  const windowActions = useProjectActions().filter((a) => a.panel.native && WINDOWS[a.panel.native]);
+  const openWindow = (action: ProjectAction, project: string, task: number | null) =>
+    setOpened({ view: action.panel.native!, project, task });
   const projectEntries = (project: { id: string; name: string; root: string; tasks: Task[] }): MenuEntry[] => [
     { label: t("sidebar.newTaskIn", { project: project.name }), kbd: "⌘N", run: () => onNewTask(project.id) },
     ...(project.tasks.length >= 2 ? [{ label: t("sidebar.showProject"), run: () => props.onShowProject(project.id) }] : []),
     { label: t("automation.menu"), run: () => props.onAutomations(project.id) },
-    ...(databaseEnabled ? [{ label: t("db.title"), run: () => setDatabase({ project: project.id, task: null }) }] : []),
+    ...windowActions.map((action) => ({ label: action.title, run: () => openWindow(action, project.id, null) })),
     { label: t("projectSetup.menu"), run: () => setSetupOf(project.id) },
     { label: t(isMac ? "task.reveal" : "task.openFolder"), run: () => void api.reveal(project.root) },
     { sep: true },
@@ -171,16 +175,14 @@ export function Sidebar(props: Props) {
     if (props.focusSearch) search.current?.focus();
   }, [props.focusSearch]);
   const allProjects = snap?.projects;
-  useEffect(() => {
-    if (!databaseEnabled) {
-      setDatabase(null);
-      return;
-    }
-    return onDatabaseRequest((task) => {
-      const project = allProjects?.find((p) => p.tasks.some((t) => t.id === task));
-      if (project) setDatabase({ project: project.id, task });
-    });
-  }, [allProjects, databaseEnabled]);
+  useEffect(
+    () =>
+      onViewRequest((view, task) => {
+        const project = allProjects?.find((p) => p.tasks.some((t) => t.id === task));
+        if (project && WINDOWS[view]) setOpened({ view, project: project.id, task });
+      }),
+    [allProjects],
+  );
 
   const needle = query.trim().toLowerCase();
   const matches = (task: Task) =>
@@ -345,7 +347,10 @@ export function Sidebar(props: Props) {
               {!folded &&
                 tasks.map((task) => (
                   <TaskRow
-                    onDatabase={databaseEnabled ? () => setDatabase({ project: project.id, task: task.id }) : undefined}
+                    pluginMenu={windowActions.map((action) => ({
+                      label: action.title,
+                      run: () => openWindow(action, project.id, task.id),
+                    }))}
                     key={task.id}
                     task={task}
                     current={view.kind === "task" && view.task === task.id}
@@ -397,9 +402,10 @@ export function Sidebar(props: Props) {
         </button>
       </footer>
       <div className="sidebar-resizer" onMouseDown={startResize} onDoubleClick={() => startResize(null)} />
-      {databaseEnabled && database && projects.filter(p => p.id === database.project).map(project =>
-        <DatabaseDialog key={project.id} project={project} initialTask={database.task} onDone={() => setDatabase(null)} />
-      )}
+      {opened && views.has(opened.view) && projects.filter((p) => p.id === opened.project).map((project) => {
+        const Window = WINDOWS[opened.view]!;
+        return <Window key={project.id} project={project} initialTask={opened.task} onDone={() => setOpened(null)} />;
+      })}
       {(() => {
         const project = projects.find((p) => p.id === setupOf);
         return (
@@ -414,7 +420,7 @@ export function Sidebar(props: Props) {
 
 /** 一个任务一行：左边写代码的模型图标，中间两行（名字；分支和改了多少），右边状态。手机端的列表也是这样。 */
 function TaskRow({
-  onDatabase,
+  pluginMenu,
   task,
   current,
   panes,
@@ -427,9 +433,9 @@ function TaskRow({
   onOpenShellTab,
   onCloseTask,
   onError,
-}: Props & { task: Task; current: boolean; onDatabase?(): void }) {
+}: Props & { task: Task; current: boolean; pluginMenu: MenuEntry[] }) {
   const t = useT();
-  const terminalEnabled = useBundledPlugin("duolo.terminal");
+  const terminalEnabled = useViewPlugin("terminal") != null;
   const writer = writerOf(task);
   const status = writer?.status ?? "not_started";
   const stateLabel = useStateLabel()(task);
@@ -448,7 +454,7 @@ function TaskRow({
     { label: t("sidebar.handoff"), run: () => onHandoff(task.id) },
     { sep: true },
     { label: t(isMac ? "task.reveal" : "task.openFolder"), run: () => void api.reveal(task.worktree) },
-    ...(onDatabase ? [{ label: t("db.title"), run: onDatabase }] : []),
+    ...pluginMenu,
     ...(terminalEnabled ? [{ label: t("shell.openHere"), run: () => onOpenShell(task.id) }] : []),
     { label: t("task.openTerminal"), run: () => void api.openTerminal(task.worktree) },
     // 直接在项目文件夹里运行的没有分支。
@@ -645,7 +651,7 @@ function ReviewMeta({ task }: { task: Task }) {
 /** 任务的状态图标；审阅过或正在审阅时是个按钮，点了看审阅。 */
 function ReviewableState({ task, onOpen }: { task: Task; onOpen(): void }) {
   const t = useT();
-  const reviewEnabled = useBundledPlugin("duolo.review");
+  const reviewEnabled = useViewPlugin("review") != null;
   const running = task.reviewingSince != null;
   if (!reviewEnabled || (!running && !task.review)) return <StateIcon task={task} />;
   const label = running ? t("sidebar.reviewRunning") : task.review?.ok ? task.review.summary : t("sidebar.reviewFailed");

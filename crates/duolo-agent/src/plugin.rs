@@ -427,6 +427,15 @@ impl Plugin {
         self.manifest.start.database_args.iter().map(|arg| arg.replace("{exe_json}", &exe)).collect()
     }
 
+    /// [`crate::manifest::StartSpec::mcp_server_args`] for one plugin's tools.
+    pub fn mcp_server_args(&self, exe: &std::path::Path, name: &str, plugin: &str) -> Vec<String> {
+        let exe = serde_json::Value::from(exe.to_string_lossy().as_ref()).to_string();
+        let plugin = serde_json::Value::from(plugin).to_string();
+        let args = self.manifest.start.mcp_server_args.iter();
+        args.map(|arg| arg.replace("{exe_json}", &exe).replace("{name}", name).replace("{plugin_json}", &plugin))
+            .collect()
+    }
+
     /// 带上补充说明的参数（`instructions_args` 里的 `{instructions}` 换成 `text`）；没声明时为空。
     pub fn instructions_args(&self, text: &str) -> Vec<String> {
         self.manifest.start.instructions_args.iter().map(|a| a.replace(INSTRUCTIONS, text)).collect()

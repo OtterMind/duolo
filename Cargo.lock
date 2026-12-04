@@ -1835,6 +1835,7 @@ dependencies = [
  "duolo-core",
  "duolo-plugin-api",
  "flate2",
+ "keyring",
  "serde",
  "serde_json",
  "sha2 0.10.9",

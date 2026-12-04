@@ -26,6 +26,8 @@ pub fn describe(capability: &Capability) -> String {
         Capability::UiActions => "plugin.capability.uiActions",
         Capability::AgentAsk => "plugin.capability.agentAsk",
         Capability::GitRead => "plugin.capability.gitRead",
+        Capability::GrantsOwn => "plugin.capability.grantsOwn",
+        Capability::SecretsOwn => "plugin.capability.secretsOwn",
         Capability::Net(domain) => return duolo_core::tf("plugin.capability.net", &[("domain", domain)]),
     };
     duolo_core::t(key)
@@ -36,6 +38,10 @@ pub fn authorize(method: &str, params: &Value, granted: &[Capability], origin: O
     match method_capability(method) {
         None => Err(ErrorCode::UnknownMethod),
         Some(Some(capability)) if !granted.contains(&capability) => Err(ErrorCode::CapabilityDenied),
+        // Reading Duolo's whole state is for moving a built-in plugin's old data only.
+        Some(_) if method == duolo_plugin_api::protocol::method::LEGACY_STATE && origin != Origin::Builtin => {
+            Err(ErrorCode::CapabilityDenied)
+        }
         Some(_) if method == duolo_plugin_api::protocol::method::EXECUTE => {
             let execute: ExecuteParams =
                 serde_json::from_value(params.clone()).map_err(|_| ErrorCode::InvalidParams)?;
@@ -112,6 +118,18 @@ mod tests {
         let answer = execute(json!({ "type": "answer", "task": 1, "option": 0 }));
         let all: Vec<Capability> = duolo_plugin_api::capability::FIXED.to_vec();
         assert_eq!(authorize(method::EXECUTE, &answer, &all, Origin::Dev), Err(ErrorCode::CapabilityDenied));
+    }
+
+    #[test]
+    fn only_built_in_plugins_read_the_legacy_state() {
+        let legacy = method::LEGACY_STATE;
+        assert_eq!(authorize(legacy, &json!(null), &[], Origin::Builtin), Ok(()));
+        assert_eq!(authorize(legacy, &json!(null), &[], Origin::Dev), Err(ErrorCode::CapabilityDenied));
+        assert_eq!(authorize(legacy, &json!(null), &[], Origin::User), Err(ErrorCode::CapabilityDenied));
+        let grants = &[Capability::GrantsOwn];
+        assert_eq!(authorize(method::GRANTS_SET, &json!({}), &[], Origin::User), Err(ErrorCode::CapabilityDenied));
+        assert_eq!(authorize(method::GRANTS_SET, &json!({}), grants, Origin::User), Ok(()));
+        assert_eq!(authorize(method::SECRETS_GET, &json!({}), grants, Origin::User), Err(ErrorCode::CapabilityDenied));
     }
 
     #[test]

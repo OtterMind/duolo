@@ -71,6 +71,26 @@ test("unhandled commands return an error and later commands still work", { timeo
   assert.deepEqual(await next(), { jsonrpc: "2.0", id: 3, result: ["hello"] });
 });
 
+test("tools answer agents with the task's grants, and secrets go to the host", { timeout: 5000 }, async t => {
+  const { send, next } = peer(t, `{ activate(api) {
+    api.tools.register("keys_get", async p => {
+      if (!p.grants.c1) throw new Error("This task may not use c1.");
+      return { level: p.grants.c1, password: await api.secrets.get("c1") };
+    });
+  } }`);
+  send({ id: 1, method: "initialize", params: { api: [1, 2], locale: "en" } });
+  await next();
+  send({ id: 2, method: "tool/call", params: { tool: "keys_get", task: 3, grants: { c1: "read" }, arguments: {} } });
+  const secret = await next();
+  assert.deepEqual([secret.method, secret.params], ["secrets/get", { key: "c1" }]);
+  send({ id: secret.id, result: { value: "s3cret" } });
+  assert.deepEqual((await next()).result, { level: "read", password: "s3cret" });
+  send({ id: 3, method: "tool/call", params: { tool: "keys_get", task: 3, grants: {} } });
+  assert.match((await next()).error.message, /may not use c1/);
+  send({ id: 4, method: "tool/call", params: { tool: "keys_drop", task: 3 } });
+  assert.match((await next()).error.message, /unknownTool/);
+});
+
 test("calls already pending and calls started after EOF both reject", { timeout: 5000 }, async t => {
   const { send, next, child } = peer(t, `{ activate(api) {
     api.commands.register("check", async () => {

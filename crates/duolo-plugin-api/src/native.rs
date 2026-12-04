@@ -15,7 +15,7 @@ use serde_json::Value;
 
 use crate::protocol::{
     method, CommandRunParams, ErrorCode, EventParams, HookDecision, HookRunParams, InitializeResult, LogLevel,
-    LogParams, NotifyParams, ScheduleFireParams,
+    LogParams, NotifyParams, ScheduleFireParams, ToolCallParams,
 };
 use crate::{Command, CommandResult, Overview};
 
@@ -101,6 +101,12 @@ pub trait NativePlugin: Send + 'static {
         Ok(())
     }
 
+    /// `tool/call`: an agent uses one of its `agent_tools`. The error's message reaches the agent as it is, so
+    /// write it for the user (the plugin knows the locale from `initialize` and `locale/changed`).
+    fn tool(&mut self, params: ToolCallParams) -> Result<Value, PluginError> {
+        Err(PluginError::new(ErrorCode::UnknownMethod, format!("no tool {}", params.tool)))
+    }
+
     /// `locale/changed`.
     fn locale_changed(&mut self, _locale: &str) {}
 
@@ -145,6 +151,7 @@ pub fn dispatch(plugin: &mut dyn NativePlugin, host: &Arc<dyn HostApi>, line: &s
         method::COMMAND_RUN => parse(params).and_then(|p| plugin.command(p)),
         method::HOOK_RUN => parse(params).and_then(|p| plugin.hook(p)).and_then(to_value),
         method::SCHEDULE_FIRE => parse(params).and_then(|p| plugin.schedule(p)).map(|()| Value::Null),
+        method::TOOL_CALL => parse(params).and_then(|p| plugin.tool(p)),
         method::LOCALE_CHANGED => {
             if let Some(locale) = params.get("locale").and_then(Value::as_str) {
                 plugin.locale_changed(locale);

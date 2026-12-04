@@ -1,5 +1,6 @@
-import type { ActionStateParams, AgentPromptBefore, Command, CommandResult, CommandRunParams, InitializeParams,
-  LogLevel, NotifyParams, Overview, ScheduleFireParams, TaskCreateBefore, TaskEvent, QuotaKind, QuotaEvent } from "./wire.mjs";
+import type { ActionStateParams, AgentPromptBefore, Command, CommandResult, CommandRunParams, GrantSetParams,
+  InitializeParams, LogLevel, NotifyParams, Overview, ProjectGrants, ScheduleFireParams, TaskCreateBefore, TaskEvent,
+  ToolCallParams, QuotaKind, QuotaEvent } from "./wire.mjs";
 export type * from "./wire.mjs";
 
 type EventOf<K> = Extract<TaskEvent, { type: K }> | (K extends QuotaKind ? QuotaEvent & { type: K } : never);
@@ -23,7 +24,19 @@ export interface Duolo extends InitializeParams {
     delete(key: string): Promise<void>;
     keys(): Promise<string[]>;
   };
+  secrets: {
+    get(key: string): Promise<string | null>;
+    set(key: string, value: string): Promise<void>;
+    delete(key: string): Promise<void>;
+  };
+  grants: {
+    get(project: string): Promise<ProjectGrants>;
+    set(grant: GrantSetParams): Promise<void>;
+    inherit(task: number, resource: string): Promise<void>;
+  };
   commands: { register(id: string, handler: (p: CommandRunParams) => Awaitable<unknown>): void };
+  /** Answers one of the manifest's `agent_tools`; what it returns goes to the agent, a thrown error's message too. */
+  tools: { register(name: string, handler: (p: ToolCallParams) => Awaitable<unknown>): void };
   events: { on<K extends TaskEvent["type"] | QuotaKind>(type: K, handler: (e: EventOf<K>, dropped: number) => Awaitable<void>): void };
   hooks: { on<K extends keyof HookPayload>(name: K, handler: (p: HookPayload[K]) => Awaitable<HookPayload[K] | void>): void };
   schedules: { on(id: string, handler: (p: ScheduleFireParams) => Awaitable<void>): void };

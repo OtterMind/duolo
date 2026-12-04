@@ -8,8 +8,11 @@ use std::collections::HashSet;
 use std::sync::{Arc, Mutex, RwLock};
 
 use duolo_core::wire::Overview;
+use duolo_core::ProjectId;
 use duolo_core::{Command, CommandResult, TaskEvent, TaskId};
-use duolo_plugin_api::protocol::{ActionStateParams, TaskNoticeParams};
+use duolo_plugin_api::protocol::{
+    ActionStateParams, GrantInheritParams, GrantSetParams, ProjectGrants, TaskGrants, TaskNoticeParams,
+};
 use duolo_plugin_host::{Desk, Host, HostOptions};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
@@ -38,13 +41,17 @@ pub fn start(app: &AppHandle) {
     let registry = duolo_plugin_host::Registry::for_mode(&paths, options.safe);
     let accounts = Arc::new(RwLock::new(registry.native_accounts()));
     let bundled = Arc::new(RwLock::new(enabled_builtins(&registry)));
+    let tools = Arc::new(RwLock::new(Vec::new()));
     let desk = Arc::new(AppDesk {
         app: app.clone(),
         accounts: accounts.clone(),
         bundled: bundled.clone(),
+        tools: tools.clone(),
         refresh: Mutex::new(()),
     });
     state.engine().set_bundled_plugins(move |id| bundled.read().unwrap_or_else(|p| p.into_inner()).contains(id));
+    // A copy kept current on every reload: the engine asks with its lock held, and must not wait for the host's.
+    state.engine().set_tool_plugins(move || tools.read().unwrap_or_else(|p| p.into_inner()).clone());
     let host = Host::start(paths, desk.clone(), options);
     state.engine().set_prompt_hooks(Arc::new(PluginHooks(host.clone())));
     let _ = state.plugins.set(host);
@@ -85,6 +92,8 @@ struct AppDesk {
     app: AppHandle,
     accounts: Arc<RwLock<NativeAccounts>>,
     bundled: Arc<RwLock<HashSet<String>>>,
+    /// Plugins offering tools to agents, as of the last reload.
+    tools: Arc<RwLock<Vec<String>>>,
     refresh: Mutex<()>,
 }
 
@@ -110,6 +119,7 @@ impl AppDesk {
             );
         }
         *self.bundled.write().unwrap_or_else(|p| p.into_inner()) = enabled;
+        *self.tools.write().unwrap_or_else(|p| p.into_inner()) = host.tool_plugins();
         duolo_engine::dispatch::suspend_if_disabled(&state.engine);
         let next = host.native_accounts();
         let mut active = self.accounts.write().unwrap_or_else(|p| p.into_inner());
@@ -177,6 +187,30 @@ impl Desk for AppDesk {
 
     fn badge(&self, plugin: &str, count: Option<u32>) {
         self.app.state::<AppState>().alerts.set_badge(&self.app, plugin, count);
+    }
+
+    fn plugin_grants(&self, plugin: &str, project: &str) -> anyhow::Result<ProjectGrants> {
+        let grants = self.app.state::<AppState>().engine().plugin_grants(plugin, &ProjectId(project.into()))?;
+        Ok(ProjectGrants {
+            defaults: grants.defaults,
+            tasks: grants.tasks.into_iter().map(|(task, grants)| TaskGrants { task, grants }).collect(),
+        })
+    }
+
+    fn set_plugin_grant(&self, plugin: &str, grant: GrantSetParams) -> anyhow::Result<()> {
+        let project = ProjectId(grant.project);
+        let state = self.app.state::<AppState>();
+        let result = state.engine().set_plugin_grant(plugin, &project, grant.task, &grant.resource, grant.level);
+        result
+    }
+
+    fn inherit_plugin_grant(&self, plugin: &str, grant: GrantInheritParams) -> anyhow::Result<()> {
+        self.app.state::<AppState>().engine().inherit_plugin_grant(plugin, grant.task, &grant.resource)
+    }
+
+    fn legacy_state(&self) -> serde_json::Value {
+        let file = self.app.state::<AppState>().engine().paths().state_file();
+        duolo_core::store::load_json(&file).unwrap_or_default()
     }
 
     fn task_call(&self, method: &str, params: serde_json::Value) -> anyhow::Result<serde_json::Value> {

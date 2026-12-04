@@ -78,6 +78,35 @@ duolo.commands.register("start-dev", async ({ task }) => {
 });
 ```
 
+## Tools for agents
+
+A program plugin can give tools to the agents Duolo starts. Duolo hands each plugin's tools to Claude Code and Codex as an MCP server, and any agent can run them with `duolo tool ls` and `duolo tool call <tool> '<JSON arguments>'`. Every call comes from a task's agent, and Duolo tells the plugin which task asks. Write the description and the input schema for the agent's model, in English.
+
+To let the user decide which tasks may use what, declare grant levels, lowest first. The user sets a level per project (the default for its tasks) and per task in your plugin's interface; you store them with `duolo.grants` (capability `grants:own`). A tool call carries the levels the task has, and nothing for resources it may not use. Keep passwords with `duolo.secrets` (capability `secrets:own`), which saves them in the system's credential store and never in your storage or log.
+
+```toml
+capabilities = ["grants:own", "secrets:own"]
+
+[[contributes.agent_tools]]
+name = "redis_get"
+description = "Read one key from a Redis server granted to this task."
+input_schema = { type = "object", properties = { server = { type = "string" }, key = { type = "string" } }, required = ["server", "key"] }
+
+[[contributes.grants]]
+kind = "server"
+levels = ["read", "write"]
+```
+
+```js
+duolo.tools.register("redis_get", async ({ grants, arguments: { server, key } }) => {
+  if (!grants[server]) throw new Error(`This task may not use ${server}. Allow it in the Redis panel.`);
+  const password = await duolo.secrets.get(server);
+  return await readKey(server, password, key);
+});
+```
+
+A thrown error's message reaches the agent as it is, so write it for the user who will read it.
+
 ## Trying the examples
 
 The [Feishu example](examples/acme.feishu) sends a task’s title to a configured Feishu bot when its agent reports idle. Install its local SDK dependency in the repository checkout:

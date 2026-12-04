@@ -179,6 +179,12 @@ pub enum UserError {
     /// Voice input is turned off in settings.
     #[error("voice input is off")]
     VoiceOff,
+    /// A plugin's tool was used from outside the agent of a Duolo task (no token, or a stale one).
+    #[error("only an agent working in a Duolo task can use plugin tools")]
+    ToolAccess,
+    /// No plugin that is on offers this tool.
+    #[error("no plugin offers the tool {tool}")]
+    ToolNotFound { tool: String },
 }
 
 impl UserError {
@@ -266,6 +272,8 @@ impl UserError {
             Self::PluginChanged { .. } => "pluginChanged",
             Self::NoTaskSource => "noTaskSource",
             Self::VoiceOff => "voiceOff",
+            Self::ToolAccess => "toolAccess",
+            Self::ToolNotFound { .. } => "toolNotFound",
         }
     }
 
@@ -363,6 +371,9 @@ impl UserError {
             Self::PluginFailed { plugin, detail } => {
                 params.insert("plugin", plugin.clone());
                 params.insert("detail", detail.clone());
+            }
+            Self::ToolNotFound { tool } => {
+                params.insert("tool", tool.clone());
             }
             _ => {}
         }
@@ -462,6 +473,8 @@ mod tests {
             UserError::PluginChanged { plugin: "a.b".into() },
             UserError::NoTaskSource,
             UserError::VoiceOff,
+            UserError::ToolAccess,
+            UserError::ToolNotFound { tool: "t".into() },
         ];
         for err in all {
             let key = format!("error.{}", err.code());

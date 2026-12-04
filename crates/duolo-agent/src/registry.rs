@@ -236,6 +236,22 @@ mod tests {
         assert!(problems.is_empty());
     }
 
+    /// Claude takes Duolo's MCP bridge as JSON, Codex as config overrides; both name the plugin's server.
+    #[test]
+    fn tools_reach_claude_and_codex_as_mcp_servers() {
+        let dir = tempfile::tempdir().unwrap();
+        let (registry, _) = Registry::load(&Config::default(), &dir.path().join("none"));
+        let exe = std::path::Path::new("/Apps/Duo \"lo\"/duolo");
+        let claude = registry.get(&AgentKind("claude".into())).unwrap().mcp_server_args(exe, "acme_x", "acme.x");
+        assert_eq!(claude[0], "--mcp-config");
+        let config: serde_json::Value = serde_json::from_str(&claude[1]).unwrap();
+        let server = &config["mcpServers"]["acme_x"];
+        assert_eq!(server["command"], "/Apps/Duo \"lo\"/duolo");
+        assert_eq!(server["args"], serde_json::json!(["__cli", "tool", "mcp", "acme.x"]));
+        let codex = registry.get(&AgentKind("codex".into())).unwrap().mcp_server_args(exe, "acme_x", "acme.x");
+        assert!(codex.contains(&r#"mcp_servers.acme_x.args=["__cli","tool","mcp","acme.x"]"#.to_string()), "{codex:?}");
+    }
+
     #[test]
     fn user_plugins_and_config_are_added() {
         let dir = tempfile::tempdir().unwrap();

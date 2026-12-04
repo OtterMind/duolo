@@ -33,5 +33,12 @@
   "notify": { "title": "Task 3 is done", "body": "Stripe subscriptions", "task": 3 },
   "log": { "level": "warn", "message": "webhook returned 429, retrying" },
   "actionState": { "task": 3, "action": "tests", "badge": "2", "busy": false },
-  "errorCode": "capabilityDenied"
+  "errorCode": "capabilityDenied",
+  "toolCall": { "tool": "db_query", "task": 3, "grants": { "c1": "read" }, "arguments": { "connection": "c1", "sql": "SELECT 1" } },
+  "grantsGet": { "project": "shop" },
+  "projectGrants": { "defaults": { "c1": "read" }, "tasks": [{ "task": 3, "grants": { "c1": "write", "c2": null } }] },
+  "grantSet": { "project": "shop", "task": 3, "resource": "c1", "level": "write" },
+  "grantInherit": { "task": 3, "resource": "c1" },
+  "secretSet": { "key": "c1", "value": "s3cret" },
+  "secretValue": { "value": null }
 }

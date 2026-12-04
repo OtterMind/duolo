@@ -27,6 +27,12 @@ export type ExecuteParams = { command: Command; id: string };
 
 export type FindingOverview = { decision?: string | null; fixed?: boolean | null; id: number; location?: string | null; note?: string; open?: boolean; severity: string; text: string };
 
+export type GrantInheritParams = { resource: string; task: number };
+
+export type GrantSetParams = { level?: string | null; project: string; resource: string; task?: number | null };
+
+export type GrantsGetParams = { project: string };
+
 export type HookDecision = ({ decision: "continue"; payload: unknown });
 
 export type HookRunParams = { hook: string; payload: unknown };
@@ -55,6 +61,8 @@ export type PlanOverview = { agreement?: string | null; automations?: Array<Plan
 
 export type PluginEvent = (TaskEvent | QuotaEvent | TaskStates);
 
+export type ProjectGrants = { defaults: Record<string, string>; tasks: Array<TaskGrants> };
+
 export type ProjectOverview = { branch?: string; branches?: Array<string>; id: string; name: string };
 
 export type PromptOverview = { detail?: string; options: Array<string>; question: string; seq: number };
@@ -68,6 +76,10 @@ export type QuotaKind = "quota_changed" | "quota_warning" | "quota_limit" | "quo
 export type ReviewOverview = { findings?: Array<FindingOverview>; finishedAt: number; issues?: number; ok: boolean; reason?: string | null; reviewer?: string | null; round?: number; summary?: string; verdict: string };
 
 export type ScheduleFireParams = { run: number; schedule: string };
+
+export type SecretSetParams = { key: string; value: string };
+
+export type SecretValue = { value?: string | null };
 
 export type Speaker = "user" | "agent";
 
@@ -83,6 +95,8 @@ export type TaskCreateBefore = { branch?: string | null; project: string; prompt
 
 export type TaskEvent = { at: number; seq: number; task: number } & ({ branch: string; title: string; type: "task_created" } | { branch: string; title: string; type: "task_renamed" } | { type: "task_closed" } | { agent: number; speaker: Speaker; text: string; transform?: (PromptTransform | null); type: "message" } | { agent: number; target: string; tool: string; type: "tool" } | { agent: number; status: string; type: "status" } | { agent: number; detail: string; options: Array<string>; question: string; type: "prompt" } | { agent: number; target: string; tool: string; type: "approval" } | { from: number; kind: string; to: number; type: "writer_changed" } | { reviewer: string; type: "reviewer_changed" } | { reviewer: string; type: "review_started" } | { issues: number; ok: boolean; summary: string; type: "review_finished"; verdict: string } | { deletions: number; files: number; insertions: number; type: "diff" });
 
+export type TaskGrants = { grants: Record<string, string | null>; task: number };
+
 export type TaskOverview = { automation?: string | null; branch?: string; diff?: (DiffOverview | null); id: number; last?: string; project: string; prompt?: (PromptOverview | null); repo?: string; review?: (ReviewOverview | null); reviewer: AgentOption; reviewingSince?: number | null; screen?: string | null; seq?: number; since?: number; state?: TaskState; status: string; title: string; untitled?: boolean; updatedAt: number; writer: AgentOption };
 
 export type TaskState = ("review_failed" | "writing" | "reviewing" | "passed" | "ended" | "not_started" | "needs_you" | "issues" | "crashed" | "reviewed" | "written");
@@ -96,5 +110,7 @@ export type TaskStatesKind = "task_states";
 export type TerminalOpenParams = { task: number };
 
 export type TerminalWriteParams = { task: number; terminal: number; text: string };
+
+export type ToolCallParams = { arguments?: unknown; grants?: Record<string, string>; task: number; tool: string };
 
 export type VoiceOverview = { disabled?: boolean; organize?: boolean; words?: Array<string> };

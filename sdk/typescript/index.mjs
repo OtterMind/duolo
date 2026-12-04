@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 export function definePlugin(plugin) {
   const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
   const pending = new Map();
-  const commands = new Map(), events = new Map(), hooks = new Map(), schedules = new Map();
+  const commands = new Map(), events = new Map(), hooks = new Map(), schedules = new Map(), tools = new Map();
   const send = (message) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\n");
   let context;
   let closed = false;
@@ -48,7 +48,18 @@ export function definePlugin(plugin) {
             delete: (key) => call("storage/delete", { key }),
             keys: async () => (await call("storage/keys")).keys,
           },
+          secrets: {
+            get: async (key) => (await call("secrets/get", { key })).value,
+            set: (key, value) => call("secrets/set", { key, value }),
+            delete: (key) => call("secrets/delete", { key }),
+          },
+          grants: {
+            get: (project) => call("grants/get", { project }),
+            set: (grant) => call("grants/set", grant),
+            inherit: (task, resource) => call("grants/inherit", { task, resource }),
+          },
           commands: { register: (id, handler) => commands.set(id, handler) },
+          tools: { register: (name, handler) => tools.set(name, handler) },
           events: { on: (type, handler) => events.set(type, handler) },
           hooks: { on: (name, handler) => hooks.set(name, handler) },
           schedules: { on: (id, handler) => schedules.set(id, handler) },
@@ -76,6 +87,11 @@ export function definePlugin(plugin) {
         return { decision: "continue", payload: payload ?? params.payload };
       }
       case "schedule/fire": return schedules.get(params.schedule)?.(params);
+      case "tool/call": {
+        const handler = tools.get(params.tool);
+        if (!handler) throw new Error("unknownTool");
+        return handler(params);
+      }
       case "locale/changed": context.locale = params.locale; break;
       case "shutdown": await plugin.deactivate?.(); break;
       default: throw new Error("unknownMethod");

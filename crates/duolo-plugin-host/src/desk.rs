@@ -2,7 +2,9 @@
 //! shape as `duolo_link::Host` for the phone, so plugins see what the phone sees and run commands the same
 //! way. Implementations take the engine lock only inside each call, briefly; the host never holds it.
 
-use duolo_plugin_api::protocol::{ActionStateParams, TaskNoticeParams};
+use duolo_plugin_api::protocol::{
+    ActionStateParams, GrantInheritParams, GrantSetParams, ProjectGrants, TaskNoticeParams,
+};
 use duolo_plugin_api::{Command, CommandResult, Overview, TaskEvent, TaskId};
 
 pub trait Desk: Send + Sync + 'static {
@@ -46,6 +48,22 @@ pub trait Desk: Send + Sync + 'static {
     /// Every account's quota as last read (`usage/accounts`).
     fn usage_accounts(&self) -> Vec<duolo_plugin_api::protocol::UsageAccount> {
         Vec::new()
+    }
+    /// A project's grants of `plugin`'s resources (`grants/get`).
+    fn plugin_grants(&self, plugin: &str, _project: &str) -> anyhow::Result<ProjectGrants> {
+        anyhow::bail!("{plugin}: grants are not available here")
+    }
+    /// `grants/set`, the level already checked against the plugin's manifest.
+    fn set_plugin_grant(&self, plugin: &str, _grant: GrantSetParams) -> anyhow::Result<()> {
+        anyhow::bail!("{plugin}: grants are not available here")
+    }
+    /// `grants/inherit`.
+    fn inherit_plugin_grant(&self, plugin: &str, _grant: GrantInheritParams) -> anyhow::Result<()> {
+        anyhow::bail!("{plugin}: grants are not available here")
+    }
+    /// Duolo's saved state as it is on disk (`legacy/state`, built-in plugins moving their data out of it).
+    fn legacy_state(&self) -> serde_json::Value {
+        serde_json::Value::Null
     }
     /// The user's language, sent to plugins when they start.
     fn locale(&self) -> String {

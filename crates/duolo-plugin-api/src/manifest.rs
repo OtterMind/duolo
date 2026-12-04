@@ -158,6 +158,8 @@ contributes! {
         styles: StyleSpec => Data,
         task_actions: ActionSpec => Data,
         task_menu: ActionSpec => Data,
+        agent_tools: AgentToolSpec => Program,
+        grants: GrantSpec => Program,
     }
     reserved {
         wallpapers, notifiers, mcp_servers, skills,
@@ -272,6 +274,35 @@ impl PanelBlock {
 #[serde(deny_unknown_fields)]
 pub struct NativeSpec {
     pub native: String,
+}
+
+/// A tool for the agents Duolo starts, answered by the plugin's `tool/call`. Duolo hands the plugin's tools to
+/// the agents that write code (as an MCP server, or `duolo tool` on the command line).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentToolSpec {
+    /// Letters, digits, `_` and `-`, as MCP wants them: `db_query`.
+    pub name: String,
+    /// For the agent's model, in English: what the tool does and when to use it.
+    pub description: String,
+    /// JSON Schema of the arguments, an object.
+    pub input_schema: toml::Value,
+}
+
+/// Resources of the plugin that the user lets tasks use, one level at a time (`read`, then `write`): set per
+/// project and per task with `grants/*`, handed to `tool/call`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GrantSpec {
+    /// What a resource is, e.g. `connection`.
+    pub kind: String,
+    /// The levels, lowest first.
+    pub levels: Vec<String>,
+}
+
+/// A tool name an agent can be given: letters, digits, `_` and `-`, at most 64.
+pub fn valid_tool_name(name: &str) -> bool {
+    (1..=64).contains(&name.len()) && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
 
 /// A native source is reserved to the bundled host. Program sources report their own numeric windows.
@@ -797,6 +828,26 @@ impl Validator<'_> {
             {
                 self.error(Code::Value, &[("field", &"panels.blocks"), ("value", &panel.id)]);
             }
+        }
+        let mut tools = BTreeSet::new();
+        for tool in &c.agent_tools {
+            if !valid_tool_name(&tool.name) || !tools.insert(&tool.name) {
+                self.error(Code::Value, &[("field", &"agent_tools.name"), ("value", &tool.name)]);
+            }
+            if tool.description.trim().is_empty() || tool.description.chars().count() > 1024 {
+                self.error(Code::Value, &[("field", &"agent_tools.description"), ("value", &tool.name)]);
+            }
+            let object = tool.input_schema.get("type").and_then(toml::Value::as_str) == Some("object");
+            if !object {
+                self.error(Code::Value, &[("field", &"agent_tools.input_schema"), ("value", &tool.name)]);
+            }
+        }
+        self.unique("grants", c.grants.iter().map(|g| &g.kind));
+        for grant in &c.grants {
+            if grant.levels.is_empty() {
+                self.error(Code::Value, &[("field", &"grants.levels"), ("value", &grant.kind)]);
+            }
+            self.unique("grants.levels", grant.levels.iter());
         }
         self.unique("themes", c.themes.iter().map(|t| &t.id));
         self.unique("terminal_themes", c.terminal_themes.iter().map(|t| &t.id));
@@ -1388,6 +1439,31 @@ execution = "data"
                 Code::Activation
             ]
         );
+    }
+
+    #[test]
+    fn agent_tools_and_grants() {
+        let tools = r#"
+[[contributes.agent_tools]]
+name = "db_query"
+description = "Run one read-only SQL statement."
+input_schema = { type = "object", properties = { sql = { type = "string" } }, required = ["sql"] }
+
+[[contributes.grants]]
+kind = "connection"
+levels = ["read", "write"]
+"#;
+        let root = plugin("x", &format!("{PROGRAM}{tools}"), &[]);
+        assert_eq!(codes(&check(&root.path().join("x"), false)), []);
+        let bad = tools
+            .replace("db_query", "db query")
+            .replace("type = \"object\", properties", "type = \"array\", properties")
+            .replace("[\"read\", \"write\"]", "[\"read\", \"read\"]");
+        let root = plugin("x", &format!("{PROGRAM}{bad}"), &[]);
+        assert_eq!(codes(&check(&root.path().join("x"), false)), [Code::Value, Code::Value, Code::Duplicate]);
+        // Tools are answered by a program.
+        let root = plugin("x", &format!("{THEME}{tools}"), &[]);
+        assert!(codes(&check(&root.path().join("x"), false)).contains(&Code::Execution));
     }
 
     #[test]

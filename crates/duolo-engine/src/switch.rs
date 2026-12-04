@@ -193,6 +193,7 @@ impl Engine {
             permission: parent.permission,
             in_place: false,
             databases: Default::default(),
+            plugin_grants: Default::default(),
             origin: None,
             plan: None,
             inbox: Vec::new(),

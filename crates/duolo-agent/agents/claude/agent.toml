@@ -43,6 +43,7 @@ usage = "claude"
 
 [start]
 database_args = ["--mcp-config", '{"mcpServers":{"duolo_db":{"command":{exe_json},"args":["__cli","db","mcp"],"env":{"DUOLO_DB_PORT":"${DUOLO_DB_PORT}","DUOLO_DB_SESSION":"${DUOLO_DB_SESSION}"}}}}']
+mcp_server_args = ["--mcp-config", '{"mcpServers":{"{name}":{"command":{exe_json},"args":["__cli","tool","mcp",{plugin_json}],"env":{"DUOLO_TOOLS_PORT":"${DUOLO_TOOLS_PORT}","DUOLO_TOOLS_SESSION":"${DUOLO_TOOLS_SESSION}"}}}}']
 prompt = "argument"
 separator = "--"
 resume_args = ["--continue"]

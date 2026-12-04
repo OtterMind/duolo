@@ -201,6 +201,7 @@ fn rename_when_free(from: &Path, to: &Path) -> std::io::Result<()> {
 
 pub struct Engine {
     pub(crate) databases: crate::database::DatabaseAccess,
+    pub(crate) tools: crate::tools::ToolAccess,
     pub(crate) paths: Paths,
     config: Config,
     pub(crate) agents: Registry,
@@ -316,6 +317,7 @@ impl Engine {
         let last_surface = settings.surface;
         Ok(Self {
             databases: Default::default(),
+            tools: Default::default(),
             paths,
             config,
             agents,
@@ -480,6 +482,7 @@ impl Engine {
             self.reviews.remove(&id);
             self.diffs.remove(id);
             self.databases.forget(id);
+            self.tools.forget(id);
             self.forget_task(id);
         }
         let gone: Vec<AgentKey> = self
@@ -550,7 +553,17 @@ impl Engine {
             }
             let id = state.unique_project_id(&name);
             // 新加的项目排在最前面（侧边栏照这个顺序显示，可以拖动调整）。
-            state.projects.insert(0, Project { id: id.clone(), name, root, setup: None, databases: vec![] });
+            state.projects.insert(
+                0,
+                Project {
+                    id: id.clone(),
+                    name,
+                    root,
+                    setup: None,
+                    databases: vec![],
+                    plugin_grants: Default::default(),
+                },
+            );
             Ok(id)
         })
     }
@@ -749,6 +762,7 @@ impl Engine {
             permission: opts.permission,
             in_place: false,
             databases: Default::default(),
+            plugin_grants: Default::default(),
             origin: opts.origin.clone(),
             plan: None,
             inbox: Vec::new(),
@@ -793,6 +807,7 @@ impl Engine {
             permission: opts.permission,
             in_place: true,
             databases: Default::default(),
+            plugin_grants: Default::default(),
             origin: opts.origin.clone(),
             plan: None,
             inbox: Vec::new(),
@@ -1279,6 +1294,7 @@ impl Engine {
         self.use_account(key);
         let (mut spec, paste_later) = self.session_spec(key, fresh, assigned.as_deref())?;
         spec.env.extend(self.database_session(key));
+        spec.env.extend(self.tool_session(key));
         self.trust_folder(key);
         let session = Session::spawn(spec)?;
         self.sessions.insert(key, session);
@@ -1471,6 +1487,12 @@ impl Engine {
         if self.bundled_enabled(duolo_core::database::PLUGIN_ID) {
             instructions.push_str(" For database access use `duolo db list` and `duolo db --help`. Only connections granted to this task are available.");
         }
+        if !self.tool_plugins().is_empty() {
+            instructions.push_str(
+                " Duolo plugins give you tools (also as MCP tools): `duolo tool ls` lists them and \
+                `duolo tool call <tool> '<JSON arguments>'` runs one.",
+            );
+        }
         if self.state.bot == Some(task) && self.bundled_enabled(crate::dispatch::PLUGIN_ID) {
             instructions.push_str("\n\n");
             instructions.push_str(&crate::dispatch::bot_instructions(&self.reply_language));
@@ -1539,6 +1561,7 @@ impl Engine {
         let prefs = self.launch_prefs(key);
         let mut args = prefs.args.clone();
         args.extend(self.database_args(key, plugin));
+        args.extend(self.tool_args(key, plugin));
         let start = Start {
             role: agent.role,
             resume,

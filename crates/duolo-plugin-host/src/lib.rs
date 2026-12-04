@@ -18,6 +18,7 @@ pub mod registry;
 pub mod rpc;
 pub mod runner;
 pub mod schedule;
+pub mod secrets;
 pub mod state;
 pub mod storage;
 pub mod themes;

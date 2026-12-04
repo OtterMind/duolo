@@ -19,6 +19,7 @@ mod quota_events;
 mod setup;
 #[cfg(unix)]
 mod shell_env;
+mod tools;
 mod updater;
 mod view;
 
@@ -234,6 +235,9 @@ fn main() {
             themed_background(app);
             start_link(app.handle());
             plugins::start(app.handle());
+            if let Err(e) = tools::listen(app.handle()) {
+                eprintln!("tool listener: {e}");
+            }
             let voice = app.state::<AppState>().engine().voice_enabled();
             commands::apply_voice_switch(app.handle(), voice);
             quota_events::start(app.handle().clone());

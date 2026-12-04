@@ -109,6 +109,7 @@ impl Engine {
             launch.args.extend(plugin.instructions_args(&text));
         }
         launch.args.extend(self.database_args(key, plugin));
+        launch.args.extend(self.tool_args(key, plugin));
         let resumed = !fresh && agent.launched;
         // 第一句话只在新开会话时发；接不回原来的会话时也要用，所以总是带上。
         let prompt = agent.prompt.clone().or_else(|| Some(task.prompt.clone()).filter(|p| !p.is_empty()));
@@ -136,6 +137,7 @@ impl Engine {
             permission: prefs.permission,
         };
         spec.env.extend(self.database_session(key));
+        spec.env.extend(self.tool_session(key));
         self.trust_folder(key);
         let chat = Chat::spawn(spec)?;
         self.sessions.remove(&key);

@@ -5,6 +5,8 @@
 //! runner fills in, never the plugin's own code. A plugin with a process of its own leaves it out.
 //! Field names are camelCase, like the phone protocol (`duolo_core::wire`).
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -20,6 +22,8 @@ pub mod method {
     pub const COMMAND_RUN: &str = "command/run";
     pub const HOOK_RUN: &str = "hook/run";
     pub const SCHEDULE_FIRE: &str = "schedule/fire";
+    /// An agent uses one of the plugin's `agent_tools` ([`super::ToolCallParams`]).
+    pub const TOOL_CALL: &str = "tool/call";
     pub const LOCALE_CHANGED: &str = "locale/changed";
     pub const SHUTDOWN: &str = "shutdown";
     // Plugin → host.
@@ -51,6 +55,17 @@ pub mod method {
     pub const USAGE_ACCOUNTS: &str = "usage/accounts";
     /// What the user wrote in a plugin's panel, to an agent of the task, as if typed (prompt hooks apply).
     pub const MESSAGE_SEND: &str = "message/send";
+    /// Which tasks may use which of the plugin's resources ([`super::ProjectGrants`]); the plugin's own only.
+    pub const GRANTS_GET: &str = "grants/get";
+    pub const GRANTS_SET: &str = "grants/set";
+    /// A task follows the project's default for a resource again.
+    pub const GRANTS_INHERIT: &str = "grants/inherit";
+    /// Passwords in the system's credential store, apart from other plugins'.
+    pub const SECRETS_GET: &str = "secrets/get";
+    pub const SECRETS_SET: &str = "secrets/set";
+    pub const SECRETS_DELETE: &str = "secrets/delete";
+    /// Duolo's saved state as it is on disk, read-only: for a built-in plugin moving its data out of it.
+    pub const LEGACY_STATE: &str = "legacy/state";
     /// The task methods above, which the host hands to the desktop app as they are.
     pub const TASK_CALLS: &[&str] = &[
         GIT_CHANGES,
@@ -428,6 +443,90 @@ pub struct CommandRunParams {
     pub args: Vec<String>,
 }
 
+/// `tool/call` (host → plugin): an agent of `task` uses one of the plugin's `agent_tools`. The host has
+/// checked that the call comes from that task's agent; whether the call is allowed is for the plugin to say
+/// from `grants`. Answers with what the agent gets back (any JSON).
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolCallParams {
+    pub tool: String,
+    pub task: TaskId,
+    /// Resource id → level, for the resources this task may use (its own setting, or else the project's).
+    #[serde(default)]
+    pub grants: BTreeMap<String, String>,
+    #[serde(default)]
+    pub arguments: Value,
+}
+
+/// `grants/get`: a project's grants of the calling plugin's resources.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GrantsGetParams {
+    pub project: String,
+}
+
+/// The answer to `grants/get`.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectGrants {
+    /// Resource id → level the project's tasks get unless set on the task.
+    pub defaults: BTreeMap<String, String>,
+    /// Tasks with a setting of their own.
+    pub tasks: Vec<TaskGrants>,
+}
+
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskGrants {
+    pub task: TaskId,
+    /// Resource id → level; `null` means set to "may not use" on this task.
+    pub grants: BTreeMap<String, Option<String>>,
+}
+
+/// `grants/set`: without `task`, the project's default (`level: null` removes it); with `task`, that task's
+/// own setting (`level: null` means it may not use the resource). Levels are those in the manifest's `grants`.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GrantSetParams {
+    pub project: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<TaskId>,
+    pub resource: String,
+    #[serde(default)]
+    pub level: Option<String>,
+}
+
+/// `grants/inherit`: the task follows the project's default for `resource` again.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GrantInheritParams {
+    pub task: TaskId,
+    pub resource: String,
+}
+
+/// `secrets/set`. `secrets/get` and `secrets/delete` take a [`StorageKey`]; `secrets/get` answers [`SecretValue`].
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SecretSetParams {
+    pub key: String,
+    pub value: String,
+}
+
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SecretValue {
+    /// `null` when nothing is saved under the key.
+    pub value: Option<String>,
+}
+
 /// The transform hooks of P0. There are no blocking hooks yet.
 pub mod hook {
     /// Payload [`super::TaskCreateBefore`]: may change the request, title and branch of a new task.
@@ -639,6 +738,10 @@ pub fn method_capability(name: &str) -> Option<Option<Capability>> {
         COMMENTS_SEND | REVIEW_DECIDE | MESSAGE_SEND => Some(Capability::AgentSend),
         REVIEW_START | REVIEW_CANCEL => Some(Capability::TaskWrite),
         SHELL_OPEN | SHELL_CLOSE => Some(Capability::TerminalOpen),
+        GRANTS_GET | GRANTS_SET | GRANTS_INHERIT => Some(Capability::GrantsOwn),
+        SECRETS_GET | SECRETS_SET | SECRETS_DELETE => Some(Capability::SecretsOwn),
+        // Built-in plugins only (checked by the gate).
+        LEGACY_STATE => None,
         TERMINAL_OPEN | TERMINAL_WRITE => Some(Capability::TerminalOpen),
         ACTION_STATE => Some(Capability::UiActions),
         // Checked per command, see `command_capability`.
@@ -717,10 +820,17 @@ mod tests {
                 "log" => check::<LogParams>(sample),
                 "actionState" => check::<ActionStateParams>(sample),
                 "errorCode" => check::<ErrorCode>(sample),
+                "toolCall" => check::<ToolCallParams>(sample),
+                "grantsGet" => check::<GrantsGetParams>(sample),
+                "projectGrants" => check::<ProjectGrants>(sample),
+                "grantSet" => check::<GrantSetParams>(sample),
+                "grantInherit" => check::<GrantInheritParams>(sample),
+                "secretSet" => check::<SecretSetParams>(sample),
+                "secretValue" => check::<SecretValue>(sample),
                 other => panic!("no type for sample {other}"),
             }
         }
-        assert_eq!(samples.len(), 22);
+        assert_eq!(samples.len(), 29);
     }
 
     #[test]

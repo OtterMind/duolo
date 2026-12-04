@@ -198,6 +198,10 @@ pub struct StartSpec {
     pub instructions_args: Vec<String>,
     /// 写代码的会话接上本机数据库工具时追加，{exe_json} 是 JSON 转义后的桌面程序路径。
     pub database_args: Vec<String>,
+    /// Hands one MCP server of Duolo's to a writing agent, repeated for each plugin offering tools:
+    /// `{exe_json}` is the desktop program's path, JSON-escaped; `{name}` the server's name; `{plugin_json}`
+    /// the plugin's id, JSON-escaped. The server reads `DUOLO_TOOLS_PORT` and `DUOLO_TOOLS_SESSION`.
+    pub mcp_server_args: Vec<String>,
     /// 启动时设置的环境变量，例如关掉启动时的升级提示（在那个界面按回车会选"现在升级"）。
     pub env: std::collections::BTreeMap<String, String>,
 }

@@ -26,6 +26,8 @@ mod setup;
 mod shells;
 mod status;
 mod switch;
+mod tools;
+pub use tools::ProjectGrants;
 mod task_status;
 mod updates;
 pub mod usage;

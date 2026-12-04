@@ -261,6 +261,7 @@ mod tests {
             root: "/r".into(),
             setup: None,
             databases: vec![],
+            plugin_grants: Default::default(),
         });
         state.allocate_task_id();
         store.save(&state).unwrap();

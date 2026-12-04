@@ -43,6 +43,10 @@ pub enum Capability {
     AgentAsk,
     /// Read a task's changes and diffs (`git/changes`, `git/fileDiff`).
     GitRead,
+    /// Keep which tasks may use which of its resources (`grants/*`), as the user sets in its UI.
+    GrantsOwn,
+    /// Keep passwords in the system's credential store (`secrets/*`), apart from other plugins.
+    SecretsOwn,
     /// Declares a site the plugin talks to. Enforced for web plugins (CSP); only disclosed for programs.
     Net(String),
 }
@@ -64,6 +68,8 @@ pub const FIXED: &[Capability] = &[
     Capability::UiActions,
     Capability::AgentAsk,
     Capability::GitRead,
+    Capability::GrantsOwn,
+    Capability::SecretsOwn,
 ];
 
 impl Capability {
@@ -84,6 +90,8 @@ impl Capability {
             Self::UiActions => "ui:actions".into(),
             Self::AgentAsk => "agent:ask".into(),
             Self::GitRead => "git:read".into(),
+            Self::GrantsOwn => "grants:own".into(),
+            Self::SecretsOwn => "secrets:own".into(),
             Self::Net(domain) => format!("net:{domain}"),
         }
     }
@@ -105,6 +113,7 @@ impl Capability {
     pub fn since(&self) -> (u32, u32) {
         match self {
             Self::TerminalOpen | Self::HooksPrompt | Self::AgentAsk | Self::GitRead => (1, 1),
+            Self::GrantsOwn | Self::SecretsOwn => (1, 2),
             _ => (1, 0),
         }
     }

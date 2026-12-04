@@ -33,7 +33,7 @@ input_schema = "tools/db_query.json"    # JSON Schema 文件
 ```
 
 - Agent 启动时，宿主给每个写代码的进程一个**工具令牌**（见第 2 点），并按 Agent 声明里的 `mcp_server_args`
-  把 Duolo 的 MCP 桥（`duolo __cli tools mcp`）接上去。Claude、Codex 都支持；不支持 MCP 的 Agent 用命令行（见下）。
+  把 Duolo 的 MCP 桥（`duolo __cli tool mcp`）接上去。Claude、Codex 都支持；不支持 MCP 的 Agent 用命令行（见下）。
 - MCP 桥是个很薄的程序：`tools/list` 和 `tools/call` 带着令牌发给桌面应用，宿主认出是哪个任务、确认插件开着，
   再调插件的 `tool/call`，参数里带上任务编号和这个任务的授权（第 3 点）。插件关了，它的工具就不出现、调用被拒。
 - 命令行：`duolo tool ls`、`duolo tool call <工具> '<JSON 参数>'`，走同一条路。替代现在的 `duolo db ...`，

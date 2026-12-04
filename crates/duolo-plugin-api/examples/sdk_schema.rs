@@ -34,6 +34,14 @@ fn main() {
         LogParams,
         ActionStateParams,
         ErrorCode,
+        ToolCallParams,
+        GrantsGetParams,
+        ProjectGrants,
+        TaskGrants,
+        GrantSetParams,
+        GrantInheritParams,
+        SecretSetParams,
+        SecretValue,
     );
     println!("{}", serde_json::to_string(&generator.into_root_schema_for::<Overview>()).unwrap());
 }

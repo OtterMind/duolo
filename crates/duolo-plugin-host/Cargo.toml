@@ -28,5 +28,9 @@ zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 
 tempfile.workspace = true
 
+[dependencies.keyring]
+version = "3"
+features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"]
+
 [dev-dependencies]
 toml.workspace = true

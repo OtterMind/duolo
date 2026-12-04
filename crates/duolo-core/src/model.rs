@@ -62,6 +62,10 @@ pub struct Project {
     pub setup: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub databases: Vec<crate::database::Connection>,
+    /// What the project's tasks may use of each plugin's resources unless set on the task: plugin id →
+    /// resource id → level (levels are the plugin's own, e.g. `read`). Set through the plugin (`grants/*`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub plugin_grants: BTreeMap<String, BTreeMap<String, String>>,
 }
 
 /// 用哪个 Agent 插件（见 `duolo-agent`）。名字也是配置里 `[agents.<name>]` 的名字。
@@ -259,6 +263,10 @@ pub struct Task {
     /// 单独给这个任务设的数据库权限：连接 id → 只读 / 可读写，`None` 是不让用。没设过的连接按连接的默认权限。
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub databases: BTreeMap<String, Option<crate::database::Access>>,
+    /// This task's own setting for plugin resources, over the project's: plugin id → resource id → level,
+    /// `None` when it may not use the resource.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub plugin_grants: BTreeMap<String, BTreeMap<String, Option<String>>>,
     /// 别的设备发来的哪条命令建的（命令编号）：电脑在执行完、记下结果之前退出时，手机用同一个编号重发，
     /// 照它找回已经建好的任务，不再建一个。
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -813,6 +821,7 @@ mod tests {
             root: "/a/shop".into(),
             setup: None,
             databases: vec![],
+            plugin_grants: Default::default(),
         });
         assert_eq!(state.unique_project_id("shop").0, "shop-2");
         assert_eq!(state.unique_project_id("api").0, "api");

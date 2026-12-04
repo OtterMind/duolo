@@ -20,11 +20,13 @@ use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
+use duolo_core::tools::ToolInfo;
 use duolo_core::{t, tf, Paths};
 use duolo_plugin_api::protocol::{
     hook, method, ActionStateParams, AgentPromptBefore, CommandRunParams, ErrorCode, EventsSinceParams, ExecuteParams,
-    InitializeParams, InitializeResult, LogParams, NotifyParams, ScheduleFireParams, StorageKey, StorageKeys,
-    StorageSetParams, StorageValue, TaskCreateBefore,
+    GrantInheritParams, GrantSetParams, GrantsGetParams, InitializeParams, InitializeResult, LogParams, NotifyParams,
+    ScheduleFireParams, SecretSetParams, SecretValue, StorageKey, StorageKeys, StorageSetParams, StorageValue,
+    TaskCreateBefore, ToolCallParams,
 };
 use duolo_plugin_api::{Capability, Execution, NativeEntry, TaskEvent, API_VERSION, DUOLO_VERSION};
 use serde::Serialize;
@@ -81,6 +83,8 @@ pub struct HostOptions {
     /// The code of built-in plugins (docs/builtin-plugins.md). Only a built-in plugin with an entry here runs;
     /// the desktop app passes them, and the rest of Duolo never refers to them.
     pub natives: Vec<NativeEntry>,
+    /// Where plugins' passwords go (`secrets:own`): the system's credential store.
+    pub secrets: Arc<dyn crate::secrets::Secrets>,
 }
 
 impl Default for HostOptions {
@@ -96,6 +100,7 @@ impl Default for HostOptions {
             hooks: Budget::default(),
             stuck: Duration::from_secs(30),
             natives: Vec::new(),
+            secrets: Arc::new(crate::secrets::Keychain),
         }
     }
 }
@@ -447,22 +452,51 @@ impl Host {
         self.run_command(&plugin, CommandRunParams { command: command.into(), task: None, agent: None, args })
     }
 
+    /// Plugins offering tools to agents (`agent_tools`) that are on and may run.
+    pub fn tool_plugins(&self) -> Vec<String> {
+        let state = self.state();
+        let offering = state.registry.active().filter(|p| self.runnable(p));
+        offering
+            .filter(|p| p.manifest.as_ref().is_some_and(|m| !m.contributes.agent_tools.is_empty()))
+            .map(Plugin::id)
+            .collect()
+    }
+
+    /// The tools of the plugins that are on, of `plugin` only when given, as agents are shown them.
+    pub fn agent_tools(&self, plugin: Option<&str>) -> Vec<ToolInfo> {
+        let state = self.state();
+        let offering = state.registry.active().filter(|p| self.runnable(p) && plugin.is_none_or(|id| p.id() == id));
+        offering
+            .flat_map(|p| {
+                let tools = p.manifest.as_ref().map(|m| m.contributes.agent_tools.clone()).unwrap_or_default();
+                tools.into_iter().map(move |tool| ToolInfo {
+                    plugin: p.id(),
+                    input_schema: serde_json::to_value(&tool.input_schema).unwrap_or_default(),
+                    name: tool.name,
+                    description: tool.description,
+                })
+            })
+            .collect()
+    }
+
+    /// Hands an agent's tool call to the plugin (`tool/call`); the caller found the task and its grants. Takes
+    /// as long as the plugin needs: never call it with a lock held.
+    pub fn call_tool(&self, plugin: &str, params: ToolCallParams) -> Result<Value, HostError> {
+        if !self.agent_tools(Some(plugin)).iter().any(|tool| tool.name == params.tool) {
+            return Err(HostError::Unavailable { plugin: plugin.into() });
+        }
+        self.call(plugin, method::TOOL_CALL, serde_json::to_value(params).unwrap_or_default())
+    }
+
     /// A call made by a plugin's own UI (its panels in the desktop app), on its behalf: the same capability check
     /// and the same methods as a program's request. Errors from the desktop app come back as they are, so a
     /// `UserError` still reaches the UI with its code.
     pub fn ui_call(&self, plugin: &str, name: &str, params: Value) -> anyhow::Result<Value> {
-        let (origin, granted, actions) = {
+        let (origin, granted, actions, levels) = {
             let state = self.state();
             let found = state.registry.active().find(|p| p.id() == plugin).cloned();
             let found = found.ok_or_else(|| duolo_core::UserError::PluginUnavailable { plugin: plugin.into() })?;
-            let actions = found
-                .manifest
-                .as_ref()
-                .map(|m| {
-                    m.contributes.task_actions.iter().chain(&m.contributes.task_menu).map(|a| a.id.clone()).collect()
-                })
-                .unwrap_or_default();
-            (found.origin, state.registry.granted(&found), actions)
+            (found.origin, state.registry.granted(&found), action_ids(&found), grant_levels(&found))
         };
         if let Err(code) = crate::gate::authorize(name, &params, &granted, origin) {
             anyhow::bail!("{plugin} may not call {name} ({code:?})");
@@ -472,6 +506,7 @@ impl Host {
         }
         let handler = PluginHandler {
             actions,
+            levels,
             inner: Arc::downgrade(&self.inner),
             id: plugin.to_string(),
             origin,
@@ -560,7 +595,7 @@ impl Host {
             slot.start_lock.clone()
         };
         let _one_at_a_time = lock(&start_lock);
-        let (start, init, origin, granted, log, generation, actions) = {
+        let (start, init, origin, granted, log, generation, actions, levels) = {
             let mut state = self.state();
             let plugin = state.registry.get(id).filter(|p| self.runnable(p)).cloned().ok_or_else(unavailable)?;
             let granted = state.registry.granted(&plugin);
@@ -595,14 +630,8 @@ impl Host {
                     Start::Program { launch, shared }
                 }
             };
-            let actions = plugin
-                .manifest
-                .as_ref()
-                .map(|m| {
-                    m.contributes.task_actions.iter().chain(&m.contributes.task_menu).map(|a| a.id.clone()).collect()
-                })
-                .unwrap_or_default();
-            (start, init, plugin.origin, granted, slot.log.clone(), generation, actions)
+            let (actions, levels) = (action_ids(&plugin), grant_levels(&plugin));
+            (start, init, plugin.origin, granted, slot.log.clone(), generation, actions, levels)
         };
         let mut start = start;
         if let Start::Program { launch, .. } = &mut start {
@@ -625,6 +654,7 @@ impl Host {
         }
         let handler = Arc::new(PluginHandler {
             actions,
+            levels,
             inner: Arc::downgrade(&self.inner),
             id: id.to_string(),
             origin,
@@ -1353,6 +1383,18 @@ fn info(registry: &Registry, plugin: &Plugin, slot: Option<&Slot>, now: Instant)
 }
 
 /// Answers what one plugin sends.
+/// Ids of a plugin's task actions and menu items.
+fn action_ids(plugin: &Plugin) -> Vec<String> {
+    let Some(m) = &plugin.manifest else { return Vec::new() };
+    m.contributes.task_actions.iter().chain(&m.contributes.task_menu).map(|a| a.id.clone()).collect()
+}
+
+/// The grant levels a plugin's manifest declares (`grants`).
+fn grant_levels(plugin: &Plugin) -> Vec<String> {
+    let Some(m) = &plugin.manifest else { return Vec::new() };
+    m.contributes.grants.iter().flat_map(|g| g.levels.iter().cloned()).collect()
+}
+
 struct PluginHandler {
     inner: Weak<Inner>,
     id: String,
@@ -1364,6 +1406,8 @@ struct PluginHandler {
     storage: Storage,
     /// Ids of its task actions and menu items, the only buttons whose state it may set.
     actions: Vec<String>,
+    /// The grant levels its manifest declares, the only ones it may set.
+    levels: Vec<String>,
 }
 
 type Answer = Result<Value, (ErrorCode, String)>;
@@ -1380,7 +1424,31 @@ fn storage_error(err: StorageError) -> (ErrorCode, String) {
     }
 }
 
+/// An error from the desktop app or the credential store, as the plugin sees it.
+fn failed(err: anyhow::Error) -> (ErrorCode, String) {
+    (ErrorCode::CommandFailed, duolo_core::error::describe(&err))
+}
+
+fn check_resource(resource: &str) -> Result<(), (ErrorCode, String)> {
+    if resource.is_empty() || resource.len() > 200 {
+        return Err((ErrorCode::InvalidParams, "resource ids are 1 to 200 bytes".into()));
+    }
+    Ok(())
+}
+
+fn check_secret_key(key: &str) -> Result<(), (ErrorCode, String)> {
+    if key.is_empty() || key.len() > crate::secrets::MAX_KEY {
+        return Err((ErrorCode::InvalidParams, format!("keys are 1 to {} bytes", crate::secrets::MAX_KEY)));
+    }
+    Ok(())
+}
+
 impl PluginHandler {
+    fn secrets(&self) -> Result<Arc<dyn crate::secrets::Secrets>, (ErrorCode, String)> {
+        let inner = self.inner.upgrade().ok_or((ErrorCode::Busy, "the host stopped".to_string()))?;
+        Ok(inner.options.secrets.clone())
+    }
+
     fn authorize(&self, name: &str, value: &Value) -> Result<(), ErrorCode> {
         let inner = self.inner.upgrade().ok_or(ErrorCode::CapabilityDenied)?;
         let state = lock(&inner.state);
@@ -1468,6 +1536,51 @@ impl PluginHandler {
             name if method::TASK_CALLS.contains(&name) => {
                 self.desk.task_call(name, value).map_err(|err| (ErrorCode::CommandFailed, format!("{err:#}")))
             }
+            method::GRANTS_GET => {
+                let p: GrantsGetParams = params(value)?;
+                let grants = self.desk.plugin_grants(&self.id, &p.project).map_err(failed)?;
+                Ok(serde_json::to_value(grants).unwrap_or_default())
+            }
+            method::GRANTS_SET => {
+                let p: GrantSetParams = params(value)?;
+                check_resource(&p.resource)?;
+                if p.level.as_ref().is_some_and(|level| !self.levels.contains(level)) {
+                    return Err((ErrorCode::InvalidParams, format!("{:?} is not one of its grant levels", p.level)));
+                }
+                self.desk.set_plugin_grant(&self.id, p).map_err(failed)?;
+                Ok(Value::Null)
+            }
+            method::GRANTS_INHERIT => {
+                let p: GrantInheritParams = params(value)?;
+                check_resource(&p.resource)?;
+                self.desk.inherit_plugin_grant(&self.id, p).map_err(failed)?;
+                Ok(Value::Null)
+            }
+            method::SECRETS_GET => {
+                let p: StorageKey = params(value)?;
+                check_secret_key(&p.key)?;
+                let value = self.secrets()?.get(&self.id, &p.key).map_err(failed)?;
+                Ok(serde_json::to_value(SecretValue { value }).unwrap_or_default())
+            }
+            method::SECRETS_SET => {
+                let p: SecretSetParams = params(value)?;
+                check_secret_key(&p.key)?;
+                if p.value.len() > crate::secrets::MAX_VALUE {
+                    return Err((
+                        ErrorCode::TooLarge,
+                        format!("secrets are {} bytes at most", crate::secrets::MAX_VALUE),
+                    ));
+                }
+                self.secrets()?.set(&self.id, &p.key, &p.value).map_err(failed)?;
+                Ok(Value::Null)
+            }
+            method::SECRETS_DELETE => {
+                let p: StorageKey = params(value)?;
+                check_secret_key(&p.key)?;
+                self.secrets()?.delete(&self.id, &p.key).map_err(failed)?;
+                Ok(Value::Null)
+            }
+            method::LEGACY_STATE => Ok(self.desk.legacy_state()),
             method::ACTION_STATE => {
                 let p: ActionStateParams = params(value)?;
                 // Only its own buttons, with a badge that fits on one: the UI keeps a state per button.

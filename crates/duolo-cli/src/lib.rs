@@ -8,6 +8,7 @@ mod database;
 mod plugin;
 mod status;
 mod theme;
+mod tool;
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -151,6 +152,8 @@ enum Cmd {
     },
     #[command(subcommand, disable_help_subcommand = true, disable_help_flag = true)]
     Db(database::DbCommand),
+    #[command(subcommand, disable_help_subcommand = true, disable_help_flag = true)]
+    Tool(tool::ToolCmd),
     Doctor,
     #[command(subcommand, disable_help_subcommand = true, disable_help_flag = true)]
     Automation(AutomationCmd),
@@ -441,6 +444,7 @@ fn localized_command() -> clap::Command {
                 })
         })
         .mut_subcommand("db", database::help)
+        .mut_subcommand("tool", tool::help)
         .mut_subcommand("plugin", plugin::help)
         .mut_subcommand("theme", theme::help)
         .mut_subcommand("doctor", |c| c.about(t("cli.help.doctor")))
@@ -925,6 +929,7 @@ fn run(cli: Cli) -> Result<()> {
             Ok(())
         }
         Some(Cmd::Db(cmd)) => database::run(&paths, cmd),
+        Some(Cmd::Tool(cmd)) => tool::run(cmd),
         Some(Cmd::Doctor) => doctor(&paths),
         Some(Cmd::Automation(cmd)) => automation(paths, &cwd, cmd),
         Some(Cmd::Plugin(cmd)) => plugin::run(&paths, &cwd, cmd),

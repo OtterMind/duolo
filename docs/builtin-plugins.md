@@ -1,0 +1,127 @@
+# 内置插件重构到位（方案，待确认）
+
+插件化设计（[plugin-design.md](plugin-design.md)）说"一切都是插件、内置插件只通过 `duolo-plugin-api` 和内核打交道"。
+review 发现现在做到的只是"编译进来、带开关的功能模块"：
+
+- 内核反过来依赖插件：`duolo-engine` 依赖 `duolo-automations`、`duolo-naming`、`duolo-github-issues` 三个插件 crate，
+  还用 `#[path]` 把 `plugins/duolo.dispatch/dispatch.rs`、`plugins/duolo.notifications/policy.rs` 直接编进引擎；
+  `duolo-app`、`duolo-cli`、`duolo-account-plugins` 也是同样的写法。
+- 内核里到处判断插件开没开：`bundled_enabled("…")` / `require_bundled_plugin` 在引擎、桌面应用、终端界面、命令行里有 100 多处，
+  `"duolo.terminal"` 这样的 id 写死在内核里。
+- 界面这边，`app/src/plugins/` 下 7 个内置插件直接 `import` `lib/api.ts`，用的是整个后端，不是插件接口。
+- 所以插件接口本身没有被真实使用验证过；停用一个内置插件，要靠每一处都记得加判断。
+
+这份文档写怎么改到"内核不认识任何插件、内置插件和第三方插件走同一套接口"。**确认之后再动代码**。
+
+## 目标和边界规则
+
+改完之后，下面几条由测试检查（`crates/duolo-engine/src/conformance.rs` 扩展，加上一个前端的构建检查）：
+
+1. 内核 crate（core、engine、agent、chat、git、pty、link、tui、cli 的非插件部分、app 的非插件部分）**不依赖** `plugins/` 下的任何 crate，
+   也不用 `#[path]` 引用 `plugins/` 下的文件。
+2. 内核代码里**不出现** `duolo.` 开头的插件 id 字符串（主题默认值这类数据除外，单独列白名单）。
+3. 内置插件 crate **只依赖** `duolo-plugin-api`（以及 `duolo-core` 里纯数据、纯工具的部分，如 `text`、`i18n`），
+   不依赖 engine、app、plugin-host。
+4. `app/src/plugins/**` **不 import** `lib/api.ts` 和 `components/` 下的业务组件，只用注入进来的插件上下文和公共 UI 组件库。
+5. 停用任意一个内置插件，对应功能整体消失，其余功能不受影响；这条用一组"逐个停用"的集成测试覆盖。
+
+## 技术方案
+
+### 一、进程内插件接口（Rust）
+
+在 `duolo-plugin-api` 里加一个 trait，和 JSON-RPC 协议**同构**：方法、参数类型、错误码都是协议里那一套，只是不经过序列化。
+
+```rust
+pub trait NativePlugin: Send + Sync {
+    fn activate(&self, host: Arc<dyn HostApi>) -> Result<InitializeResult, PluginError>;
+    fn event(&self, batch: EventParams) {}
+    fn command(&self, params: CommandRunParams) -> Result<Value, PluginError>;
+    fn hook(&self, params: HookRunParams) -> Result<HookDecision, PluginError>;
+    fn schedule(&self, params: ScheduleFireParams) -> Result<(), PluginError>;
+    fn deactivate(&self) {}
+}
+
+/// 插件能调用的宿主功能，和协议里 plugin → host 的方法一一对应。
+pub trait HostApi: Send + Sync {
+    fn overview(&self) -> Result<Overview, PluginError>;
+    fn execute(&self, id: &str, command: Command) -> Result<CommandResult, PluginError>;
+    fn storage(&self) -> &dyn Storage;
+    fn notify(&self, n: NotifyParams) -> Result<(), PluginError>;
+    // …以及下面"要新增的接口"一节里的方法
+}
+```
+
+- 宿主（`duolo-plugin-host`）给每个内置插件一个 `HostApi` 实现，**走和外部插件同一个能力检查**（`gate::authorize`）。
+- 每次调用插件都在宿主的线程上进行，套 `catch_unwind` 和超时：内置插件 panic 或卡住，和外部插件一样按崩溃处理（退避、停用、通知用户），
+  不会拖垮内核。
+- 内置插件的注册表 `BUILTIN` 从"清单文本"变成"清单文本 + `fn() -> Box<dyn NativePlugin>`"。
+  `duolo-app` 在启动时把它们交给宿主；内核其余部分不知道它们存在。
+
+### 二、要新增的接口（协议和 trait 同时加）
+
+现在的内置功能用到了很多插件接口里还没有的能力。按"内核暴露扩展点、插件实现功能"的原则，需要新增：
+
+| 新接口 | 给谁用 | 能力 | 说明 |
+|---|---|---|---|
+| `git/diff`、`git/fileDiff`、`git/status` | 改动面板 | `git:read`（新） | 只读；写操作（提交、合并）仍是 `Command` |
+| `review/start`、`review/decide`（已有 `Command`） | 审阅 | `task:write` | 审阅流程本身留在内核，插件只提供界面 |
+| `terminal/*`（已有） | 终端面板 | `terminal:open` | 现在只允许写自己开的终端；内置终端插件需要"任务的 shell"，加一个 `terminal/shell` |
+| `notify` + 事件流（已有） | 提醒规则 | `notify`、`task:read` | 规则移进插件；内核只发状态事件 |
+| `task.create.before` 钩子（已有） | 起名 | `hooks:transform` | naming 改成钩子插件，内核里 `suggest_branch` 删掉 |
+| `schedule` + `execute(CreateTask)`（已有） | 定时任务 | `schedule`、`task:create` | 见下文数据迁移 |
+| `usage/provide`（已有）+ `credentials/read`（新） | Claude、Codex 额度 | `usage:provide`、`credentials:<agent>`（新，高风险） | 宿主代读凭据、只把请求结果交给插件，令牌不出宿主（plugin-design.md "宿主代管凭据"） |
+| `account/switch`（新） | 自动换账号 | `account:switch`（新） | 换号的动作留在内核，策略在插件 |
+| `database/*`（新） | 数据库 | `db:query`（新） | 连接管理和驱动现在在 `duolo-db`/`duolo.database` 里，整体移成插件，内核只留"任务有几个数据库"这个字段给 `when` 用 |
+| `issues/*` | GitHub issue | `net:api.github.com` + `gh` | 已经基本独立，只需去掉内核的引用 |
+| `sidebar_items` / 调度 bot | 调度 bot | 见下 | 最大的一块，单独评估 |
+
+每个新接口都要：协议常量、参数类型、`method_capability` 映射、`fixtures/protocol.json` 样例、SDK 类型（`generate.mjs` 自动生成）、能力的 14 种语言说明。
+
+### 三、前端插件上下文
+
+- `app/src/plugins/<id>/` 的组件改成接收一个 `ctx: PluginContext` 参数，里面是这个插件**被允许用**的方法
+  （等同 SDK 的 `api`，外加面板/按钮/小组件的 UI 槽位）。`ctx` 由宿主按插件的能力构造，没申请的方法不存在。
+- 公共 UI（按钮、菜单、图标、Markdown、格式化）抽到 `app/src/ui/`，插件可以用；业务组件（`TaskToolbar`、`AgentMenu`）不可以。
+- 构建检查（加进 `pnpm build`）：`app/src/plugins/**` 不准 import `lib/api`、`components/`、`App`。
+- 以后第三方的网页插件（iframe）拿到的是同一个 `ctx` 的 postMessage 版本，接口不变。
+
+### 四、数据迁移
+
+- **定时任务**：定义现在存在引擎的 `state.json` 里。迁到插件自己的存储（`plugin-data/duolo.automations/`）：
+  第一次启动新版本时插件读旧字段、写进自己的存储，旧字段保留不删（只增不改），旧版本还能读。
+- **数据库连接**：同上，从 `state.json` 迁到插件存储；密码仍在系统钥匙串，不移动。
+- **调度 bot 的计划**：同上。
+- 其余插件没有自己的持久化数据。
+
+## 迁移顺序
+
+从小到大，每一步都单独可合并、可回退，每一步结束时边界测试多拦一类：
+
+| 步 | 插件 | 难度 | 主要工作 |
+|---|---|---|---|
+| 0 | — | 小 | `NativePlugin` / `HostApi` trait、宿主侧的线程 + `catch_unwind` + 超时、边界测试（先以"允许名单"的方式记下现有违规，只许减不许增） |
+| 1 | notifications、naming | 小 | 验证 trait：一个只听事件 + `notify`，一个只用钩子 |
+| 2 | monitor、music、puzzle、usage-meter、theme-* | 小 | 数据插件 / 小组件，去掉内核引用 |
+| 3 | github-issues、voice | 中 | 已基本独立的 crate，改成只依赖 plugin-api |
+| 4 | terminal、changes、review | 中 | 前端改用 `ctx`；新增 `git:read`、`terminal/shell` |
+| 5 | usage-claude、usage-codex、account-switch | 中 | 宿主代读凭据（`credentials/read`）、`account/switch` |
+| 6 | automations | 大 | 数据迁移、改用 `schedule` + `execute` |
+| 7 | database | 大 | 连接管理整体移出内核、`db:query` |
+| 8 | dispatch（调度 bot） | 最大 | bot 任务、计划、`ApprovePlan`；需要先单独出一份设计 |
+
+第 0–5 步完成后，内核对插件的依赖只剩 automations、database、dispatch 三处，边界测试的允许名单只剩这三项。
+
+## 风险和取舍
+
+- **工作量大**：第 0–5 步预计和整个 P0 相当；6–8 步各自都是一个中等功能的重写。可以分批合并，中间状态都能用。
+- **行为回归**：每迁一个插件，先写"迁移前后行为一致"的测试（现有测试大多是对内核函数的，要改成对插件接口的）。
+- **性能**：进程内调用不经过序列化，没有额外开销；多出来的是每次调用一个线程切换，提醒、起名这类调用频率很低，可以忽略。
+- **调度 bot 可能不适合做成插件**：它和任务模型耦合很深（bot 任务、计划、批准）。第 8 步之前单独评估，
+  结论可能是"它是内核功能，不是插件"，那就把它从 `plugins/` 移回内核并在文档里写明。
+
+## 需要你确认的
+
+1. 按上面的边界规则和迁移顺序做，分步合并（每步完成、测试全过后合进 `duolo/62-task`）。
+2. 新增能力的命名：`git:read`、`db:query`、`account:switch`、`credentials:<agent>`（高风险）。
+3. 第 6–8 步（定时任务、数据库、调度 bot）是否放到 P1，P0 先做到第 5 步。
+4. 调度 bot 是否接受"可能最终留在内核"这个结论。

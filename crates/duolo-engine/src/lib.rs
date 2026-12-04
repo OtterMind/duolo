@@ -10,6 +10,8 @@ mod chat;
 #[cfg(test)]
 mod conformance;
 mod diffs;
+mod early_exit;
+pub use early_exit::EARLY_EXIT;
 pub mod dispatch;
 mod engine;
 mod env;

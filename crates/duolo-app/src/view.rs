@@ -275,6 +275,8 @@ pub struct AgentView {
     pub setup: bool,
     /// 初始化命令还没运行（界面打开任务时打开终端面板，一挂上就运行）。
     pub setup_pending: bool,
+    /// Its exit code when it quit right after starting (`Engine::early_exit`): it most likely could not start.
+    pub early_exit: Option<u32>,
 }
 
 /// 聊天模式下 Agent 正在做的事，还没记成事件。
@@ -869,6 +871,7 @@ fn task_view(engine: &mut Engine, task: &Task, project_root: &std::path::Path) -
             error: engine.chat_error(task.key(agent.id)),
             setup: agent.setup,
             setup_pending: agent.setup && !agent.launched,
+            early_exit: engine.early_exit(task.key(agent.id)),
         })
         .collect();
     let state = {

@@ -37,6 +37,8 @@ export interface Agent {
   setup: boolean;
   /** 初始化命令还没运行。 */
   setupPending: boolean;
+  /** Its exit code when it quit right after starting: it most likely could not start. */
+  earlyExit: number | null;
   /** 聊天模式下出错的原因（Agent 自己说的）。 */
   error: string | null;
 }
@@ -974,6 +976,8 @@ export const api = {
     invoke<number>("switch_writer", { task, kind, request }),
   /** 在任务里开一个终端（用户自己的 shell，在任务的工作目录里）。返回它的编号。 */
   openShell: (task: number) => invoke<number>("open_shell", { task }),
+  /** A shell in the task with the agent's start command typed, not run; returns the shell. */
+  openLaunchShell: (task: number, agent: number) => invoke<number>("open_launch_shell", { task, agent }),
   closeShell: (task: number, agent: number) => invoke<void>("close_shell", { task, agent }),
   /** 分出新任务：照着现在的代码新建工作区，`kind` 带着交接说明接着做，原来的任务不停。返回新任务。 */
   forkTask: (task: number, kind: string, request: string) => invoke<number>("fork_task", { task, kind, request }),

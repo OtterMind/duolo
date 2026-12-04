@@ -21,6 +21,16 @@ export function AgentTerminal({ task, agent, onError }: { task: Task; agent: Age
   const [failure, setFailure] = useState<string | null>(null);
   const live = isLive(agent.status);
   const ended = agent.status === "exited" || agent.status === "failed";
+  // Quit right after starting: it most likely could not start, and what it printed may be lost (macOS).
+  const early = ended && agent.kind !== "shell" && agent.earlyExit != null;
+  const tryInShell = useCallback(async () => {
+    try {
+      const shell = await api.openLaunchShell(task.id, agent.id);
+      requestShell(task.id, { show: shell });
+    } catch (err) {
+      setFailure(errorMessage(t, err));
+    }
+  }, [task.id, agent.id, t]);
 
   // Mount the persistent xterm instance and follow the pane size.
   useEffect(() => {
@@ -101,7 +111,20 @@ export function AgentTerminal({ task, agent, onError }: { task: Task; agent: Age
           </button>
         </div>
       )}
-      {ended && (
+      {early && (
+        <div className="terminal-ended">
+          <span>{t("task.agentQuitEarly", { agent: agent.name, code: agent.earlyExit ?? 0 })}</span>
+          <button className="btn primary" onClick={() => void start()} disabled={starting}>
+            {t("task.retryStart")}
+          </button>
+          {terminalEnabled && (
+            <button className="btn" onClick={() => void tryInShell()} title={t("task.tryInShellHint")}>
+              {t("task.tryInShell")}
+            </button>
+          )}
+        </div>
+      )}
+      {ended && !early && (
         <div className="terminal-ended">
           <span>
             {agent.kind === "shell"

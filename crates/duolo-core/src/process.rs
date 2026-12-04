@@ -303,6 +303,39 @@ fn is_batch_path(program: &OsStr) -> bool {
         .is_some_and(|ext| ext.eq_ignore_ascii_case("cmd") || ext.eq_ignore_ascii_case("bat"))
 }
 
+/// A command as the user types it in a task's shell (`$SHELL` on macOS and Linux, PowerShell on Windows), with
+/// its environment variables: `env A=1 prog 'arg'`, or `$env:A='1'; & 'prog' 'arg'`. Every word is quoted, so
+/// spaces and special characters stay as they are.
+pub fn shell_line(env: &[(String, String)], program: &str, args: &[String]) -> String {
+    shell_line_for(cfg!(windows), env, program, args)
+}
+
+fn shell_line_for(powershell: bool, env: &[(String, String)], program: &str, args: &[String]) -> String {
+    if powershell {
+        let quote = |word: &str| format!("'{}'", word.replace('\'', "''"));
+        let sets = env.iter().map(|(k, v)| format!("$env:{k}={}; ", quote(v)));
+        let words = std::iter::once(program).chain(args.iter().map(String::as_str)).map(quote);
+        return format!("{}& {}", sets.collect::<String>(), words.collect::<Vec<_>>().join(" "));
+    }
+    // `env` works the same in bash, zsh and fish. A word without special characters stays as it is.
+    let quote = |word: &str| {
+        let plain = !word.is_empty() && word.chars().all(|c| c.is_ascii_alphanumeric() || "-_./:=@%+,".contains(c));
+        if plain {
+            word.to_string()
+        } else {
+            format!("'{}'", word.replace('\'', "'\\''"))
+        }
+    };
+    let sets = env.iter().map(|(k, v)| format!("{k}={}", quote(v)));
+    let words = std::iter::once(program).chain(args.iter().map(String::as_str)).map(quote);
+    let line = sets.chain(words).collect::<Vec<_>>().join(" ");
+    if env.is_empty() {
+        line
+    } else {
+        format!("env {line}")
+    }
+}
+
 /// 用 cmd.exe 运行批处理文件的命令行。调用方把它放进环境变量 `X`，再运行 `cmd.exe /d /c %X%`：
 /// cmd 展开变量后才解析，值里的 `%` 不会再被展开，`&`、`|` 等在引号里也只是普通字符。
 /// 每个参数加引号，`"` 写成 `""`。参数里有换行时返回 None：cmd.exe 的命令行没法带上换行。
@@ -348,6 +381,21 @@ pub fn projects_dir() -> PathBuf {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn shell_lines_quote_every_word() {
+        let env = vec![("CLAUDE_CONFIG_DIR".to_string(), "/Users/a b/.claude".to_string())];
+        let args = vec!["--permission-mode".to_string(), "it's".to_string()];
+        assert_eq!(
+            super::shell_line_for(false, &env, "claude", &args),
+            "env CLAUDE_CONFIG_DIR='/Users/a b/.claude' claude --permission-mode 'it'\\''s'"
+        );
+        assert_eq!(super::shell_line_for(false, &[], "codex", &[]), "codex");
+        assert_eq!(
+            super::shell_line_for(true, &env, "claude", &args),
+            "$env:CLAUDE_CONFIG_DIR='/Users/a b/.claude'; & 'claude' '--permission-mode' 'it''s'"
+        );
+    }
+
     use super::*;
 
     #[cfg(unix)]

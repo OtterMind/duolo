@@ -52,6 +52,8 @@ pub(crate) struct LiveState {
     diff: HashMap<TaskId, duolo_git::DiffStat>,
     /// Agent 还没准备好时收到的消息，准备好后再发。
     pub(crate) pending: HashMap<AgentKey, Vec<String>>,
+    /// A command to type into a shell once it is ready, without Enter (see `early_exit`).
+    pub(crate) typed: HashMap<AgentKey, String>,
     /// Original text and audit details for sent prompts awaiting their transcript echo.
     rewrites: HashMap<AgentKey, std::collections::VecDeque<(String, duolo_core::PromptTransform)>>,
     /// 这次启动之后已经画出过输入框的 Agent。
@@ -137,6 +139,7 @@ impl LiveState {
             prompt: HashMap::new(),
             diff: HashMap::new(),
             pending: HashMap::new(),
+            typed: HashMap::new(),
             rewrites: HashMap::new(),
             settled: HashSet::new(),
             home: agent_home(),
@@ -442,6 +445,12 @@ impl Engine {
                 self.live.settled.insert(key);
             }
             // 准备好输入框、没有在等用户选什么之后，把排队的消息发过去。
+            // A command typed for the user, who decides whether to run it.
+            if status == AgentStatus::Idle && self.live.typed.contains_key(&key) {
+                if let Some(text) = self.live.typed.remove(&key) {
+                    let _ = self.paste(key, &text, false);
+                }
+            }
             if status == AgentStatus::Idle && self.live.pending.contains_key(&key) && self.accepts_message(key) {
                 if let Some(queued) = self.live.pending.remove(&key) {
                     for text in queued {

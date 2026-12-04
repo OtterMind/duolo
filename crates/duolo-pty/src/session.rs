@@ -148,6 +148,8 @@ pub struct Session {
     size: Size,
     rules: Rules,
     exit: Option<Exit>,
+    /// How long it ran, once it is known to have exited.
+    ran: Option<Duration>,
     /// 报告"在工作"、画面上停着确认框，从什么时候开始。
     dialog_since: Option<Instant>,
 }
@@ -235,6 +237,7 @@ impl Session {
             size: spec.size,
             rules: spec.rules,
             exit: None,
+            ran: None,
             dialog_since: None,
         })
     }
@@ -309,9 +312,16 @@ impl Session {
         if self.exit.is_none() {
             if let Some(Ok(Some(status))) = self.child.as_mut().map(|c| c.try_wait()) {
                 self.exit = Some(Exit { code: status.exit_code(), success: status.success() });
+                self.ran = Some(self.started.elapsed());
             }
         }
         self.exit
+    }
+
+    /// How it exited and how long it had run, once [`Session::poll_exit`] saw it exit (checked every moment by
+    /// the engine). Within the time between two checks.
+    pub fn exited_after(&self) -> Option<(Exit, Duration)> {
+        self.exit.zip(self.ran)
     }
 
     /// 程序自己报告的状态（OSC 7501）。没报告过（不支持，或者还停在启动时的对话框上）时为 None。
@@ -631,10 +641,13 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn pwd_is_the_working_directory() {
-        let mut s = Session::spawn(spec("printenv", &["PWD"])).unwrap();
-        wait_until(|| s.poll_exit().is_some());
+        // It stays a moment after printing: on macOS the output of a program that exits at once can be lost in the
+        // pseudo terminal before it is read (rarely, under load). Duolo covers that for agents with
+        // `Engine::early_exit`; this test is about `PWD`.
+        let mut s = Session::spawn(spec("sh", &["-c", "printenv PWD; sleep 1"])).unwrap();
         let expected = std::env::temp_dir().display().to_string();
         wait_until(|| s.with_screen(|scr| scr.contents().contains(expected.trim_end_matches('/'))));
+        wait_until(|| s.poll_exit().is_some());
     }
 
     /// 在终端里启动真实的批处理文件（npm 装的 claude.cmd 就是），参数里的特殊字符不能变。

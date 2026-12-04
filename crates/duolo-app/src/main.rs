@@ -333,6 +333,7 @@ fn main() {
             commands::switch_writer,
             commands::fork_task,
             commands::open_shell,
+            commands::open_launch_shell,
             commands::close_shell,
             commands::set_surface,
             commands::set_task_permission,

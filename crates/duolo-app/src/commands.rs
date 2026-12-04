@@ -802,6 +802,12 @@ pub async fn open_shell(state: State<'_, AppState>, task: u64) -> Res<u32> {
     Ok(state.engine().open_shell(TaskId(task))?.agent)
 }
 
+/// Opens a shell in the task with the agent's start command typed, not run, to see why it quit right away.
+#[tauri::command]
+pub async fn open_launch_shell(state: State<'_, AppState>, task: u64, agent: u32) -> Res<u32> {
+    Ok(state.engine().open_launch_shell(key(task, agent))?.agent)
+}
+
 /// 关掉任务里另开的终端。
 #[tauri::command]
 pub async fn close_shell(state: State<'_, AppState>, task: u64, agent: u32) -> Res<()> {

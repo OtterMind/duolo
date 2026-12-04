@@ -38,6 +38,10 @@ pub fn authorize(method: &str, params: &Value, granted: &[Capability], origin: O
     match method_capability(method) {
         None => Err(ErrorCode::UnknownMethod),
         Some(Some(capability)) if !granted.contains(&capability) => Err(ErrorCode::CapabilityDenied),
+        // Methods, like commands, need more than the grant for a high-risk capability (`message/send`).
+        Some(Some(capability)) if capability.high_risk() && !may_take_high_risk(origin) => {
+            Err(ErrorCode::CapabilityDenied)
+        }
         // Reading Duolo's whole state is for moving a built-in plugin's old data only.
         Some(_) if method == duolo_plugin_api::protocol::method::LEGACY_STATE && origin != Origin::Builtin => {
             Err(ErrorCode::CapabilityDenied)
@@ -140,5 +144,16 @@ mod tests {
         assert_eq!(authorize(method::EXECUTE, &send, granted, Origin::Dev), Ok(()));
         assert_eq!(authorize(method::EXECUTE, &send, granted, Origin::Builtin), Ok(()));
         assert_eq!(authorize(method::EXECUTE, &send, &[], Origin::Dev), Err(ErrorCode::CapabilityDenied));
+    }
+
+    #[test]
+    fn high_risk_methods_are_only_for_built_in_and_development_plugins() {
+        let granted = &[Capability::AgentSend];
+        let params = json!({ "task": 1, "agent": 0, "text": "yes" });
+        for method in [method::MESSAGE_SEND, method::COMMENTS_SEND, method::REVIEW_DECIDE] {
+            assert_eq!(authorize(method, &params, granted, Origin::User), Err(ErrorCode::CapabilityDenied), "{method}");
+            assert_eq!(authorize(method, &params, granted, Origin::Dev), Ok(()), "{method}");
+            assert_eq!(authorize(method, &params, granted, Origin::Builtin), Ok(()), "{method}");
+        }
     }
 }

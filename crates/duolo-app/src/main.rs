@@ -233,6 +233,7 @@ fn main() {
                 eprintln!("database listener: {e}");
             }
             first_launch_size(app);
+            themed_background(app);
             start_link(app.handle());
             plugins::start(app.handle());
             quota_events::start(app.handle().clone());
@@ -441,6 +442,16 @@ fn first_launch_size(app: &tauri::App) {
     let area = monitor.work_area();
     let _ = window.set_size(area.size);
     let _ = window.set_position(area.position);
+}
+
+/// Paints the window with the chosen theme's background before the UI loads, so a light theme doesn't flash
+/// the configured dark color. Nothing to do when the user never picked a theme.
+fn themed_background(app: &tauri::App) {
+    let Some(window) = app.get_webview_window("main") else { return };
+    let dark = window.theme().map_or(true, |theme| theme != tauri::Theme::Light);
+    if let Some([r, g, b]) = phone_theme::window_background(dark) {
+        let _ = window.set_background_color(Some(tauri::window::Color(r, g, b, 255)));
+    }
 }
 
 /// 打不开数据目录（没有权限、磁盘只读……）：弹窗说明原因再退出，不然双击图标会毫无反应。

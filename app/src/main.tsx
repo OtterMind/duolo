@@ -15,8 +15,11 @@ import { loadPlugins } from "./lib/plugins";
 import { listenForSounds } from "./lib/sounds";
 import { loadBundledPlugins } from "./lib/bundledPlugins";
 import { loadAccountPlugins } from "./lib/accountPlugins";
-import { loadAppearance } from "./lib/theme";
+import { applyCachedTheme, loadAppearance } from "./lib/theme";
 import "./styles.css";
+
+// Last run's theme first, so the window doesn't show the default dark colors before the real theme loads.
+applyCachedTheme();
 
 // 样式里按系统区分的地方（标题栏留白等）用 .mac / .pc。
 document.documentElement.classList.add(isMac ? "mac" : "pc");

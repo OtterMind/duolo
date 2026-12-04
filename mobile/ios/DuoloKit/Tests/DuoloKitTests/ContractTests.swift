@@ -53,6 +53,9 @@ extension JSONValue {
                 let automations = o.plans[0].automations
                 #expect(automations.map(\.remove) == [false, true] && automations[0].cron == "0 9 * * 1-5" && automations[0].nextRuns.count == 2)
                 #expect(automations[1].task == 4 && automations[1].prompt == nil && o.tasks[1].automation == "Nightly audit" && o.tasks[0].automation == nil)
+                let actions = o.plans[0].actions
+                #expect(actions.map(\.kind) == ["worktree.clean", "task.archive"] && actions[0].task == 4 && actions[0].status == nil)
+                #expect(actions[1].risk == "hard" && actions[1].status == "failed" && !actions[1].note.isEmpty && !o.plans[0].direct)
                 let audit = o.automations[0]
                 #expect(!audit.enabled && audit.autoPaused && audit.nextRunAt == nil && audit.runs.map(\.status) == ["failed", "skipped"])
                 #expect(audit.runs[0].task == 4 && audit.runs[1].reason == "missed")
@@ -227,13 +230,22 @@ extension JSONValue {
                 o["reviewer"] = agent
                 return .object(o)
             }
-            let plan = try JSONValue.object(["id": .int(1), "status": c["plan"]["status"], "items": .array(items)]).decoded(PlanOverview.self)
+            var fields: [String: JSONValue] = ["id": .int(1), "status": c["plan"]["status"], "items": .array(items)]
+            let actions: [JSONValue] = c["plan"]["actions"].array.map { action in
+                guard case .object(var o) = action else { return action }
+                o["kind"] = .string("worktree.clean")
+                o["title"] = .string("Clean")
+                return .object(o)
+            }
+            fields["actions"] = .array(actions)
+            let plan = try JSONValue.object(fields).decoded(PlanOverview.self)
             let p = PlanProgress(plan, tasks: try c["tasks"].array.map(task))
             let out = c["out"]
             let name = c["name"].string
             let rows: [JSONValue] = p.rows.map { .object(["task": .int($0.id), "state": .string($0.state), "done": .bool($0.done)]) }
             #expect(JSONValue.array(rows) == out["rows"], "\(name)")
             #expect(Int64(p.done) == out["done"].int, "\(name)")
+            #expect(Int64(p.total) == out["total"].int, "\(name)")
             #expect(.bool(p.finished) == out["finished"], "\(name)")
             #expect(p.group.rawValue == out["group"].string, "\(name)")
         }

@@ -55,6 +55,11 @@ class WireContractTest {
                     assertEquals(2, automations[0].nextRuns.size)
                     assertEquals(4L, automations[1].task)
                     assertEquals("Nightly audit", o.tasks[1].automation)
+                    val actions = o.plans[0].actions
+                    assertEquals(listOf("worktree.clean", "task.archive"), actions.map { it.kind })
+                    assertEquals(listOf(4L, null), listOf(actions[0].task, actions[0].status))
+                    assertEquals(listOf("hard", "failed"), listOf(actions[1].risk, actions[1].status))
+                    assertTrue(actions[1].note.isNotEmpty() && !o.plans[0].direct)
                     assertEquals(null, o.tasks[0].automation)
                     val audit = o.automations[0]
                     assertEquals(listOf(false, true), listOf(audit.enabled, audit.autoPaused))
@@ -231,6 +236,9 @@ class BehaviorContractTest {
                     }
                     JsonObject(item.jsonObject + mapOf("writer" to agent, "reviewer" to agent))
                 }))
+                put("actions", JsonArray((c.at("plan").jsonObject["actions"]?.jsonArray ?: JsonArray(emptyList())).map { action ->
+                    JsonObject(action.jsonObject + mapOf("kind" to JsonPrimitive("worktree.clean"), "title" to JsonPrimitive("Clean")))
+                }))
             }
             val tasks = c.at("tasks").jsonArray.map(::task)
             val p = PlanProgress.of(WireJson.decodeFromJsonElement(plan), tasks)
@@ -245,6 +253,7 @@ class BehaviorContractTest {
             })
             assertEquals(name, out.at("rows"), rows)
             assertEquals(name, out.at("done").jsonPrimitive.int, p.done)
+            assertEquals(name, out.at("total").jsonPrimitive.int, p.total)
             assertEquals(name, out.at("finished").jsonPrimitive.boolean, p.finished)
             assertEquals(name, out.at("group").string, p.group.name.lowercase())
         }

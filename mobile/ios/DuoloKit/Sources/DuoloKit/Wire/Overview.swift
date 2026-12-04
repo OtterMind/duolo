@@ -114,6 +114,10 @@ public struct PlanOverview: Codable, Hashable, Sendable, Identifiable {
     public var items: [PlanItemOverview]
     /// 新建、删除的定时任务。
     public var automations: [PlanAutomationOverview]
+    /// 通用的动作（清理、归档……），排在任务、定时任务后面。
+    public var actions: [PlanActionOverview]
+    /// Duolo Bot 按设置直接做了的动作，不是等批准的方案。
+    public var direct: Bool
     public var agreement: String?
     public var conflicts: [String]
     /// `proposed`（等你批准）、`approved`、`discarded`。
@@ -126,6 +130,8 @@ public struct PlanOverview: Codable, Hashable, Sendable, Identifiable {
         createdAt = try c.value(.createdAt, or: 0)
         items = try c.value(.items, or: [])
         automations = try c.value(.automations, or: [])
+        actions = try c.value(.actions, or: [])
+        direct = try c.value(.direct, or: false)
         agreement = try c.decodeIfPresent(String.self, forKey: .agreement)
         conflicts = try c.value(.conflicts, or: [])
         status = try c.value(.status, or: "proposed")
@@ -147,6 +153,8 @@ public struct PlanItemOverview: Codable, Hashable, Sendable {
     public var prompt: String?
     /// 为什么（不）审阅，只在等批准时有。
     public var reviewNote: String?
+    /// 批准时没勾上。
+    public var skipped: Bool
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -160,6 +168,35 @@ public struct PlanItemOverview: Codable, Hashable, Sendable {
         created = try c.decodeIfPresent(Int64.self, forKey: .created)
         prompt = try c.decodeIfPresent(String.self, forKey: .prompt)
         reviewNote = try c.decodeIfPresent(String.self, forKey: .reviewNote)
+        skipped = try c.value(.skipped, or: false)
+    }
+}
+
+/// 方案里的一个动作：电脑端写好（翻译好）的标题和说明，照着显示。
+public struct PlanActionOverview: Codable, Hashable, Sendable {
+    public var kind: String
+    public var title: String
+    public var detail: String
+    /// 涉及的任务。
+    public var task: Int64?
+    /// `read`、`reversible`、`hard`、`external`；不认识的动作为空。
+    public var risk: String?
+    public var reason: String?
+    /// 做了之后：`done`、`failed`、`skipped`；还没做时为空。
+    public var status: String?
+    /// 做了什么，或者为什么没做成。
+    public var note: String
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        kind = try c.value(.kind, or: "")
+        title = try c.value(.title, or: "")
+        detail = try c.value(.detail, or: "")
+        task = try c.decodeIfPresent(Int64.self, forKey: .task)
+        risk = try c.decodeIfPresent(String.self, forKey: .risk)
+        reason = try c.decodeIfPresent(String.self, forKey: .reason)
+        status = try c.decodeIfPresent(String.self, forKey: .status)
+        note = try c.value(.note, or: "")
     }
 }
 
@@ -177,6 +214,8 @@ public struct PlanAutomationOverview: Codable, Hashable, Sendable {
     public var prompt: String?
     /// 批准后建好的定时任务编号。
     public var created: Int64?
+    /// 批准时没勾上。
+    public var skipped: Bool
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -188,6 +227,7 @@ public struct PlanAutomationOverview: Codable, Hashable, Sendable {
         nextRuns = try c.value(.nextRuns, or: [])
         prompt = try c.decodeIfPresent(String.self, forKey: .prompt)
         created = try c.decodeIfPresent(Int64.self, forKey: .created)
+        skipped = try c.value(.skipped, or: false)
     }
 }
 

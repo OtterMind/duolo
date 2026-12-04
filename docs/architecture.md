@@ -233,6 +233,13 @@ xterm.js 画面 ◀─ Channel（原始字节）◀─ Session::attach ◀─┤
 一个全局的 Agent 任务，替你拆需求、派活、跟进、归档（`crates/duolo-engine/src/dispatch.rs`，开关在 设置 → 通用）。它不写代码，只用 `duolo` 命令：
 
 - **方案**：`duolo plan propose` 记一份方案等你批准（`"replaces"` 撤回还没批准的旧版本）；批准后由桌面应用建任务、启动 Agent。
+  方案里还可以放通用的**动作**（`Plan.actions`，清理构建产物、归档任务……），由动作清单（`duolo_engine::actions`）解释；
+  批准时可以只勾其中几项（`approve_plan(plan, Some(编号))`），一项失败不影响别的。
+- **风险等级**：每种动作有等级（只读、可撤销、难撤销、对外），设置里决定哪些等级 bot 可以不经批准直接做
+  （`duolo action run`，默认可撤销的直接做）；要批准的在代码里拦下（`actionNeedsApproval`），bot 的 `duolo close` 也一样。
+  直接做了的记成一份 `direct` 方案，对话里看得到。
+- **巡检**（`duolo_engine::patrol`）：Duolo 自带、不花 token 的每日检查，第一个是工作目录清理；结果记在 `State.patrol`，
+  有值得处理的才告诉 bot。**首页**（`Engine::bot_home`）的能力卡片、快捷入口也从后端来。设计见 `dispatch-bot.md`。
 - **跟进**：bot 只在收到消息时干活。它派的活（批准的方案、`duolo send`）这一轮停下来时（做完、等你选、出错），
   `Engine::follow_up_dispatched` 一起告诉它，它接着审阅、交回去改、汇报。你直接在任务里说的话不算，不打扰 bot。
 - **单独测一遍**：`DUOLO_HOME` 指向一个空目录（项目文件夹 `DuoloProjects` 也跟着放进去，不和正式的共用），

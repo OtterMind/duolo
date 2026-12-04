@@ -52,6 +52,7 @@ import io.duolo.app.core.AgentOption
 import io.duolo.app.core.Command
 import io.duolo.app.core.Excerpt
 import io.duolo.app.core.FindingOverview
+import io.duolo.app.core.PlanActionOverview
 import io.duolo.app.core.PlanAutomationOverview
 import io.duolo.app.core.PlanOverview
 import io.duolo.app.core.PlanProgress
@@ -178,16 +179,22 @@ fun PlanCard(plan: PlanOverview, open: (Long) -> Unit, revise: () -> Unit, say: 
     val t = model.t
     val proposed = plan.status == "proposed"
     val progress = PlanProgress.of(plan, model.botTasks)
-    val approved = plan.status == "approved" && progress.rows.isNotEmpty()
+    val approved = plan.status == "approved" && progress.total > 0
     // 点开看需求全文的几项；只有一项时一开始就展开。
     var expanded by rememberSaveable(plan.id) { mutableStateOf(emptySet<Int>()) }
     Column(Modifier.fillMaxWidth().alpha(if (plan.status == "discarded") 0.55f else 1f).clip(RoundedCornerShape(16.dp)).background(palette.raised)) {
         Row(Modifier.padding(start = 14.dp, top = 12.dp, bottom = 12.dp, end = 6.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
             Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
                 Label(plan.title, size = 16.sp, weight = FontWeight.SemiBold, maxLines = 2)
-                if (approved || plan.items.isNotEmpty()) {
+                if (plan.direct) {
+                    Label(t("plan.direct"), size = 13.sp, color = palette.muted)
+                } else if (approved || plan.items.isNotEmpty() || plan.actions.isNotEmpty()) {
                     Label(
-                        if (approved) t("plan.progress", "done" to progress.done, "n" to progress.rows.size) else t("plan.count", "n" to plan.items.size),
+                        when {
+                            approved -> t("plan.progress", "done" to progress.done, "n" to progress.total)
+                            plan.items.isEmpty() -> t("plan.actionCount", "n" to plan.actions.size)
+                            else -> t("plan.count", "n" to plan.items.size)
+                        },
                         size = 13.sp, color = palette.muted,
                     )
                 }
@@ -272,6 +279,10 @@ fun PlanCard(plan: PlanOverview, open: (Long) -> Unit, revise: () -> Unit, say: 
             HorizontalDivider(color = palette.line)
             PlanAutomationRow(it)
         }
+        plan.actions.forEach {
+            HorizontalDivider(color = palette.line)
+            PlanActionRow(it, open)
+        }
         plan.agreement?.let { PlanNote(R.drawable.ic_link, t("plan.agreement"), it, warn = false) }
         plan.conflicts.forEach { PlanNote(R.drawable.ic_git_merge, t("plan.conflict"), it, warn = true) }
         if (proposed) {
@@ -320,6 +331,57 @@ private fun PlanAutomationRow(a: PlanAutomationOverview) {
             }
         }
     }
+}
+
+/**
+ * 方案里的一个动作（清理、归档……）：电脑端写好的标题和说明、风险等级、Duolo Bot 的理由，做了之后的结果。
+ * 手机上整份批准，不能勾掉其中几项。
+ */
+@Composable
+private fun PlanActionRow(a: PlanActionOverview, open: (Long) -> Unit) {
+    val t = LocalModel.current.t
+    val risky = a.risk == "hard" || a.risk == "external"
+    val (icon, tint) = when (a.status) {
+        "done" -> R.drawable.ic_check to palette.greenText
+        "failed" -> R.drawable.ic_x to palette.bad
+        "skipped" -> R.drawable.ic_skip to palette.muted
+        else -> R.drawable.ic_gear to palette.muted
+    }
+    Row(
+        Modifier.fillMaxWidth().alpha(if (a.status == "skipped") 0.5f else 1f).padding(14.dp),
+        Arrangement.spacedBy(10.dp),
+    ) {
+        Icon(icon, Modifier.padding(top = 2.dp), size = 14.dp, tint = tint)
+        Column(Modifier.weight(1f), Arrangement.spacedBy(4.dp)) {
+            Label(a.title, size = 15.sp, weight = FontWeight.SemiBold, maxLines = 2)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                a.risk?.let { risk ->
+                    Label(
+                        t(riskKey(risk)),
+                        Modifier.clip(RoundedCornerShape(6.dp)).background(palette.bg).padding(horizontal = 6.dp),
+                        size = 12.sp, color = if (risky) palette.wait else palette.muted, weight = FontWeight.Medium, maxLines = 1,
+                    )
+                }
+                if (a.detail.isNotEmpty()) Label(a.detail, size = 13.sp, color = palette.muted, maxLines = 1)
+            }
+            a.reason?.takeIf { it.isNotEmpty() }?.let { Label(it, size = 13.sp, color = palette.muted) }
+            when {
+                a.status == "skipped" -> Label(t("plan.skipped"), size = 13.sp, color = palette.muted)
+                a.note.isNotEmpty() -> Label(a.note, size = 13.sp, color = if (a.status == "failed") palette.bad else palette.text)
+            }
+        }
+        a.task?.let { task ->
+            Label("#$task", Modifier.clickable(role = Role.Button) { open(task) }, size = 13.sp, color = palette.greenText, weight = FontWeight.Medium)
+        }
+    }
+}
+
+/** 风险等级的名字，和电脑上一样。 */
+private fun riskKey(risk: String) = when (risk) {
+    "read" -> "bot.risk.read"
+    "reversible" -> "bot.risk.reversible"
+    "hard" -> "bot.risk.hard"
+    else -> "bot.risk.external"
 }
 
 /** 等批准的方案下面几句常用的改法，点了就发给 bot。 */
@@ -402,7 +464,7 @@ fun BotHistorySheet(jump: (Long) -> Unit, close: () -> Unit) {
                                 plan.status == "proposed" -> t("plan.statusProposed")
                                 plan.status == "discarded" -> t("plan.statusDiscarded")
                                 progress.finished -> t("plan.statusDone")
-                                else -> t("plan.progress", "done" to progress.done, "n" to progress.rows.size)
+                                else -> t("plan.progress", "done" to progress.done, "n" to progress.total)
                             }
                             Label(meta, size = 13.sp, color = palette.muted, maxLines = 1)
                         }

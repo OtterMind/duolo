@@ -7,13 +7,13 @@
 | `duolo-core` | 领域模型（项目、任务、Agent）、配置、`state.json` 持久化、文本工具 | 无 UI、无进程 |
 | `duolo-agent` | Agent 插件：每种 Agent 怎么启动、恢复、审阅，画面怎么认，会话记录怎么读（见 [agents.md](agents.md)） | core |
 | `duolo-plugin-api` | 插件的公开接口：清单 `duolo-plugin.toml` 和检查、能力、协议消息、颜色变量表、工具栏按钮的 `when` 条件（见 [plugin-p0.md](plugin-p0.md)） | core |
-| `duolo-plugin-host` | 插件宿主：发现和校验插件、`plugins.json`（开关、同意过的能力）、运行插件程序（每个插件一个进程，JSON-RPC）、能力检查、事件队列、存储、日志、崩溃重启。不依赖引擎，桌面应用通过 `Desk` trait 提供数据和命令 | core、plugin-api |
+| `duolo-plugin-host` | 插件宿主：发现和校验插件、`plugins.json`（开关、同意过的能力）、运行插件程序（JSON-RPC；第三方 JS 插件共用一个 Node 运行器进程，其他的各自一个进程）、能力检查、事件队列、存储、日志、崩溃重启。不依赖引擎，桌面应用通过 `Desk` trait 提供数据和命令 | core、agent、plugin-api |
 | `duolo-account-plugins` | 将启用的内置额度来源和换号策略绑定到引擎，具体实现随各自的插件发布 | agent、engine、plugin-host、core |
 | `duolo-git` | git 命令行封装：仓库定位、worktree、改动统计 | git |
 | `duolo-chat` | 聊天模式：不开终端，通过 Agent 的结构化协议（ACP、Claude 的 stream-json、Codex 的 app-server）对话，交出对话、问题和正在写的话 | core |
 | `duolo-pty` | 在 PTY 里运行 Agent CLI，VT 解析维护屏幕，按输出节奏和屏幕内容识别状态（规则由插件给） | portable-pty、vt100 |
 | `duolo-voice` | 语音：录麦克风发给 Duolo 服务器识别（要的话顺便整理）、生成热词和对话提示 | core |
-| `duolo-engine` | 调度：任务生命周期、worktree、Agent 启动与恢复、会话管理 | core、agent、chat、git、pty |
+| `duolo-engine` | 调度：任务生命周期、worktree、Agent 启动与恢复、会话管理 | core、agent、chat、git、pty；暂时还依赖内置插件 automations、naming、github-issues（待重构，见 plugin-design.md） |
 | `duolo-app` | 桌面应用后端（Tauri）：把 Engine 的能力作为命令提供给界面，推送状态快照和 Agent 输出 | engine、voice、tauri |
 | `app/` | 桌面应用界面（React + xterm.js）：侧边栏、首页、任务页、语音 | 只通过 Tauri 命令访问后端 |
 | `duolo-tui` | 终端界面（`duolo tui`，适合 SSH）：自己做 VT 合成 | engine、voice、ratatui |

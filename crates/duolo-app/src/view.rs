@@ -501,6 +501,8 @@ pub struct PluginsView {
     pub widgets: Vec<duolo_plugin_host::widgets::WidgetInfo>,
     /// Which plugin draws each view compiled into the app (`terminal`, `changes`, `review`, `database`).
     pub views: Vec<duolo_plugin_host::actions::ViewInfo>,
+    /// Native contributions (`task_sources`, `naming_providers`) and the plugin offering each.
+    pub natives: Vec<duolo_plugin_host::actions::NativeInfo>,
     /// Items of the sidebar's project and task menus (`project_menu`).
     pub project_actions: Vec<duolo_plugin_host::actions::ProjectActionInfo>,
     pub node: Option<duolo_plugin_host::NodeInfo>,

@@ -86,6 +86,35 @@ pub fn views(registry: &Registry) -> Vec<ViewInfo> {
         .collect()
 }
 
+/// A contribution implemented by code compiled into Duolo (`native = "…"` in a manifest's `task_sources` or
+/// `naming_providers`), and the built-in plugin offering it now: the app offers the feature only while it is on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct NativeInfo {
+    pub point: String,
+    pub native: String,
+    pub plugin: String,
+}
+
+/// The native contributions of the active built-in plugins.
+pub fn natives(registry: &Registry) -> Vec<NativeInfo> {
+    let builtin = registry.active().filter(|p| p.origin == Origin::Builtin);
+    builtin
+        .flat_map(|p| {
+            let c = p.manifest.as_ref().map(|m| m.contributes.clone()).unwrap_or_default();
+            let points = [("task_sources", c.task_sources), ("naming_providers", c.naming_providers)];
+            let plugin = p.id();
+            points.into_iter().flat_map(move |(point, specs)| {
+                let plugin = plugin.clone();
+                specs.into_iter().map(move |spec| NativeInfo {
+                    point: point.into(),
+                    native: spec.native,
+                    plugin: plugin.clone(),
+                })
+            })
+        })
+        .collect()
+}
+
 /// An item of a project's (and a task's) menu in the sidebar. Mirrors `ProjectAction` in `app/src/lib/api.ts`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ProjectActionInfo {
@@ -320,6 +349,18 @@ action = "panel:status"
         let installed = root.path().join("installed");
         install(&installed, "acme.editor", EDITOR);
         assert!(!contains_editor(Registry::load_from(&installed, PluginState::default())));
+    }
+
+    #[test]
+    fn native_contributions_follow_their_plugins() {
+        let none = tempfile::tempdir().unwrap();
+        let has = |registry: &Registry, native: &str| natives(registry).iter().any(|n| n.native == native);
+        let registry = Registry::load_from(none.path(), PluginState::default());
+        assert!(has(&registry, "github_issues") && has(&registry, "branch_names"));
+        let mut off = PluginState::default();
+        off.plugins.insert("duolo.naming".into(), StateEntry { enabled: Some(false), ..Default::default() });
+        let registry = Registry::load_from(none.path(), off);
+        assert!(has(&registry, "github_issues") && !has(&registry, "branch_names"));
     }
 
     /// The app draws a view only while the built-in plugin offering it is on, and opens windows from the

@@ -13,6 +13,11 @@ export async function loadPlugins() {
 
 export const pluginOf = (id: string) => plugins.get(id);
 
+/** The built-in plugins that declare the loaded agents (an agent's `package`). */
+export function agentPackages(): string[] {
+  return [...new Set([...plugins.values()].flatMap((p) => (p.package ? [p.package] : [])))];
+}
+
 export function agentEnabled(id: string) {
   const packageId = plugins.get(id)?.package;
   return !packageId || bundledPluginEnabled(packageId);

@@ -593,6 +593,8 @@ export interface PluginsView {
   widgets: PluginWidget[];
   /** Which plugin draws each view compiled into the app (`ViewInfo` in crates/duolo-plugin-host/src/actions.rs). */
   views: { view: NativeView; plugin: string }[];
+  /** Native contributions and the plugin offering each (`NativeInfo` in crates/duolo-plugin-host/src/actions.rs). */
+  natives: { point: "task_sources" | "naming_providers"; native: string; plugin: string }[];
   /** Items of the sidebar's project and task menus (`project_menu`). */
   projectActions: ProjectAction[];
   plugins: PluginInfo[];

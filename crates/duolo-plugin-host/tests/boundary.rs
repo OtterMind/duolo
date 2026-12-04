@@ -105,6 +105,14 @@ fn app_imports_plugin_ui(line: &str) -> Option<&str> {
     (from.contains("plugins/") && !from.ends_with("plugins/views")).then_some(from)
 }
 
+/// The plugin a line of Duolo's own UI asks about by id (`useBundledPlugin("duolo.x")`).
+fn app_asks_if_plugin_on(line: &str) -> Option<&str> {
+    ["useBundledPlugin(\"", "bundledPluginEnabled(\""].iter().find_map(|call| {
+        let rest = &line[line.find(call)? + call.len()..];
+        rest.split('"').next()
+    })
+}
+
 /// Every violation, as `rule  file  detail` → how many times.
 fn violations() -> BTreeMap<String, usize> {
     let root = repo();
@@ -195,6 +203,10 @@ fn violations() -> BTreeMap<String, usize> {
             if let Some(from) = app_imports_plugin_ui(line) {
                 add("app-imports-plugin-ui", &rel, from);
             }
+            // 6: nor does it ask whether one named plugin is on; it asks for a view or a contribution.
+            if let Some(id) = app_asks_if_plugin_on(line) {
+                add("app-asks-if-plugin-on", &rel, id);
+            }
         }
     }
     found
@@ -280,4 +292,6 @@ fn the_checks_see_violations() {
         Some("../plugins/changes/ChangesPanel")
     );
     assert_eq!(app_imports_plugin_ui("import { X } from \"../plugins/views\";"), None);
+    assert_eq!(app_asks_if_plugin_on("  const on = useBundledPlugin(\"duolo.naming\");"), Some("duolo.naming"));
+    assert_eq!(app_asks_if_plugin_on("  const on = useNative(\"naming_providers\", \"branch_names\");"), None);
 }

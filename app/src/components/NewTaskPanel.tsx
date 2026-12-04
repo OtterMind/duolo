@@ -23,7 +23,7 @@ import {
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 
 import { useT } from "../i18n";
-import { useBundledPlugin } from "../lib/bundledPlugins";
+import { useNative } from "../lib/bundledPlugins";
 import { looksLikeIssue, IssueMenu } from "../plugins/views";
 import {
   api,
@@ -104,8 +104,9 @@ export function NewTaskPanel(props: Props) {
   const [base, setBase] = useState<string | null>(null);
   useEffect(() => setBase(null), [repo]);
 
-  const issuesEnabled = useBundledPlugin("duolo.github-issues");
-  const namingEnabled = useBundledPlugin("duolo.naming");
+  // Offered while a plugin providing them is on: issues as tasks, and branch names from the request.
+  const issuesEnabled = useNative("task_sources", "github_issues");
+  const namingEnabled = useNative("naming_providers", "branch_names");
   const issueRequest = useRef(0);
   const [issue, setIssue] = useState<IssueDraft | null>(null);
   const filled = useRef<string | null>(null);

@@ -1,4 +1,4 @@
-import { useBundledPlugin, useViewPlugin } from "../lib/bundledPlugins";
+import { useViewPlugin } from "../lib/bundledPlugins";
 import { setVoiceEnabled, useVoiceEnabled } from "../lib/voiceSwitch";
 import { useAccountPlugins } from "../lib/accountPlugins";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -150,7 +150,6 @@ function General({ env, onError }: { env: Check[] | null; onError(err: unknown):
   const { pref, setPref, t } = useI18n();
   const [fontSize, setFontSize] = useState(terminalFontSize);
   const reviewEnabled = useViewPlugin("review") != null;
-  const notificationsEnabled = useBundledPlugin("duolo.notifications");
   const [defaults, setDefaults] = useState<{ writer: string; reviewer: string; surface: Surface } | null>(null);
   const [byRecent, setByRecent] = useState<boolean | null>(null);
   const [dispatch, setDispatch] = useState<boolean | null>(null);
@@ -297,7 +296,8 @@ function General({ env, onError }: { env: Check[] | null; onError(err: unknown):
           />
         </label>
       </div>
-      {notificationsEnabled && <Notifications onError={onError} />}
+      {/* Duolo's notification channels; plugins only decide when to remind (`notify/task`). */}
+      <Notifications onError={onError} />
     </>
   );
 }

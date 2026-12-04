@@ -812,6 +812,11 @@ impl Host {
         crate::actions::views(&self.state().registry)
     }
 
+    /// Native contributions (issues as tasks, branch names) and the plugin offering each now.
+    pub fn natives(&self) -> Vec<crate::actions::NativeInfo> {
+        crate::actions::natives(&self.state().registry)
+    }
+
     /// Items of a project's menu from the active plugins (`project_menu`).
     pub fn project_actions(&self) -> Vec<crate::actions::ProjectActionInfo> {
         crate::actions::project_actions(&self.state().registry)

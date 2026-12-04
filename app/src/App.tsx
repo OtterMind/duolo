@@ -1,4 +1,5 @@
 import { useBundledPlugins, useViewPlugin } from "./lib/bundledPlugins";
+import { agentPackages } from "./lib/plugins";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
@@ -101,7 +102,8 @@ export function App() {
   /** 启动时发现的问题，看过就清空。 */
   const [notices, setNotices] = useState<unknown[]>([]);
   const clearNotices = useCallback(() => setNotices([]), []);
-  const adapterPackages = [...useBundledPlugins()].filter((id) => id.startsWith("duolo.agent-")).sort().join(",");
+  const enabledBuiltins = useBundledPlugins();
+  const adapterPackages = agentPackages().filter((id) => enabledBuiltins.has(id)).sort().join(",");
   const terminalEnabled = useViewPlugin("terminal") != null;
   const reviewEnabled = useViewPlugin("review") != null;
   const [reviewOpen, setReviewOpen] = useState<number | null>(null);

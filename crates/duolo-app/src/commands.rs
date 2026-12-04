@@ -201,6 +201,7 @@ pub async fn plugins(app: AppHandle) -> Res<view::PluginsView> {
             plugins,
             widgets: host.widgets(),
             views: host.views(),
+            natives: host.natives(),
             project_actions: host.project_actions(),
             safe: host.safe_mode(),
             dir,

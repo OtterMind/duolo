@@ -7,6 +7,8 @@ let widgets: PluginWidget[] = [];
 /** Native view → the plugin drawing it. */
 let views: ReadonlyMap<NativeView, string> = new Map();
 let projectActions: ProjectAction[] = [];
+/** `<point>:<native>` of the native contributions that a plugin which is on offers now. */
+let natives: ReadonlySet<string> = new Set();
 let revision = 0;
 const listeners = new Set<() => void>();
 
@@ -21,6 +23,8 @@ async function refresh() {
   const nextViews = new Map((result.views ?? []).map((v) => [v.view, v.plugin] as const));
   if (nextViews.size !== views.size || [...nextViews].some(([view, plugin]) => views.get(view) !== plugin)) views = nextViews;
   if (JSON.stringify(result.projectActions ?? []) !== JSON.stringify(projectActions)) projectActions = result.projectActions ?? [];
+  const nextNatives = new Set((result.natives ?? []).map((n) => `${n.point}:${n.native}`));
+  if (nextNatives.size !== natives.size || [...nextNatives].some((n) => !natives.has(n))) natives = nextNatives;
   listeners.forEach((notify) => notify());
 }
 
@@ -41,6 +45,11 @@ export function usePluginWidgets() {
 /** The plugin drawing `view` now, or null when none that offers it is on. */
 export function useViewPlugin(view: NativeView): string | null {
   return useSyncExternalStore(subscribe, () => views.get(view) ?? null);
+}
+
+/** A plugin that is on offers the native contribution (`task_sources:github_issues`, `naming_providers:branch_names`). */
+export function useNative(point: "task_sources" | "naming_providers", native: string): boolean {
+  return useSyncExternalStore(subscribe, () => natives.has(`${point}:${native}`));
 }
 
 /** Every native view with the plugin drawing it now. */

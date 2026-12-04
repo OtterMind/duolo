@@ -85,6 +85,29 @@ pub fn ignored_to_copy(repo: &Path) -> Result<Vec<PathBuf>> {
     Ok(found)
 }
 
+/// 缓存目录的通用标记（<https://bford.info/cachedir/>）：Cargo 的 `target` 等会写，里面的东西都能重新生成。
+const CACHEDIR_TAG: &str = "CACHEDIR.TAG";
+
+/// `repo` 里可以删掉、重新构建就回来的目录（相对仓库根目录）：被 git 忽略，并且带着 [`CACHEDIR_TAG`]
+/// 或者名字在 `names` 里。[`INCLUDE_FILE`] 点名要带到新 worktree 的不算，没被忽略的一律不算。
+pub fn build_dirs(repo: &Path, names: &[String]) -> Result<Vec<PathBuf>> {
+    let rules = std::fs::read_to_string(repo.join(INCLUDE_FILE)).map(|text| Rules::parse(&text)).ok();
+    let listed = crate::git(repo, &["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"])?;
+    let mut found: Vec<PathBuf> = listed
+        .split('\0')
+        .filter_map(|entry| entry.strip_suffix('/'))
+        .filter(|dir| {
+            let name = dir.rsplit('/').next().unwrap_or(dir);
+            let tagged = repo.join(dir).join(CACHEDIR_TAG).is_file();
+            (tagged || names.iter().any(|n| n == name)) && !rules.as_ref().is_some_and(|r| r.includes(dir, true))
+        })
+        .map(PathBuf::from)
+        .collect();
+    found.sort();
+    found.dedup();
+    Ok(found)
+}
+
 fn is_heavy(rel: &str) -> bool {
     rel.rsplit('/').next().is_some_and(|name| HEAVY_DIRS.contains(&name))
 }
@@ -326,6 +349,20 @@ mod tests {
             sorted(ignored_to_copy(&repo).unwrap()),
             [".env", ".env.local", "apps/web/.env.development", "notes/.env.todo", "secrets/nested/.env"]
         );
+    }
+
+    /// 构建产物：被忽略、名字在清单里或带缓存标记的目录；忽略的文件、点名要带的、没被忽略的都不算。
+    #[test]
+    fn build_dirs_are_ignored_and_known_or_tagged() {
+        let (_dir, repo) = repo();
+        write(&repo.join(".gitignore"), ".env*\nnode_modules/\nsecrets/\n*.log\nout/\ncache/\n");
+        write(&repo.join("out/CACHEDIR.TAG"), "Signature: 8a477f597d28d172789f06886806bc55\n");
+        write(&repo.join("cache/data.bin"), "x\n");
+        write(&repo.join("dist/app.js"), "\n");
+        let names = vec!["node_modules".to_string(), "dist".to_string(), "secrets".to_string()];
+        assert_eq!(sorted(build_dirs(&repo, &names).unwrap()), ["node_modules", "out", "secrets"]);
+        write(&repo.join(INCLUDE_FILE), "secrets/\n");
+        assert_eq!(sorted(build_dirs(&repo, &names).unwrap()), ["node_modules", "out"]);
     }
 
     /// 有 `.worktreeinclude`：按它来，点名的目录整个带上，`!` 排除；没被忽略的照样不带。

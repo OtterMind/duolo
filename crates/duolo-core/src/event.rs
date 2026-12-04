@@ -178,9 +178,12 @@ pub enum Command {
     },
     /// 打开调度：没有 bot 时新建，结果里带 bot 的任务。
     OpenBot,
-    /// 批准调度 bot 的方案：建任务、启动 Agent。
+    /// 批准调度 bot 的方案：建任务、启动 Agent、做动作。
     ApprovePlan {
         plan: u64,
+        /// 只做勾上的项（从 1 数，按任务、定时任务、动作的顺序）；不带是全部。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        items: Option<Vec<u32>>,
     },
     DiscardPlan {
         plan: u64,

@@ -157,6 +157,10 @@ pub struct PlanView {
     pub items: Vec<PlanItemView>,
     /// 新建、删除的定时任务。
     pub automations: Vec<PlanAutomationView>,
+    /// 通用的动作（清理、归档……）。
+    pub actions: Vec<PlanActionView>,
+    /// bot 按设置直接做了的动作，不是等你批准的方案。
+    pub direct: bool,
     pub agreement: Option<String>,
     pub conflicts: Vec<String>,
     /// `proposed`（等你批准）、`approved`、`discarded`。
@@ -181,6 +185,25 @@ pub struct PlanItemView {
     pub files: Vec<String>,
     /// 批准后建好（或接着做）的任务。
     pub created: Option<u64>,
+    /// 批准时没勾上。
+    pub skipped: bool,
+}
+
+/// 方案里的一个动作：动作自己写好的标题和说明、风险等级、bot 的理由，做了之后的结果。
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanActionView {
+    pub kind: String,
+    pub title: String,
+    pub detail: String,
+    /// 涉及的任务，点了打开。
+    pub task: Option<u64>,
+    /// `read`、`reversible`、`hard`、`external`；不认识的动作（提供它的插件没了）为 None。
+    pub risk: Option<duolo_core::Risk>,
+    pub reason: Option<String>,
+    /// 做了之后：`done`、`failed`、`skipped`。
+    pub status: Option<duolo_core::ActionStatus>,
+    pub note: String,
 }
 
 /// 方案里的一个定时任务。删除的带着那个定时任务现在的名字和时间表。
@@ -200,6 +223,8 @@ pub struct PlanAutomationView {
     pub next_runs: Vec<u64>,
     /// 批准后建好的定时任务。
     pub created: Option<u64>,
+    /// 批准时没勾上。
+    pub skipped: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -755,10 +780,13 @@ fn plan_view(engine: &Engine, state: &State, plan: &duolo_core::Plan) -> PlanVie
                     review_note: item.review_note.clone(),
                     files: item.files.clone(),
                     created: item.created.map(|t| t.0),
+                    skipped: item.skipped,
                 }
             })
             .collect(),
         automations: plan.automations.iter().map(|a| plan_automation_view(state, a)).collect(),
+        actions: plan.actions.iter().map(|a| plan_action_view(engine, state, a)).collect(),
+        direct: plan.direct,
         agreement: plan.agreement.clone(),
         conflicts: plan.conflicts.clone(),
         status: plan.status,
@@ -783,6 +811,22 @@ fn plan_automation_view(state: &State, a: &duolo_core::PlanAutomation) -> PlanAu
         next_runs: next_runs(&cron, 3),
         cron,
         created: a.created.map(|id| id.0),
+        skipped: a.skipped,
+    }
+}
+
+fn plan_action_view(engine: &Engine, state: &State, a: &duolo_core::PlanAction) -> PlanActionView {
+    let action = engine.action(&a.kind).ok();
+    let described = action.as_ref().map(|x| x.describe(state, &a.params)).unwrap_or_default();
+    PlanActionView {
+        kind: a.kind.clone(),
+        title: if described.title.is_empty() { a.kind.clone() } else { described.title },
+        detail: described.detail,
+        task: described.task.map(|t| t.0),
+        risk: action.map(|x| x.risk()),
+        reason: a.reason.clone(),
+        status: a.outcome.as_ref().map(|o| o.status),
+        note: a.outcome.as_ref().map(|o| o.note.clone()).unwrap_or_default(),
     }
 }
 

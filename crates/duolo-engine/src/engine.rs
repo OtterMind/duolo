@@ -1509,7 +1509,7 @@ impl Engine {
         }
         if self.state.bot == Some(task) && self.dispatch_enabled() {
             instructions.push_str("\n\n");
-            instructions.push_str(&crate::dispatch::bot_instructions(&self.reply_language));
+            instructions.push_str(&crate::dispatch::bot_instructions(self, &self.reply_language));
         } else if let Some(a) =
             self.state.task(task).and_then(|t| t.automation).and_then(|id| self.state.automation(id))
         {

@@ -41,7 +41,7 @@ const SUMMARY_CHARS: usize = 800;
 /// 每天的汇总里，每次执行的总结带前多少个字（bot 要细节可以自己去看任务）。
 const DIGEST_SUMMARY_CHARS: usize = 300;
 /// 没设置过时几点汇总。
-const DEFAULT_DIGEST_HOUR: u8 = 9;
+pub(crate) const DEFAULT_DIGEST_HOUR: u8 = 9;
 /// 连续失败几次自动暂停。
 pub const FAILURES_TO_PAUSE: usize = 3;
 /// 等你处理多久还没人管，再提醒一次。
@@ -447,7 +447,7 @@ fn run_status_text(run: &AutomationRun) -> String {
 }
 
 /// 该汇总了吗：到了今天（按 `tz`）的 `hour` 点、上次汇总（`last`）在那之前时为 true。
-fn digest_due<Tz: TimeZone>(last: u64, now: u64, hour: u8, tz: &Tz) -> bool {
+pub(crate) fn digest_due<Tz: TimeZone>(last: u64, now: u64, hour: u8, tz: &Tz) -> bool {
     let target = DateTime::<Utc>::from_timestamp(i64::try_from(now).unwrap_or(i64::MAX), 0)
         .map(|local| local.with_timezone(tz).date_naive())
         .and_then(|day| day.and_hms_opt(u32::from(hour.min(23)), 0, 0))

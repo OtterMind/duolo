@@ -344,6 +344,12 @@ fn main() {
             commands::decide_finding,
             commands::open_bot,
             commands::approve_plan,
+            commands::bot_home,
+            commands::run_patrol,
+            commands::set_patrol_enabled,
+            commands::answer_patrols,
+            commands::bot_approval,
+            commands::set_bot_approval,
             commands::discard_plan,
             commands::attach,
             commands::write,
@@ -625,11 +631,13 @@ fn write_live(state: &AppState, snapshot: &view::Snapshot) {
     }
 }
 
-/// 后台定时检查定时任务，到点的建任务、启动 Agent（见 `duolo_engine::automation`）。
+/// 后台定时检查定时任务，到点的建任务、启动 Agent（见 `duolo_engine::automation`）；到点的巡检也在这里跑
+/// （见 `duolo_engine::patrol`）。
 /// 和快照分开：建任务要几秒，不能拖慢 250ms 一次的快照。
 fn spawn_automation_loop(app: AppHandle) {
     thread::spawn(move || loop {
         duolo_engine::automation::run_due(&app.state::<AppState>().engine);
+        duolo_engine::patrol::run_due(&app.state::<AppState>().engine);
         thread::sleep(duolo_engine::automation::CHECK_EVERY);
     });
 }

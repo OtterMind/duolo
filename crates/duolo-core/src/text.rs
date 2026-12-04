@@ -112,9 +112,32 @@ pub fn format_elapsed(secs: u64) -> String {
     }
 }
 
+/// 把字节数显示成 `812 KB`、`1.5 GB` 这样（按 1024 进位，一位小数，10 以上不带小数）。
+pub fn format_bytes(bytes: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+    let mut value = bytes as f64;
+    let mut unit = 0;
+    while value >= 1024.0 && unit < UNITS.len() - 1 {
+        value /= 1024.0;
+        unit += 1;
+    }
+    if unit == 0 || value >= 10.0 {
+        format!("{} {}", value.round() as u64, UNITS[unit])
+    } else {
+        format!("{value:.1} {}", UNITS[unit])
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bytes() {
+        assert_eq!(format_bytes(512), "512 B");
+        assert_eq!(format_bytes(1536), "1.5 KB");
+        assert_eq!(format_bytes(46 * 1024 * 1024 * 1024 + 300 * 1024 * 1024), "46 GB");
+    }
 
     #[test]
     fn versions() {

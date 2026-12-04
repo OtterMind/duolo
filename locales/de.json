@@ -1412,6 +1412,7 @@
   "plugin.devRemoved": "{dir} wird nicht mehr geladen.",
   "plugin.cancelled": "Nichts geändert.",
   "error.pluginNeedsNode": "Das Plugin {plugin} läuft mit Node.js, und Node.js ist noch nicht bereit. Siehe Einstellungen → Plugins.",
+  "error.pluginChanged": "Das Plugin {plugin} wurde gerade aktualisiert und verlangt jetzt andere Berechtigungen. Prüfe es und schalte es erneut ein.",
   "plugin.node.unsupported": "Duolo kann Node.js für dieses System nicht herunterladen. Installiere Node.js 20 oder neuer selbst und starte Duolo dann neu.",
   "plugin.node.downloadFailed": "Node.js konnte nicht heruntergeladen werden: {detail}. Prüfe deine Netzwerkverbindung und versuche es erneut.",
   "plugin.node.checksum": "Das heruntergeladene Node.js war nicht die erwartete Datei und wurde daher nicht verwendet. Versuche es erneut.",

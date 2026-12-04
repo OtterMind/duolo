@@ -151,7 +151,7 @@ impl Process {
         self.conn.notify(method, params)
     }
 
-    fn touch(&self) {
+    pub(crate) fn touch(&self) {
         *lock(&self.last_active) = Instant::now();
     }
 
@@ -296,6 +296,11 @@ impl Route {
             Err(ParseError::NotMessage) => self.handler.output("stdout", &line),
             Err(err) => self.handler.output("stdout", &format!("(ignored: {err:?}) {line}")),
         }
+    }
+
+    /// Whether the plugin was doing something: answering the host, or waiting on its own requests.
+    pub(crate) fn busy(&self) -> bool {
+        self.in_flight.load(Ordering::SeqCst) > 0 || self.conn.waiting() > 0
     }
 
     /// Handles a request on its own thread, at most [`MAX_PENDING`] at a time per plugin.

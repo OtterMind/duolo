@@ -257,6 +257,11 @@ impl Connection {
         self.send(out);
     }
 
+    /// Calls waiting for an answer.
+    pub fn waiting(&self) -> usize {
+        lock(&self.waiting).len()
+    }
+
     /// Hands an answer to whoever waits for it; answers nobody waits for (timed out) are dropped.
     pub fn deliver(&self, id: u64, result: Reply) {
         if let Some(tx) = lock(&self.waiting).remove(&id) {

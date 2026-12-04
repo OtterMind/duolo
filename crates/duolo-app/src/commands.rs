@@ -215,8 +215,11 @@ pub async fn plugin_install_node(app: AppHandle) -> Res<()> {
 
 /// Turns a plugin on. For one that runs code, the consent dialog has been shown: this records the agreement.
 #[tauri::command]
-pub async fn plugin_enable(app: AppHandle, id: String) -> Res<()> {
-    blocking(app, move |state| Ok(plugin_host(state)?.enable(&id).map_err(|e| e.into_user_error())?)).await
+pub async fn plugin_enable(app: AppHandle, id: String, fingerprint: Option<String>) -> Res<()> {
+    blocking(app, move |state| {
+        Ok(plugin_host(state)?.enable_as_shown(&id, fingerprint.as_deref()).map_err(|e| e.into_user_error())?)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -226,8 +229,9 @@ pub async fn plugin_disable(app: AppHandle, id: String) -> Res<()> {
 
 /// The last lines of a plugin's log.
 #[tauri::command]
-pub fn plugin_log(state: State<'_, AppState>, id: String) -> Res<Vec<String>> {
-    Ok(plugin_host(&state)?.log_tail(&id, 200))
+pub async fn plugin_log(app: AppHandle, id: String) -> Res<Vec<String>> {
+    // Reads files: off the main thread.
+    blocking(app, move |state| Ok(plugin_host(state)?.log_tail(&id, 200))).await
 }
 
 /// Runs one of a plugin's commands (⌘K), on the task in view when there is one.

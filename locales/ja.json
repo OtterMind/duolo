@@ -1412,6 +1412,7 @@
   "plugin.devRemoved": "{dir} の読み込みをやめました。",
   "plugin.cancelled": "何も変更していません。",
   "error.pluginNeedsNode": "プラグイン {plugin} は Node.js で動きますが、Node.js の準備がまだできていません。設定 → プラグインを確認してください。",
+  "error.pluginChanged": "プラグイン {plugin} が更新され、求める権限が変わりました。内容を確認してから、もう一度オンにしてください。",
   "plugin.node.unsupported": "このシステム向けの Node.js を Duolo はダウンロードできません。Node.js 20 以降をご自身でインストールし、Duolo を再起動してください。",
   "plugin.node.downloadFailed": "Node.js をダウンロードできませんでした: {detail}。ネットワークを確認して、もう一度お試しください。",
   "plugin.node.checksum": "ダウンロードした Node.js が想定したファイルと一致しないため、使用しませんでした。もう一度お試しください。",

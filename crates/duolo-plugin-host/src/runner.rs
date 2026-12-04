@@ -42,7 +42,7 @@ pub fn install_script(dir: &Path) -> io::Result<PathBuf> {
 }
 
 struct Member {
-    route: Route,
+    route: Arc<Route>,
     gone: Arc<AtomicBool>,
     stopping: Arc<AtomicBool>,
 }
@@ -154,7 +154,7 @@ impl Runner {
         let env: serde_json::Map<String, Value> = env.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
         let params =
             json!({ "plugin": plugin, "worker": route.conn.worker, "main": main.display().to_string(), "env": env });
-        let old = members.insert(plugin.to_string(), Member { route, gone, stopping });
+        let old = members.insert(plugin.to_string(), Member { route: Arc::new(route), gone, stopping });
         let sent = self.send("runner/load", params);
         drop(members);
         if let Some(old) = old {
@@ -232,11 +232,14 @@ impl Runner {
         };
         let Ok(Value::Object(message)) = serde_json::from_str::<Value>(text) else { return };
         if let Some(plugin) = message.get("plugin").and_then(Value::as_str) {
-            if let Some(member) = lock(&self.members)
+            // Routed after letting go of `members`: handling a line may take a while (a notification is handled
+            // right here), and other plugins' replies and loads must not wait for it.
+            let route = lock(&self.members)
                 .get(plugin)
                 .filter(|m| m.route.conn.worker.as_deref() == message.get("worker").and_then(Value::as_str))
-            {
-                member.route.line(line);
+                .map(|m| m.route.clone());
+            if let Some(route) = route {
+                route.line(line);
             }
             return;
         }
@@ -244,10 +247,11 @@ impl Runner {
         let plugin = params.get("plugin").and_then(Value::as_str).unwrap_or_default();
         match message.get("method").and_then(Value::as_str) {
             Some("runner/output") => {
-                if let Some(member) = lock(&self.members).get(plugin) {
+                let route = lock(&self.members).get(plugin).map(|m| m.route.clone());
+                if let Some(route) = route {
                     let stream = params.get("stream").and_then(Value::as_str).unwrap_or("stdout");
                     let text = params.get("line").and_then(Value::as_str).unwrap_or_default();
-                    member.route.handler.output(stream, text);
+                    route.handler.output(stream, text);
                 }
             }
             Some("runner/exited") => {
@@ -277,10 +281,18 @@ impl Runner {
         lock(&self.out).take();
         let members: Vec<(String, Member)> = lock(&self.members).drain().collect();
         for (_, member) in members {
-            if !self.stopping.load(Ordering::SeqCst) {
+            if self.stopping.load(Ordering::SeqCst) {
+                member.end();
+            } else if member.route.busy() {
+                // It was working when the runner died, so it may be the cause: it gets a process of its own
+                // from now on, and the crash counts against it.
                 member.route.handler.runner_lost();
+                member.end();
+            } else {
+                // A bystander: started again when needed, without counting a crash.
+                member.stopping.store(true, Ordering::SeqCst);
+                member.end();
             }
-            member.end();
         }
     }
 }

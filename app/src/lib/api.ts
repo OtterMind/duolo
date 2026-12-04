@@ -553,6 +553,8 @@ export interface CapabilityInfo {
 
 export interface PluginInfo {
   needsNode: boolean;
+  /** What enabling it agrees to now; passed back to `pluginEnable`. Null when the manifest can't be read. */
+  fingerprint: string | null;
   id: string;
   name: string;
   version: string;
@@ -904,7 +906,8 @@ export const api = {
   /** Turns a plugin on; for one that runs code, call only after the consent dialog. */
   monitorSample: () => invoke<{ cpu: number; used: number; total: number }>("monitor_sample"),
   pluginInstallNode: () => invoke<void>("plugin_install_node"),
-  pluginEnable: (id: string) => invoke<void>("plugin_enable", { id }),
+  /** `fingerprint` is the plugin's as the user was shown it; if it changed since, this fails with `pluginChanged`. */
+  pluginEnable: (id: string, fingerprint: string | null) => invoke<void>("plugin_enable", { id, fingerprint }),
   pluginDisable: (id: string) => invoke<void>("plugin_disable", { id }),
   pluginLog: (id: string) => invoke<string[]>("plugin_log", { id }),
   /** Runs one of a plugin's commands, on `task` when given. */

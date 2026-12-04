@@ -170,6 +170,9 @@ pub enum UserError {
     /// A JS plugin cannot start until Node has been downloaded.
     #[error("the plugin {plugin} needs Node.js, which is not ready yet")]
     PluginNeedsNode { plugin: String },
+    /// A plugin asks for something other than what the consent dialog showed (it was updated meanwhile).
+    #[error("the plugin {plugin} changed what it asks for")]
+    PluginChanged { plugin: String },
 }
 
 impl UserError {
@@ -254,6 +257,7 @@ impl UserError {
             Self::PluginUnavailable { .. } => "pluginUnavailable",
             Self::PluginFailed { .. } => "pluginFailed",
             Self::PluginNeedsNode { .. } => "pluginNeedsNode",
+            Self::PluginChanged { .. } => "pluginChanged",
         }
     }
 
@@ -345,7 +349,7 @@ impl UserError {
                 params.insert("path", path.clone());
                 params.insert("files", files.clone());
             }
-            Self::PluginUnavailable { plugin } | Self::PluginNeedsNode { plugin } => {
+            Self::PluginUnavailable { plugin } | Self::PluginNeedsNode { plugin } | Self::PluginChanged { plugin } => {
                 params.insert("plugin", plugin.clone());
             }
             Self::PluginFailed { plugin, detail } => {
@@ -447,6 +451,7 @@ mod tests {
             UserError::PluginUnavailable { plugin: "a.b".into() },
             UserError::PluginFailed { plugin: "a.b".into(), detail: "d".into() },
             UserError::PluginNeedsNode { plugin: "a.b".into() },
+            UserError::PluginChanged { plugin: "a.b".into() },
         ];
         for err in all {
             let key = format!("error.{}", err.code());

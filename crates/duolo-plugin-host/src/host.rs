@@ -45,6 +45,12 @@ use crate::state;
 use crate::storage::{Storage, StorageError};
 use duolo_plugin_api::protocol::{QuotaEvent, QuotaKind};
 
+/// Longest badge on a toolbar button.
+const MAX_BADGE_CHARS: usize = 16;
+
+/// Hook calls in a row that may run out of time before a plugin counts as hung.
+const HOOK_TIMEOUTS: u32 = 3;
+
 /// How long a JS plugin waits before looking for Node again when it is missing.
 const NODE_RETRY: Duration = Duration::from_secs(10);
 
@@ -98,6 +104,8 @@ pub enum HostError {
     Failed { plugin: String, detail: String },
     /// A JS plugin, and Node is not there yet (being downloaded, or the download failed).
     NeedsNode { plugin: String },
+    /// The plugin asks for something other than what the user was shown (it was updated meanwhile).
+    Changed { plugin: String },
 }
 
 impl HostError {
@@ -108,6 +116,7 @@ impl HostError {
             }
             Self::Failed { plugin, detail } => duolo_core::UserError::PluginFailed { plugin, detail },
             Self::NeedsNode { plugin } => duolo_core::UserError::PluginNeedsNode { plugin },
+            Self::Changed { plugin } => duolo_core::UserError::PluginChanged { plugin },
         }
     }
 }
@@ -138,6 +147,9 @@ pub struct PluginInfo {
     pub commands: Vec<CommandInfo>,
     /// Runs with Node (see [`Host::node`]).
     pub needs_node: bool,
+    /// What the user agrees to by enabling it now ([`state::fingerprint`]); the UI passes it back to
+    /// [`Host::enable_as_shown`].
+    pub fingerprint: Option<String>,
 }
 
 /// Node for JS plugins, for the plugins page and the consent dialog.
@@ -207,6 +219,9 @@ struct Inner {
     fetch: Arc<dyn Fetch>,
     /// When schedules were last looked at.
     schedules_seen: Mutex<Option<Instant>>,
+    /// One reload at a time, so an older read of the disk never replaces a newer one. Not the state lock:
+    /// reading the plugin folders happens while holding this one only.
+    reloading: Mutex<()>,
 }
 
 struct State {
@@ -236,6 +251,8 @@ struct Slot {
     starting: bool,
     /// Only one start at a time.
     start_lock: Arc<Mutex<()>>,
+    /// Hook calls to the running process that ran out of time in a row.
+    hook_timeouts: u32,
     log: Arc<PluginLog>,
 }
 
@@ -258,6 +275,7 @@ impl Host {
             node: Mutex::new(NodeState::Unknown),
             fetch,
             schedules_seen: Mutex::new(None),
+            reloading: Mutex::new(()),
         });
         let host = Self { inner };
         let stop = host.sync_slots(&mut host.state());
@@ -277,9 +295,11 @@ impl Host {
 
     /// Reads the plugins again (after installing, enabling, editing a development plugin).
     pub fn reload(&self) {
+        let _one_at_a_time = lock(&self.inner.reloading);
+        // Reads the disk before taking the state lock, which deliveries, permission checks and the UI need.
+        let registry = self.load_registry();
         let stop = {
             let mut state = self.state();
-            let registry = self.load_registry();
             let changed: Vec<_> = state
                 .slots
                 .keys()
@@ -345,6 +365,7 @@ impl Host {
                 retry_at: None,
                 starting: false,
                 start_lock: Arc::new(Mutex::new(())),
+                hook_timeouts: 0,
                 log: Arc::new(PluginLog::new(&data)),
             });
         }
@@ -432,6 +453,8 @@ impl Host {
             let state = self.state();
             let slot = state.slots.get(id).ok_or_else(unavailable)?;
             if let Some(process) = slot.process.as_ref().filter(|p| p.alive()) {
+                // Under the lock the pump checks idleness with, so it can't stop what we are about to use.
+                process.touch();
                 return Ok(process.clone());
             }
             if slot.retry_at.is_some_and(|at| at > Instant::now()) {
@@ -440,7 +463,7 @@ impl Host {
             slot.start_lock.clone()
         };
         let _one_at_a_time = lock(&start_lock);
-        let (launch, init, origin, granted, log, generation, shared) = {
+        let (launch, init, origin, granted, log, generation, shared, actions) = {
             let mut state = self.state();
             let plugin = state.registry.get(id).filter(|p| runnable(p)).cloned().ok_or_else(unavailable)?;
             let granted = state.registry.granted(&plugin);
@@ -469,7 +492,14 @@ impl Host {
             let launch = launch_of(&plugin, &data).ok_or_else(unavailable)?;
             let alone = runs_alone(plugin.origin, slot.isolated, &granted);
             let shared = shared_script(&launch).filter(|_| !alone).map(str::to_owned);
-            (launch, init, plugin.origin, granted, slot.log.clone(), generation, shared)
+            let actions = plugin
+                .manifest
+                .as_ref()
+                .map(|m| {
+                    m.contributes.task_actions.iter().chain(&m.contributes.task_menu).map(|a| a.id.clone()).collect()
+                })
+                .unwrap_or_default();
+            (launch, init, plugin.origin, granted, slot.log.clone(), generation, shared, actions)
         };
         let mut launch = launch;
         if is_node(&launch.program) {
@@ -489,6 +519,7 @@ impl Host {
             }
         }
         let handler = Arc::new(PluginHandler {
+            actions,
             inner: Arc::downgrade(&self.inner),
             id: id.to_string(),
             origin,
@@ -500,8 +531,14 @@ impl Host {
         });
         let failed = |detail: String| HostError::Failed { plugin: id.into(), detail };
         let spawned = if let Some(script) = shared {
-            self.runner(&launch.program)
-                .and_then(|runner| Process::spawn_shared(id, &runner, &launch.dir.join(script), &launch.env, handler))
+            let main = launch.dir.join(script);
+            let load = |handler| {
+                self.runner(&launch.program)
+                    .and_then(|runner| Process::spawn_shared(id, &runner, &main, &launch.env, handler))
+            };
+            // The runner may have stopped (its last plugin went idle) between getting it and loading into it:
+            // that is not this plugin's crash, so try once more with a fresh runner.
+            load(handler.clone()).or_else(|_| load(handler))
         } else {
             Process::spawn(id, &launch, handler)
         };
@@ -555,11 +592,21 @@ impl Host {
     /// Turns a plugin on. For a plugin that runs code this records the user's agreement to what it asks for
     /// now (its capabilities and execution); the consent dialog must have been shown first.
     pub fn enable(&self, id: &str) -> Result<(), HostError> {
+        self.enable_as_shown(id, None)
+    }
+
+    /// [`Host::enable`] for what the user was shown: `fingerprint` is [`PluginInfo::fingerprint`] as the
+    /// consent dialog (or the switch) had it. If the plugin changed since, nothing is granted and the UI asks
+    /// again, so the user never agrees to capabilities they did not see.
+    pub fn enable_as_shown(&self, id: &str, fingerprint: Option<&str>) -> Result<(), HostError> {
         let manifest = {
             let state = self.state();
             state.registry.get(id).and_then(|p| p.manifest.clone())
         }
         .ok_or_else(|| HostError::Unavailable { plugin: id.into() })?;
+        if fingerprint.is_some_and(|shown| shown != state::fingerprint(&manifest)) {
+            return Err(HostError::Changed { plugin: id.into() });
+        }
         let saved = state::agree(&self.inner.paths.plugin_state_file(), &manifest);
         saved.map_err(|e| HostError::Failed { plugin: id.into(), detail: format!("{e:#}") })?;
         self.reload();
@@ -783,9 +830,9 @@ impl Host {
                         detail: describe(&CallError::TimedOut),
                     });
                 }
-                process
-                    .call(&name, params, timeout)
-                    .map_err(|e| HostError::Failed { plugin: plugin_id.clone(), detail: describe(&e) })
+                let result = process.call(&name, params, timeout);
+                host.count_timeouts(&plugin_id, &process, result.as_ref().err() == Some(&CallError::TimedOut));
+                result.map_err(|e| HostError::Failed { plugin: plugin_id.clone(), detail: describe(&e) })
             });
             let _ = tx.send(result);
         });
@@ -794,6 +841,28 @@ impl Host {
             Ok(Err(HostError::Failed { detail, .. })) if detail == describe(&CallError::TimedOut) => Reply::TimedOut,
             Ok(Err(err)) => Reply::Failed(format!("{err:?}")),
             Err(_) => Reply::TimedOut,
+        }
+    }
+
+    /// Keeps count of a running plugin's hook calls that ran out of time in a row. A slow answer now and then
+    /// only skips that plugin for the call; [`HOOK_TIMEOUTS`] in a row means it is hung (stuck in a loop), so
+    /// it is stopped and the time counts as a crash, instead of costing every message its full budget.
+    fn count_timeouts(&self, id: &str, process: &Arc<Process>, timed_out: bool) {
+        let hung = {
+            let mut state = self.state();
+            let Some(slot) =
+                state.slots.get_mut(id).filter(|s| s.process.as_ref().is_some_and(|p| Arc::ptr_eq(p, process)))
+            else {
+                return;
+            };
+            slot.hook_timeouts = if timed_out { slot.hook_timeouts + 1 } else { 0 };
+            (slot.hook_timeouts >= HOOK_TIMEOUTS).then_some(slot.generation)
+        };
+        if let Some(generation) = hung {
+            self.log(id, "error", &format!("{HOOK_TIMEOUTS} hook calls in a row ran out of time; stopping it"));
+            self.inner.crashed(id, generation);
+            let process = process.clone();
+            thread::spawn(move || process.stop());
         }
     }
 
@@ -1024,9 +1093,11 @@ impl Inner {
             PluginLog::new(&self.paths.plugin_data().join(id)).write("error", "crashed too often; turned off");
             let _ = state::set_enabled(&self.paths.plugin_state_file(), id, false);
             {
-                let mut state = lock(&self.state);
-                state.registry =
+                let _one_at_a_time = lock(&self.reloading);
+                let registry =
                     if self.options.safe { Registry::load_safe(&self.paths) } else { Registry::load(&self.paths) };
+                let mut state = lock(&self.state);
+                state.registry = registry;
                 state.slots.remove(id);
             }
             self.desk.plugins_changed();
@@ -1126,6 +1197,7 @@ fn info(registry: &Registry, plugin: &Plugin, slot: Option<&Slot>, now: Instant)
         running: slot.and_then(|s| s.process.as_ref()).is_some_and(|p| p.alive()),
         crashes: slot.map_or(0, |s| s.crashes.recent(now)),
         dir: plugin.dir.as_ref().map(|d| d.display().to_string()),
+        fingerprint: manifest.map(state::fingerprint),
         commands: manifest
             .map(|m| {
                 m.contributes
@@ -1149,6 +1221,8 @@ struct PluginHandler {
     desk: Arc<dyn Desk>,
     log: Arc<PluginLog>,
     storage: Storage,
+    /// Ids of its task actions and menu items, the only buttons whose state it may set.
+    actions: Vec<String>,
 }
 
 type Answer = Result<Value, (ErrorCode, String)>;
@@ -1237,6 +1311,13 @@ impl PluginHandler {
             }
             method::ACTION_STATE => {
                 let p: ActionStateParams = params(value)?;
+                // Only its own buttons, with a badge that fits on one: the UI keeps a state per button.
+                if !self.actions.contains(&p.action) {
+                    return Err((ErrorCode::InvalidParams, format!("{} is not one of its task actions", p.action)));
+                }
+                if p.badge.as_ref().is_some_and(|b| b.chars().count() > MAX_BADGE_CHARS) {
+                    return Err((ErrorCode::InvalidParams, format!("badges are {MAX_BADGE_CHARS} characters at most")));
+                }
                 self.desk.action_state(&self.id, p);
                 Ok(Value::Null)
             }

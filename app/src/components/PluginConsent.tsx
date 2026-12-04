@@ -53,7 +53,7 @@ export function PluginConsent({
   const agree = async () => {
     setRunning(true);
     try {
-      await api.pluginEnable(plugin.id);
+      await api.pluginEnable(plugin.id, plugin.fingerprint);
       onDone(true);
     } catch (err) {
       onError(err);

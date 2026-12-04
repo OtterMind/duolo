@@ -1412,6 +1412,7 @@
   "plugin.devRemoved": "{dir} tidak dimuat lagi.",
   "plugin.cancelled": "Tidak ada yang berubah.",
   "error.pluginNeedsNode": "Plugin {plugin} berjalan dengan Node.js, yang belum siap. Lihat Pengaturan → Plugin.",
+  "error.pluginChanged": "Plugin {plugin} baru saja diperbarui dan kini meminta izin lain. Periksa lalu aktifkan lagi.",
   "plugin.node.unsupported": "Duolo tidak bisa mengunduh Node.js untuk sistem ini. Pasang sendiri Node.js 20 atau yang lebih baru, lalu mulai ulang Duolo.",
   "plugin.node.downloadFailed": "Tidak bisa mengunduh Node.js: {detail}. Periksa jaringan Anda dan coba lagi.",
   "plugin.node.checksum": "Node.js yang diunduh bukan file yang diharapkan, jadi tidak dipakai. Coba lagi.",

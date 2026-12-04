@@ -118,6 +118,21 @@ fn fake_plugin() {
                         json!(true)
                     }
                     "report" => json!({"windows":[{"minutes":60,"percent":42.0}]}),
+                    "badges" => {
+                        let set = |out: &mut std::io::Stdout,
+                                   ask: &mut dyn FnMut(&mut std::io::Stdout, &str, Value) -> Value,
+                                   action: &str,
+                                   badge: &str| {
+                            let answer =
+                                ask(out, "taskActions/setState", json!({"task": 1, "action": action, "badge": badge}));
+                            answer["error"]["data"]["code"].as_str().unwrap_or("ok").to_string()
+                        };
+                        json!([
+                            set(&mut out, &mut ask, "count", "3"),
+                            set(&mut out, &mut ask, "someone-else", "3"),
+                            set(&mut out, &mut ask, "count", &"9".repeat(40)),
+                        ])
+                    }
                     "events" => json!({"events": events, "dropped": dropped}),
                     "fired" => json!(fired),
                     "sleep" => {
@@ -576,6 +591,38 @@ fn a_slow_hook_is_skipped_and_the_action_goes_on() {
 }
 
 #[test]
+fn a_plugin_whose_hooks_keep_timing_out_is_stopped_as_hung() {
+    let options = HostOptions {
+        hooks: Budget { per_plugin: Duration::from_millis(300), total: Duration::from_millis(400) },
+        ..quick()
+    };
+    let (_root, host) = hook_host(&["acme.slow"], options);
+    run(&host, "acme.slow", "ping").unwrap();
+    for _ in 0..3 {
+        assert_eq!(host.task_create_before(new_task("Fix login")).prompt, "Fix login");
+    }
+    assert!(eventually(|| info(&host, "acme.slow").crashes == 1), "three timeouts in a row count as a crash");
+    let log = host.log_tail("acme.slow", 50).join("\n");
+    assert!(log.contains("in a row ran out of time"), "{log}");
+    shutdown(&host);
+}
+
+#[test]
+fn plugins_set_the_state_of_their_own_buttons_only() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = Paths::at(root.path());
+    let button =
+        "[[contributes.task_actions]]\nid = \"count\"\nicon = \"bell\"\ntitle = \"Count\"\naction = \"command:ping\"\n";
+    install_with(&paths, "acme.echo", r#"["ui:actions"]"#, button);
+    let desk = Arc::new(FakeDesk::default());
+    let host = Host::start(paths, desk.clone(), quick());
+    host.enable("acme.echo").unwrap();
+    assert!(info(&host, "acme.echo").problems.is_empty(), "{:?}", info(&host, "acme.echo").problems);
+    assert_eq!(run(&host, "acme.echo", "badges"), Ok(json!(["ok", "invalidParams", "invalidParams"])));
+    shutdown(&host);
+}
+
+#[test]
 fn without_hook_plugins_the_payload_passes_at_once() {
     let (_root, _paths, _desk, host) = setup("acme.echo", quick());
     let started = Instant::now();
@@ -617,5 +664,25 @@ fn schedules_need_the_capability_granted_and_the_desktop_app() {
     host.enable("acme.clock").unwrap();
     std::thread::sleep(Duration::from_millis(300));
     assert!(!paths.plugin_data().join("acme.clock/schedules.json").exists(), "a host without schedules never looks");
+    shutdown(&host);
+}
+
+/// The consent dialog shows one manifest; if the plugin is updated before the user agrees, the agreement must
+/// not cover what they never saw.
+#[test]
+fn enabling_checks_the_plugin_is_still_what_was_shown() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = Paths::at(root.path());
+    install(&paths, "acme.echo", r#"["task:read"]"#);
+    let host = Host::start(paths.clone(), Arc::new(FakeDesk::default()), quick());
+    let shown = info(&host, "acme.echo").fingerprint.unwrap();
+    // Updated while the dialog was open: it now also asks to send messages to agents.
+    install(&paths, "acme.echo", r#"["task:read", "agent:send"]"#);
+    host.reload();
+    assert_eq!(host.enable_as_shown("acme.echo", Some(&shown)), Err(HostError::Changed { plugin: "acme.echo".into() }));
+    assert!(!info(&host, "acme.echo").enabled);
+    let now = info(&host, "acme.echo").fingerprint.unwrap();
+    host.enable_as_shown("acme.echo", Some(&now)).unwrap();
+    assert!(info(&host, "acme.echo").enabled);
     shutdown(&host);
 }

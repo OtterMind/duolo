@@ -34,7 +34,11 @@ export function PluginSettings({ onError }: { onError(err: unknown): void }) {
       setAsking(plugin);
       return;
     }
-    (on ? api.pluginEnable(plugin.id) : api.pluginDisable(plugin.id)).then(load, onError);
+    (on ? api.pluginEnable(plugin.id, plugin.fingerprint) : api.pluginDisable(plugin.id)).then(load, (err) => {
+      // It may have changed meanwhile (`pluginChanged`): show it as it is now.
+      load();
+      onError(err);
+    });
   };
 
   if (!view) return null;

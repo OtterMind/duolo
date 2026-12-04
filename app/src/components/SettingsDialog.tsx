@@ -1,4 +1,5 @@
 import { useBundledPlugin } from "../lib/bundledPlugins";
+import { setVoiceEnabled, useVoiceEnabled } from "../lib/voiceSwitch";
 import { useAccountPlugins } from "../lib/accountPlugins";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Bot, Info, Mic, Palette, Puzzle, SlidersHorizontal, Smartphone, TriangleAlert, UserRound, X } from "lucide-react";
@@ -50,14 +51,13 @@ export function SettingsDialog({
 }) {
   const { t } = useI18n();
   const accountPlugins = useAccountPlugins();
-  const voiceEnabled = useBundledPlugin("duolo.voice");
   const ref = useRef<HTMLDivElement>(null);
   const hasAccounts = allPlugins().some((p) => p.accounts);
   const tabs: { id: Tab; label: string; icon: typeof Mic }[] = [
     { id: "general", label: t("settings.general"), icon: SlidersHorizontal },
     { id: "appearance", label: t("settings.appearance"), icon: Palette },
     { id: "agents", label: t("agentSettings.title"), icon: Bot },
-    ...(voiceEnabled ? [{ id: "voice" as const, label: t("settings.voice"), icon: Mic }] : []),
+    { id: "voice" as const, label: t("settings.voice"), icon: Mic },
     { id: "phone", label: t("settings.phone"), icon: Smartphone },
     ...(hasAccounts ? [{ id: "accounts" as const, label: t("account.title"), icon: UserRound }] : []),
     { id: "plugins", label: t("settings.plugins"), icon: Puzzle },
@@ -68,7 +68,6 @@ export function SettingsDialog({
     return tabs.some((x) => x.id === saved) ? saved! : "general";
   });
 
-  useEffect(() => { if (!voiceEnabled && tab === "voice") setTab("general"); }, [voiceEnabled, tab]);
   useEffect(() => ref.current?.focus(), []);
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
@@ -118,7 +117,7 @@ export function SettingsDialog({
             {tab === "about" && (
               <About env={env} appUpdate={appUpdate} updating={updating} onInstallUpdate={onInstallUpdate} onError={onError} />
             )}
-            {voiceEnabled && tab === "voice" && <Voice onError={onError} />}
+            {tab === "voice" && <Voice onError={onError} />}
             {tab === "phone" && <PhoneSettings onError={onError} />}
             {tab === "accounts" && <AccountSettings key={accountPlugins.revision} onError={onError} />}
             {tab === "agents" && <AgentSettings onError={onError} />}
@@ -508,6 +507,7 @@ function Voice({ onError }: { onError(err: unknown): void }) {
     setVoice(next);
     api.setVoiceSettings(next).catch(onError);
   };
+  const on = useVoiceEnabled();
 
   return (
     <>
@@ -535,6 +535,22 @@ function Voice({ onError }: { onError(err: unknown): void }) {
           </button>
         </div>
       )}
+      <div className="settings-card">
+        <label className="settings-row">
+          <span className="grow">{t("settings.voiceOn")}</span>
+          <input
+            type="checkbox"
+            className="switch"
+            checked={on}
+            disabled={!voice}
+            onChange={(e) => {
+              if (!voice) return;
+              setVoiceEnabled(e.target.checked);
+              saveVoice({ ...voice, enabled: e.target.checked });
+            }}
+          />
+        </label>
+      </div>
       <div className="settings-card">
         <div className="settings-row">
           <span className="grow">{t("settings.hotkey")}</span>

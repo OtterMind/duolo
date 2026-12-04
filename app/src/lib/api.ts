@@ -816,6 +816,8 @@ export interface VoiceStatus {
 }
 
 export interface VoiceSettings {
+  /** Voice input is on at all; leave it out to keep it as it is. */
+  enabled?: boolean;
   organize: boolean;
   /** 要认准的词，识别时当热词。 */
   words: string[];

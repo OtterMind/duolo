@@ -1,4 +1,4 @@
-import { useBundledPlugin } from "./bundledPlugins";
+import { useVoiceEnabled } from "./voiceSwitch";
 // 语音输入。
 //
 // - 按住 Fn 说话，松开把文字插入输入框（不发送）；按住 Fn 再点空格锁定，松手继续录，再按一次 Fn 结束。
@@ -88,7 +88,7 @@ const LEVELS = 24;
 const INSERTED_MS = 5000;
 
 export function useVoice(opts: Options): Voice {
-  const enabled = useBundledPlugin("duolo.voice");
+  const enabled = useVoiceEnabled();
   const active = useRef(enabled);
   active.current = enabled;
   const generation = useRef(0);

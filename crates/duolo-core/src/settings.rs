@@ -84,6 +84,9 @@ pub struct Settings {
     /// Plugin sounds are off; unset means on.
     #[serde(default)]
     pub sound_muted: Option<bool>,
+    /// Voice input is on; unset means on (see [`Settings::migrate_voice_switch`] for where it used to live).
+    #[serde(default)]
+    pub voice_enabled: Option<bool>,
 }
 
 /// Which toolbar buttons the user hid and the order they put them in, by button id. Ids that no longer exist
@@ -137,6 +140,7 @@ impl Default for Settings {
             task_toolbar: TaskToolbar::default(),
             sound_volume: None,
             sound_muted: None,
+            voice_enabled: None,
         }
     }
 }
@@ -169,6 +173,27 @@ impl Settings {
 
     pub fn notify_done(&self) -> bool {
         self.notify_done.unwrap_or(true)
+    }
+
+    pub fn voice_enabled(&self) -> bool {
+        self.voice_enabled.unwrap_or(true)
+    }
+
+    /// Voice input used to be a plugin, turned off on the plugins page (`plugins.json`). Someone who did that
+    /// keeps it off: the first time this version runs, that choice becomes the setting. Nothing changes when
+    /// the setting is already there.
+    pub fn migrate_voice_switch(paths: &crate::Paths) -> Result<()> {
+        let file = paths.settings_file();
+        if Self::load(&file).is_ok_and(|s| s.voice_enabled.is_some()) {
+            return Ok(());
+        }
+        let plugins: serde_json::Value = load_json(&paths.plugin_state_file()).unwrap_or_default();
+        if plugins["plugins"]["duolo.voice"]["enabled"] == serde_json::Value::Bool(false) {
+            Self::update(&file, |s| {
+                s.voice_enabled.get_or_insert(false);
+            })?;
+        }
+        Ok(())
     }
 
     pub const DEFAULT_SOUND_VOLUME: u8 = 60;
@@ -327,5 +352,20 @@ mod tests {
         let path = dir.path().join("settings.json");
         std::fs::write(&path, "{\"language\":").unwrap();
         assert_eq!(Settings::load(&path).unwrap(), Settings::default());
+    }
+
+    #[test]
+    fn voice_turned_off_as_a_plugin_stays_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = crate::Paths::at(dir.path());
+        Settings::migrate_voice_switch(&paths).unwrap();
+        assert!(Settings::load(&paths.settings_file()).unwrap().voice_enabled(), "on by default");
+        std::fs::write(paths.plugin_state_file(), r#"{"plugins": {"duolo.voice": {"enabled": false}}}"#).unwrap();
+        Settings::migrate_voice_switch(&paths).unwrap();
+        assert!(!Settings::load(&paths.settings_file()).unwrap().voice_enabled());
+        // The user's own choice afterwards wins.
+        Settings::update(&paths.settings_file(), |s| s.voice_enabled = Some(true)).unwrap();
+        Settings::migrate_voice_switch(&paths).unwrap();
+        assert!(Settings::load(&paths.settings_file()).unwrap().voice_enabled());
     }
 }

@@ -111,16 +111,6 @@ impl AppDesk {
                 "duolo:review",
                 enabled.contains(duolo_engine::REVIEW_PLUGIN),
             );
-            crate::update_native_menu_item(
-                &self.app,
-                "duolo-edit-menu",
-                "duolo:voice",
-                enabled.contains(duolo_voice::PLUGIN_ID),
-            );
-        }
-        let voice = enabled.contains(duolo_voice::PLUGIN_ID);
-        if crate::fnkey::set_enabled(voice) && !voice {
-            crate::commands::cancel_recording(&state);
         }
         *self.bundled.write().unwrap_or_else(|p| p.into_inner()) = enabled;
         duolo_engine::dispatch::suspend_if_disabled(&state.engine);
@@ -239,11 +229,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let paths = duolo_core::Paths::at(dir.path());
         let all = enabled_builtins(&duolo_plugin_host::Registry::load(&paths));
-        assert!(all.contains(duolo_voice::PLUGIN_ID), "{all:?}");
+        let naming = "duolo.naming";
+        assert!(all.contains(naming), "{all:?}");
         assert!(all.contains(duolo_engine::REVIEW_PLUGIN), "{all:?}");
-        duolo_plugin_host::state::set_enabled(&paths.plugin_state_file(), duolo_voice::PLUGIN_ID, false).unwrap();
+        duolo_plugin_host::state::set_enabled(&paths.plugin_state_file(), naming, false).unwrap();
         let some = enabled_builtins(&duolo_plugin_host::Registry::load(&paths));
-        assert!(!some.contains(duolo_voice::PLUGIN_ID) && some.contains(duolo_engine::REVIEW_PLUGIN));
+        assert!(!some.contains(naming) && some.contains(duolo_engine::REVIEW_PLUGIN));
     }
 }
 

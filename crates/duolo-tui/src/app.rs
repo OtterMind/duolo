@@ -566,7 +566,7 @@ impl App {
     // ---- 语音 ----
 
     pub fn toggle_voice(&mut self, target: VoiceTarget) {
-        if !self.engine.bundled_enabled(duolo_voice::PLUGIN_ID) {
+        if !self.engine.voice_enabled() {
             return;
         }
         if self.voice.recording_elapsed().is_some() {
@@ -595,7 +595,7 @@ impl App {
 
     /// 确认语音文字：写进 Agent 的输入行，`submit` 为真时同时回车发送。
     pub fn commit_voice(&mut self, key: AgentKey, submit: bool) {
-        if !self.engine.bundled_enabled(duolo_voice::PLUGIN_ID) {
+        if !self.engine.voice_enabled() {
             return;
         }
         let Some(text) = self.voice.take_pending() else { return };
@@ -615,7 +615,7 @@ impl App {
         if !self.engine.retry_failed_resumes().is_empty() {
             return true;
         }
-        if !self.voice.is_idle() && !self.engine.bundled_enabled(duolo_voice::PLUGIN_ID) {
+        if !self.voice.is_idle() && !self.engine.voice_enabled() {
             self.voice.cancel();
             // Discard the receiver so an outstanding transcription cannot deliver after disable.
             self.voice = Voice::default();

@@ -241,6 +241,9 @@ pub struct Engine {
     pub(crate) account_extensions: Box<dyn Fn() -> crate::usage::AccountExtensions + Send + Sync>,
     pub(crate) accounts: crate::accounts::Accounts,
     bundled_plugins: Box<dyn Fn(&str) -> bool + Send + Sync>,
+    /// Whether voice input is on, read from the settings file again only when the file changed (the terminal UI
+    /// asks on every frame).
+    voice: std::sync::Mutex<(Option<std::time::SystemTime>, bool)>,
     on_output: Option<OutputHook>,
     diffs: Diffs,
     /// 正在关闭的任务：不再启动它的 Agent。
@@ -299,6 +302,8 @@ impl Engine {
         };
         remove_leftovers(&paths.worktrees());
         crate::review::remove_leftovers(&paths.reviews());
+        // Voice input was a plugin once; whoever turned it off there keeps it off.
+        let _ = Settings::migrate_voice_switch(&paths);
         let settings = Settings::load(&paths.settings_file()).unwrap_or_default();
         let last_reviewer = settings.reviewer.clone().map(AgentKind);
         let last_surface = settings.surface;
@@ -329,6 +334,7 @@ impl Engine {
             account_extensions: Box::new(Default::default),
             accounts: crate::accounts::Accounts::new(&settings),
             bundled_plugins: Box::new(|_| true),
+            voice: std::sync::Mutex::new((None, settings.voice_enabled())),
             on_output: None,
             diffs: Diffs::default(),
             closing: HashSet::new(),
@@ -340,6 +346,17 @@ impl Engine {
     /// Resolve native contributions through the host, which owns plugin discovery and preferences.
     pub fn set_bundled_plugins(&mut self, enabled: impl Fn(&str) -> bool + Send + Sync + 'static) {
         self.bundled_plugins = Box::new(enabled);
+    }
+
+    /// Voice input is on (Settings → Voice). Cheap: the settings file is read again only after it changed.
+    pub fn voice_enabled(&self) -> bool {
+        let file = self.paths.settings_file();
+        let modified = std::fs::metadata(&file).and_then(|m| m.modified()).ok();
+        let mut cached = self.voice.lock().unwrap_or_else(|p| p.into_inner());
+        if cached.0 != modified {
+            *cached = (modified, Settings::load(&file).map(|s| s.voice_enabled()).unwrap_or(true));
+        }
+        cached.1
     }
 
     pub fn bundled_enabled(&self, id: &str) -> bool {

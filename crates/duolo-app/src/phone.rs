@@ -349,7 +349,7 @@ pub fn notices(engine: &mut Engine, snapshot: &Snapshot, due: &[crate::alerts::N
 /// 设置 → 语音：没设置过整理时用 `config.toml` 的（和 `commands::voice_config` 一样）。
 fn voice_overview(engine: &Engine) -> VoiceOverview {
     let settings = duolo_core::Settings::load(&engine.paths().settings_file()).unwrap_or_default();
-    if !engine.bundled_enabled(duolo_voice::PLUGIN_ID) {
+    if !engine.voice_enabled() {
         return VoiceOverview { disabled: true, ..Default::default() };
     }
     VoiceOverview {

@@ -14,6 +14,7 @@ import { isMac } from "./lib/platform";
 import { loadPlugins } from "./lib/plugins";
 import { listenForSounds } from "./lib/sounds";
 import { loadBundledPlugins } from "./lib/bundledPlugins";
+import { loadVoiceSwitch } from "./lib/voiceSwitch";
 import { loadAccountPlugins } from "./lib/accountPlugins";
 import { applyCachedTheme, loadAppearance } from "./lib/theme";
 import "./styles.css";
@@ -37,6 +38,7 @@ await Promise.allSettled([
   loadPlugins(),
   loadAccountPlugins(),
   loadBundledPlugins(),
+  loadVoiceSwitch(),
   listen("plugins-changed", () => void loadAppearance().catch((err) => report(String(err)))).then(loadAppearance),
 ]);
 

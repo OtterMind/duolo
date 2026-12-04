@@ -46,10 +46,7 @@ pub fn render(frame: &mut Frame, app: &App, area: Rect) {
     if app.mode != Mode::Help {
         return;
     }
-    let help = help_rows(
-        app.engine.bundled_enabled(duolo_engine::REVIEW_PLUGIN),
-        app.engine.bundled_enabled(duolo_voice::PLUGIN_ID),
-    );
+    let help = help_rows(app.engine.bundled_enabled(duolo_engine::REVIEW_PLUGIN), app.engine.voice_enabled());
     // 分组和按键两列按最长的内容对齐，各语言长度不同。
     let group_width = help.iter().map(|(g, _, _)| g.width()).max().unwrap_or(0) + 2;
     let keys_width = help.iter().map(|(_, k, _)| k.width()).max().unwrap_or(0) + 2;

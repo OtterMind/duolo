@@ -234,6 +234,8 @@ fn main() {
             themed_background(app);
             start_link(app.handle());
             plugins::start(app.handle());
+            let voice = app.state::<AppState>().engine().voice_enabled();
+            commands::apply_voice_switch(app.handle(), voice);
             quota_events::start(app.handle().clone());
             let handle = app.handle().clone();
             platform::init_notifications(move |task| alerts::open_task(&handle, task));
@@ -729,7 +731,7 @@ pub fn apply_locale(app: &AppHandle, locale: &str) -> tauri::Result<()> {
                 app,
                 "duolo-edit-menu",
                 "duolo:voice",
-                host.bundled_enabled(duolo_voice::PLUGIN_ID),
+                app.state::<AppState>().engine().voice_enabled(),
             );
         }
     }

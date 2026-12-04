@@ -114,7 +114,7 @@ fn handoff(app: &mut App, key: KeyEvent) {
 }
 
 fn home(app: &mut App, key: KeyEvent) {
-    if keys::is_voice(&key) && app.engine.bundled_enabled(duolo_voice::PLUGIN_ID) {
+    if keys::is_voice(&key) && app.engine.voice_enabled() {
         app.toggle_voice(VoiceTarget::Home);
         return;
     }
@@ -155,7 +155,7 @@ fn agent(app: &mut App, key: KeyEvent) {
         return;
     };
 
-    if keys::is_voice(&key) && app.engine.bundled_enabled(duolo_voice::PLUGIN_ID) {
+    if keys::is_voice(&key) && app.engine.voice_enabled() {
         app.toggle_voice(VoiceTarget::Agent(agent));
         return;
     }

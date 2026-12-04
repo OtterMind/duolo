@@ -1139,7 +1139,7 @@ fn doctor(paths: &Paths) -> Result<()> {
     let engine = open_engine(paths.clone())?;
     let (config, agents) = (engine.config(), engine.available_agents());
     println!("{}{}", pad(&t("cli.doctor.data"), 12), paths.root().display());
-    let voice = engine.bundled_enabled("duolo.voice");
+    let voice = engine.voice_enabled();
     for check in
         check_environment(config, &agents).into_iter().filter(|c| voice || c.kind != duolo_engine::CheckKind::Voice)
     {

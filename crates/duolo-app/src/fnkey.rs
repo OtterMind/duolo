@@ -35,7 +35,7 @@ pub fn generation() -> Result<u64, duolo_core::UserError> {
 }
 
 pub fn unavailable() -> duolo_core::UserError {
-    duolo_core::UserError::PluginUnavailable { plugin: duolo_voice::PLUGIN_ID.into() }
+    duolo_core::UserError::VoiceOff
 }
 
 pub fn check(n: u64) -> Result<(), duolo_core::UserError> {

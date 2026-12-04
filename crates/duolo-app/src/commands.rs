@@ -1097,6 +1097,9 @@ fn voice_config(state: &AppState) -> VoiceConfig {
 /// 界面里的语音设置。
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub struct VoiceSettings {
+    /// Voice input is on at all (unset in an older UI's request: unchanged).
+    #[serde(default)]
+    enabled: Option<bool>,
     organize: bool,
     /// 要认准的词。
     #[serde(default)]
@@ -1105,23 +1108,40 @@ pub struct VoiceSettings {
 
 #[tauri::command]
 pub fn get_voice_settings(state: State<'_, AppState>) -> Res<VoiceSettings> {
-    state.engine().require_bundled_plugin(duolo_voice::PLUGIN_ID)?;
     let (organize, path) = {
         let engine = state.engine();
         (engine.config().voice.organize, engine.paths().settings_file())
     };
     let settings = Settings::load(&path)?;
-    Ok(VoiceSettings { organize: settings.voice_organize.unwrap_or(organize), words: settings.voice_words })
+    Ok(VoiceSettings {
+        enabled: Some(settings.voice_enabled()),
+        organize: settings.voice_organize.unwrap_or(organize),
+        words: settings.voice_words,
+    })
 }
 
 #[tauri::command]
-pub fn set_voice_settings(state: State<'_, AppState>, voice: VoiceSettings) -> Res<()> {
-    state.engine().require_bundled_plugin(duolo_voice::PLUGIN_ID)?;
+pub fn set_voice_settings(app: AppHandle, state: State<'_, AppState>, voice: VoiceSettings) -> Res<()> {
     let path = state.engine().paths().settings_file();
     let mut settings = Settings::load(&path)?;
     settings.voice_organize = Some(voice.organize);
     settings.voice_words = duolo_voice::clean_words(&voice.words);
-    Ok(settings.save(&path)?)
+    if let Some(on) = voice.enabled {
+        settings.voice_enabled = Some(on);
+    }
+    settings.save(&path)?;
+    apply_voice_switch(&app, settings.voice_enabled());
+    let _ = tauri::Emitter::emit(&app, "voice-switch", settings.voice_enabled());
+    Ok(())
+}
+
+/// Voice input turned on or off: the menu item, the push-to-talk key, and a recording under way.
+pub fn apply_voice_switch(app: &AppHandle, on: bool) {
+    #[cfg(target_os = "macos")]
+    crate::update_native_menu_item(app, "duolo-edit-menu", "duolo:voice", on);
+    if crate::fnkey::set_enabled(on) && !on {
+        cancel_recording(&app.state::<AppState>());
+    }
 }
 
 /// 按住 Fn 说话是否可用。

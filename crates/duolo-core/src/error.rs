@@ -176,6 +176,9 @@ pub enum UserError {
     /// No plugin that turns issues into tasks is on.
     #[error("no plugin that creates tasks from issues is on")]
     NoTaskSource,
+    /// Voice input is turned off in settings.
+    #[error("voice input is off")]
+    VoiceOff,
 }
 
 impl UserError {
@@ -262,6 +265,7 @@ impl UserError {
             Self::PluginNeedsNode { .. } => "pluginNeedsNode",
             Self::PluginChanged { .. } => "pluginChanged",
             Self::NoTaskSource => "noTaskSource",
+            Self::VoiceOff => "voiceOff",
         }
     }
 
@@ -457,6 +461,7 @@ mod tests {
             UserError::PluginNeedsNode { plugin: "a.b".into() },
             UserError::PluginChanged { plugin: "a.b".into() },
             UserError::NoTaskSource,
+            UserError::VoiceOff,
         ];
         for err in all {
             let key = format!("error.{}", err.code());

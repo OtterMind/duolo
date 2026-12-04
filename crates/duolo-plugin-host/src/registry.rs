@@ -34,7 +34,6 @@ builtin!(
     "duolo.changes",
     "duolo.review",
     "duolo.notifications",
-    "duolo.voice",
     "duolo.database",
     "duolo.monitor",
     "duolo.music",

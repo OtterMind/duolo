@@ -113,6 +113,8 @@ pub enum HostError {
     NeedsNode { plugin: String },
     /// The plugin asks for something other than what the user was shown (it was updated meanwhile).
     Changed { plugin: String },
+    /// No plugin that is on offers task sources (`task_sources`).
+    NoTaskSource,
 }
 
 impl HostError {
@@ -124,6 +126,7 @@ impl HostError {
             Self::Failed { plugin, detail } => duolo_core::UserError::PluginFailed { plugin, detail },
             Self::NeedsNode { plugin } => duolo_core::UserError::PluginNeedsNode { plugin },
             Self::Changed { plugin } => duolo_core::UserError::PluginChanged { plugin },
+            Self::NoTaskSource => duolo_core::UserError::NoTaskSource,
         }
     }
 }
@@ -425,6 +428,23 @@ impl Host {
             CommandRunParams { command: SUGGEST_BRANCH.into(), task: None, agent: None, args: vec![prompt.into()] };
         let answer = self.run_command(&plugin, params).ok()?;
         answer.as_str().map(str::to_string).filter(|name| !name.is_empty())
+    }
+
+    /// Runs a command of the plugin offering task sources (`task_sources`, e.g. GitHub issues; see
+    /// `protocol::task_source`). Takes as long as the plugin needs (it may go to the network): never call it
+    /// with a lock held.
+    pub fn task_source(&self, command: &str, args: Vec<String>) -> Result<Value, HostError> {
+        let plugin = {
+            let state = self.state();
+            let found = state
+                .registry
+                .active()
+                .filter(|p| self.runnable(p))
+                .find(|p| p.manifest.as_ref().is_some_and(|m| !m.contributes.task_sources.is_empty()))
+                .map(Plugin::id);
+            found.ok_or(HostError::NoTaskSource)?
+        };
+        self.run_command(&plugin, CommandRunParams { command: command.into(), task: None, agent: None, args })
     }
 
     pub fn deliver_quota(&self, events: &[QuotaEvent]) {

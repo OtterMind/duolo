@@ -173,6 +173,9 @@ pub enum UserError {
     /// A plugin asks for something other than what the consent dialog showed (it was updated meanwhile).
     #[error("the plugin {plugin} changed what it asks for")]
     PluginChanged { plugin: String },
+    /// No plugin that turns issues into tasks is on.
+    #[error("no plugin that creates tasks from issues is on")]
+    NoTaskSource,
 }
 
 impl UserError {
@@ -258,6 +261,7 @@ impl UserError {
             Self::PluginFailed { .. } => "pluginFailed",
             Self::PluginNeedsNode { .. } => "pluginNeedsNode",
             Self::PluginChanged { .. } => "pluginChanged",
+            Self::NoTaskSource => "noTaskSource",
         }
     }
 
@@ -452,6 +456,7 @@ mod tests {
             UserError::PluginFailed { plugin: "a.b".into(), detail: "d".into() },
             UserError::PluginNeedsNode { plugin: "a.b".into() },
             UserError::PluginChanged { plugin: "a.b".into() },
+            UserError::NoTaskSource,
         ];
         for err in all {
             let key = format!("error.{}", err.code());

@@ -1,14 +1,86 @@
-//! GitHub Issues task source backed by the user’s authenticated gh CLI.
+//! GitHub issues as a task source: a built-in plugin (docs/builtin-plugins.md) backed by the user's own,
+//! signed-in `gh`. Duolo asks the plugin offering `task_sources` to `list` and `fetch` (see
+//! `duolo_plugin_api::protocol::task_source`); this one runs `gh` in the task's repository.
 
 pub const PLUGIN_ID: &str = "duolo.github-issues";
 
 use std::path::Path;
+use std::sync::Arc;
 
 use anyhow::Result;
-use duolo_core::text::{slug, truncate_chars};
+use duolo_core::github::{Gh, GitHubRepo, REPO_VARS};
+use duolo_core::text::truncate_chars;
 use duolo_core::{IssueRef, UserError};
-use duolo_git::{github_repo, Gh, GitHubRepo};
+use duolo_plugin_api::protocol::{task_source, CommandRunParams, ErrorCode, InitializeResult, SourceDraft, SourceItem};
+use duolo_plugin_api::{HostApi, NativeEntry, NativePlugin, PluginError};
 use serde::Deserialize;
+use serde_json::Value;
+
+/// The plugin's code, for the host.
+pub fn entry() -> NativeEntry {
+    NativeEntry { id: PLUGIN_ID.into(), manifest: None, make: Arc::new(|| Box::new(Issues)) }
+}
+
+struct Issues;
+
+impl NativePlugin for Issues {
+    fn activate(&mut self, _host: Arc<dyn HostApi>) -> Result<InitializeResult, PluginError> {
+        Ok(InitializeResult {
+            commands: vec![task_source::LIST.into(), task_source::FETCH.into()],
+            hooks: vec![],
+            events: vec![],
+        })
+    }
+
+    fn command(&mut self, params: CommandRunParams) -> Result<Value, PluginError> {
+        let arg = |i: usize| params.args.get(i).map(String::as_str).unwrap_or_default();
+        let answer = match params.command.as_str() {
+            task_source::LIST => list(Path::new(arg(0)), arg(1), arg(2) == "true").and_then(|items| {
+                let items: Vec<SourceItem> = items.into_iter().map(SourceItem::from).collect();
+                Ok(serde_json::to_value(items)?)
+            }),
+            task_source::FETCH => fetch(Path::new(arg(0)), arg(1)).and_then(|issue| {
+                let draft = SourceDraft {
+                    number: issue.number,
+                    url: issue.url.clone(),
+                    title: issue.title.clone(),
+                    prompt: with_note(&issue.prompt(), arg(2)),
+                };
+                Ok(serde_json::to_value(draft)?)
+            }),
+            other => return Err(PluginError::new(ErrorCode::UnknownMethod, other)),
+        };
+        // The reason in the user's language: Duolo shows it as it is.
+        answer.map_err(|err| PluginError::new(ErrorCode::CommandFailed, duolo_core::error::describe(&err)))
+    }
+}
+
+impl From<IssueSummary> for SourceItem {
+    fn from(s: IssueSummary) -> Self {
+        Self {
+            number: s.number,
+            title: s.title,
+            url: s.url,
+            author: s.author,
+            labels: s.labels,
+            updated_at: s.updated_at,
+        }
+    }
+}
+
+/// Where the repository is on GitHub (its `origin` remote).
+fn github_repo(repo: &Path) -> Result<GitHubRepo> {
+    let mut git = duolo_core::process::command("git");
+    git.arg("-C").arg(repo).args(["remote", "get-url", "origin"]);
+    for var in REPO_VARS {
+        git.env_remove(var);
+    }
+    let url =
+        git.output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
+    url.as_deref()
+        .and_then(GitHubRepo::from_remote)
+        .ok_or_else(|| UserError::NotGitHubRepo { path: repo.display().to_string() }.into())
+}
 
 const LIST_LIMIT: &str = "50";
 
@@ -117,15 +189,6 @@ pub fn with_note(prompt: &str, note: &str) -> String {
         return prompt.to_string();
     }
     format!("{}\n\nAdditional instructions:\n{note}\n", prompt.trim_end())
-}
-
-pub fn branch_label(issue: &IssueRef) -> String {
-    let title = slug(&issue.title);
-    if title == "task" && !issue.title.to_ascii_lowercase().contains("task") {
-        format!("issue-{}", issue.number)
-    } else {
-        format!("issue-{}-{title}", issue.number)
-    }
 }
 
 /// List open issues. Call outside the engine lock because gh contacts GitHub.
@@ -384,11 +447,28 @@ mod tests {
     }
 
     #[test]
-    fn branch_labels() {
-        let r = |n, title: &str| IssueRef { number: n, url: String::new(), title: title.into() };
-        assert_eq!(branch_label(&r(12, "Login loops on Safari")), "issue-12-login-loops-on-safari");
-        assert_eq!(branch_label(&r(5, "登录")), "issue-5");
-        assert_eq!(branch_label(&r(6, "Task list")), "issue-6-task-list");
+    fn answers_as_a_task_source() {
+        let mut plugin = Issues;
+        let started = plugin.activate(Arc::new(NoHost)).unwrap();
+        assert_eq!(started.commands, [task_source::LIST, task_source::FETCH]);
+        let run = |command: &str, args: &[&str]| {
+            let args = args.iter().map(|a| a.to_string()).collect();
+            Issues.command(CommandRunParams { command: command.into(), task: None, agent: None, args })
+        };
+        assert_eq!(run("close", &[]).unwrap_err().code, ErrorCode::UnknownMethod);
+        // Not a number, `#123` or a link: refused before running gh, in the user's language.
+        let refused = run(task_source::FETCH, &["/nowhere", "not an issue", ""]).unwrap_err();
+        assert_eq!(refused.code, ErrorCode::CommandFailed);
+        assert!(refused.message.contains("not an issue"), "{}", refused.message);
+        let item = SourceItem::from(parse_list(r#"[{"number":7,"title":"Bug","url":"u","author":{"login":"ann"},"labels":[{"name":"p1"}],"updatedAt":"t"}]"#).unwrap().remove(0));
+        assert_eq!((item.number, item.author.as_str(), item.labels.as_slice()), (7, "ann", &["p1".to_string()][..]));
+    }
+
+    struct NoHost;
+    impl HostApi for NoHost {
+        fn call(&self, _: &str, _: Value) -> Result<Value, PluginError> {
+            unreachable!("the issues plugin asks Duolo for nothing")
+        }
     }
 
     #[test]

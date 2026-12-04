@@ -17,8 +17,6 @@ mod engine;
 mod env;
 mod events;
 pub mod hooks;
-mod task_status;
-pub use duolo_github_issues as issues;
 mod live;
 pub mod ops;
 mod permissions;
@@ -28,6 +26,7 @@ mod setup;
 mod shells;
 mod status;
 mod switch;
+mod task_status;
 mod updates;
 pub mod usage;
 

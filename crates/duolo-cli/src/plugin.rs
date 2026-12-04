@@ -360,6 +360,41 @@ pub(crate) fn line(problem: &Problem) -> String {
     tf("plugin.problemLine", &[("severity", &severity), ("message", &problem.message())])
 }
 
+/// What a plugin host needs from its surroundings, for the command line: plugins asked for something here
+/// get nothing (the command line shows no overview and runs no plugin commands).
+struct CliDesk;
+
+impl duolo_plugin_host::Desk for CliDesk {
+    fn overview(&self) -> duolo_core::wire::Overview {
+        duolo_core::wire::Overview::default()
+    }
+    fn events_since(&self, _: duolo_core::TaskId, _: u64) -> Vec<duolo_core::TaskEvent> {
+        Vec::new()
+    }
+    fn execute(&self, _: &str, _: duolo_core::Command) -> duolo_core::CommandResult {
+        duolo_core::CommandResult { ok: false, task: None, error: Some("unavailable".into()) }
+    }
+    fn notify(&self, _: &str, _: &str, _: Option<duolo_core::TaskId>) {}
+}
+
+/// A new task's request from the plugin offering task sources (`duolo new --issue`): a host just for this,
+/// running the built-in plugins in this process, without schedules.
+pub(crate) fn fetch_from_task_source(
+    paths: &Paths,
+    repo: &Path,
+    input: &str,
+    note: &str,
+) -> Result<duolo_plugin_api::protocol::SourceDraft> {
+    use duolo_plugin_api::protocol::task_source;
+    let options =
+        duolo_plugin_host::HostOptions { schedules: false, natives: duolo_builtins::natives(), ..Default::default() };
+    let host = duolo_plugin_host::Host::start(paths.clone(), std::sync::Arc::new(CliDesk), options);
+    let args = vec![repo.display().to_string(), input.into(), note.into()];
+    let answer = host.task_source(task_source::FETCH, args);
+    host.shutdown();
+    Ok(serde_json::from_value(answer.map_err(|e| e.into_user_error())?)?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

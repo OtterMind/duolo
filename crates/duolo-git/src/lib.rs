@@ -21,17 +21,7 @@ pub use github::{
 };
 pub use merge::{commit_changes, merge_into_base, Merged};
 
-/// 这些变量会让 git 不管 `-C` 指的是哪里，去操作别的仓库。从 git 钩子或别名里启动 Duolo 时会继承到。
-const REPO_VARS: [&str; 8] = [
-    "GIT_DIR",
-    "GIT_WORK_TREE",
-    "GIT_INDEX_FILE",
-    "GIT_COMMON_DIR",
-    "GIT_PREFIX",
-    "GIT_NAMESPACE",
-    "GIT_OBJECT_DIRECTORY",
-    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-];
+use duolo_core::github::REPO_VARS;
 
 fn git(dir: &Path, args: &[&str]) -> Result<String> {
     git_with(dir, args, &[])

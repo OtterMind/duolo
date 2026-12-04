@@ -44,7 +44,7 @@ pub struct TaskOptions {
     pub reviewer: Option<AgentKind>,
     /// 写代码的 Agent 在终端里还是聊天模式下运行，默认和上次一样。选了的记下来，下次照着用。
     pub surface: Option<Surface>,
-    /// 从哪个 GitHub issue 建的：记在任务上，没自己定分支名时分支名带上 issue 编号（见 [`crate::issues`]）。
+    /// 从哪个 GitHub issue 建的：记在任务上，没自己定分支名时分支名带上 issue 编号（见 [`IssueRef::branch_label`]）。
     pub issue: Option<IssueRef>,
     /// 写代码的 Agent 不问你能做多少事，没选时按设置（见 `crate::permissions`）。
     pub permission: Option<Permission>,
@@ -630,9 +630,6 @@ impl Engine {
     /// 新建任务的第一步：检查选择、定好名字、占住编号。之后用 [`NewTask::check_out`] 建 worktree（大仓库要好几秒，
     /// 不用拿着引擎），再用 [`Engine::finish_task`] 登记。
     pub fn prepare_task(&mut self, project: &ProjectId, prompt: &str, opts: &TaskOptions) -> Result<NewTask> {
-        if opts.issue.is_some() {
-            self.require_bundled_plugin(crate::issues::PLUGIN_ID)?;
-        }
         let prompt = prompt.trim();
         let writer = opts.writer.clone().unwrap_or_else(|| self.default_writer());
         // 审阅者只在明确选了时记在任务上；没选的用时再定（上次叫的、配置的默认），见 `reviewer_of`。
@@ -690,7 +687,7 @@ impl Engine {
         let title = title_of(prompt, opts);
         // 自动起的名字：从 issue 建的带上 issue 编号（`duolo/<编号>-issue-123-<标题>`），否则按需求。
         let auto = match &opts.issue {
-            Some(issue) => crate::issues::branch_label(issue),
+            Some(issue) => issue.branch_label(),
             None => slug(&derive_title(prompt)),
         };
         let branch = match chosen {
@@ -2303,12 +2300,6 @@ pub(crate) mod tests {
         let id = engine.create_task_with(&project, "Login loops (#12)", &opts).unwrap();
         assert_eq!(engine.state().task(id).unwrap().branch, "fix/login");
 
-        engine.set_bundled_plugins(|id| id != crate::issues::PLUGIN_ID);
-        let denied = engine.create_task_with(&project, "Another import", &opts).unwrap_err();
-        assert_eq!(
-            denied.downcast_ref::<UserError>(),
-            Some(&UserError::PluginUnavailable { plugin: crate::issues::PLUGIN_ID.into() })
-        );
         assert_eq!(engine.state().task(id).unwrap().issue.as_ref(), Some(&issue));
         let manual = TaskOptions {
             branch: Some("docs/manual".into()),

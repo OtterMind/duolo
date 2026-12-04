@@ -1654,6 +1654,7 @@ name = "duolo-builtins"
 version = "0.1.0"
 dependencies = [
  "duolo-core",
+ "duolo-github-issues",
  "duolo-monitor",
  "duolo-naming",
  "duolo-notifications",
@@ -1679,6 +1680,7 @@ dependencies = [
  "anyhow",
  "clap",
  "duolo-account-plugins",
+ "duolo-builtins",
  "duolo-core",
  "duolo-engine",
  "duolo-git",
@@ -1743,7 +1745,6 @@ dependencies = [
  "duolo-chat",
  "duolo-core",
  "duolo-git",
- "duolo-github-issues",
  "duolo-pty",
  "serde",
  "serde_json",
@@ -1768,7 +1769,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "duolo-core",
- "duolo-git",
+ "duolo-plugin-api",
  "serde",
  "serde_json",
 ]

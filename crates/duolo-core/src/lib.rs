@@ -9,6 +9,7 @@ pub mod database;
 pub mod dispatch;
 pub mod error;
 pub mod event;
+pub mod github;
 pub mod hook;
 pub mod i18n;
 pub mod model;

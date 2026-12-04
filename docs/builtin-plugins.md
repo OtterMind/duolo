@@ -167,3 +167,14 @@ pub trait HostApi: Send + Sync {
   一秒内重复问返回同一份），小组件界面用 `pluginRun` 调自己插件的这个命令；`monitor_sample` 命令和桌面应用对 `sysinfo`
   的依赖删掉了。
 - 边界名单少了 3 条（56 条）。
+
+## 第 3 步实际做成的样子（github-issues）
+
+- **任务来源扩展点**：内核只认清单里的 `task_sources`，向提供它的插件发 `list`（`[repo, search, mine]` → `SourceItem` 列表）和
+  `fetch`（`[repo, input, note]` → `SourceDraft`，需求已经拼好）两个命令（`protocol::task_source`）。没有插件提供时报
+  `noTaskSource`；插件出错时原因按用户的语言写在报错里。
+- **github-issues**（`plugins/duolo.github-issues`）改成 `NativePlugin`，只依赖 `duolo-plugin-api` 和 `duolo-core`：
+  `Gh`、`GitHubRepo` 从 `duolo-git` 挪进 `duolo_core::github`（不碰 git 状态，`duolo-git` 照旧导出），`origin` 的地址插件自己读。
+- 分支名里 issue 的那一段变成 `IssueRef::branch_label()`（core），引擎不再依赖 issues，也不再判断插件开没开。
+- **命令行**：`duolo new --issue` 临时起一个只跑内置插件、不跑定时任务的宿主取 issue，用完关掉（内置插件是进程内的线程，开销很小）。
+- 边界名单少了 5 条（54 条）。

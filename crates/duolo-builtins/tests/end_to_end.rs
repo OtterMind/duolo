@@ -102,3 +102,27 @@ fn naming_asks_the_agent_and_cleans_the_answer() {
     assert_eq!(host.suggest_branch("   "), None);
     host.shutdown();
 }
+
+#[test]
+fn issues_come_from_the_task_source_plugin() {
+    use duolo_plugin_api::protocol::task_source;
+    duolo_core::i18n::set_locale("en");
+    let (root, _desk, host) = host();
+    // A folder that is no repository on GitHub: the plugin says so, in the user's language.
+    let folder = root.path().join("notes");
+    std::fs::create_dir(&folder).unwrap();
+    let args = vec![folder.display().to_string(), String::new(), "false".into()];
+    let err = host.task_source(task_source::LIST, args).unwrap_err();
+    let shown = err.into_user_error().localized();
+    assert!(shown.contains("GitHub"), "{shown}");
+    host.shutdown();
+
+    // Turned off: no plugin offers task sources.
+    duolo_plugin_host::state::set_enabled(&Paths::at(root.path()).plugin_state_file(), "duolo.github-issues", false)
+        .unwrap();
+    let options = HostOptions { natives: duolo_builtins::natives(), ..HostOptions::default() };
+    let host = Host::start(Paths::at(root.path()), Arc::new(FakeDesk::default()), options);
+    let err = host.task_source(task_source::FETCH, vec![String::new(), "#1".into(), String::new()]).unwrap_err();
+    assert_eq!(err, duolo_plugin_host::HostError::NoTaskSource);
+    host.shutdown();
+}

@@ -2,7 +2,7 @@ schema = 1
 id = "duolo.github-issues"
 name = "%issue.fromIssue%"
 version = "1.0.0"
-execution = "data"
+execution = "program"
 
 [[contributes.task_sources]]
 native = "github_issues"

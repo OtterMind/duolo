@@ -1416,6 +1416,7 @@
   "plugin.cancelled": "Nada foi alterado.",
   "error.pluginNeedsNode": "O plugin {plugin} roda com Node.js, que ainda não está pronto. Veja Configurações → Plugins.",
   "error.pluginChanged": "O plugin {plugin} acabou de ser atualizado e agora pede outras permissões. Revise e ative de novo.",
+  "error.noTaskSource": "Nenhum plugin que cria tarefas a partir de issues está ativado. Ative um em Configurações → Plugins.",
   "plugin.node.unsupported": "O Duolo não consegue baixar o Node.js para este sistema. Instale o Node.js 20 ou mais recente e reinicie o Duolo.",
   "plugin.node.downloadFailed": "Não foi possível baixar o Node.js: {detail}. Verifique sua conexão e tente de novo.",
   "plugin.node.checksum": "O Node.js baixado não era o arquivo esperado, então não foi usado. Tente de novo.",

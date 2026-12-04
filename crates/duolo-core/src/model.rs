@@ -280,6 +280,19 @@ pub struct IssueRef {
     pub title: String,
 }
 
+impl IssueRef {
+    /// The part of a new branch's name that comes from the issue: `issue-123-fix-login`, or `issue-123` when
+    /// the title has no letters to use (`duolo/<task>-<label>`).
+    pub fn branch_label(&self) -> String {
+        let title = crate::text::slug(&self.title);
+        if title == "task" && !self.title.to_ascii_lowercase().contains("task") {
+            format!("issue-{}", self.number)
+        } else {
+            format!("issue-{}-{title}", self.number)
+        }
+    }
+}
+
 /// 定时任务：按时间表交给 Agent 一个需求。由桌面应用到点执行（Agent 进程属于启动它的进程）。
 ///
 /// 在哪里做：`task` 有值时发进这个任务，接着上次的对话；否则每次在 `project` 里新建一个任务。
@@ -914,5 +927,13 @@ mod tests {
         task.issue = Some(IssueRef { number: 7, url: "https://github.com/a/b/issues/7".into(), title: "Bug".into() });
         let back: Task = serde_json::from_str(&serde_json::to_string(&task).unwrap()).unwrap();
         assert_eq!(back.issue, task.issue);
+    }
+
+    #[test]
+    fn issue_branch_labels() {
+        let r = |number, title: &str| IssueRef { number, url: String::new(), title: title.into() };
+        assert_eq!(r(12, "Login loops on Safari").branch_label(), "issue-12-login-loops-on-safari");
+        assert_eq!(r(5, "登录").branch_label(), "issue-5");
+        assert_eq!(r(6, "Task list").branch_label(), "issue-6-task-list");
     }
 }

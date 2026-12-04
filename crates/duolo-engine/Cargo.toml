@@ -13,7 +13,6 @@ workspace = true
 anyhow.workspace = true
 chrono = "0.4"
 duolo-automations.workspace = true
-duolo-github-issues.workspace = true
 duolo-agent.workspace = true
 duolo-chat.workspace = true
 duolo-core.workspace = true

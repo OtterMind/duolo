@@ -7,8 +7,8 @@ use duolo_core::{
     AgentRole, Automation, Decision, Finding, IssueRef, Paths, Permission, Review, RunOutcome, RunTrigger, Settings,
     Severity, State, Surface, Task, Verdict,
 };
-use duolo_engine::issues::{Issue, IssueSummary};
 use duolo_engine::{AgentStatus, Check, CheckKind, DiffStat, Draft, Engine, Plugin};
+use duolo_plugin_api::protocol::{SourceDraft, SourceItem};
 use serde::{Deserialize, Serialize};
 
 /// 侧边栏和首页需要的全部状态。后台定时生成，内容变化时推送给界面。
@@ -670,8 +670,8 @@ pub struct IssueSummaryView {
     pub updated_at: String,
 }
 
-impl From<IssueSummary> for IssueSummaryView {
-    fn from(s: IssueSummary) -> Self {
+impl From<SourceItem> for IssueSummaryView {
+    fn from(s: SourceItem) -> Self {
         Self {
             number: s.number,
             title: s.title,
@@ -693,14 +693,10 @@ pub struct IssueDraftView {
     pub branch_label: String,
 }
 
-impl From<Issue> for IssueDraftView {
-    fn from(issue: Issue) -> Self {
-        let reference = issue.reference();
-        Self {
-            branch_label: duolo_engine::issues::branch_label(&reference),
-            prompt: issue.prompt(),
-            issue: (&reference).into(),
-        }
+impl From<SourceDraft> for IssueDraftView {
+    fn from(draft: SourceDraft) -> Self {
+        let reference = IssueRef { number: draft.number, url: draft.url, title: draft.title };
+        Self { branch_label: reference.branch_label(), prompt: draft.prompt, issue: (&reference).into() }
     }
 }
 

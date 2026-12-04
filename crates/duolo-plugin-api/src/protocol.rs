@@ -195,6 +195,44 @@ pub struct BadgeParams {
     pub count: u32,
 }
 
+/// What a task source (`task_sources` in a manifest, e.g. GitHub issues) answers to. Duolo runs its commands
+/// with `command/run`: [`task_source::LIST`] with the arguments `[repo, search, mine]` (`mine` is `"true"` or
+/// `"false"`) answers `Vec<SourceItem>`; [`task_source::FETCH`] with `[repo, input, note]` answers
+/// [`SourceDraft`]. `repo` is the folder of the task's repository; `input` what the user typed (a number,
+/// `#123` or a link); `note` the user's own words, to put after the item.
+pub mod task_source {
+    pub const LIST: &str = "list";
+    pub const FETCH: &str = "fetch";
+}
+
+/// One item of a task source's list.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SourceItem {
+    pub number: u64,
+    pub title: String,
+    pub url: String,
+    #[serde(default)]
+    pub author: String,
+    #[serde(default)]
+    pub labels: Vec<String>,
+    #[serde(default)]
+    pub updated_at: String,
+}
+
+/// An item turned into a new task's request.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SourceDraft {
+    pub number: u64,
+    pub url: String,
+    pub title: String,
+    /// The request: the item's content, then the user's note.
+    pub prompt: String,
+}
+
 /// `agent/ask` (plugin → host): a one-off question to the user's quick AI agent (the one Duolo uses for small
 /// jobs), without a task. Takes seconds; uses the user's quota.
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]

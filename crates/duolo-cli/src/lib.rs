@@ -631,9 +631,6 @@ fn run(cli: Cli) -> Result<()> {
         }
         Some(Cmd::New { prompt, project, issue, writer, reviewer }) => {
             let mut engine = open_engine(paths)?;
-            if issue.is_some() {
-                engine.require_bundled_plugin(duolo_engine::issues::PLUGIN_ID)?;
-            }
             let project = match project {
                 Some(id) => known_project(&engine, id)?,
                 None => current_project(&mut engine, &cwd)?,
@@ -644,10 +641,10 @@ fn run(cli: Cli) -> Result<()> {
             if let Some(input) = issue {
                 // 从 issue 建：issue 的内容是需求，命令行上另外写的话接在后面。
                 let repo = engine.repos_of(&project)?.into_iter().next().ok_or(UserError::NoRepository)?;
-                let issue = duolo_engine::issues::fetch(&repo, &input)?;
-                prompt = duolo_engine::issues::with_note(&issue.prompt(), &prompt);
+                let draft = plugin::fetch_from_task_source(&engine.paths().clone(), &repo, &input, &prompt)?;
+                prompt = draft.prompt;
                 opts.repo = Some(repo);
-                opts.issue = Some(issue.reference());
+                opts.issue = Some(duolo_core::IssueRef { number: draft.number, url: draft.url, title: draft.title });
             }
             let id = engine.create_task_with(&project, &prompt, &opts)?;
             let task = engine.state().task(id).expect("task was just created");

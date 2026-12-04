@@ -6,7 +6,8 @@ use std::time::{Duration, Instant};
 
 use duolo_core::{AgentKey, AgentKind, AutomationId, Command, CommandResult, ProjectId, TaskEvent, TaskId};
 use duolo_core::{Permission, Settings, Surface, TaskToolbar, UserError, VoiceConfig};
-use duolo_engine::{automation, check_environment, issues, ops, AutomationDraft, Size, TaskOptions};
+use duolo_engine::{automation, check_environment, ops, AutomationDraft, Size, TaskOptions};
+use duolo_plugin_api::protocol::{task_source, SourceDraft, SourceItem};
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Manager, State};
 
@@ -132,24 +133,29 @@ pub async fn create_task(
 
 /// 仓库（`origin` 在 GitHub 上）打开着的 issue，用 `gh` 取，要联网。`mine` 只要分配给自己的。
 #[tauri::command]
-pub async fn github_issues(
-    state: State<'_, AppState>,
-    repo: String,
-    search: String,
-    mine: bool,
-) -> Res<Vec<IssueSummaryView>> {
-    state.engine().require_bundled_plugin(issues::PLUGIN_ID)?;
-    let list =
-        tauri::async_runtime::spawn_blocking(move || issues::list(&PathBuf::from(repo), &search, mine)).await??;
-    Ok(list.into_iter().map(Into::into).collect())
+pub async fn github_issues(app: AppHandle, repo: String, search: String, mine: bool) -> Res<Vec<IssueSummaryView>> {
+    // The plugin offering task sources answers (it runs gh, which goes to the network).
+    blocking(app, move |state| {
+        let host = plugin_host(state)?;
+        let args = vec![repo, search, mine.to_string()];
+        let answer = host.task_source(task_source::LIST, args).map_err(|e| e.into_user_error())?;
+        let list: Vec<SourceItem> = serde_json::from_value(answer)?;
+        Ok(list.into_iter().map(Into::into).collect())
+    })
+    .await
 }
 
 /// 读一个 issue（编号、`#123` 或链接），拼好需求。
 #[tauri::command]
-pub async fn github_issue(state: State<'_, AppState>, repo: String, issue: String) -> Res<IssueDraftView> {
-    state.engine().require_bundled_plugin(issues::PLUGIN_ID)?;
-    let issue = tauri::async_runtime::spawn_blocking(move || issues::fetch(&PathBuf::from(repo), &issue)).await??;
-    Ok(issue.into())
+pub async fn github_issue(app: AppHandle, repo: String, issue: String) -> Res<IssueDraftView> {
+    blocking(app, move |state| {
+        let host = plugin_host(state)?;
+        let answer =
+            host.task_source(task_source::FETCH, vec![repo, issue, String::new()]).map_err(|e| e.into_user_error())?;
+        let draft: SourceDraft = serde_json::from_value(answer)?;
+        Ok(draft.into())
+    })
+    .await
 }
 
 /// 任务第 `after` 条之后的事件（`after` 为 0 时是全部）。新事件通过 `task-events` 推送。

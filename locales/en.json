@@ -1416,6 +1416,7 @@
   "plugin.cancelled": "Nothing changed.",
   "error.pluginNeedsNode": "The plugin {plugin} runs on Node.js, which is not ready yet. See Settings → Plugins.",
   "error.pluginChanged": "The plugin {plugin} changed what it asks for while you were looking. Review it and turn it on again.",
+  "error.noTaskSource": "No plugin that creates tasks from issues is on. Turn one on in Settings → Plugins.",
   "plugin.node.unsupported": "Duolo cannot download Node.js for this system. Install Node.js 20 or newer yourself, then restart Duolo.",
   "plugin.node.downloadFailed": "Could not download Node.js: {detail}. Check your network and try again.",
   "plugin.node.checksum": "The downloaded Node.js was not the expected file, so it was not used. Try again.",

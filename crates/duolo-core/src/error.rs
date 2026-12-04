@@ -85,6 +85,14 @@ pub enum UserError {
     NotAutomationRun,
     #[error("the dispatch bot proposes automations in a plan")]
     BotProposesAutomations,
+    #[error("no action named \"{kind}\"")]
+    UnknownAction { kind: String },
+    #[error("action \"{kind}\" has invalid params: {detail}")]
+    ActionInvalid { kind: String, detail: String },
+    #[error("action \"{kind}\" needs the user's approval")]
+    ActionNeedsApproval { kind: String },
+    #[error("the task's agent is still working")]
+    TaskBusy,
     #[error("\"{expr}\" is not a valid schedule")]
     InvalidSchedule { expr: String },
     #[error("no agent named \"{kind}\" in config")]
@@ -225,6 +233,10 @@ impl UserError {
             Self::AutomationNotFound => "automationNotFound",
             Self::NotAutomationRun => "notAutomationRun",
             Self::BotProposesAutomations => "botProposesAutomations",
+            Self::UnknownAction { .. } => "unknownAction",
+            Self::ActionInvalid { .. } => "actionInvalid",
+            Self::ActionNeedsApproval { .. } => "actionNeedsApproval",
+            Self::TaskBusy => "taskBusy",
             Self::InvalidSchedule { .. } => "invalidSchedule",
             Self::UnknownAgent { .. } => "unknownAgent",
             Self::PathExists { .. } => "pathExists",
@@ -300,8 +312,12 @@ impl UserError {
             Self::PlanNotFound { plan } | Self::PlanDecided { plan } => {
                 params.insert("plan", plan.to_string());
             }
-            Self::UnknownAgent { kind } => {
+            Self::UnknownAgent { kind } | Self::UnknownAction { kind } | Self::ActionNeedsApproval { kind } => {
                 params.insert("kind", kind.clone());
+            }
+            Self::ActionInvalid { kind, detail } => {
+                params.insert("kind", kind.clone());
+                params.insert("detail", detail.clone());
             }
             Self::PathExists { path }
             | Self::NestedRepo { path }
@@ -420,6 +436,10 @@ mod tests {
             UserError::AutomationNotFound,
             UserError::NotAutomationRun,
             UserError::BotProposesAutomations,
+            UserError::UnknownAction { kind: "k".into() },
+            UserError::ActionInvalid { kind: "k".into(), detail: "d".into() },
+            UserError::ActionNeedsApproval { kind: "k".into() },
+            UserError::TaskBusy,
             UserError::InvalidSchedule { expr: "e".into() },
             UserError::UnknownAgent { kind: "k".into() },
             UserError::PathExists { path: "/x".into() },

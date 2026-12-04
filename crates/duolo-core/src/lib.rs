@@ -23,7 +23,10 @@ pub mod wire;
 
 pub use account::Account;
 pub use config::{AgentOverride, Config, VoiceConfig};
-pub use dispatch::{Plan, PlanAutomation, PlanId, PlanItem, PlanStatus};
+pub use dispatch::{
+    ActionOutcome, ActionStatus, PatrolReport, PatrolState, Plan, PlanAction, PlanAutomation, PlanId, PlanItem,
+    PlanStatus, Risk,
+};
 pub use error::UserError;
 pub use event::{screen_key, Command, CommandResult, EventKind, PromptTransform, Speaker, TaskEvent};
 pub use i18n::{t, tf};

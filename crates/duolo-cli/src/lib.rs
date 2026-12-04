@@ -3,6 +3,7 @@
 //! 独立的 `duolo` 程序和桌面应用共用这些命令：桌面应用启动 Agent 时，把一个叫 `duolo` 的小脚本放进它的 PATH，
 //! 脚本带上 [`CLI_ARG`] 运行桌面应用自己，Agent 不用另外装命令行就能建定时任务、开新任务。
 
+mod bot;
 mod plugin;
 mod status;
 mod theme;
@@ -115,6 +116,10 @@ enum Cmd {
     },
     #[command(subcommand, disable_help_subcommand = true, disable_help_flag = true)]
     Plan(PlanCmd),
+    #[command(subcommand, disable_help_subcommand = true, disable_help_flag = true)]
+    Action(bot::ActionCmd),
+    #[command(subcommand, disable_help_subcommand = true, disable_help_flag = true)]
+    Patrol(bot::PatrolCmd),
     Diff {
         task: Option<u64>,
         #[arg(long)]
@@ -407,6 +412,8 @@ fn localized_command() -> clap::Command {
                 })
                 .mut_subcommand("ls", |c| c.about(t("cli.help.planLs")))
         })
+        .mut_subcommand("action", bot::action_help)
+        .mut_subcommand("patrol", bot::patrol_help)
         .mut_subcommand("diff", |c| {
             c.about(t("cli.help.diff"))
                 .mut_arg("task", |a| a.help(t("cli.help.taskOrHere")))
@@ -509,7 +516,7 @@ fn known_project(engine: &Engine, id: String) -> Result<ProjectId> {
 
 /// 命令是在哪个任务里运行的：Agent 启动时带着 `DUOLO_TASK_ID`；没有的话看当前目录在哪个任务的工作目录里
 /// （直接在项目文件夹里运行的任务不算：同一个文件夹里可能有好几个）。
-fn current_task(engine: &Engine, cwd: &Path) -> Option<TaskId> {
+pub(crate) fn current_task(engine: &Engine, cwd: &Path) -> Option<TaskId> {
     let state = engine.state();
     std::env::var("DUOLO_TASK_ID")
         .ok()
@@ -612,7 +619,7 @@ fn engine_with_hooks(paths: Paths) -> Result<Engine> {
 }
 
 /// 打开引擎，启动时发现的问题写到 stderr。
-fn open_engine(paths: Paths) -> Result<Engine> {
+pub(crate) fn open_engine(paths: Paths) -> Result<Engine> {
     let mut engine = engine_with_plugins(paths)?;
     for notice in engine.take_notices() {
         eprintln!("duolo: {}", notice.localized());
@@ -819,6 +826,13 @@ fn run(cli: Cli) -> Result<()> {
             if engine.is_bot(id) {
                 bail!(UserError::BotTask);
             }
+            // bot 归档任务和 task.archive 动作一样，按设置要不要批准；做了的记在对话里。
+            if current_task(&engine, &cwd).is_some_and(|t| engine.is_bot(t)) {
+                let params = serde_json::json!({ "task": task });
+                let note = duolo_engine::actions::run_direct(&Mutex::new(engine), "task.archive", params, None, true)?;
+                println!("{note}");
+                return Ok(());
+            }
             let title = engine.state().task(id).ok_or(UserError::TaskNotFound)?.title.clone();
             let closed = duolo_engine::ops::close_task(&Mutex::new(engine), id)?;
             println!("{}", tf("cli.taskClosed", &[("id", &id), ("title", &title)]));
@@ -940,6 +954,8 @@ fn run(cli: Cli) -> Result<()> {
         Some(Cmd::Tool(cmd)) => tool::run(cmd),
         Some(Cmd::Doctor) => doctor(&paths),
         Some(Cmd::Automation(cmd)) => automation(paths, &cwd, cmd),
+        Some(Cmd::Action(cmd)) => bot::action(open_engine(paths)?, &cwd, cmd),
+        Some(Cmd::Patrol(cmd)) => bot::patrol(paths, cmd),
         Some(Cmd::Plugin(cmd)) => plugin::run(&paths, &cwd, cmd),
         Some(Cmd::Theme(cmd)) => theme::run(&paths, &cwd, cmd),
     }

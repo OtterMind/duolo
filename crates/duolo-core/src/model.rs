@@ -722,6 +722,9 @@ pub struct State {
     /// 上次把定时任务的结果汇总给 bot 的时间（Unix 秒，见 `duolo_engine::automation`）。
     #[serde(default)]
     pub automation_digest_at: Option<u64>,
+    /// 巡检的结果（见 `duolo_engine::patrol`）。
+    #[serde(default)]
+    pub patrol: crate::dispatch::PatrolState,
 }
 
 impl Default for State {
@@ -738,6 +741,7 @@ impl Default for State {
             plans: Vec::new(),
             next_plan_id: Self::first_task_id(),
             automation_digest_at: None,
+            patrol: Default::default(),
         }
     }
 }

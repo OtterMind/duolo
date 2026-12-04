@@ -848,11 +848,62 @@ pub fn open_bot(state: State<'_, AppState>) -> Res<u64> {
     Ok(state.engine().open_bot()?.0)
 }
 
-/// 批准 bot 的方案：建任务、启动 Agent（建 worktree 要几秒，不拿着锁），返回建好的任务。
+/// 批准 bot 的方案：建任务、启动 Agent、做动作（建 worktree、清理要几秒，不拿着锁），返回建好的任务。
+/// `items` 是勾上的项（从 1 数），不传是全部。
 #[tauri::command]
-pub async fn approve_plan(app: AppHandle, plan: u64) -> Res<Vec<u64>> {
-    let tasks = blocking(app, move |state| duolo_engine::dispatch::approve_plan(&state.engine, plan)).await?;
+pub async fn approve_plan(app: AppHandle, plan: u64, items: Option<Vec<u32>>) -> Res<Vec<u64>> {
+    let tasks =
+        blocking(app, move |state| duolo_engine::dispatch::approve_plan(&state.engine, plan, items.as_deref())).await?;
     Ok(tasks.into_iter().map(|t| t.0).collect())
+}
+
+/// Duolo Bot 的首页：能力、快捷入口、巡检。
+#[tauri::command]
+pub fn bot_home(state: State<'_, AppState>) -> duolo_engine::home::Home {
+    state.engine().bot_home()
+}
+
+/// 马上巡检一遍（统计要遍历文件，不拿着锁），返回告诉了 bot 几件事。
+#[tauri::command]
+pub async fn run_patrol(app: AppHandle) -> Res<usize> {
+    blocking(app, |state| Ok(duolo_engine::patrol::run_now(&state.engine))).await
+}
+
+/// 开关一个巡检；也算回答了首页"要不要开巡检"。
+#[tauri::command]
+pub fn set_patrol_enabled(state: State<'_, AppState>, id: String, on: bool) -> Res<()> {
+    let path = state.engine().paths().settings_file();
+    Ok(Settings::update(&path, |s| {
+        s.patrols.insert(id, on);
+        s.patrols_asked = Some(true);
+    })?)
+}
+
+/// 首页"要不要开巡检"：`on` 时开着全部（默认就开着），否则全部关掉；之后不再问。
+#[tauri::command]
+pub fn answer_patrols(state: State<'_, AppState>, on: bool) -> Res<()> {
+    let path = state.engine().paths().settings_file();
+    Ok(Settings::update(&path, |s| {
+        for p in duolo_engine::patrol::patrols() {
+            s.patrols.insert(p.id().to_string(), on);
+        }
+        s.patrols_asked = Some(true);
+    })?)
+}
+
+/// 每个风险等级 bot 做之前要不要你批准（设置 → Duolo Bot）。
+#[tauri::command]
+pub fn bot_approval(state: State<'_, AppState>) -> std::collections::BTreeMap<duolo_core::Risk, bool> {
+    let settings = Settings::load(&state.engine().paths().settings_file()).unwrap_or_default();
+    duolo_core::Risk::ALL.into_iter().map(|risk| (risk, settings.needs_approval(risk))).collect()
+}
+
+#[tauri::command]
+pub fn set_bot_approval(state: State<'_, AppState>, risk: duolo_core::Risk, on: bool) -> Res<()> {
+    let path = state.engine().paths().settings_file();
+    Ok(Settings::update(&path, |s| {
+        s.bot_approval.insert(risk, on);
+    })?)
 }
 
 #[tauri::command]

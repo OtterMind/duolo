@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 use duolo_core::text::truncate_chars;
 use duolo_core::wire::{
     AgentOption, AutomationOverview, AutomationRunOverview, DiffOverview, FindingOverview, Notice, Overview,
-    PlanAutomationOverview, PlanItemOverview, PlanOverview, ProjectOverview, PromptOverview, ReviewOverview,
-    TaskOverview, TaskState, VoiceOverview,
+    PlanActionOverview, PlanAutomationOverview, PlanItemOverview, PlanOverview, ProjectOverview, PromptOverview,
+    ReviewOverview, TaskOverview, TaskState, VoiceOverview,
 };
 use duolo_core::{AgentKind, AgentRole, Command, CommandResult, RunOutcome, RunTrigger, TaskEvent, TaskId};
 use duolo_engine::Engine;
@@ -279,6 +279,7 @@ impl AppHost {
                                 created: i.created.map(TaskId),
                                 prompt: proposed.then(|| truncate_chars(&i.prompt, PLAN_PROMPT_CHARS)),
                                 review_note: i.review_note.clone().filter(|_| proposed),
+                                skipped: i.skipped,
                             })
                             .collect(),
                         automations: p
@@ -293,8 +294,27 @@ impl AppHost {
                                 next_runs: a.next_runs.iter().map(|s| s * 1000).collect(),
                                 prompt: proposed.then(|| truncate_chars(&a.prompt, PLAN_PROMPT_CHARS)),
                                 created: a.created,
+                                skipped: a.skipped,
                             })
                             .collect(),
+                        actions: p
+                            .actions
+                            .iter()
+                            .map(|a| PlanActionOverview {
+                                kind: a.kind.clone(),
+                                title: a.title.clone(),
+                                detail: a.detail.clone(),
+                                task: a.task.map(TaskId),
+                                risk: a.risk.map(|r| r.name().to_string()),
+                                reason: a.reason.clone(),
+                                status: a
+                                    .status
+                                    .and_then(|s| serde_json::to_value(s).ok())
+                                    .and_then(|v| v.as_str().map(String::from)),
+                                note: a.note.clone(),
+                            })
+                            .collect(),
+                        direct: p.direct,
                         agreement: p.agreement.clone(),
                         conflicts: p.conflicts.clone(),
                         status: serde_json::to_value(p.status)

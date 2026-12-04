@@ -8,7 +8,7 @@ use anyhow::{Context, Result};
 use duolo_core::UserError;
 
 mod include;
-pub use include::{copy_ignored, ignored_to_copy, INCLUDE_FILE};
+pub use include::{build_dirs, copy_ignored, ignored_to_copy, INCLUDE_FILE};
 mod changes;
 mod github;
 mod merge;
@@ -746,6 +746,24 @@ pub fn base_ref(worktree: &Path, base: &str) -> String {
         .unwrap_or_else(|| base.to_string())
 }
 
+/// 分支上还没进 `base` 的提交有几个，和没提交的文件有几个（改了的、新加的，不算被忽略的）。
+/// 两个都是 0 时归档不会丢任何东西。
+pub fn unmerged(worktree: &Path, base: &str) -> Result<(u32, u32)> {
+    let range = format!("{}..HEAD", base_ref(worktree, base));
+    let commits = git(worktree, &["rev-list", "--count", &range])?.parse().unwrap_or(0);
+    let status = git_raw(worktree, &["status", "--porcelain", "-z"], &[])?;
+    let mut entries = status.split('\0').filter(|e| !e.is_empty());
+    let mut files = 0;
+    while let Some(entry) = entries.next() {
+        files += 1;
+        // 改名、复制的后面跟着原来的路径，不另算一个。
+        if entry.starts_with('R') || entry.starts_with('C') {
+            entries.next();
+        }
+    }
+    Ok((commits, files))
+}
+
 /// 任务相对 `base` 的改动统计，包括没提交的修改和还没加进 git 的新文件。和改动列表
 /// （[`changed_files`]）同一个算法：相对同一个提交、比到 worktree 现在的样子、认得出改名，两处的数一样。
 pub fn diff_stat(worktree: &Path, base: &str) -> Result<DiffStat> {
@@ -778,6 +796,26 @@ fn parse_shortstat(text: &str) -> DiffStat {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 没进基准分支的提交、没提交的文件（改名只算一个），都没有时是 (0, 0)。
+    #[test]
+    fn unmerged_counts_commits_and_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("shop");
+        std::fs::create_dir(&repo).unwrap();
+        std::fs::write(repo.join("a.txt"), "a\n").unwrap();
+        init_repo(&repo).unwrap();
+        let base = current_branch(&repo).unwrap();
+        let wt = dir.path().join("wt");
+        add_worktree(&repo, &wt, "feat", &base).unwrap();
+        assert_eq!(unmerged(&wt, &base).unwrap(), (0, 0));
+        std::fs::write(wt.join("b.txt"), "b\n").unwrap();
+        git(&wt, &["add", "b.txt"]).unwrap();
+        git(&wt, &["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "b"]).unwrap();
+        git(&wt, &["mv", "a.txt", "c.txt"]).unwrap();
+        std::fs::write(wt.join("d.txt"), "d\n").unwrap();
+        assert_eq!(unmerged(&wt, &base).unwrap(), (1, 2));
+    }
 
     #[test]
     fn clone_progress_lines() {

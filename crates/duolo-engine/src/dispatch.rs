@@ -19,8 +19,8 @@ use anyhow::Result;
 use duolo_core::text::truncate_chars;
 
 use duolo_core::{
-    t, tf, AgentRole, AutomationId, Plan, PlanAutomation, PlanId, PlanItem, PlanStatus, ProjectId, Surface, TaskId,
-    UserError,
+    t, tf, ActionOutcome, ActionStatus, AgentRole, AutomationId, Plan, PlanAction, PlanAutomation, PlanId, PlanItem,
+    PlanStatus, ProjectId, Surface, TaskId, UserError,
 };
 use serde::Deserialize;
 
@@ -44,6 +44,9 @@ pub struct PlanDraft {
     /// 新建、删除的定时任务。
     #[serde(default)]
     pub automations: Vec<PlanAutomation>,
+    /// 通用的动作（见 `crate::actions`）。
+    #[serde(default)]
+    pub actions: Vec<PlanAction>,
     #[serde(default)]
     pub agreement: Option<String>,
     #[serde(default)]
@@ -91,7 +94,7 @@ impl Engine {
         self.open_bot_in(&duolo_core::process::projects_dir())
     }
 
-    fn open_bot_in(&mut self, parent: &Path) -> Result<TaskId> {
+    pub(crate) fn open_bot_in(&mut self, parent: &Path) -> Result<TaskId> {
         self.require_dispatch()?;
         if let Some(task) = self.state().bot_task() {
             return Ok(task.id);
@@ -135,7 +138,7 @@ impl Engine {
     /// 记下 bot 提的方案，等你批准。检查每一项：接着做的任务要在，新建的要有项目，Agent 要认识。
     pub fn propose_plan(&mut self, draft: PlanDraft) -> Result<PlanId> {
         self.require_dispatch()?;
-        if draft.items.is_empty() && draft.automations.is_empty() {
+        if draft.items.is_empty() && draft.automations.is_empty() && draft.actions.is_empty() {
             return Err(UserError::PlanItemIncomplete { item: 1 }.into());
         }
         // 定时任务接着任务往后编号，报错时说的第几项和界面上一致。
@@ -183,6 +186,14 @@ impl Engine {
                 self.available_agent(kind)?;
             }
         }
+        // 动作排在任务、定时任务后面；种类要认识，参数由那种动作自己检查。
+        for (n, action) in draft.actions.iter().enumerate() {
+            let n = (draft.items.len() + draft.automations.len() + n) as u32 + 1;
+            if action.kind.trim().is_empty() {
+                return Err(UserError::PlanItemIncomplete { item: n }.into());
+            }
+            self.action(&action.kind)?.check(self, &action.params)?;
+        }
         if let Some(old) = draft.replaces {
             match self.state().plan(old) {
                 None => return Err(UserError::PlanNotFound { plan: old }.into()),
@@ -203,8 +214,14 @@ impl Engine {
                 id,
                 title: draft.title.trim().to_string(),
                 created_at: now_millis(),
-                items: draft.items.into_iter().map(|item| PlanItem { created: None, ..item }).collect(),
-                automations: draft.automations.into_iter().map(|a| PlanAutomation { created: None, ..a }).collect(),
+                items: draft.items.into_iter().map(|item| PlanItem { created: None, skipped: false, ..item }).collect(),
+                automations: draft
+                    .automations
+                    .into_iter()
+                    .map(|a| PlanAutomation { created: None, skipped: false, ..a })
+                    .collect(),
+                actions: draft.actions.into_iter().map(|a| PlanAction { outcome: None, ..a }).collect(),
+                direct: false,
                 agreement: draft.agreement.filter(|a| !a.trim().is_empty()),
                 conflicts: draft.conflicts,
                 status: PlanStatus::Proposed,
@@ -216,13 +233,14 @@ impl Engine {
 
     /// 不要这份方案了，告诉 bot。
     pub fn discard_plan(&mut self, id: PlanId) -> Result<()> {
-        self.decide_plan(id, PlanStatus::Discarded)?;
+        self.decide_plan(id, PlanStatus::Discarded, None)?;
         self.tell_bot(&tf("bot.planDiscarded", &[("plan", &id)]));
         Ok(())
     }
 
     /// 把方案记成已批准或已取消；已经定过的报错（两个设备同时点了批准，只算一次）。
-    fn decide_plan(&mut self, id: PlanId, status: PlanStatus) -> Result<Plan> {
+    /// 批准时 `selected` 是勾上的项（从 1 数，按任务、定时任务、动作的顺序），没勾的记为跳过；None 是全部。
+    fn decide_plan(&mut self, id: PlanId, status: PlanStatus, selected: Option<&[u32]>) -> Result<Plan> {
         self.require_dispatch()?;
         let disabled: std::collections::HashMap<_, _> = self
             .agents()
@@ -238,11 +256,15 @@ impl Engine {
                 return Err(UserError::PlanDecided { plan: id }.into());
             }
             if status == PlanStatus::Approved {
+                if let Some(selected) = selected {
+                    skip_unselected(plan, selected);
+                }
                 let choices = plan
                     .items
                     .iter()
+                    .filter(|item| !item.skipped)
                     .flat_map(|item| item.writer.iter().chain(&item.reviewer))
-                    .chain(plan.automations.iter().filter_map(|a| a.agent.as_ref()));
+                    .chain(plan.automations.iter().filter(|a| !a.skipped).filter_map(|a| a.agent.as_ref()));
                 if let Some(package) = choices.filter_map(|kind| disabled.get(kind)).next() {
                     return Err(UserError::PluginUnavailable { plugin: (*package).into() }.into());
                 }
@@ -399,16 +421,41 @@ pub(crate) fn prompt_text(digest: &crate::live::Digest) -> String {
     text
 }
 
-/// 批准方案：逐项新建任务（或者把需求发给已有的任务）、启动写代码的 Agent，再告诉 bot 建好了哪些。
-/// 建 worktree 要几秒，不拿着锁做。有一项建不了就停下，已经建好的照旧，bot 会被告知哪项没建成。
-pub fn approve_plan(engine: &Mutex<Engine>, id: PlanId) -> Result<Vec<TaskId>> {
-    let plan = lock(engine).decide_plan(id, PlanStatus::Approved)?;
+/// 没勾上的项记为跳过（编号从 1 数，按任务、定时任务、动作的顺序）。
+fn skip_unselected(plan: &mut Plan, selected: &[u32]) {
+    let mut n = 0;
+    let mut chosen = || {
+        n += 1;
+        selected.contains(&n)
+    };
+    for item in &mut plan.items {
+        item.skipped = !chosen();
+    }
+    for automation in &mut plan.automations {
+        automation.skipped = !chosen();
+    }
+    for action in &mut plan.actions {
+        if !chosen() {
+            action.outcome =
+                Some(ActionOutcome { status: ActionStatus::Skipped, note: String::new(), at: now_millis() });
+        }
+    }
+}
+
+/// 批准方案：逐项新建任务（或者把需求发给已有的任务）、启动写代码的 Agent，再做定时任务和动作，最后告诉 bot
+/// 做了哪些。`selected` 见 [`Engine::decide_plan`]。建 worktree、执行动作要几秒，不拿着锁做。
+/// 一项没做成不影响别的项（它们本来就互不依赖）；只有定时任务要等任务都建好才动。返回建好的任务，
+/// 有没做成的项时返回第一个错误，做成了的照旧。
+pub fn approve_plan(engine: &Mutex<Engine>, id: PlanId, selected: Option<&[u32]>) -> Result<Vec<TaskId>> {
+    let plan = lock(engine).decide_plan(id, PlanStatus::Approved, selected)?;
     let mut created = Vec::new();
-    let mut failure = None;
-    for (n, item) in plan.items.iter().enumerate() {
+    let mut lines = Vec::new();
+    let mut failures = Vec::new();
+    for (n, item) in plan.items.iter().enumerate().filter(|(_, item)| !item.skipped) {
         match start_item(engine, id, item) {
             Ok(task) => {
                 created.push(task);
+                lines.push(tf("bot.planTask", &[("id", &task), ("title", &item.title)]));
                 lock(engine).update(|state| {
                     if let Some(item) = state.plan_mut(id).and_then(|p| p.items.get_mut(n)) {
                         item.created = Some(task);
@@ -416,38 +463,49 @@ pub fn approve_plan(engine: &Mutex<Engine>, id: PlanId) -> Result<Vec<TaskId>> {
                     Ok(())
                 })?;
             }
-            Err(err) => {
-                failure = Some((n + 1, err));
-                break;
-            }
+            Err(err) => failures.push((n + 1, err)),
         }
     }
-    let mut engine = lock(engine);
-    let mut list: Vec<String> = plan
-        .items
-        .iter()
-        .zip(&created)
-        .map(|(item, task)| tf("bot.planTask", &[("id", task), ("title", &item.title)]))
-        .collect();
     // 定时任务只改状态，很快，任务都建好了才做（有任务没建成就不动定时任务）。
-    if failure.is_none() {
-        for (n, automation) in plan.automations.iter().enumerate() {
+    if failures.is_empty() {
+        let mut engine = lock(engine);
+        for (n, automation) in plan.automations.iter().enumerate().filter(|(_, a)| !a.skipped) {
             match apply_automation(&mut engine, id, n, automation) {
-                Ok(line) => list.push(line),
-                Err(err) => {
-                    failure = Some((plan.items.len() + n + 1, err));
-                    break;
-                }
+                Ok(line) => lines.push(line),
+                Err(err) => failures.push((plan.items.len() + n + 1, err)),
             }
         }
     }
-    let mut note = tf("bot.planApproved", &[("plan", &id), ("tasks", &list.join("\n"))]);
-    if let Some((n, err)) = &failure {
-        note.push_str("\n\n");
-        note.push_str(&tf("bot.planItemFailed", &[("item", n), ("error", &format!("{err:#}"))]));
+    let first_action = plan.items.len() + plan.automations.len();
+    for (n, action) in plan.actions.iter().enumerate().filter(|(_, a)| a.outcome.is_none()) {
+        let outcome = crate::actions::perform(engine, action);
+        match outcome.status {
+            ActionStatus::Failed => {
+                failures.push((first_action + n + 1, anyhow::anyhow!(outcome.note.clone())));
+            }
+            _ => lines.push(outcome.note.clone()),
+        }
+        lock(engine).update(|state| {
+            if let Some(a) = state.plan_mut(id).and_then(|p| p.actions.get_mut(n)) {
+                a.outcome = Some(outcome);
+            }
+            Ok(())
+        })?;
     }
-    engine.tell_bot(&note);
-    match failure {
+    let skipped = plan.items.iter().filter(|i| i.skipped).count()
+        + plan.automations.iter().filter(|a| a.skipped).count()
+        + plan.actions.iter().filter(|a| a.outcome.as_ref().is_some_and(|o| o.status == ActionStatus::Skipped)).count();
+    let mut note = tf("bot.planApproved", &[("plan", &id), ("tasks", &lines.join("\n"))]);
+    if skipped > 0 {
+        note.push('\n');
+        note.push_str(&tf("bot.planSkipped", &[("count", &skipped)]));
+    }
+    for (n, err) in &failures {
+        note.push_str("\n\n");
+        note.push_str(&tf("bot.planItemFailed", &[("item", n), ("error", &duolo_core::error::describe(err))]));
+    }
+    lock(engine).tell_bot(&note);
+    match failures.into_iter().next() {
         Some((_, err)) => Err(err),
         None => Ok(created),
     }
@@ -522,7 +580,29 @@ fn start_item(engine: &Mutex<Engine>, plan: PlanId, item: &PlanItem) -> Result<T
 }
 
 /// 给 bot 的职责说明，加在 Duolo 给每个写代码的 Agent 的说明后面。`language` 是界面语言的英文名。
-pub(crate) fn bot_instructions(language: &str) -> String {
+/// 动作的说明从动作清单来，加一种动作不用改这里。
+pub(crate) fn bot_instructions(engine: &Engine, language: &str) -> String {
+    let actions = format!(
+        "- Besides tasks and automations, a plan can hold actions: \"actions\": [{{\"kind\": \"...\", \"params\": \
+{{...}}, \"reason\": \"why, in a few words\"}}] (\"items\" may then be empty). The available actions:\n{}\n\
+  Each action has a risk level (read, reversible, hard, external) and the user decides which levels need their \
+approval. `duolo action ls` lists the actions and whether each needs approval right now. Run one that does not with \
+`duolo action run <kind> '<params JSON>' --reason \"why\"` and then tell the user what you did; Duolo refuses the \
+ones that need approval, so put those in a plan. The user may untick items of a plan before approving it; you are \
+told what was done, skipped or failed.\n",
+        crate::actions::guide(engine)
+    );
+    let patrols =
+        "- Duolo runs daily checks on its own (patrols) and messages you only when something is worth handling. \
+For worktrees that take disk space: go oldest first; clean the build output of tasks idle for long (worktree.clean); \
+suggest archiving (task.archive) the ones with nothing unmerged or clearly abandoned; leave tasks the user is still \
+using alone; give sizes so the user sees what it frees. `duolo patrol run` checks again now and prints the result.\n\
+- Plugins extend Duolo (`duolo plugin ls` lists the installed ones). When the user wants Duolo to do something it \
+cannot yet, or asks to build a plugin: ask what it should do, then create it in a folder under \
+~/DuoloProjects/Plugins with `duolo plugin new <publisher.name> [--template data|program]`, make the folder a git \
+repository, add it with `duolo add <folder>`, and propose a plan with one task there. Its prompt says what to build, \
+to follow the generated README and duolo-plugin.toml, to pass `duolo plugin check <folder>` and to load it with \
+`duolo plugin dev <folder>` so the user can try it.\n";
     let schedules = "- Automations run a prompt on a schedule (5-field cron, the computer's local time), each time in a new task of a \
 project, or sent into one existing task. `duolo automation ls` lists them; `duolo automation show <id> --json` \
 shows one with its recent runs and their results. Pause, resume, run now and edit directly: `duolo automation \
@@ -570,9 +650,9 @@ the user's decisions.\n\
 when the user asks.\n\
 - Changing a task: `duolo rename <task> \"title\"` renames it, `duolo switch <task> --writer <agent>` hands it to \
 another writing agent.\n\
-- `duolo close <task>` archives a task; uncommitted changes are saved to its branch. Suggest archiving tasks that \
-are merged or abandoned, and close them only after the user agrees.\n\
-{schedules}- Be brief. Report progress per request in a few lines, and say clearly what needs the user's decision.\n\
+- Archiving a task is the task.archive action below (`duolo close <task>` is the same and follows the same \
+approval rule). Suggest it for tasks that are merged or abandoned.\n\
+{schedules}{actions}{patrols}- Be brief. Report progress per request in a few lines, and say clearly what needs the user's decision.\n\
 Always reply in {language}, even when what tasks tell you is in another language."
     )
 }
@@ -767,7 +847,7 @@ mod tests {
         assert!(engine.state().automations.is_empty(), "批准前不建");
 
         let engine = Mutex::new(engine);
-        assert!(approve_plan(&engine, id).unwrap().is_empty(), "没有任务要建");
+        assert!(approve_plan(&engine, id, None).unwrap().is_empty(), "没有任务要建");
         let created = {
             let engine = lock(&engine);
             let automation = engine.state().automations.first().unwrap();
@@ -782,7 +862,7 @@ mod tests {
             ..PlanDraft::default()
         };
         let id = lock(&engine).propose_plan(remove).unwrap();
-        approve_plan(&engine, id).unwrap();
+        approve_plan(&engine, id, None).unwrap();
         let mut engine = lock(&engine);
         assert!(engine.state().automations.is_empty());
         let gone = PlanDraft {
@@ -794,6 +874,47 @@ mod tests {
             engine.propose_plan(gone).unwrap_err().downcast_ref::<UserError>(),
             Some(&UserError::AutomationNotFound)
         );
+        engine.shutdown();
+    }
+
+    #[test]
+    fn unticked_items_are_skipped_and_actions_run_on_their_own() {
+        let (dir, mut engine, project) = engine_with_repo();
+        let bot = engine.open_bot_in(dir.path()).unwrap();
+        engine
+            .update(|state| {
+                state.task_mut(bot).unwrap().agents[0].surface = Surface::Terminal;
+                Ok(())
+            })
+            .unwrap();
+        let old = engine.create_task(&project, "Old").unwrap();
+        let action = |kind: &str, task: u64| -> PlanAction {
+            serde_json::from_value(serde_json::json!({"kind": kind, "params": {"task": task}, "reason": "idle"}))
+                .unwrap()
+        };
+        let unknown =
+            PlanDraft { title: "Tidy".into(), actions: vec![action("disk.format", old.0)], ..PlanDraft::default() };
+        let err = engine.propose_plan(unknown).unwrap_err();
+        assert_eq!(err.downcast_ref::<UserError>().map(UserError::code), Some("unknownAction"));
+        let draft = PlanDraft {
+            title: "Tidy".into(),
+            items: vec![item("API", &project)],
+            actions: vec![action("worktree.clean", old.0), action("task.archive", old.0)],
+            ..PlanDraft::default()
+        };
+        let id = engine.propose_plan(draft).unwrap();
+        let engine = Mutex::new(engine);
+        // 只勾第 2 项（清理）：任务和归档都跳过。
+        assert!(approve_plan(&engine, id, Some(&[2])).unwrap().is_empty());
+        let mut engine = lock(&engine);
+        let plan = engine.state().plan(id).unwrap().clone();
+        assert!(plan.items[0].skipped && plan.items[0].created.is_none());
+        let status = |n: usize| plan.actions[n].outcome.as_ref().map(|o| o.status);
+        assert_eq!((status(0), status(1)), (Some(ActionStatus::Done), Some(ActionStatus::Skipped)));
+        assert!(engine.state().task(old).is_some(), "没勾的归档没做");
+        let bot_key = engine.writer_key(bot).unwrap();
+        let told = engine.live.pending.get(&bot_key).cloned().unwrap_or_default();
+        assert!(told.iter().any(|m| m.contains(&format!("#{old}"))), "{told:?}");
         engine.shutdown();
     }
 
@@ -815,7 +936,7 @@ mod tests {
             ..PlanDraft::default()
         };
         let id = lock(&engine).propose_plan(draft).unwrap();
-        let tasks = approve_plan(&engine, id).unwrap();
+        let tasks = approve_plan(&engine, id, None).unwrap();
         assert_eq!(tasks.len(), 2);
         let mut engine = lock(&engine);
         let state = engine.state();

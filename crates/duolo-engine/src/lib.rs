@@ -4,6 +4,7 @@
 //! 这里的公开方法就是守护进程对外提供的接口，终端、手机和网页客户端都通过它操作。
 
 mod accounts;
+pub mod actions;
 pub mod automation;
 pub mod changes;
 mod chat;
@@ -16,9 +17,11 @@ pub mod dispatch;
 mod engine;
 mod env;
 mod events;
+pub mod home;
 pub mod hooks;
 mod live;
 pub mod ops;
+pub mod patrol;
 mod permissions;
 mod prompt;
 mod review;

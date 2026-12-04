@@ -49,7 +49,8 @@ pub struct Stamp(SystemTime, u64);
 enum Read {
     Missing,
     Damaged,
-    Ok(State),
+    /// 装箱：状态很大，别的两种什么都不带。
+    Ok(Box<State>),
 }
 
 impl Store {
@@ -96,11 +97,11 @@ impl Store {
     pub fn load(&self) -> Result<Loaded> {
         self.remove_stale_temps();
         match self.read(&self.path)? {
-            Read::Ok(state) => Ok(Loaded { state, damaged: None, restored: false, missing: false }),
+            Read::Ok(state) => Ok(Loaded { state: *state, damaged: None, restored: false, missing: false }),
             Read::Missing => Ok(Loaded { state: State::default(), damaged: None, restored: false, missing: true }),
             Read::Damaged => {
                 let backup = match self.read(&self.sibling(".bak")) {
-                    Ok(Read::Ok(state)) => Some(state),
+                    Ok(Read::Ok(state)) => Some(*state),
                     _ => None,
                 };
                 let damaged = self.set_aside()?;
@@ -116,7 +117,7 @@ impl Store {
     /// 文件没了或损坏时返回 None，调用方接着用内存里的（损坏的文件挪到一边，不覆盖它）。
     pub fn reload(&self) -> Result<Option<State>> {
         match self.read(&self.path)? {
-            Read::Ok(state) => Ok(Some(state)),
+            Read::Ok(state) => Ok(Some(*state)),
             Read::Missing => Ok(None),
             Read::Damaged => {
                 self.set_aside()?;
@@ -128,7 +129,7 @@ impl Store {
     /// 只看一眼最新内容，不动文件，也不用加锁。读不到时返回 None。
     pub fn peek(&self) -> Option<State> {
         match self.read(&self.path) {
-            Ok(Read::Ok(state)) => Some(state),
+            Ok(Read::Ok(state)) => Some(*state),
             _ => None,
         }
     }
@@ -156,7 +157,7 @@ impl Store {
 
     fn read(&self, path: &Path) -> Result<Read> {
         match std::fs::read(path) {
-            Ok(bytes) => Ok(parse(&bytes).map_or(Read::Damaged, Read::Ok)),
+            Ok(bytes) => Ok(parse(&bytes).map_or(Read::Damaged, |state| Read::Ok(Box::new(state)))),
             Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(Read::Missing),
             Err(err) => Err(err).with_context(|| format!("cannot read {}", path.display())),
         }

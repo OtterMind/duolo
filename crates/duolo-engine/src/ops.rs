@@ -227,7 +227,9 @@ pub fn execute_from(engine: &Mutex<Engine>, origin: Option<&str>, command: Comma
         Command::SetReviewer { task, agent } => lock(engine).set_reviewer(task, AgentKind(agent)).map(|()| None),
         Command::CloseTask { task } => close_task(engine, task).map(|_| None),
         Command::OpenBot => lock(engine).open_bot().map(Some),
-        Command::ApprovePlan { plan } => crate::dispatch::approve_plan(engine, plan).map(|_| None),
+        Command::ApprovePlan { plan, items } => {
+            crate::dispatch::approve_plan(engine, plan, items.as_deref()).map(|_| None)
+        }
         Command::DiscardPlan { plan } => lock(engine).discard_plan(plan).map(|()| None),
         Command::SetAutomationEnabled { automation, enabled } => {
             lock(engine).set_automation_enabled(AutomationId(automation), enabled).map(|()| None)

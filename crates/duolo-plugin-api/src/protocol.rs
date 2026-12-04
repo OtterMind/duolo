@@ -163,6 +163,15 @@ pub mod hook {
     /// Payload [`super::AgentPromptBefore`]: may change what is sent to an agent.
     pub const AGENT_PROMPT_BEFORE: &str = "agent.prompt.before";
     pub const ALL: &[&str] = &[TASK_CREATE_BEFORE, AGENT_PROMPT_BEFORE];
+
+    /// What a plugin must be granted to take part in `hook`.
+    pub fn capability(hook: &str) -> crate::Capability {
+        if hook == AGENT_PROMPT_BEFORE {
+            crate::Capability::HooksPrompt
+        } else {
+            crate::Capability::HooksTransform
+        }
+    }
 }
 
 /// `hook/run` (host → plugin).

@@ -641,13 +641,16 @@ impl Validator<'_> {
             self.error(Code::CapabilityData, &[]);
         }
         let c = &m.contributes;
-        let needs: [(bool, &str, Capability); 3] = [
+        let hooks_need =
+            |capability: Capability| c.hooks.iter().any(|h| crate::protocol::hook::capability(&h.hook) == capability);
+        let needs: [(bool, &str, Capability); 4] = [
             (
                 c.usage_sources.iter().any(|s| matches!(s, UsageSourceSpec::Reported(_))),
                 "usage_sources",
                 Capability::UsageProvide,
             ),
-            (!c.hooks.is_empty(), "hooks", Capability::HooksTransform),
+            (hooks_need(Capability::HooksTransform), "hooks", Capability::HooksTransform),
+            (hooks_need(Capability::HooksPrompt), "hooks", Capability::HooksPrompt),
             (!c.schedules.is_empty(), "schedules", Capability::Schedule),
         ];
         for (used, what, capability) in needs {
@@ -1204,6 +1207,19 @@ execution = "data"
                 assert!(codes(&result).contains(&Code::Reserved));
             }
         }
+    }
+
+    #[test]
+    fn rewriting_messages_needs_its_own_capability() {
+        assert!(PROGRAM.contains("task.create.before") && PROGRAM.contains("hooks:transform"));
+        let prompt = PROGRAM.replace("task.create.before", "agent.prompt.before");
+        let root = plugin("acme.feishu", &prompt, &[]);
+        let checked = check(&root.path().join("acme.feishu"), true);
+        assert_eq!(codes(&checked), [Code::CapabilityMissing]);
+        assert!(checked.problems[0].message().contains("hooks:prompt"));
+        let granted = prompt.replace("\"hooks:transform\"", "\"hooks:prompt\"");
+        let root = plugin("acme.feishu", &granted, &[]);
+        assert!(codes(&check(&root.path().join("acme.feishu"), true)).is_empty());
     }
 
     #[test]

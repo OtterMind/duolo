@@ -14,7 +14,7 @@ Open the desktop app and run the plugin’s command from the command palette. Th
 
 ## Adding behavior
 
-In `duolo-plugin.toml`, declare the capabilities, activation events and contributions your program uses. For example, add `hooks:transform` and `schedule` to `capabilities` and add these entries:
+In `duolo-plugin.toml`, declare the capabilities, activation events and contributions your program uses. For example, add `hooks:transform` (for `task.create.before`), `hooks:prompt` (for `agent.prompt.before`) and `schedule` to `capabilities` and add these entries:
 
 ```toml
 [[contributes.hooks]]
@@ -41,7 +41,7 @@ export default definePlugin({
 });
 ```
 
-A transform receives the previous plugin’s result. Preserve the project, task and agent identifiers. The host allows one second per plugin and two seconds for the full chain. A timeout or invalid reply leaves the previous payload in effect. `agent.prompt.before` applies to submitted messages, including chat and phone messages. Raw PTY keystrokes and edits to unsent text bypass this hook.
+A transform receives the previous plugin’s result. Preserve the project, task and agent identifiers. The host allows one second per plugin and two seconds for the full chain. A timeout or invalid reply leaves the previous payload in effect. `agent.prompt.before` applies to submitted messages, including chat and phone messages. It needs `hooks:prompt`, a high-risk capability: like `agent:send`, it only takes effect for plugins in development (`duolo plugin dev`) for now. Rewritten text may not contain control characters other than line breaks and tabs. Raw PTY keystrokes and edits to unsent text bypass this hook.
 
 Schedules use local time. After downtime the host can fire the latest missed occurrence within 12 hours. Each schedule receives a persistent run number. Use it when making idempotent external requests.
 

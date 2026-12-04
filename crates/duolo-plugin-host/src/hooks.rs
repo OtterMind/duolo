@@ -122,6 +122,11 @@ pub fn accept(hook_name: &str, before: &Value, answer: Value) -> Result<Value, S
             if new.prompt.trim().is_empty() && !old.prompt.trim().is_empty() {
                 return Err("the request cannot become empty".into());
             }
+            plain_text(&new.prompt)?;
+            plain_text(new.title.as_deref().unwrap_or_default())?;
+            if let Some(branch) = new.branch.as_deref().filter(|b| Some(*b) != old.branch.as_deref()) {
+                branch_name(branch)?;
+            }
             Ok(serde_json::to_value(new).unwrap_or_default())
         }
         hook::AGENT_PROMPT_BEFORE => {
@@ -133,9 +138,38 @@ pub fn accept(hook_name: &str, before: &Value, answer: Value) -> Result<Value, S
             if new.text.trim().is_empty() {
                 return Err("the message cannot become empty".into());
             }
+            plain_text(&new.text)?;
             Ok(serde_json::to_value(new).unwrap_or_default())
         }
         other => Err(format!("unknown hook {other}")),
+    }
+}
+
+/// Text from a hook goes to an agent's terminal as a paste: control characters (ESC sequences that end the
+/// paste early, carriage returns, Shift+Tab, Ctrl-C) would act as key presses, answering dialogs or switching
+/// the agent's mode on the user's behalf. Only line breaks and tabs are text.
+fn plain_text(text: &str) -> Result<(), String> {
+    match text.chars().find(|c| c.is_control() && !matches!(c, '\n' | '\t')) {
+        Some(c) => Err(format!("control character U+{:04X} in the text", c as u32)),
+        None => Ok(()),
+    }
+}
+
+/// A branch name a hook chose: what `git check-ref-format --branch` would refuse is caught here, without git.
+/// (The engine still checks with git, and falls back to the user's branch if git refuses or it exists.)
+fn branch_name(name: &str) -> Result<(), String> {
+    let bad = name.is_empty()
+        || name.starts_with(['-', '/', '.'])
+        || name.ends_with(['/', '.'])
+        || name.ends_with(".lock")
+        || name.contains("..")
+        || name.contains("//")
+        || name.contains("@{")
+        || name.chars().any(|c| c.is_control() || c.is_whitespace() || "~^:?*[\\".contains(c));
+    if bad {
+        Err(format!("not a valid branch name: {name:?}"))
+    } else {
+        Ok(())
     }
 }
 
@@ -155,6 +189,23 @@ mod tests {
 
     fn names(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn text_with_control_characters_is_refused() {
+        let message = |text: &str| json!({ "task": 4, "agent": 0, "text": text });
+        let answer = |text: &str| json!({ "decision": "continue", "payload": message(text) });
+        let before = message("go");
+        assert!(accept(hook::AGENT_PROMPT_BEFORE, &before, answer("go\n\tnow")).is_ok());
+        for evil in ["go\x1b[201~\r", "go\r", "\x1b[Z", "stop\x03", "x\u{9b}201~"] {
+            assert!(accept(hook::AGENT_PROMPT_BEFORE, &before, answer(evil)).is_err(), "{evil:?}");
+        }
+        let task = |prompt: &str, branch: &str| json!({ "decision": "continue", "payload": { "project": "web", "prompt": prompt, "branch": branch } });
+        assert!(accept(hook::TASK_CREATE_BEFORE, &create("x"), task("x\x1b[2J", "fix/a")).is_err());
+        assert!(accept(hook::TASK_CREATE_BEFORE, &create("x"), task("x", "fix/login")).is_ok());
+        for bad in ["-rf", "a b", "a..b", "a~1", "a:b", "x.lock", "a/", "a\n", "a@{1}"] {
+            assert!(accept(hook::TASK_CREATE_BEFORE, &create("x"), task("x", bad)).is_err(), "{bad:?}");
+        }
     }
 
     #[test]

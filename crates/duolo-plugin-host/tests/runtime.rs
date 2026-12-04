@@ -540,7 +540,7 @@ fn hook_host(ids: &[&str], options: HostOptions) -> (tempfile::TempDir, Host) {
     let root = tempfile::tempdir().unwrap();
     let paths = Paths::at(root.path());
     for id in ids {
-        install_with(&paths, id, r#"["hooks:transform"]"#, HOOKS);
+        install_with(&paths, id, r#"["hooks:transform", "hooks:prompt"]"#, HOOKS);
     }
     let host = Host::start(paths, Arc::new(FakeDesk::default()), options);
     for id in ids {
@@ -563,10 +563,31 @@ fn hooks_run_through_the_plugins_in_order() {
     let changed = host.task_create_before(new_task("Fix login"));
     assert_eq!(changed.prompt, "Fix login [acme.one] [acme.two]");
     assert_eq!(changed.project, "web");
+    // `hooks:prompt` is high risk: installed plugins don't rewrite messages, even when granted it.
     let (message, _) = host.agent_prompt_before(AgentPromptBefore { task: TaskId(4), agent: 0, text: "go".into() });
-    assert_eq!(message.text, "go [acme.one] [acme.two]");
+    assert_eq!(message.text, "go");
     let log = host.log_tail("acme.one", 50).join("\n");
     assert!(log.contains("task.create.before: changed it"), "{log}");
+    shutdown(&host);
+}
+
+#[test]
+fn only_plugins_in_development_rewrite_messages_to_agents() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = Paths::at(root.path());
+    install_with(&paths, "acme.one", r#"["hooks:transform", "hooks:prompt"]"#, HOOKS);
+    let folder = paths.plugins().join("acme.one");
+    let dev = root.path().join("src-acme.one");
+    std::fs::rename(&folder, &dev).unwrap();
+    let dev = dev.canonicalize().unwrap();
+    duolo_plugin_host::state::set_dev(&paths.plugin_state_file(), &dev, true).unwrap();
+    let host = Host::start(paths, Arc::new(FakeDesk::default()), quick());
+    host.enable("acme.one").unwrap();
+    let plugin = info(&host, "acme.one");
+    assert_eq!((plugin.origin.as_str(), plugin.problems.len()), ("dev", 0), "{:?}", plugin.problems);
+    run(&host, "acme.one", "ping").unwrap();
+    let (message, _) = host.agent_prompt_before(AgentPromptBefore { task: TaskId(4), agent: 0, text: "go".into() });
+    assert_eq!(message.text, "go [acme.one]");
     shutdown(&host);
 }
 

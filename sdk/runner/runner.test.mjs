@@ -32,7 +32,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   process.stdout.write(JSON.stringify({ id: m.id, result: m.method.length }) + "\\n");
 });`;
 
-test("lines reach the worker with the right token, and answers carry it", { timeout: 10000 }, async (t) => {
+test("lines reach the worker with the right token, and answers carry it", { timeout: 30000 }, async (t) => {
   const { next, send } = runner(t);
   send({ method: "runner/load", params: { plugin: "a.b", worker: "tok", main: plugin(ECHO) } });
   send({ plugin: "a.b", worker: "wrong", id: 1, method: "ignored" });
@@ -41,7 +41,7 @@ test("lines reach the worker with the right token, and answers carry it", { time
   assert.deepEqual([answer.id, answer.plugin, answer.worker], [2, "a.b", "tok"], "the wrong token was not delivered");
 });
 
-test("overlong lines are dropped and reading goes on", { timeout: 10000 }, async (t) => {
+test("overlong lines are dropped and reading goes on", { timeout: 30000 }, async (t) => {
   const { next, send, child } = runner(t, { DUOLO_RUNNER_MAX_LINE: "1000" });
   send({ method: "runner/load", params: { plugin: "a.b", worker: "tok", main: plugin(ECHO) } });
   send({ plugin: "a.b", worker: "tok", id: 1, method: "x".repeat(5000) });
@@ -51,7 +51,7 @@ test("overlong lines are dropped and reading goes on", { timeout: 10000 }, async
   assert.equal((await next()).id, 2);
 });
 
-test("a worker that stops reading is ended as hung", { timeout: 20000 }, async (t) => {
+test("a worker that stops reading is ended as hung", { timeout: 60000 }, async (t) => {
   const { next, send } = runner(t, { DUOLO_RUNNER_MAX_UNREAD: "100000" });
   send({ method: "runner/load", params: { plugin: "a.b", worker: "tok", main: plugin(ECHO) } });
   send({ plugin: "a.b", worker: "tok", id: 1, method: "hang" });

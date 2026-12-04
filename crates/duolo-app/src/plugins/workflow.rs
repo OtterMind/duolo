@@ -74,7 +74,8 @@ fn transformed_first_message_reaches_an_agent_and_the_feishu_worker_observes_com
         "schema = 1\nid = \"fake\"\nname = \"Fake\"\ncommand = {:?}\n[chat]\nprotocol = \"acp\"\nargs = [\"plugins::workflow::recorded_agent\", \"--exact\", \"--nocapture\", \"--test-threads=1\"]\nenv = {{ {} = {:?} }}",
         std::env::current_exe().unwrap().display().to_string(), duolo_chat::testing::FIXTURE_ENV, fixture.display().to_string()
     )).unwrap();
-    let rules = paths.plugins().join("acme.rules");
+    // Rewriting messages (`hooks:prompt`) is high risk, so only a plugin in development gets to do it.
+    let rules = temp.path().join("acme.rules-src");
     install_sdk(&rules, &sdk);
     fs::write(
         rules.join("duolo-plugin.toml"),
@@ -83,7 +84,7 @@ id = "acme.rules"
 name = "Rules"
 version = "1.0.0"
 execution = "program"
-capabilities = ["hooks:transform", "task:read"]
+capabilities = ["hooks:transform", "hooks:prompt", "task:read"]
 [main]
 command = "node"
 args = ["main.mjs"]
@@ -127,6 +128,7 @@ definePlugin({activate(api) {
         hooks: duolo_plugin_host::hooks::Budget { per_plugin: Duration::from_secs(5), total: Duration::from_secs(8) },
         ..HostOptions::default()
     };
+    duolo_plugin_host::state::set_dev(&paths.plugin_state_file(), &rules.canonicalize().unwrap(), true).unwrap();
     let host = Host::start(paths, Arc::new(HeadlessDesk(Arc::downgrade(&engine))), options);
     host.enable("acme.rules").unwrap();
     host.enable("acme.feishu").unwrap();
@@ -152,7 +154,7 @@ definePlugin({activate(api) {
         assert!(Instant::now() < deadline, "{log:?}, {events:?}");
         std::thread::sleep(Duration::from_millis(50));
     }
-    assert_eq!(host.runner_plugins().len(), 2);
+    assert_eq!(host.runner_plugins(), ["acme.feishu"], "a plugin in development runs on its own");
     let events = engine.lock().unwrap().events_since(task, 0).unwrap();
     assert!(events.iter().any(|e| matches!(&e.kind,
         duolo_core::EventKind::Message { text, transform: Some(audit), .. }

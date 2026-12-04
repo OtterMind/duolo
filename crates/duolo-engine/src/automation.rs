@@ -212,10 +212,10 @@ fn launch_one(engine: &Mutex<Engine>, launch: &Launch) -> Result<TaskId> {
     lock(engine).require_bundled_plugin(PLUGIN_ID)?;
     let automation = &launch.automation;
     if let Some(task) = automation.task {
-        // 已有的任务启动时没带定时任务的说明，报告结果的要求跟着需求一起发过去。
-        let mut engine = lock(engine);
-        let report = report_instructions(&automation.name, engine.reply_language());
-        engine.send_message(task, &format!("{}\n\n{report}", automation.prompt))?;
+        // An existing task wasn't started with the automation's instructions, so the report request goes with
+        // the prompt. Sent like the user's own message, through the prompt hooks and without the lock.
+        let report = report_instructions(&automation.name, lock(engine).reply_language());
+        crate::ops::send_message(engine, task, &format!("{}\n\n{report}", automation.prompt))?;
         return Ok(task);
     }
     // 定时任务没人守着回答，什么都不问。标题带上时间，一个定时任务建的一串任务分得清是哪一次。

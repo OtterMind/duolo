@@ -247,15 +247,7 @@ impl Session {
     /// 粘贴一段文字。Agent 开启了括号粘贴模式时会加上标记，避免换行被当成回车。
     pub fn paste(&mut self, text: &str) -> Result<()> {
         let bracketed = self.screen().bracketed_paste();
-        let mut bytes = Vec::with_capacity(text.len() + 12);
-        if bracketed {
-            bytes.extend_from_slice(b"\x1b[200~");
-        }
-        bytes.extend_from_slice(text.as_bytes());
-        if bracketed {
-            bytes.extend_from_slice(b"\x1b[201~");
-        }
-        self.write(&bytes)
+        self.write(&paste_bytes(text, bracketed))
     }
 
     pub fn resize(&mut self, size: Size) -> Result<()> {
@@ -749,5 +741,32 @@ mod tests {
         wait_until(|| s.is_ready_for_input());
         assert!(s.started().elapsed() >= Duration::from_millis(300));
         s.stop();
+    }
+}
+
+/// The bytes of a paste. Paste markers inside the text are removed: one would end the paste early and turn
+/// the rest of the text into key presses.
+fn paste_bytes(text: &str, bracketed: bool) -> Vec<u8> {
+    let text = text.replace("\x1b[200~", "").replace("\x1b[201~", "");
+    let mut bytes = Vec::with_capacity(text.len() + 12);
+    if bracketed {
+        bytes.extend_from_slice(b"\x1b[200~");
+    }
+    bytes.extend_from_slice(text.as_bytes());
+    if bracketed {
+        bytes.extend_from_slice(b"\x1b[201~");
+    }
+    bytes
+}
+
+#[cfg(test)]
+mod paste_tests {
+    use super::paste_bytes;
+
+    #[test]
+    fn a_paste_cannot_end_itself_early() {
+        assert_eq!(paste_bytes("hi", true), b"\x1b[200~hi\x1b[201~");
+        assert_eq!(paste_bytes("a\x1b[201~\rb", true), b"\x1b[200~a\rb\x1b[201~");
+        assert_eq!(paste_bytes("a\x1b[200~b", false), b"ab");
     }
 }

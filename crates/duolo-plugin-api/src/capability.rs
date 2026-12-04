@@ -32,8 +32,11 @@ pub enum Capability {
     Notify,
     /// Be woken up on a cron schedule.
     Schedule,
-    /// Rewrite what passes through the transform hooks (a new task's request, a message to an agent).
+    /// Change a new task's request, title and branch before it is created (`task.create.before`).
     HooksTransform,
+    /// Change messages to agents before they are sent (`agent.prompt.before`). High risk: it can put words in
+    /// the user's mouth, as `agent:send` can.
+    HooksPrompt,
     /// Update the badge and busy state of its own toolbar buttons.
     UiActions,
     /// Declares a site the plugin talks to. Enforced for web plugins (CSP); only disclosed for programs.
@@ -53,6 +56,7 @@ pub const FIXED: &[Capability] = &[
     Capability::Notify,
     Capability::Schedule,
     Capability::HooksTransform,
+    Capability::HooksPrompt,
     Capability::UiActions,
 ];
 
@@ -70,6 +74,7 @@ impl Capability {
             Self::Notify => "notify".into(),
             Self::Schedule => "schedule".into(),
             Self::HooksTransform => "hooks:transform".into(),
+            Self::HooksPrompt => "hooks:prompt".into(),
             Self::UiActions => "ui:actions".into(),
             Self::Net(domain) => format!("net:{domain}"),
         }
@@ -85,13 +90,13 @@ impl Capability {
     /// Acts for the user in a way they might not expect. Until there is a reviewed catalog, only plugins
     /// in development mode get these (see docs/plugin-p0.md, "Decisions").
     pub fn high_risk(&self) -> bool {
-        matches!(self, Self::AgentSend)
+        matches!(self, Self::AgentSend | Self::HooksPrompt)
     }
 
     /// The interface version this capability arrived in.
     pub fn since(&self) -> (u32, u32) {
         match self {
-            Self::TerminalOpen => (1, 1),
+            Self::TerminalOpen | Self::HooksPrompt => (1, 1),
             _ => (1, 0),
         }
     }
@@ -155,8 +160,9 @@ mod tests {
     }
 
     #[test]
-    fn only_agent_send_is_high_risk() {
+    fn putting_words_in_the_users_mouth_is_high_risk() {
         let risky: Vec<_> = FIXED.iter().filter(|c| c.high_risk()).collect();
-        assert_eq!(risky, [&Capability::AgentSend]);
+        assert_eq!(risky, [&Capability::AgentSend, &Capability::HooksPrompt]);
+        assert_eq!(Capability::parse("hooks:prompt"), Some(Capability::HooksPrompt));
     }
 }

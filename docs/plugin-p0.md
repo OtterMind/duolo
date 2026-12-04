@@ -171,7 +171,7 @@ P0 只开放改写，不开放拦截：
 - `task.create.before`：`{ project, prompt, title?, branch? }` → 可以改需求、标题、分支名。例如在需求后面加上团队规范。
 - `agent.prompt.before`：`{ task, agent, text }` → 可以改要发给 Agent 的话。用户在界面上看到的仍是原话，改过的会在事件里记一条（谁改的）。
 
-钩子要 `hooks:transform` 能力。
+`task.create.before` 要 `hooks:transform` 能力；`agent.prompt.before` 要 `hooks:prompt`，它和 `agent:send` 一样是高风险能力，P0 里只对开发模式的插件生效。改写后的文字不能带换行和制表符以外的控制字符（防止替用户按键）。
 
 ## 四、清单（P0 能写的）
 

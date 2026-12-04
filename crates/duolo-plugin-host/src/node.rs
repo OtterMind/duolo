@@ -79,10 +79,23 @@ impl Dist {
         format!("{}.{ext}", self.folder())
     }
 
+    /// Where to download it: nodejs.org, or the mirror in [`MIRROR_ENV`] (nodejs.org is slow from some
+    /// places). Any mirror is safe to use: the archive must still match the SHA-256 pinned here.
     pub fn url(&self) -> String {
-        format!("https://nodejs.org/dist/v{VERSION}/{}", self.file_name())
+        self.url_from(std::env::var(MIRROR_ENV).ok().as_deref())
+    }
+
+    pub fn url_from(&self, mirror: Option<&str>) -> String {
+        let base = mirror.map(|m| m.trim().trim_end_matches('/')).filter(|m| m.starts_with("https://"));
+        format!("{}/v{VERSION}/{}", base.unwrap_or(OFFICIAL), self.file_name())
     }
 }
+
+const OFFICIAL: &str = "https://nodejs.org/dist";
+/// A Node mirror laid out like nodejs.org/dist, e.g. `https://npmmirror.com/mirrors/node`. HTTPS only.
+pub const MIRROR_ENV: &str = "DUOLO_NODE_MIRROR";
+/// Unfinished downloads (temporary folders) older than this are removed before the next one starts.
+const STALE_STAGE: Duration = Duration::from_secs(60 * 60);
 
 /// Where the downloaded Node goes.
 pub fn install_dir(runtime: &Path) -> PathBuf {
@@ -135,7 +148,9 @@ impl Fetch for HttpFetch {
     fn fetch(&self, url: &str, out: &mut dyn Write, progress: &mut dyn FnMut(u64)) -> Result<(), String> {
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .timeout_connect(Some(Duration::from_secs(30)))
-            .timeout_recv_body(Some(Duration::from_secs(60)))
+            // A limit on the whole body, not on each read: generous enough for about 30 KB/s.
+            .timeout_recv_body(Some(Duration::from_secs(30 * 60)))
+            .timeout_recv_response(Some(Duration::from_secs(60)))
             .user_agent("duolo")
             .build()
             .into();
@@ -204,6 +219,7 @@ pub fn install(
     if let Some(path) = installed(runtime) {
         return Ok(path);
     }
+    remove_stale_stages(runtime, STALE_STAGE);
     let stage = tempfile::tempdir_in(runtime).map_err(io_error)?;
     let part = stage.path().join("download");
     download_and_unpack(runtime, dist, url, fetch, progress, &part, stage.path())
@@ -219,7 +235,9 @@ fn download_and_unpack(
     unpack: &Path,
 ) -> Result<PathBuf, InstallError> {
     let file = File::create(part).map_err(io_error)?;
-    let mut hashing = HashingWriter { inner: io::BufWriter::new(file), hash: Sha256::new() };
+    // A little more than the expected size: a server sending more is refused before it fills the disk.
+    let limit = dist.size + dist.size / 10 + 1024 * 1024;
+    let mut hashing = HashingWriter { inner: io::BufWriter::new(file), hash: Sha256::new(), written: 0, limit };
     let expected = dist.size;
     fetch.fetch(url, &mut hashing, &mut |done| progress(done, expected)).map_err(InstallError::Download)?;
     hashing.inner.flush().map_err(io_error)?;
@@ -245,6 +263,18 @@ fn download_and_unpack(
     Ok(binary_in(&target))
 }
 
+/// Removes temporary folders that interrupted downloads left in `runtime` (about 50 MB each). Recent ones
+/// are left alone: another Duolo may be downloading into them right now.
+fn remove_stale_stages(runtime: &Path, older_than: Duration) {
+    for entry in std::fs::read_dir(runtime).into_iter().flatten().flatten() {
+        let stale =
+            entry.metadata().and_then(|m| m.modified()).is_ok_and(|at| at.elapsed().unwrap_or_default() >= older_than);
+        if stale && entry.file_name().to_string_lossy().starts_with(".tmp") && entry.path().is_dir() {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
 fn to_hex(bytes: impl AsRef<[u8]>) -> String {
     bytes.as_ref().iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -252,11 +282,17 @@ fn to_hex(bytes: impl AsRef<[u8]>) -> String {
 struct HashingWriter<W: Write> {
     inner: W,
     hash: Sha256,
+    written: u64,
+    limit: u64,
 }
 
 impl<W: Write> Write for HashingWriter<W> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if self.written + buf.len() as u64 > self.limit {
+            return Err(io::Error::other("the download is larger than expected"));
+        }
         let n = self.inner.write(buf)?;
+        self.written += n as u64;
         self.hash.update(&buf[..n]);
         Ok(n)
     }
@@ -379,6 +415,44 @@ mod tests {
         let path = install(runtime.path(), &dist, &dist.url(), &HttpFetch, &mut |_, _| {}).unwrap();
         let version = duolo_core::process::probe(&path.to_string_lossy(), &["--version".into()], PROBE).unwrap();
         assert_eq!(version.trim(), format!("v{VERSION}"));
+    }
+
+    #[test]
+    fn a_mirror_replaces_nodejs_org_but_only_over_https() {
+        let dist = Dist::for_system("linux", "x86_64").unwrap();
+        let official = format!("https://nodejs.org/dist/v{VERSION}/node-v{VERSION}-linux-x64.tar.gz");
+        assert_eq!(dist.url_from(None), official);
+        assert_eq!(
+            dist.url_from(Some("https://npmmirror.com/mirrors/node/")),
+            format!("https://npmmirror.com/mirrors/node/v{VERSION}/node-v{VERSION}-linux-x64.tar.gz")
+        );
+        assert_eq!(dist.url_from(Some("http://insecure.example/node")), official);
+    }
+
+    #[test]
+    fn leftovers_of_interrupted_downloads_are_removed() {
+        let runtime = tempfile::tempdir().unwrap();
+        let stale = runtime.path().join(".tmpABC");
+        std::fs::create_dir(&stale).unwrap();
+        std::fs::write(stale.join("download"), b"half").unwrap();
+        let keep = runtime.path().join("node-1.0.0");
+        std::fs::create_dir(&keep).unwrap();
+        remove_stale_stages(runtime.path(), Duration::ZERO);
+        assert!(!stale.exists());
+        assert!(keep.exists(), "only temporary folders");
+        let fresh = runtime.path().join(".tmpNEW");
+        std::fs::create_dir(&fresh).unwrap();
+        remove_stale_stages(runtime.path(), Duration::from_secs(3600));
+        assert!(fresh.exists(), "a download that may still be running is left alone");
+    }
+
+    #[test]
+    fn a_download_larger_than_expected_is_cut_off() {
+        let runtime = tempfile::tempdir().unwrap();
+        let body = vec![7u8; 3 * 1024 * 1024];
+        let dist = Dist { size: 1000, ..dist(Archive::TarGz, &body) };
+        let err = install(runtime.path(), &dist, "https://x", &fake(Ok(body)), &mut |_, _| {}).unwrap_err();
+        assert!(matches!(&err, InstallError::Download(d) if d.contains("larger")), "{err:?}");
     }
 
     #[test]

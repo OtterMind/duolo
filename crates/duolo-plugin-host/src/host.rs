@@ -767,7 +767,9 @@ impl Host {
 
 /// Hooks, schedules, the shared runner and Node.
 impl Host {
-    /// Runs `payload` through the plugins that declare `hook` and were granted `hooks:transform`, in load order.
+    /// Runs `payload` through the plugins that declare `hook` and were granted its capability
+    /// ([`hook::capability`]), in load order. A high-risk one (`hooks:prompt`) only counts for plugins in
+    /// development, like `agent:send`.
     /// Returns at once when there are none. Blocks for at most the chain's budget; never call it while
     /// holding the engine lock.
     pub fn run_hook(&self, hook_name: &str, payload: Value) -> Outcome {
@@ -780,7 +782,10 @@ impl Host {
                 .filter(|p| {
                     p.manifest.as_ref().is_some_and(|m| m.contributes.hooks.iter().any(|h| h.hook == hook_name))
                 })
-                .filter(|p| state.registry.granted(p).contains(&Capability::HooksTransform))
+                .filter(|p| {
+                    let needed = hook::capability(hook_name);
+                    state.registry.granted(p).contains(&needed) && (!needed.high_risk() || p.origin == Origin::Dev)
+                })
                 .map(|p| p.id())
                 .collect()
         };

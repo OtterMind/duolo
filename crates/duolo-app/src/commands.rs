@@ -948,8 +948,9 @@ pub async fn file_diff(
 
 /// 把 diff 上的留言发给写代码的 Agent。
 #[tauri::command]
-pub fn send_comments(state: State<'_, AppState>, task: u64, comments: Vec<duolo_engine::LineComment>) -> Res<()> {
-    Ok(state.engine().send_comments(TaskId(task), &comments)?)
+pub async fn send_comments(app: AppHandle, task: u64, comments: Vec<duolo_engine::LineComment>) -> Res<()> {
+    // The prompt hooks may take a moment: off the main thread.
+    blocking(app, move |state| ops::send_comments(&state.engine, TaskId(task), &comments)).await
 }
 
 /// 提交没提交的改动，把任务的分支合并进基准分支。不能快进时 `merge_commit` 为 true 才建合并提交。

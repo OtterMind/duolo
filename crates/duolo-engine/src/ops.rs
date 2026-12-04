@@ -1,8 +1,9 @@
 //! 要花好几秒的操作：建 worktree、关任务。界面和后台循环共用一个加锁的 [`Engine`]，
 //! 拿着锁做这些事，所有任务的按键和画面都会跟着卡住，所以分成几步，只在改状态时拿锁。
 
+use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use anyhow::Result;
 use duolo_core::{
@@ -41,7 +42,7 @@ fn decide_finding(engine: &Mutex<Engine>, task: TaskId, item: u32, decision: &st
 
 /// Run creation hooks before preparing the checkout, outside the engine lock.
 pub fn create_task(engine: &Mutex<Engine>, project: &ProjectId, prompt: &str, opts: &TaskOptions) -> Result<TaskId> {
-    let hooks = lock(engine).prompt_hooks();
+    let hooks = lock(engine).prompt_hooks().filter(|_| !from_plugin(opts.origin.as_deref()));
     let new = if let Some(hooks) = hooks {
         let draft = hooks.task_create(crate::hooks::TaskDraft {
             project: project.0.clone(),
@@ -49,13 +50,42 @@ pub fn create_task(engine: &Mutex<Engine>, project: &ProjectId, prompt: &str, op
             title: opts.title.clone(),
             branch: opts.branch.clone(),
         });
-        let opts = TaskOptions { title: draft.title, branch: draft.branch, ..opts.clone() };
-        lock(engine).prepare_task(project, &draft.prompt, &opts)?
+        let hooked = TaskOptions { title: draft.title, branch: draft.branch, ..opts.clone() };
+        // Bound first: a guard in the `match` head would live through the arms, which lock again.
+        let prepared = lock(engine).prepare_task(project, &draft.prompt, &hooked);
+        match prepared {
+            // A branch name from a hook that git refuses or that exists: the hook failing must not keep the
+            // user from creating the task, so it goes ahead with the branch the user asked for.
+            Err(err) if hooked.branch != opts.branch && branch_refused(&err) => {
+                let opts = TaskOptions { branch: opts.branch.clone(), ..hooked };
+                lock(engine).prepare_task(project, &draft.prompt, &opts)?
+            }
+            other => other?,
+        }
     } else {
         lock(engine).prepare_task(project, prompt, opts)?
     };
     new.check_out()?;
     lock(engine).finish_task(new)
+}
+
+fn branch_refused(err: &anyhow::Error) -> bool {
+    matches!(err.downcast_ref(), Some(UserError::InvalidBranch { .. } | UserError::BranchExists { .. }))
+}
+
+/// A command a plugin sent (its id is `plugin:<plugin>:<id>`). Hooks don't run for those: a plugin answering a
+/// hook by creating a task or sending a message would otherwise run the same hook again, without end.
+fn from_plugin(origin: Option<&str>) -> bool {
+    origin.is_some_and(|o| o.starts_with("plugin:"))
+}
+
+/// One message at a time per agent, from the hooks to the terminal: a message whose hooks answer quickly
+/// must not overtake an earlier one whose hooks are slow. Not the engine lock, which hooks never hold.
+fn agent_turn(key: AgentKey) -> Arc<Mutex<()>> {
+    static TURNS: std::sync::OnceLock<Mutex<HashMap<AgentKey, Arc<Mutex<()>>>>> = std::sync::OnceLock::new();
+    let mut turns = TURNS.get_or_init(Mutex::default).lock().unwrap_or_else(|p| p.into_inner());
+    turns.retain(|_, turn| Arc::strong_count(turn) > 1);
+    turns.entry(key).or_default().clone()
 }
 
 /// 关闭任务，见 [`Engine::close_task`]。
@@ -103,6 +133,8 @@ pub fn add_repo(engine: &Mutex<Engine>, project: &ProjectId, name: Option<&str>)
 /// Sends what the user typed to an agent, after the prompt hooks (run without the lock) had their say. The
 /// agent gets the changed text; the task keeps the user's own words.
 pub fn submit(engine: &Mutex<Engine>, key: AgentKey, text: &str) -> Result<()> {
+    let turn = agent_turn(key);
+    let _in_order = turn.lock().unwrap_or_else(|p| p.into_inner());
     let hooks = lock(engine).prompt_hooks();
     let transform = crate::hooks::transform(hooks.as_deref(), key, text);
     let mut engine = lock(engine);
@@ -111,16 +143,40 @@ pub fn submit(engine: &Mutex<Engine>, key: AgentKey, text: &str) -> Result<()> {
     Ok(())
 }
 
+/// Sends comments on the diff to the task's writer (see [`Engine::send_comments`]). A running agent gets them
+/// after the prompt hooks, like any message; one that has to be started first gets them as it starts.
+pub fn send_comments(engine: &Mutex<Engine>, task: TaskId, comments: &[crate::LineComment]) -> Result<()> {
+    let comments: Vec<crate::LineComment> = comments.iter().filter(|c| !c.body.trim().is_empty()).cloned().collect();
+    if comments.is_empty() {
+        return Ok(());
+    }
+    let running = {
+        let mut engine = lock(engine);
+        engine.check_open(task)?;
+        let key = engine.writer_key(task)?;
+        engine.is_running(key).then_some(key)
+    };
+    match running {
+        Some(key) => submit(engine, key, &crate::changes::comments_message(&comments)),
+        None => lock(engine).send_comments(task, &comments),
+    }
+}
+
 /// Runs the message hook outside the lock and checks the recipient again before delivery.
 pub fn send_message(engine: &Mutex<Engine>, task: TaskId, text: &str) -> Result<()> {
+    send_message_from(engine, None, task, text)
+}
+
+/// [`send_message`] for a command with this `origin`; a plugin's own messages skip the hooks.
+fn send_message_from(engine: &Mutex<Engine>, origin: Option<&str>, task: TaskId, text: &str) -> Result<()> {
     let text = text.trim();
     if text.is_empty() {
         return Ok(());
     }
-    let (hooks, key) = {
-        let engine = lock(engine);
-        (engine.prompt_hooks(), engine.writer_key(task)?)
-    };
+    let key = lock(engine).writer_key(task)?;
+    let turn = agent_turn(key);
+    let _in_order = turn.lock().unwrap_or_else(|p| p.into_inner());
+    let hooks = lock(engine).prompt_hooks().filter(|_| !from_plugin(origin));
     let transform = crate::hooks::transform(hooks.as_deref(), key, text);
     let mut engine = lock(engine);
     if engine.writer_key(task)? != key {
@@ -157,7 +213,7 @@ pub fn execute_from(engine: &Mutex<Engine>, origin: Option<&str>, command: Comma
                 Ok(Some(id))
             })
         }
-        Command::SendMessage { task, text } => send_message(engine, task, &text).map(|()| None),
+        Command::SendMessage { task, text } => send_message_from(engine, origin, task, &text).map(|()| None),
         Command::Answer { task, option, prompt } => lock(engine).answer(task, option, prompt).map(|()| None),
         Command::PressKeys { task, keys, screen } => lock(engine).press_keys(task, &keys, &screen).map(|()| None),
         Command::Interrupt { task } => lock(engine).interrupt(task).map(|()| None),
@@ -254,6 +310,82 @@ mod tests {
             result.unwrap_or_else(|panic| std::panic::resume_unwind(panic));
             longest
         })
+    }
+
+    /// Hooks that give every new task the same branch and count how often they ran.
+    struct BranchHook {
+        branch: String,
+        calls: std::sync::atomic::AtomicUsize,
+    }
+
+    impl crate::hooks::PromptHooks for BranchHook {
+        fn task_create(&self, draft: crate::hooks::TaskDraft) -> crate::hooks::TaskDraft {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            crate::hooks::TaskDraft { branch: Some(self.branch.clone()), ..draft }
+        }
+        fn agent_prompt(&self, _: TaskId, _: u32, _: &str) -> Option<duolo_core::PromptTransform> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            None
+        }
+    }
+
+    fn hooked(branch: &str) -> (tempfile::TempDir, Mutex<Engine>, ProjectId, Arc<BranchHook>) {
+        let (dir, mut engine, project) = crate::engine::tests::engine_with_repo();
+        let hook = Arc::new(BranchHook { branch: branch.into(), calls: Default::default() });
+        engine.set_prompt_hooks(hook.clone());
+        (dir, Mutex::new(engine), project, hook)
+    }
+
+    fn branch_of(engine: &Mutex<Engine>, task: TaskId) -> String {
+        lock(engine).state().task(task).unwrap().branch.clone()
+    }
+
+    /// A hook's branch that exists or that git refuses must not keep the user from creating the task.
+    #[test]
+    fn a_task_is_created_even_when_the_hooks_branch_is_refused() {
+        let (_dir, engine, project, _) = hooked("fix/login");
+        let first = create_task(&engine, &project, "Fix login", &TaskOptions::default()).unwrap();
+        assert_eq!(branch_of(&engine, first), "fix/login");
+        let second = create_task(&engine, &project, "Fix login again", &TaskOptions::default()).unwrap();
+        assert!(branch_of(&engine, second).starts_with("duolo/"), "{}", branch_of(&engine, second));
+
+        let (_dir, engine, project, _) = hooked("bad..branch");
+        let task = create_task(&engine, &project, "Fix login", &TaskOptions::default()).unwrap();
+        assert!(branch_of(&engine, task).starts_with("duolo/"));
+        // The user's own branch is still checked as before.
+        let mine = TaskOptions { branch: Some("bad..mine".into()), ..Default::default() };
+        let (_dir, engine, project, _) = hooked("bad..branch");
+        assert!(create_task(&engine, &project, "x", &mine).is_err());
+    }
+
+    /// A plugin answering a hook by creating a task would run the same hook again, without end.
+    #[test]
+    fn commands_from_plugins_skip_the_hooks() {
+        let (_dir, engine, project, hook) = hooked("fix/a");
+        let opts = TaskOptions { origin: Some("plugin:acme.rules:1".into()), ..Default::default() };
+        let task = create_task(&engine, &project, "From a plugin", &opts).unwrap();
+        assert_eq!(hook.calls.load(Ordering::SeqCst), 0);
+        assert!(branch_of(&engine, task).starts_with("duolo/"));
+        create_task(&engine, &project, "From the user", &TaskOptions::default()).unwrap();
+        assert_eq!(hook.calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn messages_to_one_agent_take_turns() {
+        let key = AgentKey { task: TaskId(7), agent: 0 };
+        let turn = agent_turn(key);
+        let held = turn.lock().unwrap();
+        let other = agent_turn(AgentKey { task: TaskId(8), agent: 0 });
+        assert!(other.try_lock().is_ok(), "another agent is not held up");
+        let waiter = thread::spawn(move || {
+            let started = Instant::now();
+            let turn = agent_turn(key);
+            let _mine = turn.lock().unwrap();
+            started.elapsed()
+        });
+        thread::sleep(Duration::from_millis(100));
+        drop(held);
+        assert!(waiter.join().unwrap() >= Duration::from_millis(90), "the second message waited for the first");
     }
 
     /// 移除项目：关掉它的任务（没提交的改动留在分支上），项目从列表里去掉，磁盘上的文件夹和分支都在。

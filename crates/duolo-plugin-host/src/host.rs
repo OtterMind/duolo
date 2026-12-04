@@ -447,6 +447,43 @@ impl Host {
         self.run_command(&plugin, CommandRunParams { command: command.into(), task: None, agent: None, args })
     }
 
+    /// A call made by a plugin's own UI (its panels in the desktop app), on its behalf: the same capability check
+    /// and the same methods as a program's request. Errors from the desktop app come back as they are, so a
+    /// `UserError` still reaches the UI with its code.
+    pub fn ui_call(&self, plugin: &str, name: &str, params: Value) -> anyhow::Result<Value> {
+        let (origin, granted, actions) = {
+            let state = self.state();
+            let found = state.registry.active().find(|p| p.id() == plugin).cloned();
+            let found = found.ok_or_else(|| duolo_core::UserError::PluginUnavailable { plugin: plugin.into() })?;
+            let actions = found
+                .manifest
+                .as_ref()
+                .map(|m| {
+                    m.contributes.task_actions.iter().chain(&m.contributes.task_menu).map(|a| a.id.clone()).collect()
+                })
+                .unwrap_or_default();
+            (found.origin, state.registry.granted(&found), actions)
+        };
+        if let Err(code) = crate::gate::authorize(name, &params, &granted, origin) {
+            anyhow::bail!("{plugin} may not call {name} ({code:?})");
+        }
+        if method::TASK_CALLS.contains(&name) {
+            return self.inner.desk.task_call(name, params);
+        }
+        let handler = PluginHandler {
+            actions,
+            inner: Arc::downgrade(&self.inner),
+            id: plugin.to_string(),
+            origin,
+            granted,
+            generation: 0,
+            desk: self.inner.desk.clone(),
+            log: Arc::new(PluginLog::new(&self.inner.paths.plugin_data().join(plugin))),
+            storage: Storage::new(self.inner.paths.plugin_data().join(plugin)),
+        };
+        handler.dispatch(name, params).map_err(|(code, detail)| anyhow::anyhow!("{name}: {detail} ({code:?})"))
+    }
+
     pub fn deliver_quota(&self, events: &[QuotaEvent]) {
         if events.is_empty() {
             return;
@@ -1426,6 +1463,9 @@ impl PluginHandler {
                 let p: duolo_plugin_api::protocol::AgentAskParams = params(value)?;
                 let text = self.desk.ask_agent(&p.prompt).map_err(|err| (ErrorCode::CommandFailed, err))?;
                 Ok(serde_json::to_value(duolo_plugin_api::protocol::AgentAskResult { text }).unwrap_or_default())
+            }
+            name if method::TASK_CALLS.contains(&name) => {
+                self.desk.task_call(name, value).map_err(|err| (ErrorCode::CommandFailed, format!("{err:#}")))
             }
             method::ACTION_STATE => {
                 let p: ActionStateParams = params(value)?;

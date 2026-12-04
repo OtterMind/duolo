@@ -1392,6 +1392,7 @@
   "plugin.capability.terminalOpen": "Ouvrir des terminaux dans les dossiers des tâches et exécuter des commandes dans les terminaux ouverts par cette extension",
   "plugin.capability.uiActions": "Afficher un état sur ses boutons de barre d’outils",
   "plugin.capability.agentAsk": "Poser de courtes questions ponctuelles à votre agent IA (utilise votre quota)",
+  "plugin.capability.gitRead": "Lire les modifications du code de vos tâches",
   "plugin.capability.net": "Communiquer avec {domain}",
   "plugin.enableHonest": "Cela ne limite que ce qu’il fait via Duolo. Le programme lui-même peut lire des fichiers et utiliser le réseau comme tout programme de votre ordinateur.",
   "plugin.noCapabilities": "Rien via Duolo",

@@ -3,6 +3,8 @@
 // toolbar to hide buttons or move them; Duolo's layout buttons and the "More" menu always stay.
 
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+
+import { useNow } from "../lib/time";
 import { createPortal } from "react-dom";
 import {
   Archive,
@@ -615,16 +617,7 @@ function MoreMenu({ items, overflow, onDismiss }: { items: MenuItem[]; overflow:
 }
 
 /** The current time in seconds, refreshed every second while `active`. */
-export function useNow(active: boolean) {
-  const [now, setNow] = useState(() => Date.now() / 1000);
-  useEffect(() => {
-    if (!active) return;
-    setNow(Date.now() / 1000);
-    const id = window.setInterval(() => setNow(Date.now() / 1000), 1000);
-    return () => window.clearInterval(id);
-  }, [active]);
-  return now;
-}
+export { useNow };
 
 /** A plan was picked in the request history: scroll to its card in the conversation and flash it. */
 function jumpToPlan(id: number) {

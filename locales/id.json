@@ -1392,6 +1392,7 @@
   "plugin.capability.terminalOpen": "Membuka terminal di folder tugas dan menjalankan perintah di terminal yang dibuka oleh plugin ini",
   "plugin.capability.uiActions": "Menampilkan status di tombol bilah alatnya",
   "plugin.capability.agentAsk": "Mengajukan pertanyaan singkat ke agen AI Anda (memakai kuota Anda)",
+  "plugin.capability.gitRead": "Membaca perubahan pada kode tugas Anda",
   "plugin.capability.net": "Terhubung ke {domain}",
   "plugin.enableHonest": "Ini hanya membatasi apa yang dilakukannya melalui Duolo. Programnya sendiri bisa membaca file dan memakai jaringan seperti program lain di komputer Anda.",
   "plugin.noCapabilities": "Tidak ada lewat Duolo",

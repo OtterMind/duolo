@@ -2,7 +2,8 @@ schema = 1
 id = "duolo.terminal"
 name = "%shell.toggle%"
 version = "1.0.0"
-execution = "data"
+execution = "web"
+capabilities = ["terminal:open"]
 
 [[contributes.panels]]
 id = "terminal"

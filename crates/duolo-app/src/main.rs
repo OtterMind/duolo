@@ -368,6 +368,7 @@ fn main() {
             commands::task_changes,
             commands::file_diff,
             commands::send_comments,
+            commands::plugin_call,
             commands::merge_task,
             commands::pr_target,
             commands::create_pr,

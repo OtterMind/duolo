@@ -1392,6 +1392,7 @@
   "plugin.capability.terminalOpen": "Mở terminal trong thư mục tác vụ và chạy lệnh trong các terminal do tiện ích này mở",
   "plugin.capability.uiActions": "Hiện trạng thái trên nút thanh công cụ của nó",
   "plugin.capability.agentAsk": "Hỏi agent AI của bạn những câu ngắn (dùng hạn mức của bạn)",
+  "plugin.capability.gitRead": "Đọc các thay đổi trong mã của tác vụ",
   "plugin.capability.net": "Kết nối tới {domain}",
   "plugin.enableHonest": "Những điều này chỉ giới hạn việc nó làm qua Duolo. Bản thân chương trình vẫn đọc tệp và dùng mạng được như mọi chương trình trên máy bạn.",
   "plugin.noCapabilities": "Không làm gì qua Duolo",

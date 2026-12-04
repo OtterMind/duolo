@@ -154,13 +154,22 @@ fn violations() -> BTreeMap<String, usize> {
     files(&root.join("app/src/plugins"), &[".ts", ".tsx"], &mut ui);
     for file in ui {
         let rel = relative(&file);
-        // `from "…"` ends every import, also one spread over several lines.
-        for line in read(&file).lines().filter(|l| l.contains(" from \"") || l.trim_start().starts_with("} from \"")) {
+        // `from "…"` ends every import, also one spread over several lines. Type-only imports (`import type`)
+        // call nothing at run time, so they are fine: data types are part of what plugins and Duolo share.
+        let mut type_only = false;
+        for line in read(&file).lines() {
+            let line = line.trim_start();
+            if line.starts_with("import") {
+                type_only = line.starts_with("import type");
+            }
+            if !(line.contains(" from \"") || line.starts_with("} from \"")) {
+                continue;
+            }
             let Some(from) = line.rsplit("from ").next().map(|f| f.trim().trim_end_matches(';').trim_matches('"'))
             else {
                 continue;
             };
-            if from.ends_with("lib/api") || from.contains("/components/") || from.ends_with("/App") {
+            if !type_only && (from.ends_with("lib/api") || from.contains("/components/") || from.ends_with("/App")) {
                 add("plugin-ui-imports-app", &rel, from);
             }
         }

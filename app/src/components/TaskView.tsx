@@ -25,6 +25,7 @@ import { DuoloMark } from "./DuoloMark";
 import { VoiceBar } from "./VoiceBar";
 import { beginPaneDrag } from "../lib/paneDrag";
 import { ShellPanel, useShellPanel } from "../plugins/terminal/ShellPanel";
+import { panelContext } from "../lib/pluginContext";
 import { openDatabaseFor } from "../lib/databaseDialog";
 import { requestShell } from "../lib/shellPanel";
 import { PluginTaskPanel } from "./PluginTaskPanel";
@@ -72,7 +73,7 @@ export function TaskView(props: Props) {
   }, [changesEnabled]);
   const [changesWidth, setChangesWidth] = useState(0.55);
   const { shells, shellOpen, setShellOpen, shellHeight, setShellHeight, shellPicked, setShellPicked, newShell } =
-    useShellPanel(task, onError);
+    useShellPanel(panelContext("duolo.terminal"), task, onError);
   const focusTerminal = () => {
     if (!chat) terminals.terminalFor(ref).term.focus();
   };
@@ -206,6 +207,7 @@ export function TaskView(props: Props) {
                 onEven={() => setShellHeight(0.5)}
               />
               <ShellPanel
+                ctx={panelContext("duolo.terminal")}
                 task={task}
                 shells={shells}
                 picked={shellPicked}
@@ -234,6 +236,7 @@ export function TaskView(props: Props) {
               onEven={() => setChangesWidth(0.5)}
             />
             <ChangesPanel
+              ctx={panelContext("duolo.changes")}
               task={task}
               stamp={diff ? `${diff.files}:${diff.insertions}:${diff.deletions}` : ""}
               width={`${changesWidth * 100}%`}
@@ -249,6 +252,7 @@ export function TaskView(props: Props) {
         )}
         {reviewOpen && (
           <ReviewPanel
+            ctx={panelContext("duolo.review")}
             task={task}
             agents={agents}
             onError={onError}

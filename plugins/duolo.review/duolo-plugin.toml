@@ -2,7 +2,8 @@ schema = 1
 id = "duolo.review"
 name = "%menu.review%"
 version = "1.0.0"
-execution = "data"
+execution = "web"
+capabilities = ["task:write", "agent:send"]
 
 [[contributes.panels]]
 id = "review"

@@ -1392,6 +1392,7 @@
   "plugin.capability.terminalOpen": "タスクのフォルダーでターミナルを開き、このプラグインが開いたターミナルでコマンドを実行する",
   "plugin.capability.uiActions": "自分のツールバーボタンに状態を表示する",
   "plugin.capability.agentAsk": "AI エージェントに短い質問をする（あなたの利用枠を使います）",
+  "plugin.capability.gitRead": "タスクのコードの変更を読む",
   "plugin.capability.net": "{domain} と通信する",
   "plugin.enableHonest": "これは Duolo を通してできることだけを制限します。プログラム自体は、パソコン上のほかのプログラムと同じようにファイルを読んだりネットワークを使ったりできます。",
   "plugin.noCapabilities": "Duolo を通しては何もしません",

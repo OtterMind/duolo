@@ -939,6 +939,18 @@ pub async fn file_diff(
     .await
 }
 
+/// A call from a plugin's own panel, on its behalf (`Host::ui_call`): the plugin's capabilities apply. Takes as
+/// long as the method needs (diffs, reviews), so off the main thread.
+#[tauri::command]
+pub async fn plugin_call(
+    app: AppHandle,
+    plugin: String,
+    method: String,
+    params: serde_json::Value,
+) -> Res<serde_json::Value> {
+    blocking(app, move |state| plugin_host(state)?.ui_call(&plugin, &method, params)).await
+}
+
 /// 把 diff 上的留言发给写代码的 Agent。
 #[tauri::command]
 pub async fn send_comments(app: AppHandle, task: u64, comments: Vec<duolo_engine::LineComment>) -> Res<()> {

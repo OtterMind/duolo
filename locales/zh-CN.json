@@ -1392,6 +1392,7 @@
   "plugin.capability.terminalOpen": "在任务目录打开终端，并在此插件自己打开的终端中运行命令",
   "plugin.capability.uiActions": "在它的工具栏按钮上显示状态",
   "plugin.capability.agentAsk": "向你的 AI Agent 问一些简短的问题（会用掉你的额度）",
+  "plugin.capability.gitRead": "读取任务里代码的改动",
   "plugin.capability.net": "连接 {domain}",
   "plugin.enableHonest": "这些只管它通过 Duolo 能做什么。这个程序本身和电脑上的其他程序一样，能读文件、能上网。",
   "plugin.noCapabilities": "不通过 Duolo 做任何事",

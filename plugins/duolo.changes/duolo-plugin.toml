@@ -2,7 +2,8 @@ schema = 1
 id = "duolo.changes"
 name = "%changes.title%"
 version = "1.0.0"
-execution = "data"
+execution = "web"
+capabilities = ["git:read", "agent:send"]
 
 [[contributes.panels]]
 id = "changes"

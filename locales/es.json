@@ -1392,6 +1392,7 @@
   "plugin.capability.terminalOpen": "Abrir terminales en las carpetas de las tareas y ejecutar comandos en las terminales que abra este complemento",
   "plugin.capability.uiActions": "Mostrar estado en sus botones de la barra",
   "plugin.capability.agentAsk": "Hacer preguntas breves a tu agente de IA (usa tu cuota)",
+  "plugin.capability.gitRead": "Leer los cambios en el código de tus tareas",
   "plugin.capability.net": "Conectarse a {domain}",
   "plugin.enableHonest": "Esto solo limita lo que hace a través de Duolo. El programa en sí puede leer archivos y usar la red como cualquier programa de tu equipo.",
   "plugin.noCapabilities": "Nada a través de Duolo",

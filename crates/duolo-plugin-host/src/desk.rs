@@ -37,6 +37,12 @@ pub trait Desk: Send + Sync + 'static {
     fn ask_agent(&self, _prompt: &str) -> Result<String, String> {
         Err("no agent to ask".into())
     }
+    /// One of the task methods of the built-in panels (`protocol::method::TASK_CALLS`: changes, diffs, review,
+    /// shells), already allowed by the capability check. Errors keep their `UserError` so the UI can say what
+    /// happened.
+    fn task_call(&self, method: &str, _params: serde_json::Value) -> anyhow::Result<serde_json::Value> {
+        anyhow::bail!("{method} is not available here")
+    }
     /// The user's language, sent to plugins when they start.
     fn locale(&self) -> String {
         duolo_core::i18n::locale().to_string()

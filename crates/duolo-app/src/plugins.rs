@@ -182,6 +182,83 @@ impl Desk for AppDesk {
         self.app.state::<AppState>().alerts.set_badge(&self.app, plugin, count);
     }
 
+    fn task_call(&self, method: &str, params: serde_json::Value) -> anyhow::Result<serde_json::Value> {
+        use duolo_plugin_api::protocol::{self as p, method as m};
+        let state = self.app.state::<AppState>();
+        let engine = &state.engine;
+        fn parse<T: serde::de::DeserializeOwned>(params: serde_json::Value) -> anyhow::Result<T> {
+            Ok(serde_json::from_value(params)?)
+        }
+        match method {
+            m::GIT_CHANGES => {
+                let p: p::TaskParams = parse(params)?;
+                let changes: crate::view::ChangesView = duolo_engine::ops::task_changes(engine, p.task)?.into();
+                Ok(serde_json::to_value(changes)?)
+            }
+            m::GIT_FILE_DIFF => {
+                let p: p::FileDiffParams = parse(params)?;
+                let diff =
+                    duolo_engine::ops::task_file_diff(engine, p.task, &p.from, &p.to, &p.path, p.old_path.as_deref())?;
+                Ok(serde_json::to_value(crate::view::FileDiffView::from(diff))?)
+            }
+            m::COMMENTS_SEND => {
+                let p: p::CommentsParams = parse(params)?;
+                let comments: Vec<duolo_engine::LineComment> = p
+                    .comments
+                    .into_iter()
+                    .map(|c| duolo_engine::LineComment {
+                        path: c.path,
+                        start: c.start,
+                        end: c.end,
+                        old: c.old,
+                        code: c.code,
+                        body: c.body,
+                    })
+                    .collect();
+                duolo_engine::ops::send_comments(engine, p.task, &comments)?;
+                Ok(serde_json::Value::Null)
+            }
+            m::REVIEW_START => {
+                let p: p::ReviewStartParams = parse(params)?;
+                let mut engine = state.engine();
+                match p.reviewer {
+                    Some(kind) => engine.review_with(p.task, duolo_core::AgentKind(kind))?,
+                    None => engine.start_review(p.task)?,
+                }
+                Ok(serde_json::Value::Null)
+            }
+            m::REVIEW_CANCEL => {
+                let p: p::TaskParams = parse(params)?;
+                state.engine().cancel_review(p.task);
+                Ok(serde_json::Value::Null)
+            }
+            m::REVIEW_DECIDE => {
+                let p: p::ReviewDecideParams = parse(params)?;
+                let decision = match p.decision {
+                    p::FindingDecision::Accepted => duolo_core::Decision::Accepted,
+                    p::FindingDecision::MustFix => duolo_core::Decision::MustFix,
+                };
+                state.engine().decide_finding(p.task, p.item, decision)?;
+                Ok(serde_json::Value::Null)
+            }
+            m::SHELL_OPEN => {
+                let p: p::TaskParams = parse(params)?;
+                Ok(serde_json::Value::from(state.engine().open_shell(p.task)?.agent))
+            }
+            m::SHELL_CLOSE => {
+                let p: p::ShellCloseParams = parse(params)?;
+                state.engine().close_shell(duolo_core::AgentKey { task: p.task, agent: p.agent })?;
+                Ok(serde_json::Value::Null)
+            }
+            m::MESSAGE_SEND => {
+                let p: p::MessageParams = parse(params)?;
+                duolo_engine::ops::submit(engine, duolo_core::AgentKey { task: p.task, agent: p.agent }, &p.text)?;
+                Ok(serde_json::Value::Null)
+            }
+            other => anyhow::bail!("{other} is not a task method"),
+        }
+    }
+
     fn ask_agent(&self, prompt: &str) -> Result<String, String> {
         use duolo_core::process::{output_within, Prompted};
         // Taken out under the lock, run without it: an answer takes seconds.

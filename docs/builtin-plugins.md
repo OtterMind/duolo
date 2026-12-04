@@ -190,3 +190,19 @@ pub trait HostApi: Send + Sync {
 - 引擎的 `voice_enabled()` 按设置文件的修改时间缓存（终端界面每一帧都问）；桌面应用改开关时更新菜单项、按住说话的按键监听，
   并发 `voice-switch` 事件给界面。语音关掉时按住说话报新错误 `voiceOff`。
 - 边界名单少了 4 条（50 条）。
+
+## 第 4 步实际做成的样子（终端、改动、审阅的界面）
+
+- **面板上下文**（`app/src/ui/context.ts` 的 `PanelContext`）：面板拿到的是按插件构造的 `ctx`，里面的调用都走新命令
+  `plugin_call` → `Host::ui_call`：和插件程序的请求同一个能力检查（`gate::authorize`），再交给 Desk。
+  需要后端的组件（终端画面、合并 / PR 对话框、Markdown）也由 `ctx.components` 提供。构造在 `app/src/lib/pluginContext.ts`。
+- **公共 UI**（`app/src/ui/`）：不碰后端的展示组件（Agent 图标、Agent 列表、弹层、状态图标、`useNow`），插件可以直接用。
+- **新接口**（协议和 trait 同时加）：`git/changes`、`git/fileDiff`（新能力 `git:read`）；`comments/send`、`review/decide`、
+  `message/send`（`agent:send`，高风险，内置插件可用）；`review/start`、`review/cancel`（`task:write`）；`shell/open`、
+  `shell/close`（`terminal:open`）。宿主把这几个方法原样交给桌面应用的 `Desk::task_call`；出错时保留 `UserError`，界面上的提示不变。
+  `message/send` 是用户在面板里点的发送，照样经过钩子（`execute` 发的算插件发的，不经过钩子）。
+- 三个插件的清单改成 `execution = "web"` 并写明能力。
+- 边界检查放行 `import type`（只导入类型，运行时什么都调不了）。名单少了 10 条（40 条）。
+- 还没做：内核的界面（`TaskView`、设置页）仍按插件 id 判断开关、挂面板；界面的面板注册表放到后面。旧的 Tauri 命令
+  （`task_changes`、`start_review` 等）内核别处还在用，保留。
+- 测试：`tests/ui_call.rs`（有能力的调用交给桌面应用、没有的被拒且不会到桌面应用、错误码保留），`pluginContext.test.ts`。

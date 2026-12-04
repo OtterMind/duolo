@@ -912,6 +912,9 @@ export const api = {
   pluginDisable: (id: string) => invoke<void>("plugin_disable", { id }),
   pluginLog: (id: string) => invoke<string[]>("plugin_log", { id }),
   /** Runs one of a plugin's commands, on `task` when given. */
+  /** A call from a plugin's own panel, on its behalf: the plugin's capabilities apply (`Host::ui_call`). */
+  pluginCall: (plugin: string, method: string, params: unknown) =>
+    invoke<unknown>("plugin_call", { plugin, method, params }),
   pluginRun: (plugin: string, command: string, task: number | null, agent: number | null = null) =>
     invoke<unknown>("plugin_run", { plugin, command, task, agent }),
   /** Toolbar buttons and "More" menu items of the plugins that are on; read again on `plugins-changed`. */

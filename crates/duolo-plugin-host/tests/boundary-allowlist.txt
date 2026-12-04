@@ -36,17 +36,7 @@ path-into-plugins  crates/duolo-cli/src/lib.rs  duolo.database/cli.rs  x1
 path-into-plugins  crates/duolo-engine/src/lib.rs  duolo.dispatch/dispatch.rs  x1
 plugin-ui-imports-app  app/src/plugins/automations/AutomationsPage.tsx  ../../components/AgentIcon  x1
 plugin-ui-imports-app  app/src/plugins/automations/AutomationsPage.tsx  ../../lib/api  x1
-plugin-ui-imports-app  app/src/plugins/changes/ChangesPanel.tsx  ../../components/PublishDialogs  x1
-plugin-ui-imports-app  app/src/plugins/changes/ChangesPanel.tsx  ../../lib/api  x1
 plugin-ui-imports-app  app/src/plugins/database/DatabaseDialog.tsx  ../../lib/api  x1
 plugin-ui-imports-app  app/src/plugins/github-issues/IssueMenu.tsx  ../../components/AgentMenu  x1
 plugin-ui-imports-app  app/src/plugins/github-issues/IssueMenu.tsx  ../../lib/api  x1
-plugin-ui-imports-app  app/src/plugins/review/ReviewPanel.tsx  ../../components/AgentIcon  x1
-plugin-ui-imports-app  app/src/plugins/review/ReviewPanel.tsx  ../../components/AgentMenu  x1
-plugin-ui-imports-app  app/src/plugins/review/ReviewPanel.tsx  ../../components/Markdown  x1
-plugin-ui-imports-app  app/src/plugins/review/ReviewPanel.tsx  ../../components/TaskToolbar  x1
-plugin-ui-imports-app  app/src/plugins/review/ReviewPanel.tsx  ../../lib/api  x1
-plugin-ui-imports-app  app/src/plugins/terminal/ShellPanel.tsx  ../../components/AgentTerminal  x1
-plugin-ui-imports-app  app/src/plugins/terminal/ShellPanel.tsx  ../../components/StatusIcon  x1
-plugin-ui-imports-app  app/src/plugins/terminal/ShellPanel.tsx  ../../lib/api  x1
 plugin-ui-imports-app  app/src/plugins/widgets/Content.tsx  ../../lib/api  x1

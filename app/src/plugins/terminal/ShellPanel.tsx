@@ -1,14 +1,13 @@
 import { useState } from "react";
 import { ChevronDown, Plus, X } from "lucide-react";
 import { useT } from "../../i18n";
-import { api, type Agent, type Task } from "../../lib/api";
+import type { Agent, Task } from "../../lib/api";
 import { useBundledPlugin } from "../../lib/bundledPlugins";
 import { isLive } from "../../lib/format";
 import { useShellRequests } from "../../lib/shellPanel";
-import { AgentTerminal } from "../../components/AgentTerminal";
-import { StatusIcon } from "../../components/StatusIcon";
+import { StatusIcon, type PanelContext } from "../../ui";
 
-export function useShellPanel(task: Task, onError: (err: unknown) => void) {
+export function useShellPanel(ctx: PanelContext, task: Task, onError: (err: unknown) => void) {
   const enabled = useBundledPlugin("duolo.terminal");
   const shells = task.agents.filter((a) => a.role === "shell");
   const [open, setShellOpen] = useState(() =>
@@ -20,7 +19,7 @@ export function useShellPanel(task: Task, onError: (err: unknown) => void) {
   const newShell = () => {
     if (!enabled) return;
     setShellOpen(true);
-    api.openShell(task.id).then(setShellPicked, onError);
+    ctx.openShell(task.id).then(setShellPicked, onError);
   };
   useShellRequests(task.id, (what) => {
     if (!enabled) return;
@@ -34,6 +33,7 @@ export function useShellPanel(task: Task, onError: (err: unknown) => void) {
 }
 
 export function ShellPanel({
+  ctx,
   task,
   shells,
   picked,
@@ -43,6 +43,7 @@ export function ShellPanel({
   onHide,
   onError,
 }: {
+  ctx: PanelContext;
   task: Task;
   shells: Agent[];
   picked: number | null;
@@ -56,7 +57,7 @@ export function ShellPanel({
   const current = shells.find((s) => s.id === picked) ?? shells[shells.length - 1];
   const close = (shell: Agent) => {
     if (shells.length === 1) onHide();
-    api.closeShell(task.id, shell.id).catch(onError);
+    ctx.closeShell(task.id, shell.id).catch(onError);
   };
   return (
     <div className="shell-panel" style={{ flex: `${height} 1 0` }}>
@@ -94,7 +95,7 @@ export function ShellPanel({
         </button>
       </div>
       {current ? (
-        <AgentTerminal key={`${task.id}:${current.id}`} task={task} agent={current} onError={onError} />
+        <ctx.components.Terminal key={`${task.id}:${current.id}`} task={task} agent={current} onError={onError} />
       ) : (
         <div className="shell-empty">
           <button className="btn" onClick={onNew}>

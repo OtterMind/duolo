@@ -38,6 +38,29 @@ pub mod method {
     pub const TASK_NOTICE: &str = "notify/task";
     pub const BADGE: &str = "badge/set";
     pub const AGENT_ASK: &str = "agent/ask";
+    // A task's code, review and shells: what the built-in panels use (docs/builtin-plugins.md, step 4).
+    pub const GIT_CHANGES: &str = "git/changes";
+    pub const GIT_FILE_DIFF: &str = "git/fileDiff";
+    pub const COMMENTS_SEND: &str = "comments/send";
+    pub const REVIEW_START: &str = "review/start";
+    pub const REVIEW_CANCEL: &str = "review/cancel";
+    pub const REVIEW_DECIDE: &str = "review/decide";
+    pub const SHELL_OPEN: &str = "shell/open";
+    pub const SHELL_CLOSE: &str = "shell/close";
+    /// What the user wrote in a plugin's panel, to an agent of the task, as if typed (prompt hooks apply).
+    pub const MESSAGE_SEND: &str = "message/send";
+    /// The task methods above, which the host hands to the desktop app as they are.
+    pub const TASK_CALLS: &[&str] = &[
+        GIT_CHANGES,
+        GIT_FILE_DIFF,
+        COMMENTS_SEND,
+        REVIEW_START,
+        REVIEW_CANCEL,
+        REVIEW_DECIDE,
+        SHELL_OPEN,
+        SHELL_CLOSE,
+        MESSAGE_SEND,
+    ];
 }
 
 /// Largest message, either way.
@@ -193,6 +216,99 @@ pub enum NoticeKind {
 #[serde(rename_all = "camelCase")]
 pub struct BadgeParams {
     pub count: u32,
+}
+
+/// `git/changes` (plugin → host): a task's changes against where it started, as the changes panel lists them
+/// (`{ from, to, files }`). `review/cancel` and `shell/open` take the same parameters.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskParams {
+    pub task: TaskId,
+}
+
+/// `git/fileDiff` (plugin → host): one file's diff; `from` and `to` are what `git/changes` answered.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileDiffParams {
+    pub task: TaskId,
+    pub from: String,
+    pub to: String,
+    pub path: String,
+    #[serde(default)]
+    pub old_path: Option<String>,
+}
+
+/// `comments/send` (plugin → host): comments on the diff, sent to the task's writer as one message.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommentsParams {
+    pub task: TaskId,
+    pub comments: Vec<LineComment>,
+}
+
+/// A comment on lines of a file in the diff.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LineComment {
+    pub path: String,
+    pub start: u32,
+    pub end: u32,
+    /// On deleted lines: the line numbers are the old file's.
+    #[serde(default)]
+    pub old: bool,
+    #[serde(default)]
+    pub code: String,
+    pub body: String,
+}
+
+/// `review/start` (plugin → host): review the task, with `reviewer` (an agent kind) or the usual one.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewStartParams {
+    pub task: TaskId,
+    #[serde(default)]
+    pub reviewer: Option<String>,
+}
+
+/// `review/decide` (plugin → host): the user's decision on a review finding; `mustFix` sends it to the writer.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewDecideParams {
+    pub task: TaskId,
+    pub item: u32,
+    pub decision: FindingDecision,
+}
+
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FindingDecision {
+    Accepted,
+    MustFix,
+}
+
+/// `message/send` (plugin → host): text to one agent of a task.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MessageParams {
+    pub task: TaskId,
+    pub agent: u32,
+    pub text: String,
+}
+
+/// `shell/close` (plugin → host): close one of the task's shells.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShellCloseParams {
+    pub task: TaskId,
+    pub agent: u32,
 }
 
 /// What a task source (`task_sources` in a manifest, e.g. GitHub issues) answers to. Duolo runs its commands
@@ -481,6 +597,11 @@ pub fn method_capability(name: &str) -> Option<Option<Capability>> {
         STORAGE_GET | STORAGE_SET | STORAGE_DELETE | STORAGE_KEYS => Some(Capability::StorageOwn),
         NOTIFY | TASK_NOTICE | BADGE => Some(Capability::Notify),
         AGENT_ASK => Some(Capability::AgentAsk),
+        GIT_CHANGES | GIT_FILE_DIFF => Some(Capability::GitRead),
+        // Sending to the agent on the user's behalf: high risk.
+        COMMENTS_SEND | REVIEW_DECIDE | MESSAGE_SEND => Some(Capability::AgentSend),
+        REVIEW_START | REVIEW_CANCEL => Some(Capability::TaskWrite),
+        SHELL_OPEN | SHELL_CLOSE => Some(Capability::TerminalOpen),
         TERMINAL_OPEN | TERMINAL_WRITE => Some(Capability::TerminalOpen),
         ACTION_STATE => Some(Capability::UiActions),
         // Checked per command, see `command_capability`.

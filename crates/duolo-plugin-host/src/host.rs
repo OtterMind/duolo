@@ -100,7 +100,7 @@ impl Default for HostOptions {
             hooks: Budget::default(),
             stuck: Duration::from_secs(30),
             natives: Vec::new(),
-            secrets: Arc::new(crate::secrets::Keychain),
+            secrets: Arc::new(crate::secrets::Keychain::default()),
         }
     }
 }

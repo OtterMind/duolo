@@ -186,11 +186,15 @@ impl Database {
         Ok(password)
     }
 
-    fn forget_password(&self, c: &Connection) -> Result<(), PluginError> {
+    /// Deletes the saved password. `old_too` also deletes the one saved before the database was a plugin, which
+    /// every Duolo data folder on this computer shares: only when the user removes the connection themselves.
+    fn forget_password(&self, c: &Connection, old_too: bool) -> Result<(), PluginError> {
         if c.target.needs_password() {
             self.host()?.call(method::SECRETS_DELETE, json!(StorageKey { key: secret_key(c) }))?;
-            if let Ok(entry) = keyring::Entry::new("io.duolo.database", &secret_key(c)) {
-                let _ = entry.delete_credential();
+            if old_too {
+                if let Ok(entry) = keyring::Entry::new("io.duolo.database", &secret_key(c)) {
+                    let _ = entry.delete_credential();
+                }
             }
         }
         Ok(())
@@ -226,11 +230,14 @@ impl Database {
 
     /// Before it was a plugin, connections were kept with the projects in Duolo's state and the grants on the
     /// connections and tasks. Moved once; the old fields stay for older versions. Connections of projects that
-    /// are gone are forgotten, passwords included.
+    /// are gone are forgotten, passwords included. Nothing happens without the list of projects (Duolo could
+    /// not read its state): no list is not "no projects".
     fn tidy(&self) -> Result<(), PluginError> {
         let state = self.host()?.call(method::LEGACY_STATE, Value::Null)?;
+        let Some(projects) = state.get("projects").and_then(Value::as_array) else {
+            return Ok(());
+        };
         let empty = Vec::new();
-        let projects = state["projects"].as_array().unwrap_or(&empty);
         if !self.storage_get::<bool>(MOVED)? {
             for project in projects {
                 let Some(id) = project["id"].as_str() else { continue };
@@ -256,7 +263,7 @@ impl Database {
         let known: Vec<&str> = projects.iter().filter_map(|p| p["id"].as_str()).collect();
         for project in self.projects()?.into_iter().filter(|p| !known.contains(&p.as_str())) {
             for c in self.connections(&project)? {
-                self.forget_password(&c)?;
+                self.forget_password(&c, false)?;
             }
             self.save_connections(&project, &[])?;
         }
@@ -294,7 +301,7 @@ impl Database {
         let mut connections = self.connections(&project)?;
         connections.push(c.clone());
         if let Err(err) = self.save_connections(&project, &connections) {
-            let _ = self.forget_password(&c);
+            let _ = self.forget_password(&c, false);
             return Err(err);
         }
         Ok(json!(c.id))
@@ -312,7 +319,7 @@ impl Database {
             let params = GrantInheritParams { task: task.task, resource: id.into() };
             self.host()?.call(method::GRANTS_INHERIT, json!(params))?;
         }
-        self.forget_password(&c)
+        self.forget_password(&c, true)
     }
 
     /// Every task of the project and what it may do with the connection.
@@ -519,7 +526,7 @@ mod tests {
         storage: Mutex<HashMap<String, Value>>,
         secrets: Mutex<HashMap<String, String>>,
         grants: Mutex<HashMap<String, ProjectGrants>>,
-        legacy: Value,
+        legacy: Mutex<Value>,
     }
 
     impl HostApi for FakeHost {
@@ -547,7 +554,7 @@ mod tests {
                     self.secrets.lock().unwrap().remove(&key());
                     Value::Null
                 }
-                method::LEGACY_STATE => self.legacy.clone(),
+                method::LEGACY_STATE => self.legacy.lock().unwrap().clone(),
                 method::GRANTS_GET => {
                     json!(grants.get(params["project"].as_str().unwrap()).cloned().unwrap_or_default())
                 }
@@ -586,7 +593,7 @@ mod tests {
     }
 
     fn start(legacy: Value) -> (Database, Arc<FakeHost>) {
-        let host = Arc::new(FakeHost { legacy, ..FakeHost::default() });
+        let host = Arc::new(FakeHost { legacy: Mutex::new(legacy), ..FakeHost::default() });
         let mut plugin = Database::default();
         plugin.activate(host.clone()).unwrap();
         (plugin, host)
@@ -644,6 +651,20 @@ mod tests {
     }
 
     #[test]
+    fn without_the_list_of_projects_nothing_is_forgotten() {
+        let (mut plugin, host) = start(json!({ "projects": [{ "id": "shop" }], "tasks": [] }));
+        let c = json!([{ "id": "c1", "name": "Shop", "target": { "kind": "sqlite", "path": "/x.db" } }]);
+        host.storage.lock().unwrap().insert("connections/shop".into(), c);
+        // Duolo could not read its state (damaged, missing, or a host that has none).
+        for unreadable in [Value::Null, json!({}), json!({ "projects": "?" })] {
+            *host.legacy.lock().unwrap() = unreadable;
+            plugin.activate(host.clone()).unwrap();
+            let list = run(&mut plugin, "list", json!({ "project": "shop" })).unwrap();
+            assert_eq!(list.as_array().unwrap().len(), 1);
+        }
+    }
+
+    #[test]
     fn agents_use_only_what_their_task_was_granted() {
         let dir = tempfile::tempdir().unwrap();
         let (mut plugin, host) = start(json!({ "projects": [{ "id": "shop" }], "tasks": [] }));
@@ -698,7 +719,7 @@ mod tests {
         assert_eq!(plugin.password(&c).unwrap(), "s3cret");
         let moved = Connection { target: target("evil.example"), ..c.clone() };
         assert_ne!(secret_key(&moved), secret_key(&c), "another server never gets the saved password");
-        plugin.forget_password(&c).unwrap();
+        plugin.forget_password(&c, false).unwrap();
         assert!(host.secrets.lock().unwrap().is_empty());
     }
 }

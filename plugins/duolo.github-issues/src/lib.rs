@@ -55,7 +55,13 @@ impl NativePlugin for Issues {
             other => return Err(PluginError::new(ErrorCode::UnknownMethod, other)),
         };
         // The reason in the user's language: Duolo shows it as it is.
-        answer.map_err(|err| PluginError::new(ErrorCode::CommandFailed, duolo_core::error::describe(&err)))
+        answer.map_err(|err| {
+            let shown = match err.downcast_ref::<Refusal>() {
+                Some(why) => why.0.clone(),
+                None => duolo_core::error::describe(&err),
+            };
+            PluginError::new(ErrorCode::CommandFailed, shown)
+        })
     }
 }
 
@@ -213,9 +219,32 @@ pub fn list(repo: &Path, search: &str, mine: bool) -> Result<Vec<IssueSummary>> 
     parse_list(&gh.run(repo, &args)?)
 }
 
+/// Why an issue can't be had, already in the user's language: shown as it is. (Duolo's own error codes are for
+/// Duolo's own errors; `gh`'s are shared with creating pull requests.)
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Refusal(pub String);
+
+impl Refusal {
+    fn invalid(input: &str) -> Self {
+        Self(duolo_core::tf("issue.error.invalid", &[("input", &input)]))
+    }
+
+    fn not_found(issue: &str) -> Self {
+        Self(duolo_core::tf("issue.error.notFound", &[("issue", &issue)]))
+    }
+}
+
+impl std::fmt::Display for Refusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Refusal {}
+
 /// Fetch a single issue and its recent comments.
 pub fn fetch(repo: &Path, input: &str) -> Result<Issue> {
-    let query = parse_query(input).ok_or_else(|| UserError::InvalidIssue { input: input.trim().into() })?;
+    let query = parse_query(input).ok_or_else(|| Refusal::invalid(input.trim()))?;
     let gh = Gh::find()?.within(GH_TIMEOUT);
     let github = match query.repo {
         Some(github) => github,
@@ -232,7 +261,7 @@ fn not_found(err: anyhow::Error, issue: String) -> anyhow::Error {
         Some(UserError::GhFailed { detail }) => {
             let lower = detail.to_ascii_lowercase();
             if lower.contains("could not resolve to an issue") || lower.contains("could not resolve to a repository") {
-                return UserError::IssueNotFound { issue }.into();
+                return Refusal::not_found(&issue).into();
             }
             err
         }
@@ -480,7 +509,7 @@ mod tests {
         let missing =
             "GraphQL: Could not resolve to an issue or pull request with the number of 99. (repository.issue)";
         let err = not_found(UserError::GhFailed { detail: missing.into() }.into(), "acme/shop#99".into());
-        assert_eq!(err.downcast_ref(), Some(&UserError::IssueNotFound { issue: "acme/shop#99".into() }));
+        assert_eq!(err.downcast_ref(), Some(&Refusal::not_found("acme/shop#99")));
         let err = not_found(UserError::GhSignedOut.into(), "acme/shop#99".into());
         assert_eq!(err.downcast_ref(), Some(&UserError::GhSignedOut));
     }

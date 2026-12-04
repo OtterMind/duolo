@@ -14,9 +14,32 @@ pub use plugin::{entry, PLUGIN_ID};
 use std::time::{Duration, Instant};
 
 use anyhow::{ensure, Result};
-use duolo_core::UserError;
 use serde::Serialize;
 use serde_json::Value;
+
+/// Why a statement was refused or failed, already in the user's language: it reaches the panel or the agent as
+/// it is. (Duolo's own error codes are for Duolo's own errors.)
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Refusal(pub String);
+
+impl Refusal {
+    /// The task may not do this with the connection.
+    pub fn access() -> Self {
+        Self(duolo_core::t("db.error.access"))
+    }
+
+    pub fn failed(detail: impl std::fmt::Display) -> Self {
+        Self(duolo_core::tf("db.error.failed", &[("detail", &detail)]))
+    }
+}
+
+impl std::fmt::Display for Refusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Refusal {}
 
 const TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_ROWS: usize = 200;
@@ -48,7 +71,7 @@ impl Output {
 
 pub fn run(connection: &Connection, password: &str, op: &Operation, access: Access) -> Result<Output> {
     if op.action == Action::Execute && access != Access::Write {
-        return Err(UserError::DatabaseAccess.into());
+        return Err(Refusal::access().into());
     }
     let start = Instant::now();
     let result = (|| {
@@ -64,7 +87,7 @@ pub fn run(connection: &Connection, password: &str, op: &Operation, access: Acce
             }
         }
     })();
-    let mut output = result.map_err(|e: anyhow::Error| UserError::DatabaseFailed { detail: format!("{e:#}") })?;
+    let mut output = result.map_err(|e: anyhow::Error| Refusal::failed(format!("{e:#}")))?;
     output.elapsed_ms = start.elapsed().as_millis() as u64;
     Ok(output)
 }

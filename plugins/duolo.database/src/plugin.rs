@@ -9,7 +9,6 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex};
 
-use duolo_core::UserError;
 use duolo_plugin_api::protocol::{
     method, CommandRunParams, ErrorCode, GrantInheritParams, GrantSetParams, GrantsGetParams, InitializeResult,
     LegacySecretParams, ProjectGrants, SecretSetParams, SecretValue, StorageKey, StorageKeys, StorageSetParams,
@@ -77,8 +76,8 @@ fn failed(err: impl std::fmt::Display) -> PluginError {
 }
 
 /// A refusal in the user's language: it reaches the panel or the agent as it is.
-fn refused(err: UserError) -> PluginError {
-    PluginError::new(ErrorCode::CommandFailed, err.localized())
+fn refused(why: crate::Refusal) -> PluginError {
+    PluginError::new(ErrorCode::CommandFailed, why.0)
 }
 
 fn to_value(value: impl Serialize) -> Result<Value, PluginError> {
@@ -148,7 +147,7 @@ impl Database {
 
     fn connection(&self, project: &str, id: &str) -> Result<Connection, PluginError> {
         let found = self.connections(project)?.into_iter().find(|c| c.id == id);
-        found.ok_or_else(|| refused(UserError::DatabaseAccess))
+        found.ok_or_else(|| refused(crate::Refusal::access()))
     }
 
     /// The projects with connections.
@@ -196,7 +195,7 @@ impl Database {
         let (host, history) = (self.host()?.clone(), self.history.clone());
         Ok(Box::new(move || {
             let result = password(host.as_ref(), &c).and_then(|password| {
-                crate::run(&c, &password, &op, access).map_err(|e| match e.downcast::<UserError>() {
+                crate::run(&c, &password, &op, access).map_err(|e| match e.downcast::<crate::Refusal>() {
                     Ok(user) => refused(user),
                     Err(e) => failed(format!("{e:#}")),
                 })
@@ -316,7 +315,7 @@ impl Database {
             _ => "SELECT 1",
         };
         let op = Operation { action: Action::Query, sql: probe.into(), params: vec![], table: None, schema: None };
-        crate::run(&c, &password, &op, Access::Read).map_err(|e| match e.downcast::<UserError>() {
+        crate::run(&c, &password, &op, Access::Read).map_err(|e| match e.downcast::<crate::Refusal>() {
             Ok(user) => refused(user),
             Err(e) => failed(format!("{e:#}")),
         })?;
@@ -367,13 +366,13 @@ impl Database {
     /// The connection an agent's tool call names, among those the task may use.
     fn granted(&self, params: &ToolCallParams) -> Result<(Connection, Access), PluginError> {
         let id = params.arguments["connection"].as_str().unwrap_or_default();
-        let access = access(params.grants.get(id)).ok_or_else(|| refused(UserError::DatabaseAccess))?;
+        let access = access(params.grants.get(id)).ok_or_else(|| refused(crate::Refusal::access()))?;
         for project in self.projects()? {
             if let Some(c) = self.connections(&project)?.into_iter().find(|c| c.id == id) {
                 return Ok((c, access));
             }
         }
-        Err(refused(UserError::DatabaseAccess))
+        Err(refused(crate::Refusal::access()))
     }
 }
 
@@ -403,8 +402,7 @@ fn password(host: &dyn HostApi, c: &Connection) -> Result<String, PluginError> {
     // Saved before the database was a plugin: move it over the first time it is used.
     let old = LegacySecretParams { service: OLD_SECRETS.into(), key: key.clone(), delete: false };
     let old: SecretValue = host.call_as(method::LEGACY_SECRET, old)?;
-    let password =
-        old.value.ok_or_else(|| refused(UserError::DatabaseFailed { detail: "no saved password".into() }))?;
+    let password = old.value.ok_or_else(|| refused(crate::Refusal::failed("no saved password")))?;
     let params = SecretSetParams { key, value: password.clone() };
     // The old entry stays: an older Duolo still reads it there.
     host.call(method::SECRETS_SET, json!(params))?;
@@ -736,7 +734,7 @@ mod tests {
 
         let query = json!({ "connection": id, "sql": "SELECT count(*) FROM t" });
         let refused = tool(&mut plugin, "db_query", &[], query.clone()).unwrap_err();
-        assert_eq!(refused.message, UserError::DatabaseAccess.localized());
+        assert_eq!(refused.message, crate::Refusal::access().0);
         assert_eq!(tool(&mut plugin, "db_list_connections", &[], json!({})).unwrap(), json!([]));
         let read = [(id.as_str(), "read")];
         assert_eq!(tool(&mut plugin, "db_query", &read, query).unwrap()["rows"], json!([["0"]]));

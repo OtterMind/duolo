@@ -11,10 +11,6 @@ use std::collections::BTreeMap;
 /// 用户可处理的错误。
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum UserError {
-    #[error("database connection is not available to this task")]
-    DatabaseAccess,
-    #[error("database operation failed: {detail}")]
-    DatabaseFailed { detail: String },
     #[error("{path} is not inside a git repository")]
     NotGitRepo { path: String },
     #[error("git is not installed or not on PATH")]
@@ -131,10 +127,6 @@ pub enum UserError {
     GhSignedOut,
     #[error("{path} has no GitHub remote named origin")]
     NotGitHubRepo { path: String },
-    #[error("\"{input}\" is not an issue number or link")]
-    InvalidIssue { input: String },
-    #[error("issue {issue} was not found")]
-    IssueNotFound { issue: String },
     #[error("gh failed: {detail}")]
     GhFailed { detail: String },
     #[error("gh did not answer within {seconds} s")]
@@ -196,8 +188,6 @@ impl UserError {
     /// 语言包里的键名后缀：`error.<code>`。
     pub fn code(&self) -> &'static str {
         match self {
-            Self::DatabaseAccess => "databaseAccess",
-            Self::DatabaseFailed { .. } => "databaseFailed",
             Self::NotGitRepo { .. } => "notGitRepo",
             Self::GitMissing => "gitMissing",
             Self::GitFailed { .. } => "gitFailed",
@@ -256,8 +246,6 @@ impl UserError {
             Self::GhMissing => "ghMissing",
             Self::GhSignedOut => "ghSignedOut",
             Self::NotGitHubRepo { .. } => "notGitHubRepo",
-            Self::InvalidIssue { .. } => "invalidIssue",
-            Self::IssueNotFound { .. } => "issueNotFound",
             Self::GhFailed { .. } => "ghFailed",
             Self::GhTimedOut { .. } => "ghTimedOut",
             Self::NothingToMerge { .. } => "nothingToMerge",
@@ -296,9 +284,6 @@ impl UserError {
     pub fn params(&self) -> BTreeMap<&'static str, String> {
         let mut params = BTreeMap::new();
         match self {
-            Self::DatabaseFailed { detail } => {
-                params.insert("detail", detail.clone());
-            }
             Self::NotGitRepo { path } => {
                 params.insert("path", path.clone());
             }
@@ -328,12 +313,6 @@ impl UserError {
             }
             Self::NotGitHubRepo { path } => {
                 params.insert("path", path.clone());
-            }
-            Self::InvalidIssue { input } => {
-                params.insert("input", input.clone());
-            }
-            Self::IssueNotFound { issue } => {
-                params.insert("issue", issue.clone());
             }
             Self::SaveChangesFailed { detail } | Self::CannotStart { detail } | Self::GhFailed { detail } => {
                 params.insert("detail", detail.clone());
@@ -462,8 +441,6 @@ mod tests {
             UserError::GhMissing,
             UserError::GhSignedOut,
             UserError::NotGitHubRepo { path: "/x".into() },
-            UserError::InvalidIssue { input: "i".into() },
-            UserError::IssueNotFound { issue: "#1".into() },
             UserError::GhFailed { detail: "d".into() },
             UserError::GhTimedOut { seconds: 20 },
             UserError::NothingToMerge { base: "b".into() },

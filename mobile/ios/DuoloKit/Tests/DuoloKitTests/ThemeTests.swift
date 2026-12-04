@@ -3,30 +3,28 @@ import Testing
 
 @testable import DuoloKit
 
+/// The computer's theme on the phone: the cases in mobile/contract/wire.json (`theme`), shared with Android ThemeTest.
 struct ThemeTests {
+    let contract = try! Repo.json("mobile/contract/wire.json")["theme"]
+
     @Test func readsOnlyHexColors() {
-        #expect(PhoneTheme.rgb("#07c160") == 0x07C160 && PhoneTheme.rgb("#FFFFFF") == 0xFFFFFF)
-        for bad in ["07c160", "#07c16", "#07c1600", "#07c16g", "#+7c160", "#１２３４５６", "#١٢٣٤٥٦", "red", ""] { #expect(PhoneTheme.rgb(bad) == nil, "\(bad)") }
+        for pair in contract["hex"]["valid"].array {
+            let (hex, rgb) = (pair.array[0].string, pair.array[1].string)
+            #expect(PhoneTheme.rgb(hex) == UInt32(rgb, radix: 16), "\(hex)")
+        }
+        for bad in contract["hex"]["invalid"].array { #expect(PhoneTheme.rgb(bad.string) == nil, "\(bad.string)") }
     }
 
-    @Test func picksTheSetForTheAppearance() {
-        let theme = PhoneTheme(light: ["bg": "#ffffff", "text": "oops"], dark: ["bg": "#000000"])
-        #expect(theme.colors(dark: false) == ["bg": 0xFFFFFF])
-        #expect(theme.colors(dark: true) == ["bg": 0x000000])
-    }
-
-    @Test func followsTheComputerOnlyWhenAsked() {
-        let theme = PhoneTheme(light: ["green": "#00ff00"], dark: ["green": "#008800"])
-        #expect(PhoneTheme.colors(theme, follow: true) == PhoneTheme.Colors(light: ["green": 0x00FF00], dark: ["green": 0x008800]))
-        #expect(PhoneTheme.colors(theme, follow: false) == nil)
-        #expect(PhoneTheme.colors(nil, follow: true) == nil)
-    }
-
-    @Test func aBrokenThemeDoesNotBreakTheOverview() throws {
-        let json = ##"{"rev": 1, "theme": {"light": 3, "dark": {"bg": "#101010", "text": 7}}}"##
-        let o = try JSONDecoder().decode(Overview.self, from: Data(json.utf8))
-        #expect(o.theme?.light == [:] && o.theme?.colors(dark: true) == ["bg": 0x101010])
-        let missing = try JSONDecoder().decode(Overview.self, from: Data(#"{"rev": 1}"#.utf8))
-        #expect(missing.theme == nil)
+    @Test func overviewThemesBecomeTheSameColorsAsOnAndroid() throws {
+        func set(_ colors: JSONValue) -> [String: UInt32] {
+            guard case .object(let entries) = colors else { return [:] }
+            return entries.mapValues { PhoneTheme.rgb($0.string)! }
+        }
+        for c in contract["overviews"].array {
+            let overview = try c["overview"].decoded(Overview.self)
+            let expected: PhoneTheme.Colors? =
+                c["colors"] == .null ? nil : PhoneTheme.Colors(light: set(c["colors"]["light"]), dark: set(c["colors"]["dark"]))
+            #expect(PhoneTheme.colors(overview.theme, follow: c["follow"].bool) == expected, "\(c["name"].string)")
+        }
     }
 }

@@ -42,9 +42,13 @@ public struct Localizer: Sendable {
 
     public func has(_ key: String) -> Bool { base[key] != nil }
 
-    /// 错误码对应的说明。
+    /// Error codes whose desktop text has a `{plugin}` the phone is not sent, and the text to use instead (same as Android).
+    private static let unnamed = ["pluginUnavailable": "pluginUnavailableUnnamed"]
+
+    /// 错误码对应的说明。Only the code reaches the phone, so a text that would name a plugin uses its unnamed version.
     public func error(_ code: String) -> String {
-        has("error.\(code)") ? self("error.\(code)") : self("error.internal", ["message": code])
+        let key = "error.\(Self.unnamed[code] ?? code)"
+        return has(key) ? self(key) : self("error.internal", ["message": code])
     }
 
     /// 系统语言标签对应到支持的语言，规则与桌面端的 `match_locale` 一致。

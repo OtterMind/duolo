@@ -131,7 +131,10 @@ fn tools_are_listed_and_called_with_the_tasks_grants() {
     let answer = host.call_tool("test.keys", params(&[("c1", "read")])).unwrap();
     assert_eq!(answer, json!({ "level": "read", "arguments": { "key": "a" }, "task": 3 }));
     let refused = host.call_tool("test.keys", params(&[])).unwrap_err();
-    assert!(matches!(&refused, HostError::Failed { detail, .. } if detail.contains("may not use c1")), "{refused:?}");
+    assert!(
+        matches!(&refused, HostError::Refused { message, .. } if message == "This task may not use c1."),
+        "{refused:?}"
+    );
     let unknown = ToolCallParams { tool: "keys_drop".into(), ..params(&[("c1", "write")]) };
     assert!(matches!(host.call_tool("test.keys", unknown), Err(HostError::Unavailable { .. })));
     host.shutdown();

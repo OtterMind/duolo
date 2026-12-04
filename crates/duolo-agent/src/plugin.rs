@@ -422,11 +422,6 @@ impl Plugin {
         args.iter().any(|a| known.contains(&a.split('=').next().unwrap_or(a)))
     }
 
-    pub fn database_args(&self, exe: &std::path::Path) -> Vec<String> {
-        let exe = serde_json::Value::from(exe.to_string_lossy().as_ref()).to_string();
-        self.manifest.start.database_args.iter().map(|arg| arg.replace("{exe_json}", &exe)).collect()
-    }
-
     /// [`crate::manifest::StartSpec::mcp_server_args`] for one plugin's tools.
     pub fn mcp_server_args(&self, exe: &std::path::Path, name: &str, plugin: &str) -> Vec<String> {
         let exe = serde_json::Value::from(exe.to_string_lossy().as_ref()).to_string();

@@ -22,7 +22,7 @@ import { When, type WhenContext } from "./when";
 
 /** Native panel actions as returned by the host. The Rust tests verify the bundled manifests. */
 const nativeActions: TaskAction[] = [
-  { id: "database", group: "agent", order: 30, when: "task.databases > 0", native: "database" },
+  { id: "database", group: "agent", order: 30, when: "task.grants > 0", native: "database" },
   { id: "review", group: "git", order: 10, when: "!task.inPlace", native: "review" },
   { id: "changes", group: "git", order: 20, when: "!task.inPlace", native: "changes" },
   { id: "shell", group: "view", order: 20, when: null, native: "terminal" },
@@ -38,7 +38,6 @@ const BUILTIN = registered([]);
 const NORMAL: WhenContext = {
   "task.inPlace": false,
   "task.isBot": false,
-  "task.databases": 0,
   "agent.kind": "toy",
   "agent.surface": "terminal",
   "agent.role": "writer",
@@ -57,8 +56,8 @@ describe("built-in toolbar buttons", () => {
   });
 
   it("keep the order they had before the toolbar became a slot", () => {
-    const everything = { ...NORMAL, "task.isBot": true, "task.databases": 2, "view.inPane": true };
-    expect(ids(visible(BUILTIN, everything, NO_PREFS))).toEqual([
+    const everything = { ...NORMAL, "task.isBot": true, "view.inPane": true };
+    expect(ids(visible(BUILTIN, everything, NO_PREFS, { "duolo.database": 2 }))).toEqual([
       "bot.history",
       "bot.archive",
       "database",
@@ -77,7 +76,9 @@ describe("built-in toolbar buttons", () => {
     expect(shown({})).toEqual(["agent.permission", "agent.surface", "review", "changes", "layout.split", "shell"]);
     // Bot buttons only on the bot; the database button only with databases.
     expect(shown({ "task.isBot": true })).toContain("bot.archive");
-    expect(shown({ "task.databases": 1 })).toContain("database");
+    // `task.grants` counts what the task may use of the button's own plugin.
+    expect(ids(visible(BUILTIN, NORMAL, NO_PREFS, { "duolo.database": 1 }))).toContain("database");
+    expect(ids(visible(BUILTIN, NORMAL, NO_PREFS, { "acme.other": 1 }))).not.toContain("database");
     // The permission menu is for a writer in a terminal that is not a shell.
     expect(shown({ "agent.surface": "chat" })).not.toContain("agent.permission");
     expect(shown({ "agent.role": "reviewer" })).not.toContain("agent.permission");

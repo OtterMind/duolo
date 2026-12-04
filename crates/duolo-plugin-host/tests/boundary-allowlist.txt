@@ -1,15 +1,11 @@
 # Boundary violations between Duolo's kernel and its built-in plugins that still exist
 # (docs/builtin-plugins.md). This list may only shrink; see tests/boundary.rs.
-asks-if-plugin-on  crates/duolo-app/src/commands.rs  require_bundled_plugin  x2
-asks-if-plugin-on  crates/duolo-app/src/database.rs  require_bundled_plugin  x1
 asks-if-plugin-on  crates/duolo-app/src/main.rs  bundled_enabled  x1
 asks-if-plugin-on  crates/duolo-app/src/phone.rs  bundled_enabled  x2
 asks-if-plugin-on  crates/duolo-app/src/view.rs  bundled_enabled  x1
 asks-if-plugin-on  crates/duolo-cli/src/lib.rs  bundled_enabled  x2
 asks-if-plugin-on  crates/duolo-cli/src/lib.rs  require_bundled_plugin  x1
-asks-if-plugin-on  crates/duolo-engine/src/database.rs  bundled_enabled  x2
-asks-if-plugin-on  crates/duolo-engine/src/database.rs  require_bundled_plugin  x6
-asks-if-plugin-on  crates/duolo-engine/src/engine.rs  bundled_enabled  x7
+asks-if-plugin-on  crates/duolo-engine/src/engine.rs  bundled_enabled  x6
 asks-if-plugin-on  crates/duolo-engine/src/engine.rs  require_bundled_plugin  x7
 asks-if-plugin-on  crates/duolo-engine/src/shells.rs  require_bundled_plugin  x2
 asks-if-plugin-on  crates/duolo-engine/src/switch.rs  require_bundled_plugin  x1
@@ -18,15 +14,11 @@ asks-if-plugin-on  crates/duolo-tui/src/input.rs  bundled_enabled  x2
 asks-if-plugin-on  crates/duolo-tui/src/ui/overlay.rs  bundled_enabled  x1
 asks-if-plugin-on  crates/duolo-tui/src/ui/pane.rs  bundled_enabled  x1
 asks-if-plugin-on  crates/duolo-tui/src/ui/sidebar.rs  bundled_enabled  x1
-depends-on-plugin  crates/duolo-app/Cargo.toml  duolo-db  x1
-names-plugin  crates/duolo-core/src/database.rs  duolo.database  x1
 names-plugin  crates/duolo-engine/src/engine.rs  duolo.changes  x2
 names-plugin  crates/duolo-engine/src/lib.rs  duolo.review  x1
 names-plugin  crates/duolo-engine/src/shells.rs  duolo.terminal  x3
 names-plugin  crates/duolo-plugin-host/src/desk.rs  duolo.terminal  x2
-path-into-plugins  crates/duolo-cli/src/lib.rs  duolo.database/cli.rs  x1
 path-into-plugins  crates/duolo-engine/src/lib.rs  duolo.dispatch/dispatch.rs  x1
-plugin-ui-imports-app  app/src/plugins/database/DatabaseDialog.tsx  ../../lib/api  x1
 plugin-ui-imports-app  app/src/plugins/github-issues/IssueMenu.tsx  ../../components/AgentMenu  x1
 plugin-ui-imports-app  app/src/plugins/github-issues/IssueMenu.tsx  ../../lib/api  x1
 plugin-ui-imports-app  app/src/plugins/widgets/Content.tsx  ../../lib/api  x1

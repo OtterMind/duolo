@@ -11,6 +11,8 @@ workspace = true
 [dependencies]
 anyhow.workspace = true
 duolo-core.workspace = true
+duolo-plugin-api.workspace = true
+sha2.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 bytes = "1"
@@ -27,6 +29,10 @@ sqlx-core = { version = "=0.8.6", features = ["_rt-tokio", "_tls-native-tls"] }
 sqlx-mysql = { version = "=0.8.6", features = ["chrono"] }
 tokio = { version = "1", features = ["rt", "time"] }
 futures-util = "0.3"
+
+[dependencies.keyring]
+version = "3"
+features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"]
 
 [dev-dependencies]
 tempfile.workspace = true

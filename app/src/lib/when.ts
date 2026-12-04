@@ -13,7 +13,10 @@ export type WhenContext = Partial<Record<WhenField, WhenValue>>;
 export const FIELDS = {
   "task.inPlace": "bool",
   "task.isBot": "bool",
+  // The older name of `task.grants`.
   "task.databases": "number",
+  // How many of the button's plugin's resources the task may use (`grants`).
+  "task.grants": "number",
   "task.state": "text",
   "agent.kind": "text",
   "agent.surface": "text",

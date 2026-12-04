@@ -9,6 +9,8 @@ export interface PanelContext {
   plugin: string;
   /** Any plugin method by name (see `duolo_plugin_api::protocol::method`). */
   call<T = unknown>(method: string, params: unknown): Promise<T>;
+  /** One of the plugin's own commands (`command/run`), its arguments as one JSON object. */
+  command<T = unknown>(name: string, args?: unknown): Promise<T>;
   changes(task: number): Promise<Changes>;
   fileDiff(task: number, from: string, to: string, path: string, oldPath: string | null): Promise<FileDiff>;
   sendComments(task: number, comments: LineComment[]): Promise<void>;

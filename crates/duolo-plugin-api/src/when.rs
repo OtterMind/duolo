@@ -38,7 +38,10 @@ pub enum Kind {
 pub const FIELDS: &[(&str, Kind)] = &[
     ("task.inPlace", Kind::Bool),
     ("task.isBot", Kind::Bool),
+    // The older name of `task.grants`.
     ("task.databases", Kind::Number),
+    // How many of the button's plugin's resources the task may use (`grants`).
+    ("task.grants", Kind::Number),
     ("task.state", Kind::Text),
     ("agent.kind", Kind::Text),
     ("agent.surface", Kind::Text),

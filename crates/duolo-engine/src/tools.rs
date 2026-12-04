@@ -157,6 +157,17 @@ impl Engine {
         })
     }
 
+    /// How many resources of each plugin `task` may use; plugins with none are left out.
+    pub fn grant_counts(&self, task: TaskId) -> BTreeMap<String, usize> {
+        let Some(found) = self.state.task(task) else { return BTreeMap::new() };
+        let project = self.state.project(&found.project).map(|p| &p.plugin_grants);
+        let plugins = found.plugin_grants.keys().chain(project.into_iter().flat_map(|g| g.keys()));
+        plugins
+            .map(|plugin| (plugin.clone(), self.task_grants(task, plugin).len()))
+            .filter(|(_, count)| *count > 0)
+            .collect()
+    }
+
     /// What `task` may use of `plugin`'s resources: its own settings over the project's defaults.
     pub fn task_grants(&self, task: TaskId, plugin: &str) -> BTreeMap<String, String> {
         let Some(task) = self.state.task(task) else { return BTreeMap::new() };
@@ -202,6 +213,7 @@ mod tests {
         assert_eq!(grants.defaults, BTreeMap::from([("c1".into(), "read".into())]));
         assert_eq!(grants.tasks, [(first, BTreeMap::from([("c1".into(), None), ("c2".into(), Some("write".into()))]))]);
 
+        assert_eq!(engine.grant_counts(first), BTreeMap::from([(PLUGIN.into(), 1)]));
         engine.inherit_plugin_grant(PLUGIN, first, "c1").unwrap();
         let later = engine.create_task(&project, "Later").unwrap();
         let reopened = Engine::open(engine.paths().clone()).unwrap();

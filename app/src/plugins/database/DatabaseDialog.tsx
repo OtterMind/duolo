@@ -3,8 +3,9 @@ import { createPortal } from "react-dom";
 import { Database, Eye, EyeOff, FileSearch, History, Play, Plus, Search, Table2, Trash2, UserRound, X } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { errorMessage, useT } from "../../i18n";
+import type { Project } from "../../lib/api";
 import {
-  databaseApi as db,
+  db,
   type DatabaseConnection,
   type DatabaseResult,
   type DatabaseOperation,
@@ -14,8 +15,7 @@ import {
   type DatabaseGrant,
   type DatabaseRecord,
   type DatabaseTarget,
-  type Project,
-} from "../../lib/api";
+} from "./api";
 import { useModalFocus } from "../../lib/modal";
 import { kbd, modKey } from "../../lib/platform";
 
@@ -246,14 +246,14 @@ function Connect({
   useEffect(() => {
     first.current?.focus();
     let live = true;
-    db.detect(project.id).then(
+    db.detect(project.root).then(
       (list) => live && setFound(list),
       () => {}, // 找不到就不列，照样手填。
     );
     return () => {
       live = false;
     };
-  }, [project.id]);
+  }, [project.root]);
 
   const fill = (text: string) => {
     const parsed = parseDatabaseUrl(text, project.root, drivers);

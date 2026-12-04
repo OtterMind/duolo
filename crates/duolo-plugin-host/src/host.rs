@@ -105,6 +105,18 @@ impl Default for HostOptions {
     }
 }
 
+/// What a plugin said went wrong, already written for the user: shown as it is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginMessage(pub String);
+
+impl std::fmt::Display for PluginMessage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for PluginMessage {}
+
 /// Why the host could not do something for a plugin.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HostError {
@@ -120,6 +132,8 @@ pub enum HostError {
     Changed { plugin: String },
     /// No plugin that is on offers task sources (`task_sources`).
     NoTaskSource,
+    /// It answered that the call failed (`commandFailed`); `message` is its own, written for the user.
+    Refused { plugin: String, message: String },
 }
 
 impl HostError {
@@ -132,6 +146,7 @@ impl HostError {
             Self::NeedsNode { plugin } => duolo_core::UserError::PluginNeedsNode { plugin },
             Self::Changed { plugin } => duolo_core::UserError::PluginChanged { plugin },
             Self::NoTaskSource => duolo_core::UserError::NoTaskSource,
+            Self::Refused { plugin, message } => duolo_core::UserError::PluginFailed { plugin, detail: message },
         }
     }
 }
@@ -504,6 +519,14 @@ impl Host {
         if method::TASK_CALLS.contains(&name) {
             return self.inner.desk.task_call(name, params);
         }
+        // Its own commands: the panel and the program are one plugin.
+        if name == method::COMMAND_RUN {
+            let params: CommandRunParams = serde_json::from_value(params)?;
+            return self.run_command(plugin, params).map_err(|err| match err {
+                HostError::Refused { message, .. } => PluginMessage(message).into(),
+                other => other.into_user_error().into(),
+            });
+        }
         let handler = PluginHandler {
             actions,
             levels,
@@ -552,6 +575,9 @@ impl Host {
         let process = self.ensure_running(plugin)?;
         match process.call(method, params, self.inner.options.call_timeout) {
             Ok(value) => Ok(value),
+            Err(CallError::Rejected(e)) if e.data_code.as_deref() == Some("commandFailed") => {
+                Err(HostError::Refused { plugin: plugin.into(), message: e.message })
+            }
             Err(err) => {
                 let detail = describe(&err);
                 if err == CallError::TimedOut {

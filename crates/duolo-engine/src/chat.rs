@@ -108,7 +108,6 @@ impl Engine {
         if let Some(text) = self.instructions(task.id).filter(|_| agent.role == AgentRole::Writer) {
             launch.args.extend(plugin.instructions_args(&text));
         }
-        launch.args.extend(self.database_args(key, plugin));
         launch.args.extend(self.tool_args(key, plugin));
         let resumed = !fresh && agent.launched;
         // 第一句话只在新开会话时发；接不回原来的会话时也要用，所以总是带上。
@@ -136,7 +135,6 @@ impl Engine {
             prompt: prompt.clone(),
             permission: prefs.permission,
         };
-        spec.env.extend(self.database_session(key));
         spec.env.extend(self.tool_session(key));
         self.trust_folder(key);
         let chat = Chat::spawn(spec)?;

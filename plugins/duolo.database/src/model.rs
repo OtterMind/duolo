@@ -1,18 +1,17 @@
-//! Project database connections and the protocol used by authorized task sessions.
+//! A project's database connections and what a statement asks for. Connections are kept in the plugin's
+//! storage, per project; their passwords in the system's credential store (`secrets:own`).
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
-
-/// The bundled plugin that provides database management and task access.
-pub const PLUGIN_ID: &str = "duolo.database";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Connection {
     pub id: String,
     pub name: String,
     pub target: Target,
-    /// 项目里的任务默认能怎么用这个连接；任务自己设过的（[`crate::Task::databases`]）以任务的为准。旧数据里没有：不能用。
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Before the plugin: what the project's tasks could do by default. Now a grant (`grants/*`); read
+    /// only when moving old connections.
+    #[serde(default, skip_serializing)]
     pub default_access: Option<Access>,
 }
 
@@ -82,25 +81,4 @@ pub enum Action {
     Schema,
     Query,
     Execute,
-}
-
-/// 本机任务工具协议。没有操作时列出当前任务已挂载的连接。
-#[derive(Serialize, Deserialize)]
-pub struct AgentRequest {
-    pub session: String,
-    pub connection: Option<String>,
-    pub operation: Option<Operation>,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Reply {
-    Data(serde_json::Value),
-    Error(String),
-}
-
-impl std::fmt::Debug for AgentRequest {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("AgentRequest").field("connection", &self.connection).finish_non_exhaustive()
-    }
 }

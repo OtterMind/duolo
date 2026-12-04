@@ -122,8 +122,8 @@ pub struct TaskView {
     pub permission: Option<Permission>,
     /// 直接在项目文件夹里运行（没有用 git）：没有分支，看改动、审阅、合并、分出新任务都用不了。
     pub in_place: bool,
-    /// Agent 能用的数据库连接有几个（只读或可读写）。
-    pub databases: usize,
+    /// How many resources of each plugin the task may use (plugin id → count), for the toolbar's `task.grants`.
+    pub grants: BTreeMap<String, usize>,
     /// 最近一次记下的改动统计（事件摘要里的，不现跑 git）；还没改过时为 null。侧边栏每行的第二行用。
     pub diff: Option<DiffView>,
     /// 调度 bot 按哪份方案建的。
@@ -941,9 +941,7 @@ fn task_view(engine: &mut Engine, task: &Task, project_root: &std::path::Path) -
             .prompt
             .filter(|_| state == TaskState::NeedsYou)
             .map(|(seq, question, detail, options)| WaitingView { seq, question, detail, options }),
-        databases: engine
-            .database_list(&task.project)
-            .map_or(0, |list| list.iter().filter(|c| engine.database_access(task.id, &c.id).is_some()).count()),
+        grants: engine.grant_counts(task.id),
         review: task.review.as_ref().map(|r| review_view(engine, r)),
         earlier_reviews: task.earlier_reviews.iter().rev().map(|r| review_view(engine, r)).collect(),
     }

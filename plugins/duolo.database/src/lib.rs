@@ -1,12 +1,19 @@
-//! 项目数据库驱动。桌面编辑器与任务工具共用相同的单语句执行、结果上限和错误处理。
+//! The database plugin (docs/plugin-database.md): a project's connections, the SQL editor's commands and the
+//! agents' database tools, on the generic plugin interface. The drivers below run one statement at a time with
+//! the same limits for the editor and the agents.
+mod detect;
+mod model;
 mod mysql;
 mod pg;
+mod plugin;
 mod sqlite;
+
+pub use model::*;
+pub use plugin::{entry, PLUGIN_ID};
 
 use std::time::{Duration, Instant};
 
 use anyhow::{ensure, Result};
-use duolo_core::database::{Access, Action, Connection, Operation, Target};
 use duolo_core::UserError;
 use serde::Serialize;
 use serde_json::Value;

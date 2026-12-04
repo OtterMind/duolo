@@ -1,8 +1,8 @@
 use std::path::Path;
 use std::time::Instant;
 
+use crate::model::{Action, Operation};
 use anyhow::{ensure, Result};
-use duolo_core::database::{Action, Operation};
 use rusqlite::fallible_iterator::FallibleIterator;
 use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
 use rusqlite::limits::Limit;

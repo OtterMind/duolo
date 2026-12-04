@@ -17,6 +17,7 @@ export function panelContext(plugin: string): PanelContext {
     ctx = {
       plugin,
       call,
+      command: (name, args) => call("command/run", { command: name, args: [JSON.stringify(args ?? {})] }),
       changes: (task) => call("git/changes", { task }),
       fileDiff: (task, from, to, path, oldPath) => call("git/fileDiff", { task, from, to, path, oldPath }),
       sendComments: (task, comments) => call("comments/send", { task, comments }),

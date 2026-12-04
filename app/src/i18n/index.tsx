@@ -125,6 +125,8 @@ export function errorMessage(t: Translate, err: unknown): string {
   if (err && typeof err === "object" && "code" in err) {
     const raw = err as { code: string; params?: Record<string, string>; message?: string };
     const { message } = raw;
+    // A plugin's own words, already in the user's language.
+    if (raw.code === "plain" && message) return message;
     // Plugin errors name the plugin, not its id.
     const { code, params } = withPluginName(raw.code, raw.params);
     const key = `error.${code}` as MessageKey;

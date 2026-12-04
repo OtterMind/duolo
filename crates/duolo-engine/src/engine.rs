@@ -200,7 +200,6 @@ fn rename_when_free(from: &Path, to: &Path) -> std::io::Result<()> {
 }
 
 pub struct Engine {
-    pub(crate) databases: crate::database::DatabaseAccess,
     pub(crate) tools: crate::tools::ToolAccess,
     pub(crate) paths: Paths,
     config: Config,
@@ -316,7 +315,6 @@ impl Engine {
         let last_reviewer = settings.reviewer.clone().map(AgentKind);
         let last_surface = settings.surface;
         Ok(Self {
-            databases: Default::default(),
             tools: Default::default(),
             paths,
             config,
@@ -481,7 +479,6 @@ impl Engine {
             self.sizes.retain(|key, _| key.task != id);
             self.reviews.remove(&id);
             self.diffs.remove(id);
-            self.databases.forget(id);
             self.tools.forget(id);
             self.forget_task(id);
         }
@@ -1293,7 +1290,6 @@ impl Engine {
         let assigned = (!resumed && can_assign).then(|| uuid::Uuid::new_v4().to_string());
         self.use_account(key);
         let (mut spec, paste_later) = self.session_spec(key, fresh, assigned.as_deref())?;
-        spec.env.extend(self.database_session(key));
         spec.env.extend(self.tool_session(key));
         self.trust_folder(key);
         let session = Session::spawn(spec)?;
@@ -1484,9 +1480,6 @@ impl Engine {
                 this project on each run; add `--here` to send it into this task or `--no-project` for a job outside \
                 a project. Manage automations with `duolo automation ls|run|pause|resume|rm <id>`. They run while \
                 the Duolo app is open. See `duolo automation add --help`.");
-        if self.bundled_enabled(duolo_core::database::PLUGIN_ID) {
-            instructions.push_str(" For database access use `duolo db list` and `duolo db --help`. Only connections granted to this task are available.");
-        }
         if !self.tool_plugins().is_empty() {
             instructions.push_str(
                 " Duolo plugins give you tools (also as MCP tools): `duolo tool ls` lists them and \
@@ -1560,7 +1553,6 @@ impl Engine {
         let instructions = self.instructions(task.id).filter(|_| agent.role == AgentRole::Writer);
         let prefs = self.launch_prefs(key);
         let mut args = prefs.args.clone();
-        args.extend(self.database_args(key, plugin));
         args.extend(self.tool_args(key, plugin));
         let start = Start {
             role: agent.role,

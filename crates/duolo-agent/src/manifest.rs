@@ -196,7 +196,8 @@ pub struct StartSpec {
     /// 写代码时给 Agent 补充说明的参数（追加到它的系统提示里，不替换），`{instructions}` 换成说明。
     /// 每次启动（包括恢复会话）都带上。没有这样的参数的不写，Agent 就不知道 Duolo 的命令。
     pub instructions_args: Vec<String>,
-    /// 写代码的会话接上本机数据库工具时追加，{exe_json} 是 JSON 转义后的桌面程序路径。
+    /// No longer used: the database is a plugin, its tools reach agents through `mcp_server_args`. Still read,
+    /// so declarations written for older versions load.
     pub database_args: Vec<String>,
     /// Hands one MCP server of Duolo's to a writing agent, repeated for each plugin offering tools:
     /// `{exe_json}` is the desktop program's path, JSON-escaped; `{name}` the server's name; `{plugin_json}`

@@ -1,8 +1,11 @@
 schema = 1
 id = "duolo.database"
 name = "%db.title%"
-version = "1.0.0"
-execution = "data"
+version = "1.1.0"
+execution = "program"
+# The tasks' list (task:read) shows who may use a connection; storage keeps the connections, grants who may
+# use them, secrets their passwords.
+capabilities = ["task:read", "storage:own", "grants:own", "secrets:own"]
 
 [[contributes.panels]]
 id = "database"
@@ -15,5 +18,29 @@ title = "%db.title%"
 icon = "database"
 group = "agent"
 order = 30
-when = "task.databases > 0"
+when = "task.grants > 0"
 action = "panel:database"
+
+[[contributes.grants]]
+kind = "connection"
+levels = ["read", "write"]
+
+[[contributes.agent_tools]]
+name = "db_list_connections"
+description = "List the database connections this Duolo task may use, with their SQL dialect and whether it may write."
+input_schema = { type = "object", properties = {} }
+
+[[contributes.agent_tools]]
+name = "db_describe"
+description = "List the tables of a connection, or describe one table (optionally in a schema)."
+input_schema = { type = "object", properties = { connection = { type = "string" }, table = { type = "string" }, schema = { type = "string" } }, required = ["connection"] }
+
+[[contributes.agent_tools]]
+name = "db_query"
+description = "Run one read-only SQL statement. Use the connection ID and its native SQL dialect."
+input_schema = { type = "object", properties = { connection = { type = "string" }, sql = { type = "string" }, params = { type = "array", items = {} } }, required = ["connection", "sql"] }
+
+[[contributes.agent_tools]]
+name = "db_execute"
+description = "Execute one SQL statement with write access granted by the user."
+input_schema = { type = "object", properties = { connection = { type = "string" }, sql = { type = "string" }, params = { type = "array", items = {} } }, required = ["connection", "sql"] }

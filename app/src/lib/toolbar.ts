@@ -94,14 +94,20 @@ function compiled(text: string): When | null {
   return parsed.get(text) ?? null;
 }
 
-export function shows(entry: ToolbarEntry, context: WhenContext): boolean {
+/** How many resources of each plugin the task may use (`Task.grants`). */
+export type Grants = Record<string, number>;
+
+/** `task.grants` (and its older name `task.databases`) count the resources of the entry's own plugin. */
+export function shows(entry: ToolbarEntry, context: WhenContext, grants: Grants = {}): boolean {
   if (!entry.when) return true;
-  return compiled(entry.when)?.eval(context) ?? false;
+  const plugin = typeof entry.source === "object" ? entry.source.plugin : null;
+  const count = plugin ? (grants[plugin] ?? 0) : 0;
+  return compiled(entry.when)?.eval({ ...context, "task.grants": count, "task.databases": count }) ?? false;
 }
 
 /** The entries to draw for one task, left to right. */
-export function visible<T extends ToolbarEntry>(entries: T[], context: WhenContext, prefs: ToolbarPrefs): T[] {
-  return arrange(entries, prefs).filter((e) => (e.fixed || !prefs.hidden.includes(e.id)) && shows(e, context));
+export function visible<T extends ToolbarEntry>(entries: T[], context: WhenContext, prefs: ToolbarPrefs, grants: Grants = {}): T[] {
+  return arrange(entries, prefs).filter((e) => (e.fixed || !prefs.hidden.includes(e.id)) && shows(e, context, grants));
 }
 
 /** Entries the user may hide or move. */
@@ -157,8 +163,9 @@ export function registered(actions: TaskAction[]): AnyToolbarEntry[] {
 }
 
 /** The plugins' "More" menu items to show for one task, in the order the host sent them. */
-export function pluginMenu(actions: TaskAction[], context: WhenContext): TaskAction[] {
-  return actions.filter((a) => a.menu && shows({ id: a.id, group: a.group, order: a.order, when: a.when ?? undefined }, context));
+export function pluginMenu(actions: TaskAction[], context: WhenContext, grants: Grants = {}): TaskAction[] {
+  const entry = (a: TaskAction): ToolbarEntry => ({ id: a.id, group: a.group, order: a.order, when: a.when ?? undefined, source: { plugin: a.plugin } });
+  return actions.filter((a) => a.menu && shows(entry(a), context, grants));
 }
 
 /** Keep layout controls in place, fitting other buttons in their configured order. */

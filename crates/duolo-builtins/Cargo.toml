@@ -11,6 +11,7 @@ workspace = true
 
 [dependencies]
 duolo-plugin-api.workspace = true
+duolo-db.workspace = true
 duolo-naming.workspace = true
 duolo-notifications.workspace = true
 duolo-monitor.workspace = true

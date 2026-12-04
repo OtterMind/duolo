@@ -11,7 +11,6 @@ import {
   ChevronLeft,
   ChevronRight,
   Columns2,
-  Database,
   Ellipsis,
   FileDiff,
   Maximize2,
@@ -24,7 +23,6 @@ import {
 import { errorMessage, useT } from "../i18n";
 import { api, type Agent, type Permission, type Surface, type Task, type TaskAction } from "../lib/api";
 import type { AgentOption } from "../lib/agents";
-import { openDatabaseFor } from "../lib/databaseDialog";
 import { elapsed, isLive } from "../lib/format";
 import { isMac, kbd, matches } from "../lib/platform";
 import { pluginShortcutAllowed } from "../lib/shortcuts";
@@ -91,7 +89,6 @@ export function TaskToolbar(props: Props) {
   const context: WhenContext = {
     "task.inPlace": task.inPlace,
     "task.isBot": props.bot != null,
-    "task.databases": task.databases,
     "task.state": task.state,
     "agent.kind": agent.kind,
     "agent.surface": agent.surface,
@@ -103,7 +100,7 @@ export function TaskToolbar(props: Props) {
   };
 
   const toolbar = useRef<HTMLDivElement>(null);
-  const shown = visible(entries, context, prefs);
+  const shown = visible(entries, context, prefs, task.grants);
   const signature = JSON.stringify(shown.map((entry) => entry.id));
   const [overflow, setOverflow] = useState<string[]>([]);
   useLayoutEffect(() => {
@@ -138,7 +135,7 @@ export function TaskToolbar(props: Props) {
       const pane = toolbar.current?.closest(".pane");
       if (pane?.closest(".panes.is-split") && !pane.classList.contains("is-active")) return;
       if (e.defaultPrevented || e.isComposing || e.repeat || document.querySelector('[aria-modal="true"], .scrim, .context-menu')) return;
-      const eligible = [...shown.filter(isPluginEntry).map((entry) => entry.action), ...pluginMenu(actions, context)];
+      const eligible = [...shown.filter(isPluginEntry).map((entry) => entry.action), ...pluginMenu(actions, context, task.grants)];
       const action = eligible.find((a) => pluginShortcutAllowed(a.shortcut) && matches(e, a.shortcut));
       if (!action || !clickable(statusOf(statuses, task.id, action.id))) return;
       e.preventDefault();
@@ -161,12 +158,6 @@ export function TaskToolbar(props: Props) {
           >
             <Archive size={13} strokeWidth={1.75} />
             {!props.compact && t("bot.archive")}
-          </button>
-        );
-      case "database":
-        return (
-          <button className="icon-btn topbar-db" title={t("db.topbar", { count: task.databases })} onClick={() => openDatabaseFor(task.id)}>
-            <Database size={15} strokeWidth={1.75} />
           </button>
         );
       case "agent.permission":
@@ -233,7 +224,7 @@ export function TaskToolbar(props: Props) {
       }
     }
   };
-  const pluginItems = pluginMenu(actions, context).map((action) => ({ label: action.title, kbd: action.shortcut ?? undefined, disabled: !clickable(statusOf(statuses, task.id, action.id)), run: () => runAction(action) }));
+  const pluginItems = pluginMenu(actions, context, task.grants).map((action) => ({ label: action.title, kbd: action.shortcut ?? undefined, disabled: !clickable(statusOf(statuses, task.id, action.id)), run: () => runAction(action) }));
 
   return (
     <div

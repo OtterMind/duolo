@@ -3,8 +3,6 @@
 //! 独立的 `duolo` 程序和桌面应用共用这些命令：桌面应用启动 Agent 时，把一个叫 `duolo` 的小脚本放进它的 PATH，
 //! 脚本带上 [`CLI_ARG`] 运行桌面应用自己，Agent 不用另外装命令行就能建定时任务、开新任务。
 
-#[path = "../../../plugins/duolo.database/cli.rs"]
-mod database;
 mod plugin;
 mod status;
 mod theme;
@@ -150,8 +148,6 @@ enum Cmd {
         #[arg(long)]
         reason: Option<String>,
     },
-    #[command(subcommand, disable_help_subcommand = true, disable_help_flag = true)]
-    Db(database::DbCommand),
     #[command(subcommand, disable_help_subcommand = true, disable_help_flag = true)]
     Tool(tool::ToolCmd),
     Doctor,
@@ -443,7 +439,6 @@ fn localized_command() -> clap::Command {
                         .mut_arg("task", |a| a.help(t("cli.help.taskOrHere")))
                 })
         })
-        .mut_subcommand("db", database::help)
         .mut_subcommand("tool", tool::help)
         .mut_subcommand("plugin", plugin::help)
         .mut_subcommand("theme", theme::help)
@@ -928,7 +923,6 @@ fn run(cli: Cli) -> Result<()> {
             println!("{}", tf(key, &[("item", &item), ("id", &id)]));
             Ok(())
         }
-        Some(Cmd::Db(cmd)) => database::run(&paths, cmd),
         Some(Cmd::Tool(cmd)) => tool::run(cmd),
         Some(Cmd::Doctor) => doctor(&paths),
         Some(Cmd::Automation(cmd)) => automation(paths, &cwd, cmd),

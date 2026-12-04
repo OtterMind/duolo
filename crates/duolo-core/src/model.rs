@@ -60,8 +60,10 @@ pub struct Project {
     /// Agent 照常启动、不等它。旧数据里没有：不运行。
     #[serde(default)]
     pub setup: Option<String>,
+    /// Database connections from before the database was a plugin; the plugin moved them to its own storage.
+    /// Kept as they were for older versions.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub databases: Vec<crate::database::Connection>,
+    pub databases: Vec<serde_json::Value>,
     /// What the project's tasks may use of each plugin's resources unless set on the task: plugin id →
     /// resource id → level (levels are the plugin's own, e.g. `read`). Set through the plugin (`grants/*`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -260,9 +262,10 @@ pub struct Task {
     /// 关闭任务时也不动这个文件夹。
     #[serde(default)]
     pub in_place: bool,
-    /// 单独给这个任务设的数据库权限：连接 id → 只读 / 可读写，`None` 是不让用。没设过的连接按连接的默认权限。
+    /// Database grants from before the database was a plugin (connection id → `read` / `write`, `None`: may
+    /// not use); now in `plugin_grants`. Kept as they were for older versions.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub databases: BTreeMap<String, Option<crate::database::Access>>,
+    pub databases: BTreeMap<String, Option<String>>,
     /// This task's own setting for plugin resources, over the project's: plugin id → resource id → level,
     /// `None` when it may not use the resource.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]

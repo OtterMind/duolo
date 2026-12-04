@@ -6,7 +6,13 @@ use duolo_plugin_api::NativeEntry;
 
 /// Every built-in plugin with code.
 pub fn natives() -> Vec<NativeEntry> {
-    vec![duolo_github_issues::entry(), duolo_monitor::entry(), duolo_naming::entry(), duolo_notifications::entry()]
+    vec![
+        duolo_db::entry(),
+        duolo_github_issues::entry(),
+        duolo_monitor::entry(),
+        duolo_naming::entry(),
+        duolo_notifications::entry(),
+    ]
 }
 
 #[cfg(test)]

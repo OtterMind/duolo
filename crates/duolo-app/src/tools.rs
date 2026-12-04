@@ -11,7 +11,7 @@ use anyhow::{ensure, Context, Result};
 use duolo_core::tools::{ToolReply, ToolRequest};
 use duolo_core::UserError;
 use duolo_plugin_api::protocol::ToolCallParams;
-use duolo_plugin_host::{Host, HostError};
+use duolo_plugin_host::{Host, HostError, PluginMessage};
 use serde_json::Value;
 use tauri::{AppHandle, Manager};
 
@@ -19,18 +19,6 @@ use crate::AppState;
 
 /// Largest request; SQL statements and the like fit easily.
 const MAX_REQUEST: u64 = 256 * 1024;
-
-/// What a plugin said went wrong reaches the agent as the plugin wrote it.
-#[derive(Debug)]
-struct Refused(String);
-
-impl std::fmt::Display for Refused {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl std::error::Error for Refused {}
 
 fn request(state: &AppState, host: &Host, req: ToolRequest) -> Result<Value> {
     let task = {
@@ -44,7 +32,8 @@ fn request(state: &AppState, host: &Host, req: ToolRequest) -> Result<Value> {
     let grants = state.engine().task_grants(task, &tool.plugin);
     let params = ToolCallParams { tool: name, task, grants, arguments: req.arguments };
     host.call_tool(&tool.plugin, params).map_err(|err| match err {
-        HostError::Failed { detail, .. } => Refused(detail).into(),
+        // What the plugin said went wrong reaches the agent as the plugin wrote it.
+        HostError::Refused { message, .. } => PluginMessage(message).into(),
         other => other.into_user_error().into(),
     })
 }
@@ -58,8 +47,8 @@ fn serve(state: &AppState, host: &Host, mut socket: TcpStream) -> Result<()> {
     let req = serde_json::from_slice(&body)?;
     let reply = match request(state, host, req) {
         Ok(data) => ToolReply::Data(data),
-        Err(err) => match err.downcast_ref::<Refused>() {
-            Some(Refused(message)) => ToolReply::Error(message.clone()),
+        Err(err) => match err.downcast_ref::<PluginMessage>() {
+            Some(PluginMessage(message)) => ToolReply::Error(message.clone()),
             None => ToolReply::Error(duolo_core::error::describe(&err)),
         },
     };

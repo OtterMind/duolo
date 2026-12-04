@@ -1,6 +1,6 @@
-# 第 7 步：数据库做成真正的插件（方案，待确认）
+# 第 7 步：数据库做成真正的插件
 
-[builtin-plugins.md](builtin-plugins.md) 的第 7 步。已确认：数据库做成真正的插件，不放回内核。
+[builtin-plugins.md](builtin-plugins.md) 的第 7 步。已确认：数据库做成真正的插件，不放回内核。下面的方案四点都已确认，已经做完；和方案不同的地方见文末「实际做成的样子」。
 大方向沿用 [plugin-design.md](plugin-design.md)「数据库能不能抽成插件」：宿主做出四种通用能力，数据库插件用它们实现，
 之后别人写 Redis、Kafka、云日志插件，只需要写驱动和面板。这份文档把它细化到能动手的程度。
 
@@ -114,3 +114,20 @@ input_schema = "tools/db_query.json"    # JSON Schema 文件
 2. 授权存在 `state.json` 的新通用字段里（和任务一起删、一起备份），级别由插件定义。
 3. 命令行 `duolo db ...` 换成通用的 `duolo tool ls` / `duolo tool call`，不保留 `duolo db` 的别名。
 4. 迁移时内置插件可以通过只读的 `legacy/state` 读旧数据，旧密码由插件自己从旧位置搬一次。
+
+## 实际做成的样子
+
+- **通用能力**（`6173a22`）：`agent_tools` + `tool/call`、Duolo 的 MCP 桥 `duolo __cli tool mcp <插件 id>`、工具网关和令牌
+  （`DUOLO_TOOLS_PORT` / `DUOLO_TOOLS_SESSION`）、`grants:own`（`Project.plugin_grants`、`Task.plugin_grants`）、`secrets:own`
+  （服务名 `io.duolo.plugin.<插件 id>`）、只给内置插件的 `legacy/state`。插件接口版本 1.2。
+- **工具不加前缀**：每个提供工具的插件是一个单独的 MCP 服务，服务名由插件 id 而来（`duolo.database` → `duolo_database`），
+  所以工具名在服务里不会重名，不用加前缀。命令行 `duolo tool call` 按名字找，重名时用 `--plugin`。
+- **数据库插件**：执行方式改成 `program`（内置插件，在 Duolo 进程里跑），能力 `task:read`、`storage:own`、`grants:own`、`secrets:own`。
+  core 里的 `database.rs`、引擎和桌面应用里的数据库代码、命令行的 `duolo db` 都删了；`Project.databases`、`Task.databases`
+  两个旧字段保留（只增不改），只给插件迁移时读。
+- **迁移**：插件启动时读一次旧字段，搬进自己的存储和授权，打上标记；以后每次启动顺便清掉已经不存在的项目的连接和密码
+  （删除项目时内核不再管数据库的密码）。旧密码第一次用到时从 `io.duolo.database` 复制到新位置，旧的那份留着，旧版本照样能用。
+  密码的键仍是"连接 id + 目标地址的哈希"，手改连接文件不会把密码发到别的服务器。
+- **错误**：插件说明失败原因（`commandFailed`）时，宿主原样转给界面（错误码 `plain`）或 Agent，不再包成"插件出错了"。
+- **工具栏条件**：新增 `task.grants`（这个任务能用按钮所属插件的几个资源），`task.databases` 作为旧名字保留，值相同。
+- 插件的命令一次处理一个：一条很慢的 SQL 会让别的任务的数据库工具排队等它（最长 15 秒超时）。

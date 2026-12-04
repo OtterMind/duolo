@@ -281,6 +281,7 @@ xterm.js 画面 ◀─ Channel（原始字节）◀─ Session::attach ◀─┤
 在没有按程序区分访问的凭据库上（Linux 的 Secret Service）也能直接读出密码，项目里的 `.env` 通常也写着连接串。
 真正要防住 Agent 改数据时，给这个连接配一个只有只读权限的数据库账号。
 
-- 桌面编辑器和任务工具共用 `duolo-db` 的执行入口。驱动目录在 `duolo_core::database::DRIVERS`，SQLite 使用 rusqlite，PostgreSQL 使用 postgres，MySQL 与 MariaDB 共用 SQLx 的 MySQL 驱动。扩展驱动时需实现连接参数、结构查询和执行，并通过同一组权限和结果测试。
-- 桌面进程在回环地址接受带会话令牌的请求。每次请求检查写代码的 Agent 是否仍在运行、任务所属项目及当前授权，在引擎锁外获取凭据并执行 SQL。
-- 支持 MCP 的插件可提供 `db_list_connections`、`db_describe`、`db_query`、`db_execute`。写代码的 Agent 也可以调用 `duolo db list`，然后用 `duolo db schema <连接ID>` 查看表，用 `duolo db query <连接ID> 'SELECT $1::int' --params '[42]'` 查询 PostgreSQL。SQLite 可用 `SELECT ?1`，MySQL 和 MariaDB 用 `SELECT ?`，每个问号绑定一个值。手机通过原有任务对话使用桌面 Agent 的授权，连接配置和 SQL 编辑器位于桌面端。
+- 数据库是内置插件 `duolo.database`（`plugins/duolo.database`，见 [plugin-database.md](plugin-database.md)），只通过插件接口和内核打交道：连接存在插件自己的存储，密码用 `secrets:own`，授权用 `grants:own`。
+- 桌面编辑器和任务工具共用 `duolo-db` 的执行入口。驱动目录在插件的 `DRIVERS`，SQLite 使用 rusqlite，PostgreSQL 使用 postgres，MySQL 与 MariaDB 共用 SQLx 的 MySQL 驱动。扩展驱动时需实现连接参数、结构查询和执行，并通过同一组权限和结果测试。
+- 桌面进程在回环地址接受插件工具的请求（通用的工具网关，`duolo-app/src/tools.rs`），带着 Agent 进程的令牌。每次请求检查写代码的 Agent 是否仍在运行，再把任务的授权交给插件；不拿着引擎的锁等插件。
+- 插件提供 `db_list_connections`、`db_describe`、`db_query`、`db_execute` 四个工具，Claude、Codex 通过 Duolo 的 MCP 桥使用。写代码的 Agent 也可以运行 `duolo tool ls`，再用 `duolo tool call db_query '{"connection":"<连接ID>","sql":"SELECT $1::int","params":[42]}'` 查询 PostgreSQL。SQLite 可用 `SELECT ?1`，MySQL 和 MariaDB 用 `SELECT ?`，每个问号绑定一个值。手机通过原有任务对话使用桌面 Agent 的授权，连接配置和 SQL 编辑器位于桌面端。

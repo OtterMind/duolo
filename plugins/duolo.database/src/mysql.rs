@@ -1,7 +1,7 @@
 //! MySQL 与 MariaDB 共用预编译协议，参数和 SQL 分开发送。
+use crate::model::{Action, Operation};
 use anyhow::{ensure, Result};
 use chrono::{NaiveDate, NaiveDateTime};
-use duolo_core::database::{Action, Operation};
 use duolo_core::t;
 use futures_util::TryStreamExt;
 use serde_json::Value;

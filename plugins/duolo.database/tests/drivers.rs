@@ -1,5 +1,5 @@
-use duolo_core::database::{Access, Action, Connection, Operation, Target};
 use duolo_db::run;
+use duolo_db::{Access, Action, Connection, Operation, Target};
 use serde_json::{json, Value};
 
 fn op(action: Action, sql: &str, params: Vec<Value>) -> Operation {

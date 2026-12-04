@@ -5,7 +5,6 @@
 
 pub mod account;
 pub mod config;
-pub mod database;
 pub mod dispatch;
 pub mod error;
 pub mod event;

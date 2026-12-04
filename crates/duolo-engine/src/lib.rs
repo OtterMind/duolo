@@ -9,7 +9,6 @@ pub mod changes;
 mod chat;
 #[cfg(test)]
 mod conformance;
-mod database;
 mod diffs;
 #[path = "../../../plugins/duolo.dispatch/dispatch.rs"]
 pub mod dispatch;

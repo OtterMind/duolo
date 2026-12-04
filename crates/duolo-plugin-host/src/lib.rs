@@ -25,6 +25,6 @@ pub mod themes;
 pub mod widgets;
 
 pub use desk::Desk;
-pub use host::{CommandInfo, Host, HostError, HostOptions, NodeInfo, PluginInfo, ProblemInfo};
+pub use host::{CommandInfo, Host, HostError, HostOptions, NodeInfo, PluginInfo, PluginMessage, ProblemInfo};
 pub use registry::{Consent, Origin, Plugin, Registry};
 pub use state::{fingerprint, PluginState, StateEntry};

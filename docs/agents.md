@@ -65,9 +65,10 @@ resume_session_args = ["--resume", "{session}"]  # 按编号恢复，{session} �
 session_id_args = ["--session-id", "{session}"]  # 新开会话时由 Duolo 定编号（UUID）。没有这个参数的，从会话记录里认
 review_args = []           # 作为审阅者在终端里启动时追加
 instructions_args = ["--append-system-prompt", "{instructions}"]  # 写代码时追加到系统提示的说明（怎么用 duolo 命令），{instructions} 换成说明；没有"追加"这种参数的不写
-# 可选。启动写代码的 Agent 时传入本机数据库 MCP 配置，{exe_json} 替换为已加引号的桌面程序路径。
-# MCP 进程运行 <桌面程序> __cli db mcp，继承 DUOLO_DB_PORT 和 DUOLO_DB_SESSION。
-# 未声明 database_args 的插件也可以在任务里通过 duolo db 访问已经授权的连接。
+# 可选。把插件给 Agent 的工具作为 MCP 服务接上，每个提供工具的插件重复一次：{exe_json} 换成加了引号的桌面程序路径，
+# {name} 换成服务名，{plugin_json} 换成加了引号的插件 id。MCP 进程运行 <桌面程序> __cli tool mcp <插件 id>，
+# 继承 DUOLO_TOOLS_PORT 和 DUOLO_TOOLS_SESSION。没写的 Agent 也能在任务里用 duolo tool ls / duolo tool call。
+mcp_server_args = ["--mcp-config", '{"mcpServers":{"{name}":{"command":{exe_json},"args":["__cli","tool","mcp",{plugin_json}],"env":{"DUOLO_TOOLS_PORT":"${DUOLO_TOOLS_PORT}","DUOLO_TOOLS_SESSION":"${DUOLO_TOOLS_SESSION}"}}}}']
 
 [permissions]              # 不问你能做多少事（设置 → Agent、每个任务都能选），每一种在终端里启动时加的参数。没写的那一种不能选
 ask = ["--permission-mode", "default"]   # 什么都先问

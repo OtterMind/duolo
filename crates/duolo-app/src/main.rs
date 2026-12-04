@@ -8,7 +8,6 @@
 
 mod alerts;
 mod commands;
-mod database;
 mod fnkey;
 mod phone;
 mod phone_theme;
@@ -52,7 +51,6 @@ const SLOW_SNAPSHOT: Duration = Duration::from_millis(100);
 #[derive(Debug)]
 pub struct AppState {
     engine: Mutex<Engine>,
-    database_history: database::History,
     recorder: Mutex<Option<Recorder>>,
     voice_cancel: Mutex<Option<Arc<AtomicBool>>>,
     /// 等界面来取的"打开项目"请求。
@@ -82,7 +80,6 @@ impl AppState {
         let settings = duolo_core::Settings::load(&engine.paths().settings_file()).unwrap_or_default();
         Self {
             engine: Mutex::new(engine),
-            database_history: Default::default(),
             recorder: Mutex::new(None),
             voice_cancel: Mutex::new(None),
             open_request: Mutex::new(open_request),
@@ -133,6 +130,10 @@ impl From<UserError> for Error {
 
 impl From<anyhow::Error> for Error {
     fn from(err: anyhow::Error) -> Self {
+        if let Some(duolo_plugin_host::PluginMessage(message)) = err.downcast_ref() {
+            // A plugin's own words, already in the user's language: the UI shows them as they are.
+            return Self { code: "plain", params: BTreeMap::new(), message: message.clone() };
+        }
         match err.chain().find_map(|e| e.downcast_ref::<UserError>()) {
             Some(user) => Self { message: format!("{err:#}"), ..user.clone().into() },
             None => Self::internal(format!("{err:#}")),
@@ -228,9 +229,6 @@ fn main() {
         });
     let app = builder
         .setup(|app| {
-            if let Err(e) = database::listen(app.handle()) {
-                eprintln!("database listener: {e}");
-            }
             first_launch_size(app);
             themed_background(app);
             start_link(app.handle());
@@ -265,17 +263,6 @@ fn main() {
             }
         })
         .invoke_handler(tauri::generate_handler![
-            commands::database_drivers,
-            commands::database_list,
-            commands::database_add,
-            commands::database_detect,
-            commands::database_grants,
-            commands::database_default,
-            commands::database_inherit,
-            commands::database_remove,
-            commands::database_run,
-            commands::database_grant,
-            commands::database_history,
             commands::snapshot,
             commands::startup_notices,
             commands::environment,

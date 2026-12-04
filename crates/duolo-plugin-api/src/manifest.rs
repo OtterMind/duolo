@@ -813,7 +813,7 @@ impl Validator<'_> {
         self.unique("panels", c.panels.iter().map(|p| &p.id));
         for panel in &c.panels {
             if let Some(native) = &panel.native {
-                if !matches!(native.as_str(), "terminal" | "changes" | "review" | "database") {
+                if native != "database" {
                     self.error(Code::Value, &[("field", &"panels.native"), ("value", native)]);
                 }
             }
@@ -1325,8 +1325,12 @@ execution = "data"
             (manifest.clone(), None),
             (manifest.replace("panel:stats", "panel:missing"), Some(Code::Action)),
             (
-                manifest.replace("blocks = [{ type = \"text\", text = \"Ready\" }]", "native = \"terminal\""),
+                manifest.replace("blocks = [{ type = \"text\", text = \"Ready\" }]", "native = \"database\""),
                 Some(Code::Reserved),
+            ),
+            (
+                manifest.replace("blocks = [{ type = \"text\", text = \"Ready\" }]", "native = \"terminal\""),
+                Some(Code::Value),
             ),
         ] {
             let root = plugin("acme.stats", &text, &[]);

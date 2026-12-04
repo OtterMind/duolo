@@ -173,16 +173,11 @@ fn entry(plugin: &Plugin, name: &str, spec: &ActionSpec, menu: bool) -> Option<T
         Some(file) if file.ends_with(".svg") => (None, plugin.dir.as_deref().and_then(|dir| read_svg(&dir.join(file)))),
         other => (other.clone(), None),
     };
-    // These four bundled panel buttons predate plugins. Their existing preference keys stay valid.
+    // The database button predates plugins. Its existing preference key stays valid.
     let legacy = plugin.origin == Origin::Builtin
         && !menu
-        && matches!(
-            (spec.id.as_str(), panel.as_ref().and_then(|p| p.native.as_deref())),
-            ("shell", Some("terminal"))
-                | ("database", Some("database"))
-                | ("changes", Some("changes"))
-                | ("review", Some("review"))
-        );
+        && spec.id == "database"
+        && panel.as_ref().and_then(|p| p.native.as_deref()) == Some("database");
     Some(TaskActionInfo {
         id: if legacy { spec.id.clone() } else { format!("{ID_PREFIX}{id}:{}", spec.id) },
         plugin_name: plugin.text(name),
@@ -370,11 +365,7 @@ action = "panel:status"
         let none = tempfile::tempdir().unwrap();
         let registry = Registry::load_from(none.path(), PluginState::default());
         let drawn: Vec<(String, String)> = views(&registry).into_iter().map(|v| (v.view, v.plugin)).collect();
-        for (view, plugin) in
-            [("terminal", "duolo.terminal"), ("changes", "duolo.changes"), ("database", "duolo.database")]
-        {
-            assert!(drawn.contains(&(view.into(), plugin.into())), "{drawn:?}");
-        }
+        assert_eq!(drawn, [("database".to_string(), "duolo.database".to_string())]);
         let items = project_actions(&registry);
         let database = items.iter().find(|a| a.id == "duolo.database:database").unwrap();
         assert_eq!(database.panel.native.as_deref(), Some("database"));
@@ -418,13 +409,10 @@ action = "panel:status"
     fn bundled_panels_preserve_toolbar_preferences_and_hide_when_disabled() {
         let root = tempfile::tempdir().unwrap();
         let actions = task_actions(&Registry::load_from(root.path(), PluginState::default()));
-        assert_eq!(
-            actions.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(),
-            ["changes", "database", "review", "shell"]
-        );
+        assert_eq!(actions.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), ["database"]);
         assert!(actions.iter().all(|a| a.panel.as_ref().is_some_and(|p| p.native.is_some())));
         let mut state = PluginState::default();
-        state.plugins.insert("duolo.terminal".into(), StateEntry { enabled: Some(false), ..Default::default() });
-        assert!(!task_actions(&Registry::load_from(root.path(), state)).iter().any(|a| a.id == "shell"));
+        state.plugins.insert("duolo.database".into(), StateEntry { enabled: Some(false), ..Default::default() });
+        assert!(task_actions(&Registry::load_from(root.path(), state)).is_empty());
     }
 }

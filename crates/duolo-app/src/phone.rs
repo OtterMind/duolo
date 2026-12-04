@@ -308,7 +308,8 @@ impl AppHost {
             automations_disabled: false,
             automations: Self::automations_overview(engine),
             theme: crate::phone_theme::current(),
-            reviews_disabled: !self.state().review_view.load(std::sync::atomic::Ordering::Relaxed),
+            // Reviews are Duolo's own and always there; kept for phones that read it.
+            reviews_disabled: false,
         }
     }
 }

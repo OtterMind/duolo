@@ -23,9 +23,6 @@ import { When, type WhenContext } from "./when";
 /** Native panel actions as returned by the host. The Rust tests verify the bundled manifests. */
 const nativeActions: TaskAction[] = [
   { id: "database", group: "agent", order: 30, when: "task.grants > 0", native: "database" },
-  { id: "review", group: "git", order: 10, when: "!task.inPlace", native: "review" },
-  { id: "changes", group: "git", order: 20, when: "!task.inPlace", native: "changes" },
-  { id: "shell", group: "view", order: 20, when: null, native: "terminal" },
 ].map(({ id, group, order, when, native }) => ({
   id, plugin: `duolo.${native}`, action: id, pluginName: native,
   title: id, group: group as TaskAction["group"], order, when, icon: null, iconSvg: null, menu: false, command: "",

@@ -14,11 +14,13 @@ pub trait Desk: Send + Sync + 'static {
     fn events_since(&self, task: TaskId, after: u64) -> Vec<TaskEvent>;
     /// Runs a command. `id` makes it idempotent: a repeat with the same id is not run twice.
     fn execute(&self, id: &str, command: Command) -> CommandResult;
+    /// Opens a terminal for the plugin in the task's terminal panel. Where there is none (the command line),
+    /// it can't.
     fn open_terminal(&self, _plugin: &str, _task: TaskId) -> Result<u32, String> {
-        Err(duolo_core::UserError::NoTerminalView.localized())
+        Err("no terminal panel here".into())
     }
     fn write_terminal(&self, _plugin: &str, _task: TaskId, _terminal: u32, _text: &str) -> Result<(), String> {
-        Err(duolo_core::UserError::NoTerminalView.localized())
+        Err("no terminal panel here".into())
     }
     /// A system notification; clicking it opens `task` when given.
     fn notify(&self, title: &str, body: &str, task: Option<TaskId>);

@@ -12,11 +12,11 @@ import {
   X,
 } from "lucide-react";
 
-import { errorMessage, useT } from "../../i18n";
-import type { Changes, DiffLine, FileChange, FileDiff, LineComment, Task } from "../../lib/api";
-import { writerOf } from "../../lib/format";
-import type { PanelContext } from "../../ui";
-import { matches } from "../../lib/platform";
+import { errorMessage, useT } from "../i18n";
+import { api, type Changes, type DiffLine, type FileChange, type FileDiff, type LineComment, type Task } from "../lib/api";
+import { writerOf } from "../lib/format";
+import { MergeDialog, PrDialog } from "./PublishDialogs";
+import { matches } from "../lib/platform";
 
 /** Keep draft comments per task across panel unmounts. */
 const drafts = new Map<number, LineComment[]>();
@@ -30,7 +30,6 @@ type Row = { kind: "hunk"; section: string; at: string } | { kind: "line"; line:
  * A change to the sidebar diff stamp refreshes the panel.
  */
 export function ChangesPanel({
-  ctx,
   task,
   stamp,
   width,
@@ -39,7 +38,6 @@ export function ChangesPanel({
   onSent,
   onError,
 }: {
-  ctx: PanelContext;
   task: Task;
   stamp: string;
   width: string;
@@ -65,8 +63,8 @@ export function ChangesPanel({
 
   const load = () => {
     setLoading(true);
-    ctx
-      .changes(task.id)
+    api
+      .taskChanges(task.id)
       .then((c) => {
         setFailure(null);
         setChanges(c);
@@ -84,7 +82,7 @@ export function ChangesPanel({
     setDiff(null);
     if (!changes || !file) return;
     let alive = true;
-    ctx.fileDiff(task.id, changes.from, changes.to, file.path, file.oldPath).then((d) => alive && setDiff(d), onError);
+    api.fileDiff(task.id, changes.from, changes.to, file.path, file.oldPath).then((d) => alive && setDiff(d), onError);
     return () => {
       alive = false;
     };
@@ -92,7 +90,7 @@ export function ChangesPanel({
 
   const send = async () => {
     try {
-      await ctx.sendComments(task.id, comments);
+      await api.sendComments(task.id, comments);
       setComments([]);
       setSent(true);
       window.setTimeout(() => setSent(false), 4000);
@@ -178,7 +176,7 @@ export function ChangesPanel({
         </button>
       </div>
       {dialog === "merge" && (
-        <ctx.components.MergeDialog
+        <MergeDialog
           task={task}
           uncommitted={changes?.uncommitted ?? false}
           onDone={() => {
@@ -189,7 +187,7 @@ export function ChangesPanel({
         />
       )}
       {dialog === "pr" && (
-        <ctx.components.PrDialog
+        <PrDialog
           task={task}
           uncommitted={changes?.uncommitted ?? false}
           onDone={() => {

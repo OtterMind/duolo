@@ -314,6 +314,7 @@ impl Engine {
         let _ = Settings::migrate_voice_switch(&paths);
         let _ = Settings::migrate_account_switch(&paths);
         let _ = Settings::migrate_dispatch_switch(&paths);
+        let _ = Settings::forget_panel_plugins(&paths);
         let settings = Settings::load(&paths.settings_file()).unwrap_or_default();
         let last_reviewer = settings.reviewer.clone().map(AgentKind);
         let last_surface = settings.surface;

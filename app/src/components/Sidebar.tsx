@@ -25,7 +25,7 @@ import { RunningIcon, StateIcon, StatusIcon, stateTone, useStateLabel } from "./
 import { ContextMenu, type MenuEntry } from "./ContextMenu";
 import { WINDOWS } from "../plugins/views";
 import { SidebarWidgets, WidgetLauncher } from "./Widgets";
-import { useProjectActions, useViewPlugin, useViews } from "../lib/bundledPlugins";
+import { useProjectActions, useViews } from "../lib/bundledPlugins";
 import { panelContext } from "../lib/pluginContext";
 import { ProjectSetupDialog } from "./ProjectSetupDialog";
 import { rememberSettingsTab } from "./SettingsDialog";
@@ -437,7 +437,6 @@ function TaskRow({
   onError,
 }: Props & { task: Task; current: boolean; pluginMenu: MenuEntry[] }) {
   const t = useT();
-  const terminalEnabled = useViewPlugin("terminal") != null;
   const writer = writerOf(task);
   const status = writer?.status ?? "not_started";
   const stateLabel = useStateLabel()(task);
@@ -457,7 +456,7 @@ function TaskRow({
     { sep: true },
     { label: t(isMac ? "task.reveal" : "task.openFolder"), run: () => void api.reveal(task.worktree) },
     ...pluginMenu,
-    ...(terminalEnabled ? [{ label: t("shell.openHere"), run: () => onOpenShell(task.id) }] : []),
+    { label: t("shell.openHere"), run: () => onOpenShell(task.id) },
     { label: t("task.openTerminal"), run: () => void api.openTerminal(task.worktree) },
     // 直接在项目文件夹里运行的没有分支。
     ...(task.inPlace ? [] : [{ label: t("sidebar.copyBranch"), run: () => void navigator.clipboard.writeText(task.branch) }]),
@@ -465,7 +464,7 @@ function TaskRow({
     { label: t("task.close"), kbd: "⌘⇧W", danger: true, run: () => onCloseTask(task.id) },
   ];
 
-  const shells = terminalEnabled ? task.agents.filter((a) => a.role === "shell") : [];
+  const shells = task.agents.filter((a) => a.role === "shell");
   return (
     <>
     <div
@@ -653,9 +652,8 @@ function ReviewMeta({ task }: { task: Task }) {
 /** 任务的状态图标；审阅过或正在审阅时是个按钮，点了看审阅。 */
 function ReviewableState({ task, onOpen }: { task: Task; onOpen(): void }) {
   const t = useT();
-  const reviewEnabled = useViewPlugin("review") != null;
   const running = task.reviewingSince != null;
-  if (!reviewEnabled || (!running && !task.review)) return <StateIcon task={task} />;
+  if (!running && !task.review) return <StateIcon task={task} />;
   const label = running ? t("sidebar.reviewRunning") : task.review?.ok ? task.review.summary : t("sidebar.reviewFailed");
   return (
     <button

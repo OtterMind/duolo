@@ -1,4 +1,3 @@
-import { useViewPlugin } from "../lib/bundledPlugins";
 import { useEffect, useRef, useState } from "react";
 
 import { useT } from "../i18n";
@@ -32,7 +31,6 @@ export function HandoffDialog({
   onError(err: unknown): void;
 }) {
   const t = useT();
-  const reviewEnabled = useViewPlugin("review") != null;
   const writer = writerOf(task) ?? task.agents[0];
   const installed = agents.filter((a) => a.installed);
   // 默认交给上次叫来审阅的、不是现在在写的那个 Agent。
@@ -43,8 +41,7 @@ export function HandoffDialog({
       writer.kind,
   );
   const agent = installed.some((a) => a.id === selectedAgent) ? selectedAgent : installed[0]?.id ?? "";
-  const [selectedWhat, setWhat] = useState<"review" | "continue">("continue");
-  const what = reviewEnabled ? selectedWhat : "continue";
+  const [what, setWhat] = useState<"review" | "continue">("continue");
   // 直接在项目文件夹里运行的任务没法分出新任务（要照着现在的代码另开一份），默认交给别人接着做。
   const [where, setWhere] = useState<"relay" | "fork">(task.inPlace ? "relay" : "fork");
   const [request, setRequest] = useState("");
@@ -123,13 +120,13 @@ export function HandoffDialog({
           </div>
         </div>
 
-        {reviewEnabled && <div className="handoff-field">
+        <div className="handoff-field">
           <span className="handoff-label">{t("handoff.what")}</span>
           <div className="handoff-choices">
             <Choice on={what === "continue"} title={t("handoff.continue")} note={t("handoff.continueNote")} onPick={() => setWhat("continue")} />
             <Choice on={what === "review"} title={t("handoff.review")} note={t("handoff.reviewNote")} onPick={() => setWhat("review")} />
           </div>
-        </div>}
+        </div>
 
         {what === "continue" && (
           <>

@@ -1,19 +1,18 @@
 import { useState } from "react";
 import { Check, ChevronDown, ChevronRight, CircleSlash, X } from "lucide-react";
-import { useT, type MessageKey } from "../../i18n";
-import type { Finding, Review, Task } from "../../lib/api";
-import type { AgentOption } from "../../lib/agents";
-import { awaitingYou, elapsed, toSend, writerOf } from "../../lib/format";
-import { AgentIcon, AgentList, Popover, useNow, type PanelContext } from "../../ui";
+import { useT, type MessageKey } from "../i18n";
+import { api, type Finding, type Review, type Task } from "../lib/api";
+import type { AgentOption } from "../lib/agents";
+import { awaitingYou, elapsed, toSend, writerOf } from "../lib/format";
+import { AgentIcon, AgentList, Popover, useNow } from "../ui";
+import { Markdown } from "./Markdown";
 
 export function ReviewPanel({
-  ctx,
   task,
   agents,
   onError,
   onClose,
 }: {
-  ctx: PanelContext;
   task: Task;
   agents: AgentOption[];
   onError(err: unknown): void;
@@ -29,7 +28,7 @@ export function ReviewPanel({
   const review = task.review;
   const remaining = review?.findings.filter(toSend) ?? [];
   const todo = remaining.length;
-  const sendToWriter = (text: string) => ctx.sendText(task.id, writer.id, text);
+  const sendToWriter = (text: string) => api.sendText({ task: task.id, agent: writer.id }, text, true);
   const onSend = () => {
     if (!review || !writer) return;
     const agent = review.reviewer?.name ?? task.reviewer.name;
@@ -40,7 +39,7 @@ export function ReviewPanel({
     onClose();
   };
   const onDecide = (f: Finding, decision: "accepted" | "must_fix") => {
-    void ctx.decideFinding(task.id, f.id, decision).then(() => {
+    void api.decideFinding(task.id, f.id, decision).then(() => {
       if (decision === "must_fix" && writer) return sendToWriter(t("review.mustFix", { id: f.id, text: f.text }));
     }).catch(onError);
   };
@@ -73,7 +72,7 @@ export function ReviewPanel({
               writer: writerName,
             })}</p>
         )}
-        {review && <ReviewRound ctx={ctx} review={review} now={now} onDecide={onDecide} />}
+        {review && <ReviewRound review={review} now={now} onDecide={onDecide} />}
         {!running && !review && <p className="review-note">{t("review.none")}</p>}
         {task.earlierReviews.length > 0 && (
           <div className="review-earlier">
@@ -82,13 +81,13 @@ export function ReviewPanel({
               {t("review.earlier", { n: task.earlierReviews.length })}
             </button>
             {showEarlier &&
-              task.earlierReviews.map((r) => <ReviewRound key={r.round + ":" + r.finishedAt} ctx={ctx} review={r} now={now} />)}
+              task.earlierReviews.map((r) => <ReviewRound key={r.round + ":" + r.finishedAt} review={r} now={now} />)}
           </div>
         )}
       </div>
       <div className="review-foot">
         {running ? (
-          <button className="btn" onClick={() => void ctx.cancelReview(task.id).catch(onError)}>
+          <button className="btn" onClick={() => void api.cancelReview(task.id).catch(onError)}>
             {t("review.stop")}
           </button>
         ) : (
@@ -110,7 +109,7 @@ export function ReviewPanel({
                   agents={agents}
                   onPick={(id) => {
                     setPicking(false);
-                    void ctx.startReview(task.id, id).catch(onError);
+                    void api.startReview(task.id, id).catch(onError);
                   }}
                   onClose={() => setPicking(false)}
                 />
@@ -125,18 +124,15 @@ export function ReviewPanel({
 
 /** Earlier rounds are read-only. */
 function ReviewRound({
-  ctx,
   review,
   now,
   onDecide,
 }: {
-  ctx: PanelContext;
   review: Review;
   now: number;
   onDecide?(f: Finding, decision: "accepted" | "must_fix"): void;
 }) {
   const t = useT();
-  const { Markdown } = ctx.components;
   const [full, setFull] = useState(false);
   const structured = review.ok && review.findings.length > 0;
   return (

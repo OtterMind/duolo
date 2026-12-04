@@ -1,4 +1,4 @@
-import { useBundledPlugins, useViewPlugin } from "./lib/bundledPlugins";
+import { useBundledPlugins } from "./lib/bundledPlugins";
 import { agentPackages } from "./lib/plugins";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
@@ -104,8 +104,6 @@ export function App() {
   const clearNotices = useCallback(() => setNotices([]), []);
   const enabledBuiltins = useBundledPlugins();
   const adapterPackages = agentPackages().filter((id) => enabledBuiltins.has(id)).sort().join(",");
-  const terminalEnabled = useViewPlugin("terminal") != null;
-  const reviewEnabled = useViewPlugin("review") != null;
   const [reviewOpen, setReviewOpen] = useState<number | null>(null);
   /** 打开了「交给另一个 Agent」的任务。 */
   const [handoff, setHandoff] = useState<number | null>(null);
@@ -499,7 +497,7 @@ export function App() {
   const toggleReview = useCallback(
     (task: number) => {
       const found = findTask(snapRef.current, task);
-      if (!reviewEnabled || !found || found.task.inPlace) return;
+      if (!found || found.task.inPlace) return;
       if (found.task.review || found.task.reviewingSince != null) {
         setReviewOpen((open) => (open === task ? null : task));
         return;
@@ -507,7 +505,7 @@ export function App() {
       setReviewOpen(task);
       api.startReview(task).catch(fail);
     },
-    [fail, reviewEnabled],
+    [fail],
   );
 
   // 打开的任务正在审阅、或者审阅还有要处理的，右边自动显示审阅。每次审阅只自动打开一次：你关了就不再弹。
@@ -517,15 +515,11 @@ export function App() {
   const reviewKey = shown ? `${shown.reviewingSince ?? ""}|${shown.review?.finishedAt ?? ""}` : "";
   const reviewNeedsLook = !!shownReview && ["review", "wait", "bad"].includes(shownReview.tone);
   useEffect(() => {
-    if (!reviewEnabled) {
-      setReviewOpen(null);
-      return;
-    }
     if (!shown || !reviewNeedsLook || autoOpened.current.get(shown.id) === reviewKey) return;
     autoOpened.current.set(shown.id, reviewKey);
     setReviewOpen(shown.id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [shown?.id, reviewKey, reviewNeedsLook, reviewEnabled]);
+  }, [shown?.id, reviewKey, reviewNeedsLook]);
 
   /** 打开调度 bot：第一次打开时新建，等快照里有了它再打开。 */
   const openBot = useCallback(async () => {
@@ -681,7 +675,7 @@ export function App() {
     quit: requestQuit,
     "new-task": () => void newTask(),
     "add-project": openAddProject,
-    ...(reviewEnabled && { review: () => view.kind === "task" && toggleReview(view.task) }),
+    review: () => view.kind === "task" && toggleReview(view.task),
     "prev-task": () => cycleTask(-1),
     "next-task": () => cycleTask(1),
     reveal: () => current && void api.reveal(current.task.worktree),
@@ -736,9 +730,9 @@ export function App() {
                 { id: "prev-pane", label: t("command.prevPane"), keys: "⌘⌥←", run: run("prev-pane") },
               ]
             : []),
-          ...(reviewEnabled && !current.task.inPlace ? [{ id: "review", label: t("menu.review"), keys: "⌘⇧R", run: run("review") }] : []),
+          ...(!current.task.inPlace ? [{ id: "review", label: t("menu.review"), keys: "⌘⇧R", run: run("review") }] : []),
           { id: "handoff", label: t("command.handoff"), run: () => setHandoff(current.task.id) },
-          ...(terminalEnabled ? [{ id: "shell", label: t("shell.toggle"), keys: "⌃`", run: () => requestShell(current.task.id, "toggle") }] : []),
+          { id: "shell", label: t("shell.toggle"), keys: "⌃`", run: () => requestShell(current.task.id, "toggle") },
           { id: "reveal", label: t(isMac ? "task.reveal" : "task.openFolder"), keys: "⌘⇧F", run: run("reveal") },
           { id: "close-task", label: t("menu.closeTask"), keys: "⌘⇧W", run: run("close-task") },
         ]
@@ -760,7 +754,7 @@ export function App() {
     const shortcuts = isMac ? EXTRA_SHORTCUTS : [...MENU_SHORTCUTS, ...EXTRA_SHORTCUTS];
     const onKey = (e: KeyboardEvent) => {
       // ⌃`：开关当前任务下方的终端（各个系统都是 Ctrl，和 VS Code 一样）。
-      if (terminalEnabled && e.ctrlKey && !e.metaKey && !e.altKey && e.code === "Backquote") {
+      if (e.ctrlKey && !e.metaKey && !e.altKey && e.code === "Backquote") {
         e.preventDefault();
         e.stopPropagation();
         const v = viewRef.current;
@@ -786,7 +780,7 @@ export function App() {
       void unlistenMenu.then((f) => f());
       window.removeEventListener("keydown", onKey, true);
     };
-  }, [terminalEnabled]);
+  }, []);
 
   useEffect(() => {
     const off = listen<[number, number]>("plugin-terminal-opened", ({ payload: [task, shell] }) => {
@@ -893,7 +887,7 @@ export function App() {
                   }
                   voice={voice}
                   setVoiceTarget={active ? setChatTarget : noVoiceTarget}
-                  reviewOpen={reviewEnabled && reviewOpen === task.id}
+                  reviewOpen={reviewOpen === task.id}
                   agents={agentOptions(env)}
                   compact={panes.length >= 3}
                   pane={

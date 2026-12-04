@@ -8,8 +8,8 @@ To add one, create `<id>/duolo-plugin.toml` here and list the id in the `builtin
 
 ### Widgets and task panels
 
-Built-in terminal, changes, review and database panels register their toolbar entries in their
-manifests. Disabling a panel removes its entry. A plugin can contribute a host-rendered panel or
+The database window registers its toolbar entry and project menu item in its manifest. Disabling the
+plugin removes them. (The terminal, changes and review panels are Duolo's own UI, not plugins.) A plugin can contribute a host-rendered panel or
 widget without running a program. Text, heading and code blocks render as plain text and support
 the plugin's locale keys.
 

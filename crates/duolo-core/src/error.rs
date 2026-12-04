@@ -184,9 +184,6 @@ pub enum UserError {
     /// A plugin's tool was used from outside the agent of a Duolo task (no token, or a stale one).
     #[error("only an agent working in a Duolo task can use plugin tools")]
     ToolAccess,
-    /// No plugin draws the terminal view, so a plugin's terminal would run where the user cannot watch it.
-    #[error("no terminal panel is on, so plugins cannot open terminals")]
-    NoTerminalView,
     /// The dispatch bot is turned off in settings.
     #[error("the dispatch bot is off")]
     DispatchOff,
@@ -283,7 +280,6 @@ impl UserError {
             Self::VoiceOff => "voiceOff",
             Self::ToolAccess => "toolAccess",
             Self::DispatchOff => "dispatchOff",
-            Self::NoTerminalView => "noTerminalView",
             Self::ToolNotFound { .. } => "toolNotFound",
         }
     }
@@ -490,7 +486,6 @@ mod tests {
             UserError::VoiceOff,
             UserError::ToolAccess,
             UserError::DispatchOff,
-            UserError::NoTerminalView,
             UserError::ToolNotFound { tool: "t".into() },
         ];
         for err in all {

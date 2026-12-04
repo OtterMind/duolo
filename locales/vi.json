@@ -1423,7 +1423,6 @@
   "error.toolAccess": "Chỉ agent của một tác vụ Duolo mới dùng được công cụ của plugin. Hãy chạy từ agent của tác vụ khi Duolo đang mở.",
   "error.toolNotFound": "Không plugin nào đang bật cung cấp công cụ {tool}. Chạy duolo tool ls để xem các công cụ.",
   "error.dispatchOff": "Duolo Bot đang tắt. Bật nó trong Cài đặt → Chung.",
-  "error.noTerminalView": "Plugin chỉ được chạy lệnh trong terminal mà bạn thấy được. Hãy bật plugin \"Terminal\" trong Cài đặt → Plugin.",
   "plugin.node.unsupported": "Duolo không tải được Node.js cho hệ thống này. Hãy tự cài Node.js 20 trở lên rồi khởi động lại Duolo.",
   "plugin.node.downloadFailed": "Không tải được Node.js: {detail}. Hãy kiểm tra mạng rồi thử lại.",
   "plugin.node.checksum": "Node.js đã tải không đúng với tệp mong đợi nên không được dùng. Hãy thử lại.",

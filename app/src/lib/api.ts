@@ -607,7 +607,7 @@ export interface PluginsView {
 }
 
 /** Views compiled into the app that built-in plugins draw (`plugins/views.tsx`). */
-export type NativeView = "terminal" | "changes" | "review" | "database";
+export type NativeView = "database";
 
 /** An item of a project's menu in the sidebar, also on its tasks' menus (`ProjectActionInfo`). */
 export interface ProjectAction {

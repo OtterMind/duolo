@@ -81,7 +81,7 @@ input_schema = "tools/db_query.json"    # JSON Schema 文件
 - 命令（`command/run`，给自己的面板用）：连接的列表、添加（先试连再保存）、删除、运行 SQL、执行记录、`.env` 识别、驱动目录。
 - 工具（`tool/call`，给 Agent 用）：`db_list_connections`、`db_describe`、`db_query`、`db_execute`，和现在的 MCP 工具同名同参数。
 - 执行记录放在插件内存里，和现在一样只留最近 100 条、不落盘。
-- 界面：`DatabaseDialog` 改用插件上下文（和第 4 步的终端、改动、审阅面板一样），不再 import `lib/api`。
+- 界面：`DatabaseDialog` 改用插件上下文（第 4 步的终端、改动、审阅面板当时也这样，后来挪回了 Duolo 本体），不再 import `lib/api`。
   项目菜单里的"数据库"入口改用新的贡献点 `project_menu`（动作 `panel:database`，带上项目）。
 
 ## 迁移（老用户无感）

@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { errorMessage, useT } from "../i18n";
 import { api, type Agent, type Task } from "../lib/api";
-import { useViewPlugin } from "../lib/bundledPlugins";
 import { isLive } from "../lib/format";
 import { requestShell } from "../lib/shellPanel";
 import { onTerminalFontSizeChange } from "../lib/terminalFont";
@@ -13,7 +12,6 @@ const RESIZE_SETTLE_MS = 150;
 
 export function AgentTerminal({ task, agent, onError }: { task: Task; agent: Agent; onError(err: unknown): void }) {
   const t = useT();
-  const terminalEnabled = useViewPlugin("terminal") != null;
   const host = useRef<HTMLDivElement>(null);
   const ref = { task: task.id, agent: agent.id };
   const [starting, setStarting] = useState(false);
@@ -117,11 +115,9 @@ export function AgentTerminal({ task, agent, onError }: { task: Task; agent: Age
           <button className="btn primary" onClick={() => void start()} disabled={starting}>
             {t("task.retryStart")}
           </button>
-          {terminalEnabled && (
-            <button className="btn" onClick={() => void tryInShell()} title={t("task.tryInShellHint")}>
-              {t("task.tryInShell")}
-            </button>
-          )}
+          <button className="btn" onClick={() => void tryInShell()} title={t("task.tryInShellHint")}>
+            {t("task.tryInShell")}
+          </button>
         </div>
       )}
       {ended && !early && (
@@ -135,7 +131,7 @@ export function AgentTerminal({ task, agent, onError }: { task: Task; agent: Age
             {t(agent.kind === "shell" ? "shell.reopen" : "task.resume")}
           </button>
           {/* Keep the agent session available when the user opens a shell alongside it. */}
-          {terminalEnabled && agent.kind !== "shell" && (
+          {agent.kind !== "shell" && (
             <button className="btn" onClick={() => requestShell(task.id, "new")}>
               {t("shell.openHere")}
             </button>

@@ -1423,7 +1423,6 @@
   "error.toolAccess": "プラグインのツールを使えるのは Duolo タスクのエージェントだけです。Duolo を開いた状態で、タスクのエージェントから実行してください。",
   "error.toolNotFound": "有効なプラグインにツール {tool} はありません。duolo tool ls でツールを確認してください。",
   "error.dispatchOff": "Duolo Bot はオフです。設定 → 一般 でオンにしてください。",
-  "error.noTerminalView": "プラグインがコマンドを実行できるのは、あなたが見られるターミナルだけです。設定 → プラグイン で「ターミナル」プラグインをオンにしてください。",
   "plugin.node.unsupported": "このシステム向けの Node.js を Duolo はダウンロードできません。Node.js 20 以降をご自身でインストールし、Duolo を再起動してください。",
   "plugin.node.downloadFailed": "Node.js をダウンロードできませんでした: {detail}。ネットワークを確認して、もう一度お試しください。",
   "plugin.node.checksum": "ダウンロードした Node.js が想定したファイルと一致しないため、使用しませんでした。もう一度お試しください。",

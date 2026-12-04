@@ -42,11 +42,6 @@ export function usePluginWidgets() {
   return useSyncExternalStore(subscribe, () => widgets);
 }
 
-/** The plugin drawing `view` now, or null when none that offers it is on. */
-export function useViewPlugin(view: NativeView): string | null {
-  return useSyncExternalStore(subscribe, () => views.get(view) ?? null);
-}
-
 /** A plugin that is on offers the native contribution (`task_sources:github_issues`, `naming_providers:branch_names`). */
 export function useNative(point: "task_sources" | "naming_providers", native: string): boolean {
   return useNativePlugin(point, native) != null;

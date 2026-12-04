@@ -1423,7 +1423,6 @@
   "error.toolAccess": "Solo el agente de una tarea de Duolo puede usar las herramientas de los plugins. Ejecútalo desde el agente de la tarea con Duolo abierto.",
   "error.toolNotFound": "Ningún plugin activado ofrece la herramienta {tool}. Ejecuta duolo tool ls para ver las herramientas.",
   "error.dispatchOff": "Duolo Bot está apagado. Actívalo en Ajustes → General.",
-  "error.noTerminalView": "Los plugins solo pueden ejecutar comandos en una terminal que puedas ver. Activa el plugin «Terminal» en Ajustes → Plugins.",
   "plugin.node.unsupported": "Duolo no puede descargar Node.js para este sistema. Instala tú mismo Node.js 20 o posterior y reinicia Duolo.",
   "plugin.node.downloadFailed": "No se pudo descargar Node.js: {detail}. Revisa tu conexión e inténtalo de nuevo.",
   "plugin.node.checksum": "El Node.js descargado no era el archivo esperado, así que no se usó. Inténtalo de nuevo.",

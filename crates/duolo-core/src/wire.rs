@@ -102,7 +102,7 @@ pub struct Overview {
     pub writer: String,
     #[serde(default)]
     pub reviewer: String,
-    /// Older desktops always offered reviews. Only send this flag when the plugin is disabled.
+    /// Reviews were a plugin for a while, and this said it was off. They are always there now: never sent.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub reviews_disabled: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

@@ -1,4 +1,3 @@
-import { useViewPlugin } from "../lib/bundledPlugins";
 import { useEffect, useState } from "react";
 import { ChevronDown, CircleDot, Folder, GitBranch, GripVertical } from "lucide-react";
 
@@ -13,7 +12,9 @@ import type { AgentOption } from "../lib/agents";
 import { writerOf } from "../lib/format";
 import * as terminals from "../lib/terminals";
 import type { Voice, VoiceTarget } from "../lib/voice";
-import { ChangesPanel, ReviewPanel, ShellPanel, useShellPanel } from "../plugins/views";
+import { ChangesPanel } from "./ChangesPanel";
+import { ReviewPanel } from "./ReviewPanel";
+import { ShellPanel, useShellPanel } from "./ShellPanel";
 import { ChatView } from "./ChatView";
 import { StatusIcon } from "./StatusIcon";
 import { AgentIcon } from "./AgentIcon";
@@ -23,9 +24,7 @@ import { useBotStatus, type BotContext } from "./Bot";
 import { DuoloMark } from "./DuoloMark";
 import { VoiceBar } from "./VoiceBar";
 import { beginPaneDrag } from "../lib/paneDrag";
-import { panelContext } from "../lib/pluginContext";
 import { openViewFor } from "../lib/viewRequests";
-import { requestShell } from "../lib/shellPanel";
 import { PluginTaskPanel } from "./PluginTaskPanel";
 import { PaneDivider } from "./PaneDivider";
 import { TaskToolbar } from "./TaskToolbar";
@@ -64,17 +63,10 @@ export function TaskView(props: Props) {
   const chat = agent.surface === "chat";
   const ref = { task: task.id, agent: agent.id };
   const diff = useDiff(task.id);
-  // The plugins drawing the views beside the agent; a view whose plugin is off is not shown.
-  const changesPlugin = useViewPlugin("changes");
-  const reviewPlugin = useViewPlugin("review");
-  const terminalPlugin = useViewPlugin("terminal");
   const [changesOpen, setChangesOpen] = useState(false);
-  useEffect(() => {
-    if (!changesPlugin) setChangesOpen(false);
-  }, [changesPlugin]);
   const [changesWidth, setChangesWidth] = useState(0.55);
   const { shells, shellOpen, setShellOpen, shellHeight, setShellHeight, shellPicked, setShellPicked, newShell } =
-    useShellPanel(terminalPlugin ? panelContext(terminalPlugin) : null, task, onError);
+    useShellPanel(task, onError);
   const focusTerminal = () => {
     if (!chat) terminals.terminalFor(ref).term.focus();
   };
@@ -200,7 +192,7 @@ export function TaskView(props: Props) {
             </>
           )}
           </div>
-          {shellOpen && terminalPlugin && (
+          {shellOpen && (
             <>
               <PaneDivider
                 vertical={false}
@@ -208,7 +200,6 @@ export function TaskView(props: Props) {
                 onEven={() => setShellHeight(0.5)}
               />
               <ShellPanel
-                ctx={panelContext(terminalPlugin)}
                 task={task}
                 shells={shells}
                 picked={shellPicked}
@@ -221,15 +212,8 @@ export function TaskView(props: Props) {
             </>
           )}
         </div>
-        <PluginTaskPanel key={task.id} task={task.id} onNative={(view) => {
-          switch (view) {
-            case "terminal": requestShell(task.id, "toggle"); break;
-            case "changes": if (!task.inPlace) setChangesOpen((open) => !open); break;
-            case "review": if (!task.inPlace) onReviewOpenChange(!reviewOpen); break;
-            default: openViewFor(view, task.id);
-          }
-        }} />
-        {changesPlugin && changesOpen && !task.inPlace && (
+        <PluginTaskPanel key={task.id} task={task.id} onNative={(view) => openViewFor(view, task.id)} />
+        {changesOpen && !task.inPlace && (
           <>
             <PaneDivider
               vertical
@@ -237,7 +221,6 @@ export function TaskView(props: Props) {
               onEven={() => setChangesWidth(0.5)}
             />
             <ChangesPanel
-              ctx={panelContext(changesPlugin)}
               task={task}
               stamp={diff ? `${diff.files}:${diff.insertions}:${diff.deletions}` : ""}
               width={`${changesWidth * 100}%`}
@@ -251,9 +234,8 @@ export function TaskView(props: Props) {
             />
           </>
         )}
-        {reviewOpen && reviewPlugin && (
+        {reviewOpen && (
           <ReviewPanel
-            ctx={panelContext(reviewPlugin)}
             task={task}
             agents={agents}
             onError={onError}

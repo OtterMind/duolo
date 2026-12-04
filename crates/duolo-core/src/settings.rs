@@ -213,6 +213,15 @@ impl Settings {
         save_json(&file, &plugins)
     }
 
+    /// The review, changes and terminal panels used to be plugins (`duolo.review`, `duolo.changes`,
+    /// `duolo.terminal`). They are Duolo's own now and always there, so their entries just leave `plugins.json`.
+    pub fn forget_panel_plugins(paths: &crate::Paths) -> Result<()> {
+        for old in ["duolo.review", "duolo.changes", "duolo.terminal"] {
+            Self::migrate_plugin_switch(paths, old, |_| {})?;
+        }
+        Ok(())
+    }
+
     /// Switching accounts when one runs out used to be a plugin (`duolo.account-switch`), and turning it off on
     /// the plugins page turned switching off. Now it is only this setting: whoever turned the plugin off gets the
     /// setting off. The plugin's entry is then removed from `plugins.json`, so this happens once and a later
@@ -442,5 +451,19 @@ mod tests {
         Settings::update(&paths.settings_file(), |s| s.dispatch_enabled = Some(true)).unwrap();
         Settings::migrate_dispatch_switch(&paths).unwrap();
         assert!(Settings::load(&paths.settings_file()).unwrap().dispatch_enabled(), "the user's choice stays");
+    }
+
+    #[test]
+    fn panels_that_were_plugins_leave_the_plugin_list() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = crate::Paths::at(dir.path());
+        Settings::forget_panel_plugins(&paths).unwrap();
+        let list = r#"{"plugins": {"duolo.review": {"enabled": false}, "duolo.terminal": {"enabled": true},
+            "duolo.naming": {"enabled": false}}, "dev": []}"#;
+        std::fs::write(paths.plugin_state_file(), list).unwrap();
+        Settings::forget_panel_plugins(&paths).unwrap();
+        let left: serde_json::Value = load_json(&paths.plugin_state_file()).unwrap();
+        assert_eq!(left["plugins"], serde_json::json!({ "duolo.naming": { "enabled": false } }), "the others stay");
+        assert_eq!(left["dev"], serde_json::json!([]));
     }
 }

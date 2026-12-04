@@ -395,7 +395,7 @@ action = "command:open-in-editor"      # 也可写 panel:<id> 或 widget:<id>
   （`error.pluginFailed` / `error.pluginUnavailable`），按钮变红，悬停提示写上次的错误，下次运行时清掉。插件发的
   `taskActions/setState`（`plugin-action-state` 事件）给按钮加角标，`busy` 时也不能点。规则在 `lib/pluginActions.ts`（纯函数，有测试），
   共享的数据在 `lib/usePluginActions.ts`，所有分屏共用一份。
-- 当前分屏处理插件声明的 `shortcut`，按该任务和 Agent 执行。分屏缩小时，宿主测量按钮宽度，将放不下的可调按钮收入「更多」。内置终端、改动、审阅和数据库按钮沿用原来的偏好设置键。
+- 当前分屏处理插件声明的 `shortcut`，按该任务和 Agent 执行。分屏缩小时，宿主测量按钮宽度，将放不下的可调按钮收入「更多」。终端、改动、审阅（Duolo 自己的按钮）和数据库按钮沿用原来的偏好设置键（`shell`、`changes`、`review`、`database`）。
 
 ## 七、命令行
 

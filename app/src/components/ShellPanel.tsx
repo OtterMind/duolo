@@ -1,28 +1,25 @@
 import { useState } from "react";
 import { ChevronDown, Plus, X } from "lucide-react";
-import { useT } from "../../i18n";
-import type { Agent, Task } from "../../lib/api";
-import { isLive } from "../../lib/format";
-import { useShellRequests } from "../../lib/shellPanel";
-import { StatusIcon, type PanelContext } from "../../ui";
+import { useT } from "../i18n";
+import { api, type Agent, type Task } from "../lib/api";
+import { isLive } from "../lib/format";
+import { useShellRequests } from "../lib/shellPanel";
+import { StatusIcon } from "../ui";
+import { AgentTerminal } from "./AgentTerminal";
 
-/** The task's shell panel; `ctx` is null while no plugin draws the terminal view (the panel stays shut). */
-export function useShellPanel(ctx: PanelContext | null, task: Task, onError: (err: unknown) => void) {
-  const enabled = ctx != null;
+/** The task's shell panel: which shells it has, whether it is open, and the requests to open it. */
+export function useShellPanel(task: Task, onError: (err: unknown) => void) {
   const shells = task.agents.filter((a) => a.role === "shell");
-  const [open, setShellOpen] = useState(() =>
+  const [shellOpen, setShellOpen] = useState(() =>
     shells.some((s) => isLive(s.status) || (s.setupPending && s.status === "not_started")),
   );
-  const shellOpen = enabled && open;
   const [shellHeight, setShellHeight] = useState(0.4);
   const [shellPicked, setShellPicked] = useState<number | null>(null);
   const newShell = () => {
-    if (!ctx) return;
     setShellOpen(true);
-    ctx.openShell(task.id).then(setShellPicked, onError);
+    api.openShell(task.id).then(setShellPicked, onError);
   };
   useShellRequests(task.id, (what) => {
-    if (!enabled) return;
     if (typeof what === "object") {
       setShellOpen(true);
       setShellPicked(what.show);
@@ -33,7 +30,6 @@ export function useShellPanel(ctx: PanelContext | null, task: Task, onError: (er
 }
 
 export function ShellPanel({
-  ctx,
   task,
   shells,
   picked,
@@ -43,7 +39,6 @@ export function ShellPanel({
   onHide,
   onError,
 }: {
-  ctx: PanelContext;
   task: Task;
   shells: Agent[];
   picked: number | null;
@@ -57,7 +52,7 @@ export function ShellPanel({
   const current = shells.find((s) => s.id === picked) ?? shells[shells.length - 1];
   const close = (shell: Agent) => {
     if (shells.length === 1) onHide();
-    ctx.closeShell(task.id, shell.id).catch(onError);
+    api.closeShell(task.id, shell.id).catch(onError);
   };
   return (
     <div className="shell-panel" style={{ flex: `${height} 1 0` }}>
@@ -95,7 +90,7 @@ export function ShellPanel({
         </button>
       </div>
       {current ? (
-        <ctx.components.Terminal key={`${task.id}:${current.id}`} task={task} agent={current} onError={onError} />
+        <AgentTerminal key={`${task.id}:${current.id}`} task={task} agent={current} onError={onError} />
       ) : (
         <div className="shell-empty">
           <button className="btn" onClick={onNew}>

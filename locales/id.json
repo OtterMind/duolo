@@ -1423,7 +1423,6 @@
   "error.toolAccess": "Hanya agen dari tugas Duolo yang bisa memakai alat plugin. Jalankan dari agen tugas selagi Duolo terbuka.",
   "error.toolNotFound": "Tidak ada plugin aktif yang menyediakan alat {tool}. Jalankan duolo tool ls untuk melihat alat.",
   "error.dispatchOff": "Duolo Bot mati. Nyalakan di Pengaturan → Umum.",
-  "error.noTerminalView": "Plugin hanya bisa menjalankan perintah di terminal yang bisa kamu lihat. Nyalakan plugin \"Terminal\" di Pengaturan → Plugin.",
   "plugin.node.unsupported": "Duolo tidak bisa mengunduh Node.js untuk sistem ini. Pasang sendiri Node.js 20 atau yang lebih baru, lalu mulai ulang Duolo.",
   "plugin.node.downloadFailed": "Tidak bisa mengunduh Node.js: {detail}. Periksa jaringan Anda dan coba lagi.",
   "plugin.node.checksum": "Node.js yang diunduh bukan file yang diharapkan, jadi tidak dipakai. Coba lagi.",

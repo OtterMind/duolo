@@ -1,4 +1,3 @@
-import { useViewPlugin } from "../lib/bundledPlugins";
 import { setVoiceEnabled, useVoiceEnabled } from "../lib/voiceSwitch";
 import { useAccountPlugins } from "../lib/accountPlugins";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -149,7 +148,6 @@ function readTab(): Tab | null {
 function General({ env, onError }: { env: Check[] | null; onError(err: unknown): void }) {
   const { pref, setPref, t } = useI18n();
   const [fontSize, setFontSize] = useState(terminalFontSize);
-  const reviewEnabled = useViewPlugin("review") != null;
   const [defaults, setDefaults] = useState<{ writer: string; reviewer: string; surface: Surface } | null>(null);
   const [byRecent, setByRecent] = useState<boolean | null>(null);
   const [dispatch, setDispatch] = useState<boolean | null>(null);
@@ -262,7 +260,7 @@ function General({ env, onError }: { env: Check[] | null; onError(err: unknown):
             <option value="chat">{t("settings.surfaceChat")}</option>
           </select>
         </label>
-        {reviewEnabled && <label className="settings-row">
+        <label className="settings-row">
           <span className="grow">{t("settings.reviewer")}</span>
           <select
             value={defaults?.reviewer ?? ""}
@@ -275,7 +273,7 @@ function General({ env, onError }: { env: Check[] | null; onError(err: unknown):
           >
             {defaults && options(defaults.reviewer, (id) => allPlugins().find((p) => p.id === id)?.reviews ?? true)}
           </select>
-        </label>}
+        </label>
       </div>
       <div className="settings-card">
         <label className="settings-row">

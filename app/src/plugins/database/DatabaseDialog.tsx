@@ -4,7 +4,6 @@ import { Check, ChevronRight, Copy, Database, Eye, EyeOff, FileSearch, Link2, Pe
 import { open } from "@tauri-apps/plugin-dialog";
 import { errorMessage, useI18n, useT } from "../../i18n";
 import type { Project } from "../../lib/api";
-import { ago } from "../../lib/usage";
 import {
   databaseApi,
   type DatabaseApi,
@@ -29,6 +28,16 @@ function useDatabase(): DatabaseApi {
   const db = useContext(Db);
   if (!db) throw new Error("the database window draws its parts");
   return db;
+}
+
+/** How long ago, in the user's language: "3 minutes ago". */
+function ago(at: number, locale: string) {
+  const s = Math.max(0, Date.now() / 1000 - at);
+  const format = new Intl.RelativeTimeFormat(locale, { numeric: "auto" });
+  if (s < 60) return format.format(0, "second");
+  if (s < 3600) return format.format(-Math.floor(s / 60), "minute");
+  if (s < 86400) return format.format(-Math.floor(s / 3600), "hour");
+  return format.format(-Math.floor(s / 86400), "day");
 }
 
 /** What Esc undoes before it closes the window (a pending deletion, an open list). */

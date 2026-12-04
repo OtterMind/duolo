@@ -12,8 +12,8 @@ use std::sync::{Arc, Mutex};
 use duolo_core::UserError;
 use duolo_plugin_api::protocol::{
     method, CommandRunParams, ErrorCode, GrantInheritParams, GrantSetParams, GrantsGetParams, InitializeResult,
-    ProjectGrants, SecretSetParams, SecretValue, StorageKey, StorageKeys, StorageSetParams, StorageValue,
-    ToolCallParams,
+    LegacySecretParams, ProjectGrants, SecretSetParams, SecretValue, StorageKey, StorageKeys, StorageSetParams,
+    StorageValue, ToolCallParams,
 };
 use duolo_plugin_api::{HostApi, HostApiExt, Job, NativeEntry, NativePlugin, PluginError, TaskId};
 use serde::de::DeserializeOwned;
@@ -24,6 +24,9 @@ use crate::detect::detect;
 use crate::model::{Access, Action, Connection, Operation, Target, DRIVERS};
 
 pub const PLUGIN_ID: &str = "duolo.database";
+
+/// Where Duolo kept the passwords before the database was a plugin (read through `legacy/secret`).
+const OLD_SECRETS: &str = "io.duolo.database";
 
 /// Storage keys: a project's connections, and the mark that the old ones were moved.
 const CONNECTIONS: &str = "connections/";
@@ -180,9 +183,8 @@ impl Database {
         if c.target.needs_password() {
             self.host()?.call(method::SECRETS_DELETE, json!(StorageKey { key: secret_key(c) }))?;
             if old_too {
-                if let Ok(entry) = keyring::Entry::new("io.duolo.database", &secret_key(c)) {
-                    let _ = entry.delete_credential();
-                }
+                let old = LegacySecretParams { service: OLD_SECRETS.into(), key: secret_key(c), delete: true };
+                let _ = self.host()?.call(method::LEGACY_SECRET, json!(old));
             }
         }
         Ok(())
@@ -399,8 +401,10 @@ fn password(host: &dyn HostApi, c: &Connection) -> Result<String, PluginError> {
         return Ok(password);
     }
     // Saved before the database was a plugin: move it over the first time it is used.
-    let old = keyring::Entry::new("io.duolo.database", &key).and_then(|e| e.get_password());
-    let password = old.map_err(|_| refused(UserError::DatabaseFailed { detail: "no saved password".into() }))?;
+    let old = LegacySecretParams { service: OLD_SECRETS.into(), key: key.clone(), delete: false };
+    let old: SecretValue = host.call_as(method::LEGACY_SECRET, old)?;
+    let password =
+        old.value.ok_or_else(|| refused(UserError::DatabaseFailed { detail: "no saved password".into() }))?;
     let params = SecretSetParams { key, value: password.clone() };
     // The old entry stays: an older Duolo still reads it there.
     host.call(method::SECRETS_SET, json!(params))?;
@@ -564,6 +568,8 @@ mod tests {
     struct FakeHost {
         storage: Mutex<HashMap<String, Value>>,
         secrets: Mutex<HashMap<String, String>>,
+        /// Passwords under the service from before the plugin (`legacy/secret`).
+        old: Mutex<HashMap<String, String>>,
         grants: Mutex<HashMap<String, ProjectGrants>>,
         legacy: Mutex<Value>,
     }
@@ -594,6 +600,16 @@ mod tests {
                     Value::Null
                 }
                 method::LEGACY_STATE => self.legacy.lock().unwrap().clone(),
+                method::LEGACY_SECRET => {
+                    assert_eq!(params["service"], OLD_SECRETS);
+                    let mut old = self.old.lock().unwrap();
+                    if params["delete"] == true {
+                        old.remove(&key());
+                        json!({ "value": null })
+                    } else {
+                        json!({ "value": old.get(&key()) })
+                    }
+                }
                 method::GRANTS_GET => {
                     json!(grants.get(params["project"].as_str().unwrap()).cloned().unwrap_or_default())
                 }
@@ -760,5 +776,15 @@ mod tests {
         assert_ne!(secret_key(&moved), secret_key(&c), "another server never gets the saved password");
         plugin.forget_password(&c, false).unwrap();
         assert!(host.secrets.lock().unwrap().is_empty());
+
+        // Saved before the database was a plugin: moved over when first used, and the old one stays (an older
+        // Duolo reads it) until the user removes the connection.
+        host.old.lock().unwrap().insert(secret_key(&c), "older".into());
+        assert_eq!(plugin.password(&c).unwrap(), "older");
+        assert_eq!(host.secrets.lock().unwrap().get(&secret_key(&c)).map(String::as_str), Some("older"));
+        plugin.forget_password(&c, false).unwrap();
+        assert_eq!(host.old.lock().unwrap().len(), 1, "tidying up leaves the old one");
+        plugin.forget_password(&c, true).unwrap();
+        assert!(host.old.lock().unwrap().is_empty());
     }
 }

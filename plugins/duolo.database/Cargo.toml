@@ -30,9 +30,5 @@ sqlx-mysql = { version = "=0.8.6", features = ["chrono"] }
 tokio = { version = "1", features = ["rt", "time"] }
 futures-util = "0.3"
 
-[dependencies.keyring]
-version = "3"
-features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"]
-
 [dev-dependencies]
 tempfile.workspace = true

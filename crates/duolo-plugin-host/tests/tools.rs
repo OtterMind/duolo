@@ -90,6 +90,10 @@ levels = ["read", "write"]
 "#;
 
 fn host() -> (tempfile::TempDir, Arc<FakeDesk>, Host) {
+    host_with(Arc::new(MemorySecrets::default()))
+}
+
+fn host_with(secrets: Arc<MemorySecrets>) -> (tempfile::TempDir, Arc<FakeDesk>, Host) {
     let root = tempfile::tempdir().unwrap();
     let entry = NativeEntry {
         id: "test.keys".into(),
@@ -97,12 +101,7 @@ fn host() -> (tempfile::TempDir, Arc<FakeDesk>, Host) {
         make: Arc::new(|| Box::new(Keys { host: None })),
     };
     let desk = Arc::new(FakeDesk::default());
-    let options = HostOptions {
-        schedules: false,
-        natives: vec![entry],
-        secrets: Arc::new(MemorySecrets::default()),
-        ..HostOptions::default()
-    };
+    let options = HostOptions { schedules: false, natives: vec![entry], secrets, ..HostOptions::default() };
     let host = Host::start(Paths::at(root.path()), desk.clone(), options);
     (root, desk, host)
 }
@@ -168,6 +167,26 @@ fn secrets_round_trip_and_the_legacy_state_is_readable() {
     let big = "x".repeat(duolo_plugin_host::secrets::MAX_VALUE + 1);
     assert!(call(&host, method::SECRETS_SET, json!({ "key": "c1", "value": big })).is_err());
     assert_eq!(call(&host, method::LEGACY_STATE, Value::Null).unwrap(), json!({ "next_task_id": 4 }));
+    host.shutdown();
+}
+
+/// A built-in plugin moving a password Duolo kept before it took over: Duolo's own old services only.
+#[test]
+fn old_passwords_are_read_and_deleted_from_duolos_own_services() {
+    use duolo_plugin_host::secrets::Secrets;
+    let secrets = Arc::new(MemorySecrets::default());
+    secrets.set("io.duolo.database", "c1", "s3cret").unwrap();
+    secrets.set("com.other.app", "c1", "theirs").unwrap();
+    let (_root, _desk, host) = host_with(secrets.clone());
+    let old = |service: &str, delete: bool| {
+        call(&host, method::LEGACY_SECRET, json!({ "service": service, "key": "c1", "delete": delete }))
+    };
+    assert_eq!(old("io.duolo.database", false).unwrap(), json!({ "value": "s3cret" }));
+    assert!(old("com.other.app", false).is_err(), "not another app's");
+    assert!(old("io.duolo.plugin.acme.x", false).is_err(), "not another plugin's");
+    old("io.duolo.database", true).unwrap();
+    assert_eq!(old("io.duolo.database", false).unwrap(), json!({ "value": null }));
+    assert_eq!(secrets.get("com.other.app", "c1").unwrap().as_deref(), Some("theirs"));
     host.shutdown();
 }
 

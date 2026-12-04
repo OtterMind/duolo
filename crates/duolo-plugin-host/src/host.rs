@@ -24,9 +24,9 @@ use duolo_core::tools::ToolInfo;
 use duolo_core::{t, tf, Paths};
 use duolo_plugin_api::protocol::{
     hook, method, ActionStateParams, AgentPromptBefore, CommandRunParams, ErrorCode, EventsSinceParams, ExecuteParams,
-    GrantInheritParams, GrantSetParams, GrantsGetParams, InitializeParams, InitializeResult, LogParams, NotifyParams,
-    ScheduleFireParams, SecretSetParams, SecretValue, StorageKey, StorageKeys, StorageSetParams, StorageValue,
-    TaskCreateBefore, ToolCallParams,
+    GrantInheritParams, GrantSetParams, GrantsGetParams, InitializeParams, InitializeResult, LegacySecretParams,
+    LogParams, NotifyParams, ScheduleFireParams, SecretSetParams, SecretValue, StorageKey, StorageKeys,
+    StorageSetParams, StorageValue, TaskCreateBefore, ToolCallParams,
 };
 use duolo_plugin_api::{Capability, Execution, NativeEntry, TaskEvent, API_VERSION, DUOLO_VERSION};
 use serde::Serialize;
@@ -1643,6 +1643,25 @@ impl PluginHandler {
                 Ok(Value::Null)
             }
             method::LEGACY_STATE => Ok(self.desk.legacy_state()),
+            method::LEGACY_SECRET => {
+                let p: LegacySecretParams = params(value)?;
+                check_secret_key(&p.key)?;
+                // Duolo's own old services only; plugins' passwords go through `secrets/*`.
+                if !p.service.starts_with("io.duolo.") || p.service.starts_with("io.duolo.plugin.") {
+                    return Err((
+                        ErrorCode::InvalidParams,
+                        format!("{} is not one of Duolo's old services", p.service),
+                    ));
+                }
+                let secrets = self.secrets()?;
+                let value = if p.delete {
+                    secrets.legacy_delete(&p.service, &p.key).map_err(failed)?;
+                    None
+                } else {
+                    secrets.legacy_get(&p.service, &p.key).map_err(failed)?
+                };
+                Ok(serde_json::to_value(SecretValue { value }).unwrap_or_default())
+            }
             method::ACTION_STATE => {
                 let p: ActionStateParams = params(value)?;
                 // Only its own buttons, with a badge that fits on one: the UI keeps a state per button.

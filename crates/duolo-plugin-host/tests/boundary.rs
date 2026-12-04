@@ -3,7 +3,8 @@
 //! 1. kernel crates don't depend on plugin crates, and don't compile or read files from `plugins/` (`#[path]`,
 //!    `include_str!`): `duolo-builtins` lists the built-in plugins;
 //! 2. kernel code doesn't name built-in plugins (`"duolo.<id>"`) or ask whether one is on;
-//! 3. plugin crates depend only on `duolo-plugin-api` and `duolo-core`;
+//! 3. plugin crates depend only on `duolo-plugin-api` and `duolo-core` of Duolo's crates, and not on what goes
+//!    around the host ([`HOST_ONLY`]: passwords go through `secrets/*`);
 //! 4. the UI of built-in plugins (`app/src/plugins/`) imports only the public UI modules ([`PUBLIC_UI`]) and a few
 //!    packages ([`UI_PACKAGES`]): what it does goes through the context Duolo hands it, never `lib/api`, the
 //!    app's components, or another plugin's context. Type-only imports are fine.
@@ -73,6 +74,20 @@ fn duolo_dependencies(toml: &str) -> Vec<String> {
         .filter_map(|l| {
             let name = l.split(['.', ' ', '=']).next()?.trim();
             name.starts_with("duolo-").then(|| name.to_string())
+        })
+        .collect()
+}
+
+/// Crates only the host uses: a plugin crate that depended on one would go around it.
+const HOST_ONLY: &[&str] = &["keyring"];
+
+/// The dependencies of a Cargo.toml that only the host may use.
+fn host_only_dependencies(toml: &str) -> Vec<String> {
+    toml.lines()
+        .filter_map(|l| {
+            let l = l.trim().trim_start_matches("[dependencies.").trim_start_matches("[target.");
+            let name = l.split(['.', ' ', '=', ']']).next()?.trim();
+            HOST_ONLY.contains(&name).then(|| name.to_string())
         })
         .collect()
 }
@@ -191,10 +206,14 @@ fn violations() -> BTreeMap<String, usize> {
     // 3: the plugin crates.
     for entry in std::fs::read_dir(root.join("plugins")).unwrap().flatten() {
         let toml_path = entry.path().join("Cargo.toml");
-        for dep in duolo_dependencies(&read(&toml_path)) {
+        let toml = read(&toml_path);
+        for dep in duolo_dependencies(&toml) {
             if dep != "duolo-plugin-api" && dep != "duolo-core" && !plugins.contains(&dep) {
                 add("plugin-depends-on-kernel", &relative(&toml_path), &dep);
             }
+        }
+        for dep in host_only_dependencies(&toml) {
+            add("plugin-goes-around-host", &relative(&toml_path), &dep);
         }
     }
 
@@ -304,6 +323,10 @@ fn the_checks_see_violations() {
         ["duolo-core", "duolo-naming"]
     );
     assert_eq!(without_tests("fn a() {}\n#[cfg(test)]\nmod tests {\n\"duolo.x\" }"), "fn a() {}\n");
+    assert_eq!(host_only_dependencies("keyring = \"3\"\nserde = \"1\""), ["keyring"]);
+    assert_eq!(host_only_dependencies("[dependencies.keyring]\nversion = \"3\""), ["keyring"]);
+    assert_eq!(host_only_dependencies("keyring.workspace = true"), ["keyring"]);
+    assert!(host_only_dependencies("keyrings-extra = \"1\"").is_empty());
     assert_eq!(
         without_tests("#[cfg(test)]\nmod conformance;\nfn b() {}\n"),
         "#[cfg(test)]\nmod conformance;\nfn b() {}\n"

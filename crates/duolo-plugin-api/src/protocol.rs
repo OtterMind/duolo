@@ -66,6 +66,9 @@ pub mod method {
     pub const SECRETS_DELETE: &str = "secrets/delete";
     /// Duolo's saved state as it is on disk, read-only: for a built-in plugin moving its data out of it.
     pub const LEGACY_STATE: &str = "legacy/state";
+    /// A password Duolo kept before a built-in plugin took it over, under one of Duolo's own services in the
+    /// system's credential store: read it, or delete it (`LegacySecretParams`).
+    pub const LEGACY_SECRET: &str = "legacy/secret";
     /// The task methods above, which the host hands to the desktop app as they are.
     pub const TASK_CALLS: &[&str] = &[
         GIT_CHANGES,
@@ -519,6 +522,16 @@ pub struct SecretSetParams {
     pub value: String,
 }
 
+/// `legacy/secret`: the entry `key` of `service` (an `io.duolo.*` service), read, or deleted when `delete`.
+/// Answers [`SecretValue`] (`null` after deleting). Built-in plugins only, so not part of the SDK.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LegacySecretParams {
+    pub service: String,
+    pub key: String,
+    #[serde(default)]
+    pub delete: bool,
+}
+
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -741,7 +754,7 @@ pub fn method_capability(name: &str) -> Option<Option<Capability>> {
         GRANTS_GET | GRANTS_SET | GRANTS_INHERIT => Some(Capability::GrantsOwn),
         SECRETS_GET | SECRETS_SET | SECRETS_DELETE => Some(Capability::SecretsOwn),
         // Built-in plugins only (checked by the gate).
-        LEGACY_STATE => None,
+        LEGACY_STATE | LEGACY_SECRET => None,
         TERMINAL_OPEN | TERMINAL_WRITE => Some(Capability::TerminalOpen),
         ACTION_STATE => Some(Capability::UiActions),
         // Checked per command, see `command_capability`.

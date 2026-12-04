@@ -17,6 +17,10 @@ pub trait Secrets: Send + Sync + std::fmt::Debug {
     fn set(&self, plugin: &str, key: &str, value: &str) -> Result<()>;
     /// Nothing saved under the key is fine.
     fn delete(&self, plugin: &str, key: &str) -> Result<()>;
+    /// An entry of one of Duolo's own services from before plugins kept passwords (`legacy/secret`). These
+    /// were never per data folder.
+    fn legacy_get(&self, service: &str, key: &str) -> Result<Option<String>>;
+    fn legacy_delete(&self, service: &str, key: &str) -> Result<()>;
 }
 
 /// The system's credential store.
@@ -50,13 +54,24 @@ impl Keychain {
     }
 }
 
+fn read(entry: keyring::Entry) -> Result<Option<String>> {
+    match entry.get_password() {
+        Ok(value) => Ok(Some(value)),
+        Err(keyring::Error::NoEntry) => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
+
+fn remove(entry: keyring::Entry) -> Result<()> {
+    match entry.delete_credential() {
+        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+        Err(e) => Err(e.into()),
+    }
+}
+
 impl Secrets for Keychain {
     fn get(&self, plugin: &str, key: &str) -> Result<Option<String>> {
-        match self.entry(plugin, key)?.get_password() {
-            Ok(value) => Ok(Some(value)),
-            Err(keyring::Error::NoEntry) => Ok(None),
-            Err(e) => Err(e.into()),
-        }
+        read(self.entry(plugin, key)?)
     }
 
     fn set(&self, plugin: &str, key: &str, value: &str) -> Result<()> {
@@ -64,10 +79,15 @@ impl Secrets for Keychain {
     }
 
     fn delete(&self, plugin: &str, key: &str) -> Result<()> {
-        match self.entry(plugin, key)?.delete_credential() {
-            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-            Err(e) => Err(e.into()),
-        }
+        remove(self.entry(plugin, key)?)
+    }
+
+    fn legacy_get(&self, service: &str, key: &str) -> Result<Option<String>> {
+        read(keyring::Entry::new(service, key)?)
+    }
+
+    fn legacy_delete(&self, service: &str, key: &str) -> Result<()> {
+        remove(keyring::Entry::new(service, key)?)
     }
 }
 
@@ -94,6 +114,14 @@ impl Secrets for MemorySecrets {
     fn delete(&self, plugin: &str, key: &str) -> Result<()> {
         self.map().remove(&(plugin.into(), key.into()));
         Ok(())
+    }
+
+    fn legacy_get(&self, service: &str, key: &str) -> Result<Option<String>> {
+        self.get(service, key)
+    }
+
+    fn legacy_delete(&self, service: &str, key: &str) -> Result<()> {
+        self.delete(service, key)
     }
 }
 

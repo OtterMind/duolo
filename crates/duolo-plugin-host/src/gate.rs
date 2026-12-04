@@ -42,10 +42,8 @@ pub fn authorize(method: &str, params: &Value, granted: &[Capability], origin: O
         Some(Some(capability)) if capability.high_risk() && !may_take_high_risk(origin) => {
             Err(ErrorCode::CapabilityDenied)
         }
-        // Reading Duolo's whole state is for moving a built-in plugin's old data only.
-        Some(_) if method == duolo_plugin_api::protocol::method::LEGACY_STATE && origin != Origin::Builtin => {
-            Err(ErrorCode::CapabilityDenied)
-        }
+        // Duolo's whole state and its old passwords are for moving a built-in plugin's old data only.
+        Some(_) if is_legacy(method) && origin != Origin::Builtin => Err(ErrorCode::CapabilityDenied),
         Some(_) if method == duolo_plugin_api::protocol::method::EXECUTE => {
             let execute: ExecuteParams =
                 serde_json::from_value(params.clone()).map_err(|_| ErrorCode::InvalidParams)?;
@@ -58,6 +56,11 @@ pub fn authorize(method: &str, params: &Value, granted: &[Capability], origin: O
         }
         Some(_) => Ok(()),
     }
+}
+
+fn is_legacy(name: &str) -> bool {
+    use duolo_plugin_api::protocol::method;
+    matches!(name, method::LEGACY_STATE | method::LEGACY_SECRET)
 }
 
 /// Built-in plugins (reviewed with Duolo) and plugins in development (the user's own) may use high-risk
@@ -126,10 +129,11 @@ mod tests {
 
     #[test]
     fn only_built_in_plugins_read_the_legacy_state() {
-        let legacy = method::LEGACY_STATE;
-        assert_eq!(authorize(legacy, &json!(null), &[], Origin::Builtin), Ok(()));
-        assert_eq!(authorize(legacy, &json!(null), &[], Origin::Dev), Err(ErrorCode::CapabilityDenied));
-        assert_eq!(authorize(legacy, &json!(null), &[], Origin::User), Err(ErrorCode::CapabilityDenied));
+        for legacy in [method::LEGACY_STATE, method::LEGACY_SECRET] {
+            assert_eq!(authorize(legacy, &json!(null), &[], Origin::Builtin), Ok(()));
+            assert_eq!(authorize(legacy, &json!(null), &[], Origin::Dev), Err(ErrorCode::CapabilityDenied));
+            assert_eq!(authorize(legacy, &json!(null), &[], Origin::User), Err(ErrorCode::CapabilityDenied));
+        }
         let grants = &[Capability::GrantsOwn];
         assert_eq!(authorize(method::GRANTS_SET, &json!({}), &[], Origin::User), Err(ErrorCode::CapabilityDenied));
         assert_eq!(authorize(method::GRANTS_SET, &json!({}), grants, Origin::User), Ok(()));

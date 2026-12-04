@@ -1709,7 +1709,6 @@ dependencies = [
  "duolo-plugin-api",
  "fallible-iterator 0.2.0",
  "futures-util",
- "keyring",
  "native-tls",
  "postgres",
  "postgres-native-tls",

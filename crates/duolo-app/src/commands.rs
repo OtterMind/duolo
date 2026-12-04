@@ -1325,8 +1325,8 @@ pub fn remove_account(state: State<'_, AppState>, agent: String, id: String) -> 
     Ok(state.engine().remove_account(&AgentKind(agent), &id)?)
 }
 
-/// 任务现在用的账号的额度（左下角的摘要和详情）；插件不支持查额度时为 null。没查到时带着原因（`problem`）。
-/// 第一次查要等一两秒，之后用缓存的、过几分钟在后台重新查；`force` 马上重新查（两次之间至少隔 30 秒）。
+/// Return the current account and cached quota immediately for the sidebar.
+/// An explicit refresh waits for the provider, subject to the cache's rate limit.
 #[tauri::command]
 pub async fn account_usage(app: AppHandle, task: u64, force: Option<bool>) -> Res<Option<view::UsageView>> {
     blocking(app, move |state| {
@@ -1335,7 +1335,7 @@ pub async fn account_usage(app: AppHandle, task: u64, force: Option<bool>) -> Re
             view::UsageView::new(if force == Some(true) {
                 state.usage.force(&target)
             } else {
-                state.usage.get(&target)
+                state.usage.get_background(&target)
             })
         }))
     })

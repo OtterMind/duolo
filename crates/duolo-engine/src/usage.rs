@@ -180,19 +180,19 @@ struct Fetched {
 enum Plan {
     /// 用缓存的。
     Cached,
-    /// 先用缓存的，在后台重新查。
+    /// Fetch in the background and return the current snapshot.
     Background,
     /// 还没有结果：等着查完。
     Now,
 }
 
-fn plan(entry: &Entry, now: Instant) -> Plan {
+fn plan(entry: &Entry, now: Instant, background: bool) -> Plan {
     if entry.busy {
         return Plan::Cached;
     }
     match entry.tried {
         Some(tried) if now.duration_since(tried) < REFRESH => Plan::Cached,
-        _ if visible(entry, now).is_some() => Plan::Background,
+        _ if background || visible(entry, now).is_some() => Plan::Background,
         _ => Plan::Now,
     }
 }
@@ -227,14 +227,22 @@ fn key_of(target: &UsageTarget) -> String {
 }
 
 impl UsageCache {
-    /// 这个账号的额度。缓存过期了在后台重新查、先给上一次的；第一次查时等结果（最多十几秒），
-    /// 所以不要在界面线程、也不要拿着引擎的锁调用。
+    /// Return cached usage or wait for the first fetch performed by this caller.
     pub fn get(&self, target: &UsageTarget) -> AccountUsage {
+        self.get_with(target, false)
+    }
+
+    /// Let the sidebar show the account immediately while the first fetch runs.
+    pub fn get_background(&self, target: &UsageTarget) -> AccountUsage {
+        self.get_with(target, true)
+    }
+
+    fn get_with(&self, target: &UsageTarget, background: bool) -> AccountUsage {
         let key = key_of(target);
         let todo = {
             let mut entries = self.lock();
             let entry = entries.entry(key.clone()).or_default();
-            let todo = plan(entry, Instant::now());
+            let todo = plan(entry, Instant::now(), background);
             if todo != Plan::Cached {
                 entry.busy = true;
                 entry.tried = Some(Instant::now());
@@ -375,28 +383,41 @@ mod tests {
     }
 
     #[test]
+    fn the_sidebar_starts_one_background_fetch_on_a_cold_cache() {
+        let now = Instant::now();
+        let mut entry = Entry::default();
+        assert_eq!(plan(&entry, now, true), Plan::Background);
+        entry.busy = true;
+        assert_eq!(plan(&entry, now, true), Plan::Cached);
+        entry.busy = false;
+        entry.tried = Some(now);
+        entry.problem = Some(UsageProblem::Failed);
+        assert_eq!(plan(&entry, now, true), Plan::Cached);
+    }
+
+    #[test]
     fn refreshes_every_few_minutes() {
         let start = Instant::now();
         let mut entry = Entry::default();
         // 从来没查过：等着查。
-        assert_eq!(plan(&entry, start), Plan::Now);
+        assert_eq!(plan(&entry, start, false), Plan::Now);
         entry.busy = true;
-        assert_eq!(plan(&entry, start), Plan::Cached, "正在查的不再查一遍");
+        assert_eq!(plan(&entry, start, false), Plan::Cached, "正在查的不再查一遍");
         entry.busy = false;
         entry.tried = Some(start);
         entry.last = Some(fetched(start));
-        assert_eq!(plan(&entry, start + Duration::from_secs(30)), Plan::Cached);
+        assert_eq!(plan(&entry, start + Duration::from_secs(30), false), Plan::Cached);
         // 过了刷新间隔：先给旧的，后台重新查。
-        assert_eq!(plan(&entry, start + REFRESH), Plan::Background);
+        assert_eq!(plan(&entry, start + REFRESH, false), Plan::Background);
         assert!(visible(&entry, start + REFRESH).is_some());
         // 一直查不到新的，旧的太久了就不显示，下次等着查。
         let late = start + KEEP_FOR;
         assert!(visible(&entry, late).is_none());
-        assert_eq!(plan(&entry, late), Plan::Now);
+        assert_eq!(plan(&entry, late, false), Plan::Now);
         // 刚查失败过（没有结果）：等刷新间隔过了再试，不是每次都试。
         let failed = Entry { last: None, tried: Some(start), busy: false, problem: Some(UsageProblem::Failed) };
-        assert_eq!(plan(&failed, start + Duration::from_secs(5)), Plan::Cached);
-        assert_eq!(plan(&failed, start + REFRESH), Plan::Now);
+        assert_eq!(plan(&failed, start + Duration::from_secs(5), false), Plan::Cached);
+        assert_eq!(plan(&failed, start + REFRESH, false), Plan::Now);
     }
 
     #[test]

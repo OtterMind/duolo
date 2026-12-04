@@ -12,6 +12,7 @@ import { AgentIcon } from "./AgentIcon";
 
 /** 多久问一次后端（后端按账号缓存，过几分钟才真的重新查）。 */
 const POLL_MS = 60_000;
+const PENDING_POLL_MS = 500;
 
 /** 换了账号：左下角马上重新查，不等下一次轮询。 */
 const ACCOUNTS_CHANGED = "duolo:accounts-changed";
@@ -67,35 +68,43 @@ export function UsageMeter({ task, onManage }: { task: number | null; onManage()
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
 
+  const request = useRef(0);
+  const timer = useRef<number>();
+
   const load = useCallback(
-    (force = false) => {
-      if (task === null) return Promise.resolve();
-      return api.accountUsage(task, force).then(
-        (data) => setUsage(data ? { task, data } : null),
-        () => setUsage(null),
-      );
+    async (force = false) => {
+      if (task === null) return;
+      const version = ++request.current;
+      window.clearTimeout(timer.current);
+      let data: AccountUsage | null = null;
+      try {
+        data = await api.accountUsage(task, force);
+      } catch {
+        // Retry IPC failures at the ordinary polling interval.
+      }
+      if (version !== request.current) return;
+      setUsage(data ? { task, data } : null);
+      const pending = data && data.checkedAt === null && !data.problem;
+      timer.current = window.setTimeout(() => void load(), pending ? PENDING_POLL_MS : POLL_MS);
     },
     [task],
   );
 
   useEffect(() => {
-    if (task === null) return;
     void load();
-    const timer = window.setInterval(() => void load(), POLL_MS);
-    // 切回窗口时补一次（后端决定要不要真的去查）。
-    const focus = () => void load();
-    window.addEventListener("focus", focus);
-    window.addEventListener(ACCOUNTS_CHANGED, focus);
+    const reload = () => void load();
+    window.addEventListener("focus", reload);
+    window.addEventListener(ACCOUNTS_CHANGED, reload);
     return () => {
-      window.clearInterval(timer);
-      window.removeEventListener("focus", focus);
-      window.removeEventListener(ACCOUNTS_CHANGED, focus);
+      ++request.current;
+      window.clearTimeout(timer.current);
+      window.removeEventListener("focus", reload);
+      window.removeEventListener(ACCOUNTS_CHANGED, reload);
     };
-  }, [task, load]);
+  }, [load]);
 
   useEffect(() => setOpen(false), [task]);
 
-  // 切到别的任务时，查到它的之前不显示上一个任务的。
   if (task === null || !usage || usage.task !== task) return null;
   const { data } = usage;
   const title = t("usage.open", { agent: pluginName(data.agent), account: accountName(t, data) });
@@ -112,7 +121,7 @@ export function UsageMeter({ task, onManage }: { task: number | null; onManage()
         {data.windows.length === 0 ? (
           <span className="usage-row usage-unknown">
             <span className="usage-label">{t("usage.title")}</span>
-            <span className="usage-pct">–</span>
+            <span className="usage-pct">{data.problem ? "–" : t("usage.checking")}</span>
           </span>
         ) : (
           data.windows

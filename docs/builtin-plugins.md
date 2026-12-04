@@ -106,7 +106,7 @@ pub trait HostApi: Send + Sync {
 | 4 | terminal、changes、review | 中 | 前端改用 `ctx`；新增 `git:read`、`terminal/shell` |
 | 5 | usage-claude、usage-codex、account-switch | 中 | 宿主代读凭据（`credentials/read`）、`account/switch` |
 | 6 | automations | 大 | 数据迁移、改用 `schedule` + `execute`（实际：放回内核，见文末） |
-| 7 | database | 大 | 连接管理整体移出内核、`db:query` |
+| 7 | database | 大 | 连接管理整体移出内核、`db:query`（详细方案见 [plugin-database.md](plugin-database.md)） |
 | 8 | dispatch（调度 bot） | 最大 | bot 任务、计划、`ApprovePlan`；需要先单独出一份设计 |
 
 第 0–5 步完成后，内核对插件的依赖只剩 automations、database、dispatch 三处，边界测试的允许名单只剩这三项。

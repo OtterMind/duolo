@@ -24,9 +24,14 @@ const RETRY_INTERVAL: Duration = Duration::from_secs(3);
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 
 pub fn set_enabled(enabled: bool) -> bool {
-    GENERATION
-        .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| ((n % 2 == 1) != enabled).then_some(n.wrapping_add(1)))
-        .is_ok()
+    let mut current = GENERATION.load(Ordering::SeqCst);
+    while (current % 2 == 1) != enabled {
+        match GENERATION.compare_exchange(current, current.wrapping_add(1), Ordering::SeqCst, Ordering::SeqCst) {
+            Ok(_) => return true,
+            Err(latest) => current = latest,
+        }
+    }
+    false
 }
 
 pub fn generation() -> Result<u64, duolo_core::UserError> {

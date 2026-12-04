@@ -30,15 +30,26 @@ pub fn safe_mode(mut args: impl Iterator<Item = String>) -> bool {
     args.any(|a| a == duolo_cli::SAFE_ARG) || std::env::var(SAFE_ENV).is_ok_and(|v| v == "1")
 }
 
+/// Duolo's built-in plugins (`duolo-builtins`), checked once.
+pub fn builtins() -> &'static duolo_plugin_host::Builtins {
+    static BUILTINS: std::sync::LazyLock<duolo_plugin_host::Builtins> =
+        std::sync::LazyLock::new(|| duolo_plugin_host::Builtins::new(duolo_builtins::manifests()));
+    &BUILTINS
+}
+
 /// Starts the host. Call after the phone link is set up: the overview comes from it.
 pub fn start(app: &AppHandle) {
     let state = app.state::<AppState>();
     let paths = state.engine().paths().clone();
-    let options =
-        HostOptions { safe: safe_mode(std::env::args()), natives: duolo_builtins::natives(), ..HostOptions::default() };
+    let options = HostOptions {
+        safe: safe_mode(std::env::args()),
+        natives: duolo_builtins::natives(),
+        builtins: builtins().clone(),
+        ..HostOptions::default()
+    };
     // Read the saved choices now, so built-ins that are on stay on (for phone links already running) while the
     // host starts; `refresh_native_plugins` keeps them current afterwards.
-    let registry = duolo_plugin_host::Registry::for_mode(&paths, options.safe);
+    let registry = duolo_plugin_host::Registry::for_mode(&paths, options.safe, crate::plugins::builtins());
     let accounts = Arc::new(RwLock::new(registry.native_accounts()));
     let bundled = Arc::new(RwLock::new(enabled_builtins(&registry)));
     let tools = Arc::new(RwLock::new(Vec::new()));
@@ -331,12 +342,12 @@ mod tests {
     fn enabled_builtins_follow_the_saved_choice() {
         let dir = tempfile::tempdir().unwrap();
         let paths = duolo_core::Paths::at(dir.path());
-        let all = enabled_builtins(&duolo_plugin_host::Registry::load(&paths));
+        let all = enabled_builtins(&duolo_plugin_host::Registry::load(&paths, crate::plugins::builtins()));
         let naming = "duolo.naming";
         assert!(all.contains(naming), "{all:?}");
         assert!(all.contains("duolo.database"), "{all:?}");
         duolo_plugin_host::state::set_enabled(&paths.plugin_state_file(), naming, false).unwrap();
-        let some = enabled_builtins(&duolo_plugin_host::Registry::load(&paths));
+        let some = enabled_builtins(&duolo_plugin_host::Registry::load(&paths, crate::plugins::builtins()));
         assert!(!some.contains(naming) && some.contains("duolo.database"));
     }
 }

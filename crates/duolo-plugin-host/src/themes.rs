@@ -243,7 +243,7 @@ mod tests {
         let path = dir.join("acme.sakura");
         std::fs::create_dir_all(&path).unwrap();
         std::fs::write(path.join(duolo_plugin_api::MANIFEST_FILE), THEME).unwrap();
-        Registry::load_from(dir, state)
+        Registry::load_from(dir, state, &crate::registry::test_builtins())
     }
 
     #[test]
@@ -283,7 +283,7 @@ mod tests {
         std::fs::write(path.join("assets/sky.webp"), b"img").unwrap();
         let manifest = format!("{THEME}wallpaper = {{ image = \"assets/sky.webp\", behind = [\"sidebar\"] }}\n");
         std::fs::write(path.join(duolo_plugin_api::MANIFEST_FILE), manifest).unwrap();
-        let list = themes(&Registry::load_from(dir.path(), PluginState::default()));
+        let list = themes(&Registry::load_from(dir.path(), PluginState::default(), &crate::registry::test_builtins()));
         let wallpaper = list[2].wallpaper.as_ref().expect("wallpaper");
         assert_eq!((wallpaper.plugin.as_str(), wallpaper.file.as_str()), ("acme.sakura", "assets/sky.webp"));
         assert!(list[0].wallpaper.is_none());
@@ -297,14 +297,14 @@ mod tests {
         std::fs::write(path.join("ding.ogg"), b"snd").unwrap();
         let manifest = format!("{THEME}[[contributes.sounds]]\nevent = \"needs_you\"\nfile = \"ding.ogg\"\n");
         std::fs::write(path.join(duolo_plugin_api::MANIFEST_FILE), manifest).unwrap();
-        let found = sounds(&Registry::load_from(dir.path(), PluginState::default()));
+        let found = sounds(&Registry::load_from(dir.path(), PluginState::default(), &crate::registry::test_builtins()));
         assert_eq!(
             found,
             [SoundInfo { event: SoundEvent::NeedsYou, plugin: "acme.sakura".into(), file: "ding.ogg".into() }]
         );
         let mut state = PluginState::default();
         state.plugins.insert("acme.sakura".into(), StateEntry { enabled: Some(false), ..Default::default() });
-        assert_eq!(sounds(&Registry::load_from(dir.path(), state)), []);
+        assert_eq!(sounds(&Registry::load_from(dir.path(), state, &crate::registry::test_builtins())), []);
     }
 
     #[test]
@@ -350,11 +350,11 @@ mod tests {
         for id in ["duolo.theme-dark", "duolo.theme-light"] {
             crate::state::set_enabled(&paths.plugin_state_file(), id, false).unwrap();
         }
-        let registry = Registry::load(&paths);
+        let registry = Registry::load(&paths, &crate::registry::test_builtins());
         assert!(registry.get("duolo.theme-light").is_some() && registry.get("duolo.theme-dark").is_some());
         assert!(themes(&registry).is_empty());
         crate::state::set_enabled(&paths.plugin_state_file(), "duolo.theme-light", true).unwrap();
-        let available = themes(&Registry::load(&paths));
+        let available = themes(&Registry::load(&paths, &crate::registry::test_builtins()));
         assert_eq!(Choice::from_settings(&Settings::default()).pick(true, &available).unwrap().id, DEFAULT_LIGHT);
     }
 

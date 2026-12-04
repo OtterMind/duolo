@@ -80,13 +80,13 @@ pub(crate) fn run(paths: &Paths, cwd: &Path, cmd: PluginCmd) -> Result<()> {
     match cmd {
         PluginCmd::New { id, template } => scaffold(cwd, &id, template),
         PluginCmd::Ls => {
-            list(&Registry::load(paths));
+            list(&Registry::load(paths, crate::builtins()));
             Ok(())
         }
         PluginCmd::Check { dir } => check_one(&cwd.join(dir)),
         PluginCmd::Enable { id, yes } => enable(paths, &id, yes),
         PluginCmd::Disable { id } => {
-            known(&Registry::load(paths), &id)?;
+            known(&Registry::load(paths, crate::builtins()), &id)?;
             state::set_enabled(&paths.plugin_state_file(), &id, false)?;
             println!("{}", tf("plugin.disabledOk", &[("id", &id)]));
             Ok(())
@@ -191,7 +191,7 @@ fn known<'r>(registry: &'r Registry, id: &str) -> Result<&'r Plugin> {
 
 /// Turns a plugin on. One that runs a program lists what it may do through Duolo and asks first.
 fn enable(paths: &Paths, id: &str, yes: bool) -> Result<()> {
-    let registry = Registry::load(paths);
+    let registry = Registry::load(paths, crate::builtins());
     let plugin = known(&registry, id)?;
     let manifest = plugin.manifest.as_ref().ok_or_else(|| UserError::PluginUnavailable { plugin: id.into() })?;
     node_notice(paths, manifest)?;
@@ -386,8 +386,12 @@ pub(crate) fn fetch_from_task_source(
     note: &str,
 ) -> Result<duolo_plugin_api::protocol::SourceDraft> {
     use duolo_plugin_api::protocol::task_source;
-    let options =
-        duolo_plugin_host::HostOptions { schedules: false, natives: duolo_builtins::natives(), ..Default::default() };
+    let options = duolo_plugin_host::HostOptions {
+        schedules: false,
+        natives: duolo_builtins::natives(),
+        builtins: crate::builtins().clone(),
+        ..Default::default()
+    };
     let host = duolo_plugin_host::Host::start(paths.clone(), std::sync::Arc::new(CliDesk), options);
     let args = vec![repo.display().to_string(), input.into(), note.into()];
     let answer = host.task_source(task_source::FETCH, args);
@@ -416,12 +420,12 @@ mod tests {
         let paths = Paths::at(home.path());
         std::fs::create_dir_all(paths.plugins()).unwrap();
         scaffold(&paths.plugins(), "acme.hello", Template::Program).unwrap();
-        let registry = Registry::load(&paths);
+        let registry = Registry::load(&paths, crate::builtins());
         let manifest = registry.get("acme.hello").unwrap().manifest.clone().unwrap();
         state::agree(&paths.plugin_state_file(), &manifest).unwrap();
         state::set_enabled(&paths.plugin_state_file(), "acme.hello", false).unwrap();
         enable(&paths, "acme.hello", false).unwrap();
-        let registry = Registry::load(&paths);
+        let registry = Registry::load(&paths, crate::builtins());
         assert!(registry.enabled(registry.get("acme.hello").unwrap()));
     }
 

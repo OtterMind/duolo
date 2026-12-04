@@ -140,7 +140,11 @@ mod tests {
     #[test]
     fn serves_files_inside_an_active_plugin() {
         let (root, dir) = setup();
-        let registry = Registry::load_from(&root.path().join("plugins"), PluginState::default());
+        let registry = Registry::load_from(
+            &root.path().join("plugins"),
+            PluginState::default(),
+            &crate::registry::test_builtins(),
+        );
         let found = plugin_file(&registry, "acme.sakura", "assets/sky blue.webp").unwrap();
         assert_eq!(found, dir.join("assets/sky blue.webp").canonicalize().unwrap());
         assert_eq!(plugin_file(&registry, "acme.sakura", "assets/none.webp"), Err(FileError::NotFound));
@@ -166,12 +170,12 @@ mod tests {
     fn unknown_disabled_and_built_in_plugins_have_no_files() {
         let (root, _) = setup();
         let plugins = root.path().join("plugins");
-        let registry = Registry::load_from(&plugins, PluginState::default());
+        let registry = Registry::load_from(&plugins, PluginState::default(), &crate::registry::test_builtins());
         assert_eq!(plugin_file(&registry, "acme.other", "a.webp"), Err(FileError::UnknownPlugin));
         assert_eq!(plugin_file(&registry, "duolo.theme-dark", "duolo-plugin.toml"), Err(FileError::UnknownPlugin));
         let mut state = PluginState::default();
         state.plugins.insert("acme.sakura".into(), StateEntry { enabled: Some(false), ..Default::default() });
-        let registry = Registry::load_from(&plugins, state);
+        let registry = Registry::load_from(&plugins, state, &crate::registry::test_builtins());
         assert_eq!(plugin_file(&registry, "acme.sakura", "assets/sky blue.webp"), Err(FileError::UnknownPlugin));
     }
 

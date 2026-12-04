@@ -43,8 +43,12 @@ impl Desk for FakeDesk {
 fn host() -> (tempfile::TempDir, Arc<FakeDesk>, Host) {
     let root = tempfile::tempdir().unwrap();
     let desk = Arc::new(FakeDesk::default());
-    let options =
-        HostOptions { tick: Duration::from_millis(20), natives: duolo_builtins::natives(), ..HostOptions::default() };
+    let options = HostOptions {
+        tick: Duration::from_millis(20),
+        natives: duolo_builtins::natives(),
+        builtins: duolo_plugin_host::Builtins::new(duolo_builtins::manifests()),
+        ..HostOptions::default()
+    };
     let host = Host::start(Paths::at(root.path()), desk.clone(), options);
     (root, desk, host)
 }
@@ -120,7 +124,11 @@ fn issues_come_from_the_task_source_plugin() {
     // Turned off: no plugin offers task sources.
     duolo_plugin_host::state::set_enabled(&Paths::at(root.path()).plugin_state_file(), "duolo.github-issues", false)
         .unwrap();
-    let options = HostOptions { natives: duolo_builtins::natives(), ..HostOptions::default() };
+    let options = HostOptions {
+        natives: duolo_builtins::natives(),
+        builtins: duolo_plugin_host::Builtins::new(duolo_builtins::manifests()),
+        ..HostOptions::default()
+    };
     let host = Host::start(Paths::at(root.path()), Arc::new(FakeDesk::default()), options);
     let err = host.task_source(task_source::FETCH, vec![String::new(), "#1".into(), String::new()]).unwrap_err();
     assert_eq!(err, duolo_plugin_host::HostError::NoTaskSource);

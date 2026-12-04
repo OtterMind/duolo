@@ -83,6 +83,8 @@ pub struct HostOptions {
     /// The code of built-in plugins (docs/builtin-plugins.md). Only a built-in plugin with an entry here runs;
     /// the desktop app passes them, and the rest of Duolo never refers to them.
     pub natives: Vec<NativeEntry>,
+    /// The manifests of the built-in plugins (`duolo_builtins::manifests`): Duolo doesn't know them itself.
+    pub builtins: crate::registry::Builtins,
     /// Where plugins' passwords go (`secrets:own`): the system's credential store.
     pub secrets: Arc<dyn crate::secrets::Secrets>,
 }
@@ -100,6 +102,7 @@ impl Default for HostOptions {
             hooks: Budget::default(),
             stuck: Duration::from_secs(30),
             natives: Vec::new(),
+            builtins: crate::registry::Builtins::default(),
             secrets: Arc::new(crate::secrets::Keychain::default()),
         }
     }
@@ -1322,7 +1325,8 @@ impl Start {
 }
 
 fn load_registry(paths: &Paths, options: &HostOptions) -> Registry {
-    Registry::for_mode(paths, options.safe).with_builtins(options.natives.iter().filter_map(|n| n.manifest))
+    Registry::for_mode(paths, options.safe, &options.builtins)
+        .with_builtins(options.natives.iter().filter_map(|n| n.manifest))
 }
 
 /// The code of a built-in plugin, when the host was given it.

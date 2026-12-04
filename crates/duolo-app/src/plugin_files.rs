@@ -31,7 +31,7 @@ impl PluginFiles {
         match cache.as_ref() {
             Some((at, registry)) if at.elapsed() < REUSE => registry.clone(),
             _ => {
-                let registry = Registry::for_mode(&self.paths, self.safe);
+                let registry = Registry::for_mode(&self.paths, self.safe, crate::plugins::builtins());
                 *cache = Some((Instant::now(), registry.clone()));
                 registry
             }

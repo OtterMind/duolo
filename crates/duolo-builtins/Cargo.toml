@@ -18,6 +18,7 @@ duolo-github-issues.workspace = true
 
 [dev-dependencies]
 duolo-core.workspace = true
+toml.workspace = true
 duolo-plugin-host.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true

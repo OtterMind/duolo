@@ -267,7 +267,7 @@ action = "command:open"
     fn buttons_and_menu_items_of_active_plugins() {
         let root = tempfile::tempdir().unwrap();
         let dir = install(root.path(), "editor-src", EDITOR);
-        let registry = Registry::load_from(&root.path().join("none"), dev(&dir));
+        let registry = Registry::load_from(&root.path().join("none"), dev(&dir), &crate::registry::test_builtins());
         let actions = task_actions(&registry);
         let ids: Vec<(&str, bool)> =
             actions.iter().filter(|a| a.plugin == "acme.editor").map(|a| (a.id.as_str(), a.menu)).collect();
@@ -314,7 +314,7 @@ icon = "activity"
 action = "panel:status"
 "#;
         let dir = install(root.path(), "panel", manifest);
-        let registry = Registry::load_from(&root.path().join("none"), dev(&dir));
+        let registry = Registry::load_from(&root.path().join("none"), dev(&dir), &crate::registry::test_builtins());
         let actions = task_actions(&registry);
         let action = actions.iter().find(|a| a.plugin == "acme.panel").unwrap();
         assert!(action.command.is_empty());
@@ -334,27 +334,39 @@ action = "panel:status"
         let dir = install(root.path(), "editor-src", EDITOR);
         let mut state = dev(&dir);
         state.plugins.insert("acme.editor".into(), StateEntry { enabled: Some(false), ..Default::default() });
-        assert!(!contains_editor(Registry::load_from(&root.path().join("none"), state)));
+        assert!(!contains_editor(Registry::load_from(
+            &root.path().join("none"),
+            state,
+            &crate::registry::test_builtins()
+        )));
 
         // A broken `when` makes the whole plugin invalid, so none of its buttons show.
         let broken = install(root.path(), "broken-src", &EDITOR.replace("!task.inPlace", "task.inPlace &&"));
-        assert!(!contains_editor(Registry::load_from(&root.path().join("none"), dev(&broken))));
+        assert!(!contains_editor(Registry::load_from(
+            &root.path().join("none"),
+            dev(&broken),
+            &crate::registry::test_builtins()
+        )));
 
         // Installed but never agreed to: off.
         let installed = root.path().join("installed");
         install(&installed, "acme.editor", EDITOR);
-        assert!(!contains_editor(Registry::load_from(&installed, PluginState::default())));
+        assert!(!contains_editor(Registry::load_from(
+            &installed,
+            PluginState::default(),
+            &crate::registry::test_builtins()
+        )));
     }
 
     #[test]
     fn native_contributions_follow_their_plugins() {
         let none = tempfile::tempdir().unwrap();
         let has = |registry: &Registry, native: &str| natives(registry).iter().any(|n| n.native == native);
-        let registry = Registry::load_from(none.path(), PluginState::default());
+        let registry = Registry::load_from(none.path(), PluginState::default(), &crate::registry::test_builtins());
         assert!(has(&registry, "github_issues") && has(&registry, "branch_names"));
         let mut off = PluginState::default();
         off.plugins.insert("duolo.naming".into(), StateEntry { enabled: Some(false), ..Default::default() });
-        let registry = Registry::load_from(none.path(), off);
+        let registry = Registry::load_from(none.path(), off, &crate::registry::test_builtins());
         assert!(has(&registry, "github_issues") && !has(&registry, "branch_names"));
     }
 
@@ -363,7 +375,7 @@ action = "panel:status"
     #[test]
     fn views_and_project_menus_follow_their_plugins() {
         let none = tempfile::tempdir().unwrap();
-        let registry = Registry::load_from(none.path(), PluginState::default());
+        let registry = Registry::load_from(none.path(), PluginState::default(), &crate::registry::test_builtins());
         let drawn: Vec<(String, String)> = views(&registry).into_iter().map(|v| (v.view, v.plugin)).collect();
         assert_eq!(drawn, [("database".to_string(), "duolo.database".to_string())]);
         let items = project_actions(&registry);
@@ -372,7 +384,7 @@ action = "panel:status"
 
         let mut off = PluginState::default();
         off.plugins.insert("duolo.database".into(), StateEntry { enabled: Some(false), ..Default::default() });
-        let registry = Registry::load_from(none.path(), off);
+        let registry = Registry::load_from(none.path(), off, &crate::registry::test_builtins());
         assert!(!views(&registry).iter().any(|v| v.view == "database"));
         assert!(project_actions(&registry).is_empty());
     }
@@ -381,7 +393,8 @@ action = "panel:status"
     fn the_ui_gets_camel_case_fields() {
         let root = tempfile::tempdir().unwrap();
         let dir = install(root.path(), "editor-src", EDITOR);
-        let actions = task_actions(&Registry::load_from(&root.path().join("none"), dev(&dir)));
+        let actions =
+            task_actions(&Registry::load_from(&root.path().join("none"), dev(&dir), &crate::registry::test_builtins()));
         let json = serde_json::to_value(&actions[0]).unwrap();
         let mut keys: Vec<&str> = json.as_object().unwrap().keys().map(String::as_str).collect();
         keys.sort_unstable();
@@ -408,11 +421,12 @@ action = "panel:status"
     #[test]
     fn bundled_panels_preserve_toolbar_preferences_and_hide_when_disabled() {
         let root = tempfile::tempdir().unwrap();
-        let actions = task_actions(&Registry::load_from(root.path(), PluginState::default()));
+        let actions =
+            task_actions(&Registry::load_from(root.path(), PluginState::default(), &crate::registry::test_builtins()));
         assert_eq!(actions.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), ["database"]);
         assert!(actions.iter().all(|a| a.panel.as_ref().is_some_and(|p| p.native.is_some())));
         let mut state = PluginState::default();
         state.plugins.insert("duolo.database".into(), StateEntry { enabled: Some(false), ..Default::default() });
-        assert!(task_actions(&Registry::load_from(root.path(), state)).is_empty());
+        assert!(task_actions(&Registry::load_from(root.path(), state, &crate::registry::test_builtins())).is_empty());
     }
 }

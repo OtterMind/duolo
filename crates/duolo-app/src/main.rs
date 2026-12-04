@@ -186,7 +186,10 @@ fn main() {
     }
     let safe = plugins::safe_mode(std::env::args());
     let plugin_files = std::sync::Arc::new(plugin_files::PluginFiles::new(engine.paths().clone(), safe));
-    phone_theme::refresh(engine.paths(), &duolo_plugin_host::Registry::for_mode(engine.paths(), safe));
+    phone_theme::refresh(
+        engine.paths(),
+        &duolo_plugin_host::Registry::for_mode(engine.paths(), safe, crate::plugins::builtins()),
+    );
     let state =
         AppState::new(engine, path_arg(std::env::args().skip(1), None).inspect(|p| eprintln!("open request: {p}")));
 

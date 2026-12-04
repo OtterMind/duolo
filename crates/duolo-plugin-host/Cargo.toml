@@ -33,4 +33,6 @@ version = "3"
 features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"]
 
 [dev-dependencies]
+# The built-in plugins' manifests, for tests about them.
+duolo-builtins.workspace = true
 toml.workspace = true

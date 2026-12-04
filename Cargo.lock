@@ -1648,6 +1648,7 @@ dependencies = [
  "duolo-plugin-host",
  "serde_json",
  "tempfile",
+ "toml 0.9.12+spec-1.1.0",
 ]
 
 [[package]]
@@ -1825,6 +1826,7 @@ dependencies = [
  "chrono",
  "croner",
  "duolo-agent",
+ "duolo-builtins",
  "duolo-core",
  "duolo-plugin-api",
  "flate2",

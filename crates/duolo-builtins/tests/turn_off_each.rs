@@ -99,6 +99,7 @@ fn turning_off_one_built_in_plugin_takes_away_what_it_offers_and_only_that() {
         let options = HostOptions {
             tick: Duration::from_millis(20),
             natives: duolo_builtins::natives(),
+            builtins: duolo_plugin_host::Builtins::new(duolo_builtins::manifests()),
             ..HostOptions::default()
         };
         Host::start(paths.clone(), desk, options)

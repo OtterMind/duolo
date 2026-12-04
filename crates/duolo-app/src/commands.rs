@@ -275,8 +275,11 @@ pub fn agent_plugins(state: State<'_, AppState>) -> Vec<PluginView> {
 pub async fn appearance(app: AppHandle) -> Res<AppearanceView> {
     blocking(app, |state| {
         let paths = state.engine().paths().clone();
-        let registry =
-            duolo_plugin_host::Registry::for_mode(&paths, state.plugins.get().is_some_and(|h| h.safe_mode()));
+        let registry = duolo_plugin_host::Registry::for_mode(
+            &paths,
+            state.plugins.get().is_some_and(|h| h.safe_mode()),
+            crate::plugins::builtins(),
+        );
         crate::phone_theme::refresh(&paths, &registry);
         Ok(view::appearance(&paths, &registry))
     })
@@ -293,8 +296,11 @@ pub async fn set_appearance(app: AppHandle, theme: String, theme_light: String, 
             s.theme_light = Some(theme_light);
             s.theme_dark = Some(theme_dark);
         })?;
-        let registry =
-            duolo_plugin_host::Registry::for_mode(&paths, state.plugins.get().is_some_and(|h| h.safe_mode()));
+        let registry = duolo_plugin_host::Registry::for_mode(
+            &paths,
+            state.plugins.get().is_some_and(|h| h.safe_mode()),
+            crate::plugins::builtins(),
+        );
         crate::phone_theme::refresh(&paths, &registry);
         Ok(())
     })

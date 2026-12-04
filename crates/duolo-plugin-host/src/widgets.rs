@@ -46,9 +46,9 @@ mod tests {
         )
         .unwrap();
         let mut state = PluginState::default();
-        let items = widgets(&Registry::load_from(dir.path(), state.clone()));
+        let items = widgets(&Registry::load_from(dir.path(), state.clone(), &crate::registry::test_builtins()));
         assert_eq!(items.iter().map(|w| w.id.as_str()).collect::<Vec<_>>(), ["acme.clock:clock"]);
         state.plugins.insert("acme.clock".into(), StateEntry { enabled: Some(false), ..Default::default() });
-        assert!(widgets(&Registry::load_from(dir.path(), state)).is_empty());
+        assert!(widgets(&Registry::load_from(dir.path(), state, &crate::registry::test_builtins())).is_empty());
     }
 }

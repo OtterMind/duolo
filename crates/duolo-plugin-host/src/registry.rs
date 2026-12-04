@@ -1,6 +1,7 @@
-//! Finding plugins: the built-in ones (compiled in, from the repository's `plugins/`), the ones the user
-//! installed in `~/.duolo/plugins/<id>/`, and folders registered for development. Never from a project folder:
-//! opening someone else's repository must not install anything.
+//! Finding plugins: the built-in ones (compiled into Duolo; [`Builtins`], listed by the `duolo-builtins` crate,
+//! plus one package per built-in agent), the ones the user installed in `~/.duolo/plugins/<id>/`, and folders
+//! registered for development. Never from a project folder: opening someone else's repository must not install
+//! anything.
 //!
 //! When two have the same id, development wins over installed, and installed over built-in. Plugins with
 //! errors stay in the list so the plugins page and `duolo plugin ls` can say what is wrong, but are never active.
@@ -14,24 +15,22 @@ use duolo_plugin_api::{check, check_builtin, Capability, Checked, Execution, Man
 
 use crate::state::{fingerprint, PluginState};
 
-macro_rules! builtin {
-    ($($id:literal),* $(,)?) => {
-        /// Built-in plugins: id and manifest.
-        const BUILTIN: &[(&str, &str)] = &[$((
-            $id,
-            include_str!(concat!("../../../plugins/", $id, "/duolo-plugin.toml")),
-        )),*];
-    };
+/// The plugins compiled into Duolo, checked once. Duolo doesn't know them itself: the `duolo-builtins` crate
+/// lists their manifests and whoever loads a [`Registry`] hands them over.
+#[derive(Debug, Clone, Default)]
+pub struct Builtins(Vec<Plugin>);
+
+impl Builtins {
+    pub fn new<'a>(manifests: impl IntoIterator<Item = &'a str>) -> Self {
+        Self(manifests.into_iter().map(builtin).collect())
+    }
 }
-builtin!(
-    "duolo.theme-dark",
-    "duolo.theme-light",
-    "duolo.usage-meter",
-    "duolo.notifications",
-    "duolo.database",
-    "duolo.naming",
-    "duolo.github-issues"
-);
+
+fn builtin(text: &str) -> Plugin {
+    let checked = check_builtin(text);
+    debug_assert!(checked.ok(), "built-in plugin: {:?}", checked.problems);
+    Plugin::new(Origin::Builtin, None, checked)
+}
 
 /// Where a plugin came from, in increasing priority.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -123,29 +122,29 @@ pub struct Registry {
 
 impl Registry {
     /// Reads the built-ins, `~/.duolo/plugins` and the development folders in `plugins.json`.
-    pub fn load(paths: &Paths) -> Self {
-        Self::load_from(&paths.plugins(), PluginState::load(&paths.plugin_state_file()))
+    pub fn load(paths: &Paths, builtins: &Builtins) -> Self {
+        Self::load_from(&paths.plugins(), PluginState::load(&paths.plugin_state_file()), builtins)
     }
 
     /// Safe mode (`duolo --safe`): only the built-ins, so a misbehaving plugin can be turned off from inside
     /// Duolo. The saved state is kept, so leaving safe mode brings everything back as it was.
-    pub fn load_safe(paths: &Paths) -> Self {
+    pub fn load_safe(paths: &Paths, builtins: &Builtins) -> Self {
         let mut registry = Self { plugins: Vec::new(), state: PluginState::load(&paths.plugin_state_file()) };
-        registry.add_builtins();
+        registry.add_builtins(builtins);
         registry
     }
 
-    pub fn for_mode(paths: &Paths, safe: bool) -> Self {
+    pub fn for_mode(paths: &Paths, safe: bool, builtins: &Builtins) -> Self {
         if safe {
-            Self::load_safe(paths)
+            Self::load_safe(paths, builtins)
         } else {
-            Self::load(paths)
+            Self::load(paths, builtins)
         }
     }
 
-    pub fn load_from(user_dir: &Path, state: PluginState) -> Self {
+    pub fn load_from(user_dir: &Path, state: PluginState, builtins: &Builtins) -> Self {
         let mut registry = Self { plugins: Vec::new(), state };
-        registry.add_builtins();
+        registry.add_builtins(builtins);
         for dir in folders(user_dir) {
             let checked = check(&dir, true);
             registry.put(Plugin::new(Origin::User, Some(dir), checked));
@@ -157,27 +156,23 @@ impl Registry {
         registry
     }
 
-    fn add_builtins(&mut self) {
-        // Compiled manifests are immutable. CLI and asset requests can load fresh settings without
-        // repeatedly parsing every bundled adapter and validating its manifest.
+    fn add_builtins(&mut self, builtins: &Builtins) {
+        // The agents' packages come from their declarations, which never change: checked once. CLI and asset
+        // requests can load fresh settings without parsing every bundled adapter again.
         static PACKAGES: std::sync::LazyLock<Vec<Plugin>> = std::sync::LazyLock::new(|| {
-            let checked = |id: &str, text: &str| {
-                let checked = check_builtin(text);
-                debug_assert!(checked.ok(), "built-in plugin {id}: {:?}", checked.problems);
-                Plugin::new(Origin::Builtin, None, checked)
-            };
-            let mut packages: Vec<_> = BUILTIN.iter().map(|(id, text)| checked(id, text)).collect();
             let description_key = "agentSettings.packageDescription";
-            for agent in duolo_agent::Registry::builtin().iter() {
-                let id = agent.package().expect("a bundled adapter has a package");
-                let manifest = format!(
-                    "schema = 1\nid = {id:?}\nname = {:?}\ndescription = \"%{description_key}%\"\nversion = {:?}\nexecution = \"data\"\n[[contributes.agents]]\nnative = {:?}\n",
-                    agent.name(), env!("CARGO_PKG_VERSION"), agent.id()
-                );
-                packages.push(checked(id, &manifest));
-            }
-            packages
+            duolo_agent::Registry::builtin()
+                .iter()
+                .map(|agent| {
+                    let id = agent.package().expect("a bundled adapter has a package");
+                    builtin(&format!(
+                        "schema = 1\nid = {id:?}\nname = {:?}\ndescription = \"%{description_key}%\"\nversion = {:?}\nexecution = \"data\"\n[[contributes.agents]]\nnative = {:?}\n",
+                        agent.name(), env!("CARGO_PKG_VERSION"), agent.id()
+                    ))
+                })
+                .collect()
         });
+        self.plugins.extend_from_slice(&builtins.0);
         self.plugins.extend_from_slice(&PACKAGES);
     }
 
@@ -308,6 +303,12 @@ fn read_locales(dir: &Path) -> BTreeMap<String, Catalog> {
     out
 }
 
+/// The built-in plugins, for tests.
+#[cfg(test)]
+pub(crate) fn test_builtins() -> Builtins {
+    Builtins::new(duolo_builtins::manifests())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -329,9 +330,10 @@ mod tests {
     }
 
     fn builtin_ids() -> Vec<String> {
-        BUILTIN
+        test_builtins()
+            .0
             .iter()
-            .map(|(id, _)| id.to_string())
+            .map(Plugin::id)
             .chain(duolo_agent::Registry::builtin().iter().map(|p| p.package().unwrap().to_string()))
             .collect()
     }
@@ -343,7 +345,8 @@ mod tests {
     #[test]
     fn built_ins_are_valid_and_start_on() {
         let dir = tempfile::tempdir().unwrap();
-        let registry = Registry::load_from(&dir.path().join("none"), PluginState::default());
+        let registry =
+            Registry::load_from(&dir.path().join("none"), PluginState::default(), &crate::registry::test_builtins());
         assert_eq!(ids(&registry), builtin_ids().into_iter().map(|id| (id, Origin::Builtin)).collect::<Vec<_>>());
         for plugin in registry.iter() {
             assert!(plugin.ok(), "{}: {:?}", plugin.id(), plugin.problems);
@@ -355,7 +358,7 @@ mod tests {
     fn built_in_texts_come_from_duolo() {
         duolo_core::i18n::set_locale("en");
         let dir = tempfile::tempdir().unwrap();
-        let registry = Registry::load_from(dir.path(), PluginState::default());
+        let registry = Registry::load_from(dir.path(), PluginState::default(), &crate::registry::test_builtins());
         let dark = registry.get("duolo.theme-dark").unwrap();
         assert_eq!(dark.text("%theme.dark%"), duolo_core::t("theme.dark"));
         assert_ne!(dark.text("%theme.dark%"), "theme.dark");
@@ -369,7 +372,7 @@ mod tests {
         std::fs::create_dir(path.join("locales")).unwrap();
         std::fs::write(path.join("locales/en.json"), r#"{"label": "Sakura"}"#).unwrap();
         std::fs::write(path.join("locales/fr.json"), r#"{"other": "x"}"#).unwrap();
-        let registry = Registry::load_from(dir.path(), PluginState::default());
+        let registry = Registry::load_from(dir.path(), PluginState::default(), &crate::registry::test_builtins());
         let sakura = registry.get("acme.sakura").unwrap();
         assert!(registry.enabled(sakura), "data plugins are on by default");
         // Whatever the current language is, fr.json lacks the key and other languages have no file: English.
@@ -381,17 +384,17 @@ mod tests {
     fn programs_stay_off_until_the_user_agrees() {
         let dir = tempfile::tempdir().unwrap();
         install(dir.path(), "acme.feishu", PROGRAM);
-        let registry = Registry::load_from(dir.path(), PluginState::default());
+        let registry = Registry::load_from(dir.path(), PluginState::default(), &crate::registry::test_builtins());
         assert!(!registry.enabled(registry.get("acme.feishu").unwrap()));
         let mut state = PluginState::default();
         // Turned on without agreeing (an older or hand-edited file) is still off.
         state.plugins.insert("acme.feishu".into(), StateEntry { enabled: Some(true), ..Default::default() });
-        let registry = Registry::load_from(dir.path(), state.clone());
+        let registry = Registry::load_from(dir.path(), state.clone(), &crate::registry::test_builtins());
         assert!(!registry.enabled(registry.get("acme.feishu").unwrap()));
         let feishu = registry.get("acme.feishu").unwrap().manifest.clone().unwrap();
         state.plugins.get_mut("acme.feishu").unwrap().fingerprint = Some(fingerprint(&feishu));
         state.plugins.insert("duolo.theme-light".into(), StateEntry { enabled: Some(false), ..Default::default() });
-        let registry = Registry::load_from(dir.path(), state);
+        let registry = Registry::load_from(dir.path(), state, &crate::registry::test_builtins());
         let active: Vec<String> = registry.active().map(Plugin::id).collect();
         assert!(active.iter().any(|id| id == "acme.feishu"));
         assert!(!active.iter().any(|id| id == "duolo.theme-light"));
@@ -403,7 +406,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         install(dir.path(), "broken", "schema = 1\nid = ");
         install(dir.path(), "wrong-folder", THEME);
-        let registry = Registry::load_from(dir.path(), PluginState::default());
+        let registry = Registry::load_from(dir.path(), PluginState::default(), &crate::registry::test_builtins());
         assert_eq!(registry.iter().count(), builtin_ids().len() + 2);
         assert_eq!(registry.active().map(Plugin::id).collect::<Vec<_>>(), builtin_ids());
         let broken: Vec<String> = registry.iter().filter(|p| !p.ok()).map(Plugin::id).collect();
@@ -416,7 +419,7 @@ mod tests {
         install(&dir.path().join("installed"), "acme.sakura", THEME);
         let dev = install(dir.path(), "sakura-src", &THEME.replace("1.0.0", "1.1.0"));
         let state = PluginState { dev: vec![dev], ..Default::default() };
-        let registry = Registry::load_from(&dir.path().join("installed"), state);
+        let registry = Registry::load_from(&dir.path().join("installed"), state, &crate::registry::test_builtins());
         let sakura = registry.get("acme.sakura").unwrap();
         assert_eq!((sakura.origin, sakura.manifest.as_ref().unwrap().version.as_str()), (Origin::Dev, "1.1.0"));
         assert_eq!(registry.iter().count(), builtin_ids().len() + 1, "replaced, not added");
@@ -428,7 +431,7 @@ mod tests {
         install(&dir.path().join("installed"), "acme.sakura", THEME);
         let dev = install(dir.path(), "sakura-src", &THEME.replace("#fff5f7", "pink"));
         let state = PluginState { dev: vec![dev], ..Default::default() };
-        let registry = Registry::load_from(&dir.path().join("installed"), state);
+        let registry = Registry::load_from(&dir.path().join("installed"), state, &crate::registry::test_builtins());
         assert_eq!(registry.get("acme.sakura").unwrap().origin, Origin::User);
         assert_eq!(registry.iter().filter(|p| p.id() == "acme.sakura").count(), 2);
     }
@@ -439,7 +442,7 @@ mod tests {
         let with = |caps: &str| PROGRAM.replace("[main]", &format!("capabilities = [{caps}]\n[main]"));
         install(dir.path(), "acme.feishu", &with("\"task:read\""));
         let agreed = {
-            let registry = Registry::load_from(dir.path(), PluginState::default());
+            let registry = Registry::load_from(dir.path(), PluginState::default(), &crate::registry::test_builtins());
             let plugin = registry.get("acme.feishu").unwrap();
             assert_eq!(registry.consent(plugin), Consent::Needed);
             assert!(registry.granted(plugin).is_empty());
@@ -455,14 +458,14 @@ mod tests {
                 ..Default::default()
             },
         );
-        let registry = Registry::load_from(dir.path(), state.clone());
+        let registry = Registry::load_from(dir.path(), state.clone(), &crate::registry::test_builtins());
         let plugin = registry.get("acme.feishu").unwrap();
         assert_eq!((registry.consent(plugin), registry.enabled(plugin)), (Consent::Given, true));
         assert_eq!(registry.granted(plugin), [Capability::TaskRead]);
 
         // An update asks for notify too: off until the user agrees again, and nothing granted meanwhile.
         install(dir.path(), "acme.feishu", &with("\"task:read\", \"notify\""));
-        let registry = Registry::load_from(dir.path(), state);
+        let registry = Registry::load_from(dir.path(), state, &crate::registry::test_builtins());
         let plugin = registry.get("acme.feishu").unwrap();
         assert_eq!((registry.consent(plugin), registry.enabled(plugin)), (Consent::Changed, false));
         assert!(registry.granted(plugin).is_empty());
@@ -473,8 +476,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let manifest = PROGRAM.replace("[main]", "capabilities = [\"agent:send\"]\n[main]");
         let dev = install(dir.path(), "feishu-src", &manifest);
-        let registry =
-            Registry::load_from(&dir.path().join("none"), PluginState { dev: vec![dev], ..Default::default() });
+        let registry = Registry::load_from(
+            &dir.path().join("none"),
+            PluginState { dev: vec![dev], ..Default::default() },
+            &crate::registry::test_builtins(),
+        );
         let plugin = registry.get("acme.feishu").unwrap();
         assert_eq!((registry.consent(plugin), registry.enabled(plugin)), (Consent::NotNeeded, true));
         assert_eq!(registry.granted(plugin), [Capability::AgentSend]);
@@ -485,8 +491,8 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let paths = Paths::at(root.path());
         install(&paths.plugins(), "acme.sakura", THEME);
-        assert_eq!(Registry::load(&paths).iter().count(), builtin_ids().len() + 1);
-        let safe = Registry::load_safe(&paths);
+        assert_eq!(Registry::load(&paths, &crate::registry::test_builtins()).iter().count(), builtin_ids().len() + 1);
+        let safe = Registry::load_safe(&paths, &crate::registry::test_builtins());
         assert!(safe.iter().all(|p| p.origin == Origin::Builtin));
         assert_eq!(safe.iter().count(), builtin_ids().len());
     }

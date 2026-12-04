@@ -1,6 +1,7 @@
 //! The boundary between Duolo's kernel and its built-in plugins (docs/builtin-plugins.md, "Rules"):
 //!
-//! 1. kernel crates don't depend on plugin crates, and don't compile files from `plugins/` with `#[path]`;
+//! 1. kernel crates don't depend on plugin crates, and don't compile or read files from `plugins/` (`#[path]`,
+//!    `include_str!`): `duolo-builtins` lists the built-in plugins;
 //! 2. kernel code doesn't name built-in plugins (`"duolo.<id>"`) or ask whether one is on;
 //! 3. plugin crates depend only on `duolo-plugin-api` and `duolo-core`;
 //! 4. the UI of built-in plugins (`app/src/plugins/`) imports only the public UI modules ([`PUBLIC_UI`]) and a few
@@ -84,6 +85,9 @@ fn kernel_line(line: &str, ids: &[String]) -> Vec<(&'static str, String)> {
     let mut found = Vec::new();
     if let Some(target) = line.trim().strip_prefix("#[path = \"").and_then(|t| t.split("plugins/").nth(1)) {
         found.push(("path-into-plugins", target.trim_end_matches("\"]").to_string()));
+    }
+    if let Some(target) = line.split_once("include_str!(").and_then(|(_, t)| t.split("plugins/").nth(1)) {
+        found.push(("path-into-plugins", target.split('"').next().unwrap_or_default().to_string()));
     }
     for (i, _) in line.match_indices("\"duolo.") {
         let id: String =
@@ -174,10 +178,6 @@ fn violations() -> BTreeMap<String, usize> {
         files(&krate.join("src"), &[".rs"], &mut sources);
         for file in sources {
             let rel = relative(&file);
-            // The list of built-in manifests is how the host finds them: that is its job.
-            if rel == "crates/duolo-plugin-host/src/registry.rs" {
-                continue;
-            }
             let text = read(&file);
             let code = without_tests(&text);
             for line in code.lines() {
@@ -314,6 +314,7 @@ fn the_checks_see_violations() {
     let ids = vec!["duolo.review".to_string()];
     let rules = |line: &str| kernel_line(line, &ids).into_iter().map(|(rule, _)| rule).collect::<Vec<_>>();
     assert_eq!(rules("#[path = \"../../../plugins/duolo.x/x.rs\"]"), ["path-into-plugins"]);
+    assert_eq!(rules("    include_str!(\"../../../plugins/duolo.x/duolo-plugin.toml\"),"), ["path-into-plugins"]);
     assert_eq!(rules("    self.require_bundled_plugin(\"duolo.review\")?;"), ["names-plugin", "asks-if-plugin-on"]);
     assert_eq!(rules("    if engine.bundled_enabled(id) {"), ["asks-if-plugin-on"]);
     assert!(rules("    pub fn bundled_enabled(&self, id: &str) -> bool {").is_empty(), "defining it is fine");

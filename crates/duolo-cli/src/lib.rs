@@ -568,6 +568,13 @@ fn review_and_print(engine: &mut Engine, id: TaskId, reason: Option<String>) -> 
     Ok(())
 }
 
+/// Duolo's built-in plugins (`duolo-builtins`), checked once.
+pub(crate) fn builtins() -> &'static duolo_plugin_host::Builtins {
+    static BUILTINS: std::sync::LazyLock<duolo_plugin_host::Builtins> =
+        std::sync::LazyLock::new(|| duolo_plugin_host::Builtins::new(duolo_builtins::manifests()));
+    &BUILTINS
+}
+
 /// CLI and TUI processes resolve native contributions from the same registry as the desktop host.
 fn engine_with_plugins(paths: Paths) -> Result<Engine> {
     let mut engine = Engine::open(paths.clone())?;
@@ -590,7 +597,7 @@ fn engine_with_plugins(paths: Paths) -> Result<Engine> {
 
 /// Ids of the built-in plugins that are on, as the desktop app knows them (`plugins::enabled_builtins`).
 fn enabled_builtins(paths: &Paths) -> std::collections::HashSet<String> {
-    let registry = duolo_plugin_host::Registry::load(paths);
+    let registry = duolo_plugin_host::Registry::load(paths, crate::builtins());
     let builtin = registry.active().filter(|p| p.origin == duolo_plugin_host::Origin::Builtin);
     builtin.map(|p| p.id()).collect()
 }

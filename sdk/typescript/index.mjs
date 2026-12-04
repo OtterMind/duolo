@@ -9,9 +9,11 @@ export function definePlugin(plugin) {
   const commands = new Map(), events = new Map(), hooks = new Map(), schedules = new Map();
   const send = (message) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\n");
   let context;
+  let closed = false;
   let eventBatch = Promise.resolve();
 
   function call(method, params = {}) {
+    if (closed) return Promise.reject(new Error("hostClosed"));
     const id = randomUUID();
     return new Promise((resolve, reject) => {
       pending.set(id, { resolve, reject });
@@ -113,6 +115,7 @@ export function definePlugin(plugin) {
     }
   });
   lines.on("close", () => {
+    closed = true;
     for (const waiter of pending.values()) waiter.reject(new Error("hostClosed"));
     pending.clear();
   });

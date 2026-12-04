@@ -240,7 +240,8 @@ fn confirm() -> Result<bool> {
 
 /// Prints the last lines of a plugin's log, and with `follow` keeps printing new ones until Ctrl-C.
 fn logs(paths: &Paths, id: &str, follow: bool) -> Result<()> {
-    let log = PluginLog::new(&paths.plugin_data().join(id));
+    let log =
+        PluginLog::for_id(&paths.plugin_data(), id).ok_or_else(|| Plain(tf("pluginCheck.idFormat", &[("id", &id)])))?;
     let lines = log.tail(200);
     if lines.is_empty() && !follow {
         println!("{}", tf("plugin.logsEmpty", &[("id", &id)]));

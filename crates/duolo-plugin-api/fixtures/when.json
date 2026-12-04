@@ -1,6 +1,7 @@
 {
   "eval": [
     { "expr": "true", "context": {}, "result": true },
+    { "expr": "false\u0085|| true", "context": {}, "result": true },
     { "expr": "!task.inPlace", "context": { "task.inPlace": false }, "result": true },
     { "expr": "!task.inPlace", "context": { "task.inPlace": true }, "result": false },
     { "expr": "task.inPlace", "context": {}, "result": false },
@@ -30,6 +31,9 @@
   ],
   "errors": [
     { "expr": "", "at": 0 },
+    { "expr": "constructor", "at": 0 },
+    { "expr": "task.inPlace || toString", "at": 16 },
+    { "expr": "true\ufeff", "at": 4 },
     { "expr": "task.nope", "at": 0 },
     { "expr": "task.inPlace &&", "at": 15 },
     { "expr": "(task.inPlace", "at": 13 },

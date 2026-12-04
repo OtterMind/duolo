@@ -235,7 +235,9 @@ data class PhoneTheme(val light: Map<String, String> = emptyMap(), val dark: Map
 
         /** `#rrggbb` → `0xRRGGBB`; anything else is null. */
         fun rgb(hex: String): Long? =
-            if (hex.length == 7 && hex[0] == '#' && hex.drop(1).all { it.isDigit() || it.lowercaseChar() in 'a'..'f' }) hex.drop(1).toLong(16) else null
+            if (hex.length == 7 && hex.startsWith('#') && hex.drop(1).all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' })
+                hex.drop(1).toLong(16)
+            else null
     }
 }
 

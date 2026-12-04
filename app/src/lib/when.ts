@@ -58,7 +58,7 @@ type Token =
 
 const isDigit = (c: string) => c >= "0" && c <= "9";
 const isAlpha = (c: string) => (c >= "a" && c <= "z") || (c >= "A" && c <= "Z");
-const isSpace = (c: string) => /\s/u.test(c);
+const isSpace = (c: string) => /\p{White_Space}/u.test(c);
 
 function tokenize(chars: string[]): [number, Token][] {
   const out: [number, Token][] = [];
@@ -171,7 +171,7 @@ class Parser {
         break;
       case "ident":
         if (token.text === "true" || token.text === "false") expr = { kind: "literal", value: token.text === "true" };
-        else if (token.text in FIELDS) expr = { kind: "field", name: token.text as WhenField };
+        else if (Object.prototype.hasOwnProperty.call(FIELDS, token.text)) expr = { kind: "field", name: token.text as WhenField };
         else return this.fail(`unknown field ${token.text}`);
         break;
       default:

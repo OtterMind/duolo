@@ -6,7 +6,7 @@ import Testing
 struct ThemeTests {
     @Test func readsOnlyHexColors() {
         #expect(PhoneTheme.rgb("#07c160") == 0x07C160 && PhoneTheme.rgb("#FFFFFF") == 0xFFFFFF)
-        for bad in ["07c160", "#07c16", "#07c1600", "#07c16g", "#+7c160", "red", ""] { #expect(PhoneTheme.rgb(bad) == nil, "\(bad)") }
+        for bad in ["07c160", "#07c16", "#07c1600", "#07c16g", "#+7c160", "#１２３４５６", "#١٢٣٤٥٦", "red", ""] { #expect(PhoneTheme.rgb(bad) == nil, "\(bad)") }
     }
 
     @Test func picksTheSetForTheAppearance() {

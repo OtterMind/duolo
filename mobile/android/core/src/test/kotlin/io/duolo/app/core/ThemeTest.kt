@@ -12,7 +12,7 @@ class ThemeTest {
     fun readsOnlyHexColors() {
         assertEquals(0x07C160L, PhoneTheme.rgb("#07c160"))
         assertEquals(0xFFFFFFL, PhoneTheme.rgb("#FFFFFF"))
-        for (bad in listOf("07c160", "#07c16", "#07c1600", "#07c16g", "#+7c160", "red", "")) assertNull(bad, PhoneTheme.rgb(bad))
+        for (bad in listOf("07c160", "#07c16", "#07c1600", "#07c16g", "#+7c160", "#１２３４５６", "#١٢٣٤٥٦", "red", "")) assertNull(bad, PhoneTheme.rgb(bad))
     }
 
     @Test

@@ -26,6 +26,11 @@ impl PluginLog {
         Self { dir: data.join("logs"), write: Mutex::new(()) }
     }
 
+    /// Resolve a log requested by id, including logs left by a removed plugin.
+    pub fn for_id(data_root: &Path, id: &str) -> Option<Self> {
+        duolo_plugin_api::manifest::valid_plugin_id(id).then(|| Self::new(&data_root.join(id)))
+    }
+
     pub fn dir(&self) -> &Path {
         &self.dir
     }
@@ -115,6 +120,15 @@ mod tests {
         assert_eq!(log.tail(2), ["09:30:00 warn two lines", "09:31:00 error three"]);
         assert_eq!(log.tail(10).len(), 3);
         assert_eq!(log.tail(10)[0], "10:00:00 info one");
+    }
+
+    #[test]
+    fn log_lookup_accepts_only_a_plugin_id_and_needs_no_manifest() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(PluginLog::for_id(dir.path(), "acme.removed").unwrap().dir(), dir.path().join("acme.removed/logs"));
+        for id in ["", "not a plugin", "vendor/plugin", "a.b/c"] {
+            assert!(PluginLog::for_id(dir.path(), id).is_none());
+        }
     }
 
     #[test]

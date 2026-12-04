@@ -596,7 +596,7 @@ impl Host {
 
     /// The last `n` lines of a plugin's log.
     pub fn log_tail(&self, id: &str, n: usize) -> Vec<String> {
-        PluginLog::new(&self.inner.paths.plugin_data().join(id)).tail(n)
+        PluginLog::for_id(&self.inner.paths.plugin_data(), id).map_or_else(Vec::new, |log| log.tail(n))
     }
 
     fn log(&self, id: &str, level: &str, message: &str) {

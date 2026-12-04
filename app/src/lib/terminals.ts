@@ -73,8 +73,8 @@ interface Entry {
   el: HTMLDivElement;
   /** xterm 要在元素挂到页面上之后才能初始化渲染（需要测量字符尺寸）。 */
   opened: boolean;
-  /** 已订阅的进程编号。Agent 重新启动后编号会变，要重新订阅。 */
-  attachedSession: number | null;
+  /** Only the current attachment may write into this terminal. */
+  attachment: { session: number } | null;
   /** 只在显示时有：WebView 能同时用的 WebGL 有限（WebKit 大约 16 个），切走的终端要让出来（见 [`mount`]）。 */
   webgl: WebglAddon | null;
   /** 切走时停在最新的输出上：挂回来时照样停在最新（见 [`mount`]）。 */
@@ -319,7 +319,7 @@ function create(ref: AgentRef): Entry {
     }
     return true;
   });
-  const entry: Entry = { term, fit, el, input: { key: "", decorations: [] }, block, opened: false, attachedSession: null, webgl: null, follow: true, blockListeners: new Set(), shift: 0, hint: null, sent: [] };
+  const entry: Entry = { term, fit, el, input: { key: "", decorations: [] }, block, opened: false, attachment: null, webgl: null, follow: true, blockListeners: new Set(), shift: 0, hint: null, sent: [] };
   term.onData((data) => {
     entry.sent.push({ data, at: performance.now() });
     if (entry.sent.length > 8) entry.sent.shift();
@@ -388,16 +388,20 @@ export function terminalFor(ref: AgentRef): Entry {
   return entry;
 }
 
-/** 订阅 `session` 号进程的输出；已订阅时什么也不做。 */
+/** Subscribe once per session and discard late messages from an earlier channel. */
 export async function attach(ref: AgentRef, session: number) {
   const entry = terminalFor(ref);
-  if (entry.attachedSession === session) return;
-  entry.attachedSession = session;
+  if (entry.attachment?.session === session) return;
+  const attachment = { session };
+  entry.attachment = attachment;
   entry.term.reset();
   try {
-    await api.attach(ref, (bytes) => entry.term.write(bytes));
+    await api.attach(ref, session, (bytes) => {
+      if (entry.attachment === attachment) entry.term.write(bytes);
+    });
   } catch (err) {
-    entry.attachedSession = null;
+    if (entry.attachment !== attachment) return;
+    entry.attachment = null;
     throw err;
   }
 }
@@ -563,10 +567,11 @@ export function onInputBlockChange(ref: AgentRef, callback: () => void): () => v
   return () => listeners.delete(callback);
 }
 
-/** 任务关闭后释放它的终端。 */
+/** Release the terminal and invalidate its output channel when its task closes. */
 export function disposeTask(task: number) {
   for (const [key, entry] of pool) {
     if (key.startsWith(`${task}:`)) {
+      entry.attachment = null;
       entry.term.dispose();
       pool.delete(key);
     }

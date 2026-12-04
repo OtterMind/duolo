@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use duolo_core::store::{load_json, save_json};
+use duolo_core::store::{load_json, save_bytes};
 use duolo_plugin_api::protocol::STORAGE_LIMIT_BYTES;
 use serde_json::Value;
 
@@ -62,11 +62,11 @@ impl Storage {
         } else {
             all.insert(key.to_string(), value);
         }
-        let size = serde_json::to_vec(&all).map(|v| v.len()).unwrap_or(usize::MAX);
-        if size > self.limit {
+        let bytes = serde_json::to_vec(&all).map_err(|err| StorageError::Io(err.to_string()))?;
+        if bytes.len() > self.limit {
             return Err(StorageError::TooLarge);
         }
-        save_json(&self.file, &all).map_err(|e| StorageError::Io(format!("{e:#}")))
+        save_bytes(&self.file, &bytes).map_err(|e| StorageError::Io(format!("{e:#}")))
     }
 
     pub fn delete(&self, key: &str) -> Result<(), StorageError> {
@@ -103,6 +103,43 @@ mod tests {
         // Replacing a value with a smaller one is always fine.
         storage.set("a", json!("z")).unwrap();
         storage.set("b", json!("y".repeat(60))).unwrap();
+    }
+
+    #[test]
+    fn quota_counts_the_bytes_actually_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let value = json!([1, 2, 3]);
+        let limit = serde_json::to_vec(&json!({"list": value})).unwrap().len();
+        let store = Storage::with_limit(dir.path().to_owned(), limit);
+        store.set("list", value.clone()).unwrap();
+        assert!(std::fs::metadata(&store.file).unwrap().len() <= limit as u64);
+        assert_eq!(store.set("list", json!([1, 2, 3, 4])), Err(StorageError::TooLarge));
+        assert_eq!(store.get("list"), value);
+    }
+
+    #[test]
+    fn updating_a_legacy_pretty_printed_store_preserves_existing_values() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Storage::new(dir.path().to_owned());
+        duolo_core::store::save_json(&store.file, &json!({"legacy": {"enabled": true}})).unwrap();
+        store.set("new", json!(2)).unwrap();
+        assert_eq!(store.get("legacy"), json!({"enabled": true}));
+        assert_eq!(store.get("new"), json!(2));
+    }
+
+    #[test]
+    fn concurrent_updates_preserve_independent_keys() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Storage::new(dir.path().to_owned());
+        std::thread::scope(|scope| {
+            for i in 0..8 {
+                let store = &store;
+                scope.spawn(move || store.set(&i.to_string(), json!(i)).unwrap());
+            }
+        });
+        for i in 0..8 {
+            assert_eq!(store.get(&i.to_string()), json!(i));
+        }
     }
 
     #[test]

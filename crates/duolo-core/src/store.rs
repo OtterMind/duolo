@@ -8,6 +8,7 @@
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -201,21 +202,29 @@ pub fn load_json<T: DeserializeOwned + Default>(path: &Path) -> Result<T> {
     }
 }
 
-/// 原子地写入 JSON 文件。
+/// Atomically publish a formatted JSON document.
 pub fn save_json<T: Serialize>(path: &Path, value: &T) -> Result<()> {
+    save_bytes(path, &serde_json::to_vec_pretty(value)?)
+}
+
+/// Publish a complete file, including when multiple threads write to the same path.
+pub fn save_bytes(path: &Path, bytes: &[u8]) -> Result<()> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    // 临时文件名带上进程号，两个进程同时写也不会写到同一个临时文件里。
-    let mut tmp = path.file_name().unwrap_or_default().to_os_string();
-    tmp.push(format!(".{}.tmp", std::process::id()));
-    let tmp = path.with_file_name(tmp);
-    let bytes = serde_json::to_vec_pretty(value)?;
-    let written = File::create(&tmp).and_then(|mut file| {
-        file.write_all(&bytes)?;
-        // 先落盘再改名：否则断电后可能留下一个空文件。
-        file.sync_all()
-    });
+    let (tmp, mut file) = loop {
+        let mut name = path.file_name().unwrap_or_default().to_os_string();
+        name.push(format!(".{}.{}.tmp", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+        let tmp = path.with_file_name(name);
+        match File::create_new(&tmp) {
+            Ok(file) => break (tmp, file),
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(err) => return Err(err).with_context(|| format!("cannot create {}", tmp.display())),
+        }
+    };
+    let written = file.write_all(bytes).and_then(|()| file.sync_all());
+    drop(file);
     if let Err(err) = written.and_then(|()| replace(&tmp, path)) {
         let _ = std::fs::remove_file(&tmp);
         return Err(err).with_context(|| format!("cannot save {}", path.display()));
@@ -318,6 +327,25 @@ mod tests {
         File::options().write(true).open(&old).unwrap().set_modified(hour_ago).unwrap();
         store.load().unwrap();
         assert!(!old.exists() && fresh.exists());
+    }
+
+    #[test]
+    fn simultaneous_snapshot_writers_each_publish_a_complete_document() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("snapshot.json");
+        let start = std::sync::Barrier::new(8);
+        std::thread::scope(|scope| {
+            for id in 0..8 {
+                let (path, start) = (&path, &start);
+                scope.spawn(move || {
+                    start.wait();
+                    save_json(path, &vec![id; 4096]).unwrap();
+                });
+            }
+        });
+        let snapshot: Vec<u8> = load_json(&path).unwrap();
+        assert_eq!(snapshot.len(), 4096);
+        assert!(snapshot.iter().all(|&id| id == snapshot[0]));
     }
 
     #[test]

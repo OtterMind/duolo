@@ -31,6 +31,4 @@ duolo-plugin-api.workspace = true
 duolo-plugin-host.workspace = true
 duolo-tui.workspace = true
 serde_json.workspace = true
-
-[dev-dependencies]
 tempfile.workspace = true

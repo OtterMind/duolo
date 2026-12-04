@@ -14,6 +14,7 @@ let appearance: Appearance | null = null;
 let preview: ThemeView | null = null;
 let appliedVars: Record<string, string> = {};
 let appearanceRequest = 0;
+let savedSettingsVersion = 0;
 const listeners = new Set<() => void>();
 const media = window.matchMedia("(prefers-color-scheme: dark)");
 
@@ -42,14 +43,16 @@ function apply() {
 }
 
 /** Loads the themes and applies the chosen one. Call before the first render so the app doesn't flash. */
-export async function loadAppearance() {
+export async function loadAppearance(): Promise<void> {
   const request = ++appearanceRequest;
+  const version = savedSettingsVersion;
   const next = await api.appearance();
-  if (request === appearanceRequest) {
-    appearance = next;
-    if (preview) preview = next.themes.find((t) => t.id === preview?.id) ?? null;
-    apply();
-  }
+  if (request !== appearanceRequest) return;
+  // A plugin change can overlap a settings write. Read both together after the write.
+  if (version !== savedSettingsVersion) return loadAppearance();
+  appearance = next;
+  if (preview) preview = next.themes.find((t) => t.id === preview?.id) ?? null;
+  apply();
 }
 media.addEventListener("change", () => appearance?.theme === AUTO && apply());
 
@@ -68,6 +71,7 @@ export function endPreview() {
 /** Saves a choice and shows it. */
 export async function saveAppearance(theme: string, themeLight: string, themeDark: string) {
   await api.setAppearance(theme, themeLight, themeDark);
+  ++savedSettingsVersion;
   if (appearance) appearance = { ...appearance, theme, themeLight, themeDark };
   preview = null;
   apply();
@@ -76,6 +80,7 @@ export async function saveAppearance(theme: string, themeLight: string, themeDar
 /** Saves the volume (0–100) and mute switch of plugin sounds. */
 export async function saveSound(volume: number, muted: boolean) {
   await api.setSound(volume, muted);
+  ++savedSettingsVersion;
   if (appearance) appearance = { ...appearance, soundVolume: volume, soundMuted: muted };
 }
 

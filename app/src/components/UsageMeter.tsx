@@ -7,12 +7,12 @@ import { useI18n } from "../i18n";
 import { api, type ProviderUsage, type AccountUsage, type AgentAccount, type UsageWindow } from "../lib/api";
 import { pluginName } from "../lib/plugins";
 import { requestSetup } from "../lib/setup";
-import { accountName, ago, clock, day, duration, extraText, resetCaption, shortName, windowName } from "../lib/usage";
+import { accountName, ago, clock, day, duration, extraText, resetCaption, shortName, summaryWindows, windowName } from "../lib/usage";
+import { pollAccountUsage } from "../lib/usagePolling";
 import { AgentIcon } from "./AgentIcon";
 
 /** 多久问一次后端（后端按账号缓存，过几分钟才真的重新查）。 */
 const POLL_MS = 60_000;
-const PENDING_POLL_MS = 500;
 
 /** 换了账号：左下角马上重新查，不等下一次轮询。 */
 const ACCOUNTS_CHANGED = "duolo:accounts-changed";
@@ -68,40 +68,22 @@ export function UsageMeter({ task, onManage }: { task: number | null; onManage()
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
 
-  const request = useRef(0);
-  const timer = useRef<number>();
-
-  const load = useCallback(
-    async (force = false) => {
-      if (task === null) return;
-      const version = ++request.current;
-      window.clearTimeout(timer.current);
-      let data: AccountUsage | null = null;
-      try {
-        data = await api.accountUsage(task, force);
-      } catch {
-        // Retry IPC failures at the ordinary polling interval.
-      }
-      if (version !== request.current) return;
-      setUsage(data ? { task, data } : null);
-      const pending = data && data.checkedAt === null && !data.problem;
-      timer.current = window.setTimeout(() => void load(), pending ? PENDING_POLL_MS : POLL_MS);
-    },
-    [task],
-  );
+  const polling = useRef<ReturnType<typeof pollAccountUsage> | null>(null);
 
   useEffect(() => {
-    void load();
-    const reload = () => void load();
+    if (task === null) return;
+    const current = pollAccountUsage(task, (data) => setUsage(data ? { task, data } : null));
+    polling.current = current;
+    const reload = () => void current.refresh();
     window.addEventListener("focus", reload);
     window.addEventListener(ACCOUNTS_CHANGED, reload);
     return () => {
-      ++request.current;
-      window.clearTimeout(timer.current);
+      current.stop();
+      polling.current = null;
       window.removeEventListener("focus", reload);
       window.removeEventListener(ACCOUNTS_CHANGED, reload);
     };
-  }, [load]);
+  }, [task]);
 
   useEffect(() => setOpen(false), [task]);
 
@@ -124,8 +106,7 @@ export function UsageMeter({ task, onManage }: { task: number | null; onManage()
             <span className="usage-pct">{data.problem ? "–" : t("usage.checking")}</span>
           </span>
         ) : (
-          data.windows
-            .filter((w) => !w.model)
+          summaryWindows(data.windows)
             .map((w) => (
               <span key={w.minutes} className={`usage-row usage-${w.level}`}>
                 <span className="usage-label">{shortName(t, w)}</span>
@@ -139,7 +120,7 @@ export function UsageMeter({ task, onManage }: { task: number | null; onManage()
         <UsagePanel
           anchor={button.current}
           usage={data}
-          onRefresh={() => load(true)}
+          onRefresh={() => polling.current?.refresh(true) ?? Promise.resolve()}
           onManage={() => {
             setOpen(false);
             onManage();
@@ -351,8 +332,7 @@ function UsagePanel({
                 </div>
                 <div className="meta usage-other-windows">
                   {o.windows.length > 0
-                    ? o.windows
-                        .filter((w) => !w.model)
+                    ? summaryWindows(o.windows)
                         .map((w) => `${shortName(t, w)} ${Math.round(w.percent)}%`)
                         .join(" · ")
                     : o.problem === "signedOut"

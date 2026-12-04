@@ -100,7 +100,9 @@ export function accountName(t: Translate, usage: Pick<AccountUsage, "email" | "s
   );
 }
 
-/** 最紧的那个窗口（用得最多的），左下角只显示它时用。 */
-export function tightest(windows: UsageWindow[]) {
-  return windows.reduce<UsageWindow | null>((best, w) => (!best || w.percent > best.percent ? w : best), null);
+/** Prefer account-wide limits. When only model limits exist, show the most used one in the summary. */
+export function summaryWindows(windows: UsageWindow[]) {
+  const account = windows.filter((w) => !w.model);
+  if (account.length || !windows.length) return account;
+  return [windows.reduce((best, w) => w.percent > best.percent ? w : best)];
 }

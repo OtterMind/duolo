@@ -40,8 +40,7 @@ pub(crate) fn run(paths: &Paths, cwd: &Path, cmd: ThemeCmd) -> Result<()> {
     Ok(())
 }
 
-/// Writes the plugin folder for the theme in `file` under `plugins`, copies a license next to it, and checks
-/// the result. A plugin that does not pass is removed again, so nothing broken is left installed.
+/// Stage and validate the whole theme before publishing it to the plugin registry.
 fn install(plugins: &Path, file: &Path, name: Option<&str>) -> Result<(PathBuf, Checked)> {
     let text = std::fs::read_to_string(file)
         .map_err(|e| Plain(tf("theme.importUnreadable", &[("path", &file.display()), ("detail", &e)])))?;
@@ -51,22 +50,28 @@ fn install(plugins: &Path, file: &Path, name: Option<&str>) -> Result<(PathBuf, 
         ImportError::Missing(key) => Plain(tf("theme.importMissing", &[("key", &key)])),
     })?;
     let dir = plugins.join(&imported.id);
-    if dir.exists() {
-        return Err(Plain(tf("theme.importExists", &[("dir", &dir.display())])).into());
-    }
-    std::fs::create_dir_all(&dir)?;
-    std::fs::write(dir.join(MANIFEST_FILE), &imported.text)?;
+    std::fs::create_dir_all(plugins)?;
+    let staging = tempfile::tempdir_in(plugins)?;
+    let staged = staging.path().join(&imported.id);
+    std::fs::create_dir(&staged)?;
+    std::fs::write(staged.join(MANIFEST_FILE), &imported.text)?;
     if let Some(license) = license_near(file) {
-        let _ = std::fs::copy(&license, dir.join(license.file_name().unwrap_or_default()));
+        std::fs::copy(&license, staged.join(license.file_name().unwrap_or_default()))?;
     }
-    let checked = check(&dir, true);
+    let checked = check(&staged, true);
     if !checked.ok() {
         for problem in &checked.problems {
             eprintln!("{}", line(problem));
         }
-        let _ = std::fs::remove_dir_all(&dir);
         return Err(Plain(t("plugin.checkFailed")).into());
     }
+    let _lock = duolo_core::store::Store::new(plugins.join(".theme-import")).lock()?;
+    match std::fs::symlink_metadata(&dir) {
+        Ok(_) => return Err(Plain(tf("theme.importExists", &[("dir", &dir.display())])).into()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.into()),
+    }
+    std::fs::rename(staged, &dir)?;
     Ok((dir, checked))
 }
 
@@ -114,6 +119,28 @@ mod tests {
         let again = install(&plugins, &file, None).unwrap_err();
         assert!(again.downcast_ref::<Plain>().is_some());
         assert!(install(&plugins, &file, Some("Harbor 2")).is_ok(), "another name is another plugin");
+    }
+
+    #[test]
+    fn simultaneous_imports_publish_only_one_copy() {
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("theme.json");
+        std::fs::write(&file, THEME).unwrap();
+        let plugins = root.path().join("plugins");
+        let start = std::sync::Barrier::new(8);
+        let successes = std::thread::scope(|scope| {
+            let jobs: Vec<_> = (0..8)
+                .map(|_| {
+                    scope.spawn(|| {
+                        start.wait();
+                        install(&plugins, &file, None).is_ok()
+                    })
+                })
+                .collect();
+            jobs.into_iter().map(|job| usize::from(job.join().unwrap())).sum::<usize>()
+        });
+        assert_eq!(successes, 1);
+        assert!(check(&plugins.join("imported.harbor-night"), true).ok());
     }
 
     #[test]

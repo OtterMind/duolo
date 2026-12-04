@@ -1015,11 +1015,11 @@ export const api = {
   voiceFinish: () => invoke<VoiceResult>("voice_finish"),
   quit: () => invoke<void>("quit"),
 
-  /** 订阅 Agent 输出：先收到已有输出的重放，之后是实时输出。 */
-  attach(r: AgentRef, onData: (bytes: Uint8Array) => void) {
+  /** Receive the specified session's history followed by its live output. */
+  attach(r: AgentRef, session: number, onData: (bytes: Uint8Array) => void) {
     const channel = new Channel<ArrayBuffer | number[]>();
     channel.onmessage = (data) => onData(data instanceof ArrayBuffer ? new Uint8Array(data) : Uint8Array.from(data));
-    return invoke<void>("attach", { ...r, onData: channel });
+    return invoke<void>("attach", { ...r, session, onData: channel });
   },
 
   /**

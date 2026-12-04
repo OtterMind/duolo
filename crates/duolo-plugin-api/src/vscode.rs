@@ -184,7 +184,7 @@ fn slug(name: &str) -> String {
 /// Removes `//` and `/* */` comments outside strings, and commas right before `}` or `]`. Comments go first,
 /// so a comma followed by a comment and then `}` is still a trailing comma.
 pub fn strip_jsonc(text: &str) -> String {
-    let no_comments = pass(text, true, false);
+    let no_comments = pass(text.strip_prefix('\u{feff}').unwrap_or(text), true, false);
     pass(&no_comments, false, true)
 }
 
@@ -214,7 +214,7 @@ fn pass(text: &str, comments: bool, commas: bool) -> String {
                 i += 1;
             }
             ('/', Some('/')) if comments => {
-                while i < chars.len() && chars[i] != '\n' {
+                while i < chars.len() && !matches!(chars[i], '\n' | '\r') {
                     i += 1;
                 }
             }
@@ -222,6 +222,12 @@ fn pass(text: &str, comments: bool, commas: bool) -> String {
                 i += 2;
                 while i < chars.len() && !(chars[i] == '*' && chars.get(i + 1) == Some(&'/')) {
                     i += 1;
+                }
+                if i == chars.len() {
+                    // Keep an invalid token so the JSON parser reports an unfinished comment.
+                    out.push('/');
+                } else {
+                    out.push(' ');
                 }
                 i += 2;
             }
@@ -321,6 +327,19 @@ mod tests {
         assert_eq!(value["a"], "// keep /* this */");
         assert_eq!(value["b"], serde_json::json!([1, 2]));
         assert_eq!(value["c"], "q\"//");
+    }
+
+    #[test]
+    fn imports_bom_and_carriage_return_comments() {
+        let input = format!("\u{feff}// Theme metadata\r{}", HARBOR.replace('\n', "\r"));
+        assert_eq!(import(&input, None, "theme.json").unwrap().id, "imported.harbor-night");
+    }
+
+    #[test]
+    fn comments_do_not_join_json_tokens_or_hide_unfinished_input() {
+        for invalid in [format!("{HARBOR} /* unfinished"), HARBOR.replace("[]", "[1/* between */2]")] {
+            assert!(matches!(import(&invalid, None, "theme.json"), Err(ImportError::Invalid(_))));
+        }
     }
 
     #[test]

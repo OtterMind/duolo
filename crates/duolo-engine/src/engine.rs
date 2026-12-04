@@ -1340,6 +1340,15 @@ impl Engine {
         Ok(())
     }
 
+    /// A delayed request for an old process must not replace the new process's output sink.
+    /// Older desktop clients omit the session number and subscribe to the current process.
+    pub fn attach_session(&self, key: AgentKey, session: Option<u64>, sink: OutputSink) -> Result<()> {
+        if session.is_some() && self.session_id(key) != session {
+            return Ok(());
+        }
+        self.attach(key, sink)
+    }
+
     /// 把按键或文字原样写给 Agent。
     pub fn write(&mut self, key: AgentKey, bytes: &[u8]) -> Result<()> {
         self.sessions.get_mut(&key).ok_or(UserError::AgentNotRunning)?.write(bytes)
@@ -1900,6 +1909,17 @@ pub(crate) mod tests {
         assert!(home.join("events/1.jsonl").exists());
         let project = engine.add_project(&dir.path().join("shop")).unwrap();
         assert_eq!(engine.create_task(&project, "Next").unwrap(), TaskId(id.0 + 1));
+    }
+
+    #[test]
+    fn a_stale_terminal_subscription_cannot_replace_the_current_sink() {
+        let (_dir, mut engine, project) = engine_with_repo();
+        let id = engine.create_task(&project, "Stream task output").unwrap();
+        let key = engine.state().task(id).unwrap().key(0);
+        engine.start_agent(key).unwrap();
+        let session = engine.session_id(key).unwrap();
+        engine.attach_session(key, Some(session), Box::new(|_| {})).unwrap();
+        engine.attach_session(key, Some(session - 1), Box::new(|_| panic!("replayed a stale session"))).unwrap();
     }
 
     #[test]

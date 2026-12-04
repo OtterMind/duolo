@@ -849,13 +849,19 @@ pub fn decide_finding(state: State<'_, AppState>, task: u64, item: u32, decision
     Ok(state.engine().decide_finding(TaskId(task), item, decision)?)
 }
 
-/// 订阅 Agent 的原始输出：先重放已有输出，之后实时推送。
+/// Subscribe to the requested process and replay its output before streaming new bytes.
 #[tauri::command]
-pub fn attach(state: State<'_, AppState>, task: u64, agent: u32, on_data: Channel<InvokeResponseBody>) -> Res<()> {
+pub fn attach(
+    state: State<'_, AppState>,
+    task: u64,
+    agent: u32,
+    session: Option<u64>,
+    on_data: Channel<InvokeResponseBody>,
+) -> Res<()> {
     let sink = Box::new(move |bytes: &[u8]| {
         let _ = on_data.send(InvokeResponseBody::Raw(bytes.to_vec()));
     });
-    Ok(state.engine().attach(key(task, agent), sink)?)
+    Ok(state.engine().attach_session(key(task, agent), session, sink)?)
 }
 
 #[tauri::command]

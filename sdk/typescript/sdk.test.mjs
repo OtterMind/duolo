@@ -4,10 +4,20 @@ import { createInterface } from "node:readline";
 import test from "node:test";
 import messages from "./errors.mjs";
 
-test("callbacks can await host replies while events stay in order", { timeout: 5000 }, async t => {
+function peer(t, plugin) {
   const sdk = new URL("./index.mjs", import.meta.url).href;
-  const program = `import {definePlugin} from ${JSON.stringify(sdk)};
-    definePlugin({activate(api) {
+  const program = `import { definePlugin } from ${JSON.stringify(sdk)}; definePlugin(${plugin});`;
+  const child = spawn(process.execPath, ["--input-type=module", "--eval", program], { stdio: ["pipe", "pipe", "inherit"] });
+  t.after(() => child.kill());
+  const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+  const next = async () => JSON.parse((await lines.next()).value);
+  const send = msg => child.stdin.write(JSON.stringify({ jsonrpc: "2.0", ...msg }) + "\n");
+
+  return { next, send, child };
+}
+
+test("callbacks can await host replies while events stay in order", { timeout: 5000 }, async t => {
+  const { next, send, child } = peer(t, `{activate(api) {
       api.events.on("status", async e => {
         if (e.seq === 1) await api.storage.get("previous");
         api.log("info", String(e.seq));
@@ -16,13 +26,7 @@ test("callbacks can await host replies while events stay in order", { timeout: 5
         try { await api.notify({ title: "Test", body: "" }); }
         catch (err) { api.log("warn", err.message); }
       });
-    }});`;
-  const child = spawn(process.execPath, ["--input-type=module", "--eval", program], { stdio: ["pipe", "pipe", "inherit"] });
-  t.after(() => child.kill());
-  const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
-  const next = async () => JSON.parse((await lines.next()).value);
-  const send = msg => child.stdin.write(JSON.stringify({ jsonrpc: "2.0", ...msg }) + "\n");
-
+    }}`);
   send({ id: 1, method: "initialize", params: { api: [1, 0], locale: "en" } });
   assert.deepEqual((await next()).result.events, ["status"]);
   for (const seq of [1, 2]) send({ method: "event", params: { events: [{ type: "status", seq }] } });
@@ -42,4 +46,45 @@ test("callbacks can await host replies while events stay in order", { timeout: 5
   send({ id: 3, method: "shutdown" });
   assert.equal((await next()).id, 3);
   child.stdin.end();
+});
+
+test("hooks preserve an unchanged payload and return an edited one", { timeout: 5000 }, async t => {
+  const { send, next } = peer(t, `{ activate(api) {
+    api.hooks.on("task.create.before", p => ({ ...p, prompt: p.prompt.trim() }));
+  } }`);
+  send({ id: 1, method: "initialize", params: { api: [1, 0], locale: "en" } });
+  assert.deepEqual((await next()).result.hooks, ["task.create.before"]);
+  const payload = { prompt: "  hello  ", project: "sample" };
+  for (const [hook, expected] of [["agent.prompt.before", payload], ["task.create.before", { ...payload, prompt: "hello" }]]) {
+    send({ id: 2, method: "hook/run", params: { hook, payload } });
+    assert.deepEqual((await next()).result, { decision: "continue", payload: expected });
+  }
+});
+
+test("unhandled commands return an error and later commands still work", { timeout: 5000 }, async t => {
+  const { send, next } = peer(t, `{ activate(api) { api.commands.register("echo", p => p.args); } }`);
+  send({ id: 1, method: "initialize", params: { api: [1, 0], locale: "en" } });
+  assert.deepEqual((await next()).result.commands, ["echo"]);
+  send({ id: 2, method: "command/run", params: { command: "unknown" } });
+  assert.equal((await next()).error.code, -32000);
+  send({ id: 3, method: "command/run", params: { command: "echo", args: ["hello"] } });
+  assert.deepEqual(await next(), { jsonrpc: "2.0", id: 3, result: ["hello"] });
+});
+
+test("calls already pending and calls started after EOF both reject", { timeout: 5000 }, async t => {
+  const { send, next, child } = peer(t, `{ activate(api) {
+    api.commands.register("check", async () => {
+      const errors = [];
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try { await api.overview(); } catch (err) { errors.push(err.message); }
+      }
+      return errors;
+    });
+  } }`);
+  send({ id: 1, method: "initialize", params: { api: [1, 0], locale: "en" } });
+  await next();
+  send({ id: 2, method: "command/run", params: { command: "check" } });
+  assert.equal((await next()).method, "overview");
+  child.stdin.end();
+  assert.deepEqual(await next(), { jsonrpc: "2.0", id: 2, result: ["hostClosed", "hostClosed"] });
 });

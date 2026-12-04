@@ -172,5 +172,44 @@
         "latest": 2
       }
     }
-  ]
+  ],
+  "theme": {
+    "comment": "The overview's theme on the phone. `hex`: which color texts are read (`rgb` is the value as 6 lowercase hex digits). `overviews`: what an overview's theme turns into, given whether the user follows the computer's theme; `colors` is null for the built-in colors.",
+    "hex": {
+      "valid": [["#07c160", "07c160"], ["#FFFFFF", "ffffff"], ["#000000", "000000"]],
+      "invalid": ["07c160", "#07c16", "#07c1600", "#07c16g", "#+7c160", "#１２３４５６", "#١٢٣٤٥٦", "red", ""]
+    },
+    "overviews": [
+      { "name": "no theme", "overview": { "rev": 1 }, "follow": true, "colors": null },
+      { "name": "null theme", "overview": { "rev": 1, "theme": null }, "follow": true, "colors": null },
+      { "name": "a number is no theme", "overview": { "rev": 1, "theme": 3 }, "follow": true, "colors": null },
+      { "name": "a string is no theme", "overview": { "rev": 1, "theme": "x" }, "follow": true, "colors": null },
+      { "name": "an array is no theme", "overview": { "rev": 1, "theme": ["#ffffff"] }, "follow": true, "colors": null },
+      { "name": "an empty theme keeps every built-in color", "overview": { "rev": 1, "theme": {} }, "follow": true, "colors": { "light": {}, "dark": {} } },
+      {
+        "name": "broken sets and values are dropped",
+        "overview": { "rev": 1, "theme": { "light": 3, "dark": { "bg": "#101010", "text": 7 } } },
+        "follow": true,
+        "colors": { "light": {}, "dark": { "bg": "#101010" } }
+      },
+      {
+        "name": "each appearance has its own set",
+        "overview": { "rev": 1, "theme": { "light": { "bg": "#ffffff", "text": "oops" }, "dark": { "bg": "#000000" } } },
+        "follow": true,
+        "colors": { "light": { "bg": "#ffffff" }, "dark": { "bg": "#000000" } }
+      },
+      {
+        "name": "the computer's theme is used only when the user follows it",
+        "overview": { "rev": 1, "theme": { "light": { "green": "#00ff00" }, "dark": { "green": "#008800" } } },
+        "follow": false,
+        "colors": null
+      },
+      {
+        "name": "following the computer's theme",
+        "overview": { "rev": 1, "theme": { "light": { "green": "#00ff00" }, "dark": { "green": "#008800" } } },
+        "follow": true,
+        "colors": { "light": { "green": "#00ff00" }, "dark": { "green": "#008800" } }
+      }
+    ]
+  }
 }

@@ -151,7 +151,7 @@ function PluginDetails({ plugin, onError }: { plugin: PluginInfo; onError(err: u
       {plugin.execution !== "data" && plugin.execution !== "" && (
         <>
           <div className="plugin-heading">{t("plugin.capabilities")}</div>
-          <CapabilityList capabilities={plugin.capabilities} />
+          <CapabilityList capabilities={plugin.capabilityInfo} />
         </>
       )}
       {plugin.crashes > 0 && <p className="plugin-errors">{t("plugin.crashes", { count: plugin.crashes })}</p>}

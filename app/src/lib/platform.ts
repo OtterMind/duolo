@@ -6,17 +6,19 @@
 //   和 Windows Terminal、VS Code 终端的习惯一样。⌘Z 不加；数字、方向键、↵ 也不加。
 // - ⌥ 换成 Alt，⇧ 换成 Shift，↵ 换成 Enter。
 
+import { convertFileSrc } from "@tauri-apps/api/core";
+
 export const isMac = navigator.userAgent.includes("Mac");
 
-const isWindows = navigator.userAgent.includes("Windows");
-
 /**
- * The URL of a file a plugin ships (served by crates/duolo-app/src/plugin_files.rs). WebView2 on Windows
- * serves custom schemes as `http://<scheme>.localhost/`; macOS and Linux use `<scheme>://localhost/`.
+ * The URL of a file a plugin ships (served by crates/duolo-app/src/plugin_files.rs). Tauri knows how each
+ * webview serves custom schemes (`http://<scheme>.localhost/` on Windows, `<scheme>://localhost/` on macOS and
+ * Linux), so the base comes from `convertFileSrc`. Only the base: it would encode the `/` between the plugin id
+ * and the file as well, and the server splits the path on it.
  */
 export function pluginFileUrl(plugin: string, file: string) {
   const path = [plugin, ...file.split("/")].map(encodeURIComponent).join("/");
-  return isWindows ? `http://duolo-plugin.localhost/${path}` : `duolo-plugin://localhost/${path}`;
+  return `${convertFileSrc("", "duolo-plugin")}${path}`;
 }
 
 /** 按住说话的键：macOS 是 Fn，Windows / Linux 是全局快捷键（见 crates/duolo-app/src/fnkey.rs）。 */

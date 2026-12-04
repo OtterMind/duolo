@@ -5,7 +5,8 @@
 import { listen } from "@tauri-apps/api/event";
 import { useSyncExternalStore } from "react";
 
-import { api, type PluginActionState, type TaskAction } from "./api";
+import { api, type PluginActionState, type Snapshot, type TaskAction } from "./api";
+import { allTasks } from "./format";
 import { toggleTaskPanel } from "./taskPanels";
 import { reduce, type ActionStatusEvent, type ActionStatuses } from "./pluginActions";
 
@@ -19,8 +20,13 @@ function changed() {
   listeners.forEach((listener) => listener());
 }
 
+/** Toolbar ids of the buttons that exist; unknown until the first read. */
+let registered: Set<string> | undefined;
+
 function dispatch(event: ActionStatusEvent) {
-  statuses = reduce(statuses, event);
+  const next = reduce(statuses, event, registered);
+  if (next === statuses) return;
+  statuses = next;
   changed();
 }
 
@@ -31,7 +37,9 @@ function load() {
     (list) => {
       if (request !== revision) return;
       actions = list;
-      dispatch({ type: "plugins", ids: list.map((a) => a.id) });
+      registered = new Set(list.map((a) => a.id));
+      dispatch({ type: "plugins", ids: [...registered] });
+      changed();
     },
     () => {},
   );
@@ -42,6 +50,12 @@ function start() {
   started = true;
   void listen("plugins-changed", load).then(load, load);
   void listen<PluginActionState>("plugin-action-state", (e) => dispatch({ type: "state", state: e.payload }));
+  // Tasks that were closed or deleted keep no button state.
+  void listen<Snapshot>("snapshot", ({ payload }) => {
+    const ids = allTasks(payload).map((t) => t.id);
+    if (payload.bot != null) ids.push(payload.bot);
+    dispatch({ type: "tasks", ids });
+  });
 }
 
 function subscribe(listener: () => void) {

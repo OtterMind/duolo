@@ -2,13 +2,18 @@ package io.duolo.app.core
 
 import kotlinx.serialization.EncodeDefault
 import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.nullable
+import kotlinx.serialization.descriptors.SerialDescriptor
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonDecoder
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.JsonTransformingSerializer
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.decodeFromJsonElement
@@ -241,12 +246,25 @@ data class PhoneTheme(val light: Map<String, String> = emptyMap(), val dark: Map
     }
 }
 
-/** Keeps only the string entries of `light` and `dark`, so a broken theme never breaks the overview. */
-object PhoneThemeSerializer : JsonTransformingSerializer<PhoneTheme>(PhoneTheme.serializer()) {
-    override fun transformDeserialize(element: JsonElement): JsonElement {
-        fun strings(set: JsonElement?) = JsonObject((set as? JsonObject).orEmpty().filterValues { it is JsonPrimitive && it.isString })
-        val theme = element as? JsonObject
-        return JsonObject(mapOf("light" to strings(theme?.get("light")), "dark" to strings(theme?.get("dark"))))
+/**
+ * Keeps only the string entries of `light` and `dark`, so a broken theme never breaks the overview. A theme that is
+ * not an object at all (`3`, `"x"`, `[]`) is no theme, as on iOS.
+ */
+object PhoneThemeSerializer : KSerializer<PhoneTheme?> {
+    override val descriptor: SerialDescriptor = PhoneTheme.serializer().nullable.descriptor
+
+    override fun deserialize(decoder: Decoder): PhoneTheme? {
+        val theme = (decoder as JsonDecoder).decodeJsonElement() as? JsonObject ?: return null
+        fun strings(set: JsonElement?): Map<String, String> =
+            (set as? JsonObject).orEmpty().mapNotNull { (name, value) ->
+                (value as? JsonPrimitive)?.takeIf { it.isString }?.let { name to it.content }
+            }.toMap()
+        return PhoneTheme(strings(theme["light"]), strings(theme["dark"]))
+    }
+
+    @OptIn(ExperimentalSerializationApi::class)
+    override fun serialize(encoder: Encoder, value: PhoneTheme?) {
+        if (value == null) encoder.encodeNull() else encoder.encodeSerializableValue(PhoneTheme.serializer(), value)
     }
 }
 

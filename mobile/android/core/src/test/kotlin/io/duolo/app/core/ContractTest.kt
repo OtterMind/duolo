@@ -334,6 +334,12 @@ class BehaviorContractTest {
         assertEquals("2 个问题", zh("state.issues", "count" to 2))
         assertEquals("no.such.key", zh("no.such.key"))
         assertTrue("weird" in zh.error("weird"))
+        // The phone gets only the code, so the plugin's name is never shown as a raw placeholder.
+        for ((code, _) in Localizer.locales) {
+            val t = Localizer(code) { dir.resolve(it).inputStream() }
+            assertEquals(code, t("error.pluginUnavailableUnnamed"), t.error("pluginUnavailable"))
+            assertTrue(code, "{" !in t.error("pluginUnavailable"))
+        }
     }
 
     @Test

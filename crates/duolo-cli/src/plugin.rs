@@ -41,9 +41,13 @@ pub(crate) enum PluginCmd {
         follow: bool,
     },
     Dev {
-        dir: PathBuf,
-        #[arg(long)]
+        #[arg(required_unless_present = "remove_id")]
+        dir: Option<PathBuf>,
+        #[arg(long, requires = "dir")]
         remove: bool,
+        /// Removes the development folders registered for this plugin id, even ones that were moved or deleted.
+        #[arg(long, value_name = "ID", conflicts_with_all = ["dir", "remove"])]
+        remove_id: Option<String>,
     },
 }
 
@@ -68,6 +72,7 @@ pub(crate) fn help(cmd: clap::Command) -> clap::Command {
             c.about(t("cli.help.pluginDev"))
                 .mut_arg("dir", |a| a.help(t("cli.help.pluginDir")))
                 .mut_arg("remove", |a| a.help(t("cli.help.pluginDevRemove")))
+                .mut_arg("remove_id", |a| a.help(t("cli.help.pluginDevRemoveId")))
         })
 }
 
@@ -87,7 +92,8 @@ pub(crate) fn run(paths: &Paths, cwd: &Path, cmd: PluginCmd) -> Result<()> {
             Ok(())
         }
         PluginCmd::Logs { id, follow } => logs(paths, &id, follow),
-        PluginCmd::Dev { dir, remove } => dev(paths, &cwd.join(dir), remove),
+        PluginCmd::Dev { remove_id: Some(id), .. } => remove_dev_id(paths, &id),
+        PluginCmd::Dev { dir, remove, .. } => dev(paths, &cwd.join(dir.unwrap_or_default()), remove),
     }
 }
 
@@ -189,7 +195,7 @@ fn enable(paths: &Paths, id: &str, yes: bool) -> Result<()> {
     let plugin = known(&registry, id)?;
     let manifest = plugin.manifest.as_ref().ok_or_else(|| UserError::PluginUnavailable { plugin: id.into() })?;
     node_notice(paths, manifest)?;
-    if registry.consent(plugin) != Consent::NotNeeded && manifest.execution != Execution::Data {
+    if needs_agreement(registry.consent(plugin)) && manifest.execution != Execution::Data {
         println!("{}", tf("plugin.enableAsk", &[("name", &manifest.name), ("id", &manifest.id)]));
         if manifest.capabilities.is_empty() {
             println!("  - {}", t("plugin.noCapabilities"));
@@ -209,6 +215,12 @@ fn enable(paths: &Paths, id: &str, yes: bool) -> Result<()> {
     }
     println!("{}", tf("plugin.enabledOk", &[("id", &id)]));
     Ok(())
+}
+
+/// Whether turning a plugin on must first ask the user. One they already agreed to (and that asks for nothing
+/// new since) is just turned on.
+fn needs_agreement(consent: Consent) -> bool {
+    matches!(consent, Consent::Needed | Consent::Changed)
 }
 
 fn node_notice(paths: &Paths, manifest: &duolo_plugin_api::Manifest) -> Result<()> {
@@ -277,13 +289,17 @@ fn new_lines<'a>(seen: &[String], now: &'a [String]) -> &'a [String] {
 
 /// Registers a folder for development and shows its log, or removes it.
 fn dev(paths: &Paths, dir: &Path, remove: bool) -> Result<()> {
-    let dir = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
     let file = paths.plugin_state_file();
     if remove {
-        state::set_dev(&file, &dir, false)?;
-        println!("{}", tf("plugin.devRemoved", &[("dir", &dir.display())]));
-        return Ok(());
+        for candidate in registered_forms(dir) {
+            if state::set_dev(&file, &candidate, false)? {
+                println!("{}", tf("plugin.devRemoved", &[("dir", &candidate.display())]));
+                return Ok(());
+            }
+        }
+        return Err(Plain(tf("plugin.devNotRegistered", &[("dir", &dir.display())])).into());
     }
+    let dir = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
     let checked = check(&dir, false);
     for problem in &checked.problems {
         println!("{}", line(problem));
@@ -299,6 +315,46 @@ fn dev(paths: &Paths, dir: &Path, remove: bool) -> Result<()> {
     Ok(())
 }
 
+/// The ways `dir` may have been saved when it was registered: canonicalized then. A folder that has since been
+/// moved or deleted cannot be canonicalized, so its parent is, with the folder name joined back on.
+fn registered_forms(dir: &Path) -> Vec<PathBuf> {
+    if let Ok(canonical) = dir.canonicalize() {
+        return vec![canonical];
+    }
+    let mut forms = vec![dir.to_path_buf()];
+    if let (Some(parent), Some(name)) = (dir.parent(), dir.file_name()) {
+        if let Ok(parent) = parent.canonicalize() {
+            forms.push(parent.join(name));
+        }
+    }
+    forms.dedup();
+    forms
+}
+
+/// Removes every development folder registered for plugin `id`. A folder whose manifest cannot be read (moved,
+/// deleted, broken) goes by its folder name, as `duolo plugin ls` shows it.
+fn remove_dev_id(paths: &Paths, id: &str) -> Result<()> {
+    let removed = state::PluginState::update(&paths.plugin_state_file(), |s| {
+        let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut s.dev).into_iter().partition(|d| dev_id(d) == id);
+        s.dev = kept;
+        gone
+    })?;
+    if removed.is_empty() {
+        return Err(Plain(tf("plugin.devIdNotRegistered", &[("id", &id)])).into());
+    }
+    for dir in removed {
+        println!("{}", tf("plugin.devRemoved", &[("dir", &dir.display())]));
+    }
+    Ok(())
+}
+
+fn dev_id(dir: &Path) -> String {
+    check(dir, false)
+        .manifest
+        .map(|m| m.id)
+        .unwrap_or_else(|| dir.file_name().unwrap_or_default().to_string_lossy().into_owned())
+}
+
 pub(crate) fn line(problem: &Problem) -> String {
     let severity = if problem.is_error() { t("plugin.error") } else { t("plugin.warning") };
     tf("plugin.problemLine", &[("severity", &severity), ("message", &problem.message())])
@@ -310,6 +366,62 @@ mod tests {
 
     fn lines(text: &[&str]) -> Vec<String> {
         text.iter().map(|s| s.to_string()).collect()
+    }
+
+    fn dev_dirs(paths: &Paths) -> Vec<PathBuf> {
+        state::PluginState::load(&paths.plugin_state_file()).dev
+    }
+
+    /// A plugin the user already agreed to is turned on without asking again (no terminal needed).
+    #[test]
+    fn enabling_a_consented_plugin_does_not_ask_again() {
+        assert!(needs_agreement(Consent::Needed) && needs_agreement(Consent::Changed));
+        assert!(!needs_agreement(Consent::Given) && !needs_agreement(Consent::NotNeeded));
+        let home = tempfile::tempdir().unwrap();
+        let paths = Paths::at(home.path());
+        std::fs::create_dir_all(paths.plugins()).unwrap();
+        scaffold(&paths.plugins(), "acme.hello", Template::Program).unwrap();
+        let registry = Registry::load(&paths);
+        let manifest = registry.get("acme.hello").unwrap().manifest.clone().unwrap();
+        state::agree(&paths.plugin_state_file(), &manifest).unwrap();
+        state::set_enabled(&paths.plugin_state_file(), "acme.hello", false).unwrap();
+        enable(&paths, "acme.hello", false).unwrap();
+        let registry = Registry::load(&paths);
+        assert!(registry.enabled(registry.get("acme.hello").unwrap()));
+    }
+
+    /// `--remove` finds a folder that was deleted after it was registered, and fails when nothing matches.
+    #[test]
+    fn removes_a_deleted_dev_folder_and_reports_an_unknown_one() {
+        let home = tempfile::tempdir().unwrap();
+        let paths = Paths::at(home.path());
+        let work = tempfile::tempdir().unwrap();
+        let dir = work.path().join("acme.gone");
+        std::fs::create_dir(&dir).unwrap();
+        state::set_dev(&paths.plugin_state_file(), &dir.canonicalize().unwrap(), true).unwrap();
+        std::fs::remove_dir(&dir).unwrap();
+        dev(&paths, &dir, true).expect("the deleted folder is found");
+        assert!(dev_dirs(&paths).is_empty());
+        let err = dev(&paths, &work.path().join("never"), true).unwrap_err();
+        assert!(err.downcast_ref::<Plain>().is_some(), "{err:#}");
+    }
+
+    /// `--remove-id` removes a stale entry by the id `duolo plugin ls` shows (the folder name when the manifest
+    /// is gone), and fails when no folder has that id.
+    #[test]
+    fn removes_dev_folders_by_id() {
+        let home = tempfile::tempdir().unwrap();
+        let paths = Paths::at(home.path());
+        let work = tempfile::tempdir().unwrap();
+        let file = paths.plugin_state_file();
+        state::set_dev(&file, &work.path().join("moved-away"), true).unwrap();
+        scaffold(work.path(), "acme.live", Template::Data).unwrap();
+        state::set_dev(&file, &work.path().join("acme.live"), true).unwrap();
+        remove_dev_id(&paths, "moved-away").unwrap();
+        assert_eq!(dev_dirs(&paths), [work.path().join("acme.live")]);
+        remove_dev_id(&paths, "acme.live").unwrap();
+        assert!(dev_dirs(&paths).is_empty());
+        assert!(remove_dev_id(&paths, "acme.live").is_err());
     }
 
     #[test]

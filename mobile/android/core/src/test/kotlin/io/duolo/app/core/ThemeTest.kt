@@ -1,41 +1,39 @@
 package io.duolo.app.core
 
-import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
-/** The computer's theme on the phone (same cases as iOS ThemeTests). */
+/** The computer's theme on the phone: the cases in mobile/contract/wire.json (`theme`), shared with iOS ThemeTests. */
 class ThemeTest {
+    private val contract = Repo.json("mobile/contract/wire.json").at("theme")
+
     @Test
     fun readsOnlyHexColors() {
-        assertEquals(0x07C160L, PhoneTheme.rgb("#07c160"))
-        assertEquals(0xFFFFFFL, PhoneTheme.rgb("#FFFFFF"))
-        for (bad in listOf("07c160", "#07c16", "#07c1600", "#07c16g", "#+7c160", "#１２３４５６", "#١٢٣٤٥٦", "red", "")) assertNull(bad, PhoneTheme.rgb(bad))
+        for (pair in contract.at("hex").at("valid").jsonArray) {
+            val (hex, rgb) = pair.jsonArray.map { it.jsonPrimitive.content }
+            assertEquals(hex, rgb.toLong(16), PhoneTheme.rgb(hex))
+        }
+        for (bad in contract.at("hex").at("invalid").jsonArray) {
+            assertNull(bad.toString(), PhoneTheme.rgb(bad.jsonPrimitive.content))
+        }
     }
 
     @Test
-    fun picksTheSetForTheAppearance() {
-        val theme = PhoneTheme(light = mapOf("bg" to "#ffffff", "text" to "oops"), dark = mapOf("bg" to "#000000"))
-        assertEquals(mapOf("bg" to 0xFFFFFFL), theme.colors(false))
-        assertEquals(mapOf("bg" to 0x000000L), theme.colors(true))
-    }
-
-    @Test
-    fun followsTheComputerOnlyWhenAsked() {
-        val theme = PhoneTheme(light = mapOf("green" to "#00ff00"), dark = mapOf("green" to "#008800"))
-        assertEquals(PhoneTheme.Colors(mapOf("green" to 0x00FF00L), mapOf("green" to 0x008800L)), PhoneTheme.colors(theme, true))
-        assertNull(PhoneTheme.colors(theme, false))
-        assertNull(PhoneTheme.colors(null, true))
-    }
-
-    @Test
-    fun aBrokenThemeDoesNotBreakTheOverview() {
-        fun overview(json: String) = WireJson.decodeFromJsonElement(Overview.serializer(), Json.parseToJsonElement(json).jsonObject)
-        val o = overview("""{"rev": 1, "theme": {"light": 3, "dark": {"bg": "#101010", "text": 7}}}""")
-        assertEquals(emptyMap<String, String>(), o.theme?.light)
-        assertEquals(mapOf("bg" to 0x101010L), o.theme?.colors(true))
-        assertNull(overview("""{"rev": 1}""").theme)
+    fun overviewThemesBecomeTheSameColorsAsOnIos() {
+        fun set(colors: JsonObject) = colors.mapValues { PhoneTheme.rgb(it.value.jsonPrimitive.content)!! }
+        for (c in contract.at("overviews").jsonArray) {
+            val name = c.at("name").jsonPrimitive.content
+            val overview = WireJson.decodeFromJsonElement(Overview.serializer(), c.at("overview").jsonObject)
+            val expected = (c.at("colors") as? JsonObject)?.let { PhoneTheme.Colors(set(it.at("light").jsonObject), set(it.at("dark").jsonObject)) }
+            if (c.at("colors") !is JsonNull) assertEquals(name, true, expected != null)
+            assertEquals(name, expected, PhoneTheme.colors(overview.theme, c.at("follow").jsonPrimitive.boolean))
+        }
     }
 }

@@ -197,8 +197,8 @@ pub async fn plugins(app: AppHandle) -> Res<view::PluginsView> {
     blocking(app, |state| {
         let host = plugin_host(state)?;
         let dir = state.engine().paths().plugins().display().to_string();
-        let plugins = host.plugins();
-        let node = plugins.iter().any(|p| p.needs_node).then(|| host.node());
+        let plugins: Vec<view::PluginInfoView> = host.plugins().into_iter().map(Into::into).collect();
+        let node = plugins.iter().any(|p| p.info.needs_node).then(|| host.node());
         Ok(view::PluginsView { plugins, widgets: host.widgets(), safe: host.safe_mode(), dir, node })
     })
     .await
@@ -249,8 +249,8 @@ pub async fn plugin_run(
 
 /// Toolbar buttons and "More" menu items of the plugins that are on; none before the host has started.
 #[tauri::command]
-pub fn task_actions(state: State<'_, AppState>) -> Vec<view::TaskActionView> {
-    state.plugins.get().map(|host| host.task_actions()).unwrap_or_default()
+pub async fn task_actions(app: AppHandle) -> Res<Vec<view::TaskActionView>> {
+    blocking(app, |state| Ok(state.plugins.get().map(|host| host.task_actions()).unwrap_or_default())).await
 }
 
 /// 可用的 Agent 插件：名字和图标。
@@ -261,26 +261,33 @@ pub fn agent_plugins(state: State<'_, AppState>) -> Vec<PluginView> {
 
 /// Settings → Appearance: themes and the current choice. Reads plugin files, so not under the engine lock.
 #[tauri::command]
-pub fn appearance(state: State<'_, AppState>) -> AppearanceView {
-    let paths = state.engine().paths().clone();
-    let registry = duolo_plugin_host::Registry::for_mode(&paths, state.plugins.get().is_some_and(|h| h.safe_mode()));
-    crate::phone_theme::refresh(&paths, &registry);
-    view::appearance(&paths, &registry)
+pub async fn appearance(app: AppHandle) -> Res<AppearanceView> {
+    blocking(app, |state| {
+        let paths = state.engine().paths().clone();
+        let registry =
+            duolo_plugin_host::Registry::for_mode(&paths, state.plugins.get().is_some_and(|h| h.safe_mode()));
+        crate::phone_theme::refresh(&paths, &registry);
+        Ok(view::appearance(&paths, &registry))
+    })
+    .await
 }
 
 /// Saves the theme choice: a theme id or `auto`, and the themes for light and dark mode.
 #[tauri::command]
-pub fn set_appearance(state: State<'_, AppState>, theme: String, theme_light: String, theme_dark: String) -> Res<()> {
-    let path = state.engine().paths().settings_file();
-    Settings::update(&path, |s| {
-        s.theme = Some(theme);
-        s.theme_light = Some(theme_light);
-        s.theme_dark = Some(theme_dark);
-    })?;
-    let paths = state.engine().paths().clone();
-    let registry = duolo_plugin_host::Registry::for_mode(&paths, state.plugins.get().is_some_and(|h| h.safe_mode()));
-    crate::phone_theme::refresh(&paths, &registry);
-    Ok(())
+pub async fn set_appearance(app: AppHandle, theme: String, theme_light: String, theme_dark: String) -> Res<()> {
+    blocking(app, move |state| {
+        let paths = state.engine().paths().clone();
+        Settings::update(&paths.settings_file(), |s| {
+            s.theme = Some(theme);
+            s.theme_light = Some(theme_light);
+            s.theme_dark = Some(theme_dark);
+        })?;
+        let registry =
+            duolo_plugin_host::Registry::for_mode(&paths, state.plugins.get().is_some_and(|h| h.safe_mode()));
+        crate::phone_theme::refresh(&paths, &registry);
+        Ok(())
+    })
+    .await
 }
 
 /// Saves the volume (0–100) of plugin sounds and whether they are muted.

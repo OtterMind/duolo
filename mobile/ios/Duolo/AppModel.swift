@@ -60,8 +60,6 @@ final class AppModel {
             applyTheme()
         }
     }
-    /// The theme colors `Palette` draws with; changing them redraws the whole interface.
-    private(set) var themeColors: PhoneTheme.Colors?
     private(set) var t: Localizer
     /// 首页只看这个项目；为空时看全部项目。
     private(set) var project: String? { didSet { defaults.set(project, forKey: "scope.\(current?.id ?? "")") } }
@@ -137,10 +135,9 @@ final class AppModel {
     }
 
     private func applyTheme() {
+        // Views that drew with `Palette` redraw in place (see `ThemeColors`).
         let colors = PhoneTheme.colors(overview?.theme, follow: followTheme)
-        guard colors != themeColors else { return }
-        Palette.theme = colors
-        themeColors = colors
+        if colors != ThemeColors.shared.colors { ThemeColors.shared.colors = colors }
     }
 
     var colorScheme: ColorScheme? {

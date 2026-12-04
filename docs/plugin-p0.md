@@ -407,6 +407,7 @@ action = "command:open-in-editor"      # 也可写 panel:<id> 或 widget:<id>
 | `duolo plugin enable <id>` / `disable <id>` | 启用、停用。要能力的插件在命令行里启用时列出能力，要输入 `y` 确认 |
 | `duolo plugin new <名字> [--template data\|program]` | 从 `sdk/templates/` 生成一个插件文件夹 |
 | `duolo plugin dev <目录>` | 登记为开发模式：文件变了自动重载（程序重启、主题重算），日志直接打在这个终端里 |
+| `duolo plugin dev <目录> --remove` / `--remove-id <id>` | 取消登记；文件夹已经移走、删掉时按 `duolo plugin ls` 显示的 id 取消。没有登记过的会报错 |
 | `duolo plugin check <目录>` | 校验清单、能力和等级、语言包、对比度、资源文件大小；有 `fixtures/` 的话用假的事件和钩子跑一遍 |
 | `duolo plugin logs <id> [-f]` | 看日志 |
 | `duolo theme import <文件>` | VS Code 主题转成主题插件 |

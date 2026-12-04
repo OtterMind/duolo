@@ -28,7 +28,12 @@ export type ActionStatusEvent =
   | { type: "done"; task: number; id: string }
   | { type: "failed"; task: number; id: string; error: string }
   /** The plugins changed: forget the buttons that are gone (`ids` are the ones still registered). */
-  | { type: "plugins"; ids: string[] };
+  | { type: "plugins"; ids: string[] }
+  /** The tasks that exist now: forget the buttons of the others. */
+  | { type: "tasks"; ids: number[] };
+
+/** At most this many buttons keep a state; the ones changed longest ago are dropped first. */
+export const MAX_STATUSES = 200;
 
 /** The toolbar id of a plugin's action. */
 export function actionId(plugin: string, action: string): string {
@@ -51,19 +56,32 @@ export function clickable(status: ActionStatus): boolean {
   return !status.running && !status.busy;
 }
 
-export function reduce(statuses: ActionStatuses, event: ActionStatusEvent): ActionStatuses {
+/** Applies an event. `registered` are the toolbar ids of the buttons that exist, once they are known: the host's
+ *  state for any other id (a button that was removed, or never declared) is ignored. */
+export function reduce(statuses: ActionStatuses, event: ActionStatusEvent, registered?: ReadonlySet<string>): ActionStatuses {
   const set = (task: number, id: string, change: Partial<ActionStatus>): ActionStatuses => {
     const next = { ...statusOf(statuses, task, id), ...change };
-    const out = { ...statuses };
-    // Keep the map small: an idle button needs no entry.
-    if (next.running || next.busy || next.badge != null || next.error != null) out[key(task, id)] = next;
-    else delete out[key(task, id)];
+    const out: Record<string, ActionStatus> = { ...statuses };
+    const k = key(task, id);
+    // Keep the map small: an idle button needs no entry. A changed one moves to the end, so the oldest
+    // entries come first when the map is over the limit.
+    delete out[k];
+    if (next.running || next.busy || next.badge != null || next.error != null) out[k] = next;
+    const keys = Object.keys(out);
+    for (const old of keys.slice(0, Math.max(0, keys.length - MAX_STATUSES))) delete out[old];
     return out;
+  };
+  const keep = (wanted: (k: string) => boolean): ActionStatuses => {
+    const entries = Object.entries(statuses);
+    const kept = entries.filter(([k]) => wanted(k));
+    return kept.length === entries.length ? statuses : Object.fromEntries(kept);
   };
   switch (event.type) {
     case "state": {
       const { plugin, action, task, badge, busy } = event.state;
-      return set(task, actionId(plugin, action), { badge: badge ?? null, busy });
+      const id = actionId(plugin, action);
+      if (registered && !registered.has(id)) return statuses;
+      return set(task, id, { badge: badge ?? null, busy });
     }
     case "run":
       return set(event.task, event.id, { running: true, error: null });
@@ -72,12 +90,12 @@ export function reduce(statuses: ActionStatuses, event: ActionStatusEvent): Acti
     case "failed":
       return set(event.task, event.id, { running: false, error: event.error });
     case "plugins": {
-      const keep = new Set(event.ids);
-      const out: Record<string, ActionStatus> = {};
-      for (const [k, status] of Object.entries(statuses)) {
-        if (keep.has(k.slice(k.indexOf("|") + 1))) out[k] = status;
-      }
-      return out;
+      const ids = new Set(event.ids);
+      return keep((k) => ids.has(k.slice(k.indexOf("|") + 1)));
+    }
+    case "tasks": {
+      const tasks = new Set(event.ids);
+      return keep((k) => tasks.has(Number(k.slice(0, k.indexOf("|")))));
     }
   }
 }

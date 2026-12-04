@@ -29,8 +29,11 @@ pub fn start(app: &AppHandle) {
     let state = app.state::<AppState>();
     let paths = state.engine().paths().clone();
     let options = HostOptions { safe: safe_mode(std::env::args()), ..HostOptions::default() };
-    let accounts = Arc::new(RwLock::new(NativeAccounts::default()));
-    let bundled = Arc::new(RwLock::new(HashSet::<String>::new()));
+    // Read the saved choices now, so built-ins that are on stay on (for phone links already running) while the
+    // host starts; `refresh_native_plugins` keeps them current afterwards.
+    let registry = duolo_plugin_host::Registry::for_mode(&paths, options.safe);
+    let accounts = Arc::new(RwLock::new(registry.native_accounts()));
+    let bundled = Arc::new(RwLock::new(enabled_builtins(&registry)));
     let desk = Arc::new(AppDesk {
         app: app.clone(),
         accounts: accounts.clone(),
@@ -45,6 +48,11 @@ pub fn start(app: &AppHandle) {
     state.engine().set_prompt_hooks(Arc::new(PluginHooks(host.clone())));
     let _ = state.plugins.set(host);
     desk.refresh_native_plugins();
+}
+
+/// Ids of the built-in plugins that work and are on.
+fn enabled_builtins(registry: &duolo_plugin_host::Registry) -> HashSet<String> {
+    registry.active().filter(|plugin| plugin.origin == duolo_plugin_host::Origin::Builtin).map(|p| p.id()).collect()
 }
 
 struct PluginHooks(Host);
@@ -196,6 +204,20 @@ mod tests {
         if std::env::var(SAFE_ENV).is_err() {
             assert!(!safe_mode(args(&["Duolo", "/repo"])));
         }
+    }
+
+    /// The built-ins that are on are known before the host starts, and a built-in the user turned off is not
+    /// among them.
+    #[test]
+    fn enabled_builtins_follow_the_saved_choice() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = duolo_core::Paths::at(dir.path());
+        let all = enabled_builtins(&duolo_plugin_host::Registry::load(&paths));
+        assert!(all.contains(duolo_voice::PLUGIN_ID), "{all:?}");
+        assert!(all.contains(duolo_engine::REVIEW_PLUGIN), "{all:?}");
+        duolo_plugin_host::state::set_enabled(&paths.plugin_state_file(), duolo_voice::PLUGIN_ID, false).unwrap();
+        let some = enabled_builtins(&duolo_plugin_host::Registry::load(&paths));
+        assert!(!some.contains(duolo_voice::PLUGIN_ID) && some.contains(duolo_engine::REVIEW_PLUGIN));
     }
 }
 

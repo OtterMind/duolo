@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { actionId, clickable, IDLE, isPluginId, reduce, statusOf, type ActionStatuses } from "./pluginActions";
+import { actionId, clickable, IDLE, isPluginId, MAX_STATUSES, reduce, statusOf, type ActionStatuses } from "./pluginActions";
 
 const ID = "plugin:acme.editor:open";
 
@@ -51,5 +51,36 @@ describe("plugin action state", () => {
     s = reduce(s, { type: "plugins", ids: [ID] });
     expect(statusOf(s, 1, ID).badge).toBe("1");
     expect(statusOf(s, 1, "plugin:acme.other:x")).toEqual(IDLE);
+  });
+
+  it("ignores the host's state for buttons that are not registered", () => {
+    const registered = new Set([ID]);
+    const s = reduce({}, { type: "state", state: { plugin: "acme.ghost", task: 1, action: "x", badge: "9", busy: true } }, registered);
+    expect(s).toEqual({});
+    const known = reduce(s, { type: "state", state: { plugin: "acme.editor", task: 1, action: "open", badge: "1", busy: false } }, registered);
+    expect(statusOf(known, 1, ID).badge).toBe("1");
+    // Before the buttons are known, nothing is dropped.
+    expect(reduce({}, { type: "state", state: { plugin: "acme.ghost", task: 1, action: "x", badge: "9", busy: false } })).not.toEqual({});
+  });
+
+  it("forgets the buttons of tasks that are gone and keeps the same map when nothing changes", () => {
+    let s = reduce({}, { type: "run", task: 1, id: ID });
+    s = reduce(s, { type: "run", task: 2, id: ID });
+    expect(reduce(s, { type: "tasks", ids: [1, 2, 3] })).toBe(s);
+    s = reduce(s, { type: "tasks", ids: [2] });
+    expect(statusOf(s, 1, ID)).toEqual(IDLE);
+    expect(statusOf(s, 2, ID).running).toBe(true);
+    expect(reduce(s, { type: "plugins", ids: [ID] })).toBe(s);
+  });
+
+  it("keeps at most MAX_STATUSES entries, dropping the ones changed longest ago", () => {
+    let s: ActionStatuses = {};
+    for (let task = 1; task <= MAX_STATUSES + 10; task++) s = reduce(s, { type: "run", task, id: ID });
+    // Touching an old one keeps it.
+    s = reduce(s, { type: "failed", task: 15, id: ID, error: "x" });
+    expect(Object.keys(s)).toHaveLength(MAX_STATUSES);
+    expect(statusOf(s, 1, ID)).toEqual(IDLE);
+    expect(statusOf(s, 15, ID).error).toBe("x");
+    expect(statusOf(s, MAX_STATUSES + 10, ID).running).toBe(true);
   });
 });

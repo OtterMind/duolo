@@ -7,6 +7,7 @@ import { applyVisuals } from "./visuals";
 import { refreshTerminalColors } from "./terminals";
 
 import { AUTO, pickTheme } from "./themeChoice";
+import { readThemeCache, writeThemeCache } from "./themeCache";
 
 export { AUTO, DEFAULT_DARK, DEFAULT_LIGHT, pickTheme } from "./themeChoice";
 
@@ -27,16 +28,28 @@ export function currentAppearance() {
   return appearance;
 }
 
-function apply() {
-  const theme = shownTheme();
+function setVars(vars: Record<string, string>, base: string) {
   const root = document.documentElement;
-  const vars = theme?.vars ?? {};
   for (const name of Object.keys(appliedVars)) {
     if (!(name in vars)) root.style.removeProperty(`--${name}`);
   }
   for (const [name, value] of Object.entries(vars)) root.style.setProperty(`--${name}`, value);
   appliedVars = vars;
-  root.style.colorScheme = theme?.base ?? "";
+  root.style.colorScheme = base;
+}
+
+/** Paints the theme remembered from the last run, synchronously, so a light theme doesn't start dark while
+ *  `loadAppearance` waits for the backend. */
+export function applyCachedTheme() {
+  const cached = readThemeCache(media.matches);
+  if (cached) setVars(cached.vars, cached.base);
+}
+
+function apply() {
+  const theme = shownTheme();
+  setVars(theme?.vars ?? {}, theme?.base ?? "");
+  // Remember the choice, not a preview, for the next start.
+  if (appearance && !preview) writeThemeCache(appearance);
   applyVisuals(appearance?.visuals ?? [], theme?.plugin);
   refreshTerminalColors();
   listeners.forEach((listener) => listener());

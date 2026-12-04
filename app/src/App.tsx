@@ -16,6 +16,7 @@ import {
 } from "./lib/api";
 import { allTasks, findTask, isLive, reviewState, userProjects, writerOf } from "./lib/format";
 import * as firstPrompt from "./lib/firstPrompt";
+import { rememberPluginNames } from "./lib/pluginNames";
 import { disposeTask, setInputListener, setLinkHint } from "./lib/terminals";
 import { useVoice, type VoiceTarget } from "./lib/voice";
 import { useProjectAdder } from "./lib/projects";
@@ -364,10 +365,27 @@ export function App() {
   const [setup, setSetup] = useState<SetupRequest | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   useEffect(() => onSetupRequest(setSetup), []);
-  /** Commands of the plugins that are on, for ⌘K; read again after Settings closes (plugins may change there). */
+  /** Commands of the plugins that are on, for ⌘K; read again after Settings closes (plugins may change there)
+   *  and whenever the plugins change (`plugins-changed`, e.g. from `duolo plugin enable`). */
   const [plugins, setPlugins] = useState<PluginInfo[]>([]);
   useEffect(() => {
-    if (!settingsOpen) void api.plugins().then((v) => setPlugins(v.plugins), () => {});
+    if (settingsOpen) return;
+    let current = true;
+    let request = 0;
+    const load = () => {
+      const mine = ++request;
+      void api.plugins().then((v) => {
+        if (!current || mine !== request) return;
+        setPlugins(v.plugins);
+        rememberPluginNames(v.plugins);
+      }, () => {});
+    };
+    load();
+    const unlisten = listen("plugins-changed", load);
+    return () => {
+      current = false;
+      void unlisten.then((f) => f());
+    };
   }, [settingsOpen]);
 
   // ---- Duolo 自己的更新 ----

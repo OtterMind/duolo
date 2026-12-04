@@ -498,6 +498,7 @@ pub const EVENTS: &[&str] = &[
     "quota_warning",
     "quota_limit",
     "quota_reset",
+    "task_states",
 ];
 
 /// Kinds of files a plugin may ship, by extension, and how large each may be.

@@ -1390,6 +1390,7 @@
   "plugin.capability.hooksPrompt": "Mesajlarınızı ajanlara gönderilmeden önce değiştirmek (yüksek risk: ajan sizin yazmadığınız sözler alabilir)",
   "plugin.capability.terminalOpen": "Görev klasörlerinde terminal açmak ve bu eklentinin açtığı terminallerde komut çalıştırmak",
   "plugin.capability.uiActions": "Araç çubuğu düğmelerinde durum göstermek",
+  "plugin.capability.agentAsk": "Yapay zekâ ajanınıza kısa, tek seferlik sorular sormak (kotanızı kullanır)",
   "plugin.capability.net": "{domain} ile iletişim kurmak",
   "plugin.enableHonest": "Bunlar yalnızca Duolo üzerinden yapabileceklerini sınırlar. Programın kendisi bilgisayarınızdaki her program gibi dosya okuyabilir ve ağı kullanabilir.",
   "plugin.noCapabilities": "Duolo üzerinden hiçbir şey",

@@ -4,7 +4,10 @@
 
 use std::collections::{BTreeSet, VecDeque};
 
-use duolo_plugin_api::protocol::{EventParams, PluginEvent, QuotaEvent, EVENT_PAGE, EVENT_QUEUE};
+use duolo_plugin_api::protocol::{EventParams, PluginEvent, QuotaEvent, TaskStates, EVENT_PAGE, EVENT_QUEUE};
+
+/// The event type of [`TaskStates`].
+pub const TASK_STATES: &str = "task_states";
 use duolo_plugin_api::TaskEvent;
 
 #[derive(Debug, Clone)]
@@ -35,6 +38,14 @@ impl EventQueue {
             }
         }
         added
+    }
+
+    /// Every task's state. Only the latest one is worth delivering, so it replaces one still waiting.
+    pub fn push_states(&mut self, states: &TaskStates) {
+        if self.wants(TASK_STATES) {
+            self.events.retain(|e| !matches!(e, PluginEvent::States(_)));
+            self.append(PluginEvent::States(states.clone()));
+        }
     }
 
     pub fn push_quota(&mut self, event: &QuotaEvent) {
@@ -115,9 +126,24 @@ mod tests {
             .into_iter()
             .filter_map(|event| match event {
                 PluginEvent::Task(task) => Some(task.seq),
-                PluginEvent::Quota(_) => None,
+                PluginEvent::Quota(_) | PluginEvent::States(_) => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn only_the_latest_task_states_wait() {
+        use duolo_plugin_api::protocol::{TaskStates, TaskStatesKind};
+        let states = |at| TaskStates { kind: TaskStatesKind::TaskStates, at, tasks: vec![] };
+        let mut queue = EventQueue::new(wanted(&[TASK_STATES]));
+        queue.push_states(&states(1));
+        queue.push_states(&states(2));
+        let batch = queue.take().unwrap();
+        assert_eq!(batch.events.len(), 1);
+        assert!(matches!(&batch.events[0], PluginEvent::States(s) if s.at == 2));
+        let mut other = EventQueue::new(wanted(&["status"]));
+        other.push_states(&states(1));
+        assert!(other.is_empty(), "only for plugins that asked");
     }
 
     #[test]

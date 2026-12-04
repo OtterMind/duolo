@@ -316,7 +316,7 @@ impl AppHost {
 
 /// 快照里每个任务的状态，给 `Link::watch` 判断要不要提醒手机。
 /// 要提醒手机的任务写成通知：在等的提示、审阅的结论，或者最后一句话。
-pub fn notices(engine: &mut Engine, snapshot: &Snapshot, due: &[duolo_engine::notify::Notice]) -> Vec<Notice> {
+pub fn notices(engine: &mut Engine, snapshot: &Snapshot, due: &[crate::alerts::Notice]) -> Vec<Notice> {
     let mut out = Vec::new();
     for project in &snapshot.projects {
         for task in &project.tasks {

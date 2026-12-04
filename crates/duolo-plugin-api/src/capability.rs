@@ -39,6 +39,8 @@ pub enum Capability {
     HooksPrompt,
     /// Update the badge and busy state of its own toolbar buttons.
     UiActions,
+    /// Ask the user's quick AI agent a one-off question (`agent/ask`). Uses the user's quota.
+    AgentAsk,
     /// Declares a site the plugin talks to. Enforced for web plugins (CSP); only disclosed for programs.
     Net(String),
 }
@@ -58,6 +60,7 @@ pub const FIXED: &[Capability] = &[
     Capability::HooksTransform,
     Capability::HooksPrompt,
     Capability::UiActions,
+    Capability::AgentAsk,
 ];
 
 impl Capability {
@@ -76,6 +79,7 @@ impl Capability {
             Self::HooksTransform => "hooks:transform".into(),
             Self::HooksPrompt => "hooks:prompt".into(),
             Self::UiActions => "ui:actions".into(),
+            Self::AgentAsk => "agent:ask".into(),
             Self::Net(domain) => format!("net:{domain}"),
         }
     }
@@ -96,7 +100,7 @@ impl Capability {
     /// The interface version this capability arrived in.
     pub fn since(&self) -> (u32, u32) {
         match self {
-            Self::TerminalOpen | Self::HooksPrompt => (1, 1),
+            Self::TerminalOpen | Self::HooksPrompt | Self::AgentAsk => (1, 1),
             _ => (1, 0),
         }
     }

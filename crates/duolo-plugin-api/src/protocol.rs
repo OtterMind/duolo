@@ -35,6 +35,9 @@ pub mod method {
     pub const TERMINAL_OPEN: &str = "terminal/open";
     pub const TERMINAL_WRITE: &str = "terminal/write";
     pub const ACTION_STATE: &str = "taskActions/setState";
+    pub const TASK_NOTICE: &str = "notify/task";
+    pub const BADGE: &str = "badge/set";
+    pub const AGENT_ASK: &str = "agent/ask";
 }
 
 /// Largest message, either way.
@@ -127,6 +130,85 @@ pub struct QuotaEvent {
 pub enum PluginEvent {
     Task(TaskEvent),
     Quota(QuotaEvent),
+    States(TaskStates),
+}
+
+/// `task_states` event: every task's state as the task list shows it, sent each time Duolo looks (several
+/// times a second). Only the latest one waits in a plugin's queue. This is what reminder rules watch.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskStates {
+    #[serde(rename = "type")]
+    pub kind: TaskStatesKind,
+    /// Milliseconds since the Unix epoch.
+    pub at: u64,
+    pub tasks: Vec<TaskStateEntry>,
+}
+
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TaskStatesKind {
+    #[serde(rename = "task_states")]
+    TaskStates,
+}
+
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskStateEntry {
+    pub task: TaskId,
+    pub state: duolo_core::wire::TaskState,
+    /// Created by an automation (its results go to the dispatch bot rather than to the user).
+    #[serde(default)]
+    pub automation: bool,
+}
+
+/// `notify/task` (plugin → host): remind the user of a task. Duolo picks the channels (a system notification
+/// unless the user is looking at the task, a push to the phone, a sound) and the user's settings apply.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskNoticeParams {
+    pub task: TaskId,
+    pub kind: NoticeKind,
+    /// The state that prompted it.
+    pub state: duolo_core::wire::TaskState,
+}
+
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum NoticeKind {
+    /// Waiting for the user, or something broke.
+    NeedsYou,
+    /// Finished writing or reviewing.
+    Done,
+}
+
+/// `badge/set` (plugin → host): the number on Duolo's icon (the Dock, the taskbar). Cleared when the plugin
+/// stops.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BadgeParams {
+    pub count: u32,
+}
+
+/// `agent/ask` (plugin → host): a one-off question to the user's quick AI agent (the one Duolo uses for small
+/// jobs), without a task. Takes seconds; uses the user's quota.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentAskParams {
+    pub prompt: String,
+}
+
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentAskResult {
+    pub text: String,
 }
 
 /// `event` (host → plugin, notification): observed task or quota events.
@@ -359,7 +441,8 @@ pub fn method_capability(name: &str) -> Option<Option<Capability>> {
     Some(match name {
         OVERVIEW | EVENTS_SINCE => Some(Capability::TaskRead),
         STORAGE_GET | STORAGE_SET | STORAGE_DELETE | STORAGE_KEYS => Some(Capability::StorageOwn),
-        NOTIFY => Some(Capability::Notify),
+        NOTIFY | TASK_NOTICE | BADGE => Some(Capability::Notify),
+        AGENT_ASK => Some(Capability::AgentAsk),
         TERMINAL_OPEN | TERMINAL_WRITE => Some(Capability::TerminalOpen),
         ACTION_STATE => Some(Capability::UiActions),
         // Checked per command, see `command_capability`.

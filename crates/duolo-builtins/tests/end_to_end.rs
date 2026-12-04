@@ -1,0 +1,104 @@
+//! The built-in plugins with code, run by a real plugin host: what goes in through the plugin interface and
+//! what comes out of it, with nothing else of Duolo in between.
+
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use duolo_core::wire::TaskState;
+use duolo_core::Paths;
+use duolo_plugin_api::protocol::{NoticeKind, TaskNoticeParams, TaskStateEntry, TaskStates, TaskStatesKind};
+use duolo_plugin_api::{Command, CommandResult, Overview, TaskEvent, TaskId};
+use duolo_plugin_host::{Desk, Host, HostOptions};
+
+#[derive(Default)]
+struct FakeDesk {
+    notices: Mutex<Vec<TaskNoticeParams>>,
+    badges: Mutex<Vec<(String, Option<u32>)>>,
+    asked: Mutex<Vec<String>>,
+}
+
+impl Desk for FakeDesk {
+    fn overview(&self) -> Overview {
+        Overview::default()
+    }
+    fn events_since(&self, _: TaskId, _: u64) -> Vec<TaskEvent> {
+        Vec::new()
+    }
+    fn execute(&self, _: &str, _: Command) -> CommandResult {
+        CommandResult { ok: false, task: None, error: None }
+    }
+    fn notify(&self, _: &str, _: &str, _: Option<TaskId>) {}
+    fn task_notice(&self, _plugin: &str, notice: TaskNoticeParams) {
+        self.notices.lock().unwrap().push(notice);
+    }
+    fn badge(&self, plugin: &str, count: Option<u32>) {
+        self.badges.lock().unwrap().push((plugin.into(), count));
+    }
+    fn ask_agent(&self, prompt: &str) -> Result<String, String> {
+        self.asked.lock().unwrap().push(prompt.into());
+        Ok("`feat/Export orders as CSV`".into())
+    }
+}
+
+fn host() -> (tempfile::TempDir, Arc<FakeDesk>, Host) {
+    let root = tempfile::tempdir().unwrap();
+    let desk = Arc::new(FakeDesk::default());
+    let options =
+        HostOptions { tick: Duration::from_millis(20), natives: duolo_builtins::natives(), ..HostOptions::default() };
+    let host = Host::start(Paths::at(root.path()), desk.clone(), options);
+    (root, desk, host)
+}
+
+fn states(at: u64, tasks: &[(u64, TaskState)]) -> TaskStates {
+    let tasks =
+        tasks.iter().map(|&(task, state)| TaskStateEntry { task: TaskId(task), state, automation: false }).collect();
+    TaskStates { kind: TaskStatesKind::TaskStates, at, tasks }
+}
+
+fn eventually(mut check: impl FnMut() -> bool) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        if check() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    false
+}
+
+#[test]
+fn reminders_go_from_task_states_to_a_notice_and_the_badge() {
+    let (_root, desk, host) = host();
+    // The plugin wakes on its first `task_states`; deliver until it has seen the starting point.
+    let start = states(0, &[(1, TaskState::Writing)]);
+    assert!(eventually(|| {
+        host.deliver_states(&start);
+        !desk.badges.lock().unwrap().is_empty()
+    }));
+    // The app sends the states with every snapshot, several times a second, and only the latest one waits in
+    // the plugin's queue. Waiting for the user has to hold for a moment before it counts.
+    let mut at = 100;
+    assert!(eventually(|| {
+        host.deliver_states(&states(at, &[(1, TaskState::NeedsYou)]));
+        at += 250;
+        !desk.notices.lock().unwrap().is_empty()
+    }));
+    let notice = desk.notices.lock().unwrap()[0].clone();
+    assert_eq!((notice.task, notice.kind, notice.state), (TaskId(1), NoticeKind::NeedsYou, TaskState::NeedsYou));
+    assert!(eventually(|| desk.badges.lock().unwrap().last() == Some(&("duolo.notifications".into(), Some(1)))));
+    host.shutdown();
+    assert_eq!(
+        desk.badges.lock().unwrap().last(),
+        Some(&("duolo.notifications".into(), None)),
+        "cleared when it stops"
+    );
+}
+
+#[test]
+fn naming_asks_the_agent_and_cleans_the_answer() {
+    let (_root, desk, host) = host();
+    assert_eq!(host.suggest_branch("Export orders as CSV").as_deref(), Some("feat/export-orders-as-csv"));
+    assert!(desk.asked.lock().unwrap()[0].ends_with("Export orders as CSV"));
+    assert_eq!(host.suggest_branch("   "), None);
+    host.shutdown();
+}

@@ -20,9 +20,6 @@ pub mod hooks;
 mod task_status;
 pub use duolo_github_issues as issues;
 mod live;
-pub use duolo_naming as naming;
-#[path = "../../../plugins/duolo.notifications/policy.rs"]
-pub mod notify;
 pub mod ops;
 mod permissions;
 mod prompt;
@@ -44,7 +41,6 @@ pub use duolo_pty::{Session, Size};
 pub use engine::{repos_in, Closed, Closing, Engine, NewTask, TaskOptions};
 pub use env::{check_environment, Check, CheckKind};
 pub use live::Digest;
-pub use naming::suggest_branch;
 pub use permissions::chat_permissions;
 pub use setup::{signed_in, start_setup, SetupStep};
 pub use status::{AgentStatus, Summary};

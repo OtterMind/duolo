@@ -1390,6 +1390,7 @@
   "plugin.capability.hooksPrompt": "Deine Nachrichten an Agenten vor dem Senden ändern (hohes Risiko: der Agent kann Text bekommen, den du nicht geschrieben hast)",
   "plugin.capability.terminalOpen": "Terminals in Aufgabenordnern öffnen und Befehle in den vom Plugin geöffneten Terminals ausführen",
   "plugin.capability.uiActions": "Status auf seinen Symbolleisten-Schaltflächen anzeigen",
+  "plugin.capability.agentAsk": "Deinem KI-Agenten kurze Einzelfragen stellen (verbraucht dein Kontingent)",
   "plugin.capability.net": "Mit {domain} kommunizieren",
   "plugin.enableHonest": "Das begrenzt nur, was es über Duolo tut. Das Programm selbst kann wie jedes Programm auf deinem Computer Dateien lesen und das Netzwerk nutzen.",
   "plugin.noCapabilities": "Nichts über Duolo",

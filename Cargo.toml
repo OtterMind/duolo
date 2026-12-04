@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/*", "plugins/duolo.voice", "plugins/duolo.database", "plugins/duolo.automations", "plugins/duolo.naming", "plugins/duolo.github-issues"]
+members = ["crates/*", "plugins/duolo.voice", "plugins/duolo.database", "plugins/duolo.automations", "plugins/duolo.naming", "plugins/duolo.notifications", "plugins/duolo.github-issues"]
 
 [workspace.package]
 version = "0.1.0"
@@ -11,6 +11,7 @@ repository = "https://github.com/OtterMind/duolo"
 
 [workspace.dependencies]
 duolo-naming = { path = "plugins/duolo.naming" }
+duolo-notifications = { path = "plugins/duolo.notifications" }
 duolo-github-issues = { path = "plugins/duolo.github-issues" }
 duolo-automations = { path = "plugins/duolo.automations" }
 duolo-account-plugins = { path = "crates/duolo-account-plugins" }
@@ -27,6 +28,7 @@ duolo-tui = { path = "crates/duolo-tui" }
 duolo-cli = { path = "crates/duolo-cli" }
 duolo-plugin-api = { path = "crates/duolo-plugin-api" }
 duolo-plugin-host = { path = "crates/duolo-plugin-host" }
+duolo-builtins = { path = "crates/duolo-builtins" }
 
 anyhow = "1"
 thiserror = "2"

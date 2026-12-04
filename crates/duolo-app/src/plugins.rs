@@ -9,12 +9,15 @@ use std::sync::{Arc, Mutex, RwLock};
 
 use duolo_core::wire::Overview;
 use duolo_core::{Command, CommandResult, TaskEvent, TaskId};
-use duolo_plugin_api::protocol::ActionStateParams;
+use duolo_plugin_api::protocol::{ActionStateParams, TaskNoticeParams};
 use duolo_plugin_host::{Desk, Host, HostOptions};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::AppState;
+
+/// How long a plugin's one-off question to the quick agent may take (`agent/ask`).
+const ASK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(25);
 
 /// Set by the app's environment to start in safe mode, like `duolo --safe`.
 const SAFE_ENV: &str = "DUOLO_SAFE_MODE";
@@ -28,7 +31,8 @@ pub fn safe_mode(mut args: impl Iterator<Item = String>) -> bool {
 pub fn start(app: &AppHandle) {
     let state = app.state::<AppState>();
     let paths = state.engine().paths().clone();
-    let options = HostOptions { safe: safe_mode(std::env::args()), ..HostOptions::default() };
+    let options =
+        HostOptions { safe: safe_mode(std::env::args()), natives: duolo_builtins::natives(), ..HostOptions::default() };
     // Read the saved choices now, so built-ins that are on stay on (for phone links already running) while the
     // host starts; `refresh_native_plugins` keeps them current afterwards.
     let registry = duolo_plugin_host::Registry::for_mode(&paths, options.safe);
@@ -177,6 +181,28 @@ impl Desk for AppDesk {
     fn notify(&self, title: &str, body: &str, task: Option<TaskId>) {
         let app_id = self.app.config().identifier.clone();
         crate::platform::notify(&app_id, task.map_or(0, |t| t.0), title, body);
+    }
+
+    fn task_notice(&self, _plugin: &str, notice: TaskNoticeParams) {
+        let notice = crate::alerts::Notice { task: notice.task.0, state: notice.state, kind: notice.kind };
+        self.app.state::<AppState>().alerts.push(notice);
+    }
+
+    fn badge(&self, plugin: &str, count: Option<u32>) {
+        self.app.state::<AppState>().alerts.set_badge(&self.app, plugin, count);
+    }
+
+    fn ask_agent(&self, prompt: &str) -> Result<String, String> {
+        use duolo_core::process::{output_within, Prompted};
+        // Taken out under the lock, run without it: an answer takes seconds.
+        let agent = self.app.state::<AppState>().engine().quick_agent().ok_or("no agent for small jobs")?;
+        let asked = Prompted::new(&agent, Some(prompt)).ok_or("the agent takes no prompt")?;
+        let (status, out) = output_within(asked, ASK_TIMEOUT).map_err(|e| e.to_string())?;
+        if status.success() {
+            Ok(out)
+        } else {
+            Err(format!("the agent exited with {status}"))
+        }
     }
 
     fn action_state(&self, plugin: &str, state: ActionStateParams) {

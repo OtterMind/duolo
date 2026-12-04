@@ -2,7 +2,7 @@
 //! shape as `duolo_link::Host` for the phone, so plugins see what the phone sees and run commands the same
 //! way. Implementations take the engine lock only inside each call, briefly; the host never holds it.
 
-use duolo_plugin_api::protocol::ActionStateParams;
+use duolo_plugin_api::protocol::{ActionStateParams, TaskNoticeParams};
 use duolo_plugin_api::{Command, CommandResult, Overview, TaskEvent, TaskId};
 
 pub trait Desk: Send + Sync + 'static {
@@ -28,6 +28,15 @@ pub trait Desk: Send + Sync + 'static {
     /// may have changed.
     fn plugins_changed(&self) {}
     fn usage_changed(&self) {}
+    /// A plugin reminds the user of a task (`notify/task`); the desktop app picks the channels.
+    fn task_notice(&self, _plugin: &str, _notice: TaskNoticeParams) {}
+    /// The number a plugin puts on Duolo's icon; `None` clears it (the plugin stopped).
+    fn badge(&self, _plugin: &str, _count: Option<u32>) {}
+    /// Asks the user's quick AI agent a one-off question (`agent/ask`). Takes seconds; never called with a
+    /// lock held.
+    fn ask_agent(&self, _prompt: &str) -> Result<String, String> {
+        Err("no agent to ask".into())
+    }
     /// The user's language, sent to plugins when they start.
     fn locale(&self) -> String {
         duolo_core::i18n::locale().to_string()

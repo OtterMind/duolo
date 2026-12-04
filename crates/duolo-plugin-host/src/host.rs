@@ -45,6 +45,9 @@ use crate::state;
 use crate::storage::{Storage, StorageError};
 use duolo_plugin_api::protocol::{QuotaEvent, QuotaKind};
 
+/// The command a naming provider answers with a branch name for the request in its first argument.
+pub const SUGGEST_BRANCH: &str = "suggest-branch";
+
 /// Longest badge on a toolbar button.
 const MAX_BADGE_CHARS: usize = 16;
 
@@ -395,6 +398,33 @@ impl Host {
     /// Poll account sources only while a permitted plugin subscribes to quota events.
     pub fn observes_quota(&self) -> bool {
         self.state().slots.values().any(|slot| QuotaKind::ALL.iter().any(|kind| slot.queue.wants(kind.name())))
+    }
+
+    /// Every task's state, as the task list shows it, for plugins watching `task_states` (reminders). Cheap:
+    /// only plugins that asked for it get it, and only the latest one waits in a queue.
+    pub fn deliver_states(&self, states: &duolo_plugin_api::protocol::TaskStates) {
+        for slot in self.state().slots.values_mut() {
+            slot.queue.push_states(states);
+        }
+    }
+
+    /// A branch name for a new task's request, from the first plugin offering naming (`naming_providers`,
+    /// command `suggest-branch`). `None` when there is none, or it failed: the task keeps its own name.
+    pub fn suggest_branch(&self, prompt: &str) -> Option<String> {
+        let plugin = {
+            let state = self.state();
+            let found = state
+                .registry
+                .active()
+                .filter(|p| self.runnable(p))
+                .find(|p| p.manifest.as_ref().is_some_and(|m| !m.contributes.naming_providers.is_empty()))
+                .map(Plugin::id);
+            found?
+        };
+        let params =
+            CommandRunParams { command: SUGGEST_BRANCH.into(), task: None, agent: None, args: vec![prompt.into()] };
+        let answer = self.run_command(&plugin, params).ok()?;
+        answer.as_str().map(str::to_string).filter(|name| !name.is_empty())
     }
 
     pub fn deliver_quota(&self, events: &[QuotaEvent]) {
@@ -1363,6 +1393,20 @@ impl PluginHandler {
                 self.log.write(&format!("{:?}", p.level).to_lowercase(), &p.message);
                 Ok(Value::Null)
             }
+            method::TASK_NOTICE => {
+                self.desk.task_notice(&self.id, params(value)?);
+                Ok(Value::Null)
+            }
+            method::BADGE => {
+                let p: duolo_plugin_api::protocol::BadgeParams = params(value)?;
+                self.desk.badge(&self.id, Some(p.count));
+                Ok(Value::Null)
+            }
+            method::AGENT_ASK => {
+                let p: duolo_plugin_api::protocol::AgentAskParams = params(value)?;
+                let text = self.desk.ask_agent(&p.prompt).map_err(|err| (ErrorCode::CommandFailed, err))?;
+                Ok(serde_json::to_value(duolo_plugin_api::protocol::AgentAskResult { text }).unwrap_or_default())
+            }
             method::ACTION_STATE => {
                 let p: ActionStateParams = params(value)?;
                 // Only its own buttons, with a badge that fits on one: the UI keeps a state per button.
@@ -1419,6 +1463,8 @@ impl Handler for PluginHandler {
     }
 
     fn exited(&self, expected: bool) {
+        // What it showed goes with it.
+        self.desk.badge(&self.id, None);
         if let Some(inner) = self.inner.upgrade() {
             inner.exited(&self.id, self.generation, expected);
         }

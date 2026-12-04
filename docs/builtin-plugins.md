@@ -139,3 +139,21 @@ pub trait HostApi: Send + Sync {
 - 边界测试：`crates/duolo-plugin-host/tests/boundary.rs`。现存的越界（57 处）记在同目录的 `boundary-allowlist.txt`，
   只许减不许增：新增的越界、修好了却还列着的、数量变了的，都会让测试失败。看现状用 `DUOLO_BOUNDARY_WRITE=1` 重写这个文件。
 - 测试：`tests/native.rs`（命令、能力检查、事件、高风险能力、panic、卡死），`tests/boundary.rs`。
+
+## 第 1 步实际做成的样子（提醒、起名）
+
+- **提醒**（`plugins/duolo.notifications`，crate `duolo-notifications`）：规则（`policy.rs`，原来编进引擎）和插件代码在一起。
+  桌面应用每次生成快照，把所有任务的状态作为 `task_states` 事件发给插件（队列里只留最新一份，所以插件看到的是一串
+  状态流，不是每一次变化）；插件判断该提醒时调用 `notify/task`，图标上的数字用 `badge/set`，插件停了数字自动清掉。
+  桌面应用只管渠道：系统通知（用户正看着的任务不弹、设置里关了的不弹）、手机推送、提示音、图标数字。
+- **起名**（`plugins/duolo.naming`）：和方案里写的"用钩子"不同——AI 起名要好几秒，钩子只有 1 秒，而且现在的做法本来就是
+  建好任务后再换分支名。所以内核只认"起名提供者"这个扩展点（清单里的 `naming_providers`），向它发 `suggest-branch`
+  命令；插件用新的 `agent/ask`（能力 `agent:ask`）问用户的快速 Agent，再清理成分支名。
+- **新增接口**：事件 `task_states`；方法 `notify/task`、`badge/set`（能力 `notify`）、`agent/ask`（新能力 `agent:ask`）。
+  SDK 类型已重新生成。
+- **注册**：`crates/duolo-builtins` 列出所有内置插件的代码，是唯一允许依赖 `plugins/` 下 crate 的地方；桌面应用把它交给宿主。
+- 引擎不再依赖 `duolo-naming`，也不再用 `#[path]` 编进提醒规则；`Engine::namer()` 改名 `quick_agent()`，不再判断插件开没开。
+- 边界测试修了一个漏洞（`#[cfg(test)] mod conformance;` 让整份 `lib.rs` 被跳过），因此名单里多出几条原本就有、之前没查到的
+  越界（引擎里的调度 bot、`duolo.changes`、`duolo.review`）。
+- 测试：两个插件各自的单元测试；`crates/duolo-builtins/tests/end_to_end.rs` 用真实的宿主跑两个插件，从任务状态到提醒和图标数字、
+  从起名请求到分支名。

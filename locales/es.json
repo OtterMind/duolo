@@ -1390,6 +1390,7 @@
   "plugin.capability.hooksPrompt": "Cambiar tus mensajes a los agentes antes de enviarlos (riesgo alto: el agente puede recibir palabras que no escribiste)",
   "plugin.capability.terminalOpen": "Abrir terminales en las carpetas de las tareas y ejecutar comandos en las terminales que abra este complemento",
   "plugin.capability.uiActions": "Mostrar estado en sus botones de la barra",
+  "plugin.capability.agentAsk": "Hacer preguntas breves a tu agente de IA (usa tu cuota)",
   "plugin.capability.net": "Conectarse a {domain}",
   "plugin.enableHonest": "Esto solo limita lo que hace a través de Duolo. El programa en sí puede leer archivos y usar la red como cualquier programa de tu equipo.",
   "plugin.noCapabilities": "Nada a través de Duolo",

@@ -1390,6 +1390,7 @@
   "plugin.capability.hooksPrompt": "在你的訊息傳給 Agent 之前修改它（高風險：Agent 可能收到不是你寫的話）",
   "plugin.capability.terminalOpen": "在任務目錄中開啟終端機，並在此外掛程式開啟的終端機中執行指令",
   "plugin.capability.uiActions": "在它的工具列按鈕上顯示狀態",
+  "plugin.capability.agentAsk": "向你的 AI Agent 問一些簡短的問題（會用掉你的額度）",
   "plugin.capability.net": "連線到 {domain}",
   "plugin.enableHonest": "這些只限制它透過 Duolo 能做什麼。這個程式本身和電腦上的其他程式一樣，能讀檔案、能上網。",
   "plugin.noCapabilities": "不透過 Duolo 做任何事",

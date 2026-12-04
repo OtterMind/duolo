@@ -53,7 +53,7 @@ export type PlanItemOverview = { created?: number | null; files?: Array<string>;
 
 export type PlanOverview = { agreement?: string | null; automations?: Array<PlanAutomationOverview>; conflicts?: Array<string>; createdAt: number; id: number; items: Array<PlanItemOverview>; status: string; title: string };
 
-export type PluginEvent = (TaskEvent | QuotaEvent);
+export type PluginEvent = (TaskEvent | QuotaEvent | TaskStates);
 
 export type ProjectOverview = { branch?: string; branches?: Array<string>; id: string; name: string };
 
@@ -86,6 +86,12 @@ export type TaskEvent = { at: number; seq: number; task: number } & ({ branch: s
 export type TaskOverview = { automation?: string | null; branch?: string; diff?: (DiffOverview | null); id: number; last?: string; project: string; prompt?: (PromptOverview | null); repo?: string; review?: (ReviewOverview | null); reviewer: AgentOption; reviewingSince?: number | null; screen?: string | null; seq?: number; since?: number; state?: TaskState; status: string; title: string; untitled?: boolean; updatedAt: number; writer: AgentOption };
 
 export type TaskState = ("review_failed" | "writing" | "reviewing" | "passed" | "ended" | "not_started" | "needs_you" | "issues" | "crashed" | "reviewed" | "written");
+
+export type TaskStateEntry = { automation?: boolean; state: TaskState; task: number };
+
+export type TaskStates = { at: number; tasks: Array<TaskStateEntry>; type: TaskStatesKind };
+
+export type TaskStatesKind = "task_states";
 
 export type TerminalOpenParams = { task: number };
 

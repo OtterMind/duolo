@@ -32,6 +32,7 @@ duolo-git.workspace = true
 duolo-link.workspace = true
 duolo-plugin-api.workspace = true
 duolo-plugin-host.workspace = true
+duolo-builtins.workspace = true
 duolo-voice.workspace = true
 which.workspace = true
 tauri = { version = "2", features = [] }

@@ -1390,6 +1390,7 @@
   "plugin.capability.hooksPrompt": "Modificare i tuoi messaggi agli agenti prima dell’invio (rischio alto: l’agente può ricevere parole che non hai scritto)",
   "plugin.capability.terminalOpen": "Aprire terminali nelle cartelle delle attività ed eseguire comandi nei terminali aperti da questo plugin",
   "plugin.capability.uiActions": "Mostrare lo stato sui suoi pulsanti della barra",
+  "plugin.capability.agentAsk": "Fare brevi domande al tuo agente IA (usa la tua quota)",
   "plugin.capability.net": "Comunicare con {domain}",
   "plugin.enableHonest": "Questo limita solo ciò che fa tramite Duolo. Il programma stesso può leggere file e usare la rete come qualsiasi programma del computer.",
   "plugin.noCapabilities": "Niente tramite Duolo",

@@ -411,11 +411,9 @@ pub struct AgentDefaults {
 
 /// 根据需求让 AI 给新分支起名；没装、超时或结果不能用时返回空，界面用默认名字。
 #[tauri::command]
-pub async fn suggest_branch(state: State<'_, AppState>, prompt: String) -> Res<Option<String>> {
-    let Some(namer) = state.engine().namer() else { return Ok(None) };
-    let suggestion =
-        tauri::async_runtime::spawn_blocking(move || duolo_engine::suggest_branch(&namer, &prompt)).await?;
-    Ok(suggestion.filter(|_| state.engine().bundled_enabled(duolo_engine::naming::PLUGIN_ID)))
+pub async fn suggest_branch(app: AppHandle, prompt: String) -> Res<Option<String>> {
+    // A plugin offering naming answers (the built-in one asks the quick AI agent); takes seconds.
+    blocking(app, move |state| Ok(state.plugins.get().and_then(|host| host.suggest_branch(&prompt)))).await
 }
 
 /// AI 起好名字后，换掉任务自动起的分支名。
@@ -1393,7 +1391,6 @@ pub struct NotificationSettings {
 
 #[tauri::command]
 pub async fn notification_settings(app: AppHandle) -> Res<NotificationSettings> {
-    app.state::<AppState>().engine().require_bundled_plugin(duolo_engine::notify::PLUGIN_ID)?;
     let prefs = app.state::<AppState>().alerts.prefs();
     // 问系统要等它回答，放到后台线程。
     let permission = tauri::async_runtime::spawn_blocking(crate::platform::notify_permission)
@@ -1404,7 +1401,6 @@ pub async fn notification_settings(app: AppHandle) -> Res<NotificationSettings> 
 
 #[tauri::command]
 pub fn set_notification_settings(state: State<'_, AppState>, prefs: crate::alerts::NotifyPrefs) -> Res<()> {
-    state.engine().require_bundled_plugin(duolo_engine::notify::PLUGIN_ID)?;
     state.alerts.set_prefs(prefs);
     let path = state.engine().paths().settings_file();
     Ok(Settings::update(&path, |s| {

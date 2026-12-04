@@ -24,6 +24,7 @@ pub fn describe(capability: &Capability) -> String {
         Capability::HooksPrompt => "plugin.capability.hooksPrompt",
         Capability::TerminalOpen => "plugin.capability.terminalOpen",
         Capability::UiActions => "plugin.capability.uiActions",
+        Capability::AgentAsk => "plugin.capability.agentAsk",
         Capability::Net(domain) => return duolo_core::tf("plugin.capability.net", &[("domain", domain)]),
     };
     duolo_core::t(key)

@@ -38,9 +38,18 @@ fn relative(path: &Path) -> String {
     path.strip_prefix(repo()).unwrap_or(path).to_string_lossy().replace('\\', "/")
 }
 
-/// The code of a Rust file without its test module (tests may name anything).
+/// The code of a Rust file without its test module (tests may name anything): everything before a
+/// `#[cfg(test)]` that opens a module with a body. A `#[cfg(test)] mod conformance;` line doesn't end the code.
 fn without_tests(text: &str) -> &str {
-    text.find("#[cfg(test)]").map_or(text, |i| &text[..i])
+    let mut from = 0;
+    while let Some(i) = text[from..].find("#[cfg(test)]").map(|i| i + from) {
+        let next = text[i..].lines().nth(1).unwrap_or_default().trim();
+        if next.starts_with("mod ") && next.ends_with('{') {
+            return &text[..i];
+        }
+        from = i + 1;
+    }
+    text
 }
 
 /// `name = "…"` of each plugin crate.
@@ -85,6 +94,10 @@ fn violations() -> BTreeMap<String, usize> {
     // 1 and 2: the kernel crates.
     for entry in std::fs::read_dir(root.join("crates")).unwrap().flatten() {
         let krate = entry.path();
+        // The one crate that lists the built-in plugins' code for the desktop app.
+        if krate.ends_with("duolo-builtins") {
+            continue;
+        }
         let toml_path = krate.join("Cargo.toml");
         for dep in duolo_dependencies(&read(&toml_path)) {
             if plugins.contains(&dep) {
@@ -215,7 +228,11 @@ fn the_checks_see_violations() {
         ),
         ["duolo-core", "duolo-naming"]
     );
-    assert_eq!(without_tests("fn a() {}\n#[cfg(test)]\nmod tests { \"duolo.x\" }"), "fn a() {}\n");
+    assert_eq!(without_tests("fn a() {}\n#[cfg(test)]\nmod tests {\n\"duolo.x\" }"), "fn a() {}\n");
+    assert_eq!(
+        without_tests("#[cfg(test)]\nmod conformance;\nfn b() {}\n"),
+        "#[cfg(test)]\nmod conformance;\nfn b() {}\n"
+    );
     let list = format(&BTreeMap::from([("names-plugin  a.rs  duolo.x".to_string(), 2)]));
     assert_eq!(parse(&list).get("names-plugin  a.rs  duolo.x"), Some(&2));
     assert!(

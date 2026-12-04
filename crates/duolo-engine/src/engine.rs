@@ -397,11 +397,9 @@ impl Engine {
         self.preferred_agent(&self.config.writer, false)
     }
 
-    /// 给新分支起名用的命令；不用 AI 起名、没有能用的 Agent 时为 None。
-    pub fn namer(&self) -> Option<OneShot> {
-        if !self.bundled_enabled(crate::naming::PLUGIN_ID) {
-            return None;
-        }
+    /// The quick agent for small one-off questions (plugins ask it through `agent/ask`, e.g. to name
+    /// branches): `namer` in config.toml, else the quickest available agent. `None` when there is none.
+    pub fn quick_agent(&self) -> Option<OneShot> {
         self.small_job(&self.config.namer)
     }
 
@@ -1984,11 +1982,8 @@ pub(crate) mod tests {
         let open = |config: &str| {
             let dir = tempfile::tempdir().unwrap();
             std::fs::write(dir.path().join("config.toml"), config).unwrap();
-            let mut engine = Engine::open(Paths::at(dir.path())).unwrap();
-            let configured = engine.namer().map(|c| c.argv);
-            engine.set_bundled_plugins(|id| id != crate::naming::PLUGIN_ID);
-            assert!(engine.namer().is_none());
-            configured
+            let engine = Engine::open(Paths::at(dir.path())).unwrap();
+            engine.quick_agent().map(|c| c.argv)
         };
         // 别的内置 Agent 本机装没装都不影响结果。
         let fake = "[agents.claude]\ncommand = \"git\"\n[agents.codex]\ncommand = \"duolo-no-such-command\"\n\
@@ -2308,7 +2303,7 @@ pub(crate) mod tests {
         let id = engine.create_task_with(&project, "Login loops (#12)", &opts).unwrap();
         assert_eq!(engine.state().task(id).unwrap().branch, "fix/login");
 
-        engine.set_bundled_plugins(|id| id != crate::issues::PLUGIN_ID && id != crate::naming::PLUGIN_ID);
+        engine.set_bundled_plugins(|id| id != crate::issues::PLUGIN_ID);
         let denied = engine.create_task_with(&project, "Another import", &opts).unwrap_err();
         assert_eq!(
             denied.downcast_ref::<UserError>(),

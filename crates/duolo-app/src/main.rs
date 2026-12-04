@@ -568,8 +568,9 @@ fn spawn_snapshot_loop(app: AppHandle) {
                 let overview = link
                     .filter(|(link, _)| link.wants_updates())
                     .map(|(_, host)| host.overview(&mut engine, &snapshot));
-                // 任务在等你、做完了（规则见 `duolo_engine::notify`）：电脑上弹系统通知，手机上推送。
-                let due = state.alerts.observe(&snapshot, engine.bundled_enabled(duolo_engine::notify::PLUGIN_ID));
+                // Reminders plugins asked for since the last snapshot (when to remind is theirs, see `alerts`):
+                // a system notification here, a push to the phone.
+                let due = state.alerts.take();
                 let pushes = match link {
                     Some((link, _)) if !due.is_empty() && link.has_phones() => {
                         phone::notices(&mut engine, &snapshot, &due)
@@ -587,9 +588,8 @@ fn spawn_snapshot_loop(app: AppHandle) {
             if held.elapsed() > SLOW_SNAPSHOT {
                 eprintln!("snapshot: held the engine for {:?}", held.elapsed());
             }
-            let reminders = state.engine().bundled_enabled(duolo_engine::notify::PLUGIN_ID);
-            state.alerts.show(&app, &snapshot, &due, reminders);
-            if let Some((link, _)) = link.filter(|_| reminders) {
+            state.alerts.show(&app, &snapshot, &due);
+            if let Some((link, _)) = link {
                 link.notify(pushes);
             }
             // 任务的事件流（对话、工具调用、状态、等你选……），手机端也用它。
@@ -599,6 +599,8 @@ fn spawn_snapshot_loop(app: AppHandle) {
             // Plugins get the same events, queued per plugin; the engine lock is already released here.
             if let Some(plugins) = state.plugins.get() {
                 plugins.deliver(&events);
+                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+                plugins.deliver_states(&alerts::task_states(&snapshot, now.as_millis() as u64));
             }
             if !events.is_empty() {
                 let _ = app.emit("task-events", &events);

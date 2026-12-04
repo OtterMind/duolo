@@ -1390,6 +1390,7 @@
   "plugin.capability.hooksPrompt": "メッセージをエージェントに送る前に変更する（高リスク：あなたが書いていない内容がエージェントに届く可能性があります）",
   "plugin.capability.terminalOpen": "タスクのフォルダーでターミナルを開き、このプラグインが開いたターミナルでコマンドを実行する",
   "plugin.capability.uiActions": "自分のツールバーボタンに状態を表示する",
+  "plugin.capability.agentAsk": "AI エージェントに短い質問をする（あなたの利用枠を使います）",
   "plugin.capability.net": "{domain} と通信する",
   "plugin.enableHonest": "これは Duolo を通してできることだけを制限します。プログラム自体は、パソコン上のほかのプログラムと同じようにファイルを読んだりネットワークを使ったりできます。",
   "plugin.noCapabilities": "Duolo を通しては何もしません",

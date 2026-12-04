@@ -1,15 +1,17 @@
-//! 提醒：每次生成快照后按 `duolo_engine::notify` 的规则看出该提醒的变化，交给两个渠道——这里的系统通知
-//! （`platform::notify`，用户正在看这个任务、设置里关了的不弹）和手机推送（`duolo_link`，手机开着应用时服务器不推）。
-//! 还有 Dock 图标上的数字。点了通知打开 Duolo、切到那个任务（界面收 `open-task`）。
+//! Reminders. When to remind is a plugin's business (the built-in `duolo.notifications`, docs/builtin-plugins.md):
+//! each snapshot, every task's state goes to plugins as `task_states`, and a plugin asks for a reminder with
+//! `notify/task`. This module is the channels: a system notification here (`platform::notify`; not for the task
+//! the user is looking at, and only the kinds turned on in settings), a push to the phone (`duolo_link`), a
+//! sound, and the number a plugin puts on the icon. Clicking a notification opens that task (`open-task`).
 
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
-use std::time::Instant;
 
 use duolo_core::wire::TaskState;
-use duolo_core::Settings;
-use duolo_engine::notify::{self, Notice, NoticeKind, Watcher};
+use duolo_core::{Settings, TaskId};
 use duolo_plugin_api::manifest::SoundEvent;
+use duolo_plugin_api::protocol::{NoticeKind, TaskStateEntry, TaskStates, TaskStatesKind};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -32,9 +34,20 @@ impl NotifyPrefs {
     }
 }
 
+/// A reminder a plugin asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Notice {
+    pub task: u64,
+    pub state: TaskState,
+    pub kind: NoticeKind,
+}
+
 #[derive(Debug)]
 pub struct Alerts {
-    watcher: Mutex<Watcher>,
+    /// Reminders plugins asked for since the last snapshot.
+    pending: Mutex<Vec<Notice>>,
+    /// The number each plugin puts on the icon; the icon shows the largest.
+    badges: Mutex<BTreeMap<String, u32>>,
     prefs: Mutex<NotifyPrefs>,
     /// 界面右侧显示的任务（并排时是几格）。
     viewing: Mutex<Vec<u64>>,
@@ -42,18 +55,17 @@ pub struct Alerts {
     focused: AtomicBool,
     /// 图标上现在的数字；还没设过时是 `usize::MAX`。
     badge: AtomicUsize,
-    started: Instant,
 }
 
 impl Alerts {
     pub fn new(prefs: NotifyPrefs) -> Self {
         Self {
-            watcher: Mutex::new(Watcher::new()),
+            pending: Mutex::new(Vec::new()),
+            badges: Mutex::new(BTreeMap::new()),
             prefs: Mutex::new(prefs),
             viewing: Mutex::new(Vec::new()),
             focused: AtomicBool::new(true),
             badge: AtomicUsize::new(usize::MAX),
-            started: Instant::now(),
         }
     }
 
@@ -73,21 +85,36 @@ impl Alerts {
         self.focused.store(focused, Ordering::Relaxed);
     }
 
-    /// 看一遍新快照，返回该提醒的变化（两个渠道共用，见 [`Alerts::show`]）。
-    /// 定时任务建的任务做完了不提醒：结果交给调度 bot，正常的进每天的汇总，有问题的 bot 会告诉你。
-    pub fn observe(&self, snapshot: &Snapshot, enabled: bool) -> Vec<Notice> {
-        let states: Vec<(u64, TaskState)> = tasks(snapshot).map(|t| (t.id, t.state)).collect();
-        let now = self.started.elapsed().as_millis() as u64;
-        let mut notices = self.watcher.lock().unwrap_or_else(|p| p.into_inner()).observe_enabled(enabled, now, &states);
-        notices.retain(|n| {
-            n.kind != NoticeKind::Done
-                || tasks(snapshot).find(|t| t.id == n.task).is_none_or(|t| t.automation.is_none())
-        });
-        notices
+    /// A plugin asked for a reminder (`notify/task`); it goes out with the next snapshot.
+    pub fn push(&self, notice: Notice) {
+        self.pending.lock().unwrap_or_else(|p| p.into_inner()).push(notice);
     }
 
-    /// 电脑上的渠道：发系统通知（用户正在看这个任务、设置里关了这一类的不发），更新图标上的数字。
-    pub fn show(&self, app: &AppHandle, snapshot: &Snapshot, notices: &[Notice], enabled: bool) {
+    /// The reminders asked for since the last call (both channels use them, see [`Alerts::show`]).
+    pub fn take(&self) -> Vec<Notice> {
+        std::mem::take(&mut *self.pending.lock().unwrap_or_else(|p| p.into_inner()))
+    }
+
+    /// A plugin's number on the icon (`badge/set`); `None` when the plugin stopped.
+    pub fn set_badge(&self, app: &AppHandle, plugin: &str, count: Option<u32>) {
+        let count = {
+            let mut badges = self.badges.lock().unwrap_or_else(|p| p.into_inner());
+            match count {
+                Some(count) => badges.insert(plugin.to_string(), count),
+                None => badges.remove(plugin),
+            };
+            badges.values().copied().max().unwrap_or(0) as usize
+        };
+        if self.badge.swap(count, Ordering::Relaxed) != count {
+            if let Some(window) = app.get_webview_window("main") {
+                crate::platform::set_badge(&window, count);
+            }
+        }
+    }
+
+    /// The computer's channel: a system notification (not for the task the user is looking at, nor for kinds
+    /// turned off in settings) and a sound.
+    pub fn show(&self, app: &AppHandle, snapshot: &Snapshot, notices: &[Notice]) {
         // 窗口不在前台（隐藏、最小化、切到别的程序）时谁也没在看。
         let viewing = if self.focused.load(Ordering::Relaxed) {
             self.viewing.lock().map(|v| v.clone()).unwrap_or_default()
@@ -95,7 +122,7 @@ impl Alerts {
             Vec::new()
         };
         let app_id = app.config().identifier.clone();
-        let due = if enabled { due_here(notices, self.prefs(), &viewing) } else { Vec::new() };
+        let due = due_here(notices, self.prefs(), &viewing);
         for notice in &due {
             let Some(task) = tasks(snapshot).find(|t| t.id == notice.task) else { continue };
             let title = if task.untitled { duolo_core::t("task.untitled") } else { task.title.clone() };
@@ -106,14 +133,15 @@ impl Alerts {
         if !events.is_empty() {
             let _ = app.emit("alert-sound", AlertSound { events });
         }
-        let states: Vec<(u64, TaskState)> = tasks(snapshot).map(|t| (t.id, t.state)).collect();
-        let count = if enabled { notify::badge_count(&states) } else { 0 };
-        if self.badge.swap(count, Ordering::Relaxed) != count {
-            if let Some(window) = app.get_webview_window("main") {
-                crate::platform::set_badge(&window, count);
-            }
-        }
     }
+}
+
+/// Every task's state, as the task list shows it, for plugins (`task_states`).
+pub fn task_states(snapshot: &Snapshot, at: u64) -> TaskStates {
+    let tasks = tasks(snapshot)
+        .map(|t| TaskStateEntry { task: TaskId(t.id), state: t.state, automation: t.automation.is_some() })
+        .collect();
+    TaskStates { kind: TaskStatesKind::TaskStates, at, tasks }
 }
 
 /// What the UI hears on `alert-sound`.

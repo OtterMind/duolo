@@ -2,4 +2,6 @@ schema = 1
 id = "duolo.notifications"
 name = "%settings.notifications%"
 version = "1.0.0"
-execution = "data"
+execution = "program"
+capabilities = ["task:read", "notify"]
+activation = ["event:task_states"]

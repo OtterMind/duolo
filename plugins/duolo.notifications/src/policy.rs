@@ -12,8 +12,6 @@ use std::collections::HashMap;
 
 use duolo_core::wire::TaskState;
 
-pub const PLUGIN_ID: &str = "duolo.notifications";
-
 /// 等你处理、出错要稳定多久才提醒（毫秒）。Agent 自己报告的状态很少抖动，等得短一些。
 const SETTLE_ATTENTION_MS: u64 = 2_000;
 /// 做完了要稳定多久才提醒（毫秒）：一轮里两次调用之间会短暂空闲，写完也常常马上开始审阅。
@@ -21,14 +19,8 @@ const SETTLE_DONE_MS: u64 = 8_000;
 /// 同一个任务的同一类提醒，多久之内不再发（毫秒）。
 pub const COOLDOWN_MS: u64 = 60_000;
 
-/// 提醒归哪一类，设置里分别开关。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum NoticeKind {
-    /// 等你确认、回答问题，或者出错了。
-    NeedsYou,
-    /// 写完了、审完了。
-    Done,
-}
+/// Which kind a reminder is; the user turns each on or off in settings.
+pub use duolo_plugin_api::protocol::NoticeKind;
 
 /// 要发的一条提醒。文案由各个渠道按 `state` 写。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

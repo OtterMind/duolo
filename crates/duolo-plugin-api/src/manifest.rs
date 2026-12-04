@@ -397,6 +397,30 @@ pub struct ActionSpec {
     pub shortcut: Option<String>,
 }
 
+/// Shortcuts Duolo itself uses (`MENU_SHORTCUTS` and `EXTRA_SHORTCUTS` in app/src/App.tsx) and the editing
+/// ones every app uses. Written the macOS way, modifiers in the order ⌘⌥⇧.
+pub const RESERVED_SHORTCUTS: &[&str] =
+    &["⌘⇧R", "⌘⌥↑", "⌘⌥↓", "⌘⇧F", "⌘⇧W", "⌘⇧↵", "⌘⌥←", "⌘⌥→", "⌘⇧Z", "⌘⇧N", "⌘⇧T", "⌘⌥I", "⌘⌥J"];
+
+/// A shortcut a plugin's button or menu item may claim: ⌘ with ⌥ and/or ⇧, then one letter, digit, arrow or
+/// ↵, and not one in [`RESERVED_SHORTCUTS`]. Plain ⌘ plus a key is for Duolo and the system (copy, paste,
+/// close), and ⌃ is never used: it is the terminal's Ctrl (⌃C interrupts the agent). On Windows and Linux ⌘
+/// becomes Ctrl. `app/src/lib/shortcuts.ts` follows the same rule.
+pub fn valid_shortcut(shortcut: &str) -> bool {
+    let key: String = shortcut.chars().filter(|c| !"⌘⌥⇧⌃".contains(*c)).collect();
+    let mods: String = shortcut.chars().filter(|c| "⌘⌥⇧⌃".contains(*c)).collect();
+    let key_ok = matches!(key.chars().count(), 1)
+        && key.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || "↵↑↓←→".contains(c));
+    let normal: String = ["⌘", "⌥", "⇧"].iter().filter(|m| mods.contains(**m)).copied().collect::<String>() + &key;
+    key_ok
+        && shortcut.ends_with(key.as_str())
+        && mods.contains('⌘')
+        && !mods.contains('⌃')
+        && (mods.contains('⌥') || mods.contains('⇧'))
+        && mods.chars().count() == normal.chars().count() - 1
+        && !RESERVED_SHORTCUTS.contains(&normal.as_str())
+}
+
 fn default_group() -> String {
     "view".into()
 }
@@ -523,7 +547,7 @@ impl Checked {
 /// after the id); a folder being developed can be called anything.
 pub fn check(dir: &Path, installed: bool) -> Checked {
     let path = dir.join(MANIFEST_FILE);
-    let text = match std::fs::read_to_string(&path) {
+    let text = match read_small(&path) {
         Ok(text) => text,
         Err(err) => {
             let problem = Problem::error(Code::Unreadable, &[("path", &path.display()), ("detail", &err)]);
@@ -539,17 +563,48 @@ pub fn check_builtin(text: &str) -> Checked {
     check_text(text, None, false)
 }
 
+/// Manifests and translation files are small; a bound keeps a bad plugin from making every listing slow.
+pub const MAX_TEXT_FILE_BYTES: u64 = 256 * 1024;
+
+/// Reads a text file of a plugin, refusing one over [`MAX_TEXT_FILE_BYTES`].
+fn read_small(path: &Path) -> std::io::Result<String> {
+    let size = std::fs::metadata(path)?.len();
+    if size > MAX_TEXT_FILE_BYTES {
+        return Err(std::io::Error::other(format!("larger than {} KB", MAX_TEXT_FILE_BYTES >> 10)));
+    }
+    std::fs::read_to_string(path)
+}
+
 fn check_text(text: &str, dir: Option<&Path>, installed: bool) -> Checked {
     let manifest = match toml::from_str::<Manifest>(text) {
         Ok(manifest) => manifest,
         Err(err) => {
-            let detail = err.to_string().trim().to_string();
-            return Checked { manifest: None, problems: vec![Problem::error(Code::Syntax, &[("detail", &detail)])] };
+            // A plugin for a newer Duolo may use fields and capabilities this one doesn't know. Tell the user
+            // what it needs rather than showing the syntax error those cause.
+            let problem = newer_than_this(text).unwrap_or_else(|| {
+                let detail = err.to_string().trim().to_string();
+                Problem::error(Code::Syntax, &[("detail", &detail)])
+            });
+            return Checked { manifest: None, problems: vec![problem] };
         }
     };
     let mut problems = Vec::new();
     Validator { dir, manifest: &manifest, problems: &mut problems }.run(installed);
     Checked { manifest: Some(manifest), problems }
+}
+
+/// When a manifest does not parse, whether it is written for a newer Duolo: a newer `schema`, or an
+/// `engines.duolo` this version doesn't meet.
+fn newer_than_this(text: &str) -> Option<Problem> {
+    let value: toml::Value = toml::from_str(text).ok()?;
+    if let Some(schema) = value.get("schema").and_then(toml::Value::as_integer).filter(|s| *s != i64::from(SCHEMA)) {
+        return Some(Problem::error(Code::Schema, &[("found", &schema), ("supported", &SCHEMA)]));
+    }
+    let range = value.get("engines")?.get("duolo")?.as_str()?;
+    let minimum = range.trim().strip_prefix(">=").map(str::trim)?;
+    duolo_core::text::parse_version(minimum)?;
+    duolo_core::text::is_older(crate::DUOLO_VERSION, minimum)
+        .then(|| Problem::error(Code::EnginesNewer, &[("range", &range), ("current", &crate::DUOLO_VERSION)]))
 }
 
 struct Validator<'a> {
@@ -572,7 +627,9 @@ impl Validator<'_> {
         }
         if !valid_plugin_id(&m.id) {
             self.error(Code::IdFormat, &[("id", &m.id)]);
-        } else if m.id.starts_with(RESERVED_PREFIX) && installed {
+        } else if m.id.starts_with(RESERVED_PREFIX) && self.dir.is_some() {
+            // Installed or in development: only plugins compiled into Duolo use the prefix, and a folder that
+            // took a built-in's id would quietly replace it.
             self.error(Code::IdReserved, &[("id", &m.id)]);
         }
         if let Some(dir) = self.dir.filter(|_| installed) {
@@ -774,12 +831,13 @@ impl Validator<'_> {
                 Some(("hook", name)) => hook::ALL.contains(&name),
                 _ => false,
             };
-            if entry
-                .strip_prefix("event:")
-                .is_some_and(|name| crate::protocol::QuotaKind::ALL.iter().any(|k| k.name() == name))
-                && !m.capabilities.contains(&Capability::UsageRead)
-            {
+            let event = entry.strip_prefix("event:").filter(|name| EVENTS.contains(name));
+            let quota = event.is_some_and(|name| crate::protocol::QuotaKind::ALL.iter().any(|k| k.name() == name));
+            if quota && !m.capabilities.contains(&Capability::UsageRead) {
                 self.error(Code::CapabilityMissing, &[("what", entry), ("capability", &"usage:read")]);
+            } else if event.is_some() && !quota && !m.capabilities.contains(&Capability::TaskRead) {
+                // Task events are only delivered with `task:read`: without it the plugin would never wake up.
+                self.error(Code::CapabilityMissing, &[("what", entry), ("capability", &"task:read")]);
             }
             if !known {
                 self.error(Code::Activation, &[("value", entry)]);
@@ -834,6 +892,9 @@ impl Validator<'_> {
         if !GROUPS.contains(&spec.group.as_str()) {
             self.error(Code::Group, &[("id", &spec.id), ("group", &spec.group)]);
         }
+        if let Some(shortcut) = spec.shortcut.as_deref().filter(|s| !valid_shortcut(s)) {
+            self.error(Code::Shortcut, &[("id", &spec.id), ("shortcut", &shortcut)]);
+        }
         let valid = match spec.action.split_once(':') {
             Some(("command", id)) => commands.contains(id),
             Some(("widget", id)) => self.manifest.contributes.widgets.iter().any(|w| w.id == id),
@@ -852,7 +913,11 @@ impl Validator<'_> {
             return;
         };
         let relative = Path::new(file);
-        let inside = !file.is_empty() && relative.components().all(|c| matches!(c, Component::Normal(_)));
+        // The same rule as serving the file (plugin-host `files::inside`): no backslashes, which are separators
+        // on Windows only, so a path that passes here also loads everywhere.
+        let inside = !file.is_empty()
+            && !file.contains('\\')
+            && relative.components().all(|c| matches!(c, Component::Normal(_)));
         let full = dir.join(relative);
         // Resolve links too: a link inside the folder must not point outside it.
         let resolved = full.canonicalize().ok().zip(dir.canonicalize().ok());
@@ -875,9 +940,8 @@ impl Validator<'_> {
     fn texts(&mut self) {
         let m = self.manifest;
         let c = &m.contributes;
-        let texts = m
-            .description
-            .iter()
+        let texts = std::iter::once(&m.name)
+            .chain(m.description.iter())
             .chain(c.themes.iter().map(|t| &t.label))
             .chain(c.terminal_themes.iter().map(|t| &t.label))
             .chain(c.panels.iter().map(|p| &p.title))
@@ -893,7 +957,11 @@ impl Validator<'_> {
         let Some(dir) = self.dir.filter(|_| !keys.is_empty()) else { return };
         let read = |locale: &str| -> Option<Result<BTreeMap<String, serde_json::Value>, String>> {
             let path = dir.join("locales").join(format!("{locale}.json"));
-            let text = std::fs::read_to_string(&path).ok()?;
+            let text = match read_small(&path) {
+                Ok(text) => text,
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => return None,
+                Err(err) => return Some(Err(format!("{}: {err}", path.display()))),
+            };
             Some(serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display())))
         };
         let english = match read("en") {
@@ -1210,6 +1278,61 @@ execution = "data"
     }
 
     #[test]
+    fn plugin_shortcuts_leave_the_terminal_and_duolo_alone() {
+        for good in ["⌘⇧G", "⌘⌥1", "⇧⌘G", "⌘⌥⇧↵"] {
+            assert!(valid_shortcut(good), "{good}");
+        }
+        // Editing and terminal keys, Duolo's own, and things that aren't shortcuts.
+        for bad in ["⌘C", "⌘V", "⌃C", "⌘⌃C", "⌘⇧R", "⌘⌥↓", "⌥↓", "⇧G", "⌘⇧", "⌘⇧GG", "⌘⇧g", "⌘⇧⇧G", "G⌘⇧", ""]
+        {
+            assert!(!valid_shortcut(bad), "{bad}");
+        }
+        let manifest = PROGRAM.replace("[[contributes.task_menu]]", "shortcut = \"⌃C\"\n\n[[contributes.task_menu]]");
+        assert!(manifest.contains("⌃C"));
+        let root = plugin("acme.feishu", &manifest, &[]);
+        assert_eq!(codes(&check(&root.path().join("acme.feishu"), true)), [Code::Shortcut]);
+    }
+
+    #[test]
+    fn plugins_for_a_newer_duolo_say_so() {
+        let newer = PROGRAM.replace("schema = 1", "schema = 1\nfuture = true\n[engines]\nduolo = \">=99.0.0\"");
+        let root = plugin("acme.feishu", &newer, &[]);
+        assert_eq!(codes(&check(&root.path().join("acme.feishu"), true)), [Code::EnginesNewer]);
+        let unknown = PROGRAM.replace("\"schedule\"", "\"clipboard:write\"").replace("schema = 1", "schema = 2");
+        let root = plugin("acme.feishu", &unknown, &[]);
+        assert_eq!(codes(&check(&root.path().join("acme.feishu"), true)), [Code::Schema]);
+        let broken = PROGRAM.replace("schema = 1", "schema = 1\nfuture = true");
+        let root = plugin("acme.feishu", &broken, &[]);
+        assert_eq!(codes(&check(&root.path().join("acme.feishu"), true)), [Code::Syntax], "not newer, just wrong");
+    }
+
+    #[test]
+    fn development_folders_cannot_take_a_built_in_id() {
+        let manifest = THEME.replace("acme.sakura", "duolo.theme-dark");
+        let root = plugin("anything", &manifest, &[]);
+        assert!(codes(&check(&root.path().join("anything"), false)).contains(&Code::IdReserved));
+        assert!(!codes(&check_builtin(&manifest)).contains(&Code::IdReserved));
+    }
+
+    #[test]
+    fn task_events_need_task_read() {
+        let without = PROGRAM.replace("\"task:read\", ", "");
+        assert!(without.contains("event:") && !without.contains("task:read"), "{without}");
+        let root = plugin("acme.feishu", &without, &[]);
+        let checked = check(&root.path().join("acme.feishu"), true);
+        assert!(codes(&checked).contains(&Code::CapabilityMissing), "{:?}", checked.problems);
+    }
+
+    #[test]
+    fn oversized_and_backslashed_files_are_refused() {
+        let root = plugin("acme.sakura", THEME, &[]);
+        let dir = root.path().join("acme.sakura");
+        let text = std::fs::read_to_string(dir.join(MANIFEST_FILE)).unwrap();
+        std::fs::write(dir.join(MANIFEST_FILE), format!("{text}\n# {}\n", "x".repeat(300 * 1024))).unwrap();
+        assert_eq!(codes(&check(&dir, true)), [Code::Unreadable]);
+    }
+
+    #[test]
     fn rewriting_messages_needs_its_own_capability() {
         assert!(PROGRAM.contains("task.create.before") && PROGRAM.contains("hooks:transform"));
         let prompt = PROGRAM.replace("task.create.before", "agent.prompt.before");
@@ -1273,6 +1396,15 @@ execution = "data"
         let assets: Vec<Code> =
             checked.problems.iter().map(|p| p.code).filter(|c| matches!(c, Code::Asset | Code::AssetType)).collect();
         assert_eq!(assets, [Code::AssetType, Code::Asset]);
+        // A backslash is a separator on Windows only: the host refuses to serve it, so the check refuses it too.
+        let manifest = THEME.replace("assets/ding.ogg", "assets\\\\ding.ogg");
+        // On unix that is a file name like any other, so the file exists and only the rule can refuse it.
+        let files: &[(&str, &[u8])] = &[("assets/sakura.webp", b"x"), ("assets\\ding.ogg", b"x")];
+        let root = plugin("y", &manifest, files);
+        let assets = |checked: Checked| checked.problems.iter().filter(|p| p.code == Code::Asset).count();
+        assert_eq!(assets(check(&root.path().join("y"), false)), 1);
+        let root = plugin("y", THEME, &[("assets/sakura.webp", b"x"), ("assets/ding.ogg", b"x")]);
+        assert_eq!(assets(check(&root.path().join("y"), false)), 0);
     }
 
     #[test]

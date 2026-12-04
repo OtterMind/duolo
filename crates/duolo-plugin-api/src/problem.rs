@@ -67,6 +67,7 @@ codes! {
     LocaleMissing => "pluginCheck.localeMissing",
     LocaleKeys => "pluginCheck.localeKeys",
     Value => "pluginCheck.value",
+    Shortcut => "pluginCheck.shortcut",
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

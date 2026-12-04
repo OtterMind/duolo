@@ -25,6 +25,7 @@ import type { AgentOption } from "../lib/agents";
 import { openDatabaseFor } from "../lib/databaseDialog";
 import { elapsed, isLive } from "../lib/format";
 import { isMac, kbd, matches } from "../lib/platform";
+import { pluginShortcutAllowed } from "../lib/shortcuts";
 import { requestShell } from "../lib/shellPanel";
 import { actionId, clickable, statusOf, type ActionStatus } from "../lib/pluginActions";
 import { pluginIcon } from "../lib/pluginIcons";
@@ -136,7 +137,7 @@ export function TaskToolbar(props: Props) {
       if (pane?.closest(".panes.is-split") && !pane.classList.contains("is-active")) return;
       if (e.defaultPrevented || e.isComposing || e.repeat || document.querySelector('[aria-modal="true"], .scrim, .context-menu')) return;
       const eligible = [...shown.filter(isPluginEntry).map((entry) => entry.action), ...pluginMenu(actions, context)];
-      const action = eligible.find((a) => a.shortcut && /[⌘⌥⌃]/.test(a.shortcut) && matches(e, a.shortcut));
+      const action = eligible.find((a) => pluginShortcutAllowed(a.shortcut) && matches(e, a.shortcut));
       if (!action || !clickable(statusOf(statuses, task.id, action.id))) return;
       e.preventDefault();
       runAction(action);

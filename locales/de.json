@@ -1372,6 +1372,7 @@
   "pluginCheck.localeMissing": "Keine Übersetzung für {locales}. Stattdessen wird Englisch angezeigt.",
   "pluginCheck.localeKeys": "In locales/{locale}.json fehlen {count} Texte. Diese werden auf Englisch angezeigt.",
   "pluginCheck.value": "{field} darf nicht {value} sein.",
+  "pluginCheck.shortcut": "Schaltfläche {id}: Das Tastenkürzel {shortcut} ist nicht erlaubt. Verwende ⌘ mit ⌥ oder ⇧ und einem Buchstaben, einer Ziffer, einem Pfeil oder ↵, und keines, das Duolo schon nutzt (⌃ bleibt dem Terminal).",
   "plugin.crashedTitle": "Ein Plugin wurde ausgeschaltet",
   "plugin.crashedBody": "{plugin} ist mehrmals hintereinander abgestürzt. Schalte es unter Einstellungen → Plugins wieder ein.",
   "error.pluginUnavailable": "Das Plugin {plugin} ist gerade nicht verfügbar. Prüfe unter Einstellungen → Plugins, ob es installiert und eingeschaltet ist.",

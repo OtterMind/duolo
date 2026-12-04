@@ -1372,6 +1372,7 @@
   "pluginCheck.localeMissing": "Chưa có bản dịch cho {locales}. Tiếng Anh sẽ được hiển thị thay thế.",
   "pluginCheck.localeKeys": "locales/{locale}.json thiếu {count} văn bản. Những văn bản đó sẽ hiển thị bằng tiếng Anh.",
   "pluginCheck.value": "{field} không thể là {value}.",
+  "pluginCheck.shortcut": "Nút {id}: không dùng được phím tắt {shortcut}. Hãy dùng ⌘ kèm ⌥ hoặc ⇧ và một chữ cái, chữ số, phím mũi tên hoặc ↵, và không trùng phím tắt Duolo đã dùng (⌃ dành cho terminal).",
   "plugin.crashedTitle": "Một plugin đã bị tắt",
   "plugin.crashedBody": "{plugin} bị lỗi nhiều lần liên tiếp. Bật lại trong Cài đặt → Plugin.",
   "error.pluginUnavailable": "Plugin {plugin} hiện không dùng được. Hãy kiểm tra trong Cài đặt → Plugin xem nó đã được cài và bật chưa.",

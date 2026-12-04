@@ -1372,6 +1372,7 @@
   "pluginCheck.localeMissing": "Şu diller için çeviri yok: {locales}. Bunun yerine İngilizce gösterilir.",
   "pluginCheck.localeKeys": "locales/{locale}.json içinde {count} metin eksik. Bunlar İngilizce gösterilir.",
   "pluginCheck.value": "{field} değeri {value} olamaz.",
+  "pluginCheck.shortcut": "{id} düğmesi: {shortcut} kısayolu kullanılamaz. ⌘ ile birlikte ⌥ veya ⇧ ve bir harf, rakam, ok veya ↵ kullanın; Duolo'nun kullandığı bir kısayolu seçmeyin (⌃ terminale ayrılmıştır).",
   "plugin.crashedTitle": "Bir eklenti kapatıldı",
   "plugin.crashedBody": "{plugin} art arda birkaç kez çöktü. Ayarlar → Eklentiler bölümünden yeniden açabilirsiniz.",
   "error.pluginUnavailable": "{plugin} eklentisi şu anda kullanılamıyor. Ayarlar → Eklentiler bölümünde kurulu ve açık olduğunu kontrol edin.",

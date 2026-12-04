@@ -1372,6 +1372,7 @@
   "pluginCheck.localeMissing": "No hay traducción para {locales}. Se muestra en inglés.",
   "pluginCheck.localeKeys": "A locales/{locale}.json le faltan {count} textos. Esos se muestran en inglés.",
   "pluginCheck.value": "{field} no puede ser {value}.",
+  "pluginCheck.shortcut": "Botón {id}: el atajo {shortcut} no se puede usar. Usa ⌘ con ⌥ o ⇧ y una letra, un número, una flecha o ↵, y no uno que Duolo ya use (⌃ queda para la terminal).",
   "plugin.crashedTitle": "Se desactivó un plugin",
   "plugin.crashedBody": "{plugin} falló varias veces seguidas. Vuelve a activarlo en Ajustes → Plugins.",
   "error.pluginUnavailable": "El plugin {plugin} no está disponible ahora. Comprueba en Ajustes → Plugins que esté instalado y activado.",

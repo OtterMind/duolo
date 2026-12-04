@@ -1372,6 +1372,7 @@
   "pluginCheck.localeMissing": "次の言語の翻訳がありません：{locales}。代わりに英語で表示されます。",
   "pluginCheck.localeKeys": "locales/{locale}.json にはテキストが {count} 件足りません。それらは英語で表示されます。",
   "pluginCheck.value": "{field} を {value} にはできません。",
+  "pluginCheck.shortcut": "ボタン {id}：ショートカット {shortcut} は使えません。⌘ に ⌥ か ⇧ を組み合わせ、英字・数字・矢印・↵ のいずれかを使ってください。Duolo が使っているものは使えません（⌃ はターミナル用です）。",
   "plugin.crashedTitle": "プラグインをオフにしました",
   "plugin.crashedBody": "{plugin} が何度も続けてクラッシュしました。設定 → プラグイン からもう一度オンにできます。",
   "error.pluginUnavailable": "プラグイン {plugin} は今は使えません。設定 → プラグイン でインストールされてオンになっているか確認してください。",

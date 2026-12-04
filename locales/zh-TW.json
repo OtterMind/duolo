@@ -1372,6 +1372,7 @@
   "pluginCheck.localeMissing": "沒有這些語言的翻譯：{locales}，會顯示英文。",
   "pluginCheck.localeKeys": "locales/{locale}.json 缺了 {count} 條文案，這幾條會顯示英文。",
   "pluginCheck.value": "{field} 不能是 {value}。",
+  "pluginCheck.shortcut": "按鈕 {id}：快捷鍵 {shortcut} 不能用。請用 ⌘ 加 ⌥ 或 ⇧，再加一個字母、數字、方向鍵或 ↵，且不能和 Duolo 已有的快捷鍵重複（⌃ 留給終端機）。",
   "plugin.crashedTitle": "有個外掛被關閉了",
   "plugin.crashedBody": "{plugin} 連續當掉好幾次。可以在 設定 → 外掛 裡重新開啟。",
   "error.pluginUnavailable": "外掛 {plugin} 目前無法使用。請在 設定 → 外掛 裡確認它已安裝並開啟。",

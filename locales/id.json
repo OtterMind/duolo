@@ -1372,6 +1372,7 @@
   "pluginCheck.localeMissing": "Belum ada terjemahan untuk {locales}. Bahasa Inggris ditampilkan sebagai gantinya.",
   "pluginCheck.localeKeys": "locales/{locale}.json kekurangan {count} teks. Teks tersebut ditampilkan dalam bahasa Inggris.",
   "pluginCheck.value": "{field} tidak boleh {value}.",
+  "pluginCheck.shortcut": "Tombol {id}: pintasan {shortcut} tidak bisa dipakai. Gunakan ⌘ dengan ⌥ atau ⇧ dan satu huruf, angka, panah, atau ↵, dan bukan pintasan yang sudah dipakai Duolo (⌃ untuk terminal).",
   "plugin.crashedTitle": "Sebuah plugin dimatikan",
   "plugin.crashedBody": "{plugin} mogok beberapa kali berturut-turut. Nyalakan lagi di Pengaturan → Plugin.",
   "error.pluginUnavailable": "Plugin {plugin} sedang tidak tersedia. Periksa di Pengaturan → Plugin bahwa plugin terpasang dan menyala.",

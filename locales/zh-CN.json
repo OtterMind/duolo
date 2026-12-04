@@ -1372,6 +1372,7 @@
   "pluginCheck.localeMissing": "没有这些语言的翻译：{locales}，会显示英文。",
   "pluginCheck.localeKeys": "locales/{locale}.json 缺了 {count} 条文案，这几条会显示英文。",
   "pluginCheck.value": "{field} 不能是 {value}。",
+  "pluginCheck.shortcut": "按钮 {id}：快捷键 {shortcut} 不能用。请用 ⌘ 加 ⌥ 或 ⇧，再加一个字母、数字、方向键或 ↵，且不能和 Duolo 已有的快捷键重复（⌃ 留给终端）。",
   "plugin.crashedTitle": "有个插件被关掉了",
   "plugin.crashedBody": "{plugin} 连续崩溃了好几次。可以在 设置 → 插件 里重新打开。",
   "error.pluginUnavailable": "插件 {plugin} 现在用不了。请在 设置 → 插件 里看看它装了没有、打开了没有。",

@@ -45,7 +45,7 @@ import {
 import { runPluginAction, useActionStatuses, usePluginActions } from "../lib/usePluginActions";
 import type { WhenContext } from "../lib/when";
 import { AgentIcon } from "./AgentIcon";
-import { BotHistory, type BotContext } from "./Bot";
+import { BotHistory, BotHomeButton, type BotContext } from "./Bot";
 import type { ConfirmSpec } from "./Confirm";
 import { PermissionMenu, useLaunchSettings } from "./PermissionMenu";
 import { ReviewIcon, RunningIcon } from "./StatusIcon";
@@ -147,6 +147,8 @@ export function TaskToolbar(props: Props) {
 
   const render = (id: string) => {
     switch (id) {
+      case "bot.home":
+        return props.bot && <BotHomeButton compact={props.compact} />;
       case "bot.history":
         return props.bot && <BotHistory bot={props.bot} onJump={jumpToPlan} />;
       case "bot.archive":

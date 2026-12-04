@@ -4428,35 +4428,127 @@ body.is-dragging-pane * {
   flex: 1;
 }
 
-/* 第一次进入：它是谁、能做什么、点一下就能说的话。 */
-.bot-welcome {
-  max-width: 460px;
-  margin: 28px 0 8px;
+/* Duolo Bot 的首页：要你管的、要不要开巡检、快捷入口、按组的能力、每日巡检。 */
+.bot-home {
+  margin: 24px 0 8px;
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
   gap: 12px;
 }
-.bot-welcome h2 {
-  margin: 4px 0 0;
+.bot-home-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+}
+.bot-home-head h2 {
+  margin: 2px 0 4px;
   font-size: 20px;
   font-weight: 600;
 }
-.bot-welcome p {
+.bot-home-head p {
   margin: 0;
   color: var(--muted);
-  line-height: 1.65;
+  line-height: 1.6;
 }
-.bot-can {
+.bot-home-now,
+.bot-home-patrols {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--raised);
+  overflow: hidden;
+}
+.bot-home-now-row,
+.bot-home-patrol,
+.bot-home-patrol-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  min-width: 0;
+}
+.bot-home-now-row + .bot-home-now-row,
+.bot-home-patrol + .bot-home-patrol,
+.bot-home-patrol-foot {
+  border-top: 1px solid var(--line);
+}
+.bot-home-now-row.is-fine {
+  color: var(--muted);
+}
+.bot-home-now-row.is-fine svg {
+  color: var(--pass);
+}
+.bot-home-patrol {
+  cursor: pointer;
+}
+.bot-home-patrol .grow,
+.bot-home-entry .grow {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  margin: 10px 0 6px;
+  min-width: 0;
 }
-.bot-can-row {
+.bot-home-patrol-foot {
+  font-size: 12.5px;
+}
+.bot-home-ask {
   display: flex;
-  gap: 12px;
-  align-items: flex-start;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(var(--brand-rgb), 0.35);
+  background: rgba(var(--brand-rgb), 0.08);
+}
+.bot-home-ask > svg {
+  flex: none;
+  color: var(--brand);
+}
+.bot-home-section {
+  margin-top: 6px;
+  color: var(--dim);
+  font-size: 12px;
+}
+.bot-home-quick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.bot-home-chip {
+  max-width: none;
+  cursor: pointer;
+}
+.bot-home-groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 10px;
+}
+.bot-home-group {
+  display: flex;
+  flex-direction: column;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.bot-home-group-title {
+  padding: 6px 8px 4px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+.bot-home-entry {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.bot-home-entry:hover {
+  background: var(--hover);
 }
 .bot-can-icon {
   flex: none;
@@ -4475,35 +4567,6 @@ body.is-dragging-pane * {
   color: var(--muted);
   font-size: 12.5px;
   margin-top: 1px;
-}
-.bot-try {
-  align-self: stretch;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.bot-try-label {
-  color: var(--dim);
-  font-size: 12px;
-}
-.bot-try-btn {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 9px 12px;
-  border-radius: 10px;
-  border: 1px solid var(--line-strong);
-  background: none;
-  color: var(--text);
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-.bot-try-btn:hover {
-  background: var(--hover);
-}
-.bot-try-btn svg {
-  color: var(--dim);
 }
 
 /* 方案派出去的任务在等你选。 */
@@ -4763,6 +4826,49 @@ body.is-dragging-pane * {
   flex: none;
   color: var(--muted);
   font-size: 12px;
+}
+/* 方案里每项前面的勾，没勾上的（或者批准时跳过了的）变淡。 */
+.plan-tick {
+  flex: none;
+  margin: 2px 0 0;
+  accent-color: var(--brand);
+}
+.plan-item.is-skipped {
+  opacity: 0.45;
+}
+.plan-risk {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 6px;
+  border-radius: 5px;
+  background: var(--hover);
+}
+.plan-risk.is-risky {
+  color: var(--orange);
+  background: color-mix(in srgb, var(--orange) 12%, transparent);
+}
+.plan-reason {
+  color: var(--dim);
+}
+.plan-action-done {
+  color: var(--pass);
+}
+.plan-action-failed {
+  color: var(--danger-text);
+}
+.plan-action-note {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: pre-wrap;
+}
+.plan-action-note.is-failed {
+  color: var(--danger-text);
+}
+.plan-card.is-direct .plan-head {
+  padding-top: 8px;
+  padding-bottom: 8px;
 }
 .plan-note {
   display: flex;

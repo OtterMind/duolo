@@ -1,8 +1,11 @@
-import { useState } from "react";
-import { ArrowRight, Check, GitBranchPlus, ListChecks, RefreshCw, X } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { ArrowRight, Check, Eye, House, ListChecks, RefreshCw, Sparkles, X } from "lucide-react";
 
-import { useT } from "../i18n";
-import { api, type Plan, type Task } from "../lib/api";
+import { useI18n, useT } from "../i18n";
+import { api, type BotHome as BotHomeData, type BotHomeEntry, type Plan, type Task } from "../lib/api";
+import { requestBotHome } from "../lib/botHome";
+import { pluginIcon } from "../lib/pluginIcons";
+import { formatWhen } from "../lib/schedule";
 import { awaitingYou } from "../lib/format";
 import { planProgress } from "../lib/plans";
 import { Popover } from "./AgentMenu";
@@ -35,45 +38,184 @@ export function useBotStatus(bot: BotContext): string {
   return shown.length > 0 ? shown.join(" · ") : t("bot.projects", { n: bot.projects });
 }
 
-/** 第一次和 bot 说话之前：它是谁、能做什么，和几句点一下就能说的话。 */
-export function BotWelcome({ onSend, onPrefill }: { onSend(text: string): void; onPrefill(text: string): void }) {
-  const t = useT();
-  const can = [
-    { icon: <GitBranchPlus size={16} strokeWidth={2} />, title: t("bot.canSplit"), body: t("bot.canSplitBody") },
-    { icon: <RefreshCw size={16} strokeWidth={2} />, title: t("bot.canFollow"), body: t("bot.canFollowBody") },
-    { icon: <Check size={16} strokeWidth={2.2} />, title: t("bot.canAsk"), body: t("bot.canAskBody") },
-  ];
-  const tries = [
-    { text: t("bot.trySplit"), go: () => onPrefill(t("bot.trySplitPrefix")) },
-    { text: t("bot.tryStatus"), go: () => onSend(t("bot.tryStatus")) },
-    { text: t("bot.tryArchive"), go: () => onSend(t("bot.tryArchive")) },
-  ];
+/**
+ * Duolo Bot 的首页：现在要你管的、要不要开巡检、快捷入口、按组列出的能力、每日巡检。第一次打开、对话还空着时显示，
+ * 之后从对话顶部的按钮、⌘K 回来。内容由后端给出（`api.botHome`），以后插件也能往里加；
+ * 打开首页不花 token，点了一项只是把话填进输入框（或者直接发给 bot）。
+ */
+export function BotHome({
+  bot,
+  onSend,
+  onPrefill,
+  onClose,
+  onError,
+}: {
+  bot: BotContext;
+  onSend(text: string): void;
+  onPrefill(text: string): void;
+  /** 对话里已经有内容时，回到对话。 */
+  onClose?: () => void;
+  onError(err: unknown): void;
+}) {
+  const { t, locale } = useI18n();
+  const [home, setHome] = useState<BotHomeData | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [checked, setChecked] = useState<string | null>(null);
+  const reload = useCallback(() => void api.botHome().then(setHome, onError), [onError]);
+  useEffect(reload, [reload]);
+  if (!home) return null;
+
+  const entries = home.groups.flatMap((g) => g.entries);
+  const use = (entry: BotHomeEntry) => (entry.send ? onSend(entry.say) : onPrefill(entry.say));
+  const decide = decideCount(bot.plans, bot.tasks);
+  const found = home.patrols.filter((p) => p.enabled && p.items > 0);
+  const answer = (on: boolean) => void api.answerPatrols(on).then(reload, onError);
+  const toggle = (id: string, on: boolean) => void api.setPatrolEnabled(id, on).then(reload, onError);
+  const check = () => {
+    setChecking(true);
+    setChecked(null);
+    api
+      .runPatrol()
+      .then((told) => setChecked(told > 0 ? t("home.patrolTold", { n: told }) : t("home.patrolNothingNew")))
+      .then(reload)
+      .catch(onError)
+      .finally(() => setChecking(false));
+  };
+
   return (
-    <div className="bot-welcome">
-      <DuoloMark size={52} />
-      <h2>{t("bot.welcomeTitle")}</h2>
-      <p>{t("bot.welcomeBody")}</p>
-      <div className="bot-can">
-        {can.map((c) => (
-          <div className="bot-can-row" key={c.title}>
-            <span className="bot-can-icon">{c.icon}</span>
-            <div>
-              <div className="bot-can-title">{c.title}</div>
-              <div className="bot-can-body">{c.body}</div>
-            </div>
+    <div className="bot-home">
+      <div className="bot-home-head">
+        <DuoloMark size={44} />
+        <div className="grow">
+          <h2>{t("bot.welcomeTitle")}</h2>
+          <p>{t("bot.welcomeBody")}</p>
+        </div>
+        {onClose && (
+          <button className="btn small" onClick={onClose}>
+            {t("home.backToChat")}
+          </button>
+        )}
+      </div>
+
+      <div className="bot-home-now">
+        {decide === 0 && found.length === 0 ? (
+          <div className="bot-home-now-row is-fine">
+            <Check size={14} strokeWidth={2.2} />
+            <span className="grow">{t("home.allClear")}</span>
+          </div>
+        ) : (
+          <>
+            {decide > 0 && (
+              <div className="bot-home-now-row">
+                <span className="bot-wait-dot">!</span>
+                <span className="grow">{t("bot.metaDecide", { n: decide })}</span>
+              </div>
+            )}
+            {found.map((p) => (
+              <div className="bot-home-now-row" key={p.id}>
+                <Sparkles size={14} strokeWidth={1.75} />
+                <span className="grow ellipsis">
+                  {p.title} · {p.summary}
+                </span>
+                <button className="btn small bot-go" onClick={() => onSend(t("home.handlePatrol", { patrol: p.title }))}>
+                  {t("home.handle")}
+                </button>
+              </div>
+            ))}
+          </>
+        )}
+      </div>
+
+      {home.askPatrols && (
+        <div className="bot-home-ask">
+          <Eye size={16} strokeWidth={1.75} />
+          <div className="grow">
+            <div className="bot-can-title">{t("home.askTitle")}</div>
+            <div className="bot-can-body">{t("home.askBody")}</div>
+          </div>
+          <button className="btn small" onClick={() => answer(false)}>
+            {t("home.askNo")}
+          </button>
+          <button className="btn small bot-go" onClick={() => answer(true)}>
+            {t("home.askYes")}
+          </button>
+        </div>
+      )}
+
+      <div className="bot-home-section">{t("home.quick")}</div>
+      <div className="bot-home-quick">
+        {home.quick
+          .map((id) => entries.find((e) => e.id === id))
+          .filter((e): e is BotHomeEntry => !!e)
+          .map((entry) => {
+            const Icon = pluginIcon(entry.icon);
+            return (
+              <button className="chip bot-home-chip" key={entry.id} title={entry.body} onClick={() => use(entry)}>
+                <Icon size={13} strokeWidth={1.75} />
+                {entry.title}
+              </button>
+            );
+          })}
+      </div>
+
+      <div className="bot-home-section">{t("home.can")}</div>
+      <div className="bot-home-groups">
+        {home.groups.map((group) => (
+          <div className="bot-home-group" key={group.id}>
+            <div className="bot-home-group-title">{group.title}</div>
+            {group.entries.map((entry) => {
+              const Icon = pluginIcon(entry.icon);
+              return (
+                <button className="bot-home-entry" key={entry.id} onClick={() => use(entry)}>
+                  <span className="bot-can-icon">
+                    <Icon size={15} strokeWidth={1.75} />
+                  </span>
+                  <span className="grow">
+                    <span className="bot-can-title">{entry.title}</span>
+                    <span className="bot-can-body">{entry.body}</span>
+                  </span>
+                  <ArrowRight size={13} strokeWidth={2} className="dim" />
+                </button>
+              );
+            })}
           </div>
         ))}
       </div>
-      <div className="bot-try">
-        <span className="bot-try-label">{t("bot.tryTitle")}</span>
-        {tries.map((x) => (
-          <button className="bot-try-btn" key={x.text} onClick={x.go}>
-            <span className="grow">{x.text}</span>
-            <ArrowRight size={14} strokeWidth={2} />
-          </button>
+
+      <div className="bot-home-section">{t("home.patrols")}</div>
+      <div className="bot-home-patrols">
+        {home.patrols.map((p) => (
+          <label className="bot-home-patrol" key={p.id}>
+            <span className="grow">
+              <span className="bot-can-title">{p.title}</span>
+              <span className="bot-can-body">{p.enabled && p.summary ? p.summary : p.body}</span>
+            </span>
+            <input type="checkbox" className="switch" checked={p.enabled} onChange={(e) => toggle(p.id, e.target.checked)} />
+          </label>
         ))}
+        <div className="bot-home-patrol-foot">
+          <span className="grow dim">
+            {checked ??
+              (home.patrolledAt != null ? t("home.patrolAt", { when: formatWhen(locale, home.patrolledAt) }) : t("home.patrolNever"))}
+          </span>
+          <button className="btn small" disabled={checking || !home.patrols.some((p) => p.enabled)} onClick={check}>
+            <RefreshCw size={12} strokeWidth={1.75} className={checking ? "spin" : undefined} />
+            {checking ? t("home.patrolChecking") : t("home.patrolNow")}
+          </button>
+        </div>
       </div>
     </div>
+  );
+}
+
+/** 对话顶部回到首页的按钮。 */
+export function BotHomeButton({ compact }: { compact?: boolean }) {
+  const t = useT();
+  return (
+    <button className="btn small" title={t("home.title")} onClick={requestBotHome}>
+      <House size={13} strokeWidth={1.75} />
+      {!compact && t("home.short")}
+    </button>
   );
 }
 
@@ -156,7 +298,7 @@ export function BotHistory({ bot, onJump }: { bot: BotContext; onJump(plan: numb
                         {plan.status === "approved"
                           ? progress.finished
                             ? t("plan.statusDone")
-                            : t("plan.progress", { done: progress.done, n: progress.rows.length })
+                            : t("plan.progress", { done: progress.done, n: progress.total })
                           : t(plan.status === "proposed" ? "plan.statusProposed" : "plan.statusDiscarded")}
                       </span>
                     </span>

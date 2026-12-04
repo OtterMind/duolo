@@ -10,7 +10,7 @@ use std::sync::{Mutex, MutexGuard};
 use anyhow::Result;
 use chrono::Local;
 use duolo_core::text::{format_bytes, format_elapsed, now_secs};
-use duolo_core::{tf, PatrolReport, Settings, State, TaskId};
+use duolo_core::{t, tf, PatrolReport, Settings, State, TaskId};
 use serde::{Deserialize, Serialize};
 
 use crate::engine::Engine;
@@ -19,6 +19,13 @@ use crate::engine::Engine;
 pub trait Patrol: Send + Sync {
     /// 设置里开关用的 id。
     fn id(&self) -> &'static str;
+    /// 名字和一句说明（首页、设置页），已经翻译好。
+    fn title(&self) -> String;
+    fn body(&self) -> String;
+    /// 发现了要处理的事时首页上的一句话；默认说有几件。
+    fn summary(&self, report: &PatrolReport) -> String {
+        tf("home.patrolItems", &[("count", &report.items)])
+    }
     /// 跑一次：返回记下的结果，和要告诉 bot 的话（没有值得处理的事时为 None）。费时的事不拿着锁做。
     fn run(&self, engine: &Mutex<Engine>) -> Result<(PatrolReport, Option<String>)>;
 }
@@ -189,6 +196,18 @@ struct Candidate {
 impl Patrol for Worktrees {
     fn id(&self) -> &'static str {
         WORKTREES
+    }
+
+    fn title(&self) -> String {
+        t("home.patrol.worktrees")
+    }
+
+    fn body(&self) -> String {
+        t("home.patrol.worktrees.body")
+    }
+
+    fn summary(&self, report: &PatrolReport) -> String {
+        tf("home.patrol.worktrees.found", &[("count", &report.items), ("size", &format_bytes(report.bytes))])
     }
 
     fn run(&self, engine: &Mutex<Engine>) -> Result<(PatrolReport, Option<String>)> {

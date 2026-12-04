@@ -194,6 +194,18 @@ impl Registry {
         self.plugins.extend_from_slice(&PACKAGES);
     }
 
+    /// Adds built-in plugins that are not in the repository's `plugins/` (the manifests of
+    /// [`duolo_plugin_api::NativeEntry`]s handed to the host, as in tests). An id that is already there wins.
+    pub fn with_builtins<'a>(mut self, manifests: impl IntoIterator<Item = &'a str>) -> Self {
+        for text in manifests {
+            let plugin = Plugin::new(Origin::Builtin, None, check_builtin(text));
+            if !self.plugins.iter().any(|p| p.manifest.is_some() && p.id() == plugin.id()) {
+                self.plugins.insert(0, plugin);
+            }
+        }
+        self
+    }
+
     /// Adds a plugin, replacing one with the same id from a lower-priority origin. A plugin whose manifest
     /// could not be read has no id to replace anything with, so it is only listed.
     fn put(&mut self, plugin: Plugin) {
@@ -250,12 +262,14 @@ impl Registry {
             .unwrap_or(true)
     }
 
-    /// What the plugin may use: everything it asks for in development mode, what the user agreed to for an
-    /// installed plugin (only while that agreement holds), nothing otherwise.
+    /// What the plugin may use: everything it asks for when built in or in development mode, what the user
+    /// agreed to for an installed plugin (only while that agreement holds), nothing otherwise.
     pub fn granted(&self, plugin: &Plugin) -> Vec<Capability> {
         let Some(manifest) = &plugin.manifest else { return Vec::new() };
         match self.consent(plugin) {
-            Consent::NotNeeded if plugin.origin == Origin::Dev => manifest.capabilities.clone(),
+            Consent::NotNeeded if matches!(plugin.origin, Origin::Builtin | Origin::Dev) => {
+                manifest.capabilities.clone()
+            }
             Consent::Given => {
                 let Some(entry) = self.state.entry(&manifest.id) else { return Vec::new() };
                 manifest.capabilities.iter().filter(|c| entry.agreed(c)).cloned().collect()

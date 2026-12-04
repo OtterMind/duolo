@@ -1,0 +1,186 @@
+//! Plugins compiled into Duolo (docs/builtin-plugins.md). They implement [`NativePlugin`] instead of running as
+//! a program, but the interface is the protocol itself: the same methods, parameter types and error codes, only
+//! without a pipe in between. What they may ask of Duolo goes through [`HostApi::call`], which the host answers
+//! exactly as it answers a program's request, capability check included.
+//!
+//! The host calls a native plugin on a thread of its own, one call at a time, and treats a panic as a crash
+//! and a call that never returns as a hang, as it does for programs. So a built-in plugin can no more take
+//! Duolo down than a third-party one.
+
+use std::sync::Arc;
+
+use serde::de::DeserializeOwned;
+use serde::Serialize;
+use serde_json::Value;
+
+use crate::protocol::{
+    method, CommandRunParams, ErrorCode, EventParams, HookDecision, HookRunParams, InitializeResult, LogLevel,
+    LogParams, NotifyParams, ScheduleFireParams,
+};
+use crate::{Command, CommandResult, Overview};
+
+/// Why a call failed: a protocol error code and a detail for the log (English, not shown to users).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginError {
+    pub code: ErrorCode,
+    pub message: String,
+}
+
+impl PluginError {
+    pub fn new(code: ErrorCode, message: impl Into<String>) -> Self {
+        Self { code, message: message.into() }
+    }
+}
+
+impl std::fmt::Display for PluginError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:?}: {}", self.code, self.message)
+    }
+}
+
+impl std::error::Error for PluginError {}
+
+/// What a native plugin may ask of Duolo: the plugin → host half of the protocol.
+pub trait HostApi: Send + Sync {
+    /// Any plugin → host method (`method::*`) with its parameters. The host checks the plugin's capabilities
+    /// first, as for a program.
+    fn call(&self, method: &str, params: Value) -> Result<Value, PluginError>;
+}
+
+/// Typed shortcuts over [`HostApi::call`].
+pub trait HostApiExt: HostApi {
+    fn call_as<T: DeserializeOwned>(&self, method: &str, params: impl Serialize) -> Result<T, PluginError> {
+        let params =
+            serde_json::to_value(params).map_err(|e| PluginError::new(ErrorCode::InvalidParams, e.to_string()))?;
+        let value = self.call(method, params)?;
+        serde_json::from_value(value).map_err(|e| PluginError::new(ErrorCode::InvalidParams, e.to_string()))
+    }
+
+    fn overview(&self) -> Result<Overview, PluginError> {
+        self.call_as(method::OVERVIEW, Value::Null)
+    }
+
+    /// Runs a command; `id` makes retries safe (see the protocol's `execute`).
+    fn execute(&self, id: &str, command: Command) -> Result<CommandResult, PluginError> {
+        self.call_as(method::EXECUTE, crate::protocol::ExecuteParams { id: id.into(), command })
+    }
+
+    fn notify(&self, notice: NotifyParams) -> Result<(), PluginError> {
+        self.call(method::NOTIFY, serde_json::to_value(notice).unwrap_or_default()).map(|_| ())
+    }
+
+    fn log(&self, level: LogLevel, message: &str) {
+        let params = LogParams { level, message: message.into() };
+        let _ = self.call(method::LOG, serde_json::to_value(params).unwrap_or_default());
+    }
+}
+
+impl<T: HostApi + ?Sized> HostApiExt for T {}
+
+/// A plugin compiled into Duolo: the host → plugin half of the protocol. Every method but
+/// [`NativePlugin::activate`] has a default, so a plugin implements only what its manifest declares.
+pub trait NativePlugin: Send + 'static {
+    /// `initialize`: the plugin keeps `host` for later calls and says which events it wants.
+    fn activate(&mut self, host: Arc<dyn HostApi>) -> Result<InitializeResult, PluginError>;
+
+    /// `event`: a batch of the events it asked for.
+    fn event(&mut self, _batch: EventParams) {}
+
+    /// `command/run`.
+    fn command(&mut self, params: CommandRunParams) -> Result<Value, PluginError> {
+        Err(PluginError::new(ErrorCode::UnknownMethod, format!("no command {}", params.command)))
+    }
+
+    /// `hook/run`.
+    fn hook(&mut self, params: HookRunParams) -> Result<HookDecision, PluginError> {
+        Ok(HookDecision::Continue { payload: params.payload })
+    }
+
+    /// `schedule/fire`.
+    fn schedule(&mut self, _params: ScheduleFireParams) -> Result<(), PluginError> {
+        Ok(())
+    }
+
+    /// `locale/changed`.
+    fn locale_changed(&mut self, _locale: &str) {}
+
+    /// `shutdown`: the last call; release what it holds.
+    fn deactivate(&mut self) {}
+}
+
+/// Makes a fresh instance: the host starts a new one after a crash, so no state survives a panic.
+pub type NativeFactory = Arc<dyn Fn() -> Box<dyn NativePlugin> + Send + Sync>;
+
+/// A built-in plugin's code, as handed to the host: its manifest (when it is not one of the plugins in the
+/// repository's `plugins/`, as in tests) and how to make it.
+#[derive(Clone)]
+pub struct NativeEntry {
+    pub id: String,
+    pub manifest: Option<&'static str>,
+    pub make: NativeFactory,
+}
+
+impl std::fmt::Debug for NativeEntry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NativeEntry").field("id", &self.id).finish_non_exhaustive()
+    }
+}
+
+/// Answers one host → plugin message (a JSON-RPC line) with `plugin`. Returns the reply line for a request,
+/// `None` for a notification. Used by the host's native runner; kept here so the mapping from protocol to
+/// trait sits next to the trait.
+pub fn dispatch(plugin: &mut dyn NativePlugin, host: &Arc<dyn HostApi>, line: &str) -> Option<Value> {
+    let message: Value = serde_json::from_str(line).ok()?;
+    let id = message.get("id").cloned();
+    let name = message.get("method").and_then(Value::as_str).unwrap_or_default().to_string();
+    let params = message.get("params").cloned().unwrap_or(Value::Null);
+    let result: Result<Value, PluginError> = match name.as_str() {
+        method::INITIALIZE => plugin.activate(host.clone()).and_then(to_value),
+        method::EVENT => {
+            if let Ok(batch) = serde_json::from_value(params) {
+                plugin.event(batch);
+            }
+            Ok(Value::Null)
+        }
+        method::COMMAND_RUN => parse(params).and_then(|p| plugin.command(p)),
+        method::HOOK_RUN => parse(params).and_then(|p| plugin.hook(p)).and_then(to_value),
+        method::SCHEDULE_FIRE => parse(params).and_then(|p| plugin.schedule(p)).map(|()| Value::Null),
+        method::LOCALE_CHANGED => {
+            if let Some(locale) = params.get("locale").and_then(Value::as_str) {
+                plugin.locale_changed(locale);
+            }
+            Ok(Value::Null)
+        }
+        method::SHUTDOWN => {
+            plugin.deactivate();
+            Ok(Value::Null)
+        }
+        method::INITIALIZED => Ok(Value::Null),
+        other => Err(PluginError::new(ErrorCode::UnknownMethod, format!("unknown method {other}"))),
+    };
+    let id = id?;
+    Some(match result {
+        Ok(value) => serde_json::json!({ "jsonrpc": "2.0", "id": id, "result": value }),
+        Err(err) => {
+            // JSON-RPC's own codes where there is one, as the host writes them for programs.
+            let rpc = match err.code {
+                ErrorCode::UnknownMethod => -32601,
+                ErrorCode::InvalidParams => -32602,
+                _ => -32000,
+            };
+            serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "error": { "code": rpc, "message": err.message, "data": { "code": err.code } },
+            })
+        }
+    })
+}
+
+fn parse<T: DeserializeOwned>(params: Value) -> Result<T, PluginError> {
+    serde_json::from_value(params).map_err(|e| PluginError::new(ErrorCode::InvalidParams, e.to_string()))
+}
+
+fn to_value(value: impl Serialize) -> Result<Value, PluginError> {
+    serde_json::to_value(value).map_err(|e| PluginError::new(ErrorCode::InvalidParams, e.to_string()))
+}

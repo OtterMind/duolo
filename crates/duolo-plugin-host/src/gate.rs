@@ -1,6 +1,6 @@
 //! The capability gate: every call a plugin makes to the host passes here first. A call needing a capability
 //! the user did not grant is refused with `capabilityDenied`; high-risk commands (sending messages to an
-//! agent) are only for plugins in development mode until there is a reviewed catalog.
+//! agent) are only for plugins built into Duolo or in development mode until there is a reviewed catalog.
 
 use duolo_plugin_api::protocol::{command_capability, method_capability, ErrorCode, ExecuteParams};
 use duolo_plugin_api::Capability;
@@ -40,12 +40,18 @@ pub fn authorize(method: &str, params: &Value, granted: &[Capability], origin: O
             match command_capability(&execute.command) {
                 None => Err(ErrorCode::CapabilityDenied),
                 Some(c) if !granted.contains(&c) => Err(ErrorCode::CapabilityDenied),
-                Some(c) if c.high_risk() && origin != Origin::Dev => Err(ErrorCode::CapabilityDenied),
+                Some(c) if c.high_risk() && !may_take_high_risk(origin) => Err(ErrorCode::CapabilityDenied),
                 Some(_) => Ok(()),
             }
         }
         Some(_) => Ok(()),
     }
+}
+
+/// Built-in plugins (reviewed with Duolo) and plugins in development (the user's own) may use high-risk
+/// capabilities; installed plugins may not, whatever they were granted.
+pub fn may_take_high_risk(origin: Origin) -> bool {
+    matches!(origin, Origin::Builtin | Origin::Dev)
 }
 
 #[cfg(test)]
@@ -107,6 +113,7 @@ mod tests {
         let granted = &[Capability::AgentSend];
         assert_eq!(authorize(method::EXECUTE, &send, granted, Origin::User), Err(ErrorCode::CapabilityDenied));
         assert_eq!(authorize(method::EXECUTE, &send, granted, Origin::Dev), Ok(()));
+        assert_eq!(authorize(method::EXECUTE, &send, granted, Origin::Builtin), Ok(()));
         assert_eq!(authorize(method::EXECUTE, &send, &[], Origin::Dev), Err(ErrorCode::CapabilityDenied));
     }
 }

@@ -26,7 +26,7 @@ use duolo_plugin_api::protocol::{
     InitializeParams, InitializeResult, LogParams, NotifyParams, ScheduleFireParams, StorageKey, StorageKeys,
     StorageSetParams, StorageValue, TaskCreateBefore,
 };
-use duolo_plugin_api::{Capability, Execution, TaskEvent, API_VERSION, DUOLO_VERSION};
+use duolo_plugin_api::{Capability, Execution, NativeEntry, TaskEvent, API_VERSION, DUOLO_VERSION};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -75,6 +75,9 @@ pub struct HostOptions {
     /// A program that reads nothing of what was sent to it for this long is hung: it is stopped and counts
     /// as a crash.
     pub stuck: Duration,
+    /// The code of built-in plugins (docs/builtin-plugins.md). Only a built-in plugin with an entry here runs;
+    /// the desktop app passes them, and the rest of Duolo never refers to them.
+    pub natives: Vec<NativeEntry>,
 }
 
 impl Default for HostOptions {
@@ -89,6 +92,7 @@ impl Default for HostOptions {
             schedules: true,
             hooks: Budget::default(),
             stuck: Duration::from_secs(30),
+            natives: Vec::new(),
         }
     }
 }
@@ -264,7 +268,7 @@ impl Host {
 
     /// [`Host::start`], downloading Node through `fetch`.
     pub fn start_with(paths: Paths, desk: Arc<dyn Desk>, options: HostOptions, fetch: Arc<dyn Fetch>) -> Self {
-        let registry = if options.safe { Registry::load_safe(&paths) } else { Registry::load(&paths) };
+        let registry = load_registry(&paths, &options);
         let inner = Arc::new(Inner {
             paths,
             desk,
@@ -325,11 +329,17 @@ impl Host {
     }
 
     fn load_registry(&self) -> Registry {
-        if self.inner.options.safe {
-            Registry::load_safe(&self.inner.paths)
-        } else {
-            Registry::load(&self.inner.paths)
-        }
+        load_registry(&self.inner.paths, &self.inner.options)
+    }
+
+    /// The code of a built-in plugin.
+    fn native(&self, plugin: &Plugin) -> Option<duolo_plugin_api::NativeFactory> {
+        native_of(&self.inner.options, plugin)
+    }
+
+    /// A plugin with something to run: a program, or built-in code.
+    fn runnable(&self, plugin: &Plugin) -> bool {
+        runnable(plugin) || self.native(plugin).is_some()
     }
 
     /// Makes the slots match the runnable plugins; returns processes to stop (plugins turned off or gone).
@@ -337,7 +347,7 @@ impl Host {
         let runnable: Vec<(String, BTreeSet<String>)> = state
             .registry
             .active()
-            .filter(|p| runnable(p))
+            .filter(|p| self.runnable(p))
             .map(|p| {
                 let grants = state.registry.granted(p);
                 let events = activation_events(p).into_iter().filter(|name| allows_event(name, &grants)).collect();
@@ -463,9 +473,9 @@ impl Host {
             slot.start_lock.clone()
         };
         let _one_at_a_time = lock(&start_lock);
-        let (launch, init, origin, granted, log, generation, shared, actions) = {
+        let (start, init, origin, granted, log, generation, actions) = {
             let mut state = self.state();
-            let plugin = state.registry.get(id).filter(|p| runnable(p)).cloned().ok_or_else(unavailable)?;
+            let plugin = state.registry.get(id).filter(|p| self.runnable(p)).cloned().ok_or_else(unavailable)?;
             let granted = state.registry.granted(&plugin);
             let generation = state.next_generation;
             state.next_generation += 1;
@@ -489,9 +499,15 @@ impl Host {
                 capabilities: granted.clone(),
                 data_dir: data.display().to_string(),
             };
-            let launch = launch_of(&plugin, &data).ok_or_else(unavailable)?;
-            let alone = runs_alone(plugin.origin, slot.isolated, &granted);
-            let shared = shared_script(&launch).filter(|_| !alone).map(str::to_owned);
+            let start = match self.native(&plugin) {
+                Some(make) => Start::Native(make),
+                None => {
+                    let launch = launch_of(&plugin, &data).ok_or_else(unavailable)?;
+                    let alone = runs_alone(plugin.origin, slot.isolated, &granted);
+                    let shared = shared_script(&launch).filter(|_| !alone).map(str::to_owned);
+                    Start::Program { launch, shared }
+                }
+            };
             let actions = plugin
                 .manifest
                 .as_ref()
@@ -499,22 +515,24 @@ impl Host {
                     m.contributes.task_actions.iter().chain(&m.contributes.task_menu).map(|a| a.id.clone()).collect()
                 })
                 .unwrap_or_default();
-            (launch, init, plugin.origin, granted, slot.log.clone(), generation, shared, actions)
+            (start, init, plugin.origin, granted, slot.log.clone(), generation, actions)
         };
-        let mut launch = launch;
-        if is_node(&launch.program) {
-            match self.node_path() {
-                Some(node) => launch.program = node,
-                None => {
-                    // A failed download waits for an explicit retry from the plugins page.
-                    if self.node().state == "missing" {
-                        self.install_node();
+        let mut start = start;
+        if let Start::Program { launch, .. } = &mut start {
+            if is_node(&launch.program) {
+                match self.node_path() {
+                    Some(node) => launch.program = node,
+                    None => {
+                        // A failed download waits for an explicit retry from the plugins page.
+                        if self.node().state == "missing" {
+                            self.install_node();
+                        }
+                        // Don't look for Node again on every tick while events wait.
+                        if let Some(slot) = self.state().slots.get_mut(id) {
+                            slot.retry_at = Some(Instant::now() + NODE_RETRY);
+                        }
+                        return Err(HostError::NeedsNode { plugin: id.into() });
                     }
-                    // Don't look for Node again on every tick while events wait.
-                    if let Some(slot) = self.state().slots.get_mut(id) {
-                        slot.retry_at = Some(Instant::now() + NODE_RETRY);
-                    }
-                    return Err(HostError::NeedsNode { plugin: id.into() });
                 }
             }
         }
@@ -530,20 +548,23 @@ impl Host {
             storage: Storage::new(self.inner.paths.plugin_data().join(id)),
         });
         let failed = |detail: String| HostError::Failed { plugin: id.into(), detail };
-        let spawned = if let Some(script) = shared {
-            let main = launch.dir.join(script);
-            let load = |handler| {
-                self.runner(&launch.program)
-                    .and_then(|runner| Process::spawn_shared(id, &runner, &main, &launch.env, handler))
-            };
-            // The runner may have stopped (its last plugin went idle) between getting it and loading into it:
-            // that is not this plugin's crash, so try once more with a fresh runner.
-            load(handler.clone()).or_else(|_| load(handler))
-        } else {
-            Process::spawn(id, &launch, handler)
+        let what = start.describe();
+        let spawned = match &start {
+            Start::Native(make) => Process::spawn_native(id, make, handler),
+            Start::Program { launch, shared: Some(script) } => {
+                let main = launch.dir.join(script);
+                let load = |handler| {
+                    self.runner(&launch.program)
+                        .and_then(|runner| Process::spawn_shared(id, &runner, &main, &launch.env, handler))
+                };
+                // The runner may have stopped (its last plugin went idle) between getting it and loading into
+                // it: that is not this plugin's crash, so try once more with a fresh runner.
+                load(handler.clone()).or_else(|_| load(handler))
+            }
+            Start::Program { launch, shared: None } => Process::spawn(id, launch, handler),
         };
         let process = spawned.map_err(|e| {
-            log.write("error", &format!("cannot start {}: {e}", launch.program.display()));
+            log.write("error", &format!("cannot start {what}: {e}"));
             self.inner.crashed(id, generation);
             failed(e.to_string())
         })?;
@@ -557,7 +578,7 @@ impl Host {
             Err(e) => return Err(self.failed_start(id, generation, &process, &log, describe(&e))),
         };
         process.notify(method::INITIALIZED, Value::Null);
-        log.write("info", &format!("started {} (generation {generation})", launch.program.display()));
+        log.write("info", &format!("started {what} (generation {generation})"));
         let mut state = self.state();
         let slot = state
             .slots
@@ -778,13 +799,14 @@ impl Host {
             state
                 .registry
                 .active()
-                .filter(|p| runnable(p) && state.slots.contains_key(&p.id()))
+                .filter(|p| self.runnable(p) && state.slots.contains_key(&p.id()))
                 .filter(|p| {
                     p.manifest.as_ref().is_some_and(|m| m.contributes.hooks.iter().any(|h| h.hook == hook_name))
                 })
                 .filter(|p| {
                     let needed = hook::capability(hook_name);
-                    state.registry.granted(p).contains(&needed) && (!needed.high_risk() || p.origin == Origin::Dev)
+                    state.registry.granted(p).contains(&needed)
+                        && (!needed.high_risk() || crate::gate::may_take_high_risk(p.origin))
                 })
                 .map(|p| p.id())
                 .collect()
@@ -885,7 +907,7 @@ impl Host {
             state
                 .registry
                 .active()
-                .filter(|p| runnable(p) && state.slots.contains_key(&p.id()))
+                .filter(|p| self.runnable(p) && state.slots.contains_key(&p.id()))
                 .filter(|p| state.registry.granted(p).contains(&Capability::Schedule))
                 .filter_map(|p| {
                     let m = p.manifest.as_ref()?;
@@ -1099,8 +1121,7 @@ impl Inner {
             let _ = state::set_enabled(&self.paths.plugin_state_file(), id, false);
             {
                 let _one_at_a_time = lock(&self.reloading);
-                let registry =
-                    if self.options.safe { Registry::load_safe(&self.paths) } else { Registry::load(&self.paths) };
+                let registry = load_registry(&self.paths, &self.options);
                 let mut state = lock(&self.state);
                 state.registry = registry;
                 state.slots.remove(id);
@@ -1118,6 +1139,34 @@ impl Inner {
             slot.process = None;
         }
     }
+}
+
+/// How a plugin is started.
+enum Start {
+    /// Built-in code.
+    Native(duolo_plugin_api::NativeFactory),
+    /// A program, alone or (`shared`: its script) in the shared JS runner.
+    Program { launch: Launch, shared: Option<String> },
+}
+
+impl Start {
+    /// For the log.
+    fn describe(&self) -> String {
+        match self {
+            Self::Native(_) => "built-in code".into(),
+            Self::Program { launch, .. } => launch.program.display().to_string(),
+        }
+    }
+}
+
+fn load_registry(paths: &Paths, options: &HostOptions) -> Registry {
+    Registry::for_mode(paths, options.safe).with_builtins(options.natives.iter().filter_map(|n| n.manifest))
+}
+
+/// The code of a built-in plugin, when the host was given it.
+fn native_of(options: &HostOptions, plugin: &Plugin) -> Option<duolo_plugin_api::NativeFactory> {
+    let id = plugin.manifest.as_ref().filter(|_| plugin.origin == Origin::Builtin)?.id.as_str();
+    options.natives.iter().find(|n| n.id == id).map(|n| n.make.clone())
 }
 
 /// A plugin with a program to run.

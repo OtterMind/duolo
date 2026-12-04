@@ -1,0 +1,195 @@
+//! Built-in plugins with code (`NativePlugin`, docs/builtin-plugins.md): the host runs them through the same
+//! protocol, capability check, crash and hang handling as programs.
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use duolo_core::Paths;
+use duolo_plugin_api::protocol::{CommandRunParams, ErrorCode, EventParams, InitializeResult, NotifyParams};
+use duolo_plugin_api::{
+    Command, CommandResult, HostApi, HostApiExt, NativeEntry, NativePlugin, Overview, PluginError, TaskEvent, TaskId,
+};
+use duolo_plugin_host::{Desk, Host, HostError, HostOptions};
+use serde_json::{json, Value};
+
+#[derive(Default)]
+struct FakeDesk {
+    notices: Mutex<Vec<String>>,
+    executed: Mutex<Vec<Command>>,
+}
+
+impl Desk for FakeDesk {
+    fn overview(&self) -> Overview {
+        Overview { rev: 7, ..Default::default() }
+    }
+
+    fn events_since(&self, _task: TaskId, _after: u64) -> Vec<TaskEvent> {
+        Vec::new()
+    }
+
+    fn execute(&self, _id: &str, command: Command) -> CommandResult {
+        self.executed.lock().unwrap().push(command);
+        CommandResult { ok: true, task: None, error: None }
+    }
+
+    fn notify(&self, title: &str, _body: &str, _task: Option<TaskId>) {
+        self.notices.lock().unwrap().push(title.into());
+    }
+}
+
+/// A built-in plugin for the tests: its commands exercise the host, panic or hang.
+struct Echo {
+    host: Option<Arc<dyn HostApi>>,
+    events: usize,
+    starts: Arc<AtomicUsize>,
+}
+
+impl NativePlugin for Echo {
+    fn activate(&mut self, host: Arc<dyn HostApi>) -> Result<InitializeResult, PluginError> {
+        self.starts.fetch_add(1, Ordering::SeqCst);
+        self.host = Some(host);
+        Ok(InitializeResult { commands: vec!["ping".into()], hooks: vec![], events: vec!["status".into()] })
+    }
+
+    fn event(&mut self, batch: EventParams) {
+        self.events += batch.events.len();
+    }
+
+    fn command(&mut self, params: CommandRunParams) -> Result<Value, PluginError> {
+        let host = self.host.clone().unwrap();
+        match params.command.as_str() {
+            "ping" => Ok(json!("pong")),
+            "events" => Ok(json!(self.events)),
+            "overview" => Ok(json!(host.overview()?.rev)),
+            "notify" => {
+                host.notify(NotifyParams { title: "Done".into(), body: String::new(), task: None })?;
+                Ok(Value::Null)
+            }
+            // Not in the manifest's capabilities: refused like a program's request.
+            "store" => host.call("storage/set", json!({ "key": "k", "value": 1 })),
+            // High risk, which a built-in plugin may use.
+            "send" => {
+                let command = Command::SendMessage { task: TaskId(1), text: "hi".into() };
+                Ok(json!(host.execute("1", command)?.ok))
+            }
+            "panic" => panic!("bug in a built-in plugin"),
+            "hang" => {
+                std::thread::sleep(Duration::from_secs(30));
+                Ok(Value::Null)
+            }
+            other => Err(PluginError::new(ErrorCode::UnknownMethod, other)),
+        }
+    }
+}
+
+const MANIFEST: &str = r#"schema = 1
+id = "test.echo"
+name = "Echo"
+version = "1.0.0"
+execution = "program"
+capabilities = ["task:read", "notify", "agent:send"]
+activation = ["event:status"]
+"#;
+
+fn host(options: HostOptions) -> (tempfile::TempDir, Arc<FakeDesk>, Host, Arc<AtomicUsize>) {
+    let root = tempfile::tempdir().unwrap();
+    let starts = Arc::new(AtomicUsize::new(0));
+    let made = starts.clone();
+    let entry = NativeEntry {
+        id: "test.echo".into(),
+        manifest: Some(MANIFEST),
+        make: Arc::new(move || Box::new(Echo { host: None, events: 0, starts: made.clone() })),
+    };
+    let desk = Arc::new(FakeDesk::default());
+    let options = HostOptions {
+        backoff: Duration::from_millis(1),
+        tick: Duration::from_millis(20),
+        natives: vec![entry],
+        ..options
+    };
+    let host = Host::start(Paths::at(root.path()), desk.clone(), options);
+    (root, desk, host, starts)
+}
+
+fn run(host: &Host, command: &str) -> Result<Value, HostError> {
+    host.run_command("test.echo", CommandRunParams { command: command.into(), task: None, agent: None, args: vec![] })
+}
+
+fn crashes(host: &Host) -> usize {
+    host.plugins().into_iter().find(|p| p.id == "test.echo").unwrap().crashes
+}
+
+fn eventually(mut check: impl FnMut() -> bool) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        if check() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    false
+}
+
+#[test]
+fn built_in_code_runs_like_a_program() {
+    let (_root, desk, host, starts) = host(HostOptions::default());
+    let plugin = host.plugins().into_iter().find(|p| p.id == "test.echo").unwrap();
+    assert!(plugin.enabled && plugin.problems.is_empty(), "{:?}", plugin.problems);
+    assert_eq!(run(&host, "ping"), Ok(json!("pong")));
+    assert_eq!(run(&host, "overview"), Ok(json!(7)), "the host answers its requests");
+    run(&host, "notify").unwrap();
+    assert_eq!(*desk.notices.lock().unwrap(), ["Done"]);
+    assert_eq!(run(&host, "send"), Ok(json!(true)), "built-in plugins may use high-risk capabilities");
+    assert_eq!(starts.load(Ordering::SeqCst), 1);
+    host.shutdown();
+}
+
+#[test]
+fn built_in_code_passes_the_same_capability_check() {
+    let (_root, _desk, host, _) = host(HostOptions::default());
+    let refused = run(&host, "store").unwrap_err();
+    assert!(format!("{refused:?}").contains("capabilityDenied"), "{refused:?}");
+    host.shutdown();
+}
+
+#[test]
+fn built_in_code_gets_its_events() {
+    let (_root, _desk, host, _) = host(HostOptions::default());
+    let status = |seq| TaskEvent {
+        task: TaskId(1),
+        seq,
+        at: 0,
+        kind: duolo_plugin_api::EventKind::Status { agent: 0, status: "idle".into() },
+    };
+    host.deliver(&[status(1), status(2)]);
+    assert!(eventually(|| run(&host, "events") == Ok(json!(2))));
+    host.shutdown();
+}
+
+#[test]
+fn a_panic_is_a_crash_and_a_fresh_instance_takes_over() {
+    let (_root, _desk, host, starts) = host(HostOptions::default());
+    assert_eq!(run(&host, "ping"), Ok(json!("pong")));
+    assert!(run(&host, "panic").is_err());
+    assert!(eventually(|| crashes(&host) == 1), "counted as a crash");
+    assert!(eventually(|| run(&host, "ping") == Ok(json!("pong"))), "started again");
+    assert_eq!(starts.load(Ordering::SeqCst), 2, "with a new instance");
+    let log = host.log_tail("test.echo", 50).join("\n");
+    assert!(log.contains("panicked: bug in a built-in plugin"), "{log}");
+    host.shutdown();
+}
+
+#[test]
+fn a_call_that_never_returns_times_out_and_counts_as_a_crash() {
+    let (_root, _desk, host, starts) =
+        host(HostOptions { call_timeout: Duration::from_millis(300), ..HostOptions::default() });
+    assert_eq!(run(&host, "ping"), Ok(json!("pong")));
+    let started = Instant::now();
+    assert!(run(&host, "hang").is_err());
+    assert!(started.elapsed() < Duration::from_secs(5));
+    assert!(eventually(|| crashes(&host) == 1));
+    assert!(eventually(|| run(&host, "ping") == Ok(json!("pong"))), "a fresh instance answers");
+    assert_eq!(starts.load(Ordering::SeqCst), 2);
+    host.shutdown();
+}

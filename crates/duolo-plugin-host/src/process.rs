@@ -61,8 +61,16 @@ pub struct Process {
 
 #[derive(Debug)]
 enum Body {
-    Own { child: Mutex<Option<Child>>, tree: ProcessTree },
-    Shared { runner: Arc<Runner>, plugin: String },
+    Own {
+        child: Mutex<Option<Child>>,
+        tree: ProcessTree,
+    },
+    Shared {
+        runner: Arc<Runner>,
+        plugin: String,
+    },
+    /// A plugin compiled into Duolo, running on a thread of its own.
+    Native,
 }
 
 impl Process {
@@ -110,6 +118,58 @@ impl Process {
                 route.handler.exited(stopping.load(Ordering::SeqCst));
             });
         }
+        Ok(process)
+    }
+
+    /// A plugin compiled into Duolo ([`duolo_plugin_api::NativePlugin`]). It gets the same connection as a
+    /// program: lines go to a thread of its own instead of a pipe, where [`duolo_plugin_api::native::dispatch`]
+    /// calls the plugin and its answers come back through the same route. So it is checked, timed out,
+    /// counted as busy and restarted exactly like a program. A panic ends the thread and counts as a crash;
+    /// a call that never returns is a hang (the thread can't be killed, so it is abandoned and a new instance
+    /// started).
+    pub fn spawn_native(
+        plugin: &str,
+        make: &duolo_plugin_api::NativeFactory,
+        handler: Arc<dyn Handler>,
+    ) -> io::Result<Arc<Self>> {
+        let (tx, rx) = mpsc::channel::<Outgoing>();
+        let process = Arc::new(Self {
+            conn: Arc::new(Connection::new(tx, None)),
+            body: Body::Native,
+            stopping: Arc::new(AtomicBool::new(false)),
+            gone: Arc::new(AtomicBool::new(false)),
+            last_active: Arc::new(Mutex::new(Instant::now())),
+        });
+        let route = Route::new(plugin, process.conn.clone(), handler.clone(), process.last_active.clone());
+        let host: Arc<dyn duolo_plugin_api::HostApi> = Arc::new(NativeHost(handler));
+        let (stopping, gone) = (process.stopping.clone(), process.gone.clone());
+        let make = make.clone();
+        thread::Builder::new().name(format!("plugin {plugin}")).spawn(move || {
+            let mut instance = None;
+            for line in rx {
+                let answer = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    let plugin = instance.get_or_insert_with(|| make());
+                    duolo_plugin_api::native::dispatch(plugin.as_mut(), &host, &line.text)
+                }));
+                line.backlog.written();
+                match answer {
+                    Ok(Some(reply)) => route.line(Ok(reply.to_string())),
+                    Ok(None) => {}
+                    Err(panic) => {
+                        let what = panic
+                            .downcast_ref::<&str>()
+                            .map(|s| s.to_string())
+                            .or_else(|| panic.downcast_ref::<String>().cloned())
+                            .unwrap_or_default();
+                        route.handler.output("stderr", &format!("panicked: {what}"));
+                        break;
+                    }
+                }
+            }
+            gone.store(true, Ordering::SeqCst);
+            route.conn.close();
+            route.handler.exited(stopping.load(Ordering::SeqCst));
+        })?;
         Ok(process)
     }
 
@@ -175,7 +235,7 @@ impl Process {
     pub fn alive(&self) -> bool {
         !self.gone.load(Ordering::SeqCst)
             && match &self.body {
-                Body::Own { .. } => true,
+                Body::Own { .. } | Body::Native => true,
                 Body::Shared { runner, .. } => runner.alive(),
             }
     }
@@ -203,6 +263,8 @@ impl Process {
                 runner.stop_if_empty();
                 return;
             }
+            // Closing the connection ends its thread once the current call returns.
+            Body::Native => return,
         };
         let Some(mut child) = lock(child).take() else { return };
         let members = tree.members();
@@ -241,6 +303,7 @@ impl Drop for Process {
                 });
             }
             Body::Shared { .. } => {}
+            Body::Native => self.conn.close(),
         }
     }
 }
@@ -320,6 +383,16 @@ impl Route {
                 Err((code, message)) => conn.respond_error(id, code, &message),
             }
         });
+    }
+}
+
+/// What a native plugin calls Duolo through: its requests go to the same handler (capability check and all) as
+/// a program's.
+struct NativeHost(Arc<dyn Handler>);
+
+impl duolo_plugin_api::HostApi for NativeHost {
+    fn call(&self, method: &str, params: Value) -> Result<Value, duolo_plugin_api::PluginError> {
+        self.0.request(method, params).map_err(|(code, message)| duolo_plugin_api::PluginError::new(code, message))
     }
 }
 

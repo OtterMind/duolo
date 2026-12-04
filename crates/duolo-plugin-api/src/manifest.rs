@@ -691,7 +691,8 @@ impl Validator<'_> {
             }
         }
         match (m.execution, &m.main) {
-            (Execution::Program, None) => self.error(Code::MainMissing, &[]),
+            // A built-in program is compiled into Duolo (`native::NativePlugin`): it has no program to start.
+            (Execution::Program, None) if self.dir.is_some() => self.error(Code::MainMissing, &[]),
             (Execution::Data | Execution::Web, Some(_)) => {
                 self.error(Code::MainUnused, &[("execution", &m.execution.name())])
             }

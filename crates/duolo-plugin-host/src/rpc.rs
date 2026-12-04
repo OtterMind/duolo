@@ -126,7 +126,7 @@ impl Backlog {
         }
     }
 
-    fn written(&self) {
+    pub(crate) fn written(&self) {
         let left = self.queued.fetch_sub(1, Ordering::SeqCst).saturating_sub(1);
         *lock(&self.stuck_since) = (left > 0).then(Instant::now);
     }

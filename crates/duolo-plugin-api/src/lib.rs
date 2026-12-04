@@ -9,6 +9,7 @@
 
 pub mod capability;
 pub mod manifest;
+pub mod native;
 pub mod problem;
 pub mod protocol;
 pub mod theme;
@@ -19,6 +20,7 @@ pub use capability::Capability;
 pub use duolo_core::wire::Overview;
 pub use duolo_core::{Command, CommandResult, EventKind, TaskEvent, TaskId};
 pub use manifest::{check, check_builtin, Checked, Execution, Manifest, MANIFEST_FILE};
+pub use native::{HostApi, HostApiExt, NativeEntry, NativeFactory, NativePlugin, PluginError};
 pub use problem::{Code, Problem, Severity};
 
 /// Version of the plugin interface: `(major, minor)`. Adding methods or fields bumps the minor version;

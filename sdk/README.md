@@ -120,6 +120,8 @@ duolo plugin dev .
 
 Provide a bot webhook in the desktop process environment as `DUOLO_FEISHU_WEBHOOK` or in the plugin’s private storage under `webhook`. Without a webhook the plugin records `webhookMissing` in its log. Its “Send test message” command uses the same endpoint. The [Python example](examples/acme.python) implements a ping command using only standard input, standard output and JSON.
 
+The [notes example](examples/acme.notes) gives agents two tools for a shared note. Run “Allow this task to read the note” or “… write the note” from a task (⌘K); its agent can then use `notes_read` and `notes_append`, as MCP tools in Claude Code and Codex or with `duolo tool call`. Install and register it like the Feishu example.
+
 ## TypeScript
 
 TypeScript consumers can install [@duolo/plugin](typescript) from the local folder, import `definePlugin` and compile their entry point to ESM for Node 20 or newer. Set `main.args` to the generated JS file. Include the SDK dependency when distributing your plugin.

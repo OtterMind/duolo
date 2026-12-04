@@ -86,7 +86,8 @@ test("tools answer agents with the task's grants, and secrets go to the host", {
   send({ id: secret.id, result: { value: "s3cret" } });
   assert.deepEqual((await next()).result, { level: "read", password: "s3cret" });
   send({ id: 3, method: "tool/call", params: { tool: "keys_get", task: 3, grants: {} } });
-  assert.match((await next()).error.message, /may not use c1/);
+  const refused = (await next()).error;
+  assert.deepEqual([refused.message, refused.data], ["This task may not use c1.", { code: "commandFailed" }]);
   send({ id: 4, method: "tool/call", params: { tool: "keys_drop", task: 3 } });
   assert.match((await next()).error.message, /unknownTool/);
 });

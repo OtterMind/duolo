@@ -240,3 +240,15 @@ P0 计划的五步到这里做完了。名单里剩下的 35 条是 P1 的工作
 - 发给手机的 `automations_disabled` 字段保留（只增不改），总是不发。
 - 界面：`AutomationsPage` 从 `app/src/plugins/automations/` 挪到 `app/src/components/`。
 - 边界名单少了 5 条（30 条）。
+
+## 第 7 步实际做成的样子（数据库）：真正的插件
+
+按 [plugin-database.md](plugin-database.md) 做（四点都按建议），细节和与方案不同的地方见那份文档的文末。
+
+- 宿主多了四种通用能力：给 Agent 的工具（`agent_tools` + Duolo 的 MCP 桥 + `duolo tool`）、按任务授权（`grants:own`）、
+  密码（`secrets:own`）、只给内置插件的旧数据读取（`legacy/state`）。插件接口 1.2。
+- 数据库插件只用这些接口；core、引擎、桌面应用、命令行里的数据库代码都删了。老用户的连接、授权、密码自动迁过去。
+- `sdk/examples/acme.notes`：第三方不改 Duolo，就能给 Agent 加工具、让用户按任务授权。
+- 边界名单从 30 条减到 22 条。
+- 还没做：侧边栏的项目菜单、任务旁的数据库窗口仍由桌面应用按插件 id 挂上（`Sidebar.tsx`），和终端、改动、审阅面板一起
+  放到"面板注册表"里做。

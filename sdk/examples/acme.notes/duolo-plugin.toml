@@ -1,0 +1,33 @@
+schema = 1
+id = "acme.notes"
+name = "Notes"
+version = "0.1.0"
+execution = "program"
+# Tasks the user allows read or write the shared note through two agent tools.
+capabilities = ["task:read", "storage:own", "grants:own"]
+
+[main]
+command = "node"
+args = ["main.mjs"]
+
+[[contributes.commands]]
+id = "allow-read"
+title = "%allowRead%"
+
+[[contributes.commands]]
+id = "allow-write"
+title = "%allowWrite%"
+
+[[contributes.grants]]
+kind = "note"
+levels = ["read", "write"]
+
+[[contributes.agent_tools]]
+name = "notes_read"
+description = "Read the team's shared note."
+input_schema = { type = "object", properties = {} }
+
+[[contributes.agent_tools]]
+name = "notes_append"
+description = "Add a line to the team's shared note. Only when the user allowed this task to write."
+input_schema = { type = "object", properties = { line = { type = "string" } }, required = ["line"] }

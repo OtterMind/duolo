@@ -1,0 +1,6 @@
+{
+  "name": "duolo-example-notes",
+  "private": true,
+  "type": "module",
+  "dependencies": { "@duolo/plugin": "file:../../typescript" }
+}

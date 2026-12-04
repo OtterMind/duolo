@@ -126,7 +126,12 @@ export function definePlugin(plugin) {
         if (msg.id != null) send({ id: msg.id, result: result ?? null });
       }
     } catch (err) {
-      if (msg.id != null) send({ id: msg.id, error: { code: -32000, message: String(err) } });
+      // A command's or tool's own failure: its message goes to the user or the agent as it is.
+      const own = msg.method === "command/run" || msg.method === "tool/call";
+      const error = own
+        ? { code: -32000, message: err?.message ?? String(err), data: { code: "commandFailed" } }
+        : { code: -32000, message: String(err) };
+      if (msg.id != null) send({ id: msg.id, error });
       else console.error(err);
     }
   });

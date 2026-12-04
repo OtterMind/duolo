@@ -94,6 +94,10 @@ data class PlanOverview(
     val items: List<PlanItemOverview> = emptyList(),
     /** 新建、删除的定时任务。 */
     val automations: List<PlanAutomationOverview> = emptyList(),
+    /** 通用的动作（清理、归档……），排在任务、定时任务后面。 */
+    val actions: List<PlanActionOverview> = emptyList(),
+    /** Duolo Bot 按设置直接做了的动作，不是等批准的方案。 */
+    val direct: Boolean = false,
     val agreement: String? = null,
     val conflicts: List<String> = emptyList(),
     val status: String = "proposed",
@@ -114,6 +118,25 @@ data class PlanItemOverview(
     val prompt: String? = null,
     /** 为什么（不）审阅，只在等批准时有。 */
     val reviewNote: String? = null,
+    /** 批准时没勾上。 */
+    val skipped: Boolean = false,
+)
+
+/** 方案里的一个动作：电脑端写好（翻译好）的标题和说明，照着显示。 */
+@Serializable
+data class PlanActionOverview(
+    val kind: String = "",
+    val title: String = "",
+    val detail: String = "",
+    /** 涉及的任务。 */
+    val task: Long? = null,
+    /** `read`、`reversible`、`hard`、`external`；不认识的动作为空。 */
+    val risk: String? = null,
+    val reason: String? = null,
+    /** 做了之后：`done`、`failed`、`skipped`；还没做时为空。 */
+    val status: String? = null,
+    /** 做了什么，或者为什么没做成。 */
+    val note: String = "",
 )
 
 /** 方案里的一个定时任务：新建，或者删除（`remove`，这时名字和时间表是它现在的）。 */
@@ -131,6 +154,8 @@ data class PlanAutomationOverview(
     val prompt: String? = null,
     /** 批准后建好的定时任务编号。 */
     val created: Long? = null,
+    /** 批准时没勾上。 */
+    val skipped: Boolean = false,
 )
 
 /** 一个定时任务和最近几次的结果（新的在前）。 */

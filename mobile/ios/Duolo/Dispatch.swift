@@ -134,14 +134,17 @@ struct PlanCardView: View {
         let t = model.t
         let proposed = plan.status == "proposed"
         let progress = PlanProgress(plan, tasks: model.botTasks)
-        let approved = plan.status == "approved" && !progress.rows.isEmpty
+        let approved = plan.status == "approved" && progress.total > 0
         let left = progress.rows.filter { $0.task != nil }.map { "#\($0.id)" }.joined(separator: " ")
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(plan.title).font(.app(16, .semibold)).lineLimit(2)
-                    if approved || !plan.items.isEmpty {
-                        Text(approved ? t("plan.progress", ["done": "\(progress.done)", "n": "\(progress.rows.count)"]) : t("plan.count", ["n": "\(plan.items.count)"]))
+                    if plan.direct {
+                        Text(t("plan.direct")).font(.app(13, relativeTo: .footnote)).foregroundStyle(Palette.muted)
+                    } else if approved || !plan.items.isEmpty || !plan.actions.isEmpty {
+                        Text(approved ? t("plan.progress", ["done": "\(progress.done)", "n": "\(progress.total)"])
+                            : plan.items.isEmpty ? t("plan.actionCount", ["n": "\(plan.actions.count)"]) : t("plan.count", ["n": "\(plan.items.count)"]))
                             .font(.app(13, relativeTo: .footnote)).foregroundStyle(Palette.muted)
                     }
                 }
@@ -230,6 +233,10 @@ struct PlanCardView: View {
                 Palette.line.frame(height: 1)
                 PlanAutomationRow(automation: automation)
             }
+            ForEach(Array(plan.actions.enumerated()), id: \.offset) { _, action in
+                Palette.line.frame(height: 1)
+                PlanActionRow(action: action, open: open)
+            }
             if let agreement = plan.agreement {
                 PlanNote(icon: "link", title: t("plan.agreement"), text: agreement, warn: false)
             }
@@ -255,6 +262,60 @@ struct PlanCardView: View {
         }
         .background(Palette.raised, in: .rect(cornerRadius: 16))
         .opacity(plan.status == "discarded" ? 0.55 : 1)
+    }
+}
+
+/// 方案里的一个动作（清理、归档……）：电脑端写好的标题和说明、风险等级、Duolo Bot 的理由，做了之后的结果。
+/// 手机上整份批准，不能勾掉其中几项。
+private struct PlanActionRow: View {
+    @Environment(AppModel.self) private var model
+    let action: PlanActionOverview
+    var open: (Int64) -> Void
+
+    var body: some View {
+        let t = model.t
+        let a = action
+        let icon = switch a.status { case "done": "check"; case "failed": "x"; case "skipped": "skip"; default: "gear" }
+        let risky = a.risk == "hard" || a.risk == "external"
+        HStack(alignment: .top, spacing: 10) {
+            Icon(icon, size: 14).foregroundStyle(a.status == "failed" ? Palette.bad : a.status == "done" ? Palette.greenText : Palette.muted)
+                .padding(.top, 2)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(a.title).font(.app(15, .semibold)).lineLimit(2)
+                HStack(spacing: 8) {
+                    if let risk = a.risk {
+                        Text(t(riskKey(risk))).font(.app(12, .medium)).foregroundStyle(risky ? Palette.wait : Palette.muted)
+                            .padding(.horizontal, 6).background(Palette.bg, in: .rect(cornerRadius: 6))
+                    }
+                    if !a.detail.isEmpty { Text(a.detail).foregroundStyle(Palette.muted) }
+                }
+                .font(.app(13, relativeTo: .footnote)).lineLimit(1)
+                if let reason = a.reason, !reason.isEmpty {
+                    Text(reason).font(.app(13, relativeTo: .footnote)).foregroundStyle(Palette.muted)
+                }
+                if a.status == "skipped" {
+                    Text(t("plan.skipped")).font(.app(13, relativeTo: .footnote)).foregroundStyle(Palette.muted)
+                } else if !a.note.isEmpty {
+                    Text(a.note).font(.app(13, relativeTo: .footnote)).foregroundStyle(a.status == "failed" ? Palette.bad : Palette.text)
+                }
+            }
+            Spacer(minLength: 0)
+            if let task = a.task {
+                Button("#\(task)") { open(task) }.font(.app(13, .medium)).foregroundStyle(Palette.greenText).buttonStyle(.plain)
+            }
+        }
+        .padding(14)
+        .opacity(a.status == "skipped" ? 0.5 : 1)
+    }
+
+    /// 风险等级的名字，和电脑上一样。
+    private func riskKey(_ risk: String) -> String {
+        switch risk {
+        case "read": "bot.risk.read"
+        case "reversible": "bot.risk.reversible"
+        case "hard": "bot.risk.hard"
+        default: "bot.risk.external"
+        }
     }
 }
 
@@ -433,7 +494,7 @@ struct BotHistorySheet: View {
         let t = model.t
         if plan.status == "proposed" { return t("plan.statusProposed") }
         if plan.status == "discarded" { return t("plan.statusDiscarded") }
-        return progress.finished ? t("plan.statusDone") : t("plan.progress", ["done": "\(progress.done)", "n": "\(progress.rows.count)"])
+        return progress.finished ? t("plan.statusDone") : t("plan.progress", ["done": "\(progress.done)", "n": "\(progress.total)"])
     }
 
     /// 等批准是绿点，进行中转圈，做完打勾，取消是叉。

@@ -78,6 +78,17 @@ pub(crate) fn print_plans(engine: &Engine, waiting: bool) {
                 None => println!("  - {}", tf("cli.planAutomationAdd", &[("name", &a.name), ("cron", &a.cron)])),
             }
         }
+        // 动作：动作自己写的标题，做了的带上结果。
+        for a in &plan.actions {
+            let title = engine
+                .action(&a.kind)
+                .map(|action| action.describe(engine.state(), &a.params).title)
+                .unwrap_or_else(|_| a.kind.clone());
+            match a.outcome.as_ref().filter(|o| !o.note.is_empty()) {
+                Some(o) => println!("  - {title}  ({})", o.note),
+                None => println!("  - {title}"),
+            }
+        }
     }
 }
 

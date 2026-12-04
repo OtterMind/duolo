@@ -98,6 +98,18 @@ function tokenize(chars: string[]): [number, Token][] {
   return out;
 }
 
+/** What an expression evaluates to: a field's declared kind, a literal's, `bool` for logic. */
+function kindOf(expr: Expr): "bool" | "number" | "text" {
+  switch (expr.kind) {
+    case "field":
+      return FIELDS[expr.name];
+    case "literal":
+      return typeof expr.value === "boolean" ? "bool" : typeof expr.value === "number" ? "number" : "text";
+    default:
+      return "bool";
+  }
+}
+
 class Parser {
   pos = 0;
 
@@ -145,10 +157,16 @@ class Parser {
   private compare(): Expr {
     const left = this.primary();
     const token = this.peek();
+    const at = this.at();
     const ops: string[] = ["==", "!=", ">", "<", ">=", "<="];
     if (token?.kind !== "op" || !ops.includes(token.op)) return left;
     this.pos += 1;
-    return { kind: "compare", left, op: token.op as Op, right: this.primary() };
+    const right = this.primary();
+    // As in when.rs: a comparison that can never be true is an error for the plugin's author.
+    const [a, b] = [kindOf(left), kindOf(right)];
+    if (a !== b) throw new WhenError(at, `cannot compare ${a} with ${b}`);
+    if (token.op !== "==" && token.op !== "!=" && a !== "number") throw new WhenError(at, "only numbers can be ordered");
+    return { kind: "compare", left, op: token.op as Op, right };
   }
 
   private primary(): Expr {

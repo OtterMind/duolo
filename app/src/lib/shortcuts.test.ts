@@ -13,7 +13,7 @@ describe("plugin shortcuts", () => {
   });
 
   it("reserve the same keys as the Rust check", () => {
-    const block = manifest.match(/pub const RESERVED_SHORTCUTS: &\[&str\] = &\[([\s\S]*?)\];/);
+    const block = manifest.match(/pub const RESERVED_SHORTCUTS: &\[&str\] =\s*&\[([\s\S]*?)\];/);
     expect(block).toBeTruthy();
     expect([...block![1].matchAll(/"([^"]+)"/g)].map((m) => m[1])).toEqual(RESERVED_SHORTCUTS);
   });

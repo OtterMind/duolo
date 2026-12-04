@@ -214,9 +214,16 @@ fn install_for_event(paths: &Paths, id: &str, capabilities: &str, extra: &str, e
     let dir = paths.plugins().join(id);
     std::fs::create_dir_all(&dir).unwrap();
     let exe = toml::Value::String(std::env::current_exe().unwrap().display().to_string());
+    // Waking on an event needs the capability that delivers it; without it, only the command wakes it.
+    let needed = if event.starts_with("quota_") { "usage:read" } else { "task:read" };
+    let activation = if capabilities.contains(needed) {
+        format!("\"event:{event}\", \"command:ping\"")
+    } else {
+        "\"command:ping\"".into()
+    };
     let manifest = format!(
         "schema = 1\nid = \"{id}\"\nname = \"Fake\"\nversion = \"1.0.0\"\nexecution = \"program\"\n\
-         capabilities = {capabilities}\nactivation = [\"event:{event}\", \"command:ping\"]\n\
+         capabilities = {capabilities}\nactivation = [{activation}]\n\
          [main]\ncommand = {exe}\nargs = [\"fake_plugin\", \"--exact\", \"--nocapture\", \"--test-threads=1\"]\n\
          [[contributes.commands]]\nid = \"ping\"\ntitle = \"Ping\"\n{extra}"
     );

@@ -197,6 +197,7 @@ impl Parser {
 
     fn compare(&mut self) -> Result<Expr, Error> {
         let left = self.primary()?;
+        let at = self.at();
         let op = match self.peek() {
             Some(Token::Op("==")) => Op::Eq,
             Some(Token::Op("!=")) => Op::Ne,
@@ -208,6 +209,15 @@ impl Parser {
         };
         self.pos += 1;
         let right = self.primary()?;
+        // Checked here, so a button that could never show (a text compared with a number) is a check error
+        // for its author rather than a button that silently never appears.
+        let (a, b) = (kind_of(&left), kind_of(&right));
+        if a != b {
+            return Err(Error { at, message: format!("cannot compare {a:?} with {b:?}").to_lowercase() });
+        }
+        if !matches!(op, Op::Eq | Op::Ne) && a != Kind::Number {
+            return Err(Error { at, message: "only numbers can be ordered".into() });
+        }
         Ok(Expr::Compare(Box::new(left), op, Box::new(right)))
     }
 
@@ -233,6 +243,17 @@ impl Parser {
         };
         self.pos += 1;
         Ok(expr)
+    }
+}
+
+/// The type an expression evaluates to: a field's declared kind, a literal's, `Bool` for logic.
+fn kind_of(expr: &Expr) -> Kind {
+    match expr {
+        Expr::Field(name) => FIELDS.iter().find(|(f, _)| f == name).map_or(Kind::Bool, |(_, k)| *k),
+        Expr::Literal(Value::Bool(_)) => Kind::Bool,
+        Expr::Literal(Value::Number(_)) => Kind::Number,
+        Expr::Literal(Value::Text(_)) => Kind::Text,
+        Expr::Not(_) | Expr::And(..) | Expr::Or(..) | Expr::Compare(..) => Kind::Bool,
     }
 }
 

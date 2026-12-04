@@ -304,7 +304,7 @@ impl AppHost {
                     }
                 })
                 .collect(),
-            dispatch_disabled: !engine.bundled_enabled(duolo_engine::dispatch::PLUGIN_ID),
+            dispatch_disabled: !engine.dispatch_enabled(),
             automations_disabled: false,
             automations: Self::automations_overview(engine),
             theme: crate::phone_theme::current(),

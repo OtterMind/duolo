@@ -182,6 +182,9 @@ pub enum UserError {
     /// A plugin's tool was used from outside the agent of a Duolo task (no token, or a stale one).
     #[error("only an agent working in a Duolo task can use plugin tools")]
     ToolAccess,
+    /// The dispatch bot is turned off in settings.
+    #[error("the dispatch bot is off")]
+    DispatchOff,
     /// No plugin that is on offers this tool.
     #[error("no plugin offers the tool {tool}")]
     ToolNotFound { tool: String },
@@ -273,6 +276,7 @@ impl UserError {
             Self::NoTaskSource => "noTaskSource",
             Self::VoiceOff => "voiceOff",
             Self::ToolAccess => "toolAccess",
+            Self::DispatchOff => "dispatchOff",
             Self::ToolNotFound { .. } => "toolNotFound",
         }
     }
@@ -474,6 +478,7 @@ mod tests {
             UserError::NoTaskSource,
             UserError::VoiceOff,
             UserError::ToolAccess,
+            UserError::DispatchOff,
             UserError::ToolNotFound { tool: "t".into() },
         ];
         for err in all {

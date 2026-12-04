@@ -24,7 +24,7 @@ import { AgentIcon } from "./AgentIcon";
 import { RunningIcon, StateIcon, StatusIcon, stateTone, useStateLabel } from "./StatusIcon";
 import { ContextMenu, type MenuEntry } from "./ContextMenu";
 import { SidebarWidgets, WidgetLauncher, WINDOWS } from "../plugins/views";
-import { useBundledPlugin, useProjectActions, useViewPlugin, useViews } from "../lib/bundledPlugins";
+import { useProjectActions, useViewPlugin, useViews } from "../lib/bundledPlugins";
 import { ProjectSetupDialog } from "./ProjectSetupDialog";
 import { rememberSettingsTab } from "./SettingsDialog";
 import { ProviderUsageRows, UsageMeter } from "./UsageMeter";
@@ -103,7 +103,6 @@ export function Sidebar(props: Props) {
   const [projectMenu, setProjectMenu] = useState<{ id: string; x: number; y: number } | null>(null);
   /** 正在设置"新任务的准备"的项目。 */
   const [setupOf, setSetupOf] = useState<string | null>(null);
-  const dispatchEnabled = useBundledPlugin("duolo.dispatch");
   // A plugin's window over the app (the database's), for a project and maybe one of its tasks.
   const views = useViews();
   const [opened, setOpened] = useState<{ view: NativeView; project: string; task: number | null } | null>(null);
@@ -243,7 +242,7 @@ export function Sidebar(props: Props) {
       </div>
 
       <div className="side-scroll">
-        {snap && dispatchEnabled && !needle && (
+        {snap?.dispatch && !needle && (
           <BotRow
             snap={snap}
             active={view.kind === "task" && view.task === snap.bot}

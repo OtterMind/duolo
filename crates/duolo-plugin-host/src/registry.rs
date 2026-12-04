@@ -36,8 +36,7 @@ builtin!(
     "duolo.music",
     "duolo.puzzle",
     "duolo.naming",
-    "duolo.github-issues",
-    "duolo.dispatch"
+    "duolo.github-issues"
 );
 
 /// Where a plugin came from, in increasing priority.

@@ -325,6 +325,8 @@ export interface Snapshot {
   automationsProject: string | null;
   /** 调度 bot 的任务（还没打开过调度时为 null）和它所在的项目（不在侧边栏的项目列表里）。 */
   bot: number | null;
+  /** The dispatch bot is on (Settings → General): the sidebar shows its row. */
+  dispatch: boolean;
   botProject: string | null;
   /** bot 拆出来的方案，按提出的先后。 */
   plans: Plan[];
@@ -887,6 +889,8 @@ export const api = {
   moveProject: (project: string, before: string | null) => invoke<void>("move_project", { project, before }),
   projectsByRecent: () => invoke<boolean>("projects_by_recent"),
   setProjectsByRecent: (on: boolean) => invoke<void>("set_projects_by_recent", { on }),
+  dispatchEnabled: () => invoke<boolean>("dispatch_enabled"),
+  setDispatchEnabled: (on: boolean) => invoke<void>("set_dispatch_enabled", { on }),
   /** The task toolbar as the user arranged it (`Settings.task_toolbar`). */
   taskToolbar: () => invoke<TaskToolbar>("task_toolbar"),
   setTaskToolbar: (toolbar: TaskToolbar) => invoke<void>("set_task_toolbar", { toolbar }),

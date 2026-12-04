@@ -262,3 +262,19 @@ P0 计划的五步到这里做完了。名单里剩下的 35 条是 P1 的工作
   （`app-imports-plugin-ui`），现在没有越界。
 - 界面上按插件 id 判断的只剩功能开关：起分支名（`duolo.naming`）、从 issue 建任务（`duolo.github-issues`）、
   提醒（`duolo.notifications`）、调度 bot（`duolo.dispatch`），和 Rust 那边同类的判断一起，留给第 8 步之后处理。
+
+## 第 8 步实际做成的样子（调度 bot）：Duolo 自己的功能
+
+评估后决定（已确认）：调度 bot 留在 Duolo 本体，不做成插件。
+- 它的核心动作是替你做决定：批准方案会建任务、启动 Agent、增删定时任务，属于信任边界，插件接口也一直不许插件批准方案。
+- 它和任务模型（`State.bot`、`State.plans`、`Task.plan`）、手机两端的方案界面绑得很深；定时任务（第 6 步已放回内核）还要把结果交给它。
+- 第三方要做类似的助手，用事件、`agent/ask`、`execute(CreateTask)`；真有"插件提方案、你来批准"的需要时，再单独设计由
+  Duolo 画确认框的接口。
+
+做法：
+- 代码从 `plugins/duolo.dispatch/dispatch.rs` 挪到 `crates/duolo-engine/src/dispatch.rs`，去掉插件清单，插件页上不再出现。
+- 开关改成 设置 → 通用 里的"Duolo Bot"（`Settings.dispatch_enabled`，默认开）。关掉时侧边栏和手机上不显示，它的 Agent 停下，
+  定时任务的结果不再发给它，方案都留着；用它的命令报 `dispatchOff`。
+- 以前在插件页关掉过 `duolo.dispatch` 的，第一次运行新版本时迁移成"关"，并从 `plugins.json` 里去掉这一项，只迁移一次
+  （`Settings::migrate_dispatch_switch`，和换账号的迁移共用一段代码）。
+- 边界名单从 22 条减到 20 条（`dispatch.rs` 里原有的两处判断现在按真实路径列出）。

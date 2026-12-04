@@ -153,10 +153,12 @@ function General({ env, onError }: { env: Check[] | null; onError(err: unknown):
   const notificationsEnabled = useBundledPlugin("duolo.notifications");
   const [defaults, setDefaults] = useState<{ writer: string; reviewer: string; surface: Surface } | null>(null);
   const [byRecent, setByRecent] = useState<boolean | null>(null);
+  const [dispatch, setDispatch] = useState<boolean | null>(null);
   const installed = agentOptions(env).filter((a) => a.installed);
 
   useEffect(() => {
     api.projectsByRecent().then(setByRecent, onError);
+    api.dispatchEnabled().then(setDispatch, onError);
   }, [onError]);
   useEffect(() => {
     api.agentDefaults().then(
@@ -275,6 +277,25 @@ function General({ env, onError }: { env: Check[] | null; onError(err: unknown):
             {defaults && options(defaults.reviewer, (id) => allPlugins().find((p) => p.id === id)?.reviews ?? true)}
           </select>
         </label>}
+      </div>
+      <div className="settings-card">
+        <label className="settings-row">
+          <span className="grow">
+            {t("settings.dispatch")}
+            <span className="settings-hint">{t("settings.dispatchHint")}</span>
+          </span>
+          <input
+            type="checkbox"
+            className="switch"
+            checked={dispatch ?? true}
+            disabled={dispatch === null}
+            onChange={(e) => {
+              const on = e.target.checked;
+              setDispatch(on);
+              api.setDispatchEnabled(on).catch(onError);
+            }}
+          />
+        </label>
       </div>
       {notificationsEnabled && <Notifications onError={onError} />}
     </>

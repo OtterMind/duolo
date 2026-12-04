@@ -87,6 +87,10 @@ pub struct Settings {
     /// Voice input is on; unset means on (see [`Settings::migrate_voice_switch`] for where it used to live).
     #[serde(default)]
     pub voice_enabled: Option<bool>,
+    /// The dispatch bot is on; unset means on (see [`Settings::migrate_dispatch_switch`] for where it used to
+    /// live).
+    #[serde(default)]
+    pub dispatch_enabled: Option<bool>,
 }
 
 /// Which toolbar buttons the user hid and the order they put them in, by button id. Ids that no longer exist
@@ -141,6 +145,7 @@ impl Default for Settings {
             sound_volume: None,
             sound_muted: None,
             voice_enabled: None,
+            dispatch_enabled: None,
         }
     }
 }
@@ -179,12 +184,19 @@ impl Settings {
         self.voice_enabled.unwrap_or(true)
     }
 
-    /// Switching accounts when one runs out used to be a plugin (`duolo.account-switch`), and turning it off on
-    /// the plugins page turned switching off. Now it is only this setting: whoever turned the plugin off gets the
-    /// setting off. The plugin's entry is then removed from `plugins.json`, so this happens once and a later
-    /// choice in settings stays.
-    pub fn migrate_account_switch(paths: &crate::Paths) -> Result<()> {
-        const OLD: &str = "duolo.account-switch";
+    pub fn dispatch_enabled(&self) -> bool {
+        self.dispatch_enabled.unwrap_or(true)
+    }
+
+    /// The dispatch bot used to be a plugin (`duolo.dispatch`): whoever turned it off on the plugins page gets
+    /// the setting off. The plugin's entry then leaves `plugins.json`, so this happens once and a later choice
+    /// in settings stays.
+    pub fn migrate_dispatch_switch(paths: &crate::Paths) -> Result<()> {
+        Self::migrate_plugin_switch(paths, "duolo.dispatch", |s| s.dispatch_enabled = Some(false))
+    }
+
+    /// Moves the off switch of a plugin that became part of Duolo into the settings, once.
+    fn migrate_plugin_switch(paths: &crate::Paths, old: &str, off: impl FnOnce(&mut Self)) -> Result<()> {
         let file = paths.plugin_state_file();
         let _lock = crate::store::Store::new(&file).lock()?;
         let mut plugins: serde_json::Value = match load_json(&file) {
@@ -194,11 +206,19 @@ impl Settings {
         let Some(entries) = plugins.get_mut("plugins").and_then(serde_json::Value::as_object_mut) else {
             return Ok(());
         };
-        let Some(old) = entries.remove(OLD) else { return Ok(()) };
-        if old["enabled"] == serde_json::Value::Bool(false) {
-            Self::update(&paths.settings_file(), |s| s.auto_switch_account = Some(false))?;
+        let Some(entry) = entries.remove(old) else { return Ok(()) };
+        if entry["enabled"] == serde_json::Value::Bool(false) {
+            Self::update(&paths.settings_file(), off)?;
         }
         save_json(&file, &plugins)
+    }
+
+    /// Switching accounts when one runs out used to be a plugin (`duolo.account-switch`), and turning it off on
+    /// the plugins page turned switching off. Now it is only this setting: whoever turned the plugin off gets the
+    /// setting off. The plugin's entry is then removed from `plugins.json`, so this happens once and a later
+    /// choice in settings stays.
+    pub fn migrate_account_switch(paths: &crate::Paths) -> Result<()> {
+        Self::migrate_plugin_switch(paths, "duolo.account-switch", |s| s.auto_switch_account = Some(false))
     }
 
     /// Voice input used to be a plugin, turned off on the plugins page (`plugins.json`). Someone who did that
@@ -408,5 +428,19 @@ mod tests {
         Settings::update(&paths.settings_file(), |s| s.auto_switch_account = Some(true)).unwrap();
         Settings::migrate_account_switch(&paths).unwrap();
         assert_eq!(Settings::load(&paths.settings_file()).unwrap().auto_switch_account, Some(true));
+    }
+
+    #[test]
+    fn the_dispatch_bot_turned_off_as_a_plugin_stays_off_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = crate::Paths::at(dir.path());
+        Settings::migrate_dispatch_switch(&paths).unwrap();
+        assert!(Settings::load(&paths.settings_file()).unwrap().dispatch_enabled(), "on by default");
+        std::fs::write(paths.plugin_state_file(), r#"{"plugins": {"duolo.dispatch": {"enabled": false}}}"#).unwrap();
+        Settings::migrate_dispatch_switch(&paths).unwrap();
+        assert!(!Settings::load(&paths.settings_file()).unwrap().dispatch_enabled());
+        Settings::update(&paths.settings_file(), |s| s.dispatch_enabled = Some(true)).unwrap();
+        Settings::migrate_dispatch_switch(&paths).unwrap();
+        assert!(Settings::load(&paths.settings_file()).unwrap().dispatch_enabled(), "the user's choice stays");
     }
 }

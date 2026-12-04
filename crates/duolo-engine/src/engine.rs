@@ -243,6 +243,8 @@ pub struct Engine {
     /// Whether voice input is on, read from the settings file again only when the file changed (the terminal UI
     /// asks on every frame).
     voice: std::sync::Mutex<(Option<std::time::SystemTime>, bool)>,
+    /// The dispatch bot's switch, cached like `voice`.
+    dispatch: std::sync::Mutex<(Option<std::time::SystemTime>, bool)>,
     on_output: Option<OutputHook>,
     diffs: Diffs,
     /// 正在关闭的任务：不再启动它的 Agent。
@@ -311,6 +313,7 @@ impl Engine {
         // Voice input was a plugin once; whoever turned it off there keeps it off.
         let _ = Settings::migrate_voice_switch(&paths);
         let _ = Settings::migrate_account_switch(&paths);
+        let _ = Settings::migrate_dispatch_switch(&paths);
         let settings = Settings::load(&paths.settings_file()).unwrap_or_default();
         let last_reviewer = settings.reviewer.clone().map(AgentKind);
         let last_surface = settings.surface;
@@ -341,6 +344,7 @@ impl Engine {
             accounts: crate::accounts::Accounts::new(&settings),
             bundled_plugins: Box::new(|_| true),
             voice: std::sync::Mutex::new((None, settings.voice_enabled())),
+            dispatch: std::sync::Mutex::new((None, settings.dispatch_enabled())),
             on_output: None,
             diffs: Diffs::default(),
             closing: HashSet::new(),
@@ -356,11 +360,33 @@ impl Engine {
 
     /// Voice input is on (Settings → Voice). Cheap: the settings file is read again only after it changed.
     pub fn voice_enabled(&self) -> bool {
+        self.switch(&self.voice, Settings::voice_enabled)
+    }
+
+    /// The dispatch bot is on (Settings → General). Cheap, like [`Engine::voice_enabled`].
+    pub fn dispatch_enabled(&self) -> bool {
+        self.switch(&self.dispatch, Settings::dispatch_enabled)
+    }
+
+    /// The dispatch bot's actions fail with `dispatchOff` while it is off.
+    pub fn require_dispatch(&self) -> Result<()> {
+        if !self.dispatch_enabled() {
+            return Err(UserError::DispatchOff.into());
+        }
+        Ok(())
+    }
+
+    /// A switch in the settings file, read again only after the file changed (the terminal UI asks every frame).
+    fn switch(
+        &self,
+        cache: &std::sync::Mutex<(Option<std::time::SystemTime>, bool)>,
+        read: fn(&Settings) -> bool,
+    ) -> bool {
         let file = self.paths.settings_file();
         let modified = std::fs::metadata(&file).and_then(|m| m.modified()).ok();
-        let mut cached = self.voice.lock().unwrap_or_else(|p| p.into_inner());
+        let mut cached = cache.lock().unwrap_or_else(|p| p.into_inner());
         if cached.0 != modified {
-            *cached = (modified, Settings::load(&file).map(|s| s.voice_enabled()).unwrap_or(true));
+            *cached = (modified, Settings::load(&file).as_ref().map(read).unwrap_or(true));
         }
         cached.1
     }
@@ -1486,7 +1512,7 @@ impl Engine {
                 `duolo tool call <tool> '<JSON arguments>'` runs one.",
             );
         }
-        if self.state.bot == Some(task) && self.bundled_enabled(crate::dispatch::PLUGIN_ID) {
+        if self.state.bot == Some(task) && self.dispatch_enabled() {
             instructions.push_str("\n\n");
             instructions.push_str(&crate::dispatch::bot_instructions(&self.reply_language));
         } else if let Some(a) =

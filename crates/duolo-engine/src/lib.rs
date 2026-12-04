@@ -10,7 +10,6 @@ mod chat;
 #[cfg(test)]
 mod conformance;
 mod diffs;
-#[path = "../../../plugins/duolo.dispatch/dispatch.rs"]
 pub mod dispatch;
 mod engine;
 mod env;

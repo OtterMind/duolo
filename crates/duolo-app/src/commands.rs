@@ -83,6 +83,24 @@ pub fn set_projects_by_recent(state: State<'_, AppState>, on: bool) -> Res<()> {
     Ok(())
 }
 
+/// The dispatch bot is on (Settings → General).
+#[tauri::command]
+pub fn dispatch_enabled(state: State<'_, AppState>) -> bool {
+    state.engine().dispatch_enabled()
+}
+
+/// Turning it off stops the bot's agent; its task, session and plans stay for when it is turned on again.
+#[tauri::command]
+pub async fn set_dispatch_enabled(app: AppHandle, on: bool) -> Res<()> {
+    blocking(app, move |state| {
+        let path = state.engine().paths().settings_file();
+        Settings::update(&path, |s| s.dispatch_enabled = Some(on))?;
+        duolo_engine::dispatch::suspend_if_disabled(&state.engine);
+        Ok(())
+    })
+    .await
+}
+
 /// The task toolbar as the user arranged it: hidden buttons and their order.
 #[tauri::command]
 pub fn task_toolbar(state: State<'_, AppState>) -> TaskToolbar {

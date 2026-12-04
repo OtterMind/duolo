@@ -25,6 +25,8 @@ pub struct Snapshot {
     /// 调度 bot 的任务（还没打开过调度时为 null）和它所在的项目：这个项目不在侧边栏的项目列表里，bot 置顶。
     pub bot: Option<u64>,
     pub bot_project: Option<String>,
+    /// The dispatch bot is on (Settings → General): the sidebar shows its row.
+    pub dispatch: bool,
     /// bot 拆出来的方案，按提出的先后。
     pub plans: Vec<PlanView>,
     pub running: usize,
@@ -708,7 +710,7 @@ impl From<SourceDraft> for IssueDraftView {
 pub fn snapshot(engine: &mut Engine, by_recent: bool) -> Snapshot {
     let state: State = engine.state().clone();
     let closing: Vec<_> = state.tasks.iter().map(|t| t.id).filter(|id| engine.is_closing(*id)).collect();
-    let dispatch = engine.bundled_enabled(duolo_engine::dispatch::PLUGIN_ID);
+    let dispatch = engine.dispatch_enabled();
     let projects = state
         .projects
         .iter()
@@ -739,6 +741,7 @@ pub fn snapshot(engine: &mut Engine, by_recent: bool) -> Snapshot {
         automations: state.automations.iter().map(automation_view).collect(),
         automations_project: state.automations_project.clone().map(|p| p.0),
         bot: state.bot.filter(|id| dispatch && state.task(*id).is_some()).map(|id| id.0),
+        dispatch,
         bot_project: state.bot_project.clone().map(|p| p.0),
         plans: if dispatch {
             state.plans.iter().map(|plan| plan_view(engine, &state, plan)).collect()

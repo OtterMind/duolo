@@ -271,6 +271,8 @@ fn main() {
             commands::move_project,
             commands::projects_by_recent,
             commands::set_projects_by_recent,
+            commands::dispatch_enabled,
+            commands::set_dispatch_enabled,
             commands::task_toolbar,
             commands::set_task_toolbar,
             commands::create_task,

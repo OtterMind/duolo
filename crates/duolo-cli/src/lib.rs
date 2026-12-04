@@ -828,7 +828,7 @@ fn run(cli: Cli) -> Result<()> {
         }
         Some(Cmd::Plan(PlanCmd::Ls)) => {
             let engine = open_engine(paths)?;
-            engine.require_bundled_plugin(duolo_engine::dispatch::PLUGIN_ID)?;
+            engine.require_dispatch()?;
             status::print_plans(&engine, false);
             Ok(())
         }

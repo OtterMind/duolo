@@ -27,8 +27,6 @@ use serde::Deserialize;
 use crate::engine::{Engine, TaskOptions};
 use crate::events::now_millis;
 
-pub const PLUGIN_ID: &str = "duolo.dispatch";
-
 /// bot 所在的文件夹，在 `~/DuoloProjects` 下。
 pub const BOT_FOLDER: &str = "Dispatch";
 
@@ -59,12 +57,12 @@ fn lock(engine: &Mutex<Engine>) -> MutexGuard<'_, Engine> {
     engine.lock().unwrap_or_else(|p| p.into_inner())
 }
 
-/// Stop the coordinator after its plugin is disabled. Keep its task, session id and plans on disk.
+/// Stop the coordinator after it was turned off in settings. Keep its task, session id and plans on disk.
 /// Release the engine lock before waiting for the owned process to exit.
 pub fn suspend_if_disabled(engine: &Mutex<Engine>) {
     let (session, chat) = {
         let mut engine = lock(engine);
-        if engine.bundled_enabled(PLUGIN_ID) {
+        if engine.dispatch_enabled() {
             return;
         }
         let Some(writer) = engine.state().bot.and_then(|id| engine.writer_key(id).ok()) else { return };
@@ -78,7 +76,7 @@ pub fn suspend_if_disabled(engine: &Mutex<Engine>) {
 impl Engine {
     pub(crate) fn require_task_plugin(&self, id: TaskId) -> Result<()> {
         if self.is_bot(id) {
-            self.require_bundled_plugin(PLUGIN_ID)?;
+            self.require_dispatch()?;
         }
         Ok(())
     }
@@ -94,7 +92,7 @@ impl Engine {
     }
 
     fn open_bot_in(&mut self, parent: &Path) -> Result<TaskId> {
-        self.require_bundled_plugin(PLUGIN_ID)?;
+        self.require_dispatch()?;
         if let Some(task) = self.state().bot_task() {
             return Ok(task.id);
         }
@@ -136,7 +134,7 @@ impl Engine {
 
     /// 记下 bot 提的方案，等你批准。检查每一项：接着做的任务要在，新建的要有项目，Agent 要认识。
     pub fn propose_plan(&mut self, draft: PlanDraft) -> Result<PlanId> {
-        self.require_bundled_plugin(PLUGIN_ID)?;
+        self.require_dispatch()?;
         if draft.items.is_empty() && draft.automations.is_empty() {
             return Err(UserError::PlanItemIncomplete { item: 1 }.into());
         }
@@ -225,7 +223,7 @@ impl Engine {
 
     /// 把方案记成已批准或已取消；已经定过的报错（两个设备同时点了批准，只算一次）。
     fn decide_plan(&mut self, id: PlanId, status: PlanStatus) -> Result<Plan> {
-        self.require_bundled_plugin(PLUGIN_ID)?;
+        self.require_dispatch()?;
         let disabled: std::collections::HashMap<_, _> = self
             .agents()
             .iter()
@@ -257,7 +255,7 @@ impl Engine {
 
     /// 给 bot 发一句话（方案批准了、取消了）。bot 不在或者发不出去就算了：它下次 `duolo status` 也看得到。
     fn tell_bot(&mut self, text: &str) {
-        if !self.bundled_enabled(PLUGIN_ID) {
+        if !self.dispatch_enabled() {
             return;
         }
         if let Some(bot) = self.state().bot.filter(|id| self.state().task(*id).is_some()) {
@@ -270,7 +268,7 @@ impl Engine {
     /// 给 bot 发一句话（定时任务的结果、每天的汇总），命令行里也能用：记在 bot 的收件箱里，由桌面应用发送。
     /// 还没有 bot 时先建一个，结果才有人整理。
     pub(crate) fn tell_bot_later(&mut self, text: &str) {
-        if !self.bundled_enabled(PLUGIN_ID) {
+        if !self.dispatch_enabled() {
             return;
         }
         let sent = self.open_bot().and_then(|bot| self.post_message(bot, text));
@@ -294,7 +292,7 @@ impl Engine {
 
     /// 桌面应用调用：把记在任务上的话发给写代码的 Agent（没在运行的接着上次的会话启动）。返回发了的任务。
     pub fn deliver_inbox(&mut self) -> Vec<TaskId> {
-        let paused = self.state().bot.filter(|_| !self.bundled_enabled(PLUGIN_ID));
+        let paused = self.state().bot.filter(|_| !self.dispatch_enabled());
         let waiting: Vec<_> = self
             .state()
             .tasks
@@ -340,7 +338,7 @@ impl Engine {
 impl Engine {
     /// 跟着这个任务：bot 在 `since`（开始发之前的时间）派了活，这一轮停下来时告诉 bot。没有 bot 或者就是 bot 时不跟。
     fn follow(&mut self, task: TaskId, since: u64) {
-        if self.bundled_enabled(PLUGIN_ID) && self.state().bot.is_some_and(|bot| bot != task) {
+        if self.dispatch_enabled() && self.state().bot.is_some_and(|bot| bot != task) {
             self.live.dispatched.insert(task, since);
         }
     }
@@ -348,7 +346,7 @@ impl Engine {
     /// 派了活的任务这一轮停下来了（做完、等你选、出错）：一起告诉 bot。等你选的接着跟，答完还会再停。
     pub(crate) fn follow_up_dispatched(&mut self) {
         let stopped = std::mem::take(&mut self.live.stopped);
-        if !self.bundled_enabled(PLUGIN_ID) {
+        if !self.dispatch_enabled() {
             self.live.dispatched.clear();
             return;
         }
@@ -581,7 +579,7 @@ Always reply in {language}, even when what tasks tell you is in another language
 
 /// 还等你批准的方案。
 pub fn proposed(engine: &Engine) -> Vec<&Plan> {
-    if !engine.bundled_enabled(PLUGIN_ID) {
+    if !engine.dispatch_enabled() {
         return Vec::new();
     }
     engine.state().plans.iter().filter(|p| p.status == PlanStatus::Proposed).collect()
@@ -609,12 +607,14 @@ mod tests {
                 ..Default::default()
             })
             .unwrap();
-        engine.set_bundled_plugins(|id| id != PLUGIN_ID);
-        assert!(engine.open_bot_in(dir.path()).is_err());
+        let settings = engine.paths().settings_file();
+        duolo_core::Settings::update(&settings, |s| s.dispatch_enabled = Some(false)).unwrap();
+        let off = engine.open_bot_in(dir.path()).unwrap_err();
+        assert_eq!(off.downcast_ref::<UserError>(), Some(&UserError::DispatchOff));
         assert!(engine.post_message(bot, "Continue").is_err());
         assert!(engine.discard_plan(plan).is_err());
         assert!(proposed(&engine).is_empty());
-        engine.set_bundled_plugins(|_| true);
+        duolo_core::Settings::update(&settings, |s| s.dispatch_enabled = Some(true)).unwrap();
         assert_eq!(engine.open_bot_in(dir.path()).unwrap(), bot);
         assert_eq!(proposed(&engine)[0].id, plan);
     }

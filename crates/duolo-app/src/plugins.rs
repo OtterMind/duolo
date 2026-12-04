@@ -120,7 +120,6 @@ impl AppDesk {
         }
         *self.bundled.write().unwrap_or_else(|p| p.into_inner()) = enabled;
         *self.tools.write().unwrap_or_else(|p| p.into_inner()) = host.tool_plugins();
-        duolo_engine::dispatch::suspend_if_disabled(&state.engine);
         let next = host.native_accounts();
         let mut active = self.accounts.write().unwrap_or_else(|p| p.into_inner());
         if *active != next {

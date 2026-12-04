@@ -7,10 +7,11 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use duolo_core::store::{load_json, save_json};
 use duolo_plugin_api::{Capability, Manifest};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -19,6 +20,9 @@ pub struct PluginState {
     pub plugins: BTreeMap<String, StateEntry>,
     /// Folders registered with `duolo plugin dev`; they win over installed plugins with the same id.
     pub dev: Vec<PathBuf>,
+    /// Fields written by a newer Duolo, kept as they are so this version doesn't drop them on save.
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -26,16 +30,28 @@ pub struct PluginState {
 pub struct StateEntry {
     /// On or off as the user set it; `None` until they do (see [`crate::Registry::enabled`] for the default).
     pub enabled: Option<bool>,
-    /// The capabilities the user agreed to.
-    pub granted: Vec<Capability>,
+    /// The capabilities the user agreed to, by name. Names this version doesn't know (written by a newer
+    /// Duolo) are kept rather than failing the whole file; see [`StateEntry::agreed`].
+    pub granted: Vec<String>,
     /// [`fingerprint`] of the manifest when the user agreed. When the plugin asks for more later, the
     /// fingerprint changes and the plugin waits for a new agreement.
     pub fingerprint: Option<String>,
+    /// Fields written by a newer Duolo.
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
+}
+
+impl StateEntry {
+    /// Whether the user agreed to `capability`.
+    pub fn agreed(&self, capability: &Capability) -> bool {
+        self.granted.contains(&capability.name())
+    }
 }
 
 impl PluginState {
     /// A missing file is an empty state; a damaged one too (the plugins page can still turn things back on),
-    /// rather than keeping Duolo from starting.
+    /// rather than keeping Duolo from starting. [`PluginState::update`] moves a damaged file aside before
+    /// writing, so what was in it is never overwritten.
     pub fn load(path: &Path) -> Self {
         load_json(path).unwrap_or_default()
     }
@@ -47,7 +63,13 @@ impl PluginState {
     /// Reads the file again, changes it and saves it.
     pub fn update<R>(path: &Path, change: impl FnOnce(&mut Self) -> R) -> Result<R> {
         let _lock = duolo_core::store::Store::new(path).lock()?;
-        let mut state = Self::load(path);
+        let mut state = match load_json(path) {
+            Ok(state) => state,
+            Err(_) => {
+                set_aside(path)?;
+                Self::default()
+            }
+        };
         let result = change(&mut state);
         state.save(path)?;
         Ok(result)
@@ -64,7 +86,7 @@ pub fn agree(path: &Path, manifest: &Manifest) -> Result<()> {
     PluginState::update(path, |s| {
         let entry = s.plugins.entry(manifest.id.clone()).or_default();
         entry.enabled = Some(true);
-        entry.granted = manifest.capabilities.clone();
+        entry.granted = manifest.capabilities.iter().map(Capability::name).collect();
         entry.fingerprint = Some(fingerprint(manifest));
     })
 }
@@ -85,6 +107,15 @@ pub fn set_dev(path: &Path, dir: &Path, on: bool) -> Result<bool> {
         }
         true
     })
+}
+
+/// Keeps a file that could not be read next to it as `<name>.damaged-<seconds>` (docs/architecture.md, "Data
+/// safety"), so a write never replaces what the user had.
+pub(crate) fn set_aside(path: &Path) -> Result<PathBuf> {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let to = path.with_file_name(format!("{name}.damaged-{}", duolo_core::text::now_secs()));
+    std::fs::rename(path, &to).with_context(|| format!("cannot move {} aside", path.display()))?;
+    Ok(to)
 }
 
 /// What the user agrees to when enabling a plugin: how much it runs and the capabilities it asks for.
@@ -131,6 +162,45 @@ mod tests {
         assert_eq!(PluginState::load(&path).entry("a.b").unwrap().enabled, Some(true));
     }
 
+    /// A capability added by a newer Duolo must not make this version forget every grant (it used to read the
+    /// whole file as empty and write that back on the next change).
+    #[test]
+    fn unknown_capabilities_and_fields_survive_a_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("plugins.json");
+        let newer = r#"{"plugins": {
+            "a.b": {"enabled": true, "granted": ["task:read", "git:read"], "fingerprint": "program|git:read,task:read", "pinned": 3},
+            "c.d": {"enabled": false}
+        }, "dev": ["/src/x"], "fromTheFuture": {"k": 1}}"#;
+        std::fs::write(&path, newer).unwrap();
+        let state = PluginState::load(&path);
+        assert_eq!(state.plugins.len(), 2);
+        assert!(state.entry("a.b").unwrap().agreed(&Capability::TaskRead));
+        set_enabled(&path, "c.d", true).unwrap();
+        let after: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(after["plugins"]["a.b"]["granted"], serde_json::json!(["task:read", "git:read"]));
+        assert_eq!(after["plugins"]["a.b"]["pinned"], 3);
+        assert_eq!(after["plugins"]["c.d"]["enabled"], true);
+        assert_eq!(after["dev"], serde_json::json!(["/src/x"]));
+        assert_eq!(after["fromTheFuture"]["k"], 1);
+    }
+
+    #[test]
+    fn a_damaged_file_is_kept_aside_before_writing() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("plugins.json");
+        std::fs::write(&path, "{not json").unwrap();
+        set_enabled(&path, "a.b", false).unwrap();
+        let kept: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().starts_with("plugins.json.damaged-"))
+            .collect();
+        assert_eq!(kept.len(), 1);
+        assert_eq!(std::fs::read_to_string(kept[0].path()).unwrap(), "{not json");
+        assert_eq!(PluginState::load(&path).entry("a.b").unwrap().enabled, Some(false));
+    }
+
     #[test]
     fn agreeing_turning_off_and_development_folders() {
         let dir = tempfile::tempdir().unwrap();
@@ -140,7 +210,8 @@ mod tests {
         set_enabled(&path, "a.b", false).unwrap();
         let entry = PluginState::load(&path).entry("a.b").cloned().unwrap();
         assert_eq!(entry.enabled, Some(false));
-        assert_eq!(entry.granted, [Capability::TaskRead], "turning off keeps the agreement");
+        assert_eq!(entry.granted, ["task:read"], "turning off keeps the agreement");
+        assert!(entry.agreed(&Capability::TaskRead) && !entry.agreed(&Capability::Notify));
         assert_eq!(entry.fingerprint.as_deref(), Some("program|task:read"));
         assert!(set_dev(&path, Path::new("/src/a"), true).unwrap());
         assert!(!set_dev(&path, Path::new("/src/a"), true).unwrap(), "added once");

@@ -37,7 +37,7 @@ impl Storage {
         Self { file: dir.join("storage.json"), limit }
     }
 
-    /// A damaged file reads as empty rather than breaking the plugin; the next write replaces it.
+    /// A damaged file reads as empty rather than breaking the plugin; the next write moves it aside first.
     fn load(&self) -> BTreeMap<String, Value> {
         load_json(&self.file).unwrap_or_default()
     }
@@ -56,7 +56,13 @@ impl Storage {
             return Err(StorageError::BadKey);
         }
         let _lock = duolo_core::store::Store::new(&self.file).lock().map_err(|e| StorageError::Io(e.to_string()))?;
-        let mut all = self.load();
+        let mut all: BTreeMap<String, Value> = match load_json(&self.file) {
+            Ok(all) => all,
+            Err(_) => {
+                crate::state::set_aside(&self.file).map_err(|e| StorageError::Io(format!("{e:#}")))?;
+                BTreeMap::new()
+            }
+        };
         if value.is_null() {
             all.remove(key);
         } else {
@@ -78,6 +84,22 @@ impl Storage {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_damaged_store_is_kept_aside_before_writing() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("storage.json"), "{oops").unwrap();
+        let store = Storage::new(dir.path().to_path_buf());
+        assert_eq!(store.get("a"), Value::Null);
+        store.set("a", json!(1)).unwrap();
+        assert_eq!(store.get("a"), json!(1));
+        let kept = std::fs::read_dir(dir.path())
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .find(|e| e.file_name().to_string_lossy().starts_with("storage.json.damaged-"))
+            .expect("the damaged file is kept");
+        assert_eq!(std::fs::read_to_string(kept.path()).unwrap(), "{oops");
+    }
 
     #[test]
     fn set_get_delete_and_keys() {

@@ -257,8 +257,8 @@ impl Registry {
         match self.consent(plugin) {
             Consent::NotNeeded if plugin.origin == Origin::Dev => manifest.capabilities.clone(),
             Consent::Given => {
-                let agreed = self.state.entry(&manifest.id).map(|e| e.granted.clone()).unwrap_or_default();
-                manifest.capabilities.iter().filter(|c| agreed.contains(c)).cloned().collect()
+                let Some(entry) = self.state.entry(&manifest.id) else { return Vec::new() };
+                manifest.capabilities.iter().filter(|c| entry.agreed(c)).cloned().collect()
             }
             _ => Vec::new(),
         }
@@ -459,7 +459,12 @@ mod tests {
         let mut state = PluginState::default();
         state.plugins.insert(
             "acme.feishu".into(),
-            StateEntry { enabled: Some(true), granted: vec![Capability::TaskRead], fingerprint: Some(agreed) },
+            StateEntry {
+                enabled: Some(true),
+                granted: vec![Capability::TaskRead.name()],
+                fingerprint: Some(agreed),
+                ..Default::default()
+            },
         );
         let registry = Registry::load_from(dir.path(), state.clone());
         let plugin = registry.get("acme.feishu").unwrap();

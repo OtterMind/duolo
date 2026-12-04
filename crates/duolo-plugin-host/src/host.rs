@@ -522,7 +522,8 @@ impl Host {
             });
         }
         if let Err(code) = crate::gate::authorize(name, &params, &granted, origin) {
-            anyhow::bail!("{plugin} may not call {name} ({code:?})");
+            self.log(plugin, "warn", &format!("its panel may not call {name} ({code:?})"));
+            return Err(ui_refusal(plugin, code, String::new()).into());
         }
         if method::TASK_CALLS.contains(&name) {
             return self.inner.desk.task_call(name, params);
@@ -539,7 +540,10 @@ impl Host {
             log: Arc::new(PluginLog::new(&self.inner.paths.plugin_data().join(plugin))),
             storage: Storage::new(self.inner.paths.plugin_data().join(plugin)),
         };
-        handler.dispatch(name, params).map_err(|(code, detail)| anyhow::anyhow!("{name}: {detail} ({code:?})"))
+        handler.dispatch(name, params).map_err(|(code, detail)| {
+            self.log(plugin, "warn", &format!("its panel's {name}: {detail} ({code:?})"));
+            ui_refusal(plugin, code, detail).into()
+        })
     }
 
     pub fn deliver_quota(&self, events: &[QuotaEvent]) {
@@ -1434,6 +1438,19 @@ fn action_ids(plugin: &Plugin) -> Vec<String> {
 fn grant_levels(plugin: &Plugin) -> Vec<String> {
     let Some(m) = &plugin.manifest else { return Vec::new() };
     m.contributes.grants.iter().flat_map(|g| g.levels.iter().cloned()).collect()
+}
+
+/// Why a panel's call failed, in the user's language: a failed command says why itself; a refusal is
+/// told by its code (the details go to the plugin's log).
+fn ui_refusal(plugin: &str, code: ErrorCode, detail: String) -> duolo_core::UserError {
+    let detail = match code {
+        ErrorCode::CommandFailed if !detail.is_empty() => detail,
+        _ => {
+            let name = serde_json::to_value(code).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+            tf(&format!("error.pluginRpc.{name}"), &[("code", &name)])
+        }
+    };
+    duolo_core::UserError::PluginFailed { plugin: plugin.into(), detail }
 }
 
 struct PluginHandler {

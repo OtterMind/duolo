@@ -2,13 +2,13 @@ import { useState } from "react";
 import { ChevronDown, Plus, X } from "lucide-react";
 import { useT } from "../../i18n";
 import type { Agent, Task } from "../../lib/api";
-import { useBundledPlugin } from "../../lib/bundledPlugins";
 import { isLive } from "../../lib/format";
 import { useShellRequests } from "../../lib/shellPanel";
 import { StatusIcon, type PanelContext } from "../../ui";
 
-export function useShellPanel(ctx: PanelContext, task: Task, onError: (err: unknown) => void) {
-  const enabled = useBundledPlugin("duolo.terminal");
+/** The task's shell panel; `ctx` is null while no plugin draws the terminal view (the panel stays shut). */
+export function useShellPanel(ctx: PanelContext | null, task: Task, onError: (err: unknown) => void) {
+  const enabled = ctx != null;
   const shells = task.agents.filter((a) => a.role === "shell");
   const [open, setShellOpen] = useState(() =>
     shells.some((s) => isLive(s.status) || (s.setupPending && s.status === "not_started")),
@@ -17,7 +17,7 @@ export function useShellPanel(ctx: PanelContext, task: Task, onError: (err: unkn
   const [shellHeight, setShellHeight] = useState(0.4);
   const [shellPicked, setShellPicked] = useState<number | null>(null);
   const newShell = () => {
-    if (!enabled) return;
+    if (!ctx) return;
     setShellOpen(true);
     ctx.openShell(task.id).then(setShellPicked, onError);
   };

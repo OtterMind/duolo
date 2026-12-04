@@ -25,6 +25,7 @@ import { RunningIcon, StateIcon, StatusIcon, stateTone, useStateLabel } from "./
 import { ContextMenu, type MenuEntry } from "./ContextMenu";
 import { SidebarWidgets, WidgetLauncher, WINDOWS } from "../plugins/views";
 import { useProjectActions, useViewPlugin, useViews } from "../lib/bundledPlugins";
+import { panelContext } from "../lib/pluginContext";
 import { ProjectSetupDialog } from "./ProjectSetupDialog";
 import { rememberSettingsTab } from "./SettingsDialog";
 import { ProviderUsageRows, UsageMeter } from "./UsageMeter";
@@ -403,7 +404,8 @@ export function Sidebar(props: Props) {
       <div className="sidebar-resizer" onMouseDown={startResize} onDoubleClick={() => startResize(null)} />
       {opened && views.has(opened.view) && projects.filter((p) => p.id === opened.project).map((project) => {
         const Window = WINDOWS[opened.view]!;
-        return <Window key={project.id} project={project} initialTask={opened.task} onDone={() => setOpened(null)} />;
+        const ctx = panelContext(views.get(opened.view)!);
+        return <Window key={project.id} ctx={ctx} project={project} initialTask={opened.task} onDone={() => setOpened(null)} />;
       })}
       {(() => {
         const project = projects.find((p) => p.id === setupOf);

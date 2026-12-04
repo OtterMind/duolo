@@ -1,6 +1,6 @@
-// The database plugin's commands, for its dialog: everything goes to the plugin through its context
-// (`command/run`), as for a third-party plugin's panel (docs/plugin-database.md).
-import { panelContext } from "../../lib/pluginContext";
+// The database plugin's commands, for its dialog: everything goes to the plugin through the context Duolo
+// hands the dialog (`command/run`), as for a third-party plugin's panel (docs/plugin-database.md).
+import type { PanelContext } from "../../ui";
 
 export type DatabaseTarget =
   | { kind: "sqlite"; path: string }
@@ -15,9 +15,10 @@ export interface DatabaseGrant { task: number; access: DatabaseAccess; overridde
 export interface DatabaseOperation { action: "schema" | "query" | "execute"; table?: string; schema?: string; sql?: string; params?: unknown[] }
 export interface DatabaseResult { columns: string[]; rows: (string | null)[][]; affected: number | null; elapsedMs: number; truncated: boolean }
 export interface DatabaseRecord { task: number | null; time: number; sql: string; action: DatabaseOperation["action"]; success: boolean }
-const ctx = panelContext("duolo.database");
+export type DatabaseApi = ReturnType<typeof databaseApi>;
 
-export const db = {
+export function databaseApi(ctx: PanelContext) {
+  return {
   drivers: () => ctx.command<DatabaseDriver[]>("drivers"),
   list: (project: string, task: number | null) => ctx.command<[DatabaseConnection, DatabaseAccess][]>("list", { project, task }),
   add: (project: string, name: string, target: DatabaseTarget, password: string) =>
@@ -33,4 +34,5 @@ export const db = {
   inherit: (task: number, id: string) => ctx.command<void>("inherit", { task, id }),
   /** Database addresses in the project's `.env` files. */
   detect: (root: string) => ctx.command<DatabaseFound[]>("detect", { root }),
-};
+  };
+}

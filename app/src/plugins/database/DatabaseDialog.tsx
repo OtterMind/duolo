@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Database, Eye, EyeOff, FileSearch, History, Play, Plus, Search, Table2, Trash2, UserRound, X } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { errorMessage, useT } from "../../i18n";
 import type { Project } from "../../lib/api";
 import {
-  db,
+  databaseApi,
+  type DatabaseApi,
   type DatabaseConnection,
   type DatabaseResult,
   type DatabaseOperation,
@@ -18,19 +19,32 @@ import {
 } from "./api";
 import { useModalFocus } from "../../lib/modal";
 import { kbd, modKey } from "../../lib/platform";
+import type { PanelContext } from "../../ui";
+
+/** The plugin's commands, called as the plugin drawing this window. */
+const Db = createContext<DatabaseApi | null>(null);
+
+function useDatabase(): DatabaseApi {
+  const db = useContext(Db);
+  if (!db) throw new Error("the database window draws its parts");
+  return db;
+}
 
 /** 项目的数据库窗口：左边是连接，右边添加连接或者看一个连接（Agent 权限、查询、表结构、执行记录）。
  *  从任务打开时（`initialTask`）先看权限，这个任务排在最前面。 */
 export function DatabaseDialog({
+  ctx,
   project,
   initialTask,
   onDone,
 }: {
+  ctx: PanelContext;
   project: Project;
   initialTask: number | null;
   onDone(): void;
 }) {
   const t = useT();
+  const db = useMemo(() => databaseApi(ctx), [ctx]);
   const close = useRef<HTMLButtonElement>(null);
   useModalFocus(close);
   const [drivers, setDrivers] = useState<DatabaseDriver[]>([]);
@@ -78,70 +92,72 @@ export function DatabaseDialog({
   const entry = entries?.find((c) => c.id === selected);
   const driverName = (c: DatabaseConnection) => drivers.find((d) => d.kind === c.target.kind)?.name ?? c.target.kind;
   return createPortal(
-    <div className="scrim">
-      <section role="dialog" aria-modal="true" aria-labelledby="database-title" className="dialog db-dialog">
-        <header>
-          <Database size={16} strokeWidth={1.75} />
-          <h2 id="database-title">{t("db.title")}</h2>
-          <span className="db-project">{project.name}</span>
-          <button className="icon-btn" ref={close} onClick={onDone} aria-label={t("common.collapse")} title={t("common.collapse")}>
-            <X size={16} />
-          </button>
-        </header>
-        <div className="db-layout">
-          <nav aria-label={t("db.connections")}>
-            {entries?.map((c) => (
-              <button
-                key={c.id}
-                className={`db-conn${!adding && selected === c.id ? " selected" : ""}`}
-                onClick={() => {
-                  setAdding(false);
-                  setSelected(c.id);
-                }}
-              >
-                <strong className="ellipsis">{c.name}</strong>
-                <small className="ellipsis">{driverName(c)}</small>
-              </button>
-            ))}
-            <button className={`db-conn db-new${adding || entries?.length === 0 ? " selected" : ""}`} onClick={() => setAdding(true)}>
-              <Plus size={14} />
-              {t("db.add")}
+    <Db.Provider value={db}>
+      <div className="scrim">
+        <section role="dialog" aria-modal="true" aria-labelledby="database-title" className="dialog db-dialog">
+          <header>
+            <Database size={16} strokeWidth={1.75} />
+            <h2 id="database-title">{t("db.title")}</h2>
+            <span className="db-project">{project.name}</span>
+            <button className="icon-btn" ref={close} onClick={onDone} aria-label={t("common.collapse")} title={t("common.collapse")}>
+              <X size={16} />
             </button>
-          </nav>
-          <main>
-            {error && (
-              <p role="alert" className="db-error">
-                {error}
-              </p>
-            )}
-            {!entries || !drivers.length ? (
-              !error && <small className="db-hint">{t("common.pleaseWait")}</small>
-            ) : adding || !entry ? (
-              <Connect
-                drivers={drivers}
-                key={project.id}
-                project={project}
-                onCancel={entries.length > 0 ? () => setAdding(false) : null}
-                onSaved={(id) => {
-                  setSelected(id);
-                  setAdding(false);
-                  refresh((v) => v + 1);
-                }}
-              />
-            ) : (
-              <Workbench
-                key={entry.id}
-                project={project}
-                connection={entry}
-                driver={driverName(entry)}
-                initialTask={initialTask}
-                onChanged={() => refresh((v) => v + 1)}
-              />
-            )}
-          </main>
-        </div>
-      </section>
-    </div>,
+          </header>
+          <div className="db-layout">
+            <nav aria-label={t("db.connections")}>
+              {entries?.map((c) => (
+                <button
+                  key={c.id}
+                  className={`db-conn${!adding && selected === c.id ? " selected" : ""}`}
+                  onClick={() => {
+                    setAdding(false);
+                    setSelected(c.id);
+                  }}
+                >
+                  <strong className="ellipsis">{c.name}</strong>
+                  <small className="ellipsis">{driverName(c)}</small>
+                </button>
+              ))}
+              <button className={`db-conn db-new${adding || entries?.length === 0 ? " selected" : ""}`} onClick={() => setAdding(true)}>
+                <Plus size={14} />
+                {t("db.add")}
+              </button>
+            </nav>
+            <main>
+              {error && (
+                <p role="alert" className="db-error">
+                  {error}
+                </p>
+              )}
+              {!entries || !drivers.length ? (
+                !error && <small className="db-hint">{t("common.pleaseWait")}</small>
+              ) : adding || !entry ? (
+                <Connect
+                  drivers={drivers}
+                  key={project.id}
+                  project={project}
+                  onCancel={entries.length > 0 ? () => setAdding(false) : null}
+                  onSaved={(id) => {
+                    setSelected(id);
+                    setAdding(false);
+                    refresh((v) => v + 1);
+                  }}
+                />
+              ) : (
+                <Workbench
+                  key={entry.id}
+                  project={project}
+                  connection={entry}
+                  driver={driverName(entry)}
+                  initialTask={initialTask}
+                  onChanged={() => refresh((v) => v + 1)}
+                />
+              )}
+            </main>
+          </div>
+        </section>
+      </div>
+    </Db.Provider>,
     document.body,
   );
 }
@@ -219,6 +235,7 @@ function Connect({
   /** 已经有连接时可以取消，回到之前看的连接。 */
   onCancel: (() => void) | null;
 }) {
+  const db = useDatabase();
   const t = useT();
   const [fields, setFields] = useState<Fields>(() => ({
     kind: drivers[0].kind,
@@ -522,6 +539,7 @@ function Workbench({
   initialTask: number | null;
   onChanged(): void;
 }) {
+  const db = useDatabase();
   const t = useT();
   const [tab, setTab] = useState<Tab>(initialTask !== null ? "access" : "query");
   const [sql, setSql] = useState("");
@@ -646,6 +664,7 @@ function Access({
   first: number | null;
   onChanged(): void;
 }) {
+  const db = useDatabase();
   const t = useT();
   const [grants, setGrants] = useState<DatabaseGrant[] | null>(null);
   const [revision, refresh] = useState(0);
@@ -736,6 +755,7 @@ function Query({
   autoRun: boolean;
   onRan(): void;
 }) {
+  const db = useDatabase();
   const t = useT();
   const [result, setResult] = useState<DatabaseResult | null>(null);
   const [busy, setBusy] = useState(false);
@@ -855,6 +875,7 @@ function Schema({
   connection: DatabaseConnection;
   onPreview(sql: string): void;
 }) {
+  const db = useDatabase();
   const t = useT();
   const [tables, setTables] = useState<DatabaseResult | null>(null);
   const [picked, setPicked] = useState<{ schema: string; table: string } | null>(null);
@@ -931,6 +952,7 @@ function Schema({
 
 /** 执行记录（只在这次打开 Duolo 期间）：谁执行的、成没成功，点一条放回查询页。 */
 function HistoryList({ project, connection, onPick }: { project: string; connection: string; onPick(sql: string): void }) {
+  const db = useDatabase();
   const t = useT();
   const [history, setHistory] = useState<DatabaseRecord[] | null>(null);
   const [error, setError] = useState("");

@@ -23,7 +23,8 @@ import {
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 
 import { useT } from "../i18n";
-import { useNative } from "../lib/bundledPlugins";
+import { useNative, useNativePlugin } from "../lib/bundledPlugins";
+import { panelContext } from "../lib/pluginContext";
 import { looksLikeIssue, IssueMenu } from "../plugins/views";
 import {
   api,
@@ -105,7 +106,8 @@ export function NewTaskPanel(props: Props) {
   useEffect(() => setBase(null), [repo]);
 
   // Offered while a plugin providing them is on: issues as tasks, and branch names from the request.
-  const issuesEnabled = useNative("task_sources", "github_issues");
+  const issuesPlugin = useNativePlugin("task_sources", "github_issues");
+  const issuesEnabled = issuesPlugin != null;
   const namingEnabled = useNative("naming_providers", "branch_names");
   const issueRequest = useRef(0);
   const [issue, setIssue] = useState<IssueDraft | null>(null);
@@ -468,8 +470,9 @@ export function NewTaskPanel(props: Props) {
               >
                 {loadingIssue ? <span className="status status-running" /> : <CircleDot {...ICON} />}
               </button>
-              {open === "issue" && (
+              {open === "issue" && issuesPlugin && (
                 <IssueMenu
+                  ctx={panelContext(issuesPlugin)}
                   repo={repo}
                   onPick={(ref) => {
                     setOpen(null);

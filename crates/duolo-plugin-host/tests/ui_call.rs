@@ -47,8 +47,10 @@ fn panels_call_what_their_plugin_may() {
     assert_eq!(host.ui_call("duolo.changes", "git/changes", json!({ "task": 3 })).unwrap(), json!({ "files": [] }));
     assert_eq!(desk.calls.lock().unwrap()[0], ("git/changes".to_string(), json!({ "task": 3 })));
     // The terminal panel's plugin does not.
+    duolo_core::i18n::set_locale("en");
     let refused = host.ui_call("duolo.terminal", "git/changes", json!({ "task": 3 })).unwrap_err();
-    assert!(format!("{refused:#}").contains("may not call"), "{refused:#}");
+    let shown = refused.downcast_ref::<duolo_core::UserError>().expect("a refusal the user can read").localized();
+    assert!(shown.contains("did not grant"), "{shown}");
     assert_eq!(desk.calls.lock().unwrap().len(), 1, "a refused call never reaches the app");
     assert!(host.ui_call("acme.unknown", "git/changes", json!({ "task": 3 })).is_err());
     host.shutdown();

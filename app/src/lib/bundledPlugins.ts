@@ -7,8 +7,8 @@ let widgets: PluginWidget[] = [];
 /** Native view → the plugin drawing it. */
 let views: ReadonlyMap<NativeView, string> = new Map();
 let projectActions: ProjectAction[] = [];
-/** `<point>:<native>` of the native contributions that a plugin which is on offers now. */
-let natives: ReadonlySet<string> = new Set();
+/** `<point>:<native>` of the native contributions that a plugin which is on offers now → that plugin. */
+let natives: ReadonlyMap<string, string> = new Map();
 let revision = 0;
 const listeners = new Set<() => void>();
 
@@ -23,8 +23,8 @@ async function refresh() {
   const nextViews = new Map((result.views ?? []).map((v) => [v.view, v.plugin] as const));
   if (nextViews.size !== views.size || [...nextViews].some(([view, plugin]) => views.get(view) !== plugin)) views = nextViews;
   if (JSON.stringify(result.projectActions ?? []) !== JSON.stringify(projectActions)) projectActions = result.projectActions ?? [];
-  const nextNatives = new Set((result.natives ?? []).map((n) => `${n.point}:${n.native}`));
-  if (nextNatives.size !== natives.size || [...nextNatives].some((n) => !natives.has(n))) natives = nextNatives;
+  const nextNatives = new Map((result.natives ?? []).map((n) => [`${n.point}:${n.native}`, n.plugin] as const));
+  if (nextNatives.size !== natives.size || [...nextNatives].some(([n, plugin]) => natives.get(n) !== plugin)) natives = nextNatives;
   listeners.forEach((notify) => notify());
 }
 
@@ -49,7 +49,12 @@ export function useViewPlugin(view: NativeView): string | null {
 
 /** A plugin that is on offers the native contribution (`task_sources:github_issues`, `naming_providers:branch_names`). */
 export function useNative(point: "task_sources" | "naming_providers", native: string): boolean {
-  return useSyncExternalStore(subscribe, () => natives.has(`${point}:${native}`));
+  return useNativePlugin(point, native) != null;
+}
+
+/** The plugin offering the native contribution now, or null; its UI is called as that plugin. */
+export function useNativePlugin(point: "task_sources" | "naming_providers", native: string): string | null {
+  return useSyncExternalStore(subscribe, () => natives.get(`${point}:${native}`) ?? null);
 }
 
 /** Every native view with the plugin drawing it now. */

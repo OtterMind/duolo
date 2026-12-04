@@ -2,8 +2,7 @@ import { useState, useEffect } from "react";
 import { ArrowRight, CircleDot, Search } from "lucide-react";
 import { errorMessage, useT } from "../../i18n";
 import type { IssueSummary } from "../../lib/api";
-import { panelContext } from "../../lib/pluginContext";
-import { Popover } from "../../ui";
+import { Popover, type PanelContext } from "../../ui";
 
 const ICON = { size: 14, strokeWidth: 1.75 } as const;
 const ISSUES_MINE_KEY = "duolo.issuesMine";
@@ -15,7 +14,12 @@ export function looksLikeIssue(text: string): boolean {
   return /^#?\d+$/.test(s) || /^[\w.-]+\/[\w.-]+#\d+$/.test(s) || /^(https?:\/\/)?[^\s]+\/issues\/\d+\S*$/.test(s);
 }
 
-export function IssueMenu({ repo, onPick, onClose }: { repo: string; onPick(ref: string): void; onClose(): void }) {
+export function IssueMenu({ ctx, repo, onPick, onClose }: {
+  ctx: PanelContext;
+  repo: string;
+  onPick(ref: string): void;
+  onClose(): void;
+}) {
   const t = useT();
   const [query, setQuery] = useState("");
   const [mine, setMineState] = useState(readMine);
@@ -30,7 +34,7 @@ export function IssueMenu({ repo, onPick, onClose }: { repo: string; onPick(ref:
       () => {
         setIssues(null);
         // The plugin's task source lists them (it runs gh, which goes to the network).
-        panelContext("duolo.github-issues").run<IssueSummary[]>("list", [repo, search, String(mine)]).then(
+        ctx.run<IssueSummary[]>("list", [repo, search, String(mine)]).then(
           (list) => live && setIssues(list),
           (err) => {
             if (!live) return;
@@ -45,7 +49,7 @@ export function IssueMenu({ repo, onPick, onClose }: { repo: string; onPick(ref:
       live = false;
       window.clearTimeout(timer);
     };
-  }, [repo, search, mine]);
+  }, [ctx, repo, search, mine]);
   const setMine = (value: boolean) => {
     setMineState(value);
     try {

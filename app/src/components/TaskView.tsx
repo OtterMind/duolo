@@ -74,7 +74,7 @@ export function TaskView(props: Props) {
   }, [changesPlugin]);
   const [changesWidth, setChangesWidth] = useState(0.55);
   const { shells, shellOpen, setShellOpen, shellHeight, setShellHeight, shellPicked, setShellPicked, newShell } =
-    useShellPanel(panelContext(terminalPlugin ?? ""), task, onError);
+    useShellPanel(terminalPlugin ? panelContext(terminalPlugin) : null, task, onError);
   const focusTerminal = () => {
     if (!chat) terminals.terminalFor(ref).term.focus();
   };

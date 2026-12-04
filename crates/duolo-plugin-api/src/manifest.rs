@@ -397,6 +397,9 @@ pub struct ActionSpec {
     pub shortcut: Option<String>,
 }
 
+/// The longest text of one panel or widget block; longer ones are refused. Blocks are for short notes.
+pub const MAX_BLOCK_CHARS: usize = 4096;
+
 /// Shortcuts Duolo itself uses (`MENU_SHORTCUTS` and `EXTRA_SHORTCUTS` in app/src/App.tsx) and the editing
 /// ones every app uses. Written the macOS way, modifiers in the order ⌘⌥⇧.
 pub const RESERVED_SHORTCUTS: &[&str] =
@@ -759,7 +762,10 @@ impl Validator<'_> {
             if widget.native.is_some() && self.dir.is_some() {
                 self.error(Code::Reserved, &[("point", &"widgets.native")]);
             }
-            if widget.native.is_some() != widget.blocks.is_empty() || widget.blocks.len() > 128 {
+            if widget.native.is_some() != widget.blocks.is_empty()
+                || widget.blocks.len() > 128
+                || widget.blocks.iter().any(|b| b.text().chars().count() > MAX_BLOCK_CHARS)
+            {
                 self.error(Code::Value, &[("field", &"widgets.blocks"), ("value", &widget.id)]);
             }
         }
@@ -783,7 +789,10 @@ impl Validator<'_> {
             if panel.native.is_some() && self.dir.is_some() {
                 self.error(Code::Reserved, &[("point", &"panels.native")]);
             }
-            if panel.native.is_some() != panel.blocks.is_empty() || panel.blocks.len() > 128 {
+            if panel.native.is_some() != panel.blocks.is_empty()
+                || panel.blocks.len() > 128
+                || panel.blocks.iter().any(|b| b.text().chars().count() > MAX_BLOCK_CHARS)
+            {
                 self.error(Code::Value, &[("field", &"panels.blocks"), ("value", &panel.id)]);
             }
         }
@@ -1215,6 +1224,8 @@ action = "widget:clock"
         };
         assert!(validate(manifest).is_empty());
         assert!(validate(&manifest.replace("radius = 4", "radius = 200")).contains(&Code::Value));
+        let long = format!("text = \"{}\"", "x".repeat(MAX_BLOCK_CHARS + 1));
+        assert!(validate(&manifest.replace("text = \"Time\"", &long)).contains(&Code::Value));
         assert!(validate(&manifest.replace("widget:clock", "widget:unknown")).contains(&Code::Action));
         assert!(validate(&manifest.replace("face.woff2", "../face.woff2")).contains(&Code::Asset));
         assert!(validate(

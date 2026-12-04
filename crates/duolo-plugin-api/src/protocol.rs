@@ -232,14 +232,12 @@ pub struct LocaleChangedParams {
 
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct TerminalOpenParams {
     pub task: TaskId,
 }
 
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct TerminalWriteParams {
     pub task: TaskId,
     pub terminal: u32,
@@ -395,6 +393,16 @@ pub fn command_capability(command: &Command) -> Option<Capability> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Unknown fields are ignored, so a newer SDK adding an optional field still works with this host.
+    #[test]
+    fn terminal_params_accept_fields_from_newer_plugins() {
+        let open: TerminalOpenParams = serde_json::from_str(r#"{"task": 3, "title": "Logs"}"#).unwrap();
+        assert_eq!(open.task, TaskId(3));
+        let write: Result<TerminalWriteParams, _> =
+            serde_json::from_str(r#"{"task": 3, "terminal": 1, "text": "ls", "newer": true}"#);
+        assert!(write.is_ok(), "{write:?}");
+    }
 
     /// Every sample in `fixtures/protocol.json` reads into its type and writes back unchanged, so the SDK
     /// (which is generated from the same samples' shapes) and the host agree on the wire format.

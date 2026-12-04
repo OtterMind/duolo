@@ -71,7 +71,7 @@ pub struct Imported {
 }
 
 /// Imports the JSONC text of a VS Code theme. `name` overrides the theme's own name; `source` (the file
-/// name) goes into the description so the user can tell where it came from.
+/// name) goes into a comment at the top of the manifest so the user can tell where it came from.
 pub fn import(jsonc: &str, name: Option<&str>, source: &str) -> Result<Imported, ImportError> {
     let json: Value = serde_json::from_str(&strip_jsonc(jsonc)).map_err(|e| ImportError::Invalid(e.to_string()))?;
     let colors = json
@@ -103,17 +103,26 @@ pub fn import(jsonc: &str, name: Option<&str>, source: &str) -> Result<Imported,
     let terminal: BTreeMap<String, String> =
         TERMINAL.iter().filter_map(|(key, vscode)| color(&[vscode]).map(|rgb| (key.to_string(), rgb.hex()))).collect();
 
+    // One line of plain text: a file name may hold anything, and a VS Code name may be a `%key%` of the
+    // extension's own translations, which Duolo would take for one of the plugin's.
+    let plain = |text: &str| -> String {
+        let text: String = text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+        let text = text.trim();
+        text.strip_prefix('%').and_then(|t| t.strip_suffix('%')).unwrap_or(text).trim().to_string()
+    };
+    let source = plain(source);
     let display = name
-        .map(str::to_string)
-        .or_else(|| json.get("name").and_then(Value::as_str).map(str::to_string))
-        .filter(|n| !n.trim().is_empty())
+        .map(plain)
+        .or_else(|| json.get("name").and_then(Value::as_str).map(plain))
+        .filter(|n| !n.is_empty())
         .unwrap_or_else(|| source.trim_end_matches(".json").to_string());
     let slug = slug(&display);
     let manifest = Manifest {
         schema: SCHEMA,
         id: format!("imported.{slug}"),
         name: display.clone(),
-        description: Some(format!("Imported from the VS Code theme {source}")),
+        // Where it came from is in the comment at the top; a description would be stored in one language.
+        description: None,
         version: "1.0.0".into(),
         engines: Engines::default(),
         execution: Execution::Data,
@@ -160,7 +169,8 @@ fn blend(color: Rgb, alpha: f64, under: Rgb) -> Rgb {
     Rgb(mix(color.0, under.0), mix(color.1, under.1), mix(color.2, under.2))
 }
 
-/// Lowercase letters, digits and single dashes, for ids; `theme` when nothing is left.
+/// Lowercase letters, digits and single dashes, for ids. A name with none of those (`夜`) gets a short hash
+/// of itself, so two such themes don't end up with the same id.
 fn slug(name: &str) -> String {
     let mut out = String::new();
     for c in name.chars().flat_map(char::to_lowercase) {
@@ -175,7 +185,10 @@ fn slug(name: &str) -> String {
     }
     let out = out.trim_matches('-').to_string();
     if out.is_empty() {
-        "theme".into()
+        // FNV-1a: stable across versions and platforms, unlike the standard library's hasher.
+        let hash =
+            name.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3));
+        format!("theme-{:08x}", hash as u32)
     } else {
         out
     }
@@ -345,9 +358,23 @@ mod tests {
     #[test]
     fn slugs_and_colors() {
         assert_eq!(slug("Harbor Night (Pro)"), "harbor-night-pro");
-        assert_eq!(slug("夜"), "theme");
+        assert!(slug("夜").starts_with("theme-"));
+        assert_ne!(slug("夜"), slug("昼"), "names without letters still get different ids");
+        assert_eq!(slug("夜"), slug("夜"));
         assert_eq!(parse("#fff8"), Some((Rgb(255, 255, 255), f64::from(0x88u8) / 255.0)));
         assert_eq!(parse("#12345"), None);
         assert_eq!(blend(Rgb(255, 255, 255), 0.0, Rgb(1, 2, 3)), Rgb(1, 2, 3));
+    }
+
+    #[test]
+    fn file_names_and_translated_names_stay_plain_text() {
+        let theme = r##"{ "name": "%themeLabel%", "type": "dark", "colors": { "editor.background": "#101010", "editor.foreground": "#e0e0e0" } }"##;
+        let imported = import(theme, None, "evil\n[contributes]\nx = 1.json").unwrap();
+        assert_eq!(imported.name, "themeLabel");
+        assert_eq!(imported.manifest.description, None);
+        let first = imported.text.lines().next().unwrap();
+        assert!(first.starts_with("# ") && first.contains("evil [contributes] x = 1"), "{first}");
+        let reparsed: Manifest = toml::from_str(&imported.text).unwrap();
+        assert_eq!(reparsed, imported.manifest, "nothing was injected into the manifest");
     }
 }

@@ -313,66 +313,46 @@ P0 计划的五步到这里做完了。名单里剩下的 35 条是 P1 的工作
   是 Duolo 自己的，一直显示，提醒插件只决定什么时候提醒。`App.tsx` 认 Agent 插件改用 Agent 声明里的包名，不再看
   `duolo.agent-` 前缀。边界测试新增第 6 条：Duolo 自己的界面不按插件 id 问开没开（`app-asks-if-plugin-on`）。
 
-## 下一步：组件化还差的地方（待讨论，2026-12-04 review 后）
+## 组件化做到哪里（2026-12-04 review 后的决定）
 
-review 之后已经修掉的：方法级的高风险能力检查、原生插件"忙"被当成"卡死"（加了 `Job`）、数据库插件读不到状态时误删连接和
+review 之后修掉的：方法级的高风险能力检查、原生插件"忙"被当成"卡死"（加了 `Job`）、数据库插件读不到状态时误删连接和
 密码、钥匙串按数据目录区分、`gh` 的时限、插件界面改用 Duolo 给的上下文、插件界面 import 改成白名单、"逐个停用"的测试。
-下面几件是设计上的取舍，先在这里定下来再改代码。
+接着按下面几条（已确认，都按建议）做完了。
 
-### 现状：内核按名字认识每个内置插件
+### 1. 内置插件是"可以开关的功能模块"
 
-内核代码里已经没有插件 id，但内核仍然按名字认识每个内置插件"长什么样"：
+内核代码里没有插件 id，但内核按名字认识每种原生贡献：原生视图只有数据库窗口（`NativeView = "database"`），新建任务页认
+`task_sources:github_issues` 并画 `IssueMenu`，起名认 `naming_providers:branch_names`；清单检查只许内置插件提供这些。
+所以内置插件关得掉、换不掉，第三方也做不出同样的东西——这是有意的取舍，不是还没做完。
 
-- 界面：`NativeView = "terminal" | "changes" | "review" | "database"`，任务页把每种视图放在写死的位置；新建任务页认
-  `useNative("task_sources", "github_issues")` 并专门画 `IssueMenu`；6 处用 `useViewPlugin("review") != null` 这类写法当
-  功能开关，效果和按 id 问开没开一样。
-- 清单检查写死了原生视图和原生贡献的名字（`manifest.rs` 的 `panels.native` 只认四个），第三方插件不能提供原生贡献。
-- `duolo-core` 里有只给插件用的东西：`UserError::DatabaseAccess`、`DatabaseFailed`、`InvalidIssue`、`IssueNotFound`
-  和它们的文案（`GhMissing`、`GhSignedOut`、`GhFailed`、`GhTimedOut`、`NotGitHubRepo` 建 PR 也用，不算）。
-- 内置插件的清单列表在 `duolo-plugin-host/src/registry.rs`（`builtin!` 用 `include_str!` 读 `plugins/`），边界测试豁免了这个文件；
-  `NativeEntry.manifest` 字段已经有了却没用上。
-- 原生插件在 Duolo 进程里运行、权限等于 Duolo，能力检查和边界测试管的是"约定"，不是安全边界。数据库插件直接用
-  `keyring` 读旧密码（迁移用），边界测试第 3 条只看 `duolo-*` 依赖，看不到。
+以后真有第三方要做这类面板时，再做通用的界面位置（任务下方、任务旁边、项目窗口、新建任务的"来源"菜单）：插件声明
+"放在哪个位置 + 画什么"，内核按位置画、不认名字，第三方的网页插件（iframe）用同样的位置。到那时，`plugin_call` 里的插件
+身份必须由宿主按来源绑定（现在是编进应用的界面自己报的，因为它们本来就是 Duolo 自己的代码）。
 
-所以现在的内置插件是"可以开关的功能模块"：关得掉，换不掉，第三方也做不出同样的东西。
+### 2. 审阅、改动、终端：Duolo 自己的界面
 
-### 1. 要不要做成可替换的组件
+和语音、定时任务、调度 bot 一样，不再是插件（以前关掉审阅面板时，调度 bot、定时任务、命令行照样发起审阅，结果在桌面和
+手机上却看不到）：
 
-- **A（建议）**：承认这一点，写进文档；先只做低成本的收口（下面 3、4）。
-- **B**：内核只定义通用的界面位置（任务下方、任务旁边、项目窗口、新建任务的"来源"菜单），插件声明"放在哪个位置 + 画什么"，
-  内核按位置画、不认名字；以后第三方的网页插件（iframe）用同样的位置。工作量和第 4 步相当，等真有第三方要做这类面板时再做。
+- 三个面板在 `app/src/components/`，直接调后端；工具栏按钮是内置条目，id 还是 `review`、`changes`、`shell`，
+  保存过的工具栏偏好照样有效。
+- 没有清单，插件页上不再出现；`plugins.json` 里它们的旧条目第一次运行新版本时去掉（`Settings::forget_panel_plugins`）。
+- 审阅入口、终端菜单、插件开终端都不再看有没有视图插件：`AppState.review_view`、`terminal_view` 和错误 `noTerminalView`
+  删了；发给手机的 `reviews_disabled`（只增不改）不再发。
+- 面板上下文（`PanelContext`）只剩插件面板以插件身份发的调用：`call`、`command`、`run`。
 
-### 2. 审阅、改动、终端这三个面板算不算插件
+### 3. 内置插件的清单列表在 `duolo-builtins`
 
-现在关掉审阅面板，桌面和手机都藏起审阅入口，但调度 bot、定时任务、命令行照样能发起审阅，结果在桌面和手机上看不到。
+`duolo_builtins::manifests()` 和插件代码列在一起；宿主不再 `include_str!` `plugins/` 下的文件，`Registry::load*` 要求调用方
+传入 `Builtins`（桌面应用、命令行各自检查一次；宿主用 `HostOptions::builtins`）。Agent 的包仍由注册表从 Agent 声明生成
+（Agent 声明是 Duolo 自己的）。边界测试不再豁免 `registry.rs`，并且也拦 `include_str!` 读 `plugins/`；`duolo-builtins`
+检查 `plugins/` 下每个文件夹都列上了。
 
-- **A（建议）**：和语音、定时任务、调度 bot 一样，定为 Duolo 自己的界面：三个面板从 `plugins/` 挪回 `app/src/components/`，
-  去掉清单，插件页上不再出现；以前关掉过的，第一次运行新版本时迁移（终端、改动没有对应的设置开关，迁移后就是开着）。
-  它们没有第二种实现，做成插件只多了一个让功能"半关"的开关。
-- **B**：保留插件，但关掉审阅面板时引擎也不再发起审阅（宿主告诉引擎"没有审阅视图"，像 `terminal_view` 那样），
-  调度 bot 和命令行报 `reviewOff`。
-- **C**：保留插件，审阅入口不看面板，面板关了就在任务页显示"装上审阅面板才能看结果"。
+### 4. 插件自己的错误和旧密码
 
-### 3. 内置插件的清单列表挪到 `duolo-builtins`
-
-`Registry` 不再自带内置清单，由使用方传入（`duolo_builtins::manifests()`，桌面应用、命令行、终端界面都有这个依赖）；
-数据插件（主题、用量条）和网页插件也在这里列出。边界测试去掉对 `registry.rs` 的豁免。改动面：`Registry::load*` 的签名和
-宿主的测试（测试里换成测试自己的清单）。
-
-### 4. 插件专属的错误码和旧密码读取
-
-- 只给插件用的四个错误码从 `UserError` 拿掉，插件自己用 Duolo 语言包里的键（内置插件本来就用 Duolo 的语言包）拼出文案，
-  经 `PluginError` 原样给界面和 Agent（现在就是这么传的）。文案键改名到 `db.error.*`、`issue.error.*` 下。
-- 旧密码：宿主加一个只给内置插件的 `legacy/secret`（读、删旧服务名下的一条），数据库插件不再依赖 `keyring`；边界测试第 3 条
-  加上"插件 crate 不依赖 `keyring`"。
-
-### 5. 以后的网页插件：身份由宿主绑定
-
-`plugin_call` 里的插件身份是界面自己报的。编进应用的界面是 Duolo 自己的代码，这样可以；以后第三方网页插件（iframe）
-拿到的 `ctx` 必须由宿主按来源绑定身份，不能让页面自己说"我是谁"。现在不用改，做网页插件时照此设计。
-
-### 需要你确认的
-
-1. 第 1 条选 A 还是 B。
-2. 第 2 条选 A、B 还是 C；选 A 的话，终端和改动面板也一起挪回去吗。
-3. 第 3、4 条现在就做吗。
+- `UserError` 里只给插件用的 `DatabaseAccess`、`DatabaseFailed`、`InvalidIssue`、`IssueNotFound` 拿掉了：两个插件各有
+  自己的 `Refusal`（已经是用户的语言），文案键改为 `db.error.*`、`issue.error.*`，措辞不变。`gh` 的错误（`ghMissing`、
+  `ghSignedOut`、`ghFailed`、`ghTimedOut`、`notGitHubRepo`）建 PR 也用，留在 Duolo。
+- 旧密码经宿主的 `legacy/secret` 读、删（只给内置插件；只限 Duolo 自己的旧服务 `io.duolo.*`，不含插件的服务）。数据库插件
+  不再依赖 `keyring`，边界测试第 3 条拦插件 crate 依赖 `keyring`。
+- 原生插件在 Duolo 进程里运行、权限等于 Duolo：能力检查和边界测试管的是"约定"，不是安全边界。

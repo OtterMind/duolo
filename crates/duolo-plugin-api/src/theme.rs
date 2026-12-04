@@ -310,8 +310,29 @@ pub fn resolve(
             given.insert(token.name, rgb);
         }
     }
+    let mut problems = Vec::new();
+    let mut low = |name: &'static str, color: Rgb, bg: Rgb, minimum: f64| -> Option<Rgb> {
+        let ratio = contrast(color, bg);
+        if ratio >= minimum {
+            return None;
+        }
+        problems.push(Problem::warning(
+            Code::Contrast,
+            &[("theme", &theme), ("token", &name), ("ratio", &format!("{ratio:.1}")), ("minimum", &minimum)],
+        ));
+        let readable = [base, base.other()].into_iter().map(|b| b.named(name)).find(|c| contrast(*c, bg) >= minimum);
+        Some(readable.unwrap_or_else(|| base.named(name)))
+    };
+    // Text is made readable before anything is derived from it: the neutral colors (strong text, muted text,
+    // the terminal's foreground…) sit between the background and the text, so an unreadable text color
+    // would make all of them unreadable too.
+    let bg = given.get("bg").copied().unwrap_or_else(|| base.named("bg"));
+    let text = given.get("text").copied().unwrap_or_else(|| base.named("text"));
+    if let Some(readable) = low("text", text, bg, TEXT_CONTRAST) {
+        given.insert("text", readable);
+    }
     let input = |name: &str| given.get(name).copied().unwrap_or_else(|| base.named(name));
-    let (bg, text, accent) = (input("bg"), input("text"), input("focus"));
+    let (text, accent) = (input("text"), input("focus"));
     let mut values: BTreeMap<&str, Rgb> = BTreeMap::new();
     for token in TOKENS {
         let value = match given.get(token.name) {
@@ -331,21 +352,12 @@ pub fn resolve(
         };
         values.insert(token.name, value);
     }
-    let mut problems = Vec::new();
-    for (name, minimum) in
-        std::iter::once(("text", TEXT_CONTRAST)).chain(STATUS_TOKENS.iter().map(|t| (*t, STATUS_CONTRAST)))
-    {
-        let color = values[name];
-        let ratio = contrast(color, bg);
-        if ratio >= minimum {
-            continue;
+    // Status colors, and the terminal's text (a terminal theme may set it on its own), as they came out.
+    let checked = STATUS_TOKENS.iter().map(|t| (*t, STATUS_CONTRAST)).chain([("term-foreground", TEXT_CONTRAST)]);
+    for (name, minimum) in checked {
+        if let Some(readable) = low(name, values[name], bg, minimum) {
+            values.insert(name, readable);
         }
-        let readable = [base, base.other()].into_iter().map(|b| b.named(name)).find(|c| contrast(*c, bg) >= minimum);
-        values.insert(name, readable.unwrap_or_else(|| base.named(name)));
-        problems.push(Problem::warning(
-            Code::Contrast,
-            &[("theme", &theme), ("token", &name), ("ratio", &format!("{ratio:.1}")), ("minimum", &minimum)],
-        ));
     }
     let mut vars = BTreeMap::new();
     for token in TOKENS {
@@ -424,7 +436,26 @@ pub fn check_colors(
             problems.push(Problem::error(Code::ColorRequired, &[("theme", &theme), ("token", required)]));
         }
     }
-    let Some(&bg) = parsed.get("bg") else { return problems };
+    let Some(&bg) = parsed.get("bg") else {
+        // A terminal theme alone goes over whichever app theme is picked, so its text must read on both
+        // built-in backgrounds. No color reaches 4.5:1 on both white and near-black, so it needs 3:1 there.
+        if let Some(fg) = terminal.get("foreground").and_then(|v| Rgb::parse(v)) {
+            let ratio =
+                [Base::Dark, Base::Light].map(|b| contrast(fg, b.named("bg"))).into_iter().fold(f64::MAX, f64::min);
+            if ratio < STATUS_CONTRAST {
+                problems.push(Problem::warning(
+                    Code::Contrast,
+                    &[
+                        ("theme", &theme),
+                        ("token", &"terminal.foreground"),
+                        ("ratio", &format!("{ratio:.1}")),
+                        ("minimum", &STATUS_CONTRAST),
+                    ],
+                ));
+            }
+        }
+        return problems;
+    };
     let mut low = |token: &str, minimum: f64| {
         if let Some(&color) = parsed.get(token) {
             let ratio = contrast(color, bg);
@@ -439,6 +470,20 @@ pub fn check_colors(
     low("text", TEXT_CONTRAST);
     for token in STATUS_TOKENS {
         low(token, STATUS_CONTRAST);
+    }
+    if let Some(fg) = terminal.get("foreground").and_then(|v| Rgb::parse(v)) {
+        let ratio = contrast(fg, bg);
+        if ratio < TEXT_CONTRAST {
+            problems.push(Problem::warning(
+                Code::Contrast,
+                &[
+                    ("theme", &theme),
+                    ("token", &"terminal.foreground"),
+                    ("ratio", &format!("{ratio:.1}")),
+                    ("minimum", &TEXT_CONTRAST),
+                ],
+            ));
+        }
     }
     problems
 }
@@ -582,6 +627,36 @@ mod tests {
         let replaced: Vec<Option<&str>> = resolved.problems.iter().map(|p| p.param("token")).collect();
         assert_eq!(replaced, [Some("need"), Some("ins"), Some("del")]);
         assert!(resolved.problems.iter().all(|p| !p.is_error()));
+    }
+
+    /// Unreadable text used to be replaced only after everything else was derived from it, leaving muted
+    /// text, strong text and the terminal's text all but invisible.
+    #[test]
+    fn colors_derived_from_unreadable_text_stay_readable() {
+        let theme = map(&[("bg", "#ffffff"), ("text", "#eeeeee"), ("accent", "#0969da")]);
+        let resolved = resolve("x", Base::Light, &theme, &BTreeMap::new());
+        let bg = Rgb(255, 255, 255);
+        let on_bg = |name: &str| contrast(Rgb::parse(&resolved.vars[name]).unwrap(), bg);
+        assert!(on_bg("text") >= TEXT_CONTRAST);
+        for name in ["text-strong", "term-foreground"] {
+            assert!(on_bg(name) >= TEXT_CONTRAST, "{name} {:.2}", on_bg(name));
+        }
+        assert!(on_bg("muted") >= STATUS_CONTRAST, "muted {:.2}", on_bg("muted"));
+        let tokens: Vec<Option<&str>> = resolved.problems.iter().map(|p| p.param("token")).collect();
+        assert_eq!(tokens, [Some("text")]);
+    }
+
+    #[test]
+    fn terminal_text_must_read_on_the_background() {
+        let theme = map(&[("bg", "#161616"), ("text", "#d6d6d6"), ("accent", "#0969da")]);
+        let dark_text = map(&[("foreground", "#1a1a1a")]);
+        let resolved = resolve("x", Base::Dark, &theme, &dark_text);
+        assert_eq!(resolved.vars["term-foreground"], Base::Dark.named("term-foreground").hex());
+        let warned = |p: &[Problem]| p.iter().any(|p| p.code == Code::Contrast);
+        assert!(warned(&check_colors("x", &theme, &dark_text)));
+        // A terminal theme on its own must read on both built-in backgrounds.
+        assert!(warned(&check_colors("x", &BTreeMap::new(), &dark_text)));
+        assert!(!warned(&check_colors("x", &BTreeMap::new(), &map(&[("foreground", "#808080")]))));
     }
 
     #[test]

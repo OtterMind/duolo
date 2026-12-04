@@ -67,6 +67,11 @@ pub struct AppState {
     link: OnceLock<(duolo_link::Link, Arc<phone::AppHost>)>,
     /// The plugin host, started in setup after the phone link (see `plugins::start`).
     plugins: OnceLock<duolo_plugin_host::Host>,
+    /// A plugin draws the review view: reviews are offered on the desktop and the phone. Kept current on each
+    /// plugin reload, so the phone's overview (built with the engine lock held) never waits for the host.
+    review_view: AtomicBool,
+    /// A plugin draws the terminal view: plugins may open terminals the user can watch.
+    terminal_view: AtomicBool,
     /// 系统通知和 Dock 图标上的数字。
     alerts: alerts::Alerts,
     /// 各个账号的额度（左下角），按账号缓存。
@@ -89,6 +94,8 @@ impl AppState {
             clone_cancel: AtomicBool::new(false),
             link: OnceLock::new(),
             plugins: OnceLock::new(),
+            review_view: AtomicBool::new(true),
+            terminal_view: AtomicBool::new(true),
             alerts: alerts::Alerts::new(alerts::NotifyPrefs::from_settings(&settings)),
             usage: duolo_engine::usage::UsageCache::default(),
             projects_by_recent: AtomicBool::new(settings.projects_by_recent()),
@@ -301,7 +308,6 @@ fn main() {
             commands::execute,
             commands::rename_task,
             commands::branches,
-            commands::github_issues,
             commands::github_issue,
             commands::discover_repos,
             commands::clone_project,
@@ -714,12 +720,12 @@ pub fn apply_locale(app: &AppHandle, locale: &str) -> tauri::Result<()> {
     #[cfg(target_os = "macos")]
     {
         app.set_menu(build_menu(app, locale)?)?;
-        if let Some(host) = app.state::<AppState>().plugins.get() {
+        if app.state::<AppState>().plugins.get().is_some() {
             update_native_menu_item(
                 app,
                 "duolo-task-menu",
                 "duolo:review",
-                host.bundled_enabled(duolo_engine::REVIEW_PLUGIN),
+                app.state::<AppState>().review_view.load(Ordering::Relaxed),
             );
             update_native_menu_item(
                 app,

@@ -76,7 +76,7 @@ fn sidebar(app: &mut App, key: KeyEvent) {
         KeyCode::Esc | KeyCode::Left | KeyCode::Char('h') => app.focus_main(),
         KeyCode::Char('n') => app.new_task(),
         KeyCode::Char('a') => app.add_project(),
-        KeyCode::Char('r') if app.engine.bundled_enabled(duolo_engine::REVIEW_PLUGIN) => app.start_reviewer(),
+        KeyCode::Char('r') => app.start_reviewer(),
         KeyCode::Char('t') => app.open_handoff(),
         KeyCode::Char('x') => app.request_close(),
         KeyCode::Char(c @ '1'..='9') => app.select_nth_task(c as usize - '1' as usize),
@@ -104,7 +104,7 @@ fn handoff(app: &mut App, key: KeyEvent) {
         KeyCode::Enter => app.submit_handoff(),
         KeyCode::Left | KeyCode::Right => form.agent = step(form.agent, form.agents.len(), key.code == KeyCode::Left),
         KeyCode::Up | KeyCode::Down => {
-            let all = HandoffKind::available(app.engine.bundled_enabled(duolo_engine::REVIEW_PLUGIN));
+            let all = HandoffKind::ALL;
             let at = all.iter().position(|k| *k == form.kind).unwrap_or(0);
             form.kind = all[step(at, all.len(), key.code == KeyCode::Up)];
         }

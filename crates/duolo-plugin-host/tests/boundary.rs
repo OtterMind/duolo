@@ -77,6 +77,34 @@ fn duolo_dependencies(toml: &str) -> Vec<String> {
 /// Plugin ids written in kernel code are data only for these: the default themes.
 const DATA_IDS: &[&str] = &["duolo.theme-dark", "duolo.theme-light"];
 
+/// What one line of kernel code does that it must not: `(rule, detail)` for each.
+fn kernel_line(line: &str, ids: &[String]) -> Vec<(&'static str, String)> {
+    let mut found = Vec::new();
+    if let Some(target) = line.trim().strip_prefix("#[path = \"").and_then(|t| t.split("plugins/").nth(1)) {
+        found.push(("path-into-plugins", target.trim_end_matches("\"]").to_string()));
+    }
+    for (i, _) in line.match_indices("\"duolo.") {
+        let id: String =
+            line[i + 1..].chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '.' || *c == '-').collect();
+        if ids.contains(&id) {
+            found.push(("names-plugin", id));
+        }
+    }
+    for gate in ["bundled_enabled(", "require_bundled_plugin("] {
+        if line.contains(gate) && !line.trim_start().starts_with("pub fn") && !line.trim_start().starts_with("fn ") {
+            found.push(("asks-if-plugin-on", gate.trim_end_matches('(').to_string()));
+        }
+    }
+    found
+}
+
+/// The plugin UI a line of Duolo's own UI imports, other than through `plugins/views`.
+fn app_imports_plugin_ui(line: &str) -> Option<&str> {
+    let from = line.rsplit("from ").next().filter(|_| line.contains(" from \""))?;
+    let from = from.trim().trim_end_matches(';').trim_matches('"');
+    (from.contains("plugins/") && !from.ends_with("plugins/views")).then_some(from)
+}
+
 /// Every violation, as `rule  file  detail` → how many times.
 fn violations() -> BTreeMap<String, usize> {
     let root = repo();
@@ -115,25 +143,8 @@ fn violations() -> BTreeMap<String, usize> {
             let text = read(&file);
             let code = without_tests(&text);
             for line in code.lines() {
-                if let Some(target) = line.trim().strip_prefix("#[path = \"").and_then(|t| t.split("plugins/").nth(1)) {
-                    add("path-into-plugins", &rel, target.trim_end_matches("\"]"));
-                }
-                for (i, _) in line.match_indices("\"duolo.") {
-                    let id: String = line[i + 1..]
-                        .chars()
-                        .take_while(|c| c.is_ascii_alphanumeric() || *c == '.' || *c == '-')
-                        .collect();
-                    if ids.contains(&id) {
-                        add("names-plugin", &rel, &id);
-                    }
-                }
-                for gate in ["bundled_enabled(", "require_bundled_plugin("] {
-                    if line.contains(gate)
-                        && !line.trim_start().starts_with("pub fn")
-                        && !line.trim_start().starts_with("fn ")
-                    {
-                        add("asks-if-plugin-on", &rel, gate.trim_end_matches('('));
-                    }
+                for (rule, detail) in kernel_line(line, &ids) {
+                    add(rule, &rel, &detail);
                 }
             }
         }
@@ -181,9 +192,7 @@ fn violations() -> BTreeMap<String, usize> {
     for file in app.into_iter().filter(|f| !f.starts_with(root.join("app/src/plugins"))) {
         let rel = relative(&file);
         for line in read(&file).lines() {
-            let Some(from) = line.rsplit("from ").next().filter(|_| line.contains(" from \"")) else { continue };
-            let from = from.trim().trim_end_matches(';').trim_matches('"');
-            if from.contains("plugins/") && !from.ends_with("plugins/views") {
+            if let Some(from) = app_imports_plugin_ui(line) {
                 add("app-imports-plugin-ui", &rel, from);
             }
         }
@@ -258,8 +267,17 @@ fn the_checks_see_violations() {
     );
     let list = format(&BTreeMap::from([("names-plugin  a.rs  duolo.x".to_string(), 2)]));
     assert_eq!(parse(&list).get("names-plugin  a.rs  duolo.x"), Some(&2));
-    assert!(
-        !violations().is_empty(),
-        "today's code still has violations; this guards against a check that finds nothing"
+    // Today's code has none left, so the rules are tried on lines that break them.
+    let ids = vec!["duolo.review".to_string()];
+    let rules = |line: &str| kernel_line(line, &ids).into_iter().map(|(rule, _)| rule).collect::<Vec<_>>();
+    assert_eq!(rules("#[path = \"../../../plugins/duolo.x/x.rs\"]"), ["path-into-plugins"]);
+    assert_eq!(rules("    self.require_bundled_plugin(\"duolo.review\")?;"), ["names-plugin", "asks-if-plugin-on"]);
+    assert_eq!(rules("    if engine.bundled_enabled(id) {"), ["asks-if-plugin-on"]);
+    assert!(rules("    pub fn bundled_enabled(&self, id: &str) -> bool {").is_empty(), "defining it is fine");
+    assert!(rules("    let theme = \"duolo.theme-dark\";").is_empty(), "not a plugin with code");
+    assert_eq!(
+        app_imports_plugin_ui("import { X } from \"../plugins/changes/ChangesPanel\";"),
+        Some("../plugins/changes/ChangesPanel")
     );
+    assert_eq!(app_imports_plugin_ui("import { X } from \"../plugins/views\";"), None);
 }

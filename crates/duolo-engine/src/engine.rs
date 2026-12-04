@@ -239,7 +239,7 @@ pub struct Engine {
     sizes: HashMap<AgentKey, Size>,
     /// 多个账号，见 `accounts.rs`。
     pub(crate) accounts: crate::accounts::Accounts,
-    bundled_plugins: Box<dyn Fn(&str) -> bool + Send + Sync>,
+    agent_packages: Box<dyn Fn(&str) -> bool + Send + Sync>,
     /// Whether voice input is on, read from the settings file again only when the file changed (the terminal UI
     /// asks on every frame).
     voice: std::sync::Mutex<(Option<std::time::SystemTime>, bool)>,
@@ -342,7 +342,7 @@ impl Engine {
             pane: Size::new(24, 80),
             sizes: HashMap::new(),
             accounts: crate::accounts::Accounts::new(&settings),
-            bundled_plugins: Box::new(|_| true),
+            agent_packages: Box::new(|_| true),
             voice: std::sync::Mutex::new((None, settings.voice_enabled())),
             dispatch: std::sync::Mutex::new((None, settings.dispatch_enabled())),
             on_output: None,
@@ -353,9 +353,9 @@ impl Engine {
         })
     }
 
-    /// Resolve native contributions through the host, which owns plugin discovery and preferences.
-    pub fn set_bundled_plugins(&mut self, enabled: impl Fn(&str) -> bool + Send + Sync + 'static) {
-        self.bundled_plugins = Box::new(enabled);
+    /// Which built-in plugins declaring agents are on, as the plugin host knows them.
+    pub fn set_agent_packages(&mut self, enabled: impl Fn(&str) -> bool + Send + Sync + 'static) {
+        self.agent_packages = Box::new(enabled);
     }
 
     /// Voice input is on (Settings → Voice). Cheap: the settings file is read again only after it changed.
@@ -391,13 +391,15 @@ impl Engine {
         cached.1
     }
 
-    pub fn bundled_enabled(&self, id: &str) -> bool {
-        (self.bundled_plugins)(id)
+    /// Whether the built-in plugin that declares an agent (its `package`) is on. The id comes from the agent's
+    /// declaration; the engine names no plugin.
+    pub fn package_enabled(&self, package: &str) -> bool {
+        (self.agent_packages)(package)
     }
 
-    pub fn require_bundled_plugin(&self, id: &str) -> Result<()> {
-        if !self.bundled_enabled(id) {
-            return Err(UserError::PluginUnavailable { plugin: id.into() }.into());
+    fn require_package(&self, package: &str) -> Result<()> {
+        if !self.package_enabled(package) {
+            return Err(UserError::PluginUnavailable { plugin: package.into() }.into());
         }
         Ok(())
     }
@@ -416,20 +418,20 @@ impl Engine {
     }
 
     pub fn available_agents(&self) -> Registry {
-        self.agents.selecting(|p| p.package().is_none_or(|id| self.bundled_enabled(id)))
+        self.agents.selecting(|p| p.package().is_none_or(|id| self.package_enabled(id)))
     }
 
     pub fn available_agent(&self, kind: &AgentKind) -> Result<&Plugin> {
         let plugin = self.agents.get(kind)?;
         if let Some(id) = plugin.package() {
-            self.require_bundled_plugin(id)?;
+            self.require_package(id)?;
         }
         Ok(plugin)
     }
 
     /// Keep explicit preferences on disk, borrowing another adapter only while a package is disabled.
     fn preferred_agent(&self, preferred: &AgentKind, reviewing: bool) -> AgentKind {
-        if self.agents.get(preferred).is_ok_and(|p| p.package().is_some_and(|id| !self.bundled_enabled(id))) {
+        if self.agents.get(preferred).is_ok_and(|p| p.package().is_some_and(|id| !self.package_enabled(id))) {
             let available = self.available_agents();
             let choices: Vec<_> = available
                 .iter()
@@ -1025,7 +1027,6 @@ impl Engine {
 
     /// 给任务加上审阅 Agent 并启动；已有审阅者时直接启动它。
     pub fn start_reviewer(&mut self, task: TaskId) -> Result<AgentKey> {
-        self.require_bundled_plugin(crate::REVIEW_PLUGIN)?;
         self.needs_git(task)?;
         let reviewer_kind = self.reviewer_of(task)?;
         self.available_agent(&reviewer_kind)?;
@@ -1053,7 +1054,6 @@ impl Engine {
     /// 同 [`Engine::start_review`]，`reason` 是为什么审（调度或命令行发起时说明），记在结论上。
     /// 上一轮有逐条问题时，这一轮是复审：把那些问题和写代码的 Agent 的回应交给审阅者核对。
     pub fn start_review_for(&mut self, id: TaskId, reason: Option<String>) -> Result<()> {
-        self.require_bundled_plugin(crate::REVIEW_PLUGIN)?;
         if self.reviews.contains_key(&id) {
             return Ok(());
         }
@@ -1084,7 +1084,6 @@ impl Engine {
     /// 写代码的 Agent 回应最近一次审阅的第 `item` 条：改了，或者不改（`note` 说明怎么改的、为什么不改）。
     /// 再回应一次覆盖上一次；改了的话之前"还是要改"的决定也就办完了。
     pub fn reply_finding(&mut self, id: TaskId, item: u32, fixed: bool, note: &str) -> Result<()> {
-        self.require_bundled_plugin(crate::REVIEW_PLUGIN)?;
         self.update(|state| {
             let finding = state.task_mut(id).ok_or(UserError::TaskNotFound)?.finding_mut(item)?;
             finding.reply = Some(FindingReply { fixed, note: note.trim().to_string(), at: now_secs() });
@@ -1097,7 +1096,6 @@ impl Engine {
 
     /// 你对第 `item` 条的决定：同意不改，或者还是要改（交回写代码的 Agent 由界面发消息）。
     pub fn decide_finding(&mut self, id: TaskId, item: u32, decision: Decision) -> Result<()> {
-        self.require_bundled_plugin(crate::REVIEW_PLUGIN)?;
         self.update(|state| {
             let finding = state.task_mut(id).ok_or(UserError::TaskNotFound)?.finding_mut(item)?;
             finding.decision = Some(decision);
@@ -1132,7 +1130,6 @@ impl Engine {
 
     /// 设置里选的默认审阅 Agent（和叫它审阅一次一样记下来）。
     pub fn set_default_reviewer(&mut self, kind: AgentKind) -> Result<()> {
-        self.require_bundled_plugin(crate::REVIEW_PLUGIN)?;
         self.available_agent(&kind)?;
         if self.last_reviewer.as_ref() != Some(&kind) {
             let path = self.paths.settings_file();
@@ -1296,9 +1293,6 @@ impl Engine {
         let spec = self.state.task(key.task).and_then(|task| task.agent(key.agent)).cloned();
         if let Some(agent) = &spec {
             self.available_agent(&agent.kind)?;
-        }
-        if spec.as_ref().is_some_and(|agent| agent.role == AgentRole::Reviewer) {
-            self.require_bundled_plugin(crate::REVIEW_PLUGIN)?;
         }
         if self.runs_in_chat(key) {
             return self.spawn_chat(key, fresh);
@@ -2048,32 +2042,6 @@ pub(crate) mod tests {
         assert_eq!(open(&format!("namer = []\n{fake}")), None, "写成空的就是不用");
         let none = fake.replace("\"git\"", "\"duolo-no-such-command\"");
         assert_eq!(open(&none), None);
-    }
-
-    #[test]
-    fn disabled_review_rejects_new_jobs_and_preserves_the_task() {
-        let (_dir, mut engine, project) = engine_with_repo();
-        let id = engine.create_task(&project, "Export orders as CSV").unwrap();
-        let before = engine.state().task(id).unwrap().clone();
-        engine.set_bundled_plugins(|plugin| plugin != crate::REVIEW_PLUGIN);
-        let expected = UserError::PluginUnavailable { plugin: crate::REVIEW_PLUGIN.into() };
-        for error in [
-            engine.start_reviewer(id).unwrap_err(),
-            engine.start_review_for(id, None).unwrap_err(),
-            engine.review_with(id, AgentKind("other".into())).unwrap_err(),
-            engine.reply_finding(id, 1, true, "done").unwrap_err(),
-            engine.decide_finding(id, 1, Decision::Accepted).unwrap_err(),
-        ] {
-            assert_eq!(error.downcast_ref::<UserError>(), Some(&expected));
-        }
-        assert!(engine.review_started_at(id).is_none());
-        let after = engine.state().task(id).unwrap();
-        assert_eq!(after.agents.len(), before.agents.len());
-        assert_eq!(after.reviewer, before.reviewer);
-        assert_eq!(after.review, before.review);
-        engine.set_bundled_plugins(|plugin| plugin != "duolo.changes");
-        assert!(engine.bundled_enabled(crate::REVIEW_PLUGIN));
-        assert!(!engine.bundled_enabled("duolo.changes"));
     }
 
     #[test]

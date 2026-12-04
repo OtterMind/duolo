@@ -7,14 +7,14 @@ use std::time::{Duration, Instant};
 use duolo_core::{AgentKey, AgentKind, AutomationId, Command, CommandResult, ProjectId, TaskEvent, TaskId};
 use duolo_core::{Permission, Settings, Surface, TaskToolbar, UserError, VoiceConfig};
 use duolo_engine::{automation, check_environment, ops, AutomationDraft, Size, TaskOptions};
-use duolo_plugin_api::protocol::{task_source, SourceDraft, SourceItem};
+use duolo_plugin_api::protocol::{task_source, SourceDraft};
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Manager, State};
 
 use crate::view::{
     self, AppUpdateView, AppearanceView, CheckView, DiffView, PluginView, ReleaseView, Snapshot, UpdatesView,
 };
-use crate::view::{IssueDraftView, IssueSummaryView, IssueView};
+use crate::view::{IssueDraftView, IssueView};
 use crate::{AppState, Res};
 
 /// 在后台线程里做费时间的事。
@@ -149,21 +149,6 @@ pub async fn create_task(
         .map(|id| id.0)
 }
 
-/// 仓库（`origin` 在 GitHub 上）打开着的 issue，用 `gh` 取，要联网。`mine` 只要分配给自己的。
-#[tauri::command]
-pub async fn github_issues(app: AppHandle, repo: String, search: String, mine: bool) -> Res<Vec<IssueSummaryView>> {
-    // The plugin offering task sources answers (it runs gh, which goes to the network).
-    blocking(app, move |state| {
-        let host = plugin_host(state)?;
-        let args = vec![repo, search, mine.to_string()];
-        let answer = host.task_source(task_source::LIST, args).map_err(|e| e.into_user_error())?;
-        let list: Vec<SourceItem> = serde_json::from_value(answer)?;
-        Ok(list.into_iter().map(Into::into).collect())
-    })
-    .await
-}
-
-/// 读一个 issue（编号、`#123` 或链接），拼好需求。
 #[tauri::command]
 pub async fn github_issue(app: AppHandle, repo: String, issue: String) -> Res<IssueDraftView> {
     blocking(app, move |state| {

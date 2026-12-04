@@ -54,11 +54,7 @@ fn render_home(frame: &mut Frame, app: &mut App, area: Rect) {
             Line::default(),
             Line::styled(
                 tf(
-                    if app.engine.bundled_enabled(duolo_engine::REVIEW_PLUGIN) {
-                        "tui.homeBody"
-                    } else {
-                        "tui.homeWriter"
-                    },
+                    "tui.homeBody",
                     &[
                         ("writer", &agents.name(&app.engine.default_writer())),
                         ("reviewer", &agents.name(&app.engine.default_reviewer())),

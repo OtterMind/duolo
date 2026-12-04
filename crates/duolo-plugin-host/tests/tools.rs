@@ -170,3 +170,16 @@ fn secrets_round_trip_and_the_legacy_state_is_readable() {
     assert_eq!(call(&host, method::LEGACY_STATE, Value::Null).unwrap(), json!({ "next_task_id": 4 }));
     host.shutdown();
 }
+
+/// Its panel calls its own commands through `ui_call`, needing no capability; a refusal keeps its words.
+#[test]
+fn a_panel_runs_its_own_commands() {
+    let (_root, _desk, host) = host();
+    let args = json!([json!({ "key": "c1", "value": "x" }).to_string()]);
+    let set = host.ui_call("test.keys", "command/run", json!({ "command": method::SECRETS_SET, "args": args }));
+    assert_eq!(set.unwrap(), Value::Null);
+    let args = json!([json!({ "project": "shop", "resource": "c1", "level": "admin" }).to_string()]);
+    let refused = host.ui_call("test.keys", "command/run", json!({ "command": method::GRANTS_SET, "args": args }));
+    assert!(refused.is_err());
+    host.shutdown();
+}

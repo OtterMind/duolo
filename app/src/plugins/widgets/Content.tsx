@@ -1,7 +1,8 @@
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, RotateCcw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { errorMessage, useT } from "../../i18n";
-import { api, type PluginWidget } from "../../lib/api";
+import type { PluginWidget } from "../../lib/api";
+import { panelContext } from "../../lib/pluginContext";
 import { newBoard, slide, spawnTile, type Direction } from "./game";
 
 const directions = [
@@ -71,7 +72,7 @@ function Monitor() {
     const poll = async () => {
       try {
         // The widget's own plugin samples the counters (plugins/duolo.monitor).
-        const next = (await api.pluginRun("duolo.monitor", "sample", null)) as MonitorSample;
+        const next = await panelContext("duolo.monitor").run<MonitorSample>("sample", []);
         if (active) { setSample(next); setError(""); }
       } catch (e) {
         if (active) setError(errorMessage(translate.current, e));

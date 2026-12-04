@@ -11,6 +11,8 @@ export interface PanelContext {
   call<T = unknown>(method: string, params: unknown): Promise<T>;
   /** One of the plugin's own commands (`command/run`), its arguments as one JSON object. */
   command<T = unknown>(name: string, args?: unknown): Promise<T>;
+  /** One of the plugin's own commands with its arguments as they are, for commands that take plain strings. */
+  run<T = unknown>(name: string, args: string[]): Promise<T>;
   changes(task: number): Promise<Changes>;
   fileDiff(task: number, from: string, to: string, path: string, oldPath: string | null): Promise<FileDiff>;
   sendComments(task: number, comments: LineComment[]): Promise<void>;

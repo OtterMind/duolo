@@ -44,6 +44,3 @@ pub use permissions::chat_permissions;
 pub use setup::{signed_in, start_setup, SetupStep};
 pub use status::{AgentStatus, Summary};
 pub use updates::{agent_versions, duolo_update, Release, UpdateSchedule};
-
-/// Compiled plugin that provides task reviews.
-pub const REVIEW_PLUGIN: &str = "duolo.review";

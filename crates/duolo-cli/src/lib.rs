@@ -575,17 +575,24 @@ fn engine_with_plugins(paths: Paths) -> Result<Engine> {
     let plugin_dir = paths.plugins();
     let modified = |path: &Path| std::fs::metadata(path).ok().and_then(|m| m.modified().ok());
     let stamps = move || (modified(&state_file), modified(&plugin_dir));
-    let cache = Mutex::new((stamps(), duolo_plugin_host::Registry::load(&paths)));
+    let cache = Mutex::new((stamps(), enabled_builtins(&paths)));
     let registry_paths = paths.clone();
-    engine.set_bundled_plugins(move |id| {
+    engine.set_agent_packages(move |id| {
         let current = stamps();
         let mut cache = cache.lock().unwrap_or_else(|p| p.into_inner());
         if cache.0 != current {
-            *cache = (current, duolo_plugin_host::Registry::load(&registry_paths));
+            *cache = (current, enabled_builtins(&registry_paths));
         }
-        cache.1.bundled_enabled(id)
+        cache.1.contains(id)
     });
     Ok(engine)
+}
+
+/// Ids of the built-in plugins that are on, as the desktop app knows them (`plugins::enabled_builtins`).
+fn enabled_builtins(paths: &Paths) -> std::collections::HashSet<String> {
+    let registry = duolo_plugin_host::Registry::load(paths);
+    let builtin = registry.active().filter(|p| p.origin == duolo_plugin_host::Origin::Builtin);
+    builtin.map(|p| p.id()).collect()
 }
 
 /// 终端界面用的引擎：Agent 的钩子交给这个程序（`duolo __hook`）。
@@ -1141,9 +1148,7 @@ fn doctor(paths: &Paths) -> Result<()> {
         println!("{} {}{}", if check.ok { "✓" } else { "✕" }, pad(&check.name, 10), check.detail);
     }
     println!("{}{}", pad(&t("cli.doctor.writer"), 12), agents.name(&engine.default_writer()));
-    if engine.bundled_enabled(duolo_engine::REVIEW_PLUGIN) {
-        println!("{}{}", pad(&t("cli.doctor.reviewer"), 12), agents.name(&engine.default_reviewer()));
-    }
+    println!("{}{}", pad(&t("cli.doctor.reviewer"), 12), agents.name(&engine.default_reviewer()));
     if voice && config.server.is_empty() {
         println!("{}", tf("cli.doctor.voiceHint", &[("path", &paths.config_file().display())]));
     }

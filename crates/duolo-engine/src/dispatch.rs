@@ -229,7 +229,7 @@ impl Engine {
             .iter()
             .filter_map(|p| {
                 let package = p.package()?;
-                (!self.bundled_enabled(package)).then(|| (p.kind(), package))
+                (!self.package_enabled(package)).then(|| (p.kind(), package))
             })
             .collect();
         self.update(|state| {
@@ -489,7 +489,7 @@ fn apply_automation(engine: &mut Engine, plan: PlanId, n: usize, a: &PlanAutomat
 fn start_item(engine: &Mutex<Engine>, plan: PlanId, item: &PlanItem) -> Result<TaskId> {
     if let Some(task) = item.task {
         let mut engine = lock(engine);
-        if let Some(reviewer) = item.reviewer.clone().filter(|_| engine.bundled_enabled(crate::REVIEW_PLUGIN)) {
+        if let Some(reviewer) = item.reviewer.clone() {
             engine.set_reviewer(task, reviewer)?;
         }
         let since = now_millis();

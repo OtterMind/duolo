@@ -8,7 +8,7 @@ use duolo_core::{
     Severity, State, Surface, Task, Verdict,
 };
 use duolo_engine::{AgentStatus, Check, CheckKind, DiffStat, Draft, Engine, Plugin};
-use duolo_plugin_api::protocol::{SourceDraft, SourceItem};
+use duolo_plugin_api::protocol::SourceDraft;
 use serde::{Deserialize, Serialize};
 
 /// 侧边栏和首页需要的全部状态。后台定时生成，内容变化时推送给界面。
@@ -660,32 +660,6 @@ impl From<&IssueRef> for IssueView {
 impl From<IssueView> for IssueRef {
     fn from(issue: IssueView) -> Self {
         Self { number: issue.number, url: issue.url, title: issue.title }
-    }
-}
-
-/// 新建任务面板里列出的 issue。
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct IssueSummaryView {
-    pub number: u64,
-    pub title: String,
-    pub url: String,
-    pub author: String,
-    pub labels: Vec<String>,
-    /// ISO 8601。
-    pub updated_at: String,
-}
-
-impl From<SourceItem> for IssueSummaryView {
-    fn from(s: SourceItem) -> Self {
-        Self {
-            number: s.number,
-            title: s.title,
-            url: s.url,
-            author: s.author,
-            labels: s.labels,
-            updated_at: s.updated_at,
-        }
     }
 }
 

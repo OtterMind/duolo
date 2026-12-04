@@ -1,8 +1,9 @@
 import { useState, useEffect } from "react";
 import { ArrowRight, CircleDot, Search } from "lucide-react";
 import { errorMessage, useT } from "../../i18n";
-import { api, type IssueSummary } from "../../lib/api";
-import { Popover } from "../../components/AgentMenu";
+import type { IssueSummary } from "../../lib/api";
+import { panelContext } from "../../lib/pluginContext";
+import { Popover } from "../../ui";
 
 const ICON = { size: 14, strokeWidth: 1.75 } as const;
 const ISSUES_MINE_KEY = "duolo.issuesMine";
@@ -28,7 +29,8 @@ export function IssueMenu({ repo, onPick, onClose }: { repo: string; onPick(ref:
     const timer = window.setTimeout(
       () => {
         setIssues(null);
-        api.githubIssues(repo, search, mine).then(
+        // The plugin's task source lists them (it runs gh, which goes to the network).
+        panelContext("duolo.github-issues").run<IssueSummary[]>("list", [repo, search, String(mine)]).then(
           (list) => live && setIssues(list),
           (err) => {
             if (!live) return;

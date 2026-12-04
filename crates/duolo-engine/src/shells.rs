@@ -16,7 +16,6 @@ impl Engine {
     }
 
     pub fn open_owned_shell(&mut self, id: TaskId, owner: Option<&str>) -> Result<AgentKey> {
-        self.require_bundled_plugin("duolo.terminal")?;
         self.check_open(id)?;
         let agent = self.update(|state| {
             let task = state.task_mut(id).ok_or(UserError::TaskNotFound)?;
@@ -36,7 +35,6 @@ impl Engine {
 
     /// Plugin input is confined to auxiliary shells that were explicitly created by this plugin.
     pub fn write_owned_shell(&mut self, owner: &str, key: AgentKey, text: &str) -> Result<()> {
-        self.require_bundled_plugin("duolo.terminal")?;
         self.check_open(key.task)?;
         let owned = self.state().task(key.task).and_then(|t| t.agent(key.agent)).is_some_and(|a| {
             a.role == AgentRole::Shell && a.kind == AgentKind::shell() && a.shell_owner.as_deref() == Some(owner)
@@ -118,9 +116,6 @@ mod tests {
         engine.write_owned_shell("acme.one", owned, "echo ready > plugin.txt\r").unwrap();
         let folder = engine.state().task(id).unwrap().worktree.clone();
         wait("plugin shell input", || folder.join("plugin.txt").exists());
-        engine.set_bundled_plugins(|plugin| plugin != "duolo.terminal");
-        assert!(engine.write_owned_shell("acme.one", owned, "x").is_err());
-        assert!(engine.open_owned_shell(id, Some("acme.one")).is_err());
         engine.shutdown();
     }
 

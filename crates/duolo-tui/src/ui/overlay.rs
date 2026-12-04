@@ -11,7 +11,7 @@ use super::theme;
 use crate::app::{App, HandoffForm, HandoffKind, Mode};
 
 /// 帮助的每一行：分组、按键、作用（当前语言）。
-fn help_rows(review: bool, voice: bool) -> Vec<(String, String, String)> {
+fn help_rows(voice: bool) -> Vec<(String, String, String)> {
     let row = |group: &str, keys: String, what: &str| {
         (if group.is_empty() { String::new() } else { t(group) }, keys, t(what))
     };
@@ -19,7 +19,7 @@ fn help_rows(review: bool, voice: bool) -> Vec<(String, String, String)> {
         row("tui.help.anywhere", "⌃]".into(), "tui.help.switchFocus"),
         row("tui.help.sidebar", "↑↓  ↵".into(), "tui.help.selectOpen"),
         row("", "n  a".into(), "tui.help.newAdd"),
-        if review { row("", "r  x".into(), "tui.help.reviewClose") } else { row("", "x".into(), "tui.hint.close") },
+        row("", "r  x".into(), "tui.help.reviewClose"),
         row("", "t".into(), "tui.help.handoff"),
         row("", "1-9".into(), "tui.help.jump"),
         row("", "b  q".into(), "tui.help.hideQuit"),
@@ -46,7 +46,7 @@ pub fn render(frame: &mut Frame, app: &App, area: Rect) {
     if app.mode != Mode::Help {
         return;
     }
-    let help = help_rows(app.engine.bundled_enabled(duolo_engine::REVIEW_PLUGIN), app.engine.voice_enabled());
+    let help = help_rows(app.engine.voice_enabled());
     // 分组和按键两列按最长的内容对齐，各语言长度不同。
     let group_width = help.iter().map(|(g, _, _)| g.width()).max().unwrap_or(0) + 2;
     let keys_width = help.iter().map(|(_, k, _)| k.width()).max().unwrap_or(0) + 2;

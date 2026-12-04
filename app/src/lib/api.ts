@@ -944,8 +944,6 @@ export const api = {
   renameTask: (task: number, title: string) => invoke<void>("rename_task", { task, title }),
   branches: (repo: string) => invoke<string[]>("branches", { repo }),
   /** 仓库（origin 在 GitHub 上）打开着的 issue，用 gh 取，要联网。 */
-  githubIssues: (repo: string, search: string, mine: boolean) =>
-    invoke<IssueSummary[]>("github_issues", { repo, search, mine }),
   /** 读一个 issue（编号、#123 或链接），拼好需求。 */
   githubIssue: (repo: string, issue: string) => invoke<IssueDraft>("github_issue", { repo, issue }),
   discoverRepos: () => invoke<Repo[]>("discover_repos"),

@@ -513,19 +513,19 @@ impl Host {
             let found = found.ok_or_else(|| duolo_core::UserError::PluginUnavailable { plugin: plugin.into() })?;
             (found.origin, state.registry.granted(&found), action_ids(&found), grant_levels(&found))
         };
-        if let Err(code) = crate::gate::authorize(name, &params, &granted, origin) {
-            anyhow::bail!("{plugin} may not call {name} ({code:?})");
-        }
-        if method::TASK_CALLS.contains(&name) {
-            return self.inner.desk.task_call(name, params);
-        }
-        // Its own commands: the panel and the program are one plugin.
+        // Its own commands: the panel and the program are one plugin, so no capability is needed.
         if name == method::COMMAND_RUN {
             let params: CommandRunParams = serde_json::from_value(params)?;
             return self.run_command(plugin, params).map_err(|err| match err {
                 HostError::Refused { message, .. } => PluginMessage(message).into(),
                 other => other.into_user_error().into(),
             });
+        }
+        if let Err(code) = crate::gate::authorize(name, &params, &granted, origin) {
+            anyhow::bail!("{plugin} may not call {name} ({code:?})");
+        }
+        if method::TASK_CALLS.contains(&name) {
+            return self.inner.desk.task_call(name, params);
         }
         let handler = PluginHandler {
             actions,
@@ -797,10 +797,6 @@ impl Host {
         let state = self.state();
         let now = Instant::now();
         state.registry.iter().map(|p| info(&state.registry, p, state.slots.get(&p.id()), now)).collect()
-    }
-
-    pub fn bundled_enabled(&self, id: &str) -> bool {
-        self.state().registry.bundled_enabled(id)
     }
 
     pub fn widgets(&self) -> Vec<crate::widgets::WidgetInfo> {

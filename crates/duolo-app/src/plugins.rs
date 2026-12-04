@@ -49,7 +49,7 @@ pub fn start(app: &AppHandle) {
         tools: tools.clone(),
         refresh: Mutex::new(()),
     });
-    state.engine().set_bundled_plugins(move |id| bundled.read().unwrap_or_else(|p| p.into_inner()).contains(id));
+    state.engine().set_agent_packages(move |id| bundled.read().unwrap_or_else(|p| p.into_inner()).contains(id));
     // A copy kept current on every reload: the engine asks with its lock held, and must not wait for the host's.
     state.engine().set_tool_plugins(move || tools.read().unwrap_or_else(|p| p.into_inner()).clone());
     let host = Host::start(paths, desk.clone(), options);
@@ -109,15 +109,12 @@ impl AppDesk {
             .filter(|plugin| plugin.origin == "builtin" && plugin.ok && plugin.enabled)
             .map(|plugin| plugin.id)
             .collect();
+        let views = host.views();
+        let review = views.iter().any(|v| v.view == "review");
+        state.review_view.store(review, std::sync::atomic::Ordering::Relaxed);
+        state.terminal_view.store(views.iter().any(|v| v.view == "terminal"), std::sync::atomic::Ordering::Relaxed);
         #[cfg(target_os = "macos")]
-        {
-            crate::update_native_menu_item(
-                &self.app,
-                "duolo-task-menu",
-                "duolo:review",
-                enabled.contains(duolo_engine::REVIEW_PLUGIN),
-            );
-        }
+        crate::update_native_menu_item(&self.app, "duolo-task-menu", "duolo:review", review);
         *self.bundled.write().unwrap_or_else(|p| p.into_inner()) = enabled;
         *self.tools.write().unwrap_or_else(|p| p.into_inner()) = host.tool_plugins();
         let next = host.native_accounts();
@@ -159,6 +156,10 @@ impl Desk for AppDesk {
 
     fn open_terminal(&self, plugin: &str, task: TaskId) -> Result<u32, String> {
         let state = self.app.state::<AppState>();
+        // A plugin's commands run only where the user can watch them.
+        if !state.terminal_view.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err(duolo_core::UserError::NoTerminalView.localized());
+        }
         let key =
             state.engine().open_owned_shell(task, Some(plugin)).map_err(|err| duolo_core::error::describe(&err))?;
         let _ = self.app.emit("plugin-terminal-opened", (task, key.agent));
@@ -166,6 +167,9 @@ impl Desk for AppDesk {
     }
 
     fn write_terminal(&self, plugin: &str, task: TaskId, terminal: u32, text: &str) -> Result<(), String> {
+        if !self.app.state::<AppState>().terminal_view.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err(duolo_core::UserError::NoTerminalView.localized());
+        }
         let key = duolo_core::AgentKey { task, agent: terminal };
         self.app
             .state::<AppState>()
@@ -342,10 +346,10 @@ mod tests {
         let all = enabled_builtins(&duolo_plugin_host::Registry::load(&paths));
         let naming = "duolo.naming";
         assert!(all.contains(naming), "{all:?}");
-        assert!(all.contains(duolo_engine::REVIEW_PLUGIN), "{all:?}");
+        assert!(all.contains("duolo.review"), "{all:?}");
         duolo_plugin_host::state::set_enabled(&paths.plugin_state_file(), naming, false).unwrap();
         let some = enabled_builtins(&duolo_plugin_host::Registry::load(&paths));
-        assert!(!some.contains(naming) && some.contains(duolo_engine::REVIEW_PLUGIN));
+        assert!(!some.contains(naming) && some.contains("duolo.review"));
     }
 }
 

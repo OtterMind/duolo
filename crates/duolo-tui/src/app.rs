@@ -41,13 +41,7 @@ pub enum HandoffKind {
 }
 
 impl HandoffKind {
-    pub fn available(review: bool) -> &'static [Self] {
-        if review {
-            &[Self::Fork, Self::Relay, Self::Review]
-        } else {
-            &[Self::Fork, Self::Relay]
-        }
-    }
+    pub const ALL: &'static [Self] = &[Self::Fork, Self::Relay, Self::Review];
 
     /// 当前语言的名字，和桌面应用一样。
     pub fn label(self) -> String {

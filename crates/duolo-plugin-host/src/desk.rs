@@ -15,10 +15,10 @@ pub trait Desk: Send + Sync + 'static {
     /// Runs a command. `id` makes it idempotent: a repeat with the same id is not run twice.
     fn execute(&self, id: &str, command: Command) -> CommandResult;
     fn open_terminal(&self, _plugin: &str, _task: TaskId) -> Result<u32, String> {
-        Err(duolo_core::UserError::PluginUnavailable { plugin: "duolo.terminal".into() }.localized())
+        Err(duolo_core::UserError::NoTerminalView.localized())
     }
     fn write_terminal(&self, _plugin: &str, _task: TaskId, _terminal: u32, _text: &str) -> Result<(), String> {
-        Err(duolo_core::UserError::PluginUnavailable { plugin: "duolo.terminal".into() }.localized())
+        Err(duolo_core::UserError::NoTerminalView.localized())
     }
     /// A system notification; clicking it opens `task` when given.
     fn notify(&self, title: &str, body: &str, task: Option<TaskId>);

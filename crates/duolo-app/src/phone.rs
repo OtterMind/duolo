@@ -308,7 +308,7 @@ impl AppHost {
             automations_disabled: false,
             automations: Self::automations_overview(engine),
             theme: crate::phone_theme::current(),
-            reviews_disabled: !engine.bundled_enabled(duolo_engine::REVIEW_PLUGIN),
+            reviews_disabled: !self.state().review_view.load(std::sync::atomic::Ordering::Relaxed),
         }
     }
 }

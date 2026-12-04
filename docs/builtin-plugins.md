@@ -278,3 +278,20 @@ P0 计划的五步到这里做完了。名单里剩下的 35 条是 P1 的工作
 - 以前在插件页关掉过 `duolo.dispatch` 的，第一次运行新版本时迁移成"关"，并从 `plugins.json` 里去掉这一项，只迁移一次
   （`Settings::migrate_dispatch_switch`，和换账号的迁移共用一段代码）。
 - 边界名单从 22 条减到 20 条（`dispatch.rs` 里原有的两处判断现在按真实路径列出）。
+
+## 清空边界名单
+
+边界名单（`duolo-plugin-host/tests/boundary-allowlist.txt`）从 20 条清到 0 条，按"功能属于 Duolo，面板是插件"的原则：
+
+- **审阅**：审阅流程是 Duolo 的，`duolo.review` 只是它的面板。引擎不再判断插件开没开；桌面、原生菜单和手机在没有插件画审阅
+  视图时隐藏审阅入口（`AppState.review_view`，每次插件重新加载时更新，手机总览拿着引擎的锁也不用等宿主）。终端界面和命令行
+  照常能审阅。`duolo_engine::REVIEW_PLUGIN` 删了。
+- **终端**：任务里的 shell 是 Duolo 的，引擎不再判断插件。插件开的终端仍然只在有插件画终端视图时才允许（桌面应用检查
+  `AppState.terminal_view`，报新错误 `noTerminalView`），保证插件的命令只在你看得到的终端里运行。
+- **Agent 声明**：引擎判断"声明这个 Agent 的内置插件开没开"，插件 id 来自 Agent 声明本身；接口改名为
+  `set_agent_packages` / `package_enabled`，命令行和桌面应用用同样的方式算出开着的内置插件。`Host::bundled_enabled` 删了。
+- **插件界面**：issue 菜单和小组件改用插件上下文（新增 `ctx.run(命令, 字符串参数)`）和公共 UI 组件；桌面应用的
+  `github_issues` 命令删了。
+- 顺带修了一个问题：面板调用自己插件的命令（`command/run`）以前会先过能力检查而被拒，数据库窗口因此打不开；现在自己的命令
+  不需要能力。
+- 边界测试的自检改成用构造的代码行验证每条规则，因为现在的代码里已经没有越界。

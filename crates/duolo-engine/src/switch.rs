@@ -203,7 +203,6 @@ impl Engine {
 
     /// 换审阅的 Agent，下一次审阅起生效。正在进行的审阅不受影响。
     pub fn set_reviewer(&mut self, id: TaskId, kind: AgentKind) -> Result<()> {
-        self.require_bundled_plugin(crate::REVIEW_PLUGIN)?;
         self.available_agent(&kind)?;
         // A custom review command also works with agents without their own review command.
         if self.config().review_command.is_empty() {
@@ -409,15 +408,15 @@ mod tests {
         let id = engine.create_task(&project, "Keep this context").unwrap();
         let first = engine.writer_key(id).unwrap();
         engine.post_message(id, "Queued before launch").unwrap();
-        engine.set_bundled_plugins(|id| id != "duolo.agent-claude");
+        engine.set_agent_packages(|id| id != "duolo.agent-claude");
         assert!(engine.deliver_inbox().is_empty());
         assert_eq!(engine.state().task(id).unwrap().inbox, ["Queued before launch"]);
-        engine.set_bundled_plugins(|_| true);
+        engine.set_agent_packages(|_| true);
         engine.start_agent(first).unwrap();
         let worktree = engine.state().task(id).unwrap().worktree.clone();
         read_when_written(&worktree.join("started-claude"));
         let session = engine.session_id(first);
-        engine.set_bundled_plugins(|id| id != "duolo.agent-claude");
+        engine.set_agent_packages(|id| id != "duolo.agent-claude");
         let original = AgentKind("claude".into());
         assert_ne!(engine.default_writer(), original);
         assert!(engine.available_agents().get(&original).is_err());
@@ -433,7 +432,7 @@ mod tests {
         assert!(engine.switch_writer(id, original.clone()).is_err());
         assert_eq!(engine.writer_key(id).unwrap(), next);
         assert_eq!(engine.state().task(id).unwrap().retired[0].kind, original);
-        engine.set_bundled_plugins(|_| true);
+        engine.set_agent_packages(|_| true);
         assert_eq!(engine.default_writer(), original);
         assert!(engine.switch_writer(id, original).is_ok());
         engine.shutdown();

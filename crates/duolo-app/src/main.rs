@@ -11,6 +11,7 @@ mod awake;
 mod background;
 mod commands;
 mod fnkey;
+mod hosts;
 mod phone;
 mod phone_theme;
 mod platform;
@@ -71,6 +72,10 @@ pub struct AppState {
     link: OnceLock<(duolo_link::Link, Arc<phone::AppHost>)>,
     /// The plugin host, started in setup after the phone link (see `plugins::start`).
     plugins: OnceLock<duolo_plugin_host::Host>,
+    /// The remote hosts (a WSL distro), set up in setup; none are connected without `hosts.json`.
+    hosts: OnceLock<Arc<duolo_host::hosts::Hosts>>,
+    /// The terminals the UI watches on remote hosts.
+    terminals: hosts::Terminals,
     /// A plugin draws the review view: reviews are offered on the desktop and the phone. Kept current on each
     /// plugin reload, so the phone's overview (built with the engine lock held) never waits for the host.
     /// A plugin draws the terminal view: plugins may open terminals the user can watch.
@@ -100,6 +105,8 @@ impl AppState {
             setup: setup::Setup::default(),
             link: OnceLock::new(),
             plugins: OnceLock::new(),
+            hosts: OnceLock::new(),
+            terminals: Default::default(),
             alerts: alerts::Alerts::new(alerts::NotifyPrefs::from_settings(&settings)),
             background: background::Background::default(),
             awake: platform::KeepAwake::default(),
@@ -230,6 +237,7 @@ fn main() {
                 let _ = window.show();
             }
             start_link(app.handle());
+            hosts::start(app.handle());
             plugins::start(app.handle());
             if let Err(e) = tools::listen(app.handle()) {
                 eprintln!("tool listener: {e}");
@@ -271,6 +279,10 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::snapshot,
+            hosts::hosts_list,
+            hosts::host_call,
+            hosts::host_attach,
+            hosts::host_reconnect,
             commands::quit_options,
             commands::go_background,
             commands::set_link_paused,
@@ -443,6 +455,7 @@ fn main() {
             if let Some(plugins) = state.plugins.get() {
                 plugins.shutdown();
             }
+            hosts::disconnect_all(&state);
             state.engine().shutdown();
         }
         _ => {}

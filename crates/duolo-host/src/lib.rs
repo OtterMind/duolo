@@ -6,6 +6,7 @@
 pub mod client;
 pub mod commands;
 mod error;
+pub mod hosts;
 pub mod live;
 pub mod rpc;
 pub mod serve;

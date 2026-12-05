@@ -1,0 +1,309 @@
+//! The remote hosts the desktop app connects to (docs/design/wsl-host.md): which there are (`hosts.json`), starting
+//! each one's `duolo serve --stdio`, its connection state, and passing the UI's commands on to it. The local host
+//! is not here: the desktop runs it in its own process.
+
+use std::collections::{BTreeMap, HashMap};
+use std::io::BufReader;
+use std::process::{Child, Stdio};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::thread;
+use std::time::Duration;
+
+use anyhow::Result;
+use duolo_core::proctree::ProcessTree;
+use duolo_core::Paths;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::client::Remote;
+use crate::{commands, Error, Res};
+
+/// One remote host as `hosts.json` lists it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HostEntry {
+    /// Stable and unique: `wsl:<distro>`, or a name of its own for a command.
+    pub id: String,
+    /// What the UI shows.
+    pub name: String,
+    pub launch: Launch,
+}
+
+/// How to start a host's `duolo serve --stdio`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Launch {
+    /// A program run as given, which speaks the protocol on its standard input and output: `duolo serve --stdio`
+    /// itself (for development and tests), or through `ssh` later.
+    Command {
+        program: String,
+        #[serde(default)]
+        args: Vec<String>,
+        #[serde(default)]
+        env: BTreeMap<String, String>,
+    },
+}
+
+/// `hosts.json`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct HostsFile {
+    #[serde(default)]
+    pub hosts: Vec<HostEntry>,
+}
+
+impl HostsFile {
+    /// No file means no remote hosts, as for everyone who never added one.
+    pub fn load(paths: &Paths) -> Result<Self> {
+        duolo_core::store::load_json(&paths.hosts_file())
+    }
+
+    pub fn save(&self, paths: &Paths) -> Result<()> {
+        duolo_core::store::save_json(&paths.hosts_file(), self)
+    }
+}
+
+/// Where a host's connection stands.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "state", rename_all = "camelCase")]
+pub enum Status {
+    Connecting,
+    Connected {
+        os: String,
+        arch: String,
+    },
+    /// Couldn't start, didn't answer, is another build, or went away; `error` says which.
+    Failed {
+        error: Error,
+    },
+    /// Disconnected on purpose (Duolo is quitting, or the user removed or stopped it).
+    Stopped,
+}
+
+/// What the hosts tell the desktop: a host's new status, or one of its notifications (`snapshot`, `task-events`,
+/// `terminal`).
+#[derive(Debug, Clone)]
+pub enum Event {
+    Status { host: String, status: Status },
+    Notify { host: String, method: String, params: Value },
+}
+
+type OnEvent = Arc<dyn Fn(Event) + Send + Sync>;
+
+struct Conn {
+    entry: HostEntry,
+    status: Status,
+    /// Tells this connection's callbacks from a later one's after a reconnect.
+    generation: u64,
+    remote: Option<Arc<Remote>>,
+    process: Option<(Child, ProcessTree)>,
+}
+
+/// The remote hosts' connections.
+pub struct Hosts {
+    paths: Paths,
+    conns: Mutex<HashMap<String, Conn>>,
+    generation: Mutex<u64>,
+    on_event: OnEvent,
+}
+
+impl std::fmt::Debug for Hosts {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Hosts").field("hosts", &lock(&self.conns).keys().collect::<Vec<_>>()).finish()
+    }
+}
+
+impl Hosts {
+    pub fn new(paths: Paths, on_event: impl Fn(Event) + Send + Sync + 'static) -> Arc<Self> {
+        Arc::new(Self { paths, conns: Mutex::default(), generation: Mutex::new(0), on_event: Arc::new(on_event) })
+    }
+
+    /// Each host and its status, in the order connected.
+    pub fn list(&self) -> Vec<(HostEntry, Status)> {
+        let conns = lock(&self.conns);
+        let mut list: Vec<_> = conns.values().map(|c| (c.generation, c.entry.clone(), c.status.clone())).collect();
+        list.sort_by_key(|(generation, ..)| *generation);
+        list.into_iter().map(|(_, entry, status)| (entry, status)).collect()
+    }
+
+    /// Starts the host's `duolo serve` and connects, in the background; a connection it already had is stopped
+    /// first. The outcome comes as a status event.
+    pub fn connect(self: &Arc<Self>, entry: HostEntry) {
+        self.disconnect(&entry.id, Duration::from_secs(5));
+        let generation = {
+            let mut next = lock(&self.generation);
+            *next += 1;
+            *next
+        };
+        let id = entry.id.clone();
+        lock(&self.conns).insert(
+            id.clone(),
+            Conn { entry: entry.clone(), status: Status::Connecting, generation, remote: None, process: None },
+        );
+        (self.on_event)(Event::Status { host: id.clone(), status: Status::Connecting });
+        let hosts = self.clone();
+        thread::spawn(move || {
+            let status = match hosts.start(&entry, generation) {
+                Ok(status) => status,
+                Err(error) => Status::Failed { error },
+            };
+            if matches!(status, Status::Failed { .. }) {
+                hosts.end_process(&id, generation);
+            }
+            hosts.set_status(&id, generation, status);
+        });
+    }
+
+    fn start(self: &Arc<Self>, entry: &HostEntry, generation: u64) -> Res<Status> {
+        let Launch::Command { program, args, env } = &entry.launch;
+        let mut cmd = duolo_core::process::command(program);
+        cmd.args(args).envs(env).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(self.log_file(&entry.id));
+        let (mut child, tree) = duolo_core::process::spawn_tree(&mut cmd)?;
+        let (Some(input), Some(output)) = (child.stdin.take(), child.stdout.take()) else {
+            return Err(Error::internal("no pipes to the host".into()));
+        };
+        let id = entry.id.clone();
+        let notify = self.on_event.clone();
+        let closed = Arc::downgrade(self);
+        let closed_id = id.clone();
+        let remote = Remote::start(
+            BufReader::new(output),
+            input,
+            move |method, params| notify(Event::Notify { host: id.clone(), method: method.to_string(), params }),
+            move || {
+                if let Some(hosts) = closed.upgrade() {
+                    hosts.closed(&closed_id, generation);
+                }
+            },
+        );
+        {
+            let mut conns = lock(&self.conns);
+            match conns.get_mut(&entry.id).filter(|c| c.generation == generation) {
+                Some(conn) => {
+                    conn.remote = Some(remote.clone());
+                    conn.process = Some((child, tree));
+                }
+                // Disconnected meanwhile.
+                None => {
+                    tree.kill(None, Duration::from_secs(1));
+                    return Ok(Status::Stopped);
+                }
+            }
+        }
+        let hello = remote.hello()?;
+        if !hello.compatible() {
+            return Err(Error::internal(format!(
+                "the host is Duolo {} (protocol {}), this is {} (protocol {})",
+                hello.build,
+                hello.protocol,
+                crate::rpc::build(),
+                crate::rpc::PROTOCOL
+            )));
+        }
+        Ok(Status::Connected { os: hello.os, arch: hello.arch })
+    }
+
+    /// The host's own messages (its standard error), one log per host, for "View log".
+    pub fn log_path(&self, id: &str) -> std::path::PathBuf {
+        let name: String = id.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' }).collect();
+        self.paths.root().join("logs").join(format!("host-{name}.log"))
+    }
+
+    fn log_file(&self, id: &str) -> Stdio {
+        let path = self.log_path(id);
+        let _ = std::fs::create_dir_all(path.parent().unwrap_or(&path));
+        std::fs::File::create(&path).map(Stdio::from).unwrap_or_else(|_| Stdio::null())
+    }
+
+    /// The host's output ended: it exited or its pipe broke. Unless it was stopped on purpose, that is a failure.
+    fn closed(&self, id: &str, generation: u64) {
+        let gone = {
+            let conns = lock(&self.conns);
+            conns.get(id).is_some_and(|c| c.generation == generation && !matches!(c.status, Status::Stopped))
+        };
+        if gone {
+            self.end_process(id, generation);
+            let error = Error::internal("the host closed the connection".into());
+            self.set_status(id, generation, Status::Failed { error });
+        }
+    }
+
+    fn set_status(&self, id: &str, generation: u64, status: Status) {
+        {
+            let mut conns = lock(&self.conns);
+            let Some(conn) = conns.get_mut(id).filter(|c| c.generation == generation) else { return };
+            // A failure found later doesn't undo a stop.
+            if conn.status == Status::Stopped || conn.status == status {
+                return;
+            }
+            conn.status = status.clone();
+        }
+        (self.on_event)(Event::Status { host: id.to_string(), status });
+    }
+
+    fn end_process(&self, id: &str, generation: u64) {
+        let process = {
+            let mut conns = lock(&self.conns);
+            conns.get_mut(id).filter(|c| c.generation == generation).and_then(|c| {
+                c.remote = None;
+                c.process.take()
+            })
+        };
+        if let Some((mut child, tree)) = process {
+            tree.kill(None, Duration::from_secs(1));
+            let _ = child.wait();
+        }
+    }
+
+    /// Passes a UI command on to the host. Only the commands a host runs (`commands::METHODS`), its snapshot and
+    /// `attach` go through.
+    pub fn call(&self, id: &str, method: &str, params: Value) -> Res<Value> {
+        if !(commands::METHODS.contains(&method) || method == "snapshot" || method == "attach") {
+            return Err(Error::internal(format!("{method} doesn't run on a remote host")));
+        }
+        let remote = lock(&self.conns).get(id).and_then(|c| c.remote.clone());
+        match remote {
+            Some(remote) => remote.call(method, params),
+            None => Err(Error::internal(format!("host {id} isn't connected"))),
+        }
+    }
+
+    /// Asks the host to stop its agents and exit, then ends its process; its status becomes `Stopped`.
+    pub fn disconnect(&self, id: &str, timeout: Duration) {
+        let (remote, generation) = {
+            let mut conns = lock(&self.conns);
+            let Some(conn) = conns.get_mut(id) else { return };
+            conn.status = Status::Stopped;
+            (conn.remote.clone(), conn.generation)
+        };
+        if let Some(remote) = remote {
+            let _ = remote.shutdown(timeout);
+        }
+        self.end_process(id, generation);
+        (self.on_event)(Event::Status { host: id.to_string(), status: Status::Stopped });
+    }
+
+    /// Disconnects every host at once (Duolo is quitting), waiting at most `timeout` for each to stop its agents.
+    pub fn disconnect_all(self: &Arc<Self>, timeout: Duration) {
+        let ids: Vec<String> = lock(&self.conns).keys().cloned().collect();
+        let waits: Vec<_> = ids
+            .into_iter()
+            .map(|id| {
+                let hosts = self.clone();
+                thread::spawn(move || hosts.disconnect(&id, timeout))
+            })
+            .collect();
+        for wait in waits {
+            let _ = wait.join();
+        }
+    }
+
+    /// Forgets the host: disconnects it and takes it off the list.
+    pub fn remove(&self, id: &str) {
+        self.disconnect(id, Duration::from_secs(5));
+        lock(&self.conns).remove(id);
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|p| p.into_inner())
+}

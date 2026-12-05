@@ -46,6 +46,11 @@ impl Paths {
         self.root.join("config.toml")
     }
 
+    /// The remote hosts the desktop app connects to (a WSL distro); only there once one is added.
+    pub fn hosts_file(&self) -> PathBuf {
+        self.root.join("hosts.json")
+    }
+
     /// 界面里修改的偏好设置（语言等）。用户手写的配置在 `config.toml`。
     pub fn settings_file(&self) -> PathBuf {
         self.root.join("settings.json")

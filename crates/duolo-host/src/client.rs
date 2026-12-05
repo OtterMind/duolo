@@ -27,12 +27,14 @@ pub struct Remote {
 }
 
 impl Remote {
-    /// Starts reading `input` on a thread of its own. `on_notify` gets each notification's method and parameters;
-    /// it runs on that thread, so it must not call back into this connection and wait.
+    /// Starts reading `input` on a thread of its own. `on_notify` gets each notification's method and parameters,
+    /// and `on_close` runs once when the host's output ends; both run on that thread, so they must not call back
+    /// into this connection and wait.
     pub fn start(
         input: impl BufRead + Send + 'static,
         output: impl std::io::Write + Send + 'static,
         on_notify: impl Fn(&str, Value) + Send + 'static,
+        on_close: impl FnOnce() + Send + 'static,
     ) -> Arc<Self> {
         let pending: Arc<Pending> = Arc::default();
         let closed = Arc::new(AtomicBool::new(false));
@@ -63,6 +65,7 @@ impl Remote {
             for (_, waiting) in lock(&p).drain() {
                 let _ = waiting.send(Err(disconnected()));
             }
+            on_close();
         });
         Arc::new(Self { out: Out::new(output), pending, next: AtomicU64::new(1), closed })
     }
@@ -149,9 +152,14 @@ mod tests {
         let (from_host_read, from_host_write) = std::io::pipe().unwrap();
         let served = thread::spawn(move || crate::serve::serve(BufReader::new(to_host_read), from_host_write, host));
         let (tx, notes) = mpsc::channel();
-        let remote = Remote::start(BufReader::new(from_host_read), to_host_write, move |method, params| {
-            let _ = tx.send((method.to_string(), params));
-        });
+        let remote = Remote::start(
+            BufReader::new(from_host_read),
+            to_host_write,
+            move |method, params| {
+                let _ = tx.send((method.to_string(), params));
+            },
+            || {},
+        );
         Connected { remote, notes, served, _dir: dir }
     }
 

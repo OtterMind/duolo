@@ -205,10 +205,14 @@ impl Link {
     /// Pauses or resumes remote control. While paused the link stays off the server: phones see this computer
     /// offline, and no commands or pushes go either way.
     pub fn set_paused(&self, paused: bool) {
-        let _ = self
-            .inner
-            .remote_generation
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| (paused != (n % 2 == 1)).then(|| n.wrapping_add(1)));
+        let generation = &self.inner.remote_generation;
+        let mut current = generation.load(Ordering::SeqCst);
+        while paused != (current % 2 == 1) {
+            match generation.compare_exchange(current, current.wrapping_add(1), Ordering::SeqCst, Ordering::SeqCst) {
+                Ok(_) => break,
+                Err(observed) => current = observed,
+            }
+        }
     }
 
     pub fn paused(&self) -> bool {

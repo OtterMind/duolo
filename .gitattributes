@@ -1,0 +1,2 @@
+server/site/install.sh text eol=lf
+server/site/install.ps1 text eol=lf

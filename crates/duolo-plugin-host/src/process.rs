@@ -258,7 +258,11 @@ impl Process {
     /// it is on has taken that long. A program answers calls side by side, so any call that runs out is.
     pub fn hung(&self, time: Duration) -> bool {
         match &self.body {
-            Body::Native { working } => lock(working).is_some_and(|since| since.elapsed() >= time),
+            // A native call counts down its backlog only after dispatch returns. Include the time between
+            // enqueue and dispatch, while progress on an earlier call resets the backlog clock.
+            Body::Native { working } => {
+                lock(working).is_some_and(|since| since.elapsed() >= time || self.stuck_for() >= time)
+            }
             Body::Own { .. } | Body::Shared { .. } => true,
         }
     }

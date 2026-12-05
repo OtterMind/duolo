@@ -126,7 +126,7 @@ duolo tui                                          # terminal UI, handy over SSH
 - **Nothing lost on close.** Closing a task commits uncommitted changes to its branch before deleting the working directory. If something can't be saved, such as a nested repository, the task stays open and Duolo tells you why. Files ignored by git, such as `.env`, are deleted.
 - **No startup questions.** Before starting an agent in a task, Duolo marks the folder as trusted in Claude Code (`~/.claude.json`) and Codex (`~/.codex/config.toml`, for the repository) and turns off their update prompts, so they don't stop to ask. Claude's entry is removed when the task closes.
 - **Sessions resume.** Reopening a task continues that agent's own conversation, by session ID (`claude --resume <id>`, `codex resume <id>`).
-- **Keeps working in the background** (macOS). `⌘W` hides the window and agents keep going; `⌘Q` stops them. On Windows and Linux closing the window quits, after asking if agents are running.
+- **Keeps working in the background.** `⌘W` hides the window (macOS). Quitting (`⌘Q`, or closing the window on Windows and Linux) while agents work, phones are paired or automations are on asks whether to keep running in the background: the window goes away, a menu bar / tray icon stays, and your phone keeps control. Duolo can also start in the background at login and keep the computer from idle sleep while agents work (Settings → General). Updates wait until you restart, and agents pick up again after it.
 - **14 languages**, in the app, the command line and the terminal UI.
 
 ## Shortcuts
@@ -150,7 +150,7 @@ These are the macOS keys. On Windows and Linux `⌘` is `Ctrl` and `⌥` is `Alt
 | Hold `Fn` | Talk, release to insert. Tap Space while holding to lock, press Fn again to finish. You can also click the microphone. On Windows and Linux hold `Ctrl+Shift+Space`, or tap it to start and again to stop |
 | `↵` / `⌘↵` / `Esc` while recording | Insert / insert and send / discard |
 | `⇧↵` | New line in the agent's input |
-| `⌘W` / `⌘Q` | Hide the window (macOS only) / quit |
+| `⌘W` / `⌘Q` | Hide the window (macOS only) / quit or keep running in the background |
 
 Holding Fn needs the Accessibility permission once; Settings in the bottom left corner takes you there. If the 🌐 key opens the emoji picker or switches input sources, set "Press 🌐 key to" to "Do Nothing" in System Settings → Keyboard.
 

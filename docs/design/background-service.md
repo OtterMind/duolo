@@ -352,6 +352,15 @@ Windows 的安装程序会接管并结束进程（`on_before_exit`），"完全�
 
 ### 第一阶段：精简版（约一周）
 
+**状态：已实现**（2026-12-05，提交 db8ca2c、69d4ef2、05199ee、dadd592），第六节的建议都按建议做了。和上面写的不同的地方：
+
+- 暂停手机远程控制在设置 → 手机里也能恢复（界面打开时托盘图标不显示）。
+- 打开界面时提示更新，一小时内最多一次，免得频繁收起、打开窗口时反复弹。
+- 登录时启动：macOS 是 `~/Library/LaunchAgents/<bundle id>.login.plist`，经 `open -g -a` 打开 app 包；Windows 是
+  `HKCU\...\Run` 下的 `Duolo (<bundle id>)`；Linux 是 XDG autostart。Linux 的防睡眠用 `systemd-inhibit --what=idle`，
+  桌面环境不认 systemd 的空闲抑制时不起作用。
+- 还没在真机上走过：macOS 隐藏 Dock 图标后再次打开应用能否恢复窗口、Windows / Linux 的托盘和登录启动。
+
 按提交拆开，每一步都能单独用：
 
 | 步骤 | 内容 | 涉及 | 工作量 |

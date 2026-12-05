@@ -432,7 +432,8 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         val bot = botRow
         when {
             edit -> openBot(BotIntent(draft = text, focus = true))
-            bot == null -> openBot(BotIntent(say = text))
+            // Said again while the computer is still making the bot: it's all said together, nothing is dropped.
+            bot == null -> openBot(BotIntent(say = listOfNotNull(botIntent?.say, text).filter { it.isNotEmpty() }.joinToString("\n\n")))
             else -> submit(Command.SendMessage(bot.id, text)) { ok -> if (ok) notificationTask = bot.id }
         }
     }
@@ -452,7 +453,13 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
             return
         }
         openingBot = true
-        submit(Command.OpenBot) { ok -> if (!ok) openingBot = false }
+        submit(Command.OpenBot) { ok ->
+            if (!ok) {
+                openingBot = false
+                // Not lost: what was to be said goes back to the input (BotStartScreen takes it).
+                botIntent?.say?.takeIf { it.isNotEmpty() }?.let { botIntent = BotIntent(draft = it) }
+            }
+        }
     }
 
     /** What waits for you in Duolo Bot, the same rule as the computer's ([Pending]): the entry above its input. */

@@ -1,11 +1,5 @@
 package io.duolo.app
 
-import android.provider.Settings
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.widthIn
@@ -13,8 +7,6 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.text.style.TextAlign
 import java.util.Calendar
@@ -67,6 +59,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.duolo.app.core.AgentOption
+import io.duolo.app.core.BotGreeting
 import io.duolo.app.core.Command
 import io.duolo.app.core.Excerpt
 import io.duolo.app.core.FindingOverview
@@ -77,6 +70,7 @@ import io.duolo.app.core.PlanProgress
 import io.duolo.app.core.ReviewOverview
 import io.duolo.app.core.TaskOverview
 import io.duolo.app.core.TaskRow
+import io.duolo.app.core.shortcuts
 
 // Duolo Bot (docs/mobile.md, docs/mobile-bot.md): the home screen's header, introduction and row of avatars, and plan cards
 // (opened from the request history); what waits for you and the + are in BotSheets.kt. A task's review findings are here
@@ -130,11 +124,7 @@ fun BotHomeHeader(menu: () -> Unit) {
 @Composable
 fun BotIntro(modifier: Modifier = Modifier) {
     val t = LocalModel.current.t
-    val greeting = when (Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) {
-        in 5..11 -> "bot.greetMorning"
-        in 12..17 -> "bot.greetAfternoon"
-        else -> "bot.greetEvening"
-    }
+    val greeting = BotGreeting.key(Calendar.getInstance().get(Calendar.HOUR_OF_DAY))
     Column(modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 24.dp)) {
         DuoloMark(60.dp, dot = true)
         Label(t(greeting), Modifier.padding(top = 22.dp), size = 30.sp, weight = FontWeight.SemiBold)
@@ -153,21 +143,21 @@ fun BotIntro(modifier: Modifier = Modifier) {
     }
 }
 
-/** A few things to say, above the input until the first message: one is said straight away, splitting a request fills the input. */
+/**
+ * Above the input until the first message: the shortcuts the computer sends (`botHome.quick`, translated there, plugins can
+ * add some). One that's complete is said straight away, one that needs more fills the input.
+ */
 @Composable
 fun BotSuggestions(say: (String) -> Unit, prefill: (String) -> Unit) {
-    val t = LocalModel.current.t
+    val shortcuts = LocalModel.current.overview?.botHome?.shortcuts.orEmpty()
+    if (shortcuts.isEmpty()) return
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), Arrangement.spacedBy(8.dp)) {
-        listOf<Pair<String, () -> Unit>>(
-            t("bot.tryStatus") to { say(t("bot.tryStatus")) },
-            t("bot.trySplit") to { prefill(t("bot.trySplitPrefix")) },
-            t("bot.tryArchive") to { say(t("bot.tryArchive")) },
-        ).forEach { (text, go) ->
+        shortcuts.forEach { entry ->
             Box(
-                Modifier.heightIn(min = 38.dp).clip(CircleShape).border(1.dp, palette.line, CircleShape).clickable(role = Role.Button, onClick = go)
-                    .padding(horizontal = 14.dp),
+                Modifier.heightIn(min = 38.dp).clip(CircleShape).border(1.dp, palette.line, CircleShape)
+                    .clickable(role = Role.Button) { if (entry.send) say(entry.say) else prefill(entry.say) }.padding(horizontal = 14.dp),
                 Alignment.Center,
-            ) { Label(text, size = 14.sp, maxLines = 1) }
+            ) { Label(entry.title, size = 14.sp, maxLines = 1) }
         }
     }
 }
@@ -215,13 +205,6 @@ private fun CrewMember(row: TaskRow, open: () -> Unit) {
     val t = model.t
     val style = statusStyle(row.state, t)
     var menu by remember { mutableStateOf(false) }
-    val still = LocalContext.current.let { Settings.Global.getFloat(it.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }
-    val turn = if (style.active && !still) {
-        val angle by rememberInfiniteTransition(label = "turn").animateFloat(0f, 360f, infiniteRepeatable(tween(1600, easing = LinearEasing)), "angle")
-        angle
-    } else {
-        0f
-    }
     val attention = row.group == TaskRow.Group.Attention
     Box {
         Column(
@@ -232,15 +215,13 @@ private fun CrewMember(row: TaskRow, open: () -> Unit) {
         ) {
             Box(Modifier.size(56.dp, 52.dp)) {
                 Box(Modifier.size(52.dp).align(Alignment.Center), Alignment.Center) {
-                    // Spins while it writes or reviews, like the badges in the task list; a full ring in the state's color otherwise.
-                    Canvas(Modifier.matchParentSize()) {
-                        val w = 2.5.dp.toPx()
-                        val r = size.minDimension / 2 - w / 2
-                        if (style.active) {
-                            drawCircle(style.fill.copy(alpha = 0.25f), r, style = Stroke(w))
-                            drawArc(style.fill, turn - 90f, 108f, false, Offset(w / 2, w / 2), Size(r * 2, r * 2), style = Stroke(w, cap = StrokeCap.Round))
-                        } else {
-                            drawCircle(style.fill, r, style = Stroke(w))
+                    // Turns while it writes or reviews, like the badges in the task list; a full ring in the state's color otherwise.
+                    if (style.active) {
+                        StatusRing(style.fill, 2.5.dp, Modifier.matchParentSize())
+                    } else {
+                        Canvas(Modifier.matchParentSize()) {
+                            val w = 2.5.dp.toPx()
+                            drawCircle(style.fill, size.minDimension / 2 - w / 2, style = Stroke(w))
                         }
                     }
                     Box(Modifier.size(42.dp).clip(CircleShape).background(palette.raised), Alignment.Center) { AgentMark(row.task.writer, 22.dp) }

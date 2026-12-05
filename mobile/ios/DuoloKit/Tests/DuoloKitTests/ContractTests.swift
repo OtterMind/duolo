@@ -66,6 +66,7 @@ extension JSONValue {
                 let home = o.botHome!
                 #expect(home.groups[0].entries.map(\.id) == ["progress", "split"] && home.groups[0].entries[0].send && !home.groups[0].entries[1].send)
                 #expect(home.quick == ["progress"] && home.wakes[0].id == 4 && home.wakes[0].when == "when #15 stops")
+                #expect(home.shortcuts.map(\.say) == ["How is everything going?"])
                 #expect(o.botAsk?.options == ["Merge", "Open a PR", "Not yet"] && o.botAsk?.question == "Merge #12 now?")
             case .overview(let o):
                 kinds.append("overview")
@@ -311,6 +312,13 @@ extension JSONValue {
     @Test func order() throws {
         let tasks = try contract["sort"]["tasks"].array.map(task)
         #expect(TaskRow.rows(tasks).map(\.id) == contract["sort"]["order"].array.compactMap(\.int))
+    }
+
+    @Test func greeting() throws {
+        for c in contract["greeting"]["cases"].array {
+            let hour = Int(c.array[0].int ?? -1)
+            #expect(BotGreeting.key(hour: hour) == c.array[1].string, "\(hour)")
+        }
     }
 
     @Test func crew() throws {

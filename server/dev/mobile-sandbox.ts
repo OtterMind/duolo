@@ -505,6 +505,26 @@ function overview() {
     writer: "claude",
     reviewer: "codex",
     ...(bot ? { bot: bot.id } : {}),
+    // Duolo Bot's home as the computer sends it (already translated; English here): capabilities, shortcuts, follow-ups.
+    botHome: {
+      groups: [
+        {
+          id: "work",
+          title: "Dispatch and follow up",
+          entries: [
+            { id: "progress", icon: "activity", title: "How is it going?", body: "What's done, what's running, what waits for you", say: "How is everything going?", send: true },
+            { id: "split", icon: "git-branch", title: "Split a request", body: "Into tasks that can run at the same time", say: "Split this request into tasks: ", send: false },
+          ],
+        },
+        {
+          id: "tidy",
+          title: "Tidy up",
+          entries: [{ id: "clean", icon: "folder", title: "Free disk space", body: "Clean build output of idle tasks", say: "Which tasks' build output can be cleaned?", send: true }],
+        },
+      ],
+      quick: ["progress", "split", "clean"],
+      wakes: [],
+    },
     plans: plans.map((p) => ({
       ...p,
       items: p.items.map(({ prompt, reviewNote, ...i }) => ({

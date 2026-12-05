@@ -39,7 +39,8 @@ struct TaskView: View {
 
     private var row: TaskRow? { model.row(id) }
     private var isBot: Bool { id == model.overview?.bot }
-    private var timeline: DuoloKit.Timeline { model.opened?.timeline ?? DuoloKit.Timeline() }
+    /// This task's conversation; empty until it's opened (the one opened before may still be another task's for a moment).
+    private var timeline: DuoloKit.Timeline { model.opened.flatMap { $0.id == id ? $0.timeline : nil } ?? DuoloKit.Timeline() }
     /// 对话里出现过的本机地址，新的在前。
     private var localhostLinks: [String] {
         var links: [String] = []
@@ -250,9 +251,11 @@ struct TaskView: View {
         .padding(.horizontal, 24).padding(.vertical, 12)
     }
 
-    /// Nothing said to Duolo Bot yet: its introduction instead of the chat, and a few things to say above the input.
+    /// Nothing said to Duolo Bot yet: its introduction instead of the chat, and a few things to say above the input. The
+    /// overview's last line says so before the conversation is read, so a chat with history doesn't flash the introduction.
     private var welcome: Bool {
-        isBot && !timeline.items.contains { if case .steps = $0 { false } else if case .review = $0 { false } else { true } }
+        guard isBot, row?.task.last.isEmpty ?? false else { return false }
+        return !timeline.items.contains { if case .steps = $0 { false } else if case .review = $0 { false } else { true } }
             && model.pending(for: id).isEmpty && model.sent(for: id, in: timeline).isEmpty
     }
 

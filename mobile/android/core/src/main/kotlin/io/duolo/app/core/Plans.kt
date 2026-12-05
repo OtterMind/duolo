@@ -72,6 +72,22 @@ sealed interface Pending {
     }
 }
 
+/** What Duolo Bot greets you with before the first message, by the phone's local hour (contract `greeting`). */
+object BotGreeting {
+    fun key(hour: Int): String = when (hour) {
+        in 5..11 -> "bot.greetMorning"
+        in 12..17 -> "bot.greetAfternoon"
+        else -> "bot.greetEvening"
+    }
+}
+
+/** The shortcuts ([BotHomeOverview.quick] names entries by id), in the computer's order: the things to say above the input of an empty chat. */
+val BotHomeOverview.shortcuts: List<BotEntryOverview>
+    get() {
+        val entries = groups.flatMap { it.entries }
+        return quick.mapNotNull { id -> entries.firstOrNull { it.id == id } }
+    }
+
 /**
  * Duolo Bot asks you to pick one of a few options with a last line `> option | option` (contract `botAsk`). The computer
  * parses it into the overview's `botAsk`; the chat only drops that line.

@@ -87,6 +87,25 @@ public enum BotAsk {
     }
 }
 
+/// What Duolo Bot greets you with before the first message, by the phone's local hour (contract `greeting`).
+public enum BotGreeting {
+    public static func key(hour: Int) -> String {
+        switch hour {
+        case 5...11: "bot.greetMorning"
+        case 12...17: "bot.greetAfternoon"
+        default: "bot.greetEvening"
+        }
+    }
+}
+
+extension BotHomeOverview {
+    /// The shortcuts (`quick` names entries by id), in the computer's order: the things to say above the input of an empty chat.
+    public var shortcuts: [BotEntryOverview] {
+        let entries = groups.flatMap(\.entries)
+        return quick.compactMap { id in entries.first { $0.id == id } }
+    }
+}
+
 /// The phone icon for one of Duolo Bot's capabilities: the computer names icons from the shared set, the phone carries a
 /// small Octicons set (mobile/contract/behavior.json, `botIcons`).
 public enum BotIcon {

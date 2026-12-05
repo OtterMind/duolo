@@ -1472,6 +1472,7 @@
   "error.pluginChanged": "插件 {plugin} 刚刚更新，要求的权限变了。请重新查看后再打开。",
   "error.noTaskSource": "没有打开从 issue 建任务的插件。请在 设置 → 插件 里打开。",
   "error.voiceOff": "语音输入已关闭。请在 设置 → 语音输入 里打开。",
+  "error.voiceNotBuilt": "这个 duolo 命令不带语音输入，请在 Duolo 应用里用语音和 Agent 对话。",
   "error.toolAccess": "只有 Duolo 任务里的 Agent 能用插件的工具。请在 Duolo 开着时，由任务里的 Agent 运行。",
   "error.toolNotFound": "开着的插件里没有工具 {tool}。运行 duolo tool ls 看看有哪些工具。",
   "error.hostNotConnected": "{host} 没有连接。请重新连接，或打开它的日志查看原因。",

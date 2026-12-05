@@ -18,6 +18,11 @@ path = "src/main.rs"
 [lints]
 workspace = true
 
+[features]
+default = ["voice"]
+# The standalone Linux build leaves it out so it runs where there is no sound library (WSL, servers).
+voice = ["duolo-tui/voice"]
+
 [dependencies]
 which.workspace = true
 unicode-width.workspace = true

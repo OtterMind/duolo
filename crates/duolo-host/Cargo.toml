@@ -22,6 +22,9 @@ duolo-git.workspace = true
 duolo-plugin-api.workspace = true
 duolo-plugin-host.workspace = true
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_Registry"] }
+
 [dev-dependencies]
 duolo-builtins.workspace = true
 tempfile.workspace = true

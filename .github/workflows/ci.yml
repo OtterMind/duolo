@@ -90,6 +90,50 @@ jobs:
             trap - EXIT
           done
 
+  # The standalone Linux duolo as the desktop installs it in WSL (docs/design/wsl-host.md): what it links, then
+  # installed, served and disconnected in fresh containers that have none of the desktop's libraries. Built on the
+  # release's Ubuntu so the glibc check matches what ships.
+  linux-cli:
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build the standalone duolo
+        run: cargo build --locked -p duolo-cli --no-default-features
+      - name: What it needs from the system
+        run: scripts/ci/check-linux-deps.sh target/debug/duolo
+      - name: Install and serve it in fresh containers
+        if: ${{ !cancelled() }}
+        run: scripts/ci/remote-host-containers.sh target/debug/duolo target/remote-host/duolo-linux.tar.gz
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: duolo-linux-cli
+          path: target/remote-host/duolo-linux.tar.gz
+          if-no-files-found: error
+
+  # The same in a real WSL distro on Windows, through wsl.exe and the registry. GitHub's Windows runners only have
+  # WSL 1 (no nested virtualization); Duolo asks users for WSL 2, but everything tested here works the same on both.
+  wsl:
+    needs: linux-cli
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Vampire/setup-wsl@v5
+        with:
+          distribution: Ubuntu-22.04
+      - uses: actions/download-artifact@v4
+        with:
+          name: duolo-linux-cli
+          path: target/remote-host
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Detect, install and serve in WSL
+        shell: pwsh
+        run: scripts/ci/remote-host-wsl.ps1 -Distro Ubuntu-22.04 -Archive target/remote-host/duolo-linux.tar.gz
+
   # 手机端：核心库的测试（含三端共用的契约）和应用能编译。
   ios:
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository

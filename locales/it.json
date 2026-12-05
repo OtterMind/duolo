@@ -1472,6 +1472,7 @@
   "error.pluginChanged": "Il plugin {plugin} è appena stato aggiornato e ora chiede altri permessi. Controllalo e riattivalo.",
   "error.noTaskSource": "Nessun plugin che crea attività dalle issue è attivo. Attivane uno in Impostazioni → Plugin.",
   "error.voiceOff": "L’input vocale è disattivato. Attivalo in Impostazioni → Input vocale.",
+  "error.voiceNotBuilt": "Questo comando duolo non ha l'input vocale. Parla con i tuoi agenti dall'app Duolo.",
   "error.toolAccess": "Solo l'agente di un'attività di Duolo può usare gli strumenti dei plugin. Eseguilo dall'agente dell'attività con Duolo aperto.",
   "error.toolNotFound": "Nessun plugin attivo offre lo strumento {tool}. Esegui duolo tool ls per vedere gli strumenti.",
   "error.hostNotConnected": "{host} non è connesso. Ricollegalo o apri il suo registro per capire perché.",

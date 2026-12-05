@@ -1472,6 +1472,7 @@
   "error.pluginChanged": "플러그인 {plugin}이(가) 방금 업데이트되어 요청하는 권한이 바뀌었습니다. 다시 확인한 뒤 켜 주세요.",
   "error.noTaskSource": "이슈로 작업을 만드는 플러그인이 꺼져 있습니다. 설정 → 플러그인에서 켜 주세요.",
   "error.voiceOff": "음성 입력이 꺼져 있습니다. 설정 → 음성 입력에서 켜 주세요.",
+  "error.voiceNotBuilt": "이 duolo 명령에는 음성 입력이 없습니다. Duolo 앱에서 음성으로 에이전트와 대화하세요.",
   "error.toolAccess": "플러그인 도구는 Duolo 작업의 에이전트만 쓸 수 있습니다. Duolo가 열려 있을 때 작업의 에이전트에서 실행하세요.",
   "error.toolNotFound": "켜진 플러그인 중 {tool} 도구를 제공하는 것이 없습니다. duolo tool ls로 도구를 확인하세요.",
   "error.hostNotConnected": "{host}에 연결되어 있지 않습니다. 다시 연결하거나 로그에서 원인을 확인하세요.",

@@ -1472,6 +1472,7 @@
   "error.pluginChanged": "{plugin} eklentisi az önce güncellendi ve artık başka izinler istiyor. Gözden geçirip yeniden açın.",
   "error.noTaskSource": "Issue'lardan görev oluşturan bir eklenti açık değil. Ayarlar → Eklentiler bölümünden birini açın.",
   "error.voiceOff": "Sesli giriş kapalı. Ayarlar → Sesli giriş bölümünden açın.",
+  "error.voiceNotBuilt": "Bu duolo komutunda sesli giriş yok. Ajanlarınızla Duolo uygulamasında konuşun.",
   "error.toolAccess": "Eklenti araçlarını yalnızca bir Duolo görevinin ajanı kullanabilir. Duolo açıkken görevin ajanından çalıştır.",
   "error.toolNotFound": "Açık hiçbir eklenti {tool} aracını sunmuyor. Araçları görmek için duolo tool ls çalıştır.",
   "error.hostNotConnected": "{host} bağlı değil. Yeniden bağlanın veya nedenini görmek için günlüğünü açın.",

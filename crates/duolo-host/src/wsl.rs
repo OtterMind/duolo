@@ -240,6 +240,191 @@ fn reason(output: &Output) -> String {
     }
 }
 
+/// What this computer has of WSL, read from the registry without starting anything: asking `wsl.exe` could start
+/// the WSL service, or a distro, for someone who only opened Duolo.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Detected {
+    /// The WSL service is installed (from the Store, or Windows' own).
+    pub installed: bool,
+    /// Its distros, the default one first.
+    pub distros: Vec<Distro>,
+}
+
+/// One distro's registry key (under `HKCU\Software\Microsoft\Windows\CurrentVersion\Lxss`) as read.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DistroKey {
+    /// The key's name, a GUID; the `DefaultDistribution` value names one.
+    pub key: String,
+    pub name: Option<String>,
+    pub version: Option<u32>,
+}
+
+/// Distros the user installed, from their registry keys: without the ones Docker Desktop and Rancher Desktop run
+/// for themselves, default first, then by name.
+pub fn distros_from(keys: Vec<DistroKey>, default_key: Option<&str>) -> Vec<Distro> {
+    let mut distros: Vec<Distro> = keys
+        .into_iter()
+        .filter_map(|key| {
+            let name = key.name.filter(|n| !n.is_empty())?;
+            if name.starts_with("docker-desktop") || name.starts_with("rancher-desktop") {
+                return None;
+            }
+            let default = default_key.is_some_and(|d| d.eq_ignore_ascii_case(&key.key));
+            // Missing only on very old installs; WSL 2 has been the default since 2020.
+            Some(Distro { name, version: key.version.unwrap_or(2), default })
+        })
+        .collect();
+    distros.sort_by(|a, b| b.default.cmp(&a.default).then_with(|| a.name.cmp(&b.name)));
+    distros
+}
+
+/// WSL on this computer; nothing anywhere but Windows.
+pub fn detect() -> Detected {
+    #[cfg(windows)]
+    {
+        registry::detect()
+    }
+    #[cfg(not(windows))]
+    {
+        Detected::default()
+    }
+}
+
+/// Reads WSL's registry keys.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+mod registry {
+    use std::ptr::{null, null_mut};
+
+    use windows_sys::Win32::Foundation::ERROR_SUCCESS;
+    use windows_sys::Win32::System::Registry::{
+        RegCloseKey, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ,
+        RRF_RT_REG_DWORD, RRF_RT_REG_SZ,
+    };
+
+    use super::{distros_from, Detected, DistroKey};
+
+    const LXSS: &str = r"Software\Microsoft\Windows\CurrentVersion\Lxss";
+    /// The service of WSL from the Store, and of the one built into Windows.
+    const SERVICES: [&str; 2] =
+        [r"SYSTEM\CurrentControlSet\Services\WslService", r"SYSTEM\CurrentControlSet\Services\LxssManager"];
+
+    pub fn detect() -> Detected {
+        let installed = SERVICES.iter().any(|path| Key::open(HKEY_LOCAL_MACHINE, path).is_some());
+        let Some(lxss) = Key::open(HKEY_CURRENT_USER, LXSS) else {
+            return Detected { installed, distros: Vec::new() };
+        };
+        let keys = lxss
+            .subkeys()
+            .into_iter()
+            .map(|key| match Key::open(lxss.0, &key) {
+                Some(k) => DistroKey { name: k.string("DistributionName"), version: k.dword("Version"), key },
+                None => DistroKey { key, ..DistroKey::default() },
+            })
+            .collect();
+        let default = lxss.string("DefaultDistribution");
+        Detected { installed, distros: distros_from(keys, default.as_deref()) }
+    }
+
+    fn wide(text: &str) -> Vec<u16> {
+        text.encode_utf16().chain(Some(0)).collect()
+    }
+
+    struct Key(HKEY);
+
+    impl Drop for Key {
+        fn drop(&mut self) {
+            // SAFETY: the key was opened by `open` and is closed once.
+            unsafe { RegCloseKey(self.0) };
+        }
+    }
+
+    impl Key {
+        fn open(root: HKEY, path: &str) -> Option<Self> {
+            let mut key: HKEY = null_mut();
+            // SAFETY: the path is NUL-terminated and outlives the call; `key` is written only on success.
+            let found = unsafe { RegOpenKeyExW(root, wide(path).as_ptr(), 0, KEY_READ, &mut key) };
+            (found == ERROR_SUCCESS).then_some(Self(key))
+        }
+
+        fn string(&self, value: &str) -> Option<String> {
+            let value = wide(value);
+            let mut bytes = 0u32;
+            // SAFETY: a size query, no buffer.
+            let sized = unsafe {
+                RegGetValueW(self.0, null(), value.as_ptr(), RRF_RT_REG_SZ, null_mut(), null_mut(), &mut bytes)
+            };
+            if sized != ERROR_SUCCESS {
+                return None;
+            }
+            let mut text = vec![0u16; (bytes as usize).div_ceil(2)];
+            // SAFETY: `text` holds `bytes` bytes.
+            let read = unsafe {
+                RegGetValueW(
+                    self.0,
+                    null(),
+                    value.as_ptr(),
+                    RRF_RT_REG_SZ,
+                    null_mut(),
+                    text.as_mut_ptr().cast(),
+                    &mut bytes,
+                )
+            };
+            if read != ERROR_SUCCESS {
+                return None;
+            }
+            let end = text.iter().position(|&c| c == 0).unwrap_or(text.len());
+            Some(String::from_utf16_lossy(&text[..end]))
+        }
+
+        fn dword(&self, value: &str) -> Option<u32> {
+            let value = wide(value);
+            let (mut number, mut bytes) = (0u32, 4u32);
+            // SAFETY: `number` holds the 4 bytes of a DWORD.
+            let read = unsafe {
+                RegGetValueW(
+                    self.0,
+                    null(),
+                    value.as_ptr(),
+                    RRF_RT_REG_DWORD,
+                    null_mut(),
+                    (&mut number as *mut u32).cast(),
+                    &mut bytes,
+                )
+            };
+            (read == ERROR_SUCCESS).then_some(number)
+        }
+
+        fn subkeys(&self) -> Vec<String> {
+            let mut names = Vec::new();
+            for index in 0.. {
+                // Key names are at most 255 characters.
+                let mut name = [0u16; 256];
+                let mut len = name.len() as u32;
+                // SAFETY: `name` holds `len` characters; the other outputs aren't asked for.
+                let found = unsafe {
+                    RegEnumKeyExW(
+                        self.0,
+                        index,
+                        name.as_mut_ptr(),
+                        &mut len,
+                        null(),
+                        null_mut(),
+                        null_mut(),
+                        null_mut(),
+                    )
+                };
+                if found != ERROR_SUCCESS {
+                    break;
+                }
+                names.push(String::from_utf16_lossy(&name[..len as usize]));
+            }
+            names
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -255,6 +440,36 @@ mod tests {
         assert_eq!(found(r"C:\Users\me"), None);
         assert_eq!(found(r"\\wsl.localhost\"), None);
         assert_eq!(to_unc("Ubuntu", "/home/me/shop"), r"\\wsl.localhost\Ubuntu\home\me\shop");
+    }
+
+    #[test]
+    fn lists_the_users_distros_default_first() {
+        let key = |key: &str, name: Option<&str>, version: Option<u32>| DistroKey {
+            key: key.into(),
+            name: name.map(String::from),
+            version,
+        };
+        let keys = vec![
+            key("{b}", Some("Ubuntu-22.04"), Some(2)),
+            key("{d}", Some("docker-desktop"), Some(2)),
+            key("{d2}", Some("docker-desktop-data"), Some(2)),
+            key("{a}", Some("Debian"), Some(1)),
+            key("{c}", Some("Ubuntu"), None),
+            key("{broken}", None, Some(2)),
+        ];
+        let found: Vec<(String, u32, bool)> =
+            distros_from(keys, Some("{C}")).into_iter().map(|d| (d.name, d.version, d.default)).collect();
+        assert_eq!(found, [("Ubuntu".into(), 2, true), ("Debian".into(), 1, false), ("Ubuntu-22.04".into(), 2, false)]);
+    }
+
+    /// Off Windows there is never WSL; on Windows it reads the registry without failing, whatever is there.
+    #[test]
+    fn detects_without_starting_anything() {
+        let detected = detect();
+        eprintln!("wsl: {detected:?}");
+        if !cfg!(windows) {
+            assert_eq!(detected, Detected::default());
+        }
     }
 
     #[test]

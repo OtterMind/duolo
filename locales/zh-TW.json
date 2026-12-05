@@ -1472,6 +1472,7 @@
   "error.pluginChanged": "外掛 {plugin} 剛剛更新，要求的權限變了。請重新查看後再開啟。",
   "error.noTaskSource": "沒有開啟從 issue 建立任務的外掛。請在 設定 → 外掛 裡開啟。",
   "error.voiceOff": "語音輸入已關閉。請在 設定 → 語音輸入 裡開啟。",
+  "error.voiceNotBuilt": "這個 duolo 命令不含語音輸入，請在 Duolo 應用程式中用語音和 Agent 對話。",
   "error.toolAccess": "只有 Duolo 任務裡的 Agent 能用外掛的工具。請在 Duolo 開著時，由任務裡的 Agent 執行。",
   "error.toolNotFound": "開著的外掛裡沒有工具 {tool}。執行 duolo tool ls 看看有哪些工具。",
   "error.hostNotConnected": "{host} 沒有連線。請重新連線，或打開它的記錄查看原因。",

@@ -1472,6 +1472,7 @@
   "error.pluginChanged": "プラグイン {plugin} が更新され、求める権限が変わりました。内容を確認してから、もう一度オンにしてください。",
   "error.noTaskSource": "Issue からタスクを作るプラグインがオフです。設定 → プラグイン でオンにしてください。",
   "error.voiceOff": "音声入力はオフです。設定 → 音声入力 でオンにしてください。",
+  "error.voiceNotBuilt": "この duolo コマンドには音声入力がありません。Duolo アプリで音声を使ってください。",
   "error.toolAccess": "プラグインのツールを使えるのは Duolo タスクのエージェントだけです。Duolo を開いた状態で、タスクのエージェントから実行してください。",
   "error.toolNotFound": "有効なプラグインにツール {tool} はありません。duolo tool ls でツールを確認してください。",
   "error.hostNotConnected": "{host} に接続していません。再接続するか、ログで原因を確認してください。",

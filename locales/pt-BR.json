@@ -1472,6 +1472,7 @@
   "error.pluginChanged": "O plugin {plugin} acabou de ser atualizado e agora pede outras permissões. Revise e ative de novo.",
   "error.noTaskSource": "Nenhum plugin que cria tarefas a partir de issues está ativado. Ative um em Ajustes → Plugins.",
   "error.voiceOff": "A entrada de voz está desativada. Ative em Ajustes → Entrada de voz.",
+  "error.voiceNotBuilt": "Este comando duolo não tem entrada de voz. Fale com seus agentes pelo app Duolo.",
   "error.toolAccess": "Só o agente de uma tarefa do Duolo pode usar as ferramentas dos plugins. Execute pelo agente da tarefa com o Duolo aberto.",
   "error.toolNotFound": "Nenhum plugin ativado oferece a ferramenta {tool}. Execute duolo tool ls para ver as ferramentas.",
   "error.hostNotConnected": "{host} não está conectado. Conecte de novo ou abra o registro dele para ver o motivo.",

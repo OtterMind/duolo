@@ -143,12 +143,19 @@ WSL 里要不要 Node（都要），以及是不是一开始就这么做（Orca 
   3. 在发行版里 `chmod +x`，跑一遍 `--version`，确认能运行、版本对，再改名成 `~/.duolo/bin/<版本>/duolo`，写一个 `ready` 标记。
   4. 只保留当前和上一个版本，其余的删掉（T3 的 `sweepStale` 也是这么做的）。
 - **桌面下载到新版本时**，顺便把对应的 Linux 版准备好、写进发行版，这样重启后不用等。
-- **能不能在发行版里跑**（重要，需要先修）：现在 Linux 版 `duolo` 动态链接了 `libasound`（语音：`duolo-tui` → `duolo-voice` → `cpal`）、
+- **能不能在发行版里跑**：原来 Linux 版 `duolo` 动态链接了 `libasound`（语音：`duolo-tui` → `duolo-voice` → `cpal`）、
   `libssl`（数据库插件的 `native-tls`）和 `libdbus`（`dbus-secret-service`）。WSL 自带的 Ubuntu 是最小安装，很可能没有 `libasound2`，
-  **`duolo` 会直接起不来**；对 `install.sh --cli-only` 的服务器用户也是同样的问题。建议：
-  - Linux 命令行版去掉语音（远程终端本来就没有麦克风），TLS 统一用 rustls，凭据存储改成文件加权限、不依赖系统密钥环；
-  - 做到只依赖 glibc 之后，在 CI 里用干净的 `ubuntu:20.04` 容器跑一遍 `duolo --version`，并检查需要的最高 `GLIBC_` 符号版本（Orca 的下限是 2.31）；
-  - 能做到完全静态的话，改用 musl 静态链接，这也是 ripgrep、uv 这类 Rust 命令行工具常用的发布方式。
+  `duolo` 会直接起不来；对 `install.sh --cli-only` 的服务器用户也是同样的问题。实际做法（比原先设想的 rustls 改动小，行为不变）：
+  - 语音做成 feature（`duolo-cli` 默认开），单独的 Linux 版用 `--no-default-features` 编译，不带语音（远程终端本来就没有麦克风），
+    按 ⌃Space 时提示"这个 duolo 命令不带语音输入"；
+  - `native-tls` 和 `keyring` 在 Linux 上打开 `vendored`，OpenSSL 和 libdbus 编译进程序；证书仍用系统的（`native-tls` 会去找），
+    钥匙串照常可用（WSL 里没有的话和以前一样报错）；
+  - 只依赖 glibc。Release 在 Ubuntu 22.04 上编译，下限是 glibc 2.35（Ubuntu 20.04 已停止支持，WSL 默认装的是 24.04）；
+  - CI 的 `linux-cli` 任务：`scripts/ci/check-linux-deps.sh` 检查链接的库和最高 `GLIBC_` 版本，
+    `scripts/ci/remote-host-containers.sh` 在干净的 `ubuntu:22.04`、`ubuntu:24.04`、`debian:bookworm-slim` 容器里，
+    用桌面端自己的安装脚本和连接代码（`docker exec` 代替 `wsl.exe`）装上、启动 `serve`、跑命令、断开，确认没有进程留下；
+    `wsl` 任务在 Windows 上装一个真的 Ubuntu 发行版（GitHub 的机器只有 WSL 1），从注册表检测到通过 `wsl.exe` 跑完同样的流程。
+  - musl 完全静态链接留作以后的选项。
 
 ### 5. 生命周期
 

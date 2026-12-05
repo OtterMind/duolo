@@ -1472,6 +1472,7 @@
   "error.pluginChanged": "Plugin {plugin} vừa được cập nhật và giờ yêu cầu quyền khác. Hãy xem lại rồi bật lại.",
   "error.noTaskSource": "Chưa bật plugin nào tạo tác vụ từ issue. Hãy bật một plugin trong Cài đặt → Plugin.",
   "error.voiceOff": "Nhập bằng giọng nói đang tắt. Hãy bật trong Cài đặt → Nhập bằng giọng nói.",
+  "error.voiceNotBuilt": "Lệnh duolo này không có nhập bằng giọng nói. Hãy nói chuyện với agent trong ứng dụng Duolo.",
   "error.toolAccess": "Chỉ agent của một tác vụ Duolo mới dùng được công cụ của plugin. Hãy chạy từ agent của tác vụ khi Duolo đang mở.",
   "error.toolNotFound": "Không plugin nào đang bật cung cấp công cụ {tool}. Chạy duolo tool ls để xem các công cụ.",
   "error.hostNotConnected": "{host} chưa được kết nối. Hãy kết nối lại hoặc mở nhật ký của nó để xem lý do.",

@@ -1472,6 +1472,7 @@
   "error.pluginChanged": "Le plugin {plugin} vient d’être mis à jour et demande d’autres autorisations. Vérifiez-les puis réactivez-le.",
   "error.noTaskSource": "Aucun plugin qui crée des tâches à partir d’issues n’est activé. Activez-en un dans Réglages → Plugins.",
   "error.voiceOff": "La saisie vocale est désactivée. Activez-la dans Réglages → Saisie vocale.",
+  "error.voiceNotBuilt": "Cette commande duolo n'a pas d'entrée vocale. Parlez à vos agents depuis l'application Duolo.",
   "error.toolAccess": "Seul l'agent d'une tâche Duolo peut utiliser les outils des plugins. Lancez-le depuis l'agent de la tâche, Duolo ouvert.",
   "error.toolNotFound": "Aucun plugin activé ne propose l'outil {tool}. Lancez duolo tool ls pour voir les outils.",
   "error.hostNotConnected": "{host} n'est pas connecté. Reconnectez-le ou ouvrez son journal pour savoir pourquoi.",

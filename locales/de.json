@@ -1472,6 +1472,7 @@
   "error.pluginChanged": "Das Plugin {plugin} wurde gerade aktualisiert und verlangt jetzt andere Berechtigungen. Prüfe es und schalte es erneut ein.",
   "error.noTaskSource": "Kein Plugin, das Aufgaben aus Issues erstellt, ist eingeschaltet. Schalte eines unter Einstellungen → Plugins ein.",
   "error.voiceOff": "Die Spracheingabe ist aus. Schalte sie unter Einstellungen → Spracheingabe ein.",
+  "error.voiceNotBuilt": "Dieser duolo-Befehl hat keine Spracheingabe. Sprich stattdessen in der Duolo-App mit deinen Agents.",
   "error.toolAccess": "Nur der Agent einer Duolo-Aufgabe kann Plugin-Werkzeuge nutzen. Führe es vom Agenten der Aufgabe aus, während Duolo geöffnet ist.",
   "error.toolNotFound": "Kein eingeschaltetes Plugin bietet das Werkzeug {tool}. Mit duolo tool ls siehst du die Werkzeuge.",
   "error.hostNotConnected": "{host} ist nicht verbunden. Verbinde es erneut oder sieh im Protokoll nach, warum.",

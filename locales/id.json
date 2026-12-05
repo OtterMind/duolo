@@ -1472,6 +1472,7 @@
   "error.pluginChanged": "Plugin {plugin} baru saja diperbarui dan kini meminta izin lain. Periksa lalu aktifkan lagi.",
   "error.noTaskSource": "Belum ada plugin yang membuat tugas dari issue yang aktif. Aktifkan di Pengaturan → Plugin.",
   "error.voiceOff": "Input suara mati. Aktifkan di Pengaturan → Input suara.",
+  "error.voiceNotBuilt": "Perintah duolo ini tidak punya input suara. Bicaralah dengan agen Anda di aplikasi Duolo.",
   "error.toolAccess": "Hanya agen dari tugas Duolo yang bisa memakai alat plugin. Jalankan dari agen tugas selagi Duolo terbuka.",
   "error.toolNotFound": "Tidak ada plugin aktif yang menyediakan alat {tool}. Jalankan duolo tool ls untuk melihat alat.",
   "error.hostNotConnected": "{host} tidak terhubung. Hubungkan lagi, atau buka log-nya untuk melihat alasannya.",

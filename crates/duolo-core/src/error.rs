@@ -199,6 +199,9 @@ pub enum UserError {
     /// No plugin that turns issues into tasks is on.
     #[error("no plugin that creates tasks from issues is on")]
     NoTaskSource,
+    /// This program was built without voice input (the standalone Linux `duolo`).
+    #[error("this duolo has no voice input")]
+    VoiceNotBuilt,
     /// Voice input is turned off in settings.
     #[error("voice input is off")]
     VoiceOff,
@@ -336,6 +339,7 @@ impl UserError {
             Self::PluginChanged { .. } => "pluginChanged",
             Self::NoTaskSource => "noTaskSource",
             Self::VoiceOff => "voiceOff",
+            Self::VoiceNotBuilt => "voiceNotBuilt",
             Self::ToolAccess => "toolAccess",
             Self::DispatchOff => "dispatchOff",
             Self::ToolNotFound { .. } => "toolNotFound",
@@ -606,6 +610,7 @@ mod tests {
             UserError::PluginChanged { plugin: "a.b".into() },
             UserError::NoTaskSource,
             UserError::VoiceOff,
+            UserError::VoiceNotBuilt,
             UserError::ToolAccess,
             UserError::DispatchOff,
             UserError::ToolNotFound { tool: "t".into() },

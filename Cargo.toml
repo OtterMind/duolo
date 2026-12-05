@@ -20,7 +20,7 @@ duolo-agent = { path = "crates/duolo-agent" }
 duolo-chat = { path = "crates/duolo-chat" }
 duolo-git = { path = "crates/duolo-git" }
 duolo-pty = { path = "crates/duolo-pty" }
-duolo-voice = { path = "crates/duolo-voice" }
+duolo-voice = { path = "crates/duolo-voice", default-features = false }
 duolo-link = { path = "crates/duolo-link" }
 duolo-engine = { path = "crates/duolo-engine" }
 duolo-host = { path = "crates/duolo-host" }

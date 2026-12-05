@@ -30,5 +30,10 @@ sqlx-mysql = { version = "=0.8.6", features = ["chrono"] }
 tokio = { version = "1", features = ["rt", "time"] }
 futures-util = "0.3"
 
+# OpenSSL linked in on Linux, so the duolo command starts where libssl isn't installed (a fresh WSL distro). It
+# still uses the system's certificates (native-tls finds them).
+[target.'cfg(target_os = "linux")'.dependencies]
+native-tls = { version = "0.2", features = ["vendored"] }
+
 [dev-dependencies]
 tempfile.workspace = true

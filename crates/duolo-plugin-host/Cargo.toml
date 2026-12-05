@@ -31,7 +31,8 @@ tempfile.workspace = true
 
 [dependencies.keyring]
 version = "3"
-features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"]
+# vendored: libdbus is linked in, so the duolo command starts where it isn't installed (a fresh WSL distro).
+features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust", "vendored"]
 
 [dev-dependencies]
 # The built-in plugins' manifests, for tests about them.

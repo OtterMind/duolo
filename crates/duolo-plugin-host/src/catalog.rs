@@ -100,9 +100,27 @@ fn cached(paths: &Paths, url: &str) -> Option<Cached> {
     duolo_core::store::load_json::<Cached>(&cache_file(paths, url)).ok().filter(|c| c.url == url)
 }
 
+/// Downloads an index, trying [`mirror`] when the address itself can't be reached.
+fn download(url: &str) -> Result<Index, String> {
+    match (download_from(url), mirror(url)) {
+        (Err(err), Some(other)) => download_from(&other).map_err(|again| format!("{err}; {other}: {again}")),
+        (result, _) => result,
+    }
+}
+
+/// The jsDelivr copy of a file on `raw.githubusercontent.com`, which some networks can't reach. jsDelivr may lag
+/// behind by a few hours, which is fine for an index.
+fn mirror(url: &str) -> Option<String> {
+    let path = url.strip_prefix("https://raw.githubusercontent.com/")?;
+    let mut parts = path.splitn(4, '/');
+    let (owner, repo, branch, file) = (parts.next()?, parts.next()?, parts.next()?, parts.next()?);
+    let usable = [owner, repo, branch, file].iter().all(|p| !p.is_empty());
+    usable.then(|| format!("https://cdn.jsdelivr.net/gh/{owner}/{repo}@{branch}/{file}"))
+}
+
 /// Downloads an index: `http(s)://` over the network, anything else as a local file (a team's catalog checked
 /// out somewhere, tests).
-fn download(url: &str) -> Result<Index, String> {
+fn download_from(url: &str) -> Result<Index, String> {
     let text = if url.starts_with("https://") || url.starts_with("http://") {
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .timeout_global(Some(Duration::from_secs(30)))
@@ -256,6 +274,16 @@ mod tests {
 
         std::fs::write(&index, r#"{"schema": 2, "plugins": []}"#).unwrap();
         assert!(load(&paths, &urls[..1], true).errors[0].1.contains("newer"));
+    }
+
+    #[test]
+    fn github_raw_files_have_a_mirror() {
+        assert_eq!(
+            mirror("https://raw.githubusercontent.com/OtterMind/duolo-plugins/main/index.json").as_deref(),
+            Some("https://cdn.jsdelivr.net/gh/OtterMind/duolo-plugins@main/index.json")
+        );
+        assert_eq!(mirror("https://example.com/index.json"), None);
+        assert_eq!(mirror("https://raw.githubusercontent.com/a/b/main"), None);
     }
 
     #[test]

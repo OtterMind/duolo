@@ -97,7 +97,7 @@ Duolo 自带的定时检查，不建任务、不花 token：
 - **目录（已做）**：一个 `index.json`（`crates/duolo-plugin-host/src/catalog.rs`），每项写 id、名字、说明（可带各语言版本）、
   git 仓库、审核过的提交、作者、标签、要的能力。客户端只拉索引、在本地搜，缓存在 `~/.duolo/cache/catalogs/`，
   6 小时内不重复拉，连不上时用上次的。目录可以有多个（`Settings.plugin_catalogs`，团队可以加自己的），
-  默认是官方的 `OtterMind/duolo-plugins` 仓库里的 `index.json`（仓库还要建）。
+  默认是官方的 `OtterMind/duolo-plugins` 仓库里的 `index.json`；连不上 `raw.githubusercontent.com` 时自动改用 jsDelivr 的镜像。
 - **安装（已做）**：`crates/duolo-plugin-host/src/install.rs`。从文件夹或 git 地址（`url#标签或提交`）装进
   `~/.duolo/plugins/<id>/`：先检查清单，有错误不装、`duolo.` 前缀不装；复制时不带 `.git`、`node_modules`，不跟着符号链接；
   替换旧版本时先挪开、新的到位再删。来源记在 `plugins.json` 的 `source` 里。**安装不等于打开**：会运行程序的插件装好后是关着的，

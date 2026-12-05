@@ -1711,5 +1711,6 @@
   "cli.help.answerOption": "Seçeneğin numarası, 1’den başlar",
   "cli.answerQueued": "#{id} görevi için “{option}” seçildi; Duolo bunu ajana iletir.",
   "notify.botPlan": "Onaylaman için bir plan hazırladı: {title}",
-  "notify.botAsk": "Soruyor: {question}"
+  "notify.botAsk": "Soruyor: {question}",
+  "bot.panelKeys": "↑↓ geçiş · 1–9 seç · ⌘↩ onayla · Esc kapat"
 }

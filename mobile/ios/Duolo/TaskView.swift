@@ -120,7 +120,8 @@ struct TaskView: View {
             guard isBot, let intent = model.botIntent else { return }
             if !intent.draft.isEmpty { draft = intent.draft }
             if let key = intent.pending {
-                pendingStart = key
+                let pending = model.botPending
+                pendingStart = key != AppModel.BotIntent.anyPending ? key : pending.count == 1 ? pending[0].id : nil
                 pendingOpen = true
             }
             if intent.focus {

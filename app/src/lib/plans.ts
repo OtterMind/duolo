@@ -1,4 +1,19 @@
 import type { Plan, Task, TaskState } from "./api";
+import { writerOf } from "./format";
+
+/** Longest activity line, in characters. */
+const ACTIVITY_CHARS = 90;
+
+/**
+ * What a task is doing right now, in one line, for the bot's panel: the tool its writing agent is using, else what it is
+ * writing, else the first line of the last thing said. Empty when there is nothing to show.
+ */
+export function activity(task: Task): string {
+  const draft = writerOf(task)?.draft;
+  const line = draft?.tool ? [draft.tool, draft.target].filter(Boolean).join(" ") : (draft?.text || task.last);
+  const first = (line ?? "").trim().split("\n")[0].trim();
+  return [...first].length > ACTIVITY_CHARS ? [...first].slice(0, ACTIVITY_CHARS - 1).join("") + "…" : first;
+}
 
 /** 方案里一个建好的任务：关闭了的是 `closed`。 */
 export interface PlanRow {

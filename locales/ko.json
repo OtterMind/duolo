@@ -1711,5 +1711,6 @@
   "cli.help.answerOption": "선택지 번호(1부터)",
   "cli.answerQueued": "작업 #{id}에서 \"{option}\"을(를) 골랐습니다. Duolo가 에이전트에게 전달합니다.",
   "notify.botPlan": "승인할 플랜을 만들었습니다: {title}",
-  "notify.botAsk": "질문합니다: {question}"
+  "notify.botAsk": "질문합니다: {question}",
+  "bot.panelKeys": "↑↓ 전환 · 1–9 선택 · ⌘↩ 승인 · Esc 닫기"
 }

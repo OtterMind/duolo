@@ -1711,5 +1711,6 @@
   "cli.help.answerOption": "Số của lựa chọn, từ 1",
   "cli.answerQueued": "Đã chọn “{option}” cho nhiệm vụ #{id}; Duolo sẽ chuyển cho agent.",
   "notify.botPlan": "Đã soạn một kế hoạch chờ bạn duyệt: {title}",
-  "notify.botAsk": "Đang hỏi bạn: {question}"
+  "notify.botAsk": "Đang hỏi bạn: {question}",
+  "bot.panelKeys": "↑↓ chuyển · 1–9 chọn · ⌘↩ duyệt · Esc đóng"
 }

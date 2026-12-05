@@ -1,10 +1,10 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Check, ChevronRight, Clock, FileText, GitMerge, Link2, Minus, ShieldAlert, Trash2, X, Zap } from "lucide-react";
 
 import { useI18n, useT, type MessageKey } from "../i18n";
 import { api, RISK_TEXT, type Plan, type PlanAction, type PlanAutomation, type Task } from "../lib/api";
 import { describeSchedule, formatWhen } from "../lib/schedule";
-import { planProgress, type PlanRow } from "../lib/plans";
+import { activity, planProgress, type PlanRow } from "../lib/plans";
 import { AgentIcon } from "./AgentIcon";
 import { StateIcon } from "./StatusIcon";
 
@@ -28,11 +28,23 @@ interface Props {
   * One row per created task; once all are done the bot can merge them or open a PR. New or removed automations and generic
   * actions (clean, archive…) follow the tasks. With more than one item each can be unticked and only ticked ones are approved. Actions the bot ran itself (`direct`) only list what was done.
  */
+/** Approve this plan (its id in `detail`) as ticked: ⌘↩ in the bot's panel. */
+export const APPROVE_PLAN = "duolo:approve-plan";
+
 export function PlanCard({ plan, tasks, onOpenTask, onRevise, onSay, embedded = false, onError }: Props) {
   const t = useT();
   const [busy, setBusy] = useState(false);
   // Unticked items. Numbered from 1: tasks, then automations, then actions, as in the backend.
   const [unticked, setUnticked] = useState<Set<number>>(new Set());
+  // ⌘↩ from the bot's panel approves the open one, ticked as shown here.
+  const approveNow = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    const onApprove = (e: Event) => {
+      if ((e as CustomEvent<number>).detail === plan.id) approveNow.current?.();
+    };
+    window.addEventListener(APPROVE_PLAN, onApprove);
+    return () => window.removeEventListener(APPROVE_PLAN, onApprove);
+  }, [plan.id]);
   if (plan.direct) return <DirectCard plan={plan} onOpenTask={onOpenTask} />;
   const proposed = plan.status === "proposed";
   const progress = planProgress(plan, tasks);
@@ -58,6 +70,7 @@ export function PlanCard({ plan, tasks, onOpenTask, onRevise, onSay, embedded = 
   const approve = () =>
     act(api.approvePlan(plan.id, unticked.size === 0 ? undefined : numbers(count).filter((n) => !unticked.has(n))));
   const open = progress.rows.filter((r) => r.state !== "closed").map((r) => `#${r.task}`);
+  approveNow.current = proposed && embedded && !busy && chosen > 0 ? approve : null;
   const status: MessageKey = proposed
     ? "plan.statusProposed"
     : plan.status === "discarded"
@@ -298,7 +311,11 @@ function ProgressRow({ row, task, onOpen }: { row: PlanRow; task: Task | undefin
   return (
     <button className="plan-row" disabled={!task} onClick={() => onOpen(row.task)}>
       <span className="plan-no">#{row.task}</span>
-      <span className="grow ellipsis">{row.title}</span>
+      <span className="grow plan-row-main">
+        <span className="ellipsis">{row.title}</span>
+        {/* What it is doing now; finished ones don't need it. */}
+        {task && !row.done && activity(task) && <span className="plan-row-activity ellipsis">{activity(task)}</span>}
+      </span>
       {task && <StateIcon task={task} size={13} />}
       <span className={`plan-row-state ${row.done ? "is-done" : ""}`}>{label}</span>
     </button>

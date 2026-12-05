@@ -1711,5 +1711,6 @@
   "cli.help.answerOption": "選択肢の番号（1 から）",
   "cli.answerQueued": "タスク #{id} で「{option}」を選びました。Duolo がエージェントに渡します。",
   "notify.botPlan": "承認待ちのプランを作りました：{title}",
-  "notify.botAsk": "質問しています：{question}"
+  "notify.botAsk": "質問しています：{question}",
+  "bot.panelKeys": "↑↓ 切り替え · 1–9 選ぶ · ⌘↩ 承認 · Esc 閉じる"
 }

@@ -30,7 +30,7 @@ struct HomeView: View {
                 .navigationDestination(for: Route.self) { route in
                     switch route {
                     case .task(let id): TaskView(id: id)
-                    case .tasks: TaskListView(nested: true, menu: {}, open: open, newTask: { newTask = NewTask() })
+                    case .tasks: TaskListView(menu: nil, open: open, newTask: { newTask = NewTask() })
                     }
                 }
         }
@@ -81,9 +81,13 @@ struct HomeView: View {
         if model.overview == nil {
             ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity).background(Palette.bg).toolbar(.hidden, for: .navigationBar)
         } else if !botHome {
-            TaskListView(nested: false, menu: { showMenu = true }, open: open, newTask: { newTask = NewTask() })
+            TaskListView(menu: { showMenu = true }, open: open, newTask: { newTask = NewTask() })
         } else if let bot = model.botRow {
-            TaskView(id: bot.id, home: TaskView.Home(menu: { showMenu = true }, open: open, tasks: { path.append(.tasks) }))
+            // "All N" at the end of the row of avatars means all of them, whatever project the menu picked last.
+            TaskView(id: bot.id, home: TaskView.Home(menu: { showMenu = true }, open: open) {
+                model.choose(project: nil)
+                path.append(.tasks)
+            })
         } else {
             BotStartView { showMenu = true }
         }
@@ -116,22 +120,33 @@ struct BotStartView: View {
 
     var body: some View {
         let t = model.t
+        // Said before the bot was there: shown until the computer has made it and it's said to the bot.
+        let saying = model.botIntent?.say ?? ""
         VStack(spacing: 0) {
             BotHomeHeader(menu: menu)
             ScrollView { BotIntro().padding(.vertical, 24) }.defaultScrollAnchor(.center).scrollBounceBehavior(.basedOnSize)
+            if !saying.isEmpty { Bubble(text: saying).opacity(0.6).padding(.horizontal, 24).padding(.bottom, 8) }
             LinkNotice()
             VStack(spacing: 10) {
-                BotSuggestions(say: say) { text in
-                    draft = text
-                    composing = true
+                if saying.isEmpty {
+                    BotSuggestions(say: say) { text in
+                        draft = text
+                        composing = true
+                    }
+                    .padding(.horizontal, -16)
                 }
-                .padding(.horizontal, -16)
                 Composer(text: $draft, focused: $composing, placeholder: t("bot.placeholder"), more: { moreOpen = true }) { say($0) }
             }
             .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 8)
         }
         .background(Palette.bg)
         .toolbar(.hidden, for: .navigationBar)
+        // The computer couldn't make the bot: what was said comes back to the input (see `AppModel.openBot`).
+        .task(id: model.botIntent?.draft) {
+            guard let back = model.botIntent?.draft, !back.isEmpty else { return }
+            draft = back
+            model.botIntent = nil
+        }
         .sheet(isPresented: $moreOpen) {
             BotMoreSheet { entry in
                 if entry.send {

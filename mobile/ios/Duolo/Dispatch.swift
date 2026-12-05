@@ -54,19 +54,11 @@ struct BotHomeHeader: View {
 struct BotIntro: View {
     @Environment(AppModel.self) private var model
 
-    private var greeting: String {
-        switch Calendar.current.component(.hour, from: .now) {
-        case 5..<12: "bot.greetMorning"
-        case 12..<18: "bot.greetAfternoon"
-        default: "bot.greetEvening"
-        }
-    }
-
     var body: some View {
         let t = model.t
         VStack(alignment: .leading, spacing: 0) {
             DuoloMark(size: 60, dot: true)
-            Text(t(greeting)).font(.app(30, .semibold, relativeTo: .largeTitle)).padding(.top, 22)
+            Text(t(BotGreeting.key(hour: Calendar.current.component(.hour, from: .now)))).font(.app(30, .semibold, relativeTo: .largeTitle)).padding(.top, 22)
             Text(t("bot.introBody")).font(.app(16)).foregroundStyle(Palette.muted).padding(.top, 8)
             VStack(alignment: .leading, spacing: 16) {
                 line("git-merge", t("bot.introSplit"))
@@ -81,28 +73,31 @@ struct BotIntro: View {
     }
 
     private func line(_ icon: String, _ text: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Icon(icon, size: 17).foregroundStyle(Palette.muted).alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 5 }
+        HStack(alignment: .top, spacing: 12) {
+            Icon(icon, size: 17).foregroundStyle(Palette.muted).padding(.top, 2)
             Text(text).font(.app(15)).fixedSize(horizontal: false, vertical: true)
         }
     }
 }
 
-/// A few things to say, above the input until the first message: one is said straight away, splitting a request fills the input.
+/// Above the input until the first message: the shortcuts the computer sends (`botHome.quick`, translated there, plugins can
+/// add some). One that's complete is said straight away, one that needs more fills the input.
 struct BotSuggestions: View {
     @Environment(AppModel.self) private var model
     let say: (String) -> Void
     let prefill: (String) -> Void
 
     var body: some View {
-        let t = model.t
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                chip(t("bot.tryStatus")) { say(t("bot.tryStatus")) }
-                chip(t("bot.trySplit")) { prefill(t("bot.trySplitPrefix")) }
-                chip(t("bot.tryArchive")) { say(t("bot.tryArchive")) }
+        let shortcuts = model.overview?.botHome?.shortcuts ?? []
+        if !shortcuts.isEmpty {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(shortcuts) { entry in
+                        chip(entry.title) { entry.send ? say(entry.say) : prefill(entry.say) }
+                    }
+                }
+                .padding(.horizontal, 16)
             }
-            .padding(.horizontal, 16)
         }
     }
 
@@ -155,7 +150,6 @@ struct CrewStrip: View {
 
 private struct CrewMember: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.accessibilityReduceMotion) private var still
     let row: TaskRow
     let open: () -> Void
 
@@ -165,7 +159,12 @@ private struct CrewMember: View {
             VStack(spacing: 5) {
                 ZStack(alignment: .topTrailing) {
                     ZStack {
-                        ring(style)
+                        // Turns while it writes or reviews, like the badges in the task list; a full ring in the state's color otherwise.
+                        if style.active {
+                            StatusRing(color: style.fill, lineWidth: 2.5).padding(1.25)
+                        } else {
+                            Circle().strokeBorder(style.fill, lineWidth: 2.5)
+                        }
                         AgentMark(agent: row.task.writer, size: 22).frame(width: 42, height: 42).background(Palette.raised, in: .circle)
                     }
                     .frame(width: 52, height: 52)
@@ -188,23 +187,6 @@ private struct CrewMember: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(model.t("mobile.crew.label", ["title": model.title(row.task), "state": style.label]))
         .accessibilityAddTraits(.isButton)
-    }
-
-    /// Spins while it writes or reviews, like the badges in the task list; a full ring in the state's color otherwise.
-    @ViewBuilder private func ring(_ style: StatusStyle) -> some View {
-        if style.active {
-            TimelineView(.animation(minimumInterval: 1 / 30, paused: still)) { context in
-                let turn = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.6) / 1.6
-                ZStack {
-                    Circle().stroke(style.fill.opacity(0.25), lineWidth: 2.5)
-                    Circle().trim(from: 0, to: 0.3).stroke(style.fill, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
-                        .rotationEffect(.degrees(still ? -90 : turn * 360 - 90))
-                }
-                .padding(1.25)
-            }
-        } else {
-            Circle().strokeBorder(style.fill, lineWidth: 2.5)
-        }
     }
 }
 

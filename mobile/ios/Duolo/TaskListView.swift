@@ -12,9 +12,8 @@ struct TaskListView: View {
 
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
-    /// Pushed from the chat with Duolo Bot: a back button instead of the menu.
-    let nested: Bool
-    let menu: () -> Void
+    /// Opens the menu when the list is the home screen; nil when it's pushed from the chat with Duolo Bot (a back button).
+    let menu: (() -> Void)?
     let open: (Int64) -> Void
     let newTask: () -> Void
     @State private var searching = false
@@ -66,10 +65,10 @@ struct TaskListView: View {
     private var header: some View {
         let t = model.t
         return HStack(spacing: 0) {
-            if nested {
-                IconButton(icon: "chevron-left", label: t("mobile.back")) { dismiss() }
-            } else {
+            if let menu {
                 IconButton(icon: "three-bars", label: t("mobile.menu.title"), action: menu)
+            } else {
+                IconButton(icon: "chevron-left", label: t("mobile.back")) { dismiss() }
             }
             projectPicker.padding(.leading, 4)
             Spacer(minLength: 8)

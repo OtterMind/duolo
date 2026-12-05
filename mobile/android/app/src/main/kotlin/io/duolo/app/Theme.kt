@@ -269,28 +269,35 @@ fun statusStyle(state: TaskRow.State, t: Localizer): StatusStyle {
  * 状态图标，参照 GitHub：颜色在图标上，不加底；只有等你确认（感叹号）和审出问题（数字）是实心圆。
  * 进行中只有一个圈，一段弧线在转（系统关了动画就不转）。读屏念状态名。
  */
+/**
+ * A faint circle with a quarter arc turning on it: a task that is writing or reviewing (the badges in the list, the avatars
+ * on the home screen). Stands still when animations are turned off.
+ */
 @Composable
-fun StatusBadge(style: StatusStyle, size: Dp = 32.dp) {
+fun StatusRing(color: Color, width: Dp, modifier: Modifier = Modifier) {
     val still = LocalContext.current.let { Settings.Global.getFloat(it.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }
-    val turn = if (style.active && !still) {
+    val turn = if (!still) {
         val angle by rememberInfiniteTransition(label = "turn").animateFloat(0f, 360f, infiniteRepeatable(tween(1600, easing = LinearEasing)), "angle")
         angle
     } else {
         0f
     }
+    Canvas(modifier) {
+        val w = width.toPx()
+        val r = this.size.minDimension / 2 - w / 2
+        drawCircle(color.copy(alpha = 0.3f), r, style = Stroke(w))
+        drawArc(color, turn - 90f, 90f, false, Offset(w / 2, w / 2), Size(r * 2, r * 2), style = Stroke(w, cap = StrokeCap.Round))
+    }
+}
+
+@Composable
+fun StatusBadge(style: StatusStyle, size: Dp = 32.dp) {
     val ink = stateFill.ink
     Box(Modifier.size(size).semantics { contentDescription = style.label }, Alignment.Center) {
+        if (style.active) StatusRing(style.fill, size / 10, Modifier.matchParentSize())
         Canvas(Modifier.matchParentSize()) {
             val d = this.size.minDimension
-            if (style.active) {
-                val ring = d / 10
-                val r = d / 2 - ring / 2
-                drawCircle(style.fill.copy(alpha = 0.3f), r, style = Stroke(ring))
-                drawArc(
-                    style.fill, turn - 90f, 90f, false, Offset(ring / 2, ring / 2), Size(r * 2, r * 2),
-                    style = Stroke(ring, cap = StrokeCap.Round),
-                )
-            } else if (style.exclaim || style.count != null) {
+            if (style.exclaim || style.count != null) {
                 drawCircle(style.fill)
                 if (style.exclaim) {
                     // 感叹号：一竖加一点，自己画，粗细跟着大小走。

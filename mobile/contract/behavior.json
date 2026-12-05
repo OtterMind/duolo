@@ -245,6 +245,10 @@
     ],
     "out": [5, 1, 7, 2, 3, 6]
   },
+  "greeting": {
+    "comment": "手机首页对话还空着时的问候，按手机的本地时间（几点）：5 点到 11 点是早上，12 点到 17 点是下午，其余是晚上。两端的测试都读它。",
+    "cases": [[0, "bot.greetEvening"], [4, "bot.greetEvening"], [5, "bot.greetMorning"], [11, "bot.greetMorning"], [12, "bot.greetAfternoon"], [17, "bot.greetAfternoon"], [18, "bot.greetEvening"], [23, "bot.greetEvening"]]
+  },
   "botIcons": {
     "comment": "Duolo Bot 能做什么的图标：电脑用共享图标集（duolo-plugin-api 的 ICONS），手机只带一小套 Octicons，按这张表换成手机上有的，表里没有的用 fallback。两端的测试都读它。",
     "map": {

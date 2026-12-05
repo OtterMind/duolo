@@ -107,7 +107,10 @@ data class TaskRow(val task: TaskOverview) {
          * The row of avatars under the home screen's title: everything waiting for you or in progress, and what finished within
          * the last day ([now] in Unix milliseconds), in the order of [rows] (contract `crew`).
          */
-        fun crew(rows: List<TaskRow>, now: Long): List<TaskRow> = rows.filter { it.group != Group.Done || now - it.task.updatedAt < 86_400_000 }
+        fun crew(rows: List<TaskRow>, now: Long): List<TaskRow> = rows.filter { it.group != Group.Done || now - it.task.updatedAt < CREW_KEEPS_DONE }
+
+        /** How long a finished task stays in the row of avatars: a day, in milliseconds. */
+        const val CREW_KEEPS_DONE = 86_400_000L
     }
 }
 

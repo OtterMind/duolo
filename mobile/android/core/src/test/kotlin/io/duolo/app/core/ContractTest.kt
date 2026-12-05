@@ -74,6 +74,7 @@ class WireContractTest {
                     assertEquals(listOf("progress", "split"), home.groups[0].entries.map { it.id })
                     assertTrue(home.groups[0].entries[0].send && !home.groups[0].entries[1].send)
                     assertEquals(listOf("progress"), home.quick)
+                    assertEquals(listOf("How is everything going?"), home.shortcuts.map { it.say })
                     assertEquals(4L, home.wakes[0].id)
                     assertEquals("when #15 stops", home.wakes[0].`when`)
                     assertEquals(listOf("Merge", "Open a PR", "Not yet"), o.botAsk?.options)
@@ -327,6 +328,14 @@ class BehaviorContractTest {
     fun order() {
         val tasks = contract.at("sort").at("tasks").jsonArray.map(::task)
         assertEquals(contract.at("sort").at("order").jsonArray.map { it.jsonPrimitive.long }, TaskRow.rows(tasks).map { it.id })
+    }
+
+    @Test
+    fun greeting() {
+        for (c in contract.at("greeting").at("cases").jsonArray) {
+            val (hour, key) = c.jsonArray
+            assertEquals("$hour", key.jsonPrimitive.content, BotGreeting.key(hour.jsonPrimitive.int))
+        }
     }
 
     @Test

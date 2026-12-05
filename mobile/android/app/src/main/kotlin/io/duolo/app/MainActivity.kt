@@ -158,7 +158,7 @@ private fun MainScreens(debugRoute: String?) {
             )
         }
         composable("list") {
-            TaskListScreen(nested = true, back = { nav.popBackStack() }, openMenu = {}, open = { nav.navigate("task/$it") }, newTask = newTask)
+            TaskListScreen(menu = null, open = { nav.navigate("task/$it") }, newTask = newTask)
         }
         composable("automations") {
             AutomationsScreen(close = { nav.popBackStack("home", false) }, open = { id ->

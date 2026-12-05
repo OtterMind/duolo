@@ -221,25 +221,36 @@ struct StatusStyle {
 
 /// 状态图标，参照 GitHub：颜色在图标上，不加底；只有等你确认（感叹号）和审出问题（数字）是实心圆。
 /// 进行中只有一个圈，一段弧线在转。读屏念状态名。
+/// A faint circle with a quarter arc turning on it: a task that is writing or reviewing (the badges in the list, the avatars
+/// on the home screen). Stands still when the system asks for less motion.
+struct StatusRing: View {
+    let color: Color
+    let lineWidth: CGFloat
+    @Environment(\.accessibilityReduceMotion) private var still
+
+    var body: some View {
+        // 角度按时间算，不用 withAnimation(.repeatForever)：那种动画会带到同一次刷新里的别的变化上，
+        // 任务换了分组、状态变了，旧的图标一直"动画"着换不下来（进行中显示对勾、已完成里还在转）。
+        TimelineView(.animation(minimumInterval: 1 / 30, paused: still)) { context in
+            let turn = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.6) / 1.6
+            ZStack {
+                Circle().stroke(color.opacity(0.3), lineWidth: lineWidth)
+                Circle().trim(from: 0, to: 0.25).stroke(color, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+                    .rotationEffect(.degrees(still ? -90 : turn * 360 - 90))
+            }
+        }
+    }
+}
+
 struct StatusBadge: View {
     let style: StatusStyle
     var size: CGFloat = 32
-    @Environment(\.accessibilityReduceMotion) private var still
 
     var body: some View {
         let ring = size / 10
         ZStack {
             if style.active {
-                // 角度按时间算，不用 withAnimation(.repeatForever)：那种动画会带到同一次刷新里的别的变化上，
-                // 任务换了分组、状态变了，旧的图标一直"动画"着换不下来（进行中显示对勾、已完成里还在转）。
-                TimelineView(.animation(minimumInterval: 1 / 30, paused: still)) { context in
-                    let turn = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.6) / 1.6
-                    ZStack {
-                        Circle().stroke(style.fill.opacity(0.3), lineWidth: ring)
-                        Circle().trim(from: 0, to: 0.25).stroke(style.fill, style: StrokeStyle(lineWidth: ring, lineCap: .round))
-                            .rotationEffect(.degrees(still ? -90 : turn * 360 - 90))
-                    }
-                }
+                StatusRing(color: style.fill, lineWidth: ring)
             } else if let count = style.count {
                 Circle().fill(style.fill)
                 Text(count > 9 ? "9+" : "\(count)").font(.app(size * (count > 9 ? 0.5 : 0.62), .bold)).monospacedDigit()

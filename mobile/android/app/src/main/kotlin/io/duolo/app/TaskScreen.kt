@@ -148,8 +148,9 @@ fun TaskScreen(id: Long, back: () -> Unit, openLocalhost: (LocalhostTarget) -> U
     }
 
     // Nothing said to Duolo Bot yet: its introduction instead of the chat, and a few things to say above the input.
-    val welcome = bot && timeline.items.none { it is Timeline.Item.User || it is Timeline.Item.Agent } && model.pending(id).isEmpty() &&
-        model.sent(id, timeline).isEmpty()
+    // The overview's last line says so before the conversation is read, so a chat with history doesn't flash the introduction.
+    val welcome = bot && row?.task?.last?.isEmpty() == true && timeline.items.none { it is Timeline.Item.User || it is Timeline.Item.Agent } &&
+        model.pending(id).isEmpty() && model.sent(id, timeline).isEmpty()
 
     Column(Modifier.fillMaxSize().background(palette.bg).statusBarsPadding().imePadding()) {
         if (bot && home != null) {
@@ -413,7 +414,7 @@ private fun ReviewLine(item: Timeline.Item.Review) {
 }
 
 @Composable
-private fun Bubble(text: String) = Box(Modifier.fillMaxWidth().padding(start = 48.dp), Alignment.CenterEnd) {
+fun Bubble(text: String) = Box(Modifier.fillMaxWidth().padding(start = 48.dp), Alignment.CenterEnd) {
     SelectionContainer {
         Label(text, Modifier.clip(RoundedCornerShape(20.dp)).background(palette.bubble).padding(horizontal = 16.dp, vertical = 10.dp))
     }

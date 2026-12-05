@@ -430,7 +430,9 @@ final class AppModel {
     /// words in its input instead.
     func tellBot(_ text: String, edit: Bool) async {
         guard let bot = botRow else {
-            await openBot(edit ? BotIntent(draft: text, focus: true) : BotIntent(say: text))
+            // Said again while the computer is still making the bot: it's all said together, nothing is dropped.
+            let said = [botIntent?.say ?? "", text].filter { !$0.isEmpty }.joined(separator: "\n\n")
+            await openBot(edit ? BotIntent(draft: text, focus: true) : BotIntent(say: said))
             return
         }
         if edit {
@@ -458,7 +460,11 @@ final class AppModel {
             return
         }
         openingBot = true
-        if await !submit(.openBot) { openingBot = false }
+        if await !submit(.openBot) {
+            openingBot = false
+            // Not lost: what was to be said goes back to the input (`BotStartView` takes it).
+            if let say = botIntent?.say, !say.isEmpty { botIntent = BotIntent(draft: say) }
+        }
     }
 
     /// What waits for you in Duolo Bot, the same rule as the computer's (`Pending`): the entry above its input.

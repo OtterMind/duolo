@@ -1733,6 +1733,7 @@
   "quit.body": "Di latar belakang ponsel Anda tetap bisa menjangkau komputer ini dan otomatisasi tetap berjalan.",
   "quit.reopenMac": "Duolo pindah ke bilah menu. Klik ikonnya di sana, atau buka Duolo lagi, untuk mengembalikan jendela.",
   "quit.reopenTray": "Duolo pindah ke baki sistem. Klik ikonnya di sana, atau buka Duolo lagi, untuk mengembalikan jendela.",
+  "quit.trayFallback": "Jika baki sistem tidak tersedia, Duolo meminimalkan jendelanya.",
   "quit.remember": "Ingat pilihan saya",
   "quit.stopAll": "Hentikan agen dan keluar",
   "quit.background": "Tetap berjalan",

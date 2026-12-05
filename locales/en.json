@@ -1733,6 +1733,7 @@
   "quit.body": "In the background your phone can still reach this computer and automations still run.",
   "quit.reopenMac": "Duolo moves to the menu bar. Click its icon there, or open Duolo again, to bring the window back.",
   "quit.reopenTray": "Duolo moves to the system tray. Click its icon there, or open Duolo again, to bring the window back.",
+  "quit.trayFallback": "If the system tray is unavailable, Duolo minimizes its window.",
   "quit.remember": "Remember my choice",
   "quit.stopAll": "Stop Agents and Quit",
   "quit.background": "Keep Running",

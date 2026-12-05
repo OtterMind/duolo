@@ -54,7 +54,7 @@ export function QuitDialog({
       <div className="dialog" role="dialog" onMouseDown={(e) => e.stopPropagation()}>
         <h2>{t("quit.title")}</h2>
         <p>{live > 0 ? t("quit.bodyWorking", { count: live }) : t("quit.body")}</p>
-        <p>{t(isMac ? "quit.reopenMac" : "quit.reopenTray")}</p>
+        <p>{t(isMac ? "quit.reopenMac" : "quit.reopenTray")} {!isMac && t("quit.trayFallback")}</p>
         <label className="dialog-remember">
           <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
           {t("quit.remember")}

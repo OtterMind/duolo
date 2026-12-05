@@ -36,34 +36,49 @@ impl Background {
     }
 }
 
-/// Hides the window (and the Dock icon on macOS) and shows the tray icon.
+/// Hide only after the tray and its Open menu are ready. Without a tray, keep a normal
+/// minimized window so the task switcher can restore it, including on a background login.
 pub fn enter(app: &AppHandle) {
-    app.state::<AppState>().background.on.store(true, Ordering::Relaxed);
+    let state = app.state::<AppState>();
+    let snapshot = state.snapshot(&mut state.engine());
+    let status = tray_status(&state, snapshot.running, snapshot.needs_input);
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
-        if let Some(window) = handle.get_webview_window("main") {
-            let _ = window.hide();
-        }
-        #[cfg(target_os = "macos")]
-        let _ = handle.set_dock_visibility(false);
-        match handle.tray_by_id(TRAY_ID) {
-            Some(tray) => {
-                let _ = tray.set_visible(true);
-            }
-            None => {
-                if let Err(err) = build_tray(&handle) {
+        let Some(window) = handle.get_webview_window("main") else { return };
+        let tray_ready = crate::platform::tray_available()
+            && match show_tray(&handle, &status) {
+                Ok(()) => true,
+                Err(err) => {
                     eprintln!("tray: {err:#}");
+                    false
                 }
+            };
+        if tray_ready && window.hide().is_ok() {
+            let state = handle.state::<AppState>();
+            *state.background.shown.lock().unwrap_or_else(|p| p.into_inner()) = Some(status);
+            state.background.on.store(true, Ordering::Relaxed);
+            #[cfg(target_os = "macos")]
+            let _ = handle.set_dock_visibility(false);
+        } else {
+            // Building a menu can fail after creating the icon; remove that partial tray too.
+            if handle.state::<AppState>().background.is_on() {
+                leave(&handle);
+            } else if let Some(tray) = handle.tray_by_id(TRAY_ID) {
+                let _ = tray.set_visible(false);
             }
+            let _ = window.show();
+            let _ = window.minimize();
         }
     });
-    *app.state::<AppState>().background.shown.lock().unwrap_or_else(|p| p.into_inner()) = None;
-    let snapshot = {
-        let state = app.state::<AppState>();
-        let mut engine = state.engine();
-        state.snapshot(&mut engine)
+}
+
+fn show_tray(app: &AppHandle, status: &TrayStatus) -> tauri::Result<()> {
+    let tray = match app.tray_by_id(TRAY_ID) {
+        Some(tray) => tray,
+        None => build_tray(app)?,
     };
-    refresh(app, snapshot.running, snapshot.needs_input);
+    update_tray(app, &tray, status)?;
+    tray.set_visible(true)
 }
 
 /// Back from the background: the Dock icon returns and the tray icon goes away. The caller shows the window.
@@ -84,11 +99,7 @@ pub fn refresh(app: &AppHandle, working: usize, waiting: usize) {
     if !state.background.is_on() {
         return;
     }
-    let paused = state
-        .link
-        .get()
-        .and_then(|(link, _)| (link.status() != duolo_link::Status::Off || link.paused()).then(|| link.paused()));
-    let status = TrayStatus { working, waiting, paused, locale: duolo_core::i18n::locale().to_string() };
+    let status = tray_status(&state, working, waiting);
     {
         let mut shown = state.background.shown.lock().unwrap_or_else(|p| p.into_inner());
         if shown.as_ref() == Some(&status) {
@@ -105,6 +116,14 @@ pub fn refresh(app: &AppHandle, working: usize, waiting: usize) {
     });
 }
 
+fn tray_status(state: &AppState, working: usize, waiting: usize) -> TrayStatus {
+    let paused = state
+        .link
+        .get()
+        .and_then(|(link, _)| (link.status() != duolo_link::Status::Off || link.paused()).then(|| link.paused()));
+    TrayStatus { working, waiting, paused, locale: duolo_core::i18n::locale().to_string() }
+}
+
 fn build_tray(app: &AppHandle) -> tauri::Result<TrayIcon> {
     let builder = TrayIconBuilder::with_id(TRAY_ID)
         .tooltip("Duolo")
@@ -118,7 +137,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<TrayIcon> {
         None => builder,
     };
     // Windows: a left click opens Duolo, the menu is on the right button (as other tray apps do).
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
     let builder = builder.show_menu_on_left_click(false).on_tray_icon_event(|tray, event| {
         use tauri::tray::{MouseButton, MouseButtonState, TrayIconEvent};
         if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {

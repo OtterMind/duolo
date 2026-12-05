@@ -597,7 +597,6 @@ pub(crate) fn quit_now(app: &AppHandle) {
     let app = app.clone();
     // Waits for the agents' processes to go, off the UI thread.
     thread::spawn(move || {
-        app.state::<AppState>().engine().shutdown();
         updater::install_on_quit(&app);
         app.exit(0);
     });

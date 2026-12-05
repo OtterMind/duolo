@@ -8,12 +8,14 @@
 //! 清单里没有这个系统的包（目前只发 Mac 版）或还没发过带清单的版本时查不到，设置里退回到"打开下载页"。
 
 use std::sync::Mutex;
+
+use crate::uptime::Kind;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context, Result};
 use duolo_core::Settings;
-use duolo_engine::UpdateSchedule;
+use duolo_engine::{RestartMarks, UpdateSchedule};
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_updater::{Update, Updater, UpdaterExt};
 
@@ -32,6 +34,15 @@ pub struct Pending {
     /// A download is under way.
     downloading: std::sync::atomic::AtomicBool,
     schedule: Mutex<UpdateSchedule>,
+    /// Serializes installers. Once a full quit starts, later restart requests must stay out.
+    quitting: Mutex<bool>,
+    /// Consumed by the Windows updater after extraction, just before launching the installer.
+    handoff: Mutex<Option<InstallExit>>,
+}
+
+enum InstallExit {
+    Quit,
+    Update(RestartMarks),
 }
 
 impl Pending {
@@ -133,7 +144,7 @@ pub fn pending(app: &AppHandle) -> Option<AppUpdateView> {
 }
 
 /// Installs the new version and restarts into it; the agents running now resume their sessions afterwards
-/// (`Engine::prepare_restart`). Does not return when it works. Download or install failing leaves the agents running.
+/// (`Engine::prepare_restart`). On Windows a failed installation resumes the sessions in the current version.
 pub async fn install(app: AppHandle) -> Result<()> {
     let update = match app.state::<Pending>().update() {
         Some(update) => update,
@@ -146,42 +157,105 @@ pub async fn install(app: AppHandle) -> Result<()> {
         None => update.download(|_, _| {}, || {}).await.context("cannot download the update")?,
     };
     let handle = app.clone();
-    // 安装要写文件、结束 Agent 要等进程退出，不占着异步线程。
     tauri::async_runtime::spawn_blocking(move || -> Result<()> {
-        update.install(bytes).context("cannot install the update")?;
-        let state = handle.state::<AppState>();
-        let mut engine = state.engine();
-        // Marked only now that nothing can fail: a mark left behind would resume agents on some later start.
-        if let Err(err) = engine.prepare_restart() {
-            eprintln!("update: cannot mark the agents to resume: {err:#}");
-        }
-        engine.shutdown();
-        crate::uptime::stopped(engine.paths().root(), crate::uptime::Kind::Update);
-        Ok(())
+        let pending = handle.state::<Pending>();
+        let quitting = pending.quitting.lock().unwrap_or_else(|p| p.into_inner());
+        anyhow::ensure!(!*quitting, "application is quitting");
+        let env = handle.env();
+        install_for_restart(
+            cfg!(windows),
+            || handle.state::<AppState>().engine().stage_restart(RestartMarks::default()),
+            |marks| {
+                *pending.handoff.lock().unwrap_or_else(|p| p.into_inner()) = marks.cloned().map(InstallExit::Update);
+                let result = update.install(bytes).context("cannot install the update");
+                let handed_off = pending.handoff.lock().unwrap_or_else(|p| p.into_inner()).take().is_none();
+                if marks.is_some() && handed_off {
+                    // Windows failed to launch the installer after Tauri tore down the UI.
+                    // Restart the current binary; its normal startup consumes the saved sessions.
+                    eprintln!("Windows installer returned after handoff: {result:?}");
+                    tauri::process::restart(&env);
+                }
+                result
+            },
+            |marks| marks.cancel(&mut handle.state::<AppState>().engine()),
+        )?;
+        stop_for_exit(&handle, Kind::Update, None);
+        handle.restart()
     })
-    .await??;
-    app.restart()
+    .await?
 }
 
-/// Quitting for good: installs a downloaded new version on the way out, without restarting, so the next start is
-/// the new version. Nothing happens when none is downloaded; failing only means the next start is the old one.
-pub fn install_on_quit(app: &AppHandle) {
-    let Some(pending) = app.try_state::<Pending>() else { return };
-    let Some(update) = pending.update() else { return };
-    let Some(bytes) = pending.ready(&update.version) else { return };
-    if let Err(err) = update.install(bytes) {
-        eprintln!("update on quit: {err:#}");
+/// Windows exits inside install on success. Other platforms can leave agents alone until install succeeds.
+fn install_for_restart<T>(
+    installer_exits: bool,
+    prepare: impl FnOnce() -> Result<T>,
+    install: impl FnOnce(Option<&T>) -> Result<()>,
+    cancel: impl FnOnce(T) -> Result<()>,
+) -> Result<()> {
+    if installer_exits {
+        let marks = prepare()?;
+        if let Err(err) = install(Some(&marks)) {
+            cancel(marks)?;
+            return Err(err);
+        }
+        Ok(())
+    } else {
+        install(None)?;
+        prepare().map(drop)
     }
 }
 
-/// 按 `tauri.conf.json` 的 `plugins.updater` 建的更新器。
+/// Stop for a full quit. A downloaded update can install, but must not relaunch the app or resume agents.
+pub fn install_on_quit(app: &AppHandle) {
+    let pending = app.state::<Pending>();
+    let mut quitting = pending.quitting.lock().unwrap_or_else(|p| p.into_inner());
+    if *quitting {
+        return;
+    }
+    *quitting = true;
+    let stop = app.state::<AppState>().engine().take_shutdown();
+    stop();
+    let Some(update) = pending.update() else { return };
+    let Some(bytes) = pending.ready(&update.version) else { return };
+    *pending.handoff.lock().unwrap_or_else(|p| p.into_inner()) = Some(InstallExit::Quit);
+    if let Err(err) = update.restart_after_install(false).install(bytes) {
+        eprintln!("update on quit: {err:#}");
+    }
+    if pending.handoff.lock().unwrap_or_else(|p| p.into_inner()).take().is_none() {
+        // A failed Windows installer launch after Tauri cleanup still completes an explicit full quit.
+        std::process::exit(0);
+    }
+}
+
+fn stop_for_exit(app: &AppHandle, reason: Kind, staged: Option<RestartMarks>) {
+    let state = app.state::<AppState>();
+    let (root, stop) = {
+        let mut engine = state.engine();
+        if let Some(staged) = staged {
+            // Tasks can start or stop while Windows extracts the package. Refresh the snapshot in one
+            // transaction immediately before detaching the processes; the preflight marks survive an I/O error.
+            if let Err(err) = engine.stage_restart(staged) {
+                eprintln!("update: cannot refresh restart marks: {err:#}");
+            }
+        }
+        (engine.paths().root().to_owned(), engine.take_shutdown())
+    };
+    stop();
+    crate::uptime::stopped(&root, reason);
+}
+
 fn updater(app: &AppHandle) -> Result<Updater> {
     let handle = app.clone();
     Ok(app
         .updater_builder()
-        // Windows 上安装程序接手后程序直接退出，不经过 `RunEvent::Exit`：先结束 Agent。
         .on_before_exit(move || {
-            handle.state::<AppState>().engine().shutdown();
+            let pending = handle.state::<Pending>();
+            let exit = pending.handoff.lock().unwrap_or_else(|p| p.into_inner()).take();
+            match exit {
+                Some(InstallExit::Update(marks)) => stop_for_exit(&handle, Kind::Update, Some(marks)),
+                Some(InstallExit::Quit) => stop_for_exit(&handle, Kind::Quit, None),
+                None => {}
+            }
             handle.cleanup_before_exit();
         })
         .build()?)
@@ -189,4 +263,49 @@ fn updater(app: &AppHandle) -> Result<Updater> {
 
 fn view(update: &Update, ready: bool) -> AppUpdateView {
     AppUpdateView { version: update.version.clone(), notes: update.body.clone(), ready }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    #[test]
+    fn restart_marks_follow_the_installers_exit_behavior() {
+        for (exits, succeeds, expected) in [
+            (true, true, vec!["prepare", "install"]),
+            (true, false, vec!["prepare", "install", "cancel"]),
+            (false, true, vec!["install", "prepare"]),
+            (false, false, vec!["install"]),
+        ] {
+            let steps = RefCell::new(Vec::new());
+            let result = install_for_restart(
+                exits,
+                || {
+                    steps.borrow_mut().push("prepare");
+                    Ok(7)
+                },
+                |marks| {
+                    assert_eq!(marks.is_some(), exits);
+                    steps.borrow_mut().push("install");
+                    anyhow::ensure!(succeeds, "installation failed");
+                    Ok(())
+                },
+                |mark| {
+                    assert_eq!(mark, 7);
+                    steps.borrow_mut().push("cancel");
+                    Ok(())
+                },
+            );
+            assert_eq!(result.is_ok(), succeeds);
+            assert_eq!(steps.into_inner(), expected);
+        }
+        let result = install_for_restart(
+            true,
+            || anyhow::bail!("state unavailable"),
+            |_| panic!("installer ran"),
+            |(): ()| panic!("nothing was marked"),
+        );
+        assert!(result.is_err());
+    }
 }

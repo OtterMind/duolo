@@ -1471,11 +1471,17 @@ impl Engine {
         self.diffs.pending(task)
     }
 
-    /// 结束所有 Agent 和审阅，等它们的进程都消失。
+    /// Stop all agents and reviews and wait for their process trees.
     pub fn shutdown(&mut self) {
+        self.take_shutdown()();
+    }
+
+    /// Detach the owned processes under the engine lock, then run the stop outside it.
+    pub fn take_shutdown(&mut self) -> impl FnOnce() + Send + 'static + use<> {
         let sessions = self.sessions.drain().map(|(_, session)| session).collect();
         let chats = self.chats.drain().map(|(_, chat)| chat).collect();
-        stop_all(sessions, chats, self.reviews.drain().map(|(_, review)| review).collect::<Vec<_>>());
+        let reviews = self.reviews.drain().map(|(_, review)| review).collect::<Vec<_>>();
+        move || stop_all(sessions, chats, reviews)
     }
 
     /// 启动 Agent 的命令。第二项是要等 Agent 准备好后再粘贴过去的第一句话（见下面的说明），一般是 None。

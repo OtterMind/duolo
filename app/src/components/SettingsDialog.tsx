@@ -467,7 +467,7 @@ function BackgroundSettings({ onError }: { onError(err: unknown): void }) {
         <label className="settings-row">
           <span className="grow">
             {t("settings.onQuit")}
-            <span className="settings-hint">{t(isMac ? "settings.onQuitHintMac" : "settings.onQuitHint")}</span>
+            <span className="settings-hint">{t(isMac ? "settings.onQuitHintMac" : "settings.onQuitHint")} {!isMac && t("quit.trayFallback")}</span>
           </span>
           <select
             value={value}

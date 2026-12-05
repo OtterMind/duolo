@@ -1733,6 +1733,7 @@
   "quit.body": "Arka planda telefonun bu bilgisayara yine ulaşabilir ve otomasyonlar çalışır.",
   "quit.reopenMac": "Duolo menü çubuğuna geçer. Pencereyi geri getirmek için oradaki simgesine tıkla ya da Duolo'yu yeniden aç.",
   "quit.reopenTray": "Duolo sistem tepsisine geçer. Pencereyi geri getirmek için oradaki simgesine tıkla ya da Duolo'yu yeniden aç.",
+  "quit.trayFallback": "Sistem tepsisi kullanılamıyorsa Duolo pencereyi simge durumuna küçültür.",
   "quit.remember": "Seçimimi hatırla",
   "quit.stopAll": "Ajanları durdur ve çık",
   "quit.background": "Arka planda devam et",

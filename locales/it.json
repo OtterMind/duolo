@@ -1733,6 +1733,7 @@
   "quit.body": "In background il telefono può ancora raggiungere questo computer e le automazioni vengono eseguite.",
   "quit.reopenMac": "Duolo si sposta nella barra dei menu. Fai clic sulla sua icona, o riapri Duolo, per riavere la finestra.",
   "quit.reopenTray": "Duolo si sposta nell'area di notifica. Fai clic sulla sua icona, o riapri Duolo, per riavere la finestra.",
+  "quit.trayFallback": "Se l’area di notifica non è disponibile, Duolo riduce a icona la finestra.",
   "quit.remember": "Ricorda la mia scelta",
   "quit.stopAll": "Ferma gli agenti ed esci",
   "quit.background": "Continua in background",

@@ -235,7 +235,7 @@
   - Windows / Linux 关窗口：今天是退出，改成同样的二选一。
 - **真正退出**：托盘菜单的"完全退出"，或者弹窗里选"停止全部 Agent 并退出"。走今天的流程（`RunEvent::Exit` 里停插件、`Engine::shutdown`）。
 - 实现要点：`RunEvent::ExitRequested` 里按选择 `prevent_exit`；macOS 进后台时 `ActivationPolicy::Accessory`（隐藏 Dock 图标），
-  恢复界面时换回 `Regular`。Tauri 2 的托盘需要打开 `tray-icon` 特性；Linux 上托盘依赖 AppIndicator，没有时退回"关窗即退出"并在设置里说明。
+  恢复界面时换回 `Regular`。Tauri 2 的托盘需要打开 `tray-icon` 特性；Linux 上托盘依赖 AppIndicator，托盘宿主或指示器库不可用时改为最小化窗口，任务切换器仍能找回界面，Agent 和手机连接继续运行。
 - 托盘菜单：打开 Duolo、N 个任务在干活 / N 个在等你（点了打开那个任务）、手机连接状态、暂停手机远程控制（断开 `duolo-link`，再点恢复）、完全退出。
   图标上用颜色区分"有任务在等你"。
 

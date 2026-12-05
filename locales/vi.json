@@ -1733,6 +1733,7 @@
   "quit.body": "Khi chạy nền, điện thoại vẫn kết nối được với máy tính này và tác vụ tự động vẫn chạy.",
   "quit.reopenMac": "Duolo chuyển lên thanh menu. Nhấp vào biểu tượng ở đó, hoặc mở lại Duolo, để hiện lại cửa sổ.",
   "quit.reopenTray": "Duolo chuyển xuống khay hệ thống. Nhấp vào biểu tượng ở đó, hoặc mở lại Duolo, để hiện lại cửa sổ.",
+  "quit.trayFallback": "Nếu khay hệ thống không khả dụng, Duolo sẽ thu nhỏ cửa sổ.",
   "quit.remember": "Ghi nhớ lựa chọn",
   "quit.stopAll": "Dừng agent và thoát",
   "quit.background": "Tiếp tục chạy nền",

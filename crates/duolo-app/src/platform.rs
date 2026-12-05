@@ -520,6 +520,45 @@ mod mac_notify {
     }
 }
 
+/// AppIndicator can create an item even when no desktop component can display it.
+/// Its GTK binding also panics if neither indicator library is installed.
+#[cfg(target_os = "linux")]
+pub fn tray_available() -> bool {
+    use dbus::blocking::{stdintf::org_freedesktop_dbus::Properties, Connection};
+    use libloading::Library;
+    use std::sync::OnceLock;
+    use std::time::Duration;
+
+    const WATCHER: &str = "org.kde.StatusNotifierWatcher";
+    let Ok(bus) = Connection::new_session() else { return false };
+    let watcher = bus.with_proxy(WATCHER, "/StatusNotifierWatcher", Duration::from_millis(500));
+    if !watcher.get::<bool>(WATCHER, "IsStatusNotifierHostRegistered").unwrap_or(false) {
+        return false;
+    }
+
+    static INDICATOR: OnceLock<Option<Library>> = OnceLock::new();
+    INDICATOR
+        .get_or_init(|| {
+            // Use the same system libraries as libappindicator-sys and keep the GTK library loaded.
+            #[allow(unsafe_code)]
+            [
+                "libayatana-appindicator3.so.1",
+                "libappindicator3.so.1",
+                "libayatana-appindicator3.so",
+                "libappindicator3.so",
+            ]
+            .into_iter()
+            // SAFETY: these are the fixed GTK libraries that the tray backend itself loads.
+            .find_map(|name| unsafe { Library::new(name) }.ok())
+        })
+        .is_some()
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn tray_available() -> bool {
+    true
+}
+
 // ---- Starting at login and staying awake (docs/design/background-service.md) ----
 
 /// Whether Duolo starts in the background when the user logs in. `id` is the app's bundle identifier.
@@ -783,6 +822,7 @@ mod awake {
     pub struct Hold(Option<mpsc::Sender<()>>);
 
     impl Hold {
+        #[allow(unsafe_code)] // The two Win32 calls below take only execution-state flags.
         pub fn start() -> io::Result<Self> {
             let (tx, rx) = mpsc::channel::<()>();
             std::thread::Builder::new().name("keep-awake".into()).spawn(move || {

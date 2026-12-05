@@ -19,6 +19,7 @@ mod relay;
 mod saved;
 
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -109,8 +110,8 @@ struct Inner {
     localhost: Arc<localhost::Gate>,
     /// 最近处理过的网页请求编号，拒绝重放。
     recent: localhost::Recent,
-    /// Remote control is paused: off the server until resumed (not saved; Duolo connects again after a restart).
-    paused: std::sync::atomic::AtomicBool,
+    /// Even while connected or connecting, odd while paused. A transition invalidates queued pushes.
+    remote_generation: AtomicUsize,
 }
 
 struct Shared {
@@ -168,7 +169,7 @@ impl Link {
                 shared: Mutex::new(shared),
                 localhost: Arc::default(),
                 recent: localhost::Recent::default(),
-                paused: std::sync::atomic::AtomicBool::new(false),
+                remote_generation: AtomicUsize::new(0),
             }),
         };
         if let Err(err) = link.save() {
@@ -204,11 +205,14 @@ impl Link {
     /// Pauses or resumes remote control. While paused the link stays off the server: phones see this computer
     /// offline, and no commands or pushes go either way.
     pub fn set_paused(&self, paused: bool) {
-        self.inner.paused.store(paused, std::sync::atomic::Ordering::Relaxed);
+        let _ = self
+            .inner
+            .remote_generation
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| (paused != (n % 2 == 1)).then(|| n.wrapping_add(1)));
     }
 
     pub fn paused(&self) -> bool {
-        self.inner.paused.load(std::sync::atomic::Ordering::Relaxed)
+        self.inner.remote_generation.load(Ordering::SeqCst) % 2 == 1
     }
 
     fn set_status(&self, status: Status) {
@@ -355,13 +359,14 @@ impl Link {
 
     /// 给不在线的手机发推送通知（在后台线程里请求服务器，不挡住调用方）。在线的手机开着应用，已经看到了。
     pub fn notify(&self, notices: Vec<Notice>) {
-        if notices.is_empty() {
+        let generation = self.inner.remote_generation.load(Ordering::SeqCst);
+        if notices.is_empty() || generation % 2 == 1 {
             return;
         }
         let link = self.clone();
         let spawned = std::thread::Builder::new().name("duolo-push".into()).spawn(move || {
             for notice in notices {
-                if let Err(err) = link.push(notice) {
+                if let Err(err) = link.push(notice, generation) {
                     eprintln!("link: cannot push: {err:#}");
                 }
             }
@@ -371,7 +376,11 @@ impl Link {
         }
     }
 
-    fn push(&self, notice: Notice) -> Result<()> {
+    fn push(&self, notice: Notice, generation: usize) -> Result<()> {
+        let current = || self.inner.remote_generation.load(Ordering::SeqCst) == generation;
+        if !current() {
+            return Ok(());
+        }
         let plain = desk::encode(DesktopMessage::Notify(notify::shorten(notice)));
         let sealed: Vec<(String, String, String)> = {
             let shared = self.shared();
@@ -393,7 +402,14 @@ impl Link {
         }
         let (token, _) = self.ready()?;
         for (phone, id, body) in sealed {
-            self.with_token_retry(&token, |api, token| api.push(token, &phone, &id, &body))?;
+            // Recheck for every recipient and auth retry. An HTTP request already in flight can finish.
+            self.with_token_retry(&token, |api, token| {
+                if current() {
+                    api.push(token, &phone, &id, &body).map(drop)
+                } else {
+                    Ok(())
+                }
+            })?;
         }
         Ok(())
     }
@@ -705,6 +721,63 @@ mod tests {
         let options =
             Options { paths: Paths::at(dir), server: String::new(), name: "Desktop".into(), platform: "mac".into() };
         Link::start(options, Arc::new(NoHost))
+    }
+
+    #[test]
+    fn a_pause_drops_queued_pushes_even_after_resuming() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::net::TcpListener;
+        use std::time::Duration;
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut link = offline_link(dir.path());
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        Arc::get_mut(&mut link.inner).unwrap().options.server = format!("http://{}", listener.local_addr().unwrap());
+        {
+            let mut shared = link.shared();
+            shared.token = Some("test-token".into());
+            shared.saved.device = "desktop".into();
+            shared.saved.phones.push(PhoneRecord { id: "phone".into(), ..PhoneRecord::default() });
+            shared.channels.insert("phone".into(), Channel { to_phone: [1; 32], from_phone: [2; 32] });
+        }
+        let notice = Notice {
+            task: duolo_core::TaskId(1),
+            project: "test".into(),
+            title: "Test task".into(),
+            untitled: false,
+            state: duolo_core::wire::TaskState::NeedsYou,
+            issues: 0,
+            text: "Ready".into(),
+        };
+        let generation = link.inner.remote_generation.load(Ordering::SeqCst);
+        link.set_paused(true);
+        link.notify(vec![notice.clone()]);
+        link.push(notice.clone(), generation).unwrap();
+        link.set_paused(false);
+        link.push(notice.clone(), generation).unwrap();
+
+        // Only a fresh notice may reach the HTTP endpoint.
+        listener.set_nonblocking(true).unwrap();
+        assert_eq!(listener.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
+        let generation = link.inner.remote_generation.load(Ordering::SeqCst);
+        let sender = std::thread::spawn(move || link.push(notice, generation));
+        let start = std::time::Instant::now();
+        let mut socket = loop {
+            match listener.accept() {
+                Ok((socket, _)) => break socket,
+                Err(err)
+                    if err.kind() == std::io::ErrorKind::WouldBlock && start.elapsed() < Duration::from_secs(3) =>
+                {
+                    std::thread::sleep(Duration::from_millis(10))
+                }
+                Err(err) => panic!("expected a push after resuming: {err}"),
+            }
+        };
+        let mut request = String::new();
+        BufReader::new(&socket).read_line(&mut request).unwrap();
+        assert!(request.starts_with("POST /v1/push "));
+        socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 13\r\nConnection: close\r\n\r\n{\"sent\":true}").unwrap();
+        sender.join().unwrap().unwrap();
     }
 
     /// 执行中重发的不再执行；执行中的记录存进 `link.json`，电脑重启后重发的建任务去找回，别的回"不确定"。

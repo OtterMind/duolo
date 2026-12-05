@@ -1733,6 +1733,7 @@
   "quit.body": "Em segundo plano seu celular ainda alcança este computador e as automações seguem rodando.",
   "quit.reopenMac": "O Duolo vai para a barra de menus. Clique no ícone lá, ou abra o Duolo de novo, para trazer a janela de volta.",
   "quit.reopenTray": "O Duolo vai para a bandeja do sistema. Clique no ícone lá, ou abra o Duolo de novo, para trazer a janela de volta.",
+  "quit.trayFallback": "Se a bandeja do sistema estiver indisponível, o Duolo minimizará a janela.",
   "quit.remember": "Lembrar minha escolha",
   "quit.stopAll": "Parar agentes e sair",
   "quit.background": "Continuar em segundo plano",

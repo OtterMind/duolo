@@ -1733,6 +1733,7 @@
   "quit.body": "백그라운드에서도 휴대폰이 이 컴퓨터에 연결되고 자동화도 실행됩니다.",
   "quit.reopenMac": "Duolo는 메뉴 막대로 이동합니다. 그곳의 아이콘을 클릭하거나 Duolo를 다시 열면 창이 돌아옵니다.",
   "quit.reopenTray": "Duolo는 시스템 트레이로 이동합니다. 그곳의 아이콘을 클릭하거나 Duolo를 다시 열면 창이 돌아옵니다.",
+  "quit.trayFallback": "시스템 트레이를 사용할 수 없으면 Duolo 창이 최소화됩니다.",
   "quit.remember": "내 선택 기억하기",
   "quit.stopAll": "에이전트 중지 후 종료",
   "quit.background": "백그라운드에서 계속",

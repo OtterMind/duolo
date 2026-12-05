@@ -1733,6 +1733,7 @@
   "quit.body": "在后台时手机照样能连上这台电脑，定时任务也照常运行。",
   "quit.reopenMac": "Duolo 会收到菜单栏里。点那里的图标、或者再次打开 Duolo，就能找回窗口。",
   "quit.reopenTray": "Duolo 会收到系统托盘里。点那里的图标、或者再次打开 Duolo，就能找回窗口。",
+  "quit.trayFallback": "系统托盘不可用时，Duolo 会将窗口最小化。",
   "quit.remember": "记住我的选择",
   "quit.stopAll": "停止 Agent 并退出",
   "quit.background": "在后台继续运行",

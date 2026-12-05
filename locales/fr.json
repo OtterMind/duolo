@@ -1733,6 +1733,7 @@
   "quit.body": "En arrière-plan, votre téléphone peut toujours joindre cet ordinateur et les automatisations s'exécutent.",
   "quit.reopenMac": "Duolo passe dans la barre des menus. Cliquez sur son icône, ou rouvrez Duolo, pour retrouver la fenêtre.",
   "quit.reopenTray": "Duolo passe dans la zone de notification. Cliquez sur son icône, ou rouvrez Duolo, pour retrouver la fenêtre.",
+  "quit.trayFallback": "Si la zone de notification est indisponible, Duolo réduit sa fenêtre.",
   "quit.remember": "Retenir mon choix",
   "quit.stopAll": "Arrêter les agents et quitter",
   "quit.background": "Continuer en arrière-plan",

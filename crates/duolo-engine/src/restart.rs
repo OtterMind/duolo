@@ -12,10 +12,51 @@ use crate::{AgentStatus, Engine};
 const CONTINUE_NOTE: &str = "Duolo restarted while you were working, which cut your last step short. \
 Check how far you got (a file may be half-written or a command may not have finished), then continue the task.";
 
+/// Changes made by a single installer attempt, so an extraction failure can undo just those marks.
+#[derive(Clone, Debug, Default)]
+pub struct RestartMarks {
+    agents: Vec<RestartMark>,
+}
+
+#[derive(Clone, Debug)]
+struct RestartMark {
+    key: AgentKey,
+    was_marked: bool,
+    added_note: bool,
+}
+
+impl RestartMarks {
+    fn undo(self, state: &mut duolo_core::State) {
+        for mark in self.agents {
+            if let Some(agent) = state.task_mut(mark.key.task).and_then(|t| t.agent_mut(mark.key.agent)) {
+                agent.resume_on_start = mark.was_marked;
+                if mark.added_note && agent.resume_note.as_deref() == Some(CONTINUE_NOTE) {
+                    agent.resume_note = None;
+                }
+            }
+        }
+    }
+
+    pub fn cancel(self, engine: &mut Engine) -> Result<()> {
+        if self.agents.is_empty() {
+            return Ok(());
+        }
+        engine.update(|state| {
+            self.undo(state);
+            Ok(())
+        })
+    }
+}
+
 impl Engine {
     /// Marks the agents running in this process to be resumed when Duolo starts again; returns how many.
     /// Call it right before restarting, once nothing can fail any more: the marks are kept until that next start.
     pub fn prepare_restart(&mut self) -> Result<usize> {
+        Ok(self.stage_restart(RestartMarks::default())?.agents.len())
+    }
+
+    /// Persist resume intent before handing control to an installer that can exit the process.
+    pub fn stage_restart(&mut self, previous: RestartMarks) -> Result<RestartMarks> {
         let running: Vec<AgentKey> = self.sessions.keys().chain(self.chats.keys()).copied().collect();
         let mut marked = Vec::new();
         for key in running {
@@ -29,21 +70,24 @@ impl Engine {
             }
             marked.push((key, matches!(self.agent_status(key), AgentStatus::Running)));
         }
-        if marked.is_empty() {
-            return Ok(0);
+        if marked.is_empty() && previous.agents.is_empty() {
+            return Ok(RestartMarks::default());
         }
         self.update(|state| {
-            for (key, working) in &marked {
+            previous.undo(state);
+            let mut changes = RestartMarks::default();
+            for (key, working) in marked {
                 if let Some(agent) = state.task_mut(key.task).and_then(|t| t.agent_mut(key.agent)) {
+                    let add_note = working && agent.resume_note.is_none();
+                    changes.agents.push(RestartMark { key, was_marked: agent.resume_on_start, added_note: add_note });
                     agent.resume_on_start = true;
-                    if *working && agent.resume_note.is_none() {
+                    if add_note {
                         agent.resume_note = Some(CONTINUE_NOTE.into());
                     }
                 }
             }
-            Ok(())
-        })?;
-        Ok(marked.len())
+            Ok(changes)
+        })
     }
 
     /// When Duolo starts: resumes the agents [`Engine::prepare_restart`] marked, once. Returns the ones started.

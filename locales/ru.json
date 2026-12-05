@@ -1711,5 +1711,6 @@
   "cli.help.answerOption": "Номер варианта, с 1",
   "cli.answerQueued": "Для задачи №{id} выбрано «{option}»; Duolo передаст это агенту.",
   "notify.botPlan": "Подготовил план на одобрение: {title}",
-  "notify.botAsk": "Спрашивает: {question}"
+  "notify.botAsk": "Спрашивает: {question}",
+  "bot.panelKeys": "↑↓ переключить · 1–9 выбрать · ⌘↩ одобрить · Esc закрыть"
 }

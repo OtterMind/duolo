@@ -281,9 +281,10 @@ final class AppModel {
         }
     }
 
-    /// 点了通知：换到那台电脑，打开那个任务。
+    /// 点了通知：换到那台电脑，打开那个任务。Duolo Bot's reminders open what waits for you too.
     func openNotification(computer: String, task: Int64) {
         if let target = computers.first(where: { $0.id == computer }) { select(target) }
+        if task == overview?.bot { botIntent = BotIntent(pending: BotIntent.anyPending) }
         notificationTask = task
     }
 
@@ -430,6 +431,9 @@ final class AppModel {
         var draft = ""
         var focus = false
         var pending: String?
+
+        /// Open what waits for you: the one item straight away, the list when there are several.
+        static let anyPending = ""
     }
 
     /// 还没被对话页取走的 `BotIntent`。

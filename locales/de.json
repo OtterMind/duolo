@@ -1711,5 +1711,6 @@
   "cli.help.answerOption": "Die Nummer der Option, ab 1",
   "cli.answerQueued": "„{option}“ für Aufgabe #{id} gewählt; Duolo gibt es an den Agenten weiter.",
   "notify.botPlan": "Hat einen Plan zur Freigabe erstellt: {title}",
-  "notify.botAsk": "Fragt dich: {question}"
+  "notify.botAsk": "Fragt dich: {question}",
+  "bot.panelKeys": "↑↓ wechseln · 1–9 wählen · ⌘↩ freigeben · Esc schließen"
 }

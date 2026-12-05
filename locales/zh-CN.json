@@ -1711,5 +1711,6 @@
   "cli.help.answerOption": "选项的编号，从 1 开始",
   "cli.answerQueued": "已为任务 #{id} 选了「{option}」，Duolo 会交给 Agent。",
   "notify.botPlan": "拟了一份方案，等你确认：{title}",
-  "notify.botAsk": "在问你：{question}"
+  "notify.botAsk": "在问你：{question}",
+  "bot.panelKeys": "↑↓ 切换 · 1–9 选择 · ⌘↩ 批准 · Esc 收起"
 }

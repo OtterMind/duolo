@@ -1711,5 +1711,6 @@
   "cli.help.answerOption": "Nomor pilihan, mulai dari 1",
   "cli.answerQueued": "Memilih “{option}” untuk tugas #{id}; Duolo meneruskannya ke agen.",
   "notify.botPlan": "Menyusun rencana untuk kamu setujui: {title}",
-  "notify.botAsk": "Bertanya: {question}"
+  "notify.botAsk": "Bertanya: {question}",
+  "bot.panelKeys": "↑↓ ganti · 1–9 pilih · ⌘↩ setujui · Esc tutup"
 }

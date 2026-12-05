@@ -1711,5 +1711,6 @@
   "cli.help.answerOption": "Il numero dell’opzione, da 1",
   "cli.answerQueued": "Scelto «{option}» per l’attività #{id}; Duolo lo passa all’agente.",
   "notify.botPlan": "Ha preparato un piano da approvare: {title}",
-  "notify.botAsk": "Ti chiede: {question}"
+  "notify.botAsk": "Ti chiede: {question}",
+  "bot.panelKeys": "↑↓ cambia · 1–9 scegli · ⌘↩ approva · Esc chiudi"
 }

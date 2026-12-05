@@ -302,9 +302,10 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         Push.show(context, envelope.from, notice, title, body, t("mobile.push.channel"))
     }
 
-    /** 点了通知：换到那台电脑，打开那个任务。 */
+    /** 点了通知：换到那台电脑，打开那个任务。Duolo Bot's reminders open what waits for you too. */
     fun openNotification(computer: String, task: Long) {
         computers.firstOrNull { it.id == computer }?.let(::select)
+        if (task > 0 && task == overview?.bot) botIntent = BotIntent(pending = BotIntent.ANY_PENDING)
         if (task > 0) notificationTask = task
     }
 
@@ -430,7 +431,12 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         get() = decisions.size
 
     /** 打开 Duolo Bot 时顺带要做的：输入框里先写好的话、要不要弹出键盘、打开哪件待你确认的事（[Pending.key]）。 */
-    data class BotIntent(val draft: String = "", val focus: Boolean = false, val pending: String? = null)
+    data class BotIntent(val draft: String = "", val focus: Boolean = false, val pending: String? = null) {
+        companion object {
+            /** Open what waits for you: the one item straight away, the list when there are several. */
+            const val ANY_PENDING = ""
+        }
+    }
 
     /** 还没被对话页取走的 [BotIntent]。 */
     var botIntent by mutableStateOf<BotIntent?>(null)

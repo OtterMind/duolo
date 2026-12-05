@@ -1711,5 +1711,6 @@
   "cli.help.answerOption": "The option's number, from 1",
   "cli.answerQueued": "Picked “{option}” for task #{id}; Duolo gives it to the agent.",
   "notify.botPlan": "Drafted a plan for you to approve: {title}",
-  "notify.botAsk": "Asks you: {question}"
+  "notify.botAsk": "Asks you: {question}",
+  "bot.panelKeys": "↑↓ switch · 1–9 pick · ⌘↩ approve · Esc close"
 }

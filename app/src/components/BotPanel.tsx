@@ -7,6 +7,8 @@ import { askBot } from "../lib/botHome";
 import { closeBotPanel, showBotPanel, type BotPanelTab } from "../lib/botPanel";
 import { awaitingYou } from "../lib/format";
 import { pendingItems, type Pending } from "../lib/pending";
+import { matches } from "../lib/platform";
+import { APPROVE_PLAN } from "./PlanCard";
 import { planProgress } from "../lib/plans";
 import { AgentIcon } from "./AgentIcon";
 import { BotHome, PlanMark, type BotContext } from "./Bot";
@@ -83,6 +85,35 @@ function PendingList({
   const [picked, setPicked] = useState<string | null>(null);
   // The picked one; the first when none was picked or the picked one was handled; none after closing the open one ("").
   const open = picked === "" ? null : pending.some((p) => p.key === picked) ? picked : (pending[0]?.key ?? null);
+  // Keys, unless typing somewhere (the bot's input, a terminal): ↑↓ move, 1–9 pick an option, ⌘↩ approves the open plan, Esc closes.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.target as HTMLElement | null)?.closest?.("input, textarea, select, [contenteditable='true']")) return;
+      const at = pending.findIndex((p) => p.key === open);
+      const item = pending[at];
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        if (pending.length === 0) return;
+        e.preventDefault();
+        const step = e.key === "ArrowDown" ? 1 : -1;
+        setPicked(pending[(Math.max(at, 0) + step + pending.length) % pending.length].key);
+      } else if (e.key === "Escape") {
+        closeBotPanel();
+      } else if (matches(e, "⌘↵") && item?.kind === "plan") {
+        e.preventDefault();
+        window.dispatchEvent(new CustomEvent(APPROVE_PLAN, { detail: item.plan.id }));
+      } else if (/^[1-9]$/.test(e.key) && !e.metaKey && !e.ctrlKey && !e.altKey && item) {
+        const n = Number(e.key) - 1;
+        if (item.kind === "ask" && n < item.ask.options.length) say(item.ask.options[n]);
+        if (item.kind === "choice" && item.task.waiting && n < item.task.waiting.options.length) {
+          void api
+            .execute({ type: "answer", task: item.task.id, option: n, prompt: item.task.waiting.seq })
+            .then((r) => !r.ok && onError({ code: r.error ?? "internal" }), onError);
+        }
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [pending, open, say, onError]);
   if (pending.length === 0) {
     return (
       <div className="bot-panel-empty">
@@ -105,6 +136,7 @@ function PendingList({
           onError={onError}
         />
       ))}
+      <div className="bot-panel-keys">{t("bot.panelKeys")}</div>
     </div>
   );
 }

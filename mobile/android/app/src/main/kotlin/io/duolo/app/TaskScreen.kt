@@ -122,8 +122,9 @@ fun TaskScreen(id: Long, back: () -> Unit, openLocalhost: (LocalhostTarget) -> U
     LaunchedEffect(bot, model.botIntent) {
         val intent = model.botIntent?.takeIf { bot } ?: return@LaunchedEffect
         if (intent.draft.isNotEmpty()) draft = intent.draft
-        intent.pending?.let {
-            pendingStart = it
+        intent.pending?.let { key ->
+            val pending = model.botPending
+            pendingStart = if (key != AppModel.BotIntent.ANY_PENDING) key else pending.singleOrNull()?.key
             pendingOpen = true
         }
         if (intent.focus) {

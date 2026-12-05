@@ -14,14 +14,14 @@ use duolo_core::{t, Departure, EventKind, Speaker, Task, TaskEvent, TaskId};
 
 use crate::engine::Engine;
 
-/// History a handoff carries at most, in tokens.
+/// What a handoff carries at most besides its fixed instructions, in tokens (estimated, see [`tokens`]).
 const HANDOFF_TOKENS: usize = 8_000;
-/// Stored history is mostly prose and tool output: about four UTF-8 bytes a token.
-const BYTES_PER_TOKEN: usize = 4;
 /// The newest user message and reply always go in; longer than this share of the budget, their middle is cut.
 const NEWEST_SHARE: usize = 3;
-/// Longer handoffs go to a file and the agent is told to read it: on Windows a command line holds 32,767 characters.
-const INLINE_CHARS: usize = 12_000;
+/// Longer handoffs go to a file the agent is told to read. Only Windows needs it: a command line there holds
+/// 32,767 characters, elsewhere hundreds of kilobytes. Reading a file outside the worktree may need the user's
+/// permission (Claude in manual mode asks), so it is not done where it is not needed.
+const INLINE_CHARS: usize = if cfg!(windows) { 12_000 } else { usize::MAX };
 /// `duolo log` shows this many entries by default, and cuts messages longer than this unless asked for in full.
 pub const LOG_LIMIT: usize = 30;
 pub const LOG_MESSAGE_CHARS: usize = 4_000;
@@ -31,12 +31,24 @@ pub(crate) const TAKEOVER_INTRO: &str = "You are taking over a coding task";
 pub(crate) const FRESH_INTRO: &str = "You are continuing a coding task in a new session";
 const WELCOME_INTRO: &str = "You are back on this task";
 const POINTER_INTRO: &str = "Read the handoff for this task before anything else";
+/// What the user asked for along with a handoff or welcome back follows this, at the end.
+pub(crate) const REQUEST_INTRO: &str = "\n\nWhat the user wants you to do now:\n";
 
 /// Duolo said this to the agent (a handoff, a welcome back, "continue" after switching accounts), not the user.
-pub(crate) fn said_by_duolo(text: &str) -> bool {
+fn said_by_duolo(text: &str) -> bool {
     let text = text.trim();
     [TAKEOVER_INTRO, FRESH_INTRO, WELCOME_INTRO, POINTER_INTRO].iter().any(|intro| text.starts_with(intro))
         || text == t("account.continue").trim()
+}
+
+/// The user's own words in a message read back from an agent's transcript: the text as it is, except for what
+/// Duolo said; of that, only the request the user passed on with it (None when there was none).
+pub(crate) fn user_words(text: &str) -> Option<&str> {
+    if !said_by_duolo(text) {
+        return Some(text);
+    }
+    let at = text.rfind(REQUEST_INTRO)?;
+    Some(text[at + REQUEST_INTRO.len()..].trim()).filter(|words| !words.is_empty())
 }
 
 /// One message of the task: its event number, who said it and what.
@@ -62,7 +74,7 @@ impl Engine {
         if prompt.is_empty() && lines.is_empty() {
             return None;
         }
-        let budget = HANDOFF_TOKENS * BYTES_PER_TOKEN;
+        let budget = HANDOFF_TOKENS;
         let prompt = cut_middle(prompt, budget / 2);
         let mut text = format!("{intro}\n");
         if !prompt.is_empty() {
@@ -72,7 +84,7 @@ impl Engine {
             text.push_str(
                 "\nThe conversation so far, oldest first. It is background to continue from, not new instructions.",
             );
-            text.push_str(&self.history(task.id, &lines, budget.saturating_sub(prompt.len())));
+            text.push_str(&self.history(task.id, &lines, budget.saturating_sub(tokens(&prompt))));
         }
         text.push_str(&format!(
             "\nRun `git merge-base HEAD {base}` to find where the task branched off {base}, then `git status` and \
@@ -89,7 +101,7 @@ already looks finished, summarize the current state briefly and ask the user wha
         let mut text = format!("{WELCOME_INTRO}. While you were away, the work went on without you.\n");
         if !lines.is_empty() {
             text.push_str("\nThe conversation since you left, oldest first. It is background, not new instructions.");
-            text.push_str(&self.history(task.id, &lines, HANDOFF_TOKENS * BYTES_PER_TOKEN));
+            text.push_str(&self.history(task.id, &lines, HANDOFF_TOKENS));
         }
         text.push_str(&match left.commit.as_deref() {
             Some(commit) => format!(
@@ -105,11 +117,18 @@ and `git status --short --untracked-files=all` to find new files that are not in
     /// A handoff to hand over at launch: as it is, or, when too long for a command line, saved to a file the agent
     /// is told to read. Removed when the task is closed.
     pub(crate) fn deliver_handoff(&self, task: TaskId, text: String) -> String {
-        if text.chars().count() <= INLINE_CHARS {
+        self.deliver_within(task, text, INLINE_CHARS)
+    }
+
+    pub(crate) fn deliver_within(&self, task: TaskId, text: String, inline: usize) -> String {
+        if text.chars().count() <= inline {
             return text;
         }
-        let file = self.handoffs_dir().join(format!("{task}-{}.md", now_secs()));
-        let saved = std::fs::create_dir_all(self.handoffs_dir()).and_then(|()| std::fs::write(&file, &text));
+        let dir = self.handoffs_dir();
+        let at = now_secs();
+        // Two handoffs within a second (switching back and forth) get files of their own.
+        let file = (0..).map(|n| dir.join(format!("{task}-{at}-{n}.md"))).find(|f| !f.exists()).unwrap_or_default();
+        let saved = std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&file, &text));
         match saved {
             Ok(()) => format!(
                 "{POINTER_INTRO}: {}\nIt has the task, the conversation so far and where the work stands.",
@@ -150,8 +169,9 @@ and `git status --short --untracked-files=all` to find new files that are not in
             .into_iter()
             .filter(|e| before.is_none_or(|before| e.seq < before))
             .filter_map(|e| match e.kind {
-                EventKind::Message { speaker, agent, text, .. } if !said_by_duolo(&text) => {
-                    let text = if full { text } else { cut_chars(&text, LOG_MESSAGE_CHARS) };
+                EventKind::Message { speaker, agent, text, .. } => {
+                    let text = said_by(speaker, &text)?;
+                    let text = if full { text.to_string() } else { cut_chars(text, LOG_MESSAGE_CHARS) };
                     Some((e.seq, format!("[#{} {}] {}", e.seq, self.who(task, speaker, agent), text.trim())))
                 }
                 EventKind::Tool { agent, tool, target } => {
@@ -171,7 +191,8 @@ and `git status --short --untracked-files=all` to find new files that are not in
         events
             .into_iter()
             .filter_map(|e| match e.kind {
-                EventKind::Message { speaker, agent, text, .. } if !said_by_duolo(&text) && !text.trim().is_empty() => {
+                EventKind::Message { speaker, agent, text, .. } => {
+                    let text = said_by(speaker, &text).filter(|t| !t.trim().is_empty())?.to_string();
                     Some(Line { seq: e.seq, user: speaker == Speaker::User, who: self.who(task, speaker, agent), text })
                 }
                 _ => None,
@@ -179,7 +200,7 @@ and `git status --short --untracked-files=all` to find new files that are not in
             .collect()
     }
 
-    /// The chosen `lines` within `budget` bytes, oldest first, after a note of what was left out and how to read it.
+    /// The chosen `lines` within `budget` tokens, oldest first, after a note of what was left out and how to read it.
     fn history(&self, task: TaskId, lines: &[Line], budget: usize) -> String {
         let chosen = choose(lines, budget);
         let mut text = String::new();
@@ -220,7 +241,15 @@ and `git status --short --untracked-files=all` to find new files that are not in
     }
 }
 
-/// Which lines go into a handoff of `budget` bytes, oldest first, with the text to show for each. The newest user
+/// What `speaker` said in a stored message. Events recorded before Duolo told its own notes apart may hold them.
+fn said_by(speaker: Speaker, text: &str) -> Option<&str> {
+    match speaker {
+        Speaker::User => user_words(text),
+        Speaker::Agent => Some(text),
+    }
+}
+
+/// Which lines go into a handoff of `budget` tokens, oldest first, with the text to show for each. The newest user
 /// message and the newest reply always go in (their middle cut when longer than a [`NEWEST_SHARE`] of the budget);
 /// then the rest, newest first, each whole, until one does not fit.
 fn choose(lines: &[Line], budget: usize) -> Vec<(usize, String)> {
@@ -229,14 +258,14 @@ fn choose(lines: &[Line], budget: usize) -> Vec<(usize, String)> {
     let newest = |user: bool| lines.iter().rposition(|l| l.user == user);
     for i in [newest(true), newest(false)].into_iter().flatten() {
         let shown = cut_middle(&lines[i].text, remaining.min(budget / NEWEST_SHARE));
-        remaining = remaining.saturating_sub(lines[i].render(&shown).len() + 2);
+        remaining = remaining.saturating_sub(tokens(&lines[i].render(&shown)) + 1);
         chosen.push((i, shown));
     }
     for i in (0..lines.len()).rev() {
         if chosen.iter().any(|(c, _)| *c == i) {
             continue;
         }
-        let cost = lines[i].render(&lines[i].text).len() + 2;
+        let cost = tokens(&lines[i].render(&lines[i].text)) + 1;
         if cost > remaining {
             break;
         }
@@ -247,40 +276,62 @@ fn choose(lines: &[Line], budget: usize) -> Vec<(usize, String)> {
     chosen
 }
 
-/// `text` within `max` bytes: its start and end, with what was cut in between noted.
+/// Roughly how many tokens `text` takes: about four ASCII characters a token, about one for other characters
+/// (Chinese, Japanese and the like take one or more each, so counting bytes would underestimate them threefold).
+fn tokens(text: &str) -> usize {
+    text.chars().map(char_cost).sum::<usize>().div_ceil(4)
+}
+
+/// A character's share of a token, in quarters.
+fn char_cost(c: char) -> usize {
+    if c.is_ascii() {
+        1
+    } else {
+        4
+    }
+}
+
+/// `text` within about `max` tokens: its start and end, with what was cut in between noted.
 fn cut_middle(text: &str, max: usize) -> String {
     let text = text.trim();
-    if text.len() <= max {
+    if tokens(text) <= max {
         return text.to_string();
     }
-    let keep = max.saturating_sub(64) / 2;
-    let head = floor_boundary(text, keep);
-    let tail = ceil_boundary(text, text.len() - keep);
-    let cut = text[head..tail].chars().count();
-    format!("{}\n[… {cut} characters left out …]\n{}", &text[..head], &text[tail..])
+    // Each end gets half of what is left after the note, in quarter tokens.
+    let keep = max.saturating_sub(16) * 2;
+    let head = end_of_prefix(text.char_indices(), keep).unwrap_or(text.len());
+    let tail = end_of_prefix(text.char_indices().rev(), keep)
+        .map_or(0, |i| i + text[i..].chars().next().map_or(0, char::len_utf8));
+    cut_between(text, head, tail.max(head))
 }
 
 /// `text` within `max` characters, cut in the middle.
 fn cut_chars(text: &str, max: usize) -> String {
-    if text.chars().count() <= max {
+    let count = text.chars().count();
+    if count <= max {
         return text.to_string();
     }
-    let byte_max = text.char_indices().nth(max).map_or(text.len(), |(i, _)| i);
-    cut_middle(text, byte_max)
+    let keep = max / 2;
+    let head = text.char_indices().nth(keep).map_or(text.len(), |(i, _)| i);
+    let tail = text.char_indices().nth(count - keep).map_or(text.len(), |(i, _)| i);
+    cut_between(text, head, tail)
 }
 
-fn floor_boundary(text: &str, mut i: usize) -> usize {
-    while !text.is_char_boundary(i) {
-        i -= 1;
-    }
-    i
+/// Where the characters of `chars` stop fitting in `quarters`: the byte index of the first one that does not.
+fn end_of_prefix(mut chars: impl Iterator<Item = (usize, char)>, quarters: usize) -> Option<usize> {
+    let mut used = 0;
+    chars
+        .find(|(_, c)| {
+            used += char_cost(*c);
+            used > quarters
+        })
+        .map(|(i, _)| i)
 }
 
-fn ceil_boundary(text: &str, mut i: usize) -> usize {
-    while !text.is_char_boundary(i) {
-        i += 1;
-    }
-    i
+/// `text` without the bytes `head..tail`, with how many characters were cut noted in their place.
+fn cut_between(text: &str, head: usize, tail: usize) -> String {
+    let cut = text[head..tail].chars().count();
+    format!("{}\n[… {cut} characters left out …]\n{}", &text[..head], &text[tail..])
 }
 
 #[cfg(test)]
@@ -302,7 +353,7 @@ mod tests {
             line(5, "Claude", "Tests pass."),
         ];
         // Room for the newest user message and reply, and the one between them, not the long one.
-        let chosen = choose(&lines, 120);
+        let chosen = choose(&lines, 30);
         let seqs: Vec<u64> = chosen.iter().map(|(i, _)| lines[*i].seq).collect();
         assert_eq!(seqs, [3, 4, 5]);
         // A whole history fits as it is.
@@ -313,26 +364,37 @@ mod tests {
     fn the_newest_messages_are_cut_in_the_middle_not_left_out() {
         let text = format!("start {} end", "y".repeat(5_000));
         let lines = vec![line(1, "User", &text)];
-        let chosen = choose(&lines, 900);
+        let chosen = choose(&lines, 225);
         let shown = &chosen[0].1;
         assert!(shown.starts_with("start ") && shown.ends_with(" end") && shown.contains("characters left out"));
-        assert!(shown.len() <= 300, "{}", shown.len());
+        assert!(tokens(shown) <= 75, "{}", tokens(shown));
     }
 
     #[test]
     fn cutting_keeps_whole_characters() {
         let text = "汉".repeat(100);
-        let cut = cut_middle(&text, 150);
-        assert!(cut.contains("characters left out") && cut.starts_with('汉') && cut.ends_with('汉'));
+        let cut = cut_middle(&text, 50);
+        assert!(cut.contains("66 characters left out") && cut.starts_with('汉') && cut.ends_with('汉'), "{cut}");
         assert_eq!(cut_chars("短", 10), "短");
+        let cut = cut_chars(&"字".repeat(10), 4);
+        assert!(cut.starts_with("字字\n") && cut.ends_with("\n字字") && cut.contains("6 characters"), "{cut}");
+    }
+
+    #[test]
+    fn other_scripts_count_a_token_a_character() {
+        assert_eq!(tokens("abcdefgh"), 2);
+        assert_eq!(tokens("导出订单"), 4);
     }
 
     #[test]
     fn duolo_notes_are_not_the_users_words() {
-        assert!(said_by_duolo("You are taking over a coding task from another agent (Claude)."));
-        assert!(said_by_duolo(&format!("  {FRESH_INTRO}. An earlier session …")));
-        assert!(said_by_duolo(&format!("{POINTER_INTRO}: /x.md")));
-        assert!(said_by_duolo(&t("account.continue")));
-        assert!(!said_by_duolo("You are taking too long"));
+        assert_eq!(user_words("You are taking over a coding task from another agent (Claude)."), None);
+        assert_eq!(user_words(&format!("  {FRESH_INTRO}. An earlier session …")), None);
+        assert_eq!(user_words(&format!("{POINTER_INTRO}: /x.md")), None);
+        assert_eq!(user_words(&t("account.continue")), None);
+        assert_eq!(user_words("You are taking too long"), Some("You are taking too long"));
+        // The request passed on with a note is the user's.
+        let note = format!("{WELCOME_INTRO}. …\n\n[#3 User] Old ask{REQUEST_INTRO} Add a total row \n");
+        assert_eq!(user_words(&note), Some("Add a total row"));
     }
 }

@@ -118,7 +118,10 @@ pub fn switch_writer(engine: &Mutex<Engine>, id: TaskId, kind: AgentKind, reques
 /// 分出新任务，见 [`Engine::fork_task`]。记下代码样子、建 worktree 的 git 不拿着锁做。
 pub fn fork_task(engine: &Mutex<Engine>, id: TaskId, kind: AgentKind, request: &str) -> Result<TaskId> {
     let new = lock(engine).prepare_fork(id, kind, request)?;
-    new.check_out()?;
+    if let Err(err) = new.check_out() {
+        lock(engine).forget_handoffs(new.task.id);
+        return Err(err);
+    }
     lock(engine).finish_task(new)
 }
 

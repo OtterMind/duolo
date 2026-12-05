@@ -276,10 +276,9 @@ impl Engine {
     /// Keep the user's words in conversation history and attach the effective input for auditing.
     pub(crate) fn record(&mut self, task: TaskId, mut kind: EventKind) -> Option<u64> {
         if let EventKind::Message { speaker: Speaker::User, agent, text, transform } = &mut kind {
-            // Read back from the agent's transcript, what Duolo told it (a handoff, "continue") is not the user's.
-            if crate::handoff::said_by_duolo(text) {
-                return None;
-            }
+            // Read back from the agent's transcript, what Duolo told it (a handoff, "continue") is not the user's;
+            // a request the user passed on with it is.
+            *text = crate::handoff::user_words(text)?.to_string();
             if let Some(queue) = self.live.rewrites.get_mut(&AgentKey { task, agent: *agent }) {
                 if let Some(i) = queue.iter().position(|(_, t)| t.sent == *text) {
                     if let Some((original, audit)) = queue.remove(i) {

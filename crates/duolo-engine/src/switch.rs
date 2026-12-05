@@ -23,7 +23,7 @@ use duolo_core::text::{derive_title, now_secs, slug};
 use duolo_core::{AgentKey, AgentKind, AgentRole, AgentSpec, Departure, EventKind, Task, TaskId, UserError};
 
 use crate::engine::{Engine, NewTask};
-use crate::handoff::{FRESH_INTRO, TAKEOVER_INTRO};
+use crate::handoff::{FRESH_INTRO, REQUEST_INTRO, TAKEOVER_INTRO};
 /// 换下来多久以内换回来，接回它原来的会话（再久的话它记得的东西多半已经过时了）。
 const REVIVE_WITHIN_SECS: u64 = 24 * 3600;
 /// 记下离开时代码样子的提交说明。
@@ -309,7 +309,7 @@ fn with_request(text: Option<String>, request: &str) -> Option<String> {
     let request = request.trim();
     match (text, request.is_empty()) {
         (text, true) => text,
-        (Some(text), false) => Some(format!("{text}\n\nWhat the user wants you to do now:\n{request}")),
+        (Some(text), false) => Some(format!("{text}{REQUEST_INTRO}{request}")),
         (None, false) => Some(request.to_string()),
     }
 }
@@ -629,11 +629,13 @@ mod tests {
         assert!(text.contains(&format!("duolo log {id} --before ")), "{text}");
         assert!(text.len() <= 8_000 * 4 + 2_000, "{}", text.len());
 
-        let pointer = engine.deliver_handoff(id, text.clone());
+        let pointer = engine.deliver_within(id, text.clone(), 12_000);
         let file = pointer.lines().next().unwrap().rsplit(": ").next().unwrap().to_string();
         assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
-        assert!(crate::handoff::said_by_duolo(&pointer), "not recorded as the user's words");
-        assert_eq!(engine.deliver_handoff(id, "short".into()), "short");
+        assert_eq!(crate::handoff::user_words(&pointer), None, "not recorded as the user's words");
+        let again = engine.deliver_within(id, text.clone(), 12_000);
+        assert_ne!(again, pointer, "a file of its own");
+        assert_eq!(engine.deliver_within(id, "short".into(), 12_000), "short");
 
         let (lines, older) = engine.log(id, None, 5, false).unwrap();
         assert_eq!(lines.len(), 5);
@@ -655,5 +657,10 @@ mod tests {
         assert!(engine.record(id, user(&format!("{TAKEOVER_INTRO} from another agent (Codex).\n…"))).is_none());
         assert!(engine.record(id, user(&duolo_core::t("account.continue"))).is_none());
         assert!(engine.record(id, user("Add a total row")).is_some());
+        // A request passed on with a handoff is the user's.
+        let handoff = with_request(Some(format!("{TAKEOVER_INTRO} …")), "Use cursor paging").unwrap();
+        engine.record(id, user(&handoff)).unwrap();
+        let last = engine.events_since(id, 0).unwrap().pop().unwrap();
+        assert!(matches!(last.kind, EventKind::Message { text, .. } if text == "Use cursor paging"));
     }
 }

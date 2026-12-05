@@ -40,3 +40,31 @@ public struct PlanProgress: Sendable {
         group = plan.status == "discarded" || finished ? .done : .active
     }
 }
+
+/// One thing waiting for you in Duolo Bot (the entry above its input): a plan to approve, a task the bot dispatched that
+/// waits for your choice, or a review of such a task waiting for your decision. The same rule as the computer's
+/// (mobile/contract/behavior.json, `pending`).
+public enum Pending: Identifiable, Sendable {
+    case plan(PlanOverview)
+    case choice(TaskOverview)
+    case review(TaskOverview)
+
+    public var id: String {
+        switch self {
+        case .plan(let plan): "plan-\(plan.id)"
+        case .choice(let task): "choice-\(task.id)"
+        case .review(let task): "review-\(task.id)"
+        }
+    }
+
+    /// What waits for you, oldest first: plans, then tasks waiting for a choice, then reviews waiting for a decision.
+    public static func items(plans: [PlanOverview], tasks: [TaskOverview]) -> [Pending] {
+        let created = Set(plans.flatMap { $0.items.compactMap(\.created) })
+        let mine = tasks.filter { created.contains($0.id) }
+        let proposed = plans.filter { $0.status == "proposed" && !$0.direct }.sorted { $0.createdAt < $1.createdAt }
+        let deciding = mine.filter { task in
+            task.prompt == nil && (task.review?.findings.contains(where: \.awaitsYou) ?? false)
+        }
+        return proposed.map(Pending.plan) + mine.filter { $0.prompt != nil }.map(Pending.choice) + deciding.map(Pending.review)
+    }
+}

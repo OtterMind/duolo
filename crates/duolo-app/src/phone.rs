@@ -8,9 +8,10 @@ use std::time::{Duration, Instant};
 
 use duolo_core::text::truncate_chars;
 use duolo_core::wire::{
-    AgentOption, AutomationOverview, AutomationRunOverview, DiffOverview, FindingOverview, Notice, Overview,
-    PlanActionOverview, PlanAutomationOverview, PlanItemOverview, PlanOverview, ProjectOverview, PromptOverview,
-    ReviewOverview, TaskOverview, TaskState, VoiceOverview,
+    AgentOption, AutomationOverview, AutomationRunOverview, BotEntryOverview, BotGroupOverview, BotHomeOverview,
+    BotWakeOverview, DiffOverview, FindingOverview, Notice, Overview, PlanActionOverview, PlanAutomationOverview,
+    PlanItemOverview, PlanOverview, ProjectOverview, PromptOverview, ReviewOverview, TaskOverview, TaskState,
+    VoiceOverview,
 };
 use duolo_core::{AgentKind, AgentRole, Command, CommandResult, RunOutcome, RunTrigger, TaskEvent, TaskId};
 use duolo_engine::Engine;
@@ -315,6 +316,7 @@ impl AppHost {
                             })
                             .collect(),
                         direct: p.direct,
+                        auto: p.auto,
                         agreement: p.agreement.clone(),
                         conflicts: p.conflicts.clone(),
                         status: serde_json::to_value(p.status)
@@ -327,6 +329,7 @@ impl AppHost {
             dispatch_disabled: !engine.dispatch_enabled(),
             automations_disabled: false,
             automations: Self::automations_overview(engine),
+            bot_home: (engine.dispatch_enabled() && snapshot.bot.is_some()).then(|| bot_home_overview(engine)),
             theme: crate::phone_theme::current(),
             // Reviews are Duolo's own and always there; kept for phones that read it.
             reviews_disabled: false,
@@ -415,6 +418,35 @@ impl duolo_link::Host for AppHost {
 /// 这个开关不多给权限，只是省得在手机上看不了开发服务器）。
 pub fn localhost_enabled(settings: &duolo_core::Settings) -> bool {
     settings.phone_localhost()
+}
+
+/// The bot's home for the phone's + (see [`BotHomeOverview`]): the desktop's content, already translated.
+fn bot_home_overview(engine: &Engine) -> BotHomeOverview {
+    let home = engine.bot_home();
+    BotHomeOverview {
+        groups: home
+            .groups
+            .into_iter()
+            .map(|g| BotGroupOverview {
+                id: g.id,
+                title: g.title,
+                entries: g
+                    .entries
+                    .into_iter()
+                    .map(|e| BotEntryOverview {
+                        id: e.id,
+                        icon: e.icon,
+                        title: e.title,
+                        body: e.body,
+                        say: e.say,
+                        send: e.send,
+                    })
+                    .collect(),
+            })
+            .collect(),
+        quick: home.quick,
+        wakes: home.wakes.into_iter().map(|w| BotWakeOverview { id: w.id, message: w.message, when: w.when }).collect(),
+    }
 }
 
 #[cfg(test)]

@@ -62,6 +62,10 @@ extension JSONValue {
                 let review = o.tasks[1].review!
                 #expect(review.round == 2 && review.reviewer == "codex" && review.reason == "touches payments")
                 #expect(review.findings.map(\.awaitsYou) == [false, true, false] && review.findings[0].location == "src/order.rs:42")
+                #expect(o.plans[1].auto && o.plans[1].status == "approved" && !o.plans[0].auto)
+                let home = o.botHome!
+                #expect(home.groups[0].entries.map(\.id) == ["progress", "split"] && home.groups[0].entries[0].send && !home.groups[0].entries[1].send)
+                #expect(home.quick == ["progress"] && home.wakes[0].id == 4 && home.wakes[0].when == "when #15 stops")
             case .overview(let o):
                 kinds.append("overview")
                 #expect(o.dispatchDisabled && o.reviewsDisabled && o.automationsDisabled)
@@ -248,6 +252,46 @@ extension JSONValue {
             #expect(Int64(p.total) == out["total"].int, "\(name)")
             #expect(.bool(p.finished) == out["finished"], "\(name)")
             #expect(p.group.rawValue == out["group"].string, "\(name)")
+        }
+    }
+
+    @Test func pending() throws {
+        let agent: JSONValue = .object(["kind": .string("claude"), "name": .string("Claude")])
+        for c in contract["pending"]["cases"].array {
+            let plans = try c["plans"].array.map { plan -> PlanOverview in
+                guard case .object(var o) = plan else { throw CocoaError(.coderInvalidValue) }
+                o["items"] = .array(o["items"]?.array.map { item in
+                    guard case .object(var i) = item else { return item }
+                    i["title"] = .string("Part")
+                    i["writer"] = agent
+                    i["reviewer"] = agent
+                    return .object(i)
+                } ?? [])
+                return try JSONValue.object(o).decoded(PlanOverview.self)
+            }
+            let tasks = try c["tasks"].array.map { t -> TaskOverview in
+                guard case .object(var o) = t else { throw CocoaError(.coderInvalidValue) }
+                o["status"] = .string("idle")
+                o["state"] = .string("written")
+                if o["prompt"] == .bool(true) {
+                    o["prompt"] = .object(["seq": .int(1), "question": .string("Keep it?"), "detail": .string(""), "options": .array([.string("Yes")])])
+                } else {
+                    o["prompt"] = nil
+                }
+                if let findings = o["findings"] {
+                    let list: [JSONValue] = findings.array.enumerated().map { n, f in
+                        guard case .object(var x) = f else { return f }
+                        x["id"] = .int(Int64(n + 1))
+                        x["severity"] = .string("critical")
+                        x["text"] = .string("x")
+                        return .object(x)
+                    }
+                    o["review"] = .object(["finishedAt": .int(1), "ok": .bool(true), "verdict": .string("issues"), "issues": .int(1), "summary": .string(""), "findings": .array(list)])
+                    o["findings"] = nil
+                }
+                return try task(.object(o))
+            }
+            #expect(Pending.items(plans: plans, tasks: tasks).map(\.id) == c["out"].array.map(\.string), "\(c["name"].string)")
         }
     }
 

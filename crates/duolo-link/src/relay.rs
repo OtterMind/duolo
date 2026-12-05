@@ -260,7 +260,7 @@ fn on_phone_message(link: &Link, phone: &str, message: PhoneMessage) {
                 link.refresh_overview();
             }
             if let Some(overview) = link.current_overview(rev) {
-                link.send_to(phone, DesktopMessage::Overview(overview));
+                link.send_to(phone, DesktopMessage::Overview(Box::new(overview)));
             }
         }
         PhoneMessage::Fetch { task, after } => {

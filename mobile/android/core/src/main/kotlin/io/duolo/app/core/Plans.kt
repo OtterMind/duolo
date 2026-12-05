@@ -33,3 +33,35 @@ data class PlanProgress(val rows: List<Row>, val done: Int, val total: Int, val 
         }
     }
 }
+
+/**
+ * One thing waiting for you in Duolo Bot (the entry above its input): a plan to approve, a task the bot dispatched that
+ * waits for your choice, or a review of such a task waiting for your decision. The same rule as the computer's
+ * (mobile/contract/behavior.json, `pending`).
+ */
+sealed interface Pending {
+    val key: String
+
+    data class Plan(val plan: PlanOverview) : Pending {
+        override val key get() = "plan-${plan.id}"
+    }
+
+    data class Choice(val task: TaskOverview) : Pending {
+        override val key get() = "choice-${task.id}"
+    }
+
+    data class Review(val task: TaskOverview) : Pending {
+        override val key get() = "review-${task.id}"
+    }
+
+    companion object {
+        /** What waits for you, oldest first: plans, then tasks waiting for a choice, then reviews waiting for a decision. */
+        fun of(plans: List<PlanOverview>, tasks: List<TaskOverview>): List<Pending> {
+            val created = plans.flatMap { p -> p.items.mapNotNull { it.created } }.toSet()
+            val mine = tasks.filter { it.id in created }
+            val proposed = plans.filter { it.status == "proposed" && !it.direct }.sortedBy { it.createdAt }
+            val deciding = mine.filter { t -> t.prompt == null && t.review?.findings?.any { it.awaitsYou } == true }
+            return proposed.map(::Plan) + mine.filter { it.prompt != null }.map(::Choice) + deciding.map(::Review)
+        }
+    }
+}

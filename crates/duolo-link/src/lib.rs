@@ -232,7 +232,7 @@ impl Link {
                 self.send_to(&phone, desk::events_page(*task, list.clone(), latest));
             }
             if let Some(overview) = &changed {
-                self.send_to(&phone, DesktopMessage::Overview(overview.clone()));
+                self.send_to(&phone, DesktopMessage::Overview(Box::new(overview.clone())));
             }
         }
     }

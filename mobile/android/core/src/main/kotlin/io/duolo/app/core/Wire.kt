@@ -98,6 +98,8 @@ data class PlanOverview(
     val actions: List<PlanActionOverview> = emptyList(),
     /** Actions Duolo Bot ran on its own under the settings, not a plan waiting for approval. */
     val direct: Boolean = false,
+    /** Started without approval because the autonomy setting allowed it. */
+    val auto: Boolean = false,
     val agreement: String? = null,
     val conflicts: List<String> = emptyList(),
     val status: String = "proposed",
@@ -243,7 +245,34 @@ data class Overview(
     val reviewsDisabled: Boolean = false,
     val automationsDisabled: Boolean = false,
     val dispatchDisabled: Boolean = false,
+    /** What the bot can do and its follow-ups, for the + by its input; null from computers that don't send it. */
+    val botHome: BotHomeOverview? = null,
 )
+
+/** The bot's home (crates/duolo-core/src/wire.rs `BotHomeOverview`): capabilities by group, shortcuts, follow-ups. */
+@Serializable
+data class BotHomeOverview(
+    val groups: List<BotGroupOverview> = emptyList(),
+    val quick: List<String> = emptyList(),
+    val wakes: List<BotWakeOverview> = emptyList(),
+)
+
+@Serializable
+data class BotGroupOverview(val id: String = "", val title: String = "", val entries: List<BotEntryOverview> = emptyList())
+
+/** Picking it fills the input with [say], or sends it when [send]. */
+@Serializable
+data class BotEntryOverview(
+    val id: String = "",
+    val icon: String = "",
+    val title: String = "",
+    val body: String = "",
+    val say: String = "",
+    val send: Boolean = false,
+)
+
+@Serializable
+data class BotWakeOverview(val id: Long, val message: String = "", val `when`: String = "")
 
 /**
  * The computer's theme as phone colors (docs/plugin-p0.md 五.6): name → `#rrggbb`, one set per appearance.
@@ -400,13 +429,19 @@ sealed interface Command {
     @SerialName("open_bot")
     data object OpenBot : Command
 
+    /** [items]: only the ticked items (from 1: tasks, automations, actions); null means all. */
     @Serializable
     @SerialName("approve_plan")
-    data class ApprovePlan(val plan: Long) : Command
+    data class ApprovePlan(val plan: Long, @EncodeDefault(EncodeDefault.Mode.NEVER) val items: List<Int>? = null) : Command
 
     @Serializable
     @SerialName("discard_plan")
     data class DiscardPlan(val plan: Long) : Command
+
+    /** Cancel a wake-up the bot set for itself. */
+    @Serializable
+    @SerialName("cancel_wake")
+    data class CancelWake(val wake: Long) : Command
 
     /** 写代码的 Agent 不改的那条：`accepted` 同意不改，`must_fix` 还是要改。 */
     @Serializable

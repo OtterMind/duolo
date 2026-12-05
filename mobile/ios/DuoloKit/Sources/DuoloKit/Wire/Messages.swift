@@ -15,9 +15,11 @@ public enum Command: Codable, Hashable, Sendable {
     case closeTask(task: Int64)
     /// 打开调度：电脑上还没有 bot 时新建，结果里带 bot 的任务。
     case openBot
-    /// 批准、取消调度 bot 的方案。
-    case approvePlan(plan: Int64)
+    /// 批准、取消调度 bot 的方案。`items`: only the ticked items (from 1: tasks, automations, actions); nil means all.
+    case approvePlan(plan: Int64, items: [Int]? = nil)
     case discardPlan(plan: Int64)
+    /// Cancel a wake-up the bot set for itself.
+    case cancelWake(wake: Int64)
     /// 写代码的 Agent 不改的那条：`accepted` 同意不改，`must_fix` 还是要改。
     case decideFinding(task: Int64, item: Int, decision: String)
     /// 暂停、恢复、立即运行定时任务。
@@ -34,7 +36,7 @@ public enum Command: Codable, Hashable, Sendable {
 
     public var task: Int64? {
         switch self {
-        case .createTask, .openBot, .approvePlan, .discardPlan, .setAutomationEnabled, .runAutomation: nil
+        case .createTask, .openBot, .approvePlan, .discardPlan, .cancelWake, .setAutomationEnabled, .runAutomation: nil
         case .sendMessage(let task, _), .answer(let task, _, _), .pressKeys(let task, _, _), .interrupt(let task), .startReview(let task),
             .closeTask(let task), .decideFinding(let task, _, _):
             task
@@ -43,7 +45,7 @@ public enum Command: Codable, Hashable, Sendable {
 
     private enum Keys: String, CodingKey {
         case type, project, prompt, repo, base, branch, writer, reviewer, task, text, option, keys, screen, plan, item, decision
-        case automation, enabled
+        case automation, enabled, items, wake
     }
 
     public init(from decoder: Decoder) throws {
@@ -64,8 +66,10 @@ public enum Command: Codable, Hashable, Sendable {
         case "start_review": self = .startReview(task: try task())
         case "close_task": self = .closeTask(task: try task())
         case "open_bot": self = .openBot
-        case "approve_plan": self = .approvePlan(plan: try c.decode(Int64.self, forKey: .plan))
+        case "approve_plan":
+            self = .approvePlan(plan: try c.decode(Int64.self, forKey: .plan), items: try c.decodeIfPresent([Int].self, forKey: .items))
         case "discard_plan": self = .discardPlan(plan: try c.decode(Int64.self, forKey: .plan))
+        case "cancel_wake": self = .cancelWake(wake: try c.decode(Int64.self, forKey: .wake))
         case "set_automation_enabled":
             self = .setAutomationEnabled(automation: try c.decode(Int64.self, forKey: .automation), enabled: try c.decode(Bool.self, forKey: .enabled))
         case "run_automation": self = .runAutomation(automation: try c.decode(Int64.self, forKey: .automation))
@@ -115,12 +119,16 @@ public enum Command: Codable, Hashable, Sendable {
             try c.encode(task, forKey: .task)
         case .openBot:
             try c.encode("open_bot", forKey: .type)
-        case .approvePlan(let plan):
+        case .approvePlan(let plan, let items):
             try c.encode("approve_plan", forKey: .type)
             try c.encode(plan, forKey: .plan)
+            try c.encodeIfPresent(items, forKey: .items)
         case .discardPlan(let plan):
             try c.encode("discard_plan", forKey: .type)
             try c.encode(plan, forKey: .plan)
+        case .cancelWake(let wake):
+            try c.encode("cancel_wake", forKey: .type)
+            try c.encode(wake, forKey: .wake)
         case .decideFinding(let task, let item, let decision):
             try c.encode("decide_finding", forKey: .type)
             try c.encode(task, forKey: .task)

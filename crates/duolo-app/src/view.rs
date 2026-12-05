@@ -161,6 +161,8 @@ pub struct PlanView {
     pub actions: Vec<PlanActionView>,
     /// Actions the bot ran on its own under the settings, not a plan waiting for approval.
     pub direct: bool,
+    /// Started without approval because the autonomy setting allowed it.
+    pub auto: bool,
     pub agreement: Option<String>,
     pub conflicts: Vec<String>,
     /// `proposed`（等你批准）、`approved`、`discarded`。
@@ -849,6 +851,7 @@ fn plan_view(engine: &Engine, state: &State, plan: &duolo_core::Plan) -> PlanVie
         automations: plan.automations.iter().map(|a| plan_automation_view(state, a)).collect(),
         actions: plan.actions.iter().map(|a| plan_action_view(engine, state, a)).collect(),
         direct: plan.direct,
+        auto: plan.auto,
         agreement: plan.agreement.clone(),
         conflicts: plan.conflicts.clone(),
         status: plan.status,

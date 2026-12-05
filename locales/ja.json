@@ -1706,5 +1706,8 @@
   "mobile.done": "完了",
   "bot.askTitle": "Duolo Bot からの質問",
   "bot.askSub": "Duolo Bot からの質問 · 1 つ選ぶ",
-  "bot.askHint": "チャットで自分の言葉で答えることもできます。"
+  "bot.askHint": "チャットで自分の言葉で答えることもできます。",
+  "cli.help.answer": "タスクのエージェントが待っている選択にユーザーの代わりに答える",
+  "cli.help.answerOption": "選択肢の番号（1 から）",
+  "cli.answerQueued": "タスク #{id} で「{option}」を選びました。Duolo がエージェントに渡します。"
 }

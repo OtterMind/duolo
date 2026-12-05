@@ -1706,5 +1706,8 @@
   "mobile.done": "Xong",
   "bot.askTitle": "Duolo Bot hỏi bạn",
   "bot.askSub": "Duolo Bot hỏi · chọn một",
-  "bot.askHint": "Hoặc trả lời trong cuộc trò chuyện bằng lời của bạn."
+  "bot.askHint": "Hoặc trả lời trong cuộc trò chuyện bằng lời của bạn.",
+  "cli.help.answer": "Trả lời thay người dùng lựa chọn mà agent của nhiệm vụ đang chờ",
+  "cli.help.answerOption": "Số của lựa chọn, từ 1",
+  "cli.answerQueued": "Đã chọn “{option}” cho nhiệm vụ #{id}; Duolo sẽ chuyển cho agent."
 }

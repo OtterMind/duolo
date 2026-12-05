@@ -1706,5 +1706,8 @@
   "mobile.done": "Done",
   "bot.askTitle": "Duolo Bot asks you",
   "bot.askSub": "Duolo Bot asks · pick one",
-  "bot.askHint": "Or answer in the chat in your own words."
+  "bot.askHint": "Or answer in the chat in your own words.",
+  "cli.help.answer": "Answer what a task's agent waits on, for the user",
+  "cli.help.answerOption": "The option's number, from 1",
+  "cli.answerQueued": "Picked “{option}” for task #{id}; Duolo gives it to the agent."
 }

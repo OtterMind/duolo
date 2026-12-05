@@ -798,6 +798,7 @@ impl Engine {
             origin: opts.origin.clone(),
             plan: None,
             inbox: Vec::new(),
+            answers: Vec::new(),
         };
         Ok(NewTask { task, repo, like: None })
     }
@@ -843,6 +844,7 @@ impl Engine {
             origin: opts.origin.clone(),
             plan: None,
             inbox: Vec::new(),
+            answers: Vec::new(),
         };
         Ok(NewTask { task, repo: folder, like: None })
     }

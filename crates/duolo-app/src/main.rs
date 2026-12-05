@@ -27,7 +27,7 @@ use duolo_host::view;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::Duration;
 
@@ -55,7 +55,8 @@ const SLOW_SNAPSHOT: Duration = Duration::from_millis(100);
 
 #[derive(Debug)]
 pub struct AppState {
-    engine: Mutex<Engine>,
+    /// The local host: the engine and what its commands keep (see duolo_host).
+    host: duolo_host::HostState,
     recorder: Mutex<Option<Recorder>>,
     voice_cancel: Mutex<Option<Arc<AtomicBool>>>,
     /// 等界面来取的"打开项目"请求。
@@ -66,8 +67,6 @@ pub struct AppState {
     asking_quit: AtomicBool,
     /// 正在运行的一键安装或登录。
     setup: setup::Setup,
-    /// 取消正在进行的克隆（界面上点了取消）。
-    clone_cancel: AtomicBool,
     /// 和手机之间的连接，界面加载前在 setup 里建好。
     link: OnceLock<(duolo_link::Link, Arc<phone::AppHost>)>,
     /// The plugin host, started in setup after the phone link (see `plugins::start`).
@@ -92,14 +91,13 @@ impl AppState {
     fn new(engine: Engine, open_request: Option<String>) -> Self {
         let settings = duolo_core::Settings::load(&engine.paths().settings_file()).unwrap_or_default();
         Self {
-            engine: Mutex::new(engine),
+            host: duolo_host::HostState::new(engine),
             recorder: Mutex::new(None),
             voice_cancel: Mutex::new(None),
             open_request: Mutex::new(open_request),
             quit_seen: AtomicBool::new(false),
             asking_quit: AtomicBool::new(false),
             setup: setup::Setup::default(),
-            clone_cancel: AtomicBool::new(false),
             link: OnceLock::new(),
             plugins: OnceLock::new(),
             alerts: alerts::Alerts::new(alerts::NotifyPrefs::from_settings(&settings)),
@@ -115,13 +113,17 @@ impl AppState {
     fn snapshot(&self, engine: &mut Engine) -> view::Snapshot {
         view::snapshot(engine, self.projects_by_recent.load(Ordering::Relaxed))
     }
-
-    fn engine(&self) -> MutexGuard<'_, Engine> {
-        self.engine.lock().unwrap_or_else(|p| p.into_inner())
-    }
 }
 
 pub use duolo_host::{Error, Res};
+
+impl std::ops::Deref for AppState {
+    type Target = duolo_host::HostState;
+
+    fn deref(&self) -> &Self::Target {
+        &self.host
+    }
+}
 
 /// Turns a Tauri error (a background job that panicked, a window that's gone) into a command's error.
 pub(crate) trait OrInternal<T> {

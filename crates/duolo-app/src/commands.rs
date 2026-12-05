@@ -2,11 +2,10 @@
 
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
-use std::time::{Duration, Instant};
 
-use duolo_core::{AgentKey, AgentKind, AutomationId, Command, CommandResult, ProjectId, TaskEvent, TaskId};
+use duolo_core::{AgentKey, AgentKind, Command, CommandResult, ProjectId, TaskEvent, TaskId};
 use duolo_core::{Permission, Settings, Surface, TaskToolbar, UserError, VoiceConfig};
-use duolo_engine::{automation, check_environment, ops, AutomationDraft, Size, TaskOptions};
+use duolo_engine::{check_environment, ops, TaskOptions};
 use duolo_plugin_api::protocol::{task_source, SourceDraft};
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Manager, State};
@@ -16,6 +15,7 @@ use crate::view::{
 };
 use crate::view::{IssueDraftView, IssueView};
 use crate::{AppState, OrInternal, Res};
+use duolo_host::commands::{self as host, AutomationInput, ClosedView, RepoView, SetupPreview};
 
 /// 在后台线程里做费时间的事。
 async fn blocking<T: Send + 'static>(
@@ -61,13 +61,12 @@ pub fn take_open_request(state: State<'_, AppState>) -> Option<String> {
 
 #[tauri::command]
 pub async fn add_project(state: State<'_, AppState>, path: String) -> Res<String> {
-    Ok(state.engine().add_project(&PathBuf::from(path))?.0)
+    Ok(host::add_project(&state.host, path)?)
 }
 
-/// 侧边栏里拖动项目：把 `project` 挪到 `before` 前面，`before` 为空时挪到最后。
 #[tauri::command]
 pub fn move_project(state: State<'_, AppState>, project: String, before: Option<String>) -> Res<()> {
-    Ok(state.engine().move_project(&ProjectId(project), before.map(ProjectId).as_ref())?)
+    Ok(host::move_project(&state.host, project, before)?)
 }
 
 /// 侧边栏的项目是否按最近动过的排。
@@ -162,16 +161,14 @@ pub async fn github_issue(app: AppHandle, repo: String, issue: String) -> Res<Is
     .await
 }
 
-/// 任务第 `after` 条之后的事件（`after` 为 0 时是全部）。新事件通过 `task-events` 推送。
 #[tauri::command]
 pub fn task_events(state: State<'_, AppState>, task: u64, after: u64) -> Res<Vec<TaskEvent>> {
-    Ok(state.engine().events_since(TaskId(task), after)?)
+    Ok(host::task_events(&state.host, task, after)?)
 }
 
-/// 执行一条命令（和手机端发来的命令同一套格式）。
 #[tauri::command]
 pub async fn execute(app: AppHandle, command: Command) -> Res<CommandResult> {
-    blocking(app, move |state| Ok(ops::execute(&state.engine, command))).await
+    blocking(app, move |state| host::execute(&state.host, command)).await
 }
 
 /// The plugin host, or "unavailable" before it has started.
@@ -487,154 +484,54 @@ pub async fn suggest_branch(app: AppHandle, prompt: String) -> Res<Option<String
     blocking(app, move |state| Ok(state.plugins.get().and_then(|host| host.suggest_branch(&prompt)))).await
 }
 
-/// AI 起好名字后，换掉任务自动起的分支名。
 #[tauri::command]
 pub async fn rename_branch(state: State<'_, AppState>, task: u64, branch: String) -> Res<()> {
-    Ok(state.engine().rename_branch(TaskId(task), &branch)?)
+    Ok(host::rename_branch(&state.host, task, branch)?)
 }
 
 #[tauri::command]
 pub async fn rename_task(state: State<'_, AppState>, task: u64, title: String) -> Res<()> {
-    Ok(state.engine().rename_task(TaskId(task), &title)?)
+    Ok(host::rename_task(&state.host, task, title)?)
 }
 
-/// 项目里的 git 仓库。`name` 是相对项目文件夹的路径，项目本身就是仓库时为空。
 #[tauri::command]
-pub async fn project_repos(state: State<'_, AppState>, project: String) -> Res<Vec<RepoView>> {
-    let root = state
-        .engine()
-        .state()
-        .project(&ProjectId(project))
-        .map(|p| p.root.clone())
-        .ok_or(UserError::ProjectNotFound)?;
-    let folder = root.clone();
-    let repos = tauri::async_runtime::spawn_blocking(move || duolo_engine::repos_in(&folder)).await.or_internal()?;
-    Ok(repos
-        .into_iter()
-        .map(|path| RepoView {
-            name: path.strip_prefix(&root).map(|p| p.display().to_string()).unwrap_or_default(),
-            path: path.display().to_string(),
-        })
-        .collect())
+pub async fn project_repos(app: AppHandle, project: String) -> Res<Vec<RepoView>> {
+    blocking(app, move |state| host::project_repos(&state.host, project)).await
 }
 
-/// 在项目里建一个 git 仓库：`name` 为空时把项目文件夹本身初始化为仓库，否则新建子文件夹。返回仓库路径。
 #[tauri::command]
 pub async fn add_repo(app: AppHandle, project: String, name: Option<String>) -> Res<String> {
-    blocking(app, move |state| ops::add_repo(&state.engine, &ProjectId(project), name.as_deref()))
-        .await
-        .map(|dir| dir.display().to_string())
+    blocking(app, move |state| host::add_repo(&state.host, project, name)).await
 }
 
-/// 设置项目的初始化命令（新任务建好 worktree 后在任务里另开的终端里运行）。空的就是不运行。
 #[tauri::command]
 pub fn set_project_setup(state: State<'_, AppState>, project: String, command: Option<String>) -> Res<()> {
-    Ok(state.engine().set_project_setup(&ProjectId(project), command.as_deref())?)
+    Ok(host::set_project_setup(&state.host, project, command)?)
 }
 
-/// 新任务会从项目里复制哪些被 git 忽略的文件：项目里各个仓库有没有 `.worktreeinclude`，
-/// 现在会复制的文件（相对项目文件夹）。要运行 git，放到后台线程。
 #[tauri::command]
-pub async fn setup_preview(state: State<'_, AppState>, project: String) -> Res<SetupPreview> {
-    let root = state
-        .engine()
-        .state()
-        .project(&ProjectId(project))
-        .map(|p| p.root.clone())
-        .ok_or(UserError::ProjectNotFound)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        let mut preview = SetupPreview { include_file: false, files: Vec::new() };
-        for repo in duolo_engine::repos_in(&root) {
-            preview.include_file |= repo.join(duolo_git::INCLUDE_FILE).is_file();
-            let files = duolo_git::ignored_to_copy(&repo).unwrap_or_default();
-            let prefix = repo.strip_prefix(&root).unwrap_or(&repo).to_path_buf();
-            preview.files.extend(files.into_iter().map(|f| prefix.join(f).display().to_string()));
-        }
-        preview
-    })
-    .await
-    .or_internal()
+pub async fn setup_preview(app: AppHandle, project: String) -> Res<SetupPreview> {
+    blocking(app, move |state| host::setup_preview(&state.host, project)).await
 }
 
-#[derive(Debug, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SetupPreview {
-    include_file: bool,
-    files: Vec<String>,
-}
-
-/// 仓库的本地分支，当前分支在最前面。
 #[tauri::command]
-pub async fn branches(repo: String) -> Res<Vec<String>> {
-    Ok(tauri::async_runtime::spawn_blocking(move || duolo_git::branches(&PathBuf::from(repo)))
-        .await
-        .or_internal()??)
+pub async fn branches(app: AppHandle, repo: String) -> Res<Vec<String>> {
+    blocking(app, move |state| host::branches(&state.host, repo)).await
 }
 
-/// 这台 Mac 上常见代码目录里、还没有添加为项目的 git 仓库。
 #[tauri::command]
-pub async fn discover_repos(state: State<'_, AppState>) -> Res<Vec<RepoView>> {
-    let added: Vec<_> = state.engine().state().projects.iter().filter_map(|p| duolo_git::file_id(&p.root)).collect();
-    let roots = code_dirs();
-    let found = tauri::async_runtime::spawn_blocking(move || duolo_git::find_repos(&roots, 40)).await.or_internal()?;
-    Ok(found
-        .into_iter()
-        .filter(|path| duolo_git::file_id(path).is_none_or(|id| !added.contains(&id)))
-        .map(|path| RepoView {
-            name: path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
-            path: path.display().to_string(),
-        })
-        .collect())
+pub async fn discover_repos(app: AppHandle) -> Res<Vec<RepoView>> {
+    blocking(app, move |state| host::discover_repos(&state.host)).await
 }
 
-#[derive(Debug, serde::Serialize)]
-pub struct RepoView {
-    name: String,
-    path: String,
-}
-
-/// 放代码的常见目录，存在的才返回。Duolo 自己的目录排在最前面。
-fn code_dirs() -> Vec<PathBuf> {
-    let Some(home) = home() else { return Vec::new() };
-    CODE_DIRS.iter().map(|d| home.join(d)).filter(|d| d.is_dir()).collect()
-}
-
-const CODE_DIRS: &[&str] = &[
-    // Duolo 自己的（见 duolo_core::process::projects_dir）。
-    "DuoloProjects",
-    "projects",
-    "Projects",
-    "code",
-    "Code",
-    "src",
-    "dev",
-    "Developer",
-    "workspace",
-    "work",
-    "repos",
-    "github",
-    "git",
-];
-
-fn home() -> Option<PathBuf> {
-    Some(duolo_core::process::home_dir()).filter(|p| !p.as_os_str().is_empty())
-}
-
-fn projects_dir() -> PathBuf {
-    duolo_core::process::projects_dir()
-}
-
-/// 新建文件夹和克隆仓库默认放在哪里（界面里显示给用户）。
 #[tauri::command]
-pub fn projects_home() -> String {
-    projects_dir().display().to_string()
+pub fn projects_home(state: State<'_, AppState>) -> Res<String> {
+    Ok(host::projects_home(&state.host)?)
 }
 
-/// 新建一个文件夹作为项目（初始化为 git 仓库）。`parent` 为空时放在 `~/DuoloProjects`。
 #[tauri::command]
 pub async fn create_project_folder(state: State<'_, AppState>, name: String, parent: Option<String>) -> Res<String> {
-    let parent = parent.map(PathBuf::from).unwrap_or_else(projects_dir);
-    Ok(state.engine().create_project_folder(&parent, &name)?.0)
+    Ok(host::create_project_folder(&state.host, name, parent)?)
 }
 
 /// 克隆的进度，发给界面（见 `duolo_git::CloneProgress`）。
@@ -660,7 +557,7 @@ pub async fn clone_project(
     let name = duolo_git::repo_name_from_url(&url)
         .filter(|_| url.contains('/') || url.contains(':'))
         .ok_or_else(|| UserError::InvalidCloneUrl { url: url.clone() })?;
-    let dest = projects_dir().join(&name);
+    let dest = host::projects_dir().join(&name);
     if dest.exists() {
         return Err(UserError::PathExists { path: dest.display().to_string() }.into());
     }
@@ -688,131 +585,56 @@ pub fn cancel_clone(state: State<'_, AppState>) {
     state.clone_cancel.store(true, Ordering::SeqCst);
 }
 
-/// 用户在 CLI 里第一次输入的内容作为任务的需求，补上标题；`branch` 是 AI 起的分支名（可以为空）。
 #[tauri::command]
 pub async fn name_task(state: State<'_, AppState>, task: u64, prompt: String, branch: Option<String>) -> Res<()> {
-    Ok(state.engine().name_task(TaskId(task), &prompt, branch.as_deref())?)
+    Ok(host::name_task(&state.host, task, prompt, branch)?)
 }
 
-/// 关闭任务，返回没提交的改动保存到了哪里。
 #[tauri::command]
 pub async fn close_task(app: AppHandle, task: u64) -> Res<ClosedView> {
-    let closed = blocking(app, move |state| ops::close_task(&state.engine, TaskId(task))).await?;
-    Ok(ClosedView { saved_to: closed.saved_to, left_at: closed.left_at.map(|p| p.display().to_string()) })
+    blocking(app, move |state| host::close_task(&state.host, task)).await
 }
 
-/// 移除项目：先关闭它的任务（没提交的改动提交到各自的分支），再从列表里去掉，磁盘上的文件夹不动。
-/// 返回关掉的任务各自把改动存到了哪个分支。
 #[tauri::command]
 pub async fn remove_project(app: AppHandle, project: String) -> Res<Vec<ClosedView>> {
-    let closed = blocking(app, move |state| {
-        let project = ProjectId(project);
-        ops::remove_project(&state.engine, &project)
-    })
-    .await?;
-    Ok(closed
-        .into_iter()
-        .map(|c| ClosedView { saved_to: c.saved_to, left_at: c.left_at.map(|p| p.display().to_string()) })
-        .collect())
+    blocking(app, move |state| host::remove_project(&state.host, project)).await
 }
 
-/// 新建、修改定时任务时填的内容。
-#[derive(Debug, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AutomationInput {
-    name: String,
-    /// 每次在这个项目里新建任务；为空时不针对哪个项目。
-    project: Option<String>,
-    /// 发进这个任务接着对话。
-    task: Option<u64>,
-    prompt: String,
-    agent: Option<String>,
-    base: Option<String>,
-    cron: String,
-}
-
-impl From<AutomationInput> for AutomationDraft {
-    fn from(input: AutomationInput) -> Self {
-        Self {
-            name: input.name,
-            project: input.project.map(ProjectId),
-            task: input.task.map(TaskId),
-            prompt: input.prompt,
-            agent: input.agent.map(AgentKind),
-            base: input.base,
-            cron: input.cron,
-        }
-    }
-}
-
-/// 新建定时任务（`id` 为空）或修改已有的，返回它的编号。
 #[tauri::command]
 pub async fn save_automation(state: State<'_, AppState>, id: Option<u64>, input: AutomationInput) -> Res<u64> {
-    let mut engine = state.engine();
-    match id {
-        Some(id) => engine.update_automation(AutomationId(id), input.into()).map(|()| id),
-        None => engine.add_automation(input.into()).map(|id| id.0),
-    }
-    .map_err(Into::into)
+    Ok(host::save_automation(&state.host, id, input)?)
 }
 
 #[tauri::command]
 pub async fn remove_automation(state: State<'_, AppState>, id: u64) -> Res<()> {
-    Ok(state.engine().remove_automation(AutomationId(id))?)
+    Ok(host::remove_automation(&state.host, id)?)
 }
 
 #[tauri::command]
 pub async fn set_automation_enabled(state: State<'_, AppState>, id: u64, enabled: bool) -> Res<()> {
-    Ok(state.engine().set_automation_enabled(AutomationId(id), enabled)?)
+    Ok(host::set_automation_enabled(&state.host, id, enabled)?)
 }
 
-/// 立即运行一次：记下请求，马上检查一遍（建任务要几秒，不占着界面）。返回新建的任务。
 #[tauri::command]
 pub async fn run_automation(app: AppHandle, id: u64) -> Res<Vec<u64>> {
-    app.state::<AppState>().engine().request_automation_run(AutomationId(id))?;
-    let started = blocking(app, |state| Ok(automation::run_due(&state.engine))).await?;
-    Ok(started.into_iter().map(|t| t.0).collect())
+    blocking(app, move |state| host::run_automation(&state.host, id)).await
 }
 
-/// 时间表下一次的时间（Unix 秒），编辑时预览用；时间表不合法时报错。
 #[tauri::command]
-pub async fn preview_schedule(cron: String) -> Res<Option<u64>> {
-    automation::parse_cron(&cron)?;
-    Ok(automation::next_run(&cron, duolo_core::text::now_secs()))
+pub fn preview_schedule(state: State<'_, AppState>, cron: String) -> Res<Option<u64>> {
+    Ok(host::preview_schedule(&state.host, cron)?)
 }
 
-#[derive(Debug, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ClosedView {
-    saved_to: Option<String>,
-    left_at: Option<String>,
-}
-
-/// 找不到命令时再读一遍登录 shell 的 PATH 再试一次：启动时可能没读到，或者是刚装好的。
 #[tauri::command]
 pub async fn start_agent(app: AppHandle, task: u64, agent: u32) -> Res<()> {
-    blocking(app, move |state| {
-        let result = state.engine().start_agent(key(task, agent));
-        #[cfg(unix)]
-        if let Err(err) = &result {
-            let not_found = err.chain().any(|e| matches!(e.downcast_ref(), Some(UserError::CommandNotFound { .. })));
-            if not_found && crate::shell_env::refresh_path() {
-                return state.engine().start_agent(key(task, agent));
-            }
-        }
-        result
-    })
-    .await
+    blocking(app, move |state| host::start_agent(&state.host, task, agent)).await
 }
 
-/// 换个方式运行写代码的 Agent：`terminal` 或 `chat`，接着同一个会话。
 #[tauri::command]
 pub async fn set_surface(state: State<'_, AppState>, task: u64, surface: String) -> Res<()> {
-    let surface = if surface == "chat" { Surface::Chat } else { Surface::Terminal };
-    Ok(state.engine().set_surface(TaskId(task), surface)?)
+    Ok(host::set_surface(&state.host, task, surface)?)
 }
 
-/// 换这个任务的权限（`null` 回到按设置）：聊天模式下马上生效；在终端里运行的下次启动生效，`restart` 时马上重新启动。
 #[tauri::command]
 pub async fn set_task_permission(
     state: State<'_, AppState>,
@@ -820,7 +642,7 @@ pub async fn set_task_permission(
     permission: Option<Permission>,
     restart: bool,
 ) -> Res<()> {
-    Ok(state.engine().set_task_permission(TaskId(task), permission, restart)?)
+    Ok(host::set_task_permission(&state.host, task, permission, restart)?)
 }
 
 /// 设置里的权限和每种 Agent 多带的参数、环境变量。
@@ -843,70 +665,52 @@ pub fn set_launch_settings(state: State<'_, AppState>, settings: view::LaunchSet
 
 #[tauri::command]
 pub async fn start_reviewer(state: State<'_, AppState>, task: u64) -> Res<u32> {
-    Ok(state.engine().start_reviewer(TaskId(task))?.agent)
+    Ok(host::start_reviewer(&state.host, task)?)
 }
 
-/// 换写代码的 Agent：原来的停下，`kind` 在同一个 worktree 里接着做，交接说明后面带上 `request`。返回接手的 Agent。
 #[tauri::command]
 pub async fn switch_writer(app: AppHandle, task: u64, kind: String, request: Option<String>) -> Res<u32> {
-    let request = request.unwrap_or_default();
-    blocking(app, move |state| ops::switch_writer(&state.engine, TaskId(task), AgentKind(kind), &request))
-        .await
-        .map(|key| key.agent)
+    blocking(app, move |state| host::switch_writer(&state.host, task, kind, request)).await
 }
 
-/// 换账号时开了新会话后，改为接回原来的会话。返回接回的 Agent。
 #[tauri::command]
 pub fn resume_earlier_session(state: State<'_, AppState>, task: u64) -> Res<u32> {
-    Ok(state.engine().resume_earlier_session(TaskId(task))?.agent)
+    Ok(host::resume_earlier_session(&state.host, task)?)
 }
 
-/// 分出新任务：照着现在的代码新建 worktree，`kind` 带着交接说明和 `request` 接着做，原来的任务不停。返回新任务。
 #[tauri::command]
 pub async fn fork_task(app: AppHandle, task: u64, kind: String, request: String) -> Res<u64> {
-    blocking(app, move |state| ops::fork_task(&state.engine, TaskId(task), AgentKind(kind), &request))
-        .await
-        .map(|id| id.0)
+    blocking(app, move |state| host::fork_task(&state.host, task, kind, request)).await
 }
 
-/// 在任务里开一个终端（用户自己的 shell，在任务的工作目录里）。返回它的编号。
 #[tauri::command]
 pub async fn open_shell(state: State<'_, AppState>, task: u64) -> Res<u32> {
-    Ok(state.engine().open_shell(TaskId(task))?.agent)
+    Ok(host::open_shell(&state.host, task)?)
 }
 
-/// Opens a shell in the task with the agent's start command typed, not run, to see why it quit right away.
 #[tauri::command]
 pub async fn open_launch_shell(state: State<'_, AppState>, task: u64, agent: u32) -> Res<u32> {
-    Ok(state.engine().open_launch_shell(key(task, agent))?.agent)
+    Ok(host::open_launch_shell(&state.host, task, agent)?)
 }
 
-/// 关掉任务里另开的终端。
 #[tauri::command]
 pub async fn close_shell(state: State<'_, AppState>, task: u64, agent: u32) -> Res<()> {
-    Ok(state.engine().close_shell(key(task, agent))?)
+    Ok(host::close_shell(&state.host, task, agent)?)
 }
 
-/// 换审阅的 Agent，下一次审阅起生效。
 #[tauri::command]
 pub async fn set_reviewer(state: State<'_, AppState>, task: u64, kind: String) -> Res<()> {
-    Ok(state.engine().set_reviewer(TaskId(task), AgentKind(kind))?)
+    Ok(host::set_reviewer(&state.host, task, kind)?)
 }
 
-/// 在后台审阅任务的改动。`reviewer` 是这次叫谁来审（会记住），不给就用上次叫的。
 #[tauri::command]
 pub async fn start_review(state: State<'_, AppState>, task: u64, reviewer: Option<String>) -> Res<()> {
-    let mut engine = state.engine();
-    match reviewer {
-        Some(kind) => engine.review_with(TaskId(task), AgentKind(kind))?,
-        None => engine.start_review(TaskId(task))?,
-    }
-    Ok(())
+    Ok(host::start_review(&state.host, task, reviewer)?)
 }
 
 #[tauri::command]
 pub fn cancel_review(state: State<'_, AppState>, task: u64) {
-    state.engine().cancel_review(TaskId(task));
+    let _ = host::cancel_review(&state.host, task);
 }
 
 /// 打开调度：返回 bot 的任务，第一次打开时新建。
@@ -991,14 +795,9 @@ pub fn discard_plan(state: State<'_, AppState>, plan: u64) -> Res<()> {
     Ok(state.engine().discard_plan(plan)?)
 }
 
-/// 你对审阅里一条"不改"的决定：`accepted` 同意不改，`must_fix` 还是要改。
 #[tauri::command]
 pub fn decide_finding(state: State<'_, AppState>, task: u64, item: u32, decision: String) -> Res<()> {
-    let decision = match decision.as_str() {
-        "accepted" => duolo_core::Decision::Accepted,
-        _ => duolo_core::Decision::MustFix,
-    };
-    Ok(state.engine().decide_finding(TaskId(task), item, decision)?)
+    Ok(host::decide_finding(&state.host, task, item, decision)?)
 }
 
 /// Subscribe to the requested process and replay its output before streaming new bytes.
@@ -1018,60 +817,34 @@ pub fn attach(
 
 #[tauri::command]
 pub fn write(state: State<'_, AppState>, task: u64, agent: u32, data: String) -> Res<()> {
-    Ok(state.engine().write(key(task, agent), data.as_bytes())?)
+    Ok(host::write(&state.host, task, agent, data)?)
 }
 
-/// 在 Agent 的输入框里换行（⇧↵）。
 #[tauri::command]
 pub fn newline(state: State<'_, AppState>, task: u64, agent: u32) -> Res<()> {
-    Ok(state.engine().newline(key(task, agent))?)
+    Ok(host::newline(&state.host, task, agent)?)
 }
 
 #[tauri::command]
 pub async fn send_text(app: AppHandle, task: u64, agent: u32, text: String, submit: bool) -> Res<()> {
-    blocking(app, move |state| {
-        let key = key(task, agent);
-        if submit {
-            ops::submit(&state.engine, key, &text)
-        } else {
-            state.engine().paste(key, &text, false)
-        }
-    })
-    .await
+    blocking(app, move |state| host::send_text(&state.host, task, agent, text, submit)).await
 }
 
-/// 一个 Agent 终端的尺寸：分屏时两格各是各的。
 #[tauri::command]
 pub fn resize(state: State<'_, AppState>, task: u64, agent: u32, rows: u16, cols: u16) {
-    state.engine().set_agent_size(key(task, agent), Size::new(rows, cols));
+    let _ = host::resize(&state.host, task, agent, rows, cols);
 }
 
 #[tauri::command]
 pub async fn diff_stat(app: AppHandle, task: u64) -> Res<Option<DiffView>> {
-    blocking(app, move |state| {
-        // 第一次要等后台算完；太久就先不显示，界面过几秒会再问。
-        let deadline = Instant::now() + Duration::from_secs(3);
-        loop {
-            let (stat, pending) = {
-                let mut engine = state.engine();
-                (engine.diff_stat(TaskId(task)), engine.diff_pending(TaskId(task)))
-            };
-            if !pending || Instant::now() >= deadline {
-                return Ok(stat.map(Into::into));
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        }
-    })
-    .await
+    blocking(app, move |state| host::diff_stat(&state.host, task)).await
 }
 
-/// 任务改了哪些文件（包括没提交的改动和新文件）。
 #[tauri::command]
 pub async fn task_changes(app: AppHandle, task: u64) -> Res<view::ChangesView> {
-    blocking(app, move |state| ops::task_changes(&state.engine, TaskId(task)).map(Into::into)).await
+    blocking(app, move |state| host::task_changes(&state.host, task)).await
 }
 
-/// 一个文件的 diff，`from` / `to` 是 `task_changes` 给的。
 #[tauri::command]
 pub async fn file_diff(
     app: AppHandle,
@@ -1081,10 +854,7 @@ pub async fn file_diff(
     path: String,
     old_path: Option<String>,
 ) -> Res<view::FileDiffView> {
-    blocking(app, move |state| {
-        ops::task_file_diff(&state.engine, TaskId(task), &from, &to, &path, old_path.as_deref()).map(Into::into)
-    })
-    .await
+    blocking(app, move |state| host::file_diff(&state.host, task, from, to, path, old_path)).await
 }
 
 /// A call from a plugin's own panel, on its behalf (`Host::ui_call`): the plugin's capabilities apply. Takes as
@@ -1099,45 +869,21 @@ pub async fn plugin_call(
     blocking(app, move |state| plugin_host(state)?.ui_call(&plugin, &method, params)).await
 }
 
-/// 把 diff 上的留言发给写代码的 Agent。
 #[tauri::command]
 pub async fn send_comments(app: AppHandle, task: u64, comments: Vec<duolo_engine::LineComment>) -> Res<()> {
-    // The prompt hooks may take a moment: off the main thread.
-    blocking(app, move |state| ops::send_comments(&state.engine, TaskId(task), &comments)).await
+    blocking(app, move |state| host::send_comments(&state.host, task, comments)).await
 }
 
-/// 提交没提交的改动，把任务的分支合并进基准分支。不能快进时 `merge_commit` 为 true 才建合并提交。
 #[tauri::command]
 pub async fn merge_task(app: AppHandle, task: u64, message: String, merge_commit: bool) -> Res<view::MergedView> {
-    blocking(app, move |state| {
-        let result = ops::merge_task(&state.engine, TaskId(task), &message, merge_commit)?;
-        Ok(view::MergedView {
-            base: result.merged.base,
-            commit: result.merged.commit,
-            fast_forward: result.merged.fast_forward,
-            committed: result.committed,
-            worktree: result.merged.worktree.map(|p| p.display().to_string()),
-        })
-    })
-    .await
+    blocking(app, move |state| host::merge_task(&state.host, task, message, merge_commit)).await
 }
 
-/// PR 能合并到远程的哪些分支、默认哪个。
 #[tauri::command]
 pub async fn pr_target(app: AppHandle, task: u64) -> Res<view::PrTargetView> {
-    blocking(app, move |state| {
-        let target = ops::pr_target(&state.engine, TaskId(task))?;
-        Ok(view::PrTargetView {
-            remote: target.remote,
-            head: target.head,
-            branches: target.branches,
-            base: target.base,
-        })
-    })
-    .await
+    blocking(app, move |state| host::pr_target(&state.host, task)).await
 }
 
-/// 提交没提交的改动，推送任务的分支，用 `gh` 创建合并到远程 `base` 分支的 PR。
 #[tauri::command]
 pub async fn create_pr(
     app: AppHandle,
@@ -1147,11 +893,7 @@ pub async fn create_pr(
     body: String,
     base: String,
 ) -> Res<view::PullRequestView> {
-    blocking(app, move |state| {
-        let pr = ops::pull_request(&state.engine, TaskId(task), &message, &title, &body, Some(&base))?;
-        Ok(view::PullRequestView { url: pr.url, existed: pr.existed })
-    })
-    .await
+    blocking(app, move |state| host::create_pr(&state.host, task, message, title, body, base)).await
 }
 
 /// 在系统的文件管理器里打开目录。

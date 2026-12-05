@@ -1709,5 +1709,7 @@
   "bot.askHint": "Oder antworte im Chat in eigenen Worten.",
   "cli.help.answer": "Für den Nutzer beantworten, worauf der Agent einer Aufgabe wartet",
   "cli.help.answerOption": "Die Nummer der Option, ab 1",
-  "cli.answerQueued": "„{option}“ für Aufgabe #{id} gewählt; Duolo gibt es an den Agenten weiter."
+  "cli.answerQueued": "„{option}“ für Aufgabe #{id} gewählt; Duolo gibt es an den Agenten weiter.",
+  "notify.botPlan": "Hat einen Plan zur Freigabe erstellt: {title}",
+  "notify.botAsk": "Fragt dich: {question}"
 }

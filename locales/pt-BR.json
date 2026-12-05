@@ -1709,5 +1709,7 @@
   "bot.askHint": "Ou responda no chat com suas palavras.",
   "cli.help.answer": "Responder pelo usuário o que o agente de uma tarefa espera",
   "cli.help.answerOption": "O número da opção, a partir de 1",
-  "cli.answerQueued": "Escolhido “{option}” para a tarefa #{id}; o Duolo repassa ao agente."
+  "cli.answerQueued": "Escolhido “{option}” para a tarefa #{id}; o Duolo repassa ao agente.",
+  "notify.botPlan": "Preparou um plano para você aprovar: {title}",
+  "notify.botAsk": "Pergunta: {question}"
 }

@@ -1709,5 +1709,7 @@
   "bot.askHint": "Или ответьте в чате своими словами.",
   "cli.help.answer": "Ответить за пользователя на выбор, которого ждёт агент задачи",
   "cli.help.answerOption": "Номер варианта, с 1",
-  "cli.answerQueued": "Для задачи №{id} выбрано «{option}»; Duolo передаст это агенту."
+  "cli.answerQueued": "Для задачи №{id} выбрано «{option}»; Duolo передаст это агенту.",
+  "notify.botPlan": "Подготовил план на одобрение: {title}",
+  "notify.botAsk": "Спрашивает: {question}"
 }

@@ -1709,5 +1709,7 @@
   "bot.askHint": "Ya da sohbette kendi sözlerinle yanıtla.",
   "cli.help.answer": "Bir görevin ajanının beklediği seçimi kullanıcı adına yanıtla",
   "cli.help.answerOption": "Seçeneğin numarası, 1’den başlar",
-  "cli.answerQueued": "#{id} görevi için “{option}” seçildi; Duolo bunu ajana iletir."
+  "cli.answerQueued": "#{id} görevi için “{option}” seçildi; Duolo bunu ajana iletir.",
+  "notify.botPlan": "Onaylaman için bir plan hazırladı: {title}",
+  "notify.botAsk": "Soruyor: {question}"
 }

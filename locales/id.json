@@ -1709,5 +1709,7 @@
   "bot.askHint": "Atau jawab di obrolan dengan kata-katamu sendiri.",
   "cli.help.answer": "Jawab pilihan yang ditunggu agen tugas, atas nama pengguna",
   "cli.help.answerOption": "Nomor pilihan, mulai dari 1",
-  "cli.answerQueued": "Memilih “{option}” untuk tugas #{id}; Duolo meneruskannya ke agen."
+  "cli.answerQueued": "Memilih “{option}” untuk tugas #{id}; Duolo meneruskannya ke agen.",
+  "notify.botPlan": "Menyusun rencana untuk kamu setujui: {title}",
+  "notify.botAsk": "Bertanya: {question}"
 }

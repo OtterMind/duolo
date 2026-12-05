@@ -1,12 +1,17 @@
 //! A remote host end to end, as the desktop runs one in WSL: install the Linux `duolo` from a release archive, start
-//! `duolo serve --stdio` in it, run commands, get snapshots, disconnect, and check nothing is left running.
+//! `duolo serve --stdio` in it, drive it, and check what is left running. Each scenario guards against a failure
+//! users of other tools reported (docs/design/wsl-host-tests.md).
 //!
 //! Ignored by default: they need a Linux `duolo` archive and somewhere to run it. CI runs them (scripts/ci/) in
-//! fresh containers, with `docker exec` in place of `wsl.exe`, and on Windows in a real WSL distro.
+//! fresh containers, with `docker exec` in place of `wsl.exe` (`container_*`), and on Windows in real WSL 1 and
+//! WSL 2 distros (`wsl_*`), and checks that every one of them ran.
 
-use std::sync::mpsc;
+use std::collections::BTreeMap;
+use std::io::BufReader;
+use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
+use duolo_host::client::Remote;
 use duolo_host::hosts::{Event, HostEntry, Hosts, Launch, Status};
 use duolo_host::wsl::{self, Shell};
 use serde_json::{json, Value};
@@ -15,8 +20,13 @@ use serde_json::{json, Value};
 struct Log(Instant);
 
 impl Log {
+    fn new(scenario: &str) -> Self {
+        eprintln!("=== {scenario}");
+        Self(Instant::now())
+    }
+
     fn step(&self, what: impl std::fmt::Display) {
-        eprintln!("[{:>6.2}s] {what}", self.0.elapsed().as_secs_f64());
+        eprintln!("[{:>7.2}s] {what}", self.0.elapsed().as_secs_f64());
     }
 }
 
@@ -24,160 +34,470 @@ fn env(name: &str) -> String {
     std::env::var(name).unwrap_or_else(|_| panic!("{name} isn't set (see scripts/ci/)"))
 }
 
-/// Installs this build into the target behind `shell` from `DUOLO_TEST_ARCHIVE`, then finds it installed.
-fn install(log: &Log, target: &str, shell: &Shell) {
-    let archive = env("DUOLO_TEST_ARCHIVE");
-    let build = duolo_host::rpc::build();
-    log.step(format_args!("installing duolo {build} in {target} from {archive}"));
-    wsl::ensure_installed(target, build, shell, |file| {
-        log.step(format_args!("the target asks for {file}"));
-        Ok(std::fs::read(&archive)?)
-    })
-    .unwrap_or_else(|err| panic!("install failed: {err}"));
-    log.step("installed; probing again");
-    wsl::ensure_installed(target, build, shell, |_| panic!("installed a second time")).unwrap();
+fn build() -> &'static str {
+    duolo_host::rpc::build()
 }
 
-/// Connects the host, runs commands on it and disconnects.
-fn serve(log: &Log, launch: Launch) {
-    let dir = tempfile::tempdir().unwrap();
-    let (tx, rx) = mpsc::channel();
-    let hosts = Hosts::new(duolo_core::Paths::at(dir.path().join("desktop")), move |event| {
-        let _ = tx.send(event);
-    });
-    let id = "remote";
-    let log_path = hosts.log_path(id);
-    // Whatever happens, the host's own messages end up in the CI log.
-    let _show = ShowLog(log_path);
-    let connected = Instant::now();
-    hosts.connect(HostEntry { id: id.into(), name: "Remote".into(), launch });
-    let status = wait(log, &rx, Duration::from_secs(120), |e| match e {
-        Event::Status { status: s @ (Status::Connected { .. } | Status::Failed { .. }), .. } => Some(s.clone()),
-        _ => None,
-    });
-    log.step(format_args!("{status:?} after {:.2}s", connected.elapsed().as_secs_f64()));
-    assert!(matches!(status, Status::Connected { ref os, .. } if os == "linux"), "{status:?}");
-
-    let home = hosts.call(id, "projects_home", Value::Null).unwrap();
-    log.step(format_args!("projects_home: {home}"));
-    assert!(home.as_str().is_some_and(|h| h.starts_with('/')), "{home}");
-
-    let snapshot = hosts.call(id, "snapshot", Value::Null).unwrap();
-    log.step(format_args!("snapshot: {} projects", snapshot["projects"].as_array().map_or(0, Vec::len)));
-
-    // A change on the host comes back as a pushed snapshot, as the UI gets it.
-    let project = hosts.call(id, "add_project", json!({ "path": "/tmp" })).unwrap();
-    log.step(format_args!("add_project /tmp: {project}"));
-    wait(log, &rx, Duration::from_secs(30), |e| match e {
-        Event::Notify { method, params, .. } if method == "snapshot" => {
-            params["projects"].as_array().is_some_and(|p| p.iter().any(|p| p["id"] == project)).then_some(())
-        }
-        _ => None,
-    });
-    log.step("the host pushed a snapshot with it");
-
-    // Errors come back as Duolo's own, which the UI words in the user's language.
-    let err = hosts.call(id, "rename_task", json!({ "task": 4242, "title": "x" })).unwrap_err();
-    log.step(format_args!("rename_task on a missing task: {} ({err})", err.code()));
-    assert_ne!(err.code(), "internal");
-    // Only what a host runs goes through.
-    assert!(hosts.call(id, "set_language", json!({ "language": "en" })).is_err());
-
-    let started = Instant::now();
-    hosts.disconnect_all(Duration::from_secs(20));
-    log.step(format_args!("disconnected in {:.2}s", started.elapsed().as_secs_f64()));
-    assert_eq!(hosts.list()[0].1, Status::Stopped);
-    assert!(hosts.call(id, "projects_home", Value::Null).is_err());
+/// Where the host runs: a container or a WSL distro, and how to get a shell in it.
+struct Target {
+    name: String,
+    shell: Shell,
+    /// The distro, for WSL: the host is then started as the desktop starts it (`Launch::Wsl`).
+    distro: Option<String>,
 }
 
-fn wait<T>(log: &Log, rx: &mpsc::Receiver<Event>, timeout: Duration, found: impl Fn(&Event) -> Option<T>) -> T {
-    let deadline = Instant::now() + timeout;
-    loop {
-        let left = deadline.saturating_duration_since(Instant::now());
-        let event = rx.recv_timeout(left).unwrap_or_else(|_| panic!("nothing after {timeout:?}"));
-        if let Event::Status { status, .. } = &event {
-            log.step(format_args!("status: {status:?}"));
+impl Target {
+    fn container(container: &str, user: Option<&str>) -> Self {
+        let mut args = vec!["exec".to_string(), "-i".to_string()];
+        if let Some(user) = user {
+            args.extend(["-u".to_string(), user.to_string()]);
         }
-        if let Some(value) = found(&event) {
-            return value;
+        args.extend([container, "/bin/sh", "-c"].map(String::from));
+        let name = format!("{container}{}", user.map(|u| format!(" as {u}")).unwrap_or_default());
+        Self { name, shell: Shell { program: "docker".into(), args, env: Vec::new() }, distro: None }
+    }
+
+    #[cfg(windows)]
+    fn wsl(distro: &str) -> Self {
+        let shell = Shell::wsl(duolo_host::hosts::wsl_exe().unwrap(), distro);
+        Self { name: distro.to_string(), shell, distro: Some(distro.to_string()) }
+    }
+
+    /// A shell as root, for setting the target up.
+    #[cfg(windows)]
+    fn root(&self) -> Shell {
+        let mut shell = self.shell.clone();
+        shell.args.splice(2..2, ["-u".to_string(), "root".to_string()]);
+        shell
+    }
+
+    /// The command line that starts `duolo serve` in the target: the same script `wsl.exe` is given.
+    fn serve_command(&self) -> (String, Vec<String>) {
+        let script = wsl::serve_args(&self.name, build()).pop().unwrap();
+        let mut args = self.shell.args.clone();
+        args.push(script);
+        (self.shell.program.display().to_string(), args)
+    }
+
+    fn launch(&self) -> Launch {
+        match &self.distro {
+            Some(distro) => Launch::Wsl { distro: distro.clone() },
+            None => {
+                let (program, args) = self.serve_command();
+                let env = self.shell.env.iter().cloned().collect::<BTreeMap<_, _>>();
+                Launch::Command { program, args, env }
+            }
         }
+    }
+
+    fn run(&self, script: &str) -> String {
+        let output = self.shell.run(script, &[]).unwrap();
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    }
+
+    /// The `duolo serve` processes running in the target.
+    fn serving(&self) -> Vec<String> {
+        let script = r#"for p in /proc/[0-9]*; do tr '\0' ' ' < "$p/cmdline" 2>/dev/null; echo; done"#;
+        self.run(script).lines().filter(|l| l.contains("duolo serve --stdio")).map(String::from).collect()
+    }
+
+    /// No `duolo serve` is left a few seconds after it was told to go, its agents with it (Orca #19316).
+    fn nothing_left(&self, log: &Log, within: Duration) {
+        let deadline = Instant::now() + within;
+        loop {
+            let left = self.serving();
+            if left.is_empty() {
+                log.step("nothing left running");
+                return;
+            }
+            assert!(Instant::now() < deadline, "still running after {within:?}: {left:?}");
+            std::thread::sleep(Duration::from_millis(500));
+        }
+    }
+
+    /// Installs this build from `DUOLO_TEST_ARCHIVE`, or finds it installed.
+    fn install(&self, log: &Log) {
+        let archive = env("DUOLO_TEST_ARCHIVE");
+        let started = Instant::now();
+        wsl::ensure_installed(&self.name, build(), &self.shell, |file| {
+            log.step(format_args!("{} asks for {file}", self.name));
+            Ok(std::fs::read(&archive)?)
+        })
+        .unwrap_or_else(|err| panic!("install in {} failed: {err}", self.name));
+        log.step(format_args!(
+            "duolo {} installed in {} ({:.2}s)",
+            build(),
+            self.name,
+            started.elapsed().as_secs_f64()
+        ));
     }
 }
 
-/// The processes running in the target, one command line each, through `shell`.
-fn processes(shell: &Shell) -> String {
-    let script = r#"for p in /proc/[0-9]*; do tr '\0' ' ' < "$p/cmdline" 2>/dev/null; echo; done"#;
-    String::from_utf8_lossy(&shell.run(script, &[]).unwrap().stdout).into_owned()
+/// The desktop's connections, and their events.
+struct Desktop {
+    hosts: Arc<Hosts>,
+    events: mpsc::Receiver<Event>,
+    _dir: tempfile::TempDir,
 }
 
-/// `duolo serve` is gone a few seconds after the disconnect, its agents with it.
-fn nothing_left(log: &Log, shell: &Shell) {
-    let deadline = Instant::now() + Duration::from_secs(15);
-    loop {
-        let running = processes(shell);
-        let left: Vec<&str> = running.lines().filter(|l| l.contains("serve --stdio")).collect();
-        if left.is_empty() {
-            log.step("nothing left running");
-            return;
+const ID: &str = "remote";
+
+impl Desktop {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let (tx, events) = mpsc::channel();
+        let hosts = Hosts::new(duolo_core::Paths::at(dir.path().join("desktop")), move |event| {
+            let _ = tx.send(event);
+        });
+        Self { hosts, events, _dir: dir }
+    }
+
+    fn connect(&self, target: &Target) {
+        self.hosts.connect(HostEntry { id: ID.into(), name: target.name.clone(), launch: target.launch() });
+    }
+
+    fn status(&self) -> Option<Status> {
+        self.hosts.list().into_iter().find(|(e, _)| e.id == ID).map(|(_, s)| s)
+    }
+
+    /// The host's status once `done` accepts it.
+    fn until(&self, log: &Log, timeout: Duration, done: impl Fn(&Status) -> bool) -> Status {
+        let deadline = Instant::now() + timeout;
+        let mut last = None;
+        loop {
+            let status = self.status();
+            if status != last {
+                log.step(format_args!("status: {status:?}"));
+                last = status.clone();
+            }
+            if let Some(status) = status.filter(|s| done(s)) {
+                return status;
+            }
+            assert!(Instant::now() < deadline, "no such status within {timeout:?}; now {last:?}");
+            std::thread::sleep(Duration::from_millis(50));
         }
-        assert!(Instant::now() < deadline, "still running after the disconnect: {left:?}");
-        std::thread::sleep(Duration::from_millis(500));
+    }
+
+    fn connected(&self, log: &Log) {
+        let started = Instant::now();
+        let status = self
+            .until(log, Duration::from_secs(120), |s| matches!(s, Status::Connected { .. } | Status::Failed { .. }));
+        assert!(matches!(&status, Status::Connected { os, .. } if os == "linux"), "{status:?}");
+        log.step(format_args!("connected in {:.2}s", started.elapsed().as_secs_f64()));
+    }
+
+    fn call(&self, method: &str, params: Value) -> Value {
+        self.hosts.call(ID, method, params).unwrap_or_else(|err| panic!("{method}: {err}"))
+    }
+
+    fn disconnect(&self, log: &Log) {
+        let started = Instant::now();
+        self.hosts.disconnect_all(Duration::from_secs(20));
+        log.step(format_args!("disconnected in {:.2}s", started.elapsed().as_secs_f64()));
+        assert_eq!(self.status(), Some(Status::Stopped));
     }
 }
 
+/// Whatever happens, the host's own messages end up in the CI log.
 struct ShowLog(std::path::PathBuf);
 
 impl Drop for ShowLog {
     fn drop(&mut self) {
         let text = std::fs::read_to_string(&self.0).unwrap_or_default();
-        eprintln!("--- host log ({}) ---\n{}--- end of host log ---", self.0.display(), text);
+        eprintln!("--- host log ---\n{text}--- end of host log ---");
     }
 }
 
-/// In a running container (`DUOLO_TEST_CONTAINER`), through `docker exec` as the desktop goes through `wsl.exe`.
-#[test]
-#[ignore = "needs a container and a Linux duolo archive; run by scripts/ci/remote-host-containers.sh"]
-fn installs_and_serves_in_a_container() {
-    let log = Log(Instant::now());
-    let container = env("DUOLO_TEST_CONTAINER");
-    let docker = |script: Option<String>| {
-        let mut args: Vec<String> = ["exec", "-i", &container, "/bin/sh", "-c"].map(String::from).to_vec();
-        args.extend(script);
-        args
-    };
-    let shell = Shell { program: "docker".into(), args: docker(None), env: Vec::new() };
-    install(&log, &container, &shell);
-    // The same script `wsl.exe` is given.
-    let script = wsl::serve_args(&container, duolo_host::rpc::build()).pop().unwrap();
-    log.step(format_args!("serve: {script}"));
-    let launch = Launch::Command { program: "docker".into(), args: docker(Some(script)), env: Default::default() };
-    serve(&log, launch);
-    nothing_left(&log, &shell);
-}
+/// Install, connect, run commands, get pushed snapshots, then disconnect with nothing left.
+fn installs_and_serves(target: &Target) {
+    let log = Log::new(&format!("installs and serves in {}", target.name));
+    target.install(&log);
+    // A second time it is found installed and not downloaded again.
+    wsl::ensure_installed(&target.name, build(), &target.shell, |_| panic!("installed twice")).unwrap();
+    let desktop = Desktop::new();
+    let _show = ShowLog(desktop.hosts.log_path(ID));
+    desktop.connect(target);
+    desktop.connected(&log);
 
-/// In a WSL distro (`DUOLO_TEST_WSL_DISTRO`), exactly as the desktop does; `DUOLO_WSL_ARCHIVE` is the archive and
-/// `DUOLO_TEST_WSL_VERSION`, when set, the WSL version the distro must be detected as.
-#[cfg(windows)]
-#[test]
-#[ignore = "needs WSL and a Linux duolo archive; run by scripts/ci/remote-host-wsl.ps1"]
-fn installs_and_serves_in_wsl() {
-    let log = Log(Instant::now());
-    let distro = env("DUOLO_TEST_WSL_DISTRO");
-    let detected = wsl::detect();
-    log.step(format_args!("detected: {detected:?}"));
-    assert!(detected.installed, "WSL isn't detected as installed");
-    let found = detected.distros.iter().find(|d| d.name == distro);
-    let found = found.unwrap_or_else(|| panic!("{distro} isn't listed"));
-    if let Ok(version) = std::env::var("DUOLO_TEST_WSL_VERSION") {
-        if !version.is_empty() {
-            assert_eq!(found.version.to_string(), version, "the registry's version of {distro}");
+    let home = desktop.call("projects_home", Value::Null);
+    log.step(format_args!("projects_home: {home}"));
+    assert!(home.as_str().is_some_and(|h| h.starts_with('/') && !h.contains('\\')), "{home}");
+
+    // A folder whose name has spaces and other scripts, as people name them.
+    let folder = target.run(r#"d="$HOME/duolo e2e/项目 with space"; mkdir -p "$d"; printf %s "$d""#);
+    let project = desktop.call("add_project", json!({ "path": folder }));
+    log.step(format_args!("add_project {folder}: {project}"));
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let pushed = desktop.events.recv_timeout(deadline.saturating_duration_since(Instant::now()));
+        if let Event::Notify { method, params, .. } = pushed.expect("no snapshot with the project was pushed") {
+            let projects = params["projects"].as_array().cloned().unwrap_or_default();
+            if method == "snapshot" {
+                if let Some(p) = projects.iter().find(|p| p["id"] == project) {
+                    assert_eq!(p["name"], "项目 with space");
+                    break;
+                }
+            }
         }
     }
-    let shell = Shell::wsl(duolo_host::hosts::wsl_exe().unwrap(), &distro);
-    let uname = shell.run("uname -a; cat /etc/os-release | head -2", &[]).unwrap();
-    log.step(format_args!("in {distro}: {}", String::from_utf8_lossy(&uname.stdout).trim()));
-    install(&log, &distro, &shell);
-    // Launch::Wsl installs (finds it installed now) and starts serve through wsl.exe itself.
-    serve(&log, Launch::Wsl { distro: distro.clone() });
-    nothing_left(&log, &shell);
+    log.step("the host pushed a snapshot with it");
+
+    // Errors come back as Duolo's own, which the UI words in the user's language.
+    let err = desktop.hosts.call(ID, "rename_task", json!({ "task": 4242, "title": "x" })).unwrap_err();
+    assert_ne!(err.code(), "internal", "{err}");
+
+    // One connection carries every call: no process per call (Orca #53572, #20497).
+    let mut times: Vec<Duration> = (0..200)
+        .map(|_| {
+            let started = Instant::now();
+            desktop.call("projects_home", Value::Null);
+            started.elapsed()
+        })
+        .collect();
+    times.sort();
+    let (p50, p95) = (times[100], times[190]);
+    log.step(format_args!("200 calls in a row: p50 {p50:?}, p95 {p95:?}, max {:?}", times[199]));
+    assert!(p95 < Duration::from_millis(250), "p95 {p95:?}");
+    let started = Instant::now();
+    let threads: Vec<_> = (0..8)
+        .map(|_| {
+            let hosts = desktop.hosts.clone();
+            std::thread::spawn(move || (0..25).all(|_| hosts.call(ID, "projects_home", Value::Null).is_ok()))
+        })
+        .collect();
+    assert!(threads.into_iter().all(|t| t.join().unwrap()));
+    log.step(format_args!("200 calls from 8 threads in {:?}", started.elapsed()));
+
+    desktop.disconnect(&log);
+    target.nothing_left(&log, Duration::from_secs(15));
+}
+
+/// Connecting again replaces the old host: only one `duolo serve` runs (T3 #19735: an old server survived and
+/// blocked the reconnect; T3 #26200: its port was still taken).
+fn reconnect_keeps_one_host(target: &Target) {
+    let log = Log::new(&format!("reconnect keeps one host in {}", target.name));
+    target.install(&log);
+    let desktop = Desktop::new();
+    let _show = ShowLog(desktop.hosts.log_path(ID));
+    desktop.connect(target);
+    desktop.connected(&log);
+    desktop.connect(target);
+    desktop.connected(&log);
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while target.serving().len() > 1 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(300));
+    }
+    let serving = target.serving();
+    log.step(format_args!("serving after the reconnect: {serving:?}"));
+    assert_eq!(serving.len(), 1, "{serving:?}");
+    desktop.call("projects_home", Value::Null);
+    desktop.disconnect(&log);
+    target.nothing_left(&log, Duration::from_secs(15));
+}
+
+/// The desktop crashes: its end of the pipe goes away without a word, and `duolo serve` ends by itself (Orca
+/// #19316: only `wsl.exe` was ended and the Linux side kept running).
+fn desktop_crash_ends_the_host(target: &Target) {
+    let log = Log::new(&format!("a desktop crash ends the host in {}", target.name));
+    target.install(&log);
+    let (program, args) = target.serve_command();
+    let mut child = duolo_core::process::command(&program)
+        .args(&args)
+        .envs(target.shell.env.iter().map(|(k, v)| (k, v)))
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::inherit())
+        .spawn()
+        .unwrap();
+    let remote =
+        Remote::start(BufReader::new(child.stdout.take().unwrap()), child.stdin.take().unwrap(), |_, _| {}, || {});
+    let hello = remote.hello().unwrap();
+    log.step(format_args!("hello: {hello:?}"));
+    assert_eq!(target.serving().len(), 1);
+    // Only the launcher (`wsl.exe`, `docker exec`) is ended, as when the desktop process dies.
+    child.kill().unwrap();
+    let _ = child.wait();
+    drop(remote);
+    log.step("the launcher is gone");
+    target.nothing_left(&log, Duration::from_secs(20));
+}
+
+fn container() -> Target {
+    Target::container(&env("DUOLO_TEST_CONTAINER"), None)
+}
+
+#[test]
+#[ignore = "needs a container; run by scripts/ci/remote-host-containers.sh"]
+fn container_installs_and_serves() {
+    installs_and_serves(&container());
+}
+
+#[test]
+#[ignore = "needs a container; run by scripts/ci/remote-host-containers.sh"]
+fn container_reconnect_keeps_one_host() {
+    reconnect_keeps_one_host(&container());
+}
+
+#[test]
+#[ignore = "needs a container; run by scripts/ci/remote-host-containers.sh"]
+fn container_desktop_crash_ends_the_host() {
+    desktop_crash_ends_the_host(&container());
+}
+
+/// Not root, and a home folder with a space in it: every path in the scripts is quoted.
+#[test]
+#[ignore = "needs a container; run by scripts/ci/remote-host-containers.sh"]
+fn container_user_with_a_space_in_home() {
+    let root = container();
+    root.run(r#"id dev >/dev/null 2>&1 || useradd -m -d "/home/dev user" -s /bin/sh dev"#);
+    let target = Target::container(&env("DUOLO_TEST_CONTAINER"), Some("dev"));
+    assert_eq!(target.run("printf %s \"$HOME\""), "/home/dev user");
+    installs_and_serves(&target);
+}
+
+/// A distro Duolo can't run on (here musl-based Alpine) is refused with what went wrong, not left "connecting"
+/// (Orca #33085: NixOS and old releases got an error that didn't help).
+#[test]
+#[ignore = "needs an Alpine container; run by scripts/ci/remote-host-containers.sh"]
+fn unsupported_distro_is_refused_with_a_reason() {
+    let log = Log::new("an unsupported distro is refused");
+    let target = Target::container(&env("DUOLO_TEST_UNSUPPORTED_CONTAINER"), None);
+    let archive = env("DUOLO_TEST_ARCHIVE");
+    let started = Instant::now();
+    let err = wsl::ensure_installed(&target.name, build(), &target.shell, |_| Ok(std::fs::read(&archive)?))
+        .expect_err("installed on a distro it can't run on");
+    log.step(format_args!("{} in {:.2}s: {err}", err.code(), started.elapsed().as_secs_f64()));
+    assert_eq!(err.code(), "wslInstallFailed");
+    assert!(err.to_string().len() > 20, "{err}");
+    assert!(started.elapsed() < Duration::from_secs(60));
+}
+
+#[cfg(windows)]
+mod in_wsl {
+    use super::*;
+
+    fn distro() -> Target {
+        Target::wsl(&env("DUOLO_TEST_WSL_DISTRO"))
+    }
+
+    fn wsl_exe(args: &[&str]) -> std::process::Output {
+        duolo_core::process::command(duolo_host::hosts::wsl_exe().unwrap())
+            .args(args)
+            .env("WSL_UTF8", "1")
+            .output()
+            .unwrap()
+    }
+
+    /// Detected from the registry as the WSL version it runs on, then installed and served through `wsl.exe`
+    /// exactly as the desktop does.
+    #[test]
+    #[ignore = "needs WSL; run by scripts/ci/remote-host-wsl.ps1"]
+    fn wsl_installs_and_serves() {
+        let target = distro();
+        let log = Log::new("detect");
+        let detected = wsl::detect();
+        log.step(format_args!("detected: {detected:?}"));
+        assert!(detected.installed, "WSL isn't detected as installed");
+        let found = detected.distros.iter().find(|d| d.name == target.name);
+        let found = found.unwrap_or_else(|| panic!("{} isn't listed", target.name));
+        if let Ok(version) = std::env::var("DUOLO_TEST_WSL_VERSION") {
+            if !version.is_empty() {
+                assert_eq!(found.version.to_string(), version, "the WSL version of {}", target.name);
+            }
+        }
+        log.step(format_args!("in {}: {}", target.name, target.run("uname -a; head -2 /etc/os-release").trim()));
+        installs_and_serves(&target);
+    }
+
+    #[test]
+    #[ignore = "needs WSL; run by scripts/ci/remote-host-wsl.ps1"]
+    fn wsl_reconnect_keeps_one_host() {
+        reconnect_keeps_one_host(&distro());
+    }
+
+    #[test]
+    #[ignore = "needs WSL; run by scripts/ci/remote-host-wsl.ps1"]
+    fn wsl_desktop_crash_ends_the_host() {
+        desktop_crash_ends_the_host(&distro());
+    }
+
+    /// The distro stops under a connected host (`wsl --terminate`, `wsl --shutdown`, a Windows update): the host
+    /// fails with a reason rather than "Connecting…" forever (T3 #14393), and connecting again works.
+    #[test]
+    #[ignore = "needs WSL; run by scripts/ci/remote-host-wsl.ps1"]
+    fn wsl_distro_stopping_is_reported_and_recovers() {
+        let target = distro();
+        let log = Log::new("the distro stops under a connected host");
+        target.install(&log);
+        let desktop = Desktop::new();
+        let _show = ShowLog(desktop.hosts.log_path(ID));
+        desktop.connect(&target);
+        desktop.connected(&log);
+        let out = wsl_exe(&["--terminate", &target.name]);
+        log.step(format_args!("wsl --terminate: {}", out.status));
+        let status = desktop.until(&log, Duration::from_secs(30), |s| matches!(s, Status::Failed { .. }));
+        match status {
+            Status::Failed { error } => assert_eq!(error.code(), "hostDisconnected", "{error}"),
+            other => panic!("{other:?}"),
+        }
+        // A cold start of the distro included.
+        desktop.connect(&target);
+        desktop.connected(&log);
+        desktop.call("projects_home", Value::Null);
+        desktop.disconnect(&log);
+        target.nothing_left(&log, Duration::from_secs(15));
+    }
+
+    /// A distro that isn't installed (any more) fails quickly with a reason that reads as text (Orca #51600:
+    /// wsl.exe speaks UTF-16 and messages came out garbled; Orca #33085: an unhelpful error).
+    #[test]
+    #[ignore = "needs WSL; run by scripts/ci/remote-host-wsl.ps1"]
+    fn wsl_unknown_distro_fails_with_a_readable_reason() {
+        let log = Log::new("an unknown distro");
+        let target = Target::wsl("duolo-no-such-distro");
+        let desktop = Desktop::new();
+        let started = Instant::now();
+        desktop.connect(&target);
+        let status = desktop.until(&log, Duration::from_secs(60), |s| matches!(s, Status::Failed { .. }));
+        let Status::Failed { error } = status else { unreachable!() };
+        log.step(format_args!("failed in {:.2}s: {} {error}", started.elapsed().as_secs_f64(), error.code()));
+        let text = error.to_string();
+        assert!(!text.contains('\0') && !text.contains('\u{fffd}'), "garbled: {text:?}");
+        assert!(started.elapsed() < Duration::from_secs(30));
+    }
+
+    /// Windows drives not mounted (`[automount] enabled=false`): nothing Duolo does in the distro goes through
+    /// them (T3 #8297: the backend never started; Orca #57157: a custom automount root).
+    #[test]
+    #[ignore = "needs WSL; run by scripts/ci/remote-host-wsl.ps1"]
+    fn wsl_works_without_windows_drives() {
+        let target = distro();
+        let log = Log::new("without automount");
+        let root = target.root();
+        let setup = r#"if [ -e /etc/wsl.conf ]; then cp -p /etc/wsl.conf /etc/wsl.conf.duolo-e2e; else : > /etc/wsl.conf.duolo-e2e.none; fi
+printf '\n[automount]\nenabled=false\n' >> /etc/wsl.conf"#;
+        root.run(setup, &[]).unwrap();
+        wsl_exe(&["--terminate", &target.name]);
+        log.step(format_args!("/mnt now: {:?}", target.run("ls /mnt 2>&1 | head -5").trim()));
+        let result = std::panic::catch_unwind(|| installs_and_serves(&target));
+        let restore = r#"if [ -e /etc/wsl.conf.duolo-e2e.none ]; then rm -f /etc/wsl.conf /etc/wsl.conf.duolo-e2e.none
+else mv /etc/wsl.conf.duolo-e2e /etc/wsl.conf; fi"#;
+        root.run(restore, &[]).unwrap();
+        wsl_exe(&["--terminate", &target.name]);
+        if let Err(panic) = result {
+            std::panic::resume_unwind(panic);
+        }
+    }
+
+    /// A distro whose name isn't ASCII (Orca #51540: listed garbled and unusable).
+    #[test]
+    #[ignore = "needs WSL and a second distro; run by scripts/ci/remote-host-wsl.ps1"]
+    fn wsl_non_ascii_distro_name() {
+        let name = env("DUOLO_TEST_WSL_UNICODE_DISTRO");
+        let log = Log::new(&format!("a distro named {name}"));
+        let detected = wsl::detect();
+        log.step(format_args!("detected: {detected:?}"));
+        assert!(detected.distros.iter().any(|d| d.name == name), "{name} isn't listed as it is");
+        installs_and_serves(&Target::wsl(&name));
+    }
 }

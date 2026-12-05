@@ -1,0 +1,73 @@
+# WSL 远程主机的测试场景
+
+[wsl-host.md](wsl-host.md) 的配套：Orca、T3 Code 的用户在 WSL 上遇到过的问题，每条对应我们的哪个测试、在哪一层跑。
+新问题先在这里加一行，再写测试。
+
+## 一、和 Orca、T3 Code 的对比（2026-12）
+
+| | Orca | T3 Code | Duolo |
+|---|---|---|---|
+| WSL 相关单元测试 | 78 个测试文件（大多是界面和搬家流程） | 约 10 个，`wsl.exe` 是模拟的 | `duolo-host` 的单元测试 + 本机进程集成测试 |
+| 真实 WSL 的端到端测试 | 1 个流程（在 WSL 里打开终端、启动 Agent，重复 3 次），只在手动触发或被调用时跑；粘贴、图片、发行版停止的测试已撤掉 | 没有；Windows 测试也只能手动触发 | 每次推送都跑：7 个场景 × WSL 2 / WSL 1 / Windows Server 2022 × 3 轮 |
+| 干净 Linux 上能不能跑 | 部署时探测 glibc | 依赖发行版里装的 Node | 每次推送：检查链接的库和 glibc 版本，在 3 个干净镜像（x86_64 和 ARM 各一遍）里跑完整流程，Alpine 必须被明确拒绝 |
+| "确实跑了"的检查 | 有（核对 3 次都执行了） | 无 | 有：先列出应跑的场景数，再核对通过数；跑了 0 个算失败 |
+| 发行版的 WSL 版本 | 读注册表的 `Version`（实际是文件系统格式，见下文第 13 条），部署时再看 `uname -r` | 解析 `wsl -l -v` 的文字 | 读注册表的 `Flags` 的 `0x8` 位，CI 用 WSL 1 和 WSL 2 各验证一次 |
+
+## 二、测试层级
+
+| 层级 | 在哪跑 | 位置 |
+|---|---|---|
+| 单元 | 每个平台 | `crates/duolo-host/src/{wsl,hosts,client}.rs` 的 `tests` |
+| 本机进程 | macOS、Linux（真的 `duolo serve` 子进程，用 `sh` 脚本模拟出问题的主机） | `crates/duolo-cli/tests/host_scenarios.rs`、`serve.rs` |
+| 干净容器 | CI 的 `linux-cli`：x86_64 和 ARM；ubuntu:22.04、ubuntu:24.04、debian:bookworm-slim，非 root 用户，Alpine；`docker exec` 代替 `wsl.exe` | `crates/duolo-host/tests/remote_host.rs` 的 `container_*`、`unsupported_*`；`scripts/ci/remote-host-containers.sh` |
+| 真实 WSL | CI 的 `wsl`：Windows 最新版上 WSL 2 和 WSL 1，Windows Server 2022 上 WSL 1；固定版本的 Ubuntu 24.04 镜像，`wsl --import` | `remote_host.rs` 的 `wsl_*`；`scripts/ci/remote-host-wsl.ps1` |
+
+本地跑容器那一层：先编译 Linux 版（`cargo build -p duolo-cli --no-default-features`，Mac 上用 Docker 编译），再
+`scripts/ci/remote-host-containers.sh <linux 版 duolo>`。
+
+## 三、场景
+
+"层级"一列：单 = 单元，本 = 本机进程，容 = 干净容器，W = 真实 WSL。
+
+| # | 场景 | 别人的问题 | 我们的测试 | 层级 |
+|---|---|---|---|---|
+| 1 | 没装 WSL 的电脑不启动任何 WSL 相关的东西 | T3 #27723（弹出 WSL 安装），Orca #40771（每 5 分钟跑一次 `wsl.exe`，弹出 UAC） | `detects_without_starting_anything`、`no_file_means_no_hosts`；探测只读注册表 | 单 |
+| 2 | `wsl.exe` 用系统目录里的那个 | Orca #45172（十处从 PATH 找 `wsl.exe`） | `wsl_exe_is_windows_own` | 单 |
+| 3 | 发行版名字不是 ASCII | Orca #51540（乱码，不能用） | `lists_the_users_distros_default_first`、`starts_serve_without_letting_wsl_rewrite_the_arguments`、`wsl_non_ascii_distro_name` | 单、W |
+| 4 | `wsl.exe` 的报错是 UTF-16 | Orca #51600（非英文 Windows 上乱码） | `reads_wsl_exe_messages_in_either_encoding`、`wsl_unknown_distro_fails_with_a_readable_reason` | 单、W |
+| 5 | 连接前有别的输出（登录提示、`.bashrc`） | T3 #3709（静默卡在"Connecting to WSL…"） | `output_before_the_protocol_is_skipped` | 本 |
+| 6 | 主机一启动就崩溃 | T3 #14393（一直显示连接中） | `a_host_that_crashes_on_start_fails_fast_with_its_log`、`a_host_that_goes_away_fails` | 本 |
+| 7 | 发行版在连接中被停掉（`wsl --terminate`、`--shutdown`） | T3 #14393；Orca 撤掉了这个测试 | `wsl_distro_stopping_is_reported_and_recovers`（报"连接断开"，重连恢复） | W |
+| 8 | 发行版不存在或已卸载 | Orca #33085 | `wsl_unknown_distro_fails_with_a_readable_reason`、`calls_to_a_host_that_isnt_there_say_so` | 单、W |
+| 9 | 版本不一致、装坏的程序 | T3 #19735、#48433（截断的二进制被装上，反复崩溃） | `a_host_of_another_build_is_refused`、`installs_a_build_that_runs_and_keeps_two`（坏包、跑不起来的程序都不替换已装的）、`downloads_only_what_matches_its_checksum` | 单、本 |
+| 10 | 旧主机没退，挡住重连 | T3 #19735、#26200（端口被占用） | `reconnecting_replaces_the_old_host`、`*_reconnect_keeps_one_host`（发行版里只剩一个 `serve`） | 本、容、W |
+| 11 | 退出、崩溃后 Linux 里有残留进程 | Orca #19316（只结束了 `wsl.exe`） | `a_hung_host_is_ended_with_its_children`、`*_desktop_crash_ends_the_host`（只杀启动器，`serve` 自己退出）、每个场景结尾的 `nothing_left` | 本、容、W |
+| 12 | 每次调用都起一个 `wsl.exe`，界面卡死 | Orca #53572、#20497、#11363 | `calls_are_fast_in_a_row_and_at_once`、`installs_and_serves` 里的 200 次连续调用和 8 线程并发（记录 p50 / p95） | 本、容、W |
+| 13 | 判断发行版是 WSL 1 还是 2 | Orca 读注册表的 `Version`，那是文件系统格式，新发行版都是 2 | `lists_the_users_distros_default_first`（按 `Flags`）、`wsl_installs_and_serves`（和设定的 WSL 版本核对） | 单、W |
+| 14 | 大量输出被切碎、拼得很慢 | Orca #56126 | `many_projects_with_any_names_arrive_whole`（150 个项目的快照） | 本 |
+| 15 | 路径里有空格、中文、`$`、引号 | T3（`--exec` 的注释）、多处 | `reads_windows_paths_into_a_distro`、`many_projects_with_any_names_arrive_whole`、`container_user_with_a_space_in_home`、`installs_and_serves` 的项目名 | 单、本、容、W |
+| 16 | 主机报告的是 Windows 路径 | T3 #16365，Orca #26290（WSL 里跑了 Windows 的 hook） | `the_host_reports_its_own_paths`、`installs_and_serves` 的 `projects_home` | 本、容、W |
+| 17 | 不挂 Windows 盘或挂在别处 | T3 #8297（后端起不来），Orca #57157 | `wsl_works_without_windows_drives` | W |
+| 18 | 精简的发行版缺系统库 | 我们自己的 libasound / libssl / libdbus | `check-linux-deps.sh`、干净镜像里直接跑 `--version` | 容 |
+| 19 | 不支持的发行版（musl、NixOS、glibc 太旧） | Orca #33085 | `unsupported_distro_is_refused_with_a_reason`（Alpine） | 容 |
+| 20 | ARM 版 | T3 #9504（缺 ARM 版后端），Orca #22186 | `linux-cli` 在 ARM 机器上整套再跑一遍；`release_file` 的单元测试 | 单、容 |
+| 21 | `hosts.json` 写坏了 | T3 #4750、#34076（文件坏了整个应用空白） | `a_broken_file_is_reported_and_kept`、`hosts_are_saved_and_read_back` | 单 |
+| 22 | 主机日志写得很多 | — | `a_host_that_floods_its_log_still_connects` | 本 |
+| 23 | 正在连接时断开 | — | `disconnecting_while_connecting_stays_stopped` | 本 |
+| 24 | 多台主机互不干扰 | Orca #45251（账号串了）的前提 | `several_hosts_keep_to_themselves` | 本 |
+| 25 | 失败原因被"连接断开"覆盖 | 这批测试发现的 | `a_host_of_another_build_is_refused` 的后半段 | 本 |
+| 26 | 非 root 用户、家目录带空格 | — | `container_user_with_a_space_in_home` | 容 |
+
+## 四、还没覆盖的（随后面的步骤补）
+
+| 场景 | 别人的问题 | 什么时候补 |
+|---|---|---|
+| 登录 shell 的 PATH、`SSH_AUTH_SOCK` 带进 Agent | T3 #35168、#5740、#11872 | 远程主机上能建任务、开终端后（端到端里建一个 git 项目和任务） |
+| WSL 里的 Agent 不用 Windows 的配置和 hook | Orca #26290、#48483 | 同上 |
+| `gh` 每调用一次漏一个 `dbus-daemon` | T3 #23603 | 同上 |
+| 账号、用量按主机算 | Orca #45251、#48914；T3 #7858 | 第 5 步 |
+| 手机、插件、bot 看得到 WSL 项目 | Orca #57733、#51917、#46387；T3 #16817 | 第 5 步 |
+| 项目在 `/mnt/c` 上时提示会很慢 | T3 #36675、#37045 | 第 4 步（界面） |
+| 启动外部程序不闪控制台窗口 | T3 #36791，Orca #41125 | 第 4 步，手动清单 |
+| 中文 Windows 上的 `wsl.exe` 报错 | Orca #51600 | 单元测试已覆盖解码；真机放进手动清单 |
+| Alpine 的拒绝原因说清楚是缺 glibc | — | 探测时检查 glibc，报专门的错误 |

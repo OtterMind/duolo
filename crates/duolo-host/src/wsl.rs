@@ -232,12 +232,25 @@ fn sha256_hex(bytes: &[u8]) -> String {
 
 /// The last lines a failed script printed, for the message.
 fn reason(output: &Output) -> String {
-    let text = String::from_utf8_lossy(if output.stderr.is_empty() { &output.stdout } else { &output.stderr });
+    let text = decode(if output.stderr.is_empty() { &output.stdout } else { &output.stderr });
     let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
     match lines.len() {
         0 => output.status.to_string(),
         n => lines[n.saturating_sub(3)..].join(" "),
     }
+}
+
+/// Text a program printed: `wsl.exe`'s own messages are UTF-16 where it ignores `WSL_UTF8` (the WSL built into
+/// older Windows), everything from Linux is UTF-8 (Orca #51600: UTF-16 read as UTF-8 came out garbled).
+pub fn decode(bytes: &[u8]) -> String {
+    // UTF-16 has zero bytes in ASCII text and is rarely valid UTF-8 otherwise (Chinese messages have no zeros).
+    let utf8 = std::str::from_utf8(bytes).ok().filter(|text| !text.contains('\0'));
+    let utf16 = bytes.starts_with(&[0xff, 0xfe]) || (utf8.is_none() && bytes.len().is_multiple_of(2));
+    if !utf16 {
+        return String::from_utf8_lossy(bytes).into_owned();
+    }
+    let units: Vec<u16> = bytes.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+    String::from_utf16_lossy(&units).trim_start_matches('\u{feff}').to_string()
 }
 
 /// What this computer has of WSL, read from the registry without starting anything: asking `wsl.exe` could start
@@ -493,6 +506,20 @@ mod tests {
         if !cfg!(windows) {
             assert_eq!(detected, Detected::default());
         }
+    }
+
+    #[test]
+    fn reads_wsl_exe_messages_in_either_encoding() {
+        let message =
+            "There is no distribution with the supplied name.\r\nError code: Wsl/Service/WSL_E_DISTRO_NOT_FOUND";
+        let utf16: Vec<u8> = message.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        assert_eq!(decode(&utf16), message);
+        let with_bom: Vec<u8> = [0xff, 0xfe].into_iter().chain(utf16.iter().copied()).collect();
+        assert_eq!(decode(&with_bom), message);
+        let chinese: Vec<u8> = "不存在具有所提供名称的分发。".encode_utf16().flat_map(u16::to_le_bytes).collect();
+        assert_eq!(decode(&chinese), "不存在具有所提供名称的分发。");
+        assert_eq!(decode(message.as_bytes()), message);
+        assert_eq!(decode("项目 ünïcode".as_bytes()), "项目 ünïcode");
     }
 
     #[test]

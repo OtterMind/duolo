@@ -1,53 +1,110 @@
-# The standalone Linux duolo in a real WSL distro, exactly as the desktop runs it: detected from the registry,
-# installed through wsl.exe, served, driven and disconnected (crates/duolo-host/tests/remote_host.rs).
+# The standalone Linux duolo in real WSL distros, exactly as the desktop runs it: detected from the registry,
+# installed through wsl.exe, served, driven, stopped under it and disconnected
+# (crates/duolo-host/tests/remote_host.rs, the `wsl_` scenarios).
 #
-#   pwsh scripts/ci/remote-host-wsl.ps1 -Archive target\remote-host\duolo-linux.tar.gz [-Distro Ubuntu] [-WslVersion 2]
+# The distros come from a pinned Ubuntu 24.04 WSL image checked against its SHA-256 and imported with
+# `wsl --import` (as Orca's CI does), so every run starts from the same system: one named Ubuntu-24.04, and a copy
+# with a non-ASCII name. Every scenario runs -Repeat times, and the job fails unless each one ran and passed every
+# time (an ignored test that matches nothing "passes" with 0 tests).
 #
-# Without -Distro it uses the default distro. With -WslVersion the test also checks the version Duolo detects.
+#   pwsh scripts/ci/remote-host-wsl.ps1 -Archive target\remote-host\duolo-linux.tar.gz -WslVersion 2 -Repeat 3
 param(
     [Parameter(Mandatory = $true)][string]$Archive,
-    [string]$Distro,
-    [string]$WslVersion
+    [ValidateSet('1', '2')][string]$WslVersion = '2',
+    [int]$Repeat = 1,
+    [string]$Logs = 'target/remote-host/logs'
 )
 $ErrorActionPreference = 'Stop'
-# wsl.exe's own output in UTF-8, not UTF-16.
+# wsl.exe's own output in UTF-8 where it supports it.
 $env:WSL_UTF8 = '1'
-
+New-Item -ItemType Directory -Force $Logs | Out-Null
+$Logs = (Resolve-Path $Logs).Path
 $Archive = (Resolve-Path $Archive).Path
 Write-Host "archive: $Archive ($((Get-Item $Archive).Length) bytes)"
-Write-Host '== wsl --version'
+
+function Section($title) { Write-Host "::group::$title" }
+function EndSection { Write-Host '::endgroup::' }
+
+Section 'WSL on this runner'
 wsl.exe --version
-Write-Host '== wsl --list --verbose'
+wsl.exe --status
+EndSection
+
+Section 'Import the pinned Ubuntu 24.04'
+$rootfs = Join-Path $env:RUNNER_TEMP 'ubuntu-24.04.wsl'
+$url = 'https://releases.ubuntu.com/24.04.4/ubuntu-24.04.4-wsl-amd64.wsl'
+$sha256 = '9b2f7730dc68227dd04a9f3e5eab86ad85caf556b8606ad94f1f29ff5c4fd3f5'
+for ($try = 1; $try -le 3; $try++) {
+    try { Invoke-WebRequest $url -OutFile $rootfs; break } catch { if ($try -eq 3) { throw }; Start-Sleep 10 }
+}
+if ((Get-FileHash $rootfs -Algorithm SHA256).Hash.ToLowerInvariant() -ne $sha256) { throw 'Ubuntu image checksum mismatch' }
+$distro = 'Ubuntu-24.04'
+wsl.exe --import $distro (Join-Path $env:RUNNER_TEMP 'wsl-ubuntu') $rootfs --version $WslVersion
+if ($LASTEXITCODE -ne 0) { throw "wsl --import $distro failed: $LASTEXITCODE" }
+wsl.exe --set-default $distro
+wsl.exe --distribution $distro --exec /usr/bin/true
+if ($LASTEXITCODE -ne 0) { throw "$distro did not start: $LASTEXITCODE" }
+# A second copy whose name isn't ASCII (Orca #51540). If WSL refuses the name, that scenario is skipped and said so.
+$unicode = 'Übuntu-测试'
+wsl.exe --import $unicode (Join-Path $env:RUNNER_TEMP 'wsl-unicode') $rootfs --version $WslVersion
+$skip = @()
+if ($LASTEXITCODE -eq 0) {
+    $env:DUOLO_TEST_WSL_UNICODE_DISTRO = $unicode
+} else {
+    Write-Host "::warning::WSL refused the distro name $unicode ($LASTEXITCODE); its scenario is skipped"
+    $skip = @('--skip', 'wsl_non_ascii_distro_name')
+}
 wsl.exe --list --verbose
-Write-Host '== registry'
-Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss' -ErrorAction SilentlyContinue |
-    ForEach-Object { Get-ItemProperty $_.PSPath | Select-Object DistributionName, Version, State } | Format-Table
+EndSection
+
+Section 'What the registry says'
+$lxss = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss'
+Get-ChildItem $lxss | ForEach-Object { Get-ItemProperty $_.PSPath } |
+    Select-Object DistributionName, Version, @{ n = 'Flags'; e = { '0x{0:x}' -f $_.Flags } }, State | Format-Table | Out-String | Write-Host
 foreach ($service in 'WslService', 'LxssManager') {
-    $found = Test-Path "HKLM:\SYSTEM\CurrentControlSet\Services\$service"
-    Write-Host "service ${service}: $found"
+    Write-Host "service ${service}: $(Test-Path "HKLM:\SYSTEM\CurrentControlSet\Services\$service")"
 }
+EndSection
 
-if (-not $Distro) {
-    # The name a distro is registered under isn't always the one it was installed as (Ubuntu-22.04 -> Ubuntu).
-    $lxss = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss'
-    $default = (Get-ItemProperty $lxss).DefaultDistribution
-    $Distro = (Get-ItemProperty "$lxss\$default").DistributionName
-    Write-Host "default distro: $Distro"
-}
-
-$env:DUOLO_TEST_WSL_DISTRO = $Distro
+$env:DUOLO_TEST_WSL_DISTRO = $distro
 $env:DUOLO_TEST_WSL_VERSION = $WslVersion
 $env:DUOLO_TEST_ARCHIVE = $Archive
 # What the desktop installs from for a build that isn't released.
 $env:DUOLO_WSL_ARCHIVE = $Archive
-$started = Get-Date
-cargo test --locked -p duolo-host --test remote_host installs_and_serves_in_wsl -- --ignored --exact --nocapture
-$code = $LASTEXITCODE
-$seconds = [int]((Get-Date) - $started).TotalSeconds
 
-$result = if ($code -eq 0) { 'ok' } else { 'FAILED' }
-if ($env:GITHUB_STEP_SUMMARY) {
-    "### Remote host in WSL $WslVersion`n| distro | detect + install + serve + disconnect | time |`n|---|---|---|`n| $Distro | $result | ${seconds}s |" |
-        Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+cargo test --locked -p duolo-host --test remote_host --no-run
+if ($LASTEXITCODE -ne 0) { throw 'the scenarios did not build' }
+$listed = cargo test --locked -p duolo-host --test remote_host -- --list --ignored wsl_ @skip 2>$null
+$expected = @($listed | Where-Object { $_ -match ': test$' }).Count
+if ($expected -eq 0) { throw 'no wsl_ scenarios found' }
+Write-Host "$expected scenarios, $Repeat round(s)"
+
+$rows = @()
+$failed = $false
+for ($round = 1; $round -le $Repeat; $round++) {
+    Section "Round $round of $Repeat"
+    $log = Join-Path $Logs "wsl$WslVersion-round$round.log"
+    $started = Get-Date
+    cargo test --locked -p duolo-host --test remote_host -- --ignored --test-threads=1 --nocapture wsl_ @skip 2>&1 |
+        ForEach-Object { "$_" } | Tee-Object -FilePath $log
+    $code = $LASTEXITCODE
+    $seconds = [int]((Get-Date) - $started).TotalSeconds
+    $passed = 0
+    $result = Select-String -Path $log -Pattern 'test result: \w+\. (\d+) passed' | Select-Object -Last 1
+    if ($result) { $passed = [int]$result.Matches[0].Groups[1].Value }
+    $ok = ($code -eq 0 -and $passed -eq $expected)
+    if (-not $ok) {
+        $failed = $true
+        Write-Host "::error::WSL $WslVersion round ${round}: $passed of $expected scenarios passed"
+    }
+    $rows += "| $round | $passed / $expected | $(if ($ok) { 'ok' } else { 'FAILED' }) | ${seconds}s |"
+    EndSection
 }
-exit $code
+
+$table = @("| round | scenarios passed | result | time |", '|---|---|---|---|') + $rows
+$table | Write-Host
+if ($env:GITHUB_STEP_SUMMARY) {
+    $os = (Get-CimInstance Win32_OperatingSystem).Caption
+    @("### Remote host in WSL $WslVersion ($os)", '') + $table | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+}
+if ($failed) { exit 1 }

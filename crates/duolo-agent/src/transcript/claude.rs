@@ -5,7 +5,7 @@ use std::time::SystemTime;
 
 use serde_json::Value;
 
-use super::{first_lines, recent_sessions, tool_target, user_text, Entry, Format};
+use super::{first_lines, recent_sessions, tool_target, user_text, Context, Entry, Format};
 
 #[derive(Debug)]
 pub(super) struct Claude;
@@ -59,6 +59,20 @@ impl Format for Claude {
             _ => Vec::new(),
         }
     }
+
+    /// 一条回复的 `usage`：输入、写缓存、读缓存、输出加起来就是这时的上下文。子任务（sidechain）的不算；
+    /// Claude Code 自己补的回复（例如出错时）用量都是 0，也不算。记录里没写窗口大小。
+    fn context(&self, v: &Value) -> Option<Context> {
+        if v["type"] != "assistant" || v["isSidechain"].as_bool() == Some(true) {
+            return None;
+        }
+        let usage = &v["message"]["usage"];
+        let tokens: u64 = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"]
+            .iter()
+            .filter_map(|k| usage[k].as_u64())
+            .sum();
+        (tokens > 0).then_some(Context { tokens, window: None })
+    }
 }
 
 /// Claude Code 存会话的目录名：工作目录里不是字母、数字、`-` 的字符都换成 `-`。
@@ -77,6 +91,18 @@ fn is_headless(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn context_is_the_last_replys_usage() {
+        let reply = |usage: Value, sidechain: bool| serde_json::json!({"type": "assistant", "isSidechain": sidechain, "message": {"usage": usage}});
+        let usage = serde_json::json!({
+            "input_tokens": 2, "cache_creation_input_tokens": 846, "cache_read_input_tokens": 106535, "output_tokens": 218
+        });
+        assert_eq!(Claude.context(&reply(usage.clone(), false)), Some(Context { tokens: 107_601, window: None }));
+        assert_eq!(Claude.context(&reply(usage, true)), None, "子任务的不算");
+        assert_eq!(Claude.context(&reply(serde_json::json!({"input_tokens": 0, "output_tokens": 0}), false)), None);
+        assert_eq!(Claude.context(&serde_json::json!({"type": "user", "message": {"content": "hi"}})), None);
+    }
 
     #[test]
     fn dir_names() {

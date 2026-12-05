@@ -243,6 +243,8 @@ struct TaskView: View {
                         if seq != expandedReview(row) {
                             ReviewLine(reviewer: reviewer, ok: ok, verdict: verdict, issues: issues)
                         }
+                    case .said(.fresh(_, let tokens, let window, let current)):
+                        FreshSessionLine(tokens: tokens, window: window, resume: current ? { resumeEarlierSession() } : nil)
                     }
                 }
                 .id(entry.id)
@@ -407,6 +409,11 @@ struct TaskView: View {
 
     private var entries: [Entry] { ((showEarlier ? timeline.earlier : []) + timeline.items).map(Entry.said) }
 
+    /// 换账号时开了新会话后，改为接回原来的会话。
+    private func resumeEarlierSession() {
+        Task { await model.submit(.resumeSession(task: id)) }
+    }
+
     /// Starts Duolo Bot over in a new conversation; plans, tasks, follow-ups and its notes carry on.
     private func startOver() {
         showEarlier = false
@@ -557,6 +564,32 @@ struct ReviewLine: View {
         }
         .font(.app(14, .medium, relativeTo: .subheadline)).foregroundStyle(style.color)
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// 换账号时上下文太大、开了新会话接着做：说一句，还能接回原会话时下面是按钮。和电脑任务顶部的提示同一份文案。
+struct FreshSessionLine: View {
+    @Environment(AppModel.self) private var model
+    let tokens: Int64
+    let window: Int64
+    /// 改为接回原会话；之后又换过写代码的 Agent 时为 nil。
+    let resume: (() -> Void)?
+
+    var body: some View {
+        let t = model.t
+        let percent = window > 0 ? Int((Double(tokens) * 100 / Double(window)).rounded()) : 0
+        let count = tokens.formatted(.number.notation(.compactName).locale(Locale(identifier: t.code)))
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Icon("sync", size: 14).accessibilityHidden(true)
+                Text(t("freshSession.notice", ["tokens": count, "percent": "\(percent)"])).multilineTextAlignment(.leading)
+            }
+            if let resume {
+                Button(t("freshSession.resume"), action: resume)
+                    .font(.app(14, .medium, relativeTo: .subheadline)).foregroundStyle(Palette.greenText).frame(minHeight: 44)
+            }
+        }
+        .font(.app(14, relativeTo: .subheadline)).foregroundStyle(Palette.muted)
     }
 }
 

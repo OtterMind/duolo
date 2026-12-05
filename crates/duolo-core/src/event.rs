@@ -91,6 +91,15 @@ pub enum EventKind {
         to: u32,
         kind: String,
     },
+    /// 额度用完换账号时，上下文太大（到了窗口的一定比例），没有接回原来的会话，而是开了新会话接着做：
+    /// `from` 换下来（还能接回，见 [`Command::ResumeSession`]），`to` 带着交接说明接手。
+    /// `tokens` 是原来会话的上下文大小，`window` 是模型的窗口。
+    FreshSession {
+        from: u32,
+        to: u32,
+        tokens: u64,
+        window: u64,
+    },
     /// 换了审阅的 Agent（插件 id）。
     ReviewerChanged {
         reviewer: String,
@@ -170,6 +179,10 @@ pub enum Command {
     SwitchWriter {
         task: TaskId,
         agent: String,
+    },
+    /// 换账号时开了新会话（[`EventKind::FreshSession`]）后，改为接回原来的会话。
+    ResumeSession {
+        task: TaskId,
     },
     /// 换审阅的 Agent（插件 id）。
     SetReviewer {

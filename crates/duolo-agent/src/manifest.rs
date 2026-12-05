@@ -302,6 +302,9 @@ pub struct TranscriptSpec {
     /// 设置了这个环境变量时，用它作为数据目录。
     #[serde(default)]
     pub home_env: Option<String>,
+    /// 模型的上下文窗口（token）：会话记录里没写窗口大小时用，换账号时按它判断上下文大不大。
+    #[serde(default)]
+    pub context_window: Option<u64>,
 }
 
 /// 会话不是一个个文件（例如存在数据库里）时，用它自己的命令列出会话，认出这次的会话编号。

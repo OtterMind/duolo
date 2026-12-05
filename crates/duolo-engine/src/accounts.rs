@@ -3,17 +3,21 @@
 //! 额度用完由 Agent 自己报（钩子、聊天协议里的错误类型，插件的 `[account].limit_errors`），不认画面上的字。
 //! 换账号就是换启动时的环境变量：结束现在的进程，用新账号接着同一次会话启动，再让它继续。
 //! 对话记录在各个账号之间共用（账号文件夹里链接到默认文件夹），所以接得回来。
+//! 会话的上下文太大时不接回（新账号要把它整个重读一遍），开新会话接着做，见 docs/agents.md「额度用完换账号」。
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
-use duolo_agent::{Account, Home, Registry};
+use duolo_agent::{Account, Context, Home, Registry};
 use duolo_core::process::{output_within, OneShot, Prompted};
-use duolo_core::{t, AgentKey, AgentKind, Settings, UserError};
+use duolo_core::{t, AgentKey, AgentKind, AgentRole, Settings, UserError};
 
 use crate::engine::Engine;
+
+/// 换账号时，写代码的 Agent 的上下文到了模型窗口的这个比例（%），就开新会话接着做，不接回原来的会话。
+const FRESH_SESSION_PERCENT: u64 = 15;
 
 #[derive(Debug, Default)]
 pub(crate) struct Accounts {
@@ -174,11 +178,38 @@ impl Engine {
             self.accounts.chosen.insert(kind.0.clone(), next.id());
             self.save_account_settings();
         }
+        let large = self.large_context(key);
         self.stop_agent(key);
+        if let Some(context) = large {
+            match self.fresh_session(key, context) {
+                Ok(_) => return,
+                Err(err) => eprintln!("fresh session after switching accounts: {err:#}"),
+            }
+        }
         if self.spawn(key, false).is_ok() {
             self.queue_message(key, t("account.continue"));
         }
     }
+
+    /// 写代码的 Agent 的会话上下文到了窗口的 [`FRESH_SESSION_PERCENT`] 时，它有多大；不是写代码的（审阅者、
+    /// Duolo Bot）、读不出来、不够大时为 None。只读会话文件的末尾，很快。
+    fn large_context(&self, key: AgentKey) -> Option<Context> {
+        if self.is_bot(key.task) {
+            return None;
+        }
+        let task = self.state.task(key.task)?;
+        let agent = task.agent(key.agent).filter(|a| a.role == AgentRole::Writer)?;
+        let session = agent.session.as_deref()?;
+        let context = self.plugin_of(key).ok()?.context(&task.worktree, &self.home_of(key), session)?;
+        large_enough(context).then_some(context)
+    }
+}
+
+/// 上下文到了窗口的 [`FRESH_SESSION_PERCENT`]。
+fn large_enough(context: Context) -> bool {
+    context
+        .window
+        .is_some_and(|window| context.tokens.saturating_mul(100) >= window.saturating_mul(FRESH_SESSION_PERCENT))
 }
 
 /// The account to switch to when `used` ran out: the next ones in order, skipping accounts that ran out within
@@ -225,6 +256,15 @@ pub fn account_status(agents: &Registry, kind: &AgentKind, account: &Account) ->
 mod tests {
     use super::*;
     use duolo_agent::AccountSource;
+
+    #[test]
+    fn fresh_session_from_15_percent_of_the_window() {
+        let context = |tokens, window| Context { tokens, window };
+        assert!(large_enough(context(30_000, Some(200_000))));
+        assert!(!large_enough(context(29_999, Some(200_000))));
+        assert!(large_enough(context(40_000, Some(258_400))));
+        assert!(!large_enough(context(1_000_000, None)), "不知道窗口多大时接回原会话");
+    }
 
     #[test]
     fn rotation_skips_recently_exhausted_accounts_and_wraps() {

@@ -1,5 +1,5 @@
 {
-  "comment": "必须一致的行为。timeline 的 earlier 是 Duolo Bot 之前几次对话的段数（conversation_started 之前的，没有时是 0）。rows 的状态由 Rust（wire.rs 的 TaskState）测；手机端拿样例里的 state 测分组和第二行。markdown 是 Agent 的话怎么分块（手机上显示用）。Swift 和 Kotlin 的测试都读这一份。",
+  "comment": "必须一致的行为。timeline 的 fresh 是换账号时开的新会话（fresh_session），current 表示之后没再换过写代码的 Agent、还能接回原会话。timeline 的 earlier 是 Duolo Bot 之前几次对话的段数（conversation_started 之前的，没有时是 0）。rows 的状态由 Rust（wire.rs 的 TaskState）测；手机端拿样例里的 state 测分组和第二行。markdown 是 Agent 的话怎么分块（手机上显示用）。Swift 和 Kotlin 的测试都读这一份。",
   "preview": [
     { "in": "", "out": "" },
     { "in": "Done.", "out": "Done." },
@@ -102,6 +102,37 @@
       ],
       "items": [{ "kind": "user", "seq": 4, "text": "New" }],
       "earlier": 2,
+      "activity": null,
+      "diff": null,
+      "closed": false
+    },
+    {
+      "name": "a fresh session after switching accounts splits the steps; it can be undone until the writer changes again",
+      "events": [
+        { "task": 2, "seq": 1, "at": 1, "type": "message", "speaker": "user", "agent": 0, "text": "Fix login" },
+        { "task": 2, "seq": 2, "at": 2, "type": "tool", "agent": 0, "tool": "Read", "target": "a.ts" },
+        { "task": 2, "seq": 3, "at": 3, "type": "fresh_session", "from": 0, "to": 1, "tokens": 40002, "window": 200000 },
+        { "task": 2, "seq": 4, "at": 4, "type": "tool", "agent": 1, "tool": "Read", "target": "a.ts" },
+        { "task": 2, "seq": 5, "at": 5, "type": "fresh_session", "from": 1, "to": 2, "tokens": 90000, "window": 258400 }
+      ],
+      "items": [
+        { "kind": "user", "seq": 1, "text": "Fix login" },
+        { "kind": "steps", "seq": 2, "read": 1, "edit": 0, "run": 0, "other": 0, "steps": ["read a.ts"] },
+        { "kind": "fresh", "seq": 3, "tokens": 40002, "window": 200000, "current": false },
+        { "kind": "steps", "seq": 4, "read": 1, "edit": 0, "run": 0, "other": 0, "steps": ["read a.ts"] },
+        { "kind": "fresh", "seq": 5, "tokens": 90000, "window": 258400, "current": true }
+      ],
+      "activity": "read a.ts",
+      "diff": null,
+      "closed": false
+    },
+    {
+      "name": "resuming the earlier session (writer_changed) leaves the fresh session as a note",
+      "events": [
+        { "task": 2, "seq": 1, "at": 1, "type": "fresh_session", "from": 0, "to": 1, "tokens": 40002, "window": 200000 },
+        { "task": 2, "seq": 2, "at": 2, "type": "writer_changed", "from": 1, "to": 0, "kind": "claude" }
+      ],
+      "items": [{ "kind": "fresh", "seq": 1, "tokens": 40002, "window": 200000, "current": false }],
       "activity": null,
       "diff": null,
       "closed": false

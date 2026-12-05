@@ -851,6 +851,12 @@ pub async fn switch_writer(app: AppHandle, task: u64, kind: String, request: Opt
         .map(|key| key.agent)
 }
 
+/// 换账号时开了新会话后，改为接回原来的会话。返回接回的 Agent。
+#[tauri::command]
+pub fn resume_earlier_session(state: State<'_, AppState>, task: u64) -> Res<u32> {
+    Ok(state.engine().resume_earlier_session(TaskId(task))?.agent)
+}
+
 /// 分出新任务：照着现在的代码新建 worktree，`kind` 带着交接说明和 `request` 接着做，原来的任务不停。返回新任务。
 #[tauri::command]
 pub async fn fork_task(app: AppHandle, task: u64, kind: String, request: String) -> Res<u64> {

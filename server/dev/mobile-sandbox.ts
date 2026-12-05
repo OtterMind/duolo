@@ -8,6 +8,7 @@
 // POST http://localhost:8788/offline、/online  让模拟电脑离线、上线
 // POST http://localhost:8788/bot  The simulated computer makes Duolo Bot and it says hello (no open_bot from the phone needed)
 // POST http://localhost:8788/bot/new  Duolo Bot starts over in a new conversation, as if new_bot_conversation came in
+// POST http://localhost:8788/fresh  第一个任务的账号额度用完、上下文太大，换账号后开了新会话（fresh_session）
 //
 // 模拟电脑按 docs/mobile.md 的约定收发，Rust 的实现接上之前由它当参照。
 
@@ -656,6 +657,13 @@ function execute(command: Record<string, unknown>): { ok: boolean; task?: number
     case "interrupt":
       update(task, () => status(task, "idle"));
       return { ok: true };
+    case "resume_session": {
+      // 和电脑一样：最近一次开的新会话之后又换过写代码的 Agent 就接不回了。
+      const last = task.events.findLast((e) => e.type === "fresh_session" || e.type === "writer_changed");
+      if (last?.type !== "fresh_session") return { ok: false, error: "earlierSessionGone" };
+      update(task, () => record(task, "writer_changed", { from: last.to, to: last.from, kind: task.writer }));
+      return { ok: true };
+    }
     case "start_review":
       update(task, () => ((task.reviewingSince = Date.now()), record(task, "review_started", { reviewer: task.reviewer })));
       later(5000, () => update(task, () => finishReview(task, "pass", "No issues found", "[PASS] No issues found")));
@@ -759,6 +767,11 @@ createServer(async (req, res) => {
       wanted = true;
       connect();
       return reply("online");
+    case "/fresh": {
+      const t = tasks.find((x) => x !== bot);
+      if (t) update(t, () => record(t, "fresh_session", { from: 0, to: 1, tokens: 107_601, window: 200_000 }));
+      return reply(t ? "fresh session" : "no task");
+    }
     case "/bot/new": {
       const b = bot;
       if (b) update(b, () => record(b, "conversation_started"));

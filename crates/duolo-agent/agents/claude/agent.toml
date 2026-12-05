@@ -113,6 +113,8 @@ newline = "\u001B\r"
 format = "claude"
 home = ".claude"
 home_env = "CLAUDE_CONFIG_DIR"
+# 记录里没写窗口大小。1M 窗口的模型认不出来，按 20 万算只是早一点开新会话（见 docs/agents.md「额度用完换账号」）。
+context_window = 200000
 
 # 从 Claude Code 里启动 Duolo 时会被继承下来，让 Agent 以为自己是子会话（例如不保存对话记录，之后就无法恢复）。
 [env]

@@ -6,7 +6,7 @@ use std::time::SystemTime;
 
 use serde_json::Value;
 
-use super::{first_lines, recent_sessions, short, sorted_dirs, tool_target, user_text, Entry, Format};
+use super::{first_lines, recent_sessions, short, sorted_dirs, tool_target, user_text, Context, Entry, Format};
 
 #[derive(Debug)]
 pub(super) struct Codex;
@@ -84,6 +84,19 @@ impl Format for Codex {
             _ => Vec::new(),
         }
     }
+
+    /// `token_count` 事件：最近一次请求的用量（输入已经包括读缓存的部分）和模型的窗口。
+    fn context(&self, v: &Value) -> Option<Context> {
+        if v["type"] != "event_msg" || v["payload"]["type"] != "token_count" {
+            return None;
+        }
+        let info = &v["payload"]["info"];
+        let last = &info["last_token_usage"];
+        let tokens = last["total_tokens"]
+            .as_u64()
+            .or_else(|| Some(last["input_tokens"].as_u64()? + last["output_tokens"].as_u64().unwrap_or(0)))?;
+        Some(Context { tokens, window: info["model_context_window"].as_u64() })
+    }
 }
 
 /// 第一行说它在 `worktree` 里，而且不是后台运行的。
@@ -92,4 +105,22 @@ fn matches(path: &Path, worktree: &Path) -> bool {
     let Ok(meta) = serde_json::from_str::<Value>(&first) else { return false };
     let payload = &meta["payload"];
     payload["cwd"].as_str().is_some_and(|cwd| Path::new(cwd) == worktree) && payload["source"].as_str() != Some("exec")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn context_comes_from_token_counts() {
+        let line = serde_json::json!({"type": "event_msg", "payload": {"type": "token_count", "info": {
+            "total_token_usage": {"input_tokens": 43906, "output_tokens": 210, "total_tokens": 44116},
+            "last_token_usage": {"input_tokens": 23377, "cached_input_tokens": 20608, "output_tokens": 66, "total_tokens": 23443},
+            "model_context_window": 258400
+        }}});
+        assert_eq!(Codex.context(&line), Some(Context { tokens: 23443, window: Some(258400) }));
+        // 刚开始的会话还没有用量（`info` 是 null）。
+        let empty = serde_json::json!({"type": "event_msg", "payload": {"type": "token_count", "info": null}});
+        assert_eq!(Codex.context(&empty), None);
+    }
 }

@@ -97,10 +97,12 @@ class WireContractTest {
                     "overview"
                 }
                 is DesktopMessage.Events -> {
-                    assertEquals((1L..11L).toList(), m.events.map { it.seq })
+                    assertEquals((1L..13L).toList(), m.events.map { it.seq })
                     assertEquals(TaskEvent.PromptTransform("Export orders as CSV", listOf("acme.csv")), m.events[2].transform)
                     assertTrue(m.events.none { it.kind == TaskEvent.Kind.Unknown })
                     assertEquals(TaskEvent.Kind.Prompt("Proceed?", "pnpm test", listOf("Yes", "No")), m.events[6].kind)
+                    assertEquals(TaskEvent.Kind.FreshSession(40002, 200_000), m.events[11].kind)
+                    assertEquals(TaskEvent.Kind.WriterChanged, m.events[12].kind)
                     assertEquals(c.at("json").at("events"), JsonArray(m.events.map { it.raw }))
                     "events"
                 }
@@ -385,6 +387,12 @@ class BehaviorContractTest {
                             put("verdict", item.verdict)
                             put("issues", item.issues)
                             put("summary", item.summary)
+                        }
+                        is Timeline.Item.Fresh -> {
+                            put("kind", "fresh")
+                            put("tokens", item.tokens)
+                            put("window", item.window)
+                            put("current", item.current)
                         }
                     }
                 }

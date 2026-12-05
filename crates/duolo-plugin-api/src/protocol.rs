@@ -786,6 +786,7 @@ pub fn command_capability(command: &Command) -> Option<Capability> {
         Command::CreateTask { .. } => Some(Capability::TaskCreate),
         Command::StartReview { .. }
         | Command::SwitchWriter { .. }
+        | Command::ResumeSession { .. }
         | Command::SetReviewer { .. }
         | Command::CloseTask { .. } => Some(Capability::TaskWrite),
         Command::SendMessage { .. } | Command::Interrupt { .. } => Some(Capability::AgentSend),

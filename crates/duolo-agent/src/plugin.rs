@@ -506,6 +506,17 @@ impl Plugin {
         Some((spec, trust::store(&spec.format)?))
     }
 
+    /// 编号为 `session` 的会话现在的上下文有多大，窗口大小记录里没有时用声明的 `context_window`。
+    /// 读不出用量或窗口大小时为 None。只读会话文件的末尾。
+    pub fn context(&self, worktree: &std::path::Path, home: &Home, session: &str) -> Option<transcript::Context> {
+        let spec = self.manifest.transcript.as_ref()?;
+        let format = transcript::format(&spec.format)?;
+        let data = home.data_dir(&spec.home, spec.home_env.as_deref());
+        let found = transcript::context_of(format, &data, worktree, session)?;
+        let window = found.window.or(spec.context_window).filter(|w| *w > 0)?;
+        Some(transcript::Context { window: Some(window), ..found })
+    }
+
     /// 开始跟着它在 `worktree` 里的会话记录；读不了它的记录时为 None。
     pub fn watch(&self, worktree: &std::path::Path, home: &Home, sessions: Sessions) -> Option<Watch> {
         if let Some(list) = &self.manifest.session_list {

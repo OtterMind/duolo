@@ -351,6 +351,12 @@ data class TaskEvent(val task: Long, val seq: Long, val at: Long, val kind: Kind
         data class ReviewFinished(val ok: Boolean, val verdict: String, val issues: Int, val summary: String) : Kind
         data class Diff(val stat: DiffOverview) : Kind
 
+        /** 换了写代码的 Agent（或者接回了换账号前的会话）。 */
+        data object WriterChanged : Kind
+
+        /** 换账号时上下文太大，开了新会话接着做：原来会话的上下文和模型窗口（token）。 */
+        data class FreshSession(val tokens: Long, val window: Long) : Kind
+
         /** Duolo Bot started over in a new conversation: what came before is an earlier one. */
         data object ConversationStarted : Kind
 
@@ -379,6 +385,8 @@ data class TaskEvent(val task: Long, val seq: Long, val at: Long, val kind: Kind
                 "status" -> Kind.Status(text("status"))
                 "prompt" -> Kind.Prompt(text("question"), text("detail"), o.getValue("options").jsonArray.map { it.jsonPrimitive.content })
                 "review_started" -> Kind.ReviewStarted(text("reviewer"))
+                "writer_changed" -> Kind.WriterChanged
+                "fresh_session" -> Kind.FreshSession(o.getValue("tokens").jsonPrimitive.long, o.getValue("window").jsonPrimitive.long)
                 "review_finished" -> Kind.ReviewFinished(
                     o.getValue("ok").jsonPrimitive.content.toBooleanStrict(),
                     text("verdict"),
@@ -433,6 +441,11 @@ sealed interface Command {
     @Serializable
     @SerialName("close_task")
     data class CloseTask(override val task: Long) : Command
+
+    /** 换账号时开了新会话（`fresh_session`）后，改为接回原来的会话。 */
+    @Serializable
+    @SerialName("resume_session")
+    data class ResumeSession(override val task: Long) : Command
 
     /** 打开调度：电脑上还没有 bot 时新建。 */
     @Serializable

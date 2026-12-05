@@ -63,6 +63,8 @@ pub enum UserError {
     ChatUnsupported,
     #[error("the account is gone")]
     AccountNotFound,
+    #[error("the earlier session can no longer be resumed")]
+    EarlierSessionGone,
     #[error("the agent is no longer waiting for this answer")]
     PromptChanged,
     #[error("the command arrived too late")]
@@ -241,6 +243,7 @@ impl UserError {
             Self::AgentNotRunning => "agentNotRunning",
             Self::ChatUnsupported => "chatUnsupported",
             Self::AccountNotFound => "accountNotFound",
+            Self::EarlierSessionGone => "earlierSessionGone",
             Self::PromptChanged => "promptChanged",
             Self::CommandExpired => "commandExpired",
             Self::ComputerTooOld => "computerTooOld",
@@ -475,6 +478,7 @@ mod tests {
             UserError::AgentNotRunning,
             UserError::ChatUnsupported,
             UserError::AccountNotFound,
+            UserError::EarlierSessionGone,
             UserError::TaskNotFound,
             UserError::TaskClosing,
             UserError::ProjectNotFound,

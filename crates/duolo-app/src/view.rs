@@ -136,6 +136,17 @@ pub struct TaskView {
     pub last: String,
     /// 在等你选的提示（列表状态是"等你"时才有）：和 bot 的对话里直接回答。
     pub waiting: Option<WaitingView>,
+    /// 额度用完换账号时上下文太大，现在写代码的是新开的会话：任务顶部提示一句，可以改为接回原会话。
+    pub fresh_session: Option<FreshSessionView>,
+}
+
+/// 换账号时开的新会话：事件编号（关掉提示时按它记住）、原来会话的上下文和模型窗口（token）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FreshSessionView {
+    pub seq: u64,
+    pub tokens: u64,
+    pub window: u64,
 }
 
 /// 写代码的 Agent 在等你选：提示的事件编号（回答时带上）、问题、说明和选项。
@@ -1048,6 +1059,10 @@ fn task_view(engine: &mut Engine, task: &Task, project_root: &std::path::Path) -
             .prompt
             .filter(|_| state == TaskState::NeedsYou)
             .map(|(seq, question, detail, options)| WaitingView { seq, question, detail, options }),
+        fresh_session: digest
+            .fresh
+            .filter(|f| task.agent_with_role(AgentRole::Writer).is_some_and(|w| w.id == f.to))
+            .map(|f| FreshSessionView { seq: f.seq, tokens: f.tokens, window: f.window }),
         grants: engine.grant_counts(task.id),
         review: task.review.as_ref().map(|r| review_view(engine, r)),
         earlier_reviews: task.earlier_reviews.iter().rev().map(|r| review_view(engine, r)).collect(),

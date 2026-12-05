@@ -1,0 +1,206 @@
+//! The desktop's side of a connection to a remote host (`duolo serve --stdio`): sends requests, matches the answers
+//! and hands notifications (`snapshot`, `task-events`, `terminal`) to a callback.
+
+use std::collections::HashMap;
+use std::io::BufRead;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::Duration;
+
+use serde_json::Value;
+
+use crate::rpc::{Hello, Incoming, Out};
+use crate::{Error, Res};
+
+/// How long a host may take to answer `hello`: starting a WSL distro takes a few seconds the first time.
+pub const HELLO_TIMEOUT: Duration = Duration::from_secs(60);
+
+type Pending = Mutex<HashMap<u64, mpsc::Sender<Res<Value>>>>;
+
+pub struct Remote {
+    out: Out,
+    pending: Arc<Pending>,
+    next: AtomicU64,
+    closed: Arc<AtomicBool>,
+}
+
+impl Remote {
+    /// Starts reading `input` on a thread of its own. `on_notify` gets each notification's method and parameters;
+    /// it runs on that thread, so it must not call back into this connection and wait.
+    pub fn start(
+        input: impl BufRead + Send + 'static,
+        output: impl std::io::Write + Send + 'static,
+        on_notify: impl Fn(&str, Value) + Send + 'static,
+    ) -> Arc<Self> {
+        let pending: Arc<Pending> = Arc::default();
+        let closed = Arc::new(AtomicBool::new(false));
+        let (p, c) = (pending.clone(), closed.clone());
+        thread::spawn(move || {
+            for line in input.lines() {
+                let Ok(line) = line else { break };
+                let Ok(message) = serde_json::from_str::<Incoming>(&line) else {
+                    // A remote program may print something of its own before it starts serving.
+                    continue;
+                };
+                match (message.id, message.method) {
+                    (None, Some(method)) => on_notify(&method, message.params),
+                    (Some(id), None) => {
+                        let result = match message.error {
+                            Some(error) => Err(error.into()),
+                            None => Ok(message.result.unwrap_or(Value::Null)),
+                        };
+                        if let Some(waiting) = lock(&p).remove(&id) {
+                            let _ = waiting.send(result);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            c.store(true, Ordering::SeqCst);
+            // Whoever still waits hears that the host is gone.
+            for (_, waiting) in lock(&p).drain() {
+                let _ = waiting.send(Err(disconnected()));
+            }
+        });
+        Arc::new(Self { out: Out::new(output), pending, next: AtomicU64::new(1), closed })
+    }
+
+    /// Sends a request and waits for its answer, as long as the host takes.
+    pub fn call(&self, method: &str, params: Value) -> Res<Value> {
+        self.send(method, params)?.recv().unwrap_or_else(|_| Err(disconnected()))
+    }
+
+    /// Sends a request and waits at most `timeout` for its answer.
+    pub fn call_timeout(&self, method: &str, params: Value, timeout: Duration) -> Res<Value> {
+        let answer = self.send(method, params)?;
+        answer.recv_timeout(timeout).unwrap_or_else(|_| Err(Error::internal(format!("{method}: no answer"))))
+    }
+
+    fn send(&self, method: &str, params: Value) -> Res<mpsc::Receiver<Res<Value>>> {
+        if self.is_closed() {
+            return Err(disconnected());
+        }
+        let id = self.next.fetch_add(1, Ordering::Relaxed);
+        let (tx, rx) = mpsc::channel();
+        lock(&self.pending).insert(id, tx);
+        if let Err(err) = self.out.request(id, method, params) {
+            lock(&self.pending).remove(&id);
+            return Err(Error::internal(format!("{method}: {err}")));
+        }
+        Ok(rx)
+    }
+
+    /// The first request on a connection: what the host is.
+    pub fn hello(&self) -> Res<Hello> {
+        let answer = self.call_timeout("hello", Value::Null, HELLO_TIMEOUT)?;
+        serde_json::from_value(answer).map_err(|err| Error::internal(format!("hello: {err}")))
+    }
+
+    /// Asks the host to stop its agents and exit, waiting at most `timeout`.
+    pub fn shutdown(&self, timeout: Duration) -> Res<()> {
+        self.call_timeout("shutdown", Value::Null, timeout).map(|_| ())
+    }
+
+    /// The host closed the connection (it exited, or its pipe broke).
+    pub fn is_closed(&self) -> bool {
+        self.closed.load(Ordering::SeqCst)
+    }
+}
+
+impl std::fmt::Debug for Remote {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Remote").field("closed", &self.is_closed()).finish_non_exhaustive()
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+fn disconnected() -> Error {
+    Error::internal("the host closed the connection".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::BufReader;
+    use std::sync::mpsc::Receiver;
+
+    use serde_json::json;
+
+    use super::*;
+    use crate::HostState;
+
+    struct Connected {
+        remote: Arc<Remote>,
+        notes: Receiver<(String, Value)>,
+        served: thread::JoinHandle<()>,
+        _dir: tempfile::TempDir,
+    }
+
+    /// A host serving on in-process pipes, as `duolo serve --stdio` does on a real one.
+    fn connect() -> Connected {
+        let dir = tempfile::tempdir().unwrap();
+        let engine = duolo_engine::Engine::open(duolo_core::Paths::at(dir.path().join(".duolo"))).unwrap();
+        let host = Arc::new(HostState::new(engine));
+        let (to_host_read, to_host_write) = std::io::pipe().unwrap();
+        let (from_host_read, from_host_write) = std::io::pipe().unwrap();
+        let served = thread::spawn(move || crate::serve::serve(BufReader::new(to_host_read), from_host_write, host));
+        let (tx, notes) = mpsc::channel();
+        let remote = Remote::start(BufReader::new(from_host_read), to_host_write, move |method, params| {
+            let _ = tx.send((method.to_string(), params));
+        });
+        Connected { remote, notes, served, _dir: dir }
+    }
+
+    fn wait_for(notes: &Receiver<(String, Value)>, method: &str, matches: impl Fn(&Value) -> bool) -> Value {
+        loop {
+            let (m, params) = notes.recv_timeout(Duration::from_secs(10)).expect("no such notification");
+            if m == method && matches(&params) {
+                return params;
+            }
+        }
+    }
+
+    #[test]
+    fn runs_commands_and_pushes_snapshots() {
+        let c = connect();
+        let hello = c.remote.hello().unwrap();
+        assert!(hello.compatible());
+        let folder = c._dir.path().join("shop");
+        std::fs::create_dir(&folder).unwrap();
+        let project = c.remote.call("add_project", json!({ "path": folder.display().to_string() })).unwrap();
+        assert!(project.as_str().is_some());
+        let snapshot = wait_for(&c.notes, "snapshot", |s| s["projects"].as_array().is_some_and(|p| !p.is_empty()));
+        assert_eq!(snapshot["projects"][0]["id"], project);
+        // Errors come back as Duolo's own, which the UI words.
+        let err = c.remote.call("rename_task", json!({ "task": 42, "title": "x" })).unwrap_err();
+        assert_ne!(err.code(), "internal");
+        assert_eq!(c.remote.call("no_such", json!({})).unwrap_err().code(), "internal");
+        c.remote.shutdown(Duration::from_secs(10)).unwrap();
+        c.served.join().unwrap();
+    }
+
+    #[test]
+    fn the_host_stops_when_its_input_ends() {
+        let c = connect();
+        c.remote.hello().unwrap();
+        drop(c.remote);
+        c.served.join().unwrap();
+    }
+
+    #[test]
+    fn callers_hear_when_the_host_is_gone() {
+        let c = connect();
+        c.remote.shutdown(Duration::from_secs(10)).unwrap();
+        c.served.join().unwrap();
+        // The host's end of the pipe is closed now: the reader sees the end.
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while !c.remote.is_closed() && std::time::Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(c.remote.call("projects_home", Value::Null).is_err());
+    }
+}

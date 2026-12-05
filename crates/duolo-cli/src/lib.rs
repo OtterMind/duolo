@@ -178,6 +178,13 @@ enum Cmd {
     Plugin(plugin::PluginCmd),
     #[command(subcommand, disable_help_subcommand = true, disable_help_flag = true)]
     Theme(theme::ThemeCmd),
+    /// Runs this computer as a host for a Duolo desktop on another system (a WSL distro), over standard input and
+    /// output. Started by the desktop app, not by people, so it isn't listed in the help.
+    #[command(hide = true)]
+    Serve {
+        #[arg(long, required = true)]
+        stdio: bool,
+    },
 }
 
 /// `duolo plan`：调度 bot 提方案，等用户在 Duolo 里批准。
@@ -640,6 +647,24 @@ fn enabled_builtins(paths: &Paths) -> std::collections::HashSet<String> {
     builtin.map(|p| p.id()).collect()
 }
 
+/// `duolo serve --stdio`: a host for the desktop app (docs/design/wsl-host.md). Agents get this program for their
+/// hooks and as `duolo`; the host stops them when the desktop goes away.
+fn serve(paths: Paths) -> Result<()> {
+    // Started with `wsl.exe --exec`, which reads no profile: take the login shell's PATH and variables.
+    #[cfg(unix)]
+    duolo_host::shell_env::load();
+    let mut engine = engine_with_hooks(paths)?;
+    for notice in engine.take_notices() {
+        eprintln!("duolo: {}", notice.localized());
+    }
+    if let Some(dir) = std::env::current_exe().ok().and_then(|exe| exe.parent().map(Path::to_path_buf)) {
+        engine.set_cli_dir(dir);
+    }
+    let host = std::sync::Arc::new(duolo_host::HostState::new(engine));
+    duolo_host::serve::serve(std::io::stdin().lock(), std::io::stdout(), host);
+    Ok(())
+}
+
 /// 终端界面用的引擎：Agent 的钩子交给这个程序（`duolo __hook`）。
 fn engine_with_hooks(paths: Paths) -> Result<Engine> {
     let mut engine = engine_with_plugins(paths)?;
@@ -671,6 +696,7 @@ fn run(cli: Cli) -> Result<()> {
             duolo_tui::run(engine_with_hooks(paths)?, &dir)
         }
         Some(Cmd::Tui { path }) => duolo_tui::run(engine_with_hooks(paths)?, &path.unwrap_or(cwd)),
+        Some(Cmd::Serve { stdio: _ }) => serve(paths),
         Some(Cmd::Add { path }) => {
             let mut engine = open_engine(paths)?;
             let id = engine.add_project(&path)?;

@@ -3,8 +3,12 @@
 //! The desktop app runs the local host in its own process; a remote host (a WSL distro, see
 //! docs/design/wsl-host.md) runs the same code in `duolo serve`. Nothing here depends on Tauri.
 
+pub mod client;
 pub mod commands;
 mod error;
+pub mod live;
+pub mod rpc;
+pub mod serve;
 #[cfg(unix)]
 pub mod shell_env;
 mod state;

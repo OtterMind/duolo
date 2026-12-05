@@ -25,6 +25,7 @@ anyhow.workspace = true
 clap.workspace = true
 duolo-core.workspace = true
 duolo-engine.workspace = true
+duolo-host.workspace = true
 duolo-git.workspace = true
 duolo-plugin-api.workspace = true
 duolo-plugin-host.workspace = true

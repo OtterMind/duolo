@@ -617,14 +617,8 @@ fn spawn_snapshot_loop(app: AppHandle) {
             let held = std::time::Instant::now();
             let (snapshot, events, overview, due, pushes) = {
                 let mut engine = state.engine();
-                // `duolo new`、终端界面可能刚改过任务。
-                engine.sync();
-                engine.retry_failed_resumes();
-                engine.poll_reviews();
-                // 命令行、调度 bot 发给任务的话（`duolo send`、批准的方案）。
-                engine.deliver_inbox();
-                let events = engine.poll_events();
-                let snapshot = state.snapshot(&mut engine);
+                let (snapshot, events) =
+                    duolo_host::live::poll(&mut engine, state.projects_by_recent.load(Ordering::Relaxed));
                 let overview = link
                     .filter(|(link, _)| link.wants_updates())
                     .map(|(_, host)| host.overview(&mut engine, &snapshot));
@@ -642,7 +636,7 @@ fn spawn_snapshot_loop(app: AppHandle) {
             // 各任务的实时状态写给命令行（调度 bot 的 `duolo status`）。
             if live_at.elapsed().as_millis() as u64 >= duolo_engine::dispatch::LIVE_EVERY_MS {
                 live_at = std::time::Instant::now();
-                write_live(&state, &snapshot);
+                duolo_host::live::write_live(&state.engine().paths().clone(), &snapshot);
             }
             // 拿着锁的这段挡住所有按键和手机命令，太久时记一笔，方便找界面、手机变慢的原因。
             if held.elapsed() > SLOW_SNAPSHOT {
@@ -677,23 +671,11 @@ fn spawn_snapshot_loop(app: AppHandle) {
     });
 }
 
-/// 把快照里各任务的状态写进实时状态文件，见 `duolo_engine::dispatch::write_live`。
-fn write_live(state: &AppState, snapshot: &view::Snapshot) {
-    let paths = state.engine().paths().clone();
-    let tasks = snapshot.projects.iter().flat_map(|p| &p.tasks).map(|task| {
-        let live = duolo_engine::dispatch::LiveTask { state: task.state, reviewing: task.reviewing_since.is_some() };
-        (duolo_core::TaskId(task.id), live)
-    });
-    if let Err(err) = duolo_engine::dispatch::write_live(&paths, tasks) {
-        eprintln!("live: {err:#}");
-    }
-}
-
 /// Starts the plans the bot submitted that need no approval (see `duolo_engine::dispatch::start_pending`). Its own loop:
 /// creating worktrees takes seconds, and a plan should start within a second of `duolo plan propose`.
 fn spawn_plan_loop(app: AppHandle) {
     thread::spawn(move || loop {
-        duolo_engine::dispatch::start_pending(&app.state::<AppState>().engine);
+        duolo_host::live::start_plans(&app.state::<AppState>());
         thread::sleep(PLAN_CHECK_EVERY);
     });
 }
@@ -703,9 +685,7 @@ fn spawn_plan_loop(app: AppHandle) {
 /// Kept apart from the snapshot loop: creating a task takes seconds and must not slow the 250ms snapshots.
 fn spawn_automation_loop(app: AppHandle) {
     thread::spawn(move || loop {
-        duolo_engine::automation::run_due(&app.state::<AppState>().engine);
-        duolo_engine::patrol::run_due(&app.state::<AppState>().engine);
-        duolo_engine::wake::run_due(&app.state::<AppState>().engine);
+        duolo_host::live::run_due(&app.state::<AppState>());
         thread::sleep(duolo_engine::automation::CHECK_EVERY);
     });
 }

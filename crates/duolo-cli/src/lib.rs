@@ -1179,9 +1179,13 @@ fn open_app(dir: &std::path::Path, safe: bool) -> Result<bool> {
     Ok(status.success())
 }
 
-/// Windows / Linux 上装好的桌面应用：Windows 安装程序放在 `%LOCALAPPDATA%\Duolo`（只给当前用户装）
-/// 或 `%ProgramFiles%\Duolo`；Linux 的 deb 包装在 PATH 上。
+/// The installed desktop app on Windows / Linux: the Windows installer puts it in `%LOCALAPPDATA%\Duolo`
+/// (current user only) or `%ProgramFiles%\Duolo`; the Linux deb puts it on PATH. Inside an AppImage the
+/// command line is run by the AppImage itself (`APPIMAGE`), so open that.
 fn installed_app() -> Option<std::path::PathBuf> {
+    if let Some(appimage) = std::env::var_os("APPIMAGE").map(std::path::PathBuf::from).filter(|p| p.is_file()) {
+        return Some(appimage);
+    }
     if cfg!(windows) {
         return ["LOCALAPPDATA", "ProgramFiles"]
             .into_iter()

@@ -47,6 +47,19 @@ describe("site", () => {
     }
   });
 
+  it("serves the install scripts and shows how to use them", async () => {
+    for (const name of ["install.sh", "install.ps1"]) {
+      const res = await get(`/${name}`);
+      expect(res.statusCode).toBe(200);
+      expect(res.headers["content-type"]).toBe("text/plain; charset=utf-8");
+      expect(res.body).toBe(readFileSync(new URL(`../site/${name}`, import.meta.url), "utf8"));
+    }
+    const home = (await get("/?lang=zh-CN")).body;
+    expect(home).toContain("curl -fsSL https://duolo.io/install.sh | sh");
+    expect(home).toContain("irm https://duolo.io/install.ps1 | iex");
+    expect(home).toContain("或者在终端里安装");
+  });
+
   it("serves the Search Console verification file", async () => {
     expect((await get("/google469b369ac3a3a00d.html")).body).toBe("google-site-verification: google469b369ac3a3a00d.html");
   });

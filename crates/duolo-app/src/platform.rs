@@ -177,6 +177,25 @@ pub fn open_settings(pane: &str) -> io::Result<()> {
     }
 }
 
+/// The program the `duolo` command runs: normally the app itself (`exe`). When running from an AppImage on Linux,
+/// the AppImage file (`APPIMAGE`) instead: the app itself lives in a temporary mount that is gone once it quits,
+/// and updates replace the AppImage file in place.
+pub fn cli_program(exe: PathBuf) -> PathBuf {
+    if cfg!(target_os = "linux") {
+        if let Some(appimage) = std::env::var_os("APPIMAGE").map(PathBuf::from).filter(|p| p.is_file()) {
+            return appimage;
+        }
+    }
+    exe
+}
+
+/// Run as the command line when invoked as `duolo` (all lowercase), so Homebrew can link the app binary as the
+/// `duolo` command without a wrapper script. The binary itself is `Duolo`, which is what a double-click, `open -a`
+/// or a Linux menu launch uses. Not on Windows, where file names are case-insensitive.
+pub fn invoked_as_cli(argv0: &std::ffi::OsStr) -> bool {
+    cfg!(unix) && Path::new(argv0).file_name().is_some_and(|name| name == "duolo")
+}
+
 /// 在 `dir` 里放一个叫 `duolo` 的小脚本，带上 `__cli` 运行桌面应用自己（`exe`）：Agent 的 PATH 里有这个目录，
 /// 在对话里就能用 `duolo automation add` 之类的命令。每次启动都重写，应用换了位置也跟得上。
 pub fn install_cli(dir: &Path, exe: &Path) -> io::Result<()> {
@@ -552,7 +571,19 @@ mod url_tests {
 
 #[cfg(all(test, unix))]
 mod cli_tests {
-    use super::install_cli;
+    use std::ffi::OsStr;
+
+    use super::{install_cli, invoked_as_cli};
+
+    /// A link named `duolo` is the command line; the app binary (`Duolo`) is not.
+    #[test]
+    fn recognizes_the_duolo_link() {
+        assert!(invoked_as_cli(OsStr::new("/opt/homebrew/bin/duolo")));
+        assert!(invoked_as_cli(OsStr::new("duolo")));
+        assert!(!invoked_as_cli(OsStr::new("/Applications/Duolo.app/Contents/MacOS/Duolo")));
+        assert!(!invoked_as_cli(OsStr::new("/usr/bin/Duolo")));
+        assert!(!invoked_as_cli(OsStr::new("/usr/bin/duolo-dev")));
+    }
 
     /// 脚本带上 `__cli` 和原来的参数运行应用；路径里有空格、单引号也不出错。
     #[test]

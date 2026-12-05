@@ -163,12 +163,14 @@ fn main() {
     if std::env::args_os().nth(1).is_some_and(|arg| arg == duolo_core::hook::HOOK_ARG) {
         return duolo_core::hook::run();
     }
-    // Agent 在对话里运行 `duolo` 时也是这个程序（PATH 里的小脚本带上 `__cli`，见 platform::install_cli）：
-    // 当命令行用，什么界面都不开。
-    if std::env::args_os().nth(1).is_some_and(|arg| arg == duolo_cli::CLI_ARG) {
+    // `duolo` in an agent's conversation runs this program too (the script on its PATH adds `__cli`, see
+    // platform::install_cli): act as the command line without opening any window. A `duolo` link (Homebrew)
+    // has no `__cli` and is recognized by its name (platform::invoked_as_cli).
+    let as_cli = std::env::args_os().nth(1).is_some_and(|arg| arg == duolo_cli::CLI_ARG);
+    if as_cli || std::env::args_os().next().is_some_and(|arg0| platform::invoked_as_cli(&arg0)) {
         platform::attach_console();
-        // 帮助里的用法写成 `duolo`，不写应用程序的名字。
-        let args = std::iter::once("duolo".into()).chain(std::env::args_os().skip(2));
+        // Help shows the usage as `duolo`, not the app binary's name.
+        let args = std::iter::once("duolo".into()).chain(std::env::args_os().skip(if as_cli { 2 } else { 1 }));
         let code = duolo_cli::main(args);
         std::process::exit(i32::from(code != std::process::ExitCode::SUCCESS));
     }
@@ -181,7 +183,7 @@ fn main() {
     duolo_cli::host_actions::register(&mut engine);
     if let Ok(exe) = std::env::current_exe() {
         let bin = engine.paths().root().join("bin");
-        match platform::install_cli(&bin, &exe) {
+        match platform::install_cli(&bin, &platform::cli_program(exe.clone())) {
             Ok(()) => engine.set_cli_dir(bin),
             Err(err) => eprintln!("cannot install the duolo command: {err}"),
         }

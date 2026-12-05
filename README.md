@@ -50,19 +50,44 @@ Based on each project's README, website and changelog in November 2026; "–" an
 
 ## Install
 
-**Mac (Apple silicon or Intel):** download the dmg from [duolo.io](https://duolo.io) or the [latest release](https://github.com/OtterMind/duolo/releases/latest) and drag Duolo into Applications. It's signed and notarized, and it updates itself: when a new version is out, a small icon appears next to the settings gear; click it to update and restart (you can turn off the background check in Settings → About).
+**macOS and Linux**, in a terminal:
+
+```sh
+curl -fsSL https://duolo.io/install.sh | sh
+```
+
+**Windows**, in PowerShell:
+
+```powershell
+irm https://duolo.io/install.ps1 | iex
+```
+
+The script picks the build for your system, checks its SHA-256 (and on Windows its signature), installs the app and puts the `duolo` command on your PATH. On a Mac it installs `Duolo.app` in Applications (Apple silicon or Intel, macOS 12+); on Linux the x86_64 AppImage in `~/.local/share/duolo`, with an entry in the app menu; on Windows it runs the setup program for the current user, no administrator rights needed. Run it again to update. Options for macOS and Linux go after `sh -s --`: `--version 0.2.15` installs that version, `--uninstall` removes Duolo (your tasks and settings in `~/.duolo` stay), `--help` lists the rest. On Windows, set `$env:DUOLO_VERSION = '0.2.15'` before the command for a specific version, and uninstall with `& ([scriptblock]::Create((irm https://duolo.io/install.ps1))) -Uninstall` or from Settings → Apps.
+
+**Or download a package** from [duolo.io](https://duolo.io) or the [latest release](https://github.com/OtterMind/duolo/releases/latest):
+
+| System | Package | Updates |
+|---|---|---|
+| macOS 12+, Apple silicon or Intel | `Duolo_<version>_universal.dmg`: drag Duolo into Applications. Signed and notarized | Itself |
+| Windows 10 / 11 (x64) | `Duolo_<version>_x64-setup.exe`: installs for the current user. Signed. Also as `.msi` | Itself (the `.msi` doesn't: download the new one) |
+| Linux x86_64 | `Duolo_<version>_amd64.AppImage`: any distribution; `chmod +x` it first, needs FUSE 2 (`libfuse2`, `libfuse2t64` on Ubuntu 24.04+) | Itself |
+| Debian 12+ / Ubuntu 22.04+ (x86_64) | `Duolo_<version>_amd64.deb`: `sudo apt install ./Duolo_<version>_amd64.deb` | Install the new `.deb` |
+
+When a new version is out, a small icon appears next to the settings gear; click it to update and restart (you can turn off the background check in Settings → About). On Linux, Duolo needs WebKitGTK 4.1 (included in Ubuntu 22.04+ and Debian 12+). The desktop app writes the `duolo` command to `~/.duolo/bin` when it starts; if you installed a package rather than with the script, add that folder to your PATH to use it in your own terminal.
+
+**Coming soon:** Homebrew (`brew install --cask`), winget, `.rpm` packages, Linux on ARM, an apt repository, and a standalone `duolo` command for servers without a desktop. Until then, on such a server, build the command line from source (below) and use `duolo tui` over SSH.
 
 You also need git and at least one agent CLI: [Claude Code](https://docs.claude.com/en/docs/claude-code), [Codex](https://github.com/openai/codex), [OpenCode](https://opencode.ai), [pi](https://pi.dev), [Grok](https://x.ai/cli) or [Antigravity](https://antigravity.google/docs/cli). Duolo can install Claude Code and Codex for you and sign you in with your existing Claude or ChatGPT account.
 
 <details>
-<summary><b>Windows, Linux, or building from source</b></summary>
+<summary><b>Agent install commands, and building from source</b></summary>
 
 Install commands for the agents: Claude Code `curl -fsSL https://claude.ai/install.sh | bash`, Codex `curl -fsSL https://chatgpt.com/codex/install.sh | sh`, OpenCode `npm install -g opencode-ai`, pi `npm install -g @earendil-works/pi-coding-agent`, Grok `curl -fsSL https://x.ai/cli/install.sh | bash`, Antigravity `curl -fsSL https://antigravity.google/cli/install.sh | bash`. Building needs Rust 1.89+, Node 20+ and pnpm.
 
 ```sh
 git clone https://github.com/OtterMind/duolo.git && cd duolo
 cd app && pnpm install && pnpm tauri build
-cargo install --path ../crates/duolo-cli        # optional: the duolo command
+cargo install --path ../crates/duolo-cli        # optional: the duolo command on its own
 ```
 
 Bundles are written to `target/release/bundle/`:
@@ -71,7 +96,7 @@ Bundles are written to `target/release/bundle/`:
 |---|---|---|
 | macOS 12+ | `macos/Duolo.app` | Copy it to Applications |
 | Windows 10 / 11 | `nsis/Duolo_*_x64-setup.exe`, `msi/*.msi` | The setup program installs for the current user, no administrator rights needed |
-| Linux | `deb/*.deb`, `appimage/*.AppImage` | Needs WebKitGTK 4.1 (Ubuntu 22.04+, Debian 12+). To build: `libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libxdo-dev libssl-dev` |
+| Linux | `deb/*.deb`, `appimage/*.AppImage` | To build: `libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libxdo-dev libssl-dev` |
 
 For development, `cd app && pnpm tauri dev` reloads the interface as you edit.
 
@@ -208,7 +233,7 @@ Details are in [docs/architecture.md](docs/architecture.md), and the localizatio
 - Duolo is early. macOS gets the most use; Windows and Linux are compiled and tested in CI but haven't been used end to end on real machines.
 - There is no separate daemon: quitting stops all agents, and their sessions resume when you reopen a task.
 - Agents report their own state; OpenCode doesn't yet, so its state is read from the screen and can lag.
-- Automatic updates are Mac-only for now; on Windows and Linux, Settings → About links to the download page. The diff viewer shows unified diffs without syntax highlighting, and pull requests need the GitHub CLI (`gh`). The iPhone app is in App Store review and the Android app is on its way to Google Play ([docs/mobile.md](docs/mobile.md)).
+- Automatic updates cover the Mac app, the Windows setup program and the Linux AppImage; installs from the `.msi` or `.deb` don't update themselves, and Settings → About links to the download page. The diff viewer shows unified diffs without syntax highlighting, and pull requests need the GitHub CLI (`gh`). The iPhone app is in App Store review and the Android app is on its way to Google Play ([docs/mobile.md](docs/mobile.md)).
 - On Linux the push-to-talk shortcut works on X11 only. On Wayland, click the microphone.
 
 ## Contributing

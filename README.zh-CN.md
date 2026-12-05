@@ -50,19 +50,44 @@ Duolo 是一个并行运行编程 Agent 的桌面应用。每个任务有自己�
 
 ## 安装
 
-**Mac（Apple 芯片或 Intel）：** 从 [duolo.io](https://duolo.io/?lang=zh-CN) 或 [最新发布](https://github.com/OtterMind/duolo/releases/latest) 下载 dmg，把 Duolo 拖进「应用程序」。安装包签名并公证过，能自己更新：有新版本时设置齿轮旁边会多一个小图标，点一下就更新并重启（不想让它在后台检查，可以在「设置 → 关于」里关掉）。
+**macOS 和 Linux**，在终端里运行：
+
+```sh
+curl -fsSL https://duolo.io/install.sh | sh
+```
+
+**Windows**，在 PowerShell 里运行：
+
+```powershell
+irm https://duolo.io/install.ps1 | iex
+```
+
+脚本按你的系统挑安装包，校验 SHA-256（Windows 上还校验签名），装好应用，并把 `duolo` 命令加到 PATH。Mac 上把 `Duolo.app` 装进「应用程序」（Apple 芯片或 Intel，macOS 12+）；Linux 上把 x86_64 的 AppImage 放在 `~/.local/share/duolo`，并加进应用菜单；Windows 上运行安装程序，只给当前用户装，不需要管理员权限。再运行一次就更新到最新版。macOS 和 Linux 的选项写在 `sh -s --` 后面：`--version 0.2.15` 装指定版本，`--uninstall` 卸载（`~/.duolo` 里的任务和设置保留），`--help` 看其他选项。Windows 上要装指定版本，先运行 `$env:DUOLO_VERSION = '0.2.15'` 再运行安装命令；卸载用 `& ([scriptblock]::Create((irm https://duolo.io/install.ps1))) -Uninstall`，或者在「设置 → 应用」里卸载。
+
+**也可以下载安装包**，从 [duolo.io](https://duolo.io/?lang=zh-CN) 或[最新发布](https://github.com/OtterMind/duolo/releases/latest)：
+
+| 系统 | 安装包 | 更新 |
+|---|---|---|
+| macOS 12+，Apple 芯片或 Intel | `Duolo_<版本>_universal.dmg`：把 Duolo 拖进「应用程序」。签名并公证过 | 自己更新 |
+| Windows 10 / 11（x64） | `Duolo_<版本>_x64-setup.exe`：只给当前用户装。已签名。另有 `.msi` | 自己更新（`.msi` 不会：下载新的再装） |
+| Linux x86_64 | `Duolo_<版本>_amd64.AppImage`：各发行版都能用；先 `chmod +x`，需要 FUSE 2（`libfuse2`，Ubuntu 24.04+ 是 `libfuse2t64`） | 自己更新 |
+| Debian 12+ / Ubuntu 22.04+（x86_64） | `Duolo_<版本>_amd64.deb`：`sudo apt install ./Duolo_<版本>_amd64.deb` | 装新的 `.deb` |
+
+有新版本时设置齿轮旁边会多一个小图标，点一下就更新并重启（不想让它在后台检查，可以在「设置 → 关于」里关掉）。Linux 上需要 WebKitGTK 4.1（Ubuntu 22.04+ / Debian 12+ 自带）。桌面应用启动时会把 `duolo` 命令写到 `~/.duolo/bin`；用安装包而不是脚本装的，想在自己的终端里用，把这个目录加到 PATH。
+
+**即将支持：** Homebrew（`brew install --cask`）、winget、`.rpm` 安装包、ARM 版 Linux、apt 软件源，以及给没有桌面的服务器用的独立 `duolo` 命令。在那之前，没有桌面的服务器上请从源码构建命令行（见下），通过 SSH 用 `duolo tui`。
 
 还需要 git，以及至少一个 Agent CLI：[Claude Code](https://docs.claude.com/en/docs/claude-code)、[Codex](https://github.com/openai/codex)、[OpenCode](https://opencode.ai)、[pi](https://pi.dev)、[Grok](https://x.ai/cli) 或 [Antigravity](https://antigravity.google/docs/cli)。Duolo 可以替你一键安装 Claude Code 和 Codex，并用你已有的 Claude 或 ChatGPT 账号登录。
 
 <details>
-<summary><b>Windows、Linux 或从源码构建</b></summary>
+<summary><b>各 Agent 的安装命令，以及从源码构建</b></summary>
 
 各 Agent 的安装命令：Claude Code `curl -fsSL https://claude.ai/install.sh | bash`，Codex `curl -fsSL https://chatgpt.com/codex/install.sh | sh`，OpenCode `npm install -g opencode-ai`，pi `npm install -g @earendil-works/pi-coding-agent`，Grok `curl -fsSL https://x.ai/cli/install.sh | bash`，Antigravity `curl -fsSL https://antigravity.google/cli/install.sh | bash`。构建需要 Rust 1.89+、Node 20+ 和 pnpm。
 
 ```sh
 git clone https://github.com/OtterMind/duolo.git && cd duolo
 cd app && pnpm install && pnpm tauri build
-cargo install --path ../crates/duolo-cli        # 可选：命令行 duolo
+cargo install --path ../crates/duolo-cli        # 可选：单独的命令行 duolo
 ```
 
 打出来的安装包在 `target/release/bundle/` 下：
@@ -71,7 +96,7 @@ cargo install --path ../crates/duolo-cli        # 可选：命令行 duolo
 |---|---|---|
 | macOS 12+ | `macos/Duolo.app` | 拷到"应用程序" |
 | Windows 10 / 11 | `nsis/Duolo_*_x64-setup.exe`、`msi/*.msi` | 安装程序只给当前用户装，不需要管理员权限 |
-| Linux | `deb/*.deb`、`appimage/*.AppImage` | 需要 WebKitGTK 4.1（Ubuntu 22.04+ / Debian 12+ 自带）；从源码构建先装 `libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libxdo-dev libssl-dev` |
+| Linux | `deb/*.deb`、`appimage/*.AppImage` | 从源码构建先装 `libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libxdo-dev libssl-dev` |
 
 开发时用 `cd app && pnpm tauri dev`，界面改动会热更新。
 
@@ -209,7 +234,7 @@ duolo-tui ─┴▶ duolo-engine ─▶ duolo-pty   (PTY + 输出订阅 + 状态
 - Duolo 还在早期。macOS 用得最多；Windows 和 Linux 由 CI 编译和测试，还没有在真机上完整用过。
 - 没有独立的守护进程：退出会结束所有 Agent，重新打开任务时自动恢复会话。
 - Agent 自己报告状态；OpenCode 还不报告，它的状态靠看画面识别，可能慢一点。
-- 自动更新目前只有 Mac 版，Windows 和 Linux 上「设置 → 关于」给的是下载页；看 diff 是统一 diff 视图，没有语法高亮；提 PR 需要装 GitHub 命令行（`gh`）。iPhone 版在 App Store 审核中，Android 版正在上架 Google Play（[docs/mobile.md](docs/mobile.md)）。
+- 自动更新覆盖 Mac 版、Windows 的安装程序和 Linux 的 AppImage；用 `.msi` 或 `.deb` 装的不会自己更新，「设置 → 关于」给的是下载页；看 diff 是统一 diff 视图，没有语法高亮；提 PR 需要装 GitHub 命令行（`gh`）。iPhone 版在 App Store 审核中，Android 版正在上架 Google Play（[docs/mobile.md](docs/mobile.md)）。
 - Linux 上按住说话的全局快捷键只在 X11 下有效，Wayland 下请点麦克风按钮。
 
 ## 参与开发

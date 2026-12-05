@@ -112,4 +112,9 @@ jobs:
             '.platforms["windows-x86_64"] = {signature: $sig, url: $url}' base.json > latest.json
           test "$(gh release view "$tag" --json isDraft --jq .isDraft)" = true
           gh release upload "$tag" "$exe.sig" --clobber
+          # A <file>.sha256 of each signed installer, read by server/site/install.ps1.
+          for f in "$exe" "Duolo_${tag#v}_x64_en-US.msi"; do
+            sha256sum "$f" > "$f.sha256"
+            gh release upload "$tag" "$f.sha256" --clobber
+          done
           gh release upload "$tag" latest.json --clobber

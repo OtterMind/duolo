@@ -133,10 +133,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="${GITHUB_REF#refs/tags/}"
-          gh release upload "$tag" target/universal-apple-darwin/release/bundle/dmg/*.dmg --clobber
+          # A <file>.sha256 next to each download, read by the install scripts (server/site/install.sh).
+          for f in target/universal-apple-darwin/release/bundle/dmg/*.dmg; do
+            (cd "$(dirname "$f")" && shasum -a 256 "$(basename "$f")" > "$(basename "$f").sha256")
+          done
+          gh release upload "$tag" target/universal-apple-darwin/release/bundle/dmg/*.dmg target/universal-apple-darwin/release/bundle/dmg/*.sha256 --clobber
           bundle=target/universal-apple-darwin/release/bundle/macos
           if [ -f "$bundle/Duolo.app.tar.gz.sig" ]; then
-            gh release upload "$tag" "$bundle/Duolo.app.tar.gz" "$bundle/Duolo.app.tar.gz.sig" --clobber
+            (cd "$bundle" && shasum -a 256 Duolo.app.tar.gz > Duolo.app.tar.gz.sha256)
+            gh release upload "$tag" "$bundle/Duolo.app.tar.gz" "$bundle/Duolo.app.tar.gz.sig" "$bundle/Duolo.app.tar.gz.sha256" --clobber
           fi
       # 更新包的签名交给最后汇总清单的任务（见 manifest）。
       - uses: actions/upload-artifact@v4
@@ -239,7 +244,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="${GITHUB_REF#refs/tags/}"
-          gh release upload "$tag" target/release/bundle/appimage/*.AppImage target/release/bundle/deb/*.deb --clobber
+          # A <file>.sha256 next to each download, read by the install scripts (server/site/install.sh).
+          for f in target/release/bundle/appimage/*.AppImage target/release/bundle/deb/*.deb; do
+            (cd "$(dirname "$f")" && sha256sum "$(basename "$f")" > "$(basename "$f").sha256")
+          done
+          gh release upload "$tag" target/release/bundle/appimage/*.AppImage target/release/bundle/deb/*.deb \
+            target/release/bundle/appimage/*.AppImage.sha256 target/release/bundle/deb/*.deb.sha256 --clobber
           for sig in target/release/bundle/appimage/*.AppImage.sig; do
             if [ -f "$sig" ]; then gh release upload "$tag" "$sig" --clobber; fi
           done

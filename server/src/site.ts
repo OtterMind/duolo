@@ -239,6 +239,11 @@ ${row("site.cmpRowExtras", `<td class="na">–</td>`, `<td class="them">✓</td>
 <h2>${tr("site.ctaTitle")}</h2>
 <p class="intro">${tr("site.ctaBody")}</p>
 <div class="actions"><a class="button primary" href="${DOWNLOAD}">${icon("apple", 18)}${tr("site.download")}</a><a class="button" href="${REPO}#install">${tr("site.ctaOther")}</a><a class="button" href="/#phone">${tr("site.ctaPhone")}</a></div>
+<div class="install"><p class="note">${tr("site.installTitle")}</p>
+<pre><span class="dim">macOS · Linux</span>
+<span class="cmd">curl -fsSL ${SITE}/install.sh | sh</span></pre>
+<pre><span class="dim">Windows · PowerShell</span>
+<span class="cmd">irm ${SITE}/install.ps1 | iex</span></pre></div>
 </section>`,
     true,
   );
@@ -294,6 +299,16 @@ export function registerSite(app: FastifyInstance, createDemo?: (locale: Locale)
   app.get("/privacy", (request, reply) => html(reply, legal(localeOf(request), "privacy")));
   app.get("/terms", (request, reply) => html(reply, legal(localeOf(request), "terms")));
   app.get("/support", (request, reply) => html(reply, support(localeOf(request))));
+  // One-line installers (`curl -fsSL https://duolo.io/install.sh | sh`, `irm https://duolo.io/install.ps1 | iex`).
+  for (const name of ["install.sh", "install.ps1"]) {
+    app.get(`/${name}`, (_request, reply) =>
+      reply
+        .header("content-type", "text/plain; charset=utf-8")
+        .header("cache-control", "public, max-age=300")
+        .header("x-content-type-options", "nosniff")
+        .send(file(name)),
+    );
+  }
   for (const name of ["icon.png", "favicon.png", "shots/desktop.png", "shots/phone.png"]) {
     app.get(`/${name}`, (_request, reply) =>
       reply.header("content-type", "image/png").header("cache-control", "public, max-age=86400").send(readFileSync(`${dir}/${name}`)),
@@ -405,6 +420,8 @@ table{width:100%;min-width:820px;border-collapse:collapse;font-size:15px}
 th{padding:16px 20px;text-align:left;font:600 13px var(--mono);text-transform:uppercase;letter-spacing:.06em;color:var(--fg)}th.us{color:var(--accent)}
 td{padding:14px 20px;border-top:1px solid var(--line);color:var(--muted)}td:first-child{color:var(--fg)}td.yes{color:var(--accent)}td.them{color:var(--fg)}td.na{color:var(--dim)}
 .term{font-size:14px;line-height:2;overflow-x:auto;white-space:nowrap;background:#060708}
+.install{display:flex;flex-direction:column;gap:10px;width:100%;max-width:560px;text-align:left}.install .note{text-align:center}
+.install pre{margin:0;padding:12px 16px;border:1px solid var(--line2);border-radius:10px;background:#060708;font:14px/1.7 var(--mono);overflow-x:auto}.install .cmd{display:block;user-select:all}
 .cta{display:flex;flex-direction:column;align-items:center;text-align:center;gap:24px;padding-bottom:120px}.cta img{border-radius:16px;box-shadow:0 0 60px rgba(43,210,122,.25)}
 .foot{border-top:1px solid var(--line);background:var(--bg)}
 .foot-bar{display:flex;flex-wrap:wrap;gap:22px;align-items:center;padding-top:28px;padding-bottom:28px;font:12px var(--mono);color:var(--dim)}

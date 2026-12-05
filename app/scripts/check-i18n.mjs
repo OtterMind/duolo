@@ -7,6 +7,7 @@
 // 4. TypeScript 里有占位符的文案调用时传了参数；
 // 5. 没有用不到的键：每个键都要在代码里出现（status.*、state.*、error.*、menu.*、macos.*、mobile.perm.*、automation.skip.* 是拼出来的，不检查）；
 // 6. iOS 系统授权弹窗的说明是最新的（mobile/scripts/gen-ios-strings.mjs）。
+// 7. The install scripts carry up-to-date messages (server/scripts/install-messages.mjs).
 import { spawnSync } from "node:child_process";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -58,6 +59,9 @@ function* sourceFiles(path, ext) {
 for (const file of sourceFiles(join(repo, "app/src"), /\.tsx?$/)) allSource += readFileSync(file, "utf8");
 // 服务端（server/）发给用户的文字（验证码邮件）也用这份语言包。
 for (const file of sourceFiles(join(repo, "server/src"), /\.ts$/)) allSource += readFileSync(file, "utf8");
+// The install scripts (server/site/install.sh, install.ps1) carry their install.* messages, copied by
+// server/scripts/install-messages.mjs (checked below).
+for (const name of ["install.sh", "install.ps1"]) allSource += readFileSync(join(repo, "server/site", name), "utf8");
 // 手机端（mobile/）：Swift 和 Kotlin 都是 t("key", …)，占位符要给值。
 let mobile = 0;
 for (const file of sourceFiles(join(repo, "mobile"), /\.(swift|kt)$/)) {
@@ -107,6 +111,9 @@ for (const key of base.keys()) {
 
 const strings = spawnSync(process.execPath, [join(repo, "mobile/scripts/gen-ios-strings.mjs"), "--check"], { stdio: "inherit" });
 if (strings.status !== 0) problems++;
+
+const install = spawnSync(process.execPath, [join(repo, "server/scripts/install-messages.mjs"), "--check"], { stdio: "inherit" });
+if (install.status !== 0) problems++;
 
 if (problems) {
   console.error(`i18n: ${problems} problem(s)`);

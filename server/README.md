@@ -66,6 +66,7 @@ Production runs in Docker behind APISIX and the host Nginx. The deploy script an
 | `GET /v1/connect` | WebSocket relay. The protocol is described in `src/relay.ts` |
 | `GET /v1/voice` | WebSocket voice recognition, anonymous sessions allowed. Audio goes to Doubao with the task's hot words and recent conversation. The protocol is described in `src/voice.ts` |
 | `GET /`, `/privacy`, `/terms`, `/support` | The duolo.io web pages (`src/site.ts`). The home and support pages use `site.*` in `locales/`; the privacy policy and terms are legal texts in `site/`, in English and Simplified Chinese only |
+| `GET /install.sh`, `/install.ps1` | The one-line installers (`curl -fsSL https://duolo.io/install.sh \| sh`, `irm https://duolo.io/install.ps1 \| iex`), served from `site/`. Their messages come from `install.*` in `locales/`, copied in by `scripts/install-messages.mjs`; tests in `test/install.test.ts` |
 
 Errors are returned as codes, for example `{ "error": "invalidPairingCode" }`, and clients show them in their own language.
 

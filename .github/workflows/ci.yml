@@ -183,3 +183,10 @@ jobs:
       - run: pnpm install
       - run: pnpm check
       - run: pnpm test
+      # The one-line installers: POSIX sh for macOS / Linux, and PowerShell must at least parse.
+      - run: shellcheck -s sh site/install.sh
+      - shell: pwsh
+        run: |
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile("$PWD/site/install.ps1", [ref]$null, [ref]$errors) | Out-Null
+          if ($errors) { $errors | ForEach-Object { Write-Error $_.ToString() }; exit 1 }

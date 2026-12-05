@@ -25,13 +25,18 @@ Write-Host "archive: $Archive ($((Get-Item $Archive).Length) bytes)"
 function Section($title) { Write-Host "::group::$title" }
 function EndSection { Write-Host '::endgroup::' }
 
-# The WSL built into older Windows (LxssManager) ignores WSL_UTF8 and prints UTF-16.
+# The WSL built into older Windows (LxssManager) ignores WSL_UTF8 and prints UTF-16: its output is read as such,
+# and only its (cargo's output stays UTF-8).
 $inbox = -not (Test-Path 'HKLM:\SYSTEM\CurrentControlSet\Services\WslService')
-if ($inbox) { [Console]::OutputEncoding = [System.Text.Encoding]::Unicode }
+function Wsl {
+    $previous = [Console]::OutputEncoding
+    if ($inbox) { [Console]::OutputEncoding = [System.Text.Encoding]::Unicode }
+    try { & wsl.exe @args | Write-Host } finally { [Console]::OutputEncoding = $previous }
+}
 
 Section "WSL on this runner ($(if ($inbox) { 'built into Windows' } else { 'from the Store' }))"
-wsl.exe --version
-wsl.exe --status
+Wsl --version
+Wsl --status
 EndSection
 
 Section 'Import the pinned Ubuntu 24.04'
@@ -43,16 +48,16 @@ for ($try = 1; $try -le 3; $try++) {
 }
 if ((Get-FileHash $rootfs -Algorithm SHA256).Hash.ToLowerInvariant() -ne $sha256) { throw 'Ubuntu image checksum mismatch' }
 $distro = 'Ubuntu-24.04'
-wsl.exe --import $distro (Join-Path $env:RUNNER_TEMP 'wsl-ubuntu') $rootfs --version $WslVersion
+Wsl --import $distro (Join-Path $env:RUNNER_TEMP 'wsl-ubuntu') $rootfs --version $WslVersion
 if ($LASTEXITCODE -ne 0) { throw "wsl --import $distro failed: $LASTEXITCODE" }
-wsl.exe --set-default $distro
+Wsl --set-default $distro
 wsl.exe --distribution $distro --exec /usr/bin/true
 if ($LASTEXITCODE -ne 0) { throw "$distro did not start: $LASTEXITCODE" }
 # A second copy with an unusual name (Orca #51540: a non-ASCII name was garbled). Current WSL refuses non-ASCII
 # names ("Invalid distribution name"), so then it is the oddest name it accepts.
 $odd = $null
 foreach ($name in 'Übuntu-测试', 'Duolo.e2e_test-1') {
-    wsl.exe --import $name (Join-Path $env:RUNNER_TEMP "wsl-odd-$([guid]::NewGuid())") $rootfs --version $WslVersion
+    Wsl --import $name (Join-Path $env:RUNNER_TEMP "wsl-odd-$([guid]::NewGuid())") $rootfs --version $WslVersion
     if ($LASTEXITCODE -eq 0) { $odd = $name; break }
     Write-Host "WSL refused the distro name $name ($LASTEXITCODE)"
 }
@@ -60,7 +65,7 @@ if (-not $odd) { throw 'WSL refused every unusual distro name' }
 Write-Host "unusual distro name: $odd"
 $env:DUOLO_TEST_WSL_ODD_DISTRO = $odd
 $skip = @()
-wsl.exe --list --verbose
+Wsl --list --verbose
 EndSection
 
 Section 'What the registry says'
@@ -82,7 +87,10 @@ cargo test --locked -p duolo-host --test remote_host --no-run
 if ($LASTEXITCODE -ne 0) { throw 'the scenarios did not build' }
 $listed = cargo test --locked -p duolo-host --test remote_host -- --list --ignored wsl_ @skip 2>$null
 $expected = @($listed | Where-Object { $_ -match ': test$' }).Count
-if ($expected -eq 0) { throw 'no wsl_ scenarios found' }
+if ($expected -eq 0) {
+    $listed | Write-Host
+    throw 'no wsl_ scenarios found'
+}
 Write-Host "$expected scenarios, $Repeat round(s)"
 
 $rows = @()

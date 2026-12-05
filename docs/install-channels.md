@@ -10,6 +10,7 @@
 | 安装包 | GitHub Releases（`OtterMind/duolo`） | dmg（通用二进制）、Windows 安装程序和 msi、AppImage、deb；Android apk |
 | 一行安装（macOS、Linux） | `server/site/install.sh`，由 duolo.io 提供：`curl -fsSL https://duolo.io/install.sh \| sh` | 见下 |
 | Homebrew（macOS） | tap 仓库 [`OtterMind/homebrew-duolo`](https://github.com/OtterMind/homebrew-duolo)：`brew install --cask ottermind/duolo/duolo` | 见下 |
+| 发版自动发布安装方式 | `.github/workflows/release-published.yml` | 见下 |
 | 一行安装（Windows） | `server/site/install.ps1`：`irm https://duolo.io/install.ps1 \| iex` | 见下 |
 | 从源码构建 | README | `pnpm tauri build`，`cargo install --path crates/duolo-cli` |
 
@@ -44,33 +45,46 @@
 
 上线方式：随服务端一起部署（`deploy/deploy.sh release`），脚本在镜像的 `site/` 下。脚本只依赖已经发布的 Release，不需要等发新版本。
 
+### 发版时自动做的事
+
+`.github/workflows/release-published.yml` 在 `v*` 的 Release 从草稿正式发布时运行（也可以手动运行补一个标签）：
+
+1. 把这个标签里的 `install.sh`、`install.ps1`（各带 `.sha256`）挂到 Release 上。duolo.io 打不开时，
+   `curl -fsSL https://github.com/OtterMind/duolo/releases/latest/download/install.sh | sh` 也能装。
+2. 在发布说明最前面加上安装命令（带 `<!-- install -->` 标记，重跑不会重复加）。
+3. 通知 Homebrew tap 立刻更新：需要 Secret `HOMEBREW_TAP_TOKEN`（一个只授权 `OtterMind/homebrew-duolo`、Actions 读写的 fine-grained token）。
+   没有时跳过，tap 自己两小时内跟上。
+4. 提交新版本到 winget：需要 Secret `WINGET_TOKEN`（`WINGET_FORK_USER` 这个账号的 classic token，`public_repo` 权限）和变量
+   `WINGET_FORK_USER`（已设为 `shanhexi`，它名下有 `winget-pkgs` 的 fork）。没有 token 时跳过，到时手动提交。
+   要等 `OtterMind.Duolo` 的第一个版本合进 winget-pkgs 之后才能用。
+
+### winget（Windows）
+
+- 包名 `OtterMind.Duolo`，安装程序类型 `nullsoft`，`Scope: user`。0.2.15 的清单已提交：
+  [microsoft/winget-pkgs#497915](https://github.com/microsoft/winget-pkgs/pull/497915)（从 `shanhexi/winget-pkgs` 的分支提的）。
+  要提交者先回复同意微软的 CLA，之后由 winget 的流水线自动校验、人工审核合并。合并后用户就能 `winget install OtterMind.Duolo`。
+- 以后的版本由上面第 4 步自动提交；手动的话用 [wingetcreate](https://github.com/microsoft/winget-create)：
+  `wingetcreate update OtterMind.Duolo -u <新的 exe 地址> -v <版本> --submit`。
+
+### Linux：rpm、ARM
+
+从 0.2.16 起发版时一起打（`release.yml` 的 `linux` 任务分 `x86_64`、`aarch64` 两个矩阵项，ARM 用 `ubuntu-22.04-arm`）：
+AppImage（`_amd64` / `_aarch64`）、deb（`_amd64` / `_arm64`）、rpm（`.x86_64` / `.aarch64`）。`latest.json` 多一个 `linux-aarch64`，
+`install.sh` 在 ARM 上装 `_aarch64` 的 AppImage；之前的版本没有 ARM 包，脚本会说明。
+
 ## 还没上线的
 
-按收益和成本排了序。都需要外部账号或新仓库，**不要在没确认的情况下创建或发布**。
+都需要外部账号或新仓库。
 
-### 1. winget（Windows）
+### 1. Linux：AUR、apt 源
 
-1. 包名建议 `OtterMind.Duolo`。第一次用 [wingetcreate](https://github.com/microsoft/winget-create) 生成清单并提 PR 到 `microsoft/winget-pkgs`：
-   `wingetcreate new https://github.com/OtterMind/duolo/releases/download/v<版本>/Duolo_<版本>_x64-setup.exe`，
-   安装程序类型 `nullsoft`，`Scope: user`，静默参数 `/S`。需要一个 GitHub 账号 fork `winget-pkgs`。
-2. 以后每次发版：`wingetcreate update OtterMind.Duolo -u <新的 exe 地址> -v <版本> --submit`，或者用社区的
-   `vedantmgoyal9/winget-releaser` action（需要一个 classic token，`public_repo` 权限，存成 Secret）。
-   要等 Windows 签名完成、草稿发布之后再提交（winget 的校验会下载安装包）。
-3. Scoop 同理，需要一个 bucket 仓库（`OtterMind/scoop-duolo`），收益比 winget 小，可以放后面。
-
-### 2. Linux：rpm、ARM、AUR、apt 源
-
-- **rpm**：Tauri 能直接打（`--bundles appimage,deb,rpm`，`tauri.linux.conf.json` 里加 `rpm.depends: ["git"]`），发版时一起上传。
-  需要先在 Fedora 上试装、试运行一次。
-- **ARM（aarch64）**：Linux 任务加一个 `ubuntu-22.04-arm` 的矩阵项，产出 `_arm64.AppImage` / `.deb`，`latest.json` 加 `linux-aarch64`，
-  `install.sh` 的架构判断放开 `aarch64`。
 - **AUR**：`duolo-bin` 包（从 deb 或 AppImage 解出），需要 AUR 账号和 SSH 公钥；可用 `KSXGitHub/github-actions-deploy-aur` 每次发版更新
   （私钥存成 Secret）。社区也可能自己维护（Orca 的 AUR 包就是社区维护的）。
 - **apt 源**：签名的 apt 仓库，用户 `apt upgrade` 就能更新 deb。需要一把 GPG 签名密钥（存成 Secret）和一个放仓库的地方：
   duolo.io 的服务器上一个静态目录，或者 Cloudsmith / packagecloud 这类托管服务。维护成本最高，等 Linux 用户多了再做。
   在那之前 deb 用户靠"设置 → 关于"的下载页更新。
 
-### 3. 没有桌面的服务器：单独的 `duolo` 命令
+### 2. 没有桌面的服务器：单独的 `duolo` 命令
 
 现在只能从源码 `cargo install --path crates/duolo-cli`。要提供预编译的版本：
 
@@ -80,7 +94,7 @@
 3. 注意定时任务、调度 bot 目前只在桌面应用里执行（见 docs/architecture.md），单独的命令行能建任务、用 `duolo tui`，但没有常驻进程；
    真正的"服务器模式"（类似 Orca 的 `orca serve`）是另一件事。
 
-### 4. 下载镜像
+### 3. 下载镜像
 
 GitHub 下载在部分地区很慢。可以像 Orca 一样把每次发布的文件同步一份到对象存储（例如 R2，挂在 `downloads.duolo.io`），
 安装脚本用 `DUOLO_DOWNLOAD_BASE` 就能切过去。需要存储账号和一个能写入的密钥。

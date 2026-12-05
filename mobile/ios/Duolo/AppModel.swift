@@ -425,11 +425,11 @@ final class AppModel {
     /// 等你拍板的件数，和电脑上 Duolo Bot 那一行的数字一样。
     var botDecide: Int { decisions.count }
 
-    /// 打开 Duolo Bot 时顺带要做的：输入框里先写好的话、要不要弹出键盘、滚到哪份方案。
+    /// 打开 Duolo Bot 时顺带要做的：输入框里先写好的话、要不要弹出键盘、打开哪件待你确认的事（`Pending.id`）。
     struct BotIntent: Equatable {
         var draft = ""
         var focus = false
-        var plan: Int64?
+        var pending: String?
     }
 
     /// 还没被对话页取走的 `BotIntent`。
@@ -481,11 +481,8 @@ final class AppModel {
         if await !submit(.openBot) { openingBot = false }
     }
 
-    /// 方案派出去、在等你选的任务：在和 bot 的对话里直接回答。
-    var botWaiting: [TaskOverview] {
-        let dispatched = Set(botPlans.flatMap { $0.items.compactMap(\.created) })
-        return rows.filter { $0.state == .needsYou && $0.task.prompt != nil && dispatched.contains($0.id) }.map(\.task)
-    }
+    /// What waits for you in Duolo Bot, the same rule as the computer's (`Pending`): the entry above its input.
+    var botPending: [Pending] { Pending.items(plans: botPlans, tasks: botTasks) }
 
     /// 让电脑做一件事，出错时告诉用户。返回有没有成功交出去。
     @discardableResult

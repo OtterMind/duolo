@@ -1283,11 +1283,9 @@
   "bot.placeholder": "Diga o que fazer…",
   "bot.dockPlaceholder": "Peça algo ao Duolo Bot…",
   "bot.history": "Pedidos",
-  "bot.historyHint": "Toque para ir até ele",
   "bot.historyActive": "Em andamento",
   "bot.historyDone": "Concluído",
   "bot.historyEmpty": "Nenhum pedido ainda",
-  "bot.waiting": "#{id} está esperando você",
   "bot.openTask": "Abrir tarefa",
   "plan.count": "{n} tarefas",
   "plan.parallel": "em paralelo",
@@ -1311,8 +1309,6 @@
   "plan.openPr": "Abrir PR",
   "plan.askMerge": "Mescle {tasks}.",
   "plan.askPr": "Abra pull requests para {tasks}.",
-  "plan.quickNoReview": "Sem revisão",
-  "plan.quickOneTask": "Faça uma tarefa só",
   "error.planNotFound": "Plano {plan} não encontrado.",
   "error.planDecided": "O plano {plan} já foi aprovado ou descartado.",
   "error.planItemIncomplete": "O item {item} do plano precisa de título, pedido e um projeto ou uma tarefa existente.",
@@ -1701,5 +1697,11 @@
   "bot.pendingReview": "A revisão aguarda sua decisão · {n} apontamentos",
   "bot.pendingReviewBody": "A revisão deixou apontamentos para você decidir. Abra a tarefa para vê-los.",
   "bot.teamNone": "Nada em andamento.",
-  "plan.discardPlan": "Descartar este plano"
+  "plan.discardPlan": "Descartar este plano",
+  "bot.pendingFooter": "Os mais antigos primeiro. O que for resolvido sai da lista; uma notificação abre o item direto.",
+  "bot.pendingHandled": "Já resolvido.",
+  "bot.planTitle": "Plano #{plan}",
+  "bot.pickOne": "Escolha uma",
+  "plan.items": "A fazer",
+  "mobile.done": "OK"
 }

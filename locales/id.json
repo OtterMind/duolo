@@ -1283,11 +1283,9 @@
   "bot.placeholder": "Katakan yang perlu dikerjakan…",
   "bot.dockPlaceholder": "Minta Duolo Bot mengerjakan sesuatu…",
   "bot.history": "Permintaan",
-  "bot.historyHint": "Ketuk untuk melompat ke sana",
   "bot.historyActive": "Berjalan",
   "bot.historyDone": "Selesai",
   "bot.historyEmpty": "Belum ada permintaan",
-  "bot.waiting": "#{id} menunggu Anda",
   "bot.openTask": "Buka tugas",
   "plan.count": "{n} tugas",
   "plan.parallel": "bisa paralel",
@@ -1311,8 +1309,6 @@
   "plan.openPr": "Buka PR",
   "plan.askMerge": "Gabungkan {tasks}.",
   "plan.askPr": "Buka pull request untuk {tasks}.",
-  "plan.quickNoReview": "Tidak perlu ditinjau",
-  "plan.quickOneTask": "Jadikan satu tugas",
   "error.planNotFound": "Rencana {plan} tidak ditemukan.",
   "error.planDecided": "Rencana {plan} sudah disetujui atau dibatalkan.",
   "error.planItemIncomplete": "Butir {item} rencana perlu judul, permintaan, serta proyek atau tugas yang sudah ada.",
@@ -1701,5 +1697,11 @@
   "bot.pendingReview": "Tinjauan menunggu keputusanmu · {n} temuan",
   "bot.pendingReviewBody": "Tinjauan berisi temuan yang perlu kamu putuskan. Buka tugas untuk melihatnya.",
   "bot.teamNone": "Tidak ada yang berjalan.",
-  "plan.discardPlan": "Buang rencana ini"
+  "plan.discardPlan": "Buang rencana ini",
+  "bot.pendingFooter": "Yang paling lama di atas. Yang sudah ditangani keluar dari daftar; notifikasi langsung membuka itemnya.",
+  "bot.pendingHandled": "Sudah ditangani.",
+  "bot.planTitle": "Rencana #{plan}",
+  "bot.pickOne": "Pilih satu",
+  "plan.items": "Yang dikerjakan",
+  "mobile.done": "Selesai"
 }

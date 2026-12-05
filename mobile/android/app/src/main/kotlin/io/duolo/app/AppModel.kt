@@ -1,6 +1,7 @@
 package io.duolo.app
 
 import io.duolo.app.core.AppError
+import io.duolo.app.core.Pending
 import io.duolo.app.core.PlanOverview
 import io.duolo.app.core.VoiceHints
 import io.duolo.app.core.VoiceOverview
@@ -428,8 +429,8 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
     val botDecide: Int
         get() = decisions.size
 
-    /** 打开 Duolo Bot 时顺带要做的：输入框里先写好的话、要不要弹出键盘、滚到哪份方案。 */
-    data class BotIntent(val draft: String = "", val focus: Boolean = false, val plan: Long? = null)
+    /** 打开 Duolo Bot 时顺带要做的：输入框里先写好的话、要不要弹出键盘、打开哪件待你确认的事（[Pending.key]）。 */
+    data class BotIntent(val draft: String = "", val focus: Boolean = false, val pending: String? = null)
 
     /** 还没被对话页取走的 [BotIntent]。 */
     var botIntent by mutableStateOf<BotIntent?>(null)
@@ -480,12 +481,9 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         submit(Command.OpenBot) { ok -> if (!ok) openingBot = false }
     }
 
-    /** 方案派出去、在等你选的任务：在和 bot 的对话里直接回答。 */
-    val botWaiting: List<TaskOverview>
-        get() {
-            val dispatched = botPlans.flatMap { p -> p.items.mapNotNull { it.created } }.toSet()
-            return rows.filter { it.state == TaskRow.State.NeedsYou && it.task.prompt != null && it.id in dispatched }.map { it.task }
-        }
+    /** What waits for you in Duolo Bot, the same rule as the computer's ([Pending]): the entry above its input. */
+    val botPending: List<Pending>
+        get() = Pending.of(botPlans, botTasks)
 
     fun title(task: TaskOverview): String = when {
         task.id == overview?.bot -> t("bot.name")

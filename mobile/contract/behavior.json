@@ -222,5 +222,18 @@
         "out": ["plan-1", "choice-6", "choice-9", "review-5"]
       }
     ]
+  },
+  "botIcons": {
+    "comment": "Duolo Bot 能做什么的图标：电脑用共享图标集（duolo-plugin-api 的 ICONS），手机只带一小套 Octicons，按这张表换成手机上有的，表里没有的用 fallback。两端的测试都读它。",
+    "map": {
+      "activity": "sync", "bell": "alert", "book-open": "repo", "bug": "issue-opened", "check": "check", "clock": "clock",
+      "cloud": "browser", "code": "repo", "database": "repo", "external-link": "link", "eye": "eye", "file-diff": "pencil",
+      "folder": "file-directory", "git-branch": "git-merge", "git-pull-request": "git-merge", "globe": "browser", "link": "link",
+      "list-checks": "check-circle", "message-square": "ask", "refresh-cw": "sync", "search": "search", "send": "arrow-up",
+      "upload": "arrow-up", "rocket": "arrow-up", "server": "device-desktop", "terminal": "device-desktop", "settings": "gear",
+      "wrench": "gear", "sparkles": "dependabot", "zap": "dependabot", "x": "x"
+    },
+    "fallback": "gear",
+    "cases": [["git-branch", "git-merge"], ["zap", "dependabot"], ["coffee", "gear"], ["", "gear"]]
   }
 }

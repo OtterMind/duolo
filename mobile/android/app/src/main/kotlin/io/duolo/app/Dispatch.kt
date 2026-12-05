@@ -60,7 +60,8 @@ import io.duolo.app.core.ReviewOverview
 import io.duolo.app.core.TaskOverview
 import io.duolo.app.core.TaskRow
 
-// Duolo Bot（见 docs/mobile.md）：首页置顶的一行、对话里的引导、方案卡、等你选的卡片和需求记录；
+// Duolo Bot（见 docs/mobile.md、docs/mobile-bot.md）：首页底部的输入条、对话里的引导、方案卡（需求记录里打开）；
+// what waits for you and the + are in BotSheets.kt.
 // 任务页的审阅逐条问题也在这里。和 iOS 的 Dispatch.swift 一致。
 
 /** Duolo 的标志（实心圆叠一个圆环，和应用图标同一个），Duolo Bot 的头像。`dot` 时右下角带个绿点，边框是 [ring] 色。 */
@@ -377,118 +378,11 @@ private fun PlanActionRow(a: PlanActionOverview, open: (Long) -> Unit) {
 }
 
 /** The risk level's name, as on the desktop. */
-private fun riskKey(risk: String) = when (risk) {
+internal fun riskKey(risk: String) = when (risk) {
     "read" -> "bot.risk.read"
     "reversible" -> "bot.risk.reversible"
     "hard" -> "bot.risk.hard"
     else -> "bot.risk.external"
-}
-
-/** 等批准的方案下面几句常用的改法，点了就发给 bot。 */
-@Composable
-fun PlanQuick(plan: PlanOverview, say: (String) -> Unit) {
-    val t = LocalModel.current.t
-    Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
-        listOf(t("plan.quickNoReview"), t("plan.quickOneTask")).forEach { q ->
-            Label(
-                q,
-                Modifier.heightIn(min = 36.dp).clip(RoundedCornerShape(18.dp)).border(1.dp, palette.line, RoundedCornerShape(18.dp))
-                    .clickable(role = Role.Button) { say(t("plan.revisePrefix", "plan" to plan.id) + " " + q) }
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
-                size = 14.sp, maxLines = 1,
-            )
-        }
-    }
-}
-
-/** 方案派出去的任务在等你选：问题、说明和选项直接在对话里，点了就回答。 */
-@Composable
-fun BotWaitingCard(task: TaskOverview, open: (Long) -> Unit) {
-    val model = LocalModel.current
-    val t = model.t
-    val prompt = task.prompt ?: return
-    Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).border(1.5.dp, palette.line, RoundedCornerShape(16.dp)).padding(14.dp),
-        Arrangement.spacedBy(8.dp),
-    ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            StatusBadge(statusStyle(TaskRow.State.NeedsYou, t), 20.dp)
-            Label(t("bot.waiting", "id" to task.id), Modifier.weight(1f), size = 15.sp, weight = FontWeight.SemiBold, maxLines = 1)
-            Label(
-                t("bot.openTask"), Modifier.heightIn(min = 44.dp).clickable(role = Role.Button) { open(task.id) }.padding(start = 8.dp, top = 12.dp),
-                size = 14.sp, weight = FontWeight.Medium, color = palette.greenText,
-            )
-        }
-        if (prompt.question.isNotEmpty()) Label(prompt.question, size = 15.sp)
-        if (prompt.detail.isNotEmpty()) {
-            Text(
-                prompt.detail, Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(palette.raised).padding(horizontal = 10.dp, vertical = 8.dp),
-                color = palette.text, fontSize = 13.sp, fontFamily = FontFamily.Monospace, maxLines = 6,
-            )
-        }
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            prompt.options.forEachIndexed { i, option ->
-                BigButton(option, primary = i == 0) { model.submit(Command.Answer(task.id, i, prompt.seq)) }
-            }
-        }
-    }
-}
-
-/** 需求记录：每份方案一行，分进行中、已完成；点一条跳到对话里那张卡。 */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun BotHistorySheet(jump: (Long) -> Unit, close: () -> Unit) {
-    val model = LocalModel.current
-    val t = model.t
-    val rows = model.botPlans.reversed().map { it to PlanProgress.of(it, model.botTasks) }
-    ModalBottomSheet(close, containerColor = palette.bg, contentColor = palette.text) {
-        Column(Modifier.navigationBarsPadding().padding(bottom = 16.dp)) {
-            Row(Modifier.padding(horizontal = 20.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Label(t("bot.history"), Modifier.weight(1f), size = 18.sp, weight = FontWeight.SemiBold)
-                Label(t("bot.historyHint"), size = 13.sp, color = palette.muted)
-            }
-            if (rows.isEmpty()) Label(t("bot.historyEmpty"), Modifier.padding(20.dp), color = palette.muted)
-            listOf(PlanProgress.Group.Active to "bot.historyActive", PlanProgress.Group.Done to "bot.historyDone").forEach { (group, key) ->
-                val list = rows.filter { it.second.group == group }
-                if (list.isEmpty()) return@forEach
-                Label("${t(key)} · ${list.size}", Modifier.padding(start = 20.dp, top = 12.dp, bottom = 4.dp), size = 13.sp, color = palette.muted, weight = FontWeight.Medium)
-                list.forEach { (plan, progress) ->
-                    Row(
-                        Modifier.fillMaxWidth().heightIn(min = 60.dp).clickable(role = Role.Button) { jump(plan.id) }.padding(horizontal = 20.dp, vertical = 10.dp),
-                        Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
-                    ) {
-                        PlanMark(plan, progress)
-                        Column(Modifier.weight(1f)) {
-                            Label(plan.title, size = 15.sp, weight = FontWeight.SemiBold, maxLines = 1)
-                            val meta = when {
-                                plan.status == "proposed" -> t("plan.statusProposed")
-                                plan.status == "discarded" -> t("plan.statusDiscarded")
-                                progress.finished -> t("plan.statusDone")
-                                else -> t("plan.progress", "done" to progress.done, "n" to progress.total)
-                            }
-                            Label(meta, size = 13.sp, color = palette.muted, maxLines = 1)
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-/** 需求记录每行前面的状态：等批准是绿点，进行中转圈，做完打勾，取消是叉。 */
-@Composable
-private fun PlanMark(plan: PlanOverview, progress: PlanProgress) {
-    val t = LocalModel.current.t
-    when {
-        plan.status == "proposed" -> Box(Modifier.size(22.dp).clip(CircleShape).background(palette.greenSoft), Alignment.Center) {
-            Box(Modifier.size(8.dp).clip(CircleShape).background(palette.green))
-        }
-        plan.status == "discarded" -> Box(Modifier.size(22.dp).clip(CircleShape).background(palette.button), Alignment.Center) {
-            Icon(R.drawable.ic_x, size = 12.dp, tint = palette.muted)
-        }
-        progress.finished -> StatusBadge(statusStyle(TaskRow.State.Passed, t), 22.dp)
-        else -> StatusBadge(statusStyle(TaskRow.State.Writing, t), 22.dp)
-    }
 }
 
 @Composable

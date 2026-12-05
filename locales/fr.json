@@ -1283,11 +1283,9 @@
   "bot.placeholder": "Dites ce qu’il faut faire…",
   "bot.dockPlaceholder": "Demander quelque chose à Duolo Bot…",
   "bot.history": "Demandes",
-  "bot.historyHint": "Touchez pour y aller",
   "bot.historyActive": "En cours",
   "bot.historyDone": "Terminé",
   "bot.historyEmpty": "Aucune demande pour l’instant",
-  "bot.waiting": "#{id} vous attend",
   "bot.openTask": "Ouvrir la tâche",
   "plan.count": "{n} tâches",
   "plan.parallel": "parallélisables",
@@ -1311,8 +1309,6 @@
   "plan.openPr": "Ouvrir une PR",
   "plan.askMerge": "Fusionne {tasks}.",
   "plan.askPr": "Ouvre des pull requests pour {tasks}.",
-  "plan.quickNoReview": "Pas besoin de relecture",
-  "plan.quickOneTask": "Fais-en une seule tâche",
   "error.planNotFound": "Plan {plan} introuvable.",
   "error.planDecided": "Le plan {plan} a déjà été approuvé ou abandonné.",
   "error.planItemIncomplete": "Le point {item} du plan doit avoir un titre, une demande, et un projet ou une tâche existante.",
@@ -1701,5 +1697,11 @@
   "bot.pendingReview": "La relecture attend ta décision · {n} remarques",
   "bot.pendingReviewBody": "La relecture a laissé des remarques sur lesquelles décider. Ouvre la tâche pour les voir.",
   "bot.teamNone": "Rien en cours.",
-  "plan.discardPlan": "Abandonner ce plan"
+  "plan.discardPlan": "Abandonner ce plan",
+  "bot.pendingFooter": "Le plus ancien d’abord. Ce qui est traité quitte la liste ; une notification ouvre directement son élément.",
+  "bot.pendingHandled": "Déjà traité.",
+  "bot.planTitle": "Plan n° {plan}",
+  "bot.pickOne": "Choisis-en une",
+  "plan.items": "À faire",
+  "mobile.done": "OK"
 }

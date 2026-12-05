@@ -1283,11 +1283,9 @@
   "bot.placeholder": "Di’ cosa fare…",
   "bot.dockPlaceholder": "Chiedi qualcosa a Duolo Bot…",
   "bot.history": "Richieste",
-  "bot.historyHint": "Tocca per andarci",
   "bot.historyActive": "In corso",
   "bot.historyDone": "Fatto",
   "bot.historyEmpty": "Ancora nessuna richiesta",
-  "bot.waiting": "#{id} ti aspetta",
   "bot.openTask": "Apri attività",
   "plan.count": "{n} attività",
   "plan.parallel": "in parallelo",
@@ -1311,8 +1309,6 @@
   "plan.openPr": "Apri PR",
   "plan.askMerge": "Unisci {tasks}.",
   "plan.askPr": "Apri le pull request per {tasks}.",
-  "plan.quickNoReview": "Niente revisione",
-  "plan.quickOneTask": "Fanne una sola attività",
   "error.planNotFound": "Piano {plan} non trovato.",
   "error.planDecided": "Il piano {plan} è già stato approvato o scartato.",
   "error.planItemIncomplete": "Il punto {item} del piano richiede un titolo, una richiesta e un progetto o un’attività esistente.",
@@ -1701,5 +1697,11 @@
   "bot.pendingReview": "La revisione aspetta la tua decisione · {n} osservazioni",
   "bot.pendingReviewBody": "La revisione ha lasciato osservazioni su cui decidere. Apri l’attività per vederle.",
   "bot.teamNone": "Niente in corso.",
-  "plan.discardPlan": "Scarta questo piano"
+  "plan.discardPlan": "Scarta questo piano",
+  "bot.pendingFooter": "Prima i più vecchi. Ciò che è gestito esce dall’elenco; una notifica apre direttamente il suo elemento.",
+  "bot.pendingHandled": "Già gestito.",
+  "bot.planTitle": "Piano #{plan}",
+  "bot.pickOne": "Scegline una",
+  "plan.items": "Da fare",
+  "mobile.done": "Fine"
 }

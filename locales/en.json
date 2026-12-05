@@ -1283,11 +1283,9 @@
   "bot.placeholder": "Tell it what to get done…",
   "bot.dockPlaceholder": "Ask Duolo Bot to get something done…",
   "bot.history": "Requests",
-  "bot.historyHint": "Tap one to jump to it",
   "bot.historyActive": "In progress",
   "bot.historyDone": "Done",
   "bot.historyEmpty": "No requests yet",
-  "bot.waiting": "#{id} is waiting for you",
   "bot.openTask": "Open task",
   "plan.count": "{n} tasks",
   "plan.parallel": "can run in parallel",
@@ -1311,8 +1309,6 @@
   "plan.openPr": "Open PR",
   "plan.askMerge": "Merge {tasks}.",
   "plan.askPr": "Open pull requests for {tasks}.",
-  "plan.quickNoReview": "No review needed",
-  "plan.quickOneTask": "Make it one task",
   "error.planNotFound": "Plan {plan} not found.",
   "error.planDecided": "Plan {plan} has already been approved or discarded.",
   "error.planItemIncomplete": "Plan item {item} needs a title, a request, and a project or an existing task.",
@@ -1701,5 +1697,11 @@
   "bot.pendingReview": "Review waits for your decision · {n} findings",
   "bot.pendingReviewBody": "The reviewer left findings for you to decide on. Open the task to see them.",
   "bot.teamNone": "Nothing in progress.",
-  "plan.discardPlan": "Discard this plan"
+  "plan.discardPlan": "Discard this plan",
+  "bot.pendingFooter": "Oldest first. Handled items leave the list; a notification opens its item directly.",
+  "bot.pendingHandled": "Already handled.",
+  "bot.planTitle": "Plan #{plan}",
+  "bot.pickOne": "Pick one",
+  "plan.items": "To do",
+  "mobile.done": "Done"
 }

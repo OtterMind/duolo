@@ -1283,11 +1283,9 @@
   "bot.placeholder": "說要做什麼…",
   "bot.dockPlaceholder": "讓 Duolo Bot 去做…",
   "bot.history": "需求紀錄",
-  "bot.historyHint": "點一條跳到那裡",
   "bot.historyActive": "進行中",
   "bot.historyDone": "已完成",
   "bot.historyEmpty": "還沒有需求",
-  "bot.waiting": "#{id} 在等你選",
   "bot.openTask": "開啟任務",
   "plan.count": "{n} 個任務",
   "plan.parallel": "可並行",
@@ -1311,8 +1309,6 @@
   "plan.openPr": "開 PR",
   "plan.askMerge": "合併 {tasks}。",
   "plan.askPr": "給 {tasks} 開 PR。",
-  "plan.quickNoReview": "都不用審閱",
-  "plan.quickOneTask": "合成一個任務",
   "error.planNotFound": "找不到方案 {plan}。",
   "error.planDecided": "方案 {plan} 已經核准或取消過了。",
   "error.planItemIncomplete": "方案第 {item} 項要有標題、需求，以及專案或既有任務。",
@@ -1701,5 +1697,11 @@
   "bot.pendingReview": "審閱等你定 · {n} 條",
   "bot.pendingReviewBody": "審閱裡有幾條等你決定，打開任務查看。",
   "bot.teamNone": "沒有進行中的事。",
-  "plan.discardPlan": "不要這個方案"
+  "plan.discardPlan": "不要這個方案",
+  "bot.pendingFooter": "等最久的在上。處理完會從這裡消失，點通知會直接打開對應的那一件。",
+  "bot.pendingHandled": "已經處理好了。",
+  "bot.planTitle": "方案 #{plan}",
+  "bot.pickOne": "選一個",
+  "plan.items": "要做的",
+  "mobile.done": "完成"
 }

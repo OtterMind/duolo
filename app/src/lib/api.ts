@@ -611,6 +611,41 @@ export interface CapabilityInfo {
   highRisk: boolean;
 }
 
+/** Settings → Plugins → Discover (`CatalogView` in crates/duolo-app/src/view.rs). */
+export interface CatalogView {
+  entries: CatalogEntry[];
+  /** Catalogs that could not be fetched (their cached copy is shown). */
+  errors: string[];
+  /** When the index in use was fetched, Unix seconds; null when never. */
+  fetchedAt: number | null;
+}
+
+/** A plugin listed in a catalog. */
+export interface CatalogEntry {
+  id: string;
+  name: string;
+  description: string;
+  version: string;
+  author: string;
+  tags: string[];
+  homepage: string | null;
+  /** A name from the shared icon set. */
+  icon: string | null;
+  execution: string;
+  /** What it asks for, as the catalog lists it. */
+  capabilityInfo: CapabilityInfo[];
+  catalog: string;
+  /** The version installed now; null when not installed. */
+  installed: string | null;
+}
+
+/** What installing put in place. */
+export interface InstalledPlugin {
+  id: string;
+  /** Runs code and waits for the user's agreement. */
+  needsConsent: boolean;
+}
+
 export interface PluginInfo {
   needsNode: boolean;
   /** What enabling it agrees to now; passed back to `pluginEnable`. Null when the manifest can't be read. */
@@ -986,6 +1021,12 @@ export const api = {
   plugins: () => invoke<PluginsView>("plugins"),
   /** Turns a plugin on; for one that runs code, call only after the consent dialog. */
   pluginInstallNode: () => invoke<void>("plugin_install_node"),
+  /** Catalog plugins matching `query`; `refresh` downloads the index again. */
+  pluginCatalog: (query: string, refresh = false) => invoke<CatalogView>("plugin_catalog", { query, refresh }),
+  /** Installs a catalog plugin by `id`, or one from a folder or git URL (`source`, `url#rev`). */
+  pluginAdd: (target: { id: string } | { source: string }) =>
+    invoke<InstalledPlugin>("plugin_add", { id: "id" in target ? target.id : null, source: "source" in target ? target.source : null }),
+  pluginRemove: (id: string) => invoke<void>("plugin_remove", { id }),
   /** `fingerprint` is the plugin's as the user was shown it; if it changed since, this fails with `pluginChanged`. */
   pluginEnable: (id: string, fingerprint: string | null) => invoke<void>("plugin_enable", { id, fingerprint }),
   pluginDisable: (id: string) => invoke<void>("plugin_disable", { id }),

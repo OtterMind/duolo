@@ -176,6 +176,7 @@ fn main() {
         Ok(engine) => engine,
         Err(err) => return cannot_start(&err),
     };
+    duolo_cli::host_actions::register(&mut engine);
     if let Ok(exe) = std::env::current_exe() {
         let bin = engine.paths().root().join("bin");
         match platform::install_cli(&bin, &exe) {
@@ -289,6 +290,9 @@ fn main() {
             commands::usage_meter_enabled,
             commands::plugin_enable,
             commands::plugin_install_node,
+            commands::plugin_catalog,
+            commands::plugin_add,
+            commands::plugin_remove,
             commands::plugin_disable,
             commands::plugin_log,
             commands::plugin_run,

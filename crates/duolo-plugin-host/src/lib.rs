@@ -3,6 +3,7 @@
 //! [`Desk`], the same way `duolo-link` works, so it can be tested on its own and later move into a daemon.
 
 pub mod actions;
+pub mod catalog;
 pub mod crash;
 pub mod desk;
 mod dev;
@@ -10,6 +11,7 @@ pub mod files;
 pub mod gate;
 pub mod hooks;
 pub mod host;
+pub mod install;
 pub mod log;
 pub mod node;
 pub mod process;

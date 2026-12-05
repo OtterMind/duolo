@@ -4,6 +4,7 @@
 //! 脚本带上 [`CLI_ARG`] 运行桌面应用自己，Agent 不用另外装命令行就能建定时任务、开新任务。
 
 mod bot;
+pub mod host_actions;
 mod plugin;
 mod status;
 mod theme;
@@ -585,6 +586,7 @@ pub(crate) fn builtins() -> &'static duolo_plugin_host::Builtins {
 /// CLI and TUI processes resolve native contributions from the same registry as the desktop host.
 fn engine_with_plugins(paths: Paths) -> Result<Engine> {
     let mut engine = Engine::open(paths.clone())?;
+    host_actions::register(&mut engine);
     let state_file = paths.plugin_state_file();
     let plugin_dir = paths.plugins();
     let modified = |path: &Path| std::fs::metadata(path).ok().and_then(|m| m.modified().ok());

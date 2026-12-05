@@ -4936,6 +4936,34 @@ body.is-dragging-pane * {
   align-items: center;
   gap: 8px;
 }
+.plugin-sections {
+  align-self: flex-start;
+}
+.plugin-search {
+  margin: 0;
+}
+.plugin-make {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--control);
+}
+.plugin-make .plugin-icon {
+  background: var(--bg);
+  color: var(--brand);
+}
+.plugin-install {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.plugin-tag {
+  font-size: 11px;
+}
 .plugin-row {
   display: flex;
   align-items: center;

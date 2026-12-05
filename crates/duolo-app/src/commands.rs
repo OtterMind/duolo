@@ -211,6 +211,63 @@ pub async fn plugins(app: AppHandle) -> Res<view::PluginsView> {
     .await
 }
 
+/// Settings → Plugins → Discover: catalog plugins matching `query`, best first. Downloads the index when it is
+/// stale or `refresh` is set.
+#[tauri::command]
+pub async fn plugin_catalog(app: AppHandle, query: String, refresh: bool) -> Res<view::CatalogView> {
+    blocking(app, move |state| {
+        let paths = state.engine().paths().clone();
+        let catalogs = duolo_plugin_host::catalog::from_settings(&paths, refresh);
+        let installed: Vec<duolo_plugin_host::PluginInfo> = plugin_host(state)?.plugins();
+        let entries = catalogs
+            .search(&query)
+            .into_iter()
+            .map(|listed| {
+                let here = installed.iter().find(|p| p.id == listed.entry.id && p.ok);
+                view::CatalogEntryView::new(listed, here.map(|p| p.version.clone()))
+            })
+            .collect();
+        let errors = catalogs.errors.into_iter().map(|(url, err)| format!("{url}: {err}")).collect();
+        Ok(view::CatalogView { entries, errors, fetched_at: catalogs.fetched_at })
+    })
+    .await
+}
+
+/// Installs a catalog plugin (`id`) or one from a folder or git URL (`source`, `url#rev`). A plugin that runs code
+/// is installed off; the page then shows the consent dialog.
+#[tauri::command]
+pub async fn plugin_add(app: AppHandle, id: Option<String>, source: Option<String>) -> Res<view::InstalledView> {
+    blocking(app, move |state| {
+        let paths = state.engine().paths().clone();
+        let installed = match (id, source) {
+            (Some(id), _) => duolo_plugin_host::catalog::install(
+                &paths,
+                &duolo_plugin_host::catalog::from_settings(&paths, false),
+                &id,
+            )?,
+            (None, Some(source)) => {
+                let (url, rev) = duolo_plugin_host::install::parse_location(source.trim());
+                duolo_plugin_host::install::install(&paths, url, rev, None)?
+            }
+            (None, None) => return Err(anyhow::anyhow!("nothing to install")),
+        };
+        plugin_host(state)?.reload();
+        Ok(view::InstalledView { id: installed.id, needs_consent: installed.needs_consent })
+    })
+    .await
+}
+
+/// Removes an installed plugin (not built-in ones or folders in development).
+#[tauri::command]
+pub async fn plugin_remove(app: AppHandle, id: String) -> Res<()> {
+    blocking(app, move |state| {
+        duolo_plugin_host::install::remove(state.engine().paths(), &id)?;
+        plugin_host(state)?.reload();
+        Ok(())
+    })
+    .await
+}
+
 #[tauri::command]
 pub async fn plugin_install_node(app: AppHandle) -> Res<()> {
     blocking(app, |state| {

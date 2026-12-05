@@ -5,7 +5,7 @@ import { ArrowUp, FilePen, FileText, Globe, Mic, Search, Square, SquareTerminal,
 import { errorMessage, useT } from "../i18n";
 import { api, type Agent, type Plan, type Task, type TaskEvent } from "../lib/api";
 import { BotHome, BotWaiting, type BotContext } from "./Bot";
-import { onBotHomeRequest, takeBotHomeRequest } from "../lib/botHome";
+import { onAskBot, onBotHomeRequest, takeBotDraft, takeBotHomeRequest } from "../lib/botHome";
 import { TALK_KEY } from "../lib/platform";
 import type { Voice, VoiceTarget } from "../lib/voice";
 import { Markdown } from "./Markdown";
@@ -49,6 +49,18 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onError }: P
       setHome(true);
       scroller.current?.scrollTo({ top: 0 });
     });
+  }, [!!bot]);
+  // Text another page asked to put in the bot's input (`askBot`), for the user to finish and send.
+  useEffect(() => {
+    if (!bot) return;
+    const fill = () => {
+      const asked = takeBotDraft();
+      if (!asked) return;
+      setText(asked);
+      input.current?.focus();
+    };
+    fill();
+    return onAskBot(fill);
   }, [!!bot]);
   // 启动没成功的原因，见 TaskView 的 AgentTerminal。
   const [failure, setFailure] = useState<string | null>(null);

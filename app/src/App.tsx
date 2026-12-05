@@ -36,7 +36,7 @@ import { PaneDragGhost } from "./components/PaneDragGhost";
 import { SetupDialog } from "./components/SetupDialog";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { onSetupRequest, type SetupRequest } from "./lib/setup";
-import { requestBotHome } from "./lib/botHome";
+import { onAskBot, requestBotHome } from "./lib/botHome";
 import { loadLayout, MAX_PANES, saveLayout, type PaneSizes } from "./lib/layout";
 import { setDropHandler, type DropZone } from "./lib/paneDrag";
 import { requestShell } from "./lib/shellPanel";
@@ -533,6 +533,15 @@ export function App() {
       fail(err);
     }
   }, [refresh, openTask, fail]);
+  // Another page asked for the bot (`askBot`): close settings and open it; its chat takes the text.
+  useEffect(
+    () =>
+      onAskBot(() => {
+        setSettingsOpen(false);
+        void openBot();
+      }),
+    [openBot],
+  );
 
   /** 交给另一个 Agent：审阅时打开审阅面板，分出新任务时打开新任务。 */
   const runHandoff = useCallback(

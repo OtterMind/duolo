@@ -57,6 +57,8 @@
 | 24 | 多台主机互不干扰 | Orca #45251（账号串了）的前提 | `several_hosts_keep_to_themselves` | 本 |
 | 25 | 失败原因被"连接断开"覆盖 | 这批测试发现的 | `a_host_of_another_build_is_refused` 的后半段 | 本 |
 | 26 | 非 root 用户、家目录带空格 | — | `container_user_with_a_space_in_home` | 容 |
+| 27 | 粘贴给 WSL 里 Agent 的文件，Agent 读不到（拿到的是 `C:\…`） | Orca #48483 一类：Windows 的东西进了 WSL | `pasted_files_become_paths_in_the_distro`（发行版里的用 Linux 路径，Windows 文件夹用挂载的盘，其余上传）、`pasted_files_keep_their_name`、`installs_and_serves` 里上传中文名文件后在发行版里读回 | 单、容、W |
+| 28 | 多个用户共用 `/tmp`，粘贴目录被别人占了 | 这批测试发现的（root 先建了 `/tmp/duolo-paste`，普通用户写不进去） | 粘贴的文件存进各自的 `~/.duolo/pastes`，7 天后清掉；`container_user_with_a_space_in_home` | 容 |
 
 ## 四、还没覆盖的（随后面的步骤补）
 

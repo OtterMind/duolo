@@ -128,6 +128,11 @@ impl Hosts {
         list.into_iter().map(|(_, entry, status)| (entry, status)).collect()
     }
 
+    /// The host as it was connected.
+    pub fn entry(&self, id: &str) -> Option<HostEntry> {
+        lock(&self.conns).get(id).map(|c| c.entry.clone())
+    }
+
     /// Starts the host's `duolo serve` and connects, in the background; a connection it already had is stopped
     /// first. The outcome comes as a status event.
     pub fn connect(self: &Arc<Self>, entry: HostEntry) {

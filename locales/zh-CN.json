@@ -1479,7 +1479,7 @@
   "error.hostDisconnected": "和 {host} 的连接断开了，上面的 Agent 已停止。重新连接后可以接着做。",
   "error.hostOtherBuild": "{host} 上是 Duolo {theirs}，这里是 Duolo {ours}。重新连接会在那里装上相同的版本。",
   "error.wslMissing": "没有安装 WSL。请以管理员身份在 PowerShell 里运行 {command}，然后重启电脑。",
-  "error.wslVersion1": "{distro} 用的是 WSL 1，Duolo 需要 WSL 2。在 PowerShell 里运行 {command} 转换。",
+  "error.fileTooLarge": "{file} 超过了 {limit}，太大了，不能粘贴给另一台电脑上的 Agent。请把它复制进项目里。",
   "error.wslUnsupportedMachine": "Duolo 不支持 {distro} 的处理器（{arch}）。",
   "error.wslInstallFailed": "没能在 {distro} 里安装 Duolo：{detail}",
   "error.downloadFailed": "没能下载 {url}（{detail}）。请检查网络后重试。",

@@ -242,6 +242,19 @@ fn installs_and_serves(target: &Target) {
     }
     log.step("the host pushed a snapshot with it");
 
+    // A file pasted from the desktop's clipboard arrives in the target, where the agent can read it.
+    let bytes: Vec<u8> = (0..=255u8).cycle().take(300_000).collect();
+    let data = {
+        use base64::Engine as _;
+        base64::engine::general_purpose::STANDARD.encode(&bytes)
+    };
+    let saved = desktop.call("save_paste", json!({ "name": "截图 1.png", "data": data }));
+    let saved = saved.as_str().unwrap().to_string();
+    log.step(format_args!("pasted file saved as {saved}"));
+    assert!(saved.starts_with('/') && saved.ends_with("截图 1.png"), "{saved}");
+    let size = target.run(&format!("wc -c < '{}'", saved.replace('\'', r"'\''")));
+    assert_eq!(size.trim(), bytes.len().to_string());
+
     // Errors come back as Duolo's own, which the UI words in the user's language.
     let err = desktop.hosts.call(ID, "rename_task", json!({ "task": 4242, "title": "x" })).unwrap_err();
     assert_ne!(err.code(), "internal", "{err}");

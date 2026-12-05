@@ -1479,7 +1479,7 @@
   "error.hostDisconnected": "Mất kết nối với {host} và các agent trên đó đã dừng. Kết nối lại để tiếp tục từ chỗ cũ.",
   "error.hostOtherBuild": "{host} đang chạy Duolo {theirs}, còn đây là Duolo {ours}. Kết nối lại để cài cùng phiên bản ở đó.",
   "error.wslMissing": "Chưa cài WSL. Chạy {command} trong PowerShell với quyền quản trị, rồi khởi động lại máy.",
-  "error.wslVersion1": "{distro} dùng WSL 1, còn Duolo cần WSL 2. Chạy {command} trong PowerShell để chuyển đổi.",
+  "error.fileTooLarge": "{file} lớn hơn {limit}, quá lớn để dán cho agent trên máy khác. Hãy sao chép nó vào dự án.",
   "error.wslUnsupportedMachine": "Duolo không có bản cho bộ xử lý của {distro} ({arch}).",
   "error.wslInstallFailed": "Không cài được Duolo trong {distro}: {detail}",
   "error.downloadFailed": "Không tải được {url} ({detail}). Kiểm tra kết nối mạng rồi thử lại.",

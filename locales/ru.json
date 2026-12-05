@@ -1479,7 +1479,7 @@
   "error.hostDisconnected": "Связь с {host} потеряна, его агенты остановлены. Подключитесь заново, чтобы продолжить с того же места.",
   "error.hostOtherBuild": "На {host} работает Duolo {theirs}, а здесь Duolo {ours}. Подключитесь заново, чтобы установить там ту же версию.",
   "error.wslMissing": "WSL не установлен. Выполните {command} в PowerShell от имени администратора и перезагрузите компьютер.",
-  "error.wslVersion1": "{distro} использует WSL 1, а Duolo нужен WSL 2. Выполните {command} в PowerShell, чтобы перевести его.",
+  "error.fileTooLarge": "{file} больше {limit} — слишком большой, чтобы вставить его агенту на другом компьютере. Скопируйте его в проект.",
   "error.wslUnsupportedMachine": "Duolo нет для процессора {distro} ({arch}).",
   "error.wslInstallFailed": "Не удалось установить Duolo в {distro}: {detail}",
   "error.downloadFailed": "Не удалось скачать {url} ({detail}). Проверьте подключение к сети и попробуйте снова.",

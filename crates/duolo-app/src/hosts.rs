@@ -7,7 +7,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use base64::Engine as _;
-use duolo_host::hosts::{Event, Hosts, HostsFile, Status};
+use duolo_core::UserError;
+use duolo_host::hosts::{Event, HostEntry, Hosts, HostsFile, Launch, Status};
+use duolo_host::wsl;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::ipc::{Channel, InvokeResponseBody};
@@ -148,4 +150,132 @@ pub async fn host_reconnect(app: AppHandle, host: String) -> Res<()> {
     })
     .await
     .or_internal()?
+}
+
+/// `hosts.json` is changed by one command at a time.
+static HOSTS_FILE: Mutex<()> = Mutex::new(());
+
+fn edit_hosts_file(state: &AppState, change: impl FnOnce(&mut HostsFile)) -> Res<()> {
+    let _one = HOSTS_FILE.lock().unwrap_or_else(|p| p.into_inner());
+    let paths = state.engine().paths().clone();
+    let mut file = HostsFile::load(&paths)?;
+    change(&mut file);
+    Ok(file.save(&paths)?)
+}
+
+/// WSL on this computer and its distros, from the registry; nothing on other systems, and nothing is started.
+#[tauri::command]
+pub fn wsl_detect() -> wsl::Detected {
+    wsl::detect()
+}
+
+/// Adds a WSL distro as a host and connects it (again, when it was there already). Its id is `wsl:<distro>`.
+#[tauri::command]
+pub async fn host_add_wsl(app: AppHandle, distro: String) -> Res<String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let id = wsl::host_id(&distro);
+        let entry = HostEntry { id: id.clone(), name: distro.clone(), launch: Launch::Wsl { distro } };
+        edit_hosts_file(&state, |file| {
+            file.hosts.retain(|h| h.id != entry.id);
+            file.hosts.push(entry.clone());
+        })?;
+        hosts(&state)?.connect(entry);
+        Ok(id)
+    })
+    .await
+    .or_internal()?
+}
+
+/// Disconnects a host and takes it off the list. Its projects and tasks stay on it, for when it is added again.
+#[tauri::command]
+pub async fn host_remove(app: AppHandle, host: String) -> Res<()> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        edit_hosts_file(&state, |file| file.hosts.retain(|h| h.id != host))?;
+        hosts(&state)?.remove(&host);
+        Ok(())
+    })
+    .await
+    .or_internal()?
+}
+
+/// How much of a host's log "View log" shows: its end, where the reason a host failed is.
+const LOG_TAIL: u64 = 64 * 1024;
+
+/// The end of what the host printed on its standard error since it last started.
+#[tauri::command]
+pub fn host_log(state: State<'_, AppState>, host: String) -> Res<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let path = hosts(&state)?.log_path(&host);
+    let Ok(mut file) = std::fs::File::open(path) else { return Ok(String::new()) };
+    let len = file.metadata()?.len();
+    file.seek(SeekFrom::Start(len.saturating_sub(LOG_TAIL)))?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// The distro a host runs in, for what the desktop does with its paths.
+fn distro(state: &AppState, host: &str) -> Res<String> {
+    match hosts(state)?.entry(host).map(|e| e.launch) {
+        Some(Launch::Wsl { distro }) => Ok(distro),
+        Some(_) => Err(duolo_host::Error::internal(format!("{host} isn't a WSL distro"))),
+        None => Err(UserError::HostNotConnected { host: host.to_string() }.into()),
+    }
+}
+
+/// Shows a folder or file of a host in File Explorer (`\\wsl.localhost\<distro>\…`).
+#[tauri::command]
+pub fn host_reveal(state: State<'_, AppState>, host: String, path: String) -> Res<()> {
+    let distro = distro(&state, &host)?;
+    Ok(crate::platform::reveal(&std::path::PathBuf::from(wsl::to_unc(&distro, &path)))?)
+}
+
+/// Opens a terminal in a host's folder: a shell in its distro, not on Windows.
+#[tauri::command]
+pub fn host_open_terminal(state: State<'_, AppState>, host: String, path: String) -> Res<()> {
+    let distro = distro(&state, &host)?;
+    let wsl_exe = duolo_host::hosts::wsl_exe()?;
+    Ok(crate::platform::open_wsl_terminal(&wsl_exe, &wsl::terminal_args(&distro, &path))?)
+}
+
+/// The clipboard's files and images as paths an agent on `host` can read: its own paths for what is already in its
+/// distro, the mounted drive for a Windows folder, and everything else uploaded to it.
+#[tauri::command]
+pub async fn host_clipboard_paths(app: AppHandle, host: String) -> Res<Vec<String>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let local = crate::platform::clipboard_paths()?;
+        let distro = distro(&state, &host).ok();
+        let mut paths = Vec::with_capacity(local.len());
+        for path in local {
+            let is_dir = std::path::Path::new(&path).is_dir();
+            let pasted = match &distro {
+                Some(distro) => wsl::pasted(distro, &path, is_dir),
+                None if is_dir => wsl::Pasted::Inside(path.clone()),
+                None => wsl::Pasted::Upload,
+            };
+            paths.push(match pasted {
+                wsl::Pasted::Inside(p) | wsl::Pasted::Mounted(p) => p,
+                wsl::Pasted::Upload => upload(&state, &host, &path)?,
+            });
+        }
+        Ok(paths)
+    })
+    .await
+    .or_internal()?
+}
+
+/// Sends a local file to the host, which saves it and says where.
+fn upload(state: &AppState, host: &str, path: &str) -> Res<String> {
+    let name = std::path::Path::new(path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let limit = duolo_host::commands::PASTE_LIMIT;
+    if std::fs::metadata(path)?.len() > limit as u64 {
+        let limit = format!("{} MB", limit / 1024 / 1024);
+        return Err(UserError::FileTooLarge { file: name, limit }.into());
+    }
+    let data = base64::engine::general_purpose::STANDARD.encode(std::fs::read(path)?);
+    let saved = hosts(state)?.call(host, "save_paste", json!({ "name": name, "data": data }))?;
+    saved.as_str().map(String::from).ok_or_else(|| duolo_host::Error::internal("save_paste: no path".into()))
 }

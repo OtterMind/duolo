@@ -63,6 +63,47 @@ pub fn windows_drive(path: &str) -> Option<char> {
     matches!(chars.next(), None | Some('/')).then_some(drive.to_ascii_lowercase())
 }
 
+/// A Windows path as WSL mounts it by default (`C:\Users\me` → `/mnt/c/Users/me`), for a folder pasted from
+/// Windows. Only where Windows drives are mounted at `/mnt` (the default); a file is uploaded instead.
+pub fn windows_to_mnt(path: &str) -> Option<String> {
+    let mut chars = path.chars();
+    let drive = chars.next().filter(char::is_ascii_alphabetic)?;
+    let rest = chars.as_str().strip_prefix(':')?;
+    if !(rest.is_empty() || rest.starts_with(['\\', '/'])) {
+        return None;
+    }
+    let rest = rest.replace('\\', "/");
+    Some(format!("/mnt/{}{}", drive.to_ascii_lowercase(), rest.trim_end_matches('/')))
+}
+
+/// What a file or folder pasted for an agent in `distro` becomes there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Pasted {
+    /// Already in the distro (`\\wsl.localhost\<distro>\…`): its Linux path.
+    Inside(String),
+    /// A Windows file: uploaded to the host, which gives its own path for it.
+    Upload,
+    /// A Windows folder: through the drive WSL mounts.
+    Mounted(String),
+}
+
+pub fn pasted(distro: &str, local: &str, is_dir: bool) -> Pasted {
+    if let Some((owner, linux)) = from_unc(local) {
+        if owner.eq_ignore_ascii_case(distro) {
+            return Pasted::Inside(linux);
+        }
+    }
+    match (is_dir, windows_to_mnt(local)) {
+        (true, Some(mounted)) => Pasted::Mounted(mounted),
+        _ => Pasted::Upload,
+    }
+}
+
+/// `wsl.exe`'s arguments for a terminal in `distro`, in `path`.
+pub fn terminal_args(distro: &str, path: &str) -> Vec<String> {
+    ["-d", distro, "--cd", path].map(String::from).to_vec()
+}
+
 /// Where Duolo keeps its programs in the distro, by build, relative to the home folder.
 const BIN_DIR: &str = ".duolo/bin";
 
@@ -529,6 +570,20 @@ mod tests {
         assert_eq!(decode(&chinese), "不存在具有所提供名称的分发。");
         assert_eq!(decode(message.as_bytes()), message);
         assert_eq!(decode("项目 ünïcode".as_bytes()), "项目 ünïcode");
+    }
+
+    #[test]
+    fn pasted_files_become_paths_in_the_distro() {
+        assert_eq!(windows_to_mnt(r"C:\Users\me\shop"), Some("/mnt/c/Users/me/shop".into()));
+        assert_eq!(windows_to_mnt("D:/data/"), Some("/mnt/d/data".into()));
+        assert_eq!(windows_to_mnt(r"\\server\share"), None);
+        assert_eq!(windows_to_mnt("relative"), None);
+        let inside = r"\\wsl.localhost\Ubuntu\home\me\a.png";
+        assert_eq!(pasted("ubuntu", inside, false), Pasted::Inside("/home/me/a.png".into()));
+        assert_eq!(pasted("Debian", inside, false), Pasted::Upload);
+        assert_eq!(pasted("Ubuntu", r"C:\Users\me\Desktop\shot.png", false), Pasted::Upload);
+        assert_eq!(pasted("Ubuntu", r"C:\Users\me\proj", true), Pasted::Mounted("/mnt/c/Users/me/proj".into()));
+        assert_eq!(terminal_args("Ubuntu", "/home/me/my shop"), ["-d", "Ubuntu", "--cd", "/home/me/my shop"]);
     }
 
     #[test]

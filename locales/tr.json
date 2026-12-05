@@ -1479,7 +1479,7 @@
   "error.hostDisconnected": "{host} ile bağlantı koptu ve ajanları durdu. Kaldıkları yerden devam etmek için yeniden bağlanın.",
   "error.hostOtherBuild": "{host} üzerinde Duolo {theirs}, burada Duolo {ours} çalışıyor. Aynı sürümü oraya kurmak için yeniden bağlanın.",
   "error.wslMissing": "WSL kurulu değil. PowerShell'de yönetici olarak {command} komutunu çalıştırın, ardından bilgisayarı yeniden başlatın.",
-  "error.wslVersion1": "{distro} WSL 1 kullanıyor, Duolo ise WSL 2 gerektiriyor. Dönüştürmek için PowerShell'de {command} komutunu çalıştırın.",
+  "error.fileTooLarge": "{file}, {limit} boyutunu aşıyor; başka bir bilgisayardaki ajana yapıştırmak için çok büyük. Bunun yerine projeye kopyalayın.",
   "error.wslUnsupportedMachine": "Duolo, {distro} işlemcisi ({arch}) için mevcut değil.",
   "error.wslInstallFailed": "Duolo {distro} içine kurulamadı: {detail}",
   "error.downloadFailed": "{url} indirilemedi ({detail}). Ağ bağlantınızı kontrol edip yeniden deneyin.",

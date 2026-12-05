@@ -2,7 +2,7 @@
 //! desktop app calls for the local host, and [`dispatch`] runs the same function by name with the UI's arguments
 //! for `duolo serve` (docs/design/wsl-host.md).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
@@ -57,6 +57,42 @@ fn project_root(host: &HostState, project: &str) -> Result<PathBuf> {
         .project(&ProjectId(project.to_string()))
         .map(|p| p.root.clone())
         .ok_or(UserError::ProjectNotFound)?)
+}
+
+/// The largest file pasted to a remote host.
+pub const PASTE_LIMIT: usize = 100 * 1024 * 1024;
+
+/// How long pasted files are kept: long enough for the agent to read them.
+const PASTE_KEPT: Duration = Duration::from_secs(7 * 24 * 3600);
+
+fn write_paste(pastes: &Path, name: &str, data: &str) -> anyhow::Result<String> {
+    use base64::Engine as _;
+    let name = Path::new(name).file_name().map(|n| n.to_string_lossy().into_owned()).filter(|n| !n.is_empty());
+    let name = name.unwrap_or_else(|| "pasted".into());
+    if data.len() / 4 * 3 > PASTE_LIMIT {
+        return Err(UserError::FileTooLarge { file: name, limit: format!("{} MB", PASTE_LIMIT / 1024 / 1024) }.into());
+    }
+    let bytes = base64::engine::general_purpose::STANDARD.decode(data)?;
+    let millis = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
+    forget_old_pastes(pastes);
+    // A folder per paste keeps the name as it was, and two pastes of the same name apart.
+    let dir = pastes.join(format!("{millis}-{}", std::process::id()));
+    let dir = (0..).map(|n| dir.with_extension(n.to_string())).find(|d| !d.exists()).unwrap_or(dir);
+    std::fs::create_dir_all(&dir)?;
+    let path = dir.join(name);
+    std::fs::write(&path, bytes)?;
+    Ok(path.display().to_string())
+}
+
+fn forget_old_pastes(pastes: &Path) {
+    let Ok(entries) = std::fs::read_dir(pastes) else { return };
+    for entry in entries.flatten() {
+        let old =
+            entry.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|age| age > PASTE_KEPT));
+        if old {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
 }
 
 /// Where new folders and clones go by default.
@@ -152,6 +188,14 @@ host_commands! {
     /// Where new folders and clones go by default (shown to the user).
     fn projects_home(_host) -> String {
         Ok(projects_dir().display().to_string())
+    }
+
+    /// A file pasted for an agent on this host from another computer (the desktop's clipboard): saved under its
+    /// own name in this user's Duolo folder (`/tmp` may hold another user's folder of the same name), and its path
+    /// is what the agent gets.
+    fn save_paste(host, name: String, data: String) -> String {
+        let dir = host.engine().paths().root().join("pastes");
+        write_paste(&dir, &name, &data)
     }
 
     /// Creates a folder as a project (a new git repository), in `~/DuoloProjects` when `parent` is empty.
@@ -471,6 +515,28 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let engine = duolo_engine::Engine::open(duolo_core::Paths::at(dir.path().join(".duolo"))).unwrap();
         (dir, HostState::new(engine))
+    }
+
+    /// A pasted file keeps its name (never a path that leaves the folder), and two of the same name don't meet.
+    #[test]
+    fn pasted_files_keep_their_name() {
+        use base64::Engine as _;
+        let data = base64::engine::general_purpose::STANDARD.encode(b"png bytes");
+        let home = tempfile::tempdir().unwrap();
+        let pastes = home.path().join("pastes");
+        let first = write_paste(&pastes, "../../etc/shot 1.png", &data).unwrap();
+        let second = write_paste(&pastes, "shot 1.png", &data).unwrap();
+        assert_ne!(first, second);
+        for path in [&first, &second] {
+            assert!(path.ends_with("shot 1.png"), "{path}");
+            assert!(Path::new(path).starts_with(&pastes), "{path}");
+            assert_eq!(std::fs::read(path).unwrap(), b"png bytes");
+        }
+        let too_big = "A".repeat(PASTE_LIMIT / 3 * 4 + 8);
+        assert_eq!(
+            write_paste(&pastes, "big.bin", &too_big).unwrap_err().downcast::<UserError>().unwrap().code(),
+            "fileTooLarge"
+        );
     }
 
     #[test]

@@ -1479,7 +1479,7 @@
   "error.hostDisconnected": "{host}와의 연결이 끊겨 에이전트가 멈췄습니다. 다시 연결하면 이어서 진행할 수 있습니다.",
   "error.hostOtherBuild": "{host}는 Duolo {theirs}, 이쪽은 Duolo {ours}입니다. 다시 연결하면 같은 버전을 설치합니다.",
   "error.wslMissing": "WSL이 설치되어 있지 않습니다. 관리자 권한 PowerShell에서 {command}를 실행한 뒤 컴퓨터를 다시 시작하세요.",
-  "error.wslVersion1": "{distro}는 WSL 1을 사용하며 Duolo에는 WSL 2가 필요합니다. PowerShell에서 {command}를 실행해 변환하세요.",
+  "error.fileTooLarge": "{file}은(는) {limit}보다 커서 다른 컴퓨터의 에이전트에 붙여 넣을 수 없습니다. 프로젝트에 복사해 주세요.",
   "error.wslUnsupportedMachine": "{distro}의 프로세서({arch})용 Duolo가 없습니다.",
   "error.wslInstallFailed": "{distro}에 Duolo를 설치하지 못했습니다: {detail}",
   "error.downloadFailed": "{url}을(를) 다운로드하지 못했습니다({detail}). 네트워크 연결을 확인한 뒤 다시 시도하세요.",

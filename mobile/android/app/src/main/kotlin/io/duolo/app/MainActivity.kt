@@ -131,26 +131,37 @@ private fun MainScreens(debugRoute: String?) {
     LaunchedEffect(model.notificationTask) {
         val id = model.notificationTask ?: return@LaunchedEffect
         model.notificationTask = null
+        // Duolo Bot's chat is the home screen.
+        if (id == model.overview?.bot && model.overview?.dispatchDisabled == false) {
+            nav.popBackStack("home", false)
+            return@LaunchedEffect
+        }
         // 只看别的项目时回到全部。
         model.rows.firstOrNull { it.task.id == id }?.let { row -> model.currentProject?.let { if (it.id != row.task.project) model.choose(null) } }
         nav.navigate("task/$id") { launchSingleTop = true }
     }
     LaunchedEffect(debugRoute, model.rows.isEmpty()) { if (debugRoute != null && model.rows.isNotEmpty()) nav.navigate(debugRoute) { launchSingleTop = true } }
-    NavHost(nav, startDestination = "list") {
-        composable("list") {
-            TaskListScreen(
-                open = { nav.navigate("task/$it") },
-                newTask = {
-                    draft = it
-                    nav.navigate("new")
-                },
+    val newTask = {
+        draft = ""
+        nav.navigate("new")
+    }
+    NavHost(nav, startDestination = "home") {
+        composable("home") {
+            HomeScreen(
+                open = { if (it != model.overview?.bot) nav.navigate("task/$it") },
+                tasks = { nav.navigate("list") { launchSingleTop = true } },
+                newTask = newTask,
+                openLocalhost = { nav.navigate("localhost?url=${android.net.Uri.encode(it.url)}") },
                 addComputer = { nav.navigate("pair") },
                 settings = { nav.navigate("settings") },
                 automations = { nav.navigate("automations") },
             )
         }
+        composable("list") {
+            TaskListScreen(nested = true, back = { nav.popBackStack() }, openMenu = {}, open = { nav.navigate("task/$it") }, newTask = newTask)
+        }
         composable("automations") {
-            AutomationsScreen(close = { nav.popBackStack("list", false) }, open = { id ->
+            AutomationsScreen(close = { nav.popBackStack("home", false) }, open = { id ->
                 // 只看别的项目时回到全部。
                 model.rows.firstOrNull { it.task.id == id }?.let { row -> model.currentProject?.let { if (it.id != row.task.project) model.choose(null) } }
                 nav.navigate("task/$id")
@@ -158,7 +169,7 @@ private fun MainScreens(debugRoute: String?) {
         }
         composable("task/{id}", listOf(navArgument("id") { type = NavType.LongType })) { entry ->
             TaskScreen(
-                entry.arguments!!.getLong("id"), back = { nav.popBackStack("list", false) },
+                entry.arguments!!.getLong("id"), back = { nav.popBackStack() },
                 openLocalhost = { nav.navigate("localhost?url=${android.net.Uri.encode(it.url)}") },
             )
         }
@@ -166,13 +177,13 @@ private fun MainScreens(debugRoute: String?) {
             val target = entry.arguments?.getString("url")?.let(io.duolo.app.core.LocalhostTarget::link)
             if (target == null) LaunchedEffect(Unit) { nav.popBackStack() } else LocalhostScreen(target, close = { nav.popBackStack() })
         }
-        composable("new") { NewTaskScreen(draft, close = { nav.popBackStack("list", false) }) }
+        composable("new") { NewTaskScreen(draft, close = { nav.popBackStack() }) }
         composable("pair") {
             val before = remember { model.current?.deviceId }
-            PairScreen(cancel = { nav.popBackStack("list", false) })
-            LaunchedEffect(model.current?.deviceId) { if (model.current?.deviceId != before) nav.popBackStack("list", false) }
+            PairScreen(cancel = { nav.popBackStack("home", false) })
+            LaunchedEffect(model.current?.deviceId) { if (model.current?.deviceId != before) nav.popBackStack("home", false) }
         }
-        composable("settings") { SettingsScreen(close = { nav.popBackStack("list", false) }) }
+        composable("settings") { SettingsScreen(close = { nav.popBackStack("home", false) }) }
     }
 }
 

@@ -84,19 +84,19 @@ private val TaskRow.Group.key
     }
 
 /**
- * 首页：默认看全部项目的任务，按要处理、进行中、完成分组；点标题下拉选只看哪个项目。头部黑白为主，
- * 连着哪台电脑在左边菜单里看、切换。
- * 等你拍板的事汇总在顶上一条；底部常驻和 Duolo Bot 说话的输入条。任务行左滑关闭，在等你选时右滑回答。
+ * The task list: every project's tasks by default, grouped into needs you, in progress and done; the title picks one
+ * project. It sits one level under the chat with Duolo Bot ([HomeScreen]), or is the home screen itself when the bot is
+ * turned off on the computer ([nested] false: the menu instead of a back button). Swipe a row left to close the task,
+ * right to answer it when it waits for your choice.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun TaskListScreen(open: (Long) -> Unit, newTask: (String) -> Unit, addComputer: () -> Unit, settings: () -> Unit, automations: () -> Unit) {
+fun TaskListScreen(nested: Boolean, back: () -> Unit, openMenu: () -> Unit, open: (Long) -> Unit, newTask: () -> Unit) {
     val model = LocalModel.current
     val t = model.t
     val scope = rememberCoroutineScope()
     var searching by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
-    var menu by rememberSaveable { mutableStateOf(false) }
     var refreshing by remember { mutableStateOf(false) }
     // 右滑要回答的任务；左滑要关闭的任务，确认后关闭。
     var answering by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -125,10 +125,9 @@ fun TaskListScreen(open: (Long) -> Unit, newTask: (String) -> Unit, addComputer:
                     searching = false
                 }
             } else {
-                Header(openMenu = { menu = true }, search = { searching = true }, newTask = { newTask("") })
+                Header(nested, back, openMenu, search = { searching = true }, newTask = newTask)
             }
             LinkNotice()
-            if (!searching) DecisionBanner(open)
             if (model.overview == null) {
                 Box(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) { CircularProgressIndicator(color = palette.green) }
             } else {
@@ -170,10 +169,7 @@ fun TaskListScreen(open: (Long) -> Unit, newTask: (String) -> Unit, addComputer:
                     }
                 }
             }
-            // 和 Duolo Bot 说话的输入条一直在底部。
-            if (!searching && model.overview?.dispatchDisabled == false) BotDock()
         }
-        Menu(menu, { menu = false }, addComputer, settings, automations)
     }
     answering?.let { id -> AnswerSheet(id) { answering = null } }
     closing?.let { task ->
@@ -224,11 +220,15 @@ private fun SwipeRow(canAnswer: Boolean, answer: () -> Unit, close: () -> Unit, 
 }
 
 @Composable
-private fun Header(openMenu: () -> Unit, search: () -> Unit, newTask: () -> Unit) {
+private fun Header(nested: Boolean, back: () -> Unit, openMenu: () -> Unit, search: () -> Unit, newTask: () -> Unit) {
     val model = LocalModel.current
     val t = model.t
     Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconButton(R.drawable.ic_three_bars, t("mobile.menu.title"), onClick = openMenu)
+        if (nested) {
+            IconButton(R.drawable.ic_chevron_left, t("mobile.back"), onClick = back)
+        } else {
+            IconButton(R.drawable.ic_three_bars, t("mobile.menu.title"), onClick = openMenu)
+        }
         ProjectPicker(Modifier.weight(1f).padding(start = 4.dp))
         IconButton(R.drawable.ic_search, t("sidebar.search"), onClick = search)
         IconButton(R.drawable.ic_plus, t("sidebar.newTask"), enabled = model.defaultProject != null, onClick = newTask)
@@ -379,41 +379,6 @@ private fun PendingRow(item: OutboxItem) {
             )
         }
         if (failed) IconButton(R.drawable.ic_x, t("common.cancel")) { model.discard(item) }
-    }
-}
-
-/** 所有项目里等你拍板的事汇成一条（方案等批准、任务等你选、审阅等你定），第二行是下一件；点了打开下一件。 */
-@Composable
-private fun DecisionBanner(open: (Long) -> Unit) {
-    val model = LocalModel.current
-    val t = model.t
-    val decisions = model.decisions
-    val next = decisions.firstOrNull() ?: return
-    val text = when (next) {
-        is AppModel.Decision.Plan -> t("mobile.decide.plan", "title" to next.title)
-        is AppModel.Decision.Waiting -> t("mobile.decide.waiting", "title" to model.title(next.task))
-        is AppModel.Decision.Review -> t("mobile.decide.review", "title" to model.title(next.task))
-    }
-    Row(
-        Modifier.padding(horizontal = 16.dp, vertical = 4.dp).fillMaxWidth().defaultMinSize(minHeight = 52.dp).clip(RoundedCornerShape(12.dp))
-            .background(palette.wait.copy(alpha = 0.1f))
-            .clickable(role = Role.Button) {
-                when (next) {
-                    is AppModel.Decision.Plan -> model.openBot(AppModel.BotIntent(pending = "plan-${next.id}"))
-                    is AppModel.Decision.Waiting -> open(next.task.id)
-                    is AppModel.Decision.Review -> open(next.task.id)
-                }
-            }
-            .padding(horizontal = 14.dp, vertical = 8.dp),
-        Arrangement.spacedBy(10.dp),
-        Alignment.CenterVertically,
-    ) {
-        Box(Modifier.size(8.dp).clip(CircleShape).background(palette.wait))
-        Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
-            Label(t("bot.metaDecide", "n" to decisions.size), size = 14.sp, weight = FontWeight.Medium, maxLines = 1)
-            Label(text, size = 13.sp, color = palette.muted, maxLines = 1)
-        }
-        Icon(R.drawable.ic_chevron_right, size = 14.dp, tint = palette.muted)
     }
 }
 

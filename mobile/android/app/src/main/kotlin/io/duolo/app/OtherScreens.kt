@@ -277,9 +277,15 @@ private fun Choice(label: String, value: String, items: List<Pair<String, String
 
 // ---- 菜单 ----
 
-/** 左边滑出的菜单：切换仓库和电脑、设置。 */
+/**
+ * The menu that slides in from the left: tasks by project, computers, scheduled tasks and settings. [tasks] opens the task
+ * list of one project or all of them; when the task list is the home screen ([filtering]) the chosen one is marked.
+ */
 @Composable
-fun Menu(open: Boolean, close: () -> Unit, addComputer: () -> Unit, settings: () -> Unit, automations: () -> Unit) {
+fun Menu(
+    open: Boolean, close: () -> Unit, filtering: Boolean, tasks: (String?) -> Unit, addComputer: () -> Unit, settings: () -> Unit,
+    automations: () -> Unit,
+) {
     BackHandler(open, close)
     AnimatedVisibility(open, enter = fadeIn(), exit = fadeOut()) {
         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)).clickable(remember { MutableInteractionSource() }, null, onClick = close))
@@ -292,19 +298,15 @@ fun Menu(open: Boolean, close: () -> Unit, addComputer: () -> Unit, settings: ()
                 .statusBarsPadding().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp),
         ) {
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-                MenuHeading(t("mobile.menu.projects"))
+                MenuHeading(t("mobile.menu.tasks"))
+                MenuItem(R.drawable.ic_check_circle, t("mobile.menu.allTasks"), counts(model.rows, t), filtering && model.currentProject == null) {
+                    close()
+                    tasks(null)
+                }
                 model.overview?.projects.orEmpty().forEach { project ->
-                    val rows = model.rowsIn(project.id)
-                    val waiting = rows.count { it.group == TaskRow.Group.Attention }
-                    val active = rows.count { it.group == TaskRow.Group.Active }
-                    val note = when {
-                        waiting > 0 -> t("sidebar.needsYou", "count" to waiting) to palette.wait
-                        active > 0 -> t("mobile.menu.active", "count" to active) to palette.write
-                        else -> null
-                    }
-                    MenuItem(R.drawable.ic_file_directory, project.name, note, project.id == model.currentProject?.id) {
-                        model.choose(project.id)
+                    MenuItem(R.drawable.ic_file_directory, project.name, counts(model.rowsIn(project.id), t), filtering && project.id == model.currentProject?.id) {
                         close()
+                        tasks(project.id)
                     }
                 }
                 MenuHeading(t("mobile.menu.computers"))
@@ -331,6 +333,18 @@ fun Menu(open: Boolean, close: () -> Unit, addComputer: () -> Unit, settings: ()
                 settings()
             }
         }
+    }
+}
+
+/** How many wait for you, or else how many are in progress. */
+@Composable
+private fun counts(rows: List<TaskRow>, t: Localizer): Pair<String, Color>? {
+    val waiting = rows.count { it.group == TaskRow.Group.Attention }
+    val active = rows.count { it.group == TaskRow.Group.Active }
+    return when {
+        waiting > 0 -> t("sidebar.needsYou", "count" to waiting) to palette.wait
+        active > 0 -> t("mobile.menu.active", "count" to active) to palette.write
+        else -> null
     }
 }
 

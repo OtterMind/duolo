@@ -1,5 +1,23 @@
 package io.duolo.app
 
+import android.provider.Settings
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.text.style.TextAlign
+import java.util.Calendar
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -60,9 +78,9 @@ import io.duolo.app.core.ReviewOverview
 import io.duolo.app.core.TaskOverview
 import io.duolo.app.core.TaskRow
 
-// Duolo Bot（见 docs/mobile.md、docs/mobile-bot.md）：首页底部的输入条、对话里的引导、方案卡（需求记录里打开）；
-// what waits for you and the + are in BotSheets.kt.
-// 任务页的审阅逐条问题也在这里。和 iOS 的 Dispatch.swift 一致。
+// Duolo Bot (docs/mobile.md, docs/mobile-bot.md): the home screen's header, introduction and row of avatars, and plan cards
+// (opened from the request history); what waits for you and the + are in BotSheets.kt. A task's review findings are here
+// too. The same as iOS's Dispatch.swift.
 
 /** Duolo 的标志（实心圆叠一个圆环，和应用图标同一个），Duolo Bot 的头像。`dot` 时右下角带个绿点，边框是 [ring] 色。 */
 @Composable
@@ -91,81 +109,158 @@ fun DuoloMark(size: Dp, dot: Boolean = false, ring: Color = palette.bg) {
     }
 }
 
+/** The top of the home screen: the menu and Duolo Bot's name. Nothing else; the row of avatars under it says what's going on. */
+@Composable
+fun BotHomeHeader(menu: () -> Unit) {
+    val t = LocalModel.current.t
+    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        IconButton(R.drawable.ic_three_bars, t("mobile.menu.title"), onClick = menu)
+        Label(
+            t("bot.name"), Modifier.weight(1f).semantics { heading() }, size = 17.sp, weight = FontWeight.SemiBold, maxLines = 1,
+            align = TextAlign.Center,
+        )
+        Spacer(Modifier.size(48.dp))
+    }
+}
+
 /**
- * 首页底部常驻的输入条：点一下打开和 Duolo Bot 的对话并弹出键盘；点麦克风或按住说话，说完直接发给 bot。
- * 黑白为主：和页面同色的底、淡淡的细边和阴影浮在列表上，麦克风是实心黑圆；贴近屏幕底部。
- * 等你拍板的事在首页顶上那一条，这里不重复。
+ * What Duolo Bot says before the first message: a greeting for the time of day, who it is and four lines on what it does.
+ * The rest of what it can do is under the + by the input.
  */
 @Composable
-fun BotDock() {
-    val model = LocalModel.current
-    val t = model.t
-    Row(
-        Modifier.fillMaxWidth().background(palette.bg).navigationBarsPadding().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp)
-            .shadow(6.dp, RoundedCornerShape(26.dp)).clip(RoundedCornerShape(26.dp)).background(palette.bg)
-            .border(1.dp, palette.text.copy(alpha = 0.14f), RoundedCornerShape(26.dp)).padding(end = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Row(
-            Modifier.weight(1f).defaultMinSize(minHeight = 52.dp)
-                .clickable(role = Role.Button) { model.openBot(AppModel.BotIntent(focus = true)) }
-                .semantics(mergeDescendants = true) { contentDescription = t("bot.name") }
-                .padding(start = 12.dp),
-            Arrangement.spacedBy(10.dp),
-            Alignment.CenterVertically,
-        ) {
-            DuoloMark(28.dp, ring = palette.bg)
-            Label(t("bot.dockPlaceholder"), size = 16.sp, color = palette.text, maxLines = 1)
-        }
-        Box(Modifier.size(48.dp, 52.dp), Alignment.Center) {
-            VoiceButton(prominent = true) { text, edit -> model.tellBot(text, edit) }
+fun BotIntro(modifier: Modifier = Modifier) {
+    val t = LocalModel.current.t
+    val greeting = when (Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) {
+        in 5..11 -> "bot.greetMorning"
+        in 12..17 -> "bot.greetAfternoon"
+        else -> "bot.greetEvening"
+    }
+    Column(modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 24.dp)) {
+        DuoloMark(60.dp, dot = true)
+        Label(t(greeting), Modifier.padding(top = 22.dp), size = 30.sp, weight = FontWeight.SemiBold)
+        Label(t("bot.introBody"), Modifier.padding(top = 8.dp), size = 16.sp, color = palette.muted)
+        Column(Modifier.padding(top = 28.dp), Arrangement.spacedBy(16.dp)) {
+            listOf(
+                R.drawable.ic_git_merge to "bot.introSplit", R.drawable.ic_eye to "bot.introFollow", R.drawable.ic_alert to "bot.introAsk",
+                R.drawable.ic_plus to "bot.introMore",
+            ).forEach { (icon, key) ->
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Icon(icon, Modifier.padding(top = 2.dp), size = 17.dp, tint = palette.muted)
+                    Label(t(key), size = 15.sp, color = if (key == "bot.introMore") palette.muted else palette.text)
+                }
+            }
         }
     }
 }
 
-/** 第一次和 bot 说话之前：它是谁、能做什么，和几句点一下就能说的话。 */
+/** A few things to say, above the input until the first message: one is said straight away, splitting a request fills the input. */
 @Composable
-fun BotWelcome(send: (String) -> Unit, prefill: (String) -> Unit) {
+fun BotSuggestions(say: (String) -> Unit, prefill: (String) -> Unit) {
     val t = LocalModel.current.t
-    Column(Modifier.fillMaxWidth().padding(top = 8.dp), Arrangement.spacedBy(20.dp)) {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            DuoloMark(52.dp)
-            Label(t("bot.welcomeTitle"), size = 22.sp, weight = FontWeight.SemiBold)
-            Label(t("bot.welcomeBody"), size = 15.sp, color = palette.muted)
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), Arrangement.spacedBy(8.dp)) {
+        listOf<Pair<String, () -> Unit>>(
+            t("bot.tryStatus") to { say(t("bot.tryStatus")) },
+            t("bot.trySplit") to { prefill(t("bot.trySplitPrefix")) },
+            t("bot.tryArchive") to { say(t("bot.tryArchive")) },
+        ).forEach { (text, go) ->
+            Box(
+                Modifier.heightIn(min = 38.dp).clip(CircleShape).border(1.dp, palette.line, CircleShape).clickable(role = Role.Button, onClick = go)
+                    .padding(horizontal = 14.dp),
+                Alignment.Center,
+            ) { Label(text, size = 14.sp, maxLines = 1) }
         }
-        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            listOf(
-                Triple(R.drawable.ic_git_merge, "bot.canSplit", "bot.canSplitBody"),
-                Triple(R.drawable.ic_sync, "bot.canFollow", "bot.canFollowBody"),
-                Triple(R.drawable.ic_check, "bot.canAsk", "bot.canAskBody"),
-            ).forEach { (icon, title, body) ->
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Box(Modifier.size(32.dp).clip(RoundedCornerShape(10.dp)).background(palette.greenSoft), Alignment.Center) {
-                        Icon(icon, size = 16.dp, tint = palette.greenText)
+    }
+}
+
+/**
+ * Under the home screen's title: the tasks at work, one avatar each (the writer's icon) with a ring that says how it's going,
+ * like the badges in the task list (contract `crew`). A tap opens the task, a long press says what it's doing, the last one
+ * opens all tasks.
+ */
+@Composable
+fun CrewStrip(open: (Long) -> Unit, all: () -> Unit) {
+    val model = LocalModel.current
+    val t = model.t
+    val crew = model.crew
+    if (crew.isEmpty()) return
+    Column {
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 10.dp)
+                .semantics { contentDescription = t("mobile.crew.title") },
+            Arrangement.spacedBy(14.dp),
+        ) {
+            crew.forEach { row -> CrewMember(row) { open(row.id) } }
+            Column(
+                Modifier.widthIn(min = 56.dp).clickable(role = Role.Button, onClick = all), horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                val dim = palette.dim.copy(alpha = 0.6f)
+                Box(Modifier.size(52.dp), Alignment.Center) {
+                    Canvas(Modifier.matchParentSize()) {
+                        val w = 1.dp.toPx()
+                        drawCircle(dim, size.minDimension / 2 - w / 2, style = Stroke(w, pathEffect = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 3.dp.toPx()))))
                     }
-                    Column(Modifier.weight(1f)) {
-                        Label(t(title), size = 15.sp, weight = FontWeight.SemiBold)
-                        Label(t(body), size = 14.sp, color = palette.muted)
-                    }
+                    Icon(R.drawable.ic_chevron_right, size = 16.dp, tint = palette.muted)
                 }
+                Label(t("mobile.crew.all", "count" to model.rows.size), size = 12.sp, color = palette.muted, maxLines = 1)
             }
         }
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Label(t("bot.tryTitle"), size = 13.sp, color = palette.muted, weight = FontWeight.Medium)
-            listOf<Pair<String, () -> Unit>>(
-                t("bot.trySplit") to { prefill(t("bot.trySplitPrefix")) },
-                t("bot.tryStatus") to { send(t("bot.tryStatus")) },
-                t("bot.tryArchive") to { send(t("bot.tryArchive")) },
-            ).forEach { (text, go) ->
-                Row(
-                    Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(14.dp)).border(1.dp, palette.line, RoundedCornerShape(14.dp))
-                        .clickable(role = Role.Button, onClick = go).padding(horizontal = 14.dp, vertical = 12.dp),
-                    Arrangement.spacedBy(10.dp), Alignment.CenterVertically,
-                ) {
-                    Label(text, Modifier.weight(1f), size = 15.sp)
-                    Icon(R.drawable.ic_chevron_right, size = 14.dp, tint = palette.muted)
+        HorizontalDivider(thickness = 0.5.dp, color = palette.line)
+    }
+}
+
+@Composable
+private fun CrewMember(row: TaskRow, open: () -> Unit) {
+    val model = LocalModel.current
+    val t = model.t
+    val style = statusStyle(row.state, t)
+    var menu by remember { mutableStateOf(false) }
+    val still = LocalContext.current.let { Settings.Global.getFloat(it.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }
+    val turn = if (style.active && !still) {
+        val angle by rememberInfiniteTransition(label = "turn").animateFloat(0f, 360f, infiniteRepeatable(tween(1600, easing = LinearEasing)), "angle")
+        angle
+    } else {
+        0f
+    }
+    val attention = row.group == TaskRow.Group.Attention
+    Box {
+        Column(
+            Modifier.widthIn(min = 56.dp).combinedClickable(role = Role.Button, onLongClick = { menu = true }, onClick = open)
+                .semantics(mergeDescendants = true) { contentDescription = t("mobile.crew.label", "title" to model.title(row.task), "state" to style.label) },
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Box(Modifier.size(56.dp, 52.dp)) {
+                Box(Modifier.size(52.dp).align(Alignment.Center), Alignment.Center) {
+                    // Spins while it writes or reviews, like the badges in the task list; a full ring in the state's color otherwise.
+                    Canvas(Modifier.matchParentSize()) {
+                        val w = 2.5.dp.toPx()
+                        val r = size.minDimension / 2 - w / 2
+                        if (style.active) {
+                            drawCircle(style.fill.copy(alpha = 0.25f), r, style = Stroke(w))
+                            drawArc(style.fill, turn - 90f, 108f, false, Offset(w / 2, w / 2), Size(r * 2, r * 2), style = Stroke(w, cap = StrokeCap.Round))
+                        } else {
+                            drawCircle(style.fill, r, style = Stroke(w))
+                        }
+                    }
+                    Box(Modifier.size(42.dp).clip(CircleShape).background(palette.raised), Alignment.Center) { AgentMark(row.task.writer, 22.dp) }
+                }
+                if (attention) {
+                    Box(Modifier.align(Alignment.TopEnd).clip(CircleShape).background(palette.bg).padding(2.dp)) { StatusBadge(style, 18.dp) }
                 }
             }
+            Label("#${row.id}", size = 12.sp, weight = FontWeight.Medium, color = if (attention) palette.text else palette.muted, maxLines = 1)
+        }
+        DropdownMenu(menu, { menu = false }) {
+            DropdownMenuItem({
+                Column {
+                    Label(model.title(row.task), weight = FontWeight.Medium, maxLines = 1)
+                    Label(row.detail.ifEmpty { style.label }, size = 13.sp, color = palette.muted, maxLines = 2)
+                }
+            }, {
+                menu = false
+                open()
+            })
         }
     }
 }

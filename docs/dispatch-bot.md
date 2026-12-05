@@ -59,6 +59,8 @@ Duolo Bot（调度 bot）是用户进 Duolo 之后的总入口：说一句要做
   bot 可以写 `"ask": true` 要求这一份先给你看。命令行的输出告诉 bot 哪些已开工、哪些在等。
 - bot 用 `duolo action run <kind> '<参数>'` 直接做动作时，同样按档位判断，要批准的报 `actionNeedsApproval`，让它放进方案。
   bot 直接 `duolo close` 按 `task.archive` 的等级处理。用户自己在终端里用命令不受限制。
+- bot 派的任务在等你选时，bot 能定的用 `duolo answer <任务> <编号>` 替你答（记在 `Task.answers`，桌面应用交给 Agent，
+  提示已经变了的丢掉）；要你定的它不答，留在"待你确认"里。
 - 直接做的动作也记一笔（一份已批准的、只有这一项的方案，`Plan.direct = true`）；自动开工的方案标"自动开工"（`Plan.auto`）。
 
 ### 逐项批准

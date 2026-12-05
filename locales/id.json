@@ -1706,5 +1706,8 @@
   "mobile.done": "Selesai",
   "bot.askTitle": "Duolo Bot bertanya",
   "bot.askSub": "Duolo Bot bertanya · pilih satu",
-  "bot.askHint": "Atau jawab di obrolan dengan kata-katamu sendiri."
+  "bot.askHint": "Atau jawab di obrolan dengan kata-katamu sendiri.",
+  "cli.help.answer": "Jawab pilihan yang ditunggu agen tugas, atas nama pengguna",
+  "cli.help.answerOption": "Nomor pilihan, mulai dari 1",
+  "cli.answerQueued": "Memilih “{option}” untuk tugas #{id}; Duolo meneruskannya ke agen."
 }

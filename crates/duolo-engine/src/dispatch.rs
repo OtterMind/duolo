@@ -308,6 +308,44 @@ impl Engine {
         })
     }
 
+    /// Records another process's answer (from 0) to the prompt `task`'s agent waits on now; the desktop app gives it
+    /// ([`Engine::deliver_inbox`]). `promptChanged` when the agent waits on nothing or has fewer options.
+    pub fn queue_answer(&mut self, task: TaskId, option: usize) -> Result<()> {
+        self.state().task(task).ok_or(UserError::TaskNotFound)?;
+        let (prompt, _, _, options) = self.digest(task).prompt.ok_or(UserError::PromptChanged)?;
+        if option >= options.len() {
+            return Err(UserError::PromptChanged.into());
+        }
+        self.update(|state| {
+            let t = state.task_mut(task).ok_or(UserError::TaskNotFound)?;
+            t.answers.retain(|a| a.prompt != prompt);
+            t.answers.push(duolo_core::QueuedAnswer { option, prompt });
+            Ok(())
+        })
+    }
+
+    /// Gives the queued answers; one whose prompt is no longer the one waiting (you answered first) is dropped.
+    fn deliver_answers(&mut self) {
+        if self.state().tasks.iter().all(|t| t.answers.is_empty()) {
+            return;
+        }
+        let taken = self.update(|state| {
+            Ok(state
+                .tasks
+                .iter_mut()
+                .filter(|t| !t.answers.is_empty())
+                .map(|t| (t.id, std::mem::take(&mut t.answers)))
+                .collect::<Vec<_>>())
+        });
+        for (id, answers) in taken.unwrap_or_default() {
+            for a in answers {
+                if let Err(err) = self.answer(id, a.option, Some(a.prompt)) {
+                    eprintln!("dispatch: answer for task {id} not given: {err:#}");
+                }
+            }
+        }
+    }
+
     /// The bot asks you to pick one of a few options at the end of its last message (see [`duolo_core::BotAsk`]), and when it said
     /// it. Gone once you answer (your message comes last) or it says something else.
     pub fn bot_ask(&mut self) -> Option<(u64, duolo_core::BotAsk)> {
@@ -402,6 +440,7 @@ impl Engine {
 
     /// 桌面应用调用：把记在任务上的话发给写代码的 Agent（没在运行的接着上次的会话启动）。返回发了的任务。
     pub fn deliver_inbox(&mut self) -> Vec<TaskId> {
+        self.deliver_answers();
         let paused = self.state().bot.filter(|_| !self.dispatch_enabled());
         let waiting: Vec<_> = self
             .state()
@@ -504,7 +543,8 @@ pub(crate) fn prompt_text(digest: &crate::live::Digest) -> String {
     }
     if !options.is_empty() {
         text.push('\n');
-        text.push_str(&options.join(" / "));
+        let numbered: Vec<String> = options.iter().enumerate().map(|(n, o)| format!("{}. {o}", n + 1)).collect();
+        text.push_str(&numbered.join(" / "));
     }
     text
 }
@@ -792,6 +832,9 @@ wake-up for when it stops, and then propose the second with what the first produ
 change the same files, list it in \"conflicts\": the task merged later resolves them. When a request continues \
 earlier work, continue that task.\n\
 - Each prompt must stand on its own: the writing agent sees only its prompt, not this conversation.\n\
+- When a task you dispatched waits for the user to choose and your plan, the project's conventions or your notes settle \
+it, answer it yourself: `duolo answer <task> <n>` (n is the option's number in Duolo's message), then tell the user in \
+one line what you chose and why. Leave real decisions to the user: it waits for them in Duolo.\n\
 - When you need the user to pick one of a few short options (merge now or later, keep or drop), end your message with \
 a last line `> option | option` (2 to 4 options, a few words each, no other text on that line). Duolo shows them as a \
 choice waiting for the user and hides that line in the chat; the option they pick comes back to you as their message, \
@@ -1208,8 +1251,26 @@ mod tests {
         engine.follow_up_dispatched();
         let told = engine.live.pending.get(&bot_key).cloned().unwrap_or_default();
         let note = told.last().unwrap();
-        assert!(note.contains("Run it?\nnpm test\nYes / No"), "{note}");
+        assert!(note.contains("Run it?\nnpm test\n1. Yes / 2. No"), "{note}");
         assert!(engine.live.dispatched.contains_key(&tasks[1]));
+
+        // The bot answers for you (`duolo answer`): queued for the desktop app, which gives it once.
+        let err = engine.queue_answer(tasks[1], 2).unwrap_err();
+        assert_eq!(err.downcast_ref::<UserError>(), Some(&UserError::PromptChanged));
+        assert_eq!(
+            engine.queue_answer(tasks[0], 0).unwrap_err().downcast_ref::<UserError>(),
+            Some(&UserError::PromptChanged)
+        );
+        engine.queue_answer(tasks[1], 1).unwrap();
+        engine.queue_answer(tasks[1], 0).unwrap();
+        let queued = engine.state().task(tasks[1]).unwrap().answers.clone();
+        assert_eq!(
+            queued.iter().map(|a| a.option).collect::<Vec<_>>(),
+            [0],
+            "a newer answer to the same prompt replaces it"
+        );
+        engine.deliver_inbox();
+        assert!(engine.state().task(tasks[1]).unwrap().answers.is_empty(), "given (or dropped) once");
 
         engine.post_message(tasks[1], "  also add a test ").unwrap();
         assert_eq!(engine.state().task(tasks[1]).unwrap().inbox, ["also add a test"]);

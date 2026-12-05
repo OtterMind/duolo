@@ -100,6 +100,10 @@ enum Cmd {
         #[arg(required = true)]
         message: Vec<String>,
     },
+    Answer {
+        task: u64,
+        option: usize,
+    },
     Close {
         task: u64,
     },
@@ -391,6 +395,11 @@ fn localized_command() -> clap::Command {
         })
         .mut_subcommand("ls", |c| c.about(t("cli.help.ls")))
         .mut_subcommand("status", |c| c.about(t("cli.help.status")).mut_arg("json", |a| a.help(t("cli.help.json"))))
+        .mut_subcommand("answer", |c| {
+            c.about(t("cli.help.answer"))
+                .mut_arg("task", |a| a.help(t("cli.help.task")))
+                .mut_arg("option", |a| a.help(t("cli.help.answerOption")))
+        })
         .mut_subcommand("send", |c| {
             c.about(t("cli.help.send"))
                 .mut_arg("task", |a| a.help(t("cli.help.task")))
@@ -805,6 +814,15 @@ fn run(cli: Cli) -> Result<()> {
             engine.post_message(id, &message.join(" "))?;
             let open = duolo_engine::dispatch::read_live(engine.paths()).is_some();
             println!("{}", tf(if open { "cli.sent" } else { "cli.sentLater" }, &[("id", &id)]));
+            Ok(())
+        }
+        Some(Cmd::Answer { task, option }) => {
+            let mut engine = open_engine(paths)?;
+            let id = TaskId(task);
+            let options = engine.digest(id).prompt.map(|(_, _, _, options)| options).unwrap_or_default();
+            let picked = option.checked_sub(1).and_then(|n| options.get(n).cloned()).ok_or(UserError::PromptChanged)?;
+            engine.queue_answer(id, option - 1)?;
+            println!("{}", tf("cli.answerQueued", &[("id", &id), ("option", &picked)]));
             Ok(())
         }
         Some(Cmd::Rename { task, title }) => {

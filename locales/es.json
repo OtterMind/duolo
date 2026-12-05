@@ -1706,5 +1706,8 @@
   "mobile.done": "Listo",
   "bot.askTitle": "Duolo Bot te pregunta",
   "bot.askSub": "Duolo Bot pregunta · elige una",
-  "bot.askHint": "O responde en el chat con tus palabras."
+  "bot.askHint": "O responde en el chat con tus palabras.",
+  "cli.help.answer": "Responde lo que espera el agente de una tarea, por el usuario",
+  "cli.help.answerOption": "El número de la opción, desde 1",
+  "cli.answerQueued": "Elegido «{option}» para la tarea #{id}; Duolo se lo da al agente."
 }

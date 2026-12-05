@@ -1706,5 +1706,8 @@
   "mobile.done": "Готово",
   "bot.askTitle": "Duolo Bot спрашивает",
   "bot.askSub": "Duolo Bot спрашивает · выберите один",
-  "bot.askHint": "Или ответьте в чате своими словами."
+  "bot.askHint": "Или ответьте в чате своими словами.",
+  "cli.help.answer": "Ответить за пользователя на выбор, которого ждёт агент задачи",
+  "cli.help.answerOption": "Номер варианта, с 1",
+  "cli.answerQueued": "Для задачи №{id} выбрано «{option}»; Duolo передаст это агенту."
 }

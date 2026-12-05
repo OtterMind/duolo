@@ -1706,5 +1706,8 @@
   "mobile.done": "Fine",
   "bot.askTitle": "Duolo Bot ti chiede",
   "bot.askSub": "Duolo Bot chiede · scegline una",
-  "bot.askHint": "Oppure rispondi nella chat con parole tue."
+  "bot.askHint": "Oppure rispondi nella chat con parole tue.",
+  "cli.help.answer": "Rispondere al posto dell’utente a ciò che attende l’agente di un’attività",
+  "cli.help.answerOption": "Il numero dell’opzione, da 1",
+  "cli.answerQueued": "Scelto «{option}» per l’attività #{id}; Duolo lo passa all’agente."
 }

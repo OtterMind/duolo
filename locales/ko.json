@@ -1706,5 +1706,8 @@
   "mobile.done": "완료",
   "bot.askTitle": "Duolo Bot의 질문",
   "bot.askSub": "Duolo Bot의 질문 · 하나 선택",
-  "bot.askHint": "채팅에서 직접 답해도 됩니다."
+  "bot.askHint": "채팅에서 직접 답해도 됩니다.",
+  "cli.help.answer": "작업의 에이전트가 기다리는 선택에 사용자 대신 답하기",
+  "cli.help.answerOption": "선택지 번호(1부터)",
+  "cli.answerQueued": "작업 #{id}에서 \"{option}\"을(를) 골랐습니다. Duolo가 에이전트에게 전달합니다."
 }

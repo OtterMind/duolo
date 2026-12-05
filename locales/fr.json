@@ -1706,5 +1706,8 @@
   "mobile.done": "OK",
   "bot.askTitle": "Duolo Bot te demande",
   "bot.askSub": "Duolo Bot demande · choisis-en une",
-  "bot.askHint": "Ou réponds dans la conversation avec tes mots."
+  "bot.askHint": "Ou réponds dans la conversation avec tes mots.",
+  "cli.help.answer": "Répondre à ce qu’attend l’agent d’une tâche, à la place de l’utilisateur",
+  "cli.help.answerOption": "Le numéro de l’option, à partir de 1",
+  "cli.answerQueued": "« {option} » choisi pour la tâche n° {id} ; Duolo le transmet à l’agent."
 }

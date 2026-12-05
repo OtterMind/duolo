@@ -197,6 +197,7 @@ impl Engine {
             origin: None,
             plan: None,
             inbox: Vec::new(),
+            answers: Vec::new(),
         };
         Ok(NewTask { task, repo, like: Some(parent.worktree) })
     }

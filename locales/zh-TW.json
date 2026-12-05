@@ -1706,5 +1706,8 @@
   "mobile.done": "完成",
   "bot.askTitle": "Duolo Bot 在問你",
   "bot.askSub": "Duolo Bot 問你 · 選一個",
-  "bot.askHint": "也可以在對話裡用自己的話回答。"
+  "bot.askHint": "也可以在對話裡用自己的話回答。",
+  "cli.help.answer": "替使用者回答任務的 Agent 在等的選擇",
+  "cli.help.answerOption": "選項的編號，從 1 開始",
+  "cli.answerQueued": "已為任務 #{id} 選了「{option}」，Duolo 會交給 Agent。"
 }

@@ -352,6 +352,22 @@ pub fn notices(engine: &mut Engine, snapshot: &Snapshot, due: &[crate::alerts::N
             let Some(state) = due.iter().find(|n| n.task == task.id).map(|n| n.state) else { continue };
             let digest = engine.digest(id);
             let review = task.review.as_ref();
+            // Duolo Bot reminds you of a plan to approve or its question (see `alerts::bot_waiting`).
+            let bot = (snapshot.bot == Some(task.id) && state == TaskState::NeedsYou)
+                .then(|| crate::alerts::bot_waiting(snapshot))
+                .flatten();
+            if let Some(text) = bot {
+                out.push(Notice {
+                    task: id,
+                    project: project.id.clone(),
+                    title: duolo_core::t("bot.name"),
+                    untitled: false,
+                    state,
+                    issues: 0,
+                    text,
+                });
+                continue;
+            }
             let text = match state {
                 TaskState::NeedsYou => digest.prompt.as_ref().map(|(_, question, ..)| question.clone()),
                 TaskState::Issues | TaskState::ReviewFailed | TaskState::Passed | TaskState::Reviewed => {

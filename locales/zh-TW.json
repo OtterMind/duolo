@@ -1709,5 +1709,7 @@
   "bot.askHint": "也可以在對話裡用自己的話回答。",
   "cli.help.answer": "替使用者回答任務的 Agent 在等的選擇",
   "cli.help.answerOption": "選項的編號，從 1 開始",
-  "cli.answerQueued": "已為任務 #{id} 選了「{option}」，Duolo 會交給 Agent。"
+  "cli.answerQueued": "已為任務 #{id} 選了「{option}」，Duolo 會交給 Agent。",
+  "notify.botPlan": "擬了一份方案，等你確認：{title}",
+  "notify.botAsk": "在問你：{question}"
 }

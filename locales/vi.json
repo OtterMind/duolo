@@ -1709,5 +1709,7 @@
   "bot.askHint": "Hoặc trả lời trong cuộc trò chuyện bằng lời của bạn.",
   "cli.help.answer": "Trả lời thay người dùng lựa chọn mà agent của nhiệm vụ đang chờ",
   "cli.help.answerOption": "Số của lựa chọn, từ 1",
-  "cli.answerQueued": "Đã chọn “{option}” cho nhiệm vụ #{id}; Duolo sẽ chuyển cho agent."
+  "cli.answerQueued": "Đã chọn “{option}” cho nhiệm vụ #{id}; Duolo sẽ chuyển cho agent.",
+  "notify.botPlan": "Đã soạn một kế hoạch chờ bạn duyệt: {title}",
+  "notify.botAsk": "Đang hỏi bạn: {question}"
 }

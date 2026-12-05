@@ -125,6 +125,12 @@ impl Alerts {
         let due = due_here(notices, self.prefs(), &viewing);
         for notice in &due {
             let Some(task) = tasks(snapshot).find(|t| t.id == notice.task) else { continue };
+            if Some(task.id) == snapshot.bot {
+                if let Some(text) = bot_waiting(snapshot).filter(|_| notice.state == TaskState::NeedsYou) {
+                    crate::platform::notify(&app_id, task.id, &duolo_core::t("bot.name"), &text);
+                    continue;
+                }
+            }
             let title = if task.untitled { duolo_core::t("task.untitled") } else { task.title.clone() };
             crate::platform::notify(&app_id, task.id, &title, &body(task, notice.state));
         }
@@ -136,10 +142,15 @@ impl Alerts {
     }
 }
 
-/// Every task's state, as the task list shows it, for plugins (`task_states`).
+/// Every task's state, as the task list shows it, for plugins (`task_states`). Duolo Bot counts as waiting for you while
+/// a plan waits for approval or it asks you to pick (see [`bot_waiting`]), so the usual reminders cover it.
 pub fn task_states(snapshot: &Snapshot, at: u64) -> TaskStates {
+    let waiting = bot_waiting(snapshot).is_some();
     let tasks = tasks(snapshot)
-        .map(|t| TaskStateEntry { task: TaskId(t.id), state: t.state, automation: t.automation.is_some() })
+        .map(|t| {
+            let state = if waiting && Some(t.id) == snapshot.bot { TaskState::NeedsYou } else { t.state };
+            TaskStateEntry { task: TaskId(t.id), state, automation: t.automation.is_some() }
+        })
         .collect();
     TaskStates { kind: TaskStatesKind::TaskStates, at, tasks }
 }
@@ -181,6 +192,23 @@ fn sound_events(notices: &[Notice]) -> Vec<SoundEvent> {
         }
     }
     events
+}
+
+/// What Duolo Bot waits on you for, as a notification says it: the oldest plan to approve, or its question. Tasks it
+/// dispatched that wait for you remind on their own.
+pub fn bot_waiting(snapshot: &Snapshot) -> Option<String> {
+    snapshot.bot?;
+    if let Some(plan) = snapshot
+        .plans
+        .iter()
+        .filter(|p| p.status == duolo_core::PlanStatus::Proposed && !p.direct)
+        .min_by_key(|p| p.created_at)
+    {
+        return Some(duolo_core::tf("notify.botPlan", &[("title", &plan.title)]));
+    }
+    let ask = snapshot.bot_ask.as_ref()?;
+    let question = if ask.question.is_empty() { ask.options.join(" / ") } else { ask.question.clone() };
+    Some(duolo_core::tf("notify.botAsk", &[("question", &question)]))
 }
 
 fn tasks(snapshot: &Snapshot) -> impl Iterator<Item = &TaskView> {

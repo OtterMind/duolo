@@ -1709,5 +1709,7 @@
   "bot.askHint": "채팅에서 직접 답해도 됩니다.",
   "cli.help.answer": "작업의 에이전트가 기다리는 선택에 사용자 대신 답하기",
   "cli.help.answerOption": "선택지 번호(1부터)",
-  "cli.answerQueued": "작업 #{id}에서 \"{option}\"을(를) 골랐습니다. Duolo가 에이전트에게 전달합니다."
+  "cli.answerQueued": "작업 #{id}에서 \"{option}\"을(를) 골랐습니다. Duolo가 에이전트에게 전달합니다.",
+  "notify.botPlan": "승인할 플랜을 만들었습니다: {title}",
+  "notify.botAsk": "질문합니다: {question}"
 }

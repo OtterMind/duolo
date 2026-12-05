@@ -1709,5 +1709,7 @@
   "bot.askHint": "Or answer in the chat in your own words.",
   "cli.help.answer": "Answer what a task's agent waits on, for the user",
   "cli.help.answerOption": "The option's number, from 1",
-  "cli.answerQueued": "Picked “{option}” for task #{id}; Duolo gives it to the agent."
+  "cli.answerQueued": "Picked “{option}” for task #{id}; Duolo gives it to the agent.",
+  "notify.botPlan": "Drafted a plan for you to approve: {title}",
+  "notify.botAsk": "Asks you: {question}"
 }

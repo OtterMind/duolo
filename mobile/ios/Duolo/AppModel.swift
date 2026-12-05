@@ -402,35 +402,16 @@ final class AppModel {
     /// 调度 bot 的任务，电脑上打开过调度才有。
     var botTask: TaskOverview? { overview?.bot.flatMap { id in overview?.tasks.first { $0.id == id } } }
 
-    /// 等你拍板的一件事。
-    enum Decision: Hashable {
-        /// 等批准的方案。
-        case plan(id: Int64, title: String)
-        /// 在等你选的任务。
-        case waiting(TaskOverview)
-        /// 审阅里有它说不改、等你决定的。
-        case review(TaskOverview)
-    }
+    /// The row of avatars under the home screen's title: the tasks at work (contract `crew`).
+    var crew: [TaskRow] { TaskRow.crew(rows, now: Int64(Date.now.timeIntervalSince1970 * 1000)) }
 
-    /// 所有项目里等你拍板的事，首页顶上那一条按这个顺序一件件打开：先是方案，再按任务列表的顺序。
-    var decisions: [Decision] {
-        let plans = botPlans.filter { $0.status == "proposed" }.map { Decision.plan(id: $0.id, title: $0.title) }
-        let tasks = rows.compactMap { row -> Decision? in
-            if row.state == .needsYou { return .waiting(row.task) }
-            if row.task.review?.findings.contains(where: \.awaitsYou) ?? false { return .review(row.task) }
-            return nil
-        }
-        return plans + tasks
-    }
-
-    /// 等你拍板的件数，和电脑上 Duolo Bot 那一行的数字一样。
-    var botDecide: Int { decisions.count }
-
-    /// 打开 Duolo Bot 时顺带要做的：输入框里先写好的话、要不要弹出键盘、打开哪件待你确认的事（`Pending.id`）。
+    /// 打开 Duolo Bot 时顺带要做的：输入框里先写好的话、要不要弹出键盘、打开哪件待你确认的事（`Pending.id`），
+    /// and what to say to it once it's there (said before the computer had made it).
     struct BotIntent: Equatable {
         var draft = ""
         var focus = false
         var pending: String?
+        var say = ""
 
         /// Open what waits for you: the one item straight away, the list when there are several.
         static let anyPending = ""
@@ -445,13 +426,18 @@ final class AppModel {
         await openBot()
     }
 
-    /// 底部输入条说完的话：直接发给 bot 并打开对话；`edit` 时先放进输入框。bot 还没建好时都先放进输入框。
+    /// Say something to Duolo Bot; before the computer has made it, ask for it and say it once it's there. `edit` puts the
+    /// words in its input instead.
     func tellBot(_ text: String, edit: Bool) async {
-        guard !edit, let bot = botRow else {
-            await openBot(BotIntent(draft: text, focus: true))
+        guard let bot = botRow else {
+            await openBot(edit ? BotIntent(draft: text, focus: true) : BotIntent(say: text))
             return
         }
-        if await submit(.sendMessage(task: bot.id, text: text)) { notificationTask = bot.id }
+        if edit {
+            await openBot(BotIntent(draft: text, focus: true))
+        } else if await submit(.sendMessage(task: bot.id, text: text)) {
+            notificationTask = bot.id
+        }
     }
 
     /// 方案卡片上点建好的任务：和点通知一样打开它。
@@ -462,16 +448,6 @@ final class AppModel {
 
     /// 你所有项目里的任务（不含 bot 自己），方案的进度按它们算。
     var botTasks: [TaskOverview] { rows.map(\.task) }
-
-    /// bot 对话页顶部的第二行：等你拍板的、在跑的；都没有时是管着几个项目。
-    var botStatus: String {
-        let running = rows.filter { $0.state == .writing || $0.state == .reviewing }.count
-        let parts = [
-            botDecide > 0 ? t("bot.metaDecide", ["n": "\(botDecide)"]) : nil,
-            running > 0 ? t("bot.metaRunning", ["n": "\(running)"]) : nil,
-        ].compactMap { $0 }
-        return parts.isEmpty ? t("bot.projects", ["n": "\(overview?.projects.count ?? 0)"]) : parts.joined(separator: " · ")
-    }
 
     private var openingBot = false
 

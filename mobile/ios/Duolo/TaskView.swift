@@ -2,9 +2,17 @@ import DuoloKit
 import SwiftUI
 
 struct TaskView: View {
+    /// Duolo Bot's chat as the home screen (`HomeView`): the menu, opening a task and the task list.
+    struct Home {
+        let menu: () -> Void
+        let open: (Int64) -> Void
+        let tasks: () -> Void
+    }
+
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     let id: Int64
+    var home: Home? = nil
 
     @State private var draft = ""
     @State private var showSteps = false
@@ -49,9 +57,18 @@ struct TaskView: View {
     var body: some View {
         let t = model.t
         VStack(spacing: 0) {
-            header
+            if isBot, let home {
+                BotHomeHeader(menu: home.menu)
+                CrewStrip(open: home.open, all: home.tasks)
+            } else {
+                header
+            }
             if let row {
-                conversation(row)
+                if welcome {
+                    ScrollView { BotIntro().padding(.vertical, 24) }.defaultScrollAnchor(.center).scrollBounceBehavior(.basedOnSize)
+                } else {
+                    conversation(row)
+                }
                 LinkNotice(answering: row.state == .needsYou)
                 if let prompt = row.task.prompt, row.state == .needsYou {
                     PromptPanel(task: row.task, prompt: prompt, answering: $answering)
@@ -119,6 +136,7 @@ struct TaskView: View {
         .task(id: isBot ? model.botIntent : nil) {
             guard isBot, let intent = model.botIntent else { return }
             if !intent.draft.isEmpty { draft = intent.draft }
+            if !intent.say.isEmpty { say(intent.say) }
             if let key = intent.pending {
                 let pending = model.botPending
                 pendingStart = key != AppModel.BotIntent.anyPending ? key : pending.count == 1 ? pending[0].id : nil
@@ -145,19 +163,8 @@ struct TaskView: View {
         let t = model.t
         return HStack(spacing: 4) {
             IconButton(icon: "chevron-left", label: t("mobile.back")) { dismiss() }
-            if isBot {
-                // Duolo Bot：标志、名字和它现在的状态，右边是需求记录。
-                DuoloMark(size: 32)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(t("bot.name")).font(.app(16, .semibold)).lineLimit(1)
-                    Text(model.botStatus).font(.app(12, relativeTo: .caption)).foregroundStyle(Palette.muted).lineLimit(1)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 6)
-                .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
-            } else {
-                Text(row.map { model.title($0.task) } ?? "").font(.app(16, .semibold)).lineLimit(1).frame(maxWidth: .infinity)
-                    .accessibilityAddTraits(.isHeader)
-            }
+            Text(row.map { model.title($0.task) } ?? "").font(.app(16, .semibold)).lineLimit(1).frame(maxWidth: .infinity)
+                .accessibilityAddTraits(.isHeader)
             Menu {
                 Button(t("mobile.steps.title")) { showSteps = true }
                 Button(t("mobile.localhost.open")) { pickLocalhost = true }
@@ -203,9 +210,6 @@ struct TaskView: View {
     private func messages(_ row: TaskRow, sent: [AppModel.Echo], proxy: ScrollViewProxy) -> some View {
         let all = entries
         let items = all.suffix(shown)
-        // 还没和 bot 说过话：显示它是谁、能做什么。
-        let welcome = isBot && !timeline.items.contains { if case .steps = $0 { false } else if case .review = $0 { false } else { true } }
-            && model.pending(for: id).isEmpty && sent.isEmpty
         return VStack(alignment: .leading, spacing: 18) {
             if all.count > shown {
                 Button(model.t("mobile.earlier")) {
@@ -217,13 +221,7 @@ struct TaskView: View {
                 .font(.app(14, .medium, relativeTo: .subheadline)).foregroundStyle(Palette.greenText)
                 .frame(maxWidth: .infinity, minHeight: 44)
             }
-            if welcome {
-                BotWelcome(send: say) { text in
-                    draft = text
-                    composing = true
-                }
-            }
-            if timeline.items.isEmpty && !welcome {
+            if timeline.items.isEmpty {
                 ProgressView().frame(maxWidth: .infinity).padding(40).opacity(row.task.seq > 0 ? 1 : 0)
             }
             ForEach(items) { entry in
@@ -250,6 +248,12 @@ struct TaskView: View {
                 .background(GeometryReader { g in Color.clear.preference(key: BottomEdge.self, value: g.frame(in: .named(Self.viewport)).maxY) })
         }
         .padding(.horizontal, 24).padding(.vertical, 12)
+    }
+
+    /// Nothing said to Duolo Bot yet: its introduction instead of the chat, and a few things to say above the input.
+    private var welcome: Bool {
+        isBot && !timeline.items.contains { if case .steps = $0 { false } else if case .review = $0 { false } else { true } }
+            && model.pending(for: id).isEmpty && model.sent(for: id, in: timeline).isEmpty
     }
 
     /// 下面展开了全文的那次审阅。
@@ -372,6 +376,13 @@ struct TaskView: View {
                     pendingStart = nil
                     pendingOpen = true
                 }
+            }
+            if welcome {
+                BotSuggestions(say: say) { text in
+                    draft = text
+                    composing = true
+                }
+                .padding(.horizontal, -16)
             }
             Composer(text: $draft, focused: $composing, placeholder: isBot ? model.t("bot.placeholder") : model.t("mobile.composer"),
                      more: isBot ? { moreOpen = true } : nil) { text in

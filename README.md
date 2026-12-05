@@ -56,6 +56,12 @@ Based on each project's README, website and changelog in November 2026; "–" an
 curl -fsSL https://duolo.io/install.sh | sh
 ```
 
+**Homebrew** (macOS):
+
+```sh
+brew install --cask ottermind/duolo/duolo
+```
+
 **Windows**, in PowerShell:
 
 ```powershell
@@ -75,7 +81,9 @@ The script picks the build for your system, checks its SHA-256 (and on Windows i
 
 When a new version is out, a small icon appears next to the settings gear; click it to update and restart (you can turn off the background check in Settings → About). On Linux, Duolo needs WebKitGTK 4.1 (included in Ubuntu 22.04+ and Debian 12+). The desktop app writes the `duolo` command to `~/.duolo/bin` when it starts; if you installed a package rather than with the script, add that folder to your PATH to use it in your own terminal.
 
-**Coming soon:** Homebrew (`brew install --cask`), winget, `.rpm` packages, Linux on ARM, an apt repository, and a standalone `duolo` command for servers without a desktop. Until then, on such a server, build the command line from source (below) and use `duolo tui` over SSH.
+With Homebrew, `brew upgrade --cask duolo` updates too, and `brew uninstall --cask duolo` removes Duolo (add `--zap` to also delete `~/.duolo`).
+
+**Coming soon:** winget, `.rpm` packages, Linux on ARM, an apt repository, and a standalone `duolo` command for servers without a desktop. Until then, on such a server, build the command line from source (below) and use `duolo tui` over SSH.
 
 You also need git and at least one agent CLI: [Claude Code](https://docs.claude.com/en/docs/claude-code), [Codex](https://github.com/openai/codex), [OpenCode](https://opencode.ai), [pi](https://pi.dev), [Grok](https://x.ai/cli) or [Antigravity](https://antigravity.google/docs/cli). Duolo can install Claude Code and Codex for you and sign you in with your existing Claude or ChatGPT account.
 

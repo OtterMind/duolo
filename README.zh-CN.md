@@ -56,6 +56,12 @@ Duolo 是一个并行运行编程 Agent 的桌面应用。每个任务有自己�
 curl -fsSL https://duolo.io/install.sh | sh
 ```
 
+**Homebrew**（macOS）：
+
+```sh
+brew install --cask ottermind/duolo/duolo
+```
+
 **Windows**，在 PowerShell 里运行：
 
 ```powershell
@@ -75,7 +81,9 @@ irm https://duolo.io/install.ps1 | iex
 
 有新版本时设置齿轮旁边会多一个小图标，点一下就更新并重启（不想让它在后台检查，可以在「设置 → 关于」里关掉）。Linux 上需要 WebKitGTK 4.1（Ubuntu 22.04+ / Debian 12+ 自带）。桌面应用启动时会把 `duolo` 命令写到 `~/.duolo/bin`；用安装包而不是脚本装的，想在自己的终端里用，把这个目录加到 PATH。
 
-**即将支持：** Homebrew（`brew install --cask`）、winget、`.rpm` 安装包、ARM 版 Linux、apt 软件源，以及给没有桌面的服务器用的独立 `duolo` 命令。在那之前，没有桌面的服务器上请从源码构建命令行（见下），通过 SSH 用 `duolo tui`。
+用 Homebrew 装的，`brew upgrade --cask duolo` 也能更新，`brew uninstall --cask duolo` 卸载（加 `--zap` 连 `~/.duolo` 一起删）。
+
+**即将支持：** winget、`.rpm` 安装包、ARM 版 Linux、apt 软件源，以及给没有桌面的服务器用的独立 `duolo` 命令。在那之前，没有桌面的服务器上请从源码构建命令行（见下），通过 SSH 用 `duolo tui`。
 
 还需要 git，以及至少一个 Agent CLI：[Claude Code](https://docs.claude.com/en/docs/claude-code)、[Codex](https://github.com/openai/codex)、[OpenCode](https://opencode.ai)、[pi](https://pi.dev)、[Grok](https://x.ai/cli) 或 [Antigravity](https://antigravity.google/docs/cli)。Duolo 可以替你一键安装 Claude Code 和 Codex，并用你已有的 Claude 或 ChatGPT 账号登录。
 

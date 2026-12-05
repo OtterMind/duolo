@@ -5,8 +5,7 @@ cask "duolo" do
   version "0.2.16"
   sha256 "0000000000000000000000000000000000000000000000000000000000000000"
 
-  url "https://github.com/OtterMind/duolo/releases/download/v#{version}/Duolo_#{version}_universal.dmg",
-      verified: "github.com/OtterMind/duolo/"
+  url "https://github.com/OtterMind/duolo/releases/download/v#{version}/Duolo_#{version}_universal.dmg"
   name "Duolo"
   desc "Run coding agents side by side, each in its own git worktree"
   homepage "https://duolo.io/"
@@ -18,7 +17,7 @@ cask "duolo" do
 
   # The app updates itself between brew upgrades.
   auto_updates true
-  depends_on macos: ">= :monterey"
+  depends_on macos: :monterey
 
   app "Duolo.app"
   # The app binary acts as the command line when run as `duolo`.

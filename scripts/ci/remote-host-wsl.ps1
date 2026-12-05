@@ -25,7 +25,11 @@ Write-Host "archive: $Archive ($((Get-Item $Archive).Length) bytes)"
 function Section($title) { Write-Host "::group::$title" }
 function EndSection { Write-Host '::endgroup::' }
 
-Section 'WSL on this runner'
+# The WSL built into older Windows (LxssManager) ignores WSL_UTF8 and prints UTF-16.
+$inbox = -not (Test-Path 'HKLM:\SYSTEM\CurrentControlSet\Services\WslService')
+if ($inbox) { [Console]::OutputEncoding = [System.Text.Encoding]::Unicode }
+
+Section "WSL on this runner ($(if ($inbox) { 'built into Windows' } else { 'from the Store' }))"
 wsl.exe --version
 wsl.exe --status
 EndSection
@@ -44,16 +48,18 @@ if ($LASTEXITCODE -ne 0) { throw "wsl --import $distro failed: $LASTEXITCODE" }
 wsl.exe --set-default $distro
 wsl.exe --distribution $distro --exec /usr/bin/true
 if ($LASTEXITCODE -ne 0) { throw "$distro did not start: $LASTEXITCODE" }
-# A second copy whose name isn't ASCII (Orca #51540). If WSL refuses the name, that scenario is skipped and said so.
-$unicode = 'Übuntu-测试'
-wsl.exe --import $unicode (Join-Path $env:RUNNER_TEMP 'wsl-unicode') $rootfs --version $WslVersion
-$skip = @()
-if ($LASTEXITCODE -eq 0) {
-    $env:DUOLO_TEST_WSL_UNICODE_DISTRO = $unicode
-} else {
-    Write-Host "::warning::WSL refused the distro name $unicode ($LASTEXITCODE); its scenario is skipped"
-    $skip = @('--skip', 'wsl_non_ascii_distro_name')
+# A second copy with an unusual name (Orca #51540: a non-ASCII name was garbled). Current WSL refuses non-ASCII
+# names ("Invalid distribution name"), so then it is the oddest name it accepts.
+$odd = $null
+foreach ($name in 'Übuntu-测试', 'Duolo.e2e_test-1') {
+    wsl.exe --import $name (Join-Path $env:RUNNER_TEMP "wsl-odd-$([guid]::NewGuid())") $rootfs --version $WslVersion
+    if ($LASTEXITCODE -eq 0) { $odd = $name; break }
+    Write-Host "WSL refused the distro name $name ($LASTEXITCODE)"
 }
+if (-not $odd) { throw 'WSL refused every unusual distro name' }
+Write-Host "unusual distro name: $odd"
+$env:DUOLO_TEST_WSL_ODD_DISTRO = $odd
+$skip = @()
 wsl.exe --list --verbose
 EndSection
 

@@ -100,7 +100,15 @@ pub struct Probe {
 pub fn parse_probe(output: &str) -> Option<Probe> {
     let mut lines = output.lines().map(str::trim).filter(|l| !l.is_empty());
     let arch = lines.next()?.to_string();
-    let installed = lines.next()? == "yes";
+    // A machine name, not a message that came out instead (an old wsl.exe prints its errors on standard output).
+    if arch.is_empty() || !arch.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        return None;
+    }
+    let installed = match lines.next()? {
+        "yes" => true,
+        "no" => false,
+        _ => return None,
+    };
     Some(Probe { arch, installed })
 }
 
@@ -193,7 +201,8 @@ pub fn ensure_installed(
 ) -> Res<()> {
     let failed = |detail: String| UserError::WslInstallFailed { distro: distro.to_string(), detail };
     let output = shell.run(&probe_script(build), &[]).map_err(|err| failed(err.to_string()))?;
-    let probe = parse_probe(&String::from_utf8_lossy(&output.stdout)).ok_or_else(|| failed(reason(&output)))?;
+    let probe = output.status.success().then(|| parse_probe(&decode(&output.stdout))).flatten();
+    let probe = probe.ok_or_else(|| failed(reason(&output)))?;
     if probe.installed {
         return Ok(());
     }
@@ -249,7 +258,7 @@ pub fn decode(bytes: &[u8]) -> String {
     if !utf16 {
         return String::from_utf8_lossy(bytes).into_owned();
     }
-    let units: Vec<u16> = bytes.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+    let units: Vec<u16> = bytes.as_chunks::<2>().0.iter().map(|&pair| u16::from_le_bytes(pair)).collect();
     String::from_utf16_lossy(&units).trim_start_matches('\u{feff}').to_string()
 }
 
@@ -557,6 +566,9 @@ mod tests {
         assert_eq!(parse_probe("x86_64\nno\n"), Some(Probe { arch: "x86_64".into(), installed: false }));
         assert_eq!(parse_probe("aarch64\r\nyes"), Some(Probe { arch: "aarch64".into(), installed: true }));
         assert_eq!(parse_probe("x86_64"), None);
+        // What an old wsl.exe prints for a distro that isn't there, on standard output (seen on Windows Server 2022).
+        assert_eq!(parse_probe("There is no distribution with the supplied name.\n\n"), None);
+        assert_eq!(parse_probe("x86_64\nmaybe"), None);
         assert_eq!(release_file("1.2.3", "x86_64").as_deref(), Some("duolo-1.2.3-linux-x86_64.tar.gz"));
         assert_eq!(release_file("1.2.3", "arm64").as_deref(), Some("duolo-1.2.3-linux-aarch64.tar.gz"));
         assert_eq!(release_file("1.2.3", "riscv64"), None);
@@ -609,6 +621,22 @@ mod tests {
         // A broken archive is reported with what the script said.
         let err = ensure_installed("Ubuntu", "1.2.4", &shell, |_| Ok(b"junk".to_vec())).unwrap_err();
         assert_eq!(err.code(), "wslInstallFailed");
+    }
+
+    /// An old `wsl.exe` asked for a distro that isn't there: its message in UTF-16 on standard output, exit code
+    /// -1. The probe fails with that message, readable, rather than taking it for the machine name (Windows Server
+    /// 2022 in CI reported "Duolo isn't built for T\0h\0e\0r\0e…").
+    #[cfg(unix)]
+    #[test]
+    fn a_wsl_exe_error_is_reported_as_it_reads() {
+        let message = "There is no distribution with the supplied name.";
+        let utf16: String = message.chars().map(|c| format!("{c}\\0")).collect();
+        // `sh -c <fake> <script>`: the probe script only becomes $0.
+        let fake = format!("printf '{utf16}\\r\\0\\n\\0'; exit 255");
+        let shell = Shell { program: "/bin/sh".into(), args: vec!["-c".into(), fake], env: Vec::new() };
+        let err = ensure_installed("Nope", "1.2.3", &shell, |_| panic!("downloaded")).unwrap_err();
+        assert_eq!(err.code(), "wslInstallFailed");
+        assert!(err.to_string().contains(message), "{err}");
     }
 
     struct Served(Vec<(String, Vec<u8>)>);

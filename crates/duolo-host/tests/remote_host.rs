@@ -489,11 +489,12 @@ else mv /etc/wsl.conf.duolo-e2e /etc/wsl.conf; fi"#;
         }
     }
 
-    /// A distro whose name isn't ASCII (Orca #51540: listed garbled and unusable).
+    /// A distro with an unusual name: non-ASCII where WSL accepts it, else dots, dashes and underscores (Orca
+    /// #51540: a non-ASCII name was listed garbled and unusable).
     #[test]
     #[ignore = "needs WSL and a second distro; run by scripts/ci/remote-host-wsl.ps1"]
-    fn wsl_non_ascii_distro_name() {
-        let name = env("DUOLO_TEST_WSL_UNICODE_DISTRO");
+    fn wsl_unusual_distro_name() {
+        let name = env("DUOLO_TEST_WSL_ODD_DISTRO");
         let log = Log::new(&format!("a distro named {name}"));
         let detected = wsl::detect();
         log.step(format_args!("detected: {detected:?}"));

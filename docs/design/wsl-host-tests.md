@@ -33,8 +33,8 @@
 |---|---|---|---|---|
 | 1 | 没装 WSL 的电脑不启动任何 WSL 相关的东西 | T3 #27723（弹出 WSL 安装），Orca #40771（每 5 分钟跑一次 `wsl.exe`，弹出 UAC） | `detects_without_starting_anything`、`no_file_means_no_hosts`；探测只读注册表 | 单 |
 | 2 | `wsl.exe` 用系统目录里的那个 | Orca #45172（十处从 PATH 找 `wsl.exe`） | `wsl_exe_is_windows_own` | 单 |
-| 3 | 发行版名字不是 ASCII | Orca #51540（乱码，不能用） | `lists_the_users_distros_default_first`、`starts_serve_without_letting_wsl_rewrite_the_arguments`、`wsl_non_ascii_distro_name` | 单、W |
-| 4 | `wsl.exe` 的报错是 UTF-16 | Orca #51600（非英文 Windows 上乱码） | `reads_wsl_exe_messages_in_either_encoding`、`wsl_unknown_distro_fails_with_a_readable_reason` | 单、W |
+| 3 | 发行版名字不是 ASCII、带标点 | Orca #51540（乱码，不能用） | `lists_the_users_distros_default_first`、`starts_serve_without_letting_wsl_rewrite_the_arguments`、`wsl_unusual_distro_name`（现在的 WSL 不接受非 ASCII 名字，CI 里改用 `Duolo.e2e_test-1`） | 单、W |
+| 4 | `wsl.exe` 的报错是 UTF-16 | Orca #51600（非英文 Windows 上乱码） | `reads_wsl_exe_messages_in_either_encoding`、`a_wsl_exe_error_is_reported_as_it_reads`、`wsl_unknown_distro_fails_with_a_readable_reason`（Windows Server 2022 自带的 WSL 把报错用 UTF-16 写在标准输出，CI 就是在这里抓到的） | 单、W |
 | 5 | 连接前有别的输出（登录提示、`.bashrc`） | T3 #3709（静默卡在"Connecting to WSL…"） | `output_before_the_protocol_is_skipped` | 本 |
 | 6 | 主机一启动就崩溃 | T3 #14393（一直显示连接中） | `a_host_that_crashes_on_start_fails_fast_with_its_log`、`a_host_that_goes_away_fails` | 本 |
 | 7 | 发行版在连接中被停掉（`wsl --terminate`、`--shutdown`） | T3 #14393；Orca 撤掉了这个测试 | `wsl_distro_stopping_is_reported_and_recovers`（报"连接断开"，重连恢复） | W |

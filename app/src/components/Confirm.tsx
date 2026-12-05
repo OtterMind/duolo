@@ -7,6 +7,8 @@ export interface ConfirmSpec {
   title: string;
   body: string;
   action: string;
+  /** The other button; "Cancel" when not given. */
+  cancel?: string;
   danger?: boolean;
   run(): Promise<void>;
 }
@@ -46,7 +48,7 @@ export function Confirm({ spec, onDone, onError }: { spec: ConfirmSpec; onDone()
         <p>{spec.body}</p>
         <div className="dialog-actions">
           <button className="btn" onClick={onDone}>
-            {t("common.cancel")}
+            {spec.cancel ?? t("common.cancel")}
           </button>
           <button ref={button} className={`btn primary ${spec.danger ? "danger" : ""}`} disabled={running} onClick={run}>
             {running ? t("common.pleaseWait") : spec.action}

@@ -539,6 +539,359 @@ mod mac_notify {
     }
 }
 
+/// AppIndicator can create an item even when no desktop component can display it.
+/// Its GTK binding also panics if neither indicator library is installed.
+#[cfg(target_os = "linux")]
+pub fn tray_available() -> bool {
+    use dbus::blocking::{stdintf::org_freedesktop_dbus::Properties, Connection};
+    use libloading::Library;
+    use std::sync::OnceLock;
+    use std::time::Duration;
+
+    const WATCHER: &str = "org.kde.StatusNotifierWatcher";
+    let Ok(bus) = Connection::new_session() else { return false };
+    let watcher = bus.with_proxy(WATCHER, "/StatusNotifierWatcher", Duration::from_millis(500));
+    if !watcher.get::<bool>(WATCHER, "IsStatusNotifierHostRegistered").unwrap_or(false) {
+        return false;
+    }
+
+    static INDICATOR: OnceLock<Option<Library>> = OnceLock::new();
+    INDICATOR
+        .get_or_init(|| {
+            // Use the same system libraries as libappindicator-sys and keep the GTK library loaded.
+            #[allow(unsafe_code)]
+            [
+                "libayatana-appindicator3.so.1",
+                "libappindicator3.so.1",
+                "libayatana-appindicator3.so",
+                "libappindicator3.so",
+            ]
+            .into_iter()
+            // SAFETY: these are the fixed GTK libraries that the tray backend itself loads.
+            .find_map(|name| unsafe { Library::new(name) }.ok())
+        })
+        .is_some()
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn tray_available() -> bool {
+    true
+}
+
+// ---- Starting at login and staying awake (docs/design/background-service.md) ----
+
+/// Whether Duolo starts in the background when the user logs in. `id` is the app's bundle identifier.
+pub fn launch_at_login(id: &str) -> bool {
+    login::enabled(id)
+}
+
+/// Turns starting at login on or off. It starts with [`crate::BACKGROUND_ARG`]: no window, only the tray icon.
+pub fn set_launch_at_login(id: &str, on: bool) -> io::Result<()> {
+    login::set(id, on)
+}
+
+#[cfg(target_os = "macos")]
+mod login {
+    use std::io;
+    use std::path::PathBuf;
+
+    /// A LaunchAgent of the user's own; macOS lists it under Login Items, where it can be turned off as well.
+    fn plist(id: &str) -> PathBuf {
+        duolo_core::process::home_dir().join("Library/LaunchAgents").join(format!("{id}.login.plist"))
+    }
+
+    pub fn enabled(id: &str) -> bool {
+        plist(id).exists()
+    }
+
+    pub fn set(id: &str, on: bool) -> io::Result<()> {
+        let path = plist(id);
+        if !on {
+            return super::remove_if_there(&path);
+        }
+        let exe = std::env::current_exe()?;
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        std::fs::write(&path, super::login_plist(id, &exe))
+    }
+}
+
+#[cfg(windows)]
+mod login {
+    use std::io;
+
+    const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+
+    /// The value under the Run key; the identifier keeps a test build from taking the installed one's place.
+    fn name(id: &str) -> String {
+        format!("Duolo ({id})")
+    }
+
+    pub fn enabled(id: &str) -> bool {
+        let query = duolo_core::process::command("reg").args(["query", RUN_KEY, "/v", &name(id)]).output();
+        query.is_ok_and(|o| o.status.success())
+    }
+
+    pub fn set(id: &str, on: bool) -> io::Result<()> {
+        let mut reg = duolo_core::process::command("reg");
+        if on {
+            let exe = std::env::current_exe()?;
+            let line = format!("\"{}\" {}", exe.display(), crate::BACKGROUND_ARG);
+            reg.args(["add", RUN_KEY, "/v", &name(id), "/t", "REG_SZ", "/d", &line, "/f"]);
+        } else if enabled(id) {
+            reg.args(["delete", RUN_KEY, "/v", &name(id), "/f"]);
+        } else {
+            return Ok(());
+        }
+        let out = reg.output()?;
+        if out.status.success() {
+            return Ok(());
+        }
+        Err(io::Error::other(String::from_utf8_lossy(&out.stderr).trim().to_string()))
+    }
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+mod login {
+    use std::io;
+    use std::path::PathBuf;
+
+    /// The XDG autostart entry, which desktop environments start at login.
+    fn entry(id: &str) -> PathBuf {
+        let config = std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .filter(|dir| dir.is_absolute())
+            .unwrap_or_else(|| duolo_core::process::home_dir().join(".config"));
+        config.join("autostart").join(format!("{id}.desktop"))
+    }
+
+    pub fn enabled(id: &str) -> bool {
+        entry(id).exists()
+    }
+
+    pub fn set(id: &str, on: bool) -> io::Result<()> {
+        let path = entry(id);
+        if !on {
+            return super::remove_if_there(&path);
+        }
+        // An AppImage runs from a mount that changes each time: start the AppImage file itself.
+        let exe = std::env::var_os("APPIMAGE").map(PathBuf::from).map_or_else(std::env::current_exe, Ok)?;
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        std::fs::write(&path, super::autostart_entry(&exe))
+    }
+}
+
+#[cfg_attr(windows, allow(dead_code))]
+fn remove_if_there(path: &Path) -> io::Result<()> {
+    match std::fs::remove_file(path) {
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
+        result => result,
+    }
+}
+
+/// The LaunchAgent that starts Duolo at login. Inside an app bundle it goes through `open`, so macOS treats it as
+/// the app the user opened (its permissions and its place in the Dock), and `-g` keeps it out of the way.
+#[cfg(any(target_os = "macos", test))]
+fn login_plist(id: &str, exe: &Path) -> String {
+    let bundle = exe.ancestors().find(|dir| dir.extension().is_some_and(|ext| ext == "app"));
+    let mut args: Vec<String> = match bundle {
+        Some(bundle) => ["/usr/bin/open", "-g", "-a"]
+            .map(String::from)
+            .into_iter()
+            .chain([bundle.display().to_string()])
+            .chain(["--args".into()])
+            .collect(),
+        None => vec![exe.display().to_string()],
+    };
+    args.push(crate::BACKGROUND_ARG.into());
+    let escape = |text: &str| text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+    let args: String = args.iter().map(|arg| format!("\n    <string>{}</string>", escape(arg))).collect();
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>{}.login</string>
+  <key>ProgramArguments</key>
+  <array>{args}
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>LimitLoadToSessionType</key>
+  <string>Aqua</string>
+  <key>ProcessType</key>
+  <string>Interactive</string>
+</dict>
+</plist>
+"#,
+        escape(id)
+    )
+}
+
+/// The XDG autostart entry that starts Duolo at login.
+#[cfg(any(all(unix, not(target_os = "macos")), test))]
+fn autostart_entry(exe: &Path) -> String {
+    // Inside double quotes an `Exec` line escapes `"`, `` ` ``, `$` and `\` with a backslash.
+    let mut quoted = String::from("\"");
+    for c in exe.display().to_string().chars() {
+        if matches!(c, '"' | '`' | '$' | '\\') {
+            quoted.push('\\');
+        }
+        quoted.push(c);
+    }
+    quoted.push('"');
+    format!(
+        "[Desktop Entry]\nType=Application\nName=Duolo\nExec={quoted} {}\nNoDisplay=true\nX-GNOME-Autostart-enabled=true\n",
+        crate::BACKGROUND_ARG
+    )
+}
+
+/// Keeps the computer from going to sleep on its own while held; the screen may still turn off, and closing the lid or
+/// choosing Sleep still sleeps. Dropping the hold lets the computer sleep again.
+#[derive(Debug, Default)]
+pub struct KeepAwake {
+    hold: std::sync::Mutex<Option<awake::Hold>>,
+}
+
+impl KeepAwake {
+    pub fn set(&self, on: bool) {
+        let mut hold = self.hold.lock().unwrap_or_else(|p| p.into_inner());
+        if on && hold.is_none() {
+            match awake::Hold::start() {
+                Ok(started) => *hold = Some(started),
+                Err(err) => eprintln!("keep awake: {err}"),
+            }
+        } else if !on {
+            // Dropping it releases the hold.
+            hold.take();
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod awake {
+    use std::io;
+    use std::process::Child;
+
+    /// `caffeinate -i` holds an assertion against idle sleep; `-w` ends it should Duolo itself go away.
+    #[derive(Debug)]
+    pub struct Hold(Child);
+
+    impl Hold {
+        pub fn start() -> io::Result<Self> {
+            let pid = std::process::id().to_string();
+            duolo_core::process::command("caffeinate").args(["-i", "-w", &pid]).spawn().map(Self)
+        }
+    }
+
+    impl Drop for Hold {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+mod awake {
+    use std::io;
+    use std::process::Child;
+    use std::time::Duration;
+
+    use duolo_core::proctree::ProcessTree;
+
+    /// A systemd idle inhibitor held by a command that lives as long as Duolo (`tail --pid`).
+    #[derive(Debug)]
+    pub struct Hold(Child, ProcessTree);
+
+    impl Hold {
+        pub fn start() -> io::Result<Self> {
+            let pid = std::process::id().to_string();
+            let mut cmd = duolo_core::process::command("systemd-inhibit");
+            cmd.args(["--what=idle", "--who=Duolo", "--why=Agents are working", "--mode=block"])
+                .args(["tail", &format!("--pid={pid}"), "-f", "/dev/null"])
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null());
+            let (child, tree) = duolo_core::process::spawn_tree(&mut cmd)?;
+            Ok(Self(child, tree))
+        }
+    }
+
+    impl Drop for Hold {
+        fn drop(&mut self) {
+            self.1.kill(None, Duration::from_secs(1));
+            let _ = self.0.wait();
+        }
+    }
+}
+
+#[cfg(windows)]
+mod awake {
+    use std::io;
+    use std::sync::mpsc;
+
+    use windows_sys::Win32::System::Power::{SetThreadExecutionState, ES_CONTINUOUS, ES_SYSTEM_REQUIRED};
+
+    /// `SetThreadExecutionState` belongs to the thread that calls it: a thread of its own holds it until told to stop.
+    #[derive(Debug)]
+    pub struct Hold(Option<mpsc::Sender<()>>);
+
+    impl Hold {
+        #[allow(unsafe_code)] // The two Win32 calls below take only execution-state flags.
+        pub fn start() -> io::Result<Self> {
+            let (tx, rx) = mpsc::channel::<()>();
+            std::thread::Builder::new().name("keep-awake".into()).spawn(move || {
+                // SAFETY: plain flags; no pointers are passed.
+                unsafe { SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED) };
+                // Returns once the sender is dropped.
+                let _ = rx.recv();
+                // SAFETY: as above.
+                unsafe { SetThreadExecutionState(ES_CONTINUOUS) };
+            })?;
+            Ok(Self(Some(tx)))
+        }
+    }
+
+    impl Drop for Hold {
+        fn drop(&mut self) {
+            self.0.take();
+        }
+    }
+}
+
+#[cfg(test)]
+mod login_tests {
+    use std::path::Path;
+
+    use super::*;
+
+    #[test]
+    fn a_bundled_app_starts_through_open_in_the_background() {
+        let plist = login_plist("io.duolo.desktop", Path::new("/Applications/Duo & Co.app/Contents/MacOS/Duolo"));
+        assert!(plist.contains("<string>io.duolo.desktop.login</string>"));
+        assert!(plist.contains("<string>/usr/bin/open</string>\n    <string>-g</string>\n    <string>-a</string>"));
+        assert!(plist.contains("<string>/Applications/Duo &amp; Co.app</string>\n    <string>--args</string>\n    <string>--background</string>"));
+        assert!(plist.contains("<key>RunAtLoad</key>\n  <true/>"));
+    }
+
+    #[test]
+    fn a_bare_binary_starts_directly() {
+        let plist = login_plist("io.duolo.desktop", Path::new("/tmp/target/debug/duolo-app"));
+        assert!(plist.contains("<string>/tmp/target/debug/duolo-app</string>\n    <string>--background</string>"));
+        assert!(!plist.contains("/usr/bin/open"));
+    }
+
+    #[test]
+    fn the_autostart_entry_quotes_the_path() {
+        let entry = autostart_entry(Path::new("/opt/My $Apps/duolo"));
+        assert!(entry.contains("Exec=\"/opt/My \\$Apps/duolo\" --background\n"), "{entry}");
+    }
+}
+
 #[cfg(test)]
 mod copy_tests {
     use super::copy_dir;

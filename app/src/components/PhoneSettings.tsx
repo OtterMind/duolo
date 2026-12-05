@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { QrCode, Smartphone, Trash2 } from "lucide-react";
 
 import { errorMessage, useT } from "../i18n";
-import { api, type LinkStatus, type Pairing, type PhoneView } from "../lib/api";
+import { api, type LinkStatus, type OfflineSummary, type Pairing, type PhoneView } from "../lib/api";
 import { Confirm, type ConfirmSpec } from "./Confirm";
 
 /** 看一眼连接和手机的间隔：等手机扫码时要快一点。 */
@@ -18,20 +18,41 @@ export function PhoneSettings({ onError }: { onError(err: unknown): void }) {
   const [confirm, setConfirm] = useState<ConfirmSpec | null>(null);
   const [localhost, setLocalhost] = useState<boolean | null>(null);
   const known = useRef<Set<string> | null>(null);
+  const [offline, setOffline] = useState<OfflineSummary | null>(null);
+  const [keepAwake, setKeepAwake] = useState(true);
+
+  /** Once, after a phone pairs: starting at login lets the phone reach this computer after a restart too. */
+  const askLaunchAtLogin = useCallback(() => {
+    void api.backgroundSettings().then((s) => {
+      if (s.loginAsked || s.launchAtLogin) return;
+      void api.setLoginAsked().catch(() => {});
+      setConfirm({
+        title: t("phone.loginTitle"),
+        body: t("phone.loginBody"),
+        action: t("phone.loginAction"),
+        run: () => api.setLaunchAtLogin(true),
+      });
+    }, onError);
+  }, [t, onError]);
 
   const refresh = useCallback(() => {
     api.linkStatus().then(setStatus, () => {});
     api.linkPhones().then((list) => {
       // 新配好一台：二维码用掉了，收起来。
       const ids = new Set(list.map((p) => p.id));
-      if (known.current && list.some((p) => !known.current!.has(p.id))) setPairing(null);
+      if (known.current && list.some((p) => !known.current!.has(p.id))) {
+        setPairing(null);
+        askLaunchAtLogin();
+      }
       known.current = ids;
       setPhones(list);
     }, () => {});
-  }, []);
+  }, [askLaunchAtLogin]);
 
   useEffect(() => {
     api.linkLocalhost().then(setLocalhost, onError);
+    api.offlineSummary().then(setOffline, () => {});
+    api.backgroundSettings().then((s) => setKeepAwake(s.keepAwake), () => {});
   }, [onError]);
 
   useEffect(() => {
@@ -71,6 +92,14 @@ export function PhoneSettings({ onError }: { onError(err: unknown): void }) {
     });
 
   const off = status?.state === "off";
+  const offlineParts = offline
+    ? [
+        offline.sleep > 0 && t("phone.offlineSleep", { count: offline.sleep }),
+        offline.update > 0 && t("phone.offlineUpdate", { count: offline.update }),
+        offline.quit > 0 && t("phone.offlineQuit", { count: offline.quit }),
+        offline.crash > 0 && t("phone.offlineCrash", { count: offline.crash }),
+      ].filter((part): part is string => !!part)
+    : [];
   return (
     <>
       <p className="account-intro">{t("phone.intro")}</p>
@@ -83,6 +112,8 @@ export function PhoneSettings({ onError }: { onError(err: unknown): void }) {
                 ? t("phone.connecting")
                 : status.state === "online"
                   ? t("phone.online")
+                  : status.state === "paused"
+                    ? t("phone.paused")
                   : status.state === "connecting"
                     ? t("phone.connecting")
                     : status.state === "off"
@@ -90,8 +121,23 @@ export function PhoneSettings({ onError }: { onError(err: unknown): void }) {
                       : errorMessage(t, { code: status.error })}
             </span>
           </span>
-          <span className={`link-dot is-${status?.state ?? "connecting"}`} />
+          {status?.state === "paused" ? (
+            <button className="btn small" onClick={() => api.setLinkPaused(false).then(refresh, onError)}>
+              {t("phone.resume")}
+            </button>
+          ) : (
+            <span className={`link-dot is-${status?.state ?? "connecting"}`} />
+          )}
         </div>
+        {offlineParts.length > 0 && (
+          <div className="settings-row">
+            <span className="grow">
+              {t("phone.offlineTitle")}
+              <span className="settings-hint">{offlineParts.join(" · ")}</span>
+              {offline!.sleep > 0 && !keepAwake && <span className="settings-hint">{t("phone.offlineSleepHint")}</span>}
+            </span>
+          </div>
+        )}
       </div>
 
       <div className="settings-card">

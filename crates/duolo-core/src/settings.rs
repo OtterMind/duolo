@@ -123,6 +123,16 @@ pub struct Settings {
     /// Plugin catalogs to search (URLs or paths of an `index.json`); [`DEFAULT_PLUGIN_CATALOG`] when unset.
     #[serde(default)]
     pub plugin_catalogs: Option<Vec<String>>,
+    /// What quitting Duolo (⌘Q, or closing the window on Windows / Linux) does: `true` keeps it running in the
+    /// background, `false` stops every agent and quits; asks each time when unset (docs/design/background-service.md).
+    #[serde(default)]
+    pub quit_to_background: Option<bool>,
+    /// Whether we already asked about starting in the background at login (asked once, after the first phone pairs).
+    #[serde(default)]
+    pub login_asked: Option<bool>,
+    /// Keep the computer from idle sleep while an agent is working; on when unset.
+    #[serde(default)]
+    pub keep_awake: Option<bool>,
 }
 
 /// Common build-output and dependency directory names. Directories with `CACHEDIR.TAG` count too (see `duolo_git::build_dirs`).
@@ -208,6 +218,9 @@ impl Default for Settings {
             patrol_idle_hours: None,
             patrol_min_mb: None,
             plugin_catalogs: None,
+            quit_to_background: None,
+            login_asked: None,
+            keep_awake: None,
         }
     }
 }
@@ -346,6 +359,10 @@ impl Settings {
 
     pub fn phone_localhost(&self) -> bool {
         self.phone_localhost.unwrap_or(true)
+    }
+
+    pub fn keep_awake(&self) -> bool {
+        self.keep_awake.unwrap_or(true)
     }
 
     pub fn projects_by_recent(&self) -> bool {

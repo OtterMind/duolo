@@ -27,6 +27,7 @@ import { Sidebar, type SearchCommand } from "./components/Sidebar";
 import { Empty } from "./components/Empty";
 import { TaskView } from "./components/TaskView";
 import { Confirm, type ConfirmSpec } from "./components/Confirm";
+import { QuitDialog } from "./components/QuitDialog";
 import { HandoffDialog, type Handoff } from "./components/HandoffDialog";
 import { AutomationsPage } from "./components/AutomationsPage";
 import { Notice } from "./components/Notice";
@@ -74,6 +75,9 @@ export type View =
   | { kind: "task"; task: number }
   /** 定时任务页面：`project` 只看这个项目的；`near` 是打开前在看的任务所在的项目（新建时默认用它）。 */
   | { kind: "automations"; project: string | null; near: string | null };
+
+/** The ready update is offered at most this often when the window is opened again and again. */
+const UPDATE_OFFER_EVERY_MS = 60 * 60 * 1000;
 
 export function App() {
   const t = useT();
@@ -420,6 +424,40 @@ export function App() {
       run,
     });
   }, [flash, t]);
+  // A downloaded new version is offered when the window is opened (from the background, the Dock or the tray),
+  // never in the middle of work; "Later" waits for the next time. Not more than once an hour.
+  const appUpdateRef = useRef(appUpdate);
+  appUpdateRef.current = appUpdate;
+  const offeredAt = useRef(0);
+  const offerUpdate = useCallback(() => {
+    const update = appUpdateRef.current;
+    if (!update?.ready || Date.now() - offeredAt.current < UPDATE_OFFER_EVERY_MS) return;
+    offeredAt.current = Date.now();
+    const live = allTasks(snapRef.current)
+      .flatMap((task) => task.agents)
+      .filter((a) => isLive(a.status)).length;
+    setConfirm({
+      title: t("update.readyTitle", { version: update.version }),
+      body: live > 0 ? t("update.readyBodyWorking", { count: live }) : t("update.readyBody"),
+      action: t("update.restartNow"),
+      cancel: t("update.later"),
+      run: async () => {
+        setUpdating(true);
+        try {
+          // 成功时程序直接重启，不会回到这里。
+          await api.installUpdate();
+        } catch (err) {
+          console.error("update failed", err);
+          flash(t("update.failed"));
+        }
+        setUpdating(false);
+      },
+    });
+  }, [flash, t]);
+  useEffect(() => {
+    const unlisten = listen("window-shown", offerUpdate);
+    return () => void unlisten.then((f) => f());
+  }, [offerUpdate]);
   const setupOption = setup ? agentOptions(env).find((a) => a.id === setup.agent) : undefined;
 
   // 打开应用直接进入命令行：有任务就打开最近的那个，没有就新建一个。
@@ -617,22 +655,38 @@ export function App() {
     [refresh, flash, t],
   );
 
+  /** Quitting while something would stop with it asks whether to keep running in the background. */
+  const [quitAsk, setQuitAsk] = useState<number | null>(null);
   const requestQuit = useCallback(() => {
     // 告诉后端界面还在，不用弹系统的"没有响应"。
     void api.quitSeen();
     const live = allTasks(snapRef.current)
       .flatMap((t) => t.agents)
       .filter((a) => isLive(a.status)).length;
-    if (live === 0) return void api.quit();
-    setConfirm({
-      title: t("confirm.quitTitle"),
-      // macOS 上关窗口只是隐藏；Windows / Linux 上关窗口就是退出，不提示。
-      body: t("confirm.quitBody", { count: live }) + (isMac ? "\n" + t("confirm.quitHideHint") : ""),
-      action: t("confirm.quitAction"),
-      danger: true,
-      run: () => api.quit(),
-    });
-  }, [t]);
+    void api.quitOptions().then(
+      (options) => {
+        if (options.remembered === true) return void api.goBackground().catch(fail);
+        // Chose to quit for good: still confirm when that stops running agents.
+        if (options.remembered === false || (live === 0 && options.phones === 0 && options.automations === 0)) {
+          if (live === 0) return void api.quit().catch(fail);
+          return setConfirm({
+            title: t("confirm.quitTitle"),
+            // macOS 上关窗口只是隐藏；Windows / Linux 上关窗口就是退出，不提示。
+            body: t("confirm.quitBody", { count: live }) + (isMac ? "\n" + t("confirm.quitHideHint") : ""),
+            action: t("confirm.quitAction"),
+            danger: true,
+            run: () => api.quit(),
+          });
+        }
+        setQuitAsk(live);
+      },
+      (err) => {
+        // Without the options, quitting still has to work.
+        fail(err);
+        setQuitAsk(live);
+      },
+    );
+  }, [t, fail]);
 
   const cycleTask = useCallback(
     (delta: number) => {
@@ -1032,6 +1086,15 @@ export function App() {
         />
       )}
       {confirm && <Confirm spec={confirm} onDone={() => setConfirm(null)} onError={fail} />}
+      {quitAsk !== null && (
+        <QuitDialog
+          live={quitAsk}
+          onBackground={(remember) => api.goBackground(remember)}
+          onQuit={(remember) => api.quit(remember)}
+          onDone={() => setQuitAsk(null)}
+          onError={fail}
+        />
+      )}
       {notices.length > 0 && <Notice problems={notices} onClose={clearNotices} />}
       {toast && (
         <div className="toast" onClick={() => setToast(null)}>

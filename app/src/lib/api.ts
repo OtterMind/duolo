@@ -455,7 +455,35 @@ export type LinkStatus =
   | { state: "off" }
   | { state: "connecting" }
   | { state: "online" }
+  /** Remote control paused from the menu bar / tray: off the server until resumed. */
+  | { state: "paused" }
   | { state: "offline"; error: string };
+
+/** Why this computer was offline for phones in the last 30 days (`uptime::OfflineSummary`). */
+export interface OfflineSummary {
+  sleep: number;
+  update: number;
+  quit: number;
+  /** Gone without quitting. */
+  crash: number;
+}
+
+/** Starting at login and staying awake (`view::BackgroundSettingsView`). */
+export interface BackgroundSettings {
+  launchAtLogin: boolean;
+  /** Asked once, after the first phone paired, whether to start at login. */
+  loginAsked: boolean;
+  keepAwake: boolean;
+}
+
+/** What quitting does, and what would stop with it (`view::QuitOptionsView`). */
+export interface QuitOptions {
+  /** `true`: run in the background; `false`: stop everything and quit; `null`: ask. */
+  remembered: boolean | null;
+  phones: number;
+  /** Automations that are on. */
+  automations: number;
+}
 
 /** 配好对的手机（`duolo_link::PhoneView`）。 */
 export interface PhoneView {
@@ -490,6 +518,8 @@ export interface AppUpdate {
   version: string;
   /** 更新说明。 */
   notes: string | null;
+  /** Downloaded already: Duolo offers the restart when the window is opened. */
+  ready: boolean;
 }
 
 /** 一键安装、升级 Agent，或者登录它的账号。 */
@@ -1182,6 +1212,8 @@ export const api = {
   linkPhones: () => invoke<PhoneView[]>("link_phones"),
   linkPair: () => invoke<Pairing>("link_pair"),
   linkUnpair: (id: string) => invoke<void>("link_unpair", { id }),
+  /** Pauses or resumes remote control from phones. */
+  setLinkPaused: (paused: boolean) => invoke<void>("set_link_paused", { paused }),
   linkLocalhost: () => invoke<boolean>("link_localhost"),
   setLinkLocalhost: (on: boolean) => invoke<void>("set_link_localhost", { on }),
   /** 连上服务器开始录音；`task` 用来带上热词和最近的对话。 */
@@ -1198,7 +1230,18 @@ export const api = {
   /** 右侧正在显示的任务：窗口在前台时，这些任务不发系统通知。 */
   setViewing: (tasks: number[]) => invoke<void>("set_viewing", { tasks }),
   voiceFinish: () => invoke<VoiceResult>("voice_finish"),
-  quit: () => invoke<void>("quit"),
+  /** Stops every agent and quits; `remember` makes it the answer from now on. */
+  quit: (remember = false) => invoke<void>("quit", { remember }),
+  quitOptions: () => invoke<QuitOptions>("quit_options"),
+  /** Keeps running in the background without a window; `remember` makes it the answer from now on. */
+  goBackground: (remember = false) => invoke<void>("go_background", { remember }),
+  setQuitToBackground: (background: boolean | null) => invoke<void>("set_quit_to_background", { background }),
+  backgroundSettings: () => invoke<BackgroundSettings>("background_settings"),
+  /** Starts Duolo in the background at login (also records that we asked). */
+  setLaunchAtLogin: (on: boolean) => invoke<void>("set_launch_at_login", { on }),
+  setLoginAsked: () => invoke<void>("set_login_asked"),
+  setKeepAwake: (on: boolean) => invoke<void>("set_keep_awake", { on }),
+  offlineSummary: () => invoke<OfflineSummary>("offline_summary"),
 
   /** Receive the specified session's history followed by its live output. */
   attach(r: AgentRef, session: number, onData: (bytes: Uint8Array) => void) {

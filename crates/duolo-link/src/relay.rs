@@ -40,6 +40,8 @@ const BACKOFF_MAX: Duration = Duration::from_secs(60);
 const CLOSE_UNLINKED: u16 = 4401;
 /// 另一个 Duolo 占着连接时，隔多久再看一次它退出了没有。
 const CLAIM_RETRY: Duration = Duration::from_secs(5);
+/// How often to look whether a pause has ended.
+const PAUSE_CHECK: Duration = Duration::from_millis(500);
 
 pub(crate) fn spawn(link: Link) {
     thread::Builder::new()
@@ -57,6 +59,11 @@ pub(crate) fn spawn(link: Link) {
             };
             let mut backoff = BACKOFF_MIN;
             loop {
+                // The user paused remote control: stay off the server, so phones see this computer offline.
+                while link.paused() {
+                    link.set_status(Status::Paused);
+                    thread::sleep(PAUSE_CHECK);
+                }
                 link.set_status(Status::Connecting);
                 let started = Instant::now();
                 let err = match session(&link) {
@@ -65,6 +72,10 @@ pub(crate) fn spawn(link: Link) {
                 };
                 link.shared().out = None;
                 link.shared().online.clear();
+                if link.paused() {
+                    backoff = BACKOFF_MIN;
+                    continue;
+                }
                 eprintln!("link: {err:#}");
                 link.set_status(Status::Offline { error: error_code(&err).into() });
                 // 连上过一阵子再断的，从头开始等。
@@ -161,6 +172,11 @@ fn session(link: &Link) -> Result<()> {
                 }
             }
             Err(err) => return Err(err).context("connection lost"),
+        }
+        if link.paused() {
+            let _ = socket.close(None);
+            let _ = socket.flush();
+            return Ok(());
         }
         while let Ok(frame) = rx.try_recv() {
             socket.send(Message::text(frame))?;

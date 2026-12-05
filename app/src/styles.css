@@ -2651,6 +2651,10 @@ body.is-dragging-pane * {
   border-color: var(--danger-strong);
   color: var(--on-accent);
 }
+/* A destructive choice next to a safer default (the quit dialog): red text, not a red button. */
+.btn.danger:not(.primary) {
+  color: var(--danger-strong);
+}
 .btn:disabled {
   opacity: 0.6;
 }
@@ -2698,6 +2702,15 @@ body.is-dragging-pane * {
   justify-content: flex-end;
   gap: 8px;
   margin-top: 20px;
+}
+.dialog-remember {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 14px;
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
 }
 
 /* 交给另一个 Agent */

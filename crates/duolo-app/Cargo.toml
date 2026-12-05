@@ -33,12 +33,16 @@ duolo-plugin-host.workspace = true
 duolo-builtins.workspace = true
 duolo-voice.workspace = true
 which.workspace = true
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-single-instance = "2"
 tauri-plugin-updater = "2"
 tauri-plugin-window-state = "=2.4.1"
 sys-locale.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+dbus = "0.9"
+libloading = "0.7"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 core-foundation = "0.10"
@@ -63,7 +67,7 @@ objc2-user-notifications = { version = "0.3", default-features = false, features
 
 # Windows / Linux 上按住说话用全局快捷键（macOS 监听 Fn 键，见 fnkey.rs）。
 [target.'cfg(windows)'.dependencies]
-windows-sys = { workspace = true, features = ["Win32_System_Console"] }
+windows-sys = { workspace = true, features = ["Win32_System_Console", "Win32_System_Power"] }
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 tauri-plugin-global-shortcut = "=2.4.1"

@@ -74,7 +74,9 @@ xterm.js 画面 ◀─ Channel（原始字节）◀─ Session::attach ◀─┤
 - Agent 的原始输出原样交给 xterm.js 渲染；`attach` 先重放已有输出再实时推送，两者在同一把锁内完成，不丢不重。
 - 每个 Agent 在界面里有一个常驻的 xterm 实例，切换任务只是挂到另一个位置，历史和光标都保留。
 - 每次启动进程都有新的会话编号（`AgentView.session`），界面看到编号变化就重新订阅。
-- 关闭窗口只隐藏，Agent 继续运行；`⌘Q` 才结束所有进程。
+- 关闭窗口只隐藏，Agent 继续运行。退出时（`⌘Q`、Windows / Linux 上关窗口）可以选在后台继续运行：窗口和 Dock 图标收起，
+  菜单栏 / 托盘里留一个图标（`duolo-app/src/background.rs`），进程、Agent、手机连接都照常；选"停止全部并退出"才结束所有进程。
+  见 [design/background-service.md](design/background-service.md)。
 - 从 Dock 启动的应用拿不到 shell 的 PATH，启动时从登录 shell 读取（`shell_env.rs`）。
 
 终端界面：
@@ -183,7 +185,8 @@ xterm.js 画面 ◀─ Channel（原始字节）◀─ Session::attach ◀─┤
   和 Dock / 任务栏图标上等你处理的任务数。什么时候发由 `duolo-engine/src/notify.rs` 判断（纯规则，有单元测试），
   `duolo-app/src/alerts.rs` 每次生成快照后调用；
 - `duolo-app/src/fnkey.rs`：按住说话。macOS 监听 Fn 键（CGEventTap），Windows / Linux 用全局快捷键 Ctrl+Shift+Space；
-- `duolo-app/src/main.rs`：原生菜单只在 macOS 上用；关窗口在 macOS 上是隐藏，在 Windows / Linux 上是退出；
+- `duolo-app/src/main.rs`：原生菜单只在 macOS 上用；关窗口在 macOS 上是隐藏，在 Windows / Linux 上按"退出"处理（可以选在后台继续运行）；
+  登录时启动、防止睡眠在 `platform.rs`（`set_launch_at_login`、`KeepAwake`）；
 - `duolo-core/src/process.rs`：按 PATH / PATHEXT 找可执行文件（Windows 上 npm 装的 `claude` 是 `claude.cmd`）、家目录；
 - `app/src/lib/platform.ts`：快捷键。统一按 macOS 写法定义，Windows / Linux 上 ⌘ 换成 Ctrl，⌘ 加字母再加 Shift，
   文案里的快捷键也自动换算（Rust 侧见 `duolo_core::i18n::pc_keys`）；
@@ -204,7 +207,7 @@ xterm.js 画面 ◀─ Channel（原始字节）◀─ Session::attach ◀─┤
 
 - **存在 `state.json`**：`State.automations`，每个记最近 20 次执行（时间、手动还是按时、结果：建了哪个任务 / 跳过的原因 / 失败的错误码）。
   时间表是 5 段 cron，按电脑的时区，用 `croner` 计算。任务上的 `automation` 记着是哪个定时任务建的。
-- **只有桌面应用执行**：Agent 进程属于启动它的进程。桌面应用每 30 秒调一次 `automation::run_due`；终端界面和命令行只改设置，
+- **只有桌面应用执行**（包括在后台运行时）：Agent 进程属于启动它的进程。桌面应用每 30 秒调一次 `automation::run_due`；终端界面和命令行只改设置，
   命令行的"立即运行"记成 `run_requested`，桌面应用下一次检查时执行。
 - **领取在锁里，建任务在锁外**：`run_due` 先在 `Engine::update` 里把到点的记成"正在建任务"、把下一次往后推，同一次只会被领一次；
   再用 `ops::create_task` 建任务、启动 Agent（或者发进已有任务），最后把结果写回。建任务时应用退出了，10 分钟后记为中断。

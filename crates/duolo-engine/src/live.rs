@@ -1407,6 +1407,94 @@ mod tests {
         engine.shutdown();
     }
 
+    /// Restarting to update: the agent that was working resumes its session afterwards, told to carry on; only once.
+    #[test]
+    fn a_working_agent_resumes_after_a_restart() {
+        let (dir, mut engine, project) = engine("echo \"args:$*\"; while true; do echo working; sleep 0.2; done");
+        let task = engine.create_task(&project, "Export orders").unwrap();
+        let key = engine.writer_key(task).unwrap();
+        engine.start_agent(key).unwrap();
+        wait_screen(&mut engine, key, "working");
+        assert_eq!(engine.prepare_restart().unwrap(), 1);
+        let spec = engine.state().task(task).unwrap().agents[0].clone();
+        assert!(spec.resume_on_start);
+        assert!(spec.resume_note.is_some_and(|note| note.contains("Duolo restarted")), "it was working");
+        let paths = engine.paths().clone();
+        engine.shutdown();
+        drop(engine);
+
+        let mut again = Engine::open(paths).unwrap();
+        again.set_agent_home(dir.path().join("user-home"));
+        assert_eq!(again.resume_after_restart(), [key]);
+        let id = spec.session.expect("Duolo chose the session id");
+        wait_screen(&mut again, key, &format!("args:--resume {id}"));
+        assert!(!again.state().task(task).unwrap().agents[0].resume_on_start);
+        assert!(again.resume_after_restart().is_empty(), "only once");
+        again.shutdown();
+    }
+
+    #[test]
+    fn cancelling_an_install_preserves_live_sessions_and_prior_handoff_notes() {
+        let (_dir, mut engine, project) = engine("while true; do echo working; sleep 0.2; done");
+        let task = engine.create_task(&project, "Export orders").unwrap();
+        let key = engine.writer_key(task).unwrap();
+        engine.start_agent(key).unwrap();
+        wait_screen(&mut engine, key, "working");
+        for note in [None, Some("Existing handoff".to_string())] {
+            engine
+                .update(|state| {
+                    state.task_mut(task).unwrap().agents[0].resume_note.clone_from(&note);
+                    Ok(())
+                })
+                .unwrap();
+            let marks = engine.stage_restart(Default::default()).unwrap();
+            assert!(engine.state().task(task).unwrap().agents[0].resume_on_start);
+            marks.cancel(&mut engine).unwrap();
+            let agent = &engine.state().task(task).unwrap().agents[0];
+            assert!(!agent.resume_on_start);
+            assert_eq!(agent.resume_note, note);
+            assert!(engine.is_running(key));
+        }
+        engine.shutdown();
+    }
+
+    #[test]
+    fn installer_handoff_resumes_the_sessions_still_owned_at_exit() {
+        let (_dir, mut engine, project) = engine("echo ready; cat");
+        let first = engine.create_task(&project, "First").unwrap();
+        let second = engine.create_task(&project, "Second").unwrap();
+        let a = engine.writer_key(first).unwrap();
+        let b = engine.writer_key(second).unwrap();
+        engine.start_agent(a).unwrap();
+        let marks = engine.stage_restart(Default::default()).unwrap();
+        engine.stop_agent(a);
+        engine.start_agent(b).unwrap();
+        engine.stage_restart(marks).unwrap();
+        engine.shutdown();
+        assert_eq!(engine.resume_after_restart(), [b]);
+        assert!(!engine.is_running(a));
+        engine.shutdown();
+    }
+
+    /// An agent that is not running is not marked, and an idle one gets no note.
+    #[test]
+    fn only_running_agents_are_marked_for_a_restart() {
+        let (_dir, mut engine, project) = engine("echo ready; cat");
+        let idle = engine.create_task(&project, "Idle").unwrap();
+        let stopped = engine.create_task(&project, "Stopped").unwrap();
+        let idle_key = engine.writer_key(idle).unwrap();
+        engine.start_agent(idle_key).unwrap();
+        wait_screen(&mut engine, idle_key, "ready");
+        // Quiet long enough to count as idle.
+        thread::sleep(Duration::from_millis(1800));
+        assert_eq!(engine.prepare_restart().unwrap(), 1);
+        let state = engine.state();
+        assert!(state.task(idle).unwrap().agents[0].resume_on_start);
+        assert!(state.task(idle).unwrap().agents[0].resume_note.is_none(), "it was not in the middle of a turn");
+        assert!(!state.task(stopped).unwrap().agents[0].resume_on_start);
+        engine.shutdown();
+    }
+
     /// 不认得"指定会话编号"选项的版本：马上出错退出，就不再给它定编号，重新开始。
     #[test]
     fn agent_without_session_ids_is_restarted_without() {

@@ -183,6 +183,9 @@ pub struct AgentSpec {
     /// Only the plugin that created an auxiliary shell may write to it through the plugin API.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shell_owner: Option<String>,
+    /// It was running when Duolo restarted itself (to update): resume its session when Duolo starts again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub resume_on_start: bool,
 }
 
 impl AgentSpec {
@@ -198,6 +201,7 @@ impl AgentSpec {
             resume_note: None,
             surface: Surface::Terminal,
             setup: false,
+            resume_on_start: false,
             shell_owner: None,
         }
     }

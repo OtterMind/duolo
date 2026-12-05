@@ -35,6 +35,28 @@ pub struct Snapshot {
     pub needs_input: usize,
 }
 
+/// Starting at login and staying awake (Settings → General).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackgroundSettingsView {
+    pub launch_at_login: bool,
+    /// Asked once, after the first phone paired, whether to start at login.
+    pub login_asked: bool,
+    pub keep_awake: bool,
+}
+
+/// What quitting does (Settings → General), and what keeps working only while Duolo runs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuitOptionsView {
+    /// `true`: run in the background; `false`: stop everything and quit; `null`: ask.
+    pub remembered: Option<bool>,
+    /// Paired phones: they lose this computer when Duolo quits.
+    pub phones: usize,
+    /// Automations that are on: they only run while Duolo runs.
+    pub automations: usize,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectView {
@@ -1283,6 +1305,8 @@ pub struct AppUpdateView {
     pub version: String,
     /// 更新说明（`latest.json` 的 `notes`）。
     pub notes: Option<String>,
+    /// Downloaded already: restarting takes a moment.
+    pub ready: bool,
 }
 
 /// 任务改了哪些文件（任务页的"改动"面板），见 `duolo_git::Changes`。

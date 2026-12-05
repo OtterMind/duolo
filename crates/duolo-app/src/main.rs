@@ -7,6 +7,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod alerts;
+mod awake;
+mod background;
 mod commands;
 mod fnkey;
 mod phone;
@@ -20,6 +22,7 @@ mod setup;
 mod shell_env;
 mod tools;
 mod updater;
+mod uptime;
 mod view;
 
 use std::collections::BTreeMap;
@@ -39,6 +42,8 @@ use tauri::{AppHandle, Emitter, Manager, RunEvent, WindowEvent};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tauri_plugin_window_state::StateFlags;
 
+/// Started with this argument (at login), Duolo opens in the background, without a window.
+pub(crate) const BACKGROUND_ARG: &str = "--background";
 /// 界面多久没回应退出请求，就当作它坏了。
 const QUIT_REPLY: Duration = Duration::from_secs(3);
 /// 强制退出前最多等 Agent 停多久。
@@ -74,6 +79,11 @@ pub struct AppState {
     /// A plugin draws the terminal view: plugins may open terminals the user can watch.
     /// 系统通知和 Dock 图标上的数字。
     alerts: alerts::Alerts,
+    /// Running without a window, with a tray icon (see `background`).
+    background: background::Background,
+    /// Keeps the computer from idle sleep while agents work (see `awake`), and whether that is on in Settings.
+    awake: platform::KeepAwake,
+    keep_awake: AtomicBool,
     /// 各个账号的额度（左下角），按账号缓存。
     usage: duolo_engine::usage::UsageCache,
     /// 侧边栏的项目按最近动过的排（设置里选的），否则按拖好的顺序。
@@ -95,6 +105,9 @@ impl AppState {
             link: OnceLock::new(),
             plugins: OnceLock::new(),
             alerts: alerts::Alerts::new(alerts::NotifyPrefs::from_settings(&settings)),
+            background: background::Background::default(),
+            awake: platform::KeepAwake::default(),
+            keep_awake: AtomicBool::new(settings.keep_awake()),
             usage: duolo_engine::usage::UsageCache::default(),
             projects_by_recent: AtomicBool::new(settings.projects_by_recent()),
         }
@@ -240,8 +253,17 @@ fn main() {
         });
     let app = builder
         .setup(|app| {
+            // Here, not in `main`: a second launch handed to the running one by the single-instance plugin never
+            // gets this far, and must not look like the running one having crashed.
+            uptime::start(app.state::<AppState>().engine().paths().root().to_path_buf());
             first_launch_size(app);
             themed_background(app);
+            // The window starts hidden (tauri.conf.json): started at login it stays in the background.
+            if std::env::args().any(|arg| arg == BACKGROUND_ARG) {
+                background::enter(app.handle());
+            } else if let Some(window) = app.get_webview_window("main") {
+                let _ = window.show();
+            }
             start_link(app.handle());
             plugins::start(app.handle());
             if let Err(e) = tools::listen(app.handle()) {
@@ -252,6 +274,14 @@ fn main() {
             quota_events::start(app.handle().clone());
             let handle = app.handle().clone();
             platform::init_notifications(move |task| alerts::open_task(&handle, task));
+            // Agents that were running when Duolo restarted to update pick up where they were.
+            let handle = app.handle().clone();
+            thread::spawn(move || {
+                let resumed = handle.state::<AppState>().engine().resume_after_restart();
+                if !resumed.is_empty() {
+                    eprintln!("resumed {} agents after the restart", resumed.len());
+                }
+            });
             spawn_snapshot_loop(app.handle().clone());
             spawn_automation_loop(app.handle().clone());
             spawn_plan_loop(app.handle().clone());
@@ -276,6 +306,15 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::snapshot,
+            commands::quit_options,
+            commands::go_background,
+            commands::set_link_paused,
+            commands::background_settings,
+            commands::set_launch_at_login,
+            commands::set_login_asked,
+            commands::set_keep_awake,
+            commands::offline_summary,
+            commands::set_quit_to_background,
             commands::startup_notices,
             commands::environment,
             commands::take_open_request,
@@ -435,6 +474,7 @@ fn main() {
         RunEvent::Reopen { .. } => show_main_window(app),
         RunEvent::Exit => {
             let state = app.state::<AppState>();
+            uptime::stopped(state.engine().paths().root(), uptime::Kind::Quit);
             if let Some(plugins) = state.plugins.get() {
                 plugins.shutdown();
             }
@@ -543,11 +583,47 @@ fn force_quit(app: AppHandle) {
 }
 
 pub(crate) fn show_main_window(app: &AppHandle) {
+    background::leave(app);
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
         let _ = window.unminimize();
         let _ = window.set_focus();
     }
+    // The UI offers an update that is ready each time it comes back (see `updater`).
+    let _ = app.emit("window-shown", ());
+}
+
+/// Stops every agent and quits, once the user chose to (the quit dialog, or "Quit Duolo" in the tray). A new
+/// version already downloaded is installed on the way out, so the next start is the new one.
+pub(crate) fn quit_now(app: &AppHandle) {
+    let app = app.clone();
+    // Waits for the agents' processes to go, off the UI thread.
+    thread::spawn(move || {
+        updater::install_on_quit(&app);
+        app.exit(0);
+    });
+}
+
+/// "Quit Duolo" in the tray: there is no window to ask in, so running agents are confirmed in a system dialog.
+pub(crate) fn quit_from_tray(app: &AppHandle) {
+    let live = app.state::<AppState>().engine().summary();
+    let count = live.running + live.needs_input;
+    if count == 0 {
+        return quit_now(app);
+    }
+    let buttons =
+        MessageDialogButtons::OkCancelCustom(duolo_core::t("confirm.quitAction"), duolo_core::t("common.cancel"));
+    let handle = app.clone();
+    app.dialog()
+        .message(duolo_core::tf("confirm.quitBody", &[("count", &count)]))
+        .title(duolo_core::t("confirm.quitTitle"))
+        .buttons(buttons)
+        .kind(MessageDialogKind::Warning)
+        .show(move |yes| {
+            if yes {
+                quit_now(&handle);
+            }
+        });
 }
 
 /// 连上服务器，等手机来配对、收发（见 `duolo_link`）。没配置服务器时什么也不做。
@@ -608,6 +684,9 @@ fn spawn_snapshot_loop(app: AppHandle) {
                 eprintln!("snapshot: held the engine for {:?}", held.elapsed());
             }
             state.alerts.show(&app, &snapshot, &due);
+            background::refresh(&app, snapshot.running, snapshot.needs_input);
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
+            state.awake.set(awake::wanted(state.keep_awake.load(Ordering::Relaxed), &snapshot, now));
             if let Some((link, _)) = link {
                 link.notify(pushes);
             }

@@ -224,6 +224,7 @@ pub fn execute_from(engine: &Mutex<Engine>, origin: Option<&str>, command: Comma
                 .and_then(|key| lock(engine).start_agent(key))
                 .map(|()| None)
         }
+        Command::ResumeSession { task } => lock(engine).resume_earlier_session(task).map(|_| None),
         Command::SetReviewer { task, agent } => lock(engine).set_reviewer(task, AgentKind(agent)).map(|()| None),
         Command::CloseTask { task } => close_task(engine, task).map(|_| None),
         Command::OpenBot => lock(engine).open_bot().map(Some),

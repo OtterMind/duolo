@@ -159,6 +159,9 @@ class Timeline(events: List<TaskEvent> = emptyList()) {
             val issues: Int,
             val summary: String,
         ) : Item
+
+        /** 换账号时上下文太大，开了新会话接着做。[current]：之后没再换过写代码的 Agent，还能改为接回原会话。 */
+        data class Fresh(override val seq: Long, val tokens: Long, val window: Long, val current: Boolean) : Item
     }
 
     /** 一组里读了、改了几个文件（同一个文件只算一次），运行了几次，其他几次。 */
@@ -203,6 +206,8 @@ class Timeline(events: List<TaskEvent> = emptyList()) {
             if (run.isNotEmpty()) list += Item.Steps(run.toList())
             run.clear()
         }
+        // 又换了写代码的 Agent：之前开的新会话不再能改为接回原会话。
+        fun settleFresh() = list.replaceAll { if (it is Item.Fresh) it.copy(current = false) else it }
         for (event in events) {
             when (val kind = event.kind) {
                 is TaskEvent.Kind.Message -> {
@@ -223,6 +228,13 @@ class Timeline(events: List<TaskEvent> = emptyList()) {
                     at[event.seq] = event.at
                 }
                 is TaskEvent.Kind.Diff -> diff = kind.stat
+                TaskEvent.Kind.WriterChanged -> settleFresh()
+                is TaskEvent.Kind.FreshSession -> {
+                    endRun()
+                    settleFresh()
+                    list += Item.Fresh(event.seq, kind.tokens, kind.window, current = true)
+                    at[event.seq] = event.at
+                }
                 TaskEvent.Kind.TaskClosed -> closed = true
                 TaskEvent.Kind.ConversationStarted -> {
                     endRun()

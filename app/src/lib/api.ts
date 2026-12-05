@@ -109,6 +109,15 @@ export interface Task {
   last: string;
   /** 在等你选的提示（状态是等你时才有）：在和 bot 的对话里直接回答。 */
   waiting: Waiting | null;
+  /** 额度用完换账号时上下文太大，现在写代码的是新开的会话：顶部提示一句，可以改为接回原会话。 */
+  freshSession: FreshSession | null;
+}
+
+/** 换账号时开的新会话：事件编号（关掉提示时按它记住）、原来会话的上下文和模型窗口（token）。 */
+export interface FreshSession {
+  seq: number;
+  tokens: number;
+  window: number;
 }
 
 /** 写代码的 Agent 在等你选：提示的事件编号（回答时带上）、问题、说明和选项。 */
@@ -1094,6 +1103,8 @@ export const api = {
   /** 换写代码的 Agent，返回接手的 Agent 的编号。 */
   switchWriter: (task: number, kind: string, request?: string) =>
     invoke<number>("switch_writer", { task, kind, request }),
+  /** 换账号时开了新会话后，改为接回原来的会话；返回接回的 Agent 的编号。 */
+  resumeEarlierSession: (task: number) => invoke<number>("resume_earlier_session", { task }),
   /** 在任务里开一个终端（用户自己的 shell，在任务的工作目录里）。返回它的编号。 */
   openShell: (task: number) => invoke<number>("open_shell", { task }),
   /** A shell in the task with the agent's start command typed, not run; returns the shell. */
@@ -1233,6 +1244,9 @@ export const api = {
   accountUsage: (task: number, force = false) => invoke<AccountUsage | null>("account_usage", { task, force }),
   agentUsage: (agent: string, force = false) => invoke<AccountUsage[]>("agent_usage", { agent, force }),
   setAutoSwitchAccount: (on: boolean) => invoke<void>("set_auto_switch_account", { on }),
+  /** 换账号时上下文太大就开新会话接着做（默认开着）。 */
+  freshSessionOnSwitch: () => invoke<boolean>("fresh_session_on_switch"),
+  setFreshSessionOnSwitch: (on: boolean) => invoke<void>("set_fresh_session_on_switch", { on }),
   setupWrite: (data: string) => invoke<void>("setup_write", { data }),
   setupResize: (rows: number, cols: number) => invoke<void>("setup_resize", { rows, cols }),
   setupStop: () => invoke<void>("setup_stop"),

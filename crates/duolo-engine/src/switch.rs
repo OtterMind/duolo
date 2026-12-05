@@ -7,12 +7,16 @@
 //! 换回一天之内换下来的同一种 Agent 时，接回它原来的那次会话（它记得自己做过的事），
 //! 恢复后先告诉它这期间的对话和改动；接不回来（会话没了）就带着交接说明重新开始。
 //!
+//! 额度用完换账号时上下文太大，也在这里开新会话（[`Engine::fresh_session`]）：同一种 Agent 带着交接说明接着做，
+//! 原来的会话换下来，用户可以改为接回它（[`Engine::resume_earlier_session`]），见 docs/agents.md「额度用完换账号」。
+//!
 //! 也可以分出一个新任务（[`Engine::fork_task`]）：照着原任务现在的代码新建分支和 worktree，
 //! 另一个 Agent 带着同样的交接说明在里面接着做，原来的任务不停，两边并行。
 
 use std::path::PathBuf;
 
 use anyhow::Result;
+use duolo_agent::Context;
 use duolo_core::text::{derive_title, now_secs, slug, truncate_chars};
 use duolo_core::{
     AgentKey, AgentKind, AgentRole, AgentSpec, Departure, EventKind, Speaker, Task, TaskEvent, TaskId, UserError,
@@ -91,9 +95,7 @@ impl Engine {
         let surface = self.surface_for(&kind, current.surface);
         let departure = Departure { at: now_secs(), seq: self.live.log.last_seq(id), commit: snapshot };
 
-        let new_id = self.update(|state| {
-            let t = state.task_mut(id).ok_or(UserError::TaskNotFound)?;
-            let at = t.agents.iter().position(|a| a.id == old.agent).ok_or(UserError::AgentNotRunning)?;
+        let new_id = self.replace_writer(id, old.agent, departure, |t| {
             let next = match revived.and_then(|r| t.retired.iter().position(|a| a.id == r)) {
                 // 接回原来的会话；接不回来时带着交接说明重新开始。
                 Some(i) => AgentSpec { prompt: handoff, left: None, resume_note: note, ..t.retired.remove(i) },
@@ -101,18 +103,82 @@ impl Engine {
                     AgentSpec { prompt: handoff, ..AgentSpec::new(t.next_agent_id(), kind.clone(), AgentRole::Writer) }
                 }
             };
-            let next = AgentSpec { surface, ..next };
-            let mut leaving = std::mem::replace(&mut t.agents[at], next);
-            leaving.left = Some(departure);
-            leaving.resume_note = None;
-            t.retired.push(leaving);
-            Ok(t.agents[at].id)
+            Ok(AgentSpec { surface, ..next })
         })?;
         let key = AgentKey { task: id, agent: new_id };
         self.record(id, EventKind::WriterChanged { from: old.agent, to: new_id, kind: kind.0 });
         if was_running {
             self.start_agent(key)?;
         }
+        Ok(key)
+    }
+
+    /// 把写代码的 Agent `old` 换成 `next` 给的（可以从 `retired` 里取），`old` 记进 `retired`。返回接手的 Agent。
+    fn replace_writer(
+        &mut self,
+        id: TaskId,
+        old: u32,
+        departure: Departure,
+        next: impl FnOnce(&mut Task) -> Result<AgentSpec>,
+    ) -> Result<u32> {
+        self.update(|state| {
+            let t = state.task_mut(id).ok_or(UserError::TaskNotFound)?;
+            let next = next(t)?;
+            let at = t.agents.iter().position(|a| a.id == old).ok_or(UserError::AgentNotRunning)?;
+            let mut leaving = std::mem::replace(&mut t.agents[at], next);
+            leaving.left = Some(departure);
+            leaving.resume_note = None;
+            t.retired.push(leaving);
+            Ok(t.agents[at].id)
+        })
+    }
+
+    /// 额度用完换了账号、原来的会话上下文太大（`context`）时：不接回它，同一种 Agent 带着交接说明开新会话接着做，
+    /// 用现在选的账号马上启动。原来的会话换下来，之后可以接回（[`Engine::resume_earlier_session`]）。
+    /// 换上以后就返回 Ok，启动失败也一样。
+    /// 不记代码的样子（git 不拿着锁做），接回时让它自己看 git。
+    pub(crate) fn fresh_session(&mut self, key: AgentKey, context: Context) -> Result<AgentKey> {
+        let task = self.state.task(key.task).ok_or(UserError::TaskNotFound)?;
+        let current = task.agent(key.agent).ok_or(UserError::AgentNotRunning)?;
+        let handoff = self.handoff_with(task, FRESH_INTRO);
+        let (kind, surface) = (current.kind.clone(), current.surface);
+        let departure = Departure { at: now_secs(), seq: self.live.log.last_seq(key.task), commit: None };
+        let new_id = self.replace_writer(key.task, key.agent, departure, |t| {
+            Ok(AgentSpec { prompt: handoff, surface, ..AgentSpec::new(t.next_agent_id(), kind, AgentRole::Writer) })
+        })?;
+        let window = context.window.unwrap_or_default();
+        self.record(key.task, EventKind::FreshSession { from: key.agent, to: new_id, tokens: context.tokens, window });
+        let next = AgentKey { task: key.task, agent: new_id };
+        // 已经换上了：启动不了时任务里显示重新启动，不再退回去接原会话。
+        if let Err(err) = self.start_agent(next) {
+            eprintln!("cannot start the fresh session: {err:#}");
+        }
+        Ok(next)
+    }
+
+    /// 换账号时开了新会话后，改为接回原来的会话：停下新会话，原来的用现在选的账号接回来，
+    /// 先告诉它这期间的对话、让它看 git。之后又换过写代码的 Agent、原来的会话接不回来时报
+    /// [`UserError::EarlierSessionGone`]。返回接回的 Agent。
+    pub fn resume_earlier_session(&mut self, id: TaskId) -> Result<AgentKey> {
+        self.check_open(id)?;
+        let current = self.writer_key(id)?;
+        let fresh = self.digest(id).fresh.filter(|f| f.to == current.agent).ok_or(UserError::EarlierSessionGone)?;
+        let task = self.state.task(id).ok_or(UserError::TaskNotFound)?;
+        let earlier = task.retired.iter().find(|a| a.id == fresh.from).ok_or(UserError::EarlierSessionGone)?;
+        if !self.can_revive(earlier) {
+            return Err(UserError::EarlierSessionGone.into());
+        }
+        let note = earlier.left.as_ref().map(|left| self.welcome_back(task, left));
+        let kind = earlier.kind.clone();
+        let departure = Departure { at: now_secs(), seq: self.live.log.last_seq(id), commit: None };
+        let from = fresh.from;
+        let back = self.replace_writer(id, current.agent, departure, |t| {
+            let i = t.retired.iter().position(|a| a.id == from).ok_or(UserError::EarlierSessionGone)?;
+            Ok(AgentSpec { left: None, resume_note: note, ..t.retired.remove(i) })
+        })?;
+        self.record(id, EventKind::WriterChanged { from: current.agent, to: back, kind: kind.0 });
+        let key = AgentKey { task: id, agent: back };
+        self.start_agent(key)?;
         Ok(key)
     }
 
@@ -130,10 +196,15 @@ impl Engine {
 
     /// 可以接回原来会话的、换下来的同一种 Agent：最近一次换下来的，一天以内，记得会话编号，插件能按编号恢复。
     fn revivable<'a>(&self, task: &'a Task, kind: &AgentKind) -> Option<&'a AgentSpec> {
-        let plugin = self.agents().get(kind).ok()?;
         let last = task.retired.iter().rev().find(|a| a.kind == *kind && a.role == AgentRole::Writer)?;
-        let recent = last.left.as_ref().is_some_and(|l| now_secs().saturating_sub(l.at) <= REVIVE_WITHIN_SECS);
-        (recent && last.session.is_some() && last.launched && plugin.resumes_session()).then_some(last)
+        self.can_revive(last).then_some(last)
+    }
+
+    /// 换下来的 Agent 能接回原来的会话：一天以内换下来的，记得会话编号，插件能按编号恢复。
+    fn can_revive(&self, agent: &AgentSpec) -> bool {
+        let Ok(plugin) = self.agents().get(&agent.kind) else { return false };
+        let recent = agent.left.as_ref().is_some_and(|l| now_secs().saturating_sub(l.at) <= REVIVE_WITHIN_SECS);
+        recent && agent.session.is_some() && agent.launched && plugin.resumes_session()
     }
 
     /// 分出新任务：照着任务 `id` 现在的代码（包括没提交的改动）新建分支和 worktree，让 `kind` 带着交接说明和
@@ -222,13 +293,22 @@ impl Engine {
 
     /// 给接手的 Agent 的交接说明。任务还是空白的（没有需求、也没说过话）时为 None：直接开始。
     fn handoff(&self, task: &Task, from: &AgentSpec) -> Option<String> {
+        let intro = format!(
+            "You are taking over a coding task from another agent ({}). Its work so far is in this git worktree.",
+            self.name_of(task, from.id)
+        );
+        self.handoff_with(task, &intro)
+    }
+
+    /// 交接说明，开头是 `intro`。
+    fn handoff_with(&self, task: &Task, intro: &str) -> Option<String> {
         let events = self.events_since(task.id, 0).unwrap_or_default();
         let lines = self.conversation(task, events);
         if task.prompt.trim().is_empty() && lines.is_empty() {
             return None;
         }
         let commit = self.fork_of(task);
-        Some(handoff_text(&self.name_of(task, from.id), task, &lines, &commit))
+        Some(handoff_text(intro, task, &lines, &commit))
     }
 
     /// 换回来时先告诉它的：它离开之后的对话和改动。
@@ -267,10 +347,8 @@ impl Engine {
 }
 
 /// 交接说明。给 Agent 看的，用英文；用户的话原样带上，Agent 会照着用户的语言回答。
-fn handoff_text(from: &str, task: &Task, conversation: &[String], commit: &str) -> String {
-    let mut text = format!(
-        "You are taking over a coding task from another agent ({from}). Its work so far is in this git worktree.\n"
-    );
+fn handoff_text(intro: &str, task: &Task, conversation: &[String], commit: &str) -> String {
+    let mut text = format!("{intro}\n");
     if !task.prompt.trim().is_empty() {
         text.push_str(&format!("\nThe task:\n{}\n", task.prompt.trim()));
     }
@@ -287,6 +365,10 @@ summarize the current state briefly and ask the user what to do next.",
     ));
     text
 }
+
+/// 换账号时开的新会话，交接说明的开头。
+const FRESH_INTRO: &str = "You are continuing a coding task in a new session. An earlier session worked on it in this \
+git worktree; its conversation got too long to carry over, so you only get this summary.";
 
 /// 分出的任务里，交接说明后面再说一句：这是一份副本，原来的 Agent 还在原任务里做。
 const FORK_NOTE: &str = "This worktree is a separate copy on its own branch, made for you. The other agent keeps \

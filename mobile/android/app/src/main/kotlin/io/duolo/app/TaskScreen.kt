@@ -12,6 +12,7 @@ import io.duolo.app.core.TaskOverview
 import io.duolo.app.core.TaskRow
 import io.duolo.app.core.Timeline
 import io.duolo.app.core.reviewBody
+import android.icu.text.CompactDecimalFormat
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -98,6 +99,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.material3.Text
 import androidx.compose.runtime.mutableIntStateOf
+import kotlin.math.roundToInt
 
 /** Duolo Bot's chat as the home screen ([HomeScreen]): the menu, opening a task and the task list. */
 class BotHome(val menu: () -> Unit, val open: (Long) -> Unit, val tasks: () -> Unit)
@@ -389,6 +391,7 @@ private fun Conversation(
                 is Timeline.Item.Agent -> Markdown(if (bot) BotAsk.shown(item.text) else item.text)
                 is Timeline.Item.Steps -> StepsLine(item.steps, showSteps)
                 is Timeline.Item.Review -> if (item.seq != expanded) ReviewLine(item)
+                is Timeline.Item.Fresh -> FreshSessionLine(item, resume = if (item.current) ({ model.submit(Command.ResumeSession(row.id)) }) else null)
             }
         }
         if (review != null) item("review") { ReviewSection(row, review) }
@@ -433,6 +436,25 @@ private fun ReviewSection(row: TaskRow, output: String) {
         BigButton(t("review.sendToWriter", "agent" to row.task.writer.name), enabled = model.pending(row.id).isEmpty()) {
             val text = t("review.handoff", "agent" to row.task.reviewer.name) + "\n\n" + output
             model.submit(Command.SendMessage(row.id, text))
+        }
+    }
+}
+
+/** 换账号时上下文太大、开了新会话接着做：说一句，还能接回原会话时（[resume] 不为 null）下面是按钮。和电脑任务顶部的提示同一份文案。 */
+@Composable
+private fun FreshSessionLine(item: Timeline.Item.Fresh, resume: (() -> Unit)?) {
+    val t = LocalModel.current.t
+    val percent = if (item.window > 0) (item.tokens * 100.0 / item.window).roundToInt() else 0
+    val tokens = CompactDecimalFormat.getInstance(t.locale, CompactDecimalFormat.CompactStyle.SHORT).format(item.tokens)
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Icon(R.drawable.ic_sync, Modifier.padding(top = 3.dp), size = 14.dp, tint = palette.muted)
+            Label(t("freshSession.notice", "tokens" to tokens, "percent" to percent), size = 14.sp, color = palette.muted)
+        }
+        if (resume != null) {
+            Box(Modifier.clickable(role = Role.Button, onClick = resume).defaultMinSize(minHeight = 44.dp), Alignment.CenterStart) {
+                Label(t("freshSession.resume"), size = 14.sp, color = palette.greenText, weight = FontWeight.Medium)
+            }
         }
     }
 }

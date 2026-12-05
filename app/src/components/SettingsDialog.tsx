@@ -50,7 +50,7 @@ const KEYWORDS: Record<Tab, MessageKey[]> = {
   ],
   appearance: ["appearance.theme", "appearance.sounds", "appearance.volume"],
   agents: ["agentSettings.permission", "agentSettings.args", "agentSettings.env"],
-  accounts: ["account.autoSwitch", "account.add", "usage.title"],
+  accounts: ["account.autoSwitch", "account.freshSession", "account.add", "usage.title"],
   voice: ["settings.voiceOn", "settings.hotkey", "settings.organize", "settings.voiceWords"],
   phone: ["phone.pair", "phone.paired", "phone.localhost"],
   plugins: [],

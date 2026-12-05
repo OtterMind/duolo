@@ -19,9 +19,11 @@ export function AccountSettings({ onError }: { onError(err: unknown): void }) {
   const t = useT();
   const agents = allPlugins().filter((p) => p.accounts);
   const [auto, setAuto] = useState<boolean | null>(null);
+  const [fresh, setFresh] = useState<boolean | null>(null);
 
   useEffect(() => {
     api.autoSwitchAccount().then(setAuto, onError);
+    api.freshSessionOnSwitch().then(setFresh, onError);
   }, [onError]);
 
   if (agents.length === 0) return null;
@@ -44,6 +46,25 @@ export function AccountSettings({ onError }: { onError(err: unknown): void }) {
               }}
             />
           </label>
+          {fresh !== null && (
+            // 只在自动换账号时用得上。
+            <label className="settings-row">
+              <span className="grow">
+                {t("account.freshSession")}
+                <span className="settings-hint">{t("account.freshSessionHint")}</span>
+              </span>
+              <input
+                type="checkbox"
+                className="switch"
+                checked={fresh}
+                disabled={!auto}
+                onChange={(e) => {
+                  setFresh(e.target.checked);
+                  api.setFreshSessionOnSwitch(e.target.checked).catch(onError);
+                }}
+              />
+            </label>
+          )}
         </div>
       )}
       {agents.map((p) => (

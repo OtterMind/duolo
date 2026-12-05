@@ -3555,6 +3555,18 @@ body.is-dragging-pane * {
   display: flex;
   flex-direction: column;
 }
+/* 换账号时开了新会话：任务顶部的一行提示。 */
+.fresh-session {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px 6px 14px;
+  background: var(--sunken);
+  border-bottom: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 12px;
+}
 .shell-panel {
   min-height: 0;
   display: flex;

@@ -80,10 +80,11 @@ extension JSONValue {
                 #expect(o.theme?.colors(dark: true)["bg"] == 0x1E1E2E && o.theme?.colors(dark: true)["dim"] == nil)
             case .events(let task, let events, let latest):
                 kinds.append("events")
-                #expect(task == 3 && latest == 11 && events.map(\.seq) == Array(1...11))
+                #expect(task == 3 && latest == 13 && events.map(\.seq) == Array(1...13))
                 #expect(!events.contains { $0.kind == .unknown })
                 #expect(events[2].transform?.sent == "Export orders as CSV" && events[2].transform?.plugins == ["acme.csv"])
                 #expect(events[6].kind == .prompt(question: "Proceed?", detail: "pnpm test", options: ["Yes", "No"]))
+                #expect(events[11].kind == .freshSession(tokens: 40002, window: 200_000) && events[12].kind == .writerChanged)
                 // 保存的是原样。
                 #expect(try JSONValue(encoding: events) == c["json"]["events"])
             case .review(let task, let at, let output):
@@ -358,6 +359,11 @@ extension JSONValue {
                     .object([
                         "kind": .string("review"), "seq": .int(seq), "reviewer": .string(reviewer), "ok": .bool(ok),
                         "verdict": .string(verdict), "issues": .int(Int64(issues)), "summary": .string(summary),
+                    ])
+                case .fresh(let seq, let tokens, let window, let current):
+                    .object([
+                        "kind": .string("fresh"), "seq": .int(seq), "tokens": .int(tokens), "window": .int(window),
+                        "current": .bool(current),
                     ])
                 }
             }

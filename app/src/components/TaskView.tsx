@@ -31,6 +31,7 @@ import { PluginTaskPanel } from "./PluginTaskPanel";
 import { PaneDivider } from "./PaneDivider";
 import { TaskToolbar } from "./TaskToolbar";
 import { AgentTerminal } from "./AgentTerminal";
+import { FreshSessionBar } from "./FreshSessionBar";
 
 interface Props {
   task: Task;
@@ -165,6 +166,7 @@ export function TaskView(props: Props) {
       <div className="task-body">
         <div className="task-main">
           <div className="task-top" style={{ flex: `${shellOpen ? 1 - shellHeight : 1} 1 0` }}>
+          <FreshSessionBar task={task} onError={onError} />
           {chat ? (
             <ChatView
               key={`${task.id}:${agent.id}`}

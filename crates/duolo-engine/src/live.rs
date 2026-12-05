@@ -90,6 +90,19 @@ pub struct Digest {
     pub user_at: u64,
     /// 每个 Agent 最后记下的状态和时间（Unix 毫秒）：重新打开 Duolo、还没恢复时照它显示。
     pub statuses: BTreeMap<u32, (String, u64)>,
+    /// 最近一次换账号时开了新会话（[`EventKind::FreshSession`]），之后没再换过写代码的 Agent。
+    pub fresh: Option<FreshSession>,
+}
+
+/// 换账号时开的新会话：事件的编号和时间（Unix 毫秒），换下来的、接手的 Agent，原来会话的上下文和窗口大小。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct FreshSession {
+    pub seq: u64,
+    pub at: u64,
+    pub from: u32,
+    pub to: u32,
+    pub tokens: u64,
+    pub window: u64,
 }
 
 impl Digest {
@@ -115,6 +128,17 @@ impl Digest {
                 self.statuses.insert(*agent, (status.clone(), event.at));
             }
             EventKind::Diff { files, insertions, deletions } => self.diff = Some((*files, *insertions, *deletions)),
+            EventKind::FreshSession { from, to, tokens, window } => {
+                self.fresh = Some(FreshSession {
+                    seq: event.seq,
+                    at: event.at,
+                    from: *from,
+                    to: *to,
+                    tokens: *tokens,
+                    window: *window,
+                });
+            }
+            EventKind::WriterChanged { .. } => self.fresh = None,
             // A new conversation has nothing said in it yet (and no question of the bot's left to answer).
             EventKind::ConversationStarted => {
                 self.last.clear();
@@ -1268,6 +1292,103 @@ mod tests {
         assert_eq!(limits[0].0, claude.0);
         assert_eq!(engine.chosen_account(&claude).dir.as_deref(), Some(second.as_path()));
         engine.close_task(task).unwrap();
+    }
+
+    /// 额度用完时上下文太大：换了账号后不接回原会话，开新会话带着交接说明接着做；之后可以改为接回原会话。
+    #[cfg(unix)]
+    #[test]
+    fn large_context_starts_a_fresh_session_after_switching_accounts() {
+        let (_dir, mut engine, task, key) = large_context_runs_out(true);
+        let events = wait_for(&mut engine, "fresh session", |events| {
+            events.iter().any(|e| matches!(e.kind, EventKind::FreshSession { tokens: 40_002, window: 200_000, .. }))
+        });
+        assert!(!events.is_empty());
+        let second = engine.chosen_account(&duolo_core::AgentKind("claude".into())).dir.unwrap();
+        let fresh = engine.writer_key(task).unwrap();
+        assert_ne!(fresh, key, "换了一个新会话");
+        wait_screen(&mut engine, fresh, &format!("home:{}", second.display()));
+        let started = screen(&engine, fresh);
+        assert!(started.contains("in a new session") && !started.contains("--resume"), "{started}");
+        assert_eq!(engine.digest(task).fresh.map(|f| (f.from, f.to)), Some((key.agent, fresh.agent)));
+
+        let back = engine.resume_earlier_session(task).unwrap();
+        assert_eq!(back, key, "接回原来的会话");
+        wait_screen(&mut engine, back, "--resume zz-1");
+        assert!(screen(&engine, back).contains(&format!("home:{}", second.display())), "用新账号");
+        assert_eq!(engine.digest(task).fresh, None);
+        let err = engine.resume_earlier_session(task).unwrap_err();
+        assert_eq!(err.downcast_ref::<UserError>(), Some(&UserError::EarlierSessionGone));
+        engine.close_task(task).unwrap();
+    }
+
+    /// 关掉「对话很长时开新会话」：上下文再大也接回原会话，和以前一样。设置重新打开后还在。
+    #[cfg(unix)]
+    #[test]
+    fn large_context_resumes_when_fresh_sessions_are_off() {
+        let (dir, mut engine, task, key) = large_context_runs_out(false);
+        let second = dir.path().join("home/accounts/claude/000000000000001");
+        wait_screen(&mut engine, key, &format!("home:{}", second.display()));
+        assert!(screen(&engine, key).contains("--resume zz-1"), "{}", screen(&engine, key));
+        assert_eq!(engine.writer_key(task).unwrap(), key);
+        assert_eq!(engine.digest(task).fresh, None);
+        engine.close_task(task).unwrap();
+        drop(engine);
+        let reopened = Engine::open(Paths::at(dir.path().join("home"))).unwrap();
+        assert!(!reopened.fresh_session_on_switch());
+    }
+
+    /// 有两个账号、原来的会话已经有 4 万 token 上下文（Claude 声明的窗口是 20 万，到了 15%）的任务，
+    /// 启动后马上报额度用完。`fresh` 是「对话很长时开新会话」的设置。
+    #[cfg(unix)]
+    fn large_context_runs_out(fresh: bool) -> (tempfile::TempDir, Engine, TaskId, AgentKey) {
+        let (dir, engine, project) = engine("cat");
+        drop(engine);
+        let hook = dir.path().join("hook.sh");
+        std::fs::write(
+            &hook,
+            "f=\"$DUOLO_HOOK_DIR/$(date +%s)$$-$1.json\"; cat > \"$f.tmp\" && mv \"$f.tmp\" \"$f\"\n",
+        )
+        .unwrap();
+        let second = dir.path().join("home/accounts/claude/000000000000001");
+        std::fs::create_dir_all(&second).unwrap();
+        let script = format!(
+            "echo \"args:$* home:${{CLAUDE_CONFIG_DIR:-none}}\"; \
+             if [ \"$CLAUDE_CONFIG_DIR\" != {second:?} ]; then \
+               printf '%s' '{{\"hook_event_name\":\"SessionStart\",\"session_id\":\"zz-1\"}}' | sh {hook} 1; \
+               printf '%s' '{{\"hook_event_name\":\"StopFailure\",\"error\":\"rate_limit\"}}' | sh {hook} 2; \
+             fi; cat",
+            hook = hook.display(),
+            second = second.display().to_string()
+        );
+        let config = format!(
+            "[agents.claude]\ncommand = \"sh\"\nargs = [\"-c\", {script:?}, \"agent\"]\nsession_id_args = []\n"
+        );
+        std::fs::write(dir.path().join("home/config.toml"), config).unwrap();
+        let mut engine = Engine::open(Paths::at(dir.path().join("home"))).unwrap();
+        engine.set_agent_home(dir.path().join("user-home"));
+        duolo_core::process::remember("sh", &["--version".to_string()], "2.1.300 (Claude Code)");
+        engine.set_hook_program(hook.clone());
+        engine.set_fresh_session_on_switch(fresh);
+
+        let task = engine.create_task(&project, "Export orders").unwrap();
+        let worktree = engine.state().task(task).unwrap().worktree.clone();
+        let sessions = dir.path().join("user-home/.claude/projects").join(
+            worktree
+                .display()
+                .to_string()
+                .chars()
+                .map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '-' })
+                .collect::<String>(),
+        );
+        std::fs::create_dir_all(&sessions).unwrap();
+        std::fs::write(
+            sessions.join("zz-1.jsonl"),
+            "{\"type\":\"assistant\",\"message\":{\"usage\":{\"input_tokens\":2,\"cache_read_input_tokens\":40000}}}\n",
+        )
+        .unwrap();
+        let key = engine.writer_key(task).unwrap();
+        engine.start_agent(key).unwrap();
+        (dir, engine, task, key)
     }
 
     /// 能定会话编号的：启动时就定好、记下，下次按它恢复；重新开始时换一个新的。

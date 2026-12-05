@@ -555,6 +555,7 @@ pub const EVENTS: &[&str] = &[
     "prompt",
     "approval",
     "writer_changed",
+    "fresh_session",
     "reviewer_changed",
     "review_started",
     "review_finished",

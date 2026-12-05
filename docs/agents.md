@@ -49,7 +49,7 @@ share = ["sessions"]       # 新账号的文件夹里链接到默认文件夹的
 import = [                 # 别的软件里登录好的账号文件夹，一段 * 是每个账号一个；直接用，不复制令牌
   { name = "Other", macos = ["~/Library/Application Support/other/toy-accounts/*/home"] },
 ]
-limit_errors = ["rate_limit"]  # 额度用完时它报的错误类型（钩子、聊天协议里的）：自动换下一个账号，接着原来的会话继续
+limit_errors = ["rate_limit"]  # 额度用完时它报的错误类型（钩子、聊天协议里的）：自动换下一个账号接着做，见下面「额度用完换账号」
 usage = "claude"           # Quota source in duolo-agent/src/usage_sources/ (part of Duolo, not a plugin).
                            # A disabled or missing source leaves account management available.
 
@@ -111,6 +111,7 @@ created = "created"
 format = "claude"          # 用哪段代码读，见 crates/duolo-agent/src/transcript/
 home = ".toy"              # 数据目录，相对家目录
 home_env = "TOY_HOME"      # 设置了这个环境变量时用它
+context_window = 200000    # 模型的上下文窗口（token），会话记录里没写窗口时用；换账号时按它判断上下文大不大
 
 [hooks]                    # 钩子：每次启动交给它一份设置文件，事件由 Duolo 自己的程序（`__hook`）收
 format = "claude"          # 用哪段代码拼设置、读事件，见 crates/duolo-agent/src/hooks.rs
@@ -147,6 +148,34 @@ env = { TOY_NO_UPDATE = "1" }
 
 只有 `schema`、`id`、`name`、`command` 必填。写了不认识的字段会报错，免得拼错了没发现。
 图标是单色 SVG（16×16），当作遮罩用，颜色取 `icon_color`；没有图标时显示首字母。
+
+## 额度用完换账号
+
+Agent 报告额度用完（`[account].limit_errors`），设置里又开着自动换账号时，Duolo 把选的账号换成下一个（跳过一小时内用完过的），
+停下 Agent，用新账号再启动（`crates/duolo-engine/src/accounts.rs`）。之后怎么接着做，看这次会话的上下文有多大：
+
+- **不到模型窗口的 15%**：接回原来的会话，发一句"继续"。
+- **到了 15%**：不接回。原因是提示词缓存按账号存，旧账号的缓存新账号用不上，新账号的第一条消息要把整段上下文重新读一遍，
+  之后每一轮也都带着它，很快就用掉新账号 5 小时额度的一大块。所以改为开一个新会话：同一种 Agent，同一个 worktree 和分支，
+  拿到和换 Agent 时一样的交接说明（需求、最近的对话、让它先看 git 里改了什么），一般只有几千 token。原来的会话记进 `retired`，还能接回来。
+  只对写代码的 Agent 这样做，审阅者照旧接回。
+- **读不出上下文大小**（会话记录的格式不支持，或者还没回复过）时接回原会话，和以前一样。
+- 设置 → AI 账号里的「对话很长时开新会话」（`settings.json` 的 `fresh_session_on_switch`，默认开着）关掉后，总是接回原会话。
+
+上下文大小取自 Agent 自己写的会话记录里最近一次的用量（`transcript::Format::context`），只读会话文件末尾的 1 MB：
+Claude 是一条回复的 `usage`（输入、写缓存、读缓存、输出四项加起来），Codex 是 `token_count` 事件的 `last_token_usage`，
+窗口大小 `model_context_window` 也在里面。记录里没有窗口大小时用 `[transcript].context_window`。
+Claude 的 1M 窗口模型从记录里认不出来，按声明的 20 万算，最多是早一点开新会话。
+
+开了新会话时记一条 `fresh_session { from, to, tokens, window }` 事件：
+
+- **电脑**：任务顶部（终端、聊天模式都有）显示一行提示："上下文已有约 11 万 token（窗口的 54%），为了省新账号的额度，
+  换账号后开了新会话接着做"，后面是「接回原会话」和关闭按钮。关掉只在这台电脑上记住。
+- **手机**：对话里在这个位置显示同样的一条和「接回原会话」（`contract/behavior.json` 的 `timeline` 里有样例）。
+- **接回原会话**（`Engine::resume_earlier_session`，手机发 `resume_session { task }`）：停下新会话，用现在的账号接回原来那次会话，
+  先告诉它这期间的对话，并让它看 git 里改了什么（和换回原来的 Agent 一样），记一条 `writer_changed`。
+  事件后面有了 `writer_changed` 或新的 `fresh_session`，按钮就不再显示。原来的会话超过一天、或者找不到会话编号时接不回来，
+  报 `earlierSessionGone`。
 
 ## 加一个内置插件
 

@@ -13,6 +13,8 @@ public enum Command: Codable, Hashable, Sendable {
     case interrupt(task: Int64)
     case startReview(task: Int64)
     case closeTask(task: Int64)
+    /// 换账号时开了新会话（`fresh_session`）后，改为接回原来的会话。
+    case resumeSession(task: Int64)
     /// 打开调度：电脑上还没有 bot 时新建，结果里带 bot 的任务。
     case openBot
     /// Start Duolo Bot over in a new conversation.
@@ -40,7 +42,7 @@ public enum Command: Codable, Hashable, Sendable {
         switch self {
         case .createTask, .openBot, .newBotConversation, .approvePlan, .discardPlan, .cancelWake, .setAutomationEnabled, .runAutomation: nil
         case .sendMessage(let task, _), .answer(let task, _, _), .pressKeys(let task, _, _), .interrupt(let task), .startReview(let task),
-            .closeTask(let task), .decideFinding(let task, _, _):
+            .closeTask(let task), .resumeSession(let task), .decideFinding(let task, _, _):
             task
         }
     }
@@ -67,6 +69,7 @@ public enum Command: Codable, Hashable, Sendable {
         case "interrupt": self = .interrupt(task: try task())
         case "start_review": self = .startReview(task: try task())
         case "close_task": self = .closeTask(task: try task())
+        case "resume_session": self = .resumeSession(task: try task())
         case "open_bot": self = .openBot
         case "new_bot_conversation": self = .newBotConversation
         case "approve_plan":
@@ -119,6 +122,9 @@ public enum Command: Codable, Hashable, Sendable {
             try c.encode(task, forKey: .task)
         case .closeTask(let task):
             try c.encode("close_task", forKey: .type)
+            try c.encode(task, forKey: .task)
+        case .resumeSession(let task):
+            try c.encode("resume_session", forKey: .type)
             try c.encode(task, forKey: .task)
         case .openBot:
             try c.encode("open_bot", forKey: .type)

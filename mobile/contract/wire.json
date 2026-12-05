@@ -44,6 +44,7 @@
     { "name": "interrupt", "json": { "v": 1, "type": "command", "id": "c-4", "at": 1795370000000, "command": { "type": "interrupt", "task": 3 } } },
     { "name": "start review", "json": { "v": 1, "type": "command", "id": "c-5", "at": 1795370000000, "command": { "type": "start_review", "task": 3 } } },
     { "name": "close task", "json": { "v": 1, "type": "command", "id": "c-6", "at": 1795370000000, "command": { "type": "close_task", "task": 3 } } },
+    { "name": "resume session", "json": { "v": 1, "type": "command", "id": "c-16", "at": 1795370000000, "command": { "type": "resume_session", "task": 3 } } },
     { "name": "open bot", "json": {"v": 1, "type": "command", "id": "c-7", "at": 1795370000000, "command": {"type": "open_bot"}} },
     { "name": "new bot conversation", "json": {"v": 1, "type": "command", "id": "c-15", "at": 1795370000000, "command": {"type": "new_bot_conversation"}} },
     { "name": "approve plan", "json": {"v": 1, "type": "command", "id": "c-8", "at": 1795370000000, "command": {"type": "approve_plan", "plan": 2}} },
@@ -147,9 +148,11 @@
           { "task": 3, "seq": 8, "at": 8, "type": "review_started", "reviewer": "codex" },
           { "task": 3, "seq": 9, "at": 9, "type": "review_finished", "ok": true, "verdict": "issues", "issues": 2, "summary": "two problems" },
           { "task": 3, "seq": 10, "at": 10, "type": "diff", "files": 3, "insertions": 96, "deletions": 4 },
-          { "task": 3, "seq": 11, "at": 11, "type": "task_closed" }
+          { "task": 3, "seq": 11, "at": 11, "type": "task_closed" },
+          { "task": 3, "seq": 12, "at": 12, "type": "fresh_session", "from": 0, "to": 1, "tokens": 40002, "window": 200000 },
+          { "task": 3, "seq": 13, "at": 13, "type": "writer_changed", "from": 1, "to": 0, "kind": "claude" }
         ],
-        "latest": 11
+        "latest": 13
       }
     },
     { "name": "review", "json": { "v": 1, "type": "review", "task": 4, "finishedAt": 1795361000000, "output": "[ISSUES 2] Two problems\n\n- CI uses Node 18\n- Old esbuild" } },

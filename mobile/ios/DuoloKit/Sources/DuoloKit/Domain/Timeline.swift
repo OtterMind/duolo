@@ -17,10 +17,12 @@ public struct Timeline: Hashable, Sendable {
         /// 两句话之间的工具调用合成一组。
         case steps([Step])
         case review(seq: Int64, reviewer: String, ok: Bool, verdict: String, issues: Int, summary: String)
+        /// 换账号时上下文太大，开了新会话接着做。`current`：之后没再换过写代码的 Agent，还能改为接回原会话。
+        case fresh(seq: Int64, tokens: Int64, window: Int64, current: Bool)
 
         public var id: Int64 {
             switch self {
-            case .user(let seq, _), .agent(let seq, _), .review(let seq, _, _, _, _, _): seq
+            case .user(let seq, _), .agent(let seq, _), .review(let seq, _, _, _, _, _), .fresh(let seq, _, _, _): seq
             case .steps(let steps): steps.first?.seq ?? 0
             }
         }
@@ -71,6 +73,12 @@ public struct Timeline: Hashable, Sendable {
             times[event.seq] = event.at
         case .diff(let stat):
             diff = stat
+        case .writerChanged:
+            settleFresh()
+        case .freshSession(let tokens, let window):
+            settleFresh()
+            items.append(.fresh(seq: event.seq, tokens: tokens, window: window, current: true))
+            times[event.seq] = event.at
         case .taskClosed:
             closed = true
         case .conversationStarted:
@@ -79,6 +87,15 @@ public struct Timeline: Hashable, Sendable {
             activity = nil
         case .taskCreated, .taskRenamed, .status, .prompt, .unknown:
             break
+        }
+    }
+
+    /// 又换了写代码的 Agent：之前开的新会话不再能改为接回原会话。
+    private mutating func settleFresh() {
+        for (i, item) in items.enumerated() {
+            if case .fresh(let seq, let tokens, let window, true) = item {
+                items[i] = .fresh(seq: seq, tokens: tokens, window: window, current: false)
+            }
         }
     }
 

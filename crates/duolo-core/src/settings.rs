@@ -33,6 +33,9 @@ pub struct Settings {
     pub accounts: BTreeMap<String, String>,
     /// 一个账号的额度用完时自动换下一个账号接着做；没有设置过时开着。
     pub auto_switch_account: Option<bool>,
+    /// 自动换账号时，上下文太大就开新会话接着做，不接回原来的会话；没有设置过时开着。
+    #[serde(default)]
+    pub fresh_session_on_switch: Option<bool>,
     /// 任务等你确认、回答问题或出错时发系统通知；没有设置过时开着。
     #[serde(default)]
     pub notify_needs_you: Option<bool>,
@@ -186,6 +189,7 @@ impl Default for Settings {
             surface: None,
             accounts: Default::default(),
             auto_switch_account: None,
+            fresh_session_on_switch: None,
             notify_needs_you: None,
             notify_done: None,
             auto_check_updates: None,

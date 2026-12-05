@@ -29,6 +29,14 @@ pub enum Entry {
     Tool { tool: String, target: String },
 }
 
+/// 会话现在的上下文有多大（最近一次请求的用量）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Context {
+    pub tokens: u64,
+    /// 模型的上下文窗口；记录里没写时为 None。
+    pub window: Option<u64>,
+}
+
 /// 一种会话记录的格式：一行一个 JSON 对象，`timestamp` 是 UTC 时间。
 pub(crate) trait Format: std::fmt::Debug + Send + Sync {
     /// 在 `worktree` 里工作的会话写在哪些文件：`data` 是 Agent 的数据目录，`since` 之前就没再写过的不算。
@@ -43,6 +51,11 @@ pub(crate) trait Format: std::fmt::Debug + Send + Sync {
 
     /// 一行记录里的内容，不关心的返回空。
     fn parse(&self, line: &Value) -> Vec<Entry>;
+
+    /// 一行记录里写的上下文大小，没有时为 None。最后一个有的就是现在的。
+    fn context(&self, _line: &Value) -> Option<Context> {
+        None
+    }
 
     /// 每行都带 `timestamp`：只读这次启动之后的。没有时间的格式（Grok）每行都读：
     /// 新会话的文件是启动后才建的，接回的会话从启动时的文件末尾读起。
@@ -363,6 +376,26 @@ impl Reader {
     }
 }
 
+/// 读上下文大小时最多读会话文件末尾多少。
+const TAIL_BYTES: u64 = 1024 * 1024;
+
+/// `worktree` 里编号为 `id` 的会话现在的上下文有多大。只读会话文件的末尾，很快。
+pub(crate) fn context_of(format: &dyn Format, data: &Path, worktree: &Path, id: &str) -> Option<Context> {
+    let real = worktree.canonicalize().ok();
+    let path = [Some(worktree), real.as_deref()].into_iter().flatten().find_map(|w| format.find(data, w, id))?;
+    let mut file = File::open(path).ok()?;
+    let len = file.metadata().ok()?.len();
+    file.seek(SeekFrom::Start(len.saturating_sub(TAIL_BYTES))).ok()?;
+    let mut tail = Vec::new();
+    file.read_to_end(&mut tail).ok()?;
+    // 从中间开始读的第一行不完整，解析不出来，自然跳过。
+    String::from_utf8_lossy(&tail)
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter_map(|v| format.context(&v))
+        .last()
+}
+
 /// 文件开头的若干行，用来认出是哪种会话。Codex 的第一行就有近 30 KB。
 fn first_lines(path: &Path) -> impl Iterator<Item = String> {
     let file = File::open(path).ok().map(|f| BufReader::new(f.take(HEAD_BYTES)));
@@ -500,6 +533,25 @@ mod tests {
             vec![Entry::Agent("Looking.".into()), Entry::Tool { tool: "Edit".into(), target: "src/guard.ts".into() }]
         );
         assert!(r.poll().is_empty());
+    }
+
+    #[test]
+    fn context_is_read_from_the_end_of_the_session() {
+        let data = tempfile::tempdir().unwrap();
+        let dir = data.path().join("projects").join(claude::dir_name(Path::new("/w/shop/1-x")));
+        fs::create_dir_all(&dir).unwrap();
+        let mut f = File::create(dir.join("abc.jsonl")).unwrap();
+        let reply =
+            |tokens: u64| format!(r#"{{"type":"assistant","message":{{"usage":{{"input_tokens":{tokens}}}}}}}"#);
+        writeln!(f, "{}", reply(10)).unwrap();
+        // 很长的一段（超过只读的末尾），后面还有一条回复和不带用量的记录。
+        writeln!(f, r#"{{"type":"user","message":{{"content":"{}"}}}}"#, "x".repeat(TAIL_BYTES as usize)).unwrap();
+        writeln!(f, "{}", reply(120_000)).unwrap();
+        writeln!(f, r#"{{"type":"user","message":{{"content":"next"}}}}"#).unwrap();
+        let claude = format("claude").unwrap();
+        let found = context_of(claude, data.path(), Path::new("/w/shop/1-x"), "abc");
+        assert_eq!(found, Some(Context { tokens: 120_000, window: None }));
+        assert_eq!(context_of(claude, data.path(), Path::new("/w/shop/1-x"), "nope"), None);
     }
 
     #[test]

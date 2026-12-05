@@ -25,6 +25,10 @@ public struct TaskEvent: Codable, Hashable, Sendable {
         case reviewStarted(reviewer: String)
         case reviewFinished(ok: Bool, verdict: String, issues: Int, summary: String)
         case diff(DiffOverview)
+        /// 换了写代码的 Agent（或者接回了换账号前的会话）。
+        case writerChanged
+        /// 换账号时上下文太大，开了新会话接着做：原来会话的上下文和模型窗口（token）。
+        case freshSession(tokens: Int64, window: Int64)
         /// Duolo Bot started over in a new conversation: what came before is an earlier one.
         case conversationStarted
         /// 更新版本的电脑发来的、这个版本还不认识的事件，或者字段对不上的。
@@ -36,7 +40,7 @@ public struct TaskEvent: Codable, Hashable, Sendable {
 
     private enum Keys: String, CodingKey {
         case task, seq, at, type, title, branch, speaker, text, tool, target, status, question, detail, options
-        case transform, reviewer, ok, verdict, issues, summary, files, insertions, deletions
+        case transform, reviewer, ok, verdict, issues, summary, files, insertions, deletions, tokens, window
     }
 
     public init(from decoder: Decoder) throws {
@@ -66,6 +70,9 @@ public struct TaskEvent: Codable, Hashable, Sendable {
         case "prompt":
             return .prompt(question: try text(.question), detail: try text(.detail), options: try c.decode([String].self, forKey: .options))
         case "review_started": return .reviewStarted(reviewer: try text(.reviewer))
+        case "writer_changed": return .writerChanged
+        case "fresh_session":
+            return .freshSession(tokens: try c.decode(Int64.self, forKey: .tokens), window: try c.decode(Int64.self, forKey: .window))
         case "review_finished":
             return .reviewFinished(
                 ok: try c.decode(Bool.self, forKey: .ok), verdict: try text(.verdict),

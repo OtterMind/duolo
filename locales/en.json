@@ -1603,10 +1603,6 @@
   "home.patrolTold": "Found {n} things and told Duolo Bot",
   "home.patrolNothingNew": "Nothing worth handling",
   "settings.bot": "Duolo Bot",
-  "settings.botApprove": "Ask me before \"{risk}\" actions",
-  "settings.botRisk.reversible": "Things that come back, like cleaning build output (the next build restores it)",
-  "settings.botRisk.hard": "Things that are hard to undo, like archiving a task",
-  "settings.botRisk.external": "Things that leave this computer, like merging, pushing or installing plugins",
   "settings.botPatrol": "Daily check: {patrol}",
   "error.pluginSourceInvalid": "{location} is not a plugin Duolo can install: {detail}",
   "error.pluginFetchFailed": "Could not download {location}: {detail}. Check the address and your network connection.",
@@ -1683,5 +1679,16 @@
   "plugin.entryNoRepo": "There is no git remote named origin. Give the repository with --repo <URL>.",
   "plugin.entryUncommitted": "There are uncommitted changes; the entry points at the last commit.",
   "plugin.entryNotPushed": "This commit isn't pushed yet. Push it first, or the catalog can't install it.",
-  "plugin.devLogsHint": "{dir} is loaded in development mode as {id}. Edits reload it. See what it logs with duolo plugin logs {id}."
+  "plugin.devLogsHint": "{dir} is loaded in development mode as {id}. Edits reload it. See what it logs with duolo plugin logs {id}.",
+  "bot.planStarted": "Plan {plan} started on its own (no approval needed):\n{tasks}",
+  "cli.planStarted": "Plan {plan} starts now; it needs no approval. You'll be told which tasks were created. Tell the user in one line what you dispatched, to whom, and that they can stop it.",
+  "cli.planActionsWaiting": "The actions that need approval are in plan {plan}, waiting for the user.",
+  "plan.auto": "Started on its own",
+  "settings.botAutonomy": "How much Duolo Bot does on its own",
+  "settings.autonomy.ask": "Ask every time",
+  "settings.autonomy.askHint": "Every plan and every change waits for your approval.",
+  "settings.autonomy.auto": "On its own",
+  "settings.autonomy.autoHint": "Dispatches work, cleans and archives on its own. Big plans (3 or more new tasks, or several projects) and anything that leaves this computer wait for you.",
+  "settings.autonomy.open": "Hands off",
+  "settings.autonomy.openHint": "Does everything right away except what leaves this computer: merging, pushing, pull requests, installing plugins."
 }

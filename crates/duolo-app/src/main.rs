@@ -43,6 +43,8 @@ use tauri_plugin_window_state::StateFlags;
 const QUIT_REPLY: Duration = Duration::from_secs(3);
 /// 强制退出前最多等 Agent 停多久。
 const FORCE_QUIT_AFTER: Duration = Duration::from_secs(8);
+/// How often to look for plans that start without approval.
+const PLAN_CHECK_EVERY: Duration = Duration::from_secs(1);
 /// 状态推送的间隔。
 const SNAPSHOT_INTERVAL: Duration = Duration::from_millis(250);
 /// 生成一次快照拿着引擎的锁超过这么久就记下来。
@@ -250,6 +252,7 @@ fn main() {
             platform::init_notifications(move |task| alerts::open_task(&handle, task));
             spawn_snapshot_loop(app.handle().clone());
             spawn_automation_loop(app.handle().clone());
+            spawn_plan_loop(app.handle().clone());
             fnkey::start(app.handle().clone());
             updater::start(app.handle());
             Ok(())
@@ -353,8 +356,8 @@ fn main() {
             commands::set_patrol_enabled,
             commands::answer_patrols,
             commands::cancel_wake,
-            commands::bot_approval,
-            commands::set_bot_approval,
+            commands::bot_autonomy,
+            commands::set_bot_autonomy,
             commands::discard_plan,
             commands::attach,
             commands::write,
@@ -636,9 +639,18 @@ fn write_live(state: &AppState, snapshot: &view::Snapshot) {
     }
 }
 
+/// Starts the plans the bot submitted that need no approval (see `duolo_engine::dispatch::start_pending`). Its own loop:
+/// creating worktrees takes seconds, and a plan should start within a second of `duolo plan propose`.
+fn spawn_plan_loop(app: AppHandle) {
+    thread::spawn(move || loop {
+        duolo_engine::dispatch::start_pending(&app.state::<AppState>().engine);
+        thread::sleep(PLAN_CHECK_EVERY);
+    });
+}
+
 /// Background loop for automations: creates tasks and starts agents when due (see `duolo_engine::automation`); due patrols
 /// and the bot's wake-ups run here too (see `duolo_engine::patrol`, `duolo_engine::wake`).
-/// 和快照分开：建任务要几秒，不能拖慢 250ms 一次的快照。
+/// Kept apart from the snapshot loop: creating a task takes seconds and must not slow the 250ms snapshots.
 fn spawn_automation_loop(app: AppHandle) {
     thread::spawn(move || loop {
         duolo_engine::automation::run_due(&app.state::<AppState>().engine);

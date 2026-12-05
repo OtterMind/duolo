@@ -367,6 +367,8 @@ fn record_direct(state: &mut State, title: String, action: PlanAction) -> PlanId
         automations: Vec::new(),
         actions: vec![action],
         direct: true,
+        auto: false,
+        starting: false,
         agreement: None,
         conflicts: Vec::new(),
         status: PlanStatus::Approved,
@@ -432,12 +434,13 @@ mod tests {
         let task = engine.create_task(&project, "Old work").unwrap();
         let engine = Mutex::new(engine);
         let params = serde_json::json!({"task": task.0});
+        let settings = lock(&engine).paths().settings_file();
+        Settings::update(&settings, |s| s.bot_autonomy = Some(duolo_core::Autonomy::Ask)).unwrap();
         for kind in ["task.archive", "worktree.clean"] {
             let err = run_direct(&engine, kind, params.clone(), None, true).unwrap_err();
             assert_eq!(err.downcast_ref::<UserError>().map(UserError::code), Some("actionNeedsApproval"));
         }
         // Reversible actions run directly once the user allows it.
-        let settings = lock(&engine).paths().settings_file();
         Settings::update(&settings, |s| {
             s.bot_approval.insert(Risk::Reversible, false);
         })

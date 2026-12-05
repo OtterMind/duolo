@@ -856,8 +856,15 @@ fn run(cli: Cli) -> Result<()> {
             };
             let draft: duolo_engine::dispatch::PlanDraft =
                 serde_json::from_str(&text).map_err(|e| Plain(tf("cli.planInvalid", &[("error", &e)])))?;
-            let id = engine.propose_plan(draft)?;
-            println!("{}", tf("cli.planProposed", &[("plan", &id)]));
+            let submitted = engine.submit_plan(draft)?;
+            if let Some(id) = submitted.started {
+                println!("{}", tf("cli.planStarted", &[("plan", &id)]));
+            }
+            match (submitted.started, submitted.waiting) {
+                (Some(_), Some(id)) => println!("{}", tf("cli.planActionsWaiting", &[("plan", &id)])),
+                (None, Some(id)) => println!("{}", tf("cli.planProposed", &[("plan", &id)])),
+                _ => {}
+            }
             Ok(())
         }
         Some(Cmd::Plan(PlanCmd::Ls)) => {

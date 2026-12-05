@@ -20,7 +20,7 @@ use duolo_core::text::truncate_chars;
 
 use duolo_core::{
     t, tf, ActionOutcome, ActionStatus, AgentRole, AutomationId, Plan, PlanAction, PlanAutomation, PlanId, PlanItem,
-    PlanStatus, ProjectId, Surface, TaskId, UserError,
+    PlanStatus, ProjectId, Settings, Surface, TaskId, UserError,
 };
 use serde::Deserialize;
 
@@ -54,6 +54,19 @@ pub struct PlanDraft {
     /// 替换掉的方案：在对话里改方案时，还没批准的旧方案同时取消。
     #[serde(default)]
     pub replaces: Option<PlanId>,
+    /// The bot wants the user to approve this one first (they asked to see it, or it is unsure), whatever the autonomy level.
+    #[serde(default)]
+    pub ask: bool,
+}
+
+/// A plan with this many new tasks, or one touching several projects, waits for approval at [`duolo_core::Autonomy::Auto`].
+pub const BIG_PLAN_TASKS: usize = 3;
+
+/// What became of a submitted plan: the part that starts right away and the part that waits for approval.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Submitted {
+    pub started: Option<PlanId>,
+    pub waiting: Option<PlanId>,
 }
 
 fn lock(engine: &Mutex<Engine>) -> MutexGuard<'_, Engine> {
@@ -135,8 +148,65 @@ impl Engine {
         Ok(id)
     }
 
-    /// 记下 bot 提的方案，等你批准。检查每一项：接着做的任务要在，新建的要有项目，Agent 要认识。
+    /// Records the bot's plan to wait for approval, whatever the autonomy level (see [`Engine::submit_plan`]).
     pub fn propose_plan(&mut self, draft: PlanDraft) -> Result<PlanId> {
+        self.check_plan(&draft)?;
+        self.record_plan(draft, false)
+    }
+
+    /// Records the bot's plan and decides by the [`duolo_core::Autonomy`] setting what starts without approval. Tasks and automations start
+    /// unless the level asks for this plan (or the bot did); actions whose risk needs approval are split off into a plan that waits.
+    /// What starts is recorded approved and `starting`; the desktop app carries it out ([`start_pending`]).
+    pub fn submit_plan(&mut self, mut draft: PlanDraft) -> Result<Submitted> {
+        self.check_plan(&draft)?;
+        let settings = Settings::load(&self.paths().settings_file()).unwrap_or_default();
+        if draft.ask || settings.bot_autonomy().asks_for_plan(self.is_big(&draft)) {
+            return Ok(Submitted { started: None, waiting: Some(self.record_plan(draft, false)?) });
+        }
+        let mut asked = Vec::new();
+        for action in std::mem::take(&mut draft.actions) {
+            let risk = self.action(&action.kind)?.risk();
+            if settings.needs_approval(risk) {
+                asked.push(action);
+            } else {
+                draft.actions.push(action);
+            }
+        }
+        let rest = (!asked.is_empty()).then(|| PlanDraft {
+            title: draft.title.clone(),
+            actions: asked,
+            replaces: None,
+            ..PlanDraft::default()
+        });
+        let mut submitted = Submitted::default();
+        if !(draft.items.is_empty() && draft.automations.is_empty() && draft.actions.is_empty()) {
+            submitted.started = Some(self.record_plan(draft, true)?);
+        } else if let Some(old) = draft.replaces {
+            // Nothing starts, but the plan it replaces is still withdrawn: the waiting part takes its place.
+            self.decide_plan(old, PlanStatus::Discarded, None)?;
+        }
+        if let Some(rest) = rest {
+            submitted.waiting = Some(self.record_plan(rest, false)?);
+        }
+        Ok(submitted)
+    }
+
+    /// Big plans wait for approval at [`duolo_core::Autonomy::Auto`]: [`BIG_PLAN_TASKS`] new tasks or more, or work in more than one project.
+    fn is_big(&self, draft: &PlanDraft) -> bool {
+        let new = draft.items.iter().filter(|i| i.task.is_none()).count();
+        let projects: std::collections::HashSet<_> = draft
+            .items
+            .iter()
+            .filter_map(|i| match i.task {
+                Some(task) => self.state().task(task).map(|t| t.project.clone()),
+                None => i.project.clone(),
+            })
+            .collect();
+        new >= BIG_PLAN_TASKS || projects.len() > 1
+    }
+
+    /// Checks each item of a plan: a continued task must exist, a new one needs a project, agents must be known.
+    fn check_plan(&mut self, draft: &PlanDraft) -> Result<()> {
         self.require_dispatch()?;
         if draft.items.is_empty() && draft.automations.is_empty() && draft.actions.is_empty() {
             return Err(UserError::PlanItemIncomplete { item: 1 }.into());
@@ -203,6 +273,11 @@ impl Engine {
                 Some(_) => {}
             }
         }
+        Ok(())
+    }
+
+    /// Records a checked plan: waiting for approval, or (`auto`) approved and waiting for the desktop app to start it.
+    fn record_plan(&mut self, draft: PlanDraft, auto: bool) -> Result<PlanId> {
         self.update(|state| {
             if let Some(old) = draft.replaces.and_then(|old| state.plan_mut(old)) {
                 old.status = PlanStatus::Discarded;
@@ -222,10 +297,12 @@ impl Engine {
                     .collect(),
                 actions: draft.actions.into_iter().map(|a| PlanAction { outcome: None, ..a }).collect(),
                 direct: false,
+                auto,
+                starting: auto,
                 agreement: draft.agreement.filter(|a| !a.trim().is_empty()),
                 conflicts: draft.conflicts,
-                status: PlanStatus::Proposed,
-                decided_at: None,
+                status: if auto { PlanStatus::Approved } else { PlanStatus::Proposed },
+                decided_at: auto.then(now_millis),
             });
             Ok(id)
         })
@@ -448,6 +525,39 @@ fn skip_unselected(plan: &mut Plan, selected: &[u32]) {
 /// or the first error when something failed, keeping what succeeded.
 pub fn approve_plan(engine: &Mutex<Engine>, id: PlanId, selected: Option<&[u32]>) -> Result<Vec<TaskId>> {
     let plan = lock(engine).decide_plan(id, PlanStatus::Approved, selected)?;
+    carry_out(engine, &plan)
+}
+
+/// Starts the plans the bot submitted that need no approval (`starting`). The desktop app calls this often: agents run in its
+/// process. Each plan is claimed under the lock first, so two callers never start it twice.
+pub fn start_pending(engine: &Mutex<Engine>) {
+    loop {
+        let claimed = {
+            let mut engine = lock(engine);
+            let Some(id) = engine.state().plans.iter().find(|p| p.starting).map(|p| p.id) else { return };
+            engine.update(|state| {
+                let plan = state.plan_mut(id).ok_or(UserError::PlanNotFound { plan: id })?;
+                plan.starting = false;
+                Ok(plan.clone())
+            })
+        };
+        match claimed {
+            Ok(plan) => {
+                if let Err(err) = carry_out(engine, &plan) {
+                    eprintln!("dispatch: plan {}: {err:#}", plan.id);
+                }
+            }
+            Err(err) => {
+                eprintln!("dispatch: cannot start a plan: {err:#}");
+                return;
+            }
+        }
+    }
+}
+
+/// Carries out an approved plan; see [`approve_plan`].
+fn carry_out(engine: &Mutex<Engine>, plan: &Plan) -> Result<Vec<TaskId>> {
+    let id = plan.id;
     let mut created = Vec::new();
     let mut lines = Vec::new();
     let mut failures = Vec::new();
@@ -495,7 +605,8 @@ pub fn approve_plan(engine: &Mutex<Engine>, id: PlanId, selected: Option<&[u32]>
     let skipped = plan.items.iter().filter(|i| i.skipped).count()
         + plan.automations.iter().filter(|a| a.skipped).count()
         + plan.actions.iter().filter(|a| a.outcome.as_ref().is_some_and(|o| o.status == ActionStatus::Skipped)).count();
-    let mut note = tf("bot.planApproved", &[("plan", &id), ("tasks", &lines.join("\n"))]);
+    let started = if plan.auto { "bot.planStarted" } else { "bot.planApproved" };
+    let mut note = tf(started, &[("plan", &id), ("tasks", &lines.join("\n"))]);
     if skipped > 0 {
         note.push('\n');
         note.push_str(&tf("bot.planSkipped", &[("count", &skipped)]));
@@ -640,10 +751,14 @@ remember, show it. Past requests and how they went are in `duolo plan ls`.\n";
 You do not write code or edit files yourself: you plan, dispatch, follow up and archive, using the `duolo` command.\n\
 - Run `duolo status` (add `--json` for details) before answering anything about progress. It lists every project \
 and task with its state, review state, agents and plan.\n\
-- To get work done, propose a plan: write JSON to a file and run `duolo plan propose <file>`. The user approves it \
-in Duolo; the tasks are then created and started, and you are told their numbers. Never create tasks another way. \
-Format: {{\"title\": \"the request in a few words\", \"agreement\": \"interface agreed up front, if parts depend on \
-each other\", \"conflicts\": [\"files two tasks may both change, and who resolves it\"], \"items\": [{{\"title\": \
+- To get work done, write a plan as JSON to a file and run `duolo plan propose <file>`. Work on your own as much as \
+the user allows: by their autonomy setting a plan either starts right away (tasks created and started, you are told \
+their numbers) or waits for their approval, and `duolo plan propose` says which; actions that need approval are \
+split into a plan that waits while the rest starts. When a plan starts, tell the user in one line what you \
+dispatched to whom, and that they can stop it. When you are unsure what the user wants, ask one short question \
+first instead of proposing; add \"ask\": true only when they asked to see the plan before it starts. Never create \
+tasks another way. Format: {{\"title\": \"the request in a few words\", \"agreement\": \"what an earlier task in \
+another repository hands to a later one\", \"conflicts\": [\"files two tasks may both change, and who resolves it\"], \"items\": [{{\"title\": \
 \"...\", \"prompt\": \"...\", \"project\": \"<project id>\", \"writer\": \"<agent id>\", \"reviewer\": \"<agent id>\", \
 \"review\": true, \"review_note\": \"why (not) review\", \"files\": [\"files it will likely change\"]}}]}}. To continue \
 an existing task instead of creating one, give \"task\": <number> and leave out \"project\". Agent ids and projects \
@@ -656,10 +771,15 @@ you get when woken. `duolo wake ls` lists them and `duolo wake rm <id>` cancels 
 home. Otherwise do it now. Duolo tells you when a task you dispatched (an approved plan, or `duolo send`) stops: it finished, waits for the user, or failed. Then \
 follow up right away: review it if the plan says so, send it back to fix findings, and tell the user what is done \
 and what needs their decision.\n\
-- Splitting: one task per piece of work that can be done on its own, each in its own worktree. Work that depends on \
-other work stays in the same task. When parts in different repositories depend on each other, agree the interface \
-in \"agreement\" so they can proceed in parallel. If two tasks may change the same files, list it in \"conflicts\": \
-the task merged later resolves them. When a request continues earlier work, continue that task.\n\
+- Splitting: work whose steps depend on each other is one task, done by one agent step by step: write the steps in \
+order in its prompt (\"1. change the API, 2. update the page, 3. add tests\"). It keeps the context in one place and \
+the parts fit together; slower but fewer mistakes. Split only work that is truly independent (different features, \
+no shared interface or files) into tasks that run in parallel, each in its own worktree. Follow-up steps (review, \
+tests, merge, a pull request) continue the same task instead of a new one. The one exception is work in two \
+repositories where one depends on the other: one task cannot span repositories, so propose the first now, set a \
+wake-up for when it stops, and then propose the second with what the first produced. If two parallel tasks may \
+change the same files, list it in \"conflicts\": the task merged later resolves them. When a request continues \
+earlier work, continue that task.\n\
 - Each prompt must stand on its own: the writing agent sees only its prompt, not this conversation.\n\
 - Review when it is worth it, not for docs or copy changes: `duolo review <task> --reason \"why\"` reviews a task's \
 changes read-only and prints numbered findings. The writer replies to each with `duolo review reply`. Re-review at \
@@ -779,6 +899,73 @@ mod tests {
         assert_eq!(proposed(&engine).iter().map(|p| p.id).collect::<Vec<_>>(), [new]);
         let err = engine.propose_plan(draft(Some(old))).unwrap_err();
         assert_eq!(err.downcast_ref::<UserError>(), Some(&UserError::PlanDecided { plan: old }));
+    }
+
+    /// By default a small plan starts without approval and a big one waits; actions needing approval wait in their own plan;
+    /// the bot can ask, and "ask every time" asks for everything. What starts is carried out once by `start_pending`.
+    #[test]
+    fn autonomy_decides_what_starts_without_approval() {
+        let (dir, mut engine, project) = engine_with_repo();
+        engine.open_bot_in(dir.path()).unwrap();
+        let settings = engine.paths().settings_file();
+        let tasks = |n: usize| PlanDraft {
+            title: "Login".into(),
+            items: (0..n).map(|i| item(&format!("Part {i}"), &project)).collect(),
+            ..PlanDraft::default()
+        };
+        let plan = |engine: &Engine, id: PlanId| engine.state().plan(id).unwrap().clone();
+
+        let small = engine.submit_plan(tasks(1)).unwrap();
+        let started = plan(&engine, small.started.unwrap());
+        assert_eq!(small.waiting, None);
+        assert!(started.auto && started.starting && started.status == PlanStatus::Approved);
+        assert!(proposed(&engine).is_empty());
+
+        let big = engine.submit_plan(tasks(BIG_PLAN_TASKS)).unwrap();
+        assert_eq!(big.started, None);
+        assert_eq!(plan(&engine, big.waiting.unwrap()).status, PlanStatus::Proposed);
+
+        let asked = engine.submit_plan(PlanDraft { ask: true, ..tasks(1) }).unwrap();
+        assert!(asked.started.is_none() && asked.waiting.is_some());
+
+        // Archiving needs approval here: it is split off, the task starts.
+        let old = engine.create_task(&project, "Old work").unwrap();
+        duolo_core::Settings::update(&settings, |s| {
+            s.bot_approval.insert(duolo_core::Risk::Hard, true);
+        })
+        .unwrap();
+        let archive: PlanAction =
+            serde_json::from_value(serde_json::json!({"kind": "task.archive", "params": {"task": old.0}})).unwrap();
+        let mixed = engine.submit_plan(PlanDraft { actions: vec![archive], ..tasks(1) }).unwrap();
+        let (started, waiting) = (plan(&engine, mixed.started.unwrap()), plan(&engine, mixed.waiting.unwrap()));
+        assert!(started.items.len() == 1 && started.actions.is_empty());
+        assert!(waiting.items.is_empty() && waiting.actions.len() == 1 && waiting.status == PlanStatus::Proposed);
+
+        duolo_core::Settings::update(&settings, |s| s.bot_autonomy = Some(duolo_core::Autonomy::Ask)).unwrap();
+        assert!(engine.submit_plan(tasks(1)).unwrap().started.is_none());
+
+        // Carried out once: an action-only plan, so no agent has to start in a test.
+        duolo_core::Settings::update(&settings, |s| s.bot_autonomy = Some(duolo_core::Autonomy::Open)).unwrap();
+        let clean: PlanAction =
+            serde_json::from_value(serde_json::json!({"kind": "worktree.clean", "params": {"task": old.0}})).unwrap();
+        let only = engine
+            .submit_plan(PlanDraft { title: "Disk".into(), actions: vec![clean], ..PlanDraft::default() })
+            .unwrap();
+        let id = only.started.unwrap();
+        engine
+            .update(|state| {
+                for p in state.plans.iter_mut().filter(|p| p.id != id) {
+                    p.starting = false;
+                }
+                Ok(())
+            })
+            .unwrap();
+        let engine = Mutex::new(engine);
+        start_pending(&engine);
+        start_pending(&engine);
+        let done = plan(&lock(&engine), id);
+        assert!(!done.starting);
+        assert_eq!(done.actions[0].outcome.as_ref().map(|o| o.status), Some(ActionStatus::Done));
     }
 
     /// 定时任务建的任务：Agent 报告的结果记在执行上，等你处理、发现问题的马上告诉 bot；报告过的不再被状态覆盖。

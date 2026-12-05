@@ -6,14 +6,13 @@ import { Bot, Info, Mic, Minus, Palette, Plus, Puzzle, Search, SlidersHorizontal
 import { LOCALES, useI18n, type LanguagePref, type MessageKey } from "../i18n";
 import {
   api,
-  RISK_TEXT,
-  RISKS,
+  AUTONOMY,
   type AppUpdate,
   type BotHome,
   type Check,
   type FnKeyStatus,
   type NotificationSettings,
-  type Risk,
+  type Autonomy,
   type Surface,
   type Updates,
   type VoiceSettings,
@@ -423,17 +422,24 @@ function General({ env, onError }: { env: Check[] | null; onError(err: unknown):
 }
 
 /**
-  * Duolo Bot: whether each risk level needs your approval (enforced in code, see docs/dispatch-bot.md), and the daily patrol switches.
-  * Read-only never needs approval and isn't listed.
+  * Duolo Bot: how much it does on its own (enforced in code, see docs/mobile-bot.md), and the daily patrol switches.
  */
+/** Each autonomy level's name and what it means (locale keys). */
+const AUTONOMY_TEXT = {
+  ask: { name: "settings.autonomy.ask", hint: "settings.autonomy.askHint" },
+  auto: { name: "settings.autonomy.auto", hint: "settings.autonomy.autoHint" },
+  open: { name: "settings.autonomy.open", hint: "settings.autonomy.openHint" },
+} as const;
+
 function BotSettings({ onError }: { onError(err: unknown): void }) {
   const { t } = useI18n();
-  const [approval, setApproval] = useState<Record<Risk, boolean> | null>(null);
+  const [autonomy, setAutonomy] = useState<Autonomy | null>(null);
   const [home, setHome] = useState<BotHome | null>(null);
   useEffect(() => {
-    api.botApproval().then(setApproval, onError);
+    api.botAutonomy().then(setAutonomy, onError);
     api.botHome().then(setHome, onError);
   }, [onError]);
+  const level = autonomy ?? "auto";
   const row = (key: string, label: string, hint: string, checked: boolean, disabled: boolean, set: (on: boolean) => void) => (
     <label className="settings-row" key={key}>
       <span className="grow">
@@ -447,14 +453,29 @@ function BotSettings({ onError }: { onError(err: unknown): void }) {
     <>
       <div className="settings-group-title">{t("settings.bot")}</div>
       <div className="settings-card">
-        {RISKS.map((risk) => {
-          const text = RISK_TEXT[risk];
-          if (!text.hint) return null;
-          return row(risk, t("settings.botApprove", { risk: t(text.name) }), t(text.hint), approval?.[risk] ?? true, !approval, (on) => {
-            setApproval((old) => old && { ...old, [risk]: on });
-            api.setBotApproval(risk, on).catch(onError);
-          });
-        })}
+        <div className="settings-row">
+          <span className="grow">
+            {t("settings.botAutonomy")}
+            <span className="settings-hint">{t(AUTONOMY_TEXT[level].hint)}</span>
+          </span>
+          <span className="settings-segmented" role="radiogroup" aria-label={t("settings.botAutonomy")}>
+            {AUTONOMY.map((option) => (
+              <button
+                key={option}
+                role="radio"
+                aria-checked={level === option}
+                className={level === option ? "is-on" : ""}
+                disabled={!autonomy}
+                onClick={() => {
+                  setAutonomy(option);
+                  api.setBotAutonomy(option).catch(onError);
+                }}
+              >
+                {t(AUTONOMY_TEXT[option].name)}
+              </button>
+            ))}
+          </span>
+        </div>
         {home?.patrols.map((p) =>
           row(p.id, t("settings.botPatrol", { patrol: p.title }), p.body, p.enabled, false, (on) => {
             setHome((old) => old && { ...old, patrols: old.patrols.map((x) => (x.id === p.id ? { ...x, enabled: on } : x)) });

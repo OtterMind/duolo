@@ -1603,10 +1603,6 @@
   "home.patrolTold": "{n} 件見つけて Duolo Bot に伝えました",
   "home.patrolNothingNew": "対応すべきことはありません",
   "settings.bot": "Duolo Bot",
-  "settings.botApprove": "「{risk}」の操作の前に確認する",
-  "settings.botRisk.reversible": "元に戻せること。例：ビルド成果物の削除（次のビルドで戻ります）",
-  "settings.botRisk.hard": "元に戻しにくいこと。例：タスクのアーカイブ",
-  "settings.botRisk.external": "このコンピューターの外に出ること。例：マージ、プッシュ、プラグインのインストール",
   "settings.botPatrol": "毎日のチェック：{patrol}",
   "error.pluginSourceInvalid": "{location} は Duolo でインストールできるプラグインではありません：{detail}",
   "error.pluginFetchFailed": "{location} をダウンロードできませんでした：{detail}。アドレスとネットワーク接続を確認してください。",
@@ -1683,5 +1679,16 @@
   "plugin.entryNoRepo": "origin という git リモートがありません。--repo <URL> でリポジトリを指定してください。",
   "plugin.entryUncommitted": "未コミットの変更があります。項目は最後のコミットを指しています。",
   "plugin.entryNotPushed": "このコミットはまだプッシュされていません。先にプッシュしないとカタログからインストールできません。",
-  "plugin.devLogsHint": "{dir} を開発モードで {id} として読み込みました。編集すると再読み込みされます。ログは duolo plugin logs {id} で確認できます。"
+  "plugin.devLogsHint": "{dir} を開発モードで {id} として読み込みました。編集すると再読み込みされます。ログは duolo plugin logs {id} で確認できます。",
+  "bot.planStarted": "プラン {plan} を承認なしで開始しました：\n{tasks}",
+  "cli.planStarted": "プラン {plan} は承認不要なので今すぐ始まります。作成したタスクの番号は後で知らされます。何を誰に任せたか、いつでも止められることを、ユーザーに一言で伝えてください。",
+  "cli.planActionsWaiting": "承認が必要なアクションはプラン {plan} に入れて、ユーザーの確認を待っています。",
+  "plan.auto": "自動で開始",
+  "settings.botAutonomy": "Duolo Bot が自分で進める範囲",
+  "settings.autonomy.ask": "毎回確認する",
+  "settings.autonomy.askHint": "すべてのプランと変更があなたの承認を待ちます。",
+  "settings.autonomy.auto": "おまかせ",
+  "settings.autonomy.autoHint": "作業の割り振り、片付け、アーカイブは自分で行います。大きなプラン（新しいタスク 3 つ以上、または複数のプロジェクト）とこのコンピューターの外に出ることは確認を待ちます。",
+  "settings.autonomy.open": "全部まかせる",
+  "settings.autonomy.openHint": "このコンピューターの外に出ること（マージ、プッシュ、プルリクエスト、プラグインのインストール）以外はすぐに行います。"
 }

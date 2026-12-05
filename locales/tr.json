@@ -1603,10 +1603,6 @@
   "home.patrolTold": "{n} şey bulundu ve Duolo Bot'a bildirildi",
   "home.patrolNothingNew": "İlgilenmeye değer bir şey yok",
   "settings.bot": "Duolo Bot",
-  "settings.botApprove": "\"{risk}\" eylemlerinden önce bana sor",
-  "settings.botRisk.reversible": "Geri gelebilen şeyler, örneğin derleme çıktısını temizlemek (sonraki derleme geri getirir)",
-  "settings.botRisk.hard": "Geri alması zor şeyler, örneğin bir görevi arşivlemek",
-  "settings.botRisk.external": "Bu bilgisayarın dışına çıkan şeyler, örneğin birleştirme, push veya eklenti kurma",
   "settings.botPatrol": "Günlük kontrol: {patrol}",
   "error.pluginSourceInvalid": "{location}, Duolo'nun kurabileceği bir eklenti değil: {detail}",
   "error.pluginFetchFailed": "{location} indirilemedi: {detail}. Adresi ve ağ bağlantınızı kontrol edin.",
@@ -1683,5 +1679,16 @@
   "plugin.entryNoRepo": "origin adlı bir git uzak deposu yok. Depoyu --repo <URL> ile verin.",
   "plugin.entryUncommitted": "Commit edilmemiş değişiklikler var; girdi son commit'i gösteriyor.",
   "plugin.entryNotPushed": "Bu commit henüz gönderilmedi. Önce gönderin, yoksa katalog onu kuramaz.",
-  "plugin.devLogsHint": "{dir}, geliştirme modunda {id} olarak yüklendi. Değişiklikler onu yeniden yükler. Günlüğünü duolo plugin logs {id} ile görün."
+  "plugin.devLogsHint": "{dir}, geliştirme modunda {id} olarak yüklendi. Değişiklikler onu yeniden yükler. Günlüğünü duolo plugin logs {id} ile görün.",
+  "bot.planStarted": "Plan {plan} kendiliğinden başladı (onay gerekmedi):\n{tasks}",
+  "cli.planStarted": "Plan {plan} şimdi başlıyor; onay gerekmiyor. Hangi görevlerin oluşturulduğu sana bildirilecek. Kullanıcıya tek satırda neyi kime verdiğini ve durdurabileceğini söyle.",
+  "cli.planActionsWaiting": "Onay gereken eylemler plan {plan} içinde, kullanıcıyı bekliyor.",
+  "plan.auto": "Kendiliğinden başladı",
+  "settings.botAutonomy": "Duolo Bot ne kadarını kendi yapar",
+  "settings.autonomy.ask": "Her seferinde sor",
+  "settings.autonomy.askHint": "Her plan ve her değişiklik onayını bekler.",
+  "settings.autonomy.auto": "Kendi başına",
+  "settings.autonomy.autoHint": "İşi dağıtır, temizler ve arşivler. Büyük planlar (3 veya daha fazla yeni görev ya da birden çok proje) ve bu bilgisayardan dışarı çıkan işler seni bekler.",
+  "settings.autonomy.open": "Serbest",
+  "settings.autonomy.openHint": "Bu bilgisayardan dışarı çıkanlar (birleştirme, gönderme, pull request, eklenti kurma) dışında her şeyi hemen yapar."
 }

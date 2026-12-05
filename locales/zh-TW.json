@@ -1744,5 +1744,12 @@
   "settings.onQuitBackground": "在背景繼續執行",
   "settings.onQuitStop": "停止 Agent 並結束",
   "phone.paused": "手機遠端控制已暫停，手機上這台電腦顯示為離線。",
-  "phone.resume": "恢復"
+  "phone.resume": "恢復",
+  "settings.launchAtLogin": "登入時在背景啟動",
+  "settings.launchAtLoginHint": "重新開機後不用開啟 Duolo，手機也能連上這台電腦。",
+  "settings.keepAwake": "有 Agent 在工作時不讓電腦睡眠",
+  "settings.keepAwakeHint": "有 Agent 在工作、或排程任務快到時，電腦不會自動睡眠。闔上筆電或手動睡眠時一切仍會暫停，手機上這台電腦顯示為離線。",
+  "phone.loginTitle": "登入時自動啟動 Duolo？",
+  "phone.loginBody": "這樣重新開機後 Duolo 會在背景啟動，不用開啟 Duolo，手機也能連上這台電腦。可以在 設定 → 一般 裡修改。",
+  "phone.loginAction": "登入時啟動"
 }

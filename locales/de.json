@@ -1744,5 +1744,12 @@
   "settings.onQuitBackground": "Im Hintergrund weiterlaufen",
   "settings.onQuitStop": "Agenten stoppen und beenden",
   "phone.paused": "Die Fernsteuerung ist pausiert. Handys sehen diesen Computer als offline.",
-  "phone.resume": "Fortsetzen"
+  "phone.resume": "Fortsetzen",
+  "settings.launchAtLogin": "Beim Anmelden im Hintergrund starten",
+  "settings.launchAtLoginHint": "Nach einem Neustart erreicht dein Handy diesen Computer, ohne dass du Duolo öffnest.",
+  "settings.keepAwake": "Ruhezustand verhindern, solange Agenten arbeiten",
+  "settings.keepAwakeHint": "Verhindert den automatischen Ruhezustand, solange Agenten arbeiten oder eine Automation bald läuft. Zuklappen oder manueller Ruhezustand pausiert trotzdem alles, und Handys sehen diesen Computer dann offline.",
+  "phone.loginTitle": "Duolo beim Anmelden starten?",
+  "phone.loginBody": "Dann startet Duolo nach einem Neustart im Hintergrund, und dein Handy erreicht diesen Computer, ohne dass du Duolo öffnest. Änderbar unter Einstellungen → Allgemein.",
+  "phone.loginAction": "Beim Anmelden starten"
 }

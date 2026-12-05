@@ -1512,6 +1512,40 @@ pub fn set_quit_to_background(app: AppHandle, background: Option<bool>) -> Res<(
     Ok(Settings::update(&path, |s| s.quit_to_background = background)?)
 }
 
+/// Starting at login and staying awake (Settings → General).
+#[tauri::command]
+pub fn background_settings(app: AppHandle) -> view::BackgroundSettingsView {
+    let path = app.state::<AppState>().engine().paths().settings_file();
+    let settings = Settings::load(&path).unwrap_or_default();
+    view::BackgroundSettingsView {
+        launch_at_login: crate::platform::launch_at_login(&app.config().identifier),
+        login_asked: settings.login_asked.unwrap_or(false),
+        keep_awake: settings.keep_awake(),
+    }
+}
+
+#[tauri::command]
+pub fn set_launch_at_login(app: AppHandle, on: bool) -> Res<()> {
+    crate::platform::set_launch_at_login(&app.config().identifier, on)?;
+    set_login_asked(app)
+}
+
+/// The question about starting at login (asked once, after the first phone pairs) was answered.
+#[tauri::command]
+pub fn set_login_asked(app: AppHandle) -> Res<()> {
+    let path = app.state::<AppState>().engine().paths().settings_file();
+    Ok(Settings::update(&path, |s| s.login_asked = Some(true))?)
+}
+
+#[tauri::command]
+pub fn set_keep_awake(app: AppHandle, on: bool) -> Res<()> {
+    let state = app.state::<AppState>();
+    let path = state.engine().paths().settings_file();
+    Settings::update(&path, |s| s.keep_awake = Some(on))?;
+    state.keep_awake.store(on, Ordering::Relaxed);
+    Ok(())
+}
+
 fn remember_quit_choice(app: &AppHandle, background: bool) -> anyhow::Result<()> {
     let path = app.state::<AppState>().engine().paths().settings_file();
     Settings::update(&path, |s| s.quit_to_background = Some(background))

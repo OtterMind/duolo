@@ -8,6 +8,7 @@ import {
   api,
   AUTONOMY,
   type AppUpdate,
+  type BackgroundSettings as BackgroundSettingsView,
   type BotHome,
   type Check,
   type FnKeyStatus,
@@ -49,6 +50,8 @@ const KEYWORDS: Record<Tab, MessageKey[]> = {
     "settings.notifyDone",
     "settings.background",
     "settings.onQuit",
+    "settings.launchAtLogin",
+    "settings.keepAwake",
   ],
   appearance: ["appearance.theme", "appearance.sounds", "appearance.volume"],
   agents: ["agentSettings.permission", "agentSettings.args", "agentSettings.env"],
@@ -429,9 +432,33 @@ function BackgroundSettings({ onError }: { onError(err: unknown): void }) {
   const { t } = useI18n();
   /** `undefined` while loading. */
   const [onQuit, setOnQuit] = useState<boolean | null | undefined>(undefined);
+  const [settings, setSettings] = useState<BackgroundSettingsView | null>(null);
   useEffect(() => {
     api.quitOptions().then((o) => setOnQuit(o.remembered), onError);
+    api.backgroundSettings().then(setSettings, onError);
   }, [onError]);
+  const toggle = (label: string, hint: string, checked: boolean | undefined, set: (on: boolean) => Promise<void>, key: keyof BackgroundSettingsView) => (
+    <label className="settings-row">
+      <span className="grow">
+        {label}
+        <span className="settings-hint">{hint}</span>
+      </span>
+      <input
+        type="checkbox"
+        className="switch"
+        checked={checked ?? false}
+        disabled={!settings}
+        onChange={(e) => {
+          const on = e.target.checked;
+          setSettings((old) => old && { ...old, [key]: on });
+          set(on).catch((err) => {
+            setSettings((old) => old && { ...old, [key]: !on });
+            onError(err);
+          });
+        }}
+      />
+    </label>
+  );
   const value = onQuit === true ? "background" : onQuit === false ? "quit" : "ask";
   return (
     <>
@@ -456,6 +483,8 @@ function BackgroundSettings({ onError }: { onError(err: unknown): void }) {
             <option value="quit">{t("settings.onQuitStop")}</option>
           </select>
         </label>
+        {toggle(t("settings.launchAtLogin"), t("settings.launchAtLoginHint"), settings?.launchAtLogin, api.setLaunchAtLogin, "launchAtLogin")}
+        {toggle(t("settings.keepAwake"), t("settings.keepAwakeHint"), settings?.keepAwake, api.setKeepAwake, "keepAwake")}
       </div>
     </>
   );

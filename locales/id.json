@@ -1744,5 +1744,12 @@
   "settings.onQuitBackground": "Tetap berjalan di latar belakang",
   "settings.onQuitStop": "Hentikan agen dan keluar",
   "phone.paused": "Kendali jarak jauh dijeda. Ponsel melihat komputer ini sedang offline.",
-  "phone.resume": "Lanjutkan"
+  "phone.resume": "Lanjutkan",
+  "settings.launchAtLogin": "Mulai di latar belakang saat masuk",
+  "settings.launchAtLoginHint": "Setelah dinyalakan ulang, ponsel Anda bisa menjangkau komputer ini tanpa membuka Duolo.",
+  "settings.keepAwake": "Cegah komputer tidur saat agen bekerja",
+  "settings.keepAwakeHint": "Mencegah tidur otomatis saat agen bekerja atau otomatisasi akan berjalan. Menutup laptop atau memilih Tidur tetap menjeda semuanya, dan ponsel akan melihat komputer ini offline.",
+  "phone.loginTitle": "Mulai Duolo saat masuk?",
+  "phone.loginBody": "Duolo akan mulai di latar belakang setelah dinyalakan ulang, sehingga ponsel bisa menjangkau komputer ini tanpa membuka Duolo. Bisa diubah di Pengaturan → Umum.",
+  "phone.loginAction": "Mulai saat masuk"
 }

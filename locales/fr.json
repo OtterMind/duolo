@@ -1744,5 +1744,12 @@
   "settings.onQuitBackground": "Continuer en arrière-plan",
   "settings.onQuitStop": "Arrêter les agents et quitter",
   "phone.paused": "Le contrôle à distance est suspendu. Les téléphones voient cet ordinateur hors ligne.",
-  "phone.resume": "Reprendre"
+  "phone.resume": "Reprendre",
+  "settings.launchAtLogin": "Démarrer en arrière-plan à l'ouverture de session",
+  "settings.launchAtLoginHint": "Après un redémarrage, votre téléphone joint cet ordinateur sans que vous ouvriez Duolo.",
+  "settings.keepAwake": "Empêcher la veille pendant que les agents travaillent",
+  "settings.keepAwakeHint": "Empêche la mise en veille automatique pendant que les agents travaillent ou juste avant une automatisation. Fermer le capot ou choisir Suspendre met tout en pause, et les téléphones voient alors cet ordinateur hors ligne.",
+  "phone.loginTitle": "Démarrer Duolo à l'ouverture de session ?",
+  "phone.loginBody": "Duolo démarrera alors en arrière-plan après un redémarrage, et votre téléphone joindra cet ordinateur sans que vous ouvriez Duolo. Modifiable dans Réglages → Général.",
+  "phone.loginAction": "Démarrer à l'ouverture"
 }

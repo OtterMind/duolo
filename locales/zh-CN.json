@@ -1744,5 +1744,12 @@
   "settings.onQuitBackground": "在后台继续运行",
   "settings.onQuitStop": "停止 Agent 并退出",
   "phone.paused": "手机远程控制已暂停，手机上这台电脑显示为离线。",
-  "phone.resume": "恢复"
+  "phone.resume": "恢复",
+  "settings.launchAtLogin": "登录时在后台启动",
+  "settings.launchAtLoginHint": "重启电脑后不用打开 Duolo，手机也能连上这台电脑。",
+  "settings.keepAwake": "有 Agent 在干活时不让电脑睡眠",
+  "settings.keepAwakeHint": "有 Agent 在干活、或定时任务快到点时，电脑不会自动睡眠。合上笔记本或手动睡眠时一切仍会暂停，手机上这台电脑显示为离线。",
+  "phone.loginTitle": "登录时自动启动 Duolo？",
+  "phone.loginBody": "这样重启电脑后 Duolo 会在后台启动，不用打开 Duolo，手机也能连上这台电脑。可以在 设置 → 通用 里修改。",
+  "phone.loginAction": "登录时启动"
 }

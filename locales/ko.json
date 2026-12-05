@@ -1744,5 +1744,12 @@
   "settings.onQuitBackground": "백그라운드에서 계속 실행",
   "settings.onQuitStop": "에이전트 중지 후 종료",
   "phone.paused": "원격 제어가 일시 중지되었습니다. 휴대폰에서는 이 컴퓨터가 오프라인으로 보입니다.",
-  "phone.resume": "재개"
+  "phone.resume": "재개",
+  "settings.launchAtLogin": "로그인할 때 백그라운드에서 시작",
+  "settings.launchAtLoginHint": "재시동 후 Duolo를 열지 않아도 휴대폰이 이 컴퓨터에 연결됩니다.",
+  "settings.keepAwake": "에이전트 작업 중에는 잠자기 방지",
+  "settings.keepAwakeHint": "에이전트가 작업 중이거나 자동화 실행이 임박하면 자동 잠자기를 막습니다. 덮개를 닫거나 직접 잠자기를 하면 모두 멈추고 휴대폰에는 오프라인으로 보입니다.",
+  "phone.loginTitle": "로그인할 때 Duolo를 시작할까요?",
+  "phone.loginBody": "재시동 후 Duolo가 백그라운드에서 시작되어, Duolo를 열지 않아도 휴대폰이 이 컴퓨터에 연결됩니다. 설정 → 일반에서 바꿀 수 있습니다.",
+  "phone.loginAction": "로그인 시 시작"
 }

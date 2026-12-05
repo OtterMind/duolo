@@ -1744,5 +1744,12 @@
   "settings.onQuitBackground": "Keep running in the background",
   "settings.onQuitStop": "Stop agents and quit",
   "phone.paused": "Remote control is paused. Phones see this computer as offline.",
-  "phone.resume": "Resume"
+  "phone.resume": "Resume",
+  "settings.launchAtLogin": "Start in the background when you log in",
+  "settings.launchAtLoginHint": "After a restart your phone can reach this computer without you opening Duolo.",
+  "settings.keepAwake": "Keep the computer awake while agents work",
+  "settings.keepAwakeHint": "Stops idle sleep while agents work or an automation is about to run. Closing the lid or choosing Sleep still pauses everything, and phones then see this computer offline.",
+  "phone.loginTitle": "Start Duolo when you log in?",
+  "phone.loginBody": "Duolo then starts in the background after a restart, so your phone can reach this computer without you opening Duolo. You can change this in Settings → General.",
+  "phone.loginAction": "Start at Login"
 }

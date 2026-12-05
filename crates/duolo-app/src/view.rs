@@ -35,6 +35,16 @@ pub struct Snapshot {
     pub needs_input: usize,
 }
 
+/// Starting at login and staying awake (Settings → General).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackgroundSettingsView {
+    pub launch_at_login: bool,
+    /// Asked once, after the first phone paired, whether to start at login.
+    pub login_asked: bool,
+    pub keep_awake: bool,
+}
+
 /// What quitting does (Settings → General), and what keeps working only while Duolo runs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]

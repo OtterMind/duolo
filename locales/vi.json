@@ -1744,5 +1744,12 @@
   "settings.onQuitBackground": "Tiếp tục chạy nền",
   "settings.onQuitStop": "Dừng agent và thoát",
   "phone.paused": "Điều khiển từ xa đang tạm dừng. Điện thoại thấy máy tính này ngoại tuyến.",
-  "phone.resume": "Tiếp tục"
+  "phone.resume": "Tiếp tục",
+  "settings.launchAtLogin": "Khởi động chạy nền khi đăng nhập",
+  "settings.launchAtLoginHint": "Sau khi khởi động lại, điện thoại vẫn kết nối được với máy tính này mà không cần mở Duolo.",
+  "settings.keepAwake": "Không cho máy ngủ khi agent đang làm việc",
+  "settings.keepAwakeHint": "Ngăn máy tự ngủ khi agent đang làm việc hoặc sắp tới giờ tác vụ tự động. Gập máy hoặc chọn Ngủ vẫn tạm dừng mọi thứ, và điện thoại sẽ thấy máy tính này ngoại tuyến.",
+  "phone.loginTitle": "Khởi động Duolo khi đăng nhập?",
+  "phone.loginBody": "Khi đó Duolo sẽ khởi động chạy nền sau khi bật lại máy, điện thoại kết nối được mà không cần mở Duolo. Có thể đổi trong Cài đặt → Chung.",
+  "phone.loginAction": "Khởi động khi đăng nhập"
 }

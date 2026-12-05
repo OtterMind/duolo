@@ -1744,5 +1744,12 @@
   "settings.onQuitBackground": "Arka planda çalışmaya devam et",
   "settings.onQuitStop": "Ajanları durdur ve çık",
   "phone.paused": "Uzaktan kontrol duraklatıldı. Telefonlar bu bilgisayarı çevrimdışı görür.",
-  "phone.resume": "Sürdür"
+  "phone.resume": "Sürdür",
+  "settings.launchAtLogin": "Oturum açınca arka planda başlat",
+  "settings.launchAtLoginHint": "Yeniden başlatmadan sonra Duolo'yu açmadan da telefonun bu bilgisayara ulaşır.",
+  "settings.keepAwake": "Ajanlar çalışırken bilgisayarı uyutma",
+  "settings.keepAwakeHint": "Ajanlar çalışırken ya da bir otomasyon başlamak üzereyken otomatik uykuyu engeller. Kapağı kapatmak veya Uyku'yu seçmek yine her şeyi duraklatır ve telefonlar bu bilgisayarı çevrimdışı görür.",
+  "phone.loginTitle": "Oturum açınca Duolo başlatılsın mı?",
+  "phone.loginBody": "Böylece yeniden başlatmadan sonra Duolo arka planda başlar ve Duolo'yu açmadan telefonun bu bilgisayara ulaşır. Ayarlar → Genel'den değiştirebilirsin.",
+  "phone.loginAction": "Oturum açınca başlat"
 }

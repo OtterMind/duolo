@@ -7,6 +7,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod alerts;
+mod awake;
 mod background;
 mod commands;
 mod fnkey;
@@ -79,6 +80,9 @@ pub struct AppState {
     alerts: alerts::Alerts,
     /// Running without a window, with a tray icon (see `background`).
     background: background::Background,
+    /// Keeps the computer from idle sleep while agents work (see `awake`), and whether that is on in Settings.
+    awake: platform::KeepAwake,
+    keep_awake: AtomicBool,
     /// 各个账号的额度（左下角），按账号缓存。
     usage: duolo_engine::usage::UsageCache,
     /// 侧边栏的项目按最近动过的排（设置里选的），否则按拖好的顺序。
@@ -101,6 +105,8 @@ impl AppState {
             plugins: OnceLock::new(),
             alerts: alerts::Alerts::new(alerts::NotifyPrefs::from_settings(&settings)),
             background: background::Background::default(),
+            awake: platform::KeepAwake::default(),
+            keep_awake: AtomicBool::new(settings.keep_awake()),
             usage: duolo_engine::usage::UsageCache::default(),
             projects_by_recent: AtomicBool::new(settings.projects_by_recent()),
         }
@@ -289,6 +295,10 @@ fn main() {
             commands::quit_options,
             commands::go_background,
             commands::set_link_paused,
+            commands::background_settings,
+            commands::set_launch_at_login,
+            commands::set_login_asked,
+            commands::set_keep_awake,
             commands::set_quit_to_background,
             commands::startup_notices,
             commands::environment,
@@ -658,6 +668,8 @@ fn spawn_snapshot_loop(app: AppHandle) {
             }
             state.alerts.show(&app, &snapshot, &due);
             background::refresh(&app, snapshot.running, snapshot.needs_input);
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
+            state.awake.set(awake::wanted(state.keep_awake.load(Ordering::Relaxed), &snapshot, now));
             if let Some((link, _)) = link {
                 link.notify(pushes);
             }

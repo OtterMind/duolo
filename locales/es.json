@@ -1744,5 +1744,12 @@
   "settings.onQuitBackground": "Seguir en segundo plano",
   "settings.onQuitStop": "Detener agentes y salir",
   "phone.paused": "El control remoto está en pausa. Los móviles ven este ordenador sin conexión.",
-  "phone.resume": "Reanudar"
+  "phone.resume": "Reanudar",
+  "settings.launchAtLogin": "Iniciar en segundo plano al iniciar sesión",
+  "settings.launchAtLoginHint": "Tras reiniciar, tu móvil llega a este ordenador sin que abras Duolo.",
+  "settings.keepAwake": "Evitar el reposo mientras trabajan los agentes",
+  "settings.keepAwakeHint": "Evita el reposo por inactividad mientras trabajan los agentes o está por ejecutarse una automatización. Cerrar la tapa o elegir Reposo lo pausa todo, y los móviles ven este ordenador sin conexión.",
+  "phone.loginTitle": "¿Iniciar Duolo al iniciar sesión?",
+  "phone.loginBody": "Así Duolo se inicia en segundo plano tras reiniciar y tu móvil llega a este ordenador sin que abras Duolo. Puedes cambiarlo en Ajustes → General.",
+  "phone.loginAction": "Iniciar al iniciar sesión"
 }

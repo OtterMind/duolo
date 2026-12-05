@@ -1744,5 +1744,12 @@
   "settings.onQuitBackground": "Continua in background",
   "settings.onQuitStop": "Ferma gli agenti ed esci",
   "phone.paused": "Il controllo remoto è in pausa. I telefoni vedono questo computer offline.",
-  "phone.resume": "Riprendi"
+  "phone.resume": "Riprendi",
+  "settings.launchAtLogin": "Avvia in background all'accesso",
+  "settings.launchAtLoginHint": "Dopo un riavvio il telefono raggiunge questo computer senza che tu apra Duolo.",
+  "settings.keepAwake": "Impedisci lo stop mentre gli agenti lavorano",
+  "settings.keepAwakeHint": "Evita lo stop automatico mentre gli agenti lavorano o sta per partire un'automazione. Chiudere il coperchio o scegliere Stop mette comunque tutto in pausa, e i telefoni vedono il computer offline.",
+  "phone.loginTitle": "Avviare Duolo all'accesso?",
+  "phone.loginBody": "Così dopo un riavvio Duolo parte in background e il telefono raggiunge questo computer senza aprire Duolo. Puoi cambiarlo in Impostazioni → Generali.",
+  "phone.loginAction": "Avvia all'accesso"
 }

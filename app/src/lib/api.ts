@@ -459,6 +459,14 @@ export type LinkStatus =
   | { state: "paused" }
   | { state: "offline"; error: string };
 
+/** Starting at login and staying awake (`view::BackgroundSettingsView`). */
+export interface BackgroundSettings {
+  launchAtLogin: boolean;
+  /** Asked once, after the first phone paired, whether to start at login. */
+  loginAsked: boolean;
+  keepAwake: boolean;
+}
+
 /** What quitting does, and what would stop with it (`view::QuitOptionsView`). */
 export interface QuitOptions {
   /** `true`: run in the background; `false`: stop everything and quit; `null`: ask. */
@@ -1217,6 +1225,11 @@ export const api = {
   /** Keeps running in the background without a window; `remember` makes it the answer from now on. */
   goBackground: (remember = false) => invoke<void>("go_background", { remember }),
   setQuitToBackground: (background: boolean | null) => invoke<void>("set_quit_to_background", { background }),
+  backgroundSettings: () => invoke<BackgroundSettings>("background_settings"),
+  /** Starts Duolo in the background at login (also records that we asked). */
+  setLaunchAtLogin: (on: boolean) => invoke<void>("set_launch_at_login", { on }),
+  setLoginAsked: () => invoke<void>("set_login_asked"),
+  setKeepAwake: (on: boolean) => invoke<void>("set_keep_awake", { on }),
 
   /** Receive the specified session's history followed by its live output. */
   attach(r: AgentRef, session: number, onData: (bytes: Uint8Array) => void) {

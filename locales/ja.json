@@ -1744,5 +1744,12 @@
   "settings.onQuitBackground": "バックグラウンドで動かし続ける",
   "settings.onQuitStop": "エージェントを停止して終了",
   "phone.paused": "リモート操作を一時停止中です。スマートフォンではこのコンピュータがオフラインと表示されます。",
-  "phone.resume": "再開"
+  "phone.resume": "再開",
+  "settings.launchAtLogin": "ログイン時にバックグラウンドで起動",
+  "settings.launchAtLoginHint": "再起動後、Duolo を開かなくてもスマートフォンからこのコンピュータに接続できます。",
+  "settings.keepAwake": "エージェントの作業中はスリープさせない",
+  "settings.keepAwakeHint": "エージェントの作業中や自動化の実行直前は自動スリープしません。蓋を閉じたり手動でスリープしたりすると止まり、スマートフォンではオフラインと表示されます。",
+  "phone.loginTitle": "ログイン時に Duolo を起動しますか？",
+  "phone.loginBody": "再起動後に Duolo がバックグラウンドで起動するので、Duolo を開かなくてもスマートフォンから接続できます。設定 → 一般 で変更できます。",
+  "phone.loginAction": "ログイン時に起動"
 }

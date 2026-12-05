@@ -237,7 +237,12 @@ xterm.js 画面 ◀─ Channel（原始字节）◀─ Session::attach ◀─┤
   批准时可以只勾其中几项（`approve_plan(plan, Some(编号))`），一项失败不影响别的。
 - **风险等级**：每种动作有等级（只读、可撤销、难撤销、对外），设置里决定哪些等级 bot 可以不经批准直接做
   （`duolo action run`，默认都要批准，用户可以放开可撤销的）；要批准的在代码里拦下（`actionNeedsApproval`），bot 的 `duolo close` 也一样。
-  直接做了的记成一份 `direct` 方案，对话里看得到。
+  直接做了的记成一份 `direct` 方案，对话里看得到。引擎自带的动作在 `Engine::actions` 里；外层（命令行、桌面应用）用
+  `Engine::add_action` 加自己的，例如插件宿主的 `plugin.install`（`duolo_cli::host_actions`），引擎不依赖插件宿主。
+- **插件目录和安装**（`duolo_plugin_host::catalog`、`install`）：拉一份 `index.json` 在本地搜；从目录、git 地址或文件夹装进
+  `~/.duolo/plugins/<id>/`，会运行程序的装好后关着，照样经过同意框。
+- **叫醒**（`duolo_engine::wake`）：bot 用 `duolo wake add` 给自己设提醒（到点，或等某个任务这一轮停下来），存在
+  `State.bot_wakes`；桌面应用的后台循环到时把它写的话交给它。**记忆**是 bot 文件夹里的 `memory.md`，由它自己读写，你也能改。
 - **巡检**（`duolo_engine::patrol`）：Duolo 自带、不花 token 的每日检查，第一个是工作目录清理；结果记在 `State.patrol`，
   有值得处理的才告诉 bot。**首页**（`Engine::bot_home`）的能力卡片、快捷入口也从后端来。设计见 `dispatch-bot.md`。
 - **跟进**：bot 只在收到消息时干活。它派的活（批准的方案、`duolo send`）这一轮停下来时（做完、等你选、出错），

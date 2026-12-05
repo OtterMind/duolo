@@ -22,6 +22,18 @@ pub struct Home {
     pub ask_patrols: bool,
     /// Last patrol time, Unix seconds.
     pub patrolled_at: Option<u64>,
+    /// Wake-ups the bot set for itself, which the user may cancel.
+    pub wakes: Vec<WakeView>,
+}
+
+/// A wake-up the bot set (`duolo wake add`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WakeView {
+    pub id: u64,
+    pub message: String,
+    /// When it fires, in a few words.
+    pub when: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -71,7 +83,7 @@ struct Entry {
     send: bool,
 }
 
-const ENTRIES: [Entry; 9] = [
+const ENTRIES: [Entry; 10] = [
     Entry {
         group: "work",
         id: "split",
@@ -98,6 +110,15 @@ const ENTRIES: [Entry; 9] = [
         body: "home.reviewBody",
         say: "home.reviewSay",
         send: false,
+    },
+    Entry {
+        group: "work",
+        id: "memory",
+        icon: "book-open",
+        title: "home.memory",
+        body: "home.memoryBody",
+        say: "home.memorySay",
+        send: true,
     },
     Entry {
         group: "schedule",
@@ -209,6 +230,16 @@ impl Engine {
             patrols,
             ask_patrols: settings.patrols_asked.is_none(),
             patrolled_at: self.state().patrol.last_run_at,
+            wakes: self
+                .state()
+                .bot_wakes
+                .iter()
+                .map(|w| WakeView {
+                    id: w.id,
+                    message: w.message.clone(),
+                    when: crate::wake::describe_when(self.state(), w),
+                })
+                .collect(),
         }
     }
 }

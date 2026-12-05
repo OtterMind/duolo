@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { ArrowRight, Check, Eye, House, ListChecks, RefreshCw, Sparkles, X } from "lucide-react";
+import { AlarmClock, ArrowRight, Check, Eye, House, ListChecks, RefreshCw, Sparkles, X } from "lucide-react";
 
 import { useI18n, useT } from "../i18n";
 import { api, type BotHome as BotHomeData, type BotHomeEntry, type Plan, type Task } from "../lib/api";
@@ -181,6 +181,31 @@ export function BotHome({
           </div>
         ))}
       </div>
+
+      {home.wakes.length > 0 && (
+        <>
+          <div className="bot-home-section">{t("home.wakes")}</div>
+          <div className="bot-home-patrols">
+            {home.wakes.map((w) => (
+              <div className="bot-home-wake" key={w.id}>
+                <AlarmClock size={14} strokeWidth={1.75} className="dim" />
+                <span className="grow">
+                  <span className="bot-can-title">{w.message}</span>
+                  <span className="bot-can-body">{w.when}</span>
+                </span>
+                <button
+                  className="icon-btn"
+                  title={t("home.wakeCancel")}
+                  aria-label={t("home.wakeCancel")}
+                  onClick={() => void api.cancelWake(w.id).then(reload, onError)}
+                >
+                  <X size={13} strokeWidth={2} />
+                </button>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
 
       <div className="bot-home-section">{t("home.patrols")}</div>
       <div className="bot-home-patrols">

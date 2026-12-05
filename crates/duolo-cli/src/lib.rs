@@ -121,6 +121,8 @@ enum Cmd {
     Action(bot::ActionCmd),
     #[command(subcommand, disable_help_subcommand = true, disable_help_flag = true)]
     Patrol(bot::PatrolCmd),
+    #[command(subcommand, disable_help_subcommand = true, disable_help_flag = true)]
+    Wake(bot::WakeCmd),
     Diff {
         task: Option<u64>,
         #[arg(long)]
@@ -415,6 +417,7 @@ fn localized_command() -> clap::Command {
         })
         .mut_subcommand("action", bot::action_help)
         .mut_subcommand("patrol", bot::patrol_help)
+        .mut_subcommand("wake", bot::wake_help)
         .mut_subcommand("diff", |c| {
             c.about(t("cli.help.diff"))
                 .mut_arg("task", |a| a.help(t("cli.help.taskOrHere")))
@@ -958,6 +961,7 @@ fn run(cli: Cli) -> Result<()> {
         Some(Cmd::Automation(cmd)) => automation(paths, &cwd, cmd),
         Some(Cmd::Action(cmd)) => bot::action(open_engine(paths)?, &cwd, cmd),
         Some(Cmd::Patrol(cmd)) => bot::patrol(paths, cmd),
+        Some(Cmd::Wake(cmd)) => bot::wake(open_engine(paths)?, cmd),
         Some(Cmd::Plugin(cmd)) => plugin::run(&paths, &cwd, cmd),
         Some(Cmd::Theme(cmd)) => theme::run(&paths, &cwd, cmd),
     }

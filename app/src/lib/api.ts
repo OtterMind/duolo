@@ -240,6 +240,15 @@ export interface BotHome {
   askPatrols: boolean;
   /** Last patrol time, Unix seconds. */
   patrolledAt: number | null;
+  /** Wake-ups the bot set for itself. */
+  wakes: BotWake[];
+}
+
+/** A wake-up the bot set (`duolo wake add`); `when` is already worded. */
+export interface BotWake {
+  id: number;
+  message: string;
+  when: string;
 }
 
 /** A capability on the home: picking it fills the input with `say`, or sends it to the bot when `send`. `icon` is a name from the shared icon set. */
@@ -1096,6 +1105,7 @@ export const api = {
   botHome: () => invoke<BotHome>("bot_home"),
   /** Patrol right now; returns how many findings were sent to the bot. */
   runPatrol: () => invoke<number>("run_patrol"),
+  cancelWake: (id: number) => invoke<void>("cancel_wake", { id }),
   setPatrolEnabled: (id: string, on: boolean) => invoke<void>("set_patrol_enabled", { id, on }),
   /** The answer to "turn on patrols?" on the home; not asked again. */
   answerPatrols: (on: boolean) => invoke<void>("answer_patrols", { on }),

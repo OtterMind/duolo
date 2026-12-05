@@ -213,6 +213,26 @@ pub struct PatrolReport {
     pub details: serde_json::Value,
 }
 
+/// The bot asked to be woken up later (`duolo wake add`): at a time, or once a task stops this round or is
+/// archived. Duolo then hands it `message`, so it can follow up without anyone asking.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BotWake {
+    pub id: u64,
+    /// Unix milliseconds.
+    pub created_at: u64,
+    /// What the bot wrote for itself: what to do when woken.
+    pub message: String,
+    /// Wake at this time, Unix seconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<u64>,
+    /// Wake once this task stops this round (finished, waiting for the user, failed) or is archived.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after_task: Option<TaskId>,
+    /// `after_task` was seen working since this was set, so its next stop is the one to wait for.
+    #[serde(default)]
+    pub armed: bool,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

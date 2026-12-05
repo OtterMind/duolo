@@ -103,6 +103,12 @@ pub enum UserError {
     PluginNotInstalled { plugin: String },
     #[error("the plugin catalog cannot be read: {detail}")]
     CatalogUnavailable { detail: String },
+    #[error("\"{text}\" is not a time Duolo understands")]
+    InvalidTime { text: String },
+    #[error("no wake-up #{wake}")]
+    WakeNotFound { wake: u64 },
+    #[error("too many wake-ups are waiting (at most {limit})")]
+    TooManyWakes { limit: usize },
     #[error("\"{expr}\" is not a valid schedule")]
     InvalidSchedule { expr: String },
     #[error("no agent named \"{kind}\" in config")]
@@ -252,6 +258,9 @@ impl UserError {
             Self::PluginNotInCatalog { .. } => "pluginNotInCatalog",
             Self::PluginNotInstalled { .. } => "pluginNotInstalled",
             Self::CatalogUnavailable { .. } => "catalogUnavailable",
+            Self::InvalidTime { .. } => "invalidTime",
+            Self::WakeNotFound { .. } => "wakeNotFound",
+            Self::TooManyWakes { .. } => "tooManyWakes",
             Self::InvalidSchedule { .. } => "invalidSchedule",
             Self::UnknownAgent { .. } => "unknownAgent",
             Self::PathExists { .. } => "pathExists",
@@ -343,6 +352,15 @@ impl UserError {
             }
             Self::CatalogUnavailable { detail } => {
                 params.insert("detail", detail.clone());
+            }
+            Self::InvalidTime { text } => {
+                params.insert("text", text.clone());
+            }
+            Self::WakeNotFound { wake } => {
+                params.insert("wake", wake.to_string());
+            }
+            Self::TooManyWakes { limit } => {
+                params.insert("limit", limit.to_string());
             }
             Self::PathExists { path }
             | Self::NestedRepo { path }
@@ -470,6 +488,9 @@ mod tests {
             UserError::PluginNotInCatalog { plugin: "p".into() },
             UserError::PluginNotInstalled { plugin: "p".into() },
             UserError::CatalogUnavailable { detail: "d".into() },
+            UserError::InvalidTime { text: "t".into() },
+            UserError::WakeNotFound { wake: 1 },
+            UserError::TooManyWakes { limit: 1 },
             UserError::InvalidSchedule { expr: "e".into() },
             UserError::UnknownAgent { kind: "k".into() },
             UserError::PathExists { path: "/x".into() },

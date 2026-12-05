@@ -352,6 +352,7 @@ fn main() {
             commands::run_patrol,
             commands::set_patrol_enabled,
             commands::answer_patrols,
+            commands::cancel_wake,
             commands::bot_approval,
             commands::set_bot_approval,
             commands::discard_plan,
@@ -635,13 +636,14 @@ fn write_live(state: &AppState, snapshot: &view::Snapshot) {
     }
 }
 
-/// Background loop for automations: creates tasks and starts agents when due (see `duolo_engine::automation`); due patrols run here too
-/// (see `duolo_engine::patrol`).
+/// Background loop for automations: creates tasks and starts agents when due (see `duolo_engine::automation`); due patrols
+/// and the bot's wake-ups run here too (see `duolo_engine::patrol`, `duolo_engine::wake`).
 /// 和快照分开：建任务要几秒，不能拖慢 250ms 一次的快照。
 fn spawn_automation_loop(app: AppHandle) {
     thread::spawn(move || loop {
         duolo_engine::automation::run_due(&app.state::<AppState>().engine);
         duolo_engine::patrol::run_due(&app.state::<AppState>().engine);
+        duolo_engine::wake::run_due(&app.state::<AppState>().engine);
         thread::sleep(duolo_engine::automation::CHECK_EVERY);
     });
 }

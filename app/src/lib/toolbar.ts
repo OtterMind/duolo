@@ -39,6 +39,7 @@ export const NO_PREFS: ToolbarPrefs = { hidden: [], order: [] };
 const builtin: (Omit<ToolbarEntry, "source"> & { label: MessageKey })[] = [
   // `bot.home` toggles the bot's side panel (it was the button back to the bot's home, which now lives in the panel).
   { id: "bot.home", group: "agent", order: 5, when: "task.isBot", label: "bot.panel" },
+  { id: "bot.new", group: "agent", order: 15, when: "task.isBot", label: "bot.newConversation" },
   { id: "bot.archive", group: "agent", order: 20, when: "task.isBot", label: "bot.archive" },
   {
     id: "agent.permission",

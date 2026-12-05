@@ -115,6 +115,8 @@ fun TaskScreen(id: Long, back: () -> Unit, openLocalhost: (LocalhostTarget) -> U
     // Duolo Bot: what waits for you (and which item to open first), and the + by its input.
     val bot = id == model.overview?.bot
     var pendingOpen by rememberSaveable { mutableStateOf(false) }
+    // Duolo Bot's earlier conversations, shown when asked for (Timeline.earlier).
+    var showEarlier by rememberSaveable { mutableStateOf(false) }
     var pendingStart by rememberSaveable { mutableStateOf<String?>(null) }
     var moreOpen by rememberSaveable { mutableStateOf(false) }
     // 自己发了几句：每发一句对话都回到底部。
@@ -149,12 +151,18 @@ fun TaskScreen(id: Long, back: () -> Unit, openLocalhost: (LocalhostTarget) -> U
 
     // Nothing said to Duolo Bot yet: its introduction instead of the chat, and a few things to say above the input.
     // The overview's last line says so before the conversation is read, so a chat with history doesn't flash the introduction.
-    val welcome = bot && row?.task?.last?.isEmpty() == true && timeline.items.none { it is Timeline.Item.User || it is Timeline.Item.Agent } &&
+    val welcome = bot && !showEarlier && row?.task?.last?.isEmpty() == true && timeline.items.none { it is Timeline.Item.User || it is Timeline.Item.Agent } &&
         model.pending(id).isEmpty() && model.sent(id, timeline).isEmpty()
 
     Column(Modifier.fillMaxSize().background(palette.bg).statusBarsPadding().imePadding()) {
         if (bot && home != null) {
-            BotHomeHeader(home.menu)
+            val empty = timeline.items.isEmpty() && model.pending(id).isEmpty()
+            BotHomeHeader(home.menu, newConversation = if (empty) null else ({
+                // Starts Duolo Bot over; plans, tasks, follow-ups and its notes carry on.
+                showEarlier = false
+                draft = ""
+                model.submit(Command.NewBotConversation)
+            }))
             CrewStrip(home.open, home.tasks)
         } else {
             TaskHeader(row, back, showSteps = { steps = true }, close = { confirmClose = true }, pickLocalhost = { pickLocalhost = true })
@@ -165,9 +173,17 @@ fun TaskScreen(id: Long, back: () -> Unit, openLocalhost: (LocalhostTarget) -> U
             // 对话里的 http://localhost:端口 在应用里经电脑打开。
             CompositionLocalProvider(LocalOpenLocalhost provides openLocalhost) {
                 if (welcome) {
-                    Box(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()), Alignment.Center) { BotIntro() }
+                    Box(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()), Alignment.Center) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            BotIntro()
+                            if (timeline.earlier.isNotEmpty()) EarlierButton { showEarlier = true }
+                        }
+                    }
                 } else {
-                    Conversation(row, timeline, sends, Modifier.weight(1f), bot) { steps = true }
+                    Conversation(
+                        row, timeline, sends, Modifier.weight(1f), bot, showEarlier,
+                        offerEarlier = if (bot && !showEarlier && timeline.earlier.isNotEmpty()) ({ showEarlier = true }) else null,
+                    ) { steps = true }
                 }
             }
             LinkNotice(answering = row.state == TaskRow.State.NeedsYou)
@@ -305,9 +321,24 @@ private fun copy(context: Context, text: String) =
 /** 一次多显示多少段对话，更早的点了再加。和 iOS 一样。 */
 private const val PAGE = 60
 
-/** [bot]: Duolo Bot's chat. Its plans aren't in it: they wait in the entry above the input. */
+/** Shows Duolo Bot's earlier conversations. */
 @Composable
-private fun Conversation(row: TaskRow, timeline: Timeline, sends: Int, modifier: Modifier, bot: Boolean = false, showSteps: () -> Unit) {
+private fun EarlierButton(show: () -> Unit) {
+    val t = LocalModel.current.t
+    Box(Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable(role = Role.Button, onClick = show), Alignment.Center) {
+        Label(t("bot.earlierConversations"), size = 14.sp, color = palette.muted, weight = FontWeight.Medium)
+    }
+}
+
+/**
+ * [bot]: Duolo Bot's chat. Its plans aren't in it: they wait in the entry above the input. [showEarlier] puts its earlier
+ * conversations first; [offerEarlier] offers them.
+ */
+@Composable
+private fun Conversation(
+    row: TaskRow, timeline: Timeline, sends: Int, modifier: Modifier, bot: Boolean = false, showEarlier: Boolean = false,
+    offerEarlier: (() -> Unit)? = null, showSteps: () -> Unit,
+) {
     val model = LocalModel.current
     val pending = model.pending(row.id)
     // 已经送到、电脑还没把它记进对话推回来的话：先照样显示，免得发完一闪不见。
@@ -315,14 +346,14 @@ private fun Conversation(row: TaskRow, timeline: Timeline, sends: Int, modifier:
     // 有逐条问题时按条显示，没有时显示整段结论。
     val findings = row.task.review?.takeIf { it.findings.isNotEmpty() && row.state != TaskRow.State.Reviewing }
     val review = model.opened?.takeIf { it.id == row.id }?.review?.takeIf { row.state is TaskRow.State.Issues && findings == null }
-    val all = timeline.items
+    val all = if (showEarlier) timeline.earlier + timeline.items else timeline.items
     // 最近一次审阅的全文在下面，时间线里不重复。
     val expanded = if (review != null) timeline.items.lastOrNull { it is Timeline.Item.Review }?.seq else null
     var shown by rememberSaveable(row.id) { mutableIntStateOf(PAGE) }
     val items = all.takeLast(shown)
     val earlier = all.size > shown
     val list = rememberLazyListState()
-    val count = (if (earlier) 1 else 0) + items.size + (if (review != null || findings != null) 1 else 0) +
+    val count = (if (earlier) 1 else 0) + (if (offerEarlier != null && !earlier) 1 else 0) + items.size + (if (review != null || findings != null) 1 else 0) +
         sent.size + pending.size
     // 有新内容就滚到底；往上翻着看的时候不动。自己发了话一定回到底部。
     LaunchedEffect(count, timeline.items.lastOrNull()?.seq) {
@@ -339,7 +370,8 @@ private fun Conversation(row: TaskRow, timeline: Timeline, sends: Int, modifier:
                 Label(t("mobile.earlier"), size = 14.sp, color = palette.greenText, weight = FontWeight.Medium)
             }
         }
-        if (timeline.items.isEmpty() && row.task.seq > 0) item {
+        if (offerEarlier != null && !earlier) item("conversations") { EarlierButton(offerEarlier) }
+        if (timeline.items.isEmpty() && !showEarlier && row.task.seq > 0) item {
             Box(Modifier.fillMaxWidth().padding(40.dp), Alignment.Center) { CircularProgressIndicator(color = palette.green) }
         }
         items(items, { "seq:" + it.seq }) { item ->

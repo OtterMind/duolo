@@ -56,6 +56,7 @@ describe("built-in toolbar buttons", () => {
     const everything = { ...NORMAL, "task.isBot": true, "view.inPane": true };
     expect(ids(visible(BUILTIN, everything, NO_PREFS, { "duolo.database": 2 }))).toEqual([
       "bot.home",
+      "bot.new",
       "bot.archive",
       "database",
       "agent.permission",

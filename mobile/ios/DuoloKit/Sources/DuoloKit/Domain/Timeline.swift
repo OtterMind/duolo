@@ -26,7 +26,10 @@ public struct Timeline: Hashable, Sendable {
         }
     }
 
+    /// The current conversation: what came after Duolo Bot last started over (`earlier` has the rest).
     public private(set) var items: [Item] = []
+    /// Earlier conversations of Duolo Bot, oldest first; shown when asked for.
+    public private(set) var earlier: [Item] = []
     /// 每段内容是什么时候的（段的编号 → Unix 毫秒）：调度 bot 的方案卡按时间插进对话。
     public private(set) var times: [Int64: Int64] = [:]
     /// 最后一次工具调用；之后说过话就没有了。
@@ -70,6 +73,10 @@ public struct Timeline: Hashable, Sendable {
             diff = stat
         case .taskClosed:
             closed = true
+        case .conversationStarted:
+            earlier += items
+            items = []
+            activity = nil
         case .taskCreated, .taskRenamed, .status, .prompt, .unknown:
             break
         }

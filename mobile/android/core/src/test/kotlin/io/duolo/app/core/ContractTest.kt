@@ -387,6 +387,7 @@ class BehaviorContractTest {
             val diff = c.at("diff").takeIf { it != JsonNull }?.jsonArray?.map { it.jsonPrimitive.int }
             assertEquals(diff, t.diff?.let { listOf(it.files, it.insertions, it.deletions) })
             assertEquals(c.at("closed").jsonPrimitive.boolean, t.closed)
+            assertEquals(c.jsonObject["earlier"]?.jsonPrimitive?.int ?: 0, t.earlier.size)
         }
     }
 

@@ -115,6 +115,12 @@ impl Digest {
                 self.statuses.insert(*agent, (status.clone(), event.at));
             }
             EventKind::Diff { files, insertions, deletions } => self.diff = Some((*files, *insertions, *deletions)),
+            // A new conversation has nothing said in it yet (and no question of the bot's left to answer).
+            EventKind::ConversationStarted => {
+                self.last.clear();
+                self.last_at = event.at;
+                self.last_from_user = false;
+            }
             _ => {}
         }
     }

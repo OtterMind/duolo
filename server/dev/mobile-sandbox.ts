@@ -7,6 +7,7 @@
 // GET http://localhost:8788/state  模拟电脑现在的状态和收到过的命令（自动化测试用）
 // POST http://localhost:8788/offline、/online  让模拟电脑离线、上线
 // POST http://localhost:8788/bot  The simulated computer makes Duolo Bot and it says hello (no open_bot from the phone needed)
+// POST http://localhost:8788/bot/new  Duolo Bot starts over in a new conversation, as if new_bot_conversation came in
 //
 // 模拟电脑按 docs/mobile.md 的约定收发，Rust 的实现接上之前由它当参照。
 
@@ -496,7 +497,9 @@ function overview() {
     ],
     tasks: tasks.map((t) => {
       const { review, events, writer, reviewer, ...rest } = t;
-      const last = events.findLast((e) => e.type === "message")?.text ?? "";
+      // Like the computer: a new conversation of the bot has nothing said in it yet.
+      const start = events.findLastIndex((e) => e.type === "conversation_started");
+      const last = events.slice(start + 1).findLast((e) => e.type === "message")?.text ?? "";
       const { output: _, ...brief } = review ?? ({} as Partial<NonNullable<Task["review"]>>);
       const state = stateOf(t);
       return { ...rest, state, untitled: false, writer: agent(writer), reviewer: agent(reviewer), last, seq: events.length, ...(review ? { review: brief } : {}) };
@@ -594,6 +597,12 @@ function execute(command: Record<string, unknown>): { ok: boolean; task?: number
     const task = openBot();
     if (!had) broadcast(overview());
     return { ok: true, task: task.id };
+  }
+  if (command.type === "new_bot_conversation") {
+    if (!bot) return { ok: false, error: "taskNotFound" };
+    const b = bot;
+    update(b, () => record(b, "conversation_started"));
+    return { ok: true };
   }
   if (command.type === "approve_plan" || command.type === "discard_plan") {
     const plan = plans.find((p) => p.id === command.plan);
@@ -750,6 +759,11 @@ createServer(async (req, res) => {
       wanted = true;
       connect();
       return reply("online");
+    case "/bot/new": {
+      const b = bot;
+      if (b) update(b, () => record(b, "conversation_started"));
+      return reply(b ? "new conversation" : "no bot");
+    }
     case "/bot": {
       const had = bot != null;
       const b = openBot();

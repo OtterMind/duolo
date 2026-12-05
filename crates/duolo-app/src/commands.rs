@@ -905,6 +905,12 @@ pub fn open_bot(state: State<'_, AppState>) -> Res<u64> {
     Ok(state.engine().open_bot()?.0)
 }
 
+/// Start Duolo Bot over in a new conversation.
+#[tauri::command]
+pub fn new_bot_conversation(state: State<'_, AppState>) -> Res<()> {
+    Ok(state.engine().new_bot_conversation()?)
+}
+
 /// Approve the bot's plan: create tasks, start agents, run actions (worktrees and cleaning take seconds, so not under the lock); returns the created tasks.
 /// `items` are the ticked items (from 1); omitted means all.
 #[tauri::command]

@@ -33,17 +33,23 @@ struct DuoloMark: View {
     }
 }
 
-/// The top of the home screen: the menu and Duolo Bot's name. Nothing else; the row of avatars under it says what's going on.
+/// The top of the home screen: the menu, Duolo Bot's name and, once something has been said, starting a new conversation.
 struct BotHomeHeader: View {
     @Environment(AppModel.self) private var model
     let menu: () -> Void
+    /// Starts Duolo Bot over in a new conversation; nil while the conversation is still empty.
+    var newConversation: (() -> Void)? = nil
 
     var body: some View {
         let t = model.t
         HStack(spacing: 0) {
             IconButton(icon: "three-bars", label: t("mobile.menu.title"), action: menu)
             Text(t("bot.name")).font(.app(17, .semibold)).lineLimit(1).frame(maxWidth: .infinity).accessibilityAddTraits(.isHeader)
-            Color.clear.frame(width: 44, height: 44)
+            if let newConversation {
+                IconButton(icon: "pencil", label: t("bot.newConversation"), action: newConversation)
+            } else {
+                Color.clear.frame(width: 44, height: 44)
+            }
         }
         .padding(.horizontal, 6).padding(.top, 2)
     }

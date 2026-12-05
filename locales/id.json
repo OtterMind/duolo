@@ -1584,8 +1584,6 @@
   "plan.skipped": "Dilewati",
   "plan.direct": "Dikerjakan Duolo Bot tanpa bertanya, sesuai pengaturan Anda",
   "home.title": "Beranda Duolo Bot",
-  "home.short": "Beranda",
-  "home.backToChat": "Kembali ke obrolan",
   "home.allClear": "Semua beres. Katakan apa yang harus dikerjakan.",
   "home.handle": "Serahkan ke Duolo Bot",
   "home.handlePatrol": "Lihat temuan pemeriksaan harian \"{patrol}\" dan usulkan tindakannya, mulai dari yang terlama.",
@@ -1690,5 +1688,18 @@
   "settings.autonomy.auto": "Mandiri",
   "settings.autonomy.autoHint": "Membagi pekerjaan, membersihkan, dan mengarsipkan sendiri. Rencana besar (3 tugas baru atau lebih, atau beberapa proyek) dan yang keluar dari komputer ini menunggumu.",
   "settings.autonomy.open": "Lepas tangan",
-  "settings.autonomy.openHint": "Langsung mengerjakan semuanya kecuali yang keluar dari komputer ini: menggabungkan, mendorong, pull request, memasang plugin."
+  "settings.autonomy.openHint": "Langsung mengerjakan semuanya kecuali yang keluar dari komputer ini: menggabungkan, mendorong, pull request, memasang plugin.",
+  "bot.panel": "Panel Duolo Bot",
+  "bot.panelPending": "Menunggumu",
+  "bot.panelTeam": "Tim",
+  "bot.panelCan": "Yang bisa dilakukan",
+  "bot.panelClose": "Tutup panel",
+  "bot.pendingCount": "{n} menunggumu",
+  "bot.pendingNone": "Tidak ada yang menunggumu.",
+  "bot.pendingPlan": "Rencana #{plan} · setujui · {n} item",
+  "bot.pendingChoice": "Sebuah tugas menunggu pilihanmu",
+  "bot.pendingReview": "Tinjauan menunggu keputusanmu · {n} temuan",
+  "bot.pendingReviewBody": "Tinjauan berisi temuan yang perlu kamu putuskan. Buka tugas untuk melihatnya.",
+  "bot.teamNone": "Tidak ada yang berjalan.",
+  "plan.discardPlan": "Buang rencana ini"
 }

@@ -1584,8 +1584,6 @@
   "plan.skipped": "Übersprungen",
   "plan.direct": "Von Duolo Bot ohne Nachfrage erledigt, wie deine Einstellungen es erlauben",
   "home.title": "Duolo Bot Startseite",
-  "home.short": "Start",
-  "home.backToChat": "Zurück zum Chat",
   "home.allClear": "Alles in Ordnung. Sag mir, was zu tun ist.",
   "home.handle": "An Duolo Bot übergeben",
   "home.handlePatrol": "Sieh dir an, was die tägliche Prüfung „{patrol}“ gefunden hat, und schlag vor, was zu tun ist – älteste zuerst.",
@@ -1690,5 +1688,18 @@
   "settings.autonomy.auto": "Selbstständig",
   "settings.autonomy.autoHint": "Verteilt Arbeit, räumt auf und archiviert selbst. Große Pläne (3 oder mehr neue Aufgaben oder mehrere Projekte) und alles, was diesen Computer verlässt, warten auf dich.",
   "settings.autonomy.open": "Freie Hand",
-  "settings.autonomy.openHint": "Erledigt alles sofort, außer was diesen Computer verlässt: Mergen, Pushen, Pull Requests, Plugins installieren."
+  "settings.autonomy.openHint": "Erledigt alles sofort, außer was diesen Computer verlässt: Mergen, Pushen, Pull Requests, Plugins installieren.",
+  "bot.panel": "Duolo-Bot-Seitenleiste",
+  "bot.panelPending": "Wartet auf dich",
+  "bot.panelTeam": "Team",
+  "bot.panelCan": "Was er kann",
+  "bot.panelClose": "Seitenleiste schließen",
+  "bot.pendingCount": "{n} warten auf dich",
+  "bot.pendingNone": "Nichts wartet auf dich.",
+  "bot.pendingPlan": "Plan #{plan} · freigeben · {n} Punkte",
+  "bot.pendingChoice": "Eine Aufgabe wartet auf deine Wahl",
+  "bot.pendingReview": "Review wartet auf deine Entscheidung · {n} Hinweise",
+  "bot.pendingReviewBody": "Das Review enthält Hinweise, über die du entscheiden sollst. Öffne die Aufgabe, um sie zu sehen.",
+  "bot.teamNone": "Nichts in Arbeit.",
+  "plan.discardPlan": "Diesen Plan verwerfen"
 }

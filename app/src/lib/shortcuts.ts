@@ -3,7 +3,7 @@
 // it again so a plugin can never take the terminal's Ctrl keys or Duolo's own shortcuts.
 
 /** Duolo's own and the system's, the macOS way with modifiers in the order ⌘⌥⇧ (`RESERVED_SHORTCUTS`). */
-export const RESERVED_SHORTCUTS = ["⌘⇧R", "⌘⌥↑", "⌘⌥↓", "⌘⇧F", "⌘⇧W", "⌘⇧↵", "⌘⌥←", "⌘⌥→", "⌘⇧Z", "⌘⇧N", "⌘⇧T", "⌘⌥I", "⌘⌥J"];
+export const RESERVED_SHORTCUTS = ["⌘⇧R", "⌘⌥↑", "⌘⌥↓", "⌘⇧F", "⌘⇧W", "⌘⇧↵", "⌘⌥←", "⌘⌥→", "⌘⇧Z", "⌘⇧N", "⌘⇧T", "⌘⌥I", "⌘⌥J", "⌘⇧Y"];
 
 const MODIFIERS = "⌘⌥⇧⌃";
 

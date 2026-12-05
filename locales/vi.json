@@ -1584,8 +1584,6 @@
   "plan.skipped": "Đã bỏ qua",
   "plan.direct": "Duolo Bot đã làm mà không hỏi, theo cài đặt của bạn",
   "home.title": "Trang chủ Duolo Bot",
-  "home.short": "Trang chủ",
-  "home.backToChat": "Quay lại trò chuyện",
   "home.allClear": "Mọi thứ ổn. Hãy nói việc cần làm.",
   "home.handle": "Giao cho Duolo Bot",
   "home.handlePatrol": "Xem kiểm tra hằng ngày \"{patrol}\" tìm thấy gì và đề xuất cách xử lý, bắt đầu từ cái cũ nhất.",
@@ -1690,5 +1688,18 @@
   "settings.autonomy.auto": "Tự chủ",
   "settings.autonomy.autoHint": "Tự giao việc, dọn dẹp và lưu trữ. Kế hoạch lớn (từ 3 nhiệm vụ mới hoặc nhiều dự án) và những việc ra khỏi máy này sẽ chờ bạn.",
   "settings.autonomy.open": "Giao hết",
-  "settings.autonomy.openHint": "Làm ngay mọi thứ, trừ những việc ra khỏi máy này: hợp nhất, đẩy mã, pull request, cài plugin."
+  "settings.autonomy.openHint": "Làm ngay mọi thứ, trừ những việc ra khỏi máy này: hợp nhất, đẩy mã, pull request, cài plugin.",
+  "bot.panel": "Bảng Duolo Bot",
+  "bot.panelPending": "Chờ bạn",
+  "bot.panelTeam": "Nhóm",
+  "bot.panelCan": "Có thể làm gì",
+  "bot.panelClose": "Đóng bảng",
+  "bot.pendingCount": "{n} việc chờ bạn",
+  "bot.pendingNone": "Không có gì chờ bạn.",
+  "bot.pendingPlan": "Kế hoạch #{plan} · duyệt · {n} mục",
+  "bot.pendingChoice": "Một nhiệm vụ đang chờ bạn chọn",
+  "bot.pendingReview": "Đánh giá chờ bạn quyết định · {n} ý",
+  "bot.pendingReviewBody": "Đánh giá có vài ý chờ bạn quyết định. Mở nhiệm vụ để xem.",
+  "bot.teamNone": "Không có gì đang chạy.",
+  "plan.discardPlan": "Bỏ kế hoạch này"
 }

@@ -18,6 +18,8 @@ interface Props {
   onRevise(plan: Plan): void;
   /** 替你给 bot 发一句话（合并、开 PR）。 */
   onSay(text: string): void;
+  /** Inside a card of the bot's panel that already shows the title: no header, discarding moves to the buttons. */
+  embedded?: boolean;
   onError(err: unknown): void;
 }
 
@@ -26,7 +28,7 @@ interface Props {
   * One row per created task; once all are done the bot can merge them or open a PR. New or removed automations and generic
   * actions (clean, archive…) follow the tasks. With more than one item each can be unticked and only ticked ones are approved. Actions the bot ran itself (`direct`) only list what was done.
  */
-export function PlanCard({ plan, tasks, onOpenTask, onRevise, onSay, onError }: Props) {
+export function PlanCard({ plan, tasks, onOpenTask, onRevise, onSay, embedded = false, onError }: Props) {
   const t = useT();
   const [busy, setBusy] = useState(false);
   // Unticked items. Numbered from 1: tasks, then automations, then actions, as in the backend.
@@ -66,8 +68,8 @@ export function PlanCard({ plan, tasks, onOpenTask, onRevise, onSay, onError }: 
           ? "plan.auto"
           : "plan.statusApproved";
   return (
-    <div className={`plan-card is-${plan.status} ${progress.finished ? "is-finished" : ""}`} id={`plan-${plan.id}`}>
-      <div className="plan-head">
+    <div className={`plan-card is-${plan.status} ${progress.finished ? "is-finished" : ""} ${embedded ? "is-embedded" : ""}`} id={`plan-${plan.id}`}>
+      {!embedded && <div className="plan-head">
         <div className="plan-title">
           <span className="ellipsis">{plan.title}</span>
           <span className="meta">
@@ -84,7 +86,7 @@ export function PlanCard({ plan, tasks, onOpenTask, onRevise, onSay, onError }: 
             <X size={14} strokeWidth={1.75} />
           </button>
         )}
-      </div>
+      </div>}
       {plan.status === "approved" && progress.rows.length > 0 ? (
         <div className="plan-items">
           {progress.rows.map((row) => (
@@ -153,6 +155,11 @@ export function PlanCard({ plan, tasks, onOpenTask, onRevise, onSay, onError }: 
       ))}
       {proposed && (
         <div className="bot-actions plan-actions">
+          {embedded && (
+            <button className="link-btn is-danger" disabled={busy} onClick={() => act(api.discardPlan(plan.id))}>
+              {t("plan.discardPlan")}
+            </button>
+          )}
           <button className="btn" disabled={busy} onClick={() => onRevise(plan)}>
             {t("plan.revise")}
           </button>

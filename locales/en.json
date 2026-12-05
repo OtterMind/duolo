@@ -1584,8 +1584,6 @@
   "plan.skipped": "Skipped",
   "plan.direct": "Done by Duolo Bot without asking, as your settings allow",
   "home.title": "Duolo Bot home",
-  "home.short": "Home",
-  "home.backToChat": "Back to chat",
   "home.allClear": "All clear. Tell me what to do.",
   "home.handle": "Hand to Duolo Bot",
   "home.handlePatrol": "Look at what the daily check \"{patrol}\" found and propose what to do, oldest first.",
@@ -1690,5 +1688,18 @@
   "settings.autonomy.auto": "On its own",
   "settings.autonomy.autoHint": "Dispatches work, cleans and archives on its own. Big plans (3 or more new tasks, or several projects) and anything that leaves this computer wait for you.",
   "settings.autonomy.open": "Hands off",
-  "settings.autonomy.openHint": "Does everything right away except what leaves this computer: merging, pushing, pull requests, installing plugins."
+  "settings.autonomy.openHint": "Does everything right away except what leaves this computer: merging, pushing, pull requests, installing plugins.",
+  "bot.panel": "Duolo Bot panel",
+  "bot.panelPending": "Waiting for you",
+  "bot.panelTeam": "Team",
+  "bot.panelCan": "What it can do",
+  "bot.panelClose": "Close the panel",
+  "bot.pendingCount": "{n} waiting for you",
+  "bot.pendingNone": "Nothing waits for you.",
+  "bot.pendingPlan": "Plan #{plan} · approve · {n} items",
+  "bot.pendingChoice": "A task waits for your choice",
+  "bot.pendingReview": "Review waits for your decision · {n} findings",
+  "bot.pendingReviewBody": "The reviewer left findings for you to decide on. Open the task to see them.",
+  "bot.teamNone": "Nothing in progress.",
+  "plan.discardPlan": "Discard this plan"
 }

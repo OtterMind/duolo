@@ -1584,8 +1584,6 @@
   "plan.skipped": "スキップ",
   "plan.direct": "設定に従い、Duolo Bot が確認なしで実行しました",
   "home.title": "Duolo Bot ホーム",
-  "home.short": "ホーム",
-  "home.backToChat": "会話に戻る",
   "home.allClear": "問題ありません。やりたいことを話してください。",
   "home.handle": "Duolo Bot に任せる",
   "home.handlePatrol": "毎日のチェック「{patrol}」で見つかったことを見て、古い順に対応案を出して。",
@@ -1690,5 +1688,18 @@
   "settings.autonomy.auto": "おまかせ",
   "settings.autonomy.autoHint": "作業の割り振り、片付け、アーカイブは自分で行います。大きなプラン（新しいタスク 3 つ以上、または複数のプロジェクト）とこのコンピューターの外に出ることは確認を待ちます。",
   "settings.autonomy.open": "全部まかせる",
-  "settings.autonomy.openHint": "このコンピューターの外に出ること（マージ、プッシュ、プルリクエスト、プラグインのインストール）以外はすぐに行います。"
+  "settings.autonomy.openHint": "このコンピューターの外に出ること（マージ、プッシュ、プルリクエスト、プラグインのインストール）以外はすぐに行います。",
+  "bot.panel": "Duolo Bot パネル",
+  "bot.panelPending": "あなたの確認待ち",
+  "bot.panelTeam": "チーム",
+  "bot.panelCan": "できること",
+  "bot.panelClose": "パネルを閉じる",
+  "bot.pendingCount": "{n} 件があなたの確認待ち",
+  "bot.pendingNone": "確認待ちはありません。",
+  "bot.pendingPlan": "プラン #{plan} · 承認 · {n} 項目",
+  "bot.pendingChoice": "タスクがあなたの選択を待っています",
+  "bot.pendingReview": "レビューがあなたの判断待ち · {n} 件",
+  "bot.pendingReviewBody": "レビューにあなたの判断を待つ指摘があります。タスクを開いて確認してください。",
+  "bot.teamNone": "進行中のものはありません。",
+  "plan.discardPlan": "このプランを取りやめる"
 }

@@ -1584,8 +1584,6 @@
   "plan.skipped": "Atlandı",
   "plan.direct": "Ayarlarınızın izin verdiği gibi Duolo Bot sormadan yaptı",
   "home.title": "Duolo Bot ana sayfası",
-  "home.short": "Ana sayfa",
-  "home.backToChat": "Sohbete dön",
   "home.allClear": "Her şey yolunda. Ne yapmam gerektiğini söyleyin.",
   "home.handle": "Duolo Bot'a ver",
   "home.handlePatrol": "Günlük kontrol \"{patrol}\" ne bulduysa bak ve en eskiden başlayarak ne yapılacağını öner.",
@@ -1690,5 +1688,18 @@
   "settings.autonomy.auto": "Kendi başına",
   "settings.autonomy.autoHint": "İşi dağıtır, temizler ve arşivler. Büyük planlar (3 veya daha fazla yeni görev ya da birden çok proje) ve bu bilgisayardan dışarı çıkan işler seni bekler.",
   "settings.autonomy.open": "Serbest",
-  "settings.autonomy.openHint": "Bu bilgisayardan dışarı çıkanlar (birleştirme, gönderme, pull request, eklenti kurma) dışında her şeyi hemen yapar."
+  "settings.autonomy.openHint": "Bu bilgisayardan dışarı çıkanlar (birleştirme, gönderme, pull request, eklenti kurma) dışında her şeyi hemen yapar.",
+  "bot.panel": "Duolo Bot paneli",
+  "bot.panelPending": "Seni bekleyenler",
+  "bot.panelTeam": "Ekip",
+  "bot.panelCan": "Neler yapabilir",
+  "bot.panelClose": "Paneli kapat",
+  "bot.pendingCount": "{n} iş seni bekliyor",
+  "bot.pendingNone": "Seni bekleyen bir şey yok.",
+  "bot.pendingPlan": "Plan #{plan} · onayla · {n} öğe",
+  "bot.pendingChoice": "Bir görev seçimini bekliyor",
+  "bot.pendingReview": "İnceleme kararını bekliyor · {n} bulgu",
+  "bot.pendingReviewBody": "İncelemede karar vermen gereken bulgular var. Görmek için görevi aç.",
+  "bot.teamNone": "Süren bir şey yok.",
+  "plan.discardPlan": "Bu planı bırak"
 }

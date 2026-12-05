@@ -37,6 +37,7 @@ import { SetupDialog } from "./components/SetupDialog";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { onSetupRequest, type SetupRequest } from "./lib/setup";
 import { onAskBot, requestBotHome } from "./lib/botHome";
+import { showBotPanel, toggleBotPanel } from "./lib/botPanel";
 import { loadLayout, MAX_PANES, saveLayout, type PaneSizes } from "./lib/layout";
 import { setDropHandler, type DropZone } from "./lib/paneDrag";
 import { requestShell } from "./lib/shellPanel";
@@ -65,6 +66,7 @@ const EXTRA_SHORTCUTS: [string, string][] = [
   ["prev-pane", "⌘⌥←"],
   ["next-pane", "⌘⌥→"],
   ["settings", "⌘,"],
+  ["bot-panel", "⌘⇧Y"],
 ];
 
 export type View =
@@ -703,6 +705,16 @@ export function App() {
   handlers.current["prev-pane"] = () => cyclePane(-1);
   handlers.current["next-pane"] = () => cyclePane(1);
   handlers.current["settings"] = () => setSettingsOpen(true);
+  // ⌘⇧Y: Duolo Bot's panel on "Waiting for you"; on the bot it opens or closes it.
+  handlers.current["bot-panel"] = () => {
+    if (!snap?.dispatch) return;
+    const onBot = viewRef.current.kind === "task" && viewRef.current.task === snap.bot;
+    if (onBot) toggleBotPanel();
+    else {
+      showBotPanel("pending");
+      void openBot();
+    }
+  };
 
   /** ⌘K 搜索框里能搜到的命令，和菜单、快捷键做的事一样。 */
   const run = (id: string) => () => handlers.current[id]?.();
@@ -713,6 +725,7 @@ export function App() {
     { id: "prev-task", label: t("menu.prevTask"), keys: "⌘⌥↑", run: run("prev-task") },
     { id: "settings", label: t("settings.title"), keys: "⌘,", run: run("settings") },
     { id: "next-task", label: t("menu.nextTask"), keys: "⌘⌥↓", run: run("next-task") },
+    ...(snap?.dispatch ? [{ id: "bot-panel", label: t("bot.panelPending"), keys: "⌘⇧Y", run: run("bot-panel") }] : []),
     { id: "automations", label: t("command.automations"), run: () => openAutomations(null) },
     ...(snap?.dispatch
       ? [

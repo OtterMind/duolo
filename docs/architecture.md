@@ -130,7 +130,7 @@ xterm.js 画面 ◀─ Channel（原始字节）◀─ Session::attach ◀─┤
   10 万个文件的仓库，检出副本要 8 秒左右（审阅本身要一两分钟）。
 - 换 Agent：`duolo-engine/src/switch.rs`。换写代码的：原来的记进 `Task.retired`（事件里的编号还对得上），
   连同离开时的事件编号和代码快照（`AgentSpec.left`，`duolo_git::snapshot_commit`，不拿着引擎的锁做）；
-  新的 `AgentSpec` 用新编号、带着交接说明（`AgentSpec.prompt`：需求、最近 20 条对话、看 `git diff` 的提示）。
+  新的 `AgentSpec` 用新编号、带着交接说明（`AgentSpec.prompt`，内容见 agents.md「交接说明」）。
   一天之内换回原来的那种 Agent 时接回它原来的会话，恢复后先发 `AgentSpec.resume_note`（这期间的对话、对照快照看改动）；
   接不回来就带着交接说明重新开始。换审阅的只改 `Task.reviewer`。
 - 换人只改状态，谁跑着 Agent 谁负责执行：`Engine::adopt`（每次读到新状态都会走）发现这个进程里跑着的 Agent

@@ -132,6 +132,15 @@ enum Cmd {
         #[arg(long)]
         stat: bool,
     },
+    Log {
+        task: Option<u64>,
+        #[arg(long)]
+        before: Option<u64>,
+        #[arg(short = 'n', long)]
+        limit: Option<usize>,
+        #[arg(long)]
+        full: bool,
+    },
     Merge {
         task: Option<u64>,
         #[arg(short, long)]
@@ -431,6 +440,13 @@ fn localized_command() -> clap::Command {
             c.about(t("cli.help.diff"))
                 .mut_arg("task", |a| a.help(t("cli.help.taskOrHere")))
                 .mut_arg("stat", |a| a.help(t("cli.help.diffStat")))
+        })
+        .mut_subcommand("log", |c| {
+            c.about(t("cli.help.log"))
+                .mut_arg("task", |a| a.help(t("cli.help.taskOrHere")))
+                .mut_arg("before", |a| a.help(t("cli.help.logBefore")))
+                .mut_arg("limit", |a| a.help(tf("cli.help.logLimit", &[("count", &duolo_engine::LOG_LIMIT)])))
+                .mut_arg("full", |a| a.help(tf("cli.help.logFull", &[("count", &duolo_engine::LOG_MESSAGE_CHARS)])))
         })
         .mut_subcommand("merge", |c| {
             c.about(t("cli.help.merge"))
@@ -916,6 +932,21 @@ fn run(cli: Cli) -> Result<()> {
             }
             if changes.more > 0 {
                 println!("{}", tf("cli.diffMore", &[("count", &changes.more)]));
+            }
+            Ok(())
+        }
+        Some(Cmd::Log { task, before, limit, full }) => {
+            let engine = open_engine(paths)?;
+            let id = task_arg(&engine, &cwd, task)?;
+            let (lines, older) = engine.log(id, before, limit.unwrap_or(duolo_engine::LOG_LIMIT).max(1), full)?;
+            if lines.is_empty() {
+                println!("{}", t("cli.logEmpty"));
+            }
+            for line in &lines {
+                println!("{line}\n");
+            }
+            if let Some(older) = older {
+                eprintln!("{}", tf("cli.logOlder", &[("command", &format!("duolo log {id} --before {older}"))]));
             }
             Ok(())
         }

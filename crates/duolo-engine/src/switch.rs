@@ -12,24 +12,18 @@
 //!
 //! 也可以分出一个新任务（[`Engine::fork_task`]）：照着原任务现在的代码新建分支和 worktree，
 //! 另一个 Agent 带着同样的交接说明在里面接着做，原来的任务不停，两边并行。
+//!
+//! What goes into a handoff is decided in `crate::handoff`.
 
 use std::path::PathBuf;
 
 use anyhow::Result;
 use duolo_agent::Context;
-use duolo_core::text::{derive_title, now_secs, slug, truncate_chars};
-use duolo_core::{
-    AgentKey, AgentKind, AgentRole, AgentSpec, Departure, EventKind, Speaker, Task, TaskEvent, TaskId, UserError,
-};
+use duolo_core::text::{derive_title, now_secs, slug};
+use duolo_core::{AgentKey, AgentKind, AgentRole, AgentSpec, Departure, EventKind, Task, TaskId, UserError};
 
 use crate::engine::{Engine, NewTask};
-
-/// 交接说明里最多带几条最近的对话。
-const HANDOFF_MESSAGES: usize = 20;
-/// 每条对话最多带多少字。
-const HANDOFF_MESSAGE_CHARS: usize = 1500;
-/// 带上的对话一共最多多少字（太长的命令行在 Windows 上会启动失败）。
-const HANDOFF_CHARS: usize = 10_000;
+use crate::handoff::{FRESH_INTRO, TAKEOVER_INTRO};
 /// 换下来多久以内换回来，接回它原来的会话（再久的话它记得的东西多半已经过时了）。
 const REVIVE_WITHIN_SECS: u64 = 24 * 3600;
 /// 记下离开时代码样子的提交说明。
@@ -86,9 +80,10 @@ impl Engine {
         let was_running = self.sessions.contains_key(&old) || self.chats.contains_key(&old);
         let task = self.state.task(id).ok_or(UserError::TaskNotFound)?;
         let current = task.agent(old.agent).ok_or(UserError::AgentNotRunning)?;
-        let handoff = with_request(self.handoff(task, current), request);
+        let handoff = self.handoff(task, current).map(|text| self.deliver_handoff(id, text));
+        let handoff = with_request(handoff, request);
         let revived = self.revivable(task, &kind);
-        let note = revived.and_then(|r| r.left.as_ref()).map(|left| self.welcome_back(task, left));
+        let note = revived.and_then(|r| r.left.as_ref()).map(|left| self.welcome_text(task, left));
         let note = with_request(note, request);
         let revived = revived.map(|r| r.id);
         // 接手的照旧在聊天模式下运行，它不支持时在终端里。
@@ -140,7 +135,11 @@ impl Engine {
     pub(crate) fn fresh_session(&mut self, key: AgentKey, context: Context) -> Result<AgentKey> {
         let task = self.state.task(key.task).ok_or(UserError::TaskNotFound)?;
         let current = task.agent(key.agent).ok_or(UserError::AgentNotRunning)?;
-        let handoff = self.handoff_with(task, FRESH_INTRO);
+        let intro = format!(
+            "{FRESH_INTRO}. An earlier session worked on it in this git worktree; its conversation got too long to \
+carry over, so you get this handoff instead."
+        );
+        let handoff = self.handoff_text(task, &intro).map(|text| self.deliver_handoff(key.task, text));
         let (kind, surface) = (current.kind.clone(), current.surface);
         let departure = Departure { at: now_secs(), seq: self.live.log.last_seq(key.task), commit: None };
         let new_id = self.replace_writer(key.task, key.agent, departure, |t| {
@@ -168,7 +167,7 @@ impl Engine {
         if !self.can_revive(earlier) {
             return Err(UserError::EarlierSessionGone.into());
         }
-        let note = earlier.left.as_ref().map(|left| self.welcome_back(task, left));
+        let note = earlier.left.as_ref().map(|left| self.welcome_text(task, left));
         let kind = earlier.kind.clone();
         let departure = Departure { at: now_secs(), seq: self.live.log.last_seq(id), commit: None };
         let from = fresh.from;
@@ -230,7 +229,6 @@ impl Engine {
         let from = self.writer_key(id)?;
         let current = parent.agent(from.agent).ok_or(UserError::AgentNotRunning)?;
         let handoff = self.handoff(&parent, current).map(|text| format!("{text}\n\n{FORK_NOTE}"));
-        let prompt = with_request(handoff, request);
         let surface = self.surface_for(&kind, current.surface);
         let repo = match &parent.repo {
             Some(repo) => repo.clone(),
@@ -241,6 +239,7 @@ impl Engine {
         let new_id = self.update(|state| Ok(state.allocate_task_id()))?;
         let branch = duolo_git::unique_branch(&repo, &parent.branch);
         let worktree = self.paths().worktrees().join(&parent.project.0).join(format!("{new_id}-{}", slug(&title)));
+        let prompt = with_request(handoff.map(|text| self.deliver_handoff(new_id, text)), request);
         let writer = AgentSpec { prompt, surface, ..AgentSpec::new(0, kind, AgentRole::Writer) };
         let task = Task {
             id: new_id,
@@ -291,84 +290,15 @@ impl Engine {
         Ok(())
     }
 
-    /// 给接手的 Agent 的交接说明。任务还是空白的（没有需求、也没说过话）时为 None：直接开始。
+    /// The handoff for another agent taking over from `from`. None while the task is blank: it just starts.
     fn handoff(&self, task: &Task, from: &AgentSpec) -> Option<String> {
         let intro = format!(
-            "You are taking over a coding task from another agent ({}). Its work so far is in this git worktree.",
+            "{TAKEOVER_INTRO} from another agent ({}). Its work so far is in this git worktree.",
             self.name_of(task, from.id)
         );
-        self.handoff_with(task, &intro)
-    }
-
-    /// 交接说明，开头是 `intro`。
-    fn handoff_with(&self, task: &Task, intro: &str) -> Option<String> {
-        let events = self.events_since(task.id, 0).unwrap_or_default();
-        let lines = self.conversation(task, events);
-        if task.prompt.trim().is_empty() && lines.is_empty() {
-            return None;
-        }
-        let commit = self.fork_of(task);
-        Some(handoff_text(intro, task, &lines, &commit))
-    }
-
-    /// 换回来时先告诉它的：它离开之后的对话和改动。
-    fn welcome_back(&self, task: &Task, left: &Departure) -> String {
-        let events = self.events_since(task.id, left.seq).unwrap_or_default();
-        welcome_text(&self.conversation(task, events), left.commit.as_deref())
-    }
-
-    /// 事件里的对话，每条前面写上是谁说的；只留最近的、不太长的。
-    fn conversation(&self, task: &Task, events: Vec<TaskEvent>) -> Vec<String> {
-        let mut lines: Vec<String> = events
-            .into_iter()
-            .filter_map(|e| match e.kind {
-                EventKind::Message { speaker, agent, text, .. } => {
-                    let who = match speaker {
-                        Speaker::User => "User".to_string(),
-                        Speaker::Agent => self.name_of(task, agent),
-                    };
-                    Some(format!("[{who}] {}", truncate_chars(text.trim(), HANDOFF_MESSAGE_CHARS)))
-                }
-                _ => None,
-            })
-            .collect();
-        lines = lines.split_off(lines.len().saturating_sub(HANDOFF_MESSAGES));
-        while lines.iter().map(|l| l.chars().count()).sum::<usize>() > HANDOFF_CHARS && !lines.is_empty() {
-            lines.remove(0);
-        }
-        lines
-    }
-
-    /// 任务里某个 Agent（包括换下来的）的名字。
-    fn name_of(&self, task: &Task, agent: u32) -> String {
-        let spec = task.agents.iter().chain(&task.retired).find(|a| a.id == agent);
-        spec.map_or_else(|| "Agent".to_string(), |a| self.agents().name(&a.kind))
+        self.handoff_text(task, &intro)
     }
 }
-
-/// 交接说明。给 Agent 看的，用英文；用户的话原样带上，Agent 会照着用户的语言回答。
-fn handoff_text(intro: &str, task: &Task, conversation: &[String], commit: &str) -> String {
-    let mut text = format!("{intro}\n");
-    if !task.prompt.trim().is_empty() {
-        text.push_str(&format!("\nThe task:\n{}\n", task.prompt.trim()));
-    }
-    if !conversation.is_empty() {
-        text.push_str("\nThe latest conversation with the user, oldest first:\n\n");
-        text.push_str(&conversation.join("\n\n"));
-        text.push('\n');
-    }
-    text.push_str(&format!(
-        "\nRun `git status` and `git diff {commit}` to see everything changed since the task branched off {base} \
-at commit {commit}. Continue from where the work is; do not start over. If it already looks finished, \
-summarize the current state briefly and ask the user what to do next.",
-        base = task.base
-    ));
-    text
-}
-
-/// 换账号时开的新会话，交接说明的开头。
-const FRESH_INTRO: &str = "You are continuing a coding task in a new session. An earlier session worked on it in this \
-git worktree; its conversation got too long to carry over, so you only get this summary.";
 
 /// 分出的任务里，交接说明后面再说一句：这是一份副本，原来的 Agent 还在原任务里做。
 const FORK_NOTE: &str = "This worktree is a separate copy on its own branch, made for you. The other agent keeps \
@@ -384,31 +314,12 @@ fn with_request(text: Option<String>, request: &str) -> Option<String> {
     }
 }
 
-/// 换回来的 Agent 恢复会话后先收到的话。
-fn welcome_text(conversation: &[String], commit: Option<&str>) -> String {
-    let mut text = "You are back on this task. While you were away, other agents worked on it.\n".to_string();
-    if !conversation.is_empty() {
-        text.push_str("\nThe conversation since you left, oldest first:\n\n");
-        text.push_str(&conversation.join("\n\n"));
-        text.push('\n');
-    }
-    text.push_str(&match commit {
-        Some(commit) => format!(
-            "\nRun `git diff {commit}` to see how the files changed since you left (commit {commit} is how they looked then), \
-and `git status --short --untracked-files=all` to find new files that are not in git yet. "
-        ),
-        None => "\nRun `git status` and `git diff` to see the current state of the files. ".to_string(),
-    });
-    text.push_str("Files may differ from what you remember, so read them again before editing. Then continue.");
-    text
-}
-
 #[cfg(test)]
 mod tests {
     use std::path::Path;
     use std::time::{Duration, Instant};
 
-    use duolo_core::{Paths, ProjectId};
+    use duolo_core::{Paths, ProjectId, Speaker};
 
     use super::*;
     use crate::status::AgentStatus;
@@ -473,7 +384,7 @@ mod tests {
         assert_eq!(engine.agent_status(first), AgentStatus::NotStarted, "原来的停了");
         let handoff = read_when_written(&worktree.join("started-codex"));
         assert!(handoff.contains("from another agent (Claude)"), "{handoff}");
-        assert!(handoff.contains("Export orders as CSV") && handoff.contains("[User] Use semicolons"), "{handoff}");
+        assert!(handoff.contains("Export orders as CSV") && handoff.contains(" User] Use semicolons"), "{handoff}");
         assert!(handoff.contains("git diff "), "{handoff}");
 
         let task = engine.state().task(id).unwrap();
@@ -616,7 +527,7 @@ mod tests {
         assert!(task.agents[0].resume_note.is_none() && task.agents[0].left.is_none());
         let note = engine.live.pending.get(&back).and_then(|q| q.first()).cloned().unwrap();
         assert!(note.starts_with("You are back on this task"), "{note}");
-        assert!(note.contains("[User] Add a total row") && !note.contains("Export orders"), "只说它不知道的：{note}");
+        assert!(note.contains(" User] Add a total row") && !note.contains("Export orders"), "只说它不知道的：{note}");
         assert!(note.contains(&format!("git diff {}", left.commit.as_deref().unwrap())), "{note}");
         assert!(note.contains("git status"), "新加的文件 git diff 看不到：{note}");
         engine.shutdown();
@@ -692,5 +603,57 @@ mod tests {
         let err = engine.set_reviewer(id, AgentKind("toy".into())).unwrap_err();
         assert!(matches!(err.downcast_ref::<UserError>(), Some(UserError::ReviewNotConfigured)), "{err:#}");
         assert_eq!(engine.reviewer_of(id).unwrap().0, "claude");
+    }
+
+    /// A long history: the newest turns go in, the rest is a `duolo log` away; too long for a command line, the
+    /// handoff goes to a file that is removed with the task.
+    #[test]
+    fn a_long_history_is_chosen_and_delivered_in_a_file() {
+        let (dir, mut engine, project) = engine();
+        engine.set_cli_dir(dir.path().join("bin"));
+        let id = engine.create_task(&project, "Export orders as CSV").unwrap();
+        for n in 0..40 {
+            let (speaker, text) =
+                if n % 2 == 0 { (Speaker::User, format!("Step {n}")) } else { (Speaker::Agent, "z".repeat(2_000)) };
+            engine.record(id, EventKind::Message { transform: None, speaker, agent: 0, text });
+        }
+        engine.record(
+            id,
+            EventKind::Message { transform: None, speaker: Speaker::User, agent: 0, text: "Last ask".into() },
+        );
+
+        let task = engine.state().task(id).unwrap().clone();
+        let text = engine.handoff_text(&task, TAKEOVER_INTRO).unwrap();
+        assert!(text.contains("Export orders as CSV") && text.contains(" User] Last ask"), "{text}");
+        assert!(!text.contains("Step 0"), "the oldest is left out: {text}");
+        assert!(text.contains(&format!("duolo log {id} --before ")), "{text}");
+        assert!(text.len() <= 8_000 * 4 + 2_000, "{}", text.len());
+
+        let pointer = engine.deliver_handoff(id, text.clone());
+        let file = pointer.lines().next().unwrap().rsplit(": ").next().unwrap().to_string();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+        assert!(crate::handoff::said_by_duolo(&pointer), "not recorded as the user's words");
+        assert_eq!(engine.deliver_handoff(id, "short".into()), "short");
+
+        let (lines, older) = engine.log(id, None, 5, false).unwrap();
+        assert_eq!(lines.len(), 5);
+        assert!(lines[4].ends_with("User] Last ask") && older.is_some(), "{lines:?}");
+        let (earlier, _) = engine.log(id, older, 5, false).unwrap();
+        assert!(earlier.last().unwrap().contains("zzz"), "{earlier:?}");
+
+        engine.close_task(id).unwrap();
+        assert!(!Path::new(&file).exists(), "removed with the task");
+    }
+
+    /// What Duolo tells an agent, read back from its transcript, is not the user's message.
+    #[test]
+    fn duolos_own_notes_are_not_recorded_as_the_user() {
+        let (_dir, mut engine, project) = engine();
+        let id = engine.create_task(&project, "Export orders as CSV").unwrap();
+        let user =
+            |text: &str| EventKind::Message { transform: None, speaker: Speaker::User, agent: 0, text: text.into() };
+        assert!(engine.record(id, user(&format!("{TAKEOVER_INTRO} from another agent (Codex).\n…"))).is_none());
+        assert!(engine.record(id, user(&duolo_core::t("account.continue"))).is_none());
+        assert!(engine.record(id, user("Add a total row")).is_some());
     }
 }

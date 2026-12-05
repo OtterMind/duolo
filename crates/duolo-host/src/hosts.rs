@@ -12,11 +12,12 @@ use std::time::Duration;
 use anyhow::Result;
 use duolo_core::proctree::ProcessTree;
 use duolo_core::{Paths, UserError};
+use duolo_plugin_host::node::HttpFetch;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::client::Remote;
-use crate::{commands, Error, Res};
+use crate::{commands, wsl, Error, Res};
 
 /// One remote host as `hosts.json` lists it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -163,8 +164,14 @@ impl Hosts {
                 cmd
             }
             Launch::Wsl { distro } => {
-                let mut cmd = duolo_core::process::command(wsl_exe()?);
-                cmd.args(crate::wsl::serve_args(distro, crate::rpc::build()));
+                let build = crate::rpc::build();
+                let shell = wsl::Shell::wsl(wsl_exe()?, distro);
+                wsl::ensure_installed(distro, build, &shell, |file| match std::env::var_os(LOCAL_ARCHIVE) {
+                    Some(path) => Ok(std::fs::read(path)?),
+                    None => wsl::download_release(&HttpFetch, build, file),
+                })?;
+                let mut cmd = duolo_core::process::command(&shell.program);
+                cmd.args(wsl::serve_args(distro, build)).envs(shell.env.iter().map(|(k, v)| (k, v)));
                 cmd
             }
         };
@@ -314,6 +321,9 @@ impl Hosts {
         lock(&self.conns).remove(id);
     }
 }
+
+/// A `duolo` release archive to install in WSL instead of downloading one, for builds that aren't released.
+const LOCAL_ARCHIVE: &str = "DUOLO_WSL_ARCHIVE";
 
 /// Windows' own `wsl.exe`, by its full path: a bare name could find another program first (in the working folder).
 pub fn wsl_exe() -> Res<std::path::PathBuf> {

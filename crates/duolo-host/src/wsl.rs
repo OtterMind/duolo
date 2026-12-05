@@ -2,6 +2,16 @@
 //! start `duolo serve` in one and how to install it there. Plain logic, the same on every system so it is tested
 //! everywhere; reading the registry and running `wsl.exe` is the Windows app's part.
 
+use std::io::Write;
+use std::path::PathBuf;
+use std::process::{Output, Stdio};
+
+use duolo_core::UserError;
+use duolo_plugin_host::node::Fetch;
+use sha2::{Digest, Sha256};
+
+use crate::Res;
+
 /// The id a distro has as a host.
 pub fn host_id(distro: &str) -> String {
     format!("wsl:{distro}")
@@ -137,6 +147,99 @@ ls -1t "$dir" | tail -n +3 | while read -r old; do [ "$old" = "{build}" ] || rm 
     )
 }
 
+/// Runs shell scripts in a distro: `program args… <script>`, with input on the script's standard input. For WSL
+/// that is `wsl.exe -d <distro> --exec /bin/sh -c <script>`; tests use a local `sh`.
+#[derive(Debug, Clone)]
+pub struct Shell {
+    pub program: PathBuf,
+    pub args: Vec<String>,
+    pub env: Vec<(String, String)>,
+}
+
+impl Shell {
+    /// The distro's shell through `wsl.exe`. `WSL_UTF8` makes `wsl.exe`'s own messages UTF-8 rather than UTF-16.
+    pub fn wsl(wsl_exe: PathBuf, distro: &str) -> Self {
+        let mut args = script_args(distro, "");
+        args.pop();
+        Self { program: wsl_exe, args, env: vec![("WSL_UTF8".into(), "1".into())] }
+    }
+
+    pub fn run(&self, script: &str, input: &[u8]) -> std::io::Result<Output> {
+        let mut cmd = duolo_core::process::command(&self.program);
+        cmd.args(&self.args).arg(script).envs(self.env.iter().map(|(k, v)| (k, v)));
+        cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        let mut child = cmd.spawn()?;
+        let stdin = child.stdin.take();
+        let input = input.to_vec();
+        // Written on its own thread: a script that doesn't read all of it must not leave us waiting.
+        let writer = std::thread::spawn(move || {
+            if let Some(mut stdin) = stdin {
+                let _ = stdin.write_all(&input);
+            }
+        });
+        let output = child.wait_with_output();
+        let _ = writer.join();
+        output
+    }
+}
+
+/// Makes sure `build` of `duolo` is installed in the distro: when it isn't, gets the release archive for the
+/// distro's machine from `archive` (given the file name) and installs it.
+pub fn ensure_installed(
+    distro: &str,
+    build: &str,
+    shell: &Shell,
+    archive: impl FnOnce(&str) -> Res<Vec<u8>>,
+) -> Res<()> {
+    let failed = |detail: String| UserError::WslInstallFailed { distro: distro.to_string(), detail };
+    let output = shell.run(&probe_script(build), &[]).map_err(|err| failed(err.to_string()))?;
+    let probe = parse_probe(&String::from_utf8_lossy(&output.stdout)).ok_or_else(|| failed(reason(&output)))?;
+    if probe.installed {
+        return Ok(());
+    }
+    let file = release_file(build, &probe.arch)
+        .ok_or_else(|| UserError::WslUnsupportedMachine { distro: distro.to_string(), arch: probe.arch.clone() })?;
+    let bytes = archive(&file)?;
+    let output = shell.run(&install_script(build), &bytes).map_err(|err| failed(err.to_string()))?;
+    if !output.status.success() {
+        return Err(failed(reason(&output)).into());
+    }
+    Ok(())
+}
+
+/// Downloads a release file and checks it against the `.sha256` next to it.
+pub fn download_release(fetch: &dyn Fetch, build: &str, file: &str) -> Res<Vec<u8>> {
+    let url = release_url(build, file);
+    let get = |url: &str| {
+        let mut bytes = Vec::new();
+        fetch
+            .fetch(url, &mut bytes, &mut |_| {})
+            .map(|_| bytes)
+            .map_err(|detail| UserError::DownloadFailed { url: url.to_string(), detail })
+    };
+    let sum = get(&format!("{url}.sha256"))?;
+    let want = parse_sha256(&String::from_utf8_lossy(&sum));
+    let bytes = get(&url)?;
+    if want.as_deref() != Some(sha256_hex(&bytes).as_str()) {
+        return Err(UserError::ChecksumMismatch { file: file.to_string() }.into());
+    }
+    Ok(bytes)
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The last lines a failed script printed, for the message.
+fn reason(output: &Output) -> String {
+    let text = String::from_utf8_lossy(if output.stderr.is_empty() { &output.stdout } else { &output.stderr });
+    let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    match lines.len() {
+        0 => output.status.to_string(),
+        n => lines[n.saturating_sub(3)..].join(" "),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -195,6 +298,74 @@ mod tests {
         assert_eq!(parse_sha256("nope"), None);
     }
 
+    /// A release archive with a `duolo` that prints its version.
+    #[cfg(unix)]
+    fn archive(dir: &std::path::Path) -> Vec<u8> {
+        let program = dir.join("duolo");
+        std::fs::write(&program, "#!/bin/sh\necho duolo 1\n").unwrap();
+        let archive = dir.join("duolo.tar.gz");
+        let packed =
+            std::process::Command::new("tar").arg("-czf").arg(&archive).arg("-C").arg(dir).arg("duolo").status();
+        assert!(packed.unwrap().success());
+        std::fs::read(&archive).unwrap()
+    }
+
+    #[cfg(unix)]
+    fn local_shell(home: &std::path::Path) -> Shell {
+        let env = vec![("HOME".to_string(), home.display().to_string())];
+        Shell { program: "/bin/sh".into(), args: vec!["-c".into()], env }
+    }
+
+    #[test]
+    fn runs_scripts_in_the_distro_through_wsl() {
+        let shell = Shell::wsl(r"C:\Windows\System32\wsl.exe".into(), "Ubuntu");
+        assert_eq!(shell.args, ["-d", "Ubuntu", "--exec", "/bin/sh", "-c"]);
+    }
+
+    /// Installs once, then finds it installed; a machine without a build fails with its name.
+    #[cfg(unix)]
+    #[test]
+    fn installs_what_is_missing_once() {
+        let (home, work) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let bytes = archive(work.path());
+        let shell = local_shell(home.path());
+        let mut asked = Vec::new();
+        ensure_installed("Ubuntu", "1.2.3", &shell, |file| {
+            asked.push(file.to_string());
+            Ok(bytes.clone())
+        })
+        .unwrap();
+        assert_eq!(asked.len(), 1);
+        assert!(asked[0].starts_with("duolo-1.2.3-linux-"));
+        assert!(home.path().join(".duolo/bin/1.2.3/duolo").is_file());
+        ensure_installed("Ubuntu", "1.2.3", &shell, |_| panic!("downloaded again")).unwrap();
+        // A broken archive is reported with what the script said.
+        let err = ensure_installed("Ubuntu", "1.2.4", &shell, |_| Ok(b"junk".to_vec())).unwrap_err();
+        assert_eq!(err.code(), "wslInstallFailed");
+    }
+
+    struct Served(Vec<(String, Vec<u8>)>);
+
+    impl Fetch for Served {
+        fn fetch(&self, url: &str, out: &mut dyn std::io::Write, _: &mut dyn FnMut(u64)) -> Result<(), String> {
+            let found = self.0.iter().find(|(u, _)| u == url).ok_or("404")?;
+            out.write_all(&found.1).map_err(|e| e.to_string())
+        }
+    }
+
+    #[test]
+    fn downloads_only_what_matches_its_checksum() {
+        let url = release_url("1.2.3", "d.tar.gz");
+        let sum = format!("{}  d.tar.gz\n", sha256_hex(b"good"));
+        let served =
+            |body: &[u8]| Served(vec![(format!("{url}.sha256"), sum.clone().into()), (url.clone(), body.to_vec())]);
+        assert_eq!(download_release(&served(b"good"), "1.2.3", "d.tar.gz").unwrap(), b"good");
+        let bad = download_release(&served(b"bad"), "1.2.3", "d.tar.gz").unwrap_err();
+        assert_eq!(bad.code(), "checksumMismatch");
+        let missing = download_release(&Served(vec![]), "1.2.3", "d.tar.gz").unwrap_err();
+        assert_eq!(missing.code(), "downloadFailed");
+    }
+
     /// The install script, run by a real shell on an archive like the release's.
     #[cfg(unix)]
     #[test]
@@ -204,11 +375,7 @@ mod tests {
 
         let home = tempfile::tempdir().unwrap();
         let work = tempfile::tempdir().unwrap();
-        let program = work.path().join("duolo");
-        std::fs::write(&program, "#!/bin/sh\necho duolo 1\n").unwrap();
-        let archive = work.path().join("duolo.tar.gz");
-        let packed = Command::new("tar").arg("-czf").arg(&archive).arg("-C").arg(work.path()).arg("duolo").status();
-        assert!(packed.unwrap().success());
+        let bytes = archive(work.path());
         let install = |build: &str, bytes: &[u8]| {
             let mut child = Command::new("/bin/sh")
                 .args(["-c", &install_script(build)])
@@ -220,7 +387,6 @@ mod tests {
             child.stdin.take().unwrap().write_all(bytes).unwrap();
             child.wait().unwrap().success()
         };
-        let bytes = std::fs::read(&archive).unwrap();
         for build in ["1.0.0", "1.0.1", "1.0.2"] {
             assert!(install(build, &bytes));
             std::thread::sleep(std::time::Duration::from_millis(1100));

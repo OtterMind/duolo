@@ -639,6 +639,8 @@
   "account.sourceApp": "Depuis {app}",
   "accountPlugin.meter": "Utilisation du compte dans la barre latérale",
   "account.autoSwitch": "Changer de compte quand le quota est épuisé",
+  "account.freshSession": "Démarrer une nouvelle session quand la conversation est longue",
+  "account.freshSessionHint": "Quand le contexte atteint 15 % de la fenêtre du modèle, le compte suivant démarre une nouvelle session avec un résumé au lieu de relire toute la conversation, ce qui économise son quota. Vous pouvez toujours reprendre la session précédente depuis la tâche.",
   "account.default": "Par défaut",
   "account.unnamed": "Compte {n}",
   "account.addTitle": "Ajouter un compte {agent}",

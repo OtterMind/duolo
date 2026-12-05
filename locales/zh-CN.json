@@ -639,6 +639,8 @@
   "account.sourceApp": "来自 {app}",
   "accountPlugin.meter": "侧栏账号额度",
   "account.autoSwitch": "额度用完时自动换账号",
+  "account.freshSession": "对话很长时开新会话",
+  "account.freshSessionHint": "上下文到了模型窗口的 15% 时，换到的账号带着交接说明开新会话，不把整段对话重读一遍，省额度。之后在任务里仍然可以接回原会话。",
   "account.default": "默认",
   "account.unnamed": "账号 {n}",
   "account.addTitle": "添加 {agent} 账号",

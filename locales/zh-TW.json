@@ -639,6 +639,8 @@
   "account.sourceApp": "來自 {app}",
   "accountPlugin.meter": "側邊欄帳號額度",
   "account.autoSwitch": "額度用完時自動換帳號",
+  "account.freshSession": "對話很長時開新工作階段",
+  "account.freshSessionHint": "上下文到了模型視窗的 15% 時，換到的帳號帶著交接說明開新工作階段，不把整段對話重讀一遍，省額度。之後在任務裡仍然可以接回原工作階段。",
   "account.default": "預設",
   "account.unnamed": "帳號 {n}",
   "account.addTitle": "新增 {agent} 帳號",

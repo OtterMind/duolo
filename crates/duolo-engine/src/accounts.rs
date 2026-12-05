@@ -25,6 +25,8 @@ pub(crate) struct Accounts {
     chosen: BTreeMap<String, String>,
     /// 额度用完时自动换账号（`settings.json` 的 `auto_switch_account`）。
     auto_switch: bool,
+    /// 换账号时上下文太大就开新会话（`settings.json` 的 `fresh_session_on_switch`）。
+    fresh_session: bool,
     /// 每个正在运行的 Agent 用的是哪个账号（启动时定下）。
     used: HashMap<AgentKey, Account>,
     /// 额度用完的账号，什么时候发现的。
@@ -38,6 +40,7 @@ impl Accounts {
         Self {
             chosen: settings.accounts.clone(),
             auto_switch: settings.auto_switch_account.unwrap_or(true),
+            fresh_session: settings.fresh_session_on_switch.unwrap_or(true),
             ..Default::default()
         }
     }
@@ -84,11 +87,22 @@ impl Engine {
         self.save_account_settings();
     }
 
+    pub fn fresh_session_on_switch(&self) -> bool {
+        self.accounts.fresh_session
+    }
+
+    /// 换账号时上下文太大就开新会话；关掉时总是接回原来的会话。
+    pub fn set_fresh_session_on_switch(&mut self, on: bool) {
+        self.accounts.fresh_session = on;
+        self.save_account_settings();
+    }
+
     fn save_account_settings(&self) {
         let file = self.paths.settings_file();
         if let Ok(mut settings) = Settings::load(&file) {
             settings.accounts.clone_from(&self.accounts.chosen);
             settings.auto_switch_account = Some(self.accounts.auto_switch);
+            settings.fresh_session_on_switch = Some(self.accounts.fresh_session);
             let _ = settings.save(&file);
         }
     }
@@ -178,7 +192,7 @@ impl Engine {
             self.accounts.chosen.insert(kind.0.clone(), next.id());
             self.save_account_settings();
         }
-        let large = self.large_context(key);
+        let large = if self.accounts.fresh_session { self.large_context(key) } else { None };
         self.stop_agent(key);
         if let Some(context) = large {
             match self.fresh_session(key, context) {

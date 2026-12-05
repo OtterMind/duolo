@@ -1298,6 +1298,49 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn large_context_starts_a_fresh_session_after_switching_accounts() {
+        let (_dir, mut engine, task, key) = large_context_runs_out(true);
+        let events = wait_for(&mut engine, "fresh session", |events| {
+            events.iter().any(|e| matches!(e.kind, EventKind::FreshSession { tokens: 40_002, window: 200_000, .. }))
+        });
+        assert!(!events.is_empty());
+        let second = engine.chosen_account(&duolo_core::AgentKind("claude".into())).dir.unwrap();
+        let fresh = engine.writer_key(task).unwrap();
+        assert_ne!(fresh, key, "换了一个新会话");
+        wait_screen(&mut engine, fresh, &format!("home:{}", second.display()));
+        let started = screen(&engine, fresh);
+        assert!(started.contains("in a new session") && !started.contains("--resume"), "{started}");
+        assert_eq!(engine.digest(task).fresh.map(|f| (f.from, f.to)), Some((key.agent, fresh.agent)));
+
+        let back = engine.resume_earlier_session(task).unwrap();
+        assert_eq!(back, key, "接回原来的会话");
+        wait_screen(&mut engine, back, "--resume zz-1");
+        assert!(screen(&engine, back).contains(&format!("home:{}", second.display())), "用新账号");
+        assert_eq!(engine.digest(task).fresh, None);
+        let err = engine.resume_earlier_session(task).unwrap_err();
+        assert_eq!(err.downcast_ref::<UserError>(), Some(&UserError::EarlierSessionGone));
+        engine.close_task(task).unwrap();
+    }
+
+    /// 关掉「对话很长时开新会话」：上下文再大也接回原会话，和以前一样。设置重新打开后还在。
+    #[cfg(unix)]
+    #[test]
+    fn large_context_resumes_when_fresh_sessions_are_off() {
+        let (dir, mut engine, task, key) = large_context_runs_out(false);
+        let second = dir.path().join("home/accounts/claude/000000000000001");
+        wait_screen(&mut engine, key, &format!("home:{}", second.display()));
+        assert!(screen(&engine, key).contains("--resume zz-1"), "{}", screen(&engine, key));
+        assert_eq!(engine.writer_key(task).unwrap(), key);
+        assert_eq!(engine.digest(task).fresh, None);
+        engine.close_task(task).unwrap();
+        drop(engine);
+        let reopened = Engine::open(Paths::at(dir.path().join("home"))).unwrap();
+        assert!(!reopened.fresh_session_on_switch());
+    }
+
+    /// 有两个账号、原来的会话已经有 4 万 token 上下文（Claude 声明的窗口是 20 万，到了 15%）的任务，
+    /// 启动后马上报额度用完。`fresh` 是「对话很长时开新会话」的设置。
+    #[cfg(unix)]
+    fn large_context_runs_out(fresh: bool) -> (tempfile::TempDir, Engine, TaskId, AgentKey) {
         let (dir, engine, project) = engine("cat");
         drop(engine);
         let hook = dir.path().join("hook.sh");
@@ -1325,9 +1368,9 @@ mod tests {
         engine.set_agent_home(dir.path().join("user-home"));
         duolo_core::process::remember("sh", &["--version".to_string()], "2.1.300 (Claude Code)");
         engine.set_hook_program(hook.clone());
+        engine.set_fresh_session_on_switch(fresh);
 
         let task = engine.create_task(&project, "Export orders").unwrap();
-        // 原来的会话已经有 4 万 token 的上下文（Claude 声明的窗口是 20 万，到了 15%）。
         let worktree = engine.state().task(task).unwrap().worktree.clone();
         let sessions = dir.path().join("user-home/.claude/projects").join(
             worktree
@@ -1345,26 +1388,7 @@ mod tests {
         .unwrap();
         let key = engine.writer_key(task).unwrap();
         engine.start_agent(key).unwrap();
-
-        let events = wait_for(&mut engine, "fresh session", |events| {
-            events.iter().any(|e| matches!(e.kind, EventKind::FreshSession { tokens: 40_002, window: 200_000, .. }))
-        });
-        assert!(!events.is_empty());
-        let fresh = engine.writer_key(task).unwrap();
-        assert_ne!(fresh, key, "换了一个新会话");
-        wait_screen(&mut engine, fresh, &format!("home:{}", second.display()));
-        let started = screen(&engine, fresh);
-        assert!(started.contains("in a new session") && !started.contains("--resume"), "{started}");
-        assert_eq!(engine.digest(task).fresh.map(|f| (f.from, f.to)), Some((key.agent, fresh.agent)));
-
-        let back = engine.resume_earlier_session(task).unwrap();
-        assert_eq!(back, key, "接回原来的会话");
-        wait_screen(&mut engine, back, "--resume zz-1");
-        assert!(screen(&engine, back).contains(&format!("home:{}", second.display())), "用新账号");
-        assert_eq!(engine.digest(task).fresh, None);
-        let err = engine.resume_earlier_session(task).unwrap_err();
-        assert_eq!(err.downcast_ref::<UserError>(), Some(&UserError::EarlierSessionGone));
-        engine.close_task(task).unwrap();
+        (dir, engine, task, key)
     }
 
     /// 能定会话编号的：启动时就定好、记下，下次按它恢复；重新开始时换一个新的。

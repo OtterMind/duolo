@@ -639,6 +639,8 @@
   "account.sourceApp": "{app} kaynaklı",
   "accountPlugin.meter": "Kenar çubuğunda hesap kullanımı",
   "account.autoSwitch": "Kullanım bitince hesap değiştir",
+  "account.freshSession": "Konuşma uzunsa yeni oturum başlat",
+  "account.freshSessionHint": "Bağlam modelin penceresinin %15'ine ulaştığında sonraki hesap tüm konuşmayı yeniden okumak yerine bir özetle yeni oturum başlatır ve kullanımı korur. Önceki oturuma görevden yine dönebilirsiniz.",
   "account.default": "Varsayılan",
   "account.unnamed": "Hesap {n}",
   "account.addTitle": "{agent} hesabı ekle",

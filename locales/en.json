@@ -639,6 +639,8 @@
   "account.sourceApp": "From {app}",
   "accountPlugin.meter": "Sidebar account usage",
   "account.autoSwitch": "Switch accounts when usage runs out",
+  "account.freshSession": "Start a new session when the conversation is long",
+  "account.freshSessionHint": "When the context reaches 15% of the model's window, the next account starts a new session with a summary instead of rereading the whole conversation, which saves its usage. You can still resume the earlier session from the task.",
   "account.default": "Default",
   "account.unnamed": "Account {n}",
   "account.addTitle": "Add a {agent} account",

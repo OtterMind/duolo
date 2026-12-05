@@ -639,6 +639,8 @@
   "account.sourceApp": "Từ {app}",
   "accountPlugin.meter": "Mức sử dụng tài khoản ở thanh bên",
   "account.autoSwitch": "Đổi tài khoản khi hết hạn mức",
+  "account.freshSession": "Bắt đầu phiên mới khi cuộc trò chuyện dài",
+  "account.freshSessionHint": "Khi ngữ cảnh đạt 15% cửa sổ của mô hình, tài khoản tiếp theo bắt đầu phiên mới kèm bản tóm tắt thay vì đọc lại toàn bộ cuộc trò chuyện, giúp tiết kiệm hạn mức. Bạn vẫn có thể tiếp tục phiên trước từ tác vụ.",
   "account.default": "Mặc định",
   "account.unnamed": "Tài khoản {n}",
   "account.addTitle": "Thêm tài khoản {agent}",

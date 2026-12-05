@@ -1244,6 +1244,9 @@ export const api = {
   accountUsage: (task: number, force = false) => invoke<AccountUsage | null>("account_usage", { task, force }),
   agentUsage: (agent: string, force = false) => invoke<AccountUsage[]>("agent_usage", { agent, force }),
   setAutoSwitchAccount: (on: boolean) => invoke<void>("set_auto_switch_account", { on }),
+  /** 换账号时上下文太大就开新会话接着做（默认开着）。 */
+  freshSessionOnSwitch: () => invoke<boolean>("fresh_session_on_switch"),
+  setFreshSessionOnSwitch: (on: boolean) => invoke<void>("set_fresh_session_on_switch", { on }),
   setupWrite: (data: string) => invoke<void>("setup_write", { data }),
   setupResize: (rows: number, cols: number) => invoke<void>("setup_resize", { rows, cols }),
   setupStop: () => invoke<void>("setup_stop"),

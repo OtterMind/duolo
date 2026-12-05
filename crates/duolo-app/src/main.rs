@@ -376,6 +376,8 @@ fn main() {
             commands::remove_account,
             commands::auto_switch_account,
             commands::set_auto_switch_account,
+            commands::fresh_session_on_switch,
+            commands::set_fresh_session_on_switch,
             commands::account_usage,
             commands::agent_usage,
             commands::reported_usage,

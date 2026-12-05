@@ -160,6 +160,7 @@ Agent 报告额度用完（`[account].limit_errors`），设置里又开着自�
   拿到和换 Agent 时一样的交接说明（需求、最近的对话、让它先看 git 里改了什么），一般只有几千 token。原来的会话记进 `retired`，还能接回来。
   只对写代码的 Agent 这样做，审阅者照旧接回。
 - **读不出上下文大小**（会话记录的格式不支持，或者还没回复过）时接回原会话，和以前一样。
+- 设置 → AI 账号里的「对话很长时开新会话」（`settings.json` 的 `fresh_session_on_switch`，默认开着）关掉后，总是接回原会话。
 
 上下文大小取自 Agent 自己写的会话记录里最近一次的用量（`transcript::Format::context`），只读会话文件末尾的 1 MB：
 Claude 是一条回复的 `usage`（输入、写缓存、读缓存、输出四项加起来），Codex 是 `token_count` 事件的 `last_token_usage`，

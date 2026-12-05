@@ -639,6 +639,8 @@
   "account.sourceApp": "{app} から",
   "accountPlugin.meter": "サイドバーのアカウント使用量",
   "account.autoSwitch": "使用上限に達したらアカウントを切り替える",
+  "account.freshSession": "会話が長いときは新しいセッションで続ける",
+  "account.freshSessionHint": "コンテキストがモデルのウィンドウの 15% に達したら、次のアカウントでは会話全体を読み直さず、引き継ぎメモ付きの新しいセッションで続けて使用量を節約します。元のセッションにはタスクからいつでも戻せます。",
   "account.default": "デフォルト",
   "account.unnamed": "アカウント {n}",
   "account.addTitle": "{agent} アカウントを追加",

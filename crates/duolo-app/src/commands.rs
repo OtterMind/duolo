@@ -1550,6 +1550,17 @@ pub fn set_auto_switch_account(state: State<'_, AppState>, on: bool) {
     state.engine().set_auto_switch_account(on);
 }
 
+/// 换账号时上下文太大就开新会话接着做。
+#[tauri::command]
+pub fn fresh_session_on_switch(state: State<'_, AppState>) -> bool {
+    state.engine().fresh_session_on_switch()
+}
+
+#[tauri::command]
+pub fn set_fresh_session_on_switch(state: State<'_, AppState>, on: bool) {
+    state.engine().set_fresh_session_on_switch(on);
+}
+
 /// 设置里的通知开关，和现在有没有系统的通知权限。
 #[derive(Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]

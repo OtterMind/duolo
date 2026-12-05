@@ -639,6 +639,8 @@
   "account.sourceApp": "Dari {app}",
   "accountPlugin.meter": "Penggunaan akun di bilah sisi",
   "account.autoSwitch": "Ganti akun saat kuota habis",
+  "account.freshSession": "Mulai sesi baru jika percakapan panjang",
+  "account.freshSessionHint": "Saat konteks mencapai 15% dari jendela model, akun berikutnya memulai sesi baru dengan ringkasan alih-alih membaca ulang seluruh percakapan, sehingga kuotanya lebih hemat. Sesi sebelumnya tetap bisa dilanjutkan dari tugas.",
   "account.default": "Bawaan",
   "account.unnamed": "Akun {n}",
   "account.addTitle": "Tambah akun {agent}",

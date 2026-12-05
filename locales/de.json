@@ -639,6 +639,8 @@
   "account.sourceApp": "Aus {app}",
   "accountPlugin.meter": "Kontonutzung in der Seitenleiste",
   "account.autoSwitch": "Konto wechseln, wenn das Kontingent aufgebraucht ist",
+  "account.freshSession": "Bei langem Gespräch eine neue Sitzung starten",
+  "account.freshSessionHint": "Erreicht der Kontext 15 % des Modellfensters, startet das nächste Konto eine neue Sitzung mit einer Zusammenfassung, statt das ganze Gespräch erneut zu lesen – das schont sein Kontingent. Die frühere Sitzung lässt sich in der Aufgabe weiterhin fortsetzen.",
   "account.default": "Standard",
   "account.unnamed": "Konto {n}",
   "account.addTitle": "{agent}-Konto hinzufügen",

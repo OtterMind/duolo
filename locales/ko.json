@@ -639,6 +639,8 @@
   "account.sourceApp": "{app}에서 가져옴",
   "accountPlugin.meter": "사이드바 계정 사용량",
   "account.autoSwitch": "사용 한도에 도달하면 계정 전환",
+  "account.freshSession": "대화가 길면 새 세션으로 이어가기",
+  "account.freshSessionHint": "컨텍스트가 모델 창의 15%에 이르면 다음 계정은 대화 전체를 다시 읽지 않고 인수인계 요약과 함께 새 세션을 시작해 사용량을 아낍니다. 작업에서 이전 세션으로 언제든 돌아갈 수 있습니다.",
   "account.default": "기본",
   "account.unnamed": "계정 {n}",
   "account.addTitle": "{agent} 계정 추가",

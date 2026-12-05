@@ -1,16 +1,17 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { ArrowUp, FilePen, FileText, Globe, Mic, Search, Square, SquareTerminal, Trash2, Wrench } from "lucide-react";
+import { ArrowUp, ChevronRight, FilePen, FileText, Globe, Mic, Plus, Search, Square, SquareTerminal, Trash2, Wrench } from "lucide-react";
 
 import { errorMessage, useT } from "../i18n";
-import { api, type Agent, type Plan, type Task, type TaskEvent } from "../lib/api";
-import { BotHome, BotWaiting, type BotContext } from "./Bot";
-import { onAskBot, onBotHomeRequest, takeBotDraft, takeBotHomeRequest } from "../lib/botHome";
+import { api, type Agent, type Task, type TaskEvent } from "../lib/api";
+import { BotHome, type BotContext } from "./Bot";
+import { onAskBot, takeBotDraft } from "../lib/botHome";
+import { showBotPanel, useBotPanel } from "../lib/botPanel";
+import { pendingItems } from "../lib/pending";
 import { TALK_KEY } from "../lib/platform";
 import type { Voice, VoiceTarget } from "../lib/voice";
 import { Markdown } from "./Markdown";
 import { PermissionMenu, useLaunchSettings } from "./PermissionMenu";
-import { PlanCard } from "./PlanCard";
 import { RunningIcon } from "./StatusIcon";
 
 interface Props {
@@ -19,7 +20,7 @@ interface Props {
   voice: Voice;
   /** 聊天页打开期间，语音文字插到输入框里。 */
   setVoiceTarget(target: VoiceTarget | null): void;
-  /** Duolo Bot 的对话：它拆出来的方案按时间插在对话里，派出去的任务在等你选时也在这里回答。 */
+  /** Duolo Bot's chat: a plain chat; what waits for you is in its side panel, reached from the entry above the input. */
   bot?: BotContext;
   onError(err: unknown): void;
 }
@@ -41,15 +42,7 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onError }: P
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const [starting, setStarting] = useState(false);
-  // The bot's home: always shown while the chat is empty; later reached from the button at the top or ⌘K.
-  const [home, setHome] = useState(() => !!bot && takeBotHomeRequest());
-  useEffect(() => {
-    if (!bot) return;
-    return onBotHomeRequest(() => {
-      setHome(true);
-      scroller.current?.scrollTo({ top: 0 });
-    });
-  }, [!!bot]);
+  const panel = useBotPanel();
   // Text another page asked to put in the bot's input (`askBot`), for the user to finish and send.
   useEffect(() => {
     if (!bot) return;
@@ -119,7 +112,7 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onError }: P
   useLayoutEffect(() => {
     const el = scroller.current;
     if (el && stick.current) el.scrollTop = el.scrollHeight;
-  }, [items, agent.draft, bot?.plans]);
+  }, [items, agent.draft]);
   const onScroll = () => {
     const el = scroller.current;
     if (el) stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
@@ -159,7 +152,6 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onError }: P
   const sendText = async (value: string) => {
     const said = value.trim();
     if (!said) return;
-    setHome(false);
     stick.current = true;
     setText("");
     if (!(await run({ type: "send_message", task: task.id, text: said }))) setText(said);
@@ -185,31 +177,19 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onError }: P
   const recording = voice.phase.kind === "recording" && voice.targetKind === "text";
   // 还没和 bot 说过话：显示它是谁、能做什么。
   const welcome = bot && !items.some((i) => i.type === "message") && !draft?.text;
-  // 最后一份等批准的方案下面给几句常用的改法。
-  const lastProposed = bot && [...bot.plans].reverse().find((p) => p.status === "proposed");
   const prefill = (value: string) => {
     setText(value);
     input.current?.focus();
   };
-  // When the chat has messages the home covers it, and "Back to chat" returns.
-  const covering = !!bot && home && !welcome;
-  const closeHome = () => {
-    stick.current = true;
-    setHome(false);
-  };
+  // The one entry to what waits for you, while the panel is closed.
+  const pending = bot ? pendingItems(bot.plans, bot.tasks).length : 0;
 
   return (
     <div className="chat">
       <div className="chat-scroll" ref={scroller} onScroll={onScroll}>
         <div className="chat-column">
-          {bot && (welcome || home) && (
-            <BotHome
-              bot={bot}
-              onSend={(value) => void sendText(value)}
-              onPrefill={prefill}
-              onClose={covering ? closeHome : undefined}
-              onError={onError}
-            />
+          {bot && welcome && (
+            <BotHome bot={bot} onSend={(value) => void sendText(value)} onPrefill={prefill} onError={onError} />
           )}
           {!bot && items.length === 0 && !draft?.text && (
             <p className="chat-empty">
@@ -220,32 +200,9 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onError }: P
                   : t("chat.empty", { agent: agent.name })}
             </p>
           )}
-          {!covering && withPlans(items, bot?.plans ?? []).map((entry) =>
-            "seq" in entry ? (
-              <ChatItem key={entry.seq} item={entry} open={entry === asking} />
-            ) : (
-              <div className="plan-entry" key={`plan-${entry.id}`}>
-                <PlanCard
-                  plan={entry}
-                  tasks={bot?.tasks ?? []}
-                  onOpenTask={(id) => bot?.onOpenTask(id)}
-                  onRevise={(plan) => prefill(t("plan.revisePrefix", { plan: plan.id }) + " ")}
-                  onSay={(value) => void sendText(value)}
-                  onError={onError}
-                />
-                {entry === lastProposed && (
-                  <div className="bot-quick">
-                    {[t("plan.quickNoReview"), t("plan.quickOneTask")].map((q) => (
-                      <button key={q} className="chip" onClick={() => void sendText(t("plan.revisePrefix", { plan: entry.id }) + " " + q)}>
-                        {q}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-            ),
-          )}
-          {bot && <BotWaiting bot={bot} onError={onError} />}
+          {items.map((item) => (
+            <ChatItem key={item.seq} item={item} open={item === asking} />
+          ))}
           {asking && (
             <div className="chat-ask">
               <div className="chat-ask-title">{t("chat.asks", { agent: agent.name })}</div>
@@ -312,7 +269,20 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onError }: P
             </button>
           </div>
         )}
+        {bot && pending > 0 && !panel.open && (
+          <button className="bot-entry" onClick={() => showBotPanel("pending")}>
+            <span className="bot-entry-dot" />
+            {t("bot.pendingCount", { n: pending })}
+            <span className="dim">⌘⇧Y</span>
+            <ChevronRight size={12} strokeWidth={2} className="dim" />
+          </button>
+        )}
         <div className={`chat-input ${recording ? "is-recording" : ""}`} data-focus-home>
+          {bot && (
+            <button className="icon-btn chat-more" title={t("bot.panelCan")} aria-label={t("bot.panelCan")} onClick={() => showBotPanel("can")}>
+              <Plus size={15} strokeWidth={1.9} />
+            </button>
+          )}
           <textarea
             ref={input}
             rows={1}
@@ -353,18 +323,6 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onError }: P
       </div>
     </div>
   );
-}
-
-/** 对话和方案按时间排在一起：方案在它提出之前的最后一句之后。 */
-function withPlans(items: Item[], plans: Plan[]): (Item | Plan)[] {
-  if (plans.length === 0) return items;
-  const out: (Item | Plan)[] = [];
-  let p = 0;
-  for (const item of items) {
-    while (p < plans.length && plans[p].createdAt < item.at) out.push(plans[p++]);
-    out.push(item);
-  }
-  return out.concat(plans.slice(p));
 }
 
 function ChatItem({ item, open }: { item: Item; open: boolean }) {

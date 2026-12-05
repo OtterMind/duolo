@@ -19,8 +19,10 @@ import { ChatView } from "./ChatView";
 import { StatusIcon } from "./StatusIcon";
 import { AgentIcon } from "./AgentIcon";
 import type { ConfirmSpec } from "./Confirm";
-import { PlanCard } from "./PlanCard";
 import { useBotStatus, type BotContext } from "./Bot";
+import { BotPanel } from "./BotPanel";
+import { noticeNew, showBotPanel, useBotPanel } from "../lib/botPanel";
+import { pendingItems } from "../lib/pending";
 import { DuoloMark } from "./DuoloMark";
 import { VoiceBar } from "./VoiceBar";
 import { beginPaneDrag } from "../lib/paneDrag";
@@ -70,6 +72,12 @@ export function TaskView(props: Props) {
   const focusTerminal = () => {
     if (!chat) terminals.terminalFor(ref).term.focus();
   };
+  const panel = useBotPanel();
+  // Something new waits for you: the bot's panel opens on it by itself (closing it again is remembered per item).
+  const pendingKeys = props.bot ? pendingItems(props.bot.plans, props.bot.tasks).map((p) => p.key).join(" ") : "";
+  useEffect(() => {
+    if (pendingKeys && noticeNew(pendingKeys.split(" "))) showBotPanel("pending");
+  }, [pendingKeys]);
 
   return (
     <div className="task">
@@ -169,24 +177,6 @@ export function TaskView(props: Props) {
             />
           ) : (
             <>
-              {/* 调度 bot 在终端里运行时，等批准的方案放在终端上面。 */}
-              {props.bot && props.bot.plans.some((p) => p.status === "proposed") && (
-                <div className="plan-strip">
-                  {props.bot.plans
-                    .filter((p) => p.status === "proposed")
-                    .map((plan) => (
-                      <PlanCard
-                        key={plan.id}
-                        plan={plan}
-                        tasks={props.bot!.tasks}
-                        onOpenTask={props.bot!.onOpenTask}
-                        onRevise={focusTerminal}
-                        onSay={(text) => void api.execute({ type: "send_message", task: task.id, text }).catch(onError)}
-                        onError={onError}
-                      />
-                    ))}
-                </div>
-              )}
               <AgentTerminal key={`${task.id}:${agent.id}`} task={task} agent={agent} onError={onError} />
               {voice.enabled && <VoiceBar agent={ref} voice={voice} />}
             </>
@@ -233,6 +223,9 @@ export function TaskView(props: Props) {
               onError={onError}
             />
           </>
+        )}
+        {props.bot && panel.open && (
+          <BotPanel bot={props.bot} botTask={task.id} chat={chat} tab={panel.tab} onError={onError} />
         )}
         {reviewOpen && (
           <ReviewPanel

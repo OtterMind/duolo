@@ -55,7 +55,7 @@ describe("built-in toolbar buttons", () => {
   it("keep the order they had before the toolbar became a slot", () => {
     const everything = { ...NORMAL, "task.isBot": true, "view.inPane": true };
     expect(ids(visible(BUILTIN, everything, NO_PREFS, { "duolo.database": 2 }))).toEqual([
-      "bot.history",
+      "bot.home",
       "bot.archive",
       "database",
       "agent.permission",
@@ -78,8 +78,9 @@ describe("built-in toolbar buttons", () => {
     expect(ids(visible(BUILTIN, NORMAL, NO_PREFS, { "acme.other": 1 }))).not.toContain("database");
     // The permission menu is for a writer in a terminal that is not a shell.
     expect(shown({ "agent.surface": "chat" })).not.toContain("agent.permission");
+    // The bot's side panel toggle, in chat and in a terminal.
     expect(shown({ "task.isBot": true, "agent.surface": "chat" })[0]).toBe("bot.home");
-    expect(shown({ "task.isBot": true })).not.toContain("bot.home");
+    expect(shown({ "task.isBot": true })[0]).toBe("bot.home");
     expect(shown({ "agent.role": "reviewer" })).not.toContain("agent.permission");
     expect(shown({ "agent.isShell": true })).not.toContain("agent.permission");
     // Terminal / chat switching needs an agent that can chat.

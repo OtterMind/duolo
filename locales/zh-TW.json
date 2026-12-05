@@ -1584,8 +1584,6 @@
   "plan.skipped": "已跳過",
   "plan.direct": "Duolo Bot 直接做了（依你的設定不需核准）",
   "home.title": "Duolo Bot 首頁",
-  "home.short": "首頁",
-  "home.backToChat": "回到對話",
   "home.allClear": "一切正常，說說要做什麼。",
   "home.handle": "交給 Duolo Bot",
   "home.handlePatrol": "看看每日巡檢「{patrol}」發現的事，從最舊的開始，提個方案。",
@@ -1690,5 +1688,18 @@
   "settings.autonomy.auto": "自主",
   "settings.autonomy.autoHint": "派工、清理、封存都自己做。大方案（3 個以上新任務或跨多個專案）和對外的事等你確認。",
   "settings.autonomy.open": "放開",
-  "settings.autonomy.openHint": "除了對外的事（合併、推送、開 PR、安裝外掛），其他都直接做。"
+  "settings.autonomy.openHint": "除了對外的事（合併、推送、開 PR、安裝外掛），其他都直接做。",
+  "bot.panel": "Duolo Bot 側欄",
+  "bot.panelPending": "待你確認",
+  "bot.panelTeam": "隊伍",
+  "bot.panelCan": "能做什麼",
+  "bot.panelClose": "收起側欄",
+  "bot.pendingCount": "{n} 件待你確認",
+  "bot.pendingNone": "沒有等你確認的事。",
+  "bot.pendingPlan": "方案 #{plan} · 核准 · {n} 項",
+  "bot.pendingChoice": "任務在等你選",
+  "bot.pendingReview": "審閱等你定 · {n} 條",
+  "bot.pendingReviewBody": "審閱裡有幾條等你決定，打開任務查看。",
+  "bot.teamNone": "沒有進行中的事。",
+  "plan.discardPlan": "不要這個方案"
 }

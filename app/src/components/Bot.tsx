@@ -1,14 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
-import { AlarmClock, ArrowRight, Check, Eye, House, ListChecks, RefreshCw, Sparkles, X } from "lucide-react";
+import { AlarmClock, ArrowRight, Check, Eye, RefreshCw, Sparkles, X } from "lucide-react";
 
 import { useI18n, useT } from "../i18n";
 import { api, type BotHome as BotHomeData, type BotHomeEntry, type Plan, type Task } from "../lib/api";
-import { requestBotHome } from "../lib/botHome";
+import { pendingItems } from "../lib/pending";
 import { pluginIcon } from "../lib/pluginIcons";
 import { formatWhen } from "../lib/schedule";
-import { awaitingYou } from "../lib/format";
-import { planProgress } from "../lib/plans";
-import { Popover } from "./AgentMenu";
 import { DuoloMark } from "./DuoloMark";
 import { RunningIcon } from "./StatusIcon";
 
@@ -20,12 +17,9 @@ export interface BotContext {
   onOpenTask(id: number): void;
 }
 
-/** 等你拍板的事：等批准的方案、在等你的任务、审阅里它说不改等你决定的。 */
+/** What waits for you: the "Waiting for you" tab of the bot's panel (see `pendingItems`). */
 export function decideCount(plans: Plan[], tasks: Task[]): number {
-  return (
-    plans.filter((p) => p.status === "proposed").length +
-    tasks.filter((task) => task.state === "needs_you" || (task.review?.findings.some(awaitingYou) ?? false)).length
-  );
+  return pendingItems(plans, tasks).length;
 }
 
 /** 对话页顶部的第二行：等你拍板的、在跑的；都没有时是管着几个项目。 */
@@ -40,21 +34,21 @@ export function useBotStatus(bot: BotContext): string {
 
 /**
   * Duolo Bot's home: what needs you now, whether to turn on patrols, shortcuts, capabilities by group, daily patrols.
-  * Shown while the chat is still empty; later reached from the button at the top of the chat or ⌘K. The backend supplies
-  * the content (`api.botHome`) so plugins can add to it later; opening it costs no tokens, picking an entry only fills the input (or sends it to the bot).
+  * Shown while the chat is still empty, and in the "What it can do" tab of the bot's panel (`embedded`: no welcome, and
+  * what waits for you is the panel's first tab). The backend supplies the content (`api.botHome`) so plugins can add to it;
+  * opening it costs no tokens, picking an entry only fills the input (or sends it to the bot).
  */
 export function BotHome({
   bot,
   onSend,
   onPrefill,
-  onClose,
+  embedded = false,
   onError,
 }: {
   bot: BotContext;
   onSend(text: string): void;
   onPrefill(text: string): void;
-  /** Back to the chat when it already has messages. */
-  onClose?: () => void;
+  embedded?: boolean;
   onError(err: unknown): void;
 }) {
   const { t, locale } = useI18n();
@@ -83,21 +77,18 @@ export function BotHome({
   };
 
   return (
-    <div className="bot-home">
-      <div className="bot-home-head">
-        <DuoloMark size={44} />
-        <div className="grow">
-          <h2>{t("bot.welcomeTitle")}</h2>
-          <p>{t("bot.welcomeBody")}</p>
+    <div className={`bot-home ${embedded ? "is-embedded" : ""}`}>
+      {!embedded && (
+        <div className="bot-home-head">
+          <DuoloMark size={44} />
+          <div className="grow">
+            <h2>{t("bot.welcomeTitle")}</h2>
+            <p>{t("bot.welcomeBody")}</p>
+          </div>
         </div>
-        {onClose && (
-          <button className="btn small" onClick={onClose}>
-            {t("home.backToChat")}
-          </button>
-        )}
-      </div>
+      )}
 
-      <div className="bot-home-now">
+      {(!embedded || found.length > 0) && <div className="bot-home-now">
         {decide === 0 && found.length === 0 ? (
           <div className="bot-home-now-row is-fine">
             <Check size={14} strokeWidth={2.2} />
@@ -105,7 +96,7 @@ export function BotHome({
           </div>
         ) : (
           <>
-            {decide > 0 && (
+            {decide > 0 && !embedded && (
               <div className="bot-home-now-row">
                 <span className="bot-wait-dot">!</span>
                 <span className="grow">{t("bot.metaDecide", { n: decide })}</span>
@@ -124,7 +115,7 @@ export function BotHome({
             ))}
           </>
         )}
-      </div>
+      </div>}
 
       {home.askPatrols && (
         <div className="bot-home-ask">
@@ -233,113 +224,8 @@ export function BotHome({
   );
 }
 
-/** The button at the top of the chat that goes back to the home. */
-export function BotHomeButton({ compact }: { compact?: boolean }) {
-  const t = useT();
-  return (
-    <button className="btn small" title={t("home.title")} onClick={requestBotHome}>
-      <House size={13} strokeWidth={1.75} />
-      {!compact && t("home.short")}
-    </button>
-  );
-}
-
-/** 方案派出去的任务在等你选：问题、说明和选项直接放在对话里，点了就回答。 */
-export function BotWaiting({ bot, onError }: { bot: BotContext; onError(err: unknown): void }) {
-  const t = useT();
-  const dispatched = new Set(bot.plans.flatMap((p) => p.items.map((i) => i.created)));
-  const waiting = bot.tasks.filter((task) => task.waiting && (task.plan != null || dispatched.has(task.id)));
-  const answer = (task: Task, option: number) =>
-    void api
-      .execute({ type: "answer", task: task.id, option, prompt: task.waiting!.seq })
-      .then((r) => !r.ok && onError({ code: r.error ?? "internal" }), onError);
-  return (
-    <>
-      {waiting.map((task) => (
-        <div className="bot-wait" key={task.id}>
-          <div className="bot-wait-head">
-            <span className="bot-wait-dot">!</span>
-            <span className="grow ellipsis">{t("bot.waiting", { id: task.id })}</span>
-            <button className="plan-task-link" onClick={() => bot.onOpenTask(task.id)}>
-              {t("bot.openTask")}
-            </button>
-          </div>
-          {task.waiting!.question && <div className="bot-wait-question">{task.waiting!.question}</div>}
-          {task.waiting!.detail && <code className="bot-wait-detail">{task.waiting!.detail}</code>}
-          <div className="bot-actions">
-            {task.waiting!.options.map((option, i) => (
-              <button key={i} className={`btn ${i === 0 ? "bot-go" : ""}`} onClick={() => answer(task, i)}>
-                {option}
-              </button>
-            ))}
-          </div>
-        </div>
-      ))}
-    </>
-  );
-}
-
-/** 顶部的「需求记录」：每份方案一行，分进行中、已完成；点一条滚到对话里那张卡。 */
-export function BotHistory({ bot, onJump }: { bot: BotContext; onJump(plan: number): void }) {
-  const t = useT();
-  const [open, setOpen] = useState(false);
-  const rows = [...bot.plans].reverse().map((plan) => ({ plan, progress: planProgress(plan, bot.tasks) }));
-  const groups = [
-    { key: "active", label: t("bot.historyActive"), rows: rows.filter((r) => r.progress.group === "active") },
-    { key: "done", label: t("bot.historyDone"), rows: rows.filter((r) => r.progress.group === "done") },
-  ].filter((g) => g.rows.length > 0);
-  return (
-    <span className="dropdown-anchor bot-history-anchor">
-      <button className={`btn small ${open ? "is-open" : ""}`} title={t("bot.history")} onClick={() => setOpen((o) => !o)}>
-        <ListChecks size={13} strokeWidth={1.75} />
-        {t("bot.history")}
-      </button>
-      {open && (
-        <Popover onClose={() => setOpen(false)}>
-          <div className="bot-history">
-            <div className="bot-history-head">
-              <span className="grow">{t("bot.history")}</span>
-              <span className="dim">{t("bot.historyHint")}</span>
-            </div>
-            {groups.length === 0 && <div className="bot-history-empty">{t("bot.historyEmpty")}</div>}
-            {groups.map((g) => (
-              <div key={g.key}>
-                <div className="bot-history-group">
-                  {g.label} · {g.rows.length}
-                </div>
-                {g.rows.map(({ plan, progress }) => (
-                  <button
-                    key={plan.id}
-                    className="menu-item bot-history-row"
-                    onClick={() => {
-                      setOpen(false);
-                      onJump(plan.id);
-                    }}
-                  >
-                    <PlanMark plan={plan} finished={progress.finished} />
-                    <span className="bot-history-text">
-                      <span className="ellipsis">{plan.title}</span>
-                      <span className="dim ellipsis">
-                        {plan.status === "approved"
-                          ? progress.finished
-                            ? t("plan.statusDone")
-                            : t("plan.progress", { done: progress.done, n: progress.total })
-                          : t(plan.status === "proposed" ? "plan.statusProposed" : "plan.statusDiscarded")}
-                      </span>
-                    </span>
-                  </button>
-                ))}
-              </div>
-            ))}
-          </div>
-        </Popover>
-      )}
-    </span>
-  );
-}
-
-/** 需求记录每行前面的状态：等批准是绿点，进行中转圈，做完打勾，取消是叉。 */
-function PlanMark({ plan, finished }: { plan: Plan; finished: boolean }) {
+/** A plan's state in the request list: a dot while it waits for approval, a spinner in progress, a tick when done, a cross when cancelled. */
+export function PlanMark({ plan, finished }: { plan: Plan; finished: boolean }) {
   const t = useT();
   if (plan.status === "proposed") return <span className="plan-mark is-proposed" />;
   if (plan.status === "discarded")

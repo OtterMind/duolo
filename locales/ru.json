@@ -1584,8 +1584,6 @@
   "plan.skipped": "Пропущено",
   "plan.direct": "Duolo Bot сделал это без вопроса, как разрешают ваши настройки",
   "home.title": "Главная Duolo Bot",
-  "home.short": "Главная",
-  "home.backToChat": "Вернуться к чату",
   "home.allClear": "Всё в порядке. Скажите, что сделать.",
   "home.handle": "Передать Duolo Bot",
   "home.handlePatrol": "Посмотри, что нашла ежедневная проверка «{patrol}», и предложи, что делать, начиная со старого.",
@@ -1690,5 +1688,18 @@
   "settings.autonomy.auto": "Сам",
   "settings.autonomy.autoHint": "Сам распределяет работу, чистит и архивирует. Большие планы (3 и больше новых задач или несколько проектов) и всё, что уходит с этого компьютера, ждут вас.",
   "settings.autonomy.open": "Полная свобода",
-  "settings.autonomy.openHint": "Делает всё сразу, кроме того, что уходит с этого компьютера: слияния, отправки, pull request’ов, установки плагинов."
+  "settings.autonomy.openHint": "Делает всё сразу, кроме того, что уходит с этого компьютера: слияния, отправки, pull request’ов, установки плагинов.",
+  "bot.panel": "Панель Duolo Bot",
+  "bot.panelPending": "Ждёт вас",
+  "bot.panelTeam": "Команда",
+  "bot.panelCan": "Что умеет",
+  "bot.panelClose": "Закрыть панель",
+  "bot.pendingCount": "Ждёт вас: {n}",
+  "bot.pendingNone": "Ничего не ждёт вас.",
+  "bot.pendingPlan": "План №{plan} · одобрить · пунктов: {n}",
+  "bot.pendingChoice": "Задача ждёт вашего выбора",
+  "bot.pendingReview": "Ревью ждёт вашего решения · замечаний: {n}",
+  "bot.pendingReviewBody": "В ревью есть замечания, по которым нужно ваше решение. Откройте задачу, чтобы их увидеть.",
+  "bot.teamNone": "Ничего не выполняется.",
+  "plan.discardPlan": "Отказаться от плана"
 }

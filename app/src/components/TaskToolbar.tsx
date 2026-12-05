@@ -16,6 +16,7 @@ import {
   Maximize2,
   MessagesSquare,
   Minimize2,
+  PanelRight,
   SquareTerminal,
   X,
 } from "lucide-react";
@@ -45,7 +46,8 @@ import {
 import { runPluginAction, useActionStatuses, usePluginActions } from "../lib/usePluginActions";
 import type { WhenContext } from "../lib/when";
 import { AgentIcon } from "./AgentIcon";
-import { BotHistory, BotHomeButton, type BotContext } from "./Bot";
+import { decideCount, type BotContext } from "./Bot";
+import { toggleBotPanel, useBotPanel } from "../lib/botPanel";
 import type { ConfirmSpec } from "./Confirm";
 import { PermissionMenu, useLaunchSettings } from "./PermissionMenu";
 import { ReviewIcon, RunningIcon } from "./StatusIcon";
@@ -148,9 +150,7 @@ export function TaskToolbar(props: Props) {
   const render = (id: string) => {
     switch (id) {
       case "bot.home":
-        return props.bot && <BotHomeButton compact={props.compact} />;
-      case "bot.history":
-        return props.bot && <BotHistory bot={props.bot} onJump={jumpToPlan} />;
+        return props.bot && <BotPanelButton bot={props.bot} />;
       case "bot.archive":
         return (
           <button
@@ -613,11 +613,15 @@ function MoreMenu({ items, overflow, onDismiss }: { items: MenuItem[]; overflow:
 export { useNow };
 
 /** A plan was picked in the request history: scroll to its card in the conversation and flash it. */
-function jumpToPlan(id: number) {
-  const card = document.getElementById(`plan-${id}`);
-  if (!card) return;
-  card.scrollIntoView({ behavior: "smooth", block: "center" });
-  card.classList.remove("is-flash");
-  void card.offsetWidth;
-  card.classList.add("is-flash");
+/** Opens or closes the bot's side panel; the number is what waits for you. */
+function BotPanelButton({ bot }: { bot: BotContext }) {
+  const t = useT();
+  const panel = useBotPanel();
+  const waiting = decideCount(bot.plans, bot.tasks);
+  return (
+    <button className={`btn small ${panel.open ? "is-open" : ""}`} title={`${t("bot.panel")} (⌘⇧Y)`} aria-label={t("bot.panel")} onClick={toggleBotPanel}>
+      <PanelRight size={13} strokeWidth={1.75} />
+      {waiting > 0 && <span className="bot-panel-count">{waiting}</span>}
+    </button>
+  );
 }

@@ -1584,8 +1584,6 @@
   "plan.skipped": "Omitido",
   "plan.direct": "Duolo Bot lo hizo sin preguntar, como permiten tus ajustes",
   "home.title": "Inicio de Duolo Bot",
-  "home.short": "Inicio",
-  "home.backToChat": "Volver al chat",
   "home.allClear": "Todo en orden. Dime qué hacer.",
   "home.handle": "Dárselo a Duolo Bot",
   "home.handlePatrol": "Mira lo que encontró la revisión diaria \"{patrol}\" y propón qué hacer, empezando por lo más antiguo.",
@@ -1690,5 +1688,18 @@
   "settings.autonomy.auto": "Por su cuenta",
   "settings.autonomy.autoHint": "Reparte el trabajo, limpia y archiva por su cuenta. Los planes grandes (3 o más tareas nuevas, o varios proyectos) y lo que sale de este ordenador esperan por ti.",
   "settings.autonomy.open": "Sin intervenir",
-  "settings.autonomy.openHint": "Hace todo enseguida salvo lo que sale de este ordenador: fusionar, subir cambios, pull requests, instalar plugins."
+  "settings.autonomy.openHint": "Hace todo enseguida salvo lo que sale de este ordenador: fusionar, subir cambios, pull requests, instalar plugins.",
+  "bot.panel": "Panel de Duolo Bot",
+  "bot.panelPending": "Pendiente de ti",
+  "bot.panelTeam": "Equipo",
+  "bot.panelCan": "Qué puede hacer",
+  "bot.panelClose": "Cerrar el panel",
+  "bot.pendingCount": "{n} pendientes de ti",
+  "bot.pendingNone": "No hay nada pendiente de ti.",
+  "bot.pendingPlan": "Plan #{plan} · aprobar · {n} elementos",
+  "bot.pendingChoice": "Una tarea espera que elijas",
+  "bot.pendingReview": "La revisión espera tu decisión · {n} observaciones",
+  "bot.pendingReviewBody": "La revisión dejó observaciones para que decidas. Abre la tarea para verlas.",
+  "bot.teamNone": "No hay nada en curso.",
+  "plan.discardPlan": "Descartar este plan"
 }

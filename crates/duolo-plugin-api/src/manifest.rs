@@ -468,7 +468,7 @@ pub const MAX_BLOCK_CHARS: usize = 4096;
 /// Shortcuts Duolo itself uses (`MENU_SHORTCUTS` and `EXTRA_SHORTCUTS` in app/src/App.tsx) and the editing
 /// ones every app uses. Written the macOS way, modifiers in the order ⌘⌥⇧.
 pub const RESERVED_SHORTCUTS: &[&str] =
-    &["⌘⇧R", "⌘⌥↑", "⌘⌥↓", "⌘⇧F", "⌘⇧W", "⌘⇧↵", "⌘⌥←", "⌘⌥→", "⌘⇧Z", "⌘⇧N", "⌘⇧T", "⌘⌥I", "⌘⌥J"];
+    &["⌘⇧R", "⌘⌥↑", "⌘⌥↓", "⌘⇧F", "⌘⇧W", "⌘⇧↵", "⌘⌥←", "⌘⌥→", "⌘⇧Z", "⌘⇧N", "⌘⇧T", "⌘⌥I", "⌘⌥J", "⌘⇧Y"];
 
 /// A shortcut a plugin's button or menu item may claim: ⌘ with ⌥ and/or ⇧, then one letter, digit, arrow or
 /// ↵, and not one in [`RESERVED_SHORTCUTS`]. Plain ⌘ plus a key is for Duolo and the system (copy, paste,

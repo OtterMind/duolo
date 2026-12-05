@@ -1584,8 +1584,6 @@
   "plan.skipped": "건너뜀",
   "plan.direct": "설정에 따라 Duolo Bot이 묻지 않고 실행했습니다",
   "home.title": "Duolo Bot 홈",
-  "home.short": "홈",
-  "home.backToChat": "대화로 돌아가기",
   "home.allClear": "모두 괜찮습니다. 할 일을 말해 주세요.",
   "home.handle": "Duolo Bot에 맡기기",
   "home.handlePatrol": "일일 점검 \"{patrol}\"에서 찾은 것을 보고, 오래된 것부터 처리 계획을 제안해 줘.",
@@ -1690,5 +1688,18 @@
   "settings.autonomy.auto": "알아서",
   "settings.autonomy.autoHint": "작업 배분, 정리, 보관은 스스로 합니다. 큰 플랜(새 작업 3개 이상 또는 여러 프로젝트)과 이 컴퓨터 밖으로 나가는 일은 확인을 기다립니다.",
   "settings.autonomy.open": "모두 맡기기",
-  "settings.autonomy.openHint": "이 컴퓨터 밖으로 나가는 일(병합, 푸시, 풀 리퀘스트, 플러그인 설치) 외에는 바로 합니다."
+  "settings.autonomy.openHint": "이 컴퓨터 밖으로 나가는 일(병합, 푸시, 풀 리퀘스트, 플러그인 설치) 외에는 바로 합니다.",
+  "bot.panel": "Duolo Bot 패널",
+  "bot.panelPending": "확인 대기",
+  "bot.panelTeam": "팀",
+  "bot.panelCan": "할 수 있는 일",
+  "bot.panelClose": "패널 닫기",
+  "bot.pendingCount": "확인 대기 {n}건",
+  "bot.pendingNone": "확인할 일이 없습니다.",
+  "bot.pendingPlan": "플랜 #{plan} · 승인 · {n}개 항목",
+  "bot.pendingChoice": "작업이 선택을 기다립니다",
+  "bot.pendingReview": "리뷰가 결정을 기다립니다 · {n}건",
+  "bot.pendingReviewBody": "리뷰에 결정이 필요한 지적이 있습니다. 작업을 열어 확인하세요.",
+  "bot.teamNone": "진행 중인 일이 없습니다.",
+  "plan.discardPlan": "이 플랜 취소"
 }

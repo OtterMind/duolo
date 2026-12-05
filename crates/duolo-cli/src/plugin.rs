@@ -226,7 +226,8 @@ fn search(paths: &Paths, query: &str, refresh: bool, json: bool) -> Result<()> {
         return Ok(());
     }
     if found.is_empty() {
-        println!("{}", t("plugin.searchNone"));
+        let empty = loaded.entries.is_empty() && loaded.errors.is_empty();
+        println!("{}", t(if empty { "plugin.catalogEmpty" } else { "plugin.searchNone" }));
         return Ok(());
     }
     let width = found.iter().map(|l| l.entry.id.len()).max().unwrap_or(0) + 2;

@@ -559,6 +559,7 @@ pub const EVENTS: &[&str] = &[
     "review_started",
     "review_finished",
     "diff",
+    "conversation_started",
     "quota_changed",
     "quota_warning",
     "quota_limit",

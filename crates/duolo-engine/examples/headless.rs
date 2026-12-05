@@ -117,6 +117,7 @@ fn print_event(task: TaskId, kind: &EventKind) {
         EventKind::TaskCreated { title, branch } => println!("[#{task} created] {title} ({branch})"),
         EventKind::TaskRenamed { title, branch } => println!("[#{task} renamed] {title} ({branch})"),
         EventKind::TaskClosed => println!("[#{task} closed]"),
+        EventKind::ConversationStarted => println!("[#{task} new conversation]"),
         EventKind::Message { speaker, text, .. } => println!("[#{task} {speaker:?}] {}", one(text)),
         EventKind::Tool { tool, target, .. } => println!("[#{task} tool] {tool} {}", one(target)),
         EventKind::Status { status, .. } => println!("[#{task} status] {status}"),

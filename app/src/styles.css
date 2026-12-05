@@ -3305,6 +3305,23 @@ body.is-dragging-pane * {
   text-align: center;
   color: var(--dim);
 }
+/* Duolo Bot's earlier conversations: a link above the current one, and a line where the current one starts. */
+.chat-earlier {
+  align-self: center;
+}
+.chat-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--dim);
+  font-size: 12px;
+}
+.chat-divider::before,
+.chat-divider::after {
+  content: "";
+  flex: 1;
+  border-top: 1px solid var(--line);
+}
 .chat-user {
   align-self: flex-end;
   max-width: 80%;

@@ -19,8 +19,8 @@ use anyhow::Result;
 use duolo_core::text::truncate_chars;
 
 use duolo_core::{
-    t, tf, ActionOutcome, ActionStatus, AgentRole, AutomationId, Plan, PlanAction, PlanAutomation, PlanId, PlanItem,
-    PlanStatus, ProjectId, Settings, Surface, TaskId, UserError,
+    t, tf, ActionOutcome, ActionStatus, AgentRole, AutomationId, EventKind, Plan, PlanAction, PlanAutomation, PlanId,
+    PlanItem, PlanStatus, ProjectId, Settings, Speaker, Surface, TaskEvent, TaskId, UserError,
 };
 use serde::Deserialize;
 
@@ -29,6 +29,12 @@ use crate::events::now_millis;
 
 /// bot 所在的文件夹，在 `~/DuoloProjects` 下。
 pub const BOT_FOLDER: &str = "Dispatch";
+
+/// The file in the bot's folder with the end of its previous conversation (see [`Engine::new_bot_conversation`]).
+pub const PREVIOUS_CONVERSATION: &str = "previous-conversation.md";
+/// How many of the previous conversation's messages that file keeps, and how much of each.
+const PREVIOUS_MESSAGES: usize = 40;
+const PREVIOUS_MESSAGE_CHARS: usize = 2000;
 
 /// 告诉 bot 任务做完时，带上它最后一句话的前多少个字。
 const LAST_MESSAGE_CHARS: usize = 800;
@@ -128,6 +134,36 @@ impl Engine {
             Ok(())
         })?;
         Ok(id)
+    }
+
+    /// Starts Duolo Bot over in a new conversation: its agent stops and its next session starts fresh, and the end of
+    /// this conversation goes to [`PREVIOUS_CONVERSATION`] for it to read when needed. Plans, tasks, follow-ups, wakes,
+    /// what waits for the user and its notes live in Duolo's state and carry on (its instructions point it at
+    /// `memory.md` and `duolo status`).
+    pub fn new_bot_conversation(&mut self) -> Result<()> {
+        self.require_dispatch()?;
+        let bot = self.state().bot.filter(|id| self.state().task(*id).is_some()).ok_or(UserError::TaskNotFound)?;
+        let key = self.writer_key(bot)?;
+        let folder = self.state().task(bot).map(|t| t.worktree.clone()).ok_or(UserError::TaskNotFound)?;
+        let events = self.live.log.since(bot, 0)?;
+        std::fs::write(folder.join(PREVIOUS_CONVERSATION), previous_conversation(&events))?;
+        let running = self.is_running(key);
+        self.stop_agent(key);
+        self.live.pending.remove(&key);
+        self.update(|state| {
+            if let Some(agent) = state.task_mut(bot).and_then(|t| t.agent_mut(key.agent)) {
+                agent.launched = false;
+                agent.session = None;
+                agent.resume_note = None;
+                agent.prompt = None;
+            }
+            Ok(())
+        })?;
+        if running {
+            self.record(bot, EventKind::Status { agent: key.agent, status: "exited".into() });
+        }
+        self.record(bot, EventKind::ConversationStarted);
+        Ok(())
     }
 
     /// bot 所在的项目：`<parent>/Dispatch`，不建 git 仓库，bot 直接在里面运行。
@@ -533,6 +569,28 @@ impl Engine {
     }
 }
 
+/// The last messages of the bot's current conversation (after its latest [`EventKind::ConversationStarted`]), for
+/// [`PREVIOUS_CONVERSATION`].
+fn previous_conversation(events: &[TaskEvent]) -> String {
+    let start = events.iter().rposition(|e| e.kind == EventKind::ConversationStarted).map_or(0, |i| i + 1);
+    let said: Vec<(Speaker, &str)> = events[start..]
+        .iter()
+        .filter_map(|e| match &e.kind {
+            EventKind::Message { speaker, text, .. } => Some((*speaker, text.as_str())),
+            _ => None,
+        })
+        .collect();
+    let mut out = String::from("# The end of the previous conversation\n");
+    for (speaker, text) in &said[said.len().saturating_sub(PREVIOUS_MESSAGES)..] {
+        let who = match speaker {
+            Speaker::User => "User",
+            Speaker::Agent => "You",
+        };
+        out.push_str(&format!("\n## {who}\n\n{}\n", truncate_chars(text.trim(), PREVIOUS_MESSAGE_CHARS)));
+    }
+    out
+}
+
 /// 任务在等你选什么：问题、说明（要运行的命令、要改的内容）和选项都带上，bot 才说得清要你选什么。
 pub(crate) fn prompt_text(digest: &crate::live::Digest) -> String {
     let (_, question, detail, options) = digest.prompt.clone().unwrap_or_default();
@@ -796,7 +854,10 @@ numbers; do not repeat every detail.\n\
 user tells you something that should last (how they like work split, review or reported; a project's conventions, \
 test commands or agents that suit it), add it there in a line or two and say so. Keep it short and current: edit \
 or remove what is outdated. Never write secrets. The user can read and change the file; when they ask what you \
-remember, show it. Past requests and how they went are in `duolo plan ls`.\n";
+remember, show it. Past requests and how they went are in `duolo plan ls`.\n\
+- The user can start you over in a new conversation; plans, tasks, follow-ups and your notes carry on. The end of \
+the previous conversation is then in previous-conversation.md in your working folder: read it when the user refers \
+to something you don't know.\n";
     format!(
         "You are the Duolo dispatch bot, the user's coordinator for coding work across all their projects. \
 You do not write code or edit files yourself: you plan, dispatch, follow up and archive, using the `duolo` command.\n\
@@ -872,6 +933,41 @@ mod tests {
     fn item(title: &str, project: &ProjectId) -> PlanItem {
         serde_json::from_value(serde_json::json!({"title": title, "prompt": format!("Do {title}"), "project": project}))
             .unwrap()
+    }
+
+    #[test]
+    fn a_new_conversation_starts_the_bot_fresh_and_keeps_the_last_one_in_a_file() {
+        let (dir, mut engine, _project) = engine_with_repo();
+        let bot = engine.open_bot_in(dir.path()).unwrap();
+        let key = engine.writer_key(bot).unwrap();
+        let say =
+            |speaker, text: &str| EventKind::Message { transform: None, speaker, agent: key.agent, text: text.into() };
+        engine.record(bot, say(Speaker::User, "Old talk"));
+        engine.record(bot, EventKind::ConversationStarted);
+        engine.record(bot, say(Speaker::User, "Split the export"));
+        engine.record(bot, say(Speaker::Agent, "Which format?\n> CSV | JSON"));
+        assert!(engine.bot_ask().is_some());
+        engine
+            .update(|state| {
+                let agent = state.task_mut(bot).unwrap().agent_mut(key.agent).unwrap();
+                agent.launched = true;
+                agent.session = Some("abc".into());
+                Ok(())
+            })
+            .unwrap();
+
+        engine.new_bot_conversation().unwrap();
+        let agent = engine.state().task(bot).unwrap().agent(key.agent).unwrap().clone();
+        assert!(!agent.launched && agent.session.is_none(), "the next session starts fresh");
+        assert!(engine.bot_ask().is_none(), "its question went with the conversation");
+        assert!(engine.digest(bot).last.is_empty());
+        let folder = engine.state().task(bot).unwrap().worktree.clone();
+        let file = std::fs::read_to_string(folder.join(PREVIOUS_CONVERSATION)).unwrap();
+        assert!(file.contains("## User\n\nSplit the export") && file.contains("## You\n\nWhich format?"), "{file}");
+        assert!(!file.contains("Old talk"), "only the conversation that just ended");
+        let events = engine.live.log.since(bot, 0).unwrap();
+        assert_eq!(events.last().unwrap().kind, EventKind::ConversationStarted);
+        engine.shutdown();
     }
 
     #[test]

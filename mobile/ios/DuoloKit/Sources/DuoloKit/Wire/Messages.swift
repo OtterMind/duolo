@@ -15,6 +15,8 @@ public enum Command: Codable, Hashable, Sendable {
     case closeTask(task: Int64)
     /// 打开调度：电脑上还没有 bot 时新建，结果里带 bot 的任务。
     case openBot
+    /// Start Duolo Bot over in a new conversation.
+    case newBotConversation
     /// 批准、取消调度 bot 的方案。`items`: only the ticked items (from 1: tasks, automations, actions); nil means all.
     case approvePlan(plan: Int64, items: [Int]? = nil)
     case discardPlan(plan: Int64)
@@ -36,7 +38,7 @@ public enum Command: Codable, Hashable, Sendable {
 
     public var task: Int64? {
         switch self {
-        case .createTask, .openBot, .approvePlan, .discardPlan, .cancelWake, .setAutomationEnabled, .runAutomation: nil
+        case .createTask, .openBot, .newBotConversation, .approvePlan, .discardPlan, .cancelWake, .setAutomationEnabled, .runAutomation: nil
         case .sendMessage(let task, _), .answer(let task, _, _), .pressKeys(let task, _, _), .interrupt(let task), .startReview(let task),
             .closeTask(let task), .decideFinding(let task, _, _):
             task
@@ -66,6 +68,7 @@ public enum Command: Codable, Hashable, Sendable {
         case "start_review": self = .startReview(task: try task())
         case "close_task": self = .closeTask(task: try task())
         case "open_bot": self = .openBot
+        case "new_bot_conversation": self = .newBotConversation
         case "approve_plan":
             self = .approvePlan(plan: try c.decode(Int64.self, forKey: .plan), items: try c.decodeIfPresent([Int].self, forKey: .items))
         case "discard_plan": self = .discardPlan(plan: try c.decode(Int64.self, forKey: .plan))
@@ -119,6 +122,8 @@ public enum Command: Codable, Hashable, Sendable {
             try c.encode(task, forKey: .task)
         case .openBot:
             try c.encode("open_bot", forKey: .type)
+        case .newBotConversation:
+            try c.encode("new_bot_conversation", forKey: .type)
         case .approvePlan(let plan, let items):
             try c.encode("approve_plan", forKey: .type)
             try c.encode(plan, forKey: .plan)

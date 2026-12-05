@@ -350,6 +350,7 @@ fn main() {
             commands::cancel_review,
             commands::decide_finding,
             commands::open_bot,
+            commands::new_bot_conversation,
             commands::approve_plan,
             commands::bot_home,
             commands::run_patrol,

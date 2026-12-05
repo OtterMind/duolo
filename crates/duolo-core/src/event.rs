@@ -112,6 +112,9 @@ pub enum EventKind {
         insertions: u32,
         deletions: u32,
     },
+    /// Duolo Bot started over in a new conversation: its agent's next session starts fresh, and what came before is an
+    /// earlier conversation (clients show it on request).
+    ConversationStarted,
 }
 
 /// 从别的设备（手机）发给电脑的命令。电脑执行后回一个 [`CommandResult`]。
@@ -178,6 +181,8 @@ pub enum Command {
     },
     /// 打开调度：没有 bot 时新建，结果里带 bot 的任务。
     OpenBot,
+    /// Start Duolo Bot over in a new conversation (see `Engine::new_bot_conversation`).
+    NewBotConversation,
     /// Approve the dispatch bot's plan: create tasks, start agents, run actions.
     ApprovePlan {
         plan: u64,

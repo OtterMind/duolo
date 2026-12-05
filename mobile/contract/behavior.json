@@ -1,5 +1,5 @@
 {
-  "comment": "必须一致的行为。rows 的状态由 Rust（wire.rs 的 TaskState）测；手机端拿样例里的 state 测分组和第二行。markdown 是 Agent 的话怎么分块（手机上显示用）。Swift 和 Kotlin 的测试都读这一份。",
+  "comment": "必须一致的行为。timeline 的 earlier 是 Duolo Bot 之前几次对话的段数（conversation_started 之前的，没有时是 0）。rows 的状态由 Rust（wire.rs 的 TaskState）测；手机端拿样例里的 state 测分组和第二行。markdown 是 Agent 的话怎么分块（手机上显示用）。Swift 和 Kotlin 的测试都读这一份。",
   "preview": [
     { "in": "", "out": "" },
     { "in": "Done.", "out": "Done." },
@@ -91,6 +91,20 @@
       "activity": null,
       "diff": null,
       "closed": true
+    },
+    {
+      "name": "a new conversation of Duolo Bot: what came before is earlier, the current one starts empty",
+      "events": [
+        { "task": 1, "seq": 1, "at": 1, "type": "message", "speaker": "user", "agent": 0, "text": "Old" },
+        { "task": 1, "seq": 2, "at": 2, "type": "tool", "agent": 0, "tool": "Read", "target": "a.ts" },
+        { "task": 1, "seq": 3, "at": 3, "type": "conversation_started" },
+        { "task": 1, "seq": 4, "at": 4, "type": "message", "speaker": "user", "agent": 0, "text": "New" }
+      ],
+      "items": [{ "kind": "user", "seq": 4, "text": "New" }],
+      "earlier": 2,
+      "activity": null,
+      "diff": null,
+      "closed": false
     }
   ],
   "pairing": {

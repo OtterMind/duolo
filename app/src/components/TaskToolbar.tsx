@@ -17,6 +17,7 @@ import {
   MessagesSquare,
   Minimize2,
   PanelRight,
+  SquarePen,
   SquareTerminal,
   X,
 } from "lucide-react";
@@ -151,6 +152,13 @@ export function TaskToolbar(props: Props) {
     switch (id) {
       case "bot.home":
         return props.bot && <BotPanelButton bot={props.bot} />;
+      case "bot.new":
+        return (
+          <button className="btn small" title={t("bot.newConversationTitle")} onClick={() => void api.newBotConversation().catch(onError)}>
+            <SquarePen size={13} strokeWidth={1.75} />
+            {!props.compact && t("bot.newConversation")}
+          </button>
+        );
       case "bot.archive":
         return (
           <button

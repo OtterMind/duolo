@@ -899,6 +899,7 @@ export interface Repo {
 export type TaskEvent = { task: number; seq: number; at: number } & (
   | { type: "task_created" | "task_renamed"; title: string; branch: string }
   | { type: "task_closed" }
+  | { type: "conversation_started" }
   | { type: "message"; speaker: "user" | "agent"; agent: number; text: string; transform?: { sent: string; plugins: string[] } }
   | { type: "tool"; agent: number; tool: string; target: string }
   | { type: "status"; agent: number; status: Status }
@@ -1113,6 +1114,7 @@ export const api = {
   cancelReview: (task: number) => invoke<void>("cancel_review", { task }),
   /** 打开调度：返回 bot 的任务，第一次打开时新建。 */
   openBot: () => invoke<number>("open_bot"),
+  newBotConversation: () => invoke<void>("new_bot_conversation"),
   /** 批准 bot 的方案：建任务、启动 Agent，返回建好的任务。 */
   /** `items`: ticked items (from 1: tasks, automations, actions); omitted means all. */
   approvePlan: (plan: number, items?: number[]) => invoke<number[]>("approve_plan", { plan, items: items ?? null }),

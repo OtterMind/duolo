@@ -156,7 +156,11 @@ class Timeline(events: List<TaskEvent> = emptyList()) {
         }
     }
 
+    /** The current conversation: what came after Duolo Bot last started over ([earlier] has the rest). */
     val items: List<Item>
+
+    /** Earlier conversations of Duolo Bot, oldest first; shown when asked for. */
+    val earlier: List<Item>
 
     /** 每段内容是什么时候的（段的编号 → Unix 毫秒）：调度 bot 的方案卡按时间插进对话。 */
     val times: Map<Long, Long>
@@ -171,6 +175,7 @@ class Timeline(events: List<TaskEvent> = emptyList()) {
 
     init {
         val list = mutableListOf<Item>()
+        val before = mutableListOf<Item>()
         val at = mutableMapOf<Long, Long>()
         val run = mutableListOf<Step>()
         var reviewer = ""
@@ -199,11 +204,18 @@ class Timeline(events: List<TaskEvent> = emptyList()) {
                 }
                 is TaskEvent.Kind.Diff -> diff = kind.stat
                 TaskEvent.Kind.TaskClosed -> closed = true
+                TaskEvent.Kind.ConversationStarted -> {
+                    endRun()
+                    before += list
+                    list.clear()
+                    activity = null
+                }
                 else -> Unit
             }
         }
         endRun()
         items = list
+        earlier = before
         times = at
     }
 

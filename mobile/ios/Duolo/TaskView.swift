@@ -26,6 +26,8 @@ struct TaskView: View {
     /// 正停在对话底部：有新内容时跟着滚到底；往上翻着看的时候不动。
     @State private var atBottom = true
     /// Duolo Bot: what waits for you (and which item to open first), and the + by its input.
+    /// Duolo Bot's earlier conversations, shown when asked for (`Timeline.earlier`).
+    @State private var showEarlier = false
     @State private var pendingOpen = false
     @State private var pendingStart: String?
     @State private var moreOpen = false
@@ -59,17 +61,12 @@ struct TaskView: View {
         let t = model.t
         VStack(spacing: 0) {
             if isBot, let home {
-                BotHomeHeader(menu: home.menu)
-                CrewStrip(open: home.open, all: home.tasks)
+                homeHeader(home)
             } else {
                 header
             }
             if let row {
-                if welcome {
-                    ScrollView { BotIntro().padding(.vertical, 24) }.defaultScrollAnchor(.center).scrollBounceBehavior(.basedOnSize)
-                } else {
-                    conversation(row)
-                }
+                if welcome { intro } else { conversation(row) }
                 LinkNotice(answering: row.state == .needsYou)
                 if let prompt = row.task.prompt, row.state == .needsYou {
                     PromptPanel(task: row.task, prompt: prompt, answering: $answering)
@@ -222,7 +219,12 @@ struct TaskView: View {
                 .font(.app(14, .medium, relativeTo: .subheadline)).foregroundStyle(Palette.greenText)
                 .frame(maxWidth: .infinity, minHeight: 44)
             }
-            if timeline.items.isEmpty {
+            if isBot && !showEarlier && !timeline.earlier.isEmpty && all.count <= shown {
+                Button(model.t("bot.earlierConversations")) { showEarlier = true }
+                    .font(.app(14, .medium, relativeTo: .subheadline)).foregroundStyle(Palette.muted)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+            }
+            if timeline.items.isEmpty && !showEarlier {
                 ProgressView().frame(maxWidth: .infinity).padding(40).opacity(row.task.seq > 0 ? 1 : 0)
             }
             ForEach(items) { entry in
@@ -251,10 +253,33 @@ struct TaskView: View {
         .padding(.horizontal, 24).padding(.vertical, 12)
     }
 
+    /// Duolo Bot's chat as the home screen: the menu, starting over once something has been said, the tasks at work.
+    @ViewBuilder private func homeHeader(_ home: Home) -> some View {
+        let empty = timeline.items.isEmpty && model.pending(for: id).isEmpty
+        let newConversation: (() -> Void)? = empty ? nil : { startOver() }
+        BotHomeHeader(menu: home.menu, newConversation: newConversation)
+        CrewStrip(open: home.open, all: home.tasks)
+    }
+
+    /// The empty chat with Duolo Bot: its introduction, and its earlier conversations when there are some.
+    private var intro: some View {
+        ScrollView {
+            VStack(spacing: 16) {
+                BotIntro()
+                if !timeline.earlier.isEmpty {
+                    Button(model.t("bot.earlierConversations")) { showEarlier = true }
+                        .font(.app(14, .medium, relativeTo: .subheadline)).foregroundStyle(Palette.muted).frame(minHeight: 44)
+                }
+            }
+            .padding(.vertical, 24)
+        }
+        .defaultScrollAnchor(.center).scrollBounceBehavior(.basedOnSize)
+    }
+
     /// Nothing said to Duolo Bot yet: its introduction instead of the chat, and a few things to say above the input. The
     /// overview's last line says so before the conversation is read, so a chat with history doesn't flash the introduction.
     private var welcome: Bool {
-        guard isBot, row?.task.last.isEmpty ?? false else { return false }
+        guard isBot, !showEarlier, row?.task.last.isEmpty ?? false else { return false }
         return !timeline.items.contains { if case .steps = $0 { false } else if case .review = $0 { false } else { true } }
             && model.pending(for: id).isEmpty && model.sent(for: id, in: timeline).isEmpty
     }
@@ -363,7 +388,14 @@ struct TaskView: View {
         }
     }
 
-    private var entries: [Entry] { timeline.items.map(Entry.said) }
+    private var entries: [Entry] { ((showEarlier ? timeline.earlier : []) + timeline.items).map(Entry.said) }
+
+    /// Starts Duolo Bot over in a new conversation; plans, tasks, follow-ups and its notes carry on.
+    private func startOver() {
+        showEarlier = false
+        draft = ""
+        Task { await model.submit(.newBotConversation) }
+    }
 
     /// 替你给 bot 发一句话：引导里点的、+ 里的。
     private func say(_ text: String) {

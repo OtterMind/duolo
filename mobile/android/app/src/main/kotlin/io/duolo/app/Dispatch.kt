@@ -103,9 +103,12 @@ fun DuoloMark(size: Dp, dot: Boolean = false, ring: Color = palette.bg) {
     }
 }
 
-/** The top of the home screen: the menu and Duolo Bot's name. Nothing else; the row of avatars under it says what's going on. */
+/**
+ * The top of the home screen: the menu, Duolo Bot's name and, once something has been said, starting a new conversation
+ * ([newConversation], null while the conversation is still empty).
+ */
 @Composable
-fun BotHomeHeader(menu: () -> Unit) {
+fun BotHomeHeader(menu: () -> Unit, newConversation: (() -> Unit)? = null) {
     val t = LocalModel.current.t
     Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton(R.drawable.ic_three_bars, t("mobile.menu.title"), onClick = menu)
@@ -113,7 +116,7 @@ fun BotHomeHeader(menu: () -> Unit) {
             t("bot.name"), Modifier.weight(1f).semantics { heading() }, size = 17.sp, weight = FontWeight.SemiBold, maxLines = 1,
             align = TextAlign.Center,
         )
-        Spacer(Modifier.size(48.dp))
+        if (newConversation != null) IconButton(R.drawable.ic_pencil, t("bot.newConversation"), onClick = newConversation) else Spacer(Modifier.size(48.dp))
     }
 }
 

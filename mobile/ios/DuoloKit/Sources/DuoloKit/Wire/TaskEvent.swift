@@ -25,6 +25,8 @@ public struct TaskEvent: Codable, Hashable, Sendable {
         case reviewStarted(reviewer: String)
         case reviewFinished(ok: Bool, verdict: String, issues: Int, summary: String)
         case diff(DiffOverview)
+        /// Duolo Bot started over in a new conversation: what came before is an earlier one.
+        case conversationStarted
         /// 更新版本的电脑发来的、这个版本还不认识的事件，或者字段对不上的。
         case unknown
     }
@@ -57,6 +59,7 @@ public struct TaskEvent: Codable, Hashable, Sendable {
         case "task_created": return .taskCreated(title: try text(.title), branch: try text(.branch))
         case "task_renamed": return .taskRenamed(title: try text(.title), branch: try text(.branch))
         case "task_closed": return .taskClosed
+        case "conversation_started": return .conversationStarted
         case "message": return .message(fromUser: try text(.speaker) == "user", text: try text(.text))
         case "tool": return .tool(name: try text(.tool), target: try text(.target))
         case "status": return .status(try text(.status))

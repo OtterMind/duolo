@@ -354,6 +354,7 @@ extension JSONValue {
             #expect(t.activity.map { "\($0.kind.rawValue) \($0.target)" } ?? "" == c["activity"].string)
             #expect((t.diff.map { [$0.files, $0.insertions, $0.deletions].map { Int64($0) } } ?? []) == c["diff"].array.compactMap(\.int))
             #expect(t.closed == c["closed"].bool)
+            #expect(t.earlier.count == Int(c["earlier"].int ?? 0), "\(c["name"].string)")
         }
     }
 

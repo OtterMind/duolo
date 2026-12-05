@@ -796,6 +796,7 @@ pub fn command_capability(command: &Command) -> Option<Capability> {
         | Command::CancelWake { .. }
         | Command::DecideFinding { .. }
         | Command::OpenBot
+        | Command::NewBotConversation
         | Command::SetAutomationEnabled { .. }
         | Command::RunAutomation { .. } => None,
     }

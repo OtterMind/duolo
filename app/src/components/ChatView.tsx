@@ -35,7 +35,9 @@ type Item = Extract<TaskEvent, { type: "message" | "tool" | "prompt" }>;
  */
 export function ChatView({ task, agent, voice, setVoiceTarget, bot, onError }: Props) {
   const t = useT();
-  const items = useTimeline(task.id);
+  const { items, earlier } = useTimeline(task.id);
+  // Duolo Bot's earlier conversations stay out of sight until asked for.
+  const [showEarlier, setShowEarlier] = useState(false);
   const [text, setText] = useState("");
   const textRef = useRef(text);
   textRef.current = text;
@@ -189,7 +191,14 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onError }: P
     <div className="chat">
       <div className="chat-scroll" ref={scroller} onScroll={onScroll}>
         <div className="chat-column">
-          {bot && welcome && (
+          {earlier.length > 0 && !showEarlier && (
+            <button className="link-btn chat-earlier" onClick={() => setShowEarlier(true)}>
+              {t("bot.earlierConversations")}
+            </button>
+          )}
+          {showEarlier && earlier.map((item) => <ChatItem key={item.seq} item={item} open={false} bot={!!bot} />)}
+          {showEarlier && earlier.length > 0 && <div className="chat-divider">{t("bot.newConversation")}</div>}
+          {bot && welcome && !showEarlier && (
             <BotHome bot={bot} onSend={(value) => void sendText(value)} onPrefill={prefill} onError={onError} />
           )}
           {!bot && items.length === 0 && !draft?.text && (
@@ -362,9 +371,10 @@ function ToolIcon({ tool }: { tool: string }) {
   return <Wrench {...props} />;
 }
 
-/** 任务的对话：先取已有的事件，之后跟着后端推送的新事件。 */
+/** 任务的对话：先取已有的事件，之后跟着后端推送的新事件。`items` is the current conversation; when Duolo Bot
+ *  starts over (`conversation_started`), what came before moves to `earlier`. */
 function useTimeline(task: number) {
-  const [items, setItems] = useState<Item[]>([]);
+  const [timeline, setTimeline] = useState<{ items: Item[]; earlier: Item[] }>({ items: [], earlier: [] });
   useEffect(() => {
     let alive = true;
     let last = 0;
@@ -374,10 +384,20 @@ function useTimeline(task: number) {
       const fresh = events.filter((e) => e.task === task && e.seq > last);
       if (fresh.length === 0) return;
       last = fresh[fresh.length - 1].seq;
-      const shown = fresh.filter((e): e is Item => e.type === "message" || e.type === "tool" || e.type === "prompt");
-      if (shown.length) setItems((old) => [...old, ...shown]);
+      setTimeline((old) => {
+        let { items, earlier } = old;
+        for (const e of fresh) {
+          if (e.type === "conversation_started") {
+            earlier = [...earlier, ...items];
+            items = [];
+          } else if (e.type === "message" || e.type === "tool" || e.type === "prompt") {
+            items = [...items, e];
+          }
+        }
+        return items === old.items && earlier === old.earlier ? old : { items, earlier };
+      });
     };
-    setItems([]);
+    setTimeline({ items: [], earlier: [] });
     // 取已有事件期间推来的先攒着，取完再接上，不丢不重。
     const unlisten = listen<TaskEvent[]>("task-events", (e) => (loaded ? keep(e.payload) : buffered.push(...e.payload)));
     api.taskEvents(task, 0).then(
@@ -395,5 +415,5 @@ function useTimeline(task: number) {
       void unlisten.then((stop) => stop());
     };
   }, [task]);
-  return items;
+  return timeline;
 }

@@ -351,6 +351,9 @@ data class TaskEvent(val task: Long, val seq: Long, val at: Long, val kind: Kind
         data class ReviewFinished(val ok: Boolean, val verdict: String, val issues: Int, val summary: String) : Kind
         data class Diff(val stat: DiffOverview) : Kind
 
+        /** Duolo Bot started over in a new conversation: what came before is an earlier one. */
+        data object ConversationStarted : Kind
+
         /** 更新版本的电脑发来的、这个版本还不认识的事件，或者字段对不上的。 */
         data object Unknown : Kind
     }
@@ -370,6 +373,7 @@ data class TaskEvent(val task: Long, val seq: Long, val at: Long, val kind: Kind
                 "task_created" -> Kind.TaskCreated(text("title"), text("branch"))
                 "task_renamed" -> Kind.TaskRenamed(text("title"), text("branch"))
                 "task_closed" -> Kind.TaskClosed
+                "conversation_started" -> Kind.ConversationStarted
                 "message" -> Kind.Message(text("speaker") == "user", text("text"))
                 "tool" -> Kind.Tool(text("tool"), text("target"))
                 "status" -> Kind.Status(text("status"))
@@ -434,6 +438,11 @@ sealed interface Command {
     @Serializable
     @SerialName("open_bot")
     data object OpenBot : Command
+
+    /** Start Duolo Bot over in a new conversation. */
+    @Serializable
+    @SerialName("new_bot_conversation")
+    data object NewBotConversation : Command
 
     /** [items]: only the ticked items (from 1: tasks, automations, actions); null means all. */
     @Serializable

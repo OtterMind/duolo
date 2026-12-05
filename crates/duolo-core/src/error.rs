@@ -67,6 +67,9 @@ pub enum UserError {
     PromptChanged,
     #[error("the command arrived too late")]
     CommandExpired,
+    /// A phone sent a command this version of Duolo doesn't know: the phone app is newer than the computer's.
+    #[error("Duolo on the computer is too old for this command")]
+    ComputerTooOld,
     #[error("it is not known whether the command was carried out")]
     CommandUnconfirmed,
     #[error("task not found")]
@@ -240,6 +243,7 @@ impl UserError {
             Self::AccountNotFound => "accountNotFound",
             Self::PromptChanged => "promptChanged",
             Self::CommandExpired => "commandExpired",
+            Self::ComputerTooOld => "computerTooOld",
             Self::CommandUnconfirmed => "commandUnconfirmed",
             Self::TaskNotFound => "taskNotFound",
             Self::TaskClosing => "taskClosing",

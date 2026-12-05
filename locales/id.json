@@ -149,6 +149,7 @@
   "error.branchExists": "Branch “{name}” sudah ada. Pilih nama lain.",
   "error.promptChanged": "Agen tidak lagi menunggu jawaban ini. Lihat apa yang ditanyakannya sekarang.",
   "error.commandExpired": "Perintah ini terlambat sampai di komputer, jadi tidak dijalankan.",
+  "error.computerTooOld": "Duolo di komputermu terlalu lama untuk ini. Perbarui Duolo di komputer, lalu coba lagi.",
   "error.commandUnconfirmed": "Komputer berhenti sebelum sempat memastikan apakah perintah ini dijalankan. Periksa tugasnya sebelum mengirim lagi.",
   "error.badPairingLink": "Ini bukan kode penyandingan Duolo. Pindai kode yang tampil di komputer.",
   "error.invalidPairingCode": "Kode ini kedaluwarsa atau sudah dipakai. Tampilkan kode baru di komputer.",

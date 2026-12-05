@@ -340,6 +340,16 @@ final class AppModel {
         }
         let waiting = Set(outbox.map(\.id))
         queuedAfter = queuedAfter.filter { waiting.contains($0.key) }
+        // A message or a new task that didn't go through stays where it was written, to retry. Anything else has no place on
+        // screen: say why at the top when it just failed (the computer may be too old for it, `computerTooOld`), and let it go.
+        for item in outbox where item.state == .failed {
+            switch item.command {
+            case .sendMessage, .createTask: continue
+            default:
+                if before.contains(where: { $0.id == item.id && $0.state != .failed }) { problem = AppError(item.error ?? "internal") }
+                discard(item)
+            }
+        }
     }
 
     /// 给这个任务、已经送到但对话里还没出现的话。对话里有了、或者过了一分钟（推回来的丢了，下拉刷新会补上）就不再显示。

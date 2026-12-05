@@ -363,6 +363,15 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         }
         queuedAfter.keys.retainAll(outbox.map { it.id }.toSet())
         echoes = echoes.filter { now - it.at <= ECHO_MILLIS } + delivered
+        // A message or a new task that didn't go through stays where it was written, to retry. Anything else has no place on
+        // screen: say why at the top when it just failed (the computer may be too old for it, `computerTooOld`), and let it go.
+        val failed = outbox.filter {
+            it.state == OutboxItem.State.failed && it.command !is Command.SendMessage && it.command !is Command.CreateTask
+        }
+        for (item in failed) {
+            if (before.any { it.id == item.id && it.state != OutboxItem.State.failed }) problem = AppError(item.error ?: "internal")
+            discard(item)
+        }
     }
 
     /** 给这个任务、已经送到但对话里还没出现的话。对话里有了、或者过了一分钟（推回来的丢了，下拉刷新会补上）就不再显示。 */

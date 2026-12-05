@@ -149,6 +149,7 @@
   "error.branchExists": "ブランチ「{name}」はすでにあります。別の名前にしてください。",
   "error.promptChanged": "エージェントはもうこの回答を待っていません。今の質問を確認してください。",
   "error.commandExpired": "コンピュータに届くのが遅すぎたため、実行されませんでした。",
+  "error.computerTooOld": "パソコンの Duolo が古いため、この操作はできません。パソコンの Duolo を更新してからもう一度お試しください。",
   "error.commandUnconfirmed": "コンピュータが実行の有無を確認する前に停止しました。もう一度送る前にタスクの状態を確認してください。",
   "error.badPairingLink": "Duolo のペアリングコードではありません。コンピュータに表示されたコードをスキャンしてください。",
   "error.invalidPairingCode": "このコードは期限切れか使用済みです。コンピュータで新しいコードを表示してください。",

@@ -1721,7 +1721,7 @@
   "notify.botPlan": "Preparou um plano para você aprovar: {title}",
   "notify.botAsk": "Pergunta: {question}",
   "bot.panelKeys": "↑↓ alternar · 1–9 escolher · ⌘↩ aprovar · Esc fechar",
-  "install.usage": "Instala o Duolo ou o atualiza para a versão mais recente.\n\nUso: curl -fsSL https://duolo.io/install.sh | sh -s -- [options]\n\n  --version <version>  Instala esta versão, por exemplo 0.2.15\n  --dir <folder>       Instala o app nesta pasta\n  --no-modify-path     Não adiciona o comando duolo ao PATH\n  --uninstall          Remove o Duolo (suas tarefas e configurações são mantidas)\n  -h, --help           Mostra esta ajuda",
+  "install.usage": "Instala o Duolo ou o atualiza para a versão mais recente.\n\nUso: curl -fsSL https://duolo.io/install.sh | sh -s -- [options]\n\n  --version <version>  Instala esta versão, por exemplo 0.2.15\n  --dir <folder>       Instala o app nesta pasta\n  --no-modify-path     Não adiciona o comando duolo ao PATH\n  --cli-only           Só o comando duolo, para servidores sem desktop (Linux)\n  --uninstall          Remove o Duolo (suas tarefas e configurações são mantidas)\n  -h, --help           Mostra esta ajuda",
   "install.downloading": "Baixando o Duolo {version}…",
   "install.installing": "Instalando o Duolo {version}…",
   "install.installed": "Duolo {version} instalado em {path}",
@@ -1749,5 +1749,7 @@
   "install.errInstaller": "O instalador falhou (código de saída {code}).",
   "install.uninstalled": "O Duolo foi removido. Suas tarefas e configurações continuam em {path}; apague essa pasta para removê-las também.",
   "install.notInstalled": "O Duolo não está instalado.",
-  "site.installTitle": "Ou instale pelo terminal"
+  "site.installTitle": "Ou instale pelo terminal",
+  "install.errCliOnly": "O comando duolo independente é para Linux. No {system}, instale o app: ele inclui o comando duolo.",
+  "install.errNoCli": "O Duolo {version} não tem o comando duolo independente; ele existe a partir da 0.2.16. Execute sem --version para instalar a mais recente."
 }

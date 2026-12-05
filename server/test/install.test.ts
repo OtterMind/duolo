@@ -162,6 +162,31 @@ describe.skipIf(!["darwin", "linux"].includes(process.platform) || (!mac && !["x
     expect(result.out).toContain("There is no Duolo build for Linux");
   });
 
+  it("installs only the duolo command on Linux servers", () => {
+    if (mac) {
+      const result = run("--cli-only");
+      expect(result.status).toBe(1);
+      expect(result.out).toContain("The standalone duolo command is for Linux");
+      return;
+    }
+    const arch = process.arch === "arm64" ? "aarch64" : "x86_64";
+    write(join(release, "download", `v${VERSION}`, "latest.json"), `{"version": "${VERSION}"}\n`);
+    const missing = run("--cli-only");
+    expect(missing.status).toBe(1);
+    expect(missing.out).toContain(`Duolo ${VERSION} has no standalone duolo command`);
+
+    publish(`duolo-${VERSION}-linux-${arch}.tar.gz`, (path) => {
+      write(join(root, "cli/duolo"), FAKE_APP);
+      chmodSync(join(root, "cli/duolo"), 0o755);
+      expect(spawnSync("tar", ["-czf", path, "-C", join(root, "cli"), "duolo"]).status).toBe(0);
+    });
+    const result = run("--cli-only");
+    expect(result.status, result.out).toBe(0);
+    expect(readFileSync(shim(), "utf8")).toBe(FAKE_APP);
+    expect(spawnSync(shim(), ["ls"], { encoding: "utf8" }).stdout).toBe("ls|");
+    expect(readFileSync(join(home, ".zshrc"), "utf8")).toContain("duolo-install");
+  });
+
   it("speaks the language picked in Duolo and rejects unknown options", () => {
     write(join(home, ".duolo/settings.json"), '{"language": "ja"}\n');
     const help = run("--help");

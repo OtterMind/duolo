@@ -66,6 +66,13 @@
 - 以后的版本由上面第 4 步自动提交；手动的话用 [wingetcreate](https://github.com/microsoft/winget-create)：
   `wingetcreate update OtterMind.Duolo -u <新的 exe 地址> -v <版本> --submit`。
 
+### 没有桌面的服务器：只装 `duolo` 命令
+
+从 0.2.16 起，Linux 任务另外编译 `duolo-cli`，打成 `duolo-<版本>-linux-<x86_64|aarch64>.tar.gz` 放进 Release。
+`curl -fsSL https://duolo.io/install.sh | sh -s -- --cli-only` 把它装到 `~/.duolo/bin/duolo` 并加到 PATH。运行时需要
+`libasound2`、`libdbus-1-3`、`libssl3`（语音、插件、数据库插件带进来的；以后可以用 feature 去掉）。
+注意定时任务、调度 bot 只在桌面应用里执行；单独的命令行能建任务、用 `duolo tui`，但没有常驻进程。
+
 ### Linux：rpm、ARM
 
 从 0.2.16 起发版时一起打（`release.yml` 的 `linux` 任务分 `x86_64`、`aarch64` 两个矩阵项，ARM 用 `ubuntu-22.04-arm`）：
@@ -84,17 +91,7 @@ AppImage（`_amd64` / `_aarch64`）、deb（`_amd64` / `_arm64`）、rpm（`.x86
   duolo.io 的服务器上一个静态目录，或者 Cloudsmith / packagecloud 这类托管服务。维护成本最高，等 Linux 用户多了再做。
   在那之前 deb 用户靠"设置 → 关于"的下载页更新。
 
-### 2. 没有桌面的服务器：单独的 `duolo` 命令
-
-现在只能从源码 `cargo install --path crates/duolo-cli`。要提供预编译的版本：
-
-1. 确认 `duolo-cli` 在没有桌面的 Linux 上能编译、运行（它通过依赖带进了 alsa、dbus、openssl 这类系统库，最好用 feature 把语音等用不到的去掉，
-   或者静态链接），然后在发版时为 `x86_64` / `aarch64` 的 Linux 和 macOS 各打一个 `duolo-<目标>.tar.gz`。
-2. `install.sh` 加 `--cli-only`：只装这个二进制到 `~/.duolo/bin`。tap 仓库里再加一个 formula。
-3. 注意定时任务、调度 bot 目前只在桌面应用里执行（见 docs/architecture.md），单独的命令行能建任务、用 `duolo tui`，但没有常驻进程；
-   真正的"服务器模式"（类似 Orca 的 `orca serve`）是另一件事。
-
-### 3. 下载镜像
+### 2. 下载镜像
 
 GitHub 下载在部分地区很慢。可以像 Orca 一样把每次发布的文件同步一份到对象存储（例如 R2，挂在 `downloads.duolo.io`），
 安装脚本用 `DUOLO_DOWNLOAD_BASE` 就能切过去。需要存储账号和一个能写入的密钥。

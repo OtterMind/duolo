@@ -1721,7 +1721,7 @@
   "notify.botPlan": "Onaylaman için bir plan hazırladı: {title}",
   "notify.botAsk": "Soruyor: {question}",
   "bot.panelKeys": "↑↓ geçiş · 1–9 seç · ⌘↩ onayla · Esc kapat",
-  "install.usage": "Duolo'yu kurar veya en son sürüme günceller.\n\nKullanım: curl -fsSL https://duolo.io/install.sh | sh -s -- [options]\n\n  --version <version>  Bu sürümü kur, örneğin 0.2.15\n  --dir <folder>       Uygulamayı bu klasöre kur\n  --no-modify-path     duolo komutunu PATH'e ekleme\n  --uninstall          Duolo'yu kaldır (görevlerin ve ayarların kalır)\n  -h, --help           Bu yardımı göster",
+  "install.usage": "Duolo'yu kurar veya en son sürüme günceller.\n\nKullanım: curl -fsSL https://duolo.io/install.sh | sh -s -- [options]\n\n  --version <version>  Bu sürümü kur, örneğin 0.2.15\n  --dir <folder>       Uygulamayı bu klasöre kur\n  --no-modify-path     duolo komutunu PATH'e ekleme\n  --cli-only           Yalnızca duolo komutu, masaüstü olmayan sunucular için (Linux)\n  --uninstall          Duolo'yu kaldır (görevlerin ve ayarların kalır)\n  -h, --help           Bu yardımı göster",
   "install.downloading": "Duolo {version} indiriliyor…",
   "install.installing": "Duolo {version} kuruluyor…",
   "install.installed": "Duolo {version} kuruldu: {path}",
@@ -1749,5 +1749,7 @@
   "install.errInstaller": "Kurulum programı başarısız oldu (çıkış kodu {code}).",
   "install.uninstalled": "Duolo kaldırıldı. Görevlerin ve ayarların hâlâ {path} içinde; onları da silmek için bu klasörü sil.",
   "install.notInstalled": "Duolo kurulu değil.",
-  "site.installTitle": "Ya da terminalden kur"
+  "site.installTitle": "Ya da terminalden kur",
+  "install.errCliOnly": "Bağımsız duolo komutu Linux içindir. {system} üzerinde uygulamayı kur: duolo komutu onunla gelir.",
+  "install.errNoCli": "Duolo {version} sürümünde bağımsız duolo komutu yok; 0.2.16'dan itibaren var. En son sürümü kurmak için --version olmadan çalıştır."
 }

@@ -28,10 +28,12 @@ lookup() {
     'en|install.downloading') m='Downloading Duolo {version}…' ;;
     'en|install.errArch') m='There is no Duolo build for {system} yet. You can build it from source: {url}' ;;
     'en|install.errChecksum') m='{file} did not download correctly (the checksum doesn'\''t match). Try again.' ;;
+    'en|install.errCliOnly') m='The standalone duolo command is for Linux. On {system}, install the app: it includes the duolo command.' ;;
     'en|install.errDownload') m='Could not download {url}. Check your network connection and try again.' ;;
     'en|install.errDownloader') m='Installing needs curl or wget. Install one of them and try again.' ;;
     'en|install.errMacOs') m='Duolo needs macOS 12 or later.' ;;
     'en|install.errNoChecksum') m='Could not get the checksum of {file}, so the download can'\''t be verified. Try again later.' ;;
+    'en|install.errNoCli') m='Duolo {version} has no standalone duolo command; it is available from 0.2.16 on. Run without --version to install the latest.' ;;
     'en|install.errOption') m='Unknown option: {option}. Run with --help to see the options.' ;;
     'en|install.errOs') m='This script installs Duolo on macOS and Linux. On Windows, run this in PowerShell: {command}' ;;
     'en|install.errRunning') m='Duolo is running. Quit it, then run the command again.' ;;
@@ -53,16 +55,19 @@ Usage: curl -fsSL https://duolo.io/install.sh | sh -s -- [options]
   --version <version>  Install this version, for example 0.2.15
   --dir <folder>       Install the app in this folder
   --no-modify-path     Don'\''t add the duolo command to PATH
+  --cli-only           Only the duolo command, for servers without a desktop (Linux)
   --uninstall          Remove Duolo (your tasks and settings are kept)
   -h, --help           Show this help' ;;
     'de|install.cliReady') m='Der Befehl duolo ist bereit: {path}' ;;
     'de|install.downloading') m='Duolo {version} wird heruntergeladen…' ;;
     'de|install.errArch') m='Für {system} gibt es noch keine Duolo-Version. Du kannst es aus dem Quellcode bauen: {url}' ;;
     'de|install.errChecksum') m='{file} wurde nicht korrekt heruntergeladen (die Prüfsumme stimmt nicht). Versuche es erneut.' ;;
+    'de|install.errCliOnly') m='Der eigenständige Befehl duolo ist für Linux. Unter {system} installiere die App: Sie enthält den Befehl duolo.' ;;
     'de|install.errDownload') m='{url} konnte nicht heruntergeladen werden. Prüfe deine Internetverbindung und versuche es erneut.' ;;
     'de|install.errDownloader') m='Zum Installieren wird curl oder wget benötigt. Installiere eines davon und versuche es erneut.' ;;
     'de|install.errMacOs') m='Duolo benötigt macOS 12 oder neuer.' ;;
     'de|install.errNoChecksum') m='Die Prüfsumme von {file} ist nicht abrufbar, daher kann der Download nicht geprüft werden. Versuche es später erneut.' ;;
+    'de|install.errNoCli') m='Duolo {version} hat keinen eigenständigen Befehl duolo; es gibt ihn ab 0.2.16. Ohne --version wird die neueste Version installiert.' ;;
     'de|install.errOption') m='Unbekannte Option: {option}. Mit --help siehst du die Optionen.' ;;
     'de|install.errOs') m='Dieses Skript installiert Duolo unter macOS und Linux. Unter Windows führe dies in PowerShell aus: {command}' ;;
     'de|install.errRunning') m='Duolo läuft. Beende es und führe den Befehl dann erneut aus.' ;;
@@ -84,16 +89,19 @@ Verwendung: curl -fsSL https://duolo.io/install.sh | sh -s -- [options]
   --version <version>  Diese Version installieren, zum Beispiel 0.2.15
   --dir <folder>       Die App in diesem Ordner installieren
   --no-modify-path     Den Befehl duolo nicht zum PATH hinzufügen
+  --cli-only           Nur den Befehl duolo, für Server ohne Desktop (Linux)
   --uninstall          Duolo entfernen (Aufgaben und Einstellungen bleiben erhalten)
   -h, --help           Diese Hilfe anzeigen' ;;
     'es|install.cliReady') m='El comando duolo está listo: {path}' ;;
     'es|install.downloading') m='Descargando Duolo {version}…' ;;
     'es|install.errArch') m='Todavía no hay una versión de Duolo para {system}. Puedes compilarlo desde el código fuente: {url}' ;;
     'es|install.errChecksum') m='{file} no se descargó bien (la suma de comprobación no coincide). Vuelve a intentarlo.' ;;
+    'es|install.errCliOnly') m='El comando duolo independiente es para Linux. En {system}, instala la app: incluye el comando duolo.' ;;
     'es|install.errDownload') m='No se pudo descargar {url}. Comprueba tu conexión y vuelve a intentarlo.' ;;
     'es|install.errDownloader') m='Para instalar hace falta curl o wget. Instala uno de los dos y vuelve a intentarlo.' ;;
     'es|install.errMacOs') m='Duolo necesita macOS 12 o posterior.' ;;
     'es|install.errNoChecksum') m='No se pudo obtener la suma de comprobación de {file}, así que no se puede verificar la descarga. Inténtalo más tarde.' ;;
+    'es|install.errNoCli') m='Duolo {version} no tiene el comando duolo independiente; está disponible desde la 0.2.16. Ejecuta sin --version para instalar la última.' ;;
     'es|install.errOption') m='Opción desconocida: {option}. Usa --help para ver las opciones.' ;;
     'es|install.errOs') m='Este script instala Duolo en macOS y Linux. En Windows, ejecuta esto en PowerShell: {command}' ;;
     'es|install.errRunning') m='Duolo está abierto. Ciérralo y vuelve a ejecutar el comando.' ;;
@@ -115,16 +123,19 @@ Uso: curl -fsSL https://duolo.io/install.sh | sh -s -- [options]
   --version <version>  Instala esta versión, por ejemplo 0.2.15
   --dir <folder>       Instala la app en esta carpeta
   --no-modify-path     No añade el comando duolo al PATH
+  --cli-only           Solo el comando duolo, para servidores sin escritorio (Linux)
   --uninstall          Desinstala Duolo (tus tareas y ajustes se conservan)
   -h, --help           Muestra esta ayuda' ;;
     'fr|install.cliReady') m='La commande duolo est prête : {path}' ;;
     'fr|install.downloading') m='Téléchargement de Duolo {version}…' ;;
     'fr|install.errArch') m='Il n'\''existe pas encore de version de Duolo pour {system}. Vous pouvez le compiler depuis les sources : {url}' ;;
     'fr|install.errChecksum') m='{file} n'\''a pas été téléchargé correctement (la somme de contrôle ne correspond pas). Réessayez.' ;;
+    'fr|install.errCliOnly') m='La commande duolo autonome est pour Linux. Sur {system}, installez l'\''app : elle inclut la commande duolo.' ;;
     'fr|install.errDownload') m='Impossible de télécharger {url}. Vérifiez votre connexion et réessayez.' ;;
     'fr|install.errDownloader') m='L'\''installation nécessite curl ou wget. Installez l'\''un des deux et réessayez.' ;;
     'fr|install.errMacOs') m='Duolo nécessite macOS 12 ou une version ultérieure.' ;;
     'fr|install.errNoChecksum') m='Impossible d'\''obtenir la somme de contrôle de {file} ; le téléchargement ne peut pas être vérifié. Réessayez plus tard.' ;;
+    'fr|install.errNoCli') m='Duolo {version} n'\''a pas de commande duolo autonome ; elle existe depuis la 0.2.16. Lancez sans --version pour installer la dernière.' ;;
     'fr|install.errOption') m='Option inconnue : {option}. Lancez avec --help pour voir les options.' ;;
     'fr|install.errOs') m='Ce script installe Duolo sur macOS et Linux. Sous Windows, lancez ceci dans PowerShell : {command}' ;;
     'fr|install.errRunning') m='Duolo est ouvert. Quittez-le, puis relancez la commande.' ;;
@@ -146,16 +157,19 @@ Utilisation: curl -fsSL https://duolo.io/install.sh | sh -s -- [options]
   --version <version>  Installer cette version, par exemple 0.2.15
   --dir <folder>       Installer l'\''app dans ce dossier
   --no-modify-path     Ne pas ajouter la commande duolo au PATH
+  --cli-only           Uniquement la commande duolo, pour les serveurs sans bureau (Linux)
   --uninstall          Désinstaller Duolo (vos tâches et réglages sont conservés)
   -h, --help           Afficher cette aide' ;;
     'id|install.cliReady') m='Perintah duolo siap dipakai: {path}' ;;
     'id|install.downloading') m='Mengunduh Duolo {version}…' ;;
     'id|install.errArch') m='Belum ada versi Duolo untuk {system}. Anda bisa membangunnya dari kode sumber: {url}' ;;
     'id|install.errChecksum') m='{file} tidak terunduh dengan benar (checksum tidak cocok). Coba lagi.' ;;
+    'id|install.errCliOnly') m='Perintah duolo mandiri hanya untuk Linux. Di {system}, pasang aplikasinya: perintah duolo sudah termasuk.' ;;
     'id|install.errDownload') m='Tidak dapat mengunduh {url}. Periksa koneksi jaringan lalu coba lagi.' ;;
     'id|install.errDownloader') m='Pemasangan memerlukan curl atau wget. Pasang salah satunya lalu coba lagi.' ;;
     'id|install.errMacOs') m='Duolo memerlukan macOS 12 atau yang lebih baru.' ;;
     'id|install.errNoChecksum') m='Tidak bisa mendapatkan checksum {file}, jadi unduhan tidak dapat diverifikasi. Coba lagi nanti.' ;;
+    'id|install.errNoCli') m='Duolo {version} belum punya perintah duolo mandiri; tersedia mulai 0.2.16. Jalankan tanpa --version untuk memasang versi terbaru.' ;;
     'id|install.errOption') m='Opsi tidak dikenal: {option}. Jalankan dengan --help untuk melihat opsi.' ;;
     'id|install.errOs') m='Skrip ini memasang Duolo di macOS dan Linux. Di Windows, jalankan ini di PowerShell: {command}' ;;
     'id|install.errRunning') m='Duolo sedang berjalan. Tutup dulu, lalu jalankan perintahnya lagi.' ;;
@@ -177,16 +191,19 @@ Penggunaan: curl -fsSL https://duolo.io/install.sh | sh -s -- [options]
   --version <version>  Pasang versi ini, misalnya 0.2.15
   --dir <folder>       Pasang aplikasi di folder ini
   --no-modify-path     Jangan tambahkan perintah duolo ke PATH
+  --cli-only           Hanya perintah duolo, untuk server tanpa desktop (Linux)
   --uninstall          Hapus Duolo (tugas dan pengaturan tetap disimpan)
   -h, --help           Tampilkan bantuan ini' ;;
     'it|install.cliReady') m='Il comando duolo è pronto: {path}' ;;
     'it|install.downloading') m='Download di Duolo {version}…' ;;
     'it|install.errArch') m='Non c'\''è ancora una versione di Duolo per {system}. Puoi compilarlo dai sorgenti: {url}' ;;
     'it|install.errChecksum') m='{file} non è stato scaricato correttamente (il checksum non corrisponde). Riprova.' ;;
+    'it|install.errCliOnly') m='Il comando duolo autonomo è per Linux. Su {system} installa l'\''app: include il comando duolo.' ;;
     'it|install.errDownload') m='Impossibile scaricare {url}. Controlla la connessione e riprova.' ;;
     'it|install.errDownloader') m='Per installare serve curl o wget. Installane uno e riprova.' ;;
     'it|install.errMacOs') m='Duolo richiede macOS 12 o successivo.' ;;
     'it|install.errNoChecksum') m='Impossibile ottenere il checksum di {file}, quindi il download non può essere verificato. Riprova più tardi.' ;;
+    'it|install.errNoCli') m='Duolo {version} non ha il comando duolo autonomo; è disponibile dalla 0.2.16. Esegui senza --version per installare l'\''ultima.' ;;
     'it|install.errOption') m='Opzione sconosciuta: {option}. Usa --help per vedere le opzioni.' ;;
     'it|install.errOs') m='Questo script installa Duolo su macOS e Linux. Su Windows esegui questo in PowerShell: {command}' ;;
     'it|install.errRunning') m='Duolo è aperto. Chiudilo, poi esegui di nuovo il comando.' ;;
@@ -208,16 +225,19 @@ Uso: curl -fsSL https://duolo.io/install.sh | sh -s -- [options]
   --version <version>  Installa questa versione, per esempio 0.2.15
   --dir <folder>       Installa l'\''app in questa cartella
   --no-modify-path     Non aggiunge il comando duolo al PATH
+  --cli-only           Solo il comando duolo, per server senza desktop (Linux)
   --uninstall          Rimuove Duolo (attività e impostazioni restano)
   -h, --help           Mostra questo aiuto' ;;
     'ja|install.cliReady') m='duolo コマンドが使えます: {path}' ;;
     'ja|install.downloading') m='Duolo {version} をダウンロードしています…' ;;
     'ja|install.errArch') m='{system} 向けの Duolo はまだありません。ソースからビルドできます: {url}' ;;
     'ja|install.errChecksum') m='{file} が正しくダウンロードされませんでした（チェックサムが一致しません）。やり直してください。' ;;
+    'ja|install.errCliOnly') m='単体の duolo コマンドは Linux 用です。{system} ではアプリをインストールしてください。duolo コマンドも含まれています。' ;;
     'ja|install.errDownload') m='{url} をダウンロードできませんでした。ネットワーク接続を確認してやり直してください。' ;;
     'ja|install.errDownloader') m='インストールには curl か wget が必要です。どちらかをインストールしてからやり直してください。' ;;
     'ja|install.errMacOs') m='Duolo には macOS 12 以降が必要です。' ;;
     'ja|install.errNoChecksum') m='{file} のチェックサムを取得できず、ダウンロードを検証できません。しばらくしてからやり直してください。' ;;
+    'ja|install.errNoCli') m='Duolo {version} には単体の duolo コマンドがありません。0.2.16 以降で利用できます。--version を付けずに実行すると最新版をインストールします。' ;;
     'ja|install.errOption') m='不明なオプション: {option}。--help でオプションを確認してください。' ;;
     'ja|install.errOs') m='このスクリプトは macOS と Linux に Duolo をインストールします。Windows では PowerShell で次を実行してください: {command}' ;;
     'ja|install.errRunning') m='Duolo が実行中です。終了してから、もう一度コマンドを実行してください。' ;;
@@ -239,16 +259,19 @@ Uso: curl -fsSL https://duolo.io/install.sh | sh -s -- [options]
   --version <version>  このバージョンをインストール（例: 0.2.15）
   --dir <folder>       アプリをこのフォルダにインストール
   --no-modify-path     duolo コマンドを PATH に追加しない
+  --cli-only           duolo コマンドだけをインストール（デスクトップのないサーバー向け、Linux）
   --uninstall          Duolo をアンインストール（タスクと設定は残ります）
   -h, --help           このヘルプを表示' ;;
     'ko|install.cliReady') m='duolo 명령을 사용할 수 있습니다: {path}' ;;
     'ko|install.downloading') m='Duolo {version} 다운로드 중…' ;;
     'ko|install.errArch') m='{system}용 Duolo는 아직 없습니다. 소스에서 빌드할 수 있습니다: {url}' ;;
     'ko|install.errChecksum') m='{file}이(가) 제대로 다운로드되지 않았습니다(체크섬 불일치). 다시 시도하세요.' ;;
+    'ko|install.errCliOnly') m='단독 duolo 명령은 Linux용입니다. {system}에서는 앱을 설치하세요. duolo 명령이 포함되어 있습니다.' ;;
     'ko|install.errDownload') m='{url}을(를) 다운로드할 수 없습니다. 네트워크 연결을 확인하고 다시 시도하세요.' ;;
     'ko|install.errDownloader') m='설치하려면 curl이나 wget이 필요합니다. 둘 중 하나를 설치하고 다시 시도하세요.' ;;
     'ko|install.errMacOs') m='Duolo는 macOS 12 이상이 필요합니다.' ;;
     'ko|install.errNoChecksum') m='{file}의 체크섬을 가져올 수 없어 다운로드를 확인할 수 없습니다. 잠시 후 다시 시도하세요.' ;;
+    'ko|install.errNoCli') m='Duolo {version}에는 단독 duolo 명령이 없습니다. 0.2.16부터 제공됩니다. --version 없이 실행하면 최신 버전을 설치합니다.' ;;
     'ko|install.errOption') m='알 수 없는 옵션: {option}. --help로 옵션을 확인하세요.' ;;
     'ko|install.errOs') m='이 스크립트는 macOS와 Linux에 Duolo를 설치합니다. Windows에서는 PowerShell에서 다음을 실행하세요: {command}' ;;
     'ko|install.errRunning') m='Duolo가 실행 중입니다. 종료한 뒤 명령을 다시 실행하세요.' ;;
@@ -270,16 +293,19 @@ Uso: curl -fsSL https://duolo.io/install.sh | sh -s -- [options]
   --version <version>  이 버전을 설치 (예: 0.2.15)
   --dir <folder>       앱을 이 폴더에 설치
   --no-modify-path     duolo 명령을 PATH에 추가하지 않음
+  --cli-only           duolo 명령만 설치 (데스크톱이 없는 서버용, Linux)
   --uninstall          Duolo 제거 (작업과 설정은 남음)
   -h, --help           이 도움말 표시' ;;
     'pt-BR|install.cliReady') m='O comando duolo está pronto: {path}' ;;
     'pt-BR|install.downloading') m='Baixando o Duolo {version}…' ;;
     'pt-BR|install.errArch') m='Ainda não há uma versão do Duolo para {system}. Você pode compilá-lo a partir do código-fonte: {url}' ;;
     'pt-BR|install.errChecksum') m='{file} não foi baixado corretamente (o checksum não confere). Tente novamente.' ;;
+    'pt-BR|install.errCliOnly') m='O comando duolo independente é para Linux. No {system}, instale o app: ele inclui o comando duolo.' ;;
     'pt-BR|install.errDownload') m='Não foi possível baixar {url}. Verifique sua conexão e tente novamente.' ;;
     'pt-BR|install.errDownloader') m='A instalação precisa do curl ou do wget. Instale um deles e tente novamente.' ;;
     'pt-BR|install.errMacOs') m='O Duolo precisa do macOS 12 ou posterior.' ;;
     'pt-BR|install.errNoChecksum') m='Não foi possível obter o checksum de {file}, então o download não pode ser verificado. Tente mais tarde.' ;;
+    'pt-BR|install.errNoCli') m='O Duolo {version} não tem o comando duolo independente; ele existe a partir da 0.2.16. Execute sem --version para instalar a mais recente.' ;;
     'pt-BR|install.errOption') m='Opção desconhecida: {option}. Use --help para ver as opções.' ;;
     'pt-BR|install.errOs') m='Este script instala o Duolo no macOS e no Linux. No Windows, execute isto no PowerShell: {command}' ;;
     'pt-BR|install.errRunning') m='O Duolo está aberto. Feche-o e execute o comando novamente.' ;;
@@ -301,16 +327,19 @@ Uso: curl -fsSL https://duolo.io/install.sh | sh -s -- [options]
   --version <version>  Instala esta versão, por exemplo 0.2.15
   --dir <folder>       Instala o app nesta pasta
   --no-modify-path     Não adiciona o comando duolo ao PATH
+  --cli-only           Só o comando duolo, para servidores sem desktop (Linux)
   --uninstall          Remove o Duolo (suas tarefas e configurações são mantidas)
   -h, --help           Mostra esta ajuda' ;;
     'ru|install.cliReady') m='Команда duolo готова: {path}' ;;
     'ru|install.downloading') m='Загрузка Duolo {version}…' ;;
     'ru|install.errArch') m='Сборки Duolo для {system} пока нет. Можно собрать из исходников: {url}' ;;
     'ru|install.errChecksum') m='{file} загружен с ошибками (контрольная сумма не совпадает). Повторите попытку.' ;;
+    'ru|install.errCliOnly') m='Отдельная команда duolo есть только для Linux. На {system} установите приложение: команда duolo входит в него.' ;;
     'ru|install.errDownload') m='Не удалось загрузить {url}. Проверьте подключение к сети и повторите.' ;;
     'ru|install.errDownloader') m='Для установки нужен curl или wget. Установите один из них и повторите.' ;;
     'ru|install.errMacOs') m='Для Duolo нужна macOS 12 или новее.' ;;
     'ru|install.errNoChecksum') m='Не удалось получить контрольную сумму {file}, поэтому загрузку нельзя проверить. Повторите позже.' ;;
+    'ru|install.errNoCli') m='В Duolo {version} нет отдельной команды duolo; она есть начиная с 0.2.16. Запустите без --version, чтобы установить последнюю версию.' ;;
     'ru|install.errOption') m='Неизвестный параметр: {option}. Запустите с --help, чтобы увидеть параметры.' ;;
     'ru|install.errOs') m='Этот скрипт устанавливает Duolo на macOS и Linux. В Windows выполните в PowerShell: {command}' ;;
     'ru|install.errRunning') m='Duolo запущен. Закройте его и выполните команду ещё раз.' ;;
@@ -332,16 +361,19 @@ Uso: curl -fsSL https://duolo.io/install.sh | sh -s -- [options]
   --version <version>  Установить эту версию, например 0.2.15
   --dir <folder>       Установить приложение в эту папку
   --no-modify-path     Не добавлять команду duolo в PATH
+  --cli-only           Только команда duolo, для серверов без рабочего стола (Linux)
   --uninstall          Удалить Duolo (задачи и настройки сохранятся)
   -h, --help           Показать эту справку' ;;
     'tr|install.cliReady') m='duolo komutu hazır: {path}' ;;
     'tr|install.downloading') m='Duolo {version} indiriliyor…' ;;
     'tr|install.errArch') m='{system} için henüz bir Duolo sürümü yok. Kaynak koddan derleyebilirsin: {url}' ;;
     'tr|install.errChecksum') m='{file} düzgün indirilmedi (sağlama toplamı eşleşmiyor). Tekrar dene.' ;;
+    'tr|install.errCliOnly') m='Bağımsız duolo komutu Linux içindir. {system} üzerinde uygulamayı kur: duolo komutu onunla gelir.' ;;
     'tr|install.errDownload') m='{url} indirilemedi. Ağ bağlantını kontrol edip tekrar dene.' ;;
     'tr|install.errDownloader') m='Kurulum için curl veya wget gerekir. Birini kurup tekrar dene.' ;;
     'tr|install.errMacOs') m='Duolo için macOS 12 veya sonrası gerekir.' ;;
     'tr|install.errNoChecksum') m='{file} için sağlama toplamı alınamadı, bu yüzden indirme doğrulanamıyor. Daha sonra tekrar dene.' ;;
+    'tr|install.errNoCli') m='Duolo {version} sürümünde bağımsız duolo komutu yok; 0.2.16'\''dan itibaren var. En son sürümü kurmak için --version olmadan çalıştır.' ;;
     'tr|install.errOption') m='Bilinmeyen seçenek: {option}. Seçenekleri görmek için --help ile çalıştır.' ;;
     'tr|install.errOs') m='Bu betik Duolo'\''yu macOS ve Linux'\''a kurar. Windows'\''ta PowerShell'\''de şunu çalıştır: {command}' ;;
     'tr|install.errRunning') m='Duolo çalışıyor. Kapat, sonra komutu yeniden çalıştır.' ;;
@@ -363,16 +395,19 @@ Kullanım: curl -fsSL https://duolo.io/install.sh | sh -s -- [options]
   --version <version>  Bu sürümü kur, örneğin 0.2.15
   --dir <folder>       Uygulamayı bu klasöre kur
   --no-modify-path     duolo komutunu PATH'\''e ekleme
+  --cli-only           Yalnızca duolo komutu, masaüstü olmayan sunucular için (Linux)
   --uninstall          Duolo'\''yu kaldır (görevlerin ve ayarların kalır)
   -h, --help           Bu yardımı göster' ;;
     'vi|install.cliReady') m='Lệnh duolo đã sẵn sàng: {path}' ;;
     'vi|install.downloading') m='Đang tải Duolo {version}…' ;;
     'vi|install.errArch') m='Chưa có bản Duolo cho {system}. Bạn có thể tự build từ mã nguồn: {url}' ;;
     'vi|install.errChecksum') m='{file} tải về không đúng (checksum không khớp). Hãy thử lại.' ;;
+    'vi|install.errCliOnly') m='Lệnh duolo độc lập chỉ có cho Linux. Trên {system}, hãy cài ứng dụng: nó đã có sẵn lệnh duolo.' ;;
     'vi|install.errDownload') m='Không tải được {url}. Hãy kiểm tra kết nối mạng rồi thử lại.' ;;
     'vi|install.errDownloader') m='Cần curl hoặc wget để cài. Hãy cài một trong hai rồi thử lại.' ;;
     'vi|install.errMacOs') m='Duolo cần macOS 12 trở lên.' ;;
     'vi|install.errNoChecksum') m='Không lấy được checksum của {file} nên không thể kiểm tra bản tải về. Hãy thử lại sau.' ;;
+    'vi|install.errNoCli') m='Duolo {version} chưa có lệnh duolo độc lập; có từ 0.2.16. Chạy không kèm --version để cài bản mới nhất.' ;;
     'vi|install.errOption') m='Tùy chọn không xác định: {option}. Chạy với --help để xem các tùy chọn.' ;;
     'vi|install.errOs') m='Script này cài Duolo trên macOS và Linux. Trên Windows, hãy chạy lệnh này trong PowerShell: {command}' ;;
     'vi|install.errRunning') m='Duolo đang chạy. Hãy thoát rồi chạy lại lệnh.' ;;
@@ -394,16 +429,19 @@ Cách dùng: curl -fsSL https://duolo.io/install.sh | sh -s -- [options]
   --version <version>  Cài phiên bản này, ví dụ 0.2.15
   --dir <folder>       Cài ứng dụng vào thư mục này
   --no-modify-path     Không thêm lệnh duolo vào PATH
+  --cli-only           Chỉ cài lệnh duolo, cho máy chủ không có giao diện (Linux)
   --uninstall          Gỡ Duolo (giữ lại tác vụ và cài đặt)
   -h, --help           Hiện trợ giúp này' ;;
     'zh-CN|install.cliReady') m='duolo 命令可以用了：{path}' ;;
     'zh-CN|install.downloading') m='正在下载 Duolo {version}…' ;;
     'zh-CN|install.errArch') m='还没有 {system} 版的 Duolo。可以从源码构建：{url}' ;;
     'zh-CN|install.errChecksum') m='{file} 没有下载完整（校验和不一致），请再试一次。' ;;
+    'zh-CN|install.errCliOnly') m='单独的 duolo 命令只有 Linux 版。{system} 上请安装应用，它自带 duolo 命令。' ;;
     'zh-CN|install.errDownload') m='无法下载 {url}。请检查网络后再试。' ;;
     'zh-CN|install.errDownloader') m='安装要用到 curl 或 wget，请先装上其中一个再试。' ;;
     'zh-CN|install.errMacOs') m='Duolo 需要 macOS 12 或更新的版本。' ;;
     'zh-CN|install.errNoChecksum') m='拿不到 {file} 的校验和，没法确认下载是否完整。请稍后再试。' ;;
+    'zh-CN|install.errNoCli') m='Duolo {version} 没有单独的 duolo 命令，0.2.16 起才有。去掉 --version 就会装最新版。' ;;
     'zh-CN|install.errOption') m='不认识的选项：{option}。加上 --help 查看可用的选项。' ;;
     'zh-CN|install.errOs') m='这个脚本在 macOS 和 Linux 上安装 Duolo。Windows 上请在 PowerShell 里运行：{command}' ;;
     'zh-CN|install.errRunning') m='Duolo 正在运行。请先退出，再运行一次这条命令。' ;;
@@ -425,16 +463,19 @@ Cách dùng: curl -fsSL https://duolo.io/install.sh | sh -s -- [options]
   --version <version>  安装这个版本，例如 0.2.15
   --dir <folder>       把应用装在这个文件夹
   --no-modify-path     不把 duolo 命令加到 PATH
+  --cli-only           只装 duolo 命令，给没有桌面的服务器用（Linux）
   --uninstall          卸载 Duolo（任务和设置会保留）
   -h, --help           显示这份说明' ;;
     'zh-TW|install.cliReady') m='duolo 指令可以用了：{path}' ;;
     'zh-TW|install.downloading') m='正在下載 Duolo {version}…' ;;
     'zh-TW|install.errArch') m='還沒有 {system} 版的 Duolo。可以從原始碼建置：{url}' ;;
     'zh-TW|install.errChecksum') m='{file} 沒有下載完整（總和檢查碼不一致），請再試一次。' ;;
+    'zh-TW|install.errCliOnly') m='單獨的 duolo 指令只有 Linux 版。{system} 上請安裝應用程式，它內含 duolo 指令。' ;;
     'zh-TW|install.errDownload') m='無法下載 {url}。請檢查網路後再試。' ;;
     'zh-TW|install.errDownloader') m='安裝需要 curl 或 wget，請先裝上其中一個再試。' ;;
     'zh-TW|install.errMacOs') m='Duolo 需要 macOS 12 或更新的版本。' ;;
     'zh-TW|install.errNoChecksum') m='取不到 {file} 的總和檢查碼，無法確認下載是否完整。請稍後再試。' ;;
+    'zh-TW|install.errNoCli') m='Duolo {version} 沒有單獨的 duolo 指令，0.2.16 起才有。拿掉 --version 就會裝最新版。' ;;
     'zh-TW|install.errOption') m='無法辨識的選項：{option}。加上 --help 查看可用的選項。' ;;
     'zh-TW|install.errOs') m='這個腳本在 macOS 和 Linux 上安裝 Duolo。Windows 上請在 PowerShell 裡執行：{command}' ;;
     'zh-TW|install.errRunning') m='Duolo 正在執行。請先結束它，再執行一次這個指令。' ;;
@@ -456,6 +497,7 @@ Cách dùng: curl -fsSL https://duolo.io/install.sh | sh -s -- [options]
   --version <version>  安裝這個版本，例如 0.2.15
   --dir <folder>       把應用程式裝在這個資料夾
   --no-modify-path     不把 duolo 指令加到 PATH
+  --cli-only           只裝 duolo 指令，給沒有桌面的伺服器用（Linux）
   --uninstall          解除安裝 Duolo（任務和設定會保留）
   -h, --help           顯示這份說明' ;;
     *) return 1 ;;
@@ -562,7 +604,9 @@ download() {
   url=$BASE/download/v$version/$1
   if ! fetch "$url" "$tmp/$1" progress; then
     # Releases before 0.2.16 have no ARM build: the release exists (it has an update manifest) but not this file.
-    if [ -n "${missing_arch:-}" ] && fetch "$BASE/download/v$version/latest.json" "$tmp/release.json" 2>/dev/null; then
+    if { [ -n "${missing_arch:-}" ] || [ -n "${missing_cli:-}" ]; } &&
+      fetch "$BASE/download/v$version/latest.json" "$tmp/release.json" 2>/dev/null; then
+      [ -z "${missing_cli:-}" ] || die "install.errNoCli" version "$version"
       die "install.errArch" system "$missing_arch" url "https://github.com/$REPO#install"
     fi
     # A pinned version without this file is most likely a mistyped version.
@@ -706,6 +750,33 @@ install_cli() {
   add_to_path
 }
 
+# Only the `duolo` command (no desktop app), for servers without a desktop: the standalone binary built for
+# each release (duolo-<version>-linux-<arch>.tar.gz, from 0.2.16 on).
+install_cli_only() {
+  [ "$(uname -s)" = Linux ] || die "install.errCliOnly" system "$(uname -s)"
+  case $(uname -m) in
+    x86_64 | amd64) arch=x86_64 ;;
+    aarch64 | arm64) arch=aarch64 ;;
+    *) die "install.errArch" system "Linux $(uname -m)" url "https://github.com/$REPO#install" ;;
+  esac
+  missing_cli=1
+  archive=duolo-$version-linux-$arch.tar.gz
+  say "install.downloading" version "$version"
+  download "$archive"
+  tar -xzf "$tmp/$archive" -C "$tmp" duolo
+  bin=${DUOLO_HOME:-$HOME/.duolo}/bin
+  mkdir -p "$bin"
+  # Replace through a rename, so a running `duolo` keeps its file.
+  mv "$tmp/duolo" "$bin/.duolo.new"
+  chmod 755 "$bin/.duolo.new"
+  mv "$bin/.duolo.new" "$bin/duolo"
+  say "install.cliReady" path "$bin/duolo"
+  add_to_path
+  if ! has git; then
+    warn "install.needGit"
+  fi
+}
+
 on_path() {
   case ":$PATH:" in
     *":$1:"*) return 0 ;;
@@ -832,6 +903,7 @@ main() {
       --dir=*) dir=${1#*=} ;;
       --no-modify-path) modify_path=0 ;;
       --uninstall) action=uninstall ;;
+      --cli-only) action=cli ;;
       -h | --help)
         say "install.usage"
         exit 0
@@ -853,6 +925,10 @@ main() {
   trap 'rm -rf "$tmp"' EXIT
   trap 'exit 1' INT TERM
   resolve_version
+  if [ "$action" = cli ]; then
+    install_cli_only
+    return
+  fi
   if [ "$(uname -s)" = Darwin ]; then
     install_mac
   else

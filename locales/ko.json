@@ -1721,7 +1721,7 @@
   "notify.botPlan": "승인할 플랜을 만들었습니다: {title}",
   "notify.botAsk": "질문합니다: {question}",
   "bot.panelKeys": "↑↓ 전환 · 1–9 선택 · ⌘↩ 승인 · Esc 닫기",
-  "install.usage": "Duolo를 설치합니다. 이미 설치되어 있으면 최신 버전으로 업데이트합니다.\n\n사용법: curl -fsSL https://duolo.io/install.sh | sh -s -- [options]\n\n  --version <version>  이 버전을 설치 (예: 0.2.15)\n  --dir <folder>       앱을 이 폴더에 설치\n  --no-modify-path     duolo 명령을 PATH에 추가하지 않음\n  --uninstall          Duolo 제거 (작업과 설정은 남음)\n  -h, --help           이 도움말 표시",
+  "install.usage": "Duolo를 설치합니다. 이미 설치되어 있으면 최신 버전으로 업데이트합니다.\n\n사용법: curl -fsSL https://duolo.io/install.sh | sh -s -- [options]\n\n  --version <version>  이 버전을 설치 (예: 0.2.15)\n  --dir <folder>       앱을 이 폴더에 설치\n  --no-modify-path     duolo 명령을 PATH에 추가하지 않음\n  --cli-only           duolo 명령만 설치 (데스크톱이 없는 서버용, Linux)\n  --uninstall          Duolo 제거 (작업과 설정은 남음)\n  -h, --help           이 도움말 표시",
   "install.downloading": "Duolo {version} 다운로드 중…",
   "install.installing": "Duolo {version} 설치 중…",
   "install.installed": "Duolo {version}을(를) 설치했습니다: {path}",
@@ -1749,5 +1749,7 @@
   "install.errInstaller": "설치 프로그램이 실패했습니다(종료 코드 {code}).",
   "install.uninstalled": "Duolo를 제거했습니다. 작업과 설정은 {path}에 남아 있습니다. 함께 지우려면 이 폴더를 삭제하세요.",
   "install.notInstalled": "Duolo가 설치되어 있지 않습니다.",
-  "site.installTitle": "터미널에서 설치할 수도 있습니다"
+  "site.installTitle": "터미널에서 설치할 수도 있습니다",
+  "install.errCliOnly": "단독 duolo 명령은 Linux용입니다. {system}에서는 앱을 설치하세요. duolo 명령이 포함되어 있습니다.",
+  "install.errNoCli": "Duolo {version}에는 단독 duolo 명령이 없습니다. 0.2.16부터 제공됩니다. --version 없이 실행하면 최신 버전을 설치합니다."
 }

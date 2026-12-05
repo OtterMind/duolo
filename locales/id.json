@@ -1721,7 +1721,7 @@
   "notify.botPlan": "Menyusun rencana untuk kamu setujui: {title}",
   "notify.botAsk": "Bertanya: {question}",
   "bot.panelKeys": "↑↓ ganti · 1–9 pilih · ⌘↩ setujui · Esc tutup",
-  "install.usage": "Memasang Duolo, atau memperbaruinya ke versi terbaru.\n\nPenggunaan: curl -fsSL https://duolo.io/install.sh | sh -s -- [options]\n\n  --version <version>  Pasang versi ini, misalnya 0.2.15\n  --dir <folder>       Pasang aplikasi di folder ini\n  --no-modify-path     Jangan tambahkan perintah duolo ke PATH\n  --uninstall          Hapus Duolo (tugas dan pengaturan tetap disimpan)\n  -h, --help           Tampilkan bantuan ini",
+  "install.usage": "Memasang Duolo, atau memperbaruinya ke versi terbaru.\n\nPenggunaan: curl -fsSL https://duolo.io/install.sh | sh -s -- [options]\n\n  --version <version>  Pasang versi ini, misalnya 0.2.15\n  --dir <folder>       Pasang aplikasi di folder ini\n  --no-modify-path     Jangan tambahkan perintah duolo ke PATH\n  --cli-only           Hanya perintah duolo, untuk server tanpa desktop (Linux)\n  --uninstall          Hapus Duolo (tugas dan pengaturan tetap disimpan)\n  -h, --help           Tampilkan bantuan ini",
   "install.downloading": "Mengunduh Duolo {version}…",
   "install.installing": "Memasang Duolo {version}…",
   "install.installed": "Duolo {version} terpasang di {path}",
@@ -1749,5 +1749,7 @@
   "install.errInstaller": "Pemasang gagal (kode keluar {code}).",
   "install.uninstalled": "Duolo telah dihapus. Tugas dan pengaturan Anda masih ada di {path}; hapus folder itu untuk menghapusnya juga.",
   "install.notInstalled": "Duolo tidak terpasang.",
-  "site.installTitle": "Atau pasang dari terminal"
+  "site.installTitle": "Atau pasang dari terminal",
+  "install.errCliOnly": "Perintah duolo mandiri hanya untuk Linux. Di {system}, pasang aplikasinya: perintah duolo sudah termasuk.",
+  "install.errNoCli": "Duolo {version} belum punya perintah duolo mandiri; tersedia mulai 0.2.16. Jalankan tanpa --version untuk memasang versi terbaru."
 }

@@ -1721,7 +1721,7 @@
   "notify.botPlan": "A préparé un plan à approuver : {title}",
   "notify.botAsk": "Te demande : {question}",
   "bot.panelKeys": "↑↓ changer · 1–9 choisir · ⌘↩ approuver · Échap fermer",
-  "install.usage": "Installe Duolo, ou le met à jour vers la dernière version.\n\nUtilisation: curl -fsSL https://duolo.io/install.sh | sh -s -- [options]\n\n  --version <version>  Installer cette version, par exemple 0.2.15\n  --dir <folder>       Installer l'app dans ce dossier\n  --no-modify-path     Ne pas ajouter la commande duolo au PATH\n  --uninstall          Désinstaller Duolo (vos tâches et réglages sont conservés)\n  -h, --help           Afficher cette aide",
+  "install.usage": "Installe Duolo, ou le met à jour vers la dernière version.\n\nUtilisation: curl -fsSL https://duolo.io/install.sh | sh -s -- [options]\n\n  --version <version>  Installer cette version, par exemple 0.2.15\n  --dir <folder>       Installer l'app dans ce dossier\n  --no-modify-path     Ne pas ajouter la commande duolo au PATH\n  --cli-only           Uniquement la commande duolo, pour les serveurs sans bureau (Linux)\n  --uninstall          Désinstaller Duolo (vos tâches et réglages sont conservés)\n  -h, --help           Afficher cette aide",
   "install.downloading": "Téléchargement de Duolo {version}…",
   "install.installing": "Installation de Duolo {version}…",
   "install.installed": "Duolo {version} est installé dans {path}",
@@ -1749,5 +1749,7 @@
   "install.errInstaller": "L'installateur a échoué (code de sortie {code}).",
   "install.uninstalled": "Duolo a été supprimé. Vos tâches et réglages sont toujours dans {path} ; supprimez ce dossier pour les effacer aussi.",
   "install.notInstalled": "Duolo n'est pas installé.",
-  "site.installTitle": "Ou installez-le depuis un terminal"
+  "site.installTitle": "Ou installez-le depuis un terminal",
+  "install.errCliOnly": "La commande duolo autonome est pour Linux. Sur {system}, installez l'app : elle inclut la commande duolo.",
+  "install.errNoCli": "Duolo {version} n'a pas de commande duolo autonome ; elle existe depuis la 0.2.16. Lancez sans --version pour installer la dernière."
 }

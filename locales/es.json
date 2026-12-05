@@ -1721,7 +1721,7 @@
   "notify.botPlan": "Preparó un plan para que lo apruebes: {title}",
   "notify.botAsk": "Te pregunta: {question}",
   "bot.panelKeys": "↑↓ cambiar · 1–9 elegir · ⌘↩ aprobar · Esc cerrar",
-  "install.usage": "Instala Duolo o lo actualiza a la última versión.\n\nUso: curl -fsSL https://duolo.io/install.sh | sh -s -- [options]\n\n  --version <version>  Instala esta versión, por ejemplo 0.2.15\n  --dir <folder>       Instala la app en esta carpeta\n  --no-modify-path     No añade el comando duolo al PATH\n  --uninstall          Desinstala Duolo (tus tareas y ajustes se conservan)\n  -h, --help           Muestra esta ayuda",
+  "install.usage": "Instala Duolo o lo actualiza a la última versión.\n\nUso: curl -fsSL https://duolo.io/install.sh | sh -s -- [options]\n\n  --version <version>  Instala esta versión, por ejemplo 0.2.15\n  --dir <folder>       Instala la app en esta carpeta\n  --no-modify-path     No añade el comando duolo al PATH\n  --cli-only           Solo el comando duolo, para servidores sin escritorio (Linux)\n  --uninstall          Desinstala Duolo (tus tareas y ajustes se conservan)\n  -h, --help           Muestra esta ayuda",
   "install.downloading": "Descargando Duolo {version}…",
   "install.installing": "Instalando Duolo {version}…",
   "install.installed": "Duolo {version} instalado en {path}",
@@ -1749,5 +1749,7 @@
   "install.errInstaller": "El instalador falló (código de salida {code}).",
   "install.uninstalled": "Duolo se ha eliminado. Tus tareas y ajustes siguen en {path}; borra esa carpeta para eliminarlos también.",
   "install.notInstalled": "Duolo no está instalado.",
-  "site.installTitle": "O instálalo desde una terminal"
+  "site.installTitle": "O instálalo desde una terminal",
+  "install.errCliOnly": "El comando duolo independiente es para Linux. En {system}, instala la app: incluye el comando duolo.",
+  "install.errNoCli": "Duolo {version} no tiene el comando duolo independiente; está disponible desde la 0.2.16. Ejecuta sin --version para instalar la última."
 }

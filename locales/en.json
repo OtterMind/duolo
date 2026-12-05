@@ -1721,7 +1721,7 @@
   "notify.botPlan": "Drafted a plan for you to approve: {title}",
   "notify.botAsk": "Asks you: {question}",
   "bot.panelKeys": "↑↓ switch · 1–9 pick · ⌘↩ approve · Esc close",
-  "install.usage": "Installs Duolo, or updates it to the latest version.\n\nUsage: curl -fsSL https://duolo.io/install.sh | sh -s -- [options]\n\n  --version <version>  Install this version, for example 0.2.15\n  --dir <folder>       Install the app in this folder\n  --no-modify-path     Don't add the duolo command to PATH\n  --uninstall          Remove Duolo (your tasks and settings are kept)\n  -h, --help           Show this help",
+  "install.usage": "Installs Duolo, or updates it to the latest version.\n\nUsage: curl -fsSL https://duolo.io/install.sh | sh -s -- [options]\n\n  --version <version>  Install this version, for example 0.2.15\n  --dir <folder>       Install the app in this folder\n  --no-modify-path     Don't add the duolo command to PATH\n  --cli-only           Only the duolo command, for servers without a desktop (Linux)\n  --uninstall          Remove Duolo (your tasks and settings are kept)\n  -h, --help           Show this help",
   "install.downloading": "Downloading Duolo {version}…",
   "install.installing": "Installing Duolo {version}…",
   "install.installed": "Installed Duolo {version} in {path}",
@@ -1749,5 +1749,7 @@
   "install.errInstaller": "The installer failed (exit code {code}).",
   "install.uninstalled": "Duolo was removed. Your tasks and settings are still in {path}; delete that folder to remove them too.",
   "install.notInstalled": "Duolo is not installed.",
-  "site.installTitle": "Or install from a terminal"
+  "site.installTitle": "Or install from a terminal",
+  "install.errCliOnly": "The standalone duolo command is for Linux. On {system}, install the app: it includes the duolo command.",
+  "install.errNoCli": "Duolo {version} has no standalone duolo command; it is available from 0.2.16 on. Run without --version to install the latest."
 }

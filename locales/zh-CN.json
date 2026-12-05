@@ -1721,7 +1721,7 @@
   "notify.botPlan": "拟了一份方案，等你确认：{title}",
   "notify.botAsk": "在问你：{question}",
   "bot.panelKeys": "↑↓ 切换 · 1–9 选择 · ⌘↩ 批准 · Esc 收起",
-  "install.usage": "安装 Duolo，已经装了的更新到最新版。\n\n用法: curl -fsSL https://duolo.io/install.sh | sh -s -- [options]\n\n  --version <version>  安装这个版本，例如 0.2.15\n  --dir <folder>       把应用装在这个文件夹\n  --no-modify-path     不把 duolo 命令加到 PATH\n  --uninstall          卸载 Duolo（任务和设置会保留）\n  -h, --help           显示这份说明",
+  "install.usage": "安装 Duolo，已经装了的更新到最新版。\n\n用法: curl -fsSL https://duolo.io/install.sh | sh -s -- [options]\n\n  --version <version>  安装这个版本，例如 0.2.15\n  --dir <folder>       把应用装在这个文件夹\n  --no-modify-path     不把 duolo 命令加到 PATH\n  --cli-only           只装 duolo 命令，给没有桌面的服务器用（Linux）\n  --uninstall          卸载 Duolo（任务和设置会保留）\n  -h, --help           显示这份说明",
   "install.downloading": "正在下载 Duolo {version}…",
   "install.installing": "正在安装 Duolo {version}…",
   "install.installed": "已安装 Duolo {version}：{path}",
@@ -1749,5 +1749,7 @@
   "install.errInstaller": "安装程序出错了（退出码 {code}）。",
   "install.uninstalled": "已卸载 Duolo。任务和设置还在 {path}，要一起删掉的话删除这个文件夹。",
   "install.notInstalled": "没有安装 Duolo。",
-  "site.installTitle": "或者在终端里安装"
+  "site.installTitle": "或者在终端里安装",
+  "install.errCliOnly": "单独的 duolo 命令只有 Linux 版。{system} 上请安装应用，它自带 duolo 命令。",
+  "install.errNoCli": "Duolo {version} 没有单独的 duolo 命令，0.2.16 起才有。去掉 --version 就会装最新版。"
 }

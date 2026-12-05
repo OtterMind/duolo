@@ -1721,7 +1721,7 @@
   "notify.botPlan": "承認待ちのプランを作りました：{title}",
   "notify.botAsk": "質問しています：{question}",
   "bot.panelKeys": "↑↓ 切り替え · 1–9 選ぶ · ⌘↩ 承認 · Esc 閉じる",
-  "install.usage": "Duolo をインストールします。インストール済みなら最新版に更新します。\n\n使い方: curl -fsSL https://duolo.io/install.sh | sh -s -- [options]\n\n  --version <version>  このバージョンをインストール（例: 0.2.15）\n  --dir <folder>       アプリをこのフォルダにインストール\n  --no-modify-path     duolo コマンドを PATH に追加しない\n  --uninstall          Duolo をアンインストール（タスクと設定は残ります）\n  -h, --help           このヘルプを表示",
+  "install.usage": "Duolo をインストールします。インストール済みなら最新版に更新します。\n\n使い方: curl -fsSL https://duolo.io/install.sh | sh -s -- [options]\n\n  --version <version>  このバージョンをインストール（例: 0.2.15）\n  --dir <folder>       アプリをこのフォルダにインストール\n  --no-modify-path     duolo コマンドを PATH に追加しない\n  --cli-only           duolo コマンドだけをインストール（デスクトップのないサーバー向け、Linux）\n  --uninstall          Duolo をアンインストール（タスクと設定は残ります）\n  -h, --help           このヘルプを表示",
   "install.downloading": "Duolo {version} をダウンロードしています…",
   "install.installing": "Duolo {version} をインストールしています…",
   "install.installed": "Duolo {version} をインストールしました: {path}",
@@ -1749,5 +1749,7 @@
   "install.errInstaller": "インストーラーが失敗しました（終了コード {code}）。",
   "install.uninstalled": "Duolo を削除しました。タスクと設定は {path} に残っています。これも消すにはこのフォルダを削除してください。",
   "install.notInstalled": "Duolo はインストールされていません。",
-  "site.installTitle": "ターミナルからもインストールできます"
+  "site.installTitle": "ターミナルからもインストールできます",
+  "install.errCliOnly": "単体の duolo コマンドは Linux 用です。{system} ではアプリをインストールしてください。duolo コマンドも含まれています。",
+  "install.errNoCli": "Duolo {version} には単体の duolo コマンドがありません。0.2.16 以降で利用できます。--version を付けずに実行すると最新版をインストールします。"
 }

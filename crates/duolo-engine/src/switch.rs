@@ -612,6 +612,15 @@ mod tests {
         let (dir, mut engine, project) = engine();
         engine.set_cli_dir(dir.path().join("bin"));
         let id = engine.create_task(&project, "Export orders as CSV").unwrap();
+        engine.record(
+            id,
+            EventKind::Message {
+                transform: None,
+                speaker: Speaker::User,
+                agent: 0,
+                text: "Export orders as CSV".into(),
+            },
+        );
         for n in 0..40 {
             let (speaker, text) =
                 if n % 2 == 0 { (Speaker::User, format!("Step {n}")) } else { (Speaker::Agent, "z".repeat(2_000)) };
@@ -624,6 +633,7 @@ mod tests {
 
         let task = engine.state().task(id).unwrap().clone();
         let text = engine.handoff_text(&task, TAKEOVER_INTRO).unwrap();
+        assert_eq!(text.matches("Export orders as CSV").count(), 1, "the request once: {text}");
         assert!(text.contains("Export orders as CSV") && text.contains(" User] Last ask"), "{text}");
         assert!(!text.contains("Step 0"), "the oldest is left out: {text}");
         assert!(text.contains(&format!("duolo log {id} --before ")), "{text}");

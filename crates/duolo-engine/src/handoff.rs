@@ -69,8 +69,12 @@ impl Engine {
     /// The handoff for an agent taking over `task`, opening with `intro`. None while the task is blank (no request,
     /// nothing said): it just starts.
     pub(crate) fn handoff_text(&self, task: &Task, intro: &str) -> Option<String> {
-        let lines = self.lines(task, 0);
+        let mut lines = self.lines(task, 0);
         let prompt = task.prompt.trim();
+        // The request usually opens the conversation too: it is given once, above it.
+        if let Some(i) = lines.iter().position(|l| l.user).filter(|i| lines[*i].text.trim() == prompt) {
+            lines.remove(i);
+        }
         if prompt.is_empty() && lines.is_empty() {
             return None;
         }

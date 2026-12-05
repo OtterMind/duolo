@@ -257,8 +257,13 @@ pub struct DistroKey {
     /// The key's name, a GUID; the `DefaultDistribution` value names one.
     pub key: String,
     pub name: Option<String>,
-    pub version: Option<u32>,
+    /// The `Flags` value. Whether it runs on WSL 2 is its `VM_MODE` bit; the key's `Version` value is the
+    /// distro's file system format, 2 for any recent distro whichever WSL it runs on.
+    pub flags: Option<u32>,
 }
+
+/// `LXSS_DISTRO_FLAGS_VM_MODE` (microsoft/WSL, wslservice.idl): the distro runs on WSL 2.
+const FLAGS_VM_MODE: u32 = 0x8;
 
 /// Distros the user installed, from their registry keys: without the ones Docker Desktop and Rancher Desktop run
 /// for themselves, default first, then by name.
@@ -271,8 +276,12 @@ pub fn distros_from(keys: Vec<DistroKey>, default_key: Option<&str>) -> Vec<Dist
                 return None;
             }
             let default = default_key.is_some_and(|d| d.eq_ignore_ascii_case(&key.key));
-            // Missing only on very old installs; WSL 2 has been the default since 2020.
-            Some(Distro { name, version: key.version.unwrap_or(2), default })
+            // Without flags (not seen in practice) it is taken as WSL 2, the default since 2020.
+            let version = match key.flags {
+                Some(flags) if flags & FLAGS_VM_MODE == 0 => 1,
+                _ => 2,
+            };
+            Some(Distro { name, version, default })
         })
         .collect();
     distros.sort_by(|a, b| b.default.cmp(&a.default).then_with(|| a.name.cmp(&b.name)));
@@ -319,7 +328,7 @@ mod registry {
             .subkeys()
             .into_iter()
             .map(|key| match Key::open(lxss.0, &key) {
-                Some(k) => DistroKey { name: k.string("DistributionName"), version: k.dword("Version"), key },
+                Some(k) => DistroKey { name: k.string("DistributionName"), flags: k.dword("Flags"), key },
                 None => DistroKey { key, ..DistroKey::default() },
             })
             .collect();
@@ -448,22 +457,32 @@ mod tests {
 
     #[test]
     fn lists_the_users_distros_default_first() {
-        let key = |key: &str, name: Option<&str>, version: Option<u32>| DistroKey {
+        let key = |key: &str, name: Option<&str>, flags: Option<u32>| DistroKey {
             key: key.into(),
             name: name.map(String::from),
-            version,
+            flags,
         };
+        // Flags as WSL writes them: 0x7 on WSL 1 (interop, Windows PATH, drives), 0xf on WSL 2.
         let keys = vec![
-            key("{b}", Some("Ubuntu-22.04"), Some(2)),
-            key("{d}", Some("docker-desktop"), Some(2)),
-            key("{d2}", Some("docker-desktop-data"), Some(2)),
-            key("{a}", Some("Debian"), Some(1)),
+            key("{b}", Some("Ubuntu-22.04"), Some(0xf)),
+            key("{d}", Some("docker-desktop"), Some(0xf)),
+            key("{d2}", Some("docker-desktop-data"), Some(0xf)),
+            key("{a}", Some("Debian"), Some(0x7)),
             key("{c}", Some("Ubuntu"), None),
-            key("{broken}", None, Some(2)),
+            key("{e}", Some("Übuntu 测试"), Some(0x8)),
+            key("{broken}", None, Some(0xf)),
         ];
         let found: Vec<(String, u32, bool)> =
             distros_from(keys, Some("{C}")).into_iter().map(|d| (d.name, d.version, d.default)).collect();
-        assert_eq!(found, [("Ubuntu".into(), 2, true), ("Debian".into(), 1, false), ("Ubuntu-22.04".into(), 2, false)]);
+        assert_eq!(
+            found,
+            [
+                ("Ubuntu".into(), 2, true),
+                ("Debian".into(), 1, false),
+                ("Ubuntu-22.04".into(), 2, false),
+                ("Übuntu 测试".into(), 2, false)
+            ]
+        );
     }
 
     /// Off Windows there is never WSL; on Windows it reads the registry without failing, whatever is there.

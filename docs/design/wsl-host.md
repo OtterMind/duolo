@@ -228,7 +228,9 @@ WSL 里要不要 Node（都要），以及是不是一开始就这么做（Orca 
 
 **探测的成本**：读注册表，不启动进程。
 - 装没装 WSL：看服务键 `WSLService` 或 `LxssManager` 在不在。
-- 有哪些发行版、各是 WSL 1 还是 2、默认是哪个：读 `HKCU\…\Lxss` 下各个子键的 `DistributionName`、`Version`，以及 `DefaultDistribution`。
+- 有哪些发行版、各是 WSL 1 还是 2、默认是哪个：读 `HKCU\…\Lxss` 下各个子键的 `DistributionName`、`Flags`，以及 `DefaultDistribution`。
+  是不是 WSL 2 看 `Flags` 的 `0x8` 位（`LXSS_DISTRO_FLAGS_VM_MODE`）；子键的 `Version` 是发行版文件系统的格式版本，新发行版不论跑在 WSL 1 还是 2 都是 2。
+  Orca 读的是 `Version`，所以它按注册表判断 WSL 1 实际不起作用（CI 的 WSL 1 测试发现的）。
 
 注册表以外的检查（会启动发行版）只在**用户自己操作**时做。
 

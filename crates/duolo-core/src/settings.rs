@@ -113,9 +113,16 @@ pub struct Settings {
     /// How much space (MB) must be freeable in total before telling the bot; 1024 when unset.
     #[serde(default)]
     pub patrol_min_mb: Option<u64>,
+    /// Plugin catalogs to search (URLs or paths of an `index.json`); [`DEFAULT_PLUGIN_CATALOG`] when unset.
+    #[serde(default)]
+    pub plugin_catalogs: Option<Vec<String>>,
 }
 
 /// Common build-output and dependency directory names. Directories with `CACHEDIR.TAG` count too (see `duolo_git::build_dirs`).
+/// The official plugin catalog: the index of a public repository where adding a plugin is a reviewed pull request
+/// (docs/plugin-design.md).
+pub const DEFAULT_PLUGIN_CATALOG: &str = "https://raw.githubusercontent.com/OtterMind/duolo-plugins/main/index.json";
+
 pub const DEFAULT_BUILD_DIRS: [&str; 12] = [
     "node_modules",
     "target",
@@ -191,6 +198,7 @@ impl Default for Settings {
             build_dirs: None,
             patrol_idle_hours: None,
             patrol_min_mb: None,
+            plugin_catalogs: None,
         }
     }
 }
@@ -244,6 +252,10 @@ impl Settings {
 
     pub fn build_dirs(&self) -> Vec<String> {
         self.build_dirs.clone().unwrap_or_else(|| DEFAULT_BUILD_DIRS.map(String::from).to_vec())
+    }
+
+    pub fn plugin_catalogs(&self) -> Vec<String> {
+        self.plugin_catalogs.clone().unwrap_or_else(|| vec![DEFAULT_PLUGIN_CATALOG.into()])
     }
 
     /// The dispatch bot used to be a plugin (`duolo.dispatch`): whoever turned it off on the plugins page gets

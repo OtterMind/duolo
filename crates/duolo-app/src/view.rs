@@ -495,6 +495,68 @@ impl From<duolo_plugin_host::PluginInfo> for PluginInfoView {
     }
 }
 
+/// Settings → Plugins → Discover (`CatalogView` in `lib/api.ts`).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogView {
+    pub entries: Vec<CatalogEntryView>,
+    /// Catalogs that could not be fetched (their cached copy is shown).
+    pub errors: Vec<String>,
+    /// When the index in use was fetched, Unix seconds; `None` when never.
+    pub fetched_at: Option<u64>,
+}
+
+/// A catalog plugin (`CatalogEntry` in `lib/api.ts`).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogEntryView {
+    pub id: String,
+    pub name: String,
+    /// In the user's language when the catalog has it.
+    pub description: String,
+    pub version: String,
+    pub author: String,
+    pub tags: Vec<String>,
+    pub homepage: Option<String>,
+    pub icon: Option<String>,
+    pub execution: String,
+    /// What it asks for, as the catalog lists it; the consent dialog shows the installed manifest's.
+    pub capability_info: Vec<CapabilityView>,
+    /// The catalog that lists it.
+    pub catalog: String,
+    /// The version installed now; `None` when not installed.
+    pub installed: Option<String>,
+}
+
+impl CatalogEntryView {
+    pub fn new(listed: &duolo_plugin_host::catalog::Listed, installed: Option<String>) -> Self {
+        let e = &listed.entry;
+        Self {
+            id: e.id.clone(),
+            name: if e.name.is_empty() { e.id.clone() } else { e.name.clone() },
+            description: e.localized_description().to_string(),
+            version: e.version.clone(),
+            author: e.author.clone(),
+            tags: e.tags.clone(),
+            homepage: e.homepage.clone(),
+            icon: e.icon.clone(),
+            execution: e.execution.clone(),
+            capability_info: e.capabilities.iter().map(|c| CapabilityView::new(c)).collect(),
+            catalog: listed.catalog.clone(),
+            installed,
+        }
+    }
+}
+
+/// What installing put in place (`InstalledPlugin` in `lib/api.ts`).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstalledView {
+    pub id: String,
+    /// Runs code and waits for the user's agreement: the page shows the consent dialog.
+    pub needs_consent: bool,
+}
+
 /// What a capability lets a plugin do (`CapabilityInfo` in `lib/api.ts`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]

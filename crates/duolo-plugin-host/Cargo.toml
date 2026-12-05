@@ -16,6 +16,7 @@ anyhow.workspace = true
 chrono = "0.4"
 croner = "3"
 duolo-core.workspace = true
+duolo-git.workspace = true
 duolo-plugin-api.workspace = true
 flate2 = "1"
 serde.workspace = true

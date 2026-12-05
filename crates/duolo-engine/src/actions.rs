@@ -1,8 +1,9 @@
 //! The action list: generic actions in plans (`duolo_core::PlanAction`), see docs/dispatch-bot.md.
 //!
 //! Each kind checks its params, writes its plan-card line, runs, and explains itself to the bot; the risk level decides whether the bot may
-//! do it without approval (`Settings::needs_approval`). Adding a kind is one entry in [`Engine::actions`]; plan cards, phones
-//! and the CLI need no change. Plugins' `bot_tools` will plug in here too.
+//! do it without approval (`Settings::needs_approval`). Adding a built-in kind is one entry in [`Engine::actions`]; layers
+//! above the engine add theirs with [`Engine::add_action`] (the plugin host's `plugin.install`, later plugins' `bot_tools`).
+//! Plan cards, phones and the CLI need no change either way.
 
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -31,10 +32,10 @@ pub struct Described {
 /// A kind of action.
 pub trait Action: Send + Sync {
     /// The kind written in plans, e.g. `worktree.clean`.
-    fn kind(&self) -> &'static str;
+    fn kind(&self) -> &str;
     fn risk(&self) -> Risk;
     /// Guide for the bot (English): when to use it and how to write params.
-    fn guide(&self) -> &'static str;
+    fn guide(&self) -> &str;
     /// Checks params before proposing or running; nothing slow under the lock.
     fn check(&self, engine: &Engine, params: &Value) -> Result<()>;
     /// The plan-card line; called on every UI refresh, so it only reads state, never disk or git.
@@ -44,9 +45,19 @@ pub trait Action: Send + Sync {
 }
 
 impl Engine {
-    /// All actions.
+    /// All actions: the built-in ones, then those added with [`Engine::add_action`].
     pub fn actions(&self) -> Vec<Arc<dyn Action>> {
-        vec![Arc::new(CleanWorktree), Arc::new(ArchiveTask)]
+        builtin_actions().into_iter().chain(self.extra_actions.iter().cloned()).collect()
+    }
+
+    /// Adds an action from a layer above the engine. A kind that is already there is replaced, so registering
+    /// again (a plugin reloaded) never lists it twice; built-in kinds can't be replaced.
+    pub fn add_action(&mut self, action: Arc<dyn Action>) {
+        if builtin_actions().iter().any(|a| a.kind() == action.kind()) {
+            return;
+        }
+        self.extra_actions.retain(|a| a.kind() != action.kind());
+        self.extra_actions.push(action);
     }
 
     /// Finds an action by kind; `unknownAction` when there is none.
@@ -70,6 +81,10 @@ impl Engine {
         let live = crate::task_status::read_live(self.paths()).and_then(|tasks| tasks.get(&task).copied());
         here || live.is_some_and(|l| l.reviewing || matches!(l.state, TaskState::Writing | TaskState::NeedsYou))
     }
+}
+
+fn builtin_actions() -> [Arc<dyn Action>; 2] {
+    [Arc::new(CleanWorktree), Arc::new(ArchiveTask)]
 }
 
 fn lock(engine: &Mutex<Engine>) -> MutexGuard<'_, Engine> {
@@ -109,7 +124,7 @@ fn task_title(state: &State, task: TaskId) -> String {
 struct CleanWorktree;
 
 impl Action for CleanWorktree {
-    fn kind(&self) -> &'static str {
+    fn kind(&self) -> &str {
         "worktree.clean"
     }
 
@@ -117,7 +132,7 @@ impl Action for CleanWorktree {
         Risk::Reversible
     }
 
-    fn guide(&self) -> &'static str {
+    fn guide(&self) -> &str {
         "Delete the build output in a task's worktree (git-ignored build folders such as node_modules or target, \
 or any ignored folder with a CACHEDIR.TAG) to free disk space. Code, branches and uncommitted changes are \
 untouched; the next build brings the folders back. Refused while the task's agent is working. \
@@ -200,7 +215,7 @@ fn remove_build_dirs(worktree: &Path, names: &[String]) -> Result<(Vec<String>, 
 struct ArchiveTask;
 
 impl Action for ArchiveTask {
-    fn kind(&self) -> &'static str {
+    fn kind(&self) -> &str {
         "task.archive"
     }
 
@@ -208,7 +223,7 @@ impl Action for ArchiveTask {
         Risk::Hard
     }
 
-    fn guide(&self) -> &'static str {
+    fn guide(&self) -> &str {
         "Archive a task the user no longer needs (merged, abandoned, or long idle): uncommitted changes are saved \
 to its branch, then its worktree is removed. The branch stays, so nothing is lost. Params: {\"task\": <number>}."
     }
@@ -258,12 +273,19 @@ to its branch, then its worktree is removed. The branch stays, so nothing is los
 
 /// Runs one action and records the result as an [`ActionOutcome`].
 pub(crate) fn perform(engine: &Mutex<Engine>, action: &PlanAction) -> ActionOutcome {
+    outcome(&run_one(engine, action))
+}
+
+fn run_one(engine: &Mutex<Engine>, action: &PlanAction) -> Result<String> {
     let found = lock(engine).action(&action.kind);
-    let result = found.and_then(|a| a.run(engine, &action.params));
+    found.and_then(|a| a.run(engine, &action.params))
+}
+
+fn outcome(result: &Result<String>) -> ActionOutcome {
     match result {
-        Ok(note) => ActionOutcome { status: ActionStatus::Done, note, at: now_millis() },
+        Ok(note) => ActionOutcome { status: ActionStatus::Done, note: note.clone(), at: now_millis() },
         Err(err) => {
-            ActionOutcome { status: ActionStatus::Failed, note: duolo_core::error::describe(&err), at: now_millis() }
+            ActionOutcome { status: ActionStatus::Failed, note: duolo_core::error::describe(err), at: now_millis() }
         }
     }
 }
@@ -288,10 +310,8 @@ pub fn run_direct(
     };
     let title = action.describe(lock(engine).state(), &params).title;
     let mut item = PlanAction { kind: kind.into(), params, reason, outcome: None };
-    let outcome = perform(engine, &item);
-    let failed = outcome.status == ActionStatus::Failed;
-    let note = outcome.note.clone();
-    item.outcome = Some(outcome);
+    let result = run_one(engine, &item);
+    item.outcome = Some(outcome(&result));
     if by_bot {
         let mut engine = lock(engine);
         if engine.dispatch_enabled() {
@@ -301,10 +321,8 @@ pub fn run_direct(
             })?;
         }
     }
-    if failed {
-        anyhow::bail!(note);
-    }
-    Ok(note)
+    // The caller gets the error itself, so the bot sees which one (`pluginNotInCatalog`…) and not a generic failure.
+    result
 }
 
 /// A directly run action is recorded as an approved plan holding just that item.

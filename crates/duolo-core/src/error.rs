@@ -93,6 +93,16 @@ pub enum UserError {
     ActionNeedsApproval { kind: String },
     #[error("the task's agent is still working")]
     TaskBusy,
+    #[error("{location} is not a plugin Duolo can install: {detail}")]
+    PluginSourceInvalid { location: String, detail: String },
+    #[error("cannot download {location}: {detail}")]
+    PluginFetchFailed { location: String, detail: String },
+    #[error("the plugin {plugin} is not in the plugin catalog")]
+    PluginNotInCatalog { plugin: String },
+    #[error("the plugin {plugin} is not installed")]
+    PluginNotInstalled { plugin: String },
+    #[error("the plugin catalog cannot be read: {detail}")]
+    CatalogUnavailable { detail: String },
     #[error("\"{expr}\" is not a valid schedule")]
     InvalidSchedule { expr: String },
     #[error("no agent named \"{kind}\" in config")]
@@ -237,6 +247,11 @@ impl UserError {
             Self::ActionInvalid { .. } => "actionInvalid",
             Self::ActionNeedsApproval { .. } => "actionNeedsApproval",
             Self::TaskBusy => "taskBusy",
+            Self::PluginSourceInvalid { .. } => "pluginSourceInvalid",
+            Self::PluginFetchFailed { .. } => "pluginFetchFailed",
+            Self::PluginNotInCatalog { .. } => "pluginNotInCatalog",
+            Self::PluginNotInstalled { .. } => "pluginNotInstalled",
+            Self::CatalogUnavailable { .. } => "catalogUnavailable",
             Self::InvalidSchedule { .. } => "invalidSchedule",
             Self::UnknownAgent { .. } => "unknownAgent",
             Self::PathExists { .. } => "pathExists",
@@ -317,6 +332,16 @@ impl UserError {
             }
             Self::ActionInvalid { kind, detail } => {
                 params.insert("kind", kind.clone());
+                params.insert("detail", detail.clone());
+            }
+            Self::PluginSourceInvalid { location, detail } | Self::PluginFetchFailed { location, detail } => {
+                params.insert("location", location.clone());
+                params.insert("detail", detail.clone());
+            }
+            Self::PluginNotInCatalog { plugin } | Self::PluginNotInstalled { plugin } => {
+                params.insert("plugin", plugin.clone());
+            }
+            Self::CatalogUnavailable { detail } => {
                 params.insert("detail", detail.clone());
             }
             Self::PathExists { path }
@@ -440,6 +465,11 @@ mod tests {
             UserError::ActionInvalid { kind: "k".into(), detail: "d".into() },
             UserError::ActionNeedsApproval { kind: "k".into() },
             UserError::TaskBusy,
+            UserError::PluginSourceInvalid { location: "l".into(), detail: "d".into() },
+            UserError::PluginFetchFailed { location: "l".into(), detail: "d".into() },
+            UserError::PluginNotInCatalog { plugin: "p".into() },
+            UserError::PluginNotInstalled { plugin: "p".into() },
+            UserError::CatalogUnavailable { detail: "d".into() },
             UserError::InvalidSchedule { expr: "e".into() },
             UserError::UnknownAgent { kind: "k".into() },
             UserError::PathExists { path: "/x".into() },

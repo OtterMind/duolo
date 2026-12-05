@@ -26,3 +26,25 @@ export function onBotHomeRequest(show: () => void): () => void {
   window.addEventListener(EVENT, listener);
   return () => window.removeEventListener(EVENT, listener);
 }
+
+const ASK = "duolo:ask-bot";
+let draft: string | null = null;
+
+/** Open Duolo Bot with `text` in its input, from anywhere (Settings → Plugins → "Make one with Duolo Bot"). */
+export function askBot(text: string) {
+  draft = text;
+  window.dispatchEvent(new Event(ASK));
+}
+
+/** The bot's chat takes the draft: the text if there was one, taken only once. */
+export function takeBotDraft(): string | null {
+  const had = draft;
+  draft = null;
+  return had;
+}
+
+/** Calls `ask` on each `askBot`. Returns a function that stops listening. */
+export function onAskBot(ask: () => void): () => void {
+  window.addEventListener(ASK, ask);
+  return () => window.removeEventListener(ASK, ask);
+}

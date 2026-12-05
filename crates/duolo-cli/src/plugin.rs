@@ -24,6 +24,21 @@ pub(crate) enum PluginCmd {
         template: Template,
     },
     Ls,
+    Search {
+        query: Vec<String>,
+        #[arg(long)]
+        refresh: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    Add {
+        source: String,
+        #[arg(short, long)]
+        yes: bool,
+    },
+    Remove {
+        id: String,
+    },
     Check {
         dir: PathBuf,
     },
@@ -58,6 +73,18 @@ pub(crate) fn help(cmd: clap::Command) -> clap::Command {
             id(c.about(t("cli.help.pluginNew"))).mut_arg("template", |a| a.help(t("cli.help.pluginTemplate")))
         })
         .mut_subcommand("ls", |c| c.about(t("cli.help.pluginLs")))
+        .mut_subcommand("search", |c| {
+            c.about(t("cli.help.pluginSearch"))
+                .mut_arg("query", |a| a.help(t("cli.help.pluginQuery")))
+                .mut_arg("refresh", |a| a.help(t("cli.help.pluginRefresh")))
+                .mut_arg("json", |a| a.help(t("cli.help.json")))
+        })
+        .mut_subcommand("add", |c| {
+            c.about(t("cli.help.pluginAdd"))
+                .mut_arg("source", |a| a.help(t("cli.help.pluginSource")))
+                .mut_arg("yes", |a| a.help(t("cli.help.pluginYes")))
+        })
+        .mut_subcommand("remove", |c| id(c.about(t("cli.help.pluginRemove"))))
         .mut_subcommand("check", |c| {
             c.about(t("cli.help.pluginCheck")).mut_arg("dir", |a| a.help(t("cli.help.pluginDir")))
         })
@@ -81,6 +108,13 @@ pub(crate) fn run(paths: &Paths, cwd: &Path, cmd: PluginCmd) -> Result<()> {
         PluginCmd::New { id, template } => scaffold(cwd, &id, template),
         PluginCmd::Ls => {
             list(&Registry::load(paths, crate::builtins()));
+            Ok(())
+        }
+        PluginCmd::Search { query, refresh, json } => search(paths, &query.join(" "), refresh, json),
+        PluginCmd::Add { source, yes } => add(paths, cwd, &source, yes),
+        PluginCmd::Remove { id } => {
+            duolo_plugin_host::install::remove(paths, &id)?;
+            println!("{}", tf("plugin.removedOk", &[("id", &id)]));
             Ok(())
         }
         PluginCmd::Check { dir } => check_one(&cwd.join(dir)),
@@ -159,6 +193,76 @@ fn list(registry: &Registry) {
         for problem in &plugin.problems {
             println!("  {}", line(problem));
         }
+    }
+}
+
+/// The catalogs set in settings, fetched when stale (or `refresh`); ones that can't be fetched are reported on
+/// stderr and their cached copy is used.
+pub(crate) fn catalogs(paths: &Paths, refresh: bool) -> duolo_plugin_host::catalog::Catalogs {
+    let loaded = duolo_plugin_host::catalog::from_settings(paths, refresh);
+    for (url, err) in &loaded.errors {
+        eprintln!("duolo: {}", UserError::CatalogUnavailable { detail: format!("{url}: {err}") }.localized());
+    }
+    loaded
+}
+
+fn search(paths: &Paths, query: &str, refresh: bool, json: bool) -> Result<()> {
+    let loaded = catalogs(paths, refresh);
+    let registry = Registry::load(paths, crate::builtins());
+    let found = loaded.search(query);
+    if json {
+        let list: Vec<serde_json::Value> = found
+            .iter()
+            .map(|l| {
+                let e = &l.entry;
+                serde_json::json!({
+                    "id": e.id, "name": e.name, "description": e.localized_description(), "version": e.version,
+                    "author": e.author, "tags": e.tags, "capabilities": e.capabilities, "repo": e.repo,
+                    "installed": registry.get(&e.id).is_some(),
+                })
+            })
+            .collect();
+        println!("{}", serde_json::to_string_pretty(&list)?);
+        return Ok(());
+    }
+    if found.is_empty() {
+        println!("{}", t("plugin.searchNone"));
+        return Ok(());
+    }
+    let width = found.iter().map(|l| l.entry.id.len()).max().unwrap_or(0) + 2;
+    for listed in found {
+        let e = &listed.entry;
+        let mark = if registry.get(&e.id).is_some() { format!("  ({})", t("plugin.installed")) } else { String::new() };
+        println!("{}{}{mark}", pad(&e.id, width), e.name);
+        if !e.localized_description().is_empty() {
+            println!("{}{}", pad("", width), e.localized_description());
+        }
+    }
+    Ok(())
+}
+
+/// `duolo plugin add`: a folder, a git URL (`url#rev`), or the id of a catalog plugin. A plugin that runs code
+/// is then offered to turn on, which shows what it asks for, as `enable` does.
+fn add(paths: &Paths, cwd: &Path, source: &str, yes: bool) -> Result<()> {
+    let folder = cwd.join(source);
+    let installed = if folder.is_dir() {
+        duolo_plugin_host::install::install(paths, &folder.to_string_lossy(), None, None)?
+    } else if duolo_plugin_api::manifest::valid_plugin_id(source) && !source.contains('/') {
+        duolo_plugin_host::catalog::install(paths, &catalogs(paths, false), source)?
+    } else {
+        let (url, rev) = duolo_plugin_host::install::parse_location(source);
+        duolo_plugin_host::install::install(paths, url, rev, None)?
+    };
+    let key = if installed.replaced { "plugin.updatedOk" } else { "plugin.addedOk" };
+    println!("{}", tf(key, &[("name", &installed.name), ("id", &installed.id), ("version", &installed.version)]));
+    if !installed.needs_consent {
+        return Ok(());
+    }
+    if yes || std::io::stdin().is_terminal() {
+        enable(paths, &installed.id, yes)
+    } else {
+        println!("{}", tf("plugin.addedOff", &[("id", &installed.id)]));
+        Ok(())
     }
 }
 

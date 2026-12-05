@@ -92,11 +92,20 @@ Duolo 自带的定时检查，不建任务、不花 token：
 
 ## 插件：找、装、做
 
-（第二、三步，先写好方向，做的时候再细化。）
-
-- **插件页分三栏**：已装、发现（搜官方目录）、我的插件（自己做的、开发模式加载的）。
-  官方目录按 `plugin-design.md` 已定的做法：一个公开的 git 仓库，客户端只拉一份索引来搜。
-- **bot 装插件**：一个 `plugin.install` 动作，风险 `external`，方案卡上列出插件要的能力，批准后安装（照样经过安装前的检查和同意）。
+- **插件页**：顶部分"已安装"和"发现"两栏；已安装里多一个"开发中"筛选（自己做的、`duolo plugin dev` 加载的），
+  用户装的插件可以删除（数据保留）。
+- **目录（已做）**：一个 `index.json`（`crates/duolo-plugin-host/src/catalog.rs`），每项写 id、名字、说明（可带各语言版本）、
+  git 仓库、审核过的提交、作者、标签、要的能力。客户端只拉索引、在本地搜，缓存在 `~/.duolo/cache/catalogs/`，
+  6 小时内不重复拉，连不上时用上次的。目录可以有多个（`Settings.plugin_catalogs`，团队可以加自己的），
+  默认是官方的 `OtterMind/duolo-plugins` 仓库里的 `index.json`（仓库还要建）。
+- **安装（已做）**：`crates/duolo-plugin-host/src/install.rs`。从文件夹或 git 地址（`url#标签或提交`）装进
+  `~/.duolo/plugins/<id>/`：先检查清单，有错误不装、`duolo.` 前缀不装；复制时不带 `.git`、`node_modules`，不跟着符号链接；
+  替换旧版本时先挪开、新的到位再删。来源记在 `plugins.json` 的 `source` 里。**安装不等于打开**：会运行程序的插件装好后是关着的，
+  照样经过同意框；更新时要的权限没变多，之前的同意继续有效。删除时连同意记录一起删，再装要重新同意。
+  命令行：`duolo plugin search [词]`、`duolo plugin add <目录里的 id | git 地址 | 文件夹>`、`duolo plugin remove <id>`。
+- **bot 装插件（已做）**：`plugin.install` 动作，风险 `external`（默认要批准）。参数是目录里的 `{"id"}`，或者
+  `{"repo", "rev"}`（未审核，方案卡上标出来）。引擎不依赖插件宿主，这个动作由外层（命令行、桌面应用）用
+  `Engine::add_action` 注册进来——以后插件的 `bot_tools` 也走这条路。
 - **bot 帮你做插件**：首页"做一个插件"→ bot 问清楚、选模板 → 方案里一个插件开发任务（在 `~/DuoloProjects/Plugins/<id>`，
   从 `duolo plugin new` 开始，任务自动带上插件开发说明）→ `duolo plugin dev` 加载、`duolo plugin check` 检查，不过就打回去改 →
   你试过之后选：只自己用、推到 git 分享给团队、提交到官方目录（bot 帮你写 PR）。

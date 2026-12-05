@@ -764,6 +764,21 @@ pub fn unmerged(worktree: &Path, base: &str) -> Result<(u32, u32)> {
     Ok((commits, files))
 }
 
+/// Clones `url` into `dest` (which must not exist) and checks out `rev` (a tag, branch or commit; the default
+/// branch when `None`). Returns the commit checked out. Never asks for credentials: a private repository fails
+/// instead of waiting on a prompt nobody sees.
+pub fn clone_at(url: &str, rev: Option<&str>, dest: &Path) -> Result<String> {
+    let parent = dest.parent().unwrap_or(dest);
+    let no_prompt: [(&str, &std::ffi::OsStr); 1] = [("GIT_TERMINAL_PROMPT", "0".as_ref())];
+    let dest_arg = dest.to_string_lossy();
+    git_with(parent, &["clone", "--quiet", "--no-checkout", "--", url, &dest_arg], &no_prompt)?;
+    let target = rev.unwrap_or("HEAD");
+    // `--end-of-options` keeps a rev that starts with `-` from being read as an option.
+    let commit = git(dest, &["rev-parse", "--verify", "--end-of-options", &format!("{target}^{{commit}}")])?;
+    git(dest, &["checkout", "--quiet", "--detach", &commit])?;
+    Ok(commit)
+}
+
 /// 任务相对 `base` 的改动统计，包括没提交的修改和还没加进 git 的新文件。和改动列表
 /// （[`changed_files`]）同一个算法：相对同一个提交、比到 worktree 现在的样子、认得出改名，两处的数一样。
 pub fn diff_stat(worktree: &Path, base: &str) -> Result<DiffStat> {
@@ -796,6 +811,27 @@ fn parse_shortstat(text: &str) -> DiffStat {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clone_at_checks_out_the_asked_revision() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("plugin");
+        std::fs::create_dir(&repo).unwrap();
+        std::fs::write(repo.join("README.md"), "hi\n").unwrap();
+        init_repo(&repo).unwrap();
+        let first = git(&repo, &["rev-parse", "HEAD"]).unwrap();
+        std::fs::write(repo.join("later.txt"), "later").unwrap();
+        git(&repo, &["add", "."]).unwrap();
+        git(&repo, &["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "later"]).unwrap();
+        let url = repo.to_string_lossy().into_owned();
+        let at = dir.path().join("pinned");
+        assert_eq!(clone_at(&url, Some(&first), &at).unwrap(), first);
+        assert!(at.join("README.md").exists() && !at.join("later.txt").exists());
+        let head = dir.path().join("head");
+        assert_ne!(clone_at(&url, None, &head).unwrap(), first);
+        assert!(head.join("later.txt").exists());
+        assert!(clone_at(&url, Some("no-such-tag"), &dir.path().join("bad")).is_err());
+    }
 
     /// Commits not in the base branch and uncommitted files (a rename counts once); (0, 0) when there are none.
     #[test]

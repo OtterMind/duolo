@@ -36,6 +36,9 @@ pub struct StateEntry {
     /// [`fingerprint`] of the manifest when the user agreed. When the plugin asks for more later, the
     /// fingerprint changes and the plugin waits for a new agreement.
     pub fingerprint: Option<String>,
+    /// Where it was installed from (`duolo plugin add`, the plugins page); `None` when copied in by hand.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<crate::install::Source>,
     /// Fields written by a newer Duolo.
     #[serde(flatten)]
     pub extra: BTreeMap<String, Value>,

@@ -415,10 +415,30 @@ fn recent_sessions(dir: &Path, since: SystemTime) -> Vec<PathBuf> {
 }
 
 /// 用户自己说的话；Agent 自动加的内容（`<system-reminder>`、命令输出、AGENTS.md 说明）不算。
+/// Pasted text is the user's: Claude Code wraps a multi-line paste (how messages reach a terminal agent) in
+/// `<pasted_content id="…">` tags, which would otherwise look generated.
 fn user_text(text: &str) -> Option<Entry> {
+    let text = without_paste_tags(text);
     let text = text.trim();
     let generated = text.is_empty() || text.starts_with('<') || text.starts_with("# AGENTS.md");
     (!generated).then(|| Entry::User(text.into()))
+}
+
+/// `text` without the `<pasted_content …>` and `</pasted_content …>` tags around pasted text.
+fn without_paste_tags(text: &str) -> std::borrow::Cow<'_, str> {
+    const TAGS: [&str; 2] = ["<pasted_content", "</pasted_content"];
+    if !text.contains("pasted_content") {
+        return text.into();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = TAGS.iter().filter_map(|tag| rest.find(tag)).min() {
+        let Some(end) = rest[at..].find('>') else { break };
+        out.push_str(&rest[..at]);
+        rest = &rest[at + end + 1..];
+    }
+    out.push_str(rest);
+    out.into()
 }
 
 /// 工具调用的对象：文件路径、命令、搜索词，取第一个有的。命令排在说明前面：请求授权时要看清楚运行的是什么。
@@ -725,5 +745,14 @@ mod tests {
             assert!(std::time::Instant::now() < deadline, "线程没有停");
             thread::sleep(Duration::from_millis(20));
         }
+    }
+
+    #[test]
+    fn pasted_text_is_the_users() {
+        let pasted =
+            "\n\n<pasted_content id=\"437c\">\nFirst line\nsecond line\n</pasted_content id=\"437c\">\n\nGo on";
+        assert_eq!(user_text(pasted), Some(Entry::User("First line\nsecond line\n\n\nGo on".into())));
+        assert_eq!(user_text("<system-reminder>x</system-reminder>"), None);
+        assert_eq!(user_text("a <b> c"), Some(Entry::User("a <b> c".into())));
     }
 }

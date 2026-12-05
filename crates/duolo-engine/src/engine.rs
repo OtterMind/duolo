@@ -1020,6 +1020,7 @@ impl Engine {
                 let _ = std::fs::remove_dir_all(&dir);
                 let _ = std::fs::remove_file(dir.with_extension("settings.json"));
             }
+            self.forget_handoffs(id);
         }
         self.update(|state| {
             state.tasks.retain(|t| t.id != id);
@@ -1503,6 +1504,11 @@ impl Engine {
     /// 放 `duolo` 命令的目录：Agent 的 PATH 里排在最前面，它在对话里就能建定时任务、开新任务。
     pub fn set_cli_dir(&mut self, dir: PathBuf) {
         self.cli_dir = Some(dir);
+    }
+
+    /// Agents can run the `duolo` command.
+    pub(crate) fn has_cli(&self) -> bool {
+        self.cli_dir.is_some()
     }
 
     /// 写代码的 Agent 的补充说明：它在 Duolo 里、可以用 `duolo` 命令建定时任务。没有 `duolo` 命令时为 None。

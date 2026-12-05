@@ -198,7 +198,13 @@ impl Engine {
             *known.entry(event.kind).or_default() += 1;
         }
         for entry in entries {
-            let kind = event_of(key, entry);
+            let mut kind = event_of(key, entry);
+            if let EventKind::Message { speaker: Speaker::User, text, .. } = &mut kind {
+                match crate::handoff::user_words(text) {
+                    Some(words) => *text = words.to_string(),
+                    None => continue,
+                }
+            }
             match known.get_mut(&kind) {
                 Some(n) if *n > 0 => *n -= 1,
                 _ => {

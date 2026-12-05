@@ -1,23 +1,23 @@
-// 回到 Duolo Bot 的首页：对话顶部的按钮、⌘K 都走这里。bot 的对话页可能还没打开（⌘K 先打开 bot），
-// 所以先记下请求，对话页打开时取走；已经打开的收到事件马上显示。
+// Back to Duolo Bot's home: the button at the top of the chat and ⌘K both come here. The bot's chat may not be open yet
+// (⌘K opens the bot first), so the request is remembered and taken when it opens; an open chat shows it on the event.
 
 const EVENT = "duolo:bot-home";
 let pending = false;
 
-/** 请求显示 bot 首页。 */
+/** Ask to show the bot's home. */
 export function requestBotHome() {
   pending = true;
   window.dispatchEvent(new Event(EVENT));
 }
 
-/** 对话页取走请求：有过请求返回 true，只取一次。 */
+/** The chat takes the request: true if there was one, taken only once. */
 export function takeBotHomeRequest(): boolean {
   const had = pending;
   pending = false;
   return had;
 }
 
-/** 对话页打开期间，收到请求时调用 `show`。返回取消监听的函数。 */
+/** While the chat is open, calls `show` on each request. Returns a function that stops listening. */
 export function onBotHomeRequest(show: () => void): () => void {
   const listener = () => {
     takeBotHomeRequest();

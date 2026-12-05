@@ -1,26 +1,26 @@
-//! Duolo Bot 的首页：现在要你管的、它能做什么、快捷入口、要不要开巡检（docs/dispatch-bot.md）。
+//! Duolo Bot's home: what needs you now, what it can do, shortcuts, whether to turn on patrols (docs/dispatch-bot.md).
 //!
-//! 内容由这里给出、翻译好，电脑和手机照着显示，不各写一份；插件以后也往这里加。打开首页不花 token：
-//! 点了一项只是把话填进输入框（或者直接发给 bot）。
+//! The content is built and translated here, and desktop and phones show it as is instead of each keeping a copy; plugins will add to it.
+//! Opening the home costs no tokens: picking an entry only fills the input (or sends it to the bot).
 
 use duolo_core::{t, Settings};
 use serde::Serialize;
 
 use crate::engine::Engine;
 
-/// 首页。
+/// The home.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Home {
-    /// 按组列出的能力。
+    /// Capabilities by group.
     pub groups: Vec<HomeGroup>,
-    /// 快捷入口（能力的 id）。
+    /// Shortcuts (capability ids).
     pub quick: Vec<String>,
-    /// 每个巡检：开没开、最近发现了什么。
+    /// Each patrol: whether it's on, what it found last.
     pub patrols: Vec<PatrolView>,
-    /// 还没问过要不要开巡检（首页问一次）。
+    /// Whether to turn on patrols hasn't been asked yet (the home asks once).
     pub ask_patrols: bool,
-    /// 上次巡检的时间，Unix 秒。
+    /// Last patrol time, Unix seconds.
     pub patrolled_at: Option<u64>,
 }
 
@@ -32,12 +32,12 @@ pub struct HomeGroup {
     pub entries: Vec<HomeEntry>,
 }
 
-/// 一项能力：点了把 `say` 填进输入框（`send` 时直接发给 bot）。
+/// A capability: picking it fills the input with `say` (sends it to the bot when `send`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HomeEntry {
     pub id: String,
-    /// 公共图标集里的名字（`duolo_plugin_api::manifest::ICONS`）。
+    /// A name from the shared icon set (`duolo_plugin_api::manifest::ICONS`).
     pub icon: String,
     pub title: String,
     pub body: String,
@@ -52,22 +52,22 @@ pub struct PatrolView {
     pub title: String,
     pub body: String,
     pub enabled: bool,
-    /// 最近一次发现了什么，一句话；没跑过时为 None。
+    /// What it found last time, in a sentence; None if it never ran.
     pub summary: Option<String>,
-    /// 最近一次发现了几件要处理的事。
+    /// How many things it found to handle last time.
     pub items: u32,
 }
 
-/// 内置的一项能力；文案都是语言包里的键。
+/// A built-in capability; all text is locale keys.
 struct Entry {
     group: &'static str,
     id: &'static str,
-    /// 公共图标集里的名字。
+    /// A name from the shared icon set.
     icon: &'static str,
     title: &'static str,
     body: &'static str,
     say: &'static str,
-    /// 点了直接发给 bot；否则填进输入框等你接着写。
+    /// Picking it sends straight to the bot; otherwise it fills the input for you to continue.
     send: bool,
 }
 
@@ -155,7 +155,7 @@ const ENTRIES: [Entry; 9] = [
     },
 ];
 
-/// 组的 id 和标题的键，按显示的顺序。
+/// Group ids and their title keys, in display order.
 const GROUPS: [(&str, &str); 4] = [
     ("work", "home.group.work"),
     ("schedule", "home.group.schedule"),
@@ -166,7 +166,7 @@ const GROUPS: [(&str, &str); 4] = [
 const QUICK: [&str; 5] = ["makePlugin", "clean", "progress", "automation", "findPlugin"];
 
 impl Engine {
-    /// bot 的首页。
+    /// The bot's home.
     pub fn bot_home(&self) -> Home {
         let settings = Settings::load(&self.paths().settings_file()).unwrap_or_default();
         let groups = GROUPS

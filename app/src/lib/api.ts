@@ -173,9 +173,9 @@ export interface Plan {
   items: PlanItem[];
   /** 新建、删除的定时任务。 */
   automations: PlanAutomation[];
-  /** 通用的动作（清理、归档……），排在任务、定时任务后面。 */
+  /** Generic actions (clean, archive…), after tasks and automations. */
   actions: PlanAction[];
-  /** bot 按设置直接做了的动作，不是等你批准的方案。 */
+  /** Actions the bot ran on its own under the settings, not a plan waiting for approval. */
   direct: boolean;
   /** 几个任务之间先定好的接口。 */
   agreement: string | null;
@@ -200,15 +200,15 @@ export interface PlanItem {
   files: string[];
   /** 批准后建好的任务。 */
   created: number | null;
-  /** 批准时没勾上。 */
+  /** Unticked when approved. */
   skipped: boolean;
 }
 
-/** bot 做一件事的风险等级，决定要不要你批准（设置 → Duolo Bot）。 */
+/** How risky something the bot does is; decides whether it needs your approval (Settings → Duolo Bot). */
 export type Risk = "read" | "reversible" | "hard" | "external";
 export const RISKS: Risk[] = ["read", "reversible", "hard", "external"];
 
-/** 每个风险等级的名字和设置页上的说明（语言包的键）；只读的从来不用批准，没有说明。 */
+/** Each risk level's name and settings description (locale keys); read-only never needs approval and has no description. */
 export const RISK_TEXT = {
   read: { name: "bot.risk.read", hint: null },
   reversible: { name: "bot.risk.reversible", hint: "settings.botRisk.reversible" },
@@ -216,33 +216,33 @@ export const RISK_TEXT = {
   external: { name: "bot.risk.external", hint: "settings.botRisk.external" },
 } as const;
 
-/** 方案里的一个动作：后端写好的标题和说明、风险、bot 的理由、做了之后的结果。 */
+/** One action in a plan: the title and detail the backend wrote, its risk, the bot's reason, and the outcome once run. */
 export interface PlanAction {
   kind: string;
   title: string;
   detail: string;
-  /** 涉及的任务，点了打开。 */
+  /** The task it concerns; clicking opens it. */
   task: number | null;
-  /** 不认识的动作（提供它的插件没了）为 null。 */
+  /** null for an unknown action (the plugin that provided it is gone). */
   risk: Risk | null;
   reason: string | null;
   status: "done" | "failed" | "skipped" | null;
   note: string;
 }
 
-/** Duolo Bot 的首页（后端给出、翻译好的）。 */
+/** Duolo Bot's home (from the backend, already translated). */
 export interface BotHome {
   groups: { id: string; title: string; entries: BotHomeEntry[] }[];
-  /** 快捷入口：能力的 id。 */
+  /** Shortcuts: capability ids. */
   quick: string[];
   patrols: { id: string; title: string; body: string; enabled: boolean; summary: string | null; items: number }[];
-  /** 还没问过要不要开巡检。 */
+  /** Whether to turn on patrols hasn't been asked yet. */
   askPatrols: boolean;
-  /** 上次巡检的时间，Unix 秒。 */
+  /** Last patrol time, Unix seconds. */
   patrolledAt: number | null;
 }
 
-/** 首页的一项能力：点了把 `say` 填进输入框，`send` 时直接发给 bot。`icon` 是公共图标集里的名字。 */
+/** A capability on the home: picking it fills the input with `say`, or sends it to the bot when `send`. `icon` is a name from the shared icon set. */
 export interface BotHomeEntry {
   id: string;
   icon: string;
@@ -266,7 +266,7 @@ export interface PlanAutomation {
   nextRuns: number[];
   /** 批准后建好的定时任务。 */
   created: number | null;
-  /** 批准时没勾上。 */
+  /** Unticked when approved. */
   skipped: boolean;
 }
 
@@ -1050,15 +1050,15 @@ export const api = {
   /** 打开调度：返回 bot 的任务，第一次打开时新建。 */
   openBot: () => invoke<number>("open_bot"),
   /** 批准 bot 的方案：建任务、启动 Agent，返回建好的任务。 */
-  /** `items`：勾上的项（从 1 数，按任务、定时任务、动作的顺序），不传是全部。 */
+  /** `items`: ticked items (from 1: tasks, automations, actions); omitted means all. */
   approvePlan: (plan: number, items?: number[]) => invoke<number[]>("approve_plan", { plan, items: items ?? null }),
   botHome: () => invoke<BotHome>("bot_home"),
-  /** 马上巡检一遍，返回告诉了 bot 几件事。 */
+  /** Patrol right now; returns how many findings were sent to the bot. */
   runPatrol: () => invoke<number>("run_patrol"),
   setPatrolEnabled: (id: string, on: boolean) => invoke<void>("set_patrol_enabled", { id, on }),
-  /** 首页"要不要开巡检"的回答，之后不再问。 */
+  /** The answer to "turn on patrols?" on the home; not asked again. */
   answerPatrols: (on: boolean) => invoke<void>("answer_patrols", { on }),
-  /** 每个风险等级要不要你批准。 */
+  /** Whether each risk level needs your approval. */
   botApproval: () => invoke<Record<Risk, boolean>>("bot_approval"),
   setBotApproval: (risk: Risk, on: boolean) => invoke<void>("set_bot_approval", { risk, on }),
   discardPlan: (plan: number) => invoke<void>("discard_plan", { plan }),

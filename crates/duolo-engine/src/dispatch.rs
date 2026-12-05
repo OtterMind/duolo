@@ -44,7 +44,7 @@ pub struct PlanDraft {
     /// 新建、删除的定时任务。
     #[serde(default)]
     pub automations: Vec<PlanAutomation>,
-    /// 通用的动作（见 `crate::actions`）。
+    /// Generic actions (see `crate::actions`).
     #[serde(default)]
     pub actions: Vec<PlanAction>,
     #[serde(default)]
@@ -186,7 +186,7 @@ impl Engine {
                 self.available_agent(kind)?;
             }
         }
-        // 动作排在任务、定时任务后面；种类要认识，参数由那种动作自己检查。
+        // Actions follow tasks and automations; the kind must be known, and that kind checks its own params.
         for (n, action) in draft.actions.iter().enumerate() {
             let n = (draft.items.len() + draft.automations.len() + n) as u32 + 1;
             if action.kind.trim().is_empty() {
@@ -239,7 +239,7 @@ impl Engine {
     }
 
     /// 把方案记成已批准或已取消；已经定过的报错（两个设备同时点了批准，只算一次）。
-    /// 批准时 `selected` 是勾上的项（从 1 数，按任务、定时任务、动作的顺序），没勾的记为跳过；None 是全部。
+    /// On approval `selected` holds the ticked items (from 1: tasks, automations, actions); the rest are marked skipped. None means all.
     fn decide_plan(&mut self, id: PlanId, status: PlanStatus, selected: Option<&[u32]>) -> Result<Plan> {
         self.require_dispatch()?;
         let disabled: std::collections::HashMap<_, _> = self
@@ -421,7 +421,7 @@ pub(crate) fn prompt_text(digest: &crate::live::Digest) -> String {
     text
 }
 
-/// 没勾上的项记为跳过（编号从 1 数，按任务、定时任务、动作的顺序）。
+/// Marks unticked items as skipped (numbered from 1: tasks, automations, actions).
 fn skip_unselected(plan: &mut Plan, selected: &[u32]) {
     let mut n = 0;
     let mut chosen = || {
@@ -442,10 +442,10 @@ fn skip_unselected(plan: &mut Plan, selected: &[u32]) {
     }
 }
 
-/// 批准方案：逐项新建任务（或者把需求发给已有的任务）、启动写代码的 Agent，再做定时任务和动作，最后告诉 bot
-/// 做了哪些。`selected` 见 [`Engine::decide_plan`]。建 worktree、执行动作要几秒，不拿着锁做。
-/// 一项没做成不影响别的项（它们本来就互不依赖）；只有定时任务要等任务都建好才动。返回建好的任务，
-/// 有没做成的项时返回第一个错误，做成了的照旧。
+/// Approves a plan: creates each task (or sends the request to an existing one) and starts its coding agent, then automations and actions, and
+/// finally tells the bot what was done. `selected` as in [`Engine::decide_plan`]. Worktrees and actions take seconds, so not under the lock.
+/// A failed item doesn't stop the others (they're independent); only automations wait for every task to exist. Returns the created tasks,
+/// or the first error when something failed, keeping what succeeded.
 pub fn approve_plan(engine: &Mutex<Engine>, id: PlanId, selected: Option<&[u32]>) -> Result<Vec<TaskId>> {
     let plan = lock(engine).decide_plan(id, PlanStatus::Approved, selected)?;
     let mut created = Vec::new();
@@ -580,7 +580,7 @@ fn start_item(engine: &Mutex<Engine>, plan: PlanId, item: &PlanItem) -> Result<T
 }
 
 /// 给 bot 的职责说明，加在 Duolo 给每个写代码的 Agent 的说明后面。`language` 是界面语言的英文名。
-/// 动作的说明从动作清单来，加一种动作不用改这里。
+/// Action guides come from the action list, so adding a kind needs no change here.
 pub(crate) fn bot_instructions(engine: &Engine, language: &str) -> String {
     let actions = format!(
         "- Besides tasks and automations, a plan can hold actions: \"actions\": [{{\"kind\": \"...\", \"params\": \
@@ -847,7 +847,7 @@ mod tests {
         assert!(engine.state().automations.is_empty(), "批准前不建");
 
         let engine = Mutex::new(engine);
-        assert!(approve_plan(&engine, id, None).unwrap().is_empty(), "没有任务要建");
+        assert!(approve_plan(&engine, id, None).unwrap().is_empty(), "no tasks to create");
         let created = {
             let engine = lock(&engine);
             let automation = engine.state().automations.first().unwrap();
@@ -904,14 +904,14 @@ mod tests {
         };
         let id = engine.propose_plan(draft).unwrap();
         let engine = Mutex::new(engine);
-        // 只勾第 2 项（清理）：任务和归档都跳过。
+        // Tick only item 2 (the clean): the task and the archive are skipped.
         assert!(approve_plan(&engine, id, Some(&[2])).unwrap().is_empty());
         let mut engine = lock(&engine);
         let plan = engine.state().plan(id).unwrap().clone();
         assert!(plan.items[0].skipped && plan.items[0].created.is_none());
         let status = |n: usize| plan.actions[n].outcome.as_ref().map(|o| o.status);
         assert_eq!((status(0), status(1)), (Some(ActionStatus::Done), Some(ActionStatus::Skipped)));
-        assert!(engine.state().task(old).is_some(), "没勾的归档没做");
+        assert!(engine.state().task(old).is_some(), "the unticked archive wasn't done");
         let bot_key = engine.writer_key(bot).unwrap();
         let told = engine.live.pending.get(&bot_key).cloned().unwrap_or_default();
         assert!(told.iter().any(|m| m.contains(&format!("#{old}"))), "{told:?}");

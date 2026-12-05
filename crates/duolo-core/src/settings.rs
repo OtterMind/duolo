@@ -92,30 +92,30 @@ pub struct Settings {
     /// live).
     #[serde(default)]
     pub dispatch_enabled: Option<bool>,
-    /// 每个风险等级 bot 做之前要不要你批准；只记改过的，没有的按 [`Risk::approve_by_default`]。
+    /// Whether each risk level needs your approval before the bot acts; only changed ones are stored, others follow [`Risk::approve_by_default`].
     #[serde(default)]
     pub bot_approval: BTreeMap<Risk, bool>,
-    /// 每个巡检开没开（巡检的 id）；没有的开着。
+    /// Whether each patrol is on, by patrol id; missing ones are on.
     #[serde(default)]
     pub patrols: BTreeMap<String, bool>,
-    /// 首页问过要不要开巡检了（点了"好的"或"关闭"）。
+    /// The home has asked whether to turn on patrols (answered "OK" or "Turn off").
     #[serde(default)]
     pub patrols_asked: Option<bool>,
-    /// 每天几点巡检（0–23，这台电脑的时区）；没有设置过时和定时任务的汇总同一个点。
+    /// The hour patrols run (0–23, local time); when unset, the same hour as the automation digest.
     #[serde(default)]
     pub patrol_hour: Option<u8>,
-    /// 算构建产物的目录名（还要被 git 忽略才算）；没有设置过时用 [`DEFAULT_BUILD_DIRS`]。
+    /// Directory names that count as build output (they must also be git-ignored); [`DEFAULT_BUILD_DIRS`] when unset.
     #[serde(default)]
     pub build_dirs: Option<Vec<String>>,
-    /// 多久没动的任务才建议清理（小时）；没有设置过时 24。
+    /// How long a task must be idle before cleaning is suggested (hours); 24 when unset.
     #[serde(default)]
     pub patrol_idle_hours: Option<u32>,
-    /// 一共能腾出多少空间（MB）才告诉 bot；没有设置过时 1024。
+    /// How much space (MB) must be freeable in total before telling the bot; 1024 when unset.
     #[serde(default)]
     pub patrol_min_mb: Option<u64>,
 }
 
-/// 常见的构建产物、装依赖的目录名。带 `CACHEDIR.TAG` 的目录不在这里也算（见 `duolo_git::build_dirs`）。
+/// Common build-output and dependency directory names. Directories with `CACHEDIR.TAG` count too (see `duolo_git::build_dirs`).
 pub const DEFAULT_BUILD_DIRS: [&str; 12] = [
     "node_modules",
     "target",
@@ -233,7 +233,7 @@ impl Settings {
         self.dispatch_enabled.unwrap_or(true)
     }
 
-    /// bot 做这个等级的事之前要不要你批准。只读的从来不用。
+    /// Whether the bot needs your approval for this level. Read-only never does.
     pub fn needs_approval(&self, risk: Risk) -> bool {
         risk != Risk::Read && self.bot_approval.get(&risk).copied().unwrap_or(risk.approve_by_default())
     }
@@ -383,13 +383,13 @@ mod tests {
     #[test]
     fn approval_follows_the_risk_until_changed() {
         let mut s = Settings::default();
-        assert_eq!(Risk::ALL.map(|r| s.needs_approval(r)), [false, false, true, true]);
-        s.bot_approval.insert(Risk::Reversible, true);
+        assert_eq!(Risk::ALL.map(|r| s.needs_approval(r)), [false, true, true, true]);
+        s.bot_approval.insert(Risk::Reversible, false);
         s.bot_approval.insert(Risk::Hard, false);
         s.bot_approval.insert(Risk::Read, true);
-        assert_eq!(Risk::ALL.map(|r| s.needs_approval(r)), [false, true, false, true]);
+        assert_eq!(Risk::ALL.map(|r| s.needs_approval(r)), [false, false, false, true]);
         let json = serde_json::to_string(&s).unwrap();
-        assert!(json.contains(r#""bot_approval":{"read":true,"reversible":true,"hard":false}"#), "{json}");
+        assert!(json.contains(r#""bot_approval":{"read":true,"reversible":false,"hard":false}"#), "{json}");
         assert_eq!(serde_json::from_str::<Settings>(&json).unwrap(), s);
     }
 

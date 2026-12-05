@@ -114,9 +114,9 @@ public struct PlanOverview: Codable, Hashable, Sendable, Identifiable {
     public var items: [PlanItemOverview]
     /// 新建、删除的定时任务。
     public var automations: [PlanAutomationOverview]
-    /// 通用的动作（清理、归档……），排在任务、定时任务后面。
+    /// Generic actions (clean, archive…), after tasks and automations.
     public var actions: [PlanActionOverview]
-    /// Duolo Bot 按设置直接做了的动作，不是等批准的方案。
+    /// Actions Duolo Bot ran on its own under the settings, not a plan waiting for approval.
     public var direct: Bool
     public var agreement: String?
     public var conflicts: [String]
@@ -153,7 +153,7 @@ public struct PlanItemOverview: Codable, Hashable, Sendable {
     public var prompt: String?
     /// 为什么（不）审阅，只在等批准时有。
     public var reviewNote: String?
-    /// 批准时没勾上。
+    /// Unticked when approved.
     public var skipped: Bool
 
     public init(from decoder: Decoder) throws {
@@ -172,19 +172,19 @@ public struct PlanItemOverview: Codable, Hashable, Sendable {
     }
 }
 
-/// 方案里的一个动作：电脑端写好（翻译好）的标题和说明，照着显示。
+/// One action in a plan: the title and detail the desktop wrote (translated), shown as is.
 public struct PlanActionOverview: Codable, Hashable, Sendable {
     public var kind: String
     public var title: String
     public var detail: String
-    /// 涉及的任务。
+    /// The task it concerns.
     public var task: Int64?
-    /// `read`、`reversible`、`hard`、`external`；不认识的动作为空。
+    /// `read`, `reversible`, `hard`, `external`; null for an unknown action.
     public var risk: String?
     public var reason: String?
-    /// 做了之后：`done`、`failed`、`skipped`；还没做时为空。
+    /// Once run: `done`, `failed`, `skipped`; null before.
     public var status: String?
-    /// 做了什么，或者为什么没做成。
+    /// What was done, or why it failed.
     public var note: String
 
     public init(from decoder: Decoder) throws {
@@ -214,7 +214,7 @@ public struct PlanAutomationOverview: Codable, Hashable, Sendable {
     public var prompt: String?
     /// 批准后建好的定时任务编号。
     public var created: Int64?
-    /// 批准时没勾上。
+    /// Unticked when approved.
     public var skipped: Bool
 
     public init(from decoder: Decoder) throws {

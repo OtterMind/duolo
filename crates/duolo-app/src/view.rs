@@ -157,9 +157,9 @@ pub struct PlanView {
     pub items: Vec<PlanItemView>,
     /// 新建、删除的定时任务。
     pub automations: Vec<PlanAutomationView>,
-    /// 通用的动作（清理、归档……）。
+    /// Generic actions (clean, archive…).
     pub actions: Vec<PlanActionView>,
-    /// bot 按设置直接做了的动作，不是等你批准的方案。
+    /// Actions the bot ran on its own under the settings, not a plan waiting for approval.
     pub direct: bool,
     pub agreement: Option<String>,
     pub conflicts: Vec<String>,
@@ -185,23 +185,23 @@ pub struct PlanItemView {
     pub files: Vec<String>,
     /// 批准后建好（或接着做）的任务。
     pub created: Option<u64>,
-    /// 批准时没勾上。
+    /// Unticked when approved.
     pub skipped: bool,
 }
 
-/// 方案里的一个动作：动作自己写好的标题和说明、风险等级、bot 的理由，做了之后的结果。
+/// One action in a plan: the title and detail the action wrote, its risk, the bot's reason, and the outcome once run.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PlanActionView {
     pub kind: String,
     pub title: String,
     pub detail: String,
-    /// 涉及的任务，点了打开。
+    /// The task it concerns; clicking opens it.
     pub task: Option<u64>,
-    /// `read`、`reversible`、`hard`、`external`；不认识的动作（提供它的插件没了）为 None。
+    /// `read`, `reversible`, `hard`, `external`; None for an unknown action (the plugin that provided it is gone).
     pub risk: Option<duolo_core::Risk>,
     pub reason: Option<String>,
-    /// 做了之后：`done`、`failed`、`skipped`。
+    /// Once run: `done`, `failed`, `skipped`.
     pub status: Option<duolo_core::ActionStatus>,
     pub note: String,
 }
@@ -223,7 +223,7 @@ pub struct PlanAutomationView {
     pub next_runs: Vec<u64>,
     /// 批准后建好的定时任务。
     pub created: Option<u64>,
-    /// 批准时没勾上。
+    /// Unticked when approved.
     pub skipped: bool,
 }
 

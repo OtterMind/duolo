@@ -1,6 +1,6 @@
-//! `duolo action`、`duolo patrol`：调度 bot 的动作和巡检（docs/dispatch-bot.md）。
+//! `duolo action`, `duolo patrol`: the dispatch bot's actions and patrols (docs/dispatch-bot.md).
 //!
-//! 动作在命令行这个进程里直接执行；bot 运行时按设置的风险等级把关（`duolo_engine::actions::run_direct`）。
+//! Actions run right here in the CLI process; when the bot runs them the risk-level settings apply (`duolo_engine::actions::run_direct`).
 
 use std::path::Path;
 use std::sync::Mutex;
@@ -22,7 +22,7 @@ pub(crate) enum ActionCmd {
     },
     Run {
         kind: String,
-        /// JSON 对象。
+        /// A JSON object.
         params: Option<String>,
         #[arg(long)]
         reason: Option<String>,
@@ -52,7 +52,7 @@ pub(crate) fn patrol_help(cmd: clap::Command) -> clap::Command {
         .mut_subcommand("run", |c| c.about(t("cli.help.patrolRun")))
 }
 
-/// 风险等级的名字，和设置页一样。
+/// The risk level's name, as in settings.
 fn risk_text(risk: Risk) -> String {
     t(match risk {
         Risk::Read => "bot.risk.read",

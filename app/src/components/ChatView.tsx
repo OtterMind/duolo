@@ -41,7 +41,7 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onError }: P
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const [starting, setStarting] = useState(false);
-  // bot 的首页：对话还空着时总是显示；之后从顶部的按钮、⌘K 回来。
+  // The bot's home: always shown while the chat is empty; later reached from the button at the top or ⌘K.
   const [home, setHome] = useState(() => !!bot && takeBotHomeRequest());
   useEffect(() => {
     if (!bot) return;
@@ -179,7 +179,7 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onError }: P
     setText(value);
     input.current?.focus();
   };
-  // 对话里已经有内容时，首页盖住对话，点"回到对话"回来。
+  // When the chat has messages the home covers it, and "Back to chat" returns.
   const covering = !!bot && home && !welcome;
   const closeHome = () => {
     stick.current = true;

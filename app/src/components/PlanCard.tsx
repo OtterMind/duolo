@@ -23,13 +23,13 @@ interface Props {
 
 /**
  * 调度 bot 拆出来的方案：等批准时是几个任务、各自谁写谁审、接口约定和冲突；批准后原地变成进度，
- * 每个建好的任务一行，全部做完了可以直接让 bot 合并或开 PR。新建、删除的定时任务、通用的动作（清理、归档……）
- * 列在任务后面。不止一项时每项可以勾掉，只批准勾上的。bot 直接做了的动作（`direct`）只列出做了什么。
+  * One row per created task; once all are done the bot can merge them or open a PR. New or removed automations and generic
+  * actions (clean, archive…) follow the tasks. With more than one item each can be unticked and only ticked ones are approved. Actions the bot ran itself (`direct`) only list what was done.
  */
 export function PlanCard({ plan, tasks, onOpenTask, onRevise, onSay, onError }: Props) {
   const t = useT();
   const [busy, setBusy] = useState(false);
-  // 没勾上的项。编号从 1 数，按任务、定时任务、动作的顺序，和后端一致。
+  // Unticked items. Numbered from 1: tasks, then automations, then actions, as in the backend.
   const [unticked, setUnticked] = useState<Set<number>>(new Set());
   if (plan.direct) return <DirectCard plan={plan} onOpenTask={onOpenTask} />;
   const proposed = plan.status === "proposed";
@@ -47,7 +47,7 @@ export function PlanCard({ plan, tasks, onOpenTask, onRevise, onSay, onError }: 
       if (!next.delete(n)) next.add(n);
       return next;
     });
-  // 不止一项时才能勾掉。
+  // Items can only be unticked when there is more than one.
   const box = (n: number) =>
     proposed &&
     count > 1 && (
@@ -173,7 +173,7 @@ export function PlanCard({ plan, tasks, onOpenTask, onRevise, onSay, onError }: 
   );
 }
 
-/** 1 到 `n`。 */
+/** 1 to `n`. */
 function numbers(n: number): number[] {
   return Array.from({ length: n }, (_, i) => i + 1);
 }
@@ -205,8 +205,8 @@ function AutomationRow({ automation: a, tick, skipped }: { automation: PlanAutom
 }
 
 /**
- * 方案里的一个动作：后端写好的标题和说明、bot 的理由；要批准的风险等级（难撤销、对外）标出来。
- * 做了之后显示结果：做完打勾、失败带原因、没勾上的跳过。
+  * One action in a plan: the title and detail the backend wrote, the bot's reason; risk levels that need approval (hard, external) are marked.
+  * Afterwards shows the outcome: a tick when done, the reason when it failed, skipped when unticked.
  */
 function ActionRow({
   action: a,
@@ -263,7 +263,7 @@ function ActionRow({
   );
 }
 
-/** bot 按设置直接做了的事：一张小卡，列出做了什么。 */
+/** What the bot did on its own under the settings: a small card listing it. */
 function DirectCard({ plan, onOpenTask }: { plan: Plan; onOpenTask(id: number): void }) {
   const t = useT();
   return (

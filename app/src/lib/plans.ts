@@ -10,9 +10,9 @@ export interface PlanRow {
 
 export interface PlanProgress {
   rows: PlanRow[];
-  /** 做完的任务行和有了结果的动作。 */
+  /** Finished task rows and actions with an outcome. */
   done: number;
-  /** 任务行和（没跳过的）动作一共几件。 */
+  /** Task rows plus actions that weren't skipped. */
   total: number;
   /** 批准了，建好的任务都做完了。 */
   finished: boolean;
@@ -22,8 +22,8 @@ export interface PlanProgress {
 
 /**
  * 方案的进度，规则和手机端一样（mobile/contract/behavior.json 的 plans）：审阅通过算做完，
- * 不用审阅的写完也算，关闭了的算归档；动作有了结果（做完、失败）算做完，没勾上跳过的不算；
- * 取消了的和全部做完的在「已完成」。
+  * Tasks that need no review count once written, closed ones count as archived; actions count once they have an outcome (done, failed), skipped ones don't count;
+  * cancelled plans and fully done ones go under "Done".
  */
 export function planProgress(plan: Plan, tasks: Task[]): PlanProgress {
   const rows: PlanRow[] = [];

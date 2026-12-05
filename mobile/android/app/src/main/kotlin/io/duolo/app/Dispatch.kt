@@ -334,8 +334,8 @@ private fun PlanAutomationRow(a: PlanAutomationOverview) {
 }
 
 /**
- * 方案里的一个动作（清理、归档……）：电脑端写好的标题和说明、风险等级、Duolo Bot 的理由，做了之后的结果。
- * 手机上整份批准，不能勾掉其中几项。
+  * One action in a plan (clean, archive…): the title and detail the desktop wrote, its risk level, Duolo Bot's reason, and the outcome once run.
+  * Phones approve a whole plan; items can't be unticked.
  */
 @Composable
 private fun PlanActionRow(a: PlanActionOverview, open: (Long) -> Unit) {
@@ -376,7 +376,7 @@ private fun PlanActionRow(a: PlanActionOverview, open: (Long) -> Unit) {
     }
 }
 
-/** 风险等级的名字，和电脑上一样。 */
+/** The risk level's name, as on the desktop. */
 private fun riskKey(risk: String) = when (risk) {
     "read" -> "bot.risk.read"
     "reversible" -> "bot.risk.reversible"

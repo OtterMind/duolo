@@ -187,7 +187,7 @@
     ]
   },
   "pending": {
-    "comment": "Duolo Bot 的「待你确认」（电脑侧栏、手机输入框上方的入口，三端一样）：等批准的方案（status 是 proposed、不是 direct），按提出的先后；然后是 bot 派的任务（某份方案的某一项 created 是它）里在等你选的（有 prompt）；最后是这些任务里审阅等你定的（没有 prompt，审阅里有一条 open 且写代码的 Agent 回复了不改：fixed 是 false）。out 是每件的键：plan-<方案>、choice-<任务>、review-<任务>。",
+    "comment": "Duolo Bot 的「待你确认」（电脑侧栏、手机输入框上方的入口，三端一样）：等批准的方案（status 是 proposed、不是 direct），按提出的先后；然后是 bot 派的任务（某份方案的某一项 created 是它）里在等你选的（有 prompt）；最后是这些任务里审阅等你定的（没有 prompt，审阅里有一条 open 且写代码的 Agent 回复了不改：fixed 是 false）。bot 在问你选一个（总览的 botAsk，见 botAsk）时排在方案之后、任务之前。out 是每件的键：plan-<方案>、ask-<botAsk.at>、choice-<任务>、review-<任务>。",
     "cases": [
       { "name": "nothing waits", "plans": [{ "id": 1, "status": "approved", "createdAt": 1, "items": [{ "created": 5 }] }], "tasks": [{ "id": 5 }], "out": [] },
       {
@@ -220,6 +220,13 @@
           { "id": 9, "prompt": true, "findings": [{ "open": true, "fixed": false }] }
         ],
         "out": ["plan-1", "choice-6", "choice-9", "review-5"]
+      },
+      {
+        "name": "the bot's question comes after plans",
+        "plans": [{ "id": 1, "status": "proposed", "createdAt": 3, "items": [] }, { "id": 2, "status": "approved", "createdAt": 1, "items": [{ "created": 5 }] }],
+        "tasks": [{ "id": 5, "prompt": true }],
+        "ask": { "at": 1795369900000, "question": "Merge #12 now?", "options": ["Merge", "Not yet"] },
+        "out": ["plan-1", "ask-1795369900000", "choice-5"]
       }
     ]
   },
@@ -235,5 +242,18 @@
     },
     "fallback": "gear",
     "cases": [["git-branch", "git-merge"], ["zap", "dependabot"], ["coffee", "gear"], ["", "gear"]]
+  },
+  "botAsk": {
+    "comment": "Duolo Bot 问你在几个选项里选一个：它这句话的最后一个非空行是 `> 选项 | 选项`（2 到 4 个，每个不空、不超过 40 个字）。电脑解析成 options 和 question（这一行之前最后一段话），作为一件「待你确认」；对话里显示这句话时去掉这一行（shown）。不是这个格式的照原样显示，options 是 null。只对 Duolo Bot 的话生效。",
+    "cases": [
+      { "name": "options on the last line", "text": "#12 passed review.\n\nMerge it now?\n> Merge | Open a PR | Not yet", "options": ["Merge", "Open a PR", "Not yet"], "question": "Merge it now?", "shown": "#12 passed review.\n\nMerge it now?" },
+      { "name": "trailing blank lines and spaces are fine", "text": "Keep the old table?\n>  Keep it |Drop it after migrating  \n\n", "options": ["Keep it", "Drop it after migrating"], "question": "Keep the old table?", "shown": "Keep the old table?" },
+      { "name": "a single option is not a choice", "text": "Done.\n> Thanks", "options": null, "question": "", "shown": "Done.\n> Thanks" },
+      { "name": "more than four options is not a choice", "text": "Pick\n> a | b | c | d | e", "options": null, "question": "", "shown": "Pick\n> a | b | c | d | e" },
+      { "name": "an empty option is not a choice", "text": "Pick\n> a | | c", "options": null, "question": "", "shown": "Pick\n> a | | c" },
+      { "name": "only the last line counts", "text": "> a | b\nThen I'll go on.", "options": null, "question": "", "shown": "> a | b\nThen I'll go on." },
+      { "name": "the question is the last paragraph", "text": "Both tasks are done.\n\nShould I merge #17 and #18 together?\n> Together | One by one", "options": ["Together", "One by one"], "question": "Should I merge #17 and #18 together?", "shown": "Both tasks are done.\n\nShould I merge #17 and #18 together?" },
+      { "name": "only options", "text": "> Yes | No", "options": ["Yes", "No"], "question": "", "shown": "" }
+    ]
   }
 }

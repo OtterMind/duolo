@@ -66,6 +66,7 @@ extension JSONValue {
                 let home = o.botHome!
                 #expect(home.groups[0].entries.map(\.id) == ["progress", "split"] && home.groups[0].entries[0].send && !home.groups[0].entries[1].send)
                 #expect(home.quick == ["progress"] && home.wakes[0].id == 4 && home.wakes[0].when == "when #15 stops")
+                #expect(o.botAsk?.options == ["Merge", "Open a PR", "Not yet"] && o.botAsk?.question == "Merge #12 now?")
             case .overview(let o):
                 kinds.append("overview")
                 #expect(o.dispatchDisabled && o.reviewsDisabled && o.automationsDisabled)
@@ -291,8 +292,13 @@ extension JSONValue {
                 }
                 return try task(.object(o))
             }
-            #expect(Pending.items(plans: plans, tasks: tasks).map(\.id) == c["out"].array.map(\.string), "\(c["name"].string)")
+            let ask = c["ask"] == .null ? nil : try c["ask"].decoded(BotAskOverview.self)
+            #expect(Pending.items(plans: plans, tasks: tasks, ask: ask).map(\.id) == c["out"].array.map(\.string), "\(c["name"].string)")
         }
+    }
+
+    @Test func botAsks() {
+        for c in contract["botAsk"]["cases"].array { #expect(BotAsk.shown(c["text"].string) == c["shown"].string, "\(c["name"].string)") }
     }
 
     @Test func botIcons() {

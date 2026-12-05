@@ -1703,5 +1703,8 @@
   "bot.planTitle": "方案 #{plan}",
   "bot.pickOne": "選一個",
   "plan.items": "要做的",
-  "mobile.done": "完成"
+  "mobile.done": "完成",
+  "bot.askTitle": "Duolo Bot 在問你",
+  "bot.askSub": "Duolo Bot 問你 · 選一個",
+  "bot.askHint": "也可以在對話裡用自己的話回答。"
 }

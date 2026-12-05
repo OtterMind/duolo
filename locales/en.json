@@ -1703,5 +1703,8 @@
   "bot.planTitle": "Plan #{plan}",
   "bot.pickOne": "Pick one",
   "plan.items": "To do",
-  "mobile.done": "Done"
+  "mobile.done": "Done",
+  "bot.askTitle": "Duolo Bot asks you",
+  "bot.askSub": "Duolo Bot asks · pick one",
+  "bot.askHint": "Or answer in the chat in your own words."
 }

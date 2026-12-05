@@ -1703,5 +1703,8 @@
   "bot.planTitle": "Kế hoạch #{plan}",
   "bot.pickOne": "Chọn một",
   "plan.items": "Việc cần làm",
-  "mobile.done": "Xong"
+  "mobile.done": "Xong",
+  "bot.askTitle": "Duolo Bot hỏi bạn",
+  "bot.askSub": "Duolo Bot hỏi · chọn một",
+  "bot.askHint": "Hoặc trả lời trong cuộc trò chuyện bằng lời của bạn."
 }

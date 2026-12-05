@@ -1703,5 +1703,8 @@
   "bot.planTitle": "플랜 #{plan}",
   "bot.pickOne": "하나 선택",
   "plan.items": "할 일",
-  "mobile.done": "완료"
+  "mobile.done": "완료",
+  "bot.askTitle": "Duolo Bot의 질문",
+  "bot.askSub": "Duolo Bot의 질문 · 하나 선택",
+  "bot.askHint": "채팅에서 직접 답해도 됩니다."
 }

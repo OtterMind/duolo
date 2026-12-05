@@ -1703,5 +1703,8 @@
   "bot.planTitle": "Rencana #{plan}",
   "bot.pickOne": "Pilih satu",
   "plan.items": "Yang dikerjakan",
-  "mobile.done": "Selesai"
+  "mobile.done": "Selesai",
+  "bot.askTitle": "Duolo Bot bertanya",
+  "bot.askSub": "Duolo Bot bertanya · pilih satu",
+  "bot.askHint": "Atau jawab di obrolan dengan kata-katamu sendiri."
 }

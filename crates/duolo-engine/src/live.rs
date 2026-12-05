@@ -79,6 +79,9 @@ pub struct Digest {
     pub at: u64,
     /// 最后一句对话。
     pub last: String,
+    /// When the last message was said (Unix milliseconds), and whether you said it.
+    pub last_at: u64,
+    pub last_from_user: bool,
     /// 还在等回答的提示：提示的编号和内容。回答了（状态变了）就清掉。
     pub prompt: Option<(u64, String, String, Vec<String>)>,
     /// 改动统计：文件数、增加的行、删掉的行。
@@ -96,6 +99,8 @@ impl Digest {
         match &event.kind {
             EventKind::Message { speaker, text, .. } => {
                 self.last.clone_from(text);
+                self.last_at = event.at;
+                self.last_from_user = *speaker == Speaker::User;
                 if *speaker == Speaker::User {
                     self.user_at = self.user_at.max(event.at);
                 }

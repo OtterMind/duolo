@@ -914,6 +914,7 @@ export function App() {
                     snap && task.id === snap.bot
                       ? {
                           plans: snap.plans,
+                          ask: snap.botAsk,
                           tasks: userProjects(snap).flatMap((p) => p.tasks),
                           projects: userProjects(snap).length,
                           onOpenTask: openTask,

@@ -8,10 +8,10 @@ use std::time::{Duration, Instant};
 
 use duolo_core::text::truncate_chars;
 use duolo_core::wire::{
-    AgentOption, AutomationOverview, AutomationRunOverview, BotEntryOverview, BotGroupOverview, BotHomeOverview,
-    BotWakeOverview, DiffOverview, FindingOverview, Notice, Overview, PlanActionOverview, PlanAutomationOverview,
-    PlanItemOverview, PlanOverview, ProjectOverview, PromptOverview, ReviewOverview, TaskOverview, TaskState,
-    VoiceOverview,
+    AgentOption, AutomationOverview, AutomationRunOverview, BotAskOverview, BotEntryOverview, BotGroupOverview,
+    BotHomeOverview, BotWakeOverview, DiffOverview, FindingOverview, Notice, Overview, PlanActionOverview,
+    PlanAutomationOverview, PlanItemOverview, PlanOverview, ProjectOverview, PromptOverview, ReviewOverview,
+    TaskOverview, TaskState, VoiceOverview,
 };
 use duolo_core::{AgentKind, AgentRole, Command, CommandResult, RunOutcome, RunTrigger, TaskEvent, TaskId};
 use duolo_engine::Engine;
@@ -330,6 +330,11 @@ impl AppHost {
             automations_disabled: false,
             automations: Self::automations_overview(engine),
             bot_home: (engine.dispatch_enabled() && snapshot.bot.is_some()).then(|| bot_home_overview(engine)),
+            bot_ask: snapshot.bot_ask.as_ref().map(|a| BotAskOverview {
+                at: a.at,
+                question: a.question.clone(),
+                options: a.options.clone(),
+            }),
             theme: crate::phone_theme::current(),
             // Reviews are Duolo's own and always there; kept for phones that read it.
             reviews_disabled: false,

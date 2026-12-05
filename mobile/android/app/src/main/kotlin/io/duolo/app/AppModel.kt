@@ -483,7 +483,7 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
 
     /** What waits for you in Duolo Bot, the same rule as the computer's ([Pending]): the entry above its input. */
     val botPending: List<Pending>
-        get() = Pending.of(botPlans, botTasks)
+        get() = Pending.of(botPlans, botTasks, overview?.botAsk)
 
     fun title(task: TaskOverview): String = when {
         task.id == overview?.bot -> t("bot.name")

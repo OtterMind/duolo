@@ -8,6 +8,7 @@ import { BotHome, type BotContext } from "./Bot";
 import { onAskBot, takeBotDraft } from "../lib/botHome";
 import { showBotPanel, useBotPanel } from "../lib/botPanel";
 import { pendingItems } from "../lib/pending";
+import { botAskShown } from "../lib/botAsk";
 import { TALK_KEY } from "../lib/platform";
 import type { Voice, VoiceTarget } from "../lib/voice";
 import { Markdown } from "./Markdown";
@@ -182,7 +183,7 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onError }: P
     input.current?.focus();
   };
   // The one entry to what waits for you, while the panel is closed.
-  const pending = bot ? pendingItems(bot.plans, bot.tasks).length : 0;
+  const pending = bot ? pendingItems(bot.plans, bot.tasks, bot.ask).length : 0;
 
   return (
     <div className="chat">
@@ -201,7 +202,7 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onError }: P
             </p>
           )}
           {items.map((item) => (
-            <ChatItem key={item.seq} item={item} open={item === asking} />
+            <ChatItem key={item.seq} item={item} open={item === asking} bot={!!bot} />
           ))}
           {asking && (
             <div className="chat-ask">
@@ -325,13 +326,14 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onError }: P
   );
 }
 
-function ChatItem({ item, open }: { item: Item; open: boolean }) {
+/** `bot`: in Duolo Bot's chat its options line is dropped; the question waits in its panel. */
+function ChatItem({ item, open, bot }: { item: Item; open: boolean; bot: boolean }) {
   if (item.type === "message") {
     return item.speaker === "user" ? (
       <div className="chat-user">{item.text}</div>
     ) : (
       <div className="chat-agent">
-        <Markdown text={item.text} />
+        <Markdown text={bot ? botAskShown(item.text) : item.text} />
       </div>
     );
   }

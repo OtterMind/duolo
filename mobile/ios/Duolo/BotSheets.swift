@@ -40,7 +40,7 @@ struct PendingTile: View {
     var body: some View {
         let (icon, color): (String, Color) = switch item {
         case .plan: ("check-circle", Palette.write)
-        case .choice: ("ask", Palette.wait)
+        case .ask, .choice: ("ask", Palette.wait)
         case .review: ("eye", Palette.review)
         }
         Icon(icon, size: size * 0.55).foregroundStyle(.white)
@@ -112,6 +112,7 @@ private struct PendingListRow: View {
         let t = model.t
         let (title, sub): (String, String) = switch item {
         case .plan(let plan): (plan.title, t("bot.pendingPlan", ["plan": "\(plan.id)", "n": "\(plan.items.count + plan.automations.count + plan.actions.count)"]))
+        case .ask(let ask): (ask.question.isEmpty ? t("bot.askTitle") : ask.question, t("bot.askSub"))
         case .choice(let task): ("#\(task.id) \(model.title(task))", t("bot.pendingChoice"))
         case .review(let task): ("#\(task.id) \(model.title(task))", t("bot.pendingReview", ["n": "\(task.review?.findings.filter(\.awaitsYou).count ?? 0)"]))
         }
@@ -135,6 +136,7 @@ private struct PendingForm: View {
     var body: some View {
         switch item {
         case .plan(let plan): PlanForm(plan: plan, prefill: prefill, openTask: openTask)
+        case .ask(let ask): AskForm(ask: ask)
         case .choice(let task): ChoiceForm(task: task, openTask: openTask)
         case .review(let task): ReviewForm(task: task, openTask: openTask)
         }
@@ -283,6 +285,44 @@ private struct PlanForm: View {
         case "hard": "bot.risk.hard"
         default: "bot.risk.external"
         }
+    }
+}
+
+/// Duolo Bot asks you to pick one: the option you tap is said to it (it can also be answered in the chat).
+private struct AskForm: View {
+    @Environment(AppModel.self) private var model
+    let ask: BotAskOverview
+    @State private var busy = false
+
+    var body: some View {
+        let t = model.t
+        List {
+            FormHero(item: .ask(ask), kicker: t("bot.askTitle"), title: ask.question.isEmpty ? t("bot.askTitle") : ask.question)
+            Section {
+                ForEach(Array(ask.options.enumerated()), id: \.offset) { _, option in
+                    Button {
+                        guard let bot = model.overview?.bot else { return }
+                        busy = true
+                        Task {
+                            await model.submit(.sendMessage(task: bot, text: option))
+                            busy = false
+                        }
+                    } label: {
+                        Text(option).font(.app(17)).foregroundStyle(Palette.text).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(busy)
+                }
+            } header: {
+                Text(t("bot.pickOne"))
+            } footer: {
+                Text(t("bot.askHint"))
+            }
+        }
+        .listStyle(.insetGrouped)
+        .navigationTitle(t("bot.name"))
+        .navigationBarTitleDisplayMode(.inline)
+        .tint(Palette.text)
     }
 }
 

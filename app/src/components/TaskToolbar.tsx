@@ -617,7 +617,7 @@ export { useNow };
 function BotPanelButton({ bot }: { bot: BotContext }) {
   const t = useT();
   const panel = useBotPanel();
-  const waiting = decideCount(bot.plans, bot.tasks);
+  const waiting = decideCount(bot.plans, bot.tasks, bot.ask);
   return (
     <button className={`btn small ${panel.open ? "is-open" : ""}`} title={`${t("bot.panel")} (⌘⇧Y)`} aria-label={t("bot.panel")} onClick={toggleBotPanel}>
       <PanelRight size={13} strokeWidth={1.75} />

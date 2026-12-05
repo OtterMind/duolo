@@ -229,7 +229,8 @@ struct TaskView: View {
                 Group {
                     switch entry {
                     case .said(.user(_, let text)): Bubble(text: text)
-                    case .said(.agent(_, let text)): MarkdownText(text)
+                    // Duolo Bot's options line is dropped: its question waits above the input.
+                    case .said(.agent(_, let text)): MarkdownText(isBot ? BotAsk.shown(text) : text)
                     case .said(.steps(let steps)): stepsLine(steps)
                     case .said(.review(let seq, let reviewer, let ok, let verdict, let issues, _)):
                         // 最近一次的全文在下面，这里不重复。

@@ -596,7 +596,7 @@ function TaskRow({
 function BotRow({ snap, active, onOpen }: { snap: Snapshot; active: boolean; onOpen(): void }) {
   const t = useT();
   const tasks = userProjects(snap).flatMap((p) => p.tasks);
-  const decide = decideCount(snap.plans, tasks);
+  const decide = decideCount(snap.plans, tasks, snap.botAsk);
   const bot = snap.bot != null ? taskById(snap, snap.bot) : undefined;
   const last = firstLine(bot?.last ?? "");
   return (

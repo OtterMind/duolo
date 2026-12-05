@@ -46,26 +46,44 @@ public struct PlanProgress: Sendable {
 /// (mobile/contract/behavior.json, `pending`).
 public enum Pending: Identifiable, Sendable {
     case plan(PlanOverview)
+    case ask(BotAskOverview)
     case choice(TaskOverview)
     case review(TaskOverview)
 
     public var id: String {
         switch self {
         case .plan(let plan): "plan-\(plan.id)"
+        case .ask(let ask): "ask-\(ask.at)"
         case .choice(let task): "choice-\(task.id)"
         case .review(let task): "review-\(task.id)"
         }
     }
 
-    /// What waits for you, oldest first: plans, then tasks waiting for a choice, then reviews waiting for a decision.
-    public static func items(plans: [PlanOverview], tasks: [TaskOverview]) -> [Pending] {
+    /// What waits for you: plans (oldest first), the bot's question, then tasks waiting for a choice, then reviews waiting for a decision.
+    public static func items(plans: [PlanOverview], tasks: [TaskOverview], ask: BotAskOverview? = nil) -> [Pending] {
         let created = Set(plans.flatMap { $0.items.compactMap(\.created) })
         let mine = tasks.filter { created.contains($0.id) }
         let proposed = plans.filter { $0.status == "proposed" && !$0.direct }.sorted { $0.createdAt < $1.createdAt }
         let deciding = mine.filter { task in
             task.prompt == nil && (task.review?.findings.contains(where: \.awaitsYou) ?? false)
         }
-        return proposed.map(Pending.plan) + mine.filter { $0.prompt != nil }.map(Pending.choice) + deciding.map(Pending.review)
+        return proposed.map(Pending.plan) + (ask.map { [Pending.ask($0)] } ?? []) + mine.filter { $0.prompt != nil }.map(Pending.choice)
+            + deciding.map(Pending.review)
+    }
+}
+
+/// Duolo Bot asks you to pick one of a few options with a last line `> option | option` (contract `botAsk`). The computer
+/// parses it into the overview's `botAsk`; the chat only drops that line.
+public enum BotAsk {
+    public static func shown(_ text: String) -> String {
+        let trimmed = text.replacingOccurrences(of: "\\s+$", with: "", options: .regularExpression)
+        let start = trimmed.lastIndex(of: "\n").map { trimmed.index(after: $0) } ?? trimmed.startIndex
+        let line = trimmed[start...].trimmingCharacters(in: .whitespaces)
+        guard line.hasPrefix(">") else { return text }
+        let options = line.dropFirst().split(separator: "|", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
+        let fits = (2...4).contains(options.count) && options.allSatisfy { !$0.isEmpty && $0.count <= 40 }
+        guard fits else { return text }
+        return String(trimmed[..<start]).replacingOccurrences(of: "\\s+$", with: "", options: .regularExpression)
     }
 }
 

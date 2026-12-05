@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import behavior from "../../../mobile/contract/behavior.json";
-import type { Plan, Task } from "./api";
+import type { BotAsk, Plan, Task } from "./api";
 import { pendingItems } from "./pending";
 
 // The same cases the phones test (mobile/contract/behavior.json, `pending`).
-const contract = behavior.pending as { cases: { name: string; plans: CasePlan[]; tasks: CaseTask[]; out: string[] }[] };
+const contract = behavior.pending as { cases: { name: string; plans: CasePlan[]; tasks: CaseTask[]; ask?: BotAsk; out: string[] }[] };
 
 interface CasePlan {
   id: number;
@@ -34,7 +34,7 @@ const task = (t: CaseTask) =>
 describe("pendingItems", () => {
   for (const c of contract.cases) {
     it(c.name, () => {
-      expect(pendingItems(c.plans.map(plan), c.tasks.map(task)).map((p) => p.key)).toEqual(c.out);
+      expect(pendingItems(c.plans.map(plan), c.tasks.map(task), c.ask ?? null).map((p) => p.key)).toEqual(c.out);
     });
   }
 });

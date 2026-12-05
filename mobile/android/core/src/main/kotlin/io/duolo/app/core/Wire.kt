@@ -247,7 +247,13 @@ data class Overview(
     val dispatchDisabled: Boolean = false,
     /** What the bot can do and its follow-ups, for the + by its input; null from computers that don't send it. */
     val botHome: BotHomeOverview? = null,
+    /** The bot asks you to pick one of a few options (contract `botAsk`). */
+    val botAsk: BotAskOverview? = null,
 )
+
+/** The bot's question with its options; [at] (Unix milliseconds) tells one question from the next. */
+@Serializable
+data class BotAskOverview(val at: Long = 0, val question: String = "", val options: List<String> = emptyList())
 
 /** The bot's home (crates/duolo-core/src/wire.rs `BotHomeOverview`): capabilities by group, shortcuts, follow-ups. */
 @Serializable

@@ -305,3 +305,67 @@ mod tests {
         assert_eq!(again, plan);
     }
 }
+
+/// Duolo Bot asks you to pick one of a few options: the last non-empty line of its message is `> option | option` (2 to 4
+/// options, each non-empty and at most [`ASK_OPTION_CHARS`] characters). Desktop and phones show it as something waiting
+/// for you, and hide that line in the chat. The rule and its cases: `botAsk` in mobile/contract/behavior.json.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BotAsk {
+    /// The last paragraph before the options line; may be empty.
+    pub question: String,
+    pub options: Vec<String>,
+}
+
+/// Longest option, in characters.
+pub const ASK_OPTION_CHARS: usize = 40;
+
+impl BotAsk {
+    /// The choice at the end of `text`, if it has one.
+    pub fn parse(text: &str) -> Option<BotAsk> {
+        let (before, line) = Self::split(text)?;
+        let options: Vec<String> = line.split('|').map(|o| o.trim().to_string()).collect();
+        let fits = (2..=4).contains(&options.len())
+            && options.iter().all(|o| !o.is_empty() && o.chars().count() <= ASK_OPTION_CHARS);
+        if !fits {
+            return None;
+        }
+        let question = before.trim_end().rsplit("\n\n").next().unwrap_or("").trim().to_string();
+        Some(BotAsk { question, options })
+    }
+
+    /// `text` as the chat shows it: without the options line when it is a choice.
+    pub fn shown(text: &str) -> &str {
+        match Self::split(text) {
+            Some((before, _)) if Self::parse(text).is_some() => before.trim_end(),
+            _ => text,
+        }
+    }
+
+    /// The text before the last non-empty line, and that line without its `>`, when it starts with one.
+    fn split(text: &str) -> Option<(&str, &str)> {
+        let trimmed = text.trim_end();
+        let start = trimmed.rfind('\n').map_or(0, |i| i + 1);
+        let line = trimmed[start..].trim().strip_prefix('>')?;
+        Some((&trimmed[..start], line))
+    }
+}
+
+#[cfg(test)]
+mod ask_tests {
+    use super::*;
+
+    #[test]
+    fn bot_asks_match_the_contract() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../mobile/contract/behavior.json");
+        let contract: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        for case in contract["botAsk"]["cases"].as_array().unwrap() {
+            let name = case["name"].as_str().unwrap();
+            let text = case["text"].as_str().unwrap();
+            let ask = BotAsk::parse(text);
+            let options: Option<Vec<String>> = serde_json::from_value(case["options"].clone()).unwrap();
+            assert_eq!(ask.as_ref().map(|a| a.options.clone()), options, "{name}");
+            assert_eq!(ask.map(|a| a.question).unwrap_or_default(), case["question"].as_str().unwrap(), "{name}");
+            assert_eq!(BotAsk::shown(text), case["shown"].as_str().unwrap(), "{name}");
+        }
+    }
+}

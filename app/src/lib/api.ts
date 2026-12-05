@@ -249,6 +249,13 @@ export interface BotHome {
   wakes: BotWake[];
 }
 
+/** The bot's question with its options; `at` (Unix milliseconds) tells one question from the next. */
+export interface BotAsk {
+  at: number;
+  question: string;
+  options: string[];
+}
+
 /** A wake-up the bot set (`duolo wake add`); `when` is already worded. */
 export interface BotWake {
   id: number;
@@ -402,6 +409,8 @@ export interface Snapshot {
   botProject: string | null;
   /** bot 拆出来的方案，按提出的先后。 */
   plans: Plan[];
+  /** The bot asks you to pick one of a few options (mobile/contract/behavior.json, `botAsk`). */
+  botAsk: BotAsk | null;
   running: number;
   needsInput: number;
 }

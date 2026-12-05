@@ -29,7 +29,7 @@ interface Props {
  */
 export function BotPanel({ bot, botTask, chat, tab, onError }: Props) {
   const t = useT();
-  const pending = pendingItems(bot.plans, bot.tasks);
+  const pending = pendingItems(bot.plans, bot.tasks, bot.ask);
   const say = useCallback(
     (text: string) => void api.execute({ type: "send_message", task: botTask, text }).catch(onError),
     [botTask, onError],
@@ -128,7 +128,9 @@ function PendingCard({
 }) {
   const t = useT();
   const head =
-    item.kind === "plan"
+    item.kind === "ask"
+      ? { tile: "is-ask", icon: <MessageCircleQuestion size={15} strokeWidth={1.9} />, title: item.ask.question || t("bot.askTitle"), sub: t("bot.askSub") }
+      : item.kind === "plan"
       ? {
           tile: "is-plan",
           icon: <ListChecks size={15} strokeWidth={1.9} />,
@@ -170,6 +172,19 @@ function PendingCard({
         />
       )}
       {open && item.kind === "choice" && <Choice task={item.task} bot={bot} onError={onError} />}
+      {open && item.kind === "ask" && (
+        <div className="bot-pending-body">
+          <div className="bot-choice">
+            {item.ask.options.map((option, i) => (
+              <button key={i} className="bot-choice-option" onClick={() => say(option)}>
+                <span className="bot-choice-key">{i + 1}</span>
+                <span className="grow">{option}</span>
+              </button>
+            ))}
+          </div>
+          <span className="bot-panel-hint">{t("bot.askHint")}</span>
+        </div>
+      )}
       {open && item.kind === "review" && (
         <div className="bot-pending-body">
           <p className="bot-pending-text">{t("bot.pendingReviewBody")}</p>

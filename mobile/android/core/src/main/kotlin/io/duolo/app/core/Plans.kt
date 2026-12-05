@@ -46,6 +46,10 @@ sealed interface Pending {
         override val key get() = "plan-${plan.id}"
     }
 
+    data class Ask(val ask: BotAskOverview) : Pending {
+        override val key get() = "ask-${ask.at}"
+    }
+
     data class Choice(val task: TaskOverview) : Pending {
         override val key get() = "choice-${task.id}"
     }
@@ -55,14 +59,30 @@ sealed interface Pending {
     }
 
     companion object {
-        /** What waits for you, oldest first: plans, then tasks waiting for a choice, then reviews waiting for a decision. */
-        fun of(plans: List<PlanOverview>, tasks: List<TaskOverview>): List<Pending> {
+        /** What waits for you: plans (oldest first), the bot's question, then tasks waiting for a choice, then reviews waiting for a decision. */
+        fun of(plans: List<PlanOverview>, tasks: List<TaskOverview>, ask: BotAskOverview? = null): List<Pending> {
             val created = plans.flatMap { p -> p.items.mapNotNull { it.created } }.toSet()
             val mine = tasks.filter { it.id in created }
             val proposed = plans.filter { it.status == "proposed" && !it.direct }.sortedBy { it.createdAt }
             val deciding = mine.filter { t -> t.prompt == null && t.review?.findings?.any { it.awaitsYou } == true }
-            return proposed.map(::Plan) + mine.filter { it.prompt != null }.map(::Choice) + deciding.map(::Review)
+            return proposed.map(::Plan) + listOfNotNull(ask?.let(::Ask)) + mine.filter { it.prompt != null }.map(::Choice) + deciding.map(::Review)
         }
+    }
+}
+
+/**
+ * Duolo Bot asks you to pick one of a few options with a last line `> option | option` (contract `botAsk`). The computer
+ * parses it into the overview's `botAsk`; the chat only drops that line.
+ */
+object BotAsk {
+    fun shown(text: String): String {
+        val trimmed = text.trimEnd()
+        val start = trimmed.lastIndexOf('\n') + 1
+        val line = trimmed.substring(start).trim()
+        if (!line.startsWith(">")) return text
+        val options = line.drop(1).split('|').map { it.trim() }
+        val fits = options.size in 2..4 && options.all { it.isNotEmpty() && it.codePointCount(0, it.length) <= 40 }
+        return if (fits) trimmed.substring(0, start).trimEnd() else text
     }
 }
 

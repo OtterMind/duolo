@@ -46,6 +46,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.duolo.app.core.BotAskOverview
 import io.duolo.app.core.BotEntryOverview
 import io.duolo.app.core.BotIcon
 import io.duolo.app.core.Command
@@ -85,7 +86,7 @@ fun PendingEntry(open: () -> Unit) {
 fun PendingTile(item: Pending, size: Dp = 29.dp) {
     val (icon, color) = when (item) {
         is Pending.Plan -> R.drawable.ic_check_circle to palette.write
-        is Pending.Choice -> R.drawable.ic_ask to palette.wait
+        is Pending.Ask, is Pending.Choice -> R.drawable.ic_ask to palette.wait
         is Pending.Review -> R.drawable.ic_eye to palette.review
     }
     Box(Modifier.size(size).clip(RoundedCornerShape(size * 0.24f)).background(color), Alignment.Center) {
@@ -129,6 +130,7 @@ fun PendingSheet(start: String?, close: () -> Unit, prefill: (String) -> Unit) {
                         close()
                         prefill(it)
                     })
+                    is Pending.Ask -> AskForm(item.ask, back = { opened = null })
                     is Pending.Choice -> ChoiceForm(item.task, back = { opened = null }, openTask)
                     is Pending.Review -> ReviewForm(item.task, back = { opened = null }, openTask)
                 }
@@ -164,6 +166,7 @@ private fun PendingListRow(item: Pending, open: () -> Unit) {
     val t = model.t
     val (title, sub) = when (item) {
         is Pending.Plan -> item.plan.title to t("bot.pendingPlan", "plan" to item.plan.id, "n" to count(item.plan))
+        is Pending.Ask -> item.ask.question.ifEmpty { t("bot.askTitle") } to t("bot.askSub")
         is Pending.Choice -> "#${item.task.id} ${model.title(item.task)}" to t("bot.pendingChoice")
         is Pending.Review -> "#${item.task.id} ${model.title(item.task)}" to
             t("bot.pendingReview", "n" to (item.task.review?.findings?.count { it.awaitsYou } ?: 0))
@@ -302,6 +305,31 @@ private fun SheetButton(text: String, color: Color = palette.text, enabled: Bool
         Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(enabled, role = Role.Button, onClick = onClick).padding(horizontal = 14.dp),
         Alignment.Center,
     ) { Label(text, color = color, maxLines = 1) }
+}
+
+/** Duolo Bot asks you to pick one: the option you tap is said to it (it can also be answered in the chat). */
+@Composable
+private fun AskForm(ask: BotAskOverview, back: () -> Unit) {
+    val model = LocalModel.current
+    val t = model.t
+    var busy by remember(ask.at) { mutableStateOf(false) }
+    SheetTitle(t("bot.name"), back)
+    FormHero(Pending.Ask(ask), t("bot.askTitle"), ask.question.ifEmpty { t("bot.askTitle") })
+    SectionTitle(t("bot.pickOne"))
+    Group {
+        ask.options.forEachIndexed { i, option ->
+            if (i > 0) HorizontalDivider(Modifier.padding(start = 14.dp), color = palette.line)
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(!busy, role = Role.Button) {
+                    val bot = model.overview?.bot ?: return@clickable
+                    busy = true
+                    model.submit(Command.SendMessage(bot, option)) { busy = false }
+                }.padding(horizontal = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) { Label(option, Modifier.weight(1f)) }
+        }
+    }
+    Label(t("bot.askHint"), Modifier.padding(horizontal = 32.dp, vertical = 8.dp), size = 13.sp, color = palette.muted)
 }
 
 /** A task the bot dispatched waits for your choice: pick one option and send it. */

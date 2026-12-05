@@ -9,6 +9,8 @@ export type AutomationOverview = { autoPaused?: boolean; cron: string; enabled: 
 
 export type AutomationRunOverview = { at: number; reason?: string | null; status: string; summary?: string; task?: number | null };
 
+export type BotAskOverview = { at: number; options: Array<string>; question?: string };
+
 export type BotEntryOverview = { body?: string; icon: string; id: string; say: string; send?: boolean; title: string };
 
 export type BotGroupOverview = { entries?: Array<BotEntryOverview>; id: string; title: string };
@@ -59,7 +61,7 @@ export type LogParams = { level: LogLevel; message: string };
 
 export type NotifyParams = { body: string; task?: number | null; title: string };
 
-export type Overview = { agents?: Array<AgentOption>; automations?: Array<AutomationOverview>; automationsDisabled?: boolean; bot?: number | null; botHome?: (BotHomeOverview | null); dispatchDisabled?: boolean; plans?: Array<PlanOverview>; projects?: Array<ProjectOverview>; rev: number; reviewer?: string; reviewsDisabled?: boolean; tasks?: Array<TaskOverview>; theme?: (PhoneTheme | null); voice?: VoiceOverview; writer?: string };
+export type Overview = { agents?: Array<AgentOption>; automations?: Array<AutomationOverview>; automationsDisabled?: boolean; bot?: number | null; botAsk?: (BotAskOverview | null); botHome?: (BotHomeOverview | null); dispatchDisabled?: boolean; plans?: Array<PlanOverview>; projects?: Array<ProjectOverview>; rev: number; reviewer?: string; reviewsDisabled?: boolean; tasks?: Array<TaskOverview>; theme?: (PhoneTheme | null); voice?: VoiceOverview; writer?: string };
 
 export type PhoneTheme = { dark?: Record<string, string>; light?: Record<string, string> };
 

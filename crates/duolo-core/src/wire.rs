@@ -125,6 +125,9 @@ pub struct Overview {
     /// "What it can do"). Only while dispatch is on and the bot exists. Old phones ignore it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bot_home: Option<BotHomeOverview>,
+    /// The bot asks you to pick one of a few options (see [`crate::BotAsk`]): one more thing waiting for you. Old phones ignore it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot_ask: Option<BotAskOverview>,
     /// The computer's theme, when the user picked one there; the phone uses it unless its own setting says
     /// not to. Old phones ignore it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -168,6 +171,17 @@ pub struct BotEntryOverview {
     pub say: String,
     #[serde(default)]
     pub send: bool,
+}
+
+/// The bot's question with its options; `at` (Unix milliseconds) tells one question from the next.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BotAskOverview {
+    pub at: u64,
+    #[serde(default)]
+    pub question: String,
+    pub options: Vec<String>,
 }
 
 /// A wake-up the bot set for itself; `when` is already worded. The user may cancel it (`cancel_wake`).

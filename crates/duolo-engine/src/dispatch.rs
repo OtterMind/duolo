@@ -308,6 +308,17 @@ impl Engine {
         })
     }
 
+    /// The bot asks you to pick one of a few options at the end of its last message (see [`duolo_core::BotAsk`]), and when it said
+    /// it. Gone once you answer (your message comes last) or it says something else.
+    pub fn bot_ask(&mut self) -> Option<(u64, duolo_core::BotAsk)> {
+        let bot = self.state().bot.filter(|id| self.dispatch_enabled() && self.state().task(*id).is_some())?;
+        let digest = self.digest(bot);
+        if digest.last_from_user {
+            return None;
+        }
+        duolo_core::BotAsk::parse(&digest.last).map(|ask| (digest.last_at, ask))
+    }
+
     /// 不要这份方案了，告诉 bot。
     pub fn discard_plan(&mut self, id: PlanId) -> Result<()> {
         self.decide_plan(id, PlanStatus::Discarded, None)?;
@@ -781,6 +792,10 @@ wake-up for when it stops, and then propose the second with what the first produ
 change the same files, list it in \"conflicts\": the task merged later resolves them. When a request continues \
 earlier work, continue that task.\n\
 - Each prompt must stand on its own: the writing agent sees only its prompt, not this conversation.\n\
+- When you need the user to pick one of a few short options (merge now or later, keep or drop), end your message with \
+a last line `> option | option` (2 to 4 options, a few words each, no other text on that line). Duolo shows them as a \
+choice waiting for the user and hides that line in the chat; the option they pick comes back to you as their message, \
+and they may answer in their own words instead. Don't use it for open questions.\n\
 - Review when it is worth it, not for docs or copy changes: `duolo review <task> --reason \"why\"` reviews a task's \
 changes read-only and prints numbered findings. The writer replies to each with `duolo review reply`. Re-review at \
 most twice; after that, ask the user.\n\

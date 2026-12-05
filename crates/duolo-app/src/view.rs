@@ -29,6 +29,8 @@ pub struct Snapshot {
     pub dispatch: bool,
     /// bot 拆出来的方案，按提出的先后。
     pub plans: Vec<PlanView>,
+    /// The bot asks you to pick one of a few options (it waits for you in its panel).
+    pub bot_ask: Option<BotAskView>,
     pub running: usize,
     pub needs_input: usize,
 }
@@ -815,9 +817,19 @@ pub fn snapshot(engine: &mut Engine, by_recent: bool) -> Snapshot {
         } else {
             Vec::new()
         },
+        bot_ask: engine.bot_ask().map(|(at, ask)| BotAskView { at, question: ask.question, options: ask.options }),
         running: summary.running,
         needs_input: summary.needs_input,
     }
+}
+
+/// See [`duolo_core::BotAsk`]; `at` is when the bot said it (Unix milliseconds), which tells one question from the next.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BotAskView {
+    pub at: u64,
+    pub question: String,
+    pub options: Vec<String>,
 }
 
 fn plan_view(engine: &Engine, state: &State, plan: &duolo_core::Plan) -> PlanView {

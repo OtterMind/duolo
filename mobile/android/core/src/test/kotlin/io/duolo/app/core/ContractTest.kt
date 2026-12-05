@@ -76,6 +76,7 @@ class WireContractTest {
                     assertEquals(listOf("progress"), home.quick)
                     assertEquals(4L, home.wakes[0].id)
                     assertEquals("when #15 stops", home.wakes[0].`when`)
+                    assertEquals(listOf("Merge", "Open a PR", "Not yet"), o.botAsk?.options)
                     null
                 }
                 is DesktopMessage.OverviewChanged -> {
@@ -305,8 +306,14 @@ class BehaviorContractTest {
                 }
                 task(JsonObject(fields))
             }
-            assertEquals(c.at("name").string, c.at("out").jsonArray.map { it.string }, Pending.of(plans, tasks).map { it.key })
+            val ask = c.jsonObject["ask"]?.let { WireJson.decodeFromJsonElement<BotAskOverview>(it) }
+            assertEquals(c.at("name").string, c.at("out").jsonArray.map { it.string }, Pending.of(plans, tasks, ask).map { it.key })
         }
+    }
+
+    @Test
+    fun botAsks() {
+        for (c in contract.at("botAsk").at("cases").jsonArray) assertEquals(c.at("name").string, c.at("shown").string, BotAsk.shown(c.at("text").string))
     }
 
     @Test

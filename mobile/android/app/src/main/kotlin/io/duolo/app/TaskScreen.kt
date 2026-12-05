@@ -1,5 +1,6 @@
 package io.duolo.app
 
+import io.duolo.app.core.BotAsk
 import io.duolo.app.core.Command
 import io.duolo.app.core.Localizer
 import io.duolo.app.core.MarkdownBlock
@@ -332,7 +333,8 @@ private fun Conversation(row: TaskRow, timeline: Timeline, sends: Int, modifier:
         items(items, { "seq:" + it.seq }) { item ->
             when (item) {
                 is Timeline.Item.User -> Bubble(item.text)
-                is Timeline.Item.Agent -> Markdown(item.text)
+                // Duolo Bot's options line is dropped: its question waits above the input.
+                is Timeline.Item.Agent -> Markdown(if (bot != null) BotAsk.shown(item.text) else item.text)
                 is Timeline.Item.Steps -> StepsLine(item.steps, showSteps)
                 is Timeline.Item.Review -> if (item.seq != expanded) ReviewLine(item)
             }

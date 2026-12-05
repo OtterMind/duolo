@@ -482,7 +482,7 @@ final class AppModel {
     }
 
     /// What waits for you in Duolo Bot, the same rule as the computer's (`Pending`): the entry above its input.
-    var botPending: [Pending] { Pending.items(plans: botPlans, tasks: botTasks) }
+    var botPending: [Pending] { Pending.items(plans: botPlans, tasks: botTasks, ask: overview?.botAsk) }
 
     /// 让电脑做一件事，出错时告诉用户。返回有没有成功交出去。
     @discardableResult

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { AlarmClock, ArrowRight, Check, Eye, RefreshCw, Sparkles, X } from "lucide-react";
 
 import { useI18n, useT } from "../i18n";
-import { api, type BotHome as BotHomeData, type BotHomeEntry, type Plan, type Task } from "../lib/api";
+import { api, type BotAsk, type BotHome as BotHomeData, type BotHomeEntry, type Plan, type Task } from "../lib/api";
 import { pendingItems } from "../lib/pending";
 import { pluginIcon } from "../lib/pluginIcons";
 import { formatWhen } from "../lib/schedule";
@@ -12,20 +12,22 @@ import { RunningIcon } from "./StatusIcon";
 /** Duolo Bot 的对话页要用的：它的方案、你所有项目里的任务（不含 bot 自己）、项目个数、打开任务。 */
 export interface BotContext {
   plans: Plan[];
+  /** The bot asks you to pick one of a few options. */
+  ask: BotAsk | null;
   tasks: Task[];
   projects: number;
   onOpenTask(id: number): void;
 }
 
 /** What waits for you: the "Waiting for you" tab of the bot's panel (see `pendingItems`). */
-export function decideCount(plans: Plan[], tasks: Task[]): number {
-  return pendingItems(plans, tasks).length;
+export function decideCount(plans: Plan[], tasks: Task[], ask: BotAsk | null = null): number {
+  return pendingItems(plans, tasks, ask).length;
 }
 
 /** 对话页顶部的第二行：等你拍板的、在跑的；都没有时是管着几个项目。 */
 export function useBotStatus(bot: BotContext): string {
   const t = useT();
-  const decide = decideCount(bot.plans, bot.tasks);
+  const decide = decideCount(bot.plans, bot.tasks, bot.ask);
   const running = bot.tasks.filter((task) => task.state === "writing" || task.state === "reviewing").length;
   const parts = [decide > 0 && t("bot.metaDecide", { n: decide }), running > 0 && t("bot.metaRunning", { n: running })];
   const shown = parts.filter((p): p is string => !!p);
@@ -61,7 +63,7 @@ export function BotHome({
 
   const entries = home.groups.flatMap((g) => g.entries);
   const use = (entry: BotHomeEntry) => (entry.send ? onSend(entry.say) : onPrefill(entry.say));
-  const decide = decideCount(bot.plans, bot.tasks);
+  const decide = decideCount(bot.plans, bot.tasks, bot.ask);
   const found = home.patrols.filter((p) => p.enabled && p.items > 0);
   const answer = (on: boolean) => void api.answerPatrols(on).then(reload, onError);
   const toggle = (id: string, on: boolean) => void api.setPatrolEnabled(id, on).then(reload, onError);

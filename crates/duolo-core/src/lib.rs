@@ -24,8 +24,8 @@ pub mod wire;
 pub use account::Account;
 pub use config::{AgentOverride, Config, VoiceConfig};
 pub use dispatch::{
-    ActionOutcome, ActionStatus, Autonomy, BotWake, PatrolReport, PatrolState, Plan, PlanAction, PlanAutomation,
-    PlanId, PlanItem, PlanStatus, Risk,
+    ActionOutcome, ActionStatus, Autonomy, BotAsk, BotWake, PatrolReport, PatrolState, Plan, PlanAction,
+    PlanAutomation, PlanId, PlanItem, PlanStatus, Risk,
 };
 pub use error::UserError;
 pub use event::{screen_key, Command, CommandResult, EventKind, PromptTransform, Speaker, TaskEvent};

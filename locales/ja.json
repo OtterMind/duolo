@@ -1703,5 +1703,8 @@
   "bot.planTitle": "プラン #{plan}",
   "bot.pickOne": "1 つ選ぶ",
   "plan.items": "やること",
-  "mobile.done": "完了"
+  "mobile.done": "完了",
+  "bot.askTitle": "Duolo Bot からの質問",
+  "bot.askSub": "Duolo Bot からの質問 · 1 つ選ぶ",
+  "bot.askHint": "チャットで自分の言葉で答えることもできます。"
 }

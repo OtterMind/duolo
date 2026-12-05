@@ -5170,7 +5170,8 @@ body.is-dragging-pane * {
 .bot-tile.is-plan {
   background: var(--write);
 }
-.bot-tile.is-choice {
+.bot-tile.is-choice,
+.bot-tile.is-ask {
   background: var(--need-deep);
 }
 .bot-tile.is-review {

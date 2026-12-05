@@ -1703,5 +1703,8 @@
   "bot.planTitle": "Plano #{plan}",
   "bot.pickOne": "Escolha uma",
   "plan.items": "A fazer",
-  "mobile.done": "OK"
+  "mobile.done": "OK",
+  "bot.askTitle": "O Duolo Bot pergunta",
+  "bot.askSub": "O Duolo Bot pergunta · escolha uma",
+  "bot.askHint": "Ou responda no chat com suas palavras."
 }

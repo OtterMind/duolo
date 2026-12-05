@@ -1703,5 +1703,8 @@
   "bot.planTitle": "План №{plan}",
   "bot.pickOne": "Выберите один",
   "plan.items": "Что сделать",
-  "mobile.done": "Готово"
+  "mobile.done": "Готово",
+  "bot.askTitle": "Duolo Bot спрашивает",
+  "bot.askSub": "Duolo Bot спрашивает · выберите один",
+  "bot.askHint": "Или ответьте в чате своими словами."
 }

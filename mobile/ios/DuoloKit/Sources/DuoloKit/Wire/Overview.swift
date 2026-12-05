@@ -371,6 +371,8 @@ public struct Overview: Codable, Hashable, Sendable {
     public var theme: PhoneTheme?
     /// What the bot can do and its follow-ups, for the + by its input; nil from computers that don't send it.
     public var botHome: BotHomeOverview?
+    /// The bot asks you to pick one of a few options (contract `botAsk`).
+    public var botAsk: BotAskOverview?
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -389,6 +391,21 @@ public struct Overview: Codable, Hashable, Sendable {
         automations = try c.value(.automations, or: [])
         theme = try? c.decodeIfPresent(PhoneTheme.self, forKey: .theme)
         botHome = try? c.decodeIfPresent(BotHomeOverview.self, forKey: .botHome)
+        botAsk = try? c.decodeIfPresent(BotAskOverview.self, forKey: .botAsk)
+    }
+}
+
+/// The bot's question with its options; `at` (Unix milliseconds) tells one question from the next.
+public struct BotAskOverview: Codable, Hashable, Sendable {
+    public var at: Int64
+    public var question: String
+    public var options: [String]
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        at = try c.value(.at, or: 0)
+        question = try c.value(.question, or: "")
+        options = try c.value(.options, or: [])
     }
 }
 

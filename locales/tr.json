@@ -1703,5 +1703,8 @@
   "bot.planTitle": "Plan #{plan}",
   "bot.pickOne": "Birini seç",
   "plan.items": "Yapılacaklar",
-  "mobile.done": "Bitti"
+  "mobile.done": "Bitti",
+  "bot.askTitle": "Duolo Bot soruyor",
+  "bot.askSub": "Duolo Bot soruyor · birini seç",
+  "bot.askHint": "Ya da sohbette kendi sözlerinle yanıtla."
 }

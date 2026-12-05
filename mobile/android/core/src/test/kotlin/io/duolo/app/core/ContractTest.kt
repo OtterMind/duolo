@@ -330,6 +330,13 @@ class BehaviorContractTest {
     }
 
     @Test
+    fun crew() {
+        val crew = contract.at("crew")
+        val tasks = crew.at("tasks").jsonArray.map(::task)
+        assertEquals(crew.at("out").jsonArray.map { it.jsonPrimitive.long }, TaskRow.crew(TaskRow.rows(tasks), crew.at("now").jsonPrimitive.long).map { it.id })
+    }
+
+    @Test
     fun timelines() {
         for (c in contract.at("timeline").jsonArray) {
             val t = Timeline(c.at("events").jsonArray.map { TaskEvent.parse(it.jsonObject) })

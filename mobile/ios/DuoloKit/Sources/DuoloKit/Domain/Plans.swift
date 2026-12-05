@@ -59,15 +59,15 @@ public enum Pending: Identifiable, Sendable {
         }
     }
 
-    /// What waits for you: plans (oldest first), the bot's question, then tasks waiting for a choice, then reviews waiting for a decision.
+    /// What waits for you: plans (oldest first), the bot's question, then tasks waiting for a choice, then reviews waiting for a
+    /// decision, both in the order of `tasks`. Tasks count whether the bot dispatched them or you made them; `tasks` leaves out
+    /// Duolo Bot's own.
     public static func items(plans: [PlanOverview], tasks: [TaskOverview], ask: BotAskOverview? = nil) -> [Pending] {
-        let created = Set(plans.flatMap { $0.items.compactMap(\.created) })
-        let mine = tasks.filter { created.contains($0.id) }
         let proposed = plans.filter { $0.status == "proposed" && !$0.direct }.sorted { $0.createdAt < $1.createdAt }
-        let deciding = mine.filter { task in
+        let deciding = tasks.filter { task in
             task.prompt == nil && (task.review?.findings.contains(where: \.awaitsYou) ?? false)
         }
-        return proposed.map(Pending.plan) + (ask.map { [Pending.ask($0)] } ?? []) + mine.filter { $0.prompt != nil }.map(Pending.choice)
+        return proposed.map(Pending.plan) + (ask.map { [Pending.ask($0)] } ?? []) + tasks.filter { $0.prompt != nil }.map(Pending.choice)
             + deciding.map(Pending.review)
     }
 }

@@ -187,7 +187,7 @@
     ]
   },
   "pending": {
-    "comment": "Duolo Bot 的「待你确认」（电脑侧栏、手机输入框上方的入口，三端一样）：等批准的方案（status 是 proposed、不是 direct），按提出的先后；然后是 bot 派的任务（某份方案的某一项 created 是它）里在等你选的（有 prompt）；最后是这些任务里审阅等你定的（没有 prompt，审阅里有一条 open 且写代码的 Agent 回复了不改：fixed 是 false）。bot 在问你选一个（总览的 botAsk，见 botAsk）时排在方案之后、任务之前。out 是每件的键：plan-<方案>、ask-<botAsk.at>、choice-<任务>、review-<任务>。",
+    "comment": "Duolo Bot 的「待你确认」（电脑侧栏、手机输入框上方的入口，三端一样）：等批准的方案（status 是 proposed、不是 direct），按提出的先后；然后是在等你选的任务（有 prompt；bot 派的和你自己开的都算，不含 Duolo Bot 自己，传进来的 tasks 已经去掉了它），按传进来的顺序；最后是任务里审阅等你定的（没有 prompt，审阅里有一条 open 且写代码的 Agent 回复了不改：fixed 是 false）。bot 在问你选一个（总览的 botAsk，见 botAsk）时排在方案之后、任务之前。out 是每件的键：plan-<方案>、ask-<botAsk.at>、choice-<任务>、review-<任务>。",
     "cases": [
       { "name": "nothing waits", "plans": [{ "id": 1, "status": "approved", "createdAt": 1, "items": [{ "created": 5 }] }], "tasks": [{ "id": 5 }], "out": [] },
       {
@@ -202,10 +202,10 @@
         "out": ["plan-1", "plan-2"]
       },
       {
-        "name": "only the bot's tasks: a waiting task the user made isn't the bot's",
+        "name": "the user's own tasks wait here too, in the order given",
         "plans": [{ "id": 1, "status": "approved", "createdAt": 1, "items": [{ "created": 5 }, { "created": 6 }] }],
-        "tasks": [{ "id": 5, "prompt": true }, { "id": 6 }, { "id": 7, "prompt": true }],
-        "out": ["choice-5"]
+        "tasks": [{ "id": 7, "prompt": true }, { "id": 5, "prompt": true }, { "id": 6 }, { "id": 8, "findings": [{ "open": true, "fixed": false }] }],
+        "out": ["choice-7", "choice-5", "review-8"]
       },
       {
         "name": "reviews waiting for a decision come last; a fixed or closed finding doesn't count",
@@ -229,6 +229,21 @@
         "out": ["plan-1", "ask-1795369900000", "choice-5"]
       }
     ]
+  },
+  "crew": {
+    "comment": "手机首页标题下那一排在干活的任务（头像那排）：要处理和进行中的都放，完成的（含未启动）只放最近一天里有动静的（now - updatedAt < 86400000 毫秒）；顺序和任务列表一样（sort：先按组，组内最近有更新的在前）。不含 Duolo Bot 自己。两端的测试都读它。",
+    "now": 100000000,
+    "tasks": [
+      { "id": 1, "status": "needs_input", "state": "needs_you", "updatedAt": 1 },
+      { "id": 2, "status": "running", "state": "writing", "updatedAt": 5 },
+      { "id": 3, "status": "idle", "state": "written", "updatedAt": 99999000 },
+      { "id": 4, "status": "idle", "state": "passed", "updatedAt": 10000000 },
+      { "id": 5, "status": "idle", "state": "issues", "updatedAt": 50 },
+      { "id": 6, "status": "idle", "state": "not_started", "updatedAt": 99995000 },
+      { "id": 7, "status": "running", "state": "reviewing", "updatedAt": 99999000 },
+      { "id": 8, "status": "idle", "state": "ended", "updatedAt": 13600000 }
+    ],
+    "out": [5, 1, 7, 2, 3, 6]
   },
   "botIcons": {
     "comment": "Duolo Bot 能做什么的图标：电脑用共享图标集（duolo-plugin-api 的 ICONS），手机只带一小套 Octicons，按这张表换成手机上有的，表里没有的用 fallback。两端的测试都读它。",

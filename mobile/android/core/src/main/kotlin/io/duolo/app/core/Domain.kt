@@ -102,6 +102,12 @@ data class TaskRow(val task: TaskOverview) {
     companion object {
         fun rows(tasks: List<TaskOverview>): List<TaskRow> =
             tasks.map(::TaskRow).sortedWith(compareBy<TaskRow> { it.group }.thenByDescending { it.task.updatedAt }.thenByDescending { it.id })
+
+        /**
+         * The row of avatars under the home screen's title: everything waiting for you or in progress, and what finished within
+         * the last day ([now] in Unix milliseconds), in the order of [rows] (contract `crew`).
+         */
+        fun crew(rows: List<TaskRow>, now: Long): List<TaskRow> = rows.filter { it.group != Group.Done || now - it.task.updatedAt < 86_400_000 }
     }
 }
 

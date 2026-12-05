@@ -59,13 +59,15 @@ sealed interface Pending {
     }
 
     companion object {
-        /** What waits for you: plans (oldest first), the bot's question, then tasks waiting for a choice, then reviews waiting for a decision. */
+        /**
+         * What waits for you: plans (oldest first), the bot's question, then tasks waiting for a choice, then reviews waiting for a
+         * decision, both in the order of [tasks]. Tasks count whether the bot dispatched them or you made them; [tasks] leaves out
+         * Duolo Bot's own.
+         */
         fun of(plans: List<PlanOverview>, tasks: List<TaskOverview>, ask: BotAskOverview? = null): List<Pending> {
-            val created = plans.flatMap { p -> p.items.mapNotNull { it.created } }.toSet()
-            val mine = tasks.filter { it.id in created }
             val proposed = plans.filter { it.status == "proposed" && !it.direct }.sortedBy { it.createdAt }
-            val deciding = mine.filter { t -> t.prompt == null && t.review?.findings?.any { it.awaitsYou } == true }
-            return proposed.map(::Plan) + listOfNotNull(ask?.let(::Ask)) + mine.filter { it.prompt != null }.map(::Choice) + deciding.map(::Review)
+            val deciding = tasks.filter { t -> t.prompt == null && t.review?.findings?.any { it.awaitsYou } == true }
+            return proposed.map(::Plan) + listOfNotNull(ask?.let(::Ask)) + tasks.filter { it.prompt != null }.map(::Choice) + deciding.map(::Review)
         }
     }
 }

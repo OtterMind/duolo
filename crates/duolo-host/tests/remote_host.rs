@@ -155,7 +155,8 @@ fn installs_and_serves_in_a_container() {
     nothing_left(&log, &shell);
 }
 
-/// In a WSL distro (`DUOLO_TEST_WSL_DISTRO`), exactly as the desktop does; `DUOLO_WSL_ARCHIVE` is the archive.
+/// In a WSL distro (`DUOLO_TEST_WSL_DISTRO`), exactly as the desktop does; `DUOLO_WSL_ARCHIVE` is the archive and
+/// `DUOLO_TEST_WSL_VERSION`, when set, the WSL version the distro must be detected as.
 #[cfg(windows)]
 #[test]
 #[ignore = "needs WSL and a Linux duolo archive; run by scripts/ci/remote-host-wsl.ps1"]
@@ -165,7 +166,13 @@ fn installs_and_serves_in_wsl() {
     let detected = wsl::detect();
     log.step(format_args!("detected: {detected:?}"));
     assert!(detected.installed, "WSL isn't detected as installed");
-    assert!(detected.distros.iter().any(|d| d.name == distro), "{distro} isn't listed");
+    let found = detected.distros.iter().find(|d| d.name == distro);
+    let found = found.unwrap_or_else(|| panic!("{distro} isn't listed"));
+    if let Ok(version) = std::env::var("DUOLO_TEST_WSL_VERSION") {
+        if !version.is_empty() {
+            assert_eq!(found.version.to_string(), version, "the registry's version of {distro}");
+        }
+    }
     let shell = Shell::wsl(duolo_host::hosts::wsl_exe().unwrap(), &distro);
     let uname = shell.run("uname -a; cat /etc/os-release | head -2", &[]).unwrap();
     log.step(format_args!("in {distro}: {}", String::from_utf8_lossy(&uname.stdout).trim()));

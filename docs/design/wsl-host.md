@@ -154,7 +154,7 @@ WSL 里要不要 Node（都要），以及是不是一开始就这么做（Orca 
   - CI 的 `linux-cli` 任务：`scripts/ci/check-linux-deps.sh` 检查链接的库和最高 `GLIBC_` 版本，
     `scripts/ci/remote-host-containers.sh` 在干净的 `ubuntu:22.04`、`ubuntu:24.04`、`debian:bookworm-slim` 容器里，
     用桌面端自己的安装脚本和连接代码（`docker exec` 代替 `wsl.exe`）装上、启动 `serve`、跑命令、断开，确认没有进程留下；
-    `wsl` 任务在 Windows 上装一个真的 Ubuntu 发行版（GitHub 的机器只有 WSL 1），从注册表检测到通过 `wsl.exe` 跑完同样的流程。
+    `wsl` 任务在 Windows 上装一个真的 Ubuntu 发行版，WSL 2 和 WSL 1 各一次（GitHub 的 Windows 机器现在能跑 WSL 2），从注册表检测到通过 `wsl.exe` 跑完同样的流程。
   - musl 完全静态链接留作以后的选项。
 
 ### 5. 生命周期

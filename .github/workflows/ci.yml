@@ -114,16 +114,21 @@ jobs:
           path: target/remote-host/duolo-linux.tar.gz
           if-no-files-found: error
 
-  # The same in a real WSL distro on Windows, through wsl.exe and the registry. GitHub's Windows runners only have
-  # WSL 1 (no nested virtualization); Duolo asks users for WSL 2, but everything tested here works the same on both.
+  # The same in a real WSL distro on Windows, through wsl.exe and the registry, once on WSL 2 and once on WSL 1.
   wsl:
     needs: linux-cli
+    strategy:
+      fail-fast: false
+      matrix:
+        wsl-version: [2, 1]
+    name: wsl (WSL ${{ matrix.wsl-version }})
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: Vampire/setup-wsl@v5
         with:
           distribution: Ubuntu-22.04
+          wsl-version: ${{ matrix.wsl-version }}
       - uses: actions/download-artifact@v4
         with:
           name: duolo-linux-cli
@@ -132,7 +137,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Detect, install and serve in WSL
         shell: pwsh
-        run: scripts/ci/remote-host-wsl.ps1 -Distro Ubuntu-22.04 -Archive target/remote-host/duolo-linux.tar.gz
+        run: scripts/ci/remote-host-wsl.ps1 -Archive target/remote-host/duolo-linux.tar.gz -WslVersion ${{ matrix.wsl-version }}
 
   # 手机端：核心库的测试（含三端共用的契约）和应用能编译。
   ios:

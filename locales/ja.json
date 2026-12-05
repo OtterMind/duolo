@@ -950,7 +950,7 @@
   "update.install": "アップデートして再起動",
   "update.installing": "アップデート中…",
   "update.confirmTitle": "Duolo をアップデートしますか？",
-  "update.confirmBody": "{count} 個のエージェントが実行中で、停止されます。再起動後にセッションを再開できます。",
+  "update.confirmBody": "{count} 個のエージェントが実行中です。再起動の間だけ止まり、その後すぐにセッションを再開します。",
   "update.failed": "アップデートをインストールできませんでした。しばらくしてからもう一度試すか、Web サイトから新しいバージョンをダウンロードしてください。",
   "update.autoCheck": "アップデートを自動で確認",
   "update.autoCheckHint": "数時間ごとにバックグラウンドで確認します。アップデートを選ぶまでインストールはされません。",
@@ -1751,5 +1751,10 @@
   "settings.keepAwakeHint": "エージェントの作業中や自動化の実行直前は自動スリープしません。蓋を閉じたり手動でスリープしたりすると止まり、スマートフォンではオフラインと表示されます。",
   "phone.loginTitle": "ログイン時に Duolo を起動しますか？",
   "phone.loginBody": "再起動後に Duolo がバックグラウンドで起動するので、Duolo を開かなくてもスマートフォンから接続できます。設定 → 一般 で変更できます。",
-  "phone.loginAction": "ログイン時に起動"
+  "phone.loginAction": "ログイン時に起動",
+  "update.readyTitle": "Duolo {version} の準備ができました",
+  "update.readyBody": "Duolo を再起動すると使えるようになります。",
+  "update.readyBodyWorking": "Duolo を再起動すると使えるようになります。{count} 個のエージェントが作業中です。再起動の間だけ止まり、その後すぐに再開します。",
+  "update.restartNow": "今すぐ再起動",
+  "update.later": "後で"
 }

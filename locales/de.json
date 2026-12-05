@@ -950,7 +950,7 @@
   "update.install": "Aktualisieren und neu starten",
   "update.installing": "Wird aktualisiert…",
   "update.confirmTitle": "Duolo aktualisieren?",
-  "update.confirmBody": "{count} Agents laufen noch und werden beendet. Nach dem Neustart kannst du ihre Sitzungen fortsetzen.",
+  "update.confirmBody": "{count} Agenten laufen noch. Sie halten für den Neustart kurz an und setzen ihre Sitzungen gleich danach fort.",
   "update.failed": "Das Update konnte nicht installiert werden. Versuche es später erneut oder lade die neue Version von der Website herunter.",
   "update.autoCheck": "Automatisch nach Updates suchen",
   "update.autoCheckHint": "Prüft alle paar Stunden im Hintergrund. Installiert wird erst, wenn du dich für das Update entscheidest.",
@@ -1751,5 +1751,10 @@
   "settings.keepAwakeHint": "Verhindert den automatischen Ruhezustand, solange Agenten arbeiten oder eine Automation bald läuft. Zuklappen oder manueller Ruhezustand pausiert trotzdem alles, und Handys sehen diesen Computer dann offline.",
   "phone.loginTitle": "Duolo beim Anmelden starten?",
   "phone.loginBody": "Dann startet Duolo nach einem Neustart im Hintergrund, und dein Handy erreicht diesen Computer, ohne dass du Duolo öffnest. Änderbar unter Einstellungen → Allgemein.",
-  "phone.loginAction": "Beim Anmelden starten"
+  "phone.loginAction": "Beim Anmelden starten",
+  "update.readyTitle": "Duolo {version} ist bereit",
+  "update.readyBody": "Starte Duolo neu, um sie zu verwenden.",
+  "update.readyBodyWorking": "Starte Duolo neu, um sie zu verwenden. {count} Agenten arbeiten: Sie halten für den Neustart kurz an und machen gleich danach weiter.",
+  "update.restartNow": "Jetzt neu starten",
+  "update.later": "Später"
 }

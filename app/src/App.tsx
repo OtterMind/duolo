@@ -76,6 +76,9 @@ export type View =
   /** 定时任务页面：`project` 只看这个项目的；`near` 是打开前在看的任务所在的项目（新建时默认用它）。 */
   | { kind: "automations"; project: string | null; near: string | null };
 
+/** The ready update is offered at most this often when the window is opened again and again. */
+const UPDATE_OFFER_EVERY_MS = 60 * 60 * 1000;
+
 export function App() {
   const t = useT();
   const [snap, setSnap] = useState<Snapshot | null>(null);
@@ -421,6 +424,40 @@ export function App() {
       run,
     });
   }, [flash, t]);
+  // A downloaded new version is offered when the window is opened (from the background, the Dock or the tray),
+  // never in the middle of work; "Later" waits for the next time. Not more than once an hour.
+  const appUpdateRef = useRef(appUpdate);
+  appUpdateRef.current = appUpdate;
+  const offeredAt = useRef(0);
+  const offerUpdate = useCallback(() => {
+    const update = appUpdateRef.current;
+    if (!update?.ready || Date.now() - offeredAt.current < UPDATE_OFFER_EVERY_MS) return;
+    offeredAt.current = Date.now();
+    const live = allTasks(snapRef.current)
+      .flatMap((task) => task.agents)
+      .filter((a) => isLive(a.status)).length;
+    setConfirm({
+      title: t("update.readyTitle", { version: update.version }),
+      body: live > 0 ? t("update.readyBodyWorking", { count: live }) : t("update.readyBody"),
+      action: t("update.restartNow"),
+      cancel: t("update.later"),
+      run: async () => {
+        setUpdating(true);
+        try {
+          // 成功时程序直接重启，不会回到这里。
+          await api.installUpdate();
+        } catch (err) {
+          console.error("update failed", err);
+          flash(t("update.failed"));
+        }
+        setUpdating(false);
+      },
+    });
+  }, [flash, t]);
+  useEffect(() => {
+    const unlisten = listen("window-shown", offerUpdate);
+    return () => void unlisten.then((f) => f());
+  }, [offerUpdate]);
   const setupOption = setup ? agentOptions(env).find((a) => a.id === setup.agent) : undefined;
 
   // 打开应用直接进入命令行：有任务就打开最近的那个，没有就新建一个。

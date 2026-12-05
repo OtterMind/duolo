@@ -950,7 +950,7 @@
   "update.install": "Mettre à jour et redémarrer",
   "update.installing": "Mise à jour…",
   "update.confirmTitle": "Mettre à jour Duolo ?",
-  "update.confirmBody": "{count} agents sont encore en cours d'exécution et seront arrêtés. Vous pourrez reprendre leurs sessions après le redémarrage.",
+  "update.confirmBody": "{count} agents sont encore en cours. Ils s'arrêtent le temps du redémarrage et reprennent leurs sessions juste après.",
   "update.failed": "Impossible d'installer la mise à jour. Réessayez plus tard ou téléchargez la nouvelle version depuis le site.",
   "update.autoCheck": "Rechercher les mises à jour automatiquement",
   "update.autoCheckHint": "Vérifie en arrière-plan toutes les quelques heures. Rien n'est installé tant que vous ne choisissez pas de mettre à jour.",
@@ -1751,5 +1751,10 @@
   "settings.keepAwakeHint": "Empêche la mise en veille automatique pendant que les agents travaillent ou juste avant une automatisation. Fermer le capot ou choisir Suspendre met tout en pause, et les téléphones voient alors cet ordinateur hors ligne.",
   "phone.loginTitle": "Démarrer Duolo à l'ouverture de session ?",
   "phone.loginBody": "Duolo démarrera alors en arrière-plan après un redémarrage, et votre téléphone joindra cet ordinateur sans que vous ouvriez Duolo. Modifiable dans Réglages → Général.",
-  "phone.loginAction": "Démarrer à l'ouverture"
+  "phone.loginAction": "Démarrer à l'ouverture",
+  "update.readyTitle": "Duolo {version} est prêt",
+  "update.readyBody": "Redémarrez Duolo pour l'utiliser.",
+  "update.readyBodyWorking": "Redémarrez Duolo pour l'utiliser. {count} agents travaillent : ils s'arrêtent le temps du redémarrage et reprennent juste après.",
+  "update.restartNow": "Redémarrer maintenant",
+  "update.later": "Plus tard"
 }

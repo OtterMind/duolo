@@ -1305,6 +1305,8 @@ pub struct AppUpdateView {
     pub version: String,
     /// 更新说明（`latest.json` 的 `notes`）。
     pub notes: Option<String>,
+    /// Downloaded already: restarting takes a moment.
+    pub ready: bool,
 }
 
 /// 任务改了哪些文件（任务页的"改动"面板），见 `duolo_git::Changes`。

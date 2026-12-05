@@ -509,6 +509,8 @@ export interface AppUpdate {
   version: string;
   /** 更新说明。 */
   notes: string | null;
+  /** Downloaded already: Duolo offers the restart when the window is opened. */
+  ready: boolean;
 }
 
 /** 一键安装、升级 Agent，或者登录它的账号。 */

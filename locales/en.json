@@ -950,7 +950,7 @@
   "update.install": "Update and restart",
   "update.installing": "Updating…",
   "update.confirmTitle": "Update Duolo?",
-  "update.confirmBody": "{count} agents are still running and will be stopped. You can resume their sessions after Duolo restarts.",
+  "update.confirmBody": "{count} agents are still running. They stop for the restart and pick up their sessions again right after.",
   "update.failed": "Couldn't install the update. Try again later, or download the new version from the website.",
   "update.autoCheck": "Check for updates automatically",
   "update.autoCheckHint": "Checks in the background every few hours. Nothing is installed until you choose to update.",
@@ -1751,5 +1751,10 @@
   "settings.keepAwakeHint": "Stops idle sleep while agents work or an automation is about to run. Closing the lid or choosing Sleep still pauses everything, and phones then see this computer offline.",
   "phone.loginTitle": "Start Duolo when you log in?",
   "phone.loginBody": "Duolo then starts in the background after a restart, so your phone can reach this computer without you opening Duolo. You can change this in Settings → General.",
-  "phone.loginAction": "Start at Login"
+  "phone.loginAction": "Start at Login",
+  "update.readyTitle": "Duolo {version} is ready",
+  "update.readyBody": "Restart Duolo to start using it.",
+  "update.readyBodyWorking": "Restart Duolo to start using it. {count} agents are working: they stop for the restart and pick up again right after.",
+  "update.restartNow": "Restart Now",
+  "update.later": "Later"
 }

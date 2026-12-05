@@ -24,6 +24,7 @@ pub mod ops;
 pub mod patrol;
 mod permissions;
 mod prompt;
+mod restart;
 mod review;
 mod setup;
 mod shells;

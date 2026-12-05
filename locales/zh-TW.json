@@ -950,7 +950,7 @@
   "update.install": "更新並重新啟動",
   "update.installing": "正在更新…",
   "update.confirmTitle": "要更新 Duolo 嗎？",
-  "update.confirmBody": "還有 {count} 個 Agent 在執行，更新會結束它們。重新啟動後可以繼續之前的工作階段。",
+  "update.confirmBody": "還有 {count} 個 Agent 在執行。重新啟動時會停一下，重新啟動後自動接回原來的工作階段。",
   "update.failed": "無法安裝更新。請稍後再試，或到官網下載新版本。",
   "update.autoCheck": "自動檢查更新",
   "update.autoCheckHint": "每隔幾小時在背景檢查一次。你按下更新後才會安裝。",
@@ -1751,5 +1751,10 @@
   "settings.keepAwakeHint": "有 Agent 在工作、或排程任務快到時，電腦不會自動睡眠。闔上筆電或手動睡眠時一切仍會暫停，手機上這台電腦顯示為離線。",
   "phone.loginTitle": "登入時自動啟動 Duolo？",
   "phone.loginBody": "這樣重新開機後 Duolo 會在背景啟動，不用開啟 Duolo，手機也能連上這台電腦。可以在 設定 → 一般 裡修改。",
-  "phone.loginAction": "登入時啟動"
+  "phone.loginAction": "登入時啟動",
+  "update.readyTitle": "Duolo {version} 已準備好",
+  "update.readyBody": "重新啟動 Duolo 後開始使用。",
+  "update.readyBodyWorking": "重新啟動 Duolo 後開始使用。現在有 {count} 個 Agent 在工作：重新啟動時會停一下，重新啟動後自動接著做。",
+  "update.restartNow": "立即重新啟動",
+  "update.later": "稍後"
 }

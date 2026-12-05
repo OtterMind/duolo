@@ -950,7 +950,7 @@
   "update.install": "Aggiorna e riavvia",
   "update.installing": "Aggiornamento…",
   "update.confirmTitle": "Aggiornare Duolo?",
-  "update.confirmBody": "Ci sono ancora {count} agenti in esecuzione che verranno arrestati. Potrai riprendere le loro sessioni dopo il riavvio.",
+  "update.confirmBody": "{count} agenti sono ancora in esecuzione. Si fermano per il riavvio e riprendono le loro sessioni subito dopo.",
   "update.failed": "Impossibile installare l'aggiornamento. Riprova più tardi o scarica la nuova versione dal sito.",
   "update.autoCheck": "Controlla gli aggiornamenti automaticamente",
   "update.autoCheckHint": "Controlla in background ogni qualche ora. Non viene installato nulla finché non scegli di aggiornare.",
@@ -1751,5 +1751,10 @@
   "settings.keepAwakeHint": "Evita lo stop automatico mentre gli agenti lavorano o sta per partire un'automazione. Chiudere il coperchio o scegliere Stop mette comunque tutto in pausa, e i telefoni vedono il computer offline.",
   "phone.loginTitle": "Avviare Duolo all'accesso?",
   "phone.loginBody": "Così dopo un riavvio Duolo parte in background e il telefono raggiunge questo computer senza aprire Duolo. Puoi cambiarlo in Impostazioni → Generali.",
-  "phone.loginAction": "Avvia all'accesso"
+  "phone.loginAction": "Avvia all'accesso",
+  "update.readyTitle": "Duolo {version} è pronto",
+  "update.readyBody": "Riavvia Duolo per iniziare a usarlo.",
+  "update.readyBodyWorking": "Riavvia Duolo per iniziare a usarlo. {count} agenti stanno lavorando: si fermano per il riavvio e riprendono subito dopo.",
+  "update.restartNow": "Riavvia ora",
+  "update.later": "Più tardi"
 }

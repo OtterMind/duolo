@@ -268,6 +268,14 @@ fn main() {
             quota_events::start(app.handle().clone());
             let handle = app.handle().clone();
             platform::init_notifications(move |task| alerts::open_task(&handle, task));
+            // Agents that were running when Duolo restarted to update pick up where they were.
+            let handle = app.handle().clone();
+            thread::spawn(move || {
+                let resumed = handle.state::<AppState>().engine().resume_after_restart();
+                if !resumed.is_empty() {
+                    eprintln!("resumed {} agents after the restart", resumed.len());
+                }
+            });
             spawn_snapshot_loop(app.handle().clone());
             spawn_automation_loop(app.handle().clone());
             spawn_plan_loop(app.handle().clone());
@@ -577,12 +585,14 @@ pub(crate) fn show_main_window(app: &AppHandle) {
     let _ = app.emit("window-shown", ());
 }
 
-/// Stops every agent and quits, once the user chose to (the quit dialog, or "Quit Duolo" in the tray).
+/// Stops every agent and quits, once the user chose to (the quit dialog, or "Quit Duolo" in the tray). A new
+/// version already downloaded is installed on the way out, so the next start is the new one.
 pub(crate) fn quit_now(app: &AppHandle) {
     let app = app.clone();
     // Waits for the agents' processes to go, off the UI thread.
     thread::spawn(move || {
         app.state::<AppState>().engine().shutdown();
+        updater::install_on_quit(&app);
         app.exit(0);
     });
 }

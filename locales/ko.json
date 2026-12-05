@@ -950,7 +950,7 @@
   "update.install": "업데이트 후 다시 시작",
   "update.installing": "업데이트 중…",
   "update.confirmTitle": "Duolo를 업데이트할까요?",
-  "update.confirmBody": "에이전트 {count}개가 아직 실행 중이며 중지됩니다. 다시 시작한 뒤 세션을 이어서 할 수 있습니다.",
+  "update.confirmBody": "에이전트 {count}개가 실행 중입니다. 재시작 동안 잠시 멈췄다가 바로 원래 세션을 이어갑니다.",
   "update.failed": "업데이트를 설치하지 못했습니다. 잠시 후 다시 시도하거나 웹사이트에서 새 버전을 내려받으세요.",
   "update.autoCheck": "업데이트 자동 확인",
   "update.autoCheckHint": "몇 시간마다 백그라운드에서 확인합니다. 업데이트를 선택하기 전에는 설치하지 않습니다.",
@@ -1751,5 +1751,10 @@
   "settings.keepAwakeHint": "에이전트가 작업 중이거나 자동화 실행이 임박하면 자동 잠자기를 막습니다. 덮개를 닫거나 직접 잠자기를 하면 모두 멈추고 휴대폰에는 오프라인으로 보입니다.",
   "phone.loginTitle": "로그인할 때 Duolo를 시작할까요?",
   "phone.loginBody": "재시동 후 Duolo가 백그라운드에서 시작되어, Duolo를 열지 않아도 휴대폰이 이 컴퓨터에 연결됩니다. 설정 → 일반에서 바꿀 수 있습니다.",
-  "phone.loginAction": "로그인 시 시작"
+  "phone.loginAction": "로그인 시 시작",
+  "update.readyTitle": "Duolo {version} 준비 완료",
+  "update.readyBody": "Duolo를 다시 시작하면 사용할 수 있습니다.",
+  "update.readyBodyWorking": "Duolo를 다시 시작하면 사용할 수 있습니다. 에이전트 {count}개가 작업 중이며, 재시작 동안 잠시 멈췄다가 바로 이어서 작업합니다.",
+  "update.restartNow": "지금 다시 시작",
+  "update.later": "나중에"
 }

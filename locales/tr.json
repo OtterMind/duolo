@@ -950,7 +950,7 @@
   "update.install": "Güncelle ve yeniden başlat",
   "update.installing": "Güncelleniyor…",
   "update.confirmTitle": "Duolo güncellensin mi?",
-  "update.confirmBody": "{count} ajan hâlâ çalışıyor ve durdurulacak. Duolo yeniden başladıktan sonra oturumlarına devam edebilirsiniz.",
+  "update.confirmBody": "{count} ajan hâlâ çalışıyor. Yeniden başlatma sırasında durur, hemen ardından oturumlarına devam eder.",
   "update.failed": "Güncelleme yüklenemedi. Daha sonra tekrar deneyin ya da yeni sürümü web sitesinden indirin.",
   "update.autoCheck": "Güncellemeleri otomatik denetle",
   "update.autoCheckHint": "Birkaç saatte bir arka planda denetler. Siz güncellemeyi seçmeden hiçbir şey yüklenmez.",
@@ -1751,5 +1751,10 @@
   "settings.keepAwakeHint": "Ajanlar çalışırken ya da bir otomasyon başlamak üzereyken otomatik uykuyu engeller. Kapağı kapatmak veya Uyku'yu seçmek yine her şeyi duraklatır ve telefonlar bu bilgisayarı çevrimdışı görür.",
   "phone.loginTitle": "Oturum açınca Duolo başlatılsın mı?",
   "phone.loginBody": "Böylece yeniden başlatmadan sonra Duolo arka planda başlar ve Duolo'yu açmadan telefonun bu bilgisayara ulaşır. Ayarlar → Genel'den değiştirebilirsin.",
-  "phone.loginAction": "Oturum açınca başlat"
+  "phone.loginAction": "Oturum açınca başlat",
+  "update.readyTitle": "Duolo {version} hazır",
+  "update.readyBody": "Kullanmaya başlamak için Duolo'yu yeniden başlat.",
+  "update.readyBodyWorking": "Kullanmaya başlamak için Duolo'yu yeniden başlat. {count} ajan çalışıyor: yeniden başlatma sırasında durur, hemen ardından devam eder.",
+  "update.restartNow": "Şimdi yeniden başlat",
+  "update.later": "Sonra"
 }

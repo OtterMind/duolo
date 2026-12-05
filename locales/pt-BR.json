@@ -950,7 +950,7 @@
   "update.install": "Atualizar e reiniciar",
   "update.installing": "Atualizando…",
   "update.confirmTitle": "Atualizar o Duolo?",
-  "update.confirmBody": "Ainda há {count} agentes em execução, e eles serão encerrados. Você pode retomar as sessões depois que o Duolo reiniciar.",
+  "update.confirmBody": "{count} agentes ainda estão rodando. Eles param durante o reinício e retomam suas sessões logo depois.",
   "update.failed": "Não foi possível instalar a atualização. Tente de novo mais tarde ou baixe a nova versão no site.",
   "update.autoCheck": "Verificar atualizações automaticamente",
   "update.autoCheckHint": "Verifica em segundo plano a cada poucas horas. Nada é instalado até você escolher atualizar.",
@@ -1751,5 +1751,10 @@
   "settings.keepAwakeHint": "Impede o repouso automático enquanto agentes trabalham ou uma automação está para rodar. Fechar a tampa ou escolher Repouso ainda pausa tudo, e os celulares veem este computador offline.",
   "phone.loginTitle": "Iniciar o Duolo ao entrar na sessão?",
   "phone.loginBody": "Assim o Duolo inicia em segundo plano após reiniciar, e seu celular alcança este computador sem você abrir o Duolo. Dá para mudar em Ajustes → Geral.",
-  "phone.loginAction": "Iniciar ao entrar"
+  "phone.loginAction": "Iniciar ao entrar",
+  "update.readyTitle": "O Duolo {version} está pronto",
+  "update.readyBody": "Reinicie o Duolo para começar a usar.",
+  "update.readyBodyWorking": "Reinicie o Duolo para começar a usar. {count} agentes estão trabalhando: eles param durante o reinício e continuam logo depois.",
+  "update.restartNow": "Reiniciar agora",
+  "update.later": "Mais tarde"
 }

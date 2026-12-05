@@ -950,7 +950,7 @@
   "update.install": "Perbarui dan mulai ulang",
   "update.installing": "Memperbarui…",
   "update.confirmTitle": "Perbarui Duolo?",
-  "update.confirmBody": "Masih ada {count} agen yang berjalan dan akan dihentikan. Anda bisa melanjutkan sesinya setelah Duolo dimulai ulang.",
+  "update.confirmBody": "{count} agen masih berjalan. Mereka berhenti sebentar saat dimulai ulang lalu langsung melanjutkan sesinya.",
   "update.failed": "Pembaruan tidak dapat dipasang. Coba lagi nanti, atau unduh versi baru dari situs web.",
   "update.autoCheck": "Periksa pembaruan secara otomatis",
   "update.autoCheckHint": "Memeriksa di latar belakang setiap beberapa jam. Tidak ada yang dipasang sampai Anda memilih untuk memperbarui.",
@@ -1751,5 +1751,10 @@
   "settings.keepAwakeHint": "Mencegah tidur otomatis saat agen bekerja atau otomatisasi akan berjalan. Menutup laptop atau memilih Tidur tetap menjeda semuanya, dan ponsel akan melihat komputer ini offline.",
   "phone.loginTitle": "Mulai Duolo saat masuk?",
   "phone.loginBody": "Duolo akan mulai di latar belakang setelah dinyalakan ulang, sehingga ponsel bisa menjangkau komputer ini tanpa membuka Duolo. Bisa diubah di Pengaturan → Umum.",
-  "phone.loginAction": "Mulai saat masuk"
+  "phone.loginAction": "Mulai saat masuk",
+  "update.readyTitle": "Duolo {version} siap",
+  "update.readyBody": "Mulai ulang Duolo untuk mulai menggunakannya.",
+  "update.readyBodyWorking": "Mulai ulang Duolo untuk mulai menggunakannya. {count} agen sedang bekerja: mereka berhenti sebentar saat dimulai ulang lalu langsung melanjutkan.",
+  "update.restartNow": "Mulai ulang sekarang",
+  "update.later": "Nanti"
 }

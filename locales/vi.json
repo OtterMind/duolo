@@ -950,7 +950,7 @@
   "update.install": "Cập nhật và khởi động lại",
   "update.installing": "Đang cập nhật…",
   "update.confirmTitle": "Cập nhật Duolo?",
-  "update.confirmBody": "Vẫn còn {count} agent đang chạy và sẽ bị dừng. Bạn có thể tiếp tục các phiên sau khi Duolo khởi động lại.",
+  "update.confirmBody": "Còn {count} agent đang chạy. Chúng sẽ dừng trong lúc khởi động lại rồi tiếp tục phiên cũ ngay sau đó.",
   "update.failed": "Không cài được bản cập nhật. Hãy thử lại sau hoặc tải phiên bản mới từ trang web.",
   "update.autoCheck": "Tự động kiểm tra cập nhật",
   "update.autoCheckHint": "Kiểm tra ngầm vài giờ một lần. Chỉ cài đặt khi bạn chọn cập nhật.",
@@ -1751,5 +1751,10 @@
   "settings.keepAwakeHint": "Ngăn máy tự ngủ khi agent đang làm việc hoặc sắp tới giờ tác vụ tự động. Gập máy hoặc chọn Ngủ vẫn tạm dừng mọi thứ, và điện thoại sẽ thấy máy tính này ngoại tuyến.",
   "phone.loginTitle": "Khởi động Duolo khi đăng nhập?",
   "phone.loginBody": "Khi đó Duolo sẽ khởi động chạy nền sau khi bật lại máy, điện thoại kết nối được mà không cần mở Duolo. Có thể đổi trong Cài đặt → Chung.",
-  "phone.loginAction": "Khởi động khi đăng nhập"
+  "phone.loginAction": "Khởi động khi đăng nhập",
+  "update.readyTitle": "Duolo {version} đã sẵn sàng",
+  "update.readyBody": "Khởi động lại Duolo để bắt đầu dùng.",
+  "update.readyBodyWorking": "Khởi động lại Duolo để bắt đầu dùng. {count} agent đang làm việc: chúng sẽ dừng trong lúc khởi động lại rồi tiếp tục ngay sau đó.",
+  "update.restartNow": "Khởi động lại ngay",
+  "update.later": "Để sau"
 }

@@ -3,10 +3,16 @@
   "bundle": {
     "targets": [
       "deb",
+      "rpm",
       "appimage"
     ],
     "linux": {
       "deb": {
+        "depends": [
+          "git"
+        ]
+      },
+      "rpm": {
         "depends": [
           "git"
         ]

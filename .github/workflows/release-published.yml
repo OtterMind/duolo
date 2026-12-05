@@ -1,0 +1,119 @@
+name: Release published
+
+# Runs when a desktop release (a v* tag) leaves draft. It makes the one-line installs point at it:
+# - attaches install.sh / install.ps1 from the tag, so releases/latest/download/install.sh works without duolo.io;
+# - puts the install commands at the top of the release notes;
+# - asks the Homebrew tap to pick it up now (it also checks every two hours on its own);
+# - submits the new version to winget.
+# The Homebrew and winget steps need tokens (docs/install-channels.md) and are skipped without them.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag, e.g. v0.2.16
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-published-${{ github.event.release.tag_name || inputs.tag }}
+  cancel-in-progress: false
+
+env:
+  TAG: ${{ github.event.release.tag_name || inputs.tag }}
+
+jobs:
+  installers:
+    if: startsWith(github.event.release.tag_name || inputs.tag, 'v') && !github.event.release.prerelease
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - name: Attach the install scripts
+        run: |
+          for f in install.sh install.ps1; do
+            cp "server/site/$f" "$RUNNER_TEMP/$f"
+            (cd "$RUNNER_TEMP" && sha256sum "$f" > "$f.sha256")
+            gh release upload "$TAG" "$RUNNER_TEMP/$f" "$RUNNER_TEMP/$f.sha256" --clobber
+          done
+      - name: Put the install commands in the release notes
+        run: |
+          gh release view "$TAG" --json body --jq .body > notes.md
+          if grep -q '<!-- install -->' notes.md; then exit 0; fi
+          version=${TAG#v}
+          {
+            echo '<!-- install -->'
+            echo '## Install'
+            echo
+            echo 'macOS and Linux:'
+            echo
+            echo '```sh'
+            echo 'curl -fsSL https://duolo.io/install.sh | sh'
+            echo '```'
+            echo
+            echo 'Homebrew:'
+            echo
+            echo '```sh'
+            echo 'brew install --cask ottermind/duolo/duolo'
+            echo '```'
+            echo
+            echo 'Windows (PowerShell):'
+            echo
+            echo '```powershell'
+            echo 'irm https://duolo.io/install.ps1 | iex'
+            echo '```'
+            echo
+            echo "This version exactly: \`curl -fsSL https://duolo.io/install.sh | sh -s -- --version $version\`."
+            echo "If duolo.io is unreachable, the same scripts are attached below, e.g. \`curl -fsSL https://github.com/$GH_REPO/releases/download/$TAG/install.sh | sh\`."
+            echo 'Or download a package below. Already installed? Duolo updates itself.'
+            echo
+            cat notes.md
+          } > new-notes.md
+          gh release edit "$TAG" --notes-file new-notes.md
+
+  homebrew:
+    if: startsWith(github.event.release.tag_name || inputs.tag, 'v') && !github.event.release.prerelease
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ask the tap to update its cask
+        env:
+          GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::notice::No HOMEBREW_TAP_TOKEN: the tap picks up $TAG on its own within two hours"
+            exit 0
+          fi
+          gh workflow run bump.yml -R OtterMind/homebrew-duolo
+
+  winget:
+    if: startsWith(github.event.release.tag_name || inputs.tag, 'v') && !github.event.release.prerelease
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check for the token
+        id: token
+        env:
+          WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
+        run: |
+          if [ -z "$WINGET_TOKEN" ]; then
+            echo "::notice::No WINGET_TOKEN: submit $TAG to winget by hand (docs/install-channels.md)"
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          fi
+      # Opens a pull request at microsoft/winget-pkgs from the fork under WINGET_FORK_USER.
+      - uses: vedantmgoyal9/winget-releaser@v2
+        if: steps.token.outputs.ok == 'true'
+        with:
+          identifier: OtterMind.Duolo
+          release-tag: ${{ env.TAG }}
+          installers-regex: '_x64-setup\.exe$'
+          token: ${{ secrets.WINGET_TOKEN }}
+          fork-user: ${{ vars.WINGET_FORK_USER }}

@@ -192,10 +192,19 @@ jobs:
           overwrite: true
 
   # Linux 版：AppImage（自动更新用它，各发行版都能跑）和 deb。在较老的 Ubuntu 上打，glibc 版本低，新系统也能用。
+  # x86_64 and ARM (aarch64) builds; also an rpm for Fedora / RHEL / openSUSE.
   linux:
     needs: draft
     if: ${{ !cancelled() && needs.draft.result != 'failure' && (github.event_name == 'push' || inputs.linux) }}
-    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-22.04
+          - arch: aarch64
+            runner: ubuntu-22.04-arm
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
       - name: 系统库
@@ -230,13 +239,14 @@ jobs:
           else
             echo "::warning::没有 TAURI_SIGNING_PRIVATE_KEY，这次不打自动更新的包"
           fi
-          pnpm tauri build --bundles appimage,deb --config "$config"
+          pnpm tauri build --bundles appimage,deb,rpm --config "$config"
       - uses: actions/upload-artifact@v4
         with:
-          name: duolo-linux
+          name: duolo-linux-${{ matrix.arch }}
           path: |
             target/release/bundle/appimage/*.AppImage
             target/release/bundle/deb/*.deb
+            target/release/bundle/rpm/*.rpm
           if-no-files-found: error
       - name: 放进草稿 Release
         if: startsWith(github.ref, 'refs/tags/v')
@@ -245,18 +255,18 @@ jobs:
         run: |
           tag="${GITHUB_REF#refs/tags/}"
           # A <file>.sha256 next to each download, read by the install scripts (server/site/install.sh).
-          for f in target/release/bundle/appimage/*.AppImage target/release/bundle/deb/*.deb; do
+          for f in target/release/bundle/appimage/*.AppImage target/release/bundle/deb/*.deb target/release/bundle/rpm/*.rpm; do
             (cd "$(dirname "$f")" && sha256sum "$(basename "$f")" > "$(basename "$f").sha256")
           done
           gh release upload "$tag" target/release/bundle/appimage/*.AppImage target/release/bundle/deb/*.deb \
-            target/release/bundle/appimage/*.AppImage.sha256 target/release/bundle/deb/*.deb.sha256 --clobber
+            target/release/bundle/rpm/*.rpm target/release/bundle/*/*.sha256 --clobber
           for sig in target/release/bundle/appimage/*.AppImage.sig; do
             if [ -f "$sig" ]; then gh release upload "$tag" "$sig" --clobber; fi
           done
       - uses: actions/upload-artifact@v4
         if: startsWith(github.ref, 'refs/tags/v')
         with:
-          name: updater-linux
+          name: updater-linux-${{ matrix.arch }}
           path: target/release/bundle/appimage/*.AppImage.sig
           if-no-files-found: ignore
 
@@ -286,8 +296,12 @@ jobs:
           for sig in updater/*/Duolo.app.tar.gz.sig; do
             if [ -f "$sig" ]; then add darwin-aarch64 "$sig"; add darwin-x86_64 "$sig"; fi
           done
-          for sig in updater/*/*.AppImage.sig; do
+          # Tauri names the AppImages Duolo_<version>_amd64 / _aarch64.
+          for sig in updater/*/*_amd64.AppImage.sig; do
             if [ -f "$sig" ]; then add linux-x86_64 "$sig"; fi
+          done
+          for sig in updater/*/*_aarch64.AppImage.sig; do
+            if [ -f "$sig" ]; then add linux-aarch64 "$sig"; fi
           done
           jq -n --arg version "${tag#v}" --arg notes "https://github.com/${GITHUB_REPOSITORY}/releases/tag/$tag" \
             --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --argjson platforms "$platforms" \

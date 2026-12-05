@@ -4,7 +4,7 @@
 #   curl -fsSL https://duolo.io/install.sh | sh -s -- --version 0.2.15
 #   curl -fsSL https://duolo.io/install.sh | sh -s -- --uninstall
 #
-# Downloads the desktop app from GitHub Releases (a universal Duolo.app on macOS, the x86_64 AppImage on Linux),
+# Downloads the desktop app from GitHub Releases (a universal Duolo.app on macOS, the AppImage on x86_64 / ARM Linux),
 # checks its SHA-256, installs it, and sets up the `duolo` command (the same ~/.duolo/bin/duolo the app writes
 # itself, see install_cli in crates/duolo-app/src/platform.rs). The app then updates itself; running this script
 # again also updates it to the latest version.
@@ -561,6 +561,10 @@ expected_sha256() {
 download() {
   url=$BASE/download/v$version/$1
   if ! fetch "$url" "$tmp/$1" progress; then
+    # Releases before 0.2.16 have no ARM build: the release exists (it has an update manifest) but not this file.
+    if [ -n "${missing_arch:-}" ] && fetch "$BASE/download/v$version/latest.json" "$tmp/release.json" 2>/dev/null; then
+      die "install.errArch" system "$missing_arch" url "https://github.com/$REPO#install"
+    fi
     # A pinned version without this file is most likely a mistyped version.
     [ -z "$pinned" ] || die "install.errVersion" version "$version" url "https://github.com/$REPO/releases"
     die "install.errDownload" url "$url"
@@ -628,8 +632,13 @@ install_mac() {
 }
 
 install_linux() {
+  # Tauri names the AppImages Duolo_<version>_amd64 / _aarch64.
   case $(uname -m) in
-    x86_64 | amd64) ;;
+    x86_64 | amd64) arch=amd64 ;;
+    aarch64 | arm64)
+      arch=aarch64
+      missing_arch="Linux $(uname -m), Duolo $version"
+      ;;
     *) die "install.errArch" system "Linux $(uname -m)" url "https://github.com/$REPO#install" ;;
   esac
   data=${XDG_DATA_HOME:-$HOME/.local/share}
@@ -638,10 +647,10 @@ install_linux() {
   # No version in the name: updates replace the file in place, so the menu entry and `duolo` keep working.
   app=$dir/Duolo.AppImage
   say "install.downloading" version "$version"
-  download "Duolo_${version}_amd64.AppImage"
-  chmod +x "$tmp/Duolo_${version}_amd64.AppImage"
+  download "Duolo_${version}_$arch.AppImage"
+  chmod +x "$tmp/Duolo_${version}_$arch.AppImage"
   # Rename within the same folder: a running Duolo keeps using the old file.
-  mv "$tmp/Duolo_${version}_amd64.AppImage" "$dir/.Duolo.AppImage.new"
+  mv "$tmp/Duolo_${version}_$arch.AppImage" "$dir/.Duolo.AppImage.new"
   mv "$dir/.Duolo.AppImage.new" "$app"
   say "install.installed" version "$version" path "$app"
   desktop_entry

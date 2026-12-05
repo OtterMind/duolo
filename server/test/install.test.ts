@@ -13,6 +13,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 const script = fileURLToPath(new URL("../site/install.sh", import.meta.url));
 const mac = process.platform === "darwin";
 const VERSION = "9.9.9";
+// Tauri's names for the Linux AppImage architectures.
+const APPIMAGE_ARCH = process.arch === "arm64" ? "aarch64" : "amd64";
 // Prints its arguments, like the app does when the `duolo` command runs it with `__cli`.
 const FAKE_APP = "#!/bin/sh\nprintf '%s|' \"$@\"\n";
 
@@ -52,7 +54,7 @@ function publishApp(checksum = true) {
       expect(spawnSync("tar", ["-czf", path, "-C", stage, "Duolo.app"]).status).toBe(0);
     }, checksum);
   }
-  return publish(`Duolo_${VERSION}_amd64.AppImage`, (path) => writeFileSync(path, FAKE_APP), checksum);
+  return publish(`Duolo_${VERSION}_${APPIMAGE_ARCH}.AppImage`, (path) => writeFileSync(path, FAKE_APP), checksum);
 }
 
 function run(...args: string[]) {
@@ -85,7 +87,7 @@ beforeEach(() => {
 
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
-describe.skipIf(!["darwin", "linux"].includes(process.platform) || (!mac && process.arch !== "x64"))("install.sh", () => {
+describe.skipIf(!["darwin", "linux"].includes(process.platform) || (!mac && !["x64", "arm64"].includes(process.arch)))("install.sh", () => {
   it("installs the latest version and a duolo command that runs the app", () => {
     publishApp();
     const first = run("--dir", appDir());
@@ -149,6 +151,15 @@ describe.skipIf(!["darwin", "linux"].includes(process.platform) || (!mac && proc
     expect(existsSync(shim())).toBe(false);
     expect(readFileSync(join(home, ".zshrc"), "utf8")).not.toContain("duolo");
     expect(existsSync(join(home, ".duolo/settings.json"))).toBe(true);
+  });
+
+  it.skipIf(mac || process.arch !== "arm64")("says when a release has no ARM build", () => {
+    // A release with only the x86_64 AppImage, like those before 0.2.16.
+    publish(`Duolo_${VERSION}_amd64.AppImage`, (path) => writeFileSync(path, FAKE_APP));
+    write(join(release, "download", `v${VERSION}`, "latest.json"), `{"version": "${VERSION}"}\n`);
+    const result = run("--dir", appDir());
+    expect(result.status).toBe(1);
+    expect(result.out).toContain("There is no Duolo build for Linux");
   });
 
   it("speaks the language picked in Duolo and rejects unknown options", () => {

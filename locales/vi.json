@@ -1603,10 +1603,6 @@
   "home.patrolTold": "Tìm thấy {n} việc và đã báo Duolo Bot",
   "home.patrolNothingNew": "Không có gì đáng xử lý",
   "settings.bot": "Duolo Bot",
-  "settings.botApprove": "Hỏi tôi trước các hành động \"{risk}\"",
-  "settings.botRisk.reversible": "Những việc lấy lại được, như dọn kết quả build (lần build sau sẽ tạo lại)",
-  "settings.botRisk.hard": "Những việc khó hoàn tác, như lưu trữ tác vụ",
-  "settings.botRisk.external": "Những việc ra khỏi máy này, như merge, push hoặc cài plugin",
   "settings.botPatrol": "Kiểm tra hằng ngày: {patrol}",
   "error.pluginSourceInvalid": "{location} không phải là plugin Duolo có thể cài: {detail}",
   "error.pluginFetchFailed": "Không tải được {location}: {detail}. Hãy kiểm tra địa chỉ và kết nối mạng.",
@@ -1683,5 +1679,16 @@
   "plugin.entryNoRepo": "Không có git remote tên origin. Chỉ định kho bằng --repo <URL>.",
   "plugin.entryUncommitted": "Có thay đổi chưa commit; mục này trỏ tới commit gần nhất.",
   "plugin.entryNotPushed": "Commit này chưa được đẩy lên. Hãy đẩy lên trước, nếu không danh mục không cài được.",
-  "plugin.devLogsHint": "{dir} đã được tải ở chế độ phát triển với tên {id}. Sửa đổi sẽ tải lại nó. Xem nhật ký bằng duolo plugin logs {id}."
+  "plugin.devLogsHint": "{dir} đã được tải ở chế độ phát triển với tên {id}. Sửa đổi sẽ tải lại nó. Xem nhật ký bằng duolo plugin logs {id}.",
+  "bot.planStarted": "Kế hoạch {plan} đã tự bắt đầu (không cần duyệt):\n{tasks}",
+  "cli.planStarted": "Kế hoạch {plan} bắt đầu ngay; không cần duyệt. Bạn sẽ được báo những nhiệm vụ nào đã tạo. Hãy nói với người dùng trong một dòng bạn đã giao việc gì, cho ai, và họ có thể dừng lại.",
+  "cli.planActionsWaiting": "Các hành động cần duyệt nằm trong kế hoạch {plan}, đang chờ người dùng.",
+  "plan.auto": "Tự bắt đầu",
+  "settings.botAutonomy": "Duolo Bot tự làm đến đâu",
+  "settings.autonomy.ask": "Luôn hỏi",
+  "settings.autonomy.askHint": "Mọi kế hoạch và mọi thay đổi đều chờ bạn duyệt.",
+  "settings.autonomy.auto": "Tự chủ",
+  "settings.autonomy.autoHint": "Tự giao việc, dọn dẹp và lưu trữ. Kế hoạch lớn (từ 3 nhiệm vụ mới hoặc nhiều dự án) và những việc ra khỏi máy này sẽ chờ bạn.",
+  "settings.autonomy.open": "Giao hết",
+  "settings.autonomy.openHint": "Làm ngay mọi thứ, trừ những việc ra khỏi máy này: hợp nhất, đẩy mã, pull request, cài plugin."
 }

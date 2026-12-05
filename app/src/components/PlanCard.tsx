@@ -62,7 +62,9 @@ export function PlanCard({ plan, tasks, onOpenTask, onRevise, onSay, onError }: 
       ? "plan.statusDiscarded"
       : progress.finished
         ? "plan.statusDone"
-        : "plan.statusApproved";
+        : plan.auto
+          ? "plan.auto"
+          : "plan.statusApproved";
   return (
     <div className={`plan-card is-${plan.status} ${progress.finished ? "is-finished" : ""}`} id={`plan-${plan.id}`}>
       <div className="plan-head">

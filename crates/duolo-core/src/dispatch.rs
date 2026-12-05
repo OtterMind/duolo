@@ -1,8 +1,9 @@
-//! 调度：一个全局的调度 Agent（bot）把你的需求拆成几个互不依赖的任务，你批准后派出去，之后问它进度、
-//! 让它接着在某个任务上做、归档做完的。bot 本身也是一个任务，放在专门的文件夹里，见 `duolo_engine::dispatch`。
+//! Dispatch: one global coordinating agent (the bot) splits your requests into tasks and dispatches them, then follows up, continues
+//! work on a task and archives finished ones. The bot is itself a task, in its own folder; see `duolo_engine::dispatch`.
 //!
-//! A split is first recorded as a [`Plan`] that waits for approval. Besides tasks and automations a plan can hold generic actions ([`PlanAction`]),
-//! interpreted by the list in `duolo_engine::actions`; the risk level ([`Risk`]) decides whether they need approval, see docs/dispatch-bot.md.
+//! A split is recorded as a [`Plan`]. How much the bot may do without you is the [`Autonomy`] setting: by default a plan starts
+//! right away unless it is big or holds actions whose risk level ([`Risk`]) needs approval. Besides tasks and automations a plan
+//! can hold generic actions ([`PlanAction`]), interpreted by the list in `duolo_engine::actions`; see docs/dispatch-bot.md.
 
 use serde::{Deserialize, Serialize};
 
@@ -29,6 +30,12 @@ pub struct Plan {
     /// Actions the bot ran directly because the settings didn't require approval: recorded as an approved plan so the chat shows what was done.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub direct: bool,
+    /// Started without approval because the [`Autonomy`] setting allowed it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub auto: bool,
+    /// Approved but not carried out yet: the desktop app starts it (agents belong to its process), then clears this.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub starting: bool,
     /// 几个任务之间先定好的接口（跨仓库、前后端），各自照着做。
     #[serde(default)]
     pub agreement: Option<String>,
@@ -157,17 +164,54 @@ pub enum Risk {
 impl Risk {
     pub const ALL: [Risk; 4] = [Risk::Read, Risk::Reversible, Risk::Hard, Risk::External];
 
-    /// Whether it needs approval when never set: everything that changes something does.
-    pub fn approve_by_default(self) -> bool {
-        !matches!(self, Risk::Read)
-    }
-
     pub fn name(self) -> &'static str {
         match self {
             Risk::Read => "read",
             Risk::Reversible => "reversible",
             Risk::Hard => "hard",
             Risk::External => "external",
+        }
+    }
+}
+
+/// How much the bot may do on its own. One setting instead of a switch per risk level; see docs/mobile-bot.md.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Autonomy {
+    /// Every plan and every action that changes something waits for approval.
+    Ask,
+    /// Plans start right away unless they are big; actions that leave this computer wait.
+    #[default]
+    Auto,
+    /// Everything starts right away except actions that leave this computer.
+    Open,
+}
+
+impl Autonomy {
+    pub const ALL: [Autonomy; 3] = [Autonomy::Ask, Autonomy::Auto, Autonomy::Open];
+
+    /// Whether an action of this risk waits for approval at this level, unless changed per risk.
+    pub fn asks(self, risk: Risk) -> bool {
+        match self {
+            Autonomy::Ask => risk != Risk::Read,
+            Autonomy::Auto | Autonomy::Open => risk == Risk::External,
+        }
+    }
+
+    /// Whether a plan's tasks and automations wait for approval; `big` as `duolo_engine::dispatch` measures it.
+    pub fn asks_for_plan(self, big: bool) -> bool {
+        match self {
+            Autonomy::Ask => true,
+            Autonomy::Auto => big,
+            Autonomy::Open => false,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Autonomy::Ask => "ask",
+            Autonomy::Auto => "auto",
+            Autonomy::Open => "open",
         }
     }
 }

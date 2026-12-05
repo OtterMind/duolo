@@ -1603,10 +1603,6 @@
   "home.patrolTold": "發現 {n} 件，已告訴 Duolo Bot",
   "home.patrolNothingNew": "沒有值得處理的",
   "settings.bot": "Duolo Bot",
-  "settings.botApprove": "「{risk}」的事先問我",
-  "settings.botRisk.reversible": "能復原的事，例如清理建置產物（下次建置就回來了）",
-  "settings.botRisk.hard": "難復原的事，例如封存任務",
-  "settings.botRisk.external": "離開這台電腦的事，例如合併、推送、安裝外掛",
   "settings.botPatrol": "每日巡檢：{patrol}",
   "error.pluginSourceInvalid": "{location} 不是 Duolo 能安裝的外掛：{detail}",
   "error.pluginFetchFailed": "無法下載 {location}：{detail}。請檢查網址和網路連線。",
@@ -1683,5 +1679,16 @@
   "plugin.entryNoRepo": "沒有名為 origin 的 git 遠端。請用 --repo <網址> 指定儲存庫。",
   "plugin.entryUncommitted": "有未提交的變更，條目指向的是最後一次提交。",
   "plugin.entryNotPushed": "這個提交還沒推送。請先推送，否則外掛目錄裝不了它。",
-  "plugin.devLogsHint": "{dir} 已用開發模式載入為 {id}，修改後會自動重新載入。用 duolo plugin logs {id} 查看它的記錄。"
+  "plugin.devLogsHint": "{dir} 已用開發模式載入為 {id}，修改後會自動重新載入。用 duolo plugin logs {id} 查看它的記錄。",
+  "bot.planStarted": "方案 {plan} 已直接開工（不需要核准）：\n{tasks}",
+  "cli.planStarted": "方案 {plan} 現在就開工，不需要核准。建好任務後會告訴你編號。用一句話告訴使用者你派了什麼、給了誰，以及隨時可以停。",
+  "cli.planActionsWaiting": "需要核准的動作放在方案 {plan} 裡，等使用者確認。",
+  "plan.auto": "自動開工",
+  "settings.botAutonomy": "Duolo Bot 能自己做多少",
+  "settings.autonomy.ask": "每次都問",
+  "settings.autonomy.askHint": "每份方案、每個改動都等你核准。",
+  "settings.autonomy.auto": "自主",
+  "settings.autonomy.autoHint": "派工、清理、封存都自己做。大方案（3 個以上新任務或跨多個專案）和對外的事等你確認。",
+  "settings.autonomy.open": "放開",
+  "settings.autonomy.openHint": "除了對外的事（合併、推送、開 PR、安裝外掛），其他都直接做。"
 }

@@ -1603,10 +1603,6 @@
   "home.patrolTold": "Menemukan {n} hal dan memberi tahu Duolo Bot",
   "home.patrolNothingNew": "Tidak ada yang layak ditangani",
   "settings.bot": "Duolo Bot",
-  "settings.botApprove": "Tanya saya sebelum aksi \"{risk}\"",
-  "settings.botRisk.reversible": "Hal yang bisa kembali, seperti membersihkan hasil build (build berikutnya memulihkannya)",
-  "settings.botRisk.hard": "Hal yang sulit dibatalkan, seperti mengarsipkan tugas",
-  "settings.botRisk.external": "Hal yang keluar dari komputer ini, seperti merge, push, atau memasang plugin",
   "settings.botPatrol": "Pemeriksaan harian: {patrol}",
   "error.pluginSourceInvalid": "{location} bukan plugin yang bisa dipasang Duolo: {detail}",
   "error.pluginFetchFailed": "Tidak bisa mengunduh {location}: {detail}. Periksa alamat dan koneksi jaringan Anda.",
@@ -1683,5 +1679,16 @@
   "plugin.entryNoRepo": "Tidak ada remote git bernama origin. Tentukan repositori dengan --repo <URL>.",
   "plugin.entryUncommitted": "Ada perubahan yang belum di-commit; entri menunjuk ke commit terakhir.",
   "plugin.entryNotPushed": "Commit ini belum di-push. Push dulu, kalau tidak katalog tidak bisa memasangnya.",
-  "plugin.devLogsHint": "{dir} dimuat dalam mode pengembangan sebagai {id}. Perubahan memuat ulang. Lihat log-nya dengan duolo plugin logs {id}."
+  "plugin.devLogsHint": "{dir} dimuat dalam mode pengembangan sebagai {id}. Perubahan memuat ulang. Lihat log-nya dengan duolo plugin logs {id}.",
+  "bot.planStarted": "Rencana {plan} dimulai sendiri (tidak perlu persetujuan):\n{tasks}",
+  "cli.planStarted": "Rencana {plan} dimulai sekarang; tidak perlu persetujuan. Kamu akan diberi tahu tugas mana yang dibuat. Beri tahu pengguna dalam satu baris apa yang kamu serahkan, kepada siapa, dan bahwa mereka bisa menghentikannya.",
+  "cli.planActionsWaiting": "Tindakan yang perlu persetujuan ada di rencana {plan}, menunggu pengguna.",
+  "plan.auto": "Dimulai sendiri",
+  "settings.botAutonomy": "Seberapa banyak Duolo Bot bekerja sendiri",
+  "settings.autonomy.ask": "Selalu tanya",
+  "settings.autonomy.askHint": "Setiap rencana dan setiap perubahan menunggu persetujuanmu.",
+  "settings.autonomy.auto": "Mandiri",
+  "settings.autonomy.autoHint": "Membagi pekerjaan, membersihkan, dan mengarsipkan sendiri. Rencana besar (3 tugas baru atau lebih, atau beberapa proyek) dan yang keluar dari komputer ini menunggumu.",
+  "settings.autonomy.open": "Lepas tangan",
+  "settings.autonomy.openHint": "Langsung mengerjakan semuanya kecuali yang keluar dari komputer ini: menggabungkan, mendorong, pull request, memasang plugin."
 }

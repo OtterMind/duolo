@@ -1603,10 +1603,6 @@
   "home.patrolTold": "{n}개를 찾아 Duolo Bot에 알렸습니다",
   "home.patrolNothingNew": "처리할 만한 것이 없습니다",
   "settings.bot": "Duolo Bot",
-  "settings.botApprove": "\"{risk}\" 동작 전에 묻기",
-  "settings.botRisk.reversible": "되돌릴 수 있는 일, 예: 빌드 산출물 정리(다음 빌드에서 복원)",
-  "settings.botRisk.hard": "되돌리기 어려운 일, 예: 작업 보관",
-  "settings.botRisk.external": "이 컴퓨터 밖으로 나가는 일, 예: 병합, 푸시, 플러그인 설치",
   "settings.botPatrol": "일일 점검: {patrol}",
   "error.pluginSourceInvalid": "{location}은(는) Duolo가 설치할 수 있는 플러그인이 아닙니다: {detail}",
   "error.pluginFetchFailed": "{location}을(를) 다운로드하지 못했습니다: {detail}. 주소와 네트워크 연결을 확인하세요.",
@@ -1683,5 +1679,16 @@
   "plugin.entryNoRepo": "origin이라는 git 원격이 없습니다. --repo <URL>로 저장소를 지정하세요.",
   "plugin.entryUncommitted": "커밋하지 않은 변경이 있습니다. 항목은 마지막 커밋을 가리킵니다.",
   "plugin.entryNotPushed": "이 커밋은 아직 푸시되지 않았습니다. 먼저 푸시해야 카탈로그에서 설치할 수 있습니다.",
-  "plugin.devLogsHint": "{dir}을(를) 개발 모드에서 {id}(으)로 불러왔습니다. 수정하면 다시 불러옵니다. 로그는 duolo plugin logs {id}로 확인하세요."
+  "plugin.devLogsHint": "{dir}을(를) 개발 모드에서 {id}(으)로 불러왔습니다. 수정하면 다시 불러옵니다. 로그는 duolo plugin logs {id}로 확인하세요.",
+  "bot.planStarted": "플랜 {plan}을(를) 승인 없이 시작했습니다:\n{tasks}",
+  "cli.planStarted": "플랜 {plan}은(는) 승인이 필요 없어 지금 시작합니다. 만들어진 작업 번호는 나중에 알려 드립니다. 무엇을 누구에게 맡겼는지, 언제든 멈출 수 있다는 것을 사용자에게 한 줄로 알려 주세요.",
+  "cli.planActionsWaiting": "승인이 필요한 동작은 플랜 {plan}에 담아 사용자의 확인을 기다립니다.",
+  "plan.auto": "자동 시작",
+  "settings.botAutonomy": "Duolo Bot이 스스로 하는 범위",
+  "settings.autonomy.ask": "매번 묻기",
+  "settings.autonomy.askHint": "모든 플랜과 변경이 승인을 기다립니다.",
+  "settings.autonomy.auto": "알아서",
+  "settings.autonomy.autoHint": "작업 배분, 정리, 보관은 스스로 합니다. 큰 플랜(새 작업 3개 이상 또는 여러 프로젝트)과 이 컴퓨터 밖으로 나가는 일은 확인을 기다립니다.",
+  "settings.autonomy.open": "모두 맡기기",
+  "settings.autonomy.openHint": "이 컴퓨터 밖으로 나가는 일(병합, 푸시, 풀 리퀘스트, 플러그인 설치) 외에는 바로 합니다."
 }

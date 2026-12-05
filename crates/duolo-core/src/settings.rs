@@ -8,7 +8,7 @@ use std::path::Path;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
-use crate::dispatch::Risk;
+use crate::dispatch::{Autonomy, Risk};
 use crate::model::Permission;
 use crate::store::{load_json, save_json};
 
@@ -92,9 +92,13 @@ pub struct Settings {
     /// live).
     #[serde(default)]
     pub dispatch_enabled: Option<bool>,
-    /// Whether each risk level needs your approval before the bot acts; only changed ones are stored, others follow [`Risk::approve_by_default`].
+    /// Whether each risk level needs your approval before the bot acts; only changed ones are stored, others follow
+    /// [`Settings::bot_autonomy`]. Choosing an autonomy level clears these.
     #[serde(default)]
     pub bot_approval: BTreeMap<Risk, bool>,
+    /// How much the bot may do on its own; unset means [`Autonomy::Auto`].
+    #[serde(default)]
+    pub bot_autonomy: Option<Autonomy>,
     /// Whether each patrol is on, by patrol id; missing ones are on.
     #[serde(default)]
     pub patrols: BTreeMap<String, bool>,
@@ -192,6 +196,7 @@ impl Default for Settings {
             voice_enabled: None,
             dispatch_enabled: None,
             bot_approval: BTreeMap::new(),
+            bot_autonomy: None,
             patrols: BTreeMap::new(),
             patrols_asked: None,
             patrol_hour: None,
@@ -241,9 +246,13 @@ impl Settings {
         self.dispatch_enabled.unwrap_or(true)
     }
 
+    pub fn bot_autonomy(&self) -> Autonomy {
+        self.bot_autonomy.unwrap_or_default()
+    }
+
     /// Whether the bot needs your approval for this level. Read-only never does.
     pub fn needs_approval(&self, risk: Risk) -> bool {
-        risk != Risk::Read && self.bot_approval.get(&risk).copied().unwrap_or(risk.approve_by_default())
+        risk != Risk::Read && self.bot_approval.get(&risk).copied().unwrap_or(self.bot_autonomy().asks(risk))
     }
 
     pub fn patrol_enabled(&self, id: &str) -> bool {
@@ -393,16 +402,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn approval_follows_the_risk_until_changed() {
+    fn approval_follows_the_autonomy_level_until_changed_per_risk() {
         let mut s = Settings::default();
+        assert_eq!(s.bot_autonomy(), Autonomy::Auto);
+        assert_eq!(Risk::ALL.map(|r| s.needs_approval(r)), [false, false, false, true]);
+        s.bot_autonomy = Some(Autonomy::Ask);
         assert_eq!(Risk::ALL.map(|r| s.needs_approval(r)), [false, true, true, true]);
         s.bot_approval.insert(Risk::Reversible, false);
-        s.bot_approval.insert(Risk::Hard, false);
         s.bot_approval.insert(Risk::Read, true);
-        assert_eq!(Risk::ALL.map(|r| s.needs_approval(r)), [false, false, false, true]);
+        assert_eq!(Risk::ALL.map(|r| s.needs_approval(r)), [false, false, true, true]);
         let json = serde_json::to_string(&s).unwrap();
-        assert!(json.contains(r#""bot_approval":{"read":true,"reversible":false,"hard":false}"#), "{json}");
+        assert!(json.contains(r#""bot_approval":{"read":true,"reversible":false}"#), "{json}");
+        assert!(json.contains(r#""bot_autonomy":"ask""#), "{json}");
         assert_eq!(serde_json::from_str::<Settings>(&json).unwrap(), s);
+        assert!(Autonomy::Auto.asks_for_plan(true) && !Autonomy::Auto.asks_for_plan(false));
+        assert!(Autonomy::Ask.asks_for_plan(false) && !Autonomy::Open.asks_for_plan(true));
     }
 
     #[test]

@@ -1603,10 +1603,6 @@
   "home.patrolTold": "发现 {n} 件，已经告诉 Duolo Bot",
   "home.patrolNothingNew": "没有值得处理的",
   "settings.bot": "Duolo Bot",
-  "settings.botApprove": "「{risk}」的事先问我",
-  "settings.botRisk.reversible": "能回来的事，比如清理构建产物（下次构建就回来了）",
-  "settings.botRisk.hard": "难撤销的事，比如归档任务",
-  "settings.botRisk.external": "出了这台电脑的事，比如合并、推送、装插件",
   "settings.botPatrol": "每日巡检：{patrol}",
   "error.pluginSourceInvalid": "{location} 不是 Duolo 能安装的插件：{detail}",
   "error.pluginFetchFailed": "没能下载 {location}：{detail}。请检查地址和网络连接。",
@@ -1683,5 +1679,16 @@
   "plugin.entryNoRepo": "没有名为 origin 的 git 远端。请用 --repo <地址> 指定仓库。",
   "plugin.entryUncommitted": "有没提交的改动，条目指向的是最后一次提交。",
   "plugin.entryNotPushed": "这个提交还没推送。请先推送，否则插件目录装不了它。",
-  "plugin.devLogsHint": "{dir} 已按开发模式加载为 {id}，改了会自动重新加载。用 duolo plugin logs {id} 查看它的日志。"
+  "plugin.devLogsHint": "{dir} 已按开发模式加载为 {id}，改了会自动重新加载。用 duolo plugin logs {id} 查看它的日志。",
+  "bot.planStarted": "方案 {plan} 已直接开工（不需要批准）：\n{tasks}",
+  "cli.planStarted": "方案 {plan} 现在就开工，不需要批准。建好任务后会告诉你编号。用一句话告诉用户你派了什么、给了谁，以及随时可以停。",
+  "cli.planActionsWaiting": "需要批准的动作放在方案 {plan} 里，等用户确认。",
+  "plan.auto": "自动开工",
+  "settings.botAutonomy": "Duolo Bot 能自己做多少",
+  "settings.autonomy.ask": "每次都问",
+  "settings.autonomy.askHint": "每份方案、每个改动都等你批准。",
+  "settings.autonomy.auto": "自主",
+  "settings.autonomy.autoHint": "派活、清理、归档都自己做。大方案（3 个以上新任务或跨多个项目）和对外的事等你确认。",
+  "settings.autonomy.open": "放开",
+  "settings.autonomy.openHint": "除了对外的事（合并、推送、开 PR、装插件），其他都直接做。"
 }

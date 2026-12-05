@@ -1603,10 +1603,6 @@
   "home.patrolTold": "{n} choses trouvées et signalées à Duolo Bot",
   "home.patrolNothingNew": "Rien qui mérite d'être traité",
   "settings.bot": "Duolo Bot",
-  "settings.botApprove": "Me demander avant les actions « {risk} »",
-  "settings.botRisk.reversible": "Ce qui revient, comme nettoyer les produits de build (le prochain build les recrée)",
-  "settings.botRisk.hard": "Ce qui est difficile à annuler, comme archiver une tâche",
-  "settings.botRisk.external": "Ce qui sort de cet ordinateur, comme fusionner, pousser ou installer des plugins",
   "settings.botPatrol": "Vérification quotidienne : {patrol}",
   "error.pluginSourceInvalid": "{location} n’est pas un plugin que Duolo peut installer : {detail}",
   "error.pluginFetchFailed": "Impossible de télécharger {location} : {detail}. Vérifiez l’adresse et votre connexion.",
@@ -1683,5 +1679,16 @@
   "plugin.entryNoRepo": "Aucun dépôt distant git nommé origin. Indiquez le dépôt avec --repo <URL>.",
   "plugin.entryUncommitted": "Il y a des modifications non commitées ; l’entrée pointe vers le dernier commit.",
   "plugin.entryNotPushed": "Ce commit n’est pas encore poussé. Poussez-le d’abord, sinon le catalogue ne pourra pas l’installer.",
-  "plugin.devLogsHint": "{dir} est chargé en mode développement sous {id}. Les modifications le rechargent. Consultez son journal avec duolo plugin logs {id}."
+  "plugin.devLogsHint": "{dir} est chargé en mode développement sous {id}. Les modifications le rechargent. Consultez son journal avec duolo plugin logs {id}.",
+  "bot.planStarted": "Le plan {plan} a démarré tout seul (pas besoin d’approbation) :\n{tasks}",
+  "cli.planStarted": "Le plan {plan} démarre maintenant ; il n’a pas besoin d’approbation. On te dira quelles tâches ont été créées. Dis à l’utilisateur en une ligne ce que tu as confié, à qui, et qu’il peut l’arrêter.",
+  "cli.planActionsWaiting": "Les actions qui demandent une approbation sont dans le plan {plan}, en attente de l’utilisateur.",
+  "plan.auto": "Démarré tout seul",
+  "settings.botAutonomy": "Ce que Duolo Bot fait de lui-même",
+  "settings.autonomy.ask": "Toujours demander",
+  "settings.autonomy.askHint": "Chaque plan et chaque changement attendent ton approbation.",
+  "settings.autonomy.auto": "En autonomie",
+  "settings.autonomy.autoHint": "Répartit le travail, nettoie et archive de lui-même. Les gros plans (3 nouvelles tâches ou plus, ou plusieurs projets) et ce qui sort de cet ordinateur t’attendent.",
+  "settings.autonomy.open": "Mains libres",
+  "settings.autonomy.openHint": "Fait tout tout de suite, sauf ce qui sort de cet ordinateur : fusionner, pousser, ouvrir des pull requests, installer des plugins."
 }

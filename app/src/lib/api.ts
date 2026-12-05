@@ -177,6 +177,8 @@ export interface Plan {
   actions: PlanAction[];
   /** Actions the bot ran on its own under the settings, not a plan waiting for approval. */
   direct: boolean;
+  /** Started without approval because the autonomy level allowed it. */
+  auto?: boolean;
   /** 几个任务之间先定好的接口。 */
   agreement: string | null;
   /** 可能冲突的地方和谁来解决。 */
@@ -204,17 +206,20 @@ export interface PlanItem {
   skipped: boolean;
 }
 
-/** How risky something the bot does is; decides whether it needs your approval (Settings → Duolo Bot). */
+/** How risky something the bot does is; with the autonomy level it decides whether it needs your approval. */
 export type Risk = "read" | "reversible" | "hard" | "external";
-export const RISKS: Risk[] = ["read", "reversible", "hard", "external"];
 
-/** Each risk level's name and settings description (locale keys); read-only never needs approval and has no description. */
+/** Each risk level's name (locale keys). */
 export const RISK_TEXT = {
-  read: { name: "bot.risk.read", hint: null },
-  reversible: { name: "bot.risk.reversible", hint: "settings.botRisk.reversible" },
-  hard: { name: "bot.risk.hard", hint: "settings.botRisk.hard" },
-  external: { name: "bot.risk.external", hint: "settings.botRisk.external" },
+  read: { name: "bot.risk.read" },
+  reversible: { name: "bot.risk.reversible" },
+  hard: { name: "bot.risk.hard" },
+  external: { name: "bot.risk.external" },
 } as const;
+
+/** How much Duolo Bot does on its own (Settings → Duolo Bot); see docs/mobile-bot.md. */
+export type Autonomy = "ask" | "auto" | "open";
+export const AUTONOMY: Autonomy[] = ["ask", "auto", "open"];
 
 /** One action in a plan: the title and detail the backend wrote, its risk, the bot's reason, and the outcome once run. */
 export interface PlanAction {
@@ -1110,8 +1115,8 @@ export const api = {
   /** The answer to "turn on patrols?" on the home; not asked again. */
   answerPatrols: (on: boolean) => invoke<void>("answer_patrols", { on }),
   /** Whether each risk level needs your approval. */
-  botApproval: () => invoke<Record<Risk, boolean>>("bot_approval"),
-  setBotApproval: (risk: Risk, on: boolean) => invoke<void>("set_bot_approval", { risk, on }),
+  botAutonomy: () => invoke<Autonomy>("bot_autonomy"),
+  setBotAutonomy: (level: Autonomy) => invoke<void>("set_bot_autonomy", { level }),
   discardPlan: (plan: number) => invoke<void>("discard_plan", { plan }),
   /** 对审阅里一条"不改"的决定：同意不改，或者还是要改。 */
   decideFinding: (task: number, item: number, decision: "accepted" | "must_fix") =>

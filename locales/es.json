@@ -1603,10 +1603,6 @@
   "home.patrolTold": "Encontró {n} cosas y avisó a Duolo Bot",
   "home.patrolNothingNew": "Nada que merezca atención",
   "settings.bot": "Duolo Bot",
-  "settings.botApprove": "Preguntarme antes de acciones \"{risk}\"",
-  "settings.botRisk.reversible": "Lo que se puede recuperar, como limpiar la compilación (la próxima compilación la restaura)",
-  "settings.botRisk.hard": "Lo que es difícil de deshacer, como archivar una tarea",
-  "settings.botRisk.external": "Lo que sale de este equipo, como fusionar, hacer push o instalar plugins",
   "settings.botPatrol": "Revisión diaria: {patrol}",
   "error.pluginSourceInvalid": "{location} no es un plugin que Duolo pueda instalar: {detail}",
   "error.pluginFetchFailed": "No se pudo descargar {location}: {detail}. Revisa la dirección y tu conexión a internet.",
@@ -1683,5 +1679,16 @@
   "plugin.entryNoRepo": "No hay ningún remoto git llamado origin. Indica el repositorio con --repo <URL>.",
   "plugin.entryUncommitted": "Hay cambios sin commit; la entrada apunta al último commit.",
   "plugin.entryNotPushed": "Este commit aún no se ha subido. Súbelo primero o el catálogo no podrá instalarlo.",
-  "plugin.devLogsHint": "{dir} está cargado en modo de desarrollo como {id}. Los cambios lo recargan. Mira lo que registra con duolo plugin logs {id}."
+  "plugin.devLogsHint": "{dir} está cargado en modo de desarrollo como {id}. Los cambios lo recargan. Mira lo que registra con duolo plugin logs {id}.",
+  "bot.planStarted": "El plan {plan} empezó por su cuenta (no necesitaba aprobación):\n{tasks}",
+  "cli.planStarted": "El plan {plan} empieza ya; no necesita aprobación. Te dirán qué tareas se crearon. Dile al usuario en una línea qué encargaste, a quién, y que puede detenerlo.",
+  "cli.planActionsWaiting": "Las acciones que necesitan aprobación están en el plan {plan}, esperando al usuario.",
+  "plan.auto": "Empezó por su cuenta",
+  "settings.botAutonomy": "Cuánto hace Duolo Bot por su cuenta",
+  "settings.autonomy.ask": "Preguntar siempre",
+  "settings.autonomy.askHint": "Cada plan y cada cambio esperan tu aprobación.",
+  "settings.autonomy.auto": "Por su cuenta",
+  "settings.autonomy.autoHint": "Reparte el trabajo, limpia y archiva por su cuenta. Los planes grandes (3 o más tareas nuevas, o varios proyectos) y lo que sale de este ordenador esperan por ti.",
+  "settings.autonomy.open": "Sin intervenir",
+  "settings.autonomy.openHint": "Hace todo enseguida salvo lo que sale de este ordenador: fusionar, subir cambios, pull requests, instalar plugins."
 }

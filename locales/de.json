@@ -1603,10 +1603,6 @@
   "home.patrolTold": "{n} Dinge gefunden und Duolo Bot gemeldet",
   "home.patrolNothingNew": "Nichts, das sich lohnt",
   "settings.bot": "Duolo Bot",
-  "settings.botApprove": "Vor „{risk}“-Aktionen fragen",
-  "settings.botRisk.reversible": "Was zurückkommt, wie das Aufräumen der Build-Ausgabe (der nächste Build stellt sie wieder her)",
-  "settings.botRisk.hard": "Was schwer rückgängig zu machen ist, wie das Archivieren einer Aufgabe",
-  "settings.botRisk.external": "Was diesen Computer verlässt, wie Mergen, Pushen oder Plugins installieren",
   "settings.botPatrol": "Tägliche Prüfung: {patrol}",
   "error.pluginSourceInvalid": "{location} ist kein Plugin, das Duolo installieren kann: {detail}",
   "error.pluginFetchFailed": "{location} konnte nicht heruntergeladen werden: {detail}. Prüfe die Adresse und deine Netzwerkverbindung.",
@@ -1683,5 +1679,16 @@
   "plugin.entryNoRepo": "Es gibt kein Git-Remote namens origin. Gib das Repository mit --repo <URL> an.",
   "plugin.entryUncommitted": "Es gibt nicht committete Änderungen; der Eintrag zeigt auf den letzten Commit.",
   "plugin.entryNotPushed": "Dieser Commit ist noch nicht gepusht. Pushe ihn zuerst, sonst kann der Katalog ihn nicht installieren.",
-  "plugin.devLogsHint": "{dir} ist im Entwicklungsmodus als {id} geladen. Änderungen laden es neu. Was es protokolliert, zeigt duolo plugin logs {id}."
+  "plugin.devLogsHint": "{dir} ist im Entwicklungsmodus als {id} geladen. Änderungen laden es neu. Was es protokolliert, zeigt duolo plugin logs {id}.",
+  "bot.planStarted": "Plan {plan} wurde selbstständig gestartet (keine Freigabe nötig):\n{tasks}",
+  "cli.planStarted": "Plan {plan} startet jetzt; er braucht keine Freigabe. Du erfährst, welche Aufgaben erstellt wurden. Sag dem Nutzer in einer Zeile, was du an wen vergeben hast und dass er es stoppen kann.",
+  "cli.planActionsWaiting": "Die Aktionen, die eine Freigabe brauchen, stehen in Plan {plan} und warten auf den Nutzer.",
+  "plan.auto": "Selbstständig gestartet",
+  "settings.botAutonomy": "Wie viel Duolo Bot selbst erledigt",
+  "settings.autonomy.ask": "Immer fragen",
+  "settings.autonomy.askHint": "Jeder Plan und jede Änderung wartet auf deine Freigabe.",
+  "settings.autonomy.auto": "Selbstständig",
+  "settings.autonomy.autoHint": "Verteilt Arbeit, räumt auf und archiviert selbst. Große Pläne (3 oder mehr neue Aufgaben oder mehrere Projekte) und alles, was diesen Computer verlässt, warten auf dich.",
+  "settings.autonomy.open": "Freie Hand",
+  "settings.autonomy.openHint": "Erledigt alles sofort, außer was diesen Computer verlässt: Mergen, Pushen, Pull Requests, Plugins installieren."
 }

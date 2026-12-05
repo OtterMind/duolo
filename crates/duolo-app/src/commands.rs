@@ -956,16 +956,17 @@ pub fn cancel_wake(state: State<'_, AppState>, id: u64) -> Res<()> {
 
 /// Whether each risk level needs your approval before the bot does it (Settings → Duolo Bot).
 #[tauri::command]
-pub fn bot_approval(state: State<'_, AppState>) -> std::collections::BTreeMap<duolo_core::Risk, bool> {
-    let settings = Settings::load(&state.engine().paths().settings_file()).unwrap_or_default();
-    duolo_core::Risk::ALL.into_iter().map(|risk| (risk, settings.needs_approval(risk))).collect()
+pub fn bot_autonomy(state: State<'_, AppState>) -> duolo_core::Autonomy {
+    Settings::load(&state.engine().paths().settings_file()).unwrap_or_default().bot_autonomy()
 }
 
+/// Choosing a level replaces any per-risk switches saved by older versions, so the level is what applies.
 #[tauri::command]
-pub fn set_bot_approval(state: State<'_, AppState>, risk: duolo_core::Risk, on: bool) -> Res<()> {
+pub fn set_bot_autonomy(state: State<'_, AppState>, level: duolo_core::Autonomy) -> Res<()> {
     let path = state.engine().paths().settings_file();
     Ok(Settings::update(&path, |s| {
-        s.bot_approval.insert(risk, on);
+        s.bot_autonomy = Some(level);
+        s.bot_approval.clear();
     })?)
 }
 

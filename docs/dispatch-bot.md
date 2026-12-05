@@ -36,19 +36,30 @@ Duolo Bot（调度 bot）是用户进 Duolo 之后的总入口：说一句要做
 - 第一批：`worktree.clean`（删掉任务工作目录里的构建产物）、`task.archive`（归档任务，没提交的改动先存到它的分支）。
   以后加的：安装插件、合并、开 PR、给 bot 自己设提醒……都是清单里的一项。
 
-### 风险等级和批准
+### 自主程度、风险等级和批准
 
-| 等级 | 例子 | 默认 |
+一个设置决定 bot 能自己做多少（`Settings.bot_autonomy`，设置 → Duolo Bot，默认"自主"），原则见 [mobile-bot.md](mobile-bot.md)：
+
+| 档位 | 方案里的任务、定时任务 | 动作 |
 |---|---|---|
-| `read` 只读 | 查状态、看磁盘占用 | 直接做 |
-| `reversible` 可撤销 | 清构建产物（重新构建就回来了） | 放进方案等你批准（可在设置里改成直接做） |
-| `hard` 难撤销 | 归档任务、新建任务、新建定时任务 | 放进方案等你批准 |
-| `external` 对外 | 合并、push、开 PR、装插件 | 放进方案等你批准 |
+| `ask` 每次都问 | 等你批准 | 只读的直接做，其余等你批准 |
+| `auto` 自主（默认） | 直接开工；大方案（新任务 ≥ 3 个，或跨多个项目）等你批准 | 对外的等你批准，其余直接做 |
+| `open` 放开 | 直接开工 | 对外的等你批准，其余直接做 |
 
-- 用户在 设置 → Duolo Bot 里按等级改（`Settings.bot_approval`，只记改过的等级）。
-- **在代码里拦**：bot 用 `duolo action run <kind> '<参数>'` 直接做时，Duolo 按等级决定能不能直接做，要批准的报
-  `actionNeedsApproval`，让它放进方案。bot 直接 `duolo close` 同样按 `task.archive` 的等级处理。用户自己在终端里用命令不受限制。
-- 直接做的动作也记一笔，作为方案的一部分（一份已批准的、只有这一项的方案，`Plan.direct = true`），方案卡上看得到做过什么。
+| 风险等级 | 例子 |
+|---|---|
+| `read` 只读 | 查状态、看磁盘占用 |
+| `reversible` 可撤销 | 清构建产物（重新构建就回来了） |
+| `hard` 难撤销 | 归档任务（没提交的改动先存到分支） |
+| `external` 对外 | 合并、push、开 PR、装插件 |
+
+- 旧版本按等级存的开关（`Settings.bot_approval`）仍然优先；在设置里选一档时清掉它们。
+- **在代码里拦**：bot 提方案（`duolo plan propose`）时，电脑按档位决定：能直接开工的部分记成已批准、`auto` 和 `starting`，
+  由桌面应用每秒检查一次并启动（`dispatch::start_pending`，Agent 属于桌面应用的进程）；要批准的动作拆成另一份方案等你。
+  bot 可以写 `"ask": true` 要求这一份先给你看。命令行的输出告诉 bot 哪些已开工、哪些在等。
+- bot 用 `duolo action run <kind> '<参数>'` 直接做动作时，同样按档位判断，要批准的报 `actionNeedsApproval`，让它放进方案。
+  bot 直接 `duolo close` 按 `task.archive` 的等级处理。用户自己在终端里用命令不受限制。
+- 直接做的动作也记一笔（一份已批准的、只有这一项的方案，`Plan.direct = true`）；自动开工的方案标"自动开工"（`Plan.auto`）。
 
 ### 逐项批准
 

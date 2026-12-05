@@ -76,8 +76,8 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/** 分组标题的文案。 */
-private val TaskRow.Group.key
+/** The heading of the group in the task list and the tasks at work. */
+val TaskRow.Group.key
     get() = when (this) {
         TaskRow.Group.Attention -> "mobile.filter.attention"
         TaskRow.Group.Active -> "mobile.filter.active"

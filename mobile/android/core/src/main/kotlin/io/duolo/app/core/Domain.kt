@@ -104,14 +104,34 @@ data class TaskRow(val task: TaskOverview) {
             tasks.map(::TaskRow).sortedWith(compareBy<TaskRow> { it.group }.thenByDescending { it.task.updatedAt }.thenByDescending { it.id })
 
         /**
-         * The row of avatars under the home screen's title: everything waiting for you or in progress, and what finished within
-         * the last day ([now] in Unix milliseconds), in the order of [rows] (contract `crew`).
+         * The tasks at work, behind the line under the home screen's title: everything waiting for you or in progress, and what
+         * finished within the last day ([now] in Unix milliseconds), in the order of [rows] (contract `crew`).
          */
         fun crew(rows: List<TaskRow>, now: Long): List<TaskRow> = rows.filter { it.group != Group.Done || now - it.task.updatedAt < CREW_KEEPS_DONE }
 
-        /** How long a finished task stays in the row of avatars: a day, in milliseconds. */
+        /** How long a finished task stays among the tasks at work: a day, in milliseconds. */
         const val CREW_KEEPS_DONE = 86_400_000L
+
+        /**
+         * The line under the home screen's title about the tasks at work ([crew]): how many are writing or reviewing, else
+         * how many need you, else how many just finished; null when there are none (contract `crew.summaries`).
+         */
+        fun crewSummary(crew: List<TaskRow>): CrewSummary? {
+            val active = crew.count { it.group == Group.Active }
+            val attention = crew.count { it.group == Group.Attention }
+            return when {
+                active > 0 -> CrewSummary(CrewSummary.Kind.Active, active)
+                attention > 0 -> CrewSummary(CrewSummary.Kind.Attention, attention)
+                crew.isEmpty() -> null
+                else -> CrewSummary(CrewSummary.Kind.Done, crew.size)
+            }
+        }
     }
+}
+
+/** What the line under the home screen's title says about the tasks at work: see [TaskRow.crewSummary]. */
+data class CrewSummary(val kind: Kind, val count: Int) {
+    enum class Kind { Active, Attention, Done }
 }
 
 /** 任务详情里的内容，由事件推导。 */

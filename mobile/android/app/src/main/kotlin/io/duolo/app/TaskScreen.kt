@@ -117,6 +117,8 @@ fun TaskScreen(id: Long, back: () -> Unit, openLocalhost: (LocalhostTarget) -> U
     var pendingOpen by rememberSaveable { mutableStateOf(false) }
     // Duolo Bot's earlier conversations, shown when asked for (Timeline.earlier).
     var showEarlier by rememberSaveable { mutableStateOf(false) }
+    // The tasks at work (CrewSheet), from the line under the home screen's title.
+    var crewOpen by rememberSaveable { mutableStateOf(false) }
     var pendingStart by rememberSaveable { mutableStateOf<String?>(null) }
     var moreOpen by rememberSaveable { mutableStateOf(false) }
     // 自己发了几句：每发一句对话都回到底部。
@@ -162,8 +164,7 @@ fun TaskScreen(id: Long, back: () -> Unit, openLocalhost: (LocalhostTarget) -> U
                 showEarlier = false
                 draft = ""
                 model.submit(Command.NewBotConversation)
-            }))
-            CrewStrip(home.open, home.tasks)
+            }), crew = { crewOpen = true })
         } else {
             TaskHeader(row, back, showSteps = { steps = true }, close = { confirmClose = true }, pickLocalhost = { pickLocalhost = true })
         }
@@ -239,6 +240,13 @@ fun TaskScreen(id: Long, back: () -> Unit, openLocalhost: (LocalhostTarget) -> U
     if (pendingOpen) PendingSheet(pendingStart, close = { pendingOpen = false }) {
         draft = it
         runCatching { composerFocus.requestFocus() }
+    }
+    if (crewOpen && home != null) CrewSheet(close = { crewOpen = false }, open = {
+        crewOpen = false
+        home.open(it)
+    }) {
+        crewOpen = false
+        home.tasks()
     }
     if (moreOpen) BotMoreSheet(close = { moreOpen = false }) { entry ->
         if (entry.send) {

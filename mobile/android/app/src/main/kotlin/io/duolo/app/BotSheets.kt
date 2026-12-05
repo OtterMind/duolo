@@ -46,6 +46,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.duolo.app.core.TaskRow
 import io.duolo.app.core.BotAskOverview
 import io.duolo.app.core.BotEntryOverview
 import io.duolo.app.core.BotIcon
@@ -533,4 +534,55 @@ private fun octicon(name: String): Int = when (name) {
     "dependabot" -> R.drawable.ic_dependabot
     "x" -> R.drawable.ic_x
     else -> R.drawable.ic_gear
+}
+
+/**
+ * The tasks at work ([AppModel.crew]), from the line under the home screen's title: by group like the task list, each with
+ * the line that says how it's going; the last row opens all tasks.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun CrewSheet(close: () -> Unit, open: (Long) -> Unit, all: () -> Unit) {
+    val model = LocalModel.current
+    val t = model.t
+    val crew = model.crew
+    ModalBottomSheet(close, containerColor = palette.bg, contentColor = palette.text) {
+        Column(Modifier.navigationBarsPadding().padding(bottom = 16.dp).verticalScroll(rememberScrollState())) {
+            SheetTitle(t("mobile.crew.title"))
+            TaskRow.Group.entries.forEach { group ->
+                val rows = crew.filter { it.group == group }
+                if (rows.isEmpty()) return@forEach
+                SectionTitle(t(group.key))
+                Group {
+                    rows.forEachIndexed { i, row ->
+                        if (i > 0) HorizontalDivider(Modifier.padding(start = 44.dp), color = palette.line)
+                        val style = statusStyle(row.state, t)
+                        Row(
+                            Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(role = Role.Button) { open(row.id) }
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                            Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
+                        ) {
+                            AgentMark(row.task.writer, 18.dp)
+                            Column(Modifier.weight(1f)) {
+                                Label(model.title(row.task), maxLines = 1)
+                                Label(row.detail.ifEmpty { style.label }, size = 13.sp, color = palette.muted, maxLines = 1)
+                            }
+                            StatusBadge(style, 22.dp)
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.heightIn(min = 12.dp))
+            Group {
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button, onClick = all).padding(horizontal = 14.dp),
+                    Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
+                ) {
+                    Label(t("mobile.menu.allTasks"), Modifier.weight(1f))
+                    Label("${model.rows.size}", color = palette.muted)
+                    Icon(R.drawable.ic_chevron_right, size = 14.dp, tint = palette.dim)
+                }
+            }
+        }
+    }
 }

@@ -93,14 +93,28 @@ public struct TaskRow: Hashable, Sendable, Identifiable {
         detail = Excerpt.first(source)
     }
 
-    /// The row of avatars under the home screen's title: everything waiting for you or in progress, and what finished within the
-    /// last day (`now` in Unix milliseconds), in the order of `rows` (contract `crew`).
+    /// The tasks at work, behind the line under the home screen's title: everything waiting for you or in progress, and what
+    /// finished within the last day (`now` in Unix milliseconds), in the order of `rows` (contract `crew`).
     public static func crew(_ rows: [TaskRow], now: Int64) -> [TaskRow] {
         rows.filter { $0.group != .done || now - $0.task.updatedAt < crewKeepsDone }
     }
 
-    /// How long a finished task stays in the row of avatars: a day, in milliseconds.
+    /// How long a finished task stays among the tasks at work: a day, in milliseconds.
     public static let crewKeepsDone: Int64 = 86_400_000
+
+    /// The line under the home screen's title about the tasks at work (`crew`): how many are writing or reviewing, else
+    /// how many need you, else how many just finished; nil when there are none (contract `crew.summaries`).
+    public enum CrewSummary: Hashable, Sendable {
+        case active(Int), attention(Int), done(Int)
+    }
+
+    public static func crewSummary(_ crew: [TaskRow]) -> CrewSummary? {
+        let active = crew.filter { $0.group == .active }.count
+        let attention = crew.filter { $0.group == .attention }.count
+        if active > 0 { return .active(active) }
+        if attention > 0 { return .attention(attention) }
+        return crew.isEmpty ? nil : .done(crew.count)
+    }
 
     public static func rows(_ tasks: [TaskOverview]) -> [TaskRow] {
         tasks.map(TaskRow.init).sorted { a, b in

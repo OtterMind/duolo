@@ -1,12 +1,6 @@
 package io.duolo.app
 
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.runtime.remember
-import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.text.style.TextAlign
 import java.util.Calendar
@@ -60,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.duolo.app.core.AgentOption
 import io.duolo.app.core.BotGreeting
+import io.duolo.app.core.CrewSummary
 import io.duolo.app.core.Command
 import io.duolo.app.core.Excerpt
 import io.duolo.app.core.FindingOverview
@@ -72,7 +67,7 @@ import io.duolo.app.core.TaskOverview
 import io.duolo.app.core.TaskRow
 import io.duolo.app.core.shortcuts
 
-// Duolo Bot (docs/mobile.md, docs/mobile-bot.md): the home screen's header, introduction and row of avatars, and plan cards
+// Duolo Bot (docs/mobile.md, docs/mobile-bot.md): the home screen's header, introduction and tasks at work, and plan cards
 // (opened from the request history); what waits for you and the + are in BotSheets.kt. A task's review findings are here
 // too. The same as iOS's Dispatch.swift.
 
@@ -104,19 +99,46 @@ fun DuoloMark(size: Dp, dot: Boolean = false, ring: Color = palette.bg) {
 }
 
 /**
- * The top of the home screen: the menu, Duolo Bot's name and, once something has been said, starting a new conversation
- * ([newConversation], null while the conversation is still empty).
+ * The top of the home screen: the menu, Duolo Bot's name with a line about the tasks at work under it ([crew] opens them),
+ * and, once something has been said, starting a new conversation ([newConversation], null while it's still empty).
  */
 @Composable
-fun BotHomeHeader(menu: () -> Unit, newConversation: (() -> Unit)? = null) {
-    val t = LocalModel.current.t
-    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconButton(R.drawable.ic_three_bars, t("mobile.menu.title"), onClick = menu)
-        Label(
-            t("bot.name"), Modifier.weight(1f).semantics { heading() }, size = 17.sp, weight = FontWeight.SemiBold, maxLines = 1,
-            align = TextAlign.Center,
-        )
-        if (newConversation != null) IconButton(R.drawable.ic_pencil, t("bot.newConversation"), onClick = newConversation) else Spacer(Modifier.size(48.dp))
+fun BotHomeHeader(menu: () -> Unit, newConversation: (() -> Unit)? = null, crew: (() -> Unit)? = null) {
+    val model = LocalModel.current
+    val t = model.t
+    val summary = TaskRow.crewSummary(model.crew)
+    Column {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(R.drawable.ic_three_bars, t("mobile.menu.title"), onClick = menu)
+            Column(
+                Modifier.weight(1f).defaultMinSize(minHeight = 48.dp)
+                    .then(if (crew != null && summary != null) Modifier.clickable(role = Role.Button, onClick = crew) else Modifier)
+                    .semantics(mergeDescendants = true) { heading() },
+                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
+            ) {
+                Label(t("bot.name"), size = 17.sp, weight = FontWeight.SemiBold, maxLines = 1)
+                if (crew != null && summary != null) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(10.dp), Alignment.Center) {
+                            when (summary.kind) {
+                                CrewSummary.Kind.Active -> StatusRing(palette.write, 1.6.dp, Modifier.matchParentSize())
+                                CrewSummary.Kind.Attention -> Box(Modifier.size(7.dp).clip(CircleShape).background(palette.wait))
+                                CrewSummary.Kind.Done -> Box(Modifier.size(7.dp).clip(CircleShape).background(palette.gray))
+                            }
+                        }
+                        val key = when (summary.kind) {
+                            CrewSummary.Kind.Active -> "mobile.crew.active"
+                            CrewSummary.Kind.Attention -> "mobile.crew.attention"
+                            CrewSummary.Kind.Done -> "mobile.crew.done"
+                        }
+                        Label(t(key, "count" to summary.count), size = 12.sp, color = palette.muted, maxLines = 1)
+                        Icon(R.drawable.ic_chevron_down, size = 10.dp, tint = palette.muted)
+                    }
+                }
+            }
+            if (newConversation != null) IconButton(R.drawable.ic_pencil, t("bot.newConversation"), onClick = newConversation) else Spacer(Modifier.size(48.dp))
+        }
+        HorizontalDivider(thickness = 0.5.dp, color = palette.line)
     }
 }
 
@@ -161,90 +183,6 @@ fun BotSuggestions(say: (String) -> Unit, prefill: (String) -> Unit) {
                     .clickable(role = Role.Button) { if (entry.send) say(entry.say) else prefill(entry.say) }.padding(horizontal = 14.dp),
                 Alignment.Center,
             ) { Label(entry.title, size = 14.sp, maxLines = 1) }
-        }
-    }
-}
-
-/**
- * Under the home screen's title: the tasks at work, one avatar each (the writer's icon) with a ring that says how it's going,
- * like the badges in the task list (contract `crew`). A tap opens the task, a long press says what it's doing, the last one
- * opens all tasks.
- */
-@Composable
-fun CrewStrip(open: (Long) -> Unit, all: () -> Unit) {
-    val model = LocalModel.current
-    val t = model.t
-    val crew = model.crew
-    if (crew.isEmpty()) return
-    Column {
-        Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 10.dp)
-                .semantics { contentDescription = t("mobile.crew.title") },
-            Arrangement.spacedBy(14.dp),
-        ) {
-            crew.forEach { row -> CrewMember(row) { open(row.id) } }
-            Column(
-                Modifier.widthIn(min = 56.dp).clickable(role = Role.Button, onClick = all), horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-                val dim = palette.dim.copy(alpha = 0.6f)
-                Box(Modifier.size(52.dp), Alignment.Center) {
-                    Canvas(Modifier.matchParentSize()) {
-                        val w = 1.dp.toPx()
-                        drawCircle(dim, size.minDimension / 2 - w / 2, style = Stroke(w, pathEffect = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 3.dp.toPx()))))
-                    }
-                    Icon(R.drawable.ic_chevron_right, size = 16.dp, tint = palette.muted)
-                }
-                Label(t("mobile.crew.all", "count" to model.rows.size), size = 12.sp, color = palette.muted, maxLines = 1)
-            }
-        }
-        HorizontalDivider(thickness = 0.5.dp, color = palette.line)
-    }
-}
-
-@Composable
-private fun CrewMember(row: TaskRow, open: () -> Unit) {
-    val model = LocalModel.current
-    val t = model.t
-    val style = statusStyle(row.state, t)
-    var menu by remember { mutableStateOf(false) }
-    val attention = row.group == TaskRow.Group.Attention
-    Box {
-        Column(
-            Modifier.widthIn(min = 56.dp).combinedClickable(role = Role.Button, onLongClick = { menu = true }, onClick = open)
-                .semantics(mergeDescendants = true) { contentDescription = t("mobile.crew.label", "title" to model.title(row.task), "state" to style.label) },
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(5.dp),
-        ) {
-            Box(Modifier.size(56.dp, 52.dp)) {
-                Box(Modifier.size(52.dp).align(Alignment.Center), Alignment.Center) {
-                    // Turns while it writes or reviews, like the badges in the task list; a full ring in the state's color otherwise.
-                    if (style.active) {
-                        StatusRing(style.fill, 2.5.dp, Modifier.matchParentSize())
-                    } else {
-                        Canvas(Modifier.matchParentSize()) {
-                            val w = 2.5.dp.toPx()
-                            drawCircle(style.fill, size.minDimension / 2 - w / 2, style = Stroke(w))
-                        }
-                    }
-                    Box(Modifier.size(42.dp).clip(CircleShape).background(palette.raised), Alignment.Center) { AgentMark(row.task.writer, 22.dp) }
-                }
-                if (attention) {
-                    Box(Modifier.align(Alignment.TopEnd).clip(CircleShape).background(palette.bg).padding(2.dp)) { StatusBadge(style, 18.dp) }
-                }
-            }
-            Label("#${row.id}", size = 12.sp, weight = FontWeight.Medium, color = if (attention) palette.text else palette.muted, maxLines = 1)
-        }
-        DropdownMenu(menu, { menu = false }) {
-            DropdownMenuItem({
-                Column {
-                    Label(model.title(row.task), weight = FontWeight.Medium, maxLines = 1)
-                    Label(row.detail.ifEmpty { style.label }, size = 13.sp, color = palette.muted, maxLines = 2)
-                }
-            }, {
-                menu = false
-                open()
-            })
         }
     }
 }

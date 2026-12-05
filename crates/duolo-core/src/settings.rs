@@ -120,6 +120,16 @@ pub struct Settings {
     /// Plugin catalogs to search (URLs or paths of an `index.json`); [`DEFAULT_PLUGIN_CATALOG`] when unset.
     #[serde(default)]
     pub plugin_catalogs: Option<Vec<String>>,
+    /// 退出 Duolo（⌘Q、Windows / Linux 上关窗口）时：`true` 在后台继续运行，`false` 停止全部 Agent 并退出；
+    /// 没有设置过时每次问（见 docs/design/background-service.md）。
+    #[serde(default)]
+    pub quit_to_background: Option<bool>,
+    /// 问过要不要"登录时在后台启动"（配好第一台手机后问一次）。
+    #[serde(default)]
+    pub login_asked: Option<bool>,
+    /// 有 Agent 在干活时防止电脑自动睡眠；没有设置过时开着。
+    #[serde(default)]
+    pub keep_awake: Option<bool>,
 }
 
 /// Common build-output and dependency directory names. Directories with `CACHEDIR.TAG` count too (see `duolo_git::build_dirs`).
@@ -204,6 +214,9 @@ impl Default for Settings {
             patrol_idle_hours: None,
             patrol_min_mb: None,
             plugin_catalogs: None,
+            quit_to_background: None,
+            login_asked: None,
+            keep_awake: None,
         }
     }
 }
@@ -342,6 +355,10 @@ impl Settings {
 
     pub fn phone_localhost(&self) -> bool {
         self.phone_localhost.unwrap_or(true)
+    }
+
+    pub fn keep_awake(&self) -> bool {
+        self.keep_awake.unwrap_or(true)
     }
 
     pub fn projects_by_recent(&self) -> bool {

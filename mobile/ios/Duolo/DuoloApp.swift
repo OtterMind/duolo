@@ -69,7 +69,7 @@ struct RootView: View {
             if model.computers.isEmpty {
                 PairView()
             } else {
-                TaskListView()
+                HomeView()
             }
         }
         .foregroundStyle(Palette.text)

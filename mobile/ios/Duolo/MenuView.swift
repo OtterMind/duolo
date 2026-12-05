@@ -1,13 +1,17 @@
 import DuoloKit
 import SwiftUI
 
-/// 左边滑出的菜单：切换仓库和电脑、设置。
+/// The menu that slides in from the left: tasks by project, computers, scheduled tasks and settings.
 struct MenuView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var still
     @Binding var isPresented: Bool
+    /// The task list is the home screen: a project filters it, and the chosen one is marked.
+    var filtering = false
     /// 打开定时任务页。
     var automations: () -> Void = {}
+    /// Opens the task list, of one project or all of them.
+    var tasks: (String?) -> Void = { _ in }
     @State private var showSettings = false
     @State private var showPair = false
 
@@ -34,20 +38,19 @@ struct MenuView: View {
         return VStack(alignment: .leading, spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    heading(t("mobile.menu.projects"))
+                    heading(t("mobile.menu.tasks"))
+                    item("check-circle", t("mobile.menu.allTasks"), selected: filtering && model.currentProject == nil) {
+                        counts(model.rows)
+                    } action: {
+                        close()
+                        tasks(nil)
+                    }
                     ForEach(model.overview?.projects ?? []) { project in
-                        let rows = model.rows(in: project.id)
-                        let waiting = rows.filter { $0.group == .attention }.count
-                        let active = rows.filter { $0.group == .active }.count
-                        item("file-directory", project.name, selected: project.id == model.currentProject?.id) {
-                            if waiting > 0 {
-                                note(t("sidebar.needsYou", ["count": "\(waiting)"]), Palette.wait)
-                            } else if active > 0 {
-                                note(t("mobile.menu.active", ["count": "\(active)"]), Palette.write)
-                            }
+                        item("file-directory", project.name, selected: filtering && project.id == model.currentProject?.id) {
+                            counts(model.rows(in: project.id))
                         } action: {
-                            model.choose(project: project.id)
                             close()
+                            tasks(project.id)
                         }
                     }
                     heading(t("mobile.menu.computers"))
@@ -86,6 +89,18 @@ struct MenuView: View {
         case .connected(let online): t(online ? "mobile.online" : "mobile.offline")
         case .connecting, .waiting: t("mobile.connecting")
         case .unlinked: t("mobile.offline")
+        }
+    }
+
+    /// How many wait for you, or else how many are in progress.
+    @ViewBuilder private func counts(_ rows: [TaskRow]) -> some View {
+        let t = model.t
+        let waiting = rows.filter { $0.group == .attention }.count
+        let active = rows.filter { $0.group == .active }.count
+        if waiting > 0 {
+            note(t("sidebar.needsYou", ["count": "\(waiting)"]), Palette.wait)
+        } else if active > 0 {
+            note(t("mobile.menu.active", ["count": "\(active)"]), Palette.write)
         }
     }
 

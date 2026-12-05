@@ -1,9 +1,9 @@
 import DuoloKit
 import SwiftUI
 
-// Duolo Bot（见 docs/mobile.md、docs/mobile-bot.md）：首页底部的输入条、对话里的引导、方案卡（需求记录里打开）；
-// what waits for you and the + are in BotSheets.swift.
-// 任务页的审阅逐条问题也在这里。和 Android 的 Dispatch.kt、电脑上的 Bot.tsx、PlanCard.tsx 一致。
+// Duolo Bot (docs/mobile.md, docs/mobile-bot.md): the home screen's header, introduction and row of avatars, and plan cards
+// (opened from the request history); what waits for you and the + are in BotSheets.swift. A task's review findings are here
+// too. The same as Android's Dispatch.kt and the computer's Bot.tsx, PlanCard.tsx.
 
 /// Duolo 的标志（实心圆叠一个圆环，和应用图标同一个），Duolo Bot 的头像。`dot` 时右下角带个绿点，边框是 `ring` 色。
 struct DuoloMark: View {
@@ -33,87 +33,178 @@ struct DuoloMark: View {
     }
 }
 
-/// 首页底部常驻的输入条：点一下打开和 Duolo Bot 的对话并弹出键盘；点麦克风或按住说话，说完直接发给 bot。
-/// 黑白为主：和页面同色的底、淡淡的细边和阴影浮在列表上，麦克风是实心黑圆；贴近屏幕底部。
-/// 等你拍板的事在首页顶上那一条，这里不重复。
-struct BotDock: View {
+/// The top of the home screen: the menu and Duolo Bot's name. Nothing else; the row of avatars under it says what's going on.
+struct BotHomeHeader: View {
     @Environment(AppModel.self) private var model
+    let menu: () -> Void
 
     var body: some View {
         let t = model.t
-        HStack(spacing: 4) {
-            Button { Task { await model.openBot(AppModel.BotIntent(focus: true)) } } label: {
-                HStack(spacing: 10) {
-                    DuoloMark(size: 28, ring: Palette.bg)
-                    Text(t("bot.dockPlaceholder")).font(.app(16)).foregroundStyle(Palette.text).lineLimit(1)
-                    Spacer(minLength: 0)
-                }
-                .padding(.leading, 12).frame(minHeight: 52).contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(t("bot.name"))
-            .accessibilityHint(t("bot.dockPlaceholder"))
-            VoiceButton(prominent: true) { text, edit in Task { await model.tellBot(text, edit: edit) } }
-                .frame(width: 44, height: 52)
+        HStack(spacing: 0) {
+            IconButton(icon: "three-bars", label: t("mobile.menu.title"), action: menu)
+            Text(t("bot.name")).font(.app(17, .semibold)).lineLimit(1).frame(maxWidth: .infinity).accessibilityAddTraits(.isHeader)
+            Color.clear.frame(width: 44, height: 44)
         }
-        .padding(.trailing, 4)
-        .background(Palette.bg, in: .rect(cornerRadius: 26))
-        .overlay(RoundedRectangle(cornerRadius: 26).stroke(Palette.text.opacity(0.14), lineWidth: 1))
-        .shadow(color: .black.opacity(0.10), radius: 12, y: 4)
-        // 往下压进底部安全区一点点（太多会贴着横条）；底色铺到屏幕底，列表不从下面露出来。
-        .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, -6)
-        .background(Palette.bg.ignoresSafeArea(edges: .bottom))
+        .padding(.horizontal, 6).padding(.top, 2)
     }
 }
 
-/// 第一次和 bot 说话之前：它是谁、能做什么，和几句点一下就能说的话。
-struct BotWelcome: View {
+/// What Duolo Bot says before the first message: a greeting for the time of day, who it is and four lines on what it does.
+/// The rest of what it can do is under the + by the input.
+struct BotIntro: View {
     @Environment(AppModel.self) private var model
-    let send: (String) -> Void
+
+    private var greeting: String {
+        switch Calendar.current.component(.hour, from: .now) {
+        case 5..<12: "bot.greetMorning"
+        case 12..<18: "bot.greetAfternoon"
+        default: "bot.greetEvening"
+        }
+    }
+
+    var body: some View {
+        let t = model.t
+        VStack(alignment: .leading, spacing: 0) {
+            DuoloMark(size: 60, dot: true)
+            Text(t(greeting)).font(.app(30, .semibold, relativeTo: .largeTitle)).padding(.top, 22)
+            Text(t("bot.introBody")).font(.app(16)).foregroundStyle(Palette.muted).padding(.top, 8)
+            VStack(alignment: .leading, spacing: 16) {
+                line("git-merge", t("bot.introSplit"))
+                line("eye", t("bot.introFollow"))
+                line("alert", t("bot.introAsk"))
+                line("plus", t("bot.introMore")).foregroundStyle(Palette.muted)
+            }
+            .padding(.top, 28)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 32)
+    }
+
+    private func line(_ icon: String, _ text: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Icon(icon, size: 17).foregroundStyle(Palette.muted).alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 5 }
+            Text(text).font(.app(15)).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+/// A few things to say, above the input until the first message: one is said straight away, splitting a request fills the input.
+struct BotSuggestions: View {
+    @Environment(AppModel.self) private var model
+    let say: (String) -> Void
     let prefill: (String) -> Void
 
     var body: some View {
         let t = model.t
-        VStack(alignment: .leading, spacing: 22) {
-            VStack(alignment: .leading, spacing: 10) {
-                DuoloMark(size: 52)
-                Text(t("bot.welcomeTitle")).font(.app(22, .semibold, relativeTo: .title2))
-                Text(t("bot.welcomeBody")).font(.app(15)).foregroundStyle(Palette.muted)
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                chip(t("bot.tryStatus")) { say(t("bot.tryStatus")) }
+                chip(t("bot.trySplit")) { prefill(t("bot.trySplitPrefix")) }
+                chip(t("bot.tryArchive")) { say(t("bot.tryArchive")) }
             }
-            VStack(alignment: .leading, spacing: 14) {
-                ForEach([("git-merge", "bot.canSplit"), ("sync", "bot.canFollow"), ("check", "bot.canAsk")], id: \.1) { icon, key in
-                    HStack(alignment: .top, spacing: 12) {
-                        Icon(icon, size: 16).foregroundStyle(Palette.greenText)
-                            .frame(width: 32, height: 32).background(Palette.greenSoft, in: .rect(cornerRadius: 10))
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(t(key)).font(.app(15, .semibold))
-                            Text(t(key + "Body")).font(.app(14, relativeTo: .subheadline)).foregroundStyle(Palette.muted)
-                        }
-                    }
-                }
-            }
-            VStack(alignment: .leading, spacing: 8) {
-                Text(t("bot.tryTitle")).font(.app(13, .medium, relativeTo: .footnote)).foregroundStyle(Palette.muted)
-                tryButton(t("bot.trySplit")) { prefill(t("bot.trySplitPrefix")) }
-                tryButton(t("bot.tryStatus")) { send(t("bot.tryStatus")) }
-                tryButton(t("bot.tryArchive")) { send(t("bot.tryArchive")) }
-            }
+            .padding(.horizontal, 16)
         }
-        .padding(.top, 8)
     }
 
-    private func tryButton(_ text: String, action: @escaping () -> Void) -> some View {
+    private func chip(_ text: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 10) {
-                Text(text).font(.app(15)).foregroundStyle(Palette.text).multilineTextAlignment(.leading)
-                Spacer(minLength: 0)
-                Icon("chevron-right", size: 14).foregroundStyle(Palette.muted)
-            }
-            .padding(.horizontal, 14).padding(.vertical, 12).frame(minHeight: 48)
-            .overlay(RoundedRectangle(cornerRadius: 14).stroke(Palette.line))
-            .contentShape(Rectangle())
+            Text(text).font(.app(14)).foregroundStyle(Palette.text).lineLimit(1)
+                .padding(.horizontal, 14).frame(minHeight: 38)
+                .overlay(Capsule().stroke(Palette.line))
+                .contentShape(Capsule())
         }
         .buttonStyle(.plain)
+    }
+}
+
+/// Under the home screen's title: the tasks at work, one avatar each (the writer's icon) with a ring that says how it's going,
+/// like the badges in the task list (contract `crew`). A tap opens the task, a long press says what it's doing, the last one
+/// opens all tasks.
+struct CrewStrip: View {
+    @Environment(AppModel.self) private var model
+    let open: (Int64) -> Void
+    let all: () -> Void
+
+    var body: some View {
+        let t = model.t
+        let crew = model.crew
+        if !crew.isEmpty {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(alignment: .top, spacing: 14) {
+                    ForEach(crew) { row in CrewMember(row: row) { open(row.id) } }
+                    Button(action: all) {
+                        VStack(spacing: 5) {
+                            Circle().strokeBorder(Palette.dim.opacity(0.6), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                                .overlay { Icon("chevron-right", size: 16).foregroundStyle(Palette.muted) }
+                                .frame(width: 52, height: 52)
+                            Text(t("mobile.crew.all", ["count": "\(model.rows.count)"])).font(.app(12, relativeTo: .caption)).foregroundStyle(Palette.muted)
+                                .lineLimit(1).fixedSize()
+                        }
+                        .frame(minWidth: 56).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 10)
+            }
+            .overlay(alignment: .bottom) { Palette.line.frame(height: 0.5) }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(t("mobile.crew.title"))
+        }
+    }
+}
+
+private struct CrewMember: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var still
+    let row: TaskRow
+    let open: () -> Void
+
+    var body: some View {
+        let style = StatusStyle(row.state, model.t)
+        Button(action: open) {
+            VStack(spacing: 5) {
+                ZStack(alignment: .topTrailing) {
+                    ZStack {
+                        ring(style)
+                        AgentMark(agent: row.task.writer, size: 22).frame(width: 42, height: 42).background(Palette.raised, in: .circle)
+                    }
+                    .frame(width: 52, height: 52)
+                    if row.group == .attention {
+                        StatusBadge(style: style, size: 18).background(Circle().fill(Palette.bg).padding(-2)).offset(x: 3, y: -3)
+                    }
+                }
+                Text(verbatim: "#\(row.id)").font(.app(12, .medium, relativeTo: .caption)).monospacedDigit()
+                    .foregroundStyle(row.group == .attention ? Palette.text : Palette.muted)
+            }
+            .frame(minWidth: 56).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button(action: open) {
+                Text(model.title(row.task))
+                Text(row.detail.isEmpty ? style.label : row.detail)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(model.t("mobile.crew.label", ["title": model.title(row.task), "state": style.label]))
+        .accessibilityAddTraits(.isButton)
+    }
+
+    /// Spins while it writes or reviews, like the badges in the task list; a full ring in the state's color otherwise.
+    @ViewBuilder private func ring(_ style: StatusStyle) -> some View {
+        if style.active {
+            TimelineView(.animation(minimumInterval: 1 / 30, paused: still)) { context in
+                let turn = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.6) / 1.6
+                ZStack {
+                    Circle().stroke(style.fill.opacity(0.25), lineWidth: 2.5)
+                    Circle().trim(from: 0, to: 0.3).stroke(style.fill, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                        .rotationEffect(.degrees(still ? -90 : turn * 360 - 90))
+                }
+                .padding(1.25)
+            }
+        } else {
+            Circle().strokeBorder(style.fill, lineWidth: 2.5)
+        }
     }
 }
 

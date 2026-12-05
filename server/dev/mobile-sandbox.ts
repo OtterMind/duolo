@@ -6,6 +6,7 @@
 // GET http://localhost:8788/link   换一个新的配对链接（配对码只能用一次）
 // GET http://localhost:8788/state  模拟电脑现在的状态和收到过的命令（自动化测试用）
 // POST http://localhost:8788/offline、/online  让模拟电脑离线、上线
+// POST http://localhost:8788/bot  The simulated computer makes Duolo Bot and it says hello (no open_bot from the phone needed)
 //
 // 模拟电脑按 docs/mobile.md 的约定收发，Rust 的实现接上之前由它当参照。
 
@@ -729,6 +730,13 @@ createServer(async (req, res) => {
       wanted = true;
       connect();
       return reply("online");
+    case "/bot": {
+      const had = bot != null;
+      const b = openBot();
+      update(b, () => (say(b, "user", "What's going on?"), say(b, "agent", "Two tasks are at work and one waits for your choice.")));
+      if (!had) broadcast(overview());
+      return reply(String(b.id));
+    }
     default:
       return res.writeHead(404).end();
   }

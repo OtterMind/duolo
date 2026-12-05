@@ -8,6 +8,12 @@
 - **手动运行**（Actions → Release → Run workflow）：只打勾上的，安装包在这次运行的 Artifacts 里，不建 Release、不写更新清单；
   勾上 TestFlight 时 iPhone 版直接传到 App Store Connect。
 
+## 安装脚本依赖的文件
+
+duolo.io 上的一行安装（`server/site/install.sh`、`install.ps1`，见 [install-channels.md](install-channels.md)）从 Release 里下载
+`latest.json`（取版本号）、`Duolo.app.tar.gz`、`Duolo_<版本>_amd64.AppImage` 和 `Duolo_<版本>_x64-setup.exe`，用旁边的 `<文件>.sha256` 校验
+（Mac、Linux 任务上传时生成，Windows 的在签名复核后由 **Verify signed Windows release** 生成）。改这些文件名要同时改安装脚本。
+
 ## Mac 版
 
 Developer ID Application 证书签名，再交给苹果公证，下载后能直接打开。签名后系统强制开启加固运行时，

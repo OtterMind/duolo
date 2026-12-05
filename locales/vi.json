@@ -149,6 +149,7 @@
   "error.branchExists": "Nhánh “{name}” đã tồn tại. Hãy chọn tên khác.",
   "error.promptChanged": "Agent không còn chờ câu trả lời này nữa. Hãy xem nó đang hỏi gì.",
   "error.commandExpired": "Lệnh đến máy tính quá muộn nên không được thực hiện.",
+  "error.computerTooOld": "Duolo trên máy tính đã quá cũ để làm việc này. Hãy cập nhật Duolo trên máy tính rồi thử lại.",
   "error.commandUnconfirmed": "Máy tính đã dừng trước khi xác nhận lệnh này đã được thực hiện hay chưa. Hãy kiểm tra nhiệm vụ trước khi gửi lại.",
   "error.badPairingLink": "Đây không phải mã ghép nối của Duolo. Hãy quét mã hiển thị trên máy tính.",
   "error.invalidPairingCode": "Mã này đã hết hạn hoặc đã được dùng. Hãy hiển thị mã mới trên máy tính.",

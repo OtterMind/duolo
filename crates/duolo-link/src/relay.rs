@@ -239,6 +239,10 @@ fn handle(link: &Link, device: &str, frame: Frame, socket: &mut Socket) -> Resul
                     on_phone_message(link, &from, message);
                 } else if let Some(request) = crate::localhost::decode(&plaintext) {
                     crate::localhost::serve(link, &from, request);
+                } else if let Some(id) = desk::unreadable_command(&plaintext) {
+                    // A newer phone's command: say this computer is too old for it rather than leave the phone waiting.
+                    let result = desk::refused(duolo_core::UserError::ComputerTooOld.code());
+                    link.send_to(&from, DesktopMessage::Result { id, result });
                 }
             } else {
                 eprintln!("link: ignored a message from {from} that cannot be decrypted");

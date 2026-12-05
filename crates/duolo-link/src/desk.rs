@@ -44,6 +44,13 @@ pub fn decode(plaintext: &[u8]) -> Option<PhoneMessage> {
     (packet.v == duolo_core::wire::VERSION).then_some(packet.message)
 }
 
+/// A command [`decode`] couldn't read (a newer phone sent one this computer doesn't know): its id, so the phone hears back
+/// that the computer is too old instead of waiting for nothing.
+pub fn unreadable_command(plaintext: &[u8]) -> Option<String> {
+    let packet: serde_json::Value = serde_json::from_slice(plaintext).ok()?;
+    (packet["type"] == "command").then(|| packet["id"].as_str().map(str::to_string)).flatten()
+}
+
 /// 任务的事件分成几条消息：每条最多 [`PAGE`] 条事件、不超过 [`MAX_PLAIN`]。
 /// 只发第一页：手机看 `latest` 没到就接着要。
 pub fn events_page(task: TaskId, events: Vec<TaskEvent>, latest: u64) -> DesktopMessage {
@@ -177,6 +184,16 @@ mod tests {
         assert_eq!(decode(br#"{"v":1,"type":"dance"}"#), None);
         assert_eq!(decode(br#"{"v":2,"type":"sync"}"#), None);
         assert_eq!(decode(b"not json"), None);
+    }
+
+    #[test]
+    fn a_command_it_does_not_know_still_has_an_id_to_answer() {
+        let newer = br#"{"v":1,"type":"command","id":"c-1","at":1,"command":{"type":"brew_coffee"}}"#;
+        assert_eq!(decode(newer), None);
+        assert_eq!(unreadable_command(newer).as_deref(), Some("c-1"));
+        assert_eq!(unreadable_command(br#"{"v":1,"type":"dance","id":"x"}"#), None);
+        assert_eq!(unreadable_command(br#"{"v":1,"type":"command"}"#), None);
+        assert_eq!(unreadable_command(b"not json"), None);
     }
 
     #[test]

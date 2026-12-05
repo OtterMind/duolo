@@ -149,6 +149,7 @@
   "error.branchExists": "O branch “{name}” já existe. Escolha outro nome.",
   "error.promptChanged": "O agente não está mais esperando esta resposta. Veja o que ele pergunta agora.",
   "error.commandExpired": "Chegou tarde demais ao seu computador e não foi executado.",
+  "error.computerTooOld": "O Duolo no seu computador é antigo demais para isso. Atualize o Duolo no computador e tente de novo.",
   "error.commandUnconfirmed": "Seu computador parou antes de confirmar se isso foi executado. Confira a tarefa antes de enviar de novo.",
   "error.badPairingLink": "Este não é um código de pareamento do Duolo. Escaneie o que aparece no seu computador.",
   "error.invalidPairingCode": "Este código expirou ou já foi usado. Mostre um novo no seu computador.",

@@ -149,6 +149,7 @@
   "error.branchExists": "“{name}” dalı zaten var. Başka bir ad seçin.",
   "error.promptChanged": "Ajan artık bu yanıtı beklemiyor. Şimdi ne sorduğuna bakın.",
   "error.commandExpired": "Bilgisayarınıza çok geç ulaştığı için çalıştırılmadı.",
+  "error.computerTooOld": "Bilgisayarındaki Duolo bunun için fazla eski. Bilgisayardaki Duolo’yu güncelle ve tekrar dene.",
   "error.commandUnconfirmed": "Bilgisayarınız bunun yapılıp yapılmadığını doğrulamadan durdu. Yeniden göndermeden önce görevi kontrol edin.",
   "error.badPairingLink": "Bu bir Duolo eşleştirme kodu değil. Bilgisayarınızda gösterilen kodu tarayın.",
   "error.invalidPairingCode": "Bu kodun süresi dolmuş veya kod kullanılmış. Bilgisayarınızda yenisini gösterin.",

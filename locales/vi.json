@@ -1671,5 +1671,17 @@
   "home.wakeCancel": "Hủy",
   "home.memory": "Điều tôi nhớ",
   "home.memoryBody": "Thói quen của bạn và quy ước của từng dự án, ghi trong một ghi chú bạn có thể sửa",
-  "home.memorySay": "Bạn nhớ gì về cách tôi thích làm việc? Cho tôi xem ghi chú của bạn."
+  "home.memorySay": "Bạn nhớ gì về cách tôi thích làm việc? Cho tôi xem ghi chú của bạn.",
+  "action.toolDetail": "{plugin} · {params}",
+  "home.toolSay": "Dùng {tool}: ",
+  "home.group.tools": "Từ plugin",
+  "cli.help.pluginProject": "Tạo trong ~/DuoloProjects/Plugins và thêm vào Duolo làm dự án",
+  "cli.help.pluginEntry": "In mục của plugin cho index.json của danh mục, theo commit hiện tại",
+  "cli.help.pluginRepo": "Kho git của plugin (mặc định: remote origin)",
+  "plugin.projectCreated": "Đã tạo {dir} và thêm vào Duolo làm dự án {project}.",
+  "plugin.entryNoCommit": "Thư mục này chưa có commit nào. Hãy commit plugin trước.",
+  "plugin.entryNoRepo": "Không có git remote tên origin. Chỉ định kho bằng --repo <URL>.",
+  "plugin.entryUncommitted": "Có thay đổi chưa commit; mục này trỏ tới commit gần nhất.",
+  "plugin.entryNotPushed": "Commit này chưa được đẩy lên. Hãy đẩy lên trước, nếu không danh mục không cài được.",
+  "plugin.devLogsHint": "{dir} đã được tải ở chế độ phát triển với tên {id}. Sửa đổi sẽ tải lại nó. Xem nhật ký bằng duolo plugin logs {id}."
 }

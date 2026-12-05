@@ -3,6 +3,7 @@
 //! [`Desk`], the same way `duolo-link` works, so it can be tested on its own and later move into a daemon.
 
 pub mod actions;
+pub mod bot_tools;
 pub mod catalog;
 pub mod crash;
 pub mod desk;

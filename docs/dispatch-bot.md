@@ -106,11 +106,18 @@ Duolo 自带的定时检查，不建任务、不花 token：
 - **bot 装插件（已做）**：`plugin.install` 动作，风险 `external`（默认要批准）。参数是目录里的 `{"id"}`，或者
   `{"repo", "rev"}`（未审核，方案卡上标出来）。引擎不依赖插件宿主，这个动作由外层（命令行、桌面应用）用
   `Engine::add_action` 注册进来——以后插件的 `bot_tools` 也走这条路。
-- **bot 帮你做插件**：首页"做一个插件"→ bot 问清楚、选模板 → 方案里一个插件开发任务（在 `~/DuoloProjects/Plugins/<id>`，
-  从 `duolo plugin new` 开始，任务自动带上插件开发说明）→ `duolo plugin dev` 加载、`duolo plugin check` 检查，不过就打回去改 →
-  你试过之后选：只自己用、推到 git 分享给团队、提交到官方目录（bot 帮你写 PR）。
-- **`bot_tools`**：插件声明自己给 bot 的动作（种类以插件 id 开头、参数、风险等级、给 bot 的说明），由插件的程序执行；
-  首页的能力卡片、快捷入口也能由插件加。风险等级不能低于插件申请的能力对应的等级。
+- **bot 帮你做插件（已做）**：首页"做一个插件"或插件页"让 Duolo Bot 做"→ bot 问清楚怎么用、要哪些权限 →
+  `duolo plugin new <id> --project` 在 `~/DuoloProjects/Plugins/<id>` 建好并加成项目（先不建 git 仓库，任务就在这个文件夹里干活，
+  `duolo plugin dev` 加载的是长期存在的文件夹，任务归档也不受影响）→ 方案里一个任务，做完的标准是 `duolo plugin check .` 通过、
+  `duolo plugin dev .` 加载好 → 告诉你怎么试，有问题打回去改 → 你选：只自己用；分享给团队（建仓库、推送，对方
+  `duolo plugin add <地址>#<提交>`）；提交到官方目录（`duolo plugin entry <文件夹> --repo <地址>` 生成条目，bot 用 `gh` fork
+  `OtterMind/duolo-plugins` 开 PR）。推送、开 PR 都要你先同意。模板自带 `AGENTS.md`（`CLAUDE.md` 引用它），写给干活的 Agent：
+  怎么检查、加载、看日志、提供 bot 工具、分享。`duolo plugin dev` 没有终端时（Agent 在跑）注册完就返回，不跟日志。
+- **`bot_tools`（已做）**：清单里 `[[contributes.bot_tools]]`（`name`、`title`、`guide`、`risk`，可选 `description`、`icon`），
+  动作种类 `<插件 id>.<name>`；风险等级取声明的和插件能力对应的较高者（`Capability::least_risk`：能联网、给 Agent 发消息的算对外，
+  建任务、存密钥的至少算难撤销）。程序回答 `botTool/run`（SDK：`duolo.botTools.register`），返回一句话。
+  引擎用"动作来源"（`Engine::add_action_source`）每次列动作时取开着的插件的工具，开关插件马上生效；桌面应用用插件宿主重载时更新的副本，
+  不在引擎锁里等宿主；命令行为一次调用临时起一个宿主。带 `description` 的工具在首页"来自插件"一组里出卡片。
 
 ## 更主动、记得住
 
@@ -128,4 +135,4 @@ Duolo 自带的定时检查，不建任务、不花 token：
 
 1. 动作和动作清单、风险等级和批准设置、逐项批准；巡检和工作目录清理；首页。
 2. 插件页的"发现"和官方目录；`plugin.install` 动作；叫醒；记忆。（已做；"更多事件"挪到以后）
-3. bot 帮你做插件的完整流程；`bot_tools`；分享和提交到官方目录。
+3. bot 帮你做插件的完整流程；`bot_tools`；分享和提交到官方目录。（已做）

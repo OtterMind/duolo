@@ -1671,5 +1671,17 @@
   "home.wakeCancel": "Batalkan",
   "home.memory": "Yang saya ingat",
   "home.memoryBody": "Preferensi Anda dan konvensi tiap proyek, dalam catatan yang bisa Anda ubah",
-  "home.memorySay": "Apa yang kamu ingat tentang cara saya suka bekerja? Tunjukkan catatanmu."
+  "home.memorySay": "Apa yang kamu ingat tentang cara saya suka bekerja? Tunjukkan catatanmu.",
+  "action.toolDetail": "{plugin} · {params}",
+  "home.toolSay": "Pakai {tool}: ",
+  "home.group.tools": "Dari plugin",
+  "cli.help.pluginProject": "Buat di ~/DuoloProjects/Plugins dan tambahkan ke Duolo sebagai proyek",
+  "cli.help.pluginEntry": "Cetak entri plugin untuk index.json katalog, pada commit saat ini",
+  "cli.help.pluginRepo": "Repositori git plugin (bawaan: remote origin)",
+  "plugin.projectCreated": "{dir} sudah dibuat dan ditambahkan ke Duolo sebagai proyek {project}.",
+  "plugin.entryNoCommit": "Folder ini belum punya commit. Commit plugin dulu.",
+  "plugin.entryNoRepo": "Tidak ada remote git bernama origin. Tentukan repositori dengan --repo <URL>.",
+  "plugin.entryUncommitted": "Ada perubahan yang belum di-commit; entri menunjuk ke commit terakhir.",
+  "plugin.entryNotPushed": "Commit ini belum di-push. Push dulu, kalau tidak katalog tidak bisa memasangnya.",
+  "plugin.devLogsHint": "{dir} dimuat dalam mode pengembangan sebagai {id}. Perubahan memuat ulang. Lihat log-nya dengan duolo plugin logs {id}."
 }

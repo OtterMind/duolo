@@ -1671,5 +1671,17 @@
   "home.wakeCancel": "Cancel",
   "home.memory": "What I remember",
   "home.memoryBody": "Your preferences and each project's conventions, in a note you can edit",
-  "home.memorySay": "What do you remember about how I like to work? Show me your notes."
+  "home.memorySay": "What do you remember about how I like to work? Show me your notes.",
+  "action.toolDetail": "{plugin} · {params}",
+  "home.toolSay": "Use {tool}: ",
+  "home.group.tools": "From plugins",
+  "cli.help.pluginProject": "Create it in ~/DuoloProjects/Plugins and add it to Duolo as a project",
+  "cli.help.pluginEntry": "Print the plugin's entry for a catalog's index.json, at the current commit",
+  "cli.help.pluginRepo": "The plugin's git repository (default: the origin remote)",
+  "plugin.projectCreated": "Created {dir} and added it to Duolo as project {project}.",
+  "plugin.entryNoCommit": "This folder has no commit yet. Commit the plugin first.",
+  "plugin.entryNoRepo": "There is no git remote named origin. Give the repository with --repo <URL>.",
+  "plugin.entryUncommitted": "There are uncommitted changes; the entry points at the last commit.",
+  "plugin.entryNotPushed": "This commit isn't pushed yet. Push it first, or the catalog can't install it.",
+  "plugin.devLogsHint": "{dir} is loaded in development mode as {id}. Edits reload it. See what it logs with duolo plugin logs {id}."
 }

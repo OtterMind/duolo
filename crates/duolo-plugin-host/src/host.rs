@@ -497,6 +497,25 @@ impl Host {
             .collect()
     }
 
+    /// The active plugins' tools for Duolo Bot.
+    pub fn bot_tools(&self) -> Vec<crate::bot_tools::BotTool> {
+        crate::bot_tools::list(&self.state().registry)
+    }
+
+    /// Runs one of a plugin's `bot_tools` (`botTool/run`) and returns its note. Takes as long as the plugin needs:
+    /// never call it with a lock held.
+    pub fn run_bot_tool(&self, plugin: &str, tool: &str, params: Value) -> Result<String, HostError> {
+        if !self.bot_tools().iter().any(|t| t.plugin == plugin && t.name == tool) {
+            return Err(HostError::Unavailable { plugin: plugin.into() });
+        }
+        let params = duolo_plugin_api::protocol::BotToolRunParams { tool: tool.into(), params };
+        let answer = self.call(plugin, method::BOT_TOOL_RUN, serde_json::to_value(params).unwrap_or_default())?;
+        Ok(match answer {
+            Value::String(note) => note,
+            other => other.get("note").and_then(Value::as_str).unwrap_or_default().to_string(),
+        })
+    }
+
     /// Hands an agent's tool call to the plugin (`tool/call`); the caller found the task and its grants. Takes
     /// as long as the plugin needs: never call it with a lock held.
     pub fn call_tool(&self, plugin: &str, params: ToolCallParams) -> Result<Value, HostError> {

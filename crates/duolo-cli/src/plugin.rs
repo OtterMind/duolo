@@ -22,6 +22,14 @@ pub(crate) enum PluginCmd {
         id: String,
         #[arg(long, value_enum, default_value = "program")]
         template: Template,
+        /// Create it in ~/DuoloProjects/Plugins and add it to Duolo as a project.
+        #[arg(long)]
+        project: bool,
+    },
+    Entry {
+        dir: PathBuf,
+        #[arg(long)]
+        repo: Option<String>,
     },
     Ls,
     Search {
@@ -70,7 +78,14 @@ pub(crate) fn help(cmd: clap::Command) -> clap::Command {
     let id = |c: clap::Command| c.mut_arg("id", |a| a.help(t("cli.help.pluginId")));
     cmd.about(t("cli.help.plugin"))
         .mut_subcommand("new", |c| {
-            id(c.about(t("cli.help.pluginNew"))).mut_arg("template", |a| a.help(t("cli.help.pluginTemplate")))
+            id(c.about(t("cli.help.pluginNew")))
+                .mut_arg("template", |a| a.help(t("cli.help.pluginTemplate")))
+                .mut_arg("project", |a| a.help(t("cli.help.pluginProject")))
+        })
+        .mut_subcommand("entry", |c| {
+            c.about(t("cli.help.pluginEntry"))
+                .mut_arg("dir", |a| a.help(t("cli.help.pluginDir")))
+                .mut_arg("repo", |a| a.help(t("cli.help.pluginRepo")))
         })
         .mut_subcommand("ls", |c| c.about(t("cli.help.pluginLs")))
         .mut_subcommand("search", |c| {
@@ -105,7 +120,9 @@ pub(crate) fn help(cmd: clap::Command) -> clap::Command {
 
 pub(crate) fn run(paths: &Paths, cwd: &Path, cmd: PluginCmd) -> Result<()> {
     match cmd {
-        PluginCmd::New { id, template } => scaffold(cwd, &id, template),
+        PluginCmd::New { id, template, project: false } => scaffold(cwd, &id, template).map(|_| ()),
+        PluginCmd::New { id, template, project: true } => new_project(paths, &id, template),
+        PluginCmd::Entry { dir, repo } => entry(&cwd.join(dir), repo),
         PluginCmd::Ls => {
             list(&Registry::load(paths, crate::builtins()));
             Ok(())
@@ -137,7 +154,87 @@ pub(crate) enum Template {
     Program,
 }
 
-fn scaffold(cwd: &Path, id: &str, template: Template) -> Result<()> {
+/// `duolo plugin new --project`: the plugin in ~/DuoloProjects/Plugins, added to Duolo as a project, so Duolo Bot
+/// can plan a task there. Not a git repository yet: the task then works in this folder itself, and the folder
+/// `duolo plugin dev` loads stays when the task is archived (a worktree would not). Prints the folder and the
+/// project id.
+fn new_project(paths: &Paths, id: &str, template: Template) -> Result<()> {
+    let parent = duolo_core::process::projects_dir().join("Plugins");
+    std::fs::create_dir_all(&parent)?;
+    let dir = scaffold(&parent, id, template)?;
+    let mut engine = crate::open_engine(paths.clone())?;
+    let project = engine.add_project(&dir)?;
+    println!("{}", tf("plugin.projectCreated", &[("dir", &dir.display()), ("project", &project)]));
+    Ok(())
+}
+
+/// `duolo plugin entry`: the catalog entry for this plugin at its current commit, to add to the catalog's
+/// `index.json`. Warns on stderr when there are uncommitted changes or the commit isn't pushed.
+fn entry(dir: &Path, repo: Option<String>) -> Result<()> {
+    let checked = check(dir, false);
+    let Some(manifest) = checked.manifest.as_ref().filter(|_| checked.ok()) else {
+        for problem in &checked.problems {
+            eprintln!("{}", line(problem));
+        }
+        return Err(Plain(t("plugin.checkFailed")).into());
+    };
+    let commit = duolo_git::head_commit(dir).map_err(|_| Plain(t("plugin.entryNoCommit")))?;
+    let repo = repo.or_else(|| duolo_git::remote_url(dir, "origin")).ok_or_else(|| Plain(t("plugin.entryNoRepo")))?;
+    if duolo_git::unmerged(dir, "HEAD").is_ok_and(|(_, files)| files > 0) {
+        eprintln!("duolo: {}", t("plugin.entryUncommitted"));
+    }
+    if !duolo_git::pushed(dir, &commit) {
+        eprintln!("duolo: {}", t("plugin.entryNotPushed"));
+    }
+    let locales = locale_codes(dir);
+    let english = |text: &str| -> String {
+        let Some(key) = duolo_plugin_api::manifest::text_key(text) else { return text.to_string() };
+        read_locale(dir, "en").and_then(|c| c.get(key).cloned()).unwrap_or_else(|| text.to_string())
+    };
+    let description = manifest.description.as_deref().map(english).unwrap_or_default();
+    let descriptions: serde_json::Map<String, serde_json::Value> = locales
+        .iter()
+        .filter(|code| code.as_str() != "en")
+        .filter_map(|code| {
+            let key = duolo_plugin_api::manifest::text_key(manifest.description.as_deref()?)?;
+            let text = read_locale(dir, code)?.get(key)?.clone();
+            Some((code.clone(), serde_json::Value::String(text)))
+        })
+        .collect();
+    let mut entry = serde_json::json!({
+        "id": manifest.id,
+        "name": english(&manifest.name),
+        "description": description,
+        "version": manifest.version,
+        "repo": repo,
+        "rev": commit,
+        "author": "",
+        "tags": [],
+        "execution": manifest.execution.name(),
+        "capabilities": manifest.capabilities.iter().map(duolo_plugin_api::Capability::name).collect::<Vec<_>>(),
+    });
+    if !descriptions.is_empty() {
+        entry["descriptions"] = serde_json::Value::Object(descriptions);
+    }
+    println!("{}", serde_json::to_string_pretty(&entry)?);
+    Ok(())
+}
+
+fn locale_codes(dir: &Path) -> Vec<String> {
+    let entries = std::fs::read_dir(dir.join("locales")).into_iter().flatten().flatten();
+    let mut codes: Vec<String> =
+        entries.filter_map(|e| e.path().file_stem().map(|s| s.to_string_lossy().into_owned())).collect();
+    codes.sort();
+    codes
+}
+
+fn read_locale(dir: &Path, code: &str) -> Option<std::collections::BTreeMap<String, String>> {
+    let text = std::fs::read_to_string(dir.join("locales").join(format!("{code}.json"))).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+/// Creates the plugin folder `<cwd>/<id>` from a template and checks it. Returns the folder.
+fn scaffold(cwd: &Path, id: &str, template: Template) -> Result<PathBuf> {
     if !duolo_plugin_api::manifest::valid_plugin_id(id) {
         return Err(Plain(tf("pluginCheck.idFormat", &[("id", &id)])).into());
     }
@@ -169,7 +266,11 @@ fn scaffold(cwd: &Path, id: &str, template: Template) -> Result<()> {
         }
     };
     std::fs::write(dir.join(duolo_plugin_api::MANIFEST_FILE), manifest.replace("{{id}}", id))?;
-    check_one(&dir)
+    // How to build it, for whichever agent works here (Codex reads AGENTS.md, Claude CLAUDE.md).
+    std::fs::write(dir.join("AGENTS.md"), include_str!("../../../sdk/templates/AGENTS.md"))?;
+    std::fs::write(dir.join("CLAUDE.md"), include_str!("../../../sdk/templates/CLAUDE.md"))?;
+    check_one(&dir)?;
+    Ok(dir)
 }
 
 fn list(registry: &Registry) {
@@ -414,9 +515,14 @@ fn dev(paths: &Paths, dir: &Path, remove: bool) -> Result<()> {
     };
     node_notice(paths, manifest)?;
     state::set_dev(&file, &dir, true)?;
-    println!("{}", tf("plugin.devAdded", &[("dir", &dir.display()), ("id", &manifest.id)]));
-    let log = PluginLog::new(&paths.plugin_data().join(&manifest.id));
-    follow_log(&log, log.tail(1000));
+    // Following the log only makes sense for someone watching; an agent running this gets its answer and goes on.
+    if std::io::stdout().is_terminal() {
+        println!("{}", tf("plugin.devAdded", &[("dir", &dir.display()), ("id", &manifest.id)]));
+        let log = PluginLog::new(&paths.plugin_data().join(&manifest.id));
+        follow_log(&log, log.tail(1000));
+    } else {
+        println!("{}", tf("plugin.devLogsHint", &[("dir", &dir.display()), ("id", &manifest.id)]));
+    }
     Ok(())
 }
 
@@ -467,7 +573,7 @@ pub(crate) fn line(problem: &Problem) -> String {
 
 /// What a plugin host needs from its surroundings, for the command line: plugins asked for something here
 /// get nothing (the command line shows no overview and runs no plugin commands).
-struct CliDesk;
+pub(crate) struct CliDesk;
 
 impl duolo_plugin_host::Desk for CliDesk {
     fn overview(&self) -> duolo_core::wire::Overview {

@@ -37,6 +37,9 @@ export interface Duolo extends InitializeParams {
   commands: { register(id: string, handler: (p: CommandRunParams) => Awaitable<unknown>): void };
   /** Answers one of the manifest's `agent_tools`; what it returns goes to the agent, a thrown error's message too. */
   tools: { register(name: string, handler: (p: ToolCallParams) => Awaitable<unknown>): void };
+  /** Answers one of the manifest's `bot_tools` with the params Duolo Bot passed; return one sentence on what was
+   * done (or `{ note }`). A thrown error's message is shown as why it failed. */
+  botTools: { register(name: string, handler: (params: Record<string, unknown>) => Awaitable<string | { note: string }>): void };
   events: { on<K extends TaskEvent["type"] | QuotaKind>(type: K, handler: (e: EventOf<K>, dropped: number) => Awaitable<void>): void };
   hooks: { on<K extends keyof HookPayload>(name: K, handler: (p: HookPayload[K]) => Awaitable<HookPayload[K] | void>): void };
   schedules: { on(id: string, handler: (p: ScheduleFireParams) => Awaitable<void>): void };

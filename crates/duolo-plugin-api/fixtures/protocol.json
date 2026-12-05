@@ -34,6 +34,7 @@
   "log": { "level": "warn", "message": "webhook returned 429, retrying" },
   "actionState": { "task": 3, "action": "tests", "badge": "2", "busy": false },
   "errorCode": "capabilityDenied",
+  "botToolRun": { "tool": "post-standup", "params": { "channel": "team" } },
   "toolCall": { "tool": "db_query", "task": 3, "grants": { "c1": "read" }, "arguments": { "connection": "c1", "sql": "SELECT 1" } },
   "grantsGet": { "project": "shop" },
   "projectGrants": { "defaults": { "c1": "read" }, "tasks": [{ "task": 3, "grants": { "c1": "write", "c2": null } }] },

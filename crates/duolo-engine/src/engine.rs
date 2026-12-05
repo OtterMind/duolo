@@ -232,6 +232,8 @@ pub struct Engine {
     reply_language: String,
     /// Actions registered from outside the engine (the plugin host's `plugin.install`, later plugins' `bot_tools`).
     pub(crate) extra_actions: Vec<std::sync::Arc<dyn crate::actions::Action>>,
+    /// Actions that come and go (see [`Engine::add_action_source`]).
+    pub(crate) action_sources: Vec<crate::actions::ActionSource>,
     /// 上次叫来审阅的 Agent（`settings.json` 的 `reviewer`）。
     last_reviewer: Option<AgentKind>,
     /// 上次选的运行方式（`settings.json` 的 `surface`），新任务照着用。
@@ -341,6 +343,7 @@ impl Engine {
             reviews: HashMap::new(),
             reply_language: duolo_core::config::DEFAULT_REPLY_LANGUAGE.to_string(),
             extra_actions: Vec::new(),
+            action_sources: Vec::new(),
             last_reviewer,
             last_surface,
             pane: Size::new(24, 80),

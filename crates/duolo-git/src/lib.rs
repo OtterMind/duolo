@@ -764,6 +764,16 @@ pub fn unmerged(worktree: &Path, base: &str) -> Result<(u32, u32)> {
     Ok((commits, files))
 }
 
+/// The commit checked out.
+pub fn head_commit(repo: &Path) -> Result<String> {
+    git(repo, &["rev-parse", "--verify", "HEAD"])
+}
+
+/// Whether `commit` is on a remote-tracking branch, i.e. pushed as far as this clone knows.
+pub fn pushed(repo: &Path, commit: &str) -> bool {
+    git(repo, &["branch", "-r", "--contains", commit]).is_ok_and(|out| !out.is_empty())
+}
+
 /// Clones `url` into `dest` (which must not exist) and checks out `rev` (a tag, branch or commit; the default
 /// branch when `None`). Returns the commit checked out. Never asks for credentials: a private repository fails
 /// instead of waiting on a prompt nobody sees.

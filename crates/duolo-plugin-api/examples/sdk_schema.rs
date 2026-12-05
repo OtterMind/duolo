@@ -35,6 +35,7 @@ fn main() {
         ActionStateParams,
         ErrorCode,
         ToolCallParams,
+        BotToolRunParams,
         GrantsGetParams,
         ProjectGrants,
         TaskGrants,

@@ -1671,5 +1671,17 @@
   "home.wakeCancel": "Отменить",
   "home.memory": "Что я помню",
   "home.memoryBody": "Ваши предпочтения и правила каждого проекта — в заметке, которую можно править",
-  "home.memorySay": "Что ты помнишь о том, как я люблю работать? Покажи свои заметки."
+  "home.memorySay": "Что ты помнишь о том, как я люблю работать? Покажи свои заметки.",
+  "action.toolDetail": "{plugin} · {params}",
+  "home.toolSay": "Использовать {tool}: ",
+  "home.group.tools": "Из плагинов",
+  "cli.help.pluginProject": "Создать в ~/DuoloProjects/Plugins и добавить в Duolo как проект",
+  "cli.help.pluginEntry": "Вывести запись плагина для index.json каталога на текущем коммите",
+  "cli.help.pluginRepo": "git-репозиторий плагина (по умолчанию — удалённый origin)",
+  "plugin.projectCreated": "Создана папка {dir}, она добавлена в Duolo как проект {project}.",
+  "plugin.entryNoCommit": "В этой папке ещё нет коммитов. Сначала закоммитьте плагин.",
+  "plugin.entryNoRepo": "Нет удалённого git-репозитория origin. Укажите репозиторий через --repo <URL>.",
+  "plugin.entryUncommitted": "Есть незакоммиченные изменения; запись указывает на последний коммит.",
+  "plugin.entryNotPushed": "Этот коммит ещё не отправлен. Сначала отправьте его, иначе каталог не сможет его установить.",
+  "plugin.devLogsHint": "{dir} загружен в режиме разработки как {id}. Изменения перезагружают его. Журнал: duolo plugin logs {id}."
 }

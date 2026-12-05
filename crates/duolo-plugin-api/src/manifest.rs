@@ -159,12 +159,13 @@ contributes! {
         task_actions: ActionSpec => Data,
         task_menu: ActionSpec => Data,
         agent_tools: AgentToolSpec => Program,
+        bot_tools: BotToolSpec => Program,
         grants: GrantSpec => Program,
         project_menu: ProjectMenuSpec => Data,
     }
     reserved {
         wallpapers, notifiers, mcp_servers, skills,
-        prompts, reviewers, bot_tools, keybindings, settings, connections,
+        prompts, reviewers, keybindings, settings, connections,
         mobile_cards, task_badges,
     }
 }
@@ -278,6 +279,38 @@ pub struct AgentToolSpec {
     pub description: String,
     /// JSON Schema of the arguments, an object.
     pub input_schema: toml::Value,
+}
+
+/// Something Duolo Bot can do with the plugin (docs/dispatch-bot.md, "bot_tools"). It becomes an action of kind
+/// `<plugin id>.<name>`: the bot runs it directly or puts it in a plan, as its risk and the user's settings say,
+/// and the plugin's program answers `botTool/run`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BotToolSpec {
+    /// Lowercase letters, digits and `-`: `post-standup`.
+    pub name: String,
+    /// What a plan card says, e.g. `%tool.post%`.
+    pub title: String,
+    /// For the bot, in English: what it does, when to use it, and its params (a JSON object).
+    pub guide: String,
+    /// `read`, `reversible`, `hard` or `external`. Raised to what the plugin's capabilities allow
+    /// ([`BotToolSpec::risk_with`]).
+    pub risk: duolo_core::Risk,
+    /// A card on the bot's home: one line on what it does (`%key%` allowed). No card when absent.
+    #[serde(default)]
+    pub description: Option<String>,
+    /// A name from [`ICONS`], for the home card.
+    #[serde(default)]
+    pub icon: Option<String>,
+}
+
+impl BotToolSpec {
+    /// The risk the bot's approval settings use: the declared one, but never lower than what the plugin may do
+    /// (a plugin that can reach the network or send to agents may act outside this computer).
+    pub fn risk_with(&self, capabilities: &[Capability]) -> duolo_core::Risk {
+        let floor = capabilities.iter().map(Capability::least_risk).max().unwrap_or(duolo_core::Risk::Read);
+        self.risk.max(floor)
+    }
 }
 
 /// An item in a project's menu in the sidebar (and a task's, for that task) that opens one of the plugin's
@@ -838,6 +871,21 @@ impl Validator<'_> {
             let object = tool.input_schema.get("type").and_then(toml::Value::as_str) == Some("object");
             if !object {
                 self.error(Code::Value, &[("field", &"agent_tools.input_schema"), ("value", &tool.name)]);
+            }
+        }
+        let mut bot_tools = BTreeSet::new();
+        for tool in &c.bot_tools {
+            if !valid_id(&tool.name) || !bot_tools.insert(&tool.name) {
+                self.error(Code::Value, &[("field", &"bot_tools.name"), ("value", &tool.name)]);
+            }
+            if tool.title.trim().is_empty() {
+                self.error(Code::Value, &[("field", &"bot_tools.title"), ("value", &tool.name)]);
+            }
+            if tool.guide.trim().is_empty() || tool.guide.chars().count() > 2048 {
+                self.error(Code::Value, &[("field", &"bot_tools.guide"), ("value", &tool.name)]);
+            }
+            if let Some(icon) = tool.icon.as_ref().filter(|i| !ICONS.contains(&i.as_str())) {
+                self.error(Code::Icon, &[("id", &tool.name), ("icon", icon)]);
             }
         }
         self.unique("project_menu", c.project_menu.iter().map(|m| &m.id));
@@ -1472,6 +1520,32 @@ levels = ["read", "write"]
         let root = plugin("x", &format!("{PROGRAM}{bad}"), &[]);
         assert_eq!(codes(&check(&root.path().join("x"), false)), [Code::Value, Code::Value, Code::Duplicate]);
         // Tools are answered by a program.
+        let root = plugin("x", &format!("{THEME}{tools}"), &[]);
+        assert!(codes(&check(&root.path().join("x"), false)).contains(&Code::Execution));
+    }
+
+    #[test]
+    fn bot_tools_are_checked_and_their_risk_follows_the_capabilities() {
+        let tools = r#"
+[[contributes.bot_tools]]
+name = "post-standup"
+title = "Post the standup"
+guide = "Posts yesterday's summary to the team channel. Params: {}"
+risk = "reversible"
+icon = "message-square"
+"#;
+        let root = plugin("x", &format!("{PROGRAM}{tools}"), &[]);
+        let checked = check(&root.path().join("x"), false);
+        assert_eq!(codes(&checked), []);
+        let tool = &checked.manifest.unwrap().contributes.bot_tools[0];
+        assert_eq!(tool.risk_with(&[]), duolo_core::Risk::Reversible);
+        assert_eq!(tool.risk_with(&[Capability::TaskCreate]), duolo_core::Risk::Hard);
+        assert_eq!(tool.risk_with(&[Capability::Net("slack.com".into())]), duolo_core::Risk::External);
+        let bad = tools.replace("post-standup", "Post Standup").replace("message-square", "nope");
+        let root = plugin("x", &format!("{PROGRAM}{bad}"), &[]);
+        assert_eq!(codes(&check(&root.path().join("x"), false)), [Code::Value, Code::Icon]);
+        let root = plugin("x", &format!("{PROGRAM}{}", tools.replace("reversible", "risky")), &[]);
+        assert!(check(&root.path().join("x"), false).manifest.is_none());
         let root = plugin("x", &format!("{THEME}{tools}"), &[]);
         assert!(codes(&check(&root.path().join("x"), false)).contains(&Code::Execution));
     }

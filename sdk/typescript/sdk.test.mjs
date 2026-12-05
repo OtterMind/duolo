@@ -92,6 +92,22 @@ test("tools answer agents with the task's grants, and secrets go to the host", {
   assert.match((await next()).error.message, /unknownTool/);
 });
 
+test("bot tools answer with a note for the bot", { timeout: 5000 }, async t => {
+  const { send, next } = peer(t, `{ activate(api) {
+    api.botTools.register("post-standup", async p => "Posted to " + p.channel);
+    api.botTools.register("fail", async () => { throw new Error("No channel set."); });
+  } }`);
+  send({ id: 1, method: "initialize", params: { api: [1, 2], locale: "en" } });
+  await next();
+  send({ id: 2, method: "botTool/run", params: { tool: "post-standup", params: { channel: "team" } } });
+  assert.deepEqual((await next()).result, { note: "Posted to team" });
+  send({ id: 3, method: "botTool/run", params: { tool: "fail", params: {} } });
+  const refused = (await next()).error;
+  assert.deepEqual([refused.message, refused.data], ["No channel set.", { code: "commandFailed" }]);
+  send({ id: 4, method: "botTool/run", params: { tool: "nope" } });
+  assert.match((await next()).error.message, /unknownTool/);
+});
+
 test("calls already pending and calls started after EOF both reject", { timeout: 5000 }, async t => {
   const { send, next, child } = peer(t, `{ activate(api) {
     api.commands.register("check", async () => {

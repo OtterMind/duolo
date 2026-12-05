@@ -53,16 +53,28 @@ pub fn start(app: &AppHandle) {
     let accounts = Arc::new(RwLock::new(registry.native_accounts()));
     let bundled = Arc::new(RwLock::new(enabled_builtins(&registry)));
     let tools = Arc::new(RwLock::new(Vec::new()));
+    let bot_tools = Arc::new(RwLock::new(duolo_plugin_host::bot_tools::list(&registry)));
     let desk = Arc::new(AppDesk {
         app: app.clone(),
         accounts: accounts.clone(),
         bundled: bundled.clone(),
         tools: tools.clone(),
+        bot_tools: bot_tools.clone(),
         refresh: Mutex::new(()),
     });
     state.engine().set_agent_packages(move |id| bundled.read().unwrap_or_else(|p| p.into_inner()).contains(id));
     // A copy kept current on every reload: the engine asks with its lock held, and must not wait for the host's.
     state.engine().set_tool_plugins(move || tools.read().unwrap_or_else(|p| p.into_inner()).clone());
+    // Plugins' tools for Duolo Bot: listed from the same kind of copy, run through this host off the engine lock.
+    let handle = app.clone();
+    let run: duolo_cli::host_actions::ToolRunner = Arc::new(move |plugin: &str, tool: &str, params| {
+        let state = handle.state::<AppState>();
+        let host =
+            state.plugins.get().ok_or_else(|| duolo_core::UserError::PluginUnavailable { plugin: plugin.into() })?;
+        host.run_bot_tool(plugin, tool, params).map_err(|e| e.into_user_error().into())
+    });
+    let listed = move || bot_tools.read().unwrap_or_else(|p| p.into_inner()).clone();
+    state.engine().add_action_source(duolo_cli::host_actions::tools_source(listed, run));
     let host = Host::start(paths, desk.clone(), options);
     state.engine().set_prompt_hooks(Arc::new(PluginHooks(host.clone())));
     let _ = state.plugins.set(host);
@@ -105,6 +117,8 @@ struct AppDesk {
     bundled: Arc<RwLock<HashSet<String>>>,
     /// Plugins offering tools to agents, as of the last reload.
     tools: Arc<RwLock<Vec<String>>>,
+    /// Plugins' tools for Duolo Bot, as of the last reload.
+    bot_tools: Arc<RwLock<Vec<duolo_plugin_host::bot_tools::BotTool>>>,
     refresh: Mutex<()>,
 }
 
@@ -122,6 +136,7 @@ impl AppDesk {
             .collect();
         *self.bundled.write().unwrap_or_else(|p| p.into_inner()) = enabled;
         *self.tools.write().unwrap_or_else(|p| p.into_inner()) = host.tool_plugins();
+        *self.bot_tools.write().unwrap_or_else(|p| p.into_inner()) = host.bot_tools();
         let next = host.native_accounts();
         let mut active = self.accounts.write().unwrap_or_else(|p| p.into_inner());
         if *active != next {

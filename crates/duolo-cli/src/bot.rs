@@ -1,4 +1,4 @@
-//! `duolo action`, `duolo patrol`: the dispatch bot's actions and patrols (docs/dispatch-bot.md).
+//! `duolo action`, `duolo patrol`, `duolo wake`: the dispatch bot's actions, patrols and wake-ups (docs/dispatch-bot.md).
 //!
 //! Actions run right here in the CLI process; when the bot runs them the risk-level settings apply (`duolo_engine::actions::run_direct`).
 
@@ -33,6 +33,68 @@ pub(crate) enum ActionCmd {
 pub(crate) enum PatrolCmd {
     Ls,
     Run,
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum WakeCmd {
+    Add {
+        message: String,
+        #[arg(long)]
+        at: Option<String>,
+        #[arg(long = "in", value_name = "DURATION")]
+        within: Option<String>,
+        #[arg(long, value_name = "TASK")]
+        after: Option<u64>,
+    },
+    Ls,
+    Rm {
+        id: u64,
+    },
+}
+
+pub(crate) fn wake_help(cmd: clap::Command) -> clap::Command {
+    cmd.about(t("cli.help.wake"))
+        .mut_subcommand("add", |c| {
+            c.about(t("cli.help.wakeAdd"))
+                .mut_arg("message", |a| a.help(t("cli.help.wakeMessage")))
+                .mut_arg("at", |a| a.help(t("cli.help.wakeAt")))
+                .mut_arg("within", |a| a.help(t("cli.help.wakeIn")))
+                .mut_arg("after", |a| a.help(t("cli.help.wakeAfter")))
+        })
+        .mut_subcommand("ls", |c| c.about(t("cli.help.wakeLs")))
+        .mut_subcommand("rm", |c| c.about(t("cli.help.wakeRm")).mut_arg("id", |a| a.help(t("cli.help.wakeId"))))
+}
+
+pub(crate) fn wake(mut engine: Engine, cmd: WakeCmd) -> Result<()> {
+    engine.require_dispatch()?;
+    match cmd {
+        WakeCmd::Add { message, at, within, after } => {
+            let at = match (at, within) {
+                (Some(text), None) => Some(duolo_engine::wake::parse_local_time(&text)?),
+                (None, Some(text)) => Some(now_secs() + duolo_engine::wake::parse_duration(&text)?),
+                (None, None) => None,
+                (Some(text), Some(_)) => return Err(duolo_core::UserError::InvalidTime { text }.into()),
+            };
+            let id = engine.add_wake(&message, at, after.map(duolo_core::TaskId))?;
+            let wake = engine.state().bot_wakes.iter().find(|w| w.id == id).cloned();
+            let when = wake.map(|w| duolo_engine::wake::describe_when(engine.state(), &w)).unwrap_or_default();
+            println!("{}", tf("cli.wakeAdded", &[("id", &id), ("when", &when)]));
+        }
+        WakeCmd::Ls => {
+            let state = engine.state();
+            if state.bot_wakes.is_empty() {
+                println!("{}", t("cli.wakeNone"));
+            }
+            for wake in &state.bot_wakes {
+                println!("#{:<4} {}  {}", wake.id, duolo_engine::wake::describe_when(state, wake), wake.message);
+            }
+        }
+        WakeCmd::Rm { id } => {
+            engine.remove_wake(id)?;
+            println!("{}", tf("cli.wakeRemoved", &[("id", &id)]));
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn action_help(cmd: clap::Command) -> clap::Command {

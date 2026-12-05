@@ -30,6 +30,7 @@ mod shells;
 mod status;
 mod switch;
 mod tools;
+pub mod wake;
 pub use tools::ProjectGrants;
 mod task_status;
 mod updates;

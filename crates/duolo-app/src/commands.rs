@@ -948,6 +948,12 @@ pub fn answer_patrols(state: State<'_, AppState>, on: bool) -> Res<()> {
     })?)
 }
 
+/// Cancels a wake-up the bot set (its home lists them).
+#[tauri::command]
+pub fn cancel_wake(state: State<'_, AppState>, id: u64) -> Res<()> {
+    Ok(state.engine().remove_wake(id)?)
+}
+
 /// Whether each risk level needs your approval before the bot does it (Settings → Duolo Bot).
 #[tauri::command]
 pub fn bot_approval(state: State<'_, AppState>) -> std::collections::BTreeMap<duolo_core::Risk, bool> {

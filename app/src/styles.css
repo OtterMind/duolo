@@ -4459,6 +4459,7 @@ body.is-dragging-pane * {
 }
 .bot-home-now-row,
 .bot-home-patrol,
+.bot-home-wake,
 .bot-home-patrol-foot {
   display: flex;
   align-items: center;
@@ -4477,10 +4478,17 @@ body.is-dragging-pane * {
 .bot-home-now-row.is-fine svg {
   color: var(--pass);
 }
+.bot-home-wake + .bot-home-wake {
+  border-top: 1px solid var(--line);
+}
+.bot-home-wake .bot-can-title {
+  overflow-wrap: anywhere;
+}
 .bot-home-patrol {
   cursor: pointer;
 }
 .bot-home-patrol .grow,
+.bot-home-wake .grow,
 .bot-home-entry .grow {
   display: flex;
   flex-direction: column;

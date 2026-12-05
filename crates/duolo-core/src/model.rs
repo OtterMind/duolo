@@ -725,6 +725,11 @@ pub struct State {
     /// Patrol results (see `duolo_engine::patrol`).
     #[serde(default)]
     pub patrol: crate::dispatch::PatrolState,
+    /// Times and conditions the bot asked to be woken up at (see `duolo_engine::wake`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bot_wakes: Vec<crate::dispatch::BotWake>,
+    #[serde(default = "State::first_task_id")]
+    pub next_wake_id: u64,
 }
 
 impl Default for State {
@@ -742,6 +747,8 @@ impl Default for State {
             next_plan_id: Self::first_task_id(),
             automation_digest_at: None,
             patrol: Default::default(),
+            bot_wakes: Vec::new(),
+            next_wake_id: Self::first_task_id(),
         }
     }
 }

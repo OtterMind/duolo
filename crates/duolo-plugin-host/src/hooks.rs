@@ -262,6 +262,7 @@ mod tests {
         let budget = Budget { per_plugin: Duration::from_millis(80), total: Duration::from_millis(100) };
         let mut timeouts = Vec::new();
         let mut skips = Vec::new();
+        let started = Instant::now();
         let outcome = chain(
             hook::AGENT_PROMPT_BEFORE,
             &names(&["a.one", "a.two", "a.three"]),
@@ -276,7 +277,15 @@ mod tests {
         );
         assert_eq!(outcome.payload["text"], "hi");
         assert_eq!(timeouts[0], Duration::from_millis(80));
-        assert!(timeouts.len() == 2 && timeouts[1] <= Duration::from_millis(20), "{timeouts:?}");
+        match timeouts.as_slice() {
+            [_, second] => assert!(*second <= budget.total - budget.per_plugin, "{timeouts:?}"),
+            // A loaded runner can wake the first call after the entire chain's deadline.
+            [_] => {
+                assert!(started.elapsed() >= budget.total);
+                assert!(skips.contains(&("a.two".to_string(), Skip::NoTime)));
+            }
+            _ => panic!("unexpected call budgets: {timeouts:?}"),
+        }
         assert_eq!(skips.last().unwrap(), &("a.three".to_string(), Skip::NoTime));
     }
 

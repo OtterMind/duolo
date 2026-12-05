@@ -371,7 +371,7 @@ mod tests {
         Dist { platform: platform.into(), archive, sha256: to_hex(Sha256::digest(bytes)), size: bytes.len() as u64 }
     }
 
-    /// A Node-shaped `.tar.gz`: `node-v<version>-linux-x64/bin/node` (executable) and a library file.
+    /// A tar fixture with the binary layout expected by the host and a library file.
     fn tar_gz(top: &str) -> Vec<u8> {
         let mut builder = tar::Builder::new(flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast()));
         let mut add = |path: &str, body: &[u8], mode: u32| {
@@ -381,7 +381,8 @@ mod tests {
             header.set_cksum();
             builder.append_data(&mut header, path, body).unwrap();
         };
-        add(&format!("{top}/bin/node"), b"#!/bin/sh\necho v22.22.1\n", 0o755);
+        let binary = if cfg!(windows) { "node.exe" } else { "bin/node" };
+        add(&format!("{top}/{binary}"), b"#!/bin/sh\necho v22.22.1\n", 0o755);
         add(&format!("{top}/lib/README"), b"node", 0o644);
         builder.into_inner().unwrap().finish().unwrap()
     }

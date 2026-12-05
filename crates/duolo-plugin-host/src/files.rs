@@ -154,6 +154,8 @@ mod tests {
     #[test]
     fn refuses_paths_that_leave_the_folder() {
         let (root, dir) = setup();
+        let outside = root.path().join("secret.txt");
+        assert_eq!(inside(&dir, outside.to_str().unwrap()), Err(FileError::Outside));
         for bad in
             ["", "../secret.txt", "assets/../../secret.txt", "/etc/passwd", "./duolo-plugin.toml", "assets\\x.webp"]
         {
@@ -161,7 +163,7 @@ mod tests {
         }
         #[cfg(unix)]
         {
-            std::os::unix::fs::symlink(root.path().join("secret.txt"), dir.join("assets/link.txt")).unwrap();
+            std::os::unix::fs::symlink(outside, dir.join("assets/link.txt")).unwrap();
             assert_eq!(inside(&dir, "assets/link.txt"), Err(FileError::Outside), "a link pointing outside");
         }
     }

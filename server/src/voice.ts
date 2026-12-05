@@ -209,14 +209,12 @@ export async function serveVoice(client: WebSocket, user: VoiceUser, config: Voi
     if (done) return;
     done = true;
     clearTimeout(finalTimer);
-    void addUsage(pool, user.id, Math.ceil(audioBytes / BYTES_PER_SECOND)).catch(() => {});
+    const usage = addUsage(pool, user.id, Math.ceil(audioBytes / BYTES_PER_SECOND)).catch(() => {});
     upstream?.close();
-    if (error && !text) {
-      send({ type: "error", error });
-      client.close(1000);
-      return;
-    }
     void (async () => {
+      // The client's next session must see the usage from this one.
+      await usage;
+      if (error && !text) return fail(error);
       const organized = started?.organize
         ? await organize(config.organize, { text, hotwords: started.hotwords, context: started.context })
         : undefined;

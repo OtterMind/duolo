@@ -220,6 +220,9 @@ public actor SyncEngine {
                 try await apply(plaintext)
                 await transmit(.ack([id]))
             } catch {
+                #if DEBUG
+                print("duolo: message \(id) not applied: \(error)")
+                #endif
                 // 没存成（例如手机满了）：不确认，以后补发。
                 emit(.failure(.storage))
             }
@@ -246,7 +249,15 @@ public actor SyncEngine {
             return
         }
         // 读不懂的（更新的格式）当作没有，不能卡住后面的消息。
-        guard let message = try? JSONDecoder().decode(DesktopMessage.self, from: plaintext) else { return }
+        let message: DesktopMessage
+        do {
+            message = try JSONDecoder().decode(DesktopMessage.self, from: plaintext)
+        } catch {
+            #if DEBUG
+            print("duolo: cannot read a message from the computer: \(error)")
+            #endif
+            return
+        }
         switch message {
         case .overview(let overview):
             if try store.save(overview, for: computer.id) {

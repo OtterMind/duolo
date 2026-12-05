@@ -1671,5 +1671,17 @@
   "home.wakeCancel": "Cancelar",
   "home.memory": "O que eu lembro",
   "home.memoryBody": "Suas preferências e as convenções de cada projeto, numa nota que você pode editar",
-  "home.memorySay": "O que você lembra sobre como eu gosto de trabalhar? Me mostre suas notas."
+  "home.memorySay": "O que você lembra sobre como eu gosto de trabalhar? Me mostre suas notas.",
+  "action.toolDetail": "{plugin} · {params}",
+  "home.toolSay": "Usar {tool}: ",
+  "home.group.tools": "Dos plugins",
+  "cli.help.pluginProject": "Criar em ~/DuoloProjects/Plugins e adicionar ao Duolo como projeto",
+  "cli.help.pluginEntry": "Mostrar a entrada do plugin para o index.json de um catálogo, no commit atual",
+  "cli.help.pluginRepo": "O repositório git do plugin (padrão: o remoto origin)",
+  "plugin.projectCreated": "{dir} foi criado e adicionado ao Duolo como projeto {project}.",
+  "plugin.entryNoCommit": "Esta pasta ainda não tem commits. Faça o commit do plugin primeiro.",
+  "plugin.entryNoRepo": "Não há remoto git chamado origin. Informe o repositório com --repo <URL>.",
+  "plugin.entryUncommitted": "Há alterações sem commit; a entrada aponta para o último commit.",
+  "plugin.entryNotPushed": "Este commit ainda não foi enviado. Envie-o primeiro, senão o catálogo não consegue instalá-lo.",
+  "plugin.devLogsHint": "{dir} está carregado no modo de desenvolvimento como {id}. Alterações o recarregam. Veja o que ele registra com duolo plugin logs {id}."
 }

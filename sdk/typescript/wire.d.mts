@@ -9,6 +9,8 @@ export type AutomationOverview = { autoPaused?: boolean; cron: string; enabled: 
 
 export type AutomationRunOverview = { at: number; reason?: string | null; status: string; summary?: string; task?: number | null };
 
+export type BotToolRunParams = { params?: unknown; tool: string };
+
 export type Command = ({ base?: string | null; branch?: string | null; project: string; prompt: string; repo?: string | null; reviewer?: string | null; type: "create_task"; writer?: string | null } | { task: number; text: string; type: "send_message" } | { option: number; prompt?: number | null; task: number; type: "answer" } | { keys: Array<string>; screen: string; task: number; type: "press_keys" } | { task: number; type: "interrupt" } | { task: number; type: "start_review" } | { agent: string; task: number; type: "switch_writer" } | { agent: string; task: number; type: "set_reviewer" } | { task: number; type: "close_task" } | { type: "open_bot" } | { items?: Array<number> | null; plan: number; type: "approve_plan" } | { plan: number; type: "discard_plan" } | { automation: number; enabled: boolean; type: "set_automation_enabled" } | { automation: number; type: "run_automation" } | { decision: string; item: number; task: number; type: "decide_finding" });
 
 export type CommandResult = { error?: string | null; ok: boolean; task?: number | null };

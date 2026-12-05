@@ -289,7 +289,8 @@ Linux 的 Landlock），但不能把还没有的保护写进文案。
   `review.before`、`merge.before`。
 - ★ `events`：只通知、不拦：任务状态变了、Agent 状态变了、审阅完了、合并了、PR 开了。
 - `reviewers`：审阅时多一道检查，比如跑测试、lint、安全扫描，结果当作审阅意见交回给写代码的 Agent。
-- `bot_tools`：给 Duolo Bot 用的工具，Bot 拆需求、派活时可以调用。
+- `bot_tools`（已做）：给 Duolo Bot 用的工具，成为种类为 `<插件 id>.<名字>` 的动作，按风险等级和设置决定直接做还是进方案；
+  风险等级不低于插件能力对应的等级。程序用 `duolo.botTools.register` 回答 `botTool/run`。见 `dispatch-bot.md`。
 
 **界面**
 

@@ -1671,5 +1671,17 @@
   "home.wakeCancel": "取消",
   "home.memory": "我记得的",
   "home.memoryBody": "你的习惯和每个项目的约定，记在一份你能改的笔记里",
-  "home.memorySay": "你记得我的哪些工作习惯？把你的笔记给我看看。"
+  "home.memorySay": "你记得我的哪些工作习惯？把你的笔记给我看看。",
+  "action.toolDetail": "{plugin} · {params}",
+  "home.toolSay": "用 {tool}：",
+  "home.group.tools": "来自插件",
+  "cli.help.pluginProject": "在 ~/DuoloProjects/Plugins 里创建，并作为项目加进 Duolo",
+  "cli.help.pluginEntry": "按当前提交输出这个插件在插件目录 index.json 里的条目",
+  "cli.help.pluginRepo": "插件的 git 仓库（默认用 origin 远端）",
+  "plugin.projectCreated": "已创建 {dir}，并作为项目 {project} 加进了 Duolo。",
+  "plugin.entryNoCommit": "这个文件夹还没有提交。请先提交插件。",
+  "plugin.entryNoRepo": "没有名为 origin 的 git 远端。请用 --repo <地址> 指定仓库。",
+  "plugin.entryUncommitted": "有没提交的改动，条目指向的是最后一次提交。",
+  "plugin.entryNotPushed": "这个提交还没推送。请先推送，否则插件目录装不了它。",
+  "plugin.devLogsHint": "{dir} 已按开发模式加载为 {id}，改了会自动重新加载。用 duolo plugin logs {id} 查看它的日志。"
 }

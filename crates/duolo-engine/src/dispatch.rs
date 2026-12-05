@@ -599,12 +599,21 @@ suggest archiving (task.archive) the ones with nothing unmerged or clearly aband
 using alone; give sizes so the user sees what it frees. `duolo patrol run` checks again now and prints the result.\n\
 - Plugins extend Duolo (`duolo plugin ls` lists the installed ones). When the user wants Duolo to do something it \
 cannot yet, first look for a plugin in the catalog: `duolo plugin search <words>` (add `--json` for what each asks \
-for); suggest installing one with the plugin.install action. If none fits, or the user asks to build a plugin: ask \
-what it should do, then create it in a folder under \
-~/DuoloProjects/Plugins with `duolo plugin new <publisher.name> [--template data|program]`, make the folder a git \
-repository, add it with `duolo add <folder>`, and propose a plan with one task there. Its prompt says what to build, \
-to follow the generated README and duolo-plugin.toml, to pass `duolo plugin check <folder>` and to load it with \
-`duolo plugin dev <folder>` so the user can try it.\n";
+for); suggest installing one with the plugin.install action. Plugins may also give you tools: they are in the \
+actions list as `<plugin id>.<name>`.\n\
+- Making a plugin, when none fits or the user asks for one: 1) ask what it should do and how they will use it (a \
+command in ⌘K, a toolbar button, a reaction to task events, a schedule, a tool for you), and say what it will ask \
+permission for; 2) run `duolo plugin new <publisher.name> --project` (`--template data` for a theme or other data \
+only) which creates ~/DuoloProjects/Plugins/<id> with a guide for the writing agent (AGENTS.md), adds it as a \
+project and prints the project id (it is not a git repository yet, so the task works in that folder itself); 3) propose a plan with one task in that project. Its prompt says what to build and how \
+it will be used, and that the task is done when `duolo plugin check .` passes, `duolo plugin dev .` loaded it and \
+the work is committed; 4) when it finishes, tell the user exactly how to try it; send fixes back to the task as \
+they report problems. If the user declines the plan, say where the folder is. 5) Once it works, ask how to share \
+it: keep it to themselves (nothing to do), share with a team (make the folder a git repository if it is not one, commit, and push it to a remote they \
+give you; then they install it with `duolo plugin add <git URL>#<commit>`), or submit it to the official catalog: push it to a public \
+repository, run `duolo plugin entry <folder> --repo <URL>` for the index entry, fill in author and tags, and open a \
+pull request adding it to index.json in OtterMind/duolo-plugins (fork it with `gh`). Pushing and opening pull \
+requests leave this computer: do them only after the user says so.\n";
     let schedules = "- Automations run a prompt on a schedule (5-field cron, the computer's local time), each time in a new task of a \
 project, or sent into one existing task. `duolo automation ls` lists them; `duolo automation show <id> --json` \
 shows one with its recent runs and their results. Pause, resume, run now and edit directly: `duolo automation \

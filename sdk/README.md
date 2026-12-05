@@ -107,6 +107,35 @@ duolo.tools.register("redis_get", async ({ grants, arguments: { server, key } })
 
 A thrown error's message reaches the agent as it is, so write it for the user who will read it.
 
+## Tools for Duolo Bot
+
+A program plugin can also give Duolo Bot something to do. Each tool becomes an action of kind `<plugin id>.<name>`: the bot runs it directly, or puts it in a plan for the user to approve, depending on its `risk` (`read`, `reversible`, `hard` or `external`) and the user's settings. Duolo raises the risk to match the plugin's capabilities, so a plugin that can reach the network or send to agents always counts as `external`, and one that creates tasks or keeps secrets at least as `hard`. Write `guide` for the bot, in English: what it does, when to use it, and its params (a JSON object). With a `description`, the bot's home shows a card for it.
+
+```toml
+capabilities = ["net:hooks.slack.com"]
+
+[[contributes.bot_tools]]
+name = "post-standup"
+title = "%tool.post%"
+description = "%tool.postBody%"
+guide = "Posts yesterday's summary to the team channel. Params: {\"channel\": \"name, optional\"}"
+risk = "external"
+icon = "message-square"
+```
+
+```js
+duolo.botTools.register("post-standup", async ({ channel = "team" }) => {
+  await post(channel, await summary());
+  return `Posted the standup to #${channel}.`;
+});
+```
+
+Return one sentence on what was done; it goes to the bot and onto the plan card. A thrown error's message is shown as why it failed.
+
+## Making plugins with Duolo Bot
+
+Ask Duolo Bot to make one (its home has a "Make a plugin" entry, as does Settings → Plugins → Discover). It asks what the plugin should do, runs `duolo plugin new <id> --project` to create it in `~/DuoloProjects/Plugins/<id>` as a Duolo project, and proposes a task there. The generated `AGENTS.md` (and `CLAUDE.md`) tells the writing agent how to check and load it. When you're happy with it, the bot can share it: push it for your team (`duolo plugin add <git URL>#<commit>` installs it), or submit it to the [official catalog](https://github.com/OtterMind/duolo-plugins) with the entry `duolo plugin entry <folder> --repo <URL>` prints.
+
 ## Trying the examples
 
 The [Feishu example](examples/acme.feishu) sends a task’s title to a configured Feishu bot when its agent reports idle. Install its local SDK dependency in the repository checkout:

@@ -590,6 +590,7 @@ pub(crate) fn builtins() -> &'static duolo_plugin_host::Builtins {
 fn engine_with_plugins(paths: Paths) -> Result<Engine> {
     let mut engine = Engine::open(paths.clone())?;
     host_actions::register(&mut engine);
+    host_actions::register_cli_tools(&mut engine, &paths);
     let state_file = paths.plugin_state_file();
     let plugin_dir = paths.plugins();
     let modified = |path: &Path| std::fs::metadata(path).ok().and_then(|m| m.modified().ok());

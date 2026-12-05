@@ -24,6 +24,8 @@ pub mod method {
     pub const SCHEDULE_FIRE: &str = "schedule/fire";
     /// An agent uses one of the plugin's `agent_tools` ([`super::ToolCallParams`]).
     pub const TOOL_CALL: &str = "tool/call";
+    /// Duolo Bot uses one of the plugin's `bot_tools` ([`super::BotToolRunParams`]).
+    pub const BOT_TOOL_RUN: &str = "botTool/run";
     pub const LOCALE_CHANGED: &str = "locale/changed";
     pub const SHUTDOWN: &str = "shutdown";
     // Plugin → host.
@@ -462,6 +464,19 @@ pub struct ToolCallParams {
     pub arguments: Value,
 }
 
+/// `botTool/run` (host → plugin): Duolo Bot uses one of the plugin's `bot_tools`, directly or from a plan the
+/// user approved (Duolo checked the approval). Answers with one sentence for the bot and the plan card (a string,
+/// or `{ "note": "…" }`); a thrown error's message is shown as the reason it failed.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BotToolRunParams {
+    pub tool: String,
+    /// What the bot passed, a JSON object.
+    #[serde(default)]
+    pub params: Value,
+}
+
 /// `grants/get`: a project's grants of the calling plugin's resources.
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -834,6 +849,7 @@ mod tests {
                 "actionState" => check::<ActionStateParams>(sample),
                 "errorCode" => check::<ErrorCode>(sample),
                 "toolCall" => check::<ToolCallParams>(sample),
+                "botToolRun" => check::<BotToolRunParams>(sample),
                 "grantsGet" => check::<GrantsGetParams>(sample),
                 "projectGrants" => check::<ProjectGrants>(sample),
                 "grantSet" => check::<GrantSetParams>(sample),
@@ -843,7 +859,7 @@ mod tests {
                 other => panic!("no type for sample {other}"),
             }
         }
-        assert_eq!(samples.len(), 29);
+        assert_eq!(samples.len(), 30);
     }
 
     #[test]

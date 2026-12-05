@@ -1671,5 +1671,17 @@
   "home.wakeCancel": "取り消す",
   "home.memory": "覚えていること",
   "home.memoryBody": "あなたの好みと各プロジェクトの決まりごと。編集できるメモに残します",
-  "home.memorySay": "私の仕事の進め方について何を覚えていますか？メモを見せてください。"
+  "home.memorySay": "私の仕事の進め方について何を覚えていますか？メモを見せてください。",
+  "action.toolDetail": "{plugin} · {params}",
+  "home.toolSay": "{tool} を使う：",
+  "home.group.tools": "プラグインから",
+  "cli.help.pluginProject": "~/DuoloProjects/Plugins に作り、Duolo にプロジェクトとして追加",
+  "cli.help.pluginEntry": "現在のコミットで、カタログの index.json に載せるこのプラグインの項目を出力",
+  "cli.help.pluginRepo": "プラグインの git リポジトリ（既定は origin リモート）",
+  "plugin.projectCreated": "{dir} を作成し、プロジェクト {project} として Duolo に追加しました。",
+  "plugin.entryNoCommit": "このフォルダーにはまだコミットがありません。先にプラグインをコミットしてください。",
+  "plugin.entryNoRepo": "origin という git リモートがありません。--repo <URL> でリポジトリを指定してください。",
+  "plugin.entryUncommitted": "未コミットの変更があります。項目は最後のコミットを指しています。",
+  "plugin.entryNotPushed": "このコミットはまだプッシュされていません。先にプッシュしないとカタログからインストールできません。",
+  "plugin.devLogsHint": "{dir} を開発モードで {id} として読み込みました。編集すると再読み込みされます。ログは duolo plugin logs {id} で確認できます。"
 }

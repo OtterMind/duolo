@@ -109,6 +109,21 @@ impl Capability {
         matches!(self, Self::AgentSend | Self::HooksPrompt)
     }
 
+    /// The least risk of a bot tool from a plugin that has this (see `BotToolSpec::risk_with`): reaching the
+    /// network or sending to agents may act beyond this computer; creating or changing tasks and secrets can't be
+    /// taken back.
+    pub fn least_risk(&self) -> duolo_core::Risk {
+        use duolo_core::Risk;
+        match self {
+            Self::Net(_) | Self::AgentSend | Self::AgentAsk | Self::TerminalOpen => Risk::External,
+            Self::TaskCreate | Self::TaskWrite | Self::SecretsOwn | Self::GrantsOwn => Risk::Hard,
+            Self::StorageOwn | Self::Schedule | Self::HooksTransform | Self::HooksPrompt | Self::UiActions => {
+                Risk::Reversible
+            }
+            Self::UsageProvide | Self::UsageRead | Self::TaskRead | Self::Notify | Self::GitRead => Risk::Read,
+        }
+    }
+
     /// The interface version this capability arrived in.
     pub fn since(&self) -> (u32, u32) {
         match self {

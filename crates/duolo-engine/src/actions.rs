@@ -42,12 +42,41 @@ pub trait Action: Send + Sync {
     fn describe(&self, state: &State, params: &Value) -> Described;
     /// Runs it and returns a sentence (translated) for the bot and the plan. Slow work happens outside the lock.
     fn run(&self, engine: &Mutex<Engine>, params: &Value) -> Result<String>;
+    /// A card on the bot's home that offers it to the user; most actions have none.
+    fn card(&self) -> Option<Card> {
+        None
+    }
 }
 
+/// A card on the bot's home (`Action::card`): already translated.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Card {
+    /// A name from the shared icon set.
+    pub icon: String,
+    pub title: String,
+    pub body: String,
+}
+
+/// Actions that come and go (a plugin's `bot_tools` while it is on), asked for every time the list is needed.
+pub type ActionSource = Arc<dyn Fn() -> Vec<Arc<dyn Action>> + Send + Sync>;
+
 impl Engine {
-    /// All actions: the built-in ones, then those added with [`Engine::add_action`].
+    /// All actions: the built-in ones, those added with [`Engine::add_action`], then those of the sources added
+    /// with [`Engine::add_action_source`]. A kind listed earlier wins.
     pub fn actions(&self) -> Vec<Arc<dyn Action>> {
-        builtin_actions().into_iter().chain(self.extra_actions.iter().cloned()).collect()
+        let mut all: Vec<Arc<dyn Action>> =
+            builtin_actions().into_iter().chain(self.extra_actions.iter().cloned()).collect();
+        for action in self.action_sources.iter().flat_map(|source| source()) {
+            if !all.iter().any(|a| a.kind() == action.kind()) {
+                all.push(action);
+            }
+        }
+        all
+    }
+
+    /// Adds actions that come and go, such as plugins' `bot_tools`: `source` is asked every time.
+    pub fn add_action_source(&mut self, source: ActionSource) {
+        self.action_sources.push(source);
     }
 
     /// Adds an action from a layer above the engine. A kind that is already there is replaced, so registering

@@ -1671,5 +1671,17 @@
   "home.wakeCancel": "取消",
   "home.memory": "我記得的",
   "home.memoryBody": "你的習慣和每個專案的約定，記在一份你能改的筆記裡",
-  "home.memorySay": "你記得我的哪些工作習慣？把你的筆記給我看看。"
+  "home.memorySay": "你記得我的哪些工作習慣？把你的筆記給我看看。",
+  "action.toolDetail": "{plugin} · {params}",
+  "home.toolSay": "用 {tool}：",
+  "home.group.tools": "來自外掛",
+  "cli.help.pluginProject": "在 ~/DuoloProjects/Plugins 裡建立，並作為專案加進 Duolo",
+  "cli.help.pluginEntry": "依目前的提交輸出這個外掛在外掛目錄 index.json 裡的條目",
+  "cli.help.pluginRepo": "外掛的 git 儲存庫（預設用 origin 遠端）",
+  "plugin.projectCreated": "已建立 {dir}，並作為專案 {project} 加進了 Duolo。",
+  "plugin.entryNoCommit": "這個資料夾還沒有提交。請先提交外掛。",
+  "plugin.entryNoRepo": "沒有名為 origin 的 git 遠端。請用 --repo <網址> 指定儲存庫。",
+  "plugin.entryUncommitted": "有未提交的變更，條目指向的是最後一次提交。",
+  "plugin.entryNotPushed": "這個提交還沒推送。請先推送，否則外掛目錄裝不了它。",
+  "plugin.devLogsHint": "{dir} 已用開發模式載入為 {id}，修改後會自動重新載入。用 duolo plugin logs {id} 查看它的記錄。"
 }

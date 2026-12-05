@@ -3,7 +3,7 @@
 //! The content is built and translated here, and desktop and phones show it as is instead of each keeping a copy; plugins will add to it.
 //! Opening the home costs no tokens: picking an entry only fills the input (or sends it to the bot).
 
-use duolo_core::{t, Settings};
+use duolo_core::{t, tf, Settings};
 use serde::Serialize;
 
 use crate::engine::Engine;
@@ -208,7 +208,28 @@ impl Engine {
                     })
                     .collect(),
             })
+            .collect::<Vec<_>>();
+        // Actions that offer themselves (plugins' bot tools) get a group of their own.
+        let offered: Vec<HomeEntry> = self
+            .actions()
+            .iter()
+            .filter_map(|a| {
+                let card = a.card()?;
+                let say = tf("home.toolSay", &[("tool", &card.title)]);
+                Some(HomeEntry {
+                    id: a.kind().into(),
+                    icon: card.icon,
+                    title: card.title,
+                    body: card.body,
+                    say,
+                    send: false,
+                })
+            })
             .collect();
+        let mut groups = groups;
+        if !offered.is_empty() {
+            groups.push(HomeGroup { id: "tools".into(), title: t("home.group.tools"), entries: offered });
+        }
         let patrols = crate::patrol::patrols()
             .iter()
             .map(|p| {
@@ -246,7 +267,57 @@ impl Engine {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use crate::actions::{Action, Card, Described};
     use crate::engine::tests::engine_with_repo;
+    use crate::engine::Engine;
+    use duolo_core::{Risk, State};
+    use serde_json::Value;
+
+    /// An action from a source, like a plugin's bot tool.
+    struct Offered(&'static str);
+
+    impl Action for Offered {
+        fn kind(&self) -> &str {
+            self.0
+        }
+        fn risk(&self) -> Risk {
+            Risk::Read
+        }
+        fn guide(&self) -> &str {
+            "say hi"
+        }
+        fn check(&self, _: &Engine, _: &Value) -> anyhow::Result<()> {
+            Ok(())
+        }
+        fn describe(&self, _: &State, _: &Value) -> Described {
+            Described::default()
+        }
+        fn run(&self, _: &Mutex<Engine>, _: &Value) -> anyhow::Result<String> {
+            Ok("hi".into())
+        }
+        fn card(&self) -> Option<Card> {
+            Some(Card { icon: "zap".into(), title: "Greet".into(), body: "Says hi".into() })
+        }
+    }
+
+    #[test]
+    fn action_sources_add_actions_and_home_cards_but_never_replace_built_ins() {
+        duolo_core::i18n::set_locale("en");
+        let (_dir, mut engine, _) = engine_with_repo();
+        engine.add_action_source(Arc::new(|| {
+            vec![Arc::new(Offered("acme.greet.hi")) as Arc<dyn Action>, Arc::new(Offered("worktree.clean"))]
+        }));
+        let kinds: Vec<String> = engine.actions().iter().map(|a| a.kind().to_string()).collect();
+        assert_eq!(kinds.iter().filter(|k| k.as_str() == "worktree.clean").count(), 1);
+        assert!(engine.action("worktree.clean").unwrap().card().is_none(), "the built-in one wins");
+        assert!(kinds.contains(&"acme.greet.hi".to_string()));
+        let home = engine.bot_home();
+        let tools = home.groups.iter().find(|g| g.id == "tools").unwrap();
+        assert_eq!(tools.entries.len(), 1);
+        assert_eq!((tools.entries[0].id.as_str(), tools.entries[0].say.as_str()), ("acme.greet.hi", "Use Greet: "));
+    }
 
     #[test]
     fn every_quick_entry_is_a_capability_and_the_patrol_question_is_asked_once() {

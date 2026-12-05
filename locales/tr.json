@@ -1671,5 +1671,17 @@
   "home.wakeCancel": "İptal",
   "home.memory": "Hatırladıklarım",
   "home.memoryBody": "Tercihlerin ve her projenin kuralları, düzenleyebileceğin bir notta",
-  "home.memorySay": "Nasıl çalışmayı sevdiğim hakkında neler hatırlıyorsun? Notlarını göster."
+  "home.memorySay": "Nasıl çalışmayı sevdiğim hakkında neler hatırlıyorsun? Notlarını göster.",
+  "action.toolDetail": "{plugin} · {params}",
+  "home.toolSay": "{tool} kullan: ",
+  "home.group.tools": "Eklentilerden",
+  "cli.help.pluginProject": "~/DuoloProjects/Plugins içinde oluştur ve Duolo'ya proje olarak ekle",
+  "cli.help.pluginEntry": "Eklentinin bir kataloğun index.json'u için girdisini mevcut commit'te yazdır",
+  "cli.help.pluginRepo": "Eklentinin git deposu (varsayılan: origin uzak deposu)",
+  "plugin.projectCreated": "{dir} oluşturuldu ve Duolo'ya {project} projesi olarak eklendi.",
+  "plugin.entryNoCommit": "Bu klasörde henüz commit yok. Önce eklentiyi commit edin.",
+  "plugin.entryNoRepo": "origin adlı bir git uzak deposu yok. Depoyu --repo <URL> ile verin.",
+  "plugin.entryUncommitted": "Commit edilmemiş değişiklikler var; girdi son commit'i gösteriyor.",
+  "plugin.entryNotPushed": "Bu commit henüz gönderilmedi. Önce gönderin, yoksa katalog onu kuramaz.",
+  "plugin.devLogsHint": "{dir}, geliştirme modunda {id} olarak yüklendi. Değişiklikler onu yeniden yükler. Günlüğünü duolo plugin logs {id} ile görün."
 }

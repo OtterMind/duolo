@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 export function definePlugin(plugin) {
   const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
   const pending = new Map();
-  const commands = new Map(), events = new Map(), hooks = new Map(), schedules = new Map(), tools = new Map();
+  const commands = new Map(), events = new Map(), hooks = new Map(), schedules = new Map(), tools = new Map(), botTools = new Map();
   const send = (message) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\n");
   let context;
   let closed = false;
@@ -60,6 +60,7 @@ export function definePlugin(plugin) {
           },
           commands: { register: (id, handler) => commands.set(id, handler) },
           tools: { register: (name, handler) => tools.set(name, handler) },
+          botTools: { register: (name, handler) => botTools.set(name, handler) },
           events: { on: (type, handler) => events.set(type, handler) },
           hooks: { on: (name, handler) => hooks.set(name, handler) },
           schedules: { on: (id, handler) => schedules.set(id, handler) },
@@ -91,6 +92,12 @@ export function definePlugin(plugin) {
         const handler = tools.get(params.tool);
         if (!handler) throw new Error("unknownTool");
         return handler(params);
+      }
+      case "botTool/run": {
+        const handler = botTools.get(params.tool);
+        if (!handler) throw new Error("unknownTool");
+        const answer = await handler(params.params ?? {});
+        return { note: typeof answer === "string" ? answer : String(answer?.note ?? "") };
       }
       case "locale/changed": context.locale = params.locale; break;
       case "shutdown": await plugin.deactivate?.(); break;
@@ -127,7 +134,7 @@ export function definePlugin(plugin) {
       }
     } catch (err) {
       // A command's or tool's own failure: its message goes to the user or the agent as it is.
-      const own = msg.method === "command/run" || msg.method === "tool/call";
+      const own = msg.method === "command/run" || msg.method === "tool/call" || msg.method === "botTool/run";
       const error = own
         ? { code: -32000, message: err?.message ?? String(err), data: { code: "commandFailed" } }
         : { code: -32000, message: String(err) };

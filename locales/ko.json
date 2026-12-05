@@ -1671,5 +1671,17 @@
   "home.wakeCancel": "취소",
   "home.memory": "기억하는 것",
   "home.memoryBody": "당신의 작업 습관과 프로젝트별 규칙을 편집할 수 있는 메모에 남깁니다",
-  "home.memorySay": "제 작업 방식에 대해 무엇을 기억하나요? 메모를 보여 주세요."
+  "home.memorySay": "제 작업 방식에 대해 무엇을 기억하나요? 메모를 보여 주세요.",
+  "action.toolDetail": "{plugin} · {params}",
+  "home.toolSay": "{tool} 사용: ",
+  "home.group.tools": "플러그인에서",
+  "cli.help.pluginProject": "~/DuoloProjects/Plugins에 만들고 Duolo에 프로젝트로 추가",
+  "cli.help.pluginEntry": "현재 커밋 기준으로 카탈로그 index.json에 넣을 이 플러그인의 항목 출력",
+  "cli.help.pluginRepo": "플러그인의 git 저장소(기본값: origin 원격)",
+  "plugin.projectCreated": "{dir}을(를) 만들고 프로젝트 {project}(으)로 Duolo에 추가했습니다.",
+  "plugin.entryNoCommit": "이 폴더에는 아직 커밋이 없습니다. 먼저 플러그인을 커밋하세요.",
+  "plugin.entryNoRepo": "origin이라는 git 원격이 없습니다. --repo <URL>로 저장소를 지정하세요.",
+  "plugin.entryUncommitted": "커밋하지 않은 변경이 있습니다. 항목은 마지막 커밋을 가리킵니다.",
+  "plugin.entryNotPushed": "이 커밋은 아직 푸시되지 않았습니다. 먼저 푸시해야 카탈로그에서 설치할 수 있습니다.",
+  "plugin.devLogsHint": "{dir}을(를) 개발 모드에서 {id}(으)로 불러왔습니다. 수정하면 다시 불러옵니다. 로그는 duolo plugin logs {id}로 확인하세요."
 }

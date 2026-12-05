@@ -1671,5 +1671,17 @@
   "home.wakeCancel": "Annuler",
   "home.memory": "Ce dont je me souviens",
   "home.memoryBody": "Vos préférences et les conventions de chaque projet, dans une note que vous pouvez modifier",
-  "home.memorySay": "De quoi te souviens-tu sur ma façon de travailler ? Montre-moi tes notes."
+  "home.memorySay": "De quoi te souviens-tu sur ma façon de travailler ? Montre-moi tes notes.",
+  "action.toolDetail": "{plugin} · {params}",
+  "home.toolSay": "Utiliser {tool} : ",
+  "home.group.tools": "Des plugins",
+  "cli.help.pluginProject": "Le créer dans ~/DuoloProjects/Plugins et l’ajouter à Duolo comme projet",
+  "cli.help.pluginEntry": "Afficher l’entrée du plugin pour l’index.json d’un catalogue, au commit actuel",
+  "cli.help.pluginRepo": "Le dépôt git du plugin (par défaut, le dépôt distant origin)",
+  "plugin.projectCreated": "{dir} a été créé et ajouté à Duolo comme projet {project}.",
+  "plugin.entryNoCommit": "Ce dossier n’a pas encore de commit. Commitez d’abord le plugin.",
+  "plugin.entryNoRepo": "Aucun dépôt distant git nommé origin. Indiquez le dépôt avec --repo <URL>.",
+  "plugin.entryUncommitted": "Il y a des modifications non commitées ; l’entrée pointe vers le dernier commit.",
+  "plugin.entryNotPushed": "Ce commit n’est pas encore poussé. Poussez-le d’abord, sinon le catalogue ne pourra pas l’installer.",
+  "plugin.devLogsHint": "{dir} est chargé en mode développement sous {id}. Les modifications le rechargent. Consultez son journal avec duolo plugin logs {id}."
 }

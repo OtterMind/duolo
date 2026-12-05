@@ -93,6 +93,12 @@ public struct TaskRow: Hashable, Sendable, Identifiable {
         detail = Excerpt.first(source)
     }
 
+    /// The row of avatars under the home screen's title: everything waiting for you or in progress, and what finished within the
+    /// last day (`now` in Unix milliseconds), in the order of `rows` (contract `crew`).
+    public static func crew(_ rows: [TaskRow], now: Int64) -> [TaskRow] {
+        rows.filter { $0.group != .done || now - $0.task.updatedAt < 86_400_000 }
+    }
+
     public static func rows(_ tasks: [TaskOverview]) -> [TaskRow] {
         tasks.map(TaskRow.init).sorted { a, b in
             if a.group != b.group { return a.group.order < b.group.order }

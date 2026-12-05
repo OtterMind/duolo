@@ -343,6 +343,13 @@ class BehaviorContractTest {
         val crew = contract.at("crew")
         val tasks = crew.at("tasks").jsonArray.map(::task)
         assertEquals(crew.at("out").jsonArray.map { it.jsonPrimitive.long }, TaskRow.crew(TaskRow.rows(tasks), crew.at("now").jsonPrimitive.long).map { it.id })
+        for (c in crew.at("summaries").jsonArray) {
+            val summary = TaskRow.crewSummary(TaskRow.rows(c.at("tasks").jsonArray.map(::task)))
+            val want = (c.jsonObject["summary"] as? JsonObject)?.let {
+                CrewSummary(CrewSummary.Kind.valueOf(it.getValue("kind").jsonPrimitive.content.replaceFirstChar(Char::uppercase)), it.getValue("count").jsonPrimitive.int)
+            }
+            assertEquals(c.at("name").string, want, summary)
+        }
     }
 
     @Test

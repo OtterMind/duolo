@@ -325,6 +325,17 @@ extension JSONValue {
         let tasks = try contract["crew"]["tasks"].array.map(task)
         let now = contract["crew"]["now"].int ?? 0
         #expect(TaskRow.crew(TaskRow.rows(tasks), now: now).map(\.id) == contract["crew"]["out"].array.compactMap(\.int))
+        for c in contract["crew"]["summaries"].array {
+            let summary = TaskRow.crewSummary(TaskRow.rows(try c["tasks"].array.map(task)))
+            let expected: TaskRow.CrewSummary? =
+                switch c["summary"]["kind"].string {
+                case "active": .active(Int(c["summary"]["count"].int ?? 0))
+                case "attention": .attention(Int(c["summary"]["count"].int ?? 0))
+                case "done": .done(Int(c["summary"]["count"].int ?? 0))
+                default: nil
+                }
+            #expect(summary == expected, "\(c["name"].string)")
+        }
     }
 
     @Test func timelines() throws {

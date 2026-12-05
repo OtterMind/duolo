@@ -133,13 +133,7 @@ struct TaskListView: View {
     }
 
     private func heading(_ group: TaskRow.Group, _ count: Int) -> some View {
-        let key =
-            switch group {
-            case .attention: "mobile.filter.attention"
-            case .active: "mobile.filter.active"
-            case .done: "mobile.filter.done"
-            }
-        return Text("\(model.t(key)) · \(count)")
+        Text("\(model.t(group.heading)) · \(count)")
             .font(.app(13, .medium, relativeTo: .footnote)).foregroundStyle(Palette.muted)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 2)

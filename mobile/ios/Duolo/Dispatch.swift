@@ -1,7 +1,7 @@
 import DuoloKit
 import SwiftUI
 
-// Duolo Bot (docs/mobile.md, docs/mobile-bot.md): the home screen's header, introduction and row of avatars, and plan cards
+// Duolo Bot (docs/mobile.md, docs/mobile-bot.md): the home screen's header, introduction and tasks at work, and plan cards
 // (opened from the request history); what waits for you and the + are in BotSheets.swift. A task's review findings are here
 // too. The same as Android's Dispatch.kt and the computer's Bot.tsx, PlanCard.tsx.
 
@@ -33,25 +33,150 @@ struct DuoloMark: View {
     }
 }
 
-/// The top of the home screen: the menu, Duolo Bot's name and, once something has been said, starting a new conversation.
+/// The top of the home screen: the menu, Duolo Bot's name with a line about the tasks at work under it (tap it for them),
+/// and, once something has been said, starting a new conversation.
 struct BotHomeHeader: View {
     @Environment(AppModel.self) private var model
     let menu: () -> Void
     /// Starts Duolo Bot over in a new conversation; nil while the conversation is still empty.
     var newConversation: (() -> Void)? = nil
+    /// Opens the tasks at work (`CrewSheet`).
+    var crew: (() -> Void)? = nil
 
     var body: some View {
         let t = model.t
         HStack(spacing: 0) {
             IconButton(icon: "three-bars", label: t("mobile.menu.title"), action: menu)
-            Text(t("bot.name")).font(.app(17, .semibold)).lineLimit(1).frame(maxWidth: .infinity).accessibilityAddTraits(.isHeader)
+            title.frame(maxWidth: .infinity)
             if let newConversation {
                 IconButton(icon: "pencil", label: t("bot.newConversation"), action: newConversation)
             } else {
                 Color.clear.frame(width: 44, height: 44)
             }
         }
-        .padding(.horizontal, 6).padding(.top, 2)
+        .padding(.horizontal, 6).padding(.top, 2).padding(.bottom, 4)
+        .overlay(alignment: .bottom) { Palette.line.frame(height: 0.5) }
+    }
+
+    @ViewBuilder private var title: some View {
+        let t = model.t
+        let name = Text(t("bot.name")).font(.app(17, .semibold)).lineLimit(1)
+        if let crew, let summary = TaskRow.crewSummary(model.crew) {
+            Button(action: crew) {
+                VStack(spacing: 1) {
+                    name
+                    HStack(spacing: 5) {
+                        CrewDot(summary: summary)
+                        Text(CrewDot.label(summary, t)).lineLimit(1)
+                        Icon("chevron-down", size: 10)
+                    }
+                    .font(.app(12, relativeTo: .caption)).foregroundStyle(Palette.muted)
+                }
+                .frame(minHeight: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(.isHeader)
+        } else {
+            name.accessibilityAddTraits(.isHeader)
+        }
+    }
+}
+
+/// The mark before the line about the tasks at work: a turning ring while something is at work, amber when something needs
+/// you, gray when they've just finished.
+private struct CrewDot: View {
+    let summary: TaskRow.CrewSummary
+
+    static func label(_ summary: TaskRow.CrewSummary, _ t: Localizer) -> String {
+        switch summary {
+        case .active(let n): t("mobile.crew.active", ["count": "\(n)"])
+        case .attention(let n): t("mobile.crew.attention", ["count": "\(n)"])
+        case .done(let n): t("mobile.crew.done", ["count": "\(n)"])
+        }
+    }
+
+    var body: some View {
+        Group {
+            switch summary {
+            case .active: StatusRing(color: Palette.write, lineWidth: 1.6)
+            case .attention: Circle().fill(Palette.wait).padding(1.5)
+            case .done: Circle().fill(Palette.gray).padding(1.5)
+            }
+        }
+        .frame(width: 10, height: 10)
+        .accessibilityHidden(true)
+    }
+}
+
+/// The tasks at work (`AppModel.crew`), from the line under the home screen's title: by group like the task list, each with
+/// the line that says how it's going; the last row opens all tasks.
+struct CrewSheet: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let open: (Int64) -> Void
+    let all: () -> Void
+
+    var body: some View {
+        let t = model.t
+        let crew = model.crew
+        NavigationStack {
+            List {
+                ForEach(TaskRow.Group.allCases, id: \.self) { group in
+                    let rows = crew.filter { $0.group == group }
+                    if !rows.isEmpty {
+                        Section(t(group.heading)) {
+                            ForEach(rows) { row in member(row) }
+                        }
+                    }
+                }
+                Section {
+                    Button(action: all) {
+                        HStack {
+                            Text(t("mobile.menu.allTasks")).foregroundStyle(Palette.text)
+                            Spacer()
+                            Text(verbatim: "\(model.rows.count)").foregroundStyle(Palette.muted)
+                            Icon("chevron-right", size: 13).foregroundStyle(Palette.muted)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .listStyle(.insetGrouped)
+            .navigationTitle(t("mobile.crew.title"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(t("mobile.done")) { dismiss() } } }
+            .tint(Palette.text)
+        }
+    }
+
+    private func member(_ row: TaskRow) -> some View {
+        let style = StatusStyle(row.state, model.t)
+        return Button { open(row.id) } label: {
+            HStack(spacing: 12) {
+                AgentMark(agent: row.task.writer, size: 18)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(model.title(row.task)).font(.app(16)).foregroundStyle(Palette.text).lineLimit(1)
+                    Text(row.detail.isEmpty ? style.label : row.detail).font(.app(13, relativeTo: .footnote)).foregroundStyle(Palette.muted)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 8)
+                StatusBadge(style: style, size: 22)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+extension TaskRow.Group {
+    /// The heading of the group in the task list and the tasks at work.
+    var heading: String {
+        switch self {
+        case .attention: "mobile.filter.attention"
+        case .active: "mobile.filter.active"
+        case .done: "mobile.filter.done"
+        }
     }
 }
 
@@ -115,84 +240,6 @@ struct BotSuggestions: View {
                 .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-    }
-}
-
-/// Under the home screen's title: the tasks at work, one avatar each (the writer's icon) with a ring that says how it's going,
-/// like the badges in the task list (contract `crew`). A tap opens the task, a long press says what it's doing, the last one
-/// opens all tasks.
-struct CrewStrip: View {
-    @Environment(AppModel.self) private var model
-    let open: (Int64) -> Void
-    let all: () -> Void
-
-    var body: some View {
-        let t = model.t
-        let crew = model.crew
-        if !crew.isEmpty {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(alignment: .top, spacing: 14) {
-                    ForEach(crew) { row in CrewMember(row: row) { open(row.id) } }
-                    Button(action: all) {
-                        VStack(spacing: 5) {
-                            Circle().strokeBorder(Palette.dim.opacity(0.6), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
-                                .overlay { Icon("chevron-right", size: 16).foregroundStyle(Palette.muted) }
-                                .frame(width: 52, height: 52)
-                            Text(t("mobile.crew.all", ["count": "\(model.rows.count)"])).font(.app(12, relativeTo: .caption)).foregroundStyle(Palette.muted)
-                                .lineLimit(1).fixedSize()
-                        }
-                        .frame(minWidth: 56).contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                }
-                .padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 10)
-            }
-            .overlay(alignment: .bottom) { Palette.line.frame(height: 0.5) }
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel(t("mobile.crew.title"))
-        }
-    }
-}
-
-private struct CrewMember: View {
-    @Environment(AppModel.self) private var model
-    let row: TaskRow
-    let open: () -> Void
-
-    var body: some View {
-        let style = StatusStyle(row.state, model.t)
-        Button(action: open) {
-            VStack(spacing: 5) {
-                ZStack(alignment: .topTrailing) {
-                    ZStack {
-                        // Turns while it writes or reviews, like the badges in the task list; a full ring in the state's color otherwise.
-                        if style.active {
-                            StatusRing(color: style.fill, lineWidth: 2.5).padding(1.25)
-                        } else {
-                            Circle().strokeBorder(style.fill, lineWidth: 2.5)
-                        }
-                        AgentMark(agent: row.task.writer, size: 22).frame(width: 42, height: 42).background(Palette.raised, in: .circle)
-                    }
-                    .frame(width: 52, height: 52)
-                    if row.group == .attention {
-                        StatusBadge(style: style, size: 18).background(Circle().fill(Palette.bg).padding(-2)).offset(x: 3, y: -3)
-                    }
-                }
-                Text(verbatim: "#\(row.id)").font(.app(12, .medium, relativeTo: .caption)).monospacedDigit()
-                    .foregroundStyle(row.group == .attention ? Palette.text : Palette.muted)
-            }
-            .frame(minWidth: 56).contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .contextMenu {
-            Button(action: open) {
-                Text(model.title(row.task))
-                Text(row.detail.isEmpty ? style.label : row.detail)
-            }
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(model.t("mobile.crew.label", ["title": model.title(row.task), "state": style.label]))
-        .accessibilityAddTraits(.isButton)
     }
 }
 

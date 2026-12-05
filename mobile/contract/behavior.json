@@ -245,7 +245,7 @@
     ]
   },
   "crew": {
-    "comment": "手机首页标题下那一排在干活的任务（头像那排）：要处理和进行中的都放，完成的（含未启动）只放最近一天里有动静的（now - updatedAt < 86400000 毫秒）；顺序和任务列表一样（sort：先按组，组内最近有更新的在前）。不含 Duolo Bot 自己。两端的测试都读它。",
+    "comment": "手机首页标题下那一排在干活的任务（头像那排）：要处理和进行中的都放，完成的（含未启动）只放最近一天里有动静的（now - updatedAt < 86400000 毫秒）；顺序和任务列表一样（sort：先按组，组内最近有更新的在前）。不含 Duolo Bot 自己。标题下那一行（summaries，传进来的已经是这一排）：有在写、在审的说几个在干活（active），没有时说几个要处理（attention），再没有就说刚做完几个（done），一个都没有时不显示（null）。两端的测试都读它。",
     "now": 100000000,
     "tasks": [
       { "id": 1, "status": "needs_input", "state": "needs_you", "updatedAt": 1 },
@@ -257,7 +257,13 @@
       { "id": 7, "status": "running", "state": "reviewing", "updatedAt": 99999000 },
       { "id": 8, "status": "idle", "state": "ended", "updatedAt": 13600000 }
     ],
-    "out": [5, 1, 7, 2, 3, 6]
+    "out": [5, 1, 7, 2, 3, 6],
+    "summaries": [
+      { "name": "something is at work: how many", "tasks": [{ "id": 1, "status": "running", "state": "writing", "updatedAt": 1 }, { "id": 2, "status": "running", "state": "reviewing", "updatedAt": 1 }, { "id": 3, "status": "needs_input", "state": "needs_you", "updatedAt": 1 }], "summary": { "kind": "active", "count": 2 } },
+      { "name": "nothing at work: how many need you", "tasks": [{ "id": 3, "status": "needs_input", "state": "needs_you", "updatedAt": 1 }, { "id": 4, "status": "idle", "state": "passed", "updatedAt": 1 }], "summary": { "kind": "attention", "count": 1 } },
+      { "name": "only finished ones", "tasks": [{ "id": 4, "status": "idle", "state": "passed", "updatedAt": 1 }, { "id": 5, "status": "idle", "state": "written", "updatedAt": 1 }], "summary": { "kind": "done", "count": 2 } },
+      { "name": "no tasks, no line", "tasks": [], "summary": null }
+    ]
   },
   "greeting": {
     "comment": "手机首页对话还空着时的问候，按手机的本地时间（几点）：5 点到 11 点是早上，12 点到 17 点是下午，其余是晚上。两端的测试都读它。",

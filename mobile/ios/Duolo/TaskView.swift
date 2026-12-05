@@ -28,6 +28,9 @@ struct TaskView: View {
     /// Duolo Bot: what waits for you (and which item to open first), and the + by its input.
     /// Duolo Bot's earlier conversations, shown when asked for (`Timeline.earlier`).
     @State private var showEarlier = false
+    /// The tasks at work (`CrewSheet`), and what to do once it has gone.
+    @State private var crewOpen = false
+    @State private var afterCrew: (() -> Void)?
     @State private var pendingOpen = false
     @State private var pendingStart: String?
     @State private var moreOpen = false
@@ -152,6 +155,7 @@ struct TaskView: View {
         .task {
             if isBot && DebugLaunch.value("duoloScreen") == "pending" { pendingOpen = true }
             if isBot && DebugLaunch.value("duoloScreen") == "more" { moreOpen = true }
+            if isBot && DebugLaunch.value("duoloScreen") == "crew" { crewOpen = true }
         }
         #endif
         .onDisappear { model.leave(id) }
@@ -253,12 +257,25 @@ struct TaskView: View {
         .padding(.horizontal, 24).padding(.vertical, 12)
     }
 
-    /// Duolo Bot's chat as the home screen: the menu, starting over once something has been said, the tasks at work.
-    @ViewBuilder private func homeHeader(_ home: Home) -> some View {
+    /// Duolo Bot's chat as the home screen: the menu, the tasks at work under its name, starting over once something has been
+    /// said. A task picked from the tasks at work opens once their sheet has gone.
+    private func homeHeader(_ home: Home) -> some View {
         let empty = timeline.items.isEmpty && model.pending(for: id).isEmpty
         let newConversation: (() -> Void)? = empty ? nil : { startOver() }
-        BotHomeHeader(menu: home.menu, newConversation: newConversation)
-        CrewStrip(open: home.open, all: home.tasks)
+        return BotHomeHeader(menu: home.menu, newConversation: newConversation) { crewOpen = true }
+            .sheet(isPresented: $crewOpen, onDismiss: {
+                afterCrew?()
+                afterCrew = nil
+            }) {
+                CrewSheet { id in
+                    afterCrew = { home.open(id) }
+                    crewOpen = false
+                } all: {
+                    afterCrew = home.tasks
+                    crewOpen = false
+                }
+                .environment(model).presentationDetents([.medium, .large])
+            }
     }
 
     /// The empty chat with Duolo Bot: its introduction, and its earlier conversations when there are some.

@@ -65,3 +65,20 @@ sealed interface Pending {
         }
     }
 }
+
+/**
+ * The phone icon for one of Duolo Bot's capabilities: the computer names icons from the shared set, the phone carries a
+ * small Octicons set (mobile/contract/behavior.json, `botIcons`).
+ */
+object BotIcon {
+    internal val map = mapOf(
+        "activity" to "sync", "bell" to "alert", "book-open" to "repo", "bug" to "issue-opened", "check" to "check", "clock" to "clock",
+        "cloud" to "browser", "code" to "repo", "database" to "repo", "external-link" to "link", "eye" to "eye", "file-diff" to "pencil",
+        "folder" to "file-directory", "git-branch" to "git-merge", "git-pull-request" to "git-merge", "globe" to "browser", "link" to "link",
+        "list-checks" to "check-circle", "message-square" to "ask", "refresh-cw" to "sync", "search" to "search", "send" to "arrow-up",
+        "upload" to "arrow-up", "rocket" to "arrow-up", "server" to "device-desktop", "terminal" to "device-desktop", "settings" to "gear",
+        "wrench" to "gear", "sparkles" to "dependabot", "zap" to "dependabot", "x" to "x",
+    )
+
+    fun phone(name: String): String = map[name] ?: "gear"
+}

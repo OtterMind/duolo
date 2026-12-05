@@ -1283,11 +1283,9 @@
   "bot.placeholder": "할 일을 말해 주세요…",
   "bot.dockPlaceholder": "Duolo Bot에게 맡기기…",
   "bot.history": "요청 기록",
-  "bot.historyHint": "탭하면 그곳으로 이동",
   "bot.historyActive": "진행 중",
   "bot.historyDone": "완료",
   "bot.historyEmpty": "아직 요청이 없습니다",
-  "bot.waiting": "#{id}이(가) 기다리고 있습니다",
   "bot.openTask": "작업 열기",
   "plan.count": "작업 {n}개",
   "plan.parallel": "병렬 진행 가능",
@@ -1311,8 +1309,6 @@
   "plan.openPr": "PR 열기",
   "plan.askMerge": "{tasks}을(를) 병합해 줘.",
   "plan.askPr": "{tasks}의 PR을 열어 줘.",
-  "plan.quickNoReview": "리뷰는 필요 없어",
-  "plan.quickOneTask": "작업 하나로 합쳐 줘",
   "error.planNotFound": "계획 {plan}을 찾을 수 없습니다.",
   "error.planDecided": "계획 {plan}은 이미 승인되었거나 취소되었습니다.",
   "error.planItemIncomplete": "계획의 {item}번 항목에는 제목, 요청, 그리고 프로젝트나 기존 작업이 필요합니다.",
@@ -1701,5 +1697,11 @@
   "bot.pendingReview": "리뷰가 결정을 기다립니다 · {n}건",
   "bot.pendingReviewBody": "리뷰에 결정이 필요한 지적이 있습니다. 작업을 열어 확인하세요.",
   "bot.teamNone": "진행 중인 일이 없습니다.",
-  "plan.discardPlan": "이 플랜 취소"
+  "plan.discardPlan": "이 플랜 취소",
+  "bot.pendingFooter": "오래 기다린 순서대로 위에 있습니다. 처리하면 목록에서 사라지고, 알림을 누르면 해당 항목이 바로 열립니다.",
+  "bot.pendingHandled": "이미 처리했습니다.",
+  "bot.planTitle": "플랜 #{plan}",
+  "bot.pickOne": "하나 선택",
+  "plan.items": "할 일",
+  "mobile.done": "완료"
 }

@@ -295,6 +295,13 @@ extension JSONValue {
         }
     }
 
+    @Test func botIcons() {
+        let icons = contract["botIcons"]
+        guard case .object(let map) = icons["map"] else { Issue.record("no map"); return }
+        #expect(map.mapValues(\.string) == BotIcon.map)
+        for c in icons["cases"].array { #expect(BotIcon.phone(c.array[0].string) == c.array[1].string) }
+    }
+
     @Test func order() throws {
         let tasks = try contract["sort"]["tasks"].array.map(task)
         #expect(TaskRow.rows(tasks).map(\.id) == contract["sort"]["order"].array.compactMap(\.int))

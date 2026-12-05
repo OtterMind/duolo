@@ -1283,11 +1283,9 @@
   "bot.placeholder": "やりたいことを入力…",
   "bot.dockPlaceholder": "Duolo Bot に頼む…",
   "bot.history": "依頼の履歴",
-  "bot.historyHint": "タップでその場所へ",
   "bot.historyActive": "進行中",
   "bot.historyDone": "完了",
   "bot.historyEmpty": "まだ依頼はありません",
-  "bot.waiting": "#{id} があなたを待っています",
   "bot.openTask": "タスクを開く",
   "plan.count": "{n} 件のタスク",
   "plan.parallel": "並行実行可",
@@ -1311,8 +1309,6 @@
   "plan.openPr": "PR を作成",
   "plan.askMerge": "{tasks} をマージして。",
   "plan.askPr": "{tasks} の PR を作成して。",
-  "plan.quickNoReview": "レビューは不要",
-  "plan.quickOneTask": "一つのタスクにまとめて",
   "error.planNotFound": "プラン {plan} が見つかりません。",
   "error.planDecided": "プラン {plan} はすでに承認または取り消されています。",
   "error.planItemIncomplete": "プランの {item} 番目には、タイトル・依頼内容と、プロジェクトか既存のタスクが必要です。",
@@ -1701,5 +1697,11 @@
   "bot.pendingReview": "レビューがあなたの判断待ち · {n} 件",
   "bot.pendingReviewBody": "レビューにあなたの判断を待つ指摘があります。タスクを開いて確認してください。",
   "bot.teamNone": "進行中のものはありません。",
-  "plan.discardPlan": "このプランを取りやめる"
+  "plan.discardPlan": "このプランを取りやめる",
+  "bot.pendingFooter": "待ち時間が長いものが上です。対応したものは一覧から消え、通知からは該当の項目が直接開きます。",
+  "bot.pendingHandled": "対応済みです。",
+  "bot.planTitle": "プラン #{plan}",
+  "bot.pickOne": "1 つ選ぶ",
+  "plan.items": "やること",
+  "mobile.done": "完了"
 }

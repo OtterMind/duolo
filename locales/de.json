@@ -1283,11 +1283,9 @@
   "bot.placeholder": "Sag, was erledigt werden soll…",
   "bot.dockPlaceholder": "Duolo Bot etwas erledigen lassen…",
   "bot.history": "Anfragen",
-  "bot.historyHint": "Antippen zum Hinspringen",
   "bot.historyActive": "In Arbeit",
   "bot.historyDone": "Erledigt",
   "bot.historyEmpty": "Noch keine Anfragen",
-  "bot.waiting": "#{id} wartet auf dich",
   "bot.openTask": "Aufgabe öffnen",
   "plan.count": "{n} Aufgaben",
   "plan.parallel": "parallel möglich",
@@ -1311,8 +1309,6 @@
   "plan.openPr": "PR öffnen",
   "plan.askMerge": "Merge {tasks}.",
   "plan.askPr": "Öffne Pull Requests für {tasks}.",
-  "plan.quickNoReview": "Keine Prüfung nötig",
-  "plan.quickOneTask": "Mach eine Aufgabe daraus",
   "error.planNotFound": "Plan {plan} nicht gefunden.",
   "error.planDecided": "Plan {plan} wurde bereits freigegeben oder verworfen.",
   "error.planItemIncomplete": "Punkt {item} des Plans braucht einen Titel, eine Anfrage und ein Projekt oder eine bestehende Aufgabe.",
@@ -1701,5 +1697,11 @@
   "bot.pendingReview": "Review wartet auf deine Entscheidung · {n} Hinweise",
   "bot.pendingReviewBody": "Das Review enthält Hinweise, über die du entscheiden sollst. Öffne die Aufgabe, um sie zu sehen.",
   "bot.teamNone": "Nichts in Arbeit.",
-  "plan.discardPlan": "Diesen Plan verwerfen"
+  "plan.discardPlan": "Diesen Plan verwerfen",
+  "bot.pendingFooter": "Älteste zuerst. Erledigtes verschwindet aus der Liste; eine Benachrichtigung öffnet den Punkt direkt.",
+  "bot.pendingHandled": "Bereits erledigt.",
+  "bot.planTitle": "Plan #{plan}",
+  "bot.pickOne": "Eine auswählen",
+  "plan.items": "Zu erledigen",
+  "mobile.done": "Fertig"
 }

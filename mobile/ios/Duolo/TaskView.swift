@@ -17,9 +17,10 @@ struct TaskView: View {
     @State private var shown = TaskView.page
     /// 正停在对话底部：有新内容时跟着滚到底；往上翻着看的时候不动。
     @State private var atBottom = true
-    /// Duolo Bot：需求记录，和里面点了要跳到的方案。
-    @State private var history = false
-    @State private var jumpTo: Int64?
+    /// Duolo Bot: what waits for you (and which item to open first), and the + by its input.
+    @State private var pendingOpen = false
+    @State private var pendingStart: String?
+    @State private var moreOpen = false
 
     /// 一次多显示多少段对话。
     private static let page = 60
@@ -89,10 +90,21 @@ struct TaskView: View {
             .environment(model).presentationDetents([.medium, .large])
         }
         .fullScreenCover(item: $localhost) { LocalhostView(target: $0).environment(model) }
-        .sheet(isPresented: $history) {
-            BotHistorySheet { plan in
-                history = false
-                jumpTo = plan
+        .sheet(isPresented: $pendingOpen) {
+            PendingSheet(start: pendingStart) { text in
+                draft = text
+                composing = true
+            }
+            .environment(model).presentationDetents([.large])
+        }
+        .sheet(isPresented: $moreOpen) {
+            BotMoreSheet { entry in
+                if entry.send {
+                    say(entry.say)
+                } else {
+                    draft = entry.say
+                    composing = true
+                }
             }
             .environment(model).presentationDetents([.medium, .large])
         }
@@ -103,11 +115,14 @@ struct TaskView: View {
             return .handled
         })
         .onAppear { model.open(id) }
-        // 从首页打开 bot 时顺带要做的：写好输入框、弹出键盘、滚到那份方案。做完再清掉（清掉会取消这个 task）。
+        // 从首页打开 bot 时顺带要做的：写好输入框、弹出键盘、打开那件待你确认的事。做完再清掉（清掉会取消这个 task）。
         .task(id: isBot ? model.botIntent : nil) {
             guard isBot, let intent = model.botIntent else { return }
             if !intent.draft.isEmpty { draft = intent.draft }
-            if let plan = intent.plan { jumpTo = plan }
+            if let key = intent.pending {
+                pendingStart = key
+                pendingOpen = true
+            }
             if intent.focus {
                 // 等推进来的动画走完再弹键盘，不然焦点会丢。
                 try? await Task.sleep(for: .milliseconds(450))
@@ -116,8 +131,11 @@ struct TaskView: View {
             model.botIntent = nil
         }
         #if DEBUG
-        // 模拟器里截图走查：打开 bot 时直接弹出需求记录。
-        .task { if isBot && DebugLaunch.value("duoloScreen") == "history" { history = true } }
+        // 模拟器里截图走查：打开 bot 时直接弹出待你确认、或者 + 里的内容。
+        .task {
+            if isBot && DebugLaunch.value("duoloScreen") == "pending" { pendingOpen = true }
+            if isBot && DebugLaunch.value("duoloScreen") == "more" { moreOpen = true }
+        }
         #endif
         .onDisappear { model.leave(id) }
     }
@@ -135,7 +153,6 @@ struct TaskView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 6)
                 .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
-                IconButton(icon: "clock", label: t("bot.history")) { history = true }
             } else {
                 Text(row.map { model.title($0.task) } ?? "").font(.app(16, .semibold)).lineLimit(1).frame(maxWidth: .infinity)
                     .accessibilityAddTraits(.isHeader)
@@ -163,7 +180,6 @@ struct TaskView: View {
         // 最后一段、发出去还没到的、刚送到的变了：在底部时跟着滚下去。
         let tail = [
             timeline.items.count, Int(timeline.items.last?.id ?? 0), model.pending(for: id).count, sent.count,
-            isBot ? model.botPlans.count : 0, isBot ? model.botWaiting.count : 0,
         ]
         return GeometryReader { box in
             ScrollViewReader { proxy in
@@ -177,14 +193,6 @@ struct TaskView: View {
                 .onChange(of: tail) {
                     if atBottom { withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(Self.end, anchor: .bottom) } }
                 }
-                // 需求记录里点了一份方案：没显示出来的先加载出来，再滚过去。
-                .onChange(of: jumpTo) {
-                    guard let plan = jumpTo else { return }
-                    jumpTo = nil
-                    let all = entries
-                    if let at = all.firstIndex(where: { $0.id == "plan:\(plan)" }) { shown = max(shown, all.count - at) }
-                    DispatchQueue.main.async { withAnimation { proxy.scrollTo("plan:\(plan)", anchor: .center) } }
-                }
             }
         }
     }
@@ -197,8 +205,6 @@ struct TaskView: View {
         // 还没和 bot 说过话：显示它是谁、能做什么。
         let welcome = isBot && !timeline.items.contains { if case .steps = $0 { false } else if case .review = $0 { false } else { true } }
             && model.pending(for: id).isEmpty && sent.isEmpty
-        // 最后一份等批准的方案下面给几句常用的改法。
-        let quick = model.botPlans.last { $0.status == "proposed" }?.id
         return VStack(alignment: .leading, spacing: 18) {
             if all.count > shown {
                 Button(model.t("mobile.earlier")) {
@@ -230,22 +236,11 @@ struct TaskView: View {
                         if seq != expandedReview(row) {
                             ReviewLine(reviewer: reviewer, ok: ok, verdict: verdict, issues: issues)
                         }
-                    case .plan(let plan):
-                        VStack(alignment: .leading, spacing: 10) {
-                            PlanCardView(plan: plan, open: { model.openFromPlan($0) }, revise: {
-                                draft = model.t("plan.revisePrefix", ["plan": "\(plan.id)"]) + " "
-                                composing = true
-                            }, say: say)
-                            if plan.id == quick { PlanQuick(plan: plan, say: say) }
-                        }
                     }
                 }
                 .id(entry.id)
             }
             reviewSection(row)
-            if isBot {
-                ForEach(model.botWaiting) { BotWaitingCard(task: $0) }
-            }
             // 已经送到、电脑还没把它记进对话推回来的话：先照样显示，免得发完一闪不见。
             ForEach(sent) { Bubble(text: $0.text) }
             ForEach(model.pending(for: id)) { PendingBubble(item: $0) }
@@ -348,47 +343,40 @@ struct TaskView: View {
         return "\(StepsSheet.label(step.kind, t)) \(step.target)"
     }
 
-    /// 对话里的一段：说的话、工具、审阅，或者 bot 的一份方案。
+    /// 对话里的一段：说的话、工具、审阅。Duolo Bot's plans aren't in its chat: they wait in the entry above the input.
     enum Entry: Identifiable {
         case said(DuoloKit.Timeline.Item)
-        case plan(PlanOverview)
 
         var id: String {
             switch self {
             case .said(let item): "seq:\(item.id)"
-            case .plan(let plan): "plan:\(plan.id)"
             }
         }
     }
 
-    /// 对话和方案按时间排在一起：方案在它提出之后的第一段之前。和电脑一样。
-    private var entries: [Entry] {
-        let plans = isBot ? model.botPlans : []
-        var out: [Entry] = []
-        var p = 0
-        for item in timeline.items {
-            let at = timeline.times[item.id] ?? 0
-            while p < plans.count && plans[p].createdAt < at {
-                out.append(.plan(plans[p]))
-                p += 1
-            }
-            out.append(.said(item))
-        }
-        out += plans[p...].map(Entry.plan)
-        return out
-    }
+    private var entries: [Entry] { timeline.items.map(Entry.said) }
 
-    /// 替你给 bot 发一句话：引导里点的、方案卡上的合并、开 PR。
+    /// 替你给 bot 发一句话：引导里点的、+ 里的。
     private func say(_ text: String) {
         atBottom = true
         Task { await model.submit(.sendMessage(task: id, text: text)) }
     }
 
     private func composer(_ row: TaskRow) -> some View {
-        Composer(text: $draft, focused: $composing, placeholder: isBot ? model.t("bot.placeholder") : model.t("mobile.composer")) { text in
-            // 自己发的话一定要看到：回到底部。
-            atBottom = true
-            Task { await model.submit(.sendMessage(task: id, text: text)) }
+        VStack(spacing: 10) {
+            // The one entry to what waits for you.
+            if isBot && !model.botPending.isEmpty {
+                PendingEntry {
+                    pendingStart = nil
+                    pendingOpen = true
+                }
+            }
+            Composer(text: $draft, focused: $composing, placeholder: isBot ? model.t("bot.placeholder") : model.t("mobile.composer"),
+                     more: isBot ? { moreOpen = true } : nil) { text in
+                // 自己发的话一定要看到：回到底部。
+                atBottom = true
+                Task { await model.submit(.sendMessage(task: id, text: text)) }
+            }
         }
         .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 8)
     }
@@ -400,6 +388,8 @@ struct Composer: View {
     @Binding var text: String
     var focused: FocusState<Bool>.Binding
     let placeholder: String
+    /// Duolo Bot's +: what it can do, follow-ups, history.
+    var more: (() -> Void)? = nil
     let send: (String) -> Void
 
     private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -407,8 +397,15 @@ struct Composer: View {
     var body: some View {
         let t = model.t
         HStack(alignment: .bottom, spacing: 4) {
+            if let more {
+                Button(action: more) {
+                    Icon("plus", size: 18).foregroundStyle(Palette.muted).frame(width: 44, height: 52).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(t("bot.panelCan"))
+            }
             TextField(placeholder, text: $text, axis: .vertical)
-                .lineLimit(1...6).focused(focused).font(.app(16)).padding(.vertical, 14).padding(.leading, 20)
+                .lineLimit(1...6).focused(focused).font(.app(16)).padding(.vertical, 14).padding(.leading, more == nil ? 20 : 0)
             if trimmed.isEmpty {
                 VoiceButton { said, edit in
                     if edit {

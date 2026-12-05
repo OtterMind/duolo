@@ -310,6 +310,13 @@ class BehaviorContractTest {
     }
 
     @Test
+    fun botIcons() {
+        val icons = contract.at("botIcons")
+        assertEquals(icons.at("map").jsonObject.mapValues { it.value.string }, BotIcon.map)
+        for (c in icons.at("cases").jsonArray) assertEquals(c.jsonArray[1].string, BotIcon.phone(c.jsonArray[0].string))
+    }
+
+    @Test
     fun order() {
         val tasks = contract.at("sort").at("tasks").jsonArray.map(::task)
         assertEquals(contract.at("sort").at("order").jsonArray.map { it.jsonPrimitive.long }, TaskRow.rows(tasks).map { it.id })

@@ -1283,11 +1283,9 @@
   "bot.placeholder": "Скажите, что сделать…",
   "bot.dockPlaceholder": "Поручить что-то Duolo Bot…",
   "bot.history": "Запросы",
-  "bot.historyHint": "Нажмите, чтобы перейти",
   "bot.historyActive": "В работе",
   "bot.historyDone": "Готово",
   "bot.historyEmpty": "Запросов пока нет",
-  "bot.waiting": "#{id} ждёт вас",
   "bot.openTask": "Открыть задачу",
   "plan.count": "Задач: {n}",
   "plan.parallel": "можно параллельно",
@@ -1311,8 +1309,6 @@
   "plan.openPr": "Открыть PR",
   "plan.askMerge": "Слей {tasks}.",
   "plan.askPr": "Открой pull request для {tasks}.",
-  "plan.quickNoReview": "Без ревью",
-  "plan.quickOneTask": "Сделай одной задачей",
   "error.planNotFound": "План {plan} не найден.",
   "error.planDecided": "План {plan} уже одобрен или отменён.",
   "error.planItemIncomplete": "Пункту {item} плана нужны название, запрос и проект или существующая задача.",
@@ -1701,5 +1697,11 @@
   "bot.pendingReview": "Ревью ждёт вашего решения · замечаний: {n}",
   "bot.pendingReviewBody": "В ревью есть замечания, по которым нужно ваше решение. Откройте задачу, чтобы их увидеть.",
   "bot.teamNone": "Ничего не выполняется.",
-  "plan.discardPlan": "Отказаться от плана"
+  "plan.discardPlan": "Отказаться от плана",
+  "bot.pendingFooter": "Сначала самые давние. Решённое исчезает из списка; уведомление сразу открывает свой пункт.",
+  "bot.pendingHandled": "Уже решено.",
+  "bot.planTitle": "План №{plan}",
+  "bot.pickOne": "Выберите один",
+  "plan.items": "Что сделать",
+  "mobile.done": "Готово"
 }

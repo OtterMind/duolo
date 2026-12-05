@@ -399,7 +399,7 @@ private fun DecisionBanner(open: (Long) -> Unit) {
             .background(palette.wait.copy(alpha = 0.1f))
             .clickable(role = Role.Button) {
                 when (next) {
-                    is AppModel.Decision.Plan -> model.openBot(AppModel.BotIntent(plan = next.id))
+                    is AppModel.Decision.Plan -> model.openBot(AppModel.BotIntent(pending = "plan-${next.id}"))
                     is AppModel.Decision.Waiting -> open(next.task.id)
                     is AppModel.Decision.Review -> open(next.task.id)
                 }

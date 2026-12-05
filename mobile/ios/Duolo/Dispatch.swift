@@ -1,7 +1,8 @@
 import DuoloKit
 import SwiftUI
 
-// Duolo Bot（见 docs/mobile.md）：首页置顶的一行、对话里的引导、方案卡、等你选的卡片和需求记录；
+// Duolo Bot（见 docs/mobile.md、docs/mobile-bot.md）：首页底部的输入条、对话里的引导、方案卡（需求记录里打开）；
+// what waits for you and the + are in BotSheets.swift.
 // 任务页的审阅逐条问题也在这里。和 Android 的 Dispatch.kt、电脑上的 Bot.tsx、PlanCard.tsx 一致。
 
 /// Duolo 的标志（实心圆叠一个圆环，和应用图标同一个），Duolo Bot 的头像。`dot` 时右下角带个绿点，边框是 `ring` 色。
@@ -379,133 +380,6 @@ private struct PlanNote: View {
                 .padding(.horizontal, 14).padding(.vertical, 12).frame(minHeight: 44).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-        }
-    }
-}
-
-/// 等批准的方案下面几句常用的改法，点了就发给 bot。
-struct PlanQuick: View {
-    @Environment(AppModel.self) private var model
-    let plan: PlanOverview
-    let say: (String) -> Void
-
-    var body: some View {
-        let t = model.t
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach([t("plan.quickNoReview"), t("plan.quickOneTask")], id: \.self) { q in
-                    Button { say(t("plan.revisePrefix", ["plan": "\(plan.id)"]) + " " + q) } label: {
-                        Text(q).font(.app(14)).foregroundStyle(Palette.text).padding(.horizontal, 14).frame(minHeight: 36)
-                            .overlay(Capsule().stroke(Palette.line))
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-        }
-    }
-}
-
-/// 方案派出去的任务在等你选：问题、说明和选项直接在对话里，点了就回答。
-struct BotWaitingCard: View {
-    @Environment(AppModel.self) private var model
-    let task: TaskOverview
-
-    var body: some View {
-        let t = model.t
-        if let prompt = task.prompt {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 8) {
-                    StatusBadge(style: StatusStyle(.needsYou, t), size: 20)
-                    Text(t("bot.waiting", ["id": "\(task.id)"])).font(.app(15, .semibold)).lineLimit(1)
-                    Spacer(minLength: 8)
-                    Button(t("bot.openTask")) { model.openFromPlan(task.id) }
-                        .font(.app(14, .medium)).foregroundStyle(Palette.greenText).frame(minHeight: 44)
-                }
-                if !prompt.question.isEmpty { Text(prompt.question).font(.app(15)) }
-                if !prompt.detail.isEmpty {
-                    Text(prompt.detail).font(.system(size: 13, design: .monospaced)).lineLimit(6)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 10).padding(.vertical, 8).background(Palette.raised, in: .rect(cornerRadius: 8))
-                }
-                ForEach(Array(prompt.options.enumerated()), id: \.offset) { i, option in
-                    Button(option) { Task { await model.submit(.answer(task: task.id, option: i, prompt: prompt.seq)) } }
-                        .buttonStyle(i == 0 ? AnyButtonStyle(PrimaryButtonStyle()) : AnyButtonStyle(SecondaryButtonStyle()))
-                }
-            }
-            .padding(14)
-            .overlay(RoundedRectangle(cornerRadius: 16).stroke(Palette.line, lineWidth: 1.5))
-        }
-    }
-}
-
-/// 两种按钮样式里选一个。
-struct AnyButtonStyle: ButtonStyle {
-    private let make: (Configuration) -> AnyView
-    init<S: ButtonStyle>(_ style: S) { make = { AnyView(style.makeBody(configuration: $0)) } }
-    func makeBody(configuration: Configuration) -> some View { make(configuration) }
-}
-
-/// 需求记录：每份方案一行，分进行中、已完成；点一条跳到对话里那张卡。
-struct BotHistorySheet: View {
-    @Environment(AppModel.self) private var model
-    let jump: (Int64) -> Void
-
-    var body: some View {
-        let t = model.t
-        let rows = model.botPlans.reversed().map { ($0, PlanProgress($0, tasks: model.botTasks)) }
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                HStack {
-                    Text(t("bot.history")).font(.app(18, .semibold))
-                    Spacer()
-                    Text(t("bot.historyHint")).font(.app(13, relativeTo: .footnote)).foregroundStyle(Palette.muted)
-                }
-                .padding(.horizontal, 20).padding(.top, 20).padding(.bottom, 4)
-                if rows.isEmpty {
-                    Text(t("bot.historyEmpty")).foregroundStyle(Palette.muted).padding(20)
-                }
-                ForEach([(PlanProgress.Group.active, "bot.historyActive"), (.done, "bot.historyDone")], id: \.1) { group, key in
-                    let list = rows.filter { $0.1.group == group }
-                    if !list.isEmpty {
-                        Text("\(t(key)) · \(list.count)").font(.app(13, .medium, relativeTo: .footnote)).foregroundStyle(Palette.muted)
-                            .padding(.horizontal, 20).padding(.top, 12).padding(.bottom, 4)
-                        ForEach(list, id: \.0.id) { plan, progress in
-                            Button { jump(plan.id) } label: {
-                                HStack(spacing: 12) {
-                                    mark(plan, progress)
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(plan.title).font(.app(15, .semibold)).foregroundStyle(Palette.text).lineLimit(1)
-                                        Text(meta(plan, progress)).font(.app(13, relativeTo: .footnote)).foregroundStyle(Palette.muted).lineLimit(1)
-                                    }
-                                    Spacer(minLength: 0)
-                                }
-                                .padding(.horizontal, 20).padding(.vertical, 10).frame(minHeight: 60).contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                }
-            }
-        }
-        .background(Palette.bg)
-    }
-
-    private func meta(_ plan: PlanOverview, _ progress: PlanProgress) -> String {
-        let t = model.t
-        if plan.status == "proposed" { return t("plan.statusProposed") }
-        if plan.status == "discarded" { return t("plan.statusDiscarded") }
-        return progress.finished ? t("plan.statusDone") : t("plan.progress", ["done": "\(progress.done)", "n": "\(progress.total)"])
-    }
-
-    /// 等批准是绿点，进行中转圈，做完打勾，取消是叉。
-    @ViewBuilder private func mark(_ plan: PlanOverview, _ progress: PlanProgress) -> some View {
-        let t = model.t
-        if plan.status == "proposed" {
-            Circle().fill(Palette.green).frame(width: 8, height: 8).frame(width: 22, height: 22).background(Palette.greenSoft, in: .circle)
-        } else if plan.status == "discarded" {
-            Icon("x", size: 12).foregroundStyle(Palette.muted).frame(width: 22, height: 22).background(Palette.button, in: .circle)
-        } else {
-            StatusBadge(style: StatusStyle(progress.finished ? .passed : .writing, t), size: 22)
         }
     }
 }

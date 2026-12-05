@@ -68,3 +68,18 @@ public enum Pending: Identifiable, Sendable {
         return proposed.map(Pending.plan) + mine.filter { $0.prompt != nil }.map(Pending.choice) + deciding.map(Pending.review)
     }
 }
+
+/// The phone icon for one of Duolo Bot's capabilities: the computer names icons from the shared set, the phone carries a
+/// small Octicons set (mobile/contract/behavior.json, `botIcons`).
+public enum BotIcon {
+    static let map: [String: String] = [
+        "activity": "sync", "bell": "alert", "book-open": "repo", "bug": "issue-opened", "check": "check", "clock": "clock",
+        "cloud": "browser", "code": "repo", "database": "repo", "external-link": "link", "eye": "eye", "file-diff": "pencil",
+        "folder": "file-directory", "git-branch": "git-merge", "git-pull-request": "git-merge", "globe": "browser", "link": "link",
+        "list-checks": "check-circle", "message-square": "ask", "refresh-cw": "sync", "search": "search", "send": "arrow-up",
+        "upload": "arrow-up", "rocket": "arrow-up", "server": "device-desktop", "terminal": "device-desktop", "settings": "gear",
+        "wrench": "gear", "sparkles": "dependabot", "zap": "dependabot", "x": "x",
+    ]
+
+    public static func phone(_ name: String) -> String { map[name] ?? "gear" }
+}

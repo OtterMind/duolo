@@ -1283,11 +1283,9 @@
   "bot.placeholder": "Nói việc cần làm…",
   "bot.dockPlaceholder": "Nhờ Duolo Bot làm gì đó…",
   "bot.history": "Yêu cầu",
-  "bot.historyHint": "Chạm để chuyển tới",
   "bot.historyActive": "Đang làm",
   "bot.historyDone": "Xong",
   "bot.historyEmpty": "Chưa có yêu cầu",
-  "bot.waiting": "#{id} đang chờ bạn",
   "bot.openTask": "Mở tác vụ",
   "plan.count": "{n} nhiệm vụ",
   "plan.parallel": "làm song song được",
@@ -1311,8 +1309,6 @@
   "plan.openPr": "Mở PR",
   "plan.askMerge": "Gộp {tasks}.",
   "plan.askPr": "Mở pull request cho {tasks}.",
-  "plan.quickNoReview": "Không cần duyệt",
-  "plan.quickOneTask": "Gộp thành một tác vụ",
   "error.planNotFound": "Không tìm thấy kế hoạch {plan}.",
   "error.planDecided": "Kế hoạch {plan} đã được duyệt hoặc hủy rồi.",
   "error.planItemIncomplete": "Mục {item} của kế hoạch cần tiêu đề, yêu cầu và một dự án hoặc nhiệm vụ có sẵn.",
@@ -1701,5 +1697,11 @@
   "bot.pendingReview": "Đánh giá chờ bạn quyết định · {n} ý",
   "bot.pendingReviewBody": "Đánh giá có vài ý chờ bạn quyết định. Mở nhiệm vụ để xem.",
   "bot.teamNone": "Không có gì đang chạy.",
-  "plan.discardPlan": "Bỏ kế hoạch này"
+  "plan.discardPlan": "Bỏ kế hoạch này",
+  "bot.pendingFooter": "Việc chờ lâu nhất ở trên. Việc đã xử lý sẽ rời khỏi danh sách; thông báo sẽ mở thẳng việc đó.",
+  "bot.pendingHandled": "Đã xử lý xong.",
+  "bot.planTitle": "Kế hoạch #{plan}",
+  "bot.pickOne": "Chọn một",
+  "plan.items": "Việc cần làm",
+  "mobile.done": "Xong"
 }

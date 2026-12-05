@@ -1283,11 +1283,9 @@
   "bot.placeholder": "Ne yapılacağını söyle…",
   "bot.dockPlaceholder": "Duolo Bot'a bir iş ver…",
   "bot.history": "İstekler",
-  "bot.historyHint": "Gitmek için dokun",
   "bot.historyActive": "Sürüyor",
   "bot.historyDone": "Bitti",
   "bot.historyEmpty": "Henüz istek yok",
-  "bot.waiting": "#{id} seni bekliyor",
   "bot.openTask": "Görevi aç",
   "plan.count": "{n} görev",
   "plan.parallel": "paralel yapılabilir",
@@ -1311,8 +1309,6 @@
   "plan.openPr": "PR aç",
   "plan.askMerge": "{tasks} birleştir.",
   "plan.askPr": "{tasks} için pull request aç.",
-  "plan.quickNoReview": "İnceleme gerekmez",
-  "plan.quickOneTask": "Tek görev yap",
   "error.planNotFound": "{plan} planı bulunamadı.",
   "error.planDecided": "{plan} planı zaten onaylandı ya da iptal edildi.",
   "error.planItemIncomplete": "Planın {item}. maddesi için başlık, istek ve bir proje ya da mevcut görev gerekir.",
@@ -1701,5 +1697,11 @@
   "bot.pendingReview": "İnceleme kararını bekliyor · {n} bulgu",
   "bot.pendingReviewBody": "İncelemede karar vermen gereken bulgular var. Görmek için görevi aç.",
   "bot.teamNone": "Süren bir şey yok.",
-  "plan.discardPlan": "Bu planı bırak"
+  "plan.discardPlan": "Bu planı bırak",
+  "bot.pendingFooter": "En eski en üstte. Halledilenler listeden çıkar; bildirim ilgili öğeyi doğrudan açar.",
+  "bot.pendingHandled": "Zaten halledildi.",
+  "bot.planTitle": "Plan #{plan}",
+  "bot.pickOne": "Birini seç",
+  "plan.items": "Yapılacaklar",
+  "mobile.done": "Bitti"
 }

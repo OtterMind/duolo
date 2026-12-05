@@ -225,7 +225,7 @@ struct TaskListView: View {
 
     private func open(_ decision: AppModel.Decision) {
         switch decision {
-        case .plan(let id, _): Task { await model.openBot(AppModel.BotIntent(plan: id)) }
+        case .plan(let id, _): Task { await model.openBot(AppModel.BotIntent(pending: "plan-\(id)")) }
         case .waiting(let task), .review(let task): path = [task.id]
         }
     }

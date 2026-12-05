@@ -9,9 +9,17 @@ export type AutomationOverview = { autoPaused?: boolean; cron: string; enabled: 
 
 export type AutomationRunOverview = { at: number; reason?: string | null; status: string; summary?: string; task?: number | null };
 
+export type BotEntryOverview = { body?: string; icon: string; id: string; say: string; send?: boolean; title: string };
+
+export type BotGroupOverview = { entries?: Array<BotEntryOverview>; id: string; title: string };
+
+export type BotHomeOverview = { groups?: Array<BotGroupOverview>; quick?: Array<string>; wakes?: Array<BotWakeOverview> };
+
 export type BotToolRunParams = { params?: unknown; tool: string };
 
-export type Command = ({ base?: string | null; branch?: string | null; project: string; prompt: string; repo?: string | null; reviewer?: string | null; type: "create_task"; writer?: string | null } | { task: number; text: string; type: "send_message" } | { option: number; prompt?: number | null; task: number; type: "answer" } | { keys: Array<string>; screen: string; task: number; type: "press_keys" } | { task: number; type: "interrupt" } | { task: number; type: "start_review" } | { agent: string; task: number; type: "switch_writer" } | { agent: string; task: number; type: "set_reviewer" } | { task: number; type: "close_task" } | { type: "open_bot" } | { items?: Array<number> | null; plan: number; type: "approve_plan" } | { plan: number; type: "discard_plan" } | { automation: number; enabled: boolean; type: "set_automation_enabled" } | { automation: number; type: "run_automation" } | { decision: string; item: number; task: number; type: "decide_finding" });
+export type BotWakeOverview = { id: number; message: string; when: string };
+
+export type Command = ({ base?: string | null; branch?: string | null; project: string; prompt: string; repo?: string | null; reviewer?: string | null; type: "create_task"; writer?: string | null } | { task: number; text: string; type: "send_message" } | { option: number; prompt?: number | null; task: number; type: "answer" } | { keys: Array<string>; screen: string; task: number; type: "press_keys" } | { task: number; type: "interrupt" } | { task: number; type: "start_review" } | { agent: string; task: number; type: "switch_writer" } | { agent: string; task: number; type: "set_reviewer" } | { task: number; type: "close_task" } | { type: "open_bot" } | { items?: Array<number> | null; plan: number; type: "approve_plan" } | { plan: number; type: "discard_plan" } | { type: "cancel_wake"; wake: number } | { automation: number; enabled: boolean; type: "set_automation_enabled" } | { automation: number; type: "run_automation" } | { decision: string; item: number; task: number; type: "decide_finding" });
 
 export type CommandResult = { error?: string | null; ok: boolean; task?: number | null };
 
@@ -51,7 +59,7 @@ export type LogParams = { level: LogLevel; message: string };
 
 export type NotifyParams = { body: string; task?: number | null; title: string };
 
-export type Overview = { agents?: Array<AgentOption>; automations?: Array<AutomationOverview>; automationsDisabled?: boolean; bot?: number | null; dispatchDisabled?: boolean; plans?: Array<PlanOverview>; projects?: Array<ProjectOverview>; rev: number; reviewer?: string; reviewsDisabled?: boolean; tasks?: Array<TaskOverview>; theme?: (PhoneTheme | null); voice?: VoiceOverview; writer?: string };
+export type Overview = { agents?: Array<AgentOption>; automations?: Array<AutomationOverview>; automationsDisabled?: boolean; bot?: number | null; botHome?: (BotHomeOverview | null); dispatchDisabled?: boolean; plans?: Array<PlanOverview>; projects?: Array<ProjectOverview>; rev: number; reviewer?: string; reviewsDisabled?: boolean; tasks?: Array<TaskOverview>; theme?: (PhoneTheme | null); voice?: VoiceOverview; writer?: string };
 
 export type PhoneTheme = { dark?: Record<string, string>; light?: Record<string, string> };
 
@@ -61,7 +69,7 @@ export type PlanAutomationOverview = { created?: number | null; cron: string; na
 
 export type PlanItemOverview = { created?: number | null; files?: Array<string>; project?: string | null; prompt?: string | null; review?: boolean; reviewNote?: string | null; reviewer: AgentOption; skipped?: boolean; task?: number | null; title: string; writer: AgentOption };
 
-export type PlanOverview = { actions?: Array<PlanActionOverview>; agreement?: string | null; automations?: Array<PlanAutomationOverview>; conflicts?: Array<string>; createdAt: number; direct?: boolean; id: number; items: Array<PlanItemOverview>; status: string; title: string };
+export type PlanOverview = { actions?: Array<PlanActionOverview>; agreement?: string | null; auto?: boolean; automations?: Array<PlanAutomationOverview>; conflicts?: Array<string>; createdAt: number; direct?: boolean; id: number; items: Array<PlanItemOverview>; status: string; title: string };
 
 export type PluginEvent = (TaskEvent | QuotaEvent | TaskStates);
 

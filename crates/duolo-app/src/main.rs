@@ -19,13 +19,12 @@ mod plugins;
 mod quota_events;
 mod setup;
 #[cfg(unix)]
-mod shell_env;
+use duolo_host::shell_env;
 mod tools;
 mod updater;
 mod uptime;
-mod view;
+use duolo_host::view;
 
-use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
@@ -35,7 +34,6 @@ use std::time::Duration;
 use duolo_core::{Paths, UserError};
 use duolo_engine::Engine;
 use duolo_voice::Recorder;
-use serde::Serialize;
 #[cfg(target_os = "macos")]
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, WindowEvent};
@@ -123,51 +121,16 @@ impl AppState {
     }
 }
 
-/// 命令的错误。用户可处理的错误带上错误码和参数，由界面按当前语言显示；
-/// 其他错误的错误码是 `internal`，界面显示通用文案并附上英文详情。
-#[derive(Debug, Serialize)]
-pub struct Error {
-    code: &'static str,
-    params: BTreeMap<&'static str, String>,
-    message: String,
+pub use duolo_host::{Error, Res};
+
+/// Turns a Tauri error (a background job that panicked, a window that's gone) into a command's error.
+pub(crate) trait OrInternal<T> {
+    fn or_internal(self) -> Res<T>;
 }
 
-pub type Res<T> = Result<T, Error>;
-
-impl Error {
-    pub(crate) fn internal(message: String) -> Self {
-        Self { code: "internal", params: BTreeMap::new(), message }
-    }
-}
-
-impl From<UserError> for Error {
-    fn from(err: UserError) -> Self {
-        Self { code: err.code(), params: err.params(), message: err.to_string() }
-    }
-}
-
-impl From<anyhow::Error> for Error {
-    fn from(err: anyhow::Error) -> Self {
-        if let Some(duolo_plugin_host::PluginMessage(message)) = err.downcast_ref() {
-            // A plugin's own words, already in the user's language: the UI shows them as they are.
-            return Self { code: "plain", params: BTreeMap::new(), message: message.clone() };
-        }
-        match err.chain().find_map(|e| e.downcast_ref::<UserError>()) {
-            Some(user) => Self { message: format!("{err:#}"), ..user.clone().into() },
-            None => Self::internal(format!("{err:#}")),
-        }
-    }
-}
-
-impl From<tauri::Error> for Error {
-    fn from(err: tauri::Error) -> Self {
-        Self::internal(err.to_string())
-    }
-}
-
-impl From<std::io::Error> for Error {
-    fn from(err: std::io::Error) -> Self {
-        Self::internal(err.to_string())
+impl<T> OrInternal<T> for Result<T, tauri::Error> {
+    fn or_internal(self) -> Res<T> {
+        self.map_err(|err| Error::internal(err.to_string()))
     }
 }
 

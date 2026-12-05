@@ -15,14 +15,14 @@ use crate::view::{
     self, AppUpdateView, AppearanceView, CheckView, DiffView, PluginView, ReleaseView, Snapshot, UpdatesView,
 };
 use crate::view::{IssueDraftView, IssueView};
-use crate::{AppState, Res};
+use crate::{AppState, OrInternal, Res};
 
 /// 在后台线程里做费时间的事。
 async fn blocking<T: Send + 'static>(
     app: AppHandle,
     work: impl FnOnce(&AppState) -> anyhow::Result<T> + Send + 'static,
 ) -> Res<T> {
-    Ok(tauri::async_runtime::spawn_blocking(move || work(&app.state::<AppState>())).await??)
+    Ok(tauri::async_runtime::spawn_blocking(move || work(&app.state::<AppState>())).await.or_internal()??)
 }
 
 fn key(task: u64, agent: u32) -> AgentKey {
@@ -48,7 +48,8 @@ pub async fn environment(state: State<'_, AppState>) -> Res<Vec<CheckView>> {
         (engine.config().clone(), engine.available_agents())
     };
     config.voice = voice_config(&state);
-    let checks = tauri::async_runtime::spawn_blocking(move || check_environment(&config, &agents)).await?;
+    let checks =
+        tauri::async_runtime::spawn_blocking(move || check_environment(&config, &agents)).await.or_internal()?;
     Ok(checks.into_iter().map(Into::into).collect())
 }
 
@@ -401,7 +402,7 @@ pub async fn check_updates(app: AppHandle, state: State<'_, AppState>) -> Res<Up
         })
     });
     let installable = crate::updater::check(&app).await;
-    let (duolo, latest) = others.await?;
+    let (duolo, latest) = others.await.or_internal()?;
     let installable = installable.inspect_err(|err| eprintln!("update check: {err:#}")).ok().flatten();
     let duolo = match installable {
         Some(update) => Ok(Some(ReleaseView {
@@ -507,7 +508,7 @@ pub async fn project_repos(state: State<'_, AppState>, project: String) -> Res<V
         .map(|p| p.root.clone())
         .ok_or(UserError::ProjectNotFound)?;
     let folder = root.clone();
-    let repos = tauri::async_runtime::spawn_blocking(move || duolo_engine::repos_in(&folder)).await?;
+    let repos = tauri::async_runtime::spawn_blocking(move || duolo_engine::repos_in(&folder)).await.or_internal()?;
     Ok(repos
         .into_iter()
         .map(|path| RepoView {
@@ -541,7 +542,7 @@ pub async fn setup_preview(state: State<'_, AppState>, project: String) -> Res<S
         .project(&ProjectId(project))
         .map(|p| p.root.clone())
         .ok_or(UserError::ProjectNotFound)?;
-    Ok(tauri::async_runtime::spawn_blocking(move || {
+    tauri::async_runtime::spawn_blocking(move || {
         let mut preview = SetupPreview { include_file: false, files: Vec::new() };
         for repo in duolo_engine::repos_in(&root) {
             preview.include_file |= repo.join(duolo_git::INCLUDE_FILE).is_file();
@@ -551,7 +552,8 @@ pub async fn setup_preview(state: State<'_, AppState>, project: String) -> Res<S
         }
         preview
     })
-    .await?)
+    .await
+    .or_internal()
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -564,7 +566,9 @@ pub struct SetupPreview {
 /// 仓库的本地分支，当前分支在最前面。
 #[tauri::command]
 pub async fn branches(repo: String) -> Res<Vec<String>> {
-    Ok(tauri::async_runtime::spawn_blocking(move || duolo_git::branches(&PathBuf::from(repo))).await??)
+    Ok(tauri::async_runtime::spawn_blocking(move || duolo_git::branches(&PathBuf::from(repo)))
+        .await
+        .or_internal()??)
 }
 
 /// 这台 Mac 上常见代码目录里、还没有添加为项目的 git 仓库。
@@ -572,7 +576,7 @@ pub async fn branches(repo: String) -> Res<Vec<String>> {
 pub async fn discover_repos(state: State<'_, AppState>) -> Res<Vec<RepoView>> {
     let added: Vec<_> = state.engine().state().projects.iter().filter_map(|p| duolo_git::file_id(&p.root)).collect();
     let roots = code_dirs();
-    let found = tauri::async_runtime::spawn_blocking(move || duolo_git::find_repos(&roots, 40)).await?;
+    let found = tauri::async_runtime::spawn_blocking(move || duolo_git::find_repos(&roots, 40)).await.or_internal()?;
     Ok(found
         .into_iter()
         .filter(|path| duolo_git::file_id(path).is_none_or(|id| !added.contains(&id)))
@@ -1421,7 +1425,7 @@ pub async fn voice_finish(state: State<'_, AppState>) -> Res<VoiceResult> {
     let generation = crate::fnkey::generation()?;
     crate::fnkey::set_recording(false);
     let recorder = state.recorder.lock().unwrap_or_else(|p| p.into_inner()).take().ok_or(UserError::NotRecording)?;
-    let transcript = tauri::async_runtime::spawn_blocking(move || recorder.finish()).await??;
+    let transcript = tauri::async_runtime::spawn_blocking(move || recorder.finish()).await.or_internal()??;
     crate::fnkey::check(generation)?;
     Ok(VoiceResult { raw: transcript.raw, organized: transcript.organized })
 }
@@ -1458,7 +1462,7 @@ pub fn system_languages() -> Vec<String> {
 /// 界面确定了实际使用的语言后调用：菜单和审阅结论跟着切换。
 #[tauri::command]
 pub fn apply_locale(app: AppHandle, locale: String) -> Res<()> {
-    Ok(crate::apply_locale(&app, &locale)?)
+    crate::apply_locale(&app, &locale).or_internal()
 }
 
 /// 界面里的报错写到 stderr，方便排查。

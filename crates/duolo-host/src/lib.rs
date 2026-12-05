@@ -1,0 +1,11 @@
+//! What a Duolo host does without a window: the views it sends to the UI and the commands it runs.
+//!
+//! The desktop app runs the local host in its own process; a remote host (a WSL distro, see
+//! docs/design/wsl-host.md) runs the same code in `duolo serve`. Nothing here depends on Tauri.
+
+mod error;
+#[cfg(unix)]
+pub mod shell_env;
+pub mod view;
+
+pub use error::{Error, Res};

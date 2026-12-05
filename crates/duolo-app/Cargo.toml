@@ -26,6 +26,7 @@ serde_json.workspace = true
 duolo-cli.workspace = true
 duolo-core.workspace = true
 duolo-engine.workspace = true
+duolo-host.workspace = true
 duolo-git.workspace = true
 duolo-link.workspace = true
 duolo-plugin-api.workspace = true

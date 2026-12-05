@@ -10,7 +10,7 @@ use duolo_engine::{start_setup, Account, AccountSource, Session, SetupStep, Size
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Emitter, State};
 
-use crate::{AppState, Res};
+use crate::{AppState, OrInternal, Res};
 
 /// 结束时通知界面的事件：`{ "run": 第几次, "success": bool }`。
 const EXIT_EVENT: &str = "setup-exit";
@@ -108,14 +108,15 @@ pub fn setup_start(
 pub async fn setup_signed_in(state: State<'_, AppState>, agent: String, account: Option<String>) -> Res<Option<bool>> {
     let agents = state.engine().agents().clone();
     let kind = AgentKind(agent);
-    Ok(tauri::async_runtime::spawn_blocking(move || match account.filter(|a| !a.is_empty()) {
+    tauri::async_runtime::spawn_blocking(move || match account.filter(|a| !a.is_empty()) {
         None => duolo_engine::signed_in(&agents, &kind),
         Some(dir) => {
             let account = Account { dir: Some(dir.into()), source: AccountSource::Duolo };
             duolo_engine::account_status(&agents, &kind, &account).signed_in
         }
     })
-    .await?)
+    .await
+    .or_internal()
 }
 
 /// 用户在终端里输入的（粘贴授权码、按回车）。

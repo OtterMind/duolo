@@ -28,7 +28,7 @@
 - 文案说清楚发生了什么、怎么处理；能用图标的不加文字说明，图标按钮要有翻译过的悬停提示。
 - **代码注释和 git 提交信息一律用英文。** 新写、改动的注释用英文；没碰到的旧中文注释不用专门去改，改到那一段时顺手换成英文。
 - 桌面界面在 `app/`，只通过 `src/lib/api.ts` 调用后端；后端命令在 `crates/duolo-app/src/commands.rs`，只做参数转换。
-  发给界面的数据结构在 `view.rs`，与 `api.ts` 的类型保持一致。
+  发给界面的数据结构在 `crates/duolo-host/src/view.rs`，与 `api.ts` 的类型保持一致。
 - 提交前运行：`cd app && pnpm build`（类型检查），以及 `cargo fmt --all && cargo clippy --all-targets -- -D warnings && cargo test --workspace`。
 - **在 Duolo 的任务里运行时（环境变量里有 `DUOLO_TASK_ID`），不要自己退出或重启 Duolo**：你是 Duolo 的子进程，
   Duolo 一退出你就跟着结束，对话接不回来，新打开的 Duolo 也可能缺 PATH。构建好之后告诉用户，让用户自己重启。

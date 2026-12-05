@@ -1501,7 +1501,10 @@ mod tests {
         };
         settings.save(&paths.settings_file()).unwrap();
 
-        let view = appearance(&paths, &duolo_plugin_host::Registry::load(&paths, crate::plugins::builtins()));
+        let view = appearance(
+            &paths,
+            &duolo_plugin_host::Registry::load(&paths, &duolo_plugin_host::Builtins::new(duolo_builtins::manifests())),
+        );
         let ids: Vec<&str> = view.themes.iter().map(|t| t.id.as_str()).collect();
         assert_eq!(ids, ["duolo.theme-dark/dark", "duolo.theme-light/light", "acme.sakura/sakura"]);
         let sakura = &view.themes[2];

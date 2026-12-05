@@ -1,0 +1,325 @@
+//! Remote host scenarios that broke other tools' WSL support (docs/design/wsl-host-tests.md lists each with the issue
+//! it comes from). The host is the real `duolo serve --stdio`, wrapped in a shell script where a scenario needs one
+//! to misbehave: noise before the protocol, a crash, a host that ignores `shutdown`, a slow start.
+
+#![cfg(unix)]
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::sync::{mpsc, Arc};
+use std::time::{Duration, Instant};
+
+use duolo_host::hosts::{Event, HostEntry, Hosts, Launch, Status};
+use duolo_host::rpc::Hello;
+use serde_json::{json, Value};
+
+struct Setup {
+    hosts: Arc<Hosts>,
+    events: mpsc::Receiver<Event>,
+    dir: tempfile::TempDir,
+}
+
+fn setup() -> Setup {
+    let dir = tempfile::tempdir().unwrap();
+    let (tx, events) = mpsc::channel();
+    let hosts = Hosts::new(duolo_core::Paths::at(dir.path().join("desktop")), move |event| {
+        let _ = tx.send(event);
+    });
+    Setup { hosts, events, dir }
+}
+
+impl Setup {
+    /// A file the host scripts write their process ids to.
+    fn pids(&self) -> PathBuf {
+        self.dir.path().join("pids")
+    }
+
+    /// A host run by `script` (in `sh`), with `$DUOLO` the real program, `$PIDS` the pid file, `$HELLO` a valid
+    /// answer to `hello` and its own `DUOLO_HOME`.
+    fn connect(&self, id: &str, script: &str) {
+        let home = self.dir.path().join(format!("remote-{id}"));
+        let hello = serde_json::to_string(&Hello::current()).unwrap();
+        let env = BTreeMap::from([
+            ("DUOLO".to_string(), env!("CARGO_BIN_EXE_duolo").to_string()),
+            ("DUOLO_HOME".to_string(), home.display().to_string()),
+            ("PIDS".to_string(), self.pids().display().to_string()),
+            ("HELLO".to_string(), hello),
+        ]);
+        let launch = Launch::Command { program: "sh".into(), args: vec!["-c".into(), script.into()], env };
+        self.hosts.connect(HostEntry { id: id.into(), name: format!("Host {id}"), launch });
+    }
+
+    /// The status of `host` once `done` accepts it, within `timeout`. Polled, so another host's events or an
+    /// earlier connection's don't get in the way.
+    fn until(&self, host: &str, timeout: Duration, done: impl Fn(&Status) -> bool) -> Status {
+        let deadline = Instant::now() + timeout;
+        loop {
+            if let Some(status) = self.status(host).filter(|s| done(s)) {
+                return status;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "{host}: no such status within {timeout:?}; now {:?}",
+                self.status(host)
+            );
+            while self.events.try_recv().is_ok() {}
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// Waits for `host` to connect or fail, and requires the first.
+    fn connected(&self, host: &str) {
+        let done = |s: &Status| matches!(s, Status::Connected { .. } | Status::Failed { .. });
+        let status = self.until(host, Duration::from_secs(30), done);
+        assert!(matches!(status, Status::Connected { .. }), "{host}: {status:?}");
+    }
+
+    fn status(&self, host: &str) -> Option<Status> {
+        self.hosts.list().into_iter().find(|(e, _)| e.id == host).map(|(_, s)| s)
+    }
+
+    fn recorded_pids(&self) -> Vec<u32> {
+        let text = std::fs::read_to_string(self.pids()).unwrap_or_default();
+        text.lines().filter_map(|l| l.trim().parse().ok()).collect()
+    }
+}
+
+fn alive(pid: u32) -> bool {
+    std::process::Command::new("kill")
+        .args(["-0", &pid.to_string()])
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+/// Waits up to `timeout` for every pid in `pids` to be gone.
+fn all_gone(pids: &[u32], timeout: Duration) -> bool {
+    let deadline = Instant::now() + timeout;
+    while Instant::now() < deadline {
+        if pids.iter().all(|&p| !alive(p)) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    false
+}
+
+const SERVE: &str = r#"echo $$ >> "$PIDS"; exec "$DUOLO" serve --stdio"#;
+
+/// A login message or a `.bashrc` that prints something comes before the protocol (T3 #3709: a silent hang at
+/// "Connecting to WSL…"). Lines that aren't the protocol are skipped.
+#[test]
+fn output_before_the_protocol_is_skipped() {
+    let s = setup();
+    s.connect(
+        "noisy",
+        r#"echo 'Welcome to Ubuntu 24.04 LTS'; echo '{"jsonrpc":'; echo '{}'; echo; exec "$DUOLO" serve --stdio"#,
+    );
+    s.connected("noisy");
+    assert!(s.hosts.call("noisy", "projects_home", Value::Null).is_ok());
+    s.hosts.disconnect_all(Duration::from_secs(10));
+}
+
+/// A host that writes a lot to standard error doesn't stall: it goes to the host's log, which "View log" opens.
+#[test]
+fn a_host_that_floods_its_log_still_connects() {
+    let s = setup();
+    s.connect("loud", r#"head -c 5000000 /dev/zero | tr '\0' x >&2; exec "$DUOLO" serve --stdio"#);
+    s.connected("loud");
+    let log = std::fs::metadata(s.hosts.log_path("loud")).unwrap().len();
+    assert!(log >= 5_000_000, "log is {log} bytes");
+    s.hosts.disconnect_all(Duration::from_secs(10));
+}
+
+/// A host that crashes as it starts fails at once with its log, rather than "Connecting…" forever (T3 #14393).
+#[test]
+fn a_host_that_crashes_on_start_fails_fast_with_its_log() {
+    let s = setup();
+    let started = Instant::now();
+    s.connect("crash", "echo 'error while loading shared libraries: libasound.so.2' >&2; exit 127");
+    let status = s.until("crash", Duration::from_secs(10), |s| matches!(s, Status::Failed { .. }));
+    assert!(matches!(status, Status::Failed { .. }), "{status:?}");
+    assert!(started.elapsed() < Duration::from_secs(5), "took {:?}", started.elapsed());
+    let log = std::fs::read_to_string(s.hosts.log_path("crash")).unwrap();
+    assert!(log.contains("libasound.so.2"), "{log}");
+}
+
+/// A host of another build is refused with a reason the user can act on (T3 #19735, #48433).
+#[test]
+fn a_host_of_another_build_is_refused() {
+    let s = setup();
+    let mut hello = Hello::current();
+    hello.build = "0.0.1-other".into();
+    let script = format!(
+        r#"read line; printf '{{"jsonrpc":"2.0","id":1,"result":%s}}\n' '{}'; sleep 30"#,
+        serde_json::to_string(&hello).unwrap()
+    );
+    s.connect("old", &script);
+    let status = s.until("old", Duration::from_secs(10), |s| matches!(s, Status::Failed { .. }));
+    // It stays the reason: ending the host afterwards doesn't replace it with "disconnected".
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(s.status("old").as_ref(), Some(&status));
+    match status {
+        Status::Failed { error } => assert_eq!(error.code(), "hostOtherBuild", "{error}"),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// A host that answers `hello` but then hangs, ignoring `shutdown`, is still ended with everything it started
+/// (Orca #19316: only `wsl.exe` was killed and the Linux processes stayed).
+#[test]
+fn a_hung_host_is_ended_with_its_children() {
+    let s = setup();
+    let script = r#"echo $$ >> "$PIDS"; read line; printf '{"jsonrpc":"2.0","id":1,"result":%s}\n' "$HELLO"; sleep 600 & echo $! >> "$PIDS"; wait"#;
+    s.connect("hung", script);
+    s.connected("hung");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while s.recorded_pids().len() < 2 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let pids = s.recorded_pids();
+    assert_eq!(pids.len(), 2, "{pids:?}");
+    let started = Instant::now();
+    s.hosts.disconnect_all(Duration::from_secs(2));
+    assert!(started.elapsed() < Duration::from_secs(6), "disconnect took {:?}", started.elapsed());
+    assert_eq!(s.status("hung"), Some(Status::Stopped));
+    assert!(all_gone(&pids, Duration::from_secs(5)), "still running: {pids:?}");
+}
+
+/// Connecting again replaces the old host: it never lingers to block the new one (T3 #19735, #26200 EADDRINUSE).
+#[test]
+fn reconnecting_replaces_the_old_host() {
+    let s = setup();
+    s.connect("dev", SERVE);
+    s.connected("dev");
+    s.connect("dev", SERVE);
+    s.connected("dev");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while s.recorded_pids().len() < 2 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let pids = s.recorded_pids();
+    assert_eq!(pids.len(), 2, "{pids:?}");
+    assert!(all_gone(&pids[..1], Duration::from_secs(10)), "the first host still runs");
+    assert!(alive(pids[1]));
+    assert!(s.hosts.call("dev", "projects_home", Value::Null).is_ok());
+    s.hosts.disconnect_all(Duration::from_secs(10));
+    assert!(all_gone(&pids, Duration::from_secs(10)));
+}
+
+/// Disconnecting while the host is still starting ends it, and it doesn't come back as connected afterwards.
+#[test]
+fn disconnecting_while_connecting_stays_stopped() {
+    let s = setup();
+    s.connect("slow", r#"echo $$ >> "$PIDS"; sleep 2; exec "$DUOLO" serve --stdio"#);
+    std::thread::sleep(Duration::from_millis(300));
+    s.hosts.disconnect("slow", Duration::from_secs(1));
+    assert_eq!(s.status("slow"), Some(Status::Stopped));
+    std::thread::sleep(Duration::from_secs(3));
+    assert_eq!(s.status("slow"), Some(Status::Stopped));
+    assert!(all_gone(&s.recorded_pids(), Duration::from_secs(5)));
+}
+
+/// Several hosts at once each keep their own projects and are disconnected together, not one after another.
+#[test]
+fn several_hosts_keep_to_themselves() {
+    let s = setup();
+    let ids = ["a", "b", "c"];
+    for id in ids {
+        s.connect(id, SERVE);
+    }
+    for id in ids {
+        s.connected(id);
+    }
+    for id in ids {
+        let folder = s.dir.path().join(format!("project-{id}"));
+        std::fs::create_dir(&folder).unwrap();
+        s.hosts.call(id, "add_project", json!({ "path": folder.display().to_string() })).unwrap();
+    }
+    for id in ids {
+        let snapshot = s.hosts.call(id, "snapshot", Value::Null).unwrap();
+        let names: Vec<&str> =
+            snapshot["projects"].as_array().unwrap().iter().filter_map(|p| p["name"].as_str()).collect();
+        assert_eq!(names, [format!("project-{id}")], "{id}");
+    }
+    let started = Instant::now();
+    s.hosts.disconnect_all(Duration::from_secs(10));
+    eprintln!("3 hosts disconnected in {:?}", started.elapsed());
+    assert!(started.elapsed() < Duration::from_secs(8));
+    assert!(all_gone(&s.recorded_pids(), Duration::from_secs(10)));
+}
+
+/// Calls go over one connection without a process per call (Orca #53572, #20497: a `wsl.exe` per git call piled up
+/// and froze the window): many in a row, and many at once from several threads.
+#[test]
+fn calls_are_fast_in_a_row_and_at_once() {
+    let s = setup();
+    s.connect("dev", SERVE);
+    s.connected("dev");
+    let mut times: Vec<Duration> = (0..300)
+        .map(|_| {
+            let started = Instant::now();
+            s.hosts.call("dev", "projects_home", Value::Null).unwrap();
+            started.elapsed()
+        })
+        .collect();
+    times.sort();
+    let (p50, p95, max) = (times[times.len() / 2], times[times.len() * 95 / 100], times[times.len() - 1]);
+    eprintln!("300 calls in a row: p50 {p50:?}, p95 {p95:?}, max {max:?}");
+    assert!(p95 < Duration::from_millis(100), "p95 {p95:?}");
+
+    let started = Instant::now();
+    let threads: Vec<_> = (0..16)
+        .map(|_| {
+            let hosts = s.hosts.clone();
+            std::thread::spawn(move || (0..25).all(|_| hosts.call("dev", "projects_home", Value::Null).is_ok()))
+        })
+        .collect();
+    assert!(threads.into_iter().all(|t| t.join().unwrap()));
+    eprintln!("400 calls from 16 threads in {:?}", started.elapsed());
+    s.hosts.disconnect_all(Duration::from_secs(10));
+}
+
+/// Names with spaces, quotes, `$` and other scripts arrive exactly, and a big snapshot arrives whole (Orca #56126:
+/// long output was split and reassembled slowly).
+#[test]
+fn many_projects_with_any_names_arrive_whole() {
+    let s = setup();
+    s.connect("dev", SERVE);
+    s.connected("dev");
+    let names: BTreeSet<String> = (0..150)
+        .map(|i| match i % 5 {
+            0 => format!("项目 {i}"),
+            1 => format!("with space {i}"),
+            2 => format!("dollar $HOME `x` {i}"),
+            3 => format!("quotes \"a\" 'b' {i}"),
+            _ => format!("émoji 🚀 {i}"),
+        })
+        .collect();
+    for name in &names {
+        let folder = s.dir.path().join("projects").join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        s.hosts.call("dev", "add_project", json!({ "path": folder.display().to_string() })).unwrap();
+    }
+    let started = Instant::now();
+    let snapshot = s.hosts.call("dev", "snapshot", Value::Null).unwrap();
+    let size = snapshot.to_string().len();
+    eprintln!("snapshot of {} projects, {size} bytes, in {:?}", names.len(), started.elapsed());
+    let got: BTreeSet<String> =
+        snapshot["projects"].as_array().unwrap().iter().filter_map(|p| p["name"].as_str().map(String::from)).collect();
+    assert_eq!(got, names);
+    s.hosts.disconnect_all(Duration::from_secs(10));
+}
+
+/// What the host reports are its own paths, never the desktop's (T3 #16365, Orca #26290: Windows paths and
+/// Windows hooks leaked into WSL).
+#[test]
+fn the_host_reports_its_own_paths() {
+    let s = setup();
+    s.connect("dev", SERVE);
+    s.connected("dev");
+    let home = s.hosts.call("dev", "projects_home", Value::Null).unwrap();
+    let home = home.as_str().unwrap();
+    assert!(Path::new(home).is_absolute() && !home.contains('\\'), "{home}");
+    s.hosts.disconnect_all(Duration::from_secs(10));
+}

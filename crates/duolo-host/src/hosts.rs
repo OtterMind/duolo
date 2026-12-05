@@ -149,10 +149,12 @@ impl Hosts {
                 Ok(status) => status,
                 Err(error) => Status::Failed { error },
             };
-            if matches!(status, Status::Failed { .. }) {
+            let failed = matches!(status, Status::Failed { .. });
+            // The reason first: ending the process closes the connection, which must not be reported instead.
+            hosts.set_status(&id, generation, status);
+            if failed {
                 hosts.end_process(&id, generation);
             }
-            hosts.set_status(&id, generation, status);
         });
     }
 
@@ -208,7 +210,10 @@ impl Hosts {
                 }
             }
         }
-        let hello = remote.hello()?;
+        let hello = remote.hello().map_err(|err| match remote.is_closed() {
+            true => UserError::HostDisconnected { host: entry.name.clone() }.into(),
+            false => err,
+        })?;
         if !hello.compatible() {
             let (theirs, ours) = (hello.build, crate::rpc::build().to_string());
             return Err(UserError::HostOtherBuild { host: entry.name.clone(), theirs, ours }.into());
@@ -228,11 +233,13 @@ impl Hosts {
         std::fs::File::create(&path).map(Stdio::from).unwrap_or_else(|_| Stdio::null())
     }
 
-    /// The host's output ended: it exited or its pipe broke. Unless it was stopped on purpose, that is a failure.
+    /// The host's output ended: it exited or its pipe broke. Once connected that is a failure; while connecting,
+    /// `start` reports it (with the more precise reason it may have).
     fn closed(&self, id: &str, generation: u64) {
         let gone = {
             let conns = lock(&self.conns);
-            let conn = conns.get(id).filter(|c| c.generation == generation && c.status != Status::Stopped);
+            let conn =
+                conns.get(id).filter(|c| c.generation == generation && matches!(c.status, Status::Connected { .. }));
             conn.map(|c| c.entry.name.clone())
         };
         if let Some(host) = gone {
@@ -335,4 +342,86 @@ pub fn wsl_exe() -> Res<std::path::PathBuf> {
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn paths() -> (tempfile::TempDir, Paths) {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path().join(".duolo"));
+        (dir, paths)
+    }
+
+    /// Without `hosts.json` there are no remote hosts, and nothing is started for them.
+    #[test]
+    fn no_file_means_no_hosts() {
+        let (_dir, paths) = paths();
+        assert_eq!(HostsFile::load(&paths).unwrap(), HostsFile::default());
+        assert!(Hosts::new(paths, |_| {}).list().is_empty());
+    }
+
+    #[test]
+    fn hosts_are_saved_and_read_back() {
+        let (_dir, paths) = paths();
+        let file = HostsFile {
+            hosts: vec![
+                HostEntry {
+                    id: "wsl:Ubuntu".into(),
+                    name: "Ubuntu".into(),
+                    launch: Launch::Wsl { distro: "Ubuntu".into() },
+                },
+                HostEntry {
+                    id: "dev".into(),
+                    name: "Dev".into(),
+                    launch: Launch::Command {
+                        program: "duolo".into(),
+                        args: vec!["serve".into(), "--stdio".into()],
+                        env: BTreeMap::from([("DUOLO_HOME".into(), "/tmp/x".into())]),
+                    },
+                },
+            ],
+        };
+        file.save(&paths).unwrap();
+        assert_eq!(HostsFile::load(&paths).unwrap(), file);
+        // What other versions may add is kept out of the way, not an error.
+        let text = r#"{"hosts":[{"id":"wsl:Debian","name":"Debian","launch":{"kind":"wsl","distro":"Debian"},"later":1}],"more":true}"#;
+        std::fs::write(paths.hosts_file(), text).unwrap();
+        assert_eq!(HostsFile::load(&paths).unwrap().hosts[0].launch, Launch::Wsl { distro: "Debian".into() });
+    }
+
+    /// A broken `hosts.json` (a crash or power loss while saving) is reported and left as it is, never replaced by
+    /// an empty list (T3 #4750, #34076: a corrupt file emptied the app for good).
+    #[test]
+    fn a_broken_file_is_reported_and_kept() {
+        let (_dir, paths) = paths();
+        std::fs::create_dir_all(paths.root()).unwrap();
+        for broken in ["", "\0\0\0\0", "{\"hosts\": [", "{\"hosts\": 3}"] {
+            std::fs::write(paths.hosts_file(), broken).unwrap();
+            assert!(HostsFile::load(&paths).is_err(), "{broken:?}");
+            assert_eq!(std::fs::read_to_string(paths.hosts_file()).unwrap(), broken);
+        }
+    }
+
+    /// Windows' own `wsl.exe` by its full path, never one found on `PATH` (Orca #45172).
+    #[test]
+    fn wsl_exe_is_windows_own() {
+        let found = wsl_exe();
+        assert_eq!(found.is_ok(), cfg!(windows), "{found:?}");
+        if let Ok(path) = found {
+            assert!(path.is_absolute(), "{}", path.display());
+            assert!(path.ends_with("System32/wsl.exe") || path.ends_with("System32\\wsl.exe"), "{}", path.display());
+        }
+    }
+
+    /// A host that isn't connected says so by name, in the user's language.
+    #[test]
+    fn calls_to_a_host_that_isnt_there_say_so() {
+        let (_dir, paths) = paths();
+        let hosts = Hosts::new(paths, |_| {});
+        let err = hosts.call("wsl:Ubuntu", "projects_home", Value::Null).unwrap_err();
+        assert_eq!(err.code(), "hostNotConnected");
+        assert_ne!(hosts.call("wsl:Ubuntu", "set_language", Value::Null).unwrap_err().code(), "hostNotConnected");
+    }
 }

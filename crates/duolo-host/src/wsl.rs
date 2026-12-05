@@ -440,6 +440,10 @@ mod tests {
         assert_eq!(found(r"C:\Users\me"), None);
         assert_eq!(found(r"\\wsl.localhost\"), None);
         assert_eq!(to_unc("Ubuntu", "/home/me/shop"), r"\\wsl.localhost\Ubuntu\home\me\shop");
+        // Spaces, other scripts and shell characters come through as they are, both ways.
+        for linux in ["/home/me/my shop", "/home/我/项目", "/srv/$HOME & `x`; 'q'"] {
+            assert_eq!(from_unc(&to_unc("Ubuntu-24.04", linux)), Some(("Ubuntu-24.04".into(), linux.into())));
+        }
     }
 
     #[test]
@@ -498,6 +502,8 @@ mod tests {
             serve_args("U", "1.0\"; rm -rf ~; \"")[5],
             r#"exec "$HOME/.duolo/bin/1.0rm-rf/duolo" serve --stdio"#
         );
+        // A distro's name is its own argument, whatever it holds (Orca #51540: non-ASCII names were garbled).
+        assert_eq!(serve_args("Übuntu 测试", "1.2.3")[1], "Übuntu 测试");
     }
 
     #[test]
@@ -615,5 +621,26 @@ mod tests {
         // A broken download leaves what was installed as it was.
         assert!(!install("1.0.2", b"not an archive"));
         assert!(bin.join("1.0.2/duolo").is_file());
+        // So does a program that doesn't run, such as a truncated one (T3 #48433: a cut-off binary was installed,
+        // marked complete and crashed in a loop).
+        let broken = tempfile::tempdir().unwrap();
+        std::fs::write(broken.path().join("duolo"), "#!/bin/sh\nexit 135\n").unwrap();
+        let packed = std::process::Command::new("tar")
+            .arg("-czf")
+            .arg(broken.path().join("a.tar.gz"))
+            .arg("-C")
+            .arg(broken.path())
+            .arg("duolo")
+            .status();
+        assert!(packed.unwrap().success());
+        let before = std::fs::read(bin.join("1.0.2/duolo")).unwrap();
+        assert!(!install("1.0.2", &std::fs::read(broken.path().join("a.tar.gz")).unwrap()));
+        assert_eq!(std::fs::read(bin.join("1.0.2/duolo")).unwrap(), before);
+        // Nothing half-installed is left behind.
+        assert!(std::fs::read_dir(&bin).unwrap().all(|e| !e
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with(".install")));
     }
 }

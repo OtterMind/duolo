@@ -53,8 +53,8 @@ pub enum PhoneMessage {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", rename_all_fields = "camelCase")]
 pub enum DesktopMessage {
-    /// 总览，整份替换手机上的。
-    Overview(Overview),
+    /// 总览，整份替换手机上的。Boxed: much bigger than the other messages.
+    Overview(Box<Overview>),
     /// 任务的事件，按编号连续。`latest` 是电脑上最后一条的编号，没到就继续要。
     Events { task: TaskId, events: Vec<TaskEvent>, latest: u64 },
     /// 最近一次审阅的全文（Markdown）。
@@ -121,10 +121,63 @@ pub struct Overview {
     /// 定时任务，手机上看、暂停、立即运行。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub automations: Vec<AutomationOverview>,
+    /// What the bot can do and the follow-ups it set, for the + by its input (the same content as the desktop's
+    /// "What it can do"). Only while dispatch is on and the bot exists. Old phones ignore it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot_home: Option<BotHomeOverview>,
     /// The computer's theme, when the user picked one there; the phone uses it unless its own setting says
     /// not to. Old phones ignore it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub theme: Option<PhoneTheme>,
+}
+
+/// The bot's home for the phone: capabilities by group (already translated), shortcuts, follow-ups.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BotHomeOverview {
+    #[serde(default)]
+    pub groups: Vec<BotGroupOverview>,
+    /// Shortcuts: entry ids.
+    #[serde(default)]
+    pub quick: Vec<String>,
+    #[serde(default)]
+    pub wakes: Vec<BotWakeOverview>,
+}
+
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BotGroupOverview {
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub entries: Vec<BotEntryOverview>,
+}
+
+/// One capability: picking it fills the input with `say`, or sends it to the bot when `send`. `icon` is a name from the shared set.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BotEntryOverview {
+    pub id: String,
+    pub icon: String,
+    pub title: String,
+    #[serde(default)]
+    pub body: String,
+    pub say: String,
+    #[serde(default)]
+    pub send: bool,
+}
+
+/// A wake-up the bot set for itself; `when` is already worded. The user may cancel it (`cancel_wake`).
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BotWakeOverview {
+    pub id: u64,
+    pub message: String,
+    pub when: String,
 }
 
 /// Phone palette colors (`#rrggbb`) by name, for light and dark mode (the same when the theme has one mode).
@@ -208,6 +261,9 @@ pub struct PlanOverview {
     /// Actions the bot ran on its own under the settings, not a plan waiting for approval.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub direct: bool,
+    /// Started without approval because the autonomy setting allowed it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub auto: bool,
     #[serde(default)]
     pub agreement: Option<String>,
     #[serde(default)]

@@ -69,6 +69,13 @@ class WireContractTest {
                     assertEquals(2, review.round)
                     assertEquals("touches payments", review.reason)
                     assertEquals(listOf(false, true, false), review.findings.map { it.awaitsYou })
+                    assertTrue(o.plans[1].auto && o.plans[1].status == "approved" && !o.plans[0].auto)
+                    val home = o.botHome!!
+                    assertEquals(listOf("progress", "split"), home.groups[0].entries.map { it.id })
+                    assertTrue(home.groups[0].entries[0].send && !home.groups[0].entries[1].send)
+                    assertEquals(listOf("progress"), home.quick)
+                    assertEquals(4L, home.wakes[0].id)
+                    assertEquals("when #15 stops", home.wakes[0].`when`)
                     null
                 }
                 is DesktopMessage.OverviewChanged -> {
@@ -256,6 +263,49 @@ class BehaviorContractTest {
             assertEquals(name, out.at("total").jsonPrimitive.int, p.total)
             assertEquals(name, out.at("finished").jsonPrimitive.boolean, p.finished)
             assertEquals(name, out.at("group").string, p.group.name.lowercase())
+        }
+    }
+
+    @Test
+    fun pending() {
+        val agent = buildJsonObject {
+            put("kind", "claude")
+            put("name", "Claude")
+        }
+        for (c in contract.at("pending").at("cases").jsonArray) {
+            val plans = c.at("plans").jsonArray.map { p ->
+                val items = JsonArray(p.at("items").jsonArray.map { i ->
+                    JsonObject(i.jsonObject + mapOf("title" to JsonPrimitive("Part"), "writer" to agent, "reviewer" to agent))
+                })
+                WireJson.decodeFromJsonElement<PlanOverview>(JsonObject(p.jsonObject + mapOf("items" to items)))
+            }
+            val tasks = c.at("tasks").jsonArray.map { t ->
+                val fields = t.jsonObject.toMutableMap()
+                fields["status"] = JsonPrimitive("idle")
+                fields["state"] = JsonPrimitive("written")
+                if (fields.remove("prompt") == JsonPrimitive(true)) {
+                    fields["prompt"] = buildJsonObject {
+                        put("seq", 1)
+                        put("question", "Keep it?")
+                        put("detail", "")
+                        put("options", JsonArray(listOf(JsonPrimitive("Yes"))))
+                    }
+                }
+                fields.remove("findings")?.let { findings ->
+                    fields["review"] = buildJsonObject {
+                        put("finishedAt", 1)
+                        put("ok", true)
+                        put("verdict", "issues")
+                        put("issues", 1)
+                        put("summary", "")
+                        put("findings", JsonArray(findings.jsonArray.mapIndexed { n, f ->
+                            JsonObject(f.jsonObject + mapOf("id" to JsonPrimitive(n + 1), "severity" to JsonPrimitive("critical"), "text" to JsonPrimitive("x")))
+                        }))
+                    }
+                }
+                task(JsonObject(fields))
+            }
+            assertEquals(c.at("name").string, c.at("out").jsonArray.map { it.string }, Pending.of(plans, tasks).map { it.key })
         }
     }
 

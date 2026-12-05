@@ -118,6 +118,8 @@ public struct PlanOverview: Codable, Hashable, Sendable, Identifiable {
     public var actions: [PlanActionOverview]
     /// Actions Duolo Bot ran on its own under the settings, not a plan waiting for approval.
     public var direct: Bool
+    /// Started without approval because the autonomy setting allowed it.
+    public var auto: Bool
     public var agreement: String?
     public var conflicts: [String]
     /// `proposed`（等你批准）、`approved`、`discarded`。
@@ -132,6 +134,7 @@ public struct PlanOverview: Codable, Hashable, Sendable, Identifiable {
         automations = try c.value(.automations, or: [])
         actions = try c.value(.actions, or: [])
         direct = try c.value(.direct, or: false)
+        auto = try c.value(.auto, or: false)
         agreement = try c.decodeIfPresent(String.self, forKey: .agreement)
         conflicts = try c.value(.conflicts, or: [])
         status = try c.value(.status, or: "proposed")
@@ -366,6 +369,8 @@ public struct Overview: Codable, Hashable, Sendable {
     public var automations: [AutomationOverview]
     /// Colors of the theme picked on the computer; nil when the computer uses its built-in look.
     public var theme: PhoneTheme?
+    /// What the bot can do and its follow-ups, for the + by its input; nil from computers that don't send it.
+    public var botHome: BotHomeOverview?
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -383,6 +388,67 @@ public struct Overview: Codable, Hashable, Sendable {
         plans = try c.value(.plans, or: [])
         automations = try c.value(.automations, or: [])
         theme = try? c.decodeIfPresent(PhoneTheme.self, forKey: .theme)
+        botHome = try? c.decodeIfPresent(BotHomeOverview.self, forKey: .botHome)
+    }
+}
+
+/// The bot's home (crates/duolo-core/src/wire.rs `BotHomeOverview`): capabilities by group, shortcuts, follow-ups.
+public struct BotHomeOverview: Codable, Hashable, Sendable {
+    public var groups: [BotGroupOverview]
+    public var quick: [String]
+    public var wakes: [BotWakeOverview]
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        groups = try c.value(.groups, or: [])
+        quick = try c.value(.quick, or: [])
+        wakes = try c.value(.wakes, or: [])
+    }
+}
+
+public struct BotGroupOverview: Codable, Hashable, Sendable, Identifiable {
+    public var id: String
+    public var title: String
+    public var entries: [BotEntryOverview]
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.value(.id, or: "")
+        title = try c.value(.title, or: "")
+        entries = try c.value(.entries, or: [])
+    }
+}
+
+/// Picking it fills the input with `say`, or sends it when `send`.
+public struct BotEntryOverview: Codable, Hashable, Sendable, Identifiable {
+    public var id: String
+    public var icon: String
+    public var title: String
+    public var body: String
+    public var say: String
+    public var send: Bool
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.value(.id, or: "")
+        icon = try c.value(.icon, or: "")
+        title = try c.value(.title, or: "")
+        body = try c.value(.body, or: "")
+        say = try c.value(.say, or: "")
+        send = try c.value(.send, or: false)
+    }
+}
+
+public struct BotWakeOverview: Codable, Hashable, Sendable, Identifiable {
+    public var id: Int64
+    public var message: String
+    public var when: String
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(Int64.self, forKey: .id)
+        message = try c.value(.message, or: "")
+        when = try c.value(.when, or: "")
     }
 }
 

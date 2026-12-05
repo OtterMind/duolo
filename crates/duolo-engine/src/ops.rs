@@ -231,6 +231,7 @@ pub fn execute_from(engine: &Mutex<Engine>, origin: Option<&str>, command: Comma
             crate::dispatch::approve_plan(engine, plan, items.as_deref()).map(|_| None)
         }
         Command::DiscardPlan { plan } => lock(engine).discard_plan(plan).map(|()| None),
+        Command::CancelWake { wake } => lock(engine).remove_wake(wake).map(|()| None),
         Command::SetAutomationEnabled { automation, enabled } => {
             lock(engine).set_automation_enabled(AutomationId(automation), enabled).map(|()| None)
         }

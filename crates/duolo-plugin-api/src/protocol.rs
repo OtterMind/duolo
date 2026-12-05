@@ -793,6 +793,7 @@ pub fn command_capability(command: &Command) -> Option<Capability> {
         | Command::PressKeys { .. }
         | Command::ApprovePlan { .. }
         | Command::DiscardPlan { .. }
+        | Command::CancelWake { .. }
         | Command::DecideFinding { .. }
         | Command::OpenBot
         | Command::SetAutomationEnabled { .. }

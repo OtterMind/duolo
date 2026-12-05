@@ -185,5 +185,42 @@
       {"name": "actions count once they have a result", "plan": {"status": "approved", "items": [], "actions": [{"status": "done"}, {"status": null}]}, "tasks": [], "out": {"rows": [], "done": 1, "total": 2, "finished": false, "group": "active"}},
       {"name": "skipped actions do not count, failed ones are done", "plan": {"status": "approved", "items": [{"review": false, "created": 7}], "actions": [{"status": "skipped"}, {"status": "failed"}]}, "tasks": [{"id": 7, "status": "idle", "state": "written"}], "out": {"rows": [{"task": 7, "state": "written", "done": true}], "done": 2, "total": 2, "finished": true, "group": "done"}}
     ]
+  },
+  "pending": {
+    "comment": "Duolo Bot 的「待你确认」（电脑侧栏、手机输入框上方的入口，三端一样）：等批准的方案（status 是 proposed、不是 direct），按提出的先后；然后是 bot 派的任务（某份方案的某一项 created 是它）里在等你选的（有 prompt）；最后是这些任务里审阅等你定的（没有 prompt，审阅里有一条 open 且写代码的 Agent 回复了不改：fixed 是 false）。out 是每件的键：plan-<方案>、choice-<任务>、review-<任务>。",
+    "cases": [
+      { "name": "nothing waits", "plans": [{ "id": 1, "status": "approved", "createdAt": 1, "items": [{ "created": 5 }] }], "tasks": [{ "id": 5 }], "out": [] },
+      {
+        "name": "plans oldest first, done and direct ones skipped",
+        "plans": [
+          { "id": 2, "status": "proposed", "createdAt": 20, "items": [] },
+          { "id": 1, "status": "proposed", "createdAt": 10, "items": [] },
+          { "id": 3, "status": "approved", "createdAt": 5, "items": [] },
+          { "id": 4, "status": "proposed", "createdAt": 1, "direct": true, "items": [] }
+        ],
+        "tasks": [],
+        "out": ["plan-1", "plan-2"]
+      },
+      {
+        "name": "only the bot's tasks: a waiting task the user made isn't the bot's",
+        "plans": [{ "id": 1, "status": "approved", "createdAt": 1, "items": [{ "created": 5 }, { "created": 6 }] }],
+        "tasks": [{ "id": 5, "prompt": true }, { "id": 6 }, { "id": 7, "prompt": true }],
+        "out": ["choice-5"]
+      },
+      {
+        "name": "reviews waiting for a decision come last; a fixed or closed finding doesn't count",
+        "plans": [
+          { "id": 1, "status": "proposed", "createdAt": 3, "items": [] },
+          { "id": 2, "status": "approved", "createdAt": 1, "items": [{ "created": 5 }, { "created": 6 }, { "created": 8 }, { "created": 9 }] }
+        ],
+        "tasks": [
+          { "id": 5, "findings": [{ "open": true, "fixed": false }] },
+          { "id": 6, "prompt": true },
+          { "id": 8, "findings": [{ "open": true, "fixed": true }, { "open": false, "fixed": false }] },
+          { "id": 9, "prompt": true, "findings": [{ "open": true, "fixed": false }] }
+        ],
+        "out": ["plan-1", "choice-6", "choice-9", "review-5"]
+      }
+    ]
   }
 }

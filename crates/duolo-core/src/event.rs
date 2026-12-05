@@ -188,6 +188,10 @@ pub enum Command {
     DiscardPlan {
         plan: u64,
     },
+    /// Cancel a wake-up the bot set for itself.
+    CancelWake {
+        wake: u64,
+    },
     /// 暂停或恢复定时任务。
     SetAutomationEnabled {
         automation: u64,

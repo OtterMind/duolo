@@ -1174,6 +1174,14 @@ pub fn link_status(state: State<'_, AppState>) -> duolo_link::Status {
     state.link.get().map_or(duolo_link::Status::Off, |(link, _)| link.status())
 }
 
+/// Pauses or resumes remote control from the phone (also in the tray menu while in the background).
+#[tauri::command]
+pub fn set_link_paused(state: State<'_, AppState>, paused: bool) {
+    if let Some((link, _)) = state.link.get() {
+        link.set_paused(paused);
+    }
+}
+
 /// 配好对的手机。
 #[tauri::command]
 pub fn link_phones(state: State<'_, AppState>) -> Vec<duolo_link::PhoneView> {
@@ -1465,17 +1473,48 @@ pub fn quit_seen(state: State<'_, AppState>) {
     state.quit_seen.store(true, Ordering::Relaxed);
 }
 
-/// 结束所有 Agent 并退出。
+/// What quitting should do, and what would stop with it (see `QuitOptionsView`).
 #[tauri::command]
-pub async fn quit(app: AppHandle) {
-    let handle = app.clone();
-    // 要等 Agent 的进程都消失，不占着界面线程。
-    let _ = blocking(app, |state| {
-        state.engine().shutdown();
-        Ok(())
-    })
-    .await;
-    handle.exit(0);
+pub fn quit_options(state: State<'_, AppState>) -> view::QuitOptionsView {
+    let (paths, automations) = {
+        let engine = state.engine();
+        (engine.paths().clone(), engine.state().automations.iter().filter(|a| a.enabled).count())
+    };
+    let remembered = Settings::load(&paths.settings_file()).unwrap_or_default().quit_to_background;
+    let phones = state.link.get().map_or(0, |(link, _)| link.phones().len());
+    view::QuitOptionsView { remembered, phones, automations }
+}
+
+/// Keeps Duolo running in the background instead of quitting; `remember` makes it the answer from now on.
+#[tauri::command]
+pub fn go_background(app: AppHandle, remember: bool) -> Res<()> {
+    if remember {
+        remember_quit_choice(&app, true)?;
+    }
+    crate::background::enter(&app);
+    Ok(())
+}
+
+/// Stops every agent and quits; `remember` makes it the answer from now on.
+#[tauri::command]
+pub fn quit(app: AppHandle, remember: Option<bool>) -> Res<()> {
+    if remember == Some(true) {
+        remember_quit_choice(&app, false)?;
+    }
+    crate::quit_now(&app);
+    Ok(())
+}
+
+/// What quitting does from now on: `None` asks each time again (Settings → General).
+#[tauri::command]
+pub fn set_quit_to_background(app: AppHandle, background: Option<bool>) -> Res<()> {
+    let path = app.state::<AppState>().engine().paths().settings_file();
+    Ok(Settings::update(&path, |s| s.quit_to_background = background)?)
+}
+
+fn remember_quit_choice(app: &AppHandle, background: bool) -> anyhow::Result<()> {
+    let path = app.state::<AppState>().engine().paths().settings_file();
+    Settings::update(&path, |s| s.quit_to_background = Some(background))
 }
 
 /// 一种 Agent 的账号和各自的登录状态（每个账号查一次，同时查）。

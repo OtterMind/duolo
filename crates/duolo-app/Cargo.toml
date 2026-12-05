@@ -33,7 +33,7 @@ duolo-plugin-host.workspace = true
 duolo-builtins.workspace = true
 duolo-voice.workspace = true
 which.workspace = true
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-single-instance = "2"
 tauri-plugin-updater = "2"

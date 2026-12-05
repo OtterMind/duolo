@@ -57,7 +57,7 @@ pub enum Status {
     Off,
     Connecting,
     Online,
-    /// 用户暂停了手机远程控制（菜单栏 / 托盘菜单里），恢复前不连服务器。
+    /// The user paused remote control (from the menu bar / tray menu); not connected until resumed.
     Paused,
     /// 连不上，过一会儿再试。`error` 是错误码（`error.*` 文案）。
     Offline {
@@ -109,7 +109,7 @@ struct Inner {
     localhost: Arc<localhost::Gate>,
     /// 最近处理过的网页请求编号，拒绝重放。
     recent: localhost::Recent,
-    /// 暂停手机远程控制：断开服务器，恢复前不再连（不保存，重启 Duolo 后照常连）。
+    /// Remote control is paused: off the server until resumed (not saved; Duolo connects again after a restart).
     paused: std::sync::atomic::AtomicBool,
 }
 
@@ -194,10 +194,15 @@ impl Link {
     }
 
     pub fn status(&self) -> Status {
+        // Paused shows at once, before the link thread gets round to closing the connection.
+        if self.paused() && !self.inner.options.server.is_empty() {
+            return Status::Paused;
+        }
         self.shared().status.clone()
     }
 
-    /// 暂停或恢复手机远程控制。暂停时断开服务器，手机看到电脑离线，命令和推送都不再收发。
+    /// Pauses or resumes remote control. While paused the link stays off the server: phones see this computer
+    /// offline, and no commands or pushes go either way.
     pub fn set_paused(&self, paused: bool) {
         self.inner.paused.store(paused, std::sync::atomic::Ordering::Relaxed);
     }

@@ -40,7 +40,7 @@ const BACKOFF_MAX: Duration = Duration::from_secs(60);
 const CLOSE_UNLINKED: u16 = 4401;
 /// 另一个 Duolo 占着连接时，隔多久再看一次它退出了没有。
 const CLAIM_RETRY: Duration = Duration::from_secs(5);
-/// 暂停期间隔多久看一次恢复了没有。
+/// How often to look whether a pause has ended.
 const PAUSE_CHECK: Duration = Duration::from_millis(500);
 
 pub(crate) fn spawn(link: Link) {
@@ -59,7 +59,7 @@ pub(crate) fn spawn(link: Link) {
             };
             let mut backoff = BACKOFF_MIN;
             loop {
-                // 用户暂停了手机远程控制：不连服务器，手机看到电脑离线。
+                // The user paused remote control: stay off the server, so phones see this computer offline.
                 while link.paused() {
                     link.set_status(Status::Paused);
                     thread::sleep(PAUSE_CHECK);

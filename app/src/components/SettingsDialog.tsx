@@ -47,6 +47,8 @@ const KEYWORDS: Record<Tab, MessageKey[]> = {
     "settings.notifications",
     "settings.notifyNeedsYou",
     "settings.notifyDone",
+    "settings.background",
+    "settings.onQuit",
   ],
   appearance: ["appearance.theme", "appearance.sounds", "appearance.volume"],
   agents: ["agentSettings.permission", "agentSettings.args", "agentSettings.env"],
@@ -417,6 +419,44 @@ function General({ env, onError }: { env: Check[] | null; onError(err: unknown):
       {dispatch && <BotSettings onError={onError} />}
       {/* Duolo's notification channels; plugins only decide when to remind (`notify/task`). */}
       <Notifications onError={onError} />
+      <BackgroundSettings onError={onError} />
+    </>
+  );
+}
+
+/** Running without a window (docs/design/background-service.md): what quitting does. */
+function BackgroundSettings({ onError }: { onError(err: unknown): void }) {
+  const { t } = useI18n();
+  /** `undefined` while loading. */
+  const [onQuit, setOnQuit] = useState<boolean | null | undefined>(undefined);
+  useEffect(() => {
+    api.quitOptions().then((o) => setOnQuit(o.remembered), onError);
+  }, [onError]);
+  const value = onQuit === true ? "background" : onQuit === false ? "quit" : "ask";
+  return (
+    <>
+      <div className="settings-group-title">{t("settings.background")}</div>
+      <div className="settings-card">
+        <label className="settings-row">
+          <span className="grow">
+            {t("settings.onQuit")}
+            <span className="settings-hint">{t(isMac ? "settings.onQuitHintMac" : "settings.onQuitHint")}</span>
+          </span>
+          <select
+            value={value}
+            disabled={onQuit === undefined}
+            onChange={(e) => {
+              const next = e.target.value === "background" ? true : e.target.value === "quit" ? false : null;
+              setOnQuit(next);
+              api.setQuitToBackground(next).catch(onError);
+            }}
+          >
+            <option value="ask">{t("settings.onQuitAsk")}</option>
+            <option value="background">{t("settings.onQuitBackground")}</option>
+            <option value="quit">{t("settings.onQuitStop")}</option>
+          </select>
+        </label>
+      </div>
     </>
   );
 }

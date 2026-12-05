@@ -35,6 +35,18 @@ pub struct Snapshot {
     pub needs_input: usize,
 }
 
+/// What quitting does (Settings → General), and what keeps working only while Duolo runs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuitOptionsView {
+    /// `true`: run in the background; `false`: stop everything and quit; `null`: ask.
+    pub remembered: Option<bool>,
+    /// Paired phones: they lose this computer when Duolo quits.
+    pub phones: usize,
+    /// Automations that are on: they only run while Duolo runs.
+    pub automations: usize,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectView {

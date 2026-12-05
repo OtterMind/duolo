@@ -27,6 +27,7 @@ import { Sidebar, type SearchCommand } from "./components/Sidebar";
 import { Empty } from "./components/Empty";
 import { TaskView } from "./components/TaskView";
 import { Confirm, type ConfirmSpec } from "./components/Confirm";
+import { QuitDialog } from "./components/QuitDialog";
 import { HandoffDialog, type Handoff } from "./components/HandoffDialog";
 import { AutomationsPage } from "./components/AutomationsPage";
 import { Notice } from "./components/Notice";
@@ -617,22 +618,38 @@ export function App() {
     [refresh, flash, t],
   );
 
+  /** Quitting while something would stop with it asks whether to keep running in the background. */
+  const [quitAsk, setQuitAsk] = useState<number | null>(null);
   const requestQuit = useCallback(() => {
     // 告诉后端界面还在，不用弹系统的"没有响应"。
     void api.quitSeen();
     const live = allTasks(snapRef.current)
       .flatMap((t) => t.agents)
       .filter((a) => isLive(a.status)).length;
-    if (live === 0) return void api.quit();
-    setConfirm({
-      title: t("confirm.quitTitle"),
-      // macOS 上关窗口只是隐藏；Windows / Linux 上关窗口就是退出，不提示。
-      body: t("confirm.quitBody", { count: live }) + (isMac ? "\n" + t("confirm.quitHideHint") : ""),
-      action: t("confirm.quitAction"),
-      danger: true,
-      run: () => api.quit(),
-    });
-  }, [t]);
+    void api.quitOptions().then(
+      (options) => {
+        if (options.remembered === true) return void api.goBackground().catch(fail);
+        // Chose to quit for good: still confirm when that stops running agents.
+        if (options.remembered === false || (live === 0 && options.phones === 0 && options.automations === 0)) {
+          if (live === 0) return void api.quit().catch(fail);
+          return setConfirm({
+            title: t("confirm.quitTitle"),
+            // macOS 上关窗口只是隐藏；Windows / Linux 上关窗口就是退出，不提示。
+            body: t("confirm.quitBody", { count: live }) + (isMac ? "\n" + t("confirm.quitHideHint") : ""),
+            action: t("confirm.quitAction"),
+            danger: true,
+            run: () => api.quit(),
+          });
+        }
+        setQuitAsk(live);
+      },
+      (err) => {
+        // Without the options, quitting still has to work.
+        fail(err);
+        setQuitAsk(live);
+      },
+    );
+  }, [t, fail]);
 
   const cycleTask = useCallback(
     (delta: number) => {
@@ -1032,6 +1049,15 @@ export function App() {
         />
       )}
       {confirm && <Confirm spec={confirm} onDone={() => setConfirm(null)} onError={fail} />}
+      {quitAsk !== null && (
+        <QuitDialog
+          live={quitAsk}
+          onBackground={(remember) => api.goBackground(remember)}
+          onQuit={(remember) => api.quit(remember)}
+          onDone={() => setQuitAsk(null)}
+          onError={fail}
+        />
+      )}
       {notices.length > 0 && <Notice problems={notices} onClose={clearNotices} />}
       {toast && (
         <div className="toast" onClick={() => setToast(null)}>

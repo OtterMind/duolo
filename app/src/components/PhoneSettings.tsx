@@ -83,6 +83,8 @@ export function PhoneSettings({ onError }: { onError(err: unknown): void }) {
                 ? t("phone.connecting")
                 : status.state === "online"
                   ? t("phone.online")
+                  : status.state === "paused"
+                    ? t("phone.paused")
                   : status.state === "connecting"
                     ? t("phone.connecting")
                     : status.state === "off"
@@ -90,7 +92,13 @@ export function PhoneSettings({ onError }: { onError(err: unknown): void }) {
                       : errorMessage(t, { code: status.error })}
             </span>
           </span>
-          <span className={`link-dot is-${status?.state ?? "connecting"}`} />
+          {status?.state === "paused" ? (
+            <button className="btn small" onClick={() => api.setLinkPaused(false).then(refresh, onError)}>
+              {t("phone.resume")}
+            </button>
+          ) : (
+            <span className={`link-dot is-${status?.state ?? "connecting"}`} />
+          )}
         </div>
       </div>
 

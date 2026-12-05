@@ -123,14 +123,14 @@ pub struct Settings {
     /// Plugin catalogs to search (URLs or paths of an `index.json`); [`DEFAULT_PLUGIN_CATALOG`] when unset.
     #[serde(default)]
     pub plugin_catalogs: Option<Vec<String>>,
-    /// 退出 Duolo（⌘Q、Windows / Linux 上关窗口）时：`true` 在后台继续运行，`false` 停止全部 Agent 并退出；
-    /// 没有设置过时每次问（见 docs/design/background-service.md）。
+    /// What quitting Duolo (⌘Q, or closing the window on Windows / Linux) does: `true` keeps it running in the
+    /// background, `false` stops every agent and quits; asks each time when unset (docs/design/background-service.md).
     #[serde(default)]
     pub quit_to_background: Option<bool>,
-    /// 问过要不要"登录时在后台启动"（配好第一台手机后问一次）。
+    /// Whether we already asked about starting in the background at login (asked once, after the first phone pairs).
     #[serde(default)]
     pub login_asked: Option<bool>,
-    /// 有 Agent 在干活时防止电脑自动睡眠；没有设置过时开着。
+    /// Keep the computer from idle sleep while an agent is working; on when unset.
     #[serde(default)]
     pub keep_awake: Option<bool>,
 }

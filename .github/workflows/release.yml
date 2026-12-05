@@ -43,10 +43,10 @@ concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
-# Built into every Duolo program (duolo_host::rpc::build): a desktop and the `duolo serve` it starts in WSL must be
-# the same build, so both carry the tag.
+# Built into every Duolo program (duolo_host::rpc::build): a desktop and the `duolo serve` it installs in WSL must be
+# the same build, so both carry the tag. Builds run by hand have no release to install from (empty: the crate version).
 env:
-  DUOLO_VERSION: ${{ github.ref_name }}
+  DUOLO_VERSION: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
 
 jobs:
   # 推标签时先建好草稿 Release，各平台再往里放（各自去建会同时建出两个草稿）。

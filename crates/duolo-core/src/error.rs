@@ -211,6 +211,33 @@ pub enum UserError {
     /// No plugin that is on offers this tool.
     #[error("no plugin offers the tool {tool}")]
     ToolNotFound { tool: String },
+    /// A remote host (a WSL distro) isn't connected right now.
+    #[error("{host} isn't connected")]
+    HostNotConnected { host: String },
+    /// A remote host's `duolo serve` went away.
+    #[error("lost the connection to {host}")]
+    HostDisconnected { host: String },
+    /// A remote host runs another build of Duolo than this desktop.
+    #[error("{host} runs Duolo {theirs}, this is {ours}")]
+    HostOtherBuild { host: String, theirs: String, ours: String },
+    /// WSL isn't installed on this computer; `command` installs it.
+    #[error("WSL isn't installed")]
+    WslMissing { command: String },
+    /// The distro runs on WSL 1; `command` converts it.
+    #[error("{distro} uses WSL 1")]
+    WslVersion1 { distro: String, command: String },
+    /// Duolo has no build for the distro's processor.
+    #[error("Duolo isn't built for {arch} ({distro})")]
+    WslUnsupportedMachine { distro: String, arch: String },
+    /// Installing `duolo` in the distro failed.
+    #[error("couldn't install Duolo in {distro}: {detail}")]
+    WslInstallFailed { distro: String, detail: String },
+    /// Downloading the `duolo` command for a distro failed.
+    #[error("couldn't download {url}: {detail}")]
+    DownloadFailed { url: String, detail: String },
+    /// A download's SHA-256 isn't the one the release states.
+    #[error("{file} didn't download correctly")]
+    ChecksumMismatch { file: String },
 }
 
 impl UserError {
@@ -312,6 +339,15 @@ impl UserError {
             Self::ToolAccess => "toolAccess",
             Self::DispatchOff => "dispatchOff",
             Self::ToolNotFound { .. } => "toolNotFound",
+            Self::HostNotConnected { .. } => "hostNotConnected",
+            Self::HostDisconnected { .. } => "hostDisconnected",
+            Self::HostOtherBuild { .. } => "hostOtherBuild",
+            Self::WslMissing { .. } => "wslMissing",
+            Self::WslVersion1 { .. } => "wslVersion1",
+            Self::WslUnsupportedMachine { .. } => "wslUnsupportedMachine",
+            Self::WslInstallFailed { .. } => "wslInstallFailed",
+            Self::DownloadFailed { .. } => "downloadFailed",
+            Self::ChecksumMismatch { .. } => "checksumMismatch",
         }
     }
 
@@ -426,6 +462,36 @@ impl UserError {
             Self::PluginFailed { plugin, detail } => {
                 params.insert("plugin", plugin.clone());
                 params.insert("detail", detail.clone());
+            }
+            Self::HostNotConnected { host } | Self::HostDisconnected { host } => {
+                params.insert("host", host.clone());
+            }
+            Self::HostOtherBuild { host, theirs, ours } => {
+                params.insert("host", host.clone());
+                params.insert("theirs", theirs.clone());
+                params.insert("ours", ours.clone());
+            }
+            Self::WslMissing { command } => {
+                params.insert("command", command.clone());
+            }
+            Self::WslVersion1 { distro, command } => {
+                params.insert("distro", distro.clone());
+                params.insert("command", command.clone());
+            }
+            Self::WslUnsupportedMachine { distro, arch } => {
+                params.insert("distro", distro.clone());
+                params.insert("arch", arch.clone());
+            }
+            Self::WslInstallFailed { distro, detail } => {
+                params.insert("distro", distro.clone());
+                params.insert("detail", detail.clone());
+            }
+            Self::DownloadFailed { url, detail } => {
+                params.insert("url", url.clone());
+                params.insert("detail", detail.clone());
+            }
+            Self::ChecksumMismatch { file } => {
+                params.insert("file", file.clone());
             }
             Self::ToolNotFound { tool } => {
                 params.insert("tool", tool.clone());
@@ -543,6 +609,15 @@ mod tests {
             UserError::ToolAccess,
             UserError::DispatchOff,
             UserError::ToolNotFound { tool: "t".into() },
+            UserError::HostNotConnected { host: "h".into() },
+            UserError::HostDisconnected { host: "h".into() },
+            UserError::HostOtherBuild { host: "h".into(), theirs: "1".into(), ours: "2".into() },
+            UserError::WslMissing { command: "c".into() },
+            UserError::WslVersion1 { distro: "d".into(), command: "c".into() },
+            UserError::WslUnsupportedMachine { distro: "d".into(), arch: "a".into() },
+            UserError::WslInstallFailed { distro: "d".into(), detail: "x".into() },
+            UserError::DownloadFailed { url: "u".into(), detail: "x".into() },
+            UserError::ChecksumMismatch { file: "f".into() },
         ];
         for err in all {
             let key = format!("error.{}", err.code());

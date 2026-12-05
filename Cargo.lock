@@ -1592,6 +1592,7 @@ name = "duolo-app"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
  "block2",
  "core-foundation 0.10.1",
  "core-graphics",
@@ -1674,6 +1675,7 @@ dependencies = [
  "duolo-core",
  "duolo-engine",
  "duolo-git",
+ "duolo-host",
  "duolo-plugin-api",
  "duolo-plugin-host",
  "duolo-tui",
@@ -1772,6 +1774,7 @@ name = "duolo-host"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
  "duolo-builtins",
  "duolo-core",
  "duolo-engine",

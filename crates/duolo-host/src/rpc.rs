@@ -13,9 +13,11 @@ use crate::Error;
 /// Bumped when a message changes in a way an older side can't read. Both sides also have to be the same build.
 pub const PROTOCOL: u32 = 1;
 
-/// The build this program is: the release version when the release workflow sets `DUOLO_VERSION`.
+/// The build this program is: the release version when the release workflow sets `DUOLO_VERSION` (the tag, such as
+/// `v1.2.3`).
 pub fn build() -> &'static str {
-    option_env!("DUOLO_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))
+    let version = option_env!("DUOLO_VERSION").filter(|v| !v.is_empty()).unwrap_or(env!("CARGO_PKG_VERSION"));
+    version.strip_prefix('v').unwrap_or(version)
 }
 
 /// The host's answer to `hello`, the first request on a connection.

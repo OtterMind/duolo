@@ -14,6 +14,7 @@ pub mod serve;
 pub mod shell_env;
 mod state;
 pub mod view;
+pub mod wsl;
 
 pub use error::{Error, Res};
 pub use state::HostState;

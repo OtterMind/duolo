@@ -1,0 +1,238 @@
+//! WSL distros as remote hosts (docs/design/wsl-host.md): their ids, paths between Windows and the distro, how to
+//! start `duolo serve` in one and how to install it there. Plain logic, the same on every system so it is tested
+//! everywhere; reading the registry and running `wsl.exe` is the Windows app's part.
+
+/// The id a distro has as a host.
+pub fn host_id(distro: &str) -> String {
+    format!("wsl:{distro}")
+}
+
+/// The distro a host id names, for `wsl:<distro>`.
+pub fn distro_of(host: &str) -> Option<&str> {
+    host.strip_prefix("wsl:").filter(|d| !d.is_empty())
+}
+
+/// A distro as the registry lists it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Distro {
+    pub name: String,
+    /// 1 or 2; Duolo runs on WSL 2 only.
+    pub version: u32,
+    pub default: bool,
+}
+
+/// A Windows path inside a distro (`\\wsl.localhost\Ubuntu\home\me\shop`, or the older `\\wsl$\…`; either slash)
+/// as the distro and its Linux path (`/home/me/shop`).
+pub fn from_unc(path: &str) -> Option<(String, String)> {
+    let path = path.replace('/', "\\");
+    let rest = path.strip_prefix("\\\\")?;
+    let (server, rest) = rest.split_once('\\')?;
+    if !server.eq_ignore_ascii_case("wsl.localhost") && server != "wsl$" {
+        return None;
+    }
+    let (distro, inner) = rest.split_once('\\').unwrap_or((rest, ""));
+    if distro.is_empty() {
+        return None;
+    }
+    let inner = inner.trim_end_matches('\\').replace('\\', "/");
+    Some((distro.to_string(), format!("/{inner}")))
+}
+
+/// A Linux path in a distro as Windows sees it, for File Explorer.
+pub fn to_unc(distro: &str, path: &str) -> String {
+    format!("\\\\wsl.localhost\\{distro}{}", path.replace('/', "\\"))
+}
+
+/// The Windows drive a Linux path is on when it is under WSL's default mount root (`/mnt/c/…` → `c`). Working
+/// there from Linux is many times slower than in the distro's own file system.
+pub fn windows_drive(path: &str) -> Option<char> {
+    let rest = path.strip_prefix("/mnt/")?;
+    let mut chars = rest.chars();
+    let drive = chars.next().filter(char::is_ascii_alphabetic)?;
+    matches!(chars.next(), None | Some('/')).then_some(drive.to_ascii_lowercase())
+}
+
+/// Where Duolo keeps its programs in the distro, by build, relative to the home folder.
+const BIN_DIR: &str = ".duolo/bin";
+
+/// A build name safe to put in a path and a shell script.
+fn safe_build(build: &str) -> String {
+    build.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+' | '_')).collect()
+}
+
+/// `wsl.exe`'s arguments to start `duolo serve --stdio` of `build` in `distro`. `--exec` runs the program without
+/// `wsl.exe` rewriting `$` and quotes in the arguments (it does under `--`); the one `sh` here finds the home folder.
+pub fn serve_args(distro: &str, build: &str) -> Vec<String> {
+    let program = format!("\"$HOME/{BIN_DIR}/{}/duolo\"", safe_build(build));
+    let script = format!("exec {program} serve --stdio");
+    ["-d", distro, "--exec", "/bin/sh", "-c", &script].map(String::from).to_vec()
+}
+
+/// `wsl.exe`'s arguments to run a shell `script` in `distro`.
+pub fn script_args(distro: &str, script: &str) -> Vec<String> {
+    ["-d", distro, "--exec", "/bin/sh", "-c", script].map(String::from).to_vec()
+}
+
+/// Prints the machine (`x86_64`, `aarch64`) and whether `build` is installed (`yes` or `no`), one per line.
+pub fn probe_script(build: &str) -> String {
+    let program = format!("\"$HOME/{BIN_DIR}/{}/duolo\"", safe_build(build));
+    format!("uname -m; if [ -x {program} ]; then echo yes; else echo no; fi")
+}
+
+/// What [`probe_script`] found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Probe {
+    pub arch: String,
+    pub installed: bool,
+}
+
+pub fn parse_probe(output: &str) -> Option<Probe> {
+    let mut lines = output.lines().map(str::trim).filter(|l| !l.is_empty());
+    let arch = lines.next()?.to_string();
+    let installed = lines.next()? == "yes";
+    Some(Probe { arch, installed })
+}
+
+/// The release file with the `duolo` command for a distro's machine, or `None` for one Duolo isn't built for.
+pub fn release_file(build: &str, arch: &str) -> Option<String> {
+    let arch = match arch {
+        "x86_64" | "amd64" => "x86_64",
+        "aarch64" | "arm64" => "aarch64",
+        _ => return None,
+    };
+    Some(format!("duolo-{build}-linux-{arch}.tar.gz"))
+}
+
+/// Where a release file is downloaded from.
+pub fn release_url(build: &str, file: &str) -> String {
+    format!("https://github.com/OtterMind/duolo/releases/download/v{build}/{file}")
+}
+
+/// The SHA-256 a `.sha256` file states (`<hex>  <file>`).
+pub fn parse_sha256(text: &str) -> Option<String> {
+    let hex = text.split_whitespace().next()?;
+    (hex.len() == 64 && hex.chars().all(|c| c.is_ascii_hexdigit())).then(|| hex.to_ascii_lowercase())
+}
+
+/// Installs `build` from the release archive on standard input: unpacks it in a temporary folder, checks that the
+/// program runs, then moves it in place, so a broken or partial download never becomes the installed one. Keeps
+/// the newest two builds.
+pub fn install_script(build: &str) -> String {
+    let build = safe_build(build);
+    format!(
+        r#"set -e
+dir="$HOME/{BIN_DIR}"
+mkdir -p "$dir"
+tmp=$(mktemp -d "$dir/.install-XXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+tar -xzf - -C "$tmp" duolo
+chmod +x "$tmp/duolo"
+"$tmp/duolo" --version >/dev/null
+rm -rf "$dir/{build}"
+mv "$tmp" "$dir/{build}"
+trap - EXIT
+ls -1t "$dir" | tail -n +3 | while read -r old; do [ "$old" = "{build}" ] || rm -rf "$dir/$old"; done
+"#
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_windows_paths_into_a_distro() {
+        let found = |p: &str| from_unc(p).map(|(d, p)| format!("{d}:{p}"));
+        assert_eq!(found(r"\\wsl.localhost\Ubuntu\home\me\shop").as_deref(), Some("Ubuntu:/home/me/shop"));
+        assert_eq!(found(r"\\WSL.LOCALHOST\Ubuntu-22.04\home\me\").as_deref(), Some("Ubuntu-22.04:/home/me"));
+        assert_eq!(found(r"\\wsl$\Debian").as_deref(), Some("Debian:/"));
+        assert_eq!(found("//wsl.localhost/Ubuntu/srv").as_deref(), Some("Ubuntu:/srv"));
+        assert_eq!(found(r"\\server\share\x"), None);
+        assert_eq!(found(r"C:\Users\me"), None);
+        assert_eq!(found(r"\\wsl.localhost\"), None);
+        assert_eq!(to_unc("Ubuntu", "/home/me/shop"), r"\\wsl.localhost\Ubuntu\home\me\shop");
+    }
+
+    #[test]
+    fn knows_paths_on_windows_drives() {
+        assert_eq!(windows_drive("/mnt/c/Users/me/shop"), Some('c'));
+        assert_eq!(windows_drive("/mnt/D"), Some('d'));
+        assert_eq!(windows_drive("/mnt/wsl/x"), None);
+        assert_eq!(windows_drive("/home/me"), None);
+    }
+
+    #[test]
+    fn host_ids_name_their_distro() {
+        assert_eq!(host_id("Ubuntu"), "wsl:Ubuntu");
+        assert_eq!(distro_of("wsl:Ubuntu"), Some("Ubuntu"));
+        assert_eq!(distro_of("wsl:"), None);
+        assert_eq!(distro_of("dev"), None);
+    }
+
+    #[test]
+    fn starts_serve_without_letting_wsl_rewrite_the_arguments() {
+        let args = serve_args("Ubuntu", "1.2.3");
+        assert_eq!(args[..4], ["-d", "Ubuntu", "--exec", "/bin/sh"]);
+        assert_eq!(args[5], r#"exec "$HOME/.duolo/bin/1.2.3/duolo" serve --stdio"#);
+        // Whatever a build is called, it can't reach the shell.
+        assert_eq!(
+            serve_args("U", "1.0\"; rm -rf ~; \"")[5],
+            r#"exec "$HOME/.duolo/bin/1.0rm-rf/duolo" serve --stdio"#
+        );
+    }
+
+    #[test]
+    fn reads_the_probe_and_picks_the_release_file() {
+        assert_eq!(parse_probe("x86_64\nno\n"), Some(Probe { arch: "x86_64".into(), installed: false }));
+        assert_eq!(parse_probe("aarch64\r\nyes"), Some(Probe { arch: "aarch64".into(), installed: true }));
+        assert_eq!(parse_probe("x86_64"), None);
+        assert_eq!(release_file("1.2.3", "x86_64").as_deref(), Some("duolo-1.2.3-linux-x86_64.tar.gz"));
+        assert_eq!(release_file("1.2.3", "arm64").as_deref(), Some("duolo-1.2.3-linux-aarch64.tar.gz"));
+        assert_eq!(release_file("1.2.3", "riscv64"), None);
+        let sum = "AB".repeat(32);
+        assert_eq!(parse_sha256(&format!("{sum}  duolo.tar.gz\n")), Some("ab".repeat(32)));
+        assert_eq!(parse_sha256("nope"), None);
+    }
+
+    /// The install script, run by a real shell on an archive like the release's.
+    #[cfg(unix)]
+    #[test]
+    fn installs_a_build_that_runs_and_keeps_two() {
+        use std::io::Write;
+        use std::process::{Command, Stdio};
+
+        let home = tempfile::tempdir().unwrap();
+        let work = tempfile::tempdir().unwrap();
+        let program = work.path().join("duolo");
+        std::fs::write(&program, "#!/bin/sh\necho duolo 1\n").unwrap();
+        let archive = work.path().join("duolo.tar.gz");
+        let packed = Command::new("tar").arg("-czf").arg(&archive).arg("-C").arg(work.path()).arg("duolo").status();
+        assert!(packed.unwrap().success());
+        let install = |build: &str, bytes: &[u8]| {
+            let mut child = Command::new("/bin/sh")
+                .args(["-c", &install_script(build)])
+                .env("HOME", home.path())
+                .stdin(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap();
+            child.stdin.take().unwrap().write_all(bytes).unwrap();
+            child.wait().unwrap().success()
+        };
+        let bytes = std::fs::read(&archive).unwrap();
+        for build in ["1.0.0", "1.0.1", "1.0.2"] {
+            assert!(install(build, &bytes));
+            std::thread::sleep(std::time::Duration::from_millis(1100));
+        }
+        let bin = home.path().join(".duolo/bin");
+        let mut kept: Vec<String> =
+            std::fs::read_dir(&bin).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        kept.sort();
+        assert_eq!(kept, ["1.0.1", "1.0.2"]);
+        assert!(bin.join("1.0.2/duolo").is_file());
+        // A broken download leaves what was installed as it was.
+        assert!(!install("1.0.2", b"not an archive"));
+        assert!(bin.join("1.0.2/duolo").is_file());
+    }
+}

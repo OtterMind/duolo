@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use anyhow::Result;
 use duolo_core::proctree::ProcessTree;
-use duolo_core::Paths;
+use duolo_core::{Paths, UserError};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -42,6 +42,8 @@ pub enum Launch {
         #[serde(default)]
         env: BTreeMap<String, String>,
     },
+    /// `duolo serve` of this build in a WSL distro, through `wsl.exe` (see `crate::wsl`).
+    Wsl { distro: String },
 }
 
 /// `hosts.json`.
@@ -154,9 +156,19 @@ impl Hosts {
     }
 
     fn start(self: &Arc<Self>, entry: &HostEntry, generation: u64) -> Res<Status> {
-        let Launch::Command { program, args, env } = &entry.launch;
-        let mut cmd = duolo_core::process::command(program);
-        cmd.args(args).envs(env).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(self.log_file(&entry.id));
+        let mut cmd = match &entry.launch {
+            Launch::Command { program, args, env } => {
+                let mut cmd = duolo_core::process::command(program);
+                cmd.args(args).envs(env);
+                cmd
+            }
+            Launch::Wsl { distro } => {
+                let mut cmd = duolo_core::process::command(wsl_exe()?);
+                cmd.args(crate::wsl::serve_args(distro, crate::rpc::build()));
+                cmd
+            }
+        };
+        cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(self.log_file(&entry.id));
         let (mut child, tree) = duolo_core::process::spawn_tree(&mut cmd)?;
         let (Some(input), Some(output)) = (child.stdin.take(), child.stdout.take()) else {
             return Err(Error::internal("no pipes to the host".into()));
@@ -191,13 +203,8 @@ impl Hosts {
         }
         let hello = remote.hello()?;
         if !hello.compatible() {
-            return Err(Error::internal(format!(
-                "the host is Duolo {} (protocol {}), this is {} (protocol {})",
-                hello.build,
-                hello.protocol,
-                crate::rpc::build(),
-                crate::rpc::PROTOCOL
-            )));
+            let (theirs, ours) = (hello.build, crate::rpc::build().to_string());
+            return Err(UserError::HostOtherBuild { host: entry.name.clone(), theirs, ours }.into());
         }
         Ok(Status::Connected { os: hello.os, arch: hello.arch })
     }
@@ -218,11 +225,12 @@ impl Hosts {
     fn closed(&self, id: &str, generation: u64) {
         let gone = {
             let conns = lock(&self.conns);
-            conns.get(id).is_some_and(|c| c.generation == generation && !matches!(c.status, Status::Stopped))
+            let conn = conns.get(id).filter(|c| c.generation == generation && c.status != Status::Stopped);
+            conn.map(|c| c.entry.name.clone())
         };
-        if gone {
+        if let Some(host) = gone {
             self.end_process(id, generation);
-            let error = Error::internal("the host closed the connection".into());
+            let error = UserError::HostDisconnected { host }.into();
             self.set_status(id, generation, Status::Failed { error });
         }
     }
@@ -260,10 +268,13 @@ impl Hosts {
         if !(commands::METHODS.contains(&method) || method == "snapshot" || method == "attach") {
             return Err(Error::internal(format!("{method} doesn't run on a remote host")));
         }
-        let remote = lock(&self.conns).get(id).and_then(|c| c.remote.clone());
+        let (remote, host) = match lock(&self.conns).get(id) {
+            Some(conn) => (conn.remote.clone(), conn.entry.name.clone()),
+            None => (None, id.to_string()),
+        };
         match remote {
-            Some(remote) => remote.call(method, params),
-            None => Err(Error::internal(format!("host {id} isn't connected"))),
+            Some(remote) if !remote.is_closed() => remote.call(method, params),
+            _ => Err(UserError::HostNotConnected { host }.into()),
         }
     }
 
@@ -301,6 +312,14 @@ impl Hosts {
     pub fn remove(&self, id: &str) {
         self.disconnect(id, Duration::from_secs(5));
         lock(&self.conns).remove(id);
+    }
+}
+
+/// Windows' own `wsl.exe`, by its full path: a bare name could find another program first (in the working folder).
+pub fn wsl_exe() -> Res<std::path::PathBuf> {
+    match std::env::var_os("SystemRoot") {
+        Some(root) if cfg!(windows) => Ok(std::path::Path::new(&root).join("System32").join("wsl.exe")),
+        _ => Err(Error::internal("WSL is only on Windows".into())),
     }
 }
 

@@ -1756,5 +1756,11 @@
   "update.readyBody": "Redémarrez Duolo pour l'utiliser.",
   "update.readyBodyWorking": "Redémarrez Duolo pour l'utiliser. {count} agents travaillent : ils s'arrêtent le temps du redémarrage et reprennent juste après.",
   "update.restartNow": "Redémarrer maintenant",
-  "update.later": "Plus tard"
+  "update.later": "Plus tard",
+  "phone.offlineTitle": "Hors ligne ces 30 derniers jours",
+  "phone.offlineSleep": "en veille {count}×",
+  "phone.offlineUpdate": "redémarré pour mise à jour {count}×",
+  "phone.offlineQuit": "quitté {count}×",
+  "phone.offlineCrash": "fermé de façon inattendue {count}×",
+  "phone.offlineSleepHint": "En veille, les téléphones ne peuvent pas joindre cet ordinateur. Activer « Empêcher la veille pendant que les agents travaillent » dans Réglages → Général aide."
 }

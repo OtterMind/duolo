@@ -22,6 +22,7 @@ mod setup;
 mod shell_env;
 mod tools;
 mod updater;
+mod uptime;
 mod view;
 
 use std::collections::BTreeMap;
@@ -250,6 +251,9 @@ fn main() {
         });
     let app = builder
         .setup(|app| {
+            // Here, not in `main`: a second launch handed to the running one by the single-instance plugin never
+            // gets this far, and must not look like the running one having crashed.
+            uptime::start(app.state::<AppState>().engine().paths().root().to_path_buf());
             first_launch_size(app);
             themed_background(app);
             // The window starts hidden (tauri.conf.json): started at login it stays in the background.
@@ -307,6 +311,7 @@ fn main() {
             commands::set_launch_at_login,
             commands::set_login_asked,
             commands::set_keep_awake,
+            commands::offline_summary,
             commands::set_quit_to_background,
             commands::startup_notices,
             commands::environment,
@@ -467,6 +472,7 @@ fn main() {
         RunEvent::Reopen { .. } => show_main_window(app),
         RunEvent::Exit => {
             let state = app.state::<AppState>();
+            uptime::stopped(state.engine().paths().root(), uptime::Kind::Quit);
             if let Some(plugins) = state.plugins.get() {
                 plugins.shutdown();
             }

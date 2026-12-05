@@ -1756,5 +1756,11 @@
   "update.readyBody": "Starte Duolo neu, um sie zu verwenden.",
   "update.readyBodyWorking": "Starte Duolo neu, um sie zu verwenden. {count} Agenten arbeiten: Sie halten für den Neustart kurz an und machen gleich danach weiter.",
   "update.restartNow": "Jetzt neu starten",
-  "update.later": "Später"
+  "update.later": "Später",
+  "phone.offlineTitle": "Offline in den letzten 30 Tagen",
+  "phone.offlineSleep": "Ruhezustand {count}×",
+  "phone.offlineUpdate": "für Update neu gestartet {count}×",
+  "phone.offlineQuit": "beendet {count}×",
+  "phone.offlineCrash": "unerwartet beendet {count}×",
+  "phone.offlineSleepHint": "Im Ruhezustand erreichen Handys diesen Computer nicht. „Ruhezustand verhindern, solange Agenten arbeiten“ unter Einstellungen → Allgemein hilft."
 }

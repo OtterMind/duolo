@@ -1546,6 +1546,13 @@ pub fn set_keep_awake(app: AppHandle, on: bool) -> Res<()> {
     Ok(())
 }
 
+/// Why this computer was offline for phones in the last 30 days (Settings → Phone).
+#[tauri::command]
+pub fn offline_summary(state: State<'_, AppState>) -> crate::uptime::OfflineSummary {
+    let root = state.engine().paths().root().to_path_buf();
+    crate::uptime::summary(&root)
+}
+
 fn remember_quit_choice(app: &AppHandle, background: bool) -> anyhow::Result<()> {
     let path = app.state::<AppState>().engine().paths().settings_file();
     Settings::update(&path, |s| s.quit_to_background = Some(background))

@@ -1756,5 +1756,11 @@
   "update.readyBody": "Duolo を再起動すると使えるようになります。",
   "update.readyBodyWorking": "Duolo を再起動すると使えるようになります。{count} 個のエージェントが作業中です。再起動の間だけ止まり、その後すぐに再開します。",
   "update.restartNow": "今すぐ再起動",
-  "update.later": "後で"
+  "update.later": "後で",
+  "phone.offlineTitle": "過去 30 日間のオフライン",
+  "phone.offlineSleep": "スリープ {count} 回",
+  "phone.offlineUpdate": "アップデートで再起動 {count} 回",
+  "phone.offlineQuit": "終了 {count} 回",
+  "phone.offlineCrash": "予期せず終了 {count} 回",
+  "phone.offlineSleepHint": "スリープ中はスマートフォンから接続できません。設定 → 一般 の「エージェントの作業中はスリープさせない」をオンにすると改善します。"
 }

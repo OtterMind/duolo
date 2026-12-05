@@ -1756,5 +1756,11 @@
   "update.readyBody": "Kullanmaya başlamak için Duolo'yu yeniden başlat.",
   "update.readyBodyWorking": "Kullanmaya başlamak için Duolo'yu yeniden başlat. {count} ajan çalışıyor: yeniden başlatma sırasında durur, hemen ardından devam eder.",
   "update.restartNow": "Şimdi yeniden başlat",
-  "update.later": "Sonra"
+  "update.later": "Sonra",
+  "phone.offlineTitle": "Son 30 günde çevrimdışı",
+  "phone.offlineSleep": "uyku {count} kez",
+  "phone.offlineUpdate": "güncelleme için yeniden başlatma {count} kez",
+  "phone.offlineQuit": "çıkış {count} kez",
+  "phone.offlineCrash": "beklenmedik kapanma {count} kez",
+  "phone.offlineSleepHint": "Uykudayken telefonlar bu bilgisayara ulaşamaz. Ayarlar → Genel'deki “Ajanlar çalışırken bilgisayarı uyutma” seçeneğini açmak yardımcı olur."
 }

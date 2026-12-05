@@ -1756,5 +1756,11 @@
   "update.readyBody": "Mulai ulang Duolo untuk mulai menggunakannya.",
   "update.readyBodyWorking": "Mulai ulang Duolo untuk mulai menggunakannya. {count} agen sedang bekerja: mereka berhenti sebentar saat dimulai ulang lalu langsung melanjutkan.",
   "update.restartNow": "Mulai ulang sekarang",
-  "update.later": "Nanti"
+  "update.later": "Nanti",
+  "phone.offlineTitle": "Offline dalam 30 hari terakhir",
+  "phone.offlineSleep": "tidur {count}×",
+  "phone.offlineUpdate": "dimulai ulang untuk pembaruan {count}×",
+  "phone.offlineQuit": "keluar {count}×",
+  "phone.offlineCrash": "tertutup tiba-tiba {count}×",
+  "phone.offlineSleepHint": "Saat tidur, ponsel tidak bisa menjangkau komputer ini. Menyalakan “Cegah komputer tidur saat agen bekerja” di Pengaturan → Umum akan membantu."
 }

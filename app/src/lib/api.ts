@@ -459,6 +459,15 @@ export type LinkStatus =
   | { state: "paused" }
   | { state: "offline"; error: string };
 
+/** Why this computer was offline for phones in the last 30 days (`uptime::OfflineSummary`). */
+export interface OfflineSummary {
+  sleep: number;
+  update: number;
+  quit: number;
+  /** Gone without quitting. */
+  crash: number;
+}
+
 /** Starting at login and staying awake (`view::BackgroundSettingsView`). */
 export interface BackgroundSettings {
   launchAtLogin: boolean;
@@ -1232,6 +1241,7 @@ export const api = {
   setLaunchAtLogin: (on: boolean) => invoke<void>("set_launch_at_login", { on }),
   setLoginAsked: () => invoke<void>("set_login_asked"),
   setKeepAwake: (on: boolean) => invoke<void>("set_keep_awake", { on }),
+  offlineSummary: () => invoke<OfflineSummary>("offline_summary"),
 
   /** Receive the specified session's history followed by its live output. */
   attach(r: AgentRef, session: number, onData: (bytes: Uint8Array) => void) {

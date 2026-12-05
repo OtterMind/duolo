@@ -156,6 +156,7 @@ pub async fn install(app: AppHandle) -> Result<()> {
             eprintln!("update: cannot mark the agents to resume: {err:#}");
         }
         engine.shutdown();
+        crate::uptime::stopped(engine.paths().root(), crate::uptime::Kind::Update);
         Ok(())
     })
     .await??;

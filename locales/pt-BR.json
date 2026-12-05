@@ -1756,5 +1756,11 @@
   "update.readyBody": "Reinicie o Duolo para começar a usar.",
   "update.readyBodyWorking": "Reinicie o Duolo para começar a usar. {count} agentes estão trabalhando: eles param durante o reinício e continuam logo depois.",
   "update.restartNow": "Reiniciar agora",
-  "update.later": "Mais tarde"
+  "update.later": "Mais tarde",
+  "phone.offlineTitle": "Offline nos últimos 30 dias",
+  "phone.offlineSleep": "em repouso {count}×",
+  "phone.offlineUpdate": "reiniciado para atualizar {count}×",
+  "phone.offlineQuit": "encerrado {count}×",
+  "phone.offlineCrash": "fechado inesperadamente {count}×",
+  "phone.offlineSleepHint": "Em repouso, os celulares não alcançam este computador. Ativar “Não deixar o computador dormir enquanto agentes trabalham” em Ajustes → Geral ajuda."
 }

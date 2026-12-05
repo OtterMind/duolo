@@ -1756,5 +1756,11 @@
   "update.readyBody": "Перезапустите Duolo, чтобы начать пользоваться.",
   "update.readyBodyWorking": "Перезапустите Duolo, чтобы начать пользоваться. Работает агентов: {count} — они остановятся на время перезапуска и сразу продолжат.",
   "update.restartNow": "Перезапустить",
-  "update.later": "Позже"
+  "update.later": "Позже",
+  "phone.offlineTitle": "Не в сети за последние 30 дней",
+  "phone.offlineSleep": "сон: {count}",
+  "phone.offlineUpdate": "перезапуск для обновления: {count}",
+  "phone.offlineQuit": "выход: {count}",
+  "phone.offlineCrash": "неожиданное завершение: {count}",
+  "phone.offlineSleepHint": "Во сне телефоны не могут подключиться к компьютеру. Помогает параметр «Не давать компьютеру засыпать, пока работают агенты» в Настройки → Общие."
 }

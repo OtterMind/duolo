@@ -1756,5 +1756,11 @@
   "update.readyBody": "Restart Duolo to start using it.",
   "update.readyBodyWorking": "Restart Duolo to start using it. {count} agents are working: they stop for the restart and pick up again right after.",
   "update.restartNow": "Restart Now",
-  "update.later": "Later"
+  "update.later": "Later",
+  "phone.offlineTitle": "Offline in the last 30 days",
+  "phone.offlineSleep": "asleep {count}×",
+  "phone.offlineUpdate": "restarted to update {count}×",
+  "phone.offlineQuit": "quit {count}×",
+  "phone.offlineCrash": "closed unexpectedly {count}×",
+  "phone.offlineSleepHint": "Phones can't reach this computer while it sleeps. Turning on “Keep the computer awake while agents work” in Settings → General helps."
 }

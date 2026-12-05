@@ -1756,5 +1756,11 @@
   "update.readyBody": "重新啟動 Duolo 後開始使用。",
   "update.readyBodyWorking": "重新啟動 Duolo 後開始使用。現在有 {count} 個 Agent 在工作：重新啟動時會停一下，重新啟動後自動接著做。",
   "update.restartNow": "立即重新啟動",
-  "update.later": "稍後"
+  "update.later": "稍後",
+  "phone.offlineTitle": "最近 30 天離線",
+  "phone.offlineSleep": "睡眠 {count} 次",
+  "phone.offlineUpdate": "更新重新啟動 {count} 次",
+  "phone.offlineQuit": "結束 {count} 次",
+  "phone.offlineCrash": "意外結束 {count} 次",
+  "phone.offlineSleepHint": "電腦睡眠時手機連不上它。可以在 設定 → 一般 裡開啟「有 Agent 在工作時不讓電腦睡眠」。"
 }

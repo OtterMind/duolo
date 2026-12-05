@@ -1756,5 +1756,11 @@
   "update.readyBody": "Duolo를 다시 시작하면 사용할 수 있습니다.",
   "update.readyBodyWorking": "Duolo를 다시 시작하면 사용할 수 있습니다. 에이전트 {count}개가 작업 중이며, 재시작 동안 잠시 멈췄다가 바로 이어서 작업합니다.",
   "update.restartNow": "지금 다시 시작",
-  "update.later": "나중에"
+  "update.later": "나중에",
+  "phone.offlineTitle": "최근 30일 오프라인",
+  "phone.offlineSleep": "잠자기 {count}회",
+  "phone.offlineUpdate": "업데이트로 재시작 {count}회",
+  "phone.offlineQuit": "종료 {count}회",
+  "phone.offlineCrash": "예기치 않게 종료 {count}회",
+  "phone.offlineSleepHint": "잠자기 중에는 휴대폰이 이 컴퓨터에 연결할 수 없습니다. 설정 → 일반에서 ‘에이전트 작업 중에는 잠자기 방지’를 켜 보세요."
 }

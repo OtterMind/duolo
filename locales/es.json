@@ -1756,5 +1756,11 @@
   "update.readyBody": "Reinicia Duolo para empezar a usarlo.",
   "update.readyBodyWorking": "Reinicia Duolo para empezar a usarlo. {count} agentes están trabajando: se detienen durante el reinicio y continúan justo después.",
   "update.restartNow": "Reiniciar ahora",
-  "update.later": "Más tarde"
+  "update.later": "Más tarde",
+  "phone.offlineTitle": "Sin conexión en los últimos 30 días",
+  "phone.offlineSleep": "en reposo {count}×",
+  "phone.offlineUpdate": "reiniciado para actualizar {count}×",
+  "phone.offlineQuit": "cerrado {count}×",
+  "phone.offlineCrash": "cerrado inesperadamente {count}×",
+  "phone.offlineSleepHint": "Mientras está en reposo, los móviles no llegan a este ordenador. Activar «Evitar el reposo mientras trabajan los agentes» en Ajustes → General ayuda."
 }

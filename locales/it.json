@@ -1756,5 +1756,11 @@
   "update.readyBody": "Riavvia Duolo per iniziare a usarlo.",
   "update.readyBodyWorking": "Riavvia Duolo per iniziare a usarlo. {count} agenti stanno lavorando: si fermano per il riavvio e riprendono subito dopo.",
   "update.restartNow": "Riavvia ora",
-  "update.later": "Più tardi"
+  "update.later": "Più tardi",
+  "phone.offlineTitle": "Offline negli ultimi 30 giorni",
+  "phone.offlineSleep": "in stop {count}×",
+  "phone.offlineUpdate": "riavviato per aggiornare {count}×",
+  "phone.offlineQuit": "chiuso {count}×",
+  "phone.offlineCrash": "chiuso inaspettatamente {count}×",
+  "phone.offlineSleepHint": "In stop i telefoni non raggiungono questo computer. Attivare “Impedisci lo stop mentre gli agenti lavorano” in Impostazioni → Generali aiuta."
 }

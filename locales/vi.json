@@ -1756,5 +1756,11 @@
   "update.readyBody": "Khởi động lại Duolo để bắt đầu dùng.",
   "update.readyBodyWorking": "Khởi động lại Duolo để bắt đầu dùng. {count} agent đang làm việc: chúng sẽ dừng trong lúc khởi động lại rồi tiếp tục ngay sau đó.",
   "update.restartNow": "Khởi động lại ngay",
-  "update.later": "Để sau"
+  "update.later": "Để sau",
+  "phone.offlineTitle": "Ngoại tuyến trong 30 ngày qua",
+  "phone.offlineSleep": "ngủ {count} lần",
+  "phone.offlineUpdate": "khởi động lại để cập nhật {count} lần",
+  "phone.offlineQuit": "thoát {count} lần",
+  "phone.offlineCrash": "thoát bất ngờ {count} lần",
+  "phone.offlineSleepHint": "Khi máy ngủ, điện thoại không kết nối được. Bật “Không cho máy ngủ khi agent đang làm việc” trong Cài đặt → Chung sẽ giúp ích."
 }

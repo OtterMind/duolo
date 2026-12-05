@@ -55,14 +55,14 @@
 3. 通知 Homebrew tap 立刻更新：需要 Secret `HOMEBREW_TAP_TOKEN`（一个只授权 `OtterMind/homebrew-duolo`、Actions 读写的 fine-grained token）。
    没有时跳过，tap 自己两小时内跟上。
 4. 提交新版本到 winget：需要 Secret `WINGET_TOKEN`（`WINGET_FORK_USER` 这个账号的 classic token，`public_repo` 权限）和变量
-   `WINGET_FORK_USER`（已设为 `shanhexi`，它名下有 `winget-pkgs` 的 fork）。没有 token 时跳过，到时手动提交。
+   `WINGET_FORK_USER`（已设为 `Chat2DB-Pro`，它名下有 `winget-pkgs` 的 fork）。没有 token 时跳过，到时手动提交。
    要等 `OtterMind.Duolo` 的第一个版本合进 winget-pkgs 之后才能用。
 
 ### winget（Windows）
 
 - 包名 `OtterMind.Duolo`，安装程序类型 `nullsoft`，`Scope: user`。0.2.15 的清单已提交：
-  [microsoft/winget-pkgs#497915](https://github.com/microsoft/winget-pkgs/pull/497915)（从 `shanhexi/winget-pkgs` 的分支提的）。
-  要提交者先回复同意微软的 CLA，之后由 winget 的流水线自动校验、人工审核合并。合并后用户就能 `winget install OtterMind.Duolo`。
+  [microsoft/winget-pkgs#497946](https://github.com/microsoft/winget-pkgs/pull/497946)（从 `Chat2DB-Pro/winget-pkgs` 的分支提的，CLA 已以 OtterMind 名义签署）。
+  之后由 winget 的流水线自动校验、志愿者审核合并。合并后用户就能 `winget install OtterMind.Duolo`。
 - 以后的版本由上面第 4 步自动提交；手动的话用 [wingetcreate](https://github.com/microsoft/winget-create)：
   `wingetcreate update OtterMind.Duolo -u <新的 exe 地址> -v <版本> --submit`。
 

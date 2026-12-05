@@ -202,10 +202,10 @@ pub struct PlanOverview {
     /// 新建、删除的定时任务。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub automations: Vec<PlanAutomationOverview>,
-    /// 通用的动作（清理、归档……），排在任务、定时任务后面。
+    /// Generic actions (clean, archive…), after tasks and automations.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub actions: Vec<PlanActionOverview>,
-    /// bot 按设置直接做了的动作，不是等批准的方案。
+    /// Actions the bot ran on its own under the settings, not a plan waiting for approval.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub direct: bool,
     #[serde(default)]
@@ -243,12 +243,12 @@ pub struct PlanItemOverview {
     /// 为什么（不）审阅。只在等批准时带上。
     #[serde(default)]
     pub review_note: Option<String>,
-    /// 批准时没勾上。
+    /// Unticked when approved.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub skipped: bool,
 }
 
-/// 方案里的一个动作：电脑端已经写好（翻译好）的标题和说明，手机照着显示。
+/// One action in a plan: the title and detail the desktop already wrote (translated); phones show them as is.
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -257,18 +257,18 @@ pub struct PlanActionOverview {
     pub title: String,
     #[serde(default)]
     pub detail: String,
-    /// 涉及的任务。
+    /// The task it concerns.
     #[serde(default)]
     pub task: Option<TaskId>,
-    /// `read`、`reversible`、`hard`、`external`；不认识的动作为 None。
+    /// `read`, `reversible`, `hard`, `external`; None for an unknown action.
     #[serde(default)]
     pub risk: Option<String>,
     #[serde(default)]
     pub reason: Option<String>,
-    /// 做了之后：`done`、`failed`、`skipped`。
+    /// Once run: `done`, `failed`, `skipped`.
     #[serde(default)]
     pub status: Option<String>,
-    /// 做了什么，或者为什么没做成。
+    /// What was done, or why it failed.
     #[serde(default)]
     pub note: String,
 }
@@ -298,7 +298,7 @@ pub struct PlanAutomationOverview {
     /// 批准后建好的定时任务编号。
     #[serde(default)]
     pub created: Option<u64>,
-    /// 批准时没勾上。
+    /// Unticked when approved.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub skipped: bool,
 }

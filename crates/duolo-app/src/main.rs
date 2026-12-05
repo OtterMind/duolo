@@ -631,8 +631,8 @@ fn write_live(state: &AppState, snapshot: &view::Snapshot) {
     }
 }
 
-/// 后台定时检查定时任务，到点的建任务、启动 Agent（见 `duolo_engine::automation`）；到点的巡检也在这里跑
-/// （见 `duolo_engine::patrol`）。
+/// Background loop for automations: creates tasks and starts agents when due (see `duolo_engine::automation`); due patrols run here too
+/// (see `duolo_engine::patrol`).
 /// 和快照分开：建任务要几秒，不能拖慢 250ms 一次的快照。
 fn spawn_automation_loop(app: AppHandle) {
     thread::spawn(move || loop {

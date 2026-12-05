@@ -826,7 +826,7 @@ fn run(cli: Cli) -> Result<()> {
             if engine.is_bot(id) {
                 bail!(UserError::BotTask);
             }
-            // bot 归档任务和 task.archive 动作一样，按设置要不要批准；做了的记在对话里。
+            // The bot archiving a task follows the same approval setting as the task.archive action; what was done is recorded in the chat.
             if current_task(&engine, &cwd).is_some_and(|t| engine.is_bot(t)) {
                 let params = serde_json::json!({ "task": task });
                 let note = duolo_engine::actions::run_direct(&Mutex::new(engine), "task.archive", params, None, true)?;

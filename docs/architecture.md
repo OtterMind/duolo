@@ -236,7 +236,7 @@ xterm.js 画面 ◀─ Channel（原始字节）◀─ Session::attach ◀─┤
   方案里还可以放通用的**动作**（`Plan.actions`，清理构建产物、归档任务……），由动作清单（`duolo_engine::actions`）解释；
   批准时可以只勾其中几项（`approve_plan(plan, Some(编号))`），一项失败不影响别的。
 - **风险等级**：每种动作有等级（只读、可撤销、难撤销、对外），设置里决定哪些等级 bot 可以不经批准直接做
-  （`duolo action run`，默认可撤销的直接做）；要批准的在代码里拦下（`actionNeedsApproval`），bot 的 `duolo close` 也一样。
+  （`duolo action run`，默认都要批准，用户可以放开可撤销的）；要批准的在代码里拦下（`actionNeedsApproval`），bot 的 `duolo close` 也一样。
   直接做了的记成一份 `direct` 方案，对话里看得到。
 - **巡检**（`duolo_engine::patrol`）：Duolo 自带、不花 token 的每日检查，第一个是工作目录清理；结果记在 `State.patrol`，
   有值得处理的才告诉 bot。**首页**（`Engine::bot_home`）的能力卡片、快捷入口也从后端来。设计见 `dispatch-bot.md`。

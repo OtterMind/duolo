@@ -848,8 +848,8 @@ pub fn open_bot(state: State<'_, AppState>) -> Res<u64> {
     Ok(state.engine().open_bot()?.0)
 }
 
-/// 批准 bot 的方案：建任务、启动 Agent、做动作（建 worktree、清理要几秒，不拿着锁），返回建好的任务。
-/// `items` 是勾上的项（从 1 数），不传是全部。
+/// Approve the bot's plan: create tasks, start agents, run actions (worktrees and cleaning take seconds, so not under the lock); returns the created tasks.
+/// `items` are the ticked items (from 1); omitted means all.
 #[tauri::command]
 pub async fn approve_plan(app: AppHandle, plan: u64, items: Option<Vec<u32>>) -> Res<Vec<u64>> {
     let tasks =
@@ -857,19 +857,19 @@ pub async fn approve_plan(app: AppHandle, plan: u64, items: Option<Vec<u32>>) ->
     Ok(tasks.into_iter().map(|t| t.0).collect())
 }
 
-/// Duolo Bot 的首页：能力、快捷入口、巡检。
+/// Duolo Bot's home: capabilities, shortcuts, patrols.
 #[tauri::command]
 pub fn bot_home(state: State<'_, AppState>) -> duolo_engine::home::Home {
     state.engine().bot_home()
 }
 
-/// 马上巡检一遍（统计要遍历文件，不拿着锁），返回告诉了 bot 几件事。
+/// Patrol right now (walks files, so not under the lock); returns how many findings were sent to the bot.
 #[tauri::command]
 pub async fn run_patrol(app: AppHandle) -> Res<usize> {
     blocking(app, |state| Ok(duolo_engine::patrol::run_now(&state.engine))).await
 }
 
-/// 开关一个巡检；也算回答了首页"要不要开巡检"。
+/// Turn one patrol on or off; also counts as answering "turn on patrols?" on the home.
 #[tauri::command]
 pub fn set_patrol_enabled(state: State<'_, AppState>, id: String, on: bool) -> Res<()> {
     let path = state.engine().paths().settings_file();
@@ -879,7 +879,7 @@ pub fn set_patrol_enabled(state: State<'_, AppState>, id: String, on: bool) -> R
     })?)
 }
 
-/// 首页"要不要开巡检"：`on` 时开着全部（默认就开着），否则全部关掉；之后不再问。
+/// "Turn on patrols?" on the home: `on` keeps all on (the default), otherwise turns all off; not asked again.
 #[tauri::command]
 pub fn answer_patrols(state: State<'_, AppState>, on: bool) -> Res<()> {
     let path = state.engine().paths().settings_file();
@@ -891,7 +891,7 @@ pub fn answer_patrols(state: State<'_, AppState>, on: bool) -> Res<()> {
     })?)
 }
 
-/// 每个风险等级 bot 做之前要不要你批准（设置 → Duolo Bot）。
+/// Whether each risk level needs your approval before the bot does it (Settings → Duolo Bot).
 #[tauri::command]
 pub fn bot_approval(state: State<'_, AppState>) -> std::collections::BTreeMap<duolo_core::Risk, bool> {
     let settings = Settings::load(&state.engine().paths().settings_file()).unwrap_or_default();

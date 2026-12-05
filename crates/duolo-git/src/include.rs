@@ -85,11 +85,11 @@ pub fn ignored_to_copy(repo: &Path) -> Result<Vec<PathBuf>> {
     Ok(found)
 }
 
-/// 缓存目录的通用标记（<https://bford.info/cachedir/>）：Cargo 的 `target` 等会写，里面的东西都能重新生成。
+/// The standard cache-directory marker (<https://bford.info/cachedir/>): Cargo's `target` and others write it; everything inside can be regenerated.
 const CACHEDIR_TAG: &str = "CACHEDIR.TAG";
 
-/// `repo` 里可以删掉、重新构建就回来的目录（相对仓库根目录）：被 git 忽略，并且带着 [`CACHEDIR_TAG`]
-/// 或者名字在 `names` 里。[`INCLUDE_FILE`] 点名要带到新 worktree 的不算，没被忽略的一律不算。
+/// Directories in `repo` that can be removed and come back with a rebuild (relative to the repo root): git-ignored, and either carrying [`CACHEDIR_TAG`]
+/// or named in `names`. Ones [`INCLUDE_FILE`] asks to copy into new worktrees don't count, and nothing that isn't ignored ever does.
 pub fn build_dirs(repo: &Path, names: &[String]) -> Result<Vec<PathBuf>> {
     let rules = std::fs::read_to_string(repo.join(INCLUDE_FILE)).map(|text| Rules::parse(&text)).ok();
     let listed = crate::git(repo, &["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"])?;
@@ -351,7 +351,7 @@ mod tests {
         );
     }
 
-    /// 构建产物：被忽略、名字在清单里或带缓存标记的目录；忽略的文件、点名要带的、没被忽略的都不算。
+    /// Build output: ignored directories named on the list or carrying the cache marker; ignored files, ones asked to be copied, and unignored ones don't count.
     #[test]
     fn build_dirs_are_ignored_and_known_or_tagged() {
         let (_dir, repo) = repo();

@@ -1,8 +1,8 @@
-//! 巡检：Duolo 自带、不花 token 的定时检查，见 docs/dispatch-bot.md。
+//! Patrols: Duolo's built-in scheduled checks that cost no tokens, see docs/dispatch-bot.md.
 //!
-//! 每天到点（`Settings::patrol_hour`）在桌面应用的后台循环里跑一次，也能马上跑（首页、`duolo patrol run`）。
-//! 每个巡检用固定代码统计，结果记在 `State.patrol` 给首页看；发现值得处理的事才写成一条消息交给 bot，
-//! 由它判断、提方案。bot 关着时不巡检。加一个巡检只在 [`patrols`] 里加一项。
+//! They run once a day at `Settings::patrol_hour` in the desktop app's background loop, or right away (home, `duolo patrol run`).
+//! Each patrol measures with fixed code and records the result in `State.patrol` for the home; only findings worth handling become a message
+//! to the bot, which judges and proposes a plan. No patrols while the bot is off. Adding a patrol is one entry in [`patrols`].
 
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
@@ -15,22 +15,22 @@ use serde::{Deserialize, Serialize};
 
 use crate::engine::Engine;
 
-/// 一个巡检。
+/// A patrol.
 pub trait Patrol: Send + Sync {
-    /// 设置里开关用的 id。
+    /// The id its settings switch uses.
     fn id(&self) -> &'static str;
-    /// 名字和一句说明（首页、设置页），已经翻译好。
+    /// Name and one-line description (home, settings), translated.
     fn title(&self) -> String;
     fn body(&self) -> String;
-    /// 发现了要处理的事时首页上的一句话；默认说有几件。
+    /// The home's sentence when something needs handling; by default how many.
     fn summary(&self, report: &PatrolReport) -> String {
         tf("home.patrolItems", &[("count", &report.items)])
     }
-    /// 跑一次：返回记下的结果，和要告诉 bot 的话（没有值得处理的事时为 None）。费时的事不拿着锁做。
+    /// Runs once: returns the result to record and the message for the bot (None when nothing is worth handling). Slow work outside the lock.
     fn run(&self, engine: &Mutex<Engine>) -> Result<(PatrolReport, Option<String>)>;
 }
 
-/// 所有的巡检。
+/// All patrols.
 pub fn patrols() -> Vec<Box<dyn Patrol>> {
     vec![Box::new(Worktrees)]
 }
@@ -39,7 +39,7 @@ fn lock(engine: &Mutex<Engine>) -> MutexGuard<'_, Engine> {
     engine.lock().unwrap_or_else(|p| p.into_inner())
 }
 
-/// 桌面应用的后台循环调用：今天到点了、今天还没跑过就跑一次。
+/// Called by the desktop app's background loop: runs once when today's hour has come and it hasn't run today.
 pub fn run_due(engine: &Mutex<Engine>) {
     let due = {
         let mut engine = lock(engine);
@@ -50,7 +50,7 @@ pub fn run_due(engine: &Mutex<Engine>) {
         let hour =
             settings.patrol_hour.or(settings.automation_digest_hour).unwrap_or(crate::automation::DEFAULT_DIGEST_HOUR);
         let now = now_secs();
-        // 第一次（刚装好）从现在开始算，下一次到点再跑，不在用户还没看首页时就去翻磁盘。
+        // The first time (just installed) only starts the clock; it runs at the next due hour, not scanning the disk before the user has seen the home.
         engine
             .update(|state| match state.patrol.last_run_at {
                 None => {
@@ -70,7 +70,7 @@ pub fn run_due(engine: &Mutex<Engine>) {
     }
 }
 
-/// 马上跑一遍开着的巡检，记下结果；有发现的告诉 bot。返回告诉了 bot 几件。
+/// Runs the enabled patrols now and records results; findings go to the bot. Returns how many were sent.
 pub fn run_now(engine: &Mutex<Engine>) -> usize {
     let settings = {
         let engine = lock(engine);
@@ -105,7 +105,7 @@ pub fn run_now(engine: &Mutex<Engine>) -> usize {
     told
 }
 
-/// 一个目录在磁盘上占了多少字节：不跟着符号链接走，读不了的跳过。
+/// Bytes a directory takes on disk: doesn't follow symlinks, skips what can't be read.
 pub(crate) fn disk_usage(path: &Path) -> u64 {
     let Ok(meta) = path.symlink_metadata() else { return 0 };
     if !meta.is_dir() {
@@ -126,7 +126,7 @@ pub(crate) fn disk_usage(path: &Path) -> u64 {
     total
 }
 
-/// 文件实际占的空间（稀疏文件、压缩的按实际的算）。
+/// Space a file really takes (sparse and compressed files count what they use).
 #[cfg(unix)]
 fn allocated(meta: &std::fs::Metadata) -> u64 {
     use std::os::unix::fs::MetadataExt;
@@ -138,36 +138,36 @@ fn allocated(meta: &std::fs::Metadata) -> u64 {
     meta.len()
 }
 
-/// 工作目录巡检的 id。
+/// The worktree patrol's id.
 pub const WORKTREES: &str = "worktrees";
 
-/// 工作目录巡检记下的一个任务。
+/// One task the worktree patrol recorded.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorktreeScan {
     pub task: TaskId,
-    /// 构建产物占的字节。
+    /// Bytes of build output.
     pub bytes: u64,
-    /// 构建产物的目录（相对工作目录）。
+    /// Build-output directories (relative to the worktree).
     pub dirs: Vec<String>,
-    /// 最后一次有动静的时间，Unix 秒。
+    /// Last activity, Unix seconds.
     pub last_active: u64,
-    /// 还没进基准分支的提交。
+    /// Commits not yet in the base branch.
     pub commits: u32,
-    /// 没提交的文件。
+    /// Uncommitted files.
     pub files: u32,
 }
 
-/// 最近一次工作目录巡检里这个任务的结果。
+/// This task's result in the latest worktree patrol.
 pub(crate) fn scanned(state: &State, task: TaskId) -> Option<WorktreeScan> {
     worktree_scans(state).into_iter().find(|s| s.task == task)
 }
 
-/// 最近一次工作目录巡检的全部结果，旧的在前。
+/// All results of the latest worktree patrol, oldest first.
 pub fn worktree_scans(state: &State) -> Vec<WorktreeScan> {
     state.patrol.reports.get(WORKTREES).and_then(|r| serde_json::from_value(r.details.clone()).ok()).unwrap_or_default()
 }
 
-/// 清理过的任务从结果里去掉，首页的数字跟着变。
+/// Drops cleaned tasks from the results so the home's numbers follow.
 pub(crate) fn forget_cleaned(state: &mut State, task: TaskId) {
     let mut scans = worktree_scans(state);
     scans.retain(|s| s.task != task);
@@ -182,10 +182,10 @@ fn set_scans(report: &mut PatrolReport, scans: Vec<WorktreeScan>) {
     report.details = serde_json::to_value(scans).unwrap_or_default();
 }
 
-/// 工作目录清理：好久没动的任务，工作目录里的构建产物有多大、归档会不会丢东西。
+/// Worktree cleanup: for tasks idle a long time, how big the build output is and whether archiving would lose anything.
 struct Worktrees;
 
-/// 要量的一个任务。
+/// A task to measure.
 struct Candidate {
     task: TaskId,
     worktree: PathBuf,
@@ -264,7 +264,7 @@ impl Patrol for Worktrees {
     }
 }
 
-/// 告诉 bot 的一行：编号、标题、多大、哪些目录、多久没动、归档会不会丢东西。
+/// One line for the bot: number, title, size, directories, idle time, whether archiving loses anything.
 fn worktree_line(state: &State, s: &WorktreeScan, now: u64) -> String {
     let title = state.task(s.task).map(|t| t.title.as_str()).unwrap_or_default();
     let mut line = tf(
@@ -277,7 +277,7 @@ fn worktree_line(state: &State, s: &WorktreeScan, now: u64) -> String {
             ("idle", &format_elapsed(now.saturating_sub(s.last_active))),
         ],
     );
-    // 量不出来（git 出错）时不说，免得 bot 以为归档不会丢东西。
+    // Say nothing when it can't be measured (git failed), so the bot doesn't assume archiving is safe.
     if s.commits != u32::MAX {
         line.push_str(" · ");
         line.push_str(&tf("patrol.unmerged", &[("commits", &s.commits), ("files", &s.files)]));
@@ -304,7 +304,7 @@ mod tests {
             std::fs::write(wt.join("target/debug/app"), vec![1u8; 64 * 1024]).unwrap();
         }
         let settings = engine.paths().settings_file();
-        // 刚建的任务都算刚动过：24 小时内的不量。
+        // Freshly created tasks all count as recently active: those within 24 hours aren't measured.
         let engine = Mutex::new(engine);
         let (report, note) = Worktrees.run(&engine).unwrap();
         assert!(report.items == 0 && note.is_none());
@@ -317,21 +317,21 @@ mod tests {
         let (report, note) = Worktrees.run(&engine).unwrap();
         let scans: Vec<WorktreeScan> = serde_json::from_value(report.details.clone()).unwrap();
         let mut tasks: Vec<_> = scans.iter().map(|s| s.task).collect();
-        assert!(scans.windows(2).all(|w| w[0].last_active <= w[1].last_active), "旧的在前");
+        assert!(scans.windows(2).all(|w| w[0].last_active <= w[1].last_active), "oldest first");
         tasks.sort();
-        assert_eq!(tasks, [old, fresh], "没有构建产物的 #{bare} 不算");
+        assert_eq!(tasks, [old, fresh], "#{bare} without build output doesn't count");
         assert_eq!(scans[0].dirs, ["target"]);
         assert!(scans[0].bytes >= 64 * 1024 && report.bytes == scans.iter().map(|s| s.bytes).sum::<u64>());
-        assert_eq!((scans[0].commits, scans[0].files), (0, 1), ".gitignore 还没提交");
+        assert_eq!((scans[0].commits, scans[0].files), (0, 1), ".gitignore isn't committed yet");
         let note = note.unwrap();
         assert!(note.contains(&format!("#{old} Old")) && note.contains("target"), "{note}");
 
-        // 量出来的不够多：记下结果，但不打扰 bot。
+        // Not enough to free: the result is recorded but the bot isn't bothered.
         Settings::update(&settings, |s| s.patrol_min_mb = Some(1024)).unwrap();
         let (report, note) = Worktrees.run(&engine).unwrap();
         assert!(report.items == 2 && note.is_none());
 
-        // 清理过的从结果里去掉。
+        // Cleaned tasks drop out of the results.
         let mut engine = lock(&engine);
         engine
             .update(|state| {

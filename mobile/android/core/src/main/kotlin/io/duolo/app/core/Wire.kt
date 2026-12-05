@@ -94,9 +94,9 @@ data class PlanOverview(
     val items: List<PlanItemOverview> = emptyList(),
     /** 新建、删除的定时任务。 */
     val automations: List<PlanAutomationOverview> = emptyList(),
-    /** 通用的动作（清理、归档……），排在任务、定时任务后面。 */
+    /** Generic actions (clean, archive…), after tasks and automations. */
     val actions: List<PlanActionOverview> = emptyList(),
-    /** Duolo Bot 按设置直接做了的动作，不是等批准的方案。 */
+    /** Actions Duolo Bot ran on its own under the settings, not a plan waiting for approval. */
     val direct: Boolean = false,
     val agreement: String? = null,
     val conflicts: List<String> = emptyList(),
@@ -118,24 +118,24 @@ data class PlanItemOverview(
     val prompt: String? = null,
     /** 为什么（不）审阅，只在等批准时有。 */
     val reviewNote: String? = null,
-    /** 批准时没勾上。 */
+    /** Unticked when approved. */
     val skipped: Boolean = false,
 )
 
-/** 方案里的一个动作：电脑端写好（翻译好）的标题和说明，照着显示。 */
+/** One action in a plan: the title and detail the desktop wrote (translated), shown as is. */
 @Serializable
 data class PlanActionOverview(
     val kind: String = "",
     val title: String = "",
     val detail: String = "",
-    /** 涉及的任务。 */
+    /** The task it concerns. */
     val task: Long? = null,
-    /** `read`、`reversible`、`hard`、`external`；不认识的动作为空。 */
+    /** `read`, `reversible`, `hard`, `external`; null for an unknown action. */
     val risk: String? = null,
     val reason: String? = null,
-    /** 做了之后：`done`、`failed`、`skipped`；还没做时为空。 */
+    /** Once run: `done`, `failed`, `skipped`; null before. */
     val status: String? = null,
-    /** 做了什么，或者为什么没做成。 */
+    /** What was done, or why it failed. */
     val note: String = "",
 )
 
@@ -154,7 +154,7 @@ data class PlanAutomationOverview(
     val prompt: String? = null,
     /** 批准后建好的定时任务编号。 */
     val created: Long? = null,
-    /** 批准时没勾上。 */
+    /** Unticked when approved. */
     val skipped: Boolean = false,
 )
 

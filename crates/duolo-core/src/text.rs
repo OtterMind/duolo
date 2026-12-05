@@ -112,7 +112,7 @@ pub fn format_elapsed(secs: u64) -> String {
     }
 }
 
-/// 把字节数显示成 `812 KB`、`1.5 GB` 这样（按 1024 进位，一位小数，10 以上不带小数）。
+/// Bytes shown as `812 KB`, `1.5 GB` (powers of 1024, one decimal, none from 10 up).
 pub fn format_bytes(bytes: u64) -> String {
     const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
     let mut value = bytes as f64;

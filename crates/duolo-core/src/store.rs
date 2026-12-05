@@ -49,7 +49,7 @@ pub struct Stamp(SystemTime, u64);
 enum Read {
     Missing,
     Damaged,
-    /// 装箱：状态很大，别的两种什么都不带。
+    /// Boxed: the state is large and the other two variants carry nothing.
     Ok(Box<State>),
 }
 

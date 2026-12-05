@@ -423,8 +423,8 @@ function General({ env, onError }: { env: Check[] | null; onError(err: unknown):
 }
 
 /**
- * Duolo Bot：每个风险等级做之前要不要你批准（在代码里拦，见 docs/dispatch-bot.md），每日巡检的开关。
- * 只读的从来不用批准，不列出来。
+  * Duolo Bot: whether each risk level needs your approval (enforced in code, see docs/dispatch-bot.md), and the daily patrol switches.
+  * Read-only never needs approval and isn't listed.
  */
 function BotSettings({ onError }: { onError(err: unknown): void }) {
   const { t } = useI18n();

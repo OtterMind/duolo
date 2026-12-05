@@ -746,8 +746,8 @@ pub fn base_ref(worktree: &Path, base: &str) -> String {
         .unwrap_or_else(|| base.to_string())
 }
 
-/// 分支上还没进 `base` 的提交有几个，和没提交的文件有几个（改了的、新加的，不算被忽略的）。
-/// 两个都是 0 时归档不会丢任何东西。
+/// How many commits on the branch aren't in `base` yet, and how many files are uncommitted (modified or new, not ignored).
+/// When both are 0, archiving loses nothing.
 pub fn unmerged(worktree: &Path, base: &str) -> Result<(u32, u32)> {
     let range = format!("{}..HEAD", base_ref(worktree, base));
     let commits = git(worktree, &["rev-list", "--count", &range])?.parse().unwrap_or(0);
@@ -756,7 +756,7 @@ pub fn unmerged(worktree: &Path, base: &str) -> Result<(u32, u32)> {
     let mut files = 0;
     while let Some(entry) = entries.next() {
         files += 1;
-        // 改名、复制的后面跟着原来的路径，不另算一个。
+        // Renames and copies are followed by the original path; don't count it again.
         if entry.starts_with('R') || entry.starts_with('C') {
             entries.next();
         }
@@ -797,7 +797,7 @@ fn parse_shortstat(text: &str) -> DiffStat {
 mod tests {
     use super::*;
 
-    /// 没进基准分支的提交、没提交的文件（改名只算一个），都没有时是 (0, 0)。
+    /// Commits not in the base branch and uncommitted files (a rename counts once); (0, 0) when there are none.
     #[test]
     fn unmerged_counts_commits_and_files() {
         let dir = tempfile::tempdir().unwrap();

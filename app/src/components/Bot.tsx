@@ -39,9 +39,9 @@ export function useBotStatus(bot: BotContext): string {
 }
 
 /**
- * Duolo Bot 的首页：现在要你管的、要不要开巡检、快捷入口、按组列出的能力、每日巡检。第一次打开、对话还空着时显示，
- * 之后从对话顶部的按钮、⌘K 回来。内容由后端给出（`api.botHome`），以后插件也能往里加；
- * 打开首页不花 token，点了一项只是把话填进输入框（或者直接发给 bot）。
+  * Duolo Bot's home: what needs you now, whether to turn on patrols, shortcuts, capabilities by group, daily patrols.
+  * Shown while the chat is still empty; later reached from the button at the top of the chat or ⌘K. The backend supplies
+  * the content (`api.botHome`) so plugins can add to it later; opening it costs no tokens, picking an entry only fills the input (or sends it to the bot).
  */
 export function BotHome({
   bot,
@@ -53,7 +53,7 @@ export function BotHome({
   bot: BotContext;
   onSend(text: string): void;
   onPrefill(text: string): void;
-  /** 对话里已经有内容时，回到对话。 */
+  /** Back to the chat when it already has messages. */
   onClose?: () => void;
   onError(err: unknown): void;
 }) {
@@ -208,7 +208,7 @@ export function BotHome({
   );
 }
 
-/** 对话顶部回到首页的按钮。 */
+/** The button at the top of the chat that goes back to the home. */
 export function BotHomeButton({ compact }: { compact?: boolean }) {
   const t = useT();
   return (

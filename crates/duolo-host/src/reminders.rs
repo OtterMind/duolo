@@ -1,3 +1,5 @@
+//! Derives the task states and pending bot decisions used by plugin reminders and phone notifications.
+
 use crate::view::{Snapshot, TaskView};
 use duolo_core::{wire::TaskState, TaskId};
 use duolo_plugin_api::protocol::{NoticeKind, TaskStateEntry, TaskStates, TaskStatesKind};

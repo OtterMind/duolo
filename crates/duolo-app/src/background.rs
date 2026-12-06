@@ -199,7 +199,7 @@ fn on_menu(app: &AppHandle, id: &str) {
             };
             refresh(app, snapshot.running, snapshot.needs_input);
         }
-        "quit" => crate::quit_from_tray(app),
+        "quit" => crate::request_full_quit(app.clone()),
         _ => {}
     }
 }

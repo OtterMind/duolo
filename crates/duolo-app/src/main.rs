@@ -7,19 +7,13 @@ mod awake;
 mod background;
 mod commands;
 mod fnkey;
-use duolo_host::phone;
-use duolo_host::phone_theme;
+mod host_ui;
 mod platform;
 mod plugin_files;
 mod plugins;
-use duolo_host::quota_events;
 mod setup;
-#[cfg(unix)]
-use duolo_host::shell_env;
-mod host_ui;
 mod updater;
 mod uptime;
-use duolo_host::view;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -30,6 +24,9 @@ use std::time::Duration;
 
 use duolo_core::{Paths, UserError};
 use duolo_engine::Engine;
+#[cfg(unix)]
+use duolo_host::shell_env;
+use duolo_host::{phone, phone_theme, quota_events, view};
 use duolo_voice::Recorder;
 use serde::Serialize;
 #[cfg(target_os = "macos")]
@@ -238,9 +235,11 @@ fn main() {
             }
             let host = app.state::<AppState>().host.clone();
             let ui = Arc::new(host_ui::DesktopUi(app.handle().clone()));
-            let handle = app.handle().clone();
+            let window_ui = Arc::downgrade(&ui);
             host.start_link(platform::device_name(), platform::PLATFORM, move || {
-                let _ = handle.emit("desktop-prompts-changed", ());
+                if let Some(ui) = window_ui.upgrade() {
+                    let _ = ui.0.emit("desktop-prompts-changed", ());
+                }
             });
             duolo_host::plugins::start(&host, ui.clone(), plugins::options());
             if let Err(e) = duolo_host::tools::listen(&host) {
@@ -282,6 +281,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             commands::snapshot,
             commands::quit_options,
+            request_full_quit,
             commands::go_background,
             commands::set_link_paused,
             commands::background_settings,
@@ -582,12 +582,15 @@ pub(crate) fn quit_now(app: &AppHandle) {
     });
 }
 
-/// "Quit Duolo" in the tray: there is no window to ask in, so running agents are confirmed in a system dialog.
-pub(crate) fn quit_from_tray(app: &AppHandle) {
-    let count = app.state::<AppState>().engine().live_agent_count();
-    if count == 0 {
-        return quit_now(app);
+/// Both the window and the tray use this policy for a full quit that has not been confirmed.
+#[tauri::command]
+fn request_full_quit(app: AppHandle) {
+    let state = app.state::<AppState>();
+    let options = commands::current_quit_options(&state);
+    if !options.confirm_full_quit() {
+        return quit_now(&app);
     }
+    let count = options.live;
     let buttons =
         MessageDialogButtons::OkCancelCustom(duolo_core::t("confirm.quitAction"), duolo_core::t("common.cancel"));
     let handle = app.clone();

@@ -143,7 +143,8 @@ impl Link {
         let server = options.server.trim_end_matches('/').to_string();
         // 换了服务器：之前的设备和手机都在旧服务器上。
         if saved.server != server {
-            saved = Saved { server: server.clone(), key: saved.key, ..Saved::default() };
+            saved =
+                Saved { server: server.clone(), key: saved.key, ever_paired: saved.ever_paired, ..Saved::default() };
         }
         let key = KeyPair::from_base64(&saved.key).unwrap_or_else(|_| KeyPair::generate());
         saved.key = key.secret_base64();
@@ -569,6 +570,7 @@ impl Link {
         });
         let (secret, channel, plaintext) = found?;
         shared.saved.pairings.retain(|p| p.secret != secret);
+        let first_phone = !std::mem::replace(&mut shared.saved.ever_paired, true);
         shared.saved.phones.retain(|p| p.id != from);
         shared.saved.phones.push(PhoneRecord {
             id: device.id.clone(),
@@ -583,8 +585,8 @@ impl Link {
         drop(shared);
         if let Err(err) = self.save() {
             eprintln!("link: cannot save the new phone: {err:#}");
-        } else {
-            self.inner.host.phone_paired();
+        } else if first_phone {
+            self.inner.host.first_phone_paired();
         }
         Some(plaintext)
     }

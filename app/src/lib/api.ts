@@ -1039,6 +1039,7 @@ export interface AgentRef {
 export const agentKey = (r: AgentRef) => `${r.task}:${r.agent}`;
 
 export const api = {
+  log: (message: string) => void invoke("log", { message }).catch(() => {}),
   snapshot: () => invoke<Snapshot>("snapshot"),
   quitSeen: () => invoke<void>("quit_seen"),
   startupNotices: () => invoke<unknown[]>("startup_notices"),
@@ -1234,6 +1235,7 @@ export const api = {
   setViewing: (tasks: number[]) => invoke<void>("set_viewing", { tasks }),
   voiceFinish: () => invoke<VoiceResult>("voice_finish"),
   /** Stops every agent and quits; `remember` makes it the answer from now on. */
+  requestFullQuit: () => invoke<void>("request_full_quit"),
   quit: (remember = false) => invoke<void>("quit", { remember }),
   quitOptions: (showDialog = false) => invoke<QuitOptions>("quit_options", { showDialog }),
   /** Keeps running in the background without a window; `remember` makes it the answer from now on. */

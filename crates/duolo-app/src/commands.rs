@@ -1484,6 +1484,19 @@ pub fn quit_seen(state: State<'_, AppState>) {
 /// What quitting should do, and what would stop with it (see `QuitOptionsView`).
 #[tauri::command]
 pub fn quit_options(app: AppHandle, state: State<'_, AppState>, show_dialog: Option<bool>) -> view::QuitOptionsView {
+    let options = current_quit_options(&state);
+    if show_dialog == Some(true)
+        && options.needs_dialog()
+        && app
+            .get_webview_window("main")
+            .is_some_and(|w| !w.is_visible().unwrap_or(true) || w.is_minimized().unwrap_or(false))
+    {
+        crate::show_main_window(&app);
+    }
+    options
+}
+
+pub(crate) fn current_quit_options(state: &AppState) -> view::QuitOptionsView {
     let (paths, live, automations) = {
         let mut engine = state.engine();
         (
@@ -1494,16 +1507,7 @@ pub fn quit_options(app: AppHandle, state: State<'_, AppState>, show_dialog: Opt
     };
     let remembered = Settings::load(&paths.settings_file()).unwrap_or_default().quit_to_background;
     let phones = state.link.get().map_or(0, |(link, _)| link.phones().len());
-    let options = view::QuitOptionsView { remembered, live, phones, automations };
-    if show_dialog == Some(true)
-        && options.needs_dialog()
-        && app
-            .get_webview_window("main")
-            .is_some_and(|w| !w.is_visible().unwrap_or(true) || w.is_minimized().unwrap_or(false))
-    {
-        crate::show_main_window(&app);
-    }
-    options
+    view::QuitOptionsView { remembered, live, phones, automations }
 }
 
 /// Keeps Duolo running in the background instead of quitting; `remember` makes it the answer from now on.
@@ -1555,7 +1559,10 @@ pub fn set_launch_at_login(app: AppHandle, on: bool) -> Res<()> {
 #[tauri::command]
 pub fn set_login_asked(app: AppHandle) -> Res<()> {
     let path = app.state::<AppState>().engine().paths().settings_file();
-    Ok(Settings::update(&path, |s| s.login_asked = Some(true))?)
+    Ok(Settings::update(&path, |s| {
+        s.login_asked = Some(true);
+        s.login_offer_pending = false;
+    })?)
 }
 
 #[tauri::command]
@@ -1701,7 +1708,7 @@ pub fn set_viewing(state: State<'_, AppState>, tasks: Vec<u64>) {
 /// The same queue serves explicit enable requests and installations completing with the window closed.
 #[tauri::command]
 pub fn request_plugin_consent(app: AppHandle, id: String, fingerprint: Option<String>) {
-    app.state::<AppState>().confirmations.request(id, fingerprint);
+    app.state::<AppState>().confirmations.request_front(id, fingerprint);
     let _ = app.emit("desktop-prompts-changed", ());
 }
 
@@ -1734,7 +1741,7 @@ pub async fn next_desktop_prompt(app: AppHandle) -> Res<Option<view::DesktopProm
         }
         if state.link.get().is_some_and(|(link, _)| link.has_phones()) {
             let path = state.engine().paths().settings_file();
-            if !Settings::load(&path)?.login_asked.unwrap_or(false) && !crate::platform::launch_at_login(&app_id) {
+            if Settings::load(&path)?.login_offer_pending && !crate::platform::launch_at_login(&app_id) {
                 return Ok(Some(view::DesktopPrompt::Login));
             }
         }

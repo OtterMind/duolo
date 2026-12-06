@@ -29,12 +29,37 @@ fn the_phone_reads_the_desktops_engine_without_a_window() {
 fn quitting_protects_sessions_phones_and_automations_and_respects_remembered_choices() {
     let mut options = QuitOptionsView { live: 0, phones: 0, automations: 0, remembered: None };
     assert!(!options.needs_dialog());
+    assert!(!options.confirm_full_quit());
     for (live, phones, automations) in [(1, 0, 0), (0, 1, 0), (0, 0, 1)] {
         options = QuitOptionsView { live, phones, automations, remembered: None };
         assert!(options.needs_dialog());
+        assert_eq!(options.confirm_full_quit(), live > 0);
         options.remembered = Some(true);
         assert!(!options.needs_dialog());
+        assert_eq!(options.confirm_full_quit(), live > 0);
         options.remembered = Some(false);
         assert!(!options.needs_dialog());
+        assert!(!options.confirm_full_quit());
     }
+}
+
+#[test]
+fn only_a_new_first_pairing_schedules_the_login_offer_across_restarts() {
+    let temp = tempfile::tempdir().unwrap();
+    let paths = Paths::at(temp.path());
+    std::fs::write(paths.config_file(), "server = \"\"\n").unwrap();
+    let settings = paths.settings_file();
+    let runtime = Runtime::new(Engine::open(paths).unwrap(), &Settings::default());
+    runtime.start_link("test computer".into(), "test", || {});
+    let (_, phone) = runtime.link.get().unwrap();
+    assert!(!Settings::load(&settings).unwrap().login_offer_pending);
+    phone.first_phone_paired();
+    assert!(Settings::load(&settings).unwrap().login_offer_pending);
+    Settings::update(&settings, |s| {
+        s.login_asked = Some(true);
+        s.login_offer_pending = false;
+    })
+    .unwrap();
+    phone.first_phone_paired();
+    assert!(!Settings::load(&settings).unwrap().login_offer_pending);
 }

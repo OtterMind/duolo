@@ -130,6 +130,9 @@ pub struct Settings {
     /// Whether we already asked about starting in the background at login (asked once, after the first phone pairs).
     #[serde(default)]
     pub login_asked: Option<bool>,
+    /// Set by a successful first pairing, so an offer can wait for the window across restarts.
+    #[serde(default)]
+    pub login_offer_pending: bool,
     /// Keep the computer from idle sleep while an agent is working; on when unset.
     #[serde(default)]
     pub keep_awake: Option<bool>,
@@ -220,6 +223,7 @@ impl Default for Settings {
             plugin_catalogs: None,
             quit_to_background: None,
             login_asked: None,
+            login_offer_pending: false,
             keep_awake: None,
         }
     }

@@ -5,11 +5,11 @@
 
 use duolo_plugin_host::registry::NativeAccounts;
 use std::collections::HashSet;
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, RwLock, Weak};
 
 use duolo_core::wire::Overview;
-use duolo_core::ProjectId;
 use duolo_core::{Command, CommandResult, TaskEvent, TaskId};
+use duolo_core::{ProjectId, UserError};
 use duolo_plugin_api::protocol::{
     ActionStateParams, GrantInheritParams, GrantSetParams, ProjectGrants, TaskGrants, TaskNoticeParams,
 };
@@ -35,8 +35,8 @@ pub fn start(state: &Arc<Runtime>, ui: Arc<dyn Ui>, options: HostOptions) {
     let active =
         registry.state().plugins.iter().filter(|(_, p)| p.enabled == Some(true)).map(|(id, _)| id.clone()).collect();
     let desk = Arc::new(AppDesk {
-        state: state.clone(),
-        ui,
+        state: Arc::downgrade(state),
+        ui: Arc::downgrade(&ui),
         accounts: accounts.clone(),
         bundled: bundled.clone(),
         tools: tools.clone(),
@@ -94,8 +94,8 @@ impl duolo_engine::hooks::PromptHooks for PluginHooks {
 }
 
 struct AppDesk {
-    state: Arc<Runtime>,
-    ui: Arc<dyn Ui>,
+    state: Weak<Runtime>,
+    ui: Weak<dyn Ui>,
     accounts: Arc<RwLock<NativeAccounts>>,
     bundled: Arc<RwLock<HashSet<String>>>,
     /// Plugins offering tools to agents, as of the last reload.
@@ -106,8 +106,18 @@ struct AppDesk {
 }
 
 impl AppDesk {
+    fn runtime(&self) -> Result<Arc<Runtime>, UserError> {
+        self.state.upgrade().ok_or(UserError::Cancelled)
+    }
+
+    fn emit(&self, event: UiEvent) {
+        if let Some(ui) = self.ui.upgrade() {
+            ui.plugin_event(event);
+        }
+    }
+
     fn refresh_native_plugins(&self) {
-        let state = &self.state;
+        let Some(state) = self.state.upgrade() else { return };
         let Some(host) = state.plugins.get() else { return };
         // Serialize notifications, without blocking engine readers while the host reloads its files.
         let mut active = self.refresh.lock().unwrap_or_else(|p| p.into_inner());
@@ -134,7 +144,7 @@ impl AppDesk {
             let meter = next.usage_meter;
             *active = next;
             drop(active);
-            self.ui.plugin_event(UiEvent::AccountsChanged(meter));
+            self.emit(UiEvent::AccountsChanged(meter));
         }
     }
 }
@@ -159,7 +169,7 @@ pub enum UiEvent {
 
 impl Desk for AppDesk {
     fn overview(&self) -> Overview {
-        let state = &self.state;
+        let Some(state) = self.state.upgrade() else { return Overview::default() };
         match state.link.get() {
             Some((_, host)) => duolo_link::Host::overview(host.as_ref()),
             None => Overview::default(),
@@ -167,42 +177,55 @@ impl Desk for AppDesk {
     }
 
     fn events_since(&self, task: TaskId, after: u64) -> Vec<TaskEvent> {
-        self.state.engine().events_since(task, after).unwrap_or_default()
+        self.state.upgrade().and_then(|state| state.engine().events_since(task, after).ok()).unwrap_or_default()
     }
 
     fn execute(&self, id: &str, command: Command) -> CommandResult {
-        duolo_engine::ops::execute_from(&self.state.engine, Some(id), command)
+        match self.runtime() {
+            Ok(state) => duolo_engine::ops::execute_from(&state.engine, Some(id), command),
+            Err(err) => CommandResult { error: Some(err.code().into()), ..Default::default() },
+        }
     }
 
     fn open_terminal(&self, plugin: &str, task: TaskId) -> Result<u32, String> {
-        let state = &self.state;
+        let state = self.runtime().map_err(|e| e.localized())?;
         // In the task's terminal panel, where the user watches what the plugin's commands do.
         let key =
             state.engine().open_owned_shell(task, Some(plugin)).map_err(|err| duolo_core::error::describe(&err))?;
-        self.ui.plugin_event(UiEvent::TerminalOpened(task, key.agent));
+        self.emit(UiEvent::TerminalOpened(task, key.agent));
         Ok(key.agent)
     }
 
     fn write_terminal(&self, plugin: &str, task: TaskId, terminal: u32, text: &str) -> Result<(), String> {
         let key = duolo_core::AgentKey { task, agent: terminal };
-        self.state.engine().write_owned_shell(plugin, key, text).map_err(|err| duolo_core::error::describe(&err))
+        self.runtime()
+            .map_err(|e| e.localized())?
+            .engine()
+            .write_owned_shell(plugin, key, text)
+            .map_err(|err| duolo_core::error::describe(&err))
     }
 
     fn notify(&self, title: &str, body: &str, task: Option<TaskId>) {
-        self.ui.notify(title, body, task);
+        if let Some(ui) = self.ui.upgrade() {
+            ui.notify(title, body, task);
+        }
     }
 
     fn task_notice(&self, _plugin: &str, notice: TaskNoticeParams) {
         let notice = crate::reminders::Notice { task: notice.task.0, state: notice.state, kind: notice.kind };
-        self.state.pending.lock().unwrap_or_else(|p| p.into_inner()).push(notice);
+        if let Some(state) = self.state.upgrade() {
+            state.pending.lock().unwrap_or_else(|p| p.into_inner()).push(notice);
+        }
     }
 
     fn badge(&self, plugin: &str, count: Option<u32>) {
-        self.ui.badge(plugin, count);
+        if let Some(ui) = self.ui.upgrade() {
+            ui.badge(plugin, count);
+        }
     }
 
     fn plugin_grants(&self, plugin: &str, project: &str) -> anyhow::Result<ProjectGrants> {
-        let grants = self.state.engine().plugin_grants(plugin, &ProjectId(project.into()))?;
+        let grants = self.runtime()?.engine().plugin_grants(plugin, &ProjectId(project.into()))?;
         Ok(ProjectGrants {
             defaults: grants.defaults,
             tasks: grants.tasks.into_iter().map(|(task, grants)| TaskGrants { task, grants }).collect(),
@@ -211,23 +234,22 @@ impl Desk for AppDesk {
 
     fn set_plugin_grant(&self, plugin: &str, grant: GrantSetParams) -> anyhow::Result<()> {
         let project = ProjectId(grant.project);
-        let state = &self.state;
-        let result = state.engine().set_plugin_grant(plugin, &project, grant.task, &grant.resource, grant.level);
-        result
+        self.runtime()?.engine().set_plugin_grant(plugin, &project, grant.task, &grant.resource, grant.level)
     }
 
     fn inherit_plugin_grant(&self, plugin: &str, grant: GrantInheritParams) -> anyhow::Result<()> {
-        self.state.engine().inherit_plugin_grant(plugin, grant.task, &grant.resource)
+        self.runtime()?.engine().inherit_plugin_grant(plugin, grant.task, &grant.resource)
     }
 
     fn legacy_state(&self) -> serde_json::Value {
-        let file = self.state.engine().paths().state_file();
+        let Some(state) = self.state.upgrade() else { return serde_json::Value::Null };
+        let file = state.engine().paths().state_file();
         duolo_core::store::load_json(&file).unwrap_or_default()
     }
 
     fn task_call(&self, method: &str, params: serde_json::Value) -> anyhow::Result<serde_json::Value> {
         use duolo_plugin_api::protocol::{self as p, method as m};
-        let state = &self.state;
+        let state = self.runtime()?;
         let engine = &state.engine;
         fn parse<T: serde::de::DeserializeOwned>(params: serde_json::Value) -> anyhow::Result<T> {
             Ok(serde_json::from_value(params)?)
@@ -303,13 +325,14 @@ impl Desk for AppDesk {
     }
 
     fn usage_accounts(&self) -> Vec<duolo_plugin_api::protocol::UsageAccount> {
-        crate::quota_events::usage_accounts(&self.state)
+        self.state.upgrade().map(|state| crate::quota_events::usage_accounts(&state)).unwrap_or_default()
     }
 
     fn ask_agent(&self, prompt: &str) -> Result<String, String> {
         use duolo_core::process::{output_within, Prompted};
         // Taken out under the lock, run without it: an answer takes seconds.
-        let agent = self.state.engine().quick_agent().ok_or("no agent for small jobs")?;
+        let agent =
+            self.runtime().map_err(|e| e.localized())?.engine().quick_agent().ok_or("no agent for small jobs")?;
         let asked = Prompted::new(&agent, Some(prompt)).ok_or("the agent takes no prompt")?;
         let (status, out) = output_within(asked, ASK_TIMEOUT).map_err(|e| e.to_string())?;
         if status.success() {
@@ -320,22 +343,48 @@ impl Desk for AppDesk {
     }
 
     fn action_state(&self, plugin: &str, state: ActionStateParams) {
-        self.ui.plugin_event(UiEvent::ActionState(ActionState { plugin: plugin.into(), state }));
+        self.emit(UiEvent::ActionState(ActionState { plugin: plugin.into(), state }));
     }
 
     fn usage_changed(&self) {
-        self.ui.plugin_event(UiEvent::UsageChanged);
+        self.emit(UiEvent::UsageChanged);
     }
 
     fn plugins_changed(&self) {
         self.refresh_native_plugins();
-        self.ui.plugin_event(UiEvent::PluginsChanged);
+        self.emit(UiEvent::PluginsChanged);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_plugin_desk_does_not_keep_its_runtime_or_ui_alive() {
+        struct TestUi {
+            _owner: Arc<Runtime>,
+        }
+        impl Ui for TestUi {
+            fn snapshot(&self, _: &crate::view::Snapshot) {}
+            fn events(&self, _: &[TaskEvent]) {}
+            fn background_status(&self, _: &crate::view::Snapshot, _: &[crate::reminders::Notice]) {}
+            fn notify(&self, _: &str, _: &str, _: Option<TaskId>) {}
+            fn badge(&self, _: &str, _: Option<u32>) {}
+            fn plugin_event(&self, _: UiEvent) {}
+        }
+        let temp = tempfile::tempdir().unwrap();
+        let engine = duolo_engine::Engine::open(duolo_core::Paths::at(temp.path())).unwrap();
+        let state = Arc::new(Runtime::new(engine, &Default::default()));
+        let owner = Arc::downgrade(&state);
+        let ui = Arc::new(TestUi { _owner: state.clone() });
+        start(&state, ui.clone(), HostOptions::default());
+        let host = state.plugins.get().unwrap().clone();
+        drop(ui);
+        drop(state);
+        assert!(owner.upgrade().is_none());
+        host.shutdown();
+    }
 
     /// The built-ins that are on are known before the host starts, and a built-in the user turned off is not
     /// among them.

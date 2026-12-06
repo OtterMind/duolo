@@ -5,14 +5,19 @@ import { api, type DesktopPrompt } from "../lib/api";
 import { Confirm } from "./Confirm";
 import { PluginConsent } from "./PluginConsent";
 
+function logPromptError(err: unknown) {
+  const detail = err instanceof Error ? err.message : JSON.stringify(err);
+  api.log(`desktop prompts: ${detail}`);
+}
+
 /** Stays mounted when Settings closes. Subscribe before peeking so a pairing or installation
  * that completes during startup, while hidden, or between two dialogs is picked up. */
-export function DesktopPrompts({ onError }: { onError(err: unknown): void }) {
+export function DesktopPrompts({ blocked, onError }: { blocked: boolean; onError(err: unknown): void }) {
   const t = useT();
   const [prompt, setPrompt] = useState<DesktopPrompt | null>(null);
   const loginShown = useRef(false);
   useEffect(() => {
-    if (prompt) return;
+    if (blocked || prompt) return;
     let active = true;
     let latest = 0;
     const refresh = async () => {
@@ -21,27 +26,29 @@ export function DesktopPrompts({ onError }: { onError(err: unknown): void }) {
         const next = await api.nextDesktopPrompt();
         if (active && latest === request && !(next?.kind === "login" && loginShown.current)) setPrompt(next);
       } catch (err) {
-        if (active) onError(err);
+        if (active) logPromptError(err);
       }
     };
-    const listeners = Promise.all(["desktop-prompts-changed", "plugins-changed", "window-shown"].map((event) => listen(event, refresh)));
-    void listeners.then(() => { if (active) void refresh(); }, onError);
+    const listeners = Promise.all(["desktop-prompts-changed", "plugins-changed", "window-shown"].map(
+      (event) => listen(event, refresh).catch(logPromptError),
+    ));
+    void listeners.then(() => { if (active) void refresh(); });
     window.addEventListener("focus", refresh);
     return () => {
       active = false;
       window.removeEventListener("focus", refresh);
-      void listeners.then((off) => off.forEach((stop) => stop()), onError);
+      void listeners.then((off) => off.forEach((stop) => stop?.()));
     };
-  }, [prompt, onError]);
+  }, [blocked, prompt]);
 
   useEffect(() => {
-    if (prompt?.kind === "login" && !loginShown.current) {
+    if (!blocked && prompt?.kind === "login" && !loginShown.current) {
       loginShown.current = true;
-      void api.setLoginAsked().catch(onError);
+      void api.setLoginAsked().catch(logPromptError);
     }
-  }, [prompt, onError]);
+  }, [blocked, prompt]);
 
-  if (!prompt) return null;
+  if (blocked || !prompt) return null;
   if (prompt.kind === "plugin") {
     const done = () => {
       void api.finishPluginConsent(prompt.plugin.id, prompt.plugin.fingerprint).then(() => setPrompt(null), onError);

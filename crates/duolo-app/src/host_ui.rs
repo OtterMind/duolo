@@ -1,4 +1,6 @@
-//! Maps host notifications onto the desktop window, tray and native notification APIs.
+//! Desktop implementation of the host UI callbacks. Snapshots drive Tauri events, tray status and idle-sleep
+//! inhibition. Plugin callbacks feed native notifications, badges and the corresponding WebView events.
+
 use duolo_core::{TaskEvent, TaskId};
 use duolo_host::{plugins::UiEvent, reminders::Notice, view::Snapshot, Ui};
 use std::sync::atomic::Ordering;

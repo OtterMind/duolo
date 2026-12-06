@@ -404,8 +404,12 @@ fn voice_overview(engine: &Engine) -> VoiceOverview {
 }
 
 impl duolo_link::Host for AppHost {
-    fn phone_paired(&self) {
-        (self.paired)();
+    fn first_phone_paired(&self) {
+        let path = self.state.engine().paths().settings_file();
+        match duolo_core::Settings::update(&path, |s| s.login_offer_pending = !s.login_asked.unwrap_or(false)) {
+            Ok(()) => (self.paired)(),
+            Err(err) => eprintln!("cannot save first pairing for login offer: {err:#}"),
+        }
     }
 
     fn overview(&self) -> Overview {

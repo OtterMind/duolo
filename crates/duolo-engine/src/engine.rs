@@ -1460,7 +1460,7 @@ impl Engine {
     pub fn live_agent_count(&mut self) -> usize {
         self.sessions.values_mut().map(|s| usize::from(s.poll_exit().is_none())).sum::<usize>()
             + self.chats.values_mut().map(|c| usize::from(c.poll_exit().is_none())).sum::<usize>()
-            + self.reviews.len()
+            + self.reviews.values().filter(|job| job.is_running()).count()
     }
 
     pub fn has_live_sessions(&mut self) -> bool {
@@ -2070,6 +2070,37 @@ pub(crate) mod tests {
         assert_eq!(open(&format!("namer = []\n{fake}")), None, "写成空的就是不用");
         let none = fake.replace("\"git\"", "\"duolo-no-such-command\"");
         assert_eq!(open(&none), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn quit_counts_only_the_running_reviewer_without_collecting_its_result() {
+        let (dir, mut engine, project) = engine_with_repo();
+        let id = engine.create_task(&project, "Review changes").unwrap();
+        drop(engine);
+        let home = dir.path().join("home");
+        let release = dir.path().join("finish-review");
+        let script = r#"while [ ! -f "$0" ]; do sleep 0.05; done; echo 'No issues found'"#;
+        let command = serde_json::to_string(&["sh", "-c", script, release.to_str().unwrap()]).unwrap();
+        std::fs::write(home.join("config.toml"), format!("review_command = {command}")).unwrap();
+        let mut engine = Engine::open(Paths::at(&home)).unwrap();
+        engine.start_review(id).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while engine.live_agent_count() == 0 {
+            assert!(Instant::now() < deadline, "reviewer did not start");
+            thread::sleep(Duration::from_millis(10));
+        }
+        std::fs::write(release, "").unwrap();
+        while engine.live_agent_count() != 0 {
+            assert!(Instant::now() < deadline, "exited reviewer still counted");
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(engine.review_started_at(id).is_some(), "the job has not been collected");
+        while engine.poll_reviews().is_empty() {
+            assert!(Instant::now() < deadline, "review result missing");
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(engine.state().task(id).unwrap().review.as_ref().unwrap().ok);
     }
 
     #[test]

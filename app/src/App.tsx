@@ -666,7 +666,7 @@ export function App() {
         const live = options.live;
         if (options.remembered === true) return void api.goBackground().catch(fail);
         if (options.remembered === false || (live === 0 && options.phones === 0 && options.automations === 0)) {
-          return void api.quit().catch(fail);
+          return void api.requestFullQuit().catch(fail);
         }
         setQuitAsk(live);
       },
@@ -1079,7 +1079,7 @@ export function App() {
         />
       )}
       {confirm && <Confirm spec={confirm} onDone={() => setConfirm(null)} onError={fail} />}
-      <DesktopPrompts onError={fail} />
+      <DesktopPrompts blocked={confirm !== null || quitAsk !== null} onError={fail} />
       {quitAsk !== null && (
         <QuitDialog
           live={quitAsk}

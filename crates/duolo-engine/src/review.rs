@@ -92,6 +92,12 @@ impl ReviewJob {
         Ok(job)
     }
 
+    /// Inspect the reviewer process without consuming the outcome that poll_reviews will save.
+    pub(crate) fn is_running(&self) -> bool {
+        let mut slot = self.running.lock().unwrap_or_else(|p| p.into_inner());
+        slot.as_mut().is_some_and(|running| matches!(running.child.try_wait(), Ok(None)))
+    }
+
     pub(crate) fn started_at(&self) -> u64 {
         self.started_at
     }
@@ -143,6 +149,7 @@ fn run(review: Prompted, running: &Mutex<Option<Running>>, cancelled: &AtomicBoo
     }
     let (mut child, tree) = review.spawn().map_err(|err| failure_text(&err.to_string()))?;
     let (Some(mut stdout), Some(mut stderr)) = (child.stdout.take(), child.stderr.take()) else {
+        drop(slot);
         stop(Some(Running { child, tree }));
         return Err(t("review.didNotFinish"));
     };
@@ -166,14 +173,18 @@ fn run(review: Prompted, running: &Mutex<Option<Running>>, cancelled: &AtomicBoo
         let Some(current) = slot.as_mut() else { break None };
         match current.child.try_wait() {
             Ok(Some(status)) => {
-                // 它留下的后台进程可能还占着输出管道，不结束就一直读不完。
-                if let Some(done) = slot.take() {
+                // Release the slot before waiting on descendants that may still own output pipes.
+                let done = slot.take();
+                drop(slot);
+                if let Some(done) = done {
                     done.tree.kill(None, KILL_WAIT);
                 }
                 break Some(status);
             }
             Ok(None) if started.elapsed() > TIMEOUT => {
-                stop(slot.take());
+                let timed_out = slot.take();
+                drop(slot);
+                stop(timed_out);
                 break None;
             }
             Ok(None) => {}

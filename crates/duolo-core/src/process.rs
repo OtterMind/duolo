@@ -79,6 +79,9 @@ pub struct OneShot {
     pub argv: Vec<String>,
     /// 放在提示词前面的参数（一般是 `--`），见 [`prompt_args`]。
     pub separator: Option<String>,
+    /// Gives the prompt as one argument, joined to this flag (`--prompt=`), in place of `separator`: for commands
+    /// whose prompt option would take a prompt starting with `-` for another option.
+    pub prompt_flag: Option<String>,
     /// 提示词改从标准输入给时追加的参数。
     pub stdin_args: Vec<String>,
     /// 不传给它的环境变量。
@@ -226,9 +229,14 @@ impl Prompted {
                 cmd.args(&one.stdin_args);
                 stdin = Some(prompt.to_string());
             }
-            Some(prompt) => {
-                cmd.args(prompt_args(one.separator.as_deref(), prompt));
-            }
+            Some(prompt) => match &one.prompt_flag {
+                Some(flag) => {
+                    cmd.arg(format!("{flag}{prompt}"));
+                }
+                None => {
+                    cmd.args(prompt_args(one.separator.as_deref(), prompt));
+                }
+            },
             None => {}
         }
         cmd.stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() });
@@ -528,6 +536,9 @@ mod tests {
         one.stdin_args = vec!["-".into()];
         assert_eq!(run(&one, false), "[--]\n[- two words]\n");
         assert_eq!(run(&one, true), "[-]\n- two words", "从标准输入给的时候不用分隔");
+        one.prompt_flag = Some("--prompt=".into());
+        assert_eq!(run(&one, false), "[--prompt=- two words]\n", "one argument, in place of the separator");
+        assert_eq!(run(&one, true), "[-]\n- two words");
     }
 
     #[test]

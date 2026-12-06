@@ -500,6 +500,7 @@ impl Plugin {
         OneShot {
             argv,
             separator: spec.separator.clone(),
+            prompt_flag: spec.prompt_flag.clone(),
             stdin_args: spec.stdin_args.clone(),
             env_remove: Vec::new(),
             env: spec.env.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),

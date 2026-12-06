@@ -1,8 +1,8 @@
 # GitHub Copilot CLI (`copilot`). Fields are described in docs/agents.md; how it keeps working across upgrades in
 # docs/agent-compat.md. Checked against 1.0.121 (`copilot --help`, real launches, a resumed session and an ACP turn).
 #
-# No background review or quick jobs yet: every run spends the account's premium requests, and running it in the
-# background on the user's behalf needs its own setting first.
+# Background reviews run only when the user picks it as the reviewer. No quick jobs (branch names, tidying up
+# dictation): each run spends the account's premium requests, which is too much for that.
 schema = 1
 id = "copilot"
 name = "GitHub Copilot"
@@ -35,6 +35,17 @@ review_args = ["--plan"]
 full = ["--allow-all"]
 flags = ["--yolo", "--allow-all", "--allow-all-tools", "--allow-all-paths", "--allow-all-urls", "--autopilot"]
 
+# Background review: only the tools to look at files (`--available-tools` hides every other one, MCP tools included),
+# no built-in GitHub MCP servers, no question form, no instructions from the repository. Checked on 1.0.121: it reads
+# the change and cannot write a file. The prompt is one `--prompt=` argument (after a bare `-p`, a prompt starting
+# with `-` is taken for an option); through a Windows .cmd it goes to standard input, read as the prompt.
+[review]
+args = [
+  "--no-auto-update", "--available-tools", "view,grep,glob", "--no-ask-user", "--disable-builtin-mcps",
+  "--no-custom-instructions", "-s",
+]
+prompt_flag = "--prompt="
+
 # "Do you trust the files in this folder?": kept as `trustedFolders` in config.json, which starts with `//` comments
 # that are written back unchanged. One entry per task folder, removed when the task is closed.
 [trust]
@@ -53,6 +64,12 @@ choosing = ["enter to select"]
 
 [keys]
 interrupt = "\u001B"
+
+# Its events log (see crates/duolo-agent/src/transcript/copilot.rs), shared by the terminal and chat mode.
+[transcript]
+format = "copilot"
+home = ".copilot"
+home_env = "COPILOT_HOME"
 
 # Chat mode: `copilot --acp`, the same sessions as the terminal.
 [chat]

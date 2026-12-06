@@ -246,6 +246,8 @@ pub struct HeadlessSpec {
     pub args: Vec<String>,
     /// 放在提示词前面的参数，同 [`StartSpec::separator`]。
     pub separator: Option<String>,
+    /// The prompt as one argument joined to this flag, like [`StartSpec::prompt_flag`]; replaces `separator`.
+    pub prompt_flag: Option<String>,
     /// 提示词改从标准输入给时追加的参数（Windows 的批处理文件带不了换行）。
     pub stdin_args: Vec<String>,
     /// 只留下允许的功能，其余开着的都关掉。程序以后新加的功能也就默认关着。

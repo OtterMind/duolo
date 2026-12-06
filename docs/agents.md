@@ -85,6 +85,7 @@ full = { TOY_MODE = "auto" }
                            # 改动由 Duolo 写进副本里的 DUOLO_REVIEW.md，审阅者不用自己运行 git
 args = ["-p"]
 separator = "--"
+# prompt_flag = "--prompt="  # 或者：提示词和这个参数拼成一个（`-p` 后面以 - 开头的提示词会被当成选项时用），不用 separator
 stdin_args = []            # 提示词改从标准输入给时追加（Windows 的 .cmd 带不了换行）
 env = { TOY_CONFIG = "{}" }      # 运行时设置的环境变量（例如临时定义一个只读的 agent）
 

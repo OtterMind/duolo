@@ -5,6 +5,7 @@
 
 mod claude;
 mod codex;
+mod copilot;
 mod dsh;
 mod grok;
 mod listing;
@@ -78,6 +79,7 @@ pub(crate) fn format(name: &str) -> Option<&'static dyn Format> {
         "codex" => Some(&codex::Codex),
         "pi" => Some(&pi::Pi),
         "grok" => Some(&grok::Grok),
+        "copilot" => Some(&copilot::Copilot),
         "dsh" => Some(&dsh::Dsh),
         "qwen" => Some(&qwen::Qwen),
         _ => None,

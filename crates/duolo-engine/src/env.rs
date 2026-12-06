@@ -186,6 +186,8 @@ mod tests {
         assert_eq!(version_in("codex-cli 0.169.1\n").as_deref(), Some("0.169.1"));
         assert_eq!(version_in("2.1.311 (Claude Code)").as_deref(), Some("2.1.311"));
         assert_eq!(version_in("git version 2.50.1 (Apple Git-155)").as_deref(), Some("2.50.1"));
+        assert_eq!(version_in("Hermes Agent v0.23.6 (2026.9.24) · stable").as_deref(), Some("0.23.6"));
+        assert_eq!(version_in("@deepseek-harness-tui/dsh-tui 0.20.2 (launcher)").as_deref(), Some("0.20.2"));
         assert_eq!(version_in("no digits"), None);
     }
 
@@ -216,31 +218,23 @@ mod tests {
 
     #[test]
     fn every_agent_is_checked() {
-        let config: Config = toml::from_str(
-            "writer = \"gone\"\nreviewer = \"codex\"\n[agents.claude]\ncommand = \"duolo-no-such-command\"\n\
-             [agents.codex]\ncommand = \"git\"\n[agents.opencode]\ncommand = \"duolo-no-such-command\"\n\
-             [agents.pi]\ncommand = \"duolo-no-such-command\"\n[agents.grok]\ncommand = \"duolo-no-such-command\"\n\
-             [agents.antigravity]\ncommand = \"duolo-no-such-command\"\n",
-        )
-        .unwrap();
         let dir = tempfile::tempdir().unwrap();
+        let (builtin, _) = Registry::load(&Config::default(), dir.path());
+        let ids: Vec<String> = builtin.iter().map(|p| p.id().to_string()).collect();
+        let mut text = "writer = \"gone\"\nreviewer = \"codex\"\n".to_string();
+        for id in &ids {
+            let command = if id == "codex" { "git" } else { "duolo-no-such-command" };
+            text.push_str(&format!("[agents.{id}]\ncommand = \"{command}\"\n"));
+        }
+        let config: Config = toml::from_str(&text).unwrap();
         let (agents, _) = Registry::load(&config, dir.path());
         let checks = check_environment(&config, &agents);
         let found: Vec<_> = checks.iter().map(|c| (c.agent.as_str(), c.ok)).collect();
-        assert_eq!(
-            found,
-            [
-                ("", true),
-                ("gone", false),
-                ("codex", true),
-                ("claude", false),
-                ("opencode", false),
-                ("pi", false),
-                ("grok", false),
-                ("antigravity", false),
-                // 语音：默认连 Duolo 服务器，算配好了。
-                ("", true)
-            ]
-        );
+        // Git first, the unknown writer, the reviewer, then every other agent; voice last (it uses Duolo's
+        // server by default, so it counts as set up).
+        let mut expected = vec![("", true), ("gone", false), ("codex", true)];
+        expected.extend(ids.iter().filter(|id| *id != "codex").map(|id| (id.as_str(), false)));
+        expected.push(("", true));
+        assert_eq!(found, expected);
     }
 }

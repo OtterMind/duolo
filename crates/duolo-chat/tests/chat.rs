@@ -193,14 +193,23 @@ fn grok_turn_with_permission() {
     assert!(updates.contains(&Update::Entry(Entry::Tool { tool: "Bash".into(), target: "ls".into() })), "{updates:#?}");
 }
 
-/// Agents that pick a session up without replaying it (`session/resume`, DeepSeek Harness 0.2.2's handshake).
+/// DeepSeek Harness 0.2.2: a turn with tools, then the same session picked up again with `session/resume`
+/// (no history replay, no first prompt).
 #[test]
-fn earlier_session_is_resumed_without_history() {
-    let id = "d784b48a-df50-4403-bd93-14fca09aa4a4";
+fn dsh_turn_and_resumed_session() {
+    let id = "949a4ba5-5aaf-4c3e-93e0-babeb582ef62";
+    let mut c = chat("dsh-0.2.2-rc.5.txt", Spec { prompt: Some("Create a file".into()), ..Spec::default() });
+    let updates = until(&mut c, "the turn", |c, u| {
+        c.status() == Status::Idle && u.iter().any(|u| matches!(u, Update::Entry(Entry::Agent(_))))
+    });
+    assert_eq!(updates[0], Update::Session(id.into()));
+    assert!(updates.iter().any(|u| matches!(u, Update::Entry(Entry::Tool { .. }))), "{updates:#?}");
+    c.stop();
+
     let mut c =
         chat("resume-only.txt", Spec { session: Some(id.into()), prompt: Some("unused".into()), ..Spec::default() });
     let updates = until(&mut c, "the session", |c, u| c.status() == Status::Idle && !u.is_empty());
-    assert_eq!(updates, [Update::Session(id.into())], "no history, and no first prompt for a resumed session");
+    assert_eq!(updates, [Update::Session(id.into())]);
 }
 
 #[test]
@@ -310,6 +319,12 @@ fn real_grok() {
 #[ignore = "needs a logged-in agy"]
 fn real_antigravity() {
     real_agent("antigravity");
+}
+
+#[test]
+#[ignore = "needs dsh with a DeepSeek API key"]
+fn real_dsh() {
+    real_agent("dsh");
 }
 
 /// 都不问：真的 Agent 建文件、运行命令，一次也不问。

@@ -313,7 +313,8 @@ impl Plugin {
 
     /// 读得到它的对话记录（会话记录文件）。
     pub fn reads_conversation(&self) -> bool {
-        self.manifest.transcript.is_some()
+        let format = self.manifest.transcript.as_ref().and_then(|t| transcript::format(&t.format));
+        format.is_some_and(|f| f.has_entries())
     }
 
     /// 能恢复上一次会话：知道会话编号时按编号，否则看有没有"恢复这个目录里最近一次"的参数。

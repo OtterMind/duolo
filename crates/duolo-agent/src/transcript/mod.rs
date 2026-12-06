@@ -63,6 +63,11 @@ pub(crate) trait Format: std::fmt::Debug + Send + Sync {
     fn dated(&self) -> bool {
         true
     }
+
+    /// Reads the conversation, not just the session id (DeepSeek Harness's compressed log is not read yet).
+    fn has_entries(&self) -> bool {
+        true
+    }
 }
 
 /// 按名字找格式。

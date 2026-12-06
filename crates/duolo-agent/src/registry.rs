@@ -20,7 +20,7 @@ macro_rules! builtin {
         )),*];
     };
 }
-builtin!("claude", "codex", "opencode", "pi", "grok", "antigravity");
+builtin!("claude", "codex", "opencode", "pi", "grok", "antigravity", "dsh");
 
 /// 复制很便宜，可以带到别的线程用。
 #[derive(Debug, Clone, Default)]
@@ -191,8 +191,10 @@ mod tests {
         registry.iter().map(Plugin::id).collect()
     }
 
-    /// 内置插件，按登记的顺序。
-    const BUILTIN: [&str; 6] = ["claude", "codex", "opencode", "pi", "grok", "antigravity"];
+    /// Built-in plugins in the order they are registered.
+    fn builtin() -> Vec<&'static str> {
+        super::BUILTIN.iter().map(|b| b.0).collect()
+    }
 
     const AIDER: &str = "schema = 1\nid = \"aider\"\nname = \"Aider\"\ncommand = \"aider\"\n";
 
@@ -232,7 +234,8 @@ mod tests {
     fn builtin_plugins_come_first() {
         let dir = tempfile::tempdir().unwrap();
         let (registry, problems) = Registry::load(&Config::default(), &dir.path().join("none"));
-        assert_eq!(ids(&registry), BUILTIN);
+        assert_eq!(ids(&registry)[..2], ["claude", "codex"], "the fast ones first");
+        assert_eq!(ids(&registry), builtin());
         assert!(problems.is_empty());
     }
 
@@ -257,11 +260,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         install(dir.path(), "aider", AIDER);
         std::fs::create_dir(dir.path().join("not-a-plugin")).unwrap();
-        let config = config("[agents.gemini]\ncommand = \"gemini\"\n[agents.aider]\nargs = [\"--dark\"]\n");
+        let config = config("[agents.zed-ai]\ncommand = \"zed-ai\"\n[agents.aider]\nargs = [\"--dark\"]\n");
         let (registry, problems) = Registry::load(&config, dir.path());
-        assert_eq!(ids(&registry), [&BUILTIN[..], &["aider", "gemini"]].concat());
+        assert_eq!(ids(&registry), [builtin(), vec!["aider", "zed-ai"]].concat());
         assert!(problems.is_empty(), "{problems:?}");
-        assert_eq!(registry.name(&AgentKind("gemini".into())), "Gemini");
+        assert_eq!(registry.name(&AgentKind("zed-ai".into())), "Zed-ai");
         assert_eq!(registry.name(&AgentKind("removed-one".into())), "Removed-one");
         assert!(matches!(registry.get(&AgentKind("nope".into())), Err(UserError::UnknownAgent { .. })));
     }
@@ -294,7 +297,7 @@ mod tests {
         install(dir.path(), "broken", "schema = 1\nid = ");
         install(dir.path(), "other-name", AIDER);
         let (registry, problems) = Registry::load(&Config::default(), dir.path());
-        assert_eq!(ids(&registry), [&BUILTIN[..], &["aider"]].concat());
+        assert_eq!(ids(&registry), [builtin(), vec!["aider"]].concat());
         assert_eq!(problems.len(), 2);
         assert!(problems.iter().all(|p| p.code() == "agentPluginInvalid"), "{problems:?}");
     }
@@ -304,7 +307,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         install(dir.path(), "codex", "schema = 1\nid = \"codex\"\nname = \"My Codex\"\ncommand = \"my-codex\"\n");
         let (registry, _) = Registry::load(&Config::default(), dir.path());
-        assert_eq!(ids(&registry), BUILTIN, "换掉内置的，不是多一个");
+        assert_eq!(ids(&registry), builtin(), "换掉内置的，不是多一个");
         assert_eq!(registry.name(&AgentKind("codex".into())), "My Codex");
     }
 

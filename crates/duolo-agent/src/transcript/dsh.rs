@@ -42,6 +42,10 @@ impl Format for Dsh {
     fn dated(&self) -> bool {
         false
     }
+
+    fn has_entries(&self) -> bool {
+        false
+    }
 }
 
 /// The log in a session's folder, the newest format generation first.

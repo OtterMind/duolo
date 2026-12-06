@@ -59,6 +59,13 @@
 | 26 | 非 root 用户、家目录带空格 | — | `container_user_with_a_space_in_home` | 容 |
 | 27 | 粘贴给 WSL 里 Agent 的文件，Agent 读不到（拿到的是 `C:\…`） | Orca #48483 一类：Windows 的东西进了 WSL | `pasted_files_become_paths_in_the_distro`（发行版里的用 Linux 路径，Windows 文件夹用挂载的盘，其余上传）、`pasted_files_keep_their_name`、`installs_and_serves` 里上传中文名文件后在发行版里读回 | 单、容、W |
 | 28 | 多个用户共用 `/tmp`，粘贴目录被别人占了 | 这批测试发现的（root 先建了 `/tmp/duolo-paste`，普通用户写不进去） | 粘贴的文件存进各自的 `~/.duolo/pastes`，7 天后清掉；`container_user_with_a_space_in_home` | 容 |
+| 29 | 账号、用量按主机算 | Orca #45251、#48914；T3 #7858 | `usage_is_asked_of_the_tasks_host`；用量面板的"其他账号"、切换账号跟着任务走 | 本 |
+| 30 | 手机看得到、操作得了 WSL 里的任务 | Orca #57733；T3 #16817、#13048 | `phones_see_a_remote_hosts_projects`、`commands_go_where_their_task_is`、`a_remote_overview_is_numbered_and_labelled`；契约样例里的远程任务（Rust、Swift、Kotlin 三端） | 单、本 |
+| 31 | 调度 bot 看得到、操作得了 WSL 里的任务 | Orca #46387、#50215 | `wsl_cli.rs`（替身 `wsl.exe`：`status --json`、`ls`、`rename`、`send`、没装 Duolo 的提示）；CI 的 WSL 任务用真的 `wsl.exe` 跑 `status --json` | 本、W |
+| 32 | 插件对 WSL 项目悄悄失效 | Orca #51917、#30852 | 事件和命令转到主机；碰任务目录、终端、授权的能力明确报 `pluginOnHost`（`remote_tasks_and_projects_are_told_apart`） | 单 |
+| 33 | WSL 里的任务没有提醒、手机收不到推送 | Orca #57733 一类 | `remote_tasks_are_reminded_too`、`the_host_reports_its_tasks_states` | 单 |
+| 34 | 语音热词用错了一边 | — | `voice_hears_a_remote_tasks_words` | 本 |
+| 35 | 两边的远程任务编号算得不一样 | 这批工作的前提 | Rust `numbers_remote_tasks_as_the_ui_does` 和前端 `hosts.test.ts` 钉着同一组值（含中文主机名） | 单 |
 
 ## 四、还没覆盖的（随后面的步骤补）
 
@@ -67,8 +74,7 @@
 | 登录 shell 的 PATH、`SSH_AUTH_SOCK` 带进 Agent | T3 #35168、#5740、#11872 | 远程主机上能建任务、开终端后（端到端里建一个 git 项目和任务） |
 | WSL 里的 Agent 不用 Windows 的配置和 hook | Orca #26290、#48483 | 同上 |
 | `gh` 每调用一次漏一个 `dbus-daemon` | T3 #23603 | 同上 |
-| 账号、用量按主机算 | Orca #45251、#48914；T3 #7858 | 第 5 步 |
-| 手机、插件、bot 看得到 WSL 项目 | Orca #57733、#51917、#46387；T3 #16817 | 第 5 步 |
+| WSL 主机上的定时任务、方案在界面和手机上显示 | — | 之后 |
 | 项目在 `/mnt/c` 上时提示会很慢 | T3 #36675、#37045 | 第 4 步（界面） |
 | 启动外部程序不闪控制台窗口 | T3 #36791，Orca #41125 | 第 4 步，手动清单 |
 | 中文 Windows 上的 `wsl.exe` 报错 | Orca #51600 | 单元测试已覆盖解码；真机放进手动清单 |

@@ -43,6 +43,10 @@ args = [
   "--allowed-mcp-server-names", "none", "--chat-recording", "false", "-o", "text",
 ]
 prompt_flag = "--prompt="
+# Hooks from the user's settings would still run (a SessionStart hook can write files): a system settings file,
+# which wins over the others, turns them all off. Checked on 0.29.5 with a hook that writes a file.
+env = { QWEN_CODE_SYSTEM_SETTINGS_PATH = "{files}/settings.json" }
+files = { "settings.json" = '{"disableAllHooks": true}' }
 
 # Branch names and the like: no tools at all (todo_write only keeps the list non-empty); about 3 seconds.
 [quick]
@@ -51,6 +55,8 @@ args = [
   "--allowed-mcp-server-names", "none", "--chat-recording", "false", "-o", "text",
 ]
 prompt_flag = "--prompt="
+env = { QWEN_CODE_SYSTEM_SETTINGS_PATH = "{files}/settings.json" }
+files = { "settings.json" = '{"disableAllHooks": true}' }
 
 [screen]
 # It reports its own status (OSC 7501: working, blocked, done; seen in 0.29.5), so the words are a fallback.

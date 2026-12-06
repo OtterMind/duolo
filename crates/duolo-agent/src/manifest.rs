@@ -252,8 +252,10 @@ pub struct HeadlessSpec {
     pub stdin_args: Vec<String>,
     /// 只留下允许的功能，其余开着的都关掉。程序以后新加的功能也就默认关着。
     pub features: Option<FeaturesSpec>,
-    /// 运行时设置的环境变量（例如临时定义一个只读的 agent）。
+    /// 运行时设置的环境变量（例如临时定义一个只读的 agent）。`{files}` 是下面 `files` 所在的文件夹。
     pub env: std::collections::BTreeMap<String, String>,
+    /// Small files to point it at (file name → content), e.g. a settings file that turns hooks off.
+    pub files: std::collections::BTreeMap<String, String>,
 }
 
 /// 见 `duolo_core::process::FeatureGate`。
@@ -523,6 +525,12 @@ impl Manifest {
                 instructions.is_empty() || instructions.iter().any(|a| a.contains(INSTRUCTIONS)),
                 "instructions_args must contain {INSTRUCTIONS}"
             );
+        }
+        for files in [&self.review, &self.quick].into_iter().flatten().map(|h| &h.files) {
+            for name in files.keys() {
+                let plain = !name.is_empty() && !name.starts_with('.') && !name.contains(['/', '\\', ':']);
+                ensure!(plain, "files: {name:?} must be a plain file name");
+            }
         }
         for features in [&self.review, &self.quick].into_iter().flatten().filter_map(|h| h.features.as_ref()) {
             ensure!(!features.list.is_empty(), "features.list is empty");

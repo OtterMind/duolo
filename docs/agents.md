@@ -88,6 +88,8 @@ separator = "--"
 # prompt_flag = "--prompt="  # 或者：提示词和这个参数拼成一个（`-p` 后面以 - 开头的提示词会被当成选项时用），不用 separator
 stdin_args = []            # 提示词改从标准输入给时追加（Windows 的 .cmd 带不了换行）
 env = { TOY_CONFIG = "{}" }      # 运行时设置的环境变量（例如临时定义一个只读的 agent）
+files = { "settings.json" = '{"disableAllHooks": true}' }  # 要指给它的小文件（文件名 → 内容），运行前写进
+                           # Duolo 数据目录下的 agent-files/，env 的值里 {files} 是那个文件夹（例如 Qwen Code 关掉钩子）
 
 [review.features]          # 只留下允许的功能：先运行 `toy features list`，开着的、不在 allow 里的都关掉
 list = ["features", "list"]      # 输出每行 `<功能名> … <true|false>`

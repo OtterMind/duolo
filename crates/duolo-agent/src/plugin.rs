@@ -532,6 +532,7 @@ impl Plugin {
             env_remove: Vec::new(),
             env: spec.env.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
             features,
+            files: spec.files.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
         }
     }
 

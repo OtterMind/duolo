@@ -49,7 +49,8 @@ prompt_flag = "--prompt="
 # "Do you trust the files in this folder?": kept as `trustedFolders` in config.json, which starts with `//` comments
 # that are written back unchanged. One entry per task folder, removed when the task is closed.
 [trust]
-format = "copilot"
+format = "json-list"
+key = "trustedFolders"
 file = ".copilot/config.json"
 env = "COPILOT_HOME"
 env_file = "config.json"

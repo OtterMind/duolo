@@ -38,7 +38,8 @@ flags = ["-y", "--dangerously-skip-permissions"]
 # "Do you trust the files in this folder?": kept as `trustedDirectories` in settings.json.
 # One entry per task folder, removed when the task is closed.
 [trust]
-format = "codebuddy"
+format = "json-list"
+key = "trustedDirectories"
 file = ".codebuddy/settings.json"
 env = "CODEBUDDY_CONFIG_DIR"
 env_file = "settings.json"
@@ -54,10 +55,16 @@ choosing = ["enter to confirm", "do you want to proceed"]
 
 [keys]
 interrupt = "\u001B"
-# Enter that arrives together with the pasted text is taken as part of the paste (a new line in the input box).
+# Enter that arrives together with the pasted text is taken as part of the paste (a new line in the input box),
+# and the message then sits there; checked on 2.189.0 that an Enter 300 ms later sends it.
+submit_delay_ms = 300
 submit_retry = { every_ms = 1000, for_ms = 30000 }
 
 # Chat mode: `codebuddy --acp`, the same sessions as the terminal.
 [chat]
 protocol = "acp"
 args = ["--acp"]
+# Checked to start with it (2.189.0).
+instructions_args = ["--append-system-prompt", "{instructions}"]
+# Not updating itself mid-conversation holds in chat mode too.
+env = { DISABLE_AUTOUPDATER = "1" }

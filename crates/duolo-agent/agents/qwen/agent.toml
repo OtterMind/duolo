@@ -68,6 +68,8 @@ newline = "\n"
 [chat]
 protocol = "acp"
 args = ["--acp"]
+# Checked to start with it (0.29.5).
+instructions_args = ["--append-system-prompt", "{instructions}"]
 
 [transcript]
 format = "qwen"

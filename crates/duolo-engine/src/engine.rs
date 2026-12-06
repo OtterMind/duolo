@@ -1436,13 +1436,18 @@ impl Engine {
 
     /// 粘贴一段文字（Agent 开启括号粘贴时带上标记），`submit` 为真时再按一次回车。
     pub fn paste(&mut self, key: AgentKey, text: &str, submit: bool) -> Result<()> {
-        let retry = self.plugin_of(key).ok().and_then(|p| p.keys().submit_retry);
+        let (retry, delay) =
+            self.plugin_of(key).map(|p| (p.keys().submit_retry, p.keys().submit_delay_ms)).unwrap_or_default();
         let session = self.sessions.get_mut(&key).ok_or(UserError::AgentNotRunning)?;
         session.paste(text)?;
         if submit {
-            session.write(b"\r")?;
-            if let Some(retry) = retry {
-                self.live.submitting.insert(key, crate::live::Submitting::new(text, retry));
+            // A delayed Enter is pressed by `poll_submits`.
+            if delay == 0 {
+                session.write(b"\r")?;
+            }
+            if retry.is_some() || delay > 0 {
+                let delay = Duration::from_millis(delay);
+                self.live.submitting.insert(key, crate::live::Submitting::new(text, retry, delay));
             }
         }
         Ok(())

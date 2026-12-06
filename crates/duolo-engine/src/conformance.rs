@@ -188,6 +188,18 @@ fn background_prompts_are_kept_apart_from_options() {
     }
 }
 
+/// What keeps an agent from updating itself mid-conversation in the terminal (`[start].env`) holds in chat mode
+/// too: `[chat].env` is separate and easy to forget.
+#[test]
+fn chat_mode_keeps_auto_updates_off() {
+    for p in builtin().iter() {
+        let Some(chat) = p.chat() else { continue };
+        for (key, value) in p.start_env().iter().filter(|(k, _)| k.contains("UPDATE") || k.contains("VERSION_CHECK")) {
+            assert!(chat.env.contains(&(key.clone(), value.clone())), "{}: [chat].env lacks {key}", p.id());
+        }
+    }
+}
+
 /// `fixtures/session.jsonl` 要放在哪里，相对 Agent 的家目录。
 fn session_file(id: &str, worktree: &str) -> PathBuf {
     match id {
@@ -324,6 +336,37 @@ fn real_commands_accept_our_arguments() {
                 assert!(!out.contains(sign), "{} {what}: {out}", p.id());
             }
             assert!(!out.trim().is_empty(), "{} {what} 什么都没说", p.id());
+        }
+    }
+}
+
+/// Installed agents: their chat command, with the extra instructions Duolo adds, starts and waits for the
+/// protocol instead of rejecting an argument. Uses the real home, but nothing is sent, so nothing is spent.
+/// `cargo test -p duolo-engine real_chat_commands -- --ignored --nocapture`
+#[test]
+#[ignore = "要装好各个 Agent"]
+fn real_chat_commands_accept_our_arguments() {
+    let dir = tempfile::tempdir().unwrap();
+    for p in builtin().iter().filter(|p| p.is_installed()) {
+        let Some(chat) = p.chat() else { continue };
+        let log = dir.path().join(format!("{}.log", p.id()));
+        let file = std::fs::File::create(&log).unwrap();
+        let mut cmd = duolo_core::process::command(&chat.program);
+        cmd.args(&chat.args).args(p.chat_instructions_args("Be brief.\nAnswer in English.")).envs(chat.env.clone());
+        cmd.current_dir(dir.path()).stdin(std::process::Stdio::piped());
+        cmd.stdout(std::process::Stdio::null()).stderr(file);
+        let mut child = cmd.spawn().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while child.try_wait().unwrap().is_none() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let exited = child.try_wait().unwrap();
+        let _ = child.kill();
+        let _ = child.wait();
+        let out = std::fs::read_to_string(&log).unwrap_or_default();
+        println!("== {} chat ({exited:?})\n{out}", p.id());
+        for sign in ["unknown option", "unexpected argument", "Unknown argument", "Usage:"] {
+            assert!(!out.contains(sign), "{} chat: {out}", p.id());
         }
     }
 }

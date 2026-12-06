@@ -70,3 +70,5 @@ created = "createdAt"
 [chat]
 protocol = "acp"
 args = ["acp"]
+# Not updating itself mid-conversation holds in chat mode too.
+env = { KIMI_CODE_NO_AUTO_UPDATE = "1" }

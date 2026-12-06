@@ -70,7 +70,8 @@ pub(crate) struct LiveState {
     pub(crate) stopped: Vec<(AgentKey, &'static str)>,
     /// 定时任务建的、还没有结果的任务从运行中停下来了（见 `crate::automation`）。
     pub(crate) run_stops: Vec<(AgentKey, &'static str)>,
-    /// Messages just sent to agents that may drop an early Enter (see [`duolo_agent::Keys::submit_retry`]).
+    /// Messages just sent to agents that may drop an early Enter or want it later (see
+    /// [`duolo_agent::Keys::submit_retry`] and [`duolo_agent::Keys::submit_delay_ms`]).
     pub(crate) submitting: HashMap<AgentKey, Submitting>,
 }
 
@@ -79,19 +80,25 @@ pub(crate) struct LiveState {
 pub(crate) struct Submitting {
     /// Text that stays in the input box while the message has not been sent.
     pub(crate) probe: String,
-    pub(crate) retry: duolo_agent::SubmitRetry,
+    pub(crate) retry: Option<duolo_agent::SubmitRetry>,
     pub(crate) sent: Instant,
     pub(crate) pressed: Instant,
+    /// When the first Enter is due, while it has not been pressed (the agent wants it after the paste).
+    pub(crate) enter_at: Option<Instant>,
 }
 
+/// How long a delayed Enter waits at most for a dialog to go away before it is given up.
+const DELAYED_ENTER_LIMIT: Duration = Duration::from_secs(30);
+
 impl Submitting {
-    pub(crate) fn new(text: &str, retry: duolo_agent::SubmitRetry) -> Self {
+    pub(crate) fn new(text: &str, retry: Option<duolo_agent::SubmitRetry>, delay: Duration) -> Self {
         // The end of the last line sits next to the cursor; a long line wraps, so only its last few characters.
         let last = text.lines().rev().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default();
         let skip = last.chars().count().saturating_sub(16);
         let probe = last.chars().skip(skip).collect::<String>().to_lowercase();
         let now = Instant::now();
-        Self { probe, retry, sent: now, pressed: now }
+        let enter_at = (!delay.is_zero()).then(|| now + delay);
+        Self { probe, retry, sent: now, pressed: now, enter_at }
     }
 
     /// The input box still holds the message: its last line, or the placeholder some agents show for a paste.
@@ -546,8 +553,15 @@ impl Engine {
         let keys: Vec<AgentKey> = self.live.submitting.keys().copied().collect();
         for key in keys {
             let Some(submit) = self.live.submitting.get(&key) else { continue };
-            let (every, until) =
-                (Duration::from_millis(submit.retry.every_ms), Duration::from_millis(submit.retry.for_ms));
+            if let Some(at) = submit.enter_at {
+                self.press_delayed_enter(key, at);
+                continue;
+            }
+            let Some(retry) = submit.retry else {
+                self.live.submitting.remove(&key);
+                continue;
+            };
+            let (every, until) = (Duration::from_millis(retry.every_ms), Duration::from_millis(retry.for_ms));
             if submit.sent.elapsed() >= until {
                 self.live.submitting.remove(&key);
                 continue;
@@ -581,6 +595,35 @@ impl Engine {
             let _ = session.write(b"\r");
             if let Some(submit) = self.live.submitting.get_mut(&key) {
                 submit.pressed = Instant::now();
+            }
+        }
+    }
+
+    /// The first Enter of a message sent to an agent that wants it a moment after the paste; held back while a
+    /// dialog is open (Enter would answer it) and given up after [`DELAYED_ENTER_LIMIT`].
+    fn press_delayed_enter(&mut self, key: AgentKey, at: Instant) {
+        if Instant::now() < at {
+            return;
+        }
+        let choosing = self.plugin_of(key).map(|p| p.screen().choosing.clone()).unwrap_or_default();
+        let Some(session) = self.sessions.get_mut(&key) else {
+            self.live.submitting.remove(&key);
+            return;
+        };
+        if is_choosing(&session.tail(SUBMIT_TAIL_LINES), &choosing) || session.shows_dialog() {
+            if at.elapsed() >= DELAYED_ENTER_LIMIT {
+                self.live.submitting.remove(&key);
+            }
+            return;
+        }
+        let _ = session.write(b"\r");
+        match self.live.submitting.get_mut(&key) {
+            Some(submit) if submit.retry.is_some() => {
+                submit.enter_at = None;
+                submit.pressed = Instant::now();
+            }
+            _ => {
+                self.live.submitting.remove(&key);
             }
         }
     }
@@ -633,6 +676,10 @@ impl Engine {
     /// 现在可以发消息。启动时要看仔细（[`Engine::can_take_message`]）；画出过输入框之后，画面上的编号列表
     /// 可能只是用户自己说过的话，只看它是不是在等用户确认。
     fn accepts_message(&mut self, key: AgentKey) -> bool {
+        // The last message is still in the input box, its Enter not pressed yet: this one would join it.
+        if self.live.submitting.get(&key).is_some_and(|s| s.enter_at.is_some()) {
+            return false;
+        }
         // 说在工作、画面上却停着确认框（Claude Code 的 auto 模式弹框问用户时这样）：回车会替用户选，先排着。
         if self.sessions.get(&key).is_some_and(|s| s.reported() == Some(Reported::Working) && s.shows_dialog()) {
             return false;
@@ -1295,6 +1342,54 @@ mod tests {
             thread::sleep(Duration::from_millis(50));
         }
         assert_eq!(screen(&engine, key).matches("SENT:").count(), 2, "{}", screen(&engine, key));
+        engine.shutdown();
+    }
+
+    /// An agent that takes an Enter arriving with the paste as a new line (CodeBuddy Code): with `submit_delay_ms`
+    /// Duolo presses it a moment later, and a message sent meanwhile waits instead of joining the first one.
+    #[test]
+    fn a_delayed_enter_sends_the_message() {
+        let (dir, engine, project) = engine("cat");
+        drop(engine);
+        let plugin = dir.path().join("home/agents/toy");
+        std::fs::create_dir_all(&plugin).unwrap();
+        let agent = dir.path().join("toy.pl");
+        // An Enter within 150 ms of the last typed byte is a new line; a later one sends.
+        let script = r#"use Time::HiRes qw(time); $|=1; system("stty raw -echo"); print "\e[?2004h> ";
+            my ($buf, $last) = ("", 0);
+            while (sysread(STDIN, my $c, 1)) {
+              if ($c eq "\r") { if (time - $last < 0.15) { $buf .= "|"; next } (my $t = $buf) =~ s/\e\[20[01]~//g;
+                print "\r\nSENT:$t\r\n> "; $buf = ""; next }
+              $last = time; $buf .= $c; (my $t = $buf) =~ s/\e\[20[01]~//g; $t =~ s/\e\[?2?0?[01]?~?$//;
+              print "\r\e[K> $t";
+            }"#;
+        std::fs::write(&agent, script).unwrap();
+        let manifest = format!(
+            "schema = 1\nid = \"toy\"\nname = \"Toy\"\ncommand = \"perl\"\n\
+             [start]\nargs = [{agent:?}]\nprompt = \"paste\"\n\
+             [screen]\napproval = []\nbusy = []\nchoosing = []\n\
+             [keys]\nsubmit_delay_ms = 400\n",
+        );
+        std::fs::write(plugin.join("agent.toml"), manifest).unwrap();
+        let mut engine = Engine::open(Paths::at(dir.path().join("home"))).unwrap();
+        let toy = duolo_core::AgentKind("toy".into());
+        let opts = crate::TaskOptions { writer: Some(toy), ..Default::default() };
+        let task = engine.create_task_with(&project, "Export orders", &opts).unwrap();
+        let key = engine.writer_key(task).unwrap();
+        engine.start_agent(key).unwrap();
+        wait_screen(&mut engine, key, "SENT:Export orders");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !engine.live.submitting.is_empty() {
+            assert!(Instant::now() < deadline, "the first Enter was not pressed");
+            engine.poll_events();
+            thread::sleep(Duration::from_millis(50));
+        }
+        engine.submit(key, "and Excel").unwrap();
+        engine.submit(key, "and PDF").unwrap();
+        wait_screen(&mut engine, key, "SENT:and PDF");
+        let shown = screen(&engine, key);
+        assert!(shown.lines().any(|l| l == "SENT:and Excel"), "two messages, not one: {shown}");
+        assert!(!shown.contains('|'), "no Enter became a new line: {shown}");
         engine.shutdown();
     }
 

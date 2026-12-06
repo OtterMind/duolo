@@ -19,15 +19,15 @@ pub(crate) trait Store: std::fmt::Debug + Send + Sync {
     fn revoke(&self, file: &Path, dir: &Path) -> Result<()>;
 }
 
-/// 按名字找写法。
-pub(crate) fn store(name: &str) -> Option<&'static dyn Store> {
-    match name {
-        "claude" => Some(&ClaudeJson),
-        "codex" => Some(&CodexToml),
-        "antigravity" => Some(&ANTIGRAVITY),
-        "copilot" => Some(&COPILOT),
-        "kimi" => Some(&KimiRecords),
-        "codebuddy" => Some(&CODEBUDDY),
+/// 按名字找写法。`json-list` is the common one (a JSON array of folders under `key`) and needs `key`.
+pub(crate) fn store(name: &str, key: Option<&str>) -> Option<Box<dyn Store>> {
+    match (name, key) {
+        ("claude", _) => Some(Box::new(ClaudeJson)),
+        ("codex", _) => Some(Box::new(CodexToml)),
+        ("json-list", Some(key)) if !key.is_empty() => Some(Box::new(TrustedList { key: key.to_string() })),
+        // The name Antigravity's declaration used before `json-list` existed.
+        ("antigravity", None) => Some(Box::new(TrustedList { key: "trustedWorkspaces".into() })),
+        ("kimi", _) => Some(Box::new(KimiRecords)),
         _ => None,
     }
 }
@@ -81,19 +81,12 @@ impl Store for ClaudeJson {
     }
 }
 
-/// A JSON array of trusted folders, by exact path (a parent folder does not count, as in Orca).
-/// Comment lines at the top (Copilot marks its config.json as managed that way) are kept as they are.
+/// `json-list`: a JSON array of trusted folders under `key`, by exact path (a parent folder does not count, as in
+/// Orca). Comment lines at the top (Copilot marks its config.json as managed that way) are kept as they are.
 #[derive(Debug)]
 struct TrustedList {
-    key: &'static str,
+    key: String,
 }
-
-/// Antigravity: `trustedWorkspaces` in its settings.json.
-const ANTIGRAVITY: TrustedList = TrustedList { key: "trustedWorkspaces" };
-/// GitHub Copilot CLI: `trustedFolders` in its config.json.
-const COPILOT: TrustedList = TrustedList { key: "trustedFolders" };
-/// CodeBuddy Code: `trustedDirectories` in its settings.json.
-const CODEBUDDY: TrustedList = TrustedList { key: "trustedDirectories" };
 
 impl Store for TrustedList {
     fn grant(&self, file: &Path, dir: &Path) -> Result<()> {
@@ -101,7 +94,7 @@ impl Store for TrustedList {
         let key = dir.display().to_string();
         let Some(list) = config
             .as_object_mut()
-            .map(|c| c.entry(self.key).or_insert_with(|| Value::Array(Vec::new())))
+            .map(|c| c.entry(self.key.as_str()).or_insert_with(|| Value::Array(Vec::new())))
             .and_then(Value::as_array_mut)
         else {
             return Ok(());
@@ -116,7 +109,7 @@ impl Store for TrustedList {
     fn revoke(&self, file: &Path, dir: &Path) -> Result<()> {
         let Some((text, mut config)) = read_json(file)? else { return Ok(()) };
         let key = dir.display().to_string();
-        let Some(list) = config.get_mut(self.key).and_then(Value::as_array_mut) else { return Ok(()) };
+        let Some(list) = config.get_mut(&self.key).and_then(Value::as_array_mut) else { return Ok(()) };
         let before = list.len();
         list.retain(|e| e.as_str() != Some(key.as_str()));
         if list.len() != before {
@@ -306,6 +299,10 @@ fn replace(file: &Path, before: &str, content: &str) -> Result<()> {
 mod tests {
     use super::*;
 
+    fn list(key: &str) -> TrustedList {
+        TrustedList { key: key.into() }
+    }
+
     /// 读了以后 Agent 又写了这个文件：不盖掉它写的，重读再改。
     #[test]
     fn does_not_overwrite_a_concurrent_change() {
@@ -374,16 +371,16 @@ mod tests {
         let file = dir.path().join("settings.json");
         fs::write(&file, r#"{"trustedWorkspaces": ["/home/me/app"], "theme": "dark"}"#).unwrap();
         let wt = Path::new("/w/shop/1-x");
-        ANTIGRAVITY.grant(&file, wt).unwrap();
-        ANTIGRAVITY.grant(&file, wt).unwrap();
+        list("trustedWorkspaces").grant(&file, wt).unwrap();
+        list("trustedWorkspaces").grant(&file, wt).unwrap();
         let config: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
         assert_eq!(config["trustedWorkspaces"], serde_json::json!(["/home/me/app", "/w/shop/1-x"]));
         assert_eq!(config["theme"], "dark", "别的不动");
-        ANTIGRAVITY.revoke(&file, wt).unwrap();
+        list("trustedWorkspaces").revoke(&file, wt).unwrap();
         let config: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
         assert_eq!(config["trustedWorkspaces"], serde_json::json!(["/home/me/app"]), "用户自己的留着");
         // 没装过、文件不在：什么也不做。
-        ANTIGRAVITY.grant(&dir.path().join("none.json"), wt).unwrap();
+        list("trustedWorkspaces").grant(&dir.path().join("none.json"), wt).unwrap();
         assert!(!dir.path().join("none.json").exists());
     }
 
@@ -395,13 +392,13 @@ mod tests {
         let header = "// User settings belong in settings.json.\n// This file is managed automatically.\n";
         fs::write(&file, format!("{header}{{\n  \"firstLaunchAt\": \"2026-08-17T02:46:42.962Z\"\n}}\n")).unwrap();
         let wt = Path::new("/w/shop/1-x");
-        COPILOT.grant(&file, wt).unwrap();
+        list("trustedFolders").grant(&file, wt).unwrap();
         let text = fs::read_to_string(&file).unwrap();
         assert!(text.starts_with(header), "{text}");
         let config: Value = serde_json::from_str(split_header(&text).1).unwrap();
         assert_eq!(config["trustedFolders"], serde_json::json!(["/w/shop/1-x"]));
         assert_eq!(config["firstLaunchAt"], "2026-08-17T02:46:42.962Z");
-        COPILOT.revoke(&file, wt).unwrap();
+        list("trustedFolders").revoke(&file, wt).unwrap();
         let text = fs::read_to_string(&file).unwrap();
         assert!(text.starts_with(header));
         assert_eq!(

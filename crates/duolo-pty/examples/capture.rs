@@ -6,7 +6,8 @@
 //! - `until <文字> <秒>`：等画面上出现这段文字（不分大小写），超时就报错退出
 //! - `wait <秒>`：等一会儿
 //! - `send <文字>`：往终端里写，`\r`、`\e`、`\n` 换成回车、Esc、换行
-//! - `dump <文件名>`：把现在的画面写进输出目录，同时打印出来，还有它自己报告的状态（OSC 7501）
+//! - `paste <text>`: paste it the way Duolo sends a message (bracketed paste when the program asked for it), then Enter
+//! - `dump <文件名>`：把现在的画面写进输出目录，同时打印出来，还有它自己报告的状态（OSC 7501）和光标所在的那一行
 //!
 //! 画面是 40 行 120 列，和 Duolo 默认的终端差不多大。
 
@@ -54,10 +55,18 @@ fn main() -> Result<()> {
                 let bytes = arg.replace("\\r", "\r").replace("\\e", "\x1b").replace("\\n", "\n");
                 session.write(bytes.as_bytes())?;
             }
+            "paste" => {
+                session.paste(arg)?;
+                session.write(b"\r")?;
+            }
             "dump" => {
                 let text = screen(&session);
                 std::fs::write(out.join(arg), format!("{}\n", text.trim_end()))?;
-                println!("==== {arg} (reported: {:?})\n{text}", session.reported());
+                let cursor = session.with_screen(|screen| {
+                    let (row, _) = screen.cursor_position();
+                    screen.contents_between(row, 0, row, screen.size().1)
+                });
+                println!("==== {arg} (reported: {:?}, cursor row: {cursor:?})\n{text}", session.reported());
             }
             other => bail!("unknown command {other:?}"),
         }

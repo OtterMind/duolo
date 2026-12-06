@@ -106,7 +106,7 @@ impl Engine {
         let plugin = self.agents.get(&agent.kind)?;
         let mut launch = plugin.chat().ok_or(UserError::ChatUnsupported)?;
         if let Some(text) = self.instructions(task.id).filter(|_| agent.role == AgentRole::Writer) {
-            launch.args.extend(plugin.instructions_args(&text));
+            launch.args.extend(plugin.chat_instructions_args(&text));
         }
         launch.args.extend(self.tool_args(key, plugin));
         let resumed = !fresh && agent.launched;

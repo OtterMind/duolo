@@ -476,6 +476,16 @@ impl Plugin {
         })
     }
 
+    /// [`Plugin::instructions_args`] for chat mode (`[chat].instructions_args`). Empty when not declared, and
+    /// through a Windows batch file, which cannot carry the multi-line text.
+    pub fn chat_instructions_args(&self, text: &str) -> Vec<String> {
+        let Some(spec) = &self.manifest.chat else { return Vec::new() };
+        if process::is_batch_file(process::resolve(self.command())) {
+            return Vec::new();
+        }
+        spec.instructions_args.iter().map(|a| a.replace(INSTRUCTIONS, text)).collect()
+    }
+
     /// 后台审阅的命令；不支持审阅时为 None。
     pub fn review(&self) -> Option<OneShot> {
         match &self.review_command {
@@ -529,9 +539,9 @@ impl Plugin {
         trust::retrying(|| store.revoke(&file, &trust::real_path(worktree)))
     }
 
-    fn trust_store(&self) -> Option<(&TrustSpec, &'static dyn trust::Store)> {
+    fn trust_store(&self) -> Option<(&TrustSpec, Box<dyn trust::Store>)> {
         let spec = self.manifest.trust.as_ref()?;
-        Some((spec, trust::store(&spec.format)?))
+        Some((spec, trust::store(&spec.format, spec.key.as_deref())?))
     }
 
     /// 编号为 `session` 的会话现在的上下文有多大，窗口大小记录里没有时用声明的 `context_window`。

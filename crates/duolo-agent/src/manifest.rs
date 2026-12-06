@@ -303,11 +303,14 @@ pub struct Keys {
     /// Presses Enter again while the message still sits in the input box: some agents drop an Enter that
     /// arrives before their input box is live, or before a paste they insert asynchronously has landed.
     pub submit_retry: Option<SubmitRetry>,
+    /// Milliseconds to wait after a paste before pressing Enter: some agents take an Enter that arrives together
+    /// with the pasted text as a new line in the input box. 0 presses it right away.
+    pub submit_delay_ms: u64,
 }
 
 impl Default for Keys {
     fn default() -> Self {
-        Self { interrupt: "\x1b".into(), newline: "\x1b\r".into(), submit_retry: None }
+        Self { interrupt: "\x1b".into(), newline: "\x1b\r".into(), submit_retry: None, submit_delay_ms: 0 }
     }
 }
 
@@ -368,6 +371,9 @@ pub struct HooksSpec {
 pub struct TrustSpec {
     /// 用哪段代码写，见 `trust` 模块。
     pub format: String,
+    /// The JSON key holding the list of trusted folders, for `format = "json-list"`.
+    #[serde(default)]
+    pub key: Option<String>,
     /// 配置文件，相对用户的家目录。
     pub file: String,
     /// 设置了这个环境变量时，配置文件是它下面的 `env_file`。
@@ -407,6 +413,10 @@ pub struct ChatSpec {
     /// 启动时设置的环境变量。
     #[serde(default)]
     pub env: std::collections::BTreeMap<String, String>,
+    /// Like [`StartSpec::instructions_args`], for chat mode. Declared on its own: a chat command (`goose acp`)
+    /// may not take the terminal's option.
+    #[serde(default)]
+    pub instructions_args: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -470,7 +480,7 @@ impl Manifest {
         manifest.command = command;
         manifest.start.args = args;
         manifest.start.prompt = PromptVia::Paste;
-        manifest.keys = Keys { interrupt: "\u{3}".into(), newline: "\r".into(), submit_retry: None };
+        manifest.keys = Keys { interrupt: "\u{3}".into(), newline: "\r".into(), ..Keys::default() };
         manifest
     }
 
@@ -499,11 +509,13 @@ impl Manifest {
         {
             ensure!(args.is_empty() || args.iter().any(|a| a.contains(SESSION)), "{name} must contain {SESSION}");
         }
-        let instructions = &self.start.instructions_args;
-        ensure!(
-            instructions.is_empty() || instructions.iter().any(|a| a.contains(INSTRUCTIONS)),
-            "instructions_args must contain {INSTRUCTIONS}"
-        );
+        let chat_instructions = self.chat.as_ref().map(|c| &c.instructions_args);
+        for instructions in [Some(&self.start.instructions_args), chat_instructions].into_iter().flatten() {
+            ensure!(
+                instructions.is_empty() || instructions.iter().any(|a| a.contains(INSTRUCTIONS)),
+                "instructions_args must contain {INSTRUCTIONS}"
+            );
+        }
         for features in [&self.review, &self.quick].into_iter().flatten().filter_map(|h| h.features.as_ref()) {
             ensure!(!features.list.is_empty(), "features.list is empty");
             ensure!(
@@ -531,7 +543,11 @@ impl Manifest {
             }
         }
         if let Some(trust) = &self.trust {
-            ensure!(crate::trust::store(&trust.format).is_some(), "unknown trust format {:?}", trust.format);
+            ensure!(
+                crate::trust::store(&trust.format, trust.key.as_deref()).is_some(),
+                "unknown trust format {:?} (json-list needs a key)",
+                trust.format
+            );
             let inside = |file: &str| {
                 !file.is_empty() && Path::new(file).components().all(|c| matches!(c, Component::Normal(_)))
             };

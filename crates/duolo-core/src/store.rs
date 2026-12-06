@@ -197,7 +197,9 @@ fn parse(bytes: &[u8]) -> Option<State> {
 /// 读取 JSON 文件；文件不存在时返回默认值。
 pub fn load_json<T: DeserializeOwned + Default>(path: &Path) -> Result<T> {
     match std::fs::read(path) {
-        Ok(bytes) => serde_json::from_slice(&bytes).with_context(|| format!("file is corrupted: {}", path.display())),
+        // Windows editors (Notepad, PowerShell 5's `-Encoding UTF8`) may start the file with a byte order mark.
+        Ok(bytes) => serde_json::from_slice(bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes))
+            .with_context(|| format!("file is corrupted: {}", path.display())),
         Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(T::default()),
         Err(err) => Err(err).with_context(|| format!("cannot read {}", path.display())),
     }
@@ -348,6 +350,16 @@ mod tests {
         let snapshot: Vec<u8> = load_json(&path).unwrap();
         assert_eq!(snapshot.len(), 4096);
         assert!(snapshot.iter().all(|&id| id == snapshot[0]));
+    }
+
+    #[test]
+    fn a_file_saved_with_a_byte_order_mark_is_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        std::fs::write(&path, b"\xEF\xBB\xBF{\"language\":\"en\",\"voice_enabled\":false}").unwrap();
+        let settings: crate::settings::Settings = load_json(&path).unwrap();
+        assert_eq!(settings.language, "en");
+        assert_eq!(settings.voice_enabled, Some(false));
     }
 
     #[test]

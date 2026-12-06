@@ -413,7 +413,7 @@
   "addProject.open": "폴더 열기…",
   "addProject.create": "새 폴더…",
   "addProject.clone": "GitHub에서 복제…",
-  "addProject.found": "이 Mac에서 찾음",
+  "addProject.found": "이 컴퓨터에서 찾음",
   "addProject.folderName": "폴더 이름",
   "addProject.location": "{path}을(를) 만듭니다",
   "addProject.chooseLocation": "폴더를 만들 위치 선택",

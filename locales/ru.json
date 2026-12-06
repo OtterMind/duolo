@@ -413,7 +413,7 @@
   "addProject.open": "Открыть папку…",
   "addProject.create": "Новая папка…",
   "addProject.clone": "Клонировать с GitHub…",
-  "addProject.found": "Найдено на этом Mac",
+  "addProject.found": "Найдено на этом компьютере",
   "addProject.folderName": "Имя папки",
   "addProject.location": "Будет создано: {path}",
   "addProject.chooseLocation": "Выберите, где создать папку",

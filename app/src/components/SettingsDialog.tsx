@@ -282,7 +282,11 @@ function General({ env, onError }: { env: Check[] | null; onError(err: unknown):
     const missing = selected && agentEnabled(selected) && !list.some((a) => a.id === selected);
     return (
       <>
-        {missing && <option value={selected}>{t("settings.notInstalled", { agent: selected })}</option>}
+        {missing && (
+          <option value={selected}>
+            {t("settings.notInstalled", { agent: agentOptions(env).find((a) => a.id === selected)?.name ?? selected })}
+          </option>
+        )}
         {list.map((a) => (
           <option key={a.id} value={a.id}>
             {a.name}

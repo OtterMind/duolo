@@ -208,7 +208,7 @@ export function Sidebar(props: Props) {
       <WallpaperLayer region="sidebar" />
       <div className="sidebar-top" data-tauri-drag-region />
       <div className="side-search">
-        <label className="search-box">
+        <label className="search-box" title={`${t("sidebar.search")} (${kbd("⌘K")})`}>
           <Search {...ICON} />
           <input
             ref={search}
@@ -231,7 +231,7 @@ export function Sidebar(props: Props) {
               }
             }}
           />
-          {!query && <kbd>{kbd("⌘K")}</kbd>}
+          {!query && <kbd className={isMac ? undefined : "long"}>{kbd("⌘K")}</kbd>}
         </label>
         <button
           className={`square-btn ${view.kind === "automations" ? "is-on" : ""}`}
@@ -411,7 +411,7 @@ export function Sidebar(props: Props) {
             <CircleArrowUp {...ICON} />
           </button>
         )}
-        <button className="icon-btn" title={`${t("settings.title")} (⌘,)`} onClick={props.onOpenSettings}>
+        <button className="icon-btn" title={`${t("settings.title")} (${kbd("⌘,")})`} onClick={props.onOpenSettings}>
           <Settings {...ICON} />
         </button>
       </footer>

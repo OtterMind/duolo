@@ -413,7 +413,7 @@
   "addProject.open": "開啟檔案夾…",
   "addProject.create": "新增檔案夾…",
   "addProject.clone": "從 GitHub 複製…",
-  "addProject.found": "在這台 Mac 上找到的",
+  "addProject.found": "在這台電腦上找到的",
   "addProject.folderName": "檔案夾名稱",
   "addProject.location": "將建立 {path}",
   "addProject.chooseLocation": "選擇新檔案夾放在哪裡",

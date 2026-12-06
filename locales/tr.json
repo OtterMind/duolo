@@ -413,7 +413,7 @@
   "addProject.open": "Klasör aç…",
   "addProject.create": "Yeni klasör…",
   "addProject.clone": "GitHub'dan klonla…",
-  "addProject.found": "Bu Mac'te bulunanlar",
+  "addProject.found": "Bu bilgisayarda bulunanlar",
   "addProject.folderName": "Klasör adı",
   "addProject.location": "{path} oluşturulur",
   "addProject.chooseLocation": "Klasörün oluşturulacağı yeri seçin",

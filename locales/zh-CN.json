@@ -413,7 +413,7 @@
   "addProject.open": "打开文件夹…",
   "addProject.create": "新建文件夹…",
   "addProject.clone": "从 GitHub 克隆…",
-  "addProject.found": "在这台 Mac 上找到的",
+  "addProject.found": "在这台电脑上找到的",
   "addProject.folderName": "文件夹名",
   "addProject.location": "将创建 {path}",
   "addProject.chooseLocation": "选择新文件夹放在哪里",

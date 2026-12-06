@@ -413,7 +413,7 @@
   "addProject.open": "フォルダを開く…",
   "addProject.create": "新規フォルダ…",
   "addProject.clone": "GitHub からクローン…",
-  "addProject.found": "この Mac で見つかったもの",
+  "addProject.found": "このコンピュータで見つかったもの",
   "addProject.folderName": "フォルダ名",
   "addProject.location": "{path} を作成します",
   "addProject.chooseLocation": "フォルダを作成する場所を選択",

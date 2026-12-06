@@ -234,6 +234,15 @@ body.is-resizing * {
   border: 1px solid var(--line);
   color: var(--dim);
 }
+/* Ctrl+Shift+K takes the room of the placeholder in a narrow sidebar: there it is in the tooltip only. */
+.search-box {
+  container-type: inline-size;
+}
+@container (max-width: 300px) {
+  .search-box kbd.long {
+    display: none;
+  }
+}
 .search-box:focus-within {
   border-color: var(--focus);
 }

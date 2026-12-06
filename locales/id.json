@@ -413,7 +413,7 @@
   "addProject.open": "Buka folder…",
   "addProject.create": "Folder baru…",
   "addProject.clone": "Klon dari GitHub…",
-  "addProject.found": "Ditemukan di Mac ini",
+  "addProject.found": "Ditemukan di komputer ini",
   "addProject.folderName": "Nama folder",
   "addProject.location": "Membuat {path}",
   "addProject.chooseLocation": "Pilih lokasi folder baru",

@@ -7,7 +7,7 @@ import { askBot } from "../lib/botHome";
 import { closeBotPanel, showBotPanel, type BotPanelTab } from "../lib/botPanel";
 import { awaitingYou } from "../lib/format";
 import { pendingItems, type Pending } from "../lib/pending";
-import { matches } from "../lib/platform";
+import { kbd, matches } from "../lib/platform";
 import { APPROVE_PLAN } from "./PlanCard";
 import { planProgress } from "../lib/plans";
 import { AgentIcon } from "./AgentIcon";
@@ -54,7 +54,7 @@ export function BotPanel({ bot, botTask, chat, tab, onError }: Props) {
             </button>
           ))}
         </span>
-        <button className="icon-btn" title={`${t("bot.panelClose")} (⌘⇧Y)`} aria-label={t("bot.panelClose")} onClick={closeBotPanel}>
+        <button className="icon-btn" title={`${t("bot.panelClose")} (${kbd("⌘⇧Y")})`} aria-label={t("bot.panelClose")} onClick={closeBotPanel}>
           <PanelRightClose size={15} strokeWidth={1.75} />
         </button>
       </div>

@@ -413,7 +413,7 @@
   "addProject.open": "Mở thư mục…",
   "addProject.create": "Thư mục mới…",
   "addProject.clone": "Sao chép từ GitHub…",
-  "addProject.found": "Tìm thấy trên máy Mac này",
+  "addProject.found": "Tìm thấy trên máy tính này",
   "addProject.folderName": "Tên thư mục",
   "addProject.location": "Sẽ tạo {path}",
   "addProject.chooseLocation": "Chọn nơi tạo thư mục",

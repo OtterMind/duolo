@@ -9,7 +9,7 @@ import { onAskBot, takeBotDraft } from "../lib/botHome";
 import { showBotPanel, useBotPanel } from "../lib/botPanel";
 import { pendingItems } from "../lib/pending";
 import { botAskShown } from "../lib/botAsk";
-import { TALK_KEY } from "../lib/platform";
+import { kbd, TALK_KEY } from "../lib/platform";
 import type { Voice, VoiceTarget } from "../lib/voice";
 import { Markdown } from "./Markdown";
 import { PermissionMenu, useLaunchSettings } from "./PermissionMenu";
@@ -283,7 +283,7 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onError }: P
           <button className="bot-entry" onClick={() => showBotPanel("pending")}>
             <span className="bot-entry-dot" />
             {t("bot.pendingCount", { n: pending })}
-            <span className="dim">⌘⇧Y</span>
+            <span className="dim">{kbd("⌘⇧Y")}</span>
             <ChevronRight size={12} strokeWidth={2} className="dim" />
           </button>
         )}

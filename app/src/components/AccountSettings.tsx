@@ -118,7 +118,9 @@ function AgentAccounts({ agent, name, onError }: { agent: string; name: string; 
   const columns = [...new Map([...usage.values()].flatMap((u) => u.windows.map((w) => [windowKey(w), w] as const))).values()]
     .sort((a, b) => a.minutes - b.minutes || (a.model ?? "").localeCompare(b.model ?? ""))
     .slice(0, 3);
-  const grid = { gridTemplateColumns: `minmax(0, 1fr) ${columns.map(() => "128px").join(" ")} 28px` };
+  // Without usage columns the middle one holds the sign-in notice (or stays empty), so the row still has three.
+  const middle = columns.length ? columns.map(() => "128px").join(" ") : "auto";
+  const grid = { gridTemplateColumns: `minmax(0, 1fr) ${middle} 28px` };
   // In use first, then the ones that still have quota, the used-up ones last; otherwise as listed.
   const rank = (a: AgentAccount) => (a.chosen ? 0 : a.signedIn === false || usedUp(usage.get(a.id)) ? 2 : 1);
   const sorted = accounts?.map((a, i) => ({ a, i })).sort((x, y) => rank(x.a) - rank(y.a) || x.i - y.i);

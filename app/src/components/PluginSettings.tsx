@@ -7,9 +7,9 @@ import { useCallback, useEffect, useState } from "react";
 import { ChevronRight, FolderOpen, Puzzle, RefreshCw, Trash2 } from "lucide-react";
 
 import { useT } from "../i18n";
-import { api, type InstalledPlugin, type PluginInfo, type PluginsView } from "../lib/api";
+import { api, type PluginInfo, type PluginsView } from "../lib/api";
 import { isMac } from "../lib/platform";
-import { CapabilityList, PluginConsent } from "./PluginConsent";
+import { CapabilityList } from "./PluginConsent";
 import { PluginDiscover } from "./PluginDiscover";
 
 const ICON = { size: 14, strokeWidth: 1.75 } as const;
@@ -31,7 +31,6 @@ export function PluginSettings({ onError }: { onError(err: unknown): void }) {
   const [section, setSection] = useState<"installed" | "discover">("installed");
   /** Switches flipped and not yet confirmed: shown as flipped meanwhile, and not flippable again. */
   const [pending, setPending] = useState<Record<string, boolean>>({});
-  const [asking, setAsking] = useState<PluginInfo | null>(null);
   const load = useCallback(() => api.plugins().then(setView, onError), [onError]);
   useEffect(() => void load(), [load]);
   // Running state and crashes change while the page is open.
@@ -42,7 +41,7 @@ export function PluginSettings({ onError }: { onError(err: unknown): void }) {
 
   const toggle = (plugin: PluginInfo, on: boolean) => {
     if (on && (needsConsent(plugin) || (plugin.needsNode && view?.node?.state !== "ready"))) {
-      setAsking(plugin);
+      void api.requestPluginConsent(plugin.id, plugin.fingerprint).catch(onError);
       return;
     }
     setPending((p) => ({ ...p, [plugin.id]: on }));
@@ -59,14 +58,6 @@ export function PluginSettings({ onError }: { onError(err: unknown): void }) {
       })
       .finally(done);
   };
-
-  // A plugin that runs code is installed off: ask right away, as turning it on would.
-  const installed = (done: InstalledPlugin) =>
-    api.plugins().then((next) => {
-      setView(next);
-      const plugin = next.plugins.find((p) => p.id === done.id && p.origin === "user");
-      if (done.needsConsent && plugin) setAsking(plugin);
-    }, onError);
 
   if (!view) return null;
   const { plugins } = view;
@@ -100,18 +91,7 @@ export function PluginSettings({ onError }: { onError(err: unknown): void }) {
     return (
       <>
         {sections}
-        <PluginDiscover onInstalled={(done) => void installed(done)} onError={onError} />
-        {asking && (
-          <PluginConsent
-            plugin={asking}
-            node={view.node}
-            onDone={() => {
-              setAsking(null);
-              void load();
-            }}
-            onError={onError}
-          />
-        )}
+        <PluginDiscover onInstalled={() => void load()} onError={onError} />
       </>
     );
   }
@@ -173,17 +153,6 @@ export function PluginSettings({ onError }: { onError(err: unknown): void }) {
             ))}
           </div>
         </>
-      )}
-      {asking && (
-        <PluginConsent
-          plugin={asking}
-          node={view.node}
-          onDone={() => {
-            setAsking(null);
-            void load();
-          }}
-          onError={onError}
-        />
       )}
     </>
   );

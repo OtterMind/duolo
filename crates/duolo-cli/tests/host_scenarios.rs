@@ -487,7 +487,9 @@ fn a_hosts_agents_resume_after_an_update_restart() {
 
     s.connect("dev", SERVE);
     s.connected("dev");
+    assert_eq!(s.hosts.quit_impact(Duration::from_secs(2)).unwrap().live, 0);
     s.hosts.call("dev", "start_agent", json!({ "task": 1, "agent": 1 })).unwrap();
+    assert_eq!(s.hosts.quit_impact(Duration::from_secs(2)).unwrap().live, 1);
     assert_eq!(until_started(1), 1);
     assert_eq!(s.hosts.prepare_restart(Duration::from_secs(10)), 1);
     // Quitting to restart, then the new desktop connecting.
@@ -567,5 +569,6 @@ fn a_host_that_hangs_is_given_up_on() {
     let err = s.hosts.call_within("stuck", "projects_home", Value::Null, Duration::from_millis(500)).unwrap_err();
     assert_eq!(err.code(), "hostNotResponding", "{err}");
     assert!(started.elapsed() < Duration::from_secs(3));
+    assert!(s.hosts.quit_impact(Duration::from_millis(500)).is_err());
     s.hosts.disconnect_all(Duration::from_secs(2));
 }

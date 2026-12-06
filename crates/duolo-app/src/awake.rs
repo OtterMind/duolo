@@ -14,7 +14,7 @@ pub fn wanted(on: bool, snapshot: &Snapshot, now: u64) -> bool {
 }
 
 fn rule(on: bool, working: bool, next_automation: Option<u64>, now: u64) -> bool {
-    on && (working || next_automation.is_some_and(|at| at <= now + AUTOMATION_AHEAD_SECS))
+    on && (working || next_automation.is_some_and(|at| at <= now.saturating_add(AUTOMATION_AHEAD_SECS)))
 }
 
 #[cfg(test)]
@@ -25,9 +25,11 @@ mod tests {
     fn holds_while_working_or_just_before_an_automation() {
         let now = 1_000_000;
         assert!(rule(true, true, None, now));
-        assert!(rule(true, false, Some(now + 300), now));
-        assert!(!rule(true, false, Some(now + 3600), now), "an automation in an hour can wait");
+        assert!(rule(true, false, Some(now + 600), now));
+        assert!(!rule(true, false, Some(now + 601), now));
         assert!(!rule(true, false, None, now));
+        assert!(!rule(false, true, None, now));
+        assert!(!rule(true, false, Some(now + 3600), now), "an automation in an hour can wait");
         assert!(!rule(false, true, Some(now), now), "off in settings");
     }
 }

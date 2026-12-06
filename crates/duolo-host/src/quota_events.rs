@@ -6,9 +6,9 @@ use std::time::Duration;
 use duolo_engine::usage::UsageLevel;
 use duolo_engine::UsageWindow;
 use duolo_plugin_api::protocol::{QuotaEvent, QuotaKind};
-use tauri::{AppHandle, Manager};
+use std::sync::Arc;
 
-use crate::AppState;
+use crate::Runtime;
 
 type AccountKey = (String, String);
 type Windows = HashMap<(u32, Option<String>), UsageWindow>;
@@ -123,7 +123,7 @@ impl Observer {
 
 /// Every account's quota as last read, for plugins (`usage/accounts`). Cached values; a read is started in the
 /// background when one is old.
-pub fn usage_accounts(state: &AppState) -> Vec<duolo_plugin_api::protocol::UsageAccount> {
+pub fn usage_accounts(state: &Runtime) -> Vec<duolo_plugin_api::protocol::UsageAccount> {
     let targets = {
         let engine = state.engine();
         engine
@@ -156,11 +156,10 @@ pub fn usage_accounts(state: &AppState) -> Vec<duolo_plugin_api::protocol::Usage
         .collect()
 }
 
-pub fn start(app: AppHandle) {
+pub fn start(state: Arc<Runtime>) {
     thread::spawn(move || {
         let mut observer = Observer::default();
         loop {
-            let state = app.state::<AppState>();
             let Some(host) = state.plugins.get() else { return };
             let limits = state.engine().take_quota_limits();
             if host.observes_quota() {

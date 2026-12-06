@@ -250,7 +250,7 @@ fn handle(link: &Link, device: &str, frame: Frame, socket: &mut Socket) -> Resul
         }
         Frame::Message { id, from, body } => {
             // 解不开的（不认识的设备、坏了的消息）也确认掉，不然服务器一直补发。
-            if let Some(plaintext) = link.open_from(&from, &id, &body) {
+            if let Some(plaintext) = link.open_from(&from, &id, &body)? {
                 if let Some(message) = desk::decode(&plaintext) {
                     on_phone_message(link, &from, message);
                 } else if let Some(request) = crate::localhost::decode(&plaintext) {

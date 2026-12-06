@@ -488,6 +488,34 @@ impl Hosts {
         asks.into_iter().map(|ask| ask.join().unwrap_or(0)).sum()
     }
 
+    /// Ask current engines in parallel. A host whose state is unknown must not allow a silent quit.
+    pub fn quit_impact(&self, timeout: Duration) -> Result<commands::QuitImpact> {
+        thread::scope(|scope| {
+            let mut queries = Vec::new();
+            for (entry, status) in self.list() {
+                match status {
+                    Status::Connecting | Status::Installing => {
+                        return Err(UserError::HostNotConnected { host: entry.name }.into())
+                    }
+                    Status::Connected { .. } => queries.push(scope.spawn(move || {
+                        let value = self
+                            .call_within(&entry.id, "quit_impact", Value::Null, timeout)
+                            .map_err(|_| UserError::HostNotResponding { host: entry.name })?;
+                        Ok::<commands::QuitImpact, anyhow::Error>(serde_json::from_value(value)?)
+                    })),
+                    Status::Failed { .. } | Status::Stopped => {}
+                }
+            }
+            let mut total = commands::QuitImpact::default();
+            for query in queries {
+                let impact = query.join().map_err(|_| anyhow::anyhow!("host quit query panicked"))??;
+                total.live += impact.live;
+                total.automations += impact.automations;
+            }
+            Ok(total)
+        })
+    }
+
     /// Forgets the host: disconnects it and takes it off the list.
     pub fn remove(&self, id: &str) {
         self.disconnect(id, Duration::from_secs(5));

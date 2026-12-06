@@ -13,8 +13,8 @@
 | `duolo-pty` | 在 PTY 里运行 Agent CLI，VT 解析维护屏幕，按输出节奏和屏幕内容识别状态（规则由插件给） | portable-pty、vt100 |
 | `duolo-voice` | 语音：录麦克风发给 Duolo 服务器识别（要的话顺便整理）、生成热词和对话提示 | core |
 | `duolo-engine` | 调度：任务生命周期、worktree、Agent 启动与恢复、会话管理 | core、agent、chat、git、pty、automations（定时任务的时间表计算） |
-| `duolo-host` | 主机不需要窗口的部分：发给界面的数据（`view.rs`）、命令的错误、从登录 shell 读环境变量（`shell_env.rs`）。本机由桌面进程直接调用，WSL 等远程主机在 `duolo serve` 里运行同一份（见 [design/wsl-host.md](design/wsl-host.md)） | core、engine、git、plugin-host |
-| `duolo-app` | 桌面应用后端（Tauri）：把 Engine 的能力作为命令提供给界面，推送状态快照和 Agent 输出 | engine、host、voice、tauri |
+| `duolo-host` | 主机不需要窗口的部分：持有引擎、手机连接、插件宿主和工具网关，生成快照（`view.rs`）并运行方案、定时任务、巡检和额度循环；主机命令（`commands.rs`）、命令的错误、从登录 shell 读环境变量（`shell_env.rs`）。本机由桌面进程直接调用，WSL 等远程主机在 `duolo serve` 里运行同一份命令（见 [design/wsl-host.md](design/wsl-host.md)） | core、engine、git、link、plugin-host |
+| `duolo-app` | 桌面应用后端（Tauri）：装配宿主，提供界面命令、窗口、菜单和系统通知；连接远程主机（`hosts.rs`） | host、engine、voice、tauri |
 | `app/` | 桌面应用界面（React + xterm.js）：侧边栏、首页、任务页、语音 | 只通过 Tauri 命令访问后端 |
 | `duolo-tui` | 终端界面（`duolo tui`，适合 SSH）：自己做 VT 合成 | engine、voice、ratatui |
 | `duolo-cli` | `duolo` 命令行入口，默认打开桌面应用 | 以上全部 |
@@ -299,5 +299,5 @@ xterm.js 画面 ◀─ Channel（原始字节）◀─ Session::attach ◀─┤
 
 - 数据库是内置插件 `duolo.database`（`plugins/duolo.database`，见 [plugin-database.md](plugin-database.md)），只通过插件接口和内核打交道：连接存在插件自己的存储，密码用 `secrets:own`，授权用 `grants:own`。
 - 桌面编辑器和任务工具共用 `duolo-db` 的执行入口。驱动目录在插件的 `DRIVERS`，SQLite 使用 rusqlite，PostgreSQL 使用 postgres，MySQL 与 MariaDB 共用 SQLx 的 MySQL 驱动。扩展驱动时需实现连接参数、结构查询和执行，并通过同一组权限和结果测试。
-- 桌面进程在回环地址接受插件工具的请求（通用的工具网关，`duolo-app/src/tools.rs`），带着 Agent 进程的令牌。每次请求检查写代码的 Agent 是否仍在运行，再把任务的授权交给插件；不拿着引擎的锁等插件。
+- 桌面进程在回环地址接受插件工具的请求（通用的工具网关，`duolo-host/src/tools.rs`），带着 Agent 进程的令牌。每次请求检查写代码的 Agent 是否仍在运行，再把任务的授权交给插件；不拿着引擎的锁等插件。
 - 插件提供 `db_list_connections`、`db_describe`、`db_query`、`db_execute` 四个工具，Claude、Codex 通过 Duolo 的 MCP 桥使用。写代码的 Agent 也可以运行 `duolo tool ls`，再用 `duolo tool call db_query '{"connection":"<连接ID>","sql":"SELECT $1::int","params":[42]}'` 查询 PostgreSQL。SQLite 可用 `SELECT ?1`，MySQL 和 MariaDB 用 `SELECT ?`，每个问号绑定一个值。手机通过原有任务对话使用桌面 Agent 的授权，连接配置和 SQL 编辑器位于桌面端。

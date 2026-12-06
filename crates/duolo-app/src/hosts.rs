@@ -71,13 +71,12 @@ fn on_event(app: &AppHandle, event: Event) {
             }
             "task-states" => {
                 if let Ok(states) = serde_json::from_value(params) {
-                    remote.lock().hosts.entry(host).or_default().states = states;
+                    remote.set_states(&host, states);
                 }
             }
             "task-events" => {
                 if let Ok(events) = serde_json::from_value::<Vec<duolo_core::TaskEvent>>(params.clone()) {
-                    let events = events.into_iter().map(|e| duolo_host::phone::remote_event(&host, e));
-                    remote.lock().events.extend(events);
+                    remote.add_events(&host, events);
                 }
                 let _ = app.emit("host-task-events", json!({ "host": host, "events": params }));
             }
@@ -117,7 +116,7 @@ pub fn disconnect_all(state: &AppState) {
 /// Before restarting to update: the agents running on the hosts resume after it too, like this computer's.
 pub fn prepare_restart(state: &AppState) {
     if let Some(hosts) = state.hosts.get() {
-        let marked = hosts.prepare_restart(ASK_TIMEOUT);
+        let marked = hosts.prepare_restart(duolo_host::remote::ASK_TIMEOUT);
         if marked > 0 {
             eprintln!("update: {marked} agents on hosts will resume after the restart");
         }
@@ -311,115 +310,4 @@ fn upload(state: &AppState, host: &str, path: &str) -> Res<String> {
     let data = base64::engine::general_purpose::STANDARD.encode(std::fs::read(path)?);
     let saved = hosts(state)?.call(host, "save_paste", json!({ "name": name, "data": data }))?;
     saved.as_str().map(String::from).ok_or_else(|| duolo_host::Error::internal("save_paste: no path".into()))
-}
-
-/// What the desktop keeps of each connected host for its own loops (reminders, phones, plugins): the tasks' states
-/// it last reported, its share of the phones' overview (fetched again once the host's snapshot changed), and task
-/// events not yet passed on. A host that goes away is forgotten, so its tasks stop counting.
-#[derive(Default)]
-pub struct Remote(Mutex<RemoteInner>);
-
-#[derive(Default)]
-struct RemoteInner {
-    hosts: std::collections::BTreeMap<String, HostCache>,
-    events: Vec<duolo_core::TaskEvent>,
-}
-
-/// A host's share of the phones' overview.
-type PhonePart = duolo_host::phone::RemotePart;
-
-#[derive(Default)]
-struct HostCache {
-    states: duolo_host::live::StatesReport,
-    /// Its share of the phones' overview, and whether its snapshot changed since.
-    phone: Option<PhonePart>,
-    stale: bool,
-    fetching: bool,
-}
-
-/// How long the desktop's own loops wait for a host: one that hangs mustn't hold them up.
-pub const ASK_TIMEOUT: Duration = Duration::from_secs(10);
-
-impl std::fmt::Debug for Remote {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Remote").field("hosts", &self.lock().hosts.len()).finish()
-    }
-}
-
-impl Remote {
-    fn lock(&self) -> std::sync::MutexGuard<'_, RemoteInner> {
-        self.0.lock().unwrap_or_else(|p| p.into_inner())
-    }
-
-    /// Each host's tasks' states, for reminders.
-    pub fn states(&self) -> Vec<(String, duolo_host::live::StatesReport)> {
-        self.lock().hosts.iter().map(|(host, c)| (host.clone(), c.states.clone())).collect()
-    }
-
-    /// The hosts' task events since the last call, in the desktop's numbering.
-    pub fn take_events(&self) -> Vec<duolo_core::TaskEvent> {
-        std::mem::take(&mut self.lock().events)
-    }
-
-    fn changed(&self, host: &str) {
-        self.lock().hosts.entry(host.to_string()).or_default().stale = true;
-    }
-
-    fn forget(&self, host: &str) {
-        self.lock().hosts.remove(host);
-    }
-
-    /// The connected hosts' projects, tasks and agents for phones. A host whose snapshot changed is asked again in the
-    /// background, and what was there meanwhile is used, so a host that hangs never holds up the snapshot loop.
-    /// With `wait`, a host nothing is known of yet is asked here (at most [`ASK_TIMEOUT`]): a phone's sync waits
-    /// for its answer anyway.
-    pub fn phone_parts(&self, app: &AppHandle, hosts: &Arc<Hosts>, wait: bool) -> PhonePart {
-        let mut all = PhonePart::default();
-        for entry in hosts.connected() {
-            let (cached, refresh) = {
-                let mut inner = self.lock();
-                let cache = inner.hosts.entry(entry.id.clone()).or_default();
-                let refresh = (cache.stale || cache.phone.is_none()) && !cache.fetching;
-                if refresh {
-                    cache.fetching = true;
-                    cache.stale = false;
-                }
-                (cache.phone.clone(), refresh)
-            };
-            let part = match (cached, refresh) {
-                (None, true) if wait => fetch_phone_part(app, hosts, &entry),
-                (cached, true) => {
-                    let (app, hosts, entry) = (app.clone(), hosts.clone(), entry.clone());
-                    std::thread::spawn(move || {
-                        fetch_phone_part(&app, &hosts, &entry);
-                    });
-                    cached
-                }
-                (cached, false) => cached,
-            };
-            if let Some(part) = part {
-                all.merge(part);
-            }
-        }
-        all
-    }
-}
-
-/// Asks a host for its share of the phones' overview and keeps it; `None` when it didn't answer in time.
-fn fetch_phone_part(app: &AppHandle, hosts: &Hosts, entry: &duolo_host::hosts::HostEntry) -> Option<PhonePart> {
-    let answer = hosts.call_within(&entry.id, "phone_overview", Value::Null, ASK_TIMEOUT);
-    let part = answer
-        .ok()
-        .and_then(|v| serde_json::from_value::<duolo_core::wire::Overview>(v).ok())
-        .map(|overview| duolo_host::phone::remote_part(&entry.id, &entry.name, overview));
-    let state = app.state::<AppState>();
-    let mut inner = state.remote.lock();
-    let cache = inner.hosts.entry(entry.id.clone()).or_default();
-    cache.fetching = false;
-    match &part {
-        Some(part) => cache.phone = Some(part.clone()),
-        // Asked again next time.
-        None => cache.stale = true,
-    }
-    part
 }

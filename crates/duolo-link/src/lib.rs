@@ -143,7 +143,13 @@ impl Link {
         let server = options.server.trim_end_matches('/').to_string();
         // 换了服务器：之前的设备和手机都在旧服务器上。
         if saved.server != server {
-            saved = Saved { server: server.clone(), key: saved.key, ..Saved::default() };
+            saved = Saved {
+                server: server.clone(),
+                key: saved.key,
+                ever_paired: saved.ever_paired,
+                offer_launch_at_login: saved.offer_launch_at_login,
+                ..Saved::default()
+            };
         }
         let key = KeyPair::from_base64(&saved.key).unwrap_or_else(|_| KeyPair::generate());
         saved.key = key.secret_base64();
@@ -186,8 +192,7 @@ impl Link {
     }
 
     fn save(&self) -> Result<()> {
-        let saved = self.shared().saved.clone();
-        saved.save(&self.inner.options.paths.link_file())
+        self.shared().saved.save(&self.inner.options.paths.link_file())
     }
 
     fn api(&self) -> Api {
@@ -359,6 +364,15 @@ impl Link {
     /// 有没有配好对的手机（没有时不用写推送的内容）。
     pub fn has_phones(&self) -> bool {
         !self.inner.options.server.is_empty() && !self.shared().saved.phones.is_empty()
+    }
+
+    /// The first pairing and the offer are recorded together. Older versions queued the offer in settings.
+    pub fn login_offer_pending(&self, settings: &duolo_core::Settings) -> bool {
+        let shared = self.shared();
+        !self.inner.options.server.is_empty()
+            && !shared.saved.phones.is_empty()
+            && !settings.login_asked.unwrap_or(false)
+            && (shared.saved.offer_launch_at_login || settings.login_offer_pending)
     }
 
     /// 给不在线的手机发推送通知（在后台线程里请求服务器，不挡住调用方）。在线的手机开着应用，已经看到了。
@@ -543,22 +557,22 @@ impl Link {
     }
 
     /// 认出发消息的手机并解开：认识的用它的密钥；第一次来的，用还没用掉的配对密码逐个试。
-    fn open_from(&self, from: &str, id: &str, body: &str) -> Option<Vec<u8>> {
+    fn open_from(&self, from: &str, id: &str, body: &str) -> Result<Option<Vec<u8>>> {
         let (aad, known) = {
             let shared = self.shared();
             (crypto::header(id, from, &shared.saved.device), shared.channels.get(from).cloned())
         };
         if let Some(channel) = known {
-            return crypto::open(&channel.from_phone, body, &aad).ok();
+            return Ok(crypto::open(&channel.from_phone, body, &aad).ok());
         }
         if self.shared().saved.pairings.is_empty() {
-            return None;
+            return Ok(None);
         }
-        // 新手机：从服务器拿它的公钥。
-        let token = self.token().ok()?;
-        let (_, devices) = self.with_token_retry(&token, |api, token| api.devices(token)).ok()?;
-        let device = devices.into_iter().find(|d| d.id == from)?;
-        let phone_key = crypto::key32(&device.public_key).ok()?;
+        // Look up the new phone's public key before trying the pending pairing secrets.
+        let token = self.token()?;
+        let (_, devices) = self.with_token_retry(&token, |api, token| api.devices(token))?;
+        let Some(device) = devices.into_iter().find(|d| d.id == from) else { return Ok(None) };
+        let Ok(phone_key) = crypto::key32(&device.public_key) else { return Ok(None) };
         let mut shared = self.shared();
         let now = now_ms();
         let found = shared.saved.pairings.iter().filter(|p| p.expires_at > now).find_map(|pairing| {
@@ -567,24 +581,23 @@ impl Link {
             let plaintext = crypto::open(&channel.from_phone, body, &aad).ok()?;
             Some((pairing.secret.clone(), channel, plaintext))
         });
-        let (secret, channel, plaintext) = found?;
-        shared.saved.pairings.retain(|p| p.secret != secret);
-        shared.saved.phones.retain(|p| p.id != from);
-        shared.saved.phones.push(PhoneRecord {
+        let Some((secret, channel, plaintext)) = found else { return Ok(None) };
+        let phone = PhoneRecord {
             id: device.id.clone(),
             name: device.name,
             platform: device.platform,
             key: device.public_key,
             secret,
             paired_at: now,
-        });
+        };
+        let first_phone = shared.saved.pair(&self.inner.options.paths.link_file(), phone)?;
         shared.channels.insert(device.id.clone(), channel);
         shared.online.insert(device.id);
         drop(shared);
-        if let Err(err) = self.save() {
-            eprintln!("link: cannot save the new phone: {err:#}");
+        if first_phone {
+            self.inner.host.first_phone_paired();
         }
-        Some(plaintext)
+        Ok(Some(plaintext))
     }
 }
 

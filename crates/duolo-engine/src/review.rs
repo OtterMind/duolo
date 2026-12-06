@@ -36,7 +36,7 @@ struct Running {
 pub(crate) struct ReviewJob {
     /// Unix 秒。
     started_at: u64,
-    /// 还在运行的命令，还没启动或者已经结束时为 None。
+    /// The child while running; empty both before launch and after exit.
     running: Arc<Mutex<Option<Running>>>,
     /// 取消了：还在准备副本时取消的，准备好也不再启动。
     cancelled: Arc<AtomicBool>,
@@ -96,9 +96,9 @@ impl ReviewJob {
         self.started_at
     }
 
-    /// 结束后返回结论或错误说明；还在运行时返回 None。
-    pub(crate) fn take_result(&self) -> Option<Result<String, String>> {
-        self.result.lock().unwrap_or_else(|p| p.into_inner()).take()
+    /// Keep the result available until the engine commits it to the task.
+    pub(crate) fn result(&self) -> Option<Result<String, String>> {
+        self.result.lock().unwrap_or_else(|p| p.into_inner()).clone()
     }
 
     /// 结束审阅，等它的进程都消失（退出应用时用）。
@@ -135,7 +135,7 @@ fn prepare(worktree: &Path, copy: &Path, fork: &str) -> Result<()> {
     Ok(())
 }
 
-/// 在准备好的副本里运行审阅命令，等它结束，返回结论或错误说明。
+/// Run the reviewer in the prepared copy and collect its conclusion.
 fn run(review: Prompted, running: &Mutex<Option<Running>>, cancelled: &AtomicBool) -> Result<String, String> {
     let mut slot = running.lock().unwrap_or_else(|p| p.into_inner());
     if cancelled.load(Ordering::SeqCst) {
@@ -143,6 +143,7 @@ fn run(review: Prompted, running: &Mutex<Option<Running>>, cancelled: &AtomicBoo
     }
     let (mut child, tree) = review.spawn().map_err(|err| failure_text(&err.to_string()))?;
     let (Some(mut stdout), Some(mut stderr)) = (child.stdout.take(), child.stderr.take()) else {
+        drop(slot);
         stop(Some(Running { child, tree }));
         return Err(t("review.didNotFinish"));
     };
@@ -166,14 +167,18 @@ fn run(review: Prompted, running: &Mutex<Option<Running>>, cancelled: &AtomicBoo
         let Some(current) = slot.as_mut() else { break None };
         match current.child.try_wait() {
             Ok(Some(status)) => {
-                // 它留下的后台进程可能还占着输出管道，不结束就一直读不完。
-                if let Some(done) = slot.take() {
+                // Release the slot before waiting on descendants that may still own output pipes.
+                let done = slot.take();
+                drop(slot);
+                if let Some(done) = done {
                     done.tree.kill(None, KILL_WAIT);
                 }
                 break Some(status);
             }
             Ok(None) if started.elapsed() > TIMEOUT => {
-                stop(slot.take());
+                let timed_out = slot.take();
+                drop(slot);
+                stop(timed_out);
                 break None;
             }
             Ok(None) => {}
@@ -247,5 +252,30 @@ pub(crate) fn remove_leftovers(dir: &Path) {
                 let _ = duolo_git::remove_snapshot(&copy);
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failed_preparation_keeps_its_error_for_persistence() {
+        let dir = tempfile::tempdir().unwrap();
+        let command = OneShot::from(vec!["git".into()]);
+        let job = ReviewJob::spawn(
+            &command,
+            "Review changes",
+            dir.path().join("missing"),
+            dir.path().join("copy"),
+            "HEAD".into(),
+        )
+        .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while job.result.lock().unwrap().is_none() {
+            assert!(Instant::now() < deadline, "preparation did not finish");
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(job.result().unwrap().is_err());
     }
 }

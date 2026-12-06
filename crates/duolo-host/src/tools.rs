@@ -13,14 +13,13 @@ use duolo_core::UserError;
 use duolo_plugin_api::protocol::ToolCallParams;
 use duolo_plugin_host::{Host, HostError, PluginMessage};
 use serde_json::Value;
-use tauri::{AppHandle, Manager};
 
-use crate::AppState;
+use crate::Runtime;
 
 /// Largest request; SQL statements and the like fit easily.
 const MAX_REQUEST: u64 = 256 * 1024;
 
-fn request(state: &AppState, host: &Host, req: ToolRequest) -> Result<Value> {
+fn request(state: &Runtime, host: &Host, req: ToolRequest) -> Result<Value> {
     let task = {
         let mut engine = state.engine();
         engine.sync();
@@ -38,7 +37,7 @@ fn request(state: &AppState, host: &Host, req: ToolRequest) -> Result<Value> {
     })
 }
 
-fn serve(state: &AppState, host: &Host, mut socket: TcpStream) -> Result<()> {
+fn serve(state: &Runtime, host: &Host, mut socket: TcpStream) -> Result<()> {
     socket.set_read_timeout(Some(Duration::from_secs(3)))?;
     socket.set_write_timeout(Some(Duration::from_secs(5)))?;
     let mut body = Vec::new();
@@ -58,17 +57,16 @@ fn serve(state: &AppState, host: &Host, mut socket: TcpStream) -> Result<()> {
 }
 
 /// Starts taking tool requests. Call after the plugin host has started.
-pub fn listen(app: &AppHandle) -> Result<()> {
+pub fn listen(state: &Arc<Runtime>) -> Result<()> {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).context("tool listener")?;
-    app.state::<AppState>().engine().enable_agent_tools(listener.local_addr()?.port());
+    state.engine().enable_agent_tools(listener.local_addr()?.port());
     let listener = Arc::new(listener);
     // A fixed number of workers, so slow clients never make threads without end.
     for _ in 0..4 {
-        let app = app.clone();
+        let state = state.clone();
         let listener = listener.clone();
         std::thread::spawn(move || {
             for socket in listener.incoming().map_while(Result::ok) {
-                let state = app.state::<AppState>();
                 if let Some(host) = state.plugins.get() {
                     let _ = serve(&state, host, socket);
                 }

@@ -28,6 +28,7 @@ import { Sidebar, type SearchCommand } from "./components/Sidebar";
 import { Empty } from "./components/Empty";
 import { TaskView } from "./components/TaskView";
 import { Confirm, type ConfirmSpec } from "./components/Confirm";
+import { DesktopPrompts } from "./components/DesktopPrompts";
 import { QuitDialog } from "./components/QuitDialog";
 import { HandoffDialog, type Handoff } from "./components/HandoffDialog";
 import { AutomationsPage } from "./components/AutomationsPage";
@@ -668,35 +669,27 @@ export function App() {
   /** Quitting while something would stop with it asks whether to keep running in the background. */
   const [quitAsk, setQuitAsk] = useState<number | null>(null);
   const requestQuit = useCallback(() => {
-    // 告诉后端界面还在，不用弹系统的"没有响应"。
+    // Acknowledge before reading the options so the native fallback stays closed.
     void api.quitSeen();
-    const live = allTasks(snapRef.current)
-      .flatMap((t) => t.agents)
-      .filter((a) => isLive(a.status)).length;
-    void api.quitOptions().then(
+    void api.quitOptions(true).then(
       (options) => {
+        const live = options.live;
         if (options.remembered === true) return void api.goBackground().catch(fail);
-        // Chose to quit for good: still confirm when that stops running agents.
         if (options.remembered === false || (live === 0 && options.phones === 0 && options.automations === 0)) {
-          if (live === 0) return void api.quit().catch(fail);
-          return setConfirm({
-            title: t("confirm.quitTitle"),
-            // macOS 上关窗口只是隐藏；Windows / Linux 上关窗口就是退出，不提示。
-            body: t("confirm.quitBody", { count: live }) + (isMac ? "\n" + t("confirm.quitHideHint") : ""),
-            action: t("confirm.quitAction"),
-            danger: true,
-            run: () => api.quit(),
-          });
+          return void api.requestFullQuit().catch(fail);
         }
         setQuitAsk(live);
       },
       (err) => {
         // Without the options, quitting still has to work.
         fail(err);
+        const live = allTasks(snapRef.current)
+          .flatMap((t) => t.agents)
+          .filter((a) => isLive(a.status)).length;
         setQuitAsk(live);
       },
     );
-  }, [t, fail]);
+  }, [fail]);
 
   const cycleTask = useCallback(
     (delta: number) => {
@@ -1096,6 +1089,7 @@ export function App() {
         />
       )}
       {confirm && <Confirm spec={confirm} onDone={() => setConfirm(null)} onError={fail} />}
+      <DesktopPrompts blocked={confirm !== null || quitAsk !== null} onError={fail} />
       {quitAsk !== null && (
         <QuitDialog
           live={quitAsk}

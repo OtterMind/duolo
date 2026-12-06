@@ -4,20 +4,26 @@
 
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use duolo_core::text::truncate_chars;
+use duolo_core::wire::Notice;
 use duolo_core::wire::{
     AgentOption, AutomationOverview, AutomationRunOverview, BotAskOverview, BotEntryOverview, BotGroupOverview,
     BotHomeOverview, BotWakeOverview, DiffOverview, FindingOverview, Overview, PlanActionOverview,
     PlanAutomationOverview, PlanItemOverview, PlanOverview, ProjectOverview, PromptOverview, ReviewOverview,
     TaskOverview, TaskState, VoiceOverview,
 };
-use duolo_core::{AgentKind, AgentRole, RunOutcome, RunTrigger, TaskId};
+use duolo_core::{AgentKind, AgentRole, Command, CommandResult, RunOutcome, RunTrigger, TaskEvent, TaskId};
 use duolo_engine::Engine;
 
+use serde_json::json;
+
+use crate::hosts::Hosts;
 use crate::view::Snapshot;
+use crate::HostState;
 
 const PLAN_PROMPT_CHARS: usize = 2_000;
 /// 手机上每个定时任务带最近几次执行。
@@ -469,6 +475,204 @@ pub fn command_on(
     Some((host, serde_json::from_value(value).ok()?))
 }
 
+/// 给 `duolo_link` 用的电脑端：这台电脑的总览和连着的主机的（各自算好，桌面合并）。
+pub struct AppHost {
+    state: Arc<HostState>,
+    paired: Box<dyn Fn() + Send + Sync>,
+    /// 设置 → 手机 → 打开电脑上的网页。网页的每个请求都要看，放在内存里，不每次读设置文件、拿引擎的锁。
+    localhost: AtomicBool,
+}
+
+impl std::fmt::Debug for AppHost {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("AppHost")
+    }
+}
+
+impl AppHost {
+    pub fn new(
+        state: Arc<HostState>,
+        settings: &duolo_core::Settings,
+        paired: impl Fn() + Send + Sync + 'static,
+    ) -> Self {
+        let localhost = AtomicBool::new(localhost_enabled(settings));
+        Self { state, paired: Box::new(paired), localhost }
+    }
+
+    /// 设置里改了"在手机上打开本机网页"。
+    pub fn set_localhost(&self, on: bool) {
+        self.localhost.store(on, Ordering::Relaxed);
+    }
+
+    /// This computer's overview, with the phone theme the desktop chose.
+    pub fn overview(&self, engine: &mut Engine, snapshot: &Snapshot) -> Overview {
+        let mut overview = self.state.phone.overview(engine, snapshot);
+        overview.theme = crate::phone_theme::current();
+        overview
+    }
+}
+
+/// 快照里每个任务的状态，给 `Link::watch` 判断要不要提醒手机。
+/// 要提醒手机的任务写成通知：在等的提示、审阅的结论，或者最后一句话。
+pub fn notices(engine: &mut Engine, snapshot: &Snapshot, due: &[crate::reminders::Notice]) -> Vec<Notice> {
+    let mut out = Vec::new();
+    for project in &snapshot.projects {
+        for task in &project.tasks {
+            let id = TaskId(task.id);
+            let Some(state) = due.iter().find(|n| n.task == task.id).map(|n| n.state) else { continue };
+            let digest = engine.digest(id);
+            let review = task.review.as_ref();
+            // Duolo Bot reminds you of a plan to approve or its question (see `reminders::bot_waiting`).
+            let bot = (snapshot.bot == Some(task.id) && state == TaskState::NeedsYou)
+                .then(|| crate::reminders::bot_waiting(snapshot))
+                .flatten();
+            if let Some(text) = bot {
+                out.push(Notice {
+                    task: id,
+                    project: project.id.clone(),
+                    title: duolo_core::t("bot.name"),
+                    untitled: false,
+                    state,
+                    issues: 0,
+                    text,
+                });
+                continue;
+            }
+            let text = match state {
+                TaskState::NeedsYou => digest.prompt.as_ref().map(|(_, question, ..)| question.clone()),
+                TaskState::Issues | TaskState::ReviewFailed | TaskState::Passed | TaskState::Reviewed => {
+                    review.map(|r| r.summary.clone()).filter(|s| !s.is_empty())
+                }
+                _ => None,
+            }
+            .unwrap_or(digest.last);
+            out.push(Notice {
+                task: id,
+                project: project.id.clone(),
+                title: task.title.clone(),
+                untitled: task.untitled,
+                state,
+                issues: review.map_or(0, |r| r.issues),
+                text,
+            });
+        }
+    }
+    out
+}
+
+/// A remote host's answer, read as `T`; `None` when it isn't connected or answered something else (logged).
+fn ask<T: serde::de::DeserializeOwned>(hosts: &Hosts, host: &str, method: &str, args: serde_json::Value) -> Option<T> {
+    // Phones and plugins wait for this: a host that hangs is given up on.
+    match hosts.call_within(host, method, args, crate::remote::ASK_TIMEOUT).map(serde_json::from_value) {
+        Ok(Ok(value)) => Some(value),
+        Ok(Err(err)) => {
+            eprintln!("phone: {host} {method}: {err}");
+            None
+        }
+        Err(err) => {
+            eprintln!("phone: {host} {method}: {err}");
+            None
+        }
+    }
+}
+
+/// A remote task's events after `after`, from its host; `None` for this computer's tasks. Phones and plugins ask.
+pub fn remote_events(state: &HostState, task: TaskId, after: u64) -> Option<Vec<TaskEvent>> {
+    let hosts = state.hosts.get()?;
+    let (host, id) = hosts.task_on(task.0)?;
+    let events: Vec<TaskEvent> =
+        ask(hosts, &host, "phone_events", json!({ "task": id, "after": after })).unwrap_or_default();
+    Some(events.into_iter().map(|e| remote_event(&host, e)).collect())
+}
+
+/// A command for a remote task or project, run on its host (`id` keeps a retry from creating a second task), with
+/// the task it creates in the desktop's numbering; `None` for this computer's. Phones and plugins send them.
+pub fn remote_execute(state: &HostState, id: &str, command: &Command) -> Option<CommandResult> {
+    let hosts = state.hosts.get()?;
+    let (host, command) = command_on(command, |t| hosts.task_on(t))?;
+    Some(match ask::<CommandResult>(hosts, &host, "phone_execute", json!({ "id": id, "command": command })) {
+        Some(result) => {
+            CommandResult { task: result.task.map(|t| TaskId(crate::hosts::remote_task(&host, t.0))), ..result }
+        }
+        None => CommandResult {
+            ok: false,
+            task: None,
+            error: Some(duolo_core::UserError::HostNotConnected { host }.code().into()),
+        },
+    })
+}
+
+/// Whether a task or project id is a remote host's (`crate::hosts`): a plugin can't touch its folder yet.
+pub fn is_remote(task: Option<u64>, project: Option<&str>) -> bool {
+    task.is_some_and(|t| t >= crate::hosts::REMOTE_BASE)
+        || project.is_some_and(|p| crate::hosts::project_on(p).is_some())
+}
+
+/// Phones see this computer's projects and tasks and the connected hosts' (a WSL distro's), numbered the desktop's
+/// way; what a phone asks about a remote task goes to its host (docs/design/wsl-host.md, section 9).
+impl duolo_link::Host for AppHost {
+    fn first_phone_paired(&self) {
+        (self.paired)();
+    }
+
+    fn overview(&self) -> Overview {
+        let state = &self.state;
+        let mut overview = {
+            let mut engine = state.engine();
+            let snapshot = state.snapshot(&mut engine);
+            self.overview(&mut engine, &snapshot)
+        };
+        // The hosts' share, as kept for the snapshot loop (asked here only for a host nothing is known of yet).
+        if let Some(hosts) = state.hosts.get() {
+            state.remote.phone_parts(hosts, true).add_to(&mut overview);
+        }
+        overview
+    }
+
+    fn events_since(&self, task: TaskId, after: u64) -> Vec<TaskEvent> {
+        if let Some(events) = remote_events(&self.state, task, after) {
+            return events;
+        }
+        self.state.engine().events_since(task, after).unwrap_or_default()
+    }
+
+    fn review(&self, task: TaskId) -> Option<(u64, String)> {
+        let state = &self.state;
+        if let Some((hosts, (host, id))) = state.hosts.get().and_then(|h| h.task_on(task.0).map(|on| (h, on))) {
+            return ask::<Option<(u64, String)>>(hosts, &host, "phone_review", json!({ "task": id })).flatten();
+        }
+        let engine = state.engine();
+        let review = engine.state().task(task)?.review.clone()?;
+        Some((review.finished_at * 1000, review.output))
+    }
+
+    fn execute(&self, id: &str, command: Command) -> CommandResult {
+        remote_execute(&self.state, id, &command)
+            .unwrap_or_else(|| duolo_engine::ops::execute_from(&self.state.engine, Some(id), command))
+    }
+
+    fn created_by(&self, id: &str) -> Option<TaskId> {
+        if let Some(task) = duolo_engine::ops::created_by(&self.state.engine, id) {
+            return Some(task);
+        }
+        let hosts = self.state.hosts.get()?;
+        hosts.connected().into_iter().find_map(|entry| {
+            let task = ask::<Option<u64>>(hosts, &entry.id, "phone_created_by", json!({ "id": id })).flatten()?;
+            Some(TaskId(crate::hosts::remote_task(&entry.id, task)))
+        })
+    }
+
+    fn localhost_enabled(&self) -> bool {
+        self.localhost.load(Ordering::Relaxed)
+    }
+}
+
+/// 设置 → 手机 → 打开电脑上的网页：没设置过时开着（能配对的手机本来就能让 Agent 在这台电脑上运行命令，
+/// 这个开关不多给权限，只是省得在手机上看不了开发服务器）。
+pub fn localhost_enabled(settings: &duolo_core::Settings) -> bool {
+    settings.phone_localhost()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -476,6 +680,16 @@ mod tests {
 
     fn ubuntu(task: u64) -> Option<(String, u64)> {
         (task >= crate::hosts::REMOTE_BASE).then(|| ("wsl:Ubuntu".to_string(), task % crate::hosts::REMOTE_BASE))
+    }
+
+    #[test]
+    fn remote_tasks_and_projects_are_told_apart() {
+        let task = crate::hosts::remote_task("wsl:Ubuntu", 3);
+        let project = crate::hosts::remote_project("wsl:Ubuntu", "shop");
+        assert!(is_remote(Some(task), None));
+        assert!(is_remote(None, Some(&project)));
+        assert!(!is_remote(Some(3), Some("shop")));
+        assert!(!is_remote(None, None));
     }
 
     /// A phone's command for a remote task or project goes to its host with the host's numbers; the rest stays.

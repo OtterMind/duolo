@@ -313,7 +313,7 @@ Linux 上的 WebKitGTK 版本参差不齐。
 - 对应关系在 `duolo-plugin-host/src/themes.rs` 的 `phone_palette`：`bg`←`bg`、`raised`←`sunken`、`bubble`←`control`、
   `button`←`control-hover`、`text`、`muted`、`dim`、`line`、`green`←`brand`、`onGreen`←`on-brand`、`wait`←`need`、
   `bad`←`danger`、`write`、`review`、`gray`←`idle`；`greenText` 是 `brand`（和背景对比度不到 3 时和文字色各半混合），
-  `greenSoft` 是背景里混 12% 的 `brand`。电脑在启动和改外观时重算一次，放在 `duolo-app/src/phone_theme.rs`。
+  `greenSoft` 是背景里混 12% 的 `brand`。电脑在启动和改外观时重算一次，放在 `duolo-host/src/phone_theme.rs`。
 - 手机只认 `#rrggbb`，不认识的名字和读不出的值忽略（用自带的颜色）；`theme` 本身坏了也不影响总览的其他内容。
   两端的核心库里是 `PhoneTheme`（`colors(dark:)`、`colors(_:follow:)`），界面的 `Palette` 按名字替换。
   iOS 的颜色换了之后整个界面重建一次（会回到首页），只在电脑换主题或切开关时发生。

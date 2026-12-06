@@ -1164,7 +1164,7 @@ impl Engine {
     pub fn poll_reviews(&mut self) -> Vec<TaskId> {
         let mut results = Vec::new();
         for (&id, job) in &self.reviews {
-            if let Some(result) = job.take_result() {
+            if let Some(result) = job.result() {
                 let (ok, output) = match result {
                     Ok(output) => (true, output),
                     Err(err) => (false, err),
@@ -1190,8 +1190,8 @@ impl Engine {
             Ok(())
         });
         if saved.is_err() {
-            // 没存上（例如磁盘满了）：至少这次运行里能看到结论。
-            put(&mut self.state);
+            // Keep the jobs and retry on the next poll, including the final poll on shutdown.
+            return Vec::new();
         }
         let done: Vec<TaskId> = results.into_iter().map(|(id, _)| id).collect();
         for id in &done {
@@ -1456,6 +1456,13 @@ impl Engine {
         summary
     }
 
+    /// Count live sessions and every review whose conclusion still needs to be saved.
+    pub fn live_agent_count(&mut self) -> usize {
+        self.sessions.values_mut().map(|s| usize::from(s.poll_exit().is_none())).sum::<usize>()
+            + self.chats.values_mut().map(|c| usize::from(c.poll_exit().is_none())).sum::<usize>()
+            + self.reviews.len()
+    }
+
     pub fn has_live_sessions(&mut self) -> bool {
         self.sessions.values_mut().any(|s| s.poll_exit().is_none())
             || self.chats.values_mut().any(|c| c.poll_exit().is_none())
@@ -1479,6 +1486,7 @@ impl Engine {
 
     /// Detach the owned processes under the engine lock, then run the stop outside it.
     pub fn take_shutdown(&mut self) -> impl FnOnce() + Send + 'static + use<> {
+        self.poll_reviews();
         let sessions = self.sessions.drain().map(|(_, session)| session).collect();
         let chats = self.chats.drain().map(|(_, chat)| chat).collect();
         let reviews = self.reviews.drain().map(|(_, review)| review).collect::<Vec<_>>();
@@ -2063,6 +2071,57 @@ pub(crate) mod tests {
         assert_eq!(open(&format!("namer = []\n{fake}")), None, "写成空的就是不用");
         let none = fake.replace("\"git\"", "\"duolo-no-such-command\"");
         assert_eq!(open(&none), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn quit_protects_a_review_until_its_conclusion_is_saved() {
+        let (dir, mut engine, project) = engine_with_repo();
+        let id = engine.create_task(&project, "Review changes").unwrap();
+        let worktree = &engine.state().task(id).unwrap().worktree;
+        // Hold git add inside snapshot preparation so the child cannot start before the first assertion.
+        let hold_prepare = worktree.join(".hold-prepare");
+        std::fs::create_dir(&hold_prepare).unwrap();
+        git(worktree, &["config", "filter.review-gate.clean", "while test -d .hold-prepare; do sleep 0.05; done; cat"]);
+        std::fs::write(worktree.join(".gitattributes"), "review-input filter=review-gate\n").unwrap();
+        std::fs::write(worktree.join("review-input"), "changed\n").unwrap();
+        drop(engine);
+        let home = dir.path().join("home");
+        let release = dir.path().join("finish-review");
+        let started = release.with_extension("started");
+        let script = r#"touch "$0.started"; while [ ! -f "$0" ]; do sleep 0.05; done; echo 'No issues found'"#;
+        let command = serde_json::to_string(&["sh", "-c", script, release.to_str().unwrap()]).unwrap();
+        std::fs::write(home.join("config.toml"), format!("review_command = {command}")).unwrap();
+        let mut engine = Engine::open(Paths::at(&home)).unwrap();
+        engine.start_review(id).unwrap();
+        assert_eq!(engine.live_agent_count(), 1, "preparing the review must protect it from quit");
+        assert!(!started.exists());
+        std::fs::remove_dir(hold_prepare).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !started.exists() {
+            assert!(Instant::now() < deadline, "reviewer did not start");
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(engine.live_agent_count(), 1, "reviewer process is running");
+        std::fs::write(release, "").unwrap();
+        while engine.reviews[&id].result().is_none() {
+            assert!(Instant::now() < deadline, "review result missing");
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(engine.live_agent_count(), 1, "the conclusion is still in memory");
+        // Force an update failure, then restore the store before the shutdown poll.
+        let path = engine.paths().state_file();
+        let original = dir.path().join("original-state.json");
+        std::fs::rename(&path, &original).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert!(engine.poll_reviews().is_empty());
+        assert_eq!(engine.live_agent_count(), 1);
+        std::fs::remove_dir(&path).unwrap();
+        std::fs::rename(original, path).unwrap();
+        engine.shutdown();
+        assert_eq!(engine.live_agent_count(), 0);
+        let reopened = Engine::open(Paths::at(&home)).unwrap();
+        assert!(reopened.state().task(id).unwrap().review.as_ref().unwrap().ok);
     }
 
     #[test]

@@ -130,6 +130,9 @@ pub struct Settings {
     /// Whether we already asked about starting in the background at login (asked once, after the first phone pairs).
     #[serde(default)]
     pub login_asked: Option<bool>,
+    /// A launch-at-login offer queued by an earlier version before the offer was saved with the pairing.
+    #[serde(default)]
+    pub login_offer_pending: bool,
     /// Keep the computer from idle sleep while an agent is working; on when unset.
     #[serde(default)]
     pub keep_awake: Option<bool>,
@@ -220,6 +223,7 @@ impl Default for Settings {
             plugin_catalogs: None,
             quit_to_background: None,
             login_asked: None,
+            login_offer_pending: false,
             keep_awake: None,
         }
     }
@@ -238,8 +242,9 @@ impl Settings {
         save_json(path, self)
     }
 
-    /// 改一项再存回去：先读文件里最新的，免得盖掉别处（另一个窗口、命令行）刚改的。
+    /// Serialize read-modify-write across windows, background callbacks and CLI processes.
     pub fn update(path: &Path, change: impl FnOnce(&mut Self)) -> Result<()> {
+        let _lock = crate::store::Store::new(path).lock()?;
         let mut settings = Self::load(path)?;
         change(&mut settings);
         settings.save(path)
@@ -489,6 +494,21 @@ mod tests {
         let loaded = Settings::load(&path).unwrap();
         assert!(!loaded.phone_localhost());
         assert_eq!(loaded.language, "ja");
+    }
+
+    #[test]
+    fn concurrent_background_preferences_survive_the_first_pairing_prompt() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        std::thread::scope(|s| {
+            s.spawn(|| Settings::update(&path, |settings| settings.login_asked = Some(true)).unwrap());
+            s.spawn(|| Settings::update(&path, |settings| settings.keep_awake = Some(false)).unwrap());
+            s.spawn(|| Settings::update(&path, |settings| settings.quit_to_background = Some(true)).unwrap());
+        });
+        let settings = Settings::load(&path).unwrap();
+        assert_eq!(settings.login_asked, Some(true));
+        assert!(!settings.keep_awake());
+        assert_eq!(settings.quit_to_background, Some(true));
     }
 
     #[test]

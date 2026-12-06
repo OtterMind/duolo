@@ -18,6 +18,12 @@ pub struct Saved {
     pub device: String,
     /// 配对好的手机。
     pub phones: Vec<PhoneRecord>,
+    /// Survives unpairing the last phone and upgrading from a file with existing phones.
+    #[serde(default)]
+    pub ever_paired: bool,
+    /// Only a new first pairing makes this installation eligible for the launch-at-login offer.
+    #[serde(default)]
+    pub offer_launch_at_login: bool,
     /// 给出去、还没有手机用上的配对密码。
     pub pairings: Vec<OpenPairing>,
     /// 执行过的命令：同一个编号只执行一次，再来就回同样的结果。
@@ -78,7 +84,9 @@ pub const DONE_TTL_MS: u64 = 8 * 24 * 60 * 60 * 1000;
 impl Saved {
     /// 读取；文件损坏时从头来（重新配对就好）。
     pub fn load(path: &Path) -> Self {
-        load_json(path).unwrap_or_default()
+        let mut saved: Self = load_json(path).unwrap_or_default();
+        saved.ever_paired |= !saved.phones.is_empty();
+        saved
     }
 
     pub fn save(&self, path: &Path) -> Result<()> {
@@ -90,6 +98,20 @@ impl Saved {
             std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
         }
         Ok(())
+    }
+
+    /// Consume the pairing secret and announce the first phone only after the new identity is durable.
+    pub(crate) fn pair(&mut self, path: &Path, phone: PhoneRecord) -> Result<bool> {
+        let mut next = self.clone();
+        next.pairings.retain(|p| p.secret != phone.secret);
+        next.phones.retain(|p| p.id != phone.id);
+        next.phones.push(phone);
+        let first = !self.ever_paired;
+        next.offer_launch_at_login |= first;
+        next.ever_paired = true;
+        next.save(path)?;
+        *self = next;
+        Ok(first)
     }
 
     /// 去掉过期的配对密码和太旧的命令记录。
@@ -112,6 +134,40 @@ impl Saved {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_legacy_pairing_is_remembered_even_after_unpairing() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("link.json");
+        assert!(!Saved::load(&path).ever_paired);
+        std::fs::write(&path, r#"{"phones":[{"id":"existing"}]}"#).unwrap();
+        let mut saved = Saved::load(&path);
+        assert!(saved.ever_paired);
+        assert!(!saved.offer_launch_at_login);
+        saved.phones.clear();
+        saved.save(&path).unwrap();
+        assert!(Saved::load(&path).ever_paired);
+    }
+
+    #[test]
+    fn pairing_can_retry_after_a_failed_save() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("link.json");
+        std::fs::create_dir(&path).unwrap();
+        let secret = String::from("test secret");
+        let mut saved =
+            Saved { pairings: vec![OpenPairing { secret: secret.clone(), expires_at: u64::MAX }], ..Saved::default() };
+        let before = saved.clone();
+        let phone = PhoneRecord { id: "phone".into(), secret, ..PhoneRecord::default() };
+        assert!(saved.pair(&path, phone.clone()).is_err());
+        assert_eq!(saved, before);
+        std::fs::remove_dir(&path).unwrap();
+        assert!(saved.pair(&path, phone).unwrap());
+        assert!(saved.pairings.is_empty());
+        assert!(saved.offer_launch_at_login);
+        assert_eq!(Saved::load(&path), saved);
+        assert!(!saved.pair(&path, PhoneRecord { id: "second".into(), ..PhoneRecord::default() }).unwrap());
+    }
 
     #[test]
     fn saves_privately_and_prunes() {

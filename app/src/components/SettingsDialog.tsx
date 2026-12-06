@@ -435,11 +435,8 @@ function General({ env, onError }: { env: Check[] | null; onError(err: unknown):
 /** Running without a window (docs/design/background-service.md): what quitting does. */
 function BackgroundSettings({ onError }: { onError(err: unknown): void }) {
   const { t } = useI18n();
-  /** `undefined` while loading. */
-  const [onQuit, setOnQuit] = useState<boolean | null | undefined>(undefined);
   const [settings, setSettings] = useState<BackgroundSettingsView | null>(null);
   useEffect(() => {
-    api.quitOptions().then((o) => setOnQuit(o.remembered), onError);
     api.backgroundSettings().then(setSettings, onError);
   }, [onError]);
   const toggle = (label: string, hint: string, checked: boolean | undefined, set: (on: boolean) => Promise<void>, key: keyof BackgroundSettingsView) => (
@@ -464,6 +461,7 @@ function BackgroundSettings({ onError }: { onError(err: unknown): void }) {
       />
     </label>
   );
+  const onQuit = settings?.quitToBackground;
   const value = onQuit === true ? "background" : onQuit === false ? "quit" : "ask";
   return (
     <>
@@ -479,7 +477,7 @@ function BackgroundSettings({ onError }: { onError(err: unknown): void }) {
             disabled={onQuit === undefined}
             onChange={(e) => {
               const next = e.target.value === "background" ? true : e.target.value === "quit" ? false : null;
-              setOnQuit(next);
+              setSettings((old) => old && { ...old, quitToBackground: next });
               api.setQuitToBackground(next).catch(onError);
             }}
           >

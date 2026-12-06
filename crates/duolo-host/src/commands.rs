@@ -109,7 +109,23 @@ pub fn projects_dir() -> PathBuf {
     duolo_core::process::projects_dir()
 }
 
+/// Work that ends when this host shuts down.
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub struct QuitImpact {
+    pub live: usize,
+    pub automations: usize,
+}
+
 host_commands! {
+    /// Read the engine at quit time, including idle sessions and reviews still being saved.
+    fn quit_impact(host) -> QuitImpact {
+        let mut engine = host.engine();
+        Ok(QuitImpact {
+            live: engine.live_agent_count(),
+            automations: engine.state().automations.iter().filter(|a| a.enabled).count(),
+        })
+    }
+
     fn add_project(host, path: String) -> String {
         Ok(host.engine().add_project(&PathBuf::from(path))?.0)
     }

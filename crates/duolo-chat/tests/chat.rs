@@ -397,6 +397,15 @@ fn failed_start_reports_why() {
     assert_eq!(c.error().as_deref(), Some("not recorded"));
 }
 
+/// Cline 3.0.75 signed out of its own account: the turn is refused with a JSON-RPC error. The chat goes back to
+/// idle and says why (the desktop shows it under the conversation).
+#[test]
+fn refused_turn_reports_why() {
+    let mut c = chat("cline-3.0.75-signed-out.txt", Spec { prompt: Some("Create a file".into()), ..Spec::default() });
+    until(&mut c, "the refusal", |c, _| c.status() == Status::Idle && c.error().is_some());
+    assert!(c.error().unwrap().starts_with("Authentication required"), "{:?}", c.error());
+}
+
 /// 用真的 Agent 跑一遍：开会话、干活（要授权时都允许）、退出后接回同一个会话再问一句。
 /// 要装好、登录好对应的 CLI，手动运行，例如：
 /// `cargo test -p duolo-chat --test chat real_claude -- --ignored`

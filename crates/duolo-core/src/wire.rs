@@ -412,6 +412,10 @@ pub struct ProjectOverview {
     pub branch: String,
     #[serde(default)]
     pub branches: Vec<String>,
+    /// The remote host the project is on, by name (a WSL distro, "Ubuntu"); absent for the desktop itself. Its tasks'
+    /// numbers are the desktop's own for them (docs/design/wsl-host.md, section 9).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
 }
 
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -420,6 +424,9 @@ pub struct ProjectOverview {
 pub struct TaskOverview {
     pub id: TaskId,
     pub project: String,
+    /// The remote host the task runs on, by name; absent for the desktop itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
     pub title: String,
     /// 还没有需求的空白任务，界面按当前语言显示为"新任务"。
     #[serde(default)]

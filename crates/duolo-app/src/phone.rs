@@ -5,7 +5,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use duolo_core::wire::{Notice, Overview, TaskState};
 use duolo_core::{Command, CommandResult, TaskEvent, TaskId};
 use duolo_engine::Engine;
+use duolo_host::hosts::Hosts;
 use duolo_host::phone::PhoneView;
+use serde_json::json;
 use tauri::{AppHandle, Manager};
 
 use crate::view::Snapshot;
@@ -93,31 +95,97 @@ pub fn notices(engine: &mut Engine, snapshot: &Snapshot, due: &[crate::alerts::N
     out
 }
 
+/// A remote host's answer, read as `T`; `None` when it isn't connected or answered something else (logged).
+fn ask<T: serde::de::DeserializeOwned>(hosts: &Hosts, host: &str, method: &str, args: serde_json::Value) -> Option<T> {
+    match hosts.call(host, method, args).map(serde_json::from_value) {
+        Ok(Ok(value)) => Some(value),
+        Ok(Err(err)) => {
+            eprintln!("phone: {host} {method}: {err}");
+            None
+        }
+        Err(err) => {
+            eprintln!("phone: {host} {method}: {err}");
+            None
+        }
+    }
+}
+
+/// Phones see this computer's projects and tasks and the connected hosts' (a WSL distro's), numbered the desktop's
+/// way; what a phone asks about a remote task goes to its host (docs/design/wsl-host.md, section 9).
 impl duolo_link::Host for AppHost {
     fn overview(&self) -> Overview {
         let state = self.state();
-        let mut engine = state.engine();
-        let snapshot = state.snapshot(&mut engine);
-        self.overview(&mut engine, &snapshot)
+        let mut overview = {
+            let mut engine = state.engine();
+            let snapshot = state.snapshot(&mut engine);
+            self.overview(&mut engine, &snapshot)
+        };
+        // Asked with the engine's lock released: a host may take a moment.
+        if let Some(hosts) = state.hosts.get() {
+            for entry in hosts.connected() {
+                if let Some(remote) = ask::<Overview>(hosts, &entry.id, "phone_overview", serde_json::Value::Null) {
+                    let (projects, tasks) = duolo_host::phone::remote_part(&entry.id, &entry.name, remote);
+                    overview.projects.extend(projects);
+                    overview.tasks.extend(tasks);
+                }
+            }
+        }
+        overview
     }
 
     fn events_since(&self, task: TaskId, after: u64) -> Vec<TaskEvent> {
-        self.state().engine().events_since(task, after).unwrap_or_default()
+        let state = self.state();
+        if let Some((hosts, (host, id))) = state.hosts.get().and_then(|h| h.task_on(task.0).map(|on| (h, on))) {
+            let events: Vec<TaskEvent> =
+                ask(hosts, &host, "phone_events", json!({ "task": id, "after": after })).unwrap_or_default();
+            return events.into_iter().map(|e| duolo_host::phone::remote_event(&host, e)).collect();
+        }
+        let events = state.engine().events_since(task, after).unwrap_or_default();
+        events
     }
 
     fn review(&self, task: TaskId) -> Option<(u64, String)> {
         let state = self.state();
+        if let Some((hosts, (host, id))) = state.hosts.get().and_then(|h| h.task_on(task.0).map(|on| (h, on))) {
+            return ask::<Option<(u64, String)>>(hosts, &host, "phone_review", json!({ "task": id })).flatten();
+        }
         let engine = state.engine();
         let review = engine.state().task(task)?.review.clone()?;
         Some((review.finished_at * 1000, review.output))
     }
 
     fn execute(&self, id: &str, command: Command) -> CommandResult {
-        duolo_engine::ops::execute_from(&self.state().engine, Some(id), command)
+        let state = self.state();
+        let routed = state
+            .hosts
+            .get()
+            .and_then(|hosts| duolo_host::phone::command_on(&command, |t| hosts.task_on(t)).map(|r| (hosts, r)));
+        let Some((hosts, (host, command))) = routed else {
+            return duolo_engine::ops::execute_from(&state.engine, Some(id), command);
+        };
+        match ask::<CommandResult>(hosts, &host, "phone_execute", json!({ "id": id, "command": command })) {
+            Some(result) => CommandResult {
+                task: result.task.map(|t| TaskId(duolo_host::hosts::remote_task(&host, t.0))),
+                ..result
+            },
+            None => CommandResult {
+                ok: false,
+                task: None,
+                error: Some(duolo_core::UserError::HostNotConnected { host: host.clone() }.code().into()),
+            },
+        }
     }
 
     fn created_by(&self, id: &str) -> Option<TaskId> {
-        duolo_engine::ops::created_by(&self.state().engine, id)
+        let state = self.state();
+        if let Some(task) = duolo_engine::ops::created_by(&state.engine, id) {
+            return Some(task);
+        }
+        let hosts = state.hosts.get()?;
+        hosts.connected().into_iter().find_map(|entry| {
+            let task = ask::<Option<u64>>(hosts, &entry.id, "phone_created_by", json!({ "id": id })).flatten()?;
+            Some(TaskId(duolo_host::hosts::remote_task(&entry.id, task)))
+        })
     }
 
     fn localhost_enabled(&self) -> bool {

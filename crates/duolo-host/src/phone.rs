@@ -149,7 +149,13 @@ impl PhoneView {
             // 调度 bot 所在的项目也不算项目：bot 置顶，见 `Overview::bot`。
             if snapshot.bot_project.as_deref() != Some(project.id.as_str()) {
                 let (branch, branches) = self.branches_of(&project.root);
-                projects.push(ProjectOverview { id: project.id.clone(), name: project.name.clone(), branch, branches });
+                projects.push(ProjectOverview {
+                    id: project.id.clone(),
+                    name: project.name.clone(),
+                    branch,
+                    branches,
+                    host: None,
+                });
             }
             for task in &project.tasks {
                 let id = TaskId(task.id);
@@ -162,6 +168,7 @@ impl PhoneView {
                 let reviewer = AgentKind(task.reviewer.kind.clone());
                 tasks.push(TaskOverview {
                     id,
+                    host: None,
                     project: project.id.clone(),
                     title: task.title.clone(),
                     untitled: task.untitled,
@@ -360,9 +367,102 @@ fn bot_home_overview(engine: &Engine) -> BotHomeOverview {
     }
 }
 
+/// A remote host's projects and tasks as the desktop sends them to phones: numbered the desktop's way
+/// (`hosts::remote_task`, `hosts::remote_project`, the same as the UI) and labelled with the host's `name`. Its
+/// agents, plans, automations and bot stay its own for now (step 5 continues there).
+pub fn remote_part(host: &str, name: &str, overview: Overview) -> (Vec<ProjectOverview>, Vec<TaskOverview>) {
+    let projects = overview
+        .projects
+        .into_iter()
+        .map(|p| ProjectOverview { id: crate::hosts::remote_project(host, &p.id), host: Some(name.to_string()), ..p })
+        .collect();
+    let tasks = overview
+        .tasks
+        .into_iter()
+        .map(|t| TaskOverview {
+            id: TaskId(crate::hosts::remote_task(host, t.id.0)),
+            project: crate::hosts::remote_project(host, &t.project),
+            host: Some(name.to_string()),
+            ..t
+        })
+        .collect();
+    (projects, tasks)
+}
+
+/// A remote host's event in the desktop's numbering.
+pub fn remote_event(host: &str, event: duolo_core::TaskEvent) -> duolo_core::TaskEvent {
+    duolo_core::TaskEvent { task: TaskId(crate::hosts::remote_task(host, event.task.0)), ..event }
+}
+
+/// Where a phone's command runs: on the remote host its task or project is on (with the host's own numbers), or
+/// `None` for this computer. `task_on` finds a remote task's host (`Hosts::task_on`).
+pub fn command_on(
+    command: &duolo_core::Command,
+    task_on: impl Fn(u64) -> Option<(String, u64)>,
+) -> Option<(String, duolo_core::Command)> {
+    let mut value = serde_json::to_value(command).ok()?;
+    let fields = value.as_object_mut()?;
+    let host = if let Some(task) = fields.get("task").and_then(serde_json::Value::as_u64) {
+        let (host, id) = task_on(task)?;
+        fields.insert("task".into(), id.into());
+        host
+    } else if let Some((host, id)) = fields.get("project").and_then(|p| p.as_str()).and_then(crate::hosts::project_on) {
+        let (host, id) = (host.to_string(), id.to_string());
+        fields.insert("project".into(), id.into());
+        host
+    } else {
+        return None;
+    };
+    Some((host, serde_json::from_value(value).ok()?))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use duolo_core::Command;
+
+    fn ubuntu(task: u64) -> Option<(String, u64)> {
+        (task >= crate::hosts::REMOTE_BASE).then(|| ("wsl:Ubuntu".to_string(), task % crate::hosts::REMOTE_BASE))
+    }
+
+    /// A phone's command for a remote task or project goes to its host with the host's numbers; the rest stays.
+    #[test]
+    fn commands_go_where_their_task_is() {
+        let remote = crate::hosts::remote_task("wsl:Ubuntu", 5);
+        let send = Command::SendMessage { task: TaskId(remote), text: "go on".into() };
+        let (host, routed) = command_on(&send, ubuntu).unwrap();
+        assert_eq!(host, "wsl:Ubuntu");
+        assert_eq!(routed, Command::SendMessage { task: TaskId(5), text: "go on".into() });
+        assert_eq!(command_on(&Command::SendMessage { task: TaskId(5), text: "x".into() }, ubuntu), None);
+        let create: Command = serde_json::from_value(serde_json::json!({
+            "type": "create_task", "project": crate::hosts::remote_project("wsl:Ubuntu", "shop"), "prompt": "fix it"
+        }))
+        .unwrap();
+        let (host, routed) = command_on(&create, ubuntu).unwrap();
+        assert_eq!(host, "wsl:Ubuntu");
+        assert_eq!(serde_json::to_value(&routed).unwrap()["project"], "shop");
+        // The bot, plans and automations are this computer's.
+        assert_eq!(command_on(&Command::OpenBot, ubuntu), None);
+    }
+
+    #[test]
+    fn a_remote_overview_is_numbered_and_labelled() {
+        let overview: Overview = serde_json::from_value(serde_json::json!({
+            "rev": 0,
+            "projects": [{ "id": "shop", "name": "shop" }],
+            "tasks": [{
+                "id": 3, "project": "shop", "title": "Fix", "status": "idle", "state": "writing",
+                "writer": { "kind": "k", "name": "K" }, "reviewer": { "kind": "k", "name": "K" }, "updatedAt": 1
+            }]
+        }))
+        .unwrap();
+        let (projects, tasks) = remote_part("wsl:Ubuntu", "Ubuntu", overview);
+        assert_eq!(projects[0].id, crate::hosts::remote_project("wsl:Ubuntu", "shop"));
+        assert_eq!(projects[0].host.as_deref(), Some("Ubuntu"));
+        assert_eq!(tasks[0].id.0, crate::hosts::remote_task("wsl:Ubuntu", 3));
+        assert_eq!(tasks[0].project, projects[0].id);
+        assert_eq!(tasks[0].host.as_deref(), Some("Ubuntu"));
+    }
 
     /// 读分支要 300 毫秒的项目：拿分支列表不等它（调用方拿着引擎的锁），读完以后才有；读的期间不重复读。
     #[test]

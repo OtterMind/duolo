@@ -323,3 +323,26 @@ fn the_host_reports_its_own_paths() {
     assert!(Path::new(home).is_absolute() && !home.contains('\\'), "{home}");
     s.hosts.disconnect_all(Duration::from_secs(10));
 }
+
+/// What phones see of a remote host comes from the host itself and is numbered as the desktop numbers it (Orca
+/// #57733, T3 #16817: phones didn't see the WSL side at all).
+#[test]
+fn phones_see_a_remote_hosts_projects() {
+    let s = setup();
+    s.connect("wsl:Ubuntu", SERVE);
+    s.connected("wsl:Ubuntu");
+    let folder = s.dir.path().join("shop");
+    std::fs::create_dir(&folder).unwrap();
+    s.hosts.call("wsl:Ubuntu", "add_project", json!({ "path": folder.display().to_string() })).unwrap();
+    let overview: duolo_core::wire::Overview =
+        serde_json::from_value(s.hosts.call("wsl:Ubuntu", "phone_overview", Value::Null).unwrap()).unwrap();
+    let (projects, tasks) = duolo_host::phone::remote_part("wsl:Ubuntu", "Ubuntu", overview);
+    assert_eq!(projects.len(), 1);
+    assert_eq!(projects[0].id, duolo_host::hosts::remote_project("wsl:Ubuntu", "shop"));
+    assert_eq!(projects[0].host.as_deref(), Some("Ubuntu"));
+    assert!(tasks.is_empty());
+    // A phone's events for a task the host doesn't have: none, not an error.
+    let events = s.hosts.call("wsl:Ubuntu", "phone_events", json!({ "task": 1, "after": 0 })).unwrap();
+    assert_eq!(events, json!([]));
+    s.hosts.disconnect_all(Duration::from_secs(10));
+}

@@ -28,8 +28,13 @@ struct FakeHost {
 
 impl Host for FakeHost {
     fn overview(&self) -> Overview {
-        let project =
-            ProjectOverview { id: "shop".into(), name: "shop".into(), branch: "main".into(), branches: vec![] };
+        let project = ProjectOverview {
+            id: "shop".into(),
+            name: "shop".into(),
+            branch: "main".into(),
+            branches: vec![],
+            host: None,
+        };
         Overview {
             projects: vec![project],
             writer: "writer".into(),

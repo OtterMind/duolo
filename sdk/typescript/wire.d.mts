@@ -77,7 +77,7 @@ export type PluginEvent = (TaskEvent | QuotaEvent | TaskStates);
 
 export type ProjectGrants = { defaults: Record<string, string>; tasks: Array<TaskGrants> };
 
-export type ProjectOverview = { branch?: string; branches?: Array<string>; id: string; name: string };
+export type ProjectOverview = { branch?: string; branches?: Array<string>; host?: string | null; id: string; name: string };
 
 export type PromptOverview = { detail?: string; options: Array<string>; question: string; seq: number };
 
@@ -111,7 +111,7 @@ export type TaskEvent = { at: number; seq: number; task: number } & ({ branch: s
 
 export type TaskGrants = { grants: Record<string, string | null>; task: number };
 
-export type TaskOverview = { automation?: string | null; branch?: string; diff?: (DiffOverview | null); id: number; last?: string; project: string; prompt?: (PromptOverview | null); repo?: string; review?: (ReviewOverview | null); reviewer: AgentOption; reviewingSince?: number | null; screen?: string | null; seq?: number; since?: number; state?: TaskState; status: string; title: string; untitled?: boolean; updatedAt: number; writer: AgentOption };
+export type TaskOverview = { automation?: string | null; branch?: string; diff?: (DiffOverview | null); host?: string | null; id: number; last?: string; project: string; prompt?: (PromptOverview | null); repo?: string; review?: (ReviewOverview | null); reviewer: AgentOption; reviewingSince?: number | null; screen?: string | null; seq?: number; since?: number; state?: TaskState; status: string; title: string; untitled?: boolean; updatedAt: number; writer: AgentOption };
 
 export type TaskState = ("review_failed" | "writing" | "reviewing" | "passed" | "ended" | "not_started" | "needs_you" | "issues" | "crashed" | "reviewed" | "written");
 

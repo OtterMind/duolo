@@ -190,6 +190,34 @@ host_commands! {
         Ok(projects_dir().display().to_string())
     }
 
+    /// What phones see of this host, for the desktop to merge with its own (docs/design/wsl-host.md, section 9).
+    fn phone_overview(host) -> duolo_core::wire::Overview {
+        let mut engine = host.engine();
+        let snapshot = view::snapshot(&mut engine, false);
+        Ok(host.phone.overview(&mut engine, &snapshot))
+    }
+
+    /// A task's events after `after`, for a phone.
+    fn phone_events(host, task: u64, after: u64) -> Vec<TaskEvent> {
+        Ok(host.engine().events_since(TaskId(task), after).unwrap_or_default())
+    }
+
+    /// The task's last review, finished when (Unix milliseconds) and in full, for a phone.
+    fn phone_review(host, task: u64) -> Option<(u64, String)> {
+        let engine = host.engine();
+        Ok(engine.state().task(TaskId(task)).and_then(|t| t.review.clone()).map(|r| (r.finished_at * 1000, r.output)))
+    }
+
+    /// A phone's command `id` (a task it creates remembers the id, so a retry doesn't create two).
+    fn phone_execute(host, id: String, command: Command) -> CommandResult {
+        Ok(ops::execute_from(&host.engine, Some(&id), command))
+    }
+
+    /// The task a phone's command `id` created, when it ran before (the desktop quit half-way).
+    fn phone_created_by(host, id: String) -> Option<u64> {
+        Ok(ops::created_by(&host.engine, &id).map(|t| t.0))
+    }
+
     /// A file pasted for an agent on this host from another computer (the desktop's clipboard): saved under its
     /// own name in this user's Duolo folder (`/tmp` may hold another user's folder of the same name), and its path
     /// is what the agent gets.

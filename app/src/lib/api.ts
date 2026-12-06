@@ -413,6 +413,20 @@ export interface TaskToolbar {
   order: string[];
 }
 
+/** A WSL distro (`duolo_host::wsl::Distro`). */
+export interface WslDistro {
+  name: string;
+  /** 1 or 2. */
+  version: number;
+  default: boolean;
+}
+
+/** WSL on this computer (`duolo_host::wsl::Detected`). */
+export interface WslDetected {
+  installed: boolean;
+  distros: WslDistro[];
+}
+
 export interface Snapshot {
   projects: Project[];
   /** 项目按你最近动过的排（设置里选的）；否则按拖好的顺序，侧边栏可以拖动。 */
@@ -1260,6 +1274,16 @@ export const api = {
   setLoginAsked: () => invoke<void>("set_login_asked"),
   setKeepAwake: (on: boolean) => invoke<void>("set_keep_awake", { on }),
   offlineSummary: () => invoke<OfflineSummary>("offline_summary"),
+
+  /** WSL on this computer, from the registry (nothing elsewhere; nothing is started). */
+  wslDetect: () => invokeLocal<WslDetected>("wsl_detect"),
+  /** Adds a WSL distro as a host and connects it; returns its id (`wsl:<distro>`). */
+  hostAddWsl: (distro: string) => invokeLocal<string>("host_add_wsl", { distro }),
+  /** Disconnects a remote host and takes it off the list; its projects stay on it. */
+  hostRemove: (host: string) => invokeLocal<void>("host_remove", { host }),
+  hostReconnect: (host: string) => invokeLocal<void>("host_reconnect", { host }),
+  /** The end of a remote host's own log. */
+  hostLog: (host: string) => invokeLocal<string>("host_log", { host }),
 
   /** Receive the specified session's history followed by its live output. */
   attach(r: AgentRef, session: number, onData: (bytes: Uint8Array) => void) {

@@ -11,8 +11,10 @@ import {
   LayoutGrid,
   Plus,
   Search,
+  Server,
   Settings,
   SquareTerminal,
+  TriangleAlert,
   X,
 } from "lucide-react";
 
@@ -36,6 +38,7 @@ import { isMac, kbd, modKey } from "../lib/platform";
 import { beginPaneDrag } from "../lib/paneDrag";
 import { onViewRequest } from "../lib/viewRequests";
 import { WallpaperLayer } from "./WallpaperLayer";
+import { useHosts } from "../lib/hosts";
 
 interface Props {
   snap: Snapshot | null;
@@ -304,6 +307,16 @@ export function Sidebar(props: Props) {
                   {folded ? <Folder {...ICON} className="project-icon" /> : <FolderOpen {...ICON} className="project-icon" />}
                   <span className="ellipsis">{project.name}</span>
                 </button>
+                {project.host && (
+                  <HostBadge
+                    host={project.host}
+                    root={project.root}
+                    onOpen={() => {
+                      rememberSettingsTab("wsl");
+                      props.onOpenSettings();
+                    }}
+                  />
+                )}
                 {folded && project.tasks.length > 0 && <FoldedCounts tasks={project.tasks} />}
                 {automations(project.id) > 0 && (
                   <button
@@ -852,4 +865,33 @@ function keepOrder<T, K>(items: T[], key: (item: T) => K, order: K[]): T[] {
   const index = new Map(order.map((k, i) => [k, i]));
   const rank = (item: T) => index.get(key(item)) ?? -1;
   return [...items].sort((a, b) => rank(a) - rank(b));
+}
+
+/**
+ * Where a remote project runs: its distro's name (a WSL host is `wsl:<distro>`). In red when the host can't be
+ * reached, opening Settings → WSL for why; its tooltip says when the project is on a Windows drive, which is slow
+ * from WSL.
+ */
+function HostBadge({ host, root, onOpen }: { host: string; root: string; onOpen(): void }) {
+  const t = useT();
+  const status = useHosts().find((h) => h.id === host)?.status;
+  const name = host.replace(/^wsl:/, "");
+  const failed = status?.state === "failed";
+  const onWindowsDrive = /^\/mnt\/[a-z](\/|$)/i.test(root);
+  const title = [failed ? t("host.unreachable", { name }) : t("host.badge", { name })];
+  if (onWindowsDrive) title.push(t("wsl.onWindowsDrive"));
+  return (
+    <button
+      className={`host-badge${failed ? " is-failed" : ""}`}
+      title={title.join("\n")}
+      aria-label={title[0]}
+      onClick={(e) => {
+        e.stopPropagation();
+        onOpen();
+      }}
+    >
+      {failed || onWindowsDrive ? <TriangleAlert size={11} strokeWidth={1.75} /> : <Server size={11} strokeWidth={1.75} />}
+      <span className="ellipsis">{name}</span>
+    </button>
+  );
 }

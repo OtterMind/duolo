@@ -1,7 +1,7 @@
 import { setVoiceEnabled, useVoiceEnabled } from "../lib/voiceSwitch";
 import { useAccountPlugins } from "../lib/accountPlugins";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Bot, Info, Mic, Minus, Palette, Plus, Puzzle, Search, SlidersHorizontal, Smartphone, TriangleAlert, UserRound, X } from "lucide-react";
+import { Bot, Info, Mic, Minus, Palette, Plus, Puzzle, Search, Server, SlidersHorizontal, Smartphone, TriangleAlert, UserRound, X } from "lucide-react";
 
 import { LOCALES, useI18n, type LanguagePref, type MessageKey } from "../i18n";
 import {
@@ -19,7 +19,7 @@ import {
   type VoiceSettings,
 } from "../lib/api";
 import { agentOptions, defaultChoice, rememberChoice } from "../lib/agents";
-import { isMac, TALK_KEY } from "../lib/platform";
+import { isMac, isWindows, TALK_KEY } from "../lib/platform";
 import { agentEnabled, allPlugins } from "../lib/plugins";
 import { requestSetup, requestUpdate } from "../lib/setup";
 import { FONT_SIZES, setTerminalFontSize, terminalFontSize } from "../lib/terminalFont";
@@ -28,9 +28,10 @@ import { AgentSettings } from "./AgentSettings";
 import { AgentIcon } from "./AgentIcon";
 import { AppearanceSettings } from "./AppearanceSettings";
 import { PhoneSettings } from "./PhoneSettings";
+import { WslSettings } from "./WslSettings";
 import { PluginSettings } from "./PluginSettings";
 
-type Tab = "general" | "appearance" | "agents" | "voice" | "phone" | "accounts" | "plugins" | "about";
+type Tab = "general" | "appearance" | "agents" | "voice" | "phone" | "wsl" | "accounts" | "plugins" | "about";
 
 const TAB_KEY = "duolo.settingsTab";
 
@@ -58,6 +59,7 @@ const KEYWORDS: Record<Tab, MessageKey[]> = {
   accounts: ["account.autoSwitch", "account.freshSession", "account.add", "usage.title"],
   voice: ["settings.voiceOn", "settings.hotkey", "settings.organize", "settings.voiceWords"],
   phone: ["phone.pair", "phone.paired", "phone.localhost"],
+  wsl: ["wsl.intro", "wsl.use", "wsl.notInstalled", "host.viewLog"],
   plugins: [],
   about: ["settings.checkUpdates", "update.autoCheck", "settings.configFile", "settings.dataDir", "settings.agentVersions"],
 };
@@ -106,6 +108,8 @@ export function SettingsDialog({
     [
       { id: "voice", label: t("settings.voice"), icon: Mic },
       { id: "phone", label: t("settings.phone"), icon: Smartphone },
+      // WSL exists only on Windows; elsewhere the page isn't there at all.
+      ...(isWindows ? [{ id: "wsl" as const, label: t("settings.wsl"), icon: Server }] : []),
     ],
     [
       { id: "plugins", label: t("settings.plugins"), icon: Puzzle },
@@ -225,6 +229,7 @@ export function SettingsDialog({
             )}
             {tab === "voice" && <Voice onError={onError} />}
             {tab === "phone" && <PhoneSettings onError={onError} />}
+            {tab === "wsl" && <WslSettings onError={onError} />}
             {tab === "accounts" && <AccountSettings key={accountPlugins.revision} onError={onError} />}
             {tab === "agents" && <AgentSettings onError={onError} />}
             {tab === "plugins" && <PluginSettings onError={onError} />}

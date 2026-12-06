@@ -1444,6 +1444,61 @@ body.is-resizing * {
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
+/* Settings → WSL, and remote hosts in the sidebar */
+.wsl-distro + .wsl-distro {
+  border-top: 1px solid var(--line);
+}
+.wsl-notice {
+  min-height: 0;
+  padding-top: 0;
+}
+.wsl-command {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 9px;
+  padding: 6px 6px 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font: 12px var(--mono);
+  user-select: text;
+}
+.settings-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin: 8px 0 14px;
+}
+.host-log {
+  max-height: 260px;
+  margin: 0 0 9px;
+  overflow: auto;
+  font: 11.5px/1.5 var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.add-host {
+  margin-bottom: 10px;
+}
+.add-host select {
+  flex: 1;
+}
+.host-badge {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 3px;
+  max-width: 96px;
+  overflow: hidden;
+  color: var(--dim);
+  font-size: 10.5px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.host-badge.is-failed {
+  color: var(--danger-text);
+  cursor: pointer;
+}
 /* 设置 → 手机 */
 .link-dot {
   flex: none;

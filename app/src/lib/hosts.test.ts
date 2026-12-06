@@ -12,10 +12,12 @@ import {
   projectOn,
   remoteProject,
   remoteTask,
+  fromUnc,
   resetHosts,
   route,
   setRemote,
   taskOn,
+  windowsToMnt,
 } from "./hosts";
 
 function task(id: number, extra: Partial<Task> = {}): Task {
@@ -113,4 +115,15 @@ it("sends a new task in a remote project to its host and numbers the result", as
   expect(await route("fork_task", { task: remoteTask("wsl:Ubuntu", 9), kind: "claude", request: "" })).toBe(
     remoteTask("wsl:Ubuntu", 11),
   );
+});
+
+it("reads Windows paths into a distro as the desktop's Rust code does", () => {
+  expect(fromUnc("\\\\wsl.localhost\\Ubuntu\\home\\me\\shop")).toEqual({ distro: "Ubuntu", linux: "/home/me/shop" });
+  expect(fromUnc("\\\\WSL$\\Debian")).toEqual({ distro: "Debian", linux: "/" });
+  expect(fromUnc("//wsl.localhost/Ubuntu-24.04/srv/my shop/")).toEqual({ distro: "Ubuntu-24.04", linux: "/srv/my shop" });
+  expect(fromUnc("\\\\server\\share")).toBeNull();
+  expect(fromUnc("C:\\Users\\me")).toBeNull();
+  expect(windowsToMnt("C:\\Users\\me\\proj")).toBe("/mnt/c/Users/me/proj");
+  expect(windowsToMnt("D:/")).toBe("/mnt/d");
+  expect(windowsToMnt("\\\\wsl.localhost\\Ubuntu")).toBeNull();
 });

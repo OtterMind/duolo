@@ -6,6 +6,7 @@
  * `host + SEP + its id`. `route` turns them back for a call to the host, so components don't need to know where a
  * task runs. Without remote hosts nothing here changes a thing: the snapshot is passed on as it came.
  */
+import { useEffect, useState } from "react";
 import { invoke, Channel } from "@tauri-apps/api/core";
 import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type { CommandResult, Project, Snapshot, Task, TaskEvent } from "./api";
@@ -108,6 +109,54 @@ export function hosts(): HostInfo[] {
   return [...statuses.values()];
 }
 
+const watchers = new Set<() => void>();
+
+function hostsChanged() {
+  watchers.forEach((watch) => watch());
+}
+
+/** The remote hosts and their statuses, kept up to date. */
+export function useHosts(): HostInfo[] {
+  const [list, setList] = useState(hosts);
+  useEffect(() => {
+    const watch = () => setList(hosts());
+    watchers.add(watch);
+    watch();
+    return () => void watchers.delete(watch);
+  }, []);
+  return list;
+}
+
+/** A remote host's status (`undefined` for this computer or one not heard of). */
+export function hostStatus(host: string | undefined): HostStatus | undefined {
+  return host ? statuses.get(host)?.status : undefined;
+}
+
+/** Waits until `host` is connected, or fails with its reason. */
+export function whenConnected(host: string, timeoutMs = 180_000): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const started = Date.now();
+    const check = () => {
+      const status = statuses.get(host)?.status;
+      if (status?.state === "connected") return done(resolve);
+      if (status?.state === "failed") return done(() => reject(status.error));
+      if (Date.now() - started > timeoutMs) return done(() => reject(new Error(`${host}: not connected`)));
+    };
+    const done = (then: () => void) => {
+      watchers.delete(check);
+      then();
+    };
+    watchers.add(check);
+    check();
+  });
+}
+
+/** Runs a host command on `host` directly (one with no task or project to route by). */
+export function hostCall<T>(host: string, method: string, args: Record<string, unknown> = {}): Promise<T> {
+  hostIndex(host);
+  return invoke<T>("host_call", { host, method, args });
+}
+
 const RESULT_TASK = new Set(["fork_task"]);
 
 /**
@@ -162,7 +211,11 @@ async function fetchSnapshot(host: string, changed: () => void) {
  * Follows the hosts: their snapshots (`changed` is then called to merge again), statuses and task events, which
  * reach the rest of the UI as this computer's `task-events` in the UI's numbering.
  */
+/** Merges again: set by `followHosts`. */
+let remerge = () => {};
+
 export async function followHosts(changed: () => void): Promise<UnlistenFn> {
+  remerge = changed;
   const offs = await Promise.all([
     listen<{ host: string; snapshot: Snapshot }>("host-snapshot", ({ payload }) => {
       hostIndex(payload.host);
@@ -177,6 +230,7 @@ export async function followHosts(changed: () => void): Promise<UnlistenFn> {
       // A removed host's projects go; a failed one's stay, shown as unreachable, until it is back.
       if (payload.status.state === "stopped" && !known) setRemote(payload.host, null);
       changed();
+      hostsChanged();
     }),
     listen<{ host: string; events: TaskEvent[] }>("host-task-events", ({ payload }) => {
       const events = payload.events.map((event) => ({ ...event, task: remoteTask(payload.host, event.task) }));
@@ -188,7 +242,34 @@ export async function followHosts(changed: () => void): Promise<UnlistenFn> {
     hostIndex(host.id);
     if (host.status.state === "connected") void fetchSnapshot(host.id, changed);
   }
+  hostsChanged();
   return () => offs.forEach((off) => off());
+}
+
+/** A host was taken off the list: its projects go from the sidebar. */
+export function forgetHost(host: string) {
+  statuses.delete(host);
+  setRemote(host, null);
+  hostsChanged();
+  remerge();
+}
+
+/**
+ * A Windows path inside a WSL distro (`\\wsl.localhost\Ubuntu\home\me`, `\\wsl$\…`; either slash) as the distro and
+ * its Linux path, the same as `duolo_host::wsl::from_unc`; null for any other path.
+ */
+export function fromUnc(path: string): { distro: string; linux: string } | null {
+  const match = /^[\\/]{2}(wsl\.localhost|wsl\$)[\\/]([^\\/]+)([\\/].*)?$/i.exec(path);
+  if (!match) return null;
+  const inner = (match[3] ?? "").replace(/\\/g, "/").replace(/\/+$/, "");
+  return { distro: match[2], linux: inner || "/" };
+}
+
+/** A Windows path as WSL mounts it by default (`C:\Users\me` → `/mnt/c/Users/me`), the same as `windows_to_mnt`. */
+export function windowsToMnt(path: string): string | null {
+  const match = /^([a-z]):([\\/].*)?$/i.exec(path);
+  if (!match) return null;
+  return `/mnt/${match[1].toLowerCase()}${(match[2] ?? "").replace(/\\/g, "/").replace(/\/+$/, "")}`;
 }
 
 /** Forgets every host, for tests. */

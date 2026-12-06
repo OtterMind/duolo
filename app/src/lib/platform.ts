@@ -9,6 +9,8 @@
 import { convertFileSrc } from "@tauri-apps/api/core";
 
 export const isMac = navigator.userAgent.includes("Mac");
+/** Windows: the only system with WSL. */
+export const isWindows = navigator.userAgent.includes("Windows");
 
 /**
  * The URL of a file a plugin ships (served by crates/duolo-app/src/plugin_files.rs). Tauri knows how each

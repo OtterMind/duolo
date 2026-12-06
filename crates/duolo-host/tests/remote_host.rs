@@ -525,8 +525,9 @@ mod in_wsl {
             Status::Failed { error } => assert_eq!(error.code(), "hostDisconnected", "{error}"),
             other => panic!("{other:?}"),
         }
+        // Failed now; connected again by itself, waiting through the distro's cold start.
         let started = Instant::now();
-        desktop.connected(&log);
+        desktop.until(&log, Duration::from_secs(120), |s| matches!(s, Status::Connected { .. }));
         log.step(format_args!("connected again by itself in {:.2}s", started.elapsed().as_secs_f64()));
         desktop.call("projects_home", Value::Null);
         desktop.disconnect(&log);

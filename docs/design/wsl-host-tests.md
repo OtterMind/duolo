@@ -20,7 +20,7 @@
 | 单元 | 每个平台 | `crates/duolo-host/src/{wsl,hosts,client}.rs` 的 `tests` |
 | 本机进程 | macOS、Linux（真的 `duolo serve` 子进程，用 `sh` 脚本模拟出问题的主机） | `crates/duolo-cli/tests/host_scenarios.rs`、`serve.rs` |
 | 干净容器 | CI 的 `linux-cli`：x86_64 和 ARM；ubuntu:22.04、ubuntu:24.04、debian:bookworm-slim，非 root 用户，Alpine；`docker exec` 代替 `wsl.exe` | `crates/duolo-host/tests/remote_host.rs` 的 `container_*`、`unsupported_*`；`scripts/ci/remote-host-containers.sh` |
-| 真实 WSL | CI 的 `wsl`：Windows 最新版上 WSL 2 和 WSL 1，Windows Server 2022 上 WSL 1；固定版本的 Ubuntu 24.04 镜像，`wsl --import` | `remote_host.rs` 的 `wsl_*`；`scripts/ci/remote-host-wsl.ps1` |
+| 真实 WSL | CI 的 `wsl`：Windows 最新版上 WSL 2 和 WSL 1，Windows Server 2022 上 WSL 1；固定版本的 Ubuntu 24.04 镜像，`wsl --import`。WSL 1 的两项失败时只提醒、不挡合并：runner 上的 WSL 1 会一连几分钟出错（60 秒没有回应、"找不到"、连接断开），红了要看日志 | `remote_host.rs` 的 `wsl_*`；`scripts/ci/remote-host-wsl.ps1` |
 
 本地跑容器那一层：先编译 Linux 版（`cargo build -p duolo-cli --no-default-features`，Mac 上用 Docker 编译），再
 `scripts/ci/remote-host-containers.sh <linux 版 duolo>`。

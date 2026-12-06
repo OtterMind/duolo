@@ -9,7 +9,7 @@
 import { useEffect, useState } from "react";
 import { invoke, Channel } from "@tauri-apps/api/core";
 import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
-import type { CommandResult, Project, Snapshot, Task, TaskEvent } from "./api";
+import type { Automation, CommandResult, Project, Snapshot, Task, TaskEvent } from "./api";
 
 /** Remote task numbers start here. */
 export const REMOTE_BASE = 2 ** 32;
@@ -83,15 +83,34 @@ export function remap(host: string, snapshot: Snapshot): Project[] {
   }));
 }
 
-const remote = new Map<string, { projects: Project[]; running: number; needsInput: number }>();
+/** A host's automations in the UI's numbering: their numbers, projects, tasks and the tasks their runs made. */
+export function remapAutomations(host: string, automations: Automation[]): Automation[] {
+  const task = (id: number | null) => (id == null ? null : remoteTask(host, id));
+  return automations.map((a) => ({
+    ...a,
+    id: remoteTask(host, a.id),
+    host,
+    project: remoteProject(host, a.project),
+    task: task(a.task),
+    runs: a.runs.map((r) => ({ ...r, task: task(r.task) })),
+  }));
+}
+
+/** Whether two project ids are on the same host (or both on this computer). */
+export function sameHost(a: string, b: string): boolean {
+  return projectOn(a)?.host === projectOn(b)?.host;
+}
+
+const remote = new Map<string, { projects: Project[]; automations: Automation[]; running: number; needsInput: number }>();
 const statuses = new Map<string, HostInfo>();
 
 /** This computer's snapshot with every connected host's projects after its own. The same object without hosts. */
 export function merge(local: Snapshot): Snapshot {
   if (remote.size === 0) return local;
-  const merged = { ...local, projects: [...local.projects] };
+  const merged = { ...local, projects: [...local.projects], automations: [...local.automations] };
   for (const [id, host] of remote) {
     merged.projects.push(...host.projects);
+    merged.automations.push(...host.automations);
     // A host that went away still shows its projects (its badge says why), but its agents aren't running.
     if (statuses.get(id)?.status.state !== "connected") continue;
     merged.running += host.running;
@@ -102,7 +121,12 @@ export function merge(local: Snapshot): Snapshot {
 
 export function setRemote(host: string, snapshot: Snapshot | null) {
   if (snapshot) {
-    remote.set(host, { projects: remap(host, snapshot), running: snapshot.running, needsInput: snapshot.needsInput });
+    remote.set(host, {
+      projects: remap(host, snapshot),
+      automations: remapAutomations(host, snapshot.automations),
+      running: snapshot.running,
+      needsInput: snapshot.needsInput,
+    });
   } else {
     remote.delete(host);
   }
@@ -166,7 +190,9 @@ export function hostCall<T>(host: string, method: string, args: Record<string, u
   return invoke<T>("host_call", { host, method, args });
 }
 
-const RESULT_TASK = new Set(["fork_task"]);
+const RESULT_TASK = new Set(["fork_task", "save_automation"]);
+/** Commands whose `id` is an automation's. */
+const AUTOMATION = new Set(["save_automation", "remove_automation", "set_automation_enabled", "run_automation"]);
 
 /**
  * A call for a remote task or project goes to its host, with the host's own numbers; null when it is for this
@@ -189,10 +215,22 @@ export function route(cmd: string, args?: Record<string, unknown>): Promise<unkn
   };
   const out = local(args);
   if (out.command && typeof out.command === "object") out.command = local(out.command as Record<string, unknown>);
+  // An automation's `input` names its project and task.
+  if (out.input && typeof out.input === "object") out.input = local(out.input as Record<string, unknown>);
+  if (AUTOMATION.has(cmd) && typeof out.id === "number") {
+    const on = taskOn(out.id);
+    if (on) [host, out.id] = [on.host, on.id];
+  }
   if (!host) return null;
+  // Dragging a project before another: only one of the same host means anything there.
+  if (typeof out.before === "string") {
+    const on = projectOn(out.before);
+    out.before = on && on.host === host ? on.id : null;
+  }
   const on = host;
   return invoke<unknown>("host_call", { host: on, method: cmd, args: out }).then((result) => {
     if (RESULT_TASK.has(cmd) && typeof result === "number") return remoteTask(on, result);
+    if (cmd === "run_automation" && Array.isArray(result)) return result.map((task: number) => remoteTask(on, task));
     if (cmd === "execute" && result && typeof (result as CommandResult).task === "number") {
       return { ...(result as CommandResult), task: remoteTask(on, (result as CommandResult).task!) };
     }

@@ -377,10 +377,36 @@ pub fn add_agents(into: &mut Vec<AgentOption>, agents: Vec<AgentOption>) {
     }
 }
 
-/// A remote host's projects and tasks as the desktop sends them to phones: numbered the desktop's way
-/// (`hosts::remote_task`, `hosts::remote_project`, the same as the UI) and labelled with the host's `name`. Its
-/// plans, automations and bot stay its own for now.
-pub fn remote_part(host: &str, name: &str, overview: Overview) -> (Vec<ProjectOverview>, Vec<TaskOverview>) {
+/// A remote host's share of the phones' overview: its projects, tasks and automations numbered the desktop's way
+/// (`hosts::remote_task`, `hosts::remote_project`, the same as the UI) and labelled with the host's name, and the
+/// agents installed there.
+#[derive(Debug, Clone, Default)]
+pub struct RemotePart {
+    pub projects: Vec<ProjectOverview>,
+    pub tasks: Vec<TaskOverview>,
+    pub agents: Vec<AgentOption>,
+    pub automations: Vec<AutomationOverview>,
+}
+
+impl RemotePart {
+    pub fn merge(&mut self, other: RemotePart) {
+        self.projects.extend(other.projects);
+        self.tasks.extend(other.tasks);
+        add_agents(&mut self.agents, other.agents);
+        self.automations.extend(other.automations);
+    }
+
+    /// Adds it to this computer's overview.
+    pub fn add_to(self, overview: &mut Overview) {
+        overview.projects.extend(self.projects);
+        overview.tasks.extend(self.tasks);
+        add_agents(&mut overview.agents, self.agents);
+        overview.automations.extend(self.automations);
+    }
+}
+
+pub fn remote_part(host: &str, name: &str, overview: Overview) -> RemotePart {
+    let task = |t: Option<TaskId>| t.map(|t| TaskId(crate::hosts::remote_task(host, t.0)));
     let projects = overview
         .projects
         .into_iter()
@@ -396,7 +422,19 @@ pub fn remote_part(host: &str, name: &str, overview: Overview) -> (Vec<ProjectOv
             ..t
         })
         .collect();
-    (projects, tasks)
+    let automations = overview
+        .automations
+        .into_iter()
+        .map(|a| AutomationOverview {
+            id: crate::hosts::remote_task(host, a.id),
+            // A name to show: which host it runs on too.
+            project: Some(a.project.map_or_else(|| name.to_string(), |p| format!("{p} · {name}"))),
+            task: task(a.task),
+            runs: a.runs.into_iter().map(|r| AutomationRunOverview { task: task(r.task), ..r }).collect(),
+            ..a
+        })
+        .collect();
+    RemotePart { projects, tasks, agents: overview.agents, automations }
 }
 
 /// A remote host's event in the desktop's numbering.
@@ -412,7 +450,12 @@ pub fn command_on(
 ) -> Option<(String, duolo_core::Command)> {
     let mut value = serde_json::to_value(command).ok()?;
     let fields = value.as_object_mut()?;
-    let host = if let Some(task) = fields.get("task").and_then(serde_json::Value::as_u64) {
+    let host = if let Some(automation) = fields.get("automation").and_then(serde_json::Value::as_u64) {
+        // A remote automation is numbered like a remote task.
+        let (host, id) = task_on(automation)?;
+        fields.insert("automation".into(), id.into());
+        host
+    } else if let Some(task) = fields.get("task").and_then(serde_json::Value::as_u64) {
         let (host, id) = task_on(task)?;
         fields.insert("task".into(), id.into());
         host
@@ -451,8 +494,19 @@ mod tests {
         let (host, routed) = command_on(&create, ubuntu).unwrap();
         assert_eq!(host, "wsl:Ubuntu");
         assert_eq!(serde_json::to_value(&routed).unwrap()["project"], "shop");
-        // The bot, plans and automations are this computer's.
+        // The bot and plans are this computer's; so are its own automations.
         assert_eq!(command_on(&Command::OpenBot, ubuntu), None);
+        let run: Command =
+            serde_json::from_value(serde_json::json!({ "type": "run_automation", "automation": 2 })).unwrap();
+        assert_eq!(command_on(&run, ubuntu), None);
+        let remote = crate::hosts::remote_task("wsl:Ubuntu", 2);
+        let run: Command =
+            serde_json::from_value(serde_json::json!({ "type": "run_automation", "automation": remote })).unwrap();
+        let (host, routed) = command_on(&run, ubuntu).unwrap();
+        assert_eq!(
+            (host.as_str(), serde_json::to_value(&routed).unwrap()["automation"].as_u64()),
+            ("wsl:Ubuntu", Some(2))
+        );
     }
 
     #[test]
@@ -474,7 +528,7 @@ mod tests {
             }]
         }))
         .unwrap();
-        let (projects, tasks) = remote_part("wsl:Ubuntu", "Ubuntu", overview);
+        let RemotePart { projects, tasks, .. } = remote_part("wsl:Ubuntu", "Ubuntu", overview);
         assert_eq!(projects[0].id, crate::hosts::remote_project("wsl:Ubuntu", "shop"));
         assert_eq!(projects[0].host.as_deref(), Some("Ubuntu"));
         assert_eq!(tasks[0].id.0, crate::hosts::remote_task("wsl:Ubuntu", 3));

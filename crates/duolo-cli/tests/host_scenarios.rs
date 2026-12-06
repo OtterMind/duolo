@@ -336,7 +336,8 @@ fn phones_see_a_remote_hosts_projects() {
     s.hosts.call("wsl:Ubuntu", "add_project", json!({ "path": folder.display().to_string() })).unwrap();
     let overview: duolo_core::wire::Overview =
         serde_json::from_value(s.hosts.call("wsl:Ubuntu", "phone_overview", Value::Null).unwrap()).unwrap();
-    let (projects, tasks) = duolo_host::phone::remote_part("wsl:Ubuntu", "Ubuntu", overview);
+    let duolo_host::phone::RemotePart { projects, tasks, .. } =
+        duolo_host::phone::remote_part("wsl:Ubuntu", "Ubuntu", overview);
     assert_eq!(projects.len(), 1);
     assert_eq!(projects[0].id, duolo_host::hosts::remote_project("wsl:Ubuntu", "shop"));
     assert_eq!(projects[0].host.as_deref(), Some("Ubuntu"));

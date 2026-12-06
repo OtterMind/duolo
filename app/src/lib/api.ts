@@ -1,7 +1,7 @@
 // 后端命令的类型化封装。类型与 crates/duolo-app/src/view.rs 保持一致。
 
 import { Channel, invoke as invokeLocal } from "@tauri-apps/api/core";
-import { attachRemote, hostCall, merge, route, taskOn } from "./hosts";
+import { attachRemote, hostCall, merge, route, sameHost, taskOn } from "./hosts";
 
 /** A host command on the host `task` runs on: a remote one's, or this computer's without a remote task. */
 function onHostOf<T>(task: number | undefined, cmd: string, args: Record<string, unknown>): Promise<T> {
@@ -356,6 +356,8 @@ export interface CloneProgress {
 
 /** 定时任务：按时间表交给 Agent 一个需求，每次在项目里新建任务，或者发进一个已有的任务。 */
 export interface Automation {
+  /** The remote host it runs on; absent for this computer. Added by `hosts.ts`. */
+  host?: string;
   id: number;
   name: string;
   /** 在哪个项目（不针对哪个项目的是 `Snapshot.automationsProject`）。 */
@@ -1073,7 +1075,9 @@ export const api = {
   takeOpenRequest: () => invoke<string | null>("take_open_request"),
   addProject: (path: string) => invoke<string>("add_project", { path }),
   /** 把项目挪到 `before` 前面，`before` 为 null 时挪到最后。 */
-  moveProject: (project: string, before: string | null) => invoke<void>("move_project", { project, before }),
+  /** Projects move among those of their own host. */
+  moveProject: (project: string, before: string | null) =>
+    invoke<void>("move_project", { project, before: before && !sameHost(project, before) ? null : before }),
   projectsByRecent: () => invoke<boolean>("projects_by_recent"),
   setProjectsByRecent: (on: boolean) => invoke<void>("set_projects_by_recent", { on }),
   dispatchEnabled: () => invoke<boolean>("dispatch_enabled"),

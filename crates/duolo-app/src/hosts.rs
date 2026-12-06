@@ -315,9 +315,8 @@ struct RemoteInner {
     events: Vec<duolo_core::TaskEvent>,
 }
 
-/// A host's projects, tasks and agents for phones.
-type PhonePart =
-    (Vec<duolo_core::wire::ProjectOverview>, Vec<duolo_core::wire::TaskOverview>, Vec<duolo_core::wire::AgentOption>);
+/// A host's share of the phones' overview.
+type PhonePart = duolo_host::phone::RemotePart;
 
 #[derive(Default)]
 struct HostCache {
@@ -365,7 +364,7 @@ impl Remote {
     /// With `wait`, a host nothing is known of yet is asked here (at most [`ASK_TIMEOUT`]): a phone's sync waits
     /// for its answer anyway.
     pub fn phone_parts(&self, app: &AppHandle, hosts: &Arc<Hosts>, wait: bool) -> PhonePart {
-        let (mut projects, mut tasks, mut agents) = (Vec::new(), Vec::new(), Vec::new());
+        let mut all = PhonePart::default();
         for entry in hosts.connected() {
             let (cached, refresh) = {
                 let mut inner = self.lock();
@@ -388,23 +387,21 @@ impl Remote {
                 }
                 (cached, false) => cached,
             };
-            let Some(part) = part else { continue };
-            projects.extend(part.0);
-            tasks.extend(part.1);
-            duolo_host::phone::add_agents(&mut agents, part.2);
+            if let Some(part) = part {
+                all.merge(part);
+            }
         }
-        (projects, tasks, agents)
+        all
     }
 }
 
 /// Asks a host for its share of the phones' overview and keeps it; `None` when it didn't answer in time.
 fn fetch_phone_part(app: &AppHandle, hosts: &Hosts, entry: &duolo_host::hosts::HostEntry) -> Option<PhonePart> {
     let answer = hosts.call_within(&entry.id, "phone_overview", Value::Null, ASK_TIMEOUT);
-    let part = answer.ok().and_then(|v| serde_json::from_value::<duolo_core::wire::Overview>(v).ok()).map(|overview| {
-        let host_agents = overview.agents.clone();
-        let (p, t) = duolo_host::phone::remote_part(&entry.id, &entry.name, overview);
-        (p, t, host_agents)
-    });
+    let part = answer
+        .ok()
+        .and_then(|v| serde_json::from_value::<duolo_core::wire::Overview>(v).ok())
+        .map(|overview| duolo_host::phone::remote_part(&entry.id, &entry.name, overview));
     let state = app.state::<AppState>();
     let mut inner = state.remote.lock();
     let cache = inner.hosts.entry(entry.id.clone()).or_default();

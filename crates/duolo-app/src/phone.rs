@@ -155,10 +155,7 @@ impl duolo_link::Host for AppHost {
         };
         // The hosts' share, as kept for the snapshot loop (asked here only for a host nothing is known of yet).
         if let Some(hosts) = state.hosts.get() {
-            let (projects, tasks, agents) = state.remote.phone_parts(&self.app, hosts, true);
-            overview.projects.extend(projects);
-            overview.tasks.extend(tasks);
-            duolo_host::phone::add_agents(&mut overview.agents, agents);
+            state.remote.phone_parts(&self.app, hosts, true).add_to(&mut overview);
         }
         overview
     }

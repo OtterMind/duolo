@@ -72,6 +72,9 @@
 | 39 | 远程终端：打开、输入、调整大小、大量输出 | T3 #8361；Orca 唯一保留的 WSL 端到端测试就是终端 | `a_remote_terminal_works_over_the_connection`（本机 230 万字节）、`container_terminal_works`、`wsl_terminal_works`（WSL 1 和 WSL 2 的终端） | 本、容、W |
 | 40 | 对远程任务点插件按钮报内部错误 | 这次审查发现的（`plugin_run` 被发给了主机） | 插件按钮固定在本机执行 | — |
 | 41 | 断开的主机的任务还算"运行中" | 这次审查发现的 | `doesn't count a host's agents as running once it went away` | 单 |
+| 42 | WSL 项目的定时任务建到了本机、看不到、操作不了 | 这次审查发现的（`input` 里的项目没被识别） | 界面：`shows a host's automations and sends what is done with them there`；手机：`commands_go_where_their_task_is`（`automation` 字段） | 单 |
+| 43 | 拖动排序远程项目不生效 | 这次审查发现的（`before` 没被转换） | `moves a project only among its own host's` | 单 |
+| 44 | `hosts.json` 坏了以后再也加不了主机 | T3 #4750 一类 | 改列表时把坏文件留存为 `hosts.json.broken-<时间>`，从空列表开始；`a_broken_file_is_set_aside_when_changing_the_list` | 单 |
 
 ## 四、还没覆盖的（随后面的步骤补）
 
@@ -80,7 +83,6 @@
 | 登录 shell 的 PATH、`SSH_AUTH_SOCK` 带进 Agent | T3 #35168、#5740、#11872 | 远程主机上能建任务、开终端后（端到端里建一个 git 项目和任务） |
 | WSL 里的 Agent 不用 Windows 的配置和 hook | Orca #26290、#48483 | 同上 |
 | `gh` 每调用一次漏一个 `dbus-daemon` | T3 #23603 | 同上 |
-| WSL 主机上的定时任务、方案在界面和手机上显示 | — | 之后 |
 | 项目在 `/mnt/c` 上时提示会很慢 | T3 #36675、#37045 | 第 4 步（界面） |
 | 启动外部程序不闪控制台窗口 | T3 #36791，Orca #41125 | 第 4 步，手动清单 |
 | 中文 Windows 上的 `wsl.exe` 报错 | Orca #51600 | 单元测试已覆盖解码；真机放进手动清单 |

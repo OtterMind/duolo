@@ -4,17 +4,19 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(), Channel: class {} }));
 vi.mock("@tauri-apps/api/event", () => ({ emit: vi.fn(), listen: vi.fn() }));
 
 import { invoke } from "@tauri-apps/api/core";
-import type { Snapshot, Task } from "./api";
+import type { Automation, Snapshot, Task } from "./api";
 import {
   REMOTE_BASE,
   hostIndex,
   merge,
   projectOn,
+  remapAutomations,
   remoteProject,
   remoteTask,
   fromUnc,
   resetHosts,
   route,
+  sameHost,
   setHostStatus,
   setRemote,
   taskOn,
@@ -142,4 +144,38 @@ it("doesn't count a host's agents as running once it went away", () => {
   // Its projects stay, shown as unreachable; its agents aren't counted.
   expect(merged.projects).toHaveLength(1);
   expect(merged.running).toBe(1);
+});
+
+it("shows a host's automations and sends what is done with them there", async () => {
+  const a = { id: 2, name: "Nightly", project: "shop", task: 4, runs: [{ task: 7 }, { task: null }] } as unknown as Automation;
+  const [mapped] = remapAutomations("wsl:Ubuntu", [a]);
+  expect(mapped.id).toBe(remoteTask("wsl:Ubuntu", 2));
+  expect(mapped.project).toBe(remoteProject("wsl:Ubuntu", "shop"));
+  expect([mapped.task, mapped.runs[0].task, mapped.runs[1].task]).toEqual([remoteTask("wsl:Ubuntu", 4), remoteTask("wsl:Ubuntu", 7), null]);
+
+  vi.mocked(invoke).mockResolvedValue([9]);
+  expect(await route("run_automation", { id: mapped.id })).toEqual([remoteTask("wsl:Ubuntu", 9)]);
+  expect(invoke).toHaveBeenLastCalledWith("host_call", { host: "wsl:Ubuntu", method: "run_automation", args: { id: 2 } });
+  vi.mocked(invoke).mockResolvedValue(3);
+  const input = { name: "x", project: remoteProject("wsl:Ubuntu", "shop"), task: null, prompt: "p" };
+  expect(await route("save_automation", { id: null, input })).toBe(remoteTask("wsl:Ubuntu", 3));
+  expect(invoke).toHaveBeenLastCalledWith("host_call", {
+    host: "wsl:Ubuntu",
+    method: "save_automation",
+    args: { id: null, input: { ...input, project: "shop" } },
+  });
+  // This computer's automations stay here; ids that aren't automations' aren't read as ones.
+  expect(route("run_automation", { id: 2 })).toBeNull();
+});
+
+it("moves a project only among its own host's", async () => {
+  vi.mocked(invoke).mockResolvedValue(undefined);
+  hostIndex("wsl:Ubuntu");
+  const [a, b] = [remoteProject("wsl:Ubuntu", "a"), remoteProject("wsl:Ubuntu", "b")];
+  await route("move_project", { project: a, before: b });
+  expect(invoke).toHaveBeenLastCalledWith("host_call", { host: "wsl:Ubuntu", method: "move_project", args: { project: "a", before: "b" } });
+  await route("move_project", { project: a, before: "shop" });
+  expect(invoke).toHaveBeenLastCalledWith("host_call", { host: "wsl:Ubuntu", method: "move_project", args: { project: "a", before: null } });
+  expect(sameHost("shop", a)).toBe(false);
+  expect(sameHost(a, b)).toBe(true);
 });

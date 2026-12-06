@@ -1,0 +1,4 @@
+>> {"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}
+<< {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentInfo":{"name":"deepseek-harness-acp","version":"0.0.1"},"agentCapabilities":{"mcpCapabilities":{"http":true},"promptCapabilities":{"image":false,"audio":false,"embeddedContext":false},"sessionCapabilities":{"close":{},"list":{},"resume":{}}},"authMethods":[]}}
+>> {"jsonrpc":"2.0","id":2,"method":"session/resume","params":{"sessionId":"d784b48a-df50-4403-bd93-14fca09aa4a4","cwd":"/work/demo","mcpServers":[]}}
+<< {"jsonrpc":"2.0","id":2,"result":{}}

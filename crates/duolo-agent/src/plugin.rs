@@ -389,7 +389,13 @@ impl Plugin {
                 }
             }
         }
-        let env = spec.env.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        let mut env: Vec<(String, String)> = spec.env.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        let role_env = match start.role {
+            AgentRole::Writer if !own_permission => Some(self.permission_env(start.permission)),
+            AgentRole::Reviewer => Some(&spec.review_env),
+            _ => None,
+        };
+        env.extend(role_env.into_iter().flatten().map(|(k, v)| (k.clone(), v.clone())));
         Launch { program: self.command().to_string(), args, paste, env }
     }
 
@@ -405,9 +411,23 @@ impl Plugin {
         }
     }
 
+    /// Environment variables a permission level sets in the terminal (see [`Plugin::permission_args`]).
+    pub fn permission_env(&self, permission: Permission) -> &std::collections::BTreeMap<String, String> {
+        static NONE: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
+        let env = &self.manifest.permissions.env;
+        match permission {
+            Permission::Own => &NONE,
+            Permission::Ask => &env.ask,
+            Permission::Edits => &env.edits,
+            Permission::Auto => &env.auto,
+            Permission::Full => &env.full,
+        }
+    }
+
     /// 在终端里能选的权限（"按 Agent 自己的设置"总能选）。
     pub fn permissions(&self) -> Vec<Permission> {
-        Permission::ALL.into_iter().filter(|&p| p == Permission::Own || !self.permission_args(p).is_empty()).collect()
+        let declared = |p| !self.permission_args(p).is_empty() || !self.permission_env(p).is_empty();
+        Permission::ALL.into_iter().filter(|&p| p == Permission::Own || declared(p)).collect()
     }
 
     /// 这些参数里有没有管权限的（插件声明的权限参数和别名，`--x=y` 的写法也认）。
@@ -579,6 +599,22 @@ mod tests {
         );
         let approve = ["--approve".to_string()];
         assert_eq!(p.launch(start(AgentRole::Reviewer, Permission::Full, &approve)).args, ["--plan", "--", "fix it"]);
+    }
+
+    /// An agent that reads its permission mode from the environment (DeepSeek Harness).
+    #[test]
+    fn permission_levels_can_set_the_environment() {
+        let p = plugin(
+            "review_env = { MODE = \"read-only\" }\nenv = { QUIET = \"1\" }\n\
+             [permissions.env]\nask = { MODE = \"workspace-write\" }\nfull = { MODE = \"danger-full-access\" }",
+        );
+        assert_eq!(p.permissions(), [Permission::Own, Permission::Ask, Permission::Full]);
+        let start = |role, permission| Start { role, permission, ..write("fix it") };
+        let env = |role, permission| p.launch(start(role, permission)).env;
+        let pair = |k: &str, v: &str| (k.to_string(), v.to_string());
+        assert_eq!(env(AgentRole::Writer, Permission::Full), [pair("QUIET", "1"), pair("MODE", "danger-full-access")]);
+        assert_eq!(env(AgentRole::Writer, Permission::Own), [pair("QUIET", "1")]);
+        assert_eq!(env(AgentRole::Reviewer, Permission::Full), [pair("QUIET", "1"), pair("MODE", "read-only")]);
     }
 
     fn plugin(start: &str) -> Plugin {

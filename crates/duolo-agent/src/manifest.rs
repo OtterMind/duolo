@@ -193,6 +193,8 @@ pub struct StartSpec {
     pub session_id_args: Vec<String>,
     /// 作为审阅者启动时追加的参数，例如只读沙箱。
     pub review_args: Vec<String>,
+    /// Environment variables set when started as a reviewer, for agents whose read-only mode is set that way.
+    pub review_env: std::collections::BTreeMap<String, String>,
     /// 写代码时给 Agent 补充说明的参数（追加到它的系统提示里，不替换），`{instructions}` 换成说明。
     /// 每次启动（包括恢复会话）都带上。没有这样的参数的不写，Agent 就不知道 Duolo 的命令。
     pub instructions_args: Vec<String>,
@@ -222,6 +224,19 @@ pub struct PermissionsSpec {
     /// 上面没出现、也管权限的参数（别名、别的写法）。用户自己多带的参数里有管权限的，Duolo 就不加，
     /// 两个一起带可能冲突，也可能让 Agent 直接退出。
     pub flags: Vec<String>,
+    /// Environment variables each level sets, for agents that take their permission mode from the environment.
+    /// A level counts as available when it has arguments or variables.
+    pub env: PermissionEnv,
+}
+
+/// Environment variables per permission level (see [`PermissionsSpec::env`]).
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct PermissionEnv {
+    pub ask: std::collections::BTreeMap<String, String>,
+    pub edits: std::collections::BTreeMap<String, String>,
+    pub auto: std::collections::BTreeMap<String, String>,
+    pub full: std::collections::BTreeMap<String, String>,
 }
 
 /// 运行一次就退出的命令。

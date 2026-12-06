@@ -193,6 +193,16 @@ fn grok_turn_with_permission() {
     assert!(updates.contains(&Update::Entry(Entry::Tool { tool: "Bash".into(), target: "ls".into() })), "{updates:#?}");
 }
 
+/// Agents that pick a session up without replaying it (`session/resume`, DeepSeek Harness 0.2.2's handshake).
+#[test]
+fn earlier_session_is_resumed_without_history() {
+    let id = "d784b48a-df50-4403-bd93-14fca09aa4a4";
+    let mut c =
+        chat("resume-only.txt", Spec { session: Some(id.into()), prompt: Some("unused".into()), ..Spec::default() });
+    let updates = until(&mut c, "the session", |c, u| c.status() == Status::Idle && !u.is_empty());
+    assert_eq!(updates, [Update::Session(id.into())], "no history, and no first prompt for a resumed session");
+}
+
 #[test]
 fn failed_start_reports_why() {
     assert!(Chat::spawn(Spec { program: "duolo-no-such-agent".into(), ..Spec::default() }).is_err());

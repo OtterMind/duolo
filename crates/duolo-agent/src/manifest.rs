@@ -343,7 +343,8 @@ pub struct TranscriptSpec {
 pub struct SessionListSpec {
     /// 列出会话的参数，跟在命令后面，在任务的目录里运行；输出一个 JSON 数组。
     pub args: Vec<String>,
-    /// 每一项里会话编号、工作目录、创建时间（Unix 毫秒）的字段名。
+    /// Field names of the session id, working directory and creation time (Unix milliseconds or an RFC 3339 time)
+    /// in each item.
     pub id: String,
     pub directory: String,
     pub created: String,

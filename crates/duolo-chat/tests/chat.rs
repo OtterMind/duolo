@@ -545,6 +545,12 @@ fn real_codebuddy() {
     real_agent("codebuddy");
 }
 
+#[test]
+#[ignore = "needs cline signed in"]
+fn real_cline() {
+    real_agent("cline");
+}
+
 /// 都不问：真的 Agent 建文件、运行命令，一次也不问。
 fn real_full_access(agent: &str) {
     let dir = std::env::temp_dir().join(format!("duolo-chat-full-{agent}-{}", std::process::id()));

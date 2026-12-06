@@ -1,0 +1,40 @@
+
+ ❯ Write a 300-word story about a kiwi bird, then run the shell command: echo hi > hello.txt
+
+ ⠸ Thinking...
+   The user wants me to write a 300-word story about a kiwi bird, then run the shell command: echo hi > hello.txt.
+   This is a simple task with a writing component and a command execution. Let me do both.
+
+   Let me write the story first, then run the command. Actually, I can present the story and run the command. Let me
+   run the command.
+
+   Let me plan: I'll write the story (
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ Ask anything...
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ deepseek-v4-flash ██████ (0) $0.00                                                                  ○ Plan ● Act (Tab)
+ demo
+ Auto-approve all disabled (Shift+Tab)

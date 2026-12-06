@@ -1,0 +1,57 @@
+# Cline's CLI (`cline`), in its terminal UI (`--tui`). Fields are described in docs/agents.md; how it keeps working
+# across upgrades in docs/agent-compat.md. Checked against 3.0.75 (`cline --help`, real launches and a resumed session,
+# with a DeepSeek key through `cline auth`). 3.0.76 was published without its macOS arm64 binary.
+#
+# No background review or quick jobs yet: `cline "<prompt>"` without the terminal UI runs in yolo mode by default.
+schema = 1
+id = "cline"
+name = "Cline"
+command = "cline"
+icon_color = "#5b8def"
+
+[install]
+default = "npm install -g cline"
+npm = "cline"
+update_args = ["update"]
+
+# Picks a model provider and its account or key.
+[account]
+login_args = ["auth"]
+
+[start]
+# Without a prompt it opens the terminal UI anyway; with one it would run headless, so the UI is asked for.
+always_args = ["--tui"]
+prompt = "argument"
+# No resume_args: it has no "continue the newest session" option. Sessions are listed with its own command
+# ([session_list]) and resumed by id.
+resume_session_args = ["--id", "{session}"]
+# Plan mode: explores and proposes, no edits.
+review_args = ["--plan"]
+
+[permissions]
+# Its terminal UI auto-approves every tool unless told otherwise, so "ask" is spelled out.
+ask = ["--auto-approve", "false"]
+full = ["--auto-approve", "true"]
+flags = ["--yolo", "-y"]
+
+[screen]
+# It does not report its status (OSC 7501), so the screen decides. Approvals have no numbers ([y] Approve / [n] Deny),
+# and one-time notices at startup open a web page on Enter: Duolo must see them and not send.
+approval = ["approve tool call?", "cline needs permission", "press enter to open, any other key to close"]
+busy = ["thinking..."]
+choosing = ["[y] approve", "press enter to open, any other key to close"]
+
+[keys]
+interrupt = "\u001B"
+
+[session_list]
+args = ["history", "--json", "--limit", "20"]
+id = "sessionId"
+directory = "cwd"
+created = "startedAt"
+
+# Chat mode: `cline --acp`, the same sessions as the terminal. In 3.0.75 it only works with a Cline, ClinePass or
+# ChatGPT sign-in (`cline auth`); a provider's API key is used by the terminal UI, not here.
+[chat]
+protocol = "acp"
+args = ["--acp"]

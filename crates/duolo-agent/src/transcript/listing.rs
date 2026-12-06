@@ -67,13 +67,21 @@ fn pick(
         .filter_map(|item| {
             let id = item[&spec.id].as_str()?;
             let dir = Path::new(item[&spec.directory].as_str()?);
-            let created = item[&spec.created].as_u64().unwrap_or(0);
+            let created = created_ms(&item[&spec.created]).unwrap_or(0);
             let here = dirs.iter().flatten().any(|d| d == dir);
             let ours = Some(id) == own || created >= since_ms;
             (here && ours && is_session_id(id) && !others.iter().any(|o| o == id)).then(|| (created, id.to_string()))
         })
         .max_by_key(|(created, _)| *created)
         .map(|(_, id)| id)
+}
+
+/// Unix milliseconds, or an RFC 3339 time (`2026-12-06T16:34:59.126Z`, Cline).
+fn created_ms(value: &Value) -> Option<u64> {
+    value.as_u64().or_else(|| {
+        let time = chrono::DateTime::parse_from_rfc3339(value.as_str()?).ok()?;
+        u64::try_from(time.timestamp_millis()).ok()
+    })
 }
 
 fn now_ms() -> u64 {
@@ -103,5 +111,16 @@ mod tests {
         assert_eq!(pick(listing, &spec(), &dirs, 10_000, Some("ses_old"), &[]).as_deref(), Some("ses_old"));
         assert_eq!(pick(listing, &spec(), &dirs, 10_000, None, &[]), None, "这次启动之后还没建");
         assert_eq!(pick("not json", &spec(), &dirs, 0, None, &[]), None);
+    }
+
+    #[test]
+    fn creation_time_can_be_rfc3339() {
+        let listing = r#"[
+            {"id": "1796574899125_kzg6r", "directory": "/w/1-x", "created": "2026-12-06T16:34:59.126Z"},
+            {"id": "1796574823349_gba3s", "directory": "/w/1-x", "created": "2026-12-06T16:33:43.350Z"}
+        ]"#;
+        let dirs = [Some(PathBuf::from("/w/1-x")), None];
+        assert_eq!(pick(listing, &spec(), &dirs, 1_796_574_890_000, None, &[]).as_deref(), Some("1796574899125_kzg6r"));
+        assert_eq!(pick(listing, &spec(), &dirs, 1_796_574_900_000, None, &[]), None);
     }
 }

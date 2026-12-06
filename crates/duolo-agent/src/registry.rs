@@ -33,9 +33,10 @@ builtin!(
     "kilo",
     "goose",
     "copilot",
+    "gemini",
     "kimi",
     "codebuddy",
-    "gemini"
+    "cline"
 );
 
 /// 复制很便宜，可以带到别的线程用。

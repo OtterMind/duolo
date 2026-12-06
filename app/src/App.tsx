@@ -338,7 +338,7 @@ export function App() {
   const addProject = useCallback(
     async (path: string) => {
       const known = knownProjects();
-      const id = await adder.add(path);
+      const id = await adder.add(path, null);
       if (id) projectAdded(id, known);
     },
     [adder, projectAdded],
@@ -912,6 +912,7 @@ export function App() {
     };
   }, []);
 
+  const addDialogProjects = addingProject ?? (adder.wslOffer ? knownProjects() : null);
   return (
     <div className="app">
       <Sidebar
@@ -1067,15 +1068,17 @@ export function App() {
           onClose={() => setPanel(null)}
         />
       )}
-      {addingProject && (
+      {addDialogProjects && (
         <AddProjectDialog
           adder={adder}
           onAdded={(id) => {
-            const known = addingProject;
             setAddingProject(null);
-            projectAdded(id, known);
+            projectAdded(id, addDialogProjects);
           }}
-          onClose={() => setAddingProject(null)}
+          onClose={() => {
+            adder.dismissWslOffer();
+            setAddingProject(null);
+          }}
         />
       )}
       <PaneDragGhost />

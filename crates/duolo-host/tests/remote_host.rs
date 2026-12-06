@@ -458,12 +458,22 @@ mod in_wsl {
         Target::wsl(&env("DUOLO_TEST_WSL_DISTRO"))
     }
 
+    /// `wsl.exe` with `args`, tried again once if it doesn't return in time: on a CI runner it once hung on
+    /// `--terminate`, and the job sat out its whole hour instead of failing.
     fn wsl_exe(args: &[&str]) -> std::process::Output {
-        duolo_core::process::command(duolo_host::hosts::wsl_exe().unwrap())
-            .args(args)
-            .env("WSL_UTF8", "1")
-            .output()
-            .unwrap()
+        const WAIT: Duration = Duration::from_secs(90);
+        for _ in 0..2 {
+            let mut cmd = duolo_core::process::command(duolo_host::hosts::wsl_exe().unwrap());
+            cmd.args(args).env("WSL_UTF8", "1").stdin(std::process::Stdio::null());
+            match duolo_core::process::output_tree_within(&mut cmd, WAIT) {
+                Ok(out) => return out,
+                Err(err) if err.kind() == std::io::ErrorKind::TimedOut => {
+                    eprintln!("wsl.exe {args:?} didn't return in {WAIT:?}; trying again");
+                }
+                Err(err) => panic!("wsl.exe {args:?}: {err}"),
+            }
+        }
+        panic!("wsl.exe {args:?} didn't return in {WAIT:?}, twice: wsl.exe itself hangs on this machine");
     }
 
     /// Detected from the registry as the WSL version it runs on, then installed and served through `wsl.exe`
@@ -552,27 +562,63 @@ mod in_wsl {
         assert!(started.elapsed() < Duration::from_secs(30));
     }
 
-    /// Windows drives not mounted (`[automount] enabled=false`): nothing Duolo does in the distro goes through
-    /// them (T3 #8297: the backend never started; Orca #57157: a custom automount root).
+    /// Change automount only in the disposable test distro. Preserve its config across assertion failures.
+    fn with_automount(target: &Target, config: &[u8], check: impl FnOnce() + std::panic::UnwindSafe) {
+        let root = target.root();
+        let setup = r#"set -e
+if [ -e /etc/wsl.conf ]; then cp -p /etc/wsl.conf /etc/wsl.conf.duolo-e2e; fi
+cat > /etc/wsl.conf"#;
+        assert!(root.run(setup, config).unwrap().status.success());
+        let result = std::panic::catch_unwind(|| {
+            assert!(wsl_exe(&["--terminate", &target.name]).status.success());
+            check();
+        });
+        let restore = r#"if [ -e /etc/wsl.conf.duolo-e2e ]; then mv /etc/wsl.conf.duolo-e2e /etc/wsl.conf; else rm /etc/wsl.conf; fi"#;
+        assert!(root.run(restore, &[]).unwrap().status.success());
+        assert!(wsl_exe(&["--terminate", &target.name]).status.success());
+        if let Err(panic) = result {
+            std::panic::resume_unwind(panic);
+        }
+    }
+
     #[test]
     #[ignore = "needs WSL; run by scripts/ci/remote-host-wsl.ps1"]
     fn wsl_works_without_windows_drives() {
         let target = distro();
-        let log = Log::new("without automount");
-        let root = target.root();
-        let setup = r#"if [ -e /etc/wsl.conf ]; then cp -p /etc/wsl.conf /etc/wsl.conf.duolo-e2e; else : > /etc/wsl.conf.duolo-e2e.none; fi
-printf '\n[automount]\nenabled=false\n' >> /etc/wsl.conf"#;
-        root.run(setup, &[]).unwrap();
-        wsl_exe(&["--terminate", &target.name]);
-        log.step(format_args!("/mnt now: {:?}", target.run("ls /mnt 2>&1 | head -5").trim()));
-        let result = std::panic::catch_unwind(|| installs_and_serves(&target));
-        let restore = r#"if [ -e /etc/wsl.conf.duolo-e2e.none ]; then rm -f /etc/wsl.conf /etc/wsl.conf.duolo-e2e.none
-else mv /etc/wsl.conf.duolo-e2e /etc/wsl.conf; fi"#;
-        root.run(restore, &[]).unwrap();
-        wsl_exe(&["--terminate", &target.name]);
-        if let Err(panic) = result {
-            std::panic::resume_unwind(panic);
-        }
+        with_automount(&target, b"[automount]\nenabled=false\n", || installs_and_serves(&target));
+    }
+
+    #[test]
+    #[ignore = "needs WSL; run by scripts/ci/remote-host-wsl.ps1"]
+    fn wsl_adds_a_windows_project_under_a_custom_mount_root() {
+        let target = distro();
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("Project with spaces");
+        std::fs::create_dir(&folder).unwrap();
+        with_automount(&target, b"[automount]\nroot=/duolo-drives/\n", || {
+            let log = Log::new("custom automount root");
+            target.install(&log);
+            let desktop = Desktop::new();
+            desktop.connect(&target);
+            desktop.connected(&log);
+            let linux = desktop.call("wsl_mounted_folder", json!({ "path": folder }));
+            let linux = linux.as_str().unwrap();
+            assert!(linux.starts_with("/duolo-drives/"), "{linux}");
+            let mounts = desktop.call("wsl_drive_mounts", Value::Null);
+            assert!(
+                mounts
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .any(|p| std::path::Path::new(linux).starts_with(p)),
+                "{mounts}"
+            );
+            desktop.call("add_project", json!({ "path": linux }));
+            let snapshot = desktop.call("snapshot", Value::Null);
+            assert!(snapshot["projects"].as_array().unwrap().iter().any(|p| p["root"] == linux), "{snapshot}");
+            desktop.disconnect(&log);
+        });
     }
 
     /// A distro with an unusual name: non-ASCII where WSL accepts it, else dots, dashes and underscores (Orca

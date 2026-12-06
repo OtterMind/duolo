@@ -289,7 +289,11 @@ pub async fn host_clipboard_paths(app: AppHandle, host: String) -> Res<Vec<Strin
                 None => wsl::Pasted::Upload,
             };
             paths.push(match pasted {
-                wsl::Pasted::Inside(p) | wsl::Pasted::Mounted(p) => p,
+                wsl::Pasted::Inside(p) => p,
+                wsl::Pasted::WindowsFolder => {
+                    let folder = hosts(&state)?.call(&host, "wsl_mounted_folder", json!({ "path": path }))?;
+                    serde_json::from_value(folder).map_err(anyhow::Error::from)?
+                }
                 wsl::Pasted::Upload => upload(&state, &host, &path)?,
             });
         }

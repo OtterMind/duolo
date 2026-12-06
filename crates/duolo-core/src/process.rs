@@ -265,8 +265,24 @@ pub fn spawn_tree(cmd: &mut Command) -> io::Result<(Child, ProcessTree)> {
 /// Runs `cmd` and what it starts, reading its stdout and stderr; past `timeout` all of it is ended and the
 /// answer is `TimedOut`. Its stdin is what `cmd` says.
 pub fn output_tree_within(cmd: &mut Command, timeout: Duration) -> io::Result<std::process::Output> {
+    collect_tree_output(cmd, None, timeout)
+}
+
+/// Feed a finite payload while draining both pipes. The deadline also covers a child that never reads stdin.
+pub fn output_tree_with_input(cmd: &mut Command, input: &[u8], timeout: Duration) -> io::Result<std::process::Output> {
+    cmd.stdin(if input.is_empty() { Stdio::null() } else { Stdio::piped() });
+    collect_tree_output(cmd, Some(input), timeout)
+}
+
+fn collect_tree_output(cmd: &mut Command, input: Option<&[u8]>, timeout: Duration) -> io::Result<std::process::Output> {
     cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
     let (mut child, tree) = spawn_tree(cmd)?;
+    if let Some(input) = input {
+        if let Some(mut pipe) = child.stdin.take() {
+            let bytes = input.to_vec();
+            std::thread::spawn(move || pipe.write_all(&bytes));
+        }
+    }
     let stdout = read_all(child.stdout.take());
     let stderr = read_all(child.stderr.take());
     let deadline = Instant::now() + timeout;
@@ -435,6 +451,18 @@ mod tests {
     }
 
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn bounded_command_streams_binary_input_and_times_out_when_it_is_never_read() {
+        let bytes: Vec<u8> = (0..=255).cycle().take(512 * 1024).collect();
+        let echoed = output_tree_with_input(&mut command("cat"), &bytes, Duration::from_secs(5)).unwrap();
+        assert!(echoed.status.success());
+        assert_eq!(echoed.stdout, bytes);
+
+        let error = output_tree_with_input(command("sleep").arg("60"), &bytes, Duration::from_millis(100)).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+    }
 
     #[cfg(unix)]
     #[test]

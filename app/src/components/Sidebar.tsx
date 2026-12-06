@@ -38,7 +38,7 @@ import { isMac, kbd, modKey } from "../lib/platform";
 import { beginPaneDrag } from "../lib/paneDrag";
 import { onViewRequest } from "../lib/viewRequests";
 import { WallpaperLayer } from "./WallpaperLayer";
-import { useHosts } from "../lib/hosts";
+import { onWindowsDrive, useHosts } from "../lib/hosts";
 
 interface Props {
   snap: Snapshot | null;
@@ -874,12 +874,12 @@ function keepOrder<T, K>(items: T[], key: (item: T) => K, order: K[]): T[] {
  */
 function HostBadge({ host, root, onOpen }: { host: string; root: string; onOpen(): void }) {
   const t = useT();
-  const status = useHosts().find((h) => h.id === host)?.status;
+  const info = useHosts().find((h) => h.id === host);
   const name = host.replace(/^wsl:/, "");
-  const failed = status?.state === "failed";
-  const onWindowsDrive = /^\/mnt\/[a-z](\/|$)/i.test(root);
+  const failed = info?.status.state === "failed";
+  const mounted = onWindowsDrive(root, info?.driveMounts);
   const title = [failed ? t("host.unreachable", { name }) : t("host.badge", { name })];
-  if (onWindowsDrive) title.push(t("wsl.onWindowsDrive"));
+  if (mounted) title.push(t("wsl.onWindowsDrive"));
   return (
     <button
       className={`host-badge${failed ? " is-failed" : ""}`}
@@ -890,7 +890,7 @@ function HostBadge({ host, root, onOpen }: { host: string; root: string; onOpen(
         onOpen();
       }}
     >
-      {failed || onWindowsDrive ? <TriangleAlert size={11} strokeWidth={1.75} /> : <Server size={11} strokeWidth={1.75} />}
+      {failed || mounted ? <TriangleAlert size={11} strokeWidth={1.75} /> : <Server size={11} strokeWidth={1.75} />}
       <span className="ellipsis">{name}</span>
     </button>
   );

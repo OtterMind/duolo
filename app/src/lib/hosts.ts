@@ -28,6 +28,7 @@ export interface HostInfo {
   id: string;
   name: string;
   status: HostStatus;
+  driveMounts?: string[];
 }
 
 const byIndex = new Map<number, string>();
@@ -246,6 +247,15 @@ export function attachRemote(task: number, agent: number, session: number, chann
 }
 
 async function fetchSnapshot(host: string, changed: () => void) {
+  const info = statuses.get(host);
+  if (info && host.startsWith("wsl:")) {
+    void hostCall<string[]>(host, "wsl_drive_mounts").then((driveMounts) => {
+      if (statuses.get(host) === info) {
+        info.driveMounts = driveMounts;
+        hostsChanged();
+      }
+    }).catch(() => {});
+  }
   try {
     setRemote(host, await invoke<Snapshot>("host_call", { host, method: "snapshot", args: null }));
     changed();
@@ -310,11 +320,19 @@ export function fromUnc(path: string): { distro: string; linux: string } | null 
   return { distro: match[2], linux: inner || "/" };
 }
 
-/** A Windows path as WSL mounts it by default (`C:\Users\me` → `/mnt/c/Users/me`), the same as `windows_to_mnt`. */
-export function windowsToMnt(path: string): string | null {
-  const match = /^([a-z]):([\\/].*)?$/i.exec(path);
-  if (!match) return null;
-  return `/mnt/${match[1].toLowerCase()}${(match[2] ?? "").replace(/\\/g, "/").replace(/\/+$/, "")}`;
+/** Resolve Windows folders on the target distro, where its mounted drives are known. */
+export async function folderOnHost(host: string, path: string): Promise<string> {
+  const unc = fromUnc(path);
+  if (unc && host.toLowerCase() === `wsl:${unc.distro.toLowerCase()}`) return unc.linux;
+  if (host.startsWith("wsl:") && /^[a-z]:[\\/]/i.test(path)) {
+    return hostCall<string>(host, "wsl_mounted_folder", { path });
+  }
+  return path;
+}
+
+/** A mount root is a directory boundary, including when the drive is mounted directly on /. */
+export function onWindowsDrive(path: string, roots: string[] | undefined): boolean {
+  return roots?.some((root) => root === "/" || path === root || path.startsWith(root + "/")) ?? false;
 }
 
 /** Forgets every host, for tests. */

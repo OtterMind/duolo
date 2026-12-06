@@ -2,9 +2,9 @@
 //! start `duolo serve` in one and how to install it there. Plain logic, the same on every system so it is tested
 //! everywhere; reading the registry and running `wsl.exe` is the Windows app's part.
 
-use std::io::Write;
 use std::path::PathBuf;
-use std::process::{Output, Stdio};
+use std::process::Output;
+use std::time::Duration;
 
 use duolo_core::UserError;
 use duolo_plugin_host::node::Fetch;
@@ -54,26 +54,49 @@ pub fn to_unc(distro: &str, path: &str) -> String {
     format!("\\\\wsl.localhost\\{distro}{}", path.replace('/', "\\"))
 }
 
-/// The Windows drive a Linux path is on when it is under WSL's default mount root (`/mnt/c/…` → `c`). Working
-/// there from Linux is many times slower than in the distro's own file system.
-pub fn windows_drive(path: &str) -> Option<char> {
-    let rest = path.strip_prefix("/mnt/")?;
-    let mut chars = rest.chars();
-    let drive = chars.next().filter(char::is_ascii_alphabetic)?;
-    matches!(chars.next(), None | Some('/')).then_some(drive.to_ascii_lowercase())
+/// A drive-qualified path from the Windows file picker.
+pub fn is_drive_path(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    bytes.first().is_some_and(u8::is_ascii_alphabetic)
+        && bytes.get(1) == Some(&b':')
+        && matches!(bytes.get(2), Some(b'/' | b'\\'))
 }
 
-/// A Windows path as WSL mounts it by default (`C:\Users\me` → `/mnt/c/Users/me`), for a folder pasted from
-/// Windows. Only where Windows drives are mounted at `/mnt` (the default); a file is uploaded instead.
-pub fn windows_to_mnt(path: &str) -> Option<String> {
-    let mut chars = path.chars();
-    let drive = chars.next().filter(char::is_ascii_alphabetic)?;
-    let rest = chars.as_str().strip_prefix(':')?;
-    if !(rest.is_empty() || rest.starts_with(['\\', '/'])) {
-        return None;
+/// Resolve a Windows folder inside the target distro, including its automount and fstab settings.
+pub fn mounted_folder(path: &str) -> Result<String, UserError> {
+    let invalid = || UserError::NotAFolder { path: path.to_owned() };
+    if !is_drive_path(path) {
+        return Err(invalid());
     }
-    let rest = rest.replace('\\', "/");
-    Some(format!("/mnt/{}{}", drive.to_ascii_lowercase(), rest.trim_end_matches('/')))
+    let mut cmd = duolo_core::process::command("wslpath");
+    cmd.args(["-u", path]);
+    let out = duolo_core::process::output_tree_within(&mut cmd, Duration::from_secs(5)).map_err(|_| invalid())?;
+    let raw = std::str::from_utf8(&out.stdout).map_err(|_| invalid())?;
+    let linux = raw.strip_suffix('\n').unwrap_or(raw);
+    if !out.status.success() || !linux.starts_with('/') || !std::path::Path::new(linux).is_dir() {
+        return Err(invalid());
+    }
+    Ok(linux.to_string())
+}
+
+/// Windows drive mount points from the distro's live mount table. WSL 1 exposes drvfs directly;
+/// WSL 2 exports it over 9p. procfs escapes whitespace and backslashes in mount points.
+pub fn drive_mounts(table: &str) -> Vec<String> {
+    table
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.split_ascii_whitespace();
+            let source = fields.next()?;
+            let mount = fields.next()?;
+            let fs = fields.next()?;
+            if !(fs == "drvfs" || (fs == "9p" && fields.next()?.contains("aname=drvfs")))
+                || source.as_bytes().get(1) != Some(&b':')
+            {
+                return None;
+            }
+            Some(mount.replace(r"\040", " ").replace(r"\011", "\t").replace(r"\012", "\n").replace(r"\134", "\\"))
+        })
+        .collect()
 }
 
 /// What a file or folder pasted for an agent in `distro` becomes there.
@@ -84,7 +107,7 @@ pub enum Pasted {
     /// A Windows file: uploaded to the host, which gives its own path for it.
     Upload,
     /// A Windows folder: through the drive WSL mounts.
-    Mounted(String),
+    WindowsFolder,
 }
 
 pub fn pasted(distro: &str, local: &str, is_dir: bool) -> Pasted {
@@ -93,9 +116,10 @@ pub fn pasted(distro: &str, local: &str, is_dir: bool) -> Pasted {
             return Pasted::Inside(linux);
         }
     }
-    match (is_dir, windows_to_mnt(local)) {
-        (true, Some(mounted)) => Pasted::Mounted(mounted),
-        _ => Pasted::Upload,
+    if is_dir && is_drive_path(local) {
+        Pasted::WindowsFolder
+    } else {
+        Pasted::Upload
     }
 }
 
@@ -216,19 +240,9 @@ impl Shell {
     pub fn run(&self, script: &str, input: &[u8]) -> std::io::Result<Output> {
         let mut cmd = duolo_core::process::command(&self.program);
         cmd.args(&self.args).arg(script).envs(self.env.iter().map(|(k, v)| (k, v)));
-        cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-        let mut child = cmd.spawn()?;
-        let stdin = child.stdin.take();
-        let input = input.to_vec();
-        // Written on its own thread: a script that doesn't read all of it must not leave us waiting.
-        let writer = std::thread::spawn(move || {
-            if let Some(mut stdin) = stdin {
-                let _ = stdin.write_all(&input);
-            }
-        });
-        let output = child.wait_with_output();
-        let _ = writer.join();
-        output
+        // A wedged WSL service may never start the shell or accept any of the archive on stdin.
+        let timeout = if input.is_empty() { Duration::from_secs(90) } else { Duration::from_secs(300) };
+        duolo_core::process::output_tree_with_input(&mut cmd, input, timeout)
     }
 }
 
@@ -574,24 +588,21 @@ mod tests {
 
     #[test]
     fn pasted_files_become_paths_in_the_distro() {
-        assert_eq!(windows_to_mnt(r"C:\Users\me\shop"), Some("/mnt/c/Users/me/shop".into()));
-        assert_eq!(windows_to_mnt("D:/data/"), Some("/mnt/d/data".into()));
-        assert_eq!(windows_to_mnt(r"\\server\share"), None);
-        assert_eq!(windows_to_mnt("relative"), None);
         let inside = r"\\wsl.localhost\Ubuntu\home\me\a.png";
         assert_eq!(pasted("ubuntu", inside, false), Pasted::Inside("/home/me/a.png".into()));
         assert_eq!(pasted("Debian", inside, false), Pasted::Upload);
         assert_eq!(pasted("Ubuntu", r"C:\Users\me\Desktop\shot.png", false), Pasted::Upload);
-        assert_eq!(pasted("Ubuntu", r"C:\Users\me\proj", true), Pasted::Mounted("/mnt/c/Users/me/proj".into()));
+        assert_eq!(pasted("Ubuntu", r"C:\Users\me\proj", true), Pasted::WindowsFolder);
         assert_eq!(terminal_args("Ubuntu", "/home/me/my shop"), ["-d", "Ubuntu", "--cd", "/home/me/my shop"]);
     }
 
     #[test]
-    fn knows_paths_on_windows_drives() {
-        assert_eq!(windows_drive("/mnt/c/Users/me/shop"), Some('c'));
-        assert_eq!(windows_drive("/mnt/D"), Some('d'));
-        assert_eq!(windows_drive("/mnt/wsl/x"), None);
-        assert_eq!(windows_drive("/home/me"), None);
+    fn lists_the_actual_windows_mount_points() {
+        let mounts = r"C:\134 /qa\040drives/c drvfs rw 0 0
+D:\134 /other/d 9p rw,aname=drvfs;path=D:\134 0 0
+none /mnt/wsl 9p rw,aname=other 0 0
+/dev/sda /mnt/e ext4 rw 0 0";
+        assert_eq!(drive_mounts(mounts), ["/qa drives/c", "/other/d"]);
     }
 
     #[test]

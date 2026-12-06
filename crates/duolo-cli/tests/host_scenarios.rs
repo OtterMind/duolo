@@ -460,6 +460,58 @@ fn a_remote_terminal_works_over_the_connection() {
     s.hosts.disconnect_all(Duration::from_secs(10));
 }
 
+/// A cold headless host has no desktop environment check to seed its version cache.
+#[test]
+fn first_agent_on_a_cold_host_receives_its_hook_settings() {
+    use std::os::unix::fs::PermissionsExt;
+    let s = setup();
+    let worktree = task_on_host(&s, "dev");
+    let home = s.dir.path().join("remote-dev");
+    let writer = s.dir.path().join("test writer");
+    std::fs::write(
+        &writer,
+        r#"#!/bin/sh
+if [ "$1" = --version ]; then echo 99.0.0; exit; fi
+printf '%s' "$DUOLO_HOOK_DIR" > hook-dir
+exec cat
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&writer, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let engine = duolo_engine::Engine::open(duolo_core::Paths::at(&home)).unwrap();
+    let command = format!("\"{}\" __hook", std::fs::canonicalize(env!("CARGO_BIN_EXE_duolo")).unwrap().display());
+    let (kind, expected) = engine
+        .agents()
+        .iter()
+        .find_map(|plugin| plugin.hook_settings(&command, Some("99.0.0")).map(|settings| (plugin.kind(), settings)))
+        .expect("a hook-capable test adapter");
+    drop(engine);
+    std::fs::write(
+        home.join("config.toml"),
+        format!("[agents.{}]\ncommand = {:?}\n", kind.0, writer.display().to_string()),
+    )
+    .unwrap();
+    std::fs::write(home.join("settings.json"), r#"{"permission":"own"}"#).unwrap();
+    let state_file = home.join("state.json");
+    let mut state: Value = serde_json::from_slice(&std::fs::read(&state_file).unwrap()).unwrap();
+    state["tasks"][0]["agents"] = json!([{ "id": 1, "kind": kind.0, "role": "writer" }]);
+    std::fs::write(state_file, serde_json::to_vec(&state).unwrap()).unwrap();
+
+    // Isolate the agent's own trust and account files as well as Duolo's state.
+    s.connect("dev", r#"export HOME="$DUOLO_HOME"; exec "$DUOLO" serve --stdio"#);
+    s.connected("dev");
+    s.hosts.call("dev", "start_agent", json!({"task": 1, "agent": 1})).unwrap();
+    let hook_dir = home.join("hooks/1-1");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while std::fs::read_to_string(worktree.join("hook-dir")).unwrap_or_default() != hook_dir.display().to_string() {
+        assert!(Instant::now() < deadline, "writer did not receive its hook directory");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let actual = std::fs::read_to_string(hook_dir.with_extension("settings.json")).unwrap();
+    assert_eq!(serde_json::from_str::<Value>(&actual).unwrap(), serde_json::from_str::<Value>(&expected).unwrap());
+    s.hosts.disconnect_all(Duration::from_secs(10));
+}
+
 /// Restarting the desktop to update ends the hosts' `duolo serve` too: the agents that were running there resume
 /// once it serves again, as this computer's do. An agent that only stopped (a host that went away) doesn't.
 #[test]

@@ -18,32 +18,6 @@ export function AddProject({ adder, onAdded }: { adder: ProjectAdder; onAdded(id
   const [mode, setMode] = useState<"list" | "create" | "clone">("list");
   const done = (id: string | null) => id && onAdded(id);
 
-  if (adder.wslOffer) {
-    const { distro } = adder.wslOffer;
-    return (
-      <div className="add-project">
-        <div className="add-form">
-          <strong>{t("addProject.wslOfferTitle")}</strong>
-          <p className="meta">{t("addProject.wslOfferBody", { distro })}</p>
-          <div className="add-form-row">
-            <span className="grow" />
-            <button className="btn small" disabled={adder.busy} onClick={() => void adder.answerWslOffer(false).then(done)}>
-              {t("addProject.keepOnWindows")}
-            </button>
-            <button
-              autoFocus
-              className="btn primary small"
-              disabled={adder.busy}
-              onClick={() => void adder.answerWslOffer(true).then(done)}
-            >
-              {t("addProject.runInWsl")}
-            </button>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
   return (
     <div className="add-project">
       {adder.hostChoices.length > 0 && (
@@ -249,6 +223,33 @@ function CloneProgressRow({ progress, onCancel }: { progress: CloneProgress; onC
   );
 }
 
+function WslOffer({ adder, distro, onAdded }: { adder: ProjectAdder; distro: string; onAdded(id: string): void }) {
+  const t = useT();
+  const done = (id: string | null) => id && onAdded(id);
+  return (
+    <div className="add-project">
+      <div className="add-form">
+        <strong>{t("addProject.wslOfferTitle")}</strong>
+        <p className="meta">{t("addProject.wslOfferBody", { distro })}</p>
+        <div className="add-form-row">
+          <span className="grow" />
+          <button className="btn small" disabled={adder.busy} onClick={() => void adder.answerWslOffer(false).then(done)}>
+            {t("addProject.keepOnWindows")}
+          </button>
+          <button
+            autoFocus
+            className="btn primary small"
+            disabled={adder.busy}
+            onClick={() => void adder.answerWslOffer(true).then(done)}
+          >
+            {t("addProject.runInWsl")}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /** 侧边栏"添加项目"（⌘O）打开的弹窗。 */
 export function AddProjectDialog({
   adder,
@@ -270,7 +271,11 @@ export function AddProjectDialog({
     >
       <div ref={dialog} tabIndex={-1} className="dialog add-project-dialog" role="dialog" aria-label={t("addProject.title")}>
         <h2>{t("addProject.title")}</h2>
-        <AddProject adder={adder} onAdded={onAdded} />
+        {adder.wslOffer ? (
+          <WslOffer adder={adder} distro={adder.wslOffer.distro} onAdded={onAdded} />
+        ) : (
+          <AddProject adder={adder} onAdded={onAdded} />
+        )}
       </div>
     </div>
   );

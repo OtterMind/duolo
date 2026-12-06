@@ -133,7 +133,9 @@ jobs:
 
   # Every WSL scenario in real distros on Windows, through wsl.exe and the registry: WSL 2 and WSL 1 on the
   # current Windows, and WSL 1 on Windows Server 2022 (an older WSL), three rounds each to catch what fails now and
-  # then.
+  # then. WSL 1 on the runners breaks down for minutes at a time (no hello for 60s, "not found" from the WSL
+  # service, lost connections) with scenarios in between passing, so its jobs report failures without failing CI;
+  # read their logs when they're red.
   wsl:
     needs: linux-cli
     strategy:
@@ -148,6 +150,7 @@ jobs:
             wsl-version: 1
     name: wsl (WSL ${{ matrix.wsl-version }}, ${{ matrix.runner }})
     runs-on: ${{ matrix.runner }}
+    continue-on-error: ${{ matrix.wsl-version == 1 }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4

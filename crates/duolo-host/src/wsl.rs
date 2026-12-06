@@ -371,10 +371,11 @@ pub fn ensure_installed(
     Ok(())
 }
 
-/// `wsl.exe` errors that go away by themselves within moments, so a script that met one is run again: the WSL
-/// service sometimes answers "not found" (`0xd0000225`) when asked to start a WSL 1 distro shortly after distros
-/// started or stopped (seen on CI runners, in about one run in five).
-const TRANSIENT: &[&str] = &["Wsl/Service/0xd0000225"];
+/// `wsl.exe` errors that go away by themselves, so a script that met one is run again: the WSL service sometimes
+/// answers "not found" (`STATUS_NOT_FOUND`) when asked to start a WSL 1 distro (seen on CI runners). Current WSL
+/// says `Wsl/Service/0xd0000225` or `Wsl/Service/CreateInstance/0xd0000225`; the WSL built into Windows Server
+/// 2022 only says "Element not found." (in English there).
+const TRANSIENT: &[&str] = &["0xd0000225", "Element not found."];
 const TRANSIENT_TRIES: usize = 3;
 const TRANSIENT_WAIT: Duration = Duration::from_secs(1);
 
@@ -877,8 +878,17 @@ mod tests {
         );
         let shell = Shell { program: "/bin/sh".into(), args: vec!["-c".into(), fake], env: Vec::new() };
         ensure_installed("Ubuntu", "1.2.3", &shell, |_| panic!("downloaded")).unwrap();
+        // As the WSL built into Windows Server 2022 says it.
+        std::fs::remove_file(&seen).unwrap();
+        let fake = format!(
+            "if [ -e '{0}' ]; then echo x86_64; echo yes; echo 'glibc 2.31'; else touch '{0}'; \
+             echo 'Element not found.' >&2; exit 1; fi",
+            seen.display()
+        );
+        let shell = Shell { program: "/bin/sh".into(), args: vec!["-c".into(), fake], env: Vec::new() };
+        ensure_installed("Ubuntu", "1.2.3", &shell, |_| panic!("downloaded")).unwrap();
         // One that stays is reported, after a few tries rather than for good.
-        let fake = "echo 'Error code: Wsl/Service/0xd0000225' >&2; exit 1".to_string();
+        let fake = "echo 'Error code: Wsl/Service/CreateInstance/0xd0000225' >&2; exit 1".to_string();
         let shell = Shell { program: "/bin/sh".into(), args: vec!["-c".into(), fake], env: Vec::new() };
         let started = std::time::Instant::now();
         let err = ensure_installed("Ubuntu", "1.2.3", &shell, |_| panic!("downloaded")).unwrap_err();

@@ -56,3 +56,5 @@ newline = "\n"
 [chat]
 protocol = "acp"
 args = ["acp"]
+# `goose acp` takes no --system (1.62.0), so the extra instructions stay in the terminal.
+instructions_args = []

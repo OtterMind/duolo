@@ -481,14 +481,15 @@ impl Plugin {
         })
     }
 
-    /// [`Plugin::instructions_args`] for chat mode (`[chat].instructions_args`). Empty when not declared, and
-    /// through a Windows batch file, which cannot carry the multi-line text.
+    /// [`Plugin::instructions_args`] for chat mode: `[chat].instructions_args`, or the terminal's when that is not
+    /// written. Empty through a Windows batch file, which cannot carry the multi-line text.
     pub fn chat_instructions_args(&self, text: &str) -> Vec<String> {
         let Some(spec) = &self.manifest.chat else { return Vec::new() };
         if process::is_batch_file(process::resolve(self.command())) {
             return Vec::new();
         }
-        spec.instructions_args.iter().map(|a| a.replace(INSTRUCTIONS, text)).collect()
+        let args = spec.instructions_args.as_ref().unwrap_or(&self.manifest.start.instructions_args);
+        args.iter().map(|a| a.replace(INSTRUCTIONS, text)).collect()
     }
 
     /// 后台审阅的命令；不支持审阅时为 None。
@@ -622,6 +623,21 @@ mod tests {
         );
         let approve = ["--approve".to_string()];
         assert_eq!(p.launch(start(AgentRole::Reviewer, Permission::Full, &approve)).args, ["--plan", "--", "fix it"]);
+    }
+
+    /// Chat mode passes the terminal's instructions unless `[chat]` says otherwise.
+    #[test]
+    fn chat_instructions_follow_the_terminal_unless_declared() {
+        let chat = |extra: &str| {
+            let text = format!(
+                "schema = 1\nid = \"x\"\nname = \"X\"\ncommand = \"x\"\n[start]\n\
+                 instructions_args = [\"--system\", \"{{instructions}}\"]\n[chat]\nprotocol = \"acp\"\n{extra}"
+            );
+            Plugin::new(Manifest::parse(&text).unwrap(), None).chat_instructions_args("hi")
+        };
+        assert_eq!(chat(""), ["--system", "hi"]);
+        assert!(chat("instructions_args = []").is_empty());
+        assert_eq!(chat("instructions_args = [\"--append\", \"{instructions}\"]"), ["--append", "hi"]);
     }
 
     /// An agent that reads its permission mode from the environment (DeepSeek Harness).

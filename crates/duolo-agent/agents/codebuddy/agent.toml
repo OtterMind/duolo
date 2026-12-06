@@ -64,7 +64,5 @@ submit_retry = { every_ms = 1000, for_ms = 30000 }
 [chat]
 protocol = "acp"
 args = ["--acp"]
-# Checked to start with it (2.189.0).
-instructions_args = ["--append-system-prompt", "{instructions}"]
 # Not updating itself mid-conversation holds in chat mode too.
 env = { DISABLE_AUTOUPDATER = "1" }

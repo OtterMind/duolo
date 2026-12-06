@@ -149,4 +149,3 @@ args = [
 resume_session_args = ["--resume", "{session}"]
 resume_args = ["--continue"]
 env = { DISABLE_AUTOUPDATER = "1" }
-instructions_args = ["--append-system-prompt", "{instructions}"]

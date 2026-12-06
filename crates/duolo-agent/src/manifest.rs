@@ -413,10 +413,10 @@ pub struct ChatSpec {
     /// 启动时设置的环境变量。
     #[serde(default)]
     pub env: std::collections::BTreeMap<String, String>,
-    /// Like [`StartSpec::instructions_args`], for chat mode. Declared on its own: a chat command (`goose acp`)
-    /// may not take the terminal's option.
+    /// Like [`StartSpec::instructions_args`], for chat mode. Not written: the terminal's are used. `[]` when the
+    /// chat command does not take them (`goose acp` rejects the terminal's --system).
     #[serde(default)]
-    pub instructions_args: Vec<String>,
+    pub instructions_args: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -509,7 +509,7 @@ impl Manifest {
         {
             ensure!(args.is_empty() || args.iter().any(|a| a.contains(SESSION)), "{name} must contain {SESSION}");
         }
-        let chat_instructions = self.chat.as_ref().map(|c| &c.instructions_args);
+        let chat_instructions = self.chat.as_ref().and_then(|c| c.instructions_args.as_ref());
         for instructions in [Some(&self.start.instructions_args), chat_instructions].into_iter().flatten() {
             ensure!(
                 instructions.is_empty() || instructions.iter().any(|a| a.contains(INSTRUCTIONS)),

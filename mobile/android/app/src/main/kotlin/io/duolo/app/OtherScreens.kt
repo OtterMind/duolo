@@ -221,7 +221,7 @@ fun NewTaskScreen(initial: String, close: () -> Unit) {
                 ) {
                     Label(
                         t(
-                            if (overview?.reviewsDisabled == true) "mobile.new.writerSummary" else "mobile.new.summary", "project" to chosen?.name.orEmpty(), "writer" to model.agentName(writerKind),
+                            if (overview?.reviewsDisabled == true) "mobile.new.writerSummary" else "mobile.new.summary", "project" to chosen?.label.orEmpty(), "writer" to model.agentName(writerKind),
                             "reviewer" to model.agentName(reviewerKind),
                         ),
                         Modifier.weight(1f, fill = false), size = 14.sp, color = palette.muted,
@@ -233,7 +233,7 @@ fun NewTaskScreen(initial: String, close: () -> Unit) {
             if (expanded) {
                 HorizontalDivider(Modifier.padding(vertical = 8.dp), color = palette.line)
                 val agents = overview?.agents.orEmpty().map { it.kind to it.name }
-                Choice(t("newTask.project"), chosen?.name.orEmpty(), overview?.projects.orEmpty().map { it.id to it.name }) {
+                Choice(t("newTask.project"), chosen?.label.orEmpty(), overview?.projects.orEmpty().map { it.id to it.label }) {
                     project = it
                     base = null
                 }
@@ -304,7 +304,7 @@ fun Menu(
                     tasks(null)
                 }
                 model.overview?.projects.orEmpty().forEach { project ->
-                    MenuItem(R.drawable.ic_file_directory, project.name, counts(model.rowsIn(project.id), t), filtering && project.id == model.currentProject?.id) {
+                    MenuItem(R.drawable.ic_file_directory, project.label, counts(model.rowsIn(project.id), t), filtering && project.id == model.currentProject?.id) {
                         close()
                         tasks(project.id)
                     }

@@ -250,11 +250,11 @@ private fun ProjectPicker(modifier: Modifier) {
             Arrangement.spacedBy(6.dp),
             Alignment.CenterVertically,
         ) {
-            Label(model.currentProject?.name ?: t("mobile.filter.all"), Modifier.weight(1f, fill = false), size = 17.sp, weight = FontWeight.SemiBold, maxLines = 1)
+            Label(model.currentProject?.label ?: t("mobile.filter.all"), Modifier.weight(1f, fill = false), size = 17.sp, weight = FontWeight.SemiBold, maxLines = 1)
             if (projects.size > 1) Icon(R.drawable.ic_chevron_down, size = 14.dp, tint = palette.muted)
         }
         DropdownMenu(open, { open = false }, containerColor = palette.bg) {
-            val choices = listOf(null to t("mobile.filter.all")) + projects.map { it.id to it.name }
+            val choices = listOf(null to t("mobile.filter.all")) + projects.map { it.id to it.label }
             choices.forEach { (id, name) ->
                 val waiting = id != null && model.rowsIn(id).any { it.group == TaskRow.Group.Attention }
                 DropdownMenuItem(
@@ -319,7 +319,7 @@ private fun TaskRowView(row: TaskRow, showProject: Boolean, onClick: () -> Unit)
     val model = LocalModel.current
     val t = model.t
     // 名字旁边的小标签：项目（看全部时）和仓库。
-    val projectName = if (showProject) model.project(row.task.project)?.name.orEmpty() else ""
+    val projectName = if (showProject) model.project(row.task.project)?.label.orEmpty() else ""
     val tag = listOf(projectName, row.task.repo.takeIf { it != projectName }.orEmpty()).filter { it.isNotEmpty() }.joinToString(" / ")
     val style = statusStyle(row.state, t)
     // 第二行：分支（去掉 Duolo 加的前缀）；直接在项目文件夹里运行的没有分支，写状态。

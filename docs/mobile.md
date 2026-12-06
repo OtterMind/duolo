@@ -58,7 +58,7 @@ server/dev/mobile-sandbox.ts   联调沙箱：真的服务端 + 模拟电脑
 
 | `type` | 用途 |
 |---|---|
-| `overview { rev, projects, tasks, … }` | 列表页的全部内容，整份替换；`rev` 比手机上的旧就忽略。每个任务带着电脑算好的 `state`（见下一节） |
+| `overview { rev, projects, tasks, … }` | 列表页的全部内容，整份替换；`rev` 比手机上的旧就忽略。每个任务带着电脑算好的 `state`（见下一节）。电脑连着 WSL 主机时，那边的项目和任务也在里面：带可选的 `host`（主机名，如 `Ubuntu`），任务编号是电脑给的（主机号 × 2³² + 主机上的编号，不会和本机的撞），项目 id 是 `主机 + \u001f + id`；手机原样用这些编号发命令，电脑转给对应的主机。列表上显示 `label`（"shop · Ubuntu"） |
 | `events { task, events, latest }` | 任务的事件，编号连续；`latest` 是电脑上最后一条 |
 | `review { task, finishedAt, output }` | 最近一次审阅的全文，`fetch` 时一起发 |
 | `result { id, result }` | 命令的结果 |

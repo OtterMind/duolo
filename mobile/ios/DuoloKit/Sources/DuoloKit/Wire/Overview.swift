@@ -20,6 +20,11 @@ public struct ProjectOverview: Codable, Hashable, Sendable, Identifiable {
     public var name: String
     public var branch: String
     public var branches: [String]
+    /// The remote host it is on, by name (a WSL distro, "Ubuntu"); nil for the computer itself.
+    public var host: String? = nil
+
+    /// What the lists show: the name, and the host for a remote project ("shop · Ubuntu").
+    public var label: String { host.map { "\(name) · \($0)" } ?? name }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -27,6 +32,7 @@ public struct ProjectOverview: Codable, Hashable, Sendable, Identifiable {
         name = try c.decode(String.self, forKey: .name)
         branch = try c.value(.branch, or: "")
         branches = try c.value(.branches, or: [])
+        host = try c.decodeIfPresent(String.self, forKey: .host)
     }
 }
 
@@ -309,6 +315,8 @@ public struct TaskOverview: Codable, Hashable, Sendable, Identifiable {
     public var state: String
     /// 改的是项目里的哪个仓库；项目本身就是仓库时为空。
     public var repo: String
+    /// The remote host it runs on, by name; nil for the computer itself. Its number is the computer's for it.
+    public var host: String? = nil
     public var writer: AgentOption
     public var reviewer: AgentOption
     public var updatedAt: Int64
@@ -334,6 +342,7 @@ public struct TaskOverview: Codable, Hashable, Sendable, Identifiable {
         status = try c.decode(String.self, forKey: .status)
         state = try c.value(.state, or: "not_started")
         repo = try c.value(.repo, or: "")
+        host = try c.decodeIfPresent(String.self, forKey: .host)
         writer = try c.decode(AgentOption.self, forKey: .writer)
         reviewer = try c.decode(AgentOption.self, forKey: .reviewer)
         updatedAt = try c.decode(Int64.self, forKey: .updatedAt)

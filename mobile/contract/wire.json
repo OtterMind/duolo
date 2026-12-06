@@ -65,7 +65,10 @@
         "automationsDisabled": true,
         "dispatchDisabled": true,
         "rev": 7,
-        "projects": [{ "id": "shop", "name": "shop", "branch": "main", "branches": ["main", "develop"] }],
+        "projects": [
+          { "id": "shop", "name": "shop", "branch": "main", "branches": ["main", "develop"] },
+          { "id": "wsl:Ubuntu\u001fshop", "name": "shop", "branch": "main", "branches": ["main"], "host": "Ubuntu" }
+        ],
         "tasks": [
           {
             "id": 3,
@@ -118,7 +121,8 @@
             "last": "Which one?",
             "seq": 3,
             "screen": "Pick one\n❯ Red\n  Blue"
-          }
+          },
+          {"id": 737561848840199, "project": "wsl:Ubuntu\u001fshop", "host": "Ubuntu", "title": "Fix the cart", "untitled": false, "branch": "duolo/1-fix-the-cart", "status": "running", "state": "writing", "repo": "", "writer": {"kind": "claude", "name": "Claude"}, "reviewer": {"kind": "codex", "name": "Codex"}, "updatedAt": 1795370000000, "since": 1795369000000, "last": "Working", "seq": 2}
         ],
         "agents": [{ "kind": "claude", "name": "Claude" }, { "kind": "codex", "name": "Codex" }],
         "writer": "claude",

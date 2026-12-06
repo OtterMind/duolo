@@ -71,7 +71,11 @@ extension JSONValue {
             case .overview(let o):
                 kinds.append("overview")
                 #expect(o.dispatchDisabled && o.reviewsDisabled && o.automationsDisabled)
-                #expect(o.rev == 7 && o.tasks.count == 3 && o.projects[0].branches == ["main", "develop"])
+                #expect(o.rev == 7 && o.tasks.count == 4 && o.projects[0].branches == ["main", "develop"])
+                // A task on a WSL host: numbered by the computer, labelled with the host.
+                #expect(o.projects[0].host == nil && o.projects[0].label == "shop")
+                #expect(o.projects[1].host == "Ubuntu" && o.projects[1].label == "shop · Ubuntu")
+                #expect(o.tasks[3].id == 737_561_848_840_199 && o.tasks[3].host == "Ubuntu" && o.tasks[3].project == o.projects[1].id)
                 #expect(o.tasks[0].screen == nil && o.tasks[2].screen == "Pick one\n❯ Red\n  Blue")
                 #expect(o.tasks[0].prompt?.seq == 42 && o.tasks[0].diff?.insertions == 96)
                 #expect(o.tasks[1].review?.issues == 2)

@@ -11,7 +11,10 @@ icon_color = "#5b8def"
 
 [install]
 default = "npm install -g cline"
-npm = "cline"
+# 3.0.76, npm's latest as of 2026-12-06, was published without @cline/cli-darwin-arm64: on a Mac it installs but
+# does not start. 3.0.75 runs on both Mac architectures. Back to the default (and `npm = "cline"`, which offers
+# upgrades to npm's latest) once a newer release ships its Mac build.
+macos = "npm install -g cline@3.0.75"
 update_args = ["update"]
 
 # Picks a model provider and its account or key.

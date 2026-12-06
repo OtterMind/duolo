@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, RwLock};
 
 use duolo_core::wire::Overview;
 use duolo_core::ProjectId;
-use duolo_core::{Command, CommandResult, TaskEvent, TaskId};
+use duolo_core::{Command, CommandResult, TaskEvent, TaskId, UserError};
 use duolo_plugin_api::protocol::{
     ActionStateParams, GrantInheritParams, GrantSetParams, ProjectGrants, TaskGrants, TaskNoticeParams,
 };
@@ -167,14 +167,24 @@ impl Desk for AppDesk {
     }
 
     fn events_since(&self, task: TaskId, after: u64) -> Vec<TaskEvent> {
-        self.app.state::<AppState>().engine().events_since(task, after).unwrap_or_default()
+        let state = self.app.state::<AppState>();
+        if let Some(events) = crate::phone::remote_events(&state, task, after) {
+            return events;
+        }
+        let events = state.engine().events_since(task, after).unwrap_or_default();
+        events
     }
 
     fn execute(&self, id: &str, command: Command) -> CommandResult {
-        duolo_engine::ops::execute_from(&self.app.state::<AppState>().engine, Some(id), command)
+        let state = self.app.state::<AppState>();
+        crate::phone::remote_execute(&state, id, &command)
+            .unwrap_or_else(|| duolo_engine::ops::execute_from(&state.engine, Some(id), command))
     }
 
     fn open_terminal(&self, plugin: &str, task: TaskId) -> Result<u32, String> {
+        if crate::phone::is_remote(Some(task.0), None) {
+            return Err(duolo_core::error::describe(&UserError::PluginOnHost.into()));
+        }
         let state = self.app.state::<AppState>();
         // In the task's terminal panel, where the user watches what the plugin's commands do.
         let key =
@@ -184,6 +194,9 @@ impl Desk for AppDesk {
     }
 
     fn write_terminal(&self, plugin: &str, task: TaskId, terminal: u32, text: &str) -> Result<(), String> {
+        if crate::phone::is_remote(Some(task.0), None) {
+            return Err(duolo_core::error::describe(&UserError::PluginOnHost.into()));
+        }
         let key = duolo_core::AgentKey { task, agent: terminal };
         self.app
             .state::<AppState>()
@@ -207,6 +220,9 @@ impl Desk for AppDesk {
     }
 
     fn plugin_grants(&self, plugin: &str, project: &str) -> anyhow::Result<ProjectGrants> {
+        if crate::phone::is_remote(None, Some(project)) {
+            return Err(UserError::PluginOnHost.into());
+        }
         let grants = self.app.state::<AppState>().engine().plugin_grants(plugin, &ProjectId(project.into()))?;
         Ok(ProjectGrants {
             defaults: grants.defaults,
@@ -215,6 +231,9 @@ impl Desk for AppDesk {
     }
 
     fn set_plugin_grant(&self, plugin: &str, grant: GrantSetParams) -> anyhow::Result<()> {
+        if crate::phone::is_remote(grant.task.map(|t| t.0), Some(&grant.project)) {
+            return Err(UserError::PluginOnHost.into());
+        }
         let project = ProjectId(grant.project);
         let state = self.app.state::<AppState>();
         let result = state.engine().set_plugin_grant(plugin, &project, grant.task, &grant.resource, grant.level);
@@ -222,6 +241,9 @@ impl Desk for AppDesk {
     }
 
     fn inherit_plugin_grant(&self, plugin: &str, grant: GrantInheritParams) -> anyhow::Result<()> {
+        if crate::phone::is_remote(Some(grant.task.0), None) {
+            return Err(UserError::PluginOnHost.into());
+        }
         self.app.state::<AppState>().engine().inherit_plugin_grant(plugin, grant.task, &grant.resource)
     }
 
@@ -232,6 +254,10 @@ impl Desk for AppDesk {
 
     fn task_call(&self, method: &str, params: serde_json::Value) -> anyhow::Result<serde_json::Value> {
         use duolo_plugin_api::protocol::{self as p, method as m};
+        // Every task method works in the task's folder or terminal on this computer: not for a WSL host's task yet.
+        if crate::phone::is_remote(params.get("task").and_then(serde_json::Value::as_u64), None) {
+            return Err(UserError::PluginOnHost.into());
+        }
         let state = self.app.state::<AppState>();
         let engine = &state.engine;
         fn parse<T: serde::de::DeserializeOwned>(params: serde_json::Value) -> anyhow::Result<T> {

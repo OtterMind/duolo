@@ -110,6 +110,38 @@ fn ask<T: serde::de::DeserializeOwned>(hosts: &Hosts, host: &str, method: &str, 
     }
 }
 
+/// A remote task's events after `after`, from its host; `None` for this computer's tasks. Phones and plugins ask.
+pub fn remote_events(state: &AppState, task: TaskId, after: u64) -> Option<Vec<TaskEvent>> {
+    let hosts = state.hosts.get()?;
+    let (host, id) = hosts.task_on(task.0)?;
+    let events: Vec<TaskEvent> =
+        ask(hosts, &host, "phone_events", json!({ "task": id, "after": after })).unwrap_or_default();
+    Some(events.into_iter().map(|e| duolo_host::phone::remote_event(&host, e)).collect())
+}
+
+/// A command for a remote task or project, run on its host (`id` keeps a retry from creating a second task), with
+/// the task it creates in the desktop's numbering; `None` for this computer's. Phones and plugins send them.
+pub fn remote_execute(state: &AppState, id: &str, command: &Command) -> Option<CommandResult> {
+    let hosts = state.hosts.get()?;
+    let (host, command) = duolo_host::phone::command_on(command, |t| hosts.task_on(t))?;
+    Some(match ask::<CommandResult>(hosts, &host, "phone_execute", json!({ "id": id, "command": command })) {
+        Some(result) => {
+            CommandResult { task: result.task.map(|t| TaskId(duolo_host::hosts::remote_task(&host, t.0))), ..result }
+        }
+        None => CommandResult {
+            ok: false,
+            task: None,
+            error: Some(duolo_core::UserError::HostNotConnected { host }.code().into()),
+        },
+    })
+}
+
+/// Whether a task or project id is a remote host's (`duolo_host::hosts`): a plugin can't touch its folder yet.
+pub fn is_remote(task: Option<u64>, project: Option<&str>) -> bool {
+    task.is_some_and(|t| t >= duolo_host::hosts::REMOTE_BASE)
+        || project.is_some_and(|p| duolo_host::hosts::project_on(p).is_some())
+}
+
 /// Phones see this computer's projects and tasks and the connected hosts' (a WSL distro's), numbered the desktop's
 /// way; what a phone asks about a remote task goes to its host (docs/design/wsl-host.md, section 9).
 impl duolo_link::Host for AppHost {
@@ -135,10 +167,8 @@ impl duolo_link::Host for AppHost {
 
     fn events_since(&self, task: TaskId, after: u64) -> Vec<TaskEvent> {
         let state = self.state();
-        if let Some((hosts, (host, id))) = state.hosts.get().and_then(|h| h.task_on(task.0).map(|on| (h, on))) {
-            let events: Vec<TaskEvent> =
-                ask(hosts, &host, "phone_events", json!({ "task": id, "after": after })).unwrap_or_default();
-            return events.into_iter().map(|e| duolo_host::phone::remote_event(&host, e)).collect();
+        if let Some(events) = remote_events(&state, task, after) {
+            return events;
         }
         let events = state.engine().events_since(task, after).unwrap_or_default();
         events
@@ -156,24 +186,8 @@ impl duolo_link::Host for AppHost {
 
     fn execute(&self, id: &str, command: Command) -> CommandResult {
         let state = self.state();
-        let routed = state
-            .hosts
-            .get()
-            .and_then(|hosts| duolo_host::phone::command_on(&command, |t| hosts.task_on(t)).map(|r| (hosts, r)));
-        let Some((hosts, (host, command))) = routed else {
-            return duolo_engine::ops::execute_from(&state.engine, Some(id), command);
-        };
-        match ask::<CommandResult>(hosts, &host, "phone_execute", json!({ "id": id, "command": command })) {
-            Some(result) => CommandResult {
-                task: result.task.map(|t| TaskId(duolo_host::hosts::remote_task(&host, t.0))),
-                ..result
-            },
-            None => CommandResult {
-                ok: false,
-                task: None,
-                error: Some(duolo_core::UserError::HostNotConnected { host: host.clone() }.code().into()),
-            },
-        }
+        remote_execute(&state, id, &command)
+            .unwrap_or_else(|| duolo_engine::ops::execute_from(&state.engine, Some(id), command))
     }
 
     fn created_by(&self, id: &str) -> Option<TaskId> {
@@ -197,4 +211,20 @@ impl duolo_link::Host for AppHost {
 /// 这个开关不多给权限，只是省得在手机上看不了开发服务器）。
 pub fn localhost_enabled(settings: &duolo_core::Settings) -> bool {
     settings.phone_localhost()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What a plugin may not do yet is told apart by the task's or project's id alone.
+    #[test]
+    fn remote_tasks_and_projects_are_told_apart() {
+        let task = duolo_host::hosts::remote_task("wsl:Ubuntu", 3);
+        let project = duolo_host::hosts::remote_project("wsl:Ubuntu", "shop");
+        assert!(is_remote(Some(task), None));
+        assert!(is_remote(None, Some(&project)));
+        assert!(!is_remote(Some(3), Some("shop")));
+        assert!(!is_remote(None, None));
+    }
 }

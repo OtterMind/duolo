@@ -1480,6 +1480,7 @@
   "error.hostOtherBuild": "{host} đang chạy Duolo {theirs}, còn đây là Duolo {ours}. Kết nối lại để cài cùng phiên bản ở đó.",
   "error.wslMissing": "Chưa cài WSL. Chạy {command} trong PowerShell với quyền quản trị, rồi khởi động lại máy.",
   "error.fileTooLarge": "{file} lớn hơn {limit}, quá lớn để dán cho agent trên máy khác. Hãy sao chép nó vào dự án.",
+  "error.pluginOnHost": "Plugin chưa làm được việc này cho tác vụ trên máy chủ WSL. Hãy dùng cho tác vụ trên máy này, hoặc làm trực tiếp trong tác vụ.",
   "error.wslUnsupportedMachine": "Duolo không có bản cho bộ xử lý của {distro} ({arch}).",
   "error.wslInstallFailed": "Không cài được Duolo trong {distro}: {detail}",
   "error.downloadFailed": "Không tải được {url} ({detail}). Kiểm tra kết nối mạng rồi thử lại.",

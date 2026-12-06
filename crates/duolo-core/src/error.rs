@@ -226,6 +226,10 @@ pub enum UserError {
     /// WSL isn't installed on this computer; `command` installs it.
     #[error("WSL isn't installed")]
     WslMissing { command: String },
+    /// A plugin asked for something it can only do on this computer's own tasks (their folders, terminals,
+    /// grants) for a task or project on a WSL host.
+    #[error("plugins can't do this for tasks on WSL hosts yet")]
+    PluginOnHost,
     /// A file pasted for an agent on a remote host is larger than it takes.
     #[error("{file} is larger than {limit}")]
     FileTooLarge { file: String, limit: String },
@@ -348,6 +352,7 @@ impl UserError {
             Self::HostOtherBuild { .. } => "hostOtherBuild",
             Self::WslMissing { .. } => "wslMissing",
             Self::FileTooLarge { .. } => "fileTooLarge",
+            Self::PluginOnHost => "pluginOnHost",
             Self::WslUnsupportedMachine { .. } => "wslUnsupportedMachine",
             Self::WslInstallFailed { .. } => "wslInstallFailed",
             Self::DownloadFailed { .. } => "downloadFailed",
@@ -619,6 +624,7 @@ mod tests {
             UserError::HostOtherBuild { host: "h".into(), theirs: "1".into(), ours: "2".into() },
             UserError::WslMissing { command: "c".into() },
             UserError::FileTooLarge { file: "f".into(), limit: "1 MB".into() },
+            UserError::PluginOnHost,
             UserError::WslUnsupportedMachine { distro: "d".into(), arch: "a".into() },
             UserError::WslInstallFailed { distro: "d".into(), detail: "x".into() },
             UserError::DownloadFailed { url: "u".into(), detail: "x".into() },

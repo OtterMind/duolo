@@ -1480,6 +1480,7 @@
   "error.hostOtherBuild": "{host} usa Duolo {theirs} y este es Duolo {ours}. Vuelve a conectar para instalar allí la misma versión.",
   "error.wslMissing": "WSL no está instalado. Ejecuta {command} en PowerShell como administrador y reinicia el equipo.",
   "error.fileTooLarge": "{file} supera {limit}: es demasiado grande para pegarlo a un agente de otro equipo. Cópialo dentro del proyecto.",
+  "error.pluginOnHost": "Los plugins aún no pueden hacer esto en tareas de hosts WSL. Úsalo en una tarea de este equipo o hazlo directamente en la tarea.",
   "error.wslUnsupportedMachine": "Duolo no está disponible para el procesador de {distro} ({arch}).",
   "error.wslInstallFailed": "No se pudo instalar Duolo en {distro}: {detail}",
   "error.downloadFailed": "No se pudo descargar {url} ({detail}). Comprueba la conexión de red e inténtalo de nuevo.",

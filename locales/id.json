@@ -1480,6 +1480,7 @@
   "error.hostOtherBuild": "{host} menjalankan Duolo {theirs}, sedangkan ini Duolo {ours}. Hubungkan lagi untuk memasang versi yang sama di sana.",
   "error.wslMissing": "WSL belum terpasang. Jalankan {command} di PowerShell sebagai administrator, lalu mulai ulang komputer.",
   "error.fileTooLarge": "{file} lebih besar dari {limit}, terlalu besar untuk ditempel ke agen di komputer lain. Salin ke dalam proyek saja.",
+  "error.pluginOnHost": "Plugin belum bisa melakukan ini untuk tugas di host WSL. Gunakan pada tugas di komputer ini, atau lakukan langsung di tugasnya.",
   "error.wslUnsupportedMachine": "Duolo tidak tersedia untuk prosesor {distro} ({arch}).",
   "error.wslInstallFailed": "Tidak dapat memasang Duolo di {distro}: {detail}",
   "error.downloadFailed": "Tidak dapat mengunduh {url} ({detail}). Periksa koneksi jaringan, lalu coba lagi.",

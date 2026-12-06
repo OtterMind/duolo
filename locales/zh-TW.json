@@ -1480,6 +1480,7 @@
   "error.hostOtherBuild": "{host} 上是 Duolo {theirs}，這裡是 Duolo {ours}。重新連線會在那裡安裝相同的版本。",
   "error.wslMissing": "沒有安裝 WSL。請以系統管理員身分在 PowerShell 中執行 {command}，然後重新開機。",
   "error.fileTooLarge": "{file} 超過了 {limit}，太大了，無法貼給另一台電腦上的 Agent。請把它複製到專案中。",
+  "error.pluginOnHost": "外掛程式還不能對 WSL 主機上的任務做這件事。請對這台電腦上的任務使用，或在任務中直接操作。",
   "error.wslUnsupportedMachine": "Duolo 不支援 {distro} 的處理器（{arch}）。",
   "error.wslInstallFailed": "無法在 {distro} 中安裝 Duolo：{detail}",
   "error.downloadFailed": "無法下載 {url}（{detail}）。請檢查網路後再試一次。",

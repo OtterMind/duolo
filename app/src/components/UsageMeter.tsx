@@ -1,13 +1,14 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { createPortal } from "react-dom";
 import { Check, LogIn, RefreshCw } from "lucide-react";
 
 import { useI18n } from "../i18n";
-import { api, type ProviderUsage, type AccountUsage, type AgentAccount, type UsageWindow } from "../lib/api";
+import { api, type ProviderUsage, type AccountUsage, type UsageWindow } from "../lib/api";
 import { pluginName } from "../lib/plugins";
 import { requestSetup } from "../lib/setup";
 import { accountName, ago, clock, day, duration, extraText, resetCaption, shortName, summaryWindows, windowName } from "../lib/usage";
+import { useAccountUsage } from "../lib/useAccountUsage";
 import { pollAccountUsage } from "../lib/usagePolling";
 import { AgentIcon } from "./AgentIcon";
 
@@ -118,10 +119,11 @@ export function UsageMeter({ task, onManage }: { task: number | null; onManage()
       </button>
       {open && (
         <UsagePanel
+          key={JSON.stringify([task, data.agent, data.account])}
           task={task}
           anchor={button.current}
           usage={data}
-          onRefresh={() => polling.current?.refresh(true) ?? Promise.resolve()}
+          onRefresh={async () => { await polling.current?.refresh(true); }}
           onManage={() => {
             setOpen(false);
             onManage();
@@ -165,8 +167,7 @@ function UsagePanel({
   const panel = useRef<HTMLDivElement>(null);
   const [place, setPlace] = useState<{ left: number; bottom: number } | null>(null);
   const [refreshing, setRefreshing] = useState(false);
-  const [others, setOthers] = useState<AccountUsage[] | null>(null);
-  const [accounts, setAccounts] = useState<AgentAccount[]>([]);
+  const { accounts, setAccounts, rows, refresh: refreshAccounts } = useAccountUsage(usage.agent, task, console.error);
   const [auto, setAuto] = useState<boolean | null>(null);
   const [, tick] = useState(0);
   const agent = usage.agent;
@@ -190,27 +191,10 @@ function UsagePanel({
     };
   }, [anchor]);
 
-  const loadAccounts = useCallback(
-    (force = false) =>
-      Promise.all([api.agentUsage(agent, force, task), api.agentAccounts(agent, task)]).then(
-        ([list, accounts]) => {
-          setOthers(list.filter((u) => u.account !== usage.account));
-          setAccounts(accounts);
-        },
-        () => setOthers([]),
-      ),
-    [agent, task, usage.account],
-  );
-
   useEffect(() => {
-    // 打开时查一次最新的（后端限制了最短间隔），顺便查其他账号。
-    void onRefresh();
-    void loadAccounts();
     api.autoSwitchAccount().then(setAuto, () => {});
-    // 重置倒计时每分钟走一下。
     const timer = window.setInterval(() => tick((n) => n + 1), 60_000);
     return () => window.clearInterval(timer);
-    // 只在打开时做一次。
   }, []);
 
   useEffect(() => {
@@ -227,17 +211,24 @@ function UsagePanel({
     };
   }, [anchor, onClose]);
 
-  const refresh = () => {
+  const refresh = async () => {
     setRefreshing(true);
-    void Promise.all([onRefresh(), loadAccounts(true)]).finally(() => setRefreshing(false));
+    try {
+      const list = await refreshAccounts(true);
+      // A running task can still use an account that has been removed from the list.
+      if (list && !list.some(row => row.account === usage.account)) await onRefresh();
+    } finally {
+      setRefreshing(false);
+    }
   };
+  const others = rows.filter(row => row.account !== usage.account);
   const choose = (id: string) =>
     api.chooseAccount(agent, id, task).then(() => {
-      setAccounts((list) => list.map((a) => ({ ...a, chosen: a.id === id })));
+      setAccounts((list) => list && list.map((a) => ({ ...a, chosen: a.id === id })));
       accountsChanged();
     }, () => {});
   const now = Date.now() / 1000;
-  const chosen = accounts.find((a) => a.chosen)?.id;
+  const chosen = accounts?.find((a) => a.chosen)?.id;
 
   return createPortal(
     <div
@@ -324,7 +315,7 @@ function UsagePanel({
         </div>
       )}
 
-      {others && others.length > 0 && (
+      {others.length > 0 && (
         <div className="usage-section">
           <div className="usage-section-title meta">{t("usage.otherAccounts")}</div>
           {others.map((o) => (

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { LogIn, MoreHorizontal, Plus, TriangleAlert } from "lucide-react";
 
 import { useI18n, useT } from "../i18n";
@@ -8,6 +8,7 @@ import { allPlugins } from "../lib/plugins";
 import { onSetupReady, requestSetup } from "../lib/setup";
 import { AgentIcon } from "./AgentIcon";
 import { ContextMenu, type MenuEntry } from "./ContextMenu";
+import { useAccountUsage } from "../lib/useAccountUsage";
 import { accountsChanged } from "./UsageMeter";
 
 /**
@@ -81,21 +82,12 @@ const usedUp = (u: AccountUsage | undefined) => !!u?.windows.some((w) => w.perce
 
 function AgentAccounts({ agent, name, onError }: { agent: string; name: string; onError(err: unknown): void }) {
   const { t, locale } = useI18n();
-  const [accounts, setAccounts] = useState<AgentAccount[] | null>(null);
-  const [usage, setUsage] = useState<Map<string, AccountUsage>>(new Map());
+  const { accounts, setAccounts, rows, refresh } = useAccountUsage(agent, undefined, onError);
+  const usage = new Map(rows.map(row => [row.account, row]));
   const [menu, setMenu] = useState<{ account: AgentAccount; at: { x: number; y: number } } | null>(null);
-  const load = useCallback(
-    (force = false) => {
-      void api.agentAccounts(agent).then(setAccounts, onError);
-      // 各账号的额度（插件不支持查额度时是空的）。慢一点没关系，查到了再补上。
-      void api.agentUsage(agent, force).then((list) => setUsage(new Map(list.map((u) => [u.account, u]))), () => {});
-    },
-    [agent, onError],
-  );
-
-  useEffect(load, [load]);
-  // 添加、登录好一个账号后重新查。
-  useEffect(() => onSetupReady((id) => id === agent && load()), [agent, load]);
+  useEffect(() => onSetupReady(id => {
+    if (id === agent) void refresh(true);
+  }), [agent, refresh]);
 
   const choose = (a: AgentAccount) =>
     api
@@ -129,9 +121,9 @@ function AgentAccounts({ agent, name, onError }: { agent: string; name: string; 
   const entries = (a: AgentAccount): MenuEntry[] => [
     ...(a.chosen ? [] : [{ label: t("account.use"), run: () => void choose(a) }]),
     { label: t("usage.signIn"), run: () => requestSetup(agent, a.id) },
-    { label: t("usage.refresh"), run: () => load(true) },
+    { label: t("usage.refresh"), run: () => void refresh(true) },
     ...(a.source === "duolo"
-      ? [{ sep: true as const }, { label: t("account.remove"), danger: true, run: () => void api.removeAccount(agent, a.id).then(() => load(), onError) }]
+      ? [{ sep: true as const }, { label: t("account.remove"), danger: true, run: () => void api.removeAccount(agent, a.id).then(() => refresh(), onError) }]
       : []),
   ];
 

@@ -226,8 +226,7 @@ host_commands! {
         host.engine().remove_account(&AgentKind(agent), &id)
     }
 
-    /// The account a task's writer uses and its quota: the cached one at once, or asked of the provider when
-    /// `force` (no more often than the cache allows).
+    /// The quota of the writer's account. Explicit refreshes bypass the cache and join any pending fetch.
     fn account_usage(host, task: u64, force: Option<bool>) -> Option<view::UsageView> {
         let target = host.engine().usage_target(TaskId(task));
         Ok(target.map(|target| {

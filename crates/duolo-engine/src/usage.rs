@@ -3,7 +3,7 @@
 //! network requests run outside the engine lock. Only parsed usage data is cached or returned to the UI.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use duolo_agent::{Account, Extra, Home, Plugin, UsageReport, UsageWindow};
@@ -11,10 +11,8 @@ use duolo_core::{AgentKind, AgentRole, TaskId};
 
 use crate::engine::Engine;
 
-/// 隔多久在后台重新查一次（界面一直在问，过了这么久才真的去查）。
+/// Minimum interval between automatic provider requests.
 const REFRESH: Duration = Duration::from_secs(3 * 60);
-/// 手动刷新（点刷新、打开详情）两次之间至少隔多久，免得狂点。
-const MIN_FORCE: Duration = Duration::from_secs(30);
 /// 一直查不到（断网、令牌过期）时，上一次的结果最多再显示多久（标明是什么时候的）。
 const KEEP_FOR: Duration = Duration::from_secs(6 * 60 * 60);
 const TIMEOUT: Duration = Duration::from_secs(10);
@@ -146,8 +144,8 @@ struct Entry {
     last: Option<Fetched>,
     /// 最近一次开始查的时候（不论成功与否）。
     tried: Option<Instant>,
-    /// 正在查。
-    busy: bool,
+    /// All readers of this account join the same provider request.
+    flight: Option<Arc<OnceLock<()>>>,
     /// 最近一次没查到的原因；查到了就清掉。
     problem: Option<UsageProblem>,
 }
@@ -162,31 +160,28 @@ struct Fetched {
     at_unix: u64,
 }
 
-/// 这次要不要查、怎么查。
-#[derive(Debug, PartialEq, Eq)]
-enum Plan {
-    /// 用缓存的。
-    Cached,
-    /// Fetch in the background and return the current snapshot.
-    Background,
-    /// 还没有结果：等着查完。
-    Now,
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Read {
+    Automatic,
+    Sidebar,
+    Manual,
 }
 
-fn plan(entry: &Entry, now: Instant, background: bool) -> Plan {
-    if entry.busy {
-        return Plan::Cached;
+impl Entry {
+    /// The flag is set only for the first sidebar request, which can return before the fetch completes.
+    fn request(&mut self, mode: Read, now: Instant) -> (Option<Arc<OnceLock<()>>>, bool) {
+        if let Some(flight) = &self.flight {
+            return (Some(flight.clone()), false);
+        }
+        if mode != Read::Manual && self.tried.is_some_and(|at| now.duration_since(at) < REFRESH) {
+            return (None, false);
+        }
+        let background = mode == Read::Sidebar && self.tried.is_none();
+        let flight = Arc::new(OnceLock::new());
+        self.flight = Some(flight.clone());
+        self.tried = Some(now);
+        (Some(flight), background)
     }
-    match entry.tried {
-        Some(tried) if now.duration_since(tried) < REFRESH => Plan::Cached,
-        _ if background || visible(entry, now).is_some() => Plan::Background,
-        _ => Plan::Now,
-    }
-}
-
-/// 手动刷新这次算不算数：正在查、刚查过的不再查。
-fn may_force(entry: &Entry, now: Instant) -> bool {
-    !entry.busy && entry.tried.is_none_or(|tried| now.duration_since(tried) >= MIN_FORCE)
 }
 
 /// 还能显示的结果：太久没查到新的就不显示了。
@@ -214,54 +209,37 @@ fn key_of(target: &UsageTarget) -> String {
 }
 
 impl UsageCache {
-    /// Return cached usage or wait for the first fetch performed by this caller.
+    /// Return a fresh snapshot, waiting for a provider request when the cache expires.
     pub fn get(&self, target: &UsageTarget) -> AccountUsage {
-        self.get_with(target, false)
+        self.get_with(target, Read::Automatic)
     }
 
-    /// Let the sidebar show the account immediately while the first fetch runs.
+    /// Give the sidebar a placeholder immediately on its first read.
     pub fn get_background(&self, target: &UsageTarget) -> AccountUsage {
-        self.get_with(target, true)
+        self.get_with(target, Read::Sidebar)
     }
 
-    fn get_with(&self, target: &UsageTarget, background: bool) -> AccountUsage {
-        let key = key_of(target);
-        let todo = {
-            let mut entries = self.lock();
-            let entry = entries.entry(key.clone()).or_default();
-            let todo = plan(entry, Instant::now(), background);
-            if todo != Plan::Cached {
-                entry.busy = true;
-                entry.tried = Some(Instant::now());
-            }
-            todo
-        };
-        match todo {
-            Plan::Cached => {}
-            Plan::Now => self.refresh(&key, target),
-            Plan::Background => {
-                let (cache, key, target) = (self.clone(), key.clone(), target.clone());
-                std::thread::spawn(move || cache.refresh(&key, &target));
-            }
-        }
-        self.read(&key, target)
-    }
-
-    /// 马上重新查（点了刷新、打开了详情）；刚查过的不再查，直接给缓存的。
+    /// An explicit refresh bypasses the automatic interval and joins any request already running.
     pub fn force(&self, target: &UsageTarget) -> AccountUsage {
+        self.get_with(target, Read::Manual)
+    }
+
+    fn get_with(&self, target: &UsageTarget, mode: Read) -> AccountUsage {
         let key = key_of(target);
-        let go = {
+        let (flight, background) = {
             let mut entries = self.lock();
             let entry = entries.entry(key.clone()).or_default();
-            let go = may_force(entry, Instant::now());
-            if go {
-                entry.busy = true;
-                entry.tried = Some(Instant::now());
-            }
-            go
+            entry.request(mode, Instant::now())
         };
-        if go {
-            self.refresh(&key, target);
+        if let Some(flight) = flight {
+            if background {
+                let (cache, key, target) = (self.clone(), key.clone(), target.clone());
+                std::thread::spawn(move || {
+                    flight.get_or_init(|| cache.refresh(&key, &target));
+                });
+            } else {
+                flight.get_or_init(|| self.refresh(&key, target));
+            }
         }
         self.read(&key, target)
     }
@@ -304,8 +282,8 @@ impl UsageCache {
         let result = fetch(target);
         let mut entries = self.lock();
         let entry = entries.entry(key.to_string()).or_default();
-        entry.busy = false;
-        // 查不到时留着上一次的（`visible` 决定还显示多久），记下原因。
+        entry.flight = None;
+        // Keep the previous successful reading on failure until its retention period expires.
         match result {
             Ok(fetched) => {
                 entry.last = Some(fetched);
@@ -370,52 +348,47 @@ mod tests {
     }
 
     #[test]
-    fn the_sidebar_starts_one_background_fetch_on_a_cold_cache() {
+    fn manual_and_list_reads_join_the_initial_sidebar_request() {
         let now = Instant::now();
         let mut entry = Entry::default();
-        assert_eq!(plan(&entry, now, true), Plan::Background);
-        entry.busy = true;
-        assert_eq!(plan(&entry, now, true), Plan::Cached);
-        entry.busy = false;
-        entry.tried = Some(now);
-        entry.problem = Some(UsageProblem::Failed);
-        assert_eq!(plan(&entry, now, true), Plan::Cached);
+        let (first, background) = entry.request(Read::Sidebar, now);
+        assert!(background);
+        let first = first.unwrap();
+        for mode in [Read::Manual, Read::Automatic, Read::Sidebar] {
+            let (joined, background) = entry.request(mode, now);
+            assert!(!background);
+            assert!(Arc::ptr_eq(&first, &joined.unwrap()));
+        }
     }
 
     #[test]
-    fn refreshes_every_few_minutes() {
+    fn a_warm_sidebar_waits_for_the_new_reading_and_manual_refresh_bypasses_the_interval() {
+        let now = Instant::now();
+        let mut entry = Entry { tried: Some(now), last: Some(fetched(now)), ..Entry::default() };
+        assert!(entry.request(Read::Sidebar, now).0.is_none());
+        let (manual, background) = entry.request(Read::Manual, now);
+        assert!(manual.is_some());
+        assert!(!background);
+        entry.flight = None;
+        let (warm, background) = entry.request(Read::Sidebar, now + REFRESH);
+        assert!(warm.is_some());
+        assert!(!background);
+    }
+
+    #[test]
+    fn automatic_reads_back_off_after_failure_but_manual_retry_is_immediate() {
+        let now = Instant::now();
+        let mut entry = Entry { tried: Some(now), problem: Some(UsageProblem::Failed), ..Entry::default() };
+        assert!(entry.request(Read::Automatic, now).0.is_none());
+        assert!(entry.request(Read::Manual, now).0.is_some());
+    }
+
+    #[test]
+    fn old_readings_expire_after_the_retention_period() {
         let start = Instant::now();
-        let mut entry = Entry::default();
-        // 从来没查过：等着查。
-        assert_eq!(plan(&entry, start, false), Plan::Now);
-        entry.busy = true;
-        assert_eq!(plan(&entry, start, false), Plan::Cached, "正在查的不再查一遍");
-        entry.busy = false;
-        entry.tried = Some(start);
-        entry.last = Some(fetched(start));
-        assert_eq!(plan(&entry, start + Duration::from_secs(30), false), Plan::Cached);
-        // 过了刷新间隔：先给旧的，后台重新查。
-        assert_eq!(plan(&entry, start + REFRESH, false), Plan::Background);
+        let entry = Entry { last: Some(fetched(start)), ..Entry::default() };
         assert!(visible(&entry, start + REFRESH).is_some());
-        // 一直查不到新的，旧的太久了就不显示，下次等着查。
-        let late = start + KEEP_FOR;
-        assert!(visible(&entry, late).is_none());
-        assert_eq!(plan(&entry, late, false), Plan::Now);
-        // 刚查失败过（没有结果）：等刷新间隔过了再试，不是每次都试。
-        let failed = Entry { last: None, tried: Some(start), busy: false, problem: Some(UsageProblem::Failed) };
-        assert_eq!(plan(&failed, start + Duration::from_secs(5), false), Plan::Cached);
-        assert_eq!(plan(&failed, start + REFRESH, false), Plan::Now);
-    }
-
-    #[test]
-    fn manual_refresh_has_a_minimum_gap() {
-        let start = Instant::now();
-        assert!(may_force(&Entry::default(), start));
-        let entry = Entry { tried: Some(start), ..Entry::default() };
-        assert!(!may_force(&entry, start + Duration::from_secs(10)));
-        assert!(may_force(&entry, start + MIN_FORCE));
-        let busy = Entry { busy: true, ..Entry::default() };
-        assert!(!may_force(&busy, start));
+        assert!(visible(&entry, start + KEEP_FOR).is_none());
     }
 
     #[test]

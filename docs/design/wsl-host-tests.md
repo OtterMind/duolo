@@ -78,14 +78,14 @@
 | 45 | 桌面更新重启后，WSL 里原来在跑的 Agent 没接上（本机的会接上） | 这次审查发现的 | 更新前让每台连着的主机标记它在跑的 Agent，主机下次启动时接回，只接一次；`a_hosts_agents_resume_after_an_update_restart` | 本 |
 | 46 | 退出时不提醒 WSL 里还开着的 Agent，退出就被结束了 | 合并后台模式时发现的 | 主机在 `task-states` 里报告开着的会话和审阅数（`live`），桌面退出前把它们算进去；`a_hosts_agents_resume_after_an_update_restart` 检查报告 | 本 |
 | 47 | 打字回显慢、别的终端刷屏时打字卡顿 | Orca 为此给每个会话设了水位线（`daemon-stream-backpressure.ts`） | 每个按键经连接写过去，计时到回显回来；另开一个终端用 `yes` 刷屏时再测一遍，日志里记 p50、p95、最大值；`typing_stays_quick_while_another_terminal_floods`（本机进程）、`container_typing_stays_quick`、`wsl_typing_stays_quick` | 本、容、W |
+| 48 | WSL 里的 Agent 没有登录配置里的 PATH、`SSH_AUTH_SOCK`；用了 Windows 那边的 `duolo`、hook | T3 #35168、#5740、#11872；Orca #26290、#48483 | 在主机的 `~/.profile` 里设变量、`SSH_AUTH_SOCK` 和 PATH 目录，经连接启动一个把环境写下来的测试 Agent：三样都要有，`duolo` 是主机上装的 Linux 版，`DUOLO_*` 里没有 Windows 路径；`container_agents_get_the_login_environment`、`wsl_agents_get_the_login_environment` | 容、W |
+| 49 | 每调用一次 `gh` 漏一个 `dbus-daemon`，直到 inotify 耗尽 | T3 #23603 | Linux 上没有会话总线时，Duolo 自己调用的 `gh` 带 `DBUS_SESSION_BUS_ADDRESS=disabled:`（照 T3 的判断：地址、`/run/user/<uid>/bus`、`dbus-session` 文件）；`gh_starts_no_bus_of_its_own`。在 Ubuntu 24.04 的 `gh` 2.45 上复现过：三次调用留下三个，带上之后一个不留；token 存在配置文件里时照样读得到。Agent 自己运行的 `gh` 不在此列 | 单 |
+| 50 | 读登录 shell 的环境后，shell 配置启动的进程留下来 | 这次实测发现的（一台 Mac 上留着 5 天前的两个） | 读完按进程树结束；`a_shell_that_stays_is_ended_with_what_it_started` | 单 |
 
 ## 四、还没覆盖的（随后面的步骤补）
 
 | 场景 | 别人的问题 | 什么时候补 |
 |---|---|---|
-| 登录 shell 的 PATH、`SSH_AUTH_SOCK` 带进 Agent | T3 #35168、#5740、#11872 | 远程主机上能建任务、开终端后（端到端里建一个 git 项目和任务） |
-| WSL 里的 Agent 不用 Windows 的配置和 hook | Orca #26290、#48483 | 同上 |
-| `gh` 每调用一次漏一个 `dbus-daemon` | T3 #23603 | 同上 |
 | 项目在 `/mnt/c` 上时提示会很慢 | T3 #36675、#37045 | 第 4 步（界面） |
 | 启动外部程序不闪控制台窗口 | T3 #36791，Orca #41125 | 第 4 步，手动清单 |
 | 中文 Windows 上的 `wsl.exe` 报错 | Orca #51600 | 单元测试已覆盖解码；真机放进手动清单 |

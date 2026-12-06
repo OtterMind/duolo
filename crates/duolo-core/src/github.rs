@@ -109,6 +109,10 @@ impl Gh {
             .env("NO_COLOR", "1")
             .env("GH_PAGER", "")
             .stdin(std::process::Stdio::null());
+        #[cfg(target_os = "linux")]
+        if no_session_bus(std::env::var("DBUS_SESSION_BUS_ADDRESS").ok().as_deref(), &user_runtime_dir()) {
+            cmd.env("DBUS_SESSION_BUS_ADDRESS", "disabled:");
+        }
         let output = crate::process::output_tree_within(&mut cmd, self.timeout).map_err(|err| match err.kind() {
             std::io::ErrorKind::TimedOut => UserError::GhTimedOut { seconds: self.timeout.as_secs() },
             _ => UserError::GhMissing,
@@ -118,6 +122,31 @@ impl Gh {
         }
         Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
     }
+}
+
+/// `/run/user/<uid>`, where a user's session bus lives (`/proc/self` belongs to this process's user).
+#[cfg(target_os = "linux")]
+fn user_runtime_dir() -> PathBuf {
+    use std::os::unix::fs::MetadataExt;
+    let uid = std::fs::metadata("/proc/self").map(|m| m.uid()).unwrap_or(0);
+    PathBuf::from(format!("/run/user/{uid}"))
+}
+
+/// Whether `gh` would find no session bus. It reads its keyring through D-Bus and then starts one of its own
+/// (`dbus-launch`), which detaches and outlives it: on WSL and headless Linux each `gh` command left one running,
+/// until inotify ran out (T3 #23603). Without a bus the keyring read just fails and `gh` uses its own config.
+/// A bus is there when the address is set, or `<runtime>/bus` exists, or `<runtime>/dbus-session` gives an address
+/// (what godbus looks at before starting one).
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn no_session_bus(address: Option<&str>, runtime: &Path) -> bool {
+    if address.is_some_and(|a| !a.is_empty() && a != "autolaunch:") {
+        return false;
+    }
+    if runtime.join("bus").exists() {
+        return false;
+    }
+    let session = std::fs::read_to_string(runtime.join("dbus-session")).unwrap_or_default();
+    session.strip_prefix("DBUS_SESSION_BUS_ADDRESS=").is_none_or(|a| a.trim().is_empty())
 }
 
 /// `gh` 失败的原因：要登录（退出码 4，或者报错里叫你 `gh auth login`），或者别的。
@@ -133,6 +162,28 @@ fn classify(code: Option<i32>, stderr: &str) -> UserError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gh_starts_no_bus_of_its_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = dir.path();
+        // Nothing to find: no address, no socket, no session file.
+        assert!(no_session_bus(None, runtime));
+        assert!(no_session_bus(Some(""), runtime));
+        assert!(no_session_bus(Some("autolaunch:"), runtime));
+        assert!(!no_session_bus(Some("unix:path=/run/user/1000/bus"), runtime));
+        // An empty or broken session file is no address either.
+        std::fs::write(runtime.join("dbus-session"), "DBUS_SESSION_BUS_ADDRESS=\r\n").unwrap();
+        assert!(no_session_bus(None, runtime));
+        std::fs::write(runtime.join("dbus-session"), "something else").unwrap();
+        assert!(no_session_bus(None, runtime));
+        std::fs::write(runtime.join("dbus-session"), "DBUS_SESSION_BUS_ADDRESS=unix:path=/tmp/b\n").unwrap();
+        assert!(!no_session_bus(None, runtime));
+        std::fs::remove_file(runtime.join("dbus-session")).unwrap();
+        // A session's own bus.
+        std::fs::write(runtime.join("bus"), "").unwrap();
+        assert!(!no_session_bus(Some("autolaunch:"), runtime));
+    }
 
     /// A `gh` that never answers is ended in time, and so is what it started.
     #[cfg(unix)]

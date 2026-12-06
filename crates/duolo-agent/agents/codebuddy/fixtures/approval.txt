@@ -1,0 +1,33 @@
+╭─── CodeBuddy Code v2.189.0 ────────────────────────────────────────────────────────────────────────────────╮
+│                                   │ Tips for getting started                                               │
+│                                   │ Press / to use commands, @ to mention files.                           │
+│                                   │ Press Cmd + V or Ctrl + V to paste URLs, file paths, or images.        │
+│          ████        ████         │ Run /init to create a CODEBUDDY.md or AGENTS.md file with instruction… │
+│          ████████████████         │ ────────────────────────────────────────────────────────────────────── │
+│        ████            ████       │ Recent activity                                                        │
+│        ████  ██    ██  ████       │ Run the shell command: echo hi > hello.txt                             │
+│        ████  ██    ██  ████       │ ────────────────────────────────────────────────────────────────────── │
+│        ████            ████       │ http://127.0.0.1:59684                                                 │
+│          ████████████████         │ /work/demo                                                             │
+│                                   │                                                                        │
+│                                   │                                                                        │
+╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+> Run the shell command: echo hi > hello.txt
+
+∴ Thought
+
+● Bash(echo hi > hello.txt)
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Bash command
+
+   echo hi > hello.txt
+   Write "hi" to hello.txt
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+ Do you want to proceed?
+
+ > 1. Yes
+   2. Yes, and don't ask again for session (shift + tab)
+   3. No, and tell CodeBuddy what to do differently (escape)

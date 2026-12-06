@@ -27,6 +27,7 @@ pub(crate) fn store(name: &str) -> Option<&'static dyn Store> {
         "antigravity" => Some(&ANTIGRAVITY),
         "copilot" => Some(&COPILOT),
         "kimi" => Some(&KimiRecords),
+        "codebuddy" => Some(&CODEBUDDY),
         _ => None,
     }
 }
@@ -91,6 +92,8 @@ struct TrustedList {
 const ANTIGRAVITY: TrustedList = TrustedList { key: "trustedWorkspaces" };
 /// GitHub Copilot CLI: `trustedFolders` in its config.json.
 const COPILOT: TrustedList = TrustedList { key: "trustedFolders" };
+/// CodeBuddy Code: `trustedDirectories` in its settings.json.
+const CODEBUDDY: TrustedList = TrustedList { key: "trustedDirectories" };
 
 impl Store for TrustedList {
     fn grant(&self, file: &Path, dir: &Path) -> Result<()> {

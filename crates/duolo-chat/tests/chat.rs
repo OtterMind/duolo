@@ -260,6 +260,34 @@ fn kimi_turn_with_permission() {
     assert!(matches!(&updates[0], Update::History(history) if !history.is_empty()), "{updates:?}");
 }
 
+/// CodeBuddy Code 2.189.0: asks before writing the file and before running `ls`, then the session is loaded again
+/// with its history.
+#[test]
+fn codebuddy_turn_with_permissions() {
+    let id = "01a24c2d-7987-72d4-b77d-6d25359559c6";
+    let mut c = chat("codebuddy-2.189.0.txt", Spec { prompt: Some("Create a file".into()), ..Spec::default() });
+    let mut asked = 0;
+    let updates = until(&mut c, "the turn", |c, u| {
+        if let Some(ask) = c.ask() {
+            assert_eq!(ask.options, ["Always Allow", "Allow", "Reject"]);
+            asked += 1;
+            c.answer(ask.id, 0);
+        }
+        c.status() == Status::Idle && u.iter().any(|u| matches!(u, Update::Entry(Entry::Agent(_))))
+    });
+    assert_eq!(asked, 2);
+    assert_eq!(updates[0], Update::Session(id.into()));
+    assert!(updates.iter().any(|u| matches!(u, Update::Entry(Entry::Tool { .. }))), "{updates:#?}");
+    c.stop();
+
+    let mut c = chat(
+        "codebuddy-2.189.0.txt",
+        Spec { session: Some(id.into()), prompt: Some("unused".into()), ..Spec::default() },
+    );
+    let updates = until(&mut c, "the history", |c, u| c.status() == Status::Idle && u.len() >= 2);
+    assert!(matches!(&updates[0], Update::History(history) if !history.is_empty()), "{updates:?}");
+}
+
 /// Qwen Code 0.29.5 in its default auto mode: a turn with tools and no question, then the session loaded again.
 #[test]
 fn qwen_turn_and_loaded_session() {
@@ -483,6 +511,12 @@ fn real_copilot() {
 #[ignore = "needs kimi with a model configured"]
 fn real_kimi() {
     real_agent("kimi");
+}
+
+#[test]
+#[ignore = "needs codebuddy signed in, or CODEBUDDY_API_KEY set and a model in models.json"]
+fn real_codebuddy() {
+    real_agent("codebuddy");
 }
 
 /// 都不问：真的 Agent 建文件、运行命令，一次也不问。

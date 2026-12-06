@@ -33,13 +33,28 @@ pub(crate) fn store(name: &str, key: Option<&str>) -> Option<Box<dyn Store>> {
 }
 
 /// 解析过链接的真实路径；目录已经删了时，用它上一级的真实路径拼上名字。Agent 记的是真实路径。
+/// On Windows `canonicalize` gives a verbatim path (`\\?\C:\…`, `\\?\UNC\server\share\…`); agents write the
+/// plain form (`C:\…`, `\\server\share\…`), so that is the one recorded.
 pub(crate) fn real_path(dir: &Path) -> PathBuf {
-    if let Ok(real) = dir.canonicalize() {
-        return real;
+    let real = match dir.canonicalize() {
+        Ok(real) => real,
+        Err(_) => match (dir.parent().and_then(|p| p.canonicalize().ok()), dir.file_name()) {
+            (Some(parent), Some(name)) => parent.join(name),
+            _ => dir.to_path_buf(),
+        },
+    };
+    match plain_windows_path(&real.display().to_string()) {
+        Some(plain) => PathBuf::from(plain),
+        None => real,
     }
-    match (dir.parent().and_then(|p| p.canonicalize().ok()), dir.file_name()) {
-        (Some(parent), Some(name)) => parent.join(name),
-        _ => dir.to_path_buf(),
+}
+
+/// A verbatim Windows path written the plain way; None when it is not one.
+fn plain_windows_path(path: &str) -> Option<String> {
+    let rest = path.strip_prefix(r"\\?\")?;
+    match rest.strip_prefix(r"UNC\") {
+        Some(share) => Some(format!(r"\\{share}")),
+        None => rest.get(1..2).is_some_and(|c| c == ":").then(|| rest.to_string()),
     }
 }
 
@@ -404,6 +419,21 @@ mod tests {
         assert_eq!(
             serde_json::from_str::<Value>(split_header(&text).1).unwrap()["trustedFolders"],
             serde_json::json!([])
+        );
+    }
+
+    #[test]
+    fn verbatim_windows_paths_are_written_plainly() {
+        assert_eq!(plain_windows_path(r"\\?\C:\Users\Me\shop").as_deref(), Some(r"C:\Users\Me\shop"));
+        assert_eq!(plain_windows_path(r"\\?\UNC\nas\work\shop").as_deref(), Some(r"\\nas\work\shop"));
+        assert_eq!(plain_windows_path(r"C:\Users\Me"), None);
+        assert_eq!(plain_windows_path("/w/shop"), None);
+        // Kimi's record name for the folder then matches the one it makes for `C:\…`.
+        let folder = Path::new("/k");
+        let plain = plain_windows_path(r"\\?\C:\Users\Me\Shop").unwrap();
+        assert_eq!(
+            KimiRecords::record(folder, Path::new(&plain)).0,
+            KimiRecords::record(folder, Path::new(r"C:\Users\Me\Shop")).0
         );
     }
 

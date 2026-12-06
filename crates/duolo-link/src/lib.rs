@@ -585,7 +585,10 @@ impl Link {
         drop(shared);
         if let Err(err) = self.save() {
             eprintln!("link: cannot save the new phone: {err:#}");
-        } else if first_phone {
+        }
+        // Even when the link file couldn't be saved: the phone works now, and the first pairing is marked in memory
+        // already, so a later pairing wouldn't count as the first.
+        if first_phone {
             self.inner.host.first_phone_paired();
         }
         Some(plaintext)

@@ -1231,27 +1231,11 @@ impl Engine {
     /// 恢复会话很快就异常退出时（通常是上次还没产生对话就被关掉了），改为带着需求重新开始。
     /// 界面定期调用，返回重新开始的 Agent。
     pub fn retry_failed_resumes(&mut self) -> Vec<AgentKey> {
-        let mut retry = Vec::new();
-        let keys: Vec<AgentKey> = self.resuming.iter().copied().collect();
-        for key in keys {
-            let Some(session) = self.sessions.get_mut(&key) else {
-                self.resuming.remove(&key);
-                continue;
-            };
-            match session.poll_exit() {
-                Some(exit) if !exit.success => retry.push(key),
-                Some(_) => {
-                    self.resuming.remove(&key);
-                }
-                // 停在启动时的对话框上（信任目录等）不算恢复成功：选完之后才会真的去恢复。
-                None if session.started().elapsed() >= RESUME_GRACE && self.can_take_message(key) => {
-                    self.resuming.remove(&key);
-                }
-                None => {}
-            }
-        }
+        // What to start again, and whether fresh: one decision per process.
+        let mut retry: Vec<(AgentKey, bool)> = Vec::new();
         // Exited with an error right away, complaining about an optional option: it does not know that option.
-        // Remember it for this kind of agent and start again without it.
+        // Remember it for this kind of agent and start again without it, the same way as before (a resumed
+        // session is resumed again, not replaced).
         let keys: Vec<AgentKey> = self.trying.keys().copied().collect();
         for key in keys {
             let Some(session) = self.sessions.get_mut(&key) else {
@@ -1268,7 +1252,8 @@ impl Engine {
                     let refused: Vec<String> = options.into_iter().filter(|o| refuses_option(&said, o)).collect();
                     if !refused.is_empty() {
                         self.refused_options.entry(kind).or_default().extend(refused);
-                        retry.push(key);
+                        let resumed = self.resuming.remove(&key);
+                        retry.push((key, !resumed));
                     }
                 }
                 Some(_) => {
@@ -1280,8 +1265,29 @@ impl Engine {
                 None => {}
             }
         }
-        retry.retain(|&key| self.spawn(key, true).is_ok());
-        retry
+        let keys: Vec<AgentKey> = self.resuming.iter().copied().collect();
+        for key in keys {
+            let Some(session) = self.sessions.get_mut(&key) else {
+                self.resuming.remove(&key);
+                continue;
+            };
+            match session.poll_exit() {
+                Some(exit) if !exit.success => {
+                    self.resuming.remove(&key);
+                    retry.push((key, true));
+                }
+                Some(_) => {
+                    self.resuming.remove(&key);
+                }
+                // 停在启动时的对话框上（信任目录等）不算恢复成功：选完之后才会真的去恢复。
+                None if session.started().elapsed() >= RESUME_GRACE && self.can_take_message(key) => {
+                    self.resuming.remove(&key);
+                }
+                None => {}
+            }
+        }
+        retry.retain(|&(key, fresh)| self.spawn(key, fresh).is_ok());
+        retry.into_iter().map(|(key, _)| key).collect()
     }
 
     /// 当前进程的编号；没有进程时为 None。

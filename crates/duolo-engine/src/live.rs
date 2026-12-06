@@ -1814,6 +1814,43 @@ mod tests {
         ));
     }
 
+    /// Resuming with a version that refuses the extra instructions: started again once, still resuming the same
+    /// session (not a new one with the task sent again).
+    #[test]
+    fn a_resume_refusing_instructions_resumes_again_without_them() {
+        let script = "case \"$*\" in *--append-system-prompt*) \
+                      echo \"error: unknown option '--append-system-prompt'\"; exit 1;; esac; echo \"args:$*\"; cat";
+        let (dir, mut engine, project) = engine(script);
+        let task = engine.create_task(&project, "Export orders").unwrap();
+        let key = engine.writer_key(task).unwrap();
+        engine.start_agent(key).unwrap();
+        wait_screen(&mut engine, key, "args:");
+        let session = engine.state().task(task).unwrap().agents[0].session.clone().unwrap();
+        engine.shutdown();
+        drop(engine);
+
+        // A new run, where the instructions are given (and not yet known to be refused).
+        let mut engine = Engine::open(Paths::at(dir.path().join("home"))).unwrap();
+        engine.set_agent_home(dir.path().join("user-home"));
+        engine.set_cli_dir(dir.path().join("bin"));
+        engine.start_agent(key).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut retried = Vec::new();
+        while retried.is_empty() {
+            assert!(Instant::now() < deadline, "not started again");
+            retried = engine.retry_failed_resumes();
+            thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(retried, [key], "once");
+        wait_screen(&mut engine, key, &format!("--resume {session}"));
+        for _ in 0..10 {
+            assert!(engine.retry_failed_resumes().is_empty());
+            thread::sleep(Duration::from_millis(50));
+        }
+        assert!(!screen(&engine, key).contains("Export orders"), "the task is not sent again");
+        engine.shutdown();
+    }
+
     /// 不能定编号的：读到会话编号后记下来，下次按编号恢复。
     #[test]
     fn resumes_the_session_it_read() {

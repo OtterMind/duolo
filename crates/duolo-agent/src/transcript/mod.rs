@@ -363,6 +363,10 @@ impl Reader {
             }
         }
         let Some(file) = &self.file else { return Vec::new() };
+        // Only the session id is known from this format (it may not even be text): nothing to read.
+        if !self.format.has_entries() {
+            return Vec::new();
+        }
         let Ok(mut f) = File::open(file) else { return Vec::new() };
         if f.seek(SeekFrom::Start(self.offset)).is_err() {
             return Vec::new();
@@ -532,6 +536,22 @@ mod tests {
         assert_eq!(Home::User.data_dir(".x", Some("PATH")), path);
         assert!(Home::User.data_dir(".x", Some("DUOLO_NO_SUCH_VAR")).ends_with(".x"));
         assert_eq!(Home::At("/h".into()).data_dir(".x", Some("PATH")), Path::new("/h/.x"));
+    }
+
+    /// DeepSeek Harness's compressed log: the session id is published, the file itself is never read.
+    #[test]
+    fn an_id_only_format_publishes_the_session_without_reading() {
+        let data = tempfile::tempdir().unwrap();
+        let folder = data.path().join("sessions/--w-shop-1-x--/e2766e87-6bd5-46ed-a5d3-37d2c0b1a85a");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("session.v4.jsonl.zstd"), [0x28, 0xb5, 0x2f, 0xfd, 0xff, 0x00, b'\n']).unwrap();
+        let mut r = reader("dsh", "/w/shop/1-x", data.path());
+        for _ in 0..3 {
+            assert!(r.poll().is_empty());
+            r.located_at = None;
+        }
+        assert_eq!(r.session.lock().unwrap().as_deref(), Some("e2766e87-6bd5-46ed-a5d3-37d2c0b1a85a"));
+        assert_eq!((r.offset, r.partial.as_str()), (0, ""), "nothing read");
     }
 
     #[test]

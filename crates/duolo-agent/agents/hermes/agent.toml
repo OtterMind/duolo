@@ -1,0 +1,52 @@
+# Hermes Agent (Nous Research, `hermes`), in its full-screen terminal UI (`hermes chat --tui`).
+# Fields are described in docs/agents.md; how it keeps working across upgrades in docs/agent-compat.md.
+# Checked against 0.23.6 (`hermes chat --help`, its docs under website/docs/user-guide, real launches with a
+# DeepSeek key, the ACP handshake); Orca's integration was the reference.
+#
+# No background review or quick jobs: it has no read-only mode or tool allowlist to keep a reviewer from writing.
+schema = 1
+id = "hermes"
+name = "Hermes"
+command = "hermes"
+icon_color = "#b59a5b"
+minimum_version = "0.23.0"
+
+[install]
+default = "curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash"
+windows = "irm https://hermes-agent.nousresearch.com/install.ps1 | iex"
+bin_dirs = ["~/.local/bin"]
+update_args = ["update"]
+
+[start]
+# Its full-screen UI reports status (OSC 7501); the classic one is still its default.
+always_args = ["chat", "--tui"]
+# On a terminal, --query seeds the session and sends it as the first turn.
+prompt = "flag"
+prompt_flag = "--query="
+# Its "most recent session" is not kept per folder, so only named sessions are resumed. Duolo names each new
+# session (--continue <name> --create-if-missing); --resume takes an id or a name.
+resume_session_args = ["--resume", "{session}"]
+session_id_args = ["--continue", "{session}", "--create-if-missing"]
+
+[permissions]
+# It only asks before dangerous commands and edits to instruction files (AGENTS.md and the like, even with --yolo).
+full = ["--yolo"]
+
+[screen]
+# It reports its own status (OSC 7501: working, blocked, done, idle; seen in 0.23.6), so the words are a fallback.
+# Approvals are numbered ("▸ 1. Allow once", "2. Deny", ...); a digit picks one.
+approval = ["approval required"]
+busy = ["ctrl+c to interrupt"]
+choosing = ["1-3 quick pick", "enter confirm"]
+
+[keys]
+# Esc starts its "edit an earlier message" gesture; Ctrl+C interrupts (twice within 2 seconds quits).
+interrupt = "\u0003"
+# ctrl+j
+newline = "\n"
+
+# Chat mode: `hermes acp`. Sessions are shared with the terminal by id (session/load); a session the terminal
+# created under a name Duolo chose is not found by that name there, so switching then starts a new session.
+[chat]
+protocol = "acp"
+args = ["acp"]

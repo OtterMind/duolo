@@ -193,6 +193,29 @@ fn grok_turn_with_permission() {
     assert!(updates.contains(&Update::Entry(Entry::Tool { tool: "Bash".into(), target: "ls".into() })), "{updates:#?}");
 }
 
+/// Hermes 0.23.6: asks before writing a file, then runs `ls`; the second run loads the session with its history.
+#[test]
+fn hermes_turn_with_permission() {
+    let id = "local-46b2301d4fac102f1aa654852c8df3ea19c5feeb48a290ac3b0adbbc72bd293d";
+    let mut c = chat("hermes-0.23.6.txt", Spec { prompt: Some("Create a file".into()), ..Spec::default() });
+    let mut updates = until(&mut c, "the question", |c, _| c.status() == Status::Asking);
+    let ask = c.ask().unwrap();
+    assert!(ask.target.ends_with("hello.txt"), "{ask:?}");
+    assert_eq!(ask.options, ["Allow once", "Deny"]);
+    assert!(c.answer(ask.id, 0));
+    updates.extend(until(&mut c, "the reply", |c, u| {
+        c.status() == Status::Idle && u.iter().any(|u| matches!(u, Update::Entry(Entry::Agent(_))))
+    }));
+    assert_eq!(updates[0], Update::Session(id.into()));
+    c.stop();
+
+    let mut c =
+        chat("hermes-0.23.6.txt", Spec { session: Some(id.into()), prompt: Some("unused".into()), ..Spec::default() });
+    let updates = until(&mut c, "the history", |c, u| c.status() == Status::Idle && u.len() >= 2);
+    let Update::History(history) = &updates[0] else { panic!("{updates:?}") };
+    assert!(matches!(&history[0], Entry::User(text) if text.starts_with("Create a file hello.txt")), "{history:?}");
+}
+
 /// DeepSeek Harness 0.2.2: a turn with tools, then the same session picked up again with `session/resume`
 /// (no history replay, no first prompt).
 #[test]
@@ -325,6 +348,12 @@ fn real_antigravity() {
 #[ignore = "needs dsh with a DeepSeek API key"]
 fn real_dsh() {
     real_agent("dsh");
+}
+
+#[test]
+#[ignore = "needs hermes with a model configured"]
+fn real_hermes() {
+    real_agent("hermes");
 }
 
 /// 都不问：真的 Agent 建文件、运行命令，一次也不问。

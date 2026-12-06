@@ -13,6 +13,8 @@
 //!
 //! 选项用数字键选，所以回答时把选项的编号发给 Agent 就行。
 //!
+//! Hermes draws its approvals in a double-line box (`║ ▸ 1. Allow once ║`).
+//!
 //! 也认单选框写法（Grok）：`1 (○) Always allow`、`3 (●) Yes, proceed`，编号可以不连续，按画面上的编号按键；
 //! 没有编号的选项选不了，不算。
 
@@ -93,18 +95,18 @@ fn is_key_hint(line: &str) -> bool {
 pub fn is_choosing(screen: &str, markers: &[String]) -> bool {
     screen.lines().map(clean).any(|line| {
         let lower = line.to_lowercase();
-        (line.starts_with(['❯', '›']) && option_of(&line).is_some()) || markers.iter().any(|m| lower.contains(m))
+        (line.starts_with(['❯', '›', '▸']) && option_of(&line).is_some()) || markers.iter().any(|m| lower.contains(m))
     })
 }
 
 /// 去掉框线（包括 Claude Code 2.1 框住命令的虚线）和首尾空白。
 fn clean(line: &str) -> String {
-    line.trim_matches(|c: char| c.is_whitespace() || "│┃╭╮╰╯─━┌┐└┘|╌┄┈".contains(c)).to_string()
+    line.trim_matches(|c: char| c.is_whitespace() || "│┃╭╮╰╯─━┌┐└┘|╌┄┈║╔╗╚╝═".contains(c)).to_string()
 }
 
-/// `❯ 1. Yes` / `2. No` / `3 (●) Yes, proceed` → 编号和文字。
+/// `❯ 1. Yes` / `2. No` / `3 (●) Yes, proceed` / `▸ 1. Allow once` (Hermes) → 编号和文字。
 fn option_of(line: &str) -> Option<Choice> {
-    let line = line.trim_start_matches(['❯', '>', '›', ' ']);
+    let line = line.trim_start_matches(['❯', '>', '›', '▸', ' ']);
     let digits = line.find(|c: char| !c.is_ascii_digit())?;
     let n: usize = line[..digits].parse().ok()?;
     let rest = &line[digits..];

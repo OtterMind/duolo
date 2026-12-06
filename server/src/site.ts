@@ -228,7 +228,7 @@ ${row("site.cmpRowUsage", yes("site.cmpAuto"), cell("site.cmpOrcaUsage"), `<td c
 ${row("site.cmpRowSave", yes(), cell("site.cmpNotStated", "na"), cell("site.cmpNotStated", "na"))}
 ${row("site.cmpRowSsh", yes(), cell("site.cmpOrcaRemote"), cell("site.cmpT3Remote"))}
 ${row("site.cmpRowPr", yes(), `<td class="them">✓</td>`, `<td class="them">✓</td>`)}
-${row("site.cmpRowAgents", cell("site.cmpPlugins"), `<td class="them">42</td>`, `<td class="them">6+</td>`)}
+${row("site.cmpRowAgents", cell("site.cmpPlugins"), `<td class="them">42</td>`, `<td class="them">9+</td>`)}
 ${row("site.cmpRowExtras", `<td class="na">–</td>`, `<td class="them">✓</td>`, `<td class="na">–</td>`)}
 </tbody></table></div>
 <p class="mono dim small">${tr("site.compareNote")}</p>

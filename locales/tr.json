@@ -879,7 +879,7 @@
   "site.cmpOrcaRemote": "Uzak sunucular ve SSH ana makineleri",
   "site.cmpT3Remote": "Uzaktan erişim",
   "site.cmpPlugins": "16 + eklentiler",
-  "site.compareNote": "Her projenin web sitesi, README'si ve değişiklik günlüğüne göre, Kasım 2026. “Belirtilmemiş”, orada bulamadığımız anlamına gelir.",
+  "site.compareNote": "Her projenin web sitesi, README'si ve değişiklik günlüğüne göre, Kasım 2026; ajan sayıları Aralık 2026. “Belirtilmemiş”, orada bulamadığımız anlamına gelir.",
   "site.cliLabel": "Komut satırı",
   "site.cliComment": "tüm uygulama, SSH üzerinden",
   "site.ctaOther": "Windows · Linux",

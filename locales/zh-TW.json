@@ -879,7 +879,7 @@
   "site.cmpOrcaRemote": "遠端伺服器和 SSH 主機",
   "site.cmpT3Remote": "遠端存取",
   "site.cmpPlugins": "16 種 + 外掛",
-  "site.compareNote": "依據是各專案 2026 年 11 月的官網、README 和更新日誌。「未說明」表示我們在那裡沒找到。",
+  "site.compareNote": "依據是各專案 2026 年 11 月的官網、README 和更新日誌，支援的 Agent 數量為 2026 年 12 月核對。「未說明」表示我們在那裡沒找到。",
   "site.cliLabel": "命令列",
   "site.cliComment": "整個應用程式，在 SSH 裡用",
   "site.ctaOther": "Windows · Linux",

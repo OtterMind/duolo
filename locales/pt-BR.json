@@ -879,7 +879,7 @@
   "site.cmpOrcaRemote": "Servidores remotos e hosts SSH",
   "site.cmpT3Remote": "Acesso remoto",
   "site.cmpPlugins": "16 + plugins",
-  "site.compareNote": "Com base no site, README e changelog de cada projeto, novembro de 2026. “Não informado” significa que não encontramos lá.",
+  "site.compareNote": "Com base no site, README e changelog de cada projeto, novembro de 2026; número de agentes em dezembro de 2026. “Não informado” significa que não encontramos lá.",
   "site.cliLabel": "Linha de comando",
   "site.cliComment": "o app inteiro, via SSH",
   "site.ctaOther": "Windows · Linux",

@@ -879,7 +879,7 @@
   "site.cmpOrcaRemote": "Máy chủ từ xa và máy SSH",
   "site.cmpT3Remote": "Truy cập từ xa",
   "site.cmpPlugins": "16 + plugin",
-  "site.compareNote": "Dựa trên trang web, README và nhật ký thay đổi của từng dự án, tháng 11 năm 2026. “Không nêu” nghĩa là chúng tôi không tìm thấy ở đó.",
+  "site.compareNote": "Dựa trên trang web, README và nhật ký thay đổi của từng dự án, tháng 11 năm 2026; số lượng agent tính đến tháng 12 năm 2026. “Không nêu” nghĩa là chúng tôi không tìm thấy ở đó.",
   "site.cliLabel": "Dòng lệnh",
   "site.cliComment": "toàn bộ ứng dụng, qua SSH",
   "site.ctaOther": "Windows · Linux",

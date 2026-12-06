@@ -879,7 +879,7 @@
   "site.cmpOrcaRemote": "Server jarak jauh dan host SSH",
   "site.cmpT3Remote": "Akses jarak jauh",
   "site.cmpPlugins": "16 + plugin",
-  "site.compareNote": "Berdasarkan situs web, README, dan changelog tiap proyek, November 2026. “Tidak disebutkan” berarti kami tidak menemukannya di sana.",
+  "site.compareNote": "Berdasarkan situs web, README, dan changelog tiap proyek, November 2026; jumlah agen per Desember 2026. “Tidak disebutkan” berarti kami tidak menemukannya di sana.",
   "site.cliLabel": "Baris perintah",
   "site.cliComment": "seluruh aplikasi, lewat SSH",
   "site.ctaOther": "Windows · Linux",

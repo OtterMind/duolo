@@ -879,7 +879,7 @@
   "site.cmpOrcaRemote": "Remote-Server und SSH-Hosts",
   "site.cmpT3Remote": "Fernzugriff",
   "site.cmpPlugins": "16 + Plugins",
-  "site.compareNote": "Nach Website, README und Changelog der jeweiligen Projekte, November 2026. „Keine Angabe“ heißt, dass wir es dort nicht gefunden haben.",
+  "site.compareNote": "Nach Website, README und Changelog der jeweiligen Projekte, November 2026; die Zahl der Agents Dezember 2026. „Keine Angabe“ heißt, dass wir es dort nicht gefunden haben.",
   "site.cliLabel": "Kommandozeile",
   "site.cliComment": "die ganze App, über SSH",
   "site.ctaOther": "Windows · Linux",

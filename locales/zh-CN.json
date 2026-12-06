@@ -879,7 +879,7 @@
   "site.cmpOrcaRemote": "远程服务器和 SSH 主机",
   "site.cmpT3Remote": "远程访问",
   "site.cmpPlugins": "16 种 + 插件",
-  "site.compareNote": "依据是各项目 2026 年 11 月的官网、README 和更新日志。“没有说明”表示我们在那里没找到。",
+  "site.compareNote": "依据是各项目 2026 年 11 月的官网、README 和更新日志，支持的 Agent 数量为 2026 年 12 月核对。“没有说明”表示我们在那里没找到。",
   "site.cliLabel": "命令行",
   "site.cliComment": "整个应用，在 SSH 里用",
   "site.ctaOther": "Windows · Linux",

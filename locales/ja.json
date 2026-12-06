@@ -879,7 +879,7 @@
   "site.cmpOrcaRemote": "リモートサーバーと SSH ホスト",
   "site.cmpT3Remote": "リモートアクセス",
   "site.cmpPlugins": "16 + プラグイン",
-  "site.compareNote": "各プロジェクトのウェブサイト、README、更新履歴（2026 年 11 月時点）に基づきます。「記載なし」はそこで見つけられなかったことを意味します。",
+  "site.compareNote": "各プロジェクトのウェブサイト、README、更新履歴（2026 年 11 月時点、エージェント数は 2026 年 12 月時点）に基づきます。「記載なし」はそこで見つけられなかったことを意味します。",
   "site.cliLabel": "コマンドライン",
   "site.cliComment": "アプリ全体を SSH 越しに",
   "site.ctaOther": "Windows · Linux",

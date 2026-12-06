@@ -121,6 +121,7 @@ format = "claude"          # 用哪段代码读，见 crates/duolo-agent/src/tra
                            # 例如 dsh：能接回会话，手机端看不到对话）
 home = ".toy"              # 数据目录，相对家目录
 home_env = "TOY_HOME"      # 设置了这个环境变量时用它
+data_env = "TOY_RUNTIME_DIR"  # 会话记录单独放的目录（设置了时优先于 home_env），例如 Qwen Code 的 QWEN_RUNTIME_DIR
 context_window = 200000    # 模型的上下文窗口（token），会话记录里没写窗口时用；换账号时按它判断上下文大不大
 
 [hooks]                    # 钩子：每次启动交给它一份设置文件，事件由 Duolo 自己的程序（`__hook`）收

@@ -73,3 +73,6 @@ args = ["--acp"]
 format = "qwen"
 home = ".qwen"
 home_env = "QWEN_HOME"
+# Runtime data (sessions included) can be kept apart from the configuration; it wins over QWEN_HOME. Its
+# `advanced.runtimeOutputDir` setting, between the two, is not read.
+data_env = "QWEN_RUNTIME_DIR"

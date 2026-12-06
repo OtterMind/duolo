@@ -116,12 +116,13 @@ impl Home {
         }
     }
 
-    pub(crate) fn data_dir(&self, default: &str, env: Option<&str>) -> PathBuf {
+    /// The first of the environment variables `envs` that is set, else `default` under the home folder.
+    pub(crate) fn data_dir(&self, default: &str, envs: &[&str]) -> PathBuf {
         match self {
             Self::At(home) => home.join(default),
-            _ => env
-                .and_then(|name| self.var(name))
-                .filter(|dir| !dir.is_empty())
+            _ => envs
+                .iter()
+                .find_map(|name| self.var(name).filter(|dir| !dir.is_empty()))
                 .map_or_else(|| duolo_core::process::home_dir().join(default), PathBuf::from),
         }
     }
@@ -533,9 +534,10 @@ mod tests {
     fn data_dir_follows_the_environment_variable() {
         // PATH 一定有值，借来当作 Agent 的变量。
         let path = PathBuf::from(std::env::var_os("PATH").unwrap());
-        assert_eq!(Home::User.data_dir(".x", Some("PATH")), path);
-        assert!(Home::User.data_dir(".x", Some("DUOLO_NO_SUCH_VAR")).ends_with(".x"));
-        assert_eq!(Home::At("/h".into()).data_dir(".x", Some("PATH")), Path::new("/h/.x"));
+        assert_eq!(Home::User.data_dir(".x", &["PATH"]), path);
+        assert_eq!(Home::User.data_dir(".x", &["DUOLO_NO_SUCH_VAR", "PATH"]), path, "the first one set");
+        assert!(Home::User.data_dir(".x", &["DUOLO_NO_SUCH_VAR"]).ends_with(".x"));
+        assert_eq!(Home::At("/h".into()).data_dir(".x", &["PATH"]), Path::new("/h/.x"));
     }
 
     /// DeepSeek Harness's compressed log: the session id is published, the file itself is never read.

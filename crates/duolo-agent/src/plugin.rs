@@ -566,7 +566,7 @@ impl Plugin {
     pub fn context(&self, worktree: &std::path::Path, home: &Home, session: &str) -> Option<transcript::Context> {
         let spec = self.manifest.transcript.as_ref()?;
         let format = transcript::format(&spec.format)?;
-        let data = home.data_dir(&spec.home, spec.home_env.as_deref());
+        let data = home.data_dir(&spec.home, &transcript_envs(spec));
         let found = transcript::context_of(format, &data, worktree, session)?;
         let window = found.window.or(spec.context_window).filter(|w| *w > 0)?;
         Some(transcript::Context { window: Some(window), ..found })
@@ -581,7 +581,7 @@ impl Plugin {
         }
         let spec = self.manifest.transcript.as_ref()?;
         let format = transcript::format(&spec.format)?;
-        Some(Watch::start(format, worktree, home.data_dir(&spec.home, spec.home_env.as_deref()), sessions))
+        Some(Watch::start(format, worktree, home.data_dir(&spec.home, &transcript_envs(spec)), sessions))
     }
 }
 
@@ -605,6 +605,11 @@ fn expand(path: &str) -> std::path::PathBuf {
     }
     out.push_str(rest);
     out.into()
+}
+
+/// The variables that move a transcript's data folder, the one that wins first.
+fn transcript_envs(spec: &crate::manifest::TranscriptSpec) -> Vec<&str> {
+    [spec.data_env.as_deref(), spec.home_env.as_deref()].into_iter().flatten().collect()
 }
 
 #[cfg(test)]

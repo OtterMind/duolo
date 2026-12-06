@@ -339,6 +339,10 @@ pub struct TranscriptSpec {
     /// 设置了这个环境变量时，用它作为数据目录。
     #[serde(default)]
     pub home_env: Option<String>,
+    /// Where its session records go when this variable is set, before `home_env` (Qwen Code's
+    /// `QWEN_RUNTIME_DIR` keeps runtime data apart from its configuration).
+    #[serde(default)]
+    pub data_env: Option<String>,
     /// 模型的上下文窗口（token）：会话记录里没写窗口大小时用，换账号时按它判断上下文大不大。
     #[serde(default)]
     pub context_window: Option<u64>,

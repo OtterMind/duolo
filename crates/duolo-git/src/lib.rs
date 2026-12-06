@@ -384,7 +384,13 @@ pub fn snapshot_tree(worktree: &Path) -> Result<String> {
     let index = temp.path().join("index");
     // 从现在的暂存区开始，git 已经算好的文件信息不用重算。
     let current = worktree.join(git(worktree, &["rev-parse", "--git-path", "index"])?);
-    let _ = std::fs::copy(current, &index);
+    if std::fs::copy(&current, &index).is_ok() {
+        // Keep the index's own time: git rechecks a file written in the same second as the index was ("racily
+        // clean"), and a copy stamped now would let a same-size change made in that second pass as unchanged.
+        if let Ok(modified) = std::fs::metadata(&current).and_then(|m| m.modified()) {
+            let _ = std::fs::File::options().write(true).open(&index).and_then(|f| f.set_modified(modified));
+        }
+    }
     let env = [("GIT_INDEX_FILE", index.as_os_str())];
     git_with(worktree, &["add", "-A"], &env)?;
     git_with(worktree, &["write-tree"], &env)
@@ -984,6 +990,25 @@ mod tests {
         assert_eq!(fork_point(&wt, "gone").unwrap(), git(&repo, &["rev-parse", &main]).unwrap());
         assert_eq!(diff_stat(&wt, "gone").unwrap().files, 1);
         assert_eq!(changes::changed_files(&wt, "gone").unwrap().files.len(), 1);
+    }
+
+    #[test]
+    fn snapshot_keeps_a_same_size_change_made_in_the_second_of_the_last_commit() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path();
+        git(repo, &["init", "-q"]).unwrap();
+        // Commit, then change the file to the same size, all within one second; the snapshot comes a second later.
+        let now = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap();
+        while now().subsec_millis() > 100 {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        std::fs::write(repo.join("t.txt"), "v1\n").unwrap();
+        git(repo, &["add", "t.txt"]).unwrap();
+        git(repo, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "v1"]).unwrap();
+        std::fs::write(repo.join("t.txt"), "v2\n").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(1300));
+        let tree = snapshot_tree(repo).unwrap();
+        assert_eq!(git(repo, &["cat-file", "-p", &format!("{tree}:t.txt")]).unwrap(), "v2");
     }
 
     #[test]

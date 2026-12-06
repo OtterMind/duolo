@@ -1552,7 +1552,10 @@ mod tests {
         std::fs::write(paths.state_file(), serde_json::to_vec(&state).unwrap()).unwrap();
         let mut engine = duolo_engine::Engine::open(paths).unwrap();
         let json = serde_json::to_string_pretty(&snapshot(&mut engine, false)).unwrap();
-        json.replace(&dir.path().display().to_string(), "$ROOT")
+        // The folder as JSON writes it (Windows' backslashes are escaped), then `/` between path parts everywhere:
+        // nothing else in this snapshot has a backslash.
+        let root = serde_json::to_string(&dir.path().display().to_string()).unwrap();
+        json.replace(&root[1..root.len() - 1], "$ROOT").replace("\\\\", "/")
     }
 
     /// The local snapshot is what it was before remote hosts existed: the reference file was written by `main`'s
@@ -1565,7 +1568,9 @@ mod tests {
         if std::env::var_os("DUOLO_UPDATE_GOLDEN").is_some() {
             std::fs::write(path, &now).unwrap();
         }
-        assert_eq!(now, std::fs::read_to_string(path).unwrap(), "the snapshot the UI gets changed");
+        // Git may check the file out with Windows line endings.
+        let stored = std::fs::read_to_string(path).unwrap().replace("\r\n", "\n");
+        assert_eq!(now, stored, "the snapshot the UI gets changed");
     }
 
     /// 按最近排时：动过的新的在前，没有任务的排在后面、保持原来的顺序。

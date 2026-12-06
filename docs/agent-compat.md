@@ -185,6 +185,32 @@ Grok 1.0.92 要注意的（实测）：
 - goose 加载扩展要 20 秒左右，第一句话等它报告空闲后再粘贴（`prompt = "paste"`）。
 - Copilot 的账号和 `gh` 共用；ACP 的问能不能做有"允许一次 / 总是允许 / 拒绝"三项。
 
+后来接的四个（三个子任务并行接的，同样用真实画面和真实的 ACP 对话做测试）：
+
+| | Gemini CLI | Kimi Code | CodeBuddy Code | Cline |
+|---|---|---|---|---|
+| 验证的版本 | 0.72.0 | 2.9.0 | 2.189.0 | 3.0.75（npm 上的 3.0.76 缺 macOS arm64 的程序） |
+| 状态 | 认画面（它不报告） | OSC 7501 | 认画面（它不报告） | 认画面（它不报告） |
+| 会话编号 | Duolo 定（`--session-id`） | 用它的命令列出会话认（`session list --json`）：它不接受别人定的编号 | Duolo 定（`--session-id`） | 用它的命令列出会话认（`history --json`，时间是 RFC 3339） |
+| 恢复会话 | `--resume <id>` | `--session <id>`，不知道时 `--continue` | `--resume <id>`，不知道时 `--continue` | 只按编号（`--id`） |
+| 信任文件夹 | `--skip-trust`（每次启动都带） | `~/.kimi-code/workspace-trust/` 下每个目录一条记录 | `~/.codebuddy/settings.json` 的 `trustedDirectories` | 不问 |
+| 升级提示 | 没见过 | `KIMI_CODE_NO_AUTO_UPDATE=1` | `DISABLE_AUTOUPDATER=1` | 没见过 |
+| 权限怎么选 | `--approval-mode` | `--yolo`（有风险的才问）、`--auto`（都不问） | `--permission-mode` | `--auto-approve`（它的终端界面默认什么都不问，"先问"要明说） |
+| 当审阅者（终端里） | `--approval-mode plan` | `--plan` | `--permission-mode plan` | `--plan` |
+| 聊天模式 | ACP（`gemini --acp`） | ACP（`kimi acp`） | ACP（`codebuddy --acp`） | ACP（`cline --acp`），只认 Cline 自己的账号登录，API Key 不行 |
+
+要注意的（实测）：
+- Gemini CLI 测试时没用 Google 账号：用一个本地的转发程序把 Gemini API 转到 DeepSeek。用户第一次要登录 Google 或设 `GEMINI_API_KEY`。
+  启动时的编号提示（tips）不是问题：编号列表要有光标或单选标记的那一项才算在问用户（`prompt.rs`）。
+- Kimi Code 的确认框用 `▶` 标出当前选项；第一句话等它准备好后粘贴（`-p` 是跑一次就退出）。
+- CodeBuddy 和文字同一次写进去的回车会变成换行，靠 `submit_retry` 再按；它的选项用 `>` 标出，确认框靠 `choosing` 的字样认。
+  没登录时启动停在登录页（设了 `CODEBUDDY_API_KEY` 的除外）。
+- Cline 聊天模式里没登录 Cline 账号时，这一轮会被拒（JSON-RPC 错误），聊天界面回到空闲并显示它说的原因。
+
+还没接的（要用户先登录，CLI 已经装在测试机上，ACP 握手都通了）：Cursor（`cursor-agent login`）、Droid（`droid` 里登录，
+或 `FACTORY_API_KEY`）、Kiro（`kiro-cli login` 或 `KIRO_API_KEY`）、Auggie（`auggie auth login`）、Qoder（`qodercli login`）。
+Devin CLI 3000.16.16 在测试机上启动后不输出任何东西（连 `--help` 也是），原因还没查清。
+
 ### 和 Orca 比
 
 Orca 的 Agent 多（几十种），大多只是"在终端里启动"；Duolo 每接一种都要有真实的画面（空闲、确认框、忙）做成测试素材，

@@ -62,6 +62,16 @@ const AGENTS = [
   { id: "pi", name: "pi" },
   { id: "grok", name: "Grok" },
   { id: "antigravity", name: "Antigravity" },
+  { id: "gemini", name: "Gemini CLI" },
+  { id: "copilot", name: "GitHub Copilot" },
+  { id: "qwen", name: "Qwen Code" },
+  { id: "dsh", name: "DeepSeek Harness" },
+  { id: "hermes", name: "Hermes" },
+  { id: "kimi", name: "Kimi Code" },
+  { id: "kilo", name: "Kilo Code" },
+  { id: "goose", name: "goose" },
+  { id: "codebuddy", name: "CodeBuddy" },
+  { id: "cline", name: "Cline" },
 ];
 const agentIcon = (id: string, color = "currentColor", size = 18) =>
   `<span class="agent" style="width:${size}px;height:${size}px;background:${color};-webkit-mask:url(/agents/${id}.svg) center/contain no-repeat;mask:url(/agents/${id}.svg) center/contain no-repeat"></span>`;
@@ -218,7 +228,7 @@ ${row("site.cmpRowUsage", yes("site.cmpAuto"), cell("site.cmpOrcaUsage"), `<td c
 ${row("site.cmpRowSave", yes(), cell("site.cmpNotStated", "na"), cell("site.cmpNotStated", "na"))}
 ${row("site.cmpRowSsh", yes(), cell("site.cmpOrcaRemote"), cell("site.cmpT3Remote"))}
 ${row("site.cmpRowPr", yes(), `<td class="them">✓</td>`, `<td class="them">✓</td>`)}
-${row("site.cmpRowAgents", cell("site.cmpPlugins"), `<td class="them">27</td>`, `<td class="them">6+</td>`)}
+${row("site.cmpRowAgents", cell("site.cmpPlugins"), `<td class="them">42</td>`, `<td class="them">6+</td>`)}
 ${row("site.cmpRowExtras", `<td class="na">–</td>`, `<td class="them">✓</td>`, `<td class="na">–</td>`)}
 </tbody></table></div>
 <p class="mono dim small">${tr("site.compareNote")}</p>

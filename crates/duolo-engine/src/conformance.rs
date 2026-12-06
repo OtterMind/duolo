@@ -197,6 +197,9 @@ fn session_file(id: &str, worktree: &str) -> PathBuf {
         "grok" => {
             Path::new(".grok/sessions").join(worktree.replace('/', "%2F")).join(SESSION).join("chat_history.jsonl")
         }
+        "qwen" => {
+            Path::new(".qwen/projects").join(worktree.replace('/', "-")).join("chats").join(format!("{SESSION}.jsonl"))
+        }
         other => panic!("没写明 {other} 的会话记录放在哪里"),
     }
 }

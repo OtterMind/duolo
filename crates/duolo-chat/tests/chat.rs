@@ -216,6 +216,25 @@ fn hermes_turn_with_permission() {
     assert!(matches!(&history[0], Entry::User(text) if text.starts_with("Create a file hello.txt")), "{history:?}");
 }
 
+/// Qwen Code 0.29.5 in its default auto mode: a turn with tools and no question, then the session loaded again.
+#[test]
+fn qwen_turn_and_loaded_session() {
+    let id = "766eefcd-8e60-4045-be0e-d2726a0e658f";
+    let mut c = chat("qwen-0.29.5.txt", Spec { prompt: Some("Create a file".into()), ..Spec::default() });
+    let updates = until(&mut c, "the turn", |c, u| {
+        c.status() == Status::Idle && u.iter().any(|u| matches!(u, Update::Entry(Entry::Agent(_))))
+    });
+    assert_eq!(updates[0], Update::Session(id.into()));
+    assert!(updates.iter().any(|u| matches!(u, Update::Entry(Entry::Tool { .. }))), "{updates:#?}");
+    c.stop();
+
+    let mut c =
+        chat("qwen-0.29.5.txt", Spec { session: Some(id.into()), prompt: Some("unused".into()), ..Spec::default() });
+    let updates = until(&mut c, "the history", |c, u| c.status() == Status::Idle && u.len() >= 2);
+    let Update::History(history) = &updates[0] else { panic!("{updates:?}") };
+    assert!(matches!(&history[0], Entry::User(text) if text.starts_with("Create a file hello.txt")), "{history:?}");
+}
+
 /// DeepSeek Harness 0.2.2: a turn with tools, then the same session picked up again with `session/resume`
 /// (no history replay, no first prompt).
 #[test]
@@ -354,6 +373,12 @@ fn real_dsh() {
 #[ignore = "needs hermes with a model configured"]
 fn real_hermes() {
     real_agent("hermes");
+}
+
+#[test]
+#[ignore = "needs qwen with a model configured"]
+fn real_qwen() {
+    real_agent("qwen");
 }
 
 /// 都不问：真的 Agent 建文件、运行命令，一次也不问。

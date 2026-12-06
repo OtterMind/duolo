@@ -1,0 +1,56 @@
+# Qwen Code (`qwen`). Fields are described in docs/agents.md; how it keeps working across upgrades in
+# docs/agent-compat.md. Checked against 0.29.5 (`qwen --help`, real launches and an ACP turn, using a DeepSeek key
+# through its OpenAI-compatible provider); Orca's integration was the reference.
+#
+# No background review or quick jobs yet: its plan mode is read-only, but MCP servers and extensions still load.
+schema = 1
+id = "qwen"
+name = "Qwen Code"
+command = "qwen"
+icon_color = "#615ced"
+minimum_version = "0.16.0"
+
+[install]
+default = "npm install -g @qwen-code/qwen-code"
+npm = "@qwen-code/qwen-code"
+
+[start]
+prompt = "flag"
+prompt_flag = "--prompt-interactive="
+# Sessions are kept per project folder, and each task has its own worktree.
+resume_args = ["--continue"]
+resume_session_args = ["--resume", "{session}"]
+session_id_args = ["--session-id", "{session}"]
+instructions_args = ["--append-system-prompt", "{instructions}"]
+# Analyses only: no edits, no commands.
+review_args = ["--approval-mode", "plan"]
+
+[permissions]
+ask = ["--approval-mode", "default"]
+edits = ["--approval-mode", "auto-edit"]
+# Its default: a model judges each tool call, safe ones run, risky ones are blocked.
+auto = ["--approval-mode", "auto"]
+full = ["--approval-mode", "yolo"]
+flags = ["--yolo", "-y"]
+
+[screen]
+# It reports its own status (OSC 7501: working, blocked, done; seen in 0.29.5), so the words are a fallback.
+# Approvals are numbered ("› 1. Yes, allow once" ... "4. No, suggest changes (esc)").
+approval = ["waiting for user confirmation"]
+busy = ["esc to cancel"]
+choosing = ["waiting for user confirmation"]
+
+[keys]
+interrupt = "\u001B"
+# ctrl+j
+newline = "\n"
+
+# Chat mode: `qwen --acp`, sharing sessions with the terminal.
+[chat]
+protocol = "acp"
+args = ["--acp"]
+
+[transcript]
+format = "qwen"
+home = ".qwen"
+home_env = "QWEN_HOME"

@@ -9,6 +9,7 @@ mod dsh;
 mod grok;
 mod listing;
 mod pi;
+mod qwen;
 
 use std::collections::HashMap;
 use std::fs::{self, File};
@@ -78,6 +79,7 @@ pub(crate) fn format(name: &str) -> Option<&'static dyn Format> {
         "pi" => Some(&pi::Pi),
         "grok" => Some(&grok::Grok),
         "dsh" => Some(&dsh::Dsh),
+        "qwen" => Some(&qwen::Qwen),
         _ => None,
     }
 }

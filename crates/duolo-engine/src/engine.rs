@@ -1452,8 +1452,8 @@ impl Engine {
                 session.write(b"\r")?;
             }
             if retry.is_some() || delay > 0 {
-                let delay = Duration::from_millis(delay);
-                self.live.submitting.insert(key, crate::live::Submitting::new(text, retry, delay));
+                let (delay, process) = (Duration::from_millis(delay), self.session_id(key));
+                self.live.submitting.insert(key, crate::live::Submitting::new(text, retry, delay, process));
             }
         }
         Ok(())

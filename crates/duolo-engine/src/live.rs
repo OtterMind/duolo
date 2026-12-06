@@ -78,41 +78,66 @@ pub(crate) struct LiveState {
 /// A message sent with Enter whose arrival is still being watched.
 #[derive(Debug)]
 pub(crate) struct Submitting {
-    /// Text that stays in the input box while the message has not been sent.
+    /// The end of the message (lower case, no spaces): it stays in the input box while the message is not sent.
     pub(crate) probe: String,
     pub(crate) retry: Option<duolo_agent::SubmitRetry>,
     pub(crate) sent: Instant,
     pub(crate) pressed: Instant,
     /// When the first Enter is due, while it has not been pressed (the agent wants it after the paste).
     pub(crate) enter_at: Option<Instant>,
+    /// The process the message was pasted into (see [`Engine::session_id`]): Enter is never pressed in another.
+    pub(crate) process: Option<u64>,
 }
 
 /// How long a delayed Enter waits at most for a dialog to go away before it is given up.
 const DELAYED_ENTER_LIMIT: Duration = Duration::from_secs(30);
 
 impl Submitting {
-    pub(crate) fn new(text: &str, retry: Option<duolo_agent::SubmitRetry>, delay: Duration) -> Self {
-        // The end of the last line sits next to the cursor; a long line wraps, so only its last few characters.
-        let last = text.lines().rev().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default();
-        let skip = last.chars().count().saturating_sub(16);
-        let probe = last.chars().skip(skip).collect::<String>().to_lowercase();
+    pub(crate) fn new(
+        text: &str,
+        retry: Option<duolo_agent::SubmitRetry>,
+        delay: Duration,
+        process: Option<u64>,
+    ) -> Self {
+        // The end of the message sits next to the cursor; a long one wraps, so only its last few characters.
+        let squeezed = squeeze(text);
+        let probe = squeezed.chars().skip(squeezed.chars().count().saturating_sub(PROBE_CHARS)).collect();
         let now = Instant::now();
         let enter_at = (!delay.is_zero()).then(|| now + delay);
-        Self { probe, retry, sent: now, pressed: now, enter_at }
+        Self { probe, retry, sent: now, pressed: now, enter_at, process }
     }
 
-    /// The input box still holds the message: its last line, or the placeholder some agents show for a paste.
-    fn still_typed(&self, input: &str) -> bool {
-        let input = input.to_lowercase();
-        (!self.probe.is_empty() && input.contains(&self.probe)) || input.contains("[pasted")
+    /// The input box still holds the message: its end reaches the cursor's row (it may begin on the row above
+    /// when the message wraps, but text that ends above, such as a message already sent, does not count), or
+    /// the placeholder some agents show for a paste is there.
+    fn still_typed(&self, (above, row): &(String, String)) -> bool {
+        let (above, row) = (squeeze(above), squeeze(row));
+        if row.contains("[pasted") {
+            return true;
+        }
+        if self.probe.is_empty() {
+            return false;
+        }
+        let joined = format!("{above}{row}");
+        joined.match_indices(&self.probe).any(|(at, probe)| at + probe.len() > above.len())
     }
 }
 
-/// The row with the cursor: the input box, not the conversation above it where a sent message shows.
-fn input_line(screen: &duolo_pty::Screen) -> String {
+/// How many characters of a message's end are looked for in the input box.
+const PROBE_CHARS: usize = 16;
+
+/// Lower case, without spaces and the lines boxes are drawn with: a message reads the same however it wraps.
+fn squeeze(text: &str) -> String {
+    text.chars().filter(|c| !c.is_whitespace() && !"│┃║|".contains(*c)).flat_map(char::to_lowercase).collect()
+}
+
+/// The row with the cursor (the input box, not the conversation above it where a sent message shows) and the
+/// row above it, where a wrapped message begins.
+fn input_rows(screen: &duolo_pty::Screen) -> (String, String) {
     let (row, _) = screen.cursor_position();
     let (_, cols) = screen.size();
-    screen.contents_between(row, 0, row, cols)
+    let above = if row > 0 { screen.contents_between(row - 1, 0, row - 1, cols) } else { String::new() };
+    (above, screen.contents_between(row, 0, row, cols))
 }
 
 /// 任务事件的摘要：手机的列表要用的最后一句话、最后一条的编号和时间、在等你选的提示、改动统计。
@@ -537,7 +562,16 @@ impl Engine {
                 }
             }
             if status == AgentStatus::Idle && self.live.pending.contains_key(&key) && self.accepts_message(key) {
-                if let Some(queued) = self.live.pending.remove(&key) {
+                if self.watches_submits(key) {
+                    // One at a time: the next once this one is known to be sent (see `accepts_message`).
+                    let next = self.live.pending.get_mut(&key).and_then(|q| (!q.is_empty()).then(|| q.remove(0)));
+                    if self.live.pending.get(&key).is_some_and(Vec::is_empty) {
+                        self.live.pending.remove(&key);
+                    }
+                    if let Some(text) = next {
+                        let _ = self.paste(key, &text, true);
+                    }
+                } else if let Some(queued) = self.live.pending.remove(&key) {
                     for text in queued {
                         let _ = self.paste(key, &text, true);
                     }
@@ -553,6 +587,11 @@ impl Engine {
         let keys: Vec<AgentKey> = self.live.submitting.keys().copied().collect();
         for key in keys {
             let Some(submit) = self.live.submitting.get(&key) else { continue };
+            // Restarted, stopped or replaced: the message went with the old process.
+            if submit.process.is_none() || submit.process != self.session_id(key) {
+                self.live.submitting.remove(&key);
+                continue;
+            }
             if let Some(at) = submit.enter_at {
                 self.press_delayed_enter(key, at);
                 continue;
@@ -588,7 +627,7 @@ impl Engine {
             if is_choosing(&tail, &choosing) || session.shows_dialog() {
                 continue;
             }
-            if !submit.still_typed(&session.with_screen(input_line)) {
+            if !submit.still_typed(&session.with_screen(input_rows)) {
                 self.live.submitting.remove(&key);
                 continue;
             }
@@ -599,8 +638,10 @@ impl Engine {
         }
     }
 
-    /// The first Enter of a message sent to an agent that wants it a moment after the paste; held back while a
-    /// dialog is open (Enter would answer it) and given up after [`DELAYED_ENTER_LIMIT`].
+    /// The first Enter of a message sent to an agent that wants it a moment after the paste. Held back while the
+    /// agent waits for the user (a dialog on the screen, or it says so), where Enter would answer for them, and
+    /// given up after [`DELAYED_ENTER_LIMIT`]; dropped when the message is no longer in the input box (the user
+    /// sent or cleared it).
     fn press_delayed_enter(&mut self, key: AgentKey, at: Instant) {
         if Instant::now() < at {
             return;
@@ -610,10 +651,16 @@ impl Engine {
             self.live.submitting.remove(&key);
             return;
         };
-        if is_choosing(&session.tail(SUBMIT_TAIL_LINES), &choosing) || session.shows_dialog() {
+        let waiting = session.reported() == Some(Reported::Blocked) || session.state() == AgentState::NeedsInput;
+        if waiting || is_choosing(&session.tail(SUBMIT_TAIL_LINES), &choosing) || session.shows_dialog() {
             if at.elapsed() >= DELAYED_ENTER_LIMIT {
                 self.live.submitting.remove(&key);
             }
+            return;
+        }
+        let typed = self.live.submitting.get(&key).is_some_and(|s| s.still_typed(&session.with_screen(input_rows)));
+        if !typed {
+            self.live.submitting.remove(&key);
             return;
         }
         let _ = session.write(b"\r");
@@ -626,6 +673,12 @@ impl Engine {
                 self.live.submitting.remove(&key);
             }
         }
+    }
+
+    /// Duolo watches this agent's messages until they are sent ([`duolo_agent::Keys::submit_retry`],
+    /// [`duolo_agent::Keys::submit_delay_ms`]).
+    fn watches_submits(&self, key: AgentKey) -> bool {
+        self.plugin_of(key).is_ok_and(|p| p.keys().submit_retry.is_some() || p.keys().submit_delay_ms > 0)
     }
 
     /// Agent 现在等着用户选的提示，和区分它的标识：聊天模式下是它问的问题，终端里看画面。
@@ -676,8 +729,9 @@ impl Engine {
     /// 现在可以发消息。启动时要看仔细（[`Engine::can_take_message`]）；画出过输入框之后，画面上的编号列表
     /// 可能只是用户自己说过的话，只看它是不是在等用户确认。
     fn accepts_message(&mut self, key: AgentKey) -> bool {
-        // The last message is still in the input box, its Enter not pressed yet: this one would join it.
-        if self.live.submitting.get(&key).is_some_and(|s| s.enter_at.is_some()) {
+        // The last message is not known to be sent yet (its Enter is still due, or may need pressing again):
+        // this one would join it in the input box, or take the Enter meant for it.
+        if self.live.submitting.contains_key(&key) {
             return false;
         }
         // 说在工作、画面上却停着确认框（Claude Code 的 auto 模式弹框问用户时这样）：回车会替用户选，先排着。
@@ -1342,6 +1396,11 @@ mod tests {
             thread::sleep(Duration::from_millis(50));
         }
         assert_eq!(screen(&engine, key).matches("SENT:").count(), 2, "{}", screen(&engine, key));
+        // A message longer than the terminal (80 columns) is wide: its end wraps onto the cursor's row, and its
+        // first Enter is dropped too.
+        let long = format!("{} and the end", "x".repeat(80 - 7));
+        engine.submit(key, &long).unwrap();
+        wait_screen(&mut engine, key, "SENT:xxx");
         engine.shutdown();
     }
 
@@ -1369,6 +1428,18 @@ mod tests {
         let reviewer = engine.start_reviewer(task).unwrap();
         wait_screen(&mut engine, reviewer, "MODE=read-only");
         engine.shutdown();
+    }
+
+    #[test]
+    fn the_message_counts_as_typed_only_where_it_reaches_the_cursor() {
+        let submit = Submitting::new("Export the orders as CSV files", None, Duration::ZERO, Some(1));
+        let rows = |above: &str, row: &str| (above.to_string(), row.to_string());
+        assert!(submit.still_typed(&rows("", "> Export the orders as CSV files")));
+        // Wrapped: only "les" is on the cursor's row.
+        assert!(submit.still_typed(&rows("│ > Export the orders as CSV fi │", "│ les │")));
+        // Sent: it shows above, the input box is empty.
+        assert!(!submit.still_typed(&rows("Export the orders as CSV files", "> ")));
+        assert!(submit.still_typed(&rows("", "> [Pasted text #1 +3 lines]")));
     }
 
     /// An agent that takes an Enter arriving with the paste as a new line (CodeBuddy Code): with `submit_delay_ms`
@@ -1412,9 +1483,11 @@ mod tests {
         }
         engine.submit(key, "and Excel").unwrap();
         engine.submit(key, "and PDF").unwrap();
-        wait_screen(&mut engine, key, "SENT:and PDF");
+        engine.submit(key, "and CSV").unwrap();
+        wait_screen(&mut engine, key, "SENT:and CSV");
         let shown = screen(&engine, key);
-        assert!(shown.lines().any(|l| l == "SENT:and Excel"), "two messages, not one: {shown}");
+        let sent: Vec<&str> = shown.lines().filter(|l| l.starts_with("SENT:")).collect();
+        assert_eq!(sent, ["SENT:Export orders", "SENT:and Excel", "SENT:and PDF", "SENT:and CSV"], "{shown}");
         assert!(!shown.contains('|'), "no Enter became a new line: {shown}");
         engine.shutdown();
     }

@@ -128,6 +128,28 @@ impl Hosts {
         list.into_iter().map(|(_, entry, status)| (entry, status)).collect()
     }
 
+    /// The host and its own number of a remote task number; `None` for this computer's or an unknown host's.
+    pub fn task_on(&self, task: u64) -> Option<(String, u64)> {
+        if task < REMOTE_BASE {
+            return None;
+        }
+        let index = task / REMOTE_BASE;
+        let conns = lock(&self.conns);
+        conns.keys().find(|id| host_index(id) == index).map(|id| (id.clone(), task % REMOTE_BASE))
+    }
+
+    /// The connected hosts, by id.
+    pub fn connected(&self) -> Vec<HostEntry> {
+        let conns = lock(&self.conns);
+        let mut list: Vec<_> = conns
+            .values()
+            .filter(|c| matches!(c.status, Status::Connected { .. }))
+            .map(|c| (c.generation, c.entry.clone()))
+            .collect();
+        list.sort_by_key(|(generation, _)| *generation);
+        list.into_iter().map(|(_, entry)| entry).collect()
+    }
+
     /// The host as it was connected.
     pub fn entry(&self, id: &str) -> Option<HostEntry> {
         lock(&self.conns).get(id).map(|c| c.entry.clone())
@@ -334,6 +356,36 @@ impl Hosts {
     }
 }
 
+/// Where remote hosts' task numbers start for clients that know one computer (the UI, phones): a remote task is
+/// `host_index(host) × REMOTE_BASE + its number on the host`, out of reach of this computer's own. The same as
+/// `app/src/lib/hosts.ts`, so the UI and phones number a task alike.
+pub const REMOTE_BASE: u64 = 1 << 32;
+/// Between a remote project's host and its id, for those clients.
+pub const PROJECT_SEP: char = '\u{1f}';
+
+/// 1 to 2²⁰, the same for a host every time: FNV-1a over its id's UTF-16 code units, as JavaScript sees the string.
+pub fn host_index(host: &str) -> u64 {
+    let mut hash: u32 = 0x811c_9dc5;
+    for unit in host.encode_utf16() {
+        hash ^= u32::from(unit);
+        hash = hash.wrapping_mul(0x0100_0193);
+    }
+    u64::from(hash & 0xf_ffff) + 1
+}
+
+pub fn remote_task(host: &str, id: u64) -> u64 {
+    host_index(host) * REMOTE_BASE + id
+}
+
+pub fn remote_project(host: &str, id: &str) -> String {
+    format!("{host}{PROJECT_SEP}{id}")
+}
+
+/// The host and its own id of a remote project id; `None` for this computer's.
+pub fn project_on(project: &str) -> Option<(&str, &str)> {
+    project.split_once(PROJECT_SEP)
+}
+
 /// A `duolo` release archive to install in WSL instead of downloading one, for builds that aren't released.
 const LOCAL_ARCHIVE: &str = "DUOLO_WSL_ARCHIVE";
 
@@ -418,6 +470,24 @@ mod tests {
             assert!(path.is_absolute(), "{}", path.display());
             assert!(path.ends_with("System32/wsl.exe") || path.ends_with("System32\\wsl.exe"), "{}", path.display());
         }
+    }
+
+    /// The same numbers as the UI's (`app/src/lib/hosts.test.ts` checks the same ones), non-ASCII ids included.
+    #[test]
+    fn numbers_remote_tasks_as_the_ui_does() {
+        for (host, index) in
+            [("wsl:Ubuntu", 171_727), ("wsl:Debian", 349_037), ("wsl:Übuntu-测试", 1_003_667), ("dev", 628_669)]
+        {
+            assert_eq!(host_index(host), index, "{host}");
+        }
+        assert_eq!(remote_task("wsl:Ubuntu", 7), 737_561_848_840_199);
+        assert_eq!(project_on(&remote_project("wsl:Ubuntu", "shop")), Some(("wsl:Ubuntu", "shop")));
+        assert_eq!(project_on("shop"), None);
+        let (_dir, paths) = paths();
+        let hosts = Hosts::new(paths, |_| {});
+        assert_eq!(hosts.task_on(7), None);
+        // Unknown hosts' numbers aren't taken for anything.
+        assert_eq!(hosts.task_on(remote_task("wsl:Ubuntu", 7)), None);
     }
 
     /// A host that isn't connected says so by name, in the user's language.

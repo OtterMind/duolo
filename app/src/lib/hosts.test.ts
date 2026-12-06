@@ -63,6 +63,9 @@ it("numbers a host's tasks out of reach of this computer's and back", () => {
   expect(hostIndex("wsl:Ubuntu")).toBe(hostIndex("wsl:Ubuntu"));
   expect(hostIndex("wsl:Ubuntu")).not.toBe(hostIndex("wsl:Debian"));
   expect(projectOn(remoteProject("wsl:Ubuntu", "shop"))).toEqual({ host: "wsl:Ubuntu", id: "shop" });
+  // The same numbers as the desktop's Rust code gives phones (`duolo_host::hosts`), non-ASCII ids included.
+  expect(["wsl:Ubuntu", "wsl:Debian", "wsl:Übuntu-测试", "dev"].map(hostIndex)).toEqual([171727, 349037, 1003667, 628669]);
+  expect(remoteTask("wsl:Ubuntu", 7)).toBe(737561848840199);
   expect(projectOn("shop")).toBeNull();
 });
 

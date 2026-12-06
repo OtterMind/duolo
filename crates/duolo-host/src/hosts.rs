@@ -60,6 +60,22 @@ impl HostsFile {
         duolo_core::store::load_json(&paths.hosts_file())
     }
 
+    /// The file to change: a broken one is kept beside it as `hosts.json.broken-<seconds>` (for whoever wants to
+    /// look at it) and the list starts empty, rather than refusing every change from then on.
+    pub fn load_or_set_aside(paths: &Paths) -> (Self, Option<std::path::PathBuf>) {
+        match Self::load(paths) {
+            Ok(file) => (file, None),
+            Err(_) => {
+                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+                let aside = paths.hosts_file().with_file_name(format!("hosts.json.broken-{now}"));
+                match std::fs::rename(paths.hosts_file(), &aside) {
+                    Ok(()) => (Self::default(), Some(aside)),
+                    Err(_) => (Self::default(), None),
+                }
+            }
+        }
+    }
+
     pub fn save(&self, paths: &Paths) -> Result<()> {
         duolo_core::store::save_json(&paths.hosts_file(), self)
     }
@@ -564,6 +580,22 @@ mod tests {
             assert!(HostsFile::load(&paths).is_err(), "{broken:?}");
             assert_eq!(std::fs::read_to_string(paths.hosts_file()).unwrap(), broken);
         }
+    }
+
+    /// Changing a broken list keeps the broken file and starts over, instead of failing for good.
+    #[test]
+    fn a_broken_file_is_set_aside_when_changing_the_list() {
+        let (_dir, paths) = paths();
+        std::fs::create_dir_all(paths.root()).unwrap();
+        std::fs::write(paths.hosts_file(), "{\"hosts\": [").unwrap();
+        let (file, aside) = HostsFile::load_or_set_aside(&paths);
+        assert_eq!(file, HostsFile::default());
+        let aside = aside.expect("kept");
+        assert_eq!(std::fs::read_to_string(&aside).unwrap(), "{\"hosts\": [");
+        assert!(!paths.hosts_file().exists());
+        // A good file is used as it is.
+        HostsFile::default().save(&paths).unwrap();
+        assert_eq!(HostsFile::load_or_set_aside(&paths), (HostsFile::default(), None));
     }
 
     /// Windows' own `wsl.exe` by its full path, never one found on `PATH` (Orca #45172).

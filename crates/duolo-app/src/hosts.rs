@@ -178,7 +178,10 @@ static HOSTS_FILE: Mutex<()> = Mutex::new(());
 fn edit_hosts_file(state: &AppState, change: impl FnOnce(&mut HostsFile)) -> Res<()> {
     let _one = HOSTS_FILE.lock().unwrap_or_else(|p| p.into_inner());
     let paths = state.engine().paths().clone();
-    let mut file = HostsFile::load(&paths)?;
+    let (mut file, aside) = HostsFile::load_or_set_aside(&paths);
+    if let Some(aside) = aside {
+        eprintln!("hosts: hosts.json was broken; kept as {} and started over", aside.display());
+    }
     change(&mut file);
     Ok(file.save(&paths)?)
 }

@@ -112,13 +112,13 @@ export function Sidebar(props: Props) {
   const windowActions = useProjectActions().filter((a) => a.panel.native && WINDOWS[a.panel.native]);
   const openWindow = (action: ProjectAction, project: string, task: number | null) =>
     setOpened({ view: action.panel.native!, project, task });
-  const projectEntries = (project: { id: string; name: string; root: string; tasks: Task[] }): MenuEntry[] => [
+  const projectEntries = (project: { id: string; name: string; root: string; tasks: Task[]; host?: string }): MenuEntry[] => [
     { label: t("sidebar.newTaskIn", { project: project.name }), kbd: "⌘N", run: () => onNewTask(project.id) },
     ...(project.tasks.length >= 2 ? [{ label: t("sidebar.showProject"), run: () => props.onShowProject(project.id) }] : []),
     { label: t("automation.menu"), run: () => props.onAutomations(project.id) },
     ...windowActions.map((action) => ({ label: action.title, run: () => openWindow(action, project.id, null) })),
     { label: t("projectSetup.menu"), run: () => setSetupOf(project.id) },
-    { label: t(isMac ? "task.reveal" : "task.openFolder"), run: () => void api.reveal(project.root) },
+    { label: t(isMac ? "task.reveal" : "task.openFolder"), run: () => void api.reveal(project.root, project.host) },
     { sep: true },
     { label: t("project.remove"), danger: true, run: () => props.onRemoveProject(project.id) },
   ];
@@ -454,10 +454,10 @@ function TaskRow({
     { label: t("sidebar.rename"), run: () => setRenaming(true) },
     { label: t("sidebar.handoff"), run: () => onHandoff(task.id) },
     { sep: true },
-    { label: t(isMac ? "task.reveal" : "task.openFolder"), run: () => void api.reveal(task.worktree) },
+    { label: t(isMac ? "task.reveal" : "task.openFolder"), run: () => void api.reveal(task.worktree, task.host) },
     ...pluginMenu,
     { label: t("shell.openHere"), run: () => onOpenShell(task.id) },
-    { label: t("task.openTerminal"), run: () => void api.openTerminal(task.worktree) },
+    { label: t("task.openTerminal"), run: () => void api.openTerminal(task.worktree, task.host) },
     // 直接在项目文件夹里运行的没有分支。
     ...(task.inPlace ? [] : [{ label: t("sidebar.copyBranch"), run: () => void navigator.clipboard.writeText(task.branch) }]),
     { sep: true },

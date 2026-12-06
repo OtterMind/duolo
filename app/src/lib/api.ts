@@ -1,6 +1,12 @@
 // 后端命令的类型化封装。类型与 crates/duolo-app/src/view.rs 保持一致。
 
-import { Channel, invoke } from "@tauri-apps/api/core";
+import { Channel, invoke as invokeLocal } from "@tauri-apps/api/core";
+import { attachRemote, merge, route, taskOn } from "./hosts";
+
+/** Every command goes through here: one for a remote task or project goes to its host (`hosts.ts`). */
+function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+  return (route(cmd, args) as Promise<T> | null) ?? invokeLocal<T>(cmd, args);
+}
 
 export type Status = "not_started" | "running" | "needs_input" | "idle" | "exited" | "failed";
 
@@ -67,6 +73,8 @@ export interface Draft {
 }
 
 export interface Task {
+  /** The remote host it runs on; absent for this computer. Added by `hosts.ts`. */
+  host?: string;
   id: number;
   title: string;
   prompt: string;
@@ -315,6 +323,8 @@ export interface Finding {
 }
 
 export interface Project {
+  /** The remote host it is on (a WSL distro, `wsl:<name>`); absent for this computer. Added by `hosts.ts`. */
+  host?: string;
   id: string;
   name: string;
   root: string;
@@ -1036,7 +1046,7 @@ export interface AgentRef {
 export const agentKey = (r: AgentRef) => `${r.task}:${r.agent}`;
 
 export const api = {
-  snapshot: () => invoke<Snapshot>("snapshot"),
+  snapshot: () => invokeLocal<Snapshot>("snapshot").then(merge),
   quitSeen: () => invoke<void>("quit_seen"),
   startupNotices: () => invoke<unknown[]>("startup_notices"),
   environment: () => invoke<Check[]>("environment"),
@@ -1190,7 +1200,9 @@ export const api = {
   prTarget: (task: number) => invoke<PrTarget>("pr_target", { task }),
   createPr: (task: number, message: string, title: string, body: string, base: string) =>
     invoke<PullRequest>("create_pr", { task, message, title, body, base }),
-  reveal: (path: string) => invoke<void>("reveal", { path }),
+  /** Shows a folder or file in Finder / File Explorer; on a remote `host`, through `\\wsl.localhost`. */
+  reveal: (path: string, host?: string) =>
+    host ? invokeLocal<void>("host_reveal", { host, path }) : invokeLocal<void>("reveal", { path }),
   setDefaultReviewer: (agent: string) => invoke<void>("set_default_reviewer", { agent }),
   setDefaultSurface: (surface: Surface) => invoke<void>("set_default_surface", { surface }),
   /** 版本，数据和配置文件在哪里。 */
@@ -1203,9 +1215,15 @@ export const api = {
   autoCheckUpdates: () => invoke<boolean>("auto_check_updates"),
   setAutoCheckUpdates: (on: boolean) => invoke<void>("set_auto_check_updates", { on }),
   appInfo: () => invoke<{ version: string; dataDir: string; configFile: string }>("app_info"),
-  openTerminal: (path: string) => invoke<void>("open_terminal", { path }),
+  /** A terminal in a folder; on a remote `host`, a shell in its distro. */
+  openTerminal: (path: string, host?: string) =>
+    host ? invokeLocal<void>("host_open_terminal", { host, path }) : invokeLocal<void>("open_terminal", { path }),
   /** 剪贴板里的文件或图片对应的路径（复制的图片先存成临时 PNG）；只有文字时为空。 */
-  clipboardPaths: () => invoke<string[]>("clipboard_paths"),
+  /** For a remote task, paths its agent can read: files are uploaded to its host. */
+  clipboardPaths: (task?: number) => {
+    const on = task === undefined ? null : taskOn(task);
+    return on ? invokeLocal<string[]>("host_clipboard_paths", { host: on.host }) : invokeLocal<string[]>("clipboard_paths");
+  },
   /** 用默认浏览器打开网址（只打开 http / https）。 */
   openUrl: (url: string) => invoke<void>("open_url", { url }),
   linkStatus: () => invoke<LinkStatus>("link_status"),
@@ -1247,7 +1265,7 @@ export const api = {
   attach(r: AgentRef, session: number, onData: (bytes: Uint8Array) => void) {
     const channel = new Channel<ArrayBuffer | number[]>();
     channel.onmessage = (data) => onData(data instanceof ArrayBuffer ? new Uint8Array(data) : Uint8Array.from(data));
-    return invoke<void>("attach", { ...r, session, onData: channel });
+    return attachRemote(r.task, r.agent, session, channel) ?? invokeLocal<void>("attach", { ...r, session, onData: channel });
   },
 
   /**

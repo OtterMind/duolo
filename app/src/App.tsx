@@ -15,6 +15,7 @@ import {
   type Snapshot,
   type Task,
 } from "./lib/api";
+import { followHosts, merge as mergeHosts } from "./lib/hosts";
 import { allTasks, findTask, isLive, reviewState, userProjects, writerOf } from "./lib/format";
 import * as firstPrompt from "./lib/firstPrompt";
 import { rememberPluginNames } from "./lib/pluginNames";
@@ -348,10 +349,19 @@ export function App() {
   // ---- 启动 ----
 
   useEffect(() => {
-    const unlisten = listen<Snapshot>("snapshot", (e) => setSnap(e.payload));
+    // This computer's snapshot, with the remote hosts' projects merged in (none: it is used as it comes).
+    let local: Snapshot | null = null;
+    const unlisten = listen<Snapshot>("snapshot", (e) => {
+      local = e.payload;
+      setSnap(mergeHosts(local));
+    });
+    const unfollow = followHosts(() => (local ? setSnap(mergeHosts(local)) : void refresh().catch(() => {})));
     void api.startupNotices().then((list) => list.length > 0 && setNotices(list), () => {});
-    return () => void unlisten.then((f) => f());
-  }, []);
+    return () => {
+      void unlisten.then((f) => f());
+      void unfollow.then((f) => f());
+    };
+  }, [refresh]);
 
   useEffect(() => {
     let current = true;
@@ -744,7 +754,7 @@ export function App() {
     review: () => view.kind === "task" && toggleReview(view.task),
     "prev-task": () => cycleTask(-1),
     "next-task": () => cycleTask(1),
-    reveal: () => current && void api.reveal(current.task.worktree),
+    reveal: () => current && void api.reveal(current.task.worktree, current.task.host),
     "close-task": () => view.kind === "task" && requestClose(view.task),
     voice: voice.toggle,
   };

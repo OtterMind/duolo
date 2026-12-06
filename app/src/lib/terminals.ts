@@ -206,8 +206,8 @@ function pcClipboard(term: Terminal, e: KeyboardEvent) {
  * 剪贴板里是文件或图片时，把路径粘贴进终端（复制的图片先存成临时 PNG），返回粘贴了没有。
  * 路径里的空格等字符照访达拖文件进终端的写法转义，Agent 能认出这是一个路径。
  */
-async function pasteFiles(term: Terminal): Promise<boolean> {
-  const paths = await api.clipboardPaths().catch(() => [] as string[]);
+async function pasteFiles(term: Terminal, task: number): Promise<boolean> {
+  const paths = await api.clipboardPaths(task).catch(() => [] as string[]);
   if (paths.length === 0) return false;
   term.paste(paths.map(quotePath).join(" ") + " ");
   return true;
@@ -294,7 +294,7 @@ function create(ref: AgentRef): Entry {
       e.preventDefault();
       e.stopPropagation();
       const text = e.clipboardData?.getData("text/plain") ?? "";
-      void pasteFiles(term).then((pasted) => {
+      void pasteFiles(term, ref.task).then((pasted) => {
         if (!pasted && text) term.paste(text);
       });
     },
@@ -305,7 +305,7 @@ function create(ref: AgentRef): Entry {
     // 所以先看剪贴板：有文件或图片就粘贴路径，没有再把 ⌃V 交给 Agent。
     if (isMac && e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && e.code === "KeyV") {
       if (e.type === "keydown") {
-        void pasteFiles(term).then((pasted) => {
+        void pasteFiles(term, ref.task).then((pasted) => {
           if (!pasted) void api.write(ref, "\x16").catch(() => {});
         });
       }

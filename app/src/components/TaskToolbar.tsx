@@ -265,9 +265,9 @@ export function TaskToolbar(props: Props) {
               </div>
             ))}
             items={[
-              { label: t(isMac ? "task.reveal" : "task.openFolder"), kbd: "⌘⇧F", run: () => void api.reveal(task.worktree) },
+              { label: t(isMac ? "task.reveal" : "task.openFolder"), kbd: "⌘⇧F", run: () => void api.reveal(task.worktree, task.host) },
               ...(entries.some((e) => e.id === "shell") ? [{ label: t("shell.openHere"), kbd: "⌃`", run: () => requestShell(task.id, "new") }] : []),
-              { label: t("task.openTerminal"), run: () => void api.openTerminal(task.worktree) },
+              { label: t("task.openTerminal"), run: () => void api.openTerminal(task.worktree, task.host) },
               { label: t("task.copyPath"), run: () => void navigator.clipboard.writeText(task.worktree) },
               ...(pluginItems.length ? [{ sep: true as const }, ...pluginItems] : []),
               { sep: true },

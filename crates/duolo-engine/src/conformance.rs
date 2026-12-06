@@ -180,7 +180,9 @@ fn recognizes_its_own_screens() {
 fn background_prompts_are_kept_apart_from_options() {
     for p in builtin().iter() {
         for command in [p.review(), p.quick()].into_iter().flatten() {
-            assert!(command.separator.is_some(), "{}: {:?}", p.id(), command.argv);
+            // A prompt joined to its flag (`--prompt=…`) is one argument: nothing can swallow it.
+            let apart = command.separator.is_some() || command.prompt_flag.is_some();
+            assert!(apart, "{}: {:?}", p.id(), command.argv);
             assert_eq!(command.argv[0], p.command());
         }
     }

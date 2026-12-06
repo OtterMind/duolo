@@ -366,7 +366,9 @@ mod tests {
         assert!(!status.is_empty());
 
         let mut engine = engine.into_inner().unwrap();
+        assert_eq!(engine.live_agent_count(), 1, "idle chat still needs quit confirmation");
         engine.shutdown();
+        assert_eq!(engine.live_agent_count(), 0);
         assert!(!engine.has_live_sessions());
     }
 

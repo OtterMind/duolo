@@ -1456,6 +1456,13 @@ impl Engine {
         summary
     }
 
+    /// Processes an explicit quit would stop, including idle interactive sessions and separate reviewers.
+    pub fn live_agent_count(&mut self) -> usize {
+        self.sessions.values_mut().map(|s| usize::from(s.poll_exit().is_none())).sum::<usize>()
+            + self.chats.values_mut().map(|c| usize::from(c.poll_exit().is_none())).sum::<usize>()
+            + self.reviews.len()
+    }
+
     pub fn has_live_sessions(&mut self) -> bool {
         self.sessions.values_mut().any(|s| s.poll_exit().is_none())
             || self.chats.values_mut().any(|c| c.poll_exit().is_none())

@@ -31,6 +31,9 @@ pub fn start(state: &Arc<Runtime>, ui: Arc<dyn Ui>, options: HostOptions) {
     let bundled = Arc::new(RwLock::new(enabled_builtins(&registry)));
     let tools = Arc::new(RwLock::new(Vec::new()));
     let bot_tools = Arc::new(RwLock::new(duolo_plugin_host::bot_tools::list(&registry)));
+    // A plugin updated while Duolo was stopped may already be awaiting re-consent at startup.
+    let active =
+        registry.state().plugins.iter().filter(|(_, p)| p.enabled == Some(true)).map(|(id, _)| id.clone()).collect();
     let desk = Arc::new(AppDesk {
         state: state.clone(),
         ui,
@@ -38,7 +41,7 @@ pub fn start(state: &Arc<Runtime>, ui: Arc<dyn Ui>, options: HostOptions) {
         bundled: bundled.clone(),
         tools: tools.clone(),
         bot_tools: bot_tools.clone(),
-        refresh: Mutex::new(()),
+        refresh: Mutex::new(active),
     });
     state.engine().set_agent_packages(move |id| bundled.read().unwrap_or_else(|p| p.into_inner()).contains(id));
     // A copy kept current on every reload: the engine asks with its lock held, and must not wait for the host's.
@@ -99,7 +102,7 @@ struct AppDesk {
     tools: Arc<RwLock<Vec<String>>>,
     /// Plugins' tools for Duolo Bot, as of the last reload.
     bot_tools: Arc<RwLock<Vec<duolo_plugin_host::bot_tools::BotTool>>>,
-    refresh: Mutex<()>,
+    refresh: Mutex<HashSet<String>>,
 }
 
 impl AppDesk {
@@ -107,9 +110,17 @@ impl AppDesk {
         let state = &self.state;
         let Some(host) = state.plugins.get() else { return };
         // Serialize notifications, without blocking engine readers while the host reloads its files.
-        let _updating = self.refresh.lock().unwrap_or_else(|p| p.into_inner());
-        let enabled: HashSet<String> = host
-            .plugins()
+        let mut active = self.refresh.lock().unwrap_or_else(|p| p.into_inner());
+        let plugins = host.plugins();
+        for plugin in &plugins {
+            if plugin.consent == "changed" && active.contains(&plugin.id) {
+                state.confirmations.request(plugin.id.clone(), plugin.fingerprint.clone());
+            } else if matches!(plugin.consent.as_str(), "needed" | "changed") {
+                state.confirmations.refresh_pending(&plugin.id, &plugin.fingerprint);
+            }
+        }
+        *active = plugins.iter().filter(|p| p.enabled).map(|p| p.id.clone()).collect();
+        let enabled: HashSet<String> = plugins
             .into_iter()
             .filter(|plugin| plugin.origin == "builtin" && plugin.ok && plugin.enabled)
             .map(|plugin| plugin.id)

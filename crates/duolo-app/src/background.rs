@@ -25,8 +25,7 @@ pub struct Background {
 struct TrayStatus {
     working: usize,
     waiting: usize,
-    /// `None` when no relay server is configured: nothing to pause.
-    paused: Option<bool>,
+    link: duolo_link::Status,
     locale: String,
 }
 
@@ -117,11 +116,8 @@ pub fn refresh(app: &AppHandle, working: usize, waiting: usize) {
 }
 
 fn tray_status(state: &AppState, working: usize, waiting: usize) -> TrayStatus {
-    let paused = state
-        .link
-        .get()
-        .and_then(|(link, _)| (link.status() != duolo_link::Status::Off || link.paused()).then(|| link.paused()));
-    TrayStatus { working, waiting, paused, locale: duolo_core::i18n::locale().to_string() }
+    let link = state.link.get().map_or(duolo_link::Status::Off, |(link, _)| link.status());
+    TrayStatus { working, waiting, link, locale: duolo_core::i18n::locale().to_string() }
 }
 
 fn build_tray(app: &AppHandle) -> tauri::Result<TrayIcon> {
@@ -147,6 +143,17 @@ fn build_tray(app: &AppHandle) -> tauri::Result<TrayIcon> {
     builder.build(app)
 }
 
+fn link_label(status: &duolo_link::Status) -> Option<&'static str> {
+    use duolo_link::Status;
+    match status {
+        Status::Off => None,
+        Status::Connecting => Some("phone.connecting"),
+        Status::Online => Some("phone.online"),
+        Status::Paused => Some("tray.remotePaused"),
+        Status::Offline { .. } => Some("tray.remoteOffline"),
+    }
+}
+
 fn update_tray(app: &AppHandle, tray: &TrayIcon, status: &TrayStatus) -> tauri::Result<()> {
     let summary = match (status.working, status.waiting) {
         (0, 0) => duolo_core::t("tray.idle"),
@@ -159,7 +166,9 @@ fn update_tray(app: &AppHandle, tray: &TrayIcon, status: &TrayStatus) -> tauri::
     menu.append(&PredefinedMenuItem::separator(app)?)?;
     // Clicking the summary opens Duolo too: the tasks it counts are there.
     menu.append(&MenuItem::with_id(app, "summary", summary, true, None::<&str>)?)?;
-    if let Some(paused) = status.paused {
+    if let Some(label) = link_label(&status.link) {
+        menu.append(&MenuItem::with_id(app, "phone-status", duolo_core::t(label), false, None::<&str>)?)?;
+        let paused = status.link == duolo_link::Status::Paused;
         let label = duolo_core::t("tray.pauseRemote");
         menu.append(&CheckMenuItem::with_id(app, "pause", label, true, paused, None::<&str>)?)?;
     }
@@ -232,6 +241,16 @@ fn inside_mark(x: f64, y: f64) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tray_distinguishes_an_unconfigured_link_from_a_disconnected_or_paused_one() {
+        use duolo_link::Status;
+        assert_eq!(super::link_label(&Status::Off), None);
+        assert_eq!(super::link_label(&Status::Connecting), Some("phone.connecting"));
+        assert_eq!(super::link_label(&Status::Online), Some("phone.online"));
+        assert_eq!(super::link_label(&Status::Paused), Some("tray.remotePaused"));
+        assert_eq!(super::link_label(&Status::Offline { error: "network".into() }), Some("tray.remoteOffline"));
+    }
 
     #[test]
     fn the_mark_is_a_disc_over_a_ring() {

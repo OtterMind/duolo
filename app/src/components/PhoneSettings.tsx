@@ -21,20 +21,6 @@ export function PhoneSettings({ onError }: { onError(err: unknown): void }) {
   const [offline, setOffline] = useState<OfflineSummary | null>(null);
   const [keepAwake, setKeepAwake] = useState(true);
 
-  /** Once, after a phone pairs: starting at login lets the phone reach this computer after a restart too. */
-  const askLaunchAtLogin = useCallback(() => {
-    void api.backgroundSettings().then((s) => {
-      if (s.loginAsked || s.launchAtLogin) return;
-      void api.setLoginAsked().catch(() => {});
-      setConfirm({
-        title: t("phone.loginTitle"),
-        body: t("phone.loginBody"),
-        action: t("phone.loginAction"),
-        run: () => api.setLaunchAtLogin(true),
-      });
-    }, onError);
-  }, [t, onError]);
-
   const refresh = useCallback(() => {
     api.linkStatus().then(setStatus, () => {});
     api.linkPhones().then((list) => {
@@ -42,12 +28,11 @@ export function PhoneSettings({ onError }: { onError(err: unknown): void }) {
       const ids = new Set(list.map((p) => p.id));
       if (known.current && list.some((p) => !known.current!.has(p.id))) {
         setPairing(null);
-        askLaunchAtLogin();
       }
       known.current = ids;
       setPhones(list);
     }, () => {});
-  }, [askLaunchAtLogin]);
+  }, []);
 
   useEffect(() => {
     api.linkLocalhost().then(setLocalhost, onError);

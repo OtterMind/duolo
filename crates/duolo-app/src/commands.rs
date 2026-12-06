@@ -9,7 +9,7 @@ use duolo_core::{Permission, Settings, Surface, TaskToolbar, UserError, VoiceCon
 use duolo_engine::{automation, check_environment, ops, AutomationDraft, Size, TaskOptions};
 use duolo_plugin_api::protocol::{task_source, SourceDraft};
 use tauri::ipc::{Channel, InvokeResponseBody};
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::view::{
     self, AppUpdateView, AppearanceView, CheckView, DiffView, PluginView, ReleaseView, Snapshot, UpdatesView,
@@ -234,9 +234,10 @@ pub async fn plugin_catalog(app: AppHandle, query: String, refresh: bool) -> Res
 }
 
 /// Installs a catalog plugin (`id`) or one from a folder or git URL (`source`, `url#rev`). A plugin that runs code
-/// is installed off; the page then shows the consent dialog.
+/// is installed off and waits for consent in the desktop queue.
 #[tauri::command]
 pub async fn plugin_add(app: AppHandle, id: Option<String>, source: Option<String>) -> Res<view::InstalledView> {
+    let notify = app.clone();
     blocking(app, move |state| {
         let paths = state.engine().paths().clone();
         let installed = match (id, source) {
@@ -251,7 +252,14 @@ pub async fn plugin_add(app: AppHandle, id: Option<String>, source: Option<Strin
             }
             (None, None) => return Err(anyhow::anyhow!("nothing to install")),
         };
-        plugin_host(state)?.reload();
+        let host = plugin_host(state)?;
+        host.reload();
+        if installed.needs_consent {
+            if let Some(plugin) = host.plugins().into_iter().find(|p| p.id == installed.id && p.origin == "user") {
+                state.confirmations.request(plugin.id, plugin.fingerprint);
+                let _ = notify.emit("desktop-prompts-changed", ());
+            }
+        }
         Ok(view::InstalledView { id: installed.id, needs_consent: installed.needs_consent })
     })
     .await
@@ -1475,14 +1483,27 @@ pub fn quit_seen(state: State<'_, AppState>) {
 
 /// What quitting should do, and what would stop with it (see `QuitOptionsView`).
 #[tauri::command]
-pub fn quit_options(state: State<'_, AppState>) -> view::QuitOptionsView {
-    let (paths, automations) = {
-        let engine = state.engine();
-        (engine.paths().clone(), engine.state().automations.iter().filter(|a| a.enabled).count())
+pub fn quit_options(app: AppHandle, state: State<'_, AppState>, show_dialog: Option<bool>) -> view::QuitOptionsView {
+    let (paths, live, automations) = {
+        let mut engine = state.engine();
+        (
+            engine.paths().clone(),
+            engine.live_agent_count(),
+            engine.state().automations.iter().filter(|a| a.enabled).count(),
+        )
     };
     let remembered = Settings::load(&paths.settings_file()).unwrap_or_default().quit_to_background;
     let phones = state.link.get().map_or(0, |(link, _)| link.phones().len());
-    view::QuitOptionsView { remembered, phones, automations }
+    let options = view::QuitOptionsView { remembered, live, phones, automations };
+    if show_dialog == Some(true)
+        && options.needs_dialog()
+        && app
+            .get_webview_window("main")
+            .is_some_and(|w| !w.is_visible().unwrap_or(true) || w.is_minimized().unwrap_or(false))
+    {
+        crate::show_main_window(&app);
+    }
+    options
 }
 
 /// Keeps Duolo running in the background instead of quitting; `remember` makes it the answer from now on.
@@ -1675,4 +1696,49 @@ pub fn set_notification_settings(state: State<'_, AppState>, prefs: crate::alert
 #[tauri::command]
 pub fn set_viewing(state: State<'_, AppState>, tasks: Vec<u64>) {
     state.alerts.set_viewing(tasks);
+}
+
+/// The same queue serves explicit enable requests and installations completing with the window closed.
+#[tauri::command]
+pub fn request_plugin_consent(app: AppHandle, id: String, fingerprint: Option<String>) {
+    app.state::<AppState>().confirmations.request(id, fingerprint);
+    let _ = app.emit("desktop-prompts-changed", ());
+}
+
+#[tauri::command]
+pub fn finish_plugin_consent(state: State<'_, AppState>, id: String, fingerprint: Option<String>) {
+    state.confirmations.finish(&duolo_host::confirmations::Request { id, fingerprint });
+}
+
+/// Peeking leaves the request pending across window hides and WebView reloads. Only the normal
+/// fingerprint-checked enable command can grant permissions.
+#[tauri::command]
+pub async fn next_desktop_prompt(app: AppHandle) -> Res<Option<view::DesktopPrompt>> {
+    let Some(window) = app.get_webview_window("main") else { return Ok(None) };
+    if !window.is_visible().unwrap_or(false) || window.is_minimized().unwrap_or(true) {
+        return Ok(None);
+    }
+    let app_id = app.config().identifier.clone();
+    blocking(app, move |state| {
+        while let Some(request) = state.confirmations.front() {
+            let host = plugin_host(state)?;
+            if let Some(info) = host
+                .plugins()
+                .into_iter()
+                .find(|p| p.ok && !p.enabled && p.id == request.id && p.fingerprint == request.fingerprint)
+            {
+                let node = info.needs_node.then(|| host.node());
+                return Ok(Some(view::DesktopPrompt::Plugin { plugin: Box::new(info.into()), node }));
+            }
+            state.confirmations.finish(&request);
+        }
+        if state.link.get().is_some_and(|(link, _)| link.has_phones()) {
+            let path = state.engine().paths().settings_file();
+            if !Settings::load(&path)?.login_asked.unwrap_or(false) && !crate::platform::launch_at_login(&app_id) {
+                return Ok(Some(view::DesktopPrompt::Login));
+            }
+        }
+        Ok(None)
+    })
+    .await
 }

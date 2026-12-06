@@ -73,6 +73,7 @@ impl BranchCache {
 /// 给 `duolo_link` 用的电脑端。
 pub struct AppHost {
     state: Arc<EngineState>,
+    paired: Box<dyn Fn() + Send + Sync>,
     branches: BranchCache,
     /// 设置 → 手机 → 打开电脑上的网页。网页的每个请求都要看，放在内存里，不每次读设置文件、拿引擎的锁。
     localhost: AtomicBool,
@@ -85,9 +86,13 @@ impl std::fmt::Debug for AppHost {
 }
 
 impl AppHost {
-    pub fn new(state: Arc<EngineState>, settings: &duolo_core::Settings) -> Self {
+    pub fn new(
+        state: Arc<EngineState>,
+        settings: &duolo_core::Settings,
+        paired: impl Fn() + Send + Sync + 'static,
+    ) -> Self {
         let localhost = AtomicBool::new(localhost_enabled(settings));
-        Self { state, branches: BranchCache::default(), localhost }
+        Self { state, paired: Box::new(paired), branches: BranchCache::default(), localhost }
     }
 
     /// 设置里改了"在手机上打开本机网页"。
@@ -399,6 +404,10 @@ fn voice_overview(engine: &Engine) -> VoiceOverview {
 }
 
 impl duolo_link::Host for AppHost {
+    fn phone_paired(&self) {
+        (self.paired)();
+    }
+
     fn overview(&self) -> Overview {
         let state = &self.state;
         let mut engine = state.engine();

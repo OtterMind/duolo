@@ -583,6 +583,8 @@ impl Link {
         drop(shared);
         if let Err(err) = self.save() {
             eprintln!("link: cannot save the new phone: {err:#}");
+        } else {
+            self.inner.host.phone_paired();
         }
         Some(plaintext)
     }

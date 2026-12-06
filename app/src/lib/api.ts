@@ -478,6 +478,7 @@ export interface BackgroundSettings {
 
 /** What quitting does, and what would stop with it (`view::QuitOptionsView`). */
 export interface QuitOptions {
+  live: number;
   /** `true`: run in the background; `false`: stop everything and quit; `null`: ask. */
   remembered: boolean | null;
   phones: number;
@@ -656,6 +657,8 @@ export interface PluginProblem {
 }
 
 /** One plugin on Settings → Plugins (`PluginInfo` in crates/duolo-plugin-host). */
+export type DesktopPrompt = { kind: "login" } | { kind: "plugin"; plugin: PluginInfo; node: PluginNode | null };
+
 export interface PluginNode {
   state: "ready" | "missing" | "downloading" | "failed" | "unsupported";
   version: string;
@@ -1232,13 +1235,16 @@ export const api = {
   voiceFinish: () => invoke<VoiceResult>("voice_finish"),
   /** Stops every agent and quits; `remember` makes it the answer from now on. */
   quit: (remember = false) => invoke<void>("quit", { remember }),
-  quitOptions: () => invoke<QuitOptions>("quit_options"),
+  quitOptions: (showDialog = false) => invoke<QuitOptions>("quit_options", { showDialog }),
   /** Keeps running in the background without a window; `remember` makes it the answer from now on. */
   goBackground: (remember = false) => invoke<void>("go_background", { remember }),
   setQuitToBackground: (background: boolean | null) => invoke<void>("set_quit_to_background", { background }),
   backgroundSettings: () => invoke<BackgroundSettings>("background_settings"),
   /** Starts Duolo in the background at login (also records that we asked). */
   setLaunchAtLogin: (on: boolean) => invoke<void>("set_launch_at_login", { on }),
+  nextDesktopPrompt: () => invoke<DesktopPrompt | null>("next_desktop_prompt"),
+  requestPluginConsent: (id: string, fingerprint: string | null) => invoke<void>("request_plugin_consent", { id, fingerprint }),
+  finishPluginConsent: (id: string, fingerprint: string | null) => invoke<void>("finish_plugin_consent", { id, fingerprint }),
   setLoginAsked: () => invoke<void>("set_login_asked"),
   setKeepAwake: (on: boolean) => invoke<void>("set_keep_awake", { on }),
   offlineSummary: () => invoke<OfflineSummary>("offline_summary"),

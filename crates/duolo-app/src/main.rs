@@ -238,7 +238,10 @@ fn main() {
             }
             let host = app.state::<AppState>().host.clone();
             let ui = Arc::new(host_ui::DesktopUi(app.handle().clone()));
-            host.start_link(platform::device_name(), platform::PLATFORM);
+            let handle = app.handle().clone();
+            host.start_link(platform::device_name(), platform::PLATFORM, move || {
+                let _ = handle.emit("desktop-prompts-changed", ());
+            });
             duolo_host::plugins::start(&host, ui.clone(), plugins::options());
             if let Err(e) = duolo_host::tools::listen(&host) {
                 eprintln!("tool listener: {e}");
@@ -284,6 +287,9 @@ fn main() {
             commands::background_settings,
             commands::set_launch_at_login,
             commands::set_login_asked,
+            commands::next_desktop_prompt,
+            commands::request_plugin_consent,
+            commands::finish_plugin_consent,
             commands::set_keep_awake,
             commands::offline_summary,
             commands::set_quit_to_background,
@@ -578,8 +584,7 @@ pub(crate) fn quit_now(app: &AppHandle) {
 
 /// "Quit Duolo" in the tray: there is no window to ask in, so running agents are confirmed in a system dialog.
 pub(crate) fn quit_from_tray(app: &AppHandle) {
-    let live = app.state::<AppState>().engine().summary();
-    let count = live.running + live.needs_input;
+    let count = app.state::<AppState>().engine().live_agent_count();
     if count == 0 {
         return quit_now(app);
     }

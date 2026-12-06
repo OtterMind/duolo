@@ -51,10 +51,17 @@ pub struct BackgroundSettingsView {
 pub struct QuitOptionsView {
     /// `true`: run in the background; `false`: stop everything and quit; `null`: ask.
     pub remembered: Option<bool>,
+    pub live: usize,
     /// Paired phones: they lose this computer when Duolo quits.
     pub phones: usize,
     /// Automations that are on: they only run while Duolo runs.
     pub automations: usize,
+}
+
+impl QuitOptionsView {
+    pub fn needs_dialog(&self) -> bool {
+        self.remembered.is_none() && (self.live > 0 || self.phones > 0 || self.automations > 0)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -1520,4 +1527,12 @@ mod tests {
         assert_eq!((view.sound_volume, view.sound_muted), (Settings::DEFAULT_SOUND_VOLUME, false));
         assert!(view.sounds.is_empty());
     }
+}
+
+/// A decision that can only be presented by a visible desktop window.
+#[derive(Debug, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum DesktopPrompt {
+    Login,
+    Plugin { plugin: Box<PluginInfoView>, node: Option<duolo_plugin_host::NodeInfo> },
 }

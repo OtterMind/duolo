@@ -9,6 +9,9 @@ use crate::saved::{DoneCommand, RunningCommand, Saved};
 
 /// 电脑上的数据和能做的事，由桌面应用提供。
 pub trait Host: Send + Sync + 'static {
+    /// A new phone completed pairing and its credentials were saved.
+    fn phone_paired(&self) {}
+
     /// 列表页的全部内容（`rev` 由连接自己填）。
     fn overview(&self) -> Overview;
     /// 任务第 `after` 条之后的事件。

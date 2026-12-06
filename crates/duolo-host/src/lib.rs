@@ -1,4 +1,5 @@
 //! The agent host shared by the desktop and a future standalone process.
+pub mod confirmations;
 pub mod phone;
 pub mod phone_theme;
 pub mod plugins;
@@ -38,6 +39,7 @@ pub struct Runtime {
     pub link: OnceLock<(duolo_link::Link, Arc<phone::AppHost>)>,
     pub plugins: OnceLock<duolo_plugin_host::Host>,
     pub usage: duolo_engine::usage::UsageCache,
+    pub confirmations: confirmations::Confirmations,
     pending: Mutex<Vec<reminders::Notice>>,
 }
 
@@ -58,18 +60,19 @@ impl Runtime {
             link: OnceLock::new(),
             plugins: OnceLock::new(),
             usage: Default::default(),
+            confirmations: Default::default(),
             pending: Default::default(),
         }
     }
     /// 连上服务器，等手机来配对、收发（见 `duolo_link`）。没配置服务器时什么也不做。
-    pub fn start_link(&self, name: String, platform: &str) {
+    pub fn start_link(&self, name: String, platform: &str, paired: impl Fn() + Send + Sync + 'static) {
         let state = self;
         let (paths, server) = {
             let engine = state.engine();
             (engine.paths().clone(), engine.config().server.clone())
         };
         let settings = duolo_core::Settings::load(&paths.settings_file()).unwrap_or_default();
-        let host = Arc::new(phone::AppHost::new(self.shared.clone(), &settings));
+        let host = Arc::new(phone::AppHost::new(self.shared.clone(), &settings, paired));
         let options = duolo_link::Options { paths, server, name, platform: platform.into() };
         let link = duolo_link::Link::start(options, host.clone());
         let _ = state.link.set((link, host));

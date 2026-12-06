@@ -64,7 +64,7 @@ fn checked_out_at(dir: &Path, branch: &str) -> Result<Option<PathBuf>> {
     Ok(list.split("\n\n").find_map(|record| {
         let mut lines = record.lines();
         let path = lines.next()?.strip_prefix("worktree ")?;
-        lines.any(|l| l == wanted).then(|| PathBuf::from(path))
+        lines.any(|l| l == wanted).then(|| duolo_core::paths::native(PathBuf::from(path)))
     }))
 }
 

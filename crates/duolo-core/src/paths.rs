@@ -129,3 +129,38 @@ impl Paths {
             .with_context(|| format!("cannot create data directory {}", self.root.display()))
     }
 }
+
+/// A path as this system writes it. Git for Windows hands out `D:/work/shop`; Windows users read `D:\work\shop`,
+/// and the paths Duolo builds itself have `\`. Elsewhere the path is returned as it is.
+pub fn native(path: PathBuf) -> PathBuf {
+    if cfg!(windows) {
+        if let Some(text) = path.to_str().and_then(backslashed) {
+            return PathBuf::from(text);
+        }
+    }
+    path
+}
+
+/// `/` as `\`, or None when there is nothing to change. In a `\\?\` path `/` is part of a name, not a separator.
+fn backslashed(path: &str) -> Option<String> {
+    (path.contains('/') && !path.starts_with(r"\\?\")).then(|| path.replace('/', "\\"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn windows_paths_from_git_get_backslashes() {
+        assert_eq!(backslashed("D:/work/shop").as_deref(), Some(r"D:\work\shop"));
+        assert_eq!(backslashed("//wsl.localhost/Ubuntu/home/me").as_deref(), Some(r"\\wsl.localhost\Ubuntu\home\me"));
+        assert_eq!(backslashed(r"D:\work\shop"), None);
+        assert_eq!(backslashed(r"\\?\D:\odd/name"), None);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn other_systems_keep_their_paths() {
+        assert_eq!(native(PathBuf::from("/home/me/shop")), PathBuf::from("/home/me/shop"));
+    }
+}

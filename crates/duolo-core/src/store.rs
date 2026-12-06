@@ -157,7 +157,7 @@ impl Store {
 
     fn read(&self, path: &Path) -> Result<Read> {
         match std::fs::read(path) {
-            Ok(bytes) => Ok(parse(&bytes).map_or(Read::Damaged, |state| Read::Ok(Box::new(state)))),
+            Ok(bytes) => Ok(parse(&bytes).map_or(Read::Damaged, |state| Read::Ok(Box::new(native_paths(state))))),
             Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(Read::Missing),
             Err(err) => Err(err).with_context(|| format!("cannot read {}", path.display())),
         }
@@ -185,6 +185,20 @@ impl Store {
         replace(&self.path, &to).with_context(|| format!("cannot move {} aside", self.path.display()))?;
         Ok(to)
     }
+}
+
+/// Projects and tasks saved with the `D:/work/shop` git gave older versions read as `D:\work\shop` on Windows;
+/// the file follows at the next save.
+fn native_paths(mut state: State) -> State {
+    use crate::paths::native;
+    for project in &mut state.projects {
+        project.root = native(std::mem::take(&mut project.root));
+    }
+    for task in &mut state.tasks {
+        task.repo = task.repo.take().map(native);
+        task.worktree = native(std::mem::take(&mut task.worktree));
+    }
+    state
 }
 
 /// 字段都有默认值，`{}`、`[]` 也能解析成空的状态，但我们写的文件一定有 `next_task_id`：没有就是坏了。

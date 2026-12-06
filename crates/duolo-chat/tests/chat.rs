@@ -253,6 +253,24 @@ fn kilo_turn_and_loaded_session() {
     assert!(matches!(&updates[0], Update::History(history) if !history.is_empty()), "{updates:?}");
 }
 
+/// goose 1.62.0 in its default auto mode: a turn with tools, then the session loaded again with its history.
+#[test]
+fn goose_turn_and_loaded_session() {
+    let id = "20261206_8";
+    let mut c = chat("goose-1.62.0.txt", Spec { prompt: Some("Create a file".into()), ..Spec::default() });
+    let updates = until(&mut c, "the turn", |c, u| {
+        c.status() == Status::Idle && u.iter().any(|u| matches!(u, Update::Entry(Entry::Agent(_))))
+    });
+    assert_eq!(updates[0], Update::Session(id.into()));
+    assert!(updates.iter().any(|u| matches!(u, Update::Entry(Entry::Tool { .. }))), "{updates:#?}");
+    c.stop();
+
+    let mut c =
+        chat("goose-1.62.0.txt", Spec { session: Some(id.into()), prompt: Some("unused".into()), ..Spec::default() });
+    let updates = until(&mut c, "the history", |c, u| c.status() == Status::Idle && u.len() >= 2);
+    assert!(matches!(&updates[0], Update::History(history) if !history.is_empty()), "{updates:?}");
+}
+
 /// DeepSeek Harness 0.2.2: a turn with tools, then the same session picked up again with `session/resume`
 /// (no history replay, no first prompt).
 #[test]
@@ -403,6 +421,12 @@ fn real_qwen() {
 #[ignore = "needs kilo with a model configured"]
 fn real_kilo() {
     real_agent("kilo");
+}
+
+#[test]
+#[ignore = "needs goose with a model configured"]
+fn real_goose() {
+    real_agent("goose");
 }
 
 /// 都不问：真的 Agent 建文件、运行命令，一次也不问。

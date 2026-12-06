@@ -1,0 +1,58 @@
+# goose (Block's `goose` CLI), in its line-mode chat (`goose session`).
+# Fields are described in docs/agents.md; how it keeps working across upgrades in docs/agent-compat.md.
+# Checked against 1.62.0 (`goose session --help`, real sessions and the ACP handshake, with a DeepSeek key through
+# its OpenAI-compatible provider).
+#
+# No background review or quick jobs: `goose run` has no read-only mode short of turning every tool off.
+schema = 1
+id = "goose"
+name = "goose"
+command = "goose"
+icon_color = "#ff6f3c"
+
+[install]
+default = "curl -fsSL https://github.com/block/goose/releases/download/stable/download_cli.sh | bash"
+bin_dirs = ["~/.local/bin"]
+update_args = ["update"]
+
+[account]
+login_args = ["configure"]
+
+[start]
+args = ["session"]
+# It takes no first message on the command line; Duolo pastes it once goose says it is idle (loading its
+# extensions takes about 20 seconds).
+prompt = "paste"
+# Duolo names each new session; --resume with --name picks it up again. Its "most recent session" is not kept per
+# folder, so there is no resume_args.
+session_id_args = ["--name", "{session}"]
+resume_session_args = ["--resume", "--name", "{session}"]
+instructions_args = ["--system", "{instructions}"]
+# Chat only: no tools, so nothing changes (and nothing is read either).
+review_env = { GOOSE_MODE = "chat" }
+
+# Its modes come from the environment: approve asks before every tool call, smart_approve asks before risky ones,
+# auto (its default) never asks.
+[permissions.env]
+ask = { GOOSE_MODE = "approve" }
+auto = { GOOSE_MODE = "smart_approve" }
+full = { GOOSE_MODE = "auto" }
+
+[screen]
+# It reports its own status (OSC 7501: idle, working, blocked, done; seen in 1.62.0), so the words are a fallback.
+# Approvals have no numbers ("● Allow", "○ Always Allow", "○ Deny") and Enter allows, so Duolo must see them and not
+# send. Its first launch asks whether to share usage data; that is the user's call.
+approval = ["would like to call the above tool", "share anonymous usage data"]
+busy = []
+choosing = ["would like to call the above tool", "share anonymous usage data"]
+
+[keys]
+interrupt = "\u0003"
+# ctrl+j
+newline = "\n"
+
+# Chat mode: `goose acp`. Sessions are shared by id; one the terminal named is not found by that name there,
+# so switching then starts a new session.
+[chat]
+protocol = "acp"
+args = ["acp"]

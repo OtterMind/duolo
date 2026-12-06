@@ -119,7 +119,12 @@ for ($round = 1; $round -le $Repeat; $round++) {
 # shows the distro's project as `wsl:<distro>/…`, and a command for it runs there (crates/duolo-cli/src/hosts.rs).
 Section 'The command line through WSL'
 $cli = 'failed'
+# When wsl.exe itself stopped answering in a round (the scenarios say so), or the last round passed nothing, WSL on
+# this runner is stuck: the plain wsl.exe calls below would wait for the job's whole hour, as they once did.
+$hung = Select-String -Path (Join-Path $Logs "wsl$WslVersion-round*.log") -Pattern 'wsl.exe itself hangs' -Quiet
+$nothingPassed = if ($rows) { $rows[-1] -match '^\| \d+ \| 0 /' } else { $false }
 try {
+    if ($hung -or $nothingPassed) { throw 'skipped: WSL on this runner stopped answering during the rounds' }
     cargo build --locked -p duolo-cli
     if ($LASTEXITCODE -ne 0) { throw 'duolo did not build' }
     $duolo = (Resolve-Path 'target/debug/duolo.exe').Path

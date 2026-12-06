@@ -1,8 +1,7 @@
 # Qwen Code (`qwen`). Fields are described in docs/agents.md; how it keeps working across upgrades in
 # docs/agent-compat.md. Checked against 0.29.5 (`qwen --help`, real launches and an ACP turn, using a DeepSeek key
 # through its OpenAI-compatible provider); Orca's integration was the reference.
-#
-# No background review or quick jobs yet: its plan mode is read-only, but MCP servers and extensions still load.
+
 schema = 1
 id = "qwen"
 name = "Qwen Code"
@@ -32,6 +31,26 @@ edits = ["--approval-mode", "auto-edit"]
 auto = ["--approval-mode", "auto"]
 full = ["--approval-mode", "yolo"]
 flags = ["--yolo", "-y"]
+
+# Background review: plan mode (no edits, no state-changing commands) with only the tools that look at files, no
+# extensions, no MCP servers, nothing saved as a session. Checked on 0.29.5 with a DeepSeek key: it reads the change
+# and has no tool to write a file or run a command. `--safe-mode` would also skip QWEN.md, but it ignores --core-tools.
+# The prompt is one `--prompt=` argument (a positional prompt after `--` is not read); through a Windows .cmd it
+# goes to standard input, which it reads when there is no prompt.
+[review]
+args = [
+  "--approval-mode", "plan", "--core-tools", "read_file,grep_search,glob,list_directory", "-e", "none",
+  "--allowed-mcp-server-names", "none", "--chat-recording", "false", "-o", "text",
+]
+prompt_flag = "--prompt="
+
+# Branch names and the like: no tools at all (todo_write only keeps the list non-empty); about 3 seconds.
+[quick]
+args = [
+  "--approval-mode", "plan", "--core-tools", "todo_write", "-e", "none",
+  "--allowed-mcp-server-names", "none", "--chat-recording", "false", "-o", "text",
+]
+prompt_flag = "--prompt="
 
 [screen]
 # It reports its own status (OSC 7501: working, blocked, done; seen in 0.29.5), so the words are a fallback.

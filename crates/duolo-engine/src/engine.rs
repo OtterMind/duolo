@@ -1456,7 +1456,7 @@ impl Engine {
         summary
     }
 
-    /// Processes an explicit quit would stop, including idle interactive sessions and separate reviewers.
+    /// Sessions and reviews an explicit quit would interrupt, including reviews preparing their snapshot.
     pub fn live_agent_count(&mut self) -> usize {
         self.sessions.values_mut().map(|s| usize::from(s.poll_exit().is_none())).sum::<usize>()
             + self.chats.values_mut().map(|c| usize::from(c.poll_exit().is_none())).sum::<usize>()
@@ -2074,22 +2074,34 @@ pub(crate) mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn quit_counts_only_the_running_reviewer_without_collecting_its_result() {
+    fn quit_counts_a_review_from_preparation_until_the_reviewer_exits() {
         let (dir, mut engine, project) = engine_with_repo();
         let id = engine.create_task(&project, "Review changes").unwrap();
+        let worktree = &engine.state().task(id).unwrap().worktree;
+        // Hold git add inside snapshot preparation so the child cannot start before the first assertion.
+        let hold_prepare = worktree.join(".hold-prepare");
+        std::fs::create_dir(&hold_prepare).unwrap();
+        git(worktree, &["config", "filter.review-gate.clean", "while test -d .hold-prepare; do sleep 0.05; done; cat"]);
+        std::fs::write(worktree.join(".gitattributes"), "review-input filter=review-gate\n").unwrap();
+        std::fs::write(worktree.join("review-input"), "changed\n").unwrap();
         drop(engine);
         let home = dir.path().join("home");
         let release = dir.path().join("finish-review");
-        let script = r#"while [ ! -f "$0" ]; do sleep 0.05; done; echo 'No issues found'"#;
+        let started = release.with_extension("started");
+        let script = r#"touch "$0.started"; while [ ! -f "$0" ]; do sleep 0.05; done; echo 'No issues found'"#;
         let command = serde_json::to_string(&["sh", "-c", script, release.to_str().unwrap()]).unwrap();
         std::fs::write(home.join("config.toml"), format!("review_command = {command}")).unwrap();
         let mut engine = Engine::open(Paths::at(&home)).unwrap();
         engine.start_review(id).unwrap();
+        assert_eq!(engine.live_agent_count(), 1, "preparing the review must protect it from quit");
+        assert!(!started.exists());
+        std::fs::remove_dir(hold_prepare).unwrap();
         let deadline = Instant::now() + Duration::from_secs(10);
-        while engine.live_agent_count() == 0 {
+        while !started.exists() {
             assert!(Instant::now() < deadline, "reviewer did not start");
             thread::sleep(Duration::from_millis(10));
         }
+        assert_eq!(engine.live_agent_count(), 1, "reviewer process is running");
         std::fs::write(release, "").unwrap();
         while engine.live_agent_count() != 0 {
             assert!(Instant::now() < deadline, "exited reviewer still counted");

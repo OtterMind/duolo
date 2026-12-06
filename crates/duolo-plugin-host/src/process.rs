@@ -10,8 +10,8 @@ use std::path::PathBuf;
 use std::process::{Child, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc;
-use std::sync::{Arc, Mutex};
-use std::thread;
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::thread::{self, ThreadId};
 use std::time::{Duration, Instant};
 
 use duolo_core::proctree::ProcessTree;
@@ -73,6 +73,10 @@ enum Body {
     /// started; its jobs run on threads of their own and don't count.
     Native {
         working: Arc<Mutex<Option<Instant>>>,
+        /// Its thread, and whether that thread has finished (after telling the handler it exited), so stopping
+        /// can wait for what goes with it, like its badge.
+        thread: OnceLock<ThreadId>,
+        ended: Arc<(Mutex<bool>, Condvar)>,
     },
 }
 
@@ -139,9 +143,10 @@ impl Process {
         use duolo_plugin_api::native::{dispatch, reply, Dispatched};
         let (tx, rx) = mpsc::channel::<Outgoing>();
         let working = Arc::new(Mutex::new(None));
+        let ended = Arc::new((Mutex::new(false), Condvar::new()));
         let process = Arc::new(Self {
             conn: Arc::new(Connection::new(tx, None)),
-            body: Body::Native { working: working.clone() },
+            body: Body::Native { working: working.clone(), thread: OnceLock::new(), ended: ended.clone() },
             stopping: Arc::new(AtomicBool::new(false)),
             gone: Arc::new(AtomicBool::new(false)),
             last_active: Arc::new(Mutex::new(Instant::now())),
@@ -151,7 +156,7 @@ impl Process {
         let (stopping, gone) = (process.stopping.clone(), process.gone.clone());
         let make = make.clone();
         let name = plugin.to_string();
-        thread::Builder::new().name(format!("plugin {plugin}")).spawn(move || {
+        let spawned = thread::Builder::new().name(format!("plugin {plugin}")).spawn(move || {
             let mut instance = None;
             let jobs = Arc::new(AtomicUsize::new(0));
             for line in rx {
@@ -196,7 +201,12 @@ impl Process {
             gone.store(true, Ordering::SeqCst);
             route.conn.close();
             route.handler.exited(stopping.load(Ordering::SeqCst));
+            *lock(&ended.0) = true;
+            ended.1.notify_all();
         })?;
+        if let Body::Native { thread, .. } = &process.body {
+            let _ = thread.set(spawned.thread().id());
+        }
         Ok(process)
     }
 
@@ -260,7 +270,7 @@ impl Process {
         match &self.body {
             // A native call counts down its backlog only after dispatch returns. Include the time between
             // enqueue and dispatch, while progress on an earlier call resets the backlog clock.
-            Body::Native { working } => {
+            Body::Native { working, .. } => {
                 lock(working).is_some_and(|since| since.elapsed() >= time || self.stuck_for() >= time)
             }
             Body::Own { .. } | Body::Shared { .. } => true,
@@ -304,8 +314,15 @@ impl Process {
                 runner.stop_if_empty();
                 return;
             }
-            // Closing the connection ends its thread once the current call returns.
-            Body::Native { .. } => return,
+            // Closing the connection ends its thread once the current call returns. Waited for (unless the
+            // plugin stops itself), so it is gone when this returns; a call that hangs is abandoned after GRACE.
+            Body::Native { thread, ended, .. } => {
+                if thread.get() != Some(&thread::current().id()) {
+                    let done = lock(&ended.0);
+                    let _ = ended.1.wait_timeout_while(done, GRACE, |done| !*done);
+                }
+                return;
+            }
         };
         let Some(mut child) = lock(child).take() else { return };
         let members = tree.members();

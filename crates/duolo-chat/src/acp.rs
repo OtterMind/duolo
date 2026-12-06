@@ -65,8 +65,10 @@ impl Driver for Acp {
                 link.set_session(id);
                 return Ok(());
             }
-        } else if let Some(id) = earlier.as_deref().filter(|_| resumes) {
-            // Picks the session up without replaying it (DeepSeek Harness, Hermes and others offer only this).
+        }
+        // Picks the session up without replaying it: the only way some agents offer (DeepSeek Harness), and the
+        // next try when replaying it failed.
+        if let Some(id) = earlier.as_deref().filter(|_| resumes) {
             let resume = json!({"sessionId": id, "cwd": cwd, "mcpServers": []});
             if wait(&link.rpc.request("session/resume", resume), Some(SETUP_TIMEOUT)).is_ok() {
                 link.set_session(id);

@@ -388,6 +388,18 @@ fn dsh_turn_and_resumed_session() {
     assert_eq!(updates, [Update::Session(id.into())]);
 }
 
+/// History that cannot be replayed (`session/load` fails) does not lose the session: it is resumed without it,
+/// and the first prompt is not sent again.
+#[test]
+fn a_session_that_cannot_be_loaded_is_resumed() {
+    let mut c = chat(
+        "load-fails-resume-works.txt",
+        Spec { session: Some("s-1".into()), prompt: Some("unused".into()), ..Spec::default() },
+    );
+    let updates = until(&mut c, "the session", |c, u| c.status() == Status::Idle && !u.is_empty());
+    assert_eq!(updates, [Update::Session("s-1".into())]);
+}
+
 #[test]
 fn failed_start_reports_why() {
     assert!(Chat::spawn(Spec { program: "duolo-no-such-agent".into(), ..Spec::default() }).is_err());

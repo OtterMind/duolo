@@ -102,11 +102,25 @@ fn handoff(app: &mut App, key: KeyEvent) {
     match key.code {
         KeyCode::Esc => app.close_handoff(),
         KeyCode::Enter => app.submit_handoff(),
-        KeyCode::Left | KeyCode::Right => form.agent = step(form.agent, form.agents.len(), key.code == KeyCode::Left),
+        KeyCode::Left | KeyCode::Right => {
+            let back = key.code == KeyCode::Left;
+            // Reviewing: only the agents that can review read-only in the terminal.
+            for _ in 0..form.agents.len() {
+                form.agent = step(form.agent, form.agents.len(), back);
+                if form.kind != HandoffKind::Review || form.agents[form.agent].2 {
+                    break;
+                }
+            }
+        }
         KeyCode::Up | KeyCode::Down => {
             let all = HandoffKind::ALL;
             let at = all.iter().position(|k| *k == form.kind).unwrap_or(0);
             form.kind = all[step(at, all.len(), key.code == KeyCode::Up)];
+            if form.kind == HandoffKind::Review && !form.agents[form.agent].2 {
+                if let Some(first) = form.agents.iter().position(|a| a.2) {
+                    form.agent = first;
+                }
+            }
         }
         _ if form.kind != HandoffKind::Review => edit_line(&mut form.request, &key),
         _ => {}

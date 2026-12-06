@@ -1042,21 +1042,38 @@ impl Engine {
 
     /// 给任务加上审阅 Agent 并启动；已有审阅者时直接启动它。
     pub fn start_reviewer(&mut self, task: TaskId) -> Result<AgentKey> {
+        let kind = self.reviewer_of(task)?;
+        self.start_reviewer_with(task, kind)
+    }
+
+    /// Starts `kind` in the terminal to review the task, read-only (its `review_args` / `review_env`); an agent
+    /// that has no read-only way to start is refused. It becomes the task's reviewer only when it can also
+    /// review in the background, which the task's reviewer is used for as well.
+    pub fn start_reviewer_with(&mut self, task: TaskId, kind: AgentKind) -> Result<AgentKey> {
         self.needs_git(task)?;
-        let reviewer_kind = self.reviewer_of(task)?;
-        self.available_agent(&reviewer_kind)?;
+        if !self.available_agent(&kind)?.reviews_in_terminal() {
+            return Err(UserError::ReviewNotConfigured.into());
+        }
+        if self.reviews_in_background(&kind) {
+            self.set_reviewer(task, kind.clone())?;
+        }
         let agent_id = self.update(|state| {
             let t = state.task_mut(task).ok_or(UserError::TaskNotFound)?;
-            if let Some(existing) = t.agent_with_role(AgentRole::Reviewer) {
+            if let Some(existing) = t.agents.iter().find(|a| a.role == AgentRole::Reviewer && a.kind == kind) {
                 return Ok(existing.id);
             }
             let id = t.next_agent_id();
-            t.agents.push(AgentSpec::new(id, reviewer_kind, AgentRole::Reviewer));
+            t.agents.push(AgentSpec::new(id, kind.clone(), AgentRole::Reviewer));
             Ok(id)
         })?;
         let key = AgentKey { task, agent: agent_id };
         self.start_agent(key)?;
         Ok(key)
+    }
+
+    /// `kind` can review in the background: its own review command, or the custom one from config.toml.
+    pub fn reviews_in_background(&self, kind: &AgentKind) -> bool {
+        !self.config.review_command.is_empty() || self.agents.get(kind).is_ok_and(|p| p.review().is_some())
     }
 
     // ---- 后台审阅 ----

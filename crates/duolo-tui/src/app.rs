@@ -57,8 +57,8 @@ impl HandoffKind {
 #[derive(Debug)]
 pub struct HandoffForm {
     pub task: TaskId,
-    /// 装了的 Agent 和它们的名字。
-    pub agents: Vec<(AgentKind, String)>,
+    /// 装了的 Agent 和它们的名字，以及能不能在终端里只读审阅。
+    pub agents: Vec<(AgentKind, String, bool)>,
     pub agent: usize,
     pub kind: HandoffKind,
     pub request: LineInput,
@@ -431,20 +431,20 @@ impl App {
             self.info(t("tui.selectTaskFirst"));
             return;
         };
-        let agents: Vec<(AgentKind, String)> = self
+        let agents: Vec<(AgentKind, String, bool)> = self
             .engine
             .available_agents()
             .iter()
             .filter(|p| p.is_installed())
-            .map(|p| (p.kind(), p.name().to_string()))
+            .map(|p| (p.kind(), p.name().to_string(), p.reviews_in_terminal()))
             .collect();
         let writer =
             self.engine.state().task(task).and_then(|t| t.agent_with_role(AgentRole::Writer)).map(|a| a.kind.clone());
         let reviewer = self.engine.reviewer_of(task).ok();
         let agent = agents
             .iter()
-            .position(|(k, _)| Some(k) == reviewer.as_ref() && Some(k) != writer.as_ref())
-            .or_else(|| agents.iter().position(|(k, _)| Some(k) != writer.as_ref()))
+            .position(|(k, _, _)| Some(k) == reviewer.as_ref() && Some(k) != writer.as_ref())
+            .or_else(|| agents.iter().position(|(k, _, _)| Some(k) != writer.as_ref()))
             .unwrap_or(0);
         if agents.is_empty() {
             self.error(t("tui.noAgents"));
@@ -464,14 +464,17 @@ impl App {
     pub fn submit_handoff(&mut self) {
         let Some(form) = self.handoff.take() else { return };
         self.mode = Mode::Normal;
-        let (kind, _) = form.agents[form.agent].clone();
+        let (kind, _, _) = form.agents[form.agent].clone();
         let request = form.request.text().trim().to_string();
         let result = match form.kind {
             HandoffKind::Fork => self.engine.fork_task(form.task, kind, &request).map(|id| self.open_task(id)),
             HandoffKind::Relay => {
                 self.engine.switch_writer_with(form.task, kind, &request).map(|_| self.open_task(form.task))
             }
-            HandoffKind::Review => self.engine.set_reviewer(form.task, kind).map(|()| self.start_reviewer()),
+            HandoffKind::Review => self.engine.start_reviewer_with(form.task, kind).map(|key| {
+                self.activate(Item::Agent(key));
+                self.info(t("tui.reviewStarted"));
+            }),
         };
         if let Err(err) = result {
             self.error(duolo_core::error::describe(&err));

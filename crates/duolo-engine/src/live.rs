@@ -1442,6 +1442,33 @@ mod tests {
         assert!(submit.still_typed(&rows("", "> [Pasted text #1 +3 lines]")));
     }
 
+    /// Reviewing in the terminal needs a read-only way to start, not a background review command; an agent with
+    /// only the former reviews without becoming the task's reviewer (used for background reviews too).
+    #[test]
+    fn terminal_reviewers_need_a_read_only_start() {
+        let (dir, engine, project) = engine("cat");
+        drop(engine);
+        for (id, start) in [("toy", "review_env = { MODE = \"read-only\" }\n"), ("loose", "")] {
+            let plugin = dir.path().join("home/agents").join(id);
+            std::fs::create_dir_all(&plugin).unwrap();
+            let manifest = format!(
+                "schema = 1\nid = \"{id}\"\nname = \"{id}\"\ncommand = \"sh\"\n\
+                 [start]\nargs = [\"-c\", \"echo MODE=$MODE; cat\", \"x\"]\n{start}\
+                 [screen]\napproval = []\nbusy = []\nchoosing = []\n"
+            );
+            std::fs::write(plugin.join("agent.toml"), manifest).unwrap();
+        }
+        let mut engine = Engine::open(Paths::at(dir.path().join("home"))).unwrap();
+        let task = engine.create_task(&project, "Export orders").unwrap();
+        let before = engine.reviewer_of(task).unwrap();
+        let err = engine.start_reviewer_with(task, duolo_core::AgentKind("loose".into())).unwrap_err();
+        assert_eq!(err.downcast_ref::<UserError>(), Some(&UserError::ReviewNotConfigured));
+        let key = engine.start_reviewer_with(task, duolo_core::AgentKind("toy".into())).unwrap();
+        wait_screen(&mut engine, key, "MODE=read-only");
+        assert_eq!(engine.reviewer_of(task).unwrap(), before, "no background reviews from it");
+        engine.shutdown();
+    }
+
     /// An agent that takes an Enter arriving with the paste as a new line (CodeBuddy Code): with `submit_delay_ms`
     /// Duolo presses it a moment later, and a message sent meanwhile waits instead of joining the first one.
     #[test]

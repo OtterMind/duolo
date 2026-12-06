@@ -418,6 +418,12 @@ impl Plugin {
         }
     }
 
+    /// It can review in the terminal without changing anything: it declares how it is started read-only
+    /// (`review_args` or `review_env`).
+    pub fn reviews_in_terminal(&self) -> bool {
+        !self.manifest.start.review_args.is_empty() || !self.manifest.start.review_env.is_empty()
+    }
+
     /// Arguments always passed in the terminal (`[start].always_args`).
     pub fn always_args(&self) -> &[String] {
         &self.manifest.start.always_args

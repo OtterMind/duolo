@@ -25,6 +25,7 @@ serde.workspace = true
 serde_json.workspace = true
 duolo-cli.workspace = true
 duolo-core.workspace = true
+duolo-host.workspace = true
 duolo-engine.workspace = true
 duolo-git.workspace = true
 duolo-link.workspace = true
@@ -73,7 +74,6 @@ windows-sys = { workspace = true, features = ["Win32_System_Console", "Win32_Sys
 tauri-plugin-global-shortcut = "=2.4.1"
 
 [dev-dependencies]
-duolo-chat.workspace = true
 tempfile.workspace = true
 
 [dependencies.keyring]

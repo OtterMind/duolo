@@ -13,7 +13,8 @@
 | `duolo-pty` | 在 PTY 里运行 Agent CLI，VT 解析维护屏幕，按输出节奏和屏幕内容识别状态（规则由插件给） | portable-pty、vt100 |
 | `duolo-voice` | 语音：录麦克风发给 Duolo 服务器识别（要的话顺便整理）、生成热词和对话提示 | core |
 | `duolo-engine` | 调度：任务生命周期、worktree、Agent 启动与恢复、会话管理 | core、agent、chat、git、pty、automations（定时任务的时间表计算） |
-| `duolo-app` | 桌面应用后端（Tauri）：把 Engine 的能力作为命令提供给界面，推送状态快照和 Agent 输出 | engine、voice、tauri |
+| `duolo-host` | 持有引擎、手机连接、插件宿主和工具网关，生成快照并运行方案、定时任务、巡检和额度循环 | engine、link、plugin-host |
+| `duolo-app` | 桌面应用后端（Tauri）：装配宿主，提供界面命令、窗口、菜单和系统通知 | host、engine、voice、tauri |
 | `app/` | 桌面应用界面（React + xterm.js）：侧边栏、首页、任务页、语音 | 只通过 Tauri 命令访问后端 |
 | `duolo-tui` | 终端界面（`duolo tui`，适合 SSH）：自己做 VT 合成 | engine、voice、ratatui |
 | `duolo-cli` | `duolo` 命令行入口，默认打开桌面应用 | 以上全部 |

@@ -22,6 +22,7 @@ duolo-git = { path = "crates/duolo-git" }
 duolo-pty = { path = "crates/duolo-pty" }
 duolo-voice = { path = "crates/duolo-voice" }
 duolo-link = { path = "crates/duolo-link" }
+duolo-host = { path = "crates/duolo-host" }
 duolo-engine = { path = "crates/duolo-engine" }
 duolo-tui = { path = "crates/duolo-tui" }
 duolo-cli = { path = "crates/duolo-cli" }

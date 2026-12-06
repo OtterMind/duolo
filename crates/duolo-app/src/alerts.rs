@@ -9,9 +9,10 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 use duolo_core::wire::TaskState;
-use duolo_core::{Settings, TaskId};
+use duolo_core::Settings;
+use duolo_host::reminders::{bot_waiting, tasks, Notice};
 use duolo_plugin_api::manifest::SoundEvent;
-use duolo_plugin_api::protocol::{NoticeKind, TaskStateEntry, TaskStates, TaskStatesKind};
+use duolo_plugin_api::protocol::NoticeKind;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -34,18 +35,8 @@ impl NotifyPrefs {
     }
 }
 
-/// A reminder a plugin asked for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Notice {
-    pub task: u64,
-    pub state: TaskState,
-    pub kind: NoticeKind,
-}
-
 #[derive(Debug)]
 pub struct Alerts {
-    /// Reminders plugins asked for since the last snapshot.
-    pending: Mutex<Vec<Notice>>,
     /// The number each plugin puts on the icon; the icon shows the largest.
     badges: Mutex<BTreeMap<String, u32>>,
     prefs: Mutex<NotifyPrefs>,
@@ -60,7 +51,6 @@ pub struct Alerts {
 impl Alerts {
     pub fn new(prefs: NotifyPrefs) -> Self {
         Self {
-            pending: Mutex::new(Vec::new()),
             badges: Mutex::new(BTreeMap::new()),
             prefs: Mutex::new(prefs),
             viewing: Mutex::new(Vec::new()),
@@ -83,16 +73,6 @@ impl Alerts {
 
     pub fn set_focused(&self, focused: bool) {
         self.focused.store(focused, Ordering::Relaxed);
-    }
-
-    /// A plugin asked for a reminder (`notify/task`); it goes out with the next snapshot.
-    pub fn push(&self, notice: Notice) {
-        self.pending.lock().unwrap_or_else(|p| p.into_inner()).push(notice);
-    }
-
-    /// The reminders asked for since the last call (both channels use them, see [`Alerts::show`]).
-    pub fn take(&self) -> Vec<Notice> {
-        std::mem::take(&mut *self.pending.lock().unwrap_or_else(|p| p.into_inner()))
     }
 
     /// A plugin's number on the icon (`badge/set`); `None` when the plugin stopped.
@@ -142,19 +122,6 @@ impl Alerts {
     }
 }
 
-/// Every task's state, as the task list shows it, for plugins (`task_states`). Duolo Bot counts as waiting for you while
-/// a plan waits for approval or it asks you to pick (see [`bot_waiting`]), so the usual reminders cover it.
-pub fn task_states(snapshot: &Snapshot, at: u64) -> TaskStates {
-    let waiting = bot_waiting(snapshot).is_some();
-    let tasks = tasks(snapshot)
-        .map(|t| {
-            let state = if waiting && Some(t.id) == snapshot.bot { TaskState::NeedsYou } else { t.state };
-            TaskStateEntry { task: TaskId(t.id), state, automation: t.automation.is_some() }
-        })
-        .collect();
-    TaskStates { kind: TaskStatesKind::TaskStates, at, tasks }
-}
-
 /// What the UI hears on `alert-sound`.
 #[derive(Debug, Clone, Serialize)]
 struct AlertSound {
@@ -192,27 +159,6 @@ fn sound_events(notices: &[Notice]) -> Vec<SoundEvent> {
         }
     }
     events
-}
-
-/// What Duolo Bot waits on you for, as a notification says it: the oldest plan to approve, or its question. Tasks it
-/// dispatched that wait for you remind on their own.
-pub fn bot_waiting(snapshot: &Snapshot) -> Option<String> {
-    snapshot.bot?;
-    if let Some(plan) = snapshot
-        .plans
-        .iter()
-        .filter(|p| p.status == duolo_core::PlanStatus::Proposed && !p.direct)
-        .min_by_key(|p| p.created_at)
-    {
-        return Some(duolo_core::tf("notify.botPlan", &[("title", &plan.title)]));
-    }
-    let ask = snapshot.bot_ask.as_ref()?;
-    let question = if ask.question.is_empty() { ask.options.join(" / ") } else { ask.question.clone() };
-    Some(duolo_core::tf("notify.botAsk", &[("question", &question)]))
-}
-
-fn tasks(snapshot: &Snapshot) -> impl Iterator<Item = &TaskView> {
-    snapshot.projects.iter().flat_map(|p| &p.tasks)
 }
 
 /// 通知的正文：谁、发生了什么。

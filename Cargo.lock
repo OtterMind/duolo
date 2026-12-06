@@ -1597,11 +1597,11 @@ dependencies = [
  "core-graphics",
  "dbus",
  "duolo-builtins",
- "duolo-chat",
  "duolo-cli",
  "duolo-core",
  "duolo-engine",
  "duolo-git",
+ "duolo-host",
  "duolo-link",
  "duolo-plugin-api",
  "duolo-plugin-host",
@@ -1764,6 +1764,25 @@ dependencies = [
  "duolo-plugin-api",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "duolo-host"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "duolo-builtins",
+ "duolo-chat",
+ "duolo-cli",
+ "duolo-core",
+ "duolo-engine",
+ "duolo-git",
+ "duolo-link",
+ "duolo-plugin-api",
+ "duolo-plugin-host",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

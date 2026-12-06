@@ -15,10 +15,9 @@ use duolo_core::wire::{
 };
 use duolo_core::{AgentKind, AgentRole, Command, CommandResult, RunOutcome, RunTrigger, TaskEvent, TaskId};
 use duolo_engine::Engine;
-use tauri::{AppHandle, Manager};
 
 use crate::view::Snapshot;
-use crate::AppState;
+use crate::EngineState;
 
 /// 等批准的方案里，每项需求最多带多少字给手机（总览一条消息有大小上限）。
 const PLAN_PROMPT_CHARS: usize = 2_000;
@@ -73,7 +72,7 @@ impl BranchCache {
 
 /// 给 `duolo_link` 用的电脑端。
 pub struct AppHost {
-    app: AppHandle,
+    state: Arc<EngineState>,
     branches: BranchCache,
     /// 设置 → 手机 → 打开电脑上的网页。网页的每个请求都要看，放在内存里，不每次读设置文件、拿引擎的锁。
     localhost: AtomicBool,
@@ -86,18 +85,14 @@ impl std::fmt::Debug for AppHost {
 }
 
 impl AppHost {
-    pub fn new(app: AppHandle, settings: &duolo_core::Settings) -> Self {
+    pub fn new(state: Arc<EngineState>, settings: &duolo_core::Settings) -> Self {
         let localhost = AtomicBool::new(localhost_enabled(settings));
-        Self { app, branches: BranchCache::default(), localhost }
+        Self { state, branches: BranchCache::default(), localhost }
     }
 
     /// 设置里改了"在手机上打开本机网页"。
     pub fn set_localhost(&self, on: bool) {
         self.localhost.store(on, Ordering::Relaxed);
-    }
-
-    fn state(&self) -> tauri::State<'_, AppState> {
-        self.app.state::<AppState>()
     }
 
     /// 项目的当前分支（新任务默认从它开始）和所有分支，一分钟读一次（见 [`BranchCache`]）。
@@ -344,7 +339,7 @@ impl AppHost {
 
 /// 快照里每个任务的状态，给 `Link::watch` 判断要不要提醒手机。
 /// 要提醒手机的任务写成通知：在等的提示、审阅的结论，或者最后一句话。
-pub fn notices(engine: &mut Engine, snapshot: &Snapshot, due: &[crate::alerts::Notice]) -> Vec<Notice> {
+pub fn notices(engine: &mut Engine, snapshot: &Snapshot, due: &[crate::reminders::Notice]) -> Vec<Notice> {
     let mut out = Vec::new();
     for project in &snapshot.projects {
         for task in &project.tasks {
@@ -354,7 +349,7 @@ pub fn notices(engine: &mut Engine, snapshot: &Snapshot, due: &[crate::alerts::N
             let review = task.review.as_ref();
             // Duolo Bot reminds you of a plan to approve or its question (see `alerts::bot_waiting`).
             let bot = (snapshot.bot == Some(task.id) && state == TaskState::NeedsYou)
-                .then(|| crate::alerts::bot_waiting(snapshot))
+                .then(|| crate::reminders::bot_waiting(snapshot))
                 .flatten();
             if let Some(text) = bot {
                 out.push(Notice {
@@ -405,29 +400,29 @@ fn voice_overview(engine: &Engine) -> VoiceOverview {
 
 impl duolo_link::Host for AppHost {
     fn overview(&self) -> Overview {
-        let state = self.state();
+        let state = &self.state;
         let mut engine = state.engine();
         let snapshot = state.snapshot(&mut engine);
         self.overview(&mut engine, &snapshot)
     }
 
     fn events_since(&self, task: TaskId, after: u64) -> Vec<TaskEvent> {
-        self.state().engine().events_since(task, after).unwrap_or_default()
+        self.state.engine().events_since(task, after).unwrap_or_default()
     }
 
     fn review(&self, task: TaskId) -> Option<(u64, String)> {
-        let state = self.state();
+        let state = &self.state;
         let engine = state.engine();
         let review = engine.state().task(task)?.review.clone()?;
         Some((review.finished_at * 1000, review.output))
     }
 
     fn execute(&self, id: &str, command: Command) -> CommandResult {
-        duolo_engine::ops::execute_from(&self.state().engine, Some(id), command)
+        duolo_engine::ops::execute_from(&self.state.engine, Some(id), command)
     }
 
     fn created_by(&self, id: &str) -> Option<TaskId> {
-        duolo_engine::ops::created_by(&self.state().engine, id)
+        duolo_engine::ops::created_by(&self.state.engine, id)
     }
 
     fn localhost_enabled(&self) -> bool {

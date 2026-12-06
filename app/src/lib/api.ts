@@ -1,4 +1,4 @@
-// 后端命令的类型化封装。类型与 crates/duolo-app/src/view.rs 保持一致。
+// 后端命令的类型化封装。类型与 crates/duolo-host/src/view.rs 保持一致。
 
 import { Channel, invoke } from "@tauri-apps/api/core";
 
@@ -664,7 +664,7 @@ export interface PluginNode {
   error: string | null;
 }
 
-/** What a capability lets a plugin do (`CapabilityView` in crates/duolo-app/src/view.rs). */
+/** What a capability lets a plugin do (`CapabilityView` in crates/duolo-host/src/view.rs). */
 export interface CapabilityInfo {
   name: string;
   /** In the user's language; an unknown name as it is. */
@@ -673,7 +673,7 @@ export interface CapabilityInfo {
   highRisk: boolean;
 }
 
-/** Settings → Plugins → Discover (`CatalogView` in crates/duolo-app/src/view.rs). */
+/** Settings → Plugins → Discover (`CatalogView` in crates/duolo-host/src/view.rs). */
 export interface CatalogView {
   entries: CatalogEntry[];
   /** Catalogs that could not be fetched (their cached copy is shown). */

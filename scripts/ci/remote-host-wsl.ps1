@@ -115,6 +115,35 @@ for ($round = 1; $round -le $Repeat; $round++) {
     EndSection
 }
 
+# The command line on this computer with the distro as a host, as the dispatch bot uses it: `duolo status --json`
+# shows the distro's project as `wsl:<distro>/…`, and a command for it runs there (crates/duolo-cli/src/hosts.rs).
+Section 'The command line through WSL'
+$cli = 'failed'
+try {
+    cargo build --locked -p duolo-cli
+    if ($LASTEXITCODE -ne 0) { throw 'duolo did not build' }
+    $duolo = (Resolve-Path 'target/debug/duolo.exe').Path
+    $desktop = Join-Path $env:RUNNER_TEMP 'duolo-cli-desktop'
+    New-Item -ItemType Directory -Force $desktop | Out-Null
+    @{ hosts = @(@{ id = "wsl:$distro"; name = $distro; launch = @{ kind = 'wsl'; distro = $distro } }) } |
+        ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8 (Join-Path $desktop 'hosts.json')
+    wsl.exe -d $distro --exec /bin/sh -c 'mkdir -p "$HOME/cli-e2e" && "$(ls -d "$HOME"/.duolo/bin/*/duolo | head -1)" add "$HOME/cli-e2e"'
+    if ($LASTEXITCODE -ne 0) { throw "adding a project in $distro failed" }
+    $env:DUOLO_HOME = $desktop
+    $status = & $duolo status --json | Out-String
+    Remove-Item Env:DUOLO_HOME
+    Write-Host $status
+    $parsed = $status | ConvertFrom-Json
+    $found = $parsed.projects | Where-Object { $_.id -eq "wsl:$distro/cli-e2e" -and $_.host -eq "wsl:$distro" }
+    if (-not $found) { throw "duolo status didn't show $distro's project" }
+    $cli = 'ok'
+} catch {
+    Write-Host "::error::the command line through WSL: $_"
+    $failed = $true
+}
+EndSection
+$rows += "| CLI | duolo status through wsl.exe | $cli | |"
+
 $table = @("| round | scenarios passed | result | time |", '|---|---|---|---|') + $rows
 $table | Write-Host
 if ($env:GITHUB_STEP_SUMMARY) {

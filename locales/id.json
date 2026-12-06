@@ -1840,5 +1840,9 @@
   "addProject.wslOfferTitle": "Folder ini ada di WSL",
   "addProject.wslOfferBody": "Menjalankannya di WSL ({distro}) jauh lebih cepat dan memakai alat yang Anda pasang di {distro}.",
   "addProject.runInWsl": "Jalankan di WSL",
-  "addProject.keepOnWindows": "Tetap di Windows"
+  "addProject.keepOnWindows": "Tetap di Windows",
+  "cli.onHost": "Di {host}:",
+  "cli.hostUnreachable": "Tidak dapat menanyai {host}: {detail}",
+  "cli.hostNotReady": "{host} belum memiliki Duolo versi ini. Hubungkan di Duolo (Pengaturan → WSL) untuk memasangnya.",
+  "cli.planOnHost": "Rencana belum bisa memulai pekerjaan di host WSL ({item}). Kirim ke tugas di sana dengan `duolo send`, atau buat tugasnya di Duolo."
 }

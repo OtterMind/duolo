@@ -225,8 +225,15 @@ WSL 里要不要 Node（都要），以及是不是一开始就这么做（Orca 
 
 - **WSL 里的 `duolo` 命令**：在 WSL 主机上原样可用（`duolo review reply`、`duolo automation add` 等），因为它操作的就是 WSL 自己的 `~/.duolo`。现有的多进程协作方式（`state.json` 加锁、`adopt`）不用改。
 - **定时任务**：由所在主机的 `serve` 执行。桌面开着、主机连着就会运行；错过的按现有规则补跑。
-- **调度 bot**：bot 在桌面主机上，靠 `duolo status`、`duolo send` 等命令工作。要做到 bot 能看到、操作 WSL 里的任务，
-  Windows 上的 `duolo` 命令要能通过桌面的本机工具网关（`tools.rs`，只监听回环）查询和转发，任务写成 `wsl:Ubuntu/12` 这种格式。放在第 5 步。
+- **调度 bot**（实际做法，2026-12-06）：bot 在桌面主机上，靠 `duolo status`、`duolo send` 等命令工作。WSL 里的任务写成
+  `wsl:Ubuntu/12`：
+  - `duolo status`（含 `--json`）、`duolo ls` 在本机的后面接上 `hosts.json` 里每个 WSL 主机的结果，项目和任务改写成
+    `wsl:<发行版>/…`，JSON 里带 `host`；问不到的主机列在 `unreachable_hosts` 里，不悄悄漏掉。
+  - 带任务的命令（`send`、`answer`、`close`、`rename`、`diff`、`log`、`report --task`）遇到 `wsl:…` 时，用 `wsl.exe` 在发行版里
+    执行同一条命令（换成发行版里的编号），用的是桌面装进去的那个 `duolo`，输出原样交回。没装时提示去设置 → WSL 连接一次。
+  - 比原来设想的"通过桌面的工具网关转发"简单：不需要网关和鉴权，WSL 里的 `duolo` 本来就能操作自己的任务。
+  - 方案（`duolo plan propose`）里出现 WSL 主机的项目或任务时，明确报"方案还不能在 WSL 主机上开工"，并说怎么做。
+  - 测试：`crates/duolo-cli/tests/wsl_cli.rs` 用一个替身 `wsl.exe` 在 Mac / Linux 上跑全流程；CI 的 `wsl` 任务用真的 `wsl.exe` 再跑 `status --json`。
 - **插件**：插件宿主留在桌面。`Desk` trait 里涉及任务、项目的调用，按主机转发。插件要直接读写任务目录的那部分能力，
   第一版对 WSL 项目返回明确的"暂不支持 WSL 项目"错误，并在界面上显示，不让它悄悄失效（Orca #51917 的问题就是悄悄失效）。
 

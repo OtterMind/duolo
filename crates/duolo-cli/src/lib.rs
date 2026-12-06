@@ -5,6 +5,7 @@
 
 mod bot;
 pub mod host_actions;
+mod hosts;
 mod plugin;
 mod status;
 mod theme;
@@ -299,6 +300,13 @@ pub fn main(args: impl IntoIterator<Item = OsString>) -> ExitCode {
     if let Ok(paths) = Paths::discover() {
         i18n::apply_preference(&Settings::load(&paths.settings_file()).unwrap_or_default().language);
     }
+    // A command for a task on one of the desktop's WSL hosts (`wsl:Ubuntu/12`) runs there.
+    if let Some((distro, rest)) = hosts::forwarded(&args) {
+        return hosts::run_in(&distro, &rest).unwrap_or_else(|err| {
+            eprintln!("duolo: {}", duolo_core::error::describe(&err));
+            ExitCode::FAILURE
+        });
+    }
     let parsed = localized_command().try_get_matches_from(spaced(args)).and_then(|m| Cli::from_arg_matches(&m));
     let cli = match parsed {
         Ok(cli) => cli,
@@ -312,6 +320,18 @@ pub fn main(args: impl IntoIterator<Item = OsString>) -> ExitCode {
                 None => eprintln!("duolo: {}", duolo_core::error::describe(&err)),
             }
             ExitCode::FAILURE
+        }
+    }
+}
+
+/// What `args` print on each WSL host, under its name, with its tasks written `#wsl:<distro>/<number>`.
+fn print_hosts(distros: &[String], args: &[&str]) {
+    for distro in distros {
+        let host = format!("wsl:{distro}");
+        println!("\n{}", tf("cli.onHost", &[("host", &host)]));
+        match hosts::output_of(distro, args) {
+            Ok(text) => print!("{}", hosts::remote_text(distro, &text)),
+            Err(detail) => println!("  {}", tf("cli.hostUnreachable", &[("host", &host), ("detail", &detail)])),
         }
     }
 }
@@ -814,6 +834,7 @@ fn run(cli: Cli) -> Result<()> {
             Ok(())
         }
         Some(Cmd::Ls) => {
+            let remote = hosts::wsl_hosts(&paths);
             let engine = open_engine(paths)?;
             let state = engine.state();
             if state.tasks.is_empty() {
@@ -835,15 +856,38 @@ fn run(cli: Cli) -> Result<()> {
                     );
                 }
             }
+            print_hosts(&remote, &["ls"]);
             Ok(())
         }
         Some(Cmd::Status { json }) => {
+            let remote = hosts::wsl_hosts(&paths);
             let engine = open_engine(paths)?;
             let live = duolo_engine::dispatch::read_live(engine.paths());
             if json {
-                println!("{}", serde_json::to_string_pretty(&status::json(&engine, live.as_ref()))?);
+                let mut value = status::json(&engine, live.as_ref());
+                // The WSL hosts' projects and tasks next to this computer's, named `wsl:<distro>/…`.
+                let mut unreachable = Vec::new();
+                for distro in &remote {
+                    match hosts::output_of(distro, &["status", "--json"])
+                        .and_then(|out| serde_json::from_str::<serde_json::Value>(&out).map_err(|e| e.to_string()))
+                    {
+                        Ok(status) => {
+                            if let Some(projects) = value["projects"].as_array_mut() {
+                                projects.extend(hosts::remote_projects(distro, &status));
+                            }
+                        }
+                        Err(error) => {
+                            unreachable.push(serde_json::json!({ "host": format!("wsl:{distro}"), "error": error }))
+                        }
+                    }
+                }
+                if !unreachable.is_empty() {
+                    value["unreachable_hosts"] = unreachable.into();
+                }
+                println!("{}", serde_json::to_string_pretty(&value)?);
             } else {
                 status::print(&engine, live.as_ref());
+                print_hosts(&remote, &["status"]);
             }
             Ok(())
         }
@@ -914,6 +958,11 @@ fn run(cli: Cli) -> Result<()> {
             } else {
                 std::fs::read_to_string(&file).with_context(|| format!("cannot read {}", file.display()))?
             };
+            // Plans start work on this computer only, for now: say so for a WSL host's project or task, rather than
+            // "no such project" (docs/design/wsl-host.md, section 10).
+            if let Some(on) = hosts::plan_item_on_host(&text) {
+                bail!(Plain(tf("cli.planOnHost", &[("item", &on)])));
+            }
             let draft: duolo_engine::dispatch::PlanDraft =
                 serde_json::from_str(&text).map_err(|e| Plain(tf("cli.planInvalid", &[("error", &e)])))?;
             let submitted = engine.submit_plan(draft)?;

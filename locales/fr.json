@@ -1840,5 +1840,9 @@
   "addProject.wslOfferTitle": "Ce dossier se trouve dans WSL",
   "addProject.wslOfferBody": "L'exécuter dans WSL ({distro}) est bien plus rapide et utilise les outils installés dans {distro}.",
   "addProject.runInWsl": "Exécuter dans WSL",
-  "addProject.keepOnWindows": "Rester sous Windows"
+  "addProject.keepOnWindows": "Rester sous Windows",
+  "cli.onHost": "Sur {host} :",
+  "cli.hostUnreachable": "Impossible d'interroger {host} : {detail}",
+  "cli.hostNotReady": "{host} n'a pas encore cette version de Duolo. Connectez-le dans Duolo (Réglages → WSL) pour l'installer.",
+  "cli.planOnHost": "Les plans ne peuvent pas encore lancer de travail sur un hôte WSL ({item}). Envoyez-le à une tâche là-bas avec `duolo send`, ou créez la tâche dans Duolo."
 }

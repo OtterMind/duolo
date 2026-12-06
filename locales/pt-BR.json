@@ -1840,5 +1840,9 @@
   "addProject.wslOfferTitle": "Esta pasta está no WSL",
   "addProject.wslOfferBody": "Rodar no WSL ({distro}) é muito mais rápido e usa as ferramentas que você instalou no {distro}.",
   "addProject.runInWsl": "Rodar no WSL",
-  "addProject.keepOnWindows": "Continuar no Windows"
+  "addProject.keepOnWindows": "Continuar no Windows",
+  "cli.onHost": "Em {host}:",
+  "cli.hostUnreachable": "Não foi possível consultar {host}: {detail}",
+  "cli.hostNotReady": "{host} ainda não tem esta versão do Duolo. Conecte-o no Duolo (Ajustes → WSL) para instalá-la.",
+  "cli.planOnHost": "Os planos ainda não podem iniciar trabalho em hosts WSL ({item}). Envie para uma tarefa de lá com `duolo send` ou crie a tarefa no Duolo."
 }

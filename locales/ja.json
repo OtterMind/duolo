@@ -1840,5 +1840,9 @@
   "addProject.wslOfferTitle": "このフォルダーは WSL 内にあります",
   "addProject.wslOfferBody": "WSL（{distro}）で実行するとずっと速く、{distro} に入れたツールを使えます。",
   "addProject.runInWsl": "WSL で実行",
-  "addProject.keepOnWindows": "Windows のままにする"
+  "addProject.keepOnWindows": "Windows のままにする",
+  "cli.onHost": "{host} 上：",
+  "cli.hostUnreachable": "{host} に問い合わせできませんでした: {detail}",
+  "cli.hostNotReady": "{host} にはまだこのバージョンの Duolo がありません。Duolo で接続（設定 → WSL）するとインストールされます。",
+  "cli.planOnHost": "プランはまだ WSL ホストで作業を始められません（{item}）。`duolo send` でそちらのタスクに送るか、Duolo でタスクを作成してください。"
 }

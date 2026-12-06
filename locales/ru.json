@@ -1840,5 +1840,9 @@
   "addProject.wslOfferTitle": "Эта папка находится в WSL",
   "addProject.wslOfferBody": "В WSL ({distro}) это работает гораздо быстрее и с инструментами, установленными в {distro}.",
   "addProject.runInWsl": "Запускать в WSL",
-  "addProject.keepOnWindows": "Оставить в Windows"
+  "addProject.keepOnWindows": "Оставить в Windows",
+  "cli.onHost": "На {host}:",
+  "cli.hostUnreachable": "Не удалось обратиться к {host}: {detail}",
+  "cli.hostNotReady": "На {host} ещё нет этой версии Duolo. Подключите его в Duolo (Настройки → WSL), чтобы установить её.",
+  "cli.planOnHost": "Планы пока не могут запускать работу на хостах WSL ({item}). Отправьте это задаче там через `duolo send` или создайте задачу в Duolo."
 }

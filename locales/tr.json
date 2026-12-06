@@ -1840,5 +1840,9 @@
   "addProject.wslOfferTitle": "Bu klasör WSL içinde",
   "addProject.wslOfferBody": "WSL'de ({distro}) çalıştırmak çok daha hızlıdır ve {distro} içinde kurduğunuz araçları kullanır.",
   "addProject.runInWsl": "WSL'de çalıştır",
-  "addProject.keepOnWindows": "Windows'ta kalsın"
+  "addProject.keepOnWindows": "Windows'ta kalsın",
+  "cli.onHost": "{host} üzerinde:",
+  "cli.hostUnreachable": "{host} sorgulanamadı: {detail}",
+  "cli.hostNotReady": "{host} üzerinde henüz bu Duolo sürümü yok. Kurmak için Duolo'da bağlayın (Ayarlar → WSL).",
+  "cli.planOnHost": "Planlar henüz WSL ana bilgisayarlarında iş başlatamıyor ({item}). `duolo send` ile oradaki bir göreve gönderin ya da görevi Duolo'da oluşturun."
 }

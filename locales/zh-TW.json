@@ -1840,5 +1840,9 @@
   "addProject.wslOfferTitle": "這個資料夾在 WSL 裡",
   "addProject.wslOfferBody": "在 WSL（{distro}）中執行會快很多，用的也是你在 {distro} 裡裝好的工具。",
   "addProject.runInWsl": "在 WSL 中執行",
-  "addProject.keepOnWindows": "仍在 Windows 上執行"
+  "addProject.keepOnWindows": "仍在 Windows 上執行",
+  "cli.onHost": "{host} 上：",
+  "cli.hostUnreachable": "無法詢問 {host}：{detail}",
+  "cli.hostNotReady": "{host} 裡還沒有這個版本的 Duolo。在 Duolo 中連線它（設定 → WSL）就會安裝。",
+  "cli.planOnHost": "方案還不能在 WSL 主機上開工（{item}）。可以用 `duolo send` 傳給那邊的任務，或在 Duolo 中新建任務。"
 }

@@ -1840,5 +1840,9 @@
   "addProject.wslOfferTitle": "Thư mục này nằm trong WSL",
   "addProject.wslOfferBody": "Chạy trong WSL ({distro}) nhanh hơn nhiều và dùng các công cụ bạn đã cài trong {distro}.",
   "addProject.runInWsl": "Chạy trong WSL",
-  "addProject.keepOnWindows": "Giữ trên Windows"
+  "addProject.keepOnWindows": "Giữ trên Windows",
+  "cli.onHost": "Trên {host}:",
+  "cli.hostUnreachable": "Không hỏi được {host}: {detail}",
+  "cli.hostNotReady": "{host} chưa có Duolo phiên bản này. Kết nối nó trong Duolo (Cài đặt → WSL) để cài đặt.",
+  "cli.planOnHost": "Kế hoạch chưa thể bắt đầu công việc trên máy chủ WSL ({item}). Gửi nó tới một tác vụ ở đó bằng `duolo send`, hoặc tạo tác vụ trong Duolo."
 }

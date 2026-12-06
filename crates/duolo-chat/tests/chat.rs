@@ -235,6 +235,24 @@ fn qwen_turn_and_loaded_session() {
     assert!(matches!(&history[0], Entry::User(text) if text.starts_with("Create a file hello.txt")), "{history:?}");
 }
 
+/// Kilo Code 7.8.40 (built on OpenCode): a turn with tools, then the session loaded again with its history.
+#[test]
+fn kilo_turn_and_loaded_session() {
+    let id = "ses_db3f1ee39ffebMxF73t6RtpxqG";
+    let mut c = chat("kilo-7.8.40.txt", Spec { prompt: Some("Create a file".into()), ..Spec::default() });
+    let updates = until(&mut c, "the turn", |c, u| {
+        c.status() == Status::Idle && u.iter().any(|u| matches!(u, Update::Entry(Entry::Agent(_))))
+    });
+    assert_eq!(updates[0], Update::Session(id.into()));
+    assert!(updates.iter().any(|u| matches!(u, Update::Entry(Entry::Tool { .. }))), "{updates:#?}");
+    c.stop();
+
+    let mut c =
+        chat("kilo-7.8.40.txt", Spec { session: Some(id.into()), prompt: Some("unused".into()), ..Spec::default() });
+    let updates = until(&mut c, "the history", |c, u| c.status() == Status::Idle && u.len() >= 2);
+    assert!(matches!(&updates[0], Update::History(history) if !history.is_empty()), "{updates:?}");
+}
+
 /// DeepSeek Harness 0.2.2: a turn with tools, then the same session picked up again with `session/resume`
 /// (no history replay, no first prompt).
 #[test]
@@ -379,6 +397,12 @@ fn real_hermes() {
 #[ignore = "needs qwen with a model configured"]
 fn real_qwen() {
     real_agent("qwen");
+}
+
+#[test]
+#[ignore = "needs kilo with a model configured"]
+fn real_kilo() {
+    real_agent("kilo");
 }
 
 /// 都不问：真的 Agent 建文件、运行命令，一次也不问。

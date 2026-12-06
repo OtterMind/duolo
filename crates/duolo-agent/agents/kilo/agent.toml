@@ -1,0 +1,56 @@
+# Kilo Code's CLI (`kilo`), built on OpenCode, so it is declared the way OpenCode is.
+# Fields are described in docs/agents.md; how it keeps working across upgrades in docs/agent-compat.md.
+# Checked against 7.8.40 (`kilo --help`, real launches and an ACP turn with a DeepSeek key, `kilo session list`).
+#
+# No background review or quick jobs yet: OpenCode's way of defining a throwaway read-only agent
+# (OPENCODE_CONFIG_CONTENT) has not been checked on Kilo.
+schema = 1
+id = "kilo"
+name = "Kilo Code"
+command = "kilo"
+icon_color = "#f8f675"
+
+[install]
+default = "npm install -g @kilocode/cli"
+update_args = ["upgrade"]
+npm = "@kilocode/cli"
+
+# Signing in picks a model provider and its account or key.
+[account]
+login_args = ["auth", "login"]
+
+[start]
+prompt = "flag"
+prompt_flag = "--prompt="
+# No resume_args: like OpenCode, --continue takes the newest session of the repository, which may be another
+# task's worktree. Sessions are listed with its own command ([session_list]) and resumed by id.
+resume_session_args = ["--session", "{session}"]
+# Its built-in planning agent: no edits.
+review_args = ["--agent", "plan"]
+
+[permissions]
+# Only "never ask": allows what is not explicitly denied. The rest follows its own permission settings.
+full = ["--auto"]
+
+[screen]
+# It does not report its status (OSC 7501), so the screen decides. Approvals have no numbers
+# (Allow once / Allow always / Reject) and Enter means "allow once": Duolo must see them and not send.
+approval = ["permission required", "allow once"]
+busy = ["esc interrupt"]
+choosing = ["enter confirm"]
+
+[keys]
+interrupt = "\u001B"
+# ctrl+j
+newline = "\n"
+
+[session_list]
+args = ["session", "list", "--format", "json", "-n", "20"]
+id = "id"
+directory = "directory"
+created = "created"
+
+# Chat mode: `kilo acp`, the same sessions as the terminal.
+[chat]
+protocol = "acp"
+args = ["acp"]

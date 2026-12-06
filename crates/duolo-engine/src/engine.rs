@@ -1484,8 +1484,10 @@ impl Engine {
         self.take_shutdown()();
     }
 
-    /// Detach the owned processes under the engine lock, then run the stop outside it.
+    /// Detach the owned processes under the engine lock, then run the stop outside it. Reviews that already
+    /// finished are saved first: their outcome may not have been collected yet.
     pub fn take_shutdown(&mut self) -> impl FnOnce() + Send + 'static + use<> {
+        self.poll_reviews();
         let sessions = self.sessions.drain().map(|(_, session)| session).collect();
         let chats = self.chats.drain().map(|(_, chat)| chat).collect();
         let reviews = self.reviews.drain().map(|(_, review)| review).collect::<Vec<_>>();
@@ -2074,7 +2076,7 @@ pub(crate) mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn quit_counts_a_review_from_preparation_until_the_reviewer_exits() {
+    fn quit_counts_a_review_from_preparation_until_its_outcome_is_stored() {
         let (dir, mut engine, project) = engine_with_repo();
         let id = engine.create_task(&project, "Review changes").unwrap();
         let worktree = &engine.state().task(id).unwrap().worktree;
@@ -2104,15 +2106,36 @@ pub(crate) mod tests {
         assert_eq!(engine.live_agent_count(), 1, "reviewer process is running");
         std::fs::write(release, "").unwrap();
         while engine.live_agent_count() != 0 {
-            assert!(Instant::now() < deadline, "exited reviewer still counted");
+            assert!(Instant::now() < deadline, "finished review still counted");
             thread::sleep(Duration::from_millis(10));
         }
         assert!(engine.review_started_at(id).is_some(), "the job has not been collected");
-        while engine.poll_reviews().is_empty() {
-            assert!(Instant::now() < deadline, "review result missing");
+        // It stops counting only once its outcome is there to save.
+        assert_eq!(engine.poll_reviews(), [id]);
+        assert!(engine.state().task(id).unwrap().review.as_ref().unwrap().ok);
+    }
+
+    /// Quitting right after a review finished, before the snapshot loop collected it, keeps its conclusion.
+    #[cfg(unix)]
+    #[test]
+    fn quitting_saves_a_review_that_just_finished() {
+        let (dir, mut engine, project) = engine_with_repo();
+        let id = engine.create_task(&project, "Review changes").unwrap();
+        drop(engine);
+        let home = dir.path().join("home");
+        let command = serde_json::to_string(&["sh", "-c", "echo 'No issues found'"]).unwrap();
+        std::fs::write(home.join("config.toml"), format!("review_command = {command}")).unwrap();
+        let mut engine = Engine::open(Paths::at(&home)).unwrap();
+        engine.start_review(id).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while engine.live_agent_count() != 0 {
+            assert!(Instant::now() < deadline, "review did not finish");
             thread::sleep(Duration::from_millis(10));
         }
-        assert!(engine.state().task(id).unwrap().review.as_ref().unwrap().ok);
+        engine.take_shutdown()();
+        drop(engine);
+        let engine = Engine::open(Paths::at(&home)).unwrap();
+        assert!(engine.state().task(id).unwrap().review.as_ref().is_some_and(|r| r.ok), "the conclusion was lost");
     }
 
     #[test]

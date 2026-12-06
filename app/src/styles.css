@@ -1704,6 +1704,12 @@ body.is-resizing * {
 .link-btn:hover {
   text-decoration: underline;
 }
+/* A link that is cut off (an automation run's summary) has to shrink with its row, not push it off screen. */
+.link-btn.ellipsis {
+  flex: 0 1 auto;
+  min-width: 0;
+  text-align: left;
+}
 .switch {
   appearance: none;
   flex: none;

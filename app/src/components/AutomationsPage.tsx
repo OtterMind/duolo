@@ -4,7 +4,7 @@ import { MessageSquare, Pencil, Play, Plus, Trash2 } from "lucide-react";
 import { useI18n } from "../i18n";
 import type { AgentOption } from "../lib/agents";
 import { api, type Automation, type AutomationRun, type Snapshot } from "../lib/api";
-import { findTask, userProjects } from "../lib/format";
+import { findTask, plainLine, userProjects } from "../lib/format";
 import {
   describeSchedule,
   formatWhen,
@@ -282,6 +282,7 @@ function RunLine({ run, snap, onOpenTask }: { run: AutomationRun; snap: Snapshot
       break;
   }
   const result = run.result;
+  const summary = result ? plainLine(result.summary) : "";
   return (
     <div className={`automation-run is-${run.outcome} ${result ? `is-${result.status}` : ""}`}>
       <span className="automation-run-when">
@@ -291,11 +292,11 @@ function RunLine({ run, snap, onOpenTask }: { run: AutomationRun; snap: Snapshot
       {result && <span className="automation-result">{t(`automation.result.${result.status}`)}</span>}
       {task ? (
         <button className="link-btn ellipsis" title={result?.summary} onClick={() => onOpenTask(task.id)}>
-          {result?.summary.trim() || text}
+          {summary || text}
         </button>
       ) : (
         <span className="ellipsis" title={result?.summary}>
-          {result?.summary.trim() || text}
+          {summary || text}
         </span>
       )}
     </div>

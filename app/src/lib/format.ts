@@ -74,3 +74,13 @@ export function reviewState(task: Task): ReviewState | null {
   if (r.findings.some((f) => f.reply?.fixed)) return { key: "review.metaReplied", n: 0, tone: "review" };
   return { key: "review.metaSettled", n: 0, tone: "pass" };
 }
+
+/** An agent's Markdown summary as one line of plain text: links keep their words, emphasis and code marks go. */
+export function plainLine(markdown: string): string {
+  return markdown
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/(\*\*|__|`)/g, "")
+    .replace(/^\s*(#+|[-*+]|\d+\.)\s+/gm, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}

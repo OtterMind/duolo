@@ -74,7 +74,8 @@ impl Preset {
         }
     }
 
-    /// For the native menu.
+    /// For the native menu (macOS only).
+    #[cfg(target_os = "macos")]
     pub fn accelerator(self) -> &'static str {
         match self {
             Preset::Alt => "Alt+Space",

@@ -239,6 +239,27 @@ fn copilot_turn_with_permission() {
     assert!(matches!(&updates[0], Update::History(history) if !history.is_empty()), "{updates:?}");
 }
 
+/// Kimi Code 2.9.0: asks before writing a file, then the session is loaded again with its history.
+#[test]
+fn kimi_turn_with_permission() {
+    let id = "session_838d36f2-8d0c-44cc-806b-8a0186997ede";
+    let mut c = chat("kimi-2.9.0.txt", Spec { prompt: Some("Create a file".into()), ..Spec::default() });
+    let mut updates = until(&mut c, "the question", |c, _| c.status() == Status::Asking);
+    let ask = c.ask().unwrap();
+    assert_eq!(ask.options, ["Approve once", "Approve for this session", "Reject"]);
+    assert!(c.answer(ask.id, 0));
+    updates.extend(until(&mut c, "the reply", |c, u| {
+        c.status() == Status::Idle && u.iter().any(|u| matches!(u, Update::Entry(Entry::Agent(_))))
+    }));
+    assert_eq!(updates[0], Update::Session(id.into()));
+    c.stop();
+
+    let mut c =
+        chat("kimi-2.9.0.txt", Spec { session: Some(id.into()), prompt: Some("unused".into()), ..Spec::default() });
+    let updates = until(&mut c, "the history", |c, u| c.status() == Status::Idle && u.len() >= 2);
+    assert!(matches!(&updates[0], Update::History(history) if !history.is_empty()), "{updates:?}");
+}
+
 /// Qwen Code 0.29.5 in its default auto mode: a turn with tools and no question, then the session loaded again.
 #[test]
 fn qwen_turn_and_loaded_session() {
@@ -456,6 +477,12 @@ fn real_goose() {
 #[ignore = "needs copilot signed in"]
 fn real_copilot() {
     real_agent("copilot");
+}
+
+#[test]
+#[ignore = "needs kimi with a model configured"]
+fn real_kimi() {
+    real_agent("kimi");
 }
 
 /// 都不问：真的 Agent 建文件、运行命令，一次也不问。

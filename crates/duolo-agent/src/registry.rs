@@ -32,7 +32,8 @@ builtin!(
     "qwen",
     "kilo",
     "goose",
-    "copilot"
+    "copilot",
+    "kimi"
 );
 
 /// 复制很便宜，可以带到别的线程用。

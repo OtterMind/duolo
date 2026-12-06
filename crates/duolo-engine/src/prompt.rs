@@ -13,7 +13,8 @@
 //!
 //! 选项用数字键选，所以回答时把选项的编号发给 Agent 就行。
 //!
-//! Hermes draws its approvals in a double-line box (`║ ▸ 1. Allow once ║`).
+//! Hermes draws its approvals in a double-line box (`║ ▸ 1. Allow once ║`); Kimi Code marks the highlighted
+//! option with `▶`.
 //!
 //! 也认单选框写法（Grok）：`1 (○) Always allow`、`3 (●) Yes, proceed`，编号可以不连续，按画面上的编号按键；
 //! 没有编号的选项选不了，不算。
@@ -95,7 +96,8 @@ fn is_key_hint(line: &str) -> bool {
 pub fn is_choosing(screen: &str, markers: &[String]) -> bool {
     screen.lines().map(clean).any(|line| {
         let lower = line.to_lowercase();
-        (line.starts_with(['❯', '›', '▸']) && option_of(&line).is_some()) || markers.iter().any(|m| lower.contains(m))
+        (line.starts_with(['❯', '›', '▸', '▶']) && option_of(&line).is_some())
+            || markers.iter().any(|m| lower.contains(m))
     })
 }
 
@@ -104,9 +106,10 @@ fn clean(line: &str) -> String {
     line.trim_matches(|c: char| c.is_whitespace() || "│┃╭╮╰╯─━┌┐└┘|╌┄┈║╔╗╚╝═".contains(c)).to_string()
 }
 
-/// `❯ 1. Yes` / `2. No` / `3 (●) Yes, proceed` / `▸ 1. Allow once` (Hermes) → 编号和文字。
+/// `❯ 1. Yes` / `2. No` / `3 (●) Yes, proceed` / `▸ 1. Allow once` (Hermes) / `▶ 1. Approve once` (Kimi)
+/// → 编号和文字。
 fn option_of(line: &str) -> Option<Choice> {
-    let line = line.trim_start_matches(['❯', '>', '›', '▸', ' ']);
+    let line = line.trim_start_matches(['❯', '>', '›', '▸', '▶', ' ']);
     let digits = line.find(|c: char| !c.is_ascii_digit())?;
     let n: usize = line[..digits].parse().ok()?;
     let rest = &line[digits..];
@@ -239,6 +242,7 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
     fn choosing_is_not_a_plain_list() {
         let markers = ["enter to confirm".to_string()];
         assert!(is_choosing("Theme\n❯ 1. Dark\n  2. Light", &[]));
+        assert!(is_choosing("  ▶ Run this command?\n  ▶ 1. Approve once\n    2. Reject", &[]));
         assert!(is_choosing("❯ No, exit\n  Yes\n Enter to confirm", &markers));
         assert!(!is_choosing("❯ No, exit\n  Yes\n Enter to confirm", &[]));
         assert!(!is_choosing("Steps:\n1. Read\n2. Write\n> ", &markers));

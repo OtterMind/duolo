@@ -26,6 +26,7 @@ pub(crate) fn store(name: &str) -> Option<&'static dyn Store> {
         "codex" => Some(&CodexToml),
         "antigravity" => Some(&ANTIGRAVITY),
         "copilot" => Some(&COPILOT),
+        "kimi" => Some(&KimiRecords),
         _ => None,
     }
 }
@@ -149,6 +150,71 @@ fn read_json(file: &Path) -> Result<Option<(String, Value)>> {
         }
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(err) => Err(err).with_context(|| format!("cannot read {}", file.display())),
+    }
+}
+
+/// Kimi Code: one small JSON file per trusted folder, `<file>/wd_<name>_<hash>`, where `file` is the
+/// `workspace-trust` folder in its home. Nothing is written while that home does not exist (not set up yet).
+#[derive(Debug)]
+struct KimiRecords;
+
+impl KimiRecords {
+    /// Kimi's own key for a folder (2.9.0): the folder name made safe, then the start of the path's SHA-256.
+    /// Paths on Windows are compared without case, as Kimi does.
+    fn record(folder: &Path, dir: &Path) -> (PathBuf, String) {
+        use sha2::{Digest, Sha256};
+        let slashed = dir.display().to_string().replace('\\', "/");
+        let trimmed = slashed.trim_end_matches('/');
+        let windows = slashed.starts_with("//") || slashed.get(1..3) == Some(":/");
+        let normalized = if windows { trimmed.to_lowercase() } else { trimmed.to_string() };
+        let mut slug = String::new();
+        for c in normalized.rsplit('/').next().unwrap_or_default().to_lowercase().chars() {
+            if c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_' | '-') {
+                slug.push(c);
+            } else if !slug.ends_with('-') {
+                slug.push('-');
+            }
+        }
+        let slug: String = slug.trim_matches('-').chars().take(40).collect();
+        let slug = match slug.trim_matches('-') {
+            "" | "." | ".." => "workspace",
+            slug => slug,
+        };
+        let hash = format!("{:x}", Sha256::digest(normalized.as_bytes()));
+        (folder.join(format!("wd_{slug}_{}", &hash[..12])), trimmed.to_string())
+    }
+}
+
+impl Store for KimiRecords {
+    fn grant(&self, file: &Path, dir: &Path) -> Result<()> {
+        if !file.parent().is_some_and(Path::is_dir) {
+            return Ok(());
+        }
+        let (record, root) = Self::record(file, dir);
+        if record.exists() {
+            return Ok(());
+        }
+        fs::create_dir_all(file)?;
+        let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+        let content = serde_json::json!({ "root": root, "trustedAt": at.as_millis() as u64 }).to_string();
+        let mut temp = tempfile::NamedTempFile::new_in(file)?;
+        temp.write_all(content.as_bytes())?;
+        temp.persist_noclobber(&record).map_err(|err| err.error)?;
+        Ok(())
+    }
+
+    /// Only a record for exactly this folder is removed.
+    fn revoke(&self, file: &Path, dir: &Path) -> Result<()> {
+        let (record, root) = Self::record(file, dir);
+        let Ok(text) = fs::read_to_string(&record) else { return Ok(()) };
+        let ours = serde_json::from_str::<Value>(&text).is_ok_and(|v| v["root"].as_str() == Some(root.as_str()));
+        if ours {
+            fs::remove_file(&record).or_else(|err| match err.kind() {
+                std::io::ErrorKind::NotFound => Ok(()),
+                _ => Err(err),
+            })?;
+        }
+        Ok(())
     }
 }
 
@@ -339,6 +405,38 @@ mod tests {
             serde_json::from_str::<Value>(split_header(&text).1).unwrap()["trustedFolders"],
             serde_json::json!([])
         );
+    }
+
+    /// The naming was checked against the record Kimi Code 2.9.0 wrote itself after "Trust and continue".
+    #[test]
+    fn kimi_trust_is_one_record_per_folder() {
+        let home = tempfile::tempdir().unwrap();
+        let folder = home.path().join(".kimi-code/workspace-trust");
+        let name = |dir: &str| KimiRecords::record(&folder, Path::new(dir)).0.file_name().unwrap().to_owned();
+        assert_eq!(name("/w/shop/1-fix-login"), "wd_1-fix-login_619bcd5f389d");
+        assert_eq!(name("/"), "wd_workspace_e3b0c44298fc");
+        assert_eq!(name("C:\\Users\\Me\\Shop\\"), "wd_shop_bbd08466341f", "no case on Windows");
+        assert!(name("/w/My  Shop!").to_str().unwrap().starts_with("wd_my-shop_"));
+        let wt = Path::new("/w/shop/1-fix-login");
+        // Not set up yet: nothing is written.
+        KimiRecords.grant(&folder, wt).unwrap();
+        assert!(!folder.exists());
+
+        fs::create_dir_all(home.path().join(".kimi-code")).unwrap();
+        KimiRecords.grant(&folder, wt).unwrap();
+        let record = folder.join("wd_1-fix-login_619bcd5f389d");
+        let written: Value = serde_json::from_str(&fs::read_to_string(&record).unwrap()).unwrap();
+        assert_eq!(written["root"], wt.display().to_string());
+        assert!(written["trustedAt"].as_u64().unwrap() > 0);
+        // A record already there (Kimi's own, or the user's) is left alone.
+        fs::write(&record, r#"{"root":"/elsewhere","trustedAt":1}"#).unwrap();
+        KimiRecords.grant(&folder, wt).unwrap();
+        KimiRecords.revoke(&folder, wt).unwrap();
+        assert_eq!(fs::read_to_string(&record).unwrap(), r#"{"root":"/elsewhere","trustedAt":1}"#);
+        fs::remove_file(&record).unwrap();
+        KimiRecords.grant(&folder, wt).unwrap();
+        KimiRecords.revoke(&folder, wt).unwrap();
+        assert!(!record.exists());
     }
 
     #[cfg(unix)]

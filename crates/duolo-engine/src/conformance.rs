@@ -343,33 +343,44 @@ fn real_commands_accept_our_arguments() {
     }
 }
 
-/// Installed agents: their chat command, with the extra instructions Duolo adds, starts and waits for the
-/// protocol instead of rejecting an argument. Uses the real home, but nothing is sent, so nothing is spent.
+/// Installed agents: their chat command, with the extra instructions Duolo adds, starts and answers the ACP
+/// handshake (`initialize`). Uses the real home, but no session is opened, so nothing is spent; everything it
+/// started is ended afterwards.
 /// `cargo test -p duolo-engine real_chat_commands -- --ignored --nocapture`
 #[test]
 #[ignore = "要装好各个 Agent"]
 fn real_chat_commands_accept_our_arguments() {
+    use std::io::{BufRead, Write};
     let dir = tempfile::tempdir().unwrap();
     for p in builtin().iter().filter(|p| p.is_installed()) {
-        let Some(chat) = p.chat() else { continue };
+        let Some(chat) = p.chat().filter(|c| c.protocol == "acp") else { continue };
         let log = dir.path().join(format!("{}.log", p.id()));
-        let file = std::fs::File::create(&log).unwrap();
         let mut cmd = duolo_core::process::command(&chat.program);
         cmd.args(&chat.args).args(p.chat_instructions_args("Be brief.\nAnswer in English.")).envs(chat.env.clone());
-        cmd.current_dir(dir.path()).stdin(std::process::Stdio::piped());
-        cmd.stdout(std::process::Stdio::null()).stderr(file);
-        let mut child = cmd.spawn().unwrap();
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while child.try_wait().unwrap().is_none() && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(100));
-        }
-        let exited = child.try_wait().unwrap();
+        cmd.current_dir(dir.path()).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped());
+        cmd.stderr(std::fs::File::create(&log).unwrap());
+        let (mut child, tree) = duolo_core::process::spawn_tree(&mut cmd).unwrap();
+        let init =
+            r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{}}}"#;
+        let _ = writeln!(child.stdin.as_mut().unwrap(), "{init}");
+        let stdout = child.stdout.take().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for line in std::io::BufReader::new(stdout).lines().map_while(Result::ok) {
+                let reply: serde_json::Value = serde_json::from_str(&line).unwrap_or_default();
+                if reply["id"] == 1 {
+                    let _ = tx.send(reply);
+                    return;
+                }
+            }
+        });
+        let reply = rx.recv_timeout(Duration::from_secs(30));
+        tree.kill(None, Duration::from_secs(2));
         let _ = child.kill();
         let _ = child.wait();
-        let out = std::fs::read_to_string(&log).unwrap_or_default();
-        println!("== {} chat ({exited:?})\n{out}", p.id());
-        for sign in ["unknown option", "unexpected argument", "Unknown argument", "Usage:"] {
-            assert!(!out.contains(sign), "{} chat: {out}", p.id());
-        }
+        let err = std::fs::read_to_string(&log).unwrap_or_default();
+        let reply = reply.unwrap_or_else(|_| panic!("{} chat: no answer to initialize\n{err}", p.id()));
+        println!("== {} chat: {}", p.id(), reply["result"]["agentInfo"]);
+        assert!(reply["result"]["protocolVersion"].is_number(), "{} chat: {reply}\n{err}", p.id());
     }
 }

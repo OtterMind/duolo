@@ -400,8 +400,16 @@ impl UserError {
             Self::PlanNotFound { plan } | Self::PlanDecided { plan } => {
                 params.insert("plan", plan.to_string());
             }
-            Self::UnknownAgent { kind } | Self::UnknownAction { kind } | Self::ActionNeedsApproval { kind } => {
+            Self::UnknownAgent { kind } => {
                 params.insert("kind", kind.clone());
+                params.insert("config", data_path(|paths| paths.config_file()));
+                params.insert("agents", data_path(|paths| paths.agents()));
+            }
+            Self::UnknownAction { kind } | Self::ActionNeedsApproval { kind } => {
+                params.insert("kind", kind.clone());
+            }
+            Self::VoiceNotConfigured | Self::LinkNotConfigured | Self::ReviewNotConfigured => {
+                params.insert("config", data_path(|paths| paths.config_file()));
             }
             Self::ActionInvalid { kind, detail } => {
                 params.insert("kind", kind.clone());
@@ -540,6 +548,15 @@ pub fn describe(err: &anyhow::Error) -> String {
     }
 }
 
+/// Where a file of this machine's data folder is (`config.toml` sits in `~/.duolo` on macOS and Linux,
+/// `%USERPROFILE%\.duolo` on Windows, or wherever `DUOLO_HOME` points), for the messages that tell you to edit it.
+fn data_path(file: impl Fn(&crate::paths::Paths) -> std::path::PathBuf) -> String {
+    match crate::paths::Paths::discover() {
+        Ok(paths) => file(&paths).display().to_string(),
+        Err(_) => file(&crate::paths::Paths::at("~/.duolo")).display().to_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -671,5 +688,8 @@ mod tests {
         assert_eq!(err.code(), "notGitRepo");
         assert_eq!(err.params()["path"], "/tmp/x");
         assert_eq!(err.to_string(), "/tmp/x is not inside a git repository");
+        // Messages about the config file name this machine's file, not a Unix-only `~/.duolo/config.toml`.
+        let config = UserError::LinkNotConfigured.params()["config"].clone();
+        assert!(config.ends_with("config.toml") && !config.starts_with('~'), "{config}");
     }
 }

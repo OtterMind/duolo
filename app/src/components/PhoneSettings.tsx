@@ -20,6 +20,7 @@ export function PhoneSettings({ onError }: { onError(err: unknown): void }) {
   const known = useRef<Set<string> | null>(null);
   const [offline, setOffline] = useState<OfflineSummary | null>(null);
   const [keepAwake, setKeepAwake] = useState(true);
+  const [configFile, setConfigFile] = useState("");
 
   const refresh = useCallback(() => {
     api.linkStatus().then(setStatus, () => {});
@@ -38,6 +39,7 @@ export function PhoneSettings({ onError }: { onError(err: unknown): void }) {
     api.linkLocalhost().then(setLocalhost, onError);
     api.offlineSummary().then(setOffline, () => {});
     api.backgroundSettings().then((s) => setKeepAwake(s.keepAwake), () => {});
+    api.appInfo().then((info) => setConfigFile(info.configFile), () => {});
   }, [onError]);
 
   useEffect(() => {
@@ -102,7 +104,7 @@ export function PhoneSettings({ onError }: { onError(err: unknown): void }) {
                   : status.state === "connecting"
                     ? t("phone.connecting")
                     : status.state === "off"
-                      ? t("error.linkNotConfigured")
+                      ? t("error.linkNotConfigured", { config: configFile })
                       : errorMessage(t, { code: status.error })}
             </span>
           </span>

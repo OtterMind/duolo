@@ -168,13 +168,13 @@ Grok 1.0.92 要注意的（实测）：
 | 状态 | OSC 7501 | OSC 7501 | OSC 7501 | 认画面（它不报告） | OSC 7501 | OSC 7501 |
 | 会话编号 | 从会话文件夹认（`~/.dsh/sessions/<目录>/<编号>/`） | Duolo 起名（`--continue <名字> --create-if-missing`） | Duolo 定（`--session-id`） | 用它的命令列出会话认（`session list --format json`） | Duolo 起名（`--name`） | Duolo 定（`--session-id`） |
 | 恢复会话 | `--resume <id>`，不知道时 `--continue` | 只按名字（`--resume`）：它的"最近一次"不分目录 | `--resume <id>`，不知道时 `--continue` | 只按编号（`--session <id>`） | 只按名字（`--resume --name`） | 只按编号（`--resume <id>`）：`--continue` 不分目录 |
-| 对话记录 | 只认编号，不读内容 | 没读 | 读会话记录（`~/.qwen/projects/…/chats/<id>.jsonl`） | 没有（存在数据库里） | 没读 | 没读 |
+| 对话记录 | 只认编号，不读内容 | 没读 | 读会话记录（`~/.qwen/projects/…/chats/<id>.jsonl`） | 没有（存在数据库里） | 没读 | 读事件记录（`~/.copilot/session-state/<id>/events.jsonl`，按 `workspace.yaml` 的 `cwd` 认目录） |
 | 信任文件夹 | 不问 | 不问 | 不问 | 不问 | 不问 | `~/.copilot/config.json` 的 `trustedFolders`（或 `$COPILOT_HOME` 下），每个任务目录；文件开头的 `//` 注释原样留着 |
 | 启动时的对话框 | 第一次启动的设置向导（登录、Key、语言）：认出来，不发消息 | 没有 | 没有 | 没有 | 第一次启动问要不要分享使用数据：认出来，不发消息 | 信任文件夹（已提前写好） |
 | 确认框 | 带编号 | 带编号（双线框，`▸` 是光标） | 带编号 | 不带编号 | 不带编号，回车是"允许" | 带编号 |
 | 权限怎么选 | 环境变量 `DSH_PERMISSION_MODE`（`[permissions.env]`） | `--yolo` | `--approval-mode` | `--auto` | 环境变量 `GOOSE_MODE` | `--allow-all` |
 | 当审阅者（终端里） | `DSH_PERMISSION_MODE=read-only` | 不能（没有只读模式） | `--approval-mode plan` | `--agent plan` | `GOOSE_MODE=chat`（不给工具） | `--plan` |
-| 后台审阅、起名 | 不做 | 不做 | 不做 | 不做 | 不做 | 不做（会用掉账号的额度） |
+| 后台审阅、起名 | 不做 | 不做 | 都做：plan 模式、只给读文件和搜索的工具（`--core-tools`）、不加载扩展和 MCP、不存会话 | 不做 | 不做 | 只做审阅：只给 `view,grep,glob`（`--available-tools`）、不连内置的 GitHub MCP；起名不做（每次都用掉账号的高级请求额度） |
 | 最低版本 | 0.20.0 | 0.23.0 | 0.16.0 | 不设 | 不设 | 1.0.88 |
 | 聊天模式 | ACP（`dsh-tui dsh --profile acp`），接回用 `session/resume`（不回放历史） | ACP（`hermes acp`） | ACP（`qwen --acp`） | ACP（`kilo acp`） | ACP（`goose acp`） | ACP（`copilot --acp`） |
 

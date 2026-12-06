@@ -177,6 +177,24 @@
     { "tags": ["xx"], "code": "en" },
     { "tags": [], "code": "en" }
   ],
+  "plurals": {
+    "comment": "{n|one|other} in a text is the word for that number (one|few|many in Russian); same rule on the desktop",
+    "cases": [
+      { "code": "en", "text": "{n} {n|file|files}", "n": 1, "expect": "1 file" },
+      { "code": "en", "text": "{n} {n|file|files}", "n": 0, "expect": "0 files" },
+      { "code": "en", "text": "{n} {n|file|files}", "n": 2, "expect": "2 files" },
+      { "code": "fr", "text": "{n} {n|fichier|fichiers}", "n": 0, "expect": "0 fichier" },
+      { "code": "pt-BR", "text": "{n} {n|arquivo|arquivos}", "n": 1, "expect": "1 arquivo" },
+      { "code": "de", "text": "{n} {n|Datei|Dateien}", "n": 0, "expect": "0 Dateien" },
+      { "code": "ru", "text": "{n} {n|файл|файла|файлов}", "n": 1, "expect": "1 файл" },
+      { "code": "ru", "text": "{n} {n|файл|файла|файлов}", "n": 3, "expect": "3 файла" },
+      { "code": "ru", "text": "{n} {n|файл|файла|файлов}", "n": 5, "expect": "5 файлов" },
+      { "code": "ru", "text": "{n} {n|файл|файла|файлов}", "n": 11, "expect": "11 файлов" },
+      { "code": "ru", "text": "{n} {n|файл|файла|файлов}", "n": 21, "expect": "21 файл" },
+      { "code": "ru", "text": "{n} {n|файл|файла|файлов}", "n": 112, "expect": "112 файлов" },
+      { "code": "en", "text": "{n} {n|agent is|agents are} working: {n|it stops|they stop}", "n": 1, "expect": "1 agent is working: it stops" }
+    ]
+  },
   "backoff": {
     "comment": "第 n 次重连前等多久（毫秒），实际再乘 0.5～1 的随机数",
     "delays": [1000, 2000, 4000, 8000, 16000, 30000, 30000]

@@ -37,6 +37,16 @@ for (const file of files.filter((f) => f !== "en.json")) {
   for (const key of msgs.keys()) if (!base.has(key)) problem(`${file}: unknown key ${key}`);
 }
 
+// `{n|file|files}` picks a word for a number that the text also shows as `{n}`, so the caller always passes it.
+for (const file of files) {
+  for (const [key, value] of load(file)) {
+    for (const m of value.matchAll(/\{(\w+)\|([^}]*)\}?/g)) {
+      if (m[2].includes("{") || !m[0].endsWith("}")) problem(`${file}: ${key} has a {${m[1]}|…} that isn't closed or holds another {…}`);
+      else if (!value.includes(`{${m[1]}}`)) problem(`${file}: ${key} has {${m[1]}|…} but no {${m[1]}}`);
+    }
+  }
+}
+
 // Rust 代码里用到的键。
 function* rustFiles(path) {
   for (const name of readdirSync(path)) {

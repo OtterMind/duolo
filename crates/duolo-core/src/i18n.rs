@@ -113,13 +113,46 @@ pub fn t(key: &str) -> String {
     translate(locale(), key)
 }
 
-/// 当前语言的文案，`{name}` 换成 `vars` 里对应的值。
+/// 当前语言的文案，`{name}` 换成 `vars` 里对应的值，`{name|file|files}` 换成这个数对应的词形。
 pub fn tf(key: &str, vars: &[(&str, &dyn std::fmt::Display)]) -> String {
-    let mut text = t(key);
+    fill(locale(), &t(key), vars)
+}
+
+fn fill(locale: &str, text: &str, vars: &[(&str, &dyn std::fmt::Display)]) -> String {
+    let mut text = text.to_string();
     for (name, value) in vars {
-        text = text.replace(&format!("{{{name}}}"), &value.to_string());
+        let value = value.to_string();
+        // `{name|one|other}` (or one|few|many): the word for this number.
+        let open = format!("{{{name}|");
+        while let Some(start) = text.find(&open) {
+            let Some(len) = text[start..].find('}') else { break };
+            let forms: Vec<&str> = text[start + open.len()..start + len].split('|').collect();
+            let word = plural_form(locale, value.parse().unwrap_or(0), &forms).to_string();
+            text.replace_range(start..=start + len, &word);
+        }
+        text = text.replace(&format!("{{{name}}}"), &value);
     }
     text
+}
+
+/// The CLDR plural rule for whole numbers in the languages that change a word with its number (the rest don't
+/// write `{n|…}`): one form and the rest, or one, few and many in Russian. Same rule as `pluralForm` in
+/// app/src/i18n/index.tsx and the phone's `Localizer`.
+fn plural_form<'a>(locale: &str, n: u64, forms: &[&'a str]) -> &'a str {
+    let last = forms.last().copied().unwrap_or("");
+    match (locale, forms) {
+        ("ru", [one, few, many, ..]) => match (n % 10, n % 100) {
+            (1, 11) => many,
+            (1, _) => one,
+            (2..=4, 12..=14) => many,
+            (2..=4, _) => few,
+            _ => many,
+        },
+        // French and Portuguese count 0 as one too.
+        ("fr" | "pt-BR", [one, ..]) if n <= 1 => one,
+        (_, [one, ..]) if n == 1 => one,
+        _ => last,
+    }
 }
 
 /// 指定语言的文案，找不到时退回英文，再找不到时返回键名本身。
@@ -215,6 +248,22 @@ mod tests {
     fn language_names() {
         assert_eq!(language_name("xx"), "English");
         assert_eq!(language_name("zh-CN"), "Simplified Chinese");
+    }
+
+    #[test]
+    fn words_follow_their_number() {
+        let fill = |locale, n: u64| fill(locale, "{n} {n|file|files}", &[("n", &n)]);
+        assert_eq!(fill("en", 1), "1 file");
+        assert_eq!(fill("en", 0), "0 files");
+        assert_eq!(fill("en", 2), "2 files");
+        assert_eq!(fill("fr", 0), "0 file");
+        assert_eq!(fill("pt-BR", 0), "0 file");
+        assert_eq!(fill("de", 0), "0 files");
+        let ru = |n: u64| super::fill("ru", "{n} {n|файл|файла|файлов}", &[("n", &n)]);
+        assert_eq!(
+            [ru(1), ru(3), ru(5), ru(11), ru(21), ru(22)],
+            ["1 файл", "3 файла", "5 файлов", "11 файлов", "21 файл", "22 файла"]
+        );
     }
 
     #[test]

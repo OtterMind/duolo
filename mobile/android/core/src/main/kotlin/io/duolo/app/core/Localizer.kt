@@ -15,10 +15,16 @@ class Localizer(val code: String, open: (String) -> InputStream) {
         WireJson.decodeFromString<Map<String, String>>(open("$code.json").use { it.readBytes().decodeToString() })
     }.getOrDefault(emptyMap())
 
-    /** 找不到时退回英文，再找不到返回键名。`{name}` 换成 `vars` 里的值。 */
+    /** 找不到时退回英文，再找不到返回键名。`{name}` 换成 `vars` 里的值，`{name|file|files}` 换成这个数对应的词形。 */
     operator fun invoke(key: String, vararg vars: Pair<String, Any>): String {
         var text = messages[key] ?: base[key] ?: key
-        for ((name, value) in vars) text = text.replace("{$name}", value.toString())
+        for ((name, value) in vars) {
+            val n = value.toString()
+            text = Regex("\\{${Regex.escape(name)}\\|([^{}]*)\\}").replace(text) {
+                pluralForm(code, n.toLongOrNull() ?: 0, it.groupValues[1].split('|'))
+            }
+            text = text.replace("{$name}", n)
+        }
         return text
     }
 
@@ -38,6 +44,24 @@ class Localizer(val code: String, open: (String) -> InputStream) {
             "es" to "Español", "fr" to "Français", "de" to "Deutsch", "pt-BR" to "Português (Brasil)", "ru" to "Русский",
             "it" to "Italiano", "tr" to "Türkçe", "vi" to "Tiếng Việt", "id" to "Bahasa Indonesia",
         )
+
+        /**
+         * The word for [n]: `one|other`, or `one|few|many` in Russian. Same rule as the desktop's `plural_form`
+         * and iOS.
+         */
+        fun pluralForm(code: String, n: Long, forms: List<String>): String {
+            if (code == "ru" && forms.size >= 3) {
+                val (ten, hundred) = (n % 10).toInt() to (n % 100).toInt()
+                return when {
+                    ten == 1 && hundred != 11 -> forms[0]
+                    ten in 2..4 && hundred !in 12..14 -> forms[1]
+                    else -> forms[2]
+                }
+            }
+            // French and Portuguese count 0 as one too.
+            val single = if (code == "fr" || code == "pt-BR") n <= 1 else n == 1L
+            return if (single) forms.first() else forms.last()
+        }
 
         /** 系统语言标签对应到支持的语言，规则与桌面端的 `match_locale` 一致。 */
         fun match(tags: List<String>): String {

@@ -429,6 +429,17 @@ class BehaviorContractTest {
     }
 
     @Test
+    fun plurals() {
+        val dir = Repo.root.resolve("locales")
+        for (c in contract.at("plurals").at("cases").jsonArray) {
+            val code = c.at("code").string
+            // The cases are texts, not keys: a missing key comes back as itself.
+            val t = Localizer(code) { dir.resolve(it).inputStream() }
+            assertEquals("$code ${c.at("n")}", c.at("expect").string, t(c.at("text").string, "n" to c.at("n").jsonPrimitive.int))
+        }
+    }
+
+    @Test
     fun locales() {
         for (c in contract.at("locales").jsonArray) assertEquals(c.at("code").string, Localizer.match(c.at("tags").jsonArray.map { it.string }))
     }

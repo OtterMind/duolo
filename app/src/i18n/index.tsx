@@ -68,12 +68,37 @@ const browserLanguages = () => (navigator.languages?.length ? navigator.language
 
 export type Translate = (key: MessageKey, vars?: Record<string, string | number>) => string;
 
+/**
+ * `{count|file|files}` in a message picks the word for that number: the "one" form and the rest, or in Russian
+ * one, few and many. The number itself is still written as `{count}`. Same rule as `plural_form` in
+ * crates/duolo-core/src/i18n.rs and the phone's `Localizer`.
+ */
+export function pluralForm(locale: string, n: number, forms: string[]): string {
+  const [one, few, many] = forms;
+  if (locale === "ru" && forms.length >= 3) {
+    if (n % 10 === 1 && n % 100 !== 11) return one;
+    return n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? few : many;
+  }
+  // French and Portuguese count 0 as one too.
+  const single = locale === "fr" || locale === "pt-BR" ? n <= 1 : n === 1;
+  return single ? one : forms[forms.length - 1];
+}
+
+/** Fills `{name}` with its value and `{name|one|other}` with the word for that number. */
+export function fill(locale: string, text: string, vars: Record<string, string | number>): string {
+  return text
+    .replace(/\{(\w+)\|([^{}]*)\}/g, (m, name: string, forms: string) =>
+      name in vars ? pluralForm(locale, Number(vars[name]), forms.split("|")) : m,
+    )
+    .replace(/\{(\w+)\}/g, (m, name: string) => (name in vars ? String(vars[name]) : m));
+}
+
 function translator(locale: Locale): Translate {
   const messages = LOCALES.find((l) => l.code === locale)?.messages ?? en;
   return (key, vars) => {
     // 文案里的快捷键按 macOS 写（⌘⇧R），在 Windows / Linux 上换成 Ctrl+Shift+R。
     const text = localizeKeys(messages[key] ?? en[key] ?? key);
-    return vars ? text.replace(/\{(\w+)\}/g, (m, name: string) => (name in vars ? String(vars[name]) : m)) : text;
+    return vars ? fill(locale, text, vars) : text;
   };
 }
 

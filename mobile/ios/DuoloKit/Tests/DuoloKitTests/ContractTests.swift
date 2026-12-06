@@ -390,6 +390,15 @@ extension JSONValue {
         for c in contract["pairing"]["invalid"].array { #expect(PairingLink(c["link"].string) == nil, "\(c["why"].string)") }
     }
 
+    @Test func plurals() {
+        let dir = Repo.root.appending(path: "locales")
+        for c in contract["plurals"]["cases"].array {
+            // The cases are texts, not keys: a missing key comes back as itself.
+            let t = Localizer(code: c["code"].string, directory: dir)
+            #expect(t(c["text"].string, ["n": "\(c["n"].int ?? 0)"]) == c["expect"].string, "\(c["code"].string) \(c["n"].int ?? 0)")
+        }
+    }
+
     @Test func locales() {
         for c in contract["locales"].array { #expect(Localizer.match(c["tags"].array.map(\.string)) == c["code"].string) }
     }

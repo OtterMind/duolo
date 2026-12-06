@@ -45,16 +45,36 @@ pub struct BackgroundSettingsView {
     pub keep_awake: bool,
 }
 
+/// A decision that can only be presented by a visible desktop window.
+#[derive(Debug, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum DesktopPrompt {
+    Login,
+    Plugin { plugin: Box<PluginInfoView>, node: Option<duolo_plugin_host::NodeInfo> },
+}
+
 /// What quitting does (Settings → General), and what keeps working only while Duolo runs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct QuitOptionsView {
     /// `true`: run in the background; `false`: stop everything and quit; `null`: ask.
     pub remembered: Option<bool>,
+    pub live: usize,
     /// Paired phones: they lose this computer when Duolo quits.
     pub phones: usize,
     /// Automations that are on: they only run while Duolo runs.
     pub automations: usize,
+}
+
+impl QuitOptionsView {
+    /// Apply the saved stop choice identically to a window or tray full quit.
+    pub fn confirm_full_quit(&self) -> bool {
+        self.live > 0 && self.remembered != Some(false)
+    }
+
+    pub fn needs_dialog(&self) -> bool {
+        self.remembered.is_none() && (self.live > 0 || self.phones > 0 || self.automations > 0)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]

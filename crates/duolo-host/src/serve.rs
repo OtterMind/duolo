@@ -123,12 +123,15 @@ fn spawn_loops(host: &Arc<HostState>, out: &Arc<Out>, stop: &Arc<AtomicBool>) {
         let mut live_at = Instant::now() - Duration::from_secs(60);
         let by_recent = projects_by_recent(&h);
         while !s.load(Ordering::Relaxed) {
-            let (snapshot, events) = live::poll(&mut h.engine(), by_recent);
+            let ((snapshot, events), live) = {
+                let mut engine = h.engine();
+                (live::poll(&mut engine, by_recent), engine.live_agent_count())
+            };
             if live_at.elapsed().as_millis() as u64 >= duolo_engine::dispatch::LIVE_EVERY_MS {
                 live_at = Instant::now();
                 live::write_live(&h.engine().paths().clone(), &snapshot);
             }
-            let states = live::states_report(&snapshot);
+            let states = live::states_report(&snapshot, live);
             let sent = (events.is_empty() || o.notify("task-events", json!(events)).is_ok())
                 && (last.as_ref() == Some(&snapshot) || o.notify("snapshot", json!(snapshot)).is_ok())
                 && (last_states.as_ref() == Some(&states) || o.notify("task-states", json!(states)).is_ok());

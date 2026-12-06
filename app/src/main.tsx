@@ -5,7 +5,7 @@ import "@fontsource-variable/roboto";
 import "hack-font/build/web/hack.css";
 
 import { listen } from "@tauri-apps/api/event";
-import { invoke } from "@tauri-apps/api/core";
+import { api } from "./lib/api";
 
 import { App } from "./App";
 import { I18nProvider } from "./i18n";
@@ -27,7 +27,7 @@ document.documentElement.classList.add(isMac ? "mac" : "pc");
 if (isMac) parkFocusOffInput();
 
 // 界面报错转给后端写日志。
-const report = (message: string) => void invoke("log", { message }).catch(() => {});
+const report = api.log;
 window.addEventListener("error", (e) => report(`${e.message} @ ${e.filename}:${e.lineno}`));
 window.addEventListener("unhandledrejection", (e) => report(`unhandled: ${String(e.reason)}`));
 

@@ -1,8 +1,4 @@
-//! Duolo 桌面应用的后端。
-//!
-//! 界面在仓库的 `app/` 目录（React + xterm.js）。这里持有 [`Engine`]，把它的能力作为命令提供给界面，
-//! 并在后台定时生成 [`view::Snapshot`]，内容变化时推送给界面。Agent 的原始输出通过
-//! `attach` 命令的 Channel 直接推给 xterm.js。
+//! Desktop shell for the agent host: Tauri commands, windows, native integrations and terminal channels.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -11,29 +7,26 @@ mod awake;
 mod background;
 mod commands;
 mod fnkey;
+mod host_ui;
 mod hosts;
-mod phone;
-mod phone_theme;
 mod platform;
 mod plugin_files;
 mod plugins;
-mod quota_events;
 mod setup;
-#[cfg(unix)]
-use duolo_host::shell_env;
-mod tools;
 mod updater;
 mod uptime;
-use duolo_host::view;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
 use duolo_core::{Paths, UserError};
 use duolo_engine::Engine;
+#[cfg(unix)]
+use duolo_host::shell_env;
+use duolo_host::{phone, phone_theme, quota_events, view};
 use duolo_voice::Recorder;
 #[cfg(target_os = "macos")]
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
@@ -47,17 +40,9 @@ pub(crate) const BACKGROUND_ARG: &str = "--background";
 const QUIT_REPLY: Duration = Duration::from_secs(3);
 /// 强制退出前最多等 Agent 停多久。
 const FORCE_QUIT_AFTER: Duration = Duration::from_secs(8);
-/// How often to look for plans that start without approval.
-const PLAN_CHECK_EVERY: Duration = Duration::from_secs(1);
-/// 状态推送的间隔。
-const SNAPSHOT_INTERVAL: Duration = Duration::from_millis(250);
-/// 生成一次快照拿着引擎的锁超过这么久就记下来。
-const SLOW_SNAPSHOT: Duration = Duration::from_millis(100);
-
 #[derive(Debug)]
 pub struct AppState {
-    /// The local host: the engine and what its commands keep (see duolo_host).
-    host: duolo_host::HostState,
+    host: Arc<duolo_host::Runtime>,
     recorder: Mutex<Option<Recorder>>,
     voice_cancel: Mutex<Option<Arc<AtomicBool>>>,
     /// 等界面来取的"打开项目"请求。
@@ -68,19 +53,8 @@ pub struct AppState {
     asking_quit: AtomicBool,
     /// 正在运行的一键安装或登录。
     setup: setup::Setup,
-    /// 和手机之间的连接，界面加载前在 setup 里建好。
-    link: OnceLock<(duolo_link::Link, Arc<phone::AppHost>)>,
-    /// The plugin host, started in setup after the phone link (see `plugins::start`).
-    plugins: OnceLock<duolo_plugin_host::Host>,
-    /// The remote hosts (a WSL distro), set up in setup; none are connected without `hosts.json`.
-    hosts: OnceLock<Arc<duolo_host::hosts::Hosts>>,
     /// The terminals the UI watches on remote hosts.
     terminals: hosts::Terminals,
-    /// What the desktop keeps of each remote host for reminders, phones and plugins.
-    remote: hosts::Remote,
-    /// A plugin draws the review view: reviews are offered on the desktop and the phone. Kept current on each
-    /// plugin reload, so the phone's overview (built with the engine lock held) never waits for the host.
-    /// A plugin draws the terminal view: plugins may open terminals the user can watch.
     /// 系统通知和 Dock 图标上的数字。
     alerts: alerts::Alerts,
     /// Running without a window, with a tray icon (see `background`).
@@ -88,50 +62,36 @@ pub struct AppState {
     /// Keeps the computer from idle sleep while agents work (see `awake`), and whether that is on in Settings.
     awake: platform::KeepAwake,
     keep_awake: AtomicBool,
-    /// 各个账号的额度（左下角），按账号缓存。
-    /// 侧边栏的项目按最近动过的排（设置里选的），否则按拖好的顺序。
-    projects_by_recent: AtomicBool,
 }
 
 impl AppState {
     fn new(engine: Engine, open_request: Option<String>) -> Self {
         let settings = duolo_core::Settings::load(&engine.paths().settings_file()).unwrap_or_default();
         Self {
-            host: duolo_host::HostState::new(engine),
+            host: Arc::new(duolo_host::Runtime::new(engine, &settings)),
             recorder: Mutex::new(None),
             voice_cancel: Mutex::new(None),
             open_request: Mutex::new(open_request),
             quit_seen: AtomicBool::new(false),
             asking_quit: AtomicBool::new(false),
             setup: setup::Setup::default(),
-            link: OnceLock::new(),
-            plugins: OnceLock::new(),
-            hosts: OnceLock::new(),
             terminals: Default::default(),
-            remote: Default::default(),
             alerts: alerts::Alerts::new(alerts::NotifyPrefs::from_settings(&settings)),
             background: background::Background::default(),
             awake: platform::KeepAwake::default(),
             keep_awake: AtomicBool::new(settings.keep_awake()),
-            projects_by_recent: AtomicBool::new(settings.projects_by_recent()),
         }
-    }
-
-    /// 给界面和手机的快照。
-    fn snapshot(&self, engine: &mut Engine) -> view::Snapshot {
-        view::snapshot(engine, self.projects_by_recent.load(Ordering::Relaxed))
     }
 }
 
-pub use duolo_host::{Error, Res};
-
 impl std::ops::Deref for AppState {
-    type Target = duolo_host::HostState;
-
+    type Target = duolo_host::Runtime;
     fn deref(&self) -> &Self::Target {
         &self.host
     }
 }
+
+pub use duolo_host::{Error, Res};
 
 /// Turns a Tauri error (a background job that panicked, a window that's gone) into a command's error.
 pub(crate) trait OrInternal<T> {
@@ -237,15 +197,22 @@ fn main() {
             } else if let Some(window) = app.get_webview_window("main") {
                 let _ = window.show();
             }
-            start_link(app.handle());
+            let host = app.state::<AppState>().host.clone();
+            let ui = Arc::new(host_ui::DesktopUi(app.handle().clone()));
+            let window_ui = Arc::downgrade(&ui);
+            host.start_link(platform::device_name(), platform::PLATFORM, move || {
+                if let Some(ui) = window_ui.upgrade() {
+                    let _ = ui.0.emit("desktop-prompts-changed", ());
+                }
+            });
             hosts::start(app.handle());
-            plugins::start(app.handle());
-            if let Err(e) = tools::listen(app.handle()) {
+            duolo_host::plugins::start(&host, ui.clone(), plugins::options());
+            if let Err(e) = duolo_host::tools::listen(&host) {
                 eprintln!("tool listener: {e}");
             }
             let voice = app.state::<AppState>().engine().voice_enabled();
             commands::apply_voice_switch(app.handle(), voice);
-            quota_events::start(app.handle().clone());
+            quota_events::start(host.clone());
             let handle = app.handle().clone();
             platform::init_notifications(move |task| alerts::open_task(&handle, task));
             // Agents that were running when Duolo restarted to update pick up where they were.
@@ -256,9 +223,7 @@ fn main() {
                     eprintln!("resumed {} agents after the restart", resumed.len());
                 }
             });
-            spawn_snapshot_loop(app.handle().clone());
-            spawn_automation_loop(app.handle().clone());
-            spawn_plan_loop(app.handle().clone());
+            duolo_host::start_loops(host, ui);
             fnkey::start(app.handle().clone());
             updater::start(app.handle());
             Ok(())
@@ -292,11 +257,15 @@ fn main() {
             hosts::host_open_terminal,
             hosts::host_clipboard_paths,
             commands::quit_options,
+            request_full_quit,
             commands::go_background,
             commands::set_link_paused,
             commands::background_settings,
             commands::set_launch_at_login,
             commands::set_login_asked,
+            commands::next_desktop_prompt,
+            commands::request_plugin_consent,
+            commands::finish_plugin_consent,
             commands::set_keep_awake,
             commands::offline_summary,
             commands::set_quit_to_background,
@@ -590,13 +559,15 @@ pub(crate) fn quit_now(app: &AppHandle) {
     });
 }
 
-/// "Quit Duolo" in the tray: there is no window to ask in, so running agents are confirmed in a system dialog.
-pub(crate) fn quit_from_tray(app: &AppHandle) {
-    let live = app.state::<AppState>().engine().summary();
-    let count = live.running + live.needs_input;
-    if count == 0 {
-        return quit_now(app);
+/// Both the window and the tray use this policy for a full quit that has not been confirmed.
+#[tauri::command]
+fn request_full_quit(app: AppHandle) {
+    let state = app.state::<AppState>();
+    let options = commands::current_quit_options(&state);
+    if !options.confirm_full_quit() {
+        return quit_now(&app);
     }
+    let count = options.live;
     let buttons =
         MessageDialogButtons::OkCancelCustom(duolo_core::t("confirm.quitAction"), duolo_core::t("common.cancel"));
     let handle = app.clone();
@@ -610,121 +581,6 @@ pub(crate) fn quit_from_tray(app: &AppHandle) {
                 quit_now(&handle);
             }
         });
-}
-
-/// 连上服务器，等手机来配对、收发（见 `duolo_link`）。没配置服务器时什么也不做。
-fn start_link(app: &AppHandle) {
-    let state = app.state::<AppState>();
-    let (paths, server) = {
-        let engine = state.engine();
-        (engine.paths().clone(), engine.config().server.clone())
-    };
-    let settings = duolo_core::Settings::load(&paths.settings_file()).unwrap_or_default();
-    let host = Arc::new(phone::AppHost::new(app.clone(), &settings));
-    let options =
-        duolo_link::Options { paths, server, name: platform::device_name(), platform: platform::PLATFORM.into() };
-    let link = duolo_link::Link::start(options, host.clone());
-    let _ = state.link.set((link, host));
-}
-
-/// 后台定时生成状态快照，变化时推送给界面；有在线的手机时也推给它们。
-fn spawn_snapshot_loop(app: AppHandle) {
-    thread::spawn(move || {
-        let mut last = None;
-        let mut live_at = std::time::Instant::now() - std::time::Duration::from_secs(60);
-        loop {
-            let state = app.state::<AppState>();
-            let link = state.link.get();
-            let held = std::time::Instant::now();
-            let (snapshot, events, overview, due, pushes) = {
-                let mut engine = state.engine();
-                let (snapshot, events) =
-                    duolo_host::live::poll(&mut engine, state.projects_by_recent.load(Ordering::Relaxed));
-                let overview = link
-                    .filter(|(link, _)| link.wants_updates())
-                    .map(|(_, host)| host.overview(&mut engine, &snapshot));
-                // Reminders plugins asked for since the last snapshot (when to remind is theirs, see `alerts`):
-                // a system notification here, a push to the phone.
-                let due = state.alerts.take();
-                let pushes = match link {
-                    Some((link, _)) if !due.is_empty() && link.has_phones() => {
-                        phone::notices(&mut engine, &snapshot, &due)
-                    }
-                    _ => Vec::new(),
-                };
-                (snapshot, events, overview, due, pushes)
-            };
-            // 各任务的实时状态写给命令行（调度 bot 的 `duolo status`）。
-            if live_at.elapsed().as_millis() as u64 >= duolo_engine::dispatch::LIVE_EVERY_MS {
-                live_at = std::time::Instant::now();
-                duolo_host::live::write_live(&state.engine().paths().clone(), &snapshot);
-            }
-            // 拿着锁的这段挡住所有按键和手机命令，太久时记一笔，方便找界面、手机变慢的原因。
-            if held.elapsed() > SLOW_SNAPSHOT {
-                eprintln!("snapshot: held the engine for {:?}", held.elapsed());
-            }
-            // The remote hosts' tasks: reminded, pushed and counted like this computer's.
-            let remote = state.remote.states();
-            let mut pushes = pushes;
-            if link.is_some_and(|(link, _)| link.has_phones()) {
-                pushes.extend(due.iter().filter_map(|n| alerts::remote_notice(&remote, n)));
-            }
-            state.alerts.show(&app, &snapshot, &remote, &due);
-            let (running, needs_input) = remote
-                .iter()
-                .fold((snapshot.running, snapshot.needs_input), |(r, n), (_, s)| (r + s.running, n + s.needs_input));
-            background::refresh(&app, running, needs_input);
-            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
-            state.awake.set(awake::wanted(state.keep_awake.load(Ordering::Relaxed), &snapshot, now));
-            if let Some((link, _)) = link {
-                link.notify(pushes);
-            }
-            // 任务的事件流（对话、工具调用、状态、等你选……），手机端也用它。The remote hosts' share of the
-            // overview and their events go too: phones replace the whole overview each time.
-            let remote_events = state.remote.take_events();
-            if let (Some((link, _)), Some(mut overview)) = (link, overview) {
-                if let Some(hosts) = state.hosts.get() {
-                    state.remote.phone_parts(&app, hosts, false).add_to(&mut overview);
-                }
-                let all: Vec<_> = events.iter().chain(&remote_events).cloned().collect();
-                link.publish(overview, &all);
-            }
-            // Plugins get the same events, queued per plugin; the engine lock is already released here.
-            if let Some(plugins) = state.plugins.get() {
-                plugins.deliver(&events);
-                plugins.deliver(&remote_events);
-                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
-                plugins.deliver_states(&alerts::task_states(&snapshot, &remote, now.as_millis() as u64));
-            }
-            if !events.is_empty() {
-                let _ = app.emit("task-events", &events);
-            }
-            if last.as_ref() != Some(&snapshot) {
-                let _ = app.emit("snapshot", &snapshot);
-                last = Some(snapshot);
-            }
-            thread::sleep(SNAPSHOT_INTERVAL);
-        }
-    });
-}
-
-/// Starts the plans the bot submitted that need no approval (see `duolo_engine::dispatch::start_pending`). Its own loop:
-/// creating worktrees takes seconds, and a plan should start within a second of `duolo plan propose`.
-fn spawn_plan_loop(app: AppHandle) {
-    thread::spawn(move || loop {
-        duolo_host::live::start_plans(&app.state::<AppState>());
-        thread::sleep(PLAN_CHECK_EVERY);
-    });
-}
-
-/// Background loop for automations: creates tasks and starts agents when due (see `duolo_engine::automation`); due patrols
-/// and the bot's wake-ups run here too (see `duolo_engine::patrol`, `duolo_engine::wake`).
-/// Kept apart from the snapshot loop: creating a task takes seconds and must not slow the 250ms snapshots.
-fn spawn_automation_loop(app: AppHandle) {
-    thread::spawn(move || loop {
-        duolo_host::live::run_due(&app.state::<AppState>());
-        thread::sleep(duolo_engine::automation::CHECK_EVERY);
-    });
 }
 
 #[cfg(target_os = "macos")]

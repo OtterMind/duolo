@@ -489,6 +489,17 @@ fn a_hosts_agents_resume_after_an_update_restart() {
     s.connected("dev");
     s.hosts.call("dev", "start_agent", json!({ "task": 1, "agent": 1 })).unwrap();
     assert_eq!(until_started(1), 1);
+    // It tells the desktop, which asks before quitting while a host has agents running.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let reported = loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        match s.events.recv_timeout(left) {
+            Ok(Event::Notify { method, params, .. }) if method == "task-states" && params["live"] == 1 => break true,
+            Ok(_) => {}
+            Err(_) => break false,
+        }
+    };
+    assert!(reported, "the host's running agent wasn't reported");
     assert_eq!(s.hosts.prepare_restart(Duration::from_secs(10)), 1);
     // Quitting to restart, then the new desktop connecting.
     s.hosts.disconnect_all(Duration::from_secs(10));

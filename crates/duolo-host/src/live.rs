@@ -52,6 +52,10 @@ pub struct StatesReport {
     pub tasks: Vec<TaskStatus>,
     pub running: usize,
     pub needs_input: usize,
+    /// Its agents' sessions and reviews that quitting the desktop would stop (`Engine::live_agent_count`), idle ones
+    /// included: the desktop asks before quitting while there are any, here or on a host.
+    #[serde(default)]
+    pub live: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -71,7 +75,7 @@ pub struct TaskStatus {
     pub last: String,
 }
 
-pub fn states_report(snapshot: &Snapshot) -> StatesReport {
+pub fn states_report(snapshot: &Snapshot, live: usize) -> StatesReport {
     let tasks = snapshot
         .projects
         .iter()
@@ -94,5 +98,5 @@ pub fn states_report(snapshot: &Snapshot) -> StatesReport {
             last: task.last.clone(),
         })
         .collect();
-    StatesReport { tasks, running: snapshot.running, needs_input: snapshot.needs_input }
+    StatesReport { tasks, running: snapshot.running, needs_input: snapshot.needs_input, live }
 }

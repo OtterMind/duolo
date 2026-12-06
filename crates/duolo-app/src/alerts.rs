@@ -10,6 +10,7 @@ use std::sync::Mutex;
 
 use duolo_core::wire::TaskState;
 use duolo_core::{Settings, TaskId};
+use duolo_host::live::{StatesReport, TaskStatus};
 use duolo_plugin_api::manifest::SoundEvent;
 use duolo_plugin_api::protocol::{NoticeKind, TaskStateEntry, TaskStates, TaskStatesKind};
 use serde::{Deserialize, Serialize};
@@ -114,7 +115,7 @@ impl Alerts {
 
     /// The computer's channel: a system notification (not for the task the user is looking at, nor for kinds
     /// turned off in settings) and a sound.
-    pub fn show(&self, app: &AppHandle, snapshot: &Snapshot, notices: &[Notice]) {
+    pub fn show(&self, app: &AppHandle, snapshot: &Snapshot, remote: &[(String, StatesReport)], notices: &[Notice]) {
         // 窗口不在前台（隐藏、最小化、切到别的程序）时谁也没在看。
         let viewing = if self.focused.load(Ordering::Relaxed) {
             self.viewing.lock().map(|v| v.clone()).unwrap_or_default()
@@ -124,7 +125,15 @@ impl Alerts {
         let app_id = app.config().identifier.clone();
         let due = due_here(notices, self.prefs(), &viewing);
         for notice in &due {
-            let Some(task) = tasks(snapshot).find(|t| t.id == notice.task) else { continue };
+            let Some(task) = tasks(snapshot).find(|t| t.id == notice.task) else {
+                // A remote host's task (a WSL distro's).
+                if let Some((_, t)) = remote_task(remote, notice.task) {
+                    let title = if t.untitled { duolo_core::t("task.untitled") } else { t.title.clone() };
+                    let body = body_text(notice.state, &t.writer, &t.reviewer, t.issues);
+                    crate::platform::notify(&app_id, notice.task, &title, &body);
+                }
+                continue;
+            };
             if Some(task.id) == snapshot.bot {
                 if let Some(text) = bot_waiting(snapshot).filter(|_| notice.state == TaskState::NeedsYou) {
                     crate::platform::notify(&app_id, task.id, &duolo_core::t("bot.name"), &text);
@@ -144,15 +153,44 @@ impl Alerts {
 
 /// Every task's state, as the task list shows it, for plugins (`task_states`). Duolo Bot counts as waiting for you while
 /// a plan waits for approval or it asks you to pick (see [`bot_waiting`]), so the usual reminders cover it.
-pub fn task_states(snapshot: &Snapshot, at: u64) -> TaskStates {
+pub fn task_states(snapshot: &Snapshot, remote: &[(String, StatesReport)], at: u64) -> TaskStates {
     let waiting = bot_waiting(snapshot).is_some();
-    let tasks = tasks(snapshot)
+    let mut tasks: Vec<TaskStateEntry> = tasks(snapshot)
         .map(|t| {
             let state = if waiting && Some(t.id) == snapshot.bot { TaskState::NeedsYou } else { t.state };
             TaskStateEntry { task: TaskId(t.id), state, automation: t.automation.is_some() }
         })
         .collect();
+    // The remote hosts' tasks too, in the desktop's numbering, so the same reminders cover them.
+    for (host, report) in remote {
+        tasks.extend(report.tasks.iter().map(|t| TaskStateEntry {
+            task: TaskId(duolo_host::hosts::remote_task(host, t.id)),
+            state: t.state,
+            automation: t.automation,
+        }));
+    }
     TaskStates { kind: TaskStatesKind::TaskStates, at, tasks }
+}
+
+/// A remote host's task by its number in the desktop's numbering.
+fn remote_task(remote: &[(String, StatesReport)], task: u64) -> Option<(&str, &TaskStatus)> {
+    remote.iter().find_map(|(host, report)| {
+        report.tasks.iter().find(|t| duolo_host::hosts::remote_task(host, t.id) == task).map(|t| (host.as_str(), t))
+    })
+}
+
+/// A push to the phone for a remote host's task.
+pub fn remote_notice(remote: &[(String, StatesReport)], notice: &Notice) -> Option<duolo_core::wire::Notice> {
+    let (host, t) = remote_task(remote, notice.task)?;
+    Some(duolo_core::wire::Notice {
+        task: TaskId(notice.task),
+        project: duolo_host::hosts::remote_project(host, &t.project),
+        title: t.title.clone(),
+        untitled: t.untitled,
+        state: notice.state,
+        issues: t.issues,
+        text: t.last.clone(),
+    })
 }
 
 /// What the UI hears on `alert-sound`.
@@ -217,13 +255,17 @@ fn tasks(snapshot: &Snapshot) -> impl Iterator<Item = &TaskView> {
 
 /// 通知的正文：谁、发生了什么。
 fn body(task: &TaskView, state: TaskState) -> String {
-    let writer = || task.agents.iter().find(|a| a.role == Role::Writer).map(|a| a.name.clone()).unwrap_or_default();
-    let reviewer = task.reviewer.name.clone();
-    let issues = task.review.as_ref().map_or(0, |r| r.issues).to_string();
+    let writer = task.agents.iter().find(|a| a.role == Role::Writer).map(|a| a.name.clone()).unwrap_or_default();
+    let issues = task.review.as_ref().map_or(0, |r| r.issues);
+    body_text(state, &writer, &task.reviewer.name, issues)
+}
+
+fn body_text(state: TaskState, writer: &str, reviewer: &str, issues: u32) -> String {
+    let issues = issues.to_string();
     match state {
-        TaskState::NeedsYou => duolo_core::tf("notify.needsYou", &[("agent", &writer())]),
-        TaskState::Crashed => duolo_core::tf("notify.crashed", &[("agent", &writer())]),
-        TaskState::Written => duolo_core::tf("notify.written", &[("agent", &writer())]),
+        TaskState::NeedsYou => duolo_core::tf("notify.needsYou", &[("agent", &writer)]),
+        TaskState::Crashed => duolo_core::tf("notify.crashed", &[("agent", &writer)]),
+        TaskState::Written => duolo_core::tf("notify.written", &[("agent", &writer)]),
         TaskState::Passed => duolo_core::tf("notify.passed", &[("agent", &reviewer)]),
         TaskState::Issues => duolo_core::tf("notify.issues", &[("agent", &reviewer), ("count", &issues)]),
         TaskState::ReviewFailed => duolo_core::tf("notify.reviewFailed", &[("agent", &reviewer)]),
@@ -243,6 +285,49 @@ mod tests {
 
     fn notice(task: u64, state: TaskState, kind: NoticeKind) -> Notice {
         Notice { task, state, kind }
+    }
+
+    fn ubuntu() -> Vec<(String, StatesReport)> {
+        let task = TaskStatus {
+            id: 3,
+            project: "shop".into(),
+            title: "Fix the cart".into(),
+            untitled: false,
+            state: TaskState::NeedsYou,
+            automation: false,
+            issues: 0,
+            writer: "W".into(),
+            reviewer: "R".into(),
+            last: "Run the tests?".into(),
+        };
+        vec![("wsl:Ubuntu".into(), StatesReport { tasks: vec![task], running: 0, needs_input: 1 })]
+    }
+
+    /// A WSL host's tasks get the same reminders: plugins see their states in the desktop's numbering, and a
+    /// reminder for one becomes a phone push with its title and last words (Orca #57733: phones saw nothing of them).
+    #[test]
+    fn remote_tasks_are_reminded_too() {
+        let id = duolo_host::hosts::remote_task("wsl:Ubuntu", 3);
+        let snapshot = Snapshot {
+            projects: vec![],
+            projects_by_recent: false,
+            automations: vec![],
+            automations_project: None,
+            bot: None,
+            bot_project: None,
+            dispatch: false,
+            plans: vec![],
+            bot_ask: None,
+            running: 0,
+            needs_input: 0,
+        };
+        let states = task_states(&snapshot, &ubuntu(), 1);
+        assert!(states.tasks.iter().any(|t| t.task == TaskId(id) && t.state == TaskState::NeedsYou));
+        let push = remote_notice(&ubuntu(), &notice(id, TaskState::NeedsYou, NoticeKind::NeedsYou)).unwrap();
+        assert_eq!(push.task, TaskId(id));
+        assert_eq!(push.project, duolo_host::hosts::remote_project("wsl:Ubuntu", "shop"));
+        assert_eq!((push.title.as_str(), push.text.as_str()), ("Fix the cart", "Run the tests?"));
+        assert_eq!(remote_notice(&ubuntu(), &notice(3, TaskState::NeedsYou, NoticeKind::NeedsYou)), None);
     }
 
     #[test]

@@ -156,6 +156,7 @@ impl duolo_link::Host for AppHost {
         if let Some(hosts) = state.hosts.get() {
             for entry in hosts.connected() {
                 if let Some(remote) = ask::<Overview>(hosts, &entry.id, "phone_overview", serde_json::Value::Null) {
+                    duolo_host::phone::add_agents(&mut overview.agents, remote.agents.clone());
                     let (projects, tasks) = duolo_host::phone::remote_part(&entry.id, &entry.name, remote);
                     overview.projects.extend(projects);
                     overview.tasks.extend(tasks);

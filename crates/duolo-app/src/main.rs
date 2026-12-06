@@ -76,6 +76,8 @@ pub struct AppState {
     hosts: OnceLock<Arc<duolo_host::hosts::Hosts>>,
     /// The terminals the UI watches on remote hosts.
     terminals: hosts::Terminals,
+    /// What the desktop keeps of each remote host for reminders, phones and plugins.
+    remote: hosts::Remote,
     /// A plugin draws the review view: reviews are offered on the desktop and the phone. Kept current on each
     /// plugin reload, so the phone's overview (built with the engine lock held) never waits for the host.
     /// A plugin draws the terminal view: plugins may open terminals the user can watch.
@@ -106,6 +108,7 @@ impl AppState {
             plugins: OnceLock::new(),
             hosts: OnceLock::new(),
             terminals: Default::default(),
+            remote: Default::default(),
             alerts: alerts::Alerts::new(alerts::NotifyPrefs::from_settings(&settings)),
             background: background::Background::default(),
             awake: platform::KeepAwake::default(),
@@ -660,22 +663,41 @@ fn spawn_snapshot_loop(app: AppHandle) {
             if held.elapsed() > SLOW_SNAPSHOT {
                 eprintln!("snapshot: held the engine for {:?}", held.elapsed());
             }
-            state.alerts.show(&app, &snapshot, &due);
-            background::refresh(&app, snapshot.running, snapshot.needs_input);
+            // The remote hosts' tasks: reminded, pushed and counted like this computer's.
+            let remote = state.remote.states();
+            let mut pushes = pushes;
+            if link.is_some_and(|(link, _)| link.has_phones()) {
+                pushes.extend(due.iter().filter_map(|n| alerts::remote_notice(&remote, n)));
+            }
+            state.alerts.show(&app, &snapshot, &remote, &due);
+            let (running, needs_input) = remote
+                .iter()
+                .fold((snapshot.running, snapshot.needs_input), |(r, n), (_, s)| (r + s.running, n + s.needs_input));
+            background::refresh(&app, running, needs_input);
             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
             state.awake.set(awake::wanted(state.keep_awake.load(Ordering::Relaxed), &snapshot, now));
             if let Some((link, _)) = link {
                 link.notify(pushes);
             }
-            // 任务的事件流（对话、工具调用、状态、等你选……），手机端也用它。
-            if let (Some((link, _)), Some(overview)) = (link, overview) {
-                link.publish(overview, &events);
+            // 任务的事件流（对话、工具调用、状态、等你选……），手机端也用它。The remote hosts' share of the
+            // overview and their events go too: phones replace the whole overview each time.
+            let remote_events = state.remote.take_events();
+            if let (Some((link, _)), Some(mut overview)) = (link, overview) {
+                if let Some(hosts) = state.hosts.get() {
+                    let (projects, tasks, agents) = state.remote.phone_parts(hosts);
+                    overview.projects.extend(projects);
+                    overview.tasks.extend(tasks);
+                    duolo_host::phone::add_agents(&mut overview.agents, agents);
+                }
+                let all: Vec<_> = events.iter().chain(&remote_events).cloned().collect();
+                link.publish(overview, &all);
             }
             // Plugins get the same events, queued per plugin; the engine lock is already released here.
             if let Some(plugins) = state.plugins.get() {
                 plugins.deliver(&events);
+                plugins.deliver(&remote_events);
                 let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
-                plugins.deliver_states(&alerts::task_states(&snapshot, now.as_millis() as u64));
+                plugins.deliver_states(&alerts::task_states(&snapshot, &remote, now.as_millis() as u64));
             }
             if !events.is_empty() {
                 let _ = app.emit("task-events", &events);

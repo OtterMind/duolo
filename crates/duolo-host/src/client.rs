@@ -223,6 +223,18 @@ mod tests {
         c.served.join().unwrap();
     }
 
+    /// The host tells the desktop its tasks' states for reminders when it starts and when they change.
+    #[test]
+    fn the_host_reports_its_tasks_states() {
+        let c = connect();
+        c.remote.hello().unwrap();
+        let states = wait_for(&c.notes, "task-states", |_| true);
+        let report: crate::live::StatesReport = serde_json::from_value(states).unwrap();
+        assert_eq!((report.running, report.needs_input), (0, 0));
+        c.remote.shutdown(Duration::from_secs(10)).unwrap();
+        c.served.join().unwrap();
+    }
+
     #[test]
     fn the_host_stops_when_its_input_ends() {
         let c = connect();

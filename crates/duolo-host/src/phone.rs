@@ -367,9 +367,19 @@ fn bot_home_overview(engine: &Engine) -> BotHomeOverview {
     }
 }
 
+/// Adds a host's agents to the phones' list, once each: a WSL host often has agents this computer doesn't, and a
+/// phone creating a task on it picks from this list.
+pub fn add_agents(into: &mut Vec<AgentOption>, agents: Vec<AgentOption>) {
+    for agent in agents {
+        if !into.iter().any(|a| a.kind == agent.kind) {
+            into.push(agent);
+        }
+    }
+}
+
 /// A remote host's projects and tasks as the desktop sends them to phones: numbered the desktop's way
 /// (`hosts::remote_task`, `hosts::remote_project`, the same as the UI) and labelled with the host's `name`. Its
-/// agents, plans, automations and bot stay its own for now (step 5 continues there).
+/// plans, automations and bot stay its own for now.
 pub fn remote_part(host: &str, name: &str, overview: Overview) -> (Vec<ProjectOverview>, Vec<TaskOverview>) {
     let projects = overview
         .projects
@@ -443,6 +453,14 @@ mod tests {
         assert_eq!(serde_json::to_value(&routed).unwrap()["project"], "shop");
         // The bot, plans and automations are this computer's.
         assert_eq!(command_on(&Command::OpenBot, ubuntu), None);
+    }
+
+    #[test]
+    fn a_hosts_agents_join_the_list_once() {
+        let option = |kind: &str| AgentOption { kind: kind.into(), name: kind.to_uppercase(), color: None };
+        let mut list = vec![option("a")];
+        add_agents(&mut list, vec![option("a"), option("b")]);
+        assert_eq!(list.iter().map(|a| a.kind.as_str()).collect::<Vec<_>>(), ["a", "b"]);
     }
 
     #[test]

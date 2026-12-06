@@ -111,6 +111,7 @@ fn spawn_loops(host: &Arc<HostState>, out: &Arc<Out>, stop: &Arc<AtomicBool>) {
     let (h, o, s) = (host.clone(), out.clone(), stop.clone());
     thread::spawn(move || {
         let mut last = None;
+        let mut last_states = None;
         let mut live_at = Instant::now() - Duration::from_secs(60);
         let by_recent = projects_by_recent(&h);
         while !s.load(Ordering::Relaxed) {
@@ -119,8 +120,11 @@ fn spawn_loops(host: &Arc<HostState>, out: &Arc<Out>, stop: &Arc<AtomicBool>) {
                 live_at = Instant::now();
                 live::write_live(&h.engine().paths().clone(), &snapshot);
             }
+            let states = live::states_report(&snapshot);
             let sent = (events.is_empty() || o.notify("task-events", json!(events)).is_ok())
-                && (last.as_ref() == Some(&snapshot) || o.notify("snapshot", json!(snapshot)).is_ok());
+                && (last.as_ref() == Some(&snapshot) || o.notify("snapshot", json!(snapshot)).is_ok())
+                && (last_states.as_ref() == Some(&states) || o.notify("task-states", json!(states)).is_ok());
+            last_states = Some(states);
             if !sent {
                 // The desktop is gone; the input ends too and `serve` cleans up.
                 break;

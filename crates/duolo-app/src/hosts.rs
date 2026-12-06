@@ -50,15 +50,31 @@ pub fn start(app: &AppHandle) {
 }
 
 fn on_event(app: &AppHandle, event: Event) {
+    let remote = &app.state::<AppState>().remote;
     match event {
         Event::Status { host, status } => {
+            match status {
+                Status::Connected { .. } => remote.changed(&host),
+                Status::Failed { .. } | Status::Stopped => remote.forget(&host),
+                Status::Connecting => {}
+            }
             let _ = app.emit("host-status", json!({ "host": host, "status": status }));
         }
         Event::Notify { host, method, params } => match method.as_str() {
             "snapshot" => {
+                remote.changed(&host);
                 let _ = app.emit("host-snapshot", json!({ "host": host, "snapshot": params }));
             }
+            "task-states" => {
+                if let Ok(states) = serde_json::from_value(params) {
+                    remote.lock().hosts.entry(host).or_default().states = states;
+                }
+            }
             "task-events" => {
+                if let Ok(events) = serde_json::from_value::<Vec<duolo_core::TaskEvent>>(params.clone()) {
+                    let events = events.into_iter().map(|e| duolo_host::phone::remote_event(&host, e));
+                    remote.lock().events.extend(events);
+                }
                 let _ = app.emit("host-task-events", json!({ "host": host, "events": params }));
             }
             "terminal" => terminal_output(app, host, params),
@@ -278,4 +294,81 @@ fn upload(state: &AppState, host: &str, path: &str) -> Res<String> {
     let data = base64::engine::general_purpose::STANDARD.encode(std::fs::read(path)?);
     let saved = hosts(state)?.call(host, "save_paste", json!({ "name": name, "data": data }))?;
     saved.as_str().map(String::from).ok_or_else(|| duolo_host::Error::internal("save_paste: no path".into()))
+}
+
+/// What the desktop keeps of each connected host for its own loops (reminders, phones, plugins): the tasks' states
+/// it last reported, its share of the phones' overview (fetched again once the host's snapshot changed), and task
+/// events not yet passed on. A host that goes away is forgotten, so its tasks stop counting.
+#[derive(Default)]
+pub struct Remote(Mutex<RemoteInner>);
+
+#[derive(Default)]
+struct RemoteInner {
+    hosts: std::collections::BTreeMap<String, HostCache>,
+    events: Vec<duolo_core::TaskEvent>,
+}
+
+/// A host's projects, tasks and agents for phones.
+type PhonePart =
+    (Vec<duolo_core::wire::ProjectOverview>, Vec<duolo_core::wire::TaskOverview>, Vec<duolo_core::wire::AgentOption>);
+
+#[derive(Default)]
+struct HostCache {
+    states: duolo_host::live::StatesReport,
+    phone: Option<PhonePart>,
+}
+
+impl std::fmt::Debug for Remote {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Remote").field("hosts", &self.lock().hosts.len()).finish()
+    }
+}
+
+impl Remote {
+    fn lock(&self) -> std::sync::MutexGuard<'_, RemoteInner> {
+        self.0.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Each host's tasks' states, for reminders.
+    pub fn states(&self) -> Vec<(String, duolo_host::live::StatesReport)> {
+        self.lock().hosts.iter().map(|(host, c)| (host.clone(), c.states.clone())).collect()
+    }
+
+    /// The hosts' task events since the last call, in the desktop's numbering.
+    pub fn take_events(&self) -> Vec<duolo_core::TaskEvent> {
+        std::mem::take(&mut self.lock().events)
+    }
+
+    fn changed(&self, host: &str) {
+        self.lock().hosts.entry(host.to_string()).or_default().phone = None;
+    }
+
+    fn forget(&self, host: &str) {
+        self.lock().hosts.remove(host);
+    }
+
+    /// The connected hosts' projects, tasks and agents for phones, asked again of those whose snapshot changed.
+    /// Called without the engine's lock: asking takes a moment.
+    pub fn phone_parts(&self, hosts: &Hosts) -> PhonePart {
+        let (mut projects, mut tasks, mut agents) = (Vec::new(), Vec::new(), Vec::new());
+        for entry in hosts.connected() {
+            let cached = self.lock().hosts.get(&entry.id).and_then(|c| c.phone.clone());
+            let part = match cached {
+                Some(part) => part,
+                None => {
+                    let Ok(value) = hosts.call(&entry.id, "phone_overview", Value::Null) else { continue };
+                    let Ok(overview) = serde_json::from_value::<duolo_core::wire::Overview>(value) else { continue };
+                    let host_agents = overview.agents.clone();
+                    let (p, t) = duolo_host::phone::remote_part(&entry.id, &entry.name, overview);
+                    let part = (p, t, host_agents);
+                    self.lock().hosts.entry(entry.id.clone()).or_default().phone = Some(part.clone());
+                    part
+                }
+            };
+            projects.extend(part.0);
+            tasks.extend(part.1);
+            duolo_host::phone::add_agents(&mut agents, part.2);
+        }
+        (projects, tasks, agents)
+    }
 }

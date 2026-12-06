@@ -44,3 +44,55 @@ pub fn run_due(host: &HostState) {
     duolo_engine::patrol::run_due(&host.engine);
     duolo_engine::wake::run_due(&host.engine);
 }
+
+/// What reminders need of a host's tasks (`task-states`, pushed when it changes): the desktop shows the system
+/// notifications and phone pushes for every host's tasks, and counts them on its icon.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct StatesReport {
+    pub tasks: Vec<TaskStatus>,
+    pub running: usize,
+    pub needs_input: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TaskStatus {
+    pub id: u64,
+    pub project: String,
+    pub title: String,
+    pub untitled: bool,
+    pub state: duolo_core::wire::TaskState,
+    pub automation: bool,
+    /// Issues the last review found.
+    pub issues: u32,
+    /// The writer's and reviewer's names, for the notification's text.
+    pub writer: String,
+    pub reviewer: String,
+    /// The last thing the agent said.
+    pub last: String,
+}
+
+pub fn states_report(snapshot: &Snapshot) -> StatesReport {
+    let tasks = snapshot
+        .projects
+        .iter()
+        .flat_map(|p| p.tasks.iter().map(move |t| (p, t)))
+        .map(|(project, task)| TaskStatus {
+            id: task.id,
+            project: project.id.clone(),
+            title: task.title.clone(),
+            untitled: task.untitled,
+            state: task.state,
+            automation: task.automation.is_some(),
+            issues: task.review.as_ref().map_or(0, |r| r.issues),
+            writer: task
+                .agents
+                .iter()
+                .find(|a| a.role == view::Role::Writer)
+                .map(|a| a.name.clone())
+                .unwrap_or_default(),
+            reviewer: task.reviewer.name.clone(),
+            last: task.last.clone(),
+        })
+        .collect();
+    StatesReport { tasks, running: snapshot.running, needs_input: snapshot.needs_input }
+}

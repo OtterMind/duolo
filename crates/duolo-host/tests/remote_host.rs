@@ -458,12 +458,22 @@ mod in_wsl {
         Target::wsl(&env("DUOLO_TEST_WSL_DISTRO"))
     }
 
+    /// `wsl.exe` with `args`, tried again once if it doesn't return in time: on a CI runner it once hung on
+    /// `--terminate`, and the job sat out its whole hour instead of failing.
     fn wsl_exe(args: &[&str]) -> std::process::Output {
-        duolo_core::process::command(duolo_host::hosts::wsl_exe().unwrap())
-            .args(args)
-            .env("WSL_UTF8", "1")
-            .output()
-            .unwrap()
+        const WAIT: Duration = Duration::from_secs(90);
+        for _ in 0..2 {
+            let mut cmd = duolo_core::process::command(duolo_host::hosts::wsl_exe().unwrap());
+            cmd.args(args).env("WSL_UTF8", "1").stdin(std::process::Stdio::null());
+            match duolo_core::process::output_tree_within(&mut cmd, WAIT) {
+                Ok(out) => return out,
+                Err(err) if err.kind() == std::io::ErrorKind::TimedOut => {
+                    eprintln!("wsl.exe {args:?} didn't return in {WAIT:?}; trying again");
+                }
+                Err(err) => panic!("wsl.exe {args:?}: {err}"),
+            }
+        }
+        panic!("wsl.exe {args:?} didn't return in {WAIT:?}, twice: wsl.exe itself hangs on this machine");
     }
 
     /// Detected from the registry as the WSL version it runs on, then installed and served through `wsl.exe`

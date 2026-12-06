@@ -158,7 +158,6 @@ export function TaskView(props: Props) {
         <TaskToolbar
           task={task}
           agent={agent}
-          agents={agents}
           reviewOpen={reviewOpen}
           onReviewToggle={() => onReviewOpenChange(!reviewOpen)}
           onHandoff={props.onHandoff}

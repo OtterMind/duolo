@@ -13,6 +13,7 @@ import {
   Columns2,
   Ellipsis,
   FileDiff,
+  Forward,
   Maximize2,
   MessagesSquare,
   Minimize2,
@@ -24,7 +25,6 @@ import {
 
 import { errorMessage, useT } from "../i18n";
 import { api, type Agent, type Permission, type Surface, type Task, type TaskAction } from "../lib/api";
-import type { AgentOption } from "../lib/agents";
 import { elapsed, isLive } from "../lib/format";
 import { isMac, kbd, matches } from "../lib/platform";
 import { pluginShortcutAllowed } from "../lib/shortcuts";
@@ -46,7 +46,6 @@ import {
 } from "../lib/toolbar";
 import { runPluginAction, useActionStatuses, usePluginActions } from "../lib/usePluginActions";
 import type { WhenContext } from "../lib/when";
-import { AgentIcon } from "./AgentIcon";
 import { decideCount, type BotContext } from "./Bot";
 import { toggleBotPanel, useBotPanel } from "../lib/botPanel";
 import type { ConfirmSpec } from "./Confirm";
@@ -57,8 +56,6 @@ interface Props {
   task: Task;
   /** The agent the task page shows (the writer, or the first agent). */
   agent: Agent;
-  /** Agents the task could be handed to. */
-  agents: AgentOption[];
   reviewOpen: boolean;
   onReviewToggle(): void;
   onHandoff(): void;
@@ -178,7 +175,6 @@ export function TaskToolbar(props: Props) {
         return (
           <ReviewButton
             task={task}
-            others={props.agents.filter((a) => a.installed && a.id !== agent?.kind)}
             open={props.reviewOpen}
             onHandoff={props.onHandoff}
             onToggle={props.onReviewToggle}
@@ -499,14 +495,11 @@ function SurfaceSwitch({
  */
 function ReviewButton({
   task,
-  others,
   open,
   onHandoff,
   onToggle,
 }: {
   task: Task;
-  /** Other agents it can go to (installed, not the current writer). */
-  others: AgentOption[];
   open: boolean;
   onHandoff(): void;
   onToggle(): void;
@@ -533,19 +526,10 @@ function ReviewButton({
       </button>
     );
   }
-  // The other agents' icons stacked, the reviewer first, so it is clear who it goes to; text when there is none.
   const title = t("handoff.buttonTitle", { agent: task.reviewer.name });
-  const first = (a: AgentOption) => Number(a.id === task.reviewer.kind);
-  const shown = [...others].sort((a, b) => first(b) - first(a)).slice(0, 3);
   return (
-    <button className={`review-btn ${shown.length ? "handoff-stack" : ""}`} onClick={onHandoff} title={title} aria-label={title}>
-      {shown.length
-        ? shown.map((a) => (
-            <span key={a.id} className="handoff-avatar">
-              <AgentIcon kind={a.id} size={12} />
-            </span>
-          ))
-        : t("handoff.button")}
+    <button className="icon-btn" onClick={onHandoff} title={title} aria-label={t("handoff.button")}>
+      <Forward size={15} strokeWidth={1.75} aria-hidden="true" />
     </button>
   );
 }

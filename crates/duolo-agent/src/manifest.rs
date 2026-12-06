@@ -278,6 +278,9 @@ pub struct Screen {
     pub busy: Vec<String>,
     /// 出现这些文字：停在一个要用户选的列表上，这时不能发消息。带编号、有光标的列表不用写，都认得。
     pub choosing: Vec<String>,
+    /// Marks of the highlighted option besides the common ones (`❯`, `›`, `▸`, `▶`), e.g. Gemini CLI's `●`: a
+    /// numbered list with one of them on an option is a choice, whatever language its words are in.
+    pub cursor: Vec<String>,
 }
 
 impl Default for Screen {
@@ -288,6 +291,7 @@ impl Default for Screen {
             approval: words(&["1. yes", "do you want to proceed", "enter to confirm"]),
             busy: words(&["esc to interrupt", "esc to cancel"]),
             choosing: words(&["enter to confirm"]),
+            cursor: Vec::new(),
         }
     }
 }

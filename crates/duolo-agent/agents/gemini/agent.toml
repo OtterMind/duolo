@@ -38,6 +38,8 @@ flags = ["--yolo", "-y"]
 approval = ["allow execution of", "apply this change?", "allow once", "do you trust the files in this folder"]
 busy = ["esc to cancel"]
 choosing = ["allow once", "do you trust the files in this folder", "how would you like to authenticate"]
+# Its highlighted option is marked with a dot ("● 1. Allow once"): a numbered list with it is a choice in any language.
+cursor = ["●"]
 
 [keys]
 interrupt = "\u001B"

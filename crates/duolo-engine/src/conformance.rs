@@ -152,7 +152,7 @@ fn recognizes_its_own_screens() {
         let id = p.id();
         let screen = p.screen();
         let has = |name: &str| fixture_path(p, name).exists();
-        let choosing = |name: &str| is_choosing(&fixture(p, name), &screen.choosing);
+        let choosing = |name: &str| is_choosing(&fixture(p, name), screen);
         if !screen.approval.is_empty() {
             assert_eq!(state(p, "approval.txt"), AgentState::NeedsInput, "{id}");
             assert!(choosing("approval.txt"), "{id}：确认框上不能发消息（回车会替用户选）");

@@ -101,6 +101,7 @@ args = ["-p", "--model", "small"]
 approval = ["1. yes"]      # 画面底部出现：等你确认
 busy = ["esc to interrupt"]      # 画面底部出现：正在工作
 choosing = ["enter to confirm"]  # 出现：停在要选的列表上，不能发消息（有光标的编号列表不用写）
+cursor = ["●"]             # 常见的（❯ › ▸ ▶）以外，它标出当前选项的符号：两个以上编号选项、其中一个带着它，就是在选，不看文字
 
 [keys]
 interrupt = "\u001B"       # 打断

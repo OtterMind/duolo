@@ -608,7 +608,7 @@ impl Engine {
             if submit.pressed.elapsed() < every {
                 continue;
             }
-            let choosing = self.plugin_of(key).map(|p| p.screen().choosing.clone()).unwrap_or_default();
+            let choosing = self.plugin_of(key).map(|p| p.screen().clone()).unwrap_or_default();
             let Some(session) = self.sessions.get_mut(&key) else {
                 self.live.submitting.remove(&key);
                 continue;
@@ -646,7 +646,7 @@ impl Engine {
         if Instant::now() < at {
             return;
         }
-        let choosing = self.plugin_of(key).map(|p| p.screen().choosing.clone()).unwrap_or_default();
+        let choosing = self.plugin_of(key).map(|p| p.screen().clone()).unwrap_or_default();
         let Some(session) = self.sessions.get_mut(&key) else {
             self.live.submitting.remove(&key);
             return;
@@ -718,7 +718,7 @@ impl Engine {
     /// 有没有在等用户选什么（第一次启动时选主题、确认信任目录……）。
     pub(crate) fn can_take_message(&self, key: AgentKey) -> bool {
         let Ok(plugin) = self.plugin_of(key) else { return false };
-        let choosing = &plugin.screen().choosing;
+        let choosing = plugin.screen();
         // 它自己报告状态的话以报告为准；否则看画面上有没有在等用户选的列表。
         self.sessions.get(&key).is_some_and(|s| {
             s.is_ready_for_input()

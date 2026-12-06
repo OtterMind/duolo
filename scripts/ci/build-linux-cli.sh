@@ -22,7 +22,7 @@ docker run --rm \
     apt-get install -y -qq --no-install-recommends build-essential perl curl ca-certificates >/dev/null
     curl -sSf https://sh.rustup.rs | sh -s -- -y -q --profile minimal --default-toolchain stable
     . /cargo/env
-    ldd --version | head -1
+    ldd --version | sed -n 1p  # sed reads it all: head would stop ldd with SIGPIPE under pipefail
     cargo build --locked -p duolo-cli --no-default-features $PROFILE
     # Files the container made belong to the user running the job, not root.
     chown -R "$OWNER" /src/target/glibc-2.31 /cargo/registry'

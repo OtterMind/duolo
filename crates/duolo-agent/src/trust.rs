@@ -29,6 +29,7 @@ pub(crate) fn store(name: &str, key: Option<&str>) -> Option<Box<dyn Store>> {
         // The name Antigravity's declaration used before `json-list` existed.
         ("antigravity", None) => Some(Box::new(TrustedList { key: "trustedWorkspaces".into() })),
         ("kimi", _) => Some(Box::new(KimiRecords)),
+        ("trust-levels", _) => Some(Box::new(TrustLevels)),
         _ => None,
     }
 }
@@ -164,6 +165,69 @@ fn read_json(file: &Path) -> Result<Option<(String, Value)>> {
         }
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(err) => Err(err).with_context(|| format!("cannot read {}", file.display())),
+    }
+}
+
+/// `trust-levels` (Gemini CLI, Qwen Code): a JSON object of folder → `TRUST_FOLDER` / `TRUST_PARENT` (its parent
+/// folder) / `DO_NOT_TRUST`; the longest rule that covers a folder decides, and subfolders follow it. A record is
+/// added only when no rule covers the task's folder, so a folder the user distrusts (or one inside it) stays
+/// distrusted. The file is created when missing, as long as the agent's folder exists (it has been set up).
+#[derive(Debug)]
+struct TrustLevels;
+
+impl TrustLevels {
+    fn covered(config: &serde_json::Map<String, Value>, dir: &Path) -> bool {
+        config.iter().any(|(rule, level)| {
+            let rule = Path::new(rule);
+            let effective = match level.as_str() {
+                Some("TRUST_PARENT") => rule.parent().unwrap_or(rule),
+                _ => rule,
+            };
+            within(dir, effective)
+        })
+    }
+}
+
+/// `dir` is `root` or inside it, compared by path components; without case where the file system ignores it.
+fn within(dir: &Path, root: &Path) -> bool {
+    let fold = |p: &Path| {
+        let text = p.display().to_string();
+        if cfg!(any(target_os = "macos", windows)) {
+            text.to_lowercase()
+        } else {
+            text
+        }
+    };
+    let (dir, root) = (fold(dir), fold(root));
+    Path::new(&dir).starts_with(Path::new(&root))
+}
+
+impl Store for TrustLevels {
+    fn grant(&self, file: &Path, dir: &Path) -> Result<bool> {
+        let (text, mut config) = match read_json(file)? {
+            Some(found) => found,
+            None if file.exists() => return Ok(false),
+            None if file.parent().is_some_and(Path::is_dir) => (String::new(), Value::Object(Default::default())),
+            None => return Ok(false),
+        };
+        let Some(rules) = config.as_object_mut() else { return Ok(false) };
+        if Self::covered(rules, dir) {
+            return Ok(false);
+        }
+        rules.insert(dir.display().to_string(), Value::String("TRUST_FOLDER".into()));
+        replace(file, &text, &serde_json::to_string_pretty(&config)?)?;
+        Ok(true)
+    }
+
+    fn revoke(&self, file: &Path, dir: &Path) -> Result<()> {
+        let Some((text, mut config)) = read_json(file)? else { return Ok(()) };
+        let key = dir.display().to_string();
+        let Some(rules) = config.as_object_mut() else { return Ok(()) };
+        if rules.get(&key).and_then(Value::as_str) == Some("TRUST_FOLDER") {
+            rules.remove(&key);
+            replace(file, &text, &serde_json::to_string_pretty(&config)?)?;
+        }
+        Ok(())
     }
 }
 
@@ -439,6 +503,34 @@ mod tests {
             KimiRecords::record(folder, Path::new(&plain)).0,
             KimiRecords::record(folder, Path::new(r"C:\Users\Me\Shop")).0
         );
+    }
+
+    #[test]
+    fn trust_levels_respect_a_distrusted_folder() {
+        let home = tempfile::tempdir().unwrap();
+        let file = home.path().join(".gemini/trustedFolders.json");
+        let wt = Path::new("/w/shop/1-x");
+        // Not set up yet (no .gemini folder): nothing written.
+        assert!(!TrustLevels.grant(&file, wt).unwrap());
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        // Set up, no file yet: created with the task's folder.
+        assert!(TrustLevels.grant(&file, wt).unwrap());
+        let read = || serde_json::from_str::<Value>(&fs::read_to_string(&file).unwrap()).unwrap();
+        assert_eq!(read()["/w/shop/1-x"], "TRUST_FOLDER");
+        TrustLevels.revoke(&file, wt).unwrap();
+        assert_eq!(read(), serde_json::json!({}));
+        // The user distrusts the folder the tasks live in: it stays that way, nothing is added.
+        fs::write(&file, r#"{"/w/shop": "DO_NOT_TRUST", "/home/me/app": "TRUST_FOLDER"}"#).unwrap();
+        assert!(!TrustLevels.grant(&file, wt).unwrap());
+        assert!(read().get("/w/shop/1-x").is_none());
+        // A parent trusted through TRUST_PARENT already covers it.
+        fs::write(&file, r#"{"/w/shop/1-x/sub": "TRUST_PARENT"}"#).unwrap();
+        assert!(!TrustLevels.grant(&file, wt).unwrap());
+        // A sibling with a longer name is not a parent.
+        fs::write(&file, r#"{"/w/shop/1": "DO_NOT_TRUST"}"#).unwrap();
+        assert!(TrustLevels.grant(&file, wt).unwrap());
+        // The user's own TRUST_FOLDER record for the folder is not taken away by revoke when not added by us
+        // (the engine only revokes what grant reported adding).
     }
 
     /// The naming was checked against the record Kimi Code 2.9.0 wrote itself after "Trust and continue".

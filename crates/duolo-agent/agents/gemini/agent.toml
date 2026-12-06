@@ -15,8 +15,6 @@ default = "npm install -g @google/gemini-cli"
 npm = "@google/gemini-cli"
 
 [start]
-# "Do you trust the files in this folder?": trusted for this run only, nothing is written to trustedFolders.json.
-always_args = ["--skip-trust"]
 prompt = "flag"
 prompt_flag = "--prompt-interactive="
 # No resume_args: "latest" is the newest session of the project, and sessions are kept per project, not per
@@ -31,6 +29,17 @@ ask = ["--approval-mode", "default"]
 edits = ["--approval-mode", "auto_edit"]
 full = ["--approval-mode", "yolo"]
 flags = ["--yolo", "-y"]
+
+# "Do you trust the files in this folder?": a TRUST_FOLDER record for the task's folder in trustedFolders.json,
+# added only when no rule covers it (a folder the user distrusts stays so), removed when the task is closed. The
+# terminal and chat mode both read it (--skip-trust would override a distrusted folder, and chat mode has no such
+# flag). Not covered: GEMINI_CLI_TRUSTED_FOLDERS_PATH, which names the file itself.
+[trust]
+format = "trust-levels"
+file = ".gemini/trustedFolders.json"
+env = "GEMINI_CLI_HOME"
+env_file = ".gemini/trustedFolders.json"
+scope = "worktree"
 
 [screen]
 # It does not report its status (OSC 7501), so the screen decides. Approvals are numbered and Enter picks the

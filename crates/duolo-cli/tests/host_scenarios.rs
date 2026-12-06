@@ -494,7 +494,12 @@ fn reconnecting_gives_up_and_never_undoes_a_disconnect() {
     s.connected("dev");
     let first = s.recorded_pids()[0];
     std::process::Command::new("kill").args(["-9", &first.to_string()]).status().unwrap();
-    std::thread::sleep(Duration::from_secs(3));
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while s.recorded_pids().len() < 3 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // And no more after that.
+    std::thread::sleep(Duration::from_secs(1));
     assert_eq!(s.recorded_pids().len(), 3, "the first, then two attempts");
     assert!(matches!(s.status("dev"), Some(Status::Failed { .. })), "{:?}", s.status("dev"));
 

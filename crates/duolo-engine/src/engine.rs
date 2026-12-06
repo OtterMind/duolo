@@ -219,14 +219,15 @@ pub struct Engine {
     next_session_id: u64,
     /// 以"恢复会话"方式启动、还在观察期内的 Agent。
     pub(crate) resuming: HashSet<AgentKey>,
-    /// 由 Duolo 定了会话编号、还在观察期内的 Agent。
-    assigning: HashSet<AgentKey>,
+    /// Agents started with optional options (assigned session id, extra instructions) and still in the grace
+    /// period: the options they were given.
+    trying: HashMap<AgentKey, Vec<String>>,
     /// 钩子命令用的程序（Duolo 自己，见 `duolo_core::hook`）；没设置时不装钩子。
     pub(crate) hook_program: Option<PathBuf>,
     /// 放 `duolo` 命令的目录，排在 Agent 的 PATH 最前面（见 [`Engine::set_cli_dir`]）。
     cli_dir: Option<PathBuf>,
-    /// 这次运行里发现不认得"指定会话编号"选项的 Agent（版本太旧，或者以后改了名字），之后不再给它定编号。
-    no_session_ids: HashSet<AgentKind>,
+    /// Optional options an agent refused in this run (too old, or renamed later): not given to that kind again.
+    refused_options: HashMap<AgentKind, HashSet<String>>,
     reviews: HashMap<TaskId, ReviewJob>,
     /// 审阅结论使用的语言（英文名），跟随界面语言。
     reply_language: String,
@@ -336,10 +337,10 @@ impl Engine {
             session_ids: HashMap::new(),
             next_session_id: 1,
             resuming: HashSet::new(),
-            assigning: HashSet::new(),
+            trying: HashMap::new(),
             hook_program: None,
             cli_dir: None,
-            no_session_ids: HashSet::new(),
+            refused_options: HashMap::new(),
             reviews: HashMap::new(),
             reply_language: duolo_core::config::DEFAULT_REPLY_LANGUAGE.to_string(),
             extra_actions: Vec::new(),
@@ -1249,31 +1250,32 @@ impl Engine {
                 None => {}
             }
         }
-        // 定了会话编号却马上出错退出、而且说的是那个选项：它不认得，不再给它定编号，重新开始。
-        let keys: Vec<AgentKey> = self.assigning.iter().copied().collect();
+        // Exited with an error right away, complaining about an optional option: it does not know that option.
+        // Remember it for this kind of agent and start again without it.
+        let keys: Vec<AgentKey> = self.trying.keys().copied().collect();
         for key in keys {
             let Some(session) = self.sessions.get_mut(&key) else {
-                self.assigning.remove(&key);
+                self.trying.remove(&key);
                 continue;
             };
             match session.poll_exit() {
                 Some(exit) if !exit.success => {
-                    self.assigning.remove(&key);
+                    let options = self.trying.remove(&key).unwrap_or_default();
                     let Ok(plugin) = self.plugin_of(key) else { continue };
-                    let option = plugin.session_id_option().unwrap_or_default().to_string();
+                    let kind = plugin.kind();
                     let said =
                         self.sessions.get(&key).map(|s| s.with_screen(|screen| screen.contents())).unwrap_or_default();
-                    if !option.is_empty() && said.contains(&option) {
-                        let kind = plugin.kind();
-                        self.no_session_ids.insert(kind);
+                    let refused: Vec<String> = options.into_iter().filter(|o| refuses_option(&said, o)).collect();
+                    if !refused.is_empty() {
+                        self.refused_options.entry(kind).or_default().extend(refused);
                         retry.push(key);
                     }
                 }
                 Some(_) => {
-                    self.assigning.remove(&key);
+                    self.trying.remove(&key);
                 }
                 None if session.started().elapsed() >= RESUME_GRACE => {
-                    self.assigning.remove(&key);
+                    self.trying.remove(&key);
                 }
                 None => {}
             }
@@ -1285,6 +1287,11 @@ impl Engine {
     /// 当前进程的编号；没有进程时为 None。
     pub fn session_id(&self, key: AgentKey) -> Option<u64> {
         self.sessions.contains_key(&key).then(|| self.session_ids.get(&key).copied()).flatten()
+    }
+
+    /// This kind of agent refused `option` earlier in this run.
+    fn refuses(&self, kind: Option<&AgentKind>, option: &str) -> bool {
+        kind.and_then(|k| self.refused_options.get(k)).is_some_and(|set| set.contains(option))
     }
 
     /// 正在关闭的任务不能再启动东西。
@@ -1319,8 +1326,10 @@ impl Engine {
         let fresh = !resumed;
         // 新开会话时能定编号的，由 Duolo 定：一开始就知道它的会话记录是哪个，不用猜。
         let kind = self.state.task(key.task).and_then(|t| t.agent(key.agent)).map(|a| a.kind.clone());
+        let plugin = self.plugin_of(key)?;
         let can_assign =
-            self.plugin_of(key)?.assigns_session() && !kind.is_some_and(|k| self.no_session_ids.contains(&k));
+            plugin.assigns_session() && !plugin.session_id_option().is_some_and(|o| self.refuses(kind.as_ref(), o));
+        let instructions = plugin.instructions_option().map(str::to_string);
         let assigned = (!resumed && can_assign).then(|| uuid::Uuid::new_v4().to_string());
         self.use_account(key);
         let (mut spec, paste_later) = self.session_spec(key, fresh, assigned.as_deref())?;
@@ -1344,10 +1353,17 @@ impl Engine {
         } else {
             self.resuming.remove(&key);
         }
-        if assigned.is_some() {
-            self.assigning.insert(key);
+        let plugin = self.plugin_of(key)?;
+        let trying: Vec<String> = [assigned.as_ref().and(plugin.session_id_option()), instructions.as_deref()]
+            .into_iter()
+            .flatten()
+            .filter(|o| !self.refuses(kind.as_ref(), o))
+            .map(str::to_string)
+            .collect();
+        if trying.is_empty() {
+            self.trying.remove(&key);
         } else {
-            self.assigning.remove(&key);
+            self.trying.insert(key, trying);
         }
         // 换回来的 Agent 接回了原来的会话：准备好之后先告诉它这期间发生了什么。重新开始的话交接说明里都有了。
         let spec = self.state.task(key.task).and_then(|t| t.agent(key.agent));
@@ -1608,7 +1624,10 @@ impl Engine {
         };
         let session = if resume { agent.session.as_deref() } else { assigned };
         let hooks = self.prepare_hooks(key, plugin);
-        let instructions = self.instructions(task.id).filter(|_| agent.role == AgentRole::Writer);
+        let instructions = self.instructions(task.id).filter(|_| {
+            agent.role == AgentRole::Writer
+                && !plugin.instructions_option().is_some_and(|o| self.refuses(Some(&agent.kind), o))
+        });
         let prefs = self.launch_prefs(key);
         let mut args = prefs.args.clone();
         args.extend(self.tool_args(key, plugin));
@@ -1774,6 +1793,16 @@ fn follow_up_lines(review: &Review) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// The screen of an agent that exited right away says it does not take `option`: a line names it next to an
+/// "unknown option" kind of complaint (not a usage text that merely lists it).
+pub(crate) fn refuses_option(screen: &str, option: &str) -> bool {
+    const SIGNS: [&str; 5] = ["unknown", "unexpected", "unrecognized", "not recognized", "invalid"];
+    screen.lines().any(|line| {
+        let line = line.to_lowercase();
+        line.contains(&option.to_lowercase()) && SIGNS.iter().any(|sign| line.contains(sign))
+    })
 }
 
 #[cfg(test)]

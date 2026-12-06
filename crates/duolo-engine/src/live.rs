@@ -1657,6 +1657,42 @@ mod tests {
         engine.shutdown();
     }
 
+    /// A version without the "append to the system prompt" option: it exits right away, and Duolo starts it again
+    /// without the extra instructions (keeping the session id it assigned).
+    #[test]
+    fn agent_without_instructions_is_restarted_without() {
+        let script = "case \"$*\" in *--append-system-prompt*) \
+                      echo \"error: unexpected argument '--append-system-prompt' found\"; exit 2;; esac; \
+                      echo \"args:$*\"; cat";
+        let (dir, mut engine, project) = engine(script);
+        // Instructions are only given when the `duolo` command is there to talk about.
+        engine.set_cli_dir(dir.path().join("bin"));
+        let task = engine.create_task(&project, "Export orders").unwrap();
+        let key = engine.writer_key(task).unwrap();
+        engine.start_agent(key).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut retried = Vec::new();
+        while retried.is_empty() {
+            assert!(Instant::now() < deadline, "not started again");
+            retried = engine.retry_failed_resumes();
+            thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(retried, [key]);
+        wait_screen(&mut engine, key, "--session-id");
+        assert!(engine.state().task(task).unwrap().agents[0].session.is_some(), "the session id is still assigned");
+        engine.shutdown();
+    }
+
+    #[test]
+    fn a_usage_text_is_not_a_refusal() {
+        let usage = "Usage: toy [options]\n  --append-system-prompt <text>  Append to the system prompt";
+        assert!(!crate::engine::refuses_option(usage, "--append-system-prompt"));
+        assert!(crate::engine::refuses_option(
+            "error: unknown option '--append-system-prompt'",
+            "--append-system-prompt"
+        ));
+    }
+
     /// 不能定编号的：读到会话编号后记下来，下次按编号恢复。
     #[test]
     fn resumes_the_session_it_read() {

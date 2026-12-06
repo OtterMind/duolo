@@ -334,6 +334,12 @@ impl Plugin {
         self.manifest.start.session_id_args.iter().find(|a| a.starts_with('-')).map(String::as_str)
     }
 
+    /// The option that carries the extra instructions (e.g. `--append-system-prompt`), to recognize an agent that
+    /// does not know it.
+    pub fn instructions_option(&self) -> Option<&str> {
+        self.manifest.start.instructions_args.iter().find(|a| a.starts_with('-')).map(String::as_str)
+    }
+
     /// 本机找得到它的命令（不保证能运行）。
     pub fn is_installed(&self) -> bool {
         process::find(self.command()).is_some()

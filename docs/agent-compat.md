@@ -75,7 +75,9 @@ Codex 的钩子写进用户的 `~/.codex/hooks.json`，而 Codex 的钩子要用
 - 版本号由环境检查问一次（`--version`），按程序的真实路径和修改时间记住（`duolo_core::process::probe`），
   启动 Agent 时只看记住的，不拿着锁去运行它。
 - 钩子事件按版本装（见第 5 节）。
-- 从失败中学：定了会话编号却马上因为不认得那个选项退出的，记住这种 Agent 不定编号，重新开始（`Engine::retry_failed_resumes`）。
+- 从失败中学：带了可有可无的选项（定会话编号的 `session_id_args`、追加说明的 `instructions_args`），却马上出错退出、
+  报错的那一行说不认得这个选项的（`unknown`、`unexpected`、`unrecognized`……，只列出选项的用法说明不算），
+  记住这种 Agent 这次运行里不再带它，重新开始（`Engine::retry_failed_resumes`）。
 
 ### 4. 只读审阅：只给允许的
 

@@ -335,14 +335,8 @@ fn desktop_crash_ends_the_host(target: &Target) {
     target.nothing_left(&log, Duration::from_secs(20));
 }
 
-/// A terminal in a task on the host, over the connection as the UI uses it: opened, resized, watched and typed
-/// into; it runs in the task's folder, and a lot of output arrives whole. WSL 1's terminals are their own
-/// implementation, which is why Orca's only WSL end-to-end test is a terminal.
-fn terminal_works(target: &Target) {
-    use base64::Engine as _;
-    let log = Log::new(&format!("a terminal in {}", target.name));
-    target.install(&log);
-    // A project and a task in the target's own state, before its host starts.
+/// A project and a task with a folder in the target's own state, before its host starts: a place for terminals.
+fn terminal_task(target: &Target) {
     let home = target.run("printf %s \"$HOME\"");
     let folder = format!("{home}/duolo-term-e2e");
     target.run(&format!("mkdir -p '{folder}/wt1'"));
@@ -357,6 +351,56 @@ fn terminal_works(target: &Target) {
     let wrote =
         target.shell.run(r#"mkdir -p "$HOME/.duolo" && cat > "$HOME/.duolo/state.json""#, state.to_string().as_bytes());
     assert!(wrote.unwrap().status.success());
+}
+
+/// Typing in a terminal on the host comes back quickly, and still does while another terminal prints as fast as it
+/// can (`yes`): everything a terminal prints crosses the same connection. The numbers go into the CI log.
+fn typing_stays_quick(target: &Target) {
+    use duolo_host::perf::typing::Terminal;
+    let log = Log::new(&format!("typing in {}", target.name));
+    target.install(&log);
+    terminal_task(target);
+    let desktop = Desktop::new();
+    let _show = ShowLog(desktop.hosts.log_path(ID));
+    desktop.connect(target);
+    desktop.connected(&log);
+    let open = || {
+        let agent = desktop.call("open_shell", json!({ "task": 1 })).as_u64().unwrap();
+        desktop.call("resize", json!({ "task": 1, "agent": agent, "rows": 40, "cols": 120 }));
+        desktop.call("attach", json!({ "task": 1, "agent": agent, "session": null }));
+        Terminal { hosts: &desktop.hosts, host: ID, events: &desktop.events, task: 1, agent }
+    };
+    let typing = open();
+    typing.settle(Duration::from_millis(500), Duration::from_secs(60));
+    let idle = typing.echoes(60).unwrap();
+    log.step(format_args!("typing, nothing else running: {}", idle.summary()));
+
+    let flood = open();
+    flood.settle(Duration::from_millis(500), Duration::from_secs(60));
+    flood.write("yes flood-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\r").unwrap();
+    let flowing = typing.settle(Duration::from_secs(1), Duration::from_secs(1)).1;
+    assert!(flowing > 10_000, "the other terminal isn't printing: {flowing} bytes");
+    let started = Instant::now();
+    let busy = typing.echoes(60).unwrap();
+    let rate = busy.other_bytes as f64 / started.elapsed().as_secs_f64() / 1e6;
+    log.step(format_args!("typing while another terminal printed {rate:.1} MB/s: {}", busy.summary()));
+    flood.write("\u{3}").unwrap();
+    flood.settle(Duration::from_millis(500), Duration::from_secs(60));
+
+    assert!(idle.percentile(95) < Duration::from_millis(250), "idle: {}", idle.summary());
+    assert!(busy.percentile(95) < Duration::from_secs(1), "busy: {}", busy.summary());
+    desktop.disconnect(&log);
+    target.nothing_left(&log, Duration::from_secs(15));
+}
+
+/// A terminal in a task on the host, over the connection as the UI uses it: opened, resized, watched and typed
+/// into; it runs in the task's folder, and a lot of output arrives whole. WSL 1's terminals are their own
+/// implementation, which is why Orca's only WSL end-to-end test is a terminal.
+fn terminal_works(target: &Target) {
+    use base64::Engine as _;
+    let log = Log::new(&format!("a terminal in {}", target.name));
+    target.install(&log);
+    terminal_task(target);
     let desktop = Desktop::new();
     let _show = ShowLog(desktop.hosts.log_path(ID));
     desktop.connect(target);
@@ -408,6 +452,12 @@ fn container_installs_and_serves() {
 #[ignore = "needs a container; run by scripts/ci/remote-host-containers.sh"]
 fn container_terminal_works() {
     terminal_works(&container());
+}
+
+#[test]
+#[ignore = "needs a container; run by scripts/ci/remote-host-containers.sh"]
+fn container_typing_stays_quick() {
+    typing_stays_quick(&container());
 }
 
 #[test]
@@ -501,6 +551,12 @@ mod in_wsl {
     #[ignore = "needs WSL; run by scripts/ci/remote-host-wsl.ps1"]
     fn wsl_terminal_works() {
         terminal_works(&distro());
+    }
+
+    #[test]
+    #[ignore = "needs WSL; run by scripts/ci/remote-host-wsl.ps1"]
+    fn wsl_typing_stays_quick() {
+        typing_stays_quick(&distro());
     }
 
     #[test]

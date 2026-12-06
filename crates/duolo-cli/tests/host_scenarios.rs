@@ -516,6 +516,46 @@ fn a_hosts_agents_resume_after_an_update_restart() {
     s.hosts.disconnect_all(Duration::from_secs(10));
 }
 
+/// Typing in a host's terminal comes back at once, and still does while another terminal prints as fast as it can:
+/// what crosses the connection doesn't make typing lag. The numbers go into the log; docs/design/background-service.md
+/// weighs running this computer's agents out of process on them.
+#[test]
+fn typing_stays_quick_while_another_terminal_floods() {
+    use duolo_host::perf::typing::Terminal;
+    let s = setup();
+    task_on_host(&s, "dev");
+    // A plain shell, whatever the machine's own shell does when it starts.
+    s.connect("dev", r#"echo $$ >> "$PIDS"; SHELL=/bin/sh exec "$DUOLO" serve --stdio"#);
+    s.connected("dev");
+    let open = || {
+        let agent = s.hosts.call("dev", "open_shell", json!({ "task": 1 })).unwrap().as_u64().unwrap();
+        s.hosts.call("dev", "resize", json!({ "task": 1, "agent": agent, "rows": 40, "cols": 120 })).unwrap();
+        s.hosts.call("dev", "attach", json!({ "task": 1, "agent": agent, "session": null })).unwrap();
+        Terminal { hosts: &s.hosts, host: "dev", events: &s.events, task: 1, agent }
+    };
+    let typing = open();
+    typing.settle(Duration::from_millis(500), Duration::from_secs(30));
+    let idle = typing.echoes(60).unwrap();
+    eprintln!("typing, nothing else running: {}", idle.summary());
+
+    let flood = open();
+    flood.settle(Duration::from_millis(500), Duration::from_secs(30));
+    // As fast as a program can print.
+    flood.write("yes flood-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\r").unwrap();
+    let flowing = typing.settle(Duration::from_secs(1), Duration::from_secs(1)).1;
+    assert!(flowing > 10_000, "the other terminal isn't printing: {flowing} bytes");
+    let started = Instant::now();
+    let busy = typing.echoes(60).unwrap();
+    let rate = busy.other_bytes as f64 / started.elapsed().as_secs_f64() / 1e6;
+    eprintln!("typing while another terminal printed {rate:.1} MB/s: {}", busy.summary());
+    flood.write("\u{3}").unwrap();
+    flood.settle(Duration::from_millis(500), Duration::from_secs(30));
+
+    assert!(idle.percentile(95) < Duration::from_millis(100), "idle: {}", idle.summary());
+    assert!(busy.percentile(95) < Duration::from_millis(500), "busy: {}", busy.summary());
+    s.hosts.disconnect_all(Duration::from_secs(10));
+}
+
 /// A connected host that goes away (its distro restarted, `wsl --shutdown`, sleep) is connected again by itself
 /// instead of staying failed (T3 #14393, #13738: stuck until the app restarted).
 #[test]

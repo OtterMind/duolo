@@ -77,6 +77,7 @@
 | 44 | `hosts.json` 坏了以后再也加不了主机 | T3 #4750 一类 | 改列表时把坏文件留存为 `hosts.json.broken-<时间>`，从空列表开始；`a_broken_file_is_set_aside_when_changing_the_list` | 单 |
 | 45 | 桌面更新重启后，WSL 里原来在跑的 Agent 没接上（本机的会接上） | 这次审查发现的 | 更新前让每台连着的主机标记它在跑的 Agent，主机下次启动时接回，只接一次；`a_hosts_agents_resume_after_an_update_restart` | 本 |
 | 46 | 退出时不提醒 WSL 里还开着的 Agent，退出就被结束了 | 合并后台模式时发现的 | 主机在 `task-states` 里报告开着的会话和审阅数（`live`），桌面退出前把它们算进去；`a_hosts_agents_resume_after_an_update_restart` 检查报告 | 本 |
+| 47 | 打字回显慢、别的终端刷屏时打字卡顿 | Orca 为此给每个会话设了水位线（`daemon-stream-backpressure.ts`） | 每个按键经连接写过去，计时到回显回来；另开一个终端用 `yes` 刷屏时再测一遍，日志里记 p50、p95、最大值；`typing_stays_quick_while_another_terminal_floods`（本机进程）、`container_typing_stays_quick`、`wsl_typing_stays_quick` | 本、容、W |
 
 ## 四、还没覆盖的（随后面的步骤补）
 

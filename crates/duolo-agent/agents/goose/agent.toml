@@ -23,10 +23,9 @@ args = ["session"]
 # It takes no first message on the command line; Duolo pastes it once goose says it is idle (loading its
 # extensions takes about 20 seconds).
 prompt = "paste"
-# Duolo names each new session; --resume with --name picks it up again. Its "most recent session" is not kept per
-# folder, so there is no resume_args.
-session_id_args = ["--name", "{session}"]
-resume_session_args = ["--resume", "--name", "{session}"]
+# Sessions are found by their own id with its session list ([session_list]) and resumed by it, the id chat mode
+# (`goose acp`) knows too. Its "most recent session" is not kept per folder, so there is no resume_args.
+resume_session_args = ["--resume", "--session-id", "{session}"]
 instructions_args = ["--system", "{instructions}"]
 # Chat only: no tools, so nothing changes (and nothing is read either).
 review_env = { GOOSE_MODE = "chat" }
@@ -51,8 +50,13 @@ interrupt = "\u0003"
 # ctrl+j
 newline = "\n"
 
-# Chat mode: `goose acp`. Sessions are shared by id; one the terminal named is not found by that name there,
-# so switching then starts a new session.
+[session_list]
+args = ["session", "list", "--format", "json", "--limit", "20"]
+id = "id"
+directory = "working_dir"
+created = "created_at"
+
+# Chat mode: `goose acp`, the same sessions (by id) as the terminal.
 [chat]
 protocol = "acp"
 args = ["acp"]

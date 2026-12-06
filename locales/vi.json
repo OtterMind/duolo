@@ -499,6 +499,7 @@
   "mobile.perm.camera": "Duolo dùng máy ảnh để quét mã hiển thị trên máy tính.",
   "mobile.perm.microphone": "Duolo dùng micrô để bạn nói với các agent lập trình.",
   "error.chatUnsupported": "Agent này không hỗ trợ chế độ trò chuyện.",
+  "error.chatCannotContinue": "Chế độ trò chuyện của agent này không thể tiếp tục cuộc hội thoại đã bắt đầu trong terminal. Cuộc hội thoại vẫn ở terminal; để dùng chế độ trò chuyện, hãy tạo tác vụ mới.",
   "task.surfaceTerminal": "Terminal: dòng lệnh riêng của {agent}",
   "task.surfaceChat": "Trò chuyện: nói chuyện với {agent} tại đây, cùng phiên",
   "task.surfaceChatTitle": "Chuyển sang trò chuyện?",

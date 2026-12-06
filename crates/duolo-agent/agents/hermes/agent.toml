@@ -45,8 +45,10 @@ interrupt = "\u0003"
 # ctrl+j
 newline = "\n"
 
-# Chat mode: `hermes acp`. Sessions are shared with the terminal by id (session/load); a session the terminal
-# created under a name Duolo chose is not found by that name there, so switching then starts a new session.
+# Chat mode: `hermes acp`. Sessions are shared with the terminal by id (session/load), but the terminal's are
+# known to Duolo only by the name it gave them (its session list has no machine-readable form to find the id),
+# which chat mode does not take: a conversation started in the terminal stays there.
 [chat]
 protocol = "acp"
 args = ["acp"]
+continues_terminal = false

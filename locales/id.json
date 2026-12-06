@@ -499,6 +499,7 @@
   "mobile.perm.camera": "Duolo memakai kamera untuk memindai kode yang tampil di komputer.",
   "mobile.perm.microphone": "Duolo memakai mikrofon agar Anda bisa berbicara dengan agen pemrograman.",
   "error.chatUnsupported": "Agen ini tidak mendukung mode obrolan.",
+  "error.chatCannotContinue": "Mode obrolan agen ini tidak bisa melanjutkan percakapan yang dimulai di terminalnya. Percakapan tetap di terminal; untuk memakai mode obrolan, buat tugas baru.",
   "task.surfaceTerminal": "Terminal: baris perintah {agent} sendiri",
   "task.surfaceChat": "Obrolan: bicara dengan {agent} di sini, sesi yang sama",
   "task.surfaceChatTitle": "Beralih ke obrolan?",

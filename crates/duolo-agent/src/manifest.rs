@@ -423,6 +423,11 @@ pub struct ChatSpec {
     /// 启动时设置的环境变量。
     #[serde(default)]
     pub env: std::collections::BTreeMap<String, String>,
+    /// Chat mode can pick up a session started in the terminal (by the id the terminal recorded). False for an agent
+    /// whose terminal sessions Duolo knows only by a name its chat mode does not take (Hermes): switching such a
+    /// conversation to chat is refused rather than starting over in a new session.
+    #[serde(default = "yes")]
+    pub continues_terminal: bool,
     /// Like [`StartSpec::instructions_args`], for chat mode. Not written: the terminal's are used. `[]` when the
     /// chat command does not take them (`goose acp` rejects the terminal's --system).
     #[serde(default)]
@@ -434,6 +439,10 @@ pub struct ChatSpec {
 pub struct EnvSpec {
     /// 启动任何 Agent 时都不传下去的环境变量（它给自己的子进程设置的标记）。
     pub remove: Vec<String>,
+}
+
+fn yes() -> bool {
+    true
 }
 
 impl Manifest {

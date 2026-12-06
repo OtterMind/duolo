@@ -499,6 +499,7 @@
   "mobile.perm.camera": "Duolo 使用相機掃描電腦上顯示的 QR Code。",
   "mobile.perm.microphone": "Duolo 使用麥克風聽你說話，把需求交給程式設計 Agent。",
   "error.chatUnsupported": "這個 Agent 不支援聊天模式。",
+  "error.chatCannotContinue": "這個 Agent 的聊天模式接不上在終端機裡開始的對話。對話留在終端機裡；要用聊天模式，請新建一個任務。",
   "task.surfaceTerminal": "終端機：使用 {agent} 自己的命令列",
   "task.surfaceChat": "聊天：在這裡和 {agent} 對話，接續同一個工作階段",
   "task.surfaceChatTitle": "切換到聊天？",

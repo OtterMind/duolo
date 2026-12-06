@@ -499,6 +499,7 @@
   "mobile.perm.camera": "Duolo はコンピュータに表示されたコードのスキャンにカメラを使用します。",
   "mobile.perm.microphone": "Duolo はコーディングエージェントに話しかけるためにマイクを使用します。",
   "error.chatUnsupported": "この Agent はチャットモードに対応していません。",
+  "error.chatCannotContinue": "この Agent のチャットモードは、ターミナルで始めた会話を続けられません。会話はターミナルのままです。チャットモードを使うには新しいタスクを作成してください。",
   "task.surfaceTerminal": "ターミナル：{agent} 自身のコマンドライン",
   "task.surfaceChat": "チャット：ここで {agent} と会話（同じセッションを継続）",
   "task.surfaceChatTitle": "チャットに切り替えますか？",

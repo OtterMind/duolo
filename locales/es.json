@@ -499,6 +499,7 @@
   "mobile.perm.camera": "Duolo usa la cámara para escanear el código que aparece en tu ordenador.",
   "mobile.perm.microphone": "Duolo usa el micrófono para que hables con tus agentes de programación.",
   "error.chatUnsupported": "Este agente no admite el modo chat.",
+  "error.chatCannotContinue": "El modo chat de este agente no puede continuar una conversación iniciada en su terminal. Se queda en la terminal; para usar el modo chat, crea una tarea nueva.",
   "task.surfaceTerminal": "Terminal: la línea de comandos de {agent}",
   "task.surfaceChat": "Chat: habla con {agent} aquí, misma sesión",
   "task.surfaceChatTitle": "¿Cambiar al chat?",

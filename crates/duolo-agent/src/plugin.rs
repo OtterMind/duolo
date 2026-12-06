@@ -492,6 +492,11 @@ impl Plugin {
         })
     }
 
+    /// Chat mode can continue a conversation started in the terminal (see `[chat].continues_terminal`).
+    pub fn chat_continues_terminal(&self) -> bool {
+        self.manifest.chat.as_ref().is_some_and(|c| c.continues_terminal)
+    }
+
     /// [`Plugin::instructions_args`] for chat mode: `[chat].instructions_args`, or the terminal's when that is not
     /// written. Empty through a Windows batch file, which cannot carry the multi-line text.
     pub fn chat_instructions_args(&self, text: &str) -> Vec<String> {

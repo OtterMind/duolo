@@ -166,9 +166,9 @@ Grok 1.0.92 要注意的（实测）：
 | 验证的版本 | dsh 0.2.2-rc.5、dsh-tui 0.20.2 | 0.23.6 | 0.29.5 | 7.8.40 | 1.62.0 | 1.0.121 |
 | 终端里 | `dsh-tui --backend=dsh` | `hermes chat --tui`（全屏界面） | `qwen` | `kilo` | `goose session`（逐行的界面） | `copilot --no-auto-update` |
 | 状态 | OSC 7501 | OSC 7501 | OSC 7501 | 认画面（它不报告） | OSC 7501 | OSC 7501 |
-| 会话编号 | 从会话文件夹认（`~/.dsh/sessions/<目录>/<编号>/`） | Duolo 起名（`--continue <名字> --create-if-missing`） | Duolo 定（`--session-id`） | 用它的命令列出会话认（`session list --format json`） | Duolo 起名（`--name`） | Duolo 定（`--session-id`） |
-| 恢复会话 | `--resume <id>`，不知道时 `--continue` | 只按名字（`--resume`）：它的"最近一次"不分目录 | `--resume <id>`，不知道时 `--continue` | 只按编号（`--session <id>`） | 只按名字（`--resume --name`） | 只按编号（`--resume <id>`）：`--continue` 不分目录 |
-| 对话记录 | 只认编号，不读内容 | 没读 | 读会话记录（`~/.qwen/projects/…/chats/<id>.jsonl`） | 没有（存在数据库里） | 没读 | 读事件记录（`~/.copilot/session-state/<id>/events.jsonl`，按 `workspace.yaml` 的 `cwd` 认目录） |
+| 会话编号 | 从会话文件夹认（`~/.dsh/sessions/<目录>/<编号>/`） | Duolo 起名（`--continue <名字> --create-if-missing`） | Duolo 定（`--session-id`） | 用它的命令列出会话认（`session list --format json`） | 用它的命令列出会话认（`session list --format json`） | Duolo 定（`--session-id`） |
+| 恢复会话 | `--resume <id>`，不知道时 `--continue` | 只按名字（`--resume`）：它的"最近一次"不分目录 | `--resume <id>`，不知道时 `--continue` | 只按编号（`--session <id>`） | 只按编号（`--resume --session-id`） | 只按编号（`--resume <id>`）：`--continue` 不分目录 |
+| 对话记录 | 只认编号，不读内容 | 没读 | 读会话记录（`~/.qwen/projects/…/chats/<id>.jsonl`） | 没有（存在数据库里） | 没读 | 读事件记录（`~/.copilot/session-state/<id>/events.jsonl`，按第一条 `session.start` 事件里的 `context.cwd` 认目录） |
 | 信任文件夹 | 不问 | 不问 | 不问 | 不问 | 不问 | `~/.copilot/config.json` 的 `trustedFolders`（或 `$COPILOT_HOME` 下），每个任务目录；文件开头的 `//` 注释原样留着 |
 | 启动时的对话框 | 第一次启动的设置向导（登录、Key、语言）：认出来，不发消息 | 没有 | 没有 | 没有 | 第一次启动问要不要分享使用数据：认出来，不发消息 | 信任文件夹（已提前写好） |
 | 确认框 | 带编号 | 带编号（双线框，`▸` 是光标） | 带编号 | 不带编号 | 不带编号，回车是"允许" | 带编号 |
@@ -180,7 +180,9 @@ Grok 1.0.92 要注意的（实测）：
 
 要注意的（实测）：
 - DeepSeek Harness 要 Node 24.9 以上；会话准备好之前回车会被吞（最多 24 秒），靠 `submit_retry` 再按。
-- Hermes、goose 在终端里用 Duolo 起的名字建会话；聊天模式按编号找会话，找不到那个名字，切换后开新会话。
+- Hermes 在终端里用 Duolo 起的名字建会话（它的会话列表没有给程序读的格式，认不出编号），聊天模式只认编号，接不上：
+  在终端里开始的对话不能切到聊天模式（`[chat].continues_terminal = false`，切换时说明原因，对话留在终端里），不会新开会话重发任务。
+  goose 改为用它的会话列表认出真正的编号，终端、聊天模式都按编号接回。
 - Hermes 的确认框即使 `--yolo` 也会问（危险命令、改 AGENTS.md 这类说明文件）。
 - goose 加载扩展要 20 秒左右，第一句话等它报告空闲后再粘贴（`prompt = "paste"`）。
 - Copilot 的账号和 `gh` 共用；ACP 的问能不能做有"允许一次 / 总是允许 / 拒绝"三项。

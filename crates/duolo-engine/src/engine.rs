@@ -652,7 +652,11 @@ impl Engine {
     /// 在 `parent` 下新建文件夹 `name`，初始化为 git 仓库，并加为项目。
     pub fn create_project_folder(&mut self, parent: &Path, name: &str) -> Result<ProjectId> {
         let dir = new_folder(parent, name)?;
-        duolo_git::init_repo(&dir)?;
+        if let Err(err) = duolo_git::init_repo(&dir) {
+            // The folder was made just now and holds nothing of the user's: don't leave it behind.
+            let _ = std::fs::remove_dir_all(&dir);
+            return Err(err);
+        }
         self.add_project(&dir)
     }
 
@@ -1672,7 +1676,7 @@ pub fn repos_in(root: &Path) -> Vec<PathBuf> {
 /// 在 `parent` 下新建文件夹 `name`（父目录不存在时一起建）。已存在时报错。
 fn new_folder(parent: &Path, name: &str) -> Result<PathBuf> {
     let name = name.trim();
-    if name.is_empty() || name.contains('/') || name.starts_with('.') {
+    if !usable_folder_name(name, cfg!(windows)) {
         return Err(UserError::NotAFolder { path: name.to_string() }.into());
     }
     let dir = parent.join(name);
@@ -1681,6 +1685,23 @@ fn new_folder(parent: &Path, name: &str) -> Result<PathBuf> {
     }
     std::fs::create_dir_all(&dir)?;
     Ok(dir)
+}
+
+/// A name a new folder can have. Windows also refuses `<>:"\|?*`, a trailing dot and device names such as
+/// `CON` or `nul.txt` (Windows 11 makes some of them, then nothing can open them).
+fn usable_folder_name(name: &str, windows: bool) -> bool {
+    if name.is_empty() || name.contains('/') || name.starts_with('.') || name.chars().any(char::is_control) {
+        return false;
+    }
+    if !windows {
+        return true;
+    }
+    let stem = name.split('.').next().unwrap_or(name).trim_end().to_ascii_uppercase();
+    let device = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || (stem.len() == 4
+            && (stem.starts_with("COM") || stem.starts_with("LPT"))
+            && (b'1'..=b'9').contains(&stem.as_bytes()[3]));
+    !device && !name.ends_with('.') && !name.contains(['<', '>', ':', '"', '\\', '|', '?', '*'])
 }
 
 /// 保存不了没提交的改动：用户能处理的原因原样返回，其他的说明任务没有关闭。
@@ -1761,6 +1782,18 @@ pub(crate) mod tests {
     fn git(dir: &Path, args: &[&str]) {
         let ok = Command::new("git").arg("-C").arg(dir).args(args).status().unwrap().success();
         assert!(ok, "git {args:?}");
+    }
+
+    #[test]
+    fn folder_names_windows_cannot_open_are_refused() {
+        for good in ["shop", "my app", "笔记", "v1.2", "COM0", "console"] {
+            assert!(usable_folder_name(good, true), "{good}");
+        }
+        for bad in ["a:b", "a\\b", "what?", "CON", "nul.txt", "Com1", "lpt9.log", "end.", ".hidden", "a/b", ""] {
+            assert!(!usable_folder_name(bad, true), "{bad}");
+        }
+        // Elsewhere only `/` and a leading dot are out.
+        assert!(usable_folder_name("a:b", false) && usable_folder_name("CON", false));
     }
 
     /// 用 `sh -c cat` 冒充 Agent，测试不依赖真实的 claude / codex。

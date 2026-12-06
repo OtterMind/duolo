@@ -125,6 +125,8 @@ function CreateFolder({
   const [name, setName] = useState("");
   const [parent, setParent] = useState<string | null>(null);
   const where = tildify(parent ?? home);
+  // A Windows folder is joined with `\`, a folder in WSL or on macOS / Linux with `/`.
+  const sep = where.includes("\\") && !where.includes("/") ? "\\" : "/";
   return (
     <form
       className="add-form"
@@ -144,7 +146,7 @@ function CreateFolder({
       />
       <div className="add-form-row">
         <span className="meta ellipsis grow">
-          {t("addProject.location", { path: name.trim() ? `${where}/${name.trim()}` : where })}
+          {t("addProject.location", { path: name.trim() ? `${where}${sep}${name.trim()}` : where })}
         </span>
         {/* The folder picker shows this computer's folders; on a remote host it goes in its own projects folder. */}
         {!adder.host && (

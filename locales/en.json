@@ -1721,7 +1721,7 @@
   "bot.pendingNone": "Nothing waits for you.",
   "bot.pendingPlan": "Plan #{plan} · approve · {n} items",
   "bot.pendingChoice": "A task waits for your choice",
-  "bot.pendingReview": "Review waits for your decision · {n} findings",
+  "bot.pendingReview": "Review waits for your decision · findings: {n}",
   "bot.pendingReviewBody": "The reviewer left findings for you to decide on. Open the task to see them.",
   "bot.teamNone": "Nothing in progress.",
   "plan.discardPlan": "Discard this plan",

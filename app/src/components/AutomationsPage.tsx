@@ -73,6 +73,11 @@ export function AutomationsPage({
   const { t } = useI18n();
   const [editing, setEditing] = useState<Automation | "new" | null>(null);
   const [removing, setRemoving] = useState<number | null>(null);
+  // An automation without its own agent runs the default writer: show that one, not an empty icon.
+  const [writer, setWriter] = useState("");
+  useEffect(() => {
+    void api.agentDefaults().then((d) => setWriter(d.writer), () => {});
+  }, []);
   const scratch = snap.automationsProject;
   const projectName = (id: string) =>
     id === scratch ? t("automation.noProject") : (snap.projects.find((p) => p.id === id)?.name ?? id);
@@ -159,7 +164,7 @@ export function AutomationsPage({
                           {a.task != null ? (
                             <MessageSquare size={13} strokeWidth={1.75} className="dim" />
                           ) : (
-                            <AgentIcon kind={a.agent ?? ""} size={13} />
+                            <AgentIcon kind={a.agent ?? writer} size={13} />
                           )}
                           <span className="grow ellipsis automation-name" title={a.prompt}>
                             {a.name}

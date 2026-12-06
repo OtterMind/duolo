@@ -1721,7 +1721,7 @@
   "bot.pendingNone": "Nada aguarda você.",
   "bot.pendingPlan": "Plano #{plan} · aprovar · {n} itens",
   "bot.pendingChoice": "Uma tarefa aguarda sua escolha",
-  "bot.pendingReview": "A revisão aguarda sua decisão · {n} apontamentos",
+  "bot.pendingReview": "A revisão aguarda sua decisão · apontamentos: {n}",
   "bot.pendingReviewBody": "A revisão deixou apontamentos para você decidir. Abra a tarefa para vê-los.",
   "bot.teamNone": "Nada em andamento.",
   "plan.discardPlan": "Descartar este plano",

@@ -152,6 +152,8 @@ export function PrDialog({ task, uncommitted, onDone }: { task: Task; uncommitte
   const [body, setBody] = useState(() => defaultPrBody(task));
   // Load the available base branches and the remote default asynchronously.
   const [target, setTarget] = useState<PrTarget | null>(null);
+  // Loading the branches failed (no remote, for one): the error says why, the field stops saying "Loading".
+  const [noTarget, setNoTarget] = useState(false);
   const [base, setBase] = useState("");
   const [picking, setPicking] = useState(false);
   const [running, setRunning] = useState(false);
@@ -166,7 +168,11 @@ export function PrDialog({ task, uncommitted, onDone }: { task: Task; uncommitte
         setTarget(found);
         setBase((b) => b || found.base);
       },
-      (err) => alive && setError(errorMessage(t, err)),
+      (err) => {
+        if (!alive) return;
+        setNoTarget(true);
+        setError(errorMessage(t, err));
+      },
     );
     return () => {
       alive = false;
@@ -223,7 +229,7 @@ export function PrDialog({ task, uncommitted, onDone }: { task: Task; uncommitte
             onClick={() => setPicking((p) => !p)}
           >
             <GitBranch size={13} strokeWidth={1.75} className="dim" />
-            <span className="grow ellipsis">{target ? base : t("changes.loading")}</span>
+            <span className="grow ellipsis">{target ? base : noTarget ? "—" : t("changes.loading")}</span>
             <ChevronDown size={13} strokeWidth={1.75} className="dim" />
           </button>
           {picking && target && (

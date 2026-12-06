@@ -2177,7 +2177,8 @@ body.is-dragging-pane * {
 }
 .task-main {
   flex: 1;
-  min-width: 0;
+  /* The agent keeps some room in a narrow window; the side panels give way first. */
+  min-width: 240px;
   overflow: hidden;
   position: relative;
   display: flex;
@@ -2186,7 +2187,8 @@ body.is-dragging-pane * {
 
 .review-panel {
   width: 380px;
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 260px;
   display: flex;
   flex-direction: column;
   border-left: 1px solid var(--line);
@@ -3965,8 +3967,8 @@ body.is-dragging-pane * {
 
 /* 任务页的"改动"面板：左边文件列表，右边 diff，底部留言、合并、提 PR */
 .changes-panel {
-  flex: none;
-  min-width: 320px;
+  flex: 0 1 auto;
+  min-width: 260px;
   display: flex;
   flex-direction: column;
   background: var(--side);

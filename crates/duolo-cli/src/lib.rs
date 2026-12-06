@@ -27,6 +27,8 @@ use duolo_engine::{check_environment, Engine, TaskOptions};
 #[derive(Debug, Parser)]
 #[command(
     name = "duolo",
+    // Not `duolo.exe` on Windows: help shows the command as you type it.
+    bin_name = "duolo",
     version,
     args_conflicts_with_subcommands = true,
     disable_help_flag = true,
@@ -847,9 +849,10 @@ fn run(cli: Cli) -> Result<()> {
                     let agents: Vec<String> =
                         task.agents.iter().map(|a| a.role.label(&engine.agents().name(&a.kind))).collect();
                     println!(
-                        "  #{:<4} {:<30} {:<8} {}  {}",
+                        // Padded by display width: a CJK title is twice as wide as its characters count.
+                        "  #{:<4} {}{:<8} {}  {}",
                         task.id.0,
-                        task.title,
+                        pad(&task.title, 31),
                         format_elapsed(now.saturating_sub(task.created_at)),
                         agents.join(" · "),
                         task.branch
@@ -1117,7 +1120,7 @@ fn automation(paths: Paths, cwd: &Path, cmd: AutomationCmd) -> Result<()> {
                 };
                 // 在哪里做：发进已有任务的写任务编号，否则写项目。
                 let place = a.task.map_or_else(|| a.project.0.clone(), |task| format!("#{task}"));
-                println!("#{:<4} {:<30} {:<12} {:<16} {}", a.id.0, a.name, place, a.cron, next);
+                println!("#{:<4} {}{}{:<16} {}", a.id.0, pad(&a.name, 31), pad(&place, 13), a.cron, next);
                 if let Some(run) = a.runs.last() {
                     let at = duolo_engine::automation::local_time(run.scheduled_for);
                     println!("      {}", tf("cli.automationLast", &[("when", &at), ("what", &run_text(&run.outcome))]));
@@ -1305,15 +1308,22 @@ fn installed_app() -> Option<std::path::PathBuf> {
 fn doctor(paths: &Paths) -> Result<()> {
     let engine = open_engine(paths.clone())?;
     let (config, agents) = (engine.config(), engine.available_agents());
-    println!("{}{}", pad(&t("cli.doctor.data"), 12), paths.root().display());
     let voice = engine.voice_enabled();
-    for check in
-        check_environment(config, &agents).into_iter().filter(|c| voice || c.kind != duolo_engine::CheckKind::Voice)
-    {
-        println!("{} {}{}", if check.ok { "✓" } else { "✕" }, pad(&check.name, 10), check.detail);
+    let checks: Vec<_> = check_environment(config, &agents)
+        .into_iter()
+        .filter(|c| voice || c.kind != duolo_engine::CheckKind::Voice)
+        .collect();
+    // The longest name sets the column, so a long agent name doesn't push its detail out of line.
+    let width = {
+        use unicode_width::UnicodeWidthStr;
+        checks.iter().map(|c| c.name.width() + 1).max().unwrap_or(0).max(10)
+    };
+    println!("{}{}", pad(&t("cli.doctor.data"), width + 2), paths.root().display());
+    for check in checks {
+        println!("{} {}{}", if check.ok { "✓" } else { "✕" }, pad(&check.name, width), check.detail);
     }
-    println!("{}{}", pad(&t("cli.doctor.writer"), 12), agents.name(&engine.default_writer()));
-    println!("{}{}", pad(&t("cli.doctor.reviewer"), 12), agents.name(&engine.default_reviewer()));
+    println!("{}{}", pad(&t("cli.doctor.writer"), width + 2), agents.name(&engine.default_writer()));
+    println!("{}{}", pad(&t("cli.doctor.reviewer"), width + 2), agents.name(&engine.default_reviewer()));
     if voice && config.server.is_empty() {
         println!("{}", tf("cli.doctor.voiceHint", &[("path", &paths.config_file().display())]));
     }

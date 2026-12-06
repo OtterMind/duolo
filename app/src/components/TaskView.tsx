@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ChevronDown, CircleDot, Folder, GitBranch, GripVertical } from "lucide-react";
 
 import { useT } from "../i18n";
@@ -58,6 +58,9 @@ interface Props {
   bot?: BotContext;
 }
 
+/** Below this width the agent, the changes and the review don't each get a comfortable width side by side (360 + 320 + 380). */
+const BOTH_PANELS_MIN = 1060;
+
 /** 任务页：顶部一行任务信息和审阅入口，下面就是写代码的 Agent 自己的命令行。 */
 export function TaskView(props: Props) {
   const { task, voice, reviewOpen, agents, onReviewOpenChange, onClose, onError } = props;
@@ -68,6 +71,15 @@ export function TaskView(props: Props) {
   const diff = useDiff(task.id);
   const [changesOpen, setChangesOpen] = useState(false);
   const [changesWidth, setChangesWidth] = useState(0.55);
+  // In a narrow window opening one side panel closes the other, so the agent never gets squeezed out of sight.
+  const body = useRef<HTMLDivElement>(null);
+  const narrow = () => (body.current?.clientWidth ?? Infinity) < BOTH_PANELS_MIN;
+  useEffect(() => {
+    if (reviewOpen && changesOpen && narrow()) setChangesOpen(false);
+  }, [reviewOpen]);
+  useEffect(() => {
+    if (changesOpen && reviewOpen && narrow()) onReviewOpenChange(false);
+  }, [changesOpen]);
   const { shells, shellOpen, setShellOpen, shellHeight, setShellHeight, shellPicked, setShellPicked, newShell } =
     useShellPanel(task, onError);
   const focusTerminal = () => {
@@ -163,7 +175,7 @@ export function TaskView(props: Props) {
         />
       </header>
 
-      <div className="task-body">
+      <div className="task-body" ref={body}>
         <div className="task-main">
           <div className="task-top" style={{ flex: `${shellOpen ? 1 - shellHeight : 1} 1 0` }}>
           <FreshSessionBar task={task} onError={onError} />

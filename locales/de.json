@@ -1721,7 +1721,7 @@
   "bot.pendingNone": "Nichts wartet auf dich.",
   "bot.pendingPlan": "Plan #{plan} · freigeben · {n} Punkte",
   "bot.pendingChoice": "Eine Aufgabe wartet auf deine Wahl",
-  "bot.pendingReview": "Review wartet auf deine Entscheidung · {n} Hinweise",
+  "bot.pendingReview": "Review wartet auf deine Entscheidung · Hinweise: {n}",
   "bot.pendingReviewBody": "Das Review enthält Hinweise, über die du entscheiden sollst. Öffne die Aufgabe, um sie zu sehen.",
   "bot.teamNone": "Nichts in Arbeit.",
   "plan.discardPlan": "Diesen Plan verwerfen",

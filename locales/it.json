@@ -1721,7 +1721,7 @@
   "bot.pendingNone": "Niente ti aspetta.",
   "bot.pendingPlan": "Piano #{plan} · approva · {n} elementi",
   "bot.pendingChoice": "Un’attività aspetta la tua scelta",
-  "bot.pendingReview": "La revisione aspetta la tua decisione · {n} osservazioni",
+  "bot.pendingReview": "La revisione aspetta la tua decisione · osservazioni: {n}",
   "bot.pendingReviewBody": "La revisione ha lasciato osservazioni su cui decidere. Apri l’attività per vederle.",
   "bot.teamNone": "Niente in corso.",
   "plan.discardPlan": "Scarta questo piano",

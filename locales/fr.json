@@ -1721,7 +1721,7 @@
   "bot.pendingNone": "Rien ne t’attend.",
   "bot.pendingPlan": "Plan n° {plan} · approuver · {n} éléments",
   "bot.pendingChoice": "Une tâche attend ton choix",
-  "bot.pendingReview": "La relecture attend ta décision · {n} remarques",
+  "bot.pendingReview": "La relecture attend ta décision · remarques : {n}",
   "bot.pendingReviewBody": "La relecture a laissé des remarques sur lesquelles décider. Ouvre la tâche pour les voir.",
   "bot.teamNone": "Rien en cours.",
   "plan.discardPlan": "Abandonner ce plan",

@@ -242,10 +242,6 @@ fn reads_its_own_conversation() {
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         let text = fixture(p, "session.jsonl").replace("{now}", now).replace("{worktree}", worktree);
         std::fs::write(&file, text).unwrap();
-        // Copilot keeps the session's folder next to its events.
-        if p.id() == "copilot" {
-            std::fs::write(file.with_file_name("workspace.yaml"), format!("cwd: {worktree}\n")).unwrap();
-        }
 
         let watch = p.watch(Path::new(worktree), &Home::At(home.path().to_path_buf()), Sessions::default()).unwrap();
         let deadline = Instant::now() + Duration::from_secs(5);

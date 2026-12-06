@@ -1,5 +1,5 @@
-//! GitHub Copilot CLI: `<data>/session-state/<session id>/events.jsonl`, next to a `workspace.yaml` whose `cwd:` line
-//! is the folder the session works in. Each line is an event with `type`, `data` and a UTC `timestamp`:
+//! GitHub Copilot CLI: `<data>/session-state/<session id>/events.jsonl`. Its first event, `session.start`, names the
+//! folder the session works in (`data.context.cwd`). Each line is an event with `type`, `data` and a UTC `timestamp`:
 //! `user.message` (`content` is what the user typed), `assistant.message` (`content` and `toolRequests`), and
 //! `tool.execution_complete`, whose telemetry carries the context size.
 
@@ -19,10 +19,9 @@ impl Format for Copilot {
     fn locate(&self, data: &Path, worktree: &Path, since: SystemTime) -> Vec<PathBuf> {
         let sessions = std::fs::read_dir(data.join("session-state")).into_iter().flatten().flatten();
         sessions
-            .map(|e| e.path())
-            .filter(|dir| works_in(dir, worktree))
-            .map(|dir| dir.join(FILE))
+            .map(|e| e.path().join(FILE))
             .filter(|p| modified(p).is_some_and(|m| m >= since))
+            .filter(|p| works_in(p, worktree))
             .collect()
     }
 
@@ -32,9 +31,8 @@ impl Format for Copilot {
     }
 
     fn find(&self, data: &Path, worktree: &Path, id: &str) -> Option<PathBuf> {
-        let dir = data.join("session-state").join(id);
-        let path = dir.join(FILE);
-        (path.is_file() && works_in(&dir, worktree)).then_some(path)
+        let path = data.join("session-state").join(id).join(FILE);
+        works_in(&path, worktree).then_some(path)
     }
 
     fn parse(&self, v: &Value) -> Vec<Entry> {
@@ -63,15 +61,16 @@ impl Format for Copilot {
     }
 }
 
-/// The session's `workspace.yaml` names `worktree` as its folder.
-fn works_in(session: &Path, worktree: &Path) -> bool {
-    let wanted = worktree.display().to_string();
-    let yaml = std::fs::read_to_string(session.join("workspace.yaml")).unwrap_or_default();
-    yaml.lines().any(|line| line.strip_prefix("cwd:").is_some_and(|cwd| unquote(cwd.trim()) == wanted))
-}
-
-fn unquote(value: &str) -> &str {
-    value.strip_prefix('"').and_then(|v| v.strip_suffix('"')).unwrap_or(value)
+/// The session's first event (`session.start`) names `worktree` as its folder. Only that line is read.
+fn works_in(events: &Path, worktree: &Path) -> bool {
+    use std::io::BufRead;
+    let Ok(file) = std::fs::File::open(events) else { return false };
+    let mut first = String::new();
+    if std::io::BufReader::new(file).read_line(&mut first).is_err() {
+        return false;
+    }
+    let start: Value = serde_json::from_str(&first).unwrap_or_default();
+    start["type"] == "session.start" && start["data"]["context"]["cwd"].as_str() == worktree.to_str()
 }
 
 #[cfg(test)]
@@ -103,12 +102,16 @@ mod tests {
         let data = tempfile::tempdir().unwrap();
         let session = data.path().join("session-state/1623604c-ec93-4eec-8b66-f0e10633bc08");
         std::fs::create_dir_all(&session).unwrap();
-        std::fs::write(session.join("workspace.yaml"), "id: 1623604c\ncwd: /work/demo\nclient_name: cli\n").unwrap();
-        std::fs::write(session.join(FILE), "{}\n").unwrap();
+        // A folder name YAML would quote; the event has it as plain JSON.
+        let start = r#"{"type":"session.start","data":{"context":{"cwd":"/work/demo: #1 'x'"}},"timestamp":"t"}"#;
+        std::fs::write(session.join(FILE), format!("{start}\n")).unwrap();
         let id = "1623604c-ec93-4eec-8b66-f0e10633bc08";
-        let found = Copilot.find(data.path(), Path::new("/work/demo"), id).unwrap();
+        let worktree = Path::new("/work/demo: #1 'x'");
+        let found = Copilot.find(data.path(), worktree, id).unwrap();
         assert_eq!(Copilot.session_id(&found).as_deref(), Some(id));
-        assert!(Copilot.find(data.path(), Path::new("/work/other"), id).is_none());
-        assert_eq!(Copilot.locate(data.path(), Path::new("/work/demo"), SystemTime::UNIX_EPOCH), [found]);
+        assert!(Copilot.find(data.path(), Path::new("/work/demo"), id).is_none());
+        assert_eq!(Copilot.locate(data.path(), worktree, SystemTime::UNIX_EPOCH), [found]);
+        let later = SystemTime::now() + std::time::Duration::from_secs(60);
+        assert!(Copilot.locate(data.path(), worktree, later).is_empty(), "old sessions are not opened");
     }
 }

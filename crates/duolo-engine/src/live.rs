@@ -1540,6 +1540,25 @@ mod tests {
         assert!(read()["projects"].get(worktree.display().to_string()).is_none(), "任务关了，信任也删掉");
     }
 
+    /// A trust record the user already had for the folder is theirs: closing the task leaves it.
+    #[test]
+    fn closing_a_task_leaves_the_users_own_trust() {
+        let (dir, mut engine, project) = engine("cat");
+        let home = dir.path().join("user-home");
+        std::fs::create_dir_all(&home).unwrap();
+        let task = engine.create_task(&project, "Export orders").unwrap();
+        let worktree = engine.state().task(task).unwrap().worktree.canonicalize().unwrap();
+        let own = serde_json::json!({"projects": {worktree.display().to_string(): {"hasTrustDialogAccepted": true}}});
+        std::fs::write(home.join(".claude.json"), own.to_string()).unwrap();
+        let key = engine.writer_key(task).unwrap();
+        engine.start_agent(key).unwrap();
+        assert_eq!(engine.state().task(task).unwrap().trust_grants, Some(Vec::new()), "nothing added");
+        engine.close_task(task).unwrap();
+        let config: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(home.join(".claude.json")).unwrap()).unwrap();
+        assert_eq!(config["projects"][worktree.display().to_string()]["hasTrustDialogAccepted"], true);
+    }
+
     /// 钩子：设置文件随启动交给它；它在钩子里说的会话编号以此为准，请求授权记成事件。
     #[cfg(unix)]
     #[test]

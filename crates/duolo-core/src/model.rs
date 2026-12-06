@@ -288,6 +288,17 @@ pub struct Task {
     /// gives them like the inbox, and drops one whose prompt was answered meanwhile.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub answers: Vec<QueuedAnswer>,
+    /// The folder-trust records Duolo added to agents' configuration for this task: only these are taken away
+    /// when it is closed. None for tasks from before this was recorded, where every agent's is tried.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trust_grants: Option<Vec<TrustGrant>>,
+}
+
+/// A folder-trust record Duolo added: which agent's, in which of its configuration files.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TrustGrant {
+    pub agent: AgentKind,
+    pub file: PathBuf,
 }
 
 /// An option (from 0) picked for one prompt (its event number).

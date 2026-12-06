@@ -14,7 +14,8 @@ use serde_json::Value;
 /// 一种记录信任的写法。`dir` 是解析过链接的真实路径。
 pub(crate) trait Store: std::fmt::Debug + Send + Sync {
     /// 记下信任 `dir`。已经有关于它的记录（信任或不信任）时不改：那是用户自己的决定。
-    fn grant(&self, file: &Path, dir: &Path) -> Result<()>;
+    /// True when Duolo added a record (only those are taken away again).
+    fn grant(&self, file: &Path, dir: &Path) -> Result<bool>;
     /// 删掉 Duolo 为 `dir` 记下的信任（任务关掉以后）。
     fn revoke(&self, file: &Path, dir: &Path) -> Result<()>;
 }
@@ -63,22 +64,23 @@ fn plain_windows_path(path: &str) -> Option<String> {
 struct ClaudeJson;
 
 impl Store for ClaudeJson {
-    fn grant(&self, file: &Path, dir: &Path) -> Result<()> {
-        let Some((text, mut config)) = read_json(file)? else { return Ok(()) };
+    fn grant(&self, file: &Path, dir: &Path) -> Result<bool> {
+        let Some((text, mut config)) = read_json(file)? else { return Ok(false) };
         let key = dir.display().to_string();
         let Some(projects) =
             config.as_object_mut().map(|c| c.entry("projects").or_insert_with(|| Value::Object(Default::default())))
         else {
-            return Ok(());
+            return Ok(false);
         };
-        let Some(projects) = projects.as_object_mut() else { return Ok(()) };
+        let Some(projects) = projects.as_object_mut() else { return Ok(false) };
         let entry = projects.entry(key).or_insert_with(|| Value::Object(Default::default()));
-        let Some(entry) = entry.as_object_mut() else { return Ok(()) };
+        let Some(entry) = entry.as_object_mut() else { return Ok(false) };
         if entry.contains_key("hasTrustDialogAccepted") {
-            return Ok(());
+            return Ok(false);
         }
         entry.insert("hasTrustDialogAccepted".into(), Value::Bool(true));
-        replace(file, &text, &serde_json::to_string_pretty(&config)?)
+        replace(file, &text, &serde_json::to_string_pretty(&config)?)?;
+        Ok(true)
     }
 
     fn revoke(&self, file: &Path, dir: &Path) -> Result<()> {
@@ -104,21 +106,22 @@ struct TrustedList {
 }
 
 impl Store for TrustedList {
-    fn grant(&self, file: &Path, dir: &Path) -> Result<()> {
-        let Some((text, mut config)) = read_json(file)? else { return Ok(()) };
+    fn grant(&self, file: &Path, dir: &Path) -> Result<bool> {
+        let Some((text, mut config)) = read_json(file)? else { return Ok(false) };
         let key = dir.display().to_string();
         let Some(list) = config
             .as_object_mut()
             .map(|c| c.entry(self.key.as_str()).or_insert_with(|| Value::Array(Vec::new())))
             .and_then(Value::as_array_mut)
         else {
-            return Ok(());
+            return Ok(false);
         };
         if list.iter().any(|e| e.as_str() == Some(key.as_str())) {
-            return Ok(());
+            return Ok(false);
         }
         list.push(Value::String(key));
-        replace(file, &text, &with_header(&text, &config)?)
+        replace(file, &text, &with_header(&text, &config)?)?;
+        Ok(true)
     }
 
     fn revoke(&self, file: &Path, dir: &Path) -> Result<()> {
@@ -197,13 +200,13 @@ impl KimiRecords {
 }
 
 impl Store for KimiRecords {
-    fn grant(&self, file: &Path, dir: &Path) -> Result<()> {
+    fn grant(&self, file: &Path, dir: &Path) -> Result<bool> {
         if !file.parent().is_some_and(Path::is_dir) {
-            return Ok(());
+            return Ok(false);
         }
         let (record, root) = Self::record(file, dir);
         if record.exists() {
-            return Ok(());
+            return Ok(false);
         }
         fs::create_dir_all(file)?;
         let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
@@ -211,7 +214,7 @@ impl Store for KimiRecords {
         let mut temp = tempfile::NamedTempFile::new_in(file)?;
         temp.write_all(content.as_bytes())?;
         temp.persist_noclobber(&record).map_err(|err| err.error)?;
-        Ok(())
+        Ok(true)
     }
 
     /// Only a record for exactly this folder is removed.
@@ -234,17 +237,17 @@ impl Store for KimiRecords {
 struct CodexToml;
 
 impl Store for CodexToml {
-    fn grant(&self, file: &Path, dir: &Path) -> Result<()> {
+    fn grant(&self, file: &Path, dir: &Path) -> Result<bool> {
         let text = match fs::read_to_string(file) {
             Ok(text) => text,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => String::new(),
             Err(err) => return Err(err).with_context(|| format!("cannot read {}", file.display())),
         };
-        let Ok(config) = text.parse::<toml::Table>() else { return Ok(()) };
+        let Ok(config) = text.parse::<toml::Table>() else { return Ok(false) };
         let key = dir.display().to_string();
         let known = config.get("projects").and_then(toml::Value::as_table).is_some_and(|p| p.contains_key(&key));
         if known {
-            return Ok(());
+            return Ok(false);
         }
         let quoted = toml::Value::String(key).to_string();
         let mut updated = text.trim_end_matches('\n').to_string();
@@ -255,7 +258,8 @@ impl Store for CodexToml {
         if let Some(parent) = file.parent() {
             fs::create_dir_all(parent)?;
         }
-        replace(file, &text, &updated)
+        replace(file, &text, &updated)?;
+        Ok(true)
     }
 
     /// 信任的是主仓库（用户的项目），不删。
@@ -277,7 +281,7 @@ impl std::fmt::Display for Changed {
 impl std::error::Error for Changed {}
 
 /// 做一次改动，碰上 [`Changed`] 时重来几次。
-pub(crate) fn retrying(change: impl Fn() -> Result<()>) -> Result<()> {
+pub(crate) fn retrying<T>(change: impl Fn() -> Result<T>) -> Result<T> {
     for _ in 0..5 {
         match change() {
             Err(err) if err.is::<Changed>() => continue,

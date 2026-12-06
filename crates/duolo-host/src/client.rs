@@ -112,7 +112,12 @@ impl Remote {
 
     /// The first request on a connection: what the host is.
     pub fn hello(&self) -> Res<Hello> {
-        let answer = self.call_timeout("hello", Value::Null, HELLO_TIMEOUT)?;
+        self.hello_within(HELLO_TIMEOUT)
+    }
+
+    /// The same, waiting at most `timeout` for the answer.
+    pub fn hello_within(&self, timeout: Duration) -> Res<Hello> {
+        let answer = self.call_timeout("hello", Value::Null, timeout)?;
         serde_json::from_value(answer).map_err(|err| Error::internal(format!("hello: {err}")))
     }
 

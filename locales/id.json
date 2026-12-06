@@ -1483,6 +1483,8 @@
   "error.pluginOnHost": "Plugin belum bisa melakukan ini untuk tugas di host WSL. Gunakan pada tugas di komputer ini, atau lakukan langsung di tugasnya.",
   "error.wslUnsupportedMachine": "Duolo tidak tersedia untuk prosesor {distro} ({arch}).",
   "error.wslInstallFailed": "Tidak dapat memasang Duolo di {distro}: {detail}",
+  "error.wslGlibcTooOld": "{distro} terlalu lama untuk Duolo: glibc-nya {version}, sedangkan Duolo memerlukan {needed} atau lebih baru. Gunakan distribusi yang lebih baru, seperti Ubuntu 20.04 atau Debian 11 atau yang lebih baru.",
+  "error.wslNoGlibc": "Duolo tidak bisa berjalan di {distro}: distribusi ini memakai musl, bukan glibc (seperti Alpine). Gunakan distribusi seperti Ubuntu atau Debian.",
   "error.downloadFailed": "Tidak dapat mengunduh {url} ({detail}). Periksa koneksi jaringan, lalu coba lagi.",
   "error.checksumMismatch": "{file} tidak terunduh dengan benar (checksum tidak cocok). Coba lagi.",
   "error.dispatchOff": "Duolo Bot mati. Nyalakan di Pengaturan → Umum.",

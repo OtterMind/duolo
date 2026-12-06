@@ -1483,6 +1483,8 @@
   "error.pluginOnHost": "Plugin chưa làm được việc này cho tác vụ trên máy chủ WSL. Hãy dùng cho tác vụ trên máy này, hoặc làm trực tiếp trong tác vụ.",
   "error.wslUnsupportedMachine": "Duolo không có bản cho bộ xử lý của {distro} ({arch}).",
   "error.wslInstallFailed": "Không cài được Duolo trong {distro}: {detail}",
+  "error.wslGlibcTooOld": "{distro} quá cũ cho Duolo: glibc của nó là {version}, Duolo cần {needed} trở lên. Hãy dùng bản phân phối mới hơn, như Ubuntu 20.04 hoặc Debian 11 trở lên.",
+  "error.wslNoGlibc": "Duolo không chạy được trong {distro}: nó dùng musl thay vì glibc (như Alpine). Hãy dùng bản phân phối như Ubuntu hoặc Debian.",
   "error.downloadFailed": "Không tải được {url} ({detail}). Kiểm tra kết nối mạng rồi thử lại.",
   "error.checksumMismatch": "{file} tải về không đúng (mã kiểm tra không khớp). Hãy thử lại.",
   "error.dispatchOff": "Duolo Bot đang tắt. Bật nó trong Cài đặt → Chung.",

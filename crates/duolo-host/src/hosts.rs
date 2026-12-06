@@ -118,6 +118,8 @@ struct Conn {
     generation: u64,
     remote: Option<Arc<Remote>>,
     process: Option<(Child, ProcessTree)>,
+    /// For a WSL host: its distro and the name its `duolo serve` noted itself under (`wsl::serve_args`).
+    run: Option<(String, String)>,
 }
 
 /// The remote hosts' connections.
@@ -129,6 +131,7 @@ pub struct Hosts {
     /// Reconnections tried in a row per host, and how long to wait before each (see [`RETRY_AFTER`]).
     retries: Mutex<HashMap<String, usize>>,
     retry_after: Mutex<Vec<Duration>>,
+    hello_timeout: Mutex<Duration>,
 }
 
 /// After a connected host went away (its distro restarted, `wsl --shutdown`, the computer slept), it is connected
@@ -162,6 +165,7 @@ impl Hosts {
             on_event: Arc::new(on_event),
             retries: Mutex::default(),
             retry_after: Mutex::new(RETRY_AFTER.to_vec()),
+            hello_timeout: Mutex::new(crate::client::HELLO_TIMEOUT),
         })
     }
 
@@ -169,6 +173,12 @@ impl Hosts {
     #[doc(hidden)]
     pub fn set_retry_after(&self, after: Vec<Duration>) {
         *lock(&self.retry_after) = after;
+    }
+
+    /// How long a starting host has to answer `hello` ([`crate::client::HELLO_TIMEOUT`]); tests make it short.
+    #[doc(hidden)]
+    pub fn set_hello_timeout(&self, timeout: Duration) {
+        *lock(&self.hello_timeout) = timeout;
     }
 
     /// Each host and its status, in the order connected.
@@ -223,7 +233,14 @@ impl Hosts {
         let id = entry.id.clone();
         lock(&self.conns).insert(
             id.clone(),
-            Conn { entry: entry.clone(), status: Status::Connecting, generation, remote: None, process: None },
+            Conn {
+                entry: entry.clone(),
+                status: Status::Connecting,
+                generation,
+                remote: None,
+                process: None,
+                run: None,
+            },
         );
         (self.on_event)(Event::Status { host: id.clone(), status: Status::Connecting });
         let hosts = self.clone();
@@ -250,6 +267,7 @@ impl Hosts {
     }
 
     fn start(self: &Arc<Self>, entry: &HostEntry, generation: u64) -> Res<Status> {
+        let mut run = None;
         let mut cmd = match &entry.launch {
             Launch::Command { program, args, env } => {
                 let mut cmd = duolo_core::process::command(program);
@@ -266,8 +284,12 @@ impl Hosts {
                         None => wsl::download_release(&HttpFetch, build, file),
                     }
                 })?;
+                // Unique among desktops and connections: another Duolo may serve from the same distro.
+                let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+                let name = format!("{}-{generation}-{}", std::process::id(), nanos.subsec_nanos());
                 let mut cmd = duolo_core::process::command(&shell.program);
-                cmd.args(wsl::serve_args(distro, build)).envs(shell.env.iter().map(|(k, v)| (k, v)));
+                cmd.args(wsl::serve_args(distro, build, &name)).envs(shell.env.iter().map(|(k, v)| (k, v)));
+                run = Some((distro.clone(), name));
                 cmd
             }
         };
@@ -296,6 +318,7 @@ impl Hosts {
                 Some(conn) => {
                     conn.remote = Some(remote.clone());
                     conn.process = Some((child, tree));
+                    conn.run = run;
                 }
                 // Disconnected meanwhile.
                 None => {
@@ -304,7 +327,7 @@ impl Hosts {
                 }
             }
         }
-        let hello = remote.hello().map_err(|err| match remote.is_closed() {
+        let hello = remote.hello_within(*lock(&self.hello_timeout)).map_err(|err| match remote.is_closed() {
             true => UserError::HostDisconnected { host: entry.name.clone() }.into(),
             false => err,
         })?;
@@ -392,16 +415,35 @@ impl Hosts {
     }
 
     fn end_process(&self, id: &str, generation: u64) {
-        let process = {
+        let (process, remote, run) = {
             let mut conns = lock(&self.conns);
-            conns.get_mut(id).filter(|c| c.generation == generation).and_then(|c| {
-                c.remote = None;
-                c.process.take()
-            })
+            match conns.get_mut(id).filter(|c| c.generation == generation) {
+                Some(c) => (c.process.take(), c.remote.take(), c.run.take()),
+                None => return,
+            }
         };
+        // Still printing: it may not have finished stopping (a moment after `shutdown`), or it hangs.
+        let open = |remote: &Option<Arc<Remote>>| remote.as_ref().is_some_and(|r| !r.is_closed());
+        let deadline = std::time::Instant::now() + Duration::from_millis(500);
+        while open(&remote) && std::time::Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(20));
+        }
+        let hung = open(&remote);
         if let Some((mut child, tree)) = process {
             tree.kill(None, Duration::from_secs(1));
             let _ = child.wait();
+        }
+        // Ending `wsl.exe` leaves a `duolo serve` that doesn't read its input running in the distro, with its agents.
+        if let (true, Some((distro, name))) = (hung, run) {
+            thread::spawn(move || {
+                let Ok(program) = wsl_exe() else { return };
+                let mut cmd = duolo_core::process::command(program);
+                cmd.args(wsl::script_args(&distro, &wsl::end_serve_script(&name))).env("WSL_UTF8", "1");
+                cmd.stdin(Stdio::null());
+                if let Err(err) = duolo_core::process::output_tree_within(&mut cmd, Duration::from_secs(30)) {
+                    eprintln!("hosts: couldn't end the host in {distro}: {err}");
+                }
+            });
         }
     }
 

@@ -1483,6 +1483,8 @@
   "error.pluginOnHost": "プラグインはまだ WSL ホスト上のタスクではこれを実行できません。このコンピューターのタスクで使うか、タスク内で直接操作してください。",
   "error.wslUnsupportedMachine": "{distro} のプロセッサ（{arch}）には Duolo がありません。",
   "error.wslInstallFailed": "{distro} に Duolo をインストールできませんでした: {detail}",
+  "error.wslGlibcTooOld": "{distro} は Duolo には古すぎます：glibc が {version} ですが、Duolo には {needed} 以降が必要です。Ubuntu 20.04 や Debian 11 以降など、新しいディストリビューションを使ってください。",
+  "error.wslNoGlibc": "{distro} では Duolo を実行できません：glibc ではなく musl を使っています（Alpine など）。Ubuntu や Debian などのディストリビューションを使ってください。",
   "error.downloadFailed": "{url} をダウンロードできませんでした（{detail}）。ネットワーク接続を確認してもう一度お試しください。",
   "error.checksumMismatch": "{file} が正しくダウンロードされませんでした（チェックサムが一致しません）。もう一度お試しください。",
   "error.dispatchOff": "Duolo Bot はオフです。設定 → 一般 でオンにしてください。",

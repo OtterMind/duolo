@@ -73,7 +73,7 @@ impl Target {
 
     /// The command line that starts `duolo serve` in the target: the same script `wsl.exe` is given.
     fn serve_command(&self) -> (String, Vec<String>) {
-        let script = wsl::serve_args(&self.name, build()).pop().unwrap();
+        let script = wsl::serve_args(&self.name, build(), "test").pop().unwrap();
         let mut args = self.shell.args.clone();
         args.push(script);
         (self.shell.program.display().to_string(), args)
@@ -563,8 +563,8 @@ fn container_user_with_a_space_in_home() {
     installs_and_serves(&target);
 }
 
-/// A distro Duolo can't run on (here musl-based Alpine) is refused with what went wrong, not left "connecting"
-/// (Orca #33085: NixOS and old releases got an error that didn't help).
+/// A distro Duolo can't run on (here musl-based Alpine) is refused with what went wrong, before anything is
+/// downloaded, not left "connecting" (Orca #33085: NixOS and old releases got an error that didn't help).
 #[test]
 #[ignore = "needs an Alpine container; run by scripts/ci/remote-host-containers.sh"]
 fn unsupported_distro_is_refused_with_a_reason() {
@@ -572,10 +572,12 @@ fn unsupported_distro_is_refused_with_a_reason() {
     let target = Target::container(&env("DUOLO_TEST_UNSUPPORTED_CONTAINER"), None);
     let archive = env("DUOLO_TEST_ARCHIVE");
     let started = Instant::now();
-    let err = wsl::ensure_installed(&target.name, build(), &target.shell, |_| Ok(std::fs::read(&archive)?))
-        .expect_err("installed on a distro it can't run on");
+    let err = wsl::ensure_installed(&target.name, build(), &target.shell, |_| -> duolo_host::Res<Vec<u8>> {
+        panic!("downloaded for a distro it can't run on ({archive})")
+    })
+    .expect_err("installed on a distro it can't run on");
     log.step(format_args!("{} in {:.2}s: {err}", err.code(), started.elapsed().as_secs_f64()));
-    assert_eq!(err.code(), "wslInstallFailed");
+    assert_eq!(err.code(), "wslNoGlibc");
     assert!(err.to_string().len() > 20, "{err}");
     assert!(started.elapsed() < Duration::from_secs(60));
 }
@@ -725,6 +727,41 @@ else mv /etc/wsl.conf.duolo-e2e /etc/wsl.conf; fi"#;
         if let Err(panic) = result {
             std::panic::resume_unwind(panic);
         }
+    }
+
+    /// A host that never answers (here a stand-in `duolo` that hangs, with a child) is given up on, and nothing of
+    /// it is left in the distro: ending `wsl.exe` alone leaves it running there (Orca #19316; seen on a fresh Ubuntu
+    /// 24.04 under WSL 1, where the first `duolo serve` once never answered).
+    #[test]
+    #[ignore = "needs WSL; run by scripts/ci/remote-host-wsl.ps1"]
+    fn wsl_a_hung_host_is_ended_in_the_distro() {
+        let target = distro();
+        let log = Log::new(&format!("a hung host in {}", target.name));
+        let dir = format!("$HOME/.duolo/bin/{}", build());
+        let fake = "#!/bin/sh\nsleep 600 &\nwait\n";
+        let wrote = target
+            .shell
+            .run(&format!("mkdir -p \"{dir}\" && cat > \"{dir}/duolo\" && chmod +x \"{dir}/duolo\""), fake.as_bytes());
+        assert!(wrote.unwrap().status.success());
+        let desktop = Desktop::new();
+        desktop.hosts.set_hello_timeout(Duration::from_secs(3));
+        desktop.hosts.set_retry_after(Vec::new());
+        desktop.connect(&target);
+        let status = desktop.until(&log, Duration::from_secs(60), |s| matches!(s, Status::Failed { .. }));
+        log.step(format_args!("given up: {status:?}"));
+        let left = || {
+            let script = r#"for p in /proc/[0-9]*; do tr '\0' ' ' < "$p/cmdline" 2>/dev/null; echo; done"#;
+            target.run(script).lines().filter(|l| l.contains("sleep 600") || l.contains("duolo serve")).count()
+        };
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while left() > 0 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(300));
+        }
+        let remaining = left();
+        // The real one is installed again by the next scenario.
+        target.run(&format!("rm -rf \"{dir}\""));
+        assert_eq!(remaining, 0, "the hung host is still running in the distro");
+        log.step("nothing left running");
     }
 
     /// A distro with an unusual name: non-ASCII where WSL accepts it, else dots, dashes and underscores (Orca

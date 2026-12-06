@@ -155,7 +155,9 @@ WSL 里要不要 Node（都要），以及是不是一开始就这么做（Orca 
     按 ⌃Space 时提示"这个 duolo 命令不带语音输入"；
   - `native-tls` 和 `keyring` 在 Linux 上打开 `vendored`，OpenSSL 和 libdbus 编译进程序；证书仍用系统的（`native-tls` 会去找），
     钥匙串照常可用（WSL 里没有的话和以前一样报错）；
-  - 只依赖 glibc。Release 在 Ubuntu 22.04 上编译，下限是 glibc 2.35（Ubuntu 20.04 已停止支持，WSL 默认装的是 24.04）；
+  - 只依赖 glibc，下限 2.31：在 Ubuntu 20.04 的容器里编译（`scripts/ci/build-linux-cli.sh`，CI 和发版共用），Ubuntu 20.04、
+    Debian 11 起都能用（2026-12-06 改：原先在 22.04 上编译要 2.35，内网 Windows 上实测 Ubuntu 20.04 装不上；Orca 的下限也是 2.31）。
+    装之前探测发行版的 C 库，太旧或者是 musl（Alpine）时在下载前就说明（`wslGlibcTooOld`、`wslNoGlibc`）；
   - CI 的 `linux-cli` 任务：`scripts/ci/check-linux-deps.sh` 检查链接的库和最高 `GLIBC_` 版本，
     `scripts/ci/remote-host-containers.sh` 在干净的 `ubuntu:22.04`、`ubuntu:24.04`、`debian:bookworm-slim` 容器里，
     用桌面端自己的安装脚本和连接代码（`docker exec` 代替 `wsl.exe`）装上、启动 `serve`、跑命令、断开，确认没有进程留下；
@@ -288,7 +290,7 @@ WSL 里要不要 Node（都要），以及是不是一开始就这么做（Orca 
 | 发行版是 WSL 1（`Flags` 没有 `0x8` 位） | 能用；第一次连接时提示限制（Agent 自带的沙箱、Docker 用不了，大仓库慢），可以转换，也可以"仍然使用" | `wsl --set-version <发行版> 2`（转换失败多半是没开虚拟化：在 BIOS 里打开，或者继续用 WSL 1） |
 | WSL 太旧（`wsl.exe` 不支持 `--exec`，或者握手失败） | 更新 WSL | `wsl --update` |
 | CPU 架构不支持（握手时报告的不是 x86_64 或 aarch64） | 说明不支持 | — |
-| 发行版里的 glibc 太旧（握手前 `--version` 就失败了） | 说明需要更新的发行版 | `wsl --install -d Ubuntu`（装一个新的） |
+| 发行版里的 glibc 比 2.31 旧，或者是 musl（Alpine） | 探测时读出 C 库，下载前就说明需要什么样的发行版 | `wsl --install -d Ubuntu`（装一个新的） |
 | 发行版里没有 git（主机上检查） | 按 `/etc/os-release` 判断包管理器，给出对应的命令 | `sudo apt install -y git` / `sudo dnf install -y git` / `sudo pacman -S git` |
 | 没有 `gh`（建 PR 时才检查） | 同上 | `sudo apt install -y gh`，然后 `gh auth login` |
 | 发行版里没有 Agent | 〔在 Ubuntu 里安装 Claude Code〕按钮，复用现有的安装流程 | — |

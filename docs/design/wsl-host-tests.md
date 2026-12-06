@@ -81,6 +81,8 @@
 | 48 | WSL 里的 Agent 没有登录配置里的 PATH、`SSH_AUTH_SOCK`；用了 Windows 那边的 `duolo`、hook | T3 #35168、#5740、#11872；Orca #26290、#48483 | 在主机的 `~/.profile` 里设变量、`SSH_AUTH_SOCK` 和 PATH 目录，经连接启动一个把环境写下来的测试 Agent：三样都要有，`duolo` 是主机上装的 Linux 版，`DUOLO_*` 里没有 Windows 路径；`container_agents_get_the_login_environment`、`wsl_agents_get_the_login_environment` | 容、W |
 | 49 | 每调用一次 `gh` 漏一个 `dbus-daemon`，直到 inotify 耗尽 | T3 #23603 | Linux 上没有会话总线时，Duolo 自己调用的 `gh` 带 `DBUS_SESSION_BUS_ADDRESS=disabled:`（照 T3 的判断：地址、`/run/user/<uid>/bus`、`dbus-session` 文件）；`gh_starts_no_bus_of_its_own`。在 Ubuntu 24.04 的 `gh` 2.45 上复现过：三次调用留下三个，带上之后一个不留；token 存在配置文件里时照样读得到。Agent 自己运行的 `gh` 不在此列 | 单 |
 | 50 | 读登录 shell 的环境后，shell 配置启动的进程留下来 | 这次实测发现的（一台 Mac 上留着 5 天前的两个） | 读完按进程树结束；`a_shell_that_stays_is_ended_with_what_it_started` | 单 |
+| 51 | Ubuntu 20.04、Debian 11 装不上（`GLIBC_2.32 not found`），Alpine 报的是加载器的原文 | 内网 Windows 实测发现；Orca #33085 | 在 Ubuntu 20.04 里编译（glibc 2.31），`check-linux-deps.sh` 卡住 2.31；探测时读 C 库，太旧、musl 在下载前说明；`a_distro_without_a_new_enough_glibc_is_refused_plainly`、`unsupported_distro_is_refused_with_a_reason`（Alpine 容器）；内网 Windows 上 Ubuntu 20.04 走全部 WSL 场景 | 单、容、W |
+| 52 | 主机卡住不回应时，桌面放弃了，发行版里的 `duolo serve` 和它的子进程还在；WSL 卡死时主机一直"正在连接" | Orca #19316；内网 Windows 上全新的 Ubuntu 24.04（WSL 1）第一次连接有一次 60 秒没回应；CI 的 Windows Server 2022 上 `wsl --terminate` 之后 `wsl.exe` 全部卡住 | `serve` 启动时把进程号记在 `~/.duolo/run/serve-<编号>.pid`，桌面放弃一台还在输出的主机时进发行版按 `/proc` 结束它和子进程；探测、安装的脚本 120 秒没结果就报"主机没有响应"；`a_hung_serve_is_ended_with_its_children`（Linux）、`a_hung_script_is_given_up_on`、`wsl_a_hung_host_is_ended_in_the_distro` | 单、W |
 
 ## 四、还没覆盖的（随后面的步骤补）
 
@@ -89,4 +91,3 @@
 | 项目在 `/mnt/c` 上时提示会很慢 | T3 #36675、#37045 | 第 4 步（界面） |
 | 启动外部程序不闪控制台窗口 | T3 #36791，Orca #41125 | 第 4 步，手动清单 |
 | 中文 Windows 上的 `wsl.exe` 报错 | Orca #51600 | 单元测试已覆盖解码；真机放进手动清单 |
-| Alpine 的拒绝原因说清楚是缺 glibc | — | 探测时检查 glibc，报专门的错误 |

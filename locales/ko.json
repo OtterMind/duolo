@@ -1483,6 +1483,8 @@
   "error.pluginOnHost": "플러그인은 아직 WSL 호스트의 작업에서는 이 기능을 쓸 수 없습니다. 이 컴퓨터의 작업에서 사용하거나 작업 안에서 직접 하세요.",
   "error.wslUnsupportedMachine": "{distro}의 프로세서({arch})용 Duolo가 없습니다.",
   "error.wslInstallFailed": "{distro}에 Duolo를 설치하지 못했습니다: {detail}",
+  "error.wslGlibcTooOld": "{distro}은(는) Duolo에 너무 오래되었습니다. glibc가 {version}인데 Duolo에는 {needed} 이상이 필요합니다. Ubuntu 20.04, Debian 11 이상 같은 최신 배포판을 사용하세요.",
+  "error.wslNoGlibc": "{distro}에서는 Duolo를 실행할 수 없습니다. glibc 대신 musl을 사용합니다(Alpine처럼). Ubuntu나 Debian 같은 배포판을 사용하세요.",
   "error.downloadFailed": "{url}을(를) 다운로드하지 못했습니다({detail}). 네트워크 연결을 확인한 뒤 다시 시도하세요.",
   "error.checksumMismatch": "{file}이(가) 제대로 다운로드되지 않았습니다(체크섬 불일치). 다시 시도하세요.",
   "error.dispatchOff": "Duolo Bot이 꺼져 있습니다. 설정 → 일반에서 켜세요.",

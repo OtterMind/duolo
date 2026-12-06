@@ -1483,6 +1483,8 @@
   "error.pluginOnHost": "Plugins können das für Aufgaben auf WSL-Hosts noch nicht. Nutze es für eine Aufgabe auf diesem Computer oder erledige es direkt in der Aufgabe.",
   "error.wslUnsupportedMachine": "Duolo gibt es nicht für den Prozessor von {distro} ({arch}).",
   "error.wslInstallFailed": "Duolo konnte in {distro} nicht installiert werden: {detail}",
+  "error.wslGlibcTooOld": "{distro} ist für Duolo zu alt: Es hat glibc {version}, Duolo braucht {needed} oder neuer. Verwende eine neuere Distribution, etwa Ubuntu 20.04 oder Debian 11 oder neuer.",
+  "error.wslNoGlibc": "Duolo kann in {distro} nicht laufen: Es verwendet musl statt glibc (wie Alpine). Verwende eine Distribution wie Ubuntu oder Debian.",
   "error.downloadFailed": "{url} konnte nicht heruntergeladen werden ({detail}). Prüfe die Netzwerkverbindung und versuche es erneut.",
   "error.checksumMismatch": "{file} wurde nicht korrekt heruntergeladen (die Prüfsumme stimmt nicht). Versuche es erneut.",
   "error.dispatchOff": "Duolo Bot ist aus. Schalte ihn unter Einstellungen → Allgemein ein.",

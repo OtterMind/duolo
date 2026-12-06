@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # What the standalone Linux duolo needs from the system it runs on (docs/design/wsl-host.md): the desktop installs it
 # in WSL distros that may have nothing but the base system. Fails if it links a library a fresh distro lacks, or
-# needs a newer glibc than MAX_GLIBC (Ubuntu 22.04's by default, the oldest the release is built for).
+# needs a newer glibc than MAX_GLIBC (2.31 by default: Ubuntu 20.04 and Debian 11, where it is built, see
+# build-linux-cli.sh; the desktop refuses older ones with that number, `duolo_host::wsl::MIN_GLIBC`).
 set -euo pipefail
 
 bin=${1:?usage: check-linux-deps.sh <duolo binary>}
-max_glibc=${MAX_GLIBC:-2.35}
+max_glibc=${MAX_GLIBC:-2.31}
 # Sound, TLS and the keyring are built in or left out; none of these may be needed at run time.
 forbidden='libasound|libssl|libcrypto|libdbus|libgtk|libwebkit|libsoup'
 

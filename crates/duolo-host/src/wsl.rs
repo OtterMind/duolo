@@ -5,6 +5,7 @@
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Output, Stdio};
+use std::time::Duration;
 
 use duolo_core::UserError;
 use duolo_plugin_host::node::Fetch;
@@ -112,12 +113,41 @@ fn safe_build(build: &str) -> String {
     build.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+' | '_')).collect()
 }
 
-/// `wsl.exe`'s arguments to start `duolo serve --stdio` of `build` in `distro`. `--exec` runs the program without
-/// `wsl.exe` rewriting `$` and quotes in the arguments (it does under `--`); the one `sh` here finds the home folder.
-pub fn serve_args(distro: &str, build: &str) -> Vec<String> {
+/// Where a `duolo serve` the desktop started notes its process, as `serve-<run>.pid`: ending `wsl.exe` doesn't end
+/// it inside the distro, so one that stops answering is ended there through this (Orca #19316).
+const RUN_DIR: &str = ".duolo/run";
+
+/// `wsl.exe`'s arguments to start `duolo serve --stdio` of `build` in `distro`, noted as `run` (see
+/// [`end_serve_script`]). `--exec` runs the program without `wsl.exe` rewriting `$` and quotes in the arguments (it
+/// does under `--`); the one `sh` here finds the home folder, notes its process (which `exec` keeps for `duolo`) and
+/// drops the notes of ones that are gone.
+pub fn serve_args(distro: &str, build: &str, run: &str) -> Vec<String> {
     let program = format!("\"$HOME/{BIN_DIR}/{}/duolo\"", safe_build(build));
-    let script = format!("exec {program} serve --stdio");
+    let run = safe_build(run);
+    let script = format!(
+        "d=\"$HOME/{RUN_DIR}\"; mkdir -p \"$d\" && {{ for f in \"$d\"/serve-*.pid; do \
+         [ -e \"$f\" ] && {{ [ -d \"/proc/$(cat \"$f\")\" ] || rm -f \"$f\"; }}; done; echo $$ > \"$d/serve-{run}.pid\"; }}; \
+         exec {program} serve --stdio"
+    );
     ["-d", distro, "--exec", "/bin/sh", "-c", &script].map(String::from).to_vec()
+}
+
+/// Ends the `duolo serve` that [`serve_args`] started as `run`, and everything it started, inside the distro: for a
+/// host given up on while it may still be running (it stopped answering, so it won't notice its input closing).
+/// Children are found through `/proc` (a base distro may have no `ps`); a noted process that isn't a `duolo` any
+/// more is left alone.
+pub fn end_serve_script(run: &str) -> String {
+    let run = safe_build(run);
+    format!(
+        r#"f="$HOME/{RUN_DIR}/serve-{run}.pid"
+[ -f "$f" ] || exit 0
+p=$(cat "$f"); rm -f "$f"
+[ -n "$p" ] && grep -q duolo "/proc/$p/cmdline" 2>/dev/null || exit 0
+tree() {{ echo "$1"; for s in /proc/[0-9]*/status; do [ "$(sed -n 's/^PPid:[[:space:]]*//p' "$s" 2>/dev/null)" = "$1" ] && tree "$(basename "$(dirname "$s")")"; done; }}
+kill -9 $(tree "$p") 2>/dev/null
+exit 0
+"#
+    )
 }
 
 /// `wsl.exe`'s arguments to run a shell `script` in `distro`.
@@ -125,10 +155,17 @@ pub fn script_args(distro: &str, script: &str) -> Vec<String> {
     ["-d", distro, "--exec", "/bin/sh", "-c", script].map(String::from).to_vec()
 }
 
-/// Prints the machine (`x86_64`, `aarch64`) and whether `build` is installed (`yes` or `no`), one per line.
+/// The oldest glibc the `duolo` command runs on: it is built on Ubuntu 20.04 (scripts/ci/build-linux-cli.sh).
+pub const MIN_GLIBC: &str = "2.31";
+
+/// Prints the machine (`x86_64`, `aarch64`), whether `build` is installed (`yes` or `no`) and the C library
+/// (`glibc 2.35`, `musl`, or `unknown`), one per line.
 pub fn probe_script(build: &str) -> String {
     let program = format!("\"$HOME/{BIN_DIR}/{}/duolo\"", safe_build(build));
-    format!("uname -m; if [ -x {program} ]; then echo yes; else echo no; fi")
+    format!(
+        "uname -m; if [ -x {program} ]; then echo yes; else echo no; fi; \
+         getconf GNU_LIBC_VERSION 2>/dev/null || {{ ls /lib/ld-musl-* >/dev/null 2>&1 && echo musl || echo unknown; }}"
+    )
 }
 
 /// What [`probe_script`] found.
@@ -136,6 +173,33 @@ pub fn probe_script(build: &str) -> String {
 pub struct Probe {
     pub arch: String,
     pub installed: bool,
+    pub libc: Libc,
+}
+
+/// The distro's C library: the `duolo` command needs glibc [`MIN_GLIBC`] or newer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Libc {
+    Glibc(String),
+    /// Alpine's.
+    Musl,
+    /// Not told; the install then shows whether the program runs.
+    Unknown,
+}
+
+impl Libc {
+    fn read(line: Option<&str>) -> Self {
+        match line {
+            Some(line) if line.starts_with("glibc ") => Self::Glibc(line["glibc ".len()..].trim().to_string()),
+            Some("musl") => Self::Musl,
+            _ => Self::Unknown,
+        }
+    }
+}
+
+/// Whether glibc `version` (`2.35`) is older than `needed`.
+fn older(version: &str, needed: &str) -> bool {
+    let parts = |v: &str| v.split('.').map(|p| p.parse::<u32>().unwrap_or(0)).collect::<Vec<_>>();
+    parts(version) < parts(needed)
 }
 
 pub fn parse_probe(output: &str) -> Option<Probe> {
@@ -150,7 +214,7 @@ pub fn parse_probe(output: &str) -> Option<Probe> {
         "no" => false,
         _ => return None,
     };
-    Some(Probe { arch, installed })
+    Some(Probe { arch, installed, libc: Libc::read(lines.next()) })
 }
 
 /// The release file with the `duolo` command for a distro's machine, or `None` for one Duolo isn't built for.
@@ -196,6 +260,10 @@ ls -1t "$dir" | tail -n +3 | while read -r old; do [ "$old" = "{build}" ] || rm 
     )
 }
 
+/// How long a script in a distro may take: a stopped distro starts first (several seconds on WSL 2, more on a slow
+/// disk), and installing unpacks the program.
+pub const SCRIPT_TIMEOUT: Duration = Duration::from_secs(120);
+
 /// Runs shell scripts in a distro: `program args… <script>`, with input on the script's standard input. For WSL
 /// that is `wsl.exe -d <distro> --exec /bin/sh -c <script>`; tests use a local `sh`.
 #[derive(Debug, Clone)]
@@ -213,22 +281,55 @@ impl Shell {
         Self { program: wsl_exe, args, env: vec![("WSL_UTF8".into(), "1".into())] }
     }
 
+    /// Runs `script` with `input`, giving up after [`SCRIPT_TIMEOUT`] (`TimedOut`): a WSL that hangs (seen after
+    /// `wsl --terminate` on Windows Server 2022) must not leave a host "connecting" for good.
     pub fn run(&self, script: &str, input: &[u8]) -> std::io::Result<Output> {
+        self.run_within(script, input, SCRIPT_TIMEOUT)
+    }
+
+    pub fn run_within(&self, script: &str, input: &[u8], timeout: Duration) -> std::io::Result<Output> {
         let mut cmd = duolo_core::process::command(&self.program);
         cmd.args(&self.args).arg(script).envs(self.env.iter().map(|(k, v)| (k, v)));
         cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-        let mut child = cmd.spawn()?;
+        let (mut child, tree) = duolo_core::process::spawn_tree(&mut cmd)?;
         let stdin = child.stdin.take();
         let input = input.to_vec();
-        // Written on its own thread: a script that doesn't read all of it must not leave us waiting.
+        // Written and read on threads of their own: a script that doesn't read all of its input, or a pipe kept
+        // open by what it started, must not leave us waiting.
         let writer = std::thread::spawn(move || {
             if let Some(mut stdin) = stdin {
                 let _ = stdin.write_all(&input);
             }
         });
-        let output = child.wait_with_output();
+        let read = |pipe: Option<Box<dyn std::io::Read + Send>>| {
+            std::thread::spawn(move || {
+                let mut out = Vec::new();
+                if let Some(mut pipe) = pipe {
+                    let _ = pipe.read_to_end(&mut out);
+                }
+                out
+            })
+        };
+        let stdout = read(child.stdout.take().map(|p| Box::new(p) as Box<dyn std::io::Read + Send>));
+        let stderr = read(child.stderr.take().map(|p| Box::new(p) as Box<dyn std::io::Read + Send>));
+        let deadline = std::time::Instant::now() + timeout;
+        let status = loop {
+            if let Some(status) = child.try_wait()? {
+                break Some(status);
+            }
+            if std::time::Instant::now() >= deadline {
+                break None;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        tree.kill(None, Duration::from_secs(1));
+        let Some(status) = status else {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(std::io::ErrorKind::TimedOut.into());
+        };
         let _ = writer.join();
-        output
+        Ok(Output { status, stdout: stdout.join().unwrap_or_default(), stderr: stderr.join().unwrap_or_default() })
     }
 }
 
@@ -241,16 +342,29 @@ pub fn ensure_installed(
     archive: impl FnOnce(&str) -> Res<Vec<u8>>,
 ) -> Res<()> {
     let failed = |detail: String| UserError::WslInstallFailed { distro: distro.to_string(), detail };
-    let output = shell.run(&probe_script(build), &[]).map_err(|err| failed(err.to_string()))?;
+    let run_failed = |err: std::io::Error| match err.kind() {
+        std::io::ErrorKind::TimedOut => UserError::HostNotResponding { host: distro.to_string() },
+        _ => failed(err.to_string()),
+    };
+    let output = shell.run(&probe_script(build), &[]).map_err(run_failed)?;
     let probe = output.status.success().then(|| parse_probe(&decode(&output.stdout))).flatten();
     let probe = probe.ok_or_else(|| failed(reason(&output)))?;
+    // Said plainly before anything is downloaded, rather than as the loader's "GLIBC_2.32 not found".
+    match &probe.libc {
+        Libc::Musl => return Err(UserError::WslNoGlibc { distro: distro.to_string() }.into()),
+        Libc::Glibc(version) if older(version, MIN_GLIBC) => {
+            let (version, needed) = (version.clone(), MIN_GLIBC.to_string());
+            return Err(UserError::WslGlibcTooOld { distro: distro.to_string(), version, needed }.into());
+        }
+        _ => {}
+    }
     if probe.installed {
         return Ok(());
     }
     let file = release_file(build, &probe.arch)
         .ok_or_else(|| UserError::WslUnsupportedMachine { distro: distro.to_string(), arch: probe.arch.clone() })?;
     let bytes = archive(&file)?;
-    let output = shell.run(&install_script(build), &bytes).map_err(|err| failed(err.to_string()))?;
+    let output = shell.run(&install_script(build), &bytes).map_err(run_failed)?;
     if !output.status.success() {
         return Err(failed(reason(&output)).into());
     }
@@ -604,22 +718,70 @@ mod tests {
 
     #[test]
     fn starts_serve_without_letting_wsl_rewrite_the_arguments() {
-        let args = serve_args("Ubuntu", "1.2.3");
+        let args = serve_args("Ubuntu", "1.2.3", "77-1");
         assert_eq!(args[..4], ["-d", "Ubuntu", "--exec", "/bin/sh"]);
-        assert_eq!(args[5], r#"exec "$HOME/.duolo/bin/1.2.3/duolo" serve --stdio"#);
-        // Whatever a build is called, it can't reach the shell.
-        assert_eq!(
-            serve_args("U", "1.0\"; rm -rf ~; \"")[5],
-            r#"exec "$HOME/.duolo/bin/1.0rm-rf/duolo" serve --stdio"#
-        );
+        assert!(args[5].ends_with(r#"exec "$HOME/.duolo/bin/1.2.3/duolo" serve --stdio"#), "{}", args[5]);
+        assert!(args[5].contains(r#"echo $$ > "$d/serve-77-1.pid""#), "{}", args[5]);
+        // Whatever a build or a run is called, it can't reach the shell.
+        let args = serve_args("U", "1.0\"; rm -rf ~; \"", "1\"; reboot; \"");
+        assert!(args[5].ends_with(r#"exec "$HOME/.duolo/bin/1.0rm-rf/duolo" serve --stdio"#), "{}", args[5]);
+        assert!(args[5].contains("serve-1reboot.pid") && !args[5].contains("; reboot"), "{}", args[5]);
         // A distro's name is its own argument, whatever it holds (Orca #51540: non-ASCII names were garbled).
-        assert_eq!(serve_args("Übuntu 测试", "1.2.3")[1], "Übuntu 测试");
+        assert_eq!(serve_args("Übuntu 测试", "1.2.3", "1")[1], "Übuntu 测试");
+    }
+
+    /// A host given up on while it hangs is ended inside the distro with what it started, through the process it
+    /// noted; the notes of ones that are gone are dropped when the next one starts. Needs `/proc`.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_hung_serve_is_ended_with_its_children() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = tempfile::tempdir().unwrap();
+        let bin = home.path().join(".duolo/bin/1.2.3");
+        std::fs::create_dir_all(&bin).unwrap();
+        // A `duolo` that hangs, with a child, and never reads its input.
+        std::fs::write(bin.join("duolo"), "#!/bin/sh\nsleep 300 &\necho $! > \"$HOME/child\"\nwait\n").unwrap();
+        std::fs::set_permissions(bin.join("duolo"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        let run_dir = home.path().join(".duolo/run");
+        std::fs::create_dir_all(&run_dir).unwrap();
+        std::fs::write(run_dir.join("serve-old.pid"), "999999999").unwrap();
+        let script = serve_args("U", "1.2.3", "t1").pop().unwrap();
+        let mut serve = std::process::Command::new("/bin/sh")
+            .args(["-c", &script])
+            .env("HOME", home.path())
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let child_file = home.path().join("child");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !child_file.exists() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let child = std::fs::read_to_string(&child_file).unwrap().trim().to_string();
+        assert!(!run_dir.join("serve-old.pid").exists(), "a gone one's note stays");
+        assert!(run_dir.join("serve-t1.pid").exists());
+        let ended = local_shell(home.path()).run(&end_serve_script("t1"), &[]).unwrap();
+        assert!(ended.status.success());
+        let _ = serve.wait();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while std::path::Path::new(&format!("/proc/{child}")).exists() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(!std::path::Path::new(&format!("/proc/{child}")).exists(), "its child is left");
+        assert!(!run_dir.join("serve-t1.pid").exists());
+        // Nothing noted: nothing to do.
+        assert!(local_shell(home.path()).run(&end_serve_script("t1"), &[]).unwrap().status.success());
     }
 
     #[test]
     fn reads_the_probe_and_picks_the_release_file() {
-        assert_eq!(parse_probe("x86_64\nno\n"), Some(Probe { arch: "x86_64".into(), installed: false }));
-        assert_eq!(parse_probe("aarch64\r\nyes"), Some(Probe { arch: "aarch64".into(), installed: true }));
+        let probe = |arch: &str, installed, libc| Some(Probe { arch: arch.into(), installed, libc });
+        assert_eq!(parse_probe("x86_64\nno\nglibc 2.35\n"), probe("x86_64", false, Libc::Glibc("2.35".into())));
+        assert_eq!(parse_probe("aarch64\r\nyes\r\nmusl"), probe("aarch64", true, Libc::Musl));
+        assert_eq!(parse_probe("x86_64\nno\nunknown"), probe("x86_64", false, Libc::Unknown));
+        assert_eq!(parse_probe("x86_64\nno"), probe("x86_64", false, Libc::Unknown));
+        assert!(older("2.27", MIN_GLIBC) && older("2.30", "2.31") && older("2.9", "2.31"));
+        assert!(!older("2.31", MIN_GLIBC) && !older("2.35", "2.31") && !older("3.0", "2.31"));
         assert_eq!(parse_probe("x86_64"), None);
         // What an old wsl.exe prints for a distro that isn't there, on standard output (seen on Windows Server 2022).
         assert_eq!(parse_probe("There is no distribution with the supplied name.\n\n"), None);
@@ -676,6 +838,37 @@ mod tests {
         // A broken archive is reported with what the script said.
         let err = ensure_installed("Ubuntu", "1.2.4", &shell, |_| Ok(b"junk".to_vec())).unwrap_err();
         assert_eq!(err.code(), "wslInstallFailed");
+    }
+
+    /// A WSL that hangs is given up on, with what it started, instead of leaving the host connecting for good.
+    #[cfg(unix)]
+    #[test]
+    fn a_hung_script_is_given_up_on() {
+        let shell = Shell { program: "/bin/sh".into(), args: vec!["-c".into(), "sleep 30".into()], env: Vec::new() };
+        let started = std::time::Instant::now();
+        let err = shell.run_within("x", b"input", Duration::from_millis(500)).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::TimedOut);
+        assert!(started.elapsed() < Duration::from_secs(5));
+        let out = Shell { program: "/bin/sh".into(), args: vec!["-c".into(), "cat".into()], env: Vec::new() }
+            .run_within("x", b"read back", Duration::from_secs(10))
+            .unwrap();
+        assert_eq!(out.stdout, b"read back");
+    }
+
+    /// A distro whose glibc is too old, or that has none (Alpine), is told so before anything is downloaded, not
+    /// with the loader's "GLIBC_2.32 not found" (seen on Ubuntu 20.04 before the build moved to it).
+    #[cfg(unix)]
+    #[test]
+    fn a_distro_without_a_new_enough_glibc_is_refused_plainly() {
+        for (libc, code) in [("glibc 2.27", "wslGlibcTooOld"), ("musl", "wslNoGlibc")] {
+            let fake = format!("echo x86_64; echo no; echo '{libc}'");
+            let shell = Shell { program: "/bin/sh".into(), args: vec!["-c".into(), fake], env: Vec::new() };
+            let err = ensure_installed("Old", "1.2.3", &shell, |_| panic!("downloaded")).unwrap_err();
+            assert_eq!(err.code(), code);
+        }
+        let fake = "echo x86_64; echo yes; echo 'glibc 2.31'".to_string();
+        let shell = Shell { program: "/bin/sh".into(), args: vec!["-c".into(), fake], env: Vec::new() };
+        ensure_installed("Focal", "1.2.3", &shell, |_| panic!("downloaded")).unwrap();
     }
 
     /// An old `wsl.exe` asked for a distro that isn't there: its message in UTF-16 on standard output, exit code

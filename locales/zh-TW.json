@@ -1483,6 +1483,8 @@
   "error.pluginOnHost": "外掛程式還不能對 WSL 主機上的任務做這件事。請對這台電腦上的任務使用，或在任務中直接操作。",
   "error.wslUnsupportedMachine": "Duolo 不支援 {distro} 的處理器（{arch}）。",
   "error.wslInstallFailed": "無法在 {distro} 中安裝 Duolo：{detail}",
+  "error.wslGlibcTooOld": "{distro} 太舊了：它的 glibc 是 {version}，Duolo 需要 {needed} 或更新的版本。請改用更新的發行版，例如 Ubuntu 20.04、Debian 11 或更新的版本。",
+  "error.wslNoGlibc": "Duolo 無法在 {distro} 中執行：它使用 musl 而非 glibc（Alpine 就是如此）。請改用 Ubuntu、Debian 這類發行版。",
   "error.downloadFailed": "無法下載 {url}（{detail}）。請檢查網路後再試一次。",
   "error.checksumMismatch": "{file} 下載不完整（校驗值不符），請再試一次。",
   "error.dispatchOff": "Duolo Bot 已關閉。請在 設定 → 一般 裡開啟。",

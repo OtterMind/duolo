@@ -246,15 +246,16 @@ jobs:
           fi
           pnpm tauri build --bundles appimage,deb,rpm --config "$config"
       # The duolo command on its own, for servers without a desktop (install.sh --cli-only) and the WSL distros the
-      # desktop installs it in. Without voice input, and with libdbus and OpenSSL built in, it needs only glibc.
+      # desktop installs it in. Without voice input, and with libdbus and OpenSSL built in, it needs only glibc: built
+      # in Ubuntu 20.04, glibc 2.31 or newer.
       - name: Standalone duolo command
         run: |
-          cargo build --release --locked -p duolo-cli --no-default-features
-          scripts/ci/check-linux-deps.sh target/release/duolo
+          scripts/ci/build-linux-cli.sh --release
+          scripts/ci/check-linux-deps.sh target/glibc-2.31/release/duolo
           version="${GITHUB_REF#refs/tags/v}"
           [[ "$GITHUB_REF" == refs/tags/v* ]] || version="$(date -u +%Y%m%d)-${GITHUB_SHA::7}"
           mkdir -p target/release/bundle/cli
-          tar -czf "target/release/bundle/cli/duolo-$version-linux-${{ matrix.arch }}.tar.gz" -C target/release duolo
+          tar -czf "target/release/bundle/cli/duolo-$version-linux-${{ matrix.arch }}.tar.gz" -C target/glibc-2.31/release duolo
       - uses: actions/upload-artifact@v4
         with:
           name: duolo-linux-${{ matrix.arch }}

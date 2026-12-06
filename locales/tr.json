@@ -1483,6 +1483,8 @@
   "error.pluginOnHost": "Eklentiler bunu henüz WSL ana bilgisayarlarındaki görevler için yapamıyor. Bu bilgisayardaki bir görevde kullanın ya da doğrudan görevde yapın.",
   "error.wslUnsupportedMachine": "Duolo, {distro} işlemcisi ({arch}) için mevcut değil.",
   "error.wslInstallFailed": "Duolo {distro} içine kurulamadı: {detail}",
+  "error.wslGlibcTooOld": "{distro} Duolo için çok eski: glibc sürümü {version}, Duolo ise {needed} veya daha yenisini gerektiriyor. Ubuntu 20.04 ya da Debian 11 veya daha yeni bir dağıtım kullanın.",
+  "error.wslNoGlibc": "Duolo {distro} içinde çalışamaz: glibc yerine musl kullanıyor (Alpine gibi). Ubuntu veya Debian gibi bir dağıtım kullanın.",
   "error.downloadFailed": "{url} indirilemedi ({detail}). Ağ bağlantınızı kontrol edip yeniden deneyin.",
   "error.checksumMismatch": "{file} doğru indirilmedi (sağlama toplamı eşleşmiyor). Yeniden deneyin.",
   "error.dispatchOff": "Duolo Bot kapalı. Ayarlar → Genel bölümünden aç.",

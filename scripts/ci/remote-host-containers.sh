@@ -6,7 +6,7 @@
 # run on is refused with a reason.
 #
 #   scripts/ci/remote-host-containers.sh <duolo binary> [archive to write]
-#   IMAGES="ubuntu:24.04" scripts/ci/remote-host-containers.sh target/debug/duolo
+#   IMAGES="ubuntu:24.04" scripts/ci/remote-host-containers.sh target/glibc-2.31/debug/duolo
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)

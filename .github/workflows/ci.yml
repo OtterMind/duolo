@@ -110,13 +110,14 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      # In Ubuntu 20.04, so it runs on glibc 2.31 and newer, as released.
       - name: Build the standalone duolo
-        run: cargo build --locked -p duolo-cli --no-default-features
+        run: scripts/ci/build-linux-cli.sh
       - name: What it needs from the system
-        run: scripts/ci/check-linux-deps.sh target/debug/duolo
+        run: scripts/ci/check-linux-deps.sh target/glibc-2.31/debug/duolo
       - name: Every scenario in fresh containers
         if: ${{ !cancelled() }}
-        run: scripts/ci/remote-host-containers.sh target/debug/duolo target/remote-host/duolo-linux.tar.gz
+        run: scripts/ci/remote-host-containers.sh target/glibc-2.31/debug/duolo target/remote-host/duolo-linux.tar.gz
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:

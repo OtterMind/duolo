@@ -242,6 +242,12 @@ pub enum UserError {
     /// Installing `duolo` in the distro failed.
     #[error("couldn't install Duolo in {distro}: {detail}")]
     WslInstallFailed { distro: String, detail: String },
+    /// The distro's glibc is older than the `duolo` command needs.
+    #[error("{distro} has glibc {version}; Duolo needs {needed} or newer")]
+    WslGlibcTooOld { distro: String, version: String, needed: String },
+    /// The distro has no glibc (Alpine uses musl).
+    #[error("{distro} has no glibc")]
+    WslNoGlibc { distro: String },
     /// Downloading the `duolo` command for a distro failed.
     #[error("couldn't download {url}: {detail}")]
     DownloadFailed { url: String, detail: String },
@@ -359,6 +365,8 @@ impl UserError {
             Self::PluginOnHost => "pluginOnHost",
             Self::WslUnsupportedMachine { .. } => "wslUnsupportedMachine",
             Self::WslInstallFailed { .. } => "wslInstallFailed",
+            Self::WslGlibcTooOld { .. } => "wslGlibcTooOld",
+            Self::WslNoGlibc { .. } => "wslNoGlibc",
             Self::DownloadFailed { .. } => "downloadFailed",
             Self::ChecksumMismatch { .. } => "checksumMismatch",
         }
@@ -499,6 +507,14 @@ impl UserError {
                 params.insert("distro", distro.clone());
                 params.insert("detail", detail.clone());
             }
+            Self::WslGlibcTooOld { distro, version, needed } => {
+                params.insert("distro", distro.clone());
+                params.insert("version", version.clone());
+                params.insert("needed", needed.clone());
+            }
+            Self::WslNoGlibc { distro } => {
+                params.insert("distro", distro.clone());
+            }
             Self::DownloadFailed { url, detail } => {
                 params.insert("url", url.clone());
                 params.insert("detail", detail.clone());
@@ -632,6 +648,8 @@ mod tests {
             UserError::PluginOnHost,
             UserError::WslUnsupportedMachine { distro: "d".into(), arch: "a".into() },
             UserError::WslInstallFailed { distro: "d".into(), detail: "x".into() },
+            UserError::WslGlibcTooOld { distro: "d".into(), version: "2.27".into(), needed: "2.31".into() },
+            UserError::WslNoGlibc { distro: "d".into() },
             UserError::DownloadFailed { url: "u".into(), detail: "x".into() },
             UserError::ChecksumMismatch { file: "f".into() },
         ];

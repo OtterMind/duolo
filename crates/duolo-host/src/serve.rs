@@ -27,6 +27,14 @@ pub fn serve(input: impl BufRead, output: impl std::io::Write + Send + 'static, 
     let out = Arc::new(Out::new(output));
     let stop = Arc::new(AtomicBool::new(false));
     spawn_loops(&host, &out, &stop);
+    // Agents that were running when the desktop restarted to update pick up where they were, as the desktop's own.
+    let h = host.clone();
+    thread::spawn(move || {
+        let resumed = h.engine().resume_after_restart();
+        if !resumed.is_empty() {
+            eprintln!("resumed {} agents after the restart", resumed.len());
+        }
+    });
     for line in input.lines() {
         let Ok(line) = line else { break };
         if line.trim().is_empty() {

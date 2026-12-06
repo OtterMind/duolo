@@ -240,6 +240,10 @@ fn stop_for_exit(app: &AppHandle, reason: Kind, staged: Option<RestartMarks>) {
         }
         (engine.paths().root().to_owned(), engine.take_shutdown())
     };
+    if reason == Kind::Update {
+        // Before quitting ends the hosts' `duolo serve`.
+        crate::hosts::prepare_restart(&state);
+    }
     stop();
     crate::uptime::stopped(&root, reason);
 }

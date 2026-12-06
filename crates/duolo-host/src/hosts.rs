@@ -467,6 +467,27 @@ impl Hosts {
         }
     }
 
+    /// Before the desktop restarts to update: every connected host marks the agents running there to resume when
+    /// it serves again, as this computer's do (`Engine::prepare_restart`). Asked at once; one that doesn't answer
+    /// within `timeout` is left as it is. Returns how many agents were marked.
+    pub fn prepare_restart(self: &Arc<Self>, timeout: Duration) -> usize {
+        let asks: Vec<_> = self
+            .connected()
+            .into_iter()
+            .map(|entry| {
+                let hosts = self.clone();
+                thread::spawn(move || match hosts.call_within(&entry.id, "prepare_restart", Value::Null, timeout) {
+                    Ok(marked) => marked.as_u64().unwrap_or(0) as usize,
+                    Err(err) => {
+                        eprintln!("host {}: cannot prepare the restart: {err}", entry.id);
+                        0
+                    }
+                })
+            })
+            .collect();
+        asks.into_iter().map(|ask| ask.join().unwrap_or(0)).sum()
+    }
+
     /// Forgets the host: disconnects it and takes it off the list.
     pub fn remove(&self, id: &str) {
         self.disconnect(id, Duration::from_secs(5));

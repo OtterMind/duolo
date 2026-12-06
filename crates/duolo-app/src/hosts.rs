@@ -114,6 +114,16 @@ pub fn disconnect_all(state: &AppState) {
     }
 }
 
+/// Before restarting to update: the agents running on the hosts resume after it too, like this computer's.
+pub fn prepare_restart(state: &AppState) {
+    if let Some(hosts) = state.hosts.get() {
+        let marked = hosts.prepare_restart(ASK_TIMEOUT);
+        if marked > 0 {
+            eprintln!("update: {marked} agents on hosts will resume after the restart");
+        }
+    }
+}
+
 #[derive(Debug, Serialize)]
 pub struct HostView {
     id: String,

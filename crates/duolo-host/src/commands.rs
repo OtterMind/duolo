@@ -381,6 +381,12 @@ host_commands! {
         Ok(ops::switch_writer(&host.engine, TaskId(task), AgentKind(kind), &request)?.agent)
     }
 
+    /// Before the desktop restarts to update: marks the agents running here to resume when this host serves again.
+    /// Returns how many.
+    fn prepare_restart(host) -> usize {
+        host.engine().prepare_restart()
+    }
+
     /// After an account switch started a new session, goes back to the earlier one. Returns the agent resumed.
     fn resume_earlier_session(host, task: u64) -> u32 {
         Ok(host.engine().resume_earlier_session(TaskId(task))?.agent)

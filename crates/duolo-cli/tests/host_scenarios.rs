@@ -460,6 +460,51 @@ fn a_remote_terminal_works_over_the_connection() {
     s.hosts.disconnect_all(Duration::from_secs(10));
 }
 
+/// Restarting the desktop to update ends the hosts' `duolo serve` too: the agents that were running there resume
+/// once it serves again, as this computer's do. An agent that only stopped (a host that went away) doesn't.
+#[test]
+fn a_hosts_agents_resume_after_an_update_restart() {
+    let s = setup();
+    task_on_host(&s, "dev");
+    let home = s.dir.path().join("remote-dev");
+    let starts = s.dir.path().join("starts");
+    let script = format!("echo started >> '{}'; while true; do sleep 0.2; done", starts.display());
+    let config = format!("[agents.plain]\ncommand = \"sh\"\nargs = [\"-c\", {script:?}, \"agent\"]\n");
+    std::fs::write(home.join("config.toml"), config).unwrap();
+    std::fs::write(home.join("settings.json"), r#"{"permission": "own"}"#).unwrap();
+    let file = home.join("state.json");
+    let mut state: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    state["tasks"][0]["agents"] = json!([{ "id": 1, "kind": "plain", "role": "writer" }]);
+    std::fs::write(&file, serde_json::to_vec(&state).unwrap()).unwrap();
+    let started = || std::fs::read_to_string(&starts).unwrap_or_default().lines().count();
+    let until_started = |n: usize| {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while started() < n && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        started()
+    };
+
+    s.connect("dev", SERVE);
+    s.connected("dev");
+    s.hosts.call("dev", "start_agent", json!({ "task": 1, "agent": 1 })).unwrap();
+    assert_eq!(until_started(1), 1);
+    assert_eq!(s.hosts.prepare_restart(Duration::from_secs(10)), 1);
+    // Quitting to restart, then the new desktop connecting.
+    s.hosts.disconnect_all(Duration::from_secs(10));
+    s.connect("dev", SERVE);
+    s.connected("dev");
+    assert_eq!(until_started(2), 2, "not resumed");
+
+    // Once: a host that goes away and comes back afterwards leaves it stopped.
+    s.hosts.disconnect_all(Duration::from_secs(10));
+    s.connect("dev", SERVE);
+    s.connected("dev");
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(started(), 2, "resumed again");
+    s.hosts.disconnect_all(Duration::from_secs(10));
+}
+
 /// A connected host that goes away (its distro restarted, `wsl --shutdown`, sleep) is connected again by itself
 /// instead of staying failed (T3 #14393, #13738: stuck until the app restarted).
 #[test]

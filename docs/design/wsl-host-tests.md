@@ -75,6 +75,7 @@
 | 42 | WSL 项目的定时任务建到了本机、看不到、操作不了 | 这次审查发现的（`input` 里的项目没被识别） | 界面：`shows a host's automations and sends what is done with them there`；手机：`commands_go_where_their_task_is`（`automation` 字段） | 单 |
 | 43 | 拖动排序远程项目不生效 | 这次审查发现的（`before` 没被转换） | `moves a project only among its own host's` | 单 |
 | 44 | `hosts.json` 坏了以后再也加不了主机 | T3 #4750 一类 | 改列表时把坏文件留存为 `hosts.json.broken-<时间>`，从空列表开始；`a_broken_file_is_set_aside_when_changing_the_list` | 单 |
+| 45 | 桌面更新重启后，WSL 里原来在跑的 Agent 没接上（本机的会接上） | 这次审查发现的 | 更新前让每台连着的主机标记它在跑的 Agent，主机下次启动时接回，只接一次；`a_hosts_agents_resume_after_an_update_restart` | 本 |
 
 ## 四、还没覆盖的（随后面的步骤补）
 

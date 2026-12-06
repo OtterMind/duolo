@@ -346,7 +346,7 @@ pub fn ensure_installed(
         std::io::ErrorKind::TimedOut => UserError::HostNotResponding { host: distro.to_string() },
         _ => failed(err.to_string()),
     };
-    let output = shell.run(&probe_script(build), &[]).map_err(run_failed)?;
+    let output = run_patiently(shell, &probe_script(build), &[]).map_err(run_failed)?;
     let probe = output.status.success().then(|| parse_probe(&decode(&output.stdout))).flatten();
     let probe = probe.ok_or_else(|| failed(reason(&output)))?;
     // Said plainly before anything is downloaded, rather than as the loader's "GLIBC_2.32 not found".
@@ -364,11 +364,35 @@ pub fn ensure_installed(
     let file = release_file(build, &probe.arch)
         .ok_or_else(|| UserError::WslUnsupportedMachine { distro: distro.to_string(), arch: probe.arch.clone() })?;
     let bytes = archive(&file)?;
-    let output = shell.run(&install_script(build), &bytes).map_err(run_failed)?;
+    let output = run_patiently(shell, &install_script(build), &bytes).map_err(run_failed)?;
     if !output.status.success() {
         return Err(failed(reason(&output)).into());
     }
     Ok(())
+}
+
+/// `wsl.exe` errors that go away by themselves within moments, so a script that met one is run again: the WSL
+/// service sometimes answers "not found" (`0xd0000225`) when asked to start a WSL 1 distro shortly after distros
+/// started or stopped (seen on CI runners, in about one run in five).
+const TRANSIENT: &[&str] = &["Wsl/Service/0xd0000225"];
+const TRANSIENT_TRIES: usize = 3;
+const TRANSIENT_WAIT: Duration = Duration::from_secs(1);
+
+fn run_patiently(shell: &Shell, script: &str, input: &[u8]) -> std::io::Result<Output> {
+    let mut output = shell.run(script, input)?;
+    for _ in 1..TRANSIENT_TRIES {
+        if !transient(&output) {
+            break;
+        }
+        std::thread::sleep(TRANSIENT_WAIT);
+        output = shell.run(script, input)?;
+    }
+    Ok(output)
+}
+
+fn transient(output: &Output) -> bool {
+    let said = || decode(&output.stderr) + &decode(&output.stdout);
+    !output.status.success() && TRANSIENT.iter().any(|code| said().contains(code))
 }
 
 /// Downloads a release file and checks it against the `.sha256` next to it.
@@ -838,6 +862,29 @@ mod tests {
         // A broken archive is reported with what the script said.
         let err = ensure_installed("Ubuntu", "1.2.4", &shell, |_| Ok(b"junk".to_vec())).unwrap_err();
         assert_eq!(err.code(), "wslInstallFailed");
+    }
+
+    /// The WSL service's passing "not found" is waited out: the script runs again and the install goes on.
+    #[cfg(unix)]
+    #[test]
+    fn a_passing_wsl_service_error_is_tried_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let seen = dir.path().join("seen");
+        let fake = format!(
+            "if [ -e '{0}' ]; then echo x86_64; echo yes; echo 'glibc 2.31'; else touch '{0}'; \
+             echo 'Error: 0xd0000225 Error code: Wsl/Service/0xd0000225' >&2; exit 1; fi",
+            seen.display()
+        );
+        let shell = Shell { program: "/bin/sh".into(), args: vec!["-c".into(), fake], env: Vec::new() };
+        ensure_installed("Ubuntu", "1.2.3", &shell, |_| panic!("downloaded")).unwrap();
+        // One that stays is reported, after a few tries rather than for good.
+        let fake = "echo 'Error code: Wsl/Service/0xd0000225' >&2; exit 1".to_string();
+        let shell = Shell { program: "/bin/sh".into(), args: vec!["-c".into(), fake], env: Vec::new() };
+        let started = std::time::Instant::now();
+        let err = ensure_installed("Ubuntu", "1.2.3", &shell, |_| panic!("downloaded")).unwrap_err();
+        assert_eq!(err.code(), "wslInstallFailed");
+        assert!(err.to_string().contains("0xd0000225"), "{err}");
+        assert!(started.elapsed() < Duration::from_secs(10));
     }
 
     /// A WSL that hangs is given up on, with what it started, instead of leaving the host connecting for good.

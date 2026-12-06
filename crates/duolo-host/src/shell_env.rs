@@ -170,7 +170,10 @@ fn additions(
 
 fn login_env(timeout: Duration) -> Option<HashMap<OsString, OsString>> {
     let fallback = if cfg!(target_os = "macos") { "/bin/zsh" } else { "/bin/sh" };
-    let shell = std::env::var("SHELL").unwrap_or_else(|_| fallback.into());
+    login_env_of(&std::env::var("SHELL").unwrap_or_else(|_| fallback.into()), timeout)
+}
+
+fn login_env_of(shell: &str, timeout: Duration) -> Option<HashMap<OsString, OsString>> {
     // 交互式登录 shell 才会读 .zshrc；输出前后加标记，避开 shell 启动时打印的其他内容。
     // 变量的值里可能有换行，用 \0 分隔。
     let script = format!("printf {MARKER}%s BEGIN; /usr/bin/env -0; printf {MARKER}%s END");
@@ -182,6 +185,9 @@ fn login_env(timeout: Duration) -> Option<HashMap<OsString, OsString>> {
         .stderr(Stdio::null())
         .spawn()
         .ok()?;
+    // What its profile started (a prompt's helper, an agent's daemon) goes with it: once it printed the variables,
+    // a shell that doesn't exit would otherwise leave them running for good.
+    let tree = duolo_core::proctree::ProcessTree::of(&child);
     let mut stdout = child.stdout.take()?;
     let (sender, receiver) = mpsc::channel();
     // 边运行边读，读到结尾的标记就够了：.zshrc 里启动的后台程序可能一直占着输出管道，等不到它关闭。
@@ -196,6 +202,7 @@ fn login_env(timeout: Duration) -> Option<HashMap<OsString, OsString>> {
         let _ = sender.send(out);
     });
     let out = receiver.recv_timeout(timeout).ok();
+    tree.kill(None, Duration::from_millis(500));
     let _ = child.kill();
     let _ = child.wait();
     parse(&out?)
@@ -260,6 +267,32 @@ mod tests {
         assert!(dirs.contains(&home.path().join(".local/bin")));
         assert!(dirs.contains(&home.path().join(".nvm/versions/node/v22.3.1/bin")), "版本号按数字比，不按字母");
         assert!(!dirs.contains(&home.path().join(".bun/bin")), "不存在的不加");
+    }
+
+    /// A login shell that stays after printing (seen on a Mac whose profile starts helpers): it and what it started
+    /// are ended once the variables are read, instead of staying behind for days.
+    #[test]
+    fn a_shell_that_stays_is_ended_with_what_it_started() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let pids = dir.path().join("pids");
+        let shell = dir.path().join("shell");
+        let script = format!(
+            "#!/bin/sh\nsleep 60 &\necho $$ $! > '{}'\nprintf '{BEGIN}PATH=/bin\\000X=1\\000{END}'\nsleep 60\n",
+            pids.display()
+        );
+        std::fs::write(&shell, script).unwrap();
+        std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let vars = login_env_of(shell.to_str().unwrap(), SLOW_TIMEOUT).unwrap();
+        assert_eq!(vars[&OsString::from("X")], "1");
+        let text = std::fs::read_to_string(&pids).unwrap();
+        let alive =
+            |pid: &str| Command::new("kill").args(["-0", pid]).stderr(Stdio::null()).status().unwrap().success();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while text.split_whitespace().any(alive) && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(!text.split_whitespace().any(alive), "left running: {text}");
     }
 
     #[test]

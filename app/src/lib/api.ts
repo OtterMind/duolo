@@ -1,7 +1,13 @@
 // 后端命令的类型化封装。类型与 crates/duolo-app/src/view.rs 保持一致。
 
 import { Channel, invoke as invokeLocal } from "@tauri-apps/api/core";
-import { attachRemote, merge, route, taskOn } from "./hosts";
+import { attachRemote, hostCall, merge, route, taskOn } from "./hosts";
+
+/** A host command on the host `task` runs on: a remote one's, or this computer's without a remote task. */
+function onHostOf<T>(task: number | undefined, cmd: string, args: Record<string, unknown>): Promise<T> {
+  const on = task === undefined ? null : taskOn(task);
+  return on ? hostCall<T>(on.host, cmd, args) : invokeLocal<T>(cmd, args);
+}
 
 /** Every command goes through here: one for a remote task or project goes to its host (`hosts.ts`). */
 function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
@@ -1319,15 +1325,17 @@ export const api = {
   setupSignedIn: (agent: string, account?: string) =>
     invoke<boolean | null>("setup_signed_in", { agent, account: account ?? null }),
   /** 一种 Agent 的账号和登录状态（要查一会儿）。 */
-  agentAccounts: (agent: string) => invoke<AgentAccount[]>("agent_accounts", { agent }),
-  chooseAccount: (agent: string, id: string) => invoke<void>("choose_account", { agent, id }),
+  /** An agent's accounts; with a remote `task`, those on its host (a WSL distro has its own sign-ins). */
+  agentAccounts: (agent: string, task?: number) => onHostOf<AgentAccount[]>(task, "agent_accounts", { agent }),
+  chooseAccount: (agent: string, id: string, task?: number) => onHostOf<void>(task, "choose_account", { agent, id }),
   removeAccount: (agent: string, id: string) => invoke<void>("remove_account", { agent, id }),
   usageMeterEnabled: () => invoke<boolean>("usage_meter_enabled"),
   autoSwitchAccount: () => invoke<boolean | null>("auto_switch_account"),
   /** 任务现在用的账号的额度；不支持、查不到时为 null。后端按账号缓存，过一两分钟重新查。 */
   reportedUsage: () => invoke<ProviderUsage[]>("reported_usage"),
   accountUsage: (task: number, force = false) => invoke<AccountUsage | null>("account_usage", { task, force }),
-  agentUsage: (agent: string, force = false) => invoke<AccountUsage[]>("agent_usage", { agent, force }),
+  agentUsage: (agent: string, force = false, task?: number) =>
+    onHostOf<AccountUsage[]>(task, "agent_usage", { agent, force }),
   setAutoSwitchAccount: (on: boolean) => invoke<void>("set_auto_switch_account", { on }),
   /** 换账号时上下文太大就开新会话接着做（默认开着）。 */
   freshSessionOnSwitch: () => invoke<boolean>("fresh_session_on_switch"),

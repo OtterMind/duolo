@@ -1307,62 +1307,32 @@ fn remember_quit_choice(app: &AppHandle, background: bool) -> anyhow::Result<()>
 /// 一种 Agent 的账号和各自的登录状态（每个账号查一次，同时查）。
 #[tauri::command]
 pub async fn agent_accounts(app: AppHandle, agent: String) -> Res<Vec<view::AccountView>> {
-    blocking(app, move |state| {
-        let kind = AgentKind(agent);
-        let (agents, accounts, chosen) = {
-            let engine = state.engine();
-            (engine.agents().clone(), engine.accounts_of(&kind)?, engine.chosen_account(&kind).id())
-        };
-        // 每个账号的登录状态都要读钥匙串，一起查。额度另外查（`agent_usage`），慢一点也不挡着账号列表。
-        let statuses: Vec<duolo_engine::AccountStatus> = std::thread::scope(|scope| {
-            let running: Vec<_> = accounts
-                .iter()
-                .map(|account| scope.spawn(|| duolo_engine::account_status(&agents, &kind, account)))
-                .collect();
-            running.into_iter().map(|h| h.join().unwrap_or_default()).collect()
-        });
-        Ok(accounts.iter().zip(statuses).map(|(a, s)| view::AccountView::new(a, s, &chosen)).collect())
-    })
-    .await
+    blocking(app, move |state| host::agent_accounts(&state.host, agent)).await
 }
 
 /// 选账号：之后启动的用它。
 #[tauri::command]
 pub fn choose_account(state: State<'_, AppState>, agent: String, id: String) -> Res<()> {
-    Ok(state.engine().choose_account(&AgentKind(agent), &id)?)
+    Ok(host::choose_account(&state.host, agent, id)?)
 }
 
 /// 删掉在 Duolo 里添加的账号。
 #[tauri::command]
 pub fn remove_account(state: State<'_, AppState>, agent: String, id: String) -> Res<()> {
-    Ok(state.engine().remove_account(&AgentKind(agent), &id)?)
+    Ok(host::remove_account(&state.host, agent, id)?)
 }
 
 /// Return the current account and cached quota immediately for the sidebar.
 /// An explicit refresh waits for the provider, subject to the cache's rate limit.
 #[tauri::command]
 pub async fn account_usage(app: AppHandle, task: u64, force: Option<bool>) -> Res<Option<view::UsageView>> {
-    blocking(app, move |state| {
-        let target = state.engine().usage_target(TaskId(task));
-        Ok(target.map(|target| {
-            view::UsageView::new(if force == Some(true) {
-                state.usage.force(&target)
-            } else {
-                state.usage.get_background(&target)
-            })
-        }))
-    })
-    .await
+    blocking(app, move |state| host::account_usage(&state.host, task, force)).await
 }
 
 /// 一种 Agent 所有账号的额度（详情里的"其他账号"、设置里的账号列表），顺序和 `accounts` 一样。
 #[tauri::command]
 pub async fn agent_usage(app: AppHandle, agent: String, force: Option<bool>) -> Res<Vec<view::UsageView>> {
-    blocking(app, move |state| {
-        let targets = state.engine().usage_targets(&AgentKind(agent));
-        Ok(state.usage.all(&targets, force == Some(true)).into_iter().map(view::UsageView::new).collect())
-    })
-    .await
+    blocking(app, move |state| host::agent_usage(&state.host, agent, force)).await
 }
 
 /// 额度用完时自动换账号。

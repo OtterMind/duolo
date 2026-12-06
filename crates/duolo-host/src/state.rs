@@ -11,11 +11,18 @@ pub struct HostState {
     pub clone_cancel: AtomicBool,
     /// What phones see of this host.
     pub phone: crate::phone::PhoneView,
+    /// The quota its accounts have left: a host's agents use the accounts signed in on it.
+    pub usage: duolo_engine::usage::UsageCache,
 }
 
 impl HostState {
     pub fn new(engine: Engine) -> Self {
-        Self { engine: Mutex::new(engine), clone_cancel: AtomicBool::new(false), phone: Default::default() }
+        Self {
+            engine: Mutex::new(engine),
+            clone_cancel: AtomicBool::new(false),
+            phone: Default::default(),
+            usage: Default::default(),
+        }
     }
 
     pub fn engine(&self) -> MutexGuard<'_, Engine> {

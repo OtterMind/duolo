@@ -346,3 +346,18 @@ fn phones_see_a_remote_hosts_projects() {
     assert_eq!(events, json!([]));
     s.hosts.disconnect_all(Duration::from_secs(10));
 }
+
+/// A remote task's account and quota come from its host, whose agents use the accounts signed in there (Orca
+/// #45251, #48914; T3 #7858: usage read on the wrong side, or counted on both).
+#[test]
+fn usage_is_asked_of_the_tasks_host() {
+    let s = setup();
+    s.connect("wsl:Ubuntu", SERVE);
+    s.connected("wsl:Ubuntu");
+    // A task the host doesn't have has no account: nothing, not an error, and nothing from this computer.
+    let usage = s.hosts.call("wsl:Ubuntu", "account_usage", json!({ "task": 4242 })).unwrap();
+    assert_eq!(usage, Value::Null);
+    let all = s.hosts.call("wsl:Ubuntu", "agent_usage", json!({ "agent": "shell" })).unwrap();
+    assert!(all.is_array(), "{all}");
+    s.hosts.disconnect_all(Duration::from_secs(10));
+}

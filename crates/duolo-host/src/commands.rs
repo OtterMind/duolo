@@ -190,6 +190,52 @@ host_commands! {
         Ok(projects_dir().display().to_string())
     }
 
+    /// An agent's accounts on this host and whether each is signed in (asked of each at once: it reads the keychain).
+    fn agent_accounts(host, agent: String) -> Vec<view::AccountView> {
+        let kind = AgentKind(agent);
+        let (agents, accounts, chosen) = {
+            let engine = host.engine();
+            (engine.agents().clone(), engine.accounts_of(&kind)?, engine.chosen_account(&kind).id())
+        };
+        let statuses: Vec<duolo_engine::AccountStatus> = std::thread::scope(|scope| {
+            let running: Vec<_> = accounts
+                .iter()
+                .map(|account| scope.spawn(|| duolo_engine::account_status(&agents, &kind, account)))
+                .collect();
+            running.into_iter().map(|h| h.join().unwrap_or_default()).collect()
+        });
+        Ok(accounts.iter().zip(statuses).map(|(a, s)| view::AccountView::new(a, s, &chosen)).collect())
+    }
+
+    /// The account agents started from now on use.
+    fn choose_account(host, agent: String, id: String) -> () {
+        host.engine().choose_account(&AgentKind(agent), &id)
+    }
+
+    /// Removes an account added in Duolo.
+    fn remove_account(host, agent: String, id: String) -> () {
+        host.engine().remove_account(&AgentKind(agent), &id)
+    }
+
+    /// The account a task's writer uses and its quota: the cached one at once, or asked of the provider when
+    /// `force` (no more often than the cache allows).
+    fn account_usage(host, task: u64, force: Option<bool>) -> Option<view::UsageView> {
+        let target = host.engine().usage_target(TaskId(task));
+        Ok(target.map(|target| {
+            view::UsageView::new(if force == Some(true) {
+                host.usage.force(&target)
+            } else {
+                host.usage.get_background(&target)
+            })
+        }))
+    }
+
+    /// Every account of an agent with its quota, in the order of `agent_accounts`.
+    fn agent_usage(host, agent: String, force: Option<bool>) -> Vec<view::UsageView> {
+        let targets = host.engine().usage_targets(&AgentKind(agent));
+        Ok(host.usage.all(&targets, force == Some(true)).into_iter().map(view::UsageView::new).collect())
+    }
+
     /// What phones see of this host, for the desktop to merge with its own (docs/design/wsl-host.md, section 9).
     fn phone_overview(host) -> duolo_core::wire::Overview {
         let mut engine = host.engine();

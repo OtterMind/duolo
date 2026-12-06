@@ -87,7 +87,6 @@ pub struct AppState {
     awake: platform::KeepAwake,
     keep_awake: AtomicBool,
     /// 各个账号的额度（左下角），按账号缓存。
-    usage: duolo_engine::usage::UsageCache,
     /// 侧边栏的项目按最近动过的排（设置里选的），否则按拖好的顺序。
     projects_by_recent: AtomicBool,
 }
@@ -111,7 +110,6 @@ impl AppState {
             background: background::Background::default(),
             awake: platform::KeepAwake::default(),
             keep_awake: AtomicBool::new(settings.keep_awake()),
-            usage: duolo_engine::usage::UsageCache::default(),
             projects_by_recent: AtomicBool::new(settings.projects_by_recent()),
         }
     }

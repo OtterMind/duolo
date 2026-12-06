@@ -118,6 +118,7 @@ export function UsageMeter({ task, onManage }: { task: number | null; onManage()
       </button>
       {open && (
         <UsagePanel
+          task={task}
           anchor={button.current}
           usage={data}
           onRefresh={() => polling.current?.refresh(true) ?? Promise.resolve()}
@@ -145,12 +146,15 @@ function Bar({ window: w, wide = false }: { window: UsageWindow; wide?: boolean 
  * 超额用量 / 余额；同一种 Agent 的其他账号和各自的用量，可以直接换；额度用完时自动换账号的开关；管理账号。
  */
 function UsagePanel({
+  task,
   anchor,
   usage,
   onRefresh,
   onManage,
   onClose,
 }: {
+  /** The task whose account this is: on a remote host, its accounts are that host's. */
+  task: number;
   anchor: HTMLElement | null;
   usage: AccountUsage;
   onRefresh(): Promise<void>;
@@ -188,14 +192,14 @@ function UsagePanel({
 
   const loadAccounts = useCallback(
     (force = false) =>
-      Promise.all([api.agentUsage(agent, force), api.agentAccounts(agent)]).then(
+      Promise.all([api.agentUsage(agent, force, task), api.agentAccounts(agent, task)]).then(
         ([list, accounts]) => {
           setOthers(list.filter((u) => u.account !== usage.account));
           setAccounts(accounts);
         },
         () => setOthers([]),
       ),
-    [agent, usage.account],
+    [agent, task, usage.account],
   );
 
   useEffect(() => {
@@ -228,7 +232,7 @@ function UsagePanel({
     void Promise.all([onRefresh(), loadAccounts(true)]).finally(() => setRefreshing(false));
   };
   const choose = (id: string) =>
-    api.chooseAccount(agent, id).then(() => {
+    api.chooseAccount(agent, id, task).then(() => {
       setAccounts((list) => list.map((a) => ({ ...a, chosen: a.id === id })));
       accountsChanged();
     }, () => {});

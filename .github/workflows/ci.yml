@@ -150,16 +150,17 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+      # Outside target/: restoring the Rust cache replaces that folder.
       - uses: actions/download-artifact@v4
         with:
           name: duolo-linux-cli-x86_64
-          path: target/remote-host
+          path: ${{ runner.temp }}/duolo-linux
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Every WSL scenario, three rounds
         shell: pwsh
         run: >-
-          scripts/ci/remote-host-wsl.ps1 -Archive target/remote-host/duolo-linux.tar.gz
+          scripts/ci/remote-host-wsl.ps1 -Archive "${{ runner.temp }}/duolo-linux/duolo-linux.tar.gz"
           -WslVersion ${{ matrix.wsl-version }} -Repeat 3
       - uses: actions/upload-artifact@v4
         if: always()

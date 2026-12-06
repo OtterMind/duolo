@@ -227,8 +227,15 @@ fn a_call_that_only_waited_behind_others_is_not_a_crash() {
         host(HostOptions { call_timeout: Duration::from_millis(300), ..HostOptions::default() });
     assert_eq!(run(&host, "ping"), Ok(json!("pong")));
     let host = Arc::new(host);
-    // One at a time: the second waits 200 ms, then takes 200 ms itself, past the limit.
-    let answers = run_together(&host, "slow", 2);
+    // One at a time: the second waits 200 ms, then takes 200 ms itself, past the limit. A busy machine may start the
+    // second thread only after the first call is done, so it is tried a few times.
+    let mut answers = Vec::new();
+    for _ in 0..3 {
+        answers = run_together(&host, "slow", 2);
+        if answers.iter().any(Result::is_ok) && answers.iter().any(Result::is_err) {
+            break;
+        }
+    }
     assert!(answers.iter().any(Result::is_ok) && answers.iter().any(Result::is_err), "{answers:?}");
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(crashes(&host), 0);

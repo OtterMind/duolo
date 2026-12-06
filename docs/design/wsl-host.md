@@ -352,17 +352,7 @@ WSL 里要不要 Node（都要），以及是不是一开始就这么做（Orca 
 - **各平台都跑的**：`serve` 协议的集成测试，用本机子进程当远程主机：建任务、发消息、终端输入输出、关任务、EOF 清理、版本不匹配。
 - **Windows 加 WSL 的 CI**：GitHub 的 Windows runner 用 `setup-wsl` action 装一个 Ubuntu（Orca 的 `.github/workflows/windows-wsl-e2e.yml` 也是这么做的），
   跑：安装 `duolo`、握手、建一个任务、跑 `git status`、退出后发行版里没有残留进程。
-- **手动测试清单**（不好自动化的）：
-  - NAT 和镜像两种网络模式下的登录回调；
-  - 中文 Windows；
-  - ARM64 Windows；
-  - 发行版改过 `automount root`；
-  - 开启了 systemd 的发行版；
-  - 用 SSH 签名的提交；
-  - 在 `\\wsl.localhost` 下打开项目时的提示；
-  - `wsl --shutdown` 之后的状态显示；
-  - 退出 Duolo 后用 `ps` 确认发行版里没有残留进程；
-  - 以上用 Ubuntu 20.04、22.04、24.04 和 Debian 各走一遍。
+- **手动测试清单**（不好自动化的）：见 [wsl-host-manual-checks.md](wsl-host-manual-checks.md)，合并前在 Windows 真机上走一遍。
 
 ---
 

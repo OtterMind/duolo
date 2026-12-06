@@ -110,6 +110,14 @@ pub fn projects_dir() -> PathBuf {
 }
 
 host_commands! {
+    fn wsl_mounted_folder(_host, path: String) -> String {
+        Ok(crate::wsl::mounted_folder(&path)?)
+    }
+
+    fn wsl_drive_mounts(_host) -> Vec<String> {
+        Ok(crate::wsl::drive_mounts(&std::fs::read_to_string("/proc/mounts")?))
+    }
+
     fn add_project(host, path: String) -> String {
         Ok(host.engine().add_project(&PathBuf::from(path))?.0)
     }

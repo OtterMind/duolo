@@ -6,7 +6,7 @@ import { useCallback, useEffect, useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 
 import { api, type CloneProgress, type Repo } from "./api";
-import { fromUnc, hostCall, hosts, remoteProject, useHosts, whenConnected, windowsToMnt, type HostInfo } from "./hosts";
+import { folderOnHost, fromUnc, hostCall, hosts, remoteProject, useHosts, whenConnected, type HostInfo } from "./hosts";
 import { useT } from "../i18n";
 
 export interface ProjectAdder {
@@ -14,7 +14,7 @@ export interface ProjectAdder {
   repos: Repo[];
   busy: boolean;
   /** 添加 `path` 指向的文件夹，成功时返回项目 id（出错时已经提示过，返回 null）。 */
-  add(path: string): Promise<string | null>;
+  add(path: string, target?: string | null): Promise<string | null>;
   /** 弹出选文件夹的对话框再添加。 */
   choose(): Promise<string | null>;
   /** 新建文件夹 `name`（放在 `parent`，默认 ~/DuoloProjects）并加为项目。 */
@@ -31,6 +31,7 @@ export interface ProjectAdder {
   hostChoices: HostInfo[];
   /** A folder chosen on this computer that is in a WSL distro: asks whether to run it there. */
   wslOffer: { path: string; distro: string } | null;
+  dismissWslOffer(): void;
   answerWslOffer(runInWsl: boolean): Promise<string | null>;
 }
 
@@ -91,21 +92,20 @@ export function useProjectAdder(onAdded: () => Promise<unknown>, onError: (err: 
   const addOn = useCallback(
     (target: string, path: string) =>
       run(async () => {
-        const linux = fromUnc(path)?.linux ?? windowsToMnt(path) ?? path;
+        const linux = await folderOnHost(target, path);
         return remoteProject(target, await hostCall<string>(target, "add_project", { path: linux }));
       }),
     [run],
   );
   const add = useCallback(
-    (path: string) => {
-      if (on) return addOn(on, path);
+    (path: string, target = on) => {
       // A folder in a WSL distro chosen on this computer: much faster run there, so ask first.
       const unc = fromUnc(path);
-      if (unc) {
+      if (unc && target?.toLowerCase() !== `wsl:${unc.distro.toLowerCase()}`) {
         setWslOffer({ path, distro: unc.distro });
         return Promise.resolve(null);
       }
-      return run(() => api.addProject(path));
+      return target ? addOn(target, path) : run(() => api.addProject(path));
     },
     [on, addOn, run],
   );
@@ -162,6 +162,7 @@ export function useProjectAdder(onAdded: () => Promise<unknown>, onError: (err: 
     setHost,
     hostChoices,
     wslOffer,
+    dismissWslOffer: () => setWslOffer(null),
     answerWslOffer,
   };
 }

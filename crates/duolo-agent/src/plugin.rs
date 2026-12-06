@@ -127,7 +127,14 @@ impl Plugin {
         &self.manifest.command
     }
 
-    /// 装的版本：环境检查问过（`--version`）才知道，这里不再运行它。
+    /// Prime the version cache before a headless host starts sessions without an environment check.
+    pub fn probe_hook_version(&self) {
+        if self.manifest.hooks.is_some() {
+            process::probe(self.command(), &["--version".into()], std::time::Duration::from_secs(10));
+        }
+    }
+
+    /// Read the cached version without running a process under the engine lock.
     pub fn version(&self) -> Option<String> {
         process::probed(self.command(), &["--version".to_string()]).and_then(|out| version_in(&out))
     }

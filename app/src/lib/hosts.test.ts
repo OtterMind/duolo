@@ -20,7 +20,8 @@ import {
   setHostStatus,
   setRemote,
   taskOn,
-  windowsToMnt,
+  folderOnHost,
+  onWindowsDrive,
 } from "./hosts";
 
 function task(id: number, extra: Partial<Task> = {}): Task {
@@ -130,9 +131,19 @@ it("reads Windows paths into a distro as the desktop's Rust code does", () => {
   expect(fromUnc("//wsl.localhost/Ubuntu-24.04/srv/my shop/")).toEqual({ distro: "Ubuntu-24.04", linux: "/srv/my shop" });
   expect(fromUnc("\\\\server\\share")).toBeNull();
   expect(fromUnc("C:\\Users\\me")).toBeNull();
-  expect(windowsToMnt("C:\\Users\\me\\proj")).toBe("/mnt/c/Users/me/proj");
-  expect(windowsToMnt("D:/")).toBe("/mnt/d");
-  expect(windowsToMnt("\\\\wsl.localhost\\Ubuntu")).toBeNull();
+});
+
+it("uses the target distro's mount point for Windows folders", async () => {
+  const path = "D:\\my projects\\shop";
+  vi.mocked(invoke).mockResolvedValue("/qa drives/d/my projects/shop");
+  expect(await folderOnHost("wsl:Ubuntu", path)).toBe("/qa drives/d/my projects/shop");
+  expect(invoke).toHaveBeenCalledWith("host_call", { host: "wsl:Ubuntu", method: "wsl_mounted_folder", args: { path } });
+  vi.mocked(invoke).mockClear();
+  expect(await folderOnHost("wsl:Ubuntu", "//wsl.localhost/ubuntu/home/me")).toBe("/home/me");
+  expect(await folderOnHost("wsl:Ubuntu", "/home/me")).toBe("/home/me");
+  expect(invoke).not.toHaveBeenCalled();
+  expect(onWindowsDrive("/qa drives/d/my projects", ["/qa drives/d"])).toBe(true);
+  expect(onWindowsDrive("/qa drives/data", ["/qa drives/d"])).toBe(false);
 });
 
 it("doesn't count a host's agents as running once it went away", () => {

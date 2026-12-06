@@ -722,27 +722,63 @@ mod in_wsl {
         assert!(started.elapsed() < Duration::from_secs(30));
     }
 
-    /// Windows drives not mounted (`[automount] enabled=false`): nothing Duolo does in the distro goes through
-    /// them (T3 #8297: the backend never started; Orca #57157: a custom automount root).
+    /// Change automount only in the disposable test distro. Preserve its config across assertion failures.
+    fn with_automount(target: &Target, config: &[u8], check: impl FnOnce() + std::panic::UnwindSafe) {
+        let root = target.root();
+        let setup = r#"set -e
+if [ -e /etc/wsl.conf ]; then cp -p /etc/wsl.conf /etc/wsl.conf.duolo-e2e; fi
+cat > /etc/wsl.conf"#;
+        target.run_with(&root, setup, config);
+        let result = std::panic::catch_unwind(|| {
+            assert!(wsl_exe(&["--terminate", &target.name]).status.success());
+            check();
+        });
+        let restore = r#"if [ -e /etc/wsl.conf.duolo-e2e ]; then mv /etc/wsl.conf.duolo-e2e /etc/wsl.conf; else rm /etc/wsl.conf; fi"#;
+        target.run_with(&root, restore, &[]);
+        assert!(wsl_exe(&["--terminate", &target.name]).status.success());
+        if let Err(panic) = result {
+            std::panic::resume_unwind(panic);
+        }
+    }
+
     #[test]
     #[ignore = "needs WSL; run by scripts/ci/remote-host-wsl.ps1"]
     fn wsl_works_without_windows_drives() {
         let target = distro();
-        let log = Log::new("without automount");
-        let root = target.root();
-        let setup = r#"if [ -e /etc/wsl.conf ]; then cp -p /etc/wsl.conf /etc/wsl.conf.duolo-e2e; else : > /etc/wsl.conf.duolo-e2e.none; fi
-printf '\n[automount]\nenabled=false\n' >> /etc/wsl.conf"#;
-        target.run_with(&root, setup, &[]);
-        wsl_exe(&["--terminate", &target.name]);
-        log.step(format_args!("/mnt now: {:?}", target.run("ls /mnt 2>&1 | head -5").trim()));
-        let result = std::panic::catch_unwind(|| installs_and_serves(&target));
-        let restore = r#"if [ -e /etc/wsl.conf.duolo-e2e.none ]; then rm -f /etc/wsl.conf /etc/wsl.conf.duolo-e2e.none
-else mv /etc/wsl.conf.duolo-e2e /etc/wsl.conf; fi"#;
-        target.run_with(&root, restore, &[]);
-        wsl_exe(&["--terminate", &target.name]);
-        if let Err(panic) = result {
-            std::panic::resume_unwind(panic);
-        }
+        with_automount(&target, b"[automount]\nenabled=false\n", || installs_and_serves(&target));
+    }
+
+    #[test]
+    #[ignore = "needs WSL; run by scripts/ci/remote-host-wsl.ps1"]
+    fn wsl_adds_a_windows_project_under_a_custom_mount_root() {
+        let target = distro();
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("Project with spaces");
+        std::fs::create_dir(&folder).unwrap();
+        with_automount(&target, b"[automount]\nroot=/duolo-drives/\n", || {
+            let log = Log::new("custom automount root");
+            target.install(&log);
+            let desktop = Desktop::new();
+            desktop.connect(&target);
+            desktop.connected(&log);
+            let linux = desktop.call("wsl_mounted_folder", json!({ "path": folder }));
+            let linux = linux.as_str().unwrap();
+            assert!(linux.starts_with("/duolo-drives/"), "{linux}");
+            let mounts = desktop.call("wsl_drive_mounts", Value::Null);
+            assert!(
+                mounts
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .any(|p| std::path::Path::new(linux).starts_with(p)),
+                "{mounts}"
+            );
+            desktop.call("add_project", json!({ "path": linux }));
+            let snapshot = desktop.call("snapshot", Value::Null);
+            assert!(snapshot["projects"].as_array().unwrap().iter().any(|p| p["root"] == linux), "{snapshot}");
+            desktop.disconnect(&log);
+        });
     }
 
     /// A host that never answers (here a stand-in `duolo` that hangs, with a child) is given up on, and nothing of

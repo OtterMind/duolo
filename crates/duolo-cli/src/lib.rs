@@ -676,6 +676,12 @@ fn serve(paths: Paths) -> Result<()> {
     #[cfg(unix)]
     duolo_host::shell_env::load();
     let mut engine = engine_with_hooks(paths)?;
+    let agents = engine.available_agents();
+    std::thread::scope(|scope| {
+        for plugin in agents.iter() {
+            scope.spawn(move || plugin.probe_hook_version());
+        }
+    });
     for notice in engine.take_notices() {
         eprintln!("duolo: {}", notice.localized());
     }

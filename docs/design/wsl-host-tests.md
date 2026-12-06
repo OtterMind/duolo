@@ -8,7 +8,7 @@
 | | Orca | T3 Code | Duolo |
 |---|---|---|---|
 | WSL 相关单元测试 | 78 个测试文件（大多是界面和搬家流程） | 约 10 个，`wsl.exe` 是模拟的 | `duolo-host` 的单元测试 + 本机进程集成测试 |
-| 真实 WSL 的端到端测试 | 1 个流程（在 WSL 里打开终端、启动 Agent，重复 3 次），只在手动触发或被调用时跑；粘贴、图片、发行版停止的测试已撤掉 | 没有；Windows 测试也只能手动触发 | 每次推送都跑：7 个场景 × WSL 2 / WSL 1 / Windows Server 2022 × 3 轮 |
+| 真实 WSL 的端到端测试 | 1 个流程（在 WSL 里打开终端、启动 Agent，重复 3 次），只在手动触发或被调用时跑；粘贴、图片、发行版停止的测试已撤掉 | 没有；Windows 测试也只能手动触发 | 每次推送都跑：9 个场景 × WSL 2 / WSL 1 / Windows Server 2022 × 3 轮 |
 | 干净 Linux 上能不能跑 | 部署时探测 glibc | 依赖发行版里装的 Node | 每次推送：检查链接的库和 glibc 版本，在 3 个干净镜像（x86_64 和 ARM 各一遍）里跑完整流程，Alpine 必须被明确拒绝 |
 | "确实跑了"的检查 | 有（核对 3 次都执行了） | 无 | 有：先列出应跑的场景数，再核对通过数；跑了 0 个算失败 |
 | 发行版的 WSL 版本 | 读注册表的 `Version`（实际是文件系统格式，见下文第 13 条），部署时再看 `uname -r` | 解析 `wsl -l -v` 的文字 | 读注册表的 `Flags` 的 `0x8` 位，CI 用 WSL 1 和 WSL 2 各验证一次 |
@@ -47,7 +47,7 @@
 | 14 | 大量输出被切碎、拼得很慢 | Orca #56126 | `many_projects_with_any_names_arrive_whole`（150 个项目的快照） | 本 |
 | 15 | 路径里有空格、中文、`$`、引号 | T3（`--exec` 的注释）、多处 | `reads_windows_paths_into_a_distro`、`many_projects_with_any_names_arrive_whole`、`container_user_with_a_space_in_home`、`installs_and_serves` 的项目名 | 单、本、容、W |
 | 16 | 主机报告的是 Windows 路径 | T3 #16365，Orca #26290（WSL 里跑了 Windows 的 hook） | `the_host_reports_its_own_paths`、`installs_and_serves` 的 `projects_home` | 本、容、W |
-| 17 | 不挂 Windows 盘或挂在别处 | T3 #8297（后端起不来），Orca #57157 | `wsl_works_without_windows_drives` | W |
+| 17 | 不挂 Windows 盘或挂在别处 | T3 #8297（后端起不来），Orca #57157 | `wsl_works_without_windows_drives`、`wsl_adds_a_windows_project_under_a_custom_mount_root` | W |
 | 18 | 精简的发行版缺系统库 | 我们自己的 libasound / libssl / libdbus | `check-linux-deps.sh`、干净镜像里直接跑 `--version` | 容 |
 | 19 | 不支持的发行版（musl、NixOS、glibc 太旧） | Orca #33085 | `unsupported_distro_is_refused_with_a_reason`（Alpine） | 容 |
 | 20 | ARM 版 | T3 #9504（缺 ARM 版后端），Orca #22186 | `linux-cli` 在 ARM 机器上整套再跑一遍；`release_file` 的单元测试 | 单、容 |

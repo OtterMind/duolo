@@ -361,3 +361,30 @@ fn usage_is_asked_of_the_tasks_host() {
     assert!(all.is_array(), "{all}");
     s.hosts.disconnect_all(Duration::from_secs(10));
 }
+
+/// Voice input for a remote task hears its words (title, branch, project, conversation) from its host: the desktop
+/// records, but the task's words are on the host.
+#[test]
+fn voice_hears_a_remote_tasks_words() {
+    let s = setup();
+    // A task on the host before it starts.
+    let home = s.dir.path().join("remote-dev");
+    let shop = s.dir.path().join("shop");
+    std::fs::create_dir_all(&shop).unwrap();
+    duolo_engine::Engine::open(duolo_core::Paths::at(&home)).unwrap().add_project(&shop).unwrap();
+    let file = home.join("state.json");
+    let mut state: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    state["tasks"] = json!([{
+        "id": 1, "project": "shop", "title": "Fix the Stripe webhook", "prompt": "", "branch": "duolo/1-stripe-webhook",
+        "base": "main", "worktree": shop.join("wt1").display().to_string(), "created_at": 1, "agents": [], "reviewer": "shell"
+    }]);
+    std::fs::write(&file, serde_json::to_vec(&state).unwrap()).unwrap();
+    s.connect("dev", SERVE);
+    s.connected("dev");
+    let source = s.hosts.call("dev", "voice_source", json!({ "task": 1 })).unwrap();
+    assert_eq!(source["title"], "Fix the Stripe webhook");
+    assert_eq!(source["branch"], "duolo/1-stripe-webhook");
+    assert_eq!(source["project"], "shop");
+    assert_eq!(s.hosts.call("dev", "voice_source", json!({ "task": 9 })).unwrap(), Value::Null);
+    s.hosts.disconnect_all(Duration::from_secs(10));
+}

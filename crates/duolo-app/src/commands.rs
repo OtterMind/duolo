@@ -1090,18 +1090,38 @@ pub async fn voice_start(app: AppHandle, task: Option<u64>, project: Option<Stri
             }
         }
         let words = Settings::load(&state.engine().paths().settings_file()).unwrap_or_default().voice_words;
+        // A remote host's project is named here by its own id.
+        let project = project.map(|p| duolo_host::hosts::project_on(&p).map_or(p.clone(), |(_, id)| id.to_string()));
+        // A WSL host's task: its words come from its host (asked before taking the engine's lock).
+        let remote = task.and_then(|id| {
+            let hosts = state.hosts.get()?;
+            let (host, id) = hosts.task_on(id)?;
+            let found = hosts.call(&host, "voice_source", serde_json::json!({ "task": id })).ok()?;
+            serde_json::from_value::<Option<host::VoiceSource>>(found).ok().flatten()
+        });
         let (paths, server, hints) = {
             let engine = state.engine();
-            let task = task.and_then(|id| engine.state().task(TaskId(id)));
-            let events = task.and_then(|t| engine.events_since(t.id, 0).ok()).unwrap_or_default();
-            let project_name = task.and_then(|t| engine.state().project(&t.project)).map(|p| p.name.as_str());
-            let hints = duolo_voice::hints(&duolo_voice::HintSource {
-                project: project_name.or(project.as_deref()),
-                task_title: task.map(|t| t.title.as_str()),
-                branch: task.map(|t| t.branch.as_str()),
-                words: &words,
-                events: &events,
-            });
+            let hints = match &remote {
+                Some(source) => duolo_voice::hints(&duolo_voice::HintSource {
+                    project: source.project.as_deref().or(project.as_deref()),
+                    task_title: Some(&source.title),
+                    branch: Some(&source.branch),
+                    words: &words,
+                    events: &source.events,
+                }),
+                None => {
+                    let task = task.and_then(|id| engine.state().task(TaskId(id)));
+                    let events = task.and_then(|t| engine.events_since(t.id, 0).ok()).unwrap_or_default();
+                    let project_name = task.and_then(|t| engine.state().project(&t.project)).map(|p| p.name.as_str());
+                    duolo_voice::hints(&duolo_voice::HintSource {
+                        project: project_name.or(project.as_deref()),
+                        task_title: task.map(|t| t.title.as_str()),
+                        branch: task.map(|t| t.branch.as_str()),
+                        words: &words,
+                        events: &events,
+                    })
+                }
+            };
             (engine.paths().clone(), engine.config().server.clone(), hints)
         };
         let organize = voice_config(state).organize;

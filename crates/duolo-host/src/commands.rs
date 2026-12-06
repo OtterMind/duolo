@@ -59,6 +59,15 @@ fn project_root(host: &HostState, project: &str) -> Result<PathBuf> {
         .ok_or(UserError::ProjectNotFound)?)
 }
 
+/// A task's words for voice input (`voice_source`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VoiceSource {
+    pub project: Option<String>,
+    pub title: String,
+    pub branch: String,
+    pub events: Vec<TaskEvent>,
+}
+
 /// The largest file pasted to a remote host.
 pub const PASTE_LIMIT: usize = 100 * 1024 * 1024;
 
@@ -234,6 +243,16 @@ host_commands! {
     fn agent_usage(host, agent: String, force: Option<bool>) -> Vec<view::UsageView> {
         let targets = host.engine().usage_targets(&AgentKind(agent));
         Ok(host.usage.all(&targets, force == Some(true)).into_iter().map(view::UsageView::new).collect())
+    }
+
+    /// What voice input needs of a task here to hear its words right (the desktop records and builds the hotwords):
+    /// its project's name, title, branch and conversation.
+    fn voice_source(host, task: u64) -> Option<VoiceSource> {
+        let engine = host.engine();
+        let Some(task) = engine.state().task(TaskId(task)).cloned() else { return Ok(None) };
+        let project = engine.state().project(&task.project).map(|p| p.name.clone());
+        let events = engine.events_since(task.id, 0).unwrap_or_default();
+        Ok(Some(VoiceSource { project, title: task.title, branch: task.branch, events }))
     }
 
     /// What phones see of this host, for the desktop to merge with its own (docs/design/wsl-host.md, section 9).

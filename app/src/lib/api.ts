@@ -1255,7 +1255,8 @@ export const api = {
   linkLocalhost: () => invoke<boolean>("link_localhost"),
   setLinkLocalhost: (on: boolean) => invoke<void>("set_link_localhost", { on }),
   /** 连上服务器开始录音；`task` 用来带上热词和最近的对话。 */
-  voiceStart: (task?: number, project?: string) => invoke<void>("voice_start", { task, project }),
+  /** Recording is always this computer's; for a remote task the desktop asks its host for the task's words. */
+  voiceStart: (task?: number, project?: string) => invokeLocal<void>("voice_start", { task, project }),
   voiceCancel: () => invoke<void>("voice_cancel"),
   voiceStatus: () => invoke<VoiceStatus>("voice_status"),
   getVoiceSettings: () => invoke<VoiceSettings>("get_voice_settings"),

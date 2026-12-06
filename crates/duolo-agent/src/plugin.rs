@@ -418,6 +418,11 @@ impl Plugin {
         }
     }
 
+    /// Arguments always passed in the terminal (`[start].always_args`).
+    pub fn always_args(&self) -> &[String] {
+        &self.manifest.start.always_args
+    }
+
     /// Environment variables set when started as a reviewer in the terminal (`[start].review_env`).
     pub fn review_env(&self) -> Vec<(String, String)> {
         self.manifest.start.review_env.iter().map(|(k, v)| (k.clone(), v.clone())).collect()

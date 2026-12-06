@@ -75,4 +75,5 @@ home_env = "COPILOT_HOME"
 # Chat mode: `copilot --acp`, the same sessions as the terminal.
 [chat]
 protocol = "acp"
-args = ["--acp"]
+# Not swapping itself for a newer download holds in chat mode too.
+args = ["--acp", "--no-auto-update"]

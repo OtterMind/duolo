@@ -188,14 +188,21 @@ fn background_prompts_are_kept_apart_from_options() {
     }
 }
 
-/// What keeps an agent from updating itself mid-conversation in the terminal (`[start].env`) holds in chat mode
-/// too: `[chat].env` is separate and easy to forget.
+/// What keeps an agent from updating itself mid-conversation in the terminal (`[start].env`, `always_args`) holds
+/// in chat mode too: `[chat]` is declared separately and easy to forget.
 #[test]
 fn chat_mode_keeps_auto_updates_off() {
+    let about_updates = |s: &str| {
+        let s = s.to_lowercase();
+        s.contains("update") || s.contains("version_check")
+    };
     for p in builtin().iter() {
         let Some(chat) = p.chat() else { continue };
-        for (key, value) in p.start_env().iter().filter(|(k, _)| k.contains("UPDATE") || k.contains("VERSION_CHECK")) {
+        for (key, value) in p.start_env().iter().filter(|(k, _)| about_updates(k)) {
             assert!(chat.env.contains(&(key.clone(), value.clone())), "{}: [chat].env lacks {key}", p.id());
+        }
+        for arg in p.always_args().iter().filter(|a| about_updates(a)) {
+            assert!(chat.args.contains(arg), "{}: [chat].args lacks {arg}", p.id());
         }
     }
 }

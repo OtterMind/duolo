@@ -10,6 +10,7 @@ pub mod hosts;
 pub mod live;
 #[doc(hidden)]
 pub mod perf;
+pub mod phone;
 pub mod rpc;
 pub mod serve;
 #[cfg(unix)]

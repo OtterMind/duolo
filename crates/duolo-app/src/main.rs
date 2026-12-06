@@ -684,7 +684,7 @@ fn spawn_snapshot_loop(app: AppHandle) {
             let remote_events = state.remote.take_events();
             if let (Some((link, _)), Some(mut overview)) = (link, overview) {
                 if let Some(hosts) = state.hosts.get() {
-                    let (projects, tasks, agents) = state.remote.phone_parts(hosts);
+                    let (projects, tasks, agents) = state.remote.phone_parts(&app, hosts, false);
                     overview.projects.extend(projects);
                     overview.tasks.extend(tasks);
                     duolo_host::phone::add_agents(&mut overview.agents, agents);

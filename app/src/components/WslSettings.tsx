@@ -44,6 +44,8 @@ export function WslSettings({ onError }: { onError(err: unknown): void }) {
       ? t("host.connected")
       : status.state === "connecting"
         ? t("host.connecting")
+        : status.state === "installing"
+          ? t("host.installing")
         : status.state === "stopped"
           ? t("host.stopped")
           : errorMessage(t, status.error);
@@ -96,7 +98,7 @@ export function WslSettings({ onError }: { onError(err: unknown): void }) {
                   </span>
                   {host ? (
                     <>
-                      {host.status.state !== "connected" && host.status.state !== "connecting" && (
+                      {(host.status.state === "failed" || host.status.state === "stopped") && (
                         <button className="btn small" disabled={busy === id} onClick={() => run(id, () => api.hostReconnect(id))}>
                           <RefreshCw {...ICON} />
                           {t("host.reconnect")}

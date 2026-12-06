@@ -15,6 +15,7 @@ import {
   fromUnc,
   resetHosts,
   route,
+  setHostStatus,
   setRemote,
   taskOn,
   windowsToMnt,
@@ -72,6 +73,7 @@ it("numbers a host's tasks out of reach of this computer's and back", () => {
 it("shows a host's projects after this computer's, its tasks renumbered", () => {
   const local = snapshot([{ id: "shop", tasks: [task(1)] }], 1);
   setRemote("wsl:Ubuntu", snapshot([{ id: "shop", tasks: [task(1), task(2, { forkedFrom: 1 })] }], 2));
+  setHostStatus({ id: "wsl:Ubuntu", name: "Ubuntu", status: { state: "connected", os: "linux", arch: "x86_64" } });
   const merged = merge(local);
   expect(merged.projects.map((p) => [p.id, p.host])).toEqual([
     ["shop", undefined],
@@ -129,4 +131,15 @@ it("reads Windows paths into a distro as the desktop's Rust code does", () => {
   expect(windowsToMnt("C:\\Users\\me\\proj")).toBe("/mnt/c/Users/me/proj");
   expect(windowsToMnt("D:/")).toBe("/mnt/d");
   expect(windowsToMnt("\\\\wsl.localhost\\Ubuntu")).toBeNull();
+});
+
+it("doesn't count a host's agents as running once it went away", () => {
+  const local = snapshot([], 1);
+  setRemote("wsl:Ubuntu", snapshot([{ id: "shop", tasks: [task(1)] }], 2));
+  const failed = { code: "hostDisconnected", params: { host: "Ubuntu" }, message: "" };
+  setHostStatus({ id: "wsl:Ubuntu", name: "Ubuntu", status: { state: "failed", error: failed } });
+  const merged = merge(local);
+  // Its projects stay, shown as unreachable; its agents aren't counted.
+  expect(merged.projects).toHaveLength(1);
+  expect(merged.running).toBe(1);
 });

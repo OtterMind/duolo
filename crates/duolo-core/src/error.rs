@@ -217,6 +217,9 @@ pub enum UserError {
     /// A remote host (a WSL distro) isn't connected right now.
     #[error("{host} isn't connected")]
     HostNotConnected { host: String },
+    /// A remote host is connected but didn't answer in time.
+    #[error("{host} isn't answering")]
+    HostNotResponding { host: String },
     /// A remote host's `duolo serve` went away.
     #[error("lost the connection to {host}")]
     HostDisconnected { host: String },
@@ -349,6 +352,7 @@ impl UserError {
             Self::ToolNotFound { .. } => "toolNotFound",
             Self::HostNotConnected { .. } => "hostNotConnected",
             Self::HostDisconnected { .. } => "hostDisconnected",
+            Self::HostNotResponding { .. } => "hostNotResponding",
             Self::HostOtherBuild { .. } => "hostOtherBuild",
             Self::WslMissing { .. } => "wslMissing",
             Self::FileTooLarge { .. } => "fileTooLarge",
@@ -472,7 +476,7 @@ impl UserError {
                 params.insert("plugin", plugin.clone());
                 params.insert("detail", detail.clone());
             }
-            Self::HostNotConnected { host } | Self::HostDisconnected { host } => {
+            Self::HostNotConnected { host } | Self::HostDisconnected { host } | Self::HostNotResponding { host } => {
                 params.insert("host", host.clone());
             }
             Self::HostOtherBuild { host, theirs, ours } => {
@@ -621,6 +625,7 @@ mod tests {
             UserError::ToolNotFound { tool: "t".into() },
             UserError::HostNotConnected { host: "h".into() },
             UserError::HostDisconnected { host: "h".into() },
+            UserError::HostNotResponding { host: "h".into() },
             UserError::HostOtherBuild { host: "h".into(), theirs: "1".into(), ours: "2".into() },
             UserError::WslMissing { command: "c".into() },
             UserError::FileTooLarge { file: "f".into(), limit: "1 MB".into() },

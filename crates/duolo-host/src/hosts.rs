@@ -70,6 +70,9 @@ impl HostsFile {
 #[serde(tag = "state", rename_all = "camelCase")]
 pub enum Status {
     Connecting,
+    /// Downloading and installing this build's `duolo` in the distro (the first time, or after an update): a
+    /// minute or so on a slow network, which "connecting" alone would look stuck for.
+    Installing,
     Connected {
         os: String,
         arch: String,
@@ -107,6 +110,25 @@ pub struct Hosts {
     conns: Mutex<HashMap<String, Conn>>,
     generation: Mutex<u64>,
     on_event: OnEvent,
+    /// Reconnections tried in a row per host, and how long to wait before each (see [`RETRY_AFTER`]).
+    retries: Mutex<HashMap<String, usize>>,
+    retry_after: Mutex<Vec<Duration>>,
+}
+
+/// After a connected host went away (its distro restarted, `wsl --shutdown`, the computer slept), it is connected
+/// again after each of these in turn; then it stays failed until the user reconnects it.
+pub const RETRY_AFTER: [Duration; 5] = [
+    Duration::from_secs(2),
+    Duration::from_secs(5),
+    Duration::from_secs(15),
+    Duration::from_secs(30),
+    Duration::from_secs(60),
+];
+
+/// Failures connecting again may fix: the host went away, or a download broke off. Not those the user has to act on
+/// (another build, a machine Duolo isn't built for, WSL missing).
+fn worth_retrying(error: &Error) -> bool {
+    matches!(error.code(), "hostDisconnected" | "hostNotResponding" | "downloadFailed" | "checksumMismatch")
 }
 
 impl std::fmt::Debug for Hosts {
@@ -117,7 +139,20 @@ impl std::fmt::Debug for Hosts {
 
 impl Hosts {
     pub fn new(paths: Paths, on_event: impl Fn(Event) + Send + Sync + 'static) -> Arc<Self> {
-        Arc::new(Self { paths, conns: Mutex::default(), generation: Mutex::new(0), on_event: Arc::new(on_event) })
+        Arc::new(Self {
+            paths,
+            conns: Mutex::default(),
+            generation: Mutex::new(0),
+            on_event: Arc::new(on_event),
+            retries: Mutex::default(),
+            retry_after: Mutex::new(RETRY_AFTER.to_vec()),
+        })
+    }
+
+    /// Waits between reconnections other than [`RETRY_AFTER`], for tests.
+    #[doc(hidden)]
+    pub fn set_retry_after(&self, after: Vec<Duration>) {
+        *lock(&self.retry_after) = after;
     }
 
     /// Each host and its status, in the order connected.
@@ -156,9 +191,14 @@ impl Hosts {
     }
 
     /// Starts the host's `duolo serve` and connects, in the background; a connection it already had is stopped
-    /// first. The outcome comes as a status event.
+    /// first. The outcome comes as a status event. Asked for by the user, it starts the reconnection attempts over.
     pub fn connect(self: &Arc<Self>, entry: HostEntry) {
-        self.disconnect(&entry.id, Duration::from_secs(5));
+        lock(&self.retries).remove(&entry.id);
+        self.connect_again(entry);
+    }
+
+    fn connect_again(self: &Arc<Self>, entry: HostEntry) {
+        self.stop(&entry.id, Duration::from_secs(5));
         let generation = {
             let mut next = lock(&self.generation);
             *next += 1;
@@ -177,10 +217,18 @@ impl Hosts {
                 Err(error) => Status::Failed { error },
             };
             let failed = matches!(status, Status::Failed { .. });
+            if matches!(status, Status::Connected { .. }) {
+                lock(&hosts.retries).remove(&id);
+            }
+            let retry = matches!(&status, Status::Failed { error } if worth_retrying(error));
             // The reason first: ending the process closes the connection, which must not be reported instead.
             hosts.set_status(&id, generation, status);
             if failed {
                 hosts.end_process(&id, generation);
+            }
+            // A reconnection that failed the same way tries again, until the attempts run out.
+            if retry && lock(&hosts.retries).contains_key(&id) {
+                hosts.retry(&id, generation);
             }
         });
     }
@@ -195,9 +243,12 @@ impl Hosts {
             Launch::Wsl { distro } => {
                 let build = crate::rpc::build();
                 let shell = wsl::Shell::wsl(wsl_exe()?, distro);
-                wsl::ensure_installed(distro, build, &shell, |file| match std::env::var_os(LOCAL_ARCHIVE) {
-                    Some(path) => Ok(std::fs::read(path)?),
-                    None => wsl::download_release(&HttpFetch, build, file),
+                wsl::ensure_installed(distro, build, &shell, |file| {
+                    self.set_status(&entry.id, generation, Status::Installing);
+                    match std::env::var_os(LOCAL_ARCHIVE) {
+                        Some(path) => Ok(std::fs::read(path)?),
+                        None => wsl::download_release(&HttpFetch, build, file),
+                    }
                 })?;
                 let mut cmd = duolo_core::process::command(&shell.program);
                 cmd.args(wsl::serve_args(distro, build)).envs(shell.env.iter().map(|(k, v)| (k, v)));
@@ -260,9 +311,42 @@ impl Hosts {
         std::fs::File::create(&path).map(Stdio::from).unwrap_or_else(|_| Stdio::null())
     }
 
-    /// The host's output ended: it exited or its pipe broke. Once connected that is a failure; while connecting,
-    /// `start` reports it (with the more precise reason it may have).
-    fn closed(&self, id: &str, generation: u64) {
+    /// Connects the host again after the next wait, unless it was connected, stopped or removed meanwhile, or its
+    /// attempts ran out.
+    fn retry(self: &Arc<Self>, id: &str, generation: u64) {
+        let wait = {
+            let mut retries = lock(&self.retries);
+            let attempt = retries.entry(id.to_string()).or_insert(0);
+            let wait = lock(&self.retry_after).get(*attempt).copied();
+            *attempt += 1;
+            wait
+        };
+        let Some(wait) = wait else {
+            lock(&self.retries).remove(id);
+            return;
+        };
+        let (hosts, id) = (self.clone(), id.to_string());
+        thread::spawn(move || {
+            thread::sleep(wait);
+            let entry = {
+                let conns = lock(&hosts.conns);
+                let conn =
+                    conns.get(&id).filter(|c| c.generation == generation && matches!(c.status, Status::Failed { .. }));
+                conn.map(|c| c.entry.clone())
+            };
+            match entry {
+                Some(entry) => hosts.connect_again(entry),
+                None => {
+                    lock(&hosts.retries).remove(&id);
+                }
+            }
+        });
+    }
+
+    /// The host's output ended: it exited or its pipe broke. Once connected that is a failure, and it is connected
+    /// again in a moment ([`RETRY_AFTER`]); while connecting, `start` reports it (with the more precise reason it may
+    /// have).
+    fn closed(self: &Arc<Self>, id: &str, generation: u64) {
         let gone = {
             let conns = lock(&self.conns);
             let conn =
@@ -273,6 +357,8 @@ impl Hosts {
             self.end_process(id, generation);
             let error = UserError::HostDisconnected { host }.into();
             self.set_status(id, generation, Status::Failed { error });
+            lock(&self.retries).insert(id.to_string(), 0);
+            self.retry(id, generation);
         }
     }
 
@@ -303,9 +389,14 @@ impl Hosts {
         }
     }
 
-    /// Passes a UI command on to the host. Only the commands a host runs (`commands::METHODS`), its snapshot and
-    /// `attach` go through.
+    /// Passes a UI command on to the host, waiting as long as a merge or a pull request may take
+    /// ([`CALL_TIMEOUT`]). Only the commands a host runs (`commands::METHODS`), its snapshot and `attach` go through.
     pub fn call(&self, id: &str, method: &str, params: Value) -> Res<Value> {
+        self.call_within(id, method, params, CALL_TIMEOUT)
+    }
+
+    /// The same, waiting at most `timeout`: for the desktop's own loops, which a host that hangs mustn't stop.
+    pub fn call_within(&self, id: &str, method: &str, params: Value, timeout: Duration) -> Res<Value> {
         if !(commands::METHODS.contains(&method) || method == "snapshot" || method == "attach") {
             return Err(Error::internal(format!("{method} doesn't run on a remote host")));
         }
@@ -314,13 +405,24 @@ impl Hosts {
             None => (None, id.to_string()),
         };
         match remote {
-            Some(remote) if !remote.is_closed() => remote.call(method, params),
+            Some(remote) if !remote.is_closed() => {
+                remote.call_timeout(method, params, timeout).map_err(|err| match err.code() {
+                    crate::error::TIMED_OUT => UserError::HostNotResponding { host }.into(),
+                    _ => err,
+                })
+            }
             _ => Err(UserError::HostNotConnected { host }.into()),
         }
     }
 
-    /// Asks the host to stop its agents and exit, then ends its process; its status becomes `Stopped`.
+    /// Asks the host to stop its agents and exit, then ends its process; its status becomes `Stopped`, and it isn't
+    /// connected again by itself.
     pub fn disconnect(&self, id: &str, timeout: Duration) {
+        lock(&self.retries).remove(id);
+        self.stop(id, timeout);
+    }
+
+    fn stop(&self, id: &str, timeout: Duration) {
         let (remote, generation) = {
             let mut conns = lock(&self.conns);
             let Some(conn) = conns.get_mut(id) else { return };
@@ -355,6 +457,9 @@ impl Hosts {
         lock(&self.conns).remove(id);
     }
 }
+
+/// How long a UI command may take on a host before it is given up on: merges and pull requests can take minutes.
+pub const CALL_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// Where remote hosts' task numbers start for clients that know one computer (the UI, phones): a remote task is
 /// `host_index(host) × REMOTE_BASE + its number on the host`, out of reach of this computer's own. The same as

@@ -97,7 +97,8 @@ pub fn notices(engine: &mut Engine, snapshot: &Snapshot, due: &[crate::alerts::N
 
 /// A remote host's answer, read as `T`; `None` when it isn't connected or answered something else (logged).
 fn ask<T: serde::de::DeserializeOwned>(hosts: &Hosts, host: &str, method: &str, args: serde_json::Value) -> Option<T> {
-    match hosts.call(host, method, args).map(serde_json::from_value) {
+    // Phones and plugins wait for this: a host that hangs is given up on.
+    match hosts.call_within(host, method, args, crate::hosts::ASK_TIMEOUT).map(serde_json::from_value) {
         Ok(Ok(value)) => Some(value),
         Ok(Err(err)) => {
             eprintln!("phone: {host} {method}: {err}");
@@ -152,16 +153,12 @@ impl duolo_link::Host for AppHost {
             let snapshot = state.snapshot(&mut engine);
             self.overview(&mut engine, &snapshot)
         };
-        // Asked with the engine's lock released: a host may take a moment.
+        // The hosts' share, as kept for the snapshot loop (asked here only for a host nothing is known of yet).
         if let Some(hosts) = state.hosts.get() {
-            for entry in hosts.connected() {
-                if let Some(remote) = ask::<Overview>(hosts, &entry.id, "phone_overview", serde_json::Value::Null) {
-                    duolo_host::phone::add_agents(&mut overview.agents, remote.agents.clone());
-                    let (projects, tasks) = duolo_host::phone::remote_part(&entry.id, &entry.name, remote);
-                    overview.projects.extend(projects);
-                    overview.tasks.extend(tasks);
-                }
-            }
+            let (projects, tasks, agents) = state.remote.phone_parts(&self.app, hosts, true);
+            overview.projects.extend(projects);
+            overview.tasks.extend(tasks);
+            duolo_host::phone::add_agents(&mut overview.agents, agents);
         }
         overview
     }

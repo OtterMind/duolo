@@ -335,6 +335,65 @@ fn desktop_crash_ends_the_host(target: &Target) {
     target.nothing_left(&log, Duration::from_secs(20));
 }
 
+/// A terminal in a task on the host, over the connection as the UI uses it: opened, resized, watched and typed
+/// into; it runs in the task's folder, and a lot of output arrives whole. WSL 1's terminals are their own
+/// implementation, which is why Orca's only WSL end-to-end test is a terminal.
+fn terminal_works(target: &Target) {
+    use base64::Engine as _;
+    let log = Log::new(&format!("a terminal in {}", target.name));
+    target.install(&log);
+    // A project and a task in the target's own state, before its host starts.
+    let home = target.run("printf %s \"$HOME\"");
+    let folder = format!("{home}/duolo-term-e2e");
+    target.run(&format!("mkdir -p '{folder}/wt1'"));
+    let state = json!({
+        "projects": [{ "id": "term", "name": "term", "root": folder }],
+        "tasks": [{
+            "id": 1, "project": "term", "title": "Terminal", "prompt": "", "branch": "duolo/1-t", "base": "main",
+            "worktree": format!("{folder}/wt1"), "created_at": 1, "agents": [], "reviewer": "shell"
+        }],
+        "next_task_id": 2
+    });
+    let wrote =
+        target.shell.run(r#"mkdir -p "$HOME/.duolo" && cat > "$HOME/.duolo/state.json""#, state.to_string().as_bytes());
+    assert!(wrote.unwrap().status.success());
+    let desktop = Desktop::new();
+    let _show = ShowLog(desktop.hosts.log_path(ID));
+    desktop.connect(target);
+    desktop.connected(&log);
+    let agent = desktop.call("open_shell", json!({ "task": 1 })).as_u64().unwrap();
+    desktop.call("resize", json!({ "task": 1, "agent": agent, "rows": 40, "cols": 120 }));
+    desktop.call("attach", json!({ "task": 1, "agent": agent, "session": null }));
+    let output = |want: &str, timeout: Duration| {
+        let deadline = Instant::now() + timeout;
+        let mut bytes = Vec::new();
+        while !String::from_utf8_lossy(&bytes).contains(want) {
+            let left = deadline.saturating_duration_since(Instant::now());
+            let Ok(event) = desktop.events.recv_timeout(left) else { break };
+            if let Event::Notify { method, params, .. } = event {
+                if method == "terminal" && params["agent"] == agent {
+                    let data = params["data"].as_str().unwrap_or_default();
+                    bytes.extend(base64::engine::general_purpose::STANDARD.decode(data).unwrap_or_default());
+                }
+            }
+        }
+        String::from_utf8_lossy(&bytes).into_owned()
+    };
+    desktop.call("write", json!({ "task": 1, "agent": agent, "data": "echo duolo-$((6*7)) in $(pwd)\r" }));
+    let out = output("duolo-42 in", Duration::from_secs(30));
+    log.step(format_args!("terminal said: {:?}", out.lines().rev().find(|l| l.contains("duolo-42"))));
+    assert!(out.contains("duolo-42 in") && out.contains("wt1"), "{out:?}");
+    let started = Instant::now();
+    let flood = "i=0; while [ $i -lt 20000 ]; do echo line-$i-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx; i=$((i+1)); done; echo END-$((1+1))-FLOOD\r";
+    desktop.call("write", json!({ "task": 1, "agent": agent, "data": flood }));
+    let out = output("END-2-FLOOD", Duration::from_secs(180));
+    log.step(format_args!("{} bytes of terminal output in {:?}", out.len(), started.elapsed()));
+    assert!(out.contains("line-19999-"), "the end of the output didn't arrive");
+    desktop.call("close_shell", json!({ "task": 1, "agent": agent }));
+    desktop.disconnect(&log);
+    target.nothing_left(&log, Duration::from_secs(15));
+}
+
 fn container() -> Target {
     Target::container(&env("DUOLO_TEST_CONTAINER"), None)
 }
@@ -343,6 +402,12 @@ fn container() -> Target {
 #[ignore = "needs a container; run by scripts/ci/remote-host-containers.sh"]
 fn container_installs_and_serves() {
     installs_and_serves(&container());
+}
+
+#[test]
+#[ignore = "needs a container; run by scripts/ci/remote-host-containers.sh"]
+fn container_terminal_works() {
+    terminal_works(&container());
 }
 
 #[test]
@@ -424,6 +489,12 @@ mod in_wsl {
 
     #[test]
     #[ignore = "needs WSL; run by scripts/ci/remote-host-wsl.ps1"]
+    fn wsl_terminal_works() {
+        terminal_works(&distro());
+    }
+
+    #[test]
+    #[ignore = "needs WSL; run by scripts/ci/remote-host-wsl.ps1"]
     fn wsl_reconnect_keeps_one_host() {
         reconnect_keeps_one_host(&distro());
     }
@@ -435,7 +506,8 @@ mod in_wsl {
     }
 
     /// The distro stops under a connected host (`wsl --terminate`, `wsl --shutdown`, a Windows update): the host
-    /// fails with a reason rather than "Connecting…" forever (T3 #14393), and connecting again works.
+    /// fails with a reason rather than "Connecting…" forever (T3 #14393), then connects again by itself, the
+    /// distro's cold start included.
     #[test]
     #[ignore = "needs WSL; run by scripts/ci/remote-host-wsl.ps1"]
     fn wsl_distro_stopping_is_reported_and_recovers() {
@@ -453,9 +525,9 @@ mod in_wsl {
             Status::Failed { error } => assert_eq!(error.code(), "hostDisconnected", "{error}"),
             other => panic!("{other:?}"),
         }
-        // A cold start of the distro included.
-        desktop.connect(&target);
+        let started = Instant::now();
         desktop.connected(&log);
+        log.step(format_args!("connected again by itself in {:.2}s", started.elapsed().as_secs_f64()));
         desktop.call("projects_home", Value::Null);
         desktop.disconnect(&log);
         target.nothing_left(&log, Duration::from_secs(15));

@@ -19,6 +19,7 @@ export const SEP = "\u001f";
 /** Where a host's connection stands (`duolo_host::hosts::Status`). */
 export type HostStatus =
   | { state: "connecting" }
+  | { state: "installing" }
   | { state: "connected"; os: string; arch: string }
   | { state: "failed"; error: { code: string; params: Record<string, string>; message: string } }
   | { state: "stopped" };
@@ -89,8 +90,10 @@ const statuses = new Map<string, HostInfo>();
 export function merge(local: Snapshot): Snapshot {
   if (remote.size === 0) return local;
   const merged = { ...local, projects: [...local.projects] };
-  for (const host of remote.values()) {
+  for (const [id, host] of remote) {
     merged.projects.push(...host.projects);
+    // A host that went away still shows its projects (its badge says why), but its agents aren't running.
+    if (statuses.get(id)?.status.state !== "connected") continue;
     merged.running += host.running;
     merged.needsInput += host.needsInput;
   }
@@ -103,6 +106,12 @@ export function setRemote(host: string, snapshot: Snapshot | null) {
   } else {
     remote.delete(host);
   }
+}
+
+/** Records a host's status (as `host-status` tells it). */
+export function setHostStatus(info: HostInfo) {
+  statuses.set(info.id, info);
+  hostIndex(info.id);
 }
 
 export function hosts(): HostInfo[] {
@@ -224,8 +233,7 @@ export async function followHosts(changed: () => void): Promise<UnlistenFn> {
     }),
     listen<{ host: string; status: HostStatus }>("host-status", ({ payload }) => {
       const known = statuses.get(payload.host);
-      statuses.set(payload.host, { id: payload.host, name: known?.name ?? payload.host, status: payload.status });
-      hostIndex(payload.host);
+      setHostStatus({ id: payload.host, name: known?.name ?? payload.host, status: payload.status });
       if (payload.status.state === "connected") void fetchSnapshot(payload.host, changed);
       // A removed host's projects go; a failed one's stay, shown as unreachable, until it is back.
       if (payload.status.state === "stopped" && !known) setRemote(payload.host, null);
@@ -238,8 +246,7 @@ export async function followHosts(changed: () => void): Promise<UnlistenFn> {
     }),
   ]);
   for (const host of await invoke<HostInfo[]>("hosts_list").catch(() => [] as HostInfo[])) {
-    statuses.set(host.id, host);
-    hostIndex(host.id);
+    setHostStatus(host);
     if (host.status.state === "connected") void fetchSnapshot(host.id, changed);
   }
   hostsChanged();

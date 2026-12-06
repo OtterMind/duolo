@@ -1096,7 +1096,9 @@ pub async fn voice_start(app: AppHandle, task: Option<u64>, project: Option<Stri
         let remote = task.and_then(|id| {
             let hosts = state.hosts.get()?;
             let (host, id) = hosts.task_on(id)?;
-            let found = hosts.call(&host, "voice_source", serde_json::json!({ "task": id })).ok()?;
+            let args = serde_json::json!({ "task": id });
+            // Recording starts without the task's words rather than waiting for a host that hangs.
+            let found = hosts.call_within(&host, "voice_source", args, std::time::Duration::from_secs(3)).ok()?;
             serde_json::from_value::<Option<host::VoiceSource>>(found).ok().flatten()
         });
         let (paths, server, hints) = {

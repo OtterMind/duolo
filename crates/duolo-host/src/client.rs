@@ -75,13 +75,23 @@ impl Remote {
         self.send(method, params)?.recv().unwrap_or_else(|_| Err(disconnected()))
     }
 
-    /// Sends a request and waits at most `timeout` for its answer.
+    /// Sends a request and waits at most `timeout` for its answer; after that the answer is no longer waited for.
     pub fn call_timeout(&self, method: &str, params: Value, timeout: Duration) -> Res<Value> {
-        let answer = self.send(method, params)?;
-        answer.recv_timeout(timeout).unwrap_or_else(|_| Err(Error::internal(format!("{method}: no answer"))))
+        let (id, answer) = self.request(method, params)?;
+        answer.recv_timeout(timeout).unwrap_or_else(|err| {
+            lock(&self.pending).remove(&id);
+            match err {
+                mpsc::RecvTimeoutError::Timeout => Err(Error::timed_out(format!("{method}: no answer in {timeout:?}"))),
+                mpsc::RecvTimeoutError::Disconnected => Err(disconnected()),
+            }
+        })
     }
 
     fn send(&self, method: &str, params: Value) -> Res<mpsc::Receiver<Res<Value>>> {
+        self.request(method, params).map(|(_, rx)| rx)
+    }
+
+    fn request(&self, method: &str, params: Value) -> Res<(u64, mpsc::Receiver<Res<Value>>)> {
         if self.is_closed() {
             return Err(disconnected());
         }
@@ -92,7 +102,12 @@ impl Remote {
             lock(&self.pending).remove(&id);
             return Err(Error::internal(format!("{method}: {err}")));
         }
-        Ok(rx)
+        Ok((id, rx))
+    }
+
+    /// Requests still waiting for an answer.
+    pub fn waiting(&self) -> usize {
+        lock(&self.pending).len()
     }
 
     /// The first request on a connection: what the host is.

@@ -55,8 +55,12 @@ fn on_event(app: &AppHandle, event: Event) {
         Event::Status { host, status } => {
             match status {
                 Status::Connected { .. } => remote.changed(&host),
-                Status::Failed { .. } | Status::Stopped => remote.forget(&host),
-                Status::Connecting => {}
+                Status::Failed { .. } | Status::Stopped => {
+                    remote.forget(&host);
+                    // Its terminals are gone with it; attaching again after it reconnects adds them back.
+                    app.state::<AppState>().terminals.lock().retain(|(h, _, _), _| *h != host);
+                }
+                Status::Connecting | Status::Installing => {}
             }
             let _ = app.emit("host-status", json!({ "host": host, "status": status }));
         }
@@ -315,8 +319,14 @@ type PhonePart =
 #[derive(Default)]
 struct HostCache {
     states: duolo_host::live::StatesReport,
+    /// Its share of the phones' overview, and whether its snapshot changed since.
     phone: Option<PhonePart>,
+    stale: bool,
+    fetching: bool,
 }
+
+/// How long the desktop's own loops wait for a host: one that hangs mustn't hold them up.
+pub const ASK_TIMEOUT: Duration = Duration::from_secs(10);
 
 impl std::fmt::Debug for Remote {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -340,35 +350,66 @@ impl Remote {
     }
 
     fn changed(&self, host: &str) {
-        self.lock().hosts.entry(host.to_string()).or_default().phone = None;
+        self.lock().hosts.entry(host.to_string()).or_default().stale = true;
     }
 
     fn forget(&self, host: &str) {
         self.lock().hosts.remove(host);
     }
 
-    /// The connected hosts' projects, tasks and agents for phones, asked again of those whose snapshot changed.
-    /// Called without the engine's lock: asking takes a moment.
-    pub fn phone_parts(&self, hosts: &Hosts) -> PhonePart {
+    /// The connected hosts' projects, tasks and agents for phones. A host whose snapshot changed is asked again in the
+    /// background, and what was there meanwhile is used, so a host that hangs never holds up the snapshot loop.
+    /// With `wait`, a host nothing is known of yet is asked here (at most [`ASK_TIMEOUT`]): a phone's sync waits
+    /// for its answer anyway.
+    pub fn phone_parts(&self, app: &AppHandle, hosts: &Arc<Hosts>, wait: bool) -> PhonePart {
         let (mut projects, mut tasks, mut agents) = (Vec::new(), Vec::new(), Vec::new());
         for entry in hosts.connected() {
-            let cached = self.lock().hosts.get(&entry.id).and_then(|c| c.phone.clone());
-            let part = match cached {
-                Some(part) => part,
-                None => {
-                    let Ok(value) = hosts.call(&entry.id, "phone_overview", Value::Null) else { continue };
-                    let Ok(overview) = serde_json::from_value::<duolo_core::wire::Overview>(value) else { continue };
-                    let host_agents = overview.agents.clone();
-                    let (p, t) = duolo_host::phone::remote_part(&entry.id, &entry.name, overview);
-                    let part = (p, t, host_agents);
-                    self.lock().hosts.entry(entry.id.clone()).or_default().phone = Some(part.clone());
-                    part
+            let (cached, refresh) = {
+                let mut inner = self.lock();
+                let cache = inner.hosts.entry(entry.id.clone()).or_default();
+                let refresh = (cache.stale || cache.phone.is_none()) && !cache.fetching;
+                if refresh {
+                    cache.fetching = true;
+                    cache.stale = false;
                 }
+                (cache.phone.clone(), refresh)
             };
+            let part = match (cached, refresh) {
+                (None, true) if wait => fetch_phone_part(app, hosts, &entry),
+                (cached, true) => {
+                    let (app, hosts, entry) = (app.clone(), hosts.clone(), entry.clone());
+                    std::thread::spawn(move || {
+                        fetch_phone_part(&app, &hosts, &entry);
+                    });
+                    cached
+                }
+                (cached, false) => cached,
+            };
+            let Some(part) = part else { continue };
             projects.extend(part.0);
             tasks.extend(part.1);
             duolo_host::phone::add_agents(&mut agents, part.2);
         }
         (projects, tasks, agents)
     }
+}
+
+/// Asks a host for its share of the phones' overview and keeps it; `None` when it didn't answer in time.
+fn fetch_phone_part(app: &AppHandle, hosts: &Hosts, entry: &duolo_host::hosts::HostEntry) -> Option<PhonePart> {
+    let answer = hosts.call_within(&entry.id, "phone_overview", Value::Null, ASK_TIMEOUT);
+    let part = answer.ok().and_then(|v| serde_json::from_value::<duolo_core::wire::Overview>(v).ok()).map(|overview| {
+        let host_agents = overview.agents.clone();
+        let (p, t) = duolo_host::phone::remote_part(&entry.id, &entry.name, overview);
+        (p, t, host_agents)
+    });
+    let state = app.state::<AppState>();
+    let mut inner = state.remote.lock();
+    let cache = inner.hosts.entry(entry.id.clone()).or_default();
+    cache.fetching = false;
+    match &part {
+        Some(part) => cache.phone = Some(part.clone()),
+        // Asked again next time.
+        None => cache.stale = true,
+    }
+    part
 }

@@ -532,9 +532,10 @@ mod tests {
 
     #[test]
     fn output_is_limited_in_time() {
+        // A few seconds: starting `sh` alone can take over a second on a busy Windows runner.
         let sh = |script: &str| {
             let argv = ["sh", "-c", script].map(String::from).to_vec();
-            output_within(Prompted::new(&argv.into(), None).unwrap(), Duration::from_secs(1))
+            output_within(Prompted::new(&argv.into(), None).unwrap(), Duration::from_secs(4))
         };
         let (status, out) = sh("echo hi; exit 3").unwrap();
         assert_eq!((status.code(), out.trim()), (Some(3), "hi"));
@@ -542,7 +543,7 @@ mod tests {
         assert_eq!(sh("sleep 30").unwrap_err().kind(), io::ErrorKind::TimedOut);
         // 命令结束了，它留下的后台进程还占着输出管道。
         assert_eq!(sh("sleep 30 & echo done").unwrap().1.trim(), "done");
-        assert!(started.elapsed() < Duration::from_secs(10), "{:?}", started.elapsed());
+        assert!(started.elapsed() < Duration::from_secs(20), "{:?}", started.elapsed());
     }
 
     /// 真实的批处理文件：带换行和特殊字符的提示词要原样到它手里。

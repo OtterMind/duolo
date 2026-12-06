@@ -66,6 +66,12 @@
 | 33 | WSL 里的任务没有提醒、手机收不到推送 | Orca #57733 一类 | `remote_tasks_are_reminded_too`、`the_host_reports_its_tasks_states` | 单 |
 | 34 | 语音热词用错了一边 | — | `voice_hears_a_remote_tasks_words` | 本 |
 | 35 | 两边的远程任务编号算得不一样 | 这批工作的前提 | Rust `numbers_remote_tasks_as_the_ui_does` 和前端 `hosts.test.ts` 钉着同一组值（含中文主机名） | 单 |
+| 36 | 主机卡住，桌面跟着卡住（快照循环、手机、插件都在等它） | 这次审查发现的 | 所有调用都有超时（界面命令 5 分钟，桌面自己的循环 10 秒），超时报 `hostNotResponding`；手机总览在后台取，快照循环只读缓存；`a_host_that_hangs_is_given_up_on` | 本 |
+| 37 | 断开后一直失败，要手动重连 | T3 #14393、#13738 | 意外断开后按 2、5、15、30、60 秒自动重连，要用户处理的错误不重试，手动断开的不重连；`a_host_that_goes_away_comes_back_by_itself`、`reconnecting_gives_up_and_never_undoes_a_disconnect`、`wsl_distro_stopping_is_reported_and_recovers`（真实 WSL 里停掉发行版后自己恢复） | 本、W |
+| 38 | 第一次连接下载安装时看起来卡住了 | T3 的"一直显示连接中" | 下载、安装期间状态是"正在安装 Duolo…" | 单 |
+| 39 | 远程终端：打开、输入、调整大小、大量输出 | T3 #8361；Orca 唯一保留的 WSL 端到端测试就是终端 | `a_remote_terminal_works_over_the_connection`（本机 230 万字节）、`container_terminal_works`、`wsl_terminal_works`（WSL 1 和 WSL 2 的终端） | 本、容、W |
+| 40 | 对远程任务点插件按钮报内部错误 | 这次审查发现的（`plugin_run` 被发给了主机） | 插件按钮固定在本机执行 | — |
+| 41 | 断开的主机的任务还算"运行中" | 这次审查发现的 | `doesn't count a host's agents as running once it went away` | 单 |
 
 ## 四、还没覆盖的（随后面的步骤补）
 

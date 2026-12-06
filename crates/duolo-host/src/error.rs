@@ -21,10 +21,18 @@ impl Error {
         Self { code: "internal".into(), params: BTreeMap::new(), message }
     }
 
+    /// A request a host didn't answer in time (`client::Remote::call_timeout`); `Hosts` names the host.
+    pub(crate) fn timed_out(message: String) -> Self {
+        Self { code: TIMED_OUT.into(), params: BTreeMap::new(), message }
+    }
+
     pub fn code(&self) -> &str {
         &self.code
     }
 }
+
+/// The code of [`Error::timed_out`].
+pub(crate) const TIMED_OUT: &str = "timedOut";
 
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

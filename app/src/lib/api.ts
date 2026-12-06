@@ -1128,8 +1128,9 @@ export const api = {
   /** A call from a plugin's own panel, on its behalf: the plugin's capabilities apply (`Host::ui_call`). */
   pluginCall: (plugin: string, method: string, params: unknown) =>
     invoke<unknown>("plugin_call", { plugin, method, params }),
+  /** Plugins run on this computer, a remote task's included (they reach its host themselves). */
   pluginRun: (plugin: string, command: string, task: number | null, agent: number | null = null) =>
-    invoke<unknown>("plugin_run", { plugin, command, task, agent }),
+    invokeLocal<unknown>("plugin_run", { plugin, command, task, agent }),
   /** Toolbar buttons and "More" menu items of the plugins that are on; read again on `plugins-changed`. */
   taskActions: () => invoke<TaskAction[]>("task_actions"),
   setSound: (volume: number, muted: boolean) => invoke<void>("set_sound", { volume, muted }),

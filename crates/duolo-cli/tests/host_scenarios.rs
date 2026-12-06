@@ -388,3 +388,133 @@ fn voice_hears_a_remote_tasks_words() {
     assert_eq!(s.hosts.call("dev", "voice_source", json!({ "task": 9 })).unwrap(), Value::Null);
     s.hosts.disconnect_all(Duration::from_secs(10));
 }
+
+/// A task on the host with a worktree that exists, for terminals.
+fn task_on_host(s: &Setup, id: &str) -> PathBuf {
+    let home = s.dir.path().join(format!("remote-{id}"));
+    let shop = s.dir.path().join("shop");
+    std::fs::create_dir_all(shop.join("wt1")).unwrap();
+    duolo_engine::Engine::open(duolo_core::Paths::at(&home)).unwrap().add_project(&shop).unwrap();
+    let file = home.join("state.json");
+    let mut state: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    state["tasks"] = json!([{
+        "id": 1, "project": "shop", "title": "Terminal", "prompt": "", "branch": "duolo/1-t", "base": "main",
+        "worktree": shop.join("wt1").display().to_string(), "created_at": 1, "agents": [], "reviewer": "shell"
+    }]);
+    state["next_task_id"] = 2.into();
+    std::fs::write(&file, serde_json::to_vec(&state).unwrap()).unwrap();
+    shop.join("wt1")
+}
+
+/// Everything the host's terminal `agent` of task 1 printed, as the desktop gets it, until it contains `want`.
+fn terminal_until(s: &Setup, agent: u64, want: &str, timeout: Duration) -> String {
+    use base64::Engine as _;
+    let deadline = Instant::now() + timeout;
+    let mut text = Vec::new();
+    while Instant::now() < deadline {
+        let left = deadline.saturating_duration_since(Instant::now());
+        let Ok(event) = s.events.recv_timeout(left) else { break };
+        if let Event::Notify { method, params, .. } = event {
+            if method == "terminal" && params["agent"] == agent {
+                text.extend(
+                    base64::engine::general_purpose::STANDARD.decode(params["data"].as_str().unwrap()).unwrap(),
+                );
+                if String::from_utf8_lossy(&text).contains(want) {
+                    break;
+                }
+            }
+        }
+    }
+    String::from_utf8_lossy(&text).into_owned()
+}
+
+/// A terminal in a remote task, as the UI uses it: opened, watched, typed into and resized over the connection;
+/// what it prints arrives whole, many megabytes too (T3 #8361: copying from a remote terminal; Orca's WSL
+/// terminal e2e is the only one it keeps).
+#[test]
+fn a_remote_terminal_works_over_the_connection() {
+    let s = setup();
+    let worktree = task_on_host(&s, "dev");
+    s.connect("dev", SERVE);
+    s.connected("dev");
+    let agent = s.hosts.call("dev", "open_shell", json!({ "task": 1 })).unwrap().as_u64().unwrap();
+    s.hosts.call("dev", "resize", json!({ "task": 1, "agent": agent, "rows": 40, "cols": 120 })).unwrap();
+    s.hosts.call("dev", "attach", json!({ "task": 1, "agent": agent, "session": null })).unwrap();
+    s.hosts.call("dev", "write", json!({ "task": 1, "agent": agent, "data": "echo duolo-$((6*7)); pwd\r" })).unwrap();
+    let out = terminal_until(&s, agent, "duolo-42", Duration::from_secs(20));
+    assert!(out.contains("duolo-42"), "{out:?}");
+    // It runs in the task's folder on the host.
+    let out = out + &terminal_until(&s, agent, "wt1", Duration::from_secs(5));
+    assert!(out.contains(&worktree.file_name().unwrap().to_string_lossy().to_string()), "{out:?}");
+
+    // A lot of output arrives, and quickly enough (every byte is base64 in a JSON line).
+    let started = Instant::now();
+    let script = "i=0; while [ $i -lt 40000 ]; do echo line-$i-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx; i=$((i+1)); done; echo END-$((1+1))-FLOOD\r";
+    s.hosts.call("dev", "write", json!({ "task": 1, "agent": agent, "data": script })).unwrap();
+    // The marker the shell works out, not the typed line the terminal echoes.
+    let out = terminal_until(&s, agent, "END-2-FLOOD", Duration::from_secs(120));
+    eprintln!("{} bytes of terminal output in {:?}", out.len(), started.elapsed());
+    assert!(out.contains("line-39999-"), "the end of the output didn't arrive");
+    s.hosts.call("dev", "close_shell", json!({ "task": 1, "agent": agent })).unwrap();
+    s.hosts.disconnect_all(Duration::from_secs(10));
+}
+
+/// A connected host that goes away (its distro restarted, `wsl --shutdown`, sleep) is connected again by itself
+/// instead of staying failed (T3 #14393, #13738: stuck until the app restarted).
+#[test]
+fn a_host_that_goes_away_comes_back_by_itself() {
+    let s = setup();
+    s.hosts.set_retry_after(vec![Duration::from_millis(300); 3]);
+    s.connect("dev", SERVE);
+    s.connected("dev");
+    let first = s.recorded_pids()[0];
+    std::process::Command::new("kill").args(["-9", &first.to_string()]).status().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while (s.recorded_pids().len() < 2 || !matches!(s.status("dev"), Some(Status::Connected { .. })))
+        && Instant::now() < deadline
+    {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(s.recorded_pids().len(), 2, "not started again");
+    assert!(matches!(s.status("dev"), Some(Status::Connected { .. })), "{:?}", s.status("dev"));
+    assert!(s.hosts.call("dev", "projects_home", Value::Null).is_ok());
+    s.hosts.disconnect_all(Duration::from_secs(10));
+}
+
+/// A host that keeps failing is tried a few times and then left failed with its reason; one the user disconnected
+/// isn't tried at all.
+#[test]
+fn reconnecting_gives_up_and_never_undoes_a_disconnect() {
+    let s = setup();
+    s.hosts.set_retry_after(vec![Duration::from_millis(200); 2]);
+    // Serves the first time; crashes as it starts every time after.
+    let script = r#"n=$(cat "$PIDS" 2>/dev/null | wc -l); echo $$ >> "$PIDS"; [ "$n" -eq 0 ] && exec "$DUOLO" serve --stdio; exit 1"#;
+    s.connect("dev", script);
+    s.connected("dev");
+    let first = s.recorded_pids()[0];
+    std::process::Command::new("kill").args(["-9", &first.to_string()]).status().unwrap();
+    std::thread::sleep(Duration::from_secs(3));
+    assert_eq!(s.recorded_pids().len(), 3, "the first, then two attempts");
+    assert!(matches!(s.status("dev"), Some(Status::Failed { .. })), "{:?}", s.status("dev"));
+
+    s.connect("calm", SERVE);
+    s.connected("calm");
+    s.hosts.disconnect("calm", Duration::from_secs(10));
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(s.status("calm"), Some(Status::Stopped));
+}
+
+/// A host that is connected but hangs: calls give up with a reason instead of waiting forever, so what waits on
+/// them (the phones' link, plugins, the desktop's loops) carries on.
+#[test]
+fn a_host_that_hangs_is_given_up_on() {
+    let s = setup();
+    let script = r#"read line; printf '{"jsonrpc":"2.0","id":1,"result":%s}\n' "$HELLO"; sleep 600"#;
+    s.connect("stuck", script);
+    s.connected("stuck");
+    let started = Instant::now();
+    let err = s.hosts.call_within("stuck", "projects_home", Value::Null, Duration::from_millis(500)).unwrap_err();
+    assert_eq!(err.code(), "hostNotResponding", "{err}");
+    assert!(started.elapsed() < Duration::from_secs(3));
+    s.hosts.disconnect_all(Duration::from_secs(2));
+}

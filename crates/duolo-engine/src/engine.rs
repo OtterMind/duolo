@@ -1648,6 +1648,7 @@ impl Engine {
         };
         let launch = plugin.launch(start);
         let screen = plugin.screen();
+        let reviewer_env = if agent.role == AgentRole::Reviewer { plugin.review_env() } else { Vec::new() };
         let spec = SessionSpec {
             program: launch.program,
             args: launch.args,
@@ -1659,6 +1660,8 @@ impl Engine {
                 .chain(launch.env)
                 .chain(prefs.env)
                 .chain(self.account_vars(key))
+                // Last, so the user's own variables for this agent cannot lift a reviewer's read-only mode.
+                .chain(reviewer_env)
                 .collect(),
             env_remove: self.agents.env_remove(),
             size: self.sizes.get(&key).copied().unwrap_or(self.pane),

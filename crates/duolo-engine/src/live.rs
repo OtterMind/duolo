@@ -1345,6 +1345,32 @@ mod tests {
         engine.shutdown();
     }
 
+    /// A reviewer's read-only mode set through the environment (`review_env`) wins over the user's own variables
+    /// for that agent, which are meant for the writer.
+    #[test]
+    fn a_reviewer_keeps_its_read_only_environment() {
+        let (dir, engine, project) = engine("cat");
+        drop(engine);
+        let plugin = dir.path().join("home/agents/toy");
+        std::fs::create_dir_all(&plugin).unwrap();
+        let manifest = "schema = 1\nid = \"toy\"\nname = \"Toy\"\ncommand = \"sh\"\n\
+             [start]\nargs = [\"-c\", \"echo MODE=$MODE; cat\", \"toy\"]\nreview_env = { MODE = \"read-only\" }\n\
+             [screen]\napproval = []\nbusy = []\nchoosing = []\n";
+        std::fs::write(plugin.join("agent.toml"), manifest).unwrap();
+        let settings = r#"{"permission": "own", "agent_env": {"toy": {"MODE": "danger-full-access"}}}"#;
+        std::fs::write(dir.path().join("home/settings.json"), settings).unwrap();
+        let mut engine = Engine::open(Paths::at(dir.path().join("home"))).unwrap();
+        let toy = duolo_core::AgentKind("toy".into());
+        let opts = crate::TaskOptions { writer: Some(toy.clone()), reviewer: Some(toy), ..Default::default() };
+        let task = engine.create_task_with(&project, "Export orders", &opts).unwrap();
+        let writer = engine.writer_key(task).unwrap();
+        engine.start_agent(writer).unwrap();
+        wait_screen(&mut engine, writer, "MODE=danger-full-access");
+        let reviewer = engine.start_reviewer(task).unwrap();
+        wait_screen(&mut engine, reviewer, "MODE=read-only");
+        engine.shutdown();
+    }
+
     /// An agent that takes an Enter arriving with the paste as a new line (CodeBuddy Code): with `submit_delay_ms`
     /// Duolo presses it a moment later, and a message sent meanwhile waits instead of joining the first one.
     #[test]

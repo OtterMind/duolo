@@ -418,6 +418,11 @@ impl Plugin {
         }
     }
 
+    /// Environment variables set when started as a reviewer in the terminal (`[start].review_env`).
+    pub fn review_env(&self) -> Vec<(String, String)> {
+        self.manifest.start.review_env.iter().map(|(k, v)| (k.clone(), v.clone())).collect()
+    }
+
     /// Environment variables a permission level sets in the terminal (see [`Plugin::permission_args`]).
     pub fn permission_env(&self, permission: Permission) -> &std::collections::BTreeMap<String, String> {
         static NONE: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();

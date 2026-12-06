@@ -16,7 +16,7 @@ mod usage_sources;
 
 pub use accounts::{Account, AccountSource};
 pub use hooks::HookEvent;
-pub use manifest::{Keys, Manifest, PromptVia, Screen, CHAT_PROTOCOLS};
+pub use manifest::{Keys, Manifest, PromptVia, Screen, SubmitRetry, CHAT_PROTOCOLS};
 pub use plugin::{ChatLaunch, Launch, Plugin, Start};
 pub use registry::Registry;
 pub use transcript::{Context, Entry, Home, Sessions, Watch};

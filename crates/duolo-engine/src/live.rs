@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use anyhow::Result;
 use duolo_agent::{Entry, Home, HookEvent, Sessions, Watch};
 use duolo_core::{AgentKey, AgentRole, EventKind, Speaker, State, TaskEvent, TaskId, UserError};
-use duolo_pty::Reported;
+use duolo_pty::{AgentState, Reported};
 
 use crate::engine::Engine;
 use crate::events::EventLog;
@@ -22,6 +22,8 @@ use crate::status::AgentStatus;
 const STATUS_SETTLE: Duration = Duration::from_millis(1500);
 /// 认不出要选什么时，给手机看终端底部多少行（见 [`Engine::waiting_screen`]）。
 const SCREEN_LINES: usize = 16;
+/// How much of the bottom of the screen holds the input box when checking that a message was sent.
+const SUBMIT_TAIL_LINES: usize = 6;
 
 /// 已经记下来、Agent 正在等的提示。
 #[derive(Debug)]
@@ -68,6 +70,42 @@ pub(crate) struct LiveState {
     pub(crate) stopped: Vec<(AgentKey, &'static str)>,
     /// 定时任务建的、还没有结果的任务从运行中停下来了（见 `crate::automation`）。
     pub(crate) run_stops: Vec<(AgentKey, &'static str)>,
+    /// Messages just sent to agents that may drop an early Enter (see [`duolo_agent::Keys::submit_retry`]).
+    pub(crate) submitting: HashMap<AgentKey, Submitting>,
+}
+
+/// A message sent with Enter whose arrival is still being watched.
+#[derive(Debug)]
+pub(crate) struct Submitting {
+    /// Text that stays in the input box while the message has not been sent.
+    pub(crate) probe: String,
+    pub(crate) retry: duolo_agent::SubmitRetry,
+    pub(crate) sent: Instant,
+    pub(crate) pressed: Instant,
+}
+
+impl Submitting {
+    pub(crate) fn new(text: &str, retry: duolo_agent::SubmitRetry) -> Self {
+        // The end of the last line sits next to the cursor; a long line wraps, so only its last few characters.
+        let last = text.lines().rev().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default();
+        let skip = last.chars().count().saturating_sub(16);
+        let probe = last.chars().skip(skip).collect::<String>().to_lowercase();
+        let now = Instant::now();
+        Self { probe, retry, sent: now, pressed: now }
+    }
+
+    /// The input box still holds the message: its last line, or the placeholder some agents show for a paste.
+    fn still_typed(&self, input: &str) -> bool {
+        let input = input.to_lowercase();
+        (!self.probe.is_empty() && input.contains(&self.probe)) || input.contains("[pasted")
+    }
+}
+
+/// The row with the cursor: the input box, not the conversation above it where a sent message shows.
+fn input_line(screen: &duolo_pty::Screen) -> String {
+    let (row, _) = screen.cursor_position();
+    let (_, cols) = screen.size();
+    screen.contents_between(row, 0, row, cols)
 }
 
 /// 任务事件的摘要：手机的列表要用的最后一句话、最后一条的编号和时间、在等你选的提示、改动统计。
@@ -182,6 +220,7 @@ impl LiveState {
             dispatched: HashMap::new(),
             stopped: Vec::new(),
             run_stops: Vec::new(),
+            submitting: HashMap::new(),
         }
     }
 }
@@ -194,6 +233,7 @@ impl Engine {
         self.poll_transcripts();
         self.poll_chats();
         self.poll_agent_states();
+        self.poll_submits();
         self.follow_up_dispatched();
         self.follow_up_automations();
         self.poll_diffs();
@@ -495,6 +535,52 @@ impl Engine {
                         let _ = self.paste(key, &text, true);
                     }
                 }
+            }
+        }
+    }
+
+    /// Presses Enter again for a message an agent left in its input box (see [`Submitting`]). Stops once the
+    /// agent starts working, the text is gone, or the time is up; never presses while a dialog is open, where
+    /// Enter would pick an option for the user.
+    fn poll_submits(&mut self) {
+        let keys: Vec<AgentKey> = self.live.submitting.keys().copied().collect();
+        for key in keys {
+            let Some(submit) = self.live.submitting.get(&key) else { continue };
+            let (every, until) =
+                (Duration::from_millis(submit.retry.every_ms), Duration::from_millis(submit.retry.for_ms));
+            if submit.sent.elapsed() >= until {
+                self.live.submitting.remove(&key);
+                continue;
+            }
+            if submit.pressed.elapsed() < every {
+                continue;
+            }
+            let choosing = self.plugin_of(key).map(|p| p.screen().choosing.clone()).unwrap_or_default();
+            let Some(session) = self.sessions.get_mut(&key) else {
+                self.live.submitting.remove(&key);
+                continue;
+            };
+            match session.state() {
+                AgentState::Idle => {}
+                // Saying it works means it took the message; a screen still redrawing after the paste does not.
+                AgentState::Running if session.reported() == Some(Reported::Working) => {
+                    self.live.submitting.remove(&key);
+                    continue;
+                }
+                // Still redrawing, or a dialog where Enter is not ours to press.
+                _ => continue,
+            }
+            let tail = session.tail(SUBMIT_TAIL_LINES);
+            if is_choosing(&tail, &choosing) || session.shows_dialog() {
+                continue;
+            }
+            if !submit.still_typed(&session.with_screen(input_line)) {
+                self.live.submitting.remove(&key);
+                continue;
+            }
+            let _ = session.write(b"\r");
+            if let Some(submit) = self.live.submitting.get_mut(&key) {
+                submit.pressed = Instant::now();
             }
         }
     }
@@ -1164,6 +1250,52 @@ mod tests {
         let review = engine.state().task(task).unwrap().review.clone().unwrap();
         assert_eq!((review.ok, review.output.as_str()), (true, "[PASS] 3 args"), "review -- <提示词>");
         engine.close_task(task).unwrap();
+    }
+
+    /// An agent that drops the first Enter after a paste (OpenCode, pi, DeepSeek Harness do while starting up):
+    /// with `submit_retry` Duolo presses Enter again while the message still sits in the input box, once.
+    #[cfg(unix)]
+    #[test]
+    fn a_dropped_enter_is_pressed_again() {
+        let (dir, engine, project) = engine("cat");
+        drop(engine);
+        let plugin = dir.path().join("home/agents/toy");
+        std::fs::create_dir_all(&plugin).unwrap();
+        let agent = dir.path().join("toy.pl");
+        // Shows the input box; ignores the first Enter, sends on the next one.
+        let script = r#"$|=1; system("stty raw -echo"); print "\e[?2004h> "; my ($buf, $dropped) = ("", 0);
+            while (sysread(STDIN, my $c, 1)) {
+              if ($c eq "\r") { if (!$dropped++) { next } (my $t = $buf) =~ s/\e\[20[01]~//g;
+                print "\r\nSENT:$t\r\n> "; $buf = ""; next }
+              $buf .= $c; (my $t = $buf) =~ s/\e\[20[01]~//g; $t =~ s/\e\[?2?0?[01]?~?$//; print "\r\e[K> $t";
+            }"#;
+        std::fs::write(&agent, script).unwrap();
+        let manifest = format!(
+            "schema = 1\nid = \"toy\"\nname = \"Toy\"\ncommand = \"perl\"\n\
+             [start]\nargs = [{agent:?}]\nprompt = \"paste\"\n\
+             [screen]\napproval = []\nbusy = []\nchoosing = []\n\
+             [keys]\nsubmit_retry = {{ every_ms = 300, for_ms = 5000 }}\n",
+        );
+        std::fs::write(plugin.join("agent.toml"), manifest).unwrap();
+        let mut engine = Engine::open(Paths::at(dir.path().join("home"))).unwrap();
+        let toy = duolo_core::AgentKind("toy".into());
+        let opts = crate::TaskOptions { writer: Some(toy), ..Default::default() };
+        let task = engine.create_task_with(&project, "Export orders", &opts).unwrap();
+        let key = engine.writer_key(task).unwrap();
+        engine.start_agent(key).unwrap();
+        wait_screen(&mut engine, key, "SENT:Export orders");
+        engine.submit(key, "and Excel").unwrap();
+        wait_screen(&mut engine, key, "SENT:and Excel");
+        // Once it went through (and the screen is quiet again), the empty input box gets no more Enters.
+        wait_for(&mut engine, "the send to be settled", |_| true);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !engine.live.submitting.is_empty() {
+            assert!(Instant::now() < deadline, "still watching a sent message");
+            engine.poll_events();
+            thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(screen(&engine, key).matches("SENT:").count(), 2, "{}", screen(&engine, key));
+        engine.shutdown();
     }
 
     /// 启动前替用户信任任务的目录，关任务时删掉；用户的别的设置不动。

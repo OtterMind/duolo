@@ -1420,10 +1420,14 @@ impl Engine {
 
     /// 粘贴一段文字（Agent 开启括号粘贴时带上标记），`submit` 为真时再按一次回车。
     pub fn paste(&mut self, key: AgentKey, text: &str, submit: bool) -> Result<()> {
+        let retry = self.plugin_of(key).ok().and_then(|p| p.keys().submit_retry);
         let session = self.sessions.get_mut(&key).ok_or(UserError::AgentNotRunning)?;
         session.paste(text)?;
         if submit {
             session.write(b"\r")?;
+            if let Some(retry) = retry {
+                self.live.submitting.insert(key, crate::live::Submitting::new(text, retry));
+            }
         }
         Ok(())
     }

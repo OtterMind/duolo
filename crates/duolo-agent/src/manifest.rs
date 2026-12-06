@@ -283,12 +283,25 @@ pub struct Keys {
     pub interrupt: String,
     /// 在输入框里换行。
     pub newline: String,
+    /// Presses Enter again while the message still sits in the input box: some agents drop an Enter that
+    /// arrives before their input box is live, or before a paste they insert asynchronously has landed.
+    pub submit_retry: Option<SubmitRetry>,
 }
 
 impl Default for Keys {
     fn default() -> Self {
-        Self { interrupt: "\x1b".into(), newline: "\x1b\r".into() }
+        Self { interrupt: "\x1b".into(), newline: "\x1b\r".into(), submit_retry: None }
     }
+}
+
+/// How long and how often to press Enter again after sending a message (see [`Keys::submit_retry`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SubmitRetry {
+    /// Milliseconds between presses.
+    pub every_ms: u64,
+    /// Milliseconds after sending when it stops trying.
+    pub for_ms: u64,
 }
 
 /// 它自己写的会话记录在哪里、是什么格式。
@@ -439,7 +452,7 @@ impl Manifest {
         manifest.command = command;
         manifest.start.args = args;
         manifest.start.prompt = PromptVia::Paste;
-        manifest.keys = Keys { interrupt: "\u{3}".into(), newline: "\r".into() };
+        manifest.keys = Keys { interrupt: "\u{3}".into(), newline: "\r".into(), submit_retry: None };
         manifest
     }
 

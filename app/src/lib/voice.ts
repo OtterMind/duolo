@@ -110,7 +110,11 @@ export function useVoice(opts: Options): Voice {
     const session = generation.current;
     const { ready, target, onError, onNoTarget } = optsRef.current;
     if (!active.current || phaseRef.current.kind !== "idle") return;
-    if (!ready) return onError({ code: "voiceNotConfigured" });
+    if (!ready) {
+      // The message names the config file to edit, which only the backend knows.
+      const config = await api.appInfo().then((info) => info.configFile, () => "config.toml");
+      return onError({ code: "voiceNotConfigured", params: { config } });
+    }
     const to = target();
     if (!to) return onNoTarget();
     targetRef.current = to;

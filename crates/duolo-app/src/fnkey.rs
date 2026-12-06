@@ -78,11 +78,12 @@ pub fn request_permission() {
     platform::trusted(true);
 }
 
-/// 启动监听线程（只启动一次）。
+/// 启动监听线程（只启动一次）。Called on the main thread, from the app's setup.
 pub fn start(app: AppHandle) {
     if STARTED.swap(true, Ordering::SeqCst) {
         return;
     }
+    platform::install(&app);
     thread::spawn(move || loop {
         // 正常情况下 run 不会返回；返回说明还没有权限，过一会儿再试。
         if generation().is_ok() {
@@ -151,6 +152,8 @@ mod platform {
         let options = CFDictionary::from_CFType_pairs(&[(key.as_CFType(), value.as_CFType())]);
         unsafe { AXIsProcessTrustedWithOptions(options.as_concrete_TypeRef()) }
     }
+
+    pub fn install(_app: &AppHandle) {}
 
     const KEYCODE: CGEventField = EventField::KEYBOARD_EVENT_KEYCODE;
     /// 已经说过在等授权了。
@@ -224,35 +227,52 @@ mod platform {
 #[cfg(not(target_os = "macos"))]
 mod platform {
     use super::*;
-    use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
+    use tauri::Manager;
+    use tauri_plugin_global_shortcut::{Code, GlobalShortcut, Modifiers, Shortcut, ShortcutState};
 
     /// 不需要额外的系统权限。
     pub fn trusted(_prompt: bool) -> bool {
         true
     }
 
-    pub fn run(app: &AppHandle) {
-        let shortcut = Shortcut::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::Space);
-        static INITIALIZED: AtomicBool = AtomicBool::new(false);
-        if !INITIALIZED.load(Ordering::SeqCst) {
-            let plugin = tauri_plugin_global_shortcut::Builder::new()
-                .with_handler(move |app, pressed, event| {
-                    if *pressed == shortcut {
-                        emit(app, if event.state() == ShortcutState::Pressed { "down" } else { "up" });
-                    }
-                })
-                .build();
-            if app.plugin(plugin).is_err() {
-                return;
-            }
-            INITIALIZED.store(true, Ordering::SeqCst);
+    fn shortcut() -> Shortcut {
+        Shortcut::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::Space)
+    }
+
+    /// The plugin has to be added on the main thread: on Windows its hidden window receives the hotkey and must
+    /// belong to the thread that registers it (registering otherwise fails with "window of another thread").
+    pub fn install(app: &AppHandle) {
+        let plugin = tauri_plugin_global_shortcut::Builder::new()
+            .with_handler(move |app, pressed, event| {
+                if *pressed == shortcut() {
+                    emit(app, if event.state() == ShortcutState::Pressed { "down" } else { "up" });
+                }
+            })
+            .build();
+        if let Err(err) = app.plugin(plugin) {
+            eprintln!("push to talk: cannot set up the shortcut: {err}");
         }
-        if app.global_shortcut().register(shortcut).is_ok() {
+    }
+
+    pub fn run(app: &AppHandle) {
+        let Some(shortcuts) = app.try_state::<GlobalShortcut<tauri::Wry>>() else {
+            return;
+        };
+        let shortcut = shortcut();
+        let registered = shortcuts.register(shortcut);
+        // Say why once (another program may hold the keys), not every few seconds.
+        static SAID: AtomicBool = AtomicBool::new(false);
+        if let Err(err) = &registered {
+            if !SAID.swap(true, Ordering::SeqCst) {
+                eprintln!("push to talk: cannot register Ctrl+Shift+Space: {err}");
+            }
+        }
+        if registered.is_ok() {
             ACTIVE.store(true, Ordering::SeqCst);
             while generation().is_ok() {
                 thread::sleep(Duration::from_millis(200));
             }
-            let _ = app.global_shortcut().unregister(shortcut);
+            let _ = shortcuts.unregister(shortcut);
             ACTIVE.store(false, Ordering::SeqCst);
         }
     }

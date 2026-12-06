@@ -411,6 +411,11 @@ export function App() {
     void api.pendingUpdate().then((u) => u && setAppUpdate(u), () => {});
     return () => void unlisten.then((f) => f());
   }, []);
+  /** Agents a restart would stop now, this computer's and the hosts'. */
+  const liveAgents = () =>
+    allTasks(snapRef.current)
+      .flatMap((task) => task.agents)
+      .filter((a) => isLive(a.status)).length;
   /** 更新并重启：和退出一样，有 Agent 在运行时先确认。 */
   const installUpdate = useCallback(() => {
     const run = async () => {
@@ -424,13 +429,12 @@ export function App() {
       }
       setUpdating(false);
     };
-    const live = allTasks(snapRef.current)
-      .flatMap((task) => task.agents)
-      .filter((a) => isLive(a.status)).length;
-    if (live === 0) return void run();
+    if (liveAgents() === 0) return void run();
+    const body = () => t("update.confirmBody", { count: liveAgents() });
     setConfirm({
       title: t("update.confirmTitle"),
-      body: t("update.confirmBody", { count: live }),
+      body: body(),
+      liveBody: body,
       action: t("update.install"),
       run,
     });
@@ -444,12 +448,15 @@ export function App() {
     const update = appUpdateRef.current;
     if (!update?.ready || Date.now() - offeredAt.current < UPDATE_OFFER_EVERY_MS) return;
     offeredAt.current = Date.now();
-    const live = allTasks(snapRef.current)
-      .flatMap((task) => task.agents)
-      .filter((a) => isLive(a.status)).length;
+    // Counted as the dialog draws: a host's tasks may arrive just after the window opens.
+    const body = () => {
+      const live = liveAgents();
+      return live > 0 ? t("update.readyBodyWorking", { count: live }) : t("update.readyBody");
+    };
     setConfirm({
       title: t("update.readyTitle", { version: update.version }),
-      body: live > 0 ? t("update.readyBodyWorking", { count: live }) : t("update.readyBody"),
+      body: body(),
+      liveBody: body,
       action: t("update.restartNow"),
       cancel: t("update.later"),
       run: async () => {

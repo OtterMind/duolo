@@ -6,6 +6,8 @@ import { useModalFocus } from "../lib/modal";
 export interface ConfirmSpec {
   title: string;
   body: string;
+  /** The body worked out again each time the dialog draws, for text about what is running now. */
+  liveBody?: () => string;
   action: string;
   /** The other button; "Cancel" when not given. */
   cancel?: string;
@@ -45,7 +47,7 @@ export function Confirm({ spec, onDone, onError }: { spec: ConfirmSpec; onDone()
     <div className="scrim" onMouseDown={onDone}>
       <div className="dialog" role="dialog" onMouseDown={(e) => e.stopPropagation()}>
         <h2>{spec.title}</h2>
-        <p>{spec.body}</p>
+        <p>{spec.liveBody?.() ?? spec.body}</p>
         <div className="dialog-actions">
           <button className="btn" onClick={onDone}>
             {spec.cancel ?? t("common.cancel")}

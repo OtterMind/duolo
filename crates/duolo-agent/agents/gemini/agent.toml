@@ -1,0 +1,48 @@
+# Google's Gemini CLI (`gemini`). Fields are described in docs/agents.md; how it keeps working across upgrades in
+# docs/agent-compat.md. Checked against 0.72.0 (`gemini --help`, real launches with a picked session id, a resumed
+# session and an ACP turn).
+#
+# No background review or quick jobs yet: running it in the background on the user's behalf spends their quota,
+# and with a Google sign-in the terms for that have not been checked.
+schema = 1
+id = "gemini"
+name = "Gemini CLI"
+command = "gemini"
+icon_color = "#8e75b2"
+
+[install]
+default = "npm install -g @google/gemini-cli"
+npm = "@google/gemini-cli"
+
+[start]
+# "Do you trust the files in this folder?": trusted for this run only, nothing is written to trustedFolders.json.
+always_args = ["--skip-trust"]
+prompt = "flag"
+prompt_flag = "--prompt-interactive="
+# No resume_args: "latest" is the newest session of the project, and sessions are kept per project, not per
+# worktree folder. Duolo picks the session id up front, so a task always resumes its own.
+session_id_args = ["--session-id", "{session}"]
+resume_session_args = ["--resume", "{session}"]
+# Read-only plan mode.
+review_args = ["--approval-mode", "plan"]
+
+[permissions]
+ask = ["--approval-mode", "default"]
+edits = ["--approval-mode", "auto_edit"]
+full = ["--approval-mode", "yolo"]
+flags = ["--yolo", "-y"]
+
+[screen]
+# It does not report its status (OSC 7501), so the screen decides. Approvals are numbered and Enter picks the
+# highlighted one: Duolo must see them and not send.
+approval = ["allow execution of", "apply this change?", "allow once", "do you trust the files in this folder"]
+busy = ["esc to cancel"]
+choosing = ["allow once", "do you trust the files in this folder", "how would you like to authenticate"]
+
+[keys]
+interrupt = "\u001B"
+
+# Chat mode: `gemini --acp`, the same sessions as the terminal.
+[chat]
+protocol = "acp"
+args = ["--acp"]

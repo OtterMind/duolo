@@ -34,7 +34,8 @@ builtin!(
     "goose",
     "copilot",
     "kimi",
-    "codebuddy"
+    "codebuddy",
+    "gemini"
 );
 
 /// 复制很便宜，可以带到别的线程用。

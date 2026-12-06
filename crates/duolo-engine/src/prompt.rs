@@ -14,7 +14,7 @@
 //! 选项用数字键选，所以回答时把选项的编号发给 Agent 就行。
 //!
 //! Hermes draws its approvals in a double-line box (`║ ▸ 1. Allow once ║`); Kimi Code marks the highlighted
-//! option with `▶`.
+//! option with `▶`, Gemini CLI with a dot (`● 1. Allow once`).
 //!
 //! 也认单选框写法（Grok）：`1 (○) Always allow`、`3 (●) Yes, proceed`，编号可以不连续，按画面上的编号按键；
 //! 没有编号的选项选不了，不算。
@@ -63,7 +63,9 @@ pub fn parse_prompt(screen: &str) -> Option<Prompt> {
     picked.reverse();
     let first = picked[0];
     let options: Vec<Choice> = picked.iter().filter_map(|&i| option_of(&lines[i])).collect();
-    if options.len() < 2 || options[0].n != 1 {
+    // A list waiting for a choice has a cursor on one of its options (or is drawn as radio buttons); a plain numbered
+    // list, such as Gemini CLI's startup tips, is not a prompt.
+    if options.len() < 2 || options[0].n != 1 || !options.iter().any(|o| o.marked || o.radio) {
         return None;
     }
     // 按键说明（`←/→ widen scope`、`↑/↓ Navigate`）不是问题。
@@ -85,6 +87,8 @@ struct Choice {
     text: String,
     /// 单选框写法（`1 (○) …`）。
     radio: bool,
+    /// The cursor is on it (`❯ 1. Yes`).
+    marked: bool,
 }
 
 fn is_key_hint(line: &str) -> bool {
@@ -106,10 +110,11 @@ fn clean(line: &str) -> String {
     line.trim_matches(|c: char| c.is_whitespace() || "│┃╭╮╰╯─━┌┐└┘|╌┄┈║╔╗╚╝═".contains(c)).to_string()
 }
 
-/// `❯ 1. Yes` / `2. No` / `3 (●) Yes, proceed` / `▸ 1. Allow once` (Hermes) / `▶ 1. Approve once` (Kimi)
-/// → 编号和文字。
+/// `❯ 1. Yes` / `2. No` / `3 (●) Yes, proceed` / `▸ 1. Allow once` (Hermes) / `▶ 1. Approve once` (Kimi) /
+/// `● 1. Allow once` (Gemini CLI) → 编号和文字。
 fn option_of(line: &str) -> Option<Choice> {
-    let line = line.trim_start_matches(['❯', '>', '›', '▸', '▶', ' ']);
+    let marked = line.starts_with(['❯', '>', '›', '▸', '▶', '●']);
+    let line = line.trim_start_matches(['❯', '>', '›', '▸', '▶', '●', ' ']);
     let digits = line.find(|c: char| !c.is_ascii_digit())?;
     let n: usize = line[..digits].parse().ok()?;
     let rest = &line[digits..];
@@ -122,7 +127,7 @@ fn option_of(line: &str) -> Option<Choice> {
         }
     };
     let text = text.trim();
-    (n > 0 && n < 10 && !text.is_empty()).then(|| Choice { n, text: text.to_string(), radio })
+    (n > 0 && n < 10 && !text.is_empty()).then(|| Choice { n, text: text.to_string(), radio, marked })
 }
 
 #[cfg(test)]
@@ -252,6 +257,10 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
     fn plain_list_is_not_a_prompt() {
         assert!(parse_prompt("Steps:\n1. Read the code\n").is_none());
         assert!(parse_prompt("2. second\n3. third\n").is_none(), "编号要从 1 开始");
+        assert!(
+            parse_prompt("Tips for getting started:\n1. Create GEMINI.md files\n2. /help\n").is_none(),
+            "no cursor"
+        );
         assert!(parse_prompt("nothing here").is_none());
     }
 }

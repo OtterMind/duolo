@@ -288,6 +288,32 @@ fn codebuddy_turn_with_permissions() {
     assert!(matches!(&updates[0], Update::History(history) if !history.is_empty()), "{updates:?}");
 }
 
+/// Gemini CLI 0.72.0 (its model calls served by DeepSeek through a local gateway): asks before writing the file and
+/// before running `ls`, then the session is loaded again with its history.
+#[test]
+fn gemini_turn_with_permissions() {
+    let id = "cc18f330-d1a1-4969-a18e-94c6a33efe17";
+    let mut c = chat("gemini-0.72.0.txt", Spec { prompt: Some("Create a file".into()), ..Spec::default() });
+    let mut asked = Vec::new();
+    let updates = until(&mut c, "the reply", |c, u| {
+        if let Some(ask) = c.ask() {
+            asked.push(ask.options.clone());
+            c.answer(ask.id, 0);
+        }
+        c.status() == Status::Idle && u.iter().any(|u| matches!(u, Update::Entry(Entry::Agent(_))))
+    });
+    assert_eq!(asked.len(), 2, "{asked:?}");
+    assert_eq!(asked[0], ["Allow for this session", "Allow", "Reject"]);
+    assert_eq!(updates[0], Update::Session(id.into()));
+    assert!(updates.iter().any(|u| matches!(u, Update::Entry(Entry::Tool { .. }))), "{updates:#?}");
+    c.stop();
+
+    let mut c =
+        chat("gemini-0.72.0.txt", Spec { session: Some(id.into()), prompt: Some("unused".into()), ..Spec::default() });
+    let updates = until(&mut c, "the history", |c, u| c.status() == Status::Idle && u.len() >= 2);
+    assert!(matches!(&updates[0], Update::History(history) if !history.is_empty()), "{updates:?}");
+}
+
 /// Qwen Code 0.29.5 in its default auto mode: a turn with tools and no question, then the session loaded again.
 #[test]
 fn qwen_turn_and_loaded_session() {
@@ -546,4 +572,10 @@ fn real_full_access(agent: &str) {
     assert!(std::fs::read_to_string(dir.join("hello.txt")).unwrap().contains("hi"), "{updates:#?}");
     c.stop();
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+#[ignore = "needs gemini signed in or with an API key"]
+fn real_gemini() {
+    real_agent("gemini");
 }

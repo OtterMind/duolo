@@ -1,0 +1,60 @@
+# GitHub Copilot CLI (`copilot`). Fields are described in docs/agents.md; how it keeps working across upgrades in
+# docs/agent-compat.md. Checked against 1.0.121 (`copilot --help`, real launches, a resumed session and an ACP turn).
+#
+# No background review or quick jobs yet: every run spends the account's premium requests, and running it in the
+# background on the user's behalf needs its own setting first.
+schema = 1
+id = "copilot"
+name = "GitHub Copilot"
+command = "copilot"
+icon_color = "#8957e5"
+minimum_version = "1.0.88"
+
+[install]
+default = "npm install -g @github/copilot"
+npm = "@github/copilot"
+
+# Signs in with a GitHub account (device code in the browser); an existing `gh` login is used too.
+[account]
+login_args = ["login"]
+
+[start]
+# Do not swap itself for a newer download in the middle of a conversation; too old is handled by the upgrade button.
+always_args = ["--no-auto-update"]
+prompt = "flag"
+prompt_flag = "--interactive="
+# No resume_args: --continue takes the newest session of the account, which may belong to another task.
+# Duolo picks the session id up front, so a task always resumes its own.
+session_id_args = ["--session-id", "{session}"]
+resume_session_args = ["--resume", "{session}"]
+# Plan mode: reads and writes a plan, no edits.
+review_args = ["--plan"]
+
+[permissions]
+# Only "never ask"; the rest follows its own permission settings (/permissions).
+full = ["--allow-all"]
+flags = ["--yolo", "--allow-all", "--allow-all-tools", "--allow-all-paths", "--allow-all-urls", "--autopilot"]
+
+# "Do you trust the files in this folder?": kept as `trustedFolders` in config.json, which starts with `//` comments
+# that are written back unchanged. One entry per task folder, removed when the task is closed.
+[trust]
+format = "copilot"
+file = ".copilot/config.json"
+env = "COPILOT_HOME"
+env_file = "config.json"
+scope = "worktree"
+
+[screen]
+# It reports its status (OSC 7501, checked on 1.0.121); the screen is only the fallback.
+# Approvals are numbered and Enter picks the highlighted one: Duolo must see them and not send.
+approval = ["do you want to run this command", "do you want to", "do you trust the files in this folder"]
+busy = ["ctrl+c interrupt"]
+choosing = ["enter to select"]
+
+[keys]
+interrupt = "\u001B"
+
+# Chat mode: `copilot --acp`, the same sessions as the terminal.
+[chat]
+protocol = "acp"
+args = ["--acp"]

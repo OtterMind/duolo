@@ -216,6 +216,29 @@ fn hermes_turn_with_permission() {
     assert!(matches!(&history[0], Entry::User(text) if text.starts_with("Create a file hello.txt")), "{history:?}");
 }
 
+/// GitHub Copilot 1.0.121: asks before running a shell command, then the session is loaded again with its history.
+#[test]
+fn copilot_turn_with_permission() {
+    let id = "1623604c-ec93-4eec-8b66-f0e10633bc08";
+    let mut c = chat("copilot-1.0.121.txt", Spec { prompt: Some("Create a file".into()), ..Spec::default() });
+    let mut updates = until(&mut c, "the question", |c, _| c.status() == Status::Asking);
+    let ask = c.ask().unwrap();
+    assert_eq!(ask.options, ["Allow once", "Always allow", "Deny"]);
+    assert!(c.answer(ask.id, 0));
+    updates.extend(until(&mut c, "the reply", |c, u| {
+        c.status() == Status::Idle && u.iter().any(|u| matches!(u, Update::Entry(Entry::Agent(_))))
+    }));
+    assert_eq!(updates[0], Update::Session(id.into()));
+    c.stop();
+
+    let mut c = chat(
+        "copilot-1.0.121.txt",
+        Spec { session: Some(id.into()), prompt: Some("unused".into()), ..Spec::default() },
+    );
+    let updates = until(&mut c, "the history", |c, u| c.status() == Status::Idle && u.len() >= 2);
+    assert!(matches!(&updates[0], Update::History(history) if !history.is_empty()), "{updates:?}");
+}
+
 /// Qwen Code 0.29.5 in its default auto mode: a turn with tools and no question, then the session loaded again.
 #[test]
 fn qwen_turn_and_loaded_session() {
@@ -427,6 +450,12 @@ fn real_kilo() {
 #[ignore = "needs goose with a model configured"]
 fn real_goose() {
     real_agent("goose");
+}
+
+#[test]
+#[ignore = "needs copilot signed in"]
+fn real_copilot() {
+    real_agent("copilot");
 }
 
 /// 都不问：真的 Agent 建文件、运行命令，一次也不问。

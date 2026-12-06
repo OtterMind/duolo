@@ -20,7 +20,20 @@ macro_rules! builtin {
         )),*];
     };
 }
-builtin!("claude", "codex", "opencode", "pi", "grok", "antigravity", "dsh", "hermes", "qwen", "kilo", "goose");
+builtin!(
+    "claude",
+    "codex",
+    "opencode",
+    "pi",
+    "grok",
+    "antigravity",
+    "dsh",
+    "hermes",
+    "qwen",
+    "kilo",
+    "goose",
+    "copilot"
+);
 
 /// 复制很便宜，可以带到别的线程用。
 #[derive(Debug, Clone, Default)]

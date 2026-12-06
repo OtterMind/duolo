@@ -24,7 +24,8 @@ pub(crate) fn store(name: &str) -> Option<&'static dyn Store> {
     match name {
         "claude" => Some(&ClaudeJson),
         "codex" => Some(&CodexToml),
-        "antigravity" => Some(&AntigravityJson),
+        "antigravity" => Some(&ANTIGRAVITY),
+        "copilot" => Some(&COPILOT),
         _ => None,
     }
 }
@@ -78,19 +79,25 @@ impl Store for ClaudeJson {
     }
 }
 
-/// Antigravity：JSON 文件里的 `trustedWorkspaces` 数组，按确切路径记（上一级的不算数，参考 Orca 的做法）。
+/// A JSON array of trusted folders, by exact path (a parent folder does not count, as in Orca).
+/// Comment lines at the top (Copilot marks its config.json as managed that way) are kept as they are.
 #[derive(Debug)]
-struct AntigravityJson;
+struct TrustedList {
+    key: &'static str,
+}
 
-const TRUSTED_WORKSPACES: &str = "trustedWorkspaces";
+/// Antigravity: `trustedWorkspaces` in its settings.json.
+const ANTIGRAVITY: TrustedList = TrustedList { key: "trustedWorkspaces" };
+/// GitHub Copilot CLI: `trustedFolders` in its config.json.
+const COPILOT: TrustedList = TrustedList { key: "trustedFolders" };
 
-impl Store for AntigravityJson {
+impl Store for TrustedList {
     fn grant(&self, file: &Path, dir: &Path) -> Result<()> {
         let Some((text, mut config)) = read_json(file)? else { return Ok(()) };
         let key = dir.display().to_string();
         let Some(list) = config
             .as_object_mut()
-            .map(|c| c.entry(TRUSTED_WORKSPACES).or_insert_with(|| Value::Array(Vec::new())))
+            .map(|c| c.entry(self.key).or_insert_with(|| Value::Array(Vec::new())))
             .and_then(Value::as_array_mut)
         else {
             return Ok(());
@@ -99,26 +106,47 @@ impl Store for AntigravityJson {
             return Ok(());
         }
         list.push(Value::String(key));
-        replace(file, &text, &serde_json::to_string_pretty(&config)?)
+        replace(file, &text, &with_header(&text, &config)?)
     }
 
     fn revoke(&self, file: &Path, dir: &Path) -> Result<()> {
         let Some((text, mut config)) = read_json(file)? else { return Ok(()) };
         let key = dir.display().to_string();
-        let Some(list) = config.get_mut(TRUSTED_WORKSPACES).and_then(Value::as_array_mut) else { return Ok(()) };
+        let Some(list) = config.get_mut(self.key).and_then(Value::as_array_mut) else { return Ok(()) };
         let before = list.len();
         list.retain(|e| e.as_str() != Some(key.as_str()));
         if list.len() != before {
-            replace(file, &text, &serde_json::to_string_pretty(&config)?)?;
+            replace(file, &text, &with_header(&text, &config)?)?;
         }
         Ok(())
     }
 }
 
+/// The `//` comment lines at the top of a JSON file, and the JSON after them.
+fn split_header(text: &str) -> (&str, &str) {
+    let mut at = 0;
+    for line in text.split_inclusive('\n') {
+        let trimmed = line.trim();
+        if !trimmed.starts_with("//") && !trimmed.is_empty() {
+            break;
+        }
+        at += line.len();
+    }
+    text.split_at(at)
+}
+
+/// `config` written back under the comment lines `text` started with.
+fn with_header(text: &str, config: &Value) -> Result<String> {
+    Ok(format!("{}{}", split_header(text).0, serde_json::to_string_pretty(config)?))
+}
+
 /// 文件不在时为 None；读不懂时也是 None（不动用户的文件）。连同读到的原文一起返回，写回前用来核对。
 fn read_json(file: &Path) -> Result<Option<(String, Value)>> {
     match fs::read_to_string(file) {
-        Ok(text) => Ok(serde_json::from_str::<Value>(&text).ok().filter(Value::is_object).map(|v| (text, v))),
+        Ok(text) => {
+            let json = serde_json::from_str::<Value>(split_header(&text).1).ok().filter(Value::is_object);
+            Ok(json.map(|v| (text, v)))
+        }
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(err) => Err(err).with_context(|| format!("cannot read {}", file.display())),
     }
@@ -277,17 +305,40 @@ mod tests {
         let file = dir.path().join("settings.json");
         fs::write(&file, r#"{"trustedWorkspaces": ["/home/me/app"], "theme": "dark"}"#).unwrap();
         let wt = Path::new("/w/shop/1-x");
-        AntigravityJson.grant(&file, wt).unwrap();
-        AntigravityJson.grant(&file, wt).unwrap();
+        ANTIGRAVITY.grant(&file, wt).unwrap();
+        ANTIGRAVITY.grant(&file, wt).unwrap();
         let config: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
         assert_eq!(config["trustedWorkspaces"], serde_json::json!(["/home/me/app", "/w/shop/1-x"]));
         assert_eq!(config["theme"], "dark", "别的不动");
-        AntigravityJson.revoke(&file, wt).unwrap();
+        ANTIGRAVITY.revoke(&file, wt).unwrap();
         let config: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
         assert_eq!(config["trustedWorkspaces"], serde_json::json!(["/home/me/app"]), "用户自己的留着");
         // 没装过、文件不在：什么也不做。
-        AntigravityJson.grant(&dir.path().join("none.json"), wt).unwrap();
+        ANTIGRAVITY.grant(&dir.path().join("none.json"), wt).unwrap();
         assert!(!dir.path().join("none.json").exists());
+    }
+
+    /// Copilot's config.json starts with comment lines saying it is managed; they stay where they are.
+    #[test]
+    fn copilot_trust_keeps_the_comment_header() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("config.json");
+        let header = "// User settings belong in settings.json.\n// This file is managed automatically.\n";
+        fs::write(&file, format!("{header}{{\n  \"firstLaunchAt\": \"2026-08-17T02:46:42.962Z\"\n}}\n")).unwrap();
+        let wt = Path::new("/w/shop/1-x");
+        COPILOT.grant(&file, wt).unwrap();
+        let text = fs::read_to_string(&file).unwrap();
+        assert!(text.starts_with(header), "{text}");
+        let config: Value = serde_json::from_str(split_header(&text).1).unwrap();
+        assert_eq!(config["trustedFolders"], serde_json::json!(["/w/shop/1-x"]));
+        assert_eq!(config["firstLaunchAt"], "2026-08-17T02:46:42.962Z");
+        COPILOT.revoke(&file, wt).unwrap();
+        let text = fs::read_to_string(&file).unwrap();
+        assert!(text.starts_with(header));
+        assert_eq!(
+            serde_json::from_str::<Value>(split_header(&text).1).unwrap()["trustedFolders"],
+            serde_json::json!([])
+        );
     }
 
     #[cfg(unix)]

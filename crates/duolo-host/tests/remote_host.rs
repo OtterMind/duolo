@@ -393,6 +393,80 @@ fn typing_stays_quick(target: &Target) {
     target.nothing_left(&log, Duration::from_secs(15));
 }
 
+/// An agent on the host gets what the user's login profile sets (PATH, `SSH_AUTH_SOCK`, other variables), though the
+/// host itself was started without a profile (`wsl.exe --exec`); and what Duolo hands it is the host's own: `duolo`
+/// is the Linux program installed there, never one on the Windows side (T3 #35168, #5740, #11872: no PATH or ssh
+/// agent; Orca #26290, #48483: WSL agents ran Windows hooks).
+fn agents_get_the_login_environment(target: &Target) {
+    let log = Log::new(&format!("an agent's environment in {}", target.name));
+    target.install(&log);
+    let home = target.run("printf %s \"$HOME\"");
+    let folder = format!("{home}/duolo-env-e2e");
+    let report = format!("{home}/duolo-env-e2e.txt");
+    // What a user's profile sets, marked so it can be taken out again.
+    let profile = "export DUOLO_E2E_PROFILE=from-profile # duolo-e2e\n\
+                   export SSH_AUTH_SOCK=/tmp/duolo-e2e-agent.sock # duolo-e2e\n\
+                   export PATH=\"$HOME/duolo-e2e-bin:$PATH\" # duolo-e2e\n";
+    target.run(&format!("mkdir -p '{folder}/wt1' \"$HOME/duolo-e2e-bin\" && printf '{profile}' >> \"$HOME/.profile\""));
+    // A stand-in agent that writes down its environment and where `duolo` is.
+    let script = format!("env > '{report}'; echo \"duolo=$(command -v duolo)\" >> '{report}'; sleep 60");
+    let config =
+        format!("writer = \"plain\"\n[agents.plain]\ncommand = \"sh\"\nargs = [\"-c\", {script:?}, \"agent\"]\n");
+    let state = json!({
+        "projects": [{ "id": "env", "name": "env", "root": folder }],
+        "tasks": [{
+            "id": 1, "project": "env", "title": "Environment", "prompt": "", "branch": "duolo/1-e", "base": "main",
+            "worktree": format!("{folder}/wt1"), "created_at": 1,
+            "agents": [{ "id": 1, "kind": "plain", "role": "writer" }], "reviewer": "shell"
+        }],
+        "next_task_id": 2
+    });
+    let write = |path: &str, text: &str| {
+        let out =
+            target.shell.run(&format!("mkdir -p \"$HOME/.duolo\" && cat > \"$HOME/.duolo/{path}\""), text.as_bytes());
+        assert!(out.unwrap().status.success(), "writing {path}");
+    };
+    write("config.toml", &config);
+    write("settings.json", r#"{"permission": "own"}"#);
+    write("state.json", &state.to_string());
+    let undo = || {
+        target.run(&format!(
+            "sed -i '/# duolo-e2e$/d' \"$HOME/.profile\"; rm -rf '{folder}' '{report}' \"$HOME/duolo-e2e-bin\" \"$HOME/.duolo/config.toml\" \"$HOME/.duolo/settings.json\""
+        ));
+    };
+    let desktop = Desktop::new();
+    let _show = ShowLog(desktop.hosts.log_path(ID));
+    desktop.connect(target);
+    desktop.connected(&log);
+    desktop.call("start_agent", json!({ "task": 1, "agent": 1 }));
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let env = loop {
+        let text = target.run(&format!("cat '{report}' 2>/dev/null"));
+        if text.contains("duolo=") {
+            break text;
+        }
+        if Instant::now() > deadline {
+            undo();
+            panic!("the agent didn't start");
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    };
+    desktop.disconnect(&log);
+    undo();
+    let var = |name: &str| env.lines().find_map(|l| l.strip_prefix(&format!("{name}="))).unwrap_or("").to_string();
+    log.step(format_args!("agent's PATH: {}", var("PATH")));
+    log.step(format_args!("agent's duolo: {}", var("duolo")));
+    assert_eq!(var("DUOLO_E2E_PROFILE"), "from-profile", "the profile's variables");
+    assert_eq!(var("SSH_AUTH_SOCK"), "/tmp/duolo-e2e-agent.sock", "the ssh agent");
+    assert!(var("PATH").split(':').any(|d| d == format!("{home}/duolo-e2e-bin")), "the profile's PATH");
+    assert_eq!(var("DUOLO_TASK_ID"), "1");
+    assert!(var("duolo").starts_with(&format!("{home}/.duolo/bin/")), "duolo is the host's own: {}", var("duolo"));
+    for line in env.lines().filter(|l| l.starts_with("DUOLO_")) {
+        assert!(!line.contains(".exe") && !line.contains('\\') && !line.contains("/mnt/"), "a Windows path: {line}");
+    }
+    target.nothing_left(&log, Duration::from_secs(15));
+}
+
 /// A terminal in a task on the host, over the connection as the UI uses it: opened, resized, watched and typed
 /// into; it runs in the task's folder, and a lot of output arrives whole. WSL 1's terminals are their own
 /// implementation, which is why Orca's only WSL end-to-end test is a terminal.
@@ -458,6 +532,12 @@ fn container_terminal_works() {
 #[ignore = "needs a container; run by scripts/ci/remote-host-containers.sh"]
 fn container_typing_stays_quick() {
     typing_stays_quick(&container());
+}
+
+#[test]
+#[ignore = "needs a container; run by scripts/ci/remote-host-containers.sh"]
+fn container_agents_get_the_login_environment() {
+    agents_get_the_login_environment(&container());
 }
 
 #[test]
@@ -557,6 +637,12 @@ mod in_wsl {
     #[ignore = "needs WSL; run by scripts/ci/remote-host-wsl.ps1"]
     fn wsl_typing_stays_quick() {
         typing_stays_quick(&distro());
+    }
+
+    #[test]
+    #[ignore = "needs WSL; run by scripts/ci/remote-host-wsl.ps1"]
+    fn wsl_agents_get_the_login_environment() {
+        agents_get_the_login_environment(&distro());
     }
 
     #[test]

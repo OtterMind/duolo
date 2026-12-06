@@ -290,6 +290,22 @@ WSL 里要不要 Node（都要），以及是不是一开始就这么做（Orca 
 - 性能基线：在 Mac 上测改动前后的冷启动到出窗口的时间、空闲 CPU、内存、250 毫秒快照循环的耗时、终端输出延迟，差距要在测量误差以内。脚本放在 `scripts/`，以后每次发版都跑。
 - `cargo test --workspace` 在 Mac 和 Linux 上照常通过；第 2 步加的 `serve` 测试在 Mac 和 Linux 上也能跑（见第八节），不需要 Windows。
 
+**验收结果**（2026-12-06）：
+- 快照对照：`duolo_host::view` 的 `local_snapshot_is_unchanged` 用固定的状态生成快照，参照文件
+  `crates/duolo-host/tests/golden/local-snapshot.json` 是在 `main` 上用搬迁之前的 `duolo-app` 代码、同一份状态生成的，
+  两边逐字节相同；以后改动本机快照，这个测试会提醒，确认后用 `DUOLO_UPDATE_GOLDEN=1` 更新。界面这一侧，
+  `hosts.test.ts` 守着"没有远程主机时快照原样使用、调用不改道"。
+- 性能：同一段测量代码分别在 `main` 和这个分支上跑（Apple Silicon，release，30 个项目 × 20 个任务）：
+
+  | | main | 这个分支 |
+  |---|---|---|
+  | 快照循环一次，中位数 | 1583 µs | 1598 µs（+0.9%） |
+  | 快照循环一次，p95 | 1821 µs | 1809 µs（−0.6%） |
+  | 序列化，中位数 | 317 µs | 313 µs |
+  | 快照大小 | 451,007 字节 | 451,007 字节 |
+
+  在测量误差以内。以后发版前跑 `scripts/perf-baseline.sh`（见 docs/release.md）；冷启动、空闲 CPU 和内存要桌面应用跑起来，放在发版的手动检查里。
+
 ---
 
 ## 七、实施计划

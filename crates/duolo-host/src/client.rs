@@ -191,6 +191,38 @@ mod tests {
         c.served.join().unwrap();
     }
 
+    /// The performance baseline of a remote host (`scripts/perf-baseline.sh`): calls over the protocol, small and
+    /// a snapshot, through in-process pipes so only the protocol's own cost is measured.
+    #[test]
+    #[ignore = "measures; run by scripts/perf-baseline.sh in release mode"]
+    fn perf_baseline_remote() {
+        let c = connect();
+        c.remote.hello().unwrap();
+        let time = |method: &str, rounds: usize| {
+            let mut us: Vec<f64> = (0..rounds)
+                .map(|_| {
+                    let started = std::time::Instant::now();
+                    c.remote.call(method, Value::Null).unwrap();
+                    started.elapsed().as_secs_f64() * 1e6
+                })
+                .collect();
+            us.sort_by(f64::total_cmp);
+            (us[us.len() / 2], us[us.len() * 95 / 100])
+        };
+        let (call_p50, call_p95) = time("projects_home", 2000);
+        let (snapshot_p50, _) = time("snapshot", 200);
+        crate::perf::report(
+            "remote host over the protocol",
+            &[
+                ("remote_call_p50_us", call_p50),
+                ("remote_call_p95_us", call_p95),
+                ("remote_snapshot_p50_us", snapshot_p50),
+            ],
+        );
+        c.remote.shutdown(Duration::from_secs(10)).unwrap();
+        c.served.join().unwrap();
+    }
+
     #[test]
     fn the_host_stops_when_its_input_ends() {
         let c = connect();

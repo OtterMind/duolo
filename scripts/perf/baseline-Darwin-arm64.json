@@ -1,0 +1,9 @@
+{
+  "remote_call_p50_us": 32.1,
+  "remote_call_p95_us": 62.4,
+  "remote_snapshot_p50_us": 34.8,
+  "snapshot_bytes": 451007.0,
+  "snapshot_json_p50_us": 313.8,
+  "snapshot_loop_p50_us": 1536.5,
+  "snapshot_loop_p95_us": 1716.3
+}

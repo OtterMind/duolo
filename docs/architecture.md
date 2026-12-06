@@ -185,7 +185,7 @@ xterm.js 画面 ◀─ Channel（原始字节）◀─ Session::attach ◀─┤
   系统通知（macOS 通知中心，第一次发时申请权限，点了切到任务；Windows 用 PowerShell 发 toast；Linux 用 `notify-send`）
   和 Dock / 任务栏图标上等你处理的任务数。什么时候发由 `duolo-engine/src/notify.rs` 判断（纯规则，有单元测试），
   `duolo-app/src/alerts.rs` 每次生成快照后调用；
-- `duolo-app/src/fnkey.rs`：按住说话。macOS 监听 Fn 键（CGEventTap），Windows / Linux 用全局快捷键 Ctrl+Shift+Space；
+- `duolo-app/src/voice_key.rs`：语音快捷键。三个系统都用全局快捷键（默认 ⌥Space / Alt+Space，不需要辅助功能权限），录音中 ↵、Esc 也临时注册成全局快捷键；
 - `duolo-app/src/main.rs`：原生菜单只在 macOS 上用；关窗口在 macOS 上是隐藏，在 Windows / Linux 上按"退出"处理（可以选在后台继续运行）；
   登录时启动、防止睡眠在 `platform.rs`（`set_launch_at_login`、`KeepAwake`）；
 - `duolo-core/src/process.rs`：按 PATH / PATHEXT 找可执行文件（Windows 上 npm 装的 `claude` 是 `claude.cmd`）、家目录；

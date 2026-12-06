@@ -164,11 +164,9 @@ pub fn open_wsl_terminal(wsl_exe: &Path, args: &[String]) -> io::Result<()> {
     duolo_core::process::command("cmd").args(["/C", "start", "\"\""]).arg(wsl_exe).args(args).spawn().map(drop)
 }
 
-/// 打开系统设置的对应页面（只有 macOS 有这些页面：麦克风、辅助功能、键盘等）。
+/// Opens a page of the system settings: microphone, speech recognition, sound or notifications.
 pub fn open_settings(pane: &str) -> io::Result<()> {
     let url = match pane {
-        "keyboard" => "x-apple.systempreferences:com.apple.Keyboard-Settings.extension",
-        "accessibility" => "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
         "microphone" => "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone",
         "speech" => "x-apple.systempreferences:com.apple.preference.security?Privacy_SpeechRecognition",
         "sound" => "x-apple.systempreferences:com.apple.Sound-Settings.extension",

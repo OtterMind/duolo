@@ -2561,10 +2561,6 @@ body.is-dragging-pane * {
   color: var(--text);
   font-variant-numeric: tabular-nums;
 }
-.voice-lock {
-  display: inline-flex;
-  color: var(--dim);
-}
 .waveform {
   display: inline-flex;
   align-items: center;

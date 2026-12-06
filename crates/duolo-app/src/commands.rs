@@ -1022,6 +1022,9 @@ pub struct VoiceSettings {
     /// 要认准的词。
     #[serde(default)]
     words: Vec<String>,
+    /// The voice shortcut's preset id (see `voice_key::Preset`).
+    #[serde(default)]
+    shortcut: Option<String>,
 }
 
 #[tauri::command]
@@ -1035,6 +1038,7 @@ pub fn get_voice_settings(state: State<'_, AppState>) -> Res<VoiceSettings> {
         enabled: Some(settings.voice_enabled()),
         organize: settings.voice_organize.unwrap_or(organize),
         words: settings.voice_words,
+        shortcut: Some(crate::voice_key::Preset::from_id(settings.voice_shortcut.as_deref()).id().into()),
     })
 }
 
@@ -1047,7 +1051,15 @@ pub fn set_voice_settings(app: AppHandle, state: State<'_, AppState>, voice: Voi
     if let Some(on) = voice.enabled {
         settings.voice_enabled = Some(on);
     }
+    let shortcut = voice.shortcut.map(|id| crate::voice_key::Preset::from_id(Some(&id)));
+    if let Some(preset) = shortcut {
+        settings.voice_shortcut = Some(preset.id().into());
+    }
     settings.save(&path)?;
+    if let Some(preset) = shortcut.filter(|p| *p != crate::voice_key::preset()) {
+        crate::voice_key::set_preset(preset);
+        crate::refresh_menu(&app);
+    }
     apply_voice_switch(&app, settings.voice_enabled());
     let _ = tauri::Emitter::emit(&app, "voice-switch", settings.voice_enabled());
     Ok(())
@@ -1057,24 +1069,16 @@ pub fn set_voice_settings(app: AppHandle, state: State<'_, AppState>, voice: Voi
 pub fn apply_voice_switch(app: &AppHandle, on: bool) {
     #[cfg(target_os = "macos")]
     crate::update_native_menu_item(app, "duolo-edit-menu", "duolo:voice", on);
-    if crate::fnkey::set_enabled(on) && !on {
+    if crate::voice_key::set_enabled(on) && !on {
         cancel_recording(&app.state::<AppState>());
     }
 }
 
-/// 按住 Fn 说话是否可用。
+/// Whether the voice shortcut works, or another program holds it.
 #[tauri::command]
-pub fn fn_key_status() -> Res<crate::fnkey::FnKeyStatus> {
-    crate::fnkey::generation()?;
-    Ok(crate::fnkey::status())
-}
-
-/// 弹出系统的辅助功能授权提示。
-#[tauri::command]
-pub fn request_fn_key_permission() -> Res<()> {
-    crate::fnkey::generation()?;
-    crate::fnkey::request_permission();
-    Ok(())
+pub fn voice_key_status() -> Res<crate::voice_key::VoiceKeyStatus> {
+    crate::voice_key::generation()?;
+    Ok(crate::voice_key::status())
 }
 
 /// 打开系统设置的对应页面（麦克风、辅助功能、键盘…）。
@@ -1086,13 +1090,13 @@ pub fn open_system_settings(pane: String) -> Res<()> {
 /// 开始录音：连上 Duolo 服务器，带上 `task` 的热词和最近的对话（新建任务时只有项目名）。
 #[tauri::command]
 pub async fn voice_start(app: AppHandle, task: Option<u64>, project: Option<String>) -> Res<()> {
-    let generation = crate::fnkey::generation()?;
+    let generation = crate::voice_key::generation()?;
     eprintln!("voice: start (task {task:?})");
     blocking(app, move |state| {
         let cancelled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         {
             let mut slot = state.voice_cancel.lock().unwrap_or_else(|p| p.into_inner());
-            crate::fnkey::check(generation)?;
+            crate::voice_key::check(generation)?;
             if let Some(old) = slot.replace(cancelled.clone()) {
                 old.store(true, Ordering::SeqCst);
             }
@@ -1135,11 +1139,11 @@ pub async fn voice_start(app: AppHandle, task: Option<u64>, project: Option<Stri
             (engine.paths().clone(), engine.config().server.clone(), hints)
         };
         let organize = voice_config(state).organize;
-        crate::fnkey::check(generation)?;
+        crate::voice_key::check(generation)?;
         let recorder = duolo_voice::start_cancellable(&paths, &server, hints, organize, cancelled.clone())
             .inspect_err(|e| eprintln!("voice: cannot start: {e:#}"))?;
         let mut slot = state.recorder.lock().unwrap_or_else(|p| p.into_inner());
-        if let Err(err) = crate::fnkey::check(generation) {
+        if let Err(err) = crate::voice_key::check(generation) {
             drop(slot);
             recorder.cancel();
             return Err(err.into());
@@ -1152,7 +1156,7 @@ pub async fn voice_start(app: AppHandle, task: Option<u64>, project: Option<Stri
         if let Some(old) = slot.replace(recorder) {
             old.cancel();
         }
-        crate::fnkey::set_recording(true);
+        crate::voice_key::set_recording(true);
         Ok(())
     })
     .await
@@ -1161,7 +1165,7 @@ pub async fn voice_start(app: AppHandle, task: Option<u64>, project: Option<Stri
 /// 录音中目前听到的内容和音量。
 #[tauri::command]
 pub fn voice_status(state: State<'_, AppState>) -> Res<VoiceStatus> {
-    crate::fnkey::generation()?;
+    crate::voice_key::generation()?;
     let recorder = state.recorder.lock().unwrap_or_else(|p| p.into_inner());
     Ok(match recorder.as_ref() {
         Some(r) => VoiceStatus { text: r.partial(), level: r.level() },
@@ -1185,7 +1189,7 @@ pub(crate) fn cancel_recording(state: &AppState) {
     if let Some(flag) = state.voice_cancel.lock().unwrap_or_else(|p| p.into_inner()).take() {
         flag.store(true, Ordering::SeqCst);
     }
-    crate::fnkey::set_recording(false);
+    crate::voice_key::set_recording(false);
     if let Some(recorder) = state.recorder.lock().unwrap_or_else(|p| p.into_inner()).take() {
         recorder.cancel();
     }
@@ -1194,11 +1198,11 @@ pub(crate) fn cancel_recording(state: &AppState) {
 /// 结束录音，返回原话和服务器整理后的指令（没开整理或整理失败时为 None）。
 #[tauri::command]
 pub async fn voice_finish(state: State<'_, AppState>) -> Res<VoiceResult> {
-    let generation = crate::fnkey::generation()?;
-    crate::fnkey::set_recording(false);
+    let generation = crate::voice_key::generation()?;
+    crate::voice_key::set_recording(false);
     let recorder = state.recorder.lock().unwrap_or_else(|p| p.into_inner()).take().ok_or(UserError::NotRecording)?;
     let transcript = tauri::async_runtime::spawn_blocking(move || recorder.finish()).await.or_internal()??;
-    crate::fnkey::check(generation)?;
+    crate::voice_key::check(generation)?;
     Ok(VoiceResult { raw: transcript.raw, organized: transcript.organized })
 }
 

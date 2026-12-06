@@ -9,7 +9,8 @@ import { onAskBot, takeBotDraft } from "../lib/botHome";
 import { showBotPanel, useBotPanel } from "../lib/botPanel";
 import { pendingItems } from "../lib/pending";
 import { botAskShown } from "../lib/botAsk";
-import { kbd, TALK_KEY } from "../lib/platform";
+import { kbd } from "../lib/platform";
+import { useTalkKey } from "../lib/voiceSwitch";
 import type { Voice, VoiceTarget } from "../lib/voice";
 import { Markdown } from "./Markdown";
 import { PermissionMenu, useLaunchSettings } from "./PermissionMenu";
@@ -35,6 +36,7 @@ type Item = Extract<TaskEvent, { type: "message" | "tool" | "prompt" }>;
  */
 export function ChatView({ task, agent, voice, setVoiceTarget, bot, onError }: Props) {
   const t = useT();
+  const talkKey = useTalkKey();
   const { items, earlier } = useTimeline(task.id);
   // Duolo Bot's earlier conversations stay out of sight until asked for.
   const [showEarlier, setShowEarlier] = useState(false);
@@ -316,7 +318,7 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onError }: P
             />
           )}
           {voice.ready && (
-            <button className={`icon-btn ${recording ? "is-on" : ""}`} title={t("voice.title", { key: TALK_KEY })} onClick={voice.toggle}>
+            <button className={`icon-btn ${recording ? "is-on" : ""}`} title={t("voice.title", { key: talkKey })} onClick={voice.toggle}>
               <Mic size={15} strokeWidth={1.75} />
             </button>
           )}

@@ -6,7 +6,6 @@ mod alerts;
 mod awake;
 mod background;
 mod commands;
-mod fnkey;
 mod host_ui;
 mod hosts;
 mod platform;
@@ -15,6 +14,7 @@ mod plugins;
 mod setup;
 mod updater;
 mod uptime;
+mod voice_key;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -211,6 +211,10 @@ fn main() {
                 eprintln!("tool listener: {e}");
             }
             let voice = app.state::<AppState>().engine().voice_enabled();
+            let settings = app.state::<AppState>().engine().paths().settings_file();
+            let chosen = duolo_core::Settings::load(&settings).ok().and_then(|s| s.voice_shortcut);
+            voice_key::set_preset(voice_key::Preset::from_id(chosen.as_deref()));
+            refresh_menu(app.handle());
             commands::apply_voice_switch(app.handle(), voice);
             quota_events::start(host.clone());
             let handle = app.handle().clone();
@@ -224,7 +228,7 @@ fn main() {
                 }
             });
             duolo_host::start_loops(host, ui);
-            fnkey::start(app.handle().clone());
+            voice_key::start(app.handle().clone());
             updater::start(app.handle());
             Ok(())
         })
@@ -399,8 +403,7 @@ fn main() {
             commands::voice_status,
             commands::get_voice_settings,
             commands::set_voice_settings,
-            commands::fn_key_status,
-            commands::request_fn_key_permission,
+            commands::voice_key_status,
             commands::open_system_settings,
             commands::voice_finish,
             commands::log,
@@ -647,7 +650,7 @@ fn build_menu(app: &AppHandle, locale: &str) -> tauri::Result<Menu<tauri::Wry>> 
             &PredefinedMenuItem::paste(app, Some(t("menu.paste").as_str()))?,
             &PredefinedMenuItem::select_all(app, Some(t("menu.selectAll").as_str()))?,
             &PredefinedMenuItem::separator(app)?,
-            &item("voice", &t("menu.voice"), "CmdOrCtrl+Shift+Space")?,
+            &item("voice", &t("menu.voice"), crate::voice_key::preset().accelerator())?,
         ],
     )?;
     let window_menu = Submenu::with_items(
@@ -663,21 +666,35 @@ fn build_menu(app: &AppHandle, locale: &str) -> tauri::Result<Menu<tauri::Wry>> 
     Menu::with_items(app, &[&app_menu, &task_menu, &edit_menu, &window_menu])
 }
 
+/// Rebuilds the native menu (macOS), e.g. to show another voice shortcut.
+pub fn refresh_menu(app: &AppHandle) {
+    #[cfg(target_os = "macos")]
+    if let Err(err) = set_menu(app, duolo_core::i18n::locale()) {
+        eprintln!("menu: {err}");
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = app;
+}
+
+#[cfg(target_os = "macos")]
+fn set_menu(app: &AppHandle, locale: &str) -> tauri::Result<()> {
+    app.set_menu(build_menu(app, locale)?)?;
+    if app.state::<AppState>().plugins.get().is_some() {
+        update_native_menu_item(
+            app,
+            "duolo-edit-menu",
+            "duolo:voice",
+            app.state::<AppState>().engine().voice_enabled(),
+        );
+    }
+    Ok(())
+}
+
 /// 切换界面语言：重建菜单，审阅结论也改用这种语言。
 pub fn apply_locale(app: &AppHandle, locale: &str) -> tauri::Result<()> {
     duolo_core::i18n::set_locale(locale);
     #[cfg(target_os = "macos")]
-    {
-        app.set_menu(build_menu(app, locale)?)?;
-        if app.state::<AppState>().plugins.get().is_some() {
-            update_native_menu_item(
-                app,
-                "duolo-edit-menu",
-                "duolo:voice",
-                app.state::<AppState>().engine().voice_enabled(),
-            );
-        }
-    }
+    set_menu(app, locale)?;
     let state = app.state::<AppState>();
     state.engine().set_reply_language(duolo_core::i18n::language_name(locale));
     if let Some(host) = state.plugins.get() {

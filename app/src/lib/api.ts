@@ -1031,18 +1031,20 @@ export interface VoiceSettings {
   organize: boolean;
   /** 要认准的词，识别时当热词。 */
   words: string[];
+  /** The voice shortcut's preset (see `VOICE_SHORTCUTS`). */
+  shortcut?: string;
 }
 
-export interface FnKeyStatus {
-  /** 按住 Fn 说话已经生效。 */
+export interface VoiceKeyStatus {
+  /** The voice shortcut is registered. */
   active: boolean;
-  /** 已有辅助功能权限。 */
-  trusted: boolean;
-  /** 系统里按 🌐 键会弹出表情或切换输入法，和按住 Fn 冲突。 */
-  conflict: boolean;
+  /** Another program holds it. */
+  taken: boolean;
+  /** The preset in use (see `VOICE_SHORTCUTS`). */
+  shortcut: string;
 }
 
-export type SettingsPane = "keyboard" | "accessibility" | "microphone" | "speech" | "sound" | "notifications";
+export type SettingsPane = "microphone" | "speech" | "sound" | "notifications";
 
 /** 系统通知的开关（设置 → 通用），和 `commands.rs` 的 `NotificationSettings` 一致。 */
 export interface NotificationPrefs {
@@ -1270,8 +1272,7 @@ export const api = {
   voiceStatus: () => invoke<VoiceStatus>("voice_status"),
   getVoiceSettings: () => invoke<VoiceSettings>("get_voice_settings"),
   setVoiceSettings: (voice: VoiceSettings) => invoke<void>("set_voice_settings", { voice }),
-  fnKeyStatus: () => invoke<FnKeyStatus>("fn_key_status"),
-  requestFnKeyPermission: () => invoke<void>("request_fn_key_permission"),
+  voiceKeyStatus: () => invoke<VoiceKeyStatus>("voice_key_status"),
   openSystemSettings: (pane: SettingsPane) => invoke<void>("open_system_settings", { pane }),
   notificationSettings: () => invoke<NotificationSettings>("notification_settings"),
   setNotificationSettings: (prefs: NotificationPrefs) => invoke<void>("set_notification_settings", { prefs }),

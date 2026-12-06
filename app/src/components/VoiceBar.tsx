@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
-import { ArrowUp, Check, Lock, Mic, MicOff, Settings2, Trash2, Undo2, X } from "lucide-react";
+import { ArrowUp, Check, Mic, MicOff, Settings2, Trash2, Undo2, X } from "lucide-react";
 
 import { useT } from "../i18n";
 import { api, type AgentRef } from "../lib/api";
 import * as terminals from "../lib/terminals";
 import type { Voice } from "../lib/voice";
-import { TALK_KEY } from "../lib/platform";
+import { useTalkKey } from "../lib/voiceSwitch";
 
 /** 终端区域的上、左内边距，和 .terminal-wrap 保持一致。 */
 const PAD_TOP = 10;
@@ -13,11 +13,12 @@ const PAD_LEFT = 16;
 const ICON = { size: 14, strokeWidth: 1.75 } as const;
 
 /**
- * 语音的入口和状态，都在 Agent 的输入块上：输入框空着（连 Agent 的灰字提示都没有）时，提示符后面灰着写"按住 Fn 说话"；
+ * 语音的入口和状态，都在 Agent 的输入块上：输入框空着（连 Agent 的灰字提示都没有）时，提示符后面灰着写"按 ⌥Space 说话"；
  * 录音时输入块变成录音条（听到的文字、波形、计时，右边是丢弃 / 插入 / 插入并发送三个图标）；插入后右上角出现换回原话和撤销。
  */
 export function VoiceBar({ agent, voice }: { agent: AgentRef; voice: Voice }) {
   const t = useT();
+  const key = useTalkKey();
   const block = useInputBlock(agent);
   if (!block) return null;
   const top = block.top + PAD_TOP;
@@ -64,16 +65,11 @@ export function VoiceBar({ agent, voice }: { agent: AgentRef; voice: Voice }) {
           <span className="rec-dot" />
           <Waveform levels={voice.levels} silent={notice === "silent"} />
           <Elapsed since={phase.since} />
-          {phase.locked && (
-            <span className="voice-lock" title={t("voice.locked", { key: TALK_KEY })}>
-              <Lock size={12} strokeWidth={1.75} />
-            </span>
-          )}
           <span className="grow" />
           <button className="icon-btn" title={t("voice.discard")} onClick={voice.cancel}>
             <X {...ICON} />
           </button>
-          <button className="icon-btn strong" title={t("voice.insert")} onClick={() => voice.finish(false)}>
+          <button className="icon-btn strong" title={t("voice.insert", { key })} onClick={() => voice.finish(false)}>
             <Check {...ICON} />
           </button>
           <button className="icon-btn solid" title={t("voice.send")} onClick={() => voice.finish(true)}>
@@ -112,7 +108,7 @@ export function VoiceBar({ agent, voice }: { agent: AgentRef; voice: Voice }) {
       {hint && voice.ready && (
         <span className="voice-hint" style={{ left: PAD_LEFT + hint.left, top: PAD_TOP + hint.top, height: hint.height }}>
           <Mic size={12} strokeWidth={1.75} />
-          {t("voice.hold", { key: TALK_KEY })}
+          {t("voice.hold", { key })}
         </span>
       )}
     </>

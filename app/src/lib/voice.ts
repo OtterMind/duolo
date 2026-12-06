@@ -1,11 +1,11 @@
 import { useVoiceEnabled } from "./voiceSwitch";
-// 语音输入。
+// Voice input.
 //
-// - 按住 Fn 说话，松开把文字插入输入框（不发送）；按住 Fn 再点空格锁定，松手继续录，再按一次 Fn 结束。
-//   Windows / Linux 上是按住 Ctrl+Shift+Space；轻按一下开始（锁定），再按一下结束。
-// - 也可以点输入块右侧的麦克风，或用菜单里的 ⌘⇧Space：开始后再按一次结束。
-// - 录音中：Esc 丢弃，↵ 插入，⌘↵（Ctrl+Enter）插入并发送。
-// 按键的按下和松开由后端的系统级按键监听发来（`fn-key` 事件），Duolo 在后台时也有效。
+// - Press the voice shortcut (⌥Space / Alt+Space) and talk; ↵ sends it, the shortcut again inserts it without
+//   sending, Esc discards it. Held down while talking, letting go inserts.
+// - The microphone button next to the input and the menu item do the same as the shortcut.
+// The shortcut, and ↵ / Esc while recording, are global hotkeys (`voice-key` events from
+// crates/duolo-app/src/voice_key.rs), so they work with Duolo in the background too.
 // 识别和整理都在 Duolo 服务器上（后端录音、上传，带上任务的热词和对话）；
 // 文字插入当前任务 Agent 的输入框，或者新建任务面板的输入框。
 
@@ -13,7 +13,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 
 import { api, type AgentRef } from "./api";
-import { isMac, modKey } from "./platform";
+import { modKey } from "./platform";
 
 /** 文字插到哪里。 */
 export type VoiceTarget =
@@ -23,7 +23,7 @@ export type VoiceTarget =
 
 export type VoicePhase =
   | { kind: "idle" }
-  | { kind: "recording"; since: number; locked: boolean }
+  | { kind: "recording"; since: number }
   | { kind: "processing" };
 
 /** 输入块里显示的提示。 */
@@ -50,7 +50,7 @@ export interface Voice {
   levels: number[];
   notice: VoiceNotice | null;
   inserted: Inserted | null;
-  /** 点麦克风或 ⌘⇧Space：没在录就开始（锁定），在录就结束。 */
+  /** The microphone button, the menu item or the shortcut: start, or insert what was said. */
   toggle(): void;
   /** 结束录音并插入；`submit` 为真时顺便发送。 */
   finish(submit: boolean): void;
@@ -74,8 +74,8 @@ interface Options {
   onNoTarget(): void;
 }
 
-/** 按住 Fn 超过这么久才开始录音，避免 Fn+方向键这类组合键误触。 */
-const HOLD_DELAY_MS = 250;
+/** The shortcut held this long counts as held down while talking: letting go inserts. */
+const HOLD_MS = 400;
 /** 录音状态和音量的刷新间隔。 */
 const POLL_MS = 100;
 /** 开始后这么久一直没有声音，就提示检查麦克风。 */
@@ -106,7 +106,7 @@ export function useVoice(opts: Options): Voice {
   const insertedRef = useRef(inserted);
   insertedRef.current = inserted;
 
-  const start = useCallback(async (locked: boolean) => {
+  const start = useCallback(async () => {
     const session = generation.current;
     const { ready, target, onError, onNoTarget } = optsRef.current;
     if (!active.current || phaseRef.current.kind !== "idle") return;
@@ -123,7 +123,7 @@ export function useVoice(opts: Options): Voice {
     setLevels([]);
     setNotice(null);
     setInserted(null);
-    const next: VoicePhase = { kind: "recording", since: Date.now(), locked };
+    const next: VoicePhase = { kind: "recording", since: Date.now() };
     phaseRef.current = next;
     setPhase(next);
     try {
@@ -190,7 +190,7 @@ export function useVoice(opts: Options): Voice {
 
   const toggle = useCallback(() => {
     const p = phaseRef.current;
-    if (p.kind === "idle") void start(true);
+    if (p.kind === "idle") void start();
     else if (p.kind === "recording") finish(false);
   }, [start, finish]);
 
@@ -230,12 +230,13 @@ export function useVoice(opts: Options): Voice {
     return () => window.clearInterval(id);
   }, [phase]);
 
-  // 录音中的按键：Esc 丢弃，↵ 插入，⌘↵ 插入并发送。焦点在终端里也生效。
+  // While recording, in Duolo's window (also when the terminal has focus): Esc discards, ↵ sends. The backend takes
+  // the same keys as global hotkeys when it can, so this is the fallback.
   useEffect(() => {
     if (phase.kind !== "recording") return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") cancel();
-      else if (e.key === "Enter") finish(modKey(e));
+      else if (e.key === "Enter") finish(true);
       else return;
       e.preventDefault();
       e.stopPropagation();
@@ -262,51 +263,18 @@ export function useVoice(opts: Options): Voice {
     };
   }, [inserted, undo]);
 
-  // 按住 Fn 说话。
+  // The voice shortcut, and ↵ / Esc while recording.
   useEffect(() => {
-    let held = false;
-    let chord = false;
-    let timer = 0;
-    let downAt = 0;
     if (!enabled) return;
-    const unlisten = listen<string>("fn-key", ({ payload }) => {
-      const p = phaseRef.current;
-      switch (payload) {
-        case "down":
-          held = true;
-          chord = false;
-          downAt = Date.now();
-          if (p.kind === "recording" && p.locked) {
-            finish(false);
-            held = false;
-          } else if (p.kind === "idle") {
-            timer = window.setTimeout(() => held && !chord && void start(false), HOLD_DELAY_MS);
-          }
-          break;
-        case "space":
-          if (held && p.kind === "recording" && !p.locked) {
-            const next = { ...p, locked: true };
-            phaseRef.current = next;
-            setPhase(next);
-          }
-          break;
-        case "chord":
-          chord = true;
-          break;
-        case "up":
-          held = false;
-          window.clearTimeout(timer);
-          if (p.kind === "recording" && !p.locked) finish(false);
-          // Windows / Linux 上轻按一下快捷键：开始录音并锁定（macOS 上轻按 Fn 是切换输入法，不处理）。
-          else if (!isMac && p.kind === "idle" && Date.now() - downAt < HOLD_DELAY_MS) toggle();
-          break;
-      }
+    const press: Press = { held: false, at: 0, started: false };
+    const unlisten = listen<string>("voice-key", ({ payload }) => {
+      const action = voiceKeyAction(payload, phaseRef.current.kind, press, Date.now());
+      if (action === "start" || action === "insert") toggle();
+      else if (action === "send") finish(true);
+      else if (action === "discard") cancel();
     });
-    return () => {
-      window.clearTimeout(timer);
-      void unlisten.then((f) => f());
-    };
-  }, [start, finish, toggle, enabled]);
+    return () => void unlisten.then((f) => f());
+  }, [toggle, finish, cancel, enabled]);
 
   const dismissNotice = useCallback(() => setNotice(null), []);
 
@@ -326,6 +294,42 @@ export function useVoice(opts: Options): Voice {
     revert,
     undo,
   };
+}
+
+/** The voice shortcut between its down and up. */
+export interface Press {
+  held: boolean;
+  at: number;
+  /** This press started the recording. */
+  started: boolean;
+}
+
+/**
+ * What a `voice-key` event does: the shortcut starts a recording and inserts it on the next press (or on letting go
+ * after holding it while talking); ↵ sends and Esc discards while recording.
+ */
+export function voiceKeyAction(
+  key: string,
+  phase: VoicePhase["kind"],
+  press: Press,
+  now: number,
+): "start" | "insert" | "send" | "discard" | null {
+  const recording = phase === "recording";
+  switch (key) {
+    case "down":
+      // Key repeat while held.
+      if (press.held) return null;
+      Object.assign(press, { held: true, at: now, started: phase === "idle" });
+      return phase === "idle" ? "start" : recording ? "insert" : null;
+    case "up":
+      press.held = false;
+      return press.started && recording && now - press.at >= HOLD_MS ? "insert" : null;
+    case "enter":
+      return recording ? "send" : null;
+    case "escape":
+      return recording ? "discard" : null;
+  }
+  return null;
 }
 
 const isPermission = (err: unknown) =>

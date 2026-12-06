@@ -65,6 +65,9 @@ Codex 的钩子写进用户的 `~/.codex/hooks.json`，而 Codex 的钩子要用
   用户自己说过"不信任"的不改；配置文件不在、读不懂时什么也不做（到时候照样会问）。
 - 升级提示：`always_args`、`env`（config.toml 的 `args` 换不掉它们，用户改了参数也不会把它丢掉）。
 - 实在避免不了的对话框：`[screen]` 的 `approval`、`choosing` 写全，Duolo 在这时不发消息（`Engine::submit` 排队）。
+- 发出去的回车被吞掉：有的 Agent 刚启动时会话还没准备好，输入框收下文字却不理回车（DeepSeek Harness 最多 24 秒）。
+  插件写 `[keys].submit_retry` 的，Duolo 粘贴后盯着光标所在的那一行：还是刚才那段话、它也没报告开始工作时，隔一会儿再按一次回车，
+  有对话框、在选列表时不按（`LiveState::submitting`，`live.rs` 的 `poll_submits`）。
 
 ### 3. 版本
 
@@ -150,8 +153,40 @@ Grok 1.0.92 要注意的（实测）：
 - 没有不留会话的参数：`grok -p`（审阅、起名）也会存会话，`summary.json` 里标着 `"session_kind": "headless"`，读对话时跳过。
 - 确认框上按选项的数字键直接选中并执行，不用再按回车。
 
-还没接的：DeepSeek Harness（`dsh`）。它现在有终端界面（`dsh-tui`），可以照样接，但要 Node 24.9 以上和 DeepSeek 的 API Key，
-而且还是预览版，等需要时再接。Orca 的记录：`dsh-tui .` 启动，第一句话等它准备好后粘贴，会话打开前回车会被拒（最多 24 秒）。
+### 2026-12 新接的
+
+最后验证：2026-12-06，macOS。参照 Orca 的接入（它的 `docs/site/content/docs/agents/*.mdx` 和源码），按用户多少的顺序接，
+支持 ACP 的都接了聊天模式。除 Copilot 用 GitHub 账号外，都用 DeepSeek 的 API Key 跑过真实的对话
+（`crates/duolo-chat/tests/` 里有录下来的 ACP 对话，`real_<id>` 测试可以用本机的 CLI 重跑）。
+
+| | DeepSeek Harness | Hermes | Qwen Code | Kilo Code | goose | GitHub Copilot |
+|---|---|---|---|---|---|---|
+| 验证的版本 | dsh 0.2.2-rc.5、dsh-tui 0.20.2 | 0.23.6 | 0.29.5 | 7.8.40 | 1.62.0 | 1.0.121 |
+| 终端里 | `dsh-tui --backend=dsh` | `hermes chat --tui`（全屏界面） | `qwen` | `kilo` | `goose session`（逐行的界面） | `copilot --no-auto-update` |
+| 状态 | OSC 7501 | OSC 7501 | OSC 7501 | 认画面（它不报告） | OSC 7501 | OSC 7501 |
+| 会话编号 | 从会话文件夹认（`~/.dsh/sessions/<目录>/<编号>/`） | Duolo 起名（`--continue <名字> --create-if-missing`） | Duolo 定（`--session-id`） | 用它的命令列出会话认（`session list --format json`） | Duolo 起名（`--name`） | Duolo 定（`--session-id`） |
+| 恢复会话 | `--resume <id>`，不知道时 `--continue` | 只按名字（`--resume`）：它的"最近一次"不分目录 | `--resume <id>`，不知道时 `--continue` | 只按编号（`--session <id>`） | 只按名字（`--resume --name`） | 只按编号（`--resume <id>`）：`--continue` 不分目录 |
+| 对话记录 | 只认编号，不读内容 | 没读 | 读会话记录（`~/.qwen/projects/…/chats/<id>.jsonl`） | 没有（存在数据库里） | 没读 | 没读 |
+| 信任文件夹 | 不问 | 不问 | 不问 | 不问 | 不问 | `~/.copilot/config.json` 的 `trustedFolders`（或 `$COPILOT_HOME` 下），每个任务目录；文件开头的 `//` 注释原样留着 |
+| 启动时的对话框 | 第一次启动的设置向导（登录、Key、语言）：认出来，不发消息 | 没有 | 没有 | 没有 | 第一次启动问要不要分享使用数据：认出来，不发消息 | 信任文件夹（已提前写好） |
+| 确认框 | 带编号 | 带编号（双线框，`▸` 是光标） | 带编号 | 不带编号 | 不带编号，回车是"允许" | 带编号 |
+| 权限怎么选 | 环境变量 `DSH_PERMISSION_MODE`（`[permissions.env]`） | `--yolo` | `--approval-mode` | `--auto` | 环境变量 `GOOSE_MODE` | `--allow-all` |
+| 当审阅者（终端里） | `DSH_PERMISSION_MODE=read-only` | 不能（没有只读模式） | `--approval-mode plan` | `--agent plan` | `GOOSE_MODE=chat`（不给工具） | `--plan` |
+| 后台审阅、起名 | 不做 | 不做 | 不做 | 不做 | 不做 | 不做（会用掉账号的额度） |
+| 最低版本 | 0.20.0 | 0.23.0 | 0.16.0 | 不设 | 不设 | 1.0.88 |
+| 聊天模式 | ACP（`dsh-tui dsh --profile acp`），接回用 `session/resume`（不回放历史） | ACP（`hermes acp`） | ACP（`qwen --acp`） | ACP（`kilo acp`） | ACP（`goose acp`） | ACP（`copilot --acp`） |
+
+要注意的（实测）：
+- DeepSeek Harness 要 Node 24.9 以上；会话准备好之前回车会被吞（最多 24 秒），靠 `submit_retry` 再按。
+- Hermes、goose 在终端里用 Duolo 起的名字建会话；聊天模式按编号找会话，找不到那个名字，切换后开新会话。
+- Hermes 的确认框即使 `--yolo` 也会问（危险命令、改 AGENTS.md 这类说明文件）。
+- goose 加载扩展要 20 秒左右，第一句话等它报告空闲后再粘贴（`prompt = "paste"`）。
+- Copilot 的账号和 `gh` 共用；ACP 的问能不能做有"允许一次 / 总是允许 / 拒绝"三项。
+
+### 和 Orca 比
+
+Orca 的 Agent 多（几十种），大多只是"在终端里启动"；Duolo 每接一种都要有真实的画面（空闲、确认框、忙）做成测试素材，
+`conformance.rs` 检查每个插件认得出自己的画面、读得出自己的对话记录、产品名只出现在插件里。没装、没登录过的不内置。
 
 ## Agent 升级后怎么检查
 

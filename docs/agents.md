@@ -64,6 +64,7 @@ resume_args = ["--continue"]     # 恢复这个目录里上一次会话（还不
 resume_session_args = ["--resume", "{session}"]  # 按编号恢复，{session} 换成会话编号
 session_id_args = ["--session-id", "{session}"]  # 新开会话时由 Duolo 定编号（UUID）。没有这个参数的，从会话记录里认
 review_args = []           # 作为审阅者在终端里启动时追加
+review_env = { TOY_MODE = "read-only" }  # 作为审阅者启动时设置的环境变量（只读模式靠环境变量选的 Agent）
 instructions_args = ["--append-system-prompt", "{instructions}"]  # 写代码时追加到系统提示的说明（怎么用 duolo 命令），{instructions} 换成说明；没有"追加"这种参数的不写
 # 可选。把插件给 Agent 的工具作为 MCP 服务接上，每个提供工具的插件重复一次：{exe_json} 换成加了引号的桌面程序路径，
 # {name} 换成服务名，{plugin_json} 换成加了引号的插件 id。MCP 进程运行 <桌面程序> __cli tool mcp <插件 id>，
@@ -76,6 +77,9 @@ edits = ["--permission-mode", "acceptEdits"]  # 改文件不问，运行命令�
 auto = ["--permission-mode", "auto"]     # 它自己判断，有风险的再问
 full = ["--dangerously-skip-permissions"]     # 什么都不问
 flags = ["--yolo"]         # 上面没出现、也管权限的参数（别名）：用户自己多带的参数里有管权限的，Duolo 就不加
+
+[permissions.env]          # 权限靠环境变量选的（例如 goose 的 GOOSE_MODE）：每一种设置的环境变量，和上面的参数一样算"能选"
+full = { TOY_MODE = "auto" }
 
 [review]                   # 后台审阅：在临时副本里只读运行，结论打印到 stdout。没有这一段就不能当审阅者
                            # 改动由 Duolo 写进副本里的 DUOLO_REVIEW.md，审阅者不用自己运行 git
@@ -100,6 +104,8 @@ choosing = ["enter to confirm"]  # 出现：停在要选的列表上，不能发
 [keys]
 interrupt = "\u001B"       # 打断
 newline = "\u001B\r"       # 输入框里换行（⇧↵）
+submit_retry = { every_ms = 1000, for_ms = 30000 }  # 粘贴后的回车有时被吞掉（还在处理粘贴）：输入框里还是这段话、
+                           # 它也没报告开始工作时，每隔 every_ms 再按一次回车，最多 for_ms；有对话框、在选列表时不按
 
 [session_list]             # 会话存在数据库里、没有会话记录文件的：用它的命令列出会话，认出这次的编号
 args = ["session", "list", "--format", "json"]   # 在任务目录里运行，输出 JSON 数组
@@ -108,7 +114,8 @@ directory = "directory"
 created = "created"
 
 [transcript]               # 对话记录（手机端要用），没有就省略
-format = "claude"          # 用哪段代码读，见 crates/duolo-agent/src/transcript/
+format = "claude"          # 用哪段代码读，见 crates/duolo-agent/src/transcript/（只认得出会话编号、读不了内容的格式也算，
+                           # 例如 dsh：能接回会话，手机端看不到对话）
 home = ".toy"              # 数据目录，相对家目录
 home_env = "TOY_HOME"      # 设置了这个环境变量时用它
 context_window = 200000    # 模型的上下文窗口（token），会话记录里没写窗口时用；换账号时按它判断上下文大不大
@@ -120,7 +127,7 @@ events = { SessionStart = "1.0.62" }  # 要的事件和最早支持它的版本�
                                       # StopFailure 带着错误类型，额度用完时换账号要用（见 [account].limit_errors）
 
 [trust]                    # 它把"信任这个文件夹"记在哪里，Duolo 启动它之前替用户记下
-format = "claude"          # 用哪段代码写，见 crates/duolo-agent/src/trust.rs
+format = "claude"          # 用哪段代码写，见 crates/duolo-agent/src/trust.rs（claude、codex、antigravity、copilot ……）
 file = ".toy.json"         # 配置文件，相对家目录
 env = "TOY_HOME"           # 设置了这个环境变量时，配置文件是它下面的 env_file
 env_file = "config.json"
@@ -134,6 +141,7 @@ protocol = "acp"           # acp（Agent Client Protocol）、claude（Claude Co
 args = ["acp"]             # 跟在命令后面
 env = { TOY_NO_UPDATE = "1" }
 # resume_session_args = ["--resume", "{session}"]  # 只有接回会话靠启动参数的协议（claude）要写
+# ACP 接回会话：支持 session/load 的用它（带历史记录）；只支持 session/resume 的用它（不回放历史，接着对话）
 # resume_args = ["--continue"]                     # 同上，接回这个目录里最近的一次
 ```
 

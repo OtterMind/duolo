@@ -112,7 +112,7 @@ it("sends a new task in a remote project to its host and numbers the result", as
   });
   expect(result).toEqual({ ok: true, task: remoteTask("wsl:Ubuntu", 9) });
   vi.mocked(invoke).mockResolvedValue(11);
-  expect(await route("fork_task", { task: remoteTask("wsl:Ubuntu", 9), kind: "claude", request: "" })).toBe(
+  expect(await route("fork_task", { task: remoteTask("wsl:Ubuntu", 9), kind: "writer-a", request: "" })).toBe(
     remoteTask("wsl:Ubuntu", 11),
   );
 });

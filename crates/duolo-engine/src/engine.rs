@@ -2129,11 +2129,17 @@ pub(crate) mod tests {
             let engine = Engine::open(Paths::at(dir.path())).unwrap();
             engine.quick_agent().map(|c| c.argv)
         };
-        // 别的内置 Agent 本机装没装都不影响结果。
-        let fake = "[agents.claude]\ncommand = \"git\"\n[agents.codex]\ncommand = \"duolo-no-such-command\"\n\
-                    [agents.opencode]\ncommand = \"duolo-no-such-command\"\n[agents.pi]\ncommand = \"duolo-no-such-command\"\n\
-                    [agents.grok]\ncommand = \"duolo-no-such-command\"\n";
-        assert_eq!(open(fake).unwrap()[0], "git", "没写时用装了的 Agent");
+        // 别的内置 Agent 本机装没装都不影响结果：除了 claude（换成 git），都换成不存在的命令。
+        let none = tempfile::tempdir().unwrap();
+        let (builtin, _) = duolo_agent::Registry::load(&Default::default(), none.path());
+        let fake: String = builtin
+            .iter()
+            .map(|p| {
+                let command = if p.id() == "claude" { "git" } else { "duolo-no-such-command" };
+                format!("[agents.{}]\ncommand = \"{command}\"\n", p.id())
+            })
+            .collect();
+        assert_eq!(open(&fake).unwrap()[0], "git", "没写时用装了的 Agent");
         assert_eq!(open(&format!("namer = [\"x\", \"y\"]\n{fake}")).unwrap(), ["x", "y"]);
         assert_eq!(open(&format!("namer = []\n{fake}")), None, "写成空的就是不用");
         let none = fake.replace("\"git\"", "\"duolo-no-such-command\"");

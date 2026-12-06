@@ -1,6 +1,6 @@
 [package]
 name = "duolo-host"
-description = "Duolo's process-local agent and background services"
+description = "What a Duolo host does without a window: its engine's services, the views it sends and the commands it runs"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -12,15 +12,19 @@ workspace = true
 
 [dependencies]
 anyhow.workspace = true
+base64.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
 duolo-core.workspace = true
 duolo-engine.workspace = true
 duolo-git.workspace = true
 duolo-link.workspace = true
-duolo-cli.workspace = true
 duolo-plugin-api.workspace = true
 duolo-plugin-host.workspace = true
-serde.workspace = true
-serde_json.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_Registry"] }
 
 [dev-dependencies]
 duolo-builtins.workspace = true

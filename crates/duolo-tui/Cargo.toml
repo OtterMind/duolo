@@ -20,5 +20,9 @@ tui-term.workspace = true
 vt100.workspace = true
 unicode-width.workspace = true
 
+[features]
+# Talking to agents (⌃Space); without it voice input says it isn't in this build.
+voice = ["duolo-voice/microphone"]
+
 [dev-dependencies]
 tempfile.workspace = true

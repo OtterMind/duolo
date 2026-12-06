@@ -4,7 +4,7 @@ import { MessageSquare, Pencil, Play, Plus, Trash2 } from "lucide-react";
 import { useI18n } from "../i18n";
 import type { AgentOption } from "../lib/agents";
 import { api, type Automation, type AutomationRun, type Snapshot } from "../lib/api";
-import { findTask, userProjects } from "../lib/format";
+import { findTask, plainLine, userProjects } from "../lib/format";
 import {
   describeSchedule,
   formatWhen,
@@ -73,6 +73,11 @@ export function AutomationsPage({
   const { t } = useI18n();
   const [editing, setEditing] = useState<Automation | "new" | null>(null);
   const [removing, setRemoving] = useState<number | null>(null);
+  // An automation without its own agent runs the default writer: show that one, not an empty icon.
+  const [writer, setWriter] = useState("");
+  useEffect(() => {
+    void api.agentDefaults().then((d) => setWriter(d.writer), () => {});
+  }, []);
   const scratch = snap.automationsProject;
   const projectName = (id: string) =>
     id === scratch ? t("automation.noProject") : (snap.projects.find((p) => p.id === id)?.name ?? id);
@@ -159,7 +164,7 @@ export function AutomationsPage({
                           {a.task != null ? (
                             <MessageSquare size={13} strokeWidth={1.75} className="dim" />
                           ) : (
-                            <AgentIcon kind={a.agent ?? ""} size={13} />
+                            <AgentIcon kind={a.agent ?? writer} size={13} />
                           )}
                           <span className="grow ellipsis automation-name" title={a.prompt}>
                             {a.name}
@@ -282,6 +287,7 @@ function RunLine({ run, snap, onOpenTask }: { run: AutomationRun; snap: Snapshot
       break;
   }
   const result = run.result;
+  const summary = result ? plainLine(result.summary) : "";
   return (
     <div className={`automation-run is-${run.outcome} ${result ? `is-${result.status}` : ""}`}>
       <span className="automation-run-when">
@@ -291,11 +297,11 @@ function RunLine({ run, snap, onOpenTask }: { run: AutomationRun; snap: Snapshot
       {result && <span className="automation-result">{t(`automation.result.${result.status}`)}</span>}
       {task ? (
         <button className="link-btn ellipsis" title={result?.summary} onClick={() => onOpenTask(task.id)}>
-          {result?.summary.trim() || text}
+          {summary || text}
         </button>
       ) : (
         <span className="ellipsis" title={result?.summary}>
-          {result?.summary.trim() || text}
+          {summary || text}
         </span>
       )}
     </div>

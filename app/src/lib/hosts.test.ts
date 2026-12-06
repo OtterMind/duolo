@@ -1,0 +1,181 @@
+import { beforeEach, expect, it, vi } from "vitest";
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(), Channel: class {} }));
+vi.mock("@tauri-apps/api/event", () => ({ emit: vi.fn(), listen: vi.fn() }));
+
+import { invoke } from "@tauri-apps/api/core";
+import type { Automation, Snapshot, Task } from "./api";
+import {
+  REMOTE_BASE,
+  hostIndex,
+  merge,
+  projectOn,
+  remapAutomations,
+  remoteProject,
+  remoteTask,
+  fromUnc,
+  resetHosts,
+  route,
+  sameHost,
+  setHostStatus,
+  setRemote,
+  taskOn,
+  windowsToMnt,
+} from "./hosts";
+
+function task(id: number, extra: Partial<Task> = {}): Task {
+  return { id, forkedFrom: null, automation: 3, plan: 4, ...extra } as Task;
+}
+
+function snapshot(projects: { id: string; tasks: Task[] }[], running = 0): Snapshot {
+  return {
+    projects: projects.map((p) => ({ name: p.id, root: "/r", setup: null, ...p })),
+    projectsByRecent: false,
+    automations: [],
+    automationsProject: null,
+    bot: null,
+    dispatch: false,
+    botProject: null,
+    plans: [],
+    botAsk: null,
+    running,
+    needsInput: 0,
+  };
+}
+
+beforeEach(() => {
+  resetHosts();
+  vi.mocked(invoke).mockReset();
+});
+
+it("leaves everything as it is without remote hosts", () => {
+  const local = snapshot([{ id: "shop", tasks: [task(1)] }]);
+  expect(merge(local)).toBe(local);
+  expect(route("rename_task", { task: 1, title: "x" })).toBeNull();
+  expect(route("execute", { command: { type: "create_task", project: "shop", prompt: "p" } })).toBeNull();
+  expect(invoke).not.toHaveBeenCalled();
+});
+
+it("numbers a host's tasks out of reach of this computer's and back", () => {
+  const id = remoteTask("wsl:Ubuntu", 7);
+  expect(id).toBeGreaterThanOrEqual(REMOTE_BASE);
+  expect(Number.isSafeInteger(id)).toBe(true);
+  expect(taskOn(id)).toEqual({ host: "wsl:Ubuntu", id: 7 });
+  expect(taskOn(7)).toBeNull();
+  // The same host gets the same number every time, so numbers kept across restarts (open panes) still match.
+  expect(hostIndex("wsl:Ubuntu")).toBe(hostIndex("wsl:Ubuntu"));
+  expect(hostIndex("wsl:Ubuntu")).not.toBe(hostIndex("wsl:Debian"));
+  expect(projectOn(remoteProject("wsl:Ubuntu", "shop"))).toEqual({ host: "wsl:Ubuntu", id: "shop" });
+  // The same numbers as the desktop's Rust code gives phones (`duolo_host::hosts`), non-ASCII ids included.
+  expect(["wsl:Ubuntu", "wsl:Debian", "wsl:Übuntu-测试", "dev"].map(hostIndex)).toEqual([171727, 349037, 1003667, 628669]);
+  expect(remoteTask("wsl:Ubuntu", 7)).toBe(737561848840199);
+  expect(projectOn("shop")).toBeNull();
+});
+
+it("shows a host's projects after this computer's, its tasks renumbered", () => {
+  const local = snapshot([{ id: "shop", tasks: [task(1)] }], 1);
+  setRemote("wsl:Ubuntu", snapshot([{ id: "shop", tasks: [task(1), task(2, { forkedFrom: 1 })] }], 2));
+  setHostStatus({ id: "wsl:Ubuntu", name: "Ubuntu", status: { state: "connected", os: "linux", arch: "x86_64" } });
+  const merged = merge(local);
+  expect(merged.projects.map((p) => [p.id, p.host])).toEqual([
+    ["shop", undefined],
+    [remoteProject("wsl:Ubuntu", "shop"), "wsl:Ubuntu"],
+  ]);
+  const [first, forked] = merged.projects[1].tasks;
+  expect(first.id).toBe(remoteTask("wsl:Ubuntu", 1));
+  expect(forked.forkedFrom).toBe(first.id);
+  // The host's automations and plans aren't shown yet; its numbers mustn't point at this computer's.
+  expect([first.automation, first.plan]).toEqual([null, null]);
+  expect(first.host).toBe("wsl:Ubuntu");
+  expect(merged.running).toBe(3);
+  // This computer's snapshot isn't changed.
+  expect(local.projects).toHaveLength(1);
+  setRemote("wsl:Ubuntu", null);
+  expect(merge(local)).toBe(local);
+});
+
+it("sends a remote task's calls to its host with its own numbers", async () => {
+  vi.mocked(invoke).mockResolvedValue(undefined);
+  const id = remoteTask("wsl:Ubuntu", 5);
+  await route("rename_task", { task: id, title: "x" });
+  expect(invoke).toHaveBeenCalledWith("host_call", {
+    host: "wsl:Ubuntu",
+    method: "rename_task",
+    args: { task: 5, title: "x" },
+  });
+  // Local tasks stay local even once a host is known.
+  expect(route("rename_task", { task: 5, title: "x" })).toBeNull();
+});
+
+it("sends a new task in a remote project to its host and numbers the result", async () => {
+  vi.mocked(invoke).mockResolvedValue({ ok: true, task: 9 });
+  const project = remoteProject("wsl:Ubuntu", "shop");
+  hostIndex("wsl:Ubuntu");
+  const result = await route("execute", { command: { type: "create_task", project, prompt: "fix it" } });
+  expect(invoke).toHaveBeenCalledWith("host_call", {
+    host: "wsl:Ubuntu",
+    method: "execute",
+    args: { command: { type: "create_task", project: "shop", prompt: "fix it" } },
+  });
+  expect(result).toEqual({ ok: true, task: remoteTask("wsl:Ubuntu", 9) });
+  vi.mocked(invoke).mockResolvedValue(11);
+  expect(await route("fork_task", { task: remoteTask("wsl:Ubuntu", 9), kind: "writer-a", request: "" })).toBe(
+    remoteTask("wsl:Ubuntu", 11),
+  );
+});
+
+it("reads Windows paths into a distro as the desktop's Rust code does", () => {
+  expect(fromUnc("\\\\wsl.localhost\\Ubuntu\\home\\me\\shop")).toEqual({ distro: "Ubuntu", linux: "/home/me/shop" });
+  expect(fromUnc("\\\\WSL$\\Debian")).toEqual({ distro: "Debian", linux: "/" });
+  expect(fromUnc("//wsl.localhost/Ubuntu-24.04/srv/my shop/")).toEqual({ distro: "Ubuntu-24.04", linux: "/srv/my shop" });
+  expect(fromUnc("\\\\server\\share")).toBeNull();
+  expect(fromUnc("C:\\Users\\me")).toBeNull();
+  expect(windowsToMnt("C:\\Users\\me\\proj")).toBe("/mnt/c/Users/me/proj");
+  expect(windowsToMnt("D:/")).toBe("/mnt/d");
+  expect(windowsToMnt("\\\\wsl.localhost\\Ubuntu")).toBeNull();
+});
+
+it("doesn't count a host's agents as running once it went away", () => {
+  const local = snapshot([], 1);
+  setRemote("wsl:Ubuntu", snapshot([{ id: "shop", tasks: [task(1)] }], 2));
+  const failed = { code: "hostDisconnected", params: { host: "Ubuntu" }, message: "" };
+  setHostStatus({ id: "wsl:Ubuntu", name: "Ubuntu", status: { state: "failed", error: failed } });
+  const merged = merge(local);
+  // Its projects stay, shown as unreachable; its agents aren't counted.
+  expect(merged.projects).toHaveLength(1);
+  expect(merged.running).toBe(1);
+});
+
+it("shows a host's automations and sends what is done with them there", async () => {
+  const a = { id: 2, name: "Nightly", project: "shop", task: 4, runs: [{ task: 7 }, { task: null }] } as unknown as Automation;
+  const [mapped] = remapAutomations("wsl:Ubuntu", [a]);
+  expect(mapped.id).toBe(remoteTask("wsl:Ubuntu", 2));
+  expect(mapped.project).toBe(remoteProject("wsl:Ubuntu", "shop"));
+  expect([mapped.task, mapped.runs[0].task, mapped.runs[1].task]).toEqual([remoteTask("wsl:Ubuntu", 4), remoteTask("wsl:Ubuntu", 7), null]);
+
+  vi.mocked(invoke).mockResolvedValue([9]);
+  expect(await route("run_automation", { id: mapped.id })).toEqual([remoteTask("wsl:Ubuntu", 9)]);
+  expect(invoke).toHaveBeenLastCalledWith("host_call", { host: "wsl:Ubuntu", method: "run_automation", args: { id: 2 } });
+  vi.mocked(invoke).mockResolvedValue(3);
+  const input = { name: "x", project: remoteProject("wsl:Ubuntu", "shop"), task: null, prompt: "p" };
+  expect(await route("save_automation", { id: null, input })).toBe(remoteTask("wsl:Ubuntu", 3));
+  expect(invoke).toHaveBeenLastCalledWith("host_call", {
+    host: "wsl:Ubuntu",
+    method: "save_automation",
+    args: { id: null, input: { ...input, project: "shop" } },
+  });
+  // This computer's automations stay here; ids that aren't automations' aren't read as ones.
+  expect(route("run_automation", { id: 2 })).toBeNull();
+});
+
+it("moves a project only among its own host's", async () => {
+  vi.mocked(invoke).mockResolvedValue(undefined);
+  hostIndex("wsl:Ubuntu");
+  const [a, b] = [remoteProject("wsl:Ubuntu", "a"), remoteProject("wsl:Ubuntu", "b")];
+  await route("move_project", { project: a, before: b });
+  expect(invoke).toHaveBeenLastCalledWith("host_call", { host: "wsl:Ubuntu", method: "move_project", args: { project: "a", before: "b" } });
+  await route("move_project", { project: a, before: "shop" });
+  expect(invoke).toHaveBeenLastCalledWith("host_call", { host: "wsl:Ubuntu", method: "move_project", args: { project: "a", before: null } });
+  expect(sameHost("shop", a)).toBe(false);
+  expect(sameHost(a, b)).toBe(true);
+});

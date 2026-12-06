@@ -90,6 +90,86 @@ jobs:
             trap - EXIT
           done
 
+  # The standalone Linux duolo as the desktop installs it in WSL (docs/design/wsl-host.md), on both machines the
+  # release ships for: what it links, then every container scenario (docs/design/wsl-host-tests.md) in fresh
+  # containers with none of the desktop's libraries. Built on the release's Ubuntu so the glibc check matches.
+  linux-cli:
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-22.04
+          - arch: aarch64
+            runner: ubuntu-22.04-arm
+    name: linux-cli (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      # In Ubuntu 20.04, so it runs on glibc 2.31 and newer, as released.
+      - name: Build the standalone duolo
+        run: scripts/ci/build-linux-cli.sh
+      - name: What it needs from the system
+        run: scripts/ci/check-linux-deps.sh target/glibc-2.31/debug/duolo
+      - name: Every scenario in fresh containers
+        if: ${{ !cancelled() }}
+        run: scripts/ci/remote-host-containers.sh target/glibc-2.31/debug/duolo target/remote-host/duolo-linux.tar.gz
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: duolo-linux-cli-${{ matrix.arch }}
+          path: target/remote-host/duolo-linux.tar.gz
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: remote-host-logs-linux-${{ matrix.arch }}
+          path: target/remote-host/logs
+          if-no-files-found: ignore
+
+  # Every WSL scenario in real distros on Windows, through wsl.exe and the registry: WSL 2 and WSL 1 on the
+  # current Windows, and WSL 1 on Windows Server 2022 (an older WSL), three rounds each to catch what fails now and
+  # then.
+  wsl:
+    needs: linux-cli
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-latest
+            wsl-version: 2
+          - runner: windows-latest
+            wsl-version: 1
+          - runner: windows-2022
+            wsl-version: 1
+    name: wsl (WSL ${{ matrix.wsl-version }}, ${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      # Outside target/: restoring the Rust cache replaces that folder.
+      - uses: actions/download-artifact@v4
+        with:
+          name: duolo-linux-cli-x86_64
+          path: ${{ runner.temp }}/duolo-linux
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Every WSL scenario, three rounds
+        shell: pwsh
+        run: >-
+          scripts/ci/remote-host-wsl.ps1 -Archive "${{ runner.temp }}/duolo-linux/duolo-linux.tar.gz"
+          -WslVersion ${{ matrix.wsl-version }} -Repeat 3
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: remote-host-logs-wsl${{ matrix.wsl-version }}-${{ matrix.runner }}
+          path: target/remote-host/logs
+          if-no-files-found: ignore
+
   # 手机端：核心库的测试（含三端共用的契约）和应用能编译。
   ios:
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository

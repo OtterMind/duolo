@@ -46,7 +46,7 @@ struct MenuView: View {
                         tasks(nil)
                     }
                     ForEach(model.overview?.projects ?? []) { project in
-                        item("file-directory", project.name, selected: filtering && project.id == model.currentProject?.id) {
+                        item("file-directory", project.label, selected: filtering && project.id == model.currentProject?.id) {
                             counts(model.rows(in: project.id))
                         } action: {
                             close()

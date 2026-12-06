@@ -54,7 +54,7 @@ import { AgentMenu, CopyCommand, Popover } from "./AgentMenu";
 import { BranchMenu } from "./BranchMenu";
 import { onSetupReady, requestSetup } from "../lib/setup";
 import { Waveform } from "./VoiceBar";
-import { TALK_KEY } from "../lib/platform";
+import { useTalkKey } from "../lib/voiceSwitch";
 import { userProjects } from "../lib/format";
 
 interface Props {
@@ -92,6 +92,7 @@ type Menu = "project" | "repo" | "base" | "writer" | "issue" | null;
 export function NewTaskPanel(props: Props) {
   const { snap, voice, setVoiceTarget, env, defaults, onCreate, onClose } = props;
   const t = useT();
+  const talkKey = useTalkKey();
   const [project, setProject] = useState(props.project ?? userProjects(snap)[0]?.id ?? null);
   const [prompt, setPrompt] = useState("");
   const [creating, setCreating] = useState(false);
@@ -488,7 +489,7 @@ export function NewTaskPanel(props: Props) {
           </button>
           {voice.enabled && <button
             className={`icon-btn ${listening ? "is-recording" : ""}`}
-            title={t("voice.title", { key: TALK_KEY })}
+            title={t("voice.title", { key: talkKey })}
             onClick={voice.toggle}
           >
             <Mic {...ICON} />

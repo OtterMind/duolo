@@ -13,8 +13,8 @@
 | `duolo-pty` | 在 PTY 里运行 Agent CLI，VT 解析维护屏幕，按输出节奏和屏幕内容识别状态（规则由插件给） | portable-pty、vt100 |
 | `duolo-voice` | 语音：录麦克风发给 Duolo 服务器识别（要的话顺便整理）、生成热词和对话提示 | core |
 | `duolo-engine` | 调度：任务生命周期、worktree、Agent 启动与恢复、会话管理 | core、agent、chat、git、pty、automations（定时任务的时间表计算） |
-| `duolo-host` | 持有引擎、手机连接、插件宿主和工具网关，生成快照并运行方案、定时任务、巡检和额度循环 | engine、link、plugin-host |
-| `duolo-app` | 桌面应用后端（Tauri）：装配宿主，提供界面命令、窗口、菜单和系统通知 | host、engine、voice、tauri |
+| `duolo-host` | 主机不需要窗口的部分：持有引擎、手机连接、插件宿主和工具网关，生成快照（`view.rs`）并运行方案、定时任务、巡检和额度循环；主机命令（`commands.rs`）、命令的错误、从登录 shell 读环境变量（`shell_env.rs`）。本机由桌面进程直接调用，WSL 等远程主机在 `duolo serve` 里运行同一份命令（见 [design/wsl-host.md](design/wsl-host.md)） | core、engine、git、link、plugin-host |
+| `duolo-app` | 桌面应用后端（Tauri）：装配宿主，提供界面命令、窗口、菜单和系统通知；连接远程主机（`hosts.rs`） | host、engine、voice、tauri |
 | `app/` | 桌面应用界面（React + xterm.js）：侧边栏、首页、任务页、语音 | 只通过 Tauri 命令访问后端 |
 | `duolo-tui` | 终端界面（`duolo tui`，适合 SSH）：自己做 VT 合成 | engine、voice、ratatui |
 | `duolo-cli` | `duolo` 命令行入口，默认打开桌面应用 | 以上全部 |
@@ -185,7 +185,7 @@ xterm.js 画面 ◀─ Channel（原始字节）◀─ Session::attach ◀─┤
   系统通知（macOS 通知中心，第一次发时申请权限，点了切到任务；Windows 用 PowerShell 发 toast；Linux 用 `notify-send`）
   和 Dock / 任务栏图标上等你处理的任务数。什么时候发由 `duolo-engine/src/notify.rs` 判断（纯规则，有单元测试），
   `duolo-app/src/alerts.rs` 每次生成快照后调用；
-- `duolo-app/src/fnkey.rs`：按住说话。macOS 监听 Fn 键（CGEventTap），Windows / Linux 用全局快捷键 Ctrl+Shift+Space；
+- `duolo-app/src/voice_key.rs`：语音快捷键。三个系统都用全局快捷键（默认 ⌥Space / Alt+Space，不需要辅助功能权限），录音中 ↵、Esc 也临时注册成全局快捷键；
 - `duolo-app/src/main.rs`：原生菜单只在 macOS 上用；关窗口在 macOS 上是隐藏，在 Windows / Linux 上按"退出"处理（可以选在后台继续运行）；
   登录时启动、防止睡眠在 `platform.rs`（`set_launch_at_login`、`KeepAwake`）；
 - `duolo-core/src/process.rs`：按 PATH / PATHEXT 找可执行文件（Windows 上 npm 装的 `claude` 是 `claude.cmd`）、家目录；

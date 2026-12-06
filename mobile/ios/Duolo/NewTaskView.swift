@@ -50,7 +50,7 @@ struct NewTaskView: View {
                     HStack(spacing: 8) {
                         Button { withAnimation { expanded.toggle() } } label: {
                             HStack(spacing: 6) {
-                                Text(t(overview?.reviewsDisabled == true ? "mobile.new.writerSummary" : "mobile.new.summary", ["project": chosen?.name ?? "", "writer": name(writerKind), "reviewer": name(reviewerKind)]))
+                                Text(t(overview?.reviewsDisabled == true ? "mobile.new.writerSummary" : "mobile.new.summary", ["project": chosen?.label ?? "", "writer": name(writerKind), "reviewer": name(reviewerKind)]))
                                     .multilineTextAlignment(.leading)
                                 Icon("chevron-down", size: 14).rotationEffect(.degrees(expanded ? 180 : 0))
                             }
@@ -80,7 +80,7 @@ struct NewTaskView: View {
         let agents = overview?.agents ?? []
         return VStack(spacing: 0) {
             Palette.line.frame(height: 1).padding(.bottom, 8)
-            picker(t("newTask.project"), chosen?.name ?? "", (overview?.projects ?? []).map { ($0.id, $0.name) }) {
+            picker(t("newTask.project"), chosen?.label ?? "", (overview?.projects ?? []).map { ($0.id, $0.label) }) {
                 project = $0
                 base = nil
             }

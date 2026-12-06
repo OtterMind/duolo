@@ -84,6 +84,13 @@ class WireContractTest {
                     assertTrue(m.overview.dispatchDisabled && m.overview.reviewsDisabled && m.overview.automationsDisabled)
                     assertEquals(7, m.overview.rev)
                     assertEquals(listOf("main", "develop"), m.overview.projects[0].branches)
+                    // A task on a WSL host: numbered by the computer, labelled with the host.
+                    assertNull(m.overview.projects[0].host)
+                    assertEquals("shop", m.overview.projects[0].label)
+                    assertEquals("shop · Ubuntu", m.overview.projects[1].label)
+                    assertEquals(737_561_848_840_199L, m.overview.tasks[3].id)
+                    assertEquals("Ubuntu", m.overview.tasks[3].host)
+                    assertEquals(m.overview.projects[1].id, m.overview.tasks[3].project)
                     assertEquals(42L, m.overview.tasks[0].prompt?.seq)
                     assertEquals(null, m.overview.tasks[0].screen)
                     assertEquals("Pick one\n❯ Red\n  Blue", m.overview.tasks[2].screen)
@@ -419,6 +426,17 @@ class BehaviorContractTest {
         for (c in contract.at("pairing").at("invalid").jsonArray) assertNull(c.at("why").string, PairingLink.parse(c.at("link").string))
         assertNull(PairingLink.parse(""))
         assertNull(PairingLink.parse("not a link at all %%"))
+    }
+
+    @Test
+    fun plurals() {
+        val dir = Repo.root.resolve("locales")
+        for (c in contract.at("plurals").at("cases").jsonArray) {
+            val code = c.at("code").string
+            // The cases are texts, not keys: a missing key comes back as itself.
+            val t = Localizer(code) { dir.resolve(it).inputStream() }
+            assertEquals("$code ${c.at("n")}", c.at("expect").string, t(c.at("text").string, "n" to c.at("n").jsonPrimitive.int))
+        }
     }
 
     @Test

@@ -91,6 +91,9 @@ pub struct Settings {
     /// Voice input is on; unset means on (see [`Settings::migrate_voice_switch`] for where it used to live).
     #[serde(default)]
     pub voice_enabled: Option<bool>,
+    /// The voice shortcut (`alt-space`, `ctrl-alt-space` or `mod-shift-space`); unset is ⌥Space / Alt+Space.
+    #[serde(default)]
+    pub voice_shortcut: Option<String>,
     /// The dispatch bot is on; unset means on (see [`Settings::migrate_dispatch_switch`] for where it used to
     /// live).
     #[serde(default)]
@@ -211,6 +214,7 @@ impl Default for Settings {
             sound_volume: None,
             sound_muted: None,
             voice_enabled: None,
+            voice_shortcut: None,
             dispatch_enabled: None,
             bot_approval: BTreeMap::new(),
             bot_autonomy: None,

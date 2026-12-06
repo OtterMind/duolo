@@ -1,7 +1,7 @@
-import { setVoiceEnabled, useVoiceEnabled } from "../lib/voiceSwitch";
+import { setVoiceEnabled, setVoiceShortcut, useTalkKey, useVoiceEnabled } from "../lib/voiceSwitch";
 import { useAccountPlugins } from "../lib/accountPlugins";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Bot, Info, Mic, Minus, Palette, Plus, Puzzle, Search, SlidersHorizontal, Smartphone, TriangleAlert, UserRound, X } from "lucide-react";
+import { Bot, Info, Mic, Minus, Palette, Plus, Puzzle, Search, Server, SlidersHorizontal, Smartphone, TriangleAlert, UserRound, X } from "lucide-react";
 
 import { LOCALES, useI18n, type LanguagePref, type MessageKey } from "../i18n";
 import {
@@ -11,7 +11,7 @@ import {
   type BackgroundSettings as BackgroundSettingsView,
   type BotHome,
   type Check,
-  type FnKeyStatus,
+  type VoiceKeyStatus,
   type NotificationSettings,
   type Autonomy,
   type Surface,
@@ -19,7 +19,7 @@ import {
   type VoiceSettings,
 } from "../lib/api";
 import { agentOptions, defaultChoice, rememberChoice } from "../lib/agents";
-import { isMac, TALK_KEY } from "../lib/platform";
+import { isMac, isWindows, kbd, VOICE_SHORTCUTS } from "../lib/platform";
 import { agentEnabled, allPlugins } from "../lib/plugins";
 import { requestSetup, requestUpdate } from "../lib/setup";
 import { FONT_SIZES, setTerminalFontSize, terminalFontSize } from "../lib/terminalFont";
@@ -28,9 +28,10 @@ import { AgentSettings } from "./AgentSettings";
 import { AgentIcon } from "./AgentIcon";
 import { AppearanceSettings } from "./AppearanceSettings";
 import { PhoneSettings } from "./PhoneSettings";
+import { WslSettings } from "./WslSettings";
 import { PluginSettings } from "./PluginSettings";
 
-type Tab = "general" | "appearance" | "agents" | "voice" | "phone" | "accounts" | "plugins" | "about";
+type Tab = "general" | "appearance" | "agents" | "voice" | "phone" | "wsl" | "accounts" | "plugins" | "about";
 
 const TAB_KEY = "duolo.settingsTab";
 
@@ -58,6 +59,7 @@ const KEYWORDS: Record<Tab, MessageKey[]> = {
   accounts: ["account.autoSwitch", "account.freshSession", "account.add", "usage.title"],
   voice: ["settings.voiceOn", "settings.hotkey", "settings.organize", "settings.voiceWords"],
   phone: ["phone.pair", "phone.paired", "phone.localhost"],
+  wsl: ["wsl.intro", "wsl.use", "wsl.notInstalled", "host.viewLog"],
   plugins: [],
   about: ["settings.checkUpdates", "update.autoCheck", "settings.configFile", "settings.dataDir", "settings.agentVersions"],
 };
@@ -106,6 +108,8 @@ export function SettingsDialog({
     [
       { id: "voice", label: t("settings.voice"), icon: Mic },
       { id: "phone", label: t("settings.phone"), icon: Smartphone },
+      // WSL exists only on Windows; elsewhere the page isn't there at all.
+      ...(isWindows ? [{ id: "wsl" as const, label: t("settings.wsl"), icon: Server }] : []),
     ],
     [
       { id: "plugins", label: t("settings.plugins"), icon: Puzzle },
@@ -225,6 +229,7 @@ export function SettingsDialog({
             )}
             {tab === "voice" && <Voice onError={onError} />}
             {tab === "phone" && <PhoneSettings onError={onError} />}
+            {tab === "wsl" && <WslSettings onError={onError} />}
             {tab === "accounts" && <AccountSettings key={accountPlugins.revision} onError={onError} />}
             {tab === "agents" && <AgentSettings onError={onError} />}
             {tab === "plugins" && <PluginSettings onError={onError} />}
@@ -277,7 +282,11 @@ function General({ env, onError }: { env: Check[] | null; onError(err: unknown):
     const missing = selected && agentEnabled(selected) && !list.some((a) => a.id === selected);
     return (
       <>
-        {missing && <option value={selected}>{t("settings.notInstalled", { agent: selected })}</option>}
+        {missing && (
+          <option value={selected}>
+            {t("settings.notInstalled", { agent: agentOptions(env).find((a) => a.id === selected)?.name ?? selected })}
+          </option>
+        )}
         {list.map((a) => (
           <option key={a.id} value={a.id}>
             {a.name}
@@ -769,7 +778,8 @@ function Voice({ onError }: { onError(err: unknown): void }) {
   const [voice, setVoice] = useState<VoiceSettings | null>(null);
   // 编辑中的词（逗号、换行分开），离开输入框时保存，后端负责拆开去重。
   const [words, setWords] = useState("");
-  const fn = useFnKeyStatus();
+  const keyStatus = useVoiceKeyStatus();
+  const talkKey = useTalkKey();
 
   useEffect(() => {
     api.getVoiceSettings().then((v) => {
@@ -796,28 +806,10 @@ function Voice({ onError }: { onError(err: unknown): void }) {
 
   return (
     <>
-      {fn && !fn.trusted && (
+      {on && keyStatus?.taken && (
         <div className="settings-note">
           <TriangleAlert size={13} strokeWidth={1.75} />
-          <span className="grow">{t("settings.fnNeedsPermission")}</span>
-          <button
-            className="link-btn"
-            onClick={() => {
-              void api.requestFnKeyPermission();
-              void api.openSystemSettings("accessibility");
-            }}
-          >
-            {t("settings.allow")}
-          </button>
-        </div>
-      )}
-      {fn && fn.conflict && (
-        <div className="settings-note">
-          <TriangleAlert size={13} strokeWidth={1.75} />
-          <span className="grow">{t("settings.fnConflict")}</span>
-          <button className="link-btn" onClick={() => void api.openSystemSettings("keyboard")}>
-            {t("settings.change")}
-          </button>
+          <span className="grow">{t("settings.voiceShortcutTaken", { key: talkKey })}</span>
         </div>
       )}
       <div className="settings-card">
@@ -837,11 +829,26 @@ function Voice({ onError }: { onError(err: unknown): void }) {
         </label>
       </div>
       <div className="settings-card">
-        <div className="settings-row">
+        <label className="settings-row">
           <span className="grow">{t("settings.hotkey")}</span>
-          <span className="meta">
-            {t("settings.holdKey")} <kbd>{TALK_KEY}</kbd>
-          </span>
+          <select
+            value={voice?.shortcut ?? VOICE_SHORTCUTS[0].id}
+            disabled={!voice}
+            onChange={(e) => {
+              if (!voice) return;
+              setVoiceShortcut(e.target.value);
+              saveVoice({ ...voice, shortcut: e.target.value });
+            }}
+          >
+            {VOICE_SHORTCUTS.map((s) => (
+              <option key={s.id} value={s.id}>
+                {kbd(s.keys)}
+              </option>
+            ))}
+          </select>
+        </label>
+        <div className="settings-row">
+          <span className="settings-hint">{t("settings.voiceHowTo", { key: talkKey })}</span>
         </div>
         <label className="settings-row">
           <span className="grow">{t("settings.organize")}</span>
@@ -873,12 +880,12 @@ function Voice({ onError }: { onError(err: unknown): void }) {
   );
 }
 
-/** 按住 Fn 说话的状态。用户可能正在系统设置里授权，打开期间每 2 秒刷新一次。 */
-export function useFnKeyStatus() {
-  const [status, setStatus] = useState<FnKeyStatus | null>(null);
+/** Whether the voice shortcut works; refreshed every 2 seconds while settings are open. */
+export function useVoiceKeyStatus() {
+  const [status, setStatus] = useState<VoiceKeyStatus | null>(null);
   useEffect(() => {
     let alive = true;
-    const load = () => api.fnKeyStatus().then((s) => alive && setStatus(s), () => {});
+    const load = () => api.voiceKeyStatus().then((s) => alive && setStatus(s), () => {});
     void load();
     const id = window.setInterval(load, 2000);
     return () => {

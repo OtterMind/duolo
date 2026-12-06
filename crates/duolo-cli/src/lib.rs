@@ -5,6 +5,7 @@
 
 mod bot;
 pub mod host_actions;
+mod hosts;
 mod plugin;
 mod status;
 mod theme;
@@ -26,6 +27,8 @@ use duolo_engine::{check_environment, Engine, TaskOptions};
 #[derive(Debug, Parser)]
 #[command(
     name = "duolo",
+    // Not `duolo.exe` on Windows: help shows the command as you type it.
+    bin_name = "duolo",
     version,
     args_conflicts_with_subcommands = true,
     disable_help_flag = true,
@@ -178,6 +181,13 @@ enum Cmd {
     Plugin(plugin::PluginCmd),
     #[command(subcommand, disable_help_subcommand = true, disable_help_flag = true)]
     Theme(theme::ThemeCmd),
+    /// Runs this computer as a host for a Duolo desktop on another system (a WSL distro), over standard input and
+    /// output. Started by the desktop app, not by people, so it isn't listed in the help.
+    #[command(hide = true)]
+    Serve {
+        #[arg(long, required = true)]
+        stdio: bool,
+    },
 }
 
 /// `duolo plan`：调度 bot 提方案，等用户在 Duolo 里批准。
@@ -292,6 +302,13 @@ pub fn main(args: impl IntoIterator<Item = OsString>) -> ExitCode {
     if let Ok(paths) = Paths::discover() {
         i18n::apply_preference(&Settings::load(&paths.settings_file()).unwrap_or_default().language);
     }
+    // A command for a task on one of the desktop's WSL hosts (`wsl:Ubuntu/12`) runs there.
+    if let Some((distro, rest)) = hosts::forwarded(&args) {
+        return hosts::run_in(&distro, &rest).unwrap_or_else(|err| {
+            eprintln!("duolo: {}", duolo_core::error::describe(&err));
+            ExitCode::FAILURE
+        });
+    }
     let parsed = localized_command().try_get_matches_from(spaced(args)).and_then(|m| Cli::from_arg_matches(&m));
     let cli = match parsed {
         Ok(cli) => cli,
@@ -305,6 +322,18 @@ pub fn main(args: impl IntoIterator<Item = OsString>) -> ExitCode {
                 None => eprintln!("duolo: {}", duolo_core::error::describe(&err)),
             }
             ExitCode::FAILURE
+        }
+    }
+}
+
+/// What `args` print on each WSL host, under its name, with its tasks written `#wsl:<distro>/<number>`.
+fn print_hosts(distros: &[String], args: &[&str]) {
+    for distro in distros {
+        let host = format!("wsl:{distro}");
+        println!("\n{}", tf("cli.onHost", &[("host", &host)]));
+        match hosts::output_of(distro, args) {
+            Ok(text) => print!("{}", hosts::remote_text(distro, &text)),
+            Err(detail) => println!("  {}", tf("cli.hostUnreachable", &[("host", &host), ("detail", &detail)])),
         }
     }
 }
@@ -640,6 +669,24 @@ fn enabled_builtins(paths: &Paths) -> std::collections::HashSet<String> {
     builtin.map(|p| p.id()).collect()
 }
 
+/// `duolo serve --stdio`: a host for the desktop app (docs/design/wsl-host.md). Agents get this program for their
+/// hooks and as `duolo`; the host stops them when the desktop goes away.
+fn serve(paths: Paths) -> Result<()> {
+    // Started with `wsl.exe --exec`, which reads no profile: take the login shell's PATH and variables.
+    #[cfg(unix)]
+    duolo_host::shell_env::load();
+    let mut engine = engine_with_hooks(paths)?;
+    for notice in engine.take_notices() {
+        eprintln!("duolo: {}", notice.localized());
+    }
+    if let Some(dir) = std::env::current_exe().ok().and_then(|exe| exe.parent().map(Path::to_path_buf)) {
+        engine.set_cli_dir(dir);
+    }
+    let host = std::sync::Arc::new(duolo_host::HostState::new(engine));
+    duolo_host::serve::serve(std::io::stdin().lock(), std::io::stdout(), host);
+    Ok(())
+}
+
 /// 终端界面用的引擎：Agent 的钩子交给这个程序（`duolo __hook`）。
 fn engine_with_hooks(paths: Paths) -> Result<Engine> {
     let mut engine = engine_with_plugins(paths)?;
@@ -671,6 +718,7 @@ fn run(cli: Cli) -> Result<()> {
             duolo_tui::run(engine_with_hooks(paths)?, &dir)
         }
         Some(Cmd::Tui { path }) => duolo_tui::run(engine_with_hooks(paths)?, &path.unwrap_or(cwd)),
+        Some(Cmd::Serve { stdio: _ }) => serve(paths),
         Some(Cmd::Add { path }) => {
             let mut engine = open_engine(paths)?;
             let id = engine.add_project(&path)?;
@@ -788,6 +836,7 @@ fn run(cli: Cli) -> Result<()> {
             Ok(())
         }
         Some(Cmd::Ls) => {
+            let remote = hosts::wsl_hosts(&paths);
             let engine = open_engine(paths)?;
             let state = engine.state();
             if state.tasks.is_empty() {
@@ -800,24 +849,48 @@ fn run(cli: Cli) -> Result<()> {
                     let agents: Vec<String> =
                         task.agents.iter().map(|a| a.role.label(&engine.agents().name(&a.kind))).collect();
                     println!(
-                        "  #{:<4} {:<30} {:<8} {}  {}",
+                        // Padded by display width: a CJK title is twice as wide as its characters count.
+                        "  #{:<4} {}{:<8} {}  {}",
                         task.id.0,
-                        task.title,
+                        pad(&task.title, 31),
                         format_elapsed(now.saturating_sub(task.created_at)),
                         agents.join(" · "),
                         task.branch
                     );
                 }
             }
+            print_hosts(&remote, &["ls"]);
             Ok(())
         }
         Some(Cmd::Status { json }) => {
+            let remote = hosts::wsl_hosts(&paths);
             let engine = open_engine(paths)?;
             let live = duolo_engine::dispatch::read_live(engine.paths());
             if json {
-                println!("{}", serde_json::to_string_pretty(&status::json(&engine, live.as_ref()))?);
+                let mut value = status::json(&engine, live.as_ref());
+                // The WSL hosts' projects and tasks next to this computer's, named `wsl:<distro>/…`.
+                let mut unreachable = Vec::new();
+                for distro in &remote {
+                    match hosts::output_of(distro, &["status", "--json"])
+                        .and_then(|out| serde_json::from_str::<serde_json::Value>(&out).map_err(|e| e.to_string()))
+                    {
+                        Ok(status) => {
+                            if let Some(projects) = value["projects"].as_array_mut() {
+                                projects.extend(hosts::remote_projects(distro, &status));
+                            }
+                        }
+                        Err(error) => {
+                            unreachable.push(serde_json::json!({ "host": format!("wsl:{distro}"), "error": error }))
+                        }
+                    }
+                }
+                if !unreachable.is_empty() {
+                    value["unreachable_hosts"] = unreachable.into();
+                }
+                println!("{}", serde_json::to_string_pretty(&value)?);
             } else {
                 status::print(&engine, live.as_ref());
+                print_hosts(&remote, &["status"]);
             }
             Ok(())
         }
@@ -888,6 +961,11 @@ fn run(cli: Cli) -> Result<()> {
             } else {
                 std::fs::read_to_string(&file).with_context(|| format!("cannot read {}", file.display()))?
             };
+            // Plans start work on this computer only, for now: say so for a WSL host's project or task, rather than
+            // "no such project" (docs/design/wsl-host.md, section 10).
+            if let Some(on) = hosts::plan_item_on_host(&text) {
+                bail!(Plain(tf("cli.planOnHost", &[("item", &on)])));
+            }
             let draft: duolo_engine::dispatch::PlanDraft =
                 serde_json::from_str(&text).map_err(|e| Plain(tf("cli.planInvalid", &[("error", &e)])))?;
             let submitted = engine.submit_plan(draft)?;
@@ -1042,7 +1120,7 @@ fn automation(paths: Paths, cwd: &Path, cmd: AutomationCmd) -> Result<()> {
                 };
                 // 在哪里做：发进已有任务的写任务编号，否则写项目。
                 let place = a.task.map_or_else(|| a.project.0.clone(), |task| format!("#{task}"));
-                println!("#{:<4} {:<30} {:<12} {:<16} {}", a.id.0, a.name, place, a.cron, next);
+                println!("#{:<4} {}{}{:<16} {}", a.id.0, pad(&a.name, 31), pad(&place, 13), a.cron, next);
                 if let Some(run) = a.runs.last() {
                     let at = duolo_engine::automation::local_time(run.scheduled_for);
                     println!("      {}", tf("cli.automationLast", &[("when", &at), ("what", &run_text(&run.outcome))]));
@@ -1230,15 +1308,22 @@ fn installed_app() -> Option<std::path::PathBuf> {
 fn doctor(paths: &Paths) -> Result<()> {
     let engine = open_engine(paths.clone())?;
     let (config, agents) = (engine.config(), engine.available_agents());
-    println!("{}{}", pad(&t("cli.doctor.data"), 12), paths.root().display());
     let voice = engine.voice_enabled();
-    for check in
-        check_environment(config, &agents).into_iter().filter(|c| voice || c.kind != duolo_engine::CheckKind::Voice)
-    {
-        println!("{} {}{}", if check.ok { "✓" } else { "✕" }, pad(&check.name, 10), check.detail);
+    let checks: Vec<_> = check_environment(config, &agents)
+        .into_iter()
+        .filter(|c| voice || c.kind != duolo_engine::CheckKind::Voice)
+        .collect();
+    // The longest name sets the column, so a long agent name doesn't push its detail out of line.
+    let width = {
+        use unicode_width::UnicodeWidthStr;
+        checks.iter().map(|c| c.name.width() + 1).max().unwrap_or(0).max(10)
+    };
+    println!("{}{}", pad(&t("cli.doctor.data"), width + 2), paths.root().display());
+    for check in checks {
+        println!("{} {}{}", if check.ok { "✓" } else { "✕" }, pad(&check.name, width), check.detail);
     }
-    println!("{}{}", pad(&t("cli.doctor.writer"), 12), agents.name(&engine.default_writer()));
-    println!("{}{}", pad(&t("cli.doctor.reviewer"), 12), agents.name(&engine.default_reviewer()));
+    println!("{}{}", pad(&t("cli.doctor.writer"), width + 2), agents.name(&engine.default_writer()));
+    println!("{}{}", pad(&t("cli.doctor.reviewer"), width + 2), agents.name(&engine.default_reviewer()));
     if voice && config.server.is_empty() {
         println!("{}", tf("cli.doctor.voiceHint", &[("path", &paths.config_file().display())]));
     }

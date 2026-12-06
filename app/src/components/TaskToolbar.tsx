@@ -265,9 +265,9 @@ export function TaskToolbar(props: Props) {
               </div>
             ))}
             items={[
-              { label: t(isMac ? "task.reveal" : "task.openFolder"), kbd: "⌘⇧F", run: () => void api.reveal(task.worktree) },
+              { label: t(isMac ? "task.reveal" : "task.openFolder"), kbd: "⌘⇧F", run: () => void api.reveal(task.worktree, task.host) },
               ...(entries.some((e) => e.id === "shell") ? [{ label: t("shell.openHere"), kbd: "⌃`", run: () => requestShell(task.id, "new") }] : []),
-              { label: t("task.openTerminal"), run: () => void api.openTerminal(task.worktree) },
+              { label: t("task.openTerminal"), run: () => void api.openTerminal(task.worktree, task.host) },
               { label: t("task.copyPath"), run: () => void navigator.clipboard.writeText(task.worktree) },
               ...(pluginItems.length ? [{ sep: true as const }, ...pluginItems] : []),
               { sep: true },
@@ -627,7 +627,7 @@ function BotPanelButton({ bot }: { bot: BotContext }) {
   const panel = useBotPanel();
   const waiting = decideCount(bot.plans, bot.tasks, bot.ask);
   return (
-    <button className={`btn small ${panel.open ? "is-open" : ""}`} title={`${t("bot.panel")} (⌘⇧Y)`} aria-label={t("bot.panel")} onClick={toggleBotPanel}>
+    <button className={`btn small ${panel.open ? "is-open" : ""}`} title={`${t("bot.panel")} (${kbd("⌘⇧Y")})`} aria-label={t("bot.panel")} onClick={toggleBotPanel}>
       <PanelRight size={13} strokeWidth={1.75} />
       {waiting > 0 && <span className="bot-panel-count">{waiting}</span>}
     </button>

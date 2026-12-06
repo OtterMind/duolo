@@ -170,7 +170,10 @@ fn check_within(kind: CheckKind, name: &str, command: OneShot, timeout: Duration
         }
         // 装了，只是版本号半天出不来（例如正在检查更新）。
         Err(err) if err.kind() == ErrorKind::TimedOut => Check { ok: true, detail: String::new(), ..base },
-        _ => base,
+        // It ran, it just has no `--version` of its own (a command of the user's, Windows PowerShell): usable,
+        // version unknown. Only a command that can't be started is missing.
+        Ok(_) => Check { ok: true, detail: String::new(), ..base },
+        Err(_) => base,
     }
 }
 
@@ -190,6 +193,16 @@ mod tests {
     fn missing_command() {
         let check = command_check(CheckKind::Agent, "x", "duolo-no-such-command");
         assert!(!check.ok);
+    }
+
+    #[test]
+    fn a_command_without_its_own_version_flag_is_installed() {
+        #[cfg(unix)]
+        let refuses = ["sh", "-c", "echo 'unknown option' >&2; exit 2"];
+        #[cfg(windows)]
+        let refuses = ["cmd", "/c", "exit 2"];
+        let check = check_within(CheckKind::Agent, "x", refuses.map(String::from).to_vec().into(), VERSION_TIMEOUT);
+        assert!(check.ok && check.version.is_empty(), "{check:?}");
     }
 
     #[test]

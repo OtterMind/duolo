@@ -10,7 +10,8 @@ use std::sync::Mutex;
 
 use duolo_core::wire::TaskState;
 use duolo_core::Settings;
-use duolo_host::reminders::{bot_waiting, tasks, Notice};
+use duolo_host::live::StatesReport;
+use duolo_host::reminders::{bot_waiting, remote_task, tasks, Notice};
 use duolo_plugin_api::manifest::SoundEvent;
 use duolo_plugin_api::protocol::NoticeKind;
 use serde::{Deserialize, Serialize};
@@ -94,7 +95,7 @@ impl Alerts {
 
     /// The computer's channel: a system notification (not for the task the user is looking at, nor for kinds
     /// turned off in settings) and a sound.
-    pub fn show(&self, app: &AppHandle, snapshot: &Snapshot, notices: &[Notice]) {
+    pub fn show(&self, app: &AppHandle, snapshot: &Snapshot, remote: &[(String, StatesReport)], notices: &[Notice]) {
         // 窗口不在前台（隐藏、最小化、切到别的程序）时谁也没在看。
         let viewing = if self.focused.load(Ordering::Relaxed) {
             self.viewing.lock().map(|v| v.clone()).unwrap_or_default()
@@ -104,7 +105,15 @@ impl Alerts {
         let app_id = app.config().identifier.clone();
         let due = due_here(notices, self.prefs(), &viewing);
         for notice in &due {
-            let Some(task) = tasks(snapshot).find(|t| t.id == notice.task) else { continue };
+            let Some(task) = tasks(snapshot).find(|t| t.id == notice.task) else {
+                // A remote host's task (a WSL distro's).
+                if let Some((_, t)) = remote_task(remote, notice.task) {
+                    let title = if t.untitled { duolo_core::t("task.untitled") } else { t.title.clone() };
+                    let body = body_text(notice.state, &t.writer, &t.reviewer, t.issues);
+                    crate::platform::notify(&app_id, notice.task, &title, &body);
+                }
+                continue;
+            };
             if Some(task.id) == snapshot.bot {
                 if let Some(text) = bot_waiting(snapshot).filter(|_| notice.state == TaskState::NeedsYou) {
                     crate::platform::notify(&app_id, task.id, &duolo_core::t("bot.name"), &text);
@@ -163,13 +172,17 @@ fn sound_events(notices: &[Notice]) -> Vec<SoundEvent> {
 
 /// 通知的正文：谁、发生了什么。
 fn body(task: &TaskView, state: TaskState) -> String {
-    let writer = || task.agents.iter().find(|a| a.role == Role::Writer).map(|a| a.name.clone()).unwrap_or_default();
-    let reviewer = task.reviewer.name.clone();
-    let issues = task.review.as_ref().map_or(0, |r| r.issues).to_string();
+    let writer = task.agents.iter().find(|a| a.role == Role::Writer).map(|a| a.name.clone()).unwrap_or_default();
+    let issues = task.review.as_ref().map_or(0, |r| r.issues);
+    body_text(state, &writer, &task.reviewer.name, issues)
+}
+
+fn body_text(state: TaskState, writer: &str, reviewer: &str, issues: u32) -> String {
+    let issues = issues.to_string();
     match state {
-        TaskState::NeedsYou => duolo_core::tf("notify.needsYou", &[("agent", &writer())]),
-        TaskState::Crashed => duolo_core::tf("notify.crashed", &[("agent", &writer())]),
-        TaskState::Written => duolo_core::tf("notify.written", &[("agent", &writer())]),
+        TaskState::NeedsYou => duolo_core::tf("notify.needsYou", &[("agent", &writer)]),
+        TaskState::Crashed => duolo_core::tf("notify.crashed", &[("agent", &writer)]),
+        TaskState::Written => duolo_core::tf("notify.written", &[("agent", &writer)]),
         TaskState::Passed => duolo_core::tf("notify.passed", &[("agent", &reviewer)]),
         TaskState::Issues => duolo_core::tf("notify.issues", &[("agent", &reviewer), ("count", &issues)]),
         TaskState::ReviewFailed => duolo_core::tf("notify.reviewFailed", &[("agent", &reviewer)]),

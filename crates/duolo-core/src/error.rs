@@ -199,6 +199,9 @@ pub enum UserError {
     /// No plugin that turns issues into tasks is on.
     #[error("no plugin that creates tasks from issues is on")]
     NoTaskSource,
+    /// This program was built without voice input (the standalone Linux `duolo`).
+    #[error("this duolo has no voice input")]
+    VoiceNotBuilt,
     /// Voice input is turned off in settings.
     #[error("voice input is off")]
     VoiceOff,
@@ -211,6 +214,46 @@ pub enum UserError {
     /// No plugin that is on offers this tool.
     #[error("no plugin offers the tool {tool}")]
     ToolNotFound { tool: String },
+    /// A remote host (a WSL distro) isn't connected right now.
+    #[error("{host} isn't connected")]
+    HostNotConnected { host: String },
+    /// A remote host is connected but didn't answer in time.
+    #[error("{host} isn't answering")]
+    HostNotResponding { host: String },
+    /// A remote host's `duolo serve` went away.
+    #[error("lost the connection to {host}")]
+    HostDisconnected { host: String },
+    /// A remote host runs another build of Duolo than this desktop.
+    #[error("{host} runs Duolo {theirs}, this is {ours}")]
+    HostOtherBuild { host: String, theirs: String, ours: String },
+    /// WSL isn't installed on this computer; `command` installs it.
+    #[error("WSL isn't installed")]
+    WslMissing { command: String },
+    /// A plugin asked for something it can only do on this computer's own tasks (their folders, terminals,
+    /// grants) for a task or project on a WSL host.
+    #[error("plugins can't do this for tasks on WSL hosts yet")]
+    PluginOnHost,
+    /// A file pasted for an agent on a remote host is larger than it takes.
+    #[error("{file} is larger than {limit}")]
+    FileTooLarge { file: String, limit: String },
+    /// Duolo has no build for the distro's processor.
+    #[error("Duolo isn't built for {arch} ({distro})")]
+    WslUnsupportedMachine { distro: String, arch: String },
+    /// Installing `duolo` in the distro failed.
+    #[error("couldn't install Duolo in {distro}: {detail}")]
+    WslInstallFailed { distro: String, detail: String },
+    /// The distro's glibc is older than the `duolo` command needs.
+    #[error("{distro} has glibc {version}; Duolo needs {needed} or newer")]
+    WslGlibcTooOld { distro: String, version: String, needed: String },
+    /// The distro has no glibc (Alpine uses musl).
+    #[error("{distro} has no glibc")]
+    WslNoGlibc { distro: String },
+    /// Downloading the `duolo` command for a distro failed.
+    #[error("couldn't download {url}: {detail}")]
+    DownloadFailed { url: String, detail: String },
+    /// A download's SHA-256 isn't the one the release states.
+    #[error("{file} didn't download correctly")]
+    ChecksumMismatch { file: String },
 }
 
 impl UserError {
@@ -309,9 +352,23 @@ impl UserError {
             Self::PluginChanged { .. } => "pluginChanged",
             Self::NoTaskSource => "noTaskSource",
             Self::VoiceOff => "voiceOff",
+            Self::VoiceNotBuilt => "voiceNotBuilt",
             Self::ToolAccess => "toolAccess",
             Self::DispatchOff => "dispatchOff",
             Self::ToolNotFound { .. } => "toolNotFound",
+            Self::HostNotConnected { .. } => "hostNotConnected",
+            Self::HostDisconnected { .. } => "hostDisconnected",
+            Self::HostNotResponding { .. } => "hostNotResponding",
+            Self::HostOtherBuild { .. } => "hostOtherBuild",
+            Self::WslMissing { .. } => "wslMissing",
+            Self::FileTooLarge { .. } => "fileTooLarge",
+            Self::PluginOnHost => "pluginOnHost",
+            Self::WslUnsupportedMachine { .. } => "wslUnsupportedMachine",
+            Self::WslInstallFailed { .. } => "wslInstallFailed",
+            Self::WslGlibcTooOld { .. } => "wslGlibcTooOld",
+            Self::WslNoGlibc { .. } => "wslNoGlibc",
+            Self::DownloadFailed { .. } => "downloadFailed",
+            Self::ChecksumMismatch { .. } => "checksumMismatch",
         }
     }
 
@@ -343,8 +400,16 @@ impl UserError {
             Self::PlanNotFound { plan } | Self::PlanDecided { plan } => {
                 params.insert("plan", plan.to_string());
             }
-            Self::UnknownAgent { kind } | Self::UnknownAction { kind } | Self::ActionNeedsApproval { kind } => {
+            Self::UnknownAgent { kind } => {
                 params.insert("kind", kind.clone());
+                params.insert("config", data_path(|paths| paths.config_file()));
+                params.insert("agents", data_path(|paths| paths.agents()));
+            }
+            Self::UnknownAction { kind } | Self::ActionNeedsApproval { kind } => {
+                params.insert("kind", kind.clone());
+            }
+            Self::VoiceNotConfigured | Self::LinkNotConfigured | Self::ReviewNotConfigured => {
+                params.insert("config", data_path(|paths| paths.config_file()));
             }
             Self::ActionInvalid { kind, detail } => {
                 params.insert("kind", kind.clone());
@@ -427,6 +492,44 @@ impl UserError {
                 params.insert("plugin", plugin.clone());
                 params.insert("detail", detail.clone());
             }
+            Self::HostNotConnected { host } | Self::HostDisconnected { host } | Self::HostNotResponding { host } => {
+                params.insert("host", host.clone());
+            }
+            Self::HostOtherBuild { host, theirs, ours } => {
+                params.insert("host", host.clone());
+                params.insert("theirs", theirs.clone());
+                params.insert("ours", ours.clone());
+            }
+            Self::WslMissing { command } => {
+                params.insert("command", command.clone());
+            }
+            Self::FileTooLarge { file, limit } => {
+                params.insert("file", file.clone());
+                params.insert("limit", limit.clone());
+            }
+            Self::WslUnsupportedMachine { distro, arch } => {
+                params.insert("distro", distro.clone());
+                params.insert("arch", arch.clone());
+            }
+            Self::WslInstallFailed { distro, detail } => {
+                params.insert("distro", distro.clone());
+                params.insert("detail", detail.clone());
+            }
+            Self::WslGlibcTooOld { distro, version, needed } => {
+                params.insert("distro", distro.clone());
+                params.insert("version", version.clone());
+                params.insert("needed", needed.clone());
+            }
+            Self::WslNoGlibc { distro } => {
+                params.insert("distro", distro.clone());
+            }
+            Self::DownloadFailed { url, detail } => {
+                params.insert("url", url.clone());
+                params.insert("detail", detail.clone());
+            }
+            Self::ChecksumMismatch { file } => {
+                params.insert("file", file.clone());
+            }
             Self::ToolNotFound { tool } => {
                 params.insert("tool", tool.clone());
             }
@@ -442,6 +545,15 @@ pub fn describe(err: &anyhow::Error) -> String {
     match err.chain().find_map(|e| e.downcast_ref::<UserError>()) {
         Some(user) => user.localized(),
         None => crate::i18n::tf("error.internal", &[("message", &format!("{err:#}"))]),
+    }
+}
+
+/// Where a file of this machine's data folder is (`config.toml` sits in `~/.duolo` on macOS and Linux,
+/// `%USERPROFILE%\.duolo` on Windows, or wherever `DUOLO_HOME` points), for the messages that tell you to edit it.
+fn data_path(file: impl Fn(&crate::paths::Paths) -> std::path::PathBuf) -> String {
+    match crate::paths::Paths::discover() {
+        Ok(paths) => file(&paths).display().to_string(),
+        Err(_) => file(&crate::paths::Paths::at("~/.duolo")).display().to_string(),
     }
 }
 
@@ -540,9 +652,23 @@ mod tests {
             UserError::PluginChanged { plugin: "a.b".into() },
             UserError::NoTaskSource,
             UserError::VoiceOff,
+            UserError::VoiceNotBuilt,
             UserError::ToolAccess,
             UserError::DispatchOff,
             UserError::ToolNotFound { tool: "t".into() },
+            UserError::HostNotConnected { host: "h".into() },
+            UserError::HostDisconnected { host: "h".into() },
+            UserError::HostNotResponding { host: "h".into() },
+            UserError::HostOtherBuild { host: "h".into(), theirs: "1".into(), ours: "2".into() },
+            UserError::WslMissing { command: "c".into() },
+            UserError::FileTooLarge { file: "f".into(), limit: "1 MB".into() },
+            UserError::PluginOnHost,
+            UserError::WslUnsupportedMachine { distro: "d".into(), arch: "a".into() },
+            UserError::WslInstallFailed { distro: "d".into(), detail: "x".into() },
+            UserError::WslGlibcTooOld { distro: "d".into(), version: "2.27".into(), needed: "2.31".into() },
+            UserError::WslNoGlibc { distro: "d".into() },
+            UserError::DownloadFailed { url: "u".into(), detail: "x".into() },
+            UserError::ChecksumMismatch { file: "f".into() },
         ];
         for err in all {
             let key = format!("error.{}", err.code());
@@ -562,5 +688,8 @@ mod tests {
         assert_eq!(err.code(), "notGitRepo");
         assert_eq!(err.params()["path"], "/tmp/x");
         assert_eq!(err.to_string(), "/tmp/x is not inside a git repository");
+        // Messages about the config file name this machine's file, not a Unix-only `~/.duolo/config.toml`.
+        let config = UserError::LinkNotConfigured.params()["config"].clone();
+        assert!(config.ends_with("config.toml") && !config.starts_with('~'), "{config}");
     }
 }

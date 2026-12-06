@@ -15,6 +15,7 @@ import {
   type Snapshot,
   type Task,
 } from "./lib/api";
+import { followHosts, merge as mergeHosts } from "./lib/hosts";
 import { allTasks, findTask, isLive, reviewState, userProjects, writerOf } from "./lib/format";
 import * as firstPrompt from "./lib/firstPrompt";
 import { rememberPluginNames } from "./lib/pluginNames";
@@ -349,10 +350,19 @@ export function App() {
   // ---- 启动 ----
 
   useEffect(() => {
-    const unlisten = listen<Snapshot>("snapshot", (e) => setSnap(e.payload));
+    // This computer's snapshot, with the remote hosts' projects merged in (none: it is used as it comes).
+    let local: Snapshot | null = null;
+    const unlisten = listen<Snapshot>("snapshot", (e) => {
+      local = e.payload;
+      setSnap(mergeHosts(local));
+    });
+    const unfollow = followHosts(() => (local ? setSnap(mergeHosts(local)) : void refresh().catch(() => {})));
     void api.startupNotices().then((list) => list.length > 0 && setNotices(list), () => {});
-    return () => void unlisten.then((f) => f());
-  }, []);
+    return () => {
+      void unlisten.then((f) => f());
+      void unfollow.then((f) => f());
+    };
+  }, [refresh]);
 
   useEffect(() => {
     let current = true;
@@ -401,6 +411,11 @@ export function App() {
     void api.pendingUpdate().then((u) => u && setAppUpdate(u), () => {});
     return () => void unlisten.then((f) => f());
   }, []);
+  /** Agents a restart would stop now, this computer's and the hosts'. */
+  const liveAgents = () =>
+    allTasks(snapRef.current)
+      .flatMap((task) => task.agents)
+      .filter((a) => isLive(a.status)).length;
   /** 更新并重启：和退出一样，有 Agent 在运行时先确认。 */
   const installUpdate = useCallback(() => {
     const run = async () => {
@@ -414,13 +429,12 @@ export function App() {
       }
       setUpdating(false);
     };
-    const live = allTasks(snapRef.current)
-      .flatMap((task) => task.agents)
-      .filter((a) => isLive(a.status)).length;
-    if (live === 0) return void run();
+    if (liveAgents() === 0) return void run();
+    const body = () => t("update.confirmBody", { count: liveAgents() });
     setConfirm({
       title: t("update.confirmTitle"),
-      body: t("update.confirmBody", { count: live }),
+      body: body(),
+      liveBody: body,
       action: t("update.install"),
       run,
     });
@@ -434,12 +448,15 @@ export function App() {
     const update = appUpdateRef.current;
     if (!update?.ready || Date.now() - offeredAt.current < UPDATE_OFFER_EVERY_MS) return;
     offeredAt.current = Date.now();
-    const live = allTasks(snapRef.current)
-      .flatMap((task) => task.agents)
-      .filter((a) => isLive(a.status)).length;
+    // Counted as the dialog draws: a host's tasks may arrive just after the window opens.
+    const body = () => {
+      const live = liveAgents();
+      return live > 0 ? t("update.readyBodyWorking", { count: live }) : t("update.readyBody");
+    };
     setConfirm({
       title: t("update.readyTitle", { version: update.version }),
-      body: live > 0 ? t("update.readyBodyWorking", { count: live }) : t("update.readyBody"),
+      body: body(),
+      liveBody: body,
       action: t("update.restartNow"),
       cancel: t("update.later"),
       run: async () => {
@@ -737,7 +754,7 @@ export function App() {
     review: () => view.kind === "task" && toggleReview(view.task),
     "prev-task": () => cycleTask(-1),
     "next-task": () => cycleTask(1),
-    reveal: () => current && void api.reveal(current.task.worktree),
+    reveal: () => current && void api.reveal(current.task.worktree, current.task.host),
     "close-task": () => view.kind === "task" && requestClose(view.task),
     voice: voice.toggle,
   };

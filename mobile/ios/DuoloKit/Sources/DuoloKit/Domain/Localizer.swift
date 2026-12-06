@@ -33,11 +33,29 @@ public struct Localizer: Sendable {
         }
     }
 
-    /// 找不到时退回英文，再找不到返回键名。`{name}` 换成 `vars` 里的值。
+    /// 找不到时退回英文，再找不到返回键名。`{name}` 换成 `vars` 里的值，`{name|file|files}` 换成这个数对应的词形。
     public func callAsFunction(_ key: String, _ vars: [String: String] = [:]) -> String {
         var text = messages[key] ?? base[key] ?? key
-        for (name, value) in vars { text = text.replacingOccurrences(of: "{\(name)}", with: value) }
+        for (name, value) in vars {
+            while let open = text.range(of: "{\(name)|"), let close = text[open.upperBound...].firstIndex(of: "}") {
+                let forms = text[open.upperBound..<close].split(separator: "|", omittingEmptySubsequences: false).map(String.init)
+                text.replaceSubrange(open.lowerBound...close, with: Self.pluralForm(code, Int(value) ?? 0, forms))
+            }
+            text = text.replacingOccurrences(of: "{\(name)}", with: value)
+        }
         return text
+    }
+
+    /// The word for `n`: `one|other`, or `one|few|many` in Russian. Same rule as the desktop's `plural_form` and Android.
+    public static func pluralForm(_ code: String, _ n: Int, _ forms: [String]) -> String {
+        guard let one = forms.first, let other = forms.last else { return "" }
+        if code == "ru" && forms.count >= 3 {
+            if n % 10 == 1 && n % 100 != 11 { return forms[0] }
+            return (2...4).contains(n % 10) && !(12...14).contains(n % 100) ? forms[1] : forms[2]
+        }
+        // French and Portuguese count 0 as one too.
+        let single = code == "fr" || code == "pt-BR" ? n <= 1 : n == 1
+        return single ? one : other
     }
 
     public func has(_ key: String) -> Bool { base[key] != nil }

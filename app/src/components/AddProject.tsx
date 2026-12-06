@@ -18,8 +18,54 @@ export function AddProject({ adder, onAdded }: { adder: ProjectAdder; onAdded(id
   const [mode, setMode] = useState<"list" | "create" | "clone">("list");
   const done = (id: string | null) => id && onAdded(id);
 
+  if (adder.wslOffer) {
+    const { distro } = adder.wslOffer;
+    return (
+      <div className="add-project">
+        <div className="add-form">
+          <strong>{t("addProject.wslOfferTitle")}</strong>
+          <p className="meta">{t("addProject.wslOfferBody", { distro })}</p>
+          <div className="add-form-row">
+            <span className="grow" />
+            <button className="btn small" disabled={adder.busy} onClick={() => void adder.answerWslOffer(false).then(done)}>
+              {t("addProject.keepOnWindows")}
+            </button>
+            <button
+              autoFocus
+              className="btn primary small"
+              disabled={adder.busy}
+              onClick={() => void adder.answerWslOffer(true).then(done)}
+            >
+              {t("addProject.runInWsl")}
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="add-project">
+      {adder.hostChoices.length > 0 && (
+        <label className="add-form-row add-host">
+          <span className="meta">{t("addProject.runsOn")}</span>
+          <select
+            className="text-input"
+            value={adder.host ?? ""}
+            onChange={(e) => {
+              adder.setHost(e.target.value || null);
+              setMode("list");
+            }}
+          >
+            <option value="">{t("addProject.thisComputer")}</option>
+            {adder.hostChoices.map((h) => (
+              <option key={h.id} value={h.id}>
+                {t("host.badge", { name: h.name })}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       <div className="add-options">
         <button className="add-option" disabled={adder.busy} onClick={() => void adder.choose().then(done)}>
           <FolderOpen {...ICON} />
@@ -32,13 +78,16 @@ export function AddProject({ adder, onAdded }: { adder: ProjectAdder; onAdded(id
           <FolderPlus {...ICON} />
           <span>{t("addProject.create")}</span>
         </button>
-        <button
-          className={`add-option ${mode === "clone" ? "is-active" : ""}`}
-          onClick={() => setMode(mode === "clone" ? "list" : "clone")}
-        >
-          <Github {...ICON} />
-          <span>{t("addProject.clone")}</span>
-        </button>
+        {/* Cloning shows its progress from this computer; on a remote host, use New Folder and git there. */}
+        {!adder.host && (
+          <button
+            className={`add-option ${mode === "clone" ? "is-active" : ""}`}
+            onClick={() => setMode(mode === "clone" ? "list" : "clone")}
+          >
+            <Github {...ICON} />
+            <span>{t("addProject.clone")}</span>
+          </button>
+        )}
       </div>
 
       {mode === "create" && <CreateFolder adder={adder} onDone={done} onCancel={() => setMode("list")} />}
@@ -72,10 +121,12 @@ function CreateFolder({
   onCancel(): void;
 }) {
   const t = useT();
-  const home = useProjectsHome();
+  const home = useProjectsHome(adder.host);
   const [name, setName] = useState("");
   const [parent, setParent] = useState<string | null>(null);
   const where = tildify(parent ?? home);
+  // A Windows folder is joined with `\`, a folder in WSL or on macOS / Linux with `/`.
+  const sep = where.includes("\\") && !where.includes("/") ? "\\" : "/";
   return (
     <form
       className="add-form"
@@ -95,19 +146,22 @@ function CreateFolder({
       />
       <div className="add-form-row">
         <span className="meta ellipsis grow">
-          {t("addProject.location", { path: name.trim() ? `${where}/${name.trim()}` : where })}
+          {t("addProject.location", { path: name.trim() ? `${where}${sep}${name.trim()}` : where })}
         </span>
-        <button
-          type="button"
-          className="link-btn"
-          onClick={() =>
-            void openDialog({ directory: true, title: t("addProject.chooseLocation") }).then(
-              (dir) => typeof dir === "string" && setParent(dir),
-            )
-          }
-        >
-          {t("addProject.changeLocation")}
-        </button>
+        {/* The folder picker shows this computer's folders; on a remote host it goes in its own projects folder. */}
+        {!adder.host && (
+          <button
+            type="button"
+            className="link-btn"
+            onClick={() =>
+              void openDialog({ directory: true, title: t("addProject.chooseLocation") }).then(
+                (dir) => typeof dir === "string" && setParent(dir),
+              )
+            }
+          >
+            {t("addProject.changeLocation")}
+          </button>
+        )}
         <button type="submit" className="btn primary small" disabled={!name.trim() || adder.busy}>
           {adder.busy ? <span className="status status-running" /> : t("addProject.createAction")}
         </button>

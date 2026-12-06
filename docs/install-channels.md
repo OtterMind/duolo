@@ -69,8 +69,9 @@
 ### 没有桌面的服务器：只装 `duolo` 命令
 
 从 0.2.16 起，Linux 任务另外编译 `duolo-cli`，打成 `duolo-<版本>-linux-<x86_64|aarch64>.tar.gz` 放进 Release。
-`curl -fsSL https://duolo.io/install.sh | sh -s -- --cli-only` 把它装到 `~/.duolo/bin/duolo` 并加到 PATH。运行时需要
-`libasound2`、`libdbus-1-3`、`libssl3`（语音、插件、数据库插件带进来的；以后可以用 feature 去掉）。
+`curl -fsSL https://duolo.io/install.sh | sh -s -- --cli-only` 把它装到 `~/.duolo/bin/duolo` 并加到 PATH。它不带语音输入
+（`--no-default-features`），libdbus 和 OpenSSL 编译进程序里，运行时只需要 glibc 2.31 以上（Ubuntu 20.04、Debian 11 起，在 Ubuntu 20.04 里编译）；
+CI 的 `linux-cli` 任务用 `scripts/ci/check-linux-deps.sh` 检查这一点，并在干净的容器里装上、跑起来。WSL 里用的也是这个包。
 注意定时任务、调度 bot 只在桌面应用里执行；单独的命令行能建任务、用 `duolo tui`，但没有常驻进程。
 
 ### Linux：rpm、ARM

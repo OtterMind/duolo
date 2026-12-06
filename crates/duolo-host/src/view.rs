@@ -1468,6 +1468,131 @@ pub struct PullRequestView {
 mod tests {
     use super::*;
 
+    /// What one turn of the 250 ms snapshot loop costs, and how big the snapshot is, for `projects` projects of
+    /// `tasks` tasks each: the median and the 95th percentile in microseconds over `rounds` turns.
+    fn measure_snapshot_loop(projects: usize, tasks: usize, rounds: usize) -> Vec<(&'static str, f64)> {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = duolo_core::Paths::at(dir.path().join(".duolo"));
+        {
+            let mut engine = duolo_engine::Engine::open(paths.clone()).unwrap();
+            for p in 0..projects {
+                let root = dir.path().join(format!("project-{p}"));
+                std::fs::create_dir_all(&root).unwrap();
+                engine.add_project(&root).unwrap();
+            }
+        }
+        let mut state: serde_json::Value = serde_json::from_slice(&std::fs::read(paths.state_file()).unwrap()).unwrap();
+        let ids: Vec<String> =
+            state["projects"].as_array().unwrap().iter().map(|p| p["id"].as_str().unwrap().to_string()).collect();
+        let mut all = Vec::new();
+        for (p, project) in ids.iter().enumerate() {
+            for t in 0..tasks {
+                let id = p * tasks + t + 1;
+                all.push(serde_json::json!({
+                    "id": id, "project": project, "title": format!("Task {id}"), "prompt": "Make it better",
+                    "branch": format!("duolo/{id}"), "base": "main",
+                    "worktree": dir.path().join(format!("wt-{id}")).display().to_string(),
+                    "created_at": 1_700_000_000_000u64 + id as u64, "reviewer": "shell",
+                    "agents": [{ "id": 1, "kind": "shell", "role": "shell" }]
+                }));
+            }
+        }
+        state["next_task_id"] = (all.len() + 1).into();
+        state["tasks"] = all.into();
+        std::fs::write(paths.state_file(), serde_json::to_vec(&state).unwrap()).unwrap();
+        let mut engine = duolo_engine::Engine::open(paths).unwrap();
+        let mut turn = || {
+            engine.sync();
+            engine.retry_failed_resumes();
+            engine.poll_reviews();
+            engine.deliver_inbox();
+            let _ = engine.poll_events();
+            snapshot(&mut engine, false)
+        };
+        for _ in 0..10 {
+            turn();
+        }
+        let mut loop_us = Vec::new();
+        let mut json_us = Vec::new();
+        let mut bytes = 0;
+        for _ in 0..rounds {
+            let started = std::time::Instant::now();
+            let snap = turn();
+            loop_us.push(started.elapsed().as_secs_f64() * 1e6);
+            let started = std::time::Instant::now();
+            bytes = serde_json::to_vec(&snap).unwrap().len();
+            json_us.push(started.elapsed().as_secs_f64() * 1e6);
+        }
+        let at = |v: &mut Vec<f64>, q: f64| {
+            v.sort_by(f64::total_cmp);
+            v[((v.len() - 1) as f64 * q) as usize]
+        };
+        vec![
+            ("snapshot_loop_p50_us", at(&mut loop_us, 0.5)),
+            ("snapshot_loop_p95_us", at(&mut loop_us, 0.95)),
+            ("snapshot_json_p50_us", at(&mut json_us, 0.5)),
+            ("snapshot_bytes", bytes as f64),
+        ]
+    }
+
+    /// The performance baseline (`scripts/perf-baseline.sh`): the snapshot loop and the snapshot's size, against
+    /// `scripts/perf/baseline-<system>-<machine>.json` when there is one. Measured on `main` the same way before
+    /// `view.rs` moved here (docs/design/wsl-host.md, section 6).
+    #[test]
+    #[ignore = "measures; run by scripts/perf-baseline.sh in release mode"]
+    fn perf_baseline() {
+        let now = measure_snapshot_loop(30, 20, 300);
+        crate::perf::report("snapshot loop, 30 projects × 20 tasks", &now);
+    }
+
+    /// The snapshot the UI gets for a fixed state: two tasks, one forked from the other and run in place, with the
+    /// temporary folder written as `$ROOT`.
+    fn golden_snapshot() -> String {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = duolo_core::Paths::at(dir.path().join(".duolo"));
+        let shop = dir.path().join("shop");
+        std::fs::create_dir_all(&shop).unwrap();
+        duolo_engine::Engine::open(paths.clone()).unwrap().add_project(&shop).unwrap();
+        let mut state: serde_json::Value = serde_json::from_slice(&std::fs::read(paths.state_file()).unwrap()).unwrap();
+        let worktree = |n: u32| shop.join(format!("wt{n}")).display().to_string();
+        state["tasks"] = serde_json::json!([
+            {
+                "id": 1, "project": "shop", "title": "Fix the cart", "prompt": "Fix the cart total",
+                "branch": "duolo/1-fix-the-cart", "base": "main", "worktree": worktree(1),
+                "created_at": 1_700_000_000_000u64, "agents": [{ "id": 1, "kind": "shell", "role": "shell" }],
+                "reviewer": "shell"
+            },
+            {
+                "id": 2, "project": "shop", "title": "Try another way", "prompt": "", "branch": "duolo/2-try",
+                "base": "main", "worktree": worktree(2), "created_at": 1_700_000_100_000u64, "agents": [],
+                "forked_from": 1, "in_place": true, "reviewer": "shell"
+            }
+        ]);
+        state["next_task_id"] = 3.into();
+        std::fs::write(paths.state_file(), serde_json::to_vec(&state).unwrap()).unwrap();
+        let mut engine = duolo_engine::Engine::open(paths).unwrap();
+        let json = serde_json::to_string_pretty(&snapshot(&mut engine, false)).unwrap();
+        // The folder as JSON writes it (Windows' backslashes are escaped), then `/` between path parts everywhere:
+        // nothing else in this snapshot has a backslash.
+        let root = serde_json::to_string(&dir.path().display().to_string()).unwrap();
+        json.replace(&root[1..root.len() - 1], "$ROOT").replace("\\\\", "/")
+    }
+
+    /// The local snapshot is what it was before remote hosts existed: the reference file was written by `main`'s
+    /// desktop code (before `view.rs` moved into this crate) from the same state. A change to the snapshot updates it
+    /// on purpose: `DUOLO_UPDATE_GOLDEN=1 cargo test -p duolo-host local_snapshot`.
+    #[test]
+    fn local_snapshot_is_unchanged() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden/local-snapshot.json");
+        let now = golden_snapshot();
+        if std::env::var_os("DUOLO_UPDATE_GOLDEN").is_some() {
+            std::fs::write(path, &now).unwrap();
+        }
+        // Git may check the file out with Windows line endings.
+        let stored = std::fs::read_to_string(path).unwrap().replace("\r\n", "\n");
+        assert_eq!(now, stored, "the snapshot the UI gets changed");
+    }
+
     /// 按最近排时：动过的新的在前，没有任务的排在后面、保持原来的顺序。
     #[test]
     fn projects_by_touch_keeps_empty_projects_in_place() {

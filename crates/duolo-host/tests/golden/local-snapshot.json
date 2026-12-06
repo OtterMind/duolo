@@ -1,0 +1,102 @@
+{
+  "projects": [
+    {
+      "id": "shop",
+      "name": "shop",
+      "root": "$ROOT/shop",
+      "setup": null,
+      "tasks": [
+        {
+          "id": 2,
+          "title": "Try another way",
+          "prompt": "",
+          "untitled": false,
+          "branch": "duolo/2-try",
+          "base": "main",
+          "worktree": "$ROOT/shop/wt2",
+          "createdAt": 1700000100000,
+          "agents": [],
+          "reviewer": {
+            "kind": "shell",
+            "name": "Terminal"
+          },
+          "repo": "",
+          "reviewingSince": null,
+          "review": null,
+          "earlierReviews": [],
+          "state": "not_started",
+          "resumable": [],
+          "forkedFrom": 1,
+          "automation": null,
+          "issue": null,
+          "permission": null,
+          "inPlace": true,
+          "grants": {},
+          "diff": null,
+          "plan": null,
+          "last": "",
+          "waiting": null,
+          "freshSession": null
+        },
+        {
+          "id": 1,
+          "title": "Fix the cart",
+          "prompt": "Fix the cart total",
+          "untitled": false,
+          "branch": "duolo/1-fix-the-cart",
+          "base": "main",
+          "worktree": "$ROOT/shop/wt1",
+          "createdAt": 1700000000000,
+          "agents": [
+            {
+              "id": 1,
+              "kind": "shell",
+              "name": "Terminal",
+              "role": "shell",
+              "status": "not_started",
+              "session": null,
+              "surface": "terminal",
+              "chat": false,
+              "draft": null,
+              "error": null,
+              "setup": false,
+              "setupPending": false,
+              "earlyExit": null
+            }
+          ],
+          "reviewer": {
+            "kind": "shell",
+            "name": "Terminal"
+          },
+          "repo": "",
+          "reviewingSince": null,
+          "review": null,
+          "earlierReviews": [],
+          "state": "not_started",
+          "resumable": [],
+          "forkedFrom": null,
+          "automation": null,
+          "issue": null,
+          "permission": null,
+          "inPlace": false,
+          "grants": {},
+          "diff": null,
+          "plan": null,
+          "last": "",
+          "waiting": null,
+          "freshSession": null
+        }
+      ]
+    }
+  ],
+  "projectsByRecent": false,
+  "automations": [],
+  "automationsProject": null,
+  "bot": null,
+  "botProject": null,
+  "dispatch": true,
+  "plans": [],
+  "botAsk": null,
+  "running": 0,
+  "needsInput": 0
+}

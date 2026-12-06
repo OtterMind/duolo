@@ -14,13 +14,17 @@ anyhow.workspace = true
 duolo-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-# 用 Duolo 服务器识别：录麦克风，WebSocket 发过去。
-cpal.workspace = true
+# Recognized by the Duolo server: records the microphone and sends it over a WebSocket.
+cpal = { workspace = true, optional = true }
 tungstenite.workspace = true
 rustls.workspace = true
 webpki-roots.workspace = true
 ureq.workspace = true
 
+
+[features]
+# Recording the microphone (cpal: ALSA on Linux, which a machine without sound, such as a WSL distro, may lack).
+microphone = ["dep:cpal"]
 
 [dev-dependencies]
 tempfile.workspace = true

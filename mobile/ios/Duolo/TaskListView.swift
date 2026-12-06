@@ -86,13 +86,13 @@ struct TaskListView: View {
     /// 标题：全部或正在看的项目，有好几个项目时点了下拉选（和电脑侧边栏同样的顺序）；有任务在等你的项目下面写一行"等你"。
     @ViewBuilder private var projectPicker: some View {
         let t = model.t
-        let title = Text(model.currentProject?.name ?? t("mobile.filter.all")).font(.app(17, .semibold)).lineLimit(1)
+        let title = Text(model.currentProject?.label ?? t("mobile.filter.all")).font(.app(17, .semibold)).lineLimit(1)
         if model.projects.count > 1 {
             Menu {
                 pick(t("mobile.filter.all"), selected: model.currentProject == nil, waiting: false) { model.choose(project: nil) }
                 ForEach(model.projects) { project in
                     let waiting = model.rows(in: project.id).contains { $0.group == .attention }
-                    pick(project.name, selected: model.currentProject?.id == project.id, waiting: waiting) { model.choose(project: project.id) }
+                    pick(project.label, selected: model.currentProject?.id == project.id, waiting: waiting) { model.choose(project: project.id) }
                 }
             } label: {
                 HStack(spacing: 6) {
@@ -208,7 +208,7 @@ struct TaskRowView: View {
 
     /// 名字旁边的小标签：项目（看全部时）和仓库。
     private var tag: String {
-        let project = showProject ? model.project(row.task.project)?.name ?? "" : ""
+        let project = showProject ? model.project(row.task.project)?.label ?? "" : ""
         let repo = row.task.repo == project ? "" : row.task.repo
         return [project, repo].filter { !$0.isEmpty }.joined(separator: " / ")
     }

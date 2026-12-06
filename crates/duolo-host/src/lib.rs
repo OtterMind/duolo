@@ -1,50 +1,53 @@
-//! The agent host shared by the desktop and a future standalone process.
+//! What a Duolo host does without a window: its engine's services (the phone link, plugins, reminders, the
+//! background loops), the views it sends to the UI and the commands it runs.
+//!
+//! The desktop app runs the local host in its own process; a remote host (a WSL distro, see
+//! docs/design/wsl-host.md) runs the same commands in `duolo serve`. Nothing here depends on Tauri.
+
+pub mod bot_tools;
+pub mod client;
+pub mod commands;
 pub mod confirmations;
+mod error;
+pub mod hosts;
+pub mod live;
+#[doc(hidden)]
+pub mod perf;
 pub mod phone;
 pub mod phone_theme;
 pub mod plugins;
 pub mod quota_events;
 pub mod reminders;
+pub mod remote;
+pub mod rpc;
+pub mod serve;
 #[cfg(unix)]
 pub mod shell_env;
+mod state;
 pub mod tools;
 pub mod view;
+pub mod wsl;
+
+pub use error::{Error, Res};
+pub use state::HostState;
 
 use duolo_core::{Settings, TaskEvent, TaskId};
 use duolo_engine::Engine;
-use std::sync::{
-    atomic::{AtomicBool, Ordering},
-    Arc, Mutex, MutexGuard, OnceLock,
-};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::{thread, time::Duration};
 
-#[derive(Debug)]
-pub struct EngineState {
-    pub engine: Mutex<Engine>,
-    pub projects_by_recent: AtomicBool,
-}
-
-impl EngineState {
-    pub fn engine(&self) -> MutexGuard<'_, Engine> {
-        self.engine.lock().unwrap_or_else(|p| p.into_inner())
-    }
-    pub fn snapshot(&self, engine: &mut Engine) -> view::Snapshot {
-        view::snapshot(engine, self.projects_by_recent.load(Ordering::Relaxed))
-    }
-}
-
+/// The desktop's local host: the engine with what its commands keep, and the services around it.
 #[derive(Debug)]
 pub struct Runtime {
-    shared: Arc<EngineState>,
+    shared: Arc<HostState>,
     pub link: OnceLock<(duolo_link::Link, Arc<phone::AppHost>)>,
     pub plugins: OnceLock<duolo_plugin_host::Host>,
-    pub usage: duolo_engine::usage::UsageCache,
     pub confirmations: confirmations::Confirmations,
     pending: Mutex<Vec<reminders::Notice>>,
 }
 
 impl std::ops::Deref for Runtime {
-    type Target = EngineState;
+    type Target = HostState;
     fn deref(&self) -> &Self::Target {
         &self.shared
     }
@@ -53,13 +56,9 @@ impl std::ops::Deref for Runtime {
 impl Runtime {
     pub fn new(engine: Engine, settings: &Settings) -> Self {
         Self {
-            shared: Arc::new(EngineState {
-                engine: Mutex::new(engine),
-                projects_by_recent: AtomicBool::new(settings.projects_by_recent()),
-            }),
+            shared: Arc::new(HostState::with_settings(engine, settings)),
             link: OnceLock::new(),
             plugins: OnceLock::new(),
-            usage: Default::default(),
             confirmations: Default::default(),
             pending: Default::default(),
         }
@@ -82,7 +81,13 @@ impl Runtime {
 pub trait Ui: Send + Sync {
     fn snapshot(&self, snapshot: &view::Snapshot);
     fn events(&self, events: &[TaskEvent]);
-    fn background_status(&self, snapshot: &view::Snapshot, notices: &[reminders::Notice]);
+    /// The system notifications, the tray and the like, for this computer's tasks and the remote hosts' (`remote`).
+    fn background_status(
+        &self,
+        snapshot: &view::Snapshot,
+        remote: &[(String, live::StatesReport)],
+        notices: &[reminders::Notice],
+    );
     fn notify(&self, title: &str, body: &str, task: Option<TaskId>);
     fn badge(&self, plugin: &str, count: Option<u32>);
     fn plugin_event(&self, event: plugins::UiEvent);
@@ -111,14 +116,8 @@ fn spawn_snapshot_loop(state: Arc<Runtime>, ui: Arc<dyn Ui>) {
             let held = std::time::Instant::now();
             let (snapshot, events, overview, due, pushes) = {
                 let mut engine = state.engine();
-                // `duolo new`、终端界面可能刚改过任务。
-                engine.sync();
-                engine.retry_failed_resumes();
-                engine.poll_reviews();
-                // 命令行、调度 bot 发给任务的话（`duolo send`、批准的方案）。
-                engine.deliver_inbox();
-                let events = engine.poll_events();
-                let snapshot = state.snapshot(&mut engine);
+                let (snapshot, events) =
+                    live::poll(&mut engine, state.projects_by_recent.load(std::sync::atomic::Ordering::Relaxed));
                 let overview = link
                     .filter(|(link, _)| link.wants_updates())
                     .map(|(_, host)| host.overview(&mut engine, &snapshot));
@@ -136,25 +135,38 @@ fn spawn_snapshot_loop(state: Arc<Runtime>, ui: Arc<dyn Ui>) {
             // 各任务的实时状态写给命令行（调度 bot 的 `duolo status`）。
             if live_at.elapsed().as_millis() as u64 >= duolo_engine::dispatch::LIVE_EVERY_MS {
                 live_at = std::time::Instant::now();
-                write_live(&state, &snapshot);
+                live::write_live(&state.engine().paths().clone(), &snapshot);
             }
             // 拿着锁的这段挡住所有按键和手机命令，太久时记一笔，方便找界面、手机变慢的原因。
             if held.elapsed() > SLOW_SNAPSHOT {
                 eprintln!("snapshot: held the engine for {:?}", held.elapsed());
             }
-            ui.background_status(&snapshot, &due);
+            // The remote hosts' tasks: reminded, pushed and counted like this computer's.
+            let remote = state.remote.states();
+            let mut pushes = pushes;
+            if link.is_some_and(|(link, _)| link.has_phones()) {
+                pushes.extend(due.iter().filter_map(|n| reminders::remote_notice(&remote, n)));
+            }
+            ui.background_status(&snapshot, &remote, &due);
             if let Some((link, _)) = link {
                 link.notify(pushes);
             }
-            // 任务的事件流（对话、工具调用、状态、等你选……），手机端也用它。
-            if let (Some((link, _)), Some(overview)) = (link, overview) {
-                link.publish(overview, &events);
+            // 任务的事件流（对话、工具调用、状态、等你选……），手机端也用它。The remote hosts' share of the
+            // overview and their events go too: phones replace the whole overview each time.
+            let remote_events = state.remote.take_events();
+            if let (Some((link, _)), Some(mut overview)) = (link, overview) {
+                if let Some(hosts) = state.hosts.get() {
+                    state.remote.phone_parts(hosts, false).add_to(&mut overview);
+                }
+                let all: Vec<_> = events.iter().chain(&remote_events).cloned().collect();
+                link.publish(overview, &all);
             }
             // Plugins get the same events, queued per plugin; the engine lock is already released here.
             if let Some(plugins) = state.plugins.get() {
                 plugins.deliver(&events);
+                plugins.deliver(&remote_events);
                 let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
-                plugins.deliver_states(&reminders::task_states(&snapshot, now.as_millis() as u64));
+                plugins.deliver_states(&reminders::task_states(&snapshot, &remote, now.as_millis() as u64));
             }
             if !events.is_empty() {
                 ui.events(&events);
@@ -168,23 +180,11 @@ fn spawn_snapshot_loop(state: Arc<Runtime>, ui: Arc<dyn Ui>) {
     });
 }
 
-/// 把快照里各任务的状态写进实时状态文件，见 `duolo_engine::dispatch::write_live`。
-fn write_live(state: &Runtime, snapshot: &view::Snapshot) {
-    let paths = state.engine().paths().clone();
-    let tasks = snapshot.projects.iter().flat_map(|p| &p.tasks).map(|task| {
-        let live = duolo_engine::dispatch::LiveTask { state: task.state, reviewing: task.reviewing_since.is_some() };
-        (duolo_core::TaskId(task.id), live)
-    });
-    if let Err(err) = duolo_engine::dispatch::write_live(&paths, tasks) {
-        eprintln!("live: {err:#}");
-    }
-}
-
 /// Starts the plans the bot submitted that need no approval (see `duolo_engine::dispatch::start_pending`). Its own loop:
 /// creating worktrees takes seconds, and a plan should start within a second of `duolo plan propose`.
 fn spawn_plan_loop(state: Arc<Runtime>) {
     thread::spawn(move || loop {
-        duolo_engine::dispatch::start_pending(&state.engine);
+        live::start_plans(&state);
         thread::sleep(PLAN_CHECK_EVERY);
     });
 }
@@ -194,9 +194,7 @@ fn spawn_plan_loop(state: Arc<Runtime>) {
 /// Kept apart from the snapshot loop: creating a task takes seconds and must not slow the 250ms snapshots.
 fn spawn_automation_loop(state: Arc<Runtime>) {
     thread::spawn(move || loop {
-        duolo_engine::automation::run_due(&state.engine);
-        duolo_engine::patrol::run_due(&state.engine);
-        duolo_engine::wake::run_due(&state.engine);
+        live::run_due(&state);
         thread::sleep(duolo_engine::automation::CHECK_EVERY);
     });
 }

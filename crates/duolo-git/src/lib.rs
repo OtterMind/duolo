@@ -51,7 +51,7 @@ fn git_raw(dir: &Path, args: &[&str], env: &[(&str, &std::ffi::OsStr)]) -> Resul
 /// 返回包含 `path` 的仓库根目录。
 pub fn repo_root(path: &Path) -> Result<PathBuf> {
     git(path, &["rev-parse", "--show-toplevel"])
-        .map(PathBuf::from)
+        .map(|root| duolo_core::paths::native(PathBuf::from(root)))
         .map_err(|_| UserError::NotGitRepo { path: path.display().to_string() }.into())
 }
 

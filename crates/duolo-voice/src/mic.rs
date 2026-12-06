@@ -1,4 +1,6 @@
-//! 录麦克风：系统默认的输入设备，转成 16 kHz、16 位、单声道 PCM，每 100 毫秒交出一块。
+//! Records the microphone: the system's default input device, as 16 kHz, 16-bit mono PCM, a chunk every 100 ms.
+//! Built without the `microphone` feature it only says so.
+#![cfg_attr(not(feature = "microphone"), allow(dead_code, unused_imports))]
 
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{
@@ -9,7 +11,9 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use anyhow::{anyhow, Context, Result};
+#[cfg(feature = "microphone")]
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+#[cfg(feature = "microphone")]
 use cpal::{FromSample, SampleFormat, SizedSample};
 use duolo_core::UserError;
 
@@ -33,7 +37,13 @@ pub struct Mic {
 }
 
 impl Mic {
-    /// 开始录音，声音从返回的通道里取。
+    #[cfg(not(feature = "microphone"))]
+    pub fn start(_cancelled: Arc<AtomicBool>) -> Result<(Self, Receiver<Chunk>)> {
+        Err(UserError::VoiceNotBuilt.into())
+    }
+
+    /// Starts recording; the sound comes on the returned channel.
+    #[cfg(feature = "microphone")]
     pub fn start(cancelled: Arc<AtomicBool>) -> Result<(Self, Receiver<Chunk>)> {
         let (chunks, rx) = mpsc::channel();
         let (stop, stopped) = mpsc::channel::<()>();
@@ -75,6 +85,7 @@ impl Drop for Mic {
     }
 }
 
+#[cfg(feature = "microphone")]
 fn open(chunks: Sender<Chunk>) -> Result<cpal::Stream> {
     let device = cpal::default_host().default_input_device().ok_or(UserError::VoicePermission)?;
     let supported = device.default_input_config().context("cannot read the microphone format")?;
@@ -94,6 +105,7 @@ fn open(chunks: Sender<Chunk>) -> Result<cpal::Stream> {
     Ok(stream)
 }
 
+#[cfg(feature = "microphone")]
 fn build<T>(
     device: &cpal::Device,
     config: &cpal::StreamConfig,

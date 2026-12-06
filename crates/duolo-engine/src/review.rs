@@ -36,8 +36,9 @@ struct Running {
 pub(crate) struct ReviewJob {
     /// Unix 秒。
     started_at: u64,
-    /// A review being prepared still has work that quitting would interrupt.
-    preparing: Arc<AtomicBool>,
+    /// Set once the outcome is stored. Until then — preparing the copy, the reviewer running, cleaning up after
+    /// it — quitting would lose the review's work.
+    done: Arc<AtomicBool>,
     /// The child while running; empty both before launch and after exit.
     running: Arc<Mutex<Option<Running>>>,
     /// 取消了：还在准备副本时取消的，准备好也不再启动。
@@ -66,13 +67,13 @@ impl ReviewJob {
             return Err(UserError::CommandNotFound { program: command.program().into() }.into());
         }
         let (command, prompt) = (command.clone(), prompt.to_string());
-        let preparing = Arc::new(AtomicBool::new(true));
+        let done = Arc::new(AtomicBool::new(false));
         let running = Arc::new(Mutex::new(None));
         let cancelled = Arc::new(AtomicBool::new(false));
         let result = Arc::new(Mutex::new(None));
         let job = Self {
             started_at: duolo_core::text::now_secs(),
-            preparing: Arc::clone(&preparing),
+            done: Arc::clone(&done),
             running: Arc::clone(&running),
             cancelled: Arc::clone(&cancelled),
             result: Arc::clone(&result),
@@ -85,30 +86,23 @@ impl ReviewJob {
                     // 要先问它开着哪些功能（见 FeatureGate），所以也在这里做。
                     let mut review = Prompted::new(&command, Some(&prompt)).expect("argv is not empty");
                     review.in_dir(&copy).stdout(Stdio::piped()).stderr(Stdio::piped());
-                    run(review, &running, &preparing, &cancelled).map(|out| own_paths(out, &copy, &worktree))
+                    run(review, &running, &cancelled).map(|out| own_paths(out, &copy, &worktree))
                 }
-                Err(err) => {
-                    preparing.store(false, Ordering::Relaxed);
-                    Err(tf("review.copyFailed", &[("detail", &format!("{err:#}"))]))
-                }
+                Err(err) => Err(tf("review.copyFailed", &[("detail", &format!("{err:#}"))])),
             };
             // 删不掉的下次启动时再删（remove_leftovers）。
             let _ = duolo_git::remove_snapshot(&copy);
             *result.lock().unwrap_or_else(|p| p.into_inner()) = Some(outcome);
+            done.store(true, Ordering::SeqCst);
         })?;
         Ok(job)
     }
 
-    /// Count preparation and the live child without consuming the result that poll_reviews will save.
+    /// Whether quitting now would lose the review's work: from preparing the copy until its outcome is stored
+    /// (`poll_reviews` saves it; quitting saves a stored one too, see `Engine::take_shutdown`). Takes no lock, so
+    /// counting reviews never waits on one.
     pub(crate) fn is_running(&self) -> bool {
-        if self.cancelled.load(Ordering::SeqCst) {
-            return false;
-        }
-        if self.preparing.load(Ordering::Relaxed) {
-            return true;
-        }
-        let mut slot = self.running.lock().unwrap_or_else(|p| p.into_inner());
-        slot.as_mut().is_some_and(|running| matches!(running.child.try_wait(), Ok(None)))
+        !self.cancelled.load(Ordering::SeqCst) && !self.done.load(Ordering::SeqCst)
     }
 
     pub(crate) fn started_at(&self) -> u64 {
@@ -155,15 +149,8 @@ fn prepare(worktree: &Path, copy: &Path, fork: &str) -> Result<()> {
 }
 
 /// Run the reviewer in the prepared copy and collect its conclusion.
-fn run(
-    review: Prompted,
-    running: &Mutex<Option<Running>>,
-    preparing: &AtomicBool,
-    cancelled: &AtomicBool,
-) -> Result<String, String> {
+fn run(review: Prompted, running: &Mutex<Option<Running>>, cancelled: &AtomicBool) -> Result<String, String> {
     let mut slot = running.lock().unwrap_or_else(|p| p.into_inner());
-    // Hand off under the lock so a quit check cannot see a gap before the child is installed.
-    preparing.store(false, Ordering::Relaxed);
     if cancelled.load(Ordering::SeqCst) {
         return Err(t("review.didNotFinish"));
     }

@@ -157,7 +157,7 @@ impl Store {
 
     fn read(&self, path: &Path) -> Result<Read> {
         match std::fs::read(path) {
-            Ok(bytes) => Ok(parse(&bytes).map_or(Read::Damaged, |state| Read::Ok(Box::new(state)))),
+            Ok(bytes) => Ok(parse(&bytes).map_or(Read::Damaged, |state| Read::Ok(Box::new(native_paths(state))))),
             Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(Read::Missing),
             Err(err) => Err(err).with_context(|| format!("cannot read {}", path.display())),
         }
@@ -187,6 +187,20 @@ impl Store {
     }
 }
 
+/// Projects and tasks saved with the `D:/work/shop` git gave older versions read as `D:\work\shop` on Windows;
+/// the file follows at the next save.
+fn native_paths(mut state: State) -> State {
+    use crate::paths::native;
+    for project in &mut state.projects {
+        project.root = native(std::mem::take(&mut project.root));
+    }
+    for task in &mut state.tasks {
+        task.repo = task.repo.take().map(native);
+        task.worktree = native(std::mem::take(&mut task.worktree));
+    }
+    state
+}
+
 /// 字段都有默认值，`{}`、`[]` 也能解析成空的状态，但我们写的文件一定有 `next_task_id`：没有就是坏了。
 fn parse(bytes: &[u8]) -> Option<State> {
     let value: serde_json::Value = serde_json::from_slice(bytes).ok()?;
@@ -197,7 +211,9 @@ fn parse(bytes: &[u8]) -> Option<State> {
 /// 读取 JSON 文件；文件不存在时返回默认值。
 pub fn load_json<T: DeserializeOwned + Default>(path: &Path) -> Result<T> {
     match std::fs::read(path) {
-        Ok(bytes) => serde_json::from_slice(&bytes).with_context(|| format!("file is corrupted: {}", path.display())),
+        // Windows editors (Notepad, PowerShell 5's `-Encoding UTF8`) may start the file with a byte order mark.
+        Ok(bytes) => serde_json::from_slice(bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes))
+            .with_context(|| format!("file is corrupted: {}", path.display())),
         Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(T::default()),
         Err(err) => Err(err).with_context(|| format!("cannot read {}", path.display())),
     }
@@ -348,6 +364,16 @@ mod tests {
         let snapshot: Vec<u8> = load_json(&path).unwrap();
         assert_eq!(snapshot.len(), 4096);
         assert!(snapshot.iter().all(|&id| id == snapshot[0]));
+    }
+
+    #[test]
+    fn a_file_saved_with_a_byte_order_mark_is_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        std::fs::write(&path, b"\xEF\xBB\xBF{\"language\":\"en\",\"voice_enabled\":false}").unwrap();
+        let settings: crate::settings::Settings = load_json(&path).unwrap();
+        assert_eq!(settings.language, "en");
+        assert_eq!(settings.voice_enabled, Some(false));
     }
 
     #[test]

@@ -6,16 +6,16 @@ mod alerts;
 mod awake;
 mod background;
 mod commands;
-mod fnkey;
 mod host_ui;
+mod hosts;
 mod platform;
 mod plugin_files;
 mod plugins;
 mod setup;
 mod updater;
 mod uptime;
+mod voice_key;
 
-use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -28,7 +28,6 @@ use duolo_engine::Engine;
 use duolo_host::shell_env;
 use duolo_host::{phone, phone_theme, quota_events, view};
 use duolo_voice::Recorder;
-use serde::Serialize;
 #[cfg(target_os = "macos")]
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, WindowEvent};
@@ -54,8 +53,8 @@ pub struct AppState {
     asking_quit: AtomicBool,
     /// 正在运行的一键安装或登录。
     setup: setup::Setup,
-    /// 取消正在进行的克隆（界面上点了取消）。
-    clone_cancel: AtomicBool,
+    /// The terminals the UI watches on remote hosts.
+    terminals: hosts::Terminals,
     /// 系统通知和 Dock 图标上的数字。
     alerts: alerts::Alerts,
     /// Running without a window, with a tray icon (see `background`).
@@ -76,7 +75,7 @@ impl AppState {
             quit_seen: AtomicBool::new(false),
             asking_quit: AtomicBool::new(false),
             setup: setup::Setup::default(),
-            clone_cancel: AtomicBool::new(false),
+            terminals: Default::default(),
             alerts: alerts::Alerts::new(alerts::NotifyPrefs::from_settings(&settings)),
             background: background::Background::default(),
             awake: platform::KeepAwake::default(),
@@ -92,51 +91,16 @@ impl std::ops::Deref for AppState {
     }
 }
 
-/// 命令的错误。用户可处理的错误带上错误码和参数，由界面按当前语言显示；
-/// 其他错误的错误码是 `internal`，界面显示通用文案并附上英文详情。
-#[derive(Debug, Serialize)]
-pub struct Error {
-    code: &'static str,
-    params: BTreeMap<&'static str, String>,
-    message: String,
+pub use duolo_host::{Error, Res};
+
+/// Turns a Tauri error (a background job that panicked, a window that's gone) into a command's error.
+pub(crate) trait OrInternal<T> {
+    fn or_internal(self) -> Res<T>;
 }
 
-pub type Res<T> = Result<T, Error>;
-
-impl Error {
-    pub(crate) fn internal(message: String) -> Self {
-        Self { code: "internal", params: BTreeMap::new(), message }
-    }
-}
-
-impl From<UserError> for Error {
-    fn from(err: UserError) -> Self {
-        Self { code: err.code(), params: err.params(), message: err.to_string() }
-    }
-}
-
-impl From<anyhow::Error> for Error {
-    fn from(err: anyhow::Error) -> Self {
-        if let Some(duolo_plugin_host::PluginMessage(message)) = err.downcast_ref() {
-            // A plugin's own words, already in the user's language: the UI shows them as they are.
-            return Self { code: "plain", params: BTreeMap::new(), message: message.clone() };
-        }
-        match err.chain().find_map(|e| e.downcast_ref::<UserError>()) {
-            Some(user) => Self { message: format!("{err:#}"), ..user.clone().into() },
-            None => Self::internal(format!("{err:#}")),
-        }
-    }
-}
-
-impl From<tauri::Error> for Error {
-    fn from(err: tauri::Error) -> Self {
-        Self::internal(err.to_string())
-    }
-}
-
-impl From<std::io::Error> for Error {
-    fn from(err: std::io::Error) -> Self {
-        Self::internal(err.to_string())
+impl<T> OrInternal<T> for Result<T, tauri::Error> {
+    fn or_internal(self) -> Res<T> {
+        self.map_err(|err| Error::internal(err.to_string()))
     }
 }
 
@@ -241,11 +205,16 @@ fn main() {
                     let _ = ui.0.emit("desktop-prompts-changed", ());
                 }
             });
+            hosts::start(app.handle());
             duolo_host::plugins::start(&host, ui.clone(), plugins::options());
             if let Err(e) = duolo_host::tools::listen(&host) {
                 eprintln!("tool listener: {e}");
             }
             let voice = app.state::<AppState>().engine().voice_enabled();
+            let settings = app.state::<AppState>().engine().paths().settings_file();
+            let chosen = duolo_core::Settings::load(&settings).ok().and_then(|s| s.voice_shortcut);
+            voice_key::set_preset(voice_key::Preset::from_id(chosen.as_deref()));
+            refresh_menu(app.handle());
             commands::apply_voice_switch(app.handle(), voice);
             quota_events::start(host.clone());
             let handle = app.handle().clone();
@@ -259,7 +228,7 @@ fn main() {
                 }
             });
             duolo_host::start_loops(host, ui);
-            fnkey::start(app.handle().clone());
+            voice_key::start(app.handle().clone());
             updater::start(app.handle());
             Ok(())
         })
@@ -280,6 +249,17 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::snapshot,
+            hosts::hosts_list,
+            hosts::host_call,
+            hosts::host_attach,
+            hosts::host_reconnect,
+            hosts::wsl_detect,
+            hosts::host_add_wsl,
+            hosts::host_remove,
+            hosts::host_log,
+            hosts::host_reveal,
+            hosts::host_open_terminal,
+            hosts::host_clipboard_paths,
             commands::quit_options,
             request_full_quit,
             commands::go_background,
@@ -423,8 +403,7 @@ fn main() {
             commands::voice_status,
             commands::get_voice_settings,
             commands::set_voice_settings,
-            commands::fn_key_status,
-            commands::request_fn_key_permission,
+            commands::voice_key_status,
             commands::open_system_settings,
             commands::voice_finish,
             commands::log,
@@ -456,6 +435,7 @@ fn main() {
             if let Some(plugins) = state.plugins.get() {
                 plugins.shutdown();
             }
+            hosts::disconnect_all(&state);
             state.engine().shutdown();
         }
         _ => {}
@@ -670,7 +650,7 @@ fn build_menu(app: &AppHandle, locale: &str) -> tauri::Result<Menu<tauri::Wry>> 
             &PredefinedMenuItem::paste(app, Some(t("menu.paste").as_str()))?,
             &PredefinedMenuItem::select_all(app, Some(t("menu.selectAll").as_str()))?,
             &PredefinedMenuItem::separator(app)?,
-            &item("voice", &t("menu.voice"), "CmdOrCtrl+Shift+Space")?,
+            &item("voice", &t("menu.voice"), crate::voice_key::preset().accelerator())?,
         ],
     )?;
     let window_menu = Submenu::with_items(
@@ -686,21 +666,35 @@ fn build_menu(app: &AppHandle, locale: &str) -> tauri::Result<Menu<tauri::Wry>> 
     Menu::with_items(app, &[&app_menu, &task_menu, &edit_menu, &window_menu])
 }
 
+/// Rebuilds the native menu (macOS), e.g. to show another voice shortcut.
+pub fn refresh_menu(app: &AppHandle) {
+    #[cfg(target_os = "macos")]
+    if let Err(err) = set_menu(app, duolo_core::i18n::locale()) {
+        eprintln!("menu: {err}");
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = app;
+}
+
+#[cfg(target_os = "macos")]
+fn set_menu(app: &AppHandle, locale: &str) -> tauri::Result<()> {
+    app.set_menu(build_menu(app, locale)?)?;
+    if app.state::<AppState>().plugins.get().is_some() {
+        update_native_menu_item(
+            app,
+            "duolo-edit-menu",
+            "duolo:voice",
+            app.state::<AppState>().engine().voice_enabled(),
+        );
+    }
+    Ok(())
+}
+
 /// 切换界面语言：重建菜单，审阅结论也改用这种语言。
 pub fn apply_locale(app: &AppHandle, locale: &str) -> tauri::Result<()> {
     duolo_core::i18n::set_locale(locale);
     #[cfg(target_os = "macos")]
-    {
-        app.set_menu(build_menu(app, locale)?)?;
-        if app.state::<AppState>().plugins.get().is_some() {
-            update_native_menu_item(
-                app,
-                "duolo-edit-menu",
-                "duolo:voice",
-                app.state::<AppState>().engine().voice_enabled(),
-            );
-        }
-    }
+    set_menu(app, locale)?;
     let state = app.state::<AppState>();
     state.engine().set_reply_language(duolo_core::i18n::language_name(locale));
     if let Some(host) = state.plugins.get() {

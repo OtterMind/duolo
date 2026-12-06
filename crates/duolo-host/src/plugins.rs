@@ -48,7 +48,7 @@ pub fn start(state: &Arc<Runtime>, ui: Arc<dyn Ui>, options: HostOptions) {
     state.engine().set_tool_plugins(move || tools.read().unwrap_or_else(|p| p.into_inner()).clone());
     // Plugins' tools for Duolo Bot: listed from the same kind of copy, run through this host off the engine lock.
     let owner = Arc::downgrade(state);
-    let run: duolo_cli::host_actions::ToolRunner = Arc::new(move |plugin: &str, tool: &str, params| {
+    let run: crate::bot_tools::ToolRunner = Arc::new(move |plugin: &str, tool: &str, params| {
         let state =
             owner.upgrade().ok_or_else(|| duolo_core::UserError::PluginUnavailable { plugin: plugin.into() })?;
         let host =
@@ -56,7 +56,7 @@ pub fn start(state: &Arc<Runtime>, ui: Arc<dyn Ui>, options: HostOptions) {
         host.run_bot_tool(plugin, tool, params).map_err(|e| e.into_user_error().into())
     });
     let listed = move || bot_tools.read().unwrap_or_else(|p| p.into_inner()).clone();
-    state.engine().add_action_source(duolo_cli::host_actions::tools_source(listed, run));
+    state.engine().add_action_source(crate::bot_tools::tools_source(listed, run));
     let host = Host::start(paths, desk.clone(), options);
     state.engine().set_prompt_hooks(Arc::new(PluginHooks(host.clone())));
     let _ = state.plugins.set(host);
@@ -177,17 +177,26 @@ impl Desk for AppDesk {
     }
 
     fn events_since(&self, task: TaskId, after: u64) -> Vec<TaskEvent> {
-        self.state.upgrade().and_then(|state| state.engine().events_since(task, after).ok()).unwrap_or_default()
+        let Some(state) = self.state.upgrade() else { return Vec::new() };
+        if let Some(events) = crate::phone::remote_events(&state, task, after) {
+            return events;
+        }
+        let events = state.engine().events_since(task, after).unwrap_or_default();
+        events
     }
 
     fn execute(&self, id: &str, command: Command) -> CommandResult {
         match self.runtime() {
-            Ok(state) => duolo_engine::ops::execute_from(&state.engine, Some(id), command),
+            Ok(state) => crate::phone::remote_execute(&state, id, &command)
+                .unwrap_or_else(|| duolo_engine::ops::execute_from(&state.engine, Some(id), command)),
             Err(err) => CommandResult { error: Some(err.code().into()), ..Default::default() },
         }
     }
 
     fn open_terminal(&self, plugin: &str, task: TaskId) -> Result<u32, String> {
+        if crate::phone::is_remote(Some(task.0), None) {
+            return Err(duolo_core::error::describe(&UserError::PluginOnHost.into()));
+        }
         let state = self.runtime().map_err(|e| e.localized())?;
         // In the task's terminal panel, where the user watches what the plugin's commands do.
         let key =
@@ -197,6 +206,9 @@ impl Desk for AppDesk {
     }
 
     fn write_terminal(&self, plugin: &str, task: TaskId, terminal: u32, text: &str) -> Result<(), String> {
+        if crate::phone::is_remote(Some(task.0), None) {
+            return Err(duolo_core::error::describe(&UserError::PluginOnHost.into()));
+        }
         let key = duolo_core::AgentKey { task, agent: terminal };
         self.runtime()
             .map_err(|e| e.localized())?
@@ -225,6 +237,9 @@ impl Desk for AppDesk {
     }
 
     fn plugin_grants(&self, plugin: &str, project: &str) -> anyhow::Result<ProjectGrants> {
+        if crate::phone::is_remote(None, Some(project)) {
+            return Err(UserError::PluginOnHost.into());
+        }
         let grants = self.runtime()?.engine().plugin_grants(plugin, &ProjectId(project.into()))?;
         Ok(ProjectGrants {
             defaults: grants.defaults,
@@ -233,11 +248,17 @@ impl Desk for AppDesk {
     }
 
     fn set_plugin_grant(&self, plugin: &str, grant: GrantSetParams) -> anyhow::Result<()> {
+        if crate::phone::is_remote(grant.task.map(|t| t.0), Some(&grant.project)) {
+            return Err(UserError::PluginOnHost.into());
+        }
         let project = ProjectId(grant.project);
         self.runtime()?.engine().set_plugin_grant(plugin, &project, grant.task, &grant.resource, grant.level)
     }
 
     fn inherit_plugin_grant(&self, plugin: &str, grant: GrantInheritParams) -> anyhow::Result<()> {
+        if crate::phone::is_remote(Some(grant.task.0), None) {
+            return Err(UserError::PluginOnHost.into());
+        }
         self.runtime()?.engine().inherit_plugin_grant(plugin, grant.task, &grant.resource)
     }
 
@@ -249,6 +270,10 @@ impl Desk for AppDesk {
 
     fn task_call(&self, method: &str, params: serde_json::Value) -> anyhow::Result<serde_json::Value> {
         use duolo_plugin_api::protocol::{self as p, method as m};
+        // Every task method works in the task's folder or terminal on this computer: not for a WSL host's task yet.
+        if crate::phone::is_remote(params.get("task").and_then(serde_json::Value::as_u64), None) {
+            return Err(UserError::PluginOnHost.into());
+        }
         let state = self.runtime()?;
         let engine = &state.engine;
         fn parse<T: serde::de::DeserializeOwned>(params: serde_json::Value) -> anyhow::Result<T> {
@@ -368,7 +393,13 @@ mod tests {
         impl Ui for TestUi {
             fn snapshot(&self, _: &crate::view::Snapshot) {}
             fn events(&self, _: &[TaskEvent]) {}
-            fn background_status(&self, _: &crate::view::Snapshot, _: &[crate::reminders::Notice]) {}
+            fn background_status(
+                &self,
+                _: &crate::view::Snapshot,
+                _: &[(String, crate::live::StatesReport)],
+                _: &[crate::reminders::Notice],
+            ) {
+            }
             fn notify(&self, _: &str, _: &str, _: Option<TaskId>) {}
             fn badge(&self, _: &str, _: Option<u32>) {}
             fn plugin_event(&self, _: UiEvent) {}

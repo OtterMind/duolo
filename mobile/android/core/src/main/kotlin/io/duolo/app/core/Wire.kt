@@ -42,7 +42,17 @@ val WireJson = Json {
 data class AgentOption(val kind: String, val name: String, val color: String? = null)
 
 @Serializable
-data class ProjectOverview(val id: String, val name: String, val branch: String = "", val branches: List<String> = emptyList())
+data class ProjectOverview(
+    val id: String,
+    val name: String,
+    val branch: String = "",
+    val branches: List<String> = emptyList(),
+    /** The remote host it is on, by name (a WSL distro, "Ubuntu"); null for the computer itself. */
+    val host: String? = null,
+) {
+    /** What the lists show: the name, and the host for a remote project ("shop · Ubuntu"). */
+    val label: String get() = host?.let { "$name · $it" } ?: name
+}
 
 /** `seq` 是这条提示的事件编号，回答时带回去。 */
 @Serializable
@@ -208,6 +218,8 @@ data class TaskOverview(
     val state: String = "not_started",
     /** 改的是项目里的哪个仓库；项目本身就是仓库时为空。 */
     val repo: String = "",
+    /** The remote host it runs on, by name; null for the computer itself. Its number is the computer's for it. */
+    val host: String? = null,
     val writer: AgentOption,
     val reviewer: AgentOption,
     val updatedAt: Long,

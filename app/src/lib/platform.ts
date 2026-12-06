@@ -9,6 +9,8 @@
 import { convertFileSrc } from "@tauri-apps/api/core";
 
 export const isMac = navigator.userAgent.includes("Mac");
+/** Windows: the only system with WSL. */
+export const isWindows = navigator.userAgent.includes("Windows");
 
 /**
  * The URL of a file a plugin ships (served by crates/duolo-app/src/plugin_files.rs). Tauri knows how each
@@ -21,8 +23,12 @@ export function pluginFileUrl(plugin: string, file: string) {
   return `${convertFileSrc("", "duolo-plugin")}${path}`;
 }
 
-/** 按住说话的键：macOS 是 Fn，Windows / Linux 是全局快捷键（见 crates/duolo-app/src/fnkey.rs）。 */
-export const TALK_KEY = isMac ? "Fn" : "Ctrl+Shift+Space";
+/** The voice shortcuts you can pick from, written the macOS way (see crates/duolo-app/src/voice_key.rs). */
+export const VOICE_SHORTCUTS = [
+  { id: "alt-space", keys: "⌥Space" },
+  { id: "ctrl-alt-space", keys: "⌃⌥Space" },
+  { id: "mod-shift-space", keys: "⌘⇧Space" },
+] as const;
 
 /** ⌘ 加字母时不再加 Shift 的编辑键（撤销）。 */
 const EDIT_KEYS = new Set(["Z"]);

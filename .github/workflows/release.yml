@@ -43,6 +43,11 @@ concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
+# Built into every Duolo program (duolo_host::rpc::build): a desktop and the `duolo serve` it installs in WSL must be
+# the same build, so both carry the tag. Builds run by hand have no release to install from (empty: the crate version).
+env:
+  DUOLO_VERSION: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
+
 jobs:
   # 推标签时先建好草稿 Release，各平台再往里放（各自去建会同时建出两个草稿）。
   draft:
@@ -240,15 +245,17 @@ jobs:
             echo "::warning::没有 TAURI_SIGNING_PRIVATE_KEY，这次不打自动更新的包"
           fi
           pnpm tauri build --bundles appimage,deb,rpm --config "$config"
-      # The duolo command on its own, for servers without a desktop (install.sh --cli-only).
-      # It needs libasound2, libdbus-1-3 and libssl3 at run time.
+      # The duolo command on its own, for servers without a desktop (install.sh --cli-only) and the WSL distros the
+      # desktop installs it in. Without voice input, and with libdbus and OpenSSL built in, it needs only glibc: built
+      # in Ubuntu 20.04, glibc 2.31 or newer.
       - name: Standalone duolo command
         run: |
-          cargo build --release --locked -p duolo-cli
+          scripts/ci/build-linux-cli.sh --release
+          scripts/ci/check-linux-deps.sh target/glibc-2.31/release/duolo
           version="${GITHUB_REF#refs/tags/v}"
           [[ "$GITHUB_REF" == refs/tags/v* ]] || version="$(date -u +%Y%m%d)-${GITHUB_SHA::7}"
           mkdir -p target/release/bundle/cli
-          tar -czf "target/release/bundle/cli/duolo-$version-linux-${{ matrix.arch }}.tar.gz" -C target/release duolo
+          tar -czf "target/release/bundle/cli/duolo-$version-linux-${{ matrix.arch }}.tar.gz" -C target/glibc-2.31/release duolo
       - uses: actions/upload-artifact@v4
         with:
           name: duolo-linux-${{ matrix.arch }}

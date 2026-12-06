@@ -21,6 +21,7 @@ serde_json.workspace = true
 [dependencies]
 sha2.workspace = true
 anyhow.workspace = true
+base64.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 duolo-cli.workspace = true
@@ -32,13 +33,15 @@ duolo-link.workspace = true
 duolo-plugin-api.workspace = true
 duolo-plugin-host.workspace = true
 duolo-builtins.workspace = true
-duolo-voice.workspace = true
+duolo-voice = { workspace = true, features = ["microphone"] }
 which.workspace = true
 tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-single-instance = "2"
 tauri-plugin-updater = "2"
 tauri-plugin-window-state = "=2.4.1"
+# The voice shortcut (⌥Space), see voice_key.rs.
+tauri-plugin-global-shortcut = "=2.4.1"
 sys-locale.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
@@ -46,8 +49,6 @@ dbus = "0.9"
 libloading = "0.7"
 
 [target.'cfg(target_os = "macos")'.dependencies]
-core-foundation = "0.10"
-core-graphics = "0.25"
 # 系统通知（通知中心）：申请权限、发通知、点了通知切到对应的任务（见 platform.rs）。
 objc2 = "0.6"
 block2 = "0.6"
@@ -66,12 +67,8 @@ objc2-user-notifications = { version = "0.3", default-features = false, features
   "UNUserNotificationCenter",
 ] }
 
-# Windows / Linux 上按住说话用全局快捷键（macOS 监听 Fn 键，见 fnkey.rs）。
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = ["Win32_System_Console", "Win32_System_Power"] }
-
-[target.'cfg(not(target_os = "macos"))'.dependencies]
-tauri-plugin-global-shortcut = "=2.4.1"
 
 [dev-dependencies]
 tempfile.workspace = true

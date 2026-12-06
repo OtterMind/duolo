@@ -86,7 +86,7 @@ impl NativePlugin for Echo {
                 Ok(json!(host.execute("1", command)?.ok))
             }
             "slow" => {
-                std::thread::sleep(Duration::from_millis(200));
+                std::thread::sleep(Duration::from_millis(1000));
                 Ok(json!("done"))
             }
             "panic" => panic!("bug in a built-in plugin"),
@@ -224,13 +224,21 @@ fn run_together(host: &Arc<Host>, command: &'static str, n: usize) -> Vec<Result
 #[test]
 fn a_call_that_only_waited_behind_others_is_not_a_crash() {
     let (_root, _desk, host, starts) =
-        host(HostOptions { call_timeout: Duration::from_millis(300), ..HostOptions::default() });
+        host(HostOptions { call_timeout: Duration::from_millis(1500), ..HostOptions::default() });
     assert_eq!(run(&host, "ping"), Ok(json!("pong")));
     let host = Arc::new(host);
-    // One at a time: the second waits 200 ms, then takes 200 ms itself, past the limit.
-    let answers = run_together(&host, "slow", 2);
+    // One at a time: the second waits 1 s, then takes 1 s itself, past the limit; the first keeps well within it on
+    // a busy machine. Such a machine may also start the second thread only after the first call is done, so it is
+    // tried a few times.
+    let mut answers = Vec::new();
+    for _ in 0..3 {
+        answers = run_together(&host, "slow", 2);
+        if answers.iter().any(Result::is_ok) && answers.iter().any(Result::is_err) {
+            break;
+        }
+    }
     assert!(answers.iter().any(Result::is_ok) && answers.iter().any(Result::is_err), "{answers:?}");
-    std::thread::sleep(Duration::from_millis(300));
+    std::thread::sleep(Duration::from_millis(1500));
     assert_eq!(crashes(&host), 0);
     assert_eq!(run(&host, "ping"), Ok(json!("pong")));
     assert_eq!(starts.load(Ordering::SeqCst), 1, "still the same instance");

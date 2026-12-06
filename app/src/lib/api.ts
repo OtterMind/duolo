@@ -1,6 +1,18 @@
 // 后端命令的类型化封装。类型与 crates/duolo-host/src/view.rs 保持一致。
 
-import { Channel, invoke } from "@tauri-apps/api/core";
+import { Channel, invoke as invokeLocal } from "@tauri-apps/api/core";
+import { attachRemote, hostCall, merge, route, sameHost, taskOn } from "./hosts";
+
+/** A host command on the host `task` runs on: a remote one's, or this computer's without a remote task. */
+function onHostOf<T>(task: number | undefined, cmd: string, args: Record<string, unknown>): Promise<T> {
+  const on = task === undefined ? null : taskOn(task);
+  return on ? hostCall<T>(on.host, cmd, args) : invokeLocal<T>(cmd, args);
+}
+
+/** Every command goes through here: one for a remote task or project goes to its host (`hosts.ts`). */
+function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+  return (route(cmd, args) as Promise<T> | null) ?? invokeLocal<T>(cmd, args);
+}
 
 export type Status = "not_started" | "running" | "needs_input" | "idle" | "exited" | "failed";
 
@@ -67,6 +79,8 @@ export interface Draft {
 }
 
 export interface Task {
+  /** The remote host it runs on; absent for this computer. Added by `hosts.ts`. */
+  host?: string;
   id: number;
   title: string;
   prompt: string;
@@ -315,6 +329,8 @@ export interface Finding {
 }
 
 export interface Project {
+  /** The remote host it is on (a WSL distro, `wsl:<name>`); absent for this computer. Added by `hosts.ts`. */
+  host?: string;
   id: string;
   name: string;
   root: string;
@@ -340,6 +356,8 @@ export interface CloneProgress {
 
 /** 定时任务：按时间表交给 Agent 一个需求，每次在项目里新建任务，或者发进一个已有的任务。 */
 export interface Automation {
+  /** The remote host it runs on; absent for this computer. Added by `hosts.ts`. */
+  host?: string;
   id: number;
   name: string;
   /** 在哪个项目（不针对哪个项目的是 `Snapshot.automationsProject`）。 */
@@ -401,6 +419,20 @@ export interface AutomationInput {
 export interface TaskToolbar {
   hidden: string[];
   order: string[];
+}
+
+/** A WSL distro (`duolo_host::wsl::Distro`). */
+export interface WslDistro {
+  name: string;
+  /** 1 or 2. */
+  version: number;
+  default: boolean;
+}
+
+/** WSL on this computer (`duolo_host::wsl::Detected`). */
+export interface WslDetected {
+  installed: boolean;
+  distros: WslDistro[];
 }
 
 export interface Snapshot {
@@ -999,18 +1031,20 @@ export interface VoiceSettings {
   organize: boolean;
   /** 要认准的词，识别时当热词。 */
   words: string[];
+  /** The voice shortcut's preset (see `VOICE_SHORTCUTS`). */
+  shortcut?: string;
 }
 
-export interface FnKeyStatus {
-  /** 按住 Fn 说话已经生效。 */
+export interface VoiceKeyStatus {
+  /** The voice shortcut is registered. */
   active: boolean;
-  /** 已有辅助功能权限。 */
-  trusted: boolean;
-  /** 系统里按 🌐 键会弹出表情或切换输入法，和按住 Fn 冲突。 */
-  conflict: boolean;
+  /** Another program holds it. */
+  taken: boolean;
+  /** The preset in use (see `VOICE_SHORTCUTS`). */
+  shortcut: string;
 }
 
-export type SettingsPane = "keyboard" | "accessibility" | "microphone" | "speech" | "sound" | "notifications";
+export type SettingsPane = "microphone" | "speech" | "sound" | "notifications";
 
 /** 系统通知的开关（设置 → 通用），和 `commands.rs` 的 `NotificationSettings` 一致。 */
 export interface NotificationPrefs {
@@ -1039,15 +1073,17 @@ export interface AgentRef {
 export const agentKey = (r: AgentRef) => `${r.task}:${r.agent}`;
 
 export const api = {
-  log: (message: string) => void invoke("log", { message }).catch(() => {}),
-  snapshot: () => invoke<Snapshot>("snapshot"),
+  log: (message: string) => void invokeLocal("log", { message }).catch(() => {}),
+  snapshot: () => invokeLocal<Snapshot>("snapshot").then(merge),
   quitSeen: () => invoke<void>("quit_seen"),
   startupNotices: () => invoke<unknown[]>("startup_notices"),
   environment: () => invoke<Check[]>("environment"),
   takeOpenRequest: () => invoke<string | null>("take_open_request"),
   addProject: (path: string) => invoke<string>("add_project", { path }),
   /** 把项目挪到 `before` 前面，`before` 为 null 时挪到最后。 */
-  moveProject: (project: string, before: string | null) => invoke<void>("move_project", { project, before }),
+  /** Projects move among those of their own host. */
+  moveProject: (project: string, before: string | null) =>
+    invoke<void>("move_project", { project, before: before && !sameHost(project, before) ? null : before }),
   projectsByRecent: () => invoke<boolean>("projects_by_recent"),
   setProjectsByRecent: (on: boolean) => invoke<void>("set_projects_by_recent", { on }),
   dispatchEnabled: () => invoke<boolean>("dispatch_enabled"),
@@ -1102,8 +1138,9 @@ export const api = {
   /** A call from a plugin's own panel, on its behalf: the plugin's capabilities apply (`Host::ui_call`). */
   pluginCall: (plugin: string, method: string, params: unknown) =>
     invoke<unknown>("plugin_call", { plugin, method, params }),
+  /** Plugins run on this computer, a remote task's included (they reach its host themselves). */
   pluginRun: (plugin: string, command: string, task: number | null, agent: number | null = null) =>
-    invoke<unknown>("plugin_run", { plugin, command, task, agent }),
+    invokeLocal<unknown>("plugin_run", { plugin, command, task, agent }),
   /** Toolbar buttons and "More" menu items of the plugins that are on; read again on `plugins-changed`. */
   taskActions: () => invoke<TaskAction[]>("task_actions"),
   setSound: (volume: number, muted: boolean) => invoke<void>("set_sound", { volume, muted }),
@@ -1194,7 +1231,9 @@ export const api = {
   prTarget: (task: number) => invoke<PrTarget>("pr_target", { task }),
   createPr: (task: number, message: string, title: string, body: string, base: string) =>
     invoke<PullRequest>("create_pr", { task, message, title, body, base }),
-  reveal: (path: string) => invoke<void>("reveal", { path }),
+  /** Shows a folder or file in Finder / File Explorer; on a remote `host`, through `\\wsl.localhost`. */
+  reveal: (path: string, host?: string) =>
+    host ? invokeLocal<void>("host_reveal", { host, path }) : invokeLocal<void>("reveal", { path }),
   setDefaultReviewer: (agent: string) => invoke<void>("set_default_reviewer", { agent }),
   setDefaultSurface: (surface: Surface) => invoke<void>("set_default_surface", { surface }),
   /** 版本，数据和配置文件在哪里。 */
@@ -1207,9 +1246,15 @@ export const api = {
   autoCheckUpdates: () => invoke<boolean>("auto_check_updates"),
   setAutoCheckUpdates: (on: boolean) => invoke<void>("set_auto_check_updates", { on }),
   appInfo: () => invoke<{ version: string; dataDir: string; configFile: string }>("app_info"),
-  openTerminal: (path: string) => invoke<void>("open_terminal", { path }),
+  /** A terminal in a folder; on a remote `host`, a shell in its distro. */
+  openTerminal: (path: string, host?: string) =>
+    host ? invokeLocal<void>("host_open_terminal", { host, path }) : invokeLocal<void>("open_terminal", { path }),
   /** 剪贴板里的文件或图片对应的路径（复制的图片先存成临时 PNG）；只有文字时为空。 */
-  clipboardPaths: () => invoke<string[]>("clipboard_paths"),
+  /** For a remote task, paths its agent can read: files are uploaded to its host. */
+  clipboardPaths: (task?: number) => {
+    const on = task === undefined ? null : taskOn(task);
+    return on ? invokeLocal<string[]>("host_clipboard_paths", { host: on.host }) : invokeLocal<string[]>("clipboard_paths");
+  },
   /** 用默认浏览器打开网址（只打开 http / https）。 */
   openUrl: (url: string) => invoke<void>("open_url", { url }),
   linkStatus: () => invoke<LinkStatus>("link_status"),
@@ -1221,13 +1266,13 @@ export const api = {
   linkLocalhost: () => invoke<boolean>("link_localhost"),
   setLinkLocalhost: (on: boolean) => invoke<void>("set_link_localhost", { on }),
   /** 连上服务器开始录音；`task` 用来带上热词和最近的对话。 */
-  voiceStart: (task?: number, project?: string) => invoke<void>("voice_start", { task, project }),
+  /** Recording is always this computer's; for a remote task the desktop asks its host for the task's words. */
+  voiceStart: (task?: number, project?: string) => invokeLocal<void>("voice_start", { task, project }),
   voiceCancel: () => invoke<void>("voice_cancel"),
   voiceStatus: () => invoke<VoiceStatus>("voice_status"),
   getVoiceSettings: () => invoke<VoiceSettings>("get_voice_settings"),
   setVoiceSettings: (voice: VoiceSettings) => invoke<void>("set_voice_settings", { voice }),
-  fnKeyStatus: () => invoke<FnKeyStatus>("fn_key_status"),
-  requestFnKeyPermission: () => invoke<void>("request_fn_key_permission"),
+  voiceKeyStatus: () => invoke<VoiceKeyStatus>("voice_key_status"),
   openSystemSettings: (pane: SettingsPane) => invoke<void>("open_system_settings", { pane }),
   notificationSettings: () => invoke<NotificationSettings>("notification_settings"),
   setNotificationSettings: (prefs: NotificationPrefs) => invoke<void>("set_notification_settings", { prefs }),
@@ -1251,11 +1296,21 @@ export const api = {
   setKeepAwake: (on: boolean) => invoke<void>("set_keep_awake", { on }),
   offlineSummary: () => invoke<OfflineSummary>("offline_summary"),
 
+  /** WSL on this computer, from the registry (nothing elsewhere; nothing is started). */
+  wslDetect: () => invokeLocal<WslDetected>("wsl_detect"),
+  /** Adds a WSL distro as a host and connects it; returns its id (`wsl:<distro>`). */
+  hostAddWsl: (distro: string) => invokeLocal<string>("host_add_wsl", { distro }),
+  /** Disconnects a remote host and takes it off the list; its projects stay on it. */
+  hostRemove: (host: string) => invokeLocal<void>("host_remove", { host }),
+  hostReconnect: (host: string) => invokeLocal<void>("host_reconnect", { host }),
+  /** The end of a remote host's own log. */
+  hostLog: (host: string) => invokeLocal<string>("host_log", { host }),
+
   /** Receive the specified session's history followed by its live output. */
   attach(r: AgentRef, session: number, onData: (bytes: Uint8Array) => void) {
     const channel = new Channel<ArrayBuffer | number[]>();
     channel.onmessage = (data) => onData(data instanceof ArrayBuffer ? new Uint8Array(data) : Uint8Array.from(data));
-    return invoke<void>("attach", { ...r, session, onData: channel });
+    return attachRemote(r.task, r.agent, session, channel) ?? invokeLocal<void>("attach", { ...r, session, onData: channel });
   },
 
   /**
@@ -1285,15 +1340,17 @@ export const api = {
   setupSignedIn: (agent: string, account?: string) =>
     invoke<boolean | null>("setup_signed_in", { agent, account: account ?? null }),
   /** 一种 Agent 的账号和登录状态（要查一会儿）。 */
-  agentAccounts: (agent: string) => invoke<AgentAccount[]>("agent_accounts", { agent }),
-  chooseAccount: (agent: string, id: string) => invoke<void>("choose_account", { agent, id }),
+  /** An agent's accounts; with a remote `task`, those on its host (a WSL distro has its own sign-ins). */
+  agentAccounts: (agent: string, task?: number) => onHostOf<AgentAccount[]>(task, "agent_accounts", { agent }),
+  chooseAccount: (agent: string, id: string, task?: number) => onHostOf<void>(task, "choose_account", { agent, id }),
   removeAccount: (agent: string, id: string) => invoke<void>("remove_account", { agent, id }),
   usageMeterEnabled: () => invoke<boolean>("usage_meter_enabled"),
   autoSwitchAccount: () => invoke<boolean | null>("auto_switch_account"),
   /** 任务现在用的账号的额度；不支持、查不到时为 null。后端按账号缓存，过一两分钟重新查。 */
   reportedUsage: () => invoke<ProviderUsage[]>("reported_usage"),
   accountUsage: (task: number, force = false) => invoke<AccountUsage | null>("account_usage", { task, force }),
-  agentUsage: (agent: string, force = false) => invoke<AccountUsage[]>("agent_usage", { agent, force }),
+  agentUsage: (agent: string, force = false, task?: number) =>
+    onHostOf<AccountUsage[]>(task, "agent_usage", { agent, force }),
   setAutoSwitchAccount: (on: boolean) => invoke<void>("set_auto_switch_account", { on }),
   /** 换账号时上下文太大就开新会话接着做（默认开着）。 */
   freshSessionOnSwitch: () => invoke<boolean>("fresh_session_on_switch"),

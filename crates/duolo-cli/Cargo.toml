@@ -18,6 +18,11 @@ path = "src/main.rs"
 [lints]
 workspace = true
 
+[features]
+default = ["voice"]
+# The standalone Linux build leaves it out so it runs where there is no sound library (WSL, servers).
+voice = ["duolo-tui/voice"]
+
 [dependencies]
 which.workspace = true
 unicode-width.workspace = true
@@ -25,6 +30,7 @@ anyhow.workspace = true
 clap.workspace = true
 duolo-core.workspace = true
 duolo-engine.workspace = true
+duolo-host.workspace = true
 duolo-git.workspace = true
 duolo-plugin-api.workspace = true
 duolo-plugin-host.workspace = true
@@ -33,3 +39,6 @@ duolo-tui.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
+
+[dev-dependencies]
+base64.workspace = true

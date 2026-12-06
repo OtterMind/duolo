@@ -234,6 +234,15 @@ body.is-resizing * {
   border: 1px solid var(--line);
   color: var(--dim);
 }
+/* Ctrl+Shift+K takes the room of the placeholder in a narrow sidebar: there it is in the tooltip only. */
+.search-box {
+  container-type: inline-size;
+}
+@container (max-width: 300px) {
+  .search-box kbd.long {
+    display: none;
+  }
+}
 .search-box:focus-within {
   border-color: var(--focus);
 }
@@ -1444,6 +1453,61 @@ body.is-resizing * {
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
+/* Settings → WSL, and remote hosts in the sidebar */
+.wsl-distro + .wsl-distro {
+  border-top: 1px solid var(--line);
+}
+.wsl-notice {
+  min-height: 0;
+  padding-top: 0;
+}
+.wsl-command {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 9px;
+  padding: 6px 6px 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font: 12px var(--mono);
+  user-select: text;
+}
+.settings-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin: 8px 0 14px;
+}
+.host-log {
+  max-height: 260px;
+  margin: 0 0 9px;
+  overflow: auto;
+  font: 11.5px/1.5 var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.add-host {
+  margin-bottom: 10px;
+}
+.add-host select {
+  flex: 1;
+}
+.host-badge {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 3px;
+  max-width: 96px;
+  overflow: hidden;
+  color: var(--dim);
+  font-size: 10.5px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.host-badge.is-failed {
+  color: var(--danger-text);
+  cursor: pointer;
+}
 /* 设置 → 手机 */
 .link-dot {
   flex: none;
@@ -1639,6 +1703,12 @@ body.is-resizing * {
 }
 .link-btn:hover {
   text-decoration: underline;
+}
+/* A link that is cut off (an automation run's summary) has to shrink with its row, not push it off screen. */
+.link-btn.ellipsis {
+  flex: 0 1 auto;
+  min-width: 0;
+  text-align: left;
 }
 .switch {
   appearance: none;
@@ -2107,7 +2177,8 @@ body.is-dragging-pane * {
 }
 .task-main {
   flex: 1;
-  min-width: 0;
+  /* The agent keeps some room in a narrow window; the side panels give way first. */
+  min-width: 240px;
   overflow: hidden;
   position: relative;
   display: flex;
@@ -2116,7 +2187,8 @@ body.is-dragging-pane * {
 
 .review-panel {
   width: 380px;
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 260px;
   display: flex;
   flex-direction: column;
   border-left: 1px solid var(--line);
@@ -2488,10 +2560,6 @@ body.is-dragging-pane * {
   font: 12px var(--mono);
   color: var(--text);
   font-variant-numeric: tabular-nums;
-}
-.voice-lock {
-  display: inline-flex;
-  color: var(--dim);
 }
 .waveform {
   display: inline-flex;
@@ -3895,8 +3963,8 @@ body.is-dragging-pane * {
 
 /* 任务页的"改动"面板：左边文件列表，右边 diff，底部留言、合并、提 PR */
 .changes-panel {
-  flex: none;
-  min-width: 320px;
+  flex: 0 1 auto;
+  min-width: 260px;
   display: flex;
   flex-direction: column;
   background: var(--side);

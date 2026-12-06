@@ -652,7 +652,11 @@ impl Engine {
     /// 在 `parent` 下新建文件夹 `name`，初始化为 git 仓库，并加为项目。
     pub fn create_project_folder(&mut self, parent: &Path, name: &str) -> Result<ProjectId> {
         let dir = new_folder(parent, name)?;
-        duolo_git::init_repo(&dir)?;
+        if let Err(err) = duolo_git::init_repo(&dir) {
+            // The folder was made just now and holds nothing of the user's: don't leave it behind.
+            let _ = std::fs::remove_dir_all(&dir);
+            return Err(err);
+        }
         self.add_project(&dir)
     }
 
@@ -1484,8 +1488,10 @@ impl Engine {
         self.take_shutdown()();
     }
 
-    /// Detach the owned processes under the engine lock, then run the stop outside it.
+    /// Detach the owned processes under the engine lock, then run the stop outside it. Reviews that already
+    /// finished are saved first: their outcome may not have been collected yet.
     pub fn take_shutdown(&mut self) -> impl FnOnce() + Send + 'static + use<> {
+        self.poll_reviews();
         let sessions = self.sessions.drain().map(|(_, session)| session).collect();
         let chats = self.chats.drain().map(|(_, chat)| chat).collect();
         let reviews = self.reviews.drain().map(|(_, review)| review).collect::<Vec<_>>();
@@ -1670,7 +1676,7 @@ pub fn repos_in(root: &Path) -> Vec<PathBuf> {
 /// 在 `parent` 下新建文件夹 `name`（父目录不存在时一起建）。已存在时报错。
 fn new_folder(parent: &Path, name: &str) -> Result<PathBuf> {
     let name = name.trim();
-    if name.is_empty() || name.contains('/') || name.starts_with('.') {
+    if !usable_folder_name(name, cfg!(windows)) {
         return Err(UserError::NotAFolder { path: name.to_string() }.into());
     }
     let dir = parent.join(name);
@@ -1679,6 +1685,23 @@ fn new_folder(parent: &Path, name: &str) -> Result<PathBuf> {
     }
     std::fs::create_dir_all(&dir)?;
     Ok(dir)
+}
+
+/// A name a new folder can have. Windows also refuses `<>:"\|?*`, a trailing dot and device names such as
+/// `CON` or `nul.txt` (Windows 11 makes some of them, then nothing can open them).
+fn usable_folder_name(name: &str, windows: bool) -> bool {
+    if name.is_empty() || name.contains('/') || name.starts_with('.') || name.chars().any(char::is_control) {
+        return false;
+    }
+    if !windows {
+        return true;
+    }
+    let stem = name.split('.').next().unwrap_or(name).trim_end().to_ascii_uppercase();
+    let device = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || (stem.len() == 4
+            && (stem.starts_with("COM") || stem.starts_with("LPT"))
+            && (b'1'..=b'9').contains(&stem.as_bytes()[3]));
+    !device && !name.ends_with('.') && !name.contains(['<', '>', ':', '"', '\\', '|', '?', '*'])
 }
 
 /// 保存不了没提交的改动：用户能处理的原因原样返回，其他的说明任务没有关闭。
@@ -1759,6 +1782,18 @@ pub(crate) mod tests {
     fn git(dir: &Path, args: &[&str]) {
         let ok = Command::new("git").arg("-C").arg(dir).args(args).status().unwrap().success();
         assert!(ok, "git {args:?}");
+    }
+
+    #[test]
+    fn folder_names_windows_cannot_open_are_refused() {
+        for good in ["shop", "my app", "笔记", "v1.2", "COM0", "console"] {
+            assert!(usable_folder_name(good, true), "{good}");
+        }
+        for bad in ["a:b", "a\\b", "what?", "CON", "nul.txt", "Com1", "lpt9.log", "end.", ".hidden", "a/b", ""] {
+            assert!(!usable_folder_name(bad, true), "{bad}");
+        }
+        // Elsewhere only `/` and a leading dot are out.
+        assert!(usable_folder_name("a:b", false) && usable_folder_name("CON", false));
     }
 
     /// 用 `sh -c cat` 冒充 Agent，测试不依赖真实的 claude / codex。
@@ -2074,7 +2109,7 @@ pub(crate) mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn quit_counts_a_review_from_preparation_until_the_reviewer_exits() {
+    fn quit_counts_a_review_from_preparation_until_its_outcome_is_stored() {
         let (dir, mut engine, project) = engine_with_repo();
         let id = engine.create_task(&project, "Review changes").unwrap();
         let worktree = &engine.state().task(id).unwrap().worktree;
@@ -2104,15 +2139,36 @@ pub(crate) mod tests {
         assert_eq!(engine.live_agent_count(), 1, "reviewer process is running");
         std::fs::write(release, "").unwrap();
         while engine.live_agent_count() != 0 {
-            assert!(Instant::now() < deadline, "exited reviewer still counted");
+            assert!(Instant::now() < deadline, "finished review still counted");
             thread::sleep(Duration::from_millis(10));
         }
         assert!(engine.review_started_at(id).is_some(), "the job has not been collected");
-        while engine.poll_reviews().is_empty() {
-            assert!(Instant::now() < deadline, "review result missing");
+        // It stops counting only once its outcome is there to save.
+        assert_eq!(engine.poll_reviews(), [id]);
+        assert!(engine.state().task(id).unwrap().review.as_ref().unwrap().ok);
+    }
+
+    /// Quitting right after a review finished, before the snapshot loop collected it, keeps its conclusion.
+    #[cfg(unix)]
+    #[test]
+    fn quitting_saves_a_review_that_just_finished() {
+        let (dir, mut engine, project) = engine_with_repo();
+        let id = engine.create_task(&project, "Review changes").unwrap();
+        drop(engine);
+        let home = dir.path().join("home");
+        let command = serde_json::to_string(&["sh", "-c", "echo 'No issues found'"]).unwrap();
+        std::fs::write(home.join("config.toml"), format!("review_command = {command}")).unwrap();
+        let mut engine = Engine::open(Paths::at(&home)).unwrap();
+        engine.start_review(id).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while engine.live_agent_count() != 0 {
+            assert!(Instant::now() < deadline, "review did not finish");
             thread::sleep(Duration::from_millis(10));
         }
-        assert!(engine.state().task(id).unwrap().review.as_ref().unwrap().ok);
+        engine.take_shutdown()();
+        drop(engine);
+        let engine = Engine::open(Paths::at(&home)).unwrap();
+        assert!(engine.state().task(id).unwrap().review.as_ref().is_some_and(|r| r.ok), "the conclusion was lost");
     }
 
     #[test]

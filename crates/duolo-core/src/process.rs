@@ -99,6 +99,8 @@ pub struct OneShot {
 /// the user (unlike a shared temporary folder, nobody else can put their own file there first).
 pub fn write_files(base: &std::path::Path, files: &[(String, String)]) -> io::Result<std::path::PathBuf> {
     use std::hash::{Hash, Hasher};
+    // Absolute: the program may run in another folder (a review runs in its copy of the repository).
+    let base = &std::path::absolute(base)?;
     let mut hasher = std::hash::DefaultHasher::new();
     files.hash(&mut hasher);
     let dir = base.join(format!("{:016x}", hasher.finish()));
@@ -234,7 +236,7 @@ pub struct Prompted {
     stdin: Option<String>,
     /// Why its [`OneShot::files`] could not be written: then it is not started (they may be what keeps it safe,
     /// e.g. a settings file that turns hooks off).
-    files_failed: Option<String>,
+    files_failed: Option<crate::UserError>,
 }
 
 impl Prompted {
@@ -258,10 +260,16 @@ impl Prompted {
         let mut files_failed = None;
         let mut folder = String::new();
         if !one.files.is_empty() {
-            match files.map(|base| write_files(base, &one.files)) {
-                Some(Ok(dir)) => folder = dir.display().to_string(),
-                Some(Err(err)) => files_failed = Some(err.to_string()),
-                None => files_failed = Some("Duolo's data folder is unknown".into()),
+            let failed = |path: &std::path::Path, detail: String| crate::UserError::AgentFilesFailed {
+                path: path.display().to_string(),
+                detail,
+            };
+            match files {
+                Some(base) => match write_files(base, &one.files) {
+                    Ok(dir) => folder = dir.display().to_string(),
+                    Err(err) => files_failed = Some(failed(base, err.to_string())),
+                },
+                None => files_failed = Some(failed(std::path::Path::new("agent-files"), crate::paths::HOME_ENV.into())),
             }
         }
         cmd.envs(one.env.iter().map(|(k, v)| (k, v.replace("{files}", &folder))));
@@ -294,7 +302,7 @@ impl Prompted {
     /// 启动，连同它之后启动的子进程一起管理（见 [`spawn_tree`]）。
     pub fn spawn(mut self) -> io::Result<(Child, ProcessTree)> {
         if let Some(why) = self.files_failed {
-            return Err(io::Error::other(format!("cannot write the files it needs: {why}")));
+            return Err(io::Error::other(why));
         }
         let (mut child, tree) = spawn_tree(&mut self.cmd)?;
         if let (Some(text), Some(mut pipe)) = (self.stdin, child.stdin.take()) {
@@ -581,7 +589,9 @@ mod tests {
             prompted.in_dir(dir.path());
             prompted.spawn()
         };
-        assert!(start(&one, Some(&blocked)).is_err());
+        let err = start(&one, Some(&blocked)).unwrap_err();
+        let user = err.get_ref().and_then(|e| e.downcast_ref::<crate::UserError>());
+        assert!(matches!(user, Some(crate::UserError::AgentFilesFailed { path, .. }) if path.contains("not-a-folder")));
         assert!(start(&one, None).is_err(), "no data folder either");
         std::thread::sleep(Duration::from_millis(300));
         assert!(!marker.exists());
@@ -590,6 +600,24 @@ mod tests {
         let (mut child, _tree) = start(&plain, Some(&blocked)).unwrap();
         assert!(child.wait().unwrap().success());
         assert!(marker.exists());
+    }
+
+    /// Duolo's data folder given as a relative path: the program, running in another folder, still finds them.
+    #[cfg(unix)]
+    #[test]
+    fn files_are_found_from_another_folder() {
+        let base = tempfile::tempdir_in(".").unwrap();
+        let relative = std::path::Path::new(".").join(base.path().file_name().unwrap());
+        let files = vec![("settings.json".to_string(), "hooks off".to_string())];
+        let argv = ["sh", "-c", "cat \"$SETTINGS\""].map(String::from).to_vec();
+        let one =
+            OneShot { files, env: vec![("SETTINGS".into(), "{files}/settings.json".into())], ..OneShot::from(argv) };
+        let elsewhere = tempfile::tempdir().unwrap();
+        let mut prompted = Prompted::build(&one, None, false, Some(&relative));
+        prompted.in_dir(elsewhere.path());
+        prompted.cmd.stdout(Stdio::piped());
+        let (child, _tree) = prompted.spawn().unwrap();
+        assert_eq!(String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap(), "hooks off");
     }
 
     #[test]

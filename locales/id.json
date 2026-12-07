@@ -501,6 +501,7 @@
   "error.chatUnsupported": "Agen ini tidak mendukung mode obrolan.",
   "error.chatCannotContinue": "Mode obrolan agen ini tidak bisa melanjutkan percakapan yang dimulai di terminalnya. Percakapan tetap di terminal; untuk memakai mode obrolan, buat tugas baru.",
   "error.sessionNotKnownYet": "Duolo belum menemukan sesi percakapan ini, jadi mode obrolan tidak bisa melanjutkannya. Percakapan tetap di terminal; coba beralih lagi beberapa detik lagi.",
+  "error.agentFilesFailed": "Duolo tidak bisa menulis {path}, yang dibutuhkan agen agar berjalan aman, jadi agen tidak dijalankan: {detail}",
   "task.surfaceTerminal": "Terminal: baris perintah {agent} sendiri",
   "task.surfaceChat": "Obrolan: bicara dengan {agent} di sini, sesi yang sama",
   "task.surfaceChatTitle": "Beralih ke obrolan?",

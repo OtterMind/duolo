@@ -65,6 +65,8 @@ pub enum UserError {
     ChatCannotContinue,
     #[error("the session of this conversation is not known yet")]
     SessionNotKnownYet,
+    #[error("cannot write {path}, which the agent needs to run safely: {detail}")]
+    AgentFilesFailed { path: String, detail: String },
     #[error("the account is gone")]
     AccountNotFound,
     #[error("the earlier session can no longer be resumed")]
@@ -291,6 +293,7 @@ impl UserError {
             Self::ChatUnsupported => "chatUnsupported",
             Self::ChatCannotContinue => "chatCannotContinue",
             Self::SessionNotKnownYet => "sessionNotKnownYet",
+            Self::AgentFilesFailed { .. } => "agentFilesFailed",
             Self::AccountNotFound => "accountNotFound",
             Self::EarlierSessionGone => "earlierSessionGone",
             Self::PromptChanged => "promptChanged",
@@ -416,6 +419,10 @@ impl UserError {
             }
             Self::VoiceNotConfigured | Self::LinkNotConfigured | Self::ReviewNotConfigured => {
                 params.insert("config", data_path(|paths| paths.config_file()));
+            }
+            Self::AgentFilesFailed { path, detail } => {
+                params.insert("path", path.clone());
+                params.insert("detail", detail.clone());
             }
             Self::ActionInvalid { kind, detail } => {
                 params.insert("kind", kind.clone());
@@ -597,6 +604,7 @@ mod tests {
             UserError::ChatUnsupported,
             UserError::ChatCannotContinue,
             UserError::SessionNotKnownYet,
+            UserError::AgentFilesFailed { path: "p".into(), detail: "d".into() },
             UserError::AccountNotFound,
             UserError::EarlierSessionGone,
             UserError::TaskNotFound,

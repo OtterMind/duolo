@@ -501,6 +501,7 @@
   "error.chatUnsupported": "Dieser Agent unterstützt den Chatmodus nicht.",
   "error.chatCannotContinue": "Der Chatmodus dieses Agents kann ein im Terminal begonnenes Gespräch nicht fortsetzen. Es bleibt im Terminal; für den Chatmodus starte eine neue Aufgabe.",
   "error.sessionNotKnownYet": "Duolo hat noch nicht erkannt, in welcher Sitzung dieses Gespräch läuft, daher könnte der Chatmodus es nicht fortsetzen. Es bleibt im Terminal; versuche es in ein paar Sekunden erneut.",
+  "error.agentFilesFailed": "Duolo konnte {path} nicht schreiben, das der Agent für einen sicheren Lauf braucht, daher wurde er nicht gestartet: {detail}",
   "task.surfaceTerminal": "Terminal: die eigene Befehlszeile von {agent}",
   "task.surfaceChat": "Chat: hier mit {agent} sprechen, gleiche Sitzung",
   "task.surfaceChatTitle": "Zum Chat wechseln?",

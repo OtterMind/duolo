@@ -501,6 +501,7 @@
   "error.chatUnsupported": "Questo agente non supporta la modalità chat.",
   "error.chatCannotContinue": "La modalità chat di questo agente non può continuare una conversazione iniziata nel terminale. Resta nel terminale; per usare la chat, crea un nuovo task.",
   "error.sessionNotKnownYet": "Duolo non ha ancora trovato in quale sessione si trova questa conversazione, quindi la modalità chat non potrebbe continuarla. Resta nel terminale; riprova a passare tra qualche secondo.",
+  "error.agentFilesFailed": "Duolo non è riuscito a scrivere {path}, necessario all'agente per funzionare in sicurezza, quindi non è stato avviato: {detail}",
   "task.surfaceTerminal": "Terminale: la riga di comando di {agent}",
   "task.surfaceChat": "Chat: parla con {agent} qui, stessa sessione",
   "task.surfaceChatTitle": "Passare alla chat?",

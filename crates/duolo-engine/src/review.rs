@@ -154,7 +154,13 @@ fn run(review: Prompted, running: &Mutex<Option<Running>>, cancelled: &AtomicBoo
     if cancelled.load(Ordering::SeqCst) {
         return Err(t("review.didNotFinish"));
     }
-    let (mut child, tree) = review.spawn().map_err(|err| failure_text(&err.to_string()))?;
+    let (mut child, tree) = review.spawn().map_err(|err| {
+        // Refused before it started (the files it needs could not be written): say why, in the user's language.
+        match err.get_ref().and_then(|e| e.downcast_ref::<duolo_core::UserError>()) {
+            Some(user) => format!("{}\n{}", t("review.didNotFinish"), user.localized()),
+            None => failure_text(&err.to_string()),
+        }
+    })?;
     let (Some(mut stdout), Some(mut stderr)) = (child.stdout.take(), child.stderr.take()) else {
         drop(slot);
         stop(Some(Running { child, tree }));

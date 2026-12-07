@@ -501,6 +501,7 @@
   "error.chatUnsupported": "이 Agent는 채팅 모드를 지원하지 않습니다.",
   "error.chatCannotContinue": "이 Agent의 채팅 모드는 터미널에서 시작한 대화를 이어갈 수 없습니다. 대화는 터미널에 그대로 둡니다. 채팅 모드를 쓰려면 새 작업을 만드세요.",
   "error.sessionNotKnownYet": "Duolo가 이 대화가 어느 세션인지 아직 찾지 못해 채팅 모드에서 이어갈 수 없습니다. 대화는 터미널에 그대로 둡니다. 몇 초 뒤에 다시 전환해 보세요.",
+  "error.agentFilesFailed": "Agent를 안전하게 실행하는 데 필요한 {path}을(를) Duolo가 쓰지 못해 시작하지 않았습니다: {detail}",
   "task.surfaceTerminal": "터미널: {agent} 자체 명령줄",
   "task.surfaceChat": "채팅: 여기서 {agent}와 대화 (같은 세션 이어서)",
   "task.surfaceChatTitle": "채팅으로 전환할까요?",

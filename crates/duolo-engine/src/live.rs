@@ -1480,6 +1480,9 @@ mod tests {
 
     /// An agent that takes an Enter arriving with the paste as a new line (CodeBuddy Code): with `submit_delay_ms`
     /// Duolo presses it a moment later, and a message sent meanwhile waits instead of joining the first one.
+    /// Unix only, like the other tests with a Perl agent in raw mode: under Windows' ConPTY its reads do not show
+    /// when the input arrived.
+    #[cfg(unix)]
     #[test]
     fn a_delayed_enter_sends_the_message() {
         let (dir, engine, project) = engine("cat");

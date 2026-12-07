@@ -842,11 +842,12 @@ function execute(command: Record<string, unknown>): { ok: boolean; task?: number
       later(5000, () => update(task, () => (say(task, "agent", "Fixed them."), status(task, "idle"))));
       return { ok: true };
     }
-    case "decide_finding": return { ok: false, error: "reviewChanged" };
+    // An older phone's decision counts unchecked, as on the computer; the newer one names what it decided on.
+    case "decide_finding":
     case "decide_finding_seen": {
       const finding = task.review?.findings?.find((f) => f.id === command.item);
       if (!finding) return { ok: false, error: "internal" };
-      if (command.round !== (task.review?.round ?? 1) || command.revision !== (finding.revision ?? 0) || finding.fixed !== false || finding.decision) return { ok: false, error: "reviewChanged" };
+      if (command.type === "decide_finding_seen" && (command.round !== (task.review?.round ?? 1) || command.revision !== (finding.revision ?? 0) || finding.fixed !== false || finding.decision)) return { ok: false, error: "reviewChanged" };
       finding.revision = (finding.revision ?? 0) + 1;
       finding.decision = String(command.decision);
       finding.open = finding.decision === "must_fix";
@@ -877,8 +878,6 @@ function onPhoneMessage(phone: Phone, text: string) {
   const message = JSON.parse(text);
   received.push(message);
   switch (message.type) {
-    case "fork_status":
-      return sendTo(phone, { v: 1, type: "result", id: message.id, result: done.get(message.id) ?? { ok: false, error: "commandUnconfirmed" } });
     case "sync":
       return sendTo(phone, overview());
     case "review_round": {

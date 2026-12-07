@@ -73,8 +73,6 @@ pub struct Closed {
 /// 准备好、还没建 worktree 的新任务，见 [`Engine::prepare_task`]。
 #[derive(Debug, Clone)]
 pub struct NewTask {
-    pub(crate) project_instance: String,
-    pub(crate) checkout_ref: Option<String>,
     pub(crate) task: Task,
     pub(crate) repo: PathBuf,
     /// 分出的任务：照着这个 worktree 现在的样子建（见 [`Engine::prepare_fork`]）。
@@ -82,19 +80,6 @@ pub struct NewTask {
 }
 
 impl NewTask {
-    pub(crate) fn pin_checkout(&mut self) -> Result<()> {
-        let reference = format!("refs/duolo/creations/{}", uuid::Uuid::new_v4());
-        if !self.task.in_place {
-            let source = match &self.like {
-                Some(from) => duolo_git::snapshot_commit(from, crate::switch::FORK_MESSAGE)?,
-                None => self.task.base.clone(),
-            };
-            duolo_git::pin_checkout(&self.repo, &reference, &source, self.like.as_deref().unwrap_or(&self.repo))?;
-        }
-        self.checkout_ref = Some(reference);
-        Ok(())
-    }
-
     /// 建分支和 worktree，再把被 git 忽略、又要带过去的文件（`.env` 这些，见 [`duolo_git::copy_ignored`]）
     /// 从主仓库复制过去；分出的任务从原来那个任务的 worktree 复制。复制不了的不影响建任务。
     pub fn check_out(&self) -> Result<()> {
@@ -104,25 +89,13 @@ impl NewTask {
         }
         match &self.like {
             Some(from) => {
-                let snapshot = match &self.checkout_ref {
-                    Some(reference) => reference.clone(),
-                    None => duolo_git::snapshot_commit(from, crate::switch::FORK_MESSAGE)?,
-                };
+                let snapshot = duolo_git::snapshot_commit(from, crate::switch::FORK_MESSAGE)?;
                 duolo_git::add_worktree_like(&self.repo, &self.task.worktree, &self.task.branch, &snapshot)?;
             }
-            None => duolo_git::add_worktree(
-                &self.repo,
-                &self.task.worktree,
-                &self.task.branch,
-                self.checkout_ref.as_ref().unwrap_or(&self.task.base),
-            )?,
+            None => duolo_git::add_worktree(&self.repo, &self.task.worktree, &self.task.branch, &self.task.base)?,
         }
         let from = self.like.as_deref().unwrap_or(&self.repo);
-        if let Some(reference) = &self.checkout_ref {
-            duolo_git::restore_checkout_files(&self.repo, reference, &self.task.worktree)?;
-        } else {
-            let _ = duolo_git::copy_ignored(from, &self.task.worktree);
-        }
+        let _ = duolo_git::copy_ignored(from, &self.task.worktree);
         Ok(())
     }
 }
@@ -617,7 +590,6 @@ impl Engine {
             state.projects.insert(
                 0,
                 Project {
-                    instance: uuid::Uuid::new_v4().to_string(),
                     id: id.clone(),
                     name,
                     root,
@@ -651,21 +623,6 @@ impl Engine {
                 return Err(UserError::ProjectHasTasks.into());
             }
             state.projects.retain(|p| &p.id != id);
-            // Tasks it was still making aren't finished after a restart.
-            for pending in state.pending_creations.iter().filter(|p| &p.task.project == id) {
-                state.creation_results.insert(
-                    pending.origin.clone(),
-                    (
-                        now_secs(),
-                        duolo_core::CommandResult {
-                            ok: false,
-                            task: None,
-                            error: Some(UserError::ProjectNotFound.code().into()),
-                        },
-                    ),
-                );
-            }
-            state.pending_creations.retain(|p| &p.task.project != id);
             Ok(())
         })
     }
@@ -850,7 +807,7 @@ impl Engine {
             answers: Vec::new(),
             trust_grants: Some(Vec::new()),
         };
-        Ok(NewTask { task, repo, like: None, project_instance: project.instance, checkout_ref: None })
+        Ok(NewTask { task, repo, like: None })
     }
 
     /// 新建一个直接在 `folder` 里运行的任务（项目不是 git 仓库，或者仓库还没有提交）：没有分支和工作目录。
@@ -897,7 +854,7 @@ impl Engine {
             answers: Vec::new(),
             trust_grants: Some(Vec::new()),
         };
-        Ok(NewTask { task, repo: folder, like: None, project_instance: project.instance.clone(), checkout_ref: None })
+        Ok(NewTask { task, repo: folder, like: None })
     }
 
     /// 要用 git 的功能（审阅、看改动、合并、分出新任务）：直接在项目文件夹里运行的任务做不了。
@@ -912,89 +869,20 @@ impl Engine {
     /// 新建任务的最后一步：登记。项目设了初始化命令的，任务里另开一个终端运行它（界面打开任务时启动，
     /// 见 [`Engine::start_setup`]），Agent 照常启动、不等它。
     pub fn finish_task(&mut self, new: NewTask) -> Result<TaskId> {
-        let NewTask { mut task, project_instance, checkout_ref, .. } = new;
+        let NewTask { mut task, .. } = new;
         let id = task.id;
         self.update(|state| {
-            // The project may have been removed while the worktree was made, or before a restart finished it.
-            let project = state
-                .project(&task.project)
-                .filter(|p| p.instance == project_instance)
-                .ok_or(UserError::ProjectNotFound)?;
-            let setup = project.setup.clone();
-            if checkout_ref.is_some()
-                && !state.pending_creations.iter().any(|p| {
-                    p.task.id == id
-                        && p.checkout_ref == checkout_ref
-                        && Some(p.origin.as_str()) == task.origin.as_deref()
-                })
-            {
-                return Err(UserError::TaskChanged.into());
-            }
+            // The project may have been removed while the worktree was made.
+            let setup = state.project(&task.project).ok_or(UserError::ProjectNotFound)?.setup.clone();
             if let Some(command) = setup.filter(|c| !c.trim().is_empty()) {
                 let shell = AgentSpec::new(task.next_agent_id(), AgentKind::shell(), AgentRole::Shell);
                 task.agents.push(AgentSpec { prompt: Some(command), setup: true, ..shell });
             }
-            state.pending_creations.retain(|p| p.task.id != task.id);
             state.tasks.push(task);
             Ok(())
         })?;
         self.record_renamed(id, true);
         Ok(id)
-    }
-
-    /// Keeps `new` in the state before its worktree is made, for the command `origin` to finish it if Duolo quits
-    /// half-way (see `crate::ops::created_by`). Reservations older than a phone command can be resent are dropped.
-    pub(crate) fn reserve(&mut self, new: &NewTask, origin: &str) -> Result<()> {
-        let now = now_secs();
-        let pending = duolo_core::PendingCreation {
-            origin: origin.to_string(),
-            project_instance: new.project_instance.clone(),
-            checkout_ref: new.checkout_ref.clone(),
-            at: now,
-            task: new.task.clone(),
-            repo: new.repo.clone(),
-            like: new.like.clone(),
-        };
-        let ttl = duolo_core::wire::COMMAND_TTL_MS / 1000;
-        self.update(|state| {
-            state.creation_results.retain(|_, (at, _)| now.saturating_sub(*at) <= ttl + 86400);
-            if state.creation_results.contains_key(origin) {
-                return Err(UserError::TaskChanged.into());
-            }
-            state.pending_creations.retain(|p| now.saturating_sub(p.at) <= ttl);
-            if state.project(&pending.task.project).is_none_or(|p| p.instance != pending.project_instance) {
-                return Err(UserError::ProjectNotFound.into());
-            }
-            if state.tasks.iter().any(|t| t.origin.as_deref() == Some(origin))
-                || state.pending_creations.iter().any(|p| p.origin == origin)
-            {
-                return Err(UserError::TaskChanged.into());
-            }
-            state.pending_creations.push(pending);
-            Ok(())
-        })
-    }
-
-    /// The task command `origin` was creating when Duolo quit, not added yet.
-    pub(crate) fn reserved(&self, origin: &str) -> Option<NewTask> {
-        let pending = self.state.pending_creations.iter().find(|p| p.origin == origin)?;
-        Some(NewTask {
-            project_instance: pending.project_instance.clone(),
-            checkout_ref: pending.checkout_ref.clone(),
-            task: pending.task.clone(),
-            repo: pending.repo.clone(),
-            like: pending.like.clone(),
-        })
-    }
-
-    /// Forgets a reserved task that couldn't be made.
-    pub(crate) fn unreserve(&mut self, task: TaskId) {
-        if self.state.pending_creations.iter().any(|p| p.task.id == task) {
-            let _ = self.update(|state| {
-                state.pending_creations.retain(|p| p.task.id != task);
-                Ok(())
-            });
-        }
     }
 
     /// 给还没有需求的任务补上需求：更新标题，并把自动起的分支名换成 `branch`（没给时按需求生成；
@@ -1148,18 +1036,6 @@ impl Engine {
             self.forget_handoffs(id);
         }
         self.update(|state| {
-            if let Some(origin) = state.task(id).and_then(|t| t.origin.clone()) {
-                state.creation_results.entry(origin).or_insert_with(|| {
-                    (
-                        now_secs(),
-                        duolo_core::CommandResult {
-                            ok: false,
-                            task: Some(id),
-                            error: Some(UserError::TaskNotFound.code().into()),
-                        },
-                    )
-                });
-            }
             state.tasks.retain(|t| t.id != id);
             Ok(())
         })?;

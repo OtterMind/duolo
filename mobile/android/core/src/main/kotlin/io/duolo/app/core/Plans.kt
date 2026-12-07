@@ -66,8 +66,10 @@ sealed interface Pending {
          */
         fun of(plans: List<PlanOverview>, tasks: List<TaskOverview>, ask: BotAskOverview? = null): List<Pending> {
             val proposed = plans.filter { it.status == "proposed" && !it.direct }.sortedBy { it.createdAt }
-            val deciding = tasks.filter { t -> t.prompt == null && t.review?.findings?.any { it.awaitsYou } == true }
-            return proposed.map(::Plan) + listOfNotNull(ask?.let(::Ask)) + tasks.filter { it.prompt != null }.map(::Choice) + deciding.map(::Review)
+            // Waiting for you: a choice it can read, or only its screen to answer from (as the computer counts the icon).
+            val deciding = tasks.filter { t -> t.state != "needs_you" && t.review?.findings?.any { it.awaitsYou } == true }
+            return proposed.map(::Plan) + listOfNotNull(ask?.let(::Ask)) + tasks.filter { it.state == "needs_you" }.map(::Choice) +
+                deciding.map(::Review)
         }
     }
 }

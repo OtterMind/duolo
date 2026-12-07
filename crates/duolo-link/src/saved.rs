@@ -71,8 +71,6 @@ pub struct DoneCommand {
 #[serde(rename_all = "camelCase")]
 pub struct RunningCommand {
     pub id: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub fork: Option<duolo_core::TaskId>,
     /// 开始执行的时间（Unix 毫秒）。
     pub at: u64,
     /// 手机发出命令的时间（Unix 毫秒）。
@@ -153,8 +151,8 @@ mod tests {
                 DoneCommand { id: "c".into(), at: 0, result: CommandResult::default(), sent: 10 * DONE_TTL_MS },
             ],
             running: vec![
-                RunningCommand { id: "r1".into(), fork: None, at: 0, sent: 0 },
-                RunningCommand { id: "r2".into(), fork: None, at: DONE_TTL_MS, sent: 0 },
+                RunningCommand { id: "r1".into(), at: 0, sent: 0 },
+                RunningCommand { id: "r2".into(), at: DONE_TTL_MS, sent: 0 },
             ],
             ..Saved::default()
         };

@@ -252,9 +252,9 @@ pub fn check(saved: &Saved, busy: &HashSet<String>, id: &str, at: u64, command: 
 }
 
 /// 开始执行：先记下来（要保存），电脑在执行中退出时下次能认出来。
-pub fn start(saved: &mut Saved, id: &str, at: u64, now: u64, fork: Option<TaskId>) {
+pub fn start(saved: &mut Saved, id: &str, at: u64, now: u64) {
     if !saved.is_running(id) {
-        saved.running.push(RunningCommand { id: id.to_string(), at: now, sent: at, fork });
+        saved.running.push(RunningCommand { id: id.to_string(), at: now, sent: at });
     }
 }
 
@@ -389,7 +389,7 @@ mod tests {
     #[test]
     fn a_fork_cut_short_is_recovered_like_a_new_task() {
         let mut saved = Saved::default();
-        start(&mut saved, "c1", 1_000, 1_000, None);
+        start(&mut saved, "c1", 1_000, 1_000);
         let handoff =
             |mode| Command::Handoff { task: TaskId(1), to: "codex".into(), mode, request: String::new(), seen: None };
         let none = HashSet::new();
@@ -407,7 +407,7 @@ mod tests {
     fn a_resend_while_running_waits_for_the_first() {
         let mut saved = Saved::default();
         let send = Command::SendMessage { task: TaskId(1), text: "go".into() };
-        start(&mut saved, "c1", 1_000, 1_000, None);
+        start(&mut saved, "c1", 1_000, 1_000);
         let busy = HashSet::from(["c1".to_string()]);
         assert_eq!(check(&saved, &busy, "c1", 1_000, &send, 1_500), Verdict::Busy);
         let ok = CommandResult { ok: true, task: None, error: None };
@@ -431,8 +431,8 @@ mod tests {
             reviewer: None,
         };
         let send = Command::SendMessage { task: TaskId(1), text: "go".into() };
-        start(&mut saved, "c1", 1_000, 1_000, None);
-        start(&mut saved, "c2", 1_000, 1_000, None);
+        start(&mut saved, "c1", 1_000, 1_000);
+        start(&mut saved, "c2", 1_000, 1_000);
         assert_eq!(check(&saved, &none, "c1", 1_000, &create, 2_000), Verdict::Recover);
         let Verdict::Refuse(result) = check(&saved, &none, "c2", 1_000, &send, 2_000) else { panic!() };
         assert_eq!(result.error.as_deref(), Some("commandUnconfirmed"));

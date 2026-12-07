@@ -427,18 +427,6 @@ class SyncEngine(
         val item = OutboxItem(UUID.randomUUID().toString(), command, now(), OutboxItem.State.queued)
         if (command.isLive) {
             if (linkState.value != Link.Connected(true)) throw AppError.computerOffline
-            if (command is Command.Handoff && command.mode == HandoffMode.FORK) {
-                val prior = store.outbox(computer.id).firstOrNull {
-                    val fork = it.command as? Command.Handoff
-                    fork?.mode == HandoffMode.FORK && fork.task == command.task && (it.state != OutboxItem.State.failed || it.error in uncertainCreationErrors)
-                }
-                if (prior != null) {
-                    request(PhoneMessage.ForkStatus(prior.id, command.task))
-                    throw AppError.noReply
-                }
-                store.enqueue(item, computer.id)
-                emit(Change.Outbox)
-            }
             val reply = CompletableDeferred<Unit>()
             live[item.id] = reply
             liveSent[item.id] = command
@@ -465,15 +453,10 @@ class SyncEngine(
         Unit
     }
 
-    /** Uncertain creations keep their original id when the owner can be reached again. */
+    /** A new task whose answer didn't say whether it was made goes again with the same id, so the computer finds it
+     *  rather than making a second one (docs/design/mobile-architecture-rules.md, rule 2). */
     suspend fun retry(id: String) = withContext(confined) {
         val item = store.outbox(computer.id).firstOrNull { it.id == id && it.state == OutboxItem.State.failed } ?: return@withContext
-        val fork = item.command as? Command.Handoff
-        if (fork?.mode == HandoffMode.FORK && item.error in uncertainCreationErrors) {
-            if (linkState.value != Link.Connected(true)) throw AppError.computerOffline
-            request(PhoneMessage.ForkStatus(id, fork.task))
-            return@withContext
-        }
         if (item.command is Command.CreateTask && item.error in uncertainCreationErrors) {
             store.mark(id, OutboxItem.State.sent)
             emit(Change.Outbox)
@@ -493,10 +476,8 @@ class SyncEngine(
      *  computer may have taken one from its mailbox and quit before answering. It runs each id once. */
     private fun flushOutbox() {
         for (item in store.outbox(computer.id).filter { it.state != OutboxItem.State.failed }) {
-            val fork = item.command as? Command.Handoff
-            if (fork?.mode == HandoffMode.FORK) {
-                if (linkState.value == Link.Connected(true)) request(PhoneMessage.ForkStatus(item.id, fork.task))
-            } else if (item.command.isLive) {
+            // A decision an older version of the app queued: not sent late (rule 1).
+            if (item.command.isLive) {
                 store.mark(item.id, OutboxItem.State.failed, "commandUnconfirmed")
                 emit(Change.Outbox)
             } else transmit(item)

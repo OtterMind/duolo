@@ -710,10 +710,6 @@ data class CommandResult(val ok: Boolean, val task: Long? = null, val error: Str
 @Serializable
 sealed interface PhoneMessage {
     @Serializable
-    @SerialName("fork_status")
-    data class ForkStatus(val id: String, val task: Long) : PhoneMessage
-
-    @Serializable
     @SerialName("sync")
     @OptIn(ExperimentalSerializationApi::class)
     data class Sync(

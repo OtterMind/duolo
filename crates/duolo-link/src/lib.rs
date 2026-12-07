@@ -328,13 +328,7 @@ impl Link {
         let verdict = desk::check(&shared.saved, &shared.busy, id, at, command, now);
         let mut saved = shared.saved.clone();
         match &verdict {
-            desk::Verdict::Run | desk::Verdict::Recover => {
-                let fork = match command {
-                    duolo_core::Command::Handoff { task, mode: duolo_core::HandoffMode::Fork, .. } => Some(*task),
-                    _ => None,
-                };
-                desk::start(&mut saved, id, at, now, fork);
-            }
+            desk::Verdict::Run | desk::Verdict::Recover => desk::start(&mut saved, id, at, now),
             desk::Verdict::Refuse(result) if saved.is_running(id) => desk::remember(&mut saved, id, at, now, result),
             _ => return verdict,
         }
@@ -396,10 +390,12 @@ impl Link {
             let mut guard = self.shared();
             let shared = &mut *guard;
             let mut out = Vec::new();
-            // A phone that is online sees it all in the app.
-            for phone in &shared.online {
-                shared.pushed.remove(phone);
-            }
+            // Held only for phones that can still get them: one online sees it all in the app, and one unpaired or
+            // without its keys never will (left in, it would keep `notify` asking on every snapshot).
+            let (phones, online, channels) = (&shared.saved.phones, &shared.online, &shared.channels);
+            shared.pushed.retain(|id, _| {
+                !online.contains(id) && channels.contains_key(id) && phones.iter().any(|p| &p.id == id)
+            });
             for phone in shared.saved.phones.iter().filter(|p| !shared.online.contains(&p.id)) {
                 let Some(channel) = shared.channels.get(&phone.id) else { continue };
                 let summary = phone.features.iter().any(|f| f == feature::phone::SUMMARY);

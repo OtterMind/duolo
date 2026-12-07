@@ -5,22 +5,6 @@ import Testing
 
 /// 推送通知：解开电脑加密的内容、按契约里的样例显示。
 @Suite struct PushTests {
-    // The hostless iOS package runner lacks the application identifier needed to write keychain items.
-    #if os(macOS)
-    @Test func concurrentBadgeWritesKeepTheNewestSourceTime() async {
-        let namespace = "io.duolo.test.badges." + UUID().uuidString
-        let badges = PushBadges(group: nil, namespace: namespace)
-        defer { badges.remove("mac") }
-        await withTaskGroup(of: Void.self) { group in
-            for at in (1...24).reversed() {
-                group.addTask { PushBadges(group: nil, namespace: namespace).save("mac", count: at, at: Int64(at)) }
-            }
-        }
-        #expect(badges.total() == 24)
-    }
-
-    #endif
-
     let crypto = try! Repo.json("mobile/contract/crypto.json")
     let behavior = try! Repo.json("mobile/contract/behavior.json")
     func data(_ v: JSONValue) -> Data { Data(base64Encoded: v.string)! }

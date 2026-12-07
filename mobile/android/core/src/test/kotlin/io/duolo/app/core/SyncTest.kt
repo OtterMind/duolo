@@ -416,19 +416,14 @@ class SyncTest {
         rig.engine.stop()
     }
 
+    /** A fork is a decision like the rest: one that times out says so and stays out of the outbox; the overview shows
+     *  whether it was made. Same as iOS. */
     @Test
-    fun aTimedOutForkIsQueriedWithItsOriginalId() = test {
+    fun aTimedOutForkIsUnsureAndNotQueued() = test {
         val rig = Rig(SyncEngine.Timing(reply = 80, backoff = { 5L }))
         rig.online()
-        val fork = Command.Handoff(3, "test", HandoffMode.FORK)
-        assertEquals(AppError.noReply, errorOf { rig.engine.submit(fork) })
-        val id = rig.store.outbox("mac").single().id
-        rig.relay.push("""{"type":"presence","device":"mac","online":true}""")
-        until("queried") { rig.received.any { it.text("type") == "fork_status" && it.text("id") == id } }
-        assertEquals(AppError.noReply, errorOf { rig.engine.submit(fork) })
-        assertEquals(1, rig.received.count { it.text("type") == "command" })
-        rig.desktop("""{"v":1,"type":"result","id":"$id","result":{"ok":true,"task":9}}""")
-        until("completed") { rig.store.outbox("mac").isEmpty() }
+        assertEquals(AppError.noReply, errorOf { rig.engine.submit(Command.Handoff(3, "test", HandoffMode.FORK)) })
+        assertTrue(rig.store.outbox("mac").isEmpty())
         rig.engine.stop()
     }
 

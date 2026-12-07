@@ -60,26 +60,6 @@ pub fn copy_ignored(from: &Path, to: &Path) -> Result<usize> {
     Ok(copied)
 }
 
-/// Copies a private checkout input without following symlinked destination directories.
-pub(crate) fn restore_directory(from: &Path, to: &Path) -> Result<()> {
-    for entry in std::fs::read_dir(from)? {
-        let entry = entry?;
-        let dest = to.join(entry.file_name());
-        if entry.file_type()?.is_dir() {
-            match dest.symlink_metadata() {
-                Ok(meta) if !meta.is_dir() => continue,
-                Ok(_) => {}
-                Err(err) if err.kind() == std::io::ErrorKind::NotFound => std::fs::create_dir(&dest)?,
-                Err(err) => return Err(err.into()),
-            }
-            restore_directory(&entry.path(), &dest)?;
-        } else if dest.symlink_metadata().is_err() {
-            copy_entry(&entry.path(), &dest)?;
-        }
-    }
-    Ok(())
-}
-
 /// `repo` 里要带到新 worktree 的被忽略文件（相对仓库根目录的路径）。
 pub fn ignored_to_copy(repo: &Path) -> Result<Vec<PathBuf>> {
     let rules = match std::fs::read_to_string(repo.join(INCLUDE_FILE)) {

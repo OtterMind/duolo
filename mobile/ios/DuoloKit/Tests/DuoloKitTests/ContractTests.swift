@@ -326,12 +326,13 @@ extension JSONValue {
             let tasks = try c["tasks"].array.map { t -> TaskOverview in
                 guard case .object(var o) = t else { throw CocoaError(.coderInvalidValue) }
                 o["status"] = .string("idle")
-                o["state"] = .string("written")
+                o["state"] = .string(o["prompt"] == .bool(true) || o["screen"] == .bool(true) ? "needs_you" : "written")
                 if o["prompt"] == .bool(true) {
                     o["prompt"] = .object(["seq": .int(1), "question": .string("Keep it?"), "detail": .string(""), "options": .array([.string("Yes")])])
                 } else {
                     o["prompt"] = nil
                 }
+                o["screen"] = o["screen"] == .bool(true) ? .string("Pick one\n❯ Red") : nil
                 if let findings = o["findings"] {
                     let list: [JSONValue] = findings.array.enumerated().map { n, f in
                         guard case .object(var x) = f else { return f }

@@ -400,17 +400,6 @@ public actor SyncEngine {
         let item = OutboxItem(id: UUID().uuidString.lowercased(), command: command, at: now(), state: .queued)
         if command.isLive {
             guard link == .connected(computerOnline: true) else { throw AppError.computerOffline }
-            if case .handoff(let from, _, .fork, _, _) = command {
-                if let prior = try store.outbox(computer.id).first(where: { item in
-                    guard case .handoff(let source, _, .fork, _, _) = item.command else { return false }
-                    return source == from && (item.state != .failed || Self.uncertainCreationErrors.contains(item.error ?? ""))
-                }) {
-                    await request(.forkStatus(id: prior.id, task: from))
-                    throw AppError.noReply
-                }
-                try store.enqueue(item, for: computer.id)
-                emit(.outbox)
-            }
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
                 live[item.id] = continuation
                 liveSent[item.id] = command
@@ -432,16 +421,12 @@ public actor SyncEngine {
         if case .connected = link { await transmit(item) }
     }
 
+    /// Answers that don't say whether a task was made: retried with the same id, so the computer finds it rather than
+    /// making a second one (docs/design/mobile-architecture-rules.md, rule 2).
     private static let uncertainCreationErrors = ["commandUnconfirmed", "hostNotConnected", "hostDisconnected", "hostNotResponding", "noReply"]
 
-    /// Uncertain creations must keep their original id when the owner can be reached again.
     public func retry(_ id: String) async throws {
         guard let item = try store.outbox(computer.id).first(where: { $0.id == id && $0.state == .failed }) else { return }
-        if case .handoff(let task, _, .fork, _, _) = item.command, Self.uncertainCreationErrors.contains(item.error ?? "") {
-            guard link == .connected(computerOnline: true) else { throw AppError.computerOffline }
-            await request(.forkStatus(id: id, task: task))
-            return
-        }
         if case .createTask = item.command, Self.uncertainCreationErrors.contains(item.error ?? "") {
             try store.mark(id, .sent)
             emit(.outbox)
@@ -461,9 +446,8 @@ public actor SyncEngine {
     /// the computer may have taken one from its mailbox and quit before answering. It runs each id once.
     private func flushOutbox() async {
         for item in (try? store.outbox(computer.id)) ?? [] where item.state != .failed {
-            if case .handoff(let task, _, .fork, _, _) = item.command {
-                if link == .connected(computerOnline: true) { await request(.forkStatus(id: item.id, task: task)) }
-            } else if item.command.isLive {
+            // A decision an older version of the app queued: not sent late (rule 1).
+            if item.command.isLive {
                 try? store.mark(item.id, .failed, error: "commandUnconfirmed")
                 emit(.outbox)
             } else {

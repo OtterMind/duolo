@@ -6,7 +6,6 @@
     "live": ["answer", "press_keys", "interrupt", "start_review", "switch_writer", "resume_session", "set_reviewer", "approve_plan", "discard_plan", "cancel_wake", "set_automation_enabled", "run_automation", "decide_finding", "review_with", "cancel_review", "send_findings", "handoff", "choose_account", "set_auto_switch_account", "decide_finding_seen", "change_account"]
   },
   "phone": [
-    { "name": "query accepted fork", "json": { "v": 1, "type": "fork_status", "id": "c-fork", "task": 3 } },
     { "name": "sync", "json": { "v": 1, "type": "sync" } },
     { "name": "sync known revision", "json": { "v": 1, "type": "sync", "rev": 20 } },
     { "name": "sync with what the phone reads", "json": { "v": 1, "type": "sync", "rev": 20, "features": ["summary"] } },

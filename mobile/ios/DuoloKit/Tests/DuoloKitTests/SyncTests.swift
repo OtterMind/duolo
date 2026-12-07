@@ -392,18 +392,14 @@ func events(_ range: ClosedRange<Int>, latest: Int, task: Int = 3) -> String {
         #expect(try rig.store.outbox("mac").isEmpty)
     }
 
-    @Test func aTimedOutForkIsQueriedWithItsOriginalId() async throws {
+    /// A fork is a decision like the rest: one that times out says so and stays out of the outbox; the overview shows
+    /// whether it was made.
+    @Test func aTimedOutForkIsUnsureAndNotQueued() async throws {
         let rig = try Rig { $0.reply = .milliseconds(80) }
         try await rig.online()
         let fork = Command.handoff(task: 3, to: "test", mode: .fork, request: "", seen: nil)
         await #expect(throws: AppError.noReply) { try await rig.engine.submit(fork) }
-        let id = try #require(try rig.store.outbox("mac").first?.id)
-        rig.relay.push(.object(["type": .string("presence"), "device": .string("mac"), "online": .bool(true)]))
-        try await until("queried") { rig.received.contains { $0["type"].string == "fork_status" && $0["id"].string == id } }
-        await #expect(throws: AppError.noReply) { try await rig.engine.submit(fork) }
-        #expect(rig.received.filter { $0["type"].string == "command" }.count == 1)
-        rig.desktop(#"{"v":1,"type":"result","id":"\#(id)","result":{"ok":true,"task":9}}"#)
-        try await until("completed") { try rig.store.outbox("mac").isEmpty }
+        #expect(try rig.store.outbox("mac").isEmpty)
     }
 
     @Test func answersFailWhenTheConnectionDropsOrNobodyReplies() async throws {

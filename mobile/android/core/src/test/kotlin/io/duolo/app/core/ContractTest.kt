@@ -355,7 +355,9 @@ class BehaviorContractTest {
             val tasks = c.at("tasks").jsonArray.map { t ->
                 val fields = t.jsonObject.toMutableMap()
                 fields["status"] = JsonPrimitive("idle")
-                fields["state"] = JsonPrimitive("written")
+                val screen = fields.remove("screen") == JsonPrimitive(true)
+                fields["state"] = JsonPrimitive(if (fields["prompt"] == JsonPrimitive(true) || screen) "needs_you" else "written")
+                if (screen) fields["screen"] = JsonPrimitive("Pick one\n❯ Red")
                 if (fields.remove("prompt") == JsonPrimitive(true)) {
                     fields["prompt"] = buildJsonObject {
                         put("seq", 1)

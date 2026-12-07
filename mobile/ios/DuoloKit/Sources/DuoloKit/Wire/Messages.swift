@@ -296,7 +296,6 @@ public struct CommandResult: Codable, Hashable, Sendable {
 public enum PhoneMessage: Codable, Hashable, Sendable {
     /// `features`: what this phone can read (`PhoneFeature.all`); old computers ignore it.
     case sync(rev: Int64? = nil, features: [String] = [])
-    case forkStatus(id: String, task: Int64)
     case fetch(task: Int64, after: Int64)
     case command(id: String, at: Int64, command: Command)
     /// An earlier round of a task's review (`ReviewOverview.earlier`). Needs `Feature.reviewRounds`.
@@ -311,7 +310,6 @@ public enum PhoneMessage: Codable, Hashable, Sendable {
         switch try c.decode(String.self, forKey: .type) {
         case "sync":
             self = .sync(rev: try c.decodeIfPresent(Int64.self, forKey: .rev), features: try c.decodeIfPresent([String].self, forKey: .features) ?? [])
-        case "fork_status": self = .forkStatus(id: try c.decode(String.self, forKey: .id), task: try c.decode(Int64.self, forKey: .task))
         case "fetch": self = .fetch(task: try c.decode(Int64.self, forKey: .task), after: try c.decode(Int64.self, forKey: .after))
         case "review_round": self = .reviewRound(task: try c.decode(Int64.self, forKey: .task), round: try c.decode(Int.self, forKey: .round))
         case "accounts": self = .accounts(force: try c.decodeIfPresent(Bool.self, forKey: .force) ?? false)
@@ -339,10 +337,6 @@ public enum PhoneMessage: Codable, Hashable, Sendable {
         case .accounts(let force):
             try c.encode("accounts", forKey: .type)
             if force { try c.encode(true, forKey: .force) }
-        case .forkStatus(let id, let task):
-            try c.encode("fork_status", forKey: .type)
-            try c.encode(id, forKey: .id)
-            try c.encode(task, forKey: .task)
         case .fetch(let task, let after):
             try c.encode("fetch", forKey: .type)
             try c.encode(task, forKey: .task)

@@ -40,7 +40,7 @@ pub struct PlanFacts {
 #[derive(Debug, Clone, Copy)]
 pub struct TaskFacts {
     pub id: TaskId,
-    /// Waits for a choice it can read.
+    /// Waits for the user: a choice it can read, or only its screen to answer from.
     pub prompt: bool,
     /// Its last review has a finding the writer declined and the user hasn't decided on ([`awaits_you`]).
     pub deciding: bool,
@@ -113,7 +113,7 @@ mod tests {
                 .iter()
                 .map(|t| TaskFacts {
                     id: TaskId(t["id"].as_u64().unwrap()),
-                    prompt: t["prompt"].as_bool().unwrap_or(false),
+                    prompt: t["prompt"].as_bool().or(t["screen"].as_bool()).unwrap_or(false),
                     deciding: t["findings"].as_array().is_some_and(|f| {
                         f.iter().any(|f| awaits_you(f["open"].as_bool().unwrap(), f["fixed"].as_bool()))
                     }),

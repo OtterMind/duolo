@@ -23,11 +23,19 @@ fn lock(engine: &Mutex<Engine>) -> MutexGuard<'_, Engine> {
 }
 
 /// 别的设备发来的决定：还是要改时把这条交回给写代码的 Agent（桌面界面自己发这句话）。
-fn decide_finding(engine: &Mutex<Engine>, task: TaskId, item: u32, decision: &str, seen: (u32, u64)) -> Result<()> {
+/// `seen`: the round and the finding's revision the user decided on; an older phone doesn't say, and its decision is
+/// taken as before.
+fn decide_finding(
+    engine: &Mutex<Engine>,
+    task: TaskId,
+    item: u32,
+    decision: &str,
+    seen: Option<(u32, u64)>,
+) -> Result<()> {
     let mut engine = lock(engine);
     let must_fix = decision == "must_fix";
     let decision = if must_fix { Decision::MustFix } else { Decision::Accepted };
-    engine.decide_finding_seen(task, item, decision, Some(seen))?;
+    engine.decide_finding_seen(task, item, decision, seen)?;
     if must_fix {
         let text = engine
             .state()
@@ -115,31 +123,18 @@ pub fn create_task(engine: &Mutex<Engine>, project: &ProjectId, prompt: &str, op
     } else {
         lock(engine).prepare_task(project, prompt, opts)?
     };
-    make(engine, new, opts.origin.as_deref())
+    make(engine, new)
 }
 
-/// Makes the worktree of a prepared task, outside the lock, and adds the task. A command's task (`origin`) is
-/// reserved first, so a resend after Duolo quit half-way finishes it rather than making a second one.
-fn make(engine: &Mutex<Engine>, mut new: NewTask, origin: Option<&str>) -> Result<TaskId> {
+/// Makes the worktree of a prepared task, outside the lock, and adds the task. Nothing is kept for a restart: a
+/// command resent after Duolo quit half-way finds the task by its `origin` once added, and is otherwise made anew
+/// with a new number and path (docs/design/mobile-architecture-rules.md, rule 2).
+fn make(engine: &Mutex<Engine>, new: NewTask) -> Result<TaskId> {
     let id = new.task.id;
-    if let Some(origin) = origin {
-        new.pin_checkout()?;
-        if let Err(err) = lock(engine).reserve(&new, origin) {
-            if let Some(reference) = &new.checkout_ref {
-                let _ = duolo_git::release_checkout(&new.repo, reference);
-            }
-            return Err(err);
-        }
-    }
-    let pinned = new.checkout_ref.clone().map(|r| (new.repo.clone(), r));
     let made = new.check_out().and_then(|()| lock(engine).finish_task(new));
     if made.is_err() {
-        let mut engine = lock(engine);
-        engine.unreserve(id);
-        engine.forget_handoffs(id);
-    }
-    if let Some((repo, reference)) = pinned {
-        let _ = duolo_git::release_checkout(&repo, &reference);
+        // A fork's request, written for its agent.
+        lock(engine).forget_handoffs(id);
     }
     made
 }
@@ -264,7 +259,7 @@ fn fork_from(
 ) -> Result<TaskId> {
     let mut new = lock(engine).prepare_fork(id, kind, request)?;
     new.task.origin = origin.map(str::to_string);
-    make(engine, new, origin)
+    make(engine, new)
 }
 
 /// 在项目里建一个仓库，见 [`Engine::add_repo`]。
@@ -348,41 +343,19 @@ fn send_checked(
     Ok(())
 }
 
-fn creation_lock(origin: &str) -> Arc<Mutex<()>> {
-    static LOCKS: std::sync::OnceLock<Mutex<HashMap<String, std::sync::Weak<Mutex<()>>>>> = std::sync::OnceLock::new();
-    let mut locks = LOCKS.get_or_init(Default::default).lock().unwrap_or_else(|p| p.into_inner());
-    locks.retain(|_, weak| weak.strong_count() > 0);
-    if let Some(lock) = locks.get(origin).and_then(std::sync::Weak::upgrade) {
-        return lock;
-    }
-    let lock = Arc::new(Mutex::new(()));
-    locks.insert(origin.to_string(), Arc::downgrade(&lock));
-    lock
-}
-
+/// Runs a task-creating command a remote host got through the desktop, once per id: the desktop sends it again when
+/// its answer was lost, maybe while the first is still making the worktree. That one is waited for; after it, the
+/// task it made is found (in memory only: the desktop's journal remembers the command, and a restart finds the task
+/// by its origin).
 pub fn execute_creation_once(engine: &Mutex<Engine>, origin: &str, command: Command) -> CommandResult {
-    let serial = creation_lock(origin);
-    let _guard = serial.lock().unwrap_or_else(|p| p.into_inner());
-    if let Some(result) = recover_creation(engine, origin) {
-        return result;
-    }
-    let result = execute_from(engine, Some(origin), command);
-    remember_creation(engine, origin, result)
-}
-
-fn remember_creation(engine: &Mutex<Engine>, origin: &str, result: CommandResult) -> CommandResult {
-    if let Err(err) = lock(engine).update(|state| {
-        state.creation_results.insert(origin.to_owned(), (duolo_core::text::now_secs(), result.clone()));
-        Ok(())
-    }) {
-        eprintln!("cannot save creation receipt: {err:#}");
-        return CommandResult {
-            task: result.task,
-            ok: false,
-            error: Some(UserError::CommandUnconfirmed.code().into()),
-        };
-    }
-    result
+    static RUNNING: std::sync::OnceLock<Mutex<HashMap<String, Arc<Mutex<()>>>>> = std::sync::OnceLock::new();
+    let one = {
+        let mut running = RUNNING.get_or_init(Default::default).lock().unwrap_or_else(|p| p.into_inner());
+        running.retain(|_, one| Arc::strong_count(one) > 1);
+        Arc::clone(running.entry(origin.to_string()).or_default())
+    };
+    let _turn = one.lock().unwrap_or_else(|p| p.into_inner());
+    created_by(engine, origin).unwrap_or_else(|| execute_from(engine, Some(origin), command))
 }
 
 /// 执行别的设备发来的命令。
@@ -443,9 +416,12 @@ pub fn execute_from(engine: &Mutex<Engine>, origin: Option<&str>, command: Comma
                 None
             })
         }
-        Command::DecideFinding { .. } => Err(UserError::ReviewChanged.into()),
+        // Commands only grow (AGENTS.md): an older phone's decision still counts, unchecked as it always was.
+        Command::DecideFinding { task, item, decision } => {
+            decide_finding(engine, task, item, &decision, None).map(|()| None)
+        }
         Command::DecideFindingSeen { task, item, decision, round, revision } => {
-            decide_finding(engine, task, item, &decision, (round, revision)).map(|()| None)
+            decide_finding(engine, task, item, &decision, Some((round, revision))).map(|()| None)
         }
         Command::ReviewWith { task, reviewer, reason, focus } => {
             review_with(engine, task, reviewer, reason, focus).map(|()| None)
@@ -495,7 +471,7 @@ impl std::error::Error for Started {
     }
 }
 
-/// 手机上建的任务没人在电脑前点开，直接启动 Agent（已经在运行的不动）。
+/// The result of a task made for a phone: its agent started too, or the task named with why it didn't.
 fn started_result(engine: &Mutex<Engine>, task: TaskId) -> CommandResult {
     let error = start_unattended(engine, task)
         .err()
@@ -503,6 +479,7 @@ fn started_result(engine: &Mutex<Engine>, task: TaskId) -> CommandResult {
     CommandResult { ok: error.is_none(), task: Some(task), error }
 }
 
+/// 手机上建的任务没人在电脑前点开，直接启动 Agent（已经在运行的不动）。
 fn start_unattended(engine: &Mutex<Engine>, id: TaskId) -> Result<()> {
     let mut engine = lock(engine);
     let key = engine.writer_key(id)?;
@@ -513,58 +490,15 @@ fn start_unattended(engine: &Mutex<Engine>, id: TaskId) -> Result<()> {
     Ok(())
 }
 
-/// 命令编号 `origin` 建过的任务（电脑在执行完、记下结果之前退出过）。找到时把没启动的 Agent 补上启动。
-/// One it was still making (reserved, not added yet) is finished first, with the same number.
+/// What command `origin` made, when Duolo quit after making it but before it could answer: the task with that
+/// origin, its agent started if it isn't yet. None when nothing was made; the command then runs again.
 pub fn created_by(engine: &Mutex<Engine>, origin: &str) -> Option<CommandResult> {
-    let serial = creation_lock(origin);
-    let _guard = serial.lock().unwrap_or_else(|p| p.into_inner());
-    recover_creation(engine, origin)
-}
-
-fn recover_creation(engine: &Mutex<Engine>, origin: &str) -> Option<CommandResult> {
-    let (added, reserved) = {
+    let id = {
         let mut engine = lock(engine);
         engine.sync();
-        if let Some((_, result)) = engine.state().creation_results.get(origin) {
-            return Some(result.clone());
-        }
-        let added = engine.state().tasks.iter().find(|t| t.origin.as_deref() == Some(origin)).map(|t| t.id);
-        (added, engine.reserved(origin))
+        engine.state().tasks.iter().find(|t| t.origin.as_deref() == Some(origin)).map(|t| t.id)?
     };
-    let id = match added {
-        Some(id) => id,
-        None => match finish_reserved(engine, reserved?) {
-            Ok(id) => id,
-            Err(err) => {
-                return Some(CommandResult {
-                    ok: false,
-                    task: None,
-                    error: Some(err.downcast_ref::<UserError>().map_or("internal", UserError::code).to_string()),
-                })
-            }
-        },
-    };
-    Some(remember_creation(engine, origin, started_result(engine, id)))
-}
-
-/// Never erase a checkout left by an earlier attempt. A collision uses a fresh worktree
-/// and branch while the pinned input and logical task number remain the same.
-fn finish_reserved(engine: &Mutex<Engine>, mut new: NewTask) -> Result<TaskId> {
-    let reference = new.checkout_ref.clone().ok_or(UserError::CommandUnconfirmed)?;
-    let repo = new.repo.clone();
-    if !new.task.in_place
-        && (new.task.worktree.symlink_metadata().is_ok()
-            || duolo_git::branch_exists(&repo, &new.task.branch)
-            || duolo_git::has_worktree(&repo, &new.task.worktree, &new.task.branch))
-    {
-        let suffix = uuid::Uuid::new_v4();
-        new.task.worktree.set_file_name(format!("{}-{suffix}", new.task.id));
-        new.task.branch = duolo_git::unique_branch(&repo, &format!("{}-{suffix}", new.task.branch));
-    }
-    new.check_out()?;
-    let id = lock(engine).finish_task(new)?;
-    let _ = duolo_git::release_checkout(&repo, &reference);
-    Ok(id)
+    Some(started_result(engine, id))
 }
 
 #[cfg(all(test, unix))]
@@ -740,132 +674,34 @@ mod tests {
         lock(&engine).shutdown();
     }
 
-    /// Duolo quit while a phone's fork was being made: a fresh Duolo given the same command makes that task again from
-    /// the start, with its number and the parent's changes, and makes no second one, wherever it had got to.
+    /// Duolo quit half-way through a phone's fork: with its worktree made but the task not added, the resent command
+    /// makes the fork anew, beside what was left, with the parent's changes; once added, the resend finds it.
     #[test]
-    fn a_resent_fork_makes_the_task_it_was_making_again() {
-        let (dir, engine, project) = crate::engine::tests::engine_with_repo();
-        let home = dir.path().join("home");
-        let mut engine = Mutex::new(engine);
+    fn a_fork_cut_short_is_made_anew_and_one_made_is_found() {
+        let (_dir, engine, project) = crate::engine::tests::engine_with_repo();
+        let engine = Mutex::new(engine);
         let parent = create_task(&engine, &project, "Export orders", &TaskOptions::default()).unwrap();
         let from = lock(&engine).state().task(parent).unwrap().worktree.clone();
         std::fs::write(from.join("orders.csv"), "id\n").unwrap();
-        #[derive(Debug, Clone, Copy)]
-        enum Quit {
-            BeforeCheckout,
-            BeforeChanges,
-            BeforeAdding,
-            FolderGone,
-        }
-        for (n, quit) in
-            [Quit::BeforeCheckout, Quit::BeforeChanges, Quit::BeforeAdding, Quit::FolderGone].into_iter().enumerate()
-        {
-            let origin = format!("c-{n}");
-            let reviewer = lock(&engine).default_reviewer();
-            let mut new = lock(&engine).prepare_fork(parent, reviewer, "Use paging").unwrap();
-            new.task.origin = Some(origin.clone());
-            let (id, worktree) = (new.task.id, new.task.worktree.clone());
-            new.pin_checkout().unwrap();
-            lock(&engine).reserve(&new, &origin).unwrap();
-            match quit {
-                Quit::BeforeCheckout => {}
-                // The worktree is there, with only the base.
-                Quit::BeforeChanges => {
-                    duolo_git::add_worktree(&new.repo, &worktree, &new.task.branch, &new.task.base).unwrap()
-                }
-                Quit::BeforeAdding => {
-                    new.check_out().unwrap();
-                    std::fs::write(worktree.join("user-commit"), "after checkout").unwrap();
-                    git(&worktree, &["add", "user-commit"]);
-                    git(
-                        &worktree,
-                        &[
-                            "-c",
-                            "user.name=Test",
-                            "-c",
-                            "user.email=test@example.invalid",
-                            "commit",
-                            "-qm",
-                            "User change",
-                        ],
-                    );
-                    std::fs::write(worktree.join("local-notes"), "keep me").unwrap();
-                }
-                Quit::FolderGone => {
-                    new.check_out().unwrap();
-                    std::fs::remove_dir_all(&worktree).unwrap();
-                }
-            }
-            std::fs::write(from.join("orders.csv"), "changed after reservation").unwrap();
-            if matches!(quit, Quit::FolderGone) {
-                close_task(&engine, parent).unwrap();
-            }
-            // Duolo quits here and starts again.
-            drop(new);
-            lock(&engine).shutdown();
-            engine = Mutex::new(Engine::open(Paths::at(&home)).unwrap());
-            let tasks = lock(&engine).state().tasks.len();
-            assert_eq!(created_by(&engine, &origin).and_then(|r| r.task), Some(id), "{quit:?}");
-            assert_eq!(created_by(&engine, &origin).and_then(|r| r.task), Some(id), "{quit:?} again");
-            let engine = lock(&engine);
-            assert_eq!(engine.state().tasks.len(), tasks + 1, "{quit:?}");
-            assert!(engine.state().pending_creations.is_empty());
-            assert_eq!(
-                std::fs::read_to_string(engine.state().task(id).unwrap().worktree.join("orders.csv")).unwrap(),
-                "id\n",
-                "{quit:?}"
-            );
-            assert_eq!(engine.state().task(id).unwrap().forked_from, Some(parent));
-            if matches!(quit, Quit::BeforeAdding) {
-                assert_eq!(std::fs::read_to_string(worktree.join("local-notes")).unwrap(), "keep me");
-                assert_eq!(std::fs::read_to_string(worktree.join("user-commit")).unwrap(), "after checkout");
-            }
-            if from.exists() {
-                std::fs::write(from.join("orders.csv"), "id\n").unwrap();
-            }
-        }
-        assert_eq!(created_by(&engine, "c-11"), None, "nothing was made for it");
+        let reviewer = lock(&engine).default_reviewer();
+        let mut cut_short = lock(&engine).prepare_fork(parent, reviewer.clone(), "Use paging").unwrap();
+        cut_short.task.origin = Some("c-1".into());
+        cut_short.check_out().unwrap();
+        // Duolo quits here, before adding it.
+        assert_eq!(created_by(&engine, "c-1"), None, "nothing was added");
+        let fork = Command::Handoff {
+            task: parent,
+            to: reviewer.0.clone(),
+            mode: HandoffMode::Fork,
+            request: "Use paging".into(),
+            seen: None,
+        };
+        let made = execute_from(&engine, Some("c-1"), fork).task.unwrap();
+        let task = lock(&engine).state().task(made).unwrap().clone();
+        assert_ne!(task.worktree, cut_short.task.worktree, "beside what was left, not in it");
+        assert_eq!(std::fs::read_to_string(task.worktree.join("orders.csv")).unwrap(), "id\n");
+        assert_eq!(created_by(&engine, "c-1").and_then(|r| r.task), Some(made));
         lock(&engine).shutdown();
-    }
-
-    /// What isn't Duolo's at a reserved path is left alone: the reservation goes, and the command runs anew as another
-    /// task. A reservation whose project was removed goes with it.
-    #[test]
-    fn a_reserved_path_holding_something_else_is_left_alone() {
-        let (_dir, engine, project) = crate::engine::tests::engine_with_repo();
-        let engine = Mutex::new(engine);
-        let mut new = lock(&engine).prepare_task(&project, "Export orders", &TaskOptions::default()).unwrap();
-        new.task.origin = Some("c-1".into());
-        let (id, worktree) = (new.task.id, new.task.worktree.clone());
-        lock(&engine).reserve(&new, "c-1").unwrap();
-        std::fs::create_dir_all(&worktree).unwrap();
-        std::fs::write(worktree.join("notes.md"), "mine\n").unwrap();
-        assert_eq!(created_by(&engine, "c-1").and_then(|r| r.task), None);
-        assert_eq!(std::fs::read_to_string(worktree.join("notes.md")).unwrap(), "mine\n");
-        assert!(lock(&engine).state().task(id).is_none());
-        assert!(lock(&engine).reserved("c-1").is_some());
-
-        let mut new = lock(&engine).prepare_task(&project, "Export orders", &TaskOptions::default()).unwrap();
-        new.task.origin = Some("c-2".into());
-        lock(&engine).reserve(&new, "c-2").unwrap();
-        lock(&engine).remove_project(&project).unwrap();
-        assert!(lock(&engine).state().pending_creations.is_empty());
-        assert_eq!(created_by(&engine, "c-2").unwrap().error.as_deref(), Some("projectNotFound"));
-        lock(&engine).shutdown();
-    }
-
-    #[test]
-    fn a_readded_project_cannot_claim_an_earlier_checkout() {
-        let (dir, mut engine, project) = crate::engine::tests::engine_with_repo();
-        let root = engine.state().project(&project).unwrap().root.clone();
-        let new = engine.prepare_task(&project, "Export orders", &TaskOptions::default()).unwrap();
-        new.check_out().unwrap();
-        engine.remove_project(&project).unwrap();
-        let replacement = dir.path().join("another").join(root.file_name().unwrap());
-        std::fs::create_dir_all(&replacement).unwrap();
-        assert_eq!(engine.add_project(&replacement).unwrap(), project);
-        assert_eq!(engine.finish_task(new).unwrap_err().downcast_ref::<UserError>(), Some(&UserError::ProjectNotFound));
-        assert!(engine.state().tasks.is_empty());
     }
 
     #[test]
@@ -964,7 +800,7 @@ mod tests {
         assert_eq!(created_by(&reopened, "c-1").and_then(|r| r.task), result.task);
         let mut engine = lock(&reopened);
         let key = engine.writer_key(result.task.unwrap()).unwrap();
-        assert!(!engine.agent_status(key).is_live(), "returning a completed receipt must not restart the writer");
+        assert!(engine.agent_status(key).is_live(), "found after a restart, its agent is started as the phone asked");
         assert_eq!(engine.state().tasks.len(), 1);
     }
 

@@ -274,41 +274,6 @@ fn handle(link: &Link, device: &str, frame: Frame, socket: &mut Socket) -> Resul
 
 fn on_phone_message(link: &Link, phone: &str, message: PhoneMessage) -> Result<()> {
     match message {
-        PhoneMessage::ForkStatus { id, task } => {
-            let mut shared = link.shared();
-            if let Some(result) = shared.saved.result_of(&id).cloned() {
-                drop(shared);
-                link.send_to(phone, DesktopMessage::Result { id, result });
-            } else if !shared.busy.contains(&id) {
-                if let Some(entry) =
-                    shared.saved.running.iter().find(|entry| entry.id == id && entry.fork == Some(task))
-                {
-                    let at = entry.sent;
-                    shared.busy.insert(id.clone());
-                    drop(shared);
-                    let (link, phone) = (link.clone(), phone.to_owned());
-                    thread::spawn(move || {
-                        let fork = Command::Handoff {
-                            task,
-                            to: String::new(),
-                            mode: HandoffMode::Fork,
-                            request: String::new(),
-                            seen: None,
-                        };
-                        let result = link
-                            .inner
-                            .host
-                            .created_by(&id, &fork)
-                            .unwrap_or_else(|| desk::refused("commandUnconfirmed"));
-                        finish_attempt(&link, &id, at, &result, true);
-                        link.send_to(&phone, DesktopMessage::Result { id, result });
-                    });
-                } else {
-                    drop(shared);
-                    link.send_to(phone, DesktopMessage::Result { id, result: desk::refused("commandUnconfirmed") });
-                }
-            }
-        }
         PhoneMessage::Sync { rev, features } => {
             link.set_phone_features(phone, features);
             // 以为它不在线（漏了"上线"通知）时没在推送，存着的总览可能是旧的：现算一份。

@@ -65,8 +65,6 @@ impl<T> Packet<T> {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", rename_all_fields = "camelCase")]
 pub enum PhoneMessage {
-    /// Looks up a previously submitted fork without authorizing a new one.
-    ForkStatus { id: String, task: TaskId },
     /// 要一份最新的总览（打开应用、重新连上时）。
     Sync {
         /// 手机已保存的版本。相同就不用重发；旧手机不带这个字段。

@@ -296,7 +296,7 @@ func events(_ range: ClosedRange<Int>, latest: Int, task: Int = 3) -> String {
         try await until("acked") { Set(["x", "y", "good"]).isSubset(of: rig.acked) }
     }
 
-    @Test func messagesSentOfflineGoOutOnceWithTheSameId() async throws {
+    @Test func intentsGoOutWithTheSameIdUntilAnswered() async throws {
         let rig = try Rig()
         try await rig.engine.submit(.sendMessage(task: 3, text: "hi"))
         let id = try rig.store.outbox("mac")[0].id
@@ -310,13 +310,15 @@ func events(_ range: ClosedRange<Int>, latest: Int, task: Int = 3) -> String {
         try await until("resent") { rig.relay.sent.filter { $0["id"].string == id }.count == 2 }
         rig.relay.push(.object(["type": .string("sent"), "id": .string(id)]))
         try await until("marked") { try rig.store.outbox("mac")[0].state == .sent }
-        // 服务器收下了：再重连不重发，等电脑的结果。
+        // The server took it but no result came: the computer may have quit after taking it from its mailbox. Sent
+        // again with the same id on the next connection (it runs each id once), until the result comes.
         rig.relay.drop(1006)
         try await until("reconnect again") { rig.relay.openCount == 3 }
         try await rig.hello(online: true)
+        try await until("resent once more") { rig.relay.sent.filter { $0["id"].string == id }.count == 3 }
         rig.desktop(#"{"v":1,"type":"result","id":"\#(id)","result":{"ok":true}}"#)
         try await until("done") { try rig.store.outbox("mac").isEmpty }
-        #expect(rig.relay.sent.filter { $0["id"].string == id }.count == 2)
+        #expect(rig.relay.sent.filter { $0["id"].string == id }.count == 3)
     }
 
     @Test func rejectedCommandsStayVisibleAndCanBeRetried() async throws {
@@ -330,6 +332,25 @@ func events(_ range: ClosedRange<Int>, latest: Int, task: Int = 3) -> String {
         try await rig.engine.retry(id)
         let again = try rig.store.outbox("mac")
         #expect(again.count == 1 && again[0].id != id && again[0].state == .queued)
+    }
+
+    /// A task made whose agent didn't start isn't made again; a command the computer took and then forgot can't be
+    /// called done or expired.
+    @Test func madeButNotStartedIsKeptAndForgottenIsUnsure() async throws {
+        let rig = try Rig()
+        try await rig.online()
+        try await rig.engine.submit(.createTask(project: "p", prompt: "go", base: nil, writer: nil, reviewer: nil))
+        let made = try rig.store.outbox("mac")[0].id
+        rig.desktop(#"{"v":1,"type":"result","id":"\#(made)","result":{"ok":false,"task":9,"error":"internal"}}"#)
+        try await until("kept") { try rig.store.outbox("mac").isEmpty }
+
+        try await rig.engine.submit(.closeTask(task: 3))
+        let id = try rig.store.outbox("mac")[0].id
+        rig.relay.push(.object(["type": .string("sent"), "id": .string(id)]))
+        try await until("marked") { try rig.store.outbox("mac")[0].state == .sent }
+        rig.desktop(#"{"v":1,"type":"result","id":"\#(id)","result":{"ok":false,"error":"commandExpired"}}"#)
+        try await until("unsure") { try rig.store.outbox("mac").first?.state == .failed }
+        #expect(try rig.store.outbox("mac")[0].error == "noReply")
     }
 
     @Test func answersAreNeverQueued() async throws {

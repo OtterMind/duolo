@@ -65,6 +65,8 @@ public actor SyncEngine {
     static let warmTasks = 6
     /// 在等结果的实时命令（回答、打断）。
     private var live: [String: CheckedContinuation<Void, any Error>] = [:]
+    /// The decisions waiting for their result (they aren't in the outbox).
+    private var liveSent: [String: Command] = [:]
     private var observers: [UUID: AsyncStream<Change>.Continuation] = [:]
     /// 打开电脑本机网页时在等的请求（见 `SyncEngine+Localhost.swift`）。
     let localhost = LocalhostTunnel()
@@ -289,13 +291,20 @@ public actor SyncEngine {
             try store.saveReview(output, finishedAt: finishedAt, task: task, for: computer.id)
             emit(.task(task))
         case .result(let id, let result):
+            let queued = try store.outbox(computer.id).first { $0.id == id }
+            let sent = liveSent.removeValue(forKey: id) ?? queued?.command
+            if case .handoff(let from, _, .fork, _, _) = sent, let to = result.task { emit(.forked(from: from, to: to)) }
+            // A computer that no longer remembers a command it got (rule 2) can't tell whether it ran it.
+            let expired = result.error == "commandExpired" && queued?.state == .sent
+            let error = expired ? AppError.noReply : AppError(result.error ?? "internal")
             if result.ok {
-                let sent = try store.outbox(computer.id).first { $0.id == id }?.command
-                if case .handoff(let from, _, .fork, _, _) = sent, let to = result.task { emit(.forked(from: from, to: to)) }
                 try store.dequeue(id)
                 finishLive(id, .success(()))
+            } else if result.task != nil {
+                // Made, but not all the way (its agent didn't start): it isn't made again.
+                try store.dequeue(id)
+                if live[id] != nil { finishLive(id, .failure(error)) } else { emit(.failure(error)) }
             } else {
-                let error = AppError(result.error ?? "internal")
                 try store.mark(id, .failed, error: error.code)
                 finishLive(id, .failure(error))
             }
@@ -377,6 +386,7 @@ public actor SyncEngine {
             guard link == .connected(computerOnline: true) else { throw AppError.computerOffline }
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
                 live[item.id] = continuation
+                liveSent[item.id] = command
                 Task {
                     if await !transmit(item) { finishLive(item.id, .failure(AppError.network)) }
                 }
@@ -407,9 +417,10 @@ public actor SyncEngine {
         emit(.outbox)
     }
 
-    /// 重新连上：服务器还没收下的全部再发一遍，编号不变，重复的服务器会去掉。
+    /// On reconnecting, every intent without a result goes again with its own id (rule 2), not only those the server hadn't taken:
+    /// the computer may have taken one from its mailbox and quit before answering. It runs each id once.
     private func flushOutbox() async {
-        for item in (try? store.outbox(computer.id)) ?? [] where item.state == .queued {
+        for item in (try? store.outbox(computer.id)) ?? [] where item.state != .failed {
             await transmit(item)
         }
     }
@@ -451,6 +462,8 @@ public actor SyncEngine {
     }
 
     private func finishLive(_ id: String, _ result: Result<Void, AppError>) {
+        // A result after the wait gave up finds nothing to say what it was for: the overview shows what it did.
+        liveSent[id] = nil
         guard let continuation = live.removeValue(forKey: id) else { return }
         switch result {
         case .success: continuation.resume()

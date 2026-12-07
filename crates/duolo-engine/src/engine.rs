@@ -623,6 +623,8 @@ impl Engine {
                 return Err(UserError::ProjectHasTasks.into());
             }
             state.projects.retain(|p| &p.id != id);
+            // Tasks it was still making aren't finished after a restart.
+            state.pending_creations.retain(|p| &p.task.project != id);
             Ok(())
         })
     }
@@ -872,7 +874,8 @@ impl Engine {
         let NewTask { mut task, repo, .. } = new;
         let (id, worktree, in_place) = (task.id, task.worktree.clone(), task.in_place);
         let added = self.update(|state| {
-            let setup = state.project(&task.project).and_then(|p| p.setup.clone());
+            // The project may have been removed while the worktree was made, or before a restart finished it.
+            let setup = state.project(&task.project).ok_or(UserError::ProjectNotFound)?.setup.clone();
             if let Some(command) = setup.filter(|c| !c.trim().is_empty()) {
                 let shell = AgentSpec::new(task.next_agent_id(), AgentKind::shell(), AgentRole::Shell);
                 task.agents.push(AgentSpec { prompt: Some(command), setup: true, ..shell });

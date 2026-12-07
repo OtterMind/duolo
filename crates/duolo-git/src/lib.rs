@@ -86,6 +86,41 @@ pub fn branch_exists(root: &Path, name: &str) -> bool {
     git(root, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{name}")]).is_ok()
 }
 
+/// Deletes the local branch `name`, merged or not.
+pub fn delete_branch(root: &Path, name: &str) -> Result<()> {
+    git(root, &["branch", "-D", name])?;
+    Ok(())
+}
+
+/// Whether the repository at `root` has a worktree registered at `path` with `branch` checked out (its folder may be
+/// gone). That is how Duolo tells a worktree it made from something else at the same path.
+pub fn has_worktree(root: &Path, path: &Path, branch: &str) -> bool {
+    let Ok(list) = git(root, &["worktree", "list", "--porcelain"]) else { return false };
+    let wanted = resolved(path);
+    let head = format!("branch refs/heads/{branch}");
+    list.split("\n\n").any(|entry| {
+        let at = entry.lines().next().and_then(|l| l.strip_prefix("worktree ")).map(|p| resolved(Path::new(p)));
+        at.as_deref() == Some(wanted.as_path()) && entry.lines().any(|l| l == head)
+    })
+}
+
+/// `path` with symbolic links resolved, as far as it exists (macOS's `/var` is `/private/var`).
+fn resolved(path: &Path) -> PathBuf {
+    if let Ok(path) = std::fs::canonicalize(path) {
+        return path;
+    }
+    match (path.parent(), path.file_name()) {
+        (Some(parent), Some(name)) => resolved(parent).join(name),
+        _ => path.to_path_buf(),
+    }
+}
+
+/// Forgets worktrees whose folders are gone, so their branches can be deleted or checked out again.
+pub fn prune_worktrees(root: &Path) -> Result<()> {
+    git(root, &["worktree", "prune"])?;
+    Ok(())
+}
+
 /// `path` 本身是不是一个 git 仓库的根目录（主仓库，不是别的仓库的 worktree）。
 pub fn is_repo_root(path: &Path) -> bool {
     path.join(".git").is_dir()

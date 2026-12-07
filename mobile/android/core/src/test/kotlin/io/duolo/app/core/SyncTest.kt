@@ -318,7 +318,7 @@ class SyncTest {
     }
 
     @Test
-    fun messagesSentOfflineGoOutOnceWithTheSameId() = test {
+    fun intentsGoOutWithTheSameIdUntilAnswered() = test {
         val rig = Rig()
         rig.engine.submit(Command.SendMessage(3, "hi"))
         val id = rig.store.outbox("mac")[0].id
@@ -333,13 +333,15 @@ class SyncTest {
         until("resent") { times() == 2 }
         rig.relay.push("""{"type":"sent","id":"$id"}""")
         until("marked") { rig.store.outbox("mac")[0].state == OutboxItem.State.sent }
-        // 服务器收下了：再重连不重发，等电脑的结果。
+        // The server took it but no result came: the computer may have quit after taking it from its mailbox. Sent
+        // again with the same id on the next connection (it runs each id once), until the result comes.
         rig.relay.drop(1006)
         until("reconnect again") { rig.relay.opens.get() == 3 }
         rig.hello(true)
+        until("resent once more") { times() == 3 }
         rig.desktop("""{"v":1,"type":"result","id":"$id","result":{"ok":true}}""")
         until("done") { rig.store.outbox("mac").isEmpty() }
-        assertEquals(2, times())
+        assertEquals(3, times())
         rig.engine.stop()
     }
 
@@ -355,6 +357,27 @@ class SyncTest {
         rig.engine.retry(id)
         val again = rig.store.outbox("mac")
         assertTrue(again.size == 1 && again[0].id != id && again[0].state == OutboxItem.State.queued)
+        rig.engine.stop()
+    }
+
+    /** A task made whose agent didn't start isn't made again; a command the computer took and then forgot can't be
+     *  called done or expired. */
+    @Test
+    fun madeButNotStartedIsKeptAndForgottenIsUnsure() = test {
+        val rig = Rig()
+        rig.online()
+        rig.engine.submit(Command.CreateTask("p", "go"))
+        val made = rig.store.outbox("mac")[0].id
+        rig.desktop("""{"v":1,"type":"result","id":"$made","result":{"ok":false,"task":9,"error":"internal"}}""")
+        until("kept") { rig.store.outbox("mac").isEmpty() }
+
+        rig.engine.submit(Command.CloseTask(3))
+        val id = rig.store.outbox("mac")[0].id
+        rig.relay.push("""{"type":"sent","id":"$id"}""")
+        until("marked") { rig.store.outbox("mac")[0].state == OutboxItem.State.sent }
+        rig.desktop("""{"v":1,"type":"result","id":"$id","result":{"ok":false,"error":"commandExpired"}}""")
+        until("unsure") { rig.store.outbox("mac").firstOrNull()?.state == OutboxItem.State.failed }
+        assertEquals("noReply", rig.store.outbox("mac")[0].error)
         rig.engine.stop()
     }
 

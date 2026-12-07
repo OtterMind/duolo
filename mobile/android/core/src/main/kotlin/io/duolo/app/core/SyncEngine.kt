@@ -114,6 +114,8 @@ class SyncEngine(
 
     /** 在等结果的实时命令（回答、打断）。 */
     private val live = mutableMapOf<String, CompletableDeferred<Unit>>()
+    /** The decisions waiting for their result (they aren't in the outbox). */
+    private val liveSent = mutableMapOf<String, Command>()
 
     /** 打开电脑本机网页时在等的请求（见 [load]）。 */
     private val localhost = LocalhostTunnel()
@@ -305,16 +307,28 @@ class SyncEngine(
                 emit(Change.Task(message.task))
             }
             is DesktopMessage.Result -> {
-                if (message.result.ok) {
-                    val sent = store.outbox(computer.id).firstOrNull { it.id == message.id }?.command
-                    val to = message.result.task
-                    if (sent is Command.Handoff && sent.mode == HandoffMode.FORK && to != null) emit(Change.Forked(sent.task, to))
-                    store.dequeue(message.id)
-                    live.remove(message.id)?.complete(Unit)
-                } else {
-                    val error = AppError(message.result.error ?: "internal")
-                    store.mark(message.id, OutboxItem.State.failed, error.code)
-                    live.remove(message.id)?.completeExceptionally(error)
+                val queued = store.outbox(computer.id).firstOrNull { it.id == message.id }
+                val sent = liveSent.remove(message.id) ?: queued?.command
+                val result = message.result
+                val to = result.task
+                if (sent is Command.Handoff && sent.mode == HandoffMode.FORK && to != null) emit(Change.Forked(sent.task, to))
+                // A computer that no longer remembers a command it got (rule 2) can't tell whether it ran it.
+                val expired = result.error == "commandExpired" && queued?.state == OutboxItem.State.sent
+                val error = if (expired) AppError.noReply else AppError(result.error ?: "internal")
+                when {
+                    result.ok -> {
+                        store.dequeue(message.id)
+                        live.remove(message.id)?.complete(Unit)
+                    }
+                    // Made, but not all the way (its agent didn't start): it isn't made again.
+                    to != null -> {
+                        store.dequeue(message.id)
+                        if (live.remove(message.id)?.completeExceptionally(error) != true) emit(Change.Failure(error))
+                    }
+                    else -> {
+                        store.mark(message.id, OutboxItem.State.failed, error.code)
+                        live.remove(message.id)?.completeExceptionally(error)
+                    }
                 }
                 emit(Change.Outbox)
             }
@@ -395,6 +409,7 @@ class SyncEngine(
             if (linkState.value != Link.Connected(true)) throw AppError.computerOffline
             val reply = CompletableDeferred<Unit>()
             live[item.id] = reply
+            liveSent[item.id] = command
             if (!transmit(item)) reply.completeExceptionally(AppError.network)
             try {
                 withTimeoutOrNull(timing.reply) { reply.await() } ?: run {
@@ -404,6 +419,7 @@ class SyncEngine(
                 }
             } finally {
                 live.remove(item.id)
+                liveSent.remove(item.id)
             }
         } else {
             try {
@@ -429,9 +445,10 @@ class SyncEngine(
         emit(Change.Outbox)
     }
 
-    /** 重新连上：服务器还没收下的全部再发一遍，编号不变，重复的服务器会去掉。 */
+    /** Every intent without a result goes again with its own id (rule 2), not only those the server hadn't taken: the
+     *  computer may have taken one from its mailbox and quit before answering. It runs each id once. */
     private fun flushOutbox() {
-        store.outbox(computer.id).filter { it.state == OutboxItem.State.queued }.forEach(::transmit)
+        store.outbox(computer.id).filter { it.state != OutboxItem.State.failed }.forEach(::transmit)
     }
 
     private fun transmit(item: OutboxItem): Boolean = send(PhoneMessage.Run(item.id, item.at, item.command), item.id)

@@ -148,7 +148,10 @@ fn handoff(
         }
         HandoffMode::Fork => {
             let id = fork_from(engine, origin, task, kind, request)?;
-            start_unattended(engine, id)?;
+            // The task is there either way: the phone opens it rather than making another.
+            if let Err(err) = start_unattended(engine, id) {
+                return Err(Started { task: id, err }.into());
+            }
             Ok(Some(id))
         }
         HandoffMode::Relay => {
@@ -348,9 +351,9 @@ pub fn execute_from(engine: &Mutex<Engine>, origin: Option<&str>, command: Comma
                 permission: None,
                 origin: origin.map(str::to_string),
             };
-            create_task(engine, &ProjectId(project), &prompt, &opts).and_then(|id| {
-                start_unattended(engine, id)?;
-                Ok(Some(id))
+            create_task(engine, &ProjectId(project), &prompt, &opts).and_then(|id| match start_unattended(engine, id) {
+                Ok(()) => Ok(Some(id)),
+                Err(err) => Err(Started { task: id, err }.into()),
             })
         }
         Command::SendMessage { task, text } => send_message_from(engine, origin, task, &text).map(|()| None),
@@ -408,8 +411,29 @@ pub fn execute_from(engine: &Mutex<Engine>, origin: Option<&str>, command: Comma
         Ok(task) => CommandResult { ok: true, task, error: None },
         Err(err) => {
             let code = err.chain().find_map(|e| e.downcast_ref::<UserError>()).map_or("internal", UserError::code);
-            CommandResult { ok: false, task: None, error: Some(code.to_string()) }
+            let task = err.downcast_ref::<Started>().map(|s| s.task);
+            CommandResult { ok: false, task, error: Some(code.to_string()) }
         }
+    }
+}
+
+/// A task was made but its agent didn't start: the result still names the task, so a phone opens it rather than
+/// making another.
+#[derive(Debug)]
+struct Started {
+    task: TaskId,
+    err: anyhow::Error,
+}
+
+impl std::fmt::Display for Started {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "task {} was made, but its agent didn't start: {:#}", self.task, self.err)
+    }
+}
+
+impl std::error::Error for Started {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(self.err.as_ref())
     }
 }
 
@@ -441,16 +465,12 @@ pub fn created_by(engine: &Mutex<Engine>, origin: &str) -> Option<TaskId> {
     Some(id)
 }
 
-/// Finishes a reserved task: its worktree may be there already. None when it can't be made (the command then runs
-/// again, as a new task).
+/// Finishes a reserved task by making it again from the start, with the same number (docs/design/
+/// mobile-architecture-rules.md, rule 2): whatever Duolo made for it before quitting is removed first. None when it
+/// can't be made; the command then runs again as a new task.
 fn finish_reserved(engine: &Mutex<Engine>, new: NewTask) -> Option<TaskId> {
     let id = new.task.id;
-    let made = if !new.task.in_place && duolo_git::is_worktree(&new.task.worktree) {
-        let _ = duolo_git::copy_ignored(new.like.as_deref().unwrap_or(&new.repo), &new.task.worktree);
-        lock(engine).finish_task(new)
-    } else {
-        new.check_out().and_then(|()| lock(engine).finish_task(new))
-    };
+    let made = clear_half_made(&new).and_then(|()| new.check_out()).and_then(|()| lock(engine).finish_task(new));
     match made {
         Ok(id) => Some(id),
         Err(err) => {
@@ -461,6 +481,27 @@ fn finish_reserved(engine: &Mutex<Engine>, new: NewTask) -> Option<TaskId> {
             None
         }
     }
+}
+
+/// Removes what Duolo made for `new` before it quit half-way: a fork's files go in after its worktree is made, so one
+/// left behind may hold only the base. Only a worktree of the task's repository on its branch is Duolo's; anything
+/// else at that path is left alone, and the task is made anew elsewhere.
+fn clear_half_made(new: &NewTask) -> Result<()> {
+    let (task, repo) = (&new.task, &new.repo);
+    if task.in_place {
+        return Ok(());
+    }
+    if duolo_git::has_worktree(repo, &task.worktree, &task.branch) {
+        if task.worktree.exists() {
+            duolo_git::remove_worktree(repo, &task.worktree, true)?;
+        } else {
+            duolo_git::prune_worktrees(repo)?;
+        }
+        duolo_git::delete_branch(repo, &task.branch)?;
+    } else if task.worktree.exists() {
+        anyhow::bail!("{} holds something Duolo didn't make for task {}", task.worktree.display(), task.id);
+    }
+    Ok(())
 }
 
 #[cfg(all(test, unix))]
@@ -635,36 +676,84 @@ mod tests {
         lock(&engine).shutdown();
     }
 
-    /// Duolo quit while a phone's fork was being made: the resent command finishes that task, with its number, and
-    /// makes no second one, whether the worktree was made or not.
+    /// Duolo quit while a phone's fork was being made: a fresh Duolo given the same command makes that task again from
+    /// the start, with its number and the parent's changes, and makes no second one, wherever it had got to.
     #[test]
-    fn a_resent_fork_finishes_the_task_it_was_making() {
-        let (_dir, engine, project) = crate::engine::tests::engine_with_repo();
-        let engine = Mutex::new(engine);
+    fn a_resent_fork_makes_the_task_it_was_making_again() {
+        let (dir, engine, project) = crate::engine::tests::engine_with_repo();
+        let home = dir.path().join("home");
+        let mut engine = Mutex::new(engine);
         let parent = create_task(&engine, &project, "Export orders", &TaskOptions::default()).unwrap();
         let from = lock(&engine).state().task(parent).unwrap().worktree.clone();
         std::fs::write(from.join("orders.csv"), "id\n").unwrap();
-        for (origin, checked_out) in [("c-9", true), ("c-10", false)] {
+        #[derive(Debug, Clone, Copy)]
+        enum Quit {
+            BeforeCheckout,
+            BeforeChanges,
+            BeforeAdding,
+            FolderGone,
+        }
+        for (n, quit) in
+            [Quit::BeforeCheckout, Quit::BeforeChanges, Quit::BeforeAdding, Quit::FolderGone].into_iter().enumerate()
+        {
+            let origin = format!("c-{n}");
             let reviewer = lock(&engine).default_reviewer();
             let mut new = lock(&engine).prepare_fork(parent, reviewer, "Use paging").unwrap();
-            new.task.origin = Some(origin.into());
+            new.task.origin = Some(origin.clone());
             let (id, worktree) = (new.task.id, new.task.worktree.clone());
-            lock(&engine).reserve(&new, origin).unwrap();
-            if checked_out {
-                new.check_out().unwrap();
+            lock(&engine).reserve(&new, &origin).unwrap();
+            match quit {
+                Quit::BeforeCheckout => {}
+                // The worktree is there, with only the base.
+                Quit::BeforeChanges => {
+                    duolo_git::add_worktree(&new.repo, &worktree, &new.task.branch, &new.task.base).unwrap()
+                }
+                Quit::BeforeAdding => new.check_out().unwrap(),
+                Quit::FolderGone => {
+                    new.check_out().unwrap();
+                    std::fs::remove_dir_all(&worktree).unwrap();
+                }
             }
-            // Duolo quits here.
+            // Duolo quits here and starts again.
             drop(new);
+            lock(&engine).shutdown();
+            engine = Mutex::new(Engine::open(Paths::at(&home)).unwrap());
             let tasks = lock(&engine).state().tasks.len();
-            assert_eq!(created_by(&engine, origin), Some(id), "{origin}");
-            assert_eq!(created_by(&engine, origin), Some(id), "{origin} again");
+            assert_eq!(created_by(&engine, &origin), Some(id), "{quit:?}");
+            assert_eq!(created_by(&engine, &origin), Some(id), "{quit:?} again");
             let engine = lock(&engine);
-            assert_eq!(engine.state().tasks.len(), tasks + 1, "{origin}");
+            assert_eq!(engine.state().tasks.len(), tasks + 1, "{quit:?}");
             assert!(engine.state().pending_creations.is_empty());
-            assert!(duolo_git::is_worktree(&worktree));
+            assert_eq!(std::fs::read_to_string(worktree.join("orders.csv")).unwrap(), "id\n", "{quit:?}");
             assert_eq!(engine.state().task(id).unwrap().forked_from, Some(parent));
         }
         assert_eq!(created_by(&engine, "c-11"), None, "nothing was made for it");
+        lock(&engine).shutdown();
+    }
+
+    /// What isn't Duolo's at a reserved path is left alone: the reservation goes, and the command runs anew as another
+    /// task. A reservation whose project was removed goes with it.
+    #[test]
+    fn a_reserved_path_holding_something_else_is_left_alone() {
+        let (_dir, engine, project) = crate::engine::tests::engine_with_repo();
+        let engine = Mutex::new(engine);
+        let mut new = lock(&engine).prepare_task(&project, "Export orders", &TaskOptions::default()).unwrap();
+        new.task.origin = Some("c-1".into());
+        let (id, worktree) = (new.task.id, new.task.worktree.clone());
+        lock(&engine).reserve(&new, "c-1").unwrap();
+        std::fs::create_dir_all(&worktree).unwrap();
+        std::fs::write(worktree.join("notes.md"), "mine\n").unwrap();
+        assert_eq!(created_by(&engine, "c-1"), None);
+        assert_eq!(std::fs::read_to_string(worktree.join("notes.md")).unwrap(), "mine\n");
+        assert!(lock(&engine).state().task(id).is_none());
+        assert!(lock(&engine).state().pending_creations.is_empty());
+
+        let mut new = lock(&engine).prepare_task(&project, "Export orders", &TaskOptions::default()).unwrap();
+        new.task.origin = Some("c-2".into());
+        lock(&engine).reserve(&new, "c-2").unwrap();
+        lock(&engine).remove_project(&project).unwrap();
+        assert!(lock(&engine).state().pending_creations.is_empty());
+        assert_eq!(created_by(&engine, "c-2"), None);
         lock(&engine).shutdown();
     }
 

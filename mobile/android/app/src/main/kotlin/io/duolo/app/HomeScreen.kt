@@ -1,6 +1,31 @@
 package io.duolo.app
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentSize
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.clickable
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Text
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
+import io.duolo.app.core.TaskRow
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -26,40 +51,105 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.unit.dp
 import io.duolo.app.core.LocalhostTarget
 
+/** The tabs along the bottom of the home screen. */
+enum class HomeTab { Bot, Tasks, Settings }
+
 /**
- * The home screen (docs/mobile.md): the chat with Duolo Bot, with the tasks at work in a row under its title, the task list
- * one level down ([tasks]) and everything else in the menu. With the bot turned off on the computer the task list is the
- * home screen.
+ * The home screen (docs/mobile.md): three tabs along the bottom, the chat with Duolo Bot, the task list and settings. A task
+ * opens over them, and back returns to the tab. With the bot turned off on the computer there is no Bot tab.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HomeScreen(
-    open: (Long) -> Unit, tasks: () -> Unit, newTask: () -> Unit, openLocalhost: (LocalhostTarget) -> Unit, addComputer: () -> Unit,
-    settings: () -> Unit, automations: () -> Unit, accounts: () -> Unit,
+    tab: HomeTab, choose: (HomeTab) -> Unit, open: (Long) -> Unit, newTask: () -> Unit, openLocalhost: (LocalhostTarget) -> Unit,
+    addComputer: () -> Unit, automations: () -> Unit, accounts: () -> Unit,
 ) {
     val model = LocalModel.current
-    var menu by rememberSaveable { mutableStateOf(false) }
     val overview = model.overview
     val botHome = overview?.dispatchDisabled == false
-    val bot = model.botRow
-    Box(Modifier.fillMaxSize().background(palette.bg)) {
-        when {
-            overview == null -> Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator(color = palette.green) }
-            !botHome -> TaskListScreen(menu = { menu = true }, open = open, newTask = newTask)
-            // "All N" at the end of the row of avatars means all of them, whatever project the menu picked last.
-            bot != null -> TaskScreen(bot.id, back = {}, openLocalhost = openLocalhost, home = BotHome({ menu = true }, open) {
-                model.choose(null)
-                tasks()
-            })
-            else -> BotStartScreen { menu = true }
+    val tabs = if (botHome) HomeTab.entries else listOf(HomeTab.Tasks, HomeTab.Settings)
+    // Bot's tab is the task list while the bot is off.
+    val shown = if (tab in tabs) tab else HomeTab.Tasks
+    // The keyboard is up: the tab bar steps aside so the input sits right on it.
+    val keyboard = WindowInsets.isImeVisible
+    // A tab's saved state (a draft, the search) survives switching to another one and back.
+    val saved = rememberSaveableStateHolder()
+    Column(Modifier.fillMaxSize().background(palette.bg)) {
+        // The tab bar takes the navigation bar's inset, so the page above it doesn't pad for it again.
+        Box(Modifier.weight(1f).fillMaxWidth().then(if (keyboard) Modifier else Modifier.consumeWindowInsets(WindowInsets.navigationBars))) {
+            saved.SaveableStateProvider(shown.name) {
+                val bot = model.botRow
+                when {
+                    shown == HomeTab.Settings -> SettingsScreen(addComputer, automations, accounts)
+                    overview == null -> Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator(color = palette.green) }
+                    shown == HomeTab.Tasks -> TaskListScreen(open = open, newTask = newTask)
+                    // "All tasks" under the tasks at work means all of them, whatever project the list picked last.
+                    bot != null -> TaskScreen(bot.id, back = {}, openLocalhost = openLocalhost, home = BotHome(open) {
+                        model.choose(null)
+                        choose(HomeTab.Tasks)
+                    })
+                    else -> BotStartScreen()
+                }
+            }
         }
-        Menu(
-            menu, { menu = false }, filtering = !botHome,
-            tasks = { project ->
-                model.choose(project)
-                if (botHome) tasks()
-            },
-            addComputer, settings, automations, accounts,
-        )
+        if (!keyboard) HomeTabBar(tabs, shown, choose)
+    }
+}
+
+/**
+ * The tabs along the bottom. Only the first carries a number: what waits for you (the "N to confirm" above Duolo Bot's
+ * input, or the tasks that need you while the bot is off). Settings gets a dot when a scheduled task wants a look.
+ */
+@Composable
+private fun HomeTabBar(tabs: List<HomeTab>, shown: HomeTab, choose: (HomeTab) -> Unit) {
+    val model = LocalModel.current
+    val t = model.t
+    Column(Modifier.fillMaxWidth().background(palette.bg)) {
+        HorizontalDivider(thickness = 0.5.dp, color = palette.line)
+        Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 24.dp).padding(top = 6.dp, bottom = 4.dp)) {
+            tabs.forEach { tab ->
+                val on = tab == shown
+                val color = if (on) palette.greenText else palette.dim
+                val (label, count, note) = when (tab) {
+                    HomeTab.Bot -> model.botPending.size.let { n -> Triple(t("bot.name"), n, if (n > 0) t("bot.pendingCount", "n" to n) else null) }
+                    HomeTab.Tasks -> (if (tab == tabs.first()) model.rows.count { it.group == TaskRow.Group.Attention } else 0)
+                        .let { n -> Triple(t("mobile.menu.tasks"), n, if (n > 0) t("mobile.crew.attention", "count" to n) else null) }
+                    HomeTab.Settings -> model.automationsNeedingLook
+                        .let { n -> Triple(t("settings.title"), 0, if (n > 0) t("sidebar.needsYou", "count" to n) else null) }
+                }
+                Column(
+                    Modifier.weight(1f).defaultMinSize(minHeight = 48.dp).clickable(role = Role.Tab) { choose(tab) }
+                        .semantics(mergeDescendants = true) {
+                            selected = on
+                            note?.let { stateDescription = it }
+                        },
+                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    Box(Modifier.size(24.dp), Alignment.Center) {
+                        when (tab) {
+                            HomeTab.Bot -> DuoloGlyph(22.dp, color)
+                            HomeTab.Tasks -> Icon(R.drawable.ic_check_circle, size = 22.dp, tint = color)
+                            HomeTab.Settings -> Icon(R.drawable.ic_gear, size = 22.dp, tint = color)
+                        }
+                        if (count > 0) {
+                            Box(
+                                Modifier.align(Alignment.TopEnd).offset(x = 12.dp, y = (-6).dp).wrapContentSize(unbounded = true)
+                                    .defaultMinSize(18.dp, 18.dp).clip(RoundedCornerShape(9.dp)).background(palette.wait).padding(horizontal = 5.dp),
+                                Alignment.Center,
+                            ) {
+                                Text(
+                                    if (count > 99) "99+" else "$count", color = palette.bg, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
+                                    lineHeight = 13.sp, maxLines = 1,
+                                )
+                            }
+                        } else if (note != null) {
+                            Box(Modifier.align(Alignment.TopEnd).offset(x = 4.dp, y = (-1).dp).size(8.dp).clip(CircleShape).background(palette.wait))
+                        }
+                    }
+                    Label(label, size = 10.sp, weight = FontWeight.Medium, color = color, maxLines = 1)
+                }
+            }
+        }
     }
 }
 
@@ -68,7 +158,7 @@ fun HomeScreen(
  * computer for the bot and is said to it once it's there.
  */
 @Composable
-private fun BotStartScreen(menu: () -> Unit) {
+private fun BotStartScreen() {
     val model = LocalModel.current
     val t = model.t
     var draft by rememberSaveable { mutableStateOf("") }
@@ -88,7 +178,7 @@ private fun BotStartScreen(menu: () -> Unit) {
     // Said before the bot was there: shown until the computer has made it and it's said to the bot.
     val saying = model.botIntent?.say.orEmpty()
     Column(Modifier.fillMaxSize().background(palette.bg).statusBarsPadding().imePadding()) {
-        BotHomeHeader(menu)
+        BotHomeHeader()
         Box(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()), Alignment.Center) { BotIntro() }
         if (saying.isNotEmpty()) Box(Modifier.padding(start = 24.dp, end = 24.dp, bottom = 8.dp).alpha(0.6f)) { Bubble(saying) }
         LinkNotice()

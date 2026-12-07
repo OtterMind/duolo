@@ -14,20 +14,13 @@ import io.duolo.app.core.Computer
 import io.duolo.app.core.Localizer
 import io.duolo.app.core.PairingLink
 import io.duolo.app.core.SyncEngine
-import io.duolo.app.core.TaskRow
 import android.content.ClipboardManager
 import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,7 +28,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -45,7 +37,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -278,85 +270,7 @@ private fun Choice(label: String, value: String, items: List<Pair<String, String
     }
 }
 
-// ---- 菜单 ----
-
-/**
- * The menu that slides in from the left: tasks by project, computers, scheduled tasks and settings. [tasks] opens the task
- * list of one project or all of them; when the task list is the home screen ([filtering]) the chosen one is marked.
- */
-@Composable
-fun Menu(
-    open: Boolean, close: () -> Unit, filtering: Boolean, tasks: (String?) -> Unit, addComputer: () -> Unit, settings: () -> Unit,
-    automations: () -> Unit, accounts: () -> Unit,
-) {
-    BackHandler(open, close)
-    AnimatedVisibility(open, enter = fadeIn(), exit = fadeOut()) {
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)).clickable(remember { MutableInteractionSource() }, null, onClick = close))
-    }
-    AnimatedVisibility(open, enter = slideInHorizontally { -it }, exit = slideOutHorizontally { -it }) {
-        val model = LocalModel.current
-        val t = model.t
-        Column(
-            Modifier.width(318.dp).fillMaxHeight().background(palette.bg).clickable(remember { MutableInteractionSource() }, null) {}
-                .statusBarsPadding().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp),
-        ) {
-            Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-                MenuHeading(t("mobile.menu.tasks"))
-                MenuItem(R.drawable.ic_check_circle, t("mobile.menu.allTasks"), counts(model.rows, t), filtering && model.currentProject == null) {
-                    close()
-                    tasks(null)
-                }
-                model.overview?.projects.orEmpty().forEach { project ->
-                    MenuItem(R.drawable.ic_file_directory, project.label, counts(model.rowsIn(project.id), t), filtering && project.id == model.currentProject?.id) {
-                        close()
-                        tasks(project.id)
-                    }
-                }
-                MenuHeading(t("mobile.menu.computers"))
-                model.computers.forEach { computer ->
-                    val current = computer.id == model.current?.id
-                    val note = if (current) linkLabel(model.link, t) to (if (model.computerOnline) palette.greenText else palette.dim) else null
-                    MenuItem(R.drawable.ic_device_desktop, computer.name, note, current && model.computers.size > 1) { model.select(computer) }
-                }
-                MenuItem(R.drawable.ic_plus, t("mobile.menu.add")) {
-                    close()
-                    addComputer()
-                }
-            }
-            // 定时任务：有要你看的（自动暂停、最近一次有问题）时在右边标出来。
-            if (model.overview?.automationsDisabled != true) {
-                val flagged = model.overview?.automations.orEmpty().count { it.needsLook }
-                MenuItem(R.drawable.ic_clock, t("automation.title"), if (flagged > 0) t("sidebar.needsYou", "count" to flagged) to palette.wait else null) {
-                    close()
-                    automations()
-                }
-            }
-            // The computer's AI accounts; greyed out with why on a computer that can't tell.
-            val accountsAvailable = model.availability(Feature.ACCOUNTS)
-            MenuItem(R.drawable.ic_person, t("account.title"), accountsAvailable.explanation(t)?.let { it to palette.dim }) {
-                if (!accountsAvailable.isAvailable) return@MenuItem
-                close()
-                accounts()
-            }
-            MenuItem(R.drawable.ic_gear, t("settings.title")) {
-                close()
-                settings()
-            }
-        }
-    }
-}
-
-/** How many wait for you, or else how many are in progress. */
-@Composable
-private fun counts(rows: List<TaskRow>, t: Localizer): Pair<String, Color>? {
-    val waiting = rows.count { it.group == TaskRow.Group.Attention }
-    val active = rows.count { it.group == TaskRow.Group.Active }
-    return when {
-        waiting > 0 -> t("sidebar.needsYou", "count" to waiting) to palette.wait
-        active > 0 -> t("mobile.menu.active", "count" to active) to palette.write
-        else -> null
-    }
-}
+// ---- Settings rows ----
 
 private fun linkLabel(link: SyncEngine.Link, t: Localizer) = when (link) {
     is SyncEngine.Link.Connected -> t(if (link.computerOnline) "mobile.online" else "mobile.offline")
@@ -365,13 +279,13 @@ private fun linkLabel(link: SyncEngine.Link, t: Localizer) = when (link) {
 }
 
 @Composable
-private fun MenuHeading(text: String) = Label(
+private fun SettingsHeading(text: String) = Label(
     text, Modifier.padding(start = 12.dp, end = 12.dp, top = 20.dp, bottom = 6.dp).semantics { heading() }, size = 12.sp, weight = FontWeight.SemiBold,
     color = palette.dim,
 )
 
 @Composable
-private fun MenuItem(icon: Int, label: String, note: Pair<String, Color>? = null, selected: Boolean = false, onClick: () -> Unit) = Row(
+private fun SettingsItem(icon: Int, label: String, note: Pair<String, Color>? = null, selected: Boolean = false, onClick: () -> Unit) = Row(
     Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp).clip(RoundedCornerShape(12.dp))
         .background(if (selected) palette.greenSoft else Color.Transparent).clickable(role = Role.Button, onClick = onClick)
         .semantics { this.selected = selected }.padding(horizontal = 12.dp),
@@ -503,8 +417,12 @@ private fun AutomationCard(a: AutomationOverview, open: (Long) -> Unit) {
 
 // ---- 设置 ----
 
+/**
+ * The Settings tab of the home screen ([HomeScreen]): the computers, the computer's scheduled tasks and AI accounts, then the
+ * app's own settings. What the menu used to hold, except the projects (the task list's title picks them).
+ */
 @Composable
-fun SettingsScreen(close: () -> Unit) {
+fun SettingsScreen(addComputer: () -> Unit, automations: () -> Unit, accounts: () -> Unit) {
     val model = LocalModel.current
     val t = model.t
     val context = LocalContext.current
@@ -515,12 +433,16 @@ fun SettingsScreen(close: () -> Unit) {
 
     Column(Modifier.fillMaxSize().background(palette.bg).statusBarsPadding().navigationBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(R.drawable.ic_chevron_left, t("mobile.back")) { if (licenses) licenses = false else close() }
+            if (licenses) {
+                IconButton(R.drawable.ic_chevron_left, t("mobile.back")) { licenses = false }
+            } else {
+                Spacer(Modifier.size(12.dp))
+            }
             Label(
-                t(if (licenses) "mobile.settings.licenses" else "settings.title"), Modifier.weight(1f).semantics { heading() },
-                weight = FontWeight.SemiBold, align = TextAlign.Center,
+                t(if (licenses) "mobile.settings.licenses" else "settings.title"), Modifier.weight(1f).defaultMinSize(minHeight = 48.dp)
+                    .wrapContentHeight().semantics { heading() },
+                size = 17.sp, weight = FontWeight.SemiBold, maxLines = 1,
             )
-            Spacer(Modifier.size(48.dp))
         }
         if (licenses) {
             val text = remember { listOf("LICENSES.md", "OFL.txt").joinToString("\n\n") { f -> context.assets.open(f).use { it.readBytes().decodeToString() } } }
@@ -530,29 +452,54 @@ fun SettingsScreen(close: () -> Unit) {
             )
             return@Column
         }
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp)) {
-            val languages = listOf("auto" to t("sidebar.languageAuto")) + Localizer.locales
-            Choice(t("settings.language"), languages.first { it.first == model.language }.second, languages, model::setLanguagePreference)
-            val looks = listOf("auto" to t("mobile.settings.system"), "light" to t("mobile.settings.light"), "dark" to t("mobile.settings.dark"))
-            Choice(t("mobile.settings.appearance"), looks.first { it.first == model.appearance }.second, looks, model::setAppearancePreference)
-            Row(
-                Modifier.fillMaxWidth().toggleable(model.followTheme, role = Role.Switch, onValueChange = model::setFollowThemePreference)
-                    .padding(vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Label(t("mobile.settings.followTheme"), Modifier.weight(1f))
-                Switch(model.followTheme, null, colors = SwitchDefaults.colors(checkedTrackColor = palette.green, checkedThumbColor = Color.White))
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            Column(Modifier.padding(horizontal = 12.dp)) {
+                SettingsHeading(t("mobile.menu.computers"))
+                model.computers.forEach { computer ->
+                    val current = computer.id == model.current?.id
+                    val note = if (current) linkLabel(model.link, t) to (if (model.computerOnline) palette.greenText else palette.dim) else null
+                    SettingsItem(R.drawable.ic_device_desktop, computer.name, note, current && model.computers.size > 1) { model.select(computer) }
+                }
+                SettingsItem(R.drawable.ic_plus, t("mobile.menu.add"), onClick = addComputer)
+                HorizontalDivider(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), color = palette.line)
+                // Scheduled tasks: marked on the right when some want a look (auto-paused, or the last run had a problem).
+                if (model.overview?.automationsDisabled != true) {
+                    val flagged = model.automationsNeedingLook
+                    SettingsItem(R.drawable.ic_clock, t("automation.title"), if (flagged > 0) t("sidebar.needsYou", "count" to flagged) to palette.wait else null, onClick = automations)
+                }
+                // The computer's AI accounts; greyed out with why on a computer that can't tell.
+                val accountsAvailable = model.availability(Feature.ACCOUNTS)
+                Box(Modifier.alpha(if (accountsAvailable.isAvailable) 1f else 0.55f)) {
+                    SettingsItem(R.drawable.ic_person, t("account.title"), accountsAvailable.explanation(t)?.let { it to palette.dim }) {
+                        if (accountsAvailable.isAvailable) accounts()
+                    }
+                }
             }
-            NotificationSection()
-            model.current?.let { computer ->
+            Column(Modifier.padding(horizontal = 24.dp)) {
                 HorizontalDivider(Modifier.padding(vertical = 12.dp), color = palette.line)
-                Label(computer.name, size = 13.sp, color = palette.dim)
-                Link(t("mobile.settings.disconnect"), palette.bad) { disconnecting = computer }
+                val languages = listOf("auto" to t("sidebar.languageAuto")) + Localizer.locales
+                Choice(t("settings.language"), languages.first { it.first == model.language }.second, languages, model::setLanguagePreference)
+                val looks = listOf("auto" to t("mobile.settings.system"), "light" to t("mobile.settings.light"), "dark" to t("mobile.settings.dark"))
+                Choice(t("mobile.settings.appearance"), looks.first { it.first == model.appearance }.second, looks, model::setAppearancePreference)
+                Row(
+                    Modifier.fillMaxWidth().toggleable(model.followTheme, role = Role.Switch, onValueChange = model::setFollowThemePreference)
+                        .padding(vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Label(t("mobile.settings.followTheme"), Modifier.weight(1f))
+                    Switch(model.followTheme, null, colors = SwitchDefaults.colors(checkedTrackColor = palette.green, checkedThumbColor = Color.White))
+                }
+                NotificationSection()
+                model.current?.let { computer ->
+                    HorizontalDivider(Modifier.padding(vertical = 12.dp), color = palette.line)
+                    Label(computer.name, size = 13.sp, color = palette.dim)
+                    Link(t("mobile.settings.disconnect"), palette.bad) { disconnecting = computer }
+                }
+                HorizontalDivider(Modifier.padding(vertical = 12.dp), color = palette.line)
+                PrivacyPolicyLink()
+                Link(t("mobile.settings.licenses")) { licenses = true }
+                Label(t("mobile.settings.version", "version" to BuildConfig.VERSION_NAME), Modifier.padding(bottom = 16.dp), size = 13.sp, color = palette.dim)
             }
-            HorizontalDivider(Modifier.padding(vertical = 12.dp), color = palette.line)
-            PrivacyPolicyLink()
-            Link(t("mobile.settings.licenses")) { licenses = true }
-            Label(t("mobile.settings.version", "version" to BuildConfig.VERSION_NAME), size = 13.sp, color = palette.dim)
         }
     }
     disconnecting?.let { computer ->
@@ -563,16 +510,17 @@ fun SettingsScreen(close: () -> Unit) {
             confirmButton = {
                 TextButton({
                     disconnecting = null
-                    scope.launch {
-                        model.disconnect(computer)
-                        close()
-                    }
+                    scope.launch { model.disconnect(computer) }
                 }) { Label(t("mobile.settings.disconnectAction"), color = palette.bad, weight = FontWeight.Medium) }
             },
             dismissButton = { TextButton({ disconnecting = null }) { Label(t("common.cancel"), weight = FontWeight.Medium) } },
         )
     }
 }
+
+/** How many scheduled tasks want a look (paused after failing, or their last run needs you); the Settings tab's dot. */
+val AppModel.automationsNeedingLook: Int
+    get() = if (overview?.automationsDisabled == true) 0 else overview?.automations.orEmpty().count { it.needsLook }
 
 /** Whether notifications reach this phone, and the way to turn them on. */
 @Composable

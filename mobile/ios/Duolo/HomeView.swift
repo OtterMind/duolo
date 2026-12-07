@@ -1,12 +1,15 @@
 import DuoloKit
 import SwiftUI
 
-/// The home screen (docs/mobile.md): the chat with Duolo Bot, with the tasks at work in a row under its title, the task list
-/// one level down and everything else in the menu. With the bot turned off on the computer the task list is the home screen.
+/// The home screen (docs/mobile.md): three tabs along the bottom, the chat with Duolo Bot, the task list and settings. A task
+/// opens over them, and back returns to the tab. With the bot turned off on the computer there is no Bot tab.
 struct HomeView: View {
     enum Route: Hashable {
         case task(Int64)
-        case tasks
+    }
+
+    enum Tab: Hashable {
+        case bot, tasks, settings
     }
 
     /// The new task page; `text` is what was said, to edit before sending.
@@ -17,32 +20,44 @@ struct HomeView: View {
 
     @Environment(AppModel.self) private var model
     @State private var path: [Route] = []
-    @State private var showMenu = false
+    @State private var tab = Tab.bot
     @State private var showAutomations = false
     @State private var newTask: NewTask?
+    /// The keyboard is up: the tab bar steps aside so the input sits right on it.
+    @State private var keyboard = false
 
-    /// The chat with Duolo Bot is the home screen unless the bot is turned off on the computer.
+    /// The chat with Duolo Bot is the first tab unless the bot is turned off on the computer.
     private var botHome: Bool { model.overview?.dispatchDisabled == false }
+    private var tabs: [Tab] { botHome ? [.bot, .tasks, .settings] : [.tasks, .settings] }
+    /// The tab shown: Bot's is the task list while the bot is off.
+    private var shown: Tab { tabs.contains(tab) ? tab : .tasks }
 
     var body: some View {
         NavigationStack(path: $path) {
-            root
-                .navigationDestination(for: Route.self) { route in
-                    switch route {
-                    case .task(let id): TaskView(id: id)
-                    case .tasks: TaskListView(menu: nil, open: open, newTask: { newTask = NewTask() })
+            VStack(spacing: 0) {
+                // Every tab stays alive under the one shown, so a draft or a scroll position survives switching.
+                ZStack {
+                    ForEach(tabs, id: \.self) { item in
+                        let on = item == shown
+                        page(item).opacity(on ? 1 : 0).allowsHitTesting(on).accessibilityHidden(!on)
                     }
                 }
-        }
-        .fullScreenCover(item: $newTask) { NewTaskView(initial: $0.text).environment(model) }
-        .overlay {
-            MenuView(isPresented: $showMenu, filtering: !botHome) {
-                showAutomations = true
-            } tasks: { project in
-                model.choose(project: project)
-                if botHome { path = [.tasks] }
+                .frame(maxHeight: .infinity)
+                if !keyboard {
+                    HomeTabBar(tabs: tabs, selected: Binding(get: { shown }, set: { tab = $0 }))
+                }
+            }
+            .background(Palette.bg)
+            .toolbar(.hidden, for: .navigationBar)
+            .navigationDestination(for: Route.self) { route in
+                switch route {
+                case .task(let id): TaskView(id: id)
+                }
             }
         }
+        .fullScreenCover(item: $newTask) { NewTaskView(initial: $0.text).environment(model) }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboard = true }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboard = false }
         .onChange(of: model.overview?.automationsDisabled) { _, disabled in
             if disabled == true { showAutomations = false }
         }
@@ -59,7 +74,7 @@ struct HomeView: View {
             model.forkedTask = nil
             path.append(.task(id))
         }
-        // 点了通知：打开那个任务，只看别的项目时回到全部。Duolo Bot's is the home screen.
+        // A notification was tapped: open its task, back on all projects if the list showed another one.
         .task(id: model.notificationTask) {
             guard let id = model.notificationTask else { return }
             model.notificationTask = nil
@@ -71,8 +86,8 @@ struct HomeView: View {
             if let id = DebugLaunch.value("duoloOpen").flatMap(Int64.init) { path = [.task(id)] }
             switch DebugLaunch.value("duoloScreen") {
             case "new": newTask = NewTask(text: DebugLaunch.value("duoloDraft") ?? "")
-            case "tasks": path = [.tasks]
-            case "menu", "settings", "pair", "accounts": showMenu = true
+            case "tasks": tab = .tasks
+            case "settings", "pair", "accounts": tab = .settings
             case "automations": showAutomations = true
             case "voice":
                 model.voice.begin(model) { _, _ in }
@@ -83,30 +98,41 @@ struct HomeView: View {
         #endif
     }
 
-    @ViewBuilder private var root: some View {
-        if model.overview == nil {
-            ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity).background(Palette.bg).toolbar(.hidden, for: .navigationBar)
-        } else if !botHome {
-            TaskListView(menu: { showMenu = true }, open: open, newTask: { newTask = NewTask() })
-        } else if let bot = model.botRow {
-            // "All N" at the end of the row of avatars means all of them, whatever project the menu picked last.
-            TaskView(id: bot.id, home: TaskView.Home(menu: { showMenu = true }, open: open) {
-                model.choose(project: nil)
-                path.append(.tasks)
-            })
-        } else {
-            BotStartView { showMenu = true }
+    @ViewBuilder private func page(_ item: Tab) -> some View {
+        switch item {
+        case .settings:
+            SettingsView { showAutomations = true }
+        case _ where model.overview == nil:
+            ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity).background(Palette.bg)
+        case .tasks:
+            TaskListView(open: open, newTask: { newTask = NewTask() })
+        case .bot:
+            if let bot = model.botRow {
+                // "All tasks" under the tasks at work means all of them, whatever project the list picked last.
+                TaskView(id: bot.id, home: TaskView.Home(open: open) {
+                    model.choose(project: nil)
+                    tab = .tasks
+                })
+            } else {
+                BotStartView()
+            }
         }
     }
 
-    /// Opens a task from the home screen, the task list or the row of avatars.
+    /// Opens a task from the chat, the task list or the tasks at work.
     private func open(_ id: Int64) {
-        if id == model.overview?.bot { path = [] } else { path.append(.task(id)) }
+        if id == model.overview?.bot && botHome {
+            tab = .bot
+            path = []
+        } else {
+            path.append(.task(id))
+        }
     }
 
     /// Opens a task from a notification or the scheduled tasks, over the home screen.
     private func show(_ id: Int64) {
         if id == model.overview?.bot && botHome {
+            tab = .bot
             path = []
             return
         }
@@ -115,11 +141,82 @@ struct HomeView: View {
     }
 }
 
+/// The tabs along the bottom of the home screen. Only the first carries a number: what waits for you (the "N to confirm"
+/// above Duolo Bot's input, or the tasks that need you while the bot is off). Settings gets a dot when a scheduled task wants
+/// a look.
+private struct HomeTabBar: View {
+    @Environment(AppModel.self) private var model
+    let tabs: [HomeView.Tab]
+    @Binding var selected: HomeView.Tab
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(tabs, id: \.self) { item($0) }
+        }
+        .padding(.horizontal, 24).padding(.top, 6).padding(.bottom, 2)
+        .background(Palette.bg.ignoresSafeArea(edges: .bottom))
+        .overlay(alignment: .top) { Palette.line.frame(height: 0.5) }
+    }
+
+    private func item(_ tab: HomeView.Tab) -> some View {
+        let t = model.t
+        let on = tab == selected
+        let (label, count, note) = describe(tab, t)
+        return Button { selected = tab } label: {
+            VStack(spacing: 3) {
+                icon(tab)
+                    .frame(width: 24, height: 24)
+                    .overlay(alignment: .topTrailing) {
+                        if count > 0 {
+                            Text(count > 99 ? "99+" : "\(count)").font(.app(11, .semibold, relativeTo: .caption2)).foregroundStyle(Palette.bg)
+                                .padding(.horizontal, 5).frame(minWidth: 18, minHeight: 18).background(Palette.wait, in: .capsule)
+                                .fixedSize().offset(x: 12, y: -6)
+                        } else if note != nil {
+                            Circle().fill(Palette.wait).frame(width: 8, height: 8).offset(x: 4, y: -1)
+                        }
+                    }
+                Text(label).font(.app(10, .medium, relativeTo: .caption2)).lineLimit(1)
+            }
+            .foregroundStyle(on ? Palette.greenText : Palette.dim)
+            .frame(maxWidth: .infinity, minHeight: 46)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
+        .accessibilityValue(note ?? "")
+        .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
+    }
+
+    @ViewBuilder private func icon(_ tab: HomeView.Tab) -> some View {
+        switch tab {
+        case .bot: DuoloGlyph(size: 22)
+        case .tasks: Icon("check-circle", size: 22)
+        case .settings: Icon("gear", size: 22)
+        }
+    }
+
+    /// The tab's name, its number and what that number or dot means for VoiceOver.
+    private func describe(_ tab: HomeView.Tab, _ t: Localizer) -> (String, Int, String?) {
+        let first = tab == tabs.first
+        switch tab {
+        case .bot:
+            let n = model.botPending.count
+            return (t("bot.name"), n, n > 0 ? t("bot.pendingCount", ["n": "\(n)"]) : nil)
+        case .tasks:
+            let n = first ? model.rows.filter { $0.group == .attention }.count : 0
+            return (t("mobile.menu.tasks"), n, n > 0 ? t("mobile.crew.attention", ["count": "\(n)"]) : nil)
+        case .settings:
+            let n = model.automationsNeedingLook
+            return (t("settings.title"), 0, n > 0 ? t("sidebar.needsYou", ["count": "\(n)"]) : nil)
+        }
+    }
+}
+
 /// The home screen before the computer has made Duolo Bot: its introduction and the input. What's said first asks the
 /// computer for the bot and is said to it once it's there.
 struct BotStartView: View {
     @Environment(AppModel.self) private var model
-    let menu: () -> Void
     @State private var draft = ""
     @State private var moreOpen = false
     @FocusState private var composing: Bool
@@ -129,7 +226,7 @@ struct BotStartView: View {
         // Said before the bot was there: shown until the computer has made it and it's said to the bot.
         let saying = model.botIntent?.say ?? ""
         VStack(spacing: 0) {
-            BotHomeHeader(menu: menu)
+            BotHomeHeader()
             ScrollView { BotIntro().padding(.vertical, 24) }.defaultScrollAnchor(.center).scrollBounceBehavior(.basedOnSize)
             if !saying.isEmpty { Bubble(text: saying).opacity(0.6).padding(.horizontal, 24).padding(.bottom, 8) }
             LinkNotice()

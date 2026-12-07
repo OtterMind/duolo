@@ -1,6 +1,5 @@
 package io.duolo.app
 
-import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import io.duolo.app.core.Command
 import io.duolo.app.core.OutboxItem
 import io.duolo.app.core.SyncEngine
@@ -86,13 +85,12 @@ val TaskRow.Group.key
 
 /**
  * The task list: every project's tasks by default, grouped into needs you, in progress and done; the title picks one
- * project. It sits one level under the chat with Duolo Bot ([HomeScreen], a back button), or is the home screen itself when
- * the bot is turned off on the computer ([menu] opens the menu). Swipe a row left to close the task, right to answer it when
- * it waits for your choice.
+ * project. It is the Tasks tab of the home screen ([HomeScreen]). Swipe a row left to close the task, right to answer it
+ * when it waits for your choice.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun TaskListScreen(menu: (() -> Unit)?, open: (Long) -> Unit, newTask: () -> Unit) {
+fun TaskListScreen(open: (Long) -> Unit, newTask: () -> Unit) {
     val model = LocalModel.current
     val t = model.t
     val scope = rememberCoroutineScope()
@@ -126,7 +124,7 @@ fun TaskListScreen(menu: (() -> Unit)?, open: (Long) -> Unit, newTask: () -> Uni
                     searching = false
                 }
             } else {
-                Header(menu, search = { searching = true }, newTask = newTask)
+                Header(search = { searching = true }, newTask = newTask)
             }
             LinkNotice()
             if (model.overview == null) {
@@ -221,17 +219,11 @@ private fun SwipeRow(canAnswer: Boolean, answer: () -> Unit, close: () -> Unit, 
 }
 
 @Composable
-private fun Header(menu: (() -> Unit)?, search: () -> Unit, newTask: () -> Unit) {
+private fun Header(search: () -> Unit, newTask: () -> Unit) {
     val model = LocalModel.current
     val t = model.t
-    val back = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
     Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (menu != null) {
-            IconButton(R.drawable.ic_three_bars, t("mobile.menu.title"), onClick = menu)
-        } else {
-            IconButton(R.drawable.ic_chevron_left, t("mobile.back")) { back?.onBackPressed() }
-        }
-        ProjectPicker(Modifier.weight(1f).padding(start = 4.dp))
+        ProjectPicker(Modifier.weight(1f).padding(start = 12.dp))
         IconButton(R.drawable.ic_search, t("sidebar.search"), onClick = search)
         IconButton(R.drawable.ic_plus, t("sidebar.newTask"), enabled = model.defaultProject != null, onClick = newTask)
     }

@@ -2,9 +2,8 @@ import DuoloKit
 import SwiftUI
 
 struct TaskView: View {
-    /// Duolo Bot's chat as the home screen (`HomeView`): the menu, opening a task and the task list.
+    /// Duolo Bot's chat as the home screen (`HomeView`): opening a task and the task list.
     struct Home {
-        let menu: () -> Void
         let open: (Int64) -> Void
         let tasks: () -> Void
     }
@@ -298,12 +297,12 @@ struct TaskView: View {
         .padding(.horizontal, 24).padding(.vertical, 12)
     }
 
-    /// Duolo Bot's chat as the home screen: the menu, the tasks at work under its name, starting over once something has been
+    /// Duolo Bot's chat as the home screen: the tasks at work under its name, starting over once something has been
     /// said. A task picked from the tasks at work opens once their sheet has gone.
     private func homeHeader(_ home: Home) -> some View {
         let empty = timeline.items.isEmpty && model.pending(for: id).isEmpty
         let newConversation: (() -> Void)? = empty ? nil : { startOver() }
-        return BotHomeHeader(menu: home.menu, newConversation: newConversation) { crewOpen = true }
+        return BotHomeHeader(newConversation: newConversation) { crewOpen = true }
             .sheet(isPresented: $crewOpen, onDismiss: {
                 afterCrew?()
                 afterCrew = nil

@@ -33,11 +33,26 @@ struct DuoloMark: View {
     }
 }
 
-/// The top of the home screen: the menu, Duolo Bot's name with a line about the tasks at work under it (tap it for them),
-/// and, once something has been said, starting a new conversation.
+/// The Duolo mark in one color, without its square: the solid circle over the ring. The icon of Duolo Bot's tab.
+struct DuoloGlyph: View {
+    var size: CGFloat
+
+    var body: some View {
+        // The mark's proportions (`DuoloMark`), scaled so its width fills `size`.
+        let u = size / 63.02
+        ZStack {
+            Circle().strokeBorder(lineWidth: 5.52 * u).frame(width: 47.84 * u, height: 47.84 * u).offset(x: 7.59 * u)
+            Circle().frame(width: 47.84 * u, height: 47.84 * u).offset(x: -7.59 * u)
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+}
+
+/// The top of the home screen: Duolo Bot's name with a line about the tasks at work under it (tap it for them), and, once
+/// something has been said, starting a new conversation.
 struct BotHomeHeader: View {
     @Environment(AppModel.self) private var model
-    let menu: () -> Void
     /// Starts Duolo Bot over in a new conversation; nil while the conversation is still empty.
     var newConversation: (() -> Void)? = nil
     /// Opens the tasks at work (`CrewSheet`).
@@ -46,7 +61,8 @@ struct BotHomeHeader: View {
     var body: some View {
         let t = model.t
         HStack(spacing: 0) {
-            IconButton(icon: "three-bars", label: t("mobile.menu.title"), action: menu)
+            // Keeps the name in the middle across from the pencil.
+            Color.clear.frame(width: 44, height: 44)
             title.frame(maxWidth: .infinity)
             if let newConversation {
                 IconButton(icon: "pencil", label: t("bot.newConversation"), action: newConversation)

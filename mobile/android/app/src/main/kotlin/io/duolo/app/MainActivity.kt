@@ -34,6 +34,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -131,11 +132,13 @@ private fun MainScreens(debugRoute: String?) {
     val nav = rememberNavController()
     /** 说完先改再发的话，带到新任务页。 */
     var draft by remember { mutableStateOf("") }
+    var tab by rememberSaveable { mutableStateOf(HomeTab.Bot) }
     LaunchedEffect(model.notificationTask) {
         val id = model.notificationTask ?: return@LaunchedEffect
         model.notificationTask = null
-        // Duolo Bot's chat is the home screen.
+        // Duolo Bot's chat is the first tab of the home screen.
         if (id == model.overview?.bot && model.overview?.dispatchDisabled == false) {
+            tab = HomeTab.Bot
             nav.popBackStack("home", false)
             return@LaunchedEffect
         }
@@ -149,7 +152,14 @@ private fun MainScreens(debugRoute: String?) {
         model.forkedTask = null
         nav.navigate("task/$id")
     }
-    LaunchedEffect(debugRoute, model.rows.isEmpty()) { if (debugRoute != null && model.rows.isNotEmpty()) nav.navigate(debugRoute) { launchSingleTop = true } }
+    LaunchedEffect(debugRoute, model.rows.isEmpty()) {
+        if (debugRoute == null || model.rows.isEmpty()) return@LaunchedEffect
+        when (debugRoute) {
+            "list" -> tab = HomeTab.Tasks
+            "settings" -> tab = HomeTab.Settings
+            else -> nav.navigate(debugRoute) { launchSingleTop = true }
+        }
+    }
     val newTask = {
         draft = ""
         nav.navigate("new")
@@ -157,18 +167,14 @@ private fun MainScreens(debugRoute: String?) {
     NavHost(nav, startDestination = "home") {
         composable("home") {
             HomeScreen(
-                open = { if (it != model.overview?.bot) nav.navigate("task/$it") },
-                tasks = { nav.navigate("list") { launchSingleTop = true } },
+                tab, { tab = it },
+                open = { if (it == model.overview?.bot) tab = HomeTab.Bot else nav.navigate("task/$it") },
                 newTask = newTask,
                 openLocalhost = { nav.navigate("localhost?url=${android.net.Uri.encode(it.url)}") },
                 addComputer = { nav.navigate("pair") },
-                settings = { nav.navigate("settings") },
                 automations = { nav.navigate("automations") },
                 accounts = { nav.navigate("accounts") },
             )
-        }
-        composable("list") {
-            TaskListScreen(menu = null, open = { nav.navigate("task/$it") }, newTask = newTask)
         }
         composable("automations") {
             AutomationsScreen(close = { nav.popBackStack("home", false) }, open = { id ->
@@ -215,7 +221,6 @@ private fun MainScreens(debugRoute: String?) {
                 close = { nav.popBackStack() },
             )
         }
-        composable("settings") { SettingsScreen(close = { nav.popBackStack("home", false) }) }
     }
 }
 

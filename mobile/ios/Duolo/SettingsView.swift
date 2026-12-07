@@ -1,172 +1,63 @@
 import DuoloKit
 import SwiftUI
 
-/// The menu that slides in from the left: tasks by project, computers, scheduled tasks and settings.
-struct MenuView: View {
+/// The Settings tab of the home screen (`HomeView`): the computers, the computer's scheduled tasks and AI accounts, then the
+/// app's own settings. What the menu used to hold, except the projects (the task list's title picks them).
+struct SettingsView: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.accessibilityReduceMotion) private var still
-    @Binding var isPresented: Bool
-    /// The task list is the home screen: a project filters it, and the chosen one is marked.
-    var filtering = false
-    /// 打开定时任务页。
+    /// Opens the scheduled tasks; `HomeView` shows them, so a run's task opens over the home screen.
     var automations: () -> Void = {}
-    /// Opens the task list, of one project or all of them.
-    var tasks: (String?) -> Void = { _ in }
-    @State private var showSettings = false
+    @State private var confirmDisconnect: Computer?
+    @State private var showLicenses = false
     @State private var showPair = false
     @State private var showAccounts = false
 
     var body: some View {
-        ZStack(alignment: .leading) {
-            if isPresented {
-                Color.black.opacity(0.45).ignoresSafeArea().onTapGesture { close() }.accessibilityHidden(true).transition(.opacity)
-                panel.transition(still ? .opacity : .move(edge: .leading))
-            }
-        }
-        .animation(.easeOut(duration: 0.2), value: isPresented)
-        .sheet(isPresented: $showSettings) { SettingsView().environment(model) }
-        .sheet(isPresented: $showAccounts) { AccountsView().environment(model) }
-        .fullScreenCover(isPresented: $showPair) { PairView { showPair = false }.environment(model).overlay(alignment: .top) { ProblemBanner() } }
-        .onChange(of: model.computers.count) { showPair = false }
-        #if DEBUG
-        .onAppear {
-            if DebugLaunch.value("duoloScreen") == "settings" { showSettings = true }
-            if DebugLaunch.value("duoloScreen") == "accounts" { showAccounts = true }
-        }
-        #endif
-    }
-
-    private func close() { isPresented = false }
-
-    private var panel: some View {
-        let t = model.t
-        return VStack(alignment: .leading, spacing: 0) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    heading(t("mobile.menu.tasks"))
-                    item("check-circle", t("mobile.menu.allTasks"), selected: filtering && model.currentProject == nil) {
-                        counts(model.rows)
-                    } action: {
-                        close()
-                        tasks(nil)
-                    }
-                    ForEach(model.overview?.projects ?? []) { project in
-                        item("file-directory", project.label, selected: filtering && project.id == model.currentProject?.id) {
-                            counts(model.rows(in: project.id))
-                        } action: {
-                            close()
-                            tasks(project.id)
-                        }
-                    }
-                    heading(t("mobile.menu.computers"))
-                    ForEach(model.computers) { computer in
-                        let current = computer.id == model.current?.id
-                        item("device-desktop", computer.name, selected: current && model.computers.count > 1) {
-                            if current { note(linkLabel(t), model.computerOnline ? Palette.greenText : Palette.dim) }
-                        } action: {
-                            model.select(computer)
-                        }
-                    }
-                    item("plus", t("mobile.menu.add"), selected: false) {} action: { showPair = true }
-                }
-            }
-            // 定时任务：有要你看的（自动暂停、最近一次有问题）时在右边标出来。
-            if model.overview?.automationsDisabled != true {
-                let flagged = (model.overview?.automations ?? []).filter(\.needsLook).count
-                item("clock", t("automation.title"), selected: false) {
-                    if flagged > 0 { note(t("sidebar.needsYou", ["count": "\(flagged)"]), Palette.wait) }
-                } action: {
-                    close()
-                    automations()
-                }
-            }
-            // The computer's AI accounts; greyed out with why on a computer that can't tell.
-            let accounts = model.availability(Feature.accounts)
-            item("person", t("account.title"), selected: false) {
-                if let why = accounts.explanation(t) { note(why, Palette.dim) }
-            } action: {
-                if accounts.isAvailable { showAccounts = true }
-            }
-            .opacity(accounts.isAvailable ? 1 : 0.55)
-            item("gear", t("settings.title"), selected: false) {} action: { showSettings = true }
-        }
-        .padding(.horizontal, 12).padding(.vertical, 8)
-        .frame(maxWidth: 318, maxHeight: .infinity, alignment: .leading)
-        .background(Palette.bg, ignoresSafeAreaEdges: .vertical)
-        .accessibilityAddTraits(.isModal)
-        .accessibilityAction(.escape) { close() }
-    }
-
-    private func linkLabel(_ t: Localizer) -> String {
-        switch model.link {
-        case .connected(let online): t(online ? "mobile.online" : "mobile.offline")
-        case .connecting, .waiting: t("mobile.connecting")
-        case .unlinked: t("mobile.offline")
-        }
-    }
-
-    /// How many wait for you, or else how many are in progress.
-    @ViewBuilder private func counts(_ rows: [TaskRow]) -> some View {
-        let t = model.t
-        let waiting = rows.filter { $0.group == .attention }.count
-        let active = rows.filter { $0.group == .active }.count
-        if waiting > 0 {
-            note(t("sidebar.needsYou", ["count": "\(waiting)"]), Palette.wait)
-        } else if active > 0 {
-            note(t("mobile.menu.active", ["count": "\(active)"]), Palette.write)
-        }
-    }
-
-    private func heading(_ text: String) -> some View {
-        Text(text).font(.app(12, .semibold, relativeTo: .caption)).foregroundStyle(Palette.dim)
-            .padding(.horizontal, 12).padding(.top, 20).padding(.bottom, 6).accessibilityAddTraits(.isHeader)
-    }
-
-    private func note(_ text: String, _ color: Color) -> some View {
-        Text(text).font(.app(13, .semibold, relativeTo: .footnote)).foregroundStyle(color).lineLimit(1)
-    }
-
-    private func item(
-        _ icon: String, _ label: String, selected: Bool, @ViewBuilder trailing: () -> some View, action: @escaping () -> Void
-    ) -> some View {
-        let trailing = trailing()
-        return Button(action: action) {
-            HStack(spacing: 14) {
-                Icon(icon).foregroundStyle(selected ? Palette.greenText : Palette.muted)
-                Text(label).font(.app(16, .medium)).lineLimit(1)
-                Spacer(minLength: 8)
-                trailing
-            }
-            .padding(.horizontal, 12).frame(minHeight: 48)
-            .background(selected ? Palette.greenSoft : .clear, in: .rect(cornerRadius: 12))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-}
-
-struct SettingsView: View {
-    @Environment(AppModel.self) private var model
-    @Environment(\.dismiss) private var dismiss
-    @State private var confirmDisconnect: Computer?
-    @State private var showLicenses = false
-
-    var body: some View {
         @Bindable var model = model
         let t = model.t
-        NavigationStack {
+        VStack(spacing: 0) {
+            Text(t("settings.title")).font(.app(17, .semibold)).lineLimit(1)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .padding(.horizontal, 16).padding(.top, 4)
+                .accessibilityAddTraits(.isHeader)
             Form {
+                Section(t("mobile.menu.computers")) {
+                    ForEach(model.computers) { computerRow($0) }
+                    row("plus", t("mobile.menu.add")) {} action: { showPair = true }
+                }
+                Section {
+                    // Scheduled tasks: marked on the right when some want a look (auto-paused, or the last run had a problem).
+                    if model.overview?.automationsDisabled != true {
+                        let flagged = model.automationsNeedingLook
+                        row("clock", t("automation.title")) {
+                            if flagged > 0 { note(t("sidebar.needsYou", ["count": "\(flagged)"]), Palette.wait) }
+                        } action: {
+                            automations()
+                        }
+                    }
+                    // The computer's AI accounts; greyed out with why on a computer that can't tell.
+                    let accounts = model.availability(Feature.accounts)
+                    row("person", t("account.title")) {
+                        if let why = accounts.explanation(t) { note(why, Palette.dim) }
+                    } action: {
+                        if accounts.isAvailable { showAccounts = true }
+                    }
+                    .opacity(accounts.isAvailable ? 1 : 0.55)
+                }
                 Section(t("settings.general")) {
-                    Picker(t("settings.language"), selection: $model.language) {
-                        Text(t("sidebar.languageAuto")).tag("auto")
-                        ForEach(Localizer.locales, id: \.code) { Text($0.name).tag($0.code) }
+                    // The chosen value reads as plain text, not in the theme's green.
+                    Group {
+                        Picker(t("settings.language"), selection: $model.language) {
+                            Text(t("sidebar.languageAuto")).tag("auto")
+                            ForEach(Localizer.locales, id: \.code) { Text($0.name).tag($0.code) }
+                        }
+                        Picker(t("mobile.settings.appearance"), selection: $model.appearance) {
+                            Text(t("mobile.settings.system")).tag("auto")
+                            Text(t("mobile.settings.light")).tag("light")
+                            Text(t("mobile.settings.dark")).tag("dark")
+                        }
                     }
-                    Picker(t("mobile.settings.appearance"), selection: $model.appearance) {
-                        Text(t("mobile.settings.system")).tag("auto")
-                        Text(t("mobile.settings.light")).tag("light")
-                        Text(t("mobile.settings.dark")).tag("dark")
-                    }
+                    .tint(Palette.muted)
                     Toggle(t("mobile.settings.followTheme"), isOn: $model.followTheme)
                 }
                 NotificationSection()
@@ -182,23 +73,15 @@ struct SettingsView: View {
                     Text(t("mobile.settings.version", ["version": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""]))
                 }
             }
-            .navigationTitle(t("settings.title"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) { IconButton(icon: "x", label: t("common.collapse")) { dismiss() } }
-            }
         }
+        .background(Color(uiColor: .systemGroupedBackground))
         .environment(\.locale, t.locale)
-        .preferredColorScheme(model.colorScheme)
         .alert(
             t("mobile.settings.disconnectTitle", ["computer": confirmDisconnect?.name ?? ""]),
             isPresented: Binding(get: { confirmDisconnect != nil }, set: { if !$0 { confirmDisconnect = nil } }), presenting: confirmDisconnect
         ) { computer in
             Button(t("mobile.settings.disconnectAction"), role: .destructive) {
-                Task {
-                    await model.disconnect(computer)
-                    dismiss()
-                }
+                Task { await model.disconnect(computer) }
             }
             Button(t("common.cancel"), role: .cancel) {}
         } message: { _ in
@@ -207,11 +90,70 @@ struct SettingsView: View {
         .sheet(isPresented: $showLicenses) {
             ScrollView { Text(Self.licenses).font(.code(12)).padding(20).frame(maxWidth: .infinity, alignment: .leading) }
         }
+        .sheet(isPresented: $showAccounts) { AccountsView().environment(model) }
+        .fullScreenCover(isPresented: $showPair) { PairView { showPair = false }.environment(model).overlay(alignment: .top) { ProblemBanner() } }
+        .onChange(of: model.computers.count) { showPair = false }
+        #if DEBUG
+        .onAppear {
+            switch DebugLaunch.value("duoloScreen") {
+            case "accounts": showAccounts = true
+            case "pair": showPair = true
+            default: break
+            }
+        }
+        #endif
+    }
+
+    /// A computer: tap to switch to it; the one shown says whether it's online.
+    private func computerRow(_ computer: Computer) -> some View {
+        let t = model.t
+        let current = computer.id == model.current?.id
+        return row("device-desktop", computer.name) {
+            if current {
+                note(linkLabel(t), model.computerOnline ? Palette.greenText : Palette.dim)
+                if model.computers.count > 1 { Icon("check", size: 14).foregroundStyle(Palette.greenText) }
+            }
+        } action: {
+            model.select(computer)
+        }
+        .accessibilityAddTraits(current ? .isSelected : [])
+    }
+
+    private func linkLabel(_ t: Localizer) -> String {
+        switch model.link {
+        case .connected(let online): t(online ? "mobile.online" : "mobile.offline")
+        case .connecting, .waiting: t("mobile.connecting")
+        case .unlinked: t("mobile.offline")
+        }
+    }
+
+    private func note(_ text: String, _ color: Color) -> some View {
+        Text(text).font(.app(14, relativeTo: .subheadline)).foregroundStyle(color).lineLimit(1)
+    }
+
+    private func row(_ icon: String, _ label: String, @ViewBuilder trailing: () -> some View, action: @escaping () -> Void) -> some View {
+        let trailing = trailing()
+        return Button(action: action) {
+            HStack(spacing: 12) {
+                Icon(icon).foregroundStyle(Palette.muted)
+                Text(label).foregroundStyle(Palette.text).lineLimit(1)
+                Spacer(minLength: 8)
+                trailing
+            }
+            .contentShape(Rectangle())
+        }
     }
 
     private static var licenses: String {
         [("LICENSES", "md"), ("OFL", "txt")].compactMap { Bundle.main.url(forResource: $0.0, withExtension: $0.1) }
             .compactMap { try? String(contentsOf: $0, encoding: .utf8) }.joined(separator: "\n\n")
+    }
+}
+
+extension AppModel {
+    /// How many scheduled tasks want a look (paused after failing, or their last run needs you); the Settings tab's dot.
+    var automationsNeedingLook: Int {
+        overview?.automationsDisabled == true ? 0 : (overview?.automations ?? []).filter(\.needsLook).count
     }
 }
 

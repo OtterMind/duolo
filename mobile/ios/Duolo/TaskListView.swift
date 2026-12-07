@@ -2,8 +2,8 @@ import DuoloKit
 import SwiftUI
 
 /// The task list: every project's tasks by default, grouped into needs you, in progress and done; the title picks one
-/// project. It sits one level under the chat with Duolo Bot (`HomeView`), or is the home screen itself when the bot is
-/// turned off on the computer. Swipe a row left to close the task, right to answer it when it waits for your choice.
+/// project. It is the Tasks tab of the home screen (`HomeView`). Swipe a row left to close the task, right to answer it when
+/// it waits for your choice.
 struct TaskListView: View {
     /// 右滑要回答的任务。
     struct Answering: Identifiable {
@@ -11,9 +11,6 @@ struct TaskListView: View {
     }
 
     @Environment(AppModel.self) private var model
-    @Environment(\.dismiss) private var dismiss
-    /// Opens the menu when the list is the home screen; nil when it's pushed from the chat with Duolo Bot (a back button).
-    let menu: (() -> Void)?
     let open: (Int64) -> Void
     let newTask: () -> Void
     @State private var searching = false
@@ -65,12 +62,7 @@ struct TaskListView: View {
     private var header: some View {
         let t = model.t
         return HStack(spacing: 0) {
-            if let menu {
-                IconButton(icon: "three-bars", label: t("mobile.menu.title"), action: menu)
-            } else {
-                IconButton(icon: "chevron-left", label: t("mobile.back")) { dismiss() }
-            }
-            projectPicker.padding(.leading, 4)
+            projectPicker.padding(.leading, 10)
             Spacer(minLength: 8)
             IconButton(icon: "search", label: t("sidebar.search")) {
                 searching = true

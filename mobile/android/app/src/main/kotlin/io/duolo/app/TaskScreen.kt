@@ -102,8 +102,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.mutableIntStateOf
 import kotlin.math.roundToInt
 
-/** Duolo Bot's chat as the home screen ([HomeScreen]): the menu, opening a task and the task list. */
-class BotHome(val menu: () -> Unit, val open: (Long) -> Unit, val tasks: () -> Unit)
+/** Duolo Bot's chat as the home screen ([HomeScreen]): opening a task and the task list. */
+class BotHome(val open: (Long) -> Unit, val tasks: () -> Unit)
 
 @Composable
 fun TaskScreen(
@@ -168,7 +168,7 @@ fun TaskScreen(
     Column(Modifier.fillMaxSize().background(palette.bg).statusBarsPadding().imePadding()) {
         if (bot && home != null) {
             val empty = timeline.items.isEmpty() && model.pending(id).isEmpty()
-            BotHomeHeader(home.menu, newConversation = if (empty) null else ({
+            BotHomeHeader(newConversation = if (empty) null else ({
                 // Starts Duolo Bot over; plans, tasks, follow-ups and its notes carry on.
                 showEarlier = false
                 draft = ""

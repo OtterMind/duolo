@@ -100,18 +100,31 @@ fun DuoloMark(size: Dp, dot: Boolean = false, ring: Color = palette.bg) {
     }
 }
 
+/** The Duolo mark in one color, without its square: the solid circle over the ring. The icon of Duolo Bot's tab. */
+@Composable
+fun DuoloGlyph(size: Dp, color: Color) {
+    Canvas(Modifier.size(size)) {
+        // The mark's proportions ([DuoloMark]), scaled so its width fills the size.
+        val u = this.size.width / 63.02f
+        val y = this.size.height / 2
+        drawCircle(color, 21.16f * u, Offset(39.1f * u, y), style = Stroke(width = 5.52f * u))
+        drawCircle(color, 23.92f * u, Offset(23.92f * u, y))
+    }
+}
+
 /**
- * The top of the home screen: the menu, Duolo Bot's name with a line about the tasks at work under it ([crew] opens them),
- * and, once something has been said, starting a new conversation ([newConversation], null while it's still empty).
+ * The top of the home screen: Duolo Bot's name with a line about the tasks at work under it ([crew] opens them), and, once
+ * something has been said, starting a new conversation ([newConversation], null while it's still empty).
  */
 @Composable
-fun BotHomeHeader(menu: () -> Unit, newConversation: (() -> Unit)? = null, crew: (() -> Unit)? = null) {
+fun BotHomeHeader(newConversation: (() -> Unit)? = null, crew: (() -> Unit)? = null) {
     val model = LocalModel.current
     val t = model.t
     val summary = TaskRow.crewSummary(model.crew)
     Column {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(R.drawable.ic_three_bars, t("mobile.menu.title"), onClick = menu)
+            // Keeps the name in the middle across from the pencil.
+            Spacer(Modifier.size(48.dp))
             Column(
                 Modifier.weight(1f).defaultMinSize(minHeight = 48.dp)
                     .then(if (crew != null && summary != null) Modifier.clickable(role = Role.Button, onClick = crew) else Modifier)

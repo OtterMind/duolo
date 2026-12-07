@@ -33,6 +33,9 @@ export interface AgentChoice {
 
 const LAST_KEY = "duolo.lastAgents";
 
+/** Where the environment check is: an empty list of agents means "none" only once it is `done`. */
+export type EnvStatus = "checking" | "failed" | "done";
+
 export function agentOptions(env: Check[] | null): AgentOption[] {
   return (env ?? [])
     .filter((c) => c.kind === "agent" && c.agent && agentEnabled(c.agent))

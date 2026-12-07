@@ -9,7 +9,6 @@ import {
   api,
   type AgentRef,
   type AppUpdate,
-  type Check,
   type NewTaskOptions,
   type PluginInfo,
   type Snapshot,
@@ -24,6 +23,7 @@ import { useVoice, type VoiceTarget } from "./lib/voice";
 import { useProjectAdder } from "./lib/projects";
 import { AddProjectDialog } from "./components/AddProject";
 import { agentOptions, type AgentChoice } from "./lib/agents";
+import { useEnvironment } from "./lib/useEnvironment";
 import { Sidebar, type SearchCommand } from "./components/Sidebar";
 import { Empty } from "./components/Empty";
 import { TaskView } from "./components/TaskView";
@@ -84,7 +84,9 @@ const UPDATE_OFFER_EVERY_MS = 60 * 60 * 1000;
 export function App() {
   const t = useT();
   const [snap, setSnap] = useState<Snapshot | null>(null);
-  const [env, setEnv] = useState<Check[] | null>(null);
+  const { env, status: envStatus, check: checkEnv } = useEnvironment();
+  /** Checks the environment again, e.g. after the user installed Claude or Codex. Returns nothing: it is also run as an effect. */
+  const refreshEnv = useCallback(() => void checkEnv(), [checkEnv]);
   /** 配置里默认的写代码和审阅 Agent。 */
   const [agentDefaults, setAgentDefaults] = useState<AgentChoice | null>(null);
   const [view, setView] = useState<View>({ kind: "empty" });
@@ -366,13 +368,10 @@ export function App() {
 
   useEffect(() => {
     let current = true;
-    void api.environment().then((checks) => { if (current) setEnv(checks); }, () => { if (current) setEnv([]); });
+    refreshEnv();
     void api.agentDefaults().then((defaults) => { if (current) setAgentDefaults(defaults); }, () => {});
     return () => { current = false; };
-  }, [adapterPackages]);
-
-  /** 重新检查环境，例如用户刚装好 Claude 或 Codex。 */
-  const refreshEnv = useCallback(() => void api.environment().then(setEnv, () => {}), []);
+  }, [adapterPackages, refreshEnv]);
 
   /** 正在一键安装或登录的 Agent（和账号）。 */
   const [setup, setSetup] = useState<SetupRequest | null>(null);
@@ -989,6 +988,7 @@ export function App() {
                   setVoiceTarget={active ? setChatTarget : noVoiceTarget}
                   reviewOpen={reviewOpen === task.id}
                   agents={agentOptions(env)}
+                  envStatus={envStatus}
                   compact={panes.length >= 3}
                   pane={
                     split
@@ -1052,7 +1052,7 @@ export function App() {
           agent={setupOption}
           account={setup?.account}
           step={setup?.step}
-          onEnv={setEnv}
+          checkEnv={checkEnv}
           onClose={() => {
             setSetup(null);
             refreshEnv();

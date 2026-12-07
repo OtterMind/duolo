@@ -745,6 +745,9 @@ pub struct HandoffSeen { pub writer: String, pub since: u64 }
      `finish_task`，没建成就清掉残留后用同一个编号重来；
   4. 测试：在 `check_out` 之后、`finish_task` 之前模拟退出，重发同一个命令编号，只得到一个任务、一个 worktree、一个分支。
   `desk.rs` 判断要不要找回时把 `Handoff { mode: fork }` 也算上。
+  实现时的出入：预留记录存的是整个要登记的 `Task`（编号、分支、worktree 都在里面）和它的仓库，按 `origin` 找；
+  预留超过命令的有效期（`COMMAND_TTL`）就丢掉。找回时接着做也失败的（例如 worktree 建了一半），清掉预留，
+  这条命令按新的再做一遍，拿到新的编号，不再强求用同一个编号。
 - 分出新任务要用 git、要几秒，已经在 `ops::fork_task` 里不拿着锁做了；手机命令本来就在后台线程执行。
 - WSL 主机上的任务：命令带 `task`，`command_on` 会转过去；新任务的编号按 `remote_execute` 换算成电脑的编号。
 

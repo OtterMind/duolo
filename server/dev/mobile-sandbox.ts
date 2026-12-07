@@ -182,6 +182,12 @@ interface Task {
   diff?: { files: number; insertions: number; deletions: number };
   /** 由哪个定时任务建的（定时任务的名字）。 */
   automation?: string;
+  /** Works in the project's own folder: a handoff can't fork it. */
+  inPlace?: boolean;
+  /** Agents whose earlier session in this task can be picked up again. */
+  resumable?: string[];
+  /** The account its writer uses (`AccountOverview.id`). */
+  account?: string;
   events: Event[];
 }
 
@@ -258,6 +264,47 @@ function stateOf(t: Task): string {
 }
 const minute = 60_000;
 const tasks: Task[] = [];
+
+// The computer's AI accounts (wire.rs `AccountsOverview`): two for Claude, the first nearly used up, one for Codex.
+let autoSwitch = true;
+const accounts: Record<string, Record<string, unknown>[]> = {
+  claude: [
+    {
+      id: "", source: "default", email: "me@example.com", signedIn: true, chosen: true, inUse: 2, plan: "Max",
+      windows: [
+        { minutes: 300, percent: 86.5, resetsAt: Date.now() + 95 * minute, level: "warning", runsOutAt: Date.now() + 40 * minute },
+        { minutes: 10080, percent: 41.2, resetsAt: Date.now() + 3 * 24 * 60 * minute, level: "normal" },
+      ],
+      extra: { kind: "spend", currency: "USD", spent: 12.5, limit: 50.0 },
+    },
+    {
+      id: "9f86d081884c7d65", source: "duolo", email: "work@example.com", signedIn: true, chosen: false, inUse: 0, plan: "Pro",
+      windows: [{ minutes: 300, percent: 12.0, resetsAt: Date.now() + 200 * minute, level: "normal" }],
+    },
+  ],
+  codex: [
+    {
+      id: "", source: "default", email: "", signedIn: true, chosen: true, inUse: 1,
+      windows: [{ minutes: 300, percent: 23.4, resetsAt: Date.now() + 150 * minute, level: "normal" }],
+      extra: { kind: "credits", balance: 120.0, unlimited: false },
+    },
+  ],
+};
+
+/** The accounts as the computer answers `accounts`: `checked` says when usage was last read. */
+function accountsOverview(checked: boolean) {
+  return {
+    v: 1,
+    type: "accounts",
+    at: Date.now(),
+    autoSwitch,
+    agents: Object.entries(accounts).map(([kind, list]) => ({
+      agent: agent(kind),
+      usage: true,
+      accounts: list.map((a) => ({ ...a, ...(checked ? { checkedAt: Date.now() } : {}) })),
+    })),
+  };
+}
 const plans: Plan[] = [];
 
 /** 定时任务，和 wire.rs 的 AutomationOverview 一样（最近的执行在前）。 */
@@ -325,8 +372,11 @@ function seed() {
   say(csv, "agent", "The export works and can be filtered by date. I'd like to run the tests to make sure nothing else broke.", now - 2 * minute);
   record(csv, "diff", { files: 3, insertions: 96, deletions: 4 }, now - 2 * minute);
   ask(csv, "Do you want to proceed?", "pnpm test --filter orders", ["Yes", "Yes, and don't ask again for this task", "No, and tell Claude what to do differently"], now - minute);
+  // Its account is nearly used up: the task shows a usage ring.
+  csv.account = "";
 
   const deps = addTask("shop", "Upgrade dependencies", "chore/deps", 26 * 60 * minute, "codex", "claude");
+  deps.resumable = ["claude"];
   say(deps, "user", "Upgrade everything to the latest version", now - 26 * 60 * minute);
   tool(deps, "shell", "pnpm update --latest", now - 25 * 60 * minute);
   say(deps, "agent", "Everything is on the latest version. Build and tests pass.", now - 24 * 60 * minute);
@@ -335,6 +385,7 @@ function seed() {
   finishReview(deps, "issues", "CI still uses Node 18, so the build fails after merging. One more below.", "[ISSUES 2] CI still uses Node 18, so the build fails after merging.\n\n- **CI uses Node 18.** The new Vite needs 20.19 or later.\n- **Old esbuild in the lockfile.** Two copies get installed.", now - 23 * 60 * minute);
 
   const login = addTask("shop", "Fix the login redirect loop", "fix/login-redirect-loop", 6 * minute);
+  login.inPlace = true;
   say(login, "user", "After signing in it bounces between the login page and the home page. Please fix it.", now - 6 * minute);
   for (const f of ["router/guard.ts", "session/restore.ts", "pages/Login.tsx"]) tool(login, "Read", f, now - 5 * minute);
   say(login, "agent", "The route guard runs before the session is restored: at that moment there is no signed-in state, so it goes to the login page; once restored, the login page sends you back home.", now - 4 * minute);
@@ -549,7 +600,7 @@ function overview() {
     }),
     agents: Object.keys(NAMES).map(agent),
     // What this simulated computer can do beyond the first version (wire.rs `feature`).
-    features: ["review_with", "cancel_review", "send_findings", "review_rounds"],
+    features: ["review_with", "cancel_review", "send_findings", "review_rounds", "handoff", "accounts"],
     writer: "claude",
     reviewer: "codex",
     ...(bot ? { bot: bot.id } : {}),
@@ -670,9 +721,51 @@ function execute(command: Record<string, unknown>): { ok: boolean; task?: number
     broadcast(overview());
     return { ok: true };
   }
+  if (command.type === "choose_account") {
+    const list = accounts[String(command.agent)];
+    if (!list?.some((a) => a.id === command.account)) return { ok: false, error: "internal" };
+    for (const a of list) a.chosen = a.id === command.account;
+    return { ok: true };
+  }
+  if (command.type === "set_auto_switch_account") {
+    autoSwitch = Boolean(command.on);
+    return { ok: true };
+  }
   const task = tasks.find((t) => t.id === command.task);
   if (!task) return { ok: false, error: "taskNotFound" };
   switch (command.type) {
+    case "handoff": {
+      const to = String(command.to);
+      const request = command.request ? String(command.request) : "";
+      if (command.mode === "review") {
+        startReview(task, to, request || undefined);
+        return { ok: true };
+      }
+      if (command.mode === "fork") {
+        if (task.inPlace) return { ok: false, error: "needsGit" };
+        const fork = addTask(task.project, `${task.title} (${NAMES[to] ?? to})`, `duolo/${nextId}`, 0, to, task.writer);
+        update(fork, () => {
+          record(fork, "task_created", { title: fork.title, branch: fork.branch });
+          if (request) say(fork, "user", request);
+          status(fork, "running");
+        });
+        later(5000, () => update(fork, () => (say(fork, "agent", "Picked it up from where it was."), status(fork, "idle"))));
+        return { ok: true, task: fork.id };
+      }
+      // A relay stops a writer the user saw: one that moved on since isn't stopped.
+      const seen = command.seen as { writer?: string; since?: number } | undefined;
+      if (seen && (seen.writer !== task.writer || seen.since !== task.since)) return { ok: false, error: "taskChanged" };
+      const from = task.writer;
+      task.writer = to;
+      task.resumable = [...new Set([...(task.resumable ?? []), from])];
+      update(task, () => {
+        record(task, "writer_changed", { from: 0, to: 1, kind: to });
+        if (request) say(task, "user", request);
+        status(task, "running");
+      });
+      later(5000, () => update(task, () => (say(task, "agent", "I read through the work so far and carried on."), status(task, "idle"))));
+      return { ok: true };
+    }
     case "send_message":
       if (task === bot) {
         update(task, () => (say(task, "user", String(command.text)), status(task, "running"), tool(task, "Bash", "duolo status --json")));
@@ -773,6 +866,11 @@ function onPhoneMessage(phone: Phone, text: string) {
       const kept = task?.rounds?.[message.round];
       return sendTo(phone, { v: 1, type: "review_round", task: message.task, round: message.round, review: kept?.review ?? null, output: kept?.output ?? "" });
     }
+    case "accounts":
+      // Like the computer: what's known at once, then again once usage is read.
+      sendTo(phone, accountsOverview(false));
+      later(message.force ? 2500 : 1200, () => sendTo(phone, accountsOverview(true)));
+      return;
     case "fetch": {
       const task = tasks.find((t) => t.id === message.task);
       if (!task) return;

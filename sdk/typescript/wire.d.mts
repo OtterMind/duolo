@@ -21,7 +21,7 @@ export type BotToolRunParams = { params?: unknown; tool: string };
 
 export type BotWakeOverview = { id: number; message: string; when: string };
 
-export type Command = ({ base?: string | null; branch?: string | null; project: string; prompt: string; repo?: string | null; reviewer?: string | null; type: "create_task"; writer?: string | null } | { task: number; text: string; type: "send_message" } | { option: number; prompt?: number | null; task: number; type: "answer" } | { keys: Array<string>; screen: string; task: number; type: "press_keys" } | { task: number; type: "interrupt" } | { task: number; type: "start_review" } | { agent: string; task: number; type: "switch_writer" } | { task: number; type: "resume_session" } | { agent: string; task: number; type: "set_reviewer" } | { task: number; type: "close_task" } | { type: "open_bot" } | { type: "new_bot_conversation" } | { items?: Array<number> | null; plan: number; type: "approve_plan" } | { plan: number; type: "discard_plan" } | { type: "cancel_wake"; wake: number } | { automation: number; enabled: boolean; type: "set_automation_enabled" } | { automation: number; type: "run_automation" } | { decision: string; item: number; task: number; type: "decide_finding" } | { focus?: string | null; reason?: string | null; reviewer?: string | null; task: number; type: "review_with" } | { run: number; task: number; type: "cancel_review" } | { items?: Array<number> | null; round: number; task: number; type: "send_findings" });
+export type Command = ({ base?: string | null; branch?: string | null; project: string; prompt: string; repo?: string | null; reviewer?: string | null; type: "create_task"; writer?: string | null } | { task: number; text: string; type: "send_message" } | { option: number; prompt?: number | null; task: number; type: "answer" } | { keys: Array<string>; screen: string; task: number; type: "press_keys" } | { task: number; type: "interrupt" } | { task: number; type: "start_review" } | { agent: string; task: number; type: "switch_writer" } | { task: number; type: "resume_session" } | { agent: string; task: number; type: "set_reviewer" } | { task: number; type: "close_task" } | { type: "open_bot" } | { type: "new_bot_conversation" } | { items?: Array<number> | null; plan: number; type: "approve_plan" } | { plan: number; type: "discard_plan" } | { type: "cancel_wake"; wake: number } | { automation: number; enabled: boolean; type: "set_automation_enabled" } | { automation: number; type: "run_automation" } | { decision: string; item: number; task: number; type: "decide_finding" } | { focus?: string | null; reason?: string | null; reviewer?: string | null; task: number; type: "review_with" } | { run: number; task: number; type: "cancel_review" } | { items?: Array<number> | null; round: number; task: number; type: "send_findings" } | { mode: HandoffMode; request?: string; seen?: (HandoffSeen | null); task: number; to: string; type: "handoff" } | { account: string; agent: string; type: "choose_account" } | { on: boolean; type: "set_auto_switch_account" });
 
 export type CommandResult = { error?: string | null; ok: boolean; task?: number | null };
 
@@ -44,6 +44,10 @@ export type GrantInheritParams = { resource: string; task: number };
 export type GrantSetParams = { level?: string | null; project: string; resource: string; task?: number | null };
 
 export type GrantsGetParams = { project: string };
+
+export type HandoffMode = ("relay" | "fork" | "review");
+
+export type HandoffSeen = { since: number; writer: string };
 
 export type HookDecision = ({ decision: "continue"; payload: unknown });
 
@@ -111,7 +115,7 @@ export type TaskEvent = { at: number; seq: number; task: number } & ({ branch: s
 
 export type TaskGrants = { grants: Record<string, string | null>; task: number };
 
-export type TaskOverview = { automation?: string | null; branch?: string; diff?: (DiffOverview | null); host?: string | null; id: number; last?: string; project: string; prompt?: (PromptOverview | null); repo?: string; review?: (ReviewOverview | null); reviewRun?: number | null; reviewer: AgentOption; reviewingSince?: number | null; screen?: string | null; seq?: number; since?: number; state?: TaskState; status: string; title: string; untitled?: boolean; updatedAt: number; writer: AgentOption };
+export type TaskOverview = { account?: string | null; automation?: string | null; branch?: string; diff?: (DiffOverview | null); host?: string | null; id: number; inPlace?: boolean; last?: string; project: string; prompt?: (PromptOverview | null); repo?: string; resumable?: Array<string>; review?: (ReviewOverview | null); reviewRun?: number | null; reviewer: AgentOption; reviewingSince?: number | null; screen?: string | null; seq?: number; since?: number; state?: TaskState; status: string; title: string; untitled?: boolean; updatedAt: number; writer: AgentOption };
 
 export type TaskState = ("review_failed" | "writing" | "reviewing" | "passed" | "ended" | "not_started" | "needs_you" | "issues" | "crashed" | "reviewed" | "written");
 

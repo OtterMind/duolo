@@ -537,13 +537,16 @@ mod tests {
         let (_dir, engine, project) = crate::engine::tests::engine_with_repo();
         let engine = Mutex::new(engine);
         let id = create_task(&engine, &project, "Export orders", &TaskOptions::default()).unwrap();
-        let since = {
+        let (since, first, other) = {
             let engine = lock(&engine);
-            engine.status_since(engine.writer_key(id).unwrap()).unwrap_or(0)
+            let since = engine.status_since(engine.writer_key(id).unwrap()).unwrap_or(0);
+            (since, engine.default_writer().0, engine.default_reviewer().0)
         };
+        let (first, other) = (first.as_str(), other.as_str());
+        assert_ne!(first, other);
         let relay = |writer: &str, since: u64| Command::Handoff {
             task: id,
-            to: "codex".into(),
+            to: other.into(),
             mode: HandoffMode::Relay,
             request: "Finish the tests".into(),
             seen: Some(HandoffSeen { writer: writer.into(), since }),
@@ -553,14 +556,14 @@ mod tests {
             let key = engine.writer_key(id).unwrap();
             engine.state().task(id).unwrap().agent(key.agent).unwrap().kind.0.clone()
         };
-        for stale in [relay("claude", since + 1), relay("codex", since)] {
+        for stale in [relay(first, since + 1), relay(other, since)] {
             let result = execute_from(&engine, Some("c-1"), stale);
             assert_eq!(result.error.as_deref(), Some("taskChanged"));
-            assert_eq!(writer(&engine), "claude");
+            assert_eq!(writer(&engine), first);
         }
-        let result = execute_from(&engine, Some("c-2"), relay("claude", since));
+        let result = execute_from(&engine, Some("c-2"), relay(first, since));
         assert!(result.ok, "{result:?}");
-        assert_eq!(writer(&engine), "codex");
+        assert_eq!(writer(&engine), other);
         lock(&engine).shutdown();
     }
 
@@ -574,7 +577,8 @@ mod tests {
         let from = lock(&engine).state().task(parent).unwrap().worktree.clone();
         std::fs::write(from.join("orders.csv"), "id\n").unwrap();
         for (origin, checked_out) in [("c-9", true), ("c-10", false)] {
-            let mut new = lock(&engine).prepare_fork(parent, AgentKind("codex".into()), "Use paging").unwrap();
+            let reviewer = lock(&engine).default_reviewer();
+            let mut new = lock(&engine).prepare_fork(parent, reviewer, "Use paging").unwrap();
             new.task.origin = Some(origin.into());
             let (id, worktree) = (new.task.id, new.task.worktree.clone());
             lock(&engine).reserve(&new, origin).unwrap();

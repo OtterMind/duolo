@@ -606,7 +606,7 @@ mod tests {
         assert!(same_var("GEMINI_CLI_TRUSTED_FOLDERS_PATH", "gemini_cli_trusted_folders_path", true));
         assert!(!same_var("GEMINI_CLI_TRUSTED_FOLDERS_PATH", "gemini_cli_trusted_folders_path", false));
         // On Windows the later one set wins, whatever its case.
-        let vars = vec![
+        let vars = [
             ("Qwen_Runtime_Dir".to_string(), std::ffi::OsString::from("/a")),
             ("QWEN_RUNTIME_DIR".to_string(), std::ffi::OsString::from("/b")),
         ];

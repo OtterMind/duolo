@@ -22,6 +22,9 @@ update_args = ["update"]
 login_args = ["auth"]
 
 [start]
+# It updates itself to npm's latest in the background by default (which on a Mac was the broken 3.0.76): not
+# while a conversation is open, and not past the version installed on purpose.
+env = { CLINE_NO_AUTO_UPDATE = "1" }
 # Without a prompt it opens the terminal UI anyway; with one it would run headless, so the UI is asked for.
 always_args = ["--tui"]
 prompt = "argument"
@@ -58,3 +61,4 @@ created = "startedAt"
 [chat]
 protocol = "acp"
 args = ["--acp"]
+env = { CLINE_NO_AUTO_UPDATE = "1" }

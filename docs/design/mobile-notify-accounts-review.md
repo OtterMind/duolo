@@ -1,6 +1,10 @@
 # 手机端：消息通知、账号、审阅、转交（方案）
 
-状态：第一阶段（通知、审阅）和第二阶段（账号、转交）已实现；锁屏上的操作（第 1 节 (e)）还没做。
+状态（2026-12-07）：
+- 已实现：第一阶段（通知补齐、审阅）和第二阶段（账号、转交），以及第三轮审阅后按 docs/design/mobile-architecture-rules.md
+  五条规则做的修正（决定走实时通道、意图按编号重发、主机是身份的一部分、"等你处理的事"只由电脑算、保存成功才算数）。
+- 还没做：锁屏上的操作（第 1 节 (e)）、电脑前有人时不推（(f)）、每台手机自己的推送偏好（(g)）、新的提醒种类（(h)）。
+  这几节仍是方案，实现前按规则文档再核一遍。
 第三轮审阅后定下的跨功能做法见 docs/design/mobile-architecture-rules.md，和这里冲突时以那份为准。基于 origin/main `fe2d9444`（2026-12-06）。
 
 四项能力分别是：消息通知补齐、查看和切换账号、在手机上发起审阅、在手机上转交任务。每一项依次写现状（附文件路径）、
@@ -317,13 +321,19 @@ iOS 的通知扩展不能不显示一条推送（需要苹果单独批准的 fil
 - **所有账号的额度都用完了**（`agent_failed` 找不到下一个账号）：任务会卡住，算 NeedsYou，`reason: quota`。
   有恢复时间时正文"{agent} 的额度都用完了，{time} 恢复"，没有时"{agent} 的额度都用完了，暂时不知道什么时候恢复"（两条新文案）。
 - **自动换了账号**：只是告诉你一声，默认不推。
-- **定时任务被自动暂停**：`reason: automation`，`info` 渠道。
+- **定时任务被自动暂停**：`reason: automation`，`info` 渠道。它不属于任何任务，现有的 `notify/task` 要求任务编号，
+  `Automation` 也没有"被自动暂停"的事件（只有 `auto_paused` 这个状态，见 `duolo-engine/src/automation.rs`）。所以要：
+  - 引擎在把定时任务改成 `auto_paused` 的同一次 `Engine::update` 里，往一个新的定时任务事件流记
+    `AutomationEvent::AutoPaused { automation: AutomationId, at, failures }`，宿主像任务事件一样交给插件；
+  - 插件协议加一个不带任务的提醒入口 `notify/automation { automation, kind }`（宿主不认识这个方法的旧插件不受影响），
+    宿主把它写成 `task: 0`、带 `automation` 编号的推送；手机点了打开定时任务页，而不是某个任务。
 - **额度的两种由引擎明确上报，不从 `QuotaEvent` 推断**：现有的 `QuotaEvent` 只描述一个账号的用量窗口，没有任务编号、
   没有换号的结果，恢复时间也可能为空。所以 `agent_failed`（`duolo-engine/src/accounts.rs`）在任务上记一条事件：
   `EventKind::AccountSwitched { agent, from, to }`（换成功了）或 `EventKind::NoAccountLeft { agent, resets_at: Option<u64> }`
   （没有能换的；`resets_at` 取这些账号里最早的恢复时间，查不到为空）。账号用匿名编号（见第 2 节），不放邮箱和路径。
   事件本身就带着任务编号，对话里也能看到；旧手机不认识的事件原样存下，不显示。
-- 宿主把这两种事件交给插件（插件已经能收任务事件），`policy.rs` 据此通过 `notify/task` 提醒；定时任务被暂停同理，用已有的定时任务事件。
+- 宿主把这两种事件交给插件（插件已经能收任务事件），`policy.rs` 据此通过 `notify/task` 提醒；定时任务被暂停走上面的
+  `notify/automation`。
   `NoticeKind` 加两个值 `Quota`、`Automation`（插件发给宿主的枚举，加值是兼容的）。
 
 #### (i) 通知权限

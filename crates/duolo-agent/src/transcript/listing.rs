@@ -20,7 +20,7 @@ const TIMEOUT: Duration = Duration::from_secs(10);
 
 /// 在后台一直问，直到 `stop`。认出的编号写进 `session`。
 pub(crate) fn run(
-    argv: Vec<String>,
+    command: OneShot,
     spec: SessionListSpec,
     worktree: PathBuf,
     known: Sessions,
@@ -31,7 +31,8 @@ pub(crate) fn run(
     let started = now_ms().saturating_sub(2_000);
     let dirs = [Some(worktree.clone()), worktree.canonicalize().ok()];
     while !stop.load(Ordering::Relaxed) {
-        let mut cmd = match Prompted::new(&OneShot::from(argv.clone()), None) {
+        // With the agent's own variables: the list is of the sessions it keeps where they point.
+        let mut cmd = match Prompted::new(&command, None) {
             Some(cmd) => cmd,
             None => return,
         };

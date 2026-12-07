@@ -226,6 +226,9 @@ pub struct Engine {
     pub(crate) hook_program: Option<PathBuf>,
     /// 放 `duolo` 命令的目录，排在 Agent 的 PATH 最前面（见 [`Engine::set_cli_dir`]）。
     cli_dir: Option<PathBuf>,
+    /// The environment each agent was last started with (terminal or chat): where it keeps its data follows it
+    /// (see `Engine::home_of`), not the settings as they are now.
+    pub(crate) launch_env: HashMap<AgentKey, Vec<(String, String)>>,
     /// Optional options an agent refused in this run (too old, or renamed later): not given to that kind again.
     refused_options: HashMap<AgentKind, HashSet<String>>,
     reviews: HashMap<TaskId, ReviewJob>,
@@ -341,6 +344,7 @@ impl Engine {
             hook_program: None,
             cli_dir: None,
             refused_options: HashMap::new(),
+            launch_env: HashMap::new(),
             reviews: HashMap::new(),
             reply_language: duolo_core::config::DEFAULT_REPLY_LANGUAGE.to_string(),
             extra_actions: Vec::new(),
@@ -1356,6 +1360,7 @@ impl Engine {
         self.use_account(key);
         let (mut spec, paste_later) = self.session_spec(key, fresh, assigned.as_deref())?;
         spec.env.extend(self.tool_session(key));
+        self.launch_env.insert(key, spec.env.clone());
         self.trust_folder(key);
         let session = Session::spawn(spec)?;
         self.sessions.insert(key, session);

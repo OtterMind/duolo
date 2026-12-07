@@ -152,6 +152,7 @@ impl Engine {
             permission: prefs.permission,
         };
         spec.env.extend(self.tool_session(key));
+        self.launch_env.insert(key, spec.env.clone());
         self.trust_folder(key);
         let chat = Chat::spawn(spec)?;
         self.sessions.remove(&key);

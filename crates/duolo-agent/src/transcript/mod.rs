@@ -154,6 +154,14 @@ impl Home {
         }
     }
 
+    /// The variables the agent is started with beyond Duolo's own environment (see [`Home::with_vars`]).
+    pub fn vars(&self) -> Vec<(String, String)> {
+        match self {
+            Self::With(vars) => vars.iter().map(|(k, v)| (k.clone(), v.to_string_lossy().into_owned())).collect(),
+            _ => Vec::new(),
+        }
+    }
+
     fn var(&self, name: &str) -> Option<std::ffi::OsString> {
         match self {
             Self::With(vars) => vars
@@ -248,7 +256,7 @@ impl Watch {
 
     /// 不读会话记录，只用 Agent 自己的命令列出会话、认出会话编号（见 `listing`）。
     pub(crate) fn start_listing(
-        argv: Vec<String>,
+        command: duolo_core::process::OneShot,
         spec: crate::manifest::SessionListSpec,
         worktree: &Path,
         sessions: Sessions,
@@ -260,7 +268,7 @@ impl Watch {
         let (s, o, st, wt) = (Arc::clone(&session), Arc::clone(&others), Arc::clone(&stop), worktree.to_path_buf());
         let spawned = thread::Builder::new()
             .name("duolo-sessions".into())
-            .spawn(move || listing::run(argv, spec, wt, sessions, o, s, st));
+            .spawn(move || listing::run(command, spec, wt, sessions, o, s, st));
         drop(spawned);
         Self { entries, session, others, stop }
     }

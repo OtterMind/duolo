@@ -108,7 +108,7 @@ impl Submitting {
     }
 }
 
-/// Duolo delivers nothing into an agent's input box until the user sends (Enter) or clears (Ctrl+C, Ctrl+U) what
+/// Duolo delivers nothing into an agent's input box until the user sends (Enter) or clears (Ctrl+C) what
 /// is there: they typed into it, or Duolo's own message is there and its Enter could not be confirmed.
 #[derive(Debug)]
 pub(crate) struct Held {
@@ -124,7 +124,7 @@ enum Keystrokes {
     Edit,
     /// Enter.
     Send,
-    /// Ctrl+C, Ctrl+U.
+    /// Ctrl+C. (Ctrl+U deletes only what is before the cursor: an edit.)
     Clear,
     /// Not the input box: answers the terminal gives the agent (where the cursor is), arrows, focus.
     Other,
@@ -133,7 +133,7 @@ enum Keystrokes {
 fn keystrokes(bytes: &[u8], newline: &[u8]) -> Keystrokes {
     match bytes {
         [] => Keystrokes::Other,
-        [0x03] | [0x15] => Keystrokes::Clear,
+        [0x03] => Keystrokes::Clear,
         _ if !newline.is_empty() && bytes.ends_with(newline) => Keystrokes::Edit,
         _ if bytes.ends_with(b"\r") => Keystrokes::Send,
         _ if bytes.starts_with(b"\x1b") && !bytes.starts_with(b"\x1b[200~") => Keystrokes::Other,
@@ -1672,7 +1672,7 @@ mod tests {
         assert_eq!(keystrokes(b"\x7f", newline), Keystrokes::Edit);
         assert_eq!(keystrokes(b"\x1b[200~text\x1b[201~", newline), Keystrokes::Edit);
         assert_eq!(keystrokes(b"\x03", newline), Keystrokes::Clear);
-        assert_eq!(keystrokes(b"\x15", newline), Keystrokes::Clear);
+        assert_eq!(keystrokes(b"\x15", newline), Keystrokes::Edit, "text after the cursor stays");
         assert_eq!(keystrokes(b"\x1b[12;5R", newline), Keystrokes::Other, "where the cursor is");
         assert_eq!(keystrokes(b"\x1b[A", newline), Keystrokes::Other);
         assert_eq!(keystrokes(b"\x1b[I", newline), Keystrokes::Other, "focus");

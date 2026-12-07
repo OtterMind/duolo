@@ -529,8 +529,14 @@ impl Manifest {
         if self.start.prompt == PromptVia::Flag {
             ensure!(!self.start.prompt_flag.is_empty(), "prompt = \"flag\" needs prompt_flag");
         }
-        for (name, args) in
-            [("resume_session_args", &self.start.resume_session_args), ("session_id_args", &self.start.session_id_args)]
+        let chat_resume = self.chat.as_ref().map(|c| &c.resume_session_args);
+        for (name, args) in [
+            ("resume_session_args", Some(&self.start.resume_session_args)),
+            ("session_id_args", Some(&self.start.session_id_args)),
+            ("chat.resume_session_args", chat_resume),
+        ]
+        .into_iter()
+        .filter_map(|(name, args)| Some((name, args?)))
         {
             ensure!(args.is_empty() || args.iter().any(|a| a.contains(SESSION)), "{name} must contain {SESSION}");
         }
@@ -639,6 +645,10 @@ mod tests {
         fails(&MINIMAL.replace("command = \"aider\"", "command = \" \""), "command is empty");
         fails(&format!("{MINIMAL}[start]\nprompt = \"flag\"\n"), "prompt_flag");
         fails(&format!("{MINIMAL}[start]\nresume_session_args = [\"-r\"]\n"), "must contain {session}");
+        fails(
+            &format!("{MINIMAL}[chat]\nprotocol = \"claude\"\nresume_session_args = [\"--continue\"]\n"),
+            "chat.resume_session_args must contain {session}",
+        );
         fails(&format!("{MINIMAL}[start]\nsession_id_args = [\"--id\"]\n"), "session_id_args must contain");
         fails(&format!("{MINIMAL}[chat]\nprotocol = \"smoke-signals\"\n"), "unknown chat protocol");
         fails(&format!("{MINIMAL}[account]\nusage = \"\"\nhome_env = \"X\"\nhome = \"~/.x\"\n"), "provider id");

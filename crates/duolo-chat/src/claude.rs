@@ -64,14 +64,23 @@ impl Driver for Claude {
     fn open(&self, link: &Link, spec: &Spec) -> Result<(), Failure> {
         // The earlier session is picked up by the start arguments: without them this process never got it.
         let continues = match &spec.session {
-            Some(_) => !spec.resume_session_args.is_empty(),
+            // Only arguments that carry the id pick that session up (`--continue` would take the latest).
+            Some(_) => spec.resume_session_args.iter().any(|a| a.contains("{session}")),
             None => !spec.resume_args.is_empty(),
         };
         if spec.require_session && !continues {
             return Err(crate::not_picked_up());
         }
         wait(&link.rpc.request("initialize", json!({})), Some(SETUP_TIMEOUT))?;
-        self.set_permission(link, spec.permission);
+        // The permission as it is now: the user may have changed it while it started (then that change was sent
+        // too, and this one must not undo it). Sent again if it changes in between.
+        loop {
+            let permission = link.permission();
+            self.set_permission(link, permission);
+            if link.permission() == permission {
+                break;
+            }
+        }
         match &spec.session {
             // 接回的会话：启动参数里已经带上了。
             Some(id) => link.set_session(id),

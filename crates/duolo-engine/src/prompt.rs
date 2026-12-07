@@ -107,6 +107,17 @@ pub fn is_choosing(screen: &str, spec: &duolo_agent::Screen) -> bool {
     (options >= 2 && marked) || lines.iter().any(|l| spec.choosing.iter().any(|m| l.to_lowercase().contains(m)))
 }
 
+/// The words this agent shows while it waits for the user to choose (its `choosing`) are on the bottom of the
+/// screen, where its dialogs are (`rows`): an Enter there would choose for the user.
+pub fn shows_choosing_words(screen: &str, spec: &duolo_agent::Screen, rows: usize) -> bool {
+    let lines: Vec<&str> = screen.lines().collect();
+    let bottom = &lines[lines.len().saturating_sub(rows)..];
+    bottom.iter().any(|l| {
+        let l = clean(l).to_lowercase();
+        spec.choosing.iter().any(|m| !m.is_empty() && l.contains(m.as_str()))
+    })
+}
+
 /// The last group of numbered options on the screen has two or more options and one of `cursors` (marks an
 /// agent declares) on one of them. The group goes up from the last option by its numbers (3, 2, 1), however many
 /// lines of their text sit between them on a narrow terminal. False when it declares none.
@@ -279,6 +290,18 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
     fn spec(choosing: &[&str], cursor: &[&str]) -> duolo_agent::Screen {
         let words = |list: &[&str]| list.iter().map(|s| s.to_string()).collect();
         duolo_agent::Screen { choosing: words(choosing), cursor: words(cursor), ..Default::default() }
+    }
+
+    /// A dialog in the agent's own words at the bottom (Gemini asking how to sign in again) waits for the user;
+    /// the same words higher up, in the conversation, do not.
+    #[test]
+    fn choosing_words_at_the_bottom() {
+        let gemini = spec(&["how would you like to authenticate"], &[]);
+        let dialog = "> fix it\n\n How would you like to authenticate for this project?\n Login with Google\n";
+        assert!(shows_choosing_words(dialog, &gemini, 14));
+        let earlier = format!("How would you like to authenticate?{}\n> ", "\nline".repeat(20));
+        assert!(!shows_choosing_words(&earlier, &gemini, 14));
+        assert!(!shows_choosing_words(dialog, &spec(&[], &[]), 14));
     }
 
     #[test]

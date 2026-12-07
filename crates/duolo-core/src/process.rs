@@ -262,9 +262,6 @@ impl Prompted {
     fn build(one: &OneShot, prompt: Option<&str>, batch: bool, files: Option<&std::path::Path>) -> Self {
         let mut cmd = command(one.program());
         cmd.args(one.argv.iter().skip(1));
-        if let Some(gate) = &one.features {
-            cmd.args(gate.disable_args(one.program()));
-        }
         for key in &one.env_remove {
             cmd.env_remove(key);
         }
@@ -285,6 +282,10 @@ impl Prompted {
                     files_failed = Some(failed(std::path::Path::new("agent-files"), why));
                 }
             }
+        }
+        // Asking the agent which features it has starts it: not when it would not be started anyway.
+        if let Some(gate) = one.features.as_ref().filter(|_| files_failed.is_none()) {
+            cmd.args(gate.disable_args(one.program()));
         }
         cmd.envs(one.env.iter().map(|(k, v)| (k, v.replace("{files}", &folder))));
         let mut stdin = None;
@@ -586,6 +587,27 @@ mod tests {
         assert_eq!(run(false), "1\n");
         assert_eq!(run(true), "0\ntwo words\nand lines");
         assert!(Prompted::new(&OneShot::default(), Some("x")).is_none());
+    }
+
+    /// Nor is it asked which features it has, which starts it too.
+    #[cfg(unix)]
+    #[test]
+    fn no_files_no_feature_probe() {
+        let dir = tempfile::tempdir().unwrap();
+        let blocked = dir.path().join("not-a-folder");
+        std::fs::write(&blocked, "").unwrap();
+        let probed = dir.path().join("probed");
+        let features = FeatureGate {
+            list: vec!["-c".into(), format!("touch '{}'", probed.display())],
+            allow: Vec::new(),
+            disable: vec!["--disable".into(), "{feature}".into()],
+        };
+        let argv = ["sh", "-c", "true"].map(String::from).to_vec();
+        let one =
+            OneShot { files: vec![("settings.json".into(), "{}".into())], features: Some(features), ..argv.into() };
+        let prompted = Prompted::build(&one, None, false, Some(&blocked));
+        assert!(prompted.files_failed.is_some());
+        assert!(!probed.exists());
     }
 
     /// The files may be what keeps it safe (Qwen Code's hooks off): when they cannot be written, it does not run.

@@ -501,6 +501,7 @@
   "error.chatUnsupported": "This agent can't run in chat mode.",
   "error.chatCannotContinue": "This agent's chat mode can't continue a conversation started in its terminal. It stays in the terminal; to use chat mode, start a new task.",
   "error.sessionNotKnownYet": "Duolo hasn't found which session this conversation is in yet, so chat mode couldn't continue it. It stays in the terminal; try switching again in a few seconds.",
+  "error.sessionUnknown": "Duolo can't tell which session this conversation is in (another task works in the same folder, or the agent stopped before it said), so chat mode couldn't continue it. It stays in the terminal.",
   "error.agentFilesFailed": "Duolo couldn't write {path}, which the agent needs to run safely, so it wasn't started: {detail}",
   "process.dataFolderUnknown": "Duolo couldn't find its data folder (no home folder); set {var} to a folder it can use.",
   "task.surfaceTerminal": "Terminal: {agent}'s own command line",

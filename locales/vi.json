@@ -501,6 +501,7 @@
   "error.chatUnsupported": "Agent này không hỗ trợ chế độ trò chuyện.",
   "error.chatCannotContinue": "Chế độ trò chuyện của agent này không thể tiếp tục cuộc hội thoại đã bắt đầu trong terminal. Cuộc hội thoại vẫn ở terminal; để dùng chế độ trò chuyện, hãy tạo tác vụ mới.",
   "error.sessionNotKnownYet": "Duolo chưa xác định được cuộc hội thoại này thuộc phiên nào, nên chế độ trò chuyện không thể tiếp tục nó. Cuộc hội thoại vẫn ở terminal; hãy thử chuyển lại sau vài giây.",
+  "error.sessionUnknown": "Duolo không xác định được cuộc trò chuyện này thuộc phiên nào (một tác vụ khác đang làm việc trong cùng thư mục, hoặc agent đã dừng trước khi cho biết), nên chế độ trò chuyện không thể tiếp tục. Cuộc trò chuyện vẫn ở trong terminal.",
   "error.agentFilesFailed": "Duolo không ghi được {path}, tệp agent cần để chạy an toàn, nên agent không được khởi động: {detail}",
   "process.dataFolderUnknown": "Duolo không tìm thấy thư mục dữ liệu của mình (không có thư mục chính); hãy đặt {var} thành một thư mục nó dùng được.",
   "task.surfaceTerminal": "Terminal: dòng lệnh riêng của {agent}",

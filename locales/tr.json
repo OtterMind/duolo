@@ -501,6 +501,7 @@
   "error.chatUnsupported": "Bu ajan sohbet modunu desteklemiyor.",
   "error.chatCannotContinue": "Bu ajanın sohbet modu, terminalde başlatılan bir konuşmayı sürdüremez. Konuşma terminalde kalır; sohbet modunu kullanmak için yeni bir görev oluştur.",
   "error.sessionNotKnownYet": "Duolo bu konuşmanın hangi oturumda olduğunu henüz bulamadı, bu yüzden sohbet modu onu sürdüremez. Konuşma terminalde kalır; birkaç saniye sonra yeniden geçmeyi dene.",
+  "error.sessionUnknown": "Duolo bu konuşmanın hangi oturumda olduğunu anlayamıyor (aynı klasörde başka bir görev çalışıyor ya da ajan bunu söylemeden durdu), bu yüzden sohbet modu devam ettiremedi. Konuşma terminalde kalıyor.",
   "error.agentFilesFailed": "Duolo, ajanın güvenli çalışması için gereken {path} dosyasını yazamadı, bu yüzden ajan başlatılmadı: {detail}",
   "process.dataFolderUnknown": "Duolo veri klasörünü bulamadı (ana klasör yok); {var} değişkenini kullanabileceği bir klasöre ayarlayın.",
   "task.surfaceTerminal": "Terminal: {agent} kendi komut satırı",

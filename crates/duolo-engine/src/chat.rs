@@ -85,8 +85,16 @@ impl Engine {
             p.finds_session()
                 || (p.assigns_session() && !p.session_id_option().is_some_and(|o| self.refuses(Some(&kind), o)))
         });
-        if moving && learns && agent.is_some_and(|a| a.session.is_none()) {
-            return Err(UserError::SessionNotKnownYet.into());
+        if moving && agent.is_some_and(|a| a.session.is_none()) {
+            // Another task in this folder: the latest session there may be its.
+            if crate::live::shares_folder(&self.state, task) {
+                return Err(UserError::SessionUnknown.into());
+            }
+            // Stopped before its session was found: waiting would not help.
+            if learns {
+                let running = self.sessions.contains_key(&key);
+                return Err(if running { UserError::SessionNotKnownYet } else { UserError::SessionUnknown }.into());
+            }
         }
         Ok(kind)
     }
@@ -165,8 +173,9 @@ impl Engine {
             env_remove: self.agents.env_remove(),
             cwd: task.worktree.clone(),
             session: agent.session.clone().filter(|_| resumed),
-            // 在终端里开过、还没认出编号的会话：接回这个目录里最近的一次。
-            resume_latest: resumed && agent.session.is_none(),
+            // A session started in the terminal whose id is not known: the latest one of the folder, unless another
+            // task works there (then it is not picked up, see `require_session`).
+            resume_latest: resumed && agent.session.is_none() && !crate::live::shares_folder(&self.state, task.id),
             require_session: resumed,
             prompt: prompt.clone(),
             permission: prefs.permission,
@@ -181,22 +190,15 @@ impl Engine {
         if let Some(prompt) = prompt.filter(|_| !resumed) {
             self.drop_queued(key, &prompt);
         }
-        let queued = self.live.pending.remove(&key).unwrap_or_default();
-        if let Some(note) = agent.resume_note.clone().filter(|_| resumed) {
-            chat.send(&note);
-        }
-        for text in queued {
-            chat.send(&text);
-        }
         self.chats.insert(key, chat);
-        if !agent.launched || agent.resume_note.is_some() || !resumed {
+        // A new session: it is the agent's once the chat has made it (see `chat_ready`), so a first start that fails
+        // is started over, not resumed.
+        if !resumed && (agent.launched || agent.session.is_some() || agent.resume_note.is_some()) {
             self.update(|state| {
                 if let Some(agent) = state.task_mut(key.task).and_then(|t| t.agent_mut(key.agent)) {
-                    agent.launched = true;
+                    agent.launched = false;
+                    agent.session = None;
                     agent.resume_note = None;
-                    if !resumed {
-                        agent.session = None;
-                    }
                 }
                 Ok(())
             })?;
@@ -204,8 +206,45 @@ impl Engine {
         Ok(())
     }
 
+    /// A chat that has picked its session up (or made a new one): the agent has one to resume from now on, and the
+    /// handover note and messages kept until now go to it. Until then they stay here, for a chat that fails to start
+    /// would lose them (they go to the terminal when the user switches back).
+    fn chat_ready(&mut self, key: AgentKey) {
+        let Some(agent) = self.state.task(key.task).and_then(|t| t.agent(key.agent)).cloned() else { return };
+        let queued = self.live.pending.remove(&key).unwrap_or_default();
+        if let Some(chat) = self.chats.get(&key) {
+            if let Some(note) = agent.resume_note.as_deref().filter(|_| agent.launched) {
+                chat.send(note);
+            }
+            for text in queued {
+                chat.send(&text);
+            }
+        }
+        if !agent.launched || agent.resume_note.is_some() {
+            let _ = self.update(|state| {
+                if let Some(agent) = state.task_mut(key.task).and_then(|t| t.agent_mut(key.agent)) {
+                    agent.launched = true;
+                    agent.resume_note = None;
+                }
+                Ok(())
+            });
+        }
+    }
+
     /// 聊天模式下的 Agent 说的话、用的工具记成事件，记下会话编号。
     pub(crate) fn poll_chats(&mut self) {
+        let mut ready = Vec::new();
+        for (key, chat) in self.chats.iter_mut() {
+            if !matches!(chat.status(), duolo_chat::Status::Starting | duolo_chat::Status::Exited { .. }) {
+                ready.push(*key);
+            }
+        }
+        for key in ready {
+            let agent = self.state.task(key.task).and_then(|t| t.agent(key.agent));
+            if self.live.pending.contains_key(&key) || agent.is_some_and(|a| !a.launched || a.resume_note.is_some()) {
+                self.chat_ready(key);
+            }
+        }
         let found: Vec<(AgentKey, Vec<Update>)> =
             self.chats.iter().map(|(key, chat)| (*key, chat.take_updates())).filter(|(_, u)| !u.is_empty()).collect();
         for (key, updates) in found {
@@ -472,7 +511,10 @@ mod tests {
         };
         mark(&mut engine, None);
         let err = engine.set_surface(task, Surface::Chat).unwrap_err();
-        assert_eq!(err.downcast_ref(), Some(&UserError::SessionNotKnownYet));
+        assert_eq!(err.downcast_ref(), Some(&UserError::SessionUnknown), "stopped before it was found");
+        engine.start_agent(key).unwrap();
+        let err = engine.set_surface(task, Surface::Chat).unwrap_err();
+        assert_eq!(err.downcast_ref(), Some(&UserError::SessionNotKnownYet), "found in a moment");
         assert_eq!(engine.surface_of(key), Surface::Terminal);
         mark(&mut engine, Some("20261206_8"));
         engine.set_surface(task, Surface::Chat).unwrap();
@@ -506,8 +548,25 @@ mod tests {
             })
             .unwrap();
         let err = engine.set_surface(task, Surface::Chat).unwrap_err();
-        assert_eq!(err.downcast_ref(), Some(&UserError::SessionNotKnownYet), "it will be known");
+        assert_eq!(err.downcast_ref(), Some(&UserError::SessionUnknown), "it stopped before it was known");
         engine.refused_options.entry(kind).or_default().insert("--session-id".into());
+        // Another task in the same folder: the latest session there may be its.
+        let other = engine.create_task_with(&project, "y", &opts).unwrap();
+        let worktree = engine.state().task(task).unwrap().worktree.clone();
+        engine
+            .update(|state| {
+                state.task_mut(other).unwrap().worktree = worktree.clone();
+                Ok(())
+            })
+            .unwrap();
+        let err = engine.set_surface(task, Surface::Chat).unwrap_err();
+        assert_eq!(err.downcast_ref(), Some(&UserError::SessionUnknown));
+        engine
+            .update(|state| {
+                state.tasks.retain(|t| t.id != other);
+                Ok(())
+            })
+            .unwrap();
         engine.set_surface(task, Surface::Chat).unwrap();
         assert_eq!(engine.surface_of(key), Surface::Chat);
         engine.shutdown();
@@ -548,6 +607,7 @@ mod tests {
             })
             .unwrap();
         engine.set_surface(task, Surface::Chat).unwrap();
+        engine.queue_message(key, "also add a header".into());
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         while !matches!(engine.chats.get_mut(&key).unwrap().status(), duolo_chat::Status::Exited { .. }) {
             assert!(std::time::Instant::now() < deadline, "the chat did not stop");
@@ -556,6 +616,31 @@ mod tests {
         }
         let session = engine.state().task(task).unwrap().agent(key.agent).unwrap().session.clone();
         assert_eq!(session.as_deref(), Some("s-1"), "no new session");
+        // The task, which the terminal never took (it did not settle), and the message: kept for the terminal.
+        let kept = engine.live.pending.get(&key).cloned().unwrap_or_default();
+        assert_eq!(kept, ["Export orders", "also add a header"]);
+        engine.shutdown();
+    }
+
+    /// The first chat of a task fails to make its session (signed out): it has none to resume, so after the
+    /// user signs in it starts a new one with the task, instead of failing to resume one that never was.
+    #[test]
+    fn a_first_chat_that_fails_is_not_taken_as_started() {
+        let (_dir, mut engine, project) = engine("handshake-only.txt");
+        engine.set_default_surface(Surface::Chat);
+        let opts = crate::TaskOptions { writer: Some(AgentKind("fake".into())), ..Default::default() };
+        let task = engine.create_task_with(&project, "Export orders", &opts).unwrap();
+        let key = engine.writer_key(task).unwrap();
+        engine.start_agent(key).unwrap();
+        assert!(engine.chats.contains_key(&key));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !matches!(engine.chats.get_mut(&key).unwrap().status(), duolo_chat::Status::Exited { .. }) {
+            assert!(Instant::now() < deadline, "the chat did not stop");
+            engine.poll_events();
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        engine.poll_events();
+        assert!(!engine.state().task(task).unwrap().agent(key.agent).unwrap().launched);
         engine.shutdown();
     }
 

@@ -65,6 +65,8 @@ pub enum UserError {
     ChatCannotContinue,
     #[error("the session of this conversation is not known yet")]
     SessionNotKnownYet,
+    #[error("which session this conversation is in cannot be told")]
+    SessionUnknown,
     #[error("cannot write {path}, which the agent needs to run safely: {detail}")]
     AgentFilesFailed { path: String, detail: String },
     #[error("the account is gone")]
@@ -293,6 +295,7 @@ impl UserError {
             Self::ChatUnsupported => "chatUnsupported",
             Self::ChatCannotContinue => "chatCannotContinue",
             Self::SessionNotKnownYet => "sessionNotKnownYet",
+            Self::SessionUnknown => "sessionUnknown",
             Self::AgentFilesFailed { .. } => "agentFilesFailed",
             Self::AccountNotFound => "accountNotFound",
             Self::EarlierSessionGone => "earlierSessionGone",
@@ -604,6 +607,7 @@ mod tests {
             UserError::ChatUnsupported,
             UserError::ChatCannotContinue,
             UserError::SessionNotKnownYet,
+            UserError::SessionUnknown,
             UserError::AgentFilesFailed { path: "p".into(), detail: "d".into() },
             UserError::AccountNotFound,
             UserError::EarlierSessionGone,

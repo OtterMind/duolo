@@ -447,6 +447,34 @@ fn claude_without_resume_arguments_does_not_claim_the_session() {
     assert!(updates.iter().all(|u| !matches!(u, Update::Session(_))), "{updates:#?}");
 }
 
+/// Codex answers `thread/resume` without saying which thread it took: that is not the thread picked up.
+#[test]
+fn codex_resume_without_the_thread_id_is_not_picked_up() {
+    let spec =
+        Spec { protocol: Protocol::Codex, session: Some("t-1".into()), require_session: true, ..Spec::default() };
+    let mut c = chat("codex-resume-no-id.txt", spec);
+    let updates = until(&mut c, "the failure", |c, _| matches!(c.status(), Status::Exited { success: false, .. }));
+    assert_eq!(c.error(), Some(duolo_core::t("chat.sessionNotPickedUp")));
+    assert!(updates.iter().all(|u| !matches!(u, Update::Session(_))), "{updates:#?}");
+}
+
+/// Resume arguments without the session id (`--continue` takes the latest one) do not pick that session up.
+#[test]
+fn claude_resume_arguments_without_the_id_do_not_claim_the_session() {
+    let spec = Spec {
+        protocol: Protocol::Claude,
+        session: Some("s-1".into()),
+        // Any argument without `{session}` (an option would stop the fake agent before the handshake).
+        resume_session_args: vec!["latest".into()],
+        require_session: true,
+        ..Spec::default()
+    };
+    let mut c = chat("claude-2.1.311.txt", spec);
+    let updates = until(&mut c, "the failure", |c, _| matches!(c.status(), Status::Exited { success: false, .. }));
+    assert_eq!(c.error(), Some(duolo_core::t("chat.sessionNotPickedUp")));
+    assert!(updates.iter().all(|u| !matches!(u, Update::Session(_))), "{updates:#?}");
+}
+
 #[test]
 fn failed_start_reports_why() {
     assert!(Chat::spawn(Spec { program: "duolo-no-such-agent".into(), ..Spec::default() }).is_err());

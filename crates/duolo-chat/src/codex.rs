@@ -94,8 +94,8 @@ impl Driver for Codex {
         if let Some(id) = earlier {
             let resume = policy(json!({"threadId": id, "cwd": cwd}));
             let resumed = wait(&link.rpc.request("thread/resume", resume), Some(SETUP_TIMEOUT)).ok();
-            // Only that thread counts as picked up, not another one it may answer with.
-            if let Some(resumed) = resumed.filter(|r| r["thread"]["id"].as_str().is_none_or(|got| got == id)) {
+            // Only that thread counts as picked up: an answer without its id does not say which one it took.
+            if let Some(resumed) = resumed.filter(|r| r["thread"]["id"].as_str() == Some(id.as_str())) {
                 link.history(history(&resumed["thread"]));
                 link.set_session(&id);
                 return Ok(());

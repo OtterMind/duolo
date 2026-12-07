@@ -501,6 +501,7 @@
   "error.chatUnsupported": "这个 Agent 不支持聊天模式。",
   "error.chatCannotContinue": "这个 Agent 的聊天模式接不上在终端里开始的对话。对话留在终端里；要用聊天模式，请新建一个任务。",
   "error.sessionNotKnownYet": "Duolo 还没认出这段对话在哪个会话里，聊天模式接不上它。对话留在终端里；过几秒再切换试试。",
+  "error.sessionUnknown": "Duolo 分不清这段对话是哪个会话（同一个文件夹里还有别的任务，或者 Agent 还没说出会话就停了），所以聊天模式没法接着聊。对话留在终端里。",
   "error.agentFilesFailed": "Duolo 写不了 {path}（Agent 要靠它才能安全运行），所以没有启动它：{detail}",
   "process.dataFolderUnknown": "Duolo 找不到自己的数据目录（没有家目录），请把 {var} 设成一个它能用的文件夹。",
   "task.surfaceTerminal": "终端：用 {agent} 自己的命令行",

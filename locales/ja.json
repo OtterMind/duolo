@@ -501,6 +501,7 @@
   "error.chatUnsupported": "この Agent はチャットモードに対応していません。",
   "error.chatCannotContinue": "この Agent のチャットモードは、ターミナルで始めた会話を続けられません。会話はターミナルのままです。チャットモードを使うには新しいタスクを作成してください。",
   "error.sessionNotKnownYet": "この会話がどのセッションか Duolo がまだ特定できていないため、チャットモードで続けられません。会話はターミナルのままです。数秒後にもう一度切り替えてください。",
+  "error.sessionUnknown": "この会話がどのセッションか判別できません（同じフォルダーで別のタスクが動いているか、エージェントがセッションを伝える前に止まりました）。そのためチャットモードでは続けられません。会話はターミナルに残ります。",
   "error.agentFilesFailed": "Agent を安全に動かすために必要な {path} を Duolo が書き込めなかったため、起動しませんでした：{detail}",
   "process.dataFolderUnknown": "Duolo がデータフォルダを見つけられませんでした（ホームフォルダがありません）。使えるフォルダを {var} に設定してください。",
   "task.surfaceTerminal": "ターミナル：{agent} 自身のコマンドライン",

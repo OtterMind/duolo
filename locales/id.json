@@ -501,6 +501,7 @@
   "error.chatUnsupported": "Agen ini tidak mendukung mode obrolan.",
   "error.chatCannotContinue": "Mode obrolan agen ini tidak bisa melanjutkan percakapan yang dimulai di terminalnya. Percakapan tetap di terminal; untuk memakai mode obrolan, buat tugas baru.",
   "error.sessionNotKnownYet": "Duolo belum menemukan sesi percakapan ini, jadi mode obrolan tidak bisa melanjutkannya. Percakapan tetap di terminal; coba beralih lagi beberapa detik lagi.",
+  "error.sessionUnknown": "Duolo tidak bisa mengetahui sesi mana percakapan ini (tugas lain bekerja di folder yang sama, atau agen berhenti sebelum menyebutkannya), jadi mode obrolan tidak bisa melanjutkannya. Percakapan tetap di terminal.",
   "error.agentFilesFailed": "Duolo tidak bisa menulis {path}, yang dibutuhkan agen agar berjalan aman, jadi agen tidak dijalankan: {detail}",
   "process.dataFolderUnknown": "Duolo tidak menemukan folder datanya (tidak ada folder beranda); atur {var} ke folder yang bisa dipakainya.",
   "task.surfaceTerminal": "Terminal: baris perintah {agent} sendiri",

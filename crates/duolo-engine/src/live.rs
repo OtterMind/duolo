@@ -15,13 +15,15 @@ use duolo_pty::{AgentState, Reported};
 
 use crate::engine::Engine;
 use crate::events::EventLog;
-use crate::prompt::{is_choosing, parse_prompt, shows_declared_choice, Prompt};
+use crate::prompt::{is_choosing, parse_prompt, shows_choosing_words, shows_declared_choice, Prompt};
 use crate::status::AgentStatus;
 
 /// 状态要稳定这么久才记成事件。
 const STATUS_SETTLE: Duration = Duration::from_millis(1500);
 /// 认不出要选什么时，给手机看终端底部多少行（见 [`Engine::waiting_screen`]）。
 const SCREEN_LINES: usize = 16;
+/// The bottom rows where an agent's dialogs are (as `duolo_pty` looks for them).
+const DIALOG_ROWS: usize = 14;
 
 /// 已经记下来、Agent 正在等的提示。
 #[derive(Debug)]
@@ -136,9 +138,73 @@ fn keystrokes(bytes: &[u8], newline: &[u8]) -> Keystrokes {
         [0x03] => Keystrokes::Clear,
         _ if !newline.is_empty() && bytes.ends_with(newline) => Keystrokes::Edit,
         _ if bytes.ends_with(b"\r") => Keystrokes::Send,
-        _ if bytes.starts_with(b"\x1b") && !bytes.starts_with(b"\x1b[200~") => Keystrokes::Other,
+        _ if leaves_the_input_box(bytes) => Keystrokes::Other,
         _ => Keystrokes::Edit,
     }
+}
+
+/// Escape sequences that do not change what is in the input box: the terminal's answers to the agent (where the
+/// cursor is, focus, device attributes, colors), mouse reports, moving the cursor, function keys. Every one of them
+/// must be: Delete (`ESC[3~`), Alt+Backspace (`ESC DEL`) and the like change it, and so does what is not known.
+fn leaves_the_input_box(bytes: &[u8]) -> bool {
+    let mut rest = bytes;
+    while !rest.is_empty() {
+        let len = match rest {
+            [0x1b] => 1,
+            // SS3: arrows and F1-F4 in application mode.
+            [0x1b, b'O', _, ..] => 3,
+            // OSC, DCS, APC: answers, up to BEL or ST.
+            [0x1b, b']' | b'P' | b'_', body @ ..] => match body.iter().position(|&b| b == 0x07 || b == 0x1b) {
+                Some(at) if body[at] == 0x07 => at + 3,
+                Some(at) if body.get(at + 1) == Some(&b'\\') => at + 4,
+                _ => return false,
+            },
+            // X10 mouse report: three bytes follow.
+            [0x1b, b'[', b'M', _, _, _, ..] => 6,
+            [0x1b, b'[', body @ ..] => {
+                let Some(end) = body.iter().position(|b| (0x40..=0x7e).contains(b)) else { return false };
+                let params = &body[..end];
+                let moves = match body[end] {
+                    b'A' | b'B' | b'C' | b'D' | b'H' | b'F' | b'P' | b'Q' | b'S' => true,
+                    b'R' | b'I' | b'O' | b'c' | b'n' | b'y' | b't' => true,
+                    b'M' | b'm' => params.starts_with(b"<"),
+                    // Home, End, Page Up/Down, F5 and up; not Insert (2), Delete (3) or a paste (200).
+                    b'~' => !matches!(params.split(|&b| b == b';').next(), Some(b"2" | b"3" | b"200" | b"201")),
+                    _ => false,
+                };
+                if !moves {
+                    return false;
+                }
+                end + 3
+            }
+            _ => return false,
+        };
+        rest = &rest[len.min(rest.len())..];
+    }
+    true
+}
+
+/// The sessions of the other agents working in the same folder as `key`'s: of its task, and of other tasks run in
+/// that folder (a project that is not a Git repository, under the same path or a link to it). An agent's records
+/// there may be theirs.
+pub(crate) fn folder_sessions(state: &State, key: AgentKey) -> impl Iterator<Item = &str> {
+    let mine = state.task(key.task).map(|t| folder(&t.worktree));
+    state
+        .tasks
+        .iter()
+        .filter(move |t| t.id == key.task || mine.as_ref().is_some_and(|m| folder(&t.worktree) == *m))
+        .flat_map(move |t| t.agents.iter().chain(&t.retired).filter(move |a| t.key(a.id) != key))
+        .filter_map(|a| a.session.as_deref())
+}
+
+/// Another task works in the same folder as `task` (see [`folder_sessions`]): the latest session there may be its.
+pub(crate) fn shares_folder(state: &State, task: TaskId) -> bool {
+    let Some(mine) = state.task(task).map(|t| folder(&t.worktree)) else { return false };
+    state.tasks.iter().any(|t| t.id != task && folder(&t.worktree) == mine)
+}
+
+fn folder(path: &std::path::Path) -> std::path::PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
 /// 任务事件的摘要：手机的列表要用的最后一句话、最后一条的编号和时间、在等你选的提示、改动统计。
@@ -376,9 +442,7 @@ impl Engine {
     pub(crate) fn watch_transcript(&mut self, key: AgentKey, resumed: bool) {
         let Some(task) = self.state.task(key.task) else { return };
         let own = task.agent(key.agent).and_then(|a| a.session.clone()).filter(|_| resumed);
-        let others =
-            task.agents.iter().chain(&task.retired).filter(|a| a.id != key.agent).filter_map(|a| a.session.clone());
-        let sessions = Sessions { own, others: others.collect() };
+        let sessions = Sessions { own, others: folder_sessions(&self.state, key).map(str::to_string).collect() };
         match self
             .plugin_of(key)
             .ok()
@@ -458,11 +522,7 @@ impl Engine {
     /// 记下 Agent 的会话编号，下次按编号恢复。同一个任务里别的 Agent 已经认领的编号不抢，
     /// 并告诉同一个任务里的其他 Agent：这个会话不是它们的。
     fn remember_sessions(&mut self, mut found: Vec<(AgentKey, String)>) {
-        let claimed = |state: &State, key: AgentKey, id: &String| {
-            state.task(key.task).is_some_and(|t| {
-                t.agents.iter().chain(&t.retired).any(|a| a.id != key.agent && a.session.as_ref() == Some(id))
-            })
-        };
+        let claimed = |state: &State, key: AgentKey, id: &String| folder_sessions(state, key).any(|s| s == id);
         let known = |state: &State, key: AgentKey| state.task(key.task).and_then(|t| t.agent(key.agent)).cloned();
         // 已经有会话的 Agent 又认出一个新的：同一个任务里还有正在运行、还没认出自己会话的 Agent 时先不认，
         // 那多半是它的。
@@ -487,8 +547,12 @@ impl Engine {
             return;
         }
         // 没存上只是下次恢复最近的一次会话。
+        // Checked again as saved: another process (the desktop and the terminal UI) may have claimed it since.
         let _ = self.update(|state| {
             for (key, id) in &found {
+                if claimed(state, *key, id) {
+                    continue;
+                }
                 if let Some(agent) = state.task_mut(key.task).and_then(|t| t.agent_mut(key.agent)) {
                     agent.session = Some(id.clone());
                 }
@@ -773,17 +837,18 @@ impl Engine {
     /// screen), or, for one that does not report its status, a choice with the cursor it declares is on the
     /// screen (an approval in words Duolo does not know, e.g. in another language). Only that cursor: the common
     /// ones also mark the user's own past messages in some agents, which a numbered request would look like.
+    /// Also a dialog in its own `choosing` words (Gemini asking how to sign in again), which it does not report.
     pub(crate) fn waits_for_user(&mut self, key: AgentKey) -> bool {
-        let cursors = self.plugin_of(key).map(|p| p.screen().cursor.clone()).unwrap_or_default();
+        let screen = self.plugin_of(key).map(|p| p.screen().clone()).unwrap_or_default();
         let Some(session) = self.sessions.get_mut(&key) else { return false };
         if session.reported() == Some(Reported::Blocked)
             || session.state() == AgentState::NeedsInput
             || session.shows_dialog()
+            || session.with_screen(|s| shows_choosing_words(&s.contents(), &screen, DIALOG_ROWS))
         {
             return true;
         }
-        session.reported().is_none()
-            && session.with_screen(|screen| shows_declared_choice(&screen.contents(), &cursors))
+        session.reported().is_none() && session.with_screen(|s| shows_declared_choice(&s.contents(), &screen.cursor))
     }
 
     /// 替用户发一句话（粘贴并回车）。Agent 停在要选的列表上（信任目录、是否升级、是否允许）时，
@@ -792,10 +857,12 @@ impl Engine {
         self.require_task_plugin(key.task)?;
         // 聊天模式下没有对话框会被回车选中：正在干活时排在后面，这一轮结束再发。
         if let Some(chat) = self.chats.get_mut(&key) {
-            if matches!(chat.status(), duolo_chat::Status::Exited { .. }) {
-                return Err(UserError::AgentNotRunning.into());
+            match chat.status() {
+                duolo_chat::Status::Exited { .. } => return Err(UserError::AgentNotRunning.into()),
+                // Kept here until the chat has picked its session up (see `Engine::poll_chats`).
+                duolo_chat::Status::Starting => self.live.pending.entry(key).or_default().push(text.to_string()),
+                _ => chat.send(text),
             }
-            chat.send(text);
             return Ok(());
         }
         if self.session_mut(key).ok_or(UserError::AgentNotRunning)?.poll_exit().is_some() {
@@ -861,10 +928,13 @@ impl Engine {
 
     /// 刚启动的 Agent 准备好之后再发这句话（并回车）。
     pub(crate) fn queue_message(&mut self, key: AgentKey, text: String) {
-        // 聊天模式下由它自己排队：准备好、上一轮结束再发。
-        if let Some(chat) = self.chats.get(&key) {
-            chat.send(&text);
-            return;
+        // 聊天模式下由它自己排队：准备好、上一轮结束再发。Until it is ready, here: a chat that fails to start would
+        // lose them.
+        if let Some(chat) = self.chats.get_mut(&key) {
+            if !matches!(chat.status(), duolo_chat::Status::Starting | duolo_chat::Status::Exited { .. }) {
+                chat.send(&text);
+                return;
+            }
         }
         self.live.pending.entry(key).or_default().push(text);
     }
@@ -967,7 +1037,13 @@ impl Engine {
         if let (Some(rewrites), Some(successor)) = (self.live.rewrites.remove(&key), successor) {
             self.live.rewrites.entry(successor).or_default().extend(rewrites);
         }
-        if let (Some(queued), Some(successor)) = (self.live.pending.remove(&key), successor) {
+        // A message pasted whose Enter was not pressed yet was not sent: it goes first. One whose Enter was pressed
+        // may have been, so it is not sent twice.
+        let unsent = self.live.submitting.remove(&key).filter(|s| s.delay.is_some()).map(|s| s.text);
+        self.live.held.remove(&key);
+        let queued: Vec<String> =
+            unsent.into_iter().chain(self.live.pending.remove(&key).into_iter().flatten()).collect();
+        if let Some(successor) = successor.filter(|_| !queued.is_empty()) {
             self.live.pending.entry(successor).or_default().extend(queued);
         }
     }
@@ -980,6 +1056,8 @@ impl Engine {
         self.live.settling.retain(|k, _| k.task != task);
         self.live.prompt.retain(|k, _| k.task != task);
         self.live.pending.retain(|k, _| k.task != task);
+        self.live.submitting.retain(|k, _| k.task != task);
+        self.live.held.retain(|k, _| k.task != task);
         self.live.rewrites.retain(|k, _| k.task != task);
         self.live.settled.retain(|k| k.task != task);
         self.live.diff.remove(&task);
@@ -1676,6 +1754,77 @@ mod tests {
         assert_eq!(keystrokes(b"\x1b[12;5R", newline), Keystrokes::Other, "where the cursor is");
         assert_eq!(keystrokes(b"\x1b[A", newline), Keystrokes::Other);
         assert_eq!(keystrokes(b"\x1b[I", newline), Keystrokes::Other, "focus");
+        assert_eq!(keystrokes(b"\x1b[1;5C", newline), Keystrokes::Other, "Ctrl+Right");
+        assert_eq!(keystrokes(b"\x1bOA", newline), Keystrokes::Other, "Up in application mode");
+        assert_eq!(keystrokes(b"\x1b[5~", newline), Keystrokes::Other, "Page Up");
+        assert_eq!(keystrokes(b"\x1b[<64;10;5M\x1b[<64;10;5M", newline), Keystrokes::Other, "the wheel");
+        assert_eq!(keystrokes(b"\x1b]11;rgb:0000/0000/0000\x1b\\", newline), Keystrokes::Other, "a color answer");
+        assert_eq!(keystrokes(b"\x1b[?1;2c", newline), Keystrokes::Other, "device attributes");
+        assert_eq!(keystrokes(b"\x1b", newline), Keystrokes::Other, "Esc");
+        assert_eq!(keystrokes(b"\x1b[3~", newline), Keystrokes::Edit, "Delete");
+        assert_eq!(keystrokes(b"\x1b\x7f", newline), Keystrokes::Edit, "Alt+Backspace");
+        assert_eq!(keystrokes(b"\x1bd", newline), Keystrokes::Edit, "Alt+D");
+        assert_eq!(keystrokes(b"\x1b[Aa", newline), Keystrokes::Edit, "a key after an arrow");
+        assert_eq!(keystrokes(b"\x1b[99;1u", newline), Keystrokes::Edit, "a key not known");
+    }
+
+    /// Two tasks run in one folder (here through a link to it): a session the other one has is not claimed, also
+    /// when another process (the terminal UI next to the desktop) saved it a moment ago.
+    #[cfg(unix)]
+    #[test]
+    fn a_session_of_another_task_in_the_same_folder_is_not_claimed() {
+        let (dir, mut engine, project) = engine("cat");
+        let a = engine.create_task(&project, "Export orders").unwrap();
+        let b = engine.create_task(&project, "Import orders").unwrap();
+        let (mine, theirs) = (engine.writer_key(a).unwrap(), engine.writer_key(b).unwrap());
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&engine.state().task(a).unwrap().worktree, &link).unwrap();
+        engine
+            .update(|state| {
+                state.task_mut(b).unwrap().worktree = link.clone();
+                state.task_mut(b).unwrap().agent_mut(theirs.agent).unwrap().session = Some("s-1".into());
+                Ok(())
+            })
+            .unwrap();
+        engine.remember_sessions(vec![(mine, "s-1".into())]);
+        let session = |e: &Engine| e.state().task(a).unwrap().agent(mine.agent).unwrap().session.clone();
+        assert_eq!(session(&engine), None, "theirs");
+
+        let mut other = Engine::open(Paths::at(dir.path().join("home"))).unwrap();
+        other
+            .update(|state| {
+                state.task_mut(b).unwrap().agent_mut(theirs.agent).unwrap().session = Some("s-2".into());
+                Ok(())
+            })
+            .unwrap();
+        engine.remember_sessions(vec![(mine, "s-2".into())]);
+        assert_eq!(session(&engine), None, "saved by the other process first");
+        engine.remember_sessions(vec![(mine, "s-3".into())]);
+        assert_eq!(session(&engine).as_deref(), Some("s-3"));
+        other.shutdown();
+        engine.shutdown();
+    }
+
+    /// The writer is switched with its message pasted and its Enter still due: that message was not sent, so it
+    /// goes first to the agent taking over, before the queued ones. One whose Enter was pressed is not resent.
+    #[test]
+    fn a_message_not_entered_yet_goes_to_the_next_writer() {
+        let (_dir, mut engine, project) = engine("cat");
+        let task = engine.create_task(&project, "Export orders").unwrap();
+        let key = engine.writer_key(task).unwrap();
+        let next = AgentKey { task, agent: key.agent + 1 };
+        let pasted = Submitting::new("add a header", None, Duration::from_millis(300), None, 0);
+        engine.live.submitting.insert(key, pasted);
+        engine.live.pending.insert(key, vec!["and a footer".into()]);
+        engine.hand_over(key, Some(next));
+        assert_eq!(engine.live.pending.get(&next), Some(&vec!["add a header".to_string(), "and a footer".into()]));
+        assert!(!engine.live.submitting.contains_key(&key));
+
+        let entered = Submitting::new("sent maybe", None, Duration::ZERO, None, 0);
+        engine.live.submitting.insert(key, entered);
+        engine.hand_over(key, Some(next));
+        assert_eq!(engine.live.pending.get(&next).map(Vec::len), Some(2), "not sent twice");
+        engine.shutdown();
     }
 
     /// A big paste that the agent reads slowly: its Enter is due a moment after the paste has been written, not

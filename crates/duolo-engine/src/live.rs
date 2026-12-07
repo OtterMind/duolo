@@ -759,7 +759,9 @@ impl Engine {
         if self.session_mut(key).ok_or(UserError::AgentNotRunning)?.poll_exit().is_some() {
             return Err(UserError::AgentNotRunning.into());
         }
-        if self.accepts_message(key) {
+        // Behind messages already waiting: they go first.
+        let waiting = self.live.pending.get(&key).is_some_and(|q| !q.is_empty());
+        if !waiting && self.accepts_message(key) {
             return self.paste(key, text, true);
         }
         self.queue_message(key, text.to_string());
@@ -1527,9 +1529,27 @@ mod tests {
         engine.submit(key, "and PDF").unwrap();
         engine.submit(key, "and CSV").unwrap();
         wait_screen(&mut engine, key, "SENT:and CSV");
+        // Between two polls: the last send is done (nothing watched) while two messages still wait. A new one
+        // goes behind them instead of straight into the input box.
+        engine.live.pending.insert(key, vec!["and JSON".into(), "and YAML".into()]);
+        engine.submit(key, "and XML").unwrap();
+        assert_eq!(engine.live.pending[&key], ["and JSON", "and YAML", "and XML"]);
+        wait_screen(&mut engine, key, "SENT:and XML");
         let shown = screen(&engine, key);
         let sent: Vec<&str> = shown.lines().filter(|l| l.starts_with("SENT:")).collect();
-        assert_eq!(sent, ["SENT:Export orders", "SENT:and Excel", "SENT:and PDF", "SENT:and CSV"], "{shown}");
+        assert_eq!(
+            sent,
+            [
+                "SENT:Export orders",
+                "SENT:and Excel",
+                "SENT:and PDF",
+                "SENT:and CSV",
+                "SENT:and JSON",
+                "SENT:and YAML",
+                "SENT:and XML"
+            ],
+            "{shown}"
+        );
         assert!(!shown.contains('|'), "no Enter became a new line: {shown}");
         engine.shutdown();
     }

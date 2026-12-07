@@ -400,6 +400,24 @@ fn a_session_that_cannot_be_loaded_is_resumed() {
     assert_eq!(updates, [Update::Session("s-1".into())]);
 }
 
+/// A conversation handed over from the terminal must be the same session: when it cannot be loaded, the chat
+/// fails (the terminal keeps it) instead of a new session with the first prompt sent again.
+#[test]
+fn a_required_session_that_cannot_be_loaded_fails() {
+    let mut c = chat(
+        "load-fails-no-resume.txt",
+        Spec {
+            session: Some("s-1".into()),
+            require_session: true,
+            prompt: Some("Export orders".into()),
+            ..Spec::default()
+        },
+    );
+    until(&mut c, "the failure", |c, _| matches!(c.status(), Status::Exited { success: false, .. }));
+    assert_eq!(c.error().as_deref(), Some("the earlier session could not be picked up"));
+    assert!(c.take_updates().iter().all(|u| !matches!(u, Update::Session(_))), "no new session");
+}
+
 #[test]
 fn failed_start_reports_why() {
     assert!(Chat::spawn(Spec { program: "duolo-no-such-agent".into(), ..Spec::default() }).is_err());

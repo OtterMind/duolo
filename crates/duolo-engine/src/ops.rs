@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use anyhow::Result;
 use duolo_core::{
-    tf, AgentKey, AgentKind, AutomationId, Command, CommandResult, Decision, ProjectId, TaskId, UserError,
+    tf, AgentKey, AgentKind, AutomationId, Command, CommandResult, Decision, ProjectId, Surface, TaskId, UserError,
 };
 
 use crate::engine::{Closed, Engine, TaskOptions};
@@ -145,6 +145,39 @@ pub fn submit(engine: &Mutex<Engine>, key: AgentKey, text: &str) -> Result<()> {
     engine.remember_transform(key, text, transform);
     Ok(())
 }
+
+/// Runs the task's writer another way (see [`Engine::set_surface`]). A conversation going on in the terminal
+/// moves to chat mode only if chat mode picks that very session up: the chat is started and its handshake
+/// waited for without the engine's lock, and the terminal keeps running until then. When it cannot (the
+/// session will not load), the terminal stays as it was and the answer is `chatCannotContinue`.
+pub fn set_surface(engine: &Mutex<Engine>, task: TaskId, surface: Surface) -> Result<()> {
+    let prepared = lock(engine).prepare_hand_over(task, surface)?;
+    let Some((key, spec)) = prepared else { return lock(engine).set_surface(task, surface) };
+    let mut chat = duolo_chat::Chat::spawn(spec)?;
+    let deadline = std::time::Instant::now() + HAND_OVER_LIMIT;
+    loop {
+        match chat.status() {
+            duolo_chat::Status::Starting if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            duolo_chat::Status::Starting | duolo_chat::Status::Exited { .. } => {
+                chat.stop();
+                return Err(UserError::ChatCannotContinue.into());
+            }
+            _ => break,
+        }
+    }
+    let mut engine = lock(engine);
+    // Still the same writer, still in the terminal (nothing else moved it meanwhile).
+    if engine.writer_key(task).ok() != Some(key) || engine.surface_of(key) != Surface::Terminal {
+        chat.stop();
+        return Err(UserError::PromptChanged.into());
+    }
+    engine.finish_hand_over(key, chat)
+}
+
+/// How long a chat handed a terminal conversation may take to pick it up.
+const HAND_OVER_LIMIT: std::time::Duration = std::time::Duration::from_secs(90);
 
 /// Sends comments on the diff to the task's writer (see [`Engine::send_comments`]). A running agent gets them
 /// after the prompt hooks, like any message; one that has to be started first gets them as it starts.

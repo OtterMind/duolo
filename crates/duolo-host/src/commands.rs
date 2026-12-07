@@ -360,7 +360,7 @@ host_commands! {
     /// Runs the writing agent another way, `terminal` or `chat`, continuing the same session.
     fn set_surface(host, task: u64, surface: String) -> () {
         let surface = if surface == "chat" { Surface::Chat } else { Surface::Terminal };
-        host.engine().set_surface(TaskId(task), surface)
+        duolo_engine::ops::set_surface(&host.engine, TaskId(task), surface)
     }
 
     /// Changes the task's permission (`null` goes back to the setting): right away in chat; a terminal agent gets it

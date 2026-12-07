@@ -75,6 +75,10 @@ impl Driver for Acp {
                 return Ok(());
             }
         }
+        if spec.require_session {
+            let message = "the earlier session could not be picked up".to_string();
+            return Err(Failure::Rejected(RpcError { code: 0, message }));
+        }
         let created =
             wait(&link.rpc.request("session/new", json!({"cwd": cwd, "mcpServers": []})), Some(SETUP_TIMEOUT))?;
         let id = created["sessionId"]

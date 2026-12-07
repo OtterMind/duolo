@@ -1,0 +1,4 @@
+>> {"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}
+<< {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentInfo":{"name":"demo","version":"0.0.1"},"agentCapabilities":{"loadSession":true}}}
+>> {"jsonrpc":"2.0","id":2,"method":"session/load","params":{"sessionId":"s-1","cwd":"/work/demo","mcpServers":[]}}
+<< {"jsonrpc":"2.0","id":2,"error":{"code":-32603,"message":"session not found"}}

@@ -1714,6 +1714,53 @@ mod tests {
         assert!(read()["projects"].get(worktree.display().to_string()).is_none(), "任务关了，信任也删掉");
     }
 
+    /// The user's project entry for the folder had other settings but no trust: Duolo adds the trust and, on
+    /// closing, takes away only that.
+    #[test]
+    fn closing_a_task_takes_away_only_the_trust_it_added() {
+        let (dir, mut engine, project) = engine("cat");
+        let home = dir.path().join("user-home");
+        std::fs::create_dir_all(&home).unwrap();
+        let task = engine.create_task(&project, "Export orders").unwrap();
+        let worktree = plain(engine.state().task(task).unwrap().worktree.canonicalize().unwrap());
+        let folder = worktree.display().to_string();
+        let own = serde_json::json!({"projects": {&folder: {"allowedTools": ["Bash(ls)"]}}});
+        std::fs::write(home.join(".claude.json"), own.to_string()).unwrap();
+        let read = || {
+            serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(home.join(".claude.json")).unwrap())
+                .unwrap()
+        };
+        engine.start_agent(engine.writer_key(task).unwrap()).unwrap();
+        assert_eq!(read()["projects"][&folder]["hasTrustDialogAccepted"], true);
+        let grants = engine.state().task(task).unwrap().trust_grants.clone().unwrap();
+        assert_eq!(grants.len(), 1);
+        assert!(!grants[0].created, "added to the user's entry");
+        engine.close_task(task).unwrap();
+        assert_eq!(read()["projects"][&folder], serde_json::json!({"allowedTools": ["Bash(ls)"]}));
+    }
+
+    /// A task from before Duolo recorded its trust records: whose they are is unknown, so closing it leaves them.
+    #[test]
+    fn closing_an_older_task_leaves_trust_records_alone() {
+        let (dir, mut engine, project) = engine("cat");
+        let home = dir.path().join("user-home");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(home.join(".claude.json"), "{}").unwrap();
+        let task = engine.create_task(&project, "Export orders").unwrap();
+        engine.start_agent(engine.writer_key(task).unwrap()).unwrap();
+        engine
+            .update(|state| {
+                state.task_mut(task).unwrap().trust_grants = None;
+                Ok(())
+            })
+            .unwrap();
+        let worktree = plain(engine.state().task(task).unwrap().worktree.canonicalize().unwrap());
+        engine.close_task(task).unwrap();
+        let config: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(home.join(".claude.json")).unwrap()).unwrap();
+        assert_eq!(config["projects"][worktree.display().to_string()]["hasTrustDialogAccepted"], true);
+    }
+
     /// A trust record the user already had for the folder is theirs: closing the task leaves it.
     #[test]
     fn closing_a_task_leaves_the_users_own_trust() {

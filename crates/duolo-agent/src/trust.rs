@@ -14,10 +14,21 @@ use serde_json::Value;
 /// 一种记录信任的写法。`dir` 是解析过链接的真实路径。
 pub(crate) trait Store: std::fmt::Debug + Send + Sync {
     /// 记下信任 `dir`。已经有关于它的记录（信任或不信任）时不改：那是用户自己的决定。
-    /// True when Duolo added a record (only those are taken away again).
-    fn grant(&self, file: &Path, dir: &Path) -> Result<bool>;
-    /// 删掉 Duolo 为 `dir` 记下的信任（任务关掉以后）。
-    fn revoke(&self, file: &Path, dir: &Path) -> Result<()>;
+    /// Says what Duolo added (only that is taken away again).
+    fn grant(&self, file: &Path, dir: &Path) -> Result<Granted>;
+    /// 删掉 Duolo 为 `dir` 记下的信任（任务关掉以后）。`created`: Duolo made the whole record for `dir` (see
+    /// [`Granted::Created`]), so it all goes; otherwise only what Duolo wrote into an existing one.
+    fn revoke(&self, file: &Path, dir: &Path, created: bool) -> Result<()>;
+}
+
+/// What [`Store::grant`] added.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Granted {
+    Nothing,
+    /// The trust, into a record the folder already had (Claude Code's project entry with other settings).
+    Added,
+    /// A record of its own for the folder.
+    Created,
 }
 
 /// 按名字找写法。`json-list` is the common one (a JSON array of folders under `key`) and needs `key`.
@@ -65,33 +76,38 @@ fn plain_windows_path(path: &str) -> Option<String> {
 struct ClaudeJson;
 
 impl Store for ClaudeJson {
-    fn grant(&self, file: &Path, dir: &Path) -> Result<bool> {
-        let Some((text, mut config)) = read_json(file)? else { return Ok(false) };
+    fn grant(&self, file: &Path, dir: &Path) -> Result<Granted> {
+        let Some((text, mut config)) = read_json(file)? else { return Ok(Granted::Nothing) };
         let key = dir.display().to_string();
         let Some(projects) =
             config.as_object_mut().map(|c| c.entry("projects").or_insert_with(|| Value::Object(Default::default())))
         else {
-            return Ok(false);
+            return Ok(Granted::Nothing);
         };
-        let Some(projects) = projects.as_object_mut() else { return Ok(false) };
+        let Some(projects) = projects.as_object_mut() else { return Ok(Granted::Nothing) };
+        let existed = projects.contains_key(&key);
         let entry = projects.entry(key).or_insert_with(|| Value::Object(Default::default()));
-        let Some(entry) = entry.as_object_mut() else { return Ok(false) };
+        let Some(entry) = entry.as_object_mut() else { return Ok(Granted::Nothing) };
         if entry.contains_key("hasTrustDialogAccepted") {
-            return Ok(false);
+            return Ok(Granted::Nothing);
         }
         entry.insert("hasTrustDialogAccepted".into(), Value::Bool(true));
         replace(file, &text, &serde_json::to_string_pretty(&config)?)?;
-        Ok(true)
+        Ok(if existed { Granted::Added } else { Granted::Created })
     }
 
-    fn revoke(&self, file: &Path, dir: &Path) -> Result<()> {
+    /// A project entry Duolo created goes with what Claude Code kept in it for the (now gone) folder; in an
+    /// entry the user already had, only the trust Duolo added.
+    fn revoke(&self, file: &Path, dir: &Path, created: bool) -> Result<()> {
         let Some((text, mut config)) = read_json(file)? else { return Ok(()) };
         let key = dir.display().to_string();
-        let removed = config
-            .get_mut("projects")
-            .and_then(Value::as_object_mut)
-            .and_then(|projects| projects.shift_remove(&key))
-            .is_some();
+        let Some(projects) = config.get_mut("projects").and_then(Value::as_object_mut) else { return Ok(()) };
+        let removed = if created {
+            projects.shift_remove(&key).is_some()
+        } else {
+            let entry = projects.get_mut(&key).and_then(Value::as_object_mut);
+            entry.and_then(|e| e.shift_remove("hasTrustDialogAccepted")).is_some()
+        };
         if removed {
             replace(file, &text, &serde_json::to_string_pretty(&config)?)?;
         }
@@ -107,25 +123,25 @@ struct TrustedList {
 }
 
 impl Store for TrustedList {
-    fn grant(&self, file: &Path, dir: &Path) -> Result<bool> {
-        let Some((text, mut config)) = read_json(file)? else { return Ok(false) };
+    fn grant(&self, file: &Path, dir: &Path) -> Result<Granted> {
+        let Some((text, mut config)) = read_json(file)? else { return Ok(Granted::Nothing) };
         let key = dir.display().to_string();
         let Some(list) = config
             .as_object_mut()
             .map(|c| c.entry(self.key.as_str()).or_insert_with(|| Value::Array(Vec::new())))
             .and_then(Value::as_array_mut)
         else {
-            return Ok(false);
+            return Ok(Granted::Nothing);
         };
         if list.iter().any(|e| e.as_str() == Some(key.as_str())) {
-            return Ok(false);
+            return Ok(Granted::Nothing);
         }
         list.push(Value::String(key));
         replace(file, &text, &with_header(&text, &config)?)?;
-        Ok(true)
+        Ok(Granted::Created)
     }
 
-    fn revoke(&self, file: &Path, dir: &Path) -> Result<()> {
+    fn revoke(&self, file: &Path, dir: &Path, _created: bool) -> Result<()> {
         let Some((text, mut config)) = read_json(file)? else { return Ok(()) };
         let key = dir.display().to_string();
         let Some(list) = config.get_mut(&self.key).and_then(Value::as_array_mut) else { return Ok(()) };
@@ -203,23 +219,23 @@ fn within(dir: &Path, root: &Path) -> bool {
 }
 
 impl Store for TrustLevels {
-    fn grant(&self, file: &Path, dir: &Path) -> Result<bool> {
+    fn grant(&self, file: &Path, dir: &Path) -> Result<Granted> {
         let (text, mut config) = match read_json(file)? {
             Some(found) => found,
-            None if file.exists() => return Ok(false),
+            None if file.exists() => return Ok(Granted::Nothing),
             None if file.parent().is_some_and(Path::is_dir) => (String::new(), Value::Object(Default::default())),
-            None => return Ok(false),
+            None => return Ok(Granted::Nothing),
         };
-        let Some(rules) = config.as_object_mut() else { return Ok(false) };
+        let Some(rules) = config.as_object_mut() else { return Ok(Granted::Nothing) };
         if Self::covered(rules, dir) {
-            return Ok(false);
+            return Ok(Granted::Nothing);
         }
         rules.insert(dir.display().to_string(), Value::String("TRUST_FOLDER".into()));
         replace(file, &text, &serde_json::to_string_pretty(&config)?)?;
-        Ok(true)
+        Ok(Granted::Created)
     }
 
-    fn revoke(&self, file: &Path, dir: &Path) -> Result<()> {
+    fn revoke(&self, file: &Path, dir: &Path, _created: bool) -> Result<()> {
         let Some((text, mut config)) = read_json(file)? else { return Ok(()) };
         let key = dir.display().to_string();
         let Some(rules) = config.as_object_mut() else { return Ok(()) };
@@ -264,13 +280,13 @@ impl KimiRecords {
 }
 
 impl Store for KimiRecords {
-    fn grant(&self, file: &Path, dir: &Path) -> Result<bool> {
+    fn grant(&self, file: &Path, dir: &Path) -> Result<Granted> {
         if !file.parent().is_some_and(Path::is_dir) {
-            return Ok(false);
+            return Ok(Granted::Nothing);
         }
         let (record, root) = Self::record(file, dir);
         if record.exists() {
-            return Ok(false);
+            return Ok(Granted::Nothing);
         }
         fs::create_dir_all(file)?;
         let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
@@ -278,11 +294,11 @@ impl Store for KimiRecords {
         let mut temp = tempfile::NamedTempFile::new_in(file)?;
         temp.write_all(content.as_bytes())?;
         temp.persist_noclobber(&record).map_err(|err| err.error)?;
-        Ok(true)
+        Ok(Granted::Created)
     }
 
     /// Only a record for exactly this folder is removed.
-    fn revoke(&self, file: &Path, dir: &Path) -> Result<()> {
+    fn revoke(&self, file: &Path, dir: &Path, _created: bool) -> Result<()> {
         let (record, root) = Self::record(file, dir);
         let Ok(text) = fs::read_to_string(&record) else { return Ok(()) };
         let ours = serde_json::from_str::<Value>(&text).is_ok_and(|v| v["root"].as_str() == Some(root.as_str()));
@@ -301,17 +317,17 @@ impl Store for KimiRecords {
 struct CodexToml;
 
 impl Store for CodexToml {
-    fn grant(&self, file: &Path, dir: &Path) -> Result<bool> {
+    fn grant(&self, file: &Path, dir: &Path) -> Result<Granted> {
         let text = match fs::read_to_string(file) {
             Ok(text) => text,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => String::new(),
             Err(err) => return Err(err).with_context(|| format!("cannot read {}", file.display())),
         };
-        let Ok(config) = text.parse::<toml::Table>() else { return Ok(false) };
+        let Ok(config) = text.parse::<toml::Table>() else { return Ok(Granted::Nothing) };
         let key = dir.display().to_string();
         let known = config.get("projects").and_then(toml::Value::as_table).is_some_and(|p| p.contains_key(&key));
         if known {
-            return Ok(false);
+            return Ok(Granted::Nothing);
         }
         let quoted = toml::Value::String(key).to_string();
         let mut updated = text.trim_end_matches('\n').to_string();
@@ -323,11 +339,11 @@ impl Store for CodexToml {
             fs::create_dir_all(parent)?;
         }
         replace(file, &text, &updated)?;
-        Ok(true)
+        Ok(Granted::Created)
     }
 
     /// 信任的是主仓库（用户的项目），不删。
-    fn revoke(&self, _file: &Path, _dir: &Path) -> Result<()> {
+    fn revoke(&self, _file: &Path, _dir: &Path, _created: bool) -> Result<()> {
         Ok(())
     }
 }
@@ -440,7 +456,7 @@ mod tests {
         let config: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
         assert_eq!(config["projects"]["/a"]["hasTrustDialogAccepted"], false);
 
-        ClaudeJson.revoke(&file, wt).unwrap();
+        ClaudeJson.revoke(&file, wt, true).unwrap();
         let config: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
         assert!(config["projects"].get("/w/shop/1-x").is_none());
         // 没装过、文件不在：什么也不做。
@@ -459,7 +475,7 @@ mod tests {
         let config: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
         assert_eq!(config["trustedWorkspaces"], serde_json::json!(["/home/me/app", "/w/shop/1-x"]));
         assert_eq!(config["theme"], "dark", "别的不动");
-        list("trustedWorkspaces").revoke(&file, wt).unwrap();
+        list("trustedWorkspaces").revoke(&file, wt, true).unwrap();
         let config: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
         assert_eq!(config["trustedWorkspaces"], serde_json::json!(["/home/me/app"]), "用户自己的留着");
         // 没装过、文件不在：什么也不做。
@@ -481,7 +497,7 @@ mod tests {
         let config: Value = serde_json::from_str(split_header(&text).1).unwrap();
         assert_eq!(config["trustedFolders"], serde_json::json!(["/w/shop/1-x"]));
         assert_eq!(config["firstLaunchAt"], "2026-08-17T02:46:42.962Z");
-        list("trustedFolders").revoke(&file, wt).unwrap();
+        list("trustedFolders").revoke(&file, wt, true).unwrap();
         let text = fs::read_to_string(&file).unwrap();
         assert!(text.starts_with(header));
         assert_eq!(
@@ -511,24 +527,24 @@ mod tests {
         let file = home.path().join(".gemini/trustedFolders.json");
         let wt = Path::new("/w/shop/1-x");
         // Not set up yet (no .gemini folder): nothing written.
-        assert!(!TrustLevels.grant(&file, wt).unwrap());
+        assert_eq!(TrustLevels.grant(&file, wt).unwrap(), Granted::Nothing);
         fs::create_dir_all(file.parent().unwrap()).unwrap();
         // Set up, no file yet: created with the task's folder.
-        assert!(TrustLevels.grant(&file, wt).unwrap());
+        assert_eq!(TrustLevels.grant(&file, wt).unwrap(), Granted::Created);
         let read = || serde_json::from_str::<Value>(&fs::read_to_string(&file).unwrap()).unwrap();
         assert_eq!(read()["/w/shop/1-x"], "TRUST_FOLDER");
-        TrustLevels.revoke(&file, wt).unwrap();
+        TrustLevels.revoke(&file, wt, true).unwrap();
         assert_eq!(read(), serde_json::json!({}));
         // The user distrusts the folder the tasks live in: it stays that way, nothing is added.
         fs::write(&file, r#"{"/w/shop": "DO_NOT_TRUST", "/home/me/app": "TRUST_FOLDER"}"#).unwrap();
-        assert!(!TrustLevels.grant(&file, wt).unwrap());
+        assert_eq!(TrustLevels.grant(&file, wt).unwrap(), Granted::Nothing);
         assert!(read().get("/w/shop/1-x").is_none());
         // A parent trusted through TRUST_PARENT already covers it.
         fs::write(&file, r#"{"/w/shop/1-x/sub": "TRUST_PARENT"}"#).unwrap();
-        assert!(!TrustLevels.grant(&file, wt).unwrap());
+        assert_eq!(TrustLevels.grant(&file, wt).unwrap(), Granted::Nothing);
         // A sibling with a longer name is not a parent.
         fs::write(&file, r#"{"/w/shop/1": "DO_NOT_TRUST"}"#).unwrap();
-        assert!(TrustLevels.grant(&file, wt).unwrap());
+        assert_eq!(TrustLevels.grant(&file, wt).unwrap(), Granted::Created);
         // The user's own TRUST_FOLDER record for the folder is not taken away by revoke when not added by us
         // (the engine only revokes what grant reported adding).
     }
@@ -557,11 +573,11 @@ mod tests {
         // A record already there (Kimi's own, or the user's) is left alone.
         fs::write(&record, r#"{"root":"/elsewhere","trustedAt":1}"#).unwrap();
         KimiRecords.grant(&folder, wt).unwrap();
-        KimiRecords.revoke(&folder, wt).unwrap();
+        KimiRecords.revoke(&folder, wt, true).unwrap();
         assert_eq!(fs::read_to_string(&record).unwrap(), r#"{"root":"/elsewhere","trustedAt":1}"#);
         fs::remove_file(&record).unwrap();
         KimiRecords.grant(&folder, wt).unwrap();
-        KimiRecords.revoke(&folder, wt).unwrap();
+        KimiRecords.revoke(&folder, wt, true).unwrap();
         assert!(!record.exists());
     }
 

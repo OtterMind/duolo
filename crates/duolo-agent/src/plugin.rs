@@ -543,34 +543,36 @@ impl Plugin {
 
     /// 启动前替用户记下信任任务的目录（`repo` 是任务所在的主仓库），免得它先停在"信任这个文件夹吗"上。
     /// 没声明时什么也不做；写不了时它照样会问，不影响启动。
-    /// Returns the configuration file when Duolo added a record for the task's own folder: only such records are
-    /// taken away when the task is closed ([`Plugin::forget_trust_in`]), not one the user had there.
-    pub fn trust(&self, home: &Home, worktree: &Path, repo: &Path) -> anyhow::Result<Option<std::path::PathBuf>> {
+    /// What Duolo added for the task's own folder, to take away when the task is closed
+    /// ([`Plugin::forget_trust_in`]): the configuration file, and whether the whole record there is Duolo's.
+    /// None when nothing was added (a record the user had stays theirs).
+    pub fn trust(
+        &self,
+        home: &Home,
+        worktree: &Path,
+        repo: &Path,
+    ) -> anyhow::Result<Option<(std::path::PathBuf, bool)>> {
         let Some((spec, store)) = self.trust_store() else { return Ok(None) };
         let dir = match spec.scope {
             TrustScope::Worktree => worktree,
             TrustScope::Repo => repo,
         };
         let file = home.config_file(&spec.file, spec.env.as_deref(), spec.env_file.as_deref());
-        let added = trust::retrying(|| store.grant(&file, &trust::real_path(dir)))?;
-        Ok((added && spec.scope == TrustScope::Worktree).then_some(file))
+        let granted = trust::retrying(|| store.grant(&file, &trust::real_path(dir)))?;
+        let created = match granted {
+            trust::Granted::Nothing => return Ok(None),
+            trust::Granted::Added => false,
+            trust::Granted::Created => true,
+        };
+        Ok((spec.scope == TrustScope::Worktree).then_some((file, created)))
     }
 
-    /// Takes away the record [`Plugin::trust`] added to `file` for the task's folder.
-    pub fn forget_trust_in(&self, file: &Path, worktree: &Path) -> anyhow::Result<()> {
+    /// Takes away what [`Plugin::trust`] added to `file` for the task's folder (`created`: the whole record).
+    pub fn forget_trust_in(&self, file: &Path, worktree: &Path, created: bool) -> anyhow::Result<()> {
         let Some((_, store)) = self.trust_store().filter(|(spec, _)| spec.scope == TrustScope::Worktree) else {
             return Ok(());
         };
-        trust::retrying(|| store.revoke(file, &trust::real_path(worktree)))
-    }
-
-    /// 任务关掉后，删掉为它的目录记下的信任。For tasks from before Duolo recorded which records it added.
-    pub fn forget_trust(&self, home: &Home, worktree: &Path) -> anyhow::Result<()> {
-        let Some((spec, store)) = self.trust_store().filter(|(spec, _)| spec.scope == TrustScope::Worktree) else {
-            return Ok(());
-        };
-        let file = home.config_file(&spec.file, spec.env.as_deref(), spec.env_file.as_deref());
-        trust::retrying(|| store.revoke(&file, &trust::real_path(worktree)))
+        trust::retrying(|| store.revoke(file, &trust::real_path(worktree), created))
     }
 
     fn trust_store(&self) -> Option<(&TrustSpec, Box<dyn trust::Store>)> {

@@ -289,7 +289,8 @@ pub struct Task {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub answers: Vec<QueuedAnswer>,
     /// The folder-trust records Duolo added to agents' configuration for this task: only these are taken away
-    /// when it is closed. None for tasks from before this was recorded, where every agent's is tried.
+    /// when it is closed. None for tasks from before this was recorded: whose records are there is unknown, so
+    /// none are taken away.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trust_grants: Option<Vec<TrustGrant>>,
 }
@@ -299,6 +300,9 @@ pub struct Task {
 pub struct TrustGrant {
     pub agent: AgentKind,
     pub file: PathBuf,
+    /// Duolo made the whole record for the folder; otherwise it only added the trust to the user's record.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub created: bool,
 }
 
 /// An option (from 0) picked for one prompt (its event number).

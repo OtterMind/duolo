@@ -1008,29 +1008,15 @@ impl Engine {
     pub fn finish_close(&mut self, id: TaskId, result: Result<Closed>) -> Result<Closed> {
         self.closing.remove(&id);
         let closed = result?;
-        // 任务的目录没了，替它记下的信任也删掉（每种 Agent 都试一下：中途可能换过人）。钩子的事件也不要了。
+        // 任务的目录没了，Duolo 替它记下的信任也删掉。钩子的事件也不要了。
         // 直接在项目文件夹里运行的，文件夹还在、别的任务可能也在用，信任留着。
         if let Some(task) = self.state.task(id) {
-            match &task.trust_grants {
-                _ if task.in_place => {}
-                // Only the records Duolo added: a record the user had for the folder stays.
-                Some(grants) => {
-                    for grant in grants {
-                        if let Ok(plugin) = self.agents.get(&grant.agent) {
-                            let _ = plugin.forget_trust_in(&grant.file, &task.worktree);
-                        }
-                    }
-                }
-                None => {
-                    for plugin in self.agents.iter() {
-                        let _ = plugin.forget_trust(&self.live.home, &task.worktree);
-                    }
-                    // 用别的账号运行过的，信任记在那个账号的文件夹里。
-                    for agent in task.agents.iter().chain(&task.retired) {
-                        if let Ok(plugin) = self.agents.get(&agent.kind) {
-                            let _ = plugin.forget_trust(&self.home_of(task.key(agent.id)), &task.worktree);
-                        }
-                    }
+            // Only the records Duolo added: one the user had for the folder stays. A task from before this was
+            // recorded (None) leaves them all, since whose they are is unknown.
+            let grants = task.trust_grants.iter().flatten().filter(|_| !task.in_place);
+            for grant in grants {
+                if let Ok(plugin) = self.agents.get(&grant.agent) {
+                    let _ = plugin.forget_trust_in(&grant.file, &task.worktree, grant.created);
                 }
             }
             for agent in task.agents.iter().chain(&task.retired) {
@@ -1716,11 +1702,11 @@ impl Engine {
         let (Some(task), Ok(plugin)) = (self.state.task(key.task), self.plugin_of(key)) else { return };
         let project = self.state.project(&task.project).map(|p| p.root.clone());
         let Some(repo) = task.repo.clone().or(project) else { return };
-        let Ok(Some(file)) = plugin.trust(&self.home_of(key), &task.worktree, &repo) else { return };
+        let Ok(Some((file, created))) = plugin.trust(&self.home_of(key), &task.worktree, &repo) else { return };
         let agent = plugin.kind();
         let _ = self.update(|state| {
             if let Some(grants) = state.task_mut(key.task).and_then(|t| t.trust_grants.as_mut()) {
-                grants.push(duolo_core::TrustGrant { agent, file });
+                grants.push(duolo_core::TrustGrant { agent, file, created });
             }
             Ok(())
         });

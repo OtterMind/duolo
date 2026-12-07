@@ -15,6 +15,28 @@ pub const VERSION: u32 = 1;
 /// "回答"和"打断"只对当下有意义：比这更早发出的不执行（毫秒）。留了两边时钟不准的余量。
 pub const LIVE_COMMAND_TTL_MS: u64 = 5 * 60 * 1000;
 
+/// What a computer can do beyond the first version of these messages, by name (see [`Overview::features`]). Phones grey
+/// out what the computer lacks instead of sending it.
+pub mod feature {
+    /// [`crate::Command::ReviewWith`]: pick the reviewer and what it should look at.
+    pub const REVIEW_WITH: &str = "review_with";
+    /// [`crate::Command::CancelReview`].
+    pub const CANCEL_REVIEW: &str = "cancel_review";
+    /// [`crate::Command::SendFindings`]: the computer words the findings sent back to the writer.
+    pub const SEND_FINDINGS: &str = "send_findings";
+    /// [`super::PhoneMessage::ReviewRound`]: earlier rounds of a review.
+    pub const REVIEW_ROUNDS: &str = "review_rounds";
+
+    /// Everything this version can do, in the overview.
+    pub const ALL: &[&str] = &[REVIEW_WITH, CANCEL_REVIEW, SEND_FINDINGS, REVIEW_ROUNDS];
+
+    /// What phones say they can read (`PhoneMessage::Sync::features`).
+    pub mod phone {
+        /// A push that sums up several (`Notice::reason` = `summary`, `task` 0).
+        pub const SUMMARY: &str = "summary";
+    }
+}
+
 /// 其他命令最多晚到多久（毫秒），和服务器离线信箱的保存时间一致。
 /// 电脑记住执行过的命令编号要比这更久，这样同一条命令不会执行两次。
 pub const COMMAND_TTL_MS: u64 = 7 * 24 * 60 * 60 * 1000;
@@ -42,9 +64,16 @@ pub enum PhoneMessage {
         /// 手机已保存的版本。相同就不用重发；旧手机不带这个字段。
         #[serde(default, skip_serializing_if = "Option::is_none")]
         rev: Option<u64>,
+        /// What this phone can read beyond the first version (`feature::phone`); old phones don't send it, and old
+        /// computers ignore it.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        features: Vec<String>,
     },
     /// 要任务第 `after` 条之后的事件（打开任务、发现中间缺了几条时）。
     Fetch { task: TaskId, after: u64 },
+    /// An earlier round of the task's review (see [`ReviewOverview::earlier`]); answered with
+    /// [`DesktopMessage::ReviewRound`]. Only sent to computers with [`feature::REVIEW_ROUNDS`].
+    ReviewRound { task: TaskId, round: u32 },
     /// 执行一条命令。`id` 由手机生成，同一个编号只执行一次；`at` 是发出的时间（Unix 毫秒）。
     Command { id: String, at: u64, command: Command },
 }
@@ -63,10 +92,19 @@ pub enum DesktopMessage {
     Result { id: String, result: CommandResult },
     /// 推送通知的内容：经服务器交给苹果、谷歌的推送服务，手机解开后显示（不走转发的连接）。
     Notify(Notice),
+    /// A round of the task's review, with its full text; `review` is None when the computer no longer keeps it.
+    ReviewRound {
+        task: TaskId,
+        round: u32,
+        #[serde(default)]
+        review: Option<ReviewOverview>,
+        #[serde(default)]
+        output: String,
+    },
 }
 
 /// 一条推送通知：哪个任务、现在什么状态、显示哪句话。文字由手机按自己的语言拼（`state.<code>`）。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Notice {
     pub task: TaskId,
@@ -81,6 +119,77 @@ pub struct Notice {
     /// 在等的提示、审阅的结论或最后一句话（已经截短）；没有时为空。
     #[serde(default)]
     pub text: String,
+    /// Why (see [`NoticeReason`]): phones pick the level and where a tap goes by it. Empty from old computers: phones
+    /// go by `state`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub reason: String,
+    /// The plan waiting for approval (`reason` = `plan`), to open it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan: Option<u64>,
+    /// Every item of the plan is an action whose risk is `read` or `reversible`: no task to create or continue, no
+    /// automation, no unknown action. Only such a plan may be approved from the lock screen.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub plan_safe: bool,
+    /// How many things wait for the user on this computer, for the app icon.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub badge: Option<u32>,
+    /// When the computer wrote it (Unix milliseconds): the newest count per computer wins.
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub at: u64,
+    /// The review round it is about (`reason` = `reviewed` / `decide`).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub round: u32,
+    /// A summary (`reason` = `summary`): how many tasks are done and how many wait for the user.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub done: u32,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub waiting: u32,
+}
+
+/// Why a push was sent ([`Notice::reason`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum NoticeReason {
+    /// The agent asks the user to pick or confirm.
+    Prompt,
+    /// Duolo Bot drafted a plan to approve.
+    Plan,
+    /// Duolo Bot asks the user to pick.
+    Ask,
+    /// The writer declined review findings: the user decides.
+    Decide,
+    Crashed,
+    ReviewFailed,
+    Written,
+    Reviewed,
+    /// Several at once, summed up.
+    Summary,
+}
+
+impl NoticeReason {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Prompt => "prompt",
+            Self::Plan => "plan",
+            Self::Ask => "ask",
+            Self::Decide => "decide",
+            Self::Crashed => "crashed",
+            Self::ReviewFailed => "reviewFailed",
+            Self::Written => "written",
+            Self::Reviewed => "reviewed",
+            Self::Summary => "summary",
+        }
+    }
+
+    /// The reason for a reminder that came from a state change alone.
+    pub fn of_state(state: TaskState) -> Self {
+        match state {
+            TaskState::NeedsYou => Self::Prompt,
+            TaskState::Crashed => Self::Crashed,
+            TaskState::ReviewFailed => Self::ReviewFailed,
+            TaskState::Passed | TaskState::Issues | TaskState::Reviewed => Self::Reviewed,
+            _ => Self::Written,
+        }
+    }
 }
 
 /// 列表页需要的全部内容。
@@ -132,6 +241,10 @@ pub struct Overview {
     /// not to. Old phones ignore it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub theme: Option<PhoneTheme>,
+    /// What this computer can do beyond the first version, by name ([`feature`]); phones grey out the rest and say
+    /// the computer is too old. Old computers don't send it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub features: Vec<String>,
 }
 
 /// The bot's home for the phone: capabilities by group (already translated), shortcuts, follow-ups.
@@ -399,6 +512,9 @@ pub struct AgentOption {
     /// 图标的颜色（插件的 `icon_color`）；没有时用文字的颜色。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
+    /// Whether it can review in the background (`Engine::reviews_in_background`); unknown from old computers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reviews: Option<bool>,
 }
 
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -416,6 +532,10 @@ pub struct ProjectOverview {
     /// numbers are the desktop's own for them (docs/design/wsl-host.md, section 9).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host: Option<String>,
+    /// What the computer can do ([`Overview::features`]) but the project's host can't: phones grey those out on its
+    /// tasks and say the host is too old.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missing: Vec<String>,
 }
 
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -456,6 +576,10 @@ pub struct TaskOverview {
     /// 正在审阅时的开始时间（Unix 毫秒）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reviewing_since: Option<u64>,
+    /// The running review, by the number of its `review_started` event: [`crate::Command::CancelReview`] names it, so
+    /// a late stop doesn't stop the next one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review_run: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub review: Option<ReviewOverview>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -507,9 +631,19 @@ pub struct ReviewOverview {
     /// 逐条问题；结论没照格式写时为空，手机只显示整段结论。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub findings: Vec<FindingOverview>,
+    /// What the user asked the reviewer to look at.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub focus: Option<String>,
+    /// The earlier rounds the computer still keeps, oldest first; read one with [`PhoneMessage::ReviewRound`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub earlier: Vec<u32>,
 }
 
 fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
+
+fn is_zero_u64(n: &u64) -> bool {
     *n == 0
 }
 
@@ -632,6 +766,16 @@ impl Command {
             _ => COMMAND_TTL_MS,
         };
         now.saturating_sub(at) > ttl
+    }
+
+    /// The [`feature`] a computer needs to understand it; None for those every version knows.
+    pub fn feature(&self) -> Option<&'static str> {
+        match self {
+            Self::ReviewWith { .. } => Some(feature::REVIEW_WITH),
+            Self::CancelReview { .. } => Some(feature::CANCEL_REVIEW),
+            Self::SendFindings { .. } => Some(feature::SEND_FINDINGS),
+            _ => None,
+        }
     }
 }
 

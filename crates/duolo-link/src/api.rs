@@ -115,7 +115,8 @@ impl Api {
     }
 
     /// 请服务器提醒一台手机（推送通知）。`body` 是加密好的。返回发出去没有（手机开着应用、没开通知时不发）。
-    pub fn push(&self, token: &str, to: &str, id: &str, body: &str) -> Result<bool> {
+    /// `collapse`: APNs keeps only the newest push with the same one (see `crypto::collapse_id`); old servers ignore it.
+    pub fn push(&self, token: &str, to: &str, id: &str, body: &str, collapse: Option<&str>) -> Result<bool> {
         #[derive(Deserialize)]
         struct Pushed {
             #[serde(default)]
@@ -125,7 +126,10 @@ impl Api {
             .agent
             .post(self.url("/v1/push"))
             .header("authorization", bearer(token))
-            .send_json(json!({ "to": to, "id": id, "body": body }))?;
+            .send_json(match collapse {
+                Some(collapse) => json!({ "to": to, "id": id, "body": body, "collapse": collapse }),
+                None => json!({ "to": to, "id": id, "body": body }),
+            })?;
         check(res.status().as_u16())?;
         let pushed: Pushed = res.body_mut().read_json().context("unexpected response")?;
         Ok(pushed.sent)

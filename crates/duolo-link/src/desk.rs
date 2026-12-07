@@ -24,6 +24,10 @@ pub trait Host: Send + Sync + 'static {
     fn created_by(&self, _id: &str) -> Option<TaskId> {
         None
     }
+    /// An earlier round of a task's review, as a phone shows it, with its full text; None when it is no longer kept.
+    fn review_round(&self, _task: TaskId, _round: u32) -> Option<(duolo_core::wire::ReviewOverview, String)> {
+        None
+    }
     /// 配好对的手机能不能打开这台电脑本机的网页（设置 → 手机）。
     fn localhost_enabled(&self) -> bool {
         false
@@ -91,17 +95,21 @@ pub fn fetch(host: &dyn Host, task: TaskId, after: u64) -> Vec<DesktopMessage> {
     let latest = events.last().map_or(after, |e| e.seq);
     let mut out = vec![events_page(task, events, latest)];
     if let Some((finished_at, output)) = host.review(task) {
-        let mut output = output;
-        if output.len() > MAX_PLAIN / 2 {
-            let mut end = MAX_PLAIN / 2;
-            while !output.is_char_boundary(end) {
-                end -= 1;
-            }
-            output.truncate(end);
-        }
-        out.push(DesktopMessage::Review { task, finished_at, output });
+        out.push(DesktopMessage::Review { task, finished_at, output: cap_review(output) });
     }
     out
+}
+
+/// A review's full text, cut to half a message so the rest of it fits.
+pub fn cap_review(mut output: String) -> String {
+    if output.len() > MAX_PLAIN / 2 {
+        let mut end = MAX_PLAIN / 2;
+        while !output.is_char_boundary(end) {
+            end -= 1;
+        }
+        output.truncate(end);
+    }
+    output
 }
 
 /// 一条命令现在该怎么处理。
@@ -179,7 +187,7 @@ mod tests {
 
     #[test]
     fn decodes_phone_messages_and_ignores_unknown_ones() {
-        assert_eq!(decode(br#"{"v":1,"type":"sync"}"#), Some(PhoneMessage::Sync { rev: None }));
+        assert_eq!(decode(br#"{"v":1,"type":"sync"}"#), Some(PhoneMessage::Sync { rev: None, features: vec![] }));
         assert_eq!(
             decode(br#"{"v":1,"type":"fetch","task":3,"after":10}"#),
             Some(PhoneMessage::Fetch { task: TaskId(3), after: 10 })

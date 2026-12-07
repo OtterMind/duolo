@@ -273,7 +273,8 @@ fn handle(link: &Link, device: &str, frame: Frame, socket: &mut Socket) -> Resul
 
 fn on_phone_message(link: &Link, phone: &str, message: PhoneMessage) {
     match message {
-        PhoneMessage::Sync { rev } => {
+        PhoneMessage::Sync { rev, features } => {
+            link.set_phone_features(phone, features);
             // 以为它不在线（漏了"上线"通知）时没在推送，存着的总览可能是旧的：现算一份。
             // 在线的不用：后台每 250 毫秒都在更新、推送。
             if !link.is_online(phone) {
@@ -287,6 +288,15 @@ fn on_phone_message(link: &Link, phone: &str, message: PhoneMessage) {
             for reply in desk::fetch(link.inner.host.as_ref(), task, after) {
                 link.send_to(phone, reply);
             }
+        }
+        PhoneMessage::ReviewRound { task, round } => {
+            // A remote host's task asks the host: off the receiving thread.
+            let (link, phone, host) = (link.clone(), phone.to_string(), Arc::clone(&link.inner.host));
+            thread::spawn(move || {
+                let (review, output) = host.review_round(task, round).map_or((None, String::new()), |(r, o)| (Some(r), o));
+                let output = desk::cap_review(output);
+                link.send_to(&phone, DesktopMessage::ReviewRound { task, round, review, output });
+            });
         }
         PhoneMessage::Command { id, at, command } => match link.begin(&id, at, &command) {
             Verdict::Done(result) | Verdict::Refuse(result) => {

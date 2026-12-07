@@ -788,8 +788,12 @@ pub fn command_capability(command: &Command) -> Option<Capability> {
         | Command::SwitchWriter { .. }
         | Command::ResumeSession { .. }
         | Command::SetReviewer { .. }
+        | Command::ReviewWith { .. }
+        | Command::CancelReview { .. }
         | Command::CloseTask { .. } => Some(Capability::TaskWrite),
-        Command::SendMessage { .. } | Command::Interrupt { .. } => Some(Capability::AgentSend),
+        Command::SendMessage { .. } | Command::Interrupt { .. } | Command::SendFindings { .. } => {
+            Some(Capability::AgentSend)
+        }
         Command::Answer { .. }
         | Command::PressKeys { .. }
         | Command::ApprovePlan { .. }

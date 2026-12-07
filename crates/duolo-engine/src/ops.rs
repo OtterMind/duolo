@@ -40,6 +40,35 @@ fn decide_finding(engine: &Mutex<Engine>, task: TaskId, item: u32, decision: &st
     Ok(())
 }
 
+/// Sends the writer review round `round`'s open findings (or only `items`), worded by [`Engine::findings_message`]: one
+/// wording for the desktop and phones.
+pub fn send_findings(
+    engine: &Mutex<Engine>,
+    origin: Option<&str>,
+    task: TaskId,
+    round: u32,
+    items: Option<&[u32]>,
+) -> Result<()> {
+    let text = lock(engine).findings_message(task, round, items)?;
+    send_message_from(engine, origin, task, &text)
+}
+
+/// Reviews the task with `reviewer` when given (remembered, like `duolo handoff --review`) or its own reviewer.
+pub fn review_with(
+    engine: &Mutex<Engine>,
+    task: TaskId,
+    reviewer: Option<String>,
+    reason: Option<String>,
+    focus: Option<String>,
+) -> Result<()> {
+    let mut engine = lock(engine);
+    if let Some(kind) = reviewer.map(AgentKind) {
+        engine.set_reviewer(task, kind.clone())?;
+        engine.set_default_reviewer(kind)?;
+    }
+    engine.start_review_with(task, reason, focus)
+}
+
 /// Run creation hooks before preparing the checkout, outside the engine lock.
 pub fn create_task(engine: &Mutex<Engine>, project: &ProjectId, prompt: &str, opts: &TaskOptions) -> Result<TaskId> {
     let hooks = lock(engine).prompt_hooks().filter(|_| !from_plugin(opts.origin.as_deref()));
@@ -249,6 +278,13 @@ pub fn execute_from(engine: &Mutex<Engine>, origin: Option<&str>, command: Comma
             })
         }
         Command::DecideFinding { task, item, decision } => decide_finding(engine, task, item, &decision).map(|()| None),
+        Command::ReviewWith { task, reviewer, reason, focus } => {
+            review_with(engine, task, reviewer, reason, focus).map(|()| None)
+        }
+        Command::CancelReview { task, run } => lock(engine).cancel_review_run(task, run).map(|()| None),
+        Command::SendFindings { task, round, items } => {
+            send_findings(engine, origin, task, round, items.as_deref()).map(|()| None)
+        }
     };
     match result {
         Ok(task) => CommandResult { ok: true, task, error: None },

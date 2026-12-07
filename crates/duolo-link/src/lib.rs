@@ -24,7 +24,7 @@ use std::sync::{mpsc, Arc, Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
-use duolo_core::wire::{DesktopMessage, Notice, Overview};
+use duolo_core::wire::{feature, DesktopMessage, Notice, Overview};
 use duolo_core::{Account, Paths, TaskEvent};
 use serde::Serialize;
 
@@ -129,6 +129,8 @@ struct Shared {
     rev: u64,
     /// 这个进程里正在执行的命令编号。
     busy: HashSet<String>,
+    /// When each phone got its recent pushes, to sum up a burst (`notify::for_phone`).
+    pushed: HashMap<String, std::collections::VecDeque<u64>>,
 }
 
 pub(crate) fn now_ms() -> u64 {
@@ -162,6 +164,7 @@ impl Link {
             overview: None,
             rev: now_ms(),
             busy: HashSet::new(),
+            pushed: HashMap::new(),
         };
         let link = Self {
             inner: Arc::new(Inner {
@@ -370,10 +373,8 @@ impl Link {
         }
         let link = self.clone();
         let spawned = std::thread::Builder::new().name("duolo-push".into()).spawn(move || {
-            for notice in notices {
-                if let Err(err) = link.push(notice, generation) {
-                    eprintln!("link: cannot push: {err:#}");
-                }
+            if let Err(err) = link.push(notices, generation) {
+                eprintln!("link: cannot push: {err:#}");
             }
         });
         if let Err(err) = spawned {
@@ -381,42 +382,66 @@ impl Link {
         }
     }
 
-    fn push(&self, notice: Notice, generation: usize) -> Result<()> {
+    /// Pushes `notices` to every phone that isn't online, each phone's share worked out on its own: a burst is summed
+    /// up for phones that can read summaries (`notify::for_phone`), and each push carries its task's collapse id.
+    fn push(&self, notices: Vec<Notice>, generation: usize) -> Result<()> {
         let current = || self.inner.remote_generation.load(Ordering::SeqCst) == generation;
-        if !current() {
+        if !current() || notices.is_empty() {
             return Ok(());
         }
-        let plain = desk::encode(DesktopMessage::Notify(notify::shorten(notice)));
-        let sealed: Vec<(String, String, String)> = {
-            let shared = self.shared();
-            shared
-                .saved
-                .phones
-                .iter()
-                .filter(|p| !shared.online.contains(&p.id))
-                .filter_map(|p| {
-                    let channel = shared.channels.get(&p.id)?;
+        let now = now_ms();
+        let sealed: Vec<(String, String, String, Option<String>)> = {
+            let mut guard = self.shared();
+            let shared = &mut *guard;
+            let mut out = Vec::new();
+            for phone in shared.saved.phones.iter().filter(|p| !shared.online.contains(&p.id)) {
+                let Some(channel) = shared.channels.get(&phone.id) else { continue };
+                let summary = phone.features.iter().any(|f| f == feature::phone::SUMMARY);
+                let recent = shared.pushed.entry(phone.id.clone()).or_default();
+                for notice in notify::for_phone(recent, now, &notices, summary) {
+                    let collapse = (notice.task.0 != 0).then(|| crypto::collapse_id(&channel.to_phone, notice.task.0));
+                    let plain = desk::encode(DesktopMessage::Notify(notify::shorten(notice)));
                     let id = uuid::Uuid::new_v4().to_string();
-                    let aad = crypto::header(&id, &shared.saved.device, &p.id);
-                    Some((p.id.clone(), id.clone(), crypto::seal(&channel.to_phone, &plain, &aad)))
-                })
-                .collect()
+                    let aad = crypto::header(&id, &shared.saved.device, &phone.id);
+                    out.push((phone.id.clone(), id, crypto::seal(&channel.to_phone, &plain, &aad), collapse));
+                }
+            }
+            out
         };
         if sealed.is_empty() {
             return Ok(());
         }
         let (token, _) = self.ready()?;
-        for (phone, id, body) in sealed {
+        for (phone, id, body, collapse) in sealed {
             // Recheck for every recipient and auth retry. An HTTP request already in flight can finish.
             self.with_token_retry(&token, |api, token| {
                 if current() {
-                    api.push(token, &phone, &id, &body).map(drop)
+                    api.push(token, &phone, &id, &body, collapse.as_deref()).map(drop)
                 } else {
                     Ok(())
                 }
             })?;
         }
         Ok(())
+    }
+
+    /// What a phone said it can read, from its sync; saved when it changed.
+    pub(crate) fn set_phone_features(&self, phone: &str, features: Vec<String>) {
+        let changed = {
+            let mut shared = self.shared();
+            match shared.saved.phones.iter_mut().find(|p| p.id == phone) {
+                Some(record) if record.features != features => {
+                    record.features = features;
+                    true
+                }
+                _ => false,
+            }
+        };
+        if changed {
+            if let Err(err) = self.save() {
+                eprintln!("link: cannot save the phone's features: {err:#}");
+            }
+        }
     }
 
     /// 配好对的手机。
@@ -579,6 +604,7 @@ impl Link {
             key: device.public_key,
             secret,
             paired_at: now,
+            features: Vec::new(),
         });
         shared.channels.insert(device.id.clone(), channel);
         shared.online.insert(device.id);
@@ -755,23 +781,22 @@ mod tests {
             task: duolo_core::TaskId(1),
             project: "test".into(),
             title: "Test task".into(),
-            untitled: false,
             state: duolo_core::wire::TaskState::NeedsYou,
-            issues: 0,
             text: "Ready".into(),
+            ..Notice::default()
         };
         let generation = link.inner.remote_generation.load(Ordering::SeqCst);
         link.set_paused(true);
         link.notify(vec![notice.clone()]);
-        link.push(notice.clone(), generation).unwrap();
+        link.push(vec![notice.clone()], generation).unwrap();
         link.set_paused(false);
-        link.push(notice.clone(), generation).unwrap();
+        link.push(vec![notice.clone()], generation).unwrap();
 
         // Only a fresh notice may reach the HTTP endpoint.
         listener.set_nonblocking(true).unwrap();
         assert_eq!(listener.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
         let generation = link.inner.remote_generation.load(Ordering::SeqCst);
-        let sender = std::thread::spawn(move || link.push(notice, generation));
+        let sender = std::thread::spawn(move || link.push(vec![notice], generation));
         let start = std::time::Instant::now();
         let mut socket = loop {
             match listener.accept() {

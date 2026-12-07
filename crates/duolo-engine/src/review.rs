@@ -47,6 +47,9 @@ pub(crate) struct ReviewJob {
     /// 谁在审，为什么审：审完记在结论上。
     pub(crate) reviewer: Option<AgentKind>,
     pub(crate) reason: Option<String>,
+    pub(crate) focus: Option<String>,
+    /// The number of its `review_started` event, which names this run to phones.
+    pub(crate) run: Option<u64>,
 }
 
 impl ReviewJob {
@@ -79,6 +82,8 @@ impl ReviewJob {
             result: Arc::clone(&result),
             reviewer: None,
             reason: None,
+            focus: None,
+            run: None,
         };
         thread::Builder::new().name("duolo-review".into()).spawn(move || {
             let outcome = match prepare(&worktree, &copy, &fork) {

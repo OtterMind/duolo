@@ -34,6 +34,7 @@ impl Host for FakeHost {
             branch: "main".into(),
             branches: vec![],
             host: None,
+            missing: vec![],
         };
         Overview {
             projects: vec![project],
@@ -274,10 +275,9 @@ fn pairs_and_talks_through_a_real_server() {
         task: TaskId(7),
         project: "shop".into(),
         title: "Export orders as CSV".into(),
-        untitled: false,
         state: duolo_core::wire::TaskState::NeedsYou,
-        issues: 0,
         text: "Run the migration?".into(),
+        ..Default::default()
     };
     link.notify(vec![notice]);
     std::thread::sleep(Duration::from_secs(5));

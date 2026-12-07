@@ -225,6 +225,32 @@ pub enum Command {
         item: u32,
         decision: String,
     },
+    /// Review the task with `reviewer` (remembered as the task's and the default reviewer, like `duolo handoff
+    /// --review`), or with its own reviewer when absent; a re-review when the last round had findings. `reason` goes
+    /// on the verdict; `focus` is what the user asks the reviewer to look at, added to its instructions.
+    ReviewWith {
+        task: TaskId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reviewer: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        focus: Option<String>,
+    },
+    /// Stop the review that started with event `run` ([`crate::wire::TaskOverview::review_run`]); refused
+    /// (`reviewChanged`) when another one runs now.
+    CancelReview {
+        task: TaskId,
+        run: u64,
+    },
+    /// Send the open findings of review round `round` (or only `items`) to the writer, worded by the computer; the
+    /// whole verdict when it has no findings. Refused (`reviewChanged`) when the last round isn't `round` any more.
+    SendFindings {
+        task: TaskId,
+        round: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        items: Option<Vec<u32>>,
+    },
 }
 
 /// 照着画面按键时能按的键（[`Command::PressKeys`]）和发给终端的字节：数字选项、方向键、回车、Esc、Tab。

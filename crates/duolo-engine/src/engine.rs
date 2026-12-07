@@ -5,10 +5,11 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use duolo_agent::{Plugin, Registry, Start};
 use duolo_chat::Chat;
-use duolo_core::config::{CHANGES_IN_FILE, CHANGES_IN_GIT, REVIEW_FOLLOW_UP};
+use duolo_core::config::{CHANGES_IN_FILE, CHANGES_IN_GIT, REVIEW_FOCUS, REVIEW_FOLLOW_UP};
 use duolo_core::hook::HOOK_DIR_ENV;
 use duolo_core::process::OneShot;
 use duolo_core::text::{derive_title, now_secs, slug};
+use duolo_core::tf;
 use duolo_core::{
     AgentKey, AgentKind, AgentRole, AgentSpec, Config, Decision, EventKind, Finding, FindingReply, IssueRef, Paths,
     Permission, Project, ProjectId, Review, Settings, Severity, Stamp, State, Store, Surface, Task, TaskId, UserError,
@@ -1099,6 +1100,12 @@ impl Engine {
     /// 同 [`Engine::start_review`]，`reason` 是为什么审（调度或命令行发起时说明），记在结论上。
     /// 上一轮有逐条问题时，这一轮是复审：把那些问题和写代码的 Agent 的回应交给审阅者核对。
     pub fn start_review_for(&mut self, id: TaskId, reason: Option<String>) -> Result<()> {
+        self.start_review_with(id, reason, None)
+    }
+
+    /// Like [`Engine::start_review_for`], and `focus` is what the user asks the reviewer to look at: added to its
+    /// instructions as the user's words, and kept on the verdict.
+    pub fn start_review_with(&mut self, id: TaskId, reason: Option<String>, focus: Option<String>) -> Result<()> {
         if self.reviews.contains_key(&id) {
             return Ok(());
         }
@@ -1112,6 +1119,10 @@ impl Engine {
         if let Some(previous) = task.review.as_ref().filter(|r| r.ok && !r.findings.is_empty()) {
             prompt = format!("{prompt}\n\n{}", REVIEW_FOLLOW_UP.replace("{findings}", &follow_up_lines(previous)));
         }
+        let focus = focus.map(|f| f.trim().to_string()).filter(|f| !f.is_empty());
+        if let Some(focus) = &focus {
+            prompt = format!("{prompt}\n\n{}", REVIEW_FOCUS.replace("{focus}", focus));
+        }
         // config.toml 里写了 review_command 时用它，否则用审阅 Agent 自己的只读审阅命令。
         let command = match &self.config.review_command {
             custom if !custom.is_empty() => self.agents.clean(custom.clone().into()),
@@ -1121,8 +1132,12 @@ impl Engine {
         let mut job = ReviewJob::spawn(&command, &prompt, task.worktree.clone(), copy, fork)?;
         job.reviewer = Some(reviewer.clone());
         job.reason = reason.map(|r| r.trim().to_string()).filter(|r| !r.is_empty());
+        job.focus = focus;
         self.reviews.insert(id, job);
-        self.record(id, EventKind::ReviewStarted { reviewer: reviewer.0 });
+        let run = self.record(id, EventKind::ReviewStarted { reviewer: reviewer.0 });
+        if let Some(job) = self.reviews.get_mut(&id) {
+            job.run = run;
+        }
         Ok(())
     }
 
@@ -1190,6 +1205,54 @@ impl Engine {
         self.reviews.remove(&id);
     }
 
+    /// The running review, by the number of its `review_started` event; None when none runs.
+    pub fn review_run(&self, id: TaskId) -> Option<u64> {
+        self.reviews.get(&id).and_then(|job| job.run)
+    }
+
+    /// Stops the review `run` (see [`Engine::review_run`]); another one running now is left alone
+    /// (`ReviewChanged`), and nothing happens when none runs.
+    pub fn cancel_review_run(&mut self, id: TaskId, run: u64) -> Result<()> {
+        match self.reviews.get(&id) {
+            Some(job) if job.run != Some(run) => Err(UserError::ReviewChanged.into()),
+            Some(_) => {
+                self.cancel_review(id);
+                Ok(())
+            }
+            None => Ok(()),
+        }
+    }
+
+    /// What to send the writer for review round `round`: its open findings (only `items` when given) that weren't
+    /// sent back already, or the whole verdict when it has no findings. `ReviewChanged` when the last round isn't
+    /// `round` any more; `NoReview` when there is nothing to send.
+    pub fn findings_message(&self, id: TaskId, round: u32, items: Option<&[u32]>) -> Result<String> {
+        let task = self.state.task(id).ok_or(UserError::TaskNotFound)?;
+        let review = task.review.as_ref().filter(|r| r.ok).ok_or(UserError::NoReview)?;
+        if review.round.max(1) != round.max(1) {
+            return Err(UserError::ReviewChanged.into());
+        }
+        let reviewer = review.reviewer.clone().or_else(|| task.reviewer.clone()).unwrap_or_else(|| self.default_reviewer());
+        let agent = self.agents.name(&reviewer);
+        if review.findings.is_empty() {
+            return Ok(format!("{}\n\n{}", tf("review.handoff", &[("agent", &agent)]), review.output));
+        }
+        if let Some(missing) = items.and_then(|items| items.iter().find(|i| !review.findings.iter().any(|f| f.id == **i))) {
+            return Err(UserError::FindingNotFound { item: *missing }.into());
+        }
+        let lines: Vec<String> = review
+            .findings
+            .iter()
+            .filter(|f| f.open() && f.reply.is_none() && f.decision != Some(Decision::MustFix))
+            .filter(|f| items.is_none_or(|items| items.contains(&f.id)))
+            .map(finding_line)
+            .collect();
+        if lines.is_empty() {
+            return Err(UserError::NoReview.into());
+        }
+        Ok(format!("{}\n\n{}", tf("review.handoffItems", &[("agent", &agent)]), lines.join("\n")))
+    }
+
     /// 正在审阅时返回开始时间（Unix 秒）。
     pub fn review_started_at(&self, id: TaskId) -> Option<u64> {
         self.reviews.get(&id).map(ReviewJob::started_at)
@@ -1207,6 +1270,7 @@ impl Engine {
                 let mut review = Review::new(now_secs(), ok, output);
                 review.reviewer = job.reviewer.clone();
                 review.reason = job.reason.clone();
+                review.focus = job.focus.clone();
                 results.push((id, review));
             }
         }
@@ -1820,17 +1884,27 @@ fn remove_leftovers(worktrees: &Path) {
     }
 }
 
+fn severity_code(severity: Severity) -> &'static str {
+    match severity {
+        Severity::Critical => "critical",
+        Severity::Suggestion => "suggestion",
+        Severity::Style => "style",
+    }
+}
+
+/// One finding as the writer gets it: `1. [critical] src/a.rs:3 — text`.
+fn finding_line(f: &Finding) -> String {
+    let place = f.location.as_deref().map(|l| format!("{l} — ")).unwrap_or_default();
+    format!("{}. [{}] {place}{}", f.id, severity_code(f.severity), f.text)
+}
+
 /// 复审提示词里上一轮的问题，一条一行，带上写代码的 Agent 的回应。
 fn follow_up_lines(review: &Review) -> String {
     review
         .findings
         .iter()
         .map(|f: &Finding| {
-            let severity = match f.severity {
-                Severity::Critical => "critical",
-                Severity::Suggestion => "suggestion",
-                Severity::Style => "style",
-            };
+            let severity = severity_code(f.severity);
             let place = f.location.as_deref().map(|l| format!("{l} — ")).unwrap_or_default();
             let reply = match (&f.reply, f.decision) {
                 (Some(FindingReply { fixed: true, note, .. }), _) => format!("fixed: {note}"),

@@ -90,8 +90,22 @@ impl Target {
         }
     }
 
+    /// Runs `script` in the target, again when WSL met an error that goes away by itself (as the desktop does):
+    /// on WSL 1 runners `wsl.exe` now and then answers "Element not found." instead of running it, and that
+    /// message (in UTF-16) was taken for the script's output. A script that fails stops the test there.
     fn run(&self, script: &str) -> String {
-        let output = self.shell.run(script, &[]).unwrap();
+        self.run_with(&self.shell, script, &[])
+    }
+
+    fn run_with(&self, shell: &Shell, script: &str, input: &[u8]) -> String {
+        let output = wsl::run_patiently(shell, script, input).unwrap_or_else(|err| panic!("{script}: {err}"));
+        assert!(
+            output.status.success(),
+            "{script}: {}\n{}{}",
+            output.status,
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
         String::from_utf8_lossy(&output.stdout).into_owned()
     }
 
@@ -348,9 +362,11 @@ fn terminal_task(target: &Target) {
         }],
         "next_task_id": 2
     });
-    let wrote =
-        target.shell.run(r#"mkdir -p "$HOME/.duolo" && cat > "$HOME/.duolo/state.json""#, state.to_string().as_bytes());
-    assert!(wrote.unwrap().status.success());
+    target.run_with(
+        &target.shell,
+        r#"mkdir -p "$HOME/.duolo" && cat > "$HOME/.duolo/state.json""#,
+        state.to_string().as_bytes(),
+    );
 }
 
 /// Typing in a terminal on the host comes back quickly, and still does while another terminal prints as fast as it
@@ -422,9 +438,8 @@ fn agents_get_the_login_environment(target: &Target) {
         "next_task_id": 2
     });
     let write = |path: &str, text: &str| {
-        let out =
-            target.shell.run(&format!("mkdir -p \"$HOME/.duolo\" && cat > \"$HOME/.duolo/{path}\""), text.as_bytes());
-        assert!(out.unwrap().status.success(), "writing {path}");
+        let script = format!("mkdir -p \"$HOME/.duolo\" && cat > \"$HOME/.duolo/{path}\"");
+        target.run_with(&target.shell, &script, text.as_bytes());
     };
     write("config.toml", &config);
     write("settings.json", r#"{"permission": "own"}"#);
@@ -441,7 +456,8 @@ fn agents_get_the_login_environment(target: &Target) {
     desktop.call("start_agent", json!({ "task": 1, "agent": 1 }));
     let deadline = Instant::now() + Duration::from_secs(60);
     let env = loop {
-        let text = target.run(&format!("cat '{report}' 2>/dev/null"));
+        // Not written yet at first.
+        let text = target.run(&format!("cat '{report}' 2>/dev/null || true"));
         if text.contains("duolo=") {
             break text;
         }
@@ -716,13 +732,13 @@ mod in_wsl {
         let root = target.root();
         let setup = r#"if [ -e /etc/wsl.conf ]; then cp -p /etc/wsl.conf /etc/wsl.conf.duolo-e2e; else : > /etc/wsl.conf.duolo-e2e.none; fi
 printf '\n[automount]\nenabled=false\n' >> /etc/wsl.conf"#;
-        root.run(setup, &[]).unwrap();
+        target.run_with(&root, setup, &[]);
         wsl_exe(&["--terminate", &target.name]);
         log.step(format_args!("/mnt now: {:?}", target.run("ls /mnt 2>&1 | head -5").trim()));
         let result = std::panic::catch_unwind(|| installs_and_serves(&target));
         let restore = r#"if [ -e /etc/wsl.conf.duolo-e2e.none ]; then rm -f /etc/wsl.conf /etc/wsl.conf.duolo-e2e.none
 else mv /etc/wsl.conf.duolo-e2e /etc/wsl.conf; fi"#;
-        root.run(restore, &[]).unwrap();
+        target.run_with(&root, restore, &[]);
         wsl_exe(&["--terminate", &target.name]);
         if let Err(panic) = result {
             std::panic::resume_unwind(panic);
@@ -739,10 +755,8 @@ else mv /etc/wsl.conf.duolo-e2e /etc/wsl.conf; fi"#;
         let log = Log::new(&format!("a hung host in {}", target.name));
         let dir = format!("$HOME/.duolo/bin/{}", build());
         let fake = "#!/bin/sh\nsleep 600 &\nwait\n";
-        let wrote = target
-            .shell
-            .run(&format!("mkdir -p \"{dir}\" && cat > \"{dir}/duolo\" && chmod +x \"{dir}/duolo\""), fake.as_bytes());
-        assert!(wrote.unwrap().status.success());
+        let write = format!("mkdir -p \"{dir}\" && cat > \"{dir}/duolo\" && chmod +x \"{dir}/duolo\"");
+        target.run_with(&target.shell, &write, fake.as_bytes());
         let desktop = Desktop::new();
         desktop.hosts.set_hello_timeout(Duration::from_secs(3));
         desktop.hosts.set_retry_after(Vec::new());
@@ -758,8 +772,10 @@ else mv /etc/wsl.conf.duolo-e2e /etc/wsl.conf; fi"#;
             std::thread::sleep(Duration::from_millis(300));
         }
         let remaining = left();
-        // The real one is installed again by the next scenario.
+        // The real one is installed again by the next scenario: the stand-in must be gone, or every scenario after
+        // this one would start it and wait in vain for an answer.
         target.run(&format!("rm -rf \"{dir}\""));
+        assert_eq!(target.run(&format!("[ -e \"{dir}\" ] && echo left || echo gone")).trim(), "gone");
         assert_eq!(remaining, 0, "the hung host is still running in the distro");
         log.step("nothing left running");
     }

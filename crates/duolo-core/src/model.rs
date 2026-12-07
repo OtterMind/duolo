@@ -759,6 +759,24 @@ pub struct State {
     pub bot_wakes: Vec<crate::dispatch::BotWake>,
     #[serde(default = "State::first_task_id")]
     pub next_wake_id: u64,
+    /// Tasks a phone's command is creating, kept from before the worktree is made until the task is added: a resent
+    /// command after Duolo quit half-way finishes the same task instead of making another (`duolo_engine::ops::created_by`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pending_creations: Vec<PendingCreation>,
+}
+
+/// A task being created for command `origin` (see [`State::pending_creations`]).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PendingCreation {
+    pub origin: String,
+    /// When it was reserved (Unix seconds).
+    pub at: u64,
+    /// The task as it will be added, its number taken.
+    pub task: Task,
+    pub repo: PathBuf,
+    /// A forked task's original worktree, copied from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub like: Option<PathBuf>,
 }
 
 impl Default for State {
@@ -778,6 +796,7 @@ impl Default for State {
             patrol: Default::default(),
             bot_wakes: Vec::new(),
             next_wake_id: Self::first_task_id(),
+            pending_creations: Vec::new(),
         }
     }
 }

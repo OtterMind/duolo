@@ -18,6 +18,8 @@ struct TaskView: View {
     @State private var showSteps = false
     @State private var confirmClose = false
     @State private var reviewing = false
+    @State private var handingOff = false
+    @State private var showAccounts = false
     @State private var confirmStopReview = false
     @State private var answering = false
     @State private var pickLocalhost = false
@@ -105,6 +107,18 @@ struct TaskView: View {
         .sheet(isPresented: $reviewing) {
             if let row { ReviewSheet(task: row.task).environment(model).presentationDetents([.medium]) }
         }
+        .sheet(isPresented: $handingOff) {
+            if let row {
+                HandoffSheet(task: row.task, agents: model.overview?.agents ?? []).environment(model).presentationDetents([.large])
+            }
+        }
+        .sheet(isPresented: $showAccounts) {
+            if let row { AccountsView(agent: row.task.writer.kind).environment(model) }
+        }
+        // The usage ring of the account its writer uses.
+        .task(id: row?.task.account) {
+            if row?.task.account != nil { await model.loadAccountsIfStale() }
+        }
         .alert(t("mobile.review.stopTitle"), isPresented: $confirmStopReview) {
             Button(t("review.stop"), role: .destructive) {
                 if let row { Task { await model.cancelReview(row.task) } }
@@ -180,11 +194,20 @@ struct TaskView: View {
             IconButton(icon: "chevron-left", label: t("mobile.back")) { dismiss() }
             Text(row.map { model.title($0.task) } ?? "").font(.app(16, .semibold)).lineLimit(1).frame(maxWidth: .infinity)
                 .accessibilityAddTraits(.isHeader)
+            if let row, !isBot { UsageRing(task: row.task) { showAccounts = true } }
             Menu {
                 Button(t("mobile.steps.title")) { showSteps = true }
                 Button(t("mobile.localhost.open")) { pickLocalhost = true }
                 if let row, row.state != .reviewing, model.overview?.reviewsDisabled != true {
                     Button(t(ReviewSheet.title(row.task))) { reviewing = true }
+                }
+                if let row, !isBot {
+                    let handoff = model.availability(Feature.handoff, task: row.task)
+                    Button { handingOff = true } label: {
+                        Text(t("handoff.button"))
+                        if let why = handoff.explanation(t) { Text(why) }
+                    }
+                    .disabled(!handoff.isAvailable)
                 }
                 Button(t("sidebar.copyBranch")) { UIPasteboard.general.string = row?.task.branch }
                 Button(t("confirm.closeAction"), role: .destructive) { confirmClose = true }

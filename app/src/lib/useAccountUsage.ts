@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
 import { api, type AccountUsage, type AgentAccount } from "./api";
 import { pollAgentUsage } from "./usagePolling";
 
@@ -23,10 +24,13 @@ export function useAccountUsage(agent: string, task: number | undefined, onError
     const current = pollAgentUsage(agent, task, setRows, onError);
     poll.current = current;
     void loadAccounts();
+    // A phone or an agent running out switched accounts.
+    const switched = listen("accounts-switched", () => void loadAccounts());
     return () => {
       revision.current++;
       current.stop();
       poll.current = null;
+      void switched.then((stop) => stop()).catch(console.error);
     };
   }, [agent, task, onError, loadAccounts]);
 

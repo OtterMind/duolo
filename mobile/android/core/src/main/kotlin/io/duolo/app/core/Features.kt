@@ -8,6 +8,8 @@ object Feature {
     const val CANCEL_REVIEW = "cancel_review"
     const val SEND_FINDINGS = "send_findings"
     const val REVIEW_ROUNDS = "review_rounds"
+    const val HANDOFF = "handoff"
+    const val ACCOUNTS = "accounts"
 }
 
 /** What this phone can read beyond the first version, told to the computer with every sync. */

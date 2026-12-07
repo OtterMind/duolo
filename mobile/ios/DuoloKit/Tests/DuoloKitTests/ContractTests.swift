@@ -72,6 +72,23 @@ extension JSONValue {
                 #expect(o.features.contains(Feature.reviewWith) && o.agents.map(\.reviews) == [true, true, false])
                 #expect(o.tasks[1].reviewRun == 57 && review.focus == "Rounding of amounts" && review.earlier == [1])
                 #expect(review.findings.map(\.toSend) == [false, false, false])
+                // Handing over: whether it runs in the folder itself, who can pick up their own conversation, its account.
+                #expect(o.tasks[0].inPlace && !o.tasks[1].inPlace && o.tasks[1].resumable == ["codex"] && o.tasks[0].resumable.isEmpty)
+                #expect(o.tasks[1].account == "9f86d081884c7d65" && o.tasks[0].account == nil && o.features.contains(Feature.accounts))
+            case .accounts(let a) where a.agents.isEmpty:
+                kinds.append("accounts")
+                #expect(!a.autoSwitch && a.at == 1_795_370_000_000)
+            case .accounts(let a):
+                kinds.append("accounts")
+                #expect(a.autoSwitch && a.agents.map(\.agent.kind) == ["claude", "codex"] && a.agents.allSatisfy(\.usage))
+                let claude = a.agents[0].accounts
+                #expect(claude.map(\.id) == ["", "9f86d081884c7d65", "60303ae22b998861"] && claude.map(\.chosen) == [false, true, false])
+                #expect(claude[0].exhaustedAt == 1_795_369_000_000 && claude[0].windows[0].level == "critical" && claude[0].windows[1].model == "Opus")
+                #expect(claude[0].extra == .spend(currency: "USD", spent: 12.5, limit: 50.25) && claude[0].plan == "Max 5x")
+                #expect(claude[1].inUse == 2 && claude[1].windows[0].percent == 82.5 && claude[1].windows[0].runsOutAt == 1_795_370_900_000)
+                #expect(claude[2].signedIn == false && claude[2].problem == "signedOut" && claude[2].email.isEmpty && claude[2].checkedAt == nil)
+                let codex = a.agents[1].accounts[0]
+                #expect(codex.extra == .credits(balance: 3.75, unlimited: false) && codex.resetCredits == 2 && codex.windows.isEmpty)
             case .overview(let o):
                 kinds.append("overview")
                 #expect(o.dispatchDisabled && o.reviewsDisabled && o.automationsDisabled)
@@ -118,7 +135,7 @@ extension JSONValue {
                 Issue.record("\(c["name"].string) was not understood")
             }
         }
-        #expect(kinds == ["overview", "events", "review", "result", "result", "notify", "notify", "notify", "notify", "reviewRound", "reviewRound"])
+        #expect(kinds == ["overview", "events", "review", "result", "result", "notify", "notify", "notify", "notify", "reviewRound", "reviewRound", "accounts", "accounts"])
     }
 
     @Test func newerDesktopsDoNotBreakOldPhones() throws {

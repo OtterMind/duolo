@@ -28,6 +28,11 @@ pub trait Host: Send + Sync + 'static {
     fn review_round(&self, _task: TaskId, _round: u32) -> Option<(duolo_core::wire::ReviewOverview, String)> {
         None
     }
+    /// The agents' accounts and their usage (called on a thread of its own). `checked`: wait for the sign-in and
+    /// usage checks (seconds; `force` skips the usage cache); otherwise answer at once from what is known.
+    fn accounts(&self, _force: bool, _checked: bool) -> Option<duolo_core::wire::AccountsOverview> {
+        None
+    }
     /// 配好对的手机能不能打开这台电脑本机的网页（设置 → 手机）。
     fn localhost_enabled(&self) -> bool {
         false
@@ -141,11 +146,11 @@ pub fn check(saved: &Saved, busy: &HashSet<String>, id: &str, at: u64, command: 
     }
     if saved.is_running(id) {
         // 建任务能照编号找回来；别的（发消息、回答……）不知道有没有到 Agent 那里，不能再做一遍。
-        return if matches!(command, Command::CreateTask { .. }) {
-            Verdict::Recover
-        } else {
-            Verdict::Refuse(refused(UserError::CommandUnconfirmed.code()))
-        };
+        let creates = matches!(
+            command,
+            Command::CreateTask { .. } | Command::Handoff { mode: duolo_core::HandoffMode::Fork, .. }
+        );
+        return if creates { Verdict::Recover } else { Verdict::Refuse(refused(UserError::CommandUnconfirmed.code())) };
     }
     if command.is_expired(at, now) {
         return Verdict::Refuse(refused(UserError::CommandExpired.code()));
@@ -245,6 +250,24 @@ mod tests {
         let blind = Command::Answer { task: TaskId(1), option: 0, prompt: None };
         let Verdict::Refuse(result) = check(&saved, &none, "c3", 0, &blind, 1) else { panic!() };
         assert_eq!(result.error.as_deref(), Some("promptChanged"));
+    }
+
+    /// A fork Duolo quit in the middle of is found again by its command id, like a new task; a relay isn't (whether
+    /// the writer was stopped is unknown).
+    #[test]
+    fn a_fork_cut_short_is_recovered_like_a_new_task() {
+        let mut saved = Saved::default();
+        start(&mut saved, "c1", 1_000, 1_000);
+        let handoff =
+            |mode| Command::Handoff { task: TaskId(1), to: "codex".into(), mode, request: String::new(), seen: None };
+        let none = HashSet::new();
+        assert_eq!(check(&saved, &none, "c1", 1_000, &handoff(duolo_core::HandoffMode::Fork), 1_500), Verdict::Recover);
+        let Verdict::Refuse(result) =
+            check(&saved, &none, "c1", 1_000, &handoff(duolo_core::HandoffMode::Relay), 1_500)
+        else {
+            panic!()
+        };
+        assert_eq!(result.error.as_deref(), Some("commandUnconfirmed"));
     }
 
     /// 手机重发得比执行快：正在执行的不再执行一次。

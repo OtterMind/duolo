@@ -85,6 +85,11 @@ class WireContractTest {
                     assertEquals("Rounding of amounts", review.focus)
                     assertEquals(listOf(1), review.earlier)
                     assertEquals(listOf(false, false, false), review.findings.map { it.toSend })
+                    // Handing over: whether it runs in the folder itself, who can pick up their own conversation, its account.
+                    assertTrue(o.tasks[0].inPlace && !o.tasks[1].inPlace && o.tasks[0].resumable.isEmpty())
+                    assertEquals(listOf("codex"), o.tasks[1].resumable)
+                    assertEquals("9f86d081884c7d65", o.tasks[1].account)
+                    assertTrue(o.tasks[0].account == null && Feature.ACCOUNTS in o.features && Feature.HANDOFF in o.features)
                     null
                 }
                 is DesktopMessage.OverviewChanged -> {
@@ -137,10 +142,29 @@ class WireContractTest {
                     assertTrue(m.task == 4L && m.round == 1)
                     if (m.review == null) assertTrue(m.output.isEmpty()) else assertTrue(m.review!!.findings.size == 1 && m.output.startsWith("[ISSUES 2]"))
                 }
+                is DesktopMessage.Accounts -> "accounts".also {
+                    val a = m.accounts
+                    if (a.agents.isEmpty()) {
+                        assertTrue(!a.autoSwitch && a.at == 1_795_370_000_000)
+                        return@also
+                    }
+                    assertTrue(a.autoSwitch && a.agents.all { it.usage })
+                    assertEquals(listOf("claude", "codex"), a.agents.map { it.agent.kind })
+                    val claude = a.agents[0].accounts
+                    assertEquals(listOf("", "9f86d081884c7d65", "60303ae22b998861"), claude.map { it.id })
+                    assertEquals(listOf(false, true, false), claude.map { it.chosen })
+                    assertTrue(claude[0].exhaustedAt == 1_795_369_000_000 && claude[0].windows[0].level == "critical" && claude[0].windows[1].model == "Opus")
+                    assertEquals(ExtraUsageOverview("spend", currency = "USD", spent = 12.5, limit = 50.25), claude[0].extra)
+                    assertTrue(claude[1].inUse == 2 && claude[1].windows[0].percent == 82.5 && claude[1].windows[0].runsOutAt == 1_795_370_900_000)
+                    assertTrue(claude[2].signedIn == false && claude[2].problem == "signedOut" && claude[2].email.isEmpty() && claude[2].checkedAt == null)
+                    val codex = a.agents[1].accounts[0]
+                    assertEquals(ExtraUsageOverview("credits", balance = 3.75), codex.extra)
+                    assertTrue(codex.resetCredits == 2 && codex.windows.isEmpty() && codex.plan == "Plus")
+                }
                 DesktopMessage.Unknown -> "unknown"
             }
         }
-        assertEquals(listOf("overview", "events", "review", "result", "result", "notify", "notify", "notify", "notify", "reviewRound", "reviewRound"), kinds)
+        assertEquals(listOf("overview", "events", "review", "result", "result", "notify", "notify", "notify", "notify", "reviewRound", "reviewRound", "accounts", "accounts"), kinds)
     }
 
     @Test

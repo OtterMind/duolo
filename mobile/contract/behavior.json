@@ -388,5 +388,45 @@
       { "name": "the question is the last paragraph", "text": "Both tasks are done.\n\nShould I merge #17 and #18 together?\n> Together | One by one", "options": ["Together", "One by one"], "question": "Should I merge #17 and #18 together?", "shown": "Both tasks are done.\n\nShould I merge #17 and #18 together?" },
       { "name": "only options", "text": "> Yes | No", "options": ["Yes", "No"], "question": "", "shown": "" }
     ]
+  },
+  "handoff": {
+    "comment": "手机上的转交面板（和桌面的 HandoffDialog 一样）：默认交给谁（上次的审阅者，不能是正在写的那个）；选了谁、做什么之后能不能交（blocked 是说明的文案键）、底部说明和按钮用哪句；接力时写代码的 Agent 正在干活或在等你，先确认（confirm）。",
+    "agents": [{"kind": "claude", "name": "Claude", "reviews": true}, {"kind": "codex", "name": "Codex", "reviews": true}, {"kind": "aider", "name": "Aider", "reviews": false}],
+    "defaults": [
+      {"name": "the reviewer", "writer": "claude", "reviewer": "codex", "out": "codex"},
+      {"name": "not the one writing", "writer": "claude", "reviewer": "claude", "out": "codex"},
+      {"name": "a reviewer that can't review still takes over", "writer": "codex", "reviewer": "aider", "out": "aider"},
+      {"name": "a reviewer this computer doesn't have", "writer": "claude", "reviewer": "gemini", "out": "codex"}
+    ],
+    "cases": [
+      {"name": "relay while it works", "task": {"writer": "claude", "state": "writing", "inPlace": false, "resumable": []}, "to": "codex", "mode": "relay", "out": {"blocked": null, "foot": "handoff.relayFoot", "action": "handoff.relayAction", "confirm": true}},
+      {"name": "relay while it waits for you", "task": {"writer": "claude", "state": "needs_you", "inPlace": false, "resumable": []}, "to": "codex", "mode": "relay", "out": {"blocked": null, "foot": "handoff.relayFoot", "action": "handoff.relayAction", "confirm": true}},
+      {"name": "relay while it is idle", "task": {"writer": "claude", "state": "written", "inPlace": false, "resumable": []}, "to": "codex", "mode": "relay", "out": {"blocked": null, "foot": "handoff.relayFoot", "action": "handoff.relayAction", "confirm": false}},
+      {"name": "relay back to an agent that worked on it", "task": {"writer": "claude", "state": "written", "inPlace": false, "resumable": ["codex"]}, "to": "codex", "mode": "relay", "out": {"blocked": null, "foot": "handoff.relayBackFoot", "action": "handoff.relayAction", "confirm": false}},
+      {"name": "relay to the one writing", "task": {"writer": "claude", "state": "written", "inPlace": false, "resumable": []}, "to": "claude", "mode": "relay", "out": {"blocked": "handoff.alreadyWriting", "foot": null, "action": "handoff.relayAction", "confirm": false}},
+      {"name": "relay in the project folder itself", "task": {"writer": "claude", "state": "written", "inPlace": true, "resumable": []}, "to": "codex", "mode": "relay", "out": {"blocked": null, "foot": "handoff.relayFoot", "action": "handoff.relayAction", "confirm": false}},
+      {"name": "fork", "task": {"writer": "claude", "state": "writing", "inPlace": false, "resumable": []}, "to": "codex", "mode": "fork", "out": {"blocked": null, "foot": "handoff.forkFoot", "action": "handoff.forkAction", "confirm": false}},
+      {"name": "fork to the one writing", "task": {"writer": "claude", "state": "written", "inPlace": false, "resumable": []}, "to": "claude", "mode": "fork", "out": {"blocked": null, "foot": "handoff.forkFoot", "action": "handoff.forkAction", "confirm": false}},
+      {"name": "fork in the project folder itself", "task": {"writer": "claude", "state": "written", "inPlace": true, "resumable": []}, "to": "codex", "mode": "fork", "out": {"blocked": "error.needsGit", "foot": null, "action": "handoff.forkAction", "confirm": false}},
+      {"name": "review", "task": {"writer": "claude", "state": "writing", "inPlace": false, "resumable": []}, "to": "codex", "mode": "review", "out": {"blocked": null, "foot": "handoff.reviewFoot", "action": "handoff.startReview", "confirm": false}},
+      {"name": "review by one that can't", "task": {"writer": "claude", "state": "written", "inPlace": false, "resumable": []}, "to": "aider", "mode": "review", "out": {"blocked": "handoff.cantReview", "foot": null, "action": "handoff.startReview", "confirm": false}},
+      {"name": "review in the project folder itself", "task": {"writer": "claude", "state": "written", "inPlace": true, "resumable": []}, "to": "codex", "mode": "review", "out": {"blocked": "error.needsGit", "foot": null, "action": "handoff.startReview", "confirm": false}}
+    ]
+  },
+  "usage": {
+    "comment": "额度的窗口名和时长，和桌面 app/src/lib/usage.ts 的 windowName、duration 一样（按英文的语言包）。颜色（level）和节奏（runsOutAt）电脑算好了。",
+    "windows": [
+      {"minutes": 300, "out": "5 hours"},
+      {"minutes": 1440, "out": "1 day"},
+      {"minutes": 10080, "out": "Weekly"},
+      {"minutes": 10080, "model": "Opus", "out": "Opus · Weekly"}
+    ],
+    "durations": [
+      {"seconds": -5, "out": "1 min"},
+      {"seconds": 20, "out": "1 min"},
+      {"seconds": 540, "out": "9 min"},
+      {"seconds": 8040, "out": "2h 14m"},
+      {"seconds": 273600, "out": "3d 4h"}
+    ]
   }
 }

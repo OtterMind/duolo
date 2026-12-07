@@ -14,6 +14,7 @@ struct MenuView: View {
     var tasks: (String?) -> Void = { _ in }
     @State private var showSettings = false
     @State private var showPair = false
+    @State private var showAccounts = false
 
     var body: some View {
         ZStack(alignment: .leading) {
@@ -24,6 +25,7 @@ struct MenuView: View {
         }
         .animation(.easeOut(duration: 0.2), value: isPresented)
         .sheet(isPresented: $showSettings) { SettingsView().environment(model) }
+        .sheet(isPresented: $showAccounts) { AccountsView().environment(model) }
         .fullScreenCover(isPresented: $showPair) { PairView { showPair = false }.environment(model).overlay(alignment: .top) { ProblemBanner() } }
         .onChange(of: model.computers.count) { showPair = false }
         #if DEBUG
@@ -75,6 +77,14 @@ struct MenuView: View {
                     automations()
                 }
             }
+            // The computer's AI accounts; greyed out with why on a computer that can't tell.
+            let accounts = model.availability(Feature.accounts)
+            item("person", t("account.title"), selected: false) {
+                if let why = accounts.explanation(t) { note(why, Palette.dim) }
+            } action: {
+                if accounts.isAvailable { showAccounts = true }
+            }
+            .opacity(accounts.isAvailable ? 1 : 0.55)
             item("gear", t("settings.title"), selected: false) {} action: { showSettings = true }
         }
         .padding(.horizontal, 12).padding(.vertical, 8)

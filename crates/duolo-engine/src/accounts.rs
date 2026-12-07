@@ -33,6 +33,8 @@ pub(crate) struct Accounts {
     exhausted: HashMap<(AgentKind, String), Instant>,
     /// Distinct agent-reported limits awaiting delivery to local quota observers.
     reported_limits: Vec<(String, String)>,
+    /// Goes up whenever the chosen accounts or the switches change, here or from a phone ([`Engine::accounts_rev`]).
+    rev: u64,
 }
 
 impl Accounts {
@@ -78,6 +80,50 @@ impl Engine {
         Ok(())
     }
 
+    /// [`Engine::choose_account`] by the id phones know it by ([`account_token`]).
+    pub fn choose_account_by_token(&mut self, kind: &AgentKind, token: &str) -> Result<()> {
+        let id = self
+            .accounts_of(kind)?
+            .iter()
+            .map(Account::id)
+            .find(|id| account_token(id) == token)
+            .ok_or(UserError::AccountNotFound)?;
+        self.choose_account(kind, &id)
+    }
+
+    /// For each account of `kind` in use or run out: how many running agents use it, and when it ran out (Unix
+    /// milliseconds), by [`Account::id`].
+    pub fn account_states(&mut self, kind: &AgentKind) -> HashMap<String, (u32, Option<u64>)> {
+        let mut states: HashMap<String, (u32, Option<u64>)> = HashMap::new();
+        let used: Vec<(AgentKey, String)> = self.accounts.used.iter().map(|(key, a)| (*key, a.id())).collect();
+        for (key, id) in used {
+            if self.plugin_of(key).is_ok_and(|p| p.kind() == *kind) && self.is_running(key) {
+                states.entry(id).or_default().0 += 1;
+            }
+        }
+        let now = crate::events::now_millis();
+        for ((of, id), at) in &self.accounts.exhausted {
+            if of == kind {
+                let ago = u64::try_from(at.elapsed().as_millis()).unwrap_or(u64::MAX);
+                states.entry(id.clone()).or_default().1 = Some(now.saturating_sub(ago));
+            }
+        }
+        states
+    }
+
+    /// The account a running agent started with ([`Account::id`]); None when it isn't running.
+    pub fn started_account(&mut self, key: AgentKey) -> Option<String> {
+        if !self.is_running(key) {
+            return None;
+        }
+        self.accounts.used.get(&key).map(Account::id)
+    }
+
+    /// See [`Accounts::rev`].
+    pub fn accounts_rev(&self) -> u64 {
+        self.accounts.rev
+    }
+
     pub fn auto_switch_account(&self) -> Option<bool> {
         Some(self.accounts.auto_switch)
     }
@@ -97,7 +143,8 @@ impl Engine {
         self.save_account_settings();
     }
 
-    fn save_account_settings(&self) {
+    fn save_account_settings(&mut self) {
+        self.accounts.rev += 1;
         let file = self.paths.settings_file();
         if let Ok(mut settings) = Settings::load(&file) {
             settings.accounts.clone_from(&self.accounts.chosen);
@@ -238,6 +285,16 @@ fn next_account(
         .map(|i| &accounts[(start + i) % accounts.len()])
         .find(|a| exhausted_for(a).is_none_or(|elapsed| elapsed >= Duration::from_secs(3600)))
         .cloned()
+}
+
+/// What phones call an account: a hash of its folder, so the folder (and the user name in its path) stays on this
+/// computer. Empty for the default account.
+pub fn account_token(id: &str) -> String {
+    use sha2::{Digest, Sha256};
+    if id.is_empty() {
+        return String::new();
+    }
+    Sha256::digest(id.as_bytes()).iter().take(8).map(|b| format!("{b:02x}")).collect()
 }
 
 /// 一个账号登录了没有、登录的是谁。

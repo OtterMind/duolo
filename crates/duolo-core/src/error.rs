@@ -79,6 +79,9 @@ pub enum UserError {
     /// A phone's command named a review run or round that is no longer the latest.
     #[error("the review has moved on to another round")]
     ReviewChanged,
+    /// A phone's handoff was confirmed for a writer or status that changed since (`HandoffSeen`).
+    #[error("the task changed since it was looked at")]
+    TaskChanged,
     #[error("task not found")]
     TaskNotFound,
     #[error("the task is being closed")]
@@ -301,6 +304,7 @@ impl UserError {
             Self::ComputerTooOld => "computerTooOld",
             Self::CommandUnconfirmed => "commandUnconfirmed",
             Self::ReviewChanged => "reviewChanged",
+            Self::TaskChanged => "taskChanged",
             Self::TaskNotFound => "taskNotFound",
             Self::TaskClosing => "taskClosing",
             Self::ProjectNotFound => "projectNotFound",
@@ -674,6 +678,7 @@ mod tests {
             UserError::HostNotConnected { host: "h".into() },
             UserError::HostTooOld { host: "h".into() },
             UserError::ReviewChanged,
+            UserError::TaskChanged,
             UserError::HostDisconnected { host: "h".into() },
             UserError::HostNotResponding { host: "h".into() },
             UserError::HostOtherBuild { host: "h".into(), theirs: "1".into(), ours: "2".into() },

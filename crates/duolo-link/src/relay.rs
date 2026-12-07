@@ -299,6 +299,17 @@ fn on_phone_message(link: &Link, phone: &str, message: PhoneMessage) {
                 link.send_to(&phone, DesktopMessage::ReviewRound { task, round, review, output });
             });
         }
+        PhoneMessage::Accounts { force } => {
+            // Reading sign-ins and usage takes seconds: answer from what is known now, then again once checked.
+            let (link, phone, host) = (link.clone(), phone.to_string(), Arc::clone(&link.inner.host));
+            thread::spawn(move || {
+                for checked in [false, true] {
+                    if let Some(accounts) = host.accounts(force, checked) {
+                        link.send_to(&phone, DesktopMessage::Accounts(Box::new(accounts)));
+                    }
+                }
+            });
+        }
         PhoneMessage::Command { id, at, command } => match link.begin(&id, at, &command) {
             Verdict::Done(result) | Verdict::Refuse(result) => {
                 link.send_to(phone, DesktopMessage::Result { id, result });

@@ -1,0 +1,162 @@
+//! The agents' accounts and their usage, one reading for the desktop's settings and for phones
+//! (docs/design/mobile-notify-accounts-review.md, section 2). Sign-ins are read from each agent and usage asked of the
+//! provider: seconds, so never under the engine lock.
+
+use std::collections::HashMap;
+use std::sync::Mutex;
+
+use anyhow::Result;
+use duolo_core::wire::{AccountOverview, AccountsOverview, AgentAccounts, ExtraUsageOverview, UsageWindowOverview};
+use duolo_core::AgentKind;
+use duolo_engine::{Account, AccountStatus};
+
+use crate::view::{self, ExtraUsageView, UsageView};
+use crate::HostState;
+
+/// The sign-in of each of `accounts`, asked of all at once (each reads the keychain or runs the agent).
+pub fn statuses(agents: &duolo_engine::Registry, kind: &AgentKind, accounts: &[Account]) -> Vec<AccountStatus> {
+    std::thread::scope(|scope| {
+        let running: Vec<_> = accounts
+            .iter()
+            .map(|account| scope.spawn(|| duolo_engine::account_status(agents, kind, account)))
+            .collect();
+        running.into_iter().map(|h| h.join().unwrap_or_default()).collect()
+    })
+}
+
+/// An agent's accounts and whether each is signed in (settings → AI accounts).
+pub fn agent_accounts(host: &HostState, kind: &AgentKind) -> Result<Vec<view::AccountView>> {
+    let (agents, accounts, chosen) = {
+        let engine = host.engine();
+        (engine.agents().clone(), engine.accounts_of(kind)?, engine.chosen_account(kind).id())
+    };
+    let statuses = statuses(&agents, kind, &accounts);
+    Ok(accounts.iter().zip(statuses).map(|(a, s)| view::AccountView::new(a, s, &chosen)).collect())
+}
+
+/// What phones last heard of each account's sign-in, by agent and account: a quick answer says the same until it is
+/// checked again.
+pub type KnownStatuses = Mutex<HashMap<(String, String), AccountStatus>>;
+
+/// The accounts of every agent that can have more than one, for a phone. `checked`: wait for the sign-ins and usage
+/// (`force` asks the provider again even when it was asked a moment ago); otherwise what is known now, at once.
+pub fn phone_accounts(host: &HostState, force: bool, checked: bool, known: &KnownStatuses) -> AccountsOverview {
+    struct Agent {
+        option: duolo_core::wire::AgentOption,
+        accounts: Vec<Account>,
+        chosen: String,
+        states: HashMap<String, (u32, Option<u64>)>,
+        targets: Vec<duolo_engine::usage::UsageTarget>,
+    }
+    let (registry, auto_switch, agents) = {
+        let mut engine = host.engine();
+        let kinds: Vec<AgentKind> = engine
+            .available_agents()
+            .iter()
+            .filter(|p| p.is_installed() && p.account_env().is_some())
+            .map(|p| AgentKind(p.id().to_string()))
+            .collect();
+        let agents: Vec<Agent> = kinds
+            .into_iter()
+            .map(|kind| Agent {
+                option: crate::phone::agent_option(&engine, &kind),
+                accounts: engine.accounts_of(&kind).unwrap_or_default(),
+                chosen: engine.chosen_account(&kind).id(),
+                states: engine.account_states(&kind),
+                targets: engine.usage_targets(&kind),
+            })
+            .collect();
+        (engine.agents().clone(), engine.auto_switch_account().unwrap_or(true), agents)
+    };
+    let agents = agents
+        .into_iter()
+        .map(|agent| {
+            let kind = AgentKind(agent.option.kind.clone());
+            let statuses = if checked {
+                let statuses = statuses(&registry, &kind, &agent.accounts);
+                let mut known = known.lock().unwrap_or_else(|p| p.into_inner());
+                for (account, status) in agent.accounts.iter().zip(&statuses) {
+                    known.insert((kind.0.clone(), account.id()), status.clone());
+                }
+                statuses
+            } else {
+                let known = known.lock().unwrap_or_else(|p| p.into_inner());
+                agent
+                    .accounts
+                    .iter()
+                    .map(|a| known.get(&(kind.0.clone(), a.id())).cloned().unwrap_or_default())
+                    .collect()
+            };
+            // Usage targets follow the accounts' order; none when the agent's usage can't be read.
+            let usage: Vec<UsageView> = if checked {
+                host.usage.all(&agent.targets, force)
+            } else {
+                agent.targets.iter().map(|t| host.usage.get_background(t)).collect()
+            }
+            .into_iter()
+            .map(UsageView::new)
+            .collect();
+            let accounts = agent
+                .accounts
+                .iter()
+                .zip(statuses)
+                .map(|(account, status)| {
+                    let id = account.id();
+                    let usage = usage.iter().find(|u| u.account == id);
+                    let (in_use, exhausted_at) = agent.states.get(&id).copied().unwrap_or_default();
+                    let view = view::AccountView::new(account, status, &agent.chosen);
+                    phone_account(view, usage, in_use, exhausted_at)
+                })
+                .collect();
+            AgentAccounts { agent: agent.option, usage: !agent.targets.is_empty(), accounts }
+        })
+        .collect();
+    let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+    AccountsOverview { at, auto_switch, agents }
+}
+
+/// One account as phones see it: its folder only as a hash, times in milliseconds.
+fn phone_account(
+    view: view::AccountView,
+    usage: Option<&UsageView>,
+    in_use: u32,
+    exhausted_at: Option<u64>,
+) -> AccountOverview {
+    let email = if view.email.is_empty() { usage.map(|u| u.email.clone()).unwrap_or_default() } else { view.email };
+    AccountOverview {
+        id: duolo_engine::account_token(&view.id),
+        source: view.source,
+        email,
+        signed_in: view.signed_in,
+        chosen: view.chosen,
+        in_use,
+        exhausted_at,
+        plan: usage.and_then(|u| u.plan.clone()),
+        windows: usage
+            .map(|u| {
+                u.windows
+                    .iter()
+                    .map(|w| UsageWindowOverview {
+                        minutes: w.minutes,
+                        model: w.model.clone(),
+                        percent: w.percent,
+                        resets_at: w.resets_at.map(|s| s * 1000),
+                        level: w.level.to_string(),
+                        runs_out_at: w.runs_out_at.map(|s| s * 1000),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
+        extra: usage.and_then(|u| u.extra.as_ref()).map(|extra| match extra {
+            ExtraUsageView::Spend { currency, spent, limit } => {
+                ExtraUsageOverview::Spend { currency: currency.clone(), spent: *spent, limit: *limit }
+            }
+            ExtraUsageView::Credits { balance, unlimited } => {
+                ExtraUsageOverview::Credits { balance: *balance, unlimited: *unlimited }
+            }
+        }),
+        reset_credits: usage.and_then(|u| u.reset_credits),
+        checked_at: usage.and_then(|u| u.checked_at).map(|s| s * 1000),
+        problem: usage.and_then(|u| u.problem).map(str::to_string),
+    }
+}

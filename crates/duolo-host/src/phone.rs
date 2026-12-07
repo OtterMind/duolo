@@ -139,15 +139,12 @@ impl PhoneView {
     /// 总览：快照里已经有的直接用，其余的（最后一句话、在等的提示、改动统计）从引擎的事件摘要拿。
     /// The overview without the desktop's theme (the desktop adds it).
     pub fn overview(&self, engine: &mut Engine, snapshot: &Snapshot) -> Overview {
-        let option = |engine: &Engine, kind: &AgentKind| AgentOption {
-            kind: kind.0.clone(),
-            name: engine.agents().name(kind),
-            color: engine.agents().get(kind).ok().and_then(|p| p.icon_color()).map(str::to_string),
-            reviews: Some(engine.reviews_in_background(kind)),
-        };
+        let option = agent_option;
         let automations = snapshot.automations_project.clone();
         let mut projects = Vec::new();
         let mut tasks = Vec::new();
+        // Each agent's chosen account, read from its folders once per overview.
+        let mut chosen: HashMap<AgentKind, Option<String>> = HashMap::new();
         for project in &snapshot.projects {
             // 定时任务专用的项目不给手机看（里面的任务照样显示在各自的列表里）。
             if automations.as_deref() == Some(project.id.as_str()) && project.tasks.is_empty() {
@@ -174,6 +171,16 @@ impl PhoneView {
                 let status = writer.map_or("not_started", |a| engine.agent_status(model.key(a.id)).code());
                 let since = writer.and_then(|a| engine.status_since(model.key(a.id))).unwrap_or(0);
                 let reviewer = AgentKind(task.reviewer.kind.clone());
+                let account = match writer.and_then(|a| engine.started_account(model.key(a.id))) {
+                    Some(id) => Some(id),
+                    None => chosen
+                        .entry(writer_kind.clone())
+                        .or_insert_with(|| {
+                            let accounts = engine.agents().get(&writer_kind).is_ok_and(|p| p.account_env().is_some());
+                            accounts.then(|| engine.chosen_account(&writer_kind).id())
+                        })
+                        .clone(),
+                };
                 tasks.push(TaskOverview {
                     id,
                     host: None,
@@ -213,6 +220,9 @@ impl PhoneView {
                     // 认不出要选什么时，手机照着画面按键回答。
                     screen: (task.state == TaskState::NeedsYou).then(|| engine.waiting_screen(id)).flatten(),
                     automation: model.automation.and_then(|a| engine.state().automation(a)).map(|a| a.name.clone()),
+                    in_place: task.in_place,
+                    resumable: task.resumable.clone(),
+                    account: account.map(|id| duolo_engine::account_token(&id)),
                 });
             }
         }
@@ -477,6 +487,8 @@ pub struct AppHost {
     paired: Box<dyn Fn() + Send + Sync>,
     /// 设置 → 手机 → 打开电脑上的网页。网页的每个请求都要看，放在内存里，不每次读设置文件、拿引擎的锁。
     localhost: AtomicBool,
+    /// The accounts' sign-ins as last checked for phones.
+    known: crate::accounts::KnownStatuses,
 }
 
 impl std::fmt::Debug for AppHost {
@@ -492,7 +504,7 @@ impl AppHost {
         paired: impl Fn() + Send + Sync + 'static,
     ) -> Self {
         let localhost = AtomicBool::new(localhost_enabled(settings));
-        Self { state, paired: Box::new(paired), localhost }
+        Self { state, paired: Box::new(paired), localhost, known: Default::default() }
     }
 
     /// 设置里改了"在手机上打开本机网页"。
@@ -505,6 +517,16 @@ impl AppHost {
         let mut overview = self.state.phone.overview(engine, snapshot);
         overview.theme = crate::phone_theme::current();
         overview
+    }
+}
+
+/// An agent as phones show it.
+pub fn agent_option(engine: &Engine, kind: &AgentKind) -> AgentOption {
+    AgentOption {
+        kind: kind.0.clone(),
+        name: engine.agents().name(kind),
+        color: engine.agents().get(kind).ok().and_then(|p| p.icon_color()).map(str::to_string),
+        reviews: Some(engine.reviews_in_background(kind)),
     }
 }
 
@@ -742,6 +764,10 @@ impl duolo_link::Host for AppHost {
 
     fn localhost_enabled(&self) -> bool {
         self.localhost.load(Ordering::Relaxed)
+    }
+
+    fn accounts(&self, force: bool, checked: bool) -> Option<duolo_core::wire::AccountsOverview> {
+        Some(crate::accounts::phone_accounts(&self.state, force, checked, &self.known))
     }
 
     fn review_round(&self, task: TaskId, round: u32) -> Option<(ReviewOverview, String)> {

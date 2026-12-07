@@ -811,7 +811,11 @@ pub fn command_capability(command: &Command) -> Option<Capability> {
         | Command::OpenBot
         | Command::NewBotConversation
         | Command::SetAutomationEnabled { .. }
-        | Command::RunAutomation { .. } => None,
+        | Command::RunAutomation { .. }
+        // Phones' own: stopping the writer, forking, and the user's subscriptions are for the user to decide.
+        | Command::Handoff { .. }
+        | Command::ChooseAccount { .. }
+        | Command::SetAutoSwitchAccount { .. } => None,
     }
 }
 

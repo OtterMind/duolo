@@ -84,3 +84,47 @@ import Testing
         }
     }
 }
+
+/// The handoff sheet and how usage reads (contract `handoff`, `usage`).
+@Suite struct HandoffTests {
+    let behavior = try! Repo.json("mobile/contract/behavior.json")
+
+    private func task(_ fields: [String: JSONValue]) throws -> TaskOverview {
+        var task: [String: JSONValue] = [
+            "id": .int(3), "project": .string("p"), "title": .string("t"), "status": .string("idle"), "updatedAt": .int(1),
+            "writer": .object(["kind": fields["writer"] ?? .string("claude"), "name": .string("W")]),
+            "reviewer": .object(["kind": fields["reviewer"] ?? .string("codex"), "name": .string("R")]),
+        ]
+        for key in ["state", "inPlace", "resumable"] { task[key] = fields[key] }
+        return try JSONValue.object(task.compactMapValues { $0 }).decoded(TaskOverview.self)
+    }
+
+    private func fields(_ value: JSONValue) -> [String: JSONValue] { if case .object(let o) = value { o } else { [:] } }
+
+    @Test func likeTheContract() throws {
+        let agents = try behavior["handoff"]["agents"].decoded([AgentOption].self)
+        for c in behavior["handoff"]["defaults"].array {
+            #expect(Handoff.defaultAgent(try task(fields(c)), agents: agents) == c["out"].string, "\(c["name"].string)")
+        }
+        for c in behavior["handoff"]["cases"].array {
+            let to = agents.first { $0.kind == c["to"].string }!
+            let check = Handoff.check(try task(fields(c["task"])), to: to, mode: HandoffMode(rawValue: c["mode"].string)!)
+            let out = c["out"]
+            let expected = Handoff.Check(
+                blocked: out["blocked"] == .null ? nil : out["blocked"].string, foot: out["foot"] == .null ? nil : out["foot"].string,
+                action: out["action"].string, confirm: out["confirm"].bool)
+            #expect(check == expected, "\(c["name"].string)")
+        }
+    }
+
+    @Test func usageReadsLikeTheDesktop() throws {
+        let t = Localizer(code: "en", directory: Repo.root.appending(path: "locales"))
+        for c in behavior["usage"]["windows"].array {
+            let model = c["model"] == .null ? nil : c["model"].string
+            #expect(Usage.windowName(t, minutes: Int(c["minutes"].int!), model: model) == c["out"].string)
+        }
+        for c in behavior["usage"]["durations"].array {
+            #expect(Usage.duration(t, seconds: c["seconds"].int!) == c["out"].string, "\(c["seconds"])")
+        }
+    }
+}

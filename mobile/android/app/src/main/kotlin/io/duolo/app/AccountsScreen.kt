@@ -1,0 +1,291 @@
+package io.duolo.app
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import io.duolo.app.core.AccountOverview
+import io.duolo.app.core.AgentAccounts
+import io.duolo.app.core.ExtraUsageOverview
+import io.duolo.app.core.TaskOverview
+import io.duolo.app.core.Usage
+import io.duolo.app.core.UsageWindowOverview
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.text.NumberFormat
+import java.util.Currency
+
+/**
+ * The AI accounts on the computer (docs/design/mobile-notify-accounts-review.md, section 2): each agent's accounts with their
+ * usage, which one new agents use, and whether to switch when one runs out. Adding and removing stay on the computer (signing
+ * in needs its browser). Same as iOS (AccountsView.swift).
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AccountsScreen(close: () -> Unit) {
+    val model = LocalModel.current
+    val t = model.t
+    val scope = rememberCoroutineScope()
+    var refreshing by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { model.loadAccounts() }
+    DisposableEffect(Unit) { onDispose { model.accountSwitch = null } }
+    // A pull asks the providers again; the checked answer replaces what's shown.
+    LaunchedEffect(model.accounts?.at) { refreshing = false }
+    Box(Modifier.fillMaxSize().background(palette.bg).statusBarsPadding().navigationBarsPadding()) {
+        Column(Modifier.fillMaxSize()) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(R.drawable.ic_chevron_left, t("mobile.back"), onClick = close)
+                Label(t("account.title"), Modifier.weight(1f).semantics { heading() }, weight = FontWeight.SemiBold, align = TextAlign.Center)
+                Spacer(Modifier.size(48.dp))
+            }
+            PullToRefreshBox(
+                refreshing,
+                onRefresh = {
+                    refreshing = true
+                    model.loadAccounts(force = true)
+                    scope.launch {
+                        // Nothing comes back from a computer that went away.
+                        delay(15_000)
+                        refreshing = false
+                    }
+                },
+                Modifier.weight(1f).fillMaxWidth(),
+            ) {
+                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), Arrangement.spacedBy(12.dp)) {
+                    val accounts = model.accounts
+                    when {
+                        accounts != null -> {
+                            Row(
+                                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(palette.raised)
+                                    .toggleable(accounts.autoSwitch, role = Role.Switch, onValueChange = model::setAutoSwitch).padding(14.dp),
+                                Arrangement.spacedBy(12.dp),
+                                Alignment.CenterVertically,
+                            ) {
+                                Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
+                                    Label(t("account.autoSwitch"))
+                                    Label(t("account.addedBody"), size = 13.sp, color = palette.muted)
+                                }
+                                Switch(accounts.autoSwitch, null, colors = SwitchDefaults.colors(checkedTrackColor = palette.green, checkedThumbColor = Color.White))
+                            }
+                            if (accounts.agents.isEmpty()) Label(t("mobile.accounts.none"), size = 15.sp, color = palette.muted)
+                            accounts.agents.forEach { agent ->
+                                Row(Modifier.padding(top = 8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+                                    AgentMark(agent.agent, 18.dp)
+                                    Label(agent.agent.name, Modifier.semantics { heading() }, size = 15.sp, weight = FontWeight.SemiBold)
+                                }
+                                agent.accounts.forEachIndexed { index, account -> AccountCard(agent, account, index) }
+                            }
+                            Label(t("mobile.accounts.addOnComputer"), Modifier.padding(top = 4.dp), size = 13.sp, color = palette.muted)
+                        }
+                        model.computerOnline -> Box(Modifier.fillMaxWidth().padding(top = 40.dp), Alignment.Center) {
+                            CircularProgressIndicator(color = palette.green)
+                        }
+                        else -> Label(t("error.computerOffline"), size = 15.sp, color = palette.muted)
+                    }
+                }
+            }
+        }
+        Switched(Modifier.align(Alignment.BottomCenter))
+    }
+}
+
+@Composable
+private fun AccountCard(agent: AgentAccounts, account: AccountOverview, index: Int) {
+    val model = LocalModel.current
+    val t = model.t
+    val source = when (account.source) {
+        "default" -> t("account.default")
+        "duolo" -> t("account.sourceDuolo")
+        else -> t("account.sourceApp", "app" to account.source)
+    }
+    val details = listOfNotNull(source, account.plan, if (account.inUse > 0) t("mobile.accounts.inUse", "n" to account.inUse) else null)
+        .joinToString(" · ")
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(palette.raised)
+            .border(1.5.dp, if (account.chosen) palette.green else palette.raised, RoundedCornerShape(14.dp)).padding(14.dp),
+        Arrangement.spacedBy(10.dp),
+    ) {
+        Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Label(model.accountName(account, index), Modifier.weight(1f, fill = false), weight = FontWeight.SemiBold, maxLines = 1)
+                    if (account.chosen) {
+                        Icon(R.drawable.ic_check, Modifier.semantics { contentDescription = t("usage.chosen") }, 14.dp, palette.greenText)
+                    }
+                }
+                Label(details, size = 13.sp, color = palette.muted, maxLines = 2)
+            }
+            if (!account.chosen) {
+                Box(
+                    Modifier.defaultMinSize(minHeight = 44.dp).clip(RoundedCornerShape(10.dp))
+                        .clickable(role = Role.Button) { model.chooseAccount(agent.agent.kind, account) }.padding(horizontal = 8.dp),
+                    Alignment.Center,
+                ) { Label(t("usage.switch"), size = 15.sp, weight = FontWeight.SemiBold, color = palette.greenText) }
+            }
+        }
+        val problem = when {
+            account.signedIn == false || account.problem == "signedOut" -> t("usage.signedOut")
+            account.problem == "failed" -> t("usage.failed")
+            else -> null
+        }
+        problem?.let { Label(it, size = 13.sp, color = palette.wait) }
+        account.exhaustedAt?.let { exhausted ->
+            val left = (exhausted + 3_600_000 - System.currentTimeMillis()) / 1000
+            if (left > 0) Label(t("account.restoresIn", "duration" to Usage.duration(t, left)), size = 13.sp, color = palette.muted)
+        }
+        account.windows.forEach { UsageBar(it) }
+        extra(t, account.extra)?.let { Label(it, size = 13.sp, color = palette.muted) }
+        account.resetCredits?.takeIf { it > 0 }?.let { Label(t("usage.resetCredits", "n" to it), size = 13.sp, color = palette.muted) }
+        if (agent.usage) {
+            Label(account.checkedAt?.let { t("usage.updated", "time" to Times.ago(t, it)) } ?: t("usage.checking"), size = 12.sp, color = palette.dim)
+        }
+    }
+}
+
+@Composable
+private fun UsageBar(window: UsageWindowOverview) {
+    val t = LocalModel.current.t
+    val runsOut = window.runsOutAt
+    val resets = window.resetsAt
+    val caption = when {
+        runsOut != null && window.percent >= 100 && resets != null -> t("usage.paceUsedUp", "time" to Times.clock(t, resets))
+        runsOut != null -> t("usage.paceFast", "time" to Times.clock(t, runsOut))
+        resets != null -> t("usage.resetsIn", "duration" to Usage.duration(t, (resets - System.currentTimeMillis()) / 1000))
+        window.percent > 0 -> null
+        else -> t("usage.notStarted")
+    }
+    val name = Usage.windowName(t, window.minutes, window.model)
+    val percent = "${Math.round(window.percent)}%"
+    val color = levelColor(window.level)
+    Column(Modifier.clearAndSetSemantics { contentDescription = listOfNotNull(name, percent, caption).joinToString(", ") }, Arrangement.spacedBy(4.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Label(name, Modifier.weight(1f), size = 13.sp, weight = FontWeight.Medium)
+            Label(percent, size = 13.sp, weight = FontWeight.SemiBold, color = color)
+        }
+        Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)).background(palette.line)) {
+            Box(Modifier.fillMaxHeight().fillMaxWidth((window.percent / 100).toFloat().coerceIn(0f, 1f)).clip(RoundedCornerShape(3.dp)).background(color))
+        }
+        caption?.let { Label(it, size = 12.sp, color = palette.muted) }
+    }
+}
+
+/** The bar after a switch: what changed, with undo. */
+@Composable
+private fun Switched(modifier: Modifier) {
+    val model = LocalModel.current
+    val t = model.t
+    val last = model.accountSwitch ?: return
+    LaunchedEffect(last) {
+        delay(8_000)
+        if (model.accountSwitch == last) model.accountSwitch = null
+    }
+    Row(
+        modifier.padding(16.dp).fillMaxWidth().shadow(8.dp, RoundedCornerShape(14.dp)).clip(RoundedCornerShape(14.dp)).background(palette.raised)
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+        Arrangement.spacedBy(12.dp),
+        Alignment.CenterVertically,
+    ) {
+        Label(t("mobile.accounts.switched", "account" to last.name), Modifier.weight(1f), size = 14.sp)
+        Box(
+            Modifier.defaultMinSize(minHeight = 44.dp).clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button) { model.undoAccountSwitch() }
+                .padding(horizontal = 8.dp),
+            Alignment.Center,
+        ) { Label(t("menu.undo"), size = 15.sp, weight = FontWeight.SemiBold, color = palette.greenText) }
+    }
+}
+
+private fun extra(t: io.duolo.app.core.Localizer, extra: ExtraUsageOverview?): String? = when (extra?.kind) {
+    "spend" -> {
+        val money = NumberFormat.getCurrencyInstance(t.locale).apply { runCatching { currency = Currency.getInstance(extra.currency) } }
+        val text = extra.limit?.let { t("usage.spentOf", "spent" to money.format(extra.spent), "limit" to money.format(it)) }
+            ?: t("usage.spentNoLimit", "spent" to money.format(extra.spent))
+        "${t("usage.extraSpend")}: $text"
+    }
+    "credits" -> {
+        val text = if (extra.unlimited) t("usage.creditsUnlimited") else t("usage.creditsBalance", "n" to NumberFormat.getNumberInstance(t.locale).format(extra.balance))
+        "${t("usage.extraCredits")}: $text"
+    }
+    else -> null
+}
+
+@Composable
+private fun levelColor(level: String): Color = when (level) {
+    "critical" -> palette.bad
+    "warning" -> palette.wait
+    else -> palette.green
+}
+
+/**
+ * A small ring for how much of the task's account is used, shown from 80% (the desktop's warning level). Taps open the
+ * accounts.
+ */
+@Composable
+fun UsageRing(task: TaskOverview, open: () -> Unit) {
+    val model = LocalModel.current
+    val t = model.t
+    val (_, window) = model.usage(task) ?: return
+    if (window.percent < 80) return
+    val color = if (window.percent >= 95) palette.bad else palette.wait
+    val track = palette.line
+    val label = t(
+        "mobile.accounts.ring", "agent" to task.writer.name, "percent" to Math.round(window.percent),
+        "window" to Usage.windowName(t, window.minutes, window.model),
+    )
+    Box(
+        Modifier.size(48.dp).clickable(role = Role.Button, onClick = open).semantics { contentDescription = label },
+        Alignment.Center,
+    ) {
+        Canvas(Modifier.size(18.dp)) {
+            val stroke = Stroke(3.dp.toPx(), cap = StrokeCap.Round)
+            drawArc(track, 0f, 360f, false, style = stroke)
+            drawArc(color, -90f, 360f * (window.percent / 100).toFloat().coerceIn(0f, 1f), false, style = stroke)
+        }
+    }
+}

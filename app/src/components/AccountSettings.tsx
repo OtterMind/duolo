@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
 import { LogIn, MoreHorizontal, Plus, TriangleAlert } from "lucide-react";
 
 import { useI18n, useT } from "../i18n";
@@ -23,8 +24,14 @@ export function AccountSettings({ onError }: { onError(err: unknown): void }) {
   const [fresh, setFresh] = useState<boolean | null>(null);
 
   useEffect(() => {
-    api.autoSwitchAccount().then(setAuto, onError);
-    api.freshSessionOnSwitch().then(setFresh, onError);
+    const load = () => {
+      api.autoSwitchAccount().then(setAuto, onError);
+      api.freshSessionOnSwitch().then(setFresh, onError);
+    };
+    load();
+    // A phone may turn auto-switching on or off.
+    const switched = listen("accounts-switched", load);
+    return () => void switched.then((stop) => stop()).catch(console.error);
   }, [onError]);
 
   if (agents.length === 0) return null;

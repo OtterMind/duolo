@@ -143,6 +143,12 @@ private fun MainScreens(debugRoute: String?) {
         model.rows.firstOrNull { it.task.id == id }?.let { row -> model.currentProject?.let { if (it.id != row.task.project) model.choose(null) } }
         nav.navigate("task/$id") { launchSingleTop = true }
     }
+    // A fork from the open task: open the new one on top, so back returns to the first.
+    LaunchedEffect(model.forkedTask) {
+        val id = model.forkedTask ?: return@LaunchedEffect
+        model.forkedTask = null
+        nav.navigate("task/$id")
+    }
     LaunchedEffect(debugRoute, model.rows.isEmpty()) { if (debugRoute != null && model.rows.isNotEmpty()) nav.navigate(debugRoute) { launchSingleTop = true } }
     val newTask = {
         draft = ""
@@ -158,6 +164,7 @@ private fun MainScreens(debugRoute: String?) {
                 addComputer = { nav.navigate("pair") },
                 settings = { nav.navigate("settings") },
                 automations = { nav.navigate("automations") },
+                accounts = { nav.navigate("accounts") },
             )
         }
         composable("list") {
@@ -174,6 +181,7 @@ private fun MainScreens(debugRoute: String?) {
             TaskScreen(
                 entry.arguments!!.getLong("id"), back = { nav.popBackStack() },
                 openLocalhost = { nav.navigate("localhost?url=${android.net.Uri.encode(it.url)}") },
+                openAccounts = { nav.navigate("accounts") { launchSingleTop = true } },
             )
         }
         composable("localhost?url={url}", listOf(navArgument("url") { type = NavType.StringType })) { entry ->
@@ -186,6 +194,7 @@ private fun MainScreens(debugRoute: String?) {
             PairScreen(cancel = { nav.popBackStack("home", false) })
             LaunchedEffect(model.current?.deviceId) { if (model.current?.deviceId != before) nav.popBackStack("home", false) }
         }
+        composable("accounts") { AccountsScreen(close = { nav.popBackStack() }) }
         composable("settings") { SettingsScreen(close = { nav.popBackStack("home", false) }) }
     }
 }

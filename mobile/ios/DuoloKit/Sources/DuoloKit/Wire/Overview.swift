@@ -347,6 +347,12 @@ public struct TaskOverview: Codable, Hashable, Sendable, Identifiable {
     public var screen: String?
     /// 由哪个定时任务建的（定时任务的名字）。
     public var automation: String?
+    /// Runs in the project folder itself: it can only be relayed, not reviewed or forked.
+    public var inPlace: Bool = false
+    /// Agents that worked on it before and would pick their own conversation back up when relayed to.
+    public var resumable: [String] = []
+    /// The account its writer uses (`AccountOverview.id`); nil when its agent has no accounts to pick from.
+    public var account: String? = nil
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -372,6 +378,9 @@ public struct TaskOverview: Codable, Hashable, Sendable, Identifiable {
         seq = try c.value(.seq, or: 0)
         screen = try c.decodeIfPresent(String.self, forKey: .screen)
         automation = try c.decodeIfPresent(String.self, forKey: .automation)
+        inPlace = try c.value(.inPlace, or: false)
+        resumable = try c.value(.resumable, or: [])
+        account = try c.decodeIfPresent(String.self, forKey: .account)
     }
 }
 
@@ -558,5 +567,133 @@ public struct VoiceOverview: Codable, Hashable, Sendable {
         disabled = try c.value(.disabled, or: false)
         organize = try c.value(.organize, or: false)
         words = try c.value(.words, or: [])
+    }
+}
+
+/// The accounts of a computer's agents and their usage (crates/duolo-core/src/wire.rs `AccountsOverview`).
+public struct AccountsOverview: Codable, Hashable, Sendable {
+    /// When the computer put it together (Unix milliseconds): the latest wins.
+    public var at: Int64
+    public var autoSwitch: Bool
+    public var agents: [AgentAccounts]
+
+    public init(at: Int64, autoSwitch: Bool, agents: [AgentAccounts]) {
+        self.at = at
+        self.autoSwitch = autoSwitch
+        self.agents = agents
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        at = try c.decode(Int64.self, forKey: .at)
+        autoSwitch = try c.value(.autoSwitch, or: false)
+        agents = try c.value(.agents, or: [])
+    }
+}
+
+public struct AgentAccounts: Codable, Hashable, Sendable {
+    public var agent: AgentOption
+    /// Whether usage can be read for this agent.
+    public var usage: Bool
+    public var accounts: [AccountOverview]
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        agent = try c.decode(AgentOption.self, forKey: .agent)
+        usage = try c.value(.usage, or: false)
+        accounts = try c.value(.accounts, or: [])
+    }
+}
+
+/// One account; its folder stays on the computer (`id` is a hash of it, empty for the default account).
+public struct AccountOverview: Codable, Hashable, Sendable, Identifiable {
+    public var id: String
+    /// `default`, `duolo`, or the other app's name.
+    public var source: String
+    public var email: String
+    public var signedIn: Bool?
+    public var chosen: Bool
+    /// Running agents that use it now.
+    public var inUse: Int
+    /// When it ran out (Unix milliseconds); auto-switching skips it for an hour.
+    public var exhaustedAt: Int64?
+    public var plan: String?
+    public var windows: [UsageWindowOverview]
+    public var extra: ExtraUsageOverview?
+    public var resetCredits: Int?
+    /// When the usage shown was read (Unix milliseconds); nil while it is being checked.
+    public var checkedAt: Int64?
+    /// `signedOut` or `failed`.
+    public var problem: String?
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        source = try c.value(.source, or: "")
+        email = try c.value(.email, or: "")
+        signedIn = try c.decodeIfPresent(Bool.self, forKey: .signedIn)
+        chosen = try c.value(.chosen, or: false)
+        inUse = try c.value(.inUse, or: 0)
+        exhaustedAt = try c.decodeIfPresent(Int64.self, forKey: .exhaustedAt)
+        plan = try c.decodeIfPresent(String.self, forKey: .plan)
+        windows = try c.value(.windows, or: [])
+        extra = try c.decodeIfPresent(ExtraUsageOverview.self, forKey: .extra)
+        resetCredits = try c.decodeIfPresent(Int.self, forKey: .resetCredits)
+        checkedAt = try c.decodeIfPresent(Int64.self, forKey: .checkedAt)
+        problem = try c.decodeIfPresent(String.self, forKey: .problem)
+    }
+}
+
+/// A usage window as the computer worked it out (level and pace included).
+public struct UsageWindowOverview: Codable, Hashable, Sendable {
+    /// 300 is five hours, 10080 a week.
+    public var minutes: Int
+    /// Counts only this model; nil for all models together.
+    public var model: String?
+    /// 0–100.
+    public var percent: Double
+    public var resetsAt: Int64?
+    /// `normal`, `warning` or `critical`.
+    public var level: String
+    /// At this pace it runs out then, before it resets.
+    public var runsOutAt: Int64?
+}
+
+/// Usage paid for beyond the plan.
+public enum ExtraUsageOverview: Codable, Hashable, Sendable {
+    case spend(currency: String, spent: Double, limit: Double?)
+    case credits(balance: Double, unlimited: Bool)
+    case unknown
+
+    private enum Keys: String, CodingKey { case kind, currency, spent, limit, balance, unlimited }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        switch try c.decode(String.self, forKey: .kind) {
+        case "spend":
+            self = .spend(
+                currency: try c.decode(String.self, forKey: .currency), spent: try c.decode(Double.self, forKey: .spent),
+                limit: try c.decodeIfPresent(Double.self, forKey: .limit))
+        case "credits":
+            self = .credits(balance: try c.decode(Double.self, forKey: .balance), unlimited: try c.value(.unlimited, or: false))
+        default: self = .unknown
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: Keys.self)
+        switch self {
+        case .spend(let currency, let spent, let limit):
+            try c.encode("spend", forKey: .kind)
+            try c.encode(currency, forKey: .currency)
+            try c.encode(spent, forKey: .spent)
+            try c.encodeIfPresent(limit, forKey: .limit)
+        case .credits(let balance, let unlimited):
+            try c.encode("credits", forKey: .kind)
+            try c.encode(balance, forKey: .balance)
+            try c.encode(unlimited, forKey: .unlimited)
+        case .unknown:
+            try c.encode("unknown", forKey: .kind)
+        }
     }
 }

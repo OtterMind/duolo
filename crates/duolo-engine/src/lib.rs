@@ -38,7 +38,7 @@ mod task_status;
 mod updates;
 pub mod usage;
 
-pub use accounts::{account_status, AccountStatus};
+pub use accounts::{account_status, account_token, AccountStatus};
 pub use automation::AutomationDraft;
 pub use changes::LineComment;
 pub use duolo_agent::{Account, AccountSource, Extra, Plugin, Registry, UsageWindow};

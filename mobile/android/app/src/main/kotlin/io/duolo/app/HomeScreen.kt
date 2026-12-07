@@ -34,7 +34,7 @@ import io.duolo.app.core.LocalhostTarget
 @Composable
 fun HomeScreen(
     open: (Long) -> Unit, tasks: () -> Unit, newTask: () -> Unit, openLocalhost: (LocalhostTarget) -> Unit, addComputer: () -> Unit,
-    settings: () -> Unit, automations: () -> Unit,
+    settings: () -> Unit, automations: () -> Unit, accounts: () -> Unit,
 ) {
     val model = LocalModel.current
     var menu by rememberSaveable { mutableStateOf(false) }
@@ -58,7 +58,7 @@ fun HomeScreen(
                 model.choose(project)
                 if (botHome) tasks()
             },
-            addComputer, settings, automations,
+            addComputer, settings, automations, accounts,
         )
     }
 }

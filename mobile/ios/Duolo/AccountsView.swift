@@ -1,0 +1,233 @@
+import DuoloKit
+import SwiftUI
+
+/// The AI accounts on the computer (docs/design/mobile-notify-accounts-review.md, section 2): each agent's accounts with
+/// their usage, which one new agents use, and whether to switch when one runs out. Adding and removing stay on the
+/// computer (signing in needs its browser). Same as Android (AccountsScreen.kt).
+struct AccountsView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    /// Scrolls to this agent's accounts (from a task's usage ring).
+    var agent: String?
+
+    var body: some View {
+        let t = model.t
+        NavigationStack {
+            ScrollViewReader { scroller in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        content(t)
+                    }
+                    .padding(16)
+                }
+                .refreshable { await model.loadAccounts(force: true) }
+                .onChange(of: model.accounts?.agents.count) {
+                    if let agent { scroller.scrollTo(agent, anchor: .top) }
+                }
+            }
+            .background(Palette.bg)
+            .navigationTitle(t("account.title"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    IconButton(icon: "x", label: t("common.collapse")) { dismiss() }.foregroundStyle(Palette.text)
+                }
+            }
+            .overlay(alignment: .bottom) { switched }
+        }
+        .task { await model.loadAccounts() }
+        .onDisappear { model.accountSwitch = nil }
+    }
+
+    @ViewBuilder private func content(_ t: Localizer) -> some View {
+        if let accounts = model.accounts {
+            Toggle(isOn: Binding(get: { accounts.autoSwitch }, set: { on in Task { await model.setAutoSwitch(on) } })) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(t("account.autoSwitch")).font(.app(16))
+                    Text(t("account.addedBody")).font(.app(13, relativeTo: .footnote)).foregroundStyle(Palette.muted)
+                }
+            }
+            .tint(Palette.green).padding(14).background(Palette.raised, in: .rect(cornerRadius: 14))
+            if accounts.agents.isEmpty {
+                Text(t("mobile.accounts.none")).font(.app(15)).foregroundStyle(Palette.muted)
+            }
+            ForEach(accounts.agents, id: \.agent.kind) { agent in
+                HStack(spacing: 8) {
+                    AgentMark(agent: agent.agent, size: 18)
+                    Text(agent.agent.name).font(.app(15, .semibold)).accessibilityAddTraits(.isHeader)
+                }
+                .padding(.top, 8).id(agent.agent.kind)
+                ForEach(Array(agent.accounts.enumerated()), id: \.element.id) { index, account in
+                    card(agent, account, index: index)
+                }
+            }
+            Text(t("mobile.accounts.addOnComputer")).font(.app(13, relativeTo: .footnote)).foregroundStyle(Palette.muted).padding(.top, 4)
+        } else if model.computerOnline {
+            ProgressView().frame(maxWidth: .infinity).padding(.top, 40)
+        } else {
+            Text(t("error.computerOffline")).font(.app(15)).foregroundStyle(Palette.muted)
+        }
+    }
+
+    private func card(_ agent: AgentAccounts, _ account: AccountOverview, index: Int) -> some View {
+        let t = model.t
+        let details = [source(account), account.plan, account.inUse > 0 ? t("mobile.accounts.inUse", ["n": "\(account.inUse)"]) : nil]
+            .compactMap { $0 }.joined(separator: " · ")
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top, spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text(model.accountName(account, index: index)).font(.app(16, .semibold)).lineLimit(1)
+                        if account.chosen { Icon("check", size: 14).foregroundStyle(Palette.greenText).accessibilityLabel(t("usage.chosen")) }
+                    }
+                    Text(details).font(.app(13, relativeTo: .footnote)).foregroundStyle(Palette.muted).lineLimit(2)
+                }
+                Spacer(minLength: 8)
+                if !account.chosen {
+                    Button(t("usage.switch")) { Task { await model.chooseAccount(agent.agent.kind, account) } }
+                        .font(.app(15, .semibold)).foregroundStyle(Palette.greenText).frame(minHeight: 44)
+                }
+            }
+            if let problem = problem(account) {
+                Text(problem).font(.app(13, relativeTo: .footnote)).foregroundStyle(Palette.wait)
+            }
+            if let exhausted = account.exhaustedAt, exhausted / 1000 + 3600 > Int64(Date.now.timeIntervalSince1970) {
+                let left = exhausted / 1000 + 3600 - Int64(Date.now.timeIntervalSince1970)
+                Text(t("account.restoresIn", ["duration": Usage.duration(t, seconds: left)]))
+                    .font(.app(13, relativeTo: .footnote)).foregroundStyle(Palette.muted)
+            }
+            ForEach(account.windows, id: \.self) { window in bar(window) }
+            if let extra = extra(account.extra) {
+                Text(extra).font(.app(13, relativeTo: .footnote)).foregroundStyle(Palette.muted)
+            }
+            if let credits = account.resetCredits, credits > 0 {
+                Text(t("usage.resetCredits", ["n": "\(credits)"])).font(.app(13, relativeTo: .footnote)).foregroundStyle(Palette.muted)
+            }
+            if agent.usage {
+                Text(account.checkedAt.map { t("usage.updated", ["time": model.ago($0)]) } ?? t("usage.checking"))
+                    .font(.app(12, relativeTo: .caption)).foregroundStyle(Palette.dim)
+            }
+        }
+        .padding(14)
+        .background(Palette.raised, in: .rect(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(account.chosen ? Palette.green : .clear, lineWidth: 1.5))
+    }
+
+    private func bar(_ window: UsageWindowOverview) -> some View {
+        let t = model.t
+        let now = Int64(Date.now.timeIntervalSince1970)
+        let caption: String? =
+            if let runsOut = window.runsOutAt {
+                window.percent >= 100 && window.resetsAt != nil
+                    ? t("usage.paceUsedUp", ["time": model.clock(window.resetsAt!)]) : t("usage.paceFast", ["time": model.clock(runsOut)])
+            } else if let resets = window.resetsAt {
+                t("usage.resetsIn", ["duration": Usage.duration(t, seconds: resets / 1000 - now)])
+            } else {
+                window.percent > 0 ? nil : t("usage.notStarted")
+            }
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(Usage.windowName(t, minutes: window.minutes, model: window.model)).font(.app(13, .medium))
+                Spacer()
+                Text("\(Int(window.percent.rounded()))%").font(.app(13, .semibold)).foregroundStyle(level(window.level))
+            }
+            GeometryReader { size in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Palette.line)
+                    Capsule().fill(level(window.level)).frame(width: size.size.width * min(1, max(0, window.percent / 100)))
+                }
+            }
+            .frame(height: 6)
+            if let caption { Text(caption).font(.app(12, relativeTo: .caption)).foregroundStyle(Palette.muted) }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    /// The overlay after a switch: what changed, with undo.
+    @ViewBuilder private var switched: some View {
+        if let last = model.accountSwitch {
+            let t = model.t
+            HStack(spacing: 12) {
+                Text(t("mobile.accounts.switched", ["account": last.name])).font(.app(14)).foregroundStyle(Palette.text)
+                Spacer(minLength: 4)
+                Button(t("menu.undo")) { Task { await model.undoAccountSwitch() } }
+                    .font(.app(15, .semibold)).foregroundStyle(Palette.greenText).frame(minHeight: 44)
+            }
+            .padding(.horizontal, 16).padding(.vertical, 8)
+            .background(Palette.raised, in: .rect(cornerRadius: 14))
+            .shadow(color: .black.opacity(0.15), radius: 8, y: 2)
+            .padding(16)
+            .task(id: last) {
+                try? await Task.sleep(for: .seconds(8))
+                if model.accountSwitch == last { model.accountSwitch = nil }
+            }
+        }
+    }
+
+    private func source(_ account: AccountOverview) -> String {
+        let t = model.t
+        return switch account.source {
+        case "default": t("account.default")
+        case "duolo": t("account.sourceDuolo")
+        default: t("account.sourceApp", ["app": account.source])
+        }
+    }
+
+    private func problem(_ account: AccountOverview) -> String? {
+        let t = model.t
+        if account.signedIn == false || account.problem == "signedOut" { return t("usage.signedOut") }
+        return account.problem == "failed" ? t("usage.failed") : nil
+    }
+
+    private func extra(_ extra: ExtraUsageOverview?) -> String? {
+        let t = model.t
+        switch extra {
+        case .spend(let currency, let spent, let limit):
+            let money = { (n: Double) in n.formatted(.currency(code: currency).locale(t.locale)) }
+            let text = limit.map { t("usage.spentOf", ["spent": money(spent), "limit": money($0)]) } ?? t("usage.spentNoLimit", ["spent": money(spent)])
+            return "\(t("usage.extraSpend")): \(text)"
+        case .credits(let balance, let unlimited):
+            let text = unlimited ? t("usage.creditsUnlimited") : t("usage.creditsBalance", ["n": balance.formatted(.number.locale(t.locale))])
+            return "\(t("usage.extraCredits")): \(text)"
+        case .unknown, nil: return nil
+        }
+    }
+
+    private func level(_ level: String) -> Color {
+        switch level {
+        case "critical": Palette.bad
+        case "warning": Palette.wait
+        default: Palette.green
+        }
+    }
+}
+
+/// A small ring for how much of the task's account is used, shown from 80% (the desktop's warning level). Taps open the
+/// accounts.
+struct UsageRing: View {
+    @Environment(AppModel.self) private var model
+    let task: TaskOverview
+    let open: () -> Void
+
+    var body: some View {
+        if let (_, window) = model.usage(of: task), window.percent >= 80 {
+            let color = window.percent >= 95 ? Palette.bad : Palette.wait
+            Button(action: open) {
+                ZStack {
+                    Circle().stroke(Palette.line, lineWidth: 3)
+                    Circle().trim(from: 0, to: min(1, window.percent / 100)).stroke(color, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                }
+                .frame(width: 18, height: 18).frame(width: 44, height: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(
+                model.t(
+                    "mobile.accounts.ring",
+                    [
+                        "agent": task.writer.name, "percent": "\(Int(window.percent.rounded()))",
+                        "window": Usage.windowName(model.t, minutes: window.minutes, model: window.model),
+                    ]))
+        }
+    }
+}

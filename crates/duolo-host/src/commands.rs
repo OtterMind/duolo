@@ -201,19 +201,7 @@ host_commands! {
 
     /// An agent's accounts on this host and whether each is signed in (asked of each at once: it reads the keychain).
     fn agent_accounts(host, agent: String) -> Vec<view::AccountView> {
-        let kind = AgentKind(agent);
-        let (agents, accounts, chosen) = {
-            let engine = host.engine();
-            (engine.agents().clone(), engine.accounts_of(&kind)?, engine.chosen_account(&kind).id())
-        };
-        let statuses: Vec<duolo_engine::AccountStatus> = std::thread::scope(|scope| {
-            let running: Vec<_> = accounts
-                .iter()
-                .map(|account| scope.spawn(|| duolo_engine::account_status(&agents, &kind, account)))
-                .collect();
-            running.into_iter().map(|h| h.join().unwrap_or_default()).collect()
-        });
-        Ok(accounts.iter().zip(statuses).map(|(a, s)| view::AccountView::new(a, s, &chosen)).collect())
+        crate::accounts::agent_accounts(host, &AgentKind(agent))
     }
 
     /// The account agents started from now on use.

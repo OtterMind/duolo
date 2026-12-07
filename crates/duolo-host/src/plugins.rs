@@ -161,6 +161,8 @@ pub struct ActionState {
 #[derive(Debug)]
 pub enum UiEvent {
     AccountsChanged(bool),
+    /// The chosen accounts or the switches changed (`Engine::accounts_rev`).
+    AccountsSwitched,
     TerminalOpened(TaskId, u32),
     ActionState(ActionState),
     UsageChanged,

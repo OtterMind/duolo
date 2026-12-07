@@ -39,6 +39,14 @@ public enum Command: Codable, Hashable, Sendable {
     /// Sends review round `round`'s open findings (or only `items`) to the writer, worded by the computer. Needs
     /// `Feature.sendFindings`.
     case sendFindings(task: Int64, round: Int, items: [Int]?)
+    /// Hands the task to agent `to` like `duolo handoff`; `request` is the user's note (the reviewer's focus for a
+    /// review). `seen` is the writer the user saw when confirming a relay: the computer refuses (`taskChanged`) when it
+    /// changed. Needs `Feature.handoff`.
+    case handoff(task: Int64, to: String, mode: HandoffMode, request: String, seen: HandoffSeen?)
+    /// Agents of kind `agent` started from now on use this account (`AccountOverview.id`). Needs `Feature.accounts`.
+    case chooseAccount(agent: String, account: String)
+    /// Switch accounts when usage runs out. Needs `Feature.accounts`.
+    case setAutoSwitchAccount(on: Bool)
 
     /// 只对当下有意义：电脑不在线就不发，也不排队，晚到的"允许"可能批准另一件事。
     public var isLive: Bool {
@@ -50,10 +58,12 @@ public enum Command: Codable, Hashable, Sendable {
 
     public var task: Int64? {
         switch self {
-        case .createTask, .openBot, .newBotConversation, .approvePlan, .discardPlan, .cancelWake, .setAutomationEnabled, .runAutomation: nil
+        case .createTask, .openBot, .newBotConversation, .approvePlan, .discardPlan, .cancelWake, .setAutomationEnabled, .runAutomation,
+            .chooseAccount, .setAutoSwitchAccount:
+            nil
         case .sendMessage(let task, _), .answer(let task, _, _), .pressKeys(let task, _, _), .interrupt(let task), .startReview(let task),
             .closeTask(let task), .resumeSession(let task), .decideFinding(let task, _, _), .reviewWith(let task, _, _),
-            .setReviewer(let task, _), .cancelReview(let task, _), .sendFindings(let task, _, _):
+            .setReviewer(let task, _), .cancelReview(let task, _), .sendFindings(let task, _, _), .handoff(let task, _, _, _, _):
             task
         }
     }
@@ -64,13 +74,15 @@ public enum Command: Codable, Hashable, Sendable {
         case .reviewWith: Feature.reviewWith
         case .cancelReview: Feature.cancelReview
         case .sendFindings: Feature.sendFindings
+        case .handoff: Feature.handoff
+        case .chooseAccount, .setAutoSwitchAccount: Feature.accounts
         default: nil
         }
     }
 
     private enum Keys: String, CodingKey {
         case type, project, prompt, repo, base, branch, writer, reviewer, task, text, option, keys, screen, plan, item, decision
-        case automation, enabled, items, wake, focus, agent, run, round
+        case automation, enabled, items, wake, focus, agent, run, round, to, mode, request, seen, account, on
     }
 
     public init(from decoder: Decoder) throws {
@@ -112,6 +124,13 @@ public enum Command: Codable, Hashable, Sendable {
         case "send_findings":
             self = .sendFindings(
                 task: try task(), round: try c.decode(Int.self, forKey: .round), items: try c.decodeIfPresent([Int].self, forKey: .items))
+        case "handoff":
+            self = .handoff(
+                task: try task(), to: try c.decode(String.self, forKey: .to), mode: try c.decode(HandoffMode.self, forKey: .mode),
+                request: try c.decodeIfPresent(String.self, forKey: .request) ?? "", seen: try c.decodeIfPresent(HandoffSeen.self, forKey: .seen))
+        case "choose_account":
+            self = .chooseAccount(agent: try c.decode(String.self, forKey: .agent), account: try c.decode(String.self, forKey: .account))
+        case "set_auto_switch_account": self = .setAutoSwitchAccount(on: try c.decode(Bool.self, forKey: .on))
         case let type:
             throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "unknown command \(type)")
         }
@@ -200,7 +219,42 @@ public enum Command: Codable, Hashable, Sendable {
             try c.encode(task, forKey: .task)
             try c.encode(round, forKey: .round)
             try c.encodeIfPresent(items, forKey: .items)
+        case .handoff(let task, let to, let mode, let request, let seen):
+            try c.encode("handoff", forKey: .type)
+            try c.encode(task, forKey: .task)
+            try c.encode(to, forKey: .to)
+            try c.encode(mode, forKey: .mode)
+            if !request.isEmpty { try c.encode(request, forKey: .request) }
+            try c.encodeIfPresent(seen, forKey: .seen)
+        case .chooseAccount(let agent, let account):
+            try c.encode("choose_account", forKey: .type)
+            try c.encode(agent, forKey: .agent)
+            try c.encode(account, forKey: .account)
+        case .setAutoSwitchAccount(let on):
+            try c.encode("set_auto_switch_account", forKey: .type)
+            try c.encode(on, forKey: .on)
         }
+    }
+}
+
+/// How `Command.handoff` hands a task over.
+public enum HandoffMode: String, Codable, Hashable, Sendable {
+    /// The agent takes over in the same folder; the writer stops.
+    case relay
+    /// A new task on a copy of the current code; the original goes on. The result's `task` is the new one.
+    case fork
+    /// The agent reviews the task (and becomes its reviewer).
+    case review
+}
+
+/// The writer a relay was confirmed for: its kind and when its status began (`TaskOverview.since`).
+public struct HandoffSeen: Codable, Hashable, Sendable {
+    public var writer: String
+    public var since: Int64
+
+    public init(writer: String, since: Int64) {
+        self.writer = writer
+        self.since = since
     }
 }
 
@@ -219,8 +273,10 @@ public enum PhoneMessage: Codable, Hashable, Sendable {
     case command(id: String, at: Int64, command: Command)
     /// An earlier round of a task's review (`ReviewOverview.earlier`). Needs `Feature.reviewRounds`.
     case reviewRound(task: Int64, round: Int)
+    /// The agents' accounts and usage; `force` asks the providers again. Needs `Feature.accounts`.
+    case accounts(force: Bool = false)
 
-    private enum Keys: String, CodingKey { case v, type, task, after, id, at, command, rev, features, round }
+    private enum Keys: String, CodingKey { case v, type, task, after, id, at, command, rev, features, round, force }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
@@ -229,6 +285,7 @@ public enum PhoneMessage: Codable, Hashable, Sendable {
             self = .sync(rev: try c.decodeIfPresent(Int64.self, forKey: .rev), features: try c.decodeIfPresent([String].self, forKey: .features) ?? [])
         case "fetch": self = .fetch(task: try c.decode(Int64.self, forKey: .task), after: try c.decode(Int64.self, forKey: .after))
         case "review_round": self = .reviewRound(task: try c.decode(Int64.self, forKey: .task), round: try c.decode(Int.self, forKey: .round))
+        case "accounts": self = .accounts(force: try c.decodeIfPresent(Bool.self, forKey: .force) ?? false)
         case "command":
             self = .command(
                 id: try c.decode(String.self, forKey: .id), at: try c.decode(Int64.self, forKey: .at),
@@ -250,6 +307,9 @@ public enum PhoneMessage: Codable, Hashable, Sendable {
             try c.encode("review_round", forKey: .type)
             try c.encode(task, forKey: .task)
             try c.encode(round, forKey: .round)
+        case .accounts(let force):
+            try c.encode("accounts", forKey: .type)
+            if force { try c.encode(true, forKey: .force) }
         case .fetch(let task, let after):
             try c.encode("fetch", forKey: .type)
             try c.encode(task, forKey: .task)
@@ -273,6 +333,8 @@ public enum DesktopMessage: Decodable, Hashable, Sendable {
     case notify(Notice)
     /// A round of a task's review with its full text; `review` is nil when the computer no longer keeps it.
     case reviewRound(task: Int64, round: Int, review: ReviewOverview?, output: String)
+    /// The agents' accounts and usage; keep the one with the latest `at`.
+    case accounts(AccountsOverview)
     /// 这个版本还不认识的消息，忽略。
     case unknown
 
@@ -296,6 +358,7 @@ public enum DesktopMessage: Decodable, Hashable, Sendable {
             self = .reviewRound(
                 task: try c.decode(Int64.self, forKey: .task), round: try c.decode(Int.self, forKey: .round),
                 review: try c.decodeIfPresent(ReviewOverview.self, forKey: .review), output: try c.decodeIfPresent(String.self, forKey: .output) ?? "")
+        case "accounts": self = .accounts(try AccountsOverview(from: decoder))
         default: self = .unknown
         }
     }

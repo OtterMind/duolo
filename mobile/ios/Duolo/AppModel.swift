@@ -166,6 +166,8 @@ final class AppModel {
         engine = nil
         current = computer
         opened = nil
+        accounts = nil
+        accountsAsked = nil
         link = .connecting
         defaults.set(computer?.id, forKey: "computer")
         project = computer.flatMap { defaults.string(forKey: "scope.\($0.id)") }
@@ -196,6 +198,12 @@ final class AppModel {
         case .task(let id): if opened?.id == id { reloadTask() }
         case .outbox: reloadOutbox()
         case .failure(let error): problem = error
+        case .accounts(let next):
+            // Answers may cross: the one put together last wins.
+            if next.at >= accounts?.at ?? 0 { accounts = next }
+            accountsAsked = nil
+        case .forked(let from, let to):
+            if opened?.id == from { forkedTask = to }
         }
     }
 
@@ -478,6 +486,90 @@ final class AppModel {
         await engine?.requestReviewRound(task: task, round: round)
     }
 
+    // MARK: 转交
+
+    /// A fork from the open task made this task: open it (back returns to the first).
+    var forkedTask: Int64?
+
+    /// Hands `task` to agent `to` (`Command.handoff`). A relay says which writer and status the user saw, so a late one
+    /// doesn't stop a turn the user never saw (`taskChanged`).
+    @discardableResult
+    func handoff(_ task: TaskOverview, to: String, mode: HandoffMode, request: String) async -> Bool {
+        let request = request.trimmingCharacters(in: .whitespacesAndNewlines)
+        let seen = mode == .relay ? HandoffSeen(writer: task.writer.kind, since: task.since) : nil
+        return await submit(.handoff(task: task.id, to: to, mode: mode, request: request, seen: seen))
+    }
+
+    // MARK: 账号
+
+    /// The computer's agents' accounts and usage, the latest it sent; nil until asked.
+    private(set) var accounts: AccountsOverview?
+    /// When they were last asked for and nothing has come back yet (Unix seconds).
+    private(set) var accountsAsked: TimeInterval?
+    /// An account just switched to, to undo: the agent, the account chosen before, and the new one's name.
+    struct AccountSwitch: Equatable {
+        let agent: String
+        let previous: String
+        let name: String
+    }
+    var accountSwitch: AccountSwitch?
+
+    /// Asks the computer for its accounts (they come twice: at once, then once checked). `force` asks the providers again.
+    func loadAccounts(force: Bool = false) async {
+        guard let engine, availability(Feature.accounts).isAvailable else { return }
+        if await engine.requestAccounts(force: force) { accountsAsked = Date.now.timeIntervalSince1970 }
+    }
+
+    /// The accounts, asked again when what's here is older than a few minutes (the usage ring of an open task).
+    func loadAccountsIfStale() async {
+        let now = Date.now.timeIntervalSince1970
+        // Asked a minute ago and nothing came (the computer went away): ask again.
+        guard now - Double(accounts?.at ?? 0) / 1000 > 300, now - (accountsAsked ?? 0) > 60 else { return }
+        await loadAccounts()
+    }
+
+    /// The name an account goes by: its email, or by where it came from (`index` from the agent's list, like the desktop).
+    func accountName(_ account: AccountOverview, index: Int) -> String {
+        if !account.email.isEmpty { return account.email }
+        return account.source == "default" ? t("account.default") : t("account.unnamed", ["n": "\(index)"])
+    }
+
+    /// Agents of `agent` started from now on use `account`; the switch can be undone for a while.
+    func chooseAccount(_ agent: String, _ account: AccountOverview) async {
+        guard let list = accounts?.agents.first(where: { $0.agent.kind == agent })?.accounts else { return }
+        let previous = list.first(where: \.chosen)?.id ?? ""
+        guard await submit(.chooseAccount(agent: agent, account: account.id)) else { return }
+        markChosen(agent, account.id)
+        let index = list.firstIndex { $0.id == account.id } ?? 0
+        accountSwitch = AccountSwitch(agent: agent, previous: previous, name: accountName(account, index: index))
+    }
+
+    func undoAccountSwitch() async {
+        guard let last = accountSwitch else { return }
+        accountSwitch = nil
+        if await submit(.chooseAccount(agent: last.agent, account: last.previous)) { markChosen(last.agent, last.previous) }
+    }
+
+    func setAutoSwitch(_ on: Bool) async {
+        if await submit(.setAutoSwitchAccount(on: on)) { accounts?.autoSwitch = on }
+    }
+
+    /// Shows the choice before the computer's next answer confirms it.
+    private func markChosen(_ agent: String, _ id: String) {
+        guard let i = accounts?.agents.firstIndex(where: { $0.agent.kind == agent }) else { return }
+        for j in accounts!.agents[i].accounts.indices { accounts!.agents[i].accounts[j].chosen = accounts!.agents[i].accounts[j].id == id }
+    }
+
+    /// The account task `task`'s writer uses, and its most used window, once the accounts are known.
+    func usage(of task: TaskOverview) -> (account: AccountOverview, window: UsageWindowOverview)? {
+        guard let id = task.account, let agent = accounts?.agents.first(where: { $0.agent.kind == task.writer.kind }),
+            let account = agent.accounts.first(where: { $0.id == id })
+        else { return nil }
+        let windows = account.windows.filter { $0.model == nil }
+        guard let window = (windows.isEmpty ? account.windows : windows).max(by: { $0.percent < $1.percent }) else { return nil }
+        return (account, window)
+    }
+
     // MARK: 通知
 
     /// Whether this phone may show notifications, as the settings show it.
@@ -697,6 +789,14 @@ final class AppModel {
     func when(_ ms: Int64) -> String {
         Date(timeIntervalSince1970: Double(ms) / 1000)
             .formatted(.dateTime.month(.abbreviated).day().weekday(.abbreviated).hour().minute().locale(t.locale))
+    }
+
+    /// A time: "15:20" today, with the day otherwise (when usage resets or runs out).
+    func clock(_ ms: Int64) -> String {
+        let date = Date(timeIntervalSince1970: Double(ms) / 1000)
+        let style: Date.FormatStyle =
+            Calendar.current.isDateInToday(date) ? .dateTime.hour().minute() : .dateTime.weekday(.abbreviated).month(.abbreviated).day().hour().minute()
+        return date.formatted(style.locale(t.locale))
     }
 
     func lasting(since ms: Int64) -> String {

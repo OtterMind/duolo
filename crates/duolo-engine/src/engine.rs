@@ -71,7 +71,7 @@ pub struct Closed {
 }
 
 /// 准备好、还没建 worktree 的新任务，见 [`Engine::prepare_task`]。
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct NewTask {
     pub(crate) task: Task,
     pub(crate) repo: PathBuf,
@@ -877,6 +877,7 @@ impl Engine {
                 let shell = AgentSpec::new(task.next_agent_id(), AgentKind::shell(), AgentRole::Shell);
                 task.agents.push(AgentSpec { prompt: Some(command), setup: true, ..shell });
             }
+            state.pending_creations.retain(|p| p.task.id != task.id);
             state.tasks.push(task);
             Ok(())
         });
@@ -889,6 +890,41 @@ impl Engine {
         }
         self.record_renamed(id, true);
         Ok(id)
+    }
+
+    /// Keeps `new` in the state before its worktree is made, for the command `origin` to finish it if Duolo quits
+    /// half-way (see `crate::ops::created_by`). Reservations older than a phone command can be resent are dropped.
+    pub(crate) fn reserve(&mut self, new: &NewTask, origin: &str) -> Result<()> {
+        let now = now_secs();
+        let pending = duolo_core::PendingCreation {
+            origin: origin.to_string(),
+            at: now,
+            task: new.task.clone(),
+            repo: new.repo.clone(),
+            like: new.like.clone(),
+        };
+        let ttl = duolo_core::wire::COMMAND_TTL_MS / 1000;
+        self.update(|state| {
+            state.pending_creations.retain(|p| now.saturating_sub(p.at) <= ttl);
+            state.pending_creations.push(pending);
+            Ok(())
+        })
+    }
+
+    /// The task command `origin` was creating when Duolo quit, not added yet.
+    pub(crate) fn reserved(&self, origin: &str) -> Option<NewTask> {
+        let pending = self.state.pending_creations.iter().find(|p| p.origin == origin)?;
+        Some(NewTask { task: pending.task.clone(), repo: pending.repo.clone(), like: pending.like.clone() })
+    }
+
+    /// Forgets a reserved task that couldn't be made.
+    pub(crate) fn unreserve(&mut self, task: TaskId) {
+        if self.state.pending_creations.iter().any(|p| p.task.id == task) {
+            let _ = self.update(|state| {
+                state.pending_creations.retain(|p| p.task.id != task);
+                Ok(())
+            });
+        }
     }
 
     /// 给还没有需求的任务补上需求：更新标题，并把自动起的分支名换成 `branch`（没给时按需求生成；

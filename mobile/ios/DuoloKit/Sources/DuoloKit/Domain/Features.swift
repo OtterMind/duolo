@@ -7,6 +7,8 @@ public enum Feature {
     public static let cancelReview = "cancel_review"
     public static let sendFindings = "send_findings"
     public static let reviewRounds = "review_rounds"
+    public static let handoff = "handoff"
+    public static let accounts = "accounts"
 }
 
 /// What this phone can read beyond the first version, told to the computer with every sync.

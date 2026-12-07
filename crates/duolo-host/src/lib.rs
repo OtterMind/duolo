@@ -4,6 +4,7 @@
 //! The desktop app runs the local host in its own process; a remote host (a WSL distro, see
 //! docs/design/wsl-host.md) runs the same commands in `duolo serve`. Nothing here depends on Tauri.
 
+pub mod accounts;
 pub mod bot_tools;
 pub mod client;
 pub mod commands;
@@ -111,11 +112,13 @@ fn spawn_snapshot_loop(state: Arc<Runtime>, ui: Arc<dyn Ui>) {
     thread::spawn(move || {
         let mut last = None;
         let mut live_at = std::time::Instant::now() - std::time::Duration::from_secs(60);
+        let mut accounts_rev = None;
         loop {
             let link = state.link.get();
             let held = std::time::Instant::now();
-            let (snapshot, events, overview, due, pushes) = {
+            let (snapshot, events, overview, due, pushes, accounts) = {
                 let mut engine = state.engine();
+                let accounts = engine.accounts_rev();
                 let (snapshot, events) =
                     live::poll(&mut engine, state.projects_by_recent.load(std::sync::atomic::Ordering::Relaxed));
                 let overview = link
@@ -130,8 +133,12 @@ fn spawn_snapshot_loop(state: Arc<Runtime>, ui: Arc<dyn Ui>) {
                     }
                     _ => Vec::new(),
                 };
-                (snapshot, events, overview, due, pushes)
+                (snapshot, events, overview, due, pushes, accounts)
             };
+            // A phone (or an agent running out) switched accounts: the desktop's usage and settings read them again.
+            if accounts_rev.replace(accounts).is_some_and(|was| was != accounts) {
+                ui.plugin_event(plugins::UiEvent::AccountsSwitched);
+            }
             // 各任务的实时状态写给命令行（调度 bot 的 `duolo status`）。
             if live_at.elapsed().as_millis() as u64 >= duolo_engine::dispatch::LIVE_EVERY_MS {
                 live_at = std::time::Instant::now();

@@ -24,6 +24,10 @@ public actor SyncEngine {
         case task(Int64)
         case outbox
         case failure(AppError)
+        /// The computer's accounts and usage (`PhoneMessage.accounts`); a newer one may follow once it has checked.
+        case accounts(AccountsOverview)
+        /// A handoff made task `to` from task `from` (`HandoffMode.fork`).
+        case forked(from: Int64, to: Int64)
     }
 
     public struct Timing: Sendable {
@@ -286,6 +290,8 @@ public actor SyncEngine {
             emit(.task(task))
         case .result(let id, let result):
             if result.ok {
+                let sent = try store.outbox(computer.id).first { $0.id == id }?.command
+                if case .handoff(let from, _, .fork, _, _) = sent, let to = result.task { emit(.forked(from: from, to: to)) }
                 try store.dequeue(id)
                 finishLive(id, .success(()))
             } else {
@@ -297,6 +303,8 @@ public actor SyncEngine {
         case .reviewRound(let task, let round, let review, let output):
             try store.saveReviewRound(review, output: output, round: round, task: task, for: computer.id)
             emit(.task(task))
+        case .accounts(let accounts):
+            emit(.accounts(accounts))
         case .notify, .unknown:
             // 通知只走推送；连接上收到的忽略（开着应用时界面已经显示了）。
             break
@@ -343,6 +351,15 @@ public actor SyncEngine {
     /// Asks for an earlier round of a task's review (it arrives as a `.task` change); nothing while the computer is away.
     public func requestReviewRound(task: Int64, round: Int) async {
         if link == .connected(computerOnline: true) { await request(.reviewRound(task: task, round: round)) }
+    }
+
+    /// Asks for the agents' accounts and usage (they arrive as `.accounts`, twice: at once, then once checked); `force`
+    /// asks the providers again. False while the computer is away.
+    @discardableResult
+    public func requestAccounts(force: Bool = false) async -> Bool {
+        guard link == .connected(computerOnline: true) else { return false }
+        await request(.accounts(force: force))
+        return true
     }
 
     /// 下拉刷新。

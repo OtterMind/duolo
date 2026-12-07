@@ -1,6 +1,7 @@
 package io.duolo.app.core
 
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -90,6 +91,50 @@ class FeatureTest {
                 is Availability.HostTooOld -> "hostTooOld"
             }
             assertEquals(c.at("name").jsonPrimitive.content, c.at("out").jsonPrimitive.content, out)
+        }
+    }
+}
+
+/** The handoff sheet and how usage reads (contract `handoff`, `usage`). Same as iOS's HandoffTests. */
+class HandoffTest {
+    private val behavior = Repo.json("mobile/contract/behavior.json")
+    private val handoff = behavior.at("handoff")
+
+    private fun JsonElement.text(key: String) = jsonObject[key]?.takeIf { it !is JsonNull }?.jsonPrimitive?.content
+
+    private fun task(o: JsonElement) = TaskOverview(
+        id = 3, project = "p", title = "t", status = "idle", updatedAt = 1,
+        writer = AgentOption(o.text("writer") ?: "claude", "W"),
+        reviewer = AgentOption(o.text("reviewer") ?: "codex", "R"),
+        state = o.text("state") ?: "not_started",
+        inPlace = o.text("inPlace") == "true",
+        resumable = o.jsonObject["resumable"]?.jsonArray?.map { it.jsonPrimitive.content } ?: emptyList(),
+    )
+
+    @Test
+    fun likeTheContract() {
+        val agents = WireJson.decodeFromJsonElement<List<AgentOption>>(handoff.at("agents"))
+        for (c in handoff.at("defaults").jsonArray) {
+            assertEquals(c.text("name"), c.text("out"), Handoff.defaultAgent(task(c), agents))
+        }
+        for (c in handoff.at("cases").jsonArray) {
+            val to = agents.first { it.kind == c.text("to") }
+            val mode = HandoffMode.valueOf(c.text("mode")!!.uppercase())
+            val out = c.at("out")
+            val expected = Handoff.Check(out.text("blocked"), out.text("foot"), out.text("action")!!, out.text("confirm") == "true")
+            assertEquals(c.text("name"), expected, Handoff.check(task(c.at("task")), to, mode))
+        }
+    }
+
+    @Test
+    fun usageReadsLikeTheDesktop() {
+        val dir = Repo.root.resolve("locales")
+        val t = Localizer("en") { dir.resolve(it).inputStream() }
+        for (c in behavior.at("usage").at("windows").jsonArray) {
+            assertEquals(c.text("out"), Usage.windowName(t, c.text("minutes")!!.toInt(), c.text("model")))
+        }
+        for (c in behavior.at("usage").at("durations").jsonArray) {
+            assertEquals(c.text("out"), Usage.duration(t, c.text("seconds")!!.toLong()))
         }
     }
 }

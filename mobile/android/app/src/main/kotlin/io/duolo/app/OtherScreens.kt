@@ -3,6 +3,7 @@ package io.duolo.app
 import android.provider.Settings
 import android.content.Intent
 import io.duolo.app.core.AppError
+import io.duolo.app.core.Feature
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Switch
@@ -286,7 +287,7 @@ private fun Choice(label: String, value: String, items: List<Pair<String, String
 @Composable
 fun Menu(
     open: Boolean, close: () -> Unit, filtering: Boolean, tasks: (String?) -> Unit, addComputer: () -> Unit, settings: () -> Unit,
-    automations: () -> Unit,
+    automations: () -> Unit, accounts: () -> Unit,
 ) {
     BackHandler(open, close)
     AnimatedVisibility(open, enter = fadeIn(), exit = fadeOut()) {
@@ -329,6 +330,13 @@ fun Menu(
                     close()
                     automations()
                 }
+            }
+            // The computer's AI accounts; greyed out with why on a computer that can't tell.
+            val accountsAvailable = model.availability(Feature.ACCOUNTS)
+            MenuItem(R.drawable.ic_person, t("account.title"), accountsAvailable.explanation(t)?.let { it to palette.dim }) {
+                if (!accountsAvailable.isAvailable) return@MenuItem
+                close()
+                accounts()
             }
             MenuItem(R.drawable.ic_gear, t("settings.title")) {
                 close()

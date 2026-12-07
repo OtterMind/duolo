@@ -106,7 +106,9 @@ import kotlin.math.roundToInt
 class BotHome(val menu: () -> Unit, val open: (Long) -> Unit, val tasks: () -> Unit)
 
 @Composable
-fun TaskScreen(id: Long, back: () -> Unit, openLocalhost: (LocalhostTarget) -> Unit = {}, home: BotHome? = null) {
+fun TaskScreen(
+    id: Long, back: () -> Unit, openLocalhost: (LocalhostTarget) -> Unit = {}, home: BotHome? = null, openAccounts: () -> Unit = {},
+) {
     val model = LocalModel.current
     val t = model.t
     val row = model.row(id)
@@ -115,6 +117,7 @@ fun TaskScreen(id: Long, back: () -> Unit, openLocalhost: (LocalhostTarget) -> U
     var steps by rememberSaveable { mutableStateOf(false) }
     var confirmClose by rememberSaveable { mutableStateOf(false) }
     var reviewing by rememberSaveable { mutableStateOf(false) }
+    var handingOff by rememberSaveable { mutableStateOf(false) }
     var confirmStopReview by rememberSaveable { mutableStateOf(false) }
     var pickLocalhost by rememberSaveable { mutableStateOf(false) }
     // Duolo Bot: what waits for you (and which item to open first), and the + by its input.
@@ -172,7 +175,7 @@ fun TaskScreen(id: Long, back: () -> Unit, openLocalhost: (LocalhostTarget) -> U
             }), crew = { crewOpen = true })
         } else {
             TaskHeader(row, back, showSteps = { steps = true }, close = { confirmClose = true }, pickLocalhost = { pickLocalhost = true },
-                review = { reviewing = true })
+                review = { reviewing = true }, handoff = { handingOff = true }, openAccounts = openAccounts)
         }
         if (row == null) {
             Box(Modifier.fillMaxSize(), Alignment.Center) { Label(t("error.taskNotFound"), color = palette.muted) }
@@ -280,6 +283,9 @@ fun TaskScreen(id: Long, back: () -> Unit, openLocalhost: (LocalhostTarget) -> U
         }) { pickLocalhost = false }
     }
     if (reviewing && row != null) ReviewSheet(row.task) { reviewing = false }
+    if (handingOff && row != null) HandoffSheet(row.task) { handingOff = false }
+    // The usage ring of the account its writer uses.
+    LaunchedEffect(row?.task?.account) { if (row?.task?.account != null && !bot) model.loadAccountsIfStale() }
     if (confirmStopReview && row != null) {
         // Stopping a review loses what it found so far: asked first.
         val since = row.task.reviewingSince ?: System.currentTimeMillis()
@@ -317,6 +323,7 @@ fun TaskScreen(id: Long, back: () -> Unit, openLocalhost: (LocalhostTarget) -> U
 @Composable
 private fun TaskHeader(
     row: TaskRow?, back: () -> Unit, showSteps: () -> Unit, close: () -> Unit, pickLocalhost: () -> Unit, review: () -> Unit,
+    handoff: () -> Unit, openAccounts: () -> Unit,
 ) {
     val model = LocalModel.current
     val t = model.t
@@ -328,6 +335,7 @@ private fun TaskHeader(
             row?.let { model.title(it.task) }.orEmpty(), Modifier.weight(1f).semantics { heading() }, weight = FontWeight.SemiBold, maxLines = 1,
             align = TextAlign.Center,
         )
+        row?.let { UsageRing(it.task, openAccounts) }
         Box {
             IconButton(R.drawable.ic_kebab_horizontal, t("common.more"), enabled = row != null) { menu = true }
             DropdownMenu(menu, { menu = false }) {
@@ -340,6 +348,17 @@ private fun TaskHeader(
                 item(t("mobile.localhost.open"), action = pickLocalhost)
                 if (row != null && row.state != TaskRow.State.Reviewing && model.overview?.reviewsDisabled != true) {
                     item(t(reviewTitle(row.task)), action = review)
+                }
+                if (row != null) {
+                    val available = model.availability(Feature.HANDOFF, row.task)
+                    DropdownMenuItem(
+                        { Label(t("handoff.button"), color = if (available.isAvailable) palette.text else palette.dim) },
+                        {
+                            menu = false
+                            handoff()
+                        },
+                        enabled = available.isAvailable,
+                    )
                 }
                 item(t("sidebar.copyBranch")) { row?.let { copy(context, it.task.branch) } }
                 item(t("confirm.closeAction"), palette.bad, close)

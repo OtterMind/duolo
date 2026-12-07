@@ -68,6 +68,12 @@ class SyncEngine(
         data class Task(val id: Long) : Change
         data object Outbox : Change
         data class Failure(val error: AppError) : Change
+
+        /** The computer's accounts and usage ([PhoneMessage.Accounts]); a newer one may follow once it has checked. */
+        data class Accounts(val accounts: AccountsOverview) : Change
+
+        /** A handoff made task [to] from task [from] ([HandoffMode.FORK]). */
+        data class Forked(val from: Long, val to: Long) : Change
     }
 
     /** `ping`、`silence`：心跳间隔，和多久没收到任何消息就算断了。网络悄悄断掉时（换网络、进电梯）半分钟左右发现，不让列表停在旧状态。 */
@@ -300,6 +306,9 @@ class SyncEngine(
             }
             is DesktopMessage.Result -> {
                 if (message.result.ok) {
+                    val sent = store.outbox(computer.id).firstOrNull { it.id == message.id }?.command
+                    val to = message.result.task
+                    if (sent is Command.Handoff && sent.mode == HandoffMode.FORK && to != null) emit(Change.Forked(sent.task, to))
                     store.dequeue(message.id)
                     live.remove(message.id)?.complete(Unit)
                 } else {
@@ -313,6 +322,7 @@ class SyncEngine(
                 store.saveReviewRound(message.review, message.output, message.round, message.task, computer.id)
                 emit(Change.Task(message.task))
             }
+            is DesktopMessage.Accounts -> emit(Change.Accounts(message.accounts))
             // 通知只走推送；连接上收到的忽略（开着应用时界面已经显示了）。
             is DesktopMessage.Notify, DesktopMessage.Unknown -> Unit
         }
@@ -358,6 +368,16 @@ class SyncEngine(
     /** Asks for an earlier round of a task's review (it arrives as a [Change.Task]); nothing while the computer is away. */
     suspend fun requestReviewRound(task: Long, round: Int) = withContext(confined) {
         if (linkState.value == Link.Connected(true)) request(PhoneMessage.ReviewRound(task, round))
+    }
+
+    /**
+     * Asks for the agents' accounts and usage (they arrive as [Change.Accounts], twice: at once, then once checked);
+     * [force] asks the providers again. False while the computer is away.
+     */
+    suspend fun requestAccounts(force: Boolean = false): Boolean = withContext(confined) {
+        if (linkState.value != Link.Connected(true)) return@withContext false
+        request(PhoneMessage.Accounts(force))
+        true
     }
 
     /** 下拉刷新。 */

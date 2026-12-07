@@ -1,6 +1,11 @@
 package io.duolo.app
 
+import io.duolo.app.core.AccountOverview
+import io.duolo.app.core.AccountsOverview
 import io.duolo.app.core.AppError
+import io.duolo.app.core.HandoffMode
+import io.duolo.app.core.HandoffSeen
+import io.duolo.app.core.UsageWindowOverview
 import io.duolo.app.core.Availability
 import io.duolo.app.core.Feature
 import io.duolo.app.core.ReviewOverview
@@ -206,6 +211,8 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         engine = null
         current = computer
         opened = null
+        accounts = null
+        accountsAsked = null
         link = SyncEngine.Link.Connecting
         prefs.edit { putString("computer", computer?.id) }
         project = computer?.let { prefs.getString("scope.${it.id}", null) }
@@ -239,6 +246,12 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
             is SyncEngine.Change.Task -> if (opened?.id == change.id) reloadTask()
             SyncEngine.Change.Outbox -> reloadOutbox()
             is SyncEngine.Change.Failure -> problem = change.error
+            is SyncEngine.Change.Accounts -> {
+                // Answers may cross: the one put together last wins.
+                if (change.accounts.at >= (accounts?.at ?: 0)) accounts = change.accounts
+                accountsAsked = null
+            }
+            is SyncEngine.Change.Forked -> if (opened?.id == change.from) forkedTask = change.to
         }
     }
 
@@ -570,6 +583,91 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
     /** Asks the computer for an earlier round of the open task's review; it shows up in [OpenedTask.rounds]. */
     fun fetchRound(task: Long, round: Int) {
         scope.launch { engine?.requestReviewRound(task, round) }
+    }
+
+    // ---- 转交 ----
+
+    /** A fork from the open task made this task: open it (back returns to the first). */
+    var forkedTask by mutableStateOf<Long?>(null)
+
+    /** Hands [task] to agent [to] ([Command.Handoff]). A relay says which writer and status the user saw, so a late one
+     *  doesn't stop a turn the user never saw (`taskChanged`). */
+    fun handoff(task: TaskOverview, to: String, mode: HandoffMode, request: String, done: (Boolean) -> Unit = {}) {
+        val seen = if (mode == HandoffMode.RELAY) HandoffSeen(task.writer.kind, task.since) else null
+        submit(Command.Handoff(task.id, to, mode, request.trim(), seen), done)
+    }
+
+    // ---- 账号 ----
+
+    /** The computer's agents' accounts and usage, the latest it sent; null until asked. */
+    var accounts by mutableStateOf<AccountsOverview?>(null)
+        private set
+
+    /** When they were last asked for and nothing has come back yet. */
+    private var accountsAsked: Long? = null
+
+    /** An account just switched to, to undo: the agent, the account chosen before, and the new one's name. */
+    data class AccountSwitch(val agent: String, val previous: String, val name: String)
+
+    var accountSwitch by mutableStateOf<AccountSwitch?>(null)
+
+    /** Asks the computer for its accounts (they come twice: at once, then once checked). [force] asks the providers again. */
+    fun loadAccounts(force: Boolean = false) {
+        val engine = engine ?: return
+        if (!availability(Feature.ACCOUNTS).isAvailable) return
+        scope.launch { if (engine.requestAccounts(force)) accountsAsked = System.currentTimeMillis() }
+    }
+
+    /** The accounts, asked again when what's here is older than a few minutes (the usage ring of an open task). */
+    fun loadAccountsIfStale() {
+        val now = System.currentTimeMillis()
+        // Asked a minute ago and nothing came (the computer went away): ask again.
+        if (now - (accounts?.at ?: 0) > 300_000 && now - (accountsAsked ?: 0) > 60_000) loadAccounts()
+    }
+
+    /** The name an account goes by: its email, or by where it came from ([index] from the agent's list, like the desktop). */
+    fun accountName(account: AccountOverview, index: Int): String = when {
+        account.email.isNotEmpty() -> account.email
+        account.source == "default" -> t("account.default")
+        else -> t("account.unnamed", "n" to index)
+    }
+
+    /** Agents of [agent] started from now on use [account]; the switch can be undone for a while. */
+    fun chooseAccount(agent: String, account: AccountOverview) {
+        val list = accounts?.agents?.firstOrNull { it.agent.kind == agent }?.accounts ?: return
+        val previous = list.firstOrNull { it.chosen }?.id ?: ""
+        submit(Command.ChooseAccount(agent, account.id)) { ok ->
+            if (!ok) return@submit
+            markChosen(agent, account.id)
+            accountSwitch = AccountSwitch(agent, previous, accountName(account, list.indexOfFirst { it.id == account.id }.coerceAtLeast(0)))
+        }
+    }
+
+    fun undoAccountSwitch() {
+        val last = accountSwitch ?: return
+        accountSwitch = null
+        submit(Command.ChooseAccount(last.agent, last.previous)) { ok -> if (ok) markChosen(last.agent, last.previous) }
+    }
+
+    fun setAutoSwitch(on: Boolean) {
+        submit(Command.SetAutoSwitchAccount(on)) { ok -> if (ok) accounts = accounts?.copy(autoSwitch = on) }
+    }
+
+    /** Shows the choice before the computer's next answer confirms it. */
+    private fun markChosen(agent: String, id: String) {
+        accounts = accounts?.let { all ->
+            all.copy(agents = all.agents.map { a ->
+                if (a.agent.kind != agent) a else a.copy(accounts = a.accounts.map { it.copy(chosen = it.id == id) })
+            })
+        }
+    }
+
+    /** The account [task]'s writer uses, and its most used window, once the accounts are known. */
+    fun usage(task: TaskOverview): Pair<AccountOverview, UsageWindowOverview>? {
+        val id = task.account ?: return null
+        val account = accounts?.agents?.firstOrNull { it.agent.kind == task.writer.kind }?.accounts?.firstOrNull { it.id == id } ?: return null
+        val windows = account.windows.filter { it.model == null }.ifEmpty { account.windows }
+        return windows.maxByOrNull { it.percent }?.let { account to it }
     }
 
     suspend fun refresh() {

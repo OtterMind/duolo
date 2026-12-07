@@ -78,11 +78,14 @@ export function UsageMeter({ task, onManage }: { task: number | null; onManage()
     const reload = () => void current.refresh();
     window.addEventListener("focus", reload);
     window.addEventListener(ACCOUNTS_CHANGED, reload);
+    // Switched from a phone, or when an agent ran out.
+    const switched = listen("accounts-switched", reload);
     return () => {
       current.stop();
       polling.current = null;
       window.removeEventListener("focus", reload);
       window.removeEventListener(ACCOUNTS_CHANGED, reload);
+      void switched.then((stop) => stop()).catch(console.error);
     };
   }, [task]);
 

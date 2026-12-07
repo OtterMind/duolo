@@ -251,6 +251,48 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         items: Option<Vec<u32>>,
     },
+    /// Hand the task to agent `to`, like `duolo handoff`: see [`HandoffMode`]. `request` is the user's note: added to
+    /// the handoff for `relay` and `fork`, the reviewer's focus for `review`.
+    Handoff {
+        task: TaskId,
+        to: String,
+        mode: HandoffMode,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        request: String,
+        /// What the user saw when confirming a relay; the computer refuses (`taskChanged`) when it changed.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seen: Option<HandoffSeen>,
+    },
+    /// Agents of kind `agent` started from now on use this account (`AccountOverview::id`, not its folder).
+    ChooseAccount {
+        agent: String,
+        account: String,
+    },
+    /// Switch to the next account when an agent runs out of usage.
+    SetAutoSwitchAccount {
+        on: bool,
+    },
+}
+
+/// How [`Command::Handoff`] hands a task over.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HandoffMode {
+    /// The agent takes over in the same worktree; the writer stops.
+    Relay,
+    /// A new task on a copy of the current code, for the agent; the original goes on. The result's `task` is the new one.
+    Fork,
+    /// The agent reviews the task (remembered as its reviewer), like [`Command::ReviewWith`].
+    Review,
+}
+
+/// The writer a relay was confirmed for: its kind and when its current status began (`TaskOverview::since`).
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HandoffSeen {
+    pub writer: String,
+    pub since: u64,
 }
 
 /// 照着画面按键时能按的键（[`Command::PressKeys`]）和发给终端的字节：数字选项、方向键、回车、Esc、Tab。

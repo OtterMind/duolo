@@ -246,6 +246,79 @@ data class TaskOverview(
     val screen: String? = null,
     /** 由哪个定时任务建的（定时任务的名字）。 */
     val automation: String? = null,
+    /** Runs in the project folder itself: it can only be relayed, not reviewed or forked. */
+    val inPlace: Boolean = false,
+    /** Agents that worked on it before and would pick their own conversation back up when relayed to. */
+    val resumable: List<String> = emptyList(),
+    /** The account its writer uses ([AccountOverview.id]); null when its agent has no accounts to pick from. */
+    val account: String? = null,
+)
+
+/** The accounts of a computer's agents and their usage (crates/duolo-core/src/wire.rs `AccountsOverview`). */
+@Serializable
+data class AccountsOverview(
+    /** When the computer put it together (Unix milliseconds): the latest wins. */
+    val at: Long,
+    val autoSwitch: Boolean = false,
+    val agents: List<AgentAccounts> = emptyList(),
+)
+
+@Serializable
+data class AgentAccounts(
+    val agent: AgentOption,
+    /** Whether usage can be read for this agent. */
+    val usage: Boolean = false,
+    val accounts: List<AccountOverview> = emptyList(),
+)
+
+/** One account; its folder stays on the computer ([id] is a hash of it, empty for the default account). */
+@Serializable
+data class AccountOverview(
+    val id: String,
+    /** `default`, `duolo`, or the other app's name. */
+    val source: String = "",
+    val email: String = "",
+    val signedIn: Boolean? = null,
+    val chosen: Boolean = false,
+    /** Running agents that use it now. */
+    val inUse: Int = 0,
+    /** When it ran out (Unix milliseconds); auto-switching skips it for an hour. */
+    val exhaustedAt: Long? = null,
+    val plan: String? = null,
+    val windows: List<UsageWindowOverview> = emptyList(),
+    val extra: ExtraUsageOverview? = null,
+    val resetCredits: Int? = null,
+    /** When the usage shown was read (Unix milliseconds); null while it is being checked. */
+    val checkedAt: Long? = null,
+    /** `signedOut` or `failed`. */
+    val problem: String? = null,
+)
+
+/** A usage window as the computer worked it out (level and pace included). */
+@Serializable
+data class UsageWindowOverview(
+    /** 300 is five hours, 10080 a week. */
+    val minutes: Int,
+    /** Counts only this model; null for all models together. */
+    val model: String? = null,
+    /** 0–100. */
+    val percent: Double,
+    val resetsAt: Long? = null,
+    /** `normal`, `warning` or `critical`. */
+    val level: String = "normal",
+    /** At this pace it runs out then, before it resets. */
+    val runsOutAt: Long? = null,
+)
+
+/** Usage paid for beyond the plan: [kind] `spend` (this month, and the cap) or `credits`. */
+@Serializable
+data class ExtraUsageOverview(
+    val kind: String,
+    val currency: String = "",
+    val spent: Double = 0.0,
+    val limit: Double? = null,
+    val balance: Double = 0.0,
+    val unlimited: Boolean = false,
 )
 
 @Serializable
@@ -531,6 +604,31 @@ sealed interface Command {
     @SerialName("send_findings")
     data class SendFindings(override val task: Long, val round: Int, @EncodeDefault(EncodeDefault.Mode.NEVER) val items: List<Int>? = null) : Command
 
+    /**
+     * Hands the task to agent [to] like `duolo handoff`; [request] is the user's note (the reviewer's focus for a review).
+     * [seen] is the writer the user saw when confirming a relay: the computer refuses (`taskChanged`) when it changed.
+     * Needs [Feature.HANDOFF].
+     */
+    @Serializable
+    @SerialName("handoff")
+    data class Handoff(
+        override val task: Long,
+        val to: String,
+        val mode: HandoffMode,
+        @EncodeDefault(EncodeDefault.Mode.NEVER) val request: String = "",
+        @EncodeDefault(EncodeDefault.Mode.NEVER) val seen: HandoffSeen? = null,
+    ) : Command
+
+    /** Agents of kind [agent] started from now on use this account ([AccountOverview.id]). Needs [Feature.ACCOUNTS]. */
+    @Serializable
+    @SerialName("choose_account")
+    data class ChooseAccount(val agent: String, val account: String) : Command
+
+    /** Switch accounts when usage runs out. Needs [Feature.ACCOUNTS]. */
+    @Serializable
+    @SerialName("set_auto_switch_account")
+    data class SetAutoSwitchAccount(val on: Boolean) : Command
+
     val task: Long? get() = null
 
     /** The computer feature it needs ([Overview.features]); null for what every computer knows. */
@@ -539,12 +637,31 @@ sealed interface Command {
             is ReviewWith -> Feature.REVIEW_WITH
             is CancelReview -> Feature.CANCEL_REVIEW
             is SendFindings -> Feature.SEND_FINDINGS
+            is Handoff -> Feature.HANDOFF
+            is ChooseAccount, is SetAutoSwitchAccount -> Feature.ACCOUNTS
             else -> null
         }
 
     /** 只对当下有意义：电脑不在线就不发，也不排队，晚到的"允许"可能批准另一件事。 */
     val isLive: Boolean get() = this is Answer || this is PressKeys || this is Interrupt
 }
+
+/** How [Command.Handoff] hands a task over. */
+@Serializable
+enum class HandoffMode {
+    /** The agent takes over in the same folder; the writer stops. */
+    @SerialName("relay") RELAY,
+
+    /** A new task on a copy of the current code; the original goes on. The result's `task` is the new one. */
+    @SerialName("fork") FORK,
+
+    /** The agent reviews the task (and becomes its reviewer). */
+    @SerialName("review") REVIEW,
+}
+
+/** The writer a relay was confirmed for: its kind and when its status began ([TaskOverview.since]). */
+@Serializable
+data class HandoffSeen(val writer: String, val since: Long)
 
 @Serializable
 data class CommandResult(val ok: Boolean, val task: Long? = null, val error: String? = null)
@@ -569,6 +686,12 @@ sealed interface PhoneMessage {
     @Serializable
     @SerialName("review_round")
     data class ReviewRound(val task: Long, val round: Int) : PhoneMessage
+
+    /** The agents' accounts and usage; [force] asks the providers again. Needs [Feature.ACCOUNTS]. */
+    @Serializable
+    @SerialName("accounts")
+    @OptIn(ExperimentalSerializationApi::class)
+    data class Accounts(@EncodeDefault(EncodeDefault.Mode.NEVER) val force: Boolean = false) : PhoneMessage
 
     @Serializable
     @SerialName("command")
@@ -596,6 +719,9 @@ sealed interface DesktopMessage {
     /** A round of a task's review with its full text; [review] is null when the computer no longer keeps it. */
     data class ReviewRound(val task: Long, val round: Int, val review: ReviewOverview?, val output: String) : DesktopMessage
 
+    /** The agents' accounts and usage; keep the one with the latest `at`. */
+    data class Accounts(val accounts: AccountsOverview) : DesktopMessage
+
     /** 这个版本还不认识的消息，忽略。 */
     data object Unknown : DesktopMessage
 
@@ -615,6 +741,7 @@ sealed interface DesktopMessage {
                     o["review"]?.takeIf { it is JsonObject }?.let { WireJson.decodeFromJsonElement<ReviewOverview>(it) },
                     (o["output"] as? JsonPrimitive)?.contentOrNull ?: "",
                 )
+                "accounts" -> Accounts(WireJson.decodeFromJsonElement(o))
                 else -> Unknown
             }
         }

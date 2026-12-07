@@ -7,10 +7,11 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use anyhow::Result;
 use duolo_core::{
-    tf, AgentKey, AgentKind, AutomationId, Command, CommandResult, Decision, ProjectId, TaskId, UserError,
+    tf, AgentKey, AgentKind, AutomationId, Command, CommandResult, Decision, HandoffMode, HandoffSeen, ProjectId,
+    TaskId, UserError,
 };
 
-use crate::engine::{Closed, Engine, TaskOptions};
+use crate::engine::{Closed, Engine, NewTask, TaskOptions};
 
 // 看改动、合并、提 PR：同样不拿着锁做，见 `changes.rs`。
 pub use crate::changes::{
@@ -94,8 +95,78 @@ pub fn create_task(engine: &Mutex<Engine>, project: &ProjectId, prompt: &str, op
     } else {
         lock(engine).prepare_task(project, prompt, opts)?
     };
-    new.check_out()?;
-    lock(engine).finish_task(new)
+    make(engine, new, opts.origin.as_deref())
+}
+
+/// Makes the worktree of a prepared task, outside the lock, and adds the task. A command's task (`origin`) is
+/// reserved first, so a resend after Duolo quit half-way finishes it rather than making a second one.
+fn make(engine: &Mutex<Engine>, new: NewTask, origin: Option<&str>) -> Result<TaskId> {
+    let id = new.task.id;
+    if let Some(origin) = origin {
+        lock(engine).reserve(&new, origin)?;
+    }
+    let made = new.check_out().and_then(|()| lock(engine).finish_task(new));
+    if made.is_err() {
+        let mut engine = lock(engine);
+        engine.unreserve(id);
+        engine.forget_handoffs(id);
+    }
+    made
+}
+
+/// Hands a task to agent `to` for a phone (`Command::Handoff`); returns the new task of a fork.
+fn handoff(
+    engine: &Mutex<Engine>,
+    origin: Option<&str>,
+    task: TaskId,
+    to: String,
+    mode: HandoffMode,
+    request: &str,
+    seen: Option<&HandoffSeen>,
+) -> Result<Option<TaskId>> {
+    let kind = AgentKind(to);
+    match mode {
+        HandoffMode::Review => {
+            let focus = Some(request.trim()).filter(|r| !r.is_empty()).map(str::to_string);
+            review_with(engine, task, Some(kind.0), None, focus).map(|()| None)
+        }
+        HandoffMode::Fork => {
+            let id = fork_from(engine, origin, task, kind, request)?;
+            start_unattended(engine, id)?;
+            Ok(Some(id))
+        }
+        HandoffMode::Relay => {
+            let worktree = {
+                let engine = lock(engine);
+                unchanged(&engine, task, seen)?;
+                engine.prepare_switch(task, &kind)?
+            };
+            let Some(worktree) = worktree else { return Ok(None) };
+            let snapshot = duolo_git::snapshot_commit(&worktree, crate::switch::SNAPSHOT_MESSAGE).ok();
+            let mut engine = lock(engine);
+            // The lock was let go for git: the writer may have moved on meanwhile.
+            unchanged(&engine, task, seen)?;
+            let key = engine.switch_writer_at(task, kind, snapshot, request)?;
+            // Like a task made from a phone: nobody at the computer opens it, so it starts now.
+            if !engine.agent_status(key).is_live() {
+                engine.start_agent(key)?;
+            }
+            Ok(None)
+        }
+    }
+}
+
+/// The task's writer is still the one the user saw, in the same status (`TaskChanged` otherwise).
+fn unchanged(engine: &Engine, task: TaskId, seen: Option<&HandoffSeen>) -> Result<()> {
+    let Some(seen) = seen else { return Ok(()) };
+    let key = engine.writer_key(task)?;
+    let kind = engine.state().task(task).and_then(|t| t.agent(key.agent)).map(|a| a.kind.0.as_str());
+    let since = engine.status_since(key).unwrap_or(0);
+    if kind == Some(seen.writer.as_str()) && since == seen.since {
+        Ok(())
+    } else {
+        Err(UserError::TaskChanged.into())
+    }
 }
 
 fn branch_refused(err: &anyhow::Error) -> bool {
@@ -146,12 +217,20 @@ pub fn switch_writer(engine: &Mutex<Engine>, id: TaskId, kind: AgentKind, reques
 
 /// 分出新任务，见 [`Engine::fork_task`]。记下代码样子、建 worktree 的 git 不拿着锁做。
 pub fn fork_task(engine: &Mutex<Engine>, id: TaskId, kind: AgentKind, request: &str) -> Result<TaskId> {
-    let new = lock(engine).prepare_fork(id, kind, request)?;
-    if let Err(err) = new.check_out() {
-        lock(engine).forget_handoffs(new.task.id);
-        return Err(err);
-    }
-    lock(engine).finish_task(new)
+    fork_from(engine, None, id, kind, request)
+}
+
+/// [`fork_task`] for command `origin`: the new task remembers it, for [`created_by`].
+fn fork_from(
+    engine: &Mutex<Engine>,
+    origin: Option<&str>,
+    id: TaskId,
+    kind: AgentKind,
+    request: &str,
+) -> Result<TaskId> {
+    let mut new = lock(engine).prepare_fork(id, kind, request)?;
+    new.task.origin = origin.map(str::to_string);
+    make(engine, new, origin)
 }
 
 /// 在项目里建一个仓库，见 [`Engine::add_repo`]。
@@ -285,6 +364,16 @@ pub fn execute_from(engine: &Mutex<Engine>, origin: Option<&str>, command: Comma
         Command::SendFindings { task, round, items } => {
             send_findings(engine, origin, task, round, items.as_deref()).map(|()| None)
         }
+        Command::Handoff { task, to, mode, request, seen } => {
+            handoff(engine, origin, task, to, mode, &request, seen.as_ref())
+        }
+        Command::ChooseAccount { agent, account } => {
+            lock(engine).choose_account_by_token(&AgentKind(agent), &account).map(|()| None)
+        }
+        Command::SetAutoSwitchAccount { on } => {
+            lock(engine).set_auto_switch_account(on);
+            Ok(None)
+        }
     };
     match result {
         Ok(task) => CommandResult { ok: true, task, error: None },
@@ -307,14 +396,42 @@ fn start_unattended(engine: &Mutex<Engine>, id: TaskId) -> Result<()> {
 }
 
 /// 命令编号 `origin` 建过的任务（电脑在执行完、记下结果之前退出过）。找到时把没启动的 Agent 补上启动。
+/// One it was still making (reserved, not added yet) is finished first, with the same number.
 pub fn created_by(engine: &Mutex<Engine>, origin: &str) -> Option<TaskId> {
-    let id = {
+    let (added, reserved) = {
         let mut engine = lock(engine);
         engine.sync();
-        engine.state().tasks.iter().find(|t| t.origin.as_deref() == Some(origin)).map(|t| t.id)?
+        let added = engine.state().tasks.iter().find(|t| t.origin.as_deref() == Some(origin)).map(|t| t.id);
+        (added, engine.reserved(origin))
+    };
+    let id = match added {
+        Some(id) => id,
+        None => finish_reserved(engine, reserved?)?,
     };
     let _ = start_unattended(engine, id);
     Some(id)
+}
+
+/// Finishes a reserved task: its worktree may be there already. None when it can't be made (the command then runs
+/// again, as a new task).
+fn finish_reserved(engine: &Mutex<Engine>, new: NewTask) -> Option<TaskId> {
+    let id = new.task.id;
+    let made = if !new.task.in_place && duolo_git::is_worktree(&new.task.worktree) {
+        let _ = duolo_git::copy_ignored(new.like.as_deref().unwrap_or(&new.repo), &new.task.worktree);
+        lock(engine).finish_task(new)
+    } else {
+        new.check_out().and_then(|()| lock(engine).finish_task(new))
+    };
+    match made {
+        Ok(id) => Some(id),
+        Err(err) => {
+            eprintln!("cannot finish task {id} after a restart: {err:#}");
+            let mut engine = lock(engine);
+            engine.unreserve(id);
+            engine.forget_handoffs(id);
+            None
+        }
+    }
 }
 
 #[cfg(all(test, unix))]
@@ -412,6 +529,71 @@ mod tests {
         assert!(branch_of(&engine, task).starts_with("duolo/"));
         create_task(&engine, &project, "From the user", &TaskOptions::default()).unwrap();
         assert_eq!(hook.calls.load(Ordering::SeqCst), 1);
+    }
+
+    /// A relay confirmed on the phone for what the user saw: refused once the writer or its status changed.
+    #[test]
+    fn a_relay_is_refused_when_the_writer_moved_on() {
+        let (_dir, engine, project) = crate::engine::tests::engine_with_repo();
+        let engine = Mutex::new(engine);
+        let id = create_task(&engine, &project, "Export orders", &TaskOptions::default()).unwrap();
+        let since = {
+            let engine = lock(&engine);
+            engine.status_since(engine.writer_key(id).unwrap()).unwrap_or(0)
+        };
+        let relay = |writer: &str, since: u64| Command::Handoff {
+            task: id,
+            to: "codex".into(),
+            mode: HandoffMode::Relay,
+            request: "Finish the tests".into(),
+            seen: Some(HandoffSeen { writer: writer.into(), since }),
+        };
+        let writer = |engine: &Mutex<Engine>| {
+            let engine = lock(engine);
+            let key = engine.writer_key(id).unwrap();
+            engine.state().task(id).unwrap().agent(key.agent).unwrap().kind.0.clone()
+        };
+        for stale in [relay("claude", since + 1), relay("codex", since)] {
+            let result = execute_from(&engine, Some("c-1"), stale);
+            assert_eq!(result.error.as_deref(), Some("taskChanged"));
+            assert_eq!(writer(&engine), "claude");
+        }
+        let result = execute_from(&engine, Some("c-2"), relay("claude", since));
+        assert!(result.ok, "{result:?}");
+        assert_eq!(writer(&engine), "codex");
+        lock(&engine).shutdown();
+    }
+
+    /// Duolo quit while a phone's fork was being made: the resent command finishes that task, with its number, and
+    /// makes no second one, whether the worktree was made or not.
+    #[test]
+    fn a_resent_fork_finishes_the_task_it_was_making() {
+        let (_dir, engine, project) = crate::engine::tests::engine_with_repo();
+        let engine = Mutex::new(engine);
+        let parent = create_task(&engine, &project, "Export orders", &TaskOptions::default()).unwrap();
+        let from = lock(&engine).state().task(parent).unwrap().worktree.clone();
+        std::fs::write(from.join("orders.csv"), "id\n").unwrap();
+        for (origin, checked_out) in [("c-9", true), ("c-10", false)] {
+            let mut new = lock(&engine).prepare_fork(parent, AgentKind("codex".into()), "Use paging").unwrap();
+            new.task.origin = Some(origin.into());
+            let (id, worktree) = (new.task.id, new.task.worktree.clone());
+            lock(&engine).reserve(&new, origin).unwrap();
+            if checked_out {
+                new.check_out().unwrap();
+            }
+            // Duolo quits here.
+            drop(new);
+            let tasks = lock(&engine).state().tasks.len();
+            assert_eq!(created_by(&engine, origin), Some(id), "{origin}");
+            assert_eq!(created_by(&engine, origin), Some(id), "{origin} again");
+            let engine = lock(&engine);
+            assert_eq!(engine.state().tasks.len(), tasks + 1, "{origin}");
+            assert!(engine.state().pending_creations.is_empty());
+            assert!(duolo_git::is_worktree(&worktree));
+            assert_eq!(engine.state().task(id).unwrap().forked_from, Some(parent));
+        }
+        assert_eq!(created_by(&engine, "c-11"), None, "nothing was made for it");
+        lock(&engine).shutdown();
     }
 
     #[test]

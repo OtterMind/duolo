@@ -26,9 +26,14 @@ pub mod feature {
     pub const SEND_FINDINGS: &str = "send_findings";
     /// [`super::PhoneMessage::ReviewRound`]: earlier rounds of a review.
     pub const REVIEW_ROUNDS: &str = "review_rounds";
+    /// [`crate::Command::Handoff`]: relay, fork or review with a note.
+    pub const HANDOFF: &str = "handoff";
+    /// [`super::PhoneMessage::Accounts`], [`crate::Command::ChooseAccount`] and
+    /// [`crate::Command::SetAutoSwitchAccount`]: the agents' accounts and their usage.
+    pub const ACCOUNTS: &str = "accounts";
 
     /// Everything this version can do, in the overview.
-    pub const ALL: &[&str] = &[REVIEW_WITH, CANCEL_REVIEW, SEND_FINDINGS, REVIEW_ROUNDS];
+    pub const ALL: &[&str] = &[REVIEW_WITH, CANCEL_REVIEW, SEND_FINDINGS, REVIEW_ROUNDS, HANDOFF, ACCOUNTS];
 
     /// What phones say they can read (`PhoneMessage::Sync::features`).
     pub mod phone {
@@ -74,12 +79,19 @@ pub enum PhoneMessage {
     /// An earlier round of the task's review (see [`ReviewOverview::earlier`]); answered with
     /// [`DesktopMessage::ReviewRound`]. Only sent to computers with [`feature::REVIEW_ROUNDS`].
     ReviewRound { task: TaskId, round: u32 },
+    /// The agents' accounts and their usage, answered with [`DesktopMessage::Accounts`] (once from what the computer
+    /// knows, again when it has checked). `force` skips the usage cache (the user pulled to refresh). Only sent to
+    /// computers with [`feature::ACCOUNTS`].
+    Accounts {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        force: bool,
+    },
     /// 执行一条命令。`id` 由手机生成，同一个编号只执行一次；`at` 是发出的时间（Unix 毫秒）。
     Command { id: String, at: u64, command: Command },
 }
 
 /// 电脑发给手机的。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", rename_all_fields = "camelCase")]
 pub enum DesktopMessage {
     /// 总览，整份替换手机上的。Boxed: much bigger than the other messages.
@@ -100,6 +112,117 @@ pub enum DesktopMessage {
         review: Option<ReviewOverview>,
         #[serde(default)]
         output: String,
+    },
+    /// The agents' accounts and their usage; phones keep the one with the latest `at`.
+    Accounts(Box<AccountsOverview>),
+}
+
+/// The accounts of this computer's agents, as the phone's "AI accounts" page shows them.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountsOverview {
+    /// When it was put together (Unix milliseconds).
+    pub at: u64,
+    /// Switch to the next account when one runs out.
+    #[serde(default)]
+    pub auto_switch: bool,
+    /// Agents that can have more than one account, in the computer's order.
+    #[serde(default)]
+    pub agents: Vec<AgentAccounts>,
+}
+
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentAccounts {
+    pub agent: AgentOption,
+    /// Whether usage can be read for this agent.
+    #[serde(default)]
+    pub usage: bool,
+    #[serde(default)]
+    pub accounts: Vec<AccountOverview>,
+}
+
+/// One account. Its folder stays on the computer: `id` is a hash of it.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountOverview {
+    /// Stable across restarts; empty for the default account.
+    pub id: String,
+    /// `default`, `duolo`, or the other app's name.
+    pub source: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub email: String,
+    /// Unknown when the agent can't tell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signed_in: Option<bool>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub chosen: bool,
+    /// Running agents that use it now.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub in_use: u32,
+    /// When it ran out and was switched away from (Unix milliseconds); auto-switch skips it for an hour.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exhausted_at: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan: Option<String>,
+    /// Shortest window first, per-model ones last; empty until checked.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub windows: Vec<UsageWindowOverview>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extra: Option<ExtraUsageOverview>,
+    /// Codex: usage resets left.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reset_credits: Option<u32>,
+    /// When the usage shown was read (Unix milliseconds); absent while it is being checked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checked_at: Option<u64>,
+    /// Why the last check failed: `signedOut` or `failed`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
+}
+
+/// A usage window, worked out like the desktop's (`UsageWindowView`).
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UsageWindowOverview {
+    /// 300 is five hours, 10080 a week.
+    pub minutes: u32,
+    /// Counts only this model; absent for all models together.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// 0–100.
+    pub percent: f64,
+    /// Unix milliseconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resets_at: Option<u64>,
+    /// `normal`, `warning` (from 80%) or `critical` (from 95%).
+    pub level: String,
+    /// At this pace it runs out then (Unix milliseconds), before it resets.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runs_out_at: Option<u64>,
+}
+
+/// Usage paid for beyond the plan.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum ExtraUsageOverview {
+    /// Spent this month, and the cap.
+    Spend {
+        currency: String,
+        spent: f64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<f64>,
+    },
+    /// Credits bought.
+    Credits {
+        balance: f64,
+        #[serde(default)]
+        unlimited: bool,
     },
 }
 
@@ -593,6 +716,16 @@ pub struct TaskOverview {
     /// 由哪个定时任务建的（定时任务的名字），列表上带个时钟标记。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub automation: Option<String>,
+    /// Runs in the project folder itself (no git worktree): it can only be relayed, not reviewed or forked.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub in_place: bool,
+    /// Agents that worked on it before and would pick their own conversation back up when relayed to.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub resumable: Vec<String>,
+    /// The account its writer uses ([`AccountOverview::id`]): the one it started with while it runs, the chosen one
+    /// otherwise. Absent when its agent has no accounts to pick from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
 }
 
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -774,6 +907,8 @@ impl Command {
             Self::ReviewWith { .. } => Some(feature::REVIEW_WITH),
             Self::CancelReview { .. } => Some(feature::CANCEL_REVIEW),
             Self::SendFindings { .. } => Some(feature::SEND_FINDINGS),
+            Self::Handoff { .. } => Some(feature::HANDOFF),
+            Self::ChooseAccount { .. } | Self::SetAutoSwitchAccount { .. } => Some(feature::ACCOUNTS),
             _ => None,
         }
     }

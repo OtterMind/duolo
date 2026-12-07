@@ -851,7 +851,7 @@ impl Engine {
             // messages in some agents, which a numbered request would then look like.
             let cursors = self.plugin_of(key).map(|p| p.screen().cursor.clone()).unwrap_or_default();
             return self.sessions.get(&key).is_none_or(|s| {
-                s.reported().is_some() || !shows_declared_choice(&s.tail(SUBMIT_TAIL_LINES), &cursors)
+                s.reported().is_some() || !s.with_screen(|screen| shows_declared_choice(&screen.contents(), &cursors))
             });
         }
         self.can_take_message(key)
@@ -1664,7 +1664,8 @@ mod tests {
         let plugin = dir.path().join("home/agents/toy");
         std::fs::create_dir_all(&plugin).unwrap();
         let script =
-            "printf '> '; sleep 3; printf '\\r\\n应用这个修改吗？\\r\\n● 1. 允许一次\\r\\n  2. 拒绝\\r\\n'; cat";
+            "printf '> '; sleep 3; printf '\\r\\n应用这个修改吗？\\r\\n● 1. 允许\\r\\n   一次\\r\\n  2. 拒绝\\r\\n   并说明\\r\\n\
+             用 ↑↓ 选择，\\r\\n回车确认，\\r\\nEsc 取消\\r\\n'; cat";
         let manifest = format!(
             "schema = 1\nid = \"toy\"\nname = \"Toy\"\ncommand = \"sh\"\n\
              [start]\nargs = [\"-c\", {script:?}, \"toy\"]\nprompt = \"paste\"\n\
@@ -1683,7 +1684,7 @@ mod tests {
             engine.poll_events();
             thread::sleep(Duration::from_millis(50));
         }
-        wait_screen(&mut engine, key, "1. 允许一次");
+        wait_screen(&mut engine, key, "Esc 取消");
         engine.submit(key, "and Excel").unwrap();
         assert_eq!(engine.live.pending.get(&key).map(Vec::as_slice), Some(&["and Excel".to_string()][..]));
         assert!(!screen(&engine, key).contains("and Excel"), "not typed into the choice");

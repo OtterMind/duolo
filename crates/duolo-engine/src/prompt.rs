@@ -107,14 +107,36 @@ pub fn is_choosing(screen: &str, spec: &duolo_agent::Screen) -> bool {
     (options >= 2 && marked) || lines.iter().any(|l| spec.choosing.iter().any(|m| l.to_lowercase().contains(m)))
 }
 
-/// A numbered group of two or more options with one of `cursors` (marks an agent declares) on an option.
+/// The last group of numbered options on the screen has two or more options and one of `cursors` (marks an
+/// agent declares) on one of them. The whole group counts, however many rows its options and the lines under
+/// it wrap into on a narrow terminal; options may be split by up to [`WRAPPED_LINES`] lines of their own text.
 /// False when it declares none.
 pub fn shows_declared_choice(screen: &str, cursors: &[String]) -> bool {
+    if cursors.iter().all(String::is_empty) {
+        return false;
+    }
     let lines: Vec<String> = screen.lines().map(clean).collect();
+    let Some(last) = lines.iter().rposition(|l| option_of(l).is_some()) else { return false };
+    let mut group = vec![last];
+    let mut gap = 0;
+    for i in (0..last).rev() {
+        if option_of(&lines[i]).is_some() {
+            group.push(i);
+            gap = 0;
+        } else {
+            gap += 1;
+            if gap > WRAPPED_LINES {
+                break;
+            }
+        }
+    }
     let marked = |line: &str| cursors.iter().any(|c| !c.is_empty() && line.starts_with(c.as_str()));
-    lines.iter().filter(|l| option_of(l).is_some()).count() >= 2
-        && lines.iter().any(|l| marked(l) && option_of(l).is_some())
+    group.len() >= 2 && group.iter().any(|&i| marked(&lines[i]))
 }
+
+/// How many lines of one option's text may sit between two numbered options (an option wrapped on a narrow
+/// terminal).
+const WRAPPED_LINES: usize = 4;
 
 /// 去掉框线（包括 Claude Code 2.1 框住命令的虚线）和首尾空白。
 fn clean(line: &str) -> String {
@@ -277,6 +299,10 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
     fn a_declared_cursor_marks_a_choice_in_any_language() {
         let gemini = spec(&["allow once"], &["●"]);
         assert!(is_choosing("应用这个修改吗？\n● 1. 允许一次\n  2. 本次会话都允许\n  3. 拒绝", &gemini));
+        // On a narrow terminal the options and the hint under them wrap: the cursor is far from the bottom.
+        let narrow = "应用这个修改吗？\n● 1. 允许\n     一次\n  2. 本次会话\n     都允许\n  3. 拒绝，\n     并说明\n\
+                      用 ↑↓ 选择，\n回车确认";
+        assert!(shows_declared_choice(narrow, &["●".to_string()]));
         // Without the declaration, a reply that starts with a numbered list is not a choice.
         assert!(!is_choosing("● 1. Read the code\n  2. Fix the loop", &spec(&[], &[])));
     }

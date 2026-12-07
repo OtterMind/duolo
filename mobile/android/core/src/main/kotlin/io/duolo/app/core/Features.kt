@@ -11,6 +11,8 @@ object Feature {
     const val HANDOFF = "handoff"
     const val ACCOUNTS = "accounts"
     const val DECIDE_SEEN = "decide_seen"
+    /** The files a task changed and their diffs ([PhoneMessage.Changes], [PhoneMessage.FileDiff]). */
+    const val CHANGES = "changes"
 }
 
 /** What this phone can read beyond the first version, told to the computer with every sync. */

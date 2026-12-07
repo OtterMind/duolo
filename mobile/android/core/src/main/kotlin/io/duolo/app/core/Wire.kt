@@ -734,6 +734,23 @@ sealed interface PhoneMessage {
     @OptIn(ExperimentalSerializationApi::class)
     data class Accounts(@EncodeDefault(EncodeDefault.Mode.NEVER) val force: Boolean = false) : PhoneMessage
 
+    /** The files a task changed. Needs [Feature.CHANGES]. */
+    @Serializable
+    @SerialName("changes")
+    data class Changes(val task: Long) : PhoneMessage
+
+    /** One file's diff; [from] and [to] are the [ChangesOverview]'s. Needs [Feature.CHANGES]. */
+    @Serializable
+    @SerialName("file_diff")
+    @OptIn(ExperimentalSerializationApi::class)
+    data class FileDiff(
+        val task: Long,
+        val from: String,
+        val to: String,
+        val path: String,
+        @EncodeDefault(EncodeDefault.Mode.NEVER) val oldPath: String? = null,
+    ) : PhoneMessage
+
     @Serializable
     @SerialName("command")
     data class Run(val id: String, val at: Long, val command: Command) : PhoneMessage
@@ -764,6 +781,12 @@ sealed interface DesktopMessage {
     /** The agents' accounts and usage; keep the one with the latest `at`. */
     data class Accounts(val accounts: AccountsOverview) : DesktopMessage
 
+    /** The files a task changed, or the error code saying why they couldn't be read. */
+    data class Changes(val task: Long, val changes: ChangesOverview?, val error: String?) : DesktopMessage
+
+    /** One file's diff ([path] and [to] as asked), or the error code saying why it couldn't be read. */
+    data class FileDiff(val task: Long, val path: String, val to: String, val diff: FileDiffOverview?, val error: String?) : DesktopMessage
+
     /** 这个版本还不认识的消息，忽略。 */
     data object Unknown : DesktopMessage
 
@@ -785,6 +808,15 @@ sealed interface DesktopMessage {
                     (o["unavailable"] as? JsonPrimitive)?.booleanOrNull ?: false,
                 )
                 "accounts" -> Accounts(WireJson.decodeFromJsonElement(o))
+                "changes" -> Changes(
+                    number("task"), o["changes"]?.takeIf { it is JsonObject }?.let { WireJson.decodeFromJsonElement<ChangesOverview>(it) },
+                    (o["error"] as? JsonPrimitive)?.contentOrNull,
+                )
+                "file_diff" -> FileDiff(
+                    number("task"), text("path"), text("to"),
+                    o["diff"]?.takeIf { it is JsonObject }?.let { WireJson.decodeFromJsonElement<FileDiffOverview>(it) },
+                    (o["error"] as? JsonPrimitive)?.contentOrNull,
+                )
                 else -> Unknown
             }
         }

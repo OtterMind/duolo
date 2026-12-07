@@ -3,6 +3,9 @@ package io.duolo.app
 import io.duolo.app.core.AccountOverview
 import io.duolo.app.core.AccountsOverview
 import io.duolo.app.core.AppError
+import io.duolo.app.core.ChangesOverview
+import io.duolo.app.core.FileChangeOverview
+import io.duolo.app.core.FileDiffOverview
 import io.duolo.app.core.HandoffMode
 import io.duolo.app.core.HandoffSeen
 import io.duolo.app.core.UsageWindowOverview
@@ -170,6 +173,14 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
     /** When they were last asked for and nothing has come back yet. */
     private var accountsAsked: Long? = null
 
+    /** The files each task changed, as the computer last said; asked again each time they're shown. */
+    var changes by mutableStateOf<Map<Long, Loaded<ChangesOverview>>>(emptyMap())
+        private set
+
+    /** The diffs read so far. A new `to` (the task changed again) is another key, so an old diff isn't shown as new. */
+    var diffs by mutableStateOf<Map<DiffKey, Loaded<FileDiffOverview>>>(emptyMap())
+        private set
+
     init {
         computers = store.computers()
         select(computers.firstOrNull { it.id == prefs.getString("computer", null) } ?: computers.firstOrNull())
@@ -229,6 +240,8 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         opened = null
         accounts = null
         accountsAsked = null
+        changes = emptyMap()
+        diffs = emptyMap()
         link = SyncEngine.Link.Connecting
         prefs.edit { putString("computer", computer?.id) }
         project = computer?.let { prefs.getString("scope.${it.id}", null) }
@@ -270,6 +283,10 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
             is SyncEngine.Change.Forked -> if (opened?.id == change.from) forkedTask = change.to
             is SyncEngine.Change.RoundUnavailable ->
                 opened?.takeIf { it.id == change.task }?.let { opened = it.copy(unavailable = it.unavailable + change.round) }
+            is SyncEngine.Change.Changes ->
+                changes = changes + (change.task to (change.changes?.let { Loaded.Ready(it) } ?: Loaded.Failed(change.error ?: "internal")))
+            is SyncEngine.Change.FileDiff ->
+                diffs = diffs + (DiffKey(change.task, change.path, change.to) to (change.diff?.let { Loaded.Ready(it) } ?: Loaded.Failed(change.error ?: "internal")))
         }
     }
 
@@ -650,6 +667,38 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         private set
 
     /** Asks the computer for its accounts (they come twice: at once, then once checked). [force] asks the providers again. */
+    /** Asks the computer for the files [task] changed. What was read before stays shown while the new list comes. */
+    fun loadChanges(task: Long) {
+        val engine = engine ?: return
+        if (changes[task] !is Loaded.Ready) changes = changes + (task to Loaded.Loading)
+        scope.launch {
+            if (!engine.requestChanges(task)) {
+                if (changes[task] == Loaded.Loading) changes = changes + (task to Loaded.Failed("computerOffline"))
+                return@launch
+            }
+            delay(ANSWER_WITHIN)
+            if (changes[task] == Loaded.Loading) changes = changes + (task to Loaded.Failed("noReply"))
+        }
+    }
+
+    /** Asks for a file's diff, unless it's here already (or on its way) for the same `to`. */
+    fun loadDiff(task: Long, changes: ChangesOverview, file: FileChangeOverview) {
+        val key = DiffKey(task, file.path, changes.to)
+        val engine = engine ?: return
+        if (diffs[key] is Loaded.Ready || diffs[key] == Loaded.Loading) return
+        diffs = diffs + (key to Loaded.Loading)
+        scope.launch {
+            if (!engine.requestFileDiff(task, changes.from, changes.to, file.path, file.oldPath)) {
+                diffs = diffs + (key to Loaded.Failed("computerOffline"))
+                return@launch
+            }
+            delay(ANSWER_WITHIN)
+            if (diffs[key] == Loaded.Loading) diffs = diffs + (key to Loaded.Failed("noReply"))
+        }
+    }
+
+    fun diff(task: Long, changes: ChangesOverview, file: FileChangeOverview): Loaded<FileDiffOverview>? = diffs[DiffKey(task, file.path, changes.to)]
+
     fun loadAccounts(force: Boolean = false) {
         val engine = engine ?: return
         if (!availability(Feature.ACCOUNTS).isAvailable) return
@@ -805,3 +854,16 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         if (link != null) pendingPairing = link else problem = AppError.badPairingLink
     }
 }
+
+/** Something asked of the computer: on its way, here, or the error code saying why it couldn't be had. */
+sealed interface Loaded<out T> {
+    data object Loading : Loaded<Nothing>
+    data class Ready<T>(val value: T) : Loaded<T>
+    data class Failed(val code: String) : Loaded<Nothing>
+}
+
+/** A file's diff, by the task, the file and what it's counted to ([ChangesOverview.to]). */
+data class DiffKey(val task: Long, val path: String, val to: String)
+
+/** How long to wait for an answer before saying the computer didn't give one (ms). */
+private const val ANSWER_WITHIN = 30_000L

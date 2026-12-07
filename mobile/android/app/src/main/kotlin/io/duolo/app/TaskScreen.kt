@@ -108,6 +108,7 @@ class BotHome(val open: (Long) -> Unit, val tasks: () -> Unit)
 @Composable
 fun TaskScreen(
     id: Long, back: () -> Unit, openLocalhost: (LocalhostTarget) -> Unit = {}, home: BotHome? = null, openAccounts: () -> Unit = {},
+    openChanges: () -> Unit = {},
 ) {
     val model = LocalModel.current
     val t = model.t
@@ -176,7 +177,7 @@ fun TaskScreen(
             }), crew = { crewOpen = true })
         } else {
             TaskHeader(row, back, showSteps = { steps = true }, close = { confirmClose = true }, pickLocalhost = { pickLocalhost = true },
-                review = { reviewing = true }, handoff = { handingOff = true }, openAccounts = openAccounts)
+                review = { reviewing = true }, handoff = { handingOff = true }, openAccounts = openAccounts, openChanges = openChanges)
         }
         if (row == null) {
             Box(Modifier.fillMaxSize(), Alignment.Center) { Label(t("error.taskNotFound"), color = palette.muted) }
@@ -326,7 +327,7 @@ fun TaskScreen(
 @Composable
 private fun TaskHeader(
     row: TaskRow?, back: () -> Unit, showSteps: () -> Unit, close: () -> Unit, pickLocalhost: () -> Unit, review: () -> Unit,
-    handoff: () -> Unit, openAccounts: () -> Unit,
+    handoff: () -> Unit, openAccounts: () -> Unit, openChanges: () -> Unit,
 ) {
     val model = LocalModel.current
     val t = model.t
@@ -347,6 +348,25 @@ private fun TaskHeader(
                     menu = false
                     action()
                 })
+                if (row != null) {
+                    // The task's changes: greyed out with why on an older computer or a task run in the project folder.
+                    val why = if (row.task.inPlace) t("mobile.changes.inPlace") else model.availability(Feature.CHANGES, row.task).explanation(t)
+                    val diff = row.task.diff
+                    DropdownMenuItem(
+                        {
+                            Column {
+                                Label(t("changes.title"), color = if (why == null) palette.text else palette.dim)
+                                val under = why ?: diff?.let { "${t("changes.files", "count" to it.files)} · +${it.insertions} −${it.deletions}" }
+                                under?.let { Label(it, size = 13.sp, color = palette.muted) }
+                            }
+                        },
+                        {
+                            menu = false
+                            openChanges()
+                        },
+                        enabled = why == null,
+                    )
+                }
                 item(t("mobile.steps.title"), action = showSteps)
                 item(t("mobile.localhost.open"), action = pickLocalhost)
                 if (row != null && row.state != TaskRow.State.Reviewing && model.overview?.reviewsDisabled != true) {

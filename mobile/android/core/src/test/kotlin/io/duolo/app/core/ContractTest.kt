@@ -180,10 +180,44 @@ class WireContractTest {
                     assertEquals(ExtraUsageOverview("credits", balance = 3.75), codex.extra)
                     assertTrue(codex.resetCredits == 2 && codex.windows.isEmpty() && codex.plan == "Plus")
                 }
+                is DesktopMessage.Changes -> "changes".also {
+                    val changes = m.changes
+                    if (changes == null) {
+                        assertEquals("needsGit", m.error)
+                        return@also
+                    }
+                    assertNull(m.error)
+                    assertTrue(m.task == 4L && changes.from == "a1b2c3" && changes.to == "d4e5f6" && changes.more == 2 && changes.uncommitted && changes.commits == 3)
+                    assertEquals(listOf("modified", "renamed", "added"), changes.files.map { it.kind })
+                    assertTrue(changes.files[1].oldPath == "src/basket.rs" && changes.files[0].insertions == 12 && changes.files[2].binary && !changes.files[0].binary)
+                    assertTrue(changes.files[0].name == "order.rs" && changes.files[0].folder == "src")
+                }
+                is DesktopMessage.FileDiff -> "fileDiff".also {
+                    assertEquals("d4e5f6", m.to)
+                    val diff = m.diff
+                    if (diff == null) {
+                        assertEquals("hostNotResponding", m.error)
+                        return@also
+                    }
+                    if (m.path == "src/order.rs") {
+                        val lines = diff.hunks[0].lines
+                        assertTrue(diff.truncated && !diff.tooLarge && diff.hunks[0].section == "fn total(&self)" && diff.hunks[0].newStart == 40)
+                        assertEquals(listOf("context", "deleted", "added"), lines.map { it.kind })
+                        assertTrue(lines[1].new == null && lines[2].old == null && lines[2].new == 41)
+                    } else {
+                        assertTrue(diff.tooLarge && diff.hunks.isEmpty())
+                    }
+                }
                 DesktopMessage.Unknown -> "unknown"
             }
         }
-        assertEquals(listOf("overview", "events", "review", "result", "result", "notify", "notify", "notify", "notify", "reviewRound", "reviewRound", "reviewRound", "accounts", "accounts"), kinds)
+        assertEquals(
+            listOf(
+                "overview", "events", "review", "result", "result", "notify", "notify", "notify", "notify", "reviewRound", "reviewRound", "reviewRound",
+                "accounts", "accounts", "changes", "changes", "fileDiff", "fileDiff", "fileDiff",
+            ),
+            kinds,
+        )
     }
 
     @Test

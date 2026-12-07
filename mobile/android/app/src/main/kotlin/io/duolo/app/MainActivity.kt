@@ -195,7 +195,15 @@ private fun MainScreens(debugRoute: String?) {
                     val account = android.net.Uri.encode(task?.account.orEmpty())
                     nav.navigate("accounts?agent=$agent&account=$account") { launchSingleTop = true }
                 },
+                openChanges = { nav.navigate("changes/$id") { launchSingleTop = true } },
             )
+        }
+        composable(
+            "changes/{id}?path={path}",
+            listOf(navArgument("id") { type = NavType.LongType }, navArgument("path") { type = NavType.StringType; defaultValue = "" }),
+        ) { entry ->
+            val args = entry.arguments!!
+            ChangesScreen(args.getLong("id"), args.getString("path")?.ifEmpty { null }, close = { nav.popBackStack() })
         }
         composable("localhost?url={url}", listOf(navArgument("url") { type = NavType.StringType })) { entry ->
             val target = entry.arguments?.getString("url")?.let(io.duolo.app.core.LocalhostTarget::link)

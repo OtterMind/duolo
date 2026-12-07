@@ -78,6 +78,10 @@ class SyncEngine(
         data class Forked(val from: Long, val to: Long) : Change
         /** An earlier review round asked for couldn't be had now: the host the task is on wasn't reachable. */
         data class RoundUnavailable(val task: Long, val round: Int) : Change
+        /** The files a task changed, or why they couldn't be read ([requestChanges]). */
+        data class Changes(val task: Long, val changes: ChangesOverview?, val error: String?) : Change
+        /** A file's diff, or why it couldn't be read ([requestFileDiff]). */
+        data class FileDiff(val task: Long, val path: String, val to: String, val diff: FileDiffOverview?, val error: String?) : Change
     }
 
     /** `ping`、`silence`：心跳间隔，和多久没收到任何消息就算断了。网络悄悄断掉时（换网络、进电梯）半分钟左右发现，不让列表停在旧状态。 */
@@ -363,6 +367,8 @@ class SyncEngine(
                 }
             }
             is DesktopMessage.Accounts -> emit(Change.Accounts(message.accounts))
+            is DesktopMessage.Changes -> emit(Change.Changes(message.task, message.changes, message.error))
+            is DesktopMessage.FileDiff -> emit(Change.FileDiff(message.task, message.path, message.to, message.diff, message.error))
             // 通知只走推送；连接上收到的忽略（开着应用时界面已经显示了）。
             is DesktopMessage.Notify, DesktopMessage.Unknown -> Unit
         }
@@ -419,6 +425,23 @@ class SyncEngine(
     suspend fun requestAccounts(force: Boolean = false): Boolean = withContext(confined) {
         if (linkState.value != Link.Connected(true)) return@withContext false
         request(PhoneMessage.Accounts(force))
+        true
+    }
+
+    /** Asks for the files a task changed (they arrive as [Change.Changes]). False while the computer is away. */
+    suspend fun requestChanges(task: Long): Boolean = withContext(confined) {
+        if (linkState.value != Link.Connected(true)) return@withContext false
+        request(PhoneMessage.Changes(task))
+        true
+    }
+
+    /**
+     * Asks for a file's diff, [from] and [to] as the changes gave them (it arrives as [Change.FileDiff]). False while the
+     * computer is away.
+     */
+    suspend fun requestFileDiff(task: Long, from: String, to: String, path: String, oldPath: String?): Boolean = withContext(confined) {
+        if (linkState.value != Link.Connected(true)) return@withContext false
+        request(PhoneMessage.FileDiff(task, from, to, path, oldPath))
         true
     }
 

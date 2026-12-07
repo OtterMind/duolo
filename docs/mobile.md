@@ -28,6 +28,10 @@ server/dev/mobile-sandbox.ts   联调沙箱：真的服务端 + 模拟电脑
 - AI 账号：设置里"AI 账号"，看这台电脑上各 Agent 的账号和额度、换现在用的账号（可以撤销）、开关用完自动切换；
   添加、删除账号还在电脑上做。任务用的账号额度到 80% 时，任务页标题旁边显示一个小圆环，点开看账号。只看这台电脑本机的，
   不含 WSL 主机。见 docs/design/mobile-notify-accounts-review.md 第 2 节。
+- 改动：任务菜单第一项"改动"，看任务改了哪些文件，点一个看它的 diff（新旧行号、加的绿底、删的红底，长行折行），和电脑上
+  任务页的"改动"同一套（`duolo_engine::changes`）。每次打开都重新问电脑，不存本地；WSL 主机上的任务由电脑转去问那台主机。
+  电脑太旧时变灰写原因；直接在项目文件夹里运行的任务没有分支可比，也变灰。按行留言、合并、提 PR 还在电脑上做。
+  界面在 `ChangesSheet.swift`、`ChangesScreen.kt`。
 - 语音的"整理成指令"需要电脑端的整理命令，手机上没有。
 - 语音用配对的服务器识别（`/v1/voice`，和电脑端同一个接口），带上打开着的任务的热词和对话（`VoiceHints`，
   规则和电脑端 `duolo-voice/src/hints.rs` 一样，三端测试用同一组样例）；不用系统自带的识别。
@@ -59,6 +63,8 @@ server/dev/mobile-sandbox.ts   联调沙箱：真的服务端 + 模拟电脑
 | `fetch { task, after }` | 要任务第 `after` 条之后的事件 |
 | `command { id, at, command }` | 执行命令（`event.rs` 的 `Command`） |
 | `accounts { force? }` | 要 AI 账号和额度；`force` 要电脑重新向服务商查一次（下拉刷新） |
+| `changes { task }` | 要任务改了哪些文件（相对任务分出来的地方，含没提交的改动和新文件）。电脑带 `changes` 功能才发 |
+| `file_diff { task, from, to, path, oldPath? }` | 要一个文件的 diff；`from`、`to` 是 `changes` 回答里的原样交回 |
 
 电脑 → 手机：
 
@@ -69,6 +75,8 @@ server/dev/mobile-sandbox.ts   联调沙箱：真的服务端 + 模拟电脑
 | `review { task, finishedAt, output }` | 最近一次审阅的全文，`fetch` 时一起发 |
 | `result { id, result }` | 命令的结果 |
 | `accounts { at, autoSwitch, agents }` | AI 账号和额度，回 `accounts` 各两次：先马上回已知的，查完再回一次；手机按 `at` 留新的。账号的 `id` 是电脑上账号目录的哈希（默认账号为空），手机用它发 `choose_account`，不知道路径。邮箱只在这里，不进推送 |
+| `changes { task, changes?, error? }` | 改了哪些文件，或者读不了的错误码（如 `needsGit`、`hostNotResponding`）。放不进一条消息的文件记在 `more` 里 |
+| `file_diff { task, path, to, diff?, error? }` | 一个文件的 diff。太长的从后面截掉、标 `truncated`，一行超过 1000 字节的截短；`path`、`to` 是手机问的，用来对上 |
 | `notify { task, project, title, untitled, state, issues, text }` | 推送通知的内容，只放在推送里，不走转发的连接（见「推送通知」） |
 
 电脑端要遵守的：

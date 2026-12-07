@@ -402,6 +402,19 @@ function seed() {
       { id: 2, severity: "suggestion", location: "pnpm-lock.yaml", text: "Two copies of esbuild get installed.", fixed: false, note: "Comes from storybook; goes away when it upgrades next month", decision: null, open: true },
       { id: 3, severity: "style", location: null, text: "Sort the dependencies alphabetically.", fixed: false, note: "", decision: "accepted", open: false },
     ],
+    earlier: [1],
+  };
+  // The first round, which the phone asks for when it is opened.
+  deps.rounds = {
+    1: {
+      review: {
+        finishedAt: now - 90 * minute, ok: true, verdict: "issues", issues: 1, summary: "CI needs a newer Node", round: 1, reviewer: "codex",
+        findings: [
+          { id: 1, severity: "critical", location: ".github/workflows/ci.yml:12", text: "CI still uses Node 18; the new Vite needs 20.19 or later.", fixed: null, note: "", decision: null, open: true },
+        ],
+      },
+      output: "[ISSUES] CI needs a newer Node",
+    },
   };
 
   // Duolo Bot 一开始还没打开过：手机上点它时建好，先看到引导。

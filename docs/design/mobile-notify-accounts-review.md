@@ -118,21 +118,38 @@ engine 快照（250ms，duolo-host/src/lib.rs spawn_snapshot_loop）
 
 #### (a) 补上漏推：哪件事等你，用"等你的东西"来判断，不只看状态
 
+一个任务可能同时等你好几件事（Bot 可以同时有两个待批的方案和一个提问），所以用一组键，不用一个。
 给插件看的 `TaskStateEntry`（`duolo-plugin-api/src/protocol.rs`）加一个字段（只增不改）：
 
 ```rust
-/// What the task waits on the user for, as a key that changes with each new thing (`prompt-<seq>`, `plan-<id>`,
-/// `ask-<at>`, `review-<round>`); none when nothing waits. Old hosts don't send it.
-#[serde(default, skip_serializing_if = "Option::is_none")]
-pub waiting: Option<String>,
+/// Everything the task waits on the user for, one key per thing (`prompt-<seq>`, `plan-<id>`, `ask-<at>`,
+/// `review-<round>-<item>`); empty when nothing waits. Old hosts don't send it.
+#[serde(default, skip_serializing_if = "Vec::is_empty")]
+pub waiting: Vec<String>,
+```
+
+`notify/task` 的参数 `TaskNoticeParams` 也加一个字段，说清楚是哪几件事触发的这次提醒：
+
+```rust
+/// The `waiting` keys that are new and prompted this reminder; empty for a plain state change.
+#[serde(default, skip_serializing_if = "Vec::is_empty")]
+pub keys: Vec<String>,
 ```
 
 - 宿主（`duolo-host/src/reminders.rs` 的 `task_states`）按 `contract/behavior.json` 的 `pending` 规则填它。
   这套规则现在只在 Swift / Kotlin / 桌面界面里有，要先搬一份 Rust 实现到 `duolo-core`，用同一组样例测试。
   内核只知道"有东西在等你"，不知道哪个插件用它，符合"内核不认识内置插件"。
-- `policy.rs`：`waiting` 变成一个**新的**键时提醒（类别 NeedsYou），这种提醒不受 60 秒冷却限制，
-  但同一个键只提醒一次。这样能补上第 3、4、5 条。
-- `phone.rs` 的 `notices` 按键写正文：`review-*` 用 `notify.reviewDecide`（新文案："{agent} 有 {count} 条不打算改，等你决定"）。
+- `policy.rs`：每个任务记着上次看到的键集合，**新出现的键**（和上次的差集）触发提醒（类别 NeedsYou），
+  并放进 `keys`。这种提醒不受 60 秒冷却限制，但同一个键只提醒一次；键消失后又出现（同一个提示编号）不再提醒。
+  这样能补上第 3、4、5 条。保留旧方案、再加一个新方案时，差集里只有新方案的键，照样会提醒。
+- `phone.rs` 的 `notices` 按 `keys` 写正文，不再用 `bot_waiting`（它只返回最早的方案，新方案会被盖住）：
+  `plan-<id>` 写那个方案的标题，`ask-*` 写问题，`prompt-*` 写提示，`review-*` 用 `notify.reviewDecide`
+  （新文案："{agent} 有 {count} 条不打算改，等你决定"）。一次有好几个键时写第一个，再加"等 N 件"。
+- **WSL 主机上的任务**：电脑拿到的 `StatesReport::TaskStatus`（`duolo-host/src/live.rs`）只有状态和最后一句，没有提示编号、
+  待决条目和审阅轮次，电脑自己算不出这些键。所以由主机用同一个 Rust 函数算好，`TaskStatus` 加
+  `#[serde(default)] waiting: Vec<String>`，再加 `#[serde(default)] text: String`（主机按上面的规则写好的正文）。
+  `reminders::task_states` 把它原样放进 `TaskStateEntry`，`remote_notice` 按 `keys` 和 `text` 写推送。
+  主机还是旧版本时这两个字段为空，远程任务仍然只按状态提醒，连续提问照样会漏，在主机更新后才补上。
 
 #### (b) 推送内容加几个字段（全部 `#[serde(default)]`，旧手机忽略）
 
@@ -146,15 +163,29 @@ pub reason: String,
 /// The plan waiting for approval (`reason` = `plan`), for the Approve button and to open it.
 #[serde(default, skip_serializing_if = "Option::is_none")]
 pub plan: Option<u64>,
-/// The plan only reads or does what can be undone (no `hard` / `external` action): it may be approved from the lock screen.
+/// Every item of the plan is an action whose risk is `read` or `reversible`: no task to create or continue, no
+/// automation to add or remove, no unknown action. Only such a plan may be approved from the lock screen.
 #[serde(default, skip_serializing_if = "std::ops::Not::not")]
 pub plan_safe: bool,
 /// How many things wait for the user on this computer, for the app icon.
 #[serde(default, skip_serializing_if = "Option::is_none")]
 pub badge: Option<u32>,
+/// When the computer wrote it (Unix milliseconds): the newest count per computer wins.
+#[serde(default, skip_serializing_if = "is_zero_u64")]
+pub at: u64,
+/// The round of the review this is about (`reason` = `reviewed` / `decide`), for the "send back" button.
+#[serde(default, skip_serializing_if = "is_zero")]
+pub round: u32,
 ```
 
-体积：多出来的不到 100 字节，仍然在 2 KB 之内。`notify.rs` 的测试把上限从 1 400 改成 1 500，并且带上这些字段测。
+**体积按字节算，不按字符算**：服务器收的 `body` 最多 2 048 个字符，`body = base64(1 + 12 字节 nonce + 明文 + 16 字节校验)`，
+所以明文（序列化后的整条 `notify` 消息）最多 `2048 / 4 × 3 − 29 = 1 507` 字节，留点余量按 1 500 算。
+现在的 `notify::shorten` 按字符数截（标题 120、正文 240），四字节的字符、JSON 转义（引号、控制字符写成 `\u001f`）、
+很长的项目编号（WSL 的项目编号是"主机 + \u001f + id"）都可能超过。改成：
+
+- 先序列化整条消息，超出预算就依次截短 `text`、`title`（按字符边界，每次截掉超出的字节数再多一点），直到放得下；
+- `project` 不截（手机用它找项目），超过 256 字节时置空，手机只按任务编号打开；
+- 测试用最坏的情况（全是四字节字符、全是要转义的字符、超长的项目编号、所有新字段都有值），断言**加密后 `body` 的长度**不超过 2 048。
 
 #### (c) 级别、分组、去重
 
@@ -167,15 +198,24 @@ pub badge: Option<u32>,
   用户能在系统设置里分别调。旧的 `tasks` 渠道删掉（`deleteNotificationChannel`），用户对它的自定义设置会丢，只发生一次。
 - **分组**：iOS 继续按"电脑-任务"分线程，加上 `summaryArgument = 任务名`；Android 加 `setGroup(电脑)` 和一条汇总通知，
   多台电脑时分开显示。
-- **同一个任务只留最新一条**：`/v1/push` 加可选的 `collapse`（不超过 64 字符），服务器写进 `apns-collapse-id`
-  和 FCM 的 `collapse_key`。值由电脑算：`base64url(HMAC-SHA256(推给手机的密钥, "collapse/" + 任务编号))` 取前 22 个字符，
+- **同一个任务只留最新一条**：`/v1/push` 加可选的 `collapse`（不超过 64 字符），服务器**只用在 APNs** 上，写进
+  `apns-collapse-id`。值由电脑算：`base64url(HMAC-SHA256(推给手机的密钥, "collapse/" + 任务编号))` 取前 22 个字符，
   服务器看不出是哪个任务。旧服务器的 zod 校验会去掉不认识的字段，不会出错。
+  **FCM 不用 `collapse_key`**：FCM 对每个设备最多只保留 4 个不同的折叠键，手机离线时有 5 个任务要提醒，就会有任务连最后一条都被丢掉。
+  Android 继续靠本地的通知编号（"电脑 + 任务"）顶替已经显示的那条，效果一样。
 - **处理过的通知收起来**：手机回到前台、收到新的总览时，把已经不在等你的任务的通知撤掉
   （iOS 用 `getDeliveredNotifications` 按 userInfo 里的任务过滤后 `removeDeliveredNotifications`，Android 用 `cancel(id)`）。
   应用没打开时不能可靠地撤掉（iOS 的静默推送会被限流），这一点不做，可作为第 4 阶段的可选项。
-- **角标**：iOS 扩展设 `content.badge = notice.badge`；应用在前台时按本地数据 `setBadgeCount`（iOS 17 起有这个接口）。多台电脑时取总和。
-- **一下子很多条**：电脑在 10 秒内要推 4 条以上时，合成一条"3 个任务做完了，1 个在等你"（`task: 0`、`reason: summary`），
-  免得超过服务器的限流被丢掉。
+- **角标**：一条推送只知道一台电脑的数，不能直接写进角标（会盖掉别的电脑的数）。iOS 主应用和扩展共用一个 App Group 的存储，
+  按电脑存"最新的数和它的 `at`"：扩展收到推送时，`at` 比存着的新才更新，然后把所有电脑的数加起来设 `content.badge`；
+  应用在前台时按本地数据重算一遍，用 `setBadgeCount`（iOS 17 起有这个接口）。解除配对时删掉那台电脑的记录并重算。
+  Android 用系统自带的圆点，不用管。
+- **一下子很多条**：电脑在 10 秒内要给一台手机推 4 条以上时，合成一条"3 个任务做完了，1 个在等你"（`task: 0`、`reason: summary`），
+  免得超过服务器的限流被丢掉。**只发给说过自己认识汇总的手机**：旧手机不认识 `reason`，点了会去找不存在的任务 0。
+  手机的能力和电脑的 `features` 反过来：`PhoneMessage::Sync` 加 `#[serde(default)] features: Vec<String>`（旧电脑忽略这个字段），
+  新手机每次同步都带上（例如 `summary`、`taskless`），电脑存进 `link.json` 的 `PhoneRecord.features`。没说过的手机照旧一条一条推，
+  每条都带真实的任务编号；被限流丢掉的，手机打开应用后从总览里也能看到。同样，没有任务的提醒（`taskless`，例如定时任务被暂停）
+  只发给认识它的手机。
 
 #### (d) 锁屏内容
 
@@ -188,19 +228,38 @@ pub badge: Option<u32>,
 
 | 提醒 | 按钮 | 发的命令 | 要不要先解锁 |
 |---|---|---|---|
-| 方案待批准，并且 `plan_safe` | 批准、查看 | `ApprovePlan { plan }` | 要（iOS `.authenticationRequired`） |
-| 方案里有 `hard` / `external` 的动作 | 只有查看 | — | — |
+| 方案待批准，并且 `plan_safe` | 批准、查看 | `ApprovePlan { plan, only_safe: true }` | 要（iOS `.authenticationRequired`） |
+| 其他方案（要建任务、接着做已有任务、改定时任务、有 `hard` / `external` 或不认识的动作） | 只有查看 | — | — |
 | Agent 在等你选（权限、问题） | 只有打开 | —（建议不在锁屏上回答，见决策 D4） | — |
-| 审出问题 | 交回修改、查看 | `SendFindings { task }`（见第 3 节） | 要 |
+| 审出问题 | 交回修改、查看 | `SendFindings { task, round }`（见第 3 节） | 要 |
 | 写完了 | 审阅、查看 | `StartReview { task }` | 要 |
 | 异常退出、审阅失败 | 打开 | — | — |
 
+**只批准"不会动代码"的方案**：`ApprovePlan` 会建任务、启动 Agent、给已有任务发指令、增删定时任务，这些都不能在没看清的情况下批准。
+所以 `plan_safe` 只在方案**只有动作、并且每个动作的风险都明确是 `read` 或 `reversible`** 时才为真；有任何任务条目、定时任务条目、
+`hard` / `external` 或不认识的动作都不算。电脑**执行时再查一遍**：`ApprovePlan` 加 `#[serde(default)] only_safe: bool`，
+为真时电脑按同样的规则重新判断（方案在通知发出后可能被 Bot 改过），不满足就拒绝，回新的错误码 `planNeedsReview`
+（"这个方案要打开看过再批准"）。只有带 `push_actions` 的电脑才会收到这种命令，旧电脑不会因为忽略这个字段而直接批准。
+
+**命令发给哪台电脑**：两端现在的 `submit` 都用"当前选中的电脑"，而任务和方案编号只在各自的电脑里唯一。锁屏按钮**不能**用当前选中的电脑：
+通知扩展解开后把来源电脑（推送里的 `from`，解密成功才算数）写进 userInfo，按钮的处理代码按它找到那台电脑的同步引擎和发件箱
+（`AppModel` 加 `submit(_:to computer:)`，只换投递目标，不切换界面上选中的电脑）。那台电脑已经解除配对时，什么都不发，提示已解除。
+测试要覆盖"当前选中的是 A，点了 B 的通知上的按钮"：命令进 B 的发件箱，发到 B，A 收不到。
+
+**有效期由电脑检查，送没送到要说实话**：手机删掉自己发件箱里的记录，撤不回已经进了服务器离线信箱的命令，电脑上线后照样会执行。所以：
+
+- `PhoneMessage::Command` 加 `#[serde(default)] expires: Option<u64>`（Unix 毫秒）。锁屏按钮发的命令设成发出后 10 分钟。
+  电脑收到时已经过了这个时间，就不执行，回 `commandExpired`（和 `is_expired` 同一个错误码）。旧电脑不认这个字段，
+  所以同样只在电脑有 `push_actions` 时才放锁屏按钮。
+- 手机最多等 25 秒。收到结果就照结果说（成功不打扰；失败发一条本地通知说原因）；**没收到结果时说"结果未确认"**
+  （"已经发给电脑，还不知道有没有执行，打开 Duolo 查看"），不说"没有送到"。
+- 发件箱里**保留这条命令和它的编号**，状态记成"未确认"。下次连上时用同一个编号重发：电脑执行过的回上次的结果（编号记 8 天），
+  过了有效期没执行的回 `commandExpired`，两种都能让手机说清楚到底执行了没有。界面上在那个任务（或 Bot 的待你确认）里显示这条结果。
+
 - **iOS**：启动时注册几个固定的 category（`plan`、`issues`、`written`、`open`），扩展按 `reason` 设 `categoryIdentifier`。
-  按钮不带 `.foreground`，点了在后台执行：`AppDelegate.userNotificationCenter(_:didReceive:)` 把命令放进发件箱（先存），
-  连上服务器发出去，最多等 25 秒。没收到结果就发一条本地通知"没有送到电脑，打开 Duolo 再试"，并把它从发件箱拿掉，
-  免得之后很晚才批准。
+  按钮不带 `.foreground`，点了在后台执行：`AppDelegate.userNotificationCenter(_:didReceive:)` 按上面的规则投递和等待。
 - **Android**：按钮的 `PendingIntent` 打开一个透明的 `NotificationActionActivity`（不设 `showWhenLocked`，系统会先要求解锁），
-  在里面提交命令后关闭。不用 `BroadcastReceiver`，因为它不能要求先解锁。
+  在里面按上面的规则提交命令后关闭。不用 `BroadcastReceiver`，因为它不能要求先解锁。
 - 电脑旧（总览里没有 `push_actions`）时，扩展只放"查看"按钮。
 
 #### (f) 电脑前有人在用时不推送
@@ -212,29 +271,55 @@ pub badge: Option<u32>,
   但如果电脑设置里关掉了这一类系统通知，就照常推手机。
 - **接口**：`duolo_host::Ui` 加一个有默认实现的方法 `fn presence(&self) -> Presence { Presence::Unknown }`，桌面应用实现它。
   后台服务（`serve.rs`，没有界面）用默认值，照常推送。
-- **规则**放进 `duolo-host` 新增的 `push_gate.rs`（纯函数，带测试）：
-  - 有人在用，并且正在看这个任务：不推。
-  - 有人在用：`Done` 类不推；`NeedsYou` 类先压 3 分钟，到时候 `waiting` 键没变、也没人打开过这个任务，再推。
-  - 没人或者不知道：马上推。
-  - 默认值和开关见决策 D5。
+- **规则**放进 `duolo-host` 新增的 `push_gate.rs`（纯函数，带测试），**按每台手机分别决定**，不在挑收件手机之前就丢掉或压住提醒：
+  1. 先从 `duolo-link` 拿到每台手机的偏好（`Link::push_prefs() -> Vec<(phone, PushPrefs)>`，见 (g)）；
+  2. 对每一条提醒、每一台手机，按那台手机的 `when_at_computer` 和关掉的 `reason` 算出"马上发 / 压一会儿 / 不发"；
+  3. 压着的按"手机 + 提醒"排队，到时间再看一次（`waiting` 键还在、也没人打开过这个任务才发）；
+  4. 最后用 `Link::push_to(phone, notice)` 发给那一台。现在的 `Link::notify(Vec<Notice>)` 保留给没有偏好的旧路径。
+  `when_at_computer` 的三种取值：
+  - `delay`（默认，见决策 D5）：有人在用并且正在看这个任务时不发；有人在用时 `Done` 类不发，`NeedsYou` 类压 3 分钟；没人或者不知道时马上发。
+  - `always`：不管有没有人，马上发。
+  - `skip`：有人在用时都不发。
 
 #### (g) 每台手机自己的推送偏好
 
 iOS 的通知扩展不能不显示一条推送（需要苹果单独批准的 filtering 权限），所以过滤只能在电脑上做。
 
-- 新命令 `Command::SetPushPrefs { prefs: PushPrefs }`，字段：`needs_you`、`done`、`quota`、`automation`、
-  `when_at_computer`（`skip` / `delay` / `always`）。全部带默认值。
+- 新命令 `Command::SetPushPrefs { prefs: PushPrefs }`，**按 `reason` 存**，这样能只关"方案待批准"而保留"等你选"：
+
+  ```rust
+  pub struct PushPrefs {
+      /// Reasons the user turned off (`plan`, `written`, `quota`…); a reason not listed is on, so new kinds start
+      /// with their default (see `contract/behavior.json` `pushLevels`).
+      #[serde(default)]
+      pub off: Vec<String>,
+      /// Reasons that are off by default and the user turned on.
+      #[serde(default)]
+      pub on: Vec<String>,
+      /// `delay` (default), `always`, `skip`: see (f).
+      #[serde(default)]
+      pub when_at_computer: String,
+  }
+  ```
+
+  默认关的种类（D1 里的"自动换了账号"）由契约里的默认值决定，用户打开后从 `off` 里去掉、记进 `on`（同样是 `Vec<String>`）。
+  手机的设置页按"要你处理的 / 做完了 / 账号和定时任务"分三组列出每个 `reason` 的开关。
 - `duolo-link` 收到这条命令时**自己处理**，不交给 `Host::execute`：它知道是哪台手机发的，存进 `link.json` 的
-  `PhoneRecord.push`（`#[serde(default)]`）。`Link::push` 发之前按每台手机的偏好过滤。
+  `PhoneRecord.push`（`#[serde(default)]`），通过 `Link::push_prefs()` 交给 (f) 的推送闸门，由闸门按每台手机决定发不发。
 - 电脑旧（没有 `push_prefs`）时，手机上的这些开关置灰，并显示说明。
 
 #### (h) 新的提醒种类（可选）
 
-- **所有账号的额度都用完了**（`agent_failed` 找不到下一个账号）：任务会卡住，算 NeedsYou，`reason: quota`，
-  正文"{agent} 的额度都用完了，{time} 恢复"。
+- **所有账号的额度都用完了**（`agent_failed` 找不到下一个账号）：任务会卡住，算 NeedsYou，`reason: quota`。
+  有恢复时间时正文"{agent} 的额度都用完了，{time} 恢复"，没有时"{agent} 的额度都用完了，暂时不知道什么时候恢复"（两条新文案）。
 - **自动换了账号**：只是告诉你一声，默认不推。
 - **定时任务被自动暂停**：`reason: automation`，`info` 渠道。
-- 这几种不是任务的状态变化：`policy.rs` 收到新的插件事件（额度用的是已有的 `QuotaEvent`），通过 `notify/task` 交回宿主。
+- **额度的两种由引擎明确上报，不从 `QuotaEvent` 推断**：现有的 `QuotaEvent` 只描述一个账号的用量窗口，没有任务编号、
+  没有换号的结果，恢复时间也可能为空。所以 `agent_failed`（`duolo-engine/src/accounts.rs`）在任务上记一条事件：
+  `EventKind::AccountSwitched { agent, from, to }`（换成功了）或 `EventKind::NoAccountLeft { agent, resets_at: Option<u64> }`
+  （没有能换的；`resets_at` 取这些账号里最早的恢复时间，查不到为空）。账号用匿名编号（见第 2 节），不放邮箱和路径。
+  事件本身就带着任务编号，对话里也能看到；旧手机不认识的事件原样存下，不显示。
+- 宿主把这两种事件交给插件（插件已经能收任务事件），`policy.rs` 据此通过 `notify/task` 提醒；定时任务被暂停同理，用已有的定时任务事件。
   `NoticeKind` 加两个值 `Quota`、`Automation`（插件发给宿主的枚举，加值是兼容的）。
 
 #### (i) 通知权限
@@ -248,28 +333,33 @@ iOS 的通知扩展不能不显示一条推送（需要苹果单独批准的 fil
 
 | 位置 | 变更 | 旧版本 |
 |---|---|---|
-| `wire::Notice` | 加 `reason`、`plan`、`plan_safe`、`badge` | 旧手机忽略；旧电脑不发，手机按 `state` 显示 |
+| `wire::Notice` | 加 `reason`、`plan`、`plan_safe`、`badge`、`at`、`round` | 旧手机忽略；旧电脑不发，手机按 `state` 显示 |
 | `wire::Overview` | 加 `features` | 见 0.2 |
-| `Command` | 加 `SetPushPrefs` | 旧电脑回 `computerTooOld` |
-| `POST /v1/push` | 加可选的 `collapse` | 旧服务器忽略 |
-| 插件接口 `TaskStateEntry` | 加 `waiting` | 第三方插件忽略 |
+| `PhoneMessage::Sync` | 加 `features`（手机认识什么） | 旧电脑忽略，当作旧手机 |
+| `PhoneMessage::Command` | 加 `expires` | 只在电脑有 `push_actions` 时用 |
+| `Command` | 加 `SetPushPrefs`；`ApprovePlan` 加 `only_safe` | 旧电脑回 `computerTooOld`；`only_safe` 只发给新电脑 |
+| `EventKind` | 加 `AccountSwitched`、`NoAccountLeft` | 旧手机原样存下，不显示 |
+| `POST /v1/push` | 加可选的 `collapse`（只用于 APNs） | 旧服务器忽略 |
+| 插件接口 `TaskStateEntry` / `TaskNoticeParams` | 加 `waiting` / `keys` | 第三方插件忽略 |
 | 插件接口 `NoticeKind` | 加 `Quota`、`Automation` | 内置插件和内核一起发版 |
-| `link.json` `PhoneRecord` | 加 `push` | `#[serde(default)]` |
+| WSL 主机的 `TaskStatus` | 加 `waiting`、`text` | 旧主机不发，只按状态提醒 |
+| `link.json` `PhoneRecord` | 加 `push`、`features` | `#[serde(default)]` |
+| `UserError` | 加 `planNeedsReview` | 只有新电脑会回 |
 | `contract/` | `behavior.json` 加 `features`、`pushLevels`（reason 对应的级别和按钮），`notifications` 加带 reason 的样例；`crypto.json` 加一条带新字段的 `notify` | — |
 
 ### 1.4 工作量
 
 | 项 | 人日 |
 |---|---|
-| (a) `waiting` 键、`pending` 规则搬一份 Rust 实现、插件规则和测试 | 2 |
-| (b)(c) 新字段、iOS 级别和 category、Android 渠道和分组、collapse、撤掉旧通知、角标、合并 | 3 |
+| (a) `waiting` 键集合、`pending` 规则搬一份 Rust 实现、插件规则、WSL 主机上报和测试 | 3 |
+| (b)(c) 新字段、按字节截短、iOS 级别和 category、Android 渠道和分组、collapse、撤掉旧通知、按电脑求和的角标、按手机协商的合并 | 3.5 |
 | (d) 锁屏内容三档 | 1 |
-| (e) 锁屏操作（两端在后台执行、Android 的透明 Activity） | 3 |
-| (f) 三个系统取空闲时间、推送闸门 | 2.5 |
-| (g) 每台手机的推送偏好 | 2 |
-| (h) 额度、定时任务的提醒 | 1.5 |
+| (e) 锁屏操作（按来源电脑投递、有效期、"结果未确认"、方案复核、两端在后台执行、Android 的透明 Activity） | 4 |
+| (f) 三个系统取空闲时间、按每台手机决定的推送闸门 | 3 |
+| (g) 按 `reason` 存的推送偏好 | 2.5 |
+| (h) 额度（引擎上报的两种事件）、定时任务的提醒 | 2 |
 | (i) 通知设置页 | 1 |
-| 合计 | 约 16 |
+| 合计 | 约 20 |
 
 ---
 
@@ -405,13 +495,17 @@ SetAutoSwitchAccount { on: bool },
   调 `set_auto_switch_account`。
 - 手机切换以后，桌面界面要跟着变：`duolo_host::plugins::UiEvent` 加 `AccountChosen`，桌面应用发出 `accounts-changed`，
   `UsageMeter.tsx` 和 `AccountSettings.tsx` 收到后重新读。
+- **每个任务用的是哪个账号**：`in_use` 只是个数，看不出某个任务用的是哪一个。切换默认账号后，正在运行的任务还在用原来的账号，
+  任务详情里的用量环不能按"现在选的账号"显示。`TaskOverview` 加 `#[serde(default)] account: Option<String>`：写代码的 Agent 用的账号的
+  匿名编号，规则和桌面的 `usage_target(task)` 一样（正在运行的用启动时定下的，没在运行的用现在选的），只看内存和文件夹，放进总览不会变慢。
+  用量环按这个编号到 `AccountsOverview` 里找对应账号的额度；还没拿到账号列表时不显示环。
 - WSL 主机：主机上的 Agent 用的是主机自己的账号。第一版只显示这台电脑的；以后再通过 `ask(hosts, host, "phone_accounts")`
   加上，`AgentAccounts.host` 填主机名，命令加可选的 `host` 字段（只在电脑支持时发）。
 
 #### 界面
 
-- **入口**：左上菜单 → "AI 账号"（和"定时任务"同一层）。任务详情里写代码的 Agent 名字旁边，额度到 80% 时显示一个小的用量环，
-  点了进这个 Agent 的账号页。
+- **入口**：左上菜单 → "AI 账号"（和"定时任务"同一层）。任务详情里写代码的 Agent 名字旁边，**这个任务实际用的账号**
+  （`TaskOverview.account`）额度到 80% 时显示一个小的用量环，点了进这个 Agent 的账号页，并定位到那个账号。
 - **页面**（iOS `AccountsView.swift`，Android `AccountsScreen.kt`）：最上面是"用完自动换账号"的开关；然后每种 Agent 一组，
   每个账号一张卡片：名字（邮箱，没有时用 `account.default` / `account.unnamed`）、来源、套餐、"在用 N 个"，每个窗口一条进度条
   （颜色按 `level`，和桌面一致），下面一行"x 小时后恢复"或者"照这个速度大约 15:20 用完"，最后是"x 分钟前更新"。
@@ -437,7 +531,8 @@ SetAutoSwitchAccount { on: bool },
 | iOS 页面和入口 | 2 |
 | Android 页面和入口 | 2 |
 | 用量规则的共用样例、14 种语言 | 1 |
-| 合计 | 约 9（WSL 主机的账号再加 1.5） |
+| 任务实际用的账号（`TaskOverview.account`） | 0.5 |
+| 合计 | 约 9.5（WSL 主机的账号再加 1.5） |
 
 ---
 
@@ -463,7 +558,7 @@ SetAutoSwitchAccount { on: bool },
   （`Dispatch.swift`、`Dispatch.kt`，同样是**在手机上拼消息**）；没有逐条问题时显示整段结论和"交给 X"（`TaskView.swift` 的 `reviewSection`）。
 - "N 件待你确认"里有"审阅等你定"（`behavior.json` 的 `pending`）。
 
-**差距**：不能选审阅者；不能停止审阅；不能写为什么审；交回修改的消息由三端各拼一份（文案和格式可能对不上，手机拿到的全文
+**差距**：不能选审阅者；不能停止审阅；不能告诉审阅者要重点看什么；看不到以前几轮；交回修改的消息由三端各拼一份（文案和格式可能对不上，手机拿到的全文
 还可能被截过）；不能只交回其中几条；`AgentOption` 里没说这个 Agent 能不能审（桌面的 `HandoffDialog` 用 `reviews` 判断）。
 
 ### 3.2 设计
@@ -473,12 +568,31 @@ SetAutoSwitchAccount { on: bool },
 ```rust
 /// Review the task with `reviewer` (remembered as the task's and the default reviewer, like `duolo handoff --review`);
 /// the task's own reviewer when absent. A re-review when the last round had findings. `reason` goes on the verdict.
-ReviewWith { task: TaskId, #[serde(default)] reviewer: Option<String>, #[serde(default)] reason: Option<String> },
-CancelReview { task: TaskId },
-/// Send the open findings of the last review (or only `items`) to the writer, worded by the computer
-/// (`review.handoffItems`); the whole verdict (`review.handoff`) when it has no findings.
-SendFindings { task: TaskId, #[serde(default)] items: Option<Vec<u32>> },
+ReviewWith {
+    task: TaskId,
+    #[serde(default)] reviewer: Option<String>,
+    /// Why, recorded on the verdict (as from the bot or the CLI).
+    #[serde(default)] reason: Option<String>,
+    /// What the user asks the reviewer to look at; goes into the review prompt (see below).
+    #[serde(default)] focus: Option<String>,
+},
+/// Stop the review that started with event `run` (`TaskOverview::review_run`); refused when another one runs now.
+CancelReview { task: TaskId, run: u64 },
+/// Send the open findings of round `round` (or only `items`) to the writer, worded by the computer
+/// (`review.handoffItems`); the whole verdict (`review.handoff`) when it has no findings. Refused when the last
+/// round isn't `round` any more.
+SendFindings { task: TaskId, round: u32, #[serde(default)] items: Option<Vec<u32>> },
 ```
+
+**命令要绑定是哪一次审阅**：命令可能在离线信箱里放一阵子，这期间电脑上可能已经开始了下一轮。不绑定的话，晚到的"停止"会停掉新的那一轮，
+晚到的"交回第 2 条"会把新一轮里同编号的另一条问题交回去。所以：
+
+- `TaskOverview` 加 `#[serde(default, skip_serializing_if = "Option::is_none")] review_run: Option<u64>`：正在进行的审阅开始时记下的
+  `ReviewStarted` 事件编号（每次开始都不一样）。`CancelReview` 带上它，电脑上正在进行的不是这一次时不停，回新的错误码
+  `reviewChanged`（"审阅已经换了一轮，请看最新的"）；已经结束了就什么都不做，回成功。
+- `SendFindings` 带上 `round`（`ReviewOverview.round`），推送里也带着它（见 1.2 (b) 的 `Notice.round`），锁屏上的"交回修改"用推送里的轮次。
+  电脑上最近一轮不是这一轮时回 `reviewChanged`，不发消息。
+- 引擎的 `cancel_review` 加一个可选的"只停这一次"参数，`send_findings` 在拿着锁时核对轮次，核对和执行之间不放锁。
 
 `AgentOption` 加 `#[serde(default)] reviews: Option<bool>`：能不能在后台审阅（`Engine::reviews_in_background`）。
 旧电脑不发，手机当作"不知道"，照样列出来，选了不能审的由电脑回错误。
@@ -489,16 +603,43 @@ SendFindings { task: TaskId, #[serde(default)] items: Option<Vec<u32>> },
 |---|---|---|
 | 选审阅者并开始 | `ReviewWith` | 先发 `SetReviewer`，收到成功后再发 `StartReview`（两条都是旧电脑认识的命令） |
 | 停止审阅 | `CancelReview` | 按钮置灰，说明电脑太旧 |
-| 交回修改 | `SendFindings` | 照现在的做法，在手机上拼好再 `SendMessage` |
-| 写原因 | `ReviewWith.reason` | 不显示这个输入框 |
+| 交回修改 | `SendFindings` | 照现在的做法，在手机上拼好再 `SendMessage`（旧电脑没法核对轮次，发之前手机自己核对一次本地的轮次） |
+| 写要求 | `ReviewWith.focus` | 不显示这个输入框 |
+| 看以前几轮 | `ReviewRound` | 不显示"以前几轮" |
 
 #### 电脑端实现
 
-- `ops::execute_from`：`ReviewWith` → 有 `reviewer` 时 `set_reviewer` 加 `set_default_reviewer`，然后 `start_review_for(task, reason)`
-  （和命令行的 `review_now` 一样）；`CancelReview` → `cancel_review`；`SendFindings` → 新函数 `ops::send_findings`。
+- `ops::execute_from`：`ReviewWith` → 有 `reviewer` 时 `set_reviewer` 加 `set_default_reviewer`，然后开始审阅
+  （和命令行的 `review_now` 一样）；`CancelReview` → 核对 `run` 后 `cancel_review`；`SendFindings` → 新函数 `ops::send_findings`。
+- **补充说明去哪**：现在的 `start_review_for(id, reason)` 只把 `reason` 记在结论上，不交给审阅者；命令行的 `handoff --review`
+  也不接受附加要求（`--review` 和要求互斥）。手机上的输入框是"让审阅者重点看什么"，用户会以为审阅者看得到，所以分开两个字段：
+  - `reason`：为什么审，只记在结论上（和现在一样），手机上不单独提供输入框（Bot、命令行会填）；
+  - `focus`：给审阅者的要求，引擎加 `start_review_with(id, reason, focus)`，把它作为用户的话接在审阅提示的最后
+    （新的固定段落 `REVIEW_FOCUS`："The user asks you to pay particular attention to: …"），同时也记在结论上，界面显示"要求：…"。
+  - 桌面的审阅入口和命令行要不要也加这个输入，放到实现时一起改（命令行可以去掉 `--review` 和要求的互斥）。
+- **看以前几轮**：手机现在只拿得到最近一轮（`TaskOverview.review`，`fetch` 也只带最近一次的全文），历史事件里没有逐条问题和回应；
+  桌面能看的以前几轮存在 `Task.earlier_reviews`（最多 `KEEP_REVIEWS` 轮）。新增一对查询消息：
+
+  ```rust
+  // PhoneMessage
+  ReviewRound { task: TaskId, round: u32 },
+  // DesktopMessage
+  ReviewRound { task: TaskId, round: u32, review: Option<ReviewOverview>, output: String },
+  ```
+
+  `TaskOverview.review` 里加 `#[serde(default)] earlier: Vec<u32>`（还留着的以前几轮的轮次），手机据此显示"以前几轮（N）"；
+  展开某一轮时先看本地有没有存过，没有就发 `ReviewRound`，收到后存进本地数据库（新表，按电脑、任务、轮次），以后不再要。
+  电脑上已经删掉的轮次回 `review: None`，手机显示"这一轮已经不在电脑上了"。新配对、从来没打开过这个任务的手机走的也是这条路。
 - `send_findings` 把现在 `ReviewPanel.tsx` 里拼消息的逻辑搬到 Rust（`duolo-engine/src/review.rs` 旁边）。桌面界面也改成调用它，
   以后三端只有这一份。拼的时候跳过已经"还是要改"交回过的条目（和手机现在的过滤条件一样）。
-- WSL 主机上的任务：三条命令都带 `task`，`command_on` 会自动转过去，主机那边的 Duolo 也要是新版本，不然回 `computerTooOld`。
+- **WSL 主机上的任务**：三条命令都带 `task`，`command_on` 会转过去，但旧主机**不会**回 `computerTooOld`：
+  `computerTooOld` 是手机链路的 `unreadable_command` 生成的，转给主机走的是另一条 RPC（`phone_execute`），旧主机解不出新命令时 RPC 出错，
+  `remote_execute` 现在把所有 RPC 错误都当成 `hostNotConnected`，手机会误以为主机断了。改法：
+  - 主机的总览本来就是 `Overview`（`phone_overview`），新主机会带上自己的 `features`；电脑在 `RemotePart` 里留着每台主机的 `features`；
+  - 转发之前先查：主机没有这条命令需要的功能时不转，直接回新的错误码 `hostTooOld { host }`（"{host} 上的 Duolo 版本太旧"）；
+  - 总览里给手机的 `ProjectOverview` 加 `#[serde(default)] missing: Vec<String>`（这个项目所在的主机缺的功能），手机据此把那个任务上的入口置灰；
+  - `remote_execute` 把"主机回了错误"和"连不上主机"分开，前者把主机的错误码原样交给手机，只有后者才是 `hostNotConnected`。
+  这条对第 4 节的 `Handoff` 和第 2 节以后的主机账号同样适用，在 0.2 里一起实现。
 
 #### 界面
 
@@ -506,7 +647,7 @@ SendFindings { task: TaskId, #[serde(default)] items: Option<Vec<u32>> },
   打开一个半屏面板：
   - "谁来审"：一排 Agent（图标加名字），默认是任务现在的审阅者；不是写代码的那个 Agent 排在前面；`reviews == false` 的置灰，
     写着 `handoff.cantReview`。
-  - "为什么审（可选）"：一行输入框。
+  - "让审阅者重点看什么（可选）"：一行输入框，发 `focus`，审阅者看得到（见上面"补充说明去哪"）。
   - 底部说明 `handoff.reviewFoot`（"只读副本，不会碰你的代码"），按钮"开始审阅"。不需要再确认。
 - **入口 2：写完的提醒**的"审阅"按钮（锁屏，见 1.2 (e)），用默认的审阅者。
 - **审阅中**：状态行右边加"停止"（和"在写"时的停止按钮在同一个位置）；点了先确认："停止审阅？已经审了 x 分钟，结论不会保存"。
@@ -527,11 +668,13 @@ SendFindings { task: TaskId, #[serde(default)] items: Option<Vec<u32>> },
 
 | 项 | 人日 |
 |---|---|
-| 三条命令、`reviews` 字段、`send_findings` 搬到 Rust 并让桌面也用它、契约 | 2 |
+| 三条命令、`reviews` 字段、`send_findings` 搬到 Rust 并让桌面也用它、轮次和审阅实例的核对、`focus` 进提示、契约 | 3 |
+| 以前几轮：`ReviewRound` 查询、手机本地存储 | 1.5 |
+| WSL 主机的功能检查和错误码（也给第 2、4 节用） | 1 |
 | iOS：审阅面板、停止、勾选、轮次 | 1.5 |
 | Android：同上 | 1.5 |
 | 旧电脑的退路、测试、文案 | 1 |
-| 合计 | 约 6 |
+| 合计 | 约 9.5 |
 
 ---
 
@@ -561,8 +704,21 @@ SendFindings { task: TaskId, #[serde(default)] items: Option<Vec<u32>> },
 /// Hand the task to another agent, like `duolo handoff`: `relay` (it takes over here; the writer stops), `fork` (a new
 /// task on a copy of the current code; the result's `task` is the new one), or `review` (same as `ReviewWith`).
 /// `request` is the user's note, added to the handoff.
-Handoff { task: TaskId, to: String, mode: HandoffMode, #[serde(default)] request: String },
+Handoff {
+    task: TaskId,
+    to: String,
+    mode: HandoffMode,
+    #[serde(default)] request: String,
+    /// What the user saw when confirming (`relay` only): the writer's kind and the time its current status began
+    /// (`TaskOverview::since`). The computer refuses when either changed.
+    #[serde(default)] seen: Option<HandoffSeen>,
+},
+
+pub struct HandoffSeen { pub writer: String, pub since: u64 }
 ```
+
+**补充说明去哪**（三种做法不一样，写清楚）：`relay`、`fork` 的 `request` 接在交接说明的最后（"What the user wants you to do now:"，
+`handoff::user_words`），新 Agent 看得到；`review` 的 `request` 就是第 3 节的 `focus`，进审阅提示，并记在结论上。
 
 `TaskOverview` 加三个字段，让手机能和桌面一样判断：
 
@@ -573,12 +729,22 @@ Handoff { task: TaskId, to: String, mode: HandoffMode, #[serde(default)] request
 #### 电脑端实现
 
 - `ops::execute_from`：
-  - `relay` → `ops::switch_writer(engine, task, kind, &request)`，再 `start_agent`（和现在的 `SwitchWriter` 一样，没人在电脑前点，直接启动）；
+  - `relay` → 先在拿着锁时核对 `seen`：现在写代码的 Agent 不是 `seen.writer`，或者它的状态开始时间不是 `seen.since`（换过人、开始了新一轮、
+    又在等你），就不换，回新的错误码 `taskChanged`（"任务刚刚有了变化，看一下再决定"），手机刷新面板上的状态，让用户重新确认。
+    核对通过后 `ops::switch_writer(engine, task, kind, &request)`，再 `start_agent`（和现在的 `SwitchWriter` 一样，没人在电脑前点，直接启动）。
+    `ops::switch_writer` 中间会放锁去做 git 快照，所以放锁后重新拿锁时（`switch_writer_at`）再核对一次，不一致同样回 `taskChanged`；
   - `fork` → `ops::fork_task`，再启动新任务的 Agent，`CommandResult.task` 是新任务；
-  - `review` → 同 `ReviewWith`。
-- **分出新任务也要防止重复创建**：现在只有 `CreateTask` 在执行前记下命令编号（`Task.origin`），电脑中途退出、手机重发时能找回
-  已经建好的任务（`desk::Verdict::Recover`、`Host::created_by`）。`Handoff { mode: fork }` 也要走这条路：`fork_task` 接收
-  `origin`，`desk.rs` 判断要不要找回时把它也算上。
+  - `review` → 同 `ReviewWith`（`request` 作为 `focus`）。
+- **分出新任务也要防止重复创建，而且要覆盖做到一半的情况**：现在 `CreateTask` 只在最后登记的 `Task` 上写 `origin`。
+  `check_out` 已经建好分支和 worktree、`finish_task` 还没登记任务时电脑退出，`created_by` 找不到，手机重发会再建一份。
+  `CreateTask` 和 `Handoff { mode: fork }` 一起改成"先预留"：
+  1. 在建 worktree **之前**，通过 `Engine::update` 在 `State` 里存一条预留记录 `PendingCreation { origin, task: TaskId, worktree, branch }`
+     （新字段 `#[serde(default)] pending_creations`），任务编号在这时就分配好；
+  2. `check_out`、`finish_task` 照常做，`finish_task` 登记任务的同一次 `update` 里删掉预留；
+  3. 重发（`Verdict::Recover`）或电脑重启时，`created_by` 先找已登记的任务，再找预留：worktree 和分支已经在了就用预留的编号和路径接着
+     `finish_task`，没建成就清掉残留后用同一个编号重来；
+  4. 测试：在 `check_out` 之后、`finish_task` 之前模拟退出，重发同一个命令编号，只得到一个任务、一个 worktree、一个分支。
+  `desk.rs` 判断要不要找回时把 `Handoff { mode: fork }` 也算上。
 - 分出新任务要用 git、要几秒，已经在 `ops::fork_task` 里不拿着锁做了；手机命令本来就在后台线程执行。
 - WSL 主机上的任务：命令带 `task`，`command_on` 会转过去；新任务的编号按 `remote_execute` 换算成电脑的编号。
 
@@ -601,6 +767,8 @@ Handoff { task: TaskId, to: String, mode: HandoffMode, #[serde(default)] request
 
 - **接力**会停下正在写的 Agent（它手上的这一轮会被打断）：写代码的 Agent 正在干活（`writing`）或在等你（`needs_you`）时，
   先确认："X 会停下，Y 在同一个文件夹里接着做"。空闲时，面板上的按钮本身就算确认。
+  确认只对用户看到的那个状态有效：命令带着 `seen`，电脑发现写代码的 Agent 或它的状态变了就拒绝（`taskChanged`），
+  手机重新显示当前状态，要用户再确认一次，不会停掉用户没看到的那一轮。
 - **分出新任务**不影响原来的任务，不需要再确认；电脑上没有空间、git 出错时回错误码，面板上显示。
 - 选了"就是它在写"的 Agent 做接力、选了不能审的 Agent 做审阅：按钮置灰，原因写在底部，和桌面一样。
 - 附加要求是用户的话，按现在的规则接在交接说明的最后（`handoff::user_words`），不会被当成 Duolo 自己说的话。
@@ -609,11 +777,12 @@ Handoff { task: TaskId, to: String, mode: HandoffMode, #[serde(default)] request
 
 | 项 | 人日 |
 |---|---|
-| `Handoff` 命令、`TaskOverview` 新字段、分出新任务的防重复、契约 | 1.5 |
+| `Handoff` 命令、`TaskOverview` 新字段、`seen` 核对、契约 | 1.5 |
+| 新建和分出任务的预留记录、中断恢复和测试 | 1.5 |
 | iOS 面板和入口 | 1.5 |
 | Android 面板和入口 | 1.5 |
 | 测试（含 WSL 转发、重发不会建两个任务）、文案 | 1 |
-| 合计 | 约 5.5 |
+| 合计 | 约 7 |
 
 ---
 
@@ -621,9 +790,9 @@ Handoff { task: TaskId, to: String, mode: HandoffMode, #[serde(default)] request
 
 | 阶段 | 内容 | 收益 | 人日 |
 |---|---|---|---|
-| **1** | 0.2 `features`；**审阅**全部（第 3 节）；**通知**的 (a) 补漏推、(b) 新字段、(c) 级别、分组、去重、角标、(i) 权限状态 | 高：最常见的"等你"不再漏掉；审阅已经做了七成，补完就能在手机上走完一轮 | 约 13 |
-| **2** | **转交**（第 4 节）；**账号**查看和切换（第 2 节，只做这台电脑） | 中：在外面也能换人、看额度、换号 | 约 14.5 |
-| **3** | 通知的 (d) 锁屏内容、(f) 电脑前有人时不推、(g) 每台手机的偏好、(e) 锁屏操作 | 中：少打扰、少开应用；成本主要在三个系统的空闲时间和后台执行 | 约 10 |
+| **1** | 0.2 `features`；**审阅**全部（第 3 节）；**通知**的 (a) 补漏推、(b) 新字段、(c) 级别、分组、去重、角标、(i) 权限状态 | 高：最常见的"等你"不再漏掉；审阅已经做了七成，补完就能在手机上走完一轮 | 约 17 |
+| **2** | **转交**（第 4 节）；**账号**查看和切换（第 2 节，只做这台电脑） | 中：在外面也能换人、看额度、换号 | 约 16.5 |
+| **3** | 通知的 (d) 锁屏内容、(f) 电脑前有人时不推、(g) 每台手机的偏好、(e) 锁屏操作 | 中：少打扰、少开应用；成本主要在三个系统的空闲时间和后台执行 | 约 10.5 |
 | **4（可选）** | 通知的 (h) 额度和定时任务提醒；WSL 主机的账号；"立刻对这个任务生效"的换号；应用没打开时撤掉已处理的通知；锁屏直接回答 Agent 的问题 | 低到中 | 按需估 |
 
 每个阶段单独发版。电脑端先发（只是多了能力，旧手机不受影响），手机再发。
@@ -638,10 +807,10 @@ Handoff { task: TaskId, to: String, mode: HandoffMode, #[serde(default)] request
 
 | # | 问题 | 我的建议 |
 |---|---|---|
-| D1 | **默认推送哪些事件** | 默认开：等你选、方案待批准、Bot 在问、审阅等你定、异常退出、审阅失败、写完、审完。默认关：自动换了账号。账号全部用完：开。定时任务被自动暂停：开（低级别）。手机上都能单独关 |
+| D1 | **默认推送哪些事件** | 默认开：等你选、方案待批准、Bot 在问、审阅等你定、异常退出、审阅失败、写完、审完。默认关：自动换了账号。账号全部用完：开。定时任务被自动暂停：开（低级别）。手机上按每一种（`reason`）单独开关，例如能只关"方案待批准"、保留"等你选" |
 | D2 | **锁屏显示多少内容** | 默认"任务名、状态和第一句"（和现在一样），同时跟着系统的"显示预览"设置走；手机设置里能改成另外两档 |
 | D3 | **哪些用 Time Sensitive**（能穿过专注模式） | 等你选、方案待批准、Bot 在问、异常退出；做完、审完用普通级别 |
-| D4 | **锁屏操作的范围** | 允许不打开应用批准方案，但要先解锁（Face ID），方案里有 `hard` / `external` 动作时不给这个按钮；允许"交回修改"和"开始审阅"；**不允许**在锁屏上直接回答 Agent 的权限提问（选项的意思因 Agent 而异，看不到详情容易答错） |
+| D4 | **锁屏操作的范围** | 只对"不会动代码"的方案（只有只读或可撤销的动作，没有任务和定时任务）提供锁屏批准，要先解锁（Face ID），电脑执行时再核对一遍；其他方案只能打开看；允许"交回修改"和"开始审阅"；**不允许**在锁屏上直接回答 Agent 的权限提问（选项的意思因 Agent 而异，看不到详情容易答错） |
 | D5 | **电脑前有人时** | 默认"延迟"：做完了不推，要你处理的等 3 分钟还没人管再推；"有人"指最近 2 分钟有键盘鼠标操作，不要求 Duolo 窗口在前台；手机上可以改成"照常推送"或"不推" |
 | D6 | **手动切换账号要不要确认** | 不弹确认框，切换后显示一条可以撤销的提示（只影响之后启动的 Agent）；第一版不做"立刻对正在运行的任务生效" |
 | D7 | **手机上显示账号邮箱吗** | 显示完整邮箱（端到端加密，只有这台手机能看到）；推送里永远不放 |

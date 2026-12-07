@@ -232,16 +232,21 @@ pub struct Prompted {
     pub cmd: Command,
     /// 要写进标准输入的提示词。
     stdin: Option<String>,
+    /// Why its [`OneShot::files`] could not be written: then it is not started (they may be what keeps it safe,
+    /// e.g. a settings file that turns hooks off).
+    files_failed: Option<String>,
 }
 
 impl Prompted {
     /// `argv` 为空时返回 None。
     pub fn new(command: &OneShot, prompt: Option<&str>) -> Option<Self> {
         let program = command.argv.first()?;
-        Some(Self::build(command, prompt, is_batch_file(resolve(program))))
+        let files = crate::paths::Paths::discover().map(|paths| paths.root().join("agent-files"));
+        Some(Self::build(command, prompt, is_batch_file(resolve(program)), files.ok().as_deref()))
     }
 
-    fn build(one: &OneShot, prompt: Option<&str>, batch: bool) -> Self {
+    /// `files` is where [`OneShot::files`] go (None when Duolo's data folder is unknown).
+    fn build(one: &OneShot, prompt: Option<&str>, batch: bool, files: Option<&std::path::Path>) -> Self {
         let mut cmd = command(one.program());
         cmd.args(one.argv.iter().skip(1));
         if let Some(gate) = &one.features {
@@ -250,13 +255,16 @@ impl Prompted {
         for key in &one.env_remove {
             cmd.env_remove(key);
         }
-        // Written best effort: without them it runs as it would have before they were declared.
-        let files = (!one.files.is_empty())
-            .then(|| crate::paths::Paths::discover().ok())
-            .flatten()
-            .and_then(|paths| write_files(&paths.root().join("agent-files"), &one.files).ok());
-        let files = files.map(|dir| dir.display().to_string()).unwrap_or_default();
-        cmd.envs(one.env.iter().map(|(k, v)| (k, v.replace("{files}", &files))));
+        let mut files_failed = None;
+        let mut folder = String::new();
+        if !one.files.is_empty() {
+            match files.map(|base| write_files(base, &one.files)) {
+                Some(Ok(dir)) => folder = dir.display().to_string(),
+                Some(Err(err)) => files_failed = Some(err.to_string()),
+                None => files_failed = Some("Duolo's data folder is unknown".into()),
+            }
+        }
+        cmd.envs(one.env.iter().map(|(k, v)| (k, v.replace("{files}", &folder))));
         let mut stdin = None;
         match prompt {
             Some(prompt) if batch => {
@@ -274,7 +282,7 @@ impl Prompted {
             None => {}
         }
         cmd.stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() });
-        Self { cmd, stdin }
+        Self { cmd, stdin, files_failed }
     }
 
     /// 在 `dir` 里运行。同时设置 `PWD`：有的程序（例如 OpenCode）按 `PWD` 而不是真正的工作目录找项目，
@@ -285,6 +293,9 @@ impl Prompted {
 
     /// 启动，连同它之后启动的子进程一起管理（见 [`spawn_tree`]）。
     pub fn spawn(mut self) -> io::Result<(Child, ProcessTree)> {
+        if let Some(why) = self.files_failed {
+            return Err(io::Error::other(format!("cannot write the files it needs: {why}")));
+        }
         let (mut child, tree) = spawn_tree(&mut self.cmd)?;
         if let (Some(text), Some(mut pipe)) = (self.stdin, child.stdin.take()) {
             // 提示词可能比管道的缓冲区大，另开线程写，免得和读输出的一方互相等。
@@ -533,7 +544,7 @@ mod tests {
             features: Some(gate),
             ..Default::default()
         };
-        let mut prompted = Prompted::build(&one, Some("go"), false);
+        let mut prompted = Prompted::build(&one, Some("go"), false, None);
         prompted.cmd.stdout(Stdio::piped());
         let (child, _tree) = prompted.spawn().unwrap();
         let out = String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap();
@@ -545,7 +556,7 @@ mod tests {
         let run = |batch: bool| {
             // 打印参数个数和标准输入。提示词里有空格，免得 Windows 上 Git 自带的 sh 按换行拆开参数。
             let argv = ["sh", "-c", "echo $#; cat", "sh"].map(String::from).to_vec();
-            let mut prompted = Prompted::build(&argv.into(), Some("two words\nand lines"), batch);
+            let mut prompted = Prompted::build(&argv.into(), Some("two words\nand lines"), batch, None);
             prompted.cmd.stdout(Stdio::piped());
             let (child, _tree) = prompted.spawn().unwrap();
             String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap()
@@ -553,6 +564,27 @@ mod tests {
         assert_eq!(run(false), "1\n");
         assert_eq!(run(true), "0\ntwo words\nand lines");
         assert!(Prompted::new(&OneShot::default(), Some("x")).is_none());
+    }
+
+    /// The files may be what keeps it safe (Qwen Code's hooks off): when they cannot be written, it does not run.
+    #[test]
+    fn no_files_no_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let blocked = dir.path().join("not-a-folder");
+        std::fs::write(&blocked, "").unwrap();
+        let marker = dir.path().join("ran");
+        let argv = ["sh", "-c", &format!("touch {}", marker.display())].map(String::from).to_vec();
+        let one = OneShot { files: vec![("settings.json".into(), "{}".into())], ..OneShot::from(argv) };
+        let err = Prompted::build(&one, Some("go"), false, Some(&blocked)).spawn().unwrap_err();
+        assert!(err.to_string().contains("cannot write"), "{err}");
+        assert!(Prompted::build(&one, Some("go"), false, None).spawn().is_err(), "no data folder either");
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!marker.exists());
+        // Without files it runs as before.
+        let plain = OneShot { files: Vec::new(), ..one };
+        let (mut child, _tree) = Prompted::build(&plain, None, false, Some(&blocked)).spawn().unwrap();
+        child.wait().unwrap();
+        assert!(marker.exists());
     }
 
     #[test]
@@ -578,7 +610,7 @@ mod tests {
     #[test]
     fn prompt_is_not_read_as_an_option() {
         let run = |one: &OneShot, batch: bool| {
-            let mut prompted = Prompted::build(one, Some("- two words"), batch);
+            let mut prompted = Prompted::build(one, Some("- two words"), batch, None);
             prompted.cmd.stdout(Stdio::piped());
             let (child, _tree) = prompted.spawn().unwrap();
             String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap()

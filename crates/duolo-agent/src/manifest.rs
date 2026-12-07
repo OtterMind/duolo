@@ -389,6 +389,10 @@ pub struct TrustSpec {
     /// 设置了这个环境变量时，配置文件是它下面的 `env_file`。
     #[serde(default)]
     pub env: Option<String>,
+    /// A variable naming the configuration file itself (Gemini CLI's GEMINI_CLI_TRUSTED_FOLDERS_PATH): when it is
+    /// set, that file is used, before `env` and `file`.
+    #[serde(default)]
+    pub file_env: Option<String>,
     #[serde(default)]
     pub env_file: Option<String>,
     /// 信任哪个目录：`worktree` 是任务的目录（关任务时删掉这一项），`repo` 是主仓库。

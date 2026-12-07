@@ -195,7 +195,7 @@ Grok 1.0.92 要注意的（实测）：
 | 状态 | 认画面（它不报告） | OSC 7501 | 认画面（它不报告） | 认画面（它不报告） |
 | 会话编号 | Duolo 定（`--session-id`） | 用它的命令列出会话认（`session list --json`）：它不接受别人定的编号 | Duolo 定（`--session-id`） | 用它的命令列出会话认（`history --json`，时间是 RFC 3339） |
 | 恢复会话 | `--resume <id>` | `--session <id>`，不知道时 `--continue` | `--resume <id>`，不知道时 `--continue` | 只按编号（`--id`） |
-| 信任文件夹 | `~/.gemini/trustedFolders.json`（或 `$GEMINI_CLI_HOME` 下）记一条 `TRUST_FOLDER`；已有规则管到这个目录（包括用户设的 `DO_NOT_TRUST`）时不加，终端、聊天都读它 | `~/.kimi-code/workspace-trust/` 下每个目录一条记录 | `~/.codebuddy/settings.json` 的 `trustedDirectories` | 不问 |
+| 信任文件夹 | `~/.gemini/trustedFolders.json`（或 `$GEMINI_CLI_HOME` 下）记一条 `TRUST_FOLDER`；设了 `GEMINI_CLI_TRUSTED_FOLDERS_PATH` 时写那个文件；已有规则管到这个目录（包括用户设的 `DO_NOT_TRUST`）时不加，终端、聊天都读它 | `~/.kimi-code/workspace-trust/` 下每个目录一条记录 | `~/.codebuddy/settings.json` 的 `trustedDirectories` | 不问 |
 | 升级提示 | 没见过 | `KIMI_CODE_NO_AUTO_UPDATE=1` | `DISABLE_AUTOUPDATER=1` | 没见过 |
 | 权限怎么选 | `--approval-mode` | `--yolo`（有风险的才问）、`--auto`（都不问） | `--permission-mode` | `--auto-approve`（它的终端界面默认什么都不问，"先问"要明说） |
 | 当审阅者（终端里） | `--approval-mode plan` | `--plan` | `--permission-mode plan` | `--plan` |

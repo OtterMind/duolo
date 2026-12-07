@@ -137,6 +137,7 @@ format = "claude"          # 用哪段代码写，见 crates/duolo-agent/src/tru
 file = ".toy.json"         # 配置文件，相对家目录
 env = "TOY_HOME"           # 设置了这个环境变量时，配置文件是它下面的 env_file
 env_file = "config.json"
+file_env = "TOY_TRUSTED_PATH"  # 直接指向配置文件本身的环境变量（Gemini 的 GEMINI_CLI_TRUSTED_FOLDERS_PATH），设了时优先
 scope = "worktree"         # worktree：任务的目录（关任务时删掉这一项）；repo：主仓库（留着）
 
 [env]

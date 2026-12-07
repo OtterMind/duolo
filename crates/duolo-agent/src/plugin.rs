@@ -558,7 +558,8 @@ impl Plugin {
             TrustScope::Worktree => worktree,
             TrustScope::Repo => repo,
         };
-        let file = home.config_file(&spec.file, spec.env.as_deref(), spec.env_file.as_deref());
+        let named = spec.file_env.as_deref().and_then(|var| home.env_dir(var));
+        let file = named.unwrap_or_else(|| home.config_file(&spec.file, spec.env.as_deref(), spec.env_file.as_deref()));
         let granted = trust::retrying(|| store.grant(&file, &trust::real_path(dir)))?;
         let created = match granted {
             trust::Granted::Nothing => return Ok(None),
@@ -659,6 +660,35 @@ mod tests {
         );
         let approve = ["--approve".to_string()];
         assert_eq!(p.launch(start(AgentRole::Reviewer, Permission::Full, &approve)).args, ["--plan", "--", "fix it"]);
+    }
+
+    /// A variable naming the trust file itself is followed, in both directions: the user's distrust there stays,
+    /// and a new folder is trusted there (not in the default file the agent would not read).
+    #[test]
+    fn trust_follows_a_variable_naming_the_file() {
+        let text = "schema = 1\nid = \"x\"\nname = \"X\"\ncommand = \"x\"\n\
+                    [trust]\nformat = \"trust-levels\"\nfile = \".x/trusted.json\"\n\
+                    file_env = \"X_TRUSTED_PATH\"\nscope = \"worktree\"\n";
+        let p = Plugin::new(Manifest::parse(text).unwrap(), None);
+        let dir = tempfile::tempdir().unwrap();
+        let named = dir.path().join("elsewhere.json");
+        let home = Home::User.with_vars([("X_TRUSTED_PATH".to_string(), named.display().to_string())]);
+        let repo = dir.path().join("repo");
+        let read = || std::fs::read_to_string(&named).unwrap();
+        // Distrusted by the user in the named file: nothing is added.
+        let parent = dir.path().join("w");
+        let worktree = parent.join("1-x");
+        std::fs::create_dir_all(&worktree).unwrap();
+        let real_parent = parent.canonicalize().unwrap();
+        std::fs::write(&named, format!("{{\"{}\": \"DO_NOT_TRUST\"}}", real_parent.display())).unwrap();
+        assert_eq!(p.trust(&home, &worktree, &repo).unwrap(), None);
+        assert!(!read().contains("1-x"));
+        // A new task folder elsewhere: trusted in the named file.
+        let other = dir.path().join("v/2-y");
+        std::fs::create_dir_all(&other).unwrap();
+        let (file, created) = p.trust(&home, &other, &repo).unwrap().unwrap();
+        assert_eq!((file, created), (named.clone(), true));
+        assert!(read().contains("2-y"), "{}", read());
     }
 
     /// Chat mode passes the terminal's instructions unless `[chat]` says otherwise.

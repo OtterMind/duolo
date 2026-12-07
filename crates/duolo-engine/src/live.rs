@@ -991,6 +991,15 @@ mod tests {
         crate::ops::execute(engine, command)
     }
 
+    /// The folder as agents record it: on Windows without the `\\?\` that `canonicalize` adds.
+    fn plain(path: PathBuf) -> PathBuf {
+        let text = path.display().to_string();
+        match text.strip_prefix(r"\\?\") {
+            Some(rest) if !rest.starts_with(r"UNC\") => PathBuf::from(rest),
+            _ => path,
+        }
+    }
+
     fn screen(engine: &Engine, key: AgentKey) -> String {
         engine.session(key).map(|s| s.with_screen(|s| s.contents())).unwrap_or_default()
     }
@@ -1478,14 +1487,17 @@ mod tests {
         let plugin = dir.path().join("home/agents/toy");
         std::fs::create_dir_all(&plugin).unwrap();
         let agent = dir.path().join("toy.pl");
-        // An Enter within 150 ms of the last typed byte is a new line; a later one sends.
-        let script = r#"use Time::HiRes qw(time); $|=1; system("stty raw -echo"); print "\e[?2004h> ";
-            my ($buf, $last) = ("", 0);
-            while (sysread(STDIN, my $c, 1)) {
-              if ($c eq "\r") { if (time - $last < 0.15) { $buf .= "|"; next } (my $t = $buf) =~ s/\e\[20[01]~//g;
-                print "\r\nSENT:$t\r\n> "; $buf = ""; next }
-              $last = time; $buf .= $c; (my $t = $buf) =~ s/\e\[20[01]~//g; $t =~ s/\e\[?2?0?[01]?~?$//;
-              print "\r\e[K> $t";
+        // An Enter that arrives in the same read as typed text is a new line; one that arrives on its own sends.
+        // (By what arrives together, not by the time between reads: a slow reader would see everything late.)
+        let script = r#"$|=1; system("stty raw -echo"); print "\e[?2004h> "; my $buf = "";
+            while (sysread(STDIN, my $chunk, 4096)) {
+              my $typed = 0;
+              for my $c (split //, $chunk) {
+                if ($c eq "\r") { if ($typed) { $buf .= "|"; next } (my $t = $buf) =~ s/\e\[20[01]~//g;
+                  print "\r\nSENT:$t\r\n"; $buf = ""; next }
+                $typed = 1; $buf .= $c;
+              }
+              (my $t = $buf) =~ s/\e\[20[01]~//g; print "\r\e[K> $t";
             }"#;
         std::fs::write(&agent, script).unwrap();
         let manifest = format!(
@@ -1529,7 +1541,7 @@ mod tests {
         let task = engine.create_task(&project, "Export orders").unwrap();
         let key = engine.writer_key(task).unwrap();
         engine.start_agent(key).unwrap();
-        let worktree = engine.state().task(task).unwrap().worktree.canonicalize().unwrap();
+        let worktree = plain(engine.state().task(task).unwrap().worktree.canonicalize().unwrap());
         let read = || {
             serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(home.join(".claude.json")).unwrap())
                 .unwrap()
@@ -1547,7 +1559,7 @@ mod tests {
         let home = dir.path().join("user-home");
         std::fs::create_dir_all(&home).unwrap();
         let task = engine.create_task(&project, "Export orders").unwrap();
-        let worktree = engine.state().task(task).unwrap().worktree.canonicalize().unwrap();
+        let worktree = plain(engine.state().task(task).unwrap().worktree.canonicalize().unwrap());
         let own = serde_json::json!({"projects": {worktree.display().to_string(): {"hasTrustDialogAccepted": true}}});
         std::fs::write(home.join(".claude.json"), own.to_string()).unwrap();
         let key = engine.writer_key(task).unwrap();

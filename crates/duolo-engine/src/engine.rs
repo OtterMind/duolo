@@ -1466,7 +1466,10 @@ impl Engine {
     }
 
     /// 把按键或文字原样写给 Agent。
+    /// Typing there takes over from Duolo: an Enter it was still to press for a message is not pressed (the
+    /// input box may now hold the user's own draft).
     pub fn write(&mut self, key: AgentKey, bytes: &[u8]) -> Result<()> {
+        self.live.submitting.remove(&key);
         self.sessions.get_mut(&key).ok_or(UserError::AgentNotRunning)?.write(bytes)
     }
 

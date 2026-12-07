@@ -87,10 +87,17 @@ pub(crate) struct Submitting {
     pub(crate) enter_at: Option<Instant>,
     /// The process the message was pasted into (see [`Engine::session_id`]): Enter is never pressed in another.
     pub(crate) process: Option<u64>,
+    /// The message was seen in the input box: once it is gone after that, it was sent or cleared, while before
+    /// that the agent may still be drawing it.
+    pub(crate) seen: bool,
+    /// It has more than one line, which some agents show as a `[Pasted text …]` placeholder.
+    multi_line: bool,
 }
 
 /// How long a delayed Enter waits at most for a dialog to go away before it is given up.
 const DELAYED_ENTER_LIMIT: Duration = Duration::from_secs(30);
+/// How long a delayed Enter waits at most for the message to show in the input box (a slow redraw).
+const SHOW_LIMIT: Duration = Duration::from_secs(10);
 
 impl Submitting {
     pub(crate) fn new(
@@ -104,15 +111,16 @@ impl Submitting {
         let probe = squeezed.chars().skip(squeezed.chars().count().saturating_sub(PROBE_CHARS)).collect();
         let now = Instant::now();
         let enter_at = (!delay.is_zero()).then(|| now + delay);
-        Self { probe, retry, sent: now, pressed: now, enter_at, process }
+        let multi_line = text.trim().contains('\n');
+        Self { probe, retry, sent: now, pressed: now, enter_at, process, seen: false, multi_line }
     }
 
-    /// The input box still holds the message: its end reaches the cursor's row (it may begin on the row above
-    /// when the message wraps, but text that ends above, such as a message already sent, does not count), or
-    /// the placeholder some agents show for a paste is there.
+    /// The input box still holds the message: its end reaches the cursor's row (it may begin on rows above when
+    /// the message wraps, but text that ends above, such as a message already sent, does not count), or, for a
+    /// message of several lines, the placeholder some agents show for a paste is there.
     fn still_typed(&self, (above, row): &(String, String)) -> bool {
         let (above, row) = (squeeze(above), squeeze(row));
-        if row.contains("[pasted") {
+        if self.multi_line && row.contains("[pasted") {
             return true;
         }
         if self.probe.is_empty() {
@@ -132,11 +140,14 @@ fn squeeze(text: &str) -> String {
 }
 
 /// The row with the cursor (the input box, not the conversation above it where a sent message shows) and the
-/// row above it, where a wrapped message begins.
+/// rows above it where the end of a wrapped message can be: enough of them for [`PROBE_CHARS`] on a narrow
+/// terminal (counting half a row as text, for boxes and prompts).
 fn input_rows(screen: &duolo_pty::Screen) -> (String, String) {
     let (row, _) = screen.cursor_position();
     let (_, cols) = screen.size();
-    let above = if row > 0 { screen.contents_between(row - 1, 0, row - 1, cols) } else { String::new() };
+    let rows_above = PROBE_CHARS.div_ceil(usize::from(cols / 2).max(1)).max(1);
+    let first = row.saturating_sub(u16::try_from(rows_above).unwrap_or(u16::MAX));
+    let above = (first..row).map(|r| screen.contents_between(r, 0, r, cols)).collect::<Vec<_>>().join("\n");
     (above, screen.contents_between(row, 0, row, cols))
 }
 
@@ -644,6 +655,10 @@ impl Engine {
     /// sent or cleared it).
     fn press_delayed_enter(&mut self, key: AgentKey, at: Instant) {
         if Instant::now() < at {
+            let typed = self.sessions.get(&key).map(|s| s.with_screen(input_rows));
+            if let (Some(rows), Some(submit)) = (typed, self.live.submitting.get_mut(&key)) {
+                submit.seen |= submit.still_typed(&rows);
+            }
             return;
         }
         let choosing = self.plugin_of(key).map(|p| p.screen().clone()).unwrap_or_default();
@@ -660,7 +675,11 @@ impl Engine {
         }
         let typed = self.live.submitting.get(&key).is_some_and(|s| s.still_typed(&session.with_screen(input_rows)));
         if !typed {
-            self.live.submitting.remove(&key);
+            // Gone after it showed: sent or cleared. Not shown yet: the agent may still be drawing it.
+            let seen = self.live.submitting.get(&key).is_some_and(|s| s.seen);
+            if seen || at.elapsed() >= SHOW_LIMIT {
+                self.live.submitting.remove(&key);
+            }
             return;
         }
         let _ = session.write(b"\r");
@@ -1450,7 +1469,8 @@ mod tests {
         assert!(submit.still_typed(&rows("│ > Export the orders as CSV fi │", "│ les │")));
         // Sent: it shows above, the input box is empty.
         assert!(!submit.still_typed(&rows("Export the orders as CSV files", "> ")));
-        assert!(submit.still_typed(&rows("", "> [Pasted text #1 +3 lines]")));
+        let pasted = Submitting::new("Export the orders\nas CSV files", None, Duration::ZERO, Some(1));
+        assert!(pasted.still_typed(&rows("", "> [Pasted text #1 +3 lines]")));
     }
 
     /// Reviewing in the terminal needs a read-only way to start, not a background review command; an agent with
@@ -1480,30 +1500,30 @@ mod tests {
         engine.shutdown();
     }
 
-    /// An agent that takes an Enter arriving with the paste as a new line (CodeBuddy Code): with `submit_delay_ms`
-    /// Duolo presses it a moment later, and a message sent meanwhile waits instead of joining the first one.
-    /// Unix only, like the other tests with a Perl agent in raw mode: under Windows' ConPTY its reads do not show
-    /// when the input arrived.
+    /// A Perl agent that takes an Enter arriving in the same read as typed text as a new line (`|`) and one that
+    /// arrives on its own as sending (`SENT:`), like CodeBuddy Code; it shows what was typed `echo_delay`
+    /// seconds after reading it (a slow redraw). Declared with `submit_delay_ms = 400`, started on a task.
+    /// (By what arrives together, not by the time between reads: a slow reader would see everything late.)
     #[cfg(unix)]
-    #[test]
-    fn a_delayed_enter_sends_the_message() {
+    fn delayed_enter_agent(echo_delay: f64) -> (tempfile::TempDir, Engine, AgentKey) {
         let (dir, engine, project) = engine("cat");
         drop(engine);
         let plugin = dir.path().join("home/agents/toy");
         std::fs::create_dir_all(&plugin).unwrap();
         let agent = dir.path().join("toy.pl");
-        // An Enter that arrives in the same read as typed text is a new line; one that arrives on its own sends.
-        // (By what arrives together, not by the time between reads: a slow reader would see everything late.)
-        let script = r#"$|=1; system("stty raw -echo"); print "\e[?2004h> "; my $buf = "";
-            while (sysread(STDIN, my $chunk, 4096)) {
+        let script = format!(
+            r#"$|=1; system("stty raw -echo"); print "\e[?2004h> "; my $buf = "";
+            while (sysread(STDIN, my $chunk, 4096)) {{
               my $typed = 0;
-              for my $c (split //, $chunk) {
-                if ($c eq "\r") { if ($typed) { $buf .= "|"; next } (my $t = $buf) =~ s/\e\[20[01]~//g;
-                  print "\r\nSENT:$t\r\n"; $buf = ""; next }
+              for my $c (split //, $chunk) {{
+                if ($c eq "\r") {{ if ($typed) {{ $buf .= "|"; next }} (my $t = $buf) =~ s/\e\[20[01]~//g;
+                  print "\r\nSENT:$t\r\n"; $buf = ""; next }}
                 $typed = 1; $buf .= $c;
-              }
+              }}
+              select(undef, undef, undef, {echo_delay}) if $typed;
               (my $t = $buf) =~ s/\e\[20[01]~//g; print "\r\e[K> $t";
-            }"#;
+            }}"#
+        );
         std::fs::write(&agent, script).unwrap();
         let manifest = format!(
             "schema = 1\nid = \"toy\"\nname = \"Toy\"\ncommand = \"perl\"\n\
@@ -1517,6 +1537,79 @@ mod tests {
         let opts = crate::TaskOptions { writer: Some(toy), ..Default::default() };
         let task = engine.create_task_with(&project, "Export orders", &opts).unwrap();
         let key = engine.writer_key(task).unwrap();
+        (dir, engine, key)
+    }
+
+    /// Waits until no send is being watched.
+    fn settle_sends(engine: &mut Engine) {
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while !engine.live.submitting.is_empty() {
+            assert!(Instant::now() < deadline, "a send is still watched");
+            engine.poll_events();
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// The user types while Duolo waits to press Enter: the input box is theirs now, nothing is pressed.
+    #[cfg(unix)]
+    #[test]
+    fn typing_during_a_delayed_enter_takes_over() {
+        let (_dir, mut engine, key) = delayed_enter_agent(0.0);
+        engine.start_agent(key).unwrap();
+        wait_screen(&mut engine, key, "SENT:Export orders");
+        settle_sends(&mut engine);
+        engine.submit(key, "and Excel").unwrap();
+        engine.write(key, b" and more").unwrap();
+        for _ in 0..30 {
+            engine.poll_events();
+            thread::sleep(Duration::from_millis(50));
+        }
+        let shown = screen(&engine, key);
+        assert!(!shown.contains("SENT:and Excel"), "{shown}");
+        assert!(engine.live.submitting.is_empty());
+        engine.shutdown();
+    }
+
+    /// A slow redraw: the message is not on the screen yet when its Enter is due. Duolo waits for it to show
+    /// instead of giving up (which left it in the input box, and the next message pasted after it).
+    #[cfg(unix)]
+    #[test]
+    fn a_delayed_enter_waits_for_a_slow_redraw() {
+        let (_dir, mut engine, key) = delayed_enter_agent(1.0);
+        engine.start_agent(key).unwrap();
+        wait_screen(&mut engine, key, "SENT:Export orders");
+        settle_sends(&mut engine);
+        engine.submit(key, "and Excel").unwrap();
+        engine.submit(key, "and PDF").unwrap();
+        wait_screen(&mut engine, key, "SENT:and PDF");
+        let shown = screen(&engine, key);
+        let sent: Vec<&str> = shown.lines().filter(|l| l.starts_with("SENT:")).collect();
+        assert_eq!(sent, ["SENT:Export orders", "SENT:and Excel", "SENT:and PDF"], "{shown}");
+        engine.shutdown();
+    }
+
+    #[test]
+    fn the_end_of_a_message_is_found_across_narrow_rows() {
+        // 10 columns: "Export the orders as CSV files" ends over three rows above the cursor's.
+        let mut terminal = vt100::Parser::new(6, 10, 0);
+        terminal.process(b"> Export the orders as CSV files");
+        let rows = input_rows(terminal.screen());
+        let submit = Submitting::new("Export the orders as CSV files", None, Duration::ZERO, Some(1));
+        assert!(submit.still_typed(&rows), "{rows:?}");
+        // One line of text is never a paste placeholder.
+        let rows = (String::new(), "> [Pasted text #1 +3 lines]".to_string());
+        assert!(!Submitting::new("one line", None, Duration::ZERO, Some(1)).still_typed(&rows));
+        assert!(Submitting::new("two\nlines", None, Duration::ZERO, Some(1)).still_typed(&rows));
+    }
+
+    /// An agent that takes an Enter arriving with the paste as a new line (CodeBuddy Code): with `submit_delay_ms`
+    /// Duolo presses it a moment later, and a message sent meanwhile waits instead of joining the first one.
+    /// Unix only, like the other tests with a Perl agent in raw mode: under Windows' ConPTY its reads do not show
+    /// when the input arrived.
+    #[cfg(unix)]
+    #[test]
+    fn a_delayed_enter_sends_the_message() {
+        let (_dir, mut engine, key) = delayed_enter_agent(0.0);
         engine.start_agent(key).unwrap();
         wait_screen(&mut engine, key, "SENT:Export orders");
         let deadline = Instant::now() + Duration::from_secs(5);

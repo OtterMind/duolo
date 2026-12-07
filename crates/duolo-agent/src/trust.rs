@@ -217,11 +217,15 @@ impl Store for TrustLevels {
         replace(file, &text, &serde_json::to_string_pretty(&config)?)
     }
 
-    /// The rule for exactly that folder; rules for folders above it stay (they cover others).
+    /// A `TRUST_FOLDER` rule for exactly that folder. Others stay: `TRUST_PARENT` keyed by the folder covers its
+    /// parent (and other tasks there), `DO_NOT_TRUST` is the user's say, and rules above it cover other folders.
     fn forget(&self, file: &Path, dir: &Path) -> Result<()> {
         let Some((text, mut config)) = read_json(file)? else { return Ok(()) };
         let key = dir.display().to_string();
         let Some(rules) = config.as_object_mut() else { return Ok(()) };
+        if rules.get(&key).and_then(Value::as_str) != Some("TRUST_FOLDER") {
+            return Ok(());
+        }
         if rules.shift_remove(&key).is_some() {
             replace(file, &text, &serde_json::to_string_pretty(&config)?)?;
         }
@@ -528,6 +532,13 @@ mod tests {
         fs::write(&file, r#"{"/w/shop/1-x/sub": "TRUST_PARENT"}"#).unwrap();
         TrustLevels.grant(&file, wt).unwrap();
         assert!(read().get("/w/shop/1-x").is_none());
+        // TRUST_PARENT keyed by the task's folder trusts the folder above, for other tasks too: forgetting the
+        // task's folder leaves it, and an explicit distrust of the folder as well.
+        for rules in [r#"{"/w/shop/1-x": "TRUST_PARENT"}"#, r#"{"/w/shop/1-x": "DO_NOT_TRUST"}"#] {
+            fs::write(&file, rules).unwrap();
+            TrustLevels.forget(&file, wt).unwrap();
+            assert_eq!(fs::read_to_string(&file).unwrap(), rules);
+        }
         // A sibling with a longer name is not a parent.
         fs::write(&file, r#"{"/w/shop/1": "DO_NOT_TRUST"}"#).unwrap();
         TrustLevels.grant(&file, wt).unwrap();

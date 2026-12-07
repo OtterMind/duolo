@@ -642,7 +642,7 @@ fn transcript_envs(spec: &crate::manifest::TranscriptSpec) -> Vec<&str> {
 /// the task's folder where it runs), else its default.
 fn trust_file(spec: &TrustSpec, home: &Home, worktree: &Path) -> std::path::PathBuf {
     let named = spec.file_env.as_deref().and_then(|var| home.env_path(var, worktree));
-    named.unwrap_or_else(|| home.config_file(&spec.file, spec.env.as_deref(), spec.env_file.as_deref()))
+    named.unwrap_or_else(|| home.config_file(&spec.file, spec.env.as_deref(), spec.env_file.as_deref(), worktree))
 }
 
 #[cfg(test)]

@@ -301,8 +301,17 @@ mod tests {
     #[test]
     fn a_started_agent_keeps_the_environment_it_was_started_with() {
         let (dir, mut engine, project) = crate::engine::tests::engine_with_repo();
+        // The agent's home and config folders are the test's own: with the user's home in use, starting it
+        // trusts the task's folder in its config file, which must not be the real one.
+        let agent_home = dir.path().join("agent-home");
+        std::fs::create_dir_all(&agent_home).unwrap();
+        std::fs::write(agent_home.join(".claude.json"), "{}").unwrap();
+        let own = serde_json::to_string(&agent_home.display().to_string()).unwrap();
         let settings = |value: &str| {
-            let text = format!(r#"{{"permission": "own", "agent_env": {{"claude": {{"X_DATA": "{value}"}}}}}}"#);
+            let text = format!(
+                r#"{{"permission": "own", "agent_env": {{"claude": {{"X_DATA": "{value}", "HOME": {own},
+                    "USERPROFILE": {own}, "CLAUDE_CONFIG_DIR": {own}}}}}}}"#
+            );
             std::fs::write(dir.path().join("home/settings.json"), text).unwrap();
         };
         settings("/started/with");
@@ -313,6 +322,8 @@ mod tests {
         settings("/changed/later");
         let value = engine.home_of(key).vars().into_iter().rev().find(|(k, _)| k == "X_DATA").map(|(_, v)| v);
         assert_eq!(value.as_deref(), Some("/started/with"));
+        let config = std::fs::read_to_string(agent_home.join(".claude.json")).unwrap();
+        assert!(config.contains("hasTrustDialogAccepted"), "trusted in the test's own config: {config}");
         engine.shutdown();
     }
 

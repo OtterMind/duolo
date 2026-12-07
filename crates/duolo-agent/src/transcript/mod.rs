@@ -86,34 +86,52 @@ pub(crate) fn format(name: &str) -> Option<&'static dyn Format> {
     }
 }
 
-/// 去哪里找 Agent 的数据目录。
+/// Where to find an agent's data, read with the environment it is started with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Home {
-    /// 用户的家目录，Agent 自己的环境变量优先。
+    /// The user's home folder; the agent's own variables (in Duolo's environment) come first.
     User,
-    /// 指定的目录（测试用），不看环境变量。
+    /// A given folder (tests), no variables looked at.
     At(PathBuf),
-    /// 和 `User` 一样，只是 Agent 启动时还设了这些环境变量（后面的优先）：用某个账号时的（见
-    /// `Plugin::home_for`），设置里给这种 Agent 加的（见 [`Home::with_vars`]）。
+    /// Like `User`, with the variables the agent is also started with (later ones win): an account's (see
+    /// `Plugin::home_for`), those set for this kind of agent in the settings (see [`Home::with_vars`]). A `HOME`
+    /// (`USERPROFILE` on Windows) among them is its home folder.
     With(Vec<(String, std::ffi::OsString)>),
 }
 
 impl Home {
     /// Agent 的一个配置文件：设置了 `env` 时是它下面的 `env_file`，否则是家目录下的 `file`。
     /// 账号文件夹里链接到默认文件夹的（见 `accounts::prepare`），写的是链接指向的文件：直接替换会把链接换成普通文件。
-    pub(crate) fn config_file(&self, file: &str, env: Option<&str>, env_file: Option<&str>) -> PathBuf {
+    /// A folder in `env` is read as the agent reads it, from `cwd` (where it runs) when relative.
+    pub(crate) fn config_file(&self, file: &str, env: Option<&str>, env_file: Option<&str>, cwd: &Path) -> PathBuf {
         match self {
             Self::At(home) => home.join(file),
-            _ => match env.and_then(|name| self.var(name)).filter(|dir| !dir.is_empty()) {
+            _ => match env.and_then(|name| self.env_path(name, cwd)) {
                 Some(dir) => {
-                    let path = PathBuf::from(dir).join(env_file.unwrap_or(file));
+                    let path = dir.join(env_file.unwrap_or(file));
                     match std::fs::symlink_metadata(&path) {
                         Ok(meta) if meta.file_type().is_symlink() => std::fs::canonicalize(&path).unwrap_or(path),
                         _ => path,
                     }
                 }
-                None => duolo_core::process::home_dir().join(file),
+                None => self.home().join(file),
             },
+        }
+    }
+
+    /// The agent's home folder: the `HOME` it is started with when one is set for it, else the user's.
+    pub(crate) fn home(&self) -> PathBuf {
+        let name = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+        match self {
+            Self::At(home) => home.clone(),
+            Self::With(vars) => vars
+                .iter()
+                .rev()
+                .find(|(var, _)| same_var(var, name, cfg!(windows)))
+                .map(|(_, value)| PathBuf::from(value))
+                .filter(|dir| dir.is_absolute())
+                .unwrap_or_else(duolo_core::process::home_dir),
+            Self::User => duolo_core::process::home_dir(),
         }
     }
 
@@ -122,10 +140,7 @@ impl Home {
     pub(crate) fn data_dir(&self, default: &str, envs: &[&str], cwd: &Path) -> PathBuf {
         match self {
             Self::At(home) => home.join(default),
-            _ => envs
-                .iter()
-                .find_map(|name| self.env_path(name, cwd))
-                .unwrap_or_else(|| duolo_core::process::home_dir().join(default)),
+            _ => envs.iter().find_map(|name| self.env_path(name, cwd)).unwrap_or_else(|| self.home().join(default)),
         }
     }
 
@@ -139,7 +154,7 @@ impl Home {
 
     /// Like [`Home::env_dir`], read the way agents do: `~` is the home folder, a relative path is from `cwd`.
     pub(crate) fn env_path(&self, name: &str, cwd: &Path) -> Option<PathBuf> {
-        self.env_dir(name).map(|path| agent_path(&path, cwd))
+        self.env_dir(name).map(|path| agent_path(&path, &self.home(), cwd))
     }
 
     /// Agent 看到的环境变量。
@@ -186,12 +201,11 @@ fn same_var(a: &str, b: &str, windows: bool) -> bool {
 
 /// A path from an agent's environment, as the agent reads it: `~` (alone or followed by a separator) is the home
 /// folder, and a relative path is from `cwd`, the folder it runs in.
-pub(crate) fn agent_path(path: &Path, cwd: &Path) -> PathBuf {
+pub(crate) fn agent_path(path: &Path, home: &Path, cwd: &Path) -> PathBuf {
     let text = path.to_string_lossy();
-    let home = || duolo_core::process::home_dir();
     let expanded = match text.strip_prefix('~') {
-        Some("") => home(),
-        Some(rest) if rest.starts_with(['/', '\\']) => home().join(&rest[1..]),
+        Some("") => home.to_path_buf(),
+        Some(rest) if rest.starts_with(['/', '\\']) => home.join(&rest[1..]),
         _ => path.to_path_buf(),
     };
     if expanded.is_absolute() {
@@ -592,7 +606,7 @@ mod tests {
         // PATH 一定有值，借来当作 Agent 的变量。
         let path = PathBuf::from(std::env::var_os("PATH").unwrap());
         let cwd = Path::new("/w/1-x");
-        let path = agent_path(&path, cwd);
+        let path = agent_path(&path, &duolo_core::process::home_dir(), cwd);
         assert_eq!(Home::User.data_dir(".x", &["PATH"], cwd), path);
         assert_eq!(Home::User.data_dir(".x", &["DUOLO_NO_SUCH_VAR", "PATH"], cwd), path, "the first one set");
         assert!(Home::User.data_dir(".x", &["DUOLO_NO_SUCH_VAR"], cwd).ends_with(".x"));
@@ -607,6 +621,24 @@ mod tests {
         assert_eq!(tilde.data_dir(".x", &["PATH"], cwd), duolo_core::process::home_dir().join("runtime"));
         let relative = Home::User.with_vars([("PATH".to_string(), "runtime".to_string())]);
         assert_eq!(relative.data_dir(".x", &["PATH"], cwd), cwd.join("runtime"));
+        // A config folder named relatively is in the task's folder too, not where Duolo runs.
+        let conf = Home::User.with_vars([("PATH".to_string(), "conf".to_string())]);
+        assert_eq!(conf.config_file(".x/s.json", Some("PATH"), Some("s.json"), cwd), cwd.join("conf/s.json"));
+    }
+
+    /// A home folder set for the agent alone: its default folders and `~` are there, not in the user's.
+    #[test]
+    fn the_agents_own_home_folder_counts() {
+        let name = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+        let cwd = Path::new("/w/1-x");
+        for root in [std::env::temp_dir().join("duolo-home-a"), std::env::temp_dir().join("duolo-home-b")] {
+            let home = Home::User.with_vars([(name.to_string(), root.display().to_string())]);
+            assert_eq!(home.data_dir(".x", &["DUOLO_NO_SUCH_VAR"], cwd), root.join(".x"));
+            assert_eq!(home.config_file(".x.json", None, None, cwd), root.join(".x.json"));
+            let tilde = home.with_vars([("X_DIR".to_string(), "~/runtime".to_string())]);
+            assert_eq!(tilde.data_dir(".x", &["X_DIR"], cwd), root.join("runtime"));
+        }
+        assert_eq!(Home::User.home(), duolo_core::process::home_dir());
     }
 
     #[test]

@@ -108,35 +108,35 @@ pub fn is_choosing(screen: &str, spec: &duolo_agent::Screen) -> bool {
 }
 
 /// The last group of numbered options on the screen has two or more options and one of `cursors` (marks an
-/// agent declares) on one of them. The whole group counts, however many rows its options and the lines under
-/// it wrap into on a narrow terminal; options may be split by up to [`WRAPPED_LINES`] lines of their own text.
-/// False when it declares none.
+/// agent declares) on one of them. The group goes up from the last option by its numbers (3, 2, 1), however many
+/// lines of their text sit between them on a narrow terminal. False when it declares none.
 pub fn shows_declared_choice(screen: &str, cursors: &[String]) -> bool {
     if cursors.iter().all(String::is_empty) {
         return false;
     }
     let lines: Vec<String> = screen.lines().map(clean).collect();
-    let Some(last) = lines.iter().rposition(|l| option_of(l).is_some()) else { return false };
+    let Some((last, choice)) = lines.iter().enumerate().rev().find_map(|(i, l)| option_of(l).map(|c| (i, c))) else {
+        return false;
+    };
     let mut group = vec![last];
-    let mut gap = 0;
-    for i in (0..last).rev() {
-        if option_of(&lines[i]).is_some() {
-            group.push(i);
-            gap = 0;
-        } else {
-            gap += 1;
-            if gap > WRAPPED_LINES {
-                break;
+    let mut expect = choice.n;
+    for (i, line) in lines[..last].iter().enumerate().rev() {
+        if expect <= 1 {
+            break;
+        }
+        match option_of(line) {
+            Some(choice) if choice.n + 1 == expect => {
+                group.push(i);
+                expect = choice.n;
             }
+            // Another list: the group ends here.
+            Some(_) => break,
+            None => {}
         }
     }
     let marked = |line: &str| cursors.iter().any(|c| !c.is_empty() && line.starts_with(c.as_str()));
     group.len() >= 2 && group.iter().any(|&i| marked(&lines[i]))
 }
-
-/// How many lines of one option's text may sit between two numbered options (an option wrapped on a narrow
-/// terminal).
-const WRAPPED_LINES: usize = 4;
 
 /// 去掉框线（包括 Claude Code 2.1 框住命令的虚线）和首尾空白。
 fn clean(line: &str) -> String {
@@ -303,6 +303,11 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
         let narrow = "应用这个修改吗？\n● 1. 允许\n     一次\n  2. 本次会话\n     都允许\n  3. 拒绝，\n     并说明\n\
                       用 ↑↓ 选择，\n回车确认";
         assert!(shows_declared_choice(narrow, &["●".to_string()]));
+        // Even narrower: the first option alone wraps into six lines.
+        let narrower = "应用这个\n修改吗？\n● 1. 允\n     许\n     一\n     次\n     吧\n     好\n  2. 拒\n     绝";
+        assert!(shows_declared_choice(narrower, &["●".to_string()]));
+        // The cursor on an earlier list, not the last one: not this choice.
+        assert!(!shows_declared_choice("● 1. a\n  2. b\nsaid\n1. c\n2. d", &["●".to_string()]));
         // Without the declaration, a reply that starts with a numbered list is not a choice.
         assert!(!is_choosing("● 1. Read the code\n  2. Fix the loop", &spec(&[], &[])));
     }

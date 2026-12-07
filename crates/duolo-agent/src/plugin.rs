@@ -564,7 +564,8 @@ impl Plugin {
             TrustScope::Worktree => worktree,
             TrustScope::Repo => repo,
         };
-        let named = spec.file_env.as_deref().and_then(|var| home.env_dir(var));
+        // Read as the agent reads it: relative to the task's folder, where it runs.
+        let named = spec.file_env.as_deref().and_then(|var| home.env_path(var, worktree));
         let file = named.unwrap_or_else(|| home.config_file(&spec.file, spec.env.as_deref(), spec.env_file.as_deref()));
         let granted = trust::retrying(|| store.grant(&file, &trust::real_path(dir)))?;
         let created = match granted {
@@ -593,7 +594,7 @@ impl Plugin {
     pub fn context(&self, worktree: &std::path::Path, home: &Home, session: &str) -> Option<transcript::Context> {
         let spec = self.manifest.transcript.as_ref()?;
         let format = transcript::format(&spec.format)?;
-        let data = home.data_dir(&spec.home, &transcript_envs(spec));
+        let data = home.data_dir(&spec.home, &transcript_envs(spec), worktree);
         let found = transcript::context_of(format, &data, worktree, session)?;
         let window = found.window.or(spec.context_window).filter(|w| *w > 0)?;
         Some(transcript::Context { window: Some(window), ..found })
@@ -608,7 +609,7 @@ impl Plugin {
         }
         let spec = self.manifest.transcript.as_ref()?;
         let format = transcript::format(&spec.format)?;
-        Some(Watch::start(format, worktree, home.data_dir(&spec.home, &transcript_envs(spec)), sessions))
+        Some(Watch::start(format, worktree, home.data_dir(&spec.home, &transcript_envs(spec), worktree), sessions))
     }
 }
 
@@ -697,6 +698,32 @@ mod tests {
         let (file, created) = p.trust(&home, &other, &repo).unwrap().unwrap();
         assert_eq!((file, created), (named.clone(), true));
         assert!(read().contains("2-y"), "{}", read());
+    }
+
+    /// A relative path in that variable is read from the task's folder, where the agent runs, not from where
+    /// Duolo runs; the record kept for closing is that absolute file.
+    #[test]
+    fn a_relative_trust_file_is_the_one_in_the_task_folder() {
+        let text = "schema = 1\nid = \"x\"\nname = \"X\"\ncommand = \"x\"\n\
+                    [trust]\nformat = \"trust-levels\"\nfile = \".x/trusted.json\"\n\
+                    file_env = \"X_TRUSTED_PATH\"\nscope = \"worktree\"\n";
+        let p = Plugin::new(Manifest::parse(text).unwrap(), None);
+        let name = format!("duolo-test-trusted-{}.json", std::process::id());
+        let dir = tempfile::tempdir().unwrap();
+        let worktree = dir.path().join("1-x");
+        std::fs::create_dir_all(&worktree).unwrap();
+        let here = std::env::current_dir().unwrap().join(&name);
+        std::fs::write(&here, "{}").unwrap();
+        std::fs::write(worktree.join(&name), "{}").unwrap();
+        let home = Home::User.with_vars([("X_TRUSTED_PATH".to_string(), name.clone())]);
+        let granted = p.trust(&home, &worktree, dir.path());
+        let untouched = std::fs::read_to_string(&here).unwrap();
+        std::fs::remove_file(&here).unwrap();
+        let (file, _) = granted.unwrap().unwrap();
+        assert_eq!(file, worktree.join(&name));
+        assert!(file.is_absolute());
+        assert_eq!(untouched, "{}", "the file next to Duolo is not the agent's");
+        assert!(std::fs::read_to_string(worktree.join(&name)).unwrap().contains("1-x"));
     }
 
     /// Chat mode passes the terminal's instructions unless `[chat]` says otherwise.

@@ -1294,6 +1294,8 @@
   "bot.earlierConversations": "Conversazioni precedenti",
   "mobile.crew.title": "Attività recenti",
   "mobile.crew.active": "In corso: {count}",
+  "mobile.changes.none": "Ancora nessuna modifica.",
+  "mobile.changes.inPlace": "Questa attività viene eseguita direttamente nella cartella del progetto, quindi non c’è un branch da confrontare.",
   "mobile.crew.attention": "Ti aspettano: {count}",
   "mobile.crew.done": "Appena finite: {count}",
   "mobile.menu.tasks": "Attività",

@@ -303,8 +303,12 @@ public enum PhoneMessage: Codable, Hashable, Sendable {
     case reviewRound(task: Int64, round: Int)
     /// The agents' accounts and usage; `force` asks the providers again. Needs `Feature.accounts`.
     case accounts(force: Bool = false)
+    /// The files a task changed. Needs `Feature.changes`.
+    case changes(task: Int64)
+    /// One file's diff; `from` and `to` are the `ChangesOverview`'s. Needs `Feature.changes`.
+    case fileDiff(task: Int64, from: String, to: String, path: String, oldPath: String? = nil)
 
-    private enum Keys: String, CodingKey { case v, type, task, after, id, at, command, rev, features, round, force }
+    private enum Keys: String, CodingKey { case v, type, task, after, id, at, command, rev, features, round, force, from, to, path, oldPath }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
@@ -314,6 +318,12 @@ public enum PhoneMessage: Codable, Hashable, Sendable {
         case "fetch": self = .fetch(task: try c.decode(Int64.self, forKey: .task), after: try c.decode(Int64.self, forKey: .after))
         case "review_round": self = .reviewRound(task: try c.decode(Int64.self, forKey: .task), round: try c.decode(Int.self, forKey: .round))
         case "accounts": self = .accounts(force: try c.decodeIfPresent(Bool.self, forKey: .force) ?? false)
+        case "changes": self = .changes(task: try c.decode(Int64.self, forKey: .task))
+        case "file_diff":
+            self = .fileDiff(
+                task: try c.decode(Int64.self, forKey: .task), from: try c.decode(String.self, forKey: .from),
+                to: try c.decode(String.self, forKey: .to), path: try c.decode(String.self, forKey: .path),
+                oldPath: try c.decodeIfPresent(String.self, forKey: .oldPath))
         case "command":
             self = .command(
                 id: try c.decode(String.self, forKey: .id), at: try c.decode(Int64.self, forKey: .at),
@@ -338,6 +348,16 @@ public enum PhoneMessage: Codable, Hashable, Sendable {
         case .accounts(let force):
             try c.encode("accounts", forKey: .type)
             if force { try c.encode(true, forKey: .force) }
+        case .changes(let task):
+            try c.encode("changes", forKey: .type)
+            try c.encode(task, forKey: .task)
+        case .fileDiff(let task, let from, let to, let path, let oldPath):
+            try c.encode("file_diff", forKey: .type)
+            try c.encode(task, forKey: .task)
+            try c.encode(from, forKey: .from)
+            try c.encode(to, forKey: .to)
+            try c.encode(path, forKey: .path)
+            try c.encodeIfPresent(oldPath, forKey: .oldPath)
         case .fetch(let task, let after):
             try c.encode("fetch", forKey: .type)
             try c.encode(task, forKey: .task)
@@ -364,10 +384,14 @@ public enum DesktopMessage: Decodable, Hashable, Sendable {
     case reviewRound(task: Int64, round: Int, review: ReviewOverview?, output: String, unavailable: Bool)
     /// The agents' accounts and usage; keep the one with the latest `at`.
     case accounts(AccountsOverview)
+    /// The files a task changed, or the error code saying why they couldn't be read.
+    case changes(task: Int64, changes: ChangesOverview?, error: String?)
+    /// One file's diff (`path` and `to` as asked), or the error code saying why it couldn't be read.
+    case fileDiff(task: Int64, path: String, to: String, diff: FileDiffOverview?, error: String?)
     /// 这个版本还不认识的消息，忽略。
     case unknown
 
-    private enum Keys: String, CodingKey { case type, task, events, latest, finishedAt, output, id, result, round, review, unavailable }
+    private enum Keys: String, CodingKey { case type, task, events, latest, finishedAt, output, id, result, round, review, unavailable, changes, error, path, to, diff }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
@@ -389,6 +413,15 @@ public enum DesktopMessage: Decodable, Hashable, Sendable {
                 review: try c.decodeIfPresent(ReviewOverview.self, forKey: .review), output: try c.decodeIfPresent(String.self, forKey: .output) ?? "",
                 unavailable: try c.decodeIfPresent(Bool.self, forKey: .unavailable) ?? false)
         case "accounts": self = .accounts(try AccountsOverview(from: decoder))
+        case "changes":
+            self = .changes(
+                task: try c.decode(Int64.self, forKey: .task), changes: try c.decodeIfPresent(ChangesOverview.self, forKey: .changes),
+                error: try c.decodeIfPresent(String.self, forKey: .error))
+        case "file_diff":
+            self = .fileDiff(
+                task: try c.decode(Int64.self, forKey: .task), path: try c.decode(String.self, forKey: .path),
+                to: try c.decode(String.self, forKey: .to), diff: try c.decodeIfPresent(FileDiffOverview.self, forKey: .diff),
+                error: try c.decodeIfPresent(String.self, forKey: .error))
         default: self = .unknown
         }
     }

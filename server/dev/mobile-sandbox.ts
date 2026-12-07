@@ -605,7 +605,7 @@ function overview() {
     }),
     agents: Object.keys(NAMES).map(agent),
     // What this simulated computer can do beyond the first version (wire.rs `feature`).
-    features: ["review_with", "cancel_review", "send_findings", "review_rounds", "handoff", "accounts", "decide_seen"],
+    features: ["review_with", "cancel_review", "send_findings", "review_rounds", "handoff", "accounts", "decide_seen", "changes"],
     writer: "claude",
     reviewer: "codex",
     ...(bot ? { bot: bot.id } : {}),
@@ -874,6 +874,63 @@ function execute(command: Record<string, unknown>): { ok: boolean; task?: number
   }
 }
 
+/** What a task changed, made up from its branch: a few files of each kind, so the phone has something to show. */
+function sampleChanges(task: Task) {
+  const files = [
+    { path: "src/orders/export.ts", kind: "added", insertions: 64, deletions: 0 },
+    { path: "src/api.ts", kind: "modified", insertions: 18, deletions: 4 },
+    { path: "src/orders/csv.ts", oldPath: "src/orders/format.ts", kind: "renamed", insertions: 3, deletions: 2 },
+    { path: "src/legacy/report.ts", kind: "deleted", insertions: 0, deletions: 41 },
+    { path: "docs/export.png", kind: "added", insertions: 0, deletions: 0, binary: true },
+    { path: "README.md", kind: "modified", insertions: 6, deletions: 1 },
+  ];
+  return { from: "a1b2c3d", to: `t${task.id}-${task.events.length}`, files, more: 0, uncommitted: true, commits: 2 };
+}
+
+/** A file's diff, made up: one hunk of an edit, or the whole file when it's new or gone. */
+function sampleDiff(path: string) {
+  if (path.endsWith(".png")) return { hunks: [], binary: true };
+  if (path === "src/legacy/report.ts") {
+    const lines = Array.from({ length: 41 }, (_, i) => ({ kind: "deleted", old: i + 1, text: `  // old report line ${i + 1}` }));
+    return { hunks: [{ section: "", oldStart: 1, newStart: 0, lines }] };
+  }
+  if (path === "src/orders/export.ts") {
+    const body = [
+      'import { listOrders } from "./store";',
+      'import { toCsv } from "./csv";',
+      "",
+      "/** Streams every order as CSV, newest first. */",
+      "export async function* exportOrders(since?: Date): AsyncGenerator<string> {",
+      "	yield toCsv.header();",
+      "	for await (const order of listOrders({ since, order: \"desc\" })) {",
+      "		yield toCsv.row(order);",
+      "	}",
+      "}",
+    ];
+    return { hunks: [{ section: "", oldStart: 0, newStart: 1, lines: body.map((text, i) => ({ kind: "added", new: i + 1, text })) }] };
+  }
+  return {
+    hunks: [
+      {
+        section: "export function routes(app: App)",
+        oldStart: 40,
+        newStart: 40,
+        lines: [
+          { kind: "context", old: 40, new: 40, text: '  app.get("/orders", listOrders);' },
+          { kind: "context", old: 41, new: 41, text: '  app.get("/orders/:id", getOrder);' },
+          { kind: "deleted", old: 42, text: '  app.get("/orders/report", legacyReport);' },
+          { kind: "added", new: 42, text: '  app.get("/orders/export", async (req, res) => {' },
+          { kind: "added", new: 43, text: '    res.type("text/csv");' },
+          { kind: "added", new: 44, text: "    for await (const chunk of exportOrders(req.query.since)) res.write(chunk);" },
+          { kind: "added", new: 45, text: "    res.end();" },
+          { kind: "added", new: 46, text: "  });" },
+          { kind: "context", old: 43, new: 47, text: "}" },
+        ],
+      },
+    ],
+  };
+}
+
 function onPhoneMessage(phone: Phone, text: string) {
   const message = JSON.parse(text);
   received.push(message);
@@ -890,6 +947,17 @@ function onPhoneMessage(phone: Phone, text: string) {
       sendTo(phone, accountsOverview(false));
       later(message.force ? 2500 : 1200, () => sendTo(phone, accountsOverview(true)));
       return;
+    case "changes": {
+      // Like the computer: a task run right in the project folder has no branch to compare.
+      const task = tasks.find((t) => t.id === message.task);
+      if (!task) return sendTo(phone, { v: 1, type: "changes", task: message.task, error: "taskNotFound" });
+      if (task.inPlace) return sendTo(phone, { v: 1, type: "changes", task: task.id, error: "needsGit" });
+      return later(400, () => sendTo(phone, { v: 1, type: "changes", task: task.id, changes: sampleChanges(task) }));
+    }
+    case "file_diff":
+      return later(300, () =>
+        sendTo(phone, { v: 1, type: "file_diff", task: message.task, path: message.path, to: message.to, diff: sampleDiff(message.path) }),
+      );
     case "fetch": {
       const task = tasks.find((t) => t.id === message.task);
       if (!task) return;

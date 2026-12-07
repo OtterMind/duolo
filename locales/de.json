@@ -1294,6 +1294,8 @@
   "bot.earlierConversations": "Frühere Unterhaltungen",
   "mobile.crew.title": "Aktuelle Aufgaben",
   "mobile.crew.active": "In Arbeit: {count}",
+  "mobile.changes.none": "Noch keine Änderungen.",
+  "mobile.changes.inPlace": "Diese Aufgabe läuft direkt im Projektordner, daher gibt es keinen Branch zum Vergleichen.",
   "mobile.crew.attention": "Brauchen dich: {count}",
   "mobile.crew.done": "Gerade fertig: {count}",
   "mobile.menu.tasks": "Aufgaben",

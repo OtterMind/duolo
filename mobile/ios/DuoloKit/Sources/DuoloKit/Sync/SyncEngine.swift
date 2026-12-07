@@ -30,6 +30,10 @@ public actor SyncEngine {
         case forked(from: Int64, to: Int64)
         /// An earlier review round asked for couldn't be had now: the host the task is on wasn't reachable.
         case roundUnavailable(task: Int64, round: Int)
+        /// The files a task changed, or why they couldn't be read (`requestChanges`).
+        case changes(task: Int64, changes: ChangesOverview?, error: String?)
+        /// A file's diff, or why it couldn't be read (`requestFileDiff`).
+        case fileDiff(task: Int64, path: String, to: String, diff: FileDiffOverview?, error: String?)
     }
 
     public struct Timing: Sendable {
@@ -334,6 +338,10 @@ public actor SyncEngine {
             }
         case .accounts(let accounts):
             emit(.accounts(accounts))
+        case .changes(let task, let changes, let error):
+            emit(.changes(task: task, changes: changes, error: error))
+        case .fileDiff(let task, let path, let to, let diff, let error):
+            emit(.fileDiff(task: task, path: path, to: to, diff: diff, error: error))
         case .notify, .unknown:
             // 通知只走推送；连接上收到的忽略（开着应用时界面已经显示了）。
             break
@@ -391,6 +399,23 @@ public actor SyncEngine {
     public func requestAccounts(force: Bool = false) async -> Bool {
         guard link == .connected(computerOnline: true) else { return false }
         await request(.accounts(force: force))
+        return true
+    }
+
+    /// Asks for the files a task changed (they arrive as `.changes`). False while the computer is away.
+    @discardableResult
+    public func requestChanges(task: Int64) async -> Bool {
+        guard link == .connected(computerOnline: true) else { return false }
+        await request(.changes(task: task))
+        return true
+    }
+
+    /// Asks for a file's diff, `from` and `to` as the changes gave them (it arrives as `.fileDiff`). False while the
+    /// computer is away.
+    @discardableResult
+    public func requestFileDiff(task: Int64, from: String, to: String, path: String, oldPath: String?) async -> Bool {
+        guard link == .connected(computerOnline: true) else { return false }
+        await request(.fileDiff(task: task, from: from, to: to, path: path, oldPath: oldPath))
         return true
     }
 

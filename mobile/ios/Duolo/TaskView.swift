@@ -19,6 +19,7 @@ struct TaskView: View {
     @State private var reviewing = false
     @State private var handingOff = false
     @State private var showAccounts = false
+    @State private var showChanges = false
     /// The task as it was when stopping its review was asked about: a stop confirmed later still names that run.
     @State private var stopReview: TaskOverview?
     @State private var answering = false
@@ -93,6 +94,9 @@ struct TaskView: View {
         }
         .background(Palette.bg)
         .toolbar(.hidden, for: .navigationBar)
+        .sheet(isPresented: $showChanges) {
+            if let task = row?.task { ChangesSheet(task: task).environment(model).presentationDetents([.large]) }
+        }
         .sheet(isPresented: $showSteps) {
             StepsSheet(task: row?.task, timeline: timeline).environment(model).presentationDetents([.medium, .large])
         }
@@ -185,6 +189,7 @@ struct TaskView: View {
             if isBot && DebugLaunch.value("duoloScreen") == "more" { moreOpen = true }
             if isBot && DebugLaunch.value("duoloScreen") == "crew" { crewOpen = true }
             if !isBot && DebugLaunch.value("duoloScreen") == "handoff" { handingOff = true }
+            if !isBot && DebugLaunch.value("duoloScreen") == "changes" { showChanges = true }
         }
         #endif
         .onDisappear { model.leave(id) }
@@ -198,6 +203,18 @@ struct TaskView: View {
                 .accessibilityAddTraits(.isHeader)
             if let row, !isBot { UsageRing(task: row.task) { showAccounts = true } }
             Menu {
+                if let row, !isBot {
+                    let changes = changesAvailability(row.task)
+                    Button { showChanges = true } label: {
+                        Text(t("changes.title"))
+                        if let why = changes.explanation(t) {
+                            Text(why)
+                        } else if let diff = row.task.diff {
+                            Text("\(t("changes.files", ["count": "\(diff.files)"])) · +\(diff.insertions) −\(diff.deletions)")
+                        }
+                    }
+                    .disabled(!changes.isAvailable)
+                }
                 Button(t("mobile.steps.title")) { showSteps = true }
                 Button(t("mobile.localhost.open")) { pickLocalhost = true }
                 if let row, row.state != .reviewing, model.overview?.reviewsDisabled != true {
@@ -295,6 +312,14 @@ struct TaskView: View {
                 .background(GeometryReader { g in Color.clear.preference(key: BottomEdge.self, value: g.frame(in: .named(Self.viewport)).maxY) })
         }
         .padding(.horizontal, 24).padding(.vertical, 12)
+    }
+
+    /// Whether the task's changes can be read: the computer must know how, and a task run right in the project folder
+    /// has no branch to compare.
+    private func changesAvailability(_ task: TaskOverview) -> ChangesAvailability {
+        if task.inPlace { return .needsGit }
+        let availability = model.availability(Feature.changes, task: task)
+        return availability.isAvailable ? .available : .feature(availability)
     }
 
     /// Duolo Bot's chat as the home screen: the tasks at work under its name, starting over once something has been
@@ -974,5 +999,22 @@ private struct TableLayout: Layout {
 
     private func total(_ sizes: [CGFloat]) -> CGFloat {
         sizes.reduce(0, +) + spacing * CGFloat(max(0, sizes.count - 1))
+    }
+}
+
+/// Why a task's changes can't be read, if they can't.
+enum ChangesAvailability {
+    case available
+    case needsGit
+    case feature(Availability)
+
+    var isAvailable: Bool { if case .available = self { true } else { false } }
+
+    func explanation(_ t: Localizer) -> String? {
+        switch self {
+        case .available: nil
+        case .needsGit: t("mobile.changes.inPlace")
+        case .feature(let availability): availability.explanation(t)
+        }
     }
 }

@@ -1294,6 +1294,8 @@
   "bot.earlierConversations": "Earlier conversations",
   "mobile.crew.title": "Recent tasks",
   "mobile.crew.active": "{count} at work",
+  "mobile.changes.none": "Nothing has changed yet.",
+  "mobile.changes.inPlace": "This task runs right in the project folder, so there's no branch to compare.",
   "mobile.crew.attention": "{count} {count|needs|need} you",
   "mobile.crew.done": "{count} just finished",
   "mobile.menu.tasks": "Tasks",

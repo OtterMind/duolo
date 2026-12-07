@@ -10,6 +10,8 @@ public enum Feature {
     public static let handoff = "handoff"
     public static let accounts = "accounts"
     public static let decideSeen = "decide_seen"
+    /// The files a task changed and their diffs (`PhoneMessage.changes`, `.fileDiff`).
+    public static let changes = "changes"
 }
 
 /// What this phone can read beyond the first version, told to the computer with every sync.

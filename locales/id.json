@@ -1294,6 +1294,8 @@
   "bot.earlierConversations": "Percakapan sebelumnya",
   "mobile.crew.title": "Tugas terbaru",
   "mobile.crew.active": "Sedang dikerjakan: {count}",
+  "mobile.changes.none": "Belum ada perubahan.",
+  "mobile.changes.inPlace": "Tugas ini berjalan langsung di folder proyek, jadi tidak ada branch untuk dibandingkan.",
   "mobile.crew.attention": "Menunggumu: {count}",
   "mobile.crew.done": "Baru selesai: {count}",
   "mobile.menu.tasks": "Tugas",

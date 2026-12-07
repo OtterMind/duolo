@@ -147,11 +147,36 @@ extension JSONValue {
                 #expect(task == 4 && round == 1)
                 #expect(review == nil ? output.isEmpty : review?.findings.count == 1 && output.hasPrefix("[ISSUES 2]"))
                 #expect(unavailable == c["name"].string.contains("couldn't"))
+            case .changes(let task, let changes?, nil):
+                kinds.append("changes")
+                #expect(task == 4 && changes.from == "a1b2c3" && changes.to == "d4e5f6" && changes.more == 2 && changes.uncommitted && changes.commits == 3)
+                #expect(changes.files.map(\.kind) == ["modified", "renamed", "added"] && changes.files[1].oldPath == "src/basket.rs")
+                #expect(changes.files[0].insertions == 12 && changes.files[2].binary && !changes.files[0].binary && changes.files[0].name == "order.rs")
+            case .changes(_, nil, let error):
+                kinds.append("changes")
+                #expect(error == "needsGit")
+            case .changes:
+                Issue.record("changes with both a list and an error")
+            case .fileDiff(_, let path, let to, let diff?, nil):
+                kinds.append("fileDiff")
+                #expect(to == "d4e5f6")
+                if path == "src/order.rs" {
+                    let lines = diff.hunks[0].lines
+                    #expect(diff.truncated && !diff.tooLarge && diff.hunks[0].section == "fn total(&self)" && diff.hunks[0].newStart == 40)
+                    #expect(lines.map(\.kind) == ["context", "deleted", "added"] && lines[1].new == nil && lines[2].old == nil && lines[2].new == 41)
+                } else {
+                    #expect(diff.tooLarge && diff.hunks.isEmpty)
+                }
+            case .fileDiff(_, _, _, nil, let error):
+                kinds.append("fileDiff")
+                #expect(error == "hostNotResponding")
+            case .fileDiff:
+                Issue.record("a diff with an error")
             case .unknown:
                 Issue.record("\(c["name"].string) was not understood")
             }
         }
-        #expect(kinds == ["overview", "events", "review", "result", "result", "notify", "notify", "notify", "notify", "reviewRound", "reviewRound", "reviewRound", "accounts", "accounts"])
+        #expect(kinds == ["overview", "events", "review", "result", "result", "notify", "notify", "notify", "notify", "reviewRound", "reviewRound", "reviewRound", "accounts", "accounts", "changes", "changes", "fileDiff", "fileDiff", "fileDiff"])
     }
 
     @Test func newerDesktopsDoNotBreakOldPhones() throws {

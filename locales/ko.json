@@ -1294,6 +1294,8 @@
   "bot.earlierConversations": "이전 대화",
   "mobile.crew.title": "최근 작업",
   "mobile.crew.active": "작업 중 {count}개",
+  "mobile.changes.none": "아직 변경 사항이 없습니다.",
+  "mobile.changes.inPlace": "이 작업은 프로젝트 폴더에서 바로 실행되므로 비교할 브랜치가 없습니다.",
   "mobile.crew.attention": "처리할 일 {count}개",
   "mobile.crew.done": "방금 끝남 {count}개",
   "mobile.menu.tasks": "작업",

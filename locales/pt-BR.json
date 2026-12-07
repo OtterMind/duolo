@@ -1294,6 +1294,8 @@
   "bot.earlierConversations": "Conversas anteriores",
   "mobile.crew.title": "Tarefas recentes",
   "mobile.crew.active": "Em andamento: {count}",
+  "mobile.changes.none": "Ainda não há alterações.",
+  "mobile.changes.inPlace": "Esta tarefa roda direto na pasta do projeto, então não há branch para comparar.",
   "mobile.crew.attention": "Precisam de você: {count}",
   "mobile.crew.done": "Acabaram de terminar: {count}",
   "mobile.menu.tasks": "Tarefas",

@@ -1294,6 +1294,8 @@
   "bot.earlierConversations": "之前的对话",
   "mobile.crew.title": "最近的任务",
   "mobile.crew.active": "{count} 个在干活",
+  "mobile.changes.none": "还没有改动。",
+  "mobile.changes.inPlace": "这个任务直接在项目文件夹里运行，没有分支可以比较。",
   "mobile.crew.attention": "{count} 个要处理",
   "mobile.crew.done": "刚做完 {count} 个",
   "mobile.menu.tasks": "任务",

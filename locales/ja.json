@@ -1294,6 +1294,8 @@
   "bot.earlierConversations": "以前の会話",
   "mobile.crew.title": "最近のタスク",
   "mobile.crew.active": "作業中：{count}",
+  "mobile.changes.none": "まだ変更はありません。",
+  "mobile.changes.inPlace": "このタスクはプロジェクトのフォルダで直接動いているため、比較するブランチがありません。",
   "mobile.crew.attention": "対応が必要：{count}",
   "mobile.crew.done": "完了したばかり：{count}",
   "mobile.menu.tasks": "タスク",

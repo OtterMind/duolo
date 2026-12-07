@@ -1294,6 +1294,8 @@
   "bot.earlierConversations": "Các cuộc trò chuyện trước",
   "mobile.crew.title": "Tác vụ gần đây",
   "mobile.crew.active": "Đang làm: {count}",
+  "mobile.changes.none": "Chưa có thay đổi nào.",
+  "mobile.changes.inPlace": "Tác vụ này chạy trực tiếp trong thư mục dự án nên không có nhánh để so sánh.",
   "mobile.crew.attention": "Cần bạn: {count}",
   "mobile.crew.done": "Vừa xong: {count}",
   "mobile.menu.tasks": "Tác vụ",

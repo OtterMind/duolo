@@ -1294,6 +1294,8 @@
   "bot.earlierConversations": "Прошлые разговоры",
   "mobile.crew.title": "Недавние задачи",
   "mobile.crew.active": "В работе: {count}",
+  "mobile.changes.none": "Изменений пока нет.",
+  "mobile.changes.inPlace": "Эта задача выполняется прямо в папке проекта, поэтому сравнивать не с чем: ветки нет.",
   "mobile.crew.attention": "Ждут вас: {count}",
   "mobile.crew.done": "Только что готовы: {count}",
   "mobile.menu.tasks": "Задачи",

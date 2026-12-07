@@ -1294,6 +1294,8 @@
   "bot.earlierConversations": "Önceki sohbetler",
   "mobile.crew.title": "Son görevler",
   "mobile.crew.active": "Çalışılan: {count}",
+  "mobile.changes.none": "Henüz değişiklik yok.",
+  "mobile.changes.inPlace": "Bu görev doğrudan proje klasöründe çalışıyor, karşılaştırılacak bir dal yok.",
   "mobile.crew.attention": "Seni bekleyen: {count}",
   "mobile.crew.done": "Az önce biten: {count}",
   "mobile.menu.tasks": "Görevler",

@@ -1294,6 +1294,8 @@
   "bot.earlierConversations": "之前的對話",
   "mobile.crew.title": "最近的任務",
   "mobile.crew.active": "{count} 個在工作",
+  "mobile.changes.none": "還沒有改動。",
+  "mobile.changes.inPlace": "這個任務直接在專案資料夾裡執行，沒有分支可以比較。",
   "mobile.crew.attention": "{count} 個要處理",
   "mobile.crew.done": "剛做完 {count} 個",
   "mobile.menu.tasks": "任務",

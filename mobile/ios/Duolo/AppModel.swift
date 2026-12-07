@@ -170,6 +170,8 @@ final class AppModel {
         opened = nil
         accounts = nil
         accountsAsked = nil
+        changes = [:]
+        diffs = [:]
         link = .connecting
         defaults.set(computer?.id, forKey: "computer")
         project = computer.flatMap { defaults.string(forKey: "scope.\($0.id)") }
@@ -208,6 +210,10 @@ final class AppModel {
             if opened?.id == from { forkedTask = to }
         case .roundUnavailable(let task, let round):
             if opened?.id == task { opened?.unavailable.insert(round) }
+        case .changes(let task, let found, let error):
+            changes[task] = found.map(Loaded.loaded) ?? .failed(error ?? "internal")
+        case .fileDiff(let task, let path, let to, let found, let error):
+            diffs[DiffKey(task: task, path: path, to: to)] = found.map(Loaded.loaded) ?? .failed(error ?? "internal")
         }
     }
 
@@ -527,6 +533,61 @@ final class AppModel {
         let request = request.trimmingCharacters(in: .whitespacesAndNewlines)
         let seen = mode == .relay ? HandoffSeen(task) : nil
         return await submit(.handoff(task: task.id, to: to, mode: mode, request: request, seen: seen))
+    }
+
+    // MARK: Changes
+
+    /// Something asked of the computer: on its way, here, or the error code saying why it couldn't be had.
+    enum Loaded<T: Equatable>: Equatable {
+        case loading
+        case loaded(T)
+        case failed(String)
+
+        var value: T? { if case .loaded(let value) = self { value } else { nil } }
+    }
+
+    /// A file's diff, by the task, the file and what it's counted to (`ChangesOverview.to`).
+    struct DiffKey: Hashable {
+        let task: Int64
+        let path: String
+        let to: String
+    }
+
+    /// The files each task changed, as the computer last said; asked again each time they're shown.
+    private(set) var changes: [Int64: Loaded<ChangesOverview>] = [:]
+    /// The diffs read so far. A new `to` (the task changed again) is another key, so an old diff isn't shown as new.
+    private(set) var diffs: [DiffKey: Loaded<FileDiffOverview>] = [:]
+
+    /// How long to wait for an answer before saying the computer didn't give one.
+    private static let answerWithin: Duration = .seconds(30)
+
+    /// Asks the computer for the files `task` changed. What was read before stays shown while the new list comes.
+    func loadChanges(_ task: Int64) async {
+        guard let engine else { return }
+        if changes[task]?.value == nil { changes[task] = .loading }
+        guard await engine.requestChanges(task: task) else {
+            if changes[task] == .loading { changes[task] = .failed("computerOffline") }
+            return
+        }
+        try? await Task.sleep(for: Self.answerWithin)
+        if changes[task] == .loading { changes[task] = .failed("noReply") }
+    }
+
+    /// Asks for a file's diff, unless it's here already for the same `to`.
+    func loadDiff(_ task: Int64, _ changes: ChangesOverview, _ file: FileChangeOverview) async {
+        let key = DiffKey(task: task, path: file.path, to: changes.to)
+        guard let engine, diffs[key]?.value == nil, diffs[key] != .loading else { return }
+        diffs[key] = .loading
+        guard await engine.requestFileDiff(task: task, from: changes.from, to: changes.to, path: file.path, oldPath: file.oldPath) else {
+            diffs[key] = .failed("computerOffline")
+            return
+        }
+        try? await Task.sleep(for: Self.answerWithin)
+        if diffs[key] == .loading { diffs[key] = .failed("noReply") }
+    }
+
+    func diff(_ task: Int64, _ changes: ChangesOverview, _ file: FileChangeOverview) -> Loaded<FileDiffOverview>? {
+        diffs[DiffKey(task: task, path: file.path, to: changes.to)]
     }
 
     // MARK: Accounts

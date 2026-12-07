@@ -288,6 +288,7 @@
       }
     },
     { "name": "earlier review round no longer kept", "json": { "v": 1, "type": "review_round", "task": 4, "round": 1, "output": "" } },
+    { "name": "earlier review round its host couldn't be asked for", "json": { "v": 1, "type": "review_round", "task": 4, "round": 1, "output": "", "unavailable": true } },
     {
       "name": "accounts",
       "json": {

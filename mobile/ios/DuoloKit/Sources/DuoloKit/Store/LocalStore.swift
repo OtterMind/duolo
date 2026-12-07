@@ -150,7 +150,7 @@ public final class LocalStore: @unchecked Sendable {
                 if let current, current >= overview.rev { return false }
                 try db.run("insert or replace into overview (computer, rev, json) values (?, ?, ?)", .text(computer), .int(overview.rev), .text(json))
                 let keep = overview.tasks.map { String($0.id) }.joined(separator: ",")
-                for table in ["event", "review"] {
+                for table in ["event", "review", "review_round"] {
                     try db.run("delete from \(table) where computer = ? and task not in (\(keep))", .text(computer))
                 }
                 return true

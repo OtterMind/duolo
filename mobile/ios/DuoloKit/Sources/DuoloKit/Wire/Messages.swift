@@ -339,13 +339,14 @@ public enum DesktopMessage: Decodable, Hashable, Sendable {
     /// 推送通知的内容（只在推送里出现）。
     case notify(Notice)
     /// A round of a task's review with its full text; `review` is nil when the computer no longer keeps it.
-    case reviewRound(task: Int64, round: Int, review: ReviewOverview?, output: String)
+    /// `unavailable`: the host the task is on couldn't be asked now, not that the round is gone.
+    case reviewRound(task: Int64, round: Int, review: ReviewOverview?, output: String, unavailable: Bool)
     /// The agents' accounts and usage; keep the one with the latest `at`.
     case accounts(AccountsOverview)
     /// 这个版本还不认识的消息，忽略。
     case unknown
 
-    private enum Keys: String, CodingKey { case type, task, events, latest, finishedAt, output, id, result, round, review }
+    private enum Keys: String, CodingKey { case type, task, events, latest, finishedAt, output, id, result, round, review, unavailable }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
@@ -364,7 +365,8 @@ public enum DesktopMessage: Decodable, Hashable, Sendable {
         case "review_round":
             self = .reviewRound(
                 task: try c.decode(Int64.self, forKey: .task), round: try c.decode(Int.self, forKey: .round),
-                review: try c.decodeIfPresent(ReviewOverview.self, forKey: .review), output: try c.decodeIfPresent(String.self, forKey: .output) ?? "")
+                review: try c.decodeIfPresent(ReviewOverview.self, forKey: .review), output: try c.decodeIfPresent(String.self, forKey: .output) ?? "",
+                unavailable: try c.decodeIfPresent(Bool.self, forKey: .unavailable) ?? false)
         case "accounts": self = .accounts(try AccountsOverview(from: decoder))
         default: self = .unknown
         }

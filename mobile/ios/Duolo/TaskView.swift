@@ -367,26 +367,34 @@ struct TaskView: View {
 
     /// 最近一次审阅的全文，以及交回修改。
     @ViewBuilder private func reviewSection(_ row: TaskRow) -> some View {
-        let t = model.t
         if row.state != .reviewing, let review = row.task.review, !review.findings.isEmpty {
             FindingsSection(task: row.task, review: review)
-        } else if case .issues = row.state, let output = model.opened?.review {
-            let body = ReviewText.body(output)
-            VStack(alignment: .leading, spacing: 14) {
-                Palette.line.frame(height: 1)
-                HStack(spacing: 10) {
-                    Icon("issue-opened").foregroundStyle(Palette.bad)
-                    Text(t("mobile.review.by", ["agent": row.task.reviewer.name])).font(.app(16, .semibold))
-                }
-                MarkdownText(body)
-                Button(t("review.sendToWriter", ["agent": row.task.writer.name])) {
-                    if let review = row.task.review { Task { await model.sendFindings(row.task, review: review, items: nil) } }
-                }
-                .buttonStyle(PrimaryButtonStyle())
-                .disabled(!model.pending(for: id).isEmpty)
+        } else {
+            if case .issues = row.state, let output = model.opened?.review { reviewText(row, output) }
+            // Earlier rounds are there whether or not the latest has numbered findings (a recheck that passed).
+            if let review = row.task.review, !review.earlier.isEmpty, model.availability(Feature.reviewRounds, task: row.task).isAvailable {
+                EarlierRounds(task: row.task, rounds: review.earlier).padding(.top, 6)
             }
-            .padding(.top, 6)
         }
+    }
+
+    /// The latest review's text when it has no numbered findings, and handing it back to the writer.
+    @ViewBuilder private func reviewText(_ row: TaskRow, _ output: String) -> some View {
+        let t = model.t
+        VStack(alignment: .leading, spacing: 14) {
+            Palette.line.frame(height: 1)
+            HStack(spacing: 10) {
+                Icon("issue-opened").foregroundStyle(Palette.bad)
+                Text(t("mobile.review.by", ["agent": row.task.reviewer.name])).font(.app(16, .semibold))
+            }
+            MarkdownText(ReviewText.body(output))
+            Button(t("review.sendToWriter", ["agent": row.task.writer.name])) {
+                if let review = row.task.review { Task { await model.sendFindings(row.task, review: review, items: nil) } }
+            }
+            .buttonStyle(PrimaryButtonStyle())
+            .disabled(!model.pending(for: row.id).isEmpty)
+        }
+        .padding(.top, 6)
     }
 
     private var unreadablePrompt: some View {

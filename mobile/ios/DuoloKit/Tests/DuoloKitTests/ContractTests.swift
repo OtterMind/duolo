@@ -142,15 +142,16 @@ extension JSONValue {
                 case "summary": #expect(n.isSummary && n.task == 0 && n.done == 3 && n.waiting == 1 && n.isUrgent)
                 default: #expect(n.task == 3 && n.state == "needs_you" && n.text == "Do you want to proceed?" && n.reason.isEmpty)
                 }
-            case .reviewRound(let task, let round, let review, let output):
+            case .reviewRound(let task, let round, let review, let output, let unavailable):
                 kinds.append("reviewRound")
                 #expect(task == 4 && round == 1)
                 #expect(review == nil ? output.isEmpty : review?.findings.count == 1 && output.hasPrefix("[ISSUES 2]"))
+                #expect(unavailable == c["name"].string.contains("couldn't"))
             case .unknown:
                 Issue.record("\(c["name"].string) was not understood")
             }
         }
-        #expect(kinds == ["overview", "events", "review", "result", "result", "notify", "notify", "notify", "notify", "reviewRound", "reviewRound", "accounts", "accounts"])
+        #expect(kinds == ["overview", "events", "review", "result", "result", "notify", "notify", "notify", "notify", "reviewRound", "reviewRound", "reviewRound", "accounts", "accounts"])
     }
 
     @Test func newerDesktopsDoNotBreakOldPhones() throws {

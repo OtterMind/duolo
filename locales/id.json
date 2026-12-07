@@ -1867,6 +1867,7 @@
   "mobile.review.stopTitle": "Hentikan tinjauan?",
   "mobile.review.stopBody": "{agent} sudah meninjau selama {time}. Temuan sejauh ini tidak akan disimpan.",
   "mobile.review.roundGone": "Komputermu sudah tidak menyimpan putaran ini.",
+  "mobile.review.roundUnavailable": "Putaran ini belum bisa diambil dari tempat tugas berjalan saat ini.",
   "mobile.handoff.stopTitle": "Hentikan {agent} sekarang?",
   "mobile.accounts.inUse": "{n} berjalan",
   "mobile.accounts.addOnComputer": "Untuk menambah akun atau masuk lagi, buka Pengaturan → Akun AI di Duolo pada komputer Anda.",

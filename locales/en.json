@@ -1867,6 +1867,7 @@
   "mobile.review.stopTitle": "Stop the review?",
   "mobile.review.stopBody": "{agent} has been reviewing for {time}. What it found so far won't be kept.",
   "mobile.review.roundGone": "Your computer no longer keeps this round.",
+  "mobile.review.roundUnavailable": "Couldn't get this round from where the task runs right now.",
   "mobile.handoff.stopTitle": "Stop {agent} now?",
   "mobile.accounts.inUse": "{n} running",
   "mobile.accounts.addOnComputer": "To add an account or sign in again, open Settings → AI accounts in Duolo on your computer.",

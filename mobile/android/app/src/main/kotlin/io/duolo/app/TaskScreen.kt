@@ -441,6 +441,11 @@ private fun Conversation(
         }
         if (review != null) item("review") { ReviewSection(row, review) }
         if (findings != null) item("findings") { FindingsSection(row.task, findings) }
+        // Earlier rounds are there whether or not the latest has numbered findings (a recheck that passed).
+        val earlier = row.task.review?.earlier.orEmpty()
+        if (findings == null && earlier.isNotEmpty() && model.availability(Feature.REVIEW_ROUNDS, row.task).isAvailable) {
+            item("earlier") { EarlierRounds(row.task, earlier) }
+        }
         items(sent, { "sent:" + it.id }) { Bubble(it.text) }
         items(pending, { it.id }) { PendingBubble(it) }
     }

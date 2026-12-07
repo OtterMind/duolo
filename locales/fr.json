@@ -1867,6 +1867,7 @@
   "mobile.review.stopTitle": "Arrêter la relecture ?",
   "mobile.review.stopBody": "{agent} relit depuis {time}. Ce qu’il a trouvé jusqu’ici ne sera pas conservé.",
   "mobile.review.roundGone": "Votre ordinateur ne conserve plus ce tour.",
+  "mobile.review.roundUnavailable": "Impossible de récupérer ce tour là où la tâche s’exécute pour le moment.",
   "mobile.handoff.stopTitle": "Arrêter {agent} maintenant ?",
   "mobile.accounts.inUse": "{n} en cours",
   "mobile.accounts.addOnComputer": "Pour ajouter un compte ou vous reconnecter, ouvrez Réglages → Comptes IA dans Duolo sur votre ordinateur.",

@@ -353,6 +353,27 @@ func events(_ range: ClosedRange<Int>, latest: Int, task: Int = 3) -> String {
         #expect(try rig.store.outbox("mac")[0].error == "noReply")
     }
 
+    /// A round asked for while the computer is away is asked for once it is back; a host that couldn't be asked keeps
+    /// nothing and says so.
+    @Test func roundsAskedOfflineAreAskedOnceBack() async throws {
+        let rig = try Rig()
+        let changes = await rig.engine.changes()
+        await rig.engine.requestReviewRound(task: 4, round: 1)
+        try await rig.online()
+        try await until("asked") { rig.received.contains { $0["type"].string == "review_round" && $0["round"].int == 1 } }
+        rig.desktop(#"{"v":1,"type":"review_round","task":4,"round":1,"unavailable":true}"#)
+        for await change in changes where change == .roundUnavailable(task: 4, round: 1) { break }
+        #expect(try rig.store.reviewRound("mac", 4, 1) == nil)
+    }
+
+    /// A task gone from the overview takes its stored review rounds with it, as on Android.
+    @Test func roundsOfAGoneTaskAreCleared() async throws {
+        let rig = try Rig()
+        try rig.store.saveReviewRound(nil, output: "", round: 1, task: 4, for: "mac")
+        _ = try rig.store.save(try JSONDecoder().decode(Overview.self, from: Data(overview(rev: 5, tasks: [(3, 1)]).utf8)), for: "mac")
+        #expect(try rig.store.reviewRound("mac", 4, 1) == nil)
+    }
+
     @Test func answersAreNeverQueued() async throws {
         let rig = try Rig()
         await #expect(throws: AppError.computerOffline) { try await rig.engine.submit(.answer(task: 3, option: 0, prompt: 7)) }

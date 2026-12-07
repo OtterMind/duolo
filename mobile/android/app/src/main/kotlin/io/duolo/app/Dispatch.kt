@@ -455,7 +455,8 @@ fun FindingsSection(task: TaskOverview, review: ReviewOverview) {
         review.focus?.let { Label(t("review.focus", "focus" to it), size = 14.sp, color = palette.muted) }
         review.findings.forEach { f ->
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (f.toSend && todo.size > 1) {
+                // One left goes without a box, unless it was unticked: then it can be ticked again.
+                if (f.toSend && (todo.size > 1 || f.id in skipped)) {
                     val on = f.id !in skipped
                     Box(
                         Modifier.size(32.dp, 44.dp).toggleable(on, role = Role.Checkbox) { skipped = if (it) skipped - f.id else skipped + f.id }

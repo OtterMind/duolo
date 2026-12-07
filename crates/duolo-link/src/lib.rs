@@ -29,7 +29,7 @@ use duolo_core::{Account, Paths, TaskEvent};
 use serde::Serialize;
 
 pub use api::ApiError;
-pub use desk::Host;
+pub use desk::{Host, Round};
 
 use crate::api::{api_error, Api};
 use crate::crypto::{Channel, KeyPair};

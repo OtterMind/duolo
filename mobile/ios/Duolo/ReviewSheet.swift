@@ -130,9 +130,22 @@ struct EarlierRounds: View {
     @ViewBuilder private func content(_ round: Int) -> some View {
         let t = model.t
         switch model.opened?.rounds[round] {
+        case nil where model.opened?.unavailable.contains(round) == true:
+            VStack(alignment: .leading, spacing: 4) {
+                Text(t("mobile.review.roundUnavailable")).font(.app(14)).foregroundStyle(Palette.muted)
+                Button(t("mobile.retry")) { Task { await model.fetchRound(task: task.id, round: round) } }
+                    .font(.app(14, .medium)).frame(minHeight: 44)
+            }
         case nil:
-            ProgressView().frame(maxWidth: .infinity, minHeight: 44)
-                .task(id: round) { await model.fetchRound(task: task.id, round: round) }
+            // Asked for once; while the computer is away it is asked for again when it is back.
+            Group {
+                if model.link == .connected(computerOnline: true) {
+                    ProgressView().frame(maxWidth: .infinity, minHeight: 44)
+                } else {
+                    Text(t.error("computerOffline")).font(.app(14)).foregroundStyle(Palette.muted)
+                }
+            }
+            .task(id: round) { await model.fetchRound(task: task.id, round: round) }
         case .some((nil, _)):
             Text(t("mobile.review.roundGone")).font(.app(14)).foregroundStyle(Palette.muted)
         case .some((let review?, let output)):

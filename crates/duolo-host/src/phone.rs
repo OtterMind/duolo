@@ -786,13 +786,21 @@ impl duolo_link::Host for AppHost {
         Some(crate::accounts::phone_accounts(&self.state, force, checked, &self.known))
     }
 
-    fn review_round(&self, task: TaskId, round: u32) -> Option<(ReviewOverview, String)> {
+    fn review_round(&self, task: TaskId, round: u32) -> duolo_link::Round {
         let state = &self.state;
-        if let Some((hosts, (host, id))) = state.hosts.get().and_then(|h| h.task_on(task.0).map(|on| (h, on))) {
+        let found = if let Some((hosts, (host, id))) =
+            state.hosts.get().and_then(|h| h.task_on(task.0).map(|on| (h, on)))
+        {
             let args = json!({ "task": id, "round": round });
-            return ask::<Option<(ReviewOverview, String)>>(hosts, &host, "phone_review_round", args).flatten();
-        }
-        review_round(&state.engine(), task, round)
+            // Not asked (not connected, not answering) isn't gone: a phone would keep that for good.
+            let Some(found) = ask::<Option<(ReviewOverview, String)>>(hosts, &host, "phone_review_round", args) else {
+                return duolo_link::Round::Unreachable;
+            };
+            found
+        } else {
+            review_round(&state.engine(), task, round)
+        };
+        found.map_or(duolo_link::Round::Gone, |(review, output)| duolo_link::Round::Kept(Box::new(review), output))
     }
 }
 

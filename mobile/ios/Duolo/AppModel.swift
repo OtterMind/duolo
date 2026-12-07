@@ -32,6 +32,8 @@ final class AppModel {
         var review: String?
         /// Earlier rounds of its review fetched so far: the review (nil when the computer no longer kept it) and its text.
         var rounds: [Int: (review: ReviewOverview?, output: String)] = [:]
+        /// Rounds the host the task is on couldn't be asked for: tried again on request.
+        var unavailable: Set<Int> = []
     }
 
     /// 一句送到了电脑的话：`after` 是那时手机上这个任务最后一条事件的编号，之后的对话里出现了同样的话就不再单独显示。
@@ -204,6 +206,8 @@ final class AppModel {
             accountsAsked = nil
         case .forked(let from, let to):
             if opened?.id == from { forkedTask = to }
+        case .roundUnavailable(let task, let round):
+            if opened?.id == task { opened?.unavailable.insert(round) }
         }
     }
 
@@ -486,6 +490,7 @@ final class AppModel {
 
     /// Asks the computer for an earlier round of the open task's review; it shows up in `opened.rounds`.
     func fetchRound(task: Int64, round: Int) async {
+        if opened?.id == task { opened?.unavailable.remove(round) }
         await engine?.requestReviewRound(task: task, round: round)
     }
 

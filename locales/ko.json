@@ -1867,6 +1867,7 @@
   "mobile.review.stopTitle": "리뷰를 중지할까요?",
   "mobile.review.stopBody": "{agent}이(가) {time} 동안 리뷰했어요. 중지하면 지금까지의 결과는 남지 않아요.",
   "mobile.review.roundGone": "컴퓨터에 이 차수가 더 이상 남아 있지 않아요.",
+  "mobile.review.roundUnavailable": "작업이 실행되는 곳에서 지금 이 차수를 가져오지 못했어요.",
   "mobile.handoff.stopTitle": "지금 {agent}을(를) 멈출까요?",
   "mobile.accounts.inUse": "{n}개 사용 중",
   "mobile.accounts.addOnComputer": "계정을 추가하거나 다시 로그인하려면 컴퓨터의 Duolo에서 설정 → AI 계정을 여세요.",

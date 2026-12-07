@@ -1867,6 +1867,7 @@
   "mobile.review.stopTitle": "Review stoppen?",
   "mobile.review.stopBody": "{agent} prüft seit {time}. Was bisher gefunden wurde, wird nicht gespeichert.",
   "mobile.review.roundGone": "Dein Computer hat diese Runde nicht mehr.",
+  "mobile.review.roundUnavailable": "Diese Runde ließ sich gerade nicht von dort abrufen, wo die Aufgabe läuft.",
   "mobile.handoff.stopTitle": "{agent} jetzt anhalten?",
   "mobile.accounts.inUse": "{n} laufen",
   "mobile.accounts.addOnComputer": "Um ein Konto hinzuzufügen oder dich neu anzumelden, öffne in Duolo auf deinem Computer Einstellungen → KI-Konten.",

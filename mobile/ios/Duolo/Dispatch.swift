@@ -535,7 +535,8 @@ struct FindingsSection: View {
             if let focus = review.focus { Text(t("review.focus", ["focus": focus])).font(.app(14)).foregroundStyle(Palette.muted) }
             ForEach(review.findings) { finding in
                 HStack(alignment: .top, spacing: 6) {
-                    if finding.toSend && todo.count > 1 { pick(finding) }
+                    // One left goes without a box, unless it was unticked: then it can be ticked again.
+                    if finding.toSend && (todo.count > 1 || skipped.contains(finding.id)) { pick(finding) }
                     FindingRow(finding: finding) { decision in
                         Task { await model.submit(.decideFinding(task: task.id, item: finding.id, decision: decision)) }
                     }

@@ -1867,6 +1867,7 @@
   "mobile.review.stopTitle": "Parar a revisão?",
   "mobile.review.stopBody": "{agent} está revisando há {time}. O que encontrou até agora não será guardado.",
   "mobile.review.roundGone": "Seu computador não guarda mais esta rodada.",
+  "mobile.review.roundUnavailable": "Não foi possível obter esta rodada de onde a tarefa roda agora.",
   "mobile.handoff.stopTitle": "Parar {agent} agora?",
   "mobile.accounts.inUse": "{n} em uso",
   "mobile.accounts.addOnComputer": "Para adicionar uma conta ou entrar de novo, abra Ajustes → Contas de IA no Duolo do seu computador.",

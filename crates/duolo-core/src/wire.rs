@@ -113,6 +113,10 @@ pub enum DesktopMessage {
         review: Option<ReviewOverview>,
         #[serde(default)]
         output: String,
+        /// The host the task is on couldn't be asked now (not connected, not answering): not that the round is gone.
+        /// Phones keep nothing and may ask again. Old phones read it as gone.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        unavailable: bool,
     },
     /// The agents' accounts and their usage; phones keep the one with the latest `at`.
     Accounts(Box<AccountsOverview>),

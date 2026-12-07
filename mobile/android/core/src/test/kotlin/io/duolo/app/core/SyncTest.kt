@@ -3,9 +3,11 @@ package io.duolo.app.core
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -21,6 +23,7 @@ import org.bouncycastle.crypto.params.KeyParameter
 import org.bouncycastle.crypto.params.X25519PrivateKeyParameters
 import org.bouncycastle.crypto.params.X25519PublicKeyParameters
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -378,6 +381,23 @@ class SyncTest {
         rig.desktop("""{"v":1,"type":"result","id":"$id","result":{"ok":false,"error":"commandExpired"}}""")
         until("unsure") { rig.store.outbox("mac").firstOrNull()?.state == OutboxItem.State.failed }
         assertEquals("noReply", rig.store.outbox("mac")[0].error)
+        rig.engine.stop()
+    }
+
+    /** A round asked for while the computer is away is asked for once it is back; a host that couldn't be asked keeps
+     *  nothing and says so. */
+    @Test
+    fun roundsAskedOfflineAreAskedOnceBack() = test {
+        val rig = Rig()
+        val changes = mutableListOf<SyncEngine.Change>()
+        val watching = launch { rig.engine.changes.collect { changes += it } }
+        rig.engine.requestReviewRound(4, 1)
+        rig.online()
+        until("asked") { rig.received.any { it.text("type") == "review_round" && it["round"]?.jsonPrimitive?.int == 1 } }
+        rig.desktop("""{"v":1,"type":"review_round","task":4,"round":1,"unavailable":true}""")
+        until("unavailable") { SyncEngine.Change.RoundUnavailable(4, 1) in changes }
+        assertNull(rig.store.reviewRound("mac", 4, 1))
+        watching.cancel()
         rig.engine.stop()
     }
 

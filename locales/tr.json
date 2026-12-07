@@ -1867,6 +1867,7 @@
   "mobile.review.stopTitle": "İnceleme durdurulsun mu?",
   "mobile.review.stopBody": "{agent} {time} süredir inceliyor. Şimdiye kadar bulduklarını kaybedersin.",
   "mobile.review.roundGone": "Bilgisayarın artık bu turu saklamıyor.",
+  "mobile.review.roundUnavailable": "Bu tur, görevin çalıştığı yerden şu anda alınamadı.",
   "mobile.handoff.stopTitle": "{agent} şimdi durdurulsun mu?",
   "mobile.accounts.inUse": "{n} kullanımda",
   "mobile.accounts.addOnComputer": "Hesap eklemek ya da yeniden giriş yapmak için bilgisayarınızdaki Duolo'da Ayarlar → Yapay zekâ hesapları'nı açın.",

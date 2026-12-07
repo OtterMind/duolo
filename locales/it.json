@@ -1867,6 +1867,7 @@
   "mobile.review.stopTitle": "Fermare la revisione?",
   "mobile.review.stopBody": "{agent} sta revisionando da {time}. Quanto trovato finora non verrà conservato.",
   "mobile.review.roundGone": "Il computer non conserva più questo turno.",
+  "mobile.review.roundUnavailable": "Al momento non è stato possibile recuperare questo turno da dove gira l’attività.",
   "mobile.handoff.stopTitle": "Fermare {agent} adesso?",
   "mobile.accounts.inUse": "{n} in esecuzione",
   "mobile.accounts.addOnComputer": "Per aggiungere un account o accedere di nuovo, apri Impostazioni → Account IA in Duolo sul computer.",

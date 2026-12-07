@@ -19,6 +19,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -41,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.duolo.app.core.AgentOption
 import io.duolo.app.core.Feature
+import io.duolo.app.core.SyncEngine
 import io.duolo.app.core.TaskOverview
 import io.duolo.app.core.agentsFor
 import io.duolo.app.core.reviewBody
@@ -157,8 +159,22 @@ private fun RoundContent(task: TaskOverview, round: Int) {
     val model = LocalModel.current
     val stored = model.opened?.takeIf { it.id == task.id }?.rounds?.get(round)
     if (stored == null) {
+        if (model.opened?.takeIf { it.id == task.id }?.unavailable?.contains(round) == true) {
+            Column {
+                Label(model.t("mobile.review.roundUnavailable"), size = 14.sp, color = palette.muted)
+                TextButton({ model.fetchRound(task.id, round) }) {
+                    Label(model.t("mobile.retry"), size = 14.sp, weight = FontWeight.Medium, color = palette.greenText)
+                }
+            }
+            return
+        }
+        // Asked for once; while the computer is away it is asked for again when it is back.
         LaunchedEffect(task.id, round) { model.fetchRound(task.id, round) }
-        Box(Modifier.fillMaxWidth().heightIn(min = 44.dp), Alignment.Center) { CircularProgressIndicator(color = palette.green) }
+        if (model.link != SyncEngine.Link.Connected(true)) {
+            Label(model.t.error("computerOffline"), size = 14.sp, color = palette.muted)
+        } else {
+            Box(Modifier.fillMaxWidth().heightIn(min = 44.dp), Alignment.Center) { CircularProgressIndicator(color = palette.green) }
+        }
         return
     }
     val review = stored.review

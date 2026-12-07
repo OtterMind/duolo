@@ -74,6 +74,8 @@ class SyncEngine(
 
         /** A handoff made task [to] from task [from] ([HandoffMode.FORK]). */
         data class Forked(val from: Long, val to: Long) : Change
+        /** An earlier review round asked for couldn't be had now: the host the task is on wasn't reachable. */
+        data class RoundUnavailable(val task: Long, val round: Int) : Change
     }
 
     /** `ping`、`silence`：心跳间隔，和多久没收到任何消息就算断了。网络悄悄断掉时（换网络、进电梯）半分钟左右发现，不让列表停在旧状态。 */
@@ -116,6 +118,8 @@ class SyncEngine(
     private val live = mutableMapOf<String, CompletableDeferred<Unit>>()
     /** The decisions waiting for their result (they aren't in the outbox). */
     private val liveSent = mutableMapOf<String, Command>()
+    /** Earlier review rounds asked for and not answered yet, by task and round: asked again once the computer is back. */
+    private val wantedRounds = mutableSetOf<Pair<Long, Int>>()
 
     /** 打开电脑本机网页时在等的请求（见 [load]）。 */
     private val localhost = LocalhostTunnel()
@@ -333,8 +337,13 @@ class SyncEngine(
                 emit(Change.Outbox)
             }
             is DesktopMessage.ReviewRound -> {
-                store.saveReviewRound(message.review, message.output, message.round, message.task, computer.id)
-                emit(Change.Task(message.task))
+                wantedRounds.remove(message.task to message.round)
+                if (message.unavailable) {
+                    emit(Change.RoundUnavailable(message.task, message.round))
+                } else {
+                    store.saveReviewRound(message.review, message.output, message.round, message.task, computer.id)
+                    emit(Change.Task(message.task))
+                }
             }
             is DesktopMessage.Accounts -> emit(Change.Accounts(message.accounts))
             // 通知只走推送；连接上收到的忽略（开着应用时界面已经显示了）。
@@ -348,6 +357,7 @@ class SyncEngine(
     private fun catchUp() {
         request(PhoneMessage.Sync(features = PhoneFeature.ALL))
         focus?.let(::fetch)
+        for ((task, round) in wantedRounds) request(PhoneMessage.ReviewRound(task, round))
     }
 
     private fun fetch(task: Long) {
@@ -381,6 +391,7 @@ class SyncEngine(
 
     /** Asks for an earlier round of a task's review (it arrives as a [Change.Task]); nothing while the computer is away. */
     suspend fun requestReviewRound(task: Long, round: Int) = withContext(confined) {
+        wantedRounds += task to round
         if (linkState.value == Link.Connected(true)) request(PhoneMessage.ReviewRound(task, round))
     }
 

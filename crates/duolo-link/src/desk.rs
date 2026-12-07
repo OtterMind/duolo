@@ -24,9 +24,9 @@ pub trait Host: Send + Sync + 'static {
     fn created_by(&self, _id: &str) -> Option<TaskId> {
         None
     }
-    /// An earlier round of a task's review, as a phone shows it, with its full text; None when it is no longer kept.
-    fn review_round(&self, _task: TaskId, _round: u32) -> Option<(duolo_core::wire::ReviewOverview, String)> {
-        None
+    /// An earlier round of a task's review, as a phone shows it, with its full text.
+    fn review_round(&self, _task: TaskId, _round: u32) -> Round {
+        Round::Gone
     }
     /// The agents' accounts and their usage (called on a thread of its own). `checked`: wait for the sign-in and
     /// usage checks (seconds; `force` skips the usage cache); otherwise answer at once from what is known.
@@ -103,6 +103,64 @@ pub fn fetch(host: &dyn Host, task: TaskId, after: u64) -> Vec<DesktopMessage> {
         out.push(DesktopMessage::Review { task, finished_at, output: cap_review(output) });
     }
     out
+}
+
+/// An earlier round of a task's review, as asked of the host it is on.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Round {
+    Kept(Box<duolo_core::wire::ReviewOverview>, String),
+    /// No longer kept.
+    Gone,
+    /// The host it is on couldn't be asked now (not connected, not answering): not that it is gone.
+    Unreachable,
+}
+
+/// The answer to a phone asking for a round, within [`MAX_PLAIN`] once serialized: the text is cut first, then each
+/// finding's text and note, each cut marked with `…`; findings past what fits are left out last.
+pub fn review_round(task: TaskId, round: u32, found: Round) -> DesktopMessage {
+    let (mut review, mut output, unavailable) = match found {
+        Round::Kept(review, output) => (Some(*review), cap_review(output), false),
+        Round::Gone => (None, String::new(), false),
+        Round::Unreachable => (None, String::new(), true),
+    };
+    let size = |review: &Option<duolo_core::wire::ReviewOverview>, output: &str| {
+        let message = DesktopMessage::ReviewRound {
+            task,
+            round,
+            review: review.clone(),
+            output: output.to_string(),
+            unavailable,
+        };
+        encode(message).len()
+    };
+    let over = size(&review, &output).saturating_sub(MAX_PLAIN);
+    if over > 0 {
+        let keep = output.len().saturating_sub(over);
+        cut_to(&mut output, keep);
+    }
+    let mut each = MAX_TEXT;
+    while size(&review, &output) > MAX_PLAIN && each > 64 {
+        for finding in review.iter_mut().flat_map(|r| r.findings.iter_mut()) {
+            cut_to(&mut finding.text, each);
+            cut_to(&mut finding.note, each);
+        }
+        each /= 2;
+    }
+    while size(&review, &output) > MAX_PLAIN && review.as_mut().and_then(|r| r.findings.pop()).is_some() {}
+    DesktopMessage::ReviewRound { task, round, review, output, unavailable }
+}
+
+/// Cuts `text` to at most `max` bytes, marking the cut with `…`.
+fn cut_to(text: &mut String, max: usize) {
+    if text.len() <= max {
+        return;
+    }
+    let mut end = max.saturating_sub('…'.len_utf8());
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text.truncate(end);
+    text.push('…');
 }
 
 /// A review's full text, cut to half a message so the rest of it fits.
@@ -210,6 +268,37 @@ mod tests {
         assert_eq!(unreadable_command(br#"{"v":1,"type":"dance","id":"x"}"#), None);
         assert_eq!(unreadable_command(br#"{"v":1,"type":"command"}"#), None);
         assert_eq!(unreadable_command(b"not json"), None);
+    }
+
+    /// A round with many long findings still fits one message, every cut marked; a host that couldn't be asked isn't
+    /// a round that is gone.
+    #[test]
+    fn a_review_round_fits_a_message() {
+        let finding = |id| duolo_core::wire::FindingOverview {
+            id,
+            severity: "critical".into(),
+            location: None,
+            text: "字\"".repeat(20_000),
+            fixed: Some(false),
+            note: "n".repeat(20_000),
+            decision: None,
+            open: true,
+        };
+        let review: duolo_core::wire::ReviewOverview =
+            serde_json::from_value(serde_json::json!({ "finishedAt": 1, "ok": true, "verdict": "issues" })).unwrap();
+        let review = duolo_core::wire::ReviewOverview { findings: (1..=40).map(finding).collect(), ..review };
+        let message = review_round(TaskId(1), 2, Round::Kept(Box::new(review), "x".repeat(MAX_PLAIN)));
+        assert!(encode(message.clone()).len() <= MAX_PLAIN);
+        let DesktopMessage::ReviewRound { review: Some(review), output, unavailable: false, .. } = message else {
+            panic!()
+        };
+        assert!(output.ends_with('…') && !review.findings.is_empty());
+        assert!(review.findings.iter().all(|f| f.text.ends_with('…') && f.note.ends_with('…')));
+        let DesktopMessage::ReviewRound { review: None, unavailable: true, .. } =
+            review_round(TaskId(1), 2, Round::Unreachable)
+        else {
+            panic!()
+        };
     }
 
     #[test]

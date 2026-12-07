@@ -14,6 +14,7 @@ import kotlinx.serialization.json.JsonDecoder
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.decodeFromJsonElement
@@ -740,7 +741,8 @@ sealed interface DesktopMessage {
     data class Notify(val notice: Notice) : DesktopMessage
 
     /** A round of a task's review with its full text; [review] is null when the computer no longer keeps it. */
-    data class ReviewRound(val task: Long, val round: Int, val review: ReviewOverview?, val output: String) : DesktopMessage
+    /** [unavailable]: the host the task is on couldn't be asked now, not that the round is gone. */
+    data class ReviewRound(val task: Long, val round: Int, val review: ReviewOverview?, val output: String, val unavailable: Boolean = false) : DesktopMessage
 
     /** The agents' accounts and usage; keep the one with the latest `at`. */
     data class Accounts(val accounts: AccountsOverview) : DesktopMessage
@@ -763,6 +765,7 @@ sealed interface DesktopMessage {
                     number("task"), o.getValue("round").jsonPrimitive.int,
                     o["review"]?.takeIf { it is JsonObject }?.let { WireJson.decodeFromJsonElement<ReviewOverview>(it) },
                     (o["output"] as? JsonPrimitive)?.contentOrNull ?: "",
+                    (o["unavailable"] as? JsonPrimitive)?.booleanOrNull ?: false,
                 )
                 "accounts" -> Accounts(WireJson.decodeFromJsonElement(o))
                 else -> Unknown

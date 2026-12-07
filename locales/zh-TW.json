@@ -1867,6 +1867,7 @@
   "mobile.review.stopTitle": "停止審閱？",
   "mobile.review.stopBody": "{agent} 已經審了 {time}，停下後到目前為止的結論不會保存。",
   "mobile.review.roundGone": "電腦上已經沒有這一輪了。",
+  "mobile.review.roundUnavailable": "暫時沒能從執行這個任務的地方取得這一輪。",
   "mobile.handoff.stopTitle": "現在停下 {agent}？",
   "mobile.accounts.inUse": "{n} 個在用",
   "mobile.accounts.addOnComputer": "要新增帳號或重新登入，請在電腦上的 Duolo 裡打開設定 → AI 帳號。",

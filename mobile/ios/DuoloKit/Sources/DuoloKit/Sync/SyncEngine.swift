@@ -28,6 +28,8 @@ public actor SyncEngine {
         case accounts(AccountsOverview)
         /// A handoff made task `to` from task `from` (`HandoffMode.fork`).
         case forked(from: Int64, to: Int64)
+        /// An earlier review round asked for couldn't be had now: the host the task is on wasn't reachable.
+        case roundUnavailable(task: Int64, round: Int)
     }
 
     public struct Timing: Sendable {
@@ -67,6 +69,12 @@ public actor SyncEngine {
     private var live: [String: CheckedContinuation<Void, any Error>] = [:]
     /// The decisions waiting for their result (they aren't in the outbox).
     private var liveSent: [String: Command] = [:]
+    /// Earlier review rounds asked for and not answered yet: asked again once the computer is back.
+    private var wantedRounds: Set<RoundKey> = []
+    private struct RoundKey: Hashable {
+        let task: Int64
+        let round: Int
+    }
     private var observers: [UUID: AsyncStream<Change>.Continuation] = [:]
     /// 打开电脑本机网页时在等的请求（见 `SyncEngine+Localhost.swift`）。
     let localhost = LocalhostTunnel()
@@ -309,9 +317,14 @@ public actor SyncEngine {
                 finishLive(id, .failure(error))
             }
             emit(.outbox)
-        case .reviewRound(let task, let round, let review, let output):
-            try store.saveReviewRound(review, output: output, round: round, task: task, for: computer.id)
-            emit(.task(task))
+        case .reviewRound(let task, let round, let review, let output, let unavailable):
+            wantedRounds.remove(RoundKey(task: task, round: round))
+            if unavailable {
+                emit(.roundUnavailable(task: task, round: round))
+            } else {
+                try store.saveReviewRound(review, output: output, round: round, task: task, for: computer.id)
+                emit(.task(task))
+            }
         case .accounts(let accounts):
             emit(.accounts(accounts))
         case .notify, .unknown:
@@ -326,6 +339,7 @@ public actor SyncEngine {
     private func catchUp() async {
         await request(.sync(features: PhoneFeature.all))
         if let focus { await fetch(focus) }
+        for wanted in wantedRounds { await request(.reviewRound(task: wanted.task, round: wanted.round)) }
     }
 
     private func fetch(_ task: Int64) async {
@@ -357,8 +371,10 @@ public actor SyncEngine {
         if let task, link == .connected(computerOnline: true) { await fetch(task) }
     }
 
-    /// Asks for an earlier round of a task's review (it arrives as a `.task` change); nothing while the computer is away.
+    /// Asks for an earlier round of a task's review (it arrives as a `.task` change, or `.roundUnavailable`); while the
+    /// computer is away, once it is back.
     public func requestReviewRound(task: Int64, round: Int) async {
+        wantedRounds.insert(RoundKey(task: task, round: round))
         if link == .connected(computerOnline: true) { await request(.reviewRound(task: task, round: round)) }
     }
 

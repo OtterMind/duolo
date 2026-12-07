@@ -76,7 +76,14 @@ private const val ECHO_MILLIS = 60_000L
 /** 界面用的全部状态。数据都从 `LocalStore` 读，`SyncEngine` 说变了就重新读一遍，界面不直接碰网络。只在主线程上改。 */
 class AppModel(private val app: Application) : DefaultLifecycleObserver {
     /** [rounds]: the earlier rounds of its review fetched so far. */
-    data class OpenedTask(val id: Long, val timeline: Timeline, val review: String?, val rounds: Map<Int, StoredRound> = emptyMap())
+    /** [unavailable]: rounds the host the task is on couldn't be asked for, tried again on request. */
+    data class OpenedTask(
+        val id: Long,
+        val timeline: Timeline,
+        val review: String?,
+        val rounds: Map<Int, StoredRound> = emptyMap(),
+        val unavailable: Set<Int> = emptySet(),
+    )
 
     /** 一句送到了电脑的话：`after` 是那时手机上这个任务最后一条事件的编号，之后的对话里出现了同样的话就不再单独显示。 */
     data class Echo(val id: String, val task: Long, val text: String, val after: Long, val at: Long)
@@ -252,6 +259,8 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
                 accountsAsked = null
             }
             is SyncEngine.Change.Forked -> if (opened?.id == change.from) forkedTask = change.to
+            is SyncEngine.Change.RoundUnavailable ->
+                opened?.takeIf { it.id == change.task }?.let { opened = it.copy(unavailable = it.unavailable + change.round) }
         }
     }
 
@@ -585,6 +594,7 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
 
     /** Asks the computer for an earlier round of the open task's review; it shows up in [OpenedTask.rounds]. */
     fun fetchRound(task: Long, round: Int) {
+        opened?.takeIf { it.id == task }?.let { opened = it.copy(unavailable = it.unavailable - round) }
         scope.launch { engine?.requestReviewRound(task, round) }
     }
 

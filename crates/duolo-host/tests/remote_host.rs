@@ -792,6 +792,9 @@ cat > /etc/wsl.conf"#;
         let dir = format!("$HOME/.duolo/bin/{}", build());
         let fake = "#!/bin/sh\nsleep 600 &\nwait\n";
         let write = format!("mkdir -p \"{dir}\" && cat > \"{dir}/duolo\" && chmod +x \"{dir}/duolo\"");
+        // The real one is installed again by the next scenario: the stand-in must be gone however this one ends, or
+        // every scenario after it would start the stand-in and wait in vain for an answer.
+        let _stand_in = RemoveStandIn { target: &target, dir: &dir };
         target.run_with(&target.shell, &write, fake.as_bytes());
         let desktop = Desktop::new();
         desktop.hosts.set_hello_timeout(Duration::from_secs(3));
@@ -799,21 +802,44 @@ cat > /etc/wsl.conf"#;
         desktop.connect(&target);
         let status = desktop.until(&log, Duration::from_secs(60), |s| matches!(s, Status::Failed { .. }));
         log.step(format_args!("given up: {status:?}"));
+        // While the host is being ended there, wsl.exe itself may fail (0xd000020c, "Element not found."): a look
+        // that failed counts as not knowing yet.
         let left = || {
             let script = r#"for p in /proc/[0-9]*; do tr '\0' ' ' < "$p/cmdline" 2>/dev/null; echo; done"#;
-            target.run(script).lines().filter(|l| l.contains("sleep 600") || l.contains("duolo serve")).count()
+            let output = wsl::run_patiently(&target.shell, script, &[]).ok().filter(|o| o.status.success())?;
+            let lines = String::from_utf8_lossy(&output.stdout).into_owned();
+            Some(lines.lines().filter(|l| l.contains("sleep 600") || l.contains("duolo serve")).count())
         };
         let deadline = Instant::now() + Duration::from_secs(30);
-        while left() > 0 && Instant::now() < deadline {
+        let mut remaining = left();
+        while remaining != Some(0) && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(300));
+            remaining = left();
         }
-        let remaining = left();
-        // The real one is installed again by the next scenario: the stand-in must be gone, or every scenario after
-        // this one would start it and wait in vain for an answer.
-        target.run(&format!("rm -rf \"{dir}\""));
-        assert_eq!(target.run(&format!("[ -e \"{dir}\" ] && echo left || echo gone")).trim(), "gone");
-        assert_eq!(remaining, 0, "the hung host is still running in the distro");
+        assert_eq!(remaining, Some(0), "the hung host is still running in the distro");
         log.step("nothing left running");
+    }
+
+    /// Removes the hung-host scenario's stand-in `duolo`, also when the scenario failed.
+    struct RemoveStandIn<'a> {
+        target: &'a Target,
+        dir: &'a str,
+    }
+
+    impl Drop for RemoveStandIn<'_> {
+        fn drop(&mut self) {
+            let script = format!("rm -rf \"{0}\"; [ -e \"{0}\" ] && echo left || echo gone", self.dir);
+            for _ in 0..5 {
+                let gone = wsl::run_patiently(&self.target.shell, &script, &[])
+                    .is_ok_and(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).trim() == "gone");
+                if gone {
+                    return;
+                }
+                std::thread::sleep(Duration::from_secs(2));
+            }
+            // Panicking while unwinding would abort the whole run: say it and let the next scenario fail on it.
+            eprintln!("the stand-in duolo in {} could not be removed", self.dir);
+        }
     }
 
     /// A distro with an unusual name: non-ASCII where WSL accepts it, else dots, dashes and underscores (Orca

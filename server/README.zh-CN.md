@@ -61,7 +61,7 @@ pnpm test                 # 端到端测试（每次建一个临时数据库，�
 | `GET /v1/devices` | 我的设备、公钥、是否在线 |
 | `DELETE /v1/devices/:id` | 解除一台设备：它的登录会话失效，连接断开 |
 | `PUT /v1/devices/me/push` | 上报推送令牌：`{ kind: "apns" \| "fcm", token, sandbox?, locale? }`。`sandbox` 是 iPhone 的开发版，`locale` 用来选通用文案的语言。`DELETE` 不再推送 |
-| `POST /v1/push` | 只有电脑端能调：提醒一台配对的手机，`{ to, id, body }` → `{ sent }`。`body` 和转发的消息一样是加密的（最多 2 KB）。在线的手机不推，失效的令牌删掉，每台电脑十分钟最多 30 次（`rateLimited`） |
+| `POST /v1/push` | 只有电脑端能调：提醒一台配对的手机，`{ to, id, body, collapse? }` → `{ sent }`。`body` 和转发的消息一样是加密的（最多 2 KB）。`collapse`（可选，最多 64 个 `A-Z a-z 0-9 _ -`）作为 `apns-collapse-id` 交给 APNs，手机上同一个任务只显示最新一条；它由电脑用服务器没有的密钥算出来。在线的手机不推，失效的令牌删掉，每台电脑十分钟最多 30 次（`rateLimited`） |
 | `POST /v1/pairings` | 电脑端生成一次性配对码（10 分钟有效），放进二维码；手机调用返回 `desktopOnly` |
 | `POST /v1/pairings/claim` | 手机用配对码登录同一个账号：`{ code, device }` → `{ token, device, desktop }`（含电脑端的公钥） |
 | `GET /v1/connect` | WebSocket 转发，协议见 `src/relay.ts` |

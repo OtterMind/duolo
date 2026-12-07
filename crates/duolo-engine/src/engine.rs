@@ -1232,12 +1232,15 @@ impl Engine {
         if review.round.max(1) != round.max(1) {
             return Err(UserError::ReviewChanged.into());
         }
-        let reviewer = review.reviewer.clone().or_else(|| task.reviewer.clone()).unwrap_or_else(|| self.default_reviewer());
+        let reviewer =
+            review.reviewer.clone().or_else(|| task.reviewer.clone()).unwrap_or_else(|| self.default_reviewer());
         let agent = self.agents.name(&reviewer);
         if review.findings.is_empty() {
             return Ok(format!("{}\n\n{}", tf("review.handoff", &[("agent", &agent)]), review.output));
         }
-        if let Some(missing) = items.and_then(|items| items.iter().find(|i| !review.findings.iter().any(|f| f.id == **i))) {
+        if let Some(missing) =
+            items.and_then(|items| items.iter().find(|i| !review.findings.iter().any(|f| f.id == **i)))
+        {
             return Err(UserError::FindingNotFound { item: *missing }.into());
         }
         let lines: Vec<String> = review

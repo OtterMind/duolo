@@ -21,6 +21,7 @@ import {
   RateLimiter,
   signJwt,
   type PushMessage,
+  type PushOptions,
   type PushResult,
   type PushSender,
   type PushTarget,
@@ -119,6 +120,13 @@ describe("APNs", () => {
     expect(body.duolo).toEqual(message);
   });
 
+  it("keeps only the newest push of a task when asked to", async () => {
+    expect(await sender.send(target("good"), message, { collapse: "Zm9vYmFyYmF6cXV4cXV1eA" })).toBe("sent");
+    expect(requests.at(-1)!.headers["apns-collapse-id"]).toBe("Zm9vYmFyYmF6cXV4cXV1eA");
+    expect(await sender.send(target("good"), message)).toBe("sent");
+    expect(requests.at(-1)!.headers["apns-collapse-id"]).toBeUndefined();
+  });
+
   it("reports dead tokens so the server can forget them", async () => {
     expect(await sender.send(target("gone"), message)).toBe("invalidToken");
     expect(await sender.send(target("bad"), message)).toBe("invalidToken");
@@ -191,9 +199,9 @@ const dbName = `duolo_test_${randomUUID().replace(/-/g, "").slice(0, 12)}`;
 
 /** 假的发送器：记下要发的，按令牌决定结果。 */
 class FakeSender implements PushSender {
-  readonly sent: { target: PushTarget; message: PushMessage }[] = [];
-  async send(target: PushTarget, message: PushMessage): Promise<PushResult> {
-    this.sent.push({ target, message });
+  readonly sent: { target: PushTarget; message: PushMessage; options?: PushOptions }[] = [];
+  async send(target: PushTarget, message: PushMessage, options?: PushOptions): Promise<PushResult> {
+    this.sent.push({ target, message, ...(options?.collapse ? { options } : {}) });
     return target.token === "dead" ? "invalidToken" : "sent";
   }
 }
@@ -289,6 +297,14 @@ describe("push API", () => {
     socket.close();
     await new Promise((resolve) => socket.once("close", resolve));
     await new Promise((r) => setTimeout(r, 50));
+  });
+
+  it("passes the collapse id on, and refuses one APNs can't take", async () => {
+    const sent = await call("/v1/push", { token: macToken, body: { to: phoneId, id: "n-c1", body: "c2VhbGVk", collapse: "abc_-123" } });
+    expect(sent.json).toEqual({ sent: true });
+    expect(fake.sent.at(-1)?.options).toEqual({ collapse: "abc_-123" });
+    const bad = await call("/v1/push", { token: macToken, body: { to: phoneId, id: "n-c2", body: "c2VhbGVk", collapse: "x".repeat(65) } });
+    expect(bad.status).toBe(400);
   });
 
   it("only desktops push, only to their own account's phones", async () => {

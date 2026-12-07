@@ -41,16 +41,18 @@ pub const BURST_WINDOW_MS: u64 = 10_000;
 
 /// What one phone gets of `notices`, given when it got its recent pushes (`recent`, updated): one by one while few, then
 /// the rest as one summary — only for a phone that can read summaries (`summary`); older phones get them all.
-pub fn for_phone(recent: &mut std::collections::VecDeque<u64>, now: u64, notices: &[Notice], summary: bool) -> Vec<Notice> {
+pub fn for_phone(
+    recent: &mut std::collections::VecDeque<u64>,
+    now: u64,
+    notices: &[Notice],
+    summary: bool,
+) -> Vec<Notice> {
     while recent.front().is_some_and(|&at| now.saturating_sub(at) >= BURST_WINDOW_MS) {
         recent.pop_front();
     }
     let allowed = BURST.saturating_sub(recent.len());
-    let (one_by_one, rest) = if summary && notices.len() > allowed {
-        notices.split_at(allowed)
-    } else {
-        (notices, &[][..])
-    };
+    let (one_by_one, rest) =
+        if summary && notices.len() > allowed { notices.split_at(allowed) } else { (notices, &[][..]) };
     let mut out: Vec<Notice> = one_by_one.to_vec();
     if !rest.is_empty() {
         let waiting = rest.iter().filter(|n| n.state.group() == StateGroup::Attention).count() as u32;
@@ -160,7 +162,10 @@ mod tests {
         let out = for_phone(&mut recent, 1_000, &five, true);
         assert_eq!(out.len(), 4, "three one by one, then one summary");
         let summary = &out[3];
-        assert_eq!((summary.task, summary.reason.as_str(), summary.done, summary.waiting), (TaskId(0), "summary", 1, 1));
+        assert_eq!(
+            (summary.task, summary.reason.as_str(), summary.done, summary.waiting),
+            (TaskId(0), "summary", 1, 1)
+        );
         assert_eq!(summary.state, TaskState::NeedsYou);
         // Within the window everything new is summed up; after it, one by one again.
         assert_eq!(for_phone(&mut recent, 5_000, &five[..1], true)[0].reason, "summary");

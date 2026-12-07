@@ -60,8 +60,12 @@ impl Reminders {
             if notice.kind == NoticeKind::Done && automation {
                 continue;
             }
-            let params =
-                TaskNoticeParams { task: TaskId(notice.task), kind: notice.kind, state: notice.state, keys: notice.keys };
+            let params = TaskNoticeParams {
+                task: TaskId(notice.task),
+                kind: notice.kind,
+                state: notice.state,
+                keys: notice.keys,
+            };
             let _ = host.call(method::TASK_NOTICE, serde_json::to_value(params).unwrap_or_default());
         }
         let count = policy::badge_count(&tasks) as u32;

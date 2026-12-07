@@ -60,7 +60,7 @@ Production runs in Docker behind APISIX and the host Nginx. The deploy script an
 | `GET /v1/devices` | My devices, their public keys, and whether they are online |
 | `DELETE /v1/devices/:id` | Remove a device: its session is revoked and its connection closed |
 | `PUT /v1/devices/me/push` | Report a push token: `{ kind: "apns" \| "fcm", token, sandbox?, locale? }`. `sandbox` is for development iPhone builds; `locale` picks the language of the fallback text. `DELETE` stops notifications |
-| `POST /v1/push` | Computers only: notify a paired phone, `{ to, id, body }` → `{ sent }`. `body` is encrypted like a relayed message (at most 2 KB). Phones that are online are skipped, dead tokens are forgotten, and each computer may ask 30 times per 10 minutes (`rateLimited`) |
+| `POST /v1/push` | Computers only: notify a paired phone, `{ to, id, body, collapse? }` → `{ sent }`. `body` is encrypted like a relayed message (at most 2 KB). `collapse` (optional, at most 64 of `A-Z a-z 0-9 _ -`) goes to APNs as `apns-collapse-id`, so a phone shows only the newest push of a task; the computer derives it from a key the server doesn't have. Phones that are online are skipped, dead tokens are forgotten, and each computer may ask 30 times per 10 minutes (`rateLimited`) |
 | `POST /v1/pairings` | Desktop creates a one-time pairing code (valid for 10 minutes) to show as a QR code. Phones get `desktopOnly` |
 | `POST /v1/pairings/claim` | A phone signs in to the same account with the pairing code: `{ code, device }` → `{ token, device, desktop }` (includes the desktop's public key) |
 | `GET /v1/connect` | WebSocket relay. The protocol is described in `src/relay.ts` |

@@ -81,14 +81,8 @@ pub struct Worded {
 pub fn word(snapshot: &Snapshot, task: &TaskView, keys: &[String]) -> Option<Worded> {
     let first = keys.first()?;
     let (kind, rest) = first.split_once('-')?;
-    let mut worded = Worded {
-        reason: reason_of(first),
-        title: None,
-        text: String::new(),
-        plan: None,
-        plan_safe: false,
-        round: 0,
-    };
+    let mut worded =
+        Worded { reason: reason_of(first), title: None, text: String::new(), plan: None, plan_safe: false, round: 0 };
     match kind {
         "plan" => {
             let id: u64 = rest.parse().ok()?;

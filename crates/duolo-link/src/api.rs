@@ -122,11 +122,8 @@ impl Api {
             #[serde(default)]
             sent: bool,
         }
-        let mut res = self
-            .agent
-            .post(self.url("/v1/push"))
-            .header("authorization", bearer(token))
-            .send_json(match collapse {
+        let mut res =
+            self.agent.post(self.url("/v1/push")).header("authorization", bearer(token)).send_json(match collapse {
                 Some(collapse) => json!({ "to": to, "id": id, "body": body, "collapse": collapse }),
                 None => json!({ "to": to, "id": id, "body": body }),
             })?;

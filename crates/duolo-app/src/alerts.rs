@@ -121,7 +121,11 @@ impl Alerts {
             // Something new to confirm (a question, a plan, a review to decide on): say what.
             if let Some(worded) = word(snapshot, task, &notice.keys) {
                 let title = worded.title.unwrap_or_else(|| {
-                    if task.untitled { duolo_core::t("task.untitled") } else { task.title.clone() }
+                    if task.untitled {
+                        duolo_core::t("task.untitled")
+                    } else {
+                        task.title.clone()
+                    }
                 });
                 crate::platform::notify(&app_id, task.id, &title, &worded.text);
                 continue;

@@ -594,10 +594,8 @@ pub fn notices(engine: &mut Engine, snapshot: &Snapshot, due: &[crate::reminders
                 continue;
             }
             let digest = engine.digest(id);
-            let reviewed = matches!(
-                state,
-                TaskState::Issues | TaskState::ReviewFailed | TaskState::Passed | TaskState::Reviewed
-            );
+            let reviewed =
+                matches!(state, TaskState::Issues | TaskState::ReviewFailed | TaskState::Passed | TaskState::Reviewed);
             let text = match state {
                 TaskState::NeedsYou => digest.prompt.as_ref().map(|(_, question, ..)| question.clone()),
                 _ if reviewed => review.map(|r| r.summary.clone()).filter(|s| !s.is_empty()),
@@ -815,7 +813,8 @@ mod tests {
 
     #[test]
     fn a_hosts_agents_join_the_list_once() {
-        let option = |kind: &str| AgentOption { kind: kind.into(), name: kind.to_uppercase(), color: None };
+        let option =
+            |kind: &str| AgentOption { kind: kind.into(), name: kind.to_uppercase(), color: None, reviews: None };
         let mut list = vec![option("a")];
         add_agents(&mut list, vec![option("a"), option("b")]);
         assert_eq!(list.iter().map(|a| a.kind.as_str()).collect::<Vec<_>>(), ["a", "b"]);

@@ -160,6 +160,8 @@ interface Task {
   updatedAt: number;
   prompt?: { seq: number; question: string; detail: string; options: string[] };
   reviewingSince?: number;
+  /** The running review's `review_started` event (cancel_review names it). */
+  reviewRun?: number;
   review?: {
     finishedAt: number;
     ok: boolean;
@@ -170,8 +172,13 @@ interface Task {
     round?: number;
     reviewer?: string;
     reason?: string;
+    focus?: string;
     findings?: Finding[];
+    /** Earlier rounds kept (review_round asks for one). */
+    earlier?: number[];
   };
+  /** The earlier rounds of its review, by round. */
+  rounds?: Record<number, { review: Omit<NonNullable<Task["review"]>, "output" | "earlier">; output: string }>;
   diff?: { files: number; insertions: number; deletions: number };
   /** 由哪个定时任务建的（定时任务的名字）。 */
   automation?: string;
@@ -404,13 +411,35 @@ function seed() {
   status(tracking, "exited", now - 29 * 60 * minute);
 }
 
-function finishReview(task: Task, verdict: string, summary: string, output: string, at = Date.now()) {
+function finishReview(task: Task, verdict: string, summary: string, output: string, at = Date.now(), focus?: string) {
   const reviewer = task.reviewer;
   if (!task.events.some((e) => e.type === "review_started")) record(task, "review_started", { reviewer }, at - minute);
   const issues = verdict === "issues" ? 2 : 0;
   task.reviewingSince = undefined;
-  task.review = { finishedAt: at, ok: true, verdict, issues, summary, output };
+  task.reviewRun = undefined;
+  // Like the computer: the round before is kept, and the phone asks for it by number.
+  const before = task.review;
+  let round = 1;
+  if (before) {
+    const { output: previous, earlier, ...kept } = before;
+    const number = before.round ?? 1;
+    task.rounds = { ...task.rounds, [number]: { review: { ...kept, round: number }, output: previous } };
+    round = number + 1;
+  }
+  const earlier = Object.keys(task.rounds ?? {}).map(Number).sort((a, b) => a - b);
+  task.review = { finishedAt: at, ok: true, verdict, issues, summary, output, round, reviewer, ...(focus ? { focus } : {}), ...(earlier.length ? { earlier } : {}) };
   record(task, "review_finished", { ok: true, verdict, issues, summary }, at);
+}
+
+/** Starts a review (with `reviewer` and `focus` when given); it passes after a while unless it was stopped or restarted. */
+function startReview(task: Task, reviewer?: string, focus?: string) {
+  if (reviewer) task.reviewer = reviewer;
+  update(task, () => {
+    task.reviewingSince = Date.now();
+    task.reviewRun = record(task, "review_started", { reviewer: task.reviewer }).seq;
+  });
+  const run = task.reviewRun;
+  later(5000, () => task.reviewRun === run && update(task, () => finishReview(task, "pass", "No issues found", "[PASS] No issues found", Date.now(), focus)));
 }
 
 function openBot(): Task {
@@ -497,7 +526,7 @@ function overview() {
       { id: "docs", name: "docs", branch: "main", branches: ["main"] },
     ],
     tasks: tasks.map((t) => {
-      const { review, events, writer, reviewer, ...rest } = t;
+      const { review, events, writer, reviewer, rounds: _rounds, ...rest } = t;
       // Like the computer: a new conversation of the bot has nothing said in it yet.
       const start = events.findLastIndex((e) => e.type === "conversation_started");
       const last = events.slice(start + 1).findLast((e) => e.type === "message")?.text ?? "";
@@ -506,6 +535,8 @@ function overview() {
       return { ...rest, state, untitled: false, writer: agent(writer), reviewer: agent(reviewer), last, seq: events.length, ...(review ? { review: brief } : {}) };
     }),
     agents: Object.keys(NAMES).map(agent),
+    // What this simulated computer can do beyond the first version (wire.rs `feature`).
+    features: ["review_with", "cancel_review", "send_findings", "review_rounds"],
     writer: "claude",
     reviewer: "codex",
     ...(bot ? { bot: bot.id } : {}),
@@ -649,8 +680,7 @@ function execute(command: Record<string, unknown>): { ok: boolean; task?: number
       later(6000, () => update(task, () => (say(task, "agent", option < 2 ? "All tests pass." : "OK, I won't run it."), status(task, "idle"))));
       // 方案里要审的：做完由 bot 叫审阅，这里直接审过。
       if (plans.some((p) => p.items.some((i) => i.created === task.id && i.review))) {
-        later(7000, () => update(task, () => ((task.reviewingSince = Date.now()), record(task, "review_started", { reviewer: task.reviewer }))));
-        later(11000, () => update(task, () => finishReview(task, "pass", "No issues found", "[PASS] No issues found")));
+        later(7000, () => startReview(task));
       }
       return { ok: true };
     }
@@ -665,9 +695,32 @@ function execute(command: Record<string, unknown>): { ok: boolean; task?: number
       return { ok: true };
     }
     case "start_review":
-      update(task, () => ((task.reviewingSince = Date.now()), record(task, "review_started", { reviewer: task.reviewer })));
-      later(5000, () => update(task, () => finishReview(task, "pass", "No issues found", "[PASS] No issues found")));
+      startReview(task);
       return { ok: true };
+    case "review_with":
+      startReview(task, command.reviewer ? String(command.reviewer) : undefined, command.focus ? String(command.focus) : undefined);
+      return { ok: true };
+    case "cancel_review":
+      // A stop that arrives late doesn't stop the next review.
+      if (task.reviewRun === undefined) return { ok: true };
+      if (task.reviewRun !== command.run) return { ok: false, error: "reviewChanged" };
+      task.reviewingSince = undefined;
+      task.reviewRun = undefined;
+      broadcast(overview());
+      return { ok: true };
+    case "send_findings": {
+      const review = task.review;
+      if (!review || (review.round ?? 1) !== command.round) return { ok: false, error: "reviewChanged" };
+      const items = Array.isArray(command.items) ? (command.items as number[]) : null;
+      const todo = (review.findings ?? []).filter((f) => f.open && f.fixed === null && f.decision !== "must_fix" && (!items || items.includes(f.id)));
+      const name = NAMES[review.reviewer ?? task.reviewer] ?? task.reviewer;
+      const text = todo.length
+        ? `${name} reviewed the changes and asks you to fix these:\n\n${todo.map((f) => `${f.id}. [${f.severity}] ${f.location ? `${f.location} — ` : ""}${f.text}`).join("\n")}`
+        : `${name} reviewed the changes:\n\n${review.output}`;
+      update(task, () => (say(task, "user", text), status(task, "running")));
+      later(5000, () => update(task, () => (say(task, "agent", "Fixed them."), status(task, "idle"))));
+      return { ok: true };
+    }
     case "decide_finding": {
       const finding = task.review?.findings?.find((f) => f.id === command.item);
       if (!finding) return { ok: false, error: "internal" };
@@ -702,6 +755,11 @@ function onPhoneMessage(phone: Phone, text: string) {
   switch (message.type) {
     case "sync":
       return sendTo(phone, overview());
+    case "review_round": {
+      const task = tasks.find((t) => t.id === message.task);
+      const kept = task?.rounds?.[message.round];
+      return sendTo(phone, { v: 1, type: "review_round", task: message.task, round: message.round, review: kept?.review ?? null, output: kept?.output ?? "" });
+    }
     case "fetch": {
       const task = tasks.find((t) => t.id === message.task);
       if (!task) return;

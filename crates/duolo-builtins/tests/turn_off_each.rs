@@ -58,7 +58,7 @@ fn on(host: &Host) -> BTreeSet<String> {
 }
 
 fn states(at: u64, state: TaskState) -> TaskStates {
-    let tasks = vec![TaskStateEntry { task: TaskId(1), state, automation: false }];
+    let tasks = vec![TaskStateEntry { task: TaskId(1), state, automation: false, waiting: Vec::new() }];
     TaskStates { kind: TaskStatesKind::TaskStates, at, tasks }
 }
 

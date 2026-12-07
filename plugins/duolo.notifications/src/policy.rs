@@ -180,7 +180,9 @@ impl Watcher {
                 task.waiting
                     .iter()
                     .filter(|k| !track.reminded.contains(k))
-                    .filter(|k| !settled || track.keys.get(*k).is_some_and(|&at| now.saturating_sub(at) >= SETTLE_ATTENTION_MS))
+                    .filter(|k| {
+                        !settled || track.keys.get(*k).is_some_and(|&at| now.saturating_sub(at) >= SETTLE_ATTENTION_MS)
+                    })
                     .cloned()
                     .collect()
             };
@@ -204,7 +206,8 @@ impl Watcher {
                     }
                     None => {
                         track.sent.insert(NoticeKind::NeedsYou, now);
-                        notice = Some(Notice { task: task.id, state: task.state, kind: NoticeKind::NeedsYou, keys: due });
+                        notice =
+                            Some(Notice { task: task.id, state: task.state, kind: NoticeKind::NeedsYou, keys: due });
                     }
                 }
             }

@@ -293,7 +293,8 @@ fn on_phone_message(link: &Link, phone: &str, message: PhoneMessage) {
             // A remote host's task asks the host: off the receiving thread.
             let (link, phone, host) = (link.clone(), phone.to_string(), Arc::clone(&link.inner.host));
             thread::spawn(move || {
-                let (review, output) = host.review_round(task, round).map_or((None, String::new()), |(r, o)| (Some(r), o));
+                let (review, output) =
+                    host.review_round(task, round).map_or((None, String::new()), |(r, o)| (Some(r), o));
                 let output = desk::cap_review(output);
                 link.send_to(&phone, DesktopMessage::ReviewRound { task, round, review, output });
             });

@@ -59,7 +59,12 @@ impl Engine {
         // Its session is found a moment after the start (goose's session list): until then chat mode could not
         // pick the conversation up and would start over, so it stays in the terminal. An agent whose session is
         // never known in the terminal is still handed over (chat mode takes the latest one of the folder).
-        let learns = self.agents.get(&kind).is_ok_and(|p| p.learns_session());
+        // As launched this time: a version that refused the session id option was started without one, and
+        // then only its records or session list can tell.
+        let learns = self.agents.get(&kind).is_ok_and(|p| {
+            p.finds_session()
+                || (p.assigns_session() && !p.session_id_option().is_some_and(|o| self.refuses(Some(&kind), o)))
+        });
         if moving && learns && agent.is_some_and(|a| a.session.is_none()) {
             return Err(UserError::SessionNotKnownYet.into());
         }
@@ -455,6 +460,39 @@ mod tests {
         assert_eq!(err.downcast_ref(), Some(&UserError::SessionNotKnownYet));
         assert_eq!(engine.surface_of(key), Surface::Terminal);
         mark(&mut engine, Some("20261206_8"));
+        engine.set_surface(task, Surface::Chat).unwrap();
+        assert_eq!(engine.surface_of(key), Surface::Chat);
+        engine.shutdown();
+    }
+
+    /// Duolo picks the session id, but this version refused the option and runs without one, and the agent has
+    /// no records or session list: the id will never be known, so the switch is not held back waiting for it
+    /// (chat mode takes the latest session of the folder, as for agents that never tell).
+    #[test]
+    fn a_session_that_will_never_be_known_does_not_hold_the_switch() {
+        let (dir, engine, project) = engine("permission.txt");
+        drop(engine);
+        let plugin = dir.path().join("home/agents/named");
+        std::fs::create_dir_all(&plugin).unwrap();
+        let manifest = "schema = 1\nid = \"named\"\nname = \"Named\"\ncommand = \"sh\"\n\
+                        [start]\nargs = [\"-c\", \"cat\"]\nsession_id_args = [\"--session-id\", \"{session}\"]\n\
+                        [chat]\nprotocol = \"acp\"\nargs = []\n";
+        std::fs::write(plugin.join("agent.toml"), manifest).unwrap();
+        let mut engine = Engine::open(Paths::at(dir.path().join("home"))).unwrap();
+        engine.set_agent_home(dir.path().join("user-home"));
+        let kind = AgentKind("named".into());
+        let opts = crate::TaskOptions { writer: Some(kind.clone()), ..Default::default() };
+        let task = engine.create_task_with(&project, "x", &opts).unwrap();
+        let key = engine.writer_key(task).unwrap();
+        engine
+            .update(|state| {
+                state.task_mut(task).unwrap().agent_mut(key.agent).unwrap().launched = true;
+                Ok(())
+            })
+            .unwrap();
+        let err = engine.set_surface(task, Surface::Chat).unwrap_err();
+        assert_eq!(err.downcast_ref(), Some(&UserError::SessionNotKnownYet), "it will be known");
+        engine.refused_options.entry(kind).or_default().insert("--session-id".into());
         engine.set_surface(task, Surface::Chat).unwrap();
         assert_eq!(engine.surface_of(key), Surface::Chat);
         engine.shutdown();

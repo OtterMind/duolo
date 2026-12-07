@@ -230,7 +230,7 @@ pub struct Engine {
     /// (see `Engine::home_of`), not the settings as they are now.
     pub(crate) launch_env: HashMap<AgentKey, Vec<(String, String)>>,
     /// Optional options an agent refused in this run (too old, or renamed later): not given to that kind again.
-    refused_options: HashMap<AgentKind, HashSet<String>>,
+    pub(crate) refused_options: HashMap<AgentKind, HashSet<String>>,
     reviews: HashMap<TaskId, ReviewJob>,
     /// 审阅结论使用的语言（英文名），跟随界面语言。
     reply_language: String,
@@ -1316,7 +1316,7 @@ impl Engine {
     }
 
     /// This kind of agent refused `option` earlier in this run.
-    fn refuses(&self, kind: Option<&AgentKind>, option: &str) -> bool {
+    pub(crate) fn refuses(&self, kind: Option<&AgentKind>, option: &str) -> bool {
         kind.and_then(|k| self.refused_options.get(k)).is_some_and(|set| set.contains(option))
     }
 

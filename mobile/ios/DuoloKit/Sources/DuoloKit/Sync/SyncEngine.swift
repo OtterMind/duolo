@@ -24,6 +24,12 @@ public actor SyncEngine {
         case task(Int64)
         case outbox
         case failure(AppError)
+        /// The computer's accounts and usage (`PhoneMessage.accounts`); a newer one may follow once it has checked.
+        case accounts(AccountsOverview)
+        /// A handoff made task `to` from task `from` (`HandoffMode.fork`).
+        case forked(from: Int64, to: Int64)
+        /// An earlier review round asked for couldn't be had now: the host the task is on wasn't reachable.
+        case roundUnavailable(task: Int64, round: Int)
     }
 
     public struct Timing: Sendable {
@@ -61,6 +67,16 @@ public actor SyncEngine {
     static let warmTasks = 6
     /// 在等结果的实时命令（回答、打断）。
     private var live: [String: CheckedContinuation<Void, any Error>] = [:]
+    /// The decisions waiting for their result (they aren't in the outbox).
+    private var liveSent: [String: Command] = [:]
+    /// Those of them handed to the server: cut off before the result, the computer may have done them (`noReply`).
+    private var liveTransmitted: Set<String> = []
+    /// Earlier review rounds asked for and not answered yet: asked again once the computer is back.
+    private var wantedRounds: Set<RoundKey> = []
+    private struct RoundKey: Hashable {
+        let task: Int64
+        let round: Int
+    }
     private var observers: [UUID: AsyncStream<Change>.Continuation] = [:]
     /// 打开电脑本机网页时在等的请求（见 `SyncEngine+Localhost.swift`）。
     let localhost = LocalhostTunnel()
@@ -189,7 +205,7 @@ public actor SyncEngine {
         } else {
             await transmit(.ping)
             if link == .connected(computerOnline: true) {
-                await request(.sync(rev: try? store.overviewRevision(computer.id)))
+                await request(.sync(rev: try? store.overviewRevision(computer.id), features: PhoneFeature.all))
             }
         }
     }
@@ -209,7 +225,7 @@ public actor SyncEngine {
         case .presence(let device, let online):
             guard device == computer.id else { return }
             set(.connected(computerOnline: online))
-            if online { await catchUp() }
+            if online { await flushOutbox(); await catchUp() }
         case .message(let id, let from, let body):
             // 同一账号的其他设备发来的不归这里管，但要确认掉，不然会一直补发。
             guard from == computer.id, let plaintext = try? channel.open(body, id: id, from: from, to: computer.deviceId) else {
@@ -234,7 +250,12 @@ public actor SyncEngine {
         case .error(let code, let id):
             guard let id else { return }
             if await localhost.fail(id, code == "offline" ? .computerOffline : .network) { return }
-            let error = AppError(code == "unknownDevice" ? "unauthorized" : "server")
+            // A full mailbox passes, and the server may have taken it before without saying so (cut off before `sent`),
+            // as it did if it is marked sent: the computer may have run it. It stays and goes again with its own id, not
+            // failed for a retry with a new one (rule 2).
+            let kept = (try? store.outbox(computer.id))?.first { $0.id == id }
+            if let kept, code != "unknownDevice", code == "mailboxFull" || kept.state == .sent { return }
+            let error = code == "offline" ? AppError.computerOffline : AppError(code == "unknownDevice" ? "unauthorized" : "server")
             finishLive(id, .failure(error))
             try? store.mark(id, .failed, error: error.code)
             emit(.outbox)
@@ -285,15 +306,34 @@ public actor SyncEngine {
             try store.saveReview(output, finishedAt: finishedAt, task: task, for: computer.id)
             emit(.task(task))
         case .result(let id, let result):
+            let queued = try store.outbox(computer.id).first { $0.id == id }
+            let sent = liveSent.removeValue(forKey: id) ?? queued?.command
+            if case .handoff(let from, _, .fork, _, _) = sent, let to = result.task { emit(.forked(from: from, to: to)) }
+            // A computer that no longer remembers a command it got (rule 2) can't tell whether it ran it.
+            let expired = result.error == "commandExpired" && queued?.state == .sent
+            let error = expired ? AppError.noReply : AppError(result.error ?? "internal")
             if result.ok {
                 try store.dequeue(id)
                 finishLive(id, .success(()))
+            } else if result.task != nil {
+                // Made, but not all the way (its agent didn't start): it isn't made again.
+                try store.dequeue(id)
+                if live[id] != nil { finishLive(id, .failure(error)) } else { emit(.failure(error)) }
             } else {
-                let error = AppError(result.error ?? "internal")
                 try store.mark(id, .failed, error: error.code)
                 finishLive(id, .failure(error))
             }
             emit(.outbox)
+        case .reviewRound(let task, let round, let review, let output, let unavailable):
+            wantedRounds.remove(RoundKey(task: task, round: round))
+            if unavailable {
+                emit(.roundUnavailable(task: task, round: round))
+            } else {
+                try store.saveReviewRound(review, output: output, round: round, task: task, for: computer.id)
+                emit(.task(task))
+            }
+        case .accounts(let accounts):
+            emit(.accounts(accounts))
         case .notify, .unknown:
             // 通知只走推送；连接上收到的忽略（开着应用时界面已经显示了）。
             break
@@ -304,8 +344,9 @@ public actor SyncEngine {
 
     /// 电脑在线了：要最新的总览，接着补打开着的任务。
     private func catchUp() async {
-        await request(.sync())
+        await request(.sync(features: PhoneFeature.all))
         if let focus { await fetch(focus) }
+        for wanted in wantedRounds { await request(.reviewRound(task: wanted.task, round: wanted.round)) }
     }
 
     private func fetch(_ task: Int64) async {
@@ -337,6 +378,22 @@ public actor SyncEngine {
         if let task, link == .connected(computerOnline: true) { await fetch(task) }
     }
 
+    /// Asks for an earlier round of a task's review (it arrives as a `.task` change, or `.roundUnavailable`); while the
+    /// computer is away, once it is back.
+    public func requestReviewRound(task: Int64, round: Int) async {
+        wantedRounds.insert(RoundKey(task: task, round: round))
+        if link == .connected(computerOnline: true) { await request(.reviewRound(task: task, round: round)) }
+    }
+
+    /// Asks for the agents' accounts and usage (they arrive as `.accounts`, twice: at once, then once checked); `force`
+    /// asks the providers again. False while the computer is away.
+    @discardableResult
+    public func requestAccounts(force: Bool = false) async -> Bool {
+        guard link == .connected(computerOnline: true) else { return false }
+        await request(.accounts(force: force))
+        return true
+    }
+
     /// 下拉刷新。
     public func refresh() async {
         if link == .connected(computerOnline: true) { await catchUp() } else { nudge() }
@@ -344,19 +401,26 @@ public actor SyncEngine {
 
     // MARK: 发
 
-    /// 让电脑做一件事。回答和打断等电脑的结果（不成抛错误）；其他的先存下来，电脑离线也会送到。
+    /// Has the computer do something. Decisions (`Command.isLive`) wait for the computer's result and throw when it is offline, refuses
+    /// or doesn't answer in time (`noReply`: it may have been done); intents are stored first and reach it once online.
     public func submit(_ command: Command) async throws {
         let item = OutboxItem(id: UUID().uuidString.lowercased(), command: command, at: now(), state: .queued)
         if command.isLive {
             guard link == .connected(computerOnline: true) else { throw AppError.computerOffline }
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
                 live[item.id] = continuation
+                liveSent[item.id] = command
                 Task {
+                    // Handed over from here on, even while still being sent: cut off now, it may have arrived.
+                    liveTransmitted.insert(item.id)
                     if await !transmit(item) { finishLive(item.id, .failure(AppError.network)) }
                 }
                 Task {
                     try? await Task.sleep(for: timing.reply)
-                    finishLive(item.id, .failure(AppError.network))
+                    guard live[item.id] != nil else { return }
+                    finishLive(item.id, .failure(AppError.noReply))
+                    // Whatever it did shows in the overview.
+                    await catchUp()
                 }
             }
             return
@@ -366,9 +430,18 @@ public actor SyncEngine {
         if case .connected = link { await transmit(item) }
     }
 
-    /// 没送到的再发一次（用新编号：旧编号电脑可能已经处理过并拒绝了）。
+    /// Answers that don't say whether a task was made: retried with the same id, so the computer finds it rather than
+    /// making a second one (docs/design/mobile-architecture-rules.md, rule 2).
+    private static let uncertainCreationErrors = ["commandUnconfirmed", "hostNotConnected", "hostDisconnected", "hostNotResponding", "noReply"]
+
     public func retry(_ id: String) async throws {
         guard let item = try store.outbox(computer.id).first(where: { $0.id == id && $0.state == .failed }) else { return }
+        if case .createTask = item.command, Self.uncertainCreationErrors.contains(item.error ?? "") {
+            try store.mark(id, .sent)
+            emit(.outbox)
+            if case .connected = link { await transmit(item) }
+            return
+        }
         try store.dequeue(id)
         try await submit(item.command)
     }
@@ -378,16 +451,23 @@ public actor SyncEngine {
         emit(.outbox)
     }
 
-    /// 重新连上：服务器还没收下的全部再发一遍，编号不变，重复的服务器会去掉。
+    /// On reconnecting, every intent without a result goes again with its own id (rule 2), not only those the server hadn't taken:
+    /// the computer may have taken one from its mailbox and quit before answering. It runs each id once.
     private func flushOutbox() async {
-        for item in (try? store.outbox(computer.id)) ?? [] where item.state == .queued {
-            await transmit(item)
+        for item in (try? store.outbox(computer.id)) ?? [] where item.state != .failed {
+            // A decision an older version of the app queued: not sent late (rule 1).
+            if item.command.isLive {
+                try? store.mark(item.id, .failed, error: "commandUnconfirmed")
+                emit(.outbox)
+            } else {
+                await transmit(item)
+            }
         }
     }
 
     @discardableResult
     private func transmit(_ item: OutboxItem) async -> Bool {
-        await send(.command(id: item.id, at: item.at, command: item.command), id: item.id)
+        await send(.command(id: item.id, at: item.at, command: item.command), id: item.id, transient: item.command.isLive)
     }
 
     private func request(_ message: PhoneMessage) async {
@@ -395,11 +475,11 @@ public actor SyncEngine {
     }
 
     @discardableResult
-    private func send(_ message: PhoneMessage, id: String) async -> Bool {
+    private func send(_ message: PhoneMessage, id: String, transient: Bool = false) async -> Bool {
         guard let plaintext = try? JSONEncoder().encode(message),
             let body = try? channel.seal(plaintext, id: id, from: computer.deviceId, to: computer.id)
         else { return false }
-        return await transmit(.send(to: computer.id, id: id, body: body))
+        return await transmit(.send(to: computer.id, id: id, body: body, transient: transient))
     }
 
     /// 不进离线信箱的消息（打开电脑本机网页的请求）。
@@ -422,6 +502,9 @@ public actor SyncEngine {
     }
 
     private func finishLive(_ id: String, _ result: Result<Void, AppError>) {
+        // A result after the wait gave up finds nothing to say what it was for: the overview shows what it did.
+        liveSent[id] = nil
+        liveTransmitted.remove(id)
         guard let continuation = live.removeValue(forKey: id) else { return }
         switch result {
         case .success: continuation.resume()
@@ -430,6 +513,6 @@ public actor SyncEngine {
     }
 
     private func failLive(_ error: AppError) {
-        for id in Array(live.keys) { finishLive(id, .failure(error)) }
+        for id in Array(live.keys) { finishLive(id, .failure(liveTransmitted.contains(id) ? .noReply : error)) }
     }
 }

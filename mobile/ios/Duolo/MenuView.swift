@@ -14,6 +14,7 @@ struct MenuView: View {
     var tasks: (String?) -> Void = { _ in }
     @State private var showSettings = false
     @State private var showPair = false
+    @State private var showAccounts = false
 
     var body: some View {
         ZStack(alignment: .leading) {
@@ -24,10 +25,14 @@ struct MenuView: View {
         }
         .animation(.easeOut(duration: 0.2), value: isPresented)
         .sheet(isPresented: $showSettings) { SettingsView().environment(model) }
+        .sheet(isPresented: $showAccounts) { AccountsView().environment(model) }
         .fullScreenCover(isPresented: $showPair) { PairView { showPair = false }.environment(model).overlay(alignment: .top) { ProblemBanner() } }
         .onChange(of: model.computers.count) { showPair = false }
         #if DEBUG
-        .onAppear { if DebugLaunch.value("duoloScreen") == "settings" { showSettings = true } }
+        .onAppear {
+            if DebugLaunch.value("duoloScreen") == "settings" { showSettings = true }
+            if DebugLaunch.value("duoloScreen") == "accounts" { showAccounts = true }
+        }
         #endif
     }
 
@@ -75,6 +80,14 @@ struct MenuView: View {
                     automations()
                 }
             }
+            // The computer's AI accounts; greyed out with why on a computer that can't tell.
+            let accounts = model.availability(Feature.accounts)
+            item("person", t("account.title"), selected: false) {
+                if let why = accounts.explanation(t) { note(why, Palette.dim) }
+            } action: {
+                if accounts.isAvailable { showAccounts = true }
+            }
+            .opacity(accounts.isAvailable ? 1 : 0.55)
             item("gear", t("settings.title"), selected: false) {} action: { showSettings = true }
         }
         .padding(.horizontal, 12).padding(.vertical, 8)
@@ -156,6 +169,7 @@ struct SettingsView: View {
                     }
                     Toggle(t("mobile.settings.followTheme"), isOn: $model.followTheme)
                 }
+                NotificationSection()
                 if let computer = model.current {
                     Section(computer.name) {
                         Button(t("mobile.settings.disconnect"), role: .destructive) { confirmDisconnect = computer }.foregroundStyle(Palette.bad)
@@ -198,6 +212,35 @@ struct SettingsView: View {
     private static var licenses: String {
         [("LICENSES", "md"), ("OFL", "txt")].compactMap { Bundle.main.url(forResource: $0.0, withExtension: $0.1) }
             .compactMap { try? String(contentsOf: $0, encoding: .utf8) }.joined(separator: "\n\n")
+    }
+}
+
+/// Whether notifications reach this phone, and the way to turn them on.
+struct NotificationSection: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let t = model.t
+        Section {
+            switch model.notificationStatus {
+            case .on:
+                LabeledContent(t("mobile.settings.notifications"), value: t("mobile.notify.on"))
+            case .onWithoutTimeSensitive:
+                LabeledContent(t("mobile.settings.notifications"), value: t("mobile.notify.on"))
+                Text(t("mobile.notify.timeSensitiveOff")).font(.app(13, relativeTo: .footnote)).foregroundStyle(Palette.muted)
+                Button(t("mobile.notify.openSettings")) { Task { await model.turnOnNotifications() } }
+            case .off, .notAsked:
+                Text(t(model.notificationStatus == .off ? "mobile.notify.off" : "mobile.notify.nudge"))
+                Button(t(model.notificationStatus == .off ? "mobile.notify.openSettings" : "mobile.notify.turnOn")) {
+                    Task { await model.turnOnNotifications() }
+                }
+            case .unknown:
+                EmptyView()
+            }
+        } header: {
+            Text(t("mobile.settings.notifications"))
+        }
+        .task { await model.refreshNotificationStatus() }
     }
 }
 

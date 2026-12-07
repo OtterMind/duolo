@@ -37,6 +37,8 @@ data class AppError(val code: String) : Exception(code) {
         val computerOffline = AppError("computerOffline")
         val storage = AppError("storage")
         val badPairingLink = AppError("badPairingLink")
+        /** A decision went to the computer but no result came back in time: it may or may not have been done. */
+        val noReply = AppError("noReply")
     }
 }
 

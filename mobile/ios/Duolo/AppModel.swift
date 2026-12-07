@@ -30,6 +30,10 @@ final class AppModel {
         let id: Int64
         var timeline: Timeline
         var review: String?
+        /// Earlier rounds of its review fetched so far: the review (nil when the computer no longer kept it) and its text.
+        var rounds: [Int: (review: ReviewOverview?, output: String)] = [:]
+        /// Rounds the host the task is on couldn't be asked for: tried again on request.
+        var unavailable: Set<Int> = []
     }
 
     /// 一句送到了电脑的话：`after` 是那时手机上这个任务最后一条事件的编号，之后的对话里出现了同样的话就不再单独显示。
@@ -72,6 +76,8 @@ final class AppModel {
     private let secrets: any SecretStore = Keychain()
     /// 和通知扩展共用的钥匙串：扩展用它解开推送。
     private let pushKeys = PushKeychain(group: Bundle.main.object(forInfoDictionaryKey: "DuoloKeychainGroup") as? String)
+    /// What waits on each computer, for the app icon, shared with the extension the same way.
+    private let pushBadges = PushBadges(group: Bundle.main.object(forInfoDictionaryKey: "DuoloKeychainGroup") as? String)
     /// 点了通知要打开的任务，任务列表看到就打开。
     var notificationTask: Int64?
     private var engine: SyncEngine?
@@ -162,6 +168,8 @@ final class AppModel {
         engine = nil
         current = computer
         opened = nil
+        accounts = nil
+        accountsAsked = nil
         link = .connecting
         defaults.set(computer?.id, forKey: "computer")
         project = computer.flatMap { defaults.string(forKey: "scope.\($0.id)") }
@@ -188,10 +196,18 @@ final class AppModel {
         case .link(let next):
             link = next
             reloadComputers()
-        case .overview: reloadOverview()
+        case .overview: reloadOverview(fresh: true)
         case .task(let id): if opened?.id == id { reloadTask() }
         case .outbox: reloadOutbox()
         case .failure(let error): problem = error
+        case .accounts(let next):
+            // Answers may cross: the one put together last wins.
+            if next.at >= accounts?.at ?? 0 { accounts = next }
+            accountsAsked = nil
+        case .forked(let from, let to):
+            if opened?.id == from { forkedTask = to }
+        case .roundUnavailable(let task, let round):
+            if opened?.id == task { opened?.unavailable.insert(round) }
         }
     }
 
@@ -211,6 +227,9 @@ final class AppModel {
     func disconnect(_ computer: Computer) async {
         if computer.id == current?.id { await engine?.stop() }
         pushKeys.remove(computer.id)
+        pushBadges.remove(computer.id)
+        // Its count leaves the icon now: no overview from it will come to count again.
+        try? await UNUserNotificationCenter.current().setBadgeCount(pushBadges.total())
         do {
             try await Pairing(store: store, secrets: secrets).disconnect(computer)
         } catch {
@@ -237,6 +256,9 @@ final class AppModel {
             if settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional {
                 UIApplication.shared.registerForRemoteNotifications()
             }
+            await refreshNotificationStatus()
+            // Notifications are withdrawn once the computer's overview comes (`reloadOverview(fresh:)`): the one
+            // stored here may be older than them.
         }
     }
 
@@ -281,10 +303,12 @@ final class AppModel {
         }
     }
 
-    /// 点了通知：换到那台电脑，打开那个任务。Duolo Bot's reminders open what waits for you too.
-    func openNotification(computer: String, task: Int64) {
+    /// A notification tapped: switch to its computer and open its task. Duolo Bot's reminders open what waits for you too.
+    /// A plan's reminder opens that plan; a summary of several (task 0) just switches to the computer.
+    func openNotification(computer: String, task: Int64, plan: Int64? = nil) {
         if let target = computers.first(where: { $0.id == computer }) { select(target) }
-        if task == overview?.bot { botIntent = BotIntent(pending: BotIntent.anyPending) }
+        guard task != 0 else { return }
+        if task == overview?.bot { botIntent = BotIntent(pending: plan.map { "plan-\($0)" } ?? BotIntent.anyPending) }
         notificationTask = task
     }
 
@@ -301,7 +325,8 @@ final class AppModel {
 
     // MARK: 任务
 
-    private func reloadOverview() {
+    /// `fresh`: the computer just sent it, newer than any notification it delivered before.
+    private func reloadOverview(fresh: Bool = false) {
         overview = current.flatMap { try? store.overview($0.id) }
         if overview?.voice.disabled == true { voice.disable() }
         applyTheme()
@@ -317,6 +342,7 @@ final class AppModel {
         // 选的项目没了就回到全部。
         if let project, overview?.projects.contains(where: { $0.id == project }) == false { self.project = nil }
         if opened != nil { reloadTask() }
+        if fresh { clearNotifications(task: opened?.id, fresh: true) }
     }
 
     /// 发件箱里每句话放进去时，对话到了第几条（见 `reloadOutbox`）。
@@ -404,7 +430,245 @@ final class AppModel {
     private func reloadTask() {
         guard let current, let id = opened?.id else { return }
         let events = (try? store.events(current.id, id)) ?? []
-        opened = OpenedTask(id: id, timeline: Timeline(events), review: (try? store.review(current.id, id))?.output)
+        var rounds: [Int: (review: ReviewOverview?, output: String)] = [:]
+        for round in row(id)?.task.review?.earlier ?? [] {
+            if let stored = try? store.reviewRound(current.id, id, round) { rounds[round] = stored }
+        }
+        opened = OpenedTask(id: id, timeline: Timeline(events), review: (try? store.review(current.id, id))?.output, rounds: rounds, unavailable: (opened?.unavailable ?? []).subtracting(rounds.keys))
+        clearNotifications(task: id)
+    }
+
+    /// What waits for the user on a computer, counted as the computer counts it for the icon: tasks that need you, and Duolo
+    /// Bot while a plan or its question waits.
+    private static func waitingCount(_ overview: Overview?) -> Int {
+        guard let overview else { return 0 }
+        let tasks = overview.tasks.count { $0.state == "needs_you" }
+        let bot = overview.tasks.first { $0.id == overview.bot }
+        let botWaits = bot != nil && bot?.state != "needs_you" && !Pending.items(plans: overview.plans, tasks: [], ask: overview.botAsk).isEmpty
+        return tasks + (botWaits ? 1 : 0)
+    }
+
+    // MARK: Review
+
+    /// Whether the computer (and the host the task is on) can do `feature`.
+    func availability(_ feature: String, task: TaskOverview? = nil) -> Availability {
+        overview?.availability(feature, task: task) ?? .computerTooOld
+    }
+
+    /// Reviews the task, or reviews it again: with `reviewer` and what it should look at (`focus`) where the computer can;
+    /// an older one reviews with the task's own reviewer.
+    @discardableResult
+    func review(_ task: TaskOverview, reviewer: String, focus: String) async -> Bool {
+        guard availability(Feature.reviewWith, task: task).isAvailable else {
+            // An older computer: the reviewer is set first, as on its own screen; it can't take a focus.
+            if reviewer != task.reviewer.kind, !(await submit(.setReviewer(task: task.id, agent: reviewer))) { return false }
+            return await submit(.startReview(task: task.id))
+        }
+        let focus = focus.trimmingCharacters(in: .whitespacesAndNewlines)
+        return await submit(.reviewWith(task: task.id, reviewer: reviewer, focus: focus.isEmpty ? nil : focus))
+    }
+
+    /// Stops the review running now (a stop that arrives late doesn't stop the next one).
+    func cancelReview(_ task: TaskOverview) async {
+        guard let run = task.reviewRun else { return }
+        await submit(.cancelReview(task: task.id, run: run))
+    }
+
+    /// Sends the writer the open findings of `review` (only `items` when given), or the whole review when it has none. The
+    /// computer words it; an older one gets the words from here, and only while it is online: a message waiting offline
+    /// could reach the writer after the next round, with findings it no longer has.
+    func sendFindings(_ task: TaskOverview, review: ReviewOverview, items: [Int]?) async {
+        if availability(Feature.sendFindings, task: task).isAvailable {
+            await submit(.sendFindings(task: task.id, round: review.round, items: items))
+            return
+        }
+        guard computerOnline else {
+            problem = .computerOffline
+            return
+        }
+        let reviewer = review.reviewer.flatMap { kind in overview?.agents.first { $0.kind == kind } }?.name ?? task.reviewer.name
+        let text: String
+        if review.findings.isEmpty {
+            text = t("review.handoff", ["agent": reviewer]) + "\n\n" + (opened?.id == task.id ? opened?.review ?? "" : "")
+        } else {
+            let lines = review.findings.filter { $0.toSend && items?.contains($0.id) != false }.map { f in
+                "\(f.id). [\(f.severity)] \(f.location.map { "\($0) — " } ?? "")\(f.text)"
+            }
+            text = t("review.handoffItems", ["agent": reviewer]) + "\n\n" + lines.joined(separator: "\n")
+        }
+        await submit(.sendMessage(task: task.id, text: text))
+    }
+
+    /// Decides on a finding the writer declined (`accepted` or `must_fix`), as the user sees it now; an older computer
+    /// (or host) only takes the decision itself.
+    func decideFinding(_ task: TaskOverview, review: ReviewOverview, finding: FindingOverview, decision: String) async {
+        if availability(Feature.decideSeen, task: task).isAvailable {
+            await submit(.decideFindingSeen(task: task.id, item: finding.id, decision: decision, round: review.round, revision: finding.revision ?? 0))
+        } else {
+            await submit(.decideFinding(task: task.id, item: finding.id, decision: decision))
+        }
+    }
+
+    /// Asks the computer for an earlier round of the open task's review; it shows up in `opened.rounds`.
+    func fetchRound(task: Int64, round: Int) async {
+        if opened?.id == task { opened?.unavailable.remove(round) }
+        await engine?.requestReviewRound(task: task, round: round)
+    }
+
+    // MARK: Handoff
+
+    /// A fork from the open task made this task: open it (back returns to the first).
+    var forkedTask: Int64?
+
+    /// Hands `task` to agent `to` (`Command.handoff`). A relay says which writer and status the user saw, so a late one
+    /// doesn't stop a turn the user never saw (`taskChanged`).
+    @discardableResult
+    func handoff(_ task: TaskOverview, to: String, mode: HandoffMode, request: String) async -> Bool {
+        let request = request.trimmingCharacters(in: .whitespacesAndNewlines)
+        let seen = mode == .relay ? HandoffSeen(task) : nil
+        return await submit(.handoff(task: task.id, to: to, mode: mode, request: request, seen: seen))
+    }
+
+    // MARK: Accounts
+
+    /// The computer's agents' accounts and usage, the latest it sent; nil until asked.
+    private(set) var accounts: AccountsOverview?
+    /// When they were last asked for and nothing has come back yet (Unix seconds).
+    private(set) var accountsAsked: TimeInterval?
+    /// An account just switched to, to undo: the agent, the account chosen before, and the new one's name.
+    struct AccountSwitch: Equatable {
+        let version: String
+        let selected: String
+        let agent: String
+        let previous: String
+        let name: String
+    }
+    var accountSwitch: AccountSwitch?
+    /// A switch (or its undo) is on its way: they go one at a time, each after the computer said the last was done.
+    private(set) var choosingAccount = false
+
+    /// Asks the computer for its accounts (they come twice: at once, then once checked). `force` asks the providers again.
+    func loadAccounts(force: Bool = false) async {
+        guard let engine, availability(Feature.accounts).isAvailable else { return }
+        if await engine.requestAccounts(force: force) { accountsAsked = Date.now.timeIntervalSince1970 }
+    }
+
+    /// The accounts, asked again when what's here is older than a few minutes (the usage ring of an open task).
+    func loadAccountsIfStale() async {
+        let now = Date.now.timeIntervalSince1970
+        // Asked a minute ago and nothing came (the computer went away): ask again.
+        guard now - Double(accounts?.at ?? 0) / 1000 > 300, now - (accountsAsked ?? 0) > 60 else { return }
+        await loadAccounts()
+    }
+
+    /// The name an account goes by: its email, or by where it came from (`index` from the agent's list, like the desktop).
+    func accountName(_ account: AccountOverview, index: Int) -> String {
+        if !account.email.isEmpty { return account.email }
+        return account.source == "default" ? t("account.default") : t("account.unnamed", ["n": "\(index)"])
+    }
+
+    /// Agents of `agent` started from now on use `account`; the switch can be undone for a while. A decision: shown once
+    /// the computer has made it.
+    func chooseAccount(_ agent: String, _ account: AccountOverview) async {
+        guard !choosingAccount, let list = accounts?.agents.first(where: { $0.agent.kind == agent })?.accounts else { return }
+        let previous = list.first(where: \.chosen)?.id ?? ""
+        choosingAccount = true
+        defer { choosingAccount = false }
+        let version = UUID().uuidString
+        guard await submit(.changeAccount(agent: agent, account: account.id, previous: previous, version: version, expected: nil)) else { return }
+        markChosen(agent, account.id)
+        let index = list.firstIndex { $0.id == account.id } ?? 0
+        accountSwitch = AccountSwitch(version: version, selected: account.id, agent: agent, previous: previous, name: accountName(account, index: index))
+    }
+
+    func undoAccountSwitch() async {
+        guard !choosingAccount, let last = accountSwitch else { return }
+        accountSwitch = nil
+        choosingAccount = true
+        defer { choosingAccount = false }
+        if await submit(.changeAccount(agent: last.agent, account: last.previous, previous: last.selected, version: UUID().uuidString, expected: last.version)) { markChosen(last.agent, last.previous) }
+    }
+
+    func setAutoSwitch(_ on: Bool) async {
+        if await submit(.setAutoSwitchAccount(on: on)) { accounts?.autoSwitch = on }
+    }
+
+    /// Shows the choice the computer made before its next list of accounts says so.
+    private func markChosen(_ agent: String, _ id: String) {
+        guard let i = accounts?.agents.firstIndex(where: { $0.agent.kind == agent }) else { return }
+        for j in accounts!.agents[i].accounts.indices { accounts!.agents[i].accounts[j].chosen = accounts!.agents[i].accounts[j].id == id }
+    }
+
+    /// The account task `task`'s writer uses, and its most used window, once the accounts are known. None for a remote
+    /// host's task: the accounts are this computer's (docs/design/mobile-architecture-rules.md, rule 3).
+    func usage(of task: TaskOverview) -> (account: AccountOverview, window: UsageWindowOverview)? {
+        guard task.host == nil, let id = task.account, let agent = accounts?.agents.first(where: { $0.agent.kind == task.writer.kind }),
+            let account = agent.accounts.first(where: { $0.id == id })
+        else { return nil }
+        let windows = account.windows.filter { $0.model == nil }
+        guard let window = (windows.isEmpty ? account.windows : windows).max(by: { $0.percent < $1.percent }) else { return nil }
+        return (account, window)
+    }
+
+    // MARK: Notifications
+
+    /// Whether this phone may show notifications, as the settings show it.
+    enum NotificationStatus {
+        case unknown, notAsked, on, off
+        /// On, but Time Sensitive is off: a Focus may hold back the ones that need you.
+        case onWithoutTimeSensitive
+    }
+
+    private(set) var notificationStatus: NotificationStatus = .unknown
+
+    func refreshNotificationStatus() async {
+        let settings = await UNUserNotificationCenter.current().notificationSettings()
+        notificationStatus =
+            switch settings.authorizationStatus {
+            case .notDetermined: .notAsked
+            case .denied: .off
+            default: settings.timeSensitiveSetting == .disabled ? .onWithoutTimeSensitive : .on
+            }
+    }
+
+    /// Asks for notifications when never asked; otherwise the system settings, where they are turned on.
+    func turnOnNotifications() async {
+        if notificationStatus == .notAsked {
+            await requestNotifications()
+            await refreshNotificationStatus()
+        } else if let url = URL(string: UIApplication.openNotificationSettingsURLString) {
+            await UIApplication.shared.open(url)
+        }
+    }
+
+    /// The notifications of the current computer that no longer say what's true (`Notice.isStale`): judged only by an
+    /// overview it just sent (`fresh`); until then only those of the task the user opened go. The app icon then
+    /// shows what waits on every paired computer.
+    private func clearNotifications(task opened: Int64? = nil, fresh: Bool = false) {
+        guard let current, let overview, UIApplication.shared.applicationState == .active else { return }
+        let tasks = Dictionary(overview.tasks.map { ($0.id, (state: $0.state, waiting: $0.waiting)) }) { a, _ in a }
+        Task {
+            let center = UNUserNotificationCenter.current()
+            let stale = await center.deliveredNotifications().filter { note in
+                let info = note.request.content.userInfo
+                guard info["computer"] as? String == current.id, let task = (info["task"] as? NSNumber)?.int64Value, task != 0 else { return false }
+                let keys = info["keys"] as? [String] ?? []
+                let at = (info["at"] as? NSNumber)?.int64Value ?? 0
+                return task == opened || (fresh && overview.noticeAt > 0 && at > 0 && overview.noticeAt >= at && Notice.isStale(state: info["state"] as? String, keys: keys, now: tasks[task]))
+            }
+            center.removeDeliveredNotifications(withIdentifiers: stale.map(\.request.identifier))
+            if fresh { await updateBadge(current.id, overview) }
+        }
+    }
+
+    /// The number on the app icon: what waits for the user on every paired computer. Only the computer that just sent
+    /// its overview is counted again, by its own count and time when it sends them; the others keep what their pushes
+    /// said (`PushBadges`).
+    private func updateBadge(_ computer: String, _ overview: Overview) async {
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        let at = overview.badgeAt > 0 ? overview.badgeAt : now
+        pushBadges.save(computer, count: overview.badge ?? Self.waitingCount(overview), at: at)
+        try? await UNUserNotificationCenter.current().setBadgeCount(pushBadges.total())
     }
 
     func refresh() async { await engine?.refresh() }
@@ -561,13 +825,27 @@ final class AppModel {
         f.locale = t.locale
         f.unitsStyle = .short
         let date = Date(timeIntervalSince1970: Double(ms) / 1000)
-        return f.localizedString(for: min(date, .now), relativeTo: .now)
+        let now = Date.now
+        // Under a minute is "now", like Android (`Times.ago`); a moment later than the clock here isn't "in 0 seconds".
+        if now.timeIntervalSince(date) < 60 {
+            f.dateTimeStyle = .named
+            return f.localizedString(from: DateComponents(second: 0))
+        }
+        return f.localizedString(for: date, relativeTo: now)
     }
 
     /// "12月4日 周四 09:00"：定时任务接下来运行的时间。
     func when(_ ms: Int64) -> String {
         Date(timeIntervalSince1970: Double(ms) / 1000)
             .formatted(.dateTime.month(.abbreviated).day().weekday(.abbreviated).hour().minute().locale(t.locale))
+    }
+
+    /// A time: "15:20" today, with the day otherwise (when usage resets or runs out).
+    func clock(_ ms: Int64) -> String {
+        let date = Date(timeIntervalSince1970: Double(ms) / 1000)
+        let style: Date.FormatStyle =
+            Calendar.current.isDateInToday(date) ? .dateTime.hour().minute() : .dateTime.weekday(.abbreviated).month(.abbreviated).day().hour().minute()
+        return date.formatted(style.locale(t.locale))
     }
 
     func lasting(since ms: Int64) -> String {

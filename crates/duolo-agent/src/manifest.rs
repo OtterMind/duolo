@@ -256,6 +256,10 @@ pub struct HeadlessSpec {
     pub env: std::collections::BTreeMap<String, String>,
     /// Small files to point it at (file name → content), e.g. a settings file that turns hooks off.
     pub files: std::collections::BTreeMap<String, String>,
+    /// It reports as it goes, one JSON object a line on standard output, in this transcript format: Duolo shows what
+    /// it does while it runs, takes its answer from the last line and the error it reports (`account.limit_errors`).
+    /// Without it, standard output is the answer and standard error what it does.
+    pub stream: Option<String>,
 }
 
 /// 见 `duolo_core::process::FeatureGate`。
@@ -598,6 +602,11 @@ impl Manifest {
             let hex = color.strip_prefix('#').unwrap_or_default();
             let ok = matches!(hex.len(), 3 | 6) && hex.chars().all(|c| c.is_ascii_hexdigit());
             ensure!(ok, "icon_color must look like #d97757");
+        }
+        for spec in self.review.iter().chain(&self.quick) {
+            if let Some(stream) = &spec.stream {
+                ensure!(transcript::format(stream).is_some(), "unknown stream format {stream:?}");
+            }
         }
         if let Some(transcript) = &self.transcript {
             if transcript::format(&transcript.format).is_none() {

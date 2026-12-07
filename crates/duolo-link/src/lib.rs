@@ -24,12 +24,12 @@ use std::sync::{mpsc, Arc, Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
-use duolo_core::wire::{DesktopMessage, Notice, Overview};
+use duolo_core::wire::{feature, DesktopMessage, Notice, Overview};
 use duolo_core::{Account, Paths, TaskEvent};
 use serde::Serialize;
 
 pub use api::ApiError;
-pub use desk::Host;
+pub use desk::{Host, Round};
 
 use crate::api::{api_error, Api};
 use crate::crypto::{Channel, KeyPair};
@@ -129,6 +129,8 @@ struct Shared {
     rev: u64,
     /// 这个进程里正在执行的命令编号。
     busy: HashSet<String>,
+    /// Each phone's recent pushes and the reminders held to be summed up (`notify::for_phone`).
+    pushed: HashMap<String, notify::Burst>,
 }
 
 pub(crate) fn now_ms() -> u64 {
@@ -162,6 +164,7 @@ impl Link {
             overview: None,
             rev: now_ms(),
             busy: HashSet::new(),
+            pushed: HashMap::new(),
         };
         let link = Self {
             inner: Arc::new(Inner {
@@ -187,8 +190,7 @@ impl Link {
     }
 
     fn save(&self) -> Result<()> {
-        let saved = self.shared().saved.clone();
-        saved.save(&self.inner.options.paths.link_file())
+        self.shared().saved.save(&self.inner.options.paths.link_file())
     }
 
     fn api(&self) -> Api {
@@ -322,25 +324,21 @@ impl Link {
     /// 在同一把锁里记为执行中并保存，重发的同一条不会再执行；直接回结果的也在这里记下。
     pub(crate) fn begin(&self, id: &str, at: u64, command: &duolo_core::Command) -> desk::Verdict {
         let now = now_ms();
-        let verdict = {
-            let mut shared = self.shared();
-            let shared = &mut *shared;
-            let verdict = desk::check(&shared.saved, &shared.busy, id, at, command, now);
-            match &verdict {
-                desk::Verdict::Run | desk::Verdict::Recover => {
-                    shared.busy.insert(id.to_string());
-                    desk::start(&mut shared.saved, id, at, now);
-                }
-                // 上次执行到一半的：记下这次的回答，下次重发回一样的。
-                desk::Verdict::Refuse(result) if shared.saved.is_running(id) => {
-                    desk::remember(&mut shared.saved, id, at, now, result);
-                }
-                _ => return verdict,
-            }
-            verdict
-        };
-        if let Err(err) = self.save() {
-            eprintln!("link: cannot save the running command: {err:#}");
+        let mut shared = self.shared();
+        let verdict = desk::check(&shared.saved, &shared.busy, id, at, command, now);
+        let mut saved = shared.saved.clone();
+        match &verdict {
+            desk::Verdict::Run | desk::Verdict::Recover => desk::start(&mut saved, id, at, now),
+            desk::Verdict::Refuse(result) if saved.is_running(id) => desk::remember(&mut saved, id, at, now, result),
+            _ => return verdict,
+        }
+        if let Err(err) = saved.save(&self.inner.options.paths.link_file()) {
+            eprintln!("link: cannot persist command: {err:#}");
+            return desk::Verdict::StorageFailure;
+        }
+        shared.saved = saved;
+        if matches!(verdict, desk::Verdict::Run | desk::Verdict::Recover) {
+            shared.busy.insert(id.to_string());
         }
         verdict
     }
@@ -363,17 +361,16 @@ impl Link {
     }
 
     /// 给不在线的手机发推送通知（在后台线程里请求服务器，不挡住调用方）。在线的手机开着应用，已经看到了。
+    /// Called on every snapshot, with no notices too: reminders held back in a burst go once a phone's window has room.
     pub fn notify(&self, notices: Vec<Notice>) {
         let generation = self.inner.remote_generation.load(Ordering::SeqCst);
-        if notices.is_empty() || generation % 2 == 1 {
+        if generation % 2 == 1 || (notices.is_empty() && !self.shared().pushed.values().any(notify::Burst::holds)) {
             return;
         }
         let link = self.clone();
         let spawned = std::thread::Builder::new().name("duolo-push".into()).spawn(move || {
-            for notice in notices {
-                if let Err(err) = link.push(notice, generation) {
-                    eprintln!("link: cannot push: {err:#}");
-                }
+            if let Err(err) = link.push(notices, generation) {
+                eprintln!("link: cannot push: {err:#}");
             }
         });
         if let Err(err) = spawned {
@@ -381,42 +378,76 @@ impl Link {
         }
     }
 
-    fn push(&self, notice: Notice, generation: usize) -> Result<()> {
+    /// Pushes `notices` to every phone that isn't online, each phone's share worked out on its own: a burst is summed
+    /// up for phones that can read summaries (`notify::for_phone`), and each push carries its task's collapse id.
+    fn push(&self, notices: Vec<Notice>, generation: usize) -> Result<()> {
         let current = || self.inner.remote_generation.load(Ordering::SeqCst) == generation;
         if !current() {
             return Ok(());
         }
-        let plain = desk::encode(DesktopMessage::Notify(notify::shorten(notice)));
-        let sealed: Vec<(String, String, String)> = {
-            let shared = self.shared();
-            shared
-                .saved
-                .phones
-                .iter()
-                .filter(|p| !shared.online.contains(&p.id))
-                .filter_map(|p| {
-                    let channel = shared.channels.get(&p.id)?;
+        let now = now_ms();
+        let sealed: Vec<(String, String, String, Option<String>)> = {
+            let mut guard = self.shared();
+            let shared = &mut *guard;
+            let mut out = Vec::new();
+            // Held only for phones that can still get them: one online sees it all in the app, and one unpaired or
+            // without its keys never will (left in, it would keep `notify` asking on every snapshot).
+            let (phones, online, channels) = (&shared.saved.phones, &shared.online, &shared.channels);
+            shared.pushed.retain(|id, _| {
+                !online.contains(id) && channels.contains_key(id) && phones.iter().any(|p| &p.id == id)
+            });
+            for phone in shared.saved.phones.iter().filter(|p| !shared.online.contains(&p.id)) {
+                let Some(channel) = shared.channels.get(&phone.id) else { continue };
+                let summary = phone.features.iter().any(|f| f == feature::phone::SUMMARY);
+                let recent = shared.pushed.entry(phone.id.clone()).or_default();
+                for notice in notify::for_phone(recent, now, &notices, summary) {
+                    let collapse = (notice.task.0 != 0).then(|| crypto::collapse_id(&channel.to_phone, notice.task.0));
+                    let plain = desk::encode(DesktopMessage::Notify(notify::shorten(notice)));
                     let id = uuid::Uuid::new_v4().to_string();
-                    let aad = crypto::header(&id, &shared.saved.device, &p.id);
-                    Some((p.id.clone(), id.clone(), crypto::seal(&channel.to_phone, &plain, &aad)))
-                })
-                .collect()
+                    let aad = crypto::header(&id, &shared.saved.device, &phone.id);
+                    out.push((phone.id.clone(), id, crypto::seal(&channel.to_phone, &plain, &aad), collapse));
+                }
+            }
+            out
         };
         if sealed.is_empty() {
             return Ok(());
         }
         let (token, _) = self.ready()?;
-        for (phone, id, body) in sealed {
+        for (phone, id, body, collapse) in sealed {
             // Recheck for every recipient and auth retry. An HTTP request already in flight can finish.
-            self.with_token_retry(&token, |api, token| {
+            let pushed = self.with_token_retry(&token, |api, token| {
                 if current() {
-                    api.push(token, &phone, &id, &body).map(drop)
+                    api.push(token, &phone, &id, &body, collapse.as_deref()).map(drop)
                 } else {
                     Ok(())
                 }
-            })?;
+            });
+            // One phone gone or one request failing doesn't keep the others' pushes back.
+            if let Err(err) = pushed {
+                eprintln!("link: cannot push to {phone}: {err:#}");
+            }
         }
         Ok(())
+    }
+
+    /// What a phone said it can read, from its sync; saved when it changed.
+    pub(crate) fn set_phone_features(&self, phone: &str, features: Vec<String>) {
+        let changed = {
+            let mut shared = self.shared();
+            match shared.saved.phones.iter_mut().find(|p| p.id == phone) {
+                Some(record) if record.features != features => {
+                    record.features = features;
+                    true
+                }
+                _ => false,
+            }
+        };
+        if changed {
+            if let Err(err) = self.save() {
+                eprintln!("link: cannot save the phone's features: {err:#}");
+            }
+        }
     }
 
     /// 配好对的手机。
@@ -461,6 +492,7 @@ impl Link {
             let mut shared = self.shared();
             shared.saved.phones.retain(|p| p.id != id);
             shared.channels.remove(id);
+            shared.pushed.remove(id);
             shared.online.remove(id);
         }
         self.save()
@@ -579,6 +611,7 @@ impl Link {
             key: device.public_key,
             secret,
             paired_at: now,
+            features: Vec::new(),
         });
         shared.channels.insert(device.id.clone(), channel);
         shared.online.insert(device.id);
@@ -735,6 +768,20 @@ mod tests {
     }
 
     #[test]
+    fn journal_failure_does_not_authorize_execution_or_leave_a_busy_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        let link = offline_link(dir.path());
+        let file = link.inner.options.paths.link_file();
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        let command = duolo_core::Command::SendMessage { task: duolo_core::TaskId(1), text: "Once".into() };
+        assert_eq!(link.begin("cmd", now_ms(), &command), desk::Verdict::StorageFailure);
+        assert!(!link.shared().busy.contains("cmd"));
+        std::fs::remove_dir(file).unwrap();
+        assert_eq!(link.begin("cmd", now_ms(), &command), desk::Verdict::Run);
+    }
+
+    #[test]
     fn a_pause_drops_queued_pushes_even_after_resuming() {
         use std::io::{BufRead, BufReader, Write};
         use std::net::TcpListener;
@@ -755,23 +802,22 @@ mod tests {
             task: duolo_core::TaskId(1),
             project: "test".into(),
             title: "Test task".into(),
-            untitled: false,
             state: duolo_core::wire::TaskState::NeedsYou,
-            issues: 0,
             text: "Ready".into(),
+            ..Notice::default()
         };
         let generation = link.inner.remote_generation.load(Ordering::SeqCst);
         link.set_paused(true);
         link.notify(vec![notice.clone()]);
-        link.push(notice.clone(), generation).unwrap();
+        link.push(vec![notice.clone()], generation).unwrap();
         link.set_paused(false);
-        link.push(notice.clone(), generation).unwrap();
+        link.push(vec![notice.clone()], generation).unwrap();
 
         // Only a fresh notice may reach the HTTP endpoint.
         listener.set_nonblocking(true).unwrap();
         assert_eq!(listener.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
         let generation = link.inner.remote_generation.load(Ordering::SeqCst);
-        let sender = std::thread::spawn(move || link.push(notice, generation));
+        let sender = std::thread::spawn(move || link.push(vec![notice], generation));
         let start = std::time::Instant::now();
         let mut socket = loop {
             match listener.accept() {

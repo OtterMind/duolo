@@ -42,6 +42,9 @@ pub struct PhoneRecord {
     pub secret: String,
     /// Unix 毫秒。
     pub paired_at: u64,
+    /// What the phone said it can read (`wire::feature::phone`), as of its last sync.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub features: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

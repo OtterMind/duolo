@@ -5,7 +5,8 @@
 //! 继续改，审阅看到的也是开始时的样子。审阅不占用界面上的 Agent 窗口，结束后结论保存在任务上，
 //! 可以一键交给写代码的 Agent 修改。
 
-use std::io::Read;
+use std::collections::VecDeque;
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -14,6 +15,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
+use duolo_agent::{Entry, Stream};
 use duolo_core::config::REVIEW_FILE;
 use duolo_core::process::{self, OneShot, Prompted};
 use duolo_core::proctree::ProcessTree;
@@ -24,6 +26,43 @@ const TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
 /// 结束审阅命令时，最长等它消失多久。
 const KILL_WAIT: Duration = Duration::from_secs(2);
+
+/// What the reviewer did lately, shown while it runs: this many lines, each cut to [`PROGRESS_CHARS`].
+const PROGRESS_LINES: usize = 40;
+const PROGRESS_CHARS: usize = 240;
+
+/// A review that didn't come to a conclusion: why, as the reviewer said it, and the error it reported (one of its
+/// plugin's `account.limit_errors` when the account ran out).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Failed {
+    pub(crate) text: String,
+    pub(crate) error: Option<String>,
+}
+
+impl Failed {
+    fn said(text: String) -> Self {
+        Self { text, error: None }
+    }
+}
+
+/// What the reviewer did lately, newest last.
+type Progress = Arc<Mutex<VecDeque<String>>>;
+
+fn note(progress: &Progress, line: &str) {
+    let line = line.trim();
+    if line.is_empty() {
+        return;
+    }
+    let line = match line.char_indices().nth(PROGRESS_CHARS) {
+        Some((end, _)) => format!("{}…", &line[..end]),
+        None => line.to_string(),
+    };
+    let mut lines = progress.lock().unwrap_or_else(|p| p.into_inner());
+    if lines.len() == PROGRESS_LINES {
+        lines.pop_front();
+    }
+    lines.push_back(line);
+}
 
 #[derive(Debug)]
 struct Running {
@@ -43,17 +82,26 @@ pub(crate) struct ReviewJob {
     running: Arc<Mutex<Option<Running>>>,
     /// 取消了：还在准备副本时取消的，准备好也不再启动。
     cancelled: Arc<AtomicBool>,
-    result: Arc<Mutex<Option<Result<String, String>>>>,
+    result: Arc<Mutex<Option<Result<String, Failed>>>>,
+    progress: Progress,
     /// 谁在审，为什么审：审完记在结论上。
     pub(crate) reviewer: Option<AgentKind>,
     pub(crate) reason: Option<String>,
+    pub(crate) focus: Option<String>,
+    /// The number of its `review_started` event, which names this run to phones.
+    pub(crate) run: Option<u64>,
+    /// The account it runs as ([`duolo_agent::Account::id`]), to move on from when it runs out.
+    pub(crate) account: Option<String>,
 }
 
 impl ReviewJob {
     /// 在后台把 `worktree` 检出到 `copy`，在那里运行审阅命令，结束后删掉 `copy`。
     /// `fork` 是任务从基准分支分出来的提交，副本里写一份从它开始的改动给审阅者看。
+    /// `stream`: the reviewer reports as it goes in this format (`[review] stream`); otherwise its standard error is
+    /// what it does and its standard output the conclusion.
     pub(crate) fn spawn(
         command: &OneShot,
+        stream: Option<Stream>,
         prompt: &str,
         worktree: PathBuf,
         copy: PathBuf,
@@ -71,14 +119,19 @@ impl ReviewJob {
         let running = Arc::new(Mutex::new(None));
         let cancelled = Arc::new(AtomicBool::new(false));
         let result = Arc::new(Mutex::new(None));
+        let progress = Progress::default();
         let job = Self {
             started_at: duolo_core::text::now_secs(),
             done: Arc::clone(&done),
             running: Arc::clone(&running),
             cancelled: Arc::clone(&cancelled),
             result: Arc::clone(&result),
+            progress: Arc::clone(&progress),
             reviewer: None,
             reason: None,
+            focus: None,
+            run: None,
+            account: None,
         };
         thread::Builder::new().name("duolo-review".into()).spawn(move || {
             let outcome = match prepare(&worktree, &copy, &fork) {
@@ -86,9 +139,10 @@ impl ReviewJob {
                     // 要先问它开着哪些功能（见 FeatureGate），所以也在这里做。
                     let mut review = Prompted::new(&command, Some(&prompt)).expect("argv is not empty");
                     review.in_dir(&copy).stdout(Stdio::piped()).stderr(Stdio::piped());
-                    run(review, &running, &cancelled).map(|out| own_paths(out, &copy, &worktree))
+                    run(review, stream, &progress, &copy, &running, &cancelled)
+                        .map(|out| own_paths(out, &copy, &worktree))
                 }
-                Err(err) => Err(tf("review.copyFailed", &[("detail", &format!("{err:#}"))])),
+                Err(err) => Err(Failed::said(tf("review.copyFailed", &[("detail", &format!("{err:#}"))]))),
             };
             // 删不掉的下次启动时再删（remove_leftovers）。
             let _ = duolo_git::remove_snapshot(&copy);
@@ -110,8 +164,13 @@ impl ReviewJob {
     }
 
     /// 结束后返回结论或错误说明；还在运行时返回 None。
-    pub(crate) fn take_result(&self) -> Option<Result<String, String>> {
+    pub(crate) fn take_result(&self) -> Option<Result<String, Failed>> {
         self.result.lock().unwrap_or_else(|p| p.into_inner()).take()
+    }
+
+    /// What the reviewer did lately, oldest first.
+    pub(crate) fn progress(&self) -> Vec<String> {
+        self.progress.lock().unwrap_or_else(|p| p.into_inner()).iter().cloned().collect()
     }
 
     /// 结束审阅，等它的进程都消失（退出应用时用）。
@@ -148,37 +207,69 @@ fn prepare(worktree: &Path, copy: &Path, fork: &str) -> Result<()> {
     Ok(())
 }
 
-/// Run the reviewer in the prepared copy and collect its conclusion.
-fn run(review: Prompted, running: &Mutex<Option<Running>>, cancelled: &AtomicBool) -> Result<String, String> {
+/// Run the reviewer in the prepared copy and collect its conclusion, noting what it does as it goes.
+fn run(
+    review: Prompted,
+    stream: Option<Stream>,
+    progress: &Progress,
+    copy: &Path,
+    running: &Mutex<Option<Running>>,
+    cancelled: &AtomicBool,
+) -> Result<String, Failed> {
+    // The copy as the reviewer may name it, to leave out of what it did (some agents resolve links, see own_paths).
+    let prefixes: Vec<String> = copy
+        .canonicalize()
+        .ok()
+        .into_iter()
+        .chain([copy.to_path_buf()])
+        .map(|p| format!("{}{}", p.display(), std::path::MAIN_SEPARATOR))
+        .collect();
     let mut slot = running.lock().unwrap_or_else(|p| p.into_inner());
     if cancelled.load(Ordering::SeqCst) {
-        return Err(t("review.didNotFinish"));
+        return Err(Failed::said(t("review.didNotFinish")));
     }
     let (mut child, tree) = review.spawn().map_err(|err| {
         // Refused before it started (the files it needs could not be written): say why, in the user's language.
-        match err.get_ref().and_then(|e| e.downcast_ref::<duolo_core::UserError>()) {
+        Failed::said(match err.get_ref().and_then(|e| e.downcast_ref::<duolo_core::UserError>()) {
             Some(user) => format!("{}\n{}", t("review.didNotFinish"), user.localized()),
             None => failure_text(&err.to_string()),
-        }
+        })
     })?;
-    let (Some(mut stdout), Some(mut stderr)) = (child.stdout.take(), child.stderr.take()) else {
+    let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
         drop(slot);
         stop(Some(Running { child, tree }));
-        return Err(t("review.didNotFinish"));
+        return Err(Failed::said(t("review.didNotFinish")));
     };
     *slot = Some(Running { child, tree });
     drop(slot);
 
-    let out_reader = thread::spawn(move || {
-        let mut buf = String::new();
-        let _ = stdout.read_to_string(&mut buf);
-        buf
-    });
-    let err_reader = thread::spawn(move || {
-        let mut buf = String::new();
-        let _ = stderr.read_to_string(&mut buf);
-        buf
-    });
+    // Paths read as in the repository, not the copy.
+    let noted = {
+        let progress = Arc::clone(progress);
+        move |line: &str| {
+            let line = prefixes.iter().fold(line.to_string(), |line, prefix| line.replace(prefix, ""));
+            note(&progress, &line);
+        }
+    };
+    let out_reader = {
+        let noted = noted.clone();
+        thread::spawn(move || read_output(stdout, stream, &noted))
+    };
+    let err_reader = {
+        // Without a stream, what the reviewer does goes to standard error.
+        let noted = stream.is_none().then_some(noted);
+        thread::spawn(move || {
+            let mut all = String::new();
+            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                if let Some(noted) = &noted {
+                    noted(&line);
+                }
+                all.push_str(&line);
+                all.push('\n');
+            }
+            all
+        })
+    };
     let started = Instant::now();
     let status = loop {
         let mut slot = running.lock().unwrap_or_else(|p| p.into_inner());
@@ -208,11 +299,59 @@ fn run(review: Prompted, running: &Mutex<Option<Running>>, cancelled: &AtomicBoo
     };
     let out = out_reader.join().unwrap_or_default();
     let err = err_reader.join().unwrap_or_default();
-    match status {
-        Some(status) if status.success() && !out.trim().is_empty() => Ok(out.trim().to_string()),
-        Some(status) if status.success() => Err(t("review.noOutput")),
-        _ => Err(failure_text(&err)),
+    // Why it failed: what it said in the end, else the end of standard error, else of standard output (a reviewer
+    // that ran out of usage may say so there).
+    let failed = |said: Option<String>| Failed {
+        text: said.filter(|s| !s.is_empty()).map_or_else(
+            || failure_text(if err.trim().is_empty() { &out.text } else { &err }),
+            |s| format!("{}\n{s}", t("review.didNotFinish")),
+        ),
+        error: out.error.clone(),
+    };
+    match (status, out.answer.clone()) {
+        (Some(status), Some(Ok(answer))) if status.success() && !answer.is_empty() => Ok(answer),
+        (_, Some(Err(said))) => Err(failed(Some(said))),
+        // A stream's output is a log of what it did, not a conclusion: one that ends without an answer didn't finish.
+        (Some(status), None) if stream.is_none() && status.success() && !out.text.trim().is_empty() => {
+            Ok(out.text.trim().to_string())
+        }
+        (Some(status), None) if stream.is_some() && status.success() && out.error.is_none() => {
+            Err(Failed::said(t("review.didNotFinish")))
+        }
+        (Some(status), _) if status.success() && out.error.is_none() => Err(Failed::said(t("review.noOutput"))),
+        _ => Err(failed(None)),
     }
+}
+
+/// The reviewer's standard output, read as it comes.
+#[derive(Debug, Default)]
+struct Output {
+    /// All of it.
+    text: String,
+    /// From a stream: its answer on the last line, and the error it reported on the way.
+    answer: Option<Result<String, String>>,
+    error: Option<String>,
+}
+
+fn read_output(stdout: impl Read, stream: Option<Stream>, noted: &impl Fn(&str)) -> Output {
+    let mut out = Output::default();
+    for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+        if let Some(stream) = stream {
+            let read = stream.read(&line);
+            for entry in read.entries {
+                match entry {
+                    Entry::Agent(text) => noted(text.lines().find(|l| !l.trim().is_empty()).unwrap_or("")),
+                    Entry::Tool { tool, target } => noted(&format!("{tool} {target}")),
+                    Entry::User(_) => {}
+                }
+            }
+            out.answer = read.answer.or(out.answer);
+            out.error = read.error.or(out.error);
+        }
+        out.text.push_str(&line);
+        out.text.push('\n');
+    }
+    out
 }
 
 /// 结论里提到的副本路径换回任务的 worktree（有的 Agent 写的是解析过链接的真实路径）。
@@ -284,6 +423,7 @@ mod tests {
         let command = OneShot::from(vec!["git".into()]);
         let job = ReviewJob::spawn(
             &command,
+            None,
             "Review changes",
             dir.path().join("missing"),
             dir.path().join("copy"),
@@ -297,5 +437,70 @@ mod tests {
         }
         assert!(!job.is_running());
         assert!(job.take_result().unwrap().is_err());
+    }
+
+    fn run_script(script: &str, stream: Option<Stream>) -> (Result<String, Failed>, Vec<String>) {
+        let command = OneShot::from(vec!["sh".into(), "-c".into(), script.into()]);
+        let mut review = Prompted::new(&command, None).unwrap();
+        review.cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+        let progress = Progress::default();
+        let copy = std::env::temp_dir().join("duolo-review-copy");
+        let result = run(review, stream, &progress, &copy, &Mutex::new(None), &AtomicBool::new(false));
+        let lines = progress.lock().unwrap().iter().cloned().collect();
+        (result, lines)
+    }
+
+    /// A reviewer that reports as it goes: what it says and reads shows while it runs, its answer is the last line.
+    #[test]
+    fn a_streaming_reviewer_shows_what_it_does_and_answers_last() {
+        let script = r#"
+            printf '%s\n' '{"type":"system","subtype":"init"}'
+            printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"text","text":"Reading the diff first.\nThen the files."}]}}'
+            printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Read","input":{"file_path":"src/order.rs"}}]}}'
+            printf '%s\n' '{"type":"result","is_error":false,"result":"[PASS] No issues found."}'
+        "#;
+        let (result, progress) = run_script(script, Stream::named("claude"));
+        assert_eq!(result.unwrap(), "[PASS] No issues found.");
+        assert_eq!(progress.len(), 2, "{progress:?}");
+        assert_eq!(progress[0], "Reading the diff first.");
+        assert!(progress[1].starts_with("Read ") && progress[1].contains("order.rs"), "{progress:?}");
+    }
+
+    /// A stream that ends without its answer didn't finish: what it did on the way isn't a conclusion.
+    #[test]
+    fn a_stream_without_an_answer_did_not_finish() {
+        let script = r#"
+            printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"text","text":"Reading the diff."}]}}'
+        "#;
+        let (result, _) = run_script(script, Stream::named("claude"));
+        let failed = result.unwrap_err();
+        assert!(!failed.text.contains("assistant"), "{}", failed.text);
+    }
+
+    /// An account that ran out says so, with the error type its plugin knows, and what it said for the user.
+    #[test]
+    fn a_reviewer_that_ran_out_says_so() {
+        let script = r#"
+            printf '%s\n' '{"type":"assistant","error":"rate_limit","message":{"content":[{"type":"text","text":"You have hit your weekly limit"}]}}'
+            printf '%s\n' '{"type":"result","is_error":true,"result":"You have hit your weekly limit, resets Dec 9"}'
+            exit 1
+        "#;
+        let (result, _) = run_script(script, Stream::named("claude"));
+        let failed = result.unwrap_err();
+        assert_eq!(failed.error.as_deref(), Some("rate_limit"));
+        assert!(failed.text.contains("weekly limit"), "{}", failed.text);
+    }
+
+    /// Without a stream: standard error is what it does, standard output the conclusion; when it fails with
+    /// nothing on standard error, the end of standard output says why.
+    #[test]
+    fn a_plain_reviewer_shows_its_standard_error() {
+        let copy = std::env::temp_dir().join("duolo-review-copy");
+        let script = format!("echo 'exec cat {}/src/a.rs' >&2; echo '[PASS] Fine.'", copy.display());
+        let (result, progress) = run_script(&script, None);
+        assert_eq!(result.unwrap(), "[PASS] Fine.");
+        assert_eq!(progress, vec!["exec cat src/a.rs".to_string()], "paths as in the repository");
+        let (result, _) = run_script("echo 'Usage limit reached, try later'; exit 1", None);
+        assert!(result.unwrap_err().text.contains("Usage limit reached"));
     }
 }

@@ -14,7 +14,7 @@ use duolo_plugin_api::protocol::{
 };
 use duolo_plugin_api::{HostApi, NativeEntry, NativePlugin, PluginError, TaskId};
 
-use policy::Watcher;
+use policy::{Seen, Watcher};
 
 pub const PLUGIN_ID: &str = "duolo.notifications";
 
@@ -52,13 +52,20 @@ impl Reminders {
     fn observe(&mut self, states: &TaskStates) {
         let Some(host) = self.host.clone() else { return };
         let tasks: Vec<(u64, TaskState)> = states.tasks.iter().map(|t| (t.task.0, t.state)).collect();
-        for notice in self.watcher.observe(states.at, &tasks) {
+        let seen: Vec<Seen> =
+            states.tasks.iter().map(|t| Seen { id: t.task.0, state: t.state, waiting: &t.waiting }).collect();
+        for notice in self.watcher.observe_waiting(states.at, &seen) {
             // An automation's finished tasks go to the dispatch bot's digest, not to the user.
             let automation = states.tasks.iter().any(|t| t.task.0 == notice.task && t.automation);
             if notice.kind == NoticeKind::Done && automation {
                 continue;
             }
-            let params = TaskNoticeParams { task: TaskId(notice.task), kind: notice.kind, state: notice.state };
+            let params = TaskNoticeParams {
+                task: TaskId(notice.task),
+                kind: notice.kind,
+                state: notice.state,
+                keys: notice.keys,
+            };
             let _ = host.call(method::TASK_NOTICE, serde_json::to_value(params).unwrap_or_default());
         }
         let count = policy::badge_count(&tasks) as u32;
@@ -89,7 +96,7 @@ mod tests {
     fn states(at: u64, tasks: &[(u64, TaskState, bool)]) -> EventParams {
         let tasks = tasks
             .iter()
-            .map(|&(task, state, automation)| TaskStateEntry { task: TaskId(task), state, automation })
+            .map(|&(task, state, automation)| TaskStateEntry { task: TaskId(task), state, automation, waiting: vec![] })
             .collect();
         EventParams {
             events: vec![PluginEvent::States(TaskStates { kind: TaskStatesKind::TaskStates, at, tasks })],

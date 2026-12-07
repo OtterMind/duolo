@@ -13,6 +13,7 @@ pub mod hook;
 pub mod i18n;
 pub mod model;
 pub mod paths;
+pub mod pending;
 pub mod process;
 pub mod proctree;
 pub mod settings;
@@ -28,7 +29,9 @@ pub use dispatch::{
     PlanAutomation, PlanId, PlanItem, PlanStatus, Risk,
 };
 pub use error::UserError;
-pub use event::{screen_key, Command, CommandResult, EventKind, PromptTransform, Speaker, TaskEvent};
+pub use event::{
+    screen_key, Command, CommandResult, EventKind, HandoffMode, HandoffSeen, PromptTransform, Speaker, TaskEvent,
+};
 pub use i18n::{t, tf};
 pub use model::{
     AgentKey, AgentKind, AgentRole, AgentSpec, Automation, AutomationId, AutomationRun, Decision, Departure, Finding,

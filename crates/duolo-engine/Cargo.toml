@@ -20,6 +20,7 @@ duolo-git.workspace = true
 duolo-pty.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 ureq.workspace = true
 uuid.workspace = true
 

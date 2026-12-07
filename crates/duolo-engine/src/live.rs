@@ -48,6 +48,8 @@ pub(crate) struct LiveState {
     status: HashMap<AgentKey, String>,
     /// 记下的状态是什么时候变成的（Unix 毫秒）。
     status_since: HashMap<AgentKey, u64>,
+    /// Work given to each agent since Duolo started (messages sent or queued, starts): see [`Engine::turn`].
+    turns: HashMap<AgentKey, u64>,
     /// 刚变成的状态和变的时间：稳定一会儿才记，避免界面重绘时"运行中 / 空闲"来回跳。
     settling: HashMap<AgentKey, (String, Instant)>,
     pub(crate) prompt: HashMap<AgentKey, OpenPrompt>,
@@ -315,6 +317,7 @@ impl LiveState {
             watchers: HashMap::new(),
             status: HashMap::new(),
             status_since: HashMap::new(),
+            turns: HashMap::new(),
             settling: HashMap::new(),
             prompt: HashMap::new(),
             diff: HashMap::new(),
@@ -363,6 +366,16 @@ impl Engine {
     /// Agent 进入现在这个状态的时间（Unix 毫秒）；这次启动之后还没记过时为空。
     pub fn status_since(&self, key: AgentKey) -> Option<u64> {
         self.live.status_since.get(&key).copied()
+    }
+
+    /// How many times the agent was given work since Duolo started. It changes the instant a message is sent, before
+    /// the agent's status does: a relay confirmed for an idle writer mustn't stop the message sent to it since.
+    pub fn turn(&self, key: AgentKey) -> u64 {
+        self.live.turns.get(&key).copied().unwrap_or(0)
+    }
+
+    pub(crate) fn note_turn(&mut self, key: AgentKey) {
+        *self.live.turns.entry(key).or_default() += 1;
     }
 
     /// 这次打开 Duolo 后还没有进程、以前启动过的 Agent 该显示的状态和变成它的时间（Unix 毫秒）：照上次记下的。
@@ -875,6 +888,7 @@ impl Engine {
     /// 回车会变成替用户选，所以先排着，等用户选完再发。
     pub fn submit(&mut self, key: AgentKey, text: &str) -> Result<()> {
         self.require_task_plugin(key.task)?;
+        self.note_turn(key);
         // 聊天模式下没有对话框会被回车选中：正在干活时排在后面，这一轮结束再发。
         if let Some(chat) = self.chats.get_mut(&key) {
             match chat.status() {
@@ -954,6 +968,7 @@ impl Engine {
 
     /// 刚启动的 Agent 准备好之后再发这句话（并回车）。
     pub(crate) fn queue_message(&mut self, key: AgentKey, text: String) {
+        self.note_turn(key);
         // 聊天模式下由它自己排队：准备好、上一轮结束再发。Until it is ready, here: a chat that fails to start would
         // lose them.
         let ready = self
@@ -979,7 +994,10 @@ impl Engine {
             let asked = chat.ask().filter(|ask| open.is_some_and(|p| p.id == format!("ask:{}", ask.id)));
             let current = prompt.is_none_or(|seq| open.is_some_and(|p| p.seq == Some(seq)));
             return match asked {
-                Some(ask) if current && chat.answer(ask.id, option) => Ok(()),
+                Some(ask) if current && chat.answer(ask.id, option) => {
+                    self.note_turn(key);
+                    Ok(())
+                }
                 _ => Err(UserError::PromptChanged.into()),
             };
         }
@@ -2154,7 +2172,7 @@ mod tests {
 
         // Limit observations also work when automatic switching is disabled.
         assert!(!engine.take_quota_limits().is_empty());
-        engine.set_auto_switch_account(false);
+        engine.set_auto_switch_account(false).unwrap();
         engine.agent_failed(key, "unrelated");
         assert!(engine.take_quota_limits().is_empty());
         engine.agent_failed(key, "rate_limit");
@@ -2240,7 +2258,7 @@ mod tests {
         engine.set_agent_home(dir.path().join("user-home"));
         duolo_core::process::remember("sh", &["--version".to_string()], "2.1.300 (Claude Code)");
         engine.set_hook_program(hook.clone());
-        engine.set_fresh_session_on_switch(fresh);
+        engine.set_fresh_session_on_switch(fresh).unwrap();
 
         let task = engine.create_task(&project, "Export orders").unwrap();
         let worktree = engine.state().task(task).unwrap().worktree.clone();

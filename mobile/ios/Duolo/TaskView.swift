@@ -17,6 +17,11 @@ struct TaskView: View {
     @State private var draft = ""
     @State private var showSteps = false
     @State private var confirmClose = false
+    @State private var reviewing = false
+    @State private var handingOff = false
+    @State private var showAccounts = false
+    /// The task as it was when stopping its review was asked about: a stop confirmed later still names that run.
+    @State private var stopReview: TaskOverview?
     @State private var answering = false
     @State private var pickLocalhost = false
     @State private var localhost: LocalhostTarget?
@@ -100,6 +105,30 @@ struct TaskView: View {
         } message: {
             Text(t("confirm.closeBody", ["branch": row?.task.branch ?? ""]))
         }
+        .sheet(isPresented: $reviewing) {
+            if let row { ReviewSheet(task: row.task).environment(model).presentationDetents([.medium]) }
+        }
+        .sheet(isPresented: $handingOff) {
+            if let row {
+                HandoffSheet(task: row.task, agents: model.overview?.agents(for: row.task) ?? []).environment(model).presentationDetents([.large])
+            }
+        }
+        .sheet(isPresented: $showAccounts) {
+            if let row { AccountsView(agent: row.task.writer.kind, account: row.task.account).environment(model) }
+        }
+        // The usage ring of the account its writer uses.
+        .task(id: [row?.task.account ?? "-", "\(model.computerOnline)"]) {
+            if row?.task.account != nil && model.computerOnline { await model.loadAccountsIfStale() }
+        }
+        .alert(
+            t("mobile.review.stopTitle"), isPresented: Binding(get: { stopReview != nil }, set: { if !$0 { stopReview = nil } }),
+            presenting: stopReview
+        ) { seen in
+            Button(t("review.stop"), role: .destructive) { Task { await model.cancelReview(seen) } }
+            Button(t("common.cancel"), role: .cancel) {}
+        } message: { _ in
+            Text(stopReviewMessage)
+        }
         .sheet(isPresented: $pickLocalhost) {
             LocalhostPicker(links: localhostLinks) { target in
                 pickLocalhost = false
@@ -156,6 +185,7 @@ struct TaskView: View {
             if isBot && DebugLaunch.value("duoloScreen") == "pending" { pendingOpen = true }
             if isBot && DebugLaunch.value("duoloScreen") == "more" { moreOpen = true }
             if isBot && DebugLaunch.value("duoloScreen") == "crew" { crewOpen = true }
+            if !isBot && DebugLaunch.value("duoloScreen") == "handoff" { handingOff = true }
         }
         #endif
         .onDisappear { model.leave(id) }
@@ -167,11 +197,20 @@ struct TaskView: View {
             IconButton(icon: "chevron-left", label: t("mobile.back")) { dismiss() }
             Text(row.map { model.title($0.task) } ?? "").font(.app(16, .semibold)).lineLimit(1).frame(maxWidth: .infinity)
                 .accessibilityAddTraits(.isHeader)
+            if let row, !isBot { UsageRing(task: row.task) { showAccounts = true } }
             Menu {
                 Button(t("mobile.steps.title")) { showSteps = true }
                 Button(t("mobile.localhost.open")) { pickLocalhost = true }
                 if let row, row.state != .reviewing, model.overview?.reviewsDisabled != true {
-                    Button(t(row.task.review == nil ? "review.start" : "review.rerun")) { Task { await model.submit(.startReview(task: id)) } }
+                    Button(t(ReviewSheet.title(row.task))) { reviewing = true }
+                }
+                if let row, !isBot {
+                    let handoff = model.availability(Feature.handoff, task: row.task)
+                    Button { handingOff = true } label: {
+                        Text(t("handoff.button"))
+                        if let why = handoff.explanation(t) { Text(why) }
+                    }
+                    .disabled(!handoff.isAvailable)
                 }
                 Button(t("sidebar.copyBranch")) { UIPasteboard.general.string = row?.task.branch }
                 Button(t("confirm.closeAction"), role: .destructive) { confirmClose = true }
@@ -328,27 +367,34 @@ struct TaskView: View {
 
     /// 最近一次审阅的全文，以及交回修改。
     @ViewBuilder private func reviewSection(_ row: TaskRow) -> some View {
-        let t = model.t
         if row.state != .reviewing, let review = row.task.review, !review.findings.isEmpty {
             FindingsSection(task: row.task, review: review)
-        } else if case .issues = row.state, let output = model.opened?.review {
-            let body = ReviewText.body(output)
-            VStack(alignment: .leading, spacing: 14) {
-                Palette.line.frame(height: 1)
-                HStack(spacing: 10) {
-                    Icon("issue-opened").foregroundStyle(Palette.bad)
-                    Text(t("mobile.review.by", ["agent": row.task.reviewer.name])).font(.app(16, .semibold))
-                }
-                MarkdownText(body)
-                Button(t("review.sendToWriter", ["agent": row.task.writer.name])) {
-                    let text = t("review.handoff", ["agent": row.task.reviewer.name]) + "\n\n" + output
-                    Task { await model.submit(.sendMessage(task: id, text: text)) }
-                }
-                .buttonStyle(PrimaryButtonStyle())
-                .disabled(!model.pending(for: id).isEmpty)
+        } else {
+            if case .issues = row.state, let output = model.opened?.review { reviewText(row, output) }
+            // Earlier rounds are there whether or not the latest has numbered findings (a recheck that passed).
+            if let review = row.task.review, !review.earlier.isEmpty, model.availability(Feature.reviewRounds, task: row.task).isAvailable {
+                EarlierRounds(task: row.task, rounds: review.earlier).padding(.top, 6)
             }
-            .padding(.top, 6)
         }
+    }
+
+    /// The latest review's text when it has no numbered findings, and handing it back to the writer.
+    @ViewBuilder private func reviewText(_ row: TaskRow, _ output: String) -> some View {
+        let t = model.t
+        VStack(alignment: .leading, spacing: 14) {
+            Palette.line.frame(height: 1)
+            HStack(spacing: 10) {
+                Icon("issue-opened").foregroundStyle(Palette.bad)
+                Text(t("mobile.review.by", ["agent": row.task.reviewer.name])).font(.app(16, .semibold))
+            }
+            MarkdownText(ReviewText.body(output))
+            Button(t("review.sendToWriter", ["agent": row.task.writer.name])) {
+                if let review = row.task.review { Task { await model.sendFindings(row.task, review: review, items: nil) } }
+            }
+            .buttonStyle(PrimaryButtonStyle())
+            .disabled(!model.pending(for: row.id).isEmpty)
+        }
+        .padding(.top, 6)
     }
 
     private var unreadablePrompt: some View {
@@ -382,11 +428,25 @@ struct TaskView: View {
                     }
                     .accessibilityLabel(t("mobile.stop"))
                     .disabled(!model.computerOnline)
+                } else if row.state == .reviewing, row.task.reviewRun != nil,
+                    model.availability(Feature.cancelReview, task: row.task).isAvailable
+                {
+                    // Stopping a review loses what it found so far: asked first.
+                    Button { stopReview = row.task } label: {
+                        Icon("square-fill").frame(width: 44, height: 44).contentShape(Rectangle())
+                    }
+                    .accessibilityLabel(t("review.stop"))
                 }
             }
             .font(.app(14, relativeTo: .subheadline)).foregroundStyle(Palette.muted)
             .padding(.leading, 24).padding(.trailing, 12)
         }
+    }
+
+    private var stopReviewMessage: String {
+        guard let row else { return "" }
+        let since = row.task.reviewingSince ?? Int64(Date.now.timeIntervalSince1970 * 1000)
+        return model.t("mobile.review.stopBody", ["agent": row.task.reviewer.name, "time": model.lasting(since: since)])
     }
 
     private func activityText(_ row: TaskRow) -> String {

@@ -100,9 +100,12 @@ class MainActivity : ComponentActivity() {
         // 链接可能来自别的应用：先问用户，不能直接连。
         intent.data?.takeIf { it.scheme == "duolo" }?.let { model.handlePairing(it.toString()) }
         // 点了通知：打开那个任务。
-        intent.getStringExtra(Push.EXTRA_COMPUTER)?.let { model.openNotification(it, intent.getLongExtra(Push.EXTRA_TASK, 0)) }
+        intent.getStringExtra(Push.EXTRA_COMPUTER)?.let { computer ->
+            val plan = intent.getLongExtra(Push.EXTRA_PLAN, 0).takeIf { it > 0 }
+            model.openNotification(computer, intent.getLongExtra(Push.EXTRA_TASK, 0), plan)
+        }
         if (BuildConfig.DEBUG) {
-            // 自动化检查用：-e duoloPair <链接> 直接配对，-e duoloRoute task/1 打开某一页。
+            // For automated checks: -e duoloPair <link> pairs, -e duoloRoute task/1 opens a page.
             intent.getStringExtra("duoloPair")?.let(PairingLink::parse)?.let { link ->
                 if (model.computers.isEmpty()) lifecycleScope.launch { runCatching { model.pair(link) }.onFailure { model.problem = it as? AppError } }
             }
@@ -140,6 +143,12 @@ private fun MainScreens(debugRoute: String?) {
         model.rows.firstOrNull { it.task.id == id }?.let { row -> model.currentProject?.let { if (it.id != row.task.project) model.choose(null) } }
         nav.navigate("task/$id") { launchSingleTop = true }
     }
+    // A fork from the open task: open the new one on top, so back returns to the first.
+    LaunchedEffect(model.forkedTask) {
+        val id = model.forkedTask ?: return@LaunchedEffect
+        model.forkedTask = null
+        nav.navigate("task/$id")
+    }
     LaunchedEffect(debugRoute, model.rows.isEmpty()) { if (debugRoute != null && model.rows.isNotEmpty()) nav.navigate(debugRoute) { launchSingleTop = true } }
     val newTask = {
         draft = ""
@@ -155,6 +164,7 @@ private fun MainScreens(debugRoute: String?) {
                 addComputer = { nav.navigate("pair") },
                 settings = { nav.navigate("settings") },
                 automations = { nav.navigate("automations") },
+                accounts = { nav.navigate("accounts") },
             )
         }
         composable("list") {
@@ -168,9 +178,17 @@ private fun MainScreens(debugRoute: String?) {
             })
         }
         composable("task/{id}", listOf(navArgument("id") { type = NavType.LongType })) { entry ->
+            val id = entry.arguments!!.getLong("id")
             TaskScreen(
-                entry.arguments!!.getLong("id"), back = { nav.popBackStack() },
+                id, back = { nav.popBackStack() },
                 openLocalhost = { nav.navigate("localhost?url=${android.net.Uri.encode(it.url)}") },
+                openAccounts = {
+                    // Opened at the account the task's writer uses.
+                    val task = model.overview?.tasks?.firstOrNull { it.id == id }
+                    val agent = android.net.Uri.encode(task?.writer?.kind.orEmpty())
+                    val account = android.net.Uri.encode(task?.account.orEmpty())
+                    nav.navigate("accounts?agent=$agent&account=$account") { launchSingleTop = true }
+                },
             )
         }
         composable("localhost?url={url}", listOf(navArgument("url") { type = NavType.StringType })) { entry ->
@@ -182,6 +200,20 @@ private fun MainScreens(debugRoute: String?) {
             val before = remember { model.current?.deviceId }
             PairScreen(cancel = { nav.popBackStack("home", false) })
             LaunchedEffect(model.current?.deviceId) { if (model.current?.deviceId != before) nav.popBackStack("home", false) }
+        }
+        composable(
+            "accounts?agent={agent}&account={account}",
+            listOf(
+                navArgument("agent") { type = NavType.StringType; defaultValue = "" },
+                navArgument("account") { type = NavType.StringType; defaultValue = "" },
+            ),
+        ) { entry ->
+            val args = entry.arguments
+            AccountsScreen(
+                agent = args?.getString("agent")?.ifEmpty { null },
+                account = args?.getString("account")?.ifEmpty { null },
+                close = { nav.popBackStack() },
+            )
         }
         composable("settings") { SettingsScreen(close = { nav.popBackStack("home", false) }) }
     }

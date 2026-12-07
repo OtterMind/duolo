@@ -33,11 +33,20 @@ export interface PushMessage {
   body: string;
 }
 
+/**
+ * How to deliver it, outside the sealed message. `collapse`: APNs shows only the newest push with the same one (the computer
+ * derives it from a key the server doesn't have, so it doesn't say which task). FCM ignores it: a device keeps only four
+ * collapse keys, and Android replaces a task's notification on its own.
+ */
+export interface PushOptions {
+  collapse?: string;
+}
+
 /** `sent` 发出去了；`invalidToken` 令牌失效了（删掉）；`unavailable` 没配置这种推送；`failed` 别的错误。 */
 export type PushResult = "sent" | "invalidToken" | "unavailable" | "failed";
 
 export interface PushSender {
-  send(target: PushTarget, message: PushMessage): Promise<PushResult>;
+  send(target: PushTarget, message: PushMessage, options?: PushOptions): Promise<PushResult>;
   close?(): void;
 }
 
@@ -88,11 +97,11 @@ export function createPushSender(config: PushConfig): PushSender {
   const apns = config.apns ? new ApnsSender(config.apns) : null;
   const fcm = config.fcm ? new FcmSender(config.fcm) : null;
   return {
-    async send(target, message) {
+    async send(target, message, options) {
       const sender = target.kind === "apns" ? apns : fcm;
       if (!sender) return "unavailable";
       try {
-        return await sender.send(target, message);
+        return await sender.send(target, message, options);
       } catch (err) {
         console.error(`[push] ${target.kind}:`, (err as Error).message);
         return "failed";
@@ -141,7 +150,7 @@ export class ApnsSender implements PushSender {
     return session;
   }
 
-  async send(target: PushTarget, message: PushMessage): Promise<PushResult> {
+  async send(target: PushTarget, message: PushMessage, options: PushOptions = {}): Promise<PushResult> {
     const locale = matchLocale(target.locale);
     const payload = {
       // 解不开时（扩展没跑起来、密钥没了）显示的通用文案；解开了由扩展换成任务名和状态。
@@ -149,7 +158,7 @@ export class ApnsSender implements PushSender {
       duolo: message,
     };
     const origin = target.sandbox ? this.hosts.sandbox : this.hosts.production;
-    const { status, body } = await this.request(origin, target.token, JSON.stringify(payload));
+    const { status, body } = await this.request(origin, target.token, JSON.stringify(payload), options.collapse);
     if (status === 200) return "sent";
     const reason = (() => {
       try {
@@ -166,7 +175,7 @@ export class ApnsSender implements PushSender {
     return "failed";
   }
 
-  private request(origin: string, deviceToken: string, payload: string) {
+  private request(origin: string, deviceToken: string, payload: string, collapse?: string) {
     return new Promise<{ status: number; body: string }>((resolve, reject) => {
       const req = this.session(origin).request({
         ":method": "POST",
@@ -177,6 +186,7 @@ export class ApnsSender implements PushSender {
         "apns-priority": "10",
         "apns-expiration": String(Math.floor(Date.now() / 1000) + EXPIRE_SECONDS),
         "content-type": "application/json",
+        ...(collapse ? { "apns-collapse-id": collapse } : {}),
       });
       let status = 0;
       let body = "";

@@ -86,6 +86,28 @@ pub fn branch_exists(root: &Path, name: &str) -> bool {
     git(root, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{name}")]).is_ok()
 }
 
+/// Whether the local branch `name` has commits no other branch, tag or remote has: deleting it would lose them.
+pub fn branch_has_own_commits(root: &Path, name: &str) -> Result<bool> {
+    let own = git(
+        root,
+        &[
+            "rev-list",
+            "--count",
+            &format!("refs/heads/{name}"),
+            "--not",
+            &format!("--exclude=refs/heads/{name}"),
+            "--all",
+        ],
+    )?;
+    Ok(own.trim() != "0")
+}
+
+/// Deletes the local branch `name`, merged or not.
+pub fn delete_branch(root: &Path, name: &str) -> Result<()> {
+    git(root, &["branch", "-D", name])?;
+    Ok(())
+}
+
 /// `path` 本身是不是一个 git 仓库的根目录（主仓库，不是别的仓库的 worktree）。
 pub fn is_repo_root(path: &Path) -> bool {
     path.join(".git").is_dir()

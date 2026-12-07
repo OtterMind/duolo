@@ -22,7 +22,7 @@ impl fmt::Display for ProjectId {
 
 /// 任务 id，全局递增。
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct TaskId(pub u64);
 
@@ -504,6 +504,9 @@ pub struct Review {
     /// 为什么审（调度或命令行发起时说明的）；你在界面上点的没有。
     #[serde(default)]
     pub reason: Option<String>,
+    /// What the user asked the reviewer to look at (it was in the reviewer's instructions).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub focus: Option<String>,
     /// 从结论里读出的逐条问题（见 [`parse_findings`]）；自定义提示词没照格式写时为空，只看整段结论。
     #[serde(default)]
     pub findings: Vec<Finding>,
@@ -512,6 +515,8 @@ pub struct Review {
 /// 审阅提出的一条问题，以及之后的处理。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Finding {
+    #[serde(default)]
+    pub revision: u64,
     /// 结论里的编号，写代码的 Agent 回应时用它。
     pub id: u32,
     pub severity: Severity,
@@ -602,7 +607,15 @@ fn parse_finding(line: &str) -> Option<Finding> {
         }
         None => (None, rest),
     };
-    (!text.is_empty()).then(|| Finding { id, severity, location, text: text.to_string(), reply: None, decision: None })
+    (!text.is_empty()).then(|| Finding {
+        revision: 0,
+        id,
+        severity,
+        location,
+        text: text.to_string(),
+        reply: None,
+        decision: None,
+    })
 }
 
 /// 审阅结论的判断，来自结论第一行的标记（见 `DEFAULT_REVIEW_PROMPT`）。
@@ -620,7 +633,7 @@ impl Review {
     /// 刚结束的一次审阅：读出逐条问题，轮次由 [`Task::push_review`] 定。
     pub fn new(finished_at: u64, ok: bool, output: String) -> Self {
         let findings = if ok { parse_findings(&output) } else { Vec::new() };
-        Self { finished_at, ok, output, round: 0, reviewer: None, reason: None, findings }
+        Self { finished_at, ok, output, round: 0, reviewer: None, reason: None, focus: None, findings }
     }
 
     /// 带判断标记的那一行；有的 Agent 在结论前先说一句"我先看看"，所以不只看第一行。没有标记时取第一行。

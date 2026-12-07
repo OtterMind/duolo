@@ -1,9 +1,16 @@
 {
   "comment": "电脑和手机之间的消息样例。Rust（crates/duolo-core/src/wire.rs）、Swift、Kotlin 的测试都读这一份。",
+  "commands": {
+    "comment": "命令分两类（docs/design/mobile-architecture-rules.md 规则 1）。queued 是意图：晚点执行也是用户想要的，电脑离线时进离线信箱，按编号重发到有结果。live 是决定：针对用户此刻看到的东西，电脑在线才发、等结果，晚到 5 分钟不执行。新命令默认是决定。",
+    "queued": ["create_task", "send_message", "close_task", "open_bot", "new_bot_conversation"],
+    "live": ["answer", "press_keys", "interrupt", "start_review", "switch_writer", "resume_session", "set_reviewer", "approve_plan", "discard_plan", "cancel_wake", "set_automation_enabled", "run_automation", "decide_finding", "review_with", "cancel_review", "send_findings", "handoff", "choose_account", "set_auto_switch_account", "decide_finding_seen", "change_account"]
+  },
   "phone": [
     { "name": "sync", "json": { "v": 1, "type": "sync" } },
     { "name": "sync known revision", "json": { "v": 1, "type": "sync", "rev": 20 } },
+    { "name": "sync with what the phone reads", "json": { "v": 1, "type": "sync", "rev": 20, "features": ["summary"] } },
     { "name": "fetch", "json": { "v": 1, "type": "fetch", "task": 3, "after": 41 } },
+    { "name": "earlier review round", "json": { "v": 1, "type": "review_round", "task": 4, "round": 1 } },
     {
       "name": "create task with defaults",
       "json": {
@@ -53,21 +60,60 @@
     { "name": "cancel wake", "json": {"v": 1, "type": "command", "id": "c-14", "at": 1795370000000, "command": {"type": "cancel_wake", "wake": 4}} },
     { "name": "pause automation", "json": {"v": 1, "type": "command", "id": "c-11", "at": 1795370000000, "command": {"type": "set_automation_enabled", "automation": 3, "enabled": false}} },
     { "name": "run automation now", "json": {"v": 1, "type": "command", "id": "c-12", "at": 1795370000000, "command": {"type": "run_automation", "automation": 3}} },
-    { "name": "decide finding", "json": {"v": 1, "type": "command", "id": "c-10", "at": 1795370000000, "command": {"type": "decide_finding", "task": 4, "item": 2, "decision": "accepted"}} }
+    { "name": "decide seen finding", "json": { "v": 1, "type": "command", "id": "c-seen", "at": 1, "command": { "type": "decide_finding_seen", "task": 4, "item": 2, "decision": "accepted", "round": 2, "revision": 3 } } },
+    { "name": "conditionally change account", "json": { "v": 1, "type": "command", "id": "c-undo", "at": 1, "command": { "type": "change_account", "agent": "test", "account": "", "previous": "a", "version": "new", "expected": "prior" } } },
+    { "name": "decide finding", "json": {"v": 1, "type": "command", "id": "c-10", "at": 1795370000000, "command": {"type": "decide_finding", "task": 4, "item": 2, "decision": "accepted"}} },
+    {
+      "name": "review with a reviewer and a focus",
+      "json": {
+        "v": 1,
+        "type": "command",
+        "id": "c-11",
+        "at": 1795370000000,
+        "command": { "type": "review_with", "task": 3, "reviewer": "codex", "focus": "Rounding of amounts" }
+      }
+    },
+    { "name": "review with the task's reviewer", "json": { "v": 1, "type": "command", "id": "c-12", "at": 1795370000000, "command": { "type": "review_with", "task": 3 } } },
+    { "name": "cancel review", "json": { "v": 1, "type": "command", "id": "c-13", "at": 1795370000000, "command": { "type": "cancel_review", "task": 3, "run": 57 } } },
+    {
+      "name": "send some findings",
+      "json": { "v": 1, "type": "command", "id": "c-14", "at": 1795370000000, "command": { "type": "send_findings", "task": 4, "round": 2, "items": [2] } }
+    },
+    { "name": "send every open finding", "json": { "v": 1, "type": "command", "id": "c-15", "at": 1795370000000, "command": { "type": "send_findings", "task": 4, "round": 2 } } },
+    {
+      "name": "relay to another agent, confirmed while it worked",
+      "json": {
+        "v": 1,
+        "type": "command",
+        "id": "c-16",
+        "at": 1795370000000,
+        "command": { "type": "handoff", "task": 4, "to": "codex", "mode": "relay", "request": "Finish the tests", "seen": { "writer": "claude", "since": 1795360000000, "turn": 3 } }
+      }
+    },
+    { "name": "fork to a new task", "json": { "v": 1, "type": "command", "id": "c-17", "at": 1795370000000, "command": { "type": "handoff", "task": 4, "to": "codex", "mode": "fork" } } },
+    {
+      "name": "hand over for a review",
+      "json": { "v": 1, "type": "command", "id": "c-18", "at": 1795370000000, "command": { "type": "handoff", "task": 4, "to": "codex", "mode": "review", "request": "Rounding of amounts" } }
+    },
+    { "name": "accounts", "json": { "v": 1, "type": "accounts" } },
+    { "name": "accounts checked again", "json": { "v": 1, "type": "accounts", "force": true } },
+    { "name": "choose an account", "json": { "v": 1, "type": "command", "id": "c-19", "at": 1795370000000, "command": { "type": "choose_account", "agent": "claude", "account": "9f86d081884c7d65" } } },
+    { "name": "choose the default account", "json": { "v": 1, "type": "command", "id": "c-20", "at": 1795370000000, "command": { "type": "choose_account", "agent": "claude", "account": "" } } },
+    { "name": "turn auto-switching off", "json": { "v": 1, "type": "command", "id": "c-21", "at": 1795370000000, "command": { "type": "set_auto_switch_account", "on": false } } }
   ],
   "desktop": [
     {
       "name": "overview",
       "json": {
         "v": 1,
-        "type": "overview",
+        "type": "overview", "noticeAt": 1795370000000,
         "reviewsDisabled": true,
         "automationsDisabled": true,
         "dispatchDisabled": true,
         "rev": 7,
         "projects": [
           { "id": "shop", "name": "shop", "branch": "main", "branches": ["main", "develop"] },
-          { "id": "wsl:Ubuntu\u001fshop", "name": "shop", "branch": "main", "branches": ["main"], "host": "Ubuntu" }
+          { "id": "wsl:Ubuntu\u001fshop", "name": "shop", "branch": "main", "branches": ["main"], "host": "Ubuntu", "missing": ["review_rounds"] }
         ],
         "tasks": [
           {
@@ -134,7 +180,7 @@
         }
       }
     },
-    { "name": "overview with dispatch bot and review findings", "json": {"v": 1, "type": "overview", "rev": 8, "projects": [{"id": "shop", "name": "shop", "branch": "main", "branches": ["main"]}], "tasks": [{"id": 1, "project": "dispatch", "title": "Dispatch", "untitled": false, "branch": "", "status": "idle", "state": "written", "repo": "", "writer": {"kind": "claude", "name": "Claude"}, "reviewer": {"kind": "codex", "name": "Codex"}, "updatedAt": 1795370000000, "since": 1795370000000, "last": "Split into 2 tasks.", "seq": 9}, {"id": 4, "project": "shop", "title": "Stripe subscriptions", "untitled": false, "branch": "feat/stripe", "status": "idle", "state": "issues", "repo": "", "writer": {"kind": "claude", "name": "Claude"}, "reviewer": {"kind": "codex", "name": "Codex"}, "updatedAt": 1795360000000, "since": 1795360000000, "last": "Replied to the review.", "automation": "Nightly audit", "review": {"finishedAt": 1795361000000, "ok": true, "verdict": "issues", "issues": 1, "summary": "1 critical issue", "round": 2, "reviewer": "codex", "reason": "touches payments", "findings": [{"id": 1, "severity": "critical", "location": "src/order.rs:42", "text": "Amounts use floats", "fixed": true, "note": "Use integer cents", "decision": null, "open": false}, {"id": 2, "severity": "suggestion", "location": null, "text": "Split createSubscription()", "fixed": false, "note": "Out of scope", "decision": null, "open": true}, {"id": 3, "severity": "style", "location": "web/a.ts", "text": "Trailing comma", "fixed": false, "note": "", "decision": "accepted", "open": false}]}, "seq": 30}], "agents": [{"kind": "claude", "name": "Claude"}, {"kind": "codex", "name": "Codex"}], "writer": "claude", "reviewer": "codex", "voice": {"organize": false, "words": []}, "bot": 1, "plans": [{"id": 2, "title": "Order export", "createdAt": 1795369000000, "items": [{"title": "Export API", "project": "shop", "task": null, "writer": {"kind": "claude", "name": "Claude"}, "reviewer": {"kind": "codex", "name": "Codex"}, "review": true, "files": ["export.rs"], "created": null, "prompt": "Add GET /orders/export that streams CSV", "reviewNote": null}, {"title": "README", "project": "shop", "task": null, "writer": {"kind": "claude", "name": "Claude"}, "reviewer": {"kind": "codex", "name": "Codex"}, "review": false, "files": [], "created": null, "prompt": "Document the export in README", "reviewNote": "Docs only"}], "automations": [{"remove": false, "name": "Nightly audit", "cron": "0 9 * * 1-5", "project": "shop", "task": null, "nextRuns": [1795400000000, 1795486400000], "prompt": "Check dependencies for known vulnerabilities", "created": null}, {"remove": true, "name": "Old cleanup", "cron": "@weekly", "project": null, "task": 4, "nextRuns": [], "prompt": null, "created": null}], "actions": [{"kind": "worktree.clean", "title": "Clean build output of #4 Stripe subscriptions", "detail": "target · 46 GB", "task": 4, "risk": "reversible", "reason": "Idle for 5 days", "status": null, "note": ""}, {"kind": "task.archive", "title": "Archive #4 Stripe subscriptions", "detail": "", "task": 4, "risk": "hard", "reason": null, "status": "failed", "note": "The task's agent is still working."}], "agreement": "GET /orders/export?format=csv", "conflicts": ["Both change api.ts; the one merged later resolves it"], "status": "proposed"}, {"id": 3, "title": "Login with tokens", "createdAt": 1795369500000, "items": [{"title": "Login with tokens", "project": "shop", "task": null, "writer": {"kind": "claude", "name": "Claude"}, "reviewer": {"kind": "codex", "name": "Codex"}, "review": true, "files": [], "created": 4, "prompt": null, "reviewNote": null}], "auto": true, "agreement": null, "conflicts": [], "status": "approved"}], "botHome": {"groups": [{"id": "work", "title": "Dispatch and follow up", "entries": [{"id": "progress", "icon": "pulse", "title": "How is it going?", "body": "Where each request stands", "say": "How is everything going?", "send": true}, {"id": "split", "icon": "git-branch", "title": "Split work", "body": "One request into tasks", "say": "Split this into tasks: ", "send": false}]}], "quick": ["progress"], "wakes": [{"id": 4, "message": "Check #15's tests", "when": "when #15 stops"}]}, "botAsk": {"at": 1795369900000, "question": "Merge #12 now?", "options": ["Merge", "Open a PR", "Not yet"]}, "automations": [{"id": 3, "name": "Nightly audit", "cron": "0 9 * * 1-5", "enabled": false, "autoPaused": true, "nextRunAt": null, "project": "shop", "task": null, "prompt": "Check dependencies", "runs": [{"at": 1795360000000, "task": 4, "status": "failed", "reason": null, "summary": "npm audit could not reach the registry"}, {"at": 1795273600000, "task": null, "status": "skipped", "reason": "missed", "summary": ""}]}]} },
+    { "name": "overview with dispatch bot and review findings", "json": {"v": 1, "type": "overview", "rev": 8, "projects": [{"id": "shop", "name": "shop", "branch": "main", "branches": ["main"]}], "tasks": [{"id": 1, "project": "dispatch", "title": "Dispatch", "untitled": false, "branch": "", "status": "idle", "state": "written", "repo": "", "writer": {"kind": "claude", "name": "Claude"}, "reviewer": {"kind": "codex", "name": "Codex"}, "updatedAt": 1795370000000, "since": 1795370000000, "last": "Split into 2 tasks.", "seq": 9, "inPlace": true}, {"id": 4, "project": "shop", "title": "Stripe subscriptions", "untitled": false, "branch": "feat/stripe", "status": "idle", "state": "issues", "repo": "", "writer": {"kind": "claude", "name": "Claude"}, "reviewer": {"kind": "codex", "name": "Codex"}, "updatedAt": 1795360000000, "since": 1795360000000, "last": "Replied to the review.", "automation": "Nightly audit", "review": {"finishedAt": 1795361000000, "ok": true, "verdict": "issues", "issues": 1, "summary": "1 critical issue", "round": 2, "reviewer": "codex", "reason": "touches payments", "focus": "Rounding of amounts", "earlier": [1], "findings": [{"id": 1, "severity": "critical", "location": "src/order.rs:42", "text": "Amounts use floats", "fixed": true, "note": "Use integer cents", "decision": null, "open": false}, {"id": 2, "severity": "suggestion", "location": null, "text": "Split createSubscription()", "fixed": false, "note": "Out of scope", "decision": null, "open": true}, {"id": 3, "severity": "style", "location": "web/a.ts", "text": "Trailing comma", "fixed": false, "note": "", "decision": "accepted", "open": false}]}, "reviewRun": 57, "seq": 30, "resumable": ["codex"], "account": "9f86d081884c7d65", "turn": 3}], "agents": [{"kind": "claude", "name": "Claude", "reviews": true}, {"kind": "codex", "name": "Codex", "reviews": true}, {"kind": "aider", "name": "Aider", "reviews": false}], "writer": "claude", "reviewer": "codex", "voice": {"organize": false, "words": []}, "bot": 1, "plans": [{"id": 2, "title": "Order export", "createdAt": 1795369000000, "items": [{"title": "Export API", "project": "shop", "task": null, "writer": {"kind": "claude", "name": "Claude"}, "reviewer": {"kind": "codex", "name": "Codex"}, "review": true, "files": ["export.rs"], "created": null, "prompt": "Add GET /orders/export that streams CSV", "reviewNote": null}, {"title": "README", "project": "shop", "task": null, "writer": {"kind": "claude", "name": "Claude"}, "reviewer": {"kind": "codex", "name": "Codex"}, "review": false, "files": [], "created": null, "prompt": "Document the export in README", "reviewNote": "Docs only"}], "automations": [{"remove": false, "name": "Nightly audit", "cron": "0 9 * * 1-5", "project": "shop", "task": null, "nextRuns": [1795400000000, 1795486400000], "prompt": "Check dependencies for known vulnerabilities", "created": null}, {"remove": true, "name": "Old cleanup", "cron": "@weekly", "project": null, "task": 4, "nextRuns": [], "prompt": null, "created": null}], "actions": [{"kind": "worktree.clean", "title": "Clean build output of #4 Stripe subscriptions", "detail": "target · 46 GB", "task": 4, "risk": "reversible", "reason": "Idle for 5 days", "status": null, "note": ""}, {"kind": "task.archive", "title": "Archive #4 Stripe subscriptions", "detail": "", "task": 4, "risk": "hard", "reason": null, "status": "failed", "note": "The task's agent is still working."}], "agreement": "GET /orders/export?format=csv", "conflicts": ["Both change api.ts; the one merged later resolves it"], "status": "proposed"}, {"id": 3, "title": "Login with tokens", "createdAt": 1795369500000, "items": [{"title": "Login with tokens", "project": "shop", "task": null, "writer": {"kind": "claude", "name": "Claude"}, "reviewer": {"kind": "codex", "name": "Codex"}, "review": true, "files": [], "created": 4, "prompt": null, "reviewNote": null}], "auto": true, "agreement": null, "conflicts": [], "status": "approved"}], "botHome": {"groups": [{"id": "work", "title": "Dispatch and follow up", "entries": [{"id": "progress", "icon": "pulse", "title": "How is it going?", "body": "Where each request stands", "say": "How is everything going?", "send": true}, {"id": "split", "icon": "git-branch", "title": "Split work", "body": "One request into tasks", "say": "Split this into tasks: ", "send": false}]}], "quick": ["progress"], "wakes": [{"id": 4, "message": "Check #15's tests", "when": "when #15 stops"}]}, "botAsk": {"at": 1795369900000, "question": "Merge #12 now?", "options": ["Merge", "Open a PR", "Not yet"]}, "automations": [{"id": 3, "name": "Nightly audit", "cron": "0 9 * * 1-5", "enabled": false, "autoPaused": true, "nextRunAt": null, "project": "shop", "task": null, "prompt": "Check dependencies", "runs": [{"at": 1795360000000, "task": 4, "status": "failed", "reason": null, "summary": "npm audit could not reach the registry"}, {"at": 1795273600000, "task": null, "status": "skipped", "reason": "missed", "summary": ""}]}], "features": ["review_with", "cancel_review", "send_findings", "review_rounds", "handoff", "accounts"]} },
     {
       "name": "every event kind",
       "json": {
@@ -165,7 +211,134 @@
     {
       "name": "notify",
       "json": { "v": 1, "type": "notify", "task": 3, "project": "shop", "title": "Export orders as CSV", "untitled": false, "state": "needs_you", "issues": 0, "text": "Do you want to proceed?" }
-    }
+    },
+    {
+      "name": "notify a plan to approve",
+      "json": {
+        "v": 1,
+        "type": "notify",
+        "task": 1,
+        "project": "dispatch",
+        "title": "Duolo Bot",
+        "untitled": false,
+        "state": "needs_you",
+        "issues": 0,
+        "text": "Drafted a plan for you to approve: Order export",
+        "reason": "plan",
+        "plan": 2,
+        "badge": 2,
+        "at": 1795370000000
+      }
+    },
+    {
+      "name": "notify a review to decide on",
+      "json": {
+        "v": 1,
+        "type": "notify",
+        "task": 4,
+        "project": "shop",
+        "title": "Stripe subscriptions",
+        "untitled": false,
+        "state": "issues",
+        "issues": 1,
+        "text": "The writer won't fix 1 finding from Codex's review. Decide whether to leave it.",
+        "reason": "decide",
+        "badge": 1,
+        "at": 1795370000000,
+        "round": 2
+      }
+    },
+    {
+      "name": "notify a summary",
+      "json": {
+        "v": 1,
+        "type": "notify",
+        "task": 0,
+        "project": "",
+        "title": "",
+        "untitled": false,
+        "state": "needs_you",
+        "issues": 0,
+        "text": "",
+        "reason": "summary",
+        "badge": 3,
+        "at": 1795370000000,
+        "done": 3,
+        "waiting": 1
+      }
+    },
+    {
+      "name": "earlier review round",
+      "json": {
+        "v": 1,
+        "type": "review_round",
+        "task": 4,
+        "round": 1,
+        "review": {
+          "finishedAt": 1795350000000,
+          "ok": true,
+          "verdict": "issues",
+          "issues": 2,
+          "summary": "2 critical issues",
+          "round": 1,
+          "reviewer": "codex",
+          "findings": [
+            { "id": 1, "severity": "critical", "location": "src/order.rs:42", "text": "Amounts use floats", "fixed": true, "note": "Use integer cents", "decision": null, "open": false }
+          ]
+        },
+        "output": "[ISSUES 2] 2 critical issues\n\n1. [critical] src/order.rs:42 — Amounts use floats"
+      }
+    },
+    { "name": "earlier review round no longer kept", "json": { "v": 1, "type": "review_round", "task": 4, "round": 1, "output": "" } },
+    { "name": "earlier review round its host couldn't be asked for", "json": { "v": 1, "type": "review_round", "task": 4, "round": 1, "output": "", "unavailable": true } },
+    {
+      "name": "accounts",
+      "json": {
+        "v": 1,
+        "type": "accounts",
+        "at": 1795370000000,
+        "autoSwitch": true,
+        "agents": [
+          {
+            "agent": { "kind": "claude", "name": "Claude", "reviews": true },
+            "usage": true,
+            "accounts": [
+              {
+                "id": "",
+                "source": "default",
+                "email": "a@example.com",
+                "signedIn": true,
+                "exhaustedAt": 1795369000000,
+                "plan": "Max 5x",
+                "windows": [
+                  { "minutes": 300, "percent": 100.0, "resetsAt": 1795371800000, "level": "critical" },
+                  { "minutes": 10080, "model": "Opus", "percent": 61.5, "resetsAt": 1795800000000, "level": "normal" }
+                ],
+                "extra": { "kind": "spend", "currency": "USD", "spent": 12.5, "limit": 50.25 },
+                "checkedAt": 1795369900000
+              },
+              {
+                "id": "9f86d081884c7d65",
+                "source": "duolo",
+                "email": "b@example.com",
+                "signedIn": true,
+                "chosen": true,
+                "inUse": 2,
+                "windows": [{ "minutes": 300, "percent": 82.5, "resetsAt": 1795371800000, "level": "warning", "runsOutAt": 1795370900000 }],
+                "checkedAt": 1795369900000
+              },
+              { "id": "60303ae22b998861", "source": "Orca", "signedIn": false, "problem": "signedOut" }
+            ]
+          },
+          {
+            "agent": { "kind": "codex", "name": "Codex", "reviews": true },
+            "usage": true,
+            "accounts": [{ "id": "", "source": "default", "chosen": true, "plan": "Plus", "extra": { "kind": "credits", "balance": 3.75, "unlimited": false }, "resetCredits": 2 }]
+          }
+        ]
+      }
+    },
+    { "name": "accounts of a computer that can't read usage", "json": { "v": 1, "type": "accounts", "at": 1795370000000, "autoSwitch": false, "agents": [] } }
   ],
   "tolerated": [
     { "name": "unknown message type is ignored", "json": { "v": 1, "type": "something_new", "x": 1 } },

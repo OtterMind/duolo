@@ -94,6 +94,15 @@ impl std::fmt::Debug for Channel {
     }
 }
 
+/// The push collapse id for a task (APNs keeps only the newest push with the same one): derived from the key to the
+/// phone, so the server can't tell which task it is. 22 base64url characters.
+pub fn collapse_id(to_phone: &[u8; 32], task: u64) -> String {
+    let mut out = [0u8; 16];
+    let info = format!("duolo/v1 collapse {task}");
+    Hkdf::<Sha256>::new(None, to_phone).expand(info.as_bytes(), &mut out).expect("16 bytes fit");
+    URL_SAFE_NO_PAD.encode(out)
+}
+
 /// 一条消息的附加数据：绑定编号、发送方和接收方。
 pub fn header(id: &str, from: &str, to: &str) -> Vec<u8> {
     format!("duolo/v1\n{id}\n{from}\n{to}").into_bytes()

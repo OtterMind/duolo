@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use duolo_core::text::truncate_chars;
-use duolo_core::wire::Notice;
+use duolo_core::wire::{feature, Notice, NoticeReason};
 use duolo_core::wire::{
     AgentOption, AutomationOverview, AutomationRunOverview, BotAskOverview, BotEntryOverview, BotGroupOverview,
     BotHomeOverview, BotWakeOverview, DiffOverview, FindingOverview, Overview, PlanActionOverview,
@@ -22,7 +22,7 @@ use duolo_engine::Engine;
 use serde_json::json;
 
 use crate::hosts::Hosts;
-use crate::view::Snapshot;
+use crate::view::{ReviewView, Snapshot};
 use crate::HostState;
 
 const PLAN_PROMPT_CHARS: usize = 2_000;
@@ -139,14 +139,12 @@ impl PhoneView {
     /// 总览：快照里已经有的直接用，其余的（最后一句话、在等的提示、改动统计）从引擎的事件摘要拿。
     /// The overview without the desktop's theme (the desktop adds it).
     pub fn overview(&self, engine: &mut Engine, snapshot: &Snapshot) -> Overview {
-        let option = |engine: &Engine, kind: &AgentKind| AgentOption {
-            kind: kind.0.clone(),
-            name: engine.agents().name(kind),
-            color: engine.agents().get(kind).ok().and_then(|p| p.icon_color()).map(str::to_string),
-        };
+        let option = agent_option;
         let automations = snapshot.automations_project.clone();
         let mut projects = Vec::new();
         let mut tasks = Vec::new();
+        // Each agent's chosen account, read from its folders once per overview.
+        let mut chosen: HashMap<AgentKind, Option<String>> = HashMap::new();
         for project in &snapshot.projects {
             // 定时任务专用的项目不给手机看（里面的任务照样显示在各自的列表里）。
             if automations.as_deref() == Some(project.id.as_str()) && project.tasks.is_empty() {
@@ -161,6 +159,8 @@ impl PhoneView {
                     branch,
                     branches,
                     host: None,
+                    missing: Vec::new(),
+                    agents: None,
                 });
             }
             for task in &project.tasks {
@@ -171,7 +171,18 @@ impl PhoneView {
                 let writer_kind = writer.map_or_else(|| engine.config().writer.clone(), |a| a.kind.clone());
                 let status = writer.map_or("not_started", |a| engine.agent_status(model.key(a.id)).code());
                 let since = writer.and_then(|a| engine.status_since(model.key(a.id))).unwrap_or(0);
+                let turn = writer.map_or(0, |a| engine.turn(model.key(a.id)));
                 let reviewer = AgentKind(task.reviewer.kind.clone());
+                let account = match writer.and_then(|a| engine.started_account(model.key(a.id))) {
+                    Some(id) => Some(id),
+                    None => chosen
+                        .entry(writer_kind.clone())
+                        .or_insert_with(|| {
+                            let accounts = engine.agents().get(&writer_kind).is_ok_and(|p| p.account_env().is_some());
+                            accounts.then(|| engine.chosen_account(&writer_kind).id())
+                        })
+                        .clone(),
+                };
                 tasks.push(TaskOverview {
                     id,
                     host: None,
@@ -186,6 +197,7 @@ impl PhoneView {
                     reviewer: option(engine, &reviewer),
                     updated_at: digest.at.max(task.created_at * 1000),
                     since,
+                    turn,
                     last: digest.last.clone(),
                     prompt: digest
                         .prompt
@@ -194,29 +206,14 @@ impl PhoneView {
                         .map(|(seq, question, detail, options)| PromptOverview { seq, question, detail, options }),
                     reviewing_since: task.reviewing_since.map(|s| s * 1000),
                     review: task.review.as_ref().map(|r| ReviewOverview {
-                        finished_at: r.finished_at * 1000,
-                        ok: r.ok,
-                        verdict: r.verdict.to_string(),
-                        issues: r.issues,
-                        summary: r.summary.clone(),
-                        round: r.round,
-                        reviewer: r.reviewer.as_ref().map(|r| r.kind.clone()),
-                        reason: r.reason.clone(),
-                        findings: r
-                            .findings
-                            .iter()
-                            .map(|f| FindingOverview {
-                                id: f.id,
-                                severity: f.severity.to_string(),
-                                location: f.location.clone(),
-                                text: f.text.clone(),
-                                fixed: f.reply.as_ref().map(|r| r.fixed),
-                                note: f.reply.as_ref().map(|r| r.note.clone()).unwrap_or_default(),
-                                decision: f.decision.map(str::to_string),
-                                open: f.open,
-                            })
-                            .collect(),
+                        earlier: {
+                            let mut rounds: Vec<u32> = task.earlier_reviews.iter().map(|r| r.round).collect();
+                            rounds.sort_unstable();
+                            rounds
+                        },
+                        ..review_overview(r)
                     }),
+                    review_run: engine.review_run(id),
                     diff: digest.diff.map(|(files, insertions, deletions)| DiffOverview {
                         files,
                         insertions,
@@ -226,6 +223,10 @@ impl PhoneView {
                     // 认不出要选什么时，手机照着画面按键回答。
                     screen: (task.state == TaskState::NeedsYou).then(|| engine.waiting_screen(id)).flatten(),
                     automation: model.automation.and_then(|a| engine.state().automation(a)).map(|a| a.name.clone()),
+                    in_place: task.in_place,
+                    resumable: task.resumable.clone(),
+                    account: account.map(|id| duolo_engine::account_token(&id)),
+                    waiting: crate::reminders::waiting(snapshot, task),
                 });
             }
         }
@@ -238,6 +239,10 @@ impl PhoneView {
         let available_id = |kind: AgentKind| engine.available_agent(&kind).map(|_| kind.0).unwrap_or_default();
         Overview {
             rev: 0,
+            // Counted with the remote hosts' tasks once they are in (`duolo_host::spawn_snapshot_loop`).
+            badge: None,
+            badge_at: 0,
+            notice_at: 0,
             projects,
             tasks,
             agents,
@@ -327,6 +332,7 @@ impl PhoneView {
             theme: None,
             // Reviews are Duolo's own and always there; kept for phones that read it.
             reviews_disabled: false,
+            features: feature::ALL.iter().map(|f| f.to_string()).collect(),
         }
     }
 }
@@ -374,11 +380,12 @@ fn bot_home_overview(engine: &Engine) -> BotHomeOverview {
 }
 
 /// Adds a host's agents to the phones' list, once each: a WSL host often has agents this computer doesn't, and a
-/// phone creating a task on it picks from this list.
+/// phone creating a task on it picks from this list. Those this computer doesn't have are marked
+/// [`AgentOption::elsewhere`].
 pub fn add_agents(into: &mut Vec<AgentOption>, agents: Vec<AgentOption>) {
     for agent in agents {
         if !into.iter().any(|a| a.kind == agent.kind) {
-            into.push(agent);
+            into.push(AgentOption { elsewhere: true, ..agent });
         }
     }
 }
@@ -413,10 +420,19 @@ impl RemotePart {
 
 pub fn remote_part(host: &str, name: &str, overview: Overview) -> RemotePart {
     let task = |t: Option<TaskId>| t.map(|t| TaskId(crate::hosts::remote_task(host, t.0)));
+    // What this computer can do and the host can't yet: phones grey it out on the host's tasks.
+    let missing: Vec<String> =
+        feature::ALL.iter().filter(|f| !overview.features.iter().any(|h| h == *f)).map(|f| f.to_string()).collect();
     let projects = overview
         .projects
         .into_iter()
-        .map(|p| ProjectOverview { id: crate::hosts::remote_project(host, &p.id), host: Some(name.to_string()), ..p })
+        .map(|p| ProjectOverview {
+            id: crate::hosts::remote_project(host, &p.id),
+            host: Some(name.to_string()),
+            missing: missing.clone(),
+            agents: Some(overview.agents.clone()),
+            ..p
+        })
         .collect();
     let tasks = overview
         .tasks
@@ -425,6 +441,9 @@ pub fn remote_part(host: &str, name: &str, overview: Overview) -> RemotePart {
             id: TaskId(crate::hosts::remote_task(host, t.id.0)),
             project: crate::hosts::remote_project(host, &t.project),
             host: Some(name.to_string()),
+            // Its accounts are the host's: phones show and switch this computer's only, for now (docs/design/
+            // mobile-architecture-rules.md, rule 3).
+            account: None,
             ..t
         })
         .collect();
@@ -481,6 +500,8 @@ pub struct AppHost {
     paired: Box<dyn Fn() + Send + Sync>,
     /// 设置 → 手机 → 打开电脑上的网页。网页的每个请求都要看，放在内存里，不每次读设置文件、拿引擎的锁。
     localhost: AtomicBool,
+    /// The accounts' sign-ins as last checked for phones.
+    known: crate::accounts::KnownStatuses,
 }
 
 impl std::fmt::Debug for AppHost {
@@ -496,7 +517,7 @@ impl AppHost {
         paired: impl Fn() + Send + Sync + 'static,
     ) -> Self {
         let localhost = AtomicBool::new(localhost_enabled(settings));
-        Self { state, paired: Box::new(paired), localhost }
+        Self { state, paired: Box::new(paired), localhost, known: Default::default() }
     }
 
     /// 设置里改了"在手机上打开本机网页"。
@@ -512,48 +533,122 @@ impl AppHost {
     }
 }
 
-/// 快照里每个任务的状态，给 `Link::watch` 判断要不要提醒手机。
-/// 要提醒手机的任务写成通知：在等的提示、审阅的结论，或者最后一句话。
+/// An agent as phones show it.
+pub fn agent_option(engine: &Engine, kind: &AgentKind) -> AgentOption {
+    AgentOption {
+        kind: kind.0.clone(),
+        name: engine.agents().name(kind),
+        color: engine.agents().get(kind).ok().and_then(|p| p.icon_color()).map(str::to_string),
+        reviews: Some(engine.reviews_in_background(kind)),
+        elsewhere: false,
+    }
+}
+
+/// A review as phones show it (without the earlier rounds, which only the latest carries).
+pub fn review_overview(r: &ReviewView) -> ReviewOverview {
+    ReviewOverview {
+        truncated: false,
+        finished_at: r.finished_at * 1000,
+        ok: r.ok,
+        verdict: r.verdict.to_string(),
+        issues: r.issues,
+        summary: r.summary.clone(),
+        round: r.round,
+        reviewer: r.reviewer.as_ref().map(|r| r.kind.clone()),
+        reason: r.reason.clone(),
+        findings: r
+            .findings
+            .iter()
+            .map(|f| FindingOverview {
+                revision: f.revision,
+                id: f.id,
+                severity: f.severity.to_string(),
+                location: f.location.clone(),
+                text: f.text.clone(),
+                fixed: f.reply.as_ref().map(|r| r.fixed),
+                note: f.reply.as_ref().map(|r| r.note.clone()).unwrap_or_default(),
+                decision: f.decision.map(str::to_string),
+                open: f.open,
+            })
+            .collect(),
+        focus: r.focus.clone(),
+        earlier: Vec::new(),
+    }
+}
+
+/// Round `round` of a task's review on this computer, as phones show it, with its full text.
+pub fn review_round(engine: &Engine, task: TaskId, round: u32) -> Option<(ReviewOverview, String)> {
+    let model = engine.state().task(task)?;
+    let review = model.review.iter().chain(&model.earlier_reviews).find(|r| r.round.max(1) == round.max(1))?;
+    let view = crate::view::review_view(engine, review);
+    Some((review_overview(&view), review.output.clone()))
+}
+
+/// A task to remind phones of, as a notification: the prompt it waits on, a new plan, review findings for you to decide,
+/// the review's verdict, or the last thing it said.
 pub fn notices(engine: &mut Engine, snapshot: &Snapshot, due: &[crate::reminders::Notice]) -> Vec<Notice> {
     let mut out = Vec::new();
     for project in &snapshot.projects {
         for task in &project.tasks {
             let id = TaskId(task.id);
-            let Some(state) = due.iter().find(|n| n.task == task.id).map(|n| n.state) else { continue };
-            let digest = engine.digest(id);
+            let Some(notice) = due.iter().find(|n| n.task == task.id) else { continue };
+            let state = notice.state;
             let review = task.review.as_ref();
-            // Duolo Bot reminds you of a plan to approve or its question (see `reminders::bot_waiting`).
-            let bot = (snapshot.bot == Some(task.id) && state == TaskState::NeedsYou)
-                .then(|| crate::reminders::bot_waiting(snapshot))
-                .flatten();
-            if let Some(text) = bot {
-                out.push(Notice {
-                    task: id,
-                    project: project.id.clone(),
-                    title: duolo_core::t("bot.name"),
-                    untitled: false,
-                    state,
-                    issues: 0,
-                    text,
-                });
-                continue;
-            }
-            let text = match state {
-                TaskState::NeedsYou => digest.prompt.as_ref().map(|(_, question, ..)| question.clone()),
-                TaskState::Issues | TaskState::ReviewFailed | TaskState::Passed | TaskState::Reviewed => {
-                    review.map(|r| r.summary.clone()).filter(|s| !s.is_empty())
-                }
-                _ => None,
-            }
-            .unwrap_or(digest.last);
-            out.push(Notice {
+            let base = Notice {
                 task: id,
                 project: project.id.clone(),
                 title: task.title.clone(),
                 untitled: task.untitled,
                 state,
                 issues: review.map_or(0, |r| r.issues),
+                ..Notice::default()
+            };
+            // Something new to confirm: a question, a plan, a review to decide on (see `reminders::word`).
+            if let Some(worded) = crate::reminders::word(snapshot, task, &notice.keys) {
+                out.push(Notice {
+                    untitled: base.untitled && worded.title.is_none(),
+                    title: worded.title.unwrap_or(base.title.clone()),
+                    text: worded.text,
+                    reason: worded.reason.code().into(),
+                    plan: worded.plan,
+                    plan_safe: worded.plan_safe,
+                    round: worded.round,
+                    keys: worded.keys,
+                    ..base
+                });
+                continue;
+            }
+            // Duolo Bot reminds you of a plan to approve or its question (see `reminders::bot_waiting`).
+            let bot = (snapshot.bot == Some(task.id) && state == TaskState::NeedsYou)
+                .then(|| crate::reminders::bot_waiting(snapshot))
+                .flatten();
+            if let Some(text) = bot {
+                out.push(Notice {
+                    title: duolo_core::t("bot.name"),
+                    untitled: false,
+                    issues: 0,
+                    text,
+                    reason: NoticeReason::Plan.code().into(),
+                    // Withdrawn once these are dealt with, whatever the bot itself is doing.
+                    keys: crate::reminders::waiting(snapshot, task),
+                    ..base
+                });
+                continue;
+            }
+            let digest = engine.digest(id);
+            let reviewed =
+                matches!(state, TaskState::Issues | TaskState::ReviewFailed | TaskState::Passed | TaskState::Reviewed);
+            let text = match state {
+                TaskState::NeedsYou => digest.prompt.as_ref().map(|(_, question, ..)| question.clone()),
+                _ if reviewed => review.map(|r| r.summary.clone()).filter(|s| !s.is_empty()),
+                _ => None,
+            }
+            .unwrap_or(digest.last);
+            out.push(Notice {
                 text,
+                reason: NoticeReason::of_state(state).code().into(),
+                round: if reviewed { review.map_or(0, |r| r.round) } else { 0 },
+                ..base
             });
         }
     }
@@ -589,17 +684,42 @@ pub fn remote_events(state: &HostState, task: TaskId, after: u64) -> Option<Vec<
 /// the task it creates in the desktop's numbering; `None` for this computer's. Phones and plugins send them.
 pub fn remote_execute(state: &HostState, id: &str, command: &Command) -> Option<CommandResult> {
     let hosts = state.hosts.get()?;
-    let (host, command) = command_on(command, |t| hosts.task_on(t))?;
-    Some(match ask::<CommandResult>(hosts, &host, "phone_execute", json!({ "id": id, "command": command })) {
-        Some(result) => {
+    let (host, remote) = command_on(command, |t| hosts.task_on(t))?;
+    let answer = hosts
+        .call_within(&host, "phone_execute", json!({ "id": id, "command": remote }), crate::remote::ASK_TIMEOUT)
+        .map(serde_json::from_value::<CommandResult>);
+    let failed = |code: &str| CommandResult { ok: false, task: None, error: Some(code.to_string()) };
+    Some(match answer {
+        Ok(Ok(result)) => {
             CommandResult { task: result.task.map(|t| TaskId(crate::hosts::remote_task(&host, t.0))), ..result }
         }
-        None => CommandResult {
-            ok: false,
-            task: None,
-            error: Some(duolo_core::UserError::HostNotConnected { host }.code().into()),
-        },
+        Ok(Err(err)) => {
+            eprintln!("phone: {host} phone_execute: {err}");
+            failed("internal")
+        }
+        Err(err) => {
+            eprintln!("phone: {host} phone_execute: {err}");
+            failed(&remote_error(&err, command, hosts.entry(&host).map_or(host.clone(), |e| e.name)))
+        }
     })
+}
+
+/// What a phone hears when a host didn't run its command: why it couldn't be reached, or — when the host answered with
+/// an error to a command it may not know yet — that it is too old for it (a host older than the command can't read it
+/// and says only that something went wrong); any other error as the host said it. A decision the host got and then
+/// didn't answer in time (a fork checking out a large repository) may have been done: unsure, not to just try again.
+fn remote_error(err: &crate::error::Error, command: &Command, name: String) -> String {
+    const UNREACHABLE: &[&str] = &["hostNotConnected", "hostDisconnected", "hostNotResponding"];
+    if command.is_live() && matches!(err.code(), "hostDisconnected" | "hostNotResponding") {
+        return duolo_core::UserError::CommandUnconfirmed.code().to_string();
+    }
+    if UNREACHABLE.contains(&err.code()) {
+        return err.code().to_string();
+    }
+    if command.feature().is_some() && err.code() == "internal" {
+        return duolo_core::UserError::HostTooOld { host: name }.code().to_string();
+    }
+    err.code().to_string()
 }
 
 /// Whether a task or project id is a remote host's (`crate::hosts`): a plugin can't touch its folder yet.
@@ -655,19 +775,50 @@ impl duolo_link::Host for AppHost {
             .unwrap_or_else(|| duolo_engine::ops::execute_from(&self.state.engine, Some(id), command))
     }
 
-    fn created_by(&self, id: &str) -> Option<TaskId> {
-        if let Some(task) = duolo_engine::ops::created_by(&self.state.engine, id) {
-            return Some(task);
+    fn created_by(&self, id: &str, command: &Command) -> Option<CommandResult> {
+        let hosts = self.state.hosts.get();
+        if let Some((host, _)) = command_on(command, |t| hosts?.task_on(t)) {
+            let found = hosts
+                .and_then(|h| ask::<Option<CommandResult>>(h, &host, "phone_creation_result", json!({ "id": id })));
+            return match found {
+                Some(result) => result.map(|r| CommandResult {
+                    task: r.task.map(|t| TaskId(crate::hosts::remote_task(&host, t.0))),
+                    ..r
+                }),
+                None => Some(CommandResult { ok: false, task: None, error: Some("commandUnconfirmed".into()) }),
+            };
         }
-        let hosts = self.state.hosts.get()?;
-        hosts.connected().into_iter().find_map(|entry| {
-            let task = ask::<Option<u64>>(hosts, &entry.id, "phone_created_by", json!({ "id": id })).flatten()?;
-            Some(TaskId(crate::hosts::remote_task(&entry.id, task)))
-        })
+        if matches!(command, Command::Handoff { task, .. } if is_remote(Some(task.0), None)) {
+            return Some(CommandResult { ok: false, task: None, error: Some("hostNotConnected".into()) });
+        }
+        duolo_engine::ops::created_by(&self.state.engine, id)
     }
 
     fn localhost_enabled(&self) -> bool {
         self.localhost.load(Ordering::Relaxed)
+    }
+
+    fn accounts(&self, force: bool, checked: bool) -> Option<duolo_core::wire::AccountsOverview> {
+        Some(crate::accounts::phone_accounts(&self.state, force, checked, &self.known))
+    }
+
+    fn review_round(&self, task: TaskId, round: u32) -> duolo_link::Round {
+        let state = &self.state;
+        let found = if let Some((hosts, (host, id))) =
+            state.hosts.get().and_then(|h| h.task_on(task.0).map(|on| (h, on)))
+        {
+            let args = json!({ "task": id, "round": round });
+            // Not asked (not connected, not answering) isn't gone: a phone would keep that for good.
+            let Some(found) = ask::<Option<(ReviewOverview, String)>>(hosts, &host, "phone_review_round", args) else {
+                return duolo_link::Round::Unreachable;
+            };
+            found
+        } else if is_remote(Some(task.0), None) {
+            return duolo_link::Round::Unreachable;
+        } else {
+            review_round(&state.engine(), task, round)
+        };
+        found.map_or(duolo_link::Round::Gone, |(review, output)| duolo_link::Round::Kept(Box::new(review), output))
     }
 }
 
@@ -680,6 +831,26 @@ pub fn localhost_enabled(settings: &duolo_core::Settings) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A fork the host got and didn't answer in time may have been made: unsure, so the phone doesn't just send it
+    /// again. One that never reached the host, and a message (an intent, sent again with its id), say why.
+    #[test]
+    fn a_decision_the_host_did_not_answer_is_unsure() {
+        let fork = Command::Handoff {
+            task: TaskId(3),
+            to: "claude".into(),
+            mode: duolo_core::HandoffMode::Fork,
+            request: String::new(),
+            seen: None,
+        };
+        use duolo_core::UserError;
+        let error = |err: UserError, command: &Command| remote_error(&err.into(), command, "Ubuntu".into());
+        let late = UserError::HostNotResponding { host: "Ubuntu".into() };
+        assert_eq!(error(late.clone(), &fork), "commandUnconfirmed");
+        assert_eq!(error(UserError::HostNotConnected { host: "Ubuntu".into() }, &fork), "hostNotConnected");
+        let message = Command::SendMessage { task: TaskId(3), text: "hi".into() };
+        assert_eq!(error(late, &message), "hostNotResponding");
+    }
 
     /// What a plugin may not do yet is told apart by the task's or project's id alone.
     #[test]
@@ -730,10 +901,17 @@ mod tests {
 
     #[test]
     fn a_hosts_agents_join_the_list_once() {
-        let option = |kind: &str| AgentOption { kind: kind.into(), name: kind.to_uppercase(), color: None };
+        let option = |kind: &str| AgentOption {
+            kind: kind.into(),
+            name: kind.to_uppercase(),
+            color: None,
+            reviews: None,
+            elsewhere: false,
+        };
         let mut list = vec![option("a")];
         add_agents(&mut list, vec![option("a"), option("b")]);
         assert_eq!(list.iter().map(|a| a.kind.as_str()).collect::<Vec<_>>(), ["a", "b"]);
+        assert_eq!(list.iter().map(|a| a.elsewhere).collect::<Vec<_>>(), [false, true], "b is only on the host");
     }
 
     #[test]

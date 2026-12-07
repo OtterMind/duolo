@@ -29,10 +29,14 @@ pub(crate) struct Accounts {
     fresh_session: bool,
     /// 每个正在运行的 Agent 用的是哪个账号（启动时定下）。
     used: HashMap<AgentKey, Account>,
+    /// One restart may use a fallback while the persisted global choice stays in effect.
+    restart_account: Option<(duolo_core::TaskId, Account)>,
     /// 额度用完的账号，什么时候发现的。
     exhausted: HashMap<(AgentKind, String), Instant>,
     /// Distinct agent-reported limits awaiting delivery to local quota observers.
     reported_limits: Vec<(String, String)>,
+    /// Goes up whenever the chosen accounts or the switches change, here or from a phone ([`Engine::accounts_rev`]).
+    rev: u64,
 }
 
 impl Accounts {
@@ -72,19 +76,96 @@ impl Engine {
         if !self.accounts_of(kind)?.iter().any(|a| a.id() == id) {
             return Err(UserError::AccountNotFound.into());
         }
-        self.accounts.chosen.insert(kind.0.clone(), id.to_string());
+        let mut chosen = self.accounts.chosen.clone();
+        chosen.insert(kind.0.clone(), id.to_string());
+        self.save_account_settings(chosen, self.accounts.auto_switch, self.accounts.fresh_session)?;
         self.accounts.exhausted.remove(&(kind.clone(), id.to_string()));
-        self.save_account_settings();
         Ok(())
+    }
+
+    /// [`Engine::choose_account`] by the id phones know it by ([`account_token`]).
+    pub fn choose_account_by_token(&mut self, kind: &AgentKind, token: &str) -> Result<()> {
+        let id = self
+            .accounts_of(kind)?
+            .iter()
+            .map(Account::id)
+            .find(|id| account_token(id) == token)
+            .ok_or(UserError::AccountNotFound)?;
+        self.choose_account(kind, &id)
+    }
+
+    /// The phone names the change so its undo can compare against it under the settings file lock.
+    pub fn change_account(
+        &mut self,
+        kind: &AgentKind,
+        token: &str,
+        previous: &str,
+        version: &str,
+        expected: Option<&str>,
+    ) -> Result<()> {
+        let accounts: Vec<String> = self.accounts_of(kind)?.iter().map(Account::id).collect();
+        let id = accounts.iter().find(|id| account_token(id) == token).cloned().ok_or(UserError::AccountNotFound)?;
+        let path = self.paths.settings_file();
+        let _lock = duolo_core::store::Store::new(&path).lock()?;
+        let mut settings = Settings::load(&path)?;
+        // The one in use, as phones see it: a chosen folder that is gone means the default one (`chosen_account`).
+        let stored = settings.accounts.get(&kind.0).map_or("", String::as_str);
+        let current =
+            if accounts.iter().any(|a| a == stored) { stored.to_string() } else { Account::default_account().id() };
+        if account_token(&current) != previous
+            || expected.is_some_and(|v| v != settings.account_version)
+            || version.is_empty()
+        {
+            return Err(UserError::TaskChanged.into());
+        }
+        settings.accounts.insert(kind.0.clone(), id.clone());
+        settings.account_version = version.into();
+        settings.save(&path)?;
+        self.accounts.chosen = settings.accounts;
+        self.accounts.exhausted.remove(&(kind.clone(), id));
+        self.accounts.rev += 1;
+        Ok(())
+    }
+
+    /// For each account of `kind` in use or run out: how many running agents use it, and when it ran out (Unix
+    /// milliseconds), by [`Account::id`].
+    pub fn account_states(&mut self, kind: &AgentKind) -> HashMap<String, (u32, Option<u64>)> {
+        let mut states: HashMap<String, (u32, Option<u64>)> = HashMap::new();
+        let used: Vec<(AgentKey, String)> = self.accounts.used.iter().map(|(key, a)| (*key, a.id())).collect();
+        for (key, id) in used {
+            if self.plugin_of(key).is_ok_and(|p| p.kind() == *kind) && self.is_running(key) {
+                states.entry(id).or_default().0 += 1;
+            }
+        }
+        let now = crate::events::now_millis();
+        for ((of, id), at) in &self.accounts.exhausted {
+            if of == kind {
+                let ago = u64::try_from(at.elapsed().as_millis()).unwrap_or(u64::MAX);
+                states.entry(id.clone()).or_default().1 = Some(now.saturating_sub(ago));
+            }
+        }
+        states
+    }
+
+    /// The account a running agent started with ([`Account::id`]); None when it isn't running.
+    pub fn started_account(&mut self, key: AgentKey) -> Option<String> {
+        if !self.is_running(key) {
+            return None;
+        }
+        self.accounts.used.get(&key).map(Account::id)
+    }
+
+    /// See [`Accounts::rev`].
+    pub fn accounts_rev(&self) -> u64 {
+        self.accounts.rev
     }
 
     pub fn auto_switch_account(&self) -> Option<bool> {
         Some(self.accounts.auto_switch)
     }
 
-    pub fn set_auto_switch_account(&mut self, on: bool) {
-        self.accounts.auto_switch = on;
-        self.save_account_settings();
+    pub fn set_auto_switch_account(&mut self, on: bool) -> Result<()> {
+        self.save_account_settings(self.accounts.chosen.clone(), on, self.accounts.fresh_session)
     }
 
     pub fn fresh_session_on_switch(&self) -> bool {
@@ -92,19 +173,30 @@ impl Engine {
     }
 
     /// 换账号时上下文太大就开新会话；关掉时总是接回原来的会话。
-    pub fn set_fresh_session_on_switch(&mut self, on: bool) {
-        self.accounts.fresh_session = on;
-        self.save_account_settings();
+    pub fn set_fresh_session_on_switch(&mut self, on: bool) -> Result<()> {
+        self.save_account_settings(self.accounts.chosen.clone(), self.accounts.auto_switch, on)
     }
 
-    fn save_account_settings(&self) {
-        let file = self.paths.settings_file();
-        if let Ok(mut settings) = Settings::load(&file) {
-            settings.accounts.clone_from(&self.accounts.chosen);
-            settings.auto_switch_account = Some(self.accounts.auto_switch);
-            settings.fresh_session_on_switch = Some(self.accounts.fresh_session);
-            let _ = settings.save(&file);
-        }
+    /// Saves the chosen accounts and switches, and only once they are saved uses them here and moves
+    /// [`Accounts::rev`] on (docs/design/mobile-architecture-rules.md, rule 5): a phone told it worked keeps it
+    /// after a restart.
+    fn save_account_settings(
+        &mut self,
+        chosen: BTreeMap<String, String>,
+        auto_switch: bool,
+        fresh: bool,
+    ) -> Result<()> {
+        Settings::update(&self.paths.settings_file(), |settings| {
+            settings.account_version = uuid::Uuid::new_v4().to_string();
+            settings.accounts.clone_from(&chosen);
+            settings.auto_switch_account = Some(auto_switch);
+            settings.fresh_session_on_switch = Some(fresh);
+        })?;
+        self.accounts.chosen = chosen;
+        self.accounts.auto_switch = auto_switch;
+        self.accounts.fresh_session = fresh;
+        self.accounts.rev += 1;
+        Ok(())
     }
 
     /// 新账号的文件夹（建好、对话记录链接好），在里面登录。登录没成功时用 [`Engine::remove_account`] 删掉。
@@ -114,7 +206,12 @@ impl Engine {
             return Err(UserError::AccountNotFound.into());
         }
         // 按添加的先后排序。
-        let millis = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis();
+        let mut millis =
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis();
+        // Two added within the same millisecond are still two.
+        while self.own_accounts(kind).join(format!("{millis:015}")).exists() {
+            millis += 1;
+        }
         let dir = self.own_accounts(kind).join(format!("{millis:015}"));
         plugin.prepare_account(&dir)?;
         Ok(dir)
@@ -130,8 +227,9 @@ impl Engine {
         // 链接只删链接本身，不会删到默认文件夹里的对话记录。
         std::fs::remove_dir_all(&dir)?;
         if self.accounts.chosen.get(&kind.0).map(String::as_str) == Some(id) {
-            self.accounts.chosen.remove(&kind.0);
-            self.save_account_settings();
+            let mut chosen = self.accounts.chosen.clone();
+            chosen.remove(&kind.0);
+            self.save_account_settings(chosen, self.accounts.auto_switch, self.accounts.fresh_session)?;
         }
         Ok(())
     }
@@ -139,7 +237,12 @@ impl Engine {
     /// 启动前定下这个 Agent 用哪个账号。
     pub(crate) fn use_account(&mut self, key: AgentKey) {
         let Ok(kind) = self.plugin_of(key).map(|p| p.kind()) else { return };
-        let account = self.chosen_account(&kind);
+        let account = self
+            .accounts
+            .restart_account
+            .take_if(|(task, _)| *task == key.task)
+            .map(|(_, a)| a)
+            .unwrap_or_else(|| self.chosen_account(&kind));
         self.accounts.used.insert(key, account);
     }
 
@@ -184,22 +287,53 @@ impl Engine {
         }
         let kind = plugin.kind();
         let used = self.accounts.used.get(&key).map(Account::id).unwrap_or_default();
-        let limit = (kind.0.clone(), used.clone());
+        let Some((next, saved)) = self.ran_out(&kind, &used) else { return };
+        if !saved {
+            // Keep the previous selection until a switch can be saved.
+            self.accounts.restart_account = Some((key.task, next));
+        }
+        self.restart_after_limit(key);
+        self.accounts.restart_account = None;
+    }
+
+    /// Account `used` of `kind` ran out (a session's or a review's): noted for the quota observers, and, while
+    /// switching automatically, the account to go on with — the chosen one when something else already moved on
+    /// from `used`, otherwise the next one that hasn't run out lately, chosen from now on (`saved`: false when that
+    /// couldn't be saved). None when switching is off or every account ran out lately.
+    pub(crate) fn ran_out(&mut self, kind: &AgentKind, used: &str) -> Option<(Account, bool)> {
+        let limit = (kind.0.clone(), used.to_string());
         if self.accounts.reported_limits.len() < 256 && !self.accounts.reported_limits.contains(&limit) {
             self.accounts.reported_limits.push(limit);
         }
         if !self.accounts.auto_switch {
-            return;
+            return None;
         }
-        self.accounts.exhausted.insert((kind.clone(), used.clone()), Instant::now());
-        let Ok(accounts) = self.accounts_of(&kind) else { return };
+        self.accounts.exhausted.insert((kind.clone(), used.to_string()), Instant::now());
+        let chosen = self.chosen_account(kind);
+        if chosen.id() != used {
+            return Some((chosen, true));
+        }
+        let accounts = self.accounts_of(kind).ok()?;
         let exhausted_for = |a: &Account| self.accounts.exhausted.get(&(kind.clone(), a.id())).map(Instant::elapsed);
-        let Some(next) = next_account(&accounts, &used, &exhausted_for) else { return };
-        // 别的任务已经换过了（选的已经不是用完的那个）就跟着它，不再往后换。
-        if self.chosen_account(&kind).id() == used {
-            self.accounts.chosen.insert(kind.0.clone(), next.id());
-            self.save_account_settings();
-        }
+        let next = next_account(&accounts, used, &exhausted_for)?;
+        let mut chosen = self.accounts.chosen.clone();
+        chosen.insert(kind.0.clone(), next.id());
+        let saved = match self.save_account_settings(chosen, true, self.accounts.fresh_session) {
+            Ok(()) => true,
+            Err(err) => {
+                eprintln!("cannot save the switched account: {err:#}");
+                false
+            }
+        };
+        Some((next, saved))
+    }
+
+    /// The variables that run `kind` as `account`.
+    pub(crate) fn vars_for(&self, kind: &AgentKind, account: &Account) -> Vec<(String, String)> {
+        self.agents.get(kind).map(|plugin| plugin.account_vars(account)).unwrap_or_default()
+    }
+
+    fn restart_after_limit(&mut self, key: AgentKey) {
         let large = if self.accounts.fresh_session { self.large_context(key) } else { None };
         self.stop_agent(key);
         if let Some(context) = large {
@@ -246,6 +380,16 @@ fn next_account(
         .map(|i| &accounts[(start + i) % accounts.len()])
         .find(|a| exhausted_for(a).is_none_or(|elapsed| elapsed >= Duration::from_secs(3600)))
         .cloned()
+}
+
+/// What phones call an account: a hash of its folder, so the folder (and the user name in its path) stays on this
+/// computer. Empty for the default account.
+pub fn account_token(id: &str) -> String {
+    use sha2::{Digest, Sha256};
+    if id.is_empty() {
+        return String::new();
+    }
+    Sha256::digest(id.as_bytes()).iter().take(8).map(|b| format!("{b:02x}")).collect()
 }
 
 /// 一个账号登录了没有、登录的是谁。
@@ -347,5 +491,40 @@ mod tests {
         assert_eq!(next_account(&accounts, "c", &|_| Some(Duration::from_secs(3600))), Some(accounts[0].clone()));
         assert_eq!(next_account(&accounts, "c", &|_| Some(Duration::ZERO)), None);
         assert_eq!(next_account(&accounts[..1], "a", &|_| None), None);
+    }
+
+    /// A switch that can't be saved isn't used either, and says so: a phone isn't told it worked only for it to be
+    /// gone after a restart.
+    #[test]
+    fn a_setting_counts_only_once_saved() {
+        let (dir, mut engine, _) = crate::engine::tests::engine_with_repo();
+        let rev = engine.accounts_rev();
+        engine.set_auto_switch_account(false).unwrap();
+        assert_eq!((engine.auto_switch_account(), engine.accounts_rev()), (Some(false), rev + 1));
+        assert_eq!(Settings::load(&dir.path().join("home/settings.json")).unwrap().auto_switch_account, Some(false));
+
+        let file = dir.path().join("home/settings.json");
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        assert!(engine.set_auto_switch_account(true).is_err());
+        assert!(engine.set_fresh_session_on_switch(false).is_err());
+        assert_eq!((engine.auto_switch_account(), engine.accounts_rev()), (Some(false), rev + 1));
+        assert!(engine.fresh_session_on_switch());
+    }
+
+    /// The chosen account's folder went away: phones see the default one in use, and switching from it works.
+    #[test]
+    fn a_gone_chosen_account_is_switched_from_as_the_default() {
+        let (_dir, mut engine, _) = crate::engine::tests::engine_with_repo();
+        let claude = AgentKind("claude".into());
+        let added = engine.new_account_dir(&claude).unwrap();
+        let other = engine.new_account_dir(&claude).unwrap();
+        engine.choose_account(&claude, &added.display().to_string()).unwrap();
+        std::fs::remove_dir_all(&added).unwrap();
+        let shown = engine.chosen_account(&claude).id();
+        assert_eq!(shown, Account::default_account().id());
+        let to = account_token(&other.display().to_string());
+        engine.change_account(&claude, &to, &account_token(&shown), "v1", None).unwrap();
+        assert_eq!(engine.chosen_account(&claude).id(), other.display().to_string());
     }
 }

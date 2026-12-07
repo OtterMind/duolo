@@ -23,8 +23,22 @@ final class NotificationService: UNNotificationServiceExtension {
         content.title = shown.title
         content.body = shown.body
         // 同一个任务的通知归在一起；点了打开这个任务。
-        content.threadIdentifier = "\(envelope.from)-\(notice.task)"
-        content.userInfo = ["computer": envelope.from, "task": NSNumber(value: notice.task)]
+        content.threadIdentifier = notice.isSummary ? "\(envelope.from)-summary" : "\(envelope.from)-\(notice.task)"
+        content.summaryArgument = shown.title
+        // What needs the user now gets through a Focus (when the user lets it); the rest arrives quietly as usual.
+        content.interruptionLevel = notice.isUrgent ? .timeSensitive : .active
+        if let badge = notice.badge {
+            let badges = PushBadges(group: group)
+            badges.save(envelope.from, count: badge, at: notice.at)
+            content.badge = NSNumber(value: badges.total())
+        }
+        // What the app needs on a tap, and to clear it once it no longer says what's true.
+        var info: [String: Any] = [
+            "at": NSNumber(value: notice.at), "computer": envelope.from, "task": NSNumber(value: notice.task), "state": notice.state, "reason": notice.reason,
+        ]
+        if let plan = notice.plan { info["plan"] = NSNumber(value: plan) }
+        if !notice.keys.isEmpty { info["keys"] = notice.keys }
+        content.userInfo = info
         contentHandler(content)
     }
 

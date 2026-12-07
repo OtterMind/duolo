@@ -1,7 +1,9 @@
 package io.duolo.app
 
+import io.duolo.app.core.Localizer
 import io.duolo.app.core.Notice
 import io.duolo.app.core.PushEnvelope
+import io.duolo.app.core.TaskOverview
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -9,6 +11,7 @@ import android.content.Context
 import android.content.Intent
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.os.bundleOf
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
 import com.google.firebase.messaging.FirebaseMessaging
@@ -26,7 +29,17 @@ import kotlinx.coroutines.runBlocking
 object Push {
     const val EXTRA_COMPUTER = "io.duolo.app.computer"
     const val EXTRA_TASK = "io.duolo.app.task"
-    private const val CHANNEL = "tasks"
+    const val EXTRA_PLAN = "io.duolo.app.plan"
+    /** The state a notification was about: once the task has moved on, it is cleared (see [clear]). */
+    private const val EXTRA_STATE = "io.duolo.app.state"
+    private const val EXTRA_AT = "io.duolo.app.noticeAt"
+    private const val EXTRA_KEYS = "io.duolo.app.keys"
+
+    /** What needs the user now (heads-up and sound), and what is done (quieter); the user tunes each in the system settings. */
+    private const val CHANNEL_NEEDS_YOU = "needs_you"
+    private const val CHANNEL_DONE = "done"
+    /** The one channel of earlier versions. */
+    private const val LEGACY_CHANNEL = "tasks"
 
     /** 这个构建配置了 Firebase 没有。 */
     val configured get() = BuildConfig.FIREBASE_APP_ID.isNotEmpty() && BuildConfig.FIREBASE_PROJECT_ID.isNotEmpty()
@@ -52,17 +65,42 @@ object Push {
         runCatching { FirebaseMessaging.getInstance().token.addOnSuccessListener { it?.let(onToken) } }
     }
 
-    /** 显示一条通知。同一个任务的新通知顶替旧的；点了打开这个任务。 */
-    fun show(context: Context, computer: String, notice: Notice, title: String, body: String, channelName: String) {
+    /**
+     * The channels, named in the user's language (created again when it changes). Made in place of the earlier single
+     * one, they keep what the user had set on it: blocked or quieter, its sound and vibration.
+     */
+    private fun channels(manager: NotificationManager, t: Localizer) {
+        val legacy = manager.getNotificationChannel(LEGACY_CHANNEL)
+        fun channel(id: String, name: String, importance: Int) {
+            val channel = NotificationChannel(id, name, minOf(importance, legacy?.importance ?: importance))
+            if (legacy != null) {
+                channel.setSound(legacy.sound, legacy.audioAttributes)
+                channel.enableVibration(legacy.shouldVibrate())
+                channel.vibrationPattern = legacy.vibrationPattern
+            }
+            manager.createNotificationChannel(channel)
+        }
+        channel(CHANNEL_NEEDS_YOU, t("mobile.push.channelNeedsYou"), NotificationManager.IMPORTANCE_HIGH)
+        channel(CHANNEL_DONE, t("mobile.push.channelDone"), NotificationManager.IMPORTANCE_DEFAULT)
+        manager.deleteNotificationChannel(LEGACY_CHANNEL)
+    }
+
+    /**
+     * 显示一条通知。同一个任务的新通知顶替旧的；点了打开这个任务（a plan's reminder opens that plan）. Each computer's
+     * notifications are grouped under one summary.
+     */
+    fun show(context: Context, computer: String, notice: Notice, title: String, body: String, t: Localizer) {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
-        manager.createNotificationChannel(NotificationChannel(CHANNEL, channelName, NotificationManager.IMPORTANCE_HIGH))
+        channels(manager, t)
         val id = "$computer/${notice.task}".hashCode()
         val intent = Intent(context, MainActivity::class.java)
             .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             .putExtra(EXTRA_COMPUTER, computer)
             .putExtra(EXTRA_TASK, notice.task)
+        notice.plan?.let { intent.putExtra(EXTRA_PLAN, it) }
         val open = PendingIntent.getActivity(context, id, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val notification = NotificationCompat.Builder(context, CHANNEL)
+        val channel = if (notice.isUrgent) CHANNEL_NEEDS_YOU else CHANNEL_DONE
+        val notification = NotificationCompat.Builder(context, channel)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(title)
             .setContentText(body)
@@ -70,14 +108,54 @@ object Push {
             .setContentIntent(open)
             .setAutoCancel(true)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setGroup(computer)
+            .addExtras(
+                bundleOf(
+                    EXTRA_COMPUTER to computer, EXTRA_TASK to notice.task, EXTRA_STATE to notice.state,
+                    EXTRA_AT to notice.at, EXTRA_KEYS to notice.keys.toTypedArray(),
+                ),
+            )
+            .build()
+        val summary = NotificationCompat.Builder(context, channel)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle("Duolo")
+            .setGroup(computer)
+            .setGroupSummary(true)
+            .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
+            .setAutoCancel(true)
             .build()
         // 用户没允许通知时不发。
         val notifications = NotificationManagerCompat.from(context)
         if (!notifications.areNotificationsEnabled()) return
         try {
             notifications.notify(id, notification)
+            notifications.notify("$computer/group".hashCode(), summary)
         } catch (_: SecurityException) {
         }
+    }
+
+    /**
+     * Clears [computer]'s notifications that no longer say what's true: about [opened] (the user is looking at it), and,
+     * judged by an overview the computer just sent ([tasks], null until one came), those [Notice.isStale] says.
+     */
+    fun clear(context: Context, computer: String, tasks: Map<Long, TaskOverview>?, opened: Long?, noticeAt: Long = 0) {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        val shown = runCatching { manager.activeNotifications }.getOrNull() ?: return
+        val mine = shown.filter { it.notification.extras.getString(EXTRA_COMPUTER) == computer }
+        for (sbn in mine) {
+            val extras = sbn.notification.extras
+            val task = extras.getLong(EXTRA_TASK, 0)
+            if (task == 0L || sbn.notification.flags and android.app.Notification.FLAG_GROUP_SUMMARY != 0) continue
+            val keys = extras.getStringArray(EXTRA_KEYS)?.toList().orEmpty()
+            val now = tasks?.get(task)?.let { it.state to it.waiting }
+            val at = extras.getLong(EXTRA_AT, 0)
+            val stale = tasks != null && at > 0 && noticeAt >= at && Notice.isStale(extras.getString(EXTRA_STATE), keys, now)
+            if (task == opened || stale) manager.cancel(sbn.id)
+        }
+        // The group's summary alone, once every notification in it has gone.
+        val left = runCatching { manager.activeNotifications }.getOrNull().orEmpty()
+            .count { it.notification.extras.getString(EXTRA_COMPUTER) == computer }
+        if (left == 0) manager.cancel("$computer/group".hashCode())
     }
 }
 

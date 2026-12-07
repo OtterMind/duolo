@@ -53,6 +53,12 @@ struct HomeView: View {
             }
             .environment(model)
         }
+        // A fork from the open task: open the new one on top, so back returns to the first.
+        .task(id: model.forkedTask) {
+            guard let id = model.forkedTask else { return }
+            model.forkedTask = nil
+            path.append(.task(id))
+        }
         // 点了通知：打开那个任务，只看别的项目时回到全部。Duolo Bot's is the home screen.
         .task(id: model.notificationTask) {
             guard let id = model.notificationTask else { return }
@@ -66,7 +72,7 @@ struct HomeView: View {
             switch DebugLaunch.value("duoloScreen") {
             case "new": newTask = NewTask(text: DebugLaunch.value("duoloDraft") ?? "")
             case "tasks": path = [.tasks]
-            case "menu", "settings", "pair": showMenu = true
+            case "menu", "settings", "pair", "accounts": showMenu = true
             case "automations": showAutomations = true
             case "voice":
                 model.voice.begin(model) { _, _ in }

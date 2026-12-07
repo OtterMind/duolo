@@ -70,6 +70,41 @@ pub(crate) trait Format: std::fmt::Debug + Send + Sync {
     fn has_entries(&self) -> bool {
         true
     }
+
+    /// A one-shot run that reports as it goes, in these same lines on its standard output (`[review] stream`): its
+    /// answer when this is the last line, `Err` with what it said when it ended in an error.
+    fn answer(&self, _line: &Value) -> Option<Result<String, String>> {
+        None
+    }
+
+    /// The error the agent reported on this line: one of its `account.limit_errors` when it ran out.
+    fn error(&self, _line: &Value) -> Option<String> {
+        None
+    }
+}
+
+/// Reads a one-shot run's standard output as it goes, in a format a plugin names (`[review] stream`).
+#[derive(Debug, Clone, Copy)]
+pub struct Stream(&'static dyn Format);
+
+/// What one line of a [`Stream`] says.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct StreamLine {
+    pub entries: Vec<Entry>,
+    pub answer: Option<Result<String, String>>,
+    pub error: Option<String>,
+}
+
+impl Stream {
+    /// The format a plugin names, see `[transcript] format`.
+    pub fn named(name: &str) -> Option<Self> {
+        format(name).map(Self)
+    }
+
+    pub fn read(&self, line: &str) -> StreamLine {
+        let Ok(value) = serde_json::from_str::<Value>(line) else { return StreamLine::default() };
+        StreamLine { entries: self.0.parse(&value), answer: self.0.answer(&value), error: self.0.error(&value) }
+    }
 }
 
 /// 按名字找格式。

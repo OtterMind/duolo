@@ -49,7 +49,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         let info = response.notification.request.content.userInfo
         guard let computer = info["computer"] as? String, let task = (info["task"] as? NSNumber)?.int64Value else { return }
-        await MainActor.run { model.openNotification(computer: computer, task: task) }
+        let plan = (info["plan"] as? NSNumber)?.int64Value
+        await MainActor.run { model.openNotification(computer: computer, task: task, plan: plan) }
     }
 
     /// 开着应用时连接上已经看到了，不再弹通知。
@@ -116,7 +117,7 @@ struct ProblemBanner: View {
 }
 
 #if DEBUG
-/// 自动化检查用：`-duoloPair <链接>` 直接配对，`-duoloOpen <任务编号>` 打开任务，`-duoloScreen new|menu|settings|pair|voice`。
+/// For automated checks: `-duoloPair <link>` pairs, `-duoloOpen <task number>` opens a task, `-duoloScreen new|menu|settings|pair|voice|accounts|handoff`。
 enum DebugLaunch {
     static func value(_ name: String) -> String? { UserDefaults.standard.string(forKey: name) }
 

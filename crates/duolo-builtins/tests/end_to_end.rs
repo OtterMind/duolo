@@ -54,8 +54,10 @@ fn host() -> (tempfile::TempDir, Arc<FakeDesk>, Host) {
 }
 
 fn states(at: u64, tasks: &[(u64, TaskState)]) -> TaskStates {
-    let tasks =
-        tasks.iter().map(|&(task, state)| TaskStateEntry { task: TaskId(task), state, automation: false }).collect();
+    let tasks = tasks
+        .iter()
+        .map(|&(task, state)| TaskStateEntry { task: TaskId(task), state, automation: false, waiting: Vec::new() })
+        .collect();
     TaskStates { kind: TaskStatesKind::TaskStates, at, tasks }
 }
 

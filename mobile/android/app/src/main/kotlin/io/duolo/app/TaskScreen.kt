@@ -2,6 +2,7 @@ package io.duolo.app
 
 import io.duolo.app.core.BotAsk
 import io.duolo.app.core.Command
+import io.duolo.app.core.Feature
 import io.duolo.app.core.Localizer
 import io.duolo.app.core.MarkdownBlock
 import io.duolo.app.core.MarkdownBlocks
@@ -105,7 +106,9 @@ import kotlin.math.roundToInt
 class BotHome(val menu: () -> Unit, val open: (Long) -> Unit, val tasks: () -> Unit)
 
 @Composable
-fun TaskScreen(id: Long, back: () -> Unit, openLocalhost: (LocalhostTarget) -> Unit = {}, home: BotHome? = null) {
+fun TaskScreen(
+    id: Long, back: () -> Unit, openLocalhost: (LocalhostTarget) -> Unit = {}, home: BotHome? = null, openAccounts: () -> Unit = {},
+) {
     val model = LocalModel.current
     val t = model.t
     val row = model.row(id)
@@ -113,6 +116,10 @@ fun TaskScreen(id: Long, back: () -> Unit, openLocalhost: (LocalhostTarget) -> U
     var draft by rememberSaveable { mutableStateOf("") }
     var steps by rememberSaveable { mutableStateOf(false) }
     var confirmClose by rememberSaveable { mutableStateOf(false) }
+    var reviewing by rememberSaveable { mutableStateOf(false) }
+    var handingOff by rememberSaveable { mutableStateOf(false) }
+    // The task as it was when stopping its review was asked about: a stop confirmed later still names that run.
+    var stopReview by remember { mutableStateOf<TaskOverview?>(null) }
     var pickLocalhost by rememberSaveable { mutableStateOf(false) }
     // Duolo Bot: what waits for you (and which item to open first), and the + by its input.
     val bot = id == model.overview?.bot
@@ -168,7 +175,8 @@ fun TaskScreen(id: Long, back: () -> Unit, openLocalhost: (LocalhostTarget) -> U
                 model.submit(Command.NewBotConversation)
             }), crew = { crewOpen = true })
         } else {
-            TaskHeader(row, back, showSteps = { steps = true }, close = { confirmClose = true }, pickLocalhost = { pickLocalhost = true })
+            TaskHeader(row, back, showSteps = { steps = true }, close = { confirmClose = true }, pickLocalhost = { pickLocalhost = true },
+                review = { reviewing = true }, handoff = { handingOff = true }, openAccounts = openAccounts)
         }
         if (row == null) {
             Box(Modifier.fillMaxSize(), Alignment.Center) { Label(t("error.taskNotFound"), color = palette.muted) }
@@ -205,7 +213,7 @@ fun TaskScreen(id: Long, back: () -> Unit, openLocalhost: (LocalhostTarget) -> U
                             Label(t("mobile.prompt.unreadable"), size = 14.sp, color = palette.wait)
                         }
                     }
-                    Activity(row, timeline) { steps = true }
+                    Activity(row, timeline, stopReview = { stopReview = row.task }) { steps = true }
                     // The one entry to what waits for you.
                     if (bot && model.botPending.isNotEmpty()) {
                         Box(Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 6.dp)) {
@@ -275,6 +283,30 @@ fun TaskScreen(id: Long, back: () -> Unit, openLocalhost: (LocalhostTarget) -> U
             openLocalhost(it)
         }) { pickLocalhost = false }
     }
+    if (reviewing && row != null) ReviewSheet(row.task) { reviewing = false }
+    if (handingOff && row != null) HandoffSheet(row.task) { handingOff = false }
+    // The usage ring of the account its writer uses.
+    LaunchedEffect(row?.task?.account, model.computerOnline) {
+        if (row?.task?.account != null && !bot && model.computerOnline) model.loadAccountsIfStale()
+    }
+    stopReview?.let { seen ->
+        // Stopping a review loses what it found so far: asked first.
+        val since = seen.reviewingSince ?: System.currentTimeMillis()
+        AlertDialog(
+            onDismissRequest = { stopReview = null },
+            title = { Label(t("mobile.review.stopTitle"), size = 18.sp, weight = FontWeight.SemiBold) },
+            text = {
+                Label(t("mobile.review.stopBody", "agent" to seen.reviewer.name, "time" to Times.lasting(t, since)), size = 14.sp, color = palette.muted)
+            },
+            confirmButton = {
+                TextButton({
+                    stopReview = null
+                    model.cancelReview(seen)
+                }) { Label(t("review.stop"), color = palette.bad, weight = FontWeight.Medium) }
+            },
+            dismissButton = { TextButton({ stopReview = null }) { Label(t("common.cancel"), weight = FontWeight.Medium) } },
+        )
+    }
     if (confirmClose && row != null) {
         AlertDialog(
             onDismissRequest = { confirmClose = false },
@@ -293,7 +325,8 @@ fun TaskScreen(id: Long, back: () -> Unit, openLocalhost: (LocalhostTarget) -> U
 
 @Composable
 private fun TaskHeader(
-    row: TaskRow?, back: () -> Unit, showSteps: () -> Unit, close: () -> Unit, pickLocalhost: () -> Unit,
+    row: TaskRow?, back: () -> Unit, showSteps: () -> Unit, close: () -> Unit, pickLocalhost: () -> Unit, review: () -> Unit,
+    handoff: () -> Unit, openAccounts: () -> Unit,
 ) {
     val model = LocalModel.current
     val t = model.t
@@ -305,6 +338,7 @@ private fun TaskHeader(
             row?.let { model.title(it.task) }.orEmpty(), Modifier.weight(1f).semantics { heading() }, weight = FontWeight.SemiBold, maxLines = 1,
             align = TextAlign.Center,
         )
+        row?.let { UsageRing(it.task, openAccounts) }
         Box {
             IconButton(R.drawable.ic_kebab_horizontal, t("common.more"), enabled = row != null) { menu = true }
             DropdownMenu(menu, { menu = false }) {
@@ -316,7 +350,18 @@ private fun TaskHeader(
                 item(t("mobile.steps.title"), action = showSteps)
                 item(t("mobile.localhost.open"), action = pickLocalhost)
                 if (row != null && row.state != TaskRow.State.Reviewing && model.overview?.reviewsDisabled != true) {
-                    item(t(if (row.task.review == null) "review.start" else "review.rerun")) { model.submit(Command.StartReview(row.id)) }
+                    item(t(reviewTitle(row.task)), action = review)
+                }
+                if (row != null) {
+                    val available = model.availability(Feature.HANDOFF, row.task)
+                    DropdownMenuItem(
+                        { Label(t("handoff.button"), color = if (available.isAvailable) palette.text else palette.dim) },
+                        {
+                            menu = false
+                            handoff()
+                        },
+                        enabled = available.isAvailable,
+                    )
                 }
                 item(t("sidebar.copyBranch")) { row?.let { copy(context, it.task.branch) } }
                 item(t("confirm.closeAction"), palette.bad, close)
@@ -396,6 +441,11 @@ private fun Conversation(
         }
         if (review != null) item("review") { ReviewSection(row, review) }
         if (findings != null) item("findings") { FindingsSection(row.task, findings) }
+        // Earlier rounds are there whether or not the latest has numbered findings (a recheck that passed).
+        val earlier = row.task.review?.earlier.orEmpty()
+        if (findings == null && earlier.isNotEmpty() && model.availability(Feature.REVIEW_ROUNDS, row.task).isAvailable) {
+            item("earlier") { EarlierRounds(row.task, earlier) }
+        }
         items(sent, { "sent:" + it.id }) { Bubble(it.text) }
         items(pending, { it.id }) { PendingBubble(it) }
     }
@@ -434,8 +484,7 @@ private fun ReviewSection(row: TaskRow, output: String) {
         }
         Markdown(reviewBody(output))
         BigButton(t("review.sendToWriter", "agent" to row.task.writer.name), enabled = model.pending(row.id).isEmpty()) {
-            val text = t("review.handoff", "agent" to row.task.reviewer.name) + "\n\n" + output
-            model.submit(Command.SendMessage(row.id, text))
+            row.task.review?.let { model.sendFindings(row.task, it, null) }
         }
     }
 }
@@ -512,7 +561,7 @@ private fun PendingBubble(item: OutboxItem) {
 
 /** 此刻在做什么，右边停止。 */
 @Composable
-private fun Activity(row: TaskRow, timeline: Timeline, showSteps: () -> Unit) {
+private fun Activity(row: TaskRow, timeline: Timeline, stopReview: () -> Unit, showSteps: () -> Unit) {
     if (row.group != TaskRow.Group.Active) return
     val model = LocalModel.current
     val t = model.t
@@ -537,6 +586,8 @@ private fun Activity(row: TaskRow, timeline: Timeline, showSteps: () -> Unit) {
             IconButton(R.drawable.ic_square_fill, t("mobile.stop"), tint = palette.muted, enabled = model.computerOnline) {
                 model.submit(Command.Interrupt(row.id))
             }
+        } else if (row.state == TaskRow.State.Reviewing && row.task.reviewRun != null && model.availability(Feature.CANCEL_REVIEW, row.task).isAvailable) {
+            IconButton(R.drawable.ic_square_fill, t("review.stop"), tint = palette.muted, onClick = stopReview)
         }
     }
 }

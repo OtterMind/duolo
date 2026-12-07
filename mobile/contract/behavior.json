@@ -220,7 +220,74 @@
         "notice": { "task": 4, "project": "shop", "title": "Upgrade dependencies", "untitled": false, "state": "issues", "issues": 2, "text": "- **CI** still uses Node 18. Old esbuild too." },
         "title": "Upgrade dependencies",
         "body": "Issues: 2 · CI still uses Node 18."
+      },
+      {
+        "name": "a review to decide on carries the computer's words",
+        "notice": { "task": 4, "project": "shop", "title": "Stripe subscriptions", "untitled": false, "state": "issues", "issues": 1, "text": "The writer won't fix 1 finding from Codex's review. Decide whether to leave it.", "reason": "decide", "round": 2 },
+        "title": "Stripe subscriptions",
+        "body": "Issues: 1 · The writer won't fix 1 finding from Codex's review."
+      },
+      {
+        "name": "a summary of several",
+        "notice": { "task": 0, "project": "", "title": "", "untitled": false, "state": "needs_you", "issues": 0, "text": "", "reason": "summary", "done": 3, "waiting": 1 },
+        "title": "Duolo",
+        "body": "1 task needs you, 3 done"
+      },
+      {
+        "name": "a summary of finished tasks",
+        "notice": { "task": 0, "project": "", "title": "", "untitled": false, "state": "written", "issues": 0, "text": "", "reason": "summary", "done": 4, "waiting": 0 },
+        "title": "Duolo",
+        "body": "4 tasks are done"
       }
+    ]
+  },
+  "pushLevels": {
+    "comment": "推送在锁屏上的级别：urgent 的是 iOS 的 Time Sensitive（能穿过专注模式）、Android 的「需要你」渠道（横幅和声音），其余是普通的「做完了」。按 reason 判断；旧电脑不发 reason 时按 state（等你、异常退出算 urgent）。汇总里有在等你的算 urgent。",
+    "cases": [
+      { "notice": { "reason": "prompt", "state": "needs_you" }, "urgent": true },
+      { "notice": { "reason": "plan", "state": "needs_you" }, "urgent": true },
+      { "notice": { "reason": "ask", "state": "needs_you" }, "urgent": true },
+      { "notice": { "reason": "crashed", "state": "crashed" }, "urgent": true },
+      { "notice": { "reason": "decide", "state": "issues" }, "urgent": false },
+      { "notice": { "reason": "reviewFailed", "state": "review_failed" }, "urgent": false },
+      { "notice": { "reason": "written", "state": "written" }, "urgent": false },
+      { "notice": { "reason": "reviewed", "state": "issues" }, "urgent": false },
+      { "notice": { "reason": "summary", "state": "needs_you", "waiting": 1, "done": 2 }, "urgent": true },
+      { "notice": { "reason": "summary", "state": "written", "waiting": 0, "done": 2 }, "urgent": false },
+      { "notice": { "state": "needs_you" }, "urgent": true },
+      { "notice": { "state": "crashed" }, "urgent": true },
+      { "notice": { "state": "passed" }, "urgent": false }
+    ]
+  },
+  "hostAgents": {
+    "comment": "Which agents a task can be reviewed by or handed to (docs/design/mobile-architecture-rules.md, rule 3): a remote host's task, those its project says the host has (project.agents); the computer's own, the overview's agents not marked elsewhere (only on a remote host). An old computer sends neither: all of them.",
+    "agents": [{ "kind": "claude", "name": "Claude", "reviews": true }, { "kind": "aider", "name": "Aider", "elsewhere": true }],
+    "cases": [
+      { "name": "the computer's task", "task": { "project": "shop" }, "out": ["claude"] },
+      { "name": "a remote task gets its host's", "task": { "project": "wsl-shop", "host": "Ubuntu" }, "projectAgents": [{ "kind": "aider", "name": "Aider", "reviews": false }], "out": ["aider"] },
+      { "name": "an old host sends no list", "task": { "project": "wsl-shop", "host": "Ubuntu" }, "out": ["claude"] },
+      { "name": "host with no installed agents", "task": { "project": "wsl-shop", "host": "Ubuntu" }, "projectAgents": [], "out": [] }
+    ]
+  },
+  "withdraw": {
+    "comment": "Which delivered notifications a phone withdraws, judged by an overview the computer sent after them (an overview stored on the phone may be older than the push): the task is gone; a notification naming what it is about (keys) once none of those still waits, whatever the task's state (a plan's while Duolo Bot works on); one naming nothing once the task's state changed. task null: the task is gone.",
+    "cases": [
+      { "name": "the task is gone", "notification": { "state": "written", "keys": [] }, "task": null, "stale": true },
+      { "name": "same state, nothing named", "notification": { "state": "written", "keys": [] }, "task": { "state": "written", "waiting": [] }, "stale": false },
+      { "name": "state changed, nothing named", "notification": { "state": "needs_you", "keys": [] }, "task": { "state": "writing", "waiting": [] }, "stale": true },
+      { "name": "a plan still waits while the bot works", "notification": { "state": "needs_you", "keys": ["plan-2"] }, "task": { "state": "writing", "waiting": ["plan-1", "plan-2"] }, "stale": false },
+      { "name": "the plan was approved, the bot still waits on another", "notification": { "state": "needs_you", "keys": ["plan-2"] }, "task": { "state": "needs_you", "waiting": ["plan-1"] }, "stale": true },
+      { "name": "one of two findings decided", "notification": { "state": "issues", "keys": ["review-2-1-0", "review-2-3-0"] }, "task": { "state": "issues", "waiting": ["review-2-3-0"] }, "stale": false },
+      { "name": "declined again: a new thing to decide", "notification": { "state": "issues", "keys": ["review-2-3-0"] }, "task": { "state": "issues", "waiting": ["review-2-3-1795370000000"] }, "stale": true }
+    ]
+  },
+  "features": {
+    "comment": "电脑新加的功能（总览的 features，crates/duolo-core/src/wire.rs 的 feature）手机能不能用：电脑没有的是 computerTooOld；电脑有、任务所在的主机（项目的 missing）没有的是 hostTooOld；都有是 available。不能用的入口置灰，下面一行说明（mobile.needsNewerComputer / mobile.needsNewerHost）。",
+    "cases": [
+      { "name": "the computer has it", "features": ["review_with"], "project": { "missing": [] }, "feature": "review_with", "out": "available" },
+      { "name": "an old computer", "features": [], "project": { "missing": [] }, "feature": "review_with", "out": "computerTooOld" },
+      { "name": "an old host behind a new computer", "features": ["review_with"], "project": { "missing": ["review_with"], "host": "Ubuntu" }, "feature": "review_with", "out": "hostTooOld" },
+      { "name": "the host lacks something else", "features": ["review_with", "review_rounds"], "project": { "missing": ["review_rounds"], "host": "Ubuntu" }, "feature": "review_with", "out": "available" }
     ]
   },
   "markdown": [
@@ -250,7 +317,7 @@
     ]
   },
   "pending": {
-    "comment": "Duolo Bot 的「待你确认」（电脑侧栏、手机输入框上方的入口，三端一样）：等批准的方案（status 是 proposed、不是 direct），按提出的先后；然后是在等你选的任务（有 prompt；bot 派的和你自己开的都算，不含 Duolo Bot 自己，传进来的 tasks 已经去掉了它），按传进来的顺序；最后是任务里审阅等你定的（没有 prompt，审阅里有一条 open 且写代码的 Agent 回复了不改：fixed 是 false）。bot 在问你选一个（总览的 botAsk，见 botAsk）时排在方案之后、任务之前。out 是每件的键：plan-<方案>、ask-<botAsk.at>、choice-<任务>、review-<任务>。",
+    "comment": "Duolo Bot 的「待你确认」（电脑侧栏、手机输入框上方的入口，三端一样）：等批准的方案（status 是 proposed、不是 direct），按提出的先后；然后是在等你选的任务（有 prompt，或者电脑认不出要选什么、只能照着画面按键回答的：screen；bot 派的和你自己开的都算，不含 Duolo Bot 自己，传进来的 tasks 已经去掉了它），按传进来的顺序；最后是任务里审阅等你定的（没有 prompt，审阅里有一条 open 且写代码的 Agent 回复了不改：fixed 是 false）。bot 在问你选一个（总览的 botAsk，见 botAsk）时排在方案之后、任务之前。out 是每件的键：plan-<方案>、ask-<botAsk.at>、choice-<任务>、review-<任务>。",
     "cases": [
       { "name": "nothing waits", "plans": [{ "id": 1, "status": "approved", "createdAt": 1, "items": [{ "created": 5 }] }], "tasks": [{ "id": 5 }], "out": [] },
       {
@@ -290,6 +357,12 @@
         "tasks": [{ "id": 5, "prompt": true }],
         "ask": { "at": 1795369900000, "question": "Merge #12 now?", "options": ["Merge", "Not yet"] },
         "out": ["plan-1", "ask-1795369900000", "choice-5"]
+      },
+      {
+        "name": "a task waiting with only its screen to answer from waits too",
+        "plans": [],
+        "tasks": [{ "id": 7, "screen": true }, { "id": 5 }],
+        "out": ["choice-7"]
       }
     ]
   },
@@ -342,6 +415,47 @@
       { "name": "only the last line counts", "text": "> a | b\nThen I'll go on.", "options": null, "question": "", "shown": "> a | b\nThen I'll go on." },
       { "name": "the question is the last paragraph", "text": "Both tasks are done.\n\nShould I merge #17 and #18 together?\n> Together | One by one", "options": ["Together", "One by one"], "question": "Should I merge #17 and #18 together?", "shown": "Both tasks are done.\n\nShould I merge #17 and #18 together?" },
       { "name": "only options", "text": "> Yes | No", "options": ["Yes", "No"], "question": "", "shown": "" }
+    ]
+  },
+  "handoff": {
+    "comment": "手机上的转交面板（和桌面的 HandoffDialog 一样）：默认交给谁（上次的审阅者，不能是正在写的那个）；选了谁、做什么之后能不能交（blocked 是说明的文案键）、底部说明和按钮用哪句；接力时写代码的 Agent 自己正在干活或在等你（看它的 status，不看任务的 state：审阅时它也可能在写），先确认（confirm）。",
+    "agents": [{"kind": "claude", "name": "Claude", "reviews": true}, {"kind": "codex", "name": "Codex", "reviews": true}, {"kind": "aider", "name": "Aider", "reviews": false}],
+    "defaults": [
+      {"name": "the reviewer", "writer": "claude", "reviewer": "codex", "out": "codex"},
+      {"name": "not the one writing", "writer": "claude", "reviewer": "claude", "out": "codex"},
+      {"name": "a reviewer that can't review still takes over", "writer": "codex", "reviewer": "aider", "out": "aider"},
+      {"name": "a reviewer this computer doesn't have", "writer": "claude", "reviewer": "gemini", "out": "codex"}
+    ],
+    "cases": [
+      {"name": "relay while it works", "task": {"writer": "claude", "state": "writing", "status": "running", "inPlace": false, "resumable": []}, "to": "codex", "mode": "relay", "out": {"blocked": null, "foot": "handoff.relayFoot", "action": "handoff.relayAction", "confirm": true}},
+      {"name": "relay while it waits for you", "task": {"writer": "claude", "state": "needs_you", "status": "needs_input", "inPlace": false, "resumable": []}, "to": "codex", "mode": "relay", "out": {"blocked": null, "foot": "handoff.relayFoot", "action": "handoff.relayAction", "confirm": true}},
+      {"name": "relay while it writes during a review", "task": {"writer": "claude", "state": "reviewing", "status": "running", "inPlace": false, "resumable": []}, "to": "codex", "mode": "relay", "out": {"blocked": null, "foot": "handoff.relayFoot", "action": "handoff.relayAction", "confirm": true}},
+      {"name": "relay while it is idle", "task": {"writer": "claude", "state": "written", "status": "idle", "inPlace": false, "resumable": []}, "to": "codex", "mode": "relay", "out": {"blocked": null, "foot": "handoff.relayFoot", "action": "handoff.relayAction", "confirm": false}},
+      {"name": "relay back to an agent that worked on it", "task": {"writer": "claude", "state": "written", "status": "idle", "inPlace": false, "resumable": ["codex"]}, "to": "codex", "mode": "relay", "out": {"blocked": null, "foot": "handoff.relayBackFoot", "action": "handoff.relayAction", "confirm": false}},
+      {"name": "relay to the one writing", "task": {"writer": "claude", "state": "written", "status": "idle", "inPlace": false, "resumable": []}, "to": "claude", "mode": "relay", "out": {"blocked": "handoff.alreadyWriting", "foot": null, "action": "handoff.relayAction", "confirm": false}},
+      {"name": "relay in the project folder itself", "task": {"writer": "claude", "state": "written", "status": "idle", "inPlace": true, "resumable": []}, "to": "codex", "mode": "relay", "out": {"blocked": null, "foot": "handoff.relayFoot", "action": "handoff.relayAction", "confirm": false}},
+      {"name": "fork", "task": {"writer": "claude", "state": "writing", "status": "running", "inPlace": false, "resumable": []}, "to": "codex", "mode": "fork", "out": {"blocked": null, "foot": "handoff.forkFoot", "action": "handoff.forkAction", "confirm": false}},
+      {"name": "fork to the one writing", "task": {"writer": "claude", "state": "written", "status": "idle", "inPlace": false, "resumable": []}, "to": "claude", "mode": "fork", "out": {"blocked": null, "foot": "handoff.forkFoot", "action": "handoff.forkAction", "confirm": false}},
+      {"name": "fork in the project folder itself", "task": {"writer": "claude", "state": "written", "status": "idle", "inPlace": true, "resumable": []}, "to": "codex", "mode": "fork", "out": {"blocked": "error.needsGit", "foot": null, "action": "handoff.forkAction", "confirm": false}},
+      {"name": "review", "task": {"writer": "claude", "state": "writing", "status": "running", "inPlace": false, "resumable": []}, "to": "codex", "mode": "review", "out": {"blocked": null, "foot": "handoff.reviewFoot", "action": "handoff.startReview", "confirm": false}},
+      {"name": "review by one that can't", "task": {"writer": "claude", "state": "written", "status": "idle", "inPlace": false, "resumable": []}, "to": "aider", "mode": "review", "out": {"blocked": "handoff.cantReview", "foot": null, "action": "handoff.startReview", "confirm": false}},
+      {"name": "review in the project folder itself", "task": {"writer": "claude", "state": "written", "status": "idle", "inPlace": true, "resumable": []}, "to": "codex", "mode": "review", "out": {"blocked": "error.needsGit", "foot": null, "action": "handoff.startReview", "confirm": false}}
+    ]
+  },
+  "usage": {
+    "comment": "额度的窗口名和时长，和桌面 app/src/lib/usage.ts 的 windowName、duration 一样（按英文的语言包）。颜色（level）和节奏（runsOutAt）电脑算好了。",
+    "windows": [
+      {"minutes": 300, "out": "5 hours"},
+      {"minutes": 1440, "out": "1 day"},
+      {"minutes": 10080, "out": "Weekly"},
+      {"minutes": 10080, "model": "Opus", "out": "Opus · Weekly"}
+    ],
+    "durations": [
+      {"seconds": -5, "out": "1 min"},
+      {"seconds": 20, "out": "1 min"},
+      {"seconds": 540, "out": "9 min"},
+      {"seconds": 8040, "out": "2h 14m"},
+      {"seconds": 273600, "out": "3d 4h"}
     ]
   }
 }

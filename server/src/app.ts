@@ -208,17 +208,23 @@ export async function buildApp({
     if (!me) return;
     if (!DESKTOP_PLATFORMS.includes(me.platform)) return reply.status(403).send({ error: "desktopOnly" });
     const input = z
-      .object({ to: z.string().min(1).max(100), id: z.string().min(1).max(100), body: z.string().min(1).max(PUSH_MAX_BODY) })
+      .object({
+        to: z.string().min(1).max(100),
+        id: z.string().min(1).max(100),
+        body: z.string().min(1).max(PUSH_MAX_BODY),
+        // APNs keeps only the newest push with the same one (its limit is 64 bytes); see push.ts `PushOptions`.
+        collapse: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/).optional(),
+      })
       .safeParse(request.body);
     if (!input.success) return reply.status(400).send({ error: "badRequest" });
-    const { to, id, body } = input.data;
+    const { to, id, body, collapse } = input.data;
     const target = await store.device(to);
     if (!target || target.userId !== me.userId || DESKTOP_PLATFORMS.includes(target.platform)) {
       return reply.status(404).send({ error: "notFound" });
     }
     if (!pushLimit.allow(me.id)) return reply.status(429).send({ error: "rateLimited" });
     if (!target.push || hub.isOnline(target.id)) return { sent: false };
-    const result = await push.send(target.push, { id, from: me.id, body });
+    const result = await push.send(target.push, { id, from: me.id, body }, { collapse });
     // 令牌失效（应用删了、换了手机）：删掉，手机下次打开会上报新的。
     if (result === "invalidToken") await store.clearPushToken(target.id, target.push.token);
     return { sent: result === "sent" };

@@ -69,7 +69,15 @@ public final class LocalStore: @unchecked Sendable {
                   id text primary key, computer text not null references computer(id) on delete cascade,
                   json text not null, at integer not null, state text not null, error text)
                 """,
-            ]
+            ],
+            [
+                // Earlier rounds of a task's review, asked for once; `json` is null when the computer no longer kept it.
+                """
+                create table review_round (
+                  computer text not null references computer(id) on delete cascade,
+                  task integer not null, round integer not null, json text, output text not null, primary key (computer, task, round))
+                """
+            ],
         ]
         for (i, statements) in steps.enumerated() where db.version <= Int64(i) {
             try db.transaction {
@@ -142,7 +150,7 @@ public final class LocalStore: @unchecked Sendable {
                 if let current, current >= overview.rev { return false }
                 try db.run("insert or replace into overview (computer, rev, json) values (?, ?, ?)", .text(computer), .int(overview.rev), .text(json))
                 let keep = overview.tasks.map { String($0.id) }.joined(separator: ",")
-                for table in ["event", "review"] {
+                for table in ["event", "review", "review_round"] {
                     try db.run("delete from \(table) where computer = ? and task not in (\(keep))", .text(computer))
                 }
                 return true
@@ -211,6 +219,29 @@ public final class LocalStore: @unchecked Sendable {
         try sync {
             try db.query("select finished_at, output from review where computer = ? and task = ?", .text(computer), .int(task)) {
                 ($0.int(0), $0.text(1))
+            }.first
+        }
+    }
+
+    // MARK: Earlier review rounds
+
+    public func saveReviewRound(_ review: ReviewOverview?, output: String, round: Int, task: Int64, for computer: String) throws {
+        let json = try review.map(Self.encode)
+        try sync {
+            try db.run(
+                "insert or replace into review_round (computer, task, round, json, output) values (?, ?, ?, ?, ?)", .text(computer),
+                .int(task), .int(Int64(round)), json.map(Database.Value.text) ?? .null, .text(output))
+        }
+    }
+
+    /// A round asked for before: `.some(nil)` when the computer no longer had it; nil when never asked.
+    public func reviewRound(_ computer: String, _ task: Int64, _ round: Int) throws -> (review: ReviewOverview?, output: String)? {
+        try sync {
+            try db.query(
+                "select json, output from review_round where computer = ? and task = ? and round = ?", .text(computer), .int(task),
+                .int(Int64(round))
+            ) { row in
+                (row.optionalText(0).flatMap { try? JSONDecoder().decode(ReviewOverview.self, from: Data($0.utf8)) }, row.text(1))
             }.first
         }
     }

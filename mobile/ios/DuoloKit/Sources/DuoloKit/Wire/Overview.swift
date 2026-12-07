@@ -7,11 +7,26 @@ public struct AgentOption: Codable, Hashable, Sendable {
     public var name: String
     /// 图标的颜色（插件的 `icon_color`，`#rrggbb`）；没有时用文字的颜色。
     public var color: String?
+    /// Whether it can review in the background; nil from computers that don't say.
+    public var reviews: Bool?
+    /// In `Overview.agents`: installed only on a remote host, not on the computer; never offered for the computer's tasks.
+    public var elsewhere: Bool = false
 
-    public init(kind: String, name: String, color: String? = nil) {
+    public init(kind: String, name: String, color: String? = nil, reviews: Bool? = nil, elsewhere: Bool = false) {
         self.kind = kind
         self.name = name
         self.color = color
+        self.reviews = reviews
+        self.elsewhere = elsewhere
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        kind = try c.decode(String.self, forKey: .kind)
+        name = try c.decode(String.self, forKey: .name)
+        color = try c.decodeIfPresent(String.self, forKey: .color)
+        reviews = try c.decodeIfPresent(Bool.self, forKey: .reviews)
+        elsewhere = try c.value(.elsewhere, or: false)
     }
 }
 
@@ -22,6 +37,10 @@ public struct ProjectOverview: Codable, Hashable, Sendable, Identifiable {
     public var branches: [String]
     /// The remote host it is on, by name (a WSL distro, "Ubuntu"); nil for the computer itself.
     public var host: String? = nil
+    /// Features the computer has (`Overview.features`) but this project's host doesn't yet.
+    public var missing: [String] = []
+    /// The agents installed on its remote host; empty for the computer's own projects and from old computers.
+    public var agents: [AgentOption]?
 
     /// What the lists show: the name, and the host for a remote project ("shop · Ubuntu").
     public var label: String { host.map { "\(name) · \($0)" } ?? name }
@@ -33,6 +52,8 @@ public struct ProjectOverview: Codable, Hashable, Sendable, Identifiable {
         branch = try c.value(.branch, or: "")
         branches = try c.value(.branches, or: [])
         host = try c.decodeIfPresent(String.self, forKey: .host)
+        missing = try c.value(.missing, or: [])
+        agents = try c.decodeIfPresent([AgentOption].self, forKey: .agents)
     }
 }
 
@@ -65,6 +86,11 @@ public struct ReviewOverview: Codable, Hashable, Sendable {
     public var reason: String?
     /// 逐条问题；结论没照格式写时为空，只显示整段结论。
     public var findings: [FindingOverview]
+    /// What the user asked the reviewer to look at.
+    public var focus: String?
+    /// Earlier rounds the computer still keeps, oldest first (`PhoneMessage.reviewRound`).
+    public var truncated: Bool = false
+    public var earlier: [Int]
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -77,11 +103,15 @@ public struct ReviewOverview: Codable, Hashable, Sendable {
         reviewer = try c.decodeIfPresent(String.self, forKey: .reviewer)
         reason = try c.decodeIfPresent(String.self, forKey: .reason)
         findings = try c.value(.findings, or: [])
+        focus = try c.decodeIfPresent(String.self, forKey: .focus)
+        truncated = try c.value(.truncated, or: false)
+        earlier = try c.value(.earlier, or: [])
     }
 }
 
 /// 审阅的一条问题，和写代码的 Agent 的回应、你的决定。
 public struct FindingOverview: Codable, Hashable, Sendable, Identifiable {
+    public var revision: Int64?
     public var id: Int
     /// `critical`、`suggestion` 或 `style`。
     public var severity: String
@@ -97,10 +127,13 @@ public struct FindingOverview: Codable, Hashable, Sendable, Identifiable {
 
     /// 等你决定：它说不改，你还没表态。
     public var awaitsYou: Bool { open && fixed == false }
+    /// Still for the writer to handle, and not sent back already (a "fix it anyway" went back on its own).
+    public var toSend: Bool { open && fixed == nil && decision != "must_fix" }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(Int.self, forKey: .id)
+        revision = try c.decodeIfPresent(Int64.self, forKey: .revision)
         severity = try c.value(.severity, or: "suggestion")
         location = try c.decodeIfPresent(String.self, forKey: .location)
         text = try c.value(.text, or: "")
@@ -324,6 +357,8 @@ public struct TaskOverview: Codable, Hashable, Sendable, Identifiable {
     public var last: String
     public var prompt: PromptOverview?
     public var reviewingSince: Int64?
+    /// The running review, by its `review_started` event (`Command.cancelReview` names it).
+    public var reviewRun: Int64?
     public var review: ReviewOverview?
     public var diff: DiffOverview?
     public var seq: Int64
@@ -331,6 +366,17 @@ public struct TaskOverview: Codable, Hashable, Sendable, Identifiable {
     public var screen: String?
     /// 由哪个定时任务建的（定时任务的名字）。
     public var automation: String?
+    /// Runs in the project folder itself: it can only be relayed, not reviewed or forked.
+    public var inPlace: Bool = false
+    /// Agents that worked on it before and would pick their own conversation back up when relayed to.
+    public var resumable: [String] = []
+    /// The account its writer uses (`AccountOverview.id`); nil when its agent has no accounts to pick from.
+    public var account: String? = nil
+    /// How many times its writer was given work since the computer's Duolo started; a relay names the one the user saw.
+    public var turn: Int64 = 0
+    /// What it waits on the user for, one key per thing with its version (a push's `Notice.keys`); empty from old
+    /// computers.
+    public var waiting: [String] = []
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -350,11 +396,17 @@ public struct TaskOverview: Codable, Hashable, Sendable, Identifiable {
         last = try c.value(.last, or: "")
         prompt = try c.decodeIfPresent(PromptOverview.self, forKey: .prompt)
         reviewingSince = try c.decodeIfPresent(Int64.self, forKey: .reviewingSince)
+        reviewRun = try c.decodeIfPresent(Int64.self, forKey: .reviewRun)
         review = try c.decodeIfPresent(ReviewOverview.self, forKey: .review)
         diff = try c.decodeIfPresent(DiffOverview.self, forKey: .diff)
         seq = try c.value(.seq, or: 0)
         screen = try c.decodeIfPresent(String.self, forKey: .screen)
         automation = try c.decodeIfPresent(String.self, forKey: .automation)
+        inPlace = try c.value(.inPlace, or: false)
+        resumable = try c.value(.resumable, or: [])
+        account = try c.decodeIfPresent(String.self, forKey: .account)
+        turn = try c.value(.turn, or: 0)
+        waiting = try c.value(.waiting, or: [])
     }
 }
 
@@ -382,6 +434,13 @@ public struct Overview: Codable, Hashable, Sendable {
     public var botHome: BotHomeOverview?
     /// The bot asks you to pick one of a few options (contract `botAsk`).
     public var botAsk: BotAskOverview?
+    /// What the computer can do beyond the first version (`Feature`); empty from old computers.
+    public var features: [String]
+    /// What waits for the user on the computer and its hosts, for the app icon, as the computer counts it; nil from old
+    /// computers. `badgeAt`: when it was counted (the computer's clock), to keep the newer of it and a push's.
+    public var badge: Int? = nil
+    public var noticeAt: Int64 = 0
+    public var badgeAt: Int64 = 0
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -401,6 +460,10 @@ public struct Overview: Codable, Hashable, Sendable {
         theme = try? c.decodeIfPresent(PhoneTheme.self, forKey: .theme)
         botHome = try? c.decodeIfPresent(BotHomeOverview.self, forKey: .botHome)
         botAsk = try? c.decodeIfPresent(BotAskOverview.self, forKey: .botAsk)
+        features = (try? c.decodeIfPresent([String].self, forKey: .features)) ?? []
+        badge = try c.decodeIfPresent(Int.self, forKey: .badge)
+        noticeAt = try c.value(.noticeAt, or: 0)
+        badgeAt = try c.value(.badgeAt, or: 0)
     }
 }
 
@@ -538,5 +601,133 @@ public struct VoiceOverview: Codable, Hashable, Sendable {
         disabled = try c.value(.disabled, or: false)
         organize = try c.value(.organize, or: false)
         words = try c.value(.words, or: [])
+    }
+}
+
+/// The accounts of a computer's agents and their usage (crates/duolo-core/src/wire.rs `AccountsOverview`).
+public struct AccountsOverview: Codable, Hashable, Sendable {
+    /// When the computer put it together (Unix milliseconds): the latest wins.
+    public var at: Int64
+    public var autoSwitch: Bool
+    public var agents: [AgentAccounts]
+
+    public init(at: Int64, autoSwitch: Bool, agents: [AgentAccounts]) {
+        self.at = at
+        self.autoSwitch = autoSwitch
+        self.agents = agents
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        at = try c.decode(Int64.self, forKey: .at)
+        autoSwitch = try c.value(.autoSwitch, or: false)
+        agents = try c.value(.agents, or: [])
+    }
+}
+
+public struct AgentAccounts: Codable, Hashable, Sendable {
+    public var agent: AgentOption
+    /// Whether usage can be read for this agent.
+    public var usage: Bool
+    public var accounts: [AccountOverview]
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        agent = try c.decode(AgentOption.self, forKey: .agent)
+        usage = try c.value(.usage, or: false)
+        accounts = try c.value(.accounts, or: [])
+    }
+}
+
+/// One account; its folder stays on the computer (`id` is a hash of it, empty for the default account).
+public struct AccountOverview: Codable, Hashable, Sendable, Identifiable {
+    public var id: String
+    /// `default`, `duolo`, or the other app's name.
+    public var source: String
+    public var email: String
+    public var signedIn: Bool?
+    public var chosen: Bool
+    /// Running agents that use it now.
+    public var inUse: Int
+    /// When it ran out (Unix milliseconds); auto-switching skips it for an hour.
+    public var exhaustedAt: Int64?
+    public var plan: String?
+    public var windows: [UsageWindowOverview]
+    public var extra: ExtraUsageOverview?
+    public var resetCredits: Int?
+    /// When the usage shown was read (Unix milliseconds); nil while it is being checked.
+    public var checkedAt: Int64?
+    /// `signedOut` or `failed`.
+    public var problem: String?
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        source = try c.value(.source, or: "")
+        email = try c.value(.email, or: "")
+        signedIn = try c.decodeIfPresent(Bool.self, forKey: .signedIn)
+        chosen = try c.value(.chosen, or: false)
+        inUse = try c.value(.inUse, or: 0)
+        exhaustedAt = try c.decodeIfPresent(Int64.self, forKey: .exhaustedAt)
+        plan = try c.decodeIfPresent(String.self, forKey: .plan)
+        windows = try c.value(.windows, or: [])
+        extra = try c.decodeIfPresent(ExtraUsageOverview.self, forKey: .extra)
+        resetCredits = try c.decodeIfPresent(Int.self, forKey: .resetCredits)
+        checkedAt = try c.decodeIfPresent(Int64.self, forKey: .checkedAt)
+        problem = try c.decodeIfPresent(String.self, forKey: .problem)
+    }
+}
+
+/// A usage window as the computer worked it out (level and pace included).
+public struct UsageWindowOverview: Codable, Hashable, Sendable {
+    /// 300 is five hours, 10080 a week.
+    public var minutes: Int
+    /// Counts only this model; nil for all models together.
+    public var model: String?
+    /// 0–100.
+    public var percent: Double
+    public var resetsAt: Int64?
+    /// `normal`, `warning` or `critical`.
+    public var level: String
+    /// At this pace it runs out then, before it resets.
+    public var runsOutAt: Int64?
+}
+
+/// Usage paid for beyond the plan.
+public enum ExtraUsageOverview: Codable, Hashable, Sendable {
+    case spend(currency: String, spent: Double, limit: Double?)
+    case credits(balance: Double, unlimited: Bool)
+    case unknown
+
+    private enum Keys: String, CodingKey { case kind, currency, spent, limit, balance, unlimited }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        switch try c.decode(String.self, forKey: .kind) {
+        case "spend":
+            self = .spend(
+                currency: try c.decode(String.self, forKey: .currency), spent: try c.decode(Double.self, forKey: .spent),
+                limit: try c.decodeIfPresent(Double.self, forKey: .limit))
+        case "credits":
+            self = .credits(balance: try c.decode(Double.self, forKey: .balance), unlimited: try c.value(.unlimited, or: false))
+        default: self = .unknown
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: Keys.self)
+        switch self {
+        case .spend(let currency, let spent, let limit):
+            try c.encode("spend", forKey: .kind)
+            try c.encode(currency, forKey: .currency)
+            try c.encode(spent, forKey: .spent)
+            try c.encodeIfPresent(limit, forKey: .limit)
+        case .credits(let balance, let unlimited):
+            try c.encode("credits", forKey: .kind)
+            try c.encode(balance, forKey: .balance)
+            try c.encode(unlimited, forKey: .unlimited)
+        case .unknown:
+            try c.encode("unknown", forKey: .kind)
+        }
     }
 }

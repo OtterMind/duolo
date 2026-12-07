@@ -17,6 +17,8 @@ interface CasePlan {
 interface CaseTask {
   id: number;
   prompt?: boolean;
+  /** Waits with only its screen to answer from. */
+  screen?: boolean;
   findings?: { open: boolean; fixed: boolean }[];
 }
 
@@ -27,6 +29,7 @@ const task = (t: CaseTask) =>
     id: t.id,
     title: `Task ${t.id}`,
     plan: null,
+    state: t.prompt || t.screen ? "needs_you" : "written",
     waiting: t.prompt ? { seq: 1, question: "Keep it?", detail: "", options: ["Yes", "No"] } : null,
     review: t.findings ? { findings: t.findings.map((f) => ({ open: f.open, reply: { fixed: f.fixed, note: "" } })) } : null,
   }) as unknown as Task;

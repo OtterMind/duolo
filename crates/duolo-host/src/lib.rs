@@ -4,6 +4,7 @@
 //! The desktop app runs the local host in its own process; a remote host (a WSL distro, see
 //! docs/design/wsl-host.md) runs the same commands in `duolo serve`. Nothing here depends on Tauri.
 
+pub mod accounts;
 pub mod bot_tools;
 pub mod client;
 pub mod commands;
@@ -111,11 +112,17 @@ fn spawn_snapshot_loop(state: Arc<Runtime>, ui: Arc<dyn Ui>) {
     thread::spawn(move || {
         let mut last = None;
         let mut live_at = std::time::Instant::now() - std::time::Duration::from_secs(60);
+        let mut accounts_rev = None;
+        // The app icon's number and since when: the overview changes only when the number does.
+        let mut notice_at = 0;
+        let mut notice_states = Vec::new();
+        let mut counted: Option<(u32, u64)> = None;
         loop {
             let link = state.link.get();
             let held = std::time::Instant::now();
-            let (snapshot, events, overview, due, pushes) = {
+            let (snapshot, events, overview, due, pushes, accounts) = {
                 let mut engine = state.engine();
+                let accounts = engine.accounts_rev();
                 let (snapshot, events) =
                     live::poll(&mut engine, state.projects_by_recent.load(std::sync::atomic::Ordering::Relaxed));
                 let overview = link
@@ -130,8 +137,12 @@ fn spawn_snapshot_loop(state: Arc<Runtime>, ui: Arc<dyn Ui>) {
                     }
                     _ => Vec::new(),
                 };
-                (snapshot, events, overview, due, pushes)
+                (snapshot, events, overview, due, pushes, accounts)
             };
+            // A phone (or an agent running out) switched accounts: the desktop's usage and settings read them again.
+            if accounts_rev.replace(accounts).is_some_and(|was| was != accounts) {
+                ui.plugin_event(plugins::UiEvent::AccountsSwitched);
+            }
             // 各任务的实时状态写给命令行（调度 bot 的 `duolo status`）。
             if live_at.elapsed().as_millis() as u64 >= duolo_engine::dispatch::LIVE_EVERY_MS {
                 live_at = std::time::Instant::now();
@@ -143,9 +154,33 @@ fn spawn_snapshot_loop(state: Arc<Runtime>, ui: Arc<dyn Ui>) {
             }
             // The remote hosts' tasks: reminded, pushed and counted like this computer's.
             let remote = state.remote.states();
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+            let states = reminders::task_states(&snapshot, &remote, now.as_millis() as u64);
             let mut pushes = pushes;
+            // The number on the phone's app icon: what waits for the user on this computer and its hosts, as of now,
+            // counted by the same rule as the phones' "N waiting for you" (docs/design/mobile-architecture-rules.md,
+            // rule 4).
+            let badge = states
+                .tasks
+                .iter()
+                .map(|t| duolo_core::pending::count(t.state == duolo_core::wire::TaskState::NeedsYou, &t.waiting))
+                .sum::<usize>() as u32;
+            if counted.is_none_or(|(was, _)| was != badge) {
+                counted = Some((badge, states.at));
+            }
             if link.is_some_and(|(link, _)| link.has_phones()) {
                 pushes.extend(due.iter().filter_map(|n| reminders::remote_notice(&remote, n)));
+                for push in &mut pushes {
+                    push.badge = Some(badge);
+                    push.at = states.at;
+                }
+            }
+            if states.tasks != notice_states || !pushes.is_empty() {
+                notice_at = states.at.max(notice_at + 1);
+                notice_states.clone_from(&states.tasks);
+                for push in &mut pushes {
+                    push.at = notice_at;
+                }
             }
             ui.background_status(&snapshot, &remote, &due);
             if let Some((link, _)) = link {
@@ -158,6 +193,13 @@ fn spawn_snapshot_loop(state: Arc<Runtime>, ui: Arc<dyn Ui>) {
                 if let Some(hosts) = state.hosts.get() {
                     state.remote.phone_parts(hosts, false).add_to(&mut overview);
                 }
+                // What a host's tasks wait for, from the same report as the pushes and `notice_at`: its overview
+                // part may be an older one still being refreshed, and a phone withdraws by these keys. Still older
+                // than the report in what tasks there are or their states, it withdraws nothing (0) until refreshed.
+                let current = reminders::wait_as_reported(&mut overview, &remote);
+                overview.notice_at = if current { notice_at } else { 0 };
+                overview.badge = Some(badge);
+                overview.badge_at = counted.map_or(states.at, |(_, at)| at);
                 let all: Vec<_> = events.iter().chain(&remote_events).cloned().collect();
                 link.publish(overview, &all);
             }
@@ -165,8 +207,7 @@ fn spawn_snapshot_loop(state: Arc<Runtime>, ui: Arc<dyn Ui>) {
             if let Some(plugins) = state.plugins.get() {
                 plugins.deliver(&events);
                 plugins.deliver(&remote_events);
-                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
-                plugins.deliver_states(&reminders::task_states(&snapshot, &remote, now.as_millis() as u64));
+                plugins.deliver_states(&states);
             }
             if !events.is_empty() {
                 ui.events(&events);

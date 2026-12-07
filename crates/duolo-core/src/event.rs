@@ -220,11 +220,98 @@ pub enum Command {
         automation: u64,
     },
     /// 对审阅里写代码的 Agent 不改的那条：`accepted` 同意不改，`must_fix` 还是要改（交回给它）。
+    DecideFindingSeen {
+        task: TaskId,
+        item: u32,
+        decision: String,
+        round: u32,
+        revision: u64,
+    },
     DecideFinding {
         task: TaskId,
         item: u32,
         decision: String,
     },
+    /// Review the task with `reviewer` (remembered as the task's and the default reviewer, like `duolo handoff
+    /// --review`), or with its own reviewer when absent; a re-review when the last round had findings. `reason` goes
+    /// on the verdict; `focus` is what the user asks the reviewer to look at, added to its instructions.
+    ReviewWith {
+        task: TaskId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reviewer: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        focus: Option<String>,
+    },
+    /// Stop the review that started with event `run` ([`crate::wire::TaskOverview::review_run`]); refused
+    /// (`reviewChanged`) when another one runs now.
+    CancelReview {
+        task: TaskId,
+        run: u64,
+    },
+    /// Send the open findings of review round `round` (or only `items`) to the writer, worded by the computer; the
+    /// whole verdict when it has no findings. Refused (`reviewChanged`) when the last round isn't `round` any more.
+    SendFindings {
+        task: TaskId,
+        round: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        items: Option<Vec<u32>>,
+    },
+    /// Hand the task to agent `to`, like `duolo handoff`: see [`HandoffMode`]. `request` is the user's note: added to
+    /// the handoff for `relay` and `fork`, the reviewer's focus for `review`.
+    Handoff {
+        task: TaskId,
+        to: String,
+        mode: HandoffMode,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        request: String,
+        /// What the user saw when confirming a relay; the computer refuses (`taskChanged`) when it changed.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seen: Option<HandoffSeen>,
+    },
+    /// Agents of kind `agent` started from now on use this account (`AccountOverview::id`, not its folder).
+    ChangeAccount {
+        agent: String,
+        account: String,
+        previous: String,
+        version: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected: Option<String>,
+    },
+    ChooseAccount {
+        agent: String,
+        account: String,
+    },
+    /// Switch to the next account when an agent runs out of usage.
+    SetAutoSwitchAccount {
+        on: bool,
+    },
+}
+
+/// How [`Command::Handoff`] hands a task over.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HandoffMode {
+    /// The agent takes over in the same worktree; the writer stops.
+    Relay,
+    /// A new task on a copy of the current code, for the agent; the original goes on. The result's `task` is the new one.
+    Fork,
+    /// The agent reviews the task (remembered as its reviewer), like [`Command::ReviewWith`].
+    Review,
+}
+
+/// The writer a relay was confirmed for: its kind, when its current status began (`TaskOverview::since`) and how
+/// many times it had been given work (`TaskOverview::turn`). A status is recorded a moment after it changes; the turn
+/// counts a message the instant it is sent.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HandoffSeen {
+    pub writer: String,
+    pub since: u64,
+    #[serde(default)]
+    pub turn: u64,
 }
 
 /// 照着画面按键时能按的键（[`Command::PressKeys`]）和发给终端的字节：数字选项、方向键、回车、Esc、Tab。

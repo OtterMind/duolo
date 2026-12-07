@@ -41,6 +41,21 @@ extension JSONValue {
         }
     }
 
+    /// Which commands are decisions (sent live, never queued), from the list all three share.
+    @Test func decisionsAndIntentsMatchTheContract() throws {
+        let live = contract["commands"]["live"].array.map(\.string)
+        let queued = contract["commands"]["queued"].array.map(\.string)
+        var seen = 0
+        for c in contract["phone"].array where c["json"]["type"].string == "command" {
+            let kind = c["json"]["command"]["type"].string
+            guard case .command(_, _, let command) = try c["json"].decoded(PhoneMessage.self) else { continue }
+            #expect(live.contains(kind) || queued.contains(kind), "\(kind) is in neither list")
+            #expect(command.isLive == live.contains(kind), "\(kind)")
+            seen += 1
+        }
+        #expect(seen > 20)
+    }
+
     @Test func desktopMessagesAreUnderstood() throws {
         var kinds: [String] = []
         for c in contract["desktop"].array {
@@ -68,6 +83,27 @@ extension JSONValue {
                 #expect(home.quick == ["progress"] && home.wakes[0].id == 4 && home.wakes[0].when == "when #15 stops")
                 #expect(home.shortcuts.map(\.say) == ["How is everything going?"])
                 #expect(o.botAsk?.options == ["Merge", "Open a PR", "Not yet"] && o.botAsk?.question == "Merge #12 now?")
+                // What a newer computer adds: what it can do, whether an agent reviews, the running review, earlier rounds.
+                #expect(o.features.contains(Feature.reviewWith) && o.agents.map(\.reviews) == [true, true, false])
+                #expect(o.tasks[1].reviewRun == 57 && review.focus == "Rounding of amounts" && review.earlier == [1])
+                #expect(review.findings.map(\.toSend) == [false, false, false])
+                // Handing over: whether it runs in the folder itself, who can pick up their own conversation, its account.
+                #expect(o.tasks[0].inPlace && !o.tasks[1].inPlace && o.tasks[1].resumable == ["codex"] && o.tasks[0].resumable.isEmpty)
+                #expect(o.tasks[1].account == "9f86d081884c7d65" && o.tasks[0].account == nil && o.features.contains(Feature.accounts))
+            case .accounts(let a) where a.agents.isEmpty:
+                kinds.append("accounts")
+                #expect(!a.autoSwitch && a.at == 1_795_370_000_000)
+            case .accounts(let a):
+                kinds.append("accounts")
+                #expect(a.autoSwitch && a.agents.map(\.agent.kind) == ["claude", "codex"] && a.agents.allSatisfy(\.usage))
+                let claude = a.agents[0].accounts
+                #expect(claude.map(\.id) == ["", "9f86d081884c7d65", "60303ae22b998861"] && claude.map(\.chosen) == [false, true, false])
+                #expect(claude[0].exhaustedAt == 1_795_369_000_000 && claude[0].windows[0].level == "critical" && claude[0].windows[1].model == "Opus")
+                #expect(claude[0].extra == .spend(currency: "USD", spent: 12.5, limit: 50.25) && claude[0].plan == "Max 5x")
+                #expect(claude[1].inUse == 2 && claude[1].windows[0].percent == 82.5 && claude[1].windows[0].runsOutAt == 1_795_370_900_000)
+                #expect(claude[2].signedIn == false && claude[2].problem == "signedOut" && claude[2].email.isEmpty && claude[2].checkedAt == nil)
+                let codex = a.agents[1].accounts[0]
+                #expect(codex.extra == .credits(balance: 3.75, unlimited: false) && codex.resetCredits == 2 && codex.windows.isEmpty)
             case .overview(let o):
                 kinds.append("overview")
                 #expect(o.dispatchDisabled && o.reviewsDisabled && o.automationsDisabled)
@@ -75,6 +111,7 @@ extension JSONValue {
                 // A task on a WSL host: numbered by the computer, labelled with the host.
                 #expect(o.projects[0].host == nil && o.projects[0].label == "shop")
                 #expect(o.projects[1].host == "Ubuntu" && o.projects[1].label == "shop · Ubuntu")
+                #expect(o.features.isEmpty && o.projects[1].missing == [Feature.reviewRounds] && o.agents[0].reviews == nil)
                 #expect(o.tasks[3].id == 737_561_848_840_199 && o.tasks[3].host == "Ubuntu" && o.tasks[3].project == o.projects[1].id)
                 #expect(o.tasks[0].screen == nil && o.tasks[2].screen == "Pick one\n❯ Red\n  Blue")
                 #expect(o.tasks[0].prompt?.seq == 42 && o.tasks[0].diff?.insertions == 96)
@@ -99,12 +136,22 @@ extension JSONValue {
                 #expect(result.ok ? (id == "c-1" && result.task == 9) : result.error == "promptChanged")
             case .notify(let n):
                 kinds.append("notify")
-                #expect(n.task == 3 && n.state == "needs_you" && n.text == "Do you want to proceed?")
+                switch n.reason {
+                case "plan": #expect(n.plan == 2 && n.badge == 2 && n.at == 1_795_370_000_000 && !n.planSafe)
+                case "decide": #expect(n.round == 2 && n.state == "issues")
+                case "summary": #expect(n.isSummary && n.task == 0 && n.done == 3 && n.waiting == 1 && n.isUrgent)
+                default: #expect(n.task == 3 && n.state == "needs_you" && n.text == "Do you want to proceed?" && n.reason.isEmpty)
+                }
+            case .reviewRound(let task, let round, let review, let output, let unavailable):
+                kinds.append("reviewRound")
+                #expect(task == 4 && round == 1)
+                #expect(review == nil ? output.isEmpty : review?.findings.count == 1 && output.hasPrefix("[ISSUES 2]"))
+                #expect(unavailable == c["name"].string.contains("couldn't"))
             case .unknown:
                 Issue.record("\(c["name"].string) was not understood")
             }
         }
-        #expect(kinds == ["overview", "events", "review", "result", "result", "notify"])
+        #expect(kinds == ["overview", "events", "review", "result", "result", "notify", "notify", "notify", "notify", "reviewRound", "reviewRound", "reviewRound", "accounts", "accounts"])
     }
 
     @Test func newerDesktopsDoNotBreakOldPhones() throws {
@@ -279,12 +326,13 @@ extension JSONValue {
             let tasks = try c["tasks"].array.map { t -> TaskOverview in
                 guard case .object(var o) = t else { throw CocoaError(.coderInvalidValue) }
                 o["status"] = .string("idle")
-                o["state"] = .string("written")
+                o["state"] = .string(o["prompt"] == .bool(true) || o["screen"] == .bool(true) ? "needs_you" : "written")
                 if o["prompt"] == .bool(true) {
                     o["prompt"] = .object(["seq": .int(1), "question": .string("Keep it?"), "detail": .string(""), "options": .array([.string("Yes")])])
                 } else {
                     o["prompt"] = nil
                 }
+                o["screen"] = o["screen"] == .bool(true) ? .string("Pick one\n❯ Red") : nil
                 if let findings = o["findings"] {
                     let list: [JSONValue] = findings.array.enumerated().map { n, f in
                         guard case .object(var x) = f else { return f }
@@ -416,10 +464,12 @@ extension JSONValue {
         #expect(zh("state.issues", ["count": "2"]) == "2 个问题")
         #expect(zh("no.such.key") == "no.such.key")
         #expect(zh.error("promptChanged") != "promptChanged" && zh.error("weird").contains("weird"))
-        // The phone gets only the code, so the plugin's name is never shown as a raw placeholder.
+        // The phone gets only the code, so a plugin's or host's name is never shown as a raw placeholder.
         for (code, _) in Localizer.locales {
             let t = Localizer(code: code, directory: dir)
             #expect(t.error("pluginUnavailable") == t("error.pluginUnavailableUnnamed") && !t.error("pluginUnavailable").contains("{"), "\(code)")
+            #expect(t.error("hostTooOld") == t("error.hostTooOldUnnamed") && !t.error("hostTooOld").contains("{"), "\(code)")
+            #expect(t.error("findingNotFound") == t("error.findingNotFoundUnnamed") && !t.error("findingNotFound").contains("{"), "\(code)")
         }
     }
 }

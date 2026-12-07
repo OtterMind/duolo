@@ -12,8 +12,40 @@ use crate::model::TaskId;
 /// 消息格式的版本。不兼容的改动才加一。
 pub const VERSION: u32 = 1;
 
-/// "回答"和"打断"只对当下有意义：比这更早发出的不执行（毫秒）。留了两边时钟不准的余量。
+/// Decisions ([`crate::Command::is_live`]) only mean something now: one sent earlier than this isn't run (ms). Leaves
+/// room for the two clocks disagreeing.
 pub const LIVE_COMMAND_TTL_MS: u64 = 5 * 60 * 1000;
+
+/// What a computer can do beyond the first version of these messages, by name (see [`Overview::features`]). Phones grey
+/// out what the computer lacks instead of sending it.
+pub mod feature {
+    /// [`crate::Command::ReviewWith`]: pick the reviewer and what it should look at.
+    pub const REVIEW_WITH: &str = "review_with";
+    /// [`crate::Command::CancelReview`].
+    pub const CANCEL_REVIEW: &str = "cancel_review";
+    /// [`crate::Command::SendFindings`]: the computer words the findings sent back to the writer.
+    pub const SEND_FINDINGS: &str = "send_findings";
+    /// [`super::PhoneMessage::ReviewRound`]: earlier rounds of a review.
+    pub const REVIEW_ROUNDS: &str = "review_rounds";
+    /// [`crate::Command::Handoff`]: relay, fork or review with a note.
+    pub const HANDOFF: &str = "handoff";
+    /// [`crate::Command::DecideFindingSeen`]: a decision on the finding as the user saw it; an older computer takes
+    /// [`crate::Command::DecideFinding`].
+    pub const DECIDE_SEEN: &str = "decide_seen";
+    /// [`super::PhoneMessage::Accounts`], [`crate::Command::ChooseAccount`] and
+    /// [`crate::Command::SetAutoSwitchAccount`]: the agents' accounts and their usage.
+    pub const ACCOUNTS: &str = "accounts";
+
+    /// Everything this version can do, in the overview.
+    pub const ALL: &[&str] =
+        &[REVIEW_WITH, CANCEL_REVIEW, SEND_FINDINGS, REVIEW_ROUNDS, HANDOFF, ACCOUNTS, DECIDE_SEEN];
+
+    /// What phones say they can read (`PhoneMessage::Sync::features`).
+    pub mod phone {
+        /// A push that sums up several (`Notice::reason` = `summary`, `task` 0).
+        pub const SUMMARY: &str = "summary";
+    }
+}
 
 /// 其他命令最多晚到多久（毫秒），和服务器离线信箱的保存时间一致。
 /// 电脑记住执行过的命令编号要比这更久，这样同一条命令不会执行两次。
@@ -42,15 +74,29 @@ pub enum PhoneMessage {
         /// 手机已保存的版本。相同就不用重发；旧手机不带这个字段。
         #[serde(default, skip_serializing_if = "Option::is_none")]
         rev: Option<u64>,
+        /// What this phone can read beyond the first version (`feature::phone`); old phones don't send it, and old
+        /// computers ignore it.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        features: Vec<String>,
     },
     /// 要任务第 `after` 条之后的事件（打开任务、发现中间缺了几条时）。
     Fetch { task: TaskId, after: u64 },
+    /// An earlier round of the task's review (see [`ReviewOverview::earlier`]); answered with
+    /// [`DesktopMessage::ReviewRound`]. Only sent to computers with [`feature::REVIEW_ROUNDS`].
+    ReviewRound { task: TaskId, round: u32 },
+    /// The agents' accounts and their usage, answered with [`DesktopMessage::Accounts`] (once from what the computer
+    /// knows, again when it has checked). `force` skips the usage cache (the user pulled to refresh). Only sent to
+    /// computers with [`feature::ACCOUNTS`].
+    Accounts {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        force: bool,
+    },
     /// 执行一条命令。`id` 由手机生成，同一个编号只执行一次；`at` 是发出的时间（Unix 毫秒）。
     Command { id: String, at: u64, command: Command },
 }
 
 /// 电脑发给手机的。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", rename_all_fields = "camelCase")]
 pub enum DesktopMessage {
     /// 总览，整份替换手机上的。Boxed: much bigger than the other messages.
@@ -63,10 +109,134 @@ pub enum DesktopMessage {
     Result { id: String, result: CommandResult },
     /// 推送通知的内容：经服务器交给苹果、谷歌的推送服务，手机解开后显示（不走转发的连接）。
     Notify(Notice),
+    /// A round of the task's review, with its full text; `review` is None when the computer no longer keeps it.
+    ReviewRound {
+        task: TaskId,
+        round: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        review: Option<ReviewOverview>,
+        #[serde(default)]
+        output: String,
+        /// The host the task is on couldn't be asked now (not connected, not answering): not that the round is gone.
+        /// Phones keep nothing and may ask again. Old phones read it as gone.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        unavailable: bool,
+    },
+    /// The agents' accounts and their usage; phones keep the one with the latest `at`.
+    Accounts(Box<AccountsOverview>),
+}
+
+/// The accounts of this computer's agents, as the phone's "AI accounts" page shows them.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountsOverview {
+    /// When it was put together (Unix milliseconds).
+    pub at: u64,
+    /// Switch to the next account when one runs out.
+    #[serde(default)]
+    pub auto_switch: bool,
+    /// Agents that can have more than one account, in the computer's order.
+    #[serde(default)]
+    pub agents: Vec<AgentAccounts>,
+}
+
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentAccounts {
+    pub agent: AgentOption,
+    /// Whether usage can be read for this agent.
+    #[serde(default)]
+    pub usage: bool,
+    #[serde(default)]
+    pub accounts: Vec<AccountOverview>,
+}
+
+/// One account. Its folder stays on the computer: `id` is a hash of it.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountOverview {
+    /// Stable across restarts; empty for the default account.
+    pub id: String,
+    /// `default`, `duolo`, or the other app's name.
+    pub source: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub email: String,
+    /// Unknown when the agent can't tell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signed_in: Option<bool>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub chosen: bool,
+    /// Running agents that use it now.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub in_use: u32,
+    /// When it ran out and was switched away from (Unix milliseconds); auto-switch skips it for an hour.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exhausted_at: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan: Option<String>,
+    /// Shortest window first, per-model ones last; empty until checked.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub windows: Vec<UsageWindowOverview>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extra: Option<ExtraUsageOverview>,
+    /// Codex: usage resets left.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reset_credits: Option<u32>,
+    /// When the usage shown was read (Unix milliseconds); absent while it is being checked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checked_at: Option<u64>,
+    /// Why the last check failed: `signedOut` or `failed`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
+}
+
+/// A usage window, worked out like the desktop's (`UsageWindowView`).
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UsageWindowOverview {
+    /// 300 is five hours, 10080 a week.
+    pub minutes: u32,
+    /// Counts only this model; absent for all models together.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// 0–100.
+    pub percent: f64,
+    /// Unix milliseconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resets_at: Option<u64>,
+    /// `normal`, `warning` (from 80%) or `critical` (from 95%).
+    pub level: String,
+    /// At this pace it runs out then (Unix milliseconds), before it resets.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runs_out_at: Option<u64>,
+}
+
+/// Usage paid for beyond the plan.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum ExtraUsageOverview {
+    /// Spent this month, and the cap.
+    Spend {
+        currency: String,
+        spent: f64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<f64>,
+    },
+    /// Credits bought.
+    Credits {
+        balance: f64,
+        #[serde(default)]
+        unlimited: bool,
+    },
 }
 
 /// 一条推送通知：哪个任务、现在什么状态、显示哪句话。文字由手机按自己的语言拼（`state.<code>`）。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Notice {
     pub task: TaskId,
@@ -81,6 +251,80 @@ pub struct Notice {
     /// 在等的提示、审阅的结论或最后一句话（已经截短）；没有时为空。
     #[serde(default)]
     pub text: String,
+    /// Why (see [`NoticeReason`]): phones pick the level and where a tap goes by it. Empty from old computers: phones
+    /// go by `state`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub reason: String,
+    /// The plan waiting for approval (`reason` = `plan`), to open it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan: Option<u64>,
+    /// Every item of the plan is an action whose risk is `read` or `reversible`: no task to create or continue, no
+    /// automation, no unknown action. Only such a plan may be approved from the lock screen.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub plan_safe: bool,
+    /// How many things wait for the user on this computer, for the app icon.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub badge: Option<u32>,
+    /// When the computer wrote it (Unix milliseconds): the newest count per computer wins.
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub at: u64,
+    /// The review round it is about (`reason` = `reviewed` / `decide`).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub round: u32,
+    /// A summary (`reason` = `summary`): how many tasks are done and how many wait for the user.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub done: u32,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub waiting: u32,
+    /// The things it is about ([`TaskOverview::waiting`]); empty for a plain state change, judged by the task's state.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keys: Vec<String>,
+}
+
+/// Why a push was sent ([`Notice::reason`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum NoticeReason {
+    /// The agent asks the user to pick or confirm.
+    Prompt,
+    /// Duolo Bot drafted a plan to approve.
+    Plan,
+    /// Duolo Bot asks the user to pick.
+    Ask,
+    /// The writer declined review findings: the user decides.
+    Decide,
+    Crashed,
+    ReviewFailed,
+    Written,
+    Reviewed,
+    /// Several at once, summed up.
+    Summary,
+}
+
+impl NoticeReason {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Prompt => "prompt",
+            Self::Plan => "plan",
+            Self::Ask => "ask",
+            Self::Decide => "decide",
+            Self::Crashed => "crashed",
+            Self::ReviewFailed => "reviewFailed",
+            Self::Written => "written",
+            Self::Reviewed => "reviewed",
+            Self::Summary => "summary",
+        }
+    }
+
+    /// The reason for a reminder that came from a state change alone.
+    pub fn of_state(state: TaskState) -> Self {
+        match state {
+            TaskState::NeedsYou => Self::Prompt,
+            TaskState::Crashed => Self::Crashed,
+            TaskState::ReviewFailed => Self::ReviewFailed,
+            TaskState::Passed | TaskState::Issues | TaskState::Reviewed => Self::Reviewed,
+            _ => Self::Written,
+        }
+    }
 }
 
 /// 列表页需要的全部内容。
@@ -132,6 +376,21 @@ pub struct Overview {
     /// not to. Old phones ignore it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub theme: Option<PhoneTheme>,
+    /// What this computer can do beyond the first version, by name ([`feature`]); phones grey out the rest and say
+    /// the computer is too old. Old computers don't send it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub features: Vec<String>,
+    /// How many things wait for the user on this computer and its hosts, counted from the tasks' [`TaskOverview::waiting`]
+    /// ([`crate::pending::count`]): the app icon's number, the same as a push's [`Notice::badge`]. Old computers don't
+    /// send it, and phones count for themselves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub badge: Option<u32>,
+    /// When [`Overview::badge`] was counted (the computer's Unix milliseconds), to keep the newer of it and a push's.
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub badge_at: u64,
+    /// Source time of the waiting keys and task states used to withdraw notifications.
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub notice_at: u64,
 }
 
 /// The bot's home for the phone: capabilities by group (already translated), shortcuts, follow-ups.
@@ -399,6 +658,13 @@ pub struct AgentOption {
     /// 图标的颜色（插件的 `icon_color`）；没有时用文字的颜色。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
+    /// Whether it can review in the background (`Engine::reviews_in_background`); unknown from old computers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reviews: Option<bool>,
+    /// In [`Overview::agents`]: installed only on a remote host, not on this computer. Offered for new tasks there, never
+    /// for this computer's tasks; a remote task's candidates are its project's [`ProjectOverview::agents`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub elsewhere: bool,
 }
 
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -416,6 +682,15 @@ pub struct ProjectOverview {
     /// numbers are the desktop's own for them (docs/design/wsl-host.md, section 9).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host: Option<String>,
+    /// What the computer can do ([`Overview::features`]) but the project's host can't: phones grey those out on its
+    /// tasks and say the host is too old.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missing: Vec<String>,
+    /// The agents installed on the project's remote host, as it knows them (whether each reviews); a remote task's
+    /// reviewer and handoff candidates. Empty for this computer's projects: theirs are [`Overview::agents`] not
+    /// [`AgentOption::elsewhere`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agents: Option<Vec<AgentOption>>,
 }
 
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -456,6 +731,10 @@ pub struct TaskOverview {
     /// 正在审阅时的开始时间（Unix 毫秒）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reviewing_since: Option<u64>,
+    /// The running review, by the number of its `review_started` event: [`crate::Command::CancelReview`] names it, so
+    /// a late stop doesn't stop the next one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review_run: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub review: Option<ReviewOverview>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -469,6 +748,25 @@ pub struct TaskOverview {
     /// 由哪个定时任务建的（定时任务的名字），列表上带个时钟标记。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub automation: Option<String>,
+    /// Runs in the project folder itself (no git worktree): it can only be relayed, not reviewed or forked.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub in_place: bool,
+    /// Agents that worked on it before and would pick their own conversation back up when relayed to.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub resumable: Vec<String>,
+    /// The account its writer uses ([`AccountOverview::id`]): the one it started with while it runs, the chosen one
+    /// otherwise. Absent when its agent has no accounts to pick from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
+    /// How many times its writer was given work (a message, a start) since Duolo started; a relay names the one the
+    /// user saw ([`crate::HandoffSeen::turn`]), so a message sent meanwhile isn't cut short.
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub turn: u64,
+    /// What it waits on the user for, one key per thing, each naming its version (a prompt's event, a plan, a finding
+    /// and the writer's reply to it): the same keys a push names ([`Notice::keys`]), so a phone withdraws a
+    /// notification once none of its keys is left. Old computers don't send it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub waiting: Vec<String>,
 }
 
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -487,6 +785,8 @@ pub struct PromptOverview {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReviewOverview {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub truncated: bool,
     /// Unix 毫秒。
     pub finished_at: u64,
     pub ok: bool,
@@ -507,9 +807,19 @@ pub struct ReviewOverview {
     /// 逐条问题；结论没照格式写时为空，手机只显示整段结论。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub findings: Vec<FindingOverview>,
+    /// What the user asked the reviewer to look at.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub focus: Option<String>,
+    /// The earlier rounds the computer still keeps, oldest first; read one with [`PhoneMessage::ReviewRound`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub earlier: Vec<u32>,
 }
 
 fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
+
+fn is_zero_u64(n: &u64) -> bool {
     *n == 0
 }
 
@@ -518,6 +828,8 @@ fn is_zero(n: &u32) -> bool {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FindingOverview {
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub revision: u64,
     pub id: u32,
     /// `critical`、`suggestion` 或 `style`。
     pub severity: String,
@@ -627,11 +939,38 @@ impl TaskState {
 impl Command {
     /// 到达时（`now`，Unix 毫秒）是不是已经太晚，不该再执行。
     pub fn is_expired(&self, at: u64, now: u64) -> bool {
-        let ttl = match self {
-            Self::Answer { .. } | Self::PressKeys { .. } | Self::Interrupt { .. } => LIVE_COMMAND_TTL_MS,
-            _ => COMMAND_TTL_MS,
-        };
+        let ttl = if self.is_live() { LIVE_COMMAND_TTL_MS } else { COMMAND_TTL_MS };
         now.saturating_sub(at) > ttl
+    }
+
+    /// A decision on what the user sees now (docs/design/mobile-architecture-rules.md, rule 1): phones send it only
+    /// while the computer is online and wait for its result, and a late one isn't run. The rest are intents that still
+    /// hold later, queued in the offline mailbox. New commands are decisions unless they are plainly intents
+    /// (`mobile/contract/wire.json` `commands`).
+    pub fn is_live(&self) -> bool {
+        !matches!(
+            self,
+            Self::CreateTask { .. }
+                | Self::SendMessage { .. }
+                | Self::CloseTask { .. }
+                | Self::OpenBot
+                | Self::NewBotConversation
+        )
+    }
+
+    /// The [`feature`] a computer needs to understand it; None for those every version knows.
+    pub fn feature(&self) -> Option<&'static str> {
+        match self {
+            Self::ReviewWith { .. } => Some(feature::REVIEW_WITH),
+            Self::CancelReview { .. } => Some(feature::CANCEL_REVIEW),
+            Self::SendFindings { .. } => Some(feature::SEND_FINDINGS),
+            Self::Handoff { .. } => Some(feature::HANDOFF),
+            Self::DecideFindingSeen { .. } => Some(feature::DECIDE_SEEN),
+            Self::ChooseAccount { .. } | Self::ChangeAccount { .. } | Self::SetAutoSwitchAccount { .. } => {
+                Some(feature::ACCOUNTS)
+            }
+            _ => None,
+        }
     }
 }
 
@@ -682,6 +1021,26 @@ mod tests {
             assert_eq!(serde_json::to_value(state).unwrap(), case["state"], "{}", case["name"]);
             assert_eq!(serde_json::to_value(state.group()).unwrap(), case["group"], "{}", case["name"]);
         }
+    }
+
+    /// Which commands are decisions, from the list all three share.
+    #[test]
+    fn decisions_and_intents_match_the_contract() {
+        let contract = contract();
+        let list = |kind: &str| -> Vec<String> {
+            contract["commands"][kind].as_array().unwrap().iter().map(|t| t.as_str().unwrap().to_string()).collect()
+        };
+        let (live, queued) = (list("live"), list("queued"));
+        let mut seen = 0;
+        for case in contract["phone"].as_array().unwrap() {
+            let Some(command) = case["json"].get("command") else { continue };
+            let kind = command["type"].as_str().unwrap();
+            let command: Command = serde_json::from_value(command.clone()).unwrap();
+            assert!(live.iter().chain(&queued).any(|k| k == kind), "{kind} is in neither list");
+            assert_eq!(command.is_live(), live.iter().any(|k| k == kind), "{kind}");
+            seen += 1;
+        }
+        assert!(seen > 20);
     }
 
     #[test]

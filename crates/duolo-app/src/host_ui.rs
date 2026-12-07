@@ -34,6 +34,7 @@ impl Ui for DesktopUi {
     fn plugin_event(&self, event: UiEvent) {
         let _ = match event {
             UiEvent::AccountsChanged(meter) => self.0.emit("account-plugins-changed", meter),
+            UiEvent::AccountsSwitched => self.0.emit("accounts-switched", ()),
             UiEvent::TerminalOpened(task, agent) => self.0.emit("plugin-terminal-opened", (task, agent)),
             UiEvent::ActionState(action) => self.0.emit("plugin-action-state", action),
             UiEvent::UsageChanged => self.0.emit("reported-usage-changed", ()),

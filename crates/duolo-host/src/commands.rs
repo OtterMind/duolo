@@ -201,19 +201,7 @@ host_commands! {
 
     /// An agent's accounts on this host and whether each is signed in (asked of each at once: it reads the keychain).
     fn agent_accounts(host, agent: String) -> Vec<view::AccountView> {
-        let kind = AgentKind(agent);
-        let (agents, accounts, chosen) = {
-            let engine = host.engine();
-            (engine.agents().clone(), engine.accounts_of(&kind)?, engine.chosen_account(&kind).id())
-        };
-        let statuses: Vec<duolo_engine::AccountStatus> = std::thread::scope(|scope| {
-            let running: Vec<_> = accounts
-                .iter()
-                .map(|account| scope.spawn(|| duolo_engine::account_status(&agents, &kind, account)))
-                .collect();
-            running.into_iter().map(|h| h.join().unwrap_or_default()).collect()
-        });
-        Ok(accounts.iter().zip(statuses).map(|(a, s)| view::AccountView::new(a, s, &chosen)).collect())
+        crate::accounts::agent_accounts(host, &AgentKind(agent))
     }
 
     /// The account agents started from now on use.
@@ -272,14 +260,26 @@ host_commands! {
         Ok(engine.state().task(TaskId(task)).and_then(|t| t.review.clone()).map(|r| (r.finished_at * 1000, r.output)))
     }
 
+    /// Round `round` of the task's review, as a phone shows it, with its full text.
+    fn phone_review_round(host, task: u64, round: u32) -> Option<(duolo_core::wire::ReviewOverview, String)> {
+        Ok(crate::phone::review_round(&host.engine(), TaskId(task), round))
+    }
+
     /// A phone's command `id` (a task it creates remembers the id, so a retry doesn't create two).
     fn phone_execute(host, id: String, command: Command) -> CommandResult {
+        if matches!(command, Command::CreateTask { .. } | Command::Handoff { mode: duolo_core::HandoffMode::Fork, .. }) {
+            return Ok(ops::execute_creation_once(&host.engine, &id, command));
+        }
         Ok(ops::execute_from(&host.engine, Some(&id), command))
     }
 
     /// The task a phone's command `id` created, when it ran before (the desktop quit half-way).
     fn phone_created_by(host, id: String) -> Option<u64> {
-        Ok(ops::created_by(&host.engine, &id).map(|t| t.0))
+        Ok(ops::created_by(&host.engine, &id).and_then(|r| r.task.map(|t| t.0)))
+    }
+
+    fn phone_creation_result(host, id: String) -> Option<CommandResult> {
+        Ok(ops::created_by(&host.engine, &id))
     }
 
     /// A file pasted for an agent on this host from another computer (the desktop's clipboard): saved under its
@@ -430,6 +430,11 @@ host_commands! {
     fn cancel_review(host, task: u64) -> () {
         host.engine().cancel_review(TaskId(task));
         Ok(())
+    }
+
+    /// Sends the writer review round `round`'s open findings (or only `items`), worded the same as for phones.
+    fn send_findings(host, task: u64, round: u32, items: Option<Vec<u32>>) -> () {
+        ops::send_findings(&host.engine, None, TaskId(task), round, items.as_deref())
     }
 
     /// Your decision on a review finding the writer declined: `accepted` leaves it, `must_fix` has it fixed anyway.

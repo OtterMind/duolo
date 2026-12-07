@@ -296,7 +296,7 @@ func events(_ range: ClosedRange<Int>, latest: Int, task: Int = 3) -> String {
         try await until("acked") { Set(["x", "y", "good"]).isSubset(of: rig.acked) }
     }
 
-    @Test func messagesSentOfflineGoOutOnceWithTheSameId() async throws {
+    @Test func intentsGoOutWithTheSameIdUntilAnswered() async throws {
         let rig = try Rig()
         try await rig.engine.submit(.sendMessage(task: 3, text: "hi"))
         let id = try rig.store.outbox("mac")[0].id
@@ -310,19 +310,38 @@ func events(_ range: ClosedRange<Int>, latest: Int, task: Int = 3) -> String {
         try await until("resent") { rig.relay.sent.filter { $0["id"].string == id }.count == 2 }
         rig.relay.push(.object(["type": .string("sent"), "id": .string(id)]))
         try await until("marked") { try rig.store.outbox("mac")[0].state == .sent }
-        // 服务器收下了：再重连不重发，等电脑的结果。
-        rig.relay.drop(1006)
-        try await until("reconnect again") { rig.relay.openCount == 3 }
-        try await rig.hello(online: true)
+        // The server took it but no result came: the computer may have quit after taking it from its mailbox. Sent
+        // again with the same id on the next connection (it runs each id once), until the result comes.
+        rig.relay.push(.object(["type": .string("presence"), "device": .string("mac"), "online": .bool(true)]))
+        try await until("resent once more") { rig.relay.sent.filter { $0["id"].string == id }.count == 3 }
+        // The mailbox is full this time: the first one may still have been run, so it isn't failed but goes again.
+        rig.relay.push(.object(["type": .string("error"), "code": .string("mailboxFull"), "id": .string(id)]))
+        rig.relay.push(.object(["type": .string("presence"), "device": .string("mac"), "online": .bool(true)]))
+        try await until("still sent") { rig.relay.sent.filter { $0["id"].string == id }.count == 4 }
+        #expect(try rig.store.outbox("mac")[0].state == .sent)
         rig.desktop(#"{"v":1,"type":"result","id":"\#(id)","result":{"ok":true}}"#)
         try await until("done") { try rig.store.outbox("mac").isEmpty }
-        #expect(rig.relay.sent.filter { $0["id"].string == id }.count == 2)
+        #expect(rig.relay.sent.filter { $0["id"].string == id }.count == 4)
+    }
+
+    /// A full mailbox on a task to make, with no word whether an earlier sending got through: kept with its id, never
+    /// failed for a retry that would make a second one.
+    @Test func aFullMailboxDoesNotFailATaskToMake() async throws {
+        let rig = try Rig()
+        try await rig.online()
+        try await rig.engine.submit(.createTask(project: "p", prompt: "go", base: nil, writer: nil, reviewer: nil))
+        let id = try rig.store.outbox("mac")[0].id
+        try await until("sent") { rig.relay.sent.contains { $0["id"].string == id } }
+        rig.relay.push(.object(["type": .string("error"), "code": .string("mailboxFull"), "id": .string(id)]))
+        rig.relay.push(.object(["type": .string("presence"), "device": .string("mac"), "online": .bool(true)]))
+        try await until("sent again") { rig.relay.sent.filter { $0["id"].string == id }.count == 2 }
+        #expect(try rig.store.outbox("mac")[0].state != .failed)
     }
 
     @Test func rejectedCommandsStayVisibleAndCanBeRetried() async throws {
         let rig = try Rig()
         try await rig.online()
-        try await rig.engine.submit(.startReview(task: 3))
+        try await rig.engine.submit(.closeTask(task: 3))
         let id = try rig.store.outbox("mac")[0].id
         rig.desktop(#"{"v":1,"type":"result","id":"\#(id)","result":{"ok":false,"error":"taskNotFound"}}"#)
         try await until("failed") { try rig.store.outbox("mac").first?.state == .failed }
@@ -330,6 +349,46 @@ func events(_ range: ClosedRange<Int>, latest: Int, task: Int = 3) -> String {
         try await rig.engine.retry(id)
         let again = try rig.store.outbox("mac")
         #expect(again.count == 1 && again[0].id != id && again[0].state == .queued)
+    }
+
+    /// A task made whose agent didn't start isn't made again; a command the computer took and then forgot can't be
+    /// called done or expired.
+    @Test func madeButNotStartedIsKeptAndForgottenIsUnsure() async throws {
+        let rig = try Rig()
+        try await rig.online()
+        try await rig.engine.submit(.createTask(project: "p", prompt: "go", base: nil, writer: nil, reviewer: nil))
+        let made = try rig.store.outbox("mac")[0].id
+        rig.desktop(#"{"v":1,"type":"result","id":"\#(made)","result":{"ok":false,"task":9,"error":"internal"}}"#)
+        try await until("kept") { try rig.store.outbox("mac").isEmpty }
+
+        try await rig.engine.submit(.closeTask(task: 3))
+        let id = try rig.store.outbox("mac")[0].id
+        rig.relay.push(.object(["type": .string("sent"), "id": .string(id)]))
+        try await until("marked") { try rig.store.outbox("mac")[0].state == .sent }
+        rig.desktop(#"{"v":1,"type":"result","id":"\#(id)","result":{"ok":false,"error":"commandExpired"}}"#)
+        try await until("unsure") { try rig.store.outbox("mac").first?.state == .failed }
+        #expect(try rig.store.outbox("mac")[0].error == "noReply")
+    }
+
+    /// A round asked for while the computer is away is asked for once it is back; a host that couldn't be asked keeps
+    /// nothing and says so.
+    @Test func roundsAskedOfflineAreAskedOnceBack() async throws {
+        let rig = try Rig()
+        let changes = await rig.engine.changes()
+        await rig.engine.requestReviewRound(task: 4, round: 1)
+        try await rig.online()
+        try await until("asked") { rig.received.contains { $0["type"].string == "review_round" && $0["round"].int == 1 } }
+        rig.desktop(#"{"v":1,"type":"review_round","task":4,"round":1,"unavailable":true}"#)
+        for await change in changes where change == .roundUnavailable(task: 4, round: 1) { break }
+        #expect(try rig.store.reviewRound("mac", 4, 1) == nil)
+    }
+
+    /// A task gone from the overview takes its stored review rounds with it, as on Android.
+    @Test func roundsOfAGoneTaskAreCleared() async throws {
+        let rig = try Rig()
+        try rig.store.saveReviewRound(nil, output: "", round: 1, task: 4, for: "mac")
+        _ = try rig.store.save(try JSONDecoder().decode(Overview.self, from: Data(overview(rev: 5, tasks: [(3, 1)]).utf8)), for: "mac")
+        #expect(try rig.store.reviewRound("mac", 4, 1) == nil)
     }
 
     @Test func answersAreNeverQueued() async throws {
@@ -341,6 +400,7 @@ func events(_ range: ClosedRange<Int>, latest: Int, task: Int = 3) -> String {
         async let answer: Void = rig.engine.submit(.answer(task: 3, option: 0, prompt: 7))
         try await until("answer sent") { rig.received.contains { $0["command"]["prompt"].int == 7 } }
         let id = rig.received.first { $0["type"].string == "command" }!["id"].string
+        #expect(rig.relay.sent.contains { $0["id"].string == id && $0["transient"].bool })
         rig.desktop(#"{"v":1,"type":"result","id":"\#(id)","result":{"ok":false,"error":"promptChanged"}}"#)
         do {
             try await answer
@@ -351,20 +411,32 @@ func events(_ range: ClosedRange<Int>, latest: Int, task: Int = 3) -> String {
         #expect(try rig.store.outbox("mac").isEmpty)
     }
 
+    /// A fork is a decision like the rest: one that times out says so and stays out of the outbox; the overview shows
+    /// whether it was made.
+    @Test func aTimedOutForkIsUnsureAndNotQueued() async throws {
+        let rig = try Rig { $0.reply = .milliseconds(80) }
+        try await rig.online()
+        let fork = Command.handoff(task: 3, to: "test", mode: .fork, request: "", seen: nil)
+        await #expect(throws: AppError.noReply) { try await rig.engine.submit(fork) }
+        #expect(try rig.store.outbox("mac").isEmpty)
+    }
+
     @Test func answersFailWhenTheConnectionDropsOrNobodyReplies() async throws {
         let rig = try Rig { $0.reply = .milliseconds(80) }
         try await rig.online()
-        await #expect(throws: AppError.network) { try await rig.engine.submit(.interrupt(task: 3)) }
+        // Sent, but no result in time: it may have been done.
+        await #expect(throws: AppError.noReply) { try await rig.engine.submit(.interrupt(task: 3)) }
 
         let slow = try Rig()
         try await slow.online()
         async let answer: Void = slow.engine.submit(.interrupt(task: 3))
         try await until("sent") { slow.received.contains { $0["type"].string == "command" } }
+        // Cut off after it was sent: it may have been done too, not something to just try again.
         slow.relay.drop(1006)
         do {
             try await answer
             Issue.record("should fail")
-        } catch { #expect(error as? AppError == .network) }
+        } catch { #expect(error as? AppError == .noReply) }
     }
 
     @Test func stopsWhenUnlinked() async throws {

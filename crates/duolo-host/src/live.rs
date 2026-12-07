@@ -73,6 +73,38 @@ pub struct TaskStatus {
     pub reviewer: String,
     /// The last thing the agent said.
     pub last: String,
+    /// What it waits on the user for (`reminders::waiting`), so the desktop's reminders see a new question or plan as
+    /// they do for its own tasks; old hosts don't send it.
+    #[serde(default)]
+    pub waiting: Vec<String>,
+    /// The reminder's text for those, worded here (`reminders::word`): the desktop can't, it has no prompts or plans
+    /// of this host. Kept for desktops that don't read [`TaskStatus::worded`].
+    #[serde(default)]
+    pub text: String,
+    /// Each thing it waits for, worded on its own (`reminders::word_each`): the desktop words a reminder from those
+    /// its keys name, as it does for its own tasks. Old hosts don't send it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub worded: Vec<KeyWords>,
+    /// Its last review's round, for a reminder that the review is done.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub round: u32,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
+
+/// One thing a remote host's task waits for, as its reminder says it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct KeyWords {
+    /// The waiting keys it is about (a review's findings together).
+    pub keys: Vec<String>,
+    /// Duolo Bot's name for its plans and questions; None for the task's title.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    pub text: String,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub round: u32,
 }
 
 pub fn states_report(snapshot: &Snapshot, live: usize) -> StatesReport {
@@ -96,6 +128,16 @@ pub fn states_report(snapshot: &Snapshot, live: usize) -> StatesReport {
                 .unwrap_or_default(),
             reviewer: task.reviewer.name.clone(),
             last: task.last.clone(),
+            waiting: crate::reminders::waiting(snapshot, task),
+            text: {
+                let waiting = crate::reminders::waiting(snapshot, task);
+                crate::reminders::word(snapshot, task, &waiting).map(|w| w.text).unwrap_or_default()
+            },
+            worded: crate::reminders::word_each(snapshot, task, &crate::reminders::waiting(snapshot, task))
+                .into_iter()
+                .map(|w| KeyWords { keys: w.keys, title: w.title, text: w.text, round: w.round })
+                .collect(),
+            round: task.review.as_ref().map_or(0, |r| r.round),
         })
         .collect();
     StatesReport { tasks, running: snapshot.running, needs_input: snapshot.needs_input, live }

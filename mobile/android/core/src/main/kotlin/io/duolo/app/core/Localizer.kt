@@ -30,13 +30,19 @@ class Localizer(val code: String, open: (String) -> InputStream) {
 
     /** 错误码对应的说明。Only the code reaches the phone, so a text that would name a plugin uses its unnamed version. */
     fun error(code: String): String {
+        if (code in setOf("hostNotConnected", "hostDisconnected", "hostNotResponding")) return this("error.$code", "host" to "WSL")
         val key = "error.${UNNAMED[code] ?: code}"
         return if (key in base) this(key) else this("error.internal", "message" to code)
     }
 
     companion object {
-        /** Error codes whose desktop text has a `{plugin}` the phone is not sent, and the text to use instead (same as iOS). */
-        private val UNNAMED = mapOf("pluginUnavailable" to "pluginUnavailableUnnamed")
+        /** Error codes whose desktop text names something (`{plugin}`, `{host}`) the phone is not sent, and the text to use
+         *  instead (same as iOS). */
+        private val UNNAMED = mapOf(
+            "pluginUnavailable" to "pluginUnavailableUnnamed",
+            "hostTooOld" to "hostTooOldUnnamed",
+            "findingNotFound" to "findingNotFoundUnnamed",
+        )
 
         /** 支持的语言，名字用该语言自己的写法。与 app/src/i18n/index.tsx 的 `LOCALES` 一致。 */
         val locales = listOf(

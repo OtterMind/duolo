@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { Check, ChevronDown, ChevronRight, CircleSlash, X } from "lucide-react";
 import { useT, type MessageKey } from "../i18n";
 import { api, type Finding, type Review, type Task } from "../lib/api";
@@ -35,11 +35,8 @@ export function ReviewPanel({
   const sendToWriter = (text: string) => api.sendText({ task: task.id, agent: writer.id }, text, true);
   const onSend = () => {
     if (!review || !writer) return;
-    const agent = review.reviewer?.name ?? task.reviewer.name;
-    const text = todo
-      ? `${t("review.handoffItems", { agent })}\n\n${remaining.map(findingLine).join("\n")}`
-      : `${t("review.handoff", { agent })}\n\n${review.output}`;
-    void sendToWriter(text).catch(onError);
+    // Worded by the computer, the same as when sent from a phone.
+    void api.sendFindings(task.id, review.round).catch(onError);
     onClose();
   };
   const onDecide = (f: Finding, decision: "accepted" | "must_fix") => {
@@ -76,6 +73,7 @@ export function ReviewPanel({
               writer: writerName,
             })}</p>
         )}
+        {running && task.reviewProgress.length > 0 && <ReviewProgress lines={task.reviewProgress} />}
         {review && <ReviewRound review={review} now={now} onDecide={onDecide} />}
         {!running && !review && <p className="review-note">{t("review.none")}</p>}
         {task.earlierReviews.length > 0 && (
@@ -128,6 +126,28 @@ export function ReviewPanel({
   );
 }
 
+/** What the reviewer did lately, while it runs; follows the newest line unless the user scrolled up to read. */
+function ReviewProgress({ lines }: { lines: string[] }) {
+  const box = useRef<HTMLDivElement>(null);
+  const following = useRef(true);
+  useEffect(() => {
+    const el = box.current;
+    if (el && following.current) el.scrollTop = el.scrollHeight;
+  }, [lines]);
+  return (
+    <div
+      ref={box}
+      className="review-progress"
+      onScroll={(e) => {
+        const el = e.currentTarget;
+        following.current = el.scrollHeight - el.scrollTop - el.clientHeight < 8;
+      }}
+    >
+      {lines.map((line, i) => <div key={i}>{line}</div>)}
+    </div>
+  );
+}
+
 /** Earlier rounds are read-only. */
 function ReviewRound({
   review,
@@ -149,6 +169,7 @@ function ReviewRound({
         {!onDecide && <span className="meta">· {t("common.ago", { time: elapsed(review.finishedAt, now) })}</span>}
       </div>
       {review.reason && <p className="review-note">{t("review.reason", { reason: review.reason })}</p>}
+      {review.focus && <p className="review-note">{t("review.focus", { focus: review.focus })}</p>}
       {structured ? (
         <>
           <p className="review-summary">{review.summary}</p>
@@ -222,11 +243,6 @@ const SEVERITY: Record<Finding["severity"], MessageKey> = {
   suggestion: "review.severity.suggestion",
   style: "review.severity.style",
 };
-
-/** Preserve finding IDs when handing review feedback to the writer. */
-function findingLine(f: Finding): string {
-  return `${f.id}. [${f.severity}] ${f.location ? `${f.location} — ` : ""}${f.text}`;
-}
 
 /** The note for an empty list of reviewers: it may just not be known yet. */
 const EMPTY_NOTE: Record<EnvStatus, MessageKey> = {

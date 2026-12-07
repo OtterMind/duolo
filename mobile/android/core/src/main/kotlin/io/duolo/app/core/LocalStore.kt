@@ -32,6 +32,9 @@ data class Computer(
     val desktopKey: String,
 )
 
+/** An earlier round of a review as stored: null [review] when the computer no longer kept it. */
+data class StoredRound(val review: ReviewOverview?, val output: String)
+
 /** 还没有结果的命令，或者没成功的。成功的就删掉了。 */
 data class OutboxItem(val id: String, val command: Command, val at: Long, val state: State, val error: String? = null) {
     enum class State { queued, sent, failed }
@@ -59,6 +62,12 @@ class LocalStore(private val db: Db) {
                   computer text not null, task integer not null, finished_at integer not null, output text not null, primary key (computer, task))""",
                 """create table outbox (
                   id text primary key, computer text not null, json text not null, at integer not null, state text not null, error text)""",
+            ),
+            // Earlier rounds of a task's review, asked for once; `json` is null when the computer no longer kept it.
+            listOf(
+                """create table review_round (
+                  computer text not null, task integer not null, round integer not null, json text, output text not null,
+                  primary key (computer, task, round))""",
             ),
         )
         steps.forEachIndexed { i, statements ->
@@ -104,7 +113,7 @@ class LocalStore(private val db: Db) {
 
     fun remove(computer: String) = locked {
         db.transaction {
-            for (table in listOf("overview", "event", "review", "outbox")) db.run("delete from $table where computer = ?", computer)
+            for (table in listOf("overview", "event", "review", "review_round", "outbox")) db.run("delete from $table where computer = ?", computer)
             db.run("delete from computer where id = ?", computer)
         }
     }
@@ -130,7 +139,7 @@ class LocalStore(private val db: Db) {
                 if (current != null && current >= overview.rev) return@transaction false
                 db.run("insert or replace into overview (computer, rev, json) values (?, ?, ?)", computer, overview.rev, json)
                 val keep = overview.tasks.joinToString(",") { it.id.toString() }
-                for (table in listOf("event", "review")) db.run("delete from $table where computer = ? and task not in ($keep)", computer)
+                for (table in listOf("event", "review", "review_round")) db.run("delete from $table where computer = ? and task not in ($keep)", computer)
                 true
             }
         }
@@ -185,6 +194,25 @@ class LocalStore(private val db: Db) {
 
     fun review(computer: String, task: Long): String? = locked {
         db.query("select output from review where computer = ? and task = ?", computer, task) { it.text(0) }.firstOrNull()
+    }
+
+    // ---- Earlier review rounds ----
+
+    fun saveReviewRound(review: ReviewOverview?, output: String, round: Int, task: Long, computer: String) {
+        val json = review?.let { WireJson.encodeToString(it) }
+        locked {
+            db.run(
+                "insert or replace into review_round (computer, task, round, json, output) values (?, ?, ?, ?, ?)",
+                computer, task, round.toLong(), json, output,
+            )
+        }
+    }
+
+    /** A round asked for before: its review (null when the computer no longer had it) and text; null when never asked. */
+    fun reviewRound(computer: String, task: Long, round: Int): StoredRound? = locked {
+        db.query("select json, output from review_round where computer = ? and task = ? and round = ?", computer, task, round.toLong()) { row ->
+            StoredRound(row.textOrNull(0)?.let { runCatching { WireJson.decodeFromString<ReviewOverview>(it) }.getOrNull() }, row.text(1))
+        }.firstOrNull()
     }
 
     // ---- 待发送 ----

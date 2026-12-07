@@ -3,9 +3,11 @@ package io.duolo.app.core
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -21,6 +23,7 @@ import org.bouncycastle.crypto.params.KeyParameter
 import org.bouncycastle.crypto.params.X25519PrivateKeyParameters
 import org.bouncycastle.crypto.params.X25519PublicKeyParameters
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -318,7 +321,7 @@ class SyncTest {
     }
 
     @Test
-    fun messagesSentOfflineGoOutOnceWithTheSameId() = test {
+    fun intentsGoOutWithTheSameIdUntilAnswered() = test {
         val rig = Rig()
         rig.engine.submit(Command.SendMessage(3, "hi"))
         val id = rig.store.outbox("mac")[0].id
@@ -333,13 +336,35 @@ class SyncTest {
         until("resent") { times() == 2 }
         rig.relay.push("""{"type":"sent","id":"$id"}""")
         until("marked") { rig.store.outbox("mac")[0].state == OutboxItem.State.sent }
-        // 服务器收下了：再重连不重发，等电脑的结果。
-        rig.relay.drop(1006)
-        until("reconnect again") { rig.relay.opens.get() == 3 }
-        rig.hello(true)
+        // The server took it but no result came: the computer may have quit after taking it from its mailbox. Sent
+        // again with the same id on the next connection (it runs each id once), until the result comes.
+        rig.relay.push("""{"type":"presence","device":"mac","online":true}""")
+        until("resent once more") { times() == 3 }
+        // The mailbox is full this time: the first one may still have been run, so it isn't failed but goes again.
+        rig.relay.push("""{"type":"error","code":"mailboxFull","id":"$id"}""")
+        rig.relay.push("""{"type":"presence","device":"mac","online":true}""")
+        until("still sent") { times() == 4 }
+        assertEquals(OutboxItem.State.sent, rig.store.outbox("mac")[0].state)
         rig.desktop("""{"v":1,"type":"result","id":"$id","result":{"ok":true}}""")
         until("done") { rig.store.outbox("mac").isEmpty() }
-        assertEquals(2, times())
+        assertEquals(4, times())
+        rig.engine.stop()
+    }
+
+    /** A full mailbox on a task to make, with no word whether an earlier sending got through: kept with its id, never
+     *  failed for a retry that would make a second one. Same as iOS. */
+    @Test
+    fun aFullMailboxDoesNotFailATaskToMake() = test {
+        val rig = Rig()
+        rig.online()
+        rig.engine.submit(Command.CreateTask("p", "go"))
+        val id = rig.store.outbox("mac")[0].id
+        fun times() = rig.relay.sent.count { it.text("id") == id }
+        until("sent") { times() == 1 }
+        rig.relay.push("""{"type":"error","code":"mailboxFull","id":"$id"}""")
+        rig.relay.push("""{"type":"presence","device":"mac","online":true}""")
+        until("sent again") { times() == 2 }
+        assertTrue(rig.store.outbox("mac")[0].state != OutboxItem.State.failed)
         rig.engine.stop()
     }
 
@@ -347,7 +372,7 @@ class SyncTest {
     fun rejectedCommandsStayVisibleAndCanBeRetried() = test {
         val rig = Rig()
         rig.online()
-        rig.engine.submit(Command.StartReview(3))
+        rig.engine.submit(Command.CloseTask(3))
         val id = rig.store.outbox("mac")[0].id
         rig.desktop("""{"v":1,"type":"result","id":"$id","result":{"ok":false,"error":"taskNotFound"}}""")
         until("failed") { rig.store.outbox("mac").firstOrNull()?.state == OutboxItem.State.failed }
@@ -355,6 +380,44 @@ class SyncTest {
         rig.engine.retry(id)
         val again = rig.store.outbox("mac")
         assertTrue(again.size == 1 && again[0].id != id && again[0].state == OutboxItem.State.queued)
+        rig.engine.stop()
+    }
+
+    /** A task made whose agent didn't start isn't made again; a command the computer took and then forgot can't be
+     *  called done or expired. */
+    @Test
+    fun madeButNotStartedIsKeptAndForgottenIsUnsure() = test {
+        val rig = Rig()
+        rig.online()
+        rig.engine.submit(Command.CreateTask("p", "go"))
+        val made = rig.store.outbox("mac")[0].id
+        rig.desktop("""{"v":1,"type":"result","id":"$made","result":{"ok":false,"task":9,"error":"internal"}}""")
+        until("kept") { rig.store.outbox("mac").isEmpty() }
+
+        rig.engine.submit(Command.CloseTask(3))
+        val id = rig.store.outbox("mac")[0].id
+        rig.relay.push("""{"type":"sent","id":"$id"}""")
+        until("marked") { rig.store.outbox("mac")[0].state == OutboxItem.State.sent }
+        rig.desktop("""{"v":1,"type":"result","id":"$id","result":{"ok":false,"error":"commandExpired"}}""")
+        until("unsure") { rig.store.outbox("mac").firstOrNull()?.state == OutboxItem.State.failed }
+        assertEquals("noReply", rig.store.outbox("mac")[0].error)
+        rig.engine.stop()
+    }
+
+    /** A round asked for while the computer is away is asked for once it is back; a host that couldn't be asked keeps
+     *  nothing and says so. */
+    @Test
+    fun roundsAskedOfflineAreAskedOnceBack() = test {
+        val rig = Rig()
+        val changes = mutableListOf<SyncEngine.Change>()
+        val watching = launch { rig.engine.changes.collect { changes += it } }
+        rig.engine.requestReviewRound(4, 1)
+        rig.online()
+        until("asked") { rig.received.any { it.text("type") == "review_round" && it["round"]?.jsonPrimitive?.int == 1 } }
+        rig.desktop("""{"v":1,"type":"review_round","task":4,"round":1,"unavailable":true}""")
+        until("unavailable") { SyncEngine.Change.RoundUnavailable(4, 1) in changes }
+        assertNull(rig.store.reviewRound("mac", 4, 1))
+        watching.cancel()
         rig.engine.stop()
     }
 
@@ -367,9 +430,21 @@ class SyncTest {
         val answer = async { errorOf { rig.engine.submit(Command.Answer(3, 0, 7)) } }
         until("sent") { rig.asked("command") }
         val command = rig.received.first { it.text("type") == "command" }
+        assertTrue(rig.relay.sent.any { it.text("id") == command.text("id") && it.text("transient") == "true" })
         assertEquals(7L, command.getValue("command").jsonObject.getValue("prompt").jsonPrimitive.long)
         rig.desktop("""{"v":1,"type":"result","id":"${command.text("id")}","result":{"ok":false,"error":"promptChanged"}}""")
         assertEquals(AppError("promptChanged"), answer.await())
+        assertTrue(rig.store.outbox("mac").isEmpty())
+        rig.engine.stop()
+    }
+
+    /** A fork is a decision like the rest: one that times out says so and stays out of the outbox; the overview shows
+     *  whether it was made. Same as iOS. */
+    @Test
+    fun aTimedOutForkIsUnsureAndNotQueued() = test {
+        val rig = Rig(SyncEngine.Timing(reply = 80, backoff = { 5L }))
+        rig.online()
+        assertEquals(AppError.noReply, errorOf { rig.engine.submit(Command.Handoff(3, "test", HandoffMode.FORK)) })
         assertTrue(rig.store.outbox("mac").isEmpty())
         rig.engine.stop()
     }
@@ -378,15 +453,16 @@ class SyncTest {
     fun answersFailWhenTheConnectionDropsOrNobodyReplies() = test {
         val rig = Rig(SyncEngine.Timing(reply = 80, backoff = { 5L }))
         rig.online()
-        assertEquals(AppError.network, errorOf { rig.engine.submit(Command.Interrupt(3)) })
+        assertEquals(AppError.noReply, errorOf { rig.engine.submit(Command.Interrupt(3)) })
         rig.engine.stop()
 
         val slow = Rig()
         slow.online()
         val answer = async { errorOf { slow.engine.submit(Command.Interrupt(3)) } }
         until("sent") { slow.asked("command") }
+        // Cut off after it was sent: it may have been done too, not something to just try again.
         slow.relay.drop(1006)
-        assertEquals(AppError.network, answer.await())
+        assertEquals(AppError.noReply, answer.await())
         slow.engine.stop()
     }
 

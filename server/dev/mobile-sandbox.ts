@@ -157,9 +157,12 @@ interface Task {
   writer: string;
   reviewer: string;
   since: number;
+  turn?: number;
   updatedAt: number;
   prompt?: { seq: number; question: string; detail: string; options: string[] };
   reviewingSince?: number;
+  /** The running review's `review_started` event (cancel_review names it). */
+  reviewRun?: number;
   review?: {
     finishedAt: number;
     ok: boolean;
@@ -170,15 +173,27 @@ interface Task {
     round?: number;
     reviewer?: string;
     reason?: string;
+    focus?: string;
     findings?: Finding[];
+    /** Earlier rounds kept (review_round asks for one). */
+    earlier?: number[];
   };
+  /** The earlier rounds of its review, by round. */
+  rounds?: Record<number, { review: Omit<NonNullable<Task["review"]>, "output" | "earlier">; output: string }>;
   diff?: { files: number; insertions: number; deletions: number };
   /** 由哪个定时任务建的（定时任务的名字）。 */
   automation?: string;
+  /** Works in the project's own folder: a handoff can't fork it. */
+  inPlace?: boolean;
+  /** Agents whose earlier session in this task can be picked up again. */
+  resumable?: string[];
+  /** The account its writer uses (`AccountOverview.id`). */
+  account?: string;
   events: Event[];
 }
 
 interface Finding {
+  revision?: number;
   id: number;
   severity: string;
   location: string | null;
@@ -251,6 +266,48 @@ function stateOf(t: Task): string {
 }
 const minute = 60_000;
 const tasks: Task[] = [];
+
+// The computer's AI accounts (wire.rs `AccountsOverview`): two for Claude, the first nearly used up, one for Codex.
+let accountVersion = "";
+let autoSwitch = true;
+const accounts: Record<string, Record<string, unknown>[]> = {
+  claude: [
+    {
+      id: "", source: "default", email: "me@example.com", signedIn: true, chosen: true, inUse: 2, plan: "Max",
+      windows: [
+        { minutes: 300, percent: 86.5, resetsAt: Date.now() + 95 * minute, level: "warning", runsOutAt: Date.now() + 40 * minute },
+        { minutes: 10080, percent: 41.2, resetsAt: Date.now() + 3 * 24 * 60 * minute, level: "normal" },
+      ],
+      extra: { kind: "spend", currency: "USD", spent: 12.5, limit: 50.0 },
+    },
+    {
+      id: "9f86d081884c7d65", source: "duolo", email: "work@example.com", signedIn: true, chosen: false, inUse: 0, plan: "Pro",
+      windows: [{ minutes: 300, percent: 12.0, resetsAt: Date.now() + 200 * minute, level: "normal" }],
+    },
+  ],
+  codex: [
+    {
+      id: "", source: "default", email: "", signedIn: true, chosen: true, inUse: 1,
+      windows: [{ minutes: 300, percent: 23.4, resetsAt: Date.now() + 150 * minute, level: "normal" }],
+      extra: { kind: "credits", balance: 120.0, unlimited: false },
+    },
+  ],
+};
+
+/** The accounts as the computer answers `accounts`: `checked` says when usage was last read. */
+function accountsOverview(checked: boolean) {
+  return {
+    v: 1,
+    type: "accounts",
+    at: Date.now(),
+    autoSwitch,
+    agents: Object.entries(accounts).map(([kind, list]) => ({
+      agent: agent(kind),
+      usage: true,
+      accounts: list.map((a) => ({ ...a, ...(checked ? { checkedAt: Date.now() } : {}) })),
+    })),
+  };
+}
 const plans: Plan[] = [];
 
 /** 定时任务，和 wire.rs 的 AutomationOverview 一样（最近的执行在前）。 */
@@ -287,6 +344,7 @@ function addTask(project: string, title: string, branch: string, ago: number, wr
 }
 
 function record(task: Task, type: string, fields: Record<string, unknown> = {}, at = Date.now()) {
+  if (type === "message" && fields.speaker === "user") task.turn = (task.turn ?? 0) + 1;
   const event: Event = { task: task.id, seq: task.events.length + 1, at, type, ...fields };
   task.events.push(event);
   task.updatedAt = at;
@@ -318,8 +376,11 @@ function seed() {
   say(csv, "agent", "The export works and can be filtered by date. I'd like to run the tests to make sure nothing else broke.", now - 2 * minute);
   record(csv, "diff", { files: 3, insertions: 96, deletions: 4 }, now - 2 * minute);
   ask(csv, "Do you want to proceed?", "pnpm test --filter orders", ["Yes", "Yes, and don't ask again for this task", "No, and tell Claude what to do differently"], now - minute);
+  // Its account is nearly used up: the task shows a usage ring.
+  csv.account = "";
 
   const deps = addTask("shop", "Upgrade dependencies", "chore/deps", 26 * 60 * minute, "codex", "claude");
+  deps.resumable = ["claude"];
   say(deps, "user", "Upgrade everything to the latest version", now - 26 * 60 * minute);
   tool(deps, "shell", "pnpm update --latest", now - 25 * 60 * minute);
   say(deps, "agent", "Everything is on the latest version. Build and tests pass.", now - 24 * 60 * minute);
@@ -328,6 +389,7 @@ function seed() {
   finishReview(deps, "issues", "CI still uses Node 18, so the build fails after merging. One more below.", "[ISSUES 2] CI still uses Node 18, so the build fails after merging.\n\n- **CI uses Node 18.** The new Vite needs 20.19 or later.\n- **Old esbuild in the lockfile.** Two copies get installed.", now - 23 * 60 * minute);
 
   const login = addTask("shop", "Fix the login redirect loop", "fix/login-redirect-loop", 6 * minute);
+  login.inPlace = true;
   say(login, "user", "After signing in it bounces between the login page and the home page. Please fix it.", now - 6 * minute);
   for (const f of ["router/guard.ts", "session/restore.ts", "pages/Login.tsx"]) tool(login, "Read", f, now - 5 * minute);
   say(login, "agent", "The route guard runs before the session is restored: at that moment there is no signed-in state, so it goes to the login page; once restored, the login page sends you back home.", now - 4 * minute);
@@ -395,6 +457,19 @@ function seed() {
       { id: 2, severity: "suggestion", location: "pnpm-lock.yaml", text: "Two copies of esbuild get installed.", fixed: false, note: "Comes from storybook; goes away when it upgrades next month", decision: null, open: true },
       { id: 3, severity: "style", location: null, text: "Sort the dependencies alphabetically.", fixed: false, note: "", decision: "accepted", open: false },
     ],
+    earlier: [1],
+  };
+  // The first round, which the phone asks for when it is opened.
+  deps.rounds = {
+    1: {
+      review: {
+        finishedAt: now - 90 * minute, ok: true, verdict: "issues", issues: 1, summary: "CI needs a newer Node", round: 1, reviewer: "codex",
+        findings: [
+          { id: 1, severity: "critical", location: ".github/workflows/ci.yml:12", text: "CI still uses Node 18; the new Vite needs 20.19 or later.", fixed: null, note: "", decision: null, open: true },
+        ],
+      },
+      output: "[ISSUES] CI needs a newer Node",
+    },
   };
 
   // Duolo Bot 一开始还没打开过：手机上点它时建好，先看到引导。
@@ -404,13 +479,35 @@ function seed() {
   status(tracking, "exited", now - 29 * 60 * minute);
 }
 
-function finishReview(task: Task, verdict: string, summary: string, output: string, at = Date.now()) {
+function finishReview(task: Task, verdict: string, summary: string, output: string, at = Date.now(), focus?: string) {
   const reviewer = task.reviewer;
   if (!task.events.some((e) => e.type === "review_started")) record(task, "review_started", { reviewer }, at - minute);
   const issues = verdict === "issues" ? 2 : 0;
   task.reviewingSince = undefined;
-  task.review = { finishedAt: at, ok: true, verdict, issues, summary, output };
+  task.reviewRun = undefined;
+  // Like the computer: the round before is kept, and the phone asks for it by number.
+  const before = task.review;
+  let round = 1;
+  if (before) {
+    const { output: previous, earlier, ...kept } = before;
+    const number = before.round ?? 1;
+    task.rounds = { ...task.rounds, [number]: { review: { ...kept, round: number }, output: previous } };
+    round = number + 1;
+  }
+  const earlier = Object.keys(task.rounds ?? {}).map(Number).sort((a, b) => a - b);
+  task.review = { finishedAt: at, ok: true, verdict, issues, summary, output, round, reviewer, ...(focus ? { focus } : {}), ...(earlier.length ? { earlier } : {}) };
   record(task, "review_finished", { ok: true, verdict, issues, summary }, at);
+}
+
+/** Starts a review (with `reviewer` and `focus` when given); it passes after a while unless it was stopped or restarted. */
+function startReview(task: Task, reviewer?: string, focus?: string) {
+  if (reviewer) task.reviewer = reviewer;
+  update(task, () => {
+    task.reviewingSince = Date.now();
+    task.reviewRun = record(task, "review_started", { reviewer: task.reviewer }).seq;
+  });
+  const run = task.reviewRun;
+  later(5000, () => task.reviewRun === run && update(task, () => finishReview(task, "pass", "No issues found", "[PASS] No issues found", Date.now(), focus)));
 }
 
 function openBot(): Task {
@@ -491,13 +588,14 @@ function overview() {
   return {
     v: 1,
     type: "overview",
+    noticeAt: Date.now(),
     rev: ++rev,
     projects: [
       { id: "shop", name: "shop", branch: "main", branches: ["main", "develop"] },
       { id: "docs", name: "docs", branch: "main", branches: ["main"] },
     ],
     tasks: tasks.map((t) => {
-      const { review, events, writer, reviewer, ...rest } = t;
+      const { review, events, writer, reviewer, rounds: _rounds, ...rest } = t;
       // Like the computer: a new conversation of the bot has nothing said in it yet.
       const start = events.findLastIndex((e) => e.type === "conversation_started");
       const last = events.slice(start + 1).findLast((e) => e.type === "message")?.text ?? "";
@@ -506,6 +604,8 @@ function overview() {
       return { ...rest, state, untitled: false, writer: agent(writer), reviewer: agent(reviewer), last, seq: events.length, ...(review ? { review: brief } : {}) };
     }),
     agents: Object.keys(NAMES).map(agent),
+    // What this simulated computer can do beyond the first version (wire.rs `feature`).
+    features: ["review_with", "cancel_review", "send_findings", "review_rounds", "handoff", "accounts", "decide_seen"],
     writer: "claude",
     reviewer: "codex",
     ...(bot ? { bot: bot.id } : {}),
@@ -626,9 +726,55 @@ function execute(command: Record<string, unknown>): { ok: boolean; task?: number
     broadcast(overview());
     return { ok: true };
   }
+  if (command.type === "choose_account" || command.type === "change_account") {
+    const list = accounts[String(command.agent)];
+    if (!list?.some((a) => a.id === command.account)) return { ok: false, error: "internal" };
+    if (command.type === "change_account" && (list.find(a => a.chosen)?.id !== command.previous || (command.expected != null && accountVersion !== command.expected))) return { ok: false, error: "taskChanged" };
+    accountVersion = String(command.version ?? "");
+    for (const a of list) a.chosen = a.id === command.account;
+    return { ok: true };
+  }
+  if (command.type === "set_auto_switch_account") {
+    accountVersion = "";
+    autoSwitch = Boolean(command.on);
+    return { ok: true };
+  }
   const task = tasks.find((t) => t.id === command.task);
   if (!task) return { ok: false, error: "taskNotFound" };
   switch (command.type) {
+    case "handoff": {
+      const to = String(command.to);
+      const request = command.request ? String(command.request) : "";
+      if (command.mode === "review") {
+        if (task.reviewRun !== undefined) return { ok: false, error: "reviewChanged" };
+        startReview(task, to, request || undefined);
+        return { ok: true };
+      }
+      if (command.mode === "fork") {
+        if (task.inPlace) return { ok: false, error: "needsGit" };
+        const fork = addTask(task.project, `${task.title} (${NAMES[to] ?? to})`, `duolo/${nextId}`, 0, to, task.writer);
+        update(fork, () => {
+          record(fork, "task_created", { title: fork.title, branch: fork.branch });
+          if (request) say(fork, "user", request);
+          status(fork, "running");
+        });
+        later(5000, () => update(fork, () => (say(fork, "agent", "Picked it up from where it was."), status(fork, "idle"))));
+        return { ok: true, task: fork.id };
+      }
+      // A relay stops a writer the user saw: one that moved on since isn't stopped.
+      const seen = command.seen as { writer?: string; since?: number; turn?: number } | undefined;
+      if (!seen || seen.writer !== task.writer || seen.since !== task.since || seen.turn !== (task.turn ?? 0)) return { ok: false, error: "taskChanged" };
+      const from = task.writer;
+      task.writer = to;
+      task.resumable = [...new Set([...(task.resumable ?? []), from])];
+      update(task, () => {
+        record(task, "writer_changed", { from: 0, to: 1, kind: to });
+        if (request) say(task, "user", request);
+        status(task, "running");
+      });
+      later(5000, () => update(task, () => (say(task, "agent", "I read through the work so far and carried on."), status(task, "idle"))));
+      return { ok: true };
+    }
     case "send_message":
       if (task === bot) {
         update(task, () => (say(task, "user", String(command.text)), status(task, "running"), tool(task, "Bash", "duolo status --json")));
@@ -649,8 +795,7 @@ function execute(command: Record<string, unknown>): { ok: boolean; task?: number
       later(6000, () => update(task, () => (say(task, "agent", option < 2 ? "All tests pass." : "OK, I won't run it."), status(task, "idle"))));
       // 方案里要审的：做完由 bot 叫审阅，这里直接审过。
       if (plans.some((p) => p.items.some((i) => i.created === task.id && i.review))) {
-        later(7000, () => update(task, () => ((task.reviewingSince = Date.now()), record(task, "review_started", { reviewer: task.reviewer }))));
-        later(11000, () => update(task, () => finishReview(task, "pass", "No issues found", "[PASS] No issues found")));
+        later(7000, () => startReview(task));
       }
       return { ok: true };
     }
@@ -665,12 +810,45 @@ function execute(command: Record<string, unknown>): { ok: boolean; task?: number
       return { ok: true };
     }
     case "start_review":
-      update(task, () => ((task.reviewingSince = Date.now()), record(task, "review_started", { reviewer: task.reviewer })));
-      later(5000, () => update(task, () => finishReview(task, "pass", "No issues found", "[PASS] No issues found")));
+      startReview(task);
       return { ok: true };
-    case "decide_finding": {
+    case "review_with":
+      if (task.reviewRun !== undefined) return { ok: false, error: "reviewChanged" };
+      startReview(task, command.reviewer ? String(command.reviewer) : undefined, command.focus ? String(command.focus) : undefined);
+      return { ok: true };
+    case "cancel_review":
+      // A stop that arrives late doesn't stop the next review.
+      if (task.reviewRun === undefined) return { ok: true };
+      if (task.reviewRun !== command.run) return { ok: false, error: "reviewChanged" };
+      task.reviewingSince = undefined;
+      task.reviewRun = undefined;
+      broadcast(overview());
+      return { ok: true };
+    case "send_findings": {
+      // The same answers as the engine's `findings_message`.
+      const review = task.review;
+      if (!review) return { ok: false, error: "noReview" };
+      if ((review.round ?? 1) !== command.round || task.reviewRun !== undefined) return { ok: false, error: "reviewChanged" };
+      const items = Array.isArray(command.items) ? (command.items as number[]) : null;
+      const findings = review.findings ?? [];
+      if (findings.length && items?.some((id) => !findings.some((f) => f.id === id))) return { ok: false, error: "findingNotFound" };
+      const todo = findings.filter((f) => f.open && f.fixed === null && f.decision !== "must_fix" && (!items || items.includes(f.id)));
+      if (findings.length && !todo.length) return { ok: false, error: "noReview" };
+      const name = NAMES[review.reviewer ?? task.reviewer] ?? task.reviewer;
+      const text = findings.length
+        ? `${name} reviewed the changes and asks you to fix these:\n\n${todo.map((f) => `${f.id}. [${f.severity}] ${f.location ? `${f.location} — ` : ""}${f.text}`).join("\n")}`
+        : `${name} reviewed the changes:\n\n${review.output}`;
+      update(task, () => (say(task, "user", text), status(task, "running")));
+      later(5000, () => update(task, () => (say(task, "agent", "Fixed them."), status(task, "idle"))));
+      return { ok: true };
+    }
+    // An older phone's decision counts unchecked, as on the computer; the newer one names what it decided on.
+    case "decide_finding":
+    case "decide_finding_seen": {
       const finding = task.review?.findings?.find((f) => f.id === command.item);
       if (!finding) return { ok: false, error: "internal" };
+      if (command.type === "decide_finding_seen" && (command.round !== (task.review?.round ?? 1) || command.revision !== (finding.revision ?? 0) || finding.fixed !== false || finding.decision)) return { ok: false, error: "reviewChanged" };
+      finding.revision = (finding.revision ?? 0) + 1;
       finding.decision = String(command.decision);
       finding.open = finding.decision === "must_fix";
       if (finding.decision === "must_fix") {
@@ -702,6 +880,16 @@ function onPhoneMessage(phone: Phone, text: string) {
   switch (message.type) {
     case "sync":
       return sendTo(phone, overview());
+    case "review_round": {
+      const task = tasks.find((t) => t.id === message.task);
+      const kept = task?.rounds?.[message.round];
+      return sendTo(phone, { v: 1, type: "review_round", task: message.task, round: message.round, review: kept?.review ?? null, output: kept?.output ?? "" });
+    }
+    case "accounts":
+      // Like the computer: what's known at once, then again once usage is read.
+      sendTo(phone, accountsOverview(false));
+      later(message.force ? 2500 : 1200, () => sendTo(phone, accountsOverview(true)));
+      return;
     case "fetch": {
       const task = tasks.find((t) => t.id === message.task);
       if (!task) return;
@@ -712,7 +900,8 @@ function onPhoneMessage(phone: Phone, text: string) {
       return;
     }
     case "command": {
-      const live = ["answer", "interrupt"].includes(message.command.type);
+      // Decisions are run only while fresh; intents keep a week (mobile/contract/wire.json `commands`).
+      const live = !["create_task", "send_message", "close_task", "open_bot", "new_bot_conversation"].includes(message.command.type);
       const late = Date.now() - message.at > (live ? 5 * minute : 7 * 24 * 60 * minute);
       // 同一个编号只执行一次，再来就回同样的结果。
       const result = done.get(message.id) ?? (late ? { ok: false, error: "commandExpired" } : execute(message.command));

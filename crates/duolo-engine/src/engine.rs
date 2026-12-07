@@ -3,12 +3,13 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
-use duolo_agent::{Plugin, Registry, Start};
+use duolo_agent::{Account, Plugin, Registry, Start};
 use duolo_chat::Chat;
-use duolo_core::config::{CHANGES_IN_FILE, CHANGES_IN_GIT, REVIEW_FOLLOW_UP};
+use duolo_core::config::{CHANGES_IN_FILE, CHANGES_IN_GIT, REVIEW_FOCUS, REVIEW_FOLLOW_UP};
 use duolo_core::hook::HOOK_DIR_ENV;
 use duolo_core::process::OneShot;
 use duolo_core::text::{derive_title, now_secs, slug};
+use duolo_core::tf;
 use duolo_core::{
     AgentKey, AgentKind, AgentRole, AgentSpec, Config, Decision, EventKind, Finding, FindingReply, IssueRef, Paths,
     Permission, Project, ProjectId, Review, Settings, Severity, Stamp, State, Store, Surface, Task, TaskId, UserError,
@@ -70,7 +71,7 @@ pub struct Closed {
 }
 
 /// 准备好、还没建 worktree 的新任务，见 [`Engine::prepare_task`]。
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct NewTask {
     pub(crate) task: Task,
     pub(crate) repo: PathBuf,
@@ -734,8 +735,8 @@ impl Engine {
             Some(repo) if duolo_git::has_commits(&repo) => repo,
             folder => {
                 return self.prepare_in_place(
-                    folder.unwrap_or(project.root),
-                    &project.id,
+                    folder.unwrap_or_else(|| project.root.clone()),
+                    &project,
                     prompt,
                     writer,
                     reviewer,
@@ -816,7 +817,7 @@ impl Engine {
     fn prepare_in_place(
         &mut self,
         folder: PathBuf,
-        project: &ProjectId,
+        project: &Project,
         prompt: &str,
         writer: AgentKind,
         reviewer: Option<AgentKind>,
@@ -830,7 +831,7 @@ impl Engine {
         writer.surface = self.surface_for(&writer.kind, self.last_surface.unwrap_or_default());
         let task = Task {
             id,
-            project: project.clone(),
+            project: project.id.clone(),
             title: title_of(prompt, opts),
             prompt: prompt.to_string(),
             branch: String::new(),
@@ -870,24 +871,18 @@ impl Engine {
     /// 新建任务的最后一步：登记。项目设了初始化命令的，任务里另开一个终端运行它（界面打开任务时启动，
     /// 见 [`Engine::start_setup`]），Agent 照常启动、不等它。
     pub fn finish_task(&mut self, new: NewTask) -> Result<TaskId> {
-        let NewTask { mut task, repo, .. } = new;
-        let (id, worktree, in_place) = (task.id, task.worktree.clone(), task.in_place);
-        let added = self.update(|state| {
-            let setup = state.project(&task.project).and_then(|p| p.setup.clone());
+        let NewTask { mut task, .. } = new;
+        let id = task.id;
+        self.update(|state| {
+            // The project may have been removed while the worktree was made.
+            let setup = state.project(&task.project).ok_or(UserError::ProjectNotFound)?.setup.clone();
             if let Some(command) = setup.filter(|c| !c.trim().is_empty()) {
                 let shell = AgentSpec::new(task.next_agent_id(), AgentKind::shell(), AgentRole::Shell);
                 task.agents.push(AgentSpec { prompt: Some(command), setup: true, ..shell });
             }
             state.tasks.push(task);
             Ok(())
-        });
-        if let Err(err) = added {
-            // 没能记下来（例如磁盘满了）：刚建的 worktree 里还什么都没有，收拾掉。直接在项目文件夹里的不动。
-            if !in_place {
-                let _ = duolo_git::remove_worktree(&repo, &worktree, true);
-            }
-            return Err(err);
-        }
+        })?;
         self.record_renamed(id, true);
         Ok(id)
     }
@@ -1086,12 +1081,34 @@ impl Engine {
     /// 同 [`Engine::start_review`]，`reason` 是为什么审（调度或命令行发起时说明），记在结论上。
     /// 上一轮有逐条问题时，这一轮是复审：把那些问题和写代码的 Agent 的回应交给审阅者核对。
     pub fn start_review_for(&mut self, id: TaskId, reason: Option<String>) -> Result<()> {
+        self.start_review_with(id, reason, None)
+    }
+
+    /// Like [`Engine::start_review_for`], and `focus` is what the user asks the reviewer to look at: added to its
+    /// instructions as the user's words, and kept on the verdict.
+    pub fn start_review_with(&mut self, id: TaskId, reason: Option<String>, focus: Option<String>) -> Result<()> {
+        self.start_review_as(id, reason, focus, None)
+    }
+
+    /// Like [`Engine::start_review_with`], the reviewer running as its kind's chosen account, as a session of its kind
+    /// would: a review is not left on an account other than the one picked. `again` runs a review again with the
+    /// reviewer it had, as another account of its kind (the user may have picked another reviewer meanwhile).
+    fn start_review_as(
+        &mut self,
+        id: TaskId,
+        reason: Option<String>,
+        focus: Option<String>,
+        again: Option<(AgentKind, Account)>,
+    ) -> Result<()> {
         if self.reviews.contains_key(&id) {
             return Ok(());
         }
         self.check_open(id)?;
         self.needs_git(id)?;
-        let reviewer = self.reviewer_of(id)?;
+        let (reviewer, account) = match again {
+            Some((kind, account)) => (kind, Some(account)),
+            None => (self.reviewer_of(id)?, None),
+        };
         self.available_agent(&reviewer)?;
         let task = self.state.task(id).ok_or(UserError::TaskNotFound)?;
         let fork = self.fork_of(task);
@@ -1099,17 +1116,32 @@ impl Engine {
         if let Some(previous) = task.review.as_ref().filter(|r| r.ok && !r.findings.is_empty()) {
             prompt = format!("{prompt}\n\n{}", REVIEW_FOLLOW_UP.replace("{findings}", &follow_up_lines(previous)));
         }
+        let focus = focus.map(|f| f.trim().to_string()).filter(|f| !f.is_empty());
+        if let Some(focus) = &focus {
+            prompt = format!("{prompt}\n\n{}", REVIEW_FOCUS.replace("{focus}", focus));
+        }
         // config.toml 里写了 review_command 时用它，否则用审阅 Agent 自己的只读审阅命令。
-        let command = match &self.config.review_command {
-            custom if !custom.is_empty() => self.agents.clean(custom.clone().into()),
-            _ => self.agents.review(&reviewer)?,
+        let (mut command, stream, account) = match &self.config.review_command {
+            custom if !custom.is_empty() => (self.agents.clean(custom.clone().into()), None, None),
+            _ => {
+                let account = account.unwrap_or_else(|| self.chosen_account(&reviewer));
+                (self.agents.review(&reviewer)?, self.agents.get(&reviewer)?.review_stream(), Some(account))
+            }
         };
+        if let Some(account) = &account {
+            command.env.extend(self.vars_for(&reviewer, account));
+        }
         let copy = crate::review::copy_dir(&self.paths.reviews(), id.0);
-        let mut job = ReviewJob::spawn(&command, &prompt, task.worktree.clone(), copy, fork)?;
+        let mut job = ReviewJob::spawn(&command, stream, &prompt, task.worktree.clone(), copy, fork)?;
+        job.account = account.map(|a| a.id());
         job.reviewer = Some(reviewer.clone());
         job.reason = reason.map(|r| r.trim().to_string()).filter(|r| !r.is_empty());
+        job.focus = focus;
         self.reviews.insert(id, job);
-        self.record(id, EventKind::ReviewStarted { reviewer: reviewer.0 });
+        let run = self.record(id, EventKind::ReviewStarted { reviewer: reviewer.0 });
+        if let Some(job) = self.reviews.get_mut(&id) {
+            job.run = run;
+        }
         Ok(())
     }
 
@@ -1118,18 +1150,52 @@ impl Engine {
     pub fn reply_finding(&mut self, id: TaskId, item: u32, fixed: bool, note: &str) -> Result<()> {
         self.update(|state| {
             let finding = state.task_mut(id).ok_or(UserError::TaskNotFound)?.finding_mut(item)?;
+            finding.revision += 1;
             finding.reply = Some(FindingReply { fixed, note: note.trim().to_string(), at: now_secs() });
-            if fixed {
-                finding.decision = None;
-            }
+            // A new reply answers the decision before it: fixed, it is done; declined again, it is the user's to
+            // decide again.
+            finding.decision = None;
             Ok(())
         })
     }
 
     /// 你对第 `item` 条的决定：同意不改，或者还是要改（交回写代码的 Agent 由界面发消息）。
     pub fn decide_finding(&mut self, id: TaskId, item: u32, decision: Decision) -> Result<()> {
+        self.decide_finding_seen(id, item, decision, None)
+    }
+
+    /// Puts `finding` back on the latest review as it was (a decision whose message couldn't be sent).
+    pub(crate) fn put_finding(&mut self, id: TaskId, finding: duolo_core::Finding) -> Result<()> {
         self.update(|state| {
-            let finding = state.task_mut(id).ok_or(UserError::TaskNotFound)?.finding_mut(item)?;
+            let task = state.task_mut(id).ok_or(UserError::TaskNotFound)?;
+            *task.finding_mut(finding.id)? = finding.clone();
+            Ok(())
+        })
+    }
+
+    pub(crate) fn decide_finding_seen(
+        &mut self,
+        id: TaskId,
+        item: u32,
+        decision: Decision,
+        seen: Option<(u32, u64)>,
+    ) -> Result<()> {
+        self.update(|state| {
+            let task = state.task_mut(id).ok_or(UserError::TaskNotFound)?;
+            let round = task.review.as_ref().ok_or(UserError::NoReview)?.round.max(1);
+            let finding = task.finding_mut(item)?;
+            if let Some((expected_round, revision)) = seen {
+                if expected_round != round
+                    || revision != finding.revision
+                    || finding.reply.as_ref().is_none_or(|r| r.fixed)
+                    // Declined again after "fix it anyway" (saved so before a new reply cleared it) is the user's
+                    // to decide again.
+                    || finding.decision == Some(Decision::Accepted)
+                {
+                    return Err(UserError::ReviewChanged.into());
+                }
+            }
+            finding.revision += 1;
             finding.decision = Some(decision);
             if decision == Decision::MustFix {
                 // 交回去重新改，等它再回应。
@@ -1177,6 +1243,63 @@ impl Engine {
         self.reviews.remove(&id);
     }
 
+    /// The running review, by the number of its `review_started` event; None when none runs.
+    pub fn review_run(&self, id: TaskId) -> Option<u64> {
+        self.reviews.get(&id).and_then(|job| job.run)
+    }
+
+    /// Stops the review `run` (see [`Engine::review_run`]); another one running now is left alone
+    /// (`ReviewChanged`), and nothing happens when none runs.
+    pub fn cancel_review_run(&mut self, id: TaskId, run: u64) -> Result<()> {
+        match self.reviews.get(&id) {
+            Some(job) if job.run != Some(run) => Err(UserError::ReviewChanged.into()),
+            Some(_) => {
+                self.cancel_review(id);
+                Ok(())
+            }
+            None => Ok(()),
+        }
+    }
+
+    /// What to send the writer for review round `round`: its open findings (only `items` when given) that weren't
+    /// sent back already, or the whole verdict when it has no findings. `ReviewChanged` when the last round isn't
+    /// `round` any more; `NoReview` when there is nothing to send.
+    pub fn findings_message(&self, id: TaskId, round: u32, items: Option<&[u32]>) -> Result<String> {
+        let task = self.state.task(id).ok_or(UserError::TaskNotFound)?;
+        let review = task.review.as_ref().filter(|r| r.ok).ok_or(UserError::NoReview)?;
+        // A newer round running replaces this one's findings.
+        if review.round.max(1) != round.max(1) || self.reviews.contains_key(&id) {
+            return Err(UserError::ReviewChanged.into());
+        }
+        let reviewer =
+            review.reviewer.clone().or_else(|| task.reviewer.clone()).unwrap_or_else(|| self.default_reviewer());
+        let agent = self.agents.name(&reviewer);
+        if review.findings.is_empty() {
+            return Ok(format!("{}\n\n{}", tf("review.handoff", &[("agent", &agent)]), review.output));
+        }
+        if let Some(missing) =
+            items.and_then(|items| items.iter().find(|i| !review.findings.iter().any(|f| f.id == **i)))
+        {
+            return Err(UserError::FindingNotFound { item: *missing }.into());
+        }
+        let lines: Vec<String> = review
+            .findings
+            .iter()
+            .filter(|f| f.open() && f.reply.is_none() && f.decision != Some(Decision::MustFix))
+            .filter(|f| items.is_none_or(|items| items.contains(&f.id)))
+            .map(finding_line)
+            .collect();
+        if lines.is_empty() {
+            return Err(UserError::NoReview.into());
+        }
+        Ok(format!("{}\n\n{}", tf("review.handoffItems", &[("agent", &agent)]), lines.join("\n")))
+    }
+
+    /// What the running review's reviewer did lately, oldest first; empty when none runs.
+    pub fn review_progress(&self, id: TaskId) -> Vec<String> {
+        self.reviews.get(&id).map(ReviewJob::progress).unwrap_or_default()
+    }
+
     /// 正在审阅时返回开始时间（Unix 秒）。
     pub fn review_started_at(&self, id: TaskId) -> Option<u64> {
         self.reviews.get(&id).map(ReviewJob::started_at)
@@ -1185,16 +1308,39 @@ impl Engine {
     /// 收集已经结束的审阅，保存结论。界面定期调用，返回有新结论的任务。
     pub fn poll_reviews(&mut self) -> Vec<TaskId> {
         let mut results = Vec::new();
+        // Reviews whose account ran out, to run again on the next one.
+        let mut ran_out = Vec::new();
         for (&id, job) in &self.reviews {
             if let Some(result) = job.take_result() {
                 let (ok, output) = match result {
                     Ok(output) => (true, output),
-                    Err(err) => (false, err),
+                    Err(failed) => {
+                        let limit = (job.reviewer.as_ref(), job.account.as_ref(), failed.error.as_deref());
+                        if let (Some(kind), Some(account), Some(error)) = limit {
+                            let reviewer = self.agents.get(kind).ok();
+                            if reviewer.is_some_and(|p| p.is_limit_error(error)) {
+                                ran_out.push((id, kind.clone(), account.clone(), failed.text.clone()));
+                            }
+                        }
+                        (false, failed.text)
+                    }
                 };
                 let mut review = Review::new(now_secs(), ok, output);
                 review.reviewer = job.reviewer.clone();
                 review.reason = job.reason.clone();
+                review.focus = job.focus.clone();
                 results.push((id, review));
+            }
+        }
+        // Run again as the next account, the way a session moves on: what ran out isn't a conclusion. With every
+        // account spent (or switching off), the failure stands and says why.
+        // Not run again (it can't start), the failure stands.
+        for (id, kind, used, _) in ran_out {
+            let Some((next, _)) = self.ran_out(&kind, &used) else { continue };
+            let Some(job) = self.reviews.remove(&id) else { continue };
+            match self.start_review_as(id, job.reason.clone(), job.focus.clone(), Some((kind, next))) {
+                Ok(()) => results.retain(|(task, _)| *task != id),
+                Err(err) => eprintln!("cannot run review {id} again on the next account: {err:#}"),
             }
         }
         if results.is_empty() {
@@ -1242,6 +1388,7 @@ impl Engine {
         if self.is_running(key) {
             return Ok(());
         }
+        self.note_turn(key);
         self.spawn(key, false)
     }
 
@@ -1457,7 +1604,11 @@ impl Engine {
     /// Typing there takes over from Duolo (see `Engine::user_typed`).
     pub fn write(&mut self, key: AgentKey, bytes: &[u8]) -> Result<()> {
         self.user_typed(key, bytes);
-        self.sessions.get_mut(&key).ok_or(UserError::AgentNotRunning)?.write(bytes)
+        self.sessions.get_mut(&key).ok_or(UserError::AgentNotRunning)?.write(bytes)?;
+        if !bytes.is_empty() {
+            self.note_turn(key);
+        }
+        Ok(())
     }
 
     /// 粘贴一段文字（Agent 开启括号粘贴时带上标记），`submit` 为真时再按一次回车。
@@ -1809,17 +1960,27 @@ fn remove_leftovers(worktrees: &Path) {
     }
 }
 
+fn severity_code(severity: Severity) -> &'static str {
+    match severity {
+        Severity::Critical => "critical",
+        Severity::Suggestion => "suggestion",
+        Severity::Style => "style",
+    }
+}
+
+/// One finding as the writer gets it: `1. [critical] src/a.rs:3 — text`.
+fn finding_line(f: &Finding) -> String {
+    let place = f.location.as_deref().map(|l| format!("{l} — ")).unwrap_or_default();
+    format!("{}. [{}] {place}{}", f.id, severity_code(f.severity), f.text)
+}
+
 /// 复审提示词里上一轮的问题，一条一行，带上写代码的 Agent 的回应。
 fn follow_up_lines(review: &Review) -> String {
     review
         .findings
         .iter()
         .map(|f: &Finding| {
-            let severity = match f.severity {
-                Severity::Critical => "critical",
-                Severity::Suggestion => "suggestion",
-                Severity::Style => "style",
-            };
+            let severity = severity_code(f.severity);
             let place = f.location.as_deref().map(|l| format!("{l} — ")).unwrap_or_default();
             let reply = match (&f.reply, f.decision) {
                 (Some(FindingReply { fixed: true, note, .. }), _) => format!("fixed: {note}"),
@@ -2309,9 +2470,27 @@ pub(crate) mod tests {
         engine.reply_finding(id, 2, false, "not now").unwrap();
         let missing = engine.reply_finding(id, 9, true, "").unwrap_err();
         assert_eq!(missing.downcast_ref::<UserError>(), Some(&UserError::FindingNotFound { item: 9 }));
-        engine.decide_finding(id, 2, Decision::Accepted).unwrap();
+        // "Fix it anyway", and the writer declines again: the user decides again, on what they see now.
+        let revision = |engine: &Engine| engine.state().task(id).unwrap().review.as_ref().unwrap().findings[1].revision;
+        engine.decide_finding_seen(id, 2, Decision::MustFix, Some((1, revision(&engine)))).unwrap();
+        engine.reply_finding(id, 2, false, "not now").unwrap();
+        let finding = engine.state().task(id).unwrap().review.as_ref().unwrap().findings[1].clone();
+        assert!(finding.decision.is_none() && finding.open(), "{finding:?}");
+        // Saved before a new reply cleared the decision: "fix it anyway" with a reply declining again.
+        engine
+            .update(|state| {
+                let finding = state.task_mut(id).unwrap().finding_mut(2)?;
+                finding.decision = Some(Decision::MustFix);
+                finding.reply = Some(FindingReply { fixed: false, note: "not now".into(), at: 1 });
+                Ok(())
+            })
+            .unwrap();
+        engine.decide_finding_seen(id, 2, Decision::Accepted, Some((1, revision(&engine)))).unwrap();
 
         engine.start_review(id).unwrap();
+        // Findings sent while the next round runs would be replaced by its own.
+        let late = engine.findings_message(id, 1, None).unwrap_err();
+        assert_eq!(late.downcast_ref::<UserError>(), Some(&UserError::ReviewChanged));
         let second = finish(&mut engine);
         assert_eq!(second.verdict(), Verdict::Pass, "{}", second.output);
         assert_eq!((second.round, second.reason.as_ref()), (2, None));

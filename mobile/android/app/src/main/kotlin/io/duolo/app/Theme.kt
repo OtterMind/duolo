@@ -341,6 +341,13 @@ object Times {
         return java.text.SimpleDateFormat(pattern, t.locale).format(java.util.Date(ms))
     }
 
+    /** A time: "15:20" today, with the day otherwise (when usage resets or runs out). */
+    fun clock(t: Localizer, ms: Long): String {
+        val today = android.text.format.DateUtils.isToday(ms)
+        val pattern = android.text.format.DateFormat.getBestDateTimePattern(t.locale, if (today) "HHmm" else "MMMdEEEHHmm")
+        return java.text.SimpleDateFormat(pattern, t.locale).format(java.util.Date(ms))
+    }
+
     /** "2 分钟"。 */
     fun lasting(t: Localizer, since: Long): String {
         val minutes = maxOf(1, (System.currentTimeMillis() - since) / 60_000)

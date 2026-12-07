@@ -82,6 +82,12 @@ pub enum UserError {
     ComputerTooOld,
     #[error("it is not known whether the command was carried out")]
     CommandUnconfirmed,
+    /// A phone's command named a review run or round that is no longer the latest.
+    #[error("the review has moved on to another round")]
+    ReviewChanged,
+    /// A phone's handoff was confirmed for a writer or status that changed since (`HandoffSeen`).
+    #[error("the task changed since it was looked at")]
+    TaskChanged,
     #[error("task not found")]
     TaskNotFound,
     #[error("the task is being closed")]
@@ -225,6 +231,9 @@ pub enum UserError {
     /// A remote host (a WSL distro) isn't connected right now.
     #[error("{host} isn't connected")]
     HostNotConnected { host: String },
+    /// A phone's command for a remote host's task that the Duolo there doesn't know yet.
+    #[error("Duolo on {host} is too old for this")]
+    HostTooOld { host: String },
     /// A remote host is connected but didn't answer in time.
     #[error("{host} isn't answering")]
     HostNotResponding { host: String },
@@ -303,6 +312,8 @@ impl UserError {
             Self::CommandExpired => "commandExpired",
             Self::ComputerTooOld => "computerTooOld",
             Self::CommandUnconfirmed => "commandUnconfirmed",
+            Self::ReviewChanged => "reviewChanged",
+            Self::TaskChanged => "taskChanged",
             Self::TaskNotFound => "taskNotFound",
             Self::TaskClosing => "taskClosing",
             Self::ProjectNotFound => "projectNotFound",
@@ -369,6 +380,7 @@ impl UserError {
             Self::DispatchOff => "dispatchOff",
             Self::ToolNotFound { .. } => "toolNotFound",
             Self::HostNotConnected { .. } => "hostNotConnected",
+            Self::HostTooOld { .. } => "hostTooOld",
             Self::HostDisconnected { .. } => "hostDisconnected",
             Self::HostNotResponding { .. } => "hostNotResponding",
             Self::HostOtherBuild { .. } => "hostOtherBuild",
@@ -508,7 +520,10 @@ impl UserError {
                 params.insert("plugin", plugin.clone());
                 params.insert("detail", detail.clone());
             }
-            Self::HostNotConnected { host } | Self::HostDisconnected { host } | Self::HostNotResponding { host } => {
+            Self::HostNotConnected { host }
+            | Self::HostDisconnected { host }
+            | Self::HostNotResponding { host }
+            | Self::HostTooOld { host } => {
                 params.insert("host", host.clone());
             }
             Self::HostOtherBuild { host, theirs, ours } => {
@@ -677,6 +692,9 @@ mod tests {
             UserError::DispatchOff,
             UserError::ToolNotFound { tool: "t".into() },
             UserError::HostNotConnected { host: "h".into() },
+            UserError::HostTooOld { host: "h".into() },
+            UserError::ReviewChanged,
+            UserError::TaskChanged,
             UserError::HostDisconnected { host: "h".into() },
             UserError::HostNotResponding { host: "h".into() },
             UserError::HostOtherBuild { host: "h".into(), theirs: "1".into(), ours: "2".into() },

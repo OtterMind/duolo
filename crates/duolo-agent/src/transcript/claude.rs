@@ -60,6 +60,21 @@ impl Format for Claude {
         }
     }
 
+    /// `--output-format stream-json` ends with a `result` line; `is_error` when it couldn't answer.
+    fn answer(&self, v: &Value) -> Option<Result<String, String>> {
+        if v["type"] != "result" {
+            return None;
+        }
+        let text = v["result"].as_str().unwrap_or_default().trim().to_string();
+        Some(if v["is_error"].as_bool() == Some(true) { Err(text) } else { Ok(text) })
+    }
+
+    /// A reply Claude Code made up for an API error carries its type (`rate_limit` when the account ran out), the
+    /// same as the `StopFailure` hook.
+    fn error(&self, v: &Value) -> Option<String> {
+        (v["type"] == "assistant").then(|| v["error"].as_str().map(str::to_string)).flatten()
+    }
+
     /// 一条回复的 `usage`：输入、写缓存、读缓存、输出加起来就是这时的上下文。子任务（sidechain）的不算；
     /// Claude Code 自己补的回复（例如出错时）用量都是 0，也不算。记录里没写窗口大小。
     fn context(&self, v: &Value) -> Option<Context> {

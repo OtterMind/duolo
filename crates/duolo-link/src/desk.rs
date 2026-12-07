@@ -21,7 +21,16 @@ pub trait Host: Send + Sync + 'static {
     /// 执行一条命令（可能要几秒，在后台线程里调用）。`id` 是命令编号，新建的任务记下它。
     fn execute(&self, id: &str, command: Command) -> CommandResult;
     /// 命令编号 `id` 建过的任务（上次执行到一半电脑退出了）。
-    fn created_by(&self, _id: &str) -> Option<TaskId> {
+    fn created_by(&self, _id: &str, _command: &Command) -> Option<CommandResult> {
+        None
+    }
+    /// An earlier round of a task's review, as a phone shows it, with its full text.
+    fn review_round(&self, _task: TaskId, _round: u32) -> Round {
+        Round::Gone
+    }
+    /// The agents' accounts and their usage (called on a thread of its own). `checked`: wait for the sign-in and
+    /// usage checks (seconds; `force` skips the usage cache); otherwise answer at once from what is known.
+    fn accounts(&self, _force: bool, _checked: bool) -> Option<duolo_core::wire::AccountsOverview> {
         None
     }
     /// 配好对的手机能不能打开这台电脑本机的网页（设置 → 手机）。
@@ -91,17 +100,110 @@ pub fn fetch(host: &dyn Host, task: TaskId, after: u64) -> Vec<DesktopMessage> {
     let latest = events.last().map_or(after, |e| e.seq);
     let mut out = vec![events_page(task, events, latest)];
     if let Some((finished_at, output)) = host.review(task) {
-        let mut output = output;
-        if output.len() > MAX_PLAIN / 2 {
-            let mut end = MAX_PLAIN / 2;
-            while !output.is_char_boundary(end) {
-                end -= 1;
-            }
-            output.truncate(end);
-        }
-        out.push(DesktopMessage::Review { task, finished_at, output });
+        out.push(DesktopMessage::Review { task, finished_at, output: cap_review(output) });
     }
     out
+}
+
+/// An earlier round of a task's review, as asked of the host it is on.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Round {
+    Kept(Box<duolo_core::wire::ReviewOverview>, String),
+    /// No longer kept.
+    Gone,
+    /// The host it is on couldn't be asked now (not connected, not answering): not that it is gone.
+    Unreachable,
+}
+
+/// The answer to a phone asking for a round, within [`MAX_PLAIN`] once serialized: the text is cut first, then each
+/// finding's text and note, each cut marked with `…`; findings past what fits are left out last.
+pub fn review_round(task: TaskId, round: u32, found: Round) -> DesktopMessage {
+    let (mut review, mut output, unavailable) = match found {
+        Round::Kept(mut review, output) => {
+            review.truncated |= output.len() > MAX_PLAIN / 2;
+            (Some(*review), cap_review(output), false)
+        }
+        Round::Gone => (None, String::new(), false),
+        Round::Unreachable => (None, String::new(), true),
+    };
+    let size = |review: &Option<duolo_core::wire::ReviewOverview>, output: &str| {
+        let message = DesktopMessage::ReviewRound {
+            task,
+            round,
+            review: review.clone(),
+            output: output.to_string(),
+            unavailable,
+        };
+        encode(message).len()
+    };
+    let over = size(&review, &output).saturating_sub(MAX_PLAIN);
+    if over > 0 {
+        if let Some(r) = &mut review {
+            r.truncated = true;
+        }
+        let keep = output.len().saturating_sub(over);
+        cut_to(&mut output, keep);
+    }
+    let mut each = MAX_TEXT;
+    while size(&review, &output) > MAX_PLAIN && each > 64 {
+        for finding in review.iter_mut().flat_map(|r| r.findings.iter_mut()) {
+            cut_to(&mut finding.text, each);
+            cut_to(&mut finding.note, each);
+        }
+        each /= 2;
+    }
+    if size(&review, &output) > MAX_PLAIN {
+        if let Some(r) = review.as_mut() {
+            for text in [&mut r.summary, &mut r.verdict]
+                .into_iter()
+                .chain(r.reason.iter_mut())
+                .chain(r.focus.iter_mut())
+                .chain(r.reviewer.iter_mut())
+            {
+                cut_to(text, 2048);
+            }
+            for f in &mut r.findings {
+                cut_to(&mut f.severity, 64);
+                if let Some(location) = &mut f.location {
+                    cut_to(location, MAX_TEXT);
+                }
+            }
+        }
+        while size(&review, &output) > MAX_PLAIN {
+            let Some(r) = review.as_mut() else { break };
+            if !r.findings.is_empty() {
+                r.findings.truncate(r.findings.len() / 2);
+            } else if !r.earlier.is_empty() {
+                r.earlier.truncate(r.earlier.len() / 2);
+            } else {
+                output = "…".into();
+                break;
+            }
+            if !output.ends_with('…') {
+                output.push('…');
+            }
+        }
+    }
+    DesktopMessage::ReviewRound { task, round, review, output, unavailable }
+}
+
+/// Cuts `text` to at most `max` bytes, marking the cut with `…`.
+fn cut_to(text: &mut String, max: usize) {
+    if text.len() <= max {
+        return;
+    }
+    let mut end = max.saturating_sub('…'.len_utf8());
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text.truncate(end);
+    text.push('…');
+}
+
+/// A review's full text, cut to half a message so the rest of it fits.
+pub fn cap_review(mut output: String) -> String {
+    cut_to(&mut output, MAX_PLAIN / 2);
+    output
 }
 
 /// 一条命令现在该怎么处理。
@@ -115,6 +217,7 @@ pub enum Verdict {
     Busy,
     /// 上次执行到一半电脑退出了，是新建任务：先照命令编号找建好的任务，找不到再执行。
     Recover,
+    StorageFailure,
     Run,
 }
 
@@ -133,11 +236,11 @@ pub fn check(saved: &Saved, busy: &HashSet<String>, id: &str, at: u64, command: 
     }
     if saved.is_running(id) {
         // 建任务能照编号找回来；别的（发消息、回答……）不知道有没有到 Agent 那里，不能再做一遍。
-        return if matches!(command, Command::CreateTask { .. }) {
-            Verdict::Recover
-        } else {
-            Verdict::Refuse(refused(UserError::CommandUnconfirmed.code()))
-        };
+        let creates = matches!(
+            command,
+            Command::CreateTask { .. } | Command::Handoff { mode: duolo_core::HandoffMode::Fork, .. }
+        );
+        return if creates { Verdict::Recover } else { Verdict::Refuse(refused(UserError::CommandUnconfirmed.code())) };
     }
     if command.is_expired(at, now) {
         return Verdict::Refuse(refused(UserError::CommandExpired.code()));
@@ -179,7 +282,7 @@ mod tests {
 
     #[test]
     fn decodes_phone_messages_and_ignores_unknown_ones() {
-        assert_eq!(decode(br#"{"v":1,"type":"sync"}"#), Some(PhoneMessage::Sync { rev: None }));
+        assert_eq!(decode(br#"{"v":1,"type":"sync"}"#), Some(PhoneMessage::Sync { rev: None, features: vec![] }));
         assert_eq!(
             decode(br#"{"v":1,"type":"fetch","task":3,"after":10}"#),
             Some(PhoneMessage::Fetch { task: TaskId(3), after: 10 })
@@ -197,6 +300,48 @@ mod tests {
         assert_eq!(unreadable_command(br#"{"v":1,"type":"dance","id":"x"}"#), None);
         assert_eq!(unreadable_command(br#"{"v":1,"type":"command"}"#), None);
         assert_eq!(unreadable_command(b"not json"), None);
+    }
+
+    /// A round with many long findings still fits one message, every cut marked; a host that couldn't be asked isn't
+    /// a round that is gone.
+    #[test]
+    fn a_review_round_fits_a_message() {
+        let finding = |id| duolo_core::wire::FindingOverview {
+            revision: 0,
+            id,
+            severity: "critical".into(),
+            location: None,
+            text: "字\"".repeat(20_000),
+            fixed: Some(false),
+            note: "n".repeat(20_000),
+            decision: None,
+            open: true,
+        };
+        let review: duolo_core::wire::ReviewOverview =
+            serde_json::from_value(serde_json::json!({ "finishedAt": 1, "ok": true, "verdict": "issues" })).unwrap();
+        let review = duolo_core::wire::ReviewOverview { findings: (1..=40).map(finding).collect(), ..review };
+        let message = review_round(TaskId(1), 2, Round::Kept(Box::new(review), "x".repeat(MAX_PLAIN)));
+        assert!(encode(message.clone()).len() <= MAX_PLAIN);
+        let DesktopMessage::ReviewRound { review: Some(review), output, unavailable: false, .. } = message else {
+            panic!()
+        };
+        assert!(output.ends_with('…') && !review.findings.is_empty());
+        assert!(review.findings.iter().all(|f| f.text.ends_with('…') && f.note.ends_with('…')));
+        let DesktopMessage::ReviewRound { review: None, unavailable: true, .. } =
+            review_round(TaskId(1), 2, Round::Unreachable)
+        else {
+            panic!()
+        };
+    }
+
+    #[test]
+    fn a_round_with_only_escaped_metadata_always_fits() {
+        let huge = "\0".repeat(MAX_PLAIN);
+        let review = serde_json::from_value(serde_json::json!({
+            "finishedAt":1,"ok":true,"verdict":"issues","summary":huge,"reason":huge,"focus":huge,"reviewer":huge
+        }))
+        .unwrap();
+        assert!(encode(review_round(TaskId(1), 1, Round::Kept(Box::new(review), String::new()))).len() <= MAX_PLAIN);
     }
 
     #[test]
@@ -237,6 +382,24 @@ mod tests {
         let blind = Command::Answer { task: TaskId(1), option: 0, prompt: None };
         let Verdict::Refuse(result) = check(&saved, &none, "c3", 0, &blind, 1) else { panic!() };
         assert_eq!(result.error.as_deref(), Some("promptChanged"));
+    }
+
+    /// A fork Duolo quit in the middle of is found again by its command id, like a new task; a relay isn't (whether
+    /// the writer was stopped is unknown).
+    #[test]
+    fn a_fork_cut_short_is_recovered_like_a_new_task() {
+        let mut saved = Saved::default();
+        start(&mut saved, "c1", 1_000, 1_000);
+        let handoff =
+            |mode| Command::Handoff { task: TaskId(1), to: "codex".into(), mode, request: String::new(), seen: None };
+        let none = HashSet::new();
+        assert_eq!(check(&saved, &none, "c1", 1_000, &handoff(duolo_core::HandoffMode::Fork), 1_500), Verdict::Recover);
+        let Verdict::Refuse(result) =
+            check(&saved, &none, "c1", 1_000, &handoff(duolo_core::HandoffMode::Relay), 1_500)
+        else {
+            panic!()
+        };
+        assert_eq!(result.error.as_deref(), Some("commandUnconfirmed"));
     }
 
     /// 手机重发得比执行快：正在执行的不再执行一次。

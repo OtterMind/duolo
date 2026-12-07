@@ -97,6 +97,8 @@ export interface Task {
   repo: string;
   /** 正在后台审阅时的开始时间（Unix 秒）。 */
   reviewingSince: number | null;
+  /** What the running review's reviewer did lately (what it said, the files it read), oldest first. */
+  reviewProgress: string[];
   review: Review | null;
   /** 之前几轮的审阅，新的在前。 */
   earlierReviews: Review[];
@@ -183,6 +185,8 @@ export interface Review {
   reviewer: { kind: string; name: string } | null;
   /** 为什么审（调度或命令行发起时说明的）。 */
   reason: string | null;
+  /** What the user asked the reviewer to look at (from a phone). */
+  focus: string | null;
   /** 逐条问题；结论没照格式写时为空，只看整段结论。 */
   findings: Finding[];
 }
@@ -1194,6 +1198,9 @@ export const api = {
   /** 叫 `reviewer`（不给就是上次叫的）在后台审阅任务的改动。 */
   startReview: (task: number, reviewer?: string) => invoke<void>("start_review", { task, reviewer }),
   cancelReview: (task: number) => invoke<void>("cancel_review", { task }),
+  /** Sends the writer review round `round`'s open findings (or only `items`), worded by the computer as for phones. */
+  sendFindings: (task: number, round: number, items?: number[]) =>
+    invoke<void>("send_findings", { task, round, items: items ?? null }),
   /** 打开调度：返回 bot 的任务，第一次打开时新建。 */
   openBot: () => invoke<number>("open_bot"),
   newBotConversation: () => invoke<void>("new_bot_conversation"),

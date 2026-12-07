@@ -29,6 +29,8 @@ import java.util.Base64
 import java.util.UUID
 import kotlin.coroutines.coroutineContext
 
+private val uncertainCreationErrors = setOf("commandUnconfirmed", "hostNotConnected", "hostDisconnected", "hostNotResponding", "noReply")
+
 /** 预先取对话的任务数（见 [SyncEngine] 的 warmUp）。和 iOS 一样。 */
 const val WARM_TASKS = 6
 
@@ -68,6 +70,14 @@ class SyncEngine(
         data class Task(val id: Long) : Change
         data object Outbox : Change
         data class Failure(val error: AppError) : Change
+
+        /** The computer's accounts and usage ([PhoneMessage.Accounts]); a newer one may follow once it has checked. */
+        data class Accounts(val accounts: AccountsOverview) : Change
+
+        /** A handoff made task [to] from task [from] ([HandoffMode.FORK]). */
+        data class Forked(val from: Long, val to: Long) : Change
+        /** An earlier review round asked for couldn't be had now: the host the task is on wasn't reachable. */
+        data class RoundUnavailable(val task: Long, val round: Int) : Change
     }
 
     /** `ping`、`silence`：心跳间隔，和多久没收到任何消息就算断了。网络悄悄断掉时（换网络、进电梯）半分钟左右发现，不让列表停在旧状态。 */
@@ -108,6 +118,12 @@ class SyncEngine(
 
     /** 在等结果的实时命令（回答、打断）。 */
     private val live = mutableMapOf<String, CompletableDeferred<Unit>>()
+    /** The decisions waiting for their result (they aren't in the outbox). */
+    private val liveSent = mutableMapOf<String, Command>()
+    /** Those of them handed to the server: cut off before the result, the computer may have done them ([AppError.noReply]). */
+    private val liveTransmitted = mutableSetOf<String>()
+    /** Earlier review rounds asked for and not answered yet, by task and round: asked again once the computer is back. */
+    private val wantedRounds = mutableSetOf<Pair<Long, Int>>()
 
     /** 打开电脑本机网页时在等的请求（见 [load]）。 */
     private val localhost = LocalhostTunnel()
@@ -181,7 +197,7 @@ class SyncEngine(
                         connection.close()
                     } else {
                         connection.send(RelayFrames.ping())
-                        if (linkState.value == Link.Connected(true)) request(PhoneMessage.Sync(store.overviewRevision(computer.id)))
+                        if (linkState.value == Link.Connected(true)) request(PhoneMessage.Sync(store.overviewRevision(computer.id), PhoneFeature.ALL))
                     }
                 }
             }
@@ -224,7 +240,10 @@ class SyncEngine(
                 if (field("device") != computer.id) return
                 val online = m["online"]?.jsonPrimitive?.boolean ?: return
                 linkState.value = Link.Connected(online)
-                if (online) catchUp()
+                if (online) {
+                    flushOutbox()
+                    catchUp()
+                }
             }
             "message" -> onMessage(field("id") ?: return, field("from"), field("body").orEmpty())
             "sent" -> {
@@ -237,7 +256,17 @@ class SyncEngine(
             "error" -> {
                 val id = field("id") ?: return
                 if (localhost.fail(id, if (field("code") == "offline") AppError.computerOffline else AppError.network)) return
-                val error = if (field("code") == "unknownDevice") AppError.unauthorized else AppError.server
+                // A full mailbox passes, and the server may have taken it before without saying so (cut off before `sent`),
+                // as it did if it is marked sent: the computer may have run it. It stays and goes again with its own id, not
+                // failed for a retry with a new one (rule 2).
+                val code = field("code")
+                val kept = store.outbox(computer.id).firstOrNull { it.id == id }
+                if (kept != null && code != "unknownDevice" && (code == "mailboxFull" || kept.state == OutboxItem.State.sent)) return
+                val error = when (field("code")) {
+                    "offline" -> AppError.computerOffline
+                    "unknownDevice" -> AppError.unauthorized
+                    else -> AppError.server
+                }
                 live.remove(id)?.completeExceptionally(error)
                 store.mark(id, OutboxItem.State.failed, error.code)
                 emit(Change.Outbox)
@@ -299,16 +328,41 @@ class SyncEngine(
                 emit(Change.Task(message.task))
             }
             is DesktopMessage.Result -> {
-                if (message.result.ok) {
-                    store.dequeue(message.id)
-                    live.remove(message.id)?.complete(Unit)
-                } else {
-                    val error = AppError(message.result.error ?: "internal")
-                    store.mark(message.id, OutboxItem.State.failed, error.code)
-                    live.remove(message.id)?.completeExceptionally(error)
+                val queued = store.outbox(computer.id).firstOrNull { it.id == message.id }
+                val sent = liveSent.remove(message.id) ?: queued?.command
+                val result = message.result
+                val to = result.task
+                if (sent is Command.Handoff && sent.mode == HandoffMode.FORK && to != null) emit(Change.Forked(sent.task, to))
+                // A computer that no longer remembers a command it got (rule 2) can't tell whether it ran it.
+                val expired = result.error == "commandExpired" && queued?.state == OutboxItem.State.sent
+                val error = if (expired) AppError.noReply else AppError(result.error ?: "internal")
+                when {
+                    result.ok -> {
+                        store.dequeue(message.id)
+                        live.remove(message.id)?.complete(Unit)
+                    }
+                    // Made, but not all the way (its agent didn't start): it isn't made again.
+                    to != null -> {
+                        store.dequeue(message.id)
+                        if (live.remove(message.id)?.completeExceptionally(error) != true) emit(Change.Failure(error))
+                    }
+                    else -> {
+                        store.mark(message.id, OutboxItem.State.failed, error.code)
+                        live.remove(message.id)?.completeExceptionally(error)
+                    }
                 }
                 emit(Change.Outbox)
             }
+            is DesktopMessage.ReviewRound -> {
+                wantedRounds.remove(message.task to message.round)
+                if (message.unavailable) {
+                    emit(Change.RoundUnavailable(message.task, message.round))
+                } else {
+                    store.saveReviewRound(message.review, message.output, message.round, message.task, computer.id)
+                    emit(Change.Task(message.task))
+                }
+            }
+            is DesktopMessage.Accounts -> emit(Change.Accounts(message.accounts))
             // 通知只走推送；连接上收到的忽略（开着应用时界面已经显示了）。
             is DesktopMessage.Notify, DesktopMessage.Unknown -> Unit
         }
@@ -318,8 +372,9 @@ class SyncEngine(
 
     /** 电脑在线了：要最新的总览，接着补打开着的任务。 */
     private fun catchUp() {
-        request(PhoneMessage.Sync())
+        request(PhoneMessage.Sync(features = PhoneFeature.ALL))
         focus?.let(::fetch)
+        for ((task, round) in wantedRounds) request(PhoneMessage.ReviewRound(task, round))
     }
 
     private fun fetch(task: Long) {
@@ -351,23 +406,49 @@ class SyncEngine(
         if (task != null && linkState.value == Link.Connected(true)) fetch(task)
     }
 
+    /** Asks for an earlier round of a task's review (it arrives as a [Change.Task]); nothing while the computer is away. */
+    suspend fun requestReviewRound(task: Long, round: Int) = withContext(confined) {
+        wantedRounds += task to round
+        if (linkState.value == Link.Connected(true)) request(PhoneMessage.ReviewRound(task, round))
+    }
+
+    /**
+     * Asks for the agents' accounts and usage (they arrive as [Change.Accounts], twice: at once, then once checked);
+     * [force] asks the providers again. False while the computer is away.
+     */
+    suspend fun requestAccounts(force: Boolean = false): Boolean = withContext(confined) {
+        if (linkState.value != Link.Connected(true)) return@withContext false
+        request(PhoneMessage.Accounts(force))
+        true
+    }
+
     /** 下拉刷新。 */
     suspend fun refresh() = withContext(confined) { if (linkState.value == Link.Connected(true)) catchUp() else nudge() }
 
     // ---- 发 ----
 
-    /** 让电脑做一件事。回答和打断等电脑的结果（不成抛错误）；其他的先存下来，电脑离线也会送到。 */
+    /**
+     * Has the computer do something. Decisions ([Command.isLive]) wait for the computer's result and throw when it is offline, refuses or
+     * doesn't answer in time ([AppError.noReply]: it may have been done); intents are stored first and reach it once online.
+     */
     suspend fun submit(command: Command) = withContext(confined) {
         val item = OutboxItem(UUID.randomUUID().toString(), command, now(), OutboxItem.State.queued)
         if (command.isLive) {
             if (linkState.value != Link.Connected(true)) throw AppError.computerOffline
             val reply = CompletableDeferred<Unit>()
             live[item.id] = reply
-            if (!transmit(item)) reply.completeExceptionally(AppError.network)
+            liveSent[item.id] = command
+            if (transmit(item)) liveTransmitted += item.id else reply.completeExceptionally(AppError.network)
             try {
-                withTimeoutOrNull(timing.reply) { reply.await() } ?: throw AppError.network
+                withTimeoutOrNull(timing.reply) { reply.await() } ?: run {
+                    // Whatever it did shows in the overview.
+                    catchUp()
+                    throw AppError.noReply
+                }
             } finally {
                 live.remove(item.id)
+                liveSent.remove(item.id)
+                liveTransmitted.remove(item.id)
             }
         } else {
             try {
@@ -381,9 +462,16 @@ class SyncEngine(
         Unit
     }
 
-    /** 没送到的再发一次（用新编号：旧编号电脑可能已经处理过并拒绝了）。 */
+    /** A new task whose answer didn't say whether it was made goes again with the same id, so the computer finds it
+     *  rather than making a second one (docs/design/mobile-architecture-rules.md, rule 2). */
     suspend fun retry(id: String) = withContext(confined) {
         val item = store.outbox(computer.id).firstOrNull { it.id == id && it.state == OutboxItem.State.failed } ?: return@withContext
+        if (item.command is Command.CreateTask && item.error in uncertainCreationErrors) {
+            store.mark(id, OutboxItem.State.sent)
+            emit(Change.Outbox)
+            if (linkState.value is Link.Connected) transmit(item)
+            return@withContext
+        }
         store.dequeue(id)
         submit(item.command)
     }
@@ -393,12 +481,19 @@ class SyncEngine(
         emit(Change.Outbox)
     }
 
-    /** 重新连上：服务器还没收下的全部再发一遍，编号不变，重复的服务器会去掉。 */
+    /** Every intent without a result goes again with its own id (rule 2), not only those the server hadn't taken: the
+     *  computer may have taken one from its mailbox and quit before answering. It runs each id once. */
     private fun flushOutbox() {
-        store.outbox(computer.id).filter { it.state == OutboxItem.State.queued }.forEach(::transmit)
+        for (item in store.outbox(computer.id).filter { it.state != OutboxItem.State.failed }) {
+            // A decision an older version of the app queued: not sent late (rule 1).
+            if (item.command.isLive) {
+                store.mark(item.id, OutboxItem.State.failed, "commandUnconfirmed")
+                emit(Change.Outbox)
+            } else transmit(item)
+        }
     }
 
-    private fun transmit(item: OutboxItem): Boolean = send(PhoneMessage.Run(item.id, item.at, item.command), item.id)
+    private fun transmit(item: OutboxItem): Boolean = sendPlain(PhoneMessage.Run(item.id, item.at, item.command).toJson(), item.id, item.command.isLive)
 
     private fun request(message: PhoneMessage) {
         send(message, UUID.randomUUID().toString())
@@ -459,9 +554,9 @@ class SyncEngine(
     }
 
     private fun failLive(error: AppError) {
-        val waiting = live.values.toList()
+        val waiting = live.toList()
         live.clear()
-        waiting.forEach { it.completeExceptionally(error) }
+        waiting.forEach { (id, reply) -> reply.completeExceptionally(if (id in liveTransmitted) AppError.noReply else error) }
     }
 }
 

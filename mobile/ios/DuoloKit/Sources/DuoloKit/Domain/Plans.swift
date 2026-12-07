@@ -59,16 +59,17 @@ public enum Pending: Identifiable, Sendable {
         }
     }
 
-    /// What waits for you: plans (oldest first), the bot's question, then tasks waiting for a choice, then reviews waiting for a
-    /// decision, both in the order of `tasks`. Tasks count whether the bot dispatched them or you made them; `tasks` leaves out
-    /// Duolo Bot's own.
+    /// What waits for you: plans (oldest first), the bot's question, then tasks waiting for you (a choice it can read, or
+    /// only its screen to answer from), then reviews waiting for a decision, both in the order of `tasks`. Tasks count whether
+    /// the bot dispatched them or you made them; `tasks` leaves out Duolo Bot's own. The computer counts the app icon by the
+    /// same rule (`duolo_core::pending::count`).
     public static func items(plans: [PlanOverview], tasks: [TaskOverview], ask: BotAskOverview? = nil) -> [Pending] {
         let proposed = plans.filter { $0.status == "proposed" && !$0.direct }.sorted { $0.createdAt < $1.createdAt }
+        let waiting = tasks.filter { $0.state == "needs_you" }
         let deciding = tasks.filter { task in
-            task.prompt == nil && (task.review?.findings.contains(where: \.awaitsYou) ?? false)
+            task.state != "needs_you" && (task.review?.findings.contains(where: \.awaitsYou) ?? false)
         }
-        return proposed.map(Pending.plan) + (ask.map { [Pending.ask($0)] } ?? []) + tasks.filter { $0.prompt != nil }.map(Pending.choice)
-            + deciding.map(Pending.review)
+        return proposed.map(Pending.plan) + (ask.map { [Pending.ask($0)] } ?? []) + waiting.map(Pending.choice) + deciding.map(Pending.review)
     }
 }
 

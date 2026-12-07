@@ -234,23 +234,27 @@ function PendingCard({
 /** A dispatched task waits for your choice: its question, detail and options; picking one answers it. */
 function Choice({ task, bot, onError }: { task: BotContext["tasks"][number]; bot: BotContext; onError(err: unknown): void }) {
   const t = useT();
-  const waiting = task.waiting!;
+  // Without one Duolo read, it is answered on the task's screen.
+  const waiting = task.waiting;
   const answer = (option: number) =>
+    waiting &&
     void api
       .execute({ type: "answer", task: task.id, option, prompt: waiting.seq })
       .then((r) => !r.ok && onError({ code: r.error ?? "internal" }), onError);
   return (
     <div className="bot-pending-body">
-      {waiting.question && <p className="bot-pending-text">{waiting.question}</p>}
-      {waiting.detail && <code className="bot-wait-detail">{waiting.detail}</code>}
-      <div className="bot-choice">
-        {waiting.options.map((option, i) => (
-          <button key={i} className="bot-choice-option" onClick={() => answer(i)}>
-            <span className="bot-choice-key">{i + 1}</span>
-            <span className="grow">{option}</span>
-          </button>
-        ))}
-      </div>
+      {waiting?.question && <p className="bot-pending-text">{waiting.question}</p>}
+      {waiting?.detail && <code className="bot-wait-detail">{waiting.detail}</code>}
+      {waiting && (
+        <div className="bot-choice">
+          {waiting.options.map((option, i) => (
+            <button key={i} className="bot-choice-option" onClick={() => answer(i)}>
+              <span className="bot-choice-key">{i + 1}</span>
+              <span className="grow">{option}</span>
+            </button>
+          ))}
+        </div>
+      )}
       <button className="link-btn" onClick={() => bot.onOpenTask(task.id)}>
         {t("bot.openTask")}
       </button>

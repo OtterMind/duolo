@@ -8,7 +8,7 @@ import {
   type Diff,
   type Task,
 } from "../lib/api";
-import type { AgentOption } from "../lib/agents";
+import type { AgentOption, EnvStatus } from "../lib/agents";
 import { writerOf } from "../lib/format";
 import * as terminals from "../lib/terminals";
 import type { Voice, VoiceTarget } from "../lib/voice";
@@ -39,9 +39,10 @@ interface Props {
   /** 聊天模式下，语音文字插到对话的输入框里。 */
   setVoiceTarget(target: VoiceTarget | null): void;
   reviewOpen: boolean;
-  /** 这个任务的审阅 Agent 本机装了没有。 */
   /** 可以换成的 Agent。 */
   agents: AgentOption[];
+  /** Whether `agents` is the environment check's answer yet. */
+  envStatus: EnvStatus;
   onReviewOpenChange(open: boolean): void;
   /** 交给另一个 Agent：审阅、接力或分出新任务。 */
   onHandoff(): void;
@@ -244,6 +245,7 @@ export function TaskView(props: Props) {
           <ReviewPanel
             task={task}
             agents={agents}
+            envStatus={props.envStatus}
             onError={onError}
             onClose={() => {
               onReviewOpenChange(false);

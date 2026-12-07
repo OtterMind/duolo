@@ -2376,10 +2376,35 @@ body.is-dragging-pane * {
   margin-top: 8px;
 }
 .review-foot {
+  position: relative;
   display: flex;
   gap: 8px;
   padding: 12px 16px;
   border-top: 1px solid var(--line);
+}
+/* The footer may sit at the window's bottom edge, or low in a short split pane: the reviewer menu spans the panel and
+   opens upward by default; ReviewPanel measures the room and flips it or caps its height, the list scrolling. */
+.review-foot .dropdown-anchor {
+  position: static;
+}
+.review-foot .dropdown {
+  top: auto;
+  bottom: calc(100% - 8px);
+  left: 12px;
+  right: 12px;
+  width: auto;
+  display: flex;
+  flex-direction: column;
+}
+.review-foot .dropdown > * {
+  flex: none;
+}
+.review-foot .dropdown > .menu-list {
+  flex: 0 1 auto;
+  min-height: 0;
+}
+.review-foot .review-note {
+  padding: 6px 8px;
 }
 
 /* Agent 写的 Markdown（聊天、审阅结论）：字号跟着外层 */

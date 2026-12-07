@@ -1,20 +1,23 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { Check, ChevronDown, ChevronRight, CircleSlash, X } from "lucide-react";
 import { useT, type MessageKey } from "../i18n";
 import { api, type Finding, type Review, type Task } from "../lib/api";
-import type { AgentOption } from "../lib/agents";
+import type { AgentOption, EnvStatus } from "../lib/agents";
 import { awaitingYou, elapsed, toSend, writerOf } from "../lib/format";
+import { placeMenu, visibleSpan } from "../lib/placement";
 import { AgentIcon, AgentList, Popover, useNow } from "../ui";
 import { Markdown } from "./Markdown";
 
 export function ReviewPanel({
   task,
   agents,
+  envStatus,
   onError,
   onClose,
 }: {
   task: Task;
   agents: AgentOption[];
+  envStatus: EnvStatus;
   onError(err: unknown): void;
   onClose(): void;
 }) {
@@ -25,6 +28,7 @@ export function ReviewPanel({
   const now = useNow(running);
   const [picking, setPicking] = useState(false);
   const [showEarlier, setShowEarlier] = useState(false);
+  const foot = useRef<HTMLDivElement>(null);
   const review = task.review;
   const remaining = review?.findings.filter(toSend) ?? [];
   const todo = remaining.length;
@@ -83,7 +87,7 @@ export function ReviewPanel({
           </div>
         )}
       </div>
-      <div className="review-foot">
+      <div className="review-foot" ref={foot}>
         {running ? (
           <button className="btn" onClick={() => void api.cancelReview(task.id).catch(onError)}>
             {t("review.stop")}
@@ -105,6 +109,8 @@ export function ReviewPanel({
                 <ReviewerPicker
                   task={task}
                   agents={agents}
+                  envStatus={envStatus}
+                  foot={foot}
                   onPick={(id) => {
                     setPicking(false);
                     void api.startReview(task.id, id).catch(onError);
@@ -238,24 +244,65 @@ const SEVERITY: Record<Finding["severity"], MessageKey> = {
   style: "review.severity.style",
 };
 
-/** List review-capable agents, with the current reviewer first. */
+/** The note for an empty list of reviewers: it may just not be known yet. */
+const EMPTY_NOTE: Record<EnvStatus, MessageKey> = {
+  checking: "review.checkingReviewers",
+  failed: "review.reviewersUnknown",
+  done: "review.noReviewers",
+};
+
+/**
+ * List review-capable agents, with the current reviewer first. Hangs off the panel's footer, on the side with room:
+ * the footer may be at the window's bottom, or in a split pane only 140px tall.
+ */
 function ReviewerPicker({
   task,
   agents,
+  envStatus,
+  foot,
   onPick,
   onClose,
 }: {
   task: Task;
   agents: AgentOption[];
+  envStatus: EnvStatus;
+  foot: RefObject<HTMLDivElement>;
   onPick(id: string): void;
   onClose(): void;
 }) {
   const t = useT();
+  const [style, setStyle] = useState<CSSProperties>();
   const reviewers = agents.filter((a) => a.reviews);
   const ordered = [...reviewers.filter((a) => a.id === task.reviewer.kind), ...reviewers.filter((a) => a.id !== task.reviewer.kind)];
+  useLayoutEffect(() => {
+    const anchor = foot.current;
+    const menu = anchor?.querySelector<HTMLElement>(".dropdown");
+    if (!anchor || !menu) return;
+    const place = () => {
+      // Its height uncapped: once capped, the list has shrunk to fit.
+      const cap = menu.style.maxHeight;
+      menu.style.maxHeight = "";
+      const natural = menu.scrollHeight;
+      menu.style.maxHeight = cap;
+      // The menu overlaps the footer by as much as it keeps clear of the window's edge (see .review-foot .dropdown).
+      const { up, maxHeight } = placeMenu(anchor.getBoundingClientRect(), visibleSpan(anchor), natural);
+      setStyle(up ? { top: "auto", bottom: "calc(100% - 8px)", maxHeight } : { top: "calc(100% - 8px)", bottom: "auto", maxHeight });
+    };
+    place();
+    // The window, or the pane in a split, may change size while the menu is open.
+    const observer = new ResizeObserver(place);
+    observer.observe(anchor.closest(".review-panel") ?? anchor);
+    window.addEventListener("resize", place);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", place);
+    };
+  }, [foot, ordered.length, envStatus]);
   return (
-    <Popover onClose={onClose}>
+    <Popover style={style} onClose={onClose}>
       <AgentList title={t("newTask.reviewerTitle")} agents={ordered} selected={task.reviewer.kind} onPick={onPick} />
+      {/* An empty list would look like the button did nothing. */}
+      {ordered.length === 0 && <p className="review-note">{t(EMPTY_NOTE[envStatus])}</p>}
     </Popover>
   );
 }

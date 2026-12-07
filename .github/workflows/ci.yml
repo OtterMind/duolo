@@ -39,6 +39,11 @@ jobs:
       - name: 界面类型检查和构建
         working-directory: app
         run: pnpm install --frozen-lockfile && pnpm build
+      # Layout tests render in WebKit, the engine the macOS app runs in; installing it there needs no system packages.
+      - name: UI tests (WebKit)
+        if: runner.os == 'macOS'
+        working-directory: app
+        run: pnpm exec playwright install webkit && pnpm test
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy

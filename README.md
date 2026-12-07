@@ -250,6 +250,7 @@ Issues and pull requests are welcome. Before submitting, run:
 
 ```sh
 (cd app && pnpm build)          # type check and language files
+(cd app && pnpm test)           # layout tests run in WebKit: pnpm exec playwright install webkit, once
 cargo fmt --all && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
 (cd server && pnpm check && pnpm test)   # if you changed the server; run docker compose up -d first
 ```

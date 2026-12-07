@@ -55,27 +55,40 @@ fn decide_finding(
     Ok(())
 }
 
-/// Sends the writer review round `round`'s open findings (or only `items`), worded by [`Engine::findings_message`]: one
-/// wording for the desktop and phones.
+/// Sends review round `round`'s findings to fix (or only `items`), worded by [`Engine::findings_to_send`]: one wording
+/// for the desktop and phones. `fixer`, when it isn't the writer, takes the task over with them as its request
+/// ([`switch_writer`]). The findings handed back are noted ([`Engine::mark_findings_sent`]).
 pub fn send_findings(
     engine: &Mutex<Engine>,
     origin: Option<&str>,
     task: TaskId,
     round: u32,
     items: Option<&[u32]>,
+    fixer: Option<&AgentKind>,
 ) -> Result<()> {
-    let (text, key, seen_turn) = {
+    let (text, sent, key, seen_turn, takes_over) = {
         let engine = lock(engine);
         let key = engine.writer_key(task)?;
-        (engine.findings_message(task, round, items)?, key, engine.turn(key))
+        let writer = engine.state().task(task).and_then(|t| t.agent(key.agent)).map(|a| a.kind.clone());
+        let takes_over = fixer.filter(|kind| Some(*kind) != writer.as_ref()).cloned();
+        let (text, sent) = engine.findings_to_send(task, round, items)?;
+        (text, sent, key, engine.turn(key), takes_over)
     };
-    // The hooks run without the lock: what to send is worked out again before it goes, and a round, item or writer
-    // that changed meanwhile stops it (rule 5).
-    send_checked(engine, origin, key, &text, &[], |engine| match engine.findings_message(task, round, items) {
-        Ok(now) if now == text && engine.turn(key) == seen_turn => Ok(()),
-        Ok(_) => Err(UserError::ReviewChanged.into()),
-        Err(err) => Err(err),
-    })
+    match takes_over {
+        Some(kind) => {
+            switch_writer(engine, task, kind, &text)?;
+        }
+        // The hooks run without the lock: what to send is worked out again before it goes, and a round, item or
+        // writer that changed meanwhile stops it (rule 5).
+        None => {
+            send_checked(engine, origin, key, &text, &[], |engine| match engine.findings_message(task, round, items) {
+                Ok(now) if now == text && engine.turn(key) == seen_turn => Ok(()),
+                Ok(_) => Err(UserError::ReviewChanged.into()),
+                Err(err) => Err(err),
+            })?
+        }
+    }
+    lock(engine).mark_findings_sent(task, round, &sent)
 }
 
 /// Reviews the task with `reviewer` when given (remembered, like `duolo handoff --review`) or its own reviewer.
@@ -493,8 +506,9 @@ pub fn execute_from(engine: &Mutex<Engine>, origin: Option<&str>, command: Comma
             review_with(engine, task, reviewer, reason, focus).map(|()| None)
         }
         Command::CancelReview { task, run } => lock(engine).cancel_review_run(task, run).map(|()| None),
-        Command::SendFindings { task, round, items } => {
-            send_findings(engine, origin, task, round, items.as_deref()).map(|()| None)
+        Command::SendFindings { task, round, items, fixer } => {
+            let fixer = fixer.map(AgentKind);
+            send_findings(engine, origin, task, round, items.as_deref(), fixer.as_ref()).map(|()| None)
         }
         Command::Handoff { task, to, mode, request, seen } => {
             handoff(engine, origin, task, to, mode, &request, seen.as_ref())

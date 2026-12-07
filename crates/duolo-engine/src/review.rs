@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use duolo_agent::{Entry, Stream};
-use duolo_core::config::REVIEW_FILE;
+use duolo_core::config::{REVIEW_FILE, SINCE_IN_FILE, SINCE_UNKNOWN};
 use duolo_core::process::{self, OneShot, Prompted};
 use duolo_core::proctree::ProcessTree;
 use duolo_core::{t, tf, AgentKind, UserError};
@@ -83,6 +83,8 @@ pub(crate) struct ReviewJob {
     /// 取消了：还在准备副本时取消的，准备好也不再启动。
     cancelled: Arc<AtomicBool>,
     result: Arc<Mutex<Option<Result<String, Failed>>>>,
+    /// The snapshot commit it reviews, once the copy is made.
+    commit: Arc<Mutex<Option<String>>>,
     progress: Progress,
     /// 谁在审，为什么审：审完记在结论上。
     pub(crate) reviewer: Option<AgentKind>,
@@ -98,7 +100,8 @@ impl ReviewJob {
     /// 在后台把 `worktree` 检出到 `copy`，在那里运行审阅命令，结束后删掉 `copy`。
     /// `fork` 是任务从基准分支分出来的提交，副本里写一份从它开始的改动给审阅者看。
     /// `stream`: the reviewer reports as it goes in this format (`[review] stream`); otherwise its standard error is
-    /// what it does and its standard output the conclusion.
+    /// what it does and its standard output the conclusion. `since` is the snapshot the previous round reviewed: what
+    /// changed after it is written into the copy too, and `{since}` in the prompt says whether it could be.
     pub(crate) fn spawn(
         command: &OneShot,
         stream: Option<Stream>,
@@ -106,6 +109,7 @@ impl ReviewJob {
         worktree: PathBuf,
         copy: PathBuf,
         fork: String,
+        since: Option<String>,
     ) -> Result<Self> {
         if command.argv.is_empty() {
             return Err(UserError::ReviewNotConfigured.into());
@@ -119,6 +123,7 @@ impl ReviewJob {
         let running = Arc::new(Mutex::new(None));
         let cancelled = Arc::new(AtomicBool::new(false));
         let result = Arc::new(Mutex::new(None));
+        let commit = Arc::new(Mutex::new(None));
         let progress = Progress::default();
         let job = Self {
             started_at: duolo_core::text::now_secs(),
@@ -126,6 +131,7 @@ impl ReviewJob {
             running: Arc::clone(&running),
             cancelled: Arc::clone(&cancelled),
             result: Arc::clone(&result),
+            commit: Arc::clone(&commit),
             progress: Arc::clone(&progress),
             reviewer: None,
             reason: None,
@@ -134,8 +140,10 @@ impl ReviewJob {
             account: None,
         };
         thread::Builder::new().name("duolo-review".into()).spawn(move || {
-            let outcome = match prepare(&worktree, &copy, &fork) {
-                Ok(()) => {
+            let outcome = match prepare(&worktree, &copy, &fork, since.as_deref()) {
+                Ok((snapshot, known)) => {
+                    *commit.lock().unwrap_or_else(|p| p.into_inner()) = Some(snapshot);
+                    let prompt = prompt.replace("{since}", if known { SINCE_IN_FILE } else { SINCE_UNKNOWN });
                     // 要先问它开着哪些功能（见 FeatureGate），所以也在这里做。
                     // In the copy, as the account it runs as: what to turn off is asked the same way.
                     let mut review = Prompted::new_in(&command, Some(&prompt), Some(&copy)).expect("argv is not empty");
@@ -169,6 +177,11 @@ impl ReviewJob {
         self.result.lock().unwrap_or_else(|p| p.into_inner()).take()
     }
 
+    /// The snapshot commit it reviews, once the copy is made.
+    pub(crate) fn commit(&self) -> Option<String> {
+        self.commit.lock().unwrap_or_else(|p| p.into_inner()).clone()
+    }
+
     /// What the reviewer did lately, oldest first.
     pub(crate) fn progress(&self) -> Vec<String> {
         self.progress.lock().unwrap_or_else(|p| p.into_inner()).iter().cloned().collect()
@@ -197,15 +210,24 @@ impl Drop for ReviewJob {
     }
 }
 
-/// 把任务现在的样子检出到副本，写好给审阅者看的改动。
-fn prepare(worktree: &Path, copy: &Path, fork: &str) -> Result<()> {
+/// 把任务现在的样子检出到副本，写好给审阅者看的改动: the snapshot commit, and whether what changed since `since` (the
+/// previous round's snapshot) could be written too.
+fn prepare(worktree: &Path, copy: &Path, fork: &str, since: Option<&str>) -> Result<(String, bool)> {
     let commit = duolo_git::snapshot(worktree, copy)?;
-    std::fs::write(copy.join(REVIEW_FILE), duolo_git::changes_report(worktree, fork, &commit)?)?;
+    let mut report = duolo_git::changes_report(worktree, fork, &commit)?;
+    let later = match since {
+        Some(since) => duolo_git::changes_since_report(worktree, since, &commit)?,
+        None => None,
+    };
+    if let Some(later) = &later {
+        report = format!("{later}\n{report}");
+    }
+    std::fs::write(copy.join(REVIEW_FILE), report)?;
     // 不让它出现在副本的 `git status` 里，免得审阅者把它当成改动。
     let exclude = copy.join(".git/info/exclude");
     std::fs::create_dir_all(exclude.parent().unwrap_or(copy))?;
     std::fs::write(exclude, format!("/{REVIEW_FILE}\n"))?;
-    Ok(())
+    Ok((commit, later.is_some()))
 }
 
 /// Run the reviewer in the prepared copy and collect its conclusion, noting what it does as it goes.
@@ -431,6 +453,7 @@ mod tests {
             dir.path().join("missing"),
             dir.path().join("copy"),
             "HEAD".into(),
+            None,
         )
         .unwrap();
         let deadline = Instant::now() + Duration::from_secs(10);

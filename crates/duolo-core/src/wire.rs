@@ -25,6 +25,8 @@ pub mod feature {
     pub const CANCEL_REVIEW: &str = "cancel_review";
     /// [`crate::Command::SendFindings`]: the computer words the findings sent back to the writer.
     pub const SEND_FINDINGS: &str = "send_findings";
+    /// [`crate::Command::SendFindings`] with a `fixer`: another agent takes the task over to fix them.
+    pub const SEND_FINDINGS_TO: &str = "send_findings_to";
     /// [`super::PhoneMessage::ReviewRound`]: earlier rounds of a review.
     pub const REVIEW_ROUNDS: &str = "review_rounds";
     /// [`crate::Command::Handoff`]: relay, fork or review with a note.
@@ -42,8 +44,18 @@ pub mod feature {
     pub const IMAGES: &str = "images";
 
     /// Everything this version can do, in the overview.
-    pub const ALL: &[&str] =
-        &[REVIEW_WITH, CANCEL_REVIEW, SEND_FINDINGS, REVIEW_ROUNDS, HANDOFF, ACCOUNTS, DECIDE_SEEN, CHANGES, IMAGES];
+    pub const ALL: &[&str] = &[
+        REVIEW_WITH,
+        CANCEL_REVIEW,
+        SEND_FINDINGS,
+        SEND_FINDINGS_TO,
+        REVIEW_ROUNDS,
+        HANDOFF,
+        ACCOUNTS,
+        DECIDE_SEEN,
+        CHANGES,
+        IMAGES,
+    ];
 
     /// What phones say they can read (`PhoneMessage::Sync::features`).
     pub mod phone {
@@ -914,7 +926,7 @@ pub struct ReviewOverview {
     /// Unix 毫秒。
     pub finished_at: u64,
     pub ok: bool,
-    /// `pass`、`issues` 或 `unknown`。
+    /// `pass`、`issues`、`rework` 或 `unknown`。
     pub verdict: String,
     #[serde(default)]
     pub issues: u32,
@@ -1039,7 +1051,8 @@ impl TaskState {
         if let Some(review) = review.filter(|r| !(status == "idle" && since > r.finished_at)) {
             return match (review.ok, review.verdict) {
                 (false, _) => Self::ReviewFailed,
-                (true, "issues") => Self::Issues,
+                // Rework waits for the owner like issues do.
+                (true, "issues" | "rework") => Self::Issues,
                 (true, "pass") => Self::Passed,
                 _ => Self::Reviewed,
             };
@@ -1087,6 +1100,7 @@ impl Command {
         match self {
             Self::ReviewWith { .. } => Some(feature::REVIEW_WITH),
             Self::CancelReview { .. } => Some(feature::CANCEL_REVIEW),
+            Self::SendFindings { fixer: Some(_), .. } => Some(feature::SEND_FINDINGS_TO),
             Self::SendFindings { .. } => Some(feature::SEND_FINDINGS),
             Self::Handoff { .. } => Some(feature::HANDOFF),
             Self::DecideFindingSeen { .. } => Some(feature::DECIDE_SEEN),

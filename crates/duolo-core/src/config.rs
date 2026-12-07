@@ -60,29 +60,53 @@ pub const DEFAULT_REVIEW_PROMPT: &str =
 Commits made on {base} after that point are not part of this work. \
 You are a read-only reviewer: do not create, change or delete anything in the folder under review.\n\
 Write your review in {language}.\n\
-On the first line, write `[ISSUES n]` where n is the number of critical issues; when there are none but you found \
-issues that may block the work (e.g. it may not build) and could not verify them, `[UNVERIFIED n]` where n is the \
-number of those; `[PASS]` only if nothing must be fixed and nothing that may block is left unverified. \
-Follow it with a one-sentence summary, e.g. \"[ISSUES 2] 2 critical issues, 3 suggestions\", \
-\"[UNVERIFIED 1] May not build; run cargo build to confirm\" or \"[PASS] No issues found\".\n\
+On the first line, give your conclusion: `[ISSUES n]` where n is the number of P0 issues; when there are none but \
+you found issues that may block merging (e.g. it may not build) and could not verify them, `[UNVERIFIED n]` where n \
+is the number of those; `[REWORK]` if the approach itself is wrong and fixing issues one by one would only make it \
+worse; `[PASS]` only if nothing must be fixed before merging and nothing that may block is left unverified. \
+Follow it with a one-sentence summary, e.g. \"[ISSUES 2] 2 P0, 3 P1\", \
+\"[UNVERIFIED 1] May not build; run cargo build to confirm\" or \"[PASS] Ready to merge\".\n\
+Then, in two or three sentences, say whether the change does what it set out to do and whether its structure fits \
+the code around it.\n\
 Then list every issue on its own line, numbered from 1, in this form: \
-`1. [critical] path/to/file.rs:42 — what is wrong and how to fix it`. \
-Use [critical] for issues that must be fixed, [suggestion] or [style] for the rest; \
-leave out the file and line when they don't apply. Put any explanation after the list.\n\
-Mark an issue [critical] only after you verified it: you ran an existing test, a new test, a minimal reproduction \
+`1. [P0] path/to/file.rs:42 — what is wrong, how it goes wrong, and how to fix it`. Priorities:\n\
+- P0: goes wrong once merged (wrong behaviour, a crash, lost data, a security hole, a broken build or test, a \
+regression). Say how it goes wrong: which input or state leads to which wrong result. If you can't, it is not P0.\n\
+- P1: real but doesn't block merging (a rare edge case, code that will mislead the next change).\n\
+- P2: optional (style, naming, refactoring ideas). List only a few that matter.\n\
+Leave out the file and line when they don't apply. Put any explanation after the list.\n\
+Mark an issue [P0] only after you verified it: you ran an existing test, a new test, a minimal reproduction \
 or the code itself and saw it go wrong. Write a new test or reproduction only if your sandbox lets you write outside \
 the folder under review, and only in a temporary folder there; build output from running tests must not land in the \
 folder under review either (send it to that temporary folder, e.g. with CARGO_TARGET_DIR). \
-End each critical issue, on the same line, with what you ran and what you saw, e.g. \
+End each P0 issue, on the same line, with what you ran and what you saw, e.g. \
 `— verified: ran cargo test order::total, got 9.99 instead of 10.00`. \
 If you could not verify an issue, for example because your tools don't let you run commands or write those files, \
-mark it [suggestion] at most, write \"unverified\" and say what check would confirm it.";
+mark it [P1] at most, write \"unverified\" and say what check would confirm it.";
 
-/// 第二轮起加在审阅提示词后面：上一轮的问题和写代码的 Agent 的回应，`{findings}` 换成它们。
-pub const REVIEW_FOLLOW_UP: &str = "This is a follow-up review. The previous review raised the issues below, \
-and the author replied to each one:\n{findings}\n\
-Check whether each issue marked fixed is really fixed, and whether a declined issue's reason holds. \
-Also review anything changed since. List only issues that still stand or are new, in the same numbered form.";
+/// 第二轮起加在审阅提示词后面。`{findings}` is what the previous round raised with the author's replies, `{settled}`
+/// what was decided not to change in any round ([`REVIEW_SETTLED`]), `{since}` where to see what changed since the
+/// previous round ([`SINCE_IN_FILE`], or [`SINCE_UNKNOWN`]).
+pub const REVIEW_FOLLOW_UP: &str = "This is a follow-up review. The previous review raised the issues below; \
+the author replied to the ones handed to them:\n{findings}\n{settled}\n\
+{since} In this round:\n\
+1. Check whether each issue marked fixed is really fixed, and whether a declined issue's reason holds.\n\
+2. Look hardest at what changed since the previous review: did the fixes break something, or make the structure \
+harder to follow?\n\
+3. In code the previous review already saw and that hasn't changed since, report only new P0 issues.\n\
+List only issues that still stand or are new, in the same numbered form.";
+
+/// The follow-up review's list of what was decided not to change; `{items}` is one line each.
+pub const REVIEW_SETTLED: &str = "These were decided not to change. Do not raise them again, unless a change since \
+makes one go wrong in a new, concrete way: then raise it as a new P0 that names the earlier issue and says how it \
+now goes wrong.\n{items}\n";
+
+/// 后台审阅：上一轮之后的改动在 [`REVIEW_FILE`] 里。
+pub const SINCE_IN_FILE: &str = "What changed since the previous review is in its own section of DUOLO_REVIEW.md.";
+
+/// What the previous round reviewed is no longer known: the whole change is reviewed again.
+pub const SINCE_UNKNOWN: &str = "What changed since the previous review isn't known: review the whole change, but \
+report issues in code the previous review already saw only when they are P0.";
 
 /// Added to the review prompt when the user asked the reviewer to look at something; `{focus}` is their words.
 pub const REVIEW_FOCUS: &str = "The user asks you to pay particular attention to the following. \

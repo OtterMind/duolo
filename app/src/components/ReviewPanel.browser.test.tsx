@@ -74,7 +74,7 @@ afterEach(async () => {
  * Renders the panel the way the app lays it out: under `.main`, which clips, in the top row of the panes. `top` is
  * that row's height, "half" for two rows sharing the window evenly, null for a single pane filling it.
  */
-function renderPanel(agents: AgentOption[], envStatus: EnvStatus, top: number | "half" | null) {
+function renderPanel(agents: AgentOption[], envStatus: EnvStatus, top: number | "half" | null, shown: Task = task) {
   document.documentElement.style.height = "100%";
   document.body.style.cssText = "height: 100%; margin: 0";
   const host = document.createElement("div");
@@ -86,7 +86,7 @@ function renderPanel(agents: AgentOption[], envStatus: EnvStatus, top: number | 
         <div className="topbar">Task</div>
         <div className="task-body">
           <div className="task-main" />
-          {panel && <ReviewPanel task={task} agents={agents} envStatus={envStatus} onError={() => {}} onClose={() => {}} />}
+          {panel && <ReviewPanel task={shown} agents={agents} envStatus={envStatus} onError={() => {}} onClose={() => {}} />}
         </div>
       </div>
     </div>
@@ -224,5 +224,68 @@ describe("Re-review", () => {
     expect(openPicker().querySelector(".review-note")?.textContent).toBe(
       "Couldn't check which agents are installed. Restart Duolo to check again.",
     );
+  });
+});
+
+const open = (id: number, severity: string, text: string) => ({
+  id,
+  severity,
+  location: null,
+  text,
+  reply: null,
+  decision: null,
+  open: true,
+  sent: false,
+});
+
+/** A round with one finding of each priority, none handled yet. */
+const toFix = (verdict: string) =>
+  ({
+    ...task,
+    review: {
+      ...task.review!,
+      verdict,
+      findings: [open(1, "critical", "Charges twice"), open(2, "suggestion", "A rare case"), open(3, "style", "Naming")],
+    },
+  }) as unknown as Task;
+
+const sendButton = () =>
+  [...document.querySelectorAll<HTMLButtonElement>(".review-foot .btn-split > .btn")][0];
+
+describe("Sending findings", () => {
+  it("sends P0 by default and the rest when ticked, with P2 folded away", () => {
+    const send = vi.spyOn(api, "sendFindings").mockResolvedValue();
+    renderPanel(many, "done", null, toFix("issues"));
+    expect(sendButton().textContent).toBe("Send 1 to Writer");
+    expect(document.body.textContent).not.toContain("Naming");
+    const toggle = [...document.querySelectorAll<HTMLButtonElement>(".review-toggle")].find((b) =>
+      b.textContent?.includes("Optional (P2): 1"),
+    );
+    act(() => toggle!.click());
+    expect(document.body.textContent).toContain("Naming");
+    const picks = [...document.querySelectorAll<HTMLInputElement>(".finding-pick")];
+    expect(picks.map((p) => p.checked)).toEqual([true, false, false]);
+    act(() => picks[1].click());
+    expect(sendButton().textContent).toBe("Send 2 to Writer");
+    act(() => sendButton().click());
+    expect(send).toHaveBeenLastCalledWith(task.id, 1, [1, 2], undefined);
+  });
+
+  it("hands them to another agent, which takes the task over", () => {
+    const send = vi.spyOn(api, "sendFindings").mockResolvedValue();
+    renderPanel(many, "done", null, toFix("issues"));
+    act(() => document.querySelectorAll<HTMLButtonElement>(".review-foot .btn-split > .btn")[1].click());
+    const menu = document.querySelector<HTMLElement>(".review-foot .dropdown")!;
+    clickItem(menu, [...menu.querySelectorAll<HTMLElement>(".menu-item")].pop()!);
+    expect(sendButton().textContent).toBe("Send 1 to Reviewer 10");
+    act(() => sendButton().click());
+    expect(send).toHaveBeenLastCalledWith(task.id, 1, [1], "agent-9");
+  });
+
+  it("picks nothing when the approach needs rethinking, and says so", () => {
+    renderPanel(many, "done", null, toFix("rework"));
+    expect(document.querySelector(".review-note.is-warning")?.textContent).toContain("approach itself needs rethinking");
+    expect(sendButton().disabled).toBe(true);
+    expect(sendButton().textContent).toBe("Send 0 to Writer");
   });
 });

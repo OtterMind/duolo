@@ -172,9 +172,9 @@ export interface IssueDraft {
 export interface Review {
   finishedAt: number;
   ok: boolean;
-  /** 审阅结论的判断：通过、有必须修改的问题、没有标记。 */
-  verdict: "pass" | "issues" | "unknown";
-  /** 必须修改的问题数（verdict 为 issues 时）。 */
+  /** 审阅结论的判断：通过、有 P0 问题、做法本身要重新考虑、没有标记。 */
+  verdict: "pass" | "issues" | "rework" | "unknown";
+  /** P0 问题数（verdict 为 issues 时）。 */
   issues: number;
   /** 结论第一行。 */
   summary: string;
@@ -320,6 +320,7 @@ export interface PlanAutomation {
 
 export interface Finding {
   id: number;
+  /** P0, P1 and P2, by their older names. */
   severity: "critical" | "suggestion" | "style";
   /** 文件和行号，例如 `src/order.rs:42`。 */
   location: string | null;
@@ -330,6 +331,8 @@ export interface Finding {
   decision: "accepted" | "must_fix" | null;
   /** 还要处理：没改、也没有被同意不改。 */
   open: boolean;
+  /** Handed to an agent to fix. */
+  sent: boolean;
 }
 
 export interface Project {
@@ -1217,8 +1220,9 @@ export const api = {
   startReview: (task: number, reviewer?: string) => invoke<void>("start_review", { task, reviewer }),
   cancelReview: (task: number) => invoke<void>("cancel_review", { task }),
   /** Sends the writer review round `round`'s open findings (or only `items`), worded by the computer as for phones. */
-  sendFindings: (task: number, round: number, items?: number[]) =>
-    invoke<void>("send_findings", { task, round, items: items ?? null }),
+  /** Open P0 findings, or `items`; `fixer` (another agent) takes the task over to fix them. */
+  sendFindings: (task: number, round: number, items?: number[], fixer?: string) =>
+    invoke<void>("send_findings", { task, round, items: items ?? null, fixer: fixer ?? null }),
   /** 打开调度：返回 bot 的任务，第一次打开时新建。 */
   openBot: () => invoke<number>("open_bot"),
   newBotConversation: () => invoke<void>("new_bot_conversation"),

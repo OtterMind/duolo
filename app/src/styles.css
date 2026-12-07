@@ -2316,6 +2316,10 @@ body.is-dragging-pane * {
 .finding-no {
   color: var(--dim);
 }
+.finding-pick {
+  flex: none;
+  margin: 0;
+}
 .finding-sev {
   flex: none;
   padding: 0 6px;
@@ -2405,6 +2409,23 @@ body.is-dragging-pane * {
 }
 .review-foot .review-note {
   padding: 6px 8px;
+}
+/* Send, and a caret beside it to pick who fixes them. */
+.review-foot .btn-split {
+  display: flex;
+}
+.review-foot .btn-split > .btn:first-child {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+.review-foot .btn-split > .btn:nth-child(2) {
+  margin-left: 1px;
+  padding: 0 6px;
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+.review-note.is-warning {
+  color: var(--need);
 }
 
 /* Agent 写的 Markdown（聊天、审阅结论）：字号跟着外层 */

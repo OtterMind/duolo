@@ -403,6 +403,34 @@ mod tests {
         engine.shutdown();
     }
 
+    /// Review findings handed to another agent: it takes the task over with them as its request, and they count as
+    /// sent.
+    #[test]
+    fn findings_go_to_another_agent_that_takes_over() {
+        let (_dir, mut engine, project) = engine();
+        let id = engine.create_task(&project, "Export orders as CSV").unwrap();
+        engine.start_agent(engine.writer_key(id).unwrap()).unwrap();
+        let worktree = engine.state().task(id).unwrap().worktree.clone();
+        read_when_written(&worktree.join("started-claude"));
+        let output = "[ISSUES 1] one\n1. [P0] a.rs:1 — charges twice\n2. [P1] a rare case";
+        engine
+            .update(|state| {
+                state.task_mut(id).unwrap().push_review(duolo_core::Review::new(1, true, output.into()));
+                Ok(())
+            })
+            .unwrap();
+        let engine = std::sync::Mutex::new(engine);
+        crate::ops::send_findings(&engine, None, id, 1, None, Some(&AgentKind("codex".into()))).unwrap();
+        let mut engine = engine.into_inner().unwrap();
+        let handoff = read_when_written(&worktree.join("started-codex"));
+        assert!(handoff.contains("1. [P0] a.rs:1 — charges twice") && !handoff.contains("a rare case"), "{handoff}");
+        let task = engine.state().task(id).unwrap();
+        assert_eq!(task.agents[0].kind.0, "codex");
+        let sent: Vec<bool> = task.review.as_ref().unwrap().findings.iter().map(|f| f.sent_at.is_some()).collect();
+        assert_eq!(sent, [true, false]);
+        engine.shutdown();
+    }
+
     #[test]
     fn disabling_an_adapter_preserves_running_sessions_and_handoffs() {
         let (_dir, mut engine, project) = engine();

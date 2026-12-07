@@ -171,7 +171,7 @@ pub enum EventKind {
     ReviewStarted {
         reviewer: String,
     },
-    /// 后台审阅结束：`verdict` 是 `pass`、`issues` 或 `unknown`，审阅失败时 `ok` 为假。
+    /// 后台审阅结束：`verdict` 是 `pass`、`issues`、`rework` 或 `unknown`（[`crate::Verdict::code`]），审阅失败时 `ok` 为假。
     ReviewFinished {
         ok: bool,
         verdict: String,
@@ -319,13 +319,17 @@ pub enum Command {
         task: TaskId,
         run: u64,
     },
-    /// Send the open findings of review round `round` (or only `items`) to the writer, worded by the computer; the
+    /// Send the open P0 findings of review round `round` (or only `items`) to the writer, worded by the computer; the
     /// whole verdict when it has no findings. Refused (`reviewChanged`) when the last round isn't `round` any more.
     SendFindings {
         task: TaskId,
         round: u32,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         items: Option<Vec<u32>>,
+        /// Another agent to fix them: it takes the task over. Computers without
+        /// [`crate::wire::feature::SEND_FINDINGS_TO`] ignore it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fixer: Option<String>,
     },
     /// Hand the task to agent `to`, like `duolo handoff`: see [`HandoffMode`]. `request` is the user's note: added to
     /// the handoff for `relay` and `fork`, the reviewer's focus for `review`.

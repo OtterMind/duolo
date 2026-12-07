@@ -207,6 +207,14 @@ enum ReviewCmd {
         #[arg(short, long)]
         task: Option<u64>,
     },
+    /// Hands the latest review's findings back to be fixed: its open P0 ones, or `items`.
+    Send {
+        task: Option<u64>,
+        #[arg(long, value_delimiter = ',')]
+        items: Vec<u32>,
+        #[arg(long)]
+        to: Option<String>,
+    },
 }
 
 /// `duolo report` 的结果：定时任务建的 Agent 做完时报告（见 `duolo_engine::automation`）。
@@ -502,6 +510,12 @@ fn localized_command() -> clap::Command {
                         .mut_arg("outcome", |a| a.help(t("cli.help.reviewOutcome")))
                         .mut_arg("note", |a| a.help(t("cli.help.reviewNote")))
                         .mut_arg("task", |a| a.help(t("cli.help.taskOrHere")))
+                })
+                .mut_subcommand("send", |c| {
+                    c.about(t("cli.help.reviewSend"))
+                        .mut_arg("task", |a| a.help(t("cli.help.taskOrHere")))
+                        .mut_arg("items", |a| a.help(t("cli.help.reviewItems")))
+                        .mut_arg("to", |a| a.help(t("cli.help.reviewTo")))
                 })
         })
         .mut_subcommand("tool", tool::help)
@@ -1098,6 +1112,33 @@ fn run(cli: Cli) -> Result<()> {
             engine.reply_finding(id, item, fixed, &note.join(" "))?;
             let key = if fixed { "cli.reviewReplyFixed" } else { "cli.reviewReplyDeclined" };
             println!("{}", tf(key, &[("item", &item), ("id", &id)]));
+            Ok(())
+        }
+        Some(Cmd::Review { action: Some(ReviewCmd::Send { task, items, to }), .. }) => {
+            let mut engine = open_engine(paths)?;
+            let id = task_arg(&engine, &cwd, task)?;
+            let round = engine.state().task(id).and_then(|t| t.review.as_ref()).map_or(0, |r| r.round);
+            let items = (!items.is_empty()).then_some(items);
+            let (text, sent) = engine.findings_to_send(id, round, items.as_deref())?;
+            let name = |kind: &AgentKind, engine: &Engine| engine.agents().name(kind);
+            let task = engine.state().task(id).ok_or(UserError::TaskNotFound)?;
+            let current = task.agent_with_role(duolo_core::AgentRole::Writer).map(|a| a.kind.clone());
+            let current = current.ok_or(UserError::AgentNotRunning)?;
+            let agent = match to.map(AgentKind) {
+                Some(kind) if kind != current => {
+                    let agent = name(&kind, &engine);
+                    let engine = Mutex::new(engine);
+                    duolo_engine::ops::switch_writer(&engine, id, kind, &text)?;
+                    engine.lock().unwrap_or_else(|p| p.into_inner()).mark_findings_sent(id, round, &sent)?;
+                    agent
+                }
+                _ => {
+                    engine.post_message(id, &text)?;
+                    engine.mark_findings_sent(id, round, &sent)?;
+                    name(&current, &engine)
+                }
+            };
+            println!("{}", tf("cli.reviewSent", &[("id", &id), ("agent", &agent)]));
             Ok(())
         }
         Some(Cmd::Tool(cmd)) => tool::run(cmd),

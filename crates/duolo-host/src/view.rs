@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use duolo_core::{
     AgentRole, Automation, Decision, Finding, IssueRef, Paths, Permission, Review, RunOutcome, RunTrigger, Settings,
-    Severity, State, Surface, Task, Verdict,
+    Severity, State, Surface, Task,
 };
 use duolo_engine::{AgentStatus, Check, CheckKind, DiffStat, Draft, Engine, Plugin};
 use duolo_plugin_api::protocol::SourceDraft;
@@ -298,7 +298,7 @@ pub struct ReviewerView {
 pub struct ReviewView {
     pub finished_at: u64,
     pub ok: bool,
-    /// `pass`、`issues` 或 `unknown`（没有判断标记）。
+    /// `pass`、`issues`、`rework` 或 `unknown`（没有判断标记）。
     pub verdict: &'static str,
     /// 必须修改的问题数（`verdict` 为 `issues` 时）。
     pub issues: u32,
@@ -330,6 +330,8 @@ pub struct FindingView {
     pub decision: Option<&'static str>,
     /// 还要处理：没改、也没有被同意不改。
     pub open: bool,
+    /// Handed to an agent to fix.
+    pub sent: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -1065,7 +1067,7 @@ fn task_view(engine: &mut Engine, task: &Task, project_root: &std::path::Path) -
         let verdict = task.review.as_ref().map(|r| (r.ok, r.verdict()));
         let review = task.review.as_ref().zip(verdict).map(|(r, (ok, verdict))| ReviewFacts {
             ok,
-            verdict: verdict_code(verdict),
+            verdict: verdict.code(),
             finished_at: r.finished_at * 1000,
         });
         TaskState::of(code, engine.review_started_at(task.id).is_some(), review, since)
@@ -1121,11 +1123,8 @@ pub(crate) fn review_view(engine: &Engine, r: &Review) -> ReviewView {
     ReviewView {
         finished_at: r.finished_at,
         ok: r.ok,
-        verdict: verdict_code(r.verdict()),
-        issues: match r.verdict() {
-            Verdict::Issues(n) => n,
-            _ => 0,
-        },
+        verdict: r.verdict().code(),
+        issues: r.verdict().issues(),
         summary: r.summary().to_string(),
         output: r.output.clone(),
         round: r.round.max(1),
@@ -1156,14 +1155,7 @@ fn finding_view(f: &Finding) -> FindingView {
             Decision::MustFix => "must_fix",
         }),
         open: f.open(),
-    }
-}
-
-fn verdict_code(verdict: Verdict) -> &'static str {
-    match verdict {
-        Verdict::Pass => "pass",
-        Verdict::Issues(_) => "issues",
-        Verdict::Unknown => "unknown",
+        sent: f.sent_at.is_some(),
     }
 }
 

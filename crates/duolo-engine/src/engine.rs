@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use duolo_agent::{Account, Plugin, Registry, Start};
 use duolo_chat::Chat;
-use duolo_core::config::{CHANGES_IN_FILE, CHANGES_IN_GIT, REVIEW_FOCUS, REVIEW_FOLLOW_UP};
+use duolo_core::config::{CHANGES_IN_FILE, CHANGES_IN_GIT, REVIEW_FOCUS, REVIEW_FOLLOW_UP, REVIEW_SETTLED};
 use duolo_core::hook::HOOK_DIR_ENV;
 use duolo_core::process::OneShot;
 use duolo_core::text::{derive_title, now_secs, slug};
@@ -13,7 +13,6 @@ use duolo_core::tf;
 use duolo_core::{
     AgentKey, AgentKind, AgentRole, AgentSpec, Config, Decision, EventKind, Finding, FindingReply, IssueRef, Paths,
     Permission, Project, ProjectId, Review, Settings, Severity, Stamp, State, Store, Surface, Task, TaskId, UserError,
-    Verdict,
 };
 use duolo_git::DiffStat;
 use duolo_pty::{OutputHook, OutputSink, Rules, Session, SessionSpec, Size};
@@ -1117,9 +1116,11 @@ impl Engine {
         let task = self.state.task(id).ok_or(UserError::TaskNotFound)?;
         let fork = self.fork_of(task);
         let mut prompt = self.config.review_prompt_for(&task.base, &fork, &self.reply_language, CHANGES_IN_FILE);
-        if let Some(previous) = task.review.as_ref().filter(|r| r.ok && !r.findings.is_empty()) {
-            prompt = format!("{prompt}\n\n{}", REVIEW_FOLLOW_UP.replace("{findings}", &follow_up_lines(previous)));
+        if let Some(follow_up) = follow_up(task) {
+            prompt = format!("{prompt}\n\n{follow_up}");
         }
+        // What the previous round reviewed, to tell this one what changed since.
+        let since = task.review.as_ref().filter(|r| r.ok).and_then(|r| r.commit.clone());
         let focus = focus.map(|f| f.trim().to_string()).filter(|f| !f.is_empty());
         if let Some(focus) = &focus {
             prompt = format!("{prompt}\n\n{}", REVIEW_FOCUS.replace("{focus}", focus));
@@ -1136,7 +1137,7 @@ impl Engine {
             command.env.extend(self.vars_for(&reviewer, account));
         }
         let copy = crate::review::copy_dir(&self.paths.reviews(), id.0);
-        let mut job = ReviewJob::spawn(&command, stream, &prompt, task.worktree.clone(), copy, fork)?;
+        let mut job = ReviewJob::spawn(&command, stream, &prompt, task.worktree.clone(), copy, fork, since)?;
         job.account = account.map(|a| a.id());
         job.reviewer = Some(reviewer.clone());
         job.reason = reason.map(|r| r.trim().to_string()).filter(|r| !r.is_empty());
@@ -1265,10 +1266,16 @@ impl Engine {
         }
     }
 
-    /// What to send the writer for review round `round`: its open findings (only `items` when given) that weren't
-    /// sent back already, or the whole verdict when it has no findings. `ReviewChanged` when the last round isn't
-    /// `round` any more; `NoReview` when there is nothing to send.
+    /// What to send the writer for review round `round`, worded by [`Engine::findings_to_send`].
     pub fn findings_message(&self, id: TaskId, round: u32, items: Option<&[u32]>) -> Result<String> {
+        self.findings_to_send(id, round, items).map(|(text, _)| text)
+    }
+
+    /// What to send the writer for review round `round`, and which findings it hands back: `items` when given that
+    /// weren't answered yet; otherwise its open P0 findings not sent yet (the rest are optional: the user picks them).
+    /// The whole verdict when it has no findings. `ReviewChanged` when the last round isn't `round` any more;
+    /// `NoReview` when there is nothing to send.
+    pub fn findings_to_send(&self, id: TaskId, round: u32, items: Option<&[u32]>) -> Result<(String, Vec<u32>)> {
         let task = self.state.task(id).ok_or(UserError::TaskNotFound)?;
         let review = task.review.as_ref().filter(|r| r.ok).ok_or(UserError::NoReview)?;
         // A newer round running replaces this one's findings.
@@ -1279,24 +1286,44 @@ impl Engine {
             review.reviewer.clone().or_else(|| task.reviewer.clone()).unwrap_or_else(|| self.default_reviewer());
         let agent = self.agents.name(&reviewer);
         if review.findings.is_empty() {
-            return Ok(format!("{}\n\n{}", tf("review.handoff", &[("agent", &agent)]), review.output));
+            return Ok((format!("{}\n\n{}", tf("review.handoff", &[("agent", &agent)]), review.output), Vec::new()));
         }
         if let Some(missing) =
             items.and_then(|items| items.iter().find(|i| !review.findings.iter().any(|f| f.id == **i)))
         {
             return Err(UserError::FindingNotFound { item: *missing }.into());
         }
-        let lines: Vec<String> = review
+        let picked: Vec<&Finding> = review
             .findings
             .iter()
             .filter(|f| f.open() && f.reply.is_none() && f.decision != Some(Decision::MustFix))
-            .filter(|f| items.is_none_or(|items| items.contains(&f.id)))
-            .map(finding_line)
+            .filter(|f| match items {
+                Some(items) => items.contains(&f.id),
+                None => f.severity == Severity::Critical && f.sent_at.is_none(),
+            })
             .collect();
-        if lines.is_empty() {
+        if picked.is_empty() {
             return Err(UserError::NoReview.into());
         }
-        Ok(format!("{}\n\n{}", tf("review.handoffItems", &[("agent", &agent)]), lines.join("\n")))
+        let lines: Vec<String> = picked.iter().map(|f| finding_line(f)).collect();
+        let text = format!("{}\n\n{}", tf("review.handoffItems", &[("agent", &agent)]), lines.join("\n"));
+        Ok((text, picked.iter().map(|f| f.id).collect()))
+    }
+
+    /// Notes that review round `round`'s findings `items` were handed to an agent to fix: one never handed back is
+    /// left as it is, and later rounds are told not to raise it again.
+    pub fn mark_findings_sent(&mut self, id: TaskId, round: u32, items: &[u32]) -> Result<()> {
+        if items.is_empty() {
+            return Ok(());
+        }
+        let at = now_secs();
+        self.update(|state| {
+            let review = state.task_mut(id).and_then(|t| t.review.as_mut()).filter(|r| r.round.max(1) == round.max(1));
+            for f in review.into_iter().flat_map(|r| &mut r.findings).filter(|f| items.contains(&f.id)) {
+                f.sent_at = Some(at);
+            }
+            Ok(())
+        })
     }
 
     /// What the running review's reviewer did lately, oldest first; empty when none runs.
@@ -1330,6 +1357,7 @@ impl Engine {
                     }
                 };
                 let mut review = Review::new(now_secs(), ok, output);
+                review.commit = job.commit().filter(|_| ok);
                 review.reviewer = job.reviewer.clone();
                 review.reason = job.reason.clone();
                 review.focus = job.focus.clone();
@@ -1369,15 +1397,11 @@ impl Engine {
         for id in &done {
             self.reviews.remove(id);
             let Some(review) = self.state.task(*id).and_then(|t| t.review.clone()) else { continue };
-            let (verdict, issues) = match review.verdict() {
-                Verdict::Pass => ("pass", 0),
-                Verdict::Issues(n) => ("issues", n),
-                Verdict::Unknown => ("unknown", 0),
-            };
+            let verdict = review.verdict();
             let kind = EventKind::ReviewFinished {
                 ok: review.ok,
-                verdict: verdict.into(),
-                issues,
+                verdict: verdict.code().into(),
+                issues: verdict.issues(),
                 summary: review.summary().to_string(),
             };
             self.record(*id, kind);
@@ -1998,40 +2022,66 @@ fn remove_leftovers(worktrees: &Path) {
     }
 }
 
-fn severity_code(severity: Severity) -> &'static str {
-    match severity {
-        Severity::Critical => "critical",
-        Severity::Suggestion => "suggestion",
-        Severity::Style => "style",
+/// One finding as the writer gets it: `1. [P0] src/a.rs:3 — text`.
+fn finding_line(f: &Finding) -> String {
+    let place = f.location.as_deref().map(|l| format!("{l} — ")).unwrap_or_default();
+    format!("{}. [{}] {place}{}", f.id, f.severity.priority(), f.text)
+}
+
+/// Whether a finding went to an agent to fix: sent, answered, or insisted on. Older data has no `sent_at`; a reply
+/// says it was sent.
+fn handed_back(f: &Finding) -> bool {
+    f.sent_at.is_some() || f.reply.is_some() || f.decision == Some(Decision::MustFix)
+}
+
+/// Decided not to change: declined (unless the owner wants it fixed after all), or never handed back.
+fn settled(f: &Finding) -> Option<&'static str> {
+    match (&f.reply, f.decision) {
+        (_, Some(Decision::MustFix)) | (Some(FindingReply { fixed: true, .. }), _) => None,
+        (Some(FindingReply { fixed: false, .. }), Some(Decision::Accepted)) => Some("declined, and the owner agreed"),
+        (Some(FindingReply { fixed: false, .. }), _) => Some("declined"),
+        (None, _) if !handed_back(f) => Some("left as it is"),
+        (None, _) => None,
     }
 }
 
-/// One finding as the writer gets it: `1. [critical] src/a.rs:3 — text`.
-fn finding_line(f: &Finding) -> String {
-    let place = f.location.as_deref().map(|l| format!("{l} — ")).unwrap_or_default();
-    format!("{}. [{}] {place}{}", f.id, severity_code(f.severity), f.text)
-}
-
-/// 复审提示词里上一轮的问题，一条一行，带上写代码的 Agent 的回应。
-fn follow_up_lines(review: &Review) -> String {
-    review
-        .findings
+/// What a follow-up review is told ([`REVIEW_FOLLOW_UP`]): the previous round's findings that went back to be fixed,
+/// with the replies, and what every round settled not to change. None for a first review.
+fn follow_up(task: &Task) -> Option<String> {
+    let rounds: Vec<&Review> = task.earlier_reviews.iter().chain(&task.review).filter(|r| r.ok).collect();
+    if rounds.iter().all(|r| r.findings.is_empty()) {
+        return None;
+    }
+    let previous = rounds.last().map(|r| r.findings.as_slice()).unwrap_or_default();
+    let handed: Vec<String> = previous
         .iter()
-        .map(|f: &Finding| {
-            let severity = severity_code(f.severity);
-            let place = f.location.as_deref().map(|l| format!("{l} — ")).unwrap_or_default();
-            let reply = match (&f.reply, f.decision) {
-                (Some(FindingReply { fixed: true, note, .. }), _) => format!("fixed: {note}"),
-                (Some(FindingReply { fixed: false, note, .. }), Some(Decision::Accepted)) => {
-                    format!("declined, and the owner agreed: {note}")
-                }
-                (Some(FindingReply { fixed: false, note, .. }), _) => format!("declined: {note}"),
-                (None, _) => "no reply".to_string(),
+        .filter(|f| handed_back(f) && settled(f).is_none())
+        .map(|f| {
+            let reply = match &f.reply {
+                Some(FindingReply { fixed: true, note, .. }) => format!("fixed: {note}"),
+                _ => "no reply".to_string(),
             };
-            format!("{}. [{severity}] {place}{} → {reply}", f.id, f.text)
+            format!("{} → {reply}", finding_line(f))
         })
-        .collect::<Vec<_>>()
-        .join("\n")
+        .collect();
+    let handed = if handed.is_empty() { "(none were handed back)".to_string() } else { handed.join("\n") };
+    // Every round's, newest first, each once: a reviewer may have raised the same one again.
+    let mut seen = std::collections::HashSet::new();
+    let items: Vec<String> = rounds
+        .iter()
+        .rev()
+        .flat_map(|r| &r.findings)
+        .filter_map(|f| settled(f).map(|why| (f, why)))
+        .filter(|(f, _)| seen.insert(f.text.trim().to_lowercase()))
+        .map(|(f, why)| {
+            let place = f.location.as_deref().map(|l| format!("{l} — ")).unwrap_or_default();
+            let note = f.reply.as_ref().map(|r| r.note.trim()).filter(|n| !n.is_empty());
+            let why = note.map_or(why.to_string(), |note| format!("{why}: {note}"));
+            format!("- [{}] {place}{} ({why})", f.severity.priority(), f.text)
+        })
+        .collect();
+    let settled = if items.is_empty() { String::new() } else { REVIEW_SETTLED.replace("{items}", &items.join("\n")) };
+    Some(REVIEW_FOLLOW_UP.replace("{findings}", &handed).replace("{settled}", &settled))
 }
 
 /// The screen of an agent that exited right away says it does not take `option`: a line names it next to an
@@ -2048,6 +2098,8 @@ pub(crate) fn refuses_option(screen: &str, option: &str) -> bool {
 pub(crate) mod tests {
     use std::process::Command;
     use std::thread;
+
+    use duolo_core::Verdict;
 
     use super::*;
 
@@ -2535,6 +2587,60 @@ pub(crate) mod tests {
         let task = engine.state().task(id).unwrap();
         assert_eq!(task.earlier_reviews.len(), 1);
         assert!(task.earlier_reviews[0].findings.iter().all(|f| !f.open()), "上一轮的回应和决定都留着");
+    }
+
+    /// Only P0 goes back by default; what was never sent, in any round, the next rounds are told not to raise again;
+    /// a follow-up sees what changed since the round before.
+    #[cfg(unix)]
+    #[test]
+    fn reviews_converge_across_rounds() {
+        let (dir, mut engine, project) = engine_with_repo();
+        let id = engine.create_task(&project, "Export orders as CSV").unwrap();
+        drop(engine);
+        let home = dir.path().join("home");
+        let script = r#"p="$0"
+if echo "$p" | grep -q 'other thing'; then
+  if echo "$p" | grep -q 'split it (left as it is)'; then echo '[PASS] round 3'; else echo '[ISSUES 1] round 1 forgotten'; fi
+elif echo "$p" | grep -q 'This is a follow-up review'; then
+  if echo "$p" | grep -q 'bad → fixed: done' && echo "$p" | grep -q 'split it (left as it is)' \
+    && echo "$p" | grep -q 'rename x (left as it is)' && grep -q 'Changed since the previous review' DUOLO_REVIEW.md \
+    && grep -q '+fixed' DUOLO_REVIEW.md; then
+    printf '[PASS] round 2\n1. [P1] other thing\n'
+  else echo '[ISSUES 1] round 2 missed something'; fi
+else
+  printf '[ISSUES 1] one\n1. [P0] a.rs:3 — bad\n2. [P1] split it\n3. [P2] rename x\n'
+fi"#;
+        std::fs::write(home.join("config.toml"), format!("review_command = [\"sh\", \"-c\", {script:?}]\n")).unwrap();
+        let mut engine = Engine::open(Paths::at(&home)).unwrap();
+        let finish = |engine: &mut Engine| {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while engine.poll_reviews().is_empty() {
+                assert!(Instant::now() < deadline, "review timed out");
+                thread::sleep(Duration::from_millis(50));
+            }
+            engine.state().task(id).unwrap().review.clone().unwrap()
+        };
+
+        engine.start_review(id).unwrap();
+        let first = finish(&mut engine);
+        assert!(first.commit.is_some(), "the snapshot it reviewed is kept");
+        let (text, sent) = engine.findings_to_send(id, 1, None).unwrap();
+        assert_eq!(sent, [1], "only P0 by default");
+        assert!(text.contains("1. [P0] a.rs:3 — bad") && !text.contains("split it"), "{text}");
+        engine.mark_findings_sent(id, 1, &sent).unwrap();
+        let nothing = engine.findings_to_send(id, 1, None).unwrap_err();
+        assert_eq!(nothing.downcast_ref::<UserError>(), Some(&UserError::NoReview), "sent once");
+        assert_eq!(engine.findings_to_send(id, 1, Some(&[2])).unwrap().1, [2], "the rest when picked");
+        engine.reply_finding(id, 1, true, "done").unwrap();
+        let worktree = engine.state().task(id).unwrap().worktree.clone();
+        std::fs::write(worktree.join("a.rs"), "fixed\n").unwrap();
+
+        engine.start_review(id).unwrap();
+        let second = finish(&mut engine);
+        assert_eq!(second.verdict(), Verdict::Pass, "{}", second.output);
+        engine.start_review(id).unwrap();
+        let third = finish(&mut engine);
+        assert_eq!(third.verdict(), Verdict::Pass, "{}", third.output);
     }
 
     /// 叫谁来审阅随时选：记在任务上，也成为以后新任务的默认，重开引擎也记得。

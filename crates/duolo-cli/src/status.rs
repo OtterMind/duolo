@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use duolo_core::text::{format_elapsed, now_secs};
-use duolo_core::{t, tf, Automation, PlanStatus, Review, Task, TaskId, Verdict};
+use duolo_core::{t, tf, Automation, Decision, PlanStatus, Review, Severity, Task, TaskId, Verdict};
 use duolo_engine::dispatch::LiveTask;
 use duolo_engine::Engine;
 use serde_json::{json, Value};
@@ -164,6 +164,7 @@ fn review_json(r: &Review) -> Value {
     json!({
         "round": r.round.max(1),
         "ok": r.ok,
+        "verdict": r.verdict().code(),
         "summary": r.summary(),
         "reviewer": r.reviewer.as_ref().map(|k| k.0.clone()),
         "reason": r.reason,
@@ -177,10 +178,7 @@ fn state_code(live: &LiveTask) -> String {
 }
 
 fn issues(task: &Task) -> u32 {
-    match task.review.as_ref().map(Review::verdict) {
-        Some(Verdict::Issues(n)) => n,
-        _ => 0,
-    }
+    task.review.as_ref().map_or(0, |r| r.verdict().issues())
 }
 
 fn agents(engine: &Engine, task: &Task) -> String {
@@ -205,10 +203,21 @@ fn review_text(task: &Task, reviewing: bool) -> Option<String> {
         match r.verdict() {
             Verdict::Pass => t("review.metaPass"),
             Verdict::Issues(count) => n("review.metaIssues", count as usize),
+            Verdict::Rework => t("review.metaRework"),
             Verdict::Unknown => t("review.metaDone"),
         }
+    } else if r.verdict() == Verdict::Rework && !r.findings.iter().any(|f| f.sent_at.is_some() || f.reply.is_some()) {
+        t("review.metaRework")
     } else {
-        let todo = r.findings.iter().filter(|f| f.open() && f.reply.is_none()).count();
+        // To fix: P0, and whatever else was handed back; the rest is optional.
+        let todo = r
+            .findings
+            .iter()
+            .filter(|f| f.open() && f.reply.is_none())
+            .filter(|f| {
+                f.severity == Severity::Critical || f.sent_at.is_some() || f.decision == Some(Decision::MustFix)
+            })
+            .count();
         let decide = r.findings.iter().filter(|f| f.open() && f.reply.as_ref().is_some_and(|x| !x.fixed)).count();
         if todo > 0 {
             n("review.metaIssues", todo)

@@ -482,8 +482,9 @@ host_commands! {
     }
 
     /// Sends the writer review round `round`'s open findings (or only `items`), worded the same as for phones.
-    fn send_findings(host, task: u64, round: u32, items: Option<Vec<u32>>) -> () {
-        ops::send_findings(&host.engine, None, TaskId(task), round, items.as_deref())
+    fn send_findings(host, task: u64, round: u32, items: Option<Vec<u32>>, fixer: Option<String>) -> () {
+        let fixer = fixer.map(duolo_core::AgentKind);
+        ops::send_findings(&host.engine, None, TaskId(task), round, items.as_deref(), fixer.as_ref())
     }
 
     /// Your decision on a review finding the writer declined: `accepted` leaves it, `must_fix` has it fixed anyway.

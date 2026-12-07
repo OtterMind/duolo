@@ -475,6 +475,24 @@ pub fn changes_report(worktree: &Path, from: &str, to: &str) -> Result<String> {
     ))
 }
 
+/// What changed between two snapshots (`from` reviewed earlier, `to` now), as a section of the review file. None when
+/// `from` is gone: snapshot commits aren't on any branch, and git drops them some weeks after.
+pub fn changes_since_report(worktree: &Path, from: &str, to: &str) -> Result<Option<String>> {
+    if git(worktree, &["cat-file", "-e", &format!("{from}^{{commit}}")]).is_err() {
+        return Ok(None);
+    }
+    let plain = ["-c", "core.quotePath=false"];
+    let files = git(worktree, &[&plain[..], &["diff", "--stat=200", "--find-renames", from, to]].concat())?;
+    let diff = git(worktree, &[&plain[..], &["diff", "--find-renames", from, to]].concat())?;
+    let or_none = |text: String| if text.is_empty() { "(none)".to_string() } else { text };
+    Ok(Some(format!(
+        "# Changed since the previous review\n\nWhat changed after the previous review (snapshot {from}).\n\n\
+## Files\n\n{}\n\n## Diff\n\n{}\n",
+        or_none(files),
+        or_none(diff)
+    )))
+}
+
 /// `path` 现在还是不是一个能用的 worktree（它的 `.git` 文件还在，主仓库也还在）。
 pub fn is_worktree(path: &Path) -> bool {
     // 先看 `.git`：没有它时 git 会往上找到别的仓库（例如家目录本身就是仓库），那就认错了。
@@ -1075,6 +1093,14 @@ mod tests {
         let report = changes_report(&wt, &base, &commit).unwrap();
         assert!(report.contains("step one") && !report.contains("Duolo snapshot"), "{report}");
         assert!(report.contains("新文件.txt") && report.contains("+changed"), "{report}");
+
+        // The next round sees what changed since this snapshot; one git no longer has is not known.
+        std::fs::write(wt.join("a.txt"), "fixed\n").unwrap();
+        let later = snapshot_commit(&wt, "Duolo snapshot").unwrap();
+        let since = changes_since_report(&wt, &commit, &later).unwrap().unwrap();
+        assert!(since.contains("+fixed") && since.contains("-changed") && !since.contains("新文件.txt"), "{since}");
+        assert_eq!(changes_since_report(&wt, &"0".repeat(40), &later).unwrap(), None);
+        std::fs::write(wt.join("a.txt"), "changed\n").unwrap();
 
         // 审阅时被写了东西也照样删掉。
         std::fs::write(copy.join("junk.txt"), "x\n").unwrap();

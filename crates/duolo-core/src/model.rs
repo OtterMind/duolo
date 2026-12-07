@@ -513,6 +513,10 @@ pub struct Review {
     /// 从结论里读出的逐条问题（见 [`parse_findings`]）；自定义提示词没照格式写时为空，只看整段结论。
     #[serde(default)]
     pub findings: Vec<Finding>,
+    /// The snapshot commit this round reviewed (`duolo_git::snapshot_commit`): the next round is told what changed
+    /// since. Older data has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit: Option<String>,
 }
 
 /// 审阅提出的一条问题，以及之后的处理。
@@ -533,15 +537,33 @@ pub struct Finding {
     /// 你对"不改"的决定。
     #[serde(default)]
     pub decision: Option<Decision>,
+    /// When it was handed to an agent to fix (Unix seconds). One never sent was left as it is: later rounds are
+    /// told not to raise it again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sent_at: Option<u64>,
 }
 
+/// A finding's priority. Stored as the older names: `critical` is P0, `suggestion` P1 and `style` P2.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Severity {
-    /// 必须改。
+    /// P0: goes wrong once merged, with a concrete failure; fixed before merging.
     Critical,
+    /// P1: real, but doesn't block merging.
     Suggestion,
+    /// P2: optional (style, naming, refactoring ideas).
     Style,
+}
+
+impl Severity {
+    /// `P0`, `P1` or `P2`, as reviewers write it.
+    pub fn priority(self) -> &'static str {
+        match self {
+            Self::Critical => "P0",
+            Self::Suggestion => "P1",
+            Self::Style => "P2",
+        }
+    }
 }
 
 /// 写代码的 Agent 对一条问题的回应（`duolo review reply`）。
@@ -590,9 +612,9 @@ fn parse_finding(line: &str) -> Option<Finding> {
     let rest = rest.strip_prefix('[')?;
     let (tag, rest) = rest.split_once(']')?;
     let severity = match tag.trim().to_ascii_lowercase().as_str() {
-        "critical" => Severity::Critical,
-        "suggestion" => Severity::Suggestion,
-        "style" => Severity::Style,
+        "p0" | "critical" => Severity::Critical,
+        "p1" | "suggestion" => Severity::Suggestion,
+        "p2" | "style" => Severity::Style,
         _ => return None,
     };
     let rest = rest.trim();
@@ -618,12 +640,13 @@ fn parse_finding(line: &str) -> Option<Finding> {
         text: text.to_string(),
         reply: None,
         decision: None,
+        sent_at: None,
     })
 }
 
-/// The verdict marker a line starts with, and the summary after it. `[UNVERIFIED]` must be exactly that or
-/// `[UNVERIFIED n]`, so a heading like `[Unverified assumptions]` isn't taken for one; `[ISSUES …]` stays as lenient
-/// as it always was, counting 1 when the number is missing or unreadable.
+/// The verdict marker a line starts with, and the summary after it. `[PASS]` and `[REWORK]` must be exact;
+/// `[UNVERIFIED]` must be exactly that or `[UNVERIFIED n]`, so a heading like `[Unverified assumptions]` isn't taken
+/// for one; `[ISSUES …]` stays as lenient as it always was, counting 1 when the number is missing or unreadable.
 fn marker(line: &str) -> Option<(Verdict, &str)> {
     let (tag, summary) = line.strip_prefix('[')?.split_once(']')?;
     let tag = tag.trim().to_ascii_uppercase();
@@ -637,6 +660,8 @@ fn marker(line: &str) -> Option<(Verdict, &str)> {
             n if n.starts_with(char::is_whitespace) => n.trim().parse().ok()?,
             _ => return None,
         })
+    } else if tag == "REWORK" {
+        Verdict::Rework
     } else {
         return None;
     };
@@ -651,15 +676,37 @@ pub enum Verdict {
     /// `[ISSUES n]`: n issues that must be fixed. Also `[UNVERIFIED n]`: n issues that may block but the reviewer
     /// couldn't verify; they still need a check, so they count like issues and are never taken for a pass.
     Issues(u32),
+    /// `[REWORK]`: the approach itself is wrong; fixing the findings one by one would make it worse. The owner decides.
+    Rework,
     /// 没有标记（自定义提示词或模型没有照做）。
     Unknown,
+}
+
+impl Verdict {
+    /// How events, the desktop and phones name it: `pass`, `issues`, `rework` or `unknown`.
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Pass => "pass",
+            Self::Issues(_) => "issues",
+            Self::Rework => "rework",
+            Self::Unknown => "unknown",
+        }
+    }
+
+    /// The number of P0 issues it counts, or of unverified possible blockers for `[UNVERIFIED n]`.
+    pub fn issues(self) -> u32 {
+        match self {
+            Self::Issues(n) => n,
+            _ => 0,
+        }
+    }
 }
 
 impl Review {
     /// 刚结束的一次审阅：读出逐条问题，轮次由 [`Task::push_review`] 定。
     pub fn new(finished_at: u64, ok: bool, output: String) -> Self {
         let findings = if ok { parse_findings(&output) } else { Vec::new() };
-        Self { finished_at, ok, output, round: 0, reviewer: None, reason: None, focus: None, findings }
+        Self { finished_at, ok, output, round: 0, reviewer: None, reason: None, focus: None, findings, commit: None }
     }
 
     /// 带判断标记的那一行；有的 Agent 在结论前先说一句"我先看看"，所以不只看第一行。没有标记时取第一行。
@@ -921,6 +968,11 @@ mod tests {
         assert_eq!(r.summary(), "2 critical issues, 3 suggestions");
         let chatty = review("I'll start by reading the review file.\n[ISSUES 1] 1 critical issue\n- a");
         assert_eq!((chatty.verdict(), chatty.summary()), (Verdict::Issues(1), "1 critical issue"), "前面多说了一句");
+        let rework = review("[REWORK] The approach doesn't fit\n1. [P0] a.rs:1 — x");
+        assert_eq!(
+            (rework.verdict(), rework.summary(), rework.verdict().code()),
+            (Verdict::Rework, "The approach doesn't fit", "rework")
+        );
         assert_eq!(review("Looks good").verdict(), Verdict::Unknown);
         assert_eq!(review("Looks good").summary(), "Looks good");
         let failed = Review::new(0, false, "[PASS] x".into());
@@ -930,11 +982,12 @@ mod tests {
     #[test]
     fn unverified_blocker_is_not_a_pass() {
         let output = "Reading the diff first.\n[UNVERIFIED 1] May not build; run cargo build to confirm\n\
-            1. [suggestion] src/a.rs:3 — unverified: calls a removed fn; run cargo build to confirm";
+            1. [P1] src/a.rs:3 — unverified: calls a removed fn; run cargo build to confirm";
         let r = Review::new(0, true, output.into());
         assert_eq!((r.verdict(), r.summary()), (Verdict::Issues(1), "May not build; run cargo build to confirm"));
         assert_eq!(r.findings.len(), 1);
         assert_eq!(r.findings[0].severity, Severity::Suggestion);
+        assert_eq!(Review::new(0, true, "[REWORK again] x".into()).verdict(), Verdict::Unknown, "REWORK is exact");
         assert_eq!(Review::new(0, true, "[unverified] may not build".into()).verdict(), Verdict::Issues(1));
     }
 
@@ -955,7 +1008,10 @@ mod tests {
             2) [Suggestion] split createSubscription(): it is 180 lines\n\
             - 3. [style] web/a.ts - trailing comma\n\
             Some closing words.\n\
-            4. [nit] ignored";
+            4. [nit] ignored\n\
+            5. [P0] src/pay.rs:7 — charges twice on retry\n\
+            6. [p1] a rare case\n\
+            7. [P2] naming";
         let found = parse_findings(output);
         let got: Vec<_> = found.iter().map(|f| (f.id, f.severity, f.location.as_deref(), f.text.as_str())).collect();
         assert_eq!(
@@ -964,8 +1020,12 @@ mod tests {
                 (1, Severity::Critical, Some("src/order.rs:42"), "amounts use floats; use integer cents"),
                 (2, Severity::Suggestion, None, "split createSubscription(): it is 180 lines"),
                 (3, Severity::Style, Some("web/a.ts"), "trailing comma"),
+                (5, Severity::Critical, Some("src/pay.rs:7"), "charges twice on retry"),
+                (6, Severity::Suggestion, None, "a rare case"),
+                (7, Severity::Style, None, "naming"),
             ]
         );
+        assert_eq!(found[3].severity.priority(), "P0");
         assert!(Review::new(0, false, output.into()).findings.is_empty(), "失败的审阅没有问题列表");
     }
 

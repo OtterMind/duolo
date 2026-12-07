@@ -107,6 +107,15 @@ pub fn is_choosing(screen: &str, spec: &duolo_agent::Screen) -> bool {
     (options >= 2 && marked) || lines.iter().any(|l| spec.choosing.iter().any(|m| l.to_lowercase().contains(m)))
 }
 
+/// A numbered group of two or more options with one of `cursors` (marks an agent declares) on an option.
+/// False when it declares none.
+pub fn shows_declared_choice(screen: &str, cursors: &[String]) -> bool {
+    let lines: Vec<String> = screen.lines().map(clean).collect();
+    let marked = |line: &str| cursors.iter().any(|c| !c.is_empty() && line.starts_with(c.as_str()));
+    lines.iter().filter(|l| option_of(l).is_some()).count() >= 2
+        && lines.iter().any(|l| marked(l) && option_of(l).is_some())
+}
+
 /// 去掉框线（包括 Claude Code 2.1 框住命令的虚线）和首尾空白。
 fn clean(line: &str) -> String {
     line.trim_matches(|c: char| c.is_whitespace() || "│┃╭╮╰╯─━┌┐└┘|╌┄┈║╔╗╚╝═".contains(c)).to_string()

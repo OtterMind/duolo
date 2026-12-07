@@ -15,7 +15,7 @@ use duolo_pty::{AgentState, Reported};
 
 use crate::engine::Engine;
 use crate::events::EventLog;
-use crate::prompt::{is_choosing, parse_prompt, Prompt};
+use crate::prompt::{is_choosing, parse_prompt, shows_declared_choice, Prompt};
 use crate::status::AgentStatus;
 
 /// 状态要稳定这么久才记成事件。
@@ -758,7 +758,17 @@ impl Engine {
             return false;
         }
         if self.live.settled.contains(&key) {
-            return !matches!(self.agent_status(key), AgentStatus::NeedsInput);
+            if matches!(self.agent_status(key), AgentStatus::NeedsInput) {
+                return false;
+            }
+            // An agent that does not report its status: a choice drawn after its input box was ready (an approval
+            // in words Duolo does not know, e.g. in another language) still keeps Enter back. Only at the bottom of
+            // the screen, and only with a cursor the agent declares: the common ones also mark the user's own past
+            // messages in some agents, which a numbered request would then look like.
+            let cursors = self.plugin_of(key).map(|p| p.screen().cursor.clone()).unwrap_or_default();
+            return self.sessions.get(&key).is_none_or(|s| {
+                s.reported().is_some() || !shows_declared_choice(&s.tail(SUBMIT_TAIL_LINES), &cursors)
+            });
         }
         self.can_take_message(key)
     }
@@ -1548,6 +1558,42 @@ mod tests {
             engine.poll_events();
             thread::sleep(Duration::from_millis(50));
         }
+    }
+
+    /// A choice that shows after the input box was ready, in another language and with the agent's own cursor
+    /// (Gemini CLI's dot): a message waits instead of its Enter answering it.
+    #[cfg(unix)]
+    #[test]
+    fn a_choice_after_the_input_box_holds_messages_back() {
+        let (dir, engine, project) = engine("cat");
+        drop(engine);
+        let plugin = dir.path().join("home/agents/toy");
+        std::fs::create_dir_all(&plugin).unwrap();
+        let script =
+            "printf '> '; sleep 3; printf '\\r\\n应用这个修改吗？\\r\\n● 1. 允许一次\\r\\n  2. 拒绝\\r\\n'; cat";
+        let manifest = format!(
+            "schema = 1\nid = \"toy\"\nname = \"Toy\"\ncommand = \"sh\"\n\
+             [start]\nargs = [\"-c\", {script:?}, \"toy\"]\nprompt = \"paste\"\n\
+             [screen]\napproval = []\nbusy = []\nchoosing = []\ncursor = [\"●\"]\n"
+        );
+        std::fs::write(plugin.join("agent.toml"), manifest).unwrap();
+        let mut engine = Engine::open(Paths::at(dir.path().join("home"))).unwrap();
+        let toy = duolo_core::AgentKind("toy".into());
+        let opts = crate::TaskOptions { writer: Some(toy), ..Default::default() };
+        let task = engine.create_task_with(&project, "", &opts).unwrap();
+        let key = engine.writer_key(task).unwrap();
+        engine.start_agent(key).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(8);
+        while !engine.live.settled.contains(&key) {
+            assert!(Instant::now() < deadline, "never ready");
+            engine.poll_events();
+            thread::sleep(Duration::from_millis(50));
+        }
+        wait_screen(&mut engine, key, "1. 允许一次");
+        engine.submit(key, "and Excel").unwrap();
+        assert_eq!(engine.live.pending.get(&key).map(Vec::as_slice), Some(&["and Excel".to_string()][..]));
+        assert!(!screen(&engine, key).contains("and Excel"), "not typed into the choice");
+        engine.shutdown();
     }
 
     /// The user types while Duolo waits to press Enter: the input box is theirs now, nothing is pressed.

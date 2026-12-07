@@ -65,7 +65,13 @@ followed by a one-sentence summary, e.g. \"[ISSUES 2] 2 critical issues, 3 sugge
 Then list every issue on its own line, numbered from 1, in this form: \
 `1. [critical] path/to/file.rs:42 — what is wrong and how to fix it`. \
 Use [critical] for issues that must be fixed, [suggestion] or [style] for the rest; \
-leave out the file and line when they don't apply. Put any explanation after the list.";
+leave out the file and line when they don't apply. Put any explanation after the list.\n\
+Mark an issue [critical] only after you verified it: you ran an existing test, a new test, a minimal reproduction \
+or the code itself and saw it go wrong (put anything you write in a temporary folder, never in the files under review). \
+End each critical issue, on the same line, with what you ran and what you saw, e.g. \
+`— verified: ran cargo test order::total, got 9.99 instead of 10.00`. \
+If you could not verify an issue, for example because your tools don't let you run commands, \
+mark it [suggestion] at most, write \"unverified\" and say how to verify it.";
 
 /// 第二轮起加在审阅提示词后面：上一轮的问题和写代码的 Agent 的回应，`{findings}` 换成它们。
 pub const REVIEW_FOLLOW_UP: &str = "This is a follow-up review. The previous review raised the issues below, \
@@ -185,6 +191,21 @@ mod tests {
             custom.review_prompt_for("main", "c1", "English", CHANGES_IN_GIT).lines().last().unwrap(),
             CHANGES_IN_GIT.replace("{commit}", "c1").lines().last().unwrap()
         );
+    }
+
+    #[test]
+    fn review_prompt_requires_verified_critical_issues() {
+        let prompt = Config::default().review_prompt_for("main", "abc123", "English", CHANGES_IN_FILE);
+        assert!(prompt.contains("Mark an issue [critical] only after you verified it"));
+        assert!(prompt.contains("with what you ran and what you saw"));
+        assert!(prompt.contains("mark it [suggestion] at most, write \"unverified\" and say how to verify it"));
+        // The example evidence stays on the finding's line, so it is still read as one critical finding.
+        let found = crate::model::parse_findings(
+            "1. [critical] src/order.rs:42 — floats lose cents — verified: ran cargo test order::total, got 9.99",
+        );
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].location.as_deref(), Some("src/order.rs:42"));
+        assert!(found[0].text.ends_with("verified: ran cargo test order::total, got 9.99"));
     }
 
     #[test]

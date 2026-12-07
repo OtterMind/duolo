@@ -1551,6 +1551,7 @@ mod tests {
     }
 
     /// Waits until no send is being watched.
+    #[cfg(unix)]
     fn settle_sends(engine: &mut Engine) {
         let deadline = Instant::now() + Duration::from_secs(15);
         while !engine.live.submitting.is_empty() {

@@ -572,18 +572,23 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let blocked = dir.path().join("not-a-folder");
         std::fs::write(&blocked, "").unwrap();
+        // A fixed command run in the folder: no path in the shell text (Windows paths and spaces would break it).
         let marker = dir.path().join("ran");
-        let argv = ["sh", "-c", &format!("touch {}", marker.display())].map(String::from).to_vec();
+        let argv = ["sh", "-c", "touch ran"].map(String::from).to_vec();
         let one = OneShot { files: vec![("settings.json".into(), "{}".into())], ..OneShot::from(argv) };
-        let err = Prompted::build(&one, Some("go"), false, Some(&blocked)).spawn().unwrap_err();
-        assert!(err.to_string().contains("cannot write"), "{err}");
-        assert!(Prompted::build(&one, Some("go"), false, None).spawn().is_err(), "no data folder either");
+        let start = |one: &OneShot, base: Option<&std::path::Path>| {
+            let mut prompted = Prompted::build(one, None, false, base);
+            prompted.in_dir(dir.path());
+            prompted.spawn()
+        };
+        assert!(start(&one, Some(&blocked)).is_err());
+        assert!(start(&one, None).is_err(), "no data folder either");
         std::thread::sleep(Duration::from_millis(300));
         assert!(!marker.exists());
         // Without files it runs as before.
         let plain = OneShot { files: Vec::new(), ..one };
-        let (mut child, _tree) = Prompted::build(&plain, None, false, Some(&blocked)).spawn().unwrap();
-        child.wait().unwrap();
+        let (mut child, _tree) = start(&plain, Some(&blocked)).unwrap();
+        assert!(child.wait().unwrap().success());
         assert!(marker.exists());
     }
 

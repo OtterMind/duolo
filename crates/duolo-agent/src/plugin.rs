@@ -685,10 +685,12 @@ mod tests {
         let parent = dir.path().join("w");
         let worktree = parent.join("1-x");
         std::fs::create_dir_all(&worktree).unwrap();
-        let real_parent = parent.canonicalize().unwrap();
-        std::fs::write(&named, format!("{{\"{}\": \"DO_NOT_TRUST\"}}", real_parent.display())).unwrap();
+        // The folder as it is recorded (on Windows without `\\?\`), and JSON written by serde, not by hand.
+        let distrusted = serde_json::json!({ trust::real_path(&parent).display().to_string(): "DO_NOT_TRUST" });
+        std::fs::write(&named, distrusted.to_string()).unwrap();
         assert_eq!(p.trust(&home, &worktree, &repo).unwrap(), None);
-        assert!(!read().contains("1-x"));
+        let after: serde_json::Value = serde_json::from_str(&read()).unwrap();
+        assert_eq!(after, distrusted, "the user's distrust is kept as it was, nothing added");
         // A new task folder elsewhere: trusted in the named file.
         let other = dir.path().join("v/2-y");
         std::fs::create_dir_all(&other).unwrap();

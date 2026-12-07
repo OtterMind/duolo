@@ -1161,9 +1161,9 @@ impl Engine {
             let finding = state.task_mut(id).ok_or(UserError::TaskNotFound)?.finding_mut(item)?;
             finding.revision += 1;
             finding.reply = Some(FindingReply { fixed, note: note.trim().to_string(), at: now_secs() });
-            if fixed {
-                finding.decision = None;
-            }
+            // A new reply answers the decision before it: fixed, it is done; declined again, it is the user's to
+            // decide again.
+            finding.decision = None;
             Ok(())
         })
     }
@@ -1171,6 +1171,15 @@ impl Engine {
     /// 你对第 `item` 条的决定：同意不改，或者还是要改（交回写代码的 Agent 由界面发消息）。
     pub fn decide_finding(&mut self, id: TaskId, item: u32, decision: Decision) -> Result<()> {
         self.decide_finding_seen(id, item, decision, None)
+    }
+
+    /// Puts `finding` back on the latest review as it was (a decision whose message couldn't be sent).
+    pub(crate) fn put_finding(&mut self, id: TaskId, finding: duolo_core::Finding) -> Result<()> {
+        self.update(|state| {
+            let task = state.task_mut(id).ok_or(UserError::TaskNotFound)?;
+            *task.finding_mut(finding.id)? = finding.clone();
+            Ok(())
+        })
     }
 
     pub(crate) fn decide_finding_seen(
@@ -2465,7 +2474,13 @@ pub(crate) mod tests {
         engine.reply_finding(id, 2, false, "not now").unwrap();
         let missing = engine.reply_finding(id, 9, true, "").unwrap_err();
         assert_eq!(missing.downcast_ref::<UserError>(), Some(&UserError::FindingNotFound { item: 9 }));
-        engine.decide_finding(id, 2, Decision::Accepted).unwrap();
+        // "Fix it anyway", and the writer declines again: the user decides again, on what they see now.
+        let revision = |engine: &Engine| engine.state().task(id).unwrap().review.as_ref().unwrap().findings[1].revision;
+        engine.decide_finding_seen(id, 2, Decision::MustFix, Some((1, revision(&engine)))).unwrap();
+        engine.reply_finding(id, 2, false, "not now").unwrap();
+        let finding = engine.state().task(id).unwrap().review.as_ref().unwrap().findings[1].clone();
+        assert!(finding.decision.is_none() && finding.open(), "{finding:?}");
+        engine.decide_finding_seen(id, 2, Decision::Accepted, Some((1, revision(&engine)))).unwrap();
 
         engine.start_review(id).unwrap();
         // Findings sent while the next round runs would be replaced by its own.

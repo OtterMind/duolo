@@ -50,7 +50,11 @@ export function AccountSettings({ onError }: { onError(err: unknown): void }) {
               checked={auto}
               onChange={(e) => {
                 setAuto(e.target.checked);
-                api.setAutoSwitchAccount(e.target.checked).catch(onError);
+                api.setAutoSwitchAccount(e.target.checked).catch((err) => {
+                  // Not saved: show what is in effect again.
+                  onError(err);
+                  api.autoSwitchAccount().then(setAuto, onError);
+                });
               }}
             />
           </label>
@@ -68,7 +72,10 @@ export function AccountSettings({ onError }: { onError(err: unknown): void }) {
                 disabled={!auto}
                 onChange={(e) => {
                   setFresh(e.target.checked);
-                  api.setFreshSessionOnSwitch(e.target.checked).catch(onError);
+                  api.setFreshSessionOnSwitch(e.target.checked).catch((err) => {
+                    onError(err);
+                    api.freshSessionOnSwitch().then(setFresh, onError);
+                  });
                 }}
               />
             </label>

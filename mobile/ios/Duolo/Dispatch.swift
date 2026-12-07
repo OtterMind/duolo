@@ -538,7 +538,7 @@ struct FindingsSection: View {
                     // One left goes without a box, unless it was unticked: then it can be ticked again.
                     if finding.toSend && (todo.count > 1 || skipped.contains(finding.id)) { pick(finding) }
                     FindingRow(finding: finding) { decision in
-                        Task { await model.submit(.decideFindingSeen(task: task.id, item: finding.id, decision: decision, round: review.round, revision: finding.revision ?? 0)) }
+                        Task { await model.decideFinding(task, review: review, finding: finding, decision: decision) }
                     }
                 }
             }

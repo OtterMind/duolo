@@ -228,6 +228,8 @@ final class AppModel {
         if computer.id == current?.id { await engine?.stop() }
         pushKeys.remove(computer.id)
         pushBadges.remove(computer.id)
+        // Its count leaves the icon now: no overview from it will come to count again.
+        try? await UNUserNotificationCenter.current().setBadgeCount(pushBadges.total())
         do {
             try await Pairing(store: store, secrets: secrets).disconnect(computer)
         } catch {
@@ -473,10 +475,15 @@ final class AppModel {
     }
 
     /// Sends the writer the open findings of `review` (only `items` when given), or the whole review when it has none. The
-    /// computer words it; an older one gets the words from here.
+    /// computer words it; an older one gets the words from here, and only while it is online: a message waiting offline
+    /// could reach the writer after the next round, with findings it no longer has.
     func sendFindings(_ task: TaskOverview, review: ReviewOverview, items: [Int]?) async {
         if availability(Feature.sendFindings, task: task).isAvailable {
             await submit(.sendFindings(task: task.id, round: review.round, items: items))
+            return
+        }
+        guard computerOnline else {
+            problem = .computerOffline
             return
         }
         let reviewer = review.reviewer.flatMap { kind in overview?.agents.first { $0.kind == kind } }?.name ?? task.reviewer.name
@@ -490,6 +497,16 @@ final class AppModel {
             text = t("review.handoffItems", ["agent": reviewer]) + "\n\n" + lines.joined(separator: "\n")
         }
         await submit(.sendMessage(task: task.id, text: text))
+    }
+
+    /// Decides on a finding the writer declined (`accepted` or `must_fix`), as the user sees it now; an older computer
+    /// (or host) only takes the decision itself.
+    func decideFinding(_ task: TaskOverview, review: ReviewOverview, finding: FindingOverview, decision: String) async {
+        if availability(Feature.decideSeen, task: task).isAvailable {
+            await submit(.decideFindingSeen(task: task.id, item: finding.id, decision: decision, round: review.round, revision: finding.revision ?? 0))
+        } else {
+            await submit(.decideFinding(task: task.id, item: finding.id, decision: decision))
+        }
     }
 
     /// Asks the computer for an earlier round of the open task's review; it shows up in `opened.rounds`.

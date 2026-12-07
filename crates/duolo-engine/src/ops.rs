@@ -35,16 +35,22 @@ fn decide_finding(
     let mut engine = lock(engine);
     let must_fix = decision == "must_fix";
     let decision = if must_fix { Decision::MustFix } else { Decision::Accepted };
+    let before = engine
+        .state()
+        .task(task)
+        .and_then(|t| t.review.as_ref())
+        .and_then(|r| r.findings.iter().find(|f| f.id == item))
+        .cloned();
     engine.decide_finding_seen(task, item, decision, seen)?;
-    if must_fix {
-        let text = engine
-            .state()
-            .task(task)
-            .and_then(|t| t.review.as_ref())
-            .and_then(|r| r.findings.iter().find(|f| f.id == item))
-            .map(|f| f.text.clone())
-            .unwrap_or_default();
-        engine.send_message(task, &tf("review.mustFix", &[("id", &item), ("text", &text)]))?;
+    if let (true, Some(before)) = (must_fix, before) {
+        let text = tf("review.mustFix", &[("id", &item), ("text", &before.text)]);
+        if let Err(err) = engine.send_message(task, &text) {
+            // Not handed back: the finding is as the user saw it, to try again.
+            if let Err(undo) = engine.put_finding(task, before) {
+                eprintln!("cannot undo the decision on finding {item} of task {task}: {undo:#}");
+            }
+            return Err(err);
+        }
     }
     Ok(())
 }
@@ -131,7 +137,20 @@ pub fn create_task(engine: &Mutex<Engine>, project: &ProjectId, prompt: &str, op
 /// with a new number and path (docs/design/mobile-architecture-rules.md, rule 2).
 fn make(engine: &Mutex<Engine>, new: NewTask) -> Result<TaskId> {
     let id = new.task.id;
-    let made = new.check_out().and_then(|()| lock(engine).finish_task(new));
+    let made = new.check_out().and_then(|()| {
+        // Just made, nothing of the user's in it yet: taken away again when the task can't be added.
+        let checked_out =
+            (!new.task.in_place).then(|| (new.repo.clone(), new.task.worktree.clone(), new.task.branch.clone()));
+        let added = lock(engine).finish_task(new);
+        if let (Err(_), Some((repo, worktree, branch))) = (&added, checked_out) {
+            let removed = duolo_git::remove_worktree(&repo, &worktree, true)
+                .and_then(|()| duolo_git::delete_branch(&repo, &branch));
+            if let Err(err) = removed {
+                eprintln!("cannot remove the worktree of task {id}, which wasn't added: {err:#}");
+            }
+        }
+        added
+    });
     if made.is_err() {
         // A fork's request, written for its agent.
         lock(engine).forget_handoffs(id);
@@ -701,6 +720,60 @@ mod tests {
         assert_ne!(task.worktree, cut_short.task.worktree, "beside what was left, not in it");
         assert_eq!(std::fs::read_to_string(task.worktree.join("orders.csv")).unwrap(), "id\n");
         assert_eq!(created_by(&engine, "c-1").and_then(|r| r.task), Some(made));
+        lock(&engine).shutdown();
+    }
+
+    /// "Fix it anyway" that can't reach the writer leaves the finding as the user saw it, to try again.
+    #[test]
+    fn a_hand_back_that_was_not_sent_changes_nothing() {
+        let (dir, engine, project) = crate::engine::tests::engine_with_repo();
+        let engine = Mutex::new(engine);
+        let id = create_task(&engine, &project, "Export orders", &TaskOptions::default()).unwrap();
+        lock(&engine).shutdown();
+        let home = dir.path().join("home");
+        let review = "printf '[ISSUES 1] one\\n1. [critical] a.rs:3 — bad\\n'";
+        // The writer's program is gone: nothing can be sent to it.
+        std::fs::write(
+            home.join("config.toml"),
+            format!("review_command = [\"sh\", \"-c\", {review:?}]\n[agents.claude]\ncommand = \"/no/such/agent\"\n"),
+        )
+        .unwrap();
+        let engine = Mutex::new(Engine::open(Paths::at(&home)).unwrap());
+        lock(&engine).start_review(id).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while lock(&engine).poll_reviews().is_empty() {
+            assert!(Instant::now() < deadline, "review timed out");
+            thread::sleep(Duration::from_millis(50));
+        }
+        lock(&engine).reply_finding(id, 1, false, "not now").unwrap();
+        let finding =
+            |engine: &Mutex<Engine>| lock(engine).state().task(id).unwrap().review.clone().unwrap().findings[0].clone();
+        let before = finding(&engine);
+        let decide = Command::DecideFindingSeen {
+            task: id,
+            item: 1,
+            decision: "must_fix".into(),
+            round: 1,
+            revision: before.revision,
+        };
+        let result = execute_from(&engine, Some("c-1"), decide);
+        assert!(!result.ok, "{result:?}");
+        assert_eq!(finding(&engine), before);
+        lock(&engine).shutdown();
+    }
+
+    /// A task that can't be added (its project went away meanwhile) leaves no worktree or branch behind.
+    #[test]
+    fn a_task_not_added_takes_its_worktree_away() {
+        let (_dir, engine, project) = crate::engine::tests::engine_with_repo();
+        let engine = Mutex::new(engine);
+        let new = lock(&engine).prepare_task(&project, "Export orders", &TaskOptions::default()).unwrap();
+        let (repo, worktree, branch) = (new.repo.clone(), new.task.worktree.clone(), new.task.branch.clone());
+        lock(&engine).remove_project(&project).unwrap();
+        let err = make(&engine, new).unwrap_err();
+        assert_eq!(err.downcast_ref::<UserError>(), Some(&UserError::ProjectNotFound));
+        assert!(!worktree.exists());
+        assert!(!duolo_git::branch_exists(&repo, &branch));
         lock(&engine).shutdown();
     }
 

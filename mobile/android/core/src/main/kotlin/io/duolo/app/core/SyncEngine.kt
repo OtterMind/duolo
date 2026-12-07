@@ -120,6 +120,8 @@ class SyncEngine(
     private val live = mutableMapOf<String, CompletableDeferred<Unit>>()
     /** The decisions waiting for their result (they aren't in the outbox). */
     private val liveSent = mutableMapOf<String, Command>()
+    /** Those of them handed to the server: cut off before the result, the computer may have done them ([AppError.noReply]). */
+    private val liveTransmitted = mutableSetOf<String>()
     /** Earlier review rounds asked for and not answered yet, by task and round: asked again once the computer is back. */
     private val wantedRounds = mutableSetOf<Pair<Long, Int>>()
 
@@ -254,6 +256,9 @@ class SyncEngine(
             "error" -> {
                 val id = field("id") ?: return
                 if (localhost.fail(id, if (field("code") == "offline") AppError.computerOffline else AppError.network)) return
+                // The server took it before (a full mailbox on sending it again): the computer may have run it, so it stays
+                // as sent and goes again with its own id, not failed for a retry with a new one (rule 2).
+                if (field("code") != "unknownDevice" && store.outbox(computer.id).any { it.id == id && it.state == OutboxItem.State.sent }) return
                 val error = when (field("code")) {
                     "offline" -> AppError.computerOffline
                     "unknownDevice" -> AppError.unauthorized
@@ -430,7 +435,7 @@ class SyncEngine(
             val reply = CompletableDeferred<Unit>()
             live[item.id] = reply
             liveSent[item.id] = command
-            if (!transmit(item)) reply.completeExceptionally(AppError.network)
+            if (transmit(item)) liveTransmitted += item.id else reply.completeExceptionally(AppError.network)
             try {
                 withTimeoutOrNull(timing.reply) { reply.await() } ?: run {
                     // Whatever it did shows in the overview.
@@ -440,6 +445,7 @@ class SyncEngine(
             } finally {
                 live.remove(item.id)
                 liveSent.remove(item.id)
+                liveTransmitted.remove(item.id)
             }
         } else {
             try {
@@ -545,9 +551,9 @@ class SyncEngine(
     }
 
     private fun failLive(error: AppError) {
-        val waiting = live.values.toList()
+        val waiting = live.toList()
         live.clear()
-        waiting.forEach { it.completeExceptionally(error) }
+        waiting.forEach { (id, reply) -> reply.completeExceptionally(if (id in liveTransmitted) AppError.noReply else error) }
     }
 }
 

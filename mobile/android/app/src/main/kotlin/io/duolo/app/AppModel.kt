@@ -8,6 +8,7 @@ import io.duolo.app.core.HandoffSeen
 import io.duolo.app.core.UsageWindowOverview
 import io.duolo.app.core.Availability
 import io.duolo.app.core.Feature
+import io.duolo.app.core.FindingOverview
 import io.duolo.app.core.ReviewOverview
 import io.duolo.app.core.StoredRound
 import io.duolo.app.core.availability
@@ -582,9 +583,14 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
     }
 
     /** Sends the writer the open findings of [review] (only [items] when given), or the whole review when it has none. The
-     *  computer words it; an older one gets the words from here. */
+     *  computer words it; an older one gets the words from here, and only while it is online: a message waiting offline
+     *  could reach the writer after the next round, with findings it no longer has. */
     fun sendFindings(task: TaskOverview, review: ReviewOverview, items: List<Int>?) {
         if (availability(Feature.SEND_FINDINGS, task).isAvailable) return submit(Command.SendFindings(task.id, review.round, items))
+        if (!computerOnline) {
+            problem = AppError.computerOffline
+            return
+        }
         val reviewer = review.reviewer?.let { kind -> overview?.agents?.firstOrNull { it.kind == kind }?.name } ?: task.reviewer.name
         val text = if (review.findings.isEmpty()) {
             t("review.handoff", "agent" to reviewer) + "\n\n" + (opened?.takeIf { it.id == task.id }?.review ?: "")
@@ -594,6 +600,16 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
             t("review.handoffItems", "agent" to reviewer) + "\n\n" + lines.joinToString("\n")
         }
         submit(Command.SendMessage(task.id, text))
+    }
+
+    /** Decides on a finding the writer declined (`accepted` or `must_fix`), as the user sees it now; an older computer
+     *  (or host) only takes the decision itself. */
+    fun decideFinding(task: TaskOverview, review: ReviewOverview, finding: FindingOverview, decision: String) {
+        if (availability(Feature.DECIDE_SEEN, task).isAvailable) {
+            submit(Command.DecideFindingSeen(task.id, finding.id, decision, review.round, finding.revision))
+        } else {
+            submit(Command.DecideFinding(task.id, finding.id, decision))
+        }
     }
 
     /** Asks the computer for an earlier round of the open task's review; it shows up in [OpenedTask.rounds]. */

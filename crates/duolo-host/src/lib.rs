@@ -193,6 +193,9 @@ fn spawn_snapshot_loop(state: Arc<Runtime>, ui: Arc<dyn Ui>) {
                 if let Some(hosts) = state.hosts.get() {
                     state.remote.phone_parts(hosts, false).add_to(&mut overview);
                 }
+                // What a host's tasks wait for, from the same report as the pushes and `notice_at`: its overview
+                // part may be an older one still being refreshed, and a phone withdraws by these keys.
+                reminders::wait_as_reported(&mut overview, &remote);
                 overview.notice_at = notice_at;
                 overview.badge = Some(badge);
                 overview.badge_at = counted.map_or(states.at, |(_, at)| at);

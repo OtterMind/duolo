@@ -9,6 +9,7 @@ public enum Feature {
     public static let reviewRounds = "review_rounds"
     public static let handoff = "handoff"
     public static let accounts = "accounts"
+    public static let decideSeen = "decide_seen"
 }
 
 /// What this phone can read beyond the first version, told to the computer with every sync.

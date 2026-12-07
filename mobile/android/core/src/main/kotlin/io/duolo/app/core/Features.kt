@@ -10,6 +10,7 @@ object Feature {
     const val REVIEW_ROUNDS = "review_rounds"
     const val HANDOFF = "handoff"
     const val ACCOUNTS = "accounts"
+    const val DECIDE_SEEN = "decide_seen"
 }
 
 /** What this phone can read beyond the first version, told to the computer with every sync. */

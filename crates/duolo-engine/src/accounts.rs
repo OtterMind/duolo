@@ -103,17 +103,16 @@ impl Engine {
         version: &str,
         expected: Option<&str>,
     ) -> Result<()> {
-        let id = self
-            .accounts_of(kind)?
-            .iter()
-            .map(Account::id)
-            .find(|id| account_token(id) == token)
-            .ok_or(UserError::AccountNotFound)?;
+        let accounts: Vec<String> = self.accounts_of(kind)?.iter().map(Account::id).collect();
+        let id = accounts.iter().find(|id| account_token(id) == token).cloned().ok_or(UserError::AccountNotFound)?;
         let path = self.paths.settings_file();
         let _lock = duolo_core::store::Store::new(&path).lock()?;
         let mut settings = Settings::load(&path)?;
-        let current = settings.accounts.get(&kind.0).map_or("", String::as_str);
-        if account_token(current) != previous
+        // The one in use, as phones see it: a chosen folder that is gone means the default one (`chosen_account`).
+        let stored = settings.accounts.get(&kind.0).map_or("", String::as_str);
+        let current =
+            if accounts.iter().any(|a| a == stored) { stored.to_string() } else { Account::default_account().id() };
+        if account_token(&current) != previous
             || expected.is_some_and(|v| v != settings.account_version)
             || version.is_empty()
         {
@@ -450,5 +449,21 @@ mod tests {
         assert!(engine.set_fresh_session_on_switch(false).is_err());
         assert_eq!((engine.auto_switch_account(), engine.accounts_rev()), (Some(false), rev + 1));
         assert!(engine.fresh_session_on_switch());
+    }
+
+    /// The chosen account's folder went away: phones see the default one in use, and switching from it works.
+    #[test]
+    fn a_gone_chosen_account_is_switched_from_as_the_default() {
+        let (_dir, mut engine, _) = crate::engine::tests::engine_with_repo();
+        let claude = AgentKind("claude".into());
+        let added = engine.new_account_dir(&claude).unwrap();
+        let other = engine.new_account_dir(&claude).unwrap();
+        engine.choose_account(&claude, &added.display().to_string()).unwrap();
+        std::fs::remove_dir_all(&added).unwrap();
+        let shown = engine.chosen_account(&claude).id();
+        assert_eq!(shown, Account::default_account().id());
+        let to = account_token(&other.display().to_string());
+        engine.change_account(&claude, &to, &account_token(&shown), "v1", None).unwrap();
+        assert_eq!(engine.chosen_account(&claude).id(), other.display().to_string());
     }
 }

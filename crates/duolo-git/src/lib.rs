@@ -86,6 +86,12 @@ pub fn branch_exists(root: &Path, name: &str) -> bool {
     git(root, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{name}")]).is_ok()
 }
 
+/// Deletes the local branch `name`, merged or not.
+pub fn delete_branch(root: &Path, name: &str) -> Result<()> {
+    git(root, &["branch", "-D", name])?;
+    Ok(())
+}
+
 /// `path` 本身是不是一个 git 仓库的根目录（主仓库，不是别的仓库的 worktree）。
 pub fn is_repo_root(path: &Path) -> bool {
     path.join(".git").is_dir()

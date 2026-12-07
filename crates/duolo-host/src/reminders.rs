@@ -20,7 +20,8 @@ pub struct Notice {
 /// What a task waits on the user for, one key per thing, for reminders to tell a new thing from one they already
 /// reminded of: Duolo Bot's plans to approve (`plan-<id>`) and question (`ask-<at>`), a task's choice to make
 /// (`prompt-<event>`), and the review findings the writer declined, for the user to decide on
-/// (`review-<round>-<item>-<reply>`, the reply's time: declined again after "fix it anyway" is a new thing to decide).
+/// (`review-<round>-<item>-<revision>`, which every reply moves on: declined again after "fix it anyway" is a new thing
+/// to decide).
 /// The same things as "N waiting for you" (`duolo_core::pending`), and phones get them as `TaskOverview::waiting`.
 pub fn waiting(snapshot: &Snapshot, task: &TaskView) -> Vec<String> {
     if Some(task.id) == snapshot.bot {
@@ -49,7 +50,7 @@ pub fn waiting(snapshot: &Snapshot, task: &TaskView) -> Vec<String> {
                 .findings
                 .iter()
                 .filter(|f| pending::awaits_you(f.open, f.reply.as_ref().map(|r| r.fixed)))
-                .map(|f| format!("review-{}-{}-{}", review.round.max(1), f.id, f.reply.as_ref().map_or(0, |r| r.at))),
+                .map(|f| format!("review-{}-{}-{}", review.round.max(1), f.id, f.revision)),
         );
     }
     keys
@@ -178,6 +179,15 @@ pub fn task_states(snapshot: &Snapshot, remote: &[(String, StatesReport)], at: u
         }));
     }
     TaskStates { kind: TaskStatesKind::TaskStates, at, tasks }
+}
+
+/// Sets what each remote host's task in `overview` waits for to what its host last reported (`remote`).
+pub fn wait_as_reported(overview: &mut duolo_core::wire::Overview, remote: &[(String, StatesReport)]) {
+    for task in overview.tasks.iter_mut().filter(|t| t.host.is_some()) {
+        if let Some((_, reported)) = remote_task(remote, task.id.0) {
+            task.waiting.clone_from(&reported.waiting);
+        }
+    }
 }
 
 /// A remote host's task by its number in the desktop's numbering.
@@ -341,5 +351,30 @@ mod tests {
         assert_eq!(push.reason, "plan");
         assert_eq!((push.plan, push.plan_safe), (None, false));
         assert_eq!(push.keys.len(), 2);
+    }
+
+    /// A host's tasks in the phones' overview wait for what the host last reported, the same report the pushes
+    /// came from, not an older overview part.
+    #[test]
+    fn remote_tasks_wait_as_reported() {
+        let mut remote = ubuntu();
+        remote[0].1.tasks[0].waiting = vec!["prompt-5".into()];
+        let id = crate::hosts::remote_task("wsl:Ubuntu", 3);
+        let mut overview: duolo_core::wire::Overview = serde_json::from_value(serde_json::json!({
+            "rev": 1,
+            "tasks": [{
+                "id": id, "project": "p", "host": "Ubuntu", "title": "Fix", "status": "idle", "state": "needs_you",
+                "writer": { "kind": "k", "name": "K" }, "reviewer": { "kind": "k", "name": "K" }, "updatedAt": 1,
+                "waiting": ["prompt-4"]
+            }, {
+                "id": 3, "project": "p", "title": "Mine", "status": "idle", "state": "needs_you",
+                "writer": { "kind": "k", "name": "K" }, "reviewer": { "kind": "k", "name": "K" }, "updatedAt": 1,
+                "waiting": ["prompt-9"]
+            }]
+        }))
+        .unwrap();
+        wait_as_reported(&mut overview, &remote);
+        assert_eq!(overview.tasks[0].waiting, vec!["prompt-5".to_string()]);
+        assert_eq!(overview.tasks[1].waiting, vec!["prompt-9".to_string()], "this computer's own as they are");
     }
 }

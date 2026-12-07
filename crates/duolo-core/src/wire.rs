@@ -29,12 +29,16 @@ pub mod feature {
     pub const REVIEW_ROUNDS: &str = "review_rounds";
     /// [`crate::Command::Handoff`]: relay, fork or review with a note.
     pub const HANDOFF: &str = "handoff";
+    /// [`crate::Command::DecideFindingSeen`]: a decision on the finding as the user saw it; an older computer takes
+    /// [`crate::Command::DecideFinding`].
+    pub const DECIDE_SEEN: &str = "decide_seen";
     /// [`super::PhoneMessage::Accounts`], [`crate::Command::ChooseAccount`] and
     /// [`crate::Command::SetAutoSwitchAccount`]: the agents' accounts and their usage.
     pub const ACCOUNTS: &str = "accounts";
 
     /// Everything this version can do, in the overview.
-    pub const ALL: &[&str] = &[REVIEW_WITH, CANCEL_REVIEW, SEND_FINDINGS, REVIEW_ROUNDS, HANDOFF, ACCOUNTS];
+    pub const ALL: &[&str] =
+        &[REVIEW_WITH, CANCEL_REVIEW, SEND_FINDINGS, REVIEW_ROUNDS, HANDOFF, ACCOUNTS, DECIDE_SEEN];
 
     /// What phones say they can read (`PhoneMessage::Sync::features`).
     pub mod phone {
@@ -961,6 +965,7 @@ impl Command {
             Self::CancelReview { .. } => Some(feature::CANCEL_REVIEW),
             Self::SendFindings { .. } => Some(feature::SEND_FINDINGS),
             Self::Handoff { .. } => Some(feature::HANDOFF),
+            Self::DecideFindingSeen { .. } => Some(feature::DECIDE_SEEN),
             Self::ChooseAccount { .. } | Self::ChangeAccount { .. } | Self::SetAutoSwitchAccount { .. } => {
                 Some(feature::ACCOUNTS)
             }

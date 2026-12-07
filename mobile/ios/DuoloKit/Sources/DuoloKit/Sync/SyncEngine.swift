@@ -69,6 +69,8 @@ public actor SyncEngine {
     private var live: [String: CheckedContinuation<Void, any Error>] = [:]
     /// The decisions waiting for their result (they aren't in the outbox).
     private var liveSent: [String: Command] = [:]
+    /// Those of them handed to the server: cut off before the result, the computer may have done them (`noReply`).
+    private var liveTransmitted: Set<String> = []
     /// Earlier review rounds asked for and not answered yet: asked again once the computer is back.
     private var wantedRounds: Set<RoundKey> = []
     private struct RoundKey: Hashable {
@@ -248,6 +250,11 @@ public actor SyncEngine {
         case .error(let code, let id):
             guard let id else { return }
             if await localhost.fail(id, code == "offline" ? .computerOffline : .network) { return }
+            // The server took it before (a full mailbox on sending it again): the computer may have run it, so it stays
+            // as sent and goes again with its own id, not failed for a retry with a new one (rule 2).
+            if code != "unknownDevice", (try? store.outbox(computer.id))?.contains(where: { $0.id == id && $0.state == .sent }) == true {
+                return
+            }
             let error = code == "offline" ? AppError.computerOffline : AppError(code == "unknownDevice" ? "unauthorized" : "server")
             finishLive(id, .failure(error))
             try? store.mark(id, .failed, error: error.code)
@@ -404,7 +411,11 @@ public actor SyncEngine {
                 live[item.id] = continuation
                 liveSent[item.id] = command
                 Task {
-                    if await !transmit(item) { finishLive(item.id, .failure(AppError.network)) }
+                    if await transmit(item) {
+                        if live[item.id] != nil { liveTransmitted.insert(item.id) }
+                    } else {
+                        finishLive(item.id, .failure(AppError.network))
+                    }
                 }
                 Task {
                     try? await Task.sleep(for: timing.reply)
@@ -495,6 +506,7 @@ public actor SyncEngine {
     private func finishLive(_ id: String, _ result: Result<Void, AppError>) {
         // A result after the wait gave up finds nothing to say what it was for: the overview shows what it did.
         liveSent[id] = nil
+        liveTransmitted.remove(id)
         guard let continuation = live.removeValue(forKey: id) else { return }
         switch result {
         case .success: continuation.resume()
@@ -503,6 +515,6 @@ public actor SyncEngine {
     }
 
     private func failLive(_ error: AppError) {
-        for id in Array(live.keys) { finishLive(id, .failure(error)) }
+        for id in Array(live.keys) { finishLive(id, .failure(liveTransmitted.contains(id) ? .noReply : error)) }
     }
 }

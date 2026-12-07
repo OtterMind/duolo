@@ -80,6 +80,7 @@ public enum Command: Codable, Hashable, Sendable {
         case .sendFindings: Feature.sendFindings
         case .handoff: Feature.handoff
         case .chooseAccount, .changeAccount, .setAutoSwitchAccount: Feature.accounts
+        case .decideFindingSeen: Feature.decideSeen
         default: nil
         }
     }

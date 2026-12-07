@@ -314,9 +314,14 @@ func events(_ range: ClosedRange<Int>, latest: Int, task: Int = 3) -> String {
         // again with the same id on the next connection (it runs each id once), until the result comes.
         rig.relay.push(.object(["type": .string("presence"), "device": .string("mac"), "online": .bool(true)]))
         try await until("resent once more") { rig.relay.sent.filter { $0["id"].string == id }.count == 3 }
+        // The mailbox is full this time: the first one may still have been run, so it isn't failed but goes again.
+        rig.relay.push(.object(["type": .string("error"), "code": .string("mailboxFull"), "id": .string(id)]))
+        rig.relay.push(.object(["type": .string("presence"), "device": .string("mac"), "online": .bool(true)]))
+        try await until("still sent") { rig.relay.sent.filter { $0["id"].string == id }.count == 4 }
+        #expect(try rig.store.outbox("mac")[0].state == .sent)
         rig.desktop(#"{"v":1,"type":"result","id":"\#(id)","result":{"ok":true}}"#)
         try await until("done") { try rig.store.outbox("mac").isEmpty }
-        #expect(rig.relay.sent.filter { $0["id"].string == id }.count == 3)
+        #expect(rig.relay.sent.filter { $0["id"].string == id }.count == 4)
     }
 
     @Test func rejectedCommandsStayVisibleAndCanBeRetried() async throws {
@@ -412,11 +417,12 @@ func events(_ range: ClosedRange<Int>, latest: Int, task: Int = 3) -> String {
         try await slow.online()
         async let answer: Void = slow.engine.submit(.interrupt(task: 3))
         try await until("sent") { slow.received.contains { $0["type"].string == "command" } }
+        // Cut off after it was sent: it may have been done too, not something to just try again.
         slow.relay.drop(1006)
         do {
             try await answer
             Issue.record("should fail")
-        } catch { #expect(error as? AppError == .network) }
+        } catch { #expect(error as? AppError == .noReply) }
     }
 
     @Test func stopsWhenUnlinked() async throws {

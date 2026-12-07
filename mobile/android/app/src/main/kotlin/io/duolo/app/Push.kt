@@ -65,10 +65,16 @@ object Push {
         runCatching { FirebaseMessaging.getInstance().token.addOnSuccessListener { it?.let(onToken) } }
     }
 
-    /** The channels, named in the user's language (created again when it changes). */
+    /**
+     * The channels, named in the user's language (created again when it changes). Made in place of the earlier single
+     * one, they are no louder than the user had set it: blocked or silenced, they start blocked or silenced too.
+     */
     private fun channels(manager: NotificationManager, t: Localizer) {
-        manager.createNotificationChannel(NotificationChannel(CHANNEL_NEEDS_YOU, t("mobile.push.channelNeedsYou"), NotificationManager.IMPORTANCE_HIGH))
-        manager.createNotificationChannel(NotificationChannel(CHANNEL_DONE, t("mobile.push.channelDone"), NotificationManager.IMPORTANCE_DEFAULT))
+        val legacy = manager.getNotificationChannel(LEGACY_CHANNEL)?.importance ?: NotificationManager.IMPORTANCE_HIGH
+        fun channel(id: String, name: String, importance: Int) =
+            manager.createNotificationChannel(NotificationChannel(id, name, minOf(importance, legacy)))
+        channel(CHANNEL_NEEDS_YOU, t("mobile.push.channelNeedsYou"), NotificationManager.IMPORTANCE_HIGH)
+        channel(CHANNEL_DONE, t("mobile.push.channelDone"), NotificationManager.IMPORTANCE_DEFAULT)
         manager.deleteNotificationChannel(LEGACY_CHANNEL)
     }
 

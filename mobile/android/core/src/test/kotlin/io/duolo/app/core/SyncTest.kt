@@ -340,9 +340,14 @@ class SyncTest {
         // again with the same id on the next connection (it runs each id once), until the result comes.
         rig.relay.push("""{"type":"presence","device":"mac","online":true}""")
         until("resent once more") { times() == 3 }
+        // The mailbox is full this time: the first one may still have been run, so it isn't failed but goes again.
+        rig.relay.push("""{"type":"error","code":"mailboxFull","id":"$id"}""")
+        rig.relay.push("""{"type":"presence","device":"mac","online":true}""")
+        until("still sent") { times() == 4 }
+        assertEquals(OutboxItem.State.sent, rig.store.outbox("mac")[0].state)
         rig.desktop("""{"v":1,"type":"result","id":"$id","result":{"ok":true}}""")
         until("done") { rig.store.outbox("mac").isEmpty() }
-        assertEquals(3, times())
+        assertEquals(4, times())
         rig.engine.stop()
     }
 
@@ -438,8 +443,9 @@ class SyncTest {
         slow.online()
         val answer = async { errorOf { slow.engine.submit(Command.Interrupt(3)) } }
         until("sent") { slow.asked("command") }
+        // Cut off after it was sent: it may have been done too, not something to just try again.
         slow.relay.drop(1006)
-        assertEquals(AppError.network, answer.await())
+        assertEquals(AppError.noReply, answer.await())
         slow.engine.stop()
     }
 

@@ -673,6 +673,7 @@ sealed interface Command {
             is SendFindings -> Feature.SEND_FINDINGS
             is Handoff -> Feature.HANDOFF
             is ChooseAccount, is ChangeAccount, is SetAutoSwitchAccount -> Feature.ACCOUNTS
+            is DecideFindingSeen -> Feature.DECIDE_SEEN
             else -> null
         }
 

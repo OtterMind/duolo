@@ -1,0 +1,68 @@
+# Tencent CodeBuddy Code (`codebuddy`). Fields are described in docs/agents.md; how it keeps working across upgrades
+# in docs/agent-compat.md. Checked against 2.189.0 (`codebuddy --help`, real launches, a resumed session and an ACP
+# turn, using a DeepSeek model from ~/.codebuddy/models.json).
+#
+# No conversation reading yet: its session files (~/.codebuddy/projects/<folder>/<id>.jsonl) use their own format.
+# No background review or quick jobs yet: running it in the background needs its own setting first.
+schema = 1
+id = "codebuddy"
+name = "CodeBuddy"
+command = "codebuddy"
+icon_color = "#6c5cf5"
+
+[install]
+default = "npm install -g @tencent-ai/codebuddy-code"
+update_args = ["update"]
+npm = "@tencent-ai/codebuddy-code"
+
+[start]
+# Do not update itself while a conversation is open; too old is handled by the upgrade button.
+env = { DISABLE_AUTOUPDATER = "1" }
+prompt = "argument"
+separator = "--"
+# Sessions are kept per folder, and each task has its own worktree.
+resume_args = ["--continue"]
+resume_session_args = ["--resume", "{session}"]
+session_id_args = ["--session-id", "{session}"]
+instructions_args = ["--append-system-prompt", "{instructions}"]
+# Plan mode: analyses only, no edits or commands.
+review_args = ["--permission-mode", "plan"]
+
+[permissions]
+ask = ["--permission-mode", "default"]
+edits = ["--permission-mode", "acceptEdits"]
+auto = ["--permission-mode", "auto"]
+full = ["--permission-mode", "bypassPermissions"]
+flags = ["-y", "--dangerously-skip-permissions"]
+
+# "Do you trust the files in this folder?": kept as `trustedDirectories` in settings.json.
+# One entry per task folder, removed when the task is closed.
+[trust]
+format = "json-list"
+key = "trustedDirectories"
+file = ".codebuddy/settings.json"
+env = "CODEBUDDY_CONFIG_DIR"
+env_file = "settings.json"
+scope = "worktree"
+
+[screen]
+# It does not report its status (OSC 7501), so the screen decides. Approvals are numbered ("1. Yes") and Enter picks
+# the highlighted one: Duolo must see them and not send. Its spinner line has no "esc" hint, only the phase.
+approval = ["do you want to proceed", "1. yes", "enter to confirm"]
+busy = ["waiting for model", "· streaming ·"]
+# Its cursor is a plain ">" (the same as the input box), so the questions themselves mark a choice.
+choosing = ["enter to confirm", "do you want to proceed"]
+
+[keys]
+interrupt = "\u001B"
+# Enter that arrives together with the pasted text is taken as part of the paste (a new line in the input box),
+# and the message then sits there; checked on 2.189.0 that an Enter 300 ms later sends it.
+submit_delay_ms = 300
+submit_retry = { every_ms = 1000, for_ms = 30000 }
+
+# Chat mode: `codebuddy --acp`, the same sessions as the terminal.
+[chat]
+protocol = "acp"
+args = ["--acp"]
+# Not updating itself mid-conversation holds in chat mode too.
+env = { DISABLE_AUTOUPDATER = "1" }

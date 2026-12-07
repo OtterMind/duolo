@@ -1,0 +1,40 @@
+
+   ▄▄▄▄▄▄  ▄▄     ▄▄ ▄▄▄▄▄▄▄ ▄▄▄    ▄▄   ┌──────────────────────────────────────────────────────────┐
+  ██╔═══██╗██║    ██║██╔════╝████╗  ██║  │ >_ Qwen Code (v0.29.5)                                   │
+  ██║   ██║██║ █╗ ██║█████╗  ██╔██╗ ██║  │                                                          │
+  ██║▄▄ ██║██║███╗██║██╔══╝  ██║╚██╗██║  │ API Key | deepseek-v4-flash (/model to change)           │
+  ╚██████╔╝╚███╔███╔╝███████╗██║ ╚████║  │ /Users/me/projects/shop                                  │
+   ╚══▀▀═╝  ╚══╝╚══╝ ╚══════╝╚═╝  ╚═══╝  └──────────────────────────────────────────────────────────┘
+
+  Tips: You can run any shell commands from Qwen Code using ! (e.g. !ls).
+  ●︎ Read context files: ~/.qwen/output-language.md
+
+  > Run the shell command: echo hi > hello.txt                                                                        
+
+  › Read 1 file, ran 1 command · Thought for 849ms · click to expand
+
+  ◆︎ Done — hello.txt created in the project root with contents hi. (Exit code 0, file verified.)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  > cat hello.txt
+  ─────────────────────────────────────────────────────────────────────── ⏸ Ask permissions (shift + tab to cycle) ──
+  ➜ shop · git:(main) · deepseek-v4-flash high · 1.0m Context 1.8% used

@@ -313,7 +313,8 @@ impl Plugin {
 
     /// 读得到它的对话记录（会话记录文件）。
     pub fn reads_conversation(&self) -> bool {
-        self.manifest.transcript.is_some()
+        let format = self.manifest.transcript.as_ref().and_then(|t| transcript::format(&t.format));
+        format.is_some_and(|f| f.has_entries())
     }
 
     /// 能恢复上一次会话：知道会话编号时按编号，否则看有没有"恢复这个目录里最近一次"的参数。
@@ -331,6 +332,12 @@ impl Plugin {
     /// 指定会话编号的那个选项（例如 `--session-id`），用来认出它不认得这个选项的报错。
     pub fn session_id_option(&self) -> Option<&str> {
         self.manifest.start.session_id_args.iter().find(|a| a.starts_with('-')).map(String::as_str)
+    }
+
+    /// The option that carries the extra instructions (e.g. `--append-system-prompt`), to recognize an agent that
+    /// does not know it.
+    pub fn instructions_option(&self) -> Option<&str> {
+        self.manifest.start.instructions_args.iter().find(|a| a.starts_with('-')).map(String::as_str)
     }
 
     /// 本机找得到它的命令（不保证能运行）。
@@ -389,7 +396,13 @@ impl Plugin {
                 }
             }
         }
-        let env = spec.env.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        let mut env: Vec<(String, String)> = spec.env.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        let role_env = match start.role {
+            AgentRole::Writer if !own_permission => Some(self.permission_env(start.permission)),
+            AgentRole::Reviewer => Some(&spec.review_env),
+            _ => None,
+        };
+        env.extend(role_env.into_iter().flatten().map(|(k, v)| (k.clone(), v.clone())));
         Launch { program: self.command().to_string(), args, paste, env }
     }
 
@@ -405,9 +418,39 @@ impl Plugin {
         }
     }
 
+    /// It can review in the terminal without changing anything: it declares how it is started read-only
+    /// (`review_args` or `review_env`).
+    pub fn reviews_in_terminal(&self) -> bool {
+        !self.manifest.start.review_args.is_empty() || !self.manifest.start.review_env.is_empty()
+    }
+
+    /// Arguments always passed in the terminal (`[start].always_args`).
+    pub fn always_args(&self) -> &[String] {
+        &self.manifest.start.always_args
+    }
+
+    /// Environment variables set when started as a reviewer in the terminal (`[start].review_env`).
+    pub fn review_env(&self) -> Vec<(String, String)> {
+        self.manifest.start.review_env.iter().map(|(k, v)| (k.clone(), v.clone())).collect()
+    }
+
+    /// Environment variables a permission level sets in the terminal (see [`Plugin::permission_args`]).
+    pub fn permission_env(&self, permission: Permission) -> &std::collections::BTreeMap<String, String> {
+        static NONE: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
+        let env = &self.manifest.permissions.env;
+        match permission {
+            Permission::Own => &NONE,
+            Permission::Ask => &env.ask,
+            Permission::Edits => &env.edits,
+            Permission::Auto => &env.auto,
+            Permission::Full => &env.full,
+        }
+    }
+
     /// 在终端里能选的权限（"按 Agent 自己的设置"总能选）。
     pub fn permissions(&self) -> Vec<Permission> {
-        Permission::ALL.into_iter().filter(|&p| p == Permission::Own || !self.permission_args(p).is_empty()).collect()
+        let declared = |p| !self.permission_args(p).is_empty() || !self.permission_env(p).is_empty();
+        Permission::ALL.into_iter().filter(|&p| p == Permission::Own || declared(p)).collect()
     }
 
     /// 这些参数里有没有管权限的（插件声明的权限参数和别名，`--x=y` 的写法也认）。
@@ -449,6 +492,22 @@ impl Plugin {
         })
     }
 
+    /// Chat mode can continue a conversation started in the terminal (see `[chat].continues_terminal`).
+    pub fn chat_continues_terminal(&self) -> bool {
+        self.manifest.chat.as_ref().is_some_and(|c| c.continues_terminal)
+    }
+
+    /// [`Plugin::instructions_args`] for chat mode: `[chat].instructions_args`, or the terminal's when that is not
+    /// written. Empty through a Windows batch file, which cannot carry the multi-line text.
+    pub fn chat_instructions_args(&self, text: &str) -> Vec<String> {
+        let Some(spec) = &self.manifest.chat else { return Vec::new() };
+        if process::is_batch_file(process::resolve(self.command())) {
+            return Vec::new();
+        }
+        let args = spec.instructions_args.as_ref().unwrap_or(&self.manifest.start.instructions_args);
+        args.iter().map(|a| a.replace(INSTRUCTIONS, text)).collect()
+    }
+
     /// 后台审阅的命令；不支持审阅时为 None。
     pub fn review(&self) -> Option<OneShot> {
         match &self.review_command {
@@ -473,26 +532,39 @@ impl Plugin {
         OneShot {
             argv,
             separator: spec.separator.clone(),
+            prompt_flag: spec.prompt_flag.clone(),
             stdin_args: spec.stdin_args.clone(),
             env_remove: Vec::new(),
             env: spec.env.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
             features,
+            files: spec.files.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
         }
     }
 
     /// 启动前替用户记下信任任务的目录（`repo` 是任务所在的主仓库），免得它先停在"信任这个文件夹吗"上。
     /// 没声明时什么也不做；写不了时它照样会问，不影响启动。
-    pub fn trust(&self, home: &Home, worktree: &Path, repo: &Path) -> anyhow::Result<()> {
-        let Some((spec, store)) = self.trust_store() else { return Ok(()) };
+    /// Returns the configuration file when Duolo added a record for the task's own folder: only such records are
+    /// taken away when the task is closed ([`Plugin::forget_trust_in`]), not one the user had there.
+    pub fn trust(&self, home: &Home, worktree: &Path, repo: &Path) -> anyhow::Result<Option<std::path::PathBuf>> {
+        let Some((spec, store)) = self.trust_store() else { return Ok(None) };
         let dir = match spec.scope {
             TrustScope::Worktree => worktree,
             TrustScope::Repo => repo,
         };
         let file = home.config_file(&spec.file, spec.env.as_deref(), spec.env_file.as_deref());
-        trust::retrying(|| store.grant(&file, &trust::real_path(dir)))
+        let added = trust::retrying(|| store.grant(&file, &trust::real_path(dir)))?;
+        Ok((added && spec.scope == TrustScope::Worktree).then_some(file))
     }
 
-    /// 任务关掉后，删掉为它的目录记下的信任。
+    /// Takes away the record [`Plugin::trust`] added to `file` for the task's folder.
+    pub fn forget_trust_in(&self, file: &Path, worktree: &Path) -> anyhow::Result<()> {
+        let Some((_, store)) = self.trust_store().filter(|(spec, _)| spec.scope == TrustScope::Worktree) else {
+            return Ok(());
+        };
+        trust::retrying(|| store.revoke(file, &trust::real_path(worktree)))
+    }
+
+    /// 任务关掉后，删掉为它的目录记下的信任。For tasks from before Duolo recorded which records it added.
     pub fn forget_trust(&self, home: &Home, worktree: &Path) -> anyhow::Result<()> {
         let Some((spec, store)) = self.trust_store().filter(|(spec, _)| spec.scope == TrustScope::Worktree) else {
             return Ok(());
@@ -501,9 +573,9 @@ impl Plugin {
         trust::retrying(|| store.revoke(&file, &trust::real_path(worktree)))
     }
 
-    fn trust_store(&self) -> Option<(&TrustSpec, &'static dyn trust::Store)> {
+    fn trust_store(&self) -> Option<(&TrustSpec, Box<dyn trust::Store>)> {
         let spec = self.manifest.trust.as_ref()?;
-        Some((spec, trust::store(&spec.format)?))
+        Some((spec, trust::store(&spec.format, spec.key.as_deref())?))
     }
 
     /// 编号为 `session` 的会话现在的上下文有多大，窗口大小记录里没有时用声明的 `context_window`。
@@ -511,7 +583,7 @@ impl Plugin {
     pub fn context(&self, worktree: &std::path::Path, home: &Home, session: &str) -> Option<transcript::Context> {
         let spec = self.manifest.transcript.as_ref()?;
         let format = transcript::format(&spec.format)?;
-        let data = home.data_dir(&spec.home, spec.home_env.as_deref());
+        let data = home.data_dir(&spec.home, &transcript_envs(spec));
         let found = transcript::context_of(format, &data, worktree, session)?;
         let window = found.window.or(spec.context_window).filter(|w| *w > 0)?;
         Some(transcript::Context { window: Some(window), ..found })
@@ -526,7 +598,7 @@ impl Plugin {
         }
         let spec = self.manifest.transcript.as_ref()?;
         let format = transcript::format(&spec.format)?;
-        Some(Watch::start(format, worktree, home.data_dir(&spec.home, spec.home_env.as_deref()), sessions))
+        Some(Watch::start(format, worktree, home.data_dir(&spec.home, &transcript_envs(spec)), sessions))
     }
 }
 
@@ -550,6 +622,11 @@ fn expand(path: &str) -> std::path::PathBuf {
     }
     out.push_str(rest);
     out.into()
+}
+
+/// The variables that move a transcript's data folder, the one that wins first.
+fn transcript_envs(spec: &crate::manifest::TranscriptSpec) -> Vec<&str> {
+    [spec.data_env.as_deref(), spec.home_env.as_deref()].into_iter().flatten().collect()
 }
 
 #[cfg(test)]
@@ -579,6 +656,37 @@ mod tests {
         );
         let approve = ["--approve".to_string()];
         assert_eq!(p.launch(start(AgentRole::Reviewer, Permission::Full, &approve)).args, ["--plan", "--", "fix it"]);
+    }
+
+    /// Chat mode passes the terminal's instructions unless `[chat]` says otherwise.
+    #[test]
+    fn chat_instructions_follow_the_terminal_unless_declared() {
+        let chat = |extra: &str| {
+            let text = format!(
+                "schema = 1\nid = \"x\"\nname = \"X\"\ncommand = \"x\"\n[start]\n\
+                 instructions_args = [\"--system\", \"{{instructions}}\"]\n[chat]\nprotocol = \"acp\"\n{extra}"
+            );
+            Plugin::new(Manifest::parse(&text).unwrap(), None).chat_instructions_args("hi")
+        };
+        assert_eq!(chat(""), ["--system", "hi"]);
+        assert!(chat("instructions_args = []").is_empty());
+        assert_eq!(chat("instructions_args = [\"--append\", \"{instructions}\"]"), ["--append", "hi"]);
+    }
+
+    /// An agent that reads its permission mode from the environment (DeepSeek Harness).
+    #[test]
+    fn permission_levels_can_set_the_environment() {
+        let p = plugin(
+            "review_env = { MODE = \"read-only\" }\nenv = { QUIET = \"1\" }\n\
+             [permissions.env]\nask = { MODE = \"workspace-write\" }\nfull = { MODE = \"danger-full-access\" }",
+        );
+        assert_eq!(p.permissions(), [Permission::Own, Permission::Ask, Permission::Full]);
+        let start = |role, permission| Start { role, permission, ..write("fix it") };
+        let env = |role, permission| p.launch(start(role, permission)).env;
+        let pair = |k: &str, v: &str| (k.to_string(), v.to_string());
+        assert_eq!(env(AgentRole::Writer, Permission::Full), [pair("QUIET", "1"), pair("MODE", "danger-full-access")]);
+        assert_eq!(env(AgentRole::Writer, Permission::Own), [pair("QUIET", "1")]);
+        assert_eq!(env(AgentRole::Reviewer, Permission::Full), [pair("QUIET", "1"), pair("MODE", "read-only")]);
     }
 
     fn plugin(start: &str) -> Plugin {

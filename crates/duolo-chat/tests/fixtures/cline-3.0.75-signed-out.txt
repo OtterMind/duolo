@@ -1,0 +1,6 @@
+>> {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false},"clientInfo":{"name":"duolo","version":"0.1.0"}}}
+<< {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"promptCapabilities":{"image":true,"audio":false,"embeddedContext":false}},"agentInfo":{"name":"cline","version":"3.0.75"}}}
+>> {"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/work/demo","mcpServers":[]}}
+<< {"jsonrpc":"2.0","id":2,"result":{"sessionId":"1796575110970_JYERL_cli"}}
+>> {"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"sessionId":"1796575110970_JYERL_cli","prompt":[{"type":"text","text":"Create a file hello.txt containing 'hi', then run `ls` and tell me the result in one sentence."}]}}
+<< {"jsonrpc":"2.0","id":3,"error":{"code":-32000,"message":"Authentication required: Unauthorized: Please make sure you're using the latest version of Cline and re-authenticate your Cline account.","data":{"message":"Unauthorized: Please make sure you're using the latest version of Cline and re-authenticate your Cline account."}}}

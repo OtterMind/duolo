@@ -47,6 +47,13 @@ impl Engine {
         if surface == Surface::Chat && !self.supports_chat(&kind) {
             return Err(UserError::ChatUnsupported.into());
         }
+        // A conversation its chat mode cannot pick up stays where it is, instead of the task starting over in a
+        // new session; the user decides (a new task runs in chat mode).
+        let started = self.state.task(task).and_then(|t| t.agent(key.agent)).is_some_and(|a| a.launched);
+        let continues = self.agents.get(&kind).is_ok_and(|p| p.chat_continues_terminal());
+        if surface == Surface::Chat && self.surface_of(key) == Surface::Terminal && started && !continues {
+            return Err(UserError::ChatCannotContinue.into());
+        }
         if self.surface_of(key) != surface {
             self.available_agent(&kind)?;
         }
@@ -106,7 +113,7 @@ impl Engine {
         let plugin = self.agents.get(&agent.kind)?;
         let mut launch = plugin.chat().ok_or(UserError::ChatUnsupported)?;
         if let Some(text) = self.instructions(task.id).filter(|_| agent.role == AgentRole::Writer) {
-            launch.args.extend(plugin.instructions_args(&text));
+            launch.args.extend(plugin.chat_instructions_args(&text));
         }
         launch.args.extend(self.tool_args(key, plugin));
         let resumed = !fresh && agent.launched;
@@ -370,6 +377,37 @@ mod tests {
         engine.shutdown();
         assert_eq!(engine.live_agent_count(), 0);
         assert!(!engine.has_live_sessions());
+    }
+
+    /// An agent whose chat mode cannot pick up its terminal sessions: a started conversation stays in the
+    /// terminal (no new session, no task sent again); one not started yet can move.
+    #[test]
+    fn a_terminal_conversation_chat_cannot_continue_stays() {
+        let (dir, engine, project) = engine("permission.txt");
+        drop(engine);
+        let plugin = dir.path().join("home/agents/named");
+        std::fs::create_dir_all(&plugin).unwrap();
+        let manifest = "schema = 1\nid = \"named\"\nname = \"Named\"\ncommand = \"sh\"\n\
+                        [start]\nargs = [\"-c\", \"cat\"]\n\
+                        [chat]\nprotocol = \"acp\"\nargs = []\ncontinues_terminal = false\n";
+        std::fs::write(plugin.join("agent.toml"), manifest).unwrap();
+        let mut engine = Engine::open(Paths::at(dir.path().join("home"))).unwrap();
+        engine.set_agent_home(dir.path().join("user-home"));
+        let opts = crate::TaskOptions { writer: Some(AgentKind("named".into())), ..Default::default() };
+        let fresh = engine.create_task_with(&project, "x", &opts).unwrap();
+        let started = engine.create_task_with(&project, "y", &opts).unwrap();
+        let key = engine.writer_key(started).unwrap();
+        engine
+            .update(|state| {
+                state.task_mut(started).unwrap().agent_mut(key.agent).unwrap().launched = true;
+                Ok(())
+            })
+            .unwrap();
+        let err = engine.set_surface(started, Surface::Chat).unwrap_err();
+        assert_eq!(err.downcast_ref(), Some(&UserError::ChatCannotContinue));
+        assert_eq!(engine.surface_of(key), Surface::Terminal);
+        assert!(engine.set_surface(fresh, Surface::Chat).is_ok(), "nothing to continue yet");
+        engine.shutdown();
     }
 
     #[test]

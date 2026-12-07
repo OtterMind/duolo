@@ -13,6 +13,9 @@
 //!
 //! 选项用数字键选，所以回答时把选项的编号发给 Agent 就行。
 //!
+//! Hermes draws its approvals in a double-line box (`║ ▸ 1. Allow once ║`); Kimi Code marks the highlighted
+//! option with `▶`, Gemini CLI with a dot (`● 1. Allow once`).
+//!
 //! 也认单选框写法（Grok）：`1 (○) Always allow`、`3 (●) Yes, proceed`，编号可以不连续，按画面上的编号按键；
 //! 没有编号的选项选不了，不算。
 
@@ -60,7 +63,9 @@ pub fn parse_prompt(screen: &str) -> Option<Prompt> {
     picked.reverse();
     let first = picked[0];
     let options: Vec<Choice> = picked.iter().filter_map(|&i| option_of(&lines[i])).collect();
-    if options.len() < 2 || options[0].n != 1 {
+    // A list waiting for a choice has a cursor on one of its options (or is drawn as radio buttons); a plain numbered
+    // list, such as Gemini CLI's startup tips, is not a prompt.
+    if options.len() < 2 || options[0].n != 1 || !options.iter().any(|o| o.marked || o.radio) {
         return None;
     }
     // 按键说明（`←/→ widen scope`、`↑/↓ Navigate`）不是问题。
@@ -82,6 +87,8 @@ struct Choice {
     text: String,
     /// 单选框写法（`1 (○) …`）。
     radio: bool,
+    /// The cursor is on it (`❯ 1. Yes`).
+    marked: bool,
 }
 
 fn is_key_hint(line: &str) -> bool {
@@ -89,22 +96,27 @@ fn is_key_hint(line: &str) -> bool {
 }
 
 /// 画面上有一个正等着用户选的列表（光标停在某个选项上），例如第一次启动时选主题、确认信任目录。
-/// 和 [`parse_prompt`] 不同，对话里普通的编号列表不算。`markers` 是这个 Agent 自己的写法（小写）。
-pub fn is_choosing(screen: &str, markers: &[String]) -> bool {
-    screen.lines().map(clean).any(|line| {
-        let lower = line.to_lowercase();
-        (line.starts_with(['❯', '›']) && option_of(&line).is_some()) || markers.iter().any(|m| lower.contains(m))
-    })
+/// 和 [`parse_prompt`] 不同，对话里普通的编号列表不算：要有两个以上带编号的选项，其中一个带着光标（常见的
+/// 光标，或这个 Agent 声明的 `cursor`），不看选项的文字，所以哪种语言都认得。`choosing` 是它自己的写法（小写）。
+pub fn is_choosing(screen: &str, spec: &duolo_agent::Screen) -> bool {
+    let lines: Vec<String> = screen.lines().map(clean).collect();
+    let declared = |line: &str| spec.cursor.iter().any(|c| !c.is_empty() && line.starts_with(c.as_str()));
+    let cursor = |line: &str| line.starts_with(['❯', '›', '▸', '▶']) || declared(line);
+    let options = lines.iter().filter(|l| option_of(l).is_some()).count();
+    let marked = lines.iter().any(|l| cursor(l) && option_of(l).is_some());
+    (options >= 2 && marked) || lines.iter().any(|l| spec.choosing.iter().any(|m| l.to_lowercase().contains(m)))
 }
 
 /// 去掉框线（包括 Claude Code 2.1 框住命令的虚线）和首尾空白。
 fn clean(line: &str) -> String {
-    line.trim_matches(|c: char| c.is_whitespace() || "│┃╭╮╰╯─━┌┐└┘|╌┄┈".contains(c)).to_string()
+    line.trim_matches(|c: char| c.is_whitespace() || "│┃╭╮╰╯─━┌┐└┘|╌┄┈║╔╗╚╝═".contains(c)).to_string()
 }
 
-/// `❯ 1. Yes` / `2. No` / `3 (●) Yes, proceed` → 编号和文字。
+/// `❯ 1. Yes` / `2. No` / `3 (●) Yes, proceed` / `▸ 1. Allow once` (Hermes) / `▶ 1. Approve once` (Kimi) /
+/// `● 1. Allow once` (Gemini CLI) → 编号和文字。
 fn option_of(line: &str) -> Option<Choice> {
-    let line = line.trim_start_matches(['❯', '>', '›', ' ']);
+    let marked = line.starts_with(['❯', '>', '›', '▸', '▶', '●']);
+    let line = line.trim_start_matches(['❯', '>', '›', '▸', '▶', '●', ' ']);
     let digits = line.find(|c: char| !c.is_ascii_digit())?;
     let n: usize = line[..digits].parse().ok()?;
     let rest = &line[digits..];
@@ -117,7 +129,7 @@ fn option_of(line: &str) -> Option<Choice> {
         }
     };
     let text = text.trim();
-    (n > 0 && n < 10 && !text.is_empty()).then(|| Choice { n, text: text.to_string(), radio })
+    (n > 0 && n < 10 && !text.is_empty()).then(|| Choice { n, text: text.to_string(), radio, marked })
 }
 
 #[cfg(test)]
@@ -233,19 +245,41 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
         assert!(parse_prompt("1. a\n3. b\n").is_none(), "1. 写法要连续");
     }
 
+    fn spec(choosing: &[&str], cursor: &[&str]) -> duolo_agent::Screen {
+        let words = |list: &[&str]| list.iter().map(|s| s.to_string()).collect();
+        duolo_agent::Screen { choosing: words(choosing), cursor: words(cursor), ..Default::default() }
+    }
+
     #[test]
     fn choosing_is_not_a_plain_list() {
-        let markers = ["enter to confirm".to_string()];
-        assert!(is_choosing("Theme\n❯ 1. Dark\n  2. Light", &[]));
+        let markers = spec(&["enter to confirm"], &[]);
+        let none = spec(&[], &[]);
+        assert!(is_choosing("Theme\n❯ 1. Dark\n  2. Light", &none));
+        assert!(is_choosing("  ▶ Run this command?\n  ▶ 1. Approve once\n    2. Reject", &none));
         assert!(is_choosing("❯ No, exit\n  Yes\n Enter to confirm", &markers));
-        assert!(!is_choosing("❯ No, exit\n  Yes\n Enter to confirm", &[]));
+        assert!(!is_choosing("❯ No, exit\n  Yes\n Enter to confirm", &none));
         assert!(!is_choosing("Steps:\n1. Read\n2. Write\n> ", &markers));
+        // A past message of the user's that starts with a number, not a list waiting for a choice.
+        assert!(!is_choosing("❯ 1. fix the login loop\n● On it.", &none));
+    }
+
+    /// A cursor the agent declares (Gemini CLI's dot), with options in another language and no hint words.
+    #[test]
+    fn a_declared_cursor_marks_a_choice_in_any_language() {
+        let gemini = spec(&["allow once"], &["●"]);
+        assert!(is_choosing("应用这个修改吗？\n● 1. 允许一次\n  2. 本次会话都允许\n  3. 拒绝", &gemini));
+        // Without the declaration, a reply that starts with a numbered list is not a choice.
+        assert!(!is_choosing("● 1. Read the code\n  2. Fix the loop", &spec(&[], &[])));
     }
 
     #[test]
     fn plain_list_is_not_a_prompt() {
         assert!(parse_prompt("Steps:\n1. Read the code\n").is_none());
         assert!(parse_prompt("2. second\n3. third\n").is_none(), "编号要从 1 开始");
+        assert!(
+            parse_prompt("Tips for getting started:\n1. Create GEMINI.md files\n2. /help\n").is_none(),
+            "no cursor"
+        );
         assert!(parse_prompt("nothing here").is_none());
     }
 }

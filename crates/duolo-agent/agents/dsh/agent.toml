@@ -1,0 +1,61 @@
+# DeepSeek Harness, in the terminal through dsh-TUI (`dsh-tui`, which boots `dsh --profile dsh-tui`).
+# Fields are described in docs/agents.md; how it keeps working across upgrades in docs/agent-compat.md.
+# Checked against dsh 0.2.2-rc.5 and dsh-tui 0.20.2 (`dsh --help`, `dsh-tui --help`, a real launch and the ACP
+# handshake); Orca's integration was the reference. Both need Node 24.9 or newer.
+#
+# No background review or quick jobs yet: `dsh-tui run` validates only some dsh releases (it refused 0.2.2-rc.5)
+# and `dsh --profile headless` has no tool allowlist to keep a reviewer read-only. A reviewer in the terminal runs
+# with the read-only sandbox (review_env).
+schema = 1
+id = "dsh"
+name = "DeepSeek Harness"
+command = "dsh-tui"
+icon_color = "#4d6bfe"
+minimum_version = "0.20.0"
+
+[install]
+default = "npm install -g --allow-scripts=@deepseek-ai/dsh-subprocess-local,koffi,node-pty,protobufjs @deepseek-ai/dsh @deepseek-harness-tui/dsh-tui"
+# Aligns dsh-TUI, the dsh engine and the launcher in one go.
+update_args = ["update"]
+npm = "@deepseek-harness-tui/dsh-tui"
+
+[start]
+# Pins the official engine: dsh-TUI can also drive other agents' backends (experimental) and boots the one it last used.
+always_args = ["--backend=dsh"]
+prompt = "argument"
+separator = "--"
+# Sessions are kept per working directory, and each task has its own worktree.
+resume_args = ["--continue"]
+resume_session_args = ["--resume", "{session}"]
+# The read-only sandbox; it asks before anything else.
+review_env = { DSH_PERMISSION_MODE = "read-only" }
+
+# Its permission presets come from the environment (see @deepseek-ai/dsh-base's cordis.patch.yml).
+[permissions.env]
+ask = { DSH_PERMISSION_MODE = "read-only" }
+edits = { DSH_PERMISSION_MODE = "workspace-write" }
+full = { DSH_PERMISSION_MODE = "danger-full-access" }
+
+[screen]
+# It reports its own status (OSC 7501: working, blocked, done, idle; seen in 0.20.2), so the words are a fallback.
+# Approvals are numbered ("❯1. Yes, allow once", "2. No"); a digit picks one. Its first launch without a prompt
+# opens a setup guide (sign in, API key, language), which Duolo leaves to the user.
+approval = ["awaiting approval", "esc skip the guide"]
+busy = ["esc to interrupt"]
+choosing = ["enter confirm · esc reject", "esc skip the guide"]
+
+[keys]
+# Its session takes 1 to 24 seconds to get ready; until then the input box keeps the text and ignores Enter.
+submit_retry = { every_ms = 1000, for_ms = 30000 }
+
+# Chat mode: the official ACP server, through dsh-TUI's pass-through to dsh. Chats and the terminal share the
+# session store under $DSH_HOME/sessions, so the same session id resumes in either (it supports session/resume).
+[chat]
+protocol = "acp"
+args = ["dsh", "--profile", "acp"]
+
+# Only the session id is read (see crates/duolo-agent/src/transcript/dsh.rs).
+[transcript]
+format = "dsh"
+home = ".dsh"
+home_env = "DSH_HOME"

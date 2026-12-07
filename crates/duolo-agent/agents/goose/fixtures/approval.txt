@@ -1,0 +1,29 @@
+
+    __( O)>  ● new session · openai deepseek-v4-flash
+   \____)    20261206_5 · /Users/me/projects/shop
+     L L     goose is ready
+  ⏳ loading extensions in background...
+  ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌ 0% 0/1.0M
+> Run the shell command: echo hi > hello.txt
+  ✓ extensions ready
+
+I'll run that command for you.
+  ────────────────────────────────────────
+  ▸ shell
+    command: echo hi > hello.txt
+
+
+  Tool approval request
+    {
+      "tool_name": "shell",
+      "arguments": {
+        "command": "echo hi > hello.txt"
+      }
+    }
+
+◆  Goose would like to call the above tool, do you allow?
+│  ● Allow (Allow the tool call once)
+│  ○ Always Allow 
+│  ○ Deny 
+│  ○ Cancel 
+└

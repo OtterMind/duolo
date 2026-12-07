@@ -1,6 +1,6 @@
 // duolo.io 的网页：按语言显示、法律文本只有英文和简体中文、接口的 404 还是 JSON。
 
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 
 import Fastify from "fastify";
 import { describe, expect, it } from "vitest";
@@ -40,7 +40,10 @@ describe("site", () => {
   });
 
   it("uses the same agent icons as the plugins", async () => {
-    for (const id of ["claude", "codex", "opencode", "pi", "grok", "antigravity"]) {
+    const plugins = new URL("../../crates/duolo-agent/agents/", import.meta.url);
+    const ids = readdirSync(plugins).filter((id) => existsSync(new URL(`${id}/icon.svg`, plugins)));
+    expect(ids.length).toBeGreaterThanOrEqual(16);
+    for (const id of ids) {
       const res = await get(`/agents/${id}.svg`);
       expect(res.headers["content-type"]).toBe("image/svg+xml");
       expect(res.body).toBe(readFileSync(new URL(`../../crates/duolo-agent/agents/${id}/icon.svg`, import.meta.url), "utf8"));

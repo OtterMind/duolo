@@ -193,6 +193,213 @@ fn grok_turn_with_permission() {
     assert!(updates.contains(&Update::Entry(Entry::Tool { tool: "Bash".into(), target: "ls".into() })), "{updates:#?}");
 }
 
+/// Hermes 0.23.6: asks before writing a file, then runs `ls`; the second run loads the session with its history.
+#[test]
+fn hermes_turn_with_permission() {
+    let id = "local-46b2301d4fac102f1aa654852c8df3ea19c5feeb48a290ac3b0adbbc72bd293d";
+    let mut c = chat("hermes-0.23.6.txt", Spec { prompt: Some("Create a file".into()), ..Spec::default() });
+    let mut updates = until(&mut c, "the question", |c, _| c.status() == Status::Asking);
+    let ask = c.ask().unwrap();
+    assert!(ask.target.ends_with("hello.txt"), "{ask:?}");
+    assert_eq!(ask.options, ["Allow once", "Deny"]);
+    assert!(c.answer(ask.id, 0));
+    updates.extend(until(&mut c, "the reply", |c, u| {
+        c.status() == Status::Idle && u.iter().any(|u| matches!(u, Update::Entry(Entry::Agent(_))))
+    }));
+    assert_eq!(updates[0], Update::Session(id.into()));
+    c.stop();
+
+    let mut c =
+        chat("hermes-0.23.6.txt", Spec { session: Some(id.into()), prompt: Some("unused".into()), ..Spec::default() });
+    let updates = until(&mut c, "the history", |c, u| c.status() == Status::Idle && u.len() >= 2);
+    let Update::History(history) = &updates[0] else { panic!("{updates:?}") };
+    assert!(matches!(&history[0], Entry::User(text) if text.starts_with("Create a file hello.txt")), "{history:?}");
+}
+
+/// GitHub Copilot 1.0.121: asks before running a shell command, then the session is loaded again with its history.
+#[test]
+fn copilot_turn_with_permission() {
+    let id = "1623604c-ec93-4eec-8b66-f0e10633bc08";
+    let mut c = chat("copilot-1.0.121.txt", Spec { prompt: Some("Create a file".into()), ..Spec::default() });
+    let mut updates = until(&mut c, "the question", |c, _| c.status() == Status::Asking);
+    let ask = c.ask().unwrap();
+    assert_eq!(ask.options, ["Allow once", "Always allow", "Deny"]);
+    assert!(c.answer(ask.id, 0));
+    updates.extend(until(&mut c, "the reply", |c, u| {
+        c.status() == Status::Idle && u.iter().any(|u| matches!(u, Update::Entry(Entry::Agent(_))))
+    }));
+    assert_eq!(updates[0], Update::Session(id.into()));
+    c.stop();
+
+    let mut c = chat(
+        "copilot-1.0.121.txt",
+        Spec { session: Some(id.into()), prompt: Some("unused".into()), ..Spec::default() },
+    );
+    let updates = until(&mut c, "the history", |c, u| c.status() == Status::Idle && u.len() >= 2);
+    assert!(matches!(&updates[0], Update::History(history) if !history.is_empty()), "{updates:?}");
+}
+
+/// Kimi Code 2.9.0: asks before writing a file, then the session is loaded again with its history.
+#[test]
+fn kimi_turn_with_permission() {
+    let id = "session_838d36f2-8d0c-44cc-806b-8a0186997ede";
+    let mut c = chat("kimi-2.9.0.txt", Spec { prompt: Some("Create a file".into()), ..Spec::default() });
+    let mut updates = until(&mut c, "the question", |c, _| c.status() == Status::Asking);
+    let ask = c.ask().unwrap();
+    assert_eq!(ask.options, ["Approve once", "Approve for this session", "Reject"]);
+    assert!(c.answer(ask.id, 0));
+    updates.extend(until(&mut c, "the reply", |c, u| {
+        c.status() == Status::Idle && u.iter().any(|u| matches!(u, Update::Entry(Entry::Agent(_))))
+    }));
+    assert_eq!(updates[0], Update::Session(id.into()));
+    c.stop();
+
+    let mut c =
+        chat("kimi-2.9.0.txt", Spec { session: Some(id.into()), prompt: Some("unused".into()), ..Spec::default() });
+    let updates = until(&mut c, "the history", |c, u| c.status() == Status::Idle && u.len() >= 2);
+    assert!(matches!(&updates[0], Update::History(history) if !history.is_empty()), "{updates:?}");
+}
+
+/// CodeBuddy Code 2.189.0: asks before writing the file and before running `ls`, then the session is loaded again
+/// with its history.
+#[test]
+fn codebuddy_turn_with_permissions() {
+    let id = "01a24c2d-7987-72d4-b77d-6d25359559c6";
+    let mut c = chat("codebuddy-2.189.0.txt", Spec { prompt: Some("Create a file".into()), ..Spec::default() });
+    let mut asked = 0;
+    let updates = until(&mut c, "the turn", |c, u| {
+        if let Some(ask) = c.ask() {
+            assert_eq!(ask.options, ["Always Allow", "Allow", "Reject"]);
+            asked += 1;
+            c.answer(ask.id, 0);
+        }
+        c.status() == Status::Idle && u.iter().any(|u| matches!(u, Update::Entry(Entry::Agent(_))))
+    });
+    assert_eq!(asked, 2);
+    assert_eq!(updates[0], Update::Session(id.into()));
+    assert!(updates.iter().any(|u| matches!(u, Update::Entry(Entry::Tool { .. }))), "{updates:#?}");
+    c.stop();
+
+    let mut c = chat(
+        "codebuddy-2.189.0.txt",
+        Spec { session: Some(id.into()), prompt: Some("unused".into()), ..Spec::default() },
+    );
+    let updates = until(&mut c, "the history", |c, u| c.status() == Status::Idle && u.len() >= 2);
+    assert!(matches!(&updates[0], Update::History(history) if !history.is_empty()), "{updates:?}");
+}
+
+/// Gemini CLI 0.72.0 (its model calls served by DeepSeek through a local gateway): asks before writing the file and
+/// before running `ls`, then the session is loaded again with its history.
+#[test]
+fn gemini_turn_with_permissions() {
+    let id = "cc18f330-d1a1-4969-a18e-94c6a33efe17";
+    let mut c = chat("gemini-0.72.0.txt", Spec { prompt: Some("Create a file".into()), ..Spec::default() });
+    let mut asked = Vec::new();
+    let updates = until(&mut c, "the reply", |c, u| {
+        if let Some(ask) = c.ask() {
+            asked.push(ask.options.clone());
+            c.answer(ask.id, 0);
+        }
+        c.status() == Status::Idle && u.iter().any(|u| matches!(u, Update::Entry(Entry::Agent(_))))
+    });
+    assert_eq!(asked.len(), 2, "{asked:?}");
+    assert_eq!(asked[0], ["Allow for this session", "Allow", "Reject"]);
+    assert_eq!(updates[0], Update::Session(id.into()));
+    assert!(updates.iter().any(|u| matches!(u, Update::Entry(Entry::Tool { .. }))), "{updates:#?}");
+    c.stop();
+
+    let mut c =
+        chat("gemini-0.72.0.txt", Spec { session: Some(id.into()), prompt: Some("unused".into()), ..Spec::default() });
+    let updates = until(&mut c, "the history", |c, u| c.status() == Status::Idle && u.len() >= 2);
+    assert!(matches!(&updates[0], Update::History(history) if !history.is_empty()), "{updates:?}");
+}
+
+/// Qwen Code 0.29.5 in its default auto mode: a turn with tools and no question, then the session loaded again.
+#[test]
+fn qwen_turn_and_loaded_session() {
+    let id = "766eefcd-8e60-4045-be0e-d2726a0e658f";
+    let mut c = chat("qwen-0.29.5.txt", Spec { prompt: Some("Create a file".into()), ..Spec::default() });
+    let updates = until(&mut c, "the turn", |c, u| {
+        c.status() == Status::Idle && u.iter().any(|u| matches!(u, Update::Entry(Entry::Agent(_))))
+    });
+    assert_eq!(updates[0], Update::Session(id.into()));
+    assert!(updates.iter().any(|u| matches!(u, Update::Entry(Entry::Tool { .. }))), "{updates:#?}");
+    c.stop();
+
+    let mut c =
+        chat("qwen-0.29.5.txt", Spec { session: Some(id.into()), prompt: Some("unused".into()), ..Spec::default() });
+    let updates = until(&mut c, "the history", |c, u| c.status() == Status::Idle && u.len() >= 2);
+    let Update::History(history) = &updates[0] else { panic!("{updates:?}") };
+    assert!(matches!(&history[0], Entry::User(text) if text.starts_with("Create a file hello.txt")), "{history:?}");
+}
+
+/// Kilo Code 7.8.40 (built on OpenCode): a turn with tools, then the session loaded again with its history.
+#[test]
+fn kilo_turn_and_loaded_session() {
+    let id = "ses_db3f1ee39ffebMxF73t6RtpxqG";
+    let mut c = chat("kilo-7.8.40.txt", Spec { prompt: Some("Create a file".into()), ..Spec::default() });
+    let updates = until(&mut c, "the turn", |c, u| {
+        c.status() == Status::Idle && u.iter().any(|u| matches!(u, Update::Entry(Entry::Agent(_))))
+    });
+    assert_eq!(updates[0], Update::Session(id.into()));
+    assert!(updates.iter().any(|u| matches!(u, Update::Entry(Entry::Tool { .. }))), "{updates:#?}");
+    c.stop();
+
+    let mut c =
+        chat("kilo-7.8.40.txt", Spec { session: Some(id.into()), prompt: Some("unused".into()), ..Spec::default() });
+    let updates = until(&mut c, "the history", |c, u| c.status() == Status::Idle && u.len() >= 2);
+    assert!(matches!(&updates[0], Update::History(history) if !history.is_empty()), "{updates:?}");
+}
+
+/// goose 1.62.0 in its default auto mode: a turn with tools, then the session loaded again with its history.
+#[test]
+fn goose_turn_and_loaded_session() {
+    let id = "20261206_8";
+    let mut c = chat("goose-1.62.0.txt", Spec { prompt: Some("Create a file".into()), ..Spec::default() });
+    let updates = until(&mut c, "the turn", |c, u| {
+        c.status() == Status::Idle && u.iter().any(|u| matches!(u, Update::Entry(Entry::Agent(_))))
+    });
+    assert_eq!(updates[0], Update::Session(id.into()));
+    assert!(updates.iter().any(|u| matches!(u, Update::Entry(Entry::Tool { .. }))), "{updates:#?}");
+    c.stop();
+
+    let mut c =
+        chat("goose-1.62.0.txt", Spec { session: Some(id.into()), prompt: Some("unused".into()), ..Spec::default() });
+    let updates = until(&mut c, "the history", |c, u| c.status() == Status::Idle && u.len() >= 2);
+    assert!(matches!(&updates[0], Update::History(history) if !history.is_empty()), "{updates:?}");
+}
+
+/// DeepSeek Harness 0.2.2: a turn with tools, then the same session picked up again with `session/resume`
+/// (no history replay, no first prompt).
+#[test]
+fn dsh_turn_and_resumed_session() {
+    let id = "949a4ba5-5aaf-4c3e-93e0-babeb582ef62";
+    let mut c = chat("dsh-0.2.2-rc.5.txt", Spec { prompt: Some("Create a file".into()), ..Spec::default() });
+    let updates = until(&mut c, "the turn", |c, u| {
+        c.status() == Status::Idle && u.iter().any(|u| matches!(u, Update::Entry(Entry::Agent(_))))
+    });
+    assert_eq!(updates[0], Update::Session(id.into()));
+    assert!(updates.iter().any(|u| matches!(u, Update::Entry(Entry::Tool { .. }))), "{updates:#?}");
+    c.stop();
+
+    let mut c =
+        chat("resume-only.txt", Spec { session: Some(id.into()), prompt: Some("unused".into()), ..Spec::default() });
+    let updates = until(&mut c, "the session", |c, u| c.status() == Status::Idle && !u.is_empty());
+    assert_eq!(updates, [Update::Session(id.into())]);
+}
+
+/// History that cannot be replayed (`session/load` fails) does not lose the session: it is resumed without it,
+/// and the first prompt is not sent again.
+#[test]
+fn a_session_that_cannot_be_loaded_is_resumed() {
+    let mut c = chat(
+        "load-fails-resume-works.txt",
+        Spec { session: Some("s-1".into()), prompt: Some("unused".into()), ..Spec::default() },
+    );
+    let updates = until(&mut c, "the session", |c, u| c.status() == Status::Idle && !u.is_empty());
+    assert_eq!(updates, [Update::Session("s-1".into())]);
+}
+
 #[test]
 fn failed_start_reports_why() {
     assert!(Chat::spawn(Spec { program: "duolo-no-such-agent".into(), ..Spec::default() }).is_err());
@@ -200,6 +407,15 @@ fn failed_start_reports_why() {
     let mut c = chat("handshake-only.txt", Spec::default());
     until(&mut c, "the failure", |c, _| matches!(c.status(), Status::Exited { success: false, .. }));
     assert_eq!(c.error().as_deref(), Some("not recorded"));
+}
+
+/// Cline 3.0.75 signed out of its own account: the turn is refused with a JSON-RPC error. The chat goes back to
+/// idle and says why (the desktop shows it under the conversation).
+#[test]
+fn refused_turn_reports_why() {
+    let mut c = chat("cline-3.0.75-signed-out.txt", Spec { prompt: Some("Create a file".into()), ..Spec::default() });
+    until(&mut c, "the refusal", |c, _| c.status() == Status::Idle && c.error().is_some());
+    assert!(c.error().unwrap().starts_with("Authentication required"), "{:?}", c.error());
 }
 
 /// 用真的 Agent 跑一遍：开会话、干活（要授权时都允许）、退出后接回同一个会话再问一句。
@@ -302,6 +518,60 @@ fn real_antigravity() {
     real_agent("antigravity");
 }
 
+#[test]
+#[ignore = "needs dsh with a DeepSeek API key"]
+fn real_dsh() {
+    real_agent("dsh");
+}
+
+#[test]
+#[ignore = "needs hermes with a model configured"]
+fn real_hermes() {
+    real_agent("hermes");
+}
+
+#[test]
+#[ignore = "needs qwen with a model configured"]
+fn real_qwen() {
+    real_agent("qwen");
+}
+
+#[test]
+#[ignore = "needs kilo with a model configured"]
+fn real_kilo() {
+    real_agent("kilo");
+}
+
+#[test]
+#[ignore = "needs goose with a model configured"]
+fn real_goose() {
+    real_agent("goose");
+}
+
+#[test]
+#[ignore = "needs copilot signed in"]
+fn real_copilot() {
+    real_agent("copilot");
+}
+
+#[test]
+#[ignore = "needs kimi with a model configured"]
+fn real_kimi() {
+    real_agent("kimi");
+}
+
+#[test]
+#[ignore = "needs codebuddy signed in, or CODEBUDDY_API_KEY set and a model in models.json"]
+fn real_codebuddy() {
+    real_agent("codebuddy");
+}
+
+#[test]
+#[ignore = "needs cline signed in"]
+fn real_cline() {
+    real_agent("cline");
+}
+
 /// 都不问：真的 Agent 建文件、运行命令，一次也不问。
 fn real_full_access(agent: &str) {
     let dir = std::env::temp_dir().join(format!("duolo-chat-full-{agent}-{}", std::process::id()));
@@ -329,4 +599,10 @@ fn real_full_access(agent: &str) {
     assert!(std::fs::read_to_string(dir.join("hello.txt")).unwrap().contains("hi"), "{updates:#?}");
     c.stop();
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+#[ignore = "needs gemini signed in or with an API key"]
+fn real_gemini() {
+    real_agent("gemini");
 }

@@ -1,0 +1,4 @@
+{"type":"session.start","data":{"sessionId":"0199a213-81c0-7800-8aa1-bbab2f1a1c2b","version":1,"producer":"copilot-agent","copilotVersion":"1.0.121","context":{"cwd":"{worktree}"}},"id":"e1","timestamp":"{now}"}
+{"type":"user.message","data":{"content":"Export orders","transformedContent":"<current_datetime>{now}</current_datetime>\n\nExport orders","messageId":"m1"},"id":"e2","timestamp":"{now}"}
+{"type":"assistant.message","data":{"messageId":"m2","content":"On it.","toolRequests":[{"toolCallId":"call_1","name":"edit","arguments":{"path":"src/orders.ts","old_str":"a","new_str":"b"},"type":"function"}]},"id":"e3","timestamp":"{now}"}
+{"type":"tool.execution_complete","data":{"toolCallId":"call_1","success":true,"toolTelemetry":{"metrics":{"context_token_limit":922000.0,"context_current_tokens":21321.0}}},"id":"e4","timestamp":"{now}"}

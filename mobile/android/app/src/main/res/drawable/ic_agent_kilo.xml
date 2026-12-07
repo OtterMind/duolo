@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 由 mobile/scripts/gen-agent-icons.mjs 从插件的 icon.svg 生成 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="16dp" android:height="16dp" android:viewportWidth="16" android:viewportHeight="16">
+    <path android:fillColor="#FF000000" android:pathData="M2 2h4v4.6L10.2 2H15l-5.4 5.8L15 14h-4.8L6 9.2V14H2z" />
+</vector>

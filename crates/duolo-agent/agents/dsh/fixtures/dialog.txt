@@ -1,0 +1,39 @@
+
+  Welcome to dsh-TUI  Step 1 of 4
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   ❯ Accounts and models · Language and theme · Model and workspace · Shortcuts and commands
+
+    Sign in to a subscription or add an API key, then pick one of the models it brings in as the default.
+
+    ✗ No DEEPSEEK_API_KEY yet
+    · No subscription account signed in yet
+      Looks like sk-… (presence only — the value is never printed)
+
+    ✗ No usable credential, so the check cannot start
+                                                                                                                    
+    ❯ Sign in to a subscription (OAuth)
+        ChatGPT / Claude / Grok subscriptions, or DeepSeek account browser sign-in (0 / 6 signed in)
+      Add a model provider (API key)
+        A built-in catalog or a custom endpoint; the key goes into the DSH credential store (the same path as /prov…
+      Check again
+        Re-read credentials, sign-in state and available models                                  
+      Skip this step                                               
+        You can configure it later with /provider or /auth
+                                                                                           
+                                         
+                                                                                
+                                                                 
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+    ←/→ step · Enter act on this step / go next · Esc skip the guide

@@ -1,0 +1,35 @@
+╭─── CodeBuddy Code v2.189.0 ────────────────────────────────────────────────────────────────────────────────╮
+│                                   │ Tips for getting started                                               │
+│                                   │ Open Web UI in browser for a richer interactive experience.            │
+│                                   │ Press / to use commands, @ to mention files.                           │
+│          ████        ████         │ Press Cmd + V or Ctrl + V to paste URLs, file paths, or images.        │
+│          ████████████████         │ ────────────────────────────────────────────────────────────────────── │
+│        ████            ████       │ Recent activity                                                        │
+│        ████  ██    ██  ████       │ Run the shell command: echo hi > hello.txt                             │
+│        ████  ██    ██  ████       │ ────────────────────────────────────────────────────────────────────── │
+│        ████            ████       │ http://127.0.0.1:59684                                                 │
+│          ████████████████         │ /work/demo                                                             │
+│                                   │                                                                        │
+│                                   │                                                                        │
+╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+> Run the shell command: echo hi > hello.txt
+
+∴ Thought
+
+● Bash(echo hi > hello.txt)
+  └ (No content)
+
+∴ Thought
+
+● Read(hello.txt)
+  └ Read 1 lines
+
+● Ran it. hello.txt now contains hi.
+
+✔ Worked for 7s
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+> Verify hello.txt contents with cat                                                                             ↵ send
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+deepseek-v4-flash · ← for agents · ? for shortcuts

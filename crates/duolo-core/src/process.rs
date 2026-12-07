@@ -79,6 +79,9 @@ pub struct OneShot {
     pub argv: Vec<String>,
     /// 放在提示词前面的参数（一般是 `--`），见 [`prompt_args`]。
     pub separator: Option<String>,
+    /// Gives the prompt as one argument, joined to this flag (`--prompt=`), in place of `separator`: for commands
+    /// whose prompt option would take a prompt starting with `-` for another option.
+    pub prompt_flag: Option<String>,
     /// 提示词改从标准输入给时追加的参数。
     pub stdin_args: Vec<String>,
     /// 不传给它的环境变量。
@@ -87,6 +90,34 @@ pub struct OneShot {
     pub env: Vec<(String, String)>,
     /// 运行前关掉不在允许名单里的功能（见 [`FeatureGate`]）。
     pub features: Option<FeatureGate>,
+    /// Small files it is pointed at (name, content), e.g. a settings file that turns hooks off: written under
+    /// Duolo's data folder before it runs, and `{files}` in [`OneShot::env`] values is that folder.
+    pub files: Vec<(String, String)>,
+}
+
+/// Where [`OneShot::files`] are written: `<base>/<hash of the files>/`, rewritten when they differ. Private to
+/// the user (unlike a shared temporary folder, nobody else can put their own file there first).
+pub fn write_files(base: &std::path::Path, files: &[(String, String)]) -> io::Result<std::path::PathBuf> {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::hash::DefaultHasher::new();
+    files.hash(&mut hasher);
+    let dir = base.join(format!("{:016x}", hasher.finish()));
+    std::fs::create_dir_all(&dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
+    }
+    for (name, content) in files {
+        let path = dir.join(name);
+        if std::fs::read_to_string(&path).is_ok_and(|old| old == *content) {
+            continue;
+        }
+        let temp = dir.join(format!(".{name}.{}", std::process::id()));
+        std::fs::write(&temp, content)?;
+        std::fs::rename(&temp, &path)?;
+    }
+    Ok(dir)
 }
 
 /// 只留下允许的功能：运行前先问程序开着哪些功能，不在 `allow` 里的都用 `disable` 关掉。
@@ -219,16 +250,27 @@ impl Prompted {
         for key in &one.env_remove {
             cmd.env_remove(key);
         }
-        cmd.envs(one.env.iter().map(|(k, v)| (k, v)));
+        // Written best effort: without them it runs as it would have before they were declared.
+        let files = (!one.files.is_empty())
+            .then(|| crate::paths::Paths::discover().ok())
+            .flatten()
+            .and_then(|paths| write_files(&paths.root().join("agent-files"), &one.files).ok());
+        let files = files.map(|dir| dir.display().to_string()).unwrap_or_default();
+        cmd.envs(one.env.iter().map(|(k, v)| (k, v.replace("{files}", &files))));
         let mut stdin = None;
         match prompt {
             Some(prompt) if batch => {
                 cmd.args(&one.stdin_args);
                 stdin = Some(prompt.to_string());
             }
-            Some(prompt) => {
-                cmd.args(prompt_args(one.separator.as_deref(), prompt));
-            }
+            Some(prompt) => match &one.prompt_flag {
+                Some(flag) => {
+                    cmd.arg(format!("{flag}{prompt}"));
+                }
+                None => {
+                    cmd.args(prompt_args(one.separator.as_deref(), prompt));
+                }
+            },
             None => {}
         }
         cmd.stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() });
@@ -514,6 +556,26 @@ mod tests {
     }
 
     #[test]
+    fn files_are_written_once_and_kept_private() {
+        let base = tempfile::tempdir().unwrap();
+        let files = vec![("settings.json".to_string(), r#"{"disableAllHooks": true}"#.to_string())];
+        let dir = write_files(base.path(), &files).unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("settings.json")).unwrap(), files[0].1);
+        assert_eq!(write_files(base.path(), &files).unwrap(), dir, "the same files, the same folder");
+        // Changed behind our back: written again.
+        std::fs::write(dir.join("settings.json"), "{}").unwrap();
+        write_files(base.path(), &files).unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("settings.json")).unwrap(), files[0].1);
+        let other = vec![("settings.json".to_string(), "{}".to_string())];
+        assert_ne!(write_files(base.path(), &other).unwrap(), dir);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777, 0o700);
+        }
+    }
+
+    #[test]
     fn prompt_is_not_read_as_an_option() {
         let run = |one: &OneShot, batch: bool| {
             let mut prompted = Prompted::build(one, Some("- two words"), batch);
@@ -528,6 +590,9 @@ mod tests {
         one.stdin_args = vec!["-".into()];
         assert_eq!(run(&one, false), "[--]\n[- two words]\n");
         assert_eq!(run(&one, true), "[-]\n- two words", "从标准输入给的时候不用分隔");
+        one.prompt_flag = Some("--prompt=".into());
+        assert_eq!(run(&one, false), "[--prompt=- two words]\n", "one argument, in place of the separator");
+        assert_eq!(run(&one, true), "[-]\n- two words");
     }
 
     #[test]

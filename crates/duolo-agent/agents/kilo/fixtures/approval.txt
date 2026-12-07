@@ -1,0 +1,39 @@
+                                                                                                                        
+  ┃                                                                                                                     
+  ┃  Run the shell command: rm -rf build && echo hi > hello.txt                                                         
+  ┃                                                                                                                     
+                                                                                                                        
+     + Thought: 583ms                                                                                                   
+                                                                                                                        
+     $ rm -rf build && echo hi > hello.txt                                                                              
+                                                                                                                        
+     ▣  Code · DeepSeek V4.1 Flash 1017                                                                                 
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+  ┃                                                                                                                     
+  ┃  △ Permission required                                                                                              
+  ┃    # Removes build dir and writes hello.txt                                                                         
+  ┃                                                                                                                     
+  ┃  $ rm -rf build && echo hi > hello.txt                                                                              
+  ┃                                                                                                                     
+  ┃                                                                                                                     
+  ┃   Allow once   Allow always   Reject                                 ctrl+f fullscreen  ⇆ select  enter confirm     
+  ┃

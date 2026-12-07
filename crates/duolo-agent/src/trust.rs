@@ -14,29 +14,49 @@ use serde_json::Value;
 /// 一种记录信任的写法。`dir` 是解析过链接的真实路径。
 pub(crate) trait Store: std::fmt::Debug + Send + Sync {
     /// 记下信任 `dir`。已经有关于它的记录（信任或不信任）时不改：那是用户自己的决定。
-    fn grant(&self, file: &Path, dir: &Path) -> Result<()>;
+    /// True when Duolo added a record (only those are taken away again).
+    fn grant(&self, file: &Path, dir: &Path) -> Result<bool>;
     /// 删掉 Duolo 为 `dir` 记下的信任（任务关掉以后）。
     fn revoke(&self, file: &Path, dir: &Path) -> Result<()>;
 }
 
-/// 按名字找写法。
-pub(crate) fn store(name: &str) -> Option<&'static dyn Store> {
-    match name {
-        "claude" => Some(&ClaudeJson),
-        "codex" => Some(&CodexToml),
-        "antigravity" => Some(&AntigravityJson),
+/// 按名字找写法。`json-list` is the common one (a JSON array of folders under `key`) and needs `key`.
+pub(crate) fn store(name: &str, key: Option<&str>) -> Option<Box<dyn Store>> {
+    match (name, key) {
+        ("claude", _) => Some(Box::new(ClaudeJson)),
+        ("codex", _) => Some(Box::new(CodexToml)),
+        ("json-list", Some(key)) if !key.is_empty() => Some(Box::new(TrustedList { key: key.to_string() })),
+        // The name Antigravity's declaration used before `json-list` existed.
+        ("antigravity", None) => Some(Box::new(TrustedList { key: "trustedWorkspaces".into() })),
+        ("kimi", _) => Some(Box::new(KimiRecords)),
+        ("trust-levels", _) => Some(Box::new(TrustLevels)),
         _ => None,
     }
 }
 
 /// 解析过链接的真实路径；目录已经删了时，用它上一级的真实路径拼上名字。Agent 记的是真实路径。
+/// On Windows `canonicalize` gives a verbatim path (`\\?\C:\…`, `\\?\UNC\server\share\…`); agents write the
+/// plain form (`C:\…`, `\\server\share\…`), so that is the one recorded.
 pub(crate) fn real_path(dir: &Path) -> PathBuf {
-    if let Ok(real) = dir.canonicalize() {
-        return real;
+    let real = match dir.canonicalize() {
+        Ok(real) => real,
+        Err(_) => match (dir.parent().and_then(|p| p.canonicalize().ok()), dir.file_name()) {
+            (Some(parent), Some(name)) => parent.join(name),
+            _ => dir.to_path_buf(),
+        },
+    };
+    match plain_windows_path(&real.display().to_string()) {
+        Some(plain) => PathBuf::from(plain),
+        None => real,
     }
-    match (dir.parent().and_then(|p| p.canonicalize().ok()), dir.file_name()) {
-        (Some(parent), Some(name)) => parent.join(name),
-        _ => dir.to_path_buf(),
+}
+
+/// A verbatim Windows path written the plain way; None when it is not one.
+fn plain_windows_path(path: &str) -> Option<String> {
+    let rest = path.strip_prefix(r"\\?\")?;
+    match rest.strip_prefix(r"UNC\") {
+        Some(share) => Some(format!(r"\\{share}")),
+        None => rest.get(1..2).is_some_and(|c| c == ":").then(|| rest.to_string()),
     }
 }
 
@@ -45,22 +65,23 @@ pub(crate) fn real_path(dir: &Path) -> PathBuf {
 struct ClaudeJson;
 
 impl Store for ClaudeJson {
-    fn grant(&self, file: &Path, dir: &Path) -> Result<()> {
-        let Some((text, mut config)) = read_json(file)? else { return Ok(()) };
+    fn grant(&self, file: &Path, dir: &Path) -> Result<bool> {
+        let Some((text, mut config)) = read_json(file)? else { return Ok(false) };
         let key = dir.display().to_string();
         let Some(projects) =
             config.as_object_mut().map(|c| c.entry("projects").or_insert_with(|| Value::Object(Default::default())))
         else {
-            return Ok(());
+            return Ok(false);
         };
-        let Some(projects) = projects.as_object_mut() else { return Ok(()) };
+        let Some(projects) = projects.as_object_mut() else { return Ok(false) };
         let entry = projects.entry(key).or_insert_with(|| Value::Object(Default::default()));
-        let Some(entry) = entry.as_object_mut() else { return Ok(()) };
+        let Some(entry) = entry.as_object_mut() else { return Ok(false) };
         if entry.contains_key("hasTrustDialogAccepted") {
-            return Ok(());
+            return Ok(false);
         }
         entry.insert("hasTrustDialogAccepted".into(), Value::Bool(true));
-        replace(file, &text, &serde_json::to_string_pretty(&config)?)
+        replace(file, &text, &serde_json::to_string_pretty(&config)?)?;
+        Ok(true)
     }
 
     fn revoke(&self, file: &Path, dir: &Path) -> Result<()> {
@@ -78,49 +99,200 @@ impl Store for ClaudeJson {
     }
 }
 
-/// Antigravity：JSON 文件里的 `trustedWorkspaces` 数组，按确切路径记（上一级的不算数，参考 Orca 的做法）。
+/// `json-list`: a JSON array of trusted folders under `key`, by exact path (a parent folder does not count, as in
+/// Orca). Comment lines at the top (Copilot marks its config.json as managed that way) are kept as they are.
 #[derive(Debug)]
-struct AntigravityJson;
+struct TrustedList {
+    key: String,
+}
 
-const TRUSTED_WORKSPACES: &str = "trustedWorkspaces";
-
-impl Store for AntigravityJson {
-    fn grant(&self, file: &Path, dir: &Path) -> Result<()> {
-        let Some((text, mut config)) = read_json(file)? else { return Ok(()) };
+impl Store for TrustedList {
+    fn grant(&self, file: &Path, dir: &Path) -> Result<bool> {
+        let Some((text, mut config)) = read_json(file)? else { return Ok(false) };
         let key = dir.display().to_string();
         let Some(list) = config
             .as_object_mut()
-            .map(|c| c.entry(TRUSTED_WORKSPACES).or_insert_with(|| Value::Array(Vec::new())))
+            .map(|c| c.entry(self.key.as_str()).or_insert_with(|| Value::Array(Vec::new())))
             .and_then(Value::as_array_mut)
         else {
-            return Ok(());
+            return Ok(false);
         };
         if list.iter().any(|e| e.as_str() == Some(key.as_str())) {
-            return Ok(());
+            return Ok(false);
         }
         list.push(Value::String(key));
-        replace(file, &text, &serde_json::to_string_pretty(&config)?)
+        replace(file, &text, &with_header(&text, &config)?)?;
+        Ok(true)
     }
 
     fn revoke(&self, file: &Path, dir: &Path) -> Result<()> {
         let Some((text, mut config)) = read_json(file)? else { return Ok(()) };
         let key = dir.display().to_string();
-        let Some(list) = config.get_mut(TRUSTED_WORKSPACES).and_then(Value::as_array_mut) else { return Ok(()) };
+        let Some(list) = config.get_mut(&self.key).and_then(Value::as_array_mut) else { return Ok(()) };
         let before = list.len();
         list.retain(|e| e.as_str() != Some(key.as_str()));
         if list.len() != before {
+            replace(file, &text, &with_header(&text, &config)?)?;
+        }
+        Ok(())
+    }
+}
+
+/// The `//` comment lines at the top of a JSON file, and the JSON after them.
+fn split_header(text: &str) -> (&str, &str) {
+    let mut at = 0;
+    for line in text.split_inclusive('\n') {
+        let trimmed = line.trim();
+        if !trimmed.starts_with("//") && !trimmed.is_empty() {
+            break;
+        }
+        at += line.len();
+    }
+    text.split_at(at)
+}
+
+/// `config` written back under the comment lines `text` started with.
+fn with_header(text: &str, config: &Value) -> Result<String> {
+    Ok(format!("{}{}", split_header(text).0, serde_json::to_string_pretty(config)?))
+}
+
+/// 文件不在时为 None；读不懂时也是 None（不动用户的文件）。连同读到的原文一起返回，写回前用来核对。
+fn read_json(file: &Path) -> Result<Option<(String, Value)>> {
+    match fs::read_to_string(file) {
+        Ok(text) => {
+            let json = serde_json::from_str::<Value>(split_header(&text).1).ok().filter(Value::is_object);
+            Ok(json.map(|v| (text, v)))
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(err).with_context(|| format!("cannot read {}", file.display())),
+    }
+}
+
+/// `trust-levels` (Gemini CLI, Qwen Code): a JSON object of folder → `TRUST_FOLDER` / `TRUST_PARENT` (its parent
+/// folder) / `DO_NOT_TRUST`; the longest rule that covers a folder decides, and subfolders follow it. A record is
+/// added only when no rule covers the task's folder, so a folder the user distrusts (or one inside it) stays
+/// distrusted. The file is created when missing, as long as the agent's folder exists (it has been set up).
+#[derive(Debug)]
+struct TrustLevels;
+
+impl TrustLevels {
+    fn covered(config: &serde_json::Map<String, Value>, dir: &Path) -> bool {
+        config.iter().any(|(rule, level)| {
+            let rule = Path::new(rule);
+            let effective = match level.as_str() {
+                Some("TRUST_PARENT") => rule.parent().unwrap_or(rule),
+                _ => rule,
+            };
+            within(dir, effective)
+        })
+    }
+}
+
+/// `dir` is `root` or inside it, compared by path components; without case where the file system ignores it.
+fn within(dir: &Path, root: &Path) -> bool {
+    let fold = |p: &Path| {
+        let text = p.display().to_string();
+        if cfg!(any(target_os = "macos", windows)) {
+            text.to_lowercase()
+        } else {
+            text
+        }
+    };
+    let (dir, root) = (fold(dir), fold(root));
+    Path::new(&dir).starts_with(Path::new(&root))
+}
+
+impl Store for TrustLevels {
+    fn grant(&self, file: &Path, dir: &Path) -> Result<bool> {
+        let (text, mut config) = match read_json(file)? {
+            Some(found) => found,
+            None if file.exists() => return Ok(false),
+            None if file.parent().is_some_and(Path::is_dir) => (String::new(), Value::Object(Default::default())),
+            None => return Ok(false),
+        };
+        let Some(rules) = config.as_object_mut() else { return Ok(false) };
+        if Self::covered(rules, dir) {
+            return Ok(false);
+        }
+        rules.insert(dir.display().to_string(), Value::String("TRUST_FOLDER".into()));
+        replace(file, &text, &serde_json::to_string_pretty(&config)?)?;
+        Ok(true)
+    }
+
+    fn revoke(&self, file: &Path, dir: &Path) -> Result<()> {
+        let Some((text, mut config)) = read_json(file)? else { return Ok(()) };
+        let key = dir.display().to_string();
+        let Some(rules) = config.as_object_mut() else { return Ok(()) };
+        if rules.get(&key).and_then(Value::as_str) == Some("TRUST_FOLDER") {
+            rules.remove(&key);
             replace(file, &text, &serde_json::to_string_pretty(&config)?)?;
         }
         Ok(())
     }
 }
 
-/// 文件不在时为 None；读不懂时也是 None（不动用户的文件）。连同读到的原文一起返回，写回前用来核对。
-fn read_json(file: &Path) -> Result<Option<(String, Value)>> {
-    match fs::read_to_string(file) {
-        Ok(text) => Ok(serde_json::from_str::<Value>(&text).ok().filter(Value::is_object).map(|v| (text, v))),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(err) => Err(err).with_context(|| format!("cannot read {}", file.display())),
+/// Kimi Code: one small JSON file per trusted folder, `<file>/wd_<name>_<hash>`, where `file` is the
+/// `workspace-trust` folder in its home. Nothing is written while that home does not exist (not set up yet).
+#[derive(Debug)]
+struct KimiRecords;
+
+impl KimiRecords {
+    /// Kimi's own key for a folder (2.9.0): the folder name made safe, then the start of the path's SHA-256.
+    /// Paths on Windows are compared without case, as Kimi does.
+    fn record(folder: &Path, dir: &Path) -> (PathBuf, String) {
+        use sha2::{Digest, Sha256};
+        let slashed = dir.display().to_string().replace('\\', "/");
+        let trimmed = slashed.trim_end_matches('/');
+        let windows = slashed.starts_with("//") || slashed.get(1..3) == Some(":/");
+        let normalized = if windows { trimmed.to_lowercase() } else { trimmed.to_string() };
+        let mut slug = String::new();
+        for c in normalized.rsplit('/').next().unwrap_or_default().to_lowercase().chars() {
+            if c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_' | '-') {
+                slug.push(c);
+            } else if !slug.ends_with('-') {
+                slug.push('-');
+            }
+        }
+        let slug: String = slug.trim_matches('-').chars().take(40).collect();
+        let slug = match slug.trim_matches('-') {
+            "" | "." | ".." => "workspace",
+            slug => slug,
+        };
+        let hash = format!("{:x}", Sha256::digest(normalized.as_bytes()));
+        (folder.join(format!("wd_{slug}_{}", &hash[..12])), trimmed.to_string())
+    }
+}
+
+impl Store for KimiRecords {
+    fn grant(&self, file: &Path, dir: &Path) -> Result<bool> {
+        if !file.parent().is_some_and(Path::is_dir) {
+            return Ok(false);
+        }
+        let (record, root) = Self::record(file, dir);
+        if record.exists() {
+            return Ok(false);
+        }
+        fs::create_dir_all(file)?;
+        let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+        let content = serde_json::json!({ "root": root, "trustedAt": at.as_millis() as u64 }).to_string();
+        let mut temp = tempfile::NamedTempFile::new_in(file)?;
+        temp.write_all(content.as_bytes())?;
+        temp.persist_noclobber(&record).map_err(|err| err.error)?;
+        Ok(true)
+    }
+
+    /// Only a record for exactly this folder is removed.
+    fn revoke(&self, file: &Path, dir: &Path) -> Result<()> {
+        let (record, root) = Self::record(file, dir);
+        let Ok(text) = fs::read_to_string(&record) else { return Ok(()) };
+        let ours = serde_json::from_str::<Value>(&text).is_ok_and(|v| v["root"].as_str() == Some(root.as_str()));
+        if ours {
+            fs::remove_file(&record).or_else(|err| match err.kind() {
+                std::io::ErrorKind::NotFound => Ok(()),
+                _ => Err(err),
+            })?;
+        }
+        Ok(())
     }
 }
 
@@ -129,17 +301,17 @@ fn read_json(file: &Path) -> Result<Option<(String, Value)>> {
 struct CodexToml;
 
 impl Store for CodexToml {
-    fn grant(&self, file: &Path, dir: &Path) -> Result<()> {
+    fn grant(&self, file: &Path, dir: &Path) -> Result<bool> {
         let text = match fs::read_to_string(file) {
             Ok(text) => text,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => String::new(),
             Err(err) => return Err(err).with_context(|| format!("cannot read {}", file.display())),
         };
-        let Ok(config) = text.parse::<toml::Table>() else { return Ok(()) };
+        let Ok(config) = text.parse::<toml::Table>() else { return Ok(false) };
         let key = dir.display().to_string();
         let known = config.get("projects").and_then(toml::Value::as_table).is_some_and(|p| p.contains_key(&key));
         if known {
-            return Ok(());
+            return Ok(false);
         }
         let quoted = toml::Value::String(key).to_string();
         let mut updated = text.trim_end_matches('\n').to_string();
@@ -150,7 +322,8 @@ impl Store for CodexToml {
         if let Some(parent) = file.parent() {
             fs::create_dir_all(parent)?;
         }
-        replace(file, &text, &updated)
+        replace(file, &text, &updated)?;
+        Ok(true)
     }
 
     /// 信任的是主仓库（用户的项目），不删。
@@ -172,7 +345,7 @@ impl std::fmt::Display for Changed {
 impl std::error::Error for Changed {}
 
 /// 做一次改动，碰上 [`Changed`] 时重来几次。
-pub(crate) fn retrying(change: impl Fn() -> Result<()>) -> Result<()> {
+pub(crate) fn retrying<T>(change: impl Fn() -> Result<T>) -> Result<T> {
     for _ in 0..5 {
         match change() {
             Err(err) if err.is::<Changed>() => continue,
@@ -208,6 +381,10 @@ fn replace(file: &Path, before: &str, content: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn list(key: &str) -> TrustedList {
+        TrustedList { key: key.into() }
+    }
 
     /// 读了以后 Agent 又写了这个文件：不盖掉它写的，重读再改。
     #[test]
@@ -277,17 +454,115 @@ mod tests {
         let file = dir.path().join("settings.json");
         fs::write(&file, r#"{"trustedWorkspaces": ["/home/me/app"], "theme": "dark"}"#).unwrap();
         let wt = Path::new("/w/shop/1-x");
-        AntigravityJson.grant(&file, wt).unwrap();
-        AntigravityJson.grant(&file, wt).unwrap();
+        list("trustedWorkspaces").grant(&file, wt).unwrap();
+        list("trustedWorkspaces").grant(&file, wt).unwrap();
         let config: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
         assert_eq!(config["trustedWorkspaces"], serde_json::json!(["/home/me/app", "/w/shop/1-x"]));
         assert_eq!(config["theme"], "dark", "别的不动");
-        AntigravityJson.revoke(&file, wt).unwrap();
+        list("trustedWorkspaces").revoke(&file, wt).unwrap();
         let config: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
         assert_eq!(config["trustedWorkspaces"], serde_json::json!(["/home/me/app"]), "用户自己的留着");
         // 没装过、文件不在：什么也不做。
-        AntigravityJson.grant(&dir.path().join("none.json"), wt).unwrap();
+        list("trustedWorkspaces").grant(&dir.path().join("none.json"), wt).unwrap();
         assert!(!dir.path().join("none.json").exists());
+    }
+
+    /// Copilot's config.json starts with comment lines saying it is managed; they stay where they are.
+    #[test]
+    fn copilot_trust_keeps_the_comment_header() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("config.json");
+        let header = "// User settings belong in settings.json.\n// This file is managed automatically.\n";
+        fs::write(&file, format!("{header}{{\n  \"firstLaunchAt\": \"2026-08-17T02:46:42.962Z\"\n}}\n")).unwrap();
+        let wt = Path::new("/w/shop/1-x");
+        list("trustedFolders").grant(&file, wt).unwrap();
+        let text = fs::read_to_string(&file).unwrap();
+        assert!(text.starts_with(header), "{text}");
+        let config: Value = serde_json::from_str(split_header(&text).1).unwrap();
+        assert_eq!(config["trustedFolders"], serde_json::json!(["/w/shop/1-x"]));
+        assert_eq!(config["firstLaunchAt"], "2026-08-17T02:46:42.962Z");
+        list("trustedFolders").revoke(&file, wt).unwrap();
+        let text = fs::read_to_string(&file).unwrap();
+        assert!(text.starts_with(header));
+        assert_eq!(
+            serde_json::from_str::<Value>(split_header(&text).1).unwrap()["trustedFolders"],
+            serde_json::json!([])
+        );
+    }
+
+    #[test]
+    fn verbatim_windows_paths_are_written_plainly() {
+        assert_eq!(plain_windows_path(r"\\?\C:\Users\Me\shop").as_deref(), Some(r"C:\Users\Me\shop"));
+        assert_eq!(plain_windows_path(r"\\?\UNC\nas\work\shop").as_deref(), Some(r"\\nas\work\shop"));
+        assert_eq!(plain_windows_path(r"C:\Users\Me"), None);
+        assert_eq!(plain_windows_path("/w/shop"), None);
+        // Kimi's record name for the folder then matches the one it makes for `C:\…`.
+        let folder = Path::new("/k");
+        let plain = plain_windows_path(r"\\?\C:\Users\Me\Shop").unwrap();
+        assert_eq!(
+            KimiRecords::record(folder, Path::new(&plain)).0,
+            KimiRecords::record(folder, Path::new(r"C:\Users\Me\Shop")).0
+        );
+    }
+
+    #[test]
+    fn trust_levels_respect_a_distrusted_folder() {
+        let home = tempfile::tempdir().unwrap();
+        let file = home.path().join(".gemini/trustedFolders.json");
+        let wt = Path::new("/w/shop/1-x");
+        // Not set up yet (no .gemini folder): nothing written.
+        assert!(!TrustLevels.grant(&file, wt).unwrap());
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        // Set up, no file yet: created with the task's folder.
+        assert!(TrustLevels.grant(&file, wt).unwrap());
+        let read = || serde_json::from_str::<Value>(&fs::read_to_string(&file).unwrap()).unwrap();
+        assert_eq!(read()["/w/shop/1-x"], "TRUST_FOLDER");
+        TrustLevels.revoke(&file, wt).unwrap();
+        assert_eq!(read(), serde_json::json!({}));
+        // The user distrusts the folder the tasks live in: it stays that way, nothing is added.
+        fs::write(&file, r#"{"/w/shop": "DO_NOT_TRUST", "/home/me/app": "TRUST_FOLDER"}"#).unwrap();
+        assert!(!TrustLevels.grant(&file, wt).unwrap());
+        assert!(read().get("/w/shop/1-x").is_none());
+        // A parent trusted through TRUST_PARENT already covers it.
+        fs::write(&file, r#"{"/w/shop/1-x/sub": "TRUST_PARENT"}"#).unwrap();
+        assert!(!TrustLevels.grant(&file, wt).unwrap());
+        // A sibling with a longer name is not a parent.
+        fs::write(&file, r#"{"/w/shop/1": "DO_NOT_TRUST"}"#).unwrap();
+        assert!(TrustLevels.grant(&file, wt).unwrap());
+        // The user's own TRUST_FOLDER record for the folder is not taken away by revoke when not added by us
+        // (the engine only revokes what grant reported adding).
+    }
+
+    /// The naming was checked against the record Kimi Code 2.9.0 wrote itself after "Trust and continue".
+    #[test]
+    fn kimi_trust_is_one_record_per_folder() {
+        let home = tempfile::tempdir().unwrap();
+        let folder = home.path().join(".kimi-code/workspace-trust");
+        let name = |dir: &str| KimiRecords::record(&folder, Path::new(dir)).0.file_name().unwrap().to_owned();
+        assert_eq!(name("/w/shop/1-fix-login"), "wd_1-fix-login_619bcd5f389d");
+        assert_eq!(name("/"), "wd_workspace_e3b0c44298fc");
+        assert_eq!(name("C:\\Users\\Me\\Shop\\"), "wd_shop_bbd08466341f", "no case on Windows");
+        assert!(name("/w/My  Shop!").to_str().unwrap().starts_with("wd_my-shop_"));
+        let wt = Path::new("/w/shop/1-fix-login");
+        // Not set up yet: nothing is written.
+        KimiRecords.grant(&folder, wt).unwrap();
+        assert!(!folder.exists());
+
+        fs::create_dir_all(home.path().join(".kimi-code")).unwrap();
+        KimiRecords.grant(&folder, wt).unwrap();
+        let record = folder.join("wd_1-fix-login_619bcd5f389d");
+        let written: Value = serde_json::from_str(&fs::read_to_string(&record).unwrap()).unwrap();
+        assert_eq!(written["root"], wt.display().to_string());
+        assert!(written["trustedAt"].as_u64().unwrap() > 0);
+        // A record already there (Kimi's own, or the user's) is left alone.
+        fs::write(&record, r#"{"root":"/elsewhere","trustedAt":1}"#).unwrap();
+        KimiRecords.grant(&folder, wt).unwrap();
+        KimiRecords.revoke(&folder, wt).unwrap();
+        assert_eq!(fs::read_to_string(&record).unwrap(), r#"{"root":"/elsewhere","trustedAt":1}"#);
+        fs::remove_file(&record).unwrap();
+        KimiRecords.grant(&folder, wt).unwrap();
+        KimiRecords.revoke(&folder, wt).unwrap();
+        assert!(!record.exists());
     }
 
     #[cfg(unix)]

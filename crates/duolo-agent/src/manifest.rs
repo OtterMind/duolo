@@ -193,6 +193,8 @@ pub struct StartSpec {
     pub session_id_args: Vec<String>,
     /// 作为审阅者启动时追加的参数，例如只读沙箱。
     pub review_args: Vec<String>,
+    /// Environment variables set when started as a reviewer, for agents whose read-only mode is set that way.
+    pub review_env: std::collections::BTreeMap<String, String>,
     /// 写代码时给 Agent 补充说明的参数（追加到它的系统提示里，不替换），`{instructions}` 换成说明。
     /// 每次启动（包括恢复会话）都带上。没有这样的参数的不写，Agent 就不知道 Duolo 的命令。
     pub instructions_args: Vec<String>,
@@ -222,6 +224,19 @@ pub struct PermissionsSpec {
     /// 上面没出现、也管权限的参数（别名、别的写法）。用户自己多带的参数里有管权限的，Duolo 就不加，
     /// 两个一起带可能冲突，也可能让 Agent 直接退出。
     pub flags: Vec<String>,
+    /// Environment variables each level sets, for agents that take their permission mode from the environment.
+    /// A level counts as available when it has arguments or variables.
+    pub env: PermissionEnv,
+}
+
+/// Environment variables per permission level (see [`PermissionsSpec::env`]).
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct PermissionEnv {
+    pub ask: std::collections::BTreeMap<String, String>,
+    pub edits: std::collections::BTreeMap<String, String>,
+    pub auto: std::collections::BTreeMap<String, String>,
+    pub full: std::collections::BTreeMap<String, String>,
 }
 
 /// 运行一次就退出的命令。
@@ -231,12 +246,16 @@ pub struct HeadlessSpec {
     pub args: Vec<String>,
     /// 放在提示词前面的参数，同 [`StartSpec::separator`]。
     pub separator: Option<String>,
+    /// The prompt as one argument joined to this flag, like [`StartSpec::prompt_flag`]; replaces `separator`.
+    pub prompt_flag: Option<String>,
     /// 提示词改从标准输入给时追加的参数（Windows 的批处理文件带不了换行）。
     pub stdin_args: Vec<String>,
     /// 只留下允许的功能，其余开着的都关掉。程序以后新加的功能也就默认关着。
     pub features: Option<FeaturesSpec>,
-    /// 运行时设置的环境变量（例如临时定义一个只读的 agent）。
+    /// 运行时设置的环境变量（例如临时定义一个只读的 agent）。`{files}` 是下面 `files` 所在的文件夹。
     pub env: std::collections::BTreeMap<String, String>,
+    /// Small files to point it at (file name → content), e.g. a settings file that turns hooks off.
+    pub files: std::collections::BTreeMap<String, String>,
 }
 
 /// 见 `duolo_core::process::FeatureGate`。
@@ -261,6 +280,9 @@ pub struct Screen {
     pub busy: Vec<String>,
     /// 出现这些文字：停在一个要用户选的列表上，这时不能发消息。带编号、有光标的列表不用写，都认得。
     pub choosing: Vec<String>,
+    /// Marks of the highlighted option besides the common ones (`❯`, `›`, `▸`, `▶`), e.g. Gemini CLI's `●`: a
+    /// numbered list with one of them on an option is a choice, whatever language its words are in.
+    pub cursor: Vec<String>,
 }
 
 impl Default for Screen {
@@ -271,6 +293,7 @@ impl Default for Screen {
             approval: words(&["1. yes", "do you want to proceed", "enter to confirm"]),
             busy: words(&["esc to interrupt", "esc to cancel"]),
             choosing: words(&["enter to confirm"]),
+            cursor: Vec::new(),
         }
     }
 }
@@ -283,12 +306,28 @@ pub struct Keys {
     pub interrupt: String,
     /// 在输入框里换行。
     pub newline: String,
+    /// Presses Enter again while the message still sits in the input box: some agents drop an Enter that
+    /// arrives before their input box is live, or before a paste they insert asynchronously has landed.
+    pub submit_retry: Option<SubmitRetry>,
+    /// Milliseconds to wait after a paste before pressing Enter: some agents take an Enter that arrives together
+    /// with the pasted text as a new line in the input box. 0 presses it right away.
+    pub submit_delay_ms: u64,
 }
 
 impl Default for Keys {
     fn default() -> Self {
-        Self { interrupt: "\x1b".into(), newline: "\x1b\r".into() }
+        Self { interrupt: "\x1b".into(), newline: "\x1b\r".into(), submit_retry: None, submit_delay_ms: 0 }
     }
+}
+
+/// How long and how often to press Enter again after sending a message (see [`Keys::submit_retry`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SubmitRetry {
+    /// Milliseconds between presses.
+    pub every_ms: u64,
+    /// Milliseconds after sending when it stops trying.
+    pub for_ms: u64,
 }
 
 /// 它自己写的会话记录在哪里、是什么格式。
@@ -302,6 +341,10 @@ pub struct TranscriptSpec {
     /// 设置了这个环境变量时，用它作为数据目录。
     #[serde(default)]
     pub home_env: Option<String>,
+    /// Where its session records go when this variable is set, before `home_env` (Qwen Code's
+    /// `QWEN_RUNTIME_DIR` keeps runtime data apart from its configuration).
+    #[serde(default)]
+    pub data_env: Option<String>,
     /// 模型的上下文窗口（token）：会话记录里没写窗口大小时用，换账号时按它判断上下文大不大。
     #[serde(default)]
     pub context_window: Option<u64>,
@@ -313,7 +356,8 @@ pub struct TranscriptSpec {
 pub struct SessionListSpec {
     /// 列出会话的参数，跟在命令后面，在任务的目录里运行；输出一个 JSON 数组。
     pub args: Vec<String>,
-    /// 每一项里会话编号、工作目录、创建时间（Unix 毫秒）的字段名。
+    /// Field names of the session id, working directory and creation time (Unix milliseconds or an RFC 3339 time)
+    /// in each item.
     pub id: String,
     pub directory: String,
     pub created: String,
@@ -337,6 +381,9 @@ pub struct HooksSpec {
 pub struct TrustSpec {
     /// 用哪段代码写，见 `trust` 模块。
     pub format: String,
+    /// The JSON key holding the list of trusted folders, for `format = "json-list"`.
+    #[serde(default)]
+    pub key: Option<String>,
     /// 配置文件，相对用户的家目录。
     pub file: String,
     /// 设置了这个环境变量时，配置文件是它下面的 `env_file`。
@@ -376,6 +423,15 @@ pub struct ChatSpec {
     /// 启动时设置的环境变量。
     #[serde(default)]
     pub env: std::collections::BTreeMap<String, String>,
+    /// Chat mode can pick up a session started in the terminal (by the id the terminal recorded). False for an agent
+    /// whose terminal sessions Duolo knows only by a name its chat mode does not take (Hermes): switching such a
+    /// conversation to chat is refused rather than starting over in a new session.
+    #[serde(default = "yes")]
+    pub continues_terminal: bool,
+    /// Like [`StartSpec::instructions_args`], for chat mode. Not written: the terminal's are used. `[]` when the
+    /// chat command does not take them (`goose acp` rejects the terminal's --system).
+    #[serde(default)]
+    pub instructions_args: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -383,6 +439,10 @@ pub struct ChatSpec {
 pub struct EnvSpec {
     /// 启动任何 Agent 时都不传下去的环境变量（它给自己的子进程设置的标记）。
     pub remove: Vec<String>,
+}
+
+fn yes() -> bool {
+    true
 }
 
 impl Manifest {
@@ -439,7 +499,7 @@ impl Manifest {
         manifest.command = command;
         manifest.start.args = args;
         manifest.start.prompt = PromptVia::Paste;
-        manifest.keys = Keys { interrupt: "\u{3}".into(), newline: "\r".into() };
+        manifest.keys = Keys { interrupt: "\u{3}".into(), newline: "\r".into(), ..Keys::default() };
         manifest
     }
 
@@ -468,11 +528,19 @@ impl Manifest {
         {
             ensure!(args.is_empty() || args.iter().any(|a| a.contains(SESSION)), "{name} must contain {SESSION}");
         }
-        let instructions = &self.start.instructions_args;
-        ensure!(
-            instructions.is_empty() || instructions.iter().any(|a| a.contains(INSTRUCTIONS)),
-            "instructions_args must contain {INSTRUCTIONS}"
-        );
+        let chat_instructions = self.chat.as_ref().and_then(|c| c.instructions_args.as_ref());
+        for instructions in [Some(&self.start.instructions_args), chat_instructions].into_iter().flatten() {
+            ensure!(
+                instructions.is_empty() || instructions.iter().any(|a| a.contains(INSTRUCTIONS)),
+                "instructions_args must contain {INSTRUCTIONS}"
+            );
+        }
+        for files in [&self.review, &self.quick].into_iter().flatten().map(|h| &h.files) {
+            for name in files.keys() {
+                let plain = !name.is_empty() && !name.starts_with('.') && !name.contains(['/', '\\', ':']);
+                ensure!(plain, "files: {name:?} must be a plain file name");
+            }
+        }
         for features in [&self.review, &self.quick].into_iter().flatten().filter_map(|h| h.features.as_ref()) {
             ensure!(!features.list.is_empty(), "features.list is empty");
             ensure!(
@@ -500,7 +568,11 @@ impl Manifest {
             }
         }
         if let Some(trust) = &self.trust {
-            ensure!(crate::trust::store(&trust.format).is_some(), "unknown trust format {:?}", trust.format);
+            ensure!(
+                crate::trust::store(&trust.format, trust.key.as_deref()).is_some(),
+                "unknown trust format {:?} (json-list needs a key)",
+                trust.format
+            );
             let inside = |file: &str| {
                 !file.is_empty() && Path::new(file).components().all(|c| matches!(c, Component::Normal(_)))
             };

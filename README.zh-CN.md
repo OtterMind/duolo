@@ -2,7 +2,7 @@
 
 <h1 align="center">Duolo</h1>
 
-<p align="center"><b>让你的编程 Agent 像团队一样干活。</b><br>在你自己的电脑上并行运行 Claude Code、Codex、OpenCode、pi、Grok 和 Antigravity，用的是你已经在付费的订阅。<br>一个写，一个审；你在电脑前、手机上，或者动动嘴就能指挥。<br>Duolo 用 Rust 写成，不是 Electron：安装包约 15 MB，启动快、占内存少，把电脑的力气留给 Agent。</p>
+<p align="center"><b>让你的编程 Agent 像团队一样干活。</b><br>在你自己的电脑上并行运行 Claude Code、Codex、Gemini CLI、GitHub Copilot、OpenCode、Grok 等十多种编程 Agent，用的是你已经在付费的订阅。<br>一个写，一个审；你在电脑前、手机上，或者动动嘴就能指挥。<br>Duolo 用 Rust 写成，不是 Electron：安装包约 15 MB，启动快、占内存少，把电脑的力气留给 Agent。</p>
 
 <p align="center">
   <a href="https://github.com/OtterMind/duolo/releases/latest"><img alt="最新版本" src="https://img.shields.io/github/v/release/OtterMind/duolo"></a>
@@ -14,7 +14,7 @@
 
 <p align="center"><img src="docs/images/duolo.png" width="900" alt="Duolo：侧边栏是各个任务和状态，主区域是 Claude Code，下面是 Codex 对改动的审阅"></p>
 
-Duolo 是一个并行运行编程 Agent 的桌面应用。每个任务有自己的 git 分支和 worktree，里面跑的就是原生的 Agent CLI：Claude Code、Codex、OpenCode、pi、Grok 或 Antigravity，可以用它自己的终端，也可以切到聊天视图。写完让另一个模型只读审阅，结论一键交回去修改。侧边栏一眼看清每个 Agent 在做什么、哪些在等你。Agent 用你自己的账号在你的电脑上运行。
+Duolo 是一个并行运行编程 Agent 的桌面应用。每个任务有自己的 git 分支和 worktree，里面跑的就是原生的 Agent CLI（内置 16 种，包括 Claude Code、Codex、Gemini CLI、GitHub Copilot、OpenCode 和 Grok），可以用它自己的终端，也可以切到聊天视图。写完让另一个模型只读审阅，结论一键交回去修改。侧边栏一眼看清每个 Agent 在做什么、哪些在等你。Agent 用你自己的账号在你的电脑上运行。
 
 ## 为什么选 Duolo
 
@@ -85,12 +85,12 @@ irm https://duolo.io/install.ps1 | iex
 
 **即将支持：** winget、`.rpm` 安装包、ARM 版 Linux、apt 软件源，以及给没有桌面的服务器用的独立 `duolo` 命令。在那之前，没有桌面的服务器上请从源码构建命令行（见下），通过 SSH 用 `duolo tui`。
 
-还需要 git，以及至少一个 Agent CLI：[Claude Code](https://docs.claude.com/en/docs/claude-code)、[Codex](https://github.com/openai/codex)、[OpenCode](https://opencode.ai)、[pi](https://pi.dev)、[Grok](https://x.ai/cli) 或 [Antigravity](https://antigravity.google/docs/cli)。Duolo 可以替你一键安装 Claude Code 和 Codex，并用你已有的 Claude 或 ChatGPT 账号登录。
+还需要 git，以及至少一个 Agent CLI：[Claude Code](https://docs.claude.com/en/docs/claude-code)、[Codex](https://github.com/openai/codex)、[OpenCode](https://opencode.ai)、[pi](https://pi.dev)、[Grok](https://x.ai/cli)、[Antigravity](https://antigravity.google/docs/cli)、[Gemini CLI](https://github.com/google-gemini/gemini-cli)、[GitHub Copilot](https://github.com/github/copilot-cli)、[Qwen Code](https://github.com/QwenLM/qwen-code)、[DeepSeek Harness](https://deepseek-harness.github.io/deepseek-harness/)、[Hermes](https://hermes-agent.nousresearch.com/docs/)、[Kimi Code](https://www.kimi.com/code)、[Kilo Code](https://kilo.ai/docs/cli)、[goose](https://goose-docs.ai)、[CodeBuddy](https://www.codebuddy.ai/cli)、[Cline](https://docs.cline.bot/cline-cli/overview)。Duolo 可以替你一键安装 Claude Code 和 Codex，并用你已有的 Claude 或 ChatGPT 账号登录。
 
 <details>
 <summary><b>各 Agent 的安装命令，以及从源码构建</b></summary>
 
-各 Agent 的安装命令：Claude Code `curl -fsSL https://claude.ai/install.sh | bash`，Codex `curl -fsSL https://chatgpt.com/codex/install.sh | sh`，OpenCode `npm install -g opencode-ai`，pi `npm install -g @earendil-works/pi-coding-agent`，Grok `curl -fsSL https://x.ai/cli/install.sh | bash`，Antigravity `curl -fsSL https://antigravity.google/cli/install.sh | bash`。构建需要 Rust 1.89+、Node 20+ 和 pnpm。
+各 Agent 的安装命令：Claude Code `curl -fsSL https://claude.ai/install.sh | bash`，Codex `curl -fsSL https://chatgpt.com/codex/install.sh | sh`，OpenCode `npm install -g opencode-ai`，pi `npm install -g @earendil-works/pi-coding-agent`，Grok `curl -fsSL https://x.ai/cli/install.sh | bash`，Antigravity `curl -fsSL https://antigravity.google/cli/install.sh | bash`，Gemini CLI `npm install -g @google/gemini-cli`，GitHub Copilot `npm install -g @github/copilot`，Qwen Code `npm install -g @qwen-code/qwen-code`，DeepSeek Harness `npm install -g @deepseek-ai/dsh @deepseek-harness-tui/dsh-tui`（要 Node 24.9 以上）, Hermes `curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash`，Kimi Code `curl -fsSL https://code.kimi.com/kimi-code/install.sh | bash`，Kilo Code `npm install -g @kilocode/cli`，goose `curl -fsSL https://github.com/block/goose/releases/download/stable/download_cli.sh | bash`，CodeBuddy `npm install -g @tencent-ai/codebuddy-code`，Cline `npm install -g cline`（Mac 上暂时用 `npm install -g cline@3.0.75`：3.0.76 缺 Apple Silicon 的程序）。构建需要 Rust 1.89+、Node 20+ 和 pnpm。
 
 ```sh
 git clone https://github.com/OtterMind/duolo.git && cd duolo
@@ -138,8 +138,8 @@ duolo tui                      # 在终端里打开（适合 SSH 远程）
 
 - **多任务并行**：每个任务一个新分支和独立的工作目录（git worktree，放在 `~/.duolo/wt/`），互不干扰，也不碰你正在用的那份代码。
 - **新任务开箱就能跑**：被 git 忽略的文件（如 `.env`、`.env.local`）会从项目复制到新任务的文件夹：默认是各层的 `.env` 和 `.env.*`，仓库根目录有 `.worktreeinclude`（写法同 .gitignore，和 Claude Code 的约定一样）时按它来。`node_modules` 这类大目录不碰，除非你写进去。项目还可以设一条初始化命令（例如 `pnpm install`）：每个新任务里另开一个终端标签运行，看得到进度和报错，Agent 照常立即启动。在项目的右键（或 ⋯）菜单「新任务的准备…」里设置，或者用 `duolo setup "pnpm install"`（`--clear` 取消）。
-- **原生 CLI 嵌入**：右侧就是 Claude Code / Codex / OpenCode / pi / Grok / Antigravity 本身，Duolo 不改变它们的任何行为，每个任务都可以换。
-- **终端或聊天**：Claude Code、Codex 和支持 ACP 协议的 Agent（目前是 OpenCode、Grok 和 Antigravity）也可以在聊天模式下运行：对话、工具调用和确认按钮由 Duolo 自己画，回复边写边显示。在任务顶栏的图标上切换，接着同一个会话；新任务沿用上次的选择。
+- **原生 CLI 嵌入**：右侧就是 Agent 本身（Claude Code、Codex、Gemini CLI、GitHub Copilot、OpenCode、Grok 等十多种），Duolo 不改变它们的任何行为，每个任务都可以换。
+- **终端或聊天**：Claude Code、Codex 和支持 ACP 协议的 Agent（OpenCode、Grok、Antigravity、Gemini CLI、GitHub Copilot、Qwen Code、DeepSeek Harness、Hermes、Kimi Code、Kilo Code、goose、CodeBuddy 和 Cline）也可以在聊天模式下运行：对话、工具调用和确认按钮由 Duolo 自己画，回复边写边显示。在任务顶栏的图标上切换，接着同一个会话；新任务沿用上次的选择。
 - **侧边栏看状态**：一个任务一行，左边是模型图标，右边一个状态小图标（运行中 / 等你确认 / 做完了 / 出错），审阅结果也是一个小标记；有任务等你时顶部出现提醒。搜索、折叠项目、双击改名、右键菜单。
 - **系统通知**：任务停下来等你确认或回答、做完了、出错了，或者审阅做完了，发一条系统通知（macOS 是通知中心，Windows、Linux 用系统自己的通知）；点一下打开那个任务（macOS、Linux）。正在看的任务不发，状态一闪而过的不发，同一个任务一分钟内不重复发。Dock 图标上显示等你处理的任务数（Windows 任务栏图标上是个小红点）。"等你处理"和"做完了"可以在设置 → 通用里分别关掉。
 - **一写一审**：在"交给…"里选审阅，Codex 在后台只读审阅这个任务从基准分支分出来之后的全部改动（包括还没提交的和新文件）。审阅在一份临时副本里进行，只给只读的工具：Claude 只能读文件，Codex 在它的只读沙箱里运行，连接的云端应用和插件都关掉。它做什么都碰不到你的代码。结论一键交给 Claude 修改。

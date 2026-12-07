@@ -157,10 +157,14 @@ impl Engine {
     }
 
     /// 这个 Agent 的数据目录（读会话记录、写信任），跟着它用的账号。
+    /// Where the agent keeps its data, with the environment it is started with: its declared variables, those
+    /// the user set for this kind of agent in the settings (e.g. Qwen Code's QWEN_RUNTIME_DIR), then its account.
     pub(crate) fn home_of(&self, key: AgentKey) -> Home {
-        match (self.accounts.used.get(&key), self.plugin_of(key)) {
-            (Some(account), Ok(plugin)) => plugin.home_for(&self.live.home, account),
-            _ => self.live.home.clone(),
+        let Ok(plugin) = self.plugin_of(key) else { return self.live.home.clone() };
+        let home = self.live.home.with_vars(plugin.start_env().into_iter().chain(self.launch_prefs(key).env));
+        match self.accounts.used.get(&key) {
+            Some(account) => plugin.home_for(&home, account),
+            None => home,
         }
     }
 
@@ -270,6 +274,23 @@ pub fn account_status(agents: &Registry, kind: &AgentKind, account: &Account) ->
 mod tests {
     use super::*;
     use duolo_agent::AccountSource;
+
+    /// A variable the user set for this kind of agent in the settings (Qwen Code's QWEN_RUNTIME_DIR) is part of
+    /// where its sessions are looked for, as it is of the environment it starts with.
+    #[test]
+    fn the_agents_own_variables_move_its_data() {
+        let (dir, mut engine, project) = crate::engine::tests::engine_with_repo();
+        let settings = r#"{"permission": "own", "agent_env": {"qwen": {"QWEN_RUNTIME_DIR": "/runtime/qwen"}}}"#;
+        std::fs::write(dir.path().join("home/settings.json"), settings).unwrap();
+        let opts = crate::TaskOptions { writer: Some(AgentKind("qwen".into())), ..Default::default() };
+        let task = engine.create_task_with(&project, "x", &opts).unwrap();
+        let key = engine.writer_key(task).unwrap();
+        // The user's own home, as outside tests (tests use a folder of their own, which no variable moves).
+        engine.live.home = Home::User;
+        let Home::With(vars) = engine.home_of(key) else { panic!("{:?}", engine.home_of(key)) };
+        let runtime = vars.iter().rev().find(|(k, _)| k == "QWEN_RUNTIME_DIR").map(|(_, v)| v.clone());
+        assert_eq!(runtime.as_deref(), Some(std::ffi::OsStr::new("/runtime/qwen")));
+    }
 
     #[test]
     fn fresh_session_from_15_percent_of_the_window() {

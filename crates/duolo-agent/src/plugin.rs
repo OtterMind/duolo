@@ -274,7 +274,8 @@ impl Plugin {
     /// 用某个账号时的数据目录（读会话记录、写信任）。
     pub fn home_for(&self, home: &Home, account: &Account) -> Home {
         match (home, self.account_env(), &account.dir) {
-            (Home::User, Some(var), Some(dir)) => Home::With { var: var.to_string(), dir: dir.clone() },
+            (Home::At(_), _, _) => home.clone(),
+            (_, Some(var), Some(dir)) => home.with_vars([(var.to_string(), dir.display().to_string())]),
             _ => home.clone(),
         }
     }

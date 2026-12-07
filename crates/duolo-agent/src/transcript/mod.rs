@@ -87,14 +87,15 @@ pub(crate) fn format(name: &str) -> Option<&'static dyn Format> {
 }
 
 /// 去哪里找 Agent 的数据目录。
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Home {
     /// 用户的家目录，Agent 自己的环境变量优先。
     User,
     /// 指定的目录（测试用），不看环境变量。
     At(PathBuf),
-    /// 和 `User` 一样，只是 Agent 的环境变量 `var` 设成了 `dir`（用某个账号时，见 `Plugin::home_for`）。
-    With { var: String, dir: PathBuf },
+    /// 和 `User` 一样，只是 Agent 启动时还设了这些环境变量（后面的优先）：用某个账号时的（见
+    /// `Plugin::home_for`），设置里给这种 Agent 加的（见 [`Home::with_vars`]）。
+    With(Vec<(String, std::ffi::OsString)>),
 }
 
 impl Home {
@@ -136,9 +137,25 @@ impl Home {
     }
 
     /// Agent 看到的环境变量。
+    /// The agent also starts with `vars` (after the ones it has, so they win), e.g. those the user set for this
+    /// kind of agent in Duolo's settings: where it keeps its data follows them. A test folder (`At`) stays.
+    pub fn with_vars(&self, vars: impl IntoIterator<Item = (String, String)>) -> Home {
+        let added = vars.into_iter().map(|(k, v)| (k, std::ffi::OsString::from(v)));
+        match self {
+            Self::At(_) => self.clone(),
+            Self::User => Self::With(added.collect()),
+            Self::With(had) => Self::With(had.iter().cloned().chain(added).collect()),
+        }
+    }
+
     fn var(&self, name: &str) -> Option<std::ffi::OsString> {
         match self {
-            Self::With { var, dir } if var == name => Some(dir.clone().into_os_string()),
+            Self::With(vars) => vars
+                .iter()
+                .rev()
+                .find(|(var, _)| var == name)
+                .map(|(_, value)| value.clone())
+                .or_else(|| std::env::var_os(name)),
             _ => std::env::var_os(name),
         }
     }
@@ -538,6 +555,12 @@ mod tests {
         assert_eq!(Home::User.data_dir(".x", &["DUOLO_NO_SUCH_VAR", "PATH"]), path, "the first one set");
         assert!(Home::User.data_dir(".x", &["DUOLO_NO_SUCH_VAR"]).ends_with(".x"));
         assert_eq!(Home::At("/h".into()).data_dir(".x", &["PATH"]), Path::new("/h/.x"));
+        // Set for the agent (in Duolo's settings): wins over Duolo's own environment, the later one first.
+        let set = Home::User.with_vars([("PATH".to_string(), "/runtime".to_string())]);
+        assert_eq!(set.data_dir(".x", &["PATH"]), Path::new("/runtime"));
+        let account = set.with_vars([("PATH".to_string(), "/account".to_string())]);
+        assert_eq!(account.data_dir(".x", &["PATH"]), Path::new("/account"));
+        assert_eq!(Home::At("/h".into()).with_vars([("PATH".into(), "/r".into())]), Home::At("/h".into()));
     }
 
     /// DeepSeek Harness's compressed log: the session id is published, the file itself is never read.

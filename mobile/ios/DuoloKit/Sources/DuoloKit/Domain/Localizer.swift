@@ -69,6 +69,7 @@ public struct Localizer: Sendable {
 
     /// 错误码对应的说明。Only the code reaches the phone, so a text that would name a plugin uses its unnamed version.
     public func error(_ code: String) -> String {
+        if ["hostNotConnected", "hostDisconnected", "hostNotResponding"].contains(code) { return self("error.\(code)", ["host": "WSL"]) }
         let key = "error.\(Self.unnamed[code] ?? code)"
         return has(key) ? self(key) : self("error.internal", ["message": code])
     }

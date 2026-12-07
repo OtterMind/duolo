@@ -312,9 +312,7 @@ func events(_ range: ClosedRange<Int>, latest: Int, task: Int = 3) -> String {
         try await until("marked") { try rig.store.outbox("mac")[0].state == .sent }
         // The server took it but no result came: the computer may have quit after taking it from its mailbox. Sent
         // again with the same id on the next connection (it runs each id once), until the result comes.
-        rig.relay.drop(1006)
-        try await until("reconnect again") { rig.relay.openCount == 3 }
-        try await rig.hello(online: true)
+        rig.relay.push(.object(["type": .string("presence"), "device": .string("mac"), "online": .bool(true)]))
         try await until("resent once more") { rig.relay.sent.filter { $0["id"].string == id }.count == 3 }
         rig.desktop(#"{"v":1,"type":"result","id":"\#(id)","result":{"ok":true}}"#)
         try await until("done") { try rig.store.outbox("mac").isEmpty }
@@ -383,6 +381,7 @@ func events(_ range: ClosedRange<Int>, latest: Int, task: Int = 3) -> String {
         async let answer: Void = rig.engine.submit(.answer(task: 3, option: 0, prompt: 7))
         try await until("answer sent") { rig.received.contains { $0["command"]["prompt"].int == 7 } }
         let id = rig.received.first { $0["type"].string == "command" }!["id"].string
+        #expect(rig.relay.sent.contains { $0["id"].string == id && $0["transient"].bool })
         rig.desktop(#"{"v":1,"type":"result","id":"\#(id)","result":{"ok":false,"error":"promptChanged"}}"#)
         do {
             try await answer
@@ -391,6 +390,20 @@ func events(_ range: ClosedRange<Int>, latest: Int, task: Int = 3) -> String {
             #expect(error as? AppError == AppError("promptChanged"))
         }
         #expect(try rig.store.outbox("mac").isEmpty)
+    }
+
+    @Test func aTimedOutForkIsQueriedWithItsOriginalId() async throws {
+        let rig = try Rig { $0.reply = .milliseconds(80) }
+        try await rig.online()
+        let fork = Command.handoff(task: 3, to: "test", mode: .fork, request: "", seen: nil)
+        await #expect(throws: AppError.noReply) { try await rig.engine.submit(fork) }
+        let id = try #require(try rig.store.outbox("mac").first?.id)
+        rig.relay.push(.object(["type": .string("presence"), "device": .string("mac"), "online": .bool(true)]))
+        try await until("queried") { rig.received.contains { $0["type"].string == "fork_status" && $0["id"].string == id } }
+        await #expect(throws: AppError.noReply) { try await rig.engine.submit(fork) }
+        #expect(rig.received.filter { $0["type"].string == "command" }.count == 1)
+        rig.desktop(#"{"v":1,"type":"result","id":"\#(id)","result":{"ok":true,"task":9}}"#)
+        try await until("completed") { try rig.store.outbox("mac").isEmpty }
     }
 
     @Test func answersFailWhenTheConnectionDropsOrNobodyReplies() async throws {

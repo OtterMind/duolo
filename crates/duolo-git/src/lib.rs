@@ -86,6 +86,38 @@ pub fn branch_exists(root: &Path, name: &str) -> bool {
     git(root, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{name}")]).is_ok()
 }
 
+/// Pins the checkout input so garbage collection and parent edits cannot change a retry.
+pub fn pin_checkout(repo: &Path, reference: &str, source: &str, from: &Path) -> Result<()> {
+    let commit = git(repo, &["rev-parse", "--verify", "--end-of-options", &format!("{source}^{{commit}}")])?;
+    let files = checkout_files(repo, reference)?;
+    std::fs::create_dir_all(files.parent().context("missing checkout directory")?)?;
+    std::fs::create_dir(&files)?;
+    if let Err(err) = copy_ignored(from, &files).and_then(|_| git(repo, &["update-ref", reference, &commit, ""])) {
+        let _ = std::fs::remove_dir_all(files);
+        return Err(err);
+    }
+    Ok(())
+}
+
+fn checkout_files(repo: &Path, reference: &str) -> Result<PathBuf> {
+    let name = reference
+        .strip_prefix("refs/duolo/creations/")
+        .filter(|name| name.len() == 36 && name.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'))
+        .context("invalid checkout reference")?;
+    let git_dir = git(repo, &["rev-parse", "--path-format=absolute", "--git-common-dir"])?;
+    Ok(duolo_core::paths::native(PathBuf::from(git_dir)).join("duolo-creation-inputs").join(name))
+}
+
+pub fn restore_checkout_files(repo: &Path, reference: &str, to: &Path) -> Result<()> {
+    include::restore_directory(&checkout_files(repo, reference)?, to)
+}
+
+pub fn release_checkout(repo: &Path, reference: &str) -> Result<()> {
+    std::fs::remove_dir_all(checkout_files(repo, reference)?)?;
+    git(repo, &["update-ref", "-d", reference])?;
+    Ok(())
+}
+
 /// Deletes the local branch `name`, merged or not.
 pub fn delete_branch(root: &Path, name: &str) -> Result<()> {
     git(root, &["branch", "-D", name])?;

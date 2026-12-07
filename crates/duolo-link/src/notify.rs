@@ -79,7 +79,7 @@ pub fn for_phone(burst: &mut Burst, now: u64, notices: &[Notice], summary: bool)
         Vec::new()
     } else {
         let rest = due.split_off(room - 1);
-        due.push(sum_up(&rest, now));
+        due.push(sum_up(&rest));
         due
     };
     burst.recent.extend(std::iter::repeat_n(now, out.len()));
@@ -87,7 +87,7 @@ pub fn for_phone(burst: &mut Burst, now: u64, notices: &[Notice], summary: bool)
 }
 
 /// One push for several reminders: how many are done and how many wait for the user, by why each was sent.
-fn sum_up(notices: &[Notice], now: u64) -> Notice {
+fn sum_up(notices: &[Notice]) -> Notice {
     let waits = |n: &&Notice| {
         let reason = if n.reason.is_empty() { NoticeReason::of_state(n.state).code() } else { n.reason.as_str() };
         !matches!(reason, "written" | "reviewed")
@@ -100,7 +100,7 @@ fn sum_up(notices: &[Notice], now: u64) -> Notice {
         waiting,
         // The latest count: the held ones' may be older.
         badge: notices.iter().max_by_key(|n| n.at).and_then(|n| n.badge),
-        at: now,
+        at: notices.iter().map(|n| n.at).max().unwrap_or(0),
         ..Notice::default()
     }
 }
@@ -224,7 +224,7 @@ mod tests {
     fn a_summary_counts_by_reason() {
         let decide = Notice { task: T, state: TaskState::Written, reason: "decide".into(), ..Notice::default() };
         let done = Notice { task: T, state: TaskState::Written, reason: "written".into(), ..Notice::default() };
-        let summary = sum_up(&[decide, done], 1);
+        let summary = sum_up(&[decide, done]);
         assert_eq!((summary.done, summary.waiting), (1, 1));
     }
 

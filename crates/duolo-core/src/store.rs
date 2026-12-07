@@ -273,6 +273,7 @@ mod tests {
         let store = Store::new(dir.path().join("state.json"));
         let mut state = State::default();
         state.projects.push(Project {
+            instance: String::new(),
             id: ProjectId("shop".into()),
             name: "shop".into(),
             root: "/r".into(),

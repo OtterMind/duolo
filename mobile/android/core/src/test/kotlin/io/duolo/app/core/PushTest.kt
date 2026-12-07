@@ -113,7 +113,7 @@ class FeatureTest {
         for (c in contract.at("cases").jsonArray) {
             val project = c.at("task").at("project").jsonPrimitive.content
             val host = c.at("task").jsonObject["host"]?.jsonPrimitive?.content
-            val own = c.jsonObject["projectAgents"]?.let { WireJson.decodeFromJsonElement<List<AgentOption>>(it) }.orEmpty()
+            val own = c.jsonObject["projectAgents"]?.let { WireJson.decodeFromJsonElement<List<AgentOption>>(it) }
             val overview = Overview(rev = 1, agents = all, projects = listOf(ProjectOverview(id = project, name = "shop", host = host, agents = own)))
             val task = TaskOverview(id = 3, project = project, host = host, title = "t", status = "idle", writer = AgentOption("claude", "Claude"), reviewer = AgentOption("codex", "Codex"), updatedAt = 1)
             val out = c.at("out").jsonArray.map { it.jsonPrimitive.content }

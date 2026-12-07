@@ -175,6 +175,7 @@ private fun RoundContent(task: TaskOverview, round: Int) {
         return
     }
     val review = stored.review
+    if (review?.truncated == true) Label(model.t("mobile.review.shortened"), size = 14.sp, color = palette.muted)
     when {
         review == null -> Label(model.t("mobile.review.roundGone"), size = 14.sp, color = palette.muted)
         review.findings.isEmpty() -> Markdown(reviewBody(stored.output))

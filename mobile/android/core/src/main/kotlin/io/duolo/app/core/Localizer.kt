@@ -30,6 +30,7 @@ class Localizer(val code: String, open: (String) -> InputStream) {
 
     /** 错误码对应的说明。Only the code reaches the phone, so a text that would name a plugin uses its unnamed version. */
     fun error(code: String): String {
+        if (code in setOf("hostNotConnected", "hostDisconnected", "hostNotResponding")) return this("error.$code", "host" to "WSL")
         val key = "error.${UNNAMED[code] ?: code}"
         return if (key in base) this(key) else this("error.internal", "message" to code)
     }

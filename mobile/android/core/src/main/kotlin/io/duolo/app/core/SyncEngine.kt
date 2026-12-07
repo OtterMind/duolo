@@ -29,6 +29,8 @@ import java.util.Base64
 import java.util.UUID
 import kotlin.coroutines.coroutineContext
 
+private val uncertainCreationErrors = setOf("commandUnconfirmed", "hostNotConnected", "hostDisconnected", "hostNotResponding", "noReply")
+
 /** 预先取对话的任务数（见 [SyncEngine] 的 warmUp）。和 iOS 一样。 */
 const val WARM_TASKS = 6
 
@@ -236,7 +238,10 @@ class SyncEngine(
                 if (field("device") != computer.id) return
                 val online = m["online"]?.jsonPrimitive?.boolean ?: return
                 linkState.value = Link.Connected(online)
-                if (online) catchUp()
+                if (online) {
+                    flushOutbox()
+                    catchUp()
+                }
             }
             "message" -> onMessage(field("id") ?: return, field("from"), field("body").orEmpty())
             "sent" -> {
@@ -249,7 +254,11 @@ class SyncEngine(
             "error" -> {
                 val id = field("id") ?: return
                 if (localhost.fail(id, if (field("code") == "offline") AppError.computerOffline else AppError.network)) return
-                val error = if (field("code") == "unknownDevice") AppError.unauthorized else AppError.server
+                val error = when (field("code")) {
+                    "offline" -> AppError.computerOffline
+                    "unknownDevice" -> AppError.unauthorized
+                    else -> AppError.server
+                }
                 live.remove(id)?.completeExceptionally(error)
                 store.mark(id, OutboxItem.State.failed, error.code)
                 emit(Change.Outbox)
@@ -418,6 +427,18 @@ class SyncEngine(
         val item = OutboxItem(UUID.randomUUID().toString(), command, now(), OutboxItem.State.queued)
         if (command.isLive) {
             if (linkState.value != Link.Connected(true)) throw AppError.computerOffline
+            if (command is Command.Handoff && command.mode == HandoffMode.FORK) {
+                val prior = store.outbox(computer.id).firstOrNull {
+                    val fork = it.command as? Command.Handoff
+                    fork?.mode == HandoffMode.FORK && fork.task == command.task && (it.state != OutboxItem.State.failed || it.error in uncertainCreationErrors)
+                }
+                if (prior != null) {
+                    request(PhoneMessage.ForkStatus(prior.id, command.task))
+                    throw AppError.noReply
+                }
+                store.enqueue(item, computer.id)
+                emit(Change.Outbox)
+            }
             val reply = CompletableDeferred<Unit>()
             live[item.id] = reply
             liveSent[item.id] = command
@@ -444,9 +465,21 @@ class SyncEngine(
         Unit
     }
 
-    /** 没送到的再发一次（用新编号：旧编号电脑可能已经处理过并拒绝了）。 */
+    /** Uncertain creations keep their original id when the owner can be reached again. */
     suspend fun retry(id: String) = withContext(confined) {
         val item = store.outbox(computer.id).firstOrNull { it.id == id && it.state == OutboxItem.State.failed } ?: return@withContext
+        val fork = item.command as? Command.Handoff
+        if (fork?.mode == HandoffMode.FORK && item.error in uncertainCreationErrors) {
+            if (linkState.value != Link.Connected(true)) throw AppError.computerOffline
+            request(PhoneMessage.ForkStatus(id, fork.task))
+            return@withContext
+        }
+        if (item.command is Command.CreateTask && item.error in uncertainCreationErrors) {
+            store.mark(id, OutboxItem.State.sent)
+            emit(Change.Outbox)
+            if (linkState.value is Link.Connected) transmit(item)
+            return@withContext
+        }
         store.dequeue(id)
         submit(item.command)
     }
@@ -459,10 +492,18 @@ class SyncEngine(
     /** Every intent without a result goes again with its own id (rule 2), not only those the server hadn't taken: the
      *  computer may have taken one from its mailbox and quit before answering. It runs each id once. */
     private fun flushOutbox() {
-        store.outbox(computer.id).filter { it.state != OutboxItem.State.failed }.forEach(::transmit)
+        for (item in store.outbox(computer.id).filter { it.state != OutboxItem.State.failed }) {
+            val fork = item.command as? Command.Handoff
+            if (fork?.mode == HandoffMode.FORK) {
+                if (linkState.value == Link.Connected(true)) request(PhoneMessage.ForkStatus(item.id, fork.task))
+            } else if (item.command.isLive) {
+                store.mark(item.id, OutboxItem.State.failed, "commandUnconfirmed")
+                emit(Change.Outbox)
+            } else transmit(item)
+        }
     }
 
-    private fun transmit(item: OutboxItem): Boolean = send(PhoneMessage.Run(item.id, item.at, item.command), item.id)
+    private fun transmit(item: OutboxItem): Boolean = sendPlain(PhoneMessage.Run(item.id, item.at, item.command).toJson(), item.id, item.command.isLive)
 
     private fun request(message: PhoneMessage) {
         send(message, UUID.randomUUID().toString())

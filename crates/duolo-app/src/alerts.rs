@@ -108,12 +108,16 @@ impl Alerts {
             let Some(task) = tasks(snapshot).find(|t| t.id == notice.task) else {
                 // A remote host's task (a WSL distro's).
                 if let Some((_, t)) = remote_task(remote, notice.task) {
-                    let title = if t.untitled { duolo_core::t("task.untitled") } else { t.title.clone() };
-                    let body = if notice.keys.is_empty() || t.text.is_empty() {
-                        body_text(notice.state, &t.writer, &t.reviewer, t.issues)
-                    } else {
-                        t.text.clone()
-                    };
+                    let worded = duolo_host::reminders::remote_notice(remote, notice);
+                    let title = worded
+                        .as_ref()
+                        .filter(|w| !w.untitled)
+                        .map(|w| w.title.clone())
+                        .unwrap_or_else(|| duolo_core::t("task.untitled"));
+                    let body = worded
+                        .filter(|w| !w.keys.is_empty())
+                        .map(|w| w.text)
+                        .unwrap_or_else(|| body_text(notice.state, &t.writer, &t.reviewer, t.issues));
                     crate::platform::notify(&app_id, notice.task, &title, &body);
                 }
                 continue;

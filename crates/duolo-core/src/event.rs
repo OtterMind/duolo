@@ -220,6 +220,13 @@ pub enum Command {
         automation: u64,
     },
     /// 对审阅里写代码的 Agent 不改的那条：`accepted` 同意不改，`must_fix` 还是要改（交回给它）。
+    DecideFindingSeen {
+        task: TaskId,
+        item: u32,
+        decision: String,
+        round: u32,
+        revision: u64,
+    },
     DecideFinding {
         task: TaskId,
         item: u32,
@@ -264,6 +271,14 @@ pub enum Command {
         seen: Option<HandoffSeen>,
     },
     /// Agents of kind `agent` started from now on use this account (`AccountOverview::id`, not its folder).
+    ChangeAccount {
+        agent: String,
+        account: String,
+        previous: String,
+        version: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected: Option<String>,
+    },
     ChooseAccount {
         agent: String,
         account: String,

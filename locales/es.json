@@ -1868,6 +1868,7 @@
   "mobile.review.stopTitle": "¿Detener la revisión?",
   "mobile.review.stopBody": "{agent} lleva {time} revisando. Lo que haya encontrado hasta ahora no se guardará.",
   "mobile.review.roundGone": "Tu ordenador ya no guarda esta ronda.",
+  "mobile.review.shortened": "Esta vista muestra una revisión abreviada.",
   "mobile.review.roundUnavailable": "Ahora no se pudo obtener esta ronda del lugar donde se ejecuta la tarea.",
   "mobile.handoff.stopTitle": "¿Detener a {agent} ahora?",
   "mobile.accounts.inUse": "{n} en uso",

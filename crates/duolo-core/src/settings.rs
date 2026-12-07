@@ -31,6 +31,8 @@ pub struct Settings {
     pub surface: Option<crate::Surface>,
     /// 每种 Agent（插件 id）用哪个账号：账号文件夹的路径，没有记录时用默认账号（不设插件的 `[account].home_env`）。
     pub accounts: BTreeMap<String, String>,
+    #[serde(default)]
+    pub account_version: String,
     /// 一个账号的额度用完时自动换下一个账号接着做；没有设置过时开着。
     pub auto_switch_account: Option<bool>,
     /// 自动换账号时，上下文太大就开新会话接着做，不接回原来的会话；没有设置过时开着。
@@ -193,6 +195,7 @@ impl Default for Settings {
             voice_words: Vec::new(),
             reviewer: None,
             surface: None,
+            account_version: String::new(),
             accounts: Default::default(),
             auto_switch_account: None,
             fresh_session_on_switch: None,

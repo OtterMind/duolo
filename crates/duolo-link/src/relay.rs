@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context, Result};
 use duolo_core::wire::{DesktopMessage, PhoneMessage};
-use duolo_core::CommandResult;
+use duolo_core::{Command, HandoffMode};
 use serde::Deserialize;
 use tungstenite::client::IntoClientRequest;
 use tungstenite::protocol::frame::coding::CloseCode;
@@ -233,6 +233,7 @@ fn handle(link: &Link, device: &str, frame: Frame, socket: &mut Socket) -> Resul
                 }
             }
             let phones: Vec<String> = shared.saved.phones.iter().map(|p| p.id.clone()).collect();
+            shared.pushed.retain(|id, _| phones.contains(id));
             shared.channels.retain(|id, _| phones.contains(id));
             shared.online = peers.iter().filter(|p| p.online).map(|p| p.id.clone()).collect();
             drop(shared);
@@ -252,7 +253,7 @@ fn handle(link: &Link, device: &str, frame: Frame, socket: &mut Socket) -> Resul
             // 解不开的（不认识的设备、坏了的消息）也确认掉，不然服务器一直补发。
             if let Some(plaintext) = link.open_from(&from, &id, &body) {
                 if let Some(message) = desk::decode(&plaintext) {
-                    on_phone_message(link, &from, message);
+                    on_phone_message(link, &from, message)?;
                 } else if let Some(request) = crate::localhost::decode(&plaintext) {
                     crate::localhost::serve(link, &from, request);
                 } else if let Some(id) = desk::unreadable_command(&plaintext) {
@@ -271,8 +272,43 @@ fn handle(link: &Link, device: &str, frame: Frame, socket: &mut Socket) -> Resul
     Ok(())
 }
 
-fn on_phone_message(link: &Link, phone: &str, message: PhoneMessage) {
+fn on_phone_message(link: &Link, phone: &str, message: PhoneMessage) -> Result<()> {
     match message {
+        PhoneMessage::ForkStatus { id, task } => {
+            let mut shared = link.shared();
+            if let Some(result) = shared.saved.result_of(&id).cloned() {
+                drop(shared);
+                link.send_to(phone, DesktopMessage::Result { id, result });
+            } else if !shared.busy.contains(&id) {
+                if let Some(entry) =
+                    shared.saved.running.iter().find(|entry| entry.id == id && entry.fork == Some(task))
+                {
+                    let at = entry.sent;
+                    shared.busy.insert(id.clone());
+                    drop(shared);
+                    let (link, phone) = (link.clone(), phone.to_owned());
+                    thread::spawn(move || {
+                        let fork = Command::Handoff {
+                            task,
+                            to: String::new(),
+                            mode: HandoffMode::Fork,
+                            request: String::new(),
+                            seen: None,
+                        };
+                        let result = link
+                            .inner
+                            .host
+                            .created_by(&id, &fork)
+                            .unwrap_or_else(|| desk::refused("commandUnconfirmed"));
+                        finish_attempt(&link, &id, at, &result, true);
+                        link.send_to(&phone, DesktopMessage::Result { id, result });
+                    });
+                } else {
+                    drop(shared);
+                    link.send_to(phone, DesktopMessage::Result { id, result: desk::refused("commandUnconfirmed") });
+                }
+            }
+        }
         PhoneMessage::Sync { rev, features } => {
             link.set_phone_features(phone, features);
             // 以为它不在线（漏了"上线"通知）时没在推送，存着的总览可能是旧的：现算一份。
@@ -312,6 +348,7 @@ fn on_phone_message(link: &Link, phone: &str, message: PhoneMessage) {
                 link.send_to(phone, DesktopMessage::Result { id, result });
             }
             // 正在执行：执行完会回结果。
+            Verdict::StorageFailure => anyhow::bail!("cannot journal incoming command"),
             Verdict::Busy => {}
             verdict @ (Verdict::Run | Verdict::Recover) => {
                 // 命令可能要几秒（建任务、启动 Agent），不挡住收发。
@@ -319,22 +356,42 @@ fn on_phone_message(link: &Link, phone: &str, message: PhoneMessage) {
                 let phone = phone.to_string();
                 let host = Arc::clone(&link.inner.host);
                 thread::spawn(move || {
+                    let creates = matches!(
+                        command,
+                        Command::CreateTask { .. } | Command::Handoff { mode: HandoffMode::Fork, .. }
+                    );
                     let found = match verdict {
-                        Verdict::Recover => host.created_by(&id),
+                        Verdict::Recover => host.created_by(&id, &command),
                         _ => None,
                     };
                     let result = match found {
-                        Some(task) => CommandResult { ok: true, task: Some(task), error: None },
+                        Some(result) => result,
                         None if command.is_expired(at, now_ms()) => {
                             desk::refused(duolo_core::UserError::CommandExpired.code())
                         }
                         None => host.execute(&id, command),
                     };
-                    link.finish(&id, at, &result);
+                    finish_attempt(&link, &id, at, &result, creates);
                     link.send_to(&phone, DesktopMessage::Result { id, result });
                 });
             }
         },
+    }
+    Ok(())
+}
+
+fn finish_attempt(link: &Link, id: &str, at: u64, result: &duolo_core::CommandResult, creates: bool) {
+    if creates
+        && result.task.is_none()
+        && matches!(
+            result.error.as_deref(),
+            Some("hostNotConnected" | "hostDisconnected" | "hostNotResponding" | "commandUnconfirmed")
+        )
+    {
+        // The owning host may still have executed the command. Keep its journal entry for a later lookup.
+        link.shared().busy.remove(id);
+    } else {
+        link.finish(id, at, result);
     }
 }
 

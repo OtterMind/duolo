@@ -223,7 +223,7 @@ public actor SyncEngine {
         case .presence(let device, let online):
             guard device == computer.id else { return }
             set(.connected(computerOnline: online))
-            if online { await catchUp() }
+            if online { await flushOutbox(); await catchUp() }
         case .message(let id, let from, let body):
             // 同一账号的其他设备发来的不归这里管，但要确认掉，不然会一直补发。
             guard from == computer.id, let plaintext = try? channel.open(body, id: id, from: from, to: computer.deviceId) else {
@@ -248,7 +248,7 @@ public actor SyncEngine {
         case .error(let code, let id):
             guard let id else { return }
             if await localhost.fail(id, code == "offline" ? .computerOffline : .network) { return }
-            let error = AppError(code == "unknownDevice" ? "unauthorized" : "server")
+            let error = code == "offline" ? AppError.computerOffline : AppError(code == "unknownDevice" ? "unauthorized" : "server")
             finishLive(id, .failure(error))
             try? store.mark(id, .failed, error: error.code)
             emit(.outbox)
@@ -400,6 +400,17 @@ public actor SyncEngine {
         let item = OutboxItem(id: UUID().uuidString.lowercased(), command: command, at: now(), state: .queued)
         if command.isLive {
             guard link == .connected(computerOnline: true) else { throw AppError.computerOffline }
+            if case .handoff(let from, _, .fork, _, _) = command {
+                if let prior = try store.outbox(computer.id).first(where: { item in
+                    guard case .handoff(let source, _, .fork, _, _) = item.command else { return false }
+                    return source == from && (item.state != .failed || Self.uncertainCreationErrors.contains(item.error ?? ""))
+                }) {
+                    await request(.forkStatus(id: prior.id, task: from))
+                    throw AppError.noReply
+                }
+                try store.enqueue(item, for: computer.id)
+                emit(.outbox)
+            }
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
                 live[item.id] = continuation
                 liveSent[item.id] = command
@@ -421,9 +432,22 @@ public actor SyncEngine {
         if case .connected = link { await transmit(item) }
     }
 
-    /// 没送到的再发一次（用新编号：旧编号电脑可能已经处理过并拒绝了）。
+    private static let uncertainCreationErrors = ["commandUnconfirmed", "hostNotConnected", "hostDisconnected", "hostNotResponding", "noReply"]
+
+    /// Uncertain creations must keep their original id when the owner can be reached again.
     public func retry(_ id: String) async throws {
         guard let item = try store.outbox(computer.id).first(where: { $0.id == id && $0.state == .failed }) else { return }
+        if case .handoff(let task, _, .fork, _, _) = item.command, Self.uncertainCreationErrors.contains(item.error ?? "") {
+            guard link == .connected(computerOnline: true) else { throw AppError.computerOffline }
+            await request(.forkStatus(id: id, task: task))
+            return
+        }
+        if case .createTask = item.command, Self.uncertainCreationErrors.contains(item.error ?? "") {
+            try store.mark(id, .sent)
+            emit(.outbox)
+            if case .connected = link { await transmit(item) }
+            return
+        }
         try store.dequeue(id)
         try await submit(item.command)
     }
@@ -437,13 +461,20 @@ public actor SyncEngine {
     /// the computer may have taken one from its mailbox and quit before answering. It runs each id once.
     private func flushOutbox() async {
         for item in (try? store.outbox(computer.id)) ?? [] where item.state != .failed {
-            await transmit(item)
+            if case .handoff(let task, _, .fork, _, _) = item.command {
+                if link == .connected(computerOnline: true) { await request(.forkStatus(id: item.id, task: task)) }
+            } else if item.command.isLive {
+                try? store.mark(item.id, .failed, error: "commandUnconfirmed")
+                emit(.outbox)
+            } else {
+                await transmit(item)
+            }
         }
     }
 
     @discardableResult
     private func transmit(_ item: OutboxItem) async -> Bool {
-        await send(.command(id: item.id, at: item.at, command: item.command), id: item.id)
+        await send(.command(id: item.id, at: item.at, command: item.command), id: item.id, transient: item.command.isLive)
     }
 
     private func request(_ message: PhoneMessage) async {
@@ -451,11 +482,11 @@ public actor SyncEngine {
     }
 
     @discardableResult
-    private func send(_ message: PhoneMessage, id: String) async -> Bool {
+    private func send(_ message: PhoneMessage, id: String, transient: Bool = false) async -> Bool {
         guard let plaintext = try? JSONEncoder().encode(message),
             let body = try? channel.seal(plaintext, id: id, from: computer.deviceId, to: computer.id)
         else { return false }
-        return await transmit(.send(to: computer.id, id: id, body: body))
+        return await transmit(.send(to: computer.id, id: id, body: body, transient: transient))
     }
 
     /// 不进离线信箱的消息（打开电脑本机网页的请求）。

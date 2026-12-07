@@ -1868,6 +1868,7 @@
   "mobile.review.stopTitle": "Stop the review?",
   "mobile.review.stopBody": "{agent} has been reviewing for {time}. What it found so far won't be kept.",
   "mobile.review.roundGone": "Your computer no longer keeps this round.",
+  "mobile.review.shortened": "This view shows a shortened review.",
   "mobile.review.roundUnavailable": "Couldn't get this round from where the task runs right now.",
   "mobile.handoff.stopTitle": "Stop {agent} now?",
   "mobile.accounts.inUse": "{n} running",

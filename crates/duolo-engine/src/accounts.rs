@@ -29,6 +29,8 @@ pub(crate) struct Accounts {
     fresh_session: bool,
     /// 每个正在运行的 Agent 用的是哪个账号（启动时定下）。
     used: HashMap<AgentKey, Account>,
+    /// One restart may use a fallback while the persisted global choice stays in effect.
+    restart_account: Option<(duolo_core::TaskId, Account)>,
     /// 额度用完的账号，什么时候发现的。
     exhausted: HashMap<(AgentKind, String), Instant>,
     /// Distinct agent-reported limits awaiting delivery to local quota observers.
@@ -92,6 +94,40 @@ impl Engine {
         self.choose_account(kind, &id)
     }
 
+    /// The phone names the change so its undo can compare against it under the settings file lock.
+    pub fn change_account(
+        &mut self,
+        kind: &AgentKind,
+        token: &str,
+        previous: &str,
+        version: &str,
+        expected: Option<&str>,
+    ) -> Result<()> {
+        let id = self
+            .accounts_of(kind)?
+            .iter()
+            .map(Account::id)
+            .find(|id| account_token(id) == token)
+            .ok_or(UserError::AccountNotFound)?;
+        let path = self.paths.settings_file();
+        let _lock = duolo_core::store::Store::new(&path).lock()?;
+        let mut settings = Settings::load(&path)?;
+        let current = settings.accounts.get(&kind.0).map_or("", String::as_str);
+        if account_token(current) != previous
+            || expected.is_some_and(|v| v != settings.account_version)
+            || version.is_empty()
+        {
+            return Err(UserError::TaskChanged.into());
+        }
+        settings.accounts.insert(kind.0.clone(), id.clone());
+        settings.account_version = version.into();
+        settings.save(&path)?;
+        self.accounts.chosen = settings.accounts;
+        self.accounts.exhausted.remove(&(kind.clone(), id));
+        self.accounts.rev += 1;
+        Ok(())
+    }
+
     /// For each account of `kind` in use or run out: how many running agents use it, and when it ran out (Unix
     /// milliseconds), by [`Account::id`].
     pub fn account_states(&mut self, kind: &AgentKind) -> HashMap<String, (u32, Option<u64>)> {
@@ -152,6 +188,7 @@ impl Engine {
         fresh: bool,
     ) -> Result<()> {
         Settings::update(&self.paths.settings_file(), |settings| {
+            settings.account_version = uuid::Uuid::new_v4().to_string();
             settings.accounts.clone_from(&chosen);
             settings.auto_switch_account = Some(auto_switch);
             settings.fresh_session_on_switch = Some(fresh);
@@ -196,7 +233,12 @@ impl Engine {
     /// 启动前定下这个 Agent 用哪个账号。
     pub(crate) fn use_account(&mut self, key: AgentKey) {
         let Ok(kind) = self.plugin_of(key).map(|p| p.kind()) else { return };
-        let account = self.chosen_account(&kind);
+        let account = self
+            .accounts
+            .restart_account
+            .take_if(|(task, _)| *task == key.task)
+            .map(|(_, a)| a)
+            .unwrap_or_else(|| self.chosen_account(&kind));
         self.accounts.used.insert(key, account);
     }
 
@@ -249,12 +291,16 @@ impl Engine {
             let mut chosen = self.accounts.chosen.clone();
             chosen.insert(kind.0.clone(), next.id());
             if let Err(err) = self.save_account_settings(chosen, true, self.accounts.fresh_session) {
-                // Not saved: this run still moves on rather than start on the spent account again.
+                // Keep the previous selection until a switch can be saved.
                 eprintln!("cannot save the switched account: {err:#}");
-                self.accounts.chosen.insert(kind.0.clone(), next.id());
-                self.accounts.rev += 1;
+                self.accounts.restart_account = Some((key.task, next));
             }
         }
+        self.restart_after_limit(key);
+        self.accounts.restart_account = None;
+    }
+
+    fn restart_after_limit(&mut self, key: AgentKey) {
         let large = if self.accounts.fresh_session { self.large_context(key) } else { None };
         self.stop_agent(key);
         if let Some(context) = large {

@@ -432,7 +432,7 @@ final class AppModel {
         for round in row(id)?.task.review?.earlier ?? [] {
             if let stored = try? store.reviewRound(current.id, id, round) { rounds[round] = stored }
         }
-        opened = OpenedTask(id: id, timeline: Timeline(events), review: (try? store.review(current.id, id))?.output, rounds: rounds)
+        opened = OpenedTask(id: id, timeline: Timeline(events), review: (try? store.review(current.id, id))?.output, rounds: rounds, unavailable: (opened?.unavailable ?? []).subtracting(rounds.keys))
         clearNotifications(task: id)
     }
 
@@ -520,6 +520,8 @@ final class AppModel {
     private(set) var accountsAsked: TimeInterval?
     /// An account just switched to, to undo: the agent, the account chosen before, and the new one's name.
     struct AccountSwitch: Equatable {
+        let version: String
+        let selected: String
         let agent: String
         let previous: String
         let name: String
@@ -555,10 +557,11 @@ final class AppModel {
         let previous = list.first(where: \.chosen)?.id ?? ""
         choosingAccount = true
         defer { choosingAccount = false }
-        guard await submit(.chooseAccount(agent: agent, account: account.id)) else { return }
+        let version = UUID().uuidString
+        guard await submit(.changeAccount(agent: agent, account: account.id, previous: previous, version: version, expected: nil)) else { return }
         markChosen(agent, account.id)
         let index = list.firstIndex { $0.id == account.id } ?? 0
-        accountSwitch = AccountSwitch(agent: agent, previous: previous, name: accountName(account, index: index))
+        accountSwitch = AccountSwitch(version: version, selected: account.id, agent: agent, previous: previous, name: accountName(account, index: index))
     }
 
     func undoAccountSwitch() async {
@@ -566,7 +569,7 @@ final class AppModel {
         accountSwitch = nil
         choosingAccount = true
         defer { choosingAccount = false }
-        if await submit(.chooseAccount(agent: last.agent, account: last.previous)) { markChosen(last.agent, last.previous) }
+        if await submit(.changeAccount(agent: last.agent, account: last.previous, previous: last.selected, version: UUID().uuidString, expected: last.version)) { markChosen(last.agent, last.previous) }
     }
 
     func setAutoSwitch(_ on: Bool) async {
@@ -633,7 +636,8 @@ final class AppModel {
                 let info = note.request.content.userInfo
                 guard info["computer"] as? String == current.id, let task = (info["task"] as? NSNumber)?.int64Value, task != 0 else { return false }
                 let keys = info["keys"] as? [String] ?? []
-                return task == opened || (fresh && Notice.isStale(state: info["state"] as? String, keys: keys, now: tasks[task]))
+                let at = (info["at"] as? NSNumber)?.int64Value ?? 0
+                return task == opened || (fresh && overview.noticeAt > 0 && at > 0 && overview.noticeAt >= at && Notice.isStale(state: info["state"] as? String, keys: keys, now: tasks[task]))
             }
             center.removeDeliveredNotifications(withIdentifiers: stale.map(\.request.identifier))
             if fresh { await updateBadge(current.id, overview) }

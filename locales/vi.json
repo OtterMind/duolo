@@ -1868,6 +1868,7 @@
   "mobile.review.stopTitle": "Dừng xem xét?",
   "mobile.review.stopBody": "{agent} đã xem xét được {time}. Những gì tìm được đến giờ sẽ không được lưu.",
   "mobile.review.roundGone": "Máy tính không còn lưu vòng này.",
+  "mobile.review.shortened": "Màn hình này hiển thị bản đánh giá rút gọn.",
   "mobile.review.roundUnavailable": "Hiện không lấy được vòng này từ nơi tác vụ đang chạy.",
   "mobile.handoff.stopTitle": "Dừng {agent} ngay bây giờ?",
   "mobile.accounts.inUse": "{n} đang dùng",

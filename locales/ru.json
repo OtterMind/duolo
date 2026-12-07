@@ -1868,6 +1868,7 @@
   "mobile.review.stopTitle": "Остановить ревью?",
   "mobile.review.stopBody": "{agent} проверяет уже {time}. Найденное к этому моменту не сохранится.",
   "mobile.review.roundGone": "На компьютере этого раунда уже нет.",
+  "mobile.review.shortened": "Здесь показана сокращённая версия проверки.",
   "mobile.review.roundUnavailable": "Сейчас не удалось получить этот раунд оттуда, где выполняется задача.",
   "mobile.handoff.stopTitle": "Остановить {agent} сейчас?",
   "mobile.accounts.inUse": "Используется: {n}",

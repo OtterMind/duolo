@@ -190,8 +190,7 @@ impl Link {
     }
 
     fn save(&self) -> Result<()> {
-        let saved = self.shared().saved.clone();
-        saved.save(&self.inner.options.paths.link_file())
+        self.shared().saved.save(&self.inner.options.paths.link_file())
     }
 
     fn api(&self) -> Api {
@@ -325,25 +324,27 @@ impl Link {
     /// 在同一把锁里记为执行中并保存，重发的同一条不会再执行；直接回结果的也在这里记下。
     pub(crate) fn begin(&self, id: &str, at: u64, command: &duolo_core::Command) -> desk::Verdict {
         let now = now_ms();
-        let verdict = {
-            let mut shared = self.shared();
-            let shared = &mut *shared;
-            let verdict = desk::check(&shared.saved, &shared.busy, id, at, command, now);
-            match &verdict {
-                desk::Verdict::Run | desk::Verdict::Recover => {
-                    shared.busy.insert(id.to_string());
-                    desk::start(&mut shared.saved, id, at, now);
-                }
-                // 上次执行到一半的：记下这次的回答，下次重发回一样的。
-                desk::Verdict::Refuse(result) if shared.saved.is_running(id) => {
-                    desk::remember(&mut shared.saved, id, at, now, result);
-                }
-                _ => return verdict,
+        let mut shared = self.shared();
+        let verdict = desk::check(&shared.saved, &shared.busy, id, at, command, now);
+        let mut saved = shared.saved.clone();
+        match &verdict {
+            desk::Verdict::Run | desk::Verdict::Recover => {
+                let fork = match command {
+                    duolo_core::Command::Handoff { task, mode: duolo_core::HandoffMode::Fork, .. } => Some(*task),
+                    _ => None,
+                };
+                desk::start(&mut saved, id, at, now, fork);
             }
-            verdict
-        };
-        if let Err(err) = self.save() {
-            eprintln!("link: cannot save the running command: {err:#}");
+            desk::Verdict::Refuse(result) if saved.is_running(id) => desk::remember(&mut saved, id, at, now, result),
+            _ => return verdict,
+        }
+        if let Err(err) = saved.save(&self.inner.options.paths.link_file()) {
+            eprintln!("link: cannot persist command: {err:#}");
+            return desk::Verdict::StorageFailure;
+        }
+        shared.saved = saved;
+        if matches!(verdict, desk::Verdict::Run | desk::Verdict::Recover) {
+            shared.busy.insert(id.to_string());
         }
         verdict
     }
@@ -495,6 +496,7 @@ impl Link {
             let mut shared = self.shared();
             shared.saved.phones.retain(|p| p.id != id);
             shared.channels.remove(id);
+            shared.pushed.remove(id);
             shared.online.remove(id);
         }
         self.save()
@@ -767,6 +769,20 @@ mod tests {
         let options =
             Options { paths: Paths::at(dir), server: String::new(), name: "Desktop".into(), platform: "mac".into() };
         Link::start(options, Arc::new(NoHost))
+    }
+
+    #[test]
+    fn journal_failure_does_not_authorize_execution_or_leave_a_busy_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        let link = offline_link(dir.path());
+        let file = link.inner.options.paths.link_file();
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        let command = duolo_core::Command::SendMessage { task: duolo_core::TaskId(1), text: "Once".into() };
+        assert_eq!(link.begin("cmd", now_ms(), &command), desk::Verdict::StorageFailure);
+        assert!(!link.shared().busy.contains("cmd"));
+        std::fs::remove_dir(file).unwrap();
+        assert_eq!(link.begin("cmd", now_ms(), &command), desk::Verdict::Run);
     }
 
     #[test]

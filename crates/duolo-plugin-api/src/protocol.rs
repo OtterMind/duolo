@@ -814,6 +814,8 @@ pub fn command_capability(command: &Command) -> Option<Capability> {
         | Command::RunAutomation { .. }
         // Phones' own: stopping the writer, forking, and the user's subscriptions are for the user to decide.
         | Command::Handoff { .. }
+        | Command::ChangeAccount { .. }
+        | Command::DecideFindingSeen { .. }
         | Command::ChooseAccount { .. }
         | Command::SetAutoSwitchAccount { .. } => None,
     }

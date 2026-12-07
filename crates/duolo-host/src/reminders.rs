@@ -203,18 +203,18 @@ pub fn remote_notice(remote: &[(String, StatesReport)], notice: &Notice) -> Opti
         issues: t.issues,
         ..Default::default()
     };
-    let each: Vec<Worded> = t
+    let each = t
         .worded
         .iter()
-        .filter(|w| w.keys.iter().any(|k| notice.keys.contains(k)))
-        .map(|w| Worded {
-            reason: w.keys.first().map_or(NoticeReason::Prompt, |k| reason_of(k)),
-            title: w.title.clone(),
-            text: w.text.clone(),
-            plan: None,
-            plan_safe: false,
-            round: w.round,
-            keys: w.keys.clone(),
+        .filter_map(|w| {
+            let keys: Vec<_> = w.keys.iter().filter(|k| notice.keys.contains(k)).cloned().collect();
+            let reason = reason_of(keys.first()?);
+            let text = if reason == NoticeReason::Decide && keys.len() < w.keys.len() {
+                tf("notify.reviewDecide", &[("agent", &t.reviewer), ("count", &keys.len())])
+            } else {
+                w.text.clone()
+            };
+            Some(Worded { reason, title: w.title.clone(), text, plan: None, plan_safe: false, round: w.round, keys })
         })
         .collect();
     if let Some(worded) = merge(each) {

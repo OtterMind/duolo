@@ -233,7 +233,7 @@ pub round: u32,
 
 | 提醒 | 按钮 | 发的命令 | 要不要先解锁 |
 |---|---|---|---|
-| 方案待批准，并且 `plan_safe` | 批准、查看 | `ApprovePlan { plan, only_safe: true }` | 要（iOS `.authenticationRequired`） |
+| 方案待批准，并且 `plan_safe` | 批准、查看 | `ApproveSafePlan { plan }` | 要（iOS `.authenticationRequired`） |
 | 其他方案（要建任务、接着做已有任务、改定时任务、有 `hard` / `external` 或不认识的动作） | 只有查看 | — | — |
 | Agent 在等你选（权限、问题） | 只有打开 | —（建议不在锁屏上回答，见决策 D4） | — |
 | 审出问题 | 交回修改、查看 | `SendFindings { task, round }`（见第 3 节） | 要 |
@@ -242,9 +242,8 @@ pub round: u32,
 
 **只批准"不会动代码"的方案**：`ApprovePlan` 会建任务、启动 Agent、给已有任务发指令、增删定时任务，这些都不能在没看清的情况下批准。
 所以 `plan_safe` 只在方案**只有动作、并且每个动作的风险都明确是 `read` 或 `reversible`** 时才为真；有任何任务条目、定时任务条目、
-`hard` / `external` 或不认识的动作都不算。电脑**执行时再查一遍**：`ApprovePlan` 加 `#[serde(default)] only_safe: bool`，
-为真时电脑按同样的规则重新判断（方案在通知发出后可能被 Bot 改过），不满足就拒绝，回新的错误码 `planNeedsReview`
-（"这个方案要打开看过再批准"）。只有带 `push_actions` 的电脑才会收到这种命令，旧电脑不会因为忽略这个字段而直接批准。
+`hard` / `external` 或不认识的动作都不算。电脑**执行时再查一遍**：锁屏使用独立实时命令 `ApproveSafePlan`（协议类型 `approve_safe_plan`），电脑核验时效并按同样的规则重新判断（方案在通知发出后可能被 Bot 改过），不满足就拒绝，回新的错误码 `planNeedsReview`
+（"这个方案要打开看过再批准"）。只有带 `push_actions` 的电脑才会收到这种命令，旧电脑无法解码这个命令类型。
 
 **命令发给哪台电脑**：两端现在的 `submit` 都用"当前选中的电脑"，而任务和方案编号只在各自的电脑里唯一。锁屏按钮**不能**用当前选中的电脑：
 通知扩展解开后把来源电脑（推送里的 `from`，解密成功才算数）写进 userInfo，按钮的处理代码按它找到那台电脑的同步引擎和发件箱
@@ -256,7 +255,7 @@ pub round: u32,
 
 - 按钮按下时电脑不在线，什么都不发，发一条本地通知"电脑不在线，打开 Duolo 再处理"。
 - 发出后最多等 25 秒。收到结果就照结果说（成功不打扰；失败发一条本地通知说原因）；没等到结果时说"不确定有没有做成，打开 Duolo 查看"。
-- 电脑照决定的规则处理：发出超过 5 分钟才到的不执行；`only_safe` 的方案再按同样的规则判断一遍，不满足回 `planNeedsReview`。
+- 电脑照决定的规则处理：发出超过 5 分钟才到的不执行；`ApproveSafePlan` 的方案再按同样的规则判断一遍，不满足回 `planNeedsReview`。
   这些按钮只在电脑的 `features` 里有 `push_actions` 时才放，旧电脑不会收到。
 - 这台电脑连着的 WSL 主机上的方案、任务，第一版在通知里只有"查看"（规则 3：方案编号只在各自的主机里唯一，
   验证过的来源电脑也分不出是桌面还是它的 WSL 主机）。电脑给 WSL 主机任务的推送不带 `plan`、`plan_safe`
@@ -351,7 +350,7 @@ iOS 的通知扩展不能不显示一条推送（需要苹果单独批准的 fil
 | `wire::Overview` | 加 `features` | 见 0.2 |
 | `PhoneMessage::Sync` | 加 `features`（手机认识什么） | 旧电脑忽略，当作旧手机 |
 | `PhoneMessage::Command` | 加 `expires` | 只在电脑有 `push_actions` 时用 |
-| `Command` | 加 `SetPushPrefs`；`ApprovePlan` 加 `only_safe` | 旧电脑回 `computerTooOld`；`only_safe` 只发给新电脑 |
+| `Command` | 加 `SetPushPrefs`；加独立的 `ApproveSafePlan` | 旧电脑回 `computerTooOld`；接收端强制核验风险和时效 |
 | `EventKind` | 加 `AccountSwitched`、`NoAccountLeft` | 旧手机原样存下，不显示 |
 | `POST /v1/push` | 加可选的 `collapse`（只用于 APNs） | 旧服务器忽略 |
 | 插件接口 `TaskStateEntry` / `TaskNoticeParams` | 加 `waiting` / `keys` | 第三方插件忽略 |

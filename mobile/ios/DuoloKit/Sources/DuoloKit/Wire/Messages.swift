@@ -25,6 +25,7 @@ public enum Command: Codable, Hashable, Sendable {
     /// Cancel a wake-up the bot set for itself.
     case cancelWake(wake: Int64)
     /// 写代码的 Agent 不改的那条：`accepted` 同意不改，`must_fix` 还是要改。
+    case decideFindingSeen(task: Int64, item: Int, decision: String, round: Int, revision: Int64)
     case decideFinding(task: Int64, item: Int, decision: String)
     /// 暂停、恢复、立即运行定时任务。
     case setAutomationEnabled(automation: Int64, enabled: Bool)
@@ -44,6 +45,7 @@ public enum Command: Codable, Hashable, Sendable {
     /// changed. Needs `Feature.handoff`.
     case handoff(task: Int64, to: String, mode: HandoffMode, request: String, seen: HandoffSeen?)
     /// Agents of kind `agent` started from now on use this account (`AccountOverview.id`). Needs `Feature.accounts`.
+    case changeAccount(agent: String, account: String, previous: String, version: String, expected: String?)
     case chooseAccount(agent: String, account: String)
     /// Switch accounts when usage runs out. Needs `Feature.accounts`.
     case setAutoSwitchAccount(on: Bool)
@@ -61,10 +63,10 @@ public enum Command: Codable, Hashable, Sendable {
     public var task: Int64? {
         switch self {
         case .createTask, .openBot, .newBotConversation, .approvePlan, .discardPlan, .cancelWake, .setAutomationEnabled, .runAutomation,
-            .chooseAccount, .setAutoSwitchAccount:
+            .chooseAccount, .changeAccount, .setAutoSwitchAccount:
             nil
         case .sendMessage(let task, _), .answer(let task, _, _), .pressKeys(let task, _, _), .interrupt(let task), .startReview(let task),
-            .closeTask(let task), .resumeSession(let task), .decideFinding(let task, _, _), .reviewWith(let task, _, _),
+            .closeTask(let task), .resumeSession(let task), .decideFinding(let task, _, _), .decideFindingSeen(let task, _, _, _, _), .reviewWith(let task, _, _),
             .setReviewer(let task, _), .cancelReview(let task, _), .sendFindings(let task, _, _), .handoff(let task, _, _, _, _):
             task
         }
@@ -77,14 +79,14 @@ public enum Command: Codable, Hashable, Sendable {
         case .cancelReview: Feature.cancelReview
         case .sendFindings: Feature.sendFindings
         case .handoff: Feature.handoff
-        case .chooseAccount, .setAutoSwitchAccount: Feature.accounts
+        case .chooseAccount, .changeAccount, .setAutoSwitchAccount: Feature.accounts
         default: nil
         }
     }
 
     private enum Keys: String, CodingKey {
         case type, project, prompt, repo, base, branch, writer, reviewer, task, text, option, keys, screen, plan, item, decision
-        case automation, enabled, items, wake, focus, agent, run, round, to, mode, request, seen, account, on
+        case automation, enabled, items, wake, focus, agent, run, round, to, mode, request, seen, account, on, revision, previous, version, expected
     }
 
     public init(from decoder: Decoder) throws {
@@ -114,6 +116,10 @@ public enum Command: Codable, Hashable, Sendable {
         case "set_automation_enabled":
             self = .setAutomationEnabled(automation: try c.decode(Int64.self, forKey: .automation), enabled: try c.decode(Bool.self, forKey: .enabled))
         case "run_automation": self = .runAutomation(automation: try c.decode(Int64.self, forKey: .automation))
+        case "decide_finding_seen":
+            self = .decideFindingSeen(task: try task(), item: try c.decode(Int.self, forKey: .item), decision: try c.decode(String.self, forKey: .decision), round: try c.decode(Int.self, forKey: .round), revision: try c.decode(Int64.self, forKey: .revision))
+        case "change_account":
+            self = .changeAccount(agent: try c.decode(String.self, forKey: .agent), account: try c.decode(String.self, forKey: .account), previous: try c.decode(String.self, forKey: .previous), version: try c.decode(String.self, forKey: .version), expected: try c.decodeIfPresent(String.self, forKey: .expected))
         case "decide_finding":
             self = .decideFinding(
                 task: try task(), item: try c.decode(Int.self, forKey: .item), decision: try c.decode(String.self, forKey: .decision))
@@ -191,6 +197,20 @@ public enum Command: Codable, Hashable, Sendable {
         case .cancelWake(let wake):
             try c.encode("cancel_wake", forKey: .type)
             try c.encode(wake, forKey: .wake)
+        case .changeAccount(let agent, let account, let previous, let version, let expected):
+            try c.encode("change_account", forKey: .type)
+            try c.encode(agent, forKey: .agent)
+            try c.encode(account, forKey: .account)
+            try c.encode(previous, forKey: .previous)
+            try c.encode(version, forKey: .version)
+            try c.encodeIfPresent(expected, forKey: .expected)
+        case .decideFindingSeen(let task, let item, let decision, let round, let revision):
+            try c.encode("decide_finding_seen", forKey: .type)
+            try c.encode(task, forKey: .task)
+            try c.encode(item, forKey: .item)
+            try c.encode(decision, forKey: .decision)
+            try c.encode(round, forKey: .round)
+            try c.encode(revision, forKey: .revision)
         case .decideFinding(let task, let item, let decision):
             try c.encode("decide_finding", forKey: .type)
             try c.encode(task, forKey: .task)
@@ -276,6 +296,7 @@ public struct CommandResult: Codable, Hashable, Sendable {
 public enum PhoneMessage: Codable, Hashable, Sendable {
     /// `features`: what this phone can read (`PhoneFeature.all`); old computers ignore it.
     case sync(rev: Int64? = nil, features: [String] = [])
+    case forkStatus(id: String, task: Int64)
     case fetch(task: Int64, after: Int64)
     case command(id: String, at: Int64, command: Command)
     /// An earlier round of a task's review (`ReviewOverview.earlier`). Needs `Feature.reviewRounds`.
@@ -290,6 +311,7 @@ public enum PhoneMessage: Codable, Hashable, Sendable {
         switch try c.decode(String.self, forKey: .type) {
         case "sync":
             self = .sync(rev: try c.decodeIfPresent(Int64.self, forKey: .rev), features: try c.decodeIfPresent([String].self, forKey: .features) ?? [])
+        case "fork_status": self = .forkStatus(id: try c.decode(String.self, forKey: .id), task: try c.decode(Int64.self, forKey: .task))
         case "fetch": self = .fetch(task: try c.decode(Int64.self, forKey: .task), after: try c.decode(Int64.self, forKey: .after))
         case "review_round": self = .reviewRound(task: try c.decode(Int64.self, forKey: .task), round: try c.decode(Int.self, forKey: .round))
         case "accounts": self = .accounts(force: try c.decodeIfPresent(Bool.self, forKey: .force) ?? false)
@@ -317,6 +339,10 @@ public enum PhoneMessage: Codable, Hashable, Sendable {
         case .accounts(let force):
             try c.encode("accounts", forKey: .type)
             if force { try c.encode(true, forKey: .force) }
+        case .forkStatus(let id, let task):
+            try c.encode("fork_status", forKey: .type)
+            try c.encode(id, forKey: .id)
+            try c.encode(task, forKey: .task)
         case .fetch(let task, let after):
             try c.encode("fetch", forKey: .type)
             try c.encode(task, forKey: .task)

@@ -160,7 +160,7 @@ impl PhoneView {
                     branches,
                     host: None,
                     missing: Vec::new(),
-                    agents: Vec::new(),
+                    agents: None,
                 });
             }
             for task in &project.tasks {
@@ -242,6 +242,7 @@ impl PhoneView {
             // Counted with the remote hosts' tasks once they are in (`duolo_host::spawn_snapshot_loop`).
             badge: None,
             badge_at: 0,
+            notice_at: 0,
             projects,
             tasks,
             agents,
@@ -429,7 +430,7 @@ pub fn remote_part(host: &str, name: &str, overview: Overview) -> RemotePart {
             id: crate::hosts::remote_project(host, &p.id),
             host: Some(name.to_string()),
             missing: missing.clone(),
-            agents: overview.agents.clone(),
+            agents: Some(overview.agents.clone()),
             ..p
         })
         .collect();
@@ -546,6 +547,7 @@ pub fn agent_option(engine: &Engine, kind: &AgentKind) -> AgentOption {
 /// A review as phones show it (without the earlier rounds, which only the latest carries).
 pub fn review_overview(r: &ReviewView) -> ReviewOverview {
     ReviewOverview {
+        truncated: false,
         finished_at: r.finished_at * 1000,
         ok: r.ok,
         verdict: r.verdict.to_string(),
@@ -558,6 +560,7 @@ pub fn review_overview(r: &ReviewView) -> ReviewOverview {
             .findings
             .iter()
             .map(|f| FindingOverview {
+                revision: f.revision,
                 id: f.id,
                 severity: f.severity.to_string(),
                 location: f.location.clone(),
@@ -767,15 +770,23 @@ impl duolo_link::Host for AppHost {
             .unwrap_or_else(|| duolo_engine::ops::execute_from(&self.state.engine, Some(id), command))
     }
 
-    fn created_by(&self, id: &str) -> Option<TaskId> {
-        if let Some(task) = duolo_engine::ops::created_by(&self.state.engine, id) {
-            return Some(task);
+    fn created_by(&self, id: &str, command: &Command) -> Option<CommandResult> {
+        let hosts = self.state.hosts.get();
+        if let Some((host, _)) = command_on(command, |t| hosts?.task_on(t)) {
+            let found = hosts
+                .and_then(|h| ask::<Option<CommandResult>>(h, &host, "phone_creation_result", json!({ "id": id })));
+            return match found {
+                Some(result) => result.map(|r| CommandResult {
+                    task: r.task.map(|t| TaskId(crate::hosts::remote_task(&host, t.0))),
+                    ..r
+                }),
+                None => Some(CommandResult { ok: false, task: None, error: Some("commandUnconfirmed".into()) }),
+            };
         }
-        let hosts = self.state.hosts.get()?;
-        hosts.connected().into_iter().find_map(|entry| {
-            let task = ask::<Option<u64>>(hosts, &entry.id, "phone_created_by", json!({ "id": id })).flatten()?;
-            Some(TaskId(crate::hosts::remote_task(&entry.id, task)))
-        })
+        if matches!(command, Command::Handoff { task, .. } if is_remote(Some(task.0), None)) {
+            return Some(CommandResult { ok: false, task: None, error: Some("hostNotConnected".into()) });
+        }
+        duolo_engine::ops::created_by(&self.state.engine, id)
     }
 
     fn localhost_enabled(&self) -> bool {
@@ -797,6 +808,8 @@ impl duolo_link::Host for AppHost {
                 return duolo_link::Round::Unreachable;
             };
             found
+        } else if is_remote(Some(task.0), None) {
+            return duolo_link::Round::Unreachable;
         } else {
             review_round(&state.engine(), task, round)
         };

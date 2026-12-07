@@ -1868,6 +1868,7 @@
   "mobile.review.stopTitle": "レビューを停止しますか？",
   "mobile.review.stopBody": "{agent} は {time} レビューしています。停止すると、ここまでの結果は残りません。",
   "mobile.review.roundGone": "この回はパソコンにもう残っていません。",
+  "mobile.review.shortened": "この画面には短縮されたレビューが表示されています。",
   "mobile.review.roundUnavailable": "タスクが動いている環境から、今はこの回を取得できませんでした。",
   "mobile.handoff.stopTitle": "{agent} をいま止めますか？",
   "mobile.accounts.inUse": "{n} 件で使用中",

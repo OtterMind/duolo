@@ -338,9 +338,7 @@ class SyncTest {
         until("marked") { rig.store.outbox("mac")[0].state == OutboxItem.State.sent }
         // The server took it but no result came: the computer may have quit after taking it from its mailbox. Sent
         // again with the same id on the next connection (it runs each id once), until the result comes.
-        rig.relay.drop(1006)
-        until("reconnect again") { rig.relay.opens.get() == 3 }
-        rig.hello(true)
+        rig.relay.push("""{"type":"presence","device":"mac","online":true}""")
         until("resent once more") { times() == 3 }
         rig.desktop("""{"v":1,"type":"result","id":"$id","result":{"ok":true}}""")
         until("done") { rig.store.outbox("mac").isEmpty() }
@@ -410,10 +408,27 @@ class SyncTest {
         val answer = async { errorOf { rig.engine.submit(Command.Answer(3, 0, 7)) } }
         until("sent") { rig.asked("command") }
         val command = rig.received.first { it.text("type") == "command" }
+        assertTrue(rig.relay.sent.any { it.text("id") == command.text("id") && it.text("transient") == "true" })
         assertEquals(7L, command.getValue("command").jsonObject.getValue("prompt").jsonPrimitive.long)
         rig.desktop("""{"v":1,"type":"result","id":"${command.text("id")}","result":{"ok":false,"error":"promptChanged"}}""")
         assertEquals(AppError("promptChanged"), answer.await())
         assertTrue(rig.store.outbox("mac").isEmpty())
+        rig.engine.stop()
+    }
+
+    @Test
+    fun aTimedOutForkIsQueriedWithItsOriginalId() = test {
+        val rig = Rig(SyncEngine.Timing(reply = 80, backoff = { 5L }))
+        rig.online()
+        val fork = Command.Handoff(3, "test", HandoffMode.FORK)
+        assertEquals(AppError.noReply, errorOf { rig.engine.submit(fork) })
+        val id = rig.store.outbox("mac").single().id
+        rig.relay.push("""{"type":"presence","device":"mac","online":true}""")
+        until("queried") { rig.received.any { it.text("type") == "fork_status" && it.text("id") == id } }
+        assertEquals(AppError.noReply, errorOf { rig.engine.submit(fork) })
+        assertEquals(1, rig.received.count { it.text("type") == "command" })
+        rig.desktop("""{"v":1,"type":"result","id":"$id","result":{"ok":true,"task":9}}""")
+        until("completed") { rig.store.outbox("mac").isEmpty() }
         rig.engine.stop()
     }
 

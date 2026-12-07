@@ -352,7 +352,7 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         val computer = current ?: return
         if (!ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) return
         val tasks = if (fresh) overview?.tasks.orEmpty().associateBy { it.id } else null
-        Push.clear(app, computer.id, tasks, opened)
+        Push.clear(app, computer.id, tasks, opened, overview?.noticeAt ?: 0)
     }
 
     // ---- 前后台 ----
@@ -553,7 +553,7 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         scope.launch {
             val (timeline, review) = withContext(Dispatchers.IO) { Timeline(store.events(computer.id, id)) to store.review(computer.id, id) }
             val rounds = withContext(Dispatchers.IO) { earlier.mapNotNull { round -> store.reviewRound(computer.id, id, round)?.let { round to it } }.toMap() }
-            if (opened?.id == id) opened = OpenedTask(id, timeline, review, rounds)
+            if (opened?.id == id) opened = opened?.copy(timeline = timeline, review = review, rounds = rounds, unavailable = opened?.unavailable.orEmpty() - rounds.keys)
         }
         clearNotifications(id)
     }
@@ -624,7 +624,7 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
     private var accountsAsked: Long? = null
 
     /** An account just switched to, to undo: the agent, the account chosen before, and the new one's name. */
-    data class AccountSwitch(val agent: String, val previous: String, val name: String)
+    data class AccountSwitch(val version: String, val selected: String, val agent: String, val previous: String, val name: String)
 
     var accountSwitch by mutableStateOf<AccountSwitch?>(null)
 
@@ -660,11 +660,12 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         val list = accounts?.agents?.firstOrNull { it.agent.kind == agent }?.accounts ?: return
         val previous = list.firstOrNull { it.chosen }?.id ?: ""
         choosingAccount = true
-        submit(Command.ChooseAccount(agent, account.id)) { ok ->
+        val version = java.util.UUID.randomUUID().toString()
+        submit(Command.ChangeAccount(agent, account.id, previous, version)) { ok ->
             choosingAccount = false
             if (!ok) return@submit
             markChosen(agent, account.id)
-            accountSwitch = AccountSwitch(agent, previous, accountName(account, list.indexOfFirst { it.id == account.id }.coerceAtLeast(0)))
+            accountSwitch = AccountSwitch(version, account.id, agent, previous, accountName(account, list.indexOfFirst { it.id == account.id }.coerceAtLeast(0)))
         }
     }
 
@@ -673,7 +674,7 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         val last = accountSwitch ?: return
         accountSwitch = null
         choosingAccount = true
-        submit(Command.ChooseAccount(last.agent, last.previous)) { ok ->
+        submit(Command.ChangeAccount(last.agent, last.previous, last.selected, java.util.UUID.randomUUID().toString(), last.version)) { ok ->
             choosingAccount = false
             if (ok) markChosen(last.agent, last.previous)
         }

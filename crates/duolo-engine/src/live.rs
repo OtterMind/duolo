@@ -850,7 +850,10 @@ impl Engine {
             let asked = chat.ask().filter(|ask| open.is_some_and(|p| p.id == format!("ask:{}", ask.id)));
             let current = prompt.is_none_or(|seq| open.is_some_and(|p| p.seq == Some(seq)));
             return match asked {
-                Some(ask) if current && chat.answer(ask.id, option) => Ok(()),
+                Some(ask) if current && chat.answer(ask.id, option) => {
+                    self.note_turn(key);
+                    Ok(())
+                }
                 _ => Err(UserError::PromptChanged.into()),
             };
         }

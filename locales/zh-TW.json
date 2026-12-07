@@ -1868,6 +1868,7 @@
   "mobile.review.stopTitle": "停止審閱？",
   "mobile.review.stopBody": "{agent} 已經審了 {time}，停下後到目前為止的結論不會保存。",
   "mobile.review.roundGone": "電腦上已經沒有這一輪了。",
+  "mobile.review.shortened": "這裡顯示的是縮短後的審閱內容。",
   "mobile.review.roundUnavailable": "暫時沒能從執行這個任務的地方取得這一輪。",
   "mobile.handoff.stopTitle": "現在停下 {agent}？",
   "mobile.accounts.inUse": "{n} 個在用",

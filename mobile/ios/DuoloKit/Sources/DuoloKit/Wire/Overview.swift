@@ -40,7 +40,7 @@ public struct ProjectOverview: Codable, Hashable, Sendable, Identifiable {
     /// Features the computer has (`Overview.features`) but this project's host doesn't yet.
     public var missing: [String] = []
     /// The agents installed on its remote host; empty for the computer's own projects and from old computers.
-    public var agents: [AgentOption] = []
+    public var agents: [AgentOption]?
 
     /// What the lists show: the name, and the host for a remote project ("shop · Ubuntu").
     public var label: String { host.map { "\(name) · \($0)" } ?? name }
@@ -53,7 +53,7 @@ public struct ProjectOverview: Codable, Hashable, Sendable, Identifiable {
         branches = try c.value(.branches, or: [])
         host = try c.decodeIfPresent(String.self, forKey: .host)
         missing = try c.value(.missing, or: [])
-        agents = try c.value(.agents, or: [])
+        agents = try c.decodeIfPresent([AgentOption].self, forKey: .agents)
     }
 }
 
@@ -89,6 +89,7 @@ public struct ReviewOverview: Codable, Hashable, Sendable {
     /// What the user asked the reviewer to look at.
     public var focus: String?
     /// Earlier rounds the computer still keeps, oldest first (`PhoneMessage.reviewRound`).
+    public var truncated: Bool = false
     public var earlier: [Int]
 
     public init(from decoder: Decoder) throws {
@@ -103,12 +104,14 @@ public struct ReviewOverview: Codable, Hashable, Sendable {
         reason = try c.decodeIfPresent(String.self, forKey: .reason)
         findings = try c.value(.findings, or: [])
         focus = try c.decodeIfPresent(String.self, forKey: .focus)
+        truncated = try c.value(.truncated, or: false)
         earlier = try c.value(.earlier, or: [])
     }
 }
 
 /// 审阅的一条问题，和写代码的 Agent 的回应、你的决定。
 public struct FindingOverview: Codable, Hashable, Sendable, Identifiable {
+    public var revision: Int64?
     public var id: Int
     /// `critical`、`suggestion` 或 `style`。
     public var severity: String
@@ -130,6 +133,7 @@ public struct FindingOverview: Codable, Hashable, Sendable, Identifiable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(Int.self, forKey: .id)
+        revision = try c.decodeIfPresent(Int64.self, forKey: .revision)
         severity = try c.value(.severity, or: "suggestion")
         location = try c.decodeIfPresent(String.self, forKey: .location)
         text = try c.value(.text, or: "")
@@ -435,6 +439,7 @@ public struct Overview: Codable, Hashable, Sendable {
     /// What waits for the user on the computer and its hosts, for the app icon, as the computer counts it; nil from old
     /// computers. `badgeAt`: when it was counted (the computer's clock), to keep the newer of it and a push's.
     public var badge: Int? = nil
+    public var noticeAt: Int64 = 0
     public var badgeAt: Int64 = 0
 
     public init(from decoder: Decoder) throws {
@@ -457,6 +462,7 @@ public struct Overview: Codable, Hashable, Sendable {
         botAsk = try? c.decodeIfPresent(BotAskOverview.self, forKey: .botAsk)
         features = (try? c.decodeIfPresent([String].self, forKey: .features)) ?? []
         badge = try c.decodeIfPresent(Int.self, forKey: .badge)
+        noticeAt = try c.value(.noticeAt, or: 0)
         badgeAt = try c.value(.badgeAt, or: 0)
     }
 }

@@ -265,7 +265,8 @@
     "cases": [
       { "name": "the computer's task", "task": { "project": "shop" }, "out": ["claude"] },
       { "name": "a remote task gets its host's", "task": { "project": "wsl-shop", "host": "Ubuntu" }, "projectAgents": [{ "kind": "aider", "name": "Aider", "reviews": false }], "out": ["aider"] },
-      { "name": "an old host sends no list", "task": { "project": "wsl-shop", "host": "Ubuntu" }, "projectAgents": [], "out": ["claude"] }
+      { "name": "an old host sends no list", "task": { "project": "wsl-shop", "host": "Ubuntu" }, "out": ["claude"] },
+      { "name": "host with no installed agents", "task": { "project": "wsl-shop", "host": "Ubuntu" }, "projectAgents": [], "out": [] }
     ]
   },
   "withdraw": {

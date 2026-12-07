@@ -50,6 +50,6 @@ fun Overview.availability(feature: String, task: TaskOverview? = null): Availabi
  *  (docs/design/mobile-architecture-rules.md, rule 3). An old computer doesn't tell them apart: all of them. Same as iOS. */
 fun Overview.agentsFor(task: TaskOverview): List<AgentOption> {
     val project = projects.firstOrNull { it.id == task.project }
-    if (task.host != null && project != null && project.agents.isNotEmpty()) return project.agents
+    if (task.host != null) project?.agents?.let { return it }
     return agents.filterNot { it.elsewhere }
 }

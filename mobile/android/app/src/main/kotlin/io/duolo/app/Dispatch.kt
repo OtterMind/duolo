@@ -466,7 +466,7 @@ fun FindingsSection(task: TaskOverview, review: ReviewOverview) {
                         Icon(if (on) R.drawable.ic_check_circle_fill else R.drawable.ic_circle, size = 20.dp, tint = if (on) palette.green else palette.dim)
                     }
                 }
-                FindingRow(f, Modifier.weight(1f)) { decision -> model.submit(Command.DecideFinding(task.id, f.id, decision)) }
+                FindingRow(f, Modifier.weight(1f)) { decision -> model.submit(Command.DecideFindingSeen(task.id, f.id, decision, review.round, f.revision)) }
             }
         }
         if (todo.isNotEmpty() && model.overview?.reviewsDisabled != true) {

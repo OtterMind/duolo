@@ -148,6 +148,7 @@ struct EarlierRounds: View {
         case .some((nil, _)):
             Text(t("mobile.review.roundGone")).font(.app(14)).foregroundStyle(Palette.muted)
         case .some((let review?, let output)):
+            if review.truncated { Text(t("mobile.review.shortened")).font(.app(14)).foregroundStyle(Palette.muted) }
             if review.findings.isEmpty {
                 MarkdownText(ReviewText.body(output))
             } else {

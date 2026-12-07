@@ -51,8 +51,8 @@ extension Overview {
     /// The agents `task` can be reviewed by or handed to: those on the host it runs on, as that host knows them
     /// (docs/design/mobile-architecture-rules.md, rule 3). An old computer doesn't tell them apart: all of them.
     public func agents(for task: TaskOverview) -> [AgentOption] {
-        if task.host != nil, let project = projects.first(where: { $0.id == task.project }), !project.agents.isEmpty {
-            return project.agents
+        if task.host != nil, let project = projects.first(where: { $0.id == task.project }), let known = project.agents {
+            return known
         }
         return agents.filter { !$0.elsewhere }
     }

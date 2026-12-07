@@ -267,12 +267,19 @@ host_commands! {
 
     /// A phone's command `id` (a task it creates remembers the id, so a retry doesn't create two).
     fn phone_execute(host, id: String, command: Command) -> CommandResult {
+        if matches!(command, Command::CreateTask { .. } | Command::Handoff { mode: duolo_core::HandoffMode::Fork, .. }) {
+            return Ok(ops::execute_creation_once(&host.engine, &id, command));
+        }
         Ok(ops::execute_from(&host.engine, Some(&id), command))
     }
 
     /// The task a phone's command `id` created, when it ran before (the desktop quit half-way).
     fn phone_created_by(host, id: String) -> Option<u64> {
-        Ok(ops::created_by(&host.engine, &id).map(|t| t.0))
+        Ok(ops::created_by(&host.engine, &id).and_then(|r| r.task.map(|t| t.0)))
+    }
+
+    fn phone_creation_result(host, id: String) -> Option<CommandResult> {
+        Ok(ops::created_by(&host.engine, &id))
     }
 
     /// A file pasted for an agent on this host from another computer (the desktop's clipboard): saved under its

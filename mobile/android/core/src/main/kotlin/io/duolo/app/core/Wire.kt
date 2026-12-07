@@ -61,7 +61,7 @@ data class ProjectOverview(
     /** Features the computer has ([Overview.features]) but this project's host doesn't yet. */
     val missing: List<String> = emptyList(),
     /** The agents installed on its remote host; empty for the computer's own projects and from old computers. */
-    val agents: List<AgentOption> = emptyList(),
+    val agents: List<AgentOption>? = null,
 ) {
     /** What the lists show: the name, and the host for a remote project ("shop · Ubuntu"). */
     val label: String get() = host?.let { "$name · $it" } ?: name
@@ -73,6 +73,7 @@ data class PromptOverview(val seq: Long, val question: String, val detail: Strin
 
 @Serializable
 data class ReviewOverview(
+    val truncated: Boolean = false,
     val finishedAt: Long,
     val ok: Boolean,
     val verdict: String,
@@ -94,6 +95,7 @@ data class ReviewOverview(
 /** 审阅的一条问题，和写代码的 Agent 的回应、你的决定。 */
 @Serializable
 data class FindingOverview(
+    val revision: Long = 0,
     val id: Int,
     /** `critical`、`suggestion` 或 `style`。 */
     val severity: String = "suggestion",
@@ -366,6 +368,7 @@ data class Overview(
      *  when it was counted (the computer's clock). */
     val badge: Int? = null,
     val badgeAt: Long = 0,
+    val noticeAt: Long = 0,
 )
 
 /** The bot's question with its options; [at] (Unix milliseconds) tells one question from the next. */
@@ -644,6 +647,14 @@ sealed interface Command {
 
     /** Agents of kind [agent] started from now on use this account ([AccountOverview.id]). Needs [Feature.ACCOUNTS]. */
     @Serializable
+    @SerialName("change_account")
+    data class ChangeAccount(val agent: String, val account: String, val previous: String, val version: String, val expected: String? = null) : Command
+
+    @Serializable
+    @SerialName("decide_finding_seen")
+    data class DecideFindingSeen(override val task: Long, val item: Int, val decision: String, val round: Int, val revision: Long) : Command
+
+    @Serializable
     @SerialName("choose_account")
     data class ChooseAccount(val agent: String, val account: String) : Command
 
@@ -661,7 +672,7 @@ sealed interface Command {
             is CancelReview -> Feature.CANCEL_REVIEW
             is SendFindings -> Feature.SEND_FINDINGS
             is Handoff -> Feature.HANDOFF
-            is ChooseAccount, is SetAutoSwitchAccount -> Feature.ACCOUNTS
+            is ChooseAccount, is ChangeAccount, is SetAutoSwitchAccount -> Feature.ACCOUNTS
             else -> null
         }
 
@@ -698,6 +709,10 @@ data class CommandResult(val ok: Boolean, val task: Long? = null, val error: Str
 /** 手机发给电脑的。 */
 @Serializable
 sealed interface PhoneMessage {
+    @Serializable
+    @SerialName("fork_status")
+    data class ForkStatus(val id: String, val task: Long) : PhoneMessage
+
     @Serializable
     @SerialName("sync")
     @OptIn(ExperimentalSerializationApi::class)

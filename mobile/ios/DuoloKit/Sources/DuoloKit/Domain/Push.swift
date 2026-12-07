@@ -206,10 +206,15 @@ public struct PushKeychain: Sendable {
 /// each keep the newest count they know per computer (by when the computer counted), and the icon shows the sum. One push
 /// is about one computer only, so it can't set the icon's number on its own.
 public struct PushBadges: Sendable {
-    private let service = "io.duolo.app.badge"
+    private let service: String
+    private let legacy: String
     private let group: String?
 
-    public init(group: String?) {
+    public init(group: String?) { self.init(group: group, namespace: "io.duolo.app.badge") }
+
+    init(group: String?, namespace: String) {
+        self.service = namespace + ".v2"
+        self.legacy = namespace
         self.group = group?.isEmpty == false ? group : nil
     }
 
@@ -218,42 +223,70 @@ public struct PushBadges: Sendable {
         var at: Int64
     }
 
-    private func query(_ computer: String) -> [CFString: Any] {
-        var q: [CFString: Any] = [kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrAccount: computer]
+    private func query(_ service: String, computer: String? = nil) -> [CFString: Any] {
+        var q: [CFString: Any] = [kSecClass: kSecClassGenericPassword, kSecAttrService: service]
+        if let computer { q[kSecAttrAccount] = computer }
         if let group { q[kSecAttrAccessGroup] = group }
         return q
     }
 
-    private func load(_ computer: String) -> Entry? {
-        var q = query(computer)
-        q[kSecReturnData] = true
-        var out: CFTypeRef?
-        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let data = out as? Data else { return nil }
-        return try? JSONDecoder().decode(Entry.self, from: data)
-    }
-
-    /// Keeps `count` for `computer` unless a newer count is already there.
+    /// The generic attribute is a revision used as an atomic predicate on the keychain update.
     public func save(_ computer: String, count: Int, at: Int64) {
-        if let known = load(computer), known.at > at { return }
         guard let data = try? JSONEncoder().encode(Entry(count: count, at: at)) else { return }
-        let attributes: [CFString: Any] = [kSecValueData: data, kSecAttrAccessible: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
-        if SecItemUpdate(query(computer) as CFDictionary, attributes as CFDictionary) == errSecItemNotFound {
-            SecItemAdd(query(computer).merging(attributes) { $1 } as CFDictionary, nil)
+        let key = query(service, computer: computer)
+        var read = key
+        read[kSecReturnAttributes] = true
+        let change: [CFString: Any] = [kSecValueData: data, kSecAttrGeneric: data]
+        while true {
+            var out: CFTypeRef?
+            switch SecItemCopyMatching(read as CFDictionary, &out) {
+            case errSecSuccess:
+                guard let attributes = out as? [CFString: Any], let seen = attributes[kSecAttrGeneric] as? Data,
+                    let prior = try? JSONDecoder().decode(Entry.self, from: seen), prior.at < at else { return }
+                var conditional = key
+                conditional[kSecAttrGeneric] = seen
+                if SecItemUpdate(conditional as CFDictionary, change as CFDictionary) != errSecItemNotFound { return }
+            case errSecItemNotFound:
+                var new = key.merging(change) { $1 }
+                new[kSecAttrAccessible] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+                if SecItemAdd(new as CFDictionary, nil) != errSecDuplicateItem { return }
+            default:
+                return
+            }
         }
     }
 
-    /// The sum over every computer kept here (the app removes a computer's count when it is disconnected).
+    /// Older installations kept unversioned keychain rows. Include them until a newer count arrives.
     public func total() -> Int {
-        var q: [CFString: Any] = [
-            kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecMatchLimit: kSecMatchLimitAll, kSecReturnData: true,
-        ]
-        if let group { q[kSecAttrAccessGroup] = group }
-        var out: CFTypeRef?
-        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let items = out as? [Data] else { return 0 }
-        return items.compactMap { try? JSONDecoder().decode(Entry.self, from: $0) }.reduce(0) { $0 + $1.count }
+        var latest: [String: Entry] = [:]
+        for service in [legacy, service] {
+            var read = query(service)
+            read[kSecMatchLimit] = kSecMatchLimitAll
+            read[kSecReturnAttributes] = true
+            var out: CFTypeRef?
+            guard SecItemCopyMatching(read as CFDictionary, &out) == errSecSuccess,
+                let rows = out as? [[CFString: Any]] else { continue }
+            for row in rows {
+                guard let computer = row[kSecAttrAccount] as? String else { continue }
+                var bytes = row[kSecAttrGeneric] as? Data
+                if service == legacy {
+                    var old = query(legacy, computer: computer)
+                    old[kSecReturnData] = true
+                    var result: CFTypeRef?
+                    guard SecItemCopyMatching(old as CFDictionary, &result) == errSecSuccess else { continue }
+                    bytes = result as? Data
+                }
+                guard let data = bytes, let entry = try? JSONDecoder().decode(Entry.self, from: data),
+                    entry.at >= (latest[computer]?.at ?? 0) else { continue }
+                latest[computer] = entry
+            }
+        }
+        return latest.values.reduce(0) { $0 + $1.count }
     }
 
     public func remove(_ computer: String) {
-        SecItemDelete(query(computer) as CFDictionary)
+        for service in [legacy, service] {
+            SecItemDelete(query(service, computer: computer) as CFDictionary)
+        }
     }
 }

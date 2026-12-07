@@ -34,7 +34,7 @@ final class NotificationService: UNNotificationServiceExtension {
         }
         // What the app needs on a tap, and to clear it once it no longer says what's true.
         var info: [String: Any] = [
-            "computer": envelope.from, "task": NSNumber(value: notice.task), "state": notice.state, "reason": notice.reason,
+            "at": NSNumber(value: notice.at), "computer": envelope.from, "task": NSNumber(value: notice.task), "state": notice.state, "reason": notice.reason,
         ]
         if let plan = notice.plan { info["plan"] = NSNumber(value: plan) }
         if !notice.keys.isEmpty { info["keys"] = notice.keys }

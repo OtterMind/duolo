@@ -21,7 +21,7 @@ pub trait Host: Send + Sync + 'static {
     /// 执行一条命令（可能要几秒，在后台线程里调用）。`id` 是命令编号，新建的任务记下它。
     fn execute(&self, id: &str, command: Command) -> CommandResult;
     /// 命令编号 `id` 建过的任务（上次执行到一半电脑退出了）。
-    fn created_by(&self, _id: &str) -> Option<TaskId> {
+    fn created_by(&self, _id: &str, _command: &Command) -> Option<CommandResult> {
         None
     }
     /// An earlier round of a task's review, as a phone shows it, with its full text.
@@ -119,7 +119,10 @@ pub enum Round {
 /// finding's text and note, each cut marked with `…`; findings past what fits are left out last.
 pub fn review_round(task: TaskId, round: u32, found: Round) -> DesktopMessage {
     let (mut review, mut output, unavailable) = match found {
-        Round::Kept(review, output) => (Some(*review), cap_review(output), false),
+        Round::Kept(mut review, output) => {
+            review.truncated |= output.len() > MAX_PLAIN / 2;
+            (Some(*review), cap_review(output), false)
+        }
         Round::Gone => (None, String::new(), false),
         Round::Unreachable => (None, String::new(), true),
     };
@@ -135,6 +138,9 @@ pub fn review_round(task: TaskId, round: u32, found: Round) -> DesktopMessage {
     };
     let over = size(&review, &output).saturating_sub(MAX_PLAIN);
     if over > 0 {
+        if let Some(r) = &mut review {
+            r.truncated = true;
+        }
         let keep = output.len().saturating_sub(over);
         cut_to(&mut output, keep);
     }
@@ -146,7 +152,38 @@ pub fn review_round(task: TaskId, round: u32, found: Round) -> DesktopMessage {
         }
         each /= 2;
     }
-    while size(&review, &output) > MAX_PLAIN && review.as_mut().and_then(|r| r.findings.pop()).is_some() {}
+    if size(&review, &output) > MAX_PLAIN {
+        if let Some(r) = review.as_mut() {
+            for text in [&mut r.summary, &mut r.verdict]
+                .into_iter()
+                .chain(r.reason.iter_mut())
+                .chain(r.focus.iter_mut())
+                .chain(r.reviewer.iter_mut())
+            {
+                cut_to(text, 2048);
+            }
+            for f in &mut r.findings {
+                cut_to(&mut f.severity, 64);
+                if let Some(location) = &mut f.location {
+                    cut_to(location, MAX_TEXT);
+                }
+            }
+        }
+        while size(&review, &output) > MAX_PLAIN {
+            let Some(r) = review.as_mut() else { break };
+            if !r.findings.is_empty() {
+                r.findings.truncate(r.findings.len() / 2);
+            } else if !r.earlier.is_empty() {
+                r.earlier.truncate(r.earlier.len() / 2);
+            } else {
+                output = "…".into();
+                break;
+            }
+            if !output.ends_with('…') {
+                output.push('…');
+            }
+        }
+    }
     DesktopMessage::ReviewRound { task, round, review, output, unavailable }
 }
 
@@ -165,13 +202,7 @@ fn cut_to(text: &mut String, max: usize) {
 
 /// A review's full text, cut to half a message so the rest of it fits.
 pub fn cap_review(mut output: String) -> String {
-    if output.len() > MAX_PLAIN / 2 {
-        let mut end = MAX_PLAIN / 2;
-        while !output.is_char_boundary(end) {
-            end -= 1;
-        }
-        output.truncate(end);
-    }
+    cut_to(&mut output, MAX_PLAIN / 2);
     output
 }
 
@@ -186,6 +217,7 @@ pub enum Verdict {
     Busy,
     /// 上次执行到一半电脑退出了，是新建任务：先照命令编号找建好的任务，找不到再执行。
     Recover,
+    StorageFailure,
     Run,
 }
 
@@ -220,9 +252,9 @@ pub fn check(saved: &Saved, busy: &HashSet<String>, id: &str, at: u64, command: 
 }
 
 /// 开始执行：先记下来（要保存），电脑在执行中退出时下次能认出来。
-pub fn start(saved: &mut Saved, id: &str, at: u64, now: u64) {
+pub fn start(saved: &mut Saved, id: &str, at: u64, now: u64, fork: Option<TaskId>) {
     if !saved.is_running(id) {
-        saved.running.push(RunningCommand { id: id.to_string(), at: now, sent: at });
+        saved.running.push(RunningCommand { id: id.to_string(), at: now, sent: at, fork });
     }
 }
 
@@ -275,6 +307,7 @@ mod tests {
     #[test]
     fn a_review_round_fits_a_message() {
         let finding = |id| duolo_core::wire::FindingOverview {
+            revision: 0,
             id,
             severity: "critical".into(),
             location: None,
@@ -299,6 +332,16 @@ mod tests {
         else {
             panic!()
         };
+    }
+
+    #[test]
+    fn a_round_with_only_escaped_metadata_always_fits() {
+        let huge = "\0".repeat(MAX_PLAIN);
+        let review = serde_json::from_value(serde_json::json!({
+            "finishedAt":1,"ok":true,"verdict":"issues","summary":huge,"reason":huge,"focus":huge,"reviewer":huge
+        }))
+        .unwrap();
+        assert!(encode(review_round(TaskId(1), 1, Round::Kept(Box::new(review), String::new()))).len() <= MAX_PLAIN);
     }
 
     #[test]
@@ -346,7 +389,7 @@ mod tests {
     #[test]
     fn a_fork_cut_short_is_recovered_like_a_new_task() {
         let mut saved = Saved::default();
-        start(&mut saved, "c1", 1_000, 1_000);
+        start(&mut saved, "c1", 1_000, 1_000, None);
         let handoff =
             |mode| Command::Handoff { task: TaskId(1), to: "codex".into(), mode, request: String::new(), seen: None };
         let none = HashSet::new();
@@ -364,7 +407,7 @@ mod tests {
     fn a_resend_while_running_waits_for_the_first() {
         let mut saved = Saved::default();
         let send = Command::SendMessage { task: TaskId(1), text: "go".into() };
-        start(&mut saved, "c1", 1_000, 1_000);
+        start(&mut saved, "c1", 1_000, 1_000, None);
         let busy = HashSet::from(["c1".to_string()]);
         assert_eq!(check(&saved, &busy, "c1", 1_000, &send, 1_500), Verdict::Busy);
         let ok = CommandResult { ok: true, task: None, error: None };
@@ -388,8 +431,8 @@ mod tests {
             reviewer: None,
         };
         let send = Command::SendMessage { task: TaskId(1), text: "go".into() };
-        start(&mut saved, "c1", 1_000, 1_000);
-        start(&mut saved, "c2", 1_000, 1_000);
+        start(&mut saved, "c1", 1_000, 1_000, None);
+        start(&mut saved, "c2", 1_000, 1_000, None);
         assert_eq!(check(&saved, &none, "c1", 1_000, &create, 2_000), Verdict::Recover);
         let Verdict::Refuse(result) = check(&saved, &none, "c2", 1_000, &send, 2_000) else { panic!() };
         assert_eq!(result.error.as_deref(), Some("commandUnconfirmed"));

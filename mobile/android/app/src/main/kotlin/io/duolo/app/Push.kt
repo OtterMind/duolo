@@ -32,6 +32,7 @@ object Push {
     const val EXTRA_PLAN = "io.duolo.app.plan"
     /** The state a notification was about: once the task has moved on, it is cleared (see [clear]). */
     private const val EXTRA_STATE = "io.duolo.app.state"
+    private const val EXTRA_AT = "io.duolo.app.noticeAt"
     private const val EXTRA_KEYS = "io.duolo.app.keys"
 
     /** What needs the user now (heads-up and sound), and what is done (quieter); the user tunes each in the system settings. */
@@ -98,7 +99,7 @@ object Push {
             .addExtras(
                 bundleOf(
                     EXTRA_COMPUTER to computer, EXTRA_TASK to notice.task, EXTRA_STATE to notice.state,
-                    EXTRA_KEYS to notice.keys.toTypedArray(),
+                    EXTRA_AT to notice.at, EXTRA_KEYS to notice.keys.toTypedArray(),
                 ),
             )
             .build()
@@ -124,7 +125,7 @@ object Push {
      * Clears [computer]'s notifications that no longer say what's true: about [opened] (the user is looking at it), and,
      * judged by an overview the computer just sent ([tasks], null until one came), those [Notice.isStale] says.
      */
-    fun clear(context: Context, computer: String, tasks: Map<Long, TaskOverview>?, opened: Long?) {
+    fun clear(context: Context, computer: String, tasks: Map<Long, TaskOverview>?, opened: Long?, noticeAt: Long = 0) {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
         val shown = runCatching { manager.activeNotifications }.getOrNull() ?: return
         val mine = shown.filter { it.notification.extras.getString(EXTRA_COMPUTER) == computer }
@@ -134,7 +135,8 @@ object Push {
             if (task == 0L || sbn.notification.flags and android.app.Notification.FLAG_GROUP_SUMMARY != 0) continue
             val keys = extras.getStringArray(EXTRA_KEYS)?.toList().orEmpty()
             val now = tasks?.get(task)?.let { it.state to it.waiting }
-            val stale = tasks != null && Notice.isStale(extras.getString(EXTRA_STATE), keys, now)
+            val at = extras.getLong(EXTRA_AT, 0)
+            val stale = tasks != null && at > 0 && noticeAt >= at && Notice.isStale(extras.getString(EXTRA_STATE), keys, now)
             if (task == opened || stale) manager.cancel(sbn.id)
         }
         // The group's summary alone, once every notification in it has gone.

@@ -157,6 +157,7 @@ interface Task {
   writer: string;
   reviewer: string;
   since: number;
+  turn?: number;
   updatedAt: number;
   prompt?: { seq: number; question: string; detail: string; options: string[] };
   reviewingSince?: number;
@@ -192,6 +193,7 @@ interface Task {
 }
 
 interface Finding {
+  revision?: number;
   id: number;
   severity: string;
   location: string | null;
@@ -266,6 +268,7 @@ const minute = 60_000;
 const tasks: Task[] = [];
 
 // The computer's AI accounts (wire.rs `AccountsOverview`): two for Claude, the first nearly used up, one for Codex.
+let accountVersion = "";
 let autoSwitch = true;
 const accounts: Record<string, Record<string, unknown>[]> = {
   claude: [
@@ -341,6 +344,7 @@ function addTask(project: string, title: string, branch: string, ago: number, wr
 }
 
 function record(task: Task, type: string, fields: Record<string, unknown> = {}, at = Date.now()) {
+  if (type === "message" && fields.speaker === "user") task.turn = (task.turn ?? 0) + 1;
   const event: Event = { task: task.id, seq: task.events.length + 1, at, type, ...fields };
   task.events.push(event);
   task.updatedAt = at;
@@ -584,6 +588,7 @@ function overview() {
   return {
     v: 1,
     type: "overview",
+    noticeAt: Date.now(),
     rev: ++rev,
     projects: [
       { id: "shop", name: "shop", branch: "main", branches: ["main", "develop"] },
@@ -721,13 +726,16 @@ function execute(command: Record<string, unknown>): { ok: boolean; task?: number
     broadcast(overview());
     return { ok: true };
   }
-  if (command.type === "choose_account") {
+  if (command.type === "choose_account" || command.type === "change_account") {
     const list = accounts[String(command.agent)];
     if (!list?.some((a) => a.id === command.account)) return { ok: false, error: "internal" };
+    if (command.type === "change_account" && (list.find(a => a.chosen)?.id !== command.previous || (command.expected != null && accountVersion !== command.expected))) return { ok: false, error: "taskChanged" };
+    accountVersion = String(command.version ?? "");
     for (const a of list) a.chosen = a.id === command.account;
     return { ok: true };
   }
   if (command.type === "set_auto_switch_account") {
+    accountVersion = "";
     autoSwitch = Boolean(command.on);
     return { ok: true };
   }
@@ -738,6 +746,7 @@ function execute(command: Record<string, unknown>): { ok: boolean; task?: number
       const to = String(command.to);
       const request = command.request ? String(command.request) : "";
       if (command.mode === "review") {
+        if (task.reviewRun !== undefined) return { ok: false, error: "reviewChanged" };
         startReview(task, to, request || undefined);
         return { ok: true };
       }
@@ -753,8 +762,8 @@ function execute(command: Record<string, unknown>): { ok: boolean; task?: number
         return { ok: true, task: fork.id };
       }
       // A relay stops a writer the user saw: one that moved on since isn't stopped.
-      const seen = command.seen as { writer?: string; since?: number } | undefined;
-      if (seen && (seen.writer !== task.writer || seen.since !== task.since)) return { ok: false, error: "taskChanged" };
+      const seen = command.seen as { writer?: string; since?: number; turn?: number } | undefined;
+      if (!seen || seen.writer !== task.writer || seen.since !== task.since || seen.turn !== (task.turn ?? 0)) return { ok: false, error: "taskChanged" };
       const from = task.writer;
       task.writer = to;
       task.resumable = [...new Set([...(task.resumable ?? []), from])];
@@ -804,6 +813,7 @@ function execute(command: Record<string, unknown>): { ok: boolean; task?: number
       startReview(task);
       return { ok: true };
     case "review_with":
+      if (task.reviewRun !== undefined) return { ok: false, error: "reviewChanged" };
       startReview(task, command.reviewer ? String(command.reviewer) : undefined, command.focus ? String(command.focus) : undefined);
       return { ok: true };
     case "cancel_review":
@@ -832,9 +842,12 @@ function execute(command: Record<string, unknown>): { ok: boolean; task?: number
       later(5000, () => update(task, () => (say(task, "agent", "Fixed them."), status(task, "idle"))));
       return { ok: true };
     }
-    case "decide_finding": {
+    case "decide_finding": return { ok: false, error: "reviewChanged" };
+    case "decide_finding_seen": {
       const finding = task.review?.findings?.find((f) => f.id === command.item);
       if (!finding) return { ok: false, error: "internal" };
+      if (command.round !== (task.review?.round ?? 1) || command.revision !== (finding.revision ?? 0) || finding.fixed !== false || finding.decision) return { ok: false, error: "reviewChanged" };
+      finding.revision = (finding.revision ?? 0) + 1;
       finding.decision = String(command.decision);
       finding.open = finding.decision === "must_fix";
       if (finding.decision === "must_fix") {
@@ -864,6 +877,8 @@ function onPhoneMessage(phone: Phone, text: string) {
   const message = JSON.parse(text);
   received.push(message);
   switch (message.type) {
+    case "fork_status":
+      return sendTo(phone, { v: 1, type: "result", id: message.id, result: done.get(message.id) ?? { ok: false, error: "commandUnconfirmed" } });
     case "sync":
       return sendTo(phone, overview());
     case "review_round": {

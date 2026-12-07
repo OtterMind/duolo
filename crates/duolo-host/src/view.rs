@@ -317,6 +317,7 @@ pub struct ReviewView {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FindingView {
+    pub revision: u64,
     pub id: u32,
     /// `critical`、`suggestion` 或 `style`。
     pub severity: &'static str,
@@ -1137,6 +1138,7 @@ pub(crate) fn review_view(engine: &Engine, r: &Review) -> ReviewView {
 
 fn finding_view(f: &Finding) -> FindingView {
     FindingView {
+        revision: f.revision,
         id: f.id,
         severity: match f.severity {
             Severity::Critical => "critical",

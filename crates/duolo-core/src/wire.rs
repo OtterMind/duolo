@@ -65,6 +65,8 @@ impl<T> Packet<T> {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", rename_all_fields = "camelCase")]
 pub enum PhoneMessage {
+    /// Looks up a previously submitted fork without authorizing a new one.
+    ForkStatus { id: String, task: TaskId },
     /// 要一份最新的总览（打开应用、重新连上时）。
     Sync {
         /// 手机已保存的版本。相同就不用重发；旧手机不带这个字段。
@@ -384,6 +386,9 @@ pub struct Overview {
     /// When [`Overview::badge`] was counted (the computer's Unix milliseconds), to keep the newer of it and a push's.
     #[serde(default, skip_serializing_if = "is_zero_u64")]
     pub badge_at: u64,
+    /// Source time of the waiting keys and task states used to withdraw notifications.
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub notice_at: u64,
 }
 
 /// The bot's home for the phone: capabilities by group (already translated), shortcuts, follow-ups.
@@ -682,8 +687,8 @@ pub struct ProjectOverview {
     /// The agents installed on the project's remote host, as it knows them (whether each reviews); a remote task's
     /// reviewer and handoff candidates. Empty for this computer's projects: theirs are [`Overview::agents`] not
     /// [`AgentOption::elsewhere`].
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub agents: Vec<AgentOption>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agents: Option<Vec<AgentOption>>,
 }
 
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -778,6 +783,8 @@ pub struct PromptOverview {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReviewOverview {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub truncated: bool,
     /// Unix 毫秒。
     pub finished_at: u64,
     pub ok: bool,
@@ -819,6 +826,8 @@ fn is_zero_u64(n: &u64) -> bool {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FindingOverview {
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub revision: u64,
     pub id: u32,
     /// `critical`、`suggestion` 或 `style`。
     pub severity: String,
@@ -954,7 +963,9 @@ impl Command {
             Self::CancelReview { .. } => Some(feature::CANCEL_REVIEW),
             Self::SendFindings { .. } => Some(feature::SEND_FINDINGS),
             Self::Handoff { .. } => Some(feature::HANDOFF),
-            Self::ChooseAccount { .. } | Self::SetAutoSwitchAccount { .. } => Some(feature::ACCOUNTS),
+            Self::ChooseAccount { .. } | Self::ChangeAccount { .. } | Self::SetAutoSwitchAccount { .. } => {
+                Some(feature::ACCOUNTS)
+            }
             _ => None,
         }
     }

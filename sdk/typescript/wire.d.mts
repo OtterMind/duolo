@@ -21,7 +21,7 @@ export type BotToolRunParams = { params?: unknown; tool: string };
 
 export type BotWakeOverview = { id: number; message: string; when: string };
 
-export type Command = ({ base?: string | null; branch?: string | null; project: string; prompt: string; repo?: string | null; reviewer?: string | null; type: "create_task"; writer?: string | null } | { task: number; text: string; type: "send_message" } | { option: number; prompt?: number | null; task: number; type: "answer" } | { keys: Array<string>; screen: string; task: number; type: "press_keys" } | { task: number; type: "interrupt" } | { task: number; type: "start_review" } | { agent: string; task: number; type: "switch_writer" } | { task: number; type: "resume_session" } | { agent: string; task: number; type: "set_reviewer" } | { task: number; type: "close_task" } | { type: "open_bot" } | { type: "new_bot_conversation" } | { items?: Array<number> | null; plan: number; type: "approve_plan" } | { plan: number; type: "discard_plan" } | { type: "cancel_wake"; wake: number } | { automation: number; enabled: boolean; type: "set_automation_enabled" } | { automation: number; type: "run_automation" } | { decision: string; item: number; task: number; type: "decide_finding" } | { focus?: string | null; reason?: string | null; reviewer?: string | null; task: number; type: "review_with" } | { run: number; task: number; type: "cancel_review" } | { items?: Array<number> | null; round: number; task: number; type: "send_findings" } | { mode: HandoffMode; request?: string; seen?: (HandoffSeen | null); task: number; to: string; type: "handoff" } | { account: string; agent: string; type: "choose_account" } | { on: boolean; type: "set_auto_switch_account" });
+export type Command = ({ base?: string | null; branch?: string | null; project: string; prompt: string; repo?: string | null; reviewer?: string | null; type: "create_task"; writer?: string | null } | { task: number; text: string; type: "send_message" } | { option: number; prompt?: number | null; task: number; type: "answer" } | { keys: Array<string>; screen: string; task: number; type: "press_keys" } | { task: number; type: "interrupt" } | { task: number; type: "start_review" } | { agent: string; task: number; type: "switch_writer" } | { task: number; type: "resume_session" } | { agent: string; task: number; type: "set_reviewer" } | { task: number; type: "close_task" } | { type: "open_bot" } | { type: "new_bot_conversation" } | { items?: Array<number> | null; plan: number; type: "approve_plan" } | { plan: number; type: "discard_plan" } | { type: "cancel_wake"; wake: number } | { automation: number; enabled: boolean; type: "set_automation_enabled" } | { automation: number; type: "run_automation" } | { decision: string; item: number; revision: number; round: number; task: number; type: "decide_finding_seen" } | { decision: string; item: number; task: number; type: "decide_finding" } | { focus?: string | null; reason?: string | null; reviewer?: string | null; task: number; type: "review_with" } | { run: number; task: number; type: "cancel_review" } | { items?: Array<number> | null; round: number; task: number; type: "send_findings" } | { mode: HandoffMode; request?: string; seen?: (HandoffSeen | null); task: number; to: string; type: "handoff" } | { account: string; agent: string; expected?: string | null; previous: string; type: "change_account"; version: string } | { account: string; agent: string; type: "choose_account" } | { on: boolean; type: "set_auto_switch_account" });
 
 export type CommandResult = { error?: string | null; ok: boolean; task?: number | null };
 
@@ -37,7 +37,7 @@ export type EventsSinceParams = { after: number; task: number };
 
 export type ExecuteParams = { command: Command; id: string };
 
-export type FindingOverview = { decision?: string | null; fixed?: boolean | null; id: number; location?: string | null; note?: string; open?: boolean; severity: string; text: string };
+export type FindingOverview = { decision?: string | null; fixed?: boolean | null; id: number; location?: string | null; note?: string; open?: boolean; revision?: number; severity: string; text: string };
 
 export type GrantInheritParams = { resource: string; task: number };
 
@@ -65,7 +65,7 @@ export type LogParams = { level: LogLevel; message: string };
 
 export type NotifyParams = { body: string; task?: number | null; title: string };
 
-export type Overview = { agents?: Array<AgentOption>; automations?: Array<AutomationOverview>; automationsDisabled?: boolean; badge?: number | null; badgeAt?: number; bot?: number | null; botAsk?: (BotAskOverview | null); botHome?: (BotHomeOverview | null); dispatchDisabled?: boolean; features?: Array<string>; plans?: Array<PlanOverview>; projects?: Array<ProjectOverview>; rev: number; reviewer?: string; reviewsDisabled?: boolean; tasks?: Array<TaskOverview>; theme?: (PhoneTheme | null); voice?: VoiceOverview; writer?: string };
+export type Overview = { agents?: Array<AgentOption>; automations?: Array<AutomationOverview>; automationsDisabled?: boolean; badge?: number | null; badgeAt?: number; bot?: number | null; botAsk?: (BotAskOverview | null); botHome?: (BotHomeOverview | null); dispatchDisabled?: boolean; features?: Array<string>; noticeAt?: number; plans?: Array<PlanOverview>; projects?: Array<ProjectOverview>; rev: number; reviewer?: string; reviewsDisabled?: boolean; tasks?: Array<TaskOverview>; theme?: (PhoneTheme | null); voice?: VoiceOverview; writer?: string };
 
 export type PhoneTheme = { dark?: Record<string, string>; light?: Record<string, string> };
 
@@ -81,7 +81,7 @@ export type PluginEvent = (TaskEvent | QuotaEvent | TaskStates);
 
 export type ProjectGrants = { defaults: Record<string, string>; tasks: Array<TaskGrants> };
 
-export type ProjectOverview = { agents?: Array<AgentOption>; branch?: string; branches?: Array<string>; host?: string | null; id: string; missing?: Array<string>; name: string };
+export type ProjectOverview = { agents?: Array<AgentOption> | null; branch?: string; branches?: Array<string>; host?: string | null; id: string; missing?: Array<string>; name: string };
 
 export type PromptOverview = { detail?: string; options: Array<string>; question: string; seq: number };
 
@@ -91,7 +91,7 @@ export type QuotaEvent = { account: number; agent: string; at: number; minutes?:
 
 export type QuotaKind = "quota_changed" | "quota_warning" | "quota_limit" | "quota_reset";
 
-export type ReviewOverview = { earlier?: Array<number>; findings?: Array<FindingOverview>; finishedAt: number; focus?: string | null; issues?: number; ok: boolean; reason?: string | null; reviewer?: string | null; round?: number; summary?: string; verdict: string };
+export type ReviewOverview = { earlier?: Array<number>; findings?: Array<FindingOverview>; finishedAt: number; focus?: string | null; issues?: number; ok: boolean; reason?: string | null; reviewer?: string | null; round?: number; summary?: string; truncated?: boolean; verdict: string };
 
 export type ScheduleFireParams = { run: number; schedule: string };
 

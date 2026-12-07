@@ -1868,6 +1868,7 @@
   "mobile.review.stopTitle": "Fermare la revisione?",
   "mobile.review.stopBody": "{agent} sta revisionando da {time}. Quanto trovato finora non verrà conservato.",
   "mobile.review.roundGone": "Il computer non conserva più questo turno.",
+  "mobile.review.shortened": "Questa vista mostra una revisione abbreviata.",
   "mobile.review.roundUnavailable": "Al momento non è stato possibile recuperare questo turno da dove gira l’attività.",
   "mobile.handoff.stopTitle": "Fermare {agent} adesso?",
   "mobile.accounts.inUse": "{n} in esecuzione",

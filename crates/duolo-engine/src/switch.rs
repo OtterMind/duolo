@@ -236,6 +236,7 @@ carry over, so you get this handoff instead."
         };
         let request = request.trim();
         let title = if request.is_empty() { parent.title.clone() } else { derive_title(request) };
+        let project_instance = self.state.project(&parent.project).ok_or(UserError::ProjectNotFound)?.instance.clone();
         let new_id = self.update(|state| Ok(state.allocate_task_id()))?;
         let branch = duolo_git::unique_branch(&repo, &parent.branch);
         let worktree = self.paths().worktrees().join(&parent.project.0).join(format!("{new_id}-{}", slug(&title)));
@@ -270,7 +271,7 @@ carry over, so you get this handoff instead."
             answers: Vec::new(),
             trust_grants: Some(Vec::new()),
         };
-        Ok(NewTask { task, repo, like: Some(parent.worktree) })
+        Ok(NewTask { task, repo, like: Some(parent.worktree), project_instance, checkout_ref: None })
     }
 
     /// 换审阅的 Agent，下一次审阅起生效。正在进行的审阅不受影响。

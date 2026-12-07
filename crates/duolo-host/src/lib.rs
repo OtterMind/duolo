@@ -114,6 +114,8 @@ fn spawn_snapshot_loop(state: Arc<Runtime>, ui: Arc<dyn Ui>) {
         let mut live_at = std::time::Instant::now() - std::time::Duration::from_secs(60);
         let mut accounts_rev = None;
         // The app icon's number and since when: the overview changes only when the number does.
+        let mut notice_at = 0;
+        let mut notice_states = Vec::new();
         let mut counted: Option<(u32, u64)> = None;
         loop {
             let link = state.link.get();
@@ -173,6 +175,13 @@ fn spawn_snapshot_loop(state: Arc<Runtime>, ui: Arc<dyn Ui>) {
                     push.at = states.at;
                 }
             }
+            if states.tasks != notice_states || !pushes.is_empty() {
+                notice_at = states.at.max(notice_at + 1);
+                notice_states.clone_from(&states.tasks);
+                for push in &mut pushes {
+                    push.at = notice_at;
+                }
+            }
             ui.background_status(&snapshot, &remote, &due);
             if let Some((link, _)) = link {
                 link.notify(pushes);
@@ -184,6 +193,7 @@ fn spawn_snapshot_loop(state: Arc<Runtime>, ui: Arc<dyn Ui>) {
                 if let Some(hosts) = state.hosts.get() {
                     state.remote.phone_parts(hosts, false).add_to(&mut overview);
                 }
+                overview.notice_at = notice_at;
                 overview.badge = Some(badge);
                 overview.badge_at = counted.map_or(states.at, |(_, at)| at);
                 let all: Vec<_> = events.iter().chain(&remote_events).cloned().collect();

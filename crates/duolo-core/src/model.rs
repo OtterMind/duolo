@@ -53,6 +53,9 @@ pub struct AgentKey {
 /// 一个 git 仓库。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Project {
+    /// Identifies an addition of this project even when its folder name is reused.
+    #[serde(default)]
+    pub instance: String,
     pub id: ProjectId,
     pub name: String,
     pub root: PathBuf,
@@ -526,6 +529,8 @@ pub struct Review {
 /// 审阅提出的一条问题，以及之后的处理。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Finding {
+    #[serde(default)]
+    pub revision: u64,
     /// 结论里的编号，写代码的 Agent 回应时用它。
     pub id: u32,
     pub severity: Severity,
@@ -616,7 +621,15 @@ fn parse_finding(line: &str) -> Option<Finding> {
         }
         None => (None, rest),
     };
-    (!text.is_empty()).then(|| Finding { id, severity, location, text: text.to_string(), reply: None, decision: None })
+    (!text.is_empty()).then(|| Finding {
+        revision: 0,
+        id,
+        severity,
+        location,
+        text: text.to_string(),
+        reply: None,
+        decision: None,
+    })
 }
 
 /// 审阅结论的判断，来自结论第一行的标记（见 `DEFAULT_REVIEW_PROMPT`）。
@@ -763,11 +776,18 @@ pub struct State {
     /// command after Duolo quit half-way finishes the same task instead of making another (`duolo_engine::ops::created_by`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pending_creations: Vec<PendingCreation>,
+    /// Creation receipts outlive the task and the RPC that requested it.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub creation_results: BTreeMap<String, (u64, crate::CommandResult)>,
 }
 
 /// A task being created for command `origin` (see [`State::pending_creations`]).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PendingCreation {
+    #[serde(default)]
+    pub project_instance: String,
+    #[serde(default)]
+    pub checkout_ref: Option<String>,
     pub origin: String,
     /// When it was reserved (Unix seconds).
     pub at: u64,
@@ -797,6 +817,7 @@ impl Default for State {
             bot_wakes: Vec::new(),
             next_wake_id: Self::first_task_id(),
             pending_creations: Vec::new(),
+            creation_results: Default::default(),
         }
     }
 }
@@ -878,6 +899,7 @@ mod tests {
     fn project_ids_do_not_collide() {
         let mut state = State::default();
         state.projects.push(Project {
+            instance: String::new(),
             id: ProjectId("shop".into()),
             name: "shop".into(),
             root: "/a/shop".into(),

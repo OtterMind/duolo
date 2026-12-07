@@ -500,6 +500,7 @@
   "mobile.perm.microphone": "Duolo はコーディングエージェントに話しかけるためにマイクを使用します。",
   "error.chatUnsupported": "この Agent はチャットモードに対応していません。",
   "error.chatCannotContinue": "この Agent のチャットモードは、ターミナルで始めた会話を続けられません。会話はターミナルのままです。チャットモードを使うには新しいタスクを作成してください。",
+  "error.sessionNotKnownYet": "この会話がどのセッションか Duolo がまだ特定できていないため、チャットモードで続けられません。会話はターミナルのままです。数秒後にもう一度切り替えてください。",
   "task.surfaceTerminal": "ターミナル：{agent} 自身のコマンドライン",
   "task.surfaceChat": "チャット：ここで {agent} と会話（同じセッションを継続）",
   "task.surfaceChatTitle": "チャットに切り替えますか？",

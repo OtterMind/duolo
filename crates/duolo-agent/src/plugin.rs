@@ -493,6 +493,12 @@ impl Plugin {
         })
     }
 
+    /// Duolo comes to know the session of a conversation in the terminal: it picks the id, or finds it in the
+    /// agent's session records or session list (possibly a few seconds after the start).
+    pub fn learns_session(&self) -> bool {
+        self.assigns_session() || self.manifest.transcript.is_some() || self.manifest.session_list.is_some()
+    }
+
     /// Chat mode can continue a conversation started in the terminal (see `[chat].continues_terminal`).
     pub fn chat_continues_terminal(&self) -> bool {
         self.manifest.chat.as_ref().is_some_and(|c| c.continues_terminal)

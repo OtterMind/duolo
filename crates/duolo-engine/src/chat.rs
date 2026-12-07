@@ -49,10 +49,19 @@ impl Engine {
         }
         // A conversation its chat mode cannot pick up stays where it is, instead of the task starting over in a
         // new session; the user decides (a new task runs in chat mode).
-        let started = self.state.task(task).and_then(|t| t.agent(key.agent)).is_some_and(|a| a.launched);
+        let agent = self.state.task(task).and_then(|t| t.agent(key.agent));
+        let started = agent.is_some_and(|a| a.launched);
         let continues = self.agents.get(&kind).is_ok_and(|p| p.chat_continues_terminal());
-        if surface == Surface::Chat && self.surface_of(key) == Surface::Terminal && started && !continues {
+        let moving = surface == Surface::Chat && self.surface_of(key) == Surface::Terminal && started;
+        if moving && !continues {
             return Err(UserError::ChatCannotContinue.into());
+        }
+        // Its session is found a moment after the start (goose's session list): until then chat mode could not
+        // pick the conversation up and would start over, so it stays in the terminal. An agent whose session is
+        // never known in the terminal is still handed over (chat mode takes the latest one of the folder).
+        let learns = self.agents.get(&kind).is_ok_and(|p| p.learns_session());
+        if moving && learns && agent.is_some_and(|a| a.session.is_none()) {
+            return Err(UserError::SessionNotKnownYet.into());
         }
         if self.surface_of(key) != surface {
             self.available_agent(&kind)?;
@@ -407,6 +416,46 @@ mod tests {
         assert_eq!(err.downcast_ref(), Some(&UserError::ChatCannotContinue));
         assert_eq!(engine.surface_of(key), Surface::Terminal);
         assert!(engine.set_surface(fresh, Surface::Chat).is_ok(), "nothing to continue yet");
+        engine.shutdown();
+    }
+
+    /// goose: the session of a conversation in the terminal is found a moment after the start. Before that,
+    /// switching to chat would start over (a new session, the task sent again), so it stays in the terminal;
+    /// once it is known, it moves.
+    #[test]
+    fn a_conversation_moves_to_chat_once_its_session_is_known() {
+        let (dir, engine, project) = engine("permission.txt");
+        drop(engine);
+        let plugin = dir.path().join("home/agents/listed");
+        std::fs::create_dir_all(&plugin).unwrap();
+        let manifest = "schema = 1\nid = \"listed\"\nname = \"Listed\"\ncommand = \"sh\"\n\
+                        [start]\nargs = [\"-c\", \"cat\"]\nresume_session_args = [\"--resume\", \"{session}\"]\n\
+                        [session_list]\nargs = [\"list\"]\nid = \"id\"\ndirectory = \"dir\"\ncreated = \"at\"\n\
+                        [chat]\nprotocol = \"acp\"\nargs = []\n";
+        std::fs::write(plugin.join("agent.toml"), manifest).unwrap();
+        let mut engine = Engine::open(Paths::at(dir.path().join("home"))).unwrap();
+        engine.set_agent_home(dir.path().join("user-home"));
+        let opts = crate::TaskOptions { writer: Some(AgentKind("listed".into())), ..Default::default() };
+        let task = engine.create_task_with(&project, "x", &opts).unwrap();
+        let key = engine.writer_key(task).unwrap();
+        let mark = |engine: &mut Engine, session: Option<&str>| {
+            let session = session.map(str::to_string);
+            engine
+                .update(|state| {
+                    let agent = state.task_mut(task).unwrap().agent_mut(key.agent).unwrap();
+                    agent.launched = true;
+                    agent.session = session;
+                    Ok(())
+                })
+                .unwrap();
+        };
+        mark(&mut engine, None);
+        let err = engine.set_surface(task, Surface::Chat).unwrap_err();
+        assert_eq!(err.downcast_ref(), Some(&UserError::SessionNotKnownYet));
+        assert_eq!(engine.surface_of(key), Surface::Terminal);
+        mark(&mut engine, Some("20261206_8"));
+        engine.set_surface(task, Surface::Chat).unwrap();
+        assert_eq!(engine.surface_of(key), Surface::Chat);
         engine.shutdown();
     }
 

@@ -500,6 +500,7 @@
   "mobile.perm.microphone": "Duolo utilise le micro pour que vous parliez à vos agents de développement.",
   "error.chatUnsupported": "Cet agent ne prend pas en charge le mode chat.",
   "error.chatCannotContinue": "Le mode chat de cet agent ne peut pas poursuivre une conversation commencée dans son terminal. Elle reste dans le terminal ; pour utiliser le mode chat, créez une nouvelle tâche.",
+  "error.sessionNotKnownYet": "Duolo n'a pas encore trouvé dans quelle session se trouve cette conversation : le mode chat ne pourrait pas la poursuivre. Elle reste dans le terminal ; réessayez de basculer dans quelques secondes.",
   "task.surfaceTerminal": "Terminal : la ligne de commande de {agent}",
   "task.surfaceChat": "Chat : parler à {agent} ici, même session",
   "task.surfaceChatTitle": "Passer au chat ?",

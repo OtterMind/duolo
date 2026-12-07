@@ -62,11 +62,12 @@ const many = Array.from({ length: 10 }, (_, i) => reviewer(i === 0 ? "codex" : `
 let root: Root | null = null;
 
 afterEach(async () => {
-  await page.viewport(1280, 800);
+  // Unmounted first: the open menu would follow the resize outside act().
   act(() => root?.unmount());
   root = null;
   document.body.innerHTML = "";
   vi.restoreAllMocks();
+  await page.viewport(1280, 800);
 });
 
 /**

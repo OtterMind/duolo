@@ -44,7 +44,7 @@ describe("useEnvironment", () => {
     const calls = pendingChecks();
     mount();
     expect([current.env, current.status]).toEqual([null, "checking"]);
-    act(() => current.check());
+    act(() => void current.check());
     calls[0].resolve(checks(2));
     await settle();
     expect([current.env?.length, current.status]).toEqual([2, "done"]);
@@ -53,11 +53,11 @@ describe("useEnvironment", () => {
   it("goes back to checking for every new check, and says when one fails", async () => {
     const calls = pendingChecks();
     mount();
-    act(() => current.check());
+    act(() => void current.check());
     calls[0].resolve(checks(2));
     await settle();
     // E.g. a review plugin was turned on.
-    act(() => current.check());
+    act(() => void current.check());
     expect(current.status).toBe("checking");
     calls[1].reject(new Error("environment check failed"));
     await settle();
@@ -68,7 +68,7 @@ describe("useEnvironment", () => {
   it("says the first check failed with nothing to show", async () => {
     const calls = pendingChecks();
     mount();
-    act(() => current.check());
+    act(() => void current.check());
     calls[0].reject(new Error("environment check failed"));
     await settle();
     expect([current.env, current.status]).toEqual([[], "failed"]);
@@ -77,8 +77,8 @@ describe("useEnvironment", () => {
   it("ignores an earlier check answering after a later one", async () => {
     const calls = pendingChecks();
     mount();
-    act(() => current.check());
-    act(() => current.check());
+    act(() => void current.check());
+    act(() => void current.check());
     calls[1].resolve(checks(3));
     await settle();
     calls[0].reject(new Error("stale"));
@@ -86,14 +86,44 @@ describe("useEnvironment", () => {
     expect([current.env?.length, current.status]).toEqual([3, "done"]);
   });
 
-  it("takes an answer from elsewhere over a check still running", async () => {
+  // The setup dialog checks after each step; meanwhile the user may close it and turn on a review plugin, which
+  // checks again. The dialog's check answering last, or after it closed, must not bring back the list from before.
+  it("keeps a check started later when the setup dialog's earlier check answers", async () => {
     const calls = pendingChecks();
     mount();
-    act(() => current.check());
-    act(() => current.accept(checks(1)));
-    expect(current.status).toBe("done");
-    calls[0].resolve(checks(4));
+    let dialogGot: Check[] | null | undefined;
+    act(() => void current.check().then((env) => (dialogGot = env)));
+    act(() => void current.check());
+    calls[0].resolve(checks(1));
     await settle();
-    expect(current.env?.length).toBe(1);
+    expect(dialogGot?.length, "the dialog still gets its own answer").toBe(1);
+    expect([current.env, current.status]).toEqual([null, "checking"]);
+    calls[1].resolve(checks(4));
+    await settle();
+    expect([current.env?.length, current.status]).toEqual([4, "done"]);
+  });
+
+  it("keeps a check started later when the setup dialog's earlier check answers after it", async () => {
+    const calls = pendingChecks();
+    mount();
+    let dialogGot: Check[] | null | undefined;
+    act(() => void current.check().then((env) => (dialogGot = env)));
+    act(() => void current.check());
+    calls[1].resolve(checks(4));
+    await settle();
+    calls[0].resolve(checks(1));
+    await settle();
+    expect(dialogGot?.length).toBe(1);
+    expect([current.env?.length, current.status]).toEqual([4, "done"]);
+  });
+
+  it("gives a failed check's caller null", async () => {
+    const calls = pendingChecks();
+    mount();
+    let got: Check[] | null | undefined;
+    act(() => void current.check().then((env) => (got = env)));
+    calls[0].reject(new Error("environment check failed"));
+    await settle();
+    expect(got).toBeNull();
   });
 });

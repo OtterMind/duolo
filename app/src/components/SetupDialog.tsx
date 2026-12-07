@@ -31,7 +31,7 @@ export function SetupDialog({
   agent,
   account,
   step,
-  onEnv,
+  checkEnv,
   onClose: close,
 }: {
   agent: AgentOption;
@@ -39,8 +39,8 @@ export function SetupDialog({
   account?: string;
   /** 从哪一步开始；没给时按现状决定。 */
   step?: SetupStep;
-  /** 每步结束后重新检查的环境，交给 App 更新。 */
-  onEnv(env: Check[]): void;
+  /** Checks the environment again after each step, through the app's check so a later one isn't undone (null when it failed). */
+  checkEnv(): Promise<Check[] | null>;
   onClose(): void;
 }) {
   const t = useT();
@@ -123,8 +123,7 @@ export function SetupDialog({
 
   /** 一步结束：重新检查环境，决定下一步。 */
   const next = async (finished: SetupStep, success: boolean) => {
-    const env = await api.environment().catch(() => null);
-    if (env) onEnv(env);
+    const env = await checkEnv();
     const fresh = env && agentOptions(env).find((a) => a.id === agent.id);
     if (!success) return setPhase({ kind: "failed", why: t("setup.failed") });
     // 登录某个账号：只看这个账号登录好了没有。

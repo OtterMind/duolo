@@ -84,7 +84,9 @@ const UPDATE_OFFER_EVERY_MS = 60 * 60 * 1000;
 export function App() {
   const t = useT();
   const [snap, setSnap] = useState<Snapshot | null>(null);
-  const { env, status: envStatus, check: refreshEnv, accept: acceptEnv } = useEnvironment();
+  const { env, status: envStatus, check: checkEnv } = useEnvironment();
+  /** Checks the environment again, e.g. after the user installed Claude or Codex. Returns nothing: it is also run as an effect. */
+  const refreshEnv = useCallback(() => void checkEnv(), [checkEnv]);
   /** 配置里默认的写代码和审阅 Agent。 */
   const [agentDefaults, setAgentDefaults] = useState<AgentChoice | null>(null);
   const [view, setView] = useState<View>({ kind: "empty" });
@@ -1050,7 +1052,7 @@ export function App() {
           agent={setupOption}
           account={setup?.account}
           step={setup?.step}
-          onEnv={acceptEnv}
+          checkEnv={checkEnv}
           onClose={() => {
             setSetup(null);
             refreshEnv();

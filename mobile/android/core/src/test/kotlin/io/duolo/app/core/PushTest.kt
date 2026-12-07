@@ -3,6 +3,7 @@ package io.duolo.app.core
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -47,6 +48,48 @@ class PushTest {
             val (title, body) = WireJson.decodeFromJsonElement<Notice>(c.at("notice")).display(t)
             assertEquals(c.at("name").string, c.at("title").string, title)
             assertEquals(c.at("name").string, c.at("body").string, body)
+        }
+    }
+
+    /** Which pushes go to the "Needs you" channel: what needs the user now. */
+    @Test
+    fun urgencyLikeTheContract() {
+        for (c in behavior.at("pushLevels").at("cases").jsonArray) {
+            val notice = WireJson.decodeFromJsonElement<Notice>(kotlinx.serialization.json.buildJsonObject {
+                put("task", kotlinx.serialization.json.JsonPrimitive(1))
+                c.at("notice").jsonObject.forEach { (key, value) -> put(key, value) }
+            })
+            assertEquals(c.at("notice").toString(), c.at("urgent").jsonPrimitive.content == "true", notice.isUrgent)
+        }
+    }
+}
+
+/** What a computer, or the host a task is on, can do (contract `features`). Same as iOS's FeatureTests. */
+class FeatureTest {
+    private val behavior = Repo.json("mobile/contract/behavior.json")
+
+    @Test
+    fun availabilityLikeTheContract() {
+        for (c in behavior.at("features").at("cases").jsonArray) {
+            val project = c.at("project").jsonObject
+            val overview = Overview(
+                rev = 1,
+                features = c.at("features").jsonArray.map { it.jsonPrimitive.content },
+                projects = listOf(
+                    ProjectOverview(
+                        id = "p", name = "shop",
+                        host = project["host"]?.jsonPrimitive?.content,
+                        missing = project.getValue("missing").jsonArray.map { it.jsonPrimitive.content },
+                    ),
+                ),
+            )
+            val task = TaskOverview(id = 3, project = "p", title = "t", status = "idle", writer = AgentOption("claude", "Claude"), reviewer = AgentOption("codex", "Codex"), updatedAt = 1)
+            val out = when (overview.availability(c.at("feature").jsonPrimitive.content, task)) {
+                Availability.Available -> "available"
+                Availability.ComputerTooOld -> "computerTooOld"
+                is Availability.HostTooOld -> "hostTooOld"
+            }
+            assertEquals(c.at("name").jsonPrimitive.content, c.at("out").jsonPrimitive.content, out)
         }
     }
 }

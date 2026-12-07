@@ -2,6 +2,7 @@ package io.duolo.app
 
 import io.duolo.app.core.BotAsk
 import io.duolo.app.core.Command
+import io.duolo.app.core.Feature
 import io.duolo.app.core.Localizer
 import io.duolo.app.core.MarkdownBlock
 import io.duolo.app.core.MarkdownBlocks
@@ -113,6 +114,8 @@ fun TaskScreen(id: Long, back: () -> Unit, openLocalhost: (LocalhostTarget) -> U
     var draft by rememberSaveable { mutableStateOf("") }
     var steps by rememberSaveable { mutableStateOf(false) }
     var confirmClose by rememberSaveable { mutableStateOf(false) }
+    var reviewing by rememberSaveable { mutableStateOf(false) }
+    var confirmStopReview by rememberSaveable { mutableStateOf(false) }
     var pickLocalhost by rememberSaveable { mutableStateOf(false) }
     // Duolo Bot: what waits for you (and which item to open first), and the + by its input.
     val bot = id == model.overview?.bot
@@ -168,7 +171,8 @@ fun TaskScreen(id: Long, back: () -> Unit, openLocalhost: (LocalhostTarget) -> U
                 model.submit(Command.NewBotConversation)
             }), crew = { crewOpen = true })
         } else {
-            TaskHeader(row, back, showSteps = { steps = true }, close = { confirmClose = true }, pickLocalhost = { pickLocalhost = true })
+            TaskHeader(row, back, showSteps = { steps = true }, close = { confirmClose = true }, pickLocalhost = { pickLocalhost = true },
+                review = { reviewing = true })
         }
         if (row == null) {
             Box(Modifier.fillMaxSize(), Alignment.Center) { Label(t("error.taskNotFound"), color = palette.muted) }
@@ -205,7 +209,7 @@ fun TaskScreen(id: Long, back: () -> Unit, openLocalhost: (LocalhostTarget) -> U
                             Label(t("mobile.prompt.unreadable"), size = 14.sp, color = palette.wait)
                         }
                     }
-                    Activity(row, timeline) { steps = true }
+                    Activity(row, timeline, stopReview = { confirmStopReview = true }) { steps = true }
                     // The one entry to what waits for you.
                     if (bot && model.botPending.isNotEmpty()) {
                         Box(Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 6.dp)) {
@@ -275,6 +279,25 @@ fun TaskScreen(id: Long, back: () -> Unit, openLocalhost: (LocalhostTarget) -> U
             openLocalhost(it)
         }) { pickLocalhost = false }
     }
+    if (reviewing && row != null) ReviewSheet(row.task) { reviewing = false }
+    if (confirmStopReview && row != null) {
+        // Stopping a review loses what it found so far: asked first.
+        val since = row.task.reviewingSince ?: System.currentTimeMillis()
+        AlertDialog(
+            onDismissRequest = { confirmStopReview = false },
+            title = { Label(t("mobile.review.stopTitle"), size = 18.sp, weight = FontWeight.SemiBold) },
+            text = {
+                Label(t("mobile.review.stopBody", "agent" to row.task.reviewer.name, "time" to Times.lasting(t, since)), size = 14.sp, color = palette.muted)
+            },
+            confirmButton = {
+                TextButton({
+                    confirmStopReview = false
+                    model.cancelReview(row.task)
+                }) { Label(t("review.stop"), color = palette.bad, weight = FontWeight.Medium) }
+            },
+            dismissButton = { TextButton({ confirmStopReview = false }) { Label(t("common.cancel"), weight = FontWeight.Medium) } },
+        )
+    }
     if (confirmClose && row != null) {
         AlertDialog(
             onDismissRequest = { confirmClose = false },
@@ -293,7 +316,7 @@ fun TaskScreen(id: Long, back: () -> Unit, openLocalhost: (LocalhostTarget) -> U
 
 @Composable
 private fun TaskHeader(
-    row: TaskRow?, back: () -> Unit, showSteps: () -> Unit, close: () -> Unit, pickLocalhost: () -> Unit,
+    row: TaskRow?, back: () -> Unit, showSteps: () -> Unit, close: () -> Unit, pickLocalhost: () -> Unit, review: () -> Unit,
 ) {
     val model = LocalModel.current
     val t = model.t
@@ -316,7 +339,7 @@ private fun TaskHeader(
                 item(t("mobile.steps.title"), action = showSteps)
                 item(t("mobile.localhost.open"), action = pickLocalhost)
                 if (row != null && row.state != TaskRow.State.Reviewing && model.overview?.reviewsDisabled != true) {
-                    item(t(if (row.task.review == null) "review.start" else "review.rerun")) { model.submit(Command.StartReview(row.id)) }
+                    item(t(reviewTitle(row.task)), action = review)
                 }
                 item(t("sidebar.copyBranch")) { row?.let { copy(context, it.task.branch) } }
                 item(t("confirm.closeAction"), palette.bad, close)
@@ -434,8 +457,7 @@ private fun ReviewSection(row: TaskRow, output: String) {
         }
         Markdown(reviewBody(output))
         BigButton(t("review.sendToWriter", "agent" to row.task.writer.name), enabled = model.pending(row.id).isEmpty()) {
-            val text = t("review.handoff", "agent" to row.task.reviewer.name) + "\n\n" + output
-            model.submit(Command.SendMessage(row.id, text))
+            row.task.review?.let { model.sendFindings(row.task, it, null) }
         }
     }
 }
@@ -512,7 +534,7 @@ private fun PendingBubble(item: OutboxItem) {
 
 /** 此刻在做什么，右边停止。 */
 @Composable
-private fun Activity(row: TaskRow, timeline: Timeline, showSteps: () -> Unit) {
+private fun Activity(row: TaskRow, timeline: Timeline, stopReview: () -> Unit, showSteps: () -> Unit) {
     if (row.group != TaskRow.Group.Active) return
     val model = LocalModel.current
     val t = model.t
@@ -537,6 +559,8 @@ private fun Activity(row: TaskRow, timeline: Timeline, showSteps: () -> Unit) {
             IconButton(R.drawable.ic_square_fill, t("mobile.stop"), tint = palette.muted, enabled = model.computerOnline) {
                 model.submit(Command.Interrupt(row.id))
             }
+        } else if (row.state == TaskRow.State.Reviewing && row.task.reviewRun != null && model.availability(Feature.CANCEL_REVIEW, row.task).isAvailable) {
+            IconButton(R.drawable.ic_square_fill, t("review.stop"), tint = palette.muted, onClick = stopReview)
         }
     }
 }

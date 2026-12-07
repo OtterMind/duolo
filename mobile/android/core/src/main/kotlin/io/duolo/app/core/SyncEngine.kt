@@ -181,7 +181,7 @@ class SyncEngine(
                         connection.close()
                     } else {
                         connection.send(RelayFrames.ping())
-                        if (linkState.value == Link.Connected(true)) request(PhoneMessage.Sync(store.overviewRevision(computer.id)))
+                        if (linkState.value == Link.Connected(true)) request(PhoneMessage.Sync(store.overviewRevision(computer.id), PhoneFeature.ALL))
                     }
                 }
             }
@@ -309,6 +309,10 @@ class SyncEngine(
                 }
                 emit(Change.Outbox)
             }
+            is DesktopMessage.ReviewRound -> {
+                store.saveReviewRound(message.review, message.output, message.round, message.task, computer.id)
+                emit(Change.Task(message.task))
+            }
             // 通知只走推送；连接上收到的忽略（开着应用时界面已经显示了）。
             is DesktopMessage.Notify, DesktopMessage.Unknown -> Unit
         }
@@ -318,7 +322,7 @@ class SyncEngine(
 
     /** 电脑在线了：要最新的总览，接着补打开着的任务。 */
     private fun catchUp() {
-        request(PhoneMessage.Sync())
+        request(PhoneMessage.Sync(features = PhoneFeature.ALL))
         focus?.let(::fetch)
     }
 
@@ -349,6 +353,11 @@ class SyncEngine(
     suspend fun open(task: Long?) = withContext(confined) {
         focus = task
         if (task != null && linkState.value == Link.Connected(true)) fetch(task)
+    }
+
+    /** Asks for an earlier round of a task's review (it arrives as a [Change.Task]); nothing while the computer is away. */
+    suspend fun requestReviewRound(task: Long, round: Int) = withContext(confined) {
+        if (linkState.value == Link.Connected(true)) request(PhoneMessage.ReviewRound(task, round))
     }
 
     /** 下拉刷新。 */

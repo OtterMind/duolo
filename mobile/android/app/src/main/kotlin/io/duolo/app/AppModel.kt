@@ -1,6 +1,11 @@
 package io.duolo.app
 
 import io.duolo.app.core.AppError
+import io.duolo.app.core.Availability
+import io.duolo.app.core.Feature
+import io.duolo.app.core.ReviewOverview
+import io.duolo.app.core.StoredRound
+import io.duolo.app.core.availability
 import io.duolo.app.core.Pending
 import io.duolo.app.core.PlanOverview
 import io.duolo.app.core.VoiceHints
@@ -33,6 +38,7 @@ import android.os.Build
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.edit
 import androidx.core.os.ConfigurationCompat
 import androidx.lifecycle.DefaultLifecycleObserver
@@ -64,7 +70,8 @@ private const val ECHO_MILLIS = 60_000L
 
 /** 界面用的全部状态。数据都从 `LocalStore` 读，`SyncEngine` 说变了就重新读一遍，界面不直接碰网络。只在主线程上改。 */
 class AppModel(private val app: Application) : DefaultLifecycleObserver {
-    data class OpenedTask(val id: Long, val timeline: Timeline, val review: String?)
+    /** [rounds]: the earlier rounds of its review fetched so far. */
+    data class OpenedTask(val id: Long, val timeline: Timeline, val review: String?, val rounds: Map<Int, StoredRound> = emptyMap())
 
     /** 一句送到了电脑的话：`after` 是那时手机上这个任务最后一条事件的编号，之后的对话里出现了同样的话就不再单独显示。 */
     data class Echo(val id: String, val task: Long, val text: String, val after: Long, val at: Long)
@@ -295,24 +302,42 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         }
         if (notice == null) {
             val fallback = Notice(task = 0)
-            Push.show(context, envelope.from, fallback, "Duolo", t("mobile.push.fallback"), t("mobile.push.channel"))
+            Push.show(context, envelope.from, fallback, "Duolo", t("mobile.push.fallback"), t)
             return
         }
         val (title, body) = notice.display(t)
-        Push.show(context, envelope.from, notice, title, body, t("mobile.push.channel"))
+        Push.show(context, envelope.from, notice, title, body, t)
     }
 
-    /** 点了通知：换到那台电脑，打开那个任务。Duolo Bot's reminders open what waits for you too. */
-    fun openNotification(computer: String, task: Long) {
+    /** 点了通知：换到那台电脑，打开那个任务。Duolo Bot's reminders open what waits for you too (a plan's opens that plan). */
+    fun openNotification(computer: String, task: Long, plan: Long? = null) {
         computers.firstOrNull { it.id == computer }?.let(::select)
-        if (task > 0 && task == overview?.bot) botIntent = BotIntent(pending = BotIntent.ANY_PENDING)
+        if (task > 0 && task == overview?.bot) botIntent = BotIntent(pending = plan?.let { "plan-$it" } ?: BotIntent.ANY_PENDING)
         if (task > 0) notificationTask = task
+    }
+
+    /** Whether notifications reach this phone (the system's switch for the app); shown in the settings. */
+    var notificationsOn by mutableStateOf(true)
+        private set
+
+    fun refreshNotificationStatus() {
+        notificationsOn = NotificationManagerCompat.from(app).areNotificationsEnabled()
+    }
+
+    /** The notifications of the current computer that no longer say what's true: the task is gone, opened, or moved on. */
+    private fun clearNotifications(opened: Long? = null) {
+        val computer = current ?: return
+        if (!ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) return
+        val states = overview?.tasks.orEmpty().associate { it.id to it.state }
+        Push.clear(app, computer.id, states, opened)
     }
 
     // ---- 前后台 ----
 
     override fun onStart(owner: LifecycleOwner) {
         background?.cancel()
+        refreshNotificationStatus()
+        clearNotifications()
         scope.launch {
             engine?.start()
             engine?.refresh()
@@ -343,7 +368,7 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         }
         // 选的项目没了就回到全部。
         project?.let { id -> if (overview?.projects?.none { it.id == id } == true) choose(null) }
-        if (opened != null) reloadTask()
+        if (opened != null) reloadTask() else clearNotifications()
     }
 
     private fun reloadOutbox() {
@@ -499,10 +524,52 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
     private fun reloadTask() {
         val computer = current ?: return
         val id = opened?.id ?: return
+        val earlier = row(id)?.task?.review?.earlier.orEmpty()
         scope.launch {
             val (timeline, review) = withContext(Dispatchers.IO) { Timeline(store.events(computer.id, id)) to store.review(computer.id, id) }
-            if (opened?.id == id) opened = OpenedTask(id, timeline, review)
+            val rounds = withContext(Dispatchers.IO) { earlier.mapNotNull { round -> store.reviewRound(computer.id, id, round)?.let { round to it } }.toMap() }
+            if (opened?.id == id) opened = OpenedTask(id, timeline, review, rounds)
         }
+        clearNotifications(id)
+    }
+
+    // ---- 审阅 ----
+
+    /** Whether the computer (and the host the task is on) can do [feature]. */
+    fun availability(feature: String, task: TaskOverview? = null): Availability =
+        overview?.availability(feature, task) ?: Availability.ComputerTooOld
+
+    /** Reviews the task, or reviews it again: with [reviewer] and what it should look at ([focus]) where the computer can; an
+     *  older one reviews with the task's own reviewer. */
+    fun review(task: TaskOverview, reviewer: String, focus: String, done: (Boolean) -> Unit = {}) {
+        if (!availability(Feature.REVIEW_WITH, task).isAvailable) return submit(Command.StartReview(task.id), done)
+        submit(Command.ReviewWith(task.id, reviewer, focus.trim().ifEmpty { null }), done)
+    }
+
+    /** Stops the review running now (a stop that arrives late doesn't stop the next one). */
+    fun cancelReview(task: TaskOverview) {
+        val run = task.reviewRun ?: return
+        submit(Command.CancelReview(task.id, run))
+    }
+
+    /** Sends the writer the open findings of [review] (only [items] when given), or the whole review when it has none. The
+     *  computer words it; an older one gets the words from here. */
+    fun sendFindings(task: TaskOverview, review: ReviewOverview, items: List<Int>?) {
+        if (availability(Feature.SEND_FINDINGS, task).isAvailable) return submit(Command.SendFindings(task.id, review.round, items))
+        val reviewer = review.reviewer?.let { kind -> overview?.agents?.firstOrNull { it.kind == kind }?.name } ?: task.reviewer.name
+        val text = if (review.findings.isEmpty()) {
+            t("review.handoff", "agent" to reviewer) + "\n\n" + (opened?.takeIf { it.id == task.id }?.review ?: "")
+        } else {
+            val lines = review.findings.filter { it.toSend && items?.contains(it.id) != false }
+                .map { f -> "${f.id}. [${f.severity}] ${f.location?.let { "$it — " } ?: ""}${f.text}" }
+            t("review.handoffItems", "agent" to reviewer) + "\n\n" + lines.joinToString("\n")
+        }
+        submit(Command.SendMessage(task.id, text))
+    }
+
+    /** Asks the computer for an earlier round of the open task's review; it shows up in [OpenedTask.rounds]. */
+    fun fetchRound(task: Long, round: Int) {
+        scope.launch { engine?.requestReviewRound(task, round) }
     }
 
     suspend fun refresh() {

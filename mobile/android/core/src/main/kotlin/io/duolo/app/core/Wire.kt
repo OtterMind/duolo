@@ -37,9 +37,10 @@ val WireJson = Json {
     explicitNulls = true
 }
 
-/** `color` 是图标的颜色（插件的 `icon_color`，`#rrggbb`）；没有时用文字的颜色。 */
+/** `color` 是图标的颜色（插件的 `icon_color`，`#rrggbb`）；没有时用文字的颜色。`reviews`: whether it can review in the
+ *  background; null from computers that don't say. */
 @Serializable
-data class AgentOption(val kind: String, val name: String, val color: String? = null)
+data class AgentOption(val kind: String, val name: String, val color: String? = null, val reviews: Boolean? = null)
 
 @Serializable
 data class ProjectOverview(
@@ -49,6 +50,8 @@ data class ProjectOverview(
     val branches: List<String> = emptyList(),
     /** The remote host it is on, by name (a WSL distro, "Ubuntu"); null for the computer itself. */
     val host: String? = null,
+    /** Features the computer has ([Overview.features]) but this project's host doesn't yet. */
+    val missing: List<String> = emptyList(),
 ) {
     /** What the lists show: the name, and the host for a remote project ("shop · Ubuntu"). */
     val label: String get() = host?.let { "$name · $it" } ?: name
@@ -72,6 +75,10 @@ data class ReviewOverview(
     val reason: String? = null,
     /** 逐条问题；结论没照格式写时为空，只显示整段结论。 */
     val findings: List<FindingOverview> = emptyList(),
+    /** What the user asked the reviewer to look at. */
+    val focus: String? = null,
+    /** Earlier rounds the computer still keeps, oldest first ([PhoneMessage.ReviewRound]). */
+    val earlier: List<Int> = emptyList(),
 )
 
 /** 审阅的一条问题，和写代码的 Agent 的回应、你的决定。 */
@@ -92,6 +99,9 @@ data class FindingOverview(
 ) {
     /** 等你决定：它说不改，你还没表态。 */
     val awaitsYou: Boolean get() = open && fixed == false
+
+    /** Still for the writer to handle, and not sent back already (a "fix it anyway" went back on its own). */
+    val toSend: Boolean get() = open && fixed == null && decision != "must_fix"
 }
 
 /** 调度 bot 拆出来的方案；`status` 是 `proposed`（等你批准）、`approved`、`discarded`。 */
@@ -227,6 +237,8 @@ data class TaskOverview(
     val last: String = "",
     val prompt: PromptOverview? = null,
     val reviewingSince: Long? = null,
+    /** The running review, by its `review_started` event ([Command.CancelReview] names it). */
+    val reviewRun: Long? = null,
     val review: ReviewOverview? = null,
     val diff: DiffOverview? = null,
     val seq: Long = 0,
@@ -261,6 +273,8 @@ data class Overview(
     val botHome: BotHomeOverview? = null,
     /** The bot asks you to pick one of a few options (contract `botAsk`). */
     val botAsk: BotAskOverview? = null,
+    /** What the computer can do beyond the first version ([Feature]); empty from old computers. */
+    val features: List<String> = emptyList(),
 )
 
 /** The bot's question with its options; [at] (Unix milliseconds) tells one question from the next. */
@@ -498,7 +512,35 @@ sealed interface Command {
     @SerialName("run_automation")
     data class RunAutomation(val automation: Long) : Command
 
+    /** Review with [reviewer] (remembered; the task's own when null); [focus] is what it should look at. Needs [Feature.REVIEW_WITH]. */
+    @Serializable
+    @SerialName("review_with")
+    data class ReviewWith(
+        override val task: Long,
+        @EncodeDefault(EncodeDefault.Mode.NEVER) val reviewer: String? = null,
+        @EncodeDefault(EncodeDefault.Mode.NEVER) val focus: String? = null,
+    ) : Command
+
+    /** Stops the review that started with event [run] ([TaskOverview.reviewRun]). Needs [Feature.CANCEL_REVIEW]. */
+    @Serializable
+    @SerialName("cancel_review")
+    data class CancelReview(override val task: Long, val run: Long) : Command
+
+    /** Sends review round [round]'s open findings (or only [items]) to the writer, worded by the computer. Needs [Feature.SEND_FINDINGS]. */
+    @Serializable
+    @SerialName("send_findings")
+    data class SendFindings(override val task: Long, val round: Int, @EncodeDefault(EncodeDefault.Mode.NEVER) val items: List<Int>? = null) : Command
+
     val task: Long? get() = null
+
+    /** The computer feature it needs ([Overview.features]); null for what every computer knows. */
+    val feature: String?
+        get() = when (this) {
+            is ReviewWith -> Feature.REVIEW_WITH
+            is CancelReview -> Feature.CANCEL_REVIEW
+            is SendFindings -> Feature.SEND_FINDINGS
+            else -> null
+        }
 
     /** 只对当下有意义：电脑不在线就不发，也不排队，晚到的"允许"可能批准另一件事。 */
     val isLive: Boolean get() = this is Answer || this is PressKeys || this is Interrupt
@@ -513,11 +555,20 @@ sealed interface PhoneMessage {
     @Serializable
     @SerialName("sync")
     @OptIn(ExperimentalSerializationApi::class)
-    data class Sync(@EncodeDefault(EncodeDefault.Mode.NEVER) val rev: Long? = null) : PhoneMessage
+    data class Sync(
+        @EncodeDefault(EncodeDefault.Mode.NEVER) val rev: Long? = null,
+        /** What this phone can read ([PhoneFeature.ALL]); old computers ignore it. */
+        @EncodeDefault(EncodeDefault.Mode.NEVER) val features: List<String> = emptyList(),
+    ) : PhoneMessage
 
     @Serializable
     @SerialName("fetch")
     data class Fetch(val task: Long, val after: Long) : PhoneMessage
+
+    /** An earlier round of a task's review ([ReviewOverview.earlier]). Needs [Feature.REVIEW_ROUNDS]. */
+    @Serializable
+    @SerialName("review_round")
+    data class ReviewRound(val task: Long, val round: Int) : PhoneMessage
 
     @Serializable
     @SerialName("command")
@@ -542,6 +593,9 @@ sealed interface DesktopMessage {
     /** 推送通知的内容（只在推送里出现）。 */
     data class Notify(val notice: Notice) : DesktopMessage
 
+    /** A round of a task's review with its full text; [review] is null when the computer no longer keeps it. */
+    data class ReviewRound(val task: Long, val round: Int, val review: ReviewOverview?, val output: String) : DesktopMessage
+
     /** 这个版本还不认识的消息，忽略。 */
     data object Unknown : DesktopMessage
 
@@ -556,6 +610,11 @@ sealed interface DesktopMessage {
                 "review" -> Review(number("task"), number("finishedAt"), text("output"))
                 "result" -> Result(text("id"), WireJson.decodeFromJsonElement(o.getValue("result")))
                 "notify" -> Notify(WireJson.decodeFromJsonElement(o))
+                "review_round" -> ReviewRound(
+                    number("task"), o.getValue("round").jsonPrimitive.int,
+                    o["review"]?.takeIf { it is JsonObject }?.let { WireJson.decodeFromJsonElement<ReviewOverview>(it) },
+                    (o["output"] as? JsonPrimitive)?.contentOrNull ?: "",
+                )
                 else -> Unknown
             }
         }

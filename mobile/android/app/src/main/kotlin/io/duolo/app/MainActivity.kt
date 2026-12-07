@@ -100,7 +100,10 @@ class MainActivity : ComponentActivity() {
         // 链接可能来自别的应用：先问用户，不能直接连。
         intent.data?.takeIf { it.scheme == "duolo" }?.let { model.handlePairing(it.toString()) }
         // 点了通知：打开那个任务。
-        intent.getStringExtra(Push.EXTRA_COMPUTER)?.let { model.openNotification(it, intent.getLongExtra(Push.EXTRA_TASK, 0)) }
+        intent.getStringExtra(Push.EXTRA_COMPUTER)?.let { computer ->
+            val plan = intent.getLongExtra(Push.EXTRA_PLAN, 0).takeIf { it > 0 }
+            model.openNotification(computer, intent.getLongExtra(Push.EXTRA_TASK, 0), plan)
+        }
         if (BuildConfig.DEBUG) {
             // 自动化检查用：-e duoloPair <链接> 直接配对，-e duoloRoute task/1 打开某一页。
             intent.getStringExtra("duoloPair")?.let(PairingLink::parse)?.let { link ->

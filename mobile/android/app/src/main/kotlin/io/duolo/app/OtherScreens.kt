@@ -1,5 +1,7 @@
 package io.duolo.app
 
+import android.provider.Settings
+import android.content.Intent
 import io.duolo.app.core.AppError
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.SwitchDefaults
@@ -533,6 +535,7 @@ fun SettingsScreen(close: () -> Unit) {
                 Label(t("mobile.settings.followTheme"), Modifier.weight(1f))
                 Switch(model.followTheme, null, colors = SwitchDefaults.colors(checkedTrackColor = palette.green, checkedThumbColor = Color.White))
             }
+            NotificationSection()
             model.current?.let { computer ->
                 HorizontalDivider(Modifier.padding(vertical = 12.dp), color = palette.line)
                 Label(computer.name, size = 13.sp, color = palette.dim)
@@ -560,6 +563,29 @@ fun SettingsScreen(close: () -> Unit) {
             },
             dismissButton = { TextButton({ disconnecting = null }) { Label(t("common.cancel"), weight = FontWeight.Medium) } },
         )
+    }
+}
+
+/** Whether notifications reach this phone, and the way to turn them on. */
+@Composable
+private fun NotificationSection() {
+    val model = LocalModel.current
+    val t = model.t
+    val context = LocalContext.current
+    LaunchedEffect(Unit) { model.refreshNotificationStatus() }
+    HorizontalDivider(Modifier.padding(vertical = 12.dp), color = palette.line)
+    Label(t("mobile.settings.notifications"), size = 13.sp, color = palette.dim)
+    if (model.notificationsOn) {
+        Row(Modifier.fillMaxWidth().defaultMinSize(minHeight = 52.dp), verticalAlignment = Alignment.CenterVertically) {
+            Label(t("mobile.settings.notifications"), Modifier.weight(1f))
+            Label(t("mobile.notify.on"), color = palette.muted)
+        }
+    } else {
+        Label(t("mobile.notify.off"), Modifier.padding(top = 8.dp), size = 14.sp, color = palette.muted)
+        Link(t("mobile.notify.openSettings"), palette.greenText) {
+            val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            runCatching { context.startActivity(intent) }
+        }
     }
 }
 

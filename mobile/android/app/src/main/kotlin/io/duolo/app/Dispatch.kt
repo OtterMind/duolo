@@ -6,6 +6,8 @@ import androidx.compose.ui.text.style.TextAlign
 import java.util.Calendar
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import io.duolo.app.core.Feature
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -431,14 +433,17 @@ private fun PlanNote(icon: Int, title: String, text: String, warn: Boolean) {
     }
 }
 
-/** 最近一次审阅的逐条问题：写代码的 Agent 的回应；它说不改的由你定；还没处理的交回去。 */
+/** 最近一次审阅的逐条问题：写代码的 Agent 的回应；它说不改的由你定；还没处理的交回去（勾掉的不交）。 */
 @Composable
 fun FindingsSection(task: TaskOverview, review: ReviewOverview) {
     val model = LocalModel.current
     val t = model.t
     val reviewer = review.reviewer?.let { kind -> model.overview?.agents?.firstOrNull { it.kind == kind } } ?: task.reviewer
     // 你说还是要改的那条电脑已经交回去了，不再发。
-    val todo = review.findings.filter { it.open && it.fixed == null && it.decision != "must_fix" }
+    val todo = review.findings.filter { it.toSend }
+    // The findings to leave out when sending (all of them go by default).
+    var skipped by rememberSaveable(task.id, review.round) { mutableStateOf(emptyList<Int>()) }
+    val picked = todo.filter { it.id !in skipped }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         HorizontalDivider(color = palette.line)
         Row(Modifier.padding(top = 4.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
@@ -447,21 +452,34 @@ fun FindingsSection(task: TaskOverview, review: ReviewOverview) {
             Label(t("review.round", "n" to review.round), size = 14.sp, color = palette.muted)
         }
         review.reason?.let { Label(t("review.reason", "reason" to it), size = 14.sp, color = palette.muted) }
+        review.focus?.let { Label(t("review.focus", "focus" to it), size = 14.sp, color = palette.muted) }
         review.findings.forEach { f ->
-            FindingRow(f) { decision -> model.submit(Command.DecideFinding(task.id, f.id, decision)) }
-        }
-        if (todo.isNotEmpty() && model.overview?.reviewsDisabled != true) {
-            BigButton(t("review.sendItems", "n" to todo.size, "agent" to task.writer.name), enabled = model.pending(task.id).isEmpty()) {
-                val lines = todo.map { f -> "${f.id}. [${f.severity}] ${f.location?.let { "$it — " }.orEmpty()}${f.text}" }
-                val text = t("review.handoffItems", "agent" to reviewer.name) + "\n\n" + lines.joinToString("\n")
-                model.submit(Command.SendMessage(task.id, text))
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (f.toSend && todo.size > 1) {
+                    val on = f.id !in skipped
+                    Box(
+                        Modifier.size(32.dp, 44.dp).toggleable(on, role = Role.Checkbox) { skipped = if (it) skipped - f.id else skipped + f.id }
+                            .semantics { contentDescription = f.text },
+                        Alignment.Center,
+                    ) {
+                        Icon(if (on) R.drawable.ic_check_circle_fill else R.drawable.ic_circle, size = 20.dp, tint = if (on) palette.green else palette.dim)
+                    }
+                }
+                FindingRow(f, Modifier.weight(1f)) { decision -> model.submit(Command.DecideFinding(task.id, f.id, decision)) }
             }
         }
+        if (todo.isNotEmpty() && model.overview?.reviewsDisabled != true) {
+            BigButton(
+                t("review.sendItems", "n" to picked.size, "agent" to task.writer.name), enabled = picked.isNotEmpty() && model.pending(task.id).isEmpty(),
+            ) { model.sendFindings(task, review, if (picked.size == todo.size) null else picked.map { it.id }) }
+        }
+        if (review.earlier.isNotEmpty() && model.availability(Feature.REVIEW_ROUNDS, task).isAvailable) EarlierRounds(task, review.earlier)
     }
 }
 
+/** [decide]: your decision on one the writer declined; null where it can't be decided any more (an earlier round). */
 @Composable
-private fun FindingRow(f: FindingOverview, decide: (String) -> Unit) {
+fun FindingRow(f: FindingOverview, modifier: Modifier = Modifier, decide: ((String) -> Unit)?) {
     val t = LocalModel.current.t
     val severity: Color = when (f.severity) {
         "critical" -> palette.bad
@@ -470,7 +488,7 @@ private fun FindingRow(f: FindingOverview, decide: (String) -> Unit) {
     }
     val pass = stateFill.pass
     Column(
-        Modifier.fillMaxWidth().alpha(if (f.open) 1f else 0.6f).clip(RoundedCornerShape(12.dp)).background(palette.raised).padding(12.dp),
+        modifier.fillMaxWidth().alpha(if (f.open) 1f else 0.6f).clip(RoundedCornerShape(12.dp)).background(palette.raised).padding(12.dp),
         Arrangement.spacedBy(6.dp),
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -501,7 +519,7 @@ private fun FindingRow(f: FindingOverview, decide: (String) -> Unit) {
         }
         if (f.decision == "accepted") Label(t("review.accepted"), size = 13.sp, color = palette.muted)
         if (f.decision == "must_fix" && f.fixed == null) Label(t("review.sentBack"), size = 13.sp, color = palette.muted)
-        if (f.awaitsYou && LocalModel.current.overview?.reviewsDisabled != true) {
+        if (f.awaitsYou && decide != null && LocalModel.current.overview?.reviewsDisabled != true) {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 BigButton(t("review.accept"), Modifier.weight(1f), primary = false) { decide("accepted") }
                 BigButton(t("review.insist"), Modifier.weight(1f), primary = false) { decide("must_fix") }

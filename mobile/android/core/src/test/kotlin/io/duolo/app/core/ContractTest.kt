@@ -78,6 +78,13 @@ class WireContractTest {
                     assertEquals(4L, home.wakes[0].id)
                     assertEquals("when #15 stops", home.wakes[0].`when`)
                     assertEquals(listOf("Merge", "Open a PR", "Not yet"), o.botAsk?.options)
+                    // What a newer computer adds: what it can do, whether an agent reviews, the running review, earlier rounds.
+                    assertTrue(Feature.REVIEW_WITH in o.features)
+                    assertEquals(listOf(true, true, false), o.agents.map { it.reviews })
+                    assertEquals(57L, o.tasks[1].reviewRun)
+                    assertEquals("Rounding of amounts", review.focus)
+                    assertEquals(listOf(1), review.earlier)
+                    assertEquals(listOf(false, false, false), review.findings.map { it.toSend })
                     null
                 }
                 is DesktopMessage.OverviewChanged -> {
@@ -88,6 +95,8 @@ class WireContractTest {
                     assertNull(m.overview.projects[0].host)
                     assertEquals("shop", m.overview.projects[0].label)
                     assertEquals("shop · Ubuntu", m.overview.projects[1].label)
+                    assertTrue(m.overview.features.isEmpty() && m.overview.agents[0].reviews == null)
+                    assertEquals(listOf(Feature.REVIEW_ROUNDS), m.overview.projects[1].missing)
                     assertEquals(737_561_848_840_199L, m.overview.tasks[3].id)
                     assertEquals("Ubuntu", m.overview.tasks[3].host)
                     assertEquals(m.overview.projects[1].id, m.overview.tasks[3].project)
@@ -116,12 +125,22 @@ class WireContractTest {
                 is DesktopMessage.Review -> "review".also { assertTrue(m.output.startsWith("[ISSUES 2]")) }
                 is DesktopMessage.Result -> "result".also { assertEquals(if (m.result.ok) 9L else null, m.result.task) }
                 is DesktopMessage.Notify -> "notify".also {
-                    assertEquals(Notice(3, "shop", "Export orders as CSV", false, "needs_you", 0, "Do you want to proceed?"), m.notice)
+                    val n = m.notice
+                    when (n.reason) {
+                        "plan" -> assertTrue(n.plan == 2L && n.badge == 2 && n.at == 1_795_370_000_000 && !n.planSafe)
+                        "decide" -> assertTrue(n.round == 2 && n.state == "issues")
+                        "summary" -> assertTrue(n.isSummary && n.task == 0L && n.done == 3 && n.waiting == 1 && n.isUrgent)
+                        else -> assertEquals(Notice(3, "shop", "Export orders as CSV", false, "needs_you", 0, "Do you want to proceed?"), n)
+                    }
+                }
+                is DesktopMessage.ReviewRound -> "reviewRound".also {
+                    assertTrue(m.task == 4L && m.round == 1)
+                    if (m.review == null) assertTrue(m.output.isEmpty()) else assertTrue(m.review!!.findings.size == 1 && m.output.startsWith("[ISSUES 2]"))
                 }
                 DesktopMessage.Unknown -> "unknown"
             }
         }
-        assertEquals(listOf("overview", "events", "review", "result", "result", "notify"), kinds)
+        assertEquals(listOf("overview", "events", "review", "result", "result", "notify", "notify", "notify", "notify", "reviewRound", "reviewRound"), kinds)
     }
 
     @Test

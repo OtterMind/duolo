@@ -623,7 +623,8 @@ fn parse_finding(line: &str) -> Option<Finding> {
 pub enum Verdict {
     /// `[PASS]`：没有必须修改的问题。
     Pass,
-    /// `[ISSUES n]`：有 n 个必须修改的问题。
+    /// `[ISSUES n]`：有 n 个必须修改的问题。Also `[UNVERIFIED n]`: n issues that may block but the reviewer couldn't
+    /// verify; they still need a check, so they count like issues and are never taken for a pass.
     Issues(u32),
     /// 没有标记（自定义提示词或模型没有照做）。
     Unknown,
@@ -642,7 +643,7 @@ impl Review {
         let first = lines.clone().next().unwrap_or("");
         let marked = |l: &&str| {
             let upper = l.to_ascii_uppercase();
-            upper.starts_with("[PASS]") || upper.starts_with("[ISSUES")
+            upper.starts_with("[PASS]") || upper.starts_with("[ISSUES") || upper.starts_with("[UNVERIFIED")
         };
         lines.find(marked).unwrap_or(first)
     }
@@ -655,7 +656,7 @@ impl Review {
         let tag = tag.trim().to_ascii_uppercase();
         let verdict = if tag == "PASS" {
             Verdict::Pass
-        } else if let Some(n) = tag.strip_prefix("ISSUES") {
+        } else if let Some(n) = tag.strip_prefix("ISSUES").or_else(|| tag.strip_prefix("UNVERIFIED")) {
             Verdict::Issues(n.trim().parse().unwrap_or(1))
         } else {
             return (Verdict::Unknown, line);
@@ -913,6 +914,17 @@ mod tests {
         assert_eq!(review("Looks good").summary(), "Looks good");
         let failed = Review::new(0, false, "[PASS] x".into());
         assert_eq!(failed.verdict(), Verdict::Unknown);
+    }
+
+    #[test]
+    fn unverified_blocker_is_not_a_pass() {
+        let output = "Reading the diff first.\n[UNVERIFIED 1] May not build; run cargo build to confirm\n\
+            1. [suggestion] src/a.rs:3 — unverified: calls a removed fn; run cargo build to confirm";
+        let r = Review::new(0, true, output.into());
+        assert_eq!((r.verdict(), r.summary()), (Verdict::Issues(1), "May not build; run cargo build to confirm"));
+        assert_eq!(r.findings.len(), 1);
+        assert_eq!(r.findings[0].severity, Severity::Suggestion);
+        assert_eq!(Review::new(0, true, "[unverified] may not build".into()).verdict(), Verdict::Issues(1));
     }
 
     #[test]

@@ -58,20 +58,25 @@ const DEFAULT_REVIEWER: &str = "codex";
 pub const DEFAULT_REVIEW_PROMPT: &str =
     "Review every change made in this task since it branched off {base} at commit {commit}. {changes} \
 Commits made on {base} after that point are not part of this work. \
-You are a read-only reviewer: do not modify any files.\n\
+You are a read-only reviewer: do not create, change or delete anything in the folder under review.\n\
 Write your review in {language}.\n\
-On the first line, write `[PASS]` if nothing must be fixed, or `[ISSUES n]` where n is the number of critical issues, \
-followed by a one-sentence summary, e.g. \"[ISSUES 2] 2 critical issues, 3 suggestions\" or \"[PASS] No issues found\".\n\
+On the first line, write `[ISSUES n]` where n is the number of critical issues; when there are none but you found \
+issues that may block the work (e.g. it may not build) and could not verify them, `[UNVERIFIED n]` where n is the \
+number of those; `[PASS]` only if nothing must be fixed and nothing that may block is left unverified. \
+Follow it with a one-sentence summary, e.g. \"[ISSUES 2] 2 critical issues, 3 suggestions\", \
+\"[UNVERIFIED 1] May not build; run cargo build to confirm\" or \"[PASS] No issues found\".\n\
 Then list every issue on its own line, numbered from 1, in this form: \
 `1. [critical] path/to/file.rs:42 — what is wrong and how to fix it`. \
 Use [critical] for issues that must be fixed, [suggestion] or [style] for the rest; \
 leave out the file and line when they don't apply. Put any explanation after the list.\n\
 Mark an issue [critical] only after you verified it: you ran an existing test, a new test, a minimal reproduction \
-or the code itself and saw it go wrong (put anything you write in a temporary folder, never in the files under review). \
+or the code itself and saw it go wrong. Write a new test or reproduction only if your sandbox lets you write outside \
+the folder under review, and only in a temporary folder there; build output from running tests must not land in the \
+folder under review either (send it to that temporary folder, e.g. with CARGO_TARGET_DIR). \
 End each critical issue, on the same line, with what you ran and what you saw, e.g. \
 `— verified: ran cargo test order::total, got 9.99 instead of 10.00`. \
-If you could not verify an issue, for example because your tools don't let you run commands, \
-mark it [suggestion] at most, write \"unverified\" and say how to verify it.";
+If you could not verify an issue, for example because your tools don't let you run commands or write those files, \
+mark it [suggestion] at most, write \"unverified\" and say what check would confirm it.";
 
 /// 第二轮起加在审阅提示词后面：上一轮的问题和写代码的 Agent 的回应，`{findings}` 换成它们。
 pub const REVIEW_FOLLOW_UP: &str = "This is a follow-up review. The previous review raised the issues below, \
@@ -198,7 +203,11 @@ mod tests {
         let prompt = Config::default().review_prompt_for("main", "abc123", "English", CHANGES_IN_FILE);
         assert!(prompt.contains("Mark an issue [critical] only after you verified it"));
         assert!(prompt.contains("with what you ran and what you saw"));
-        assert!(prompt.contains("mark it [suggestion] at most, write \"unverified\" and say how to verify it"));
+        assert!(
+            prompt.contains("mark it [suggestion] at most, write \"unverified\" and say what check would confirm it")
+        );
+        assert!(prompt.contains("`[UNVERIFIED n]`") && prompt.contains("`[PASS]` only if"));
+        assert!(prompt.contains("build output from running tests must not land in the folder under review"));
         // The example evidence stays on the finding's line, so it is still read as one critical finding.
         let found = crate::model::parse_findings(
             "1. [critical] src/order.rs:42 — floats lose cents — verified: ran cargo test order::total, got 9.99",

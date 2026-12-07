@@ -66,7 +66,8 @@ impl Driver for Claude {
         let continues = match &spec.session {
             // Only arguments that carry the id pick that session up (`--continue` would take the latest).
             Some(_) => spec.resume_session_args.iter().any(|a| a.contains("{session}")),
-            None => !spec.resume_args.is_empty(),
+            // As started this time: without `resume_latest` the latest one was not asked for.
+            None => spec.resume_latest && !spec.resume_args.is_empty(),
         };
         if spec.require_session && !continues {
             return Err(crate::not_picked_up());

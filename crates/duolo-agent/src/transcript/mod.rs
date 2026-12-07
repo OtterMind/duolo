@@ -434,6 +434,16 @@ impl Reader {
                 None => self.pending = None,
             }
         }
+        // The session it reads turned out to be another agent's (another task in the same folder claimed it): not
+        // read any further.
+        let current = self.session.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        if current.is_some_and(|id| self.others.lock().unwrap_or_else(|p| p.into_inner()).contains(&id)) {
+            if let Some(old) = self.file.take() {
+                self.offsets.insert(old, self.offset);
+            }
+            *self.session.lock().unwrap_or_else(|p| p.into_inner()) = None;
+            return Vec::new();
+        }
         let Some(file) = &self.file else { return Vec::new() };
         // Only the session id is known from this format (it may not even be text): nothing to read.
         if !self.format.has_entries() {
@@ -763,6 +773,15 @@ mod tests {
         *r.others.lock().unwrap() = vec!["bbb-222".into()];
         assert_eq!(r.poll(), vec![Entry::User("writer".into())]);
         assert_eq!(r.session.lock().unwrap().as_deref(), Some("aaa-111"));
+        // Claimed by another agent later (another task in the same folder): not read any further.
+        *r.others.lock().unwrap() = vec!["bbb-222".into(), "aaa-111".into()];
+        writeln!(
+            fs::OpenOptions::new().append(true).open(dir.join("aaa-111.jsonl")).unwrap(),
+            r#"{{"type":"user","timestamp":"{now}Z","message":{{"content":"theirs"}}}}"#
+        )
+        .unwrap();
+        assert_eq!(r.poll(), Vec::new());
+        assert_eq!(*r.session.lock().unwrap(), None);
 
         // 不像编号的（会被当成选项）不交出去。
         thread::sleep(Duration::from_millis(20));

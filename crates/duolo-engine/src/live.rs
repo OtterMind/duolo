@@ -117,6 +117,8 @@ pub(crate) struct Held {
     process: Option<u64>,
     /// Duolo's own message: the agent's working reports at the time; one more means it went after all.
     mine: Option<u64>,
+    /// Duolo's own message, when its Enter was never pressed: not sent, it goes to the next process.
+    unsent: Option<String>,
 }
 
 /// What some bytes written to an agent's terminal by the user do to its input box (see `Engine::user_typed`).
@@ -144,15 +146,16 @@ fn keystrokes(bytes: &[u8], newline: &[u8]) -> Keystrokes {
 }
 
 /// Escape sequences that do not change what is in the input box: the terminal's answers to the agent (where the
-/// cursor is, focus, device attributes, colors), mouse reports, moving the cursor, function keys. Every one of them
-/// must be: Delete (`ESC[3~`), Alt+Backspace (`ESC DEL`) and the like change it, and so does what is not known.
+/// cursor is, focus, device attributes, colors), mouse reports, moving the cursor along the line, function keys.
+/// Every one of them must be: Up and Down bring earlier messages into it, the keypad types digits, Delete
+/// (`ESC[3~`) and Alt+Backspace (`ESC DEL`) change it, and so does what is not known.
 fn leaves_the_input_box(bytes: &[u8]) -> bool {
     let mut rest = bytes;
     while !rest.is_empty() {
         let len = match rest {
             [0x1b] => 1,
-            // SS3: arrows and F1-F4 in application mode.
-            [0x1b, b'O', _, ..] => 3,
+            // SS3: Left, Right, Home, End and F1-F4 in application mode (not Up, Down or the keypad).
+            [0x1b, b'O', b'C' | b'D' | b'H' | b'F' | b'P' | b'Q' | b'R' | b'S', ..] => 3,
             // OSC, DCS, APC: answers, up to BEL or ST.
             [0x1b, b']' | b'P' | b'_', body @ ..] => match body.iter().position(|&b| b == 0x07 || b == 0x1b) {
                 Some(at) if body[at] == 0x07 => at + 3,
@@ -165,7 +168,7 @@ fn leaves_the_input_box(bytes: &[u8]) -> bool {
                 let Some(end) = body.iter().position(|b| (0x40..=0x7e).contains(b)) else { return false };
                 let params = &body[..end];
                 let moves = match body[end] {
-                    b'A' | b'B' | b'C' | b'D' | b'H' | b'F' | b'P' | b'Q' | b'S' => true,
+                    b'C' | b'D' | b'H' | b'F' | b'P' | b'Q' | b'S' => true,
                     b'R' | b'I' | b'O' | b'c' | b'n' | b'y' | b't' => true,
                     b'M' | b'm' => params.starts_with(b"<"),
                     // Home, End, Page Up/Down, F5 and up; not Insert (2), Delete (3) or a paste (200).
@@ -197,10 +200,15 @@ pub(crate) fn folder_sessions(state: &State, key: AgentKey) -> impl Iterator<Ite
         .filter_map(|a| a.session.as_deref())
 }
 
-/// Another task works in the same folder as `task` (see [`folder_sessions`]): the latest session there may be its.
-pub(crate) fn shares_folder(state: &State, task: TaskId) -> bool {
-    let Some(mine) = state.task(task).map(|t| folder(&t.worktree)) else { return false };
-    state.tasks.iter().any(|t| t.id != task && folder(&t.worktree) == mine)
+/// Another agent of the same kind works in the same folder as `key`'s, so the latest session there may be its: one
+/// in the same task (a reviewer), or any agent of another task there (see [`folder_sessions`]). One of a task
+/// closed already is not known any more.
+pub(crate) fn shares_folder(state: &State, key: AgentKey) -> bool {
+    let Some(task) = state.task(key.task) else { return false };
+    let kind = task.agent(key.agent).map(|a| &a.kind);
+    let mine = folder(&task.worktree);
+    task.agents.iter().any(|a| a.id != key.agent && Some(&a.kind) == kind)
+        || state.tasks.iter().any(|t| t.id != key.task && folder(&t.worktree) == mine)
 }
 
 fn folder(path: &std::path::Path) -> std::path::PathBuf {
@@ -566,11 +574,14 @@ impl Engine {
     }
 
     /// 告诉任务里每个 Agent 的会话记录：别的 Agent 的会话是哪些，不要认成自己的。
+    /// Also those of other tasks in the same folder (see [`folder_sessions`]).
     pub(crate) fn share_sessions(&self, task: TaskId) {
-        let Some(t) = self.state.task(task) else { return };
-        for (key, watch) in self.live.watchers.iter().filter(|(key, _)| key.task == task) {
-            let others = t.agents.iter().chain(&t.retired).filter(|a| a.id != key.agent);
-            watch.set_others(others.filter_map(|a| a.session.clone()).collect());
+        let Some(mine) = self.state.task(task).map(|t| folder(&t.worktree)) else { return };
+        for (key, watch) in &self.live.watchers {
+            let same = key.task == task || self.state.task(key.task).is_some_and(|t| folder(&t.worktree) == mine);
+            if same {
+                watch.set_others(folder_sessions(&self.state, *key).map(str::to_string).collect());
+            }
         }
     }
 
@@ -664,7 +675,7 @@ impl Engine {
         self.live.submitting.remove(&key);
         if keys == Keystrokes::Edit {
             let process = self.session_id(key);
-            self.live.held.insert(key, Held { process, mine: None });
+            self.live.held.insert(key, Held { process, mine: None, unsent: None });
         } else {
             self.live.held.remove(&key);
         }
@@ -673,7 +684,16 @@ impl Engine {
     /// Duolo's message is in the input box and its Enter could not be confirmed: left to the user.
     fn hold_mine(&mut self, key: AgentKey) {
         let Some(submit) = self.live.submitting.remove(&key) else { return };
-        self.live.held.insert(key, Held { process: submit.process, mine: Some(submit.working) });
+        let unsent = submit.delay.is_some().then_some(submit.text);
+        self.live.held.insert(key, Held { process: submit.process, mine: Some(submit.working), unsent });
+    }
+
+    /// Duolo's message known not to be sent from this process (pasted, its Enter never pressed), taken off: it goes
+    /// first to the process taking over. One whose Enter was pressed may have gone, so it is not sent twice.
+    pub(crate) fn take_unsent(&mut self, key: AgentKey) -> Option<String> {
+        let submitting = self.live.submitting.remove(&key).filter(|s| s.delay.is_some()).map(|s| s.text);
+        let held = self.live.held.remove(&key).and_then(|h| h.unsent);
+        submitting.or(held)
     }
 
     /// Lets queued messages go again: the process changed, or Duolo's own message went after all (the agent
@@ -859,9 +879,15 @@ impl Engine {
         if let Some(chat) = self.chats.get_mut(&key) {
             match chat.status() {
                 duolo_chat::Status::Exited { .. } => return Err(UserError::AgentNotRunning.into()),
-                // Kept here until the chat has picked its session up (see `Engine::poll_chats`).
+                // Kept here until the chat has picked its session up, and after what was kept before (see
+                // `Engine::chat_ready`).
                 duolo_chat::Status::Starting => self.live.pending.entry(key).or_default().push(text.to_string()),
-                _ => chat.send(text),
+                _ if !self.chat_ready(key) => self.live.pending.entry(key).or_default().push(text.to_string()),
+                _ => {
+                    if let Some(chat) = self.chats.get(&key) {
+                        chat.send(text);
+                    }
+                }
             }
             return Ok(());
         }
@@ -930,11 +956,15 @@ impl Engine {
     pub(crate) fn queue_message(&mut self, key: AgentKey, text: String) {
         // 聊天模式下由它自己排队：准备好、上一轮结束再发。Until it is ready, here: a chat that fails to start would
         // lose them.
-        if let Some(chat) = self.chats.get_mut(&key) {
-            if !matches!(chat.status(), duolo_chat::Status::Starting | duolo_chat::Status::Exited { .. }) {
+        let ready = self
+            .chats
+            .get_mut(&key)
+            .is_some_and(|c| !matches!(c.status(), duolo_chat::Status::Starting | duolo_chat::Status::Exited { .. }));
+        if ready && self.chat_ready(key) {
+            if let Some(chat) = self.chats.get(&key) {
                 chat.send(&text);
-                return;
             }
+            return;
         }
         self.live.pending.entry(key).or_default().push(text);
     }
@@ -1008,6 +1038,8 @@ impl Engine {
         let key = self.writer_key(task)?;
         if let Some(chat) = self.chats.get(&key) {
             chat.cancel();
+            // Those kept while it was starting are cancelled too.
+            self.live.pending.remove(&key);
             return Ok(());
         }
         let interrupt = self.plugin_of(key)?.keys().interrupt.clone();
@@ -1037,10 +1069,7 @@ impl Engine {
         if let (Some(rewrites), Some(successor)) = (self.live.rewrites.remove(&key), successor) {
             self.live.rewrites.entry(successor).or_default().extend(rewrites);
         }
-        // A message pasted whose Enter was not pressed yet was not sent: it goes first. One whose Enter was pressed
-        // may have been, so it is not sent twice.
-        let unsent = self.live.submitting.remove(&key).filter(|s| s.delay.is_some()).map(|s| s.text);
-        self.live.held.remove(&key);
+        let unsent = self.take_unsent(key);
         let queued: Vec<String> =
             unsent.into_iter().chain(self.live.pending.remove(&key).into_iter().flatten()).collect();
         if let Some(successor) = successor.filter(|_| !queued.is_empty()) {
@@ -1752,10 +1781,13 @@ mod tests {
         assert_eq!(keystrokes(b"\x03", newline), Keystrokes::Clear);
         assert_eq!(keystrokes(b"\x15", newline), Keystrokes::Edit, "text after the cursor stays");
         assert_eq!(keystrokes(b"\x1b[12;5R", newline), Keystrokes::Other, "where the cursor is");
-        assert_eq!(keystrokes(b"\x1b[A", newline), Keystrokes::Other);
+        assert_eq!(keystrokes(b"\x1b[D", newline), Keystrokes::Other, "Left");
+        assert_eq!(keystrokes(b"\x1b[A", newline), Keystrokes::Edit, "Up brings an earlier message");
+        assert_eq!(keystrokes(b"\x1bOB", newline), Keystrokes::Edit, "Down in application mode");
+        assert_eq!(keystrokes(b"\x1bOq", newline), Keystrokes::Edit, "1 on the keypad");
         assert_eq!(keystrokes(b"\x1b[I", newline), Keystrokes::Other, "focus");
         assert_eq!(keystrokes(b"\x1b[1;5C", newline), Keystrokes::Other, "Ctrl+Right");
-        assert_eq!(keystrokes(b"\x1bOA", newline), Keystrokes::Other, "Up in application mode");
+        assert_eq!(keystrokes(b"\x1bOH", newline), Keystrokes::Other, "Home in application mode");
         assert_eq!(keystrokes(b"\x1b[5~", newline), Keystrokes::Other, "Page Up");
         assert_eq!(keystrokes(b"\x1b[<64;10;5M\x1b[<64;10;5M", newline), Keystrokes::Other, "the wheel");
         assert_eq!(keystrokes(b"\x1b]11;rgb:0000/0000/0000\x1b\\", newline), Keystrokes::Other, "a color answer");
@@ -1764,7 +1796,7 @@ mod tests {
         assert_eq!(keystrokes(b"\x1b[3~", newline), Keystrokes::Edit, "Delete");
         assert_eq!(keystrokes(b"\x1b\x7f", newline), Keystrokes::Edit, "Alt+Backspace");
         assert_eq!(keystrokes(b"\x1bd", newline), Keystrokes::Edit, "Alt+D");
-        assert_eq!(keystrokes(b"\x1b[Aa", newline), Keystrokes::Edit, "a key after an arrow");
+        assert_eq!(keystrokes(b"\x1b[Ca", newline), Keystrokes::Edit, "a key after an arrow");
         assert_eq!(keystrokes(b"\x1b[99;1u", newline), Keystrokes::Edit, "a key not known");
     }
 
@@ -1824,6 +1856,14 @@ mod tests {
         engine.live.submitting.insert(key, entered);
         engine.hand_over(key, Some(next));
         assert_eq!(engine.live.pending.get(&next).map(Vec::len), Some(2), "not sent twice");
+
+        // A dialog came up before its Enter: left to the user, then the writer is switched.
+        engine.live.pending.remove(&next);
+        let pasted = Submitting::new("add a header", None, Duration::from_millis(300), None, 0);
+        engine.live.submitting.insert(key, pasted);
+        engine.hold_mine(key);
+        engine.hand_over(key, Some(next));
+        assert_eq!(engine.live.pending.get(&next), Some(&vec!["add a header".to_string()]));
         engine.shutdown();
     }
 

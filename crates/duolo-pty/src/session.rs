@@ -287,8 +287,22 @@ impl Session {
         self.size
     }
 
-    /// 在锁内读取当前画面。
+    /// 在锁内读取当前画面。The latest one, also while the user looks back (see [`Session::set_scrollback`]): what
+    /// the agent shows now is what is looked at (a dialog that came up meanwhile).
     pub fn with_screen<R>(&self, f: impl FnOnce(&vt100::Screen) -> R) -> R {
+        let mut parser = self.lock();
+        let offset = parser.screen().scrollback();
+        if offset == 0 {
+            return f(parser.screen());
+        }
+        parser.screen_mut().set_scrollback(0);
+        let result = f(parser.screen());
+        parser.screen_mut().set_scrollback(offset);
+        result
+    }
+
+    /// The screen as the user looks at it: back in its history when they scrolled ([`Session::set_scrollback`]).
+    pub fn with_view<R>(&self, f: impl FnOnce(&vt100::Screen) -> R) -> R {
         let parser = self.lock();
         f(parser.screen())
     }
@@ -680,6 +694,18 @@ mod tests {
         assert_eq!(without_cursor_query(b"\x1b[6n").unwrap(), b"");
         assert_eq!(without_cursor_query(b"\x1b[?25l\x1b[6nhi").unwrap(), b"\x1b[?25lhi");
         assert!(without_cursor_query(b"hello \x1b[6m").is_none());
+    }
+
+    /// The user scrolled back: they see the history, what the agent shows now is still looked at.
+    #[cfg(unix)]
+    #[test]
+    fn the_latest_screen_is_looked_at_while_the_user_scrolls_back() {
+        let s = Session::spawn(spec("sh", &["-c", "seq 1 40; printf 'bottom'; sleep 5"])).unwrap();
+        wait_until(|| s.with_screen(|scr| scr.contents().contains("bottom")));
+        s.set_scrollback(20);
+        assert!(s.with_screen(|scr| scr.contents().contains("bottom")));
+        assert!(!s.with_view(|scr| scr.contents().contains("bottom")), "the user's view");
+        assert_eq!(s.scrollback(), 20, "kept where they are");
     }
 
     #[test]

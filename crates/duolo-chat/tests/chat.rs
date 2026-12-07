@@ -413,9 +413,9 @@ fn a_required_session_that_cannot_be_loaded_fails() {
             ..Spec::default()
         },
     );
-    until(&mut c, "the failure", |c, _| matches!(c.status(), Status::Exited { success: false, .. }));
+    let updates = until(&mut c, "the failure", |c, _| matches!(c.status(), Status::Exited { success: false, .. }));
     assert_eq!(c.error(), Some(duolo_core::t("chat.sessionNotPickedUp")));
-    assert!(c.take_updates().iter().all(|u| !matches!(u, Update::Session(_))), "no new session");
+    assert!(updates.iter().chain(&c.take_updates()).all(|u| !matches!(u, Update::Session(_))), "no new session");
 }
 
 /// Codex refuses to resume the thread: with the session required, no `thread/start` follows (the fixture would
@@ -467,6 +467,24 @@ fn claude_resume_arguments_without_the_id_do_not_claim_the_session() {
         // Any argument without `{session}` (an option would stop the fake agent before the handshake).
         resume_session_args: vec!["latest".into()],
         require_session: true,
+        ..Spec::default()
+    };
+    let mut c = chat("claude-2.1.311.txt", spec);
+    let updates = until(&mut c, "the failure", |c, _| matches!(c.status(), Status::Exited { success: false, .. }));
+    assert_eq!(c.error(), Some(duolo_core::t("chat.sessionNotPickedUp")));
+    assert!(updates.iter().all(|u| !matches!(u, Update::Session(_))), "{updates:#?}");
+}
+
+/// No session id and the latest one not asked for (another task works in that folder): its resume arguments were
+/// not passed, so it did not pick anything up, whatever the agent declares.
+#[test]
+fn claude_not_asked_for_the_latest_does_not_claim_it() {
+    let spec = Spec {
+        protocol: Protocol::Claude,
+        resume_args: vec!["latest".into()],
+        resume_latest: false,
+        require_session: true,
+        prompt: Some("Export orders".into()),
         ..Spec::default()
     };
     let mut c = chat("claude-2.1.311.txt", spec);

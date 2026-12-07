@@ -251,6 +251,7 @@ duolo-tui ─┴▶ duolo-engine ─▶ duolo-pty   (PTY + 输出订阅 + 状态
 
 ```sh
 (cd app && pnpm build)          # 类型检查和语言包检查
+(cd app && pnpm test)           # 排版测试在 WebKit 里跑，第一次先 pnpm exec playwright install webkit
 cargo fmt --all && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
 (cd server && pnpm check && pnpm test)   # 改了服务端时，需要先 docker compose up -d
 ```

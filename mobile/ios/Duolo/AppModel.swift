@@ -30,6 +30,8 @@ final class AppModel {
         let id: Int64
         var timeline: Timeline
         var review: String?
+        /// Earlier rounds of its review fetched so far: the review (nil when the computer no longer kept it) and its text.
+        var rounds: [Int: (review: ReviewOverview?, output: String)] = [:]
     }
 
     /// 一句送到了电脑的话：`after` 是那时手机上这个任务最后一条事件的编号，之后的对话里出现了同样的话就不再单独显示。
@@ -72,6 +74,8 @@ final class AppModel {
     private let secrets: any SecretStore = Keychain()
     /// 和通知扩展共用的钥匙串：扩展用它解开推送。
     private let pushKeys = PushKeychain(group: Bundle.main.object(forInfoDictionaryKey: "DuoloKeychainGroup") as? String)
+    /// What waits on each computer, for the app icon, shared with the extension the same way.
+    private let pushBadges = PushBadges(group: Bundle.main.object(forInfoDictionaryKey: "DuoloKeychainGroup") as? String)
     /// 点了通知要打开的任务，任务列表看到就打开。
     var notificationTask: Int64?
     private var engine: SyncEngine?
@@ -211,6 +215,7 @@ final class AppModel {
     func disconnect(_ computer: Computer) async {
         if computer.id == current?.id { await engine?.stop() }
         pushKeys.remove(computer.id)
+        pushBadges.remove(computer.id)
         do {
             try await Pairing(store: store, secrets: secrets).disconnect(computer)
         } catch {
@@ -237,6 +242,8 @@ final class AppModel {
             if settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional {
                 UIApplication.shared.registerForRemoteNotifications()
             }
+            await refreshNotificationStatus()
+            clearNotifications()
         }
     }
 
@@ -282,9 +289,11 @@ final class AppModel {
     }
 
     /// 点了通知：换到那台电脑，打开那个任务。Duolo Bot's reminders open what waits for you too.
-    func openNotification(computer: String, task: Int64) {
+    /// A plan's reminder opens that plan; a summary of several (task 0) just switches to the computer.
+    func openNotification(computer: String, task: Int64, plan: Int64? = nil) {
         if let target = computers.first(where: { $0.id == computer }) { select(target) }
-        if task == overview?.bot { botIntent = BotIntent(pending: BotIntent.anyPending) }
+        guard task != 0 else { return }
+        if task == overview?.bot { botIntent = BotIntent(pending: plan.map { "plan-\($0)" } ?? BotIntent.anyPending) }
         notificationTask = task
     }
 
@@ -316,7 +325,7 @@ final class AppModel {
         }
         // 选的项目没了就回到全部。
         if let project, overview?.projects.contains(where: { $0.id == project }) == false { self.project = nil }
-        if opened != nil { reloadTask() }
+        if opened != nil { reloadTask() } else { clearNotifications() }
     }
 
     /// 发件箱里每句话放进去时，对话到了第几条（见 `reloadOutbox`）。
@@ -404,7 +413,127 @@ final class AppModel {
     private func reloadTask() {
         guard let current, let id = opened?.id else { return }
         let events = (try? store.events(current.id, id)) ?? []
-        opened = OpenedTask(id: id, timeline: Timeline(events), review: (try? store.review(current.id, id))?.output)
+        var rounds: [Int: (review: ReviewOverview?, output: String)] = [:]
+        for round in row(id)?.task.review?.earlier ?? [] {
+            if let stored = try? store.reviewRound(current.id, id, round) { rounds[round] = stored }
+        }
+        opened = OpenedTask(id: id, timeline: Timeline(events), review: (try? store.review(current.id, id))?.output, rounds: rounds)
+        clearNotifications(task: id)
+    }
+
+    /// What waits for the user on a computer, counted as the computer counts it for the icon: tasks that need you, and Duolo
+    /// Bot while a plan or its question waits.
+    private static func waitingCount(_ overview: Overview?) -> Int {
+        guard let overview else { return 0 }
+        let tasks = overview.tasks.count { $0.state == "needs_you" }
+        let bot = overview.tasks.first { $0.id == overview.bot }
+        let botWaits = bot != nil && bot?.state != "needs_you" && !Pending.items(plans: overview.plans, tasks: [], ask: overview.botAsk).isEmpty
+        return tasks + (botWaits ? 1 : 0)
+    }
+
+    // MARK: 审阅
+
+    /// Whether the computer (and the host the task is on) can do `feature`.
+    func availability(_ feature: String, task: TaskOverview? = nil) -> Availability {
+        overview?.availability(feature, task: task) ?? .computerTooOld
+    }
+
+    /// Reviews the task, or reviews it again: with `reviewer` and what it should look at (`focus`) where the computer can;
+    /// an older one reviews with the task's own reviewer.
+    @discardableResult
+    func review(_ task: TaskOverview, reviewer: String, focus: String) async -> Bool {
+        guard availability(Feature.reviewWith, task: task).isAvailable else { return await submit(.startReview(task: task.id)) }
+        let focus = focus.trimmingCharacters(in: .whitespacesAndNewlines)
+        return await submit(.reviewWith(task: task.id, reviewer: reviewer, focus: focus.isEmpty ? nil : focus))
+    }
+
+    /// Stops the review running now (a stop that arrives late doesn't stop the next one).
+    func cancelReview(_ task: TaskOverview) async {
+        guard let run = task.reviewRun else { return }
+        await submit(.cancelReview(task: task.id, run: run))
+    }
+
+    /// Sends the writer the open findings of `review` (only `items` when given), or the whole review when it has none. The
+    /// computer words it; an older one gets the words from here.
+    func sendFindings(_ task: TaskOverview, review: ReviewOverview, items: [Int]?) async {
+        if availability(Feature.sendFindings, task: task).isAvailable {
+            await submit(.sendFindings(task: task.id, round: review.round, items: items))
+            return
+        }
+        let reviewer = review.reviewer.flatMap { kind in overview?.agents.first { $0.kind == kind } }?.name ?? task.reviewer.name
+        let text: String
+        if review.findings.isEmpty {
+            text = t("review.handoff", ["agent": reviewer]) + "\n\n" + (opened?.id == task.id ? opened?.review ?? "" : "")
+        } else {
+            let lines = review.findings.filter { $0.toSend && items?.contains($0.id) != false }.map { f in
+                "\(f.id). [\(f.severity)] \(f.location.map { "\($0) — " } ?? "")\(f.text)"
+            }
+            text = t("review.handoffItems", ["agent": reviewer]) + "\n\n" + lines.joined(separator: "\n")
+        }
+        await submit(.sendMessage(task: task.id, text: text))
+    }
+
+    /// Asks the computer for an earlier round of the open task's review; it shows up in `opened.rounds`.
+    func fetchRound(task: Int64, round: Int) async {
+        await engine?.requestReviewRound(task: task, round: round)
+    }
+
+    // MARK: 通知
+
+    /// Whether this phone may show notifications, as the settings show it.
+    enum NotificationStatus {
+        case unknown, notAsked, on, off
+        /// On, but Time Sensitive is off: a Focus may hold back the ones that need you.
+        case onWithoutTimeSensitive
+    }
+
+    private(set) var notificationStatus: NotificationStatus = .unknown
+
+    func refreshNotificationStatus() async {
+        let settings = await UNUserNotificationCenter.current().notificationSettings()
+        notificationStatus =
+            switch settings.authorizationStatus {
+            case .notDetermined: .notAsked
+            case .denied: .off
+            default: settings.timeSensitiveSetting == .disabled ? .onWithoutTimeSensitive : .on
+            }
+    }
+
+    /// Asks for notifications when never asked; otherwise the system settings, where they are turned on.
+    func turnOnNotifications() async {
+        if notificationStatus == .notAsked {
+            await requestNotifications()
+            await refreshNotificationStatus()
+        } else if let url = URL(string: UIApplication.openNotificationSettingsURLString) {
+            await UIApplication.shared.open(url)
+        }
+    }
+
+    /// The notifications of the current computer that no longer say what's true: the task is gone, it was opened, or its
+    /// state changed since. The app icon then shows what waits on every paired computer.
+    private func clearNotifications(task opened: Int64? = nil) {
+        guard let current, let overview, UIApplication.shared.applicationState == .active else { return }
+        let states = Dictionary(overview.tasks.map { ($0.id, $0.state) }) { a, _ in a }
+        Task {
+            let center = UNUserNotificationCenter.current()
+            let stale = await center.deliveredNotifications().filter { note in
+                let info = note.request.content.userInfo
+                guard info["computer"] as? String == current.id, let task = (info["task"] as? NSNumber)?.int64Value, task != 0 else { return false }
+                return task == opened || states[task] == nil || states[task] != info["state"] as? String
+            }
+            center.removeDeliveredNotifications(withIdentifiers: stale.map(\.request.identifier))
+            await updateBadge()
+        }
+    }
+
+    /// The number on the app icon: what waits for the user on every paired computer, as of the overviews stored here. The
+    /// counts are kept with the notification extension's, so a push about one computer doesn't hide the others' (`PushBadges`).
+    private func updateBadge() async {
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        for computer in computers {
+            pushBadges.save(computer.id, count: Self.waitingCount(try? store.overview(computer.id)), at: now)
+        }
+        try? await UNUserNotificationCenter.current().setBadgeCount(pushBadges.total())
     }
 
     func refresh() async { await engine?.refresh() }

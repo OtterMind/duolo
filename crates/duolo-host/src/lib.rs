@@ -143,9 +143,17 @@ fn spawn_snapshot_loop(state: Arc<Runtime>, ui: Arc<dyn Ui>) {
             }
             // The remote hosts' tasks: reminded, pushed and counted like this computer's.
             let remote = state.remote.states();
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+            let states = reminders::task_states(&snapshot, &remote, now.as_millis() as u64);
             let mut pushes = pushes;
             if link.is_some_and(|(link, _)| link.has_phones()) {
                 pushes.extend(due.iter().filter_map(|n| reminders::remote_notice(&remote, n)));
+                // The number on the phone's app icon: what waits for the user on this computer, as of now.
+                let badge = states.tasks.iter().filter(|t| t.state == duolo_core::wire::TaskState::NeedsYou).count();
+                for push in &mut pushes {
+                    push.badge = Some(badge as u32);
+                    push.at = states.at;
+                }
             }
             ui.background_status(&snapshot, &remote, &due);
             if let Some((link, _)) = link {
@@ -165,8 +173,7 @@ fn spawn_snapshot_loop(state: Arc<Runtime>, ui: Arc<dyn Ui>) {
             if let Some(plugins) = state.plugins.get() {
                 plugins.deliver(&events);
                 plugins.deliver(&remote_events);
-                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
-                plugins.deliver_states(&reminders::task_states(&snapshot, &remote, now.as_millis() as u64));
+                plugins.deliver_states(&states);
             }
             if !events.is_empty() {
                 ui.events(&events);

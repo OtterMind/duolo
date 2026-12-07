@@ -96,7 +96,7 @@ pub enum DesktopMessage {
     ReviewRound {
         task: TaskId,
         round: u32,
-        #[serde(default)]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         review: Option<ReviewOverview>,
         #[serde(default)]
         output: String,

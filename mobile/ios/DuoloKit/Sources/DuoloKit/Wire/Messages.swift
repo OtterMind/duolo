@@ -29,6 +29,16 @@ public enum Command: Codable, Hashable, Sendable {
     /// 暂停、恢复、立即运行定时任务。
     case setAutomationEnabled(automation: Int64, enabled: Bool)
     case runAutomation(automation: Int64)
+    /// Review with `reviewer` (remembered; the task's own when nil); `focus` is what the reviewer should look at.
+    /// Needs `Feature.reviewWith`.
+    case reviewWith(task: Int64, reviewer: String?, focus: String?)
+    /// Changes the task's reviewer (every computer knows it: the way to pick one on a computer without `reviewWith`).
+    case setReviewer(task: Int64, agent: String)
+    /// Stops the review that started with event `run` (`TaskOverview.reviewRun`). Needs `Feature.cancelReview`.
+    case cancelReview(task: Int64, run: Int64)
+    /// Sends review round `round`'s open findings (or only `items`) to the writer, worded by the computer. Needs
+    /// `Feature.sendFindings`.
+    case sendFindings(task: Int64, round: Int, items: [Int]?)
 
     /// 只对当下有意义：电脑不在线就不发，也不排队，晚到的"允许"可能批准另一件事。
     public var isLive: Bool {
@@ -42,14 +52,25 @@ public enum Command: Codable, Hashable, Sendable {
         switch self {
         case .createTask, .openBot, .newBotConversation, .approvePlan, .discardPlan, .cancelWake, .setAutomationEnabled, .runAutomation: nil
         case .sendMessage(let task, _), .answer(let task, _, _), .pressKeys(let task, _, _), .interrupt(let task), .startReview(let task),
-            .closeTask(let task), .resumeSession(let task), .decideFinding(let task, _, _):
+            .closeTask(let task), .resumeSession(let task), .decideFinding(let task, _, _), .reviewWith(let task, _, _),
+            .setReviewer(let task, _), .cancelReview(let task, _), .sendFindings(let task, _, _):
             task
+        }
+    }
+
+    /// The computer feature it needs (`Overview.features`); nil for what every computer knows.
+    public var feature: String? {
+        switch self {
+        case .reviewWith: Feature.reviewWith
+        case .cancelReview: Feature.cancelReview
+        case .sendFindings: Feature.sendFindings
+        default: nil
         }
     }
 
     private enum Keys: String, CodingKey {
         case type, project, prompt, repo, base, branch, writer, reviewer, task, text, option, keys, screen, plan, item, decision
-        case automation, enabled, items, wake
+        case automation, enabled, items, wake, focus, agent, run, round
     }
 
     public init(from decoder: Decoder) throws {
@@ -82,6 +103,15 @@ public enum Command: Codable, Hashable, Sendable {
         case "decide_finding":
             self = .decideFinding(
                 task: try task(), item: try c.decode(Int.self, forKey: .item), decision: try c.decode(String.self, forKey: .decision))
+        case "review_with":
+            self = .reviewWith(
+                task: try task(), reviewer: try c.decodeIfPresent(String.self, forKey: .reviewer),
+                focus: try c.decodeIfPresent(String.self, forKey: .focus))
+        case "set_reviewer": self = .setReviewer(task: try task(), agent: try c.decode(String.self, forKey: .agent))
+        case "cancel_review": self = .cancelReview(task: try task(), run: try c.decode(Int64.self, forKey: .run))
+        case "send_findings":
+            self = .sendFindings(
+                task: try task(), round: try c.decode(Int.self, forKey: .round), items: try c.decodeIfPresent([Int].self, forKey: .items))
         case let type:
             throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "unknown command \(type)")
         }
@@ -152,6 +182,24 @@ public enum Command: Codable, Hashable, Sendable {
         case .runAutomation(let automation):
             try c.encode("run_automation", forKey: .type)
             try c.encode(automation, forKey: .automation)
+        case .reviewWith(let task, let reviewer, let focus):
+            try c.encode("review_with", forKey: .type)
+            try c.encode(task, forKey: .task)
+            try c.encodeIfPresent(reviewer, forKey: .reviewer)
+            try c.encodeIfPresent(focus, forKey: .focus)
+        case .setReviewer(let task, let agent):
+            try c.encode("set_reviewer", forKey: .type)
+            try c.encode(task, forKey: .task)
+            try c.encode(agent, forKey: .agent)
+        case .cancelReview(let task, let run):
+            try c.encode("cancel_review", forKey: .type)
+            try c.encode(task, forKey: .task)
+            try c.encode(run, forKey: .run)
+        case .sendFindings(let task, let round, let items):
+            try c.encode("send_findings", forKey: .type)
+            try c.encode(task, forKey: .task)
+            try c.encode(round, forKey: .round)
+            try c.encodeIfPresent(items, forKey: .items)
         }
     }
 }
@@ -165,17 +213,22 @@ public struct CommandResult: Codable, Hashable, Sendable {
 
 /// 手机发给电脑的。
 public enum PhoneMessage: Codable, Hashable, Sendable {
-    case sync(rev: Int64? = nil)
+    /// `features`: what this phone can read (`PhoneFeature.all`); old computers ignore it.
+    case sync(rev: Int64? = nil, features: [String] = [])
     case fetch(task: Int64, after: Int64)
     case command(id: String, at: Int64, command: Command)
+    /// An earlier round of a task's review (`ReviewOverview.earlier`). Needs `Feature.reviewRounds`.
+    case reviewRound(task: Int64, round: Int)
 
-    private enum Keys: String, CodingKey { case v, type, task, after, id, at, command, rev }
+    private enum Keys: String, CodingKey { case v, type, task, after, id, at, command, rev, features, round }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
         switch try c.decode(String.self, forKey: .type) {
-        case "sync": self = .sync(rev: try c.decodeIfPresent(Int64.self, forKey: .rev))
+        case "sync":
+            self = .sync(rev: try c.decodeIfPresent(Int64.self, forKey: .rev), features: try c.decodeIfPresent([String].self, forKey: .features) ?? [])
         case "fetch": self = .fetch(task: try c.decode(Int64.self, forKey: .task), after: try c.decode(Int64.self, forKey: .after))
+        case "review_round": self = .reviewRound(task: try c.decode(Int64.self, forKey: .task), round: try c.decode(Int.self, forKey: .round))
         case "command":
             self = .command(
                 id: try c.decode(String.self, forKey: .id), at: try c.decode(Int64.self, forKey: .at),
@@ -189,9 +242,14 @@ public enum PhoneMessage: Codable, Hashable, Sendable {
         var c = encoder.container(keyedBy: Keys.self)
         try c.encode(wireVersion, forKey: .v)
         switch self {
-        case .sync(let rev):
+        case .sync(let rev, let features):
             try c.encode("sync", forKey: .type)
             try c.encodeIfPresent(rev, forKey: .rev)
+            if !features.isEmpty { try c.encode(features, forKey: .features) }
+        case .reviewRound(let task, let round):
+            try c.encode("review_round", forKey: .type)
+            try c.encode(task, forKey: .task)
+            try c.encode(round, forKey: .round)
         case .fetch(let task, let after):
             try c.encode("fetch", forKey: .type)
             try c.encode(task, forKey: .task)
@@ -213,10 +271,12 @@ public enum DesktopMessage: Decodable, Hashable, Sendable {
     case result(id: String, result: CommandResult)
     /// 推送通知的内容（只在推送里出现）。
     case notify(Notice)
+    /// A round of a task's review with its full text; `review` is nil when the computer no longer keeps it.
+    case reviewRound(task: Int64, round: Int, review: ReviewOverview?, output: String)
     /// 这个版本还不认识的消息，忽略。
     case unknown
 
-    private enum Keys: String, CodingKey { case type, task, events, latest, finishedAt, output, id, result }
+    private enum Keys: String, CodingKey { case type, task, events, latest, finishedAt, output, id, result, round, review }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
@@ -232,6 +292,10 @@ public enum DesktopMessage: Decodable, Hashable, Sendable {
                 output: try c.decode(String.self, forKey: .output))
         case "result": self = .result(id: try c.decode(String.self, forKey: .id), result: try c.decode(CommandResult.self, forKey: .result))
         case "notify": self = .notify(try Notice(from: decoder))
+        case "review_round":
+            self = .reviewRound(
+                task: try c.decode(Int64.self, forKey: .task), round: try c.decode(Int.self, forKey: .round),
+                review: try c.decodeIfPresent(ReviewOverview.self, forKey: .review), output: try c.decodeIfPresent(String.self, forKey: .output) ?? "")
         default: self = .unknown
         }
     }

@@ -7,11 +7,14 @@ public struct AgentOption: Codable, Hashable, Sendable {
     public var name: String
     /// 图标的颜色（插件的 `icon_color`，`#rrggbb`）；没有时用文字的颜色。
     public var color: String?
+    /// Whether it can review in the background; nil from computers that don't say.
+    public var reviews: Bool?
 
-    public init(kind: String, name: String, color: String? = nil) {
+    public init(kind: String, name: String, color: String? = nil, reviews: Bool? = nil) {
         self.kind = kind
         self.name = name
         self.color = color
+        self.reviews = reviews
     }
 }
 
@@ -22,6 +25,8 @@ public struct ProjectOverview: Codable, Hashable, Sendable, Identifiable {
     public var branches: [String]
     /// The remote host it is on, by name (a WSL distro, "Ubuntu"); nil for the computer itself.
     public var host: String? = nil
+    /// Features the computer has (`Overview.features`) but this project's host doesn't yet.
+    public var missing: [String] = []
 
     /// What the lists show: the name, and the host for a remote project ("shop · Ubuntu").
     public var label: String { host.map { "\(name) · \($0)" } ?? name }
@@ -33,6 +38,7 @@ public struct ProjectOverview: Codable, Hashable, Sendable, Identifiable {
         branch = try c.value(.branch, or: "")
         branches = try c.value(.branches, or: [])
         host = try c.decodeIfPresent(String.self, forKey: .host)
+        missing = try c.value(.missing, or: [])
     }
 }
 
@@ -65,6 +71,10 @@ public struct ReviewOverview: Codable, Hashable, Sendable {
     public var reason: String?
     /// 逐条问题；结论没照格式写时为空，只显示整段结论。
     public var findings: [FindingOverview]
+    /// What the user asked the reviewer to look at.
+    public var focus: String?
+    /// Earlier rounds the computer still keeps, oldest first (`PhoneMessage.reviewRound`).
+    public var earlier: [Int]
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -77,6 +87,8 @@ public struct ReviewOverview: Codable, Hashable, Sendable {
         reviewer = try c.decodeIfPresent(String.self, forKey: .reviewer)
         reason = try c.decodeIfPresent(String.self, forKey: .reason)
         findings = try c.value(.findings, or: [])
+        focus = try c.decodeIfPresent(String.self, forKey: .focus)
+        earlier = try c.value(.earlier, or: [])
     }
 }
 
@@ -97,6 +109,8 @@ public struct FindingOverview: Codable, Hashable, Sendable, Identifiable {
 
     /// 等你决定：它说不改，你还没表态。
     public var awaitsYou: Bool { open && fixed == false }
+    /// Still for the writer to handle, and not sent back already (a "fix it anyway" went back on its own).
+    public var toSend: Bool { open && fixed == nil && decision != "must_fix" }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -324,6 +338,8 @@ public struct TaskOverview: Codable, Hashable, Sendable, Identifiable {
     public var last: String
     public var prompt: PromptOverview?
     public var reviewingSince: Int64?
+    /// The running review, by its `review_started` event (`Command.cancelReview` names it).
+    public var reviewRun: Int64?
     public var review: ReviewOverview?
     public var diff: DiffOverview?
     public var seq: Int64
@@ -350,6 +366,7 @@ public struct TaskOverview: Codable, Hashable, Sendable, Identifiable {
         last = try c.value(.last, or: "")
         prompt = try c.decodeIfPresent(PromptOverview.self, forKey: .prompt)
         reviewingSince = try c.decodeIfPresent(Int64.self, forKey: .reviewingSince)
+        reviewRun = try c.decodeIfPresent(Int64.self, forKey: .reviewRun)
         review = try c.decodeIfPresent(ReviewOverview.self, forKey: .review)
         diff = try c.decodeIfPresent(DiffOverview.self, forKey: .diff)
         seq = try c.value(.seq, or: 0)
@@ -382,6 +399,8 @@ public struct Overview: Codable, Hashable, Sendable {
     public var botHome: BotHomeOverview?
     /// The bot asks you to pick one of a few options (contract `botAsk`).
     public var botAsk: BotAskOverview?
+    /// What the computer can do beyond the first version (`Feature`); empty from old computers.
+    public var features: [String]
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -401,6 +420,7 @@ public struct Overview: Codable, Hashable, Sendable {
         theme = try? c.decodeIfPresent(PhoneTheme.self, forKey: .theme)
         botHome = try? c.decodeIfPresent(BotHomeOverview.self, forKey: .botHome)
         botAsk = try? c.decodeIfPresent(BotAskOverview.self, forKey: .botAsk)
+        features = (try? c.decodeIfPresent([String].self, forKey: .features)) ?? []
     }
 }
 

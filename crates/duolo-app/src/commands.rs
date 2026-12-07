@@ -808,6 +808,17 @@ pub fn decide_finding(state: State<'_, AppState>, task: u64, item: u32, decision
     Ok(host::decide_finding(&state.host, task, item, decision)?)
 }
 
+/// Sends the writer the review's open findings, worded the same as for phones (`Engine::findings_message`).
+#[tauri::command]
+pub async fn send_findings(
+    state: State<'_, AppState>,
+    task: u64,
+    round: u32,
+    items: Option<Vec<u32>>,
+) -> Res<()> {
+    Ok(host::send_findings(&state.host, task, round, items)?)
+}
+
 /// Subscribe to the requested process and replay its output before streaming new bytes.
 #[tauri::command]
 pub fn attach(

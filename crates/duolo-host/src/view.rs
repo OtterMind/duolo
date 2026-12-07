@@ -308,6 +308,8 @@ pub struct ReviewView {
     pub reviewer: Option<ReviewerView>,
     /// 为什么审（调度或命令行发起时说明的）。
     pub reason: Option<String>,
+    /// What the user asked the reviewer to look at.
+    pub focus: Option<String>,
     /// 逐条问题；结论没照格式写时为空，只显示整段结论。
     pub findings: Vec<FindingView>,
 }
@@ -1111,7 +1113,7 @@ fn task_view(engine: &mut Engine, task: &Task, project_root: &std::path::Path) -
     }
 }
 
-fn review_view(engine: &Engine, r: &Review) -> ReviewView {
+pub(crate) fn review_view(engine: &Engine, r: &Review) -> ReviewView {
     ReviewView {
         finished_at: r.finished_at,
         ok: r.ok,
@@ -1128,6 +1130,7 @@ fn review_view(engine: &Engine, r: &Review) -> ReviewView {
             .as_ref()
             .map(|kind| ReviewerView { name: engine.agents().name(kind), kind: kind.0.clone() }),
         reason: r.reason.clone(),
+        focus: r.focus.clone(),
         findings: r.findings.iter().map(finding_view).collect(),
     }
 }

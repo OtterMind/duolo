@@ -13,6 +13,7 @@ pub mod hook;
 pub mod i18n;
 pub mod model;
 pub mod paths;
+pub mod pending;
 pub mod process;
 pub mod proctree;
 pub mod settings;

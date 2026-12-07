@@ -1,0 +1,48 @@
+import Foundation
+
+/// What a computer can do beyond the first version of the messages (`Overview.features`, crates/duolo-core/src/wire.rs
+/// `feature`). The phone greys out what the computer lacks rather than sending it.
+public enum Feature {
+    public static let reviewWith = "review_with"
+    public static let cancelReview = "cancel_review"
+    public static let sendFindings = "send_findings"
+    public static let reviewRounds = "review_rounds"
+}
+
+/// What this phone can read beyond the first version, told to the computer with every sync.
+public enum PhoneFeature {
+    /// A push that sums up several (`Notice.reason` is `summary`).
+    public static let summary = "summary"
+    public static let all = [summary]
+}
+
+/// Whether something can be done on a task, and if not, why (mobile/contract/behavior.json `features`).
+public enum Availability: Hashable, Sendable {
+    case available
+    /// The computer's Duolo doesn't know it yet.
+    case computerTooOld
+    /// The computer does, the remote host the task is on (named) doesn't yet.
+    case hostTooOld(String)
+
+    public var isAvailable: Bool { self == .available }
+
+    /// What to say under a greyed-out entry; nil when it is available.
+    public func explanation(_ t: Localizer) -> String? {
+        switch self {
+        case .available: nil
+        case .computerTooOld: t("mobile.needsNewerComputer")
+        case .hostTooOld(let host): t("mobile.needsNewerHost", ["host": host])
+        }
+    }
+}
+
+extension Overview {
+    /// Whether `feature` can be used, on `task` when given (its project's host may be older than the computer).
+    public func availability(_ feature: String, task: TaskOverview? = nil) -> Availability {
+        guard features.contains(feature) else { return .computerTooOld }
+        guard let task, let project = projects.first(where: { $0.id == task.project }), project.missing.contains(feature) else {
+            return .available
+        }
+        return .hostTooOld(project.host ?? task.host ?? "")
+    }
+}

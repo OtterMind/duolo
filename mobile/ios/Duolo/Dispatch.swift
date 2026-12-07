@@ -510,16 +510,20 @@ private struct PlanNote: View {
     }
 }
 
-/// 最近一次审阅的逐条问题：写代码的 Agent 的回应；它说不改的由你定；还没处理的交回去。
+/// 最近一次审阅的逐条问题：写代码的 Agent 的回应；它说不改的由你定；还没处理的交回去（勾掉的不交）。
 struct FindingsSection: View {
     @Environment(AppModel.self) private var model
     let task: TaskOverview
     let review: ReviewOverview
 
+    /// The findings to leave out when sending (all of them go by default).
+    @State private var skipped: Set<Int> = []
+
     var body: some View {
         let t = model.t
         // 你说还是要改的那条电脑已经交回去了，不再发。
-        let todo = review.findings.filter { $0.open && $0.fixed == nil && $0.decision != "must_fix" }
+        let todo = review.findings.filter(\.toSend)
+        let picked = todo.filter { !skipped.contains($0.id) }
         VStack(alignment: .leading, spacing: 12) {
             Palette.line.frame(height: 1)
             HStack(spacing: 8) {
@@ -528,22 +532,41 @@ struct FindingsSection: View {
                 Text(t("review.round", ["n": "\(review.round)"])).font(.app(14)).foregroundStyle(Palette.muted)
             }
             if let reason = review.reason { Text(t("review.reason", ["reason": reason])).font(.app(14)).foregroundStyle(Palette.muted) }
+            if let focus = review.focus { Text(t("review.focus", ["focus": focus])).font(.app(14)).foregroundStyle(Palette.muted) }
             ForEach(review.findings) { finding in
-                FindingRow(finding: finding) { decision in
-                    Task { await model.submit(.decideFinding(task: task.id, item: finding.id, decision: decision)) }
+                HStack(alignment: .top, spacing: 6) {
+                    if finding.toSend && todo.count > 1 { pick(finding) }
+                    FindingRow(finding: finding) { decision in
+                        Task { await model.submit(.decideFinding(task: task.id, item: finding.id, decision: decision)) }
+                    }
                 }
             }
             if !todo.isEmpty, model.overview?.reviewsDisabled != true {
-                Button(t("review.sendItems", ["n": "\(todo.count)", "agent": task.writer.name])) {
-                    let lines = todo.map { f in "\(f.id). [\(f.severity)] \(f.location.map { "\($0) — " } ?? "")\(f.text)" }
-                    let text = t("review.handoffItems", ["agent": reviewer.name]) + "\n\n" + lines.joined(separator: "\n")
-                    Task { await model.submit(.sendMessage(task: task.id, text: text)) }
+                Button(t("review.sendItems", ["n": "\(picked.count)", "agent": task.writer.name])) {
+                    let items = picked.count == todo.count ? nil : picked.map(\.id)
+                    Task { await model.sendFindings(task, review: review, items: items) }
                 }
                 .buttonStyle(PrimaryButtonStyle())
-                .disabled(!model.pending(for: task.id).isEmpty)
+                .disabled(picked.isEmpty || !model.pending(for: task.id).isEmpty)
+            }
+            if !review.earlier.isEmpty, model.availability(Feature.reviewRounds, task: task).isAvailable {
+                EarlierRounds(task: task, rounds: review.earlier)
             }
         }
         .padding(.top, 6)
+    }
+
+    /// Whether this finding goes to the writer with the others.
+    private func pick(_ finding: FindingOverview) -> some View {
+        let on = !skipped.contains(finding.id)
+        return Button {
+            if on { skipped.insert(finding.id) } else { skipped.remove(finding.id) }
+        } label: {
+            Icon(on ? "check-circle-fill" : "circle", size: 20).foregroundStyle(on ? Palette.green : Palette.dim)
+                .frame(width: 32, height: 44).contentShape(Rectangle())
+        }
+        .accessibilityLabel(finding.text)
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 
     private var reviewer: AgentOption {
@@ -554,7 +577,8 @@ struct FindingsSection: View {
 struct FindingRow: View {
     @Environment(AppModel.self) private var model
     let finding: FindingOverview
-    var decide: (String) -> Void
+    /// Your decision on one the writer declined; nil where it can't be decided any more (an earlier round).
+    var decide: ((String) -> Void)?
 
     var body: some View {
         let t = model.t
@@ -580,7 +604,7 @@ struct FindingRow: View {
             }
             if f.decision == "accepted" { Text(t("review.accepted")).font(.app(13)).foregroundStyle(Palette.muted) }
             if f.decision == "must_fix" && f.fixed == nil { Text(t("review.sentBack")).font(.app(13)).foregroundStyle(Palette.muted) }
-            if f.awaitsYou, model.overview?.reviewsDisabled != true {
+            if f.awaitsYou, let decide, model.overview?.reviewsDisabled != true {
                 HStack(spacing: 10) {
                     Button(t("review.accept")) { decide("accepted") }.buttonStyle(SecondaryButtonStyle())
                     Button(t("review.insist")) { decide("must_fix") }.buttonStyle(SecondaryButtonStyle())

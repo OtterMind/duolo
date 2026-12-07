@@ -189,7 +189,7 @@ public actor SyncEngine {
         } else {
             await transmit(.ping)
             if link == .connected(computerOnline: true) {
-                await request(.sync(rev: try? store.overviewRevision(computer.id)))
+                await request(.sync(rev: try? store.overviewRevision(computer.id), features: PhoneFeature.all))
             }
         }
     }
@@ -294,6 +294,9 @@ public actor SyncEngine {
                 finishLive(id, .failure(error))
             }
             emit(.outbox)
+        case .reviewRound(let task, let round, let review, let output):
+            try store.saveReviewRound(review, output: output, round: round, task: task, for: computer.id)
+            emit(.task(task))
         case .notify, .unknown:
             // 通知只走推送；连接上收到的忽略（开着应用时界面已经显示了）。
             break
@@ -304,7 +307,7 @@ public actor SyncEngine {
 
     /// 电脑在线了：要最新的总览，接着补打开着的任务。
     private func catchUp() async {
-        await request(.sync())
+        await request(.sync(features: PhoneFeature.all))
         if let focus { await fetch(focus) }
     }
 
@@ -335,6 +338,11 @@ public actor SyncEngine {
     public func open(_ task: Int64?) async {
         focus = task
         if let task, link == .connected(computerOnline: true) { await fetch(task) }
+    }
+
+    /// Asks for an earlier round of a task's review (it arrives as a `.task` change); nothing while the computer is away.
+    public func requestReviewRound(task: Int64, round: Int) async {
+        if link == .connected(computerOnline: true) { await request(.reviewRound(task: task, round: round)) }
     }
 
     /// 下拉刷新。

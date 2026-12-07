@@ -207,6 +207,11 @@ pub struct TaskStateEntry {
     /// Created by an automation (its results go to the dispatch bot rather than to the user).
     #[serde(default)]
     pub automation: bool,
+    /// Everything the task waits on the user for, one key per thing: `prompt-<event>` (a choice to make),
+    /// `plan-<id>` and `ask-<at>` (Duolo Bot's plan and question), `review-<round>-<item>` (a declined finding to
+    /// decide on). A new key is a new thing to remind of even while the state stays the same. Empty when nothing waits.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub waiting: Vec<String>,
 }
 
 /// `notify/task` (plugin → host): remind the user of a task. Duolo picks the channels (a system notification
@@ -219,6 +224,9 @@ pub struct TaskNoticeParams {
     pub kind: NoticeKind,
     /// The state that prompted it.
     pub state: duolo_core::wire::TaskState,
+    /// The `waiting` keys that are new and prompted it; empty for a plain state change.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keys: Vec<String>,
 }
 
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]

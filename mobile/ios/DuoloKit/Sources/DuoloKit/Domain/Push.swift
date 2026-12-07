@@ -11,8 +11,26 @@ public struct Notice: Codable, Hashable, Sendable {
     public var state: String
     public var issues: Int
     public var text: String
+    /// Why it was sent (`prompt`, `plan`, `ask`, `decide`, `crashed`, `reviewFailed`, `written`, `reviewed`, `summary`); empty
+    /// from old computers.
+    public var reason: String
+    /// The plan waiting for approval (`reason` is `plan`).
+    public var plan: Int64?
+    public var planSafe: Bool
+    /// What waits for the user on that computer, for the app icon.
+    public var badge: Int?
+    /// When the computer wrote it (Unix milliseconds).
+    public var at: Int64
+    /// The review round it is about.
+    public var round: Int
+    /// A summary: how many tasks are done and how many wait for the user.
+    public var done: Int
+    public var waiting: Int
 
-    public init(task: Int64, project: String, title: String, untitled: Bool, state: String, issues: Int, text: String) {
+    public init(
+        task: Int64, project: String, title: String, untitled: Bool, state: String, issues: Int, text: String, reason: String = "",
+        plan: Int64? = nil, planSafe: Bool = false, badge: Int? = nil, at: Int64 = 0, round: Int = 0, done: Int = 0, waiting: Int = 0
+    ) {
         self.task = task
         self.project = project
         self.title = title
@@ -20,9 +38,17 @@ public struct Notice: Codable, Hashable, Sendable {
         self.state = state
         self.issues = issues
         self.text = text
+        self.reason = reason
+        self.plan = plan
+        self.planSafe = planSafe
+        self.badge = badge
+        self.at = at
+        self.round = round
+        self.done = done
+        self.waiting = waiting
     }
 
-    private enum Keys: String, CodingKey { case task, project, title, untitled, state, issues, text }
+    private enum Keys: String, CodingKey { case task, project, title, untitled, state, issues, text, reason, plan, planSafe, badge, at, round, done, waiting }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
@@ -33,10 +59,39 @@ public struct Notice: Codable, Hashable, Sendable {
         state = try c.decodeIfPresent(String.self, forKey: .state) ?? "not_started"
         issues = try c.decodeIfPresent(Int.self, forKey: .issues) ?? 0
         text = try c.decodeIfPresent(String.self, forKey: .text) ?? ""
+        reason = try c.decodeIfPresent(String.self, forKey: .reason) ?? ""
+        plan = try c.decodeIfPresent(Int64.self, forKey: .plan)
+        planSafe = try c.decodeIfPresent(Bool.self, forKey: .planSafe) ?? false
+        badge = try c.decodeIfPresent(Int.self, forKey: .badge)
+        at = try c.decodeIfPresent(Int64.self, forKey: .at) ?? 0
+        round = try c.decodeIfPresent(Int.self, forKey: .round) ?? 0
+        done = try c.decodeIfPresent(Int.self, forKey: .done) ?? 0
+        waiting = try c.decodeIfPresent(Int.self, forKey: .waiting) ?? 0
+    }
+
+    public var isSummary: Bool { reason == "summary" }
+
+    /// Wants the user now (iOS shows it as time-sensitive): a choice, a plan, the bot's question, an agent that stopped with
+    /// an error. Old computers don't say why: then by the state (mobile/contract/behavior.json `pushLevels`).
+    public var isUrgent: Bool {
+        switch reason {
+        case "prompt", "plan", "ask", "crashed": true
+        case "": state == "needs_you" || state == "crashed"
+        case "summary": waiting > 0
+        default: false
+        }
     }
 
     /// 通知上显示的标题和正文。规则和 Android 一致，样例在 mobile/contract/behavior.json 的 `notifications`。
     public func display(_ t: Localizer) -> (title: String, body: String) {
+        if isSummary {
+            let body =
+                done == 0
+                ? t("mobile.push.summaryWaiting", ["count": "\(waiting)"])
+                : waiting == 0
+                    ? t("mobile.push.summaryDone", ["count": "\(done)"]) : t("mobile.push.summaryBoth", ["waiting": "\(waiting)", "done": "\(done)"])
+            return ("Duolo", body)
+        }
         let title = untitled ? t("task.untitled") : title
         let state = t("state.\(TaskRow.State(code: state, issues: issues).code)", ["count": "\(issues)"])
         let line = Excerpt.first(text)
@@ -123,6 +178,62 @@ public struct PushKeychain: Sendable {
         if SecItemUpdate(query(keys.computer) as CFDictionary, attributes as CFDictionary) == errSecItemNotFound {
             SecItemAdd(query(keys.computer).merging(attributes) { $1 } as CFDictionary, nil)
         }
+    }
+
+    public func remove(_ computer: String) {
+        SecItemDelete(query(computer) as CFDictionary)
+    }
+}
+
+/// What waits for the user on each paired computer, for the number on the app icon: the app and the notification extension
+/// each keep the newest count they know per computer (by when the computer counted), and the icon shows the sum. One push
+/// is about one computer only, so it can't set the icon's number on its own.
+public struct PushBadges: Sendable {
+    private let service = "io.duolo.app.badge"
+    private let group: String?
+
+    public init(group: String?) {
+        self.group = group?.isEmpty == false ? group : nil
+    }
+
+    private struct Entry: Codable {
+        var count: Int
+        var at: Int64
+    }
+
+    private func query(_ computer: String) -> [CFString: Any] {
+        var q: [CFString: Any] = [kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrAccount: computer]
+        if let group { q[kSecAttrAccessGroup] = group }
+        return q
+    }
+
+    private func load(_ computer: String) -> Entry? {
+        var q = query(computer)
+        q[kSecReturnData] = true
+        var out: CFTypeRef?
+        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let data = out as? Data else { return nil }
+        return try? JSONDecoder().decode(Entry.self, from: data)
+    }
+
+    /// Keeps `count` for `computer` unless a newer count is already there.
+    public func save(_ computer: String, count: Int, at: Int64) {
+        if let known = load(computer), known.at > at { return }
+        guard let data = try? JSONEncoder().encode(Entry(count: count, at: at)) else { return }
+        let attributes: [CFString: Any] = [kSecValueData: data, kSecAttrAccessible: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
+        if SecItemUpdate(query(computer) as CFDictionary, attributes as CFDictionary) == errSecItemNotFound {
+            SecItemAdd(query(computer).merging(attributes) { $1 } as CFDictionary, nil)
+        }
+    }
+
+    /// The sum over every computer kept here (the app removes a computer's count when it is disconnected).
+    public func total() -> Int {
+        var q: [CFString: Any] = [
+            kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecMatchLimit: kSecMatchLimitAll, kSecReturnData: true,
+        ]
+        if let group { q[kSecAttrAccessGroup] = group }
+        var out: CFTypeRef?
+        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let items = out as? [Data] else { return 0 }
+        return items.compactMap { try? JSONDecoder().decode(Entry.self, from: $0) }.reduce(0) { $0 + $1.count }
     }
 
     public func remove(_ computer: String) {

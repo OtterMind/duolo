@@ -11,7 +11,7 @@ use std::sync::Mutex;
 use duolo_core::wire::TaskState;
 use duolo_core::Settings;
 use duolo_host::live::StatesReport;
-use duolo_host::reminders::{bot_waiting, remote_task, tasks, Notice};
+use duolo_host::reminders::{bot_waiting, remote_task, tasks, word, Notice};
 use duolo_plugin_api::manifest::SoundEvent;
 use duolo_plugin_api::protocol::NoticeKind;
 use serde::{Deserialize, Serialize};
@@ -109,11 +109,23 @@ impl Alerts {
                 // A remote host's task (a WSL distro's).
                 if let Some((_, t)) = remote_task(remote, notice.task) {
                     let title = if t.untitled { duolo_core::t("task.untitled") } else { t.title.clone() };
-                    let body = body_text(notice.state, &t.writer, &t.reviewer, t.issues);
+                    let body = if notice.keys.is_empty() || t.text.is_empty() {
+                        body_text(notice.state, &t.writer, &t.reviewer, t.issues)
+                    } else {
+                        t.text.clone()
+                    };
                     crate::platform::notify(&app_id, notice.task, &title, &body);
                 }
                 continue;
             };
+            // Something new to confirm (a question, a plan, a review to decide on): say what.
+            if let Some(worded) = word(snapshot, task, &notice.keys) {
+                let title = worded.title.unwrap_or_else(|| {
+                    if task.untitled { duolo_core::t("task.untitled") } else { task.title.clone() }
+                });
+                crate::platform::notify(&app_id, task.id, &title, &worded.text);
+                continue;
+            }
             if Some(task.id) == snapshot.bot {
                 if let Some(text) = bot_waiting(snapshot).filter(|_| notice.state == TaskState::NeedsYou) {
                     crate::platform::notify(&app_id, task.id, &duolo_core::t("bot.name"), &text);
@@ -146,7 +158,7 @@ fn due_here(notices: &[Notice], prefs: NotifyPrefs, viewing: &[u64]) -> Vec<Noti
             NoticeKind::Done => prefs.done,
         })
         .filter(|n| !viewing.contains(&n.task))
-        .copied()
+        .cloned()
         .collect()
 }
 
@@ -201,7 +213,7 @@ mod tests {
     use super::*;
 
     fn notice(task: u64, state: TaskState, kind: NoticeKind) -> Notice {
-        Notice { task, state, kind }
+        Notice { task, state, kind, keys: vec![] }
     }
 
     #[test]

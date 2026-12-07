@@ -73,6 +73,14 @@ pub struct TaskStatus {
     pub reviewer: String,
     /// The last thing the agent said.
     pub last: String,
+    /// What it waits on the user for (`reminders::waiting`), so the desktop's reminders see a new question or plan as
+    /// they do for its own tasks; old hosts don't send it.
+    #[serde(default)]
+    pub waiting: Vec<String>,
+    /// The reminder's text for those, worded here (`reminders::word`): the desktop can't, it has no prompts or plans
+    /// of this host.
+    #[serde(default)]
+    pub text: String,
 }
 
 pub fn states_report(snapshot: &Snapshot, live: usize) -> StatesReport {
@@ -96,6 +104,11 @@ pub fn states_report(snapshot: &Snapshot, live: usize) -> StatesReport {
                 .unwrap_or_default(),
             reviewer: task.reviewer.name.clone(),
             last: task.last.clone(),
+            waiting: crate::reminders::waiting(snapshot, task),
+            text: {
+                let waiting = crate::reminders::waiting(snapshot, task);
+                crate::reminders::word(snapshot, task, &waiting).map(|w| w.text).unwrap_or_default()
+            },
         })
         .collect();
     StatesReport { tasks, running: snapshot.running, needs_input: snapshot.needs_input, live }

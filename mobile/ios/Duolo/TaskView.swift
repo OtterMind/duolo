@@ -17,6 +17,8 @@ struct TaskView: View {
     @State private var draft = ""
     @State private var showSteps = false
     @State private var confirmClose = false
+    @State private var reviewing = false
+    @State private var confirmStopReview = false
     @State private var answering = false
     @State private var pickLocalhost = false
     @State private var localhost: LocalhostTarget?
@@ -100,6 +102,17 @@ struct TaskView: View {
         } message: {
             Text(t("confirm.closeBody", ["branch": row?.task.branch ?? ""]))
         }
+        .sheet(isPresented: $reviewing) {
+            if let row { ReviewSheet(task: row.task).environment(model).presentationDetents([.medium]) }
+        }
+        .alert(t("mobile.review.stopTitle"), isPresented: $confirmStopReview) {
+            Button(t("review.stop"), role: .destructive) {
+                if let row { Task { await model.cancelReview(row.task) } }
+            }
+            Button(t("common.cancel"), role: .cancel) {}
+        } message: {
+            Text(stopReviewMessage)
+        }
         .sheet(isPresented: $pickLocalhost) {
             LocalhostPicker(links: localhostLinks) { target in
                 pickLocalhost = false
@@ -171,7 +184,7 @@ struct TaskView: View {
                 Button(t("mobile.steps.title")) { showSteps = true }
                 Button(t("mobile.localhost.open")) { pickLocalhost = true }
                 if let row, row.state != .reviewing, model.overview?.reviewsDisabled != true {
-                    Button(t(row.task.review == nil ? "review.start" : "review.rerun")) { Task { await model.submit(.startReview(task: id)) } }
+                    Button(t(ReviewSheet.title(row.task))) { reviewing = true }
                 }
                 Button(t("sidebar.copyBranch")) { UIPasteboard.general.string = row?.task.branch }
                 Button(t("confirm.closeAction"), role: .destructive) { confirmClose = true }
@@ -341,8 +354,7 @@ struct TaskView: View {
                 }
                 MarkdownText(body)
                 Button(t("review.sendToWriter", ["agent": row.task.writer.name])) {
-                    let text = t("review.handoff", ["agent": row.task.reviewer.name]) + "\n\n" + output
-                    Task { await model.submit(.sendMessage(task: id, text: text)) }
+                    if let review = row.task.review { Task { await model.sendFindings(row.task, review: review, items: nil) } }
                 }
                 .buttonStyle(PrimaryButtonStyle())
                 .disabled(!model.pending(for: id).isEmpty)
@@ -382,11 +394,25 @@ struct TaskView: View {
                     }
                     .accessibilityLabel(t("mobile.stop"))
                     .disabled(!model.computerOnline)
+                } else if row.state == .reviewing, row.task.reviewRun != nil,
+                    model.availability(Feature.cancelReview, task: row.task).isAvailable
+                {
+                    // Stopping a review loses what it found so far: asked first.
+                    Button { confirmStopReview = true } label: {
+                        Icon("square-fill").frame(width: 44, height: 44).contentShape(Rectangle())
+                    }
+                    .accessibilityLabel(t("review.stop"))
                 }
             }
             .font(.app(14, relativeTo: .subheadline)).foregroundStyle(Palette.muted)
             .padding(.leading, 24).padding(.trailing, 12)
         }
+    }
+
+    private var stopReviewMessage: String {
+        guard let row else { return "" }
+        let since = row.task.reviewingSince ?? Int64(Date.now.timeIntervalSince1970 * 1000)
+        return model.t("mobile.review.stopBody", ["agent": row.task.reviewer.name, "time": model.lasting(since: since)])
     }
 
     private func activityText(_ row: TaskRow) -> String {

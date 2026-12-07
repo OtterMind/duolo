@@ -41,4 +41,46 @@ import Testing
             #expect(shown.body == c["body"].string, "\(c["name"].string)")
         }
     }
+
+    /// Which pushes come through a Focus (Time Sensitive): what needs the user now.
+    @Test func urgencyLikeTheContract() throws {
+        for c in behavior["pushLevels"]["cases"].array {
+            var notice = c["notice"]
+            if case .object(var o) = notice {
+                for (key, value) in ["task": JSONValue.int(1), "project": .string(""), "title": .string(""), "issues": .int(0), "text": .string("")] where o[key] == nil {
+                    o[key] = value
+                }
+                notice = .object(o)
+            }
+            #expect(try notice.decoded(Notice.self).isUrgent == c["urgent"].bool, "\(c["notice"])")
+        }
+    }
+}
+
+/// What a computer, or the host a task is on, can do (contract `features`).
+@Suite struct FeatureTests {
+    let behavior = try! Repo.json("mobile/contract/behavior.json")
+
+    @Test func availabilityLikeTheContract() throws {
+        for c in behavior["features"]["cases"].array {
+            var project: [String: JSONValue] = ["id": .string("p"), "name": .string("shop")]
+            if case .object(let o) = c["project"] { project.merge(o) { $1 } }
+            let overview: JSONValue = .object([
+                "rev": .int(1), "features": c["features"], "projects": .array([.object(project)]),
+            ])
+            let task = try JSONValue.object([
+                "id": .int(3), "project": .string("p"), "title": .string("t"), "status": .string("idle"),
+                "writer": .object(["kind": .string("claude"), "name": .string("Claude")]),
+                "reviewer": .object(["kind": .string("codex"), "name": .string("Codex")]), "updatedAt": .int(1),
+            ]).decoded(TaskOverview.self)
+            let availability = try overview.decoded(Overview.self).availability(c["feature"].string, task: task)
+            let out: String =
+                switch availability {
+                case .available: "available"
+                case .computerTooOld: "computerTooOld"
+                case .hostTooOld: "hostTooOld"
+                }
+            #expect(out == c["out"].string, "\(c["name"].string)")
+        }
+    }
 }

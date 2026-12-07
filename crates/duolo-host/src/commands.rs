@@ -272,6 +272,11 @@ host_commands! {
         Ok(engine.state().task(TaskId(task)).and_then(|t| t.review.clone()).map(|r| (r.finished_at * 1000, r.output)))
     }
 
+    /// Round `round` of the task's review, as a phone shows it, with its full text.
+    fn phone_review_round(host, task: u64, round: u32) -> Option<(duolo_core::wire::ReviewOverview, String)> {
+        Ok(crate::phone::review_round(&host.engine(), TaskId(task), round))
+    }
+
     /// A phone's command `id` (a task it creates remembers the id, so a retry doesn't create two).
     fn phone_execute(host, id: String, command: Command) -> CommandResult {
         Ok(ops::execute_from(&host.engine, Some(&id), command))
@@ -430,6 +435,11 @@ host_commands! {
     fn cancel_review(host, task: u64) -> () {
         host.engine().cancel_review(TaskId(task));
         Ok(())
+    }
+
+    /// Sends the writer review round `round`'s open findings (or only `items`), worded the same as for phones.
+    fn send_findings(host, task: u64, round: u32, items: Option<Vec<u32>>) -> () {
+        ops::send_findings(&host.engine, None, TaskId(task), round, items.as_deref())
     }
 
     /// Your decision on a review finding the writer declined: `accepted` leaves it, `must_fix` has it fixed anyway.

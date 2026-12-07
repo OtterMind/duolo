@@ -349,6 +349,7 @@ fn main() {
             commands::start_review,
             commands::cancel_review,
             commands::decide_finding,
+            commands::send_findings,
             commands::open_bot,
             commands::new_bot_conversation,
             commands::approve_plan,

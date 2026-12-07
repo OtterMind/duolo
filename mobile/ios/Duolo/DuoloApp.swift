@@ -49,7 +49,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         let info = response.notification.request.content.userInfo
         guard let computer = info["computer"] as? String, let task = (info["task"] as? NSNumber)?.int64Value else { return }
-        await MainActor.run { model.openNotification(computer: computer, task: task) }
+        let plan = (info["plan"] as? NSNumber)?.int64Value
+        await MainActor.run { model.openNotification(computer: computer, task: task, plan: plan) }
     }
 
     /// 开着应用时连接上已经看到了，不再弹通知。

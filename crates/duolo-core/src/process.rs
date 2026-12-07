@@ -96,28 +96,39 @@ pub struct OneShot {
 }
 
 /// Where [`OneShot::files`] are written: `<base>/<hash of the files>/`, rewritten when they differ. Private to
-/// the user (unlike a shared temporary folder, nobody else can put their own file there first).
-pub fn write_files(base: &std::path::Path, files: &[(String, String)]) -> io::Result<std::path::PathBuf> {
+/// the user (unlike a shared temporary folder, nobody else can put their own file there first). Each write goes
+/// to a temporary file of its own and replaces the file at once, so two runs writing the same file at the same
+/// time both find it. Fails with the path that could not be written.
+pub fn write_files(
+    base: &std::path::Path,
+    files: &[(String, String)],
+) -> Result<std::path::PathBuf, (std::path::PathBuf, io::Error)> {
     use std::hash::{Hash, Hasher};
     // Absolute: the program may run in another folder (a review runs in its copy of the repository).
-    let base = &std::path::absolute(base)?;
+    let base = std::path::absolute(base).map_err(|err| (base.to_path_buf(), err))?;
     let mut hasher = std::hash::DefaultHasher::new();
     files.hash(&mut hasher);
     let dir = base.join(format!("{:016x}", hasher.finish()));
-    std::fs::create_dir_all(&dir)?;
+    let at = |path: &std::path::Path| {
+        let path = path.to_path_buf();
+        move |err| (path, err)
+    };
+    std::fs::create_dir_all(&dir).map_err(at(&dir))?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).map_err(at(&dir))?;
     }
     for (name, content) in files {
         let path = dir.join(name);
         if std::fs::read_to_string(&path).is_ok_and(|old| old == *content) {
             continue;
         }
-        let temp = dir.join(format!(".{name}.{}", std::process::id()));
-        std::fs::write(&temp, content)?;
-        std::fs::rename(&temp, &path)?;
+        static WRITES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = WRITES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let temp = dir.join(format!(".{name}.{}.{n}", std::process::id()));
+        std::fs::write(&temp, content).map_err(at(&path))?;
+        std::fs::rename(&temp, &path).map_err(at(&path))?;
     }
     Ok(dir)
 }
@@ -267,9 +278,12 @@ impl Prompted {
             match files {
                 Some(base) => match write_files(base, &one.files) {
                     Ok(dir) => folder = dir.display().to_string(),
-                    Err(err) => files_failed = Some(failed(base, err.to_string())),
+                    Err((path, err)) => files_failed = Some(failed(&path, err.to_string())),
                 },
-                None => files_failed = Some(failed(std::path::Path::new("agent-files"), crate::paths::HOME_ENV.into())),
+                None => {
+                    let why = crate::tf("process.dataFolderUnknown", &[("var", &crate::paths::HOME_ENV)]);
+                    files_failed = Some(failed(std::path::Path::new("agent-files"), why));
+                }
             }
         }
         cmd.envs(one.env.iter().map(|(k, v)| (k, v.replace("{files}", &folder))));
@@ -633,6 +647,23 @@ mod tests {
         assert_eq!(std::fs::read_to_string(dir.join("settings.json")).unwrap(), files[0].1);
         let other = vec![("settings.json".to_string(), "{}".to_string())];
         assert_ne!(write_files(base.path(), &other).unwrap(), dir);
+        // Two writing the same file at once (two reviews starting together): both succeed and find it.
+        let together = vec![("together.json".to_string(), "x".repeat(100_000))];
+        let threads: Vec<_> = (0..8)
+            .map(|_| {
+                let (base, together) = (base.path().to_path_buf(), together.clone());
+                std::thread::spawn(move || {
+                    // Changed each time, so every one of them writes.
+                    let dir = write_files(&base, &together).unwrap();
+                    std::fs::write(dir.join("together.json"), "changed").unwrap();
+                    write_files(&base, &together).unwrap()
+                })
+            })
+            .collect();
+        for thread in threads {
+            let dir = thread.join().unwrap();
+            assert!(dir.join("together.json").exists());
+        }
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;

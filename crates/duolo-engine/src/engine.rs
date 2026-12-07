@@ -1018,6 +1018,8 @@ impl Engine {
                     let _ = plugin.forget_trust(&self.home_of(task.key(agent.id)), &task.worktree);
                 }
             }
+            // The environments its agents were started with (they may hold an account's keys) are not needed now.
+            self.launch_env.retain(|key, _| key.task != id);
             for agent in task.agents.iter().chain(&task.retired) {
                 let dir = self.hook_dir(task.key(agent.id));
                 let _ = std::fs::remove_dir_all(&dir);

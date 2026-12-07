@@ -597,12 +597,20 @@ impl Plugin {
     }
 
     /// 开始跟着它在 `worktree` 里的会话记录；读不了它的记录时为 None。
-    pub fn watch(&self, worktree: &std::path::Path, home: &Home, sessions: Sessions) -> Option<Watch> {
+    /// `env_remove`: the variables the agent is started without (see `Registry::env_remove`), which its session
+    /// list goes without too.
+    pub fn watch(
+        &self,
+        worktree: &std::path::Path,
+        home: &Home,
+        sessions: Sessions,
+        env_remove: Vec<String>,
+    ) -> Option<Watch> {
         if let Some(list) = &self.manifest.session_list {
             let mut argv = vec![self.command().to_string()];
             argv.extend(list.args.iter().cloned());
             // Run with the variables the agent runs with (e.g. KIMI_CODE_HOME set for it in the settings).
-            let command = process::OneShot { argv, env: home.vars(), ..Default::default() };
+            let command = process::OneShot { argv, env: home.vars(), env_remove, ..Default::default() };
             return Some(Watch::start_listing(command, list.clone(), worktree, sessions));
         }
         let spec = self.manifest.transcript.as_ref()?;
@@ -751,13 +759,38 @@ mod tests {
                     id = \"id\"\ndirectory = \"dir\"\ncreated = \"at\"\n";
         let p = Plugin::new(Manifest::parse(text).unwrap(), None);
         let home = Home::User.with_vars([("X_HOME".to_string(), dir.path().display().to_string())]);
-        let watch = p.watch(&worktree, &home, Sessions::default()).unwrap();
+        let watch = p.watch(&worktree, &home, Sessions::default(), Vec::new()).unwrap();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         while watch.session().is_none() {
             assert!(std::time::Instant::now() < deadline, "the list was not read with X_HOME");
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
         assert_eq!(watch.session().as_deref(), Some("s-1"));
+    }
+
+    /// The variables the agent is started without are not passed to its session list either (HOME here, which
+    /// the test's own environment has: the list answers only without it).
+    #[cfg(unix)]
+    #[test]
+    fn the_session_list_goes_without_the_removed_variables() {
+        let dir = tempfile::tempdir().unwrap();
+        let worktree = dir.path().join("1-x");
+        std::fs::create_dir_all(&worktree).unwrap();
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis();
+        let listing =
+            serde_json::json!([{"id": "s-1", "dir": worktree.display().to_string(), "at": now as u64 + 1000}]);
+        std::fs::write(dir.path().join("sessions.json"), listing.to_string()).unwrap();
+        let text = "schema = 1\nid = \"x\"\nname = \"X\"\ncommand = \"sh\"\n\
+                    [session_list]\nargs = [\"-c\", \"test -z \\\"$HOME\\\" && cat \\\"$X_HOME/sessions.json\\\"\"]\n\
+                    id = \"id\"\ndirectory = \"dir\"\ncreated = \"at\"\n";
+        let p = Plugin::new(Manifest::parse(text).unwrap(), None);
+        let home = Home::User.with_vars([("X_HOME".to_string(), dir.path().display().to_string())]);
+        let watch = p.watch(&worktree, &home, Sessions::default(), vec!["HOME".into()]).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while watch.session().is_none() {
+            assert!(std::time::Instant::now() < deadline, "the list still had HOME");
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
     }
 
     /// Chat mode passes the terminal's instructions unless `[chat]` says otherwise.

@@ -502,6 +502,7 @@
   "error.chatCannotContinue": "这个 Agent 的聊天模式接不上在终端里开始的对话。对话留在终端里；要用聊天模式，请新建一个任务。",
   "error.sessionNotKnownYet": "Duolo 还没认出这段对话在哪个会话里，聊天模式接不上它。对话留在终端里；过几秒再切换试试。",
   "error.agentFilesFailed": "Duolo 写不了 {path}（Agent 要靠它才能安全运行），所以没有启动它：{detail}",
+  "process.dataFolderUnknown": "Duolo 找不到自己的数据目录（没有家目录），请把 {var} 设成一个它能用的文件夹。",
   "task.surfaceTerminal": "终端：用 {agent} 自己的命令行",
   "task.surfaceChat": "聊天：在这里和 {agent} 对话，接着同一个会话",
   "task.surfaceChatTitle": "切到聊天？",

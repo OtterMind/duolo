@@ -379,7 +379,11 @@ impl Engine {
         let others =
             task.agents.iter().chain(&task.retired).filter(|a| a.id != key.agent).filter_map(|a| a.session.clone());
         let sessions = Sessions { own, others: others.collect() };
-        match self.plugin_of(key).ok().and_then(|plugin| plugin.watch(&task.worktree, &self.home_of(key), sessions)) {
+        match self
+            .plugin_of(key)
+            .ok()
+            .and_then(|plugin| plugin.watch(&task.worktree, &self.home_of(key), sessions, self.agents.env_remove()))
+        {
             Some(watch) => self.live.watchers.insert(key, watch),
             None => self.live.watchers.remove(&key),
         };
@@ -979,6 +983,7 @@ impl Engine {
         self.live.rewrites.retain(|k, _| k.task != task);
         self.live.settled.retain(|k| k.task != task);
         self.live.diff.remove(&task);
+        self.launch_env.retain(|k, _| k.task != task);
     }
 }
 
@@ -1838,7 +1843,8 @@ mod tests {
         engine.shutdown();
     }
 
-    /// 启动前替用户信任任务的目录；关任务、目录删掉以后，这个目录的记录也删掉。用户的别的设置不动。
+    /// The task's folder is trusted before the agent starts; once the task is closed and the folder removed, its
+    /// record goes too. The user's other settings stay.
     #[test]
     fn trusts_the_task_folder_while_it_exists() {
         let (dir, mut engine, project) = engine("cat");
@@ -1855,8 +1861,10 @@ mod tests {
         };
         assert_eq!(read()["projects"][worktree.display().to_string()]["hasTrustDialogAccepted"], true);
         assert_eq!(read()["numStartups"], 1);
+        assert!(engine.launch_env.contains_key(&key));
         engine.close_task(task).unwrap();
         assert!(read()["projects"].get(worktree.display().to_string()).is_none(), "任务关了，信任也删掉");
+        assert!(engine.launch_env.is_empty(), "its agents' environments are not kept");
     }
 
     /// 钩子：设置文件随启动交给它；它在钩子里说的会话编号以此为准，请求授权记成事件。

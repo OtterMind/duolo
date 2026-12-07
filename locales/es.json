@@ -502,6 +502,7 @@
   "error.chatCannotContinue": "El modo chat de este agente no puede continuar una conversación iniciada en su terminal. Se queda en la terminal; para usar el modo chat, crea una tarea nueva.",
   "error.sessionNotKnownYet": "Duolo aún no ha encontrado en qué sesión está esta conversación, así que el modo chat no podría continuarla. Se queda en la terminal; vuelve a cambiar en unos segundos.",
   "error.agentFilesFailed": "Duolo no pudo escribir {path}, que el agente necesita para ejecutarse de forma segura, así que no se inició: {detail}",
+  "process.dataFolderUnknown": "Duolo no encontró su carpeta de datos (no hay carpeta personal); define {var} con una carpeta que pueda usar.",
   "task.surfaceTerminal": "Terminal: la línea de comandos de {agent}",
   "task.surfaceChat": "Chat: habla con {agent} aquí, misma sesión",
   "task.surfaceChatTitle": "¿Cambiar al chat?",

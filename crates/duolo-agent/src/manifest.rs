@@ -396,7 +396,8 @@ pub struct TrustSpec {
     pub file_env: Option<String>,
     #[serde(default)]
     pub env_file: Option<String>,
-    /// 信任哪个目录：`worktree` 是任务的目录（关任务、目录删掉以后删掉这一项），`repo` 是主仓库。
+    /// Which folder is trusted: `worktree`, the task's folder (its record goes once the task is closed and the
+    /// folder removed), or `repo`, the main repository (kept).
     pub scope: TrustScope,
 }
 

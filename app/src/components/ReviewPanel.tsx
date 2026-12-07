@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Check, ChevronDown, ChevronRight, CircleSlash, X } from "lucide-react";
 import { useT, type MessageKey } from "../i18n";
 import { api, type Finding, type Review, type Task } from "../lib/api";
@@ -69,6 +69,7 @@ export function ReviewPanel({
               writer: writerName,
             })}</p>
         )}
+        {running && task.reviewProgress.length > 0 && <ReviewProgress lines={task.reviewProgress} />}
         {review && <ReviewRound review={review} now={now} onDecide={onDecide} />}
         {!running && !review && <p className="review-note">{t("review.none")}</p>}
         {task.earlierReviews.length > 0 && (
@@ -116,6 +117,28 @@ export function ReviewPanel({
         )}
       </div>
     </aside>
+  );
+}
+
+/** What the reviewer did lately, while it runs; follows the newest line unless the user scrolled up to read. */
+function ReviewProgress({ lines }: { lines: string[] }) {
+  const box = useRef<HTMLDivElement>(null);
+  const following = useRef(true);
+  useEffect(() => {
+    const el = box.current;
+    if (el && following.current) el.scrollTop = el.scrollHeight;
+  }, [lines]);
+  return (
+    <div
+      ref={box}
+      className="review-progress"
+      onScroll={(e) => {
+        const el = e.currentTarget;
+        following.current = el.scrollHeight - el.scrollTop - el.clientHeight < 8;
+      }}
+    >
+      {lines.map((line, i) => <div key={i}>{line}</div>)}
+    </div>
   );
 }
 

@@ -83,6 +83,8 @@ full = { TOY_MODE = "auto" }
 
 [review]                   # 后台审阅：在临时副本里只读运行，结论打印到 stdout。没有这一段就不能当审阅者
                            # 改动由 Duolo 写进副本里的 DUOLO_REVIEW.md，审阅者不用自己运行 git
+                           # 用选中的账号运行（和它的会话一样，见 [account]）；报告额度用完（limit_errors）时换下一个账号重审
+                           # 审阅中界面上显示它在做什么：默认是它写到 stderr 的内容
 args = ["-p"]
 separator = "--"
 # prompt_flag = "--prompt="  # 或者：提示词和这个参数拼成一个（`-p` 后面以 - 开头的提示词会被当成选项时用），不用 separator
@@ -90,6 +92,8 @@ stdin_args = []            # 提示词改从标准输入给时追加（Windows �
 env = { TOY_CONFIG = "{}" }      # 运行时设置的环境变量（例如临时定义一个只读的 agent）
 files = { "settings.json" = '{"disableAllHooks": true}' }  # 要指给它的小文件（文件名 → 内容），运行前写进
                            # Duolo 数据目录下的 agent-files/，env 的值里 {files} 是那个文件夹（例如 Qwen Code 关掉钩子）
+stream = "claude"          # 它边做边往 stdout 写一行一个 JSON（例如 Claude 的 --output-format stream-json）：按这种会话记录
+                           # 格式读（见 [transcript]），显示它说的话和读的文件，结论取最后一行，出错时读出它报告的错误类型
 
 [review.features]          # 只留下允许的功能：先运行 `toy features list`，开着的、不在 allow 里的都关掉
 list = ["features", "list"]      # 输出每行 `<功能名> … <true|false>`

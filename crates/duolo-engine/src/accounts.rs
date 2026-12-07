@@ -275,29 +275,50 @@ impl Engine {
         }
         let kind = plugin.kind();
         let used = self.accounts.used.get(&key).map(Account::id).unwrap_or_default();
-        let limit = (kind.0.clone(), used.clone());
+        let Some((next, saved)) = self.ran_out(&kind, &used) else { return };
+        if !saved {
+            // Keep the previous selection until a switch can be saved.
+            self.accounts.restart_account = Some((key.task, next));
+        }
+        self.restart_after_limit(key);
+        self.accounts.restart_account = None;
+    }
+
+    /// Account `used` of `kind` ran out (a session's or a review's): noted for the quota observers, and, while
+    /// switching automatically, the account to go on with — the chosen one when something else already moved on
+    /// from `used`, otherwise the next one that hasn't run out lately, chosen from now on (`saved`: false when that
+    /// couldn't be saved). None when switching is off or every account ran out lately.
+    pub(crate) fn ran_out(&mut self, kind: &AgentKind, used: &str) -> Option<(Account, bool)> {
+        let limit = (kind.0.clone(), used.to_string());
         if self.accounts.reported_limits.len() < 256 && !self.accounts.reported_limits.contains(&limit) {
             self.accounts.reported_limits.push(limit);
         }
         if !self.accounts.auto_switch {
-            return;
+            return None;
         }
-        self.accounts.exhausted.insert((kind.clone(), used.clone()), Instant::now());
-        let Ok(accounts) = self.accounts_of(&kind) else { return };
+        self.accounts.exhausted.insert((kind.clone(), used.to_string()), Instant::now());
+        let chosen = self.chosen_account(kind);
+        if chosen.id() != used {
+            return Some((chosen, true));
+        }
+        let accounts = self.accounts_of(kind).ok()?;
         let exhausted_for = |a: &Account| self.accounts.exhausted.get(&(kind.clone(), a.id())).map(Instant::elapsed);
-        let Some(next) = next_account(&accounts, &used, &exhausted_for) else { return };
-        // 别的任务已经换过了（选的已经不是用完的那个）就跟着它，不再往后换。
-        if self.chosen_account(&kind).id() == used {
-            let mut chosen = self.accounts.chosen.clone();
-            chosen.insert(kind.0.clone(), next.id());
-            if let Err(err) = self.save_account_settings(chosen, true, self.accounts.fresh_session) {
-                // Keep the previous selection until a switch can be saved.
+        let next = next_account(&accounts, used, &exhausted_for)?;
+        let mut chosen = self.accounts.chosen.clone();
+        chosen.insert(kind.0.clone(), next.id());
+        let saved = match self.save_account_settings(chosen, true, self.accounts.fresh_session) {
+            Ok(()) => true,
+            Err(err) => {
                 eprintln!("cannot save the switched account: {err:#}");
-                self.accounts.restart_account = Some((key.task, next));
+                false
             }
-        }
-        self.restart_after_limit(key);
-        self.accounts.restart_account = None;
+        };
+        Some((next, saved))
+    }
+
+    /// The variables that run `kind` as `account`.
+    pub(crate) fn vars_for(&self, kind: &AgentKind, account: &Account) -> Vec<(String, String)> {
+        self.agents.get(kind).map(|plugin| plugin.account_vars(account)).unwrap_or_default()
     }
 
     fn restart_after_limit(&mut self, key: AgentKey) {

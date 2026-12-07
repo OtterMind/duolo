@@ -97,6 +97,8 @@ export interface Task {
   repo: string;
   /** 正在后台审阅时的开始时间（Unix 秒）。 */
   reviewingSince: number | null;
+  /** What the running review's reviewer did lately (what it said, the files it read), oldest first. */
+  reviewProgress: string[];
   review: Review | null;
   /** 之前几轮的审阅，新的在前。 */
   earlierReviews: Review[];

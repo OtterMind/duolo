@@ -2216,6 +2216,24 @@ body.is-dragging-pane * {
   color: var(--dim);
   line-height: 1.7;
 }
+/* What the reviewer did lately, while it runs: the newest line stays in view. */
+.review-progress {
+  margin: 10px 0 0;
+  padding: 8px 10px;
+  max-height: 240px;
+  overflow-y: auto;
+  background: var(--raised);
+  border-radius: 6px;
+  font: 11.5px/1.6 var(--mono);
+  color: var(--dim);
+}
+.review-progress > div {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.review-progress > div:last-child {
+  color: var(--text);
+}
 .review-text {
   font: 12.5px/1.7 var(--sans);
   color: var(--text);

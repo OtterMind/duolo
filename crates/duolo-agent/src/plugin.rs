@@ -516,6 +516,15 @@ impl Plugin {
         }
     }
 
+    /// Reads its review's output as it goes, when it declares how (`[review] stream`); not for a review command of
+    /// the user's own.
+    pub fn review_stream(&self) -> Option<crate::Stream> {
+        if self.review_command.is_some() {
+            return None;
+        }
+        crate::Stream::named(self.manifest.review.as_ref()?.stream.as_deref()?)
+    }
+
     /// 做小事（起分支名、整理口述）的命令。
     pub fn quick(&self) -> Option<OneShot> {
         self.manifest.quick.as_ref().map(|spec| self.headless(spec))

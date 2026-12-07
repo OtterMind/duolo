@@ -151,6 +151,8 @@ pub struct TaskView {
     pub repo: String,
     /// 正在后台审阅时的开始时间（Unix 秒）。
     pub reviewing_since: Option<u64>,
+    /// What the running review's reviewer did lately (what it said, the files it read), oldest first.
+    pub review_progress: Vec<String>,
     pub review: Option<ReviewView>,
     /// 之前几轮的审阅，新的在前。
     pub earlier_reviews: Vec<ReviewView>,
@@ -1090,6 +1092,7 @@ fn task_view(engine: &mut Engine, task: &Task, project_root: &std::path::Path) -
             .map(|rel| rel.display().to_string())
             .unwrap_or_default(),
         reviewing_since: engine.review_started_at(task.id),
+        review_progress: engine.review_progress(task.id),
         state,
         resumable: engine.resumable_writers(task.id).into_iter().map(|kind| kind.0).collect(),
         forked_from: task.forked_from.map(|id| id.0),

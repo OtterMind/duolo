@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
-use duolo_agent::{Plugin, Registry, Start};
+use duolo_agent::{Account, Plugin, Registry, Start};
 use duolo_chat::Chat;
 use duolo_core::config::{CHANGES_IN_FILE, CHANGES_IN_GIT, REVIEW_FOCUS, REVIEW_FOLLOW_UP};
 use duolo_core::hook::HOOK_DIR_ENV;
@@ -1100,6 +1100,18 @@ impl Engine {
     /// Like [`Engine::start_review_for`], and `focus` is what the user asks the reviewer to look at: added to its
     /// instructions as the user's words, and kept on the verdict.
     pub fn start_review_with(&mut self, id: TaskId, reason: Option<String>, focus: Option<String>) -> Result<()> {
+        self.start_review_as(id, reason, focus, None)
+    }
+
+    /// Like [`Engine::start_review_with`], the reviewer running as `account` (the chosen one when None), as a session
+    /// of its kind would: a review is not left on an account other than the one picked.
+    fn start_review_as(
+        &mut self,
+        id: TaskId,
+        reason: Option<String>,
+        focus: Option<String>,
+        account: Option<Account>,
+    ) -> Result<()> {
         if self.reviews.contains_key(&id) {
             return Ok(());
         }
@@ -1118,12 +1130,19 @@ impl Engine {
             prompt = format!("{prompt}\n\n{}", REVIEW_FOCUS.replace("{focus}", focus));
         }
         // config.toml 里写了 review_command 时用它，否则用审阅 Agent 自己的只读审阅命令。
-        let command = match &self.config.review_command {
-            custom if !custom.is_empty() => self.agents.clean(custom.clone().into()),
-            _ => self.agents.review(&reviewer)?,
+        let (mut command, stream, account) = match &self.config.review_command {
+            custom if !custom.is_empty() => (self.agents.clean(custom.clone().into()), None, None),
+            _ => {
+                let account = account.unwrap_or_else(|| self.chosen_account(&reviewer));
+                (self.agents.review(&reviewer)?, self.agents.get(&reviewer)?.review_stream(), Some(account))
+            }
         };
+        if let Some(account) = &account {
+            command.env.extend(self.vars_for(&reviewer, account));
+        }
         let copy = crate::review::copy_dir(&self.paths.reviews(), id.0);
-        let mut job = ReviewJob::spawn(&command, &prompt, task.worktree.clone(), copy, fork)?;
+        let mut job = ReviewJob::spawn(&command, stream, &prompt, task.worktree.clone(), copy, fork)?;
+        job.account = account.map(|a| a.id());
         job.reviewer = Some(reviewer.clone());
         job.reason = reason.map(|r| r.trim().to_string()).filter(|r| !r.is_empty());
         job.focus = focus;
@@ -1274,6 +1293,11 @@ impl Engine {
         Ok(format!("{}\n\n{}", tf("review.handoffItems", &[("agent", &agent)]), lines.join("\n")))
     }
 
+    /// What the running review's reviewer did lately, oldest first; empty when none runs.
+    pub fn review_progress(&self, id: TaskId) -> Vec<String> {
+        self.reviews.get(&id).map(ReviewJob::progress).unwrap_or_default()
+    }
+
     /// 正在审阅时返回开始时间（Unix 秒）。
     pub fn review_started_at(&self, id: TaskId) -> Option<u64> {
         self.reviews.get(&id).map(ReviewJob::started_at)
@@ -1282,17 +1306,38 @@ impl Engine {
     /// 收集已经结束的审阅，保存结论。界面定期调用，返回有新结论的任务。
     pub fn poll_reviews(&mut self) -> Vec<TaskId> {
         let mut results = Vec::new();
+        // Reviews whose account ran out, to run again on the next one.
+        let mut ran_out = Vec::new();
         for (&id, job) in &self.reviews {
             if let Some(result) = job.take_result() {
                 let (ok, output) = match result {
                     Ok(output) => (true, output),
-                    Err(err) => (false, err),
+                    Err(failed) => {
+                        let limit = (job.reviewer.as_ref(), job.account.as_ref(), failed.error.as_deref());
+                        if let (Some(kind), Some(account), Some(error)) = limit {
+                            let reviewer = self.agents.get(kind).ok();
+                            if reviewer.is_some_and(|p| p.is_limit_error(error)) {
+                                ran_out.push((id, kind.clone(), account.clone(), failed.text.clone()));
+                            }
+                        }
+                        (false, failed.text)
+                    }
                 };
                 let mut review = Review::new(now_secs(), ok, output);
                 review.reviewer = job.reviewer.clone();
                 review.reason = job.reason.clone();
                 review.focus = job.focus.clone();
                 results.push((id, review));
+            }
+        }
+        // Run again as the next account, the way a session moves on: what ran out isn't a conclusion. With every
+        // account spent (or switching off), the failure stands and says why.
+        for (id, kind, used, _) in ran_out {
+            let Some((next, _)) = self.ran_out(&kind, &used) else { continue };
+            let Some(job) = self.reviews.remove(&id) else { continue };
+            results.retain(|(task, _)| *task != id);
+            if let Err(err) = self.start_review_as(id, job.reason.clone(), job.focus.clone(), Some(next)) {
+                eprintln!("cannot run review {id} again on the next account: {err:#}");
             }
         }
         if results.is_empty() {

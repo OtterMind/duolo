@@ -1250,6 +1250,7 @@
   "review.sentBack": "Dikembalikan untuk diperbaiki",
   "review.sendItems": "Kirim {n} ke {agent}",
   "review.recheck": "Tinjau Ulang",
+  "review.noReviewers": "Belum ada agen yang bisa meninjau. Pasang satu, atau aktifkan pluginnya di Pengaturan → Plugin.",
   "review.showFull": "Tinjauan lengkap",
   "review.hideFull": "Sembunyikan tinjauan lengkap",
   "review.earlier": "Putaran sebelumnya ({n})",

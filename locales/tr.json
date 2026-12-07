@@ -1250,6 +1250,7 @@
   "review.sentBack": "Düzeltmeye geri gönderildi",
   "review.sendItems": "{n} maddeyi {agent} ajanına gönder",
   "review.recheck": "Yeniden İncele",
+  "review.noReviewers": "Henüz inceleme yapabilecek bir ajan yok. Bir tane kurun ya da Ayarlar → Eklentiler'den eklentisini açın.",
   "review.showFull": "Tüm inceleme",
   "review.hideFull": "Tüm incelemeyi gizle",
   "review.earlier": "Önceki turlar ({n})",

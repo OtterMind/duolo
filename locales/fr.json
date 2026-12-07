@@ -1250,6 +1250,7 @@
   "review.sentBack": "Renvoyé pour correction",
   "review.sendItems": "Envoyer {n} à {agent}",
   "review.recheck": "Relire à nouveau",
+  "review.noReviewers": "Aucun agent ne peut encore relire. Installez-en un, ou activez son plugin dans Réglages → Plugins.",
   "review.showFull": "Relecture complète",
   "review.hideFull": "Masquer la relecture complète",
   "review.earlier": "Tours précédents ({n})",

@@ -1250,6 +1250,7 @@
   "review.sentBack": "수정하도록 돌려보냄",
   "review.sendItems": "{n}개 항목을 {agent}에게 보내기",
   "review.recheck": "재리뷰",
+  "review.noReviewers": "아직 리뷰할 수 있는 에이전트가 없습니다. 하나를 설치하거나 설정 → 플러그인에서 해당 플러그인을 켜세요.",
   "review.showFull": "전체 리뷰",
   "review.hideFull": "전체 리뷰 접기",
   "review.earlier": "이전 {n}차",

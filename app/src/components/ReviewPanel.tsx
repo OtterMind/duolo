@@ -240,6 +240,8 @@ function ReviewerPicker({
   return (
     <Popover onClose={onClose}>
       <AgentList title={t("newTask.reviewerTitle")} agents={ordered} selected={task.reviewer.kind} onPick={onPick} />
+      {/* An empty list would look like the button did nothing. */}
+      {ordered.length === 0 && <p className="review-note">{t("review.noReviewers")}</p>}
     </Popover>
   );
 }

@@ -1250,6 +1250,7 @@
   "review.sentBack": "Rimandato da correggere",
   "review.sendItems": "Invia {n} a {agent}",
   "review.recheck": "Revisiona di nuovo",
+  "review.noReviewers": "Nessun agente può ancora revisionare. Installane uno, oppure attiva il suo plugin in Impostazioni → Plugin.",
   "review.showFull": "Revisione completa",
   "review.hideFull": "Nascondi revisione completa",
   "review.earlier": "Turni precedenti ({n})",

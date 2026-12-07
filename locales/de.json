@@ -1250,6 +1250,7 @@
   "review.sentBack": "Zum Beheben zurückgegeben",
   "review.sendItems": "{n} an {agent} senden",
   "review.recheck": "Erneut prüfen",
+  "review.noReviewers": "Noch kann kein Agent prüfen. Installiere einen oder schalte sein Plugin unter Einstellungen → Plugins ein.",
   "review.showFull": "Ganze Prüfung",
   "review.hideFull": "Ganze Prüfung ausblenden",
   "review.earlier": "Frühere Runden ({n})",

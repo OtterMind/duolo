@@ -1250,6 +1250,7 @@
   "review.sentBack": "修正に戻しました",
   "review.sendItems": "{n} 件を {agent} に送る",
   "review.recheck": "再レビュー",
+  "review.noReviewers": "レビューできるエージェントがまだありません。インストールするか、設定 → プラグインでそのプラグインをオンにしてください。",
   "review.showFull": "レビュー全文",
   "review.hideFull": "全文を閉じる",
   "review.earlier": "以前の {n} 回",

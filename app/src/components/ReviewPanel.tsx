@@ -262,9 +262,25 @@ function ReviewerPicker({
     const anchor = foot.current;
     const menu = anchor?.querySelector<HTMLElement>(".dropdown");
     if (!anchor || !menu) return;
-    // The menu overlaps the footer by as much as it keeps clear of the window's edge (see .review-foot .dropdown).
-    const { up, maxHeight } = placeMenu(anchor.getBoundingClientRect(), visibleSpan(anchor), menu.scrollHeight);
-    setStyle(up ? { top: "auto", bottom: "calc(100% - 8px)", maxHeight } : { top: "calc(100% - 8px)", bottom: "auto", maxHeight });
+    const place = () => {
+      // Its height uncapped: once capped, the list has shrunk to fit.
+      const cap = menu.style.maxHeight;
+      menu.style.maxHeight = "";
+      const natural = menu.scrollHeight;
+      menu.style.maxHeight = cap;
+      // The menu overlaps the footer by as much as it keeps clear of the window's edge (see .review-foot .dropdown).
+      const { up, maxHeight } = placeMenu(anchor.getBoundingClientRect(), visibleSpan(anchor), natural);
+      setStyle(up ? { top: "auto", bottom: "calc(100% - 8px)", maxHeight } : { top: "calc(100% - 8px)", bottom: "auto", maxHeight });
+    };
+    place();
+    // The window, or the pane in a split, may change size while the menu is open.
+    const observer = new ResizeObserver(place);
+    observer.observe(anchor.closest(".review-panel") ?? anchor);
+    window.addEventListener("resize", place);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", place);
+    };
   }, [foot, ordered.length, envStatus]);
   return (
     <Popover style={style} onClose={onClose}>

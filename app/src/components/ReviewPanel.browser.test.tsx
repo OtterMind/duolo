@@ -1,5 +1,6 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { page } from "@vitest/browser/context";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import "../styles.css";
@@ -60,7 +61,8 @@ const many = Array.from({ length: 10 }, (_, i) => reviewer(i === 0 ? "codex" : `
 
 let root: Root | null = null;
 
-afterEach(() => {
+afterEach(async () => {
+  await page.viewport(1280, 800);
   act(() => root?.unmount());
   root = null;
   document.body.innerHTML = "";
@@ -69,9 +71,9 @@ afterEach(() => {
 
 /**
  * Renders the panel the way the app lays it out: under `.main`, which clips, in the top row of the panes. `top` is
- * that row's height; null for a single pane filling the window.
+ * that row's height, "half" for two rows sharing the window evenly, null for a single pane filling it.
  */
-function renderPanel(agents: AgentOption[], envStatus: EnvStatus, top: number | null) {
+function renderPanel(agents: AgentOption[], envStatus: EnvStatus, top: number | "half" | null) {
   document.documentElement.style.height = "100%";
   document.body.style.cssText = "height: 100%; margin: 0";
   const host = document.createElement("div");
@@ -94,7 +96,7 @@ function renderPanel(agents: AgentOption[], envStatus: EnvStatus, top: number | 
       <div className="app">
         <main className="main">
           <div className={`panes ${top == null ? "" : "is-split"}`}>
-            <div className="pane-row" style={top == null ? { flex: "1 1 0" } : { flex: `0 0 ${top}px` }}>
+            <div className="pane-row" style={typeof top === "number" ? { flex: `0 0 ${top}px` } : { flex: "1 1 0" }}>
               {pane(true)}
             </div>
             {top != null && <div className="pane-row" style={{ flex: "1 1 0" }}>{pane(false)}</div>}
@@ -168,6 +170,27 @@ describe("Re-review", () => {
     const last = [...again.querySelectorAll<HTMLElement>(".menu-item")];
     clickItem(again, last[last.length - 1]);
     expect(start).toHaveBeenLastCalledWith(task.id, "agent-9");
+  });
+
+  it("moves an open menu when the window gets shorter", async () => {
+    const start = vi.spyOn(api, "startReview").mockResolvedValue();
+    renderPanel(many, "done", "half");
+    const menu = openPicker();
+    const foot = () => document.querySelector(".review-foot")!.getBoundingClientRect();
+    expect(menu.getBoundingClientRect().bottom, "opened upward").toBeLessThanOrEqual(foot().bottom);
+    // The app's smallest window: the top pane is now too short for the list above its footer.
+    await act(async () => {
+      await page.viewport(1280, 480);
+      await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+    });
+    expectInside(menu);
+    const items = [...menu.querySelectorAll<HTMLElement>(".menu-item")];
+    clickItem(menu, items[items.length - 1]);
+    expect(start).toHaveBeenLastCalledWith(task.id, "agent-9");
+    const again = openPicker();
+    expectInside(again);
+    clickItem(again, again.querySelector<HTMLElement>(".menu-item")!);
+    expect(start).toHaveBeenLastCalledWith(task.id, "codex");
   });
 
   it("caps the menu to the room it has, scrolling the list", () => {

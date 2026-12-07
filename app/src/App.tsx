@@ -9,7 +9,6 @@ import {
   api,
   type AgentRef,
   type AppUpdate,
-  type Check,
   type NewTaskOptions,
   type PluginInfo,
   type Snapshot,
@@ -23,7 +22,8 @@ import { disposeTask, setInputListener, setLinkHint } from "./lib/terminals";
 import { useVoice, type VoiceTarget } from "./lib/voice";
 import { useProjectAdder } from "./lib/projects";
 import { AddProjectDialog } from "./components/AddProject";
-import { agentOptions, type AgentChoice, type EnvStatus } from "./lib/agents";
+import { agentOptions, type AgentChoice } from "./lib/agents";
+import { useEnvironment } from "./lib/useEnvironment";
 import { Sidebar, type SearchCommand } from "./components/Sidebar";
 import { Empty } from "./components/Empty";
 import { TaskView } from "./components/TaskView";
@@ -84,9 +84,7 @@ const UPDATE_OFFER_EVERY_MS = 60 * 60 * 1000;
 export function App() {
   const t = useT();
   const [snap, setSnap] = useState<Snapshot | null>(null);
-  const [env, setEnv] = useState<Check[] | null>(null);
-  const [envFailed, setEnvFailed] = useState(false);
-  const envStatus: EnvStatus = env === null ? "checking" : envFailed ? "failed" : "done";
+  const { env, status: envStatus, check: refreshEnv, accept: acceptEnv } = useEnvironment();
   /** 配置里默认的写代码和审阅 Agent。 */
   const [agentDefaults, setAgentDefaults] = useState<AgentChoice | null>(null);
   const [view, setView] = useState<View>({ kind: "empty" });
@@ -368,19 +366,10 @@ export function App() {
 
   useEffect(() => {
     let current = true;
-    void api.environment().then(
-      (checks) => { if (current) { setEnv(checks); setEnvFailed(false); } },
-      () => { if (current) { setEnv([]); setEnvFailed(true); } },
-    );
+    refreshEnv();
     void api.agentDefaults().then((defaults) => { if (current) setAgentDefaults(defaults); }, () => {});
     return () => { current = false; };
-  }, [adapterPackages]);
-
-  /** 重新检查环境，例如用户刚装好 Claude 或 Codex。 */
-  const refreshEnv = useCallback(
-    () => void api.environment().then((checks) => { setEnv(checks); setEnvFailed(false); }, () => {}),
-    [],
-  );
+  }, [adapterPackages, refreshEnv]);
 
   /** 正在一键安装或登录的 Agent（和账号）。 */
   const [setup, setSetup] = useState<SetupRequest | null>(null);
@@ -1061,10 +1050,7 @@ export function App() {
           agent={setupOption}
           account={setup?.account}
           step={setup?.step}
-          onEnv={(checks) => {
-            setEnv(checks);
-            setEnvFailed(false);
-          }}
+          onEnv={acceptEnv}
           onClose={() => {
             setSetup(null);
             refreshEnv();

@@ -108,9 +108,10 @@ cursor = ["●"]             # 常见的（❯ › ▸ ▶）以外，它标出�
 [keys]
 interrupt = "\u001B"       # 打断
 newline = "\u001B\r"       # 输入框里换行（⇧↵）
-submit_retry = { every_ms = 1000, for_ms = 30000 }  # 粘贴后的回车有时被吞掉（还在处理粘贴）：输入框里还是这段话、
-                           # 它也没报告开始工作时，每隔 every_ms 再按一次回车，最多 for_ms；有对话框、在选列表时不按
-submit_delay_ms = 300      # 粘贴后等这么久再按回车（和文字一起到的回车被当成换行的）；这期间要发的下一条先排着
+submit_retry = { every_ms = 1000, for_ms = 30000 }  # 粘贴后的回车有时被吞掉（会话还没准备好）：它报告的状态（OSC 7501）
+                           # 和粘贴时一样，就每隔 every_ms 再按一次回车，最多 for_ms；在等用户时不按。不报告状态的 Agent 写了也不起作用
+submit_delay_ms = 300      # 粘贴后等这么久再按回车（和文字一起到的回车被当成换行的），只按这一次；这期间要发的下一条先排着，
+                           # 用户动了输入框、到时它在等用户，就不按（这段话留在输入框里）
 
 [session_list]             # 会话存在数据库里、没有会话记录文件的：用它的命令列出会话，认出这次的编号
 args = ["session", "list", "--format", "json"]   # 在任务目录里运行，输出 JSON 数组
@@ -138,7 +139,7 @@ file = ".toy.json"         # 配置文件，相对家目录
 env = "TOY_HOME"           # 设置了这个环境变量时，配置文件是它下面的 env_file
 env_file = "config.json"
 file_env = "TOY_TRUSTED_PATH"  # 直接指向配置文件本身的环境变量（Gemini 的 GEMINI_CLI_TRUSTED_FOLDERS_PATH），设了时优先
-scope = "worktree"         # worktree：任务的目录（关任务时删掉这一项）；repo：主仓库（留着）
+scope = "worktree"         # worktree：任务的目录（关任务、目录删掉以后删掉这一项）；repo：主仓库（留着）
 
 [env]
 remove = ["TOY_SESSION"]   # 启动任何 Agent 时都不传下去的环境变量

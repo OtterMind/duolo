@@ -306,8 +306,9 @@ pub struct Keys {
     pub interrupt: String,
     /// 在输入框里换行。
     pub newline: String,
-    /// Presses Enter again while the message still sits in the input box: some agents drop an Enter that
-    /// arrives before their input box is live, or before a paste they insert asynchronously has landed.
+    /// Presses Enter again while the agent still reports (OSC 7501) what it did when the message was pasted: some
+    /// agents drop an Enter that arrives before their session is ready. Does nothing for one that does not report
+    /// its status: the screen is not read to tell whether a message went.
     pub submit_retry: Option<SubmitRetry>,
     /// Milliseconds to wait after a paste before pressing Enter: some agents take an Enter that arrives together
     /// with the pasted text as a new line in the input box. 0 presses it right away.
@@ -395,7 +396,7 @@ pub struct TrustSpec {
     pub file_env: Option<String>,
     #[serde(default)]
     pub env_file: Option<String>,
-    /// 信任哪个目录：`worktree` 是任务的目录（关任务时删掉这一项），`repo` 是主仓库。
+    /// 信任哪个目录：`worktree` 是任务的目录（关任务、目录删掉以后删掉这一项），`repo` 是主仓库。
     pub scope: TrustScope,
 }
 

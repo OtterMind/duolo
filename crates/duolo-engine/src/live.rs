@@ -22,8 +22,6 @@ use crate::status::AgentStatus;
 const STATUS_SETTLE: Duration = Duration::from_millis(1500);
 /// 认不出要选什么时，给手机看终端底部多少行（见 [`Engine::waiting_screen`]）。
 const SCREEN_LINES: usize = 16;
-/// How much of the bottom of the screen holds the input box when checking that a message was sent.
-const SUBMIT_TAIL_LINES: usize = 6;
 
 /// 已经记下来、Agent 正在等的提示。
 #[derive(Debug)]
@@ -70,19 +68,19 @@ pub(crate) struct LiveState {
     pub(crate) stopped: Vec<(AgentKey, &'static str)>,
     /// 定时任务建的、还没有结果的任务从运行中停下来了（见 `crate::automation`）。
     pub(crate) run_stops: Vec<(AgentKey, &'static str)>,
-    /// Messages just sent to agents that may drop an early Enter or want it later (see
-    /// [`duolo_agent::Keys::submit_retry`] and [`duolo_agent::Keys::submit_delay_ms`]).
+    /// Messages whose Enter Duolo still presses (see [`Submitting`]).
     pub(crate) submitting: HashMap<AgentKey, Submitting>,
     /// Agents whose input box the user is editing (typed or pasted there, not yet sent): Duolo delivers no queued
     /// message into it until the draft is sent or cleared (see `Engine::user_typed`).
     pub(crate) drafting: HashMap<AgentKey, Drafting>,
 }
 
-/// A message sent with Enter whose arrival is still being watched.
+/// A message pasted into an agent whose Enter Duolo still presses: a moment after the paste
+/// ([`duolo_agent::Keys::submit_delay_ms`]), or again while the agent reports the same status as when it got the
+/// paste ([`duolo_agent::Keys::submit_retry`]). Nothing is read off the screen to tell whether it went: the
+/// agent's own report says so, or the time is up.
 #[derive(Debug)]
 pub(crate) struct Submitting {
-    /// The end of the message (lower case, no spaces): it stays in the input box while the message is not sent.
-    pub(crate) probe: String,
     pub(crate) retry: Option<duolo_agent::SubmitRetry>,
     pub(crate) sent: Instant,
     pub(crate) pressed: Instant,
@@ -90,55 +88,27 @@ pub(crate) struct Submitting {
     pub(crate) enter_at: Option<Instant>,
     /// The process the message was pasted into (see [`Engine::session_id`]): Enter is never pressed in another.
     pub(crate) process: Option<u64>,
-    /// The message was seen in the input box: once it is gone after that, it was sent or cleared, while before
-    /// that the agent may still be drawing it.
-    pub(crate) seen: bool,
-    /// The input box showed a `[Pasted text …]` placeholder before this paste: one there now may not be ours.
-    placeholder_before: bool,
+    /// What the agent reported when the message was pasted: still that after Enter, the Enter was dropped.
+    pub(crate) reported: Option<Reported>,
 }
-
-/// How long a delayed Enter waits at most for a dialog to go away before it is given up.
-const DELAYED_ENTER_LIMIT: Duration = Duration::from_secs(30);
-/// How long a delayed Enter waits at most for the message to show in the input box (a slow redraw).
-const SHOW_LIMIT: Duration = Duration::from_secs(10);
 
 impl Submitting {
     pub(crate) fn new(
-        text: &str,
         retry: Option<duolo_agent::SubmitRetry>,
         delay: Duration,
         process: Option<u64>,
-        placeholder_before: bool,
+        reported: Option<Reported>,
     ) -> Self {
-        // The end of the message sits next to the cursor; a long one wraps, so only its last few characters.
-        let squeezed = squeeze(text);
-        let probe = squeezed.chars().skip(squeezed.chars().count().saturating_sub(PROBE_CHARS)).collect();
         let now = Instant::now();
         let enter_at = (!delay.is_zero()).then(|| now + delay);
-        Self { probe, retry, sent: now, pressed: now, enter_at, process, seen: false, placeholder_before }
-    }
-
-    /// The input box still holds the message: its end reaches the cursor's row (it may begin on rows above when
-    /// the message wraps, but text that ends above, such as a message already sent, does not count), or the
-    /// placeholder some agents show instead of a pasted text (several lines, or one long line) appeared with
-    /// this paste.
-    fn still_typed(&self, (above, row): &(String, String)) -> bool {
-        let (above, row) = (squeeze(above), squeeze(row));
-        if !self.placeholder_before && row.contains(PLACEHOLDER) {
-            return true;
-        }
-        if self.probe.is_empty() {
-            return false;
-        }
-        let joined = format!("{above}{row}");
-        joined.match_indices(&self.probe).any(|(at, probe)| at + probe.len() > above.len())
+        Self { retry, sent: now, pressed: now, enter_at, process, reported }
     }
 }
 
 /// The user's draft in an agent's input box (see [`LiveState::drafting`]).
 #[derive(Debug)]
 pub(crate) struct Drafting {
-    /// The input box as it was before they started (lower case, no spaces): back to it, the draft is cleared.
+    /// The cursor's row as it was before they started (lower case, no spaces): back to it, the draft is cleared.
     before: String,
     /// When they last typed: a keystroke not drawn yet does not look like a cleared draft.
     typed: Instant,
@@ -148,50 +118,12 @@ pub(crate) struct Drafting {
 /// How long after the last keystroke an input box that looks as before counts as cleared.
 const DRAFT_QUIET: Duration = Duration::from_secs(1);
 
-/// How agents show a pasted text in the input box (squeezed: lower case, no spaces): `[Pasted text #1 +3 lines]`.
-const PLACEHOLDER: &str = "[pasted";
-
-/// The input box shows a paste placeholder now (see [`Submitting::still_typed`]).
-pub(crate) fn shows_placeholder(screen: &duolo_pty::Screen) -> bool {
-    squeeze(&input_rows(screen).1).contains(PLACEHOLDER)
-}
-
-/// How many characters of a message's end are looked for in the input box.
-const PROBE_CHARS: usize = 16;
-
-/// Lower case, without spaces and the lines boxes are drawn with: a message reads the same however it wraps.
-fn squeeze(text: &str) -> String {
-    text.chars().filter(|c| !c.is_whitespace() && !"│┃║|".contains(*c)).flat_map(char::to_lowercase).collect()
-}
-
-/// The row with the cursor (the input box, not the conversation above it where a sent message shows) and the
-/// rows above it where the end of a wrapped message can be: read upwards until they hold [`PROBE_CHARS`]
-/// characters that are not blanks (a message with long runs of spaces wraps into rows with few of them), up to
-/// a border line of the input box or [`MAX_ROWS_ABOVE`].
-fn input_rows(screen: &duolo_pty::Screen) -> (String, String) {
+/// The cursor's row (the input box), lower case and without spaces.
+fn input_row(screen: &duolo_pty::Screen) -> String {
     let (row, _) = screen.cursor_position();
     let (_, cols) = screen.size();
-    let mut above: Vec<String> = Vec::new();
-    let mut chars = 0;
-    for r in (row.saturating_sub(MAX_ROWS_ABOVE)..row).rev() {
-        let text = screen.contents_between(r, 0, r, cols);
-        if is_border(&text) || chars >= PROBE_CHARS {
-            break;
-        }
-        chars += squeeze(&text).chars().count();
-        above.push(text);
-    }
-    above.reverse();
-    (above.join("\n"), screen.contents_between(row, 0, row, cols))
-}
-
-/// How many rows above the cursor's a message's end is looked for at most.
-const MAX_ROWS_ABOVE: u16 = 40;
-
-/// A line drawn around an input box (`────`, `╭───╮`): where the text in it starts.
-fn is_border(row: &str) -> bool {
-    let row = row.trim();
-    !row.is_empty() && row.chars().all(|c| "─━═╌┄┈╭╮╰╯┌┐└┘+-".contains(c))
+    let text = screen.contents_between(row, 0, row, cols);
+    text.chars().filter(|c| !c.is_whitespace()).flat_map(char::to_lowercase).collect()
 }
 
 /// 任务事件的摘要：手机的列表要用的最后一句话、最后一条的编号和时间、在等你选的提示、改动统计。
@@ -650,7 +582,7 @@ impl Engine {
             draft.typed = Instant::now();
             return;
         }
-        let before = self.sessions.get(&key).map(|s| squeeze(&s.with_screen(input_rows).1)).unwrap_or_default();
+        let before = self.sessions.get(&key).map(|s| s.with_screen(input_row)).unwrap_or_default();
         self.live.drafting.insert(key, Drafting { before, typed: Instant::now(), process });
     }
 
@@ -667,113 +599,65 @@ impl Engine {
                 continue;
             };
             let working = session.reported() == Some(Reported::Working);
-            let cleared =
-                draft.typed.elapsed() >= DRAFT_QUIET && squeeze(&session.with_screen(input_rows).1) == draft.before;
+            let cleared = draft.typed.elapsed() >= DRAFT_QUIET && session.with_screen(input_row) == draft.before;
             if working || cleared {
                 self.live.drafting.remove(&key);
             }
         }
     }
 
-    /// Presses Enter again for a message an agent left in its input box (see [`Submitting`]). Stops once the
-    /// agent starts working, the text is gone, or the time is up; never presses while a dialog is open, where
-    /// Enter would pick an option for the user.
+    /// Presses the Enter still due for a message (see [`Submitting`]). Never while the agent waits for the user
+    /// (it says so, or an approval is on the screen), where Enter would answer for them: a first Enter due then
+    /// is not pressed (the message stays in the input box for the user), and pressing again waits.
     fn poll_submits(&mut self) {
         let keys: Vec<AgentKey> = self.live.submitting.keys().copied().collect();
         for key in keys {
             let Some(submit) = self.live.submitting.get(&key) else { continue };
             // Restarted, stopped or replaced: the message went with the old process.
-            if submit.process.is_none() || submit.process != self.session_id(key) {
-                self.live.submitting.remove(&key);
-                continue;
-            }
-            if let Some(at) = submit.enter_at {
-                self.press_delayed_enter(key, at);
-                continue;
-            }
-            let Some(retry) = submit.retry else {
+            let current = submit.process.is_some() && submit.process == self.session_id(key);
+            let (retry, enter_at, sent, pressed, before) =
+                (submit.retry, submit.enter_at, submit.sent, submit.pressed, submit.reported);
+            let Some(session) = self.sessions.get_mut(&key).filter(|_| current) else {
                 self.live.submitting.remove(&key);
                 continue;
             };
-            let (every, until) = (Duration::from_millis(retry.every_ms), Duration::from_millis(retry.for_ms));
-            if submit.sent.elapsed() >= until {
-                self.live.submitting.remove(&key);
-                continue;
-            }
-            if submit.pressed.elapsed() < every {
-                continue;
-            }
-            let choosing = self.plugin_of(key).map(|p| p.screen().clone()).unwrap_or_default();
-            let Some(session) = self.sessions.get_mut(&key) else {
-                self.live.submitting.remove(&key);
-                continue;
-            };
-            match session.state() {
-                AgentState::Idle => {}
-                // Saying it works means it took the message; a screen still redrawing after the paste does not.
-                AgentState::Running if session.reported() == Some(Reported::Working) => {
-                    self.live.submitting.remove(&key);
+            let waiting = session.reported() == Some(Reported::Blocked)
+                || session.state() == AgentState::NeedsInput
+                || session.shows_dialog();
+            if let Some(at) = enter_at {
+                if Instant::now() < at {
                     continue;
                 }
-                // Still redrawing, or a dialog where Enter is not ours to press.
-                _ => continue,
-            }
-            let tail = session.tail(SUBMIT_TAIL_LINES);
-            if is_choosing(&tail, &choosing) || session.shows_dialog() {
+                if !waiting {
+                    let _ = session.write(b"\r");
+                }
+                match self.live.submitting.get_mut(&key) {
+                    Some(submit) if retry.is_some() && !waiting => {
+                        submit.enter_at = None;
+                        submit.pressed = Instant::now();
+                    }
+                    _ => {
+                        self.live.submitting.remove(&key);
+                    }
+                }
                 continue;
             }
-            if !submit.still_typed(&session.with_screen(input_rows)) {
+            // Pressing again goes by what the agent reports: the same as at the paste means the Enter was dropped,
+            // a change (working, waiting) that it was taken or is not Duolo's to press. Not reporting: never again.
+            let Some(retry) = retry.filter(|_| before.is_some() && session.reported() == before) else {
                 self.live.submitting.remove(&key);
+                continue;
+            };
+            if sent.elapsed() >= Duration::from_millis(retry.for_ms) {
+                self.live.submitting.remove(&key);
+                continue;
+            }
+            if pressed.elapsed() < Duration::from_millis(retry.every_ms) || waiting {
                 continue;
             }
             let _ = session.write(b"\r");
             if let Some(submit) = self.live.submitting.get_mut(&key) {
                 submit.pressed = Instant::now();
-            }
-        }
-    }
-
-    /// The first Enter of a message sent to an agent that wants it a moment after the paste. Held back while the
-    /// agent waits for the user (a dialog on the screen, or it says so), where Enter would answer for them, and
-    /// given up after [`DELAYED_ENTER_LIMIT`]; dropped when the message is no longer in the input box (the user
-    /// sent or cleared it).
-    fn press_delayed_enter(&mut self, key: AgentKey, at: Instant) {
-        if Instant::now() < at {
-            let typed = self.sessions.get(&key).map(|s| s.with_screen(input_rows));
-            if let (Some(rows), Some(submit)) = (typed, self.live.submitting.get_mut(&key)) {
-                submit.seen |= submit.still_typed(&rows);
-            }
-            return;
-        }
-        let choosing = self.plugin_of(key).map(|p| p.screen().clone()).unwrap_or_default();
-        let Some(session) = self.sessions.get_mut(&key) else {
-            self.live.submitting.remove(&key);
-            return;
-        };
-        let waiting = session.reported() == Some(Reported::Blocked) || session.state() == AgentState::NeedsInput;
-        if waiting || is_choosing(&session.tail(SUBMIT_TAIL_LINES), &choosing) || session.shows_dialog() {
-            if at.elapsed() >= DELAYED_ENTER_LIMIT {
-                self.live.submitting.remove(&key);
-            }
-            return;
-        }
-        let typed = self.live.submitting.get(&key).is_some_and(|s| s.still_typed(&session.with_screen(input_rows)));
-        if !typed {
-            // Gone after it showed: sent or cleared. Not shown yet: the agent may still be drawing it.
-            let seen = self.live.submitting.get(&key).is_some_and(|s| s.seen);
-            if seen || at.elapsed() >= SHOW_LIMIT {
-                self.live.submitting.remove(&key);
-            }
-            return;
-        }
-        let _ = session.write(b"\r");
-        match self.live.submitting.get_mut(&key) {
-            Some(submit) if submit.retry.is_some() => {
-                submit.enter_at = None;
-                submit.pressed = Instant::now();
-            }
-            _ => {
-                self.live.submitting.remove(&key);
             }
         }
     }
@@ -1484,8 +1368,9 @@ mod tests {
         engine.close_task(task).unwrap();
     }
 
-    /// An agent that drops the first Enter after a paste (OpenCode, pi, DeepSeek Harness do while starting up):
-    /// with `submit_retry` Duolo presses Enter again while the message still sits in the input box, once.
+    /// An agent that drops the first Enter after a paste (DeepSeek Harness does while starting up): with
+    /// `submit_retry` Duolo presses Enter again while the agent still reports what it did at the paste, and stops
+    /// once the report changes.
     #[cfg(unix)]
     #[test]
     fn a_dropped_enter_is_pressed_again() {
@@ -1494,11 +1379,14 @@ mod tests {
         let plugin = dir.path().join("home/agents/toy");
         std::fs::create_dir_all(&plugin).unwrap();
         let agent = dir.path().join("toy.pl");
-        // Shows the input box; ignores the first Enter, sends on the next one.
-        let script = r#"$|=1; system("stty raw -echo"); print "\e[?2004h> "; my ($buf, $dropped) = ("", 0);
+        // Shows the input box and reports idle; ignores the first Enter, sends on the next one and reports working
+        // for a moment, then done.
+        let script = r#"$|=1; system("stty raw -echo"); print "\e[?2004h\e]7501;state=idle\e\\> ";
+            my ($buf, $dropped) = ("", 0);
             while (sysread(STDIN, my $c, 1)) {
               if ($c eq "\r") { if (!$dropped++) { next } (my $t = $buf) =~ s/\e\[20[01]~//g;
-                print "\r\nSENT:$t\r\n> "; $buf = ""; next }
+                print "\e]7501;state=working\e\\\r\nSENT:$t\r\n"; select(undef, undef, undef, 0.5);
+                print "\e]7501;state=done\e\\> "; $buf = ""; next }
               $buf .= $c; (my $t = $buf) =~ s/\e\[20[01]~//g; $t =~ s/\e\[?2?0?[01]?~?$//; print "\r\e[K> $t";
             }"#;
         std::fs::write(&agent, script).unwrap();
@@ -1527,11 +1415,6 @@ mod tests {
             thread::sleep(Duration::from_millis(50));
         }
         assert_eq!(screen(&engine, key).matches("SENT:").count(), 2, "{}", screen(&engine, key));
-        // A message longer than the terminal (80 columns) is wide: its end wraps onto the cursor's row, and its
-        // first Enter is dropped too.
-        let long = format!("{} and the end", "x".repeat(80 - 7));
-        engine.submit(key, &long).unwrap();
-        wait_screen(&mut engine, key, "SENT:xxx");
         engine.shutdown();
     }
 
@@ -1559,19 +1442,6 @@ mod tests {
         let reviewer = engine.start_reviewer(task).unwrap();
         wait_screen(&mut engine, reviewer, "MODE=read-only");
         engine.shutdown();
-    }
-
-    #[test]
-    fn the_message_counts_as_typed_only_where_it_reaches_the_cursor() {
-        let submit = Submitting::new("Export the orders as CSV files", None, Duration::ZERO, Some(1), false);
-        let rows = |above: &str, row: &str| (above.to_string(), row.to_string());
-        assert!(submit.still_typed(&rows("", "> Export the orders as CSV files")));
-        // Wrapped: only "les" is on the cursor's row.
-        assert!(submit.still_typed(&rows("│ > Export the orders as CSV fi │", "│ les │")));
-        // Sent: it shows above, the input box is empty.
-        assert!(!submit.still_typed(&rows("Export the orders as CSV files", "> ")));
-        let pasted = Submitting::new("Export the orders\nas CSV files", None, Duration::ZERO, Some(1), false);
-        assert!(pasted.still_typed(&rows("", "> [Pasted text #1 +3 lines]")));
     }
 
     /// Reviewing in the terminal needs a read-only way to start, not a background review command; an agent with
@@ -1602,31 +1472,28 @@ mod tests {
     }
 
     /// A Perl agent that takes an Enter arriving in the same read as typed text as a new line (`|`) and one that
-    /// arrives on its own as sending (`SENT:`), like CodeBuddy Code; it shows what was typed `echo_delay`
-    /// seconds after reading it (a slow redraw). Declared with `submit_delay_ms = 400`, started on a task.
-    /// (By what arrives together, not by the time between reads: a slow reader would see everything late.)
+    /// arrives on its own as sending (`SENT:`), like CodeBuddy Code. Declared with `submit_delay_ms = 400`,
+    /// started on a task. (By what arrives together, not by the time between reads: a slow reader would see
+    /// everything late.)
     #[cfg(unix)]
-    fn delayed_enter_agent(echo_delay: f64) -> (tempfile::TempDir, Engine, AgentKey) {
+    fn delayed_enter_agent() -> (tempfile::TempDir, Engine, AgentKey) {
         let (dir, engine, project) = engine("cat");
         drop(engine);
         let plugin = dir.path().join("home/agents/toy");
         std::fs::create_dir_all(&plugin).unwrap();
         let agent = dir.path().join("toy.pl");
-        let script = format!(
-            r#"$|=1; system("stty raw -echo"); print "\e[?2004h> "; my $buf = "";
-            while (sysread(STDIN, my $chunk, 4096)) {{
+        let script = r#"$|=1; system("stty raw -echo"); print "\e[?2004h> "; my $buf = "";
+            while (sysread(STDIN, my $chunk, 4096)) {
               my $typed = 0;
-              for my $c (split //, $chunk) {{
-                if ($c eq "\r") {{ if ($typed) {{ $buf .= "|"; next }} (my $t = $buf) =~ s/\e\[20[01]~//g;
-                  print "\r\nSENT:$t\r\n"; $buf = ""; next }}
+              for my $c (split //, $chunk) {
+                if ($c eq "\r") { if ($typed) { $buf .= "|"; next } (my $t = $buf) =~ s/\e\[20[01]~//g;
+                  print "\r\nSENT:$t\r\n"; $buf = ""; next }
                 $typed = 1; $buf .= $c;
-              }}
-              select(undef, undef, undef, {echo_delay}) if $typed;
+              }
               (my $t = $buf) =~ s/\e\[20[01]~//g;
               $t = "[Pasted text #1: 1 lines]" if length($t) > 1024;
               print "\r\e[K> $t";
-            }}"#
-        );
+            }"#;
         std::fs::write(&agent, script).unwrap();
         let manifest = format!(
             "schema = 1\nid = \"toy\"\nname = \"Toy\"\ncommand = \"perl\"\n\
@@ -1698,7 +1565,7 @@ mod tests {
     #[test]
     fn the_users_draft_is_theirs_and_holds_the_queue() {
         for edit in ["typed", "pasted"] {
-            let (_dir, mut engine, key) = delayed_enter_agent(0.0);
+            let (_dir, mut engine, key) = delayed_enter_agent();
             engine.start_agent(key).unwrap();
             wait_screen(&mut engine, key, "SENT:Export orders");
             settle_sends(&mut engine);
@@ -1730,7 +1597,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_long_line_shown_as_a_placeholder_is_sent() {
-        let (_dir, mut engine, key) = delayed_enter_agent(0.0);
+        let (_dir, mut engine, key) = delayed_enter_agent();
         engine.start_agent(key).unwrap();
         wait_screen(&mut engine, key, "SENT:Export orders");
         settle_sends(&mut engine);
@@ -1744,52 +1611,6 @@ mod tests {
         engine.shutdown();
     }
 
-    /// A slow redraw: the message is not on the screen yet when its Enter is due. Duolo waits for it to show
-    /// instead of giving up (which left it in the input box, and the next message pasted after it).
-    #[cfg(unix)]
-    #[test]
-    fn a_delayed_enter_waits_for_a_slow_redraw() {
-        let (_dir, mut engine, key) = delayed_enter_agent(1.0);
-        engine.start_agent(key).unwrap();
-        wait_screen(&mut engine, key, "SENT:Export orders");
-        settle_sends(&mut engine);
-        engine.submit(key, "and Excel").unwrap();
-        engine.submit(key, "and PDF").unwrap();
-        wait_screen(&mut engine, key, "SENT:and PDF");
-        let shown = screen(&engine, key);
-        let sent: Vec<&str> = shown.lines().filter(|l| l.starts_with("SENT:")).collect();
-        assert_eq!(sent, ["SENT:Export orders", "SENT:and Excel", "SENT:and PDF"], "{shown}");
-        engine.shutdown();
-    }
-
-    /// Long runs of spaces wrap into rows with few characters: reading goes on until the end is there.
-    #[test]
-    fn the_end_of_a_message_is_found_past_rows_of_spaces() {
-        // 10 columns, a letter then 9 spaces: one letter a row, so the last 16 letters span 16 rows.
-        let mut terminal = vt100::Parser::new(30, 10, 0);
-        let message: String = ('a'..='t').map(|c| format!("{c}         ")).collect::<String>().trim_end().to_string();
-        terminal.process(format!("────────\r\n{message}").as_bytes());
-        let rows = input_rows(terminal.screen());
-        let submit = Submitting::new(&message, None, Duration::ZERO, Some(1), false);
-        assert!(submit.still_typed(&rows), "{rows:?}");
-        // The border above the input box is where reading stops.
-        assert!(!rows.0.contains('─'), "{rows:?}");
-    }
-
-    #[test]
-    fn the_end_of_a_message_is_found_across_narrow_rows() {
-        // 10 columns: "Export the orders as CSV files" ends over three rows above the cursor's.
-        let mut terminal = vt100::Parser::new(6, 10, 0);
-        terminal.process(b"> Export the orders as CSV files");
-        let rows = input_rows(terminal.screen());
-        let submit = Submitting::new("Export the orders as CSV files", None, Duration::ZERO, Some(1), false);
-        assert!(submit.still_typed(&rows), "{rows:?}");
-        // A paste placeholder counts when it came with this paste (one long line too), not when one was there.
-        let rows = (String::new(), "> [Pasted text #1: 1 lines]".to_string());
-        assert!(Submitting::new("one long line", None, Duration::ZERO, Some(1), false).still_typed(&rows));
-        assert!(!Submitting::new("one long line", None, Duration::ZERO, Some(1), true).still_typed(&rows));
-    }
-
     /// An agent that takes an Enter arriving with the paste as a new line (CodeBuddy Code): with `submit_delay_ms`
     /// Duolo presses it a moment later, and a message sent meanwhile waits instead of joining the first one.
     /// Unix only, like the other tests with a Perl agent in raw mode: under Windows' ConPTY its reads do not show
@@ -1797,7 +1618,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_delayed_enter_sends_the_message() {
-        let (_dir, mut engine, key) = delayed_enter_agent(0.0);
+        let (_dir, mut engine, key) = delayed_enter_agent();
         engine.start_agent(key).unwrap();
         wait_screen(&mut engine, key, "SENT:Export orders");
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -1835,7 +1656,7 @@ mod tests {
         engine.shutdown();
     }
 
-    /// 启动前替用户信任任务的目录，关任务时删掉；用户的别的设置不动。
+    /// 启动前替用户信任任务的目录；关任务、目录删掉以后，这个目录的记录也删掉。用户的别的设置不动。
     #[test]
     fn trusts_the_task_folder_while_it_exists() {
         let (dir, mut engine, project) = engine("cat");
@@ -1854,96 +1675,6 @@ mod tests {
         assert_eq!(read()["numStartups"], 1);
         engine.close_task(task).unwrap();
         assert!(read()["projects"].get(worktree.display().to_string()).is_none(), "任务关了，信任也删掉");
-    }
-
-    /// The user's project entry for the folder had other settings but no trust: Duolo adds the trust and, on
-    /// closing, takes away only that.
-    #[test]
-    fn closing_a_task_takes_away_only_the_trust_it_added() {
-        let (dir, mut engine, project) = engine("cat");
-        let home = dir.path().join("user-home");
-        std::fs::create_dir_all(&home).unwrap();
-        let task = engine.create_task(&project, "Export orders").unwrap();
-        let worktree = plain(engine.state().task(task).unwrap().worktree.canonicalize().unwrap());
-        let folder = worktree.display().to_string();
-        let own = serde_json::json!({"projects": {&folder: {"allowedTools": ["Bash(ls)"]}}});
-        std::fs::write(home.join(".claude.json"), own.to_string()).unwrap();
-        let read = || {
-            serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(home.join(".claude.json")).unwrap())
-                .unwrap()
-        };
-        engine.start_agent(engine.writer_key(task).unwrap()).unwrap();
-        assert_eq!(read()["projects"][&folder]["hasTrustDialogAccepted"], true);
-        let grants = engine.state().task(task).unwrap().trust_grants.clone().unwrap();
-        assert_eq!(grants.len(), 1);
-        assert!(!grants[0].created, "added to the user's entry");
-        engine.close_task(task).unwrap();
-        assert_eq!(read()["projects"][&folder], serde_json::json!({"allowedTools": ["Bash(ls)"]}));
-    }
-
-    /// A task from before Duolo recorded its trust records: whose they are is unknown, so closing it leaves them.
-    #[test]
-    fn closing_an_older_task_leaves_trust_records_alone() {
-        let (dir, mut engine, project) = engine("cat");
-        let home = dir.path().join("user-home");
-        std::fs::create_dir_all(&home).unwrap();
-        std::fs::write(home.join(".claude.json"), "{}").unwrap();
-        let task = engine.create_task(&project, "Export orders").unwrap();
-        engine.start_agent(engine.writer_key(task).unwrap()).unwrap();
-        engine
-            .update(|state| {
-                state.task_mut(task).unwrap().trust_grants = None;
-                Ok(())
-            })
-            .unwrap();
-        let worktree = plain(engine.state().task(task).unwrap().worktree.canonicalize().unwrap());
-        engine.close_task(task).unwrap();
-        let config: serde_json::Value =
-            serde_json::from_str(&std::fs::read_to_string(home.join(".claude.json")).unwrap()).unwrap();
-        assert_eq!(config["projects"][worktree.display().to_string()]["hasTrustDialogAccepted"], true);
-    }
-
-    /// An older task (no grants recorded) that trusts a folder for an agent after the upgrade: that record is
-    /// Duolo's and goes when the task is closed.
-    #[test]
-    fn an_older_task_records_what_it_adds_from_now_on() {
-        let (dir, mut engine, project) = engine("cat");
-        let home = dir.path().join("user-home");
-        std::fs::create_dir_all(&home).unwrap();
-        std::fs::write(home.join(".claude.json"), "{}").unwrap();
-        let task = engine.create_task(&project, "Export orders").unwrap();
-        engine
-            .update(|state| {
-                state.task_mut(task).unwrap().trust_grants = None;
-                Ok(())
-            })
-            .unwrap();
-        engine.start_agent(engine.writer_key(task).unwrap()).unwrap();
-        assert_eq!(engine.state().task(task).unwrap().trust_grants.as_ref().map(Vec::len), Some(1));
-        let worktree = plain(engine.state().task(task).unwrap().worktree.canonicalize().unwrap());
-        engine.close_task(task).unwrap();
-        let config: serde_json::Value =
-            serde_json::from_str(&std::fs::read_to_string(home.join(".claude.json")).unwrap()).unwrap();
-        assert!(config["projects"].get(worktree.display().to_string()).is_none(), "{config}");
-    }
-
-    /// A trust record the user already had for the folder is theirs: closing the task leaves it.
-    #[test]
-    fn closing_a_task_leaves_the_users_own_trust() {
-        let (dir, mut engine, project) = engine("cat");
-        let home = dir.path().join("user-home");
-        std::fs::create_dir_all(&home).unwrap();
-        let task = engine.create_task(&project, "Export orders").unwrap();
-        let worktree = plain(engine.state().task(task).unwrap().worktree.canonicalize().unwrap());
-        let own = serde_json::json!({"projects": {worktree.display().to_string(): {"hasTrustDialogAccepted": true}}});
-        std::fs::write(home.join(".claude.json"), own.to_string()).unwrap();
-        let key = engine.writer_key(task).unwrap();
-        engine.start_agent(key).unwrap();
-        assert_eq!(engine.state().task(task).unwrap().trust_grants, Some(Vec::new()), "nothing added");
-        engine.close_task(task).unwrap();
-        let config: serde_json::Value =
-            serde_json::from_str(&std::fs::read_to_string(home.join(".claude.json")).unwrap()).unwrap();
-        assert_eq!(config["projects"][worktree.display().to_string()]["hasTrustDialogAccepted"], true);
     }
 
     /// 钩子：设置文件随启动交给它；它在钩子里说的会话编号以此为准，请求授权记成事件。

@@ -808,7 +808,6 @@ impl Engine {
             plan: None,
             inbox: Vec::new(),
             answers: Vec::new(),
-            trust_grants: Some(Vec::new()),
         };
         Ok(NewTask { task, repo, like: None })
     }
@@ -855,7 +854,6 @@ impl Engine {
             plan: None,
             inbox: Vec::new(),
             answers: Vec::new(),
-            trust_grants: Some(Vec::new()),
         };
         Ok(NewTask { task, repo: folder, like: None })
     }
@@ -1012,15 +1010,12 @@ impl Engine {
     pub fn finish_close(&mut self, id: TaskId, result: Result<Closed>) -> Result<Closed> {
         self.closing.remove(&id);
         let closed = result?;
-        // 任务的目录没了，Duolo 替它记下的信任也删掉。钩子的事件也不要了。
-        // 直接在项目文件夹里运行的，文件夹还在、别的任务可能也在用，信任留着。
+        // The task's folder is gone: the agents' trust records for it go too (one still there, a task run in
+        // the project folder, keeps them; see `Plugin::forget_trust`). Its hook events are not needed either.
         if let Some(task) = self.state.task(id) {
-            // Only the records Duolo added: one the user had for the folder stays. A task from before this was
-            // recorded (None) leaves them all, since whose they are is unknown.
-            let grants = task.trust_grants.iter().flatten().filter(|_| !task.in_place);
-            for grant in grants {
-                if let Ok(plugin) = self.agents.get(&grant.agent) {
-                    let _ = plugin.forget_trust_in(&grant.file, &task.worktree, grant.created);
+            for agent in task.agents.iter().chain(&task.retired) {
+                if let Ok(plugin) = self.agents.get(&agent.kind) {
+                    let _ = plugin.forget_trust(&self.home_of(task.key(agent.id)), &task.worktree);
                 }
             }
             for agent in task.agents.iter().chain(&task.retired) {
@@ -1473,7 +1468,7 @@ impl Engine {
         let (retry, delay) =
             self.plugin_of(key).map(|p| (p.keys().submit_retry, p.keys().submit_delay_ms)).unwrap_or_default();
         let session = self.sessions.get_mut(&key).ok_or(UserError::AgentNotRunning)?;
-        let placeholder_before = session.with_screen(crate::live::shows_placeholder);
+        let reported = session.reported();
         session.paste(text)?;
         if submit {
             // A delayed Enter is pressed by `poll_submits`.
@@ -1482,8 +1477,7 @@ impl Engine {
             }
             if retry.is_some() || delay > 0 {
                 let (delay, process) = (Duration::from_millis(delay), self.session_id(key));
-                let submit = crate::live::Submitting::new(text, retry, delay, process, placeholder_before);
-                self.live.submitting.insert(key, submit);
+                self.live.submitting.insert(key, crate::live::Submitting::new(retry, delay, process, reported));
             }
         }
         Ok(())
@@ -1713,16 +1707,7 @@ impl Engine {
         let (Some(task), Ok(plugin)) = (self.state.task(key.task), self.plugin_of(key)) else { return };
         let project = self.state.project(&task.project).map(|p| p.root.clone());
         let Some(repo) = task.repo.clone().or(project) else { return };
-        let Ok(Some((file, created))) = plugin.trust(&self.home_of(key), &task.worktree, &repo) else { return };
-        let agent = plugin.kind();
-        let _ = self.update(|state| {
-            // A task from before grants were recorded starts its list here: older records stay unknown and are
-            // left alone, this one is Duolo's.
-            if let Some(task) = state.task_mut(key.task) {
-                task.trust_grants.get_or_insert_with(Vec::new).push(duolo_core::TrustGrant { agent, file, created });
-            }
-            Ok(())
-        });
+        let _ = plugin.trust(&self.home_of(key), &task.worktree, &repo);
     }
 
     /// 任务里某个 Agent 的插件。

@@ -556,38 +556,28 @@ impl Plugin {
 
     /// 启动前替用户记下信任任务的目录（`repo` 是任务所在的主仓库），免得它先停在"信任这个文件夹吗"上。
     /// 没声明时什么也不做；写不了时它照样会问，不影响启动。
-    /// What Duolo added for the task's own folder, to take away when the task is closed
-    /// ([`Plugin::forget_trust_in`]): the configuration file, and whether the whole record there is Duolo's.
-    /// None when nothing was added (a record the user had stays theirs).
-    pub fn trust(
-        &self,
-        home: &Home,
-        worktree: &Path,
-        repo: &Path,
-    ) -> anyhow::Result<Option<(std::path::PathBuf, bool)>> {
-        let Some((spec, store)) = self.trust_store() else { return Ok(None) };
+    pub fn trust(&self, home: &Home, worktree: &Path, repo: &Path) -> anyhow::Result<()> {
+        let Some((spec, store)) = self.trust_store() else { return Ok(()) };
         let dir = match spec.scope {
             TrustScope::Worktree => worktree,
             TrustScope::Repo => repo,
         };
-        // Read as the agent reads it: relative to the task's folder, where it runs.
-        let named = spec.file_env.as_deref().and_then(|var| home.env_path(var, worktree));
-        let file = named.unwrap_or_else(|| home.config_file(&spec.file, spec.env.as_deref(), spec.env_file.as_deref()));
-        let granted = trust::retrying(|| store.grant(&file, &trust::real_path(dir)))?;
-        let created = match granted {
-            trust::Granted::Nothing => return Ok(None),
-            trust::Granted::Added => false,
-            trust::Granted::Created => true,
-        };
-        Ok((spec.scope == TrustScope::Worktree).then_some((file, created)))
+        let file = trust_file(spec, home, worktree);
+        trust::retrying(|| store.grant(&file, &trust::real_path(dir)))
     }
 
-    /// Takes away what [`Plugin::trust`] added to `file` for the task's folder (`created`: the whole record).
-    pub fn forget_trust_in(&self, file: &Path, worktree: &Path, created: bool) -> anyhow::Result<()> {
-        let Some((_, store)) = self.trust_store().filter(|(spec, _)| spec.scope == TrustScope::Worktree) else {
+    /// Removes the record for a task's folder once the folder is gone (the task was closed and its worktree
+    /// removed). A folder that is still there (a task run in the project folder) keeps its record, as does the
+    /// main repository (`scope = "repo"`): those are the user's.
+    pub fn forget_trust(&self, home: &Home, worktree: &Path) -> anyhow::Result<()> {
+        let Some((spec, store)) = self.trust_store().filter(|(spec, _)| spec.scope == TrustScope::Worktree) else {
             return Ok(());
         };
-        trust::retrying(|| store.revoke(file, &trust::real_path(worktree), created))
+        if worktree.exists() {
+            return Ok(());
+        }
+        let file = trust_file(spec, home, worktree);
+        trust::retrying(|| store.forget(&file, &trust::real_path(worktree)))
     }
 
     fn trust_store(&self) -> Option<(&TrustSpec, Box<dyn trust::Store>)> {
@@ -648,6 +638,13 @@ fn transcript_envs(spec: &crate::manifest::TranscriptSpec) -> Vec<&str> {
     [spec.data_env.as_deref(), spec.home_env.as_deref()].into_iter().flatten().collect()
 }
 
+/// The file the agent keeps folder trust in: the one a variable names (read as the agent reads it, relative to
+/// the task's folder where it runs), else its default.
+fn trust_file(spec: &TrustSpec, home: &Home, worktree: &Path) -> std::path::PathBuf {
+    let named = spec.file_env.as_deref().and_then(|var| home.env_path(var, worktree));
+    named.unwrap_or_else(|| home.config_file(&spec.file, spec.env.as_deref(), spec.env_file.as_deref()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -697,19 +694,24 @@ mod tests {
         // The folder as it is recorded (on Windows without `\\?\`), and JSON written by serde, not by hand.
         let distrusted = serde_json::json!({ trust::real_path(&parent).display().to_string(): "DO_NOT_TRUST" });
         std::fs::write(&named, distrusted.to_string()).unwrap();
-        assert_eq!(p.trust(&home, &worktree, &repo).unwrap(), None);
+        p.trust(&home, &worktree, &repo).unwrap();
         let after: serde_json::Value = serde_json::from_str(&read()).unwrap();
         assert_eq!(after, distrusted, "the user's distrust is kept as it was, nothing added");
         // A new task folder elsewhere: trusted in the named file.
         let other = dir.path().join("v/2-y");
         std::fs::create_dir_all(&other).unwrap();
-        let (file, created) = p.trust(&home, &other, &repo).unwrap().unwrap();
-        assert_eq!((file, created), (named.clone(), true));
+        p.trust(&home, &other, &repo).unwrap();
         assert!(read().contains("2-y"), "{}", read());
+        // Closed: only once the folder is gone is its record removed, from the named file too.
+        p.forget_trust(&home, &other).unwrap();
+        assert!(read().contains("2-y"), "still there: {}", read());
+        std::fs::remove_dir(&other).unwrap();
+        p.forget_trust(&home, &other).unwrap();
+        assert!(!read().contains("2-y"), "{}", read());
     }
 
     /// A relative path in that variable is read from the task's folder, where the agent runs, not from where
-    /// Duolo runs; the record kept for closing is that absolute file.
+    /// Duolo runs.
     #[test]
     fn a_relative_trust_file_is_the_one_in_the_task_folder() {
         let text = "schema = 1\nid = \"x\"\nname = \"X\"\ncommand = \"x\"\n\
@@ -727,9 +729,7 @@ mod tests {
         let granted = p.trust(&home, &worktree, dir.path());
         let untouched = std::fs::read_to_string(&here).unwrap();
         std::fs::remove_file(&here).unwrap();
-        let (file, _) = granted.unwrap().unwrap();
-        assert_eq!(file, worktree.join(&name));
-        assert!(file.is_absolute());
+        granted.unwrap();
         assert_eq!(untouched, "{}", "the file next to Duolo is not the agent's");
         assert!(std::fs::read_to_string(worktree.join(&name)).unwrap().contains("1-x"));
     }

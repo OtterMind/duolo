@@ -268,7 +268,6 @@ carry over, so you get this handoff instead."
             plan: None,
             inbox: Vec::new(),
             answers: Vec::new(),
-            trust_grants: Some(Vec::new()),
         };
         Ok(NewTask { task, repo, like: Some(parent.worktree) })
     }

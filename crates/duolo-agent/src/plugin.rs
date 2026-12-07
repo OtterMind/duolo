@@ -274,7 +274,8 @@ impl Plugin {
     /// 用某个账号时的数据目录（读会话记录、写信任）。
     pub fn home_for(&self, home: &Home, account: &Account) -> Home {
         match (home, self.account_env(), &account.dir) {
-            (Home::User, Some(var), Some(dir)) => Home::With { var: var.to_string(), dir: dir.clone() },
+            (Home::At(_), _, _) => home.clone(),
+            (_, Some(var), Some(dir)) => home.with_vars([(var.to_string(), dir.display().to_string())]),
             _ => home.clone(),
         }
     }
@@ -492,6 +493,18 @@ impl Plugin {
         })
     }
 
+    /// Duolo comes to know the session of a conversation in the terminal: it picks the id, or finds it in the
+    /// agent's session records or session list (possibly a few seconds after the start).
+    pub fn learns_session(&self) -> bool {
+        self.assigns_session() || self.finds_session()
+    }
+
+    /// It finds the session of a conversation in the terminal on its own (session records or session list),
+    /// without Duolo picking the id.
+    pub fn finds_session(&self) -> bool {
+        self.manifest.transcript.is_some() || self.manifest.session_list.is_some()
+    }
+
     /// Chat mode can continue a conversation started in the terminal (see `[chat].continues_terminal`).
     pub fn chat_continues_terminal(&self) -> bool {
         self.manifest.chat.as_ref().is_some_and(|c| c.continues_terminal)
@@ -552,34 +565,28 @@ impl Plugin {
 
     /// 启动前替用户记下信任任务的目录（`repo` 是任务所在的主仓库），免得它先停在"信任这个文件夹吗"上。
     /// 没声明时什么也不做；写不了时它照样会问，不影响启动。
-    /// Returns the configuration file when Duolo added a record for the task's own folder: only such records are
-    /// taken away when the task is closed ([`Plugin::forget_trust_in`]), not one the user had there.
-    pub fn trust(&self, home: &Home, worktree: &Path, repo: &Path) -> anyhow::Result<Option<std::path::PathBuf>> {
-        let Some((spec, store)) = self.trust_store() else { return Ok(None) };
+    pub fn trust(&self, home: &Home, worktree: &Path, repo: &Path) -> anyhow::Result<()> {
+        let Some((spec, store)) = self.trust_store() else { return Ok(()) };
         let dir = match spec.scope {
             TrustScope::Worktree => worktree,
             TrustScope::Repo => repo,
         };
-        let file = home.config_file(&spec.file, spec.env.as_deref(), spec.env_file.as_deref());
-        let added = trust::retrying(|| store.grant(&file, &trust::real_path(dir)))?;
-        Ok((added && spec.scope == TrustScope::Worktree).then_some(file))
+        let file = trust_file(spec, home, worktree);
+        trust::retrying(|| store.grant(&file, &trust::real_path(dir)))
     }
 
-    /// Takes away the record [`Plugin::trust`] added to `file` for the task's folder.
-    pub fn forget_trust_in(&self, file: &Path, worktree: &Path) -> anyhow::Result<()> {
-        let Some((_, store)) = self.trust_store().filter(|(spec, _)| spec.scope == TrustScope::Worktree) else {
-            return Ok(());
-        };
-        trust::retrying(|| store.revoke(file, &trust::real_path(worktree)))
-    }
-
-    /// 任务关掉后，删掉为它的目录记下的信任。For tasks from before Duolo recorded which records it added.
+    /// Removes the record for a task's folder once the folder is gone (the task was closed and its worktree
+    /// removed). A folder that is still there (a task run in the project folder) keeps its record, as does the
+    /// main repository (`scope = "repo"`): those are the user's.
     pub fn forget_trust(&self, home: &Home, worktree: &Path) -> anyhow::Result<()> {
         let Some((spec, store)) = self.trust_store().filter(|(spec, _)| spec.scope == TrustScope::Worktree) else {
             return Ok(());
         };
-        let file = home.config_file(&spec.file, spec.env.as_deref(), spec.env_file.as_deref());
-        trust::retrying(|| store.revoke(&file, &trust::real_path(worktree)))
+        if worktree.exists() {
+            return Ok(());
+        }
+        let file = trust_file(spec, home, worktree);
+        trust::retrying(|| store.forget(&file, &trust::real_path(worktree)))
     }
 
     fn trust_store(&self) -> Option<(&TrustSpec, Box<dyn trust::Store>)> {
@@ -592,22 +599,32 @@ impl Plugin {
     pub fn context(&self, worktree: &std::path::Path, home: &Home, session: &str) -> Option<transcript::Context> {
         let spec = self.manifest.transcript.as_ref()?;
         let format = transcript::format(&spec.format)?;
-        let data = home.data_dir(&spec.home, &transcript_envs(spec));
+        let data = home.data_dir(&spec.home, &transcript_envs(spec), worktree);
         let found = transcript::context_of(format, &data, worktree, session)?;
         let window = found.window.or(spec.context_window).filter(|w| *w > 0)?;
         Some(transcript::Context { window: Some(window), ..found })
     }
 
     /// 开始跟着它在 `worktree` 里的会话记录；读不了它的记录时为 None。
-    pub fn watch(&self, worktree: &std::path::Path, home: &Home, sessions: Sessions) -> Option<Watch> {
+    /// `env_remove`: the variables the agent is started without (see `Registry::env_remove`), which its session
+    /// list goes without too.
+    pub fn watch(
+        &self,
+        worktree: &std::path::Path,
+        home: &Home,
+        sessions: Sessions,
+        env_remove: Vec<String>,
+    ) -> Option<Watch> {
         if let Some(list) = &self.manifest.session_list {
             let mut argv = vec![self.command().to_string()];
             argv.extend(list.args.iter().cloned());
-            return Some(Watch::start_listing(argv, list.clone(), worktree, sessions));
+            // Run with the variables the agent runs with (e.g. KIMI_CODE_HOME set for it in the settings).
+            let command = process::OneShot { argv, env: home.vars(), env_remove, ..Default::default() };
+            return Some(Watch::start_listing(command, list.clone(), worktree, sessions));
         }
         let spec = self.manifest.transcript.as_ref()?;
         let format = transcript::format(&spec.format)?;
-        Some(Watch::start(format, worktree, home.data_dir(&spec.home, &transcript_envs(spec)), sessions))
+        Some(Watch::start(format, worktree, home.data_dir(&spec.home, &transcript_envs(spec), worktree), sessions))
     }
 }
 
@@ -638,6 +655,13 @@ fn transcript_envs(spec: &crate::manifest::TranscriptSpec) -> Vec<&str> {
     [spec.data_env.as_deref(), spec.home_env.as_deref()].into_iter().flatten().collect()
 }
 
+/// The file the agent keeps folder trust in: the one a variable names (read as the agent reads it, relative to
+/// the task's folder where it runs), else its default.
+fn trust_file(spec: &TrustSpec, home: &Home, worktree: &Path) -> std::path::PathBuf {
+    let named = spec.file_env.as_deref().and_then(|var| home.env_path(var, worktree));
+    named.unwrap_or_else(|| home.config_file(&spec.file, spec.env.as_deref(), spec.env_file.as_deref(), worktree))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -665,6 +689,117 @@ mod tests {
         );
         let approve = ["--approve".to_string()];
         assert_eq!(p.launch(start(AgentRole::Reviewer, Permission::Full, &approve)).args, ["--plan", "--", "fix it"]);
+    }
+
+    /// A variable naming the trust file itself is followed, in both directions: the user's distrust there stays,
+    /// and a new folder is trusted there (not in the default file the agent would not read).
+    #[test]
+    fn trust_follows_a_variable_naming_the_file() {
+        let text = "schema = 1\nid = \"x\"\nname = \"X\"\ncommand = \"x\"\n\
+                    [trust]\nformat = \"trust-levels\"\nfile = \".x/trusted.json\"\n\
+                    file_env = \"X_TRUSTED_PATH\"\nscope = \"worktree\"\n";
+        let p = Plugin::new(Manifest::parse(text).unwrap(), None);
+        let dir = tempfile::tempdir().unwrap();
+        let named = dir.path().join("elsewhere.json");
+        let home = Home::User.with_vars([("X_TRUSTED_PATH".to_string(), named.display().to_string())]);
+        let repo = dir.path().join("repo");
+        let read = || std::fs::read_to_string(&named).unwrap();
+        // Distrusted by the user in the named file: nothing is added.
+        let parent = dir.path().join("w");
+        let worktree = parent.join("1-x");
+        std::fs::create_dir_all(&worktree).unwrap();
+        // The folder as it is recorded (on Windows without `\\?\`), and JSON written by serde, not by hand.
+        let distrusted = serde_json::json!({ trust::real_path(&parent).display().to_string(): "DO_NOT_TRUST" });
+        std::fs::write(&named, distrusted.to_string()).unwrap();
+        p.trust(&home, &worktree, &repo).unwrap();
+        let after: serde_json::Value = serde_json::from_str(&read()).unwrap();
+        assert_eq!(after, distrusted, "the user's distrust is kept as it was, nothing added");
+        // A new task folder elsewhere: trusted in the named file.
+        let other = dir.path().join("v/2-y");
+        std::fs::create_dir_all(&other).unwrap();
+        p.trust(&home, &other, &repo).unwrap();
+        assert!(read().contains("2-y"), "{}", read());
+        // Closed: only once the folder is gone is its record removed, from the named file too.
+        p.forget_trust(&home, &other).unwrap();
+        assert!(read().contains("2-y"), "still there: {}", read());
+        std::fs::remove_dir(&other).unwrap();
+        p.forget_trust(&home, &other).unwrap();
+        assert!(!read().contains("2-y"), "{}", read());
+    }
+
+    /// A relative path in that variable is read from the task's folder, where the agent runs, not from where
+    /// Duolo runs.
+    #[test]
+    fn a_relative_trust_file_is_the_one_in_the_task_folder() {
+        let text = "schema = 1\nid = \"x\"\nname = \"X\"\ncommand = \"x\"\n\
+                    [trust]\nformat = \"trust-levels\"\nfile = \".x/trusted.json\"\n\
+                    file_env = \"X_TRUSTED_PATH\"\nscope = \"worktree\"\n";
+        let p = Plugin::new(Manifest::parse(text).unwrap(), None);
+        let name = format!("duolo-test-trusted-{}.json", std::process::id());
+        let dir = tempfile::tempdir().unwrap();
+        let worktree = dir.path().join("1-x");
+        std::fs::create_dir_all(&worktree).unwrap();
+        let here = std::env::current_dir().unwrap().join(&name);
+        std::fs::write(&here, "{}").unwrap();
+        std::fs::write(worktree.join(&name), "{}").unwrap();
+        let home = Home::User.with_vars([("X_TRUSTED_PATH".to_string(), name.clone())]);
+        let granted = p.trust(&home, &worktree, dir.path());
+        let untouched = std::fs::read_to_string(&here).unwrap();
+        std::fs::remove_file(&here).unwrap();
+        granted.unwrap();
+        assert_eq!(untouched, "{}", "the file next to Duolo is not the agent's");
+        assert!(std::fs::read_to_string(worktree.join(&name)).unwrap().contains("1-x"));
+    }
+
+    /// The session list runs with the agent's own variables (where it keeps its sessions).
+    #[cfg(unix)]
+    #[test]
+    fn the_session_list_runs_with_the_agents_variables() {
+        let dir = tempfile::tempdir().unwrap();
+        let worktree = dir.path().join("1-x");
+        std::fs::create_dir_all(&worktree).unwrap();
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis();
+        let listing =
+            serde_json::json!([{"id": "s-1", "dir": worktree.display().to_string(), "at": now as u64 + 1000}]);
+        let elsewhere = dir.path().join("sessions.json");
+        std::fs::write(&elsewhere, listing.to_string()).unwrap();
+        let text = "schema = 1\nid = \"x\"\nname = \"X\"\ncommand = \"sh\"\n\
+                    [session_list]\nargs = [\"-c\", \"cat \\\"$X_HOME/sessions.json\\\"\"]\n\
+                    id = \"id\"\ndirectory = \"dir\"\ncreated = \"at\"\n";
+        let p = Plugin::new(Manifest::parse(text).unwrap(), None);
+        let home = Home::User.with_vars([("X_HOME".to_string(), dir.path().display().to_string())]);
+        let watch = p.watch(&worktree, &home, Sessions::default(), Vec::new()).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while watch.session().is_none() {
+            assert!(std::time::Instant::now() < deadline, "the list was not read with X_HOME");
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert_eq!(watch.session().as_deref(), Some("s-1"));
+    }
+
+    /// The variables the agent is started without are not passed to its session list either (HOME here, which
+    /// the test's own environment has: the list answers only without it).
+    #[cfg(unix)]
+    #[test]
+    fn the_session_list_goes_without_the_removed_variables() {
+        let dir = tempfile::tempdir().unwrap();
+        let worktree = dir.path().join("1-x");
+        std::fs::create_dir_all(&worktree).unwrap();
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis();
+        let listing =
+            serde_json::json!([{"id": "s-1", "dir": worktree.display().to_string(), "at": now as u64 + 1000}]);
+        std::fs::write(dir.path().join("sessions.json"), listing.to_string()).unwrap();
+        let text = "schema = 1\nid = \"x\"\nname = \"X\"\ncommand = \"sh\"\n\
+                    [session_list]\nargs = [\"-c\", \"test -z \\\"$HOME\\\" && cat \\\"$X_HOME/sessions.json\\\"\"]\n\
+                    id = \"id\"\ndirectory = \"dir\"\ncreated = \"at\"\n";
+        let p = Plugin::new(Manifest::parse(text).unwrap(), None);
+        let home = Home::User.with_vars([("X_HOME".to_string(), dir.path().display().to_string())]);
+        let watch = p.watch(&worktree, &home, Sessions::default(), vec!["HOME".into()]).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while watch.session().is_none() {
+            assert!(std::time::Instant::now() < deadline, "the list still had HOME");
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
     }
 
     /// Chat mode passes the terminal's instructions unless `[chat]` says otherwise.

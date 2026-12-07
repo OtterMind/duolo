@@ -15,15 +15,15 @@ use duolo_pty::{AgentState, Reported};
 
 use crate::engine::Engine;
 use crate::events::EventLog;
-use crate::prompt::{is_choosing, parse_prompt, Prompt};
+use crate::prompt::{is_choosing, parse_prompt, shows_choosing_words, shows_declared_choice, Prompt};
 use crate::status::AgentStatus;
 
 /// 状态要稳定这么久才记成事件。
 const STATUS_SETTLE: Duration = Duration::from_millis(1500);
 /// 认不出要选什么时，给手机看终端底部多少行（见 [`Engine::waiting_screen`]）。
 const SCREEN_LINES: usize = 16;
-/// How much of the bottom of the screen holds the input box when checking that a message was sent.
-const SUBMIT_TAIL_LINES: usize = 6;
+/// The bottom rows where an agent's dialogs are (as `duolo_pty` looks for them).
+const DIALOG_ROWS: usize = 14;
 
 /// 已经记下来、Agent 正在等的提示。
 #[derive(Debug)]
@@ -72,27 +72,31 @@ pub(crate) struct LiveState {
     pub(crate) stopped: Vec<(AgentKey, &'static str)>,
     /// 定时任务建的、还没有结果的任务从运行中停下来了（见 `crate::automation`）。
     pub(crate) run_stops: Vec<(AgentKey, &'static str)>,
-    /// Messages just sent to agents that may drop an early Enter or want it later (see
-    /// [`duolo_agent::Keys::submit_retry`] and [`duolo_agent::Keys::submit_delay_ms`]).
+    /// Messages whose Enter Duolo still presses (see [`Submitting`]).
     pub(crate) submitting: HashMap<AgentKey, Submitting>,
+    /// Agents whose input box Duolo leaves alone until the user sends what is there (see [`Held`]).
+    pub(crate) held: HashMap<AgentKey, Held>,
 }
 
-/// A message sent with Enter whose arrival is still being watched.
+/// A message pasted into an agent whose Enter Duolo still presses: a moment after the paste
+/// ([`duolo_agent::Keys::submit_delay_ms`]), or again while the agent has not reported working since
+/// ([`duolo_agent::Keys::submit_retry`]). Nothing is read off the screen to tell whether it went: the agent's own
+/// report says so. When that cannot be confirmed, Duolo stops and leaves the input box to the user ([`Held`]).
 #[derive(Debug)]
 pub(crate) struct Submitting {
-    /// The end of the message (lower case, no spaces): it stays in the input box while the message is not sent.
-    pub(crate) probe: String,
+    pub(crate) text: String,
     pub(crate) retry: Option<duolo_agent::SubmitRetry>,
     pub(crate) sent: Instant,
     pub(crate) pressed: Instant,
-    /// When the first Enter is due, while it has not been pressed (the agent wants it after the paste).
-    pub(crate) enter_at: Option<Instant>,
+    /// How long after the paste has been written the first Enter is due; None once it was pressed.
+    pub(crate) delay: Option<Duration>,
+    /// When the whole paste had reached the terminal (a big one takes a while when the agent reads slowly).
+    pub(crate) written: Option<Instant>,
     /// The process the message was pasted into (see [`Engine::session_id`]): Enter is never pressed in another.
     pub(crate) process: Option<u64>,
+    /// How many times the agent had reported working at the paste: more since means it took the message.
+    pub(crate) working: u64,
 }
-
-/// How long a delayed Enter waits at most for a dialog to go away before it is given up.
-const DELAYED_ENTER_LIMIT: Duration = Duration::from_secs(30);
 
 impl Submitting {
     pub(crate) fn new(
@@ -100,46 +104,117 @@ impl Submitting {
         retry: Option<duolo_agent::SubmitRetry>,
         delay: Duration,
         process: Option<u64>,
+        working: u64,
     ) -> Self {
-        // The end of the message sits next to the cursor; a long one wraps, so only its last few characters.
-        let squeezed = squeeze(text);
-        let probe = squeezed.chars().skip(squeezed.chars().count().saturating_sub(PROBE_CHARS)).collect();
         let now = Instant::now();
-        let enter_at = (!delay.is_zero()).then(|| now + delay);
-        Self { probe, retry, sent: now, pressed: now, enter_at, process }
-    }
-
-    /// The input box still holds the message: its end reaches the cursor's row (it may begin on the row above
-    /// when the message wraps, but text that ends above, such as a message already sent, does not count), or
-    /// the placeholder some agents show for a paste is there.
-    fn still_typed(&self, (above, row): &(String, String)) -> bool {
-        let (above, row) = (squeeze(above), squeeze(row));
-        if row.contains("[pasted") {
-            return true;
-        }
-        if self.probe.is_empty() {
-            return false;
-        }
-        let joined = format!("{above}{row}");
-        joined.match_indices(&self.probe).any(|(at, probe)| at + probe.len() > above.len())
+        let delay = (!delay.is_zero()).then_some(delay);
+        Self { text: text.to_string(), retry, sent: now, pressed: now, delay, written: None, process, working }
     }
 }
 
-/// How many characters of a message's end are looked for in the input box.
-const PROBE_CHARS: usize = 16;
-
-/// Lower case, without spaces and the lines boxes are drawn with: a message reads the same however it wraps.
-fn squeeze(text: &str) -> String {
-    text.chars().filter(|c| !c.is_whitespace() && !"│┃║|".contains(*c)).flat_map(char::to_lowercase).collect()
+/// Duolo delivers nothing into an agent's input box until the user sends (Enter) or clears (Ctrl+C) what
+/// is there: they typed into it, or Duolo's own message is there and its Enter could not be confirmed.
+#[derive(Debug)]
+pub(crate) struct Held {
+    process: Option<u64>,
+    /// Duolo's own message: the agent's working reports at the time; one more means it went after all.
+    mine: Option<u64>,
+    /// Duolo's own message, when its Enter was never pressed: not sent, it goes to the next process.
+    unsent: Option<String>,
 }
 
-/// The row with the cursor (the input box, not the conversation above it where a sent message shows) and the
-/// row above it, where a wrapped message begins.
-fn input_rows(screen: &duolo_pty::Screen) -> (String, String) {
-    let (row, _) = screen.cursor_position();
-    let (_, cols) = screen.size();
-    let above = if row > 0 { screen.contents_between(row - 1, 0, row - 1, cols) } else { String::new() };
-    (above, screen.contents_between(row, 0, row, cols))
+/// What some bytes written to an agent's terminal by the user do to its input box (see `Engine::user_typed`).
+#[derive(Debug, PartialEq, Eq)]
+enum Keystrokes {
+    /// Text, a paste, a new line, a deletion.
+    Edit,
+    /// Enter.
+    Send,
+    /// Ctrl+C. (Ctrl+U deletes only what is before the cursor: an edit.)
+    Clear,
+    /// Not the input box: answers the terminal gives the agent (where the cursor is), arrows, focus.
+    Other,
+}
+
+fn keystrokes(bytes: &[u8], newline: &[u8]) -> Keystrokes {
+    match bytes {
+        [] => Keystrokes::Other,
+        [0x03] => Keystrokes::Clear,
+        _ if !newline.is_empty() && bytes.ends_with(newline) => Keystrokes::Edit,
+        _ if bytes.ends_with(b"\r") => Keystrokes::Send,
+        _ if leaves_the_input_box(bytes) => Keystrokes::Other,
+        _ => Keystrokes::Edit,
+    }
+}
+
+/// Escape sequences that do not change what is in the input box: the terminal's answers to the agent (where the
+/// cursor is, focus, device attributes, colors), mouse reports, moving the cursor along the line, function keys.
+/// Every one of them must be: Up and Down bring earlier messages into it, the keypad types digits, Delete
+/// (`ESC[3~`) and Alt+Backspace (`ESC DEL`) change it, and so does what is not known.
+fn leaves_the_input_box(bytes: &[u8]) -> bool {
+    let mut rest = bytes;
+    while !rest.is_empty() {
+        let len = match rest {
+            [0x1b] => 1,
+            // SS3: Left, Right, Home, End and F1-F4 in application mode (not Up, Down or the keypad).
+            [0x1b, b'O', b'C' | b'D' | b'H' | b'F' | b'P' | b'Q' | b'R' | b'S', ..] => 3,
+            // OSC, DCS, APC: answers, up to BEL or ST.
+            [0x1b, b']' | b'P' | b'_', body @ ..] => match body.iter().position(|&b| b == 0x07 || b == 0x1b) {
+                Some(at) if body[at] == 0x07 => at + 3,
+                Some(at) if body.get(at + 1) == Some(&b'\\') => at + 4,
+                _ => return false,
+            },
+            // X10 mouse report: three bytes follow.
+            [0x1b, b'[', b'M', _, _, _, ..] => 6,
+            [0x1b, b'[', body @ ..] => {
+                let Some(end) = body.iter().position(|b| (0x40..=0x7e).contains(b)) else { return false };
+                let params = &body[..end];
+                let moves = match body[end] {
+                    b'C' | b'D' | b'H' | b'F' | b'P' | b'Q' | b'S' => true,
+                    b'R' | b'I' | b'O' | b'c' | b'n' | b'y' | b't' => true,
+                    b'M' | b'm' => params.starts_with(b"<"),
+                    // Home, End, Page Up/Down, F5 and up; not Insert (2), Delete (3) or a paste (200).
+                    b'~' => !matches!(params.split(|&b| b == b';').next(), Some(b"2" | b"3" | b"200" | b"201")),
+                    _ => false,
+                };
+                if !moves {
+                    return false;
+                }
+                end + 3
+            }
+            _ => return false,
+        };
+        rest = &rest[len.min(rest.len())..];
+    }
+    true
+}
+
+/// The sessions of the other agents working in the same folder as `key`'s: of its task, and of other tasks run in
+/// that folder (a project that is not a Git repository, under the same path or a link to it). An agent's records
+/// there may be theirs.
+pub(crate) fn folder_sessions(state: &State, key: AgentKey) -> impl Iterator<Item = &str> {
+    let mine = state.task(key.task).map(|t| folder(&t.worktree));
+    state
+        .tasks
+        .iter()
+        .filter(move |t| t.id == key.task || mine.as_ref().is_some_and(|m| folder(&t.worktree) == *m))
+        .flat_map(move |t| t.agents.iter().chain(&t.retired).filter(move |a| t.key(a.id) != key))
+        .filter_map(|a| a.session.as_deref())
+}
+
+/// Another agent of the same kind works in the same folder as `key`'s, so the latest session there may be its: one
+/// in the same task (a reviewer), or any agent of another task there (see [`folder_sessions`]). One of a task
+/// closed already is not known any more.
+pub(crate) fn shares_folder(state: &State, key: AgentKey) -> bool {
+    let Some(task) = state.task(key.task) else { return false };
+    let kind = task.agent(key.agent).map(|a| &a.kind);
+    let mine = folder(&task.worktree);
+    task.agents.iter().any(|a| a.id != key.agent && Some(&a.kind) == kind)
+        || state.tasks.iter().any(|t| t.id != key.task && folder(&t.worktree) == mine)
+}
+
+fn folder(path: &std::path::Path) -> std::path::PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
 /// 任务事件的摘要：手机的列表要用的最后一句话、最后一条的编号和时间、在等你选的提示、改动统计。
@@ -256,6 +331,7 @@ impl LiveState {
             stopped: Vec::new(),
             run_stops: Vec::new(),
             submitting: HashMap::new(),
+            held: HashMap::new(),
         }
     }
 }
@@ -268,6 +344,7 @@ impl Engine {
         self.poll_transcripts();
         self.poll_chats();
         self.poll_agent_states();
+        self.poll_held();
         self.poll_submits();
         self.follow_up_dispatched();
         self.follow_up_automations();
@@ -386,10 +463,12 @@ impl Engine {
     pub(crate) fn watch_transcript(&mut self, key: AgentKey, resumed: bool) {
         let Some(task) = self.state.task(key.task) else { return };
         let own = task.agent(key.agent).and_then(|a| a.session.clone()).filter(|_| resumed);
-        let others =
-            task.agents.iter().chain(&task.retired).filter(|a| a.id != key.agent).filter_map(|a| a.session.clone());
-        let sessions = Sessions { own, others: others.collect() };
-        match self.plugin_of(key).ok().and_then(|plugin| plugin.watch(&task.worktree, &self.home_of(key), sessions)) {
+        let sessions = Sessions { own, others: folder_sessions(&self.state, key).map(str::to_string).collect() };
+        match self
+            .plugin_of(key)
+            .ok()
+            .and_then(|plugin| plugin.watch(&task.worktree, &self.home_of(key), sessions, self.agents.env_remove()))
+        {
             Some(watch) => self.live.watchers.insert(key, watch),
             None => self.live.watchers.remove(&key),
         };
@@ -464,11 +543,7 @@ impl Engine {
     /// 记下 Agent 的会话编号，下次按编号恢复。同一个任务里别的 Agent 已经认领的编号不抢，
     /// 并告诉同一个任务里的其他 Agent：这个会话不是它们的。
     fn remember_sessions(&mut self, mut found: Vec<(AgentKey, String)>) {
-        let claimed = |state: &State, key: AgentKey, id: &String| {
-            state.task(key.task).is_some_and(|t| {
-                t.agents.iter().chain(&t.retired).any(|a| a.id != key.agent && a.session.as_ref() == Some(id))
-            })
-        };
+        let claimed = |state: &State, key: AgentKey, id: &String| folder_sessions(state, key).any(|s| s == id);
         let known = |state: &State, key: AgentKey| state.task(key.task).and_then(|t| t.agent(key.agent)).cloned();
         // 已经有会话的 Agent 又认出一个新的：同一个任务里还有正在运行、还没认出自己会话的 Agent 时先不认，
         // 那多半是它的。
@@ -493,8 +568,12 @@ impl Engine {
             return;
         }
         // 没存上只是下次恢复最近的一次会话。
+        // Checked again as saved: another process (the desktop and the terminal UI) may have claimed it since.
         let _ = self.update(|state| {
             for (key, id) in &found {
+                if claimed(state, *key, id) {
+                    continue;
+                }
                 if let Some(agent) = state.task_mut(key.task).and_then(|t| t.agent_mut(key.agent)) {
                     agent.session = Some(id.clone());
                 }
@@ -508,11 +587,14 @@ impl Engine {
     }
 
     /// 告诉任务里每个 Agent 的会话记录：别的 Agent 的会话是哪些，不要认成自己的。
+    /// Also those of other tasks in the same folder (see [`folder_sessions`]).
     pub(crate) fn share_sessions(&self, task: TaskId) {
-        let Some(t) = self.state.task(task) else { return };
-        for (key, watch) in self.live.watchers.iter().filter(|(key, _)| key.task == task) {
-            let others = t.agents.iter().chain(&t.retired).filter(|a| a.id != key.agent);
-            watch.set_others(others.filter_map(|a| a.session.clone()).collect());
+        let Some(mine) = self.state.task(task).map(|t| folder(&t.worktree)) else { return };
+        for (key, watch) in &self.live.watchers {
+            let same = key.task == task || self.state.task(key.task).is_some_and(|t| folder(&t.worktree) == mine);
+            if same {
+                watch.set_others(folder_sessions(&self.state, *key).map(str::to_string).collect());
+            }
         }
     }
 
@@ -593,97 +675,124 @@ impl Engine {
         }
     }
 
-    /// Presses Enter again for a message an agent left in its input box (see [`Submitting`]). Stops once the
-    /// agent starts working, the text is gone, or the time is up; never presses while a dialog is open, where
-    /// Enter would pick an option for the user.
-    fn poll_submits(&mut self) {
-        let keys: Vec<AgentKey> = self.live.submitting.keys().copied().collect();
+    /// The user typed or pasted into an agent's terminal (every way in: the desktop, the terminal UI, voice that
+    /// only types). Editing the input box takes it over: an Enter Duolo was still to press is not pressed, and
+    /// queued messages wait until the user sends or clears what is there ([`Held`]). Keys that answer a choice
+    /// the agent waits on, and the terminal's own answers to the agent, are not editing.
+    pub(crate) fn user_typed(&mut self, key: AgentKey, bytes: &[u8]) {
+        let newline = self.plugin_of(key).map(|p| p.keys().newline.clone()).unwrap_or_default();
+        let keys = keystrokes(bytes, newline.as_bytes());
+        if keys == Keystrokes::Other || self.agent_status(key) == AgentStatus::NeedsInput {
+            return;
+        }
+        self.live.submitting.remove(&key);
+        if keys == Keystrokes::Edit {
+            let process = self.session_id(key);
+            self.live.held.insert(key, Held { process, mine: None, unsent: None });
+        } else {
+            self.live.held.remove(&key);
+        }
+    }
+
+    /// Duolo's message is in the input box and its Enter could not be confirmed: left to the user.
+    fn hold_mine(&mut self, key: AgentKey) {
+        let Some(submit) = self.live.submitting.remove(&key) else { return };
+        let unsent = submit.delay.is_some().then_some(submit.text);
+        self.live.held.insert(key, Held { process: submit.process, mine: Some(submit.working), unsent });
+    }
+
+    /// Duolo's message known not to be sent from this process (pasted, its Enter never pressed), taken off: it goes
+    /// first to the process taking over. One whose Enter was pressed may have gone, so it is not sent twice.
+    pub(crate) fn take_unsent(&mut self, key: AgentKey) -> Option<String> {
+        let submitting = self.live.submitting.remove(&key).filter(|s| s.delay.is_some()).map(|s| s.text);
+        let held = self.live.held.remove(&key).and_then(|h| h.unsent);
+        submitting.or(held)
+    }
+
+    /// Lets queued messages go again: the process changed, or Duolo's own message went after all (the agent
+    /// reported working).
+    fn poll_held(&mut self) {
+        let keys: Vec<AgentKey> = self.live.held.keys().copied().collect();
         for key in keys {
-            let Some(submit) = self.live.submitting.get(&key) else { continue };
-            // Restarted, stopped or replaced: the message went with the old process.
-            if submit.process.is_none() || submit.process != self.session_id(key) {
-                self.live.submitting.remove(&key);
-                continue;
-            }
-            if let Some(at) = submit.enter_at {
-                self.press_delayed_enter(key, at);
-                continue;
-            }
-            let Some(retry) = submit.retry else {
-                self.live.submitting.remove(&key);
-                continue;
-            };
-            let (every, until) = (Duration::from_millis(retry.every_ms), Duration::from_millis(retry.for_ms));
-            if submit.sent.elapsed() >= until {
-                self.live.submitting.remove(&key);
-                continue;
-            }
-            if submit.pressed.elapsed() < every {
-                continue;
-            }
-            let choosing = self.plugin_of(key).map(|p| p.screen().clone()).unwrap_or_default();
-            let Some(session) = self.sessions.get_mut(&key) else {
-                self.live.submitting.remove(&key);
-                continue;
-            };
-            match session.state() {
-                AgentState::Idle => {}
-                // Saying it works means it took the message; a screen still redrawing after the paste does not.
-                AgentState::Running if session.reported() == Some(Reported::Working) => {
-                    self.live.submitting.remove(&key);
-                    continue;
-                }
-                // Still redrawing, or a dialog where Enter is not ours to press.
-                _ => continue,
-            }
-            let tail = session.tail(SUBMIT_TAIL_LINES);
-            if is_choosing(&tail, &choosing) || session.shows_dialog() {
-                continue;
-            }
-            if !submit.still_typed(&session.with_screen(input_rows)) {
-                self.live.submitting.remove(&key);
-                continue;
-            }
-            let _ = session.write(b"\r");
-            if let Some(submit) = self.live.submitting.get_mut(&key) {
-                submit.pressed = Instant::now();
+            let process = self.session_id(key);
+            let Some(held) = self.live.held.get(&key) else { continue };
+            let mine = held.mine;
+            let current = process.is_some() && held.process == process;
+            let went = self.sessions.get(&key).is_some_and(|s| mine.is_some_and(|w| s.working_reports() > w));
+            if !current || went {
+                self.live.held.remove(&key);
             }
         }
     }
 
-    /// The first Enter of a message sent to an agent that wants it a moment after the paste. Held back while the
-    /// agent waits for the user (a dialog on the screen, or it says so), where Enter would answer for them, and
-    /// given up after [`DELAYED_ENTER_LIMIT`]; dropped when the message is no longer in the input box (the user
-    /// sent or cleared it).
-    fn press_delayed_enter(&mut self, key: AgentKey, at: Instant) {
-        if Instant::now() < at {
-            return;
-        }
-        let choosing = self.plugin_of(key).map(|p| p.screen().clone()).unwrap_or_default();
-        let Some(session) = self.sessions.get_mut(&key) else {
-            self.live.submitting.remove(&key);
-            return;
-        };
-        let waiting = session.reported() == Some(Reported::Blocked) || session.state() == AgentState::NeedsInput;
-        if waiting || is_choosing(&session.tail(SUBMIT_TAIL_LINES), &choosing) || session.shows_dialog() {
-            if at.elapsed() >= DELAYED_ENTER_LIMIT {
+    /// Presses the Enter still due for a message (see [`Submitting`]). Never while the agent waits for the user
+    /// ([`Engine::waits_for_user`]), where Enter would answer for them: then, or when the time to press again is
+    /// up, the message is left to the user ([`Held`]).
+    fn poll_submits(&mut self) {
+        let keys: Vec<AgentKey> = self.live.submitting.keys().copied().collect();
+        for key in keys {
+            let Some(submit) = self.live.submitting.get(&key) else { continue };
+            let current = submit.process.is_some() && submit.process == self.session_id(key);
+            let (retry, delay, written, sent, pressed, working) =
+                (submit.retry, submit.delay, submit.written, submit.sent, submit.pressed, submit.working);
+            let Some(session) = self.sessions.get(&key).filter(|_| current) else {
+                // Restarted, stopped or replaced: the message went with the old process.
                 self.live.submitting.remove(&key);
+                continue;
+            };
+            if session.working_reports() > working {
+                self.live.submitting.remove(&key);
+                continue;
             }
-            return;
-        }
-        let typed = self.live.submitting.get(&key).is_some_and(|s| s.still_typed(&session.with_screen(input_rows)));
-        if !typed {
-            self.live.submitting.remove(&key);
-            return;
-        }
-        let _ = session.write(b"\r");
-        match self.live.submitting.get_mut(&key) {
-            Some(submit) if submit.retry.is_some() => {
-                submit.enter_at = None;
+            let (reports, all_written) = (session.reported().is_some(), session.written());
+            if let Some(delay) = delay {
+                // Counted from when the paste reached the terminal: an Enter right behind a big one would arrive
+                // with its end, as a new line.
+                let Some(written) = written else {
+                    if let Some(submit) = self.live.submitting.get_mut(&key).filter(|_| all_written) {
+                        submit.written = Some(Instant::now());
+                    }
+                    continue;
+                };
+                if written.elapsed() < delay {
+                    continue;
+                }
+                if self.waits_for_user(key) {
+                    self.hold_mine(key);
+                    continue;
+                }
+                if let Some(session) = self.sessions.get_mut(&key) {
+                    let _ = session.write(b"\r");
+                }
+                match self.live.submitting.get_mut(&key) {
+                    Some(submit) if retry.is_some() => {
+                        submit.delay = None;
+                        submit.pressed = Instant::now();
+                    }
+                    _ => {
+                        self.live.submitting.remove(&key);
+                    }
+                }
+                continue;
+            }
+            // Pressing again goes by the agent's reports: no working since the paste means the Enter was dropped.
+            let Some(retry) = retry else {
+                self.live.submitting.remove(&key);
+                continue;
+            };
+            if sent.elapsed() >= Duration::from_millis(retry.for_ms) {
+                self.hold_mine(key);
+                continue;
+            }
+            // Not reporting yet (still starting): its first report tells.
+            if !reports || pressed.elapsed() < Duration::from_millis(retry.every_ms) || self.waits_for_user(key) {
+                continue;
+            }
+            if let Some(session) = self.sessions.get_mut(&key) {
+                let _ = session.write(b"\r");
+            }
+            if let Some(submit) = self.live.submitting.get_mut(&key) {
                 submit.pressed = Instant::now();
-            }
-            _ => {
-                self.live.submitting.remove(&key);
             }
         }
     }
@@ -743,8 +852,8 @@ impl Engine {
     /// 可能只是用户自己说过的话，只看它是不是在等用户确认。
     fn accepts_message(&mut self, key: AgentKey) -> bool {
         // The last message is not known to be sent yet (its Enter is still due, or may need pressing again):
-        // this one would join it in the input box, or take the Enter meant for it.
-        if self.live.submitting.contains_key(&key) {
+        // this one would join it in the input box, or take the Enter meant for it. Likewise the user's draft.
+        if self.live.submitting.contains_key(&key) || self.live.held.contains_key(&key) {
             return false;
         }
         // 说在工作、画面上却停着确认框（Claude Code 的 auto 模式弹框问用户时这样）：回车会替用户选，先排着。
@@ -752,9 +861,27 @@ impl Engine {
             return false;
         }
         if self.live.settled.contains(&key) {
-            return !matches!(self.agent_status(key), AgentStatus::NeedsInput);
+            return !self.waits_for_user(key);
         }
         self.can_take_message(key)
+    }
+
+    /// The agent waits for the user, where an Enter would answer for them: it says so (or an approval is on the
+    /// screen), or, for one that does not report its status, a choice with the cursor it declares is on the
+    /// screen (an approval in words Duolo does not know, e.g. in another language). Only that cursor: the common
+    /// ones also mark the user's own past messages in some agents, which a numbered request would look like.
+    /// Also a dialog in its own `choosing` words (Gemini asking how to sign in again), which it does not report.
+    pub(crate) fn waits_for_user(&mut self, key: AgentKey) -> bool {
+        let screen = self.plugin_of(key).map(|p| p.screen().clone()).unwrap_or_default();
+        let Some(session) = self.sessions.get_mut(&key) else { return false };
+        if session.reported() == Some(Reported::Blocked)
+            || session.state() == AgentState::NeedsInput
+            || session.shows_dialog()
+            || session.with_screen(|s| shows_choosing_words(&s.contents(), &screen, DIALOG_ROWS))
+        {
+            return true;
+        }
+        session.reported().is_none() && session.with_screen(|s| shows_declared_choice(&s.contents(), &screen.cursor))
     }
 
     /// 替用户发一句话（粘贴并回车）。Agent 停在要选的列表上（信任目录、是否升级、是否允许）时，
@@ -764,16 +891,26 @@ impl Engine {
         self.note_turn(key);
         // 聊天模式下没有对话框会被回车选中：正在干活时排在后面，这一轮结束再发。
         if let Some(chat) = self.chats.get_mut(&key) {
-            if matches!(chat.status(), duolo_chat::Status::Exited { .. }) {
-                return Err(UserError::AgentNotRunning.into());
+            match chat.status() {
+                duolo_chat::Status::Exited { .. } => return Err(UserError::AgentNotRunning.into()),
+                // Kept here until the chat has picked its session up, and after what was kept before (see
+                // `Engine::chat_ready`).
+                duolo_chat::Status::Starting => self.live.pending.entry(key).or_default().push(text.to_string()),
+                _ if !self.chat_ready(key) => self.live.pending.entry(key).or_default().push(text.to_string()),
+                _ => {
+                    if let Some(chat) = self.chats.get(&key) {
+                        chat.send(text);
+                    }
+                }
             }
-            chat.send(text);
             return Ok(());
         }
         if self.session_mut(key).ok_or(UserError::AgentNotRunning)?.poll_exit().is_some() {
             return Err(UserError::AgentNotRunning.into());
         }
-        if self.accepts_message(key) {
+        // Behind messages already waiting: they go first.
+        let waiting = self.live.pending.get(&key).is_some_and(|q| !q.is_empty());
+        if !waiting && self.accepts_message(key) {
             return self.paste(key, text, true);
         }
         self.queue_message(key, text.to_string());
@@ -832,9 +969,16 @@ impl Engine {
     /// 刚启动的 Agent 准备好之后再发这句话（并回车）。
     pub(crate) fn queue_message(&mut self, key: AgentKey, text: String) {
         self.note_turn(key);
-        // 聊天模式下由它自己排队：准备好、上一轮结束再发。
-        if let Some(chat) = self.chats.get(&key) {
-            chat.send(&text);
+        // 聊天模式下由它自己排队：准备好、上一轮结束再发。Until it is ready, here: a chat that fails to start would
+        // lose them.
+        let ready = self
+            .chats
+            .get_mut(&key)
+            .is_some_and(|c| !matches!(c.status(), duolo_chat::Status::Starting | duolo_chat::Status::Exited { .. }));
+        if ready && self.chat_ready(key) {
+            if let Some(chat) = self.chats.get(&key) {
+                chat.send(&text);
+            }
             return;
         }
         self.live.pending.entry(key).or_default().push(text);
@@ -870,7 +1014,14 @@ impl Engine {
         }
         // 画面上认出的提示按它的编号；没认出来时（不带提示的回答）按序号。
         let pressed = self.live.prompt.get(&key).and_then(|p| p.keys.get(option).cloned());
-        self.write(key, pressed.unwrap_or_else(|| (option + 1).to_string()).as_bytes())
+        self.press(key, pressed.unwrap_or_else(|| (option + 1).to_string()).as_bytes())
+    }
+
+    /// Keys that answer the agent or stop it, not a draft of the user's: a pending Enter is dropped, queued
+    /// messages are not held back.
+    fn press(&mut self, key: AgentKey, bytes: &[u8]) -> Result<()> {
+        self.hold_mine(key);
+        self.sessions.get_mut(&key).ok_or(UserError::AgentNotRunning)?.write(bytes)
     }
 
     /// 在等用户、可是认不出要选什么时，终端底部的画面（手机照着它按键，见 [`Engine::press_keys`]）。
@@ -897,7 +1048,7 @@ impl Engine {
             return Err(UserError::PromptChanged.into());
         }
         let key = self.writer_key(task)?;
-        self.write(key, bytes.as_bytes())
+        self.press(key, bytes.as_bytes())
     }
 
     /// 打断 Agent 正在做的事。
@@ -905,10 +1056,12 @@ impl Engine {
         let key = self.writer_key(task)?;
         if let Some(chat) = self.chats.get(&key) {
             chat.cancel();
+            // Those kept while it was starting are cancelled too.
+            self.live.pending.remove(&key);
             return Ok(());
         }
         let interrupt = self.plugin_of(key)?.keys().interrupt.clone();
-        self.write(key, interrupt.as_bytes())
+        self.press(key, interrupt.as_bytes())
     }
 
     /// 在 Agent 的输入框里换行。
@@ -934,7 +1087,10 @@ impl Engine {
         if let (Some(rewrites), Some(successor)) = (self.live.rewrites.remove(&key), successor) {
             self.live.rewrites.entry(successor).or_default().extend(rewrites);
         }
-        if let (Some(queued), Some(successor)) = (self.live.pending.remove(&key), successor) {
+        let unsent = self.take_unsent(key);
+        let queued: Vec<String> =
+            unsent.into_iter().chain(self.live.pending.remove(&key).into_iter().flatten()).collect();
+        if let Some(successor) = successor.filter(|_| !queued.is_empty()) {
             self.live.pending.entry(successor).or_default().extend(queued);
         }
     }
@@ -947,9 +1103,12 @@ impl Engine {
         self.live.settling.retain(|k, _| k.task != task);
         self.live.prompt.retain(|k, _| k.task != task);
         self.live.pending.retain(|k, _| k.task != task);
+        self.live.submitting.retain(|k, _| k.task != task);
+        self.live.held.retain(|k, _| k.task != task);
         self.live.rewrites.retain(|k, _| k.task != task);
         self.live.settled.retain(|k| k.task != task);
         self.live.diff.remove(&task);
+        self.launch_env.retain(|k, _| k.task != task);
     }
 }
 
@@ -1380,8 +1539,9 @@ mod tests {
         engine.close_task(task).unwrap();
     }
 
-    /// An agent that drops the first Enter after a paste (OpenCode, pi, DeepSeek Harness do while starting up):
-    /// with `submit_retry` Duolo presses Enter again while the message still sits in the input box, once.
+    /// An agent that drops the first Enter after a paste (DeepSeek Harness does while starting up): with
+    /// `submit_retry` Duolo presses Enter again while the agent has not reported working since the paste, also
+    /// when it reported nothing at all at the time; and no more once it has.
     #[cfg(unix)]
     #[test]
     fn a_dropped_enter_is_pressed_again() {
@@ -1390,11 +1550,15 @@ mod tests {
         let plugin = dir.path().join("home/agents/toy");
         std::fs::create_dir_all(&plugin).unwrap();
         let agent = dir.path().join("toy.pl");
-        // Shows the input box; ignores the first Enter, sends on the next one.
-        let script = r#"$|=1; system("stty raw -echo"); print "\e[?2004h> "; my ($buf, $dropped) = ("", 0);
+        // Shows the input box without reporting anything yet (still starting); ignores the first Enter and only
+        // then reports idle; sends on the next one and reports working for a moment, then done.
+        let script = r#"$|=1; system("stty raw -echo"); print "\e[?2004h> ";
+            my ($buf, $dropped) = ("", 0);
             while (sysread(STDIN, my $c, 1)) {
-              if ($c eq "\r") { if (!$dropped++) { next } (my $t = $buf) =~ s/\e\[20[01]~//g;
-                print "\r\nSENT:$t\r\n> "; $buf = ""; next }
+              if ($c eq "\r") { if (!$dropped++) { print "\e]7501;state=idle\e\\"; next }
+                (my $t = $buf) =~ s/\e\[20[01]~//g;
+                print "\e]7501;state=working\e\\\r\nSENT:$t\r\n"; select(undef, undef, undef, 0.5);
+                print "\e]7501;state=done\e\\> "; $buf = ""; next }
               $buf .= $c; (my $t = $buf) =~ s/\e\[20[01]~//g; $t =~ s/\e\[?2?0?[01]?~?$//; print "\r\e[K> $t";
             }"#;
         std::fs::write(&agent, script).unwrap();
@@ -1423,11 +1587,6 @@ mod tests {
             thread::sleep(Duration::from_millis(50));
         }
         assert_eq!(screen(&engine, key).matches("SENT:").count(), 2, "{}", screen(&engine, key));
-        // A message longer than the terminal (80 columns) is wide: its end wraps onto the cursor's row, and its
-        // first Enter is dropped too.
-        let long = format!("{} and the end", "x".repeat(80 - 7));
-        engine.submit(key, &long).unwrap();
-        wait_screen(&mut engine, key, "SENT:xxx");
         engine.shutdown();
     }
 
@@ -1457,18 +1616,6 @@ mod tests {
         engine.shutdown();
     }
 
-    #[test]
-    fn the_message_counts_as_typed_only_where_it_reaches_the_cursor() {
-        let submit = Submitting::new("Export the orders as CSV files", None, Duration::ZERO, Some(1));
-        let rows = |above: &str, row: &str| (above.to_string(), row.to_string());
-        assert!(submit.still_typed(&rows("", "> Export the orders as CSV files")));
-        // Wrapped: only "les" is on the cursor's row.
-        assert!(submit.still_typed(&rows("│ > Export the orders as CSV fi │", "│ les │")));
-        // Sent: it shows above, the input box is empty.
-        assert!(!submit.still_typed(&rows("Export the orders as CSV files", "> ")));
-        assert!(submit.still_typed(&rows("", "> [Pasted text #1 +3 lines]")));
-    }
-
     /// Reviewing in the terminal needs a read-only way to start, not a background review command; an agent with
     /// only the former reviews without becoming the task's reviewer (used for background reviews too).
     #[test]
@@ -1496,34 +1643,35 @@ mod tests {
         engine.shutdown();
     }
 
-    /// An agent that takes an Enter arriving with the paste as a new line (CodeBuddy Code): with `submit_delay_ms`
-    /// Duolo presses it a moment later, and a message sent meanwhile waits instead of joining the first one.
-    /// Unix only, like the other tests with a Perl agent in raw mode: under Windows' ConPTY its reads do not show
-    /// when the input arrived.
+    /// A Perl agent that takes an Enter arriving in the same read as typed text as a new line (`|`) and one that
+    /// arrives on its own as sending (`SENT:`), like CodeBuddy Code; it pauses `read_delay` seconds before each
+    /// read (a slow reader). Declared with `submit_delay_ms = 400`, started on a task. (By what arrives together, not by the time between reads: a slow reader would see
+    /// everything late.)
     #[cfg(unix)]
-    #[test]
-    fn a_delayed_enter_sends_the_message() {
+    fn delayed_enter_agent(read_delay: f64) -> (tempfile::TempDir, Engine, AgentKey) {
         let (dir, engine, project) = engine("cat");
         drop(engine);
         let plugin = dir.path().join("home/agents/toy");
         std::fs::create_dir_all(&plugin).unwrap();
         let agent = dir.path().join("toy.pl");
-        // An Enter that arrives in the same read as typed text is a new line; one that arrives on its own sends.
-        // (By what arrives together, not by the time between reads: a slow reader would see everything late.)
         let script = r#"$|=1; system("stty raw -echo"); print "\e[?2004h> "; my $buf = "";
+            my $pause = $ARGV[0];
             while (sysread(STDIN, my $chunk, 4096)) {
+              select(undef, undef, undef, $pause) if $pause > 0;
               my $typed = 0;
               for my $c (split //, $chunk) {
                 if ($c eq "\r") { if ($typed) { $buf .= "|"; next } (my $t = $buf) =~ s/\e\[20[01]~//g;
                   print "\r\nSENT:$t\r\n"; $buf = ""; next }
                 $typed = 1; $buf .= $c;
               }
-              (my $t = $buf) =~ s/\e\[20[01]~//g; print "\r\e[K> $t";
+              (my $t = $buf) =~ s/\e\[20[01]~//g;
+              $t = "[Pasted text #1: 1 lines]" if length($t) > 1024;
+              print "\r\e[K> $t";
             }"#;
         std::fs::write(&agent, script).unwrap();
         let manifest = format!(
             "schema = 1\nid = \"toy\"\nname = \"Toy\"\ncommand = \"perl\"\n\
-             [start]\nargs = [{agent:?}]\nprompt = \"paste\"\n\
+             [start]\nargs = [{agent:?}, \"{read_delay}\"]\nprompt = \"paste\"\n\
              [screen]\napproval = []\nbusy = []\nchoosing = []\n\
              [keys]\nsubmit_delay_ms = 400\n",
         );
@@ -1533,6 +1681,338 @@ mod tests {
         let opts = crate::TaskOptions { writer: Some(toy), ..Default::default() };
         let task = engine.create_task_with(&project, "Export orders", &opts).unwrap();
         let key = engine.writer_key(task).unwrap();
+        (dir, engine, key)
+    }
+
+    /// Waits until no send is being watched.
+    #[cfg(unix)]
+    fn settle_sends(engine: &mut Engine) {
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while !engine.live.submitting.is_empty() {
+            assert!(Instant::now() < deadline, "a send is still watched");
+            engine.poll_events();
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// A choice that shows after the input box was ready, in another language and with the agent's own cursor
+    /// (Gemini CLI's dot): a message waits instead of its Enter answering it.
+    #[cfg(unix)]
+    #[test]
+    fn a_choice_after_the_input_box_holds_messages_back() {
+        let (dir, engine, project) = engine("cat");
+        drop(engine);
+        let plugin = dir.path().join("home/agents/toy");
+        std::fs::create_dir_all(&plugin).unwrap();
+        let script =
+            "printf '> '; sleep 3; printf '\\r\\n应用这个修改吗？\\r\\n● 1. 允许\\r\\n   一次\\r\\n  2. 拒绝\\r\\n   并说明\\r\\n\
+             用 ↑↓ 选择，\\r\\n回车确认，\\r\\nEsc 取消\\r\\n'; cat";
+        let manifest = format!(
+            "schema = 1\nid = \"toy\"\nname = \"Toy\"\ncommand = \"sh\"\n\
+             [start]\nargs = [\"-c\", {script:?}, \"toy\"]\nprompt = \"paste\"\n\
+             [screen]\napproval = []\nbusy = []\nchoosing = []\ncursor = [\"●\"]\n"
+        );
+        std::fs::write(plugin.join("agent.toml"), manifest).unwrap();
+        let mut engine = Engine::open(Paths::at(dir.path().join("home"))).unwrap();
+        let toy = duolo_core::AgentKind("toy".into());
+        let opts = crate::TaskOptions { writer: Some(toy), ..Default::default() };
+        let task = engine.create_task_with(&project, "", &opts).unwrap();
+        let key = engine.writer_key(task).unwrap();
+        engine.start_agent(key).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(8);
+        while !engine.live.settled.contains(&key) {
+            assert!(Instant::now() < deadline, "never ready");
+            engine.poll_events();
+            thread::sleep(Duration::from_millis(50));
+        }
+        wait_screen(&mut engine, key, "Esc 取消");
+        engine.submit(key, "and Excel").unwrap();
+        assert_eq!(engine.live.pending.get(&key).map(Vec::as_slice), Some(&["and Excel".to_string()][..]));
+        assert!(!screen(&engine, key).contains("and Excel"), "not typed into the choice");
+        engine.shutdown();
+    }
+
+    /// The user edits the input box while Duolo waits to press Enter, by typing more or by pasting other text
+    /// over it (from the terminal, the desktop or dictation), or by adding a new line: nothing is pressed for them,
+    /// and the next queued message waits until they send their draft, then goes on its own.
+    #[cfg(unix)]
+    #[test]
+    fn the_users_draft_is_theirs_and_holds_the_queue() {
+        for edit in ["typed", "pasted", "a new line"] {
+            let (_dir, mut engine, key) = delayed_enter_agent(0.0);
+            engine.start_agent(key).unwrap();
+            wait_screen(&mut engine, key, "SENT:Export orders");
+            settle_sends(&mut engine);
+            engine.submit(key, "and Excel").unwrap();
+            engine.submit(key, "and PDF").unwrap();
+            match edit {
+                "typed" => engine.write(key, b" more").unwrap(),
+                "pasted" => engine.paste(key, "other\ntext", false).unwrap(),
+                // The new-line key ends with a carriage return too (Shift+Enter): still editing, not sending.
+                _ => {
+                    engine.write(key, b" more").unwrap();
+                    engine.newline(key).unwrap();
+                }
+            }
+            for _ in 0..40 {
+                engine.poll_events();
+                thread::sleep(Duration::from_millis(50));
+            }
+            let shown = screen(&engine, key);
+            assert!(!shown.contains("SENT:and"), "{edit}: nothing sent for them: {shown}");
+            assert_eq!(engine.live.pending.get(&key).map(Vec::as_slice), Some(&["and PDF".to_string()][..]));
+            engine.write(key, b"\r").unwrap();
+            wait_screen(&mut engine, key, "SENT:and PDF");
+            let shown = screen(&engine, key);
+            let sent: Vec<&str> = shown.lines().filter(|l| l.starts_with("SENT:")).collect();
+            assert_eq!(sent.len(), 3, "{edit}: their draft, then the queued one on its own: {shown}");
+            assert!(sent[1].starts_with("SENT:and Excel") && sent[2] == "SENT:and PDF", "{edit}: {shown}");
+            engine.shutdown();
+        }
+    }
+
+    /// The terminal's own answers to the agent (where the cursor is) pass through the same way as typing: they are
+    /// not the user's editing, so the pending Enter is still pressed.
+    #[cfg(unix)]
+    #[test]
+    fn terminal_answers_are_not_editing() {
+        let (_dir, mut engine, key) = delayed_enter_agent(0.0);
+        engine.start_agent(key).unwrap();
+        wait_screen(&mut engine, key, "SENT:Export orders");
+        settle_sends(&mut engine);
+        engine.submit(key, "and Excel").unwrap();
+        engine.write(key, b"\x1b[5;1R").unwrap();
+        wait_screen(&mut engine, key, "SENT:and Excel");
+        assert!(engine.live.held.is_empty());
+        engine.shutdown();
+    }
+
+    #[test]
+    fn what_keystrokes_do_to_the_input_box() {
+        let newline = b"\x1b\r";
+        assert_eq!(keystrokes(b"\r", newline), Keystrokes::Send);
+        assert_eq!(keystrokes(b"fix it\r", newline), Keystrokes::Send);
+        assert_eq!(keystrokes(b"\x1b\r", newline), Keystrokes::Edit, "Shift+Enter");
+        assert_eq!(keystrokes(b"a", newline), Keystrokes::Edit);
+        assert_eq!(keystrokes(b"\x7f", newline), Keystrokes::Edit);
+        assert_eq!(keystrokes(b"\x1b[200~text\x1b[201~", newline), Keystrokes::Edit);
+        assert_eq!(keystrokes(b"\x03", newline), Keystrokes::Clear);
+        assert_eq!(keystrokes(b"\x15", newline), Keystrokes::Edit, "text after the cursor stays");
+        assert_eq!(keystrokes(b"\x1b[12;5R", newline), Keystrokes::Other, "where the cursor is");
+        assert_eq!(keystrokes(b"\x1b[D", newline), Keystrokes::Other, "Left");
+        assert_eq!(keystrokes(b"\x1b[A", newline), Keystrokes::Edit, "Up brings an earlier message");
+        assert_eq!(keystrokes(b"\x1bOB", newline), Keystrokes::Edit, "Down in application mode");
+        assert_eq!(keystrokes(b"\x1bOq", newline), Keystrokes::Edit, "1 on the keypad");
+        assert_eq!(keystrokes(b"\x1b[I", newline), Keystrokes::Other, "focus");
+        assert_eq!(keystrokes(b"\x1b[1;5C", newline), Keystrokes::Other, "Ctrl+Right");
+        assert_eq!(keystrokes(b"\x1bOH", newline), Keystrokes::Other, "Home in application mode");
+        assert_eq!(keystrokes(b"\x1b[5~", newline), Keystrokes::Other, "Page Up");
+        assert_eq!(keystrokes(b"\x1b[<64;10;5M\x1b[<64;10;5M", newline), Keystrokes::Other, "the wheel");
+        assert_eq!(keystrokes(b"\x1b]11;rgb:0000/0000/0000\x1b\\", newline), Keystrokes::Other, "a color answer");
+        assert_eq!(keystrokes(b"\x1b[?1;2c", newline), Keystrokes::Other, "device attributes");
+        assert_eq!(keystrokes(b"\x1b", newline), Keystrokes::Other, "Esc");
+        assert_eq!(keystrokes(b"\x1b[3~", newline), Keystrokes::Edit, "Delete");
+        assert_eq!(keystrokes(b"\x1b\x7f", newline), Keystrokes::Edit, "Alt+Backspace");
+        assert_eq!(keystrokes(b"\x1bd", newline), Keystrokes::Edit, "Alt+D");
+        assert_eq!(keystrokes(b"\x1b[Ca", newline), Keystrokes::Edit, "a key after an arrow");
+        assert_eq!(keystrokes(b"\x1b[99;1u", newline), Keystrokes::Edit, "a key not known");
+    }
+
+    /// Two tasks run in one folder (here through a link to it): a session the other one has is not claimed, also
+    /// when another process (the terminal UI next to the desktop) saved it a moment ago.
+    #[cfg(unix)]
+    #[test]
+    fn a_session_of_another_task_in_the_same_folder_is_not_claimed() {
+        let (dir, mut engine, project) = engine("cat");
+        let a = engine.create_task(&project, "Export orders").unwrap();
+        let b = engine.create_task(&project, "Import orders").unwrap();
+        let (mine, theirs) = (engine.writer_key(a).unwrap(), engine.writer_key(b).unwrap());
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&engine.state().task(a).unwrap().worktree, &link).unwrap();
+        engine
+            .update(|state| {
+                state.task_mut(b).unwrap().worktree = link.clone();
+                state.task_mut(b).unwrap().agent_mut(theirs.agent).unwrap().session = Some("s-1".into());
+                Ok(())
+            })
+            .unwrap();
+        engine.remember_sessions(vec![(mine, "s-1".into())]);
+        let session = |e: &Engine| e.state().task(a).unwrap().agent(mine.agent).unwrap().session.clone();
+        assert_eq!(session(&engine), None, "theirs");
+
+        let mut other = Engine::open(Paths::at(dir.path().join("home"))).unwrap();
+        other
+            .update(|state| {
+                state.task_mut(b).unwrap().agent_mut(theirs.agent).unwrap().session = Some("s-2".into());
+                Ok(())
+            })
+            .unwrap();
+        engine.remember_sessions(vec![(mine, "s-2".into())]);
+        assert_eq!(session(&engine), None, "saved by the other process first");
+        engine.remember_sessions(vec![(mine, "s-3".into())]);
+        assert_eq!(session(&engine).as_deref(), Some("s-3"));
+        other.shutdown();
+        engine.shutdown();
+    }
+
+    /// The writer is switched with its message pasted and its Enter still due: that message was not sent, so it
+    /// goes first to the agent taking over, before the queued ones. One whose Enter was pressed is not resent.
+    #[test]
+    fn a_message_not_entered_yet_goes_to_the_next_writer() {
+        let (_dir, mut engine, project) = engine("cat");
+        let task = engine.create_task(&project, "Export orders").unwrap();
+        let key = engine.writer_key(task).unwrap();
+        let next = AgentKey { task, agent: key.agent + 1 };
+        let pasted = Submitting::new("add a header", None, Duration::from_millis(300), None, 0);
+        engine.live.submitting.insert(key, pasted);
+        engine.live.pending.insert(key, vec!["and a footer".into()]);
+        engine.hand_over(key, Some(next));
+        assert_eq!(engine.live.pending.get(&next), Some(&vec!["add a header".to_string(), "and a footer".into()]));
+        assert!(!engine.live.submitting.contains_key(&key));
+
+        let entered = Submitting::new("sent maybe", None, Duration::ZERO, None, 0);
+        engine.live.submitting.insert(key, entered);
+        engine.hand_over(key, Some(next));
+        assert_eq!(engine.live.pending.get(&next).map(Vec::len), Some(2), "not sent twice");
+
+        // A dialog came up before its Enter: left to the user, then the writer is switched.
+        engine.live.pending.remove(&next);
+        let pasted = Submitting::new("add a header", None, Duration::from_millis(300), None, 0);
+        engine.live.submitting.insert(key, pasted);
+        engine.hold_mine(key);
+        engine.hand_over(key, Some(next));
+        assert_eq!(engine.live.pending.get(&next), Some(&vec!["add a header".to_string()]));
+        engine.shutdown();
+    }
+
+    /// A big paste that the agent reads slowly: its Enter is due a moment after the paste has been written, not
+    /// after it was handed over, or it would arrive with the end of the paste as a new line.
+    #[cfg(unix)]
+    #[test]
+    fn a_delayed_enter_waits_for_a_slow_paste() {
+        let (_dir, mut engine, key) = delayed_enter_agent(0.01);
+        engine.start_agent(key).unwrap();
+        wait_screen(&mut engine, key, "SENT:Export orders");
+        settle_sends(&mut engine);
+        engine.submit(key, &"x".repeat(200_000)).unwrap();
+        engine.submit(key, "and PDF").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !screen(&engine, key).contains("SENT:and PDF") {
+            assert!(Instant::now() < deadline, "{}", screen(&engine, key));
+            engine.poll_events();
+            thread::sleep(Duration::from_millis(50));
+        }
+        let shown = screen(&engine, key);
+        assert!(!shown.contains('|'), "no Enter became a new line: {shown}");
+        assert!(shown.lines().any(|l| l == "SENT:and PDF"), "on its own: {shown}");
+        engine.shutdown();
+    }
+
+    /// A message pasted whose Enter is not due yet when the agent is restarted (another permission, another
+    /// mode): it was not sent, so the new process gets it.
+    #[cfg(unix)]
+    #[test]
+    fn a_message_not_entered_yet_goes_to_the_restarted_agent() {
+        let (_dir, mut engine, key) = delayed_enter_agent(0.0);
+        engine.start_agent(key).unwrap();
+        wait_screen(&mut engine, key, "SENT:Export orders");
+        settle_sends(&mut engine);
+        engine.submit(key, "and Excel").unwrap();
+        engine.relaunch(key).unwrap();
+        wait_screen(&mut engine, key, "SENT:and Excel");
+        engine.shutdown();
+    }
+
+    /// An agent that keeps dropping Enter for a while after starting (it reports idle): once the time to press
+    /// again is up, the message is left to the user and the next one waits instead of joining it; after the user
+    /// sends it, the next goes on its own.
+    #[cfg(unix)]
+    #[test]
+    fn a_message_whose_enter_is_never_taken_is_left_to_the_user() {
+        let (dir, engine, project) = engine("cat");
+        drop(engine);
+        let plugin = dir.path().join("home/agents/toy");
+        std::fs::create_dir_all(&plugin).unwrap();
+        let agent = dir.path().join("toy.pl");
+        // Drops every Enter for the first 2.5 seconds.
+        let script = r#"$|=1; system("stty raw -echo"); print "\e[?2004h\e]7501;state=idle\e\\> ";
+            my ($buf, $start) = ("", time);
+            while (sysread(STDIN, my $c, 1)) {
+              if ($c eq "\r") { next if time - $start < 3; (my $t = $buf) =~ s/\e\[20[01]~//g;
+                print "\e]7501;state=working\e\\\r\nSENT:$t\r\n"; select(undef, undef, undef, 0.3);
+                print "\e]7501;state=done\e\\> "; $buf = ""; next }
+              $buf .= $c; (my $t = $buf) =~ s/\e\[20[01]~//g; $t =~ s/\e\[?2?0?[01]?~?$//; print "\r\e[K> $t";
+            }"#;
+        std::fs::write(&agent, script).unwrap();
+        let manifest = format!(
+            "schema = 1\nid = \"toy\"\nname = \"Toy\"\ncommand = \"perl\"\n\
+             [start]\nargs = [{agent:?}]\nprompt = \"paste\"\n\
+             [screen]\napproval = []\nbusy = []\nchoosing = []\n\
+             [keys]\nsubmit_retry = {{ every_ms = 200, for_ms = 800 }}\n",
+        );
+        std::fs::write(plugin.join("agent.toml"), manifest).unwrap();
+        let mut engine = Engine::open(Paths::at(dir.path().join("home"))).unwrap();
+        let toy = duolo_core::AgentKind("toy".into());
+        let opts = crate::TaskOptions { writer: Some(toy), ..Default::default() };
+        let task = engine.create_task_with(&project, "", &opts).unwrap();
+        let key = engine.writer_key(task).unwrap();
+        engine.start_agent(key).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(8);
+        while !engine.live.settled.contains(&key) {
+            assert!(Instant::now() < deadline, "never ready");
+            engine.poll_events();
+            thread::sleep(Duration::from_millis(50));
+        }
+        engine.submit(key, "Export orders").unwrap();
+        engine.submit(key, "and PDF").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !engine.live.held.contains_key(&key) {
+            assert!(Instant::now() < deadline, "not left to the user");
+            engine.poll_events();
+            thread::sleep(Duration::from_millis(50));
+        }
+        thread::sleep(Duration::from_secs(3));
+        for _ in 0..10 {
+            engine.poll_events();
+            thread::sleep(Duration::from_millis(50));
+        }
+        assert!(!screen(&engine, key).contains("SENT:"), "{}", screen(&engine, key));
+        assert_eq!(engine.live.pending[&key], ["and PDF"]);
+        engine.write(key, b"\r").unwrap();
+        wait_screen(&mut engine, key, "SENT:and PDF");
+        let shown = screen(&engine, key);
+        let sent: Vec<&str> = shown.lines().filter(|l| l.starts_with("SENT:")).collect();
+        assert_eq!(sent, ["SENT:Export orders", "SENT:and PDF"], "{shown}");
+        engine.shutdown();
+    }
+
+    /// A single line of 1025 characters, shown as a paste placeholder (as CodeBuddy Code does): its Enter is
+    /// pressed, and the next message goes on its own.
+    #[cfg(unix)]
+    #[test]
+    fn a_long_line_shown_as_a_placeholder_is_sent() {
+        let (_dir, mut engine, key) = delayed_enter_agent(0.0);
+        engine.start_agent(key).unwrap();
+        wait_screen(&mut engine, key, "SENT:Export orders");
+        settle_sends(&mut engine);
+        let long = "x".repeat(1025);
+        engine.submit(key, &long).unwrap();
+        engine.submit(key, "and PDF").unwrap();
+        wait_screen(&mut engine, key, "SENT:and PDF");
+        let shown = screen(&engine, key);
+        assert!(!shown.contains("|"), "{shown}");
+        assert!(shown.lines().any(|l| l == "SENT:and PDF"), "on its own: {shown}");
+        engine.shutdown();
+    }
+
+    /// An agent that takes an Enter arriving with the paste as a new line (CodeBuddy Code): with `submit_delay_ms`
+    /// Duolo presses it a moment later, and a message sent meanwhile waits instead of joining the first one.
+    /// Unix only, like the other tests with a Perl agent in raw mode: under Windows' ConPTY its reads do not show
+    /// when the input arrived.
+    #[cfg(unix)]
+    #[test]
+    fn a_delayed_enter_sends_the_message() {
+        let (_dir, mut engine, key) = delayed_enter_agent(0.0);
         engine.start_agent(key).unwrap();
         wait_screen(&mut engine, key, "SENT:Export orders");
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -1545,14 +2025,33 @@ mod tests {
         engine.submit(key, "and PDF").unwrap();
         engine.submit(key, "and CSV").unwrap();
         wait_screen(&mut engine, key, "SENT:and CSV");
+        // Between two polls: the last send is done (nothing watched) while two messages still wait. A new one
+        // goes behind them instead of straight into the input box.
+        engine.live.pending.insert(key, vec!["and JSON".into(), "and YAML".into()]);
+        engine.submit(key, "and XML").unwrap();
+        assert_eq!(engine.live.pending[&key], ["and JSON", "and YAML", "and XML"]);
+        wait_screen(&mut engine, key, "SENT:and XML");
         let shown = screen(&engine, key);
         let sent: Vec<&str> = shown.lines().filter(|l| l.starts_with("SENT:")).collect();
-        assert_eq!(sent, ["SENT:Export orders", "SENT:and Excel", "SENT:and PDF", "SENT:and CSV"], "{shown}");
+        assert_eq!(
+            sent,
+            [
+                "SENT:Export orders",
+                "SENT:and Excel",
+                "SENT:and PDF",
+                "SENT:and CSV",
+                "SENT:and JSON",
+                "SENT:and YAML",
+                "SENT:and XML"
+            ],
+            "{shown}"
+        );
         assert!(!shown.contains('|'), "no Enter became a new line: {shown}");
         engine.shutdown();
     }
 
-    /// 启动前替用户信任任务的目录，关任务时删掉；用户的别的设置不动。
+    /// The task's folder is trusted before the agent starts; once the task is closed and the folder removed, its
+    /// record goes too. The user's other settings stay.
     #[test]
     fn trusts_the_task_folder_while_it_exists() {
         let (dir, mut engine, project) = engine("cat");
@@ -1569,27 +2068,10 @@ mod tests {
         };
         assert_eq!(read()["projects"][worktree.display().to_string()]["hasTrustDialogAccepted"], true);
         assert_eq!(read()["numStartups"], 1);
+        assert!(engine.launch_env.contains_key(&key));
         engine.close_task(task).unwrap();
         assert!(read()["projects"].get(worktree.display().to_string()).is_none(), "任务关了，信任也删掉");
-    }
-
-    /// A trust record the user already had for the folder is theirs: closing the task leaves it.
-    #[test]
-    fn closing_a_task_leaves_the_users_own_trust() {
-        let (dir, mut engine, project) = engine("cat");
-        let home = dir.path().join("user-home");
-        std::fs::create_dir_all(&home).unwrap();
-        let task = engine.create_task(&project, "Export orders").unwrap();
-        let worktree = plain(engine.state().task(task).unwrap().worktree.canonicalize().unwrap());
-        let own = serde_json::json!({"projects": {worktree.display().to_string(): {"hasTrustDialogAccepted": true}}});
-        std::fs::write(home.join(".claude.json"), own.to_string()).unwrap();
-        let key = engine.writer_key(task).unwrap();
-        engine.start_agent(key).unwrap();
-        assert_eq!(engine.state().task(task).unwrap().trust_grants, Some(Vec::new()), "nothing added");
-        engine.close_task(task).unwrap();
-        let config: serde_json::Value =
-            serde_json::from_str(&std::fs::read_to_string(home.join(".claude.json")).unwrap()).unwrap();
-        assert_eq!(config["projects"][worktree.display().to_string()]["hasTrustDialogAccepted"], true);
+        assert!(engine.launch_env.is_empty(), "its agents' environments are not kept");
     }
 
     /// 钩子：设置文件随启动交给它；它在钩子里说的会话编号以此为准，请求授权记成事件。

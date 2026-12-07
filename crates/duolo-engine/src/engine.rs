@@ -227,8 +227,11 @@ pub struct Engine {
     pub(crate) hook_program: Option<PathBuf>,
     /// 放 `duolo` 命令的目录，排在 Agent 的 PATH 最前面（见 [`Engine::set_cli_dir`]）。
     cli_dir: Option<PathBuf>,
+    /// The environment each agent was last started with (terminal or chat): where it keeps its data follows it
+    /// (see `Engine::home_of`), not the settings as they are now.
+    pub(crate) launch_env: HashMap<AgentKey, Vec<(String, String)>>,
     /// Optional options an agent refused in this run (too old, or renamed later): not given to that kind again.
-    refused_options: HashMap<AgentKind, HashSet<String>>,
+    pub(crate) refused_options: HashMap<AgentKind, HashSet<String>>,
     reviews: HashMap<TaskId, ReviewJob>,
     /// 审阅结论使用的语言（英文名），跟随界面语言。
     reply_language: String,
@@ -342,6 +345,7 @@ impl Engine {
             hook_program: None,
             cli_dir: None,
             refused_options: HashMap::new(),
+            launch_env: HashMap::new(),
             reviews: HashMap::new(),
             reply_language: duolo_core::config::DEFAULT_REPLY_LANGUAGE.to_string(),
             extra_actions: Vec::new(),
@@ -805,7 +809,6 @@ impl Engine {
             plan: None,
             inbox: Vec::new(),
             answers: Vec::new(),
-            trust_grants: Some(Vec::new()),
         };
         Ok(NewTask { task, repo, like: None })
     }
@@ -852,7 +855,6 @@ impl Engine {
             plan: None,
             inbox: Vec::new(),
             answers: Vec::new(),
-            trust_grants: Some(Vec::new()),
         };
         Ok(NewTask { task, repo: folder, like: None })
     }
@@ -1003,31 +1005,16 @@ impl Engine {
     pub fn finish_close(&mut self, id: TaskId, result: Result<Closed>) -> Result<Closed> {
         self.closing.remove(&id);
         let closed = result?;
-        // 任务的目录没了，替它记下的信任也删掉（每种 Agent 都试一下：中途可能换过人）。钩子的事件也不要了。
-        // 直接在项目文件夹里运行的，文件夹还在、别的任务可能也在用，信任留着。
+        // The task's folder is gone: the agents' trust records for it go too (one still there, a task run in
+        // the project folder, keeps them; see `Plugin::forget_trust`). Its hook events are not needed either.
         if let Some(task) = self.state.task(id) {
-            match &task.trust_grants {
-                _ if task.in_place => {}
-                // Only the records Duolo added: a record the user had for the folder stays.
-                Some(grants) => {
-                    for grant in grants {
-                        if let Ok(plugin) = self.agents.get(&grant.agent) {
-                            let _ = plugin.forget_trust_in(&grant.file, &task.worktree);
-                        }
-                    }
-                }
-                None => {
-                    for plugin in self.agents.iter() {
-                        let _ = plugin.forget_trust(&self.live.home, &task.worktree);
-                    }
-                    // 用别的账号运行过的，信任记在那个账号的文件夹里。
-                    for agent in task.agents.iter().chain(&task.retired) {
-                        if let Ok(plugin) = self.agents.get(&agent.kind) {
-                            let _ = plugin.forget_trust(&self.home_of(task.key(agent.id)), &task.worktree);
-                        }
-                    }
+            for agent in task.agents.iter().chain(&task.retired) {
+                if let Ok(plugin) = self.agents.get(&agent.kind) {
+                    let _ = plugin.forget_trust(&self.home_of(task.key(agent.id)), &task.worktree);
                 }
             }
+            // The environments its agents were started with (they may hold an account's keys) are not needed now.
+            self.launch_env.retain(|key, _| key.task != id);
             for agent in task.agents.iter().chain(&task.retired) {
                 let dir = self.hook_dir(task.key(agent.id));
                 let _ = std::fs::remove_dir_all(&dir);
@@ -1473,7 +1460,7 @@ impl Engine {
     }
 
     /// This kind of agent refused `option` earlier in this run.
-    fn refuses(&self, kind: Option<&AgentKind>, option: &str) -> bool {
+    pub(crate) fn refuses(&self, kind: Option<&AgentKind>, option: &str) -> bool {
         kind.and_then(|k| self.refused_options.get(k)).is_some_and(|set| set.contains(option))
     }
 
@@ -1517,6 +1504,7 @@ impl Engine {
         self.use_account(key);
         let (mut spec, paste_later) = self.session_spec(key, fresh, assigned.as_deref())?;
         spec.env.extend(self.tool_session(key));
+        self.launch_env.insert(key, spec.env.clone());
         self.trust_folder(key);
         let session = Session::spawn(spec)?;
         self.sessions.insert(key, session);
@@ -1613,7 +1601,9 @@ impl Engine {
     }
 
     /// 把按键或文字原样写给 Agent。
+    /// Typing there takes over from Duolo (see `Engine::user_typed`).
     pub fn write(&mut self, key: AgentKey, bytes: &[u8]) -> Result<()> {
+        self.user_typed(key, bytes);
         self.sessions.get_mut(&key).ok_or(UserError::AgentNotRunning)?.write(bytes)?;
         if !bytes.is_empty() {
             self.note_turn(key);
@@ -1622,10 +1612,16 @@ impl Engine {
     }
 
     /// 粘贴一段文字（Agent 开启括号粘贴时带上标记），`submit` 为真时再按一次回车。
+    /// `submit` false is text put in the input box for the user (pasted, dictated, a command for them to run),
+    /// which is their draft from then on (see `Engine::user_typed`).
     pub fn paste(&mut self, key: AgentKey, text: &str, submit: bool) -> Result<()> {
+        if !submit {
+            self.user_typed(key, text.trim_end_matches(['\r', '\n']).as_bytes());
+        }
         let (retry, delay) =
             self.plugin_of(key).map(|p| (p.keys().submit_retry, p.keys().submit_delay_ms)).unwrap_or_default();
         let session = self.sessions.get_mut(&key).ok_or(UserError::AgentNotRunning)?;
+        let working = session.working_reports();
         session.paste(text)?;
         if submit {
             // A delayed Enter is pressed by `poll_submits`.
@@ -1634,7 +1630,7 @@ impl Engine {
             }
             if retry.is_some() || delay > 0 {
                 let (delay, process) = (Duration::from_millis(delay), self.session_id(key));
-                self.live.submitting.insert(key, crate::live::Submitting::new(text, retry, delay, process));
+                self.live.submitting.insert(key, crate::live::Submitting::new(text, retry, delay, process, working));
             }
         }
         Ok(())
@@ -1864,14 +1860,7 @@ impl Engine {
         let (Some(task), Ok(plugin)) = (self.state.task(key.task), self.plugin_of(key)) else { return };
         let project = self.state.project(&task.project).map(|p| p.root.clone());
         let Some(repo) = task.repo.clone().or(project) else { return };
-        let Ok(Some(file)) = plugin.trust(&self.home_of(key), &task.worktree, &repo) else { return };
-        let agent = plugin.kind();
-        let _ = self.update(|state| {
-            if let Some(grants) = state.task_mut(key.task).and_then(|t| t.trust_grants.as_mut()) {
-                grants.push(duolo_core::TrustGrant { agent, file });
-            }
-            Ok(())
-        });
+        let _ = plugin.trust(&self.home_of(key), &task.worktree, &repo);
     }
 
     /// 任务里某个 Agent 的插件。

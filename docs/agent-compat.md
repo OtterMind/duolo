@@ -60,14 +60,51 @@ Codex 的钩子写进用户的 `~/.codex/hooks.json`，而 Codex 的钩子要用
 ### 2. 对话框：不让它出现
 
 - 信任文件夹：插件的 `[trust]`，启动前写进 Agent 自己的配置（`duolo-agent/src/trust.rs`）。
-  Claude 按文件夹的真实路径记、子文件夹不继承，所以每个任务目录记一项，任务关闭时删掉；
+  Claude 按文件夹的真实路径记、子文件夹不继承，所以每个任务目录记一项；
   Codex 按主仓库记，在 worktree 里启动也认主仓库，记一次就够，不删（那是用户的项目）。
   用户自己说过"不信任"的不改；配置文件不在、读不懂时什么也不做（到时候照样会问）。
+  关任务时，**目录已经删掉了**才删这个目录的那一项，不管是谁记的：目录没了，记录也就没用了
+  （Gemini、Qwen 只删 `TRUST_FOLDER`：以这个目录为键的 `TRUST_PARENT` 管着上一级，`DO_NOT_TRUST` 是用户说的）。
+  不记"哪一项是 Duolo 加的"：那要跟着升级、用户中途改设置、换账号一起变，每种情况都是新的边界。
+  目录还在（直接在项目文件夹里运行的任务）就不动。换过账号的，只清最后用的那个账号的配置，别的账号里留下的是没用的旧记录，不影响什么。
 - 升级提示：`always_args`、`env`（config.toml 的 `args` 换不掉它们，用户改了参数也不会把它丢掉）。
 - 实在避免不了的对话框：`[screen]` 的 `approval`、`choosing` 写全，Duolo 在这时不发消息（`Engine::submit` 排队）。
 - 发出去的回车被吞掉：有的 Agent 刚启动时会话还没准备好，输入框收下文字却不理回车（DeepSeek Harness 最多 24 秒）。
-  插件写 `[keys].submit_retry` 的，Duolo 粘贴后盯着光标所在的那一行：还是刚才那段话、它也没报告开始工作时，隔一会儿再按一次回车，
-  有对话框、在选列表时不按（`LiveState::submitting`，`live.rs` 的 `poll_submits`）。
+  插件写 `[keys].submit_retry` 的，Duolo 数它报告 working（OSC 7501）的次数：粘贴之后多了一次就算收下了；没有，就隔一会儿再按一次回车，
+  还没开始报告时等它的第一份报告（`LiveState::submitting`，`live.rs` 的 `poll_submits`）。不报告状态的 Agent 不重按。
+- 回车要晚一点按：和文字一起到的回车被当成换行的（CodeBuddy），插件写 `[keys].submit_delay_ms`，整段粘贴写进终端以后隔这么久按一次，只按一次。
+
+**一条原则：能确认才自动做，确认不了就停下，把输入框交给用户。** 输入框是用户、Duolo、Agent 共用的，
+Duolo 看不到里面现在是什么。以前从画面上猜（光标那一行是不是还是这段话、草稿清没清空），每条规则都有反例，修一条冒出两条。现在：
+- 不从画面上判断"这段话发出去没有"，只看 Agent 报告的状态和固定的时间。
+- 用户动了输入框（打字、粘贴、换行、删字），或者 Duolo 自己那条的回车确认不了（到时它在等用户、重按的时间用完），
+  Duolo 就不再往这个输入框里送东西（`Held`），排队的消息等着，直到用户自己按回车提交或者 Ctrl+C 清空，或者进程换了（Ctrl+U 只删光标前的字，算动输入框）。
+  回答 Agent 正在等的选择、终端回给程序的应答（光标位置、焦点、颜色、鼠标）、左右方向键、Home/End、翻页键不算动输入框；
+  上下键（会调出以前的消息）、小键盘、Delete、Alt+Backspace 和认不出的按键都算。
+- 自动按回车之前，画面下方出现插件 `[screen].choosing` 里的字（例如 Gemini 中途问怎么登录）也算在等用户。
+  看的总是 Agent 现在的画面，用户在终端界面里往上翻时也是。
+- Duolo 自己那条留给用户、或者回车还没按时，换写代码的 Agent、换运行方式，这条放到新进程的队首；回车按过的不重发。
+- 代价：偶尔要用户自己按一次回车；不报告状态的 Agent 回车被吞时也是这样。
+
+### 2.0 切到聊天模式
+
+关掉终端、起聊天进程，不在后台先握手（那样要处理两个进程同时在、引擎锁、令牌、权限……又是一串边界）。
+接着以前的对话启动聊天模式时（从终端切过来、Duolo 重启后），**只接原来那个会话**：接不上就停下并说明原因，
+不新开会话、不重发需求，会话还是这个任务的，切回终端按编号接着聊。ACP、Codex、Claude Code 三种驱动都这样（`Spec::require_session`）：
+Codex 回复里的会话编号要和要接的一致，Claude Code 的接回参数要带 `{session}`。
+- 聊天进程接上会话（或者第一次开好会话）以前，排队的消息和交接说明留在 Duolo 这边；没接上就还在，切回终端时交给终端。
+  接上以后先发这些，再发新的；期间用户点了中断，这些也不发了。交接说明先存下"已发"再发，不会发两次。
+  第一次开会话失败的，不算开过，重试时照新任务开；聊天报告会话编号时，编号和"开过"一起记下。
+- 不知道会话编号、要接"这个目录里最近的一次"时，同一个文件夹（包括链接过去的）里还有别的任务、或者同一个任务里还有同种 Agent
+  （审阅者）就不接，说明原因、留在终端里（已经关掉的任务不知道，不算）；
+  Agent 还没说出编号就停了的，也是这样（等也等不到）。
+
+### 2.1 Agent 的文件在哪里
+
+会话记录、信任文件、上下文大小，都按 **Agent 启动时实际用的环境变量** 去找（`Engine::home_of`：终端或聊天模式、
+用户在设置里给这种 Agent 配的、账号的，启动时存下一份），只认插件声明过的变量（`[transcript]` 的 `home_env`、`data_env`，
+`[trust]` 的 `env`、`file_env`），路径按 Agent 自己的读法：`~` 是家目录，相对路径从任务目录算起。没声明的变量不去猜。
+给这个 Agent 单独设了 `HOME`（Windows 上 `USERPROFILE`）时，它的家目录就是那里。
 
 ### 3. 版本
 
@@ -183,6 +220,8 @@ Grok 1.0.92 要注意的（实测）：
 - Hermes 在终端里用 Duolo 起的名字建会话（它的会话列表没有给程序读的格式，认不出编号），聊天模式只认编号，接不上：
   在终端里开始的对话不能切到聊天模式（`[chat].continues_terminal = false`，切换时说明原因，对话留在终端里），不会新开会话重发任务。
   goose 改为用它的会话列表认出真正的编号，终端、聊天模式都按编号接回。
+  编号要启动几秒后才认得出来，在那之前不切到聊天模式（说明原因，对话留在终端里），免得新开会话重发任务；
+  终端里永远认不出编号的（Antigravity）照旧由聊天模式接回这个目录里最近的一次（同一个非 Git 项目里同时开多个任务时可能接错，不处理）。
 - Hermes 的确认框即使 `--yolo` 也会问（危险命令、改 AGENTS.md 这类说明文件）。
 - goose 加载扩展要 20 秒左右，第一句话等它报告空闲后再粘贴（`prompt = "paste"`）。
 - Copilot 的账号和 `gh` 共用；ACP 的问能不能做有"允许一次 / 总是允许 / 拒绝"三项。
@@ -195,7 +234,7 @@ Grok 1.0.92 要注意的（实测）：
 | 状态 | 认画面（它不报告） | OSC 7501 | 认画面（它不报告） | 认画面（它不报告） |
 | 会话编号 | Duolo 定（`--session-id`） | 用它的命令列出会话认（`session list --json`）：它不接受别人定的编号 | Duolo 定（`--session-id`） | 用它的命令列出会话认（`history --json`，时间是 RFC 3339） |
 | 恢复会话 | `--resume <id>` | `--session <id>`，不知道时 `--continue` | `--resume <id>`，不知道时 `--continue` | 只按编号（`--id`） |
-| 信任文件夹 | `~/.gemini/trustedFolders.json`（或 `$GEMINI_CLI_HOME` 下）记一条 `TRUST_FOLDER`；已有规则管到这个目录（包括用户设的 `DO_NOT_TRUST`）时不加，终端、聊天都读它 | `~/.kimi-code/workspace-trust/` 下每个目录一条记录 | `~/.codebuddy/settings.json` 的 `trustedDirectories` | 不问 |
+| 信任文件夹 | `~/.gemini/trustedFolders.json`（或 `$GEMINI_CLI_HOME` 下）记一条 `TRUST_FOLDER`；设了 `GEMINI_CLI_TRUSTED_FOLDERS_PATH` 时写那个文件；已有规则管到这个目录（包括用户设的 `DO_NOT_TRUST`）时不加，终端、聊天都读它 | `~/.kimi-code/workspace-trust/` 下每个目录一条记录 | `~/.codebuddy/settings.json` 的 `trustedDirectories` | 不问 |
 | 升级提示 | 没见过 | `KIMI_CODE_NO_AUTO_UPDATE=1` | `DISABLE_AUTOUPDATER=1` | 没见过 |
 | 权限怎么选 | `--approval-mode` | `--yolo`（有风险的才问）、`--auto`（都不问） | `--permission-mode` | `--auto-approve`（它的终端界面默认什么都不问，"先问"要明说） |
 | 当审阅者（终端里） | `--approval-mode plan` | `--plan` | `--permission-mode plan` | `--plan` |
@@ -205,7 +244,7 @@ Grok 1.0.92 要注意的（实测）：
 - Gemini CLI 测试时没用 Google 账号：用一个本地的转发程序把 Gemini API 转到 DeepSeek。用户第一次要登录 Google 或设 `GEMINI_API_KEY`。
   启动时的编号提示（tips）不是问题：编号列表要有光标或单选标记的那一项才算在问用户（`prompt.rs`）。
 - Kimi Code 的确认框用 `▶` 标出当前选项；第一句话等它准备好后粘贴（`-p` 是跑一次就退出）。
-- CodeBuddy 和文字同一次写进去的回车会变成换行，靠 `submit_retry` 再按；它的选项用 `>` 标出，确认框靠 `choosing` 的字样认。
+- CodeBuddy 和文字同一次写进去的回车会变成换行，靠 `submit_delay_ms` 晚一点按；它的选项用 `>` 标出，确认框靠 `choosing` 的字样认。
   没登录时启动停在登录页（设了 `CODEBUDDY_API_KEY` 的除外）。
 - Cline 聊天模式里没登录 Cline 账号时，这一轮会被拒（JSON-RPC 错误），聊天界面回到空闲并显示它说的原因。
 
@@ -223,5 +262,5 @@ Orca 的 Agent 多（几十种），大多只是"在终端里启动"；Duolo 每
 1. `cargo test -p duolo-engine real_commands -- --ignored --nocapture`：用本机真实的 CLI 试一遍审阅和起名的参数。
 2. 打开 Duolo 新建一个任务：不该停在任何对话框上，侧边栏的状态跟得上（运行中 / 等你确认 / 空闲）。
 3. 审阅一次：结论里能看到具体的文件和行号（说明读到了改动）。Codex 的话，读不了文件多半是功能名变了，看 `codex features list`。
-4. 关一个任务：`~/.claude.json` 里这个任务目录的那一项没了。
+4. 关一个任务（目录删掉了）：`~/.claude.json` 里这个任务目录的那一项没了。
 5. 有变化的话改插件的声明，更新上面这张表和日期。

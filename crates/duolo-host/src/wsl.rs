@@ -379,7 +379,8 @@ const TRANSIENT: &[&str] = &["0xd0000225", "Element not found."];
 const TRANSIENT_TRIES: usize = 3;
 const TRANSIENT_WAIT: Duration = Duration::from_secs(1);
 
-fn run_patiently(shell: &Shell, script: &str, input: &[u8]) -> std::io::Result<Output> {
+/// [`Shell::run`], again when `wsl.exe` met one of the errors that go away by themselves ([`TRANSIENT`]).
+pub fn run_patiently(shell: &Shell, script: &str, input: &[u8]) -> std::io::Result<Output> {
     let mut output = shell.run(script, input)?;
     for _ in 1..TRANSIENT_TRIES {
         if !transient(&output) {

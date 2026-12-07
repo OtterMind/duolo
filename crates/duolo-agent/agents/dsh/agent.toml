@@ -46,6 +46,7 @@ choosing = ["enter confirm · esc reject", "esc skip the guide"]
 
 [keys]
 # Its session takes 1 to 24 seconds to get ready; until then the input box keeps the text and ignores Enter.
+# Pressed again while it still reports what it did at the paste (it reports its status).
 submit_retry = { every_ms = 1000, for_ms = 30000 }
 
 # Chat mode: the official ACP server, through dsh-TUI's pass-through to dsh. Chats and the terminal share the

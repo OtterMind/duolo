@@ -1,0 +1,5 @@
+>> {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"duolo","title":"Duolo","version":"0.1.0"}}}
+<< {"id":1,"result":{}}
+>> {"jsonrpc":"2.0","method":"initialized"}
+>> {"jsonrpc":"2.0","id":2,"method":"thread/resume","params":{"threadId":"t-1","cwd":"/work/demo"}}
+<< {"id":2,"result":{"thread":{"turns":[]}}}

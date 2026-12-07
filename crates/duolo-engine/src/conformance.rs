@@ -243,7 +243,9 @@ fn reads_its_own_conversation() {
         let text = fixture(p, "session.jsonl").replace("{now}", now).replace("{worktree}", worktree);
         std::fs::write(&file, text).unwrap();
 
-        let watch = p.watch(Path::new(worktree), &Home::At(home.path().to_path_buf()), Sessions::default()).unwrap();
+        let watch = p
+            .watch(Path::new(worktree), &Home::At(home.path().to_path_buf()), Sessions::default(), Vec::new())
+            .unwrap();
         let deadline = Instant::now() + Duration::from_secs(5);
         let mut entries = Vec::new();
         while entries.len() < 3 {

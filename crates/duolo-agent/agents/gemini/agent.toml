@@ -33,10 +33,11 @@ flags = ["--yolo", "-y"]
 # "Do you trust the files in this folder?": a TRUST_FOLDER record for the task's folder in trustedFolders.json,
 # added only when no rule covers it (a folder the user distrusts stays so), removed when the task is closed. The
 # terminal and chat mode both read it (--skip-trust would override a distrusted folder, and chat mode has no such
-# flag). Not covered: GEMINI_CLI_TRUSTED_FOLDERS_PATH, which names the file itself.
+# flag). GEMINI_CLI_TRUSTED_FOLDERS_PATH, when set, names the file itself and wins.
 [trust]
 format = "trust-levels"
 file = ".gemini/trustedFolders.json"
+file_env = "GEMINI_CLI_TRUSTED_FOLDERS_PATH"
 env = "GEMINI_CLI_HOME"
 env_file = ".gemini/trustedFolders.json"
 scope = "worktree"

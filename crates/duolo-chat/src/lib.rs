@@ -107,6 +107,10 @@ pub struct Spec {
     pub session: Option<String>,
     /// 不知道会话编号时，接回这个目录里最近的一次（之前在终端里开的会话）。
     pub resume_latest: bool,
+    /// Only the earlier session (`session`, or the latest with `resume_latest`): when it cannot be picked up the
+    /// chat stops with that reason instead of opening a new one and sending the first prompt again (the
+    /// conversation stays where it is, for the terminal to resume).
+    pub require_session: bool,
     /// 新开会话时第一句话（需求或交接说明）。接回原来的会话时不发。
     pub prompt: Option<String>,
     /// 不问你能做多少事，之后可以用 [`Chat::set_permission`] 换。
@@ -703,4 +707,10 @@ impl Recorder {
     fn line(&self, prefix: &str, line: &str) {
         let _ = writeln!(lock(&self.0), "{prefix}{line}");
     }
+}
+
+/// Why a chat that had to continue an earlier session stopped (see [`Spec::require_session`]).
+pub(crate) fn not_picked_up() -> rpc::Failure {
+    let message = duolo_core::t("chat.sessionNotPickedUp");
+    rpc::Failure::Rejected(rpc::RpcError { code: 0, message })
 }

@@ -43,17 +43,7 @@ impl Engine {
     /// 换个方式运行写代码的 Agent：结束现在的进程，接着同一次会话在新的方式下启动。记下这次的选择，新任务照着用。
     pub fn set_surface(&mut self, task: TaskId, surface: Surface) -> Result<()> {
         let key = self.writer_key(task)?;
-        let kind = self.state.task(task).and_then(|t| t.agent(key.agent)).map(|a| a.kind.clone()).context("agent")?;
-        if surface == Surface::Chat && !self.supports_chat(&kind) {
-            return Err(UserError::ChatUnsupported.into());
-        }
-        // A conversation its chat mode cannot pick up stays where it is, instead of the task starting over in a
-        // new session; the user decides (a new task runs in chat mode).
-        let started = self.state.task(task).and_then(|t| t.agent(key.agent)).is_some_and(|a| a.launched);
-        let continues = self.agents.get(&kind).is_ok_and(|p| p.chat_continues_terminal());
-        if surface == Surface::Chat && self.surface_of(key) == Surface::Terminal && started && !continues {
-            return Err(UserError::ChatCannotContinue.into());
-        }
+        let kind = self.check_surface(task, surface)?;
         if self.surface_of(key) != surface {
             self.available_agent(&kind)?;
         }
@@ -70,19 +60,61 @@ impl Engine {
         self.relaunch(key)
     }
 
+    /// Whether the writer can move to `surface` now; its kind.
+    fn check_surface(&mut self, task: TaskId, surface: Surface) -> Result<AgentKind> {
+        let key = self.writer_key(task)?;
+        let kind = self.state.task(task).and_then(|t| t.agent(key.agent)).map(|a| a.kind.clone()).context("agent")?;
+        if surface == Surface::Chat && !self.supports_chat(&kind) {
+            return Err(UserError::ChatUnsupported.into());
+        }
+        // A conversation its chat mode cannot pick up stays where it is, instead of the task starting over in a
+        // new session; the user decides (a new task runs in chat mode).
+        let agent = self.state.task(task).and_then(|t| t.agent(key.agent));
+        let started = agent.is_some_and(|a| a.launched);
+        let continues = self.agents.get(&kind).is_ok_and(|p| p.chat_continues_terminal());
+        let moving = surface == Surface::Chat && self.surface_of(key) == Surface::Terminal && started;
+        if moving && !continues {
+            return Err(UserError::ChatCannotContinue.into());
+        }
+        // Its session is found a moment after the start (goose's session list): until then chat mode could not
+        // pick the conversation up and would start over, so it stays in the terminal. An agent whose session is
+        // never known in the terminal is still handed over (chat mode takes the latest one of the folder).
+        // As launched this time: a version that refused the session id option was started without one, and
+        // then only its records or session list can tell.
+        let learns = self.agents.get(&kind).is_ok_and(|p| {
+            p.finds_session()
+                || (p.assigns_session() && !p.session_id_option().is_some_and(|o| self.refuses(Some(&kind), o)))
+        });
+        if moving && agent.is_some_and(|a| a.session.is_none()) {
+            // Another agent of its kind in this folder: the latest session there may be its.
+            if crate::live::shares_folder(&self.state, key) {
+                return Err(UserError::SessionUnknown.into());
+            }
+            // Stopped before its session was found: waiting would not help.
+            if learns {
+                let running = self.sessions.get_mut(&key).is_some_and(|s| s.poll_exit().is_none());
+                return Err(if running { UserError::SessionNotKnownYet } else { UserError::SessionUnknown }.into());
+            }
+        }
+        Ok(kind)
+    }
+
     /// 结束现在的进程，接着同一次会话重新启动（换了运行方式、换了权限）。
     pub(crate) fn relaunch(&mut self, key: AgentKey) -> Result<()> {
         // 丢掉就会在后台结束；还没发出去的话交给新的进程。
         self.available_agent(&self.plugin_of(key)?.kind())?;
-        let queued = self.live.pending.remove(&key);
+        let unsent = self.take_unsent(key);
+        let queued: Vec<String> =
+            unsent.into_iter().chain(self.live.pending.remove(&key).into_iter().flatten()).collect();
         self.sessions.remove(&key);
         self.chats.remove(&key);
         self.forget_runtime(key);
-        self.start_agent(key)?;
-        for text in queued.into_iter().flatten() {
+        // Kept also when it fails to start: they go when it is started again.
+        let started = self.start_agent(key);
+        for text in queued {
             self.queue_message(key, text);
         }
-        Ok(())
+        started
     }
 
     /// 记下用户选的运行方式，新任务照着用。
@@ -106,6 +138,9 @@ impl Engine {
     }
 
     /// 在聊天模式下启动。`fresh` 为真时不接回会话。
+    /// Continuing an earlier conversation (from the terminal, or after a restart), chat mode picks up only that
+    /// one: when it cannot, the chat stops with that reason instead of starting over in a new session and sending
+    /// the task again. The conversation is still there for the terminal, which resumes it by its id.
     pub(crate) fn spawn_chat(&mut self, key: AgentKey, fresh: bool) -> Result<()> {
         self.use_account(key);
         let task = self.state.task(key.task).ok_or(UserError::TaskNotFound)?;
@@ -117,7 +152,7 @@ impl Engine {
         }
         launch.args.extend(self.tool_args(key, plugin));
         let resumed = !fresh && agent.launched;
-        // 第一句话只在新开会话时发；接不回原来的会话时也要用，所以总是带上。
+        // The first message, sent only in a new session.
         let prompt = agent.prompt.clone().or_else(|| Some(task.prompt.clone()).filter(|p| !p.is_empty()));
         let protocol = Protocol::from_name(&launch.protocol).ok_or(UserError::ChatUnsupported)?;
         let prefs = self.launch_prefs(key);
@@ -137,12 +172,15 @@ impl Engine {
             env_remove: self.agents.env_remove(),
             cwd: task.worktree.clone(),
             session: agent.session.clone().filter(|_| resumed),
-            // 在终端里开过、还没认出编号的会话：接回这个目录里最近的一次。
-            resume_latest: resumed && agent.session.is_none(),
+            // A session started in the terminal whose id is not known: the latest one of the folder, unless another
+            // task works there (then it is not picked up, see `require_session`).
+            resume_latest: resumed && agent.session.is_none() && !crate::live::shares_folder(&self.state, key),
+            require_session: resumed,
             prompt: prompt.clone(),
             permission: prefs.permission,
         };
         spec.env.extend(self.tool_session(key));
+        self.launch_env.insert(key, spec.env.clone());
         self.trust_folder(key);
         let chat = Chat::spawn(spec)?;
         self.sessions.remove(&key);
@@ -151,22 +189,15 @@ impl Engine {
         if let Some(prompt) = prompt.filter(|_| !resumed) {
             self.drop_queued(key, &prompt);
         }
-        let queued = self.live.pending.remove(&key).unwrap_or_default();
-        if let Some(note) = agent.resume_note.clone().filter(|_| resumed) {
-            chat.send(&note);
-        }
-        for text in queued {
-            chat.send(&text);
-        }
         self.chats.insert(key, chat);
-        if !agent.launched || agent.resume_note.is_some() || !resumed {
+        // A new session: it is the agent's once the chat has made it (see `chat_session`), so a first start that fails
+        // is started over, not resumed.
+        if !resumed && (agent.launched || agent.session.is_some() || agent.resume_note.is_some()) {
             self.update(|state| {
                 if let Some(agent) = state.task_mut(key.task).and_then(|t| t.agent_mut(key.agent)) {
-                    agent.launched = true;
+                    agent.launched = false;
+                    agent.session = None;
                     agent.resume_note = None;
-                    if !resumed {
-                        agent.session = None;
-                    }
                 }
                 Ok(())
             })?;
@@ -174,14 +205,69 @@ impl Engine {
         Ok(())
     }
 
+    /// A chat that has picked its session up (or made a new one): the handover note and the messages kept until now
+    /// go to it, before any new one. Until then they stay here, for a chat that fails to start would lose them
+    /// (they go to the terminal when the user switches back). False when they could not go yet.
+    pub(crate) fn chat_ready(&mut self, key: AgentKey) -> bool {
+        let Some(agent) = self.state.task(key.task).and_then(|t| t.agent(key.agent)).cloned() else { return false };
+        let note = agent.resume_note.clone().filter(|_| agent.launched);
+        // Taken off first: when that cannot be saved it is not sent now, rather than sent again on the next try.
+        if note.is_some() {
+            let saved = self.update(|state| {
+                if let Some(agent) = state.task_mut(key.task).and_then(|t| t.agent_mut(key.agent)) {
+                    agent.resume_note = None;
+                }
+                Ok(())
+            });
+            if saved.is_err() {
+                return false;
+            }
+        }
+        let queued = self.live.pending.remove(&key).unwrap_or_default();
+        let Some(chat) = self.chats.get(&key) else { return false };
+        for text in note.iter().chain(&queued) {
+            chat.send(text);
+        }
+        true
+    }
+
+    /// The session the chat made or picked up: from now on the agent has one to resume, both saved at once (an
+    /// agent that exits right after would otherwise be started over with the task sent again).
+    fn chat_session(&mut self, key: AgentKey, id: String) {
+        let agent = self.state.task(key.task).and_then(|t| t.agent(key.agent));
+        if agent.is_some_and(|a| a.launched && a.session.as_deref() == Some(id.as_str())) {
+            return;
+        }
+        let _ = self.update(|state| {
+            if let Some(agent) = state.task_mut(key.task).and_then(|t| t.agent_mut(key.agent)) {
+                agent.session = Some(id.clone());
+                agent.launched = true;
+            }
+            Ok(())
+        });
+        self.share_sessions(key.task);
+    }
+
     /// 聊天模式下的 Agent 说的话、用的工具记成事件，记下会话编号。
     pub(crate) fn poll_chats(&mut self) {
+        let mut ready = Vec::new();
+        for (key, chat) in self.chats.iter_mut() {
+            if !matches!(chat.status(), duolo_chat::Status::Starting | duolo_chat::Status::Exited { .. }) {
+                ready.push(*key);
+            }
+        }
+        for key in ready {
+            let agent = self.state.task(key.task).and_then(|t| t.agent(key.agent));
+            if self.live.pending.contains_key(&key) || agent.is_some_and(|a| a.launched && a.resume_note.is_some()) {
+                self.chat_ready(key);
+            }
+        }
         let found: Vec<(AgentKey, Vec<Update>)> =
             self.chats.iter().map(|(key, chat)| (*key, chat.take_updates())).filter(|(_, u)| !u.is_empty()).collect();
         for (key, updates) in found {
             for update in updates {
                 match update {
-                    Update::Session(id) => self.set_session(key, id),
+                    Update::Session(id) => self.chat_session(key, id),
                     Update::History(entries) => self.record_history(key, entries),
                     Update::Entry(entry) => {
                         self.record(key.task, event_of(key, entry));
@@ -360,6 +446,8 @@ mod tests {
             engine.lock().unwrap().state().task(task).unwrap().agent(key.agent).unwrap().session.clone()
         };
         assert_eq!(session(&engine).as_deref(), Some("s-1"), "记下会话编号，下次接回");
+        let launched = engine.lock().unwrap().state().task(task).unwrap().agent(key.agent).unwrap().launched;
+        assert!(launched, "saved with its session");
 
         // 手机发来的消息也走同一条路。
         let sent = crate::ops::execute(&engine, Command::SendMessage { task, text: "again".into() });
@@ -377,6 +465,34 @@ mod tests {
         engine.shutdown();
         assert_eq!(engine.live_agent_count(), 0);
         assert!(!engine.has_live_sessions());
+    }
+
+    /// Messages kept while the chat started go before one sent after it is ready, also when it is sent before
+    /// Duolo next looks at the chat.
+    #[test]
+    fn messages_kept_while_starting_go_first() {
+        let (_dir, mut engine, project) = engine("three-turns.txt");
+        let opts = crate::TaskOptions { writer: Some(AgentKind("fake".into())), ..Default::default() };
+        let task = engine.create_task_with(&project, "Run the tests", &opts).unwrap();
+        let key = engine.writer_key(task).unwrap();
+        engine.set_surface(task, Surface::Chat).unwrap();
+        let engine = Mutex::new(engine);
+        wait_for(&engine, "the first turn", |e| message(e, Speaker::Agent, "One."));
+        {
+            let mut engine = engine.lock().unwrap();
+            engine.live.pending.insert(key, vec!["kept".into()]);
+            engine.submit(key, "sent").unwrap();
+        }
+        let events = wait_for(&engine, "both turns", |e| message(e, Speaker::Agent, "Three."));
+        let said: Vec<&str> = events
+            .iter()
+            .filter_map(|e| match &e.kind {
+                EventKind::Message { speaker: Speaker::User, text, .. } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(said, ["kept", "sent"]);
+        engine.into_inner().unwrap().shutdown();
     }
 
     /// An agent whose chat mode cannot pick up its terminal sessions: a started conversation stays in the
@@ -407,6 +523,197 @@ mod tests {
         assert_eq!(err.downcast_ref(), Some(&UserError::ChatCannotContinue));
         assert_eq!(engine.surface_of(key), Surface::Terminal);
         assert!(engine.set_surface(fresh, Surface::Chat).is_ok(), "nothing to continue yet");
+        engine.shutdown();
+    }
+
+    /// goose: the session of a conversation in the terminal is found a moment after the start. Before that,
+    /// switching to chat would start over (a new session, the task sent again), so it stays in the terminal;
+    /// once it is known, it moves.
+    #[test]
+    fn a_conversation_moves_to_chat_once_its_session_is_known() {
+        let (dir, engine, project) = engine("permission.txt");
+        drop(engine);
+        let plugin = dir.path().join("home/agents/listed");
+        std::fs::create_dir_all(&plugin).unwrap();
+        let manifest = "schema = 1\nid = \"listed\"\nname = \"Listed\"\ncommand = \"sh\"\n\
+                        [start]\nargs = [\"-c\", \"cat\"]\nresume_session_args = [\"--resume\", \"{session}\"]\n\
+                        [session_list]\nargs = [\"list\"]\nid = \"id\"\ndirectory = \"dir\"\ncreated = \"at\"\n\
+                        [chat]\nprotocol = \"acp\"\nargs = []\n";
+        std::fs::write(plugin.join("agent.toml"), manifest).unwrap();
+        let mut engine = Engine::open(Paths::at(dir.path().join("home"))).unwrap();
+        engine.set_agent_home(dir.path().join("user-home"));
+        let opts = crate::TaskOptions { writer: Some(AgentKind("listed".into())), ..Default::default() };
+        let task = engine.create_task_with(&project, "x", &opts).unwrap();
+        let key = engine.writer_key(task).unwrap();
+        let mark = |engine: &mut Engine, session: Option<&str>| {
+            let session = session.map(str::to_string);
+            engine
+                .update(|state| {
+                    let agent = state.task_mut(task).unwrap().agent_mut(key.agent).unwrap();
+                    agent.launched = true;
+                    agent.session = session;
+                    Ok(())
+                })
+                .unwrap();
+        };
+        mark(&mut engine, None);
+        let err = engine.set_surface(task, Surface::Chat).unwrap_err();
+        assert_eq!(err.downcast_ref(), Some(&UserError::SessionUnknown), "stopped before it was found");
+        engine.start_agent(key).unwrap();
+        let err = engine.set_surface(task, Surface::Chat).unwrap_err();
+        assert_eq!(err.downcast_ref(), Some(&UserError::SessionNotKnownYet), "found in a moment");
+        assert_eq!(engine.surface_of(key), Surface::Terminal);
+        mark(&mut engine, Some("20261206_8"));
+        engine.set_surface(task, Surface::Chat).unwrap();
+        assert_eq!(engine.surface_of(key), Surface::Chat);
+        engine.shutdown();
+    }
+
+    /// Duolo picks the session id, but this version refused the option and runs without one, and the agent has
+    /// no records or session list: the id will never be known, so the switch is not held back waiting for it
+    /// (chat mode takes the latest session of the folder, as for agents that never tell).
+    #[test]
+    fn a_session_that_will_never_be_known_does_not_hold_the_switch() {
+        let (dir, engine, project) = engine("permission.txt");
+        drop(engine);
+        let plugin = dir.path().join("home/agents/named");
+        std::fs::create_dir_all(&plugin).unwrap();
+        let manifest = "schema = 1\nid = \"named\"\nname = \"Named\"\ncommand = \"sh\"\n\
+                        [start]\nargs = [\"-c\", \"cat\"]\nsession_id_args = [\"--session-id\", \"{session}\"]\n\
+                        [chat]\nprotocol = \"acp\"\nargs = []\n";
+        std::fs::write(plugin.join("agent.toml"), manifest).unwrap();
+        let mut engine = Engine::open(Paths::at(dir.path().join("home"))).unwrap();
+        engine.set_agent_home(dir.path().join("user-home"));
+        let kind = AgentKind("named".into());
+        let opts = crate::TaskOptions { writer: Some(kind.clone()), ..Default::default() };
+        let task = engine.create_task_with(&project, "x", &opts).unwrap();
+        let key = engine.writer_key(task).unwrap();
+        engine
+            .update(|state| {
+                state.task_mut(task).unwrap().agent_mut(key.agent).unwrap().launched = true;
+                Ok(())
+            })
+            .unwrap();
+        let err = engine.set_surface(task, Surface::Chat).unwrap_err();
+        assert_eq!(err.downcast_ref(), Some(&UserError::SessionUnknown), "it stopped before it was known");
+        engine.refused_options.entry(kind).or_default().insert("--session-id".into());
+        // Another task in the same folder: the latest session there may be its.
+        let other = engine.create_task_with(&project, "y", &opts).unwrap();
+        let worktree = engine.state().task(task).unwrap().worktree.clone();
+        engine
+            .update(|state| {
+                state.task_mut(other).unwrap().worktree = worktree.clone();
+                Ok(())
+            })
+            .unwrap();
+        let err = engine.set_surface(task, Surface::Chat).unwrap_err();
+        assert_eq!(err.downcast_ref(), Some(&UserError::SessionUnknown));
+        engine
+            .update(|state| {
+                state.tasks.retain(|t| t.id != other);
+                Ok(())
+            })
+            .unwrap();
+        // A reviewer of its kind in the same task: the latest session may be the reviewer's.
+        let set_reviewer = |engine: &mut Engine, on: bool| {
+            engine
+                .update(|state| {
+                    let t = state.task_mut(task).unwrap();
+                    if on {
+                        let mut reviewer = t.agent(key.agent).unwrap().clone();
+                        reviewer.id += 100;
+                        reviewer.role = AgentRole::Reviewer;
+                        t.agents.push(reviewer);
+                    } else {
+                        t.agents.retain(|a| a.role != AgentRole::Reviewer);
+                    }
+                    Ok(())
+                })
+                .unwrap();
+        };
+        set_reviewer(&mut engine, true);
+        let err = engine.set_surface(task, Surface::Chat).unwrap_err();
+        assert_eq!(err.downcast_ref(), Some(&UserError::SessionUnknown));
+        set_reviewer(&mut engine, false);
+        engine.set_surface(task, Surface::Chat).unwrap();
+        assert_eq!(engine.surface_of(key), Surface::Chat);
+        engine.shutdown();
+    }
+
+    /// A conversation from the terminal that chat mode cannot load: the chat stops instead of starting over in a
+    /// new session with the task sent again, and the session stays the task's, for the terminal to resume.
+    #[cfg(unix)]
+    #[test]
+    fn a_conversation_chat_cannot_load_is_not_started_over() {
+        let (dir, engine, project) = engine("permission.txt");
+        drop(engine);
+        let plugin = dir.path().join("home/agents/moving");
+        std::fs::create_dir_all(&plugin).unwrap();
+        let exe = std::env::current_exe().unwrap().display().to_string();
+        let fixture =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../duolo-chat/tests/fixtures/load-fails-no-resume.txt");
+        let chat = format!("exec {exe:?} chat::tests::fake_agent --exact --nocapture --test-threads=1");
+        let manifest = format!(
+            "schema = 1\nid = \"moving\"\nname = \"Moving\"\ncommand = \"sh\"\n\
+             [start]\nargs = [\"-c\", \"cat\"]\nprompt = \"paste\"\n\
+             resume_session_args = [\"--resume\", \"{{session}}\"]\n\
+             [chat]\nprotocol = \"acp\"\nargs = [\"-c\", {chat:?}]\nenv = {{ {} = {:?} }}\n",
+            duolo_chat::testing::FIXTURE_ENV,
+            fixture.display().to_string(),
+        );
+        std::fs::write(plugin.join("agent.toml"), manifest).unwrap();
+        let mut engine = Engine::open(Paths::at(dir.path().join("home"))).unwrap();
+        engine.set_agent_home(dir.path().join("user-home"));
+        let opts = crate::TaskOptions { writer: Some(AgentKind("moving".into())), ..Default::default() };
+        let task = engine.create_task_with(&project, "Export orders", &opts).unwrap();
+        let key = engine.writer_key(task).unwrap();
+        engine.start_agent(key).unwrap();
+        engine
+            .update(|state| {
+                state.task_mut(task).unwrap().agent_mut(key.agent).unwrap().session = Some("s-1".into());
+                Ok(())
+            })
+            .unwrap();
+        engine.set_surface(task, Surface::Chat).unwrap();
+        engine.queue_message(key, "also add a header".into());
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !matches!(engine.chats.get_mut(&key).unwrap().status(), duolo_chat::Status::Exited { .. }) {
+            assert!(std::time::Instant::now() < deadline, "the chat did not stop");
+            engine.poll_events();
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        let session = engine.state().task(task).unwrap().agent(key.agent).unwrap().session.clone();
+        assert_eq!(session.as_deref(), Some("s-1"), "no new session");
+        // The task, which the terminal never took (it did not settle), and the message: kept for the terminal.
+        let kept = engine.live.pending.get(&key).cloned().unwrap_or_default();
+        assert_eq!(kept, ["Export orders", "also add a header"]);
+        engine.shutdown();
+    }
+
+    /// The first chat of a task fails to make its session (signed out): it has none to resume, so after the
+    /// user signs in it starts a new one with the task, instead of failing to resume one that never was.
+    #[test]
+    fn a_first_chat_that_fails_is_not_taken_as_started() {
+        let (_dir, mut engine, project) = engine("handshake-only.txt");
+        engine.set_default_surface(Surface::Chat);
+        let opts = crate::TaskOptions { writer: Some(AgentKind("fake".into())), ..Default::default() };
+        let task = engine.create_task_with(&project, "Export orders", &opts).unwrap();
+        let key = engine.writer_key(task).unwrap();
+        engine.start_agent(key).unwrap();
+        assert!(engine.chats.contains_key(&key));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !matches!(engine.chats.get_mut(&key).unwrap().status(), duolo_chat::Status::Exited { .. }) {
+            assert!(Instant::now() < deadline, "the chat did not stop");
+            engine.poll_events();
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        engine.poll_events();
+        assert!(!engine.state().task(task).unwrap().agent(key.agent).unwrap().launched);
+        // Kept here; the user interrupts: not sent when it is started again.
+        engine.queue_message(key, "also add a header".into());
+        assert!(engine.live.pending.contains_key(&key));
+        engine.interrupt(task).unwrap();
+        assert!(!engine.live.pending.contains_key(&key));
         engine.shutdown();
     }
 

@@ -310,8 +310,9 @@ pub struct Keys {
     pub interrupt: String,
     /// 在输入框里换行。
     pub newline: String,
-    /// Presses Enter again while the message still sits in the input box: some agents drop an Enter that
-    /// arrives before their input box is live, or before a paste they insert asynchronously has landed.
+    /// Presses Enter again while the agent still reports (OSC 7501) what it did when the message was pasted: some
+    /// agents drop an Enter that arrives before their session is ready. Does nothing for one that does not report
+    /// its status: the screen is not read to tell whether a message went.
     pub submit_retry: Option<SubmitRetry>,
     /// Milliseconds to wait after a paste before pressing Enter: some agents take an Enter that arrives together
     /// with the pasted text as a new line in the input box. 0 presses it right away.
@@ -393,9 +394,14 @@ pub struct TrustSpec {
     /// 设置了这个环境变量时，配置文件是它下面的 `env_file`。
     #[serde(default)]
     pub env: Option<String>,
+    /// A variable naming the configuration file itself (Gemini CLI's GEMINI_CLI_TRUSTED_FOLDERS_PATH): when it is
+    /// set, that file is used, before `env` and `file`.
+    #[serde(default)]
+    pub file_env: Option<String>,
     #[serde(default)]
     pub env_file: Option<String>,
-    /// 信任哪个目录：`worktree` 是任务的目录（关任务时删掉这一项），`repo` 是主仓库。
+    /// Which folder is trusted: `worktree`, the task's folder (its record goes once the task is closed and the
+    /// folder removed), or `repo`, the main repository (kept).
     pub scope: TrustScope,
 }
 
@@ -527,8 +533,14 @@ impl Manifest {
         if self.start.prompt == PromptVia::Flag {
             ensure!(!self.start.prompt_flag.is_empty(), "prompt = \"flag\" needs prompt_flag");
         }
-        for (name, args) in
-            [("resume_session_args", &self.start.resume_session_args), ("session_id_args", &self.start.session_id_args)]
+        let chat_resume = self.chat.as_ref().map(|c| &c.resume_session_args);
+        for (name, args) in [
+            ("resume_session_args", Some(&self.start.resume_session_args)),
+            ("session_id_args", Some(&self.start.session_id_args)),
+            ("chat.resume_session_args", chat_resume),
+        ]
+        .into_iter()
+        .filter_map(|(name, args)| Some((name, args?)))
         {
             ensure!(args.is_empty() || args.iter().any(|a| a.contains(SESSION)), "{name} must contain {SESSION}");
         }
@@ -642,6 +654,10 @@ mod tests {
         fails(&MINIMAL.replace("command = \"aider\"", "command = \" \""), "command is empty");
         fails(&format!("{MINIMAL}[start]\nprompt = \"flag\"\n"), "prompt_flag");
         fails(&format!("{MINIMAL}[start]\nresume_session_args = [\"-r\"]\n"), "must contain {session}");
+        fails(
+            &format!("{MINIMAL}[chat]\nprotocol = \"claude\"\nresume_session_args = [\"--continue\"]\n"),
+            "chat.resume_session_args must contain {session}",
+        );
         fails(&format!("{MINIMAL}[start]\nsession_id_args = [\"--id\"]\n"), "session_id_args must contain");
         fails(&format!("{MINIMAL}[chat]\nprotocol = \"smoke-signals\"\n"), "unknown chat protocol");
         fails(&format!("{MINIMAL}[account]\nusage = \"\"\nhome_env = \"X\"\nhome = \"~/.x\"\n"), "provider id");

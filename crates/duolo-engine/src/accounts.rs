@@ -260,10 +260,18 @@ impl Engine {
     }
 
     /// 这个 Agent 的数据目录（读会话记录、写信任），跟着它用的账号。
+    /// Where the agent keeps its data, with the environment it was started with (terminal or chat mode, kept at
+    /// the launch). Before its first start: its declared variables, those the user set for this kind of agent in
+    /// the settings (e.g. Qwen Code's QWEN_RUNTIME_DIR), then its account.
     pub(crate) fn home_of(&self, key: AgentKey) -> Home {
-        match (self.accounts.used.get(&key), self.plugin_of(key)) {
-            (Some(account), Ok(plugin)) => plugin.home_for(&self.live.home, account),
-            _ => self.live.home.clone(),
+        if let Some(env) = self.launch_env.get(&key) {
+            return self.live.home.with_vars(env.iter().cloned());
+        }
+        let Ok(plugin) = self.plugin_of(key) else { return self.live.home.clone() };
+        let home = self.live.home.with_vars(plugin.start_env().into_iter().chain(self.launch_prefs(key).env));
+        match self.accounts.used.get(&key) {
+            Some(account) => plugin.home_for(&home, account),
+            None => home,
         }
     }
 
@@ -414,6 +422,54 @@ pub fn account_status(agents: &Registry, kind: &AgentKind, account: &Account) ->
 mod tests {
     use super::*;
     use duolo_agent::AccountSource;
+
+    /// A variable the user set for this kind of agent in the settings (Qwen Code's QWEN_RUNTIME_DIR) is part of
+    /// where its sessions are looked for, as it is of the environment it starts with.
+    #[test]
+    fn the_agents_own_variables_move_its_data() {
+        let (dir, mut engine, project) = crate::engine::tests::engine_with_repo();
+        let settings = r#"{"permission": "own", "agent_env": {"qwen": {"QWEN_RUNTIME_DIR": "/runtime/qwen"}}}"#;
+        std::fs::write(dir.path().join("home/settings.json"), settings).unwrap();
+        let opts = crate::TaskOptions { writer: Some(AgentKind("qwen".into())), ..Default::default() };
+        let task = engine.create_task_with(&project, "x", &opts).unwrap();
+        let key = engine.writer_key(task).unwrap();
+        // The user's own home, as outside tests (tests use a folder of their own, which no variable moves).
+        engine.live.home = Home::User;
+        let Home::With(vars) = engine.home_of(key) else { panic!("{:?}", engine.home_of(key)) };
+        let runtime = vars.iter().rev().find(|(k, _)| k == "QWEN_RUNTIME_DIR").map(|(_, v)| v.clone());
+        assert_eq!(runtime.as_deref(), Some(std::ffi::OsStr::new("/runtime/qwen")));
+    }
+
+    /// Once started, where an agent keeps its data follows the environment it was started with, not the
+    /// settings changed since.
+    #[test]
+    fn a_started_agent_keeps_the_environment_it_was_started_with() {
+        let (dir, mut engine, project) = crate::engine::tests::engine_with_repo();
+        // The agent's home and config folders are the test's own: with the user's home in use, starting it
+        // trusts the task's folder in its config file, which must not be the real one.
+        let agent_home = dir.path().join("agent-home");
+        std::fs::create_dir_all(&agent_home).unwrap();
+        std::fs::write(agent_home.join(".claude.json"), "{}").unwrap();
+        let own = serde_json::to_string(&agent_home.display().to_string()).unwrap();
+        let settings = |value: &str| {
+            let text = format!(
+                r#"{{"permission": "own", "agent_env": {{"claude": {{"X_DATA": "{value}", "HOME": {own},
+                    "USERPROFILE": {own}, "CLAUDE_CONFIG_DIR": {own}}}}}}}"#
+            );
+            std::fs::write(dir.path().join("home/settings.json"), text).unwrap();
+        };
+        settings("/started/with");
+        let task = engine.create_task(&project, "x").unwrap();
+        let key = engine.writer_key(task).unwrap();
+        engine.live.home = Home::User;
+        engine.start_agent(key).unwrap();
+        settings("/changed/later");
+        let value = engine.home_of(key).vars().into_iter().rev().find(|(k, _)| k == "X_DATA").map(|(_, v)| v);
+        assert_eq!(value.as_deref(), Some("/started/with"));
+        let config = std::fs::read_to_string(agent_home.join(".claude.json")).unwrap();
+        assert!(config.contains("hasTrustDialogAccepted"), "trusted in the test's own config: {config}");
+        engine.shutdown();
+    }
 
     #[test]
     fn fresh_session_from_15_percent_of_the_window() {

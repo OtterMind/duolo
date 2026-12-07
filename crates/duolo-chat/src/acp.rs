@@ -75,6 +75,9 @@ impl Driver for Acp {
                 return Ok(());
             }
         }
+        if spec.require_session {
+            return Err(crate::not_picked_up());
+        }
         let created =
             wait(&link.rpc.request("session/new", json!({"cwd": cwd, "mcpServers": []})), Some(SETUP_TIMEOUT))?;
         let id = created["sessionId"]

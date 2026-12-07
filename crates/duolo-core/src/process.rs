@@ -96,26 +96,39 @@ pub struct OneShot {
 }
 
 /// Where [`OneShot::files`] are written: `<base>/<hash of the files>/`, rewritten when they differ. Private to
-/// the user (unlike a shared temporary folder, nobody else can put their own file there first).
-pub fn write_files(base: &std::path::Path, files: &[(String, String)]) -> io::Result<std::path::PathBuf> {
+/// the user (unlike a shared temporary folder, nobody else can put their own file there first). Each write goes
+/// to a temporary file of its own and replaces the file at once, so two runs writing the same file at the same
+/// time both find it. Fails with the path that could not be written.
+pub fn write_files(
+    base: &std::path::Path,
+    files: &[(String, String)],
+) -> Result<std::path::PathBuf, (std::path::PathBuf, io::Error)> {
     use std::hash::{Hash, Hasher};
+    // Absolute: the program may run in another folder (a review runs in its copy of the repository).
+    let base = std::path::absolute(base).map_err(|err| (base.to_path_buf(), err))?;
     let mut hasher = std::hash::DefaultHasher::new();
     files.hash(&mut hasher);
     let dir = base.join(format!("{:016x}", hasher.finish()));
-    std::fs::create_dir_all(&dir)?;
+    let at = |path: &std::path::Path| {
+        let path = path.to_path_buf();
+        move |err| (path, err)
+    };
+    std::fs::create_dir_all(&dir).map_err(at(&dir))?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).map_err(at(&dir))?;
     }
     for (name, content) in files {
         let path = dir.join(name);
         if std::fs::read_to_string(&path).is_ok_and(|old| old == *content) {
             continue;
         }
-        let temp = dir.join(format!(".{name}.{}", std::process::id()));
-        std::fs::write(&temp, content)?;
-        std::fs::rename(&temp, &path)?;
+        static WRITES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = WRITES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let temp = dir.join(format!(".{name}.{}.{n}", std::process::id()));
+        std::fs::write(&temp, content).map_err(at(&path))?;
+        std::fs::rename(&temp, &path).map_err(at(&path))?;
     }
     Ok(dir)
 }
@@ -232,31 +245,49 @@ pub struct Prompted {
     pub cmd: Command,
     /// 要写进标准输入的提示词。
     stdin: Option<String>,
+    /// Why its [`OneShot::files`] could not be written: then it is not started (they may be what keeps it safe,
+    /// e.g. a settings file that turns hooks off).
+    files_failed: Option<crate::UserError>,
 }
 
 impl Prompted {
     /// `argv` 为空时返回 None。
     pub fn new(command: &OneShot, prompt: Option<&str>) -> Option<Self> {
         let program = command.argv.first()?;
-        Some(Self::build(command, prompt, is_batch_file(resolve(program))))
+        let files = crate::paths::Paths::discover().map(|paths| paths.root().join("agent-files"));
+        Some(Self::build(command, prompt, is_batch_file(resolve(program)), files.ok().as_deref()))
     }
 
-    fn build(one: &OneShot, prompt: Option<&str>, batch: bool) -> Self {
+    /// `files` is where [`OneShot::files`] go (None when Duolo's data folder is unknown).
+    fn build(one: &OneShot, prompt: Option<&str>, batch: bool, files: Option<&std::path::Path>) -> Self {
         let mut cmd = command(one.program());
         cmd.args(one.argv.iter().skip(1));
-        if let Some(gate) = &one.features {
-            cmd.args(gate.disable_args(one.program()));
-        }
         for key in &one.env_remove {
             cmd.env_remove(key);
         }
-        // Written best effort: without them it runs as it would have before they were declared.
-        let files = (!one.files.is_empty())
-            .then(|| crate::paths::Paths::discover().ok())
-            .flatten()
-            .and_then(|paths| write_files(&paths.root().join("agent-files"), &one.files).ok());
-        let files = files.map(|dir| dir.display().to_string()).unwrap_or_default();
-        cmd.envs(one.env.iter().map(|(k, v)| (k, v.replace("{files}", &files))));
+        let mut files_failed = None;
+        let mut folder = String::new();
+        if !one.files.is_empty() {
+            let failed = |path: &std::path::Path, detail: String| crate::UserError::AgentFilesFailed {
+                path: path.display().to_string(),
+                detail,
+            };
+            match files {
+                Some(base) => match write_files(base, &one.files) {
+                    Ok(dir) => folder = dir.display().to_string(),
+                    Err((path, err)) => files_failed = Some(failed(&path, err.to_string())),
+                },
+                None => {
+                    let why = crate::tf("process.dataFolderUnknown", &[("var", &crate::paths::HOME_ENV)]);
+                    files_failed = Some(failed(std::path::Path::new("agent-files"), why));
+                }
+            }
+        }
+        // Asking the agent which features it has starts it: not when it would not be started anyway.
+        if let Some(gate) = one.features.as_ref().filter(|_| files_failed.is_none()) {
+            cmd.args(gate.disable_args(one.program()));
+        }
+        cmd.envs(one.env.iter().map(|(k, v)| (k, v.replace("{files}", &folder))));
         let mut stdin = None;
         match prompt {
             Some(prompt) if batch => {
@@ -274,7 +305,7 @@ impl Prompted {
             None => {}
         }
         cmd.stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() });
-        Self { cmd, stdin }
+        Self { cmd, stdin, files_failed }
     }
 
     /// 在 `dir` 里运行。同时设置 `PWD`：有的程序（例如 OpenCode）按 `PWD` 而不是真正的工作目录找项目，
@@ -285,6 +316,9 @@ impl Prompted {
 
     /// 启动，连同它之后启动的子进程一起管理（见 [`spawn_tree`]）。
     pub fn spawn(mut self) -> io::Result<(Child, ProcessTree)> {
+        if let Some(why) = self.files_failed {
+            return Err(io::Error::other(why));
+        }
         let (mut child, tree) = spawn_tree(&mut self.cmd)?;
         if let (Some(text), Some(mut pipe)) = (self.stdin, child.stdin.take()) {
             // 提示词可能比管道的缓冲区大，另开线程写，免得和读输出的一方互相等。
@@ -533,7 +567,7 @@ mod tests {
             features: Some(gate),
             ..Default::default()
         };
-        let mut prompted = Prompted::build(&one, Some("go"), false);
+        let mut prompted = Prompted::build(&one, Some("go"), false, None);
         prompted.cmd.stdout(Stdio::piped());
         let (child, _tree) = prompted.spawn().unwrap();
         let out = String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap();
@@ -545,7 +579,7 @@ mod tests {
         let run = |batch: bool| {
             // 打印参数个数和标准输入。提示词里有空格，免得 Windows 上 Git 自带的 sh 按换行拆开参数。
             let argv = ["sh", "-c", "echo $#; cat", "sh"].map(String::from).to_vec();
-            let mut prompted = Prompted::build(&argv.into(), Some("two words\nand lines"), batch);
+            let mut prompted = Prompted::build(&argv.into(), Some("two words\nand lines"), batch, None);
             prompted.cmd.stdout(Stdio::piped());
             let (child, _tree) = prompted.spawn().unwrap();
             String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap()
@@ -553,6 +587,73 @@ mod tests {
         assert_eq!(run(false), "1\n");
         assert_eq!(run(true), "0\ntwo words\nand lines");
         assert!(Prompted::new(&OneShot::default(), Some("x")).is_none());
+    }
+
+    /// Nor is it asked which features it has, which starts it too.
+    #[cfg(unix)]
+    #[test]
+    fn no_files_no_feature_probe() {
+        let dir = tempfile::tempdir().unwrap();
+        let blocked = dir.path().join("not-a-folder");
+        std::fs::write(&blocked, "").unwrap();
+        let probed = dir.path().join("probed");
+        let features = FeatureGate {
+            list: vec!["-c".into(), format!("touch '{}'", probed.display())],
+            allow: Vec::new(),
+            disable: vec!["--disable".into(), "{feature}".into()],
+        };
+        let argv = ["sh", "-c", "true"].map(String::from).to_vec();
+        let one =
+            OneShot { files: vec![("settings.json".into(), "{}".into())], features: Some(features), ..argv.into() };
+        let prompted = Prompted::build(&one, None, false, Some(&blocked));
+        assert!(prompted.files_failed.is_some());
+        assert!(!probed.exists());
+    }
+
+    /// The files may be what keeps it safe (Qwen Code's hooks off): when they cannot be written, it does not run.
+    #[test]
+    fn no_files_no_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let blocked = dir.path().join("not-a-folder");
+        std::fs::write(&blocked, "").unwrap();
+        // A fixed command run in the folder: no path in the shell text (Windows paths and spaces would break it).
+        let marker = dir.path().join("ran");
+        let argv = ["sh", "-c", "touch ran"].map(String::from).to_vec();
+        let one = OneShot { files: vec![("settings.json".into(), "{}".into())], ..OneShot::from(argv) };
+        let start = |one: &OneShot, base: Option<&std::path::Path>| {
+            let mut prompted = Prompted::build(one, None, false, base);
+            prompted.in_dir(dir.path());
+            prompted.spawn()
+        };
+        let err = start(&one, Some(&blocked)).unwrap_err();
+        let user = err.get_ref().and_then(|e| e.downcast_ref::<crate::UserError>());
+        assert!(matches!(user, Some(crate::UserError::AgentFilesFailed { path, .. }) if path.contains("not-a-folder")));
+        assert!(start(&one, None).is_err(), "no data folder either");
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!marker.exists());
+        // Without files it runs as before.
+        let plain = OneShot { files: Vec::new(), ..one };
+        let (mut child, _tree) = start(&plain, Some(&blocked)).unwrap();
+        assert!(child.wait().unwrap().success());
+        assert!(marker.exists());
+    }
+
+    /// Duolo's data folder given as a relative path: the program, running in another folder, still finds them.
+    #[cfg(unix)]
+    #[test]
+    fn files_are_found_from_another_folder() {
+        let base = tempfile::tempdir_in(".").unwrap();
+        let relative = std::path::Path::new(".").join(base.path().file_name().unwrap());
+        let files = vec![("settings.json".to_string(), "hooks off".to_string())];
+        let argv = ["sh", "-c", "cat \"$SETTINGS\""].map(String::from).to_vec();
+        let one =
+            OneShot { files, env: vec![("SETTINGS".into(), "{files}/settings.json".into())], ..OneShot::from(argv) };
+        let elsewhere = tempfile::tempdir().unwrap();
+        let mut prompted = Prompted::build(&one, None, false, Some(&relative));
+        prompted.in_dir(elsewhere.path());
+        prompted.cmd.stdout(Stdio::piped());
+        let (child, _tree) = prompted.spawn().unwrap();
+        assert_eq!(String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap(), "hooks off");
     }
 
     #[test]
@@ -568,6 +669,23 @@ mod tests {
         assert_eq!(std::fs::read_to_string(dir.join("settings.json")).unwrap(), files[0].1);
         let other = vec![("settings.json".to_string(), "{}".to_string())];
         assert_ne!(write_files(base.path(), &other).unwrap(), dir);
+        // Two writing the same file at once (two reviews starting together): both succeed and find it.
+        let together = vec![("together.json".to_string(), "x".repeat(100_000))];
+        let threads: Vec<_> = (0..8)
+            .map(|_| {
+                let (base, together) = (base.path().to_path_buf(), together.clone());
+                std::thread::spawn(move || {
+                    // Changed each time, so every one of them writes.
+                    let dir = write_files(&base, &together).unwrap();
+                    std::fs::write(dir.join("together.json"), "changed").unwrap();
+                    write_files(&base, &together).unwrap()
+                })
+            })
+            .collect();
+        for thread in threads {
+            let dir = thread.join().unwrap();
+            assert!(dir.join("together.json").exists());
+        }
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -578,7 +696,7 @@ mod tests {
     #[test]
     fn prompt_is_not_read_as_an_option() {
         let run = |one: &OneShot, batch: bool| {
-            let mut prompted = Prompted::build(one, Some("- two words"), batch);
+            let mut prompted = Prompted::build(one, Some("- two words"), batch, None);
             prompted.cmd.stdout(Stdio::piped());
             let (child, _tree) = prompted.spawn().unwrap();
             String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap()

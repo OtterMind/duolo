@@ -26,9 +26,11 @@ pub struct Paths {
 
 impl Paths {
     /// 按 `DUOLO_HOME` 或 `~/.duolo` 定位数据目录。
+    /// A relative `DUOLO_HOME` is made absolute here, from where Duolo runs: everything under it (task folders,
+    /// files handed to agents) is used by programs running elsewhere.
     pub fn discover() -> Result<Self> {
-        if let Some(dir) = std::env::var_os(HOME_ENV) {
-            return Ok(Self::at(PathBuf::from(dir)));
+        if let Some(dir) = std::env::var_os(HOME_ENV).filter(|dir| !dir.is_empty()) {
+            return Ok(Self::at(std::path::absolute(PathBuf::from(dir))?));
         }
         let home = dirs::home_dir().context("cannot determine the home directory")?;
         Ok(Self::at(home.join(".duolo")))

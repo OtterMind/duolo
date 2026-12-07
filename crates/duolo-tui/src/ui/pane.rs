@@ -234,7 +234,7 @@ fn render_agent(frame: &mut Frame, app: &mut App, area: Rect) {
     }
     let Some(session) = app.engine.session(key) else { return };
     let just_started = session.started().elapsed() < STARTING_GRACE;
-    let (cursor, cursor_hidden, row_tail_empty, blank) = session.with_screen(|screen| {
+    let (cursor, cursor_hidden, row_tail_empty, blank) = session.with_view(|screen| {
         let mut cursor = Cursor::default();
         cursor.hide();
         frame.render_widget(PseudoTerminal::new(screen).cursor(cursor), area);

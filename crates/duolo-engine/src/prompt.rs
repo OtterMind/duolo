@@ -107,6 +107,48 @@ pub fn is_choosing(screen: &str, spec: &duolo_agent::Screen) -> bool {
     (options >= 2 && marked) || lines.iter().any(|l| spec.choosing.iter().any(|m| l.to_lowercase().contains(m)))
 }
 
+/// The words this agent shows while it waits for the user to choose (its `choosing`) are on the bottom of the
+/// screen, where its dialogs are (`rows`): an Enter there would choose for the user.
+pub fn shows_choosing_words(screen: &str, spec: &duolo_agent::Screen, rows: usize) -> bool {
+    let lines: Vec<&str> = screen.lines().collect();
+    let bottom = &lines[lines.len().saturating_sub(rows)..];
+    bottom.iter().any(|l| {
+        let l = clean(l).to_lowercase();
+        spec.choosing.iter().any(|m| !m.is_empty() && l.contains(m.as_str()))
+    })
+}
+
+/// The last group of numbered options on the screen has two or more options and one of `cursors` (marks an
+/// agent declares) on one of them. The group goes up from the last option by its numbers (3, 2, 1), however many
+/// lines of their text sit between them on a narrow terminal. False when it declares none.
+pub fn shows_declared_choice(screen: &str, cursors: &[String]) -> bool {
+    if cursors.iter().all(String::is_empty) {
+        return false;
+    }
+    let lines: Vec<String> = screen.lines().map(clean).collect();
+    let Some((last, choice)) = lines.iter().enumerate().rev().find_map(|(i, l)| option_of(l).map(|c| (i, c))) else {
+        return false;
+    };
+    let mut group = vec![last];
+    let mut expect = choice.n;
+    for (i, line) in lines[..last].iter().enumerate().rev() {
+        if expect <= 1 {
+            break;
+        }
+        match option_of(line) {
+            Some(choice) if choice.n + 1 == expect => {
+                group.push(i);
+                expect = choice.n;
+            }
+            // Another list: the group ends here.
+            Some(_) => break,
+            None => {}
+        }
+    }
+    let marked = |line: &str| cursors.iter().any(|c| !c.is_empty() && line.starts_with(c.as_str()));
+    group.len() >= 2 && group.iter().any(|&i| marked(&lines[i]))
+}
+
 /// 去掉框线（包括 Claude Code 2.1 框住命令的虚线）和首尾空白。
 fn clean(line: &str) -> String {
     line.trim_matches(|c: char| c.is_whitespace() || "│┃╭╮╰╯─━┌┐└┘|╌┄┈║╔╗╚╝═".contains(c)).to_string()
@@ -250,6 +292,18 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
         duolo_agent::Screen { choosing: words(choosing), cursor: words(cursor), ..Default::default() }
     }
 
+    /// A dialog in the agent's own words at the bottom (Gemini asking how to sign in again) waits for the user;
+    /// the same words higher up, in the conversation, do not.
+    #[test]
+    fn choosing_words_at_the_bottom() {
+        let gemini = spec(&["how would you like to authenticate"], &[]);
+        let dialog = "> fix it\n\n How would you like to authenticate for this project?\n Login with Google\n";
+        assert!(shows_choosing_words(dialog, &gemini, 14));
+        let earlier = format!("How would you like to authenticate?{}\n> ", "\nline".repeat(20));
+        assert!(!shows_choosing_words(&earlier, &gemini, 14));
+        assert!(!shows_choosing_words(dialog, &spec(&[], &[]), 14));
+    }
+
     #[test]
     fn choosing_is_not_a_plain_list() {
         let markers = spec(&["enter to confirm"], &[]);
@@ -268,6 +322,15 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
     fn a_declared_cursor_marks_a_choice_in_any_language() {
         let gemini = spec(&["allow once"], &["●"]);
         assert!(is_choosing("应用这个修改吗？\n● 1. 允许一次\n  2. 本次会话都允许\n  3. 拒绝", &gemini));
+        // On a narrow terminal the options and the hint under them wrap: the cursor is far from the bottom.
+        let narrow = "应用这个修改吗？\n● 1. 允许\n     一次\n  2. 本次会话\n     都允许\n  3. 拒绝，\n     并说明\n\
+                      用 ↑↓ 选择，\n回车确认";
+        assert!(shows_declared_choice(narrow, &["●".to_string()]));
+        // Even narrower: the first option alone wraps into six lines.
+        let narrower = "应用这个\n修改吗？\n● 1. 允\n     许\n     一\n     次\n     吧\n     好\n  2. 拒\n     绝";
+        assert!(shows_declared_choice(narrower, &["●".to_string()]));
+        // The cursor on an earlier list, not the last one: not this choice.
+        assert!(!shows_declared_choice("● 1. a\n  2. b\nsaid\n1. c\n2. d", &["●".to_string()]));
         // Without the declaration, a reply that starts with a numbered list is not a choice.
         assert!(!is_choosing("● 1. Read the code\n  2. Fix the loop", &spec(&[], &[])));
     }

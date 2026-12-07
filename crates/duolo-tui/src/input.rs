@@ -207,8 +207,9 @@ fn agent(app: &mut App, key: KeyEvent) {
         session.set_scrollback(0);
     }
     let app_cursor = session.with_screen(|s| s.application_cursor());
+    // Through the engine, which tells the user's typing apart from what it sends itself.
     if let Some(bytes) = keys::encode(&key, app_cursor) {
-        if let Err(err) = session.write(&bytes) {
+        if let Err(err) = app.engine.write(agent, &bytes) {
             app.error(duolo_core::error::describe(&err));
         }
     }
@@ -234,9 +235,7 @@ fn on_paste(app: &mut App, text: &str) {
     if app.is_home() {
         app.home.input.insert_str(text);
     } else if let Some(agent) = app.focused_live_key() {
-        if let Some(session) = app.engine.session_mut(agent) {
-            let _ = session.paste(text);
-        }
+        let _ = app.engine.paste(agent, text, false);
     }
 }
 

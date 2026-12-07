@@ -121,44 +121,61 @@ pub(crate) fn format(name: &str) -> Option<&'static dyn Format> {
     }
 }
 
-/// 去哪里找 Agent 的数据目录。
-#[derive(Debug, Clone)]
+/// Where to find an agent's data, read with the environment it is started with.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Home {
-    /// 用户的家目录，Agent 自己的环境变量优先。
+    /// The user's home folder; the agent's own variables (in Duolo's environment) come first.
     User,
-    /// 指定的目录（测试用），不看环境变量。
+    /// A given folder (tests), no variables looked at.
     At(PathBuf),
-    /// 和 `User` 一样，只是 Agent 的环境变量 `var` 设成了 `dir`（用某个账号时，见 `Plugin::home_for`）。
-    With { var: String, dir: PathBuf },
+    /// Like `User`, with the variables the agent is also started with (later ones win): an account's (see
+    /// `Plugin::home_for`), those set for this kind of agent in the settings (see [`Home::with_vars`]). A `HOME`
+    /// (`USERPROFILE` on Windows) among them is its home folder.
+    With(Vec<(String, std::ffi::OsString)>),
 }
 
 impl Home {
     /// Agent 的一个配置文件：设置了 `env` 时是它下面的 `env_file`，否则是家目录下的 `file`。
     /// 账号文件夹里链接到默认文件夹的（见 `accounts::prepare`），写的是链接指向的文件：直接替换会把链接换成普通文件。
-    pub(crate) fn config_file(&self, file: &str, env: Option<&str>, env_file: Option<&str>) -> PathBuf {
+    /// A folder in `env` is read as the agent reads it, from `cwd` (where it runs) when relative.
+    pub(crate) fn config_file(&self, file: &str, env: Option<&str>, env_file: Option<&str>, cwd: &Path) -> PathBuf {
         match self {
             Self::At(home) => home.join(file),
-            _ => match env.and_then(|name| self.var(name)).filter(|dir| !dir.is_empty()) {
+            _ => match env.and_then(|name| self.env_path(name, cwd)) {
                 Some(dir) => {
-                    let path = PathBuf::from(dir).join(env_file.unwrap_or(file));
+                    let path = dir.join(env_file.unwrap_or(file));
                     match std::fs::symlink_metadata(&path) {
                         Ok(meta) if meta.file_type().is_symlink() => std::fs::canonicalize(&path).unwrap_or(path),
                         _ => path,
                     }
                 }
-                None => duolo_core::process::home_dir().join(file),
+                None => self.home().join(file),
             },
         }
     }
 
-    /// The first of the environment variables `envs` that is set, else `default` under the home folder.
-    pub(crate) fn data_dir(&self, default: &str, envs: &[&str]) -> PathBuf {
+    /// The agent's home folder: the `HOME` it is started with when one is set for it, else the user's.
+    pub(crate) fn home(&self) -> PathBuf {
+        let name = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+        match self {
+            Self::At(home) => home.clone(),
+            Self::With(vars) => vars
+                .iter()
+                .rev()
+                .find(|(var, _)| same_var(var, name, cfg!(windows)))
+                .map(|(_, value)| PathBuf::from(value))
+                .filter(|dir| dir.is_absolute())
+                .unwrap_or_else(duolo_core::process::home_dir),
+            Self::User => duolo_core::process::home_dir(),
+        }
+    }
+
+    /// The first of the environment variables `envs` that is set, else `default` under the home folder. A value
+    /// is read the way agents do: `~` is the home folder, a relative path is from `cwd` (where the agent runs).
+    pub(crate) fn data_dir(&self, default: &str, envs: &[&str], cwd: &Path) -> PathBuf {
         match self {
             Self::At(home) => home.join(default),
-            _ => envs
-                .iter()
-                .find_map(|name| self.var(name).filter(|dir| !dir.is_empty()))
-                .map_or_else(|| duolo_core::process::home_dir().join(default), PathBuf::from),
+            _ => envs.iter().find_map(|name| self.env_path(name, cwd)).unwrap_or_else(|| self.home().join(default)),
         }
     }
 
@@ -170,12 +187,66 @@ impl Home {
         }
     }
 
+    /// Like [`Home::env_dir`], read the way agents do: `~` is the home folder, a relative path is from `cwd`.
+    pub(crate) fn env_path(&self, name: &str, cwd: &Path) -> Option<PathBuf> {
+        self.env_dir(name).map(|path| agent_path(&path, &self.home(), cwd))
+    }
+
     /// Agent 看到的环境变量。
+    /// The agent also starts with `vars` (after the ones it has, so they win), e.g. those the user set for this
+    /// kind of agent in Duolo's settings: where it keeps its data follows them. A test folder (`At`) stays.
+    pub fn with_vars(&self, vars: impl IntoIterator<Item = (String, String)>) -> Home {
+        let added = vars.into_iter().map(|(k, v)| (k, std::ffi::OsString::from(v)));
+        match self {
+            Self::At(_) => self.clone(),
+            Self::User => Self::With(added.collect()),
+            Self::With(had) => Self::With(had.iter().cloned().chain(added).collect()),
+        }
+    }
+
+    /// The variables the agent is started with beyond Duolo's own environment (see [`Home::with_vars`]).
+    pub fn vars(&self) -> Vec<(String, String)> {
+        match self {
+            Self::With(vars) => vars.iter().map(|(k, v)| (k.clone(), v.to_string_lossy().into_owned())).collect(),
+            _ => Vec::new(),
+        }
+    }
+
     fn var(&self, name: &str) -> Option<std::ffi::OsString> {
         match self {
-            Self::With { var, dir } if var == name => Some(dir.clone().into_os_string()),
+            Self::With(vars) => vars
+                .iter()
+                .rev()
+                .find(|(var, _)| same_var(var, name, cfg!(windows)))
+                .map(|(_, value)| value.clone())
+                .or_else(|| std::env::var_os(name)),
             _ => std::env::var_os(name),
         }
+    }
+}
+
+/// Environment variable names: on Windows case does not matter, as there the later one set wins over any case.
+fn same_var(a: &str, b: &str, windows: bool) -> bool {
+    if windows {
+        a.eq_ignore_ascii_case(b)
+    } else {
+        a == b
+    }
+}
+
+/// A path from an agent's environment, as the agent reads it: `~` (alone or followed by a separator) is the home
+/// folder, and a relative path is from `cwd`, the folder it runs in.
+pub(crate) fn agent_path(path: &Path, home: &Path, cwd: &Path) -> PathBuf {
+    let text = path.to_string_lossy();
+    let expanded = match text.strip_prefix('~') {
+        Some("") => home.to_path_buf(),
+        Some(rest) if rest.starts_with(['/', '\\']) => home.join(&rest[1..]),
+        _ => path.to_path_buf(),
+    };
+    if expanded.is_absolute() {
+        expanded
+    } else {
+        cwd.join(expanded)
     }
 }
 
@@ -234,7 +305,7 @@ impl Watch {
 
     /// 不读会话记录，只用 Agent 自己的命令列出会话、认出会话编号（见 `listing`）。
     pub(crate) fn start_listing(
-        argv: Vec<String>,
+        command: duolo_core::process::OneShot,
         spec: crate::manifest::SessionListSpec,
         worktree: &Path,
         sessions: Sessions,
@@ -246,7 +317,7 @@ impl Watch {
         let (s, o, st, wt) = (Arc::clone(&session), Arc::clone(&others), Arc::clone(&stop), worktree.to_path_buf());
         let spawned = thread::Builder::new()
             .name("duolo-sessions".into())
-            .spawn(move || listing::run(argv, spec, wt, sessions, o, s, st));
+            .spawn(move || listing::run(command, spec, wt, sessions, o, s, st));
         drop(spawned);
         Self { entries, session, others, stop }
     }
@@ -397,6 +468,16 @@ impl Reader {
                 Some((file, _)) => self.pending = Some(file),
                 None => self.pending = None,
             }
+        }
+        // The session it reads turned out to be another agent's (another task in the same folder claimed it): not
+        // read any further.
+        let current = self.session.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        if current.is_some_and(|id| self.others.lock().unwrap_or_else(|p| p.into_inner()).contains(&id)) {
+            if let Some(old) = self.file.take() {
+                self.offsets.insert(old, self.offset);
+            }
+            *self.session.lock().unwrap_or_else(|p| p.into_inner()) = None;
+            return Vec::new();
         }
         let Some(file) = &self.file else { return Vec::new() };
         // Only the session id is known from this format (it may not even be text): nothing to read.
@@ -569,10 +650,54 @@ mod tests {
     fn data_dir_follows_the_environment_variable() {
         // PATH 一定有值，借来当作 Agent 的变量。
         let path = PathBuf::from(std::env::var_os("PATH").unwrap());
-        assert_eq!(Home::User.data_dir(".x", &["PATH"]), path);
-        assert_eq!(Home::User.data_dir(".x", &["DUOLO_NO_SUCH_VAR", "PATH"]), path, "the first one set");
-        assert!(Home::User.data_dir(".x", &["DUOLO_NO_SUCH_VAR"]).ends_with(".x"));
-        assert_eq!(Home::At("/h".into()).data_dir(".x", &["PATH"]), Path::new("/h/.x"));
+        let cwd = Path::new("/w/1-x");
+        let path = agent_path(&path, &duolo_core::process::home_dir(), cwd);
+        assert_eq!(Home::User.data_dir(".x", &["PATH"], cwd), path);
+        assert_eq!(Home::User.data_dir(".x", &["DUOLO_NO_SUCH_VAR", "PATH"], cwd), path, "the first one set");
+        assert!(Home::User.data_dir(".x", &["DUOLO_NO_SUCH_VAR"], cwd).ends_with(".x"));
+        assert_eq!(Home::At("/h".into()).data_dir(".x", &["PATH"], cwd), Path::new("/h/.x"));
+        // Set for the agent (in Duolo's settings): wins over Duolo's own environment, the later one first.
+        let set = Home::User.with_vars([("PATH".to_string(), "/runtime".to_string())]);
+        assert_eq!(set.data_dir(".x", &["PATH"], cwd), Path::new("/runtime"));
+        let account = set.with_vars([("PATH".to_string(), "/account".to_string())]);
+        assert_eq!(account.data_dir(".x", &["PATH"], cwd), Path::new("/account"));
+        // Read as the agent reads it: `~`, and a folder relative to where it runs.
+        let tilde = Home::User.with_vars([("PATH".to_string(), "~/runtime".to_string())]);
+        assert_eq!(tilde.data_dir(".x", &["PATH"], cwd), duolo_core::process::home_dir().join("runtime"));
+        let relative = Home::User.with_vars([("PATH".to_string(), "runtime".to_string())]);
+        assert_eq!(relative.data_dir(".x", &["PATH"], cwd), cwd.join("runtime"));
+        // A config folder named relatively is in the task's folder too, not where Duolo runs.
+        let conf = Home::User.with_vars([("PATH".to_string(), "conf".to_string())]);
+        assert_eq!(conf.config_file(".x/s.json", Some("PATH"), Some("s.json"), cwd), cwd.join("conf/s.json"));
+    }
+
+    /// A home folder set for the agent alone: its default folders and `~` are there, not in the user's.
+    #[test]
+    fn the_agents_own_home_folder_counts() {
+        let name = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+        let cwd = Path::new("/w/1-x");
+        for root in [std::env::temp_dir().join("duolo-home-a"), std::env::temp_dir().join("duolo-home-b")] {
+            let home = Home::User.with_vars([(name.to_string(), root.display().to_string())]);
+            assert_eq!(home.data_dir(".x", &["DUOLO_NO_SUCH_VAR"], cwd), root.join(".x"));
+            assert_eq!(home.config_file(".x.json", None, None, cwd), root.join(".x.json"));
+            let tilde = home.with_vars([("X_DIR".to_string(), "~/runtime".to_string())]);
+            assert_eq!(tilde.data_dir(".x", &["X_DIR"], cwd), root.join("runtime"));
+        }
+        assert_eq!(Home::User.home(), duolo_core::process::home_dir());
+    }
+
+    #[test]
+    fn variable_names_ignore_case_on_windows() {
+        assert!(same_var("GEMINI_CLI_TRUSTED_FOLDERS_PATH", "gemini_cli_trusted_folders_path", true));
+        assert!(!same_var("GEMINI_CLI_TRUSTED_FOLDERS_PATH", "gemini_cli_trusted_folders_path", false));
+        // On Windows the later one set wins, whatever its case.
+        let vars = [
+            ("Qwen_Runtime_Dir".to_string(), std::ffi::OsString::from("/a")),
+            ("QWEN_RUNTIME_DIR".to_string(), std::ffi::OsString::from("/b")),
+        ];
+        let found = vars.iter().rev().find(|(var, _)| same_var(var, "qwen_runtime_dir", true)).map(|(_, v)| v);
+        assert_eq!(found.map(|v| v.to_str().unwrap()), Some("/b"));
+        assert_eq!(Home::At("/h".into()).with_vars([("PATH".into(), "/r".into())]), Home::At("/h".into()));
     }
 
     /// DeepSeek Harness's compressed log: the session id is published, the file itself is never read.
@@ -683,6 +808,15 @@ mod tests {
         *r.others.lock().unwrap() = vec!["bbb-222".into()];
         assert_eq!(r.poll(), vec![Entry::User("writer".into())]);
         assert_eq!(r.session.lock().unwrap().as_deref(), Some("aaa-111"));
+        // Claimed by another agent later (another task in the same folder): not read any further.
+        *r.others.lock().unwrap() = vec!["bbb-222".into(), "aaa-111".into()];
+        writeln!(
+            fs::OpenOptions::new().append(true).open(dir.join("aaa-111.jsonl")).unwrap(),
+            r#"{{"type":"user","timestamp":"{now}Z","message":{{"content":"theirs"}}}}"#
+        )
+        .unwrap();
+        assert_eq!(r.poll(), Vec::new());
+        assert_eq!(*r.session.lock().unwrap(), None);
 
         // 不像编号的（会被当成选项）不交出去。
         thread::sleep(Duration::from_millis(20));

@@ -58,7 +58,6 @@ interrupt = "\u001B"
 # Enter that arrives together with the pasted text is taken as part of the paste (a new line in the input box),
 # and the message then sits there; checked on 2.189.0 that an Enter 300 ms later sends it.
 submit_delay_ms = 300
-submit_retry = { every_ms = 1000, for_ms = 30000 }
 
 # Chat mode: `codebuddy --acp`, the same sessions as the terminal.
 [chat]

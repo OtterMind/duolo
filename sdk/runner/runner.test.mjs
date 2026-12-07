@@ -11,6 +11,8 @@ const script = new URL("./runner.mjs", import.meta.url).pathname;
 function runner(t, env = {}) {
   const child = spawn(process.execPath, [script], { stdio: ["pipe", "pipe", "inherit"], env: { ...process.env, ...env } });
   t.after(() => child.kill());
+  // A test may still have writes buffered when it ends the runner: their EPIPE is expected, not a failure.
+  child.stdin.on("error", () => {});
   const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
   const next = async () => JSON.parse((await lines.next()).value);
   const send = (msg) => child.stdin.write(JSON.stringify({ jsonrpc: "2.0", ...msg }) + "\n");

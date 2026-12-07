@@ -1851,6 +1851,7 @@
   "error.reviewChanged": "审阅已经换了一轮。请先看最新一轮，再试一次。",
   "error.taskChanged": "任务在你看过之后有了变化。先看看它现在在做什么，再试一次。",
   "error.hostTooOld": "{host} 上的 Duolo 版本太旧，做不了这件事。在那里更新后再试。",
+  "error.hostTooOldUnnamed": "运行这个任务的那台机器上的 Duolo 版本太旧，做不了这件事。在那里更新后再试。",
   "notify.reviewDecide": "{agent} 审出的 {count} 条，写代码的 Agent 不打算改，等你决定要不要改。",
   "notify.more": "{text}（另外还有 {count} 件）",
   "review.focus": "重点看：{focus}",

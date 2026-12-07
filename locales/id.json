@@ -1851,6 +1851,7 @@
   "error.reviewChanged": "Tinjauan sudah pindah ke putaran yang lebih baru. Lihat yang terbaru, lalu coba lagi.",
   "error.taskChanged": "Tugas berubah sejak Anda melihatnya. Periksa apa yang sedang dikerjakannya, lalu coba lagi.",
   "error.hostTooOld": "Duolo di {host} terlalu lama untuk ini. Perbarui di sana, lalu coba lagi.",
+  "error.hostTooOldUnnamed": "Duolo di komputer tempat tugas ini berjalan terlalu lama untuk ini. Perbarui di sana, lalu coba lagi.",
   "notify.reviewDecide": "Agen penulis tidak akan memperbaiki {count} temuan dari tinjauan {agent}. Putuskan apakah dibiarkan.",
   "notify.more": "{text} (+{count} lainnya)",
   "review.focus": "Diminta memperhatikan: {focus}",

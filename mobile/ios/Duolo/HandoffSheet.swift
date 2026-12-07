@@ -23,7 +23,7 @@ struct HandoffSheet: View {
         _to = State(initialValue: Handoff.defaultAgent(task, agents: agents))
     }
 
-    private var agents: [AgentOption] { model.overview?.agents ?? [task.writer, task.reviewer] }
+    private var agents: [AgentOption] { model.overview?.agents(for: task) ?? [task.writer, task.reviewer] }
     private var picked: AgentOption { agents.first { $0.kind == to } ?? task.reviewer }
     private var mode: HandoffMode { reviewing ? .review : fork ? .fork : .relay }
     private var check: Handoff.Check { Handoff.check(task, to: picked, mode: mode) }

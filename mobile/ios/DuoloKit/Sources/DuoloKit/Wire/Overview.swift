@@ -9,12 +9,24 @@ public struct AgentOption: Codable, Hashable, Sendable {
     public var color: String?
     /// Whether it can review in the background; nil from computers that don't say.
     public var reviews: Bool?
+    /// In `Overview.agents`: installed only on a remote host, not on the computer; never offered for the computer's tasks.
+    public var elsewhere: Bool = false
 
-    public init(kind: String, name: String, color: String? = nil, reviews: Bool? = nil) {
+    public init(kind: String, name: String, color: String? = nil, reviews: Bool? = nil, elsewhere: Bool = false) {
         self.kind = kind
         self.name = name
         self.color = color
         self.reviews = reviews
+        self.elsewhere = elsewhere
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        kind = try c.decode(String.self, forKey: .kind)
+        name = try c.decode(String.self, forKey: .name)
+        color = try c.decodeIfPresent(String.self, forKey: .color)
+        reviews = try c.decodeIfPresent(Bool.self, forKey: .reviews)
+        elsewhere = try c.value(.elsewhere, or: false)
     }
 }
 
@@ -27,6 +39,8 @@ public struct ProjectOverview: Codable, Hashable, Sendable, Identifiable {
     public var host: String? = nil
     /// Features the computer has (`Overview.features`) but this project's host doesn't yet.
     public var missing: [String] = []
+    /// The agents installed on its remote host; empty for the computer's own projects and from old computers.
+    public var agents: [AgentOption] = []
 
     /// What the lists show: the name, and the host for a remote project ("shop · Ubuntu").
     public var label: String { host.map { "\(name) · \($0)" } ?? name }
@@ -39,6 +53,7 @@ public struct ProjectOverview: Codable, Hashable, Sendable, Identifiable {
         branches = try c.value(.branches, or: [])
         host = try c.decodeIfPresent(String.self, forKey: .host)
         missing = try c.value(.missing, or: [])
+        agents = try c.value(.agents, or: [])
     }
 }
 

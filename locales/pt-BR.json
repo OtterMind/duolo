@@ -1851,6 +1851,7 @@
   "error.reviewChanged": "A revisão já passou para uma rodada mais nova. Veja a mais recente e tente de novo.",
   "error.taskChanged": "A tarefa mudou desde que você a viu. Veja o que ela está fazendo agora e tente de novo.",
   "error.hostTooOld": "O Duolo em {host} é antigo demais para isso. Atualize lá e tente de novo.",
+  "error.hostTooOldUnnamed": "O Duolo na máquina onde esta tarefa roda é antigo demais para isso. Atualize lá e tente de novo.",
   "notify.reviewDecide": "O agente que escreve não vai corrigir {count} {count|item|itens} da revisão de {agent}. Decida se {count|fica|ficam} assim.",
   "notify.more": "{text} (+{count} outros)",
   "review.focus": "Pediu atenção a: {focus}",

@@ -1851,6 +1851,7 @@
   "error.reviewChanged": "Das Review ist schon in einer neueren Runde. Sieh dir die neueste an und versuche es dann noch einmal.",
   "error.taskChanged": "Die Aufgabe hat sich geändert, seit du sie angesehen hast. Sieh nach, was sie gerade tut, und versuch es dann noch einmal.",
   "error.hostTooOld": "Duolo auf {host} ist dafür zu alt. Aktualisiere es dort und versuche es dann noch einmal.",
+  "error.hostTooOldUnnamed": "Duolo auf dem Rechner, auf dem diese Aufgabe läuft, ist dafür zu alt. Aktualisiere es dort und versuche es dann noch einmal.",
   "notify.reviewDecide": "Der schreibende Agent behebt {count} {count|Punkt|Punkte} aus dem Review von {agent} nicht. Entscheide, ob {count|er bleiben darf|sie bleiben dürfen}.",
   "notify.more": "{text} (+{count} weitere)",
   "review.focus": "Besonders prüfen: {focus}",

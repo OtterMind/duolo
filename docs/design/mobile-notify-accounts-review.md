@@ -254,7 +254,10 @@ pub round: u32,
 - 发出后最多等 25 秒。收到结果就照结果说（成功不打扰；失败发一条本地通知说原因）；没等到结果时说"不确定有没有做成，打开 Duolo 查看"。
 - 电脑照决定的规则处理：发出超过 5 分钟才到的不执行；`only_safe` 的方案再按同样的规则判断一遍，不满足回 `planNeedsReview`。
   这些按钮只在电脑的 `features` 里有 `push_actions` 时才放，旧电脑不会收到。
-- 这台电脑连着的 WSL 主机上的方案、任务，第一版在通知里只有"查看"（规则 3：方案编号只在各自的主机里唯一）。
+- 这台电脑连着的 WSL 主机上的方案、任务，第一版在通知里只有"查看"（规则 3：方案编号只在各自的主机里唯一，
+  验证过的来源电脑也分不出是桌面还是它的 WSL 主机）。电脑给 WSL 主机任务的推送不带 `plan`、`plan_safe`
+  （`reminders::remote_notice`），手机因此不放批准按钮。以后要在锁屏上批准 WSL 主机的方案，推送和批准命令都要带上主机名，
+  由电脑按主机转发。
 
 - **iOS**：启动时注册几个固定的 category（`plan`、`issues`、`written`、`open`），扩展按 `reason` 设 `categoryIdentifier`。
   按钮不带 `.foreground`，点了在后台执行：`AppDelegate.userNotificationCenter(_:didReceive:)` 按上面的规则投递和等待。

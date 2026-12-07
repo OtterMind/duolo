@@ -1851,6 +1851,7 @@
   "error.reviewChanged": "İnceleme daha yeni bir tura geçti. En son turu inceleyip tekrar dene.",
   "error.taskChanged": "Siz baktıktan sonra görev değişti. Şu anda ne yaptığına bakıp yeniden deneyin.",
   "error.hostTooOld": "{host} üzerindeki Duolo bunun için fazla eski. Orada güncelle ve tekrar dene.",
+  "error.hostTooOldUnnamed": "Bu görevin çalıştığı yerdeki Duolo bunun için fazla eski. Orada güncelle ve tekrar dene.",
   "notify.reviewDecide": "Yazan ajan, {agent} incelemesindeki {count} maddeyi düzeltmeyecek. Öyle kalıp kalmayacağına sen karar ver.",
   "notify.more": "{text} (+{count} daha)",
   "review.focus": "Özellikle bakılacak: {focus}",

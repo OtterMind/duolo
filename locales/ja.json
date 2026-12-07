@@ -1851,6 +1851,7 @@
   "error.reviewChanged": "レビューは新しい回に進みました。最新の回を確認してから、もう一度お試しください。",
   "error.taskChanged": "確認したあとでタスクが変わりました。いまの状態を確認してから、もう一度お試しください。",
   "error.hostTooOld": "{host} の Duolo が古いため、この操作はできません。そちらで更新してからもう一度お試しください。",
+  "error.hostTooOldUnnamed": "このタスクが動いている環境の Duolo が古いため、この操作はできません。そちらで更新してからもう一度お試しください。",
   "notify.reviewDecide": "{agent} のレビューで出た {count} 件を、書いている Agent は直さないと言っています。そのままでよいか決めてください。",
   "notify.more": "{text}（ほか {count} 件）",
   "review.focus": "重点的に見てほしい点：{focus}",

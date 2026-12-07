@@ -60,8 +60,9 @@ public struct Localizer: Sendable {
 
     public func has(_ key: String) -> Bool { base[key] != nil }
 
-    /// Error codes whose desktop text has a `{plugin}` the phone is not sent, and the text to use instead (same as Android).
-    private static let unnamed = ["pluginUnavailable": "pluginUnavailableUnnamed"]
+    /// Error codes whose desktop text names something (`{plugin}`, `{host}`) the phone is not sent, and the text to use
+    /// instead (same as Android).
+    private static let unnamed = ["pluginUnavailable": "pluginUnavailableUnnamed", "hostTooOld": "hostTooOldUnnamed"]
 
     /// 错误码对应的说明。Only the code reaches the phone, so a text that would name a plugin uses its unnamed version.
     public func error(_ code: String) -> String {

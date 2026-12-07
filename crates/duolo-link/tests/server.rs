@@ -35,6 +35,7 @@ impl Host for FakeHost {
             branches: vec![],
             host: None,
             missing: vec![],
+            agents: vec![],
         };
         Overview {
             projects: vec![project],

@@ -570,9 +570,10 @@ final class AppModel {
         for j in accounts!.agents[i].accounts.indices { accounts!.agents[i].accounts[j].chosen = accounts!.agents[i].accounts[j].id == id }
     }
 
-    /// The account task `task`'s writer uses, and its most used window, once the accounts are known.
+    /// The account task `task`'s writer uses, and its most used window, once the accounts are known. None for a remote
+    /// host's task: the accounts are this computer's (docs/design/mobile-architecture-rules.md, rule 3).
     func usage(of task: TaskOverview) -> (account: AccountOverview, window: UsageWindowOverview)? {
-        guard let id = task.account, let agent = accounts?.agents.first(where: { $0.agent.kind == task.writer.kind }),
+        guard task.host == nil, let id = task.account, let agent = accounts?.agents.first(where: { $0.agent.kind == task.writer.kind }),
             let account = agent.accounts.first(where: { $0.id == id })
         else { return nil }
         let windows = account.windows.filter { $0.model == nil }

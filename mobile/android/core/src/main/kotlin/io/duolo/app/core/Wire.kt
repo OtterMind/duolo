@@ -40,7 +40,14 @@ val WireJson = Json {
 /** `color` 是图标的颜色（插件的 `icon_color`，`#rrggbb`）；没有时用文字的颜色。`reviews`: whether it can review in the
  *  background; null from computers that don't say. */
 @Serializable
-data class AgentOption(val kind: String, val name: String, val color: String? = null, val reviews: Boolean? = null)
+data class AgentOption(
+    val kind: String,
+    val name: String,
+    val color: String? = null,
+    val reviews: Boolean? = null,
+    /** In [Overview.agents]: installed only on a remote host, not on the computer; never offered for the computer's tasks. */
+    val elsewhere: Boolean = false,
+)
 
 @Serializable
 data class ProjectOverview(
@@ -52,6 +59,8 @@ data class ProjectOverview(
     val host: String? = null,
     /** Features the computer has ([Overview.features]) but this project's host doesn't yet. */
     val missing: List<String> = emptyList(),
+    /** The agents installed on its remote host; empty for the computer's own projects and from old computers. */
+    val agents: List<AgentOption> = emptyList(),
 ) {
     /** What the lists show: the name, and the host for a remote project ("shop · Ubuntu"). */
     val label: String get() = host?.let { "$name · $it" } ?: name

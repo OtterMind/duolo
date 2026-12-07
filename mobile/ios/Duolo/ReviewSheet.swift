@@ -20,7 +20,7 @@ struct ReviewSheet: View {
     private var availability: Availability { model.availability(Feature.reviewWith, task: task) }
     /// The agents that can review first; the writer last (it reviews its own work less well).
     private var agents: [AgentOption] {
-        let all = model.overview?.agents ?? [task.reviewer]
+        let all = model.overview?.agents(for: task) ?? [task.reviewer]
         return all.filter { $0.kind != task.writer.kind } + all.filter { $0.kind == task.writer.kind }
     }
     private var picked: AgentOption { agents.first { $0.kind == reviewer } ?? task.reviewer }

@@ -650,6 +650,10 @@ pub struct AgentOption {
     /// Whether it can review in the background (`Engine::reviews_in_background`); unknown from old computers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reviews: Option<bool>,
+    /// In [`Overview::agents`]: installed only on a remote host, not on this computer. Offered for new tasks there, never
+    /// for this computer's tasks; a remote task's candidates are its project's [`ProjectOverview::agents`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub elsewhere: bool,
 }
 
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -671,6 +675,11 @@ pub struct ProjectOverview {
     /// tasks and say the host is too old.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub missing: Vec<String>,
+    /// The agents installed on the project's remote host, as it knows them (whether each reviews); a remote task's
+    /// reviewer and handoff candidates. Empty for this computer's projects: theirs are [`Overview::agents`] not
+    /// [`AgentOption::elsewhere`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub agents: Vec<AgentOption>,
 }
 
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]

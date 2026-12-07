@@ -259,6 +259,15 @@
       { "notice": { "state": "passed" }, "urgent": false }
     ]
   },
+  "hostAgents": {
+    "comment": "Which agents a task can be reviewed by or handed to (docs/design/mobile-architecture-rules.md, rule 3): a remote host's task, those its project says the host has (project.agents); the computer's own, the overview's agents not marked elsewhere (only on a remote host). An old computer sends neither: all of them.",
+    "agents": [{ "kind": "claude", "name": "Claude", "reviews": true }, { "kind": "aider", "name": "Aider", "elsewhere": true }],
+    "cases": [
+      { "name": "the computer's task", "task": { "project": "shop" }, "out": ["claude"] },
+      { "name": "a remote task gets its host's", "task": { "project": "wsl-shop", "host": "Ubuntu" }, "projectAgents": [{ "kind": "aider", "name": "Aider", "reviews": false }], "out": ["aider"] },
+      { "name": "an old host sends no list", "task": { "project": "wsl-shop", "host": "Ubuntu" }, "projectAgents": [], "out": ["claude"] }
+    ]
+  },
   "withdraw": {
     "comment": "Which delivered notifications a phone withdraws, judged by an overview the computer sent after them (an overview stored on the phone may be older than the push): the task is gone; a notification naming what it is about (keys) once none of those still waits, whatever the task's state (a plan's while Duolo Bot works on); one naming nothing once the task's state changed. task null: the task is gone.",
     "cases": [

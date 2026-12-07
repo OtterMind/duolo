@@ -1851,6 +1851,7 @@
   "error.reviewChanged": "La revisione è passata a un turno più recente. Guarda l’ultimo, poi riprova.",
   "error.taskChanged": "L'attività è cambiata da quando l'hai guardata. Controlla cosa sta facendo ora, poi riprova.",
   "error.hostTooOld": "Duolo su {host} è troppo vecchio per questo. Aggiornalo lì, poi riprova.",
+  "error.hostTooOldUnnamed": "Duolo sulla macchina dove gira questa attività è troppo vecchio per questo. Aggiornalo lì, poi riprova.",
   "notify.reviewDecide": "L’agente che scrive non correggerà {count} {count|punto|punti} della revisione di {agent}. Decidi se {count|lasciarlo|lasciarli} così.",
   "notify.more": "{text} (+{count} altri)",
   "review.focus": "Da guardare in particolare: {focus}",

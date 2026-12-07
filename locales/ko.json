@@ -1851,6 +1851,7 @@
   "error.reviewChanged": "리뷰가 새 차수로 넘어갔어요. 최신 차수를 확인한 뒤 다시 시도하세요.",
   "error.taskChanged": "확인한 뒤 작업이 바뀌었습니다. 지금 무엇을 하는지 확인한 다음 다시 시도하세요.",
   "error.hostTooOld": "{host}의 Duolo 버전이 너무 오래돼서 할 수 없어요. 그쪽에서 업데이트한 뒤 다시 시도하세요.",
+  "error.hostTooOldUnnamed": "이 작업이 실행되는 곳의 Duolo 버전이 너무 오래돼서 할 수 없어요. 그쪽에서 업데이트한 뒤 다시 시도하세요.",
   "notify.reviewDecide": "{agent} 리뷰에서 나온 {count}개 항목을 작성 Agent가 고치지 않겠다고 했어요. 그대로 둘지 정해 주세요.",
   "notify.more": "{text} (외 {count}건)",
   "review.focus": "중점 확인: {focus}",

@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.sp
 import io.duolo.app.core.AgentOption
 import io.duolo.app.core.Feature
 import io.duolo.app.core.TaskOverview
+import io.duolo.app.core.agentsFor
 import io.duolo.app.core.reviewBody
 
 /** "Start Review", "Review Again", or "Re-review" once the writer answered some findings (the desktop's wording). */
@@ -64,7 +65,7 @@ fun ReviewSheet(task: TaskOverview, close: () -> Unit) {
     var sending by remember { mutableStateOf(false) }
     val availability = model.availability(Feature.REVIEW_WITH, task)
     // The agents that can review first; the writer last (it reviews its own work less well).
-    val all = model.overview?.agents ?: listOf(task.reviewer)
+    val all = model.overview?.agentsFor(task) ?: listOf(task.reviewer)
     val agents = all.filter { it.kind != task.writer.kind } + all.filter { it.kind == task.writer.kind }
     val picked = agents.firstOrNull { it.kind == reviewer } ?: task.reviewer
     val canReview = picked.reviews != false

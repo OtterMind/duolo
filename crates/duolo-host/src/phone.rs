@@ -160,6 +160,7 @@ impl PhoneView {
                     branches,
                     host: None,
                     missing: Vec::new(),
+                    agents: Vec::new(),
                 });
             }
             for task in &project.tasks {
@@ -378,11 +379,12 @@ fn bot_home_overview(engine: &Engine) -> BotHomeOverview {
 }
 
 /// Adds a host's agents to the phones' list, once each: a WSL host often has agents this computer doesn't, and a
-/// phone creating a task on it picks from this list.
+/// phone creating a task on it picks from this list. Those this computer doesn't have are marked
+/// [`AgentOption::elsewhere`].
 pub fn add_agents(into: &mut Vec<AgentOption>, agents: Vec<AgentOption>) {
     for agent in agents {
         if !into.iter().any(|a| a.kind == agent.kind) {
-            into.push(agent);
+            into.push(AgentOption { elsewhere: true, ..agent });
         }
     }
 }
@@ -427,6 +429,7 @@ pub fn remote_part(host: &str, name: &str, overview: Overview) -> RemotePart {
             id: crate::hosts::remote_project(host, &p.id),
             host: Some(name.to_string()),
             missing: missing.clone(),
+            agents: overview.agents.clone(),
             ..p
         })
         .collect();
@@ -437,6 +440,9 @@ pub fn remote_part(host: &str, name: &str, overview: Overview) -> RemotePart {
             id: TaskId(crate::hosts::remote_task(host, t.id.0)),
             project: crate::hosts::remote_project(host, &t.project),
             host: Some(name.to_string()),
+            // Its accounts are the host's: phones show and switch this computer's only, for now (docs/design/
+            // mobile-architecture-rules.md, rule 3).
+            account: None,
             ..t
         })
         .collect();
@@ -533,6 +539,7 @@ pub fn agent_option(engine: &Engine, kind: &AgentKind) -> AgentOption {
         name: engine.agents().name(kind),
         color: engine.agents().get(kind).ok().and_then(|p| p.icon_color()).map(str::to_string),
         reviews: Some(engine.reviews_in_background(kind)),
+        elsewhere: false,
     }
 }
 
@@ -848,11 +855,17 @@ mod tests {
 
     #[test]
     fn a_hosts_agents_join_the_list_once() {
-        let option =
-            |kind: &str| AgentOption { kind: kind.into(), name: kind.to_uppercase(), color: None, reviews: None };
+        let option = |kind: &str| AgentOption {
+            kind: kind.into(),
+            name: kind.to_uppercase(),
+            color: None,
+            reviews: None,
+            elsewhere: false,
+        };
         let mut list = vec![option("a")];
         add_agents(&mut list, vec![option("a"), option("b")]);
         assert_eq!(list.iter().map(|a| a.kind.as_str()).collect::<Vec<_>>(), ["a", "b"]);
+        assert_eq!(list.iter().map(|a| a.elsewhere).collect::<Vec<_>>(), [false, true], "b is only on the host");
     }
 
     #[test]

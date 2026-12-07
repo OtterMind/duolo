@@ -94,6 +94,25 @@ import Testing
             #expect(out == c["out"].string, "\(c["name"].string)")
         }
     }
+
+    @Test func hostAgentsLikeTheContract() throws {
+        let contract = behavior["hostAgents"]
+        for c in contract["cases"].array {
+            var project: [String: JSONValue] = ["id": c["task"]["project"], "name": .string("shop")]
+            if case .array = c["projectAgents"] { project["agents"] = c["projectAgents"] }
+            let overview = try JSONValue.object([
+                "rev": .int(1), "agents": contract["agents"], "projects": .array([.object(project)]),
+            ]).decoded(Overview.self)
+            var task: [String: JSONValue] = [
+                "id": .int(3), "project": c["task"]["project"], "title": .string("t"), "status": .string("idle"),
+                "writer": .object(["kind": .string("claude"), "name": .string("Claude")]),
+                "reviewer": .object(["kind": .string("codex"), "name": .string("Codex")]), "updatedAt": .int(1),
+            ]
+            if case .string = c["task"]["host"] { task["host"] = c["task"]["host"] }
+            let agents = overview.agents(for: try JSONValue.object(task).decoded(TaskOverview.self))
+            #expect(agents.map(\.kind) == c["out"].array.map(\.string), "\(c["name"].string)")
+        }
+    }
 }
 
 /// The handoff sheet and how usage reads (contract `handoff`, `usage`).

@@ -462,10 +462,11 @@ extension JSONValue {
         #expect(zh("state.issues", ["count": "2"]) == "2 个问题")
         #expect(zh("no.such.key") == "no.such.key")
         #expect(zh.error("promptChanged") != "promptChanged" && zh.error("weird").contains("weird"))
-        // The phone gets only the code, so the plugin's name is never shown as a raw placeholder.
+        // The phone gets only the code, so a plugin's or host's name is never shown as a raw placeholder.
         for (code, _) in Localizer.locales {
             let t = Localizer(code: code, directory: dir)
             #expect(t.error("pluginUnavailable") == t("error.pluginUnavailableUnnamed") && !t.error("pluginUnavailable").contains("{"), "\(code)")
+            #expect(t.error("hostTooOld") == t("error.hostTooOldUnnamed") && !t.error("hostTooOld").contains("{"), "\(code)")
         }
     }
 }

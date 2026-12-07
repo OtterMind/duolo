@@ -678,8 +678,10 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         }
     }
 
-    /** The account [task]'s writer uses, and its most used window, once the accounts are known. */
+    /** The account [task]'s writer uses, and its most used window, once the accounts are known. None for a remote host's
+     *  task: the accounts are this computer's (docs/design/mobile-architecture-rules.md, rule 3). */
     fun usage(task: TaskOverview): Pair<AccountOverview, UsageWindowOverview>? {
+        if (task.host != null) return null
         val id = task.account ?: return null
         val account = accounts?.agents?.firstOrNull { it.agent.kind == task.writer.kind }?.accounts?.firstOrNull { it.id == id } ?: return null
         val windows = account.windows.filter { it.model == null }.ifEmpty { account.windows }

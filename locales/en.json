@@ -1851,6 +1851,7 @@
   "error.reviewChanged": "The review has moved on to a newer round. Look at the latest one, then try again.",
   "error.taskChanged": "The task changed since you looked. Check what it's doing now, then try again.",
   "error.hostTooOld": "Duolo on {host} is too old for this. Update it there, then try again.",
+  "error.hostTooOldUnnamed": "Duolo on the computer this task runs on is too old for this. Update it there, then try again.",
   "notify.reviewDecide": "The writer won't fix {count} {count|finding|findings} from {agent}'s review. Decide whether to leave {count|it|them}.",
   "notify.more": "{text} (+{count} more)",
   "review.focus": "Asked to look at: {focus}",

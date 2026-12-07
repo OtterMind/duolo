@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.sp
 import io.duolo.app.core.Handoff
 import io.duolo.app.core.HandoffMode
 import io.duolo.app.core.TaskOverview
+import io.duolo.app.core.agentsFor
 
 /**
  * Hand the task to another agent, like the desktop's HandoffDialog: who, what (continue or review), where (take over here or
@@ -55,7 +56,7 @@ import io.duolo.app.core.TaskOverview
 fun HandoffSheet(task: TaskOverview, close: () -> Unit) {
     val model = LocalModel.current
     val t = model.t
-    val agents = model.overview?.agents ?: listOf(task.writer, task.reviewer)
+    val agents = model.overview?.agentsFor(task) ?: listOf(task.writer, task.reviewer)
     var to by rememberSaveable(task.id) { mutableStateOf(Handoff.defaultAgent(task, agents)) }
     var reviewing by rememberSaveable(task.id) { mutableStateOf(false) }
     var fork by rememberSaveable(task.id) { mutableStateOf(false) }

@@ -1851,6 +1851,7 @@
   "error.reviewChanged": "Bài xem xét đã sang vòng mới. Hãy xem vòng mới nhất rồi thử lại.",
   "error.taskChanged": "Nhiệm vụ đã thay đổi kể từ lúc bạn xem. Hãy xem nó đang làm gì rồi thử lại.",
   "error.hostTooOld": "Duolo trên {host} đã quá cũ để làm việc này. Hãy cập nhật ở đó rồi thử lại.",
+  "error.hostTooOldUnnamed": "Duolo ở nơi tác vụ này đang chạy đã quá cũ để làm việc này. Hãy cập nhật ở đó rồi thử lại.",
   "notify.reviewDecide": "Agent viết code sẽ không sửa {count} mục trong bài xem xét của {agent}. Hãy quyết định có để nguyên không.",
   "notify.more": "{text} (+{count} việc khác)",
   "review.focus": "Cần xem kỹ: {focus}",

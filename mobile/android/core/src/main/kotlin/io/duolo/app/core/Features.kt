@@ -45,3 +45,11 @@ fun Overview.availability(feature: String, task: TaskOverview? = null): Availabi
     val project = task?.let { t -> projects.firstOrNull { it.id == t.project } } ?: return Availability.Available
     return if (feature in project.missing) Availability.HostTooOld(project.host ?: task.host ?: "") else Availability.Available
 }
+
+/** The agents [task] can be reviewed by or handed to: those on the host it runs on, as that host knows them
+ *  (docs/design/mobile-architecture-rules.md, rule 3). An old computer doesn't tell them apart: all of them. Same as iOS. */
+fun Overview.agentsFor(task: TaskOverview): List<AgentOption> {
+    val project = projects.firstOrNull { it.id == task.project }
+    if (task.host != null && project != null && project.agents.isNotEmpty()) return project.agents
+    return agents.filterNot { it.elsewhere }
+}

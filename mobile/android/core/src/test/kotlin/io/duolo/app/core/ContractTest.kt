@@ -523,6 +523,8 @@ class BehaviorContractTest {
             val t = Localizer(code) { dir.resolve(it).inputStream() }
             assertEquals(code, t("error.pluginUnavailableUnnamed"), t.error("pluginUnavailable"))
             assertTrue(code, "{" !in t.error("pluginUnavailable"))
+            assertEquals(code, t("error.hostTooOldUnnamed"), t.error("hostTooOld"))
+            assertTrue(code, "{" !in t.error("hostTooOld"))
         }
     }
 

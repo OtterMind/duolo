@@ -1251,6 +1251,8 @@
   "review.sendItems": "Enviar {n} para {agent}",
   "review.recheck": "Revisar de novo",
   "review.noReviewers": "Nenhum agente pode revisar ainda. Instale um ou ative o plugin dele em Ajustes → Plugins.",
+  "review.checkingReviewers": "Verificando quais agentes podem revisar…",
+  "review.reviewersUnknown": "Não foi possível verificar quais agentes estão instalados. Reinicie o Duolo para verificar de novo.",
   "review.showFull": "Revisão completa",
   "review.hideFull": "Ocultar revisão completa",
   "review.earlier": "Rodadas anteriores ({n})",

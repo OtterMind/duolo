@@ -1251,6 +1251,8 @@
   "review.sendItems": "Gửi {n} mục cho {agent}",
   "review.recheck": "Xem Xét Lại",
   "review.noReviewers": "Chưa có agent nào có thể xem xét. Hãy cài một agent, hoặc bật plugin của nó trong Cài đặt → Plugin.",
+  "review.checkingReviewers": "Đang kiểm tra những agent có thể xem xét…",
+  "review.reviewersUnknown": "Không kiểm tra được những agent đã cài. Hãy khởi động lại Duolo để kiểm tra lại.",
   "review.showFull": "Toàn bộ bản xem xét",
   "review.hideFull": "Ẩn toàn bộ bản xem xét",
   "review.earlier": "Các vòng trước ({n})",

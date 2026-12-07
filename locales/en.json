@@ -1251,6 +1251,8 @@
   "review.sendItems": "Send {n} to {agent}",
   "review.recheck": "Re-review",
   "review.noReviewers": "No agent can review yet. Install one, or turn its plugin on in Settings → Plugins.",
+  "review.checkingReviewers": "Checking which agents can review…",
+  "review.reviewersUnknown": "Couldn't check which agents are installed. Restart Duolo to check again.",
   "review.showFull": "Full review",
   "review.hideFull": "Hide full review",
   "review.earlier": "Earlier rounds ({n})",

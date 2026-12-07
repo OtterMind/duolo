@@ -1251,6 +1251,8 @@
   "review.sendItems": "把 {n} 条交给 {agent}",
   "review.recheck": "复审",
   "review.noReviewers": "还没有能审阅的 Agent。装一个，或者在设置 → 插件里打开它的插件。",
+  "review.checkingReviewers": "正在检查哪些 Agent 能审阅…",
+  "review.reviewersUnknown": "没能检查本机装了哪些 Agent。重启 Duolo 再检查一次。",
   "review.showFull": "完整结论",
   "review.hideFull": "收起完整结论",
   "review.earlier": "之前的 {n} 轮",

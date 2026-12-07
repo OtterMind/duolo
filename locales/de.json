@@ -1251,6 +1251,8 @@
   "review.sendItems": "{n} an {agent} senden",
   "review.recheck": "Erneut prüfen",
   "review.noReviewers": "Noch kann kein Agent prüfen. Installiere einen oder schalte sein Plugin unter Einstellungen → Plugins ein.",
+  "review.checkingReviewers": "Prüfe, welche Agenten prüfen können…",
+  "review.reviewersUnknown": "Konnte nicht prüfen, welche Agenten installiert sind. Starte Duolo neu, um erneut zu prüfen.",
   "review.showFull": "Ganze Prüfung",
   "review.hideFull": "Ganze Prüfung ausblenden",
   "review.earlier": "Frühere Runden ({n})",

@@ -1,0 +1,204 @@
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import "../styles.css";
+import { api, type Task } from "../lib/api";
+import type { AgentOption, EnvStatus } from "../lib/agents";
+import { ReviewPanel } from "./ReviewPanel";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const task = {
+  id: 7,
+  branch: "duolo/7-export",
+  base: "main",
+  agents: [{ id: 1, kind: "claude", name: "Claude Code", role: "writer" }],
+  reviewer: { kind: "codex", name: "Codex" },
+  reviewingSince: null,
+  review: {
+    finishedAt: 1_700_000_000,
+    ok: true,
+    verdict: "issues",
+    issues: 1,
+    summary: "One issue",
+    output: "[ISSUES 1] One issue",
+    round: 1,
+    reviewer: { kind: "codex", name: "Codex" },
+    reason: null,
+    findings: [
+      {
+        id: 1,
+        severity: "critical",
+        location: "src/order.rs:42",
+        text: "Check the total",
+        reply: { fixed: true, note: "Checked", at: 1_700_000_100 },
+        decision: null,
+        open: false,
+      },
+    ],
+  },
+  earlierReviews: [],
+} as unknown as Task;
+
+const reviewer = (id: string, name: string): AgentOption => ({
+  id,
+  name,
+  installed: true,
+  reviews: true,
+  install: "",
+  tooOld: null,
+  app: "",
+  signedIn: true,
+  canInstall: false,
+  canUpdate: false,
+  canSignIn: false,
+});
+
+/** More reviewers than fit in the list's 280px, so it scrolls even with room to spare. */
+const many = Array.from({ length: 10 }, (_, i) => reviewer(i === 0 ? "codex" : `agent-${i}`, `Reviewer ${i + 1}`));
+
+let root: Root | null = null;
+
+afterEach(() => {
+  act(() => root?.unmount());
+  root = null;
+  document.body.innerHTML = "";
+  vi.restoreAllMocks();
+});
+
+/**
+ * Renders the panel the way the app lays it out: under `.main`, which clips, in the top row of the panes. `top` is
+ * that row's height; null for a single pane filling the window.
+ */
+function renderPanel(agents: AgentOption[], envStatus: EnvStatus, top: number | null) {
+  document.documentElement.style.height = "100%";
+  document.body.style.cssText = "height: 100%; margin: 0";
+  const host = document.createElement("div");
+  host.id = "root";
+  document.body.append(host);
+  const pane = (panel: boolean) => (
+    <div className="pane" style={{ flex: "1 1 0" }}>
+      <div className="task">
+        <div className="topbar">Task</div>
+        <div className="task-body">
+          <div className="task-main" />
+          {panel && <ReviewPanel task={task} agents={agents} envStatus={envStatus} onError={() => {}} onClose={() => {}} />}
+        </div>
+      </div>
+    </div>
+  );
+  root = createRoot(host);
+  act(() =>
+    root!.render(
+      <div className="app">
+        <main className="main">
+          <div className={`panes ${top == null ? "" : "is-split"}`}>
+            <div className="pane-row" style={top == null ? { flex: "1 1 0" } : { flex: `0 0 ${top}px` }}>
+              {pane(true)}
+            </div>
+            {top != null && <div className="pane-row" style={{ flex: "1 1 0" }}>{pane(false)}</div>}
+          </div>
+        </main>
+      </div>,
+    ),
+  );
+}
+
+function openPicker() {
+  const button = [...document.querySelectorAll<HTMLButtonElement>(".review-foot button")].find(
+    (b) => b.textContent === "Re-review",
+  );
+  expect(button, "the Re-review button").toBeDefined();
+  act(() => button!.click());
+  const menu = document.querySelector<HTMLElement>(".review-foot .dropdown");
+  expect(menu, "the reviewer menu").not.toBeNull();
+  expect(getComputedStyle(menu!).position, "the stylesheet is applied").toBe("absolute");
+  return menu!;
+}
+
+/** What a click at the middle of `el` lands on: `el` itself only when it is on screen and nothing covers it. */
+function reachable(el: HTMLElement): boolean {
+  const r = el.getBoundingClientRect();
+  const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+  return !!hit && el.contains(hit);
+}
+
+/** Scrolls the menu's list so `item` shows, as a user would, then clicks where it is. */
+function clickItem(menu: HTMLElement, item: HTMLElement) {
+  const list = menu.querySelector<HTMLElement>(".menu-list")!;
+  list.scrollTop = item.offsetTop - list.offsetTop;
+  expect(reachable(item), `${item.textContent} can be clicked`).toBe(true);
+  const r = item.getBoundingClientRect();
+  act(() => (document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) as HTMLElement).click());
+}
+
+function expectInside(menu: HTMLElement) {
+  const r = menu.getBoundingClientRect();
+  const main = document.querySelector(".main")!.getBoundingClientRect();
+  expect(r.top).toBeGreaterThanOrEqual(main.top);
+  expect(r.bottom).toBeLessThanOrEqual(main.bottom);
+}
+
+describe("Re-review", () => {
+  it("opens a menu the first and the last reviewer can be picked from, above the footer", () => {
+    const start = vi.spyOn(api, "startReview").mockResolvedValue();
+    renderPanel(many, "done", null);
+    const menu = openPicker();
+    expectInside(menu);
+    const foot = document.querySelector(".review-foot")!.getBoundingClientRect();
+    expect(menu.getBoundingClientRect().bottom).toBeLessThanOrEqual(foot.bottom);
+    const items = [...menu.querySelectorAll<HTMLElement>(".menu-item")];
+    expect(items).toHaveLength(many.length);
+    clickItem(menu, items[items.length - 1]);
+    expect(start).toHaveBeenLastCalledWith(task.id, "agent-9");
+    clickItem(openPicker(), [...document.querySelectorAll<HTMLElement>(".review-foot .menu-item")][0]);
+    expect(start).toHaveBeenLastCalledWith(task.id, "codex");
+  });
+
+  it("keeps every reviewer reachable from the top pane of a split at its shortest", () => {
+    const start = vi.spyOn(api, "startReview").mockResolvedValue();
+    renderPanel(many, "done", 140);
+    const menu = openPicker();
+    expectInside(menu);
+    const items = [...menu.querySelectorAll<HTMLElement>(".menu-item")];
+    clickItem(menu, items[0]);
+    expect(start).toHaveBeenLastCalledWith(task.id, "codex");
+    const again = openPicker();
+    const last = [...again.querySelectorAll<HTMLElement>(".menu-item")];
+    clickItem(again, last[last.length - 1]);
+    expect(start).toHaveBeenLastCalledWith(task.id, "agent-9");
+  });
+
+  it("caps the menu to the room it has, scrolling the list", () => {
+    vi.spyOn(api, "startReview").mockResolvedValue();
+    // A short window: neither side fits all ten reviewers.
+    renderPanel(many, "done", null);
+    document.querySelector<HTMLElement>(".main")!.style.height = "300px";
+    const menu = openPicker();
+    expectInside(menu);
+    const list = menu.querySelector<HTMLElement>(".menu-list")!;
+    expect(list.scrollHeight).toBeGreaterThan(list.clientHeight);
+    const items = [...menu.querySelectorAll<HTMLElement>(".menu-item")];
+    clickItem(menu, items[items.length - 1]);
+  });
+
+  it("says no agent can review once the check found none", () => {
+    renderPanel([], "done", null);
+    const menu = openPicker();
+    const note = menu.querySelector<HTMLElement>(".review-note");
+    expect(note?.textContent).toBe("No agent can review yet. Install one, or turn its plugin on in Settings → Plugins.");
+    expect(reachable(note!)).toBe(true);
+  });
+
+  it("doesn't ask to install a reviewer while the check is still running, or when it failed", () => {
+    renderPanel([], "checking", null);
+    expect(openPicker().querySelector(".review-note")?.textContent).toBe("Checking which agents can review…");
+    act(() => root?.unmount());
+    document.body.innerHTML = "";
+    renderPanel([], "failed", null);
+    expect(openPicker().querySelector(".review-note")?.textContent).toBe(
+      "Couldn't check which agents are installed. Restart Duolo to check again.",
+    );
+  });
+});

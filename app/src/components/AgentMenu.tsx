@@ -109,7 +109,16 @@ export function CopyCommand({ command }: { command: string }) {
 }
 
 /** 挂在按钮下面的下拉框，点别处或按 Esc 关闭。 */
-export function Popover({ children, onClose }: { children: React.ReactNode; onClose(): void }) {
+export function Popover({
+  children,
+  style,
+  onClose,
+}: {
+  children: React.ReactNode;
+  /** Placement measured by the caller, e.g. which way to open and how tall it may grow. */
+  style?: React.CSSProperties;
+  onClose(): void;
+}) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const close = (e: MouseEvent) => !ref.current?.parentElement?.contains(e.target as Node) && onClose();
@@ -120,6 +129,7 @@ export function Popover({ children, onClose }: { children: React.ReactNode; onCl
     <div
       ref={ref}
       className="menu dropdown"
+      style={style}
       onKeyDown={(e) => {
         if (e.key === "Escape") {
           e.stopPropagation();

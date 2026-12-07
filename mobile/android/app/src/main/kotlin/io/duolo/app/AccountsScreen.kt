@@ -169,7 +169,8 @@ private fun AccountCard(agent: AgentAccounts, account: AccountOverview, index: I
             if (!account.chosen) {
                 Box(
                     Modifier.defaultMinSize(minHeight = 44.dp).clip(RoundedCornerShape(10.dp))
-                        .clickable(role = Role.Button) { model.chooseAccount(agent.agent.kind, account) }.padding(horizontal = 8.dp),
+                        .clickable(enabled = !model.choosingAccount, role = Role.Button) { model.chooseAccount(agent.agent.kind, account) }
+                        .padding(horizontal = 8.dp),
                     Alignment.Center,
                 ) { Label(t("usage.switch"), size = 15.sp, weight = FontWeight.SemiBold, color = palette.greenText) }
             }
@@ -238,7 +239,8 @@ private fun Switched(modifier: Modifier) {
     ) {
         Label(t("mobile.accounts.switched", "account" to last.name), Modifier.weight(1f), size = 14.sp)
         Box(
-            Modifier.defaultMinSize(minHeight = 44.dp).clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button) { model.undoAccountSwitch() }
+            Modifier.defaultMinSize(minHeight = 44.dp).clip(RoundedCornerShape(10.dp))
+                .clickable(enabled = !model.choosingAccount, role = Role.Button) { model.undoAccountSwitch() }
                 .padding(horizontal = 8.dp),
             Alignment.Center,
         ) { Label(t("menu.undo"), size = 15.sp, weight = FontWeight.SemiBold, color = palette.greenText) }

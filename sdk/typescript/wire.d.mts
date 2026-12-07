@@ -47,7 +47,7 @@ export type GrantsGetParams = { project: string };
 
 export type HandoffMode = ("relay" | "fork" | "review");
 
-export type HandoffSeen = { since: number; writer: string };
+export type HandoffSeen = { since: number; turn?: number; writer: string };
 
 export type HookDecision = ({ decision: "continue"; payload: unknown });
 
@@ -115,7 +115,7 @@ export type TaskEvent = { at: number; seq: number; task: number } & ({ branch: s
 
 export type TaskGrants = { grants: Record<string, string | null>; task: number };
 
-export type TaskOverview = { account?: string | null; automation?: string | null; branch?: string; diff?: (DiffOverview | null); host?: string | null; id: number; inPlace?: boolean; last?: string; project: string; prompt?: (PromptOverview | null); repo?: string; resumable?: Array<string>; review?: (ReviewOverview | null); reviewRun?: number | null; reviewer: AgentOption; reviewingSince?: number | null; screen?: string | null; seq?: number; since?: number; state?: TaskState; status: string; title: string; untitled?: boolean; updatedAt: number; writer: AgentOption };
+export type TaskOverview = { account?: string | null; automation?: string | null; branch?: string; diff?: (DiffOverview | null); host?: string | null; id: number; inPlace?: boolean; last?: string; project: string; prompt?: (PromptOverview | null); repo?: string; resumable?: Array<string>; review?: (ReviewOverview | null); reviewRun?: number | null; reviewer: AgentOption; reviewingSince?: number | null; screen?: string | null; seq?: number; since?: number; state?: TaskState; status: string; title: string; turn?: number; untitled?: boolean; updatedAt: number; writer: AgentOption };
 
 export type TaskState = ("review_failed" | "writing" | "reviewing" | "passed" | "ended" | "not_started" | "needs_you" | "issues" | "crashed" | "reviewed" | "written");
 

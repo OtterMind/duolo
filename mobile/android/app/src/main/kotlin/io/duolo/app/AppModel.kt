@@ -611,6 +611,10 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
 
     var accountSwitch by mutableStateOf<AccountSwitch?>(null)
 
+    /** A switch (or its undo) is on its way: they go one at a time, each after the computer said the last was done. */
+    var choosingAccount by mutableStateOf(false)
+        private set
+
     /** Asks the computer for its accounts (they come twice: at once, then once checked). [force] asks the providers again. */
     fun loadAccounts(force: Boolean = false) {
         val engine = engine ?: return
@@ -632,11 +636,15 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         else -> t("account.unnamed", "n" to index)
     }
 
-    /** Agents of [agent] started from now on use [account]; the switch can be undone for a while. */
+    /** Agents of [agent] started from now on use [account]; the switch can be undone for a while. A decision: shown once the
+     *  computer has made it. */
     fun chooseAccount(agent: String, account: AccountOverview) {
+        if (choosingAccount) return
         val list = accounts?.agents?.firstOrNull { it.agent.kind == agent }?.accounts ?: return
         val previous = list.firstOrNull { it.chosen }?.id ?: ""
+        choosingAccount = true
         submit(Command.ChooseAccount(agent, account.id)) { ok ->
+            choosingAccount = false
             if (!ok) return@submit
             markChosen(agent, account.id)
             accountSwitch = AccountSwitch(agent, previous, accountName(account, list.indexOfFirst { it.id == account.id }.coerceAtLeast(0)))
@@ -644,16 +652,21 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
     }
 
     fun undoAccountSwitch() {
+        if (choosingAccount) return
         val last = accountSwitch ?: return
         accountSwitch = null
-        submit(Command.ChooseAccount(last.agent, last.previous)) { ok -> if (ok) markChosen(last.agent, last.previous) }
+        choosingAccount = true
+        submit(Command.ChooseAccount(last.agent, last.previous)) { ok ->
+            choosingAccount = false
+            if (ok) markChosen(last.agent, last.previous)
+        }
     }
 
     fun setAutoSwitch(on: Boolean) {
         submit(Command.SetAutoSwitchAccount(on)) { ok -> if (ok) accounts = accounts?.copy(autoSwitch = on) }
     }
 
-    /** Shows the choice before the computer's next answer confirms it. */
+    /** Shows the choice the computer made before its next list of accounts says so. */
     private fun markChosen(agent: String, id: String) {
         accounts = accounts?.let { all ->
             all.copy(agents = all.agents.map { a ->

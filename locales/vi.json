@@ -152,6 +152,7 @@
   "error.commandExpired": "Lệnh đến máy tính quá muộn nên không được thực hiện.",
   "error.computerTooOld": "Duolo trên máy tính đã quá cũ để làm việc này. Hãy cập nhật Duolo trên máy tính rồi thử lại.",
   "error.commandUnconfirmed": "Máy tính đã dừng trước khi xác nhận lệnh này đã được thực hiện hay chưa. Hãy kiểm tra nhiệm vụ trước khi gửi lại.",
+  "error.noReply": "Máy tính không trả lời kịp nên chưa chắc việc này đã được thực hiện. Hãy kiểm tra trước khi thử lại.",
   "error.badPairingLink": "Đây không phải mã ghép nối của Duolo. Hãy quét mã hiển thị trên máy tính.",
   "error.invalidPairingCode": "Mã này đã hết hạn hoặc đã được dùng. Hãy hiển thị mã mới trên máy tính.",
   "error.network": "Không kết nối được máy chủ. Kiểm tra mạng rồi thử lại.",

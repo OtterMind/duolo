@@ -881,7 +881,8 @@ function onPhoneMessage(phone: Phone, text: string) {
       return;
     }
     case "command": {
-      const live = ["answer", "interrupt"].includes(message.command.type);
+      // Decisions are run only while fresh; intents keep a week (mobile/contract/wire.json `commands`).
+      const live = !["create_task", "send_message", "close_task", "open_bot", "new_bot_conversation"].includes(message.command.type);
       const late = Date.now() - message.at > (live ? 5 * minute : 7 * 24 * 60 * minute);
       // 同一个编号只执行一次，再来就回同样的结果。
       const result = done.get(message.id) ?? (late ? { ok: false, error: "commandExpired" } : execute(message.command));

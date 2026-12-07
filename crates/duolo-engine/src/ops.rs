@@ -51,10 +51,18 @@ pub fn send_findings(
     items: Option<&[u32]>,
 ) -> Result<()> {
     let text = lock(engine).findings_message(task, round, items)?;
-    send_message_from(engine, origin, task, &text)
+    // The hooks run without the lock: what to send is worked out again before it goes, and a round, item or writer
+    // that changed meanwhile stops it (rule 5).
+    send_checked(engine, origin, task, &text, |engine| match engine.findings_message(task, round, items) {
+        Ok(now) if now == text => Ok(()),
+        Ok(_) => Err(UserError::ReviewChanged.into()),
+        Err(err) => Err(err),
+    })
 }
 
 /// Reviews the task with `reviewer` when given (remembered, like `duolo handoff --review`) or its own reviewer.
+/// Everything is checked before anything changes (docs/design/mobile-architecture-rules.md, rule 5): one that arrives
+/// while a review runs is refused (`reviewChanged`) rather than changing the reviewer and dropping its focus.
 pub fn review_with(
     engine: &Mutex<Engine>,
     task: TaskId,
@@ -63,6 +71,14 @@ pub fn review_with(
     focus: Option<String>,
 ) -> Result<()> {
     let mut engine = lock(engine);
+    if engine.review_run(task).is_some() {
+        return Err(UserError::ReviewChanged.into());
+    }
+    engine.check_open(task)?;
+    engine.needs_git(task)?;
+    if let Some(kind) = &reviewer {
+        engine.available_agent(&AgentKind(kind.clone()))?;
+    }
     if let Some(kind) = reviewer.map(AgentKind) {
         engine.set_reviewer(task, kind.clone())?;
         engine.set_default_reviewer(kind)?;
@@ -281,6 +297,17 @@ pub fn send_message(engine: &Mutex<Engine>, task: TaskId, text: &str) -> Result<
 
 /// [`send_message`] for a command with this `origin`; a plugin's own messages skip the hooks.
 fn send_message_from(engine: &Mutex<Engine>, origin: Option<&str>, task: TaskId, text: &str) -> Result<()> {
+    send_checked(engine, origin, task, text, |_| Ok(()))
+}
+
+/// [`send_message_from`] that checks `still` again under the lock, after the hooks, before it delivers.
+fn send_checked(
+    engine: &Mutex<Engine>,
+    origin: Option<&str>,
+    task: TaskId,
+    text: &str,
+    still: impl Fn(&Engine) -> Result<()>,
+) -> Result<()> {
     let text = text.trim();
     if text.is_empty() {
         return Ok(());
@@ -294,6 +321,7 @@ fn send_message_from(engine: &Mutex<Engine>, origin: Option<&str>, task: TaskId,
     if engine.writer_key(task)? != key {
         return Err(UserError::AgentNotRunning.into());
     }
+    still(&engine)?;
     engine.send_message_as(task, text, transform.as_ref().map_or(text, |t| &t.sent))?;
     engine.remember_transform(key, text, transform);
     Ok(())
@@ -532,6 +560,31 @@ mod tests {
         assert_eq!(hook.calls.load(Ordering::SeqCst), 1);
     }
 
+    /// A late "review with" while a review runs changes nothing: not the reviewer, not the remembered default.
+    #[test]
+    fn a_review_request_during_a_review_changes_nothing() {
+        let (dir, engine, project) = crate::engine::tests::engine_with_repo();
+        let engine = Mutex::new(engine);
+        let id = create_task(&engine, &project, "Export orders", &TaskOptions::default()).unwrap();
+        drop(engine);
+        let home = dir.path().join("home");
+        std::fs::write(home.join("config.toml"), "review_command = [\"sh\", \"-c\", \"sleep 5; echo ok\"]\n").unwrap();
+        let engine = Mutex::new(Engine::open(Paths::at(&home)).unwrap());
+        let (reviewer, other) = {
+            let engine = lock(&engine);
+            (engine.reviewer_of(id).unwrap(), engine.default_writer())
+        };
+        assert_ne!(reviewer, other);
+        review_with(&engine, id, None, None, None).unwrap();
+        let late = review_with(&engine, id, Some(other.0.clone()), None, Some("paging".into())).unwrap_err();
+        assert_eq!(late.downcast_ref::<UserError>(), Some(&UserError::ReviewChanged));
+        let mut engine = lock(&engine);
+        assert_eq!(engine.reviewer_of(id).unwrap(), reviewer);
+        assert_ne!(engine.default_reviewer(), other);
+        engine.cancel_review(id);
+        engine.shutdown();
+    }
+
     /// A relay confirmed on the phone for what the user saw: refused once the writer or its status changed, or it was
     /// given a message since (before its status shows it), or the phone didn't say what it saw.
     #[test]
@@ -569,7 +622,8 @@ mod tests {
             let key = engine.writer_key(id).unwrap();
             engine.state().task(id).unwrap().agent(key.agent).unwrap().kind.0.clone()
         };
-        let stale = [relay(first, since + 1, turn + 1), relay(other, since, turn + 1), relay(first, since, turn), unseen];
+        let stale =
+            [relay(first, since + 1, turn + 1), relay(other, since, turn + 1), relay(first, since, turn), unseen];
         for stale in stale {
             let result = execute_from(&engine, Some("c-1"), stale);
             assert_eq!(result.error.as_deref(), Some("taskChanged"));

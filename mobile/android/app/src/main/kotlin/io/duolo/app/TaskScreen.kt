@@ -118,7 +118,8 @@ fun TaskScreen(
     var confirmClose by rememberSaveable { mutableStateOf(false) }
     var reviewing by rememberSaveable { mutableStateOf(false) }
     var handingOff by rememberSaveable { mutableStateOf(false) }
-    var confirmStopReview by rememberSaveable { mutableStateOf(false) }
+    // The task as it was when stopping its review was asked about: a stop confirmed later still names that run.
+    var stopReview by remember { mutableStateOf<TaskOverview?>(null) }
     var pickLocalhost by rememberSaveable { mutableStateOf(false) }
     // Duolo Bot: what waits for you (and which item to open first), and the + by its input.
     val bot = id == model.overview?.bot
@@ -212,7 +213,7 @@ fun TaskScreen(
                             Label(t("mobile.prompt.unreadable"), size = 14.sp, color = palette.wait)
                         }
                     }
-                    Activity(row, timeline, stopReview = { confirmStopReview = true }) { steps = true }
+                    Activity(row, timeline, stopReview = { stopReview = row.task }) { steps = true }
                     // The one entry to what waits for you.
                     if (bot && model.botPending.isNotEmpty()) {
                         Box(Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 6.dp)) {
@@ -288,22 +289,22 @@ fun TaskScreen(
     LaunchedEffect(row?.task?.account, model.computerOnline) {
         if (row?.task?.account != null && !bot && model.computerOnline) model.loadAccountsIfStale()
     }
-    if (confirmStopReview && row != null) {
+    stopReview?.let { seen ->
         // Stopping a review loses what it found so far: asked first.
-        val since = row.task.reviewingSince ?: System.currentTimeMillis()
+        val since = seen.reviewingSince ?: System.currentTimeMillis()
         AlertDialog(
-            onDismissRequest = { confirmStopReview = false },
+            onDismissRequest = { stopReview = null },
             title = { Label(t("mobile.review.stopTitle"), size = 18.sp, weight = FontWeight.SemiBold) },
             text = {
-                Label(t("mobile.review.stopBody", "agent" to row.task.reviewer.name, "time" to Times.lasting(t, since)), size = 14.sp, color = palette.muted)
+                Label(t("mobile.review.stopBody", "agent" to seen.reviewer.name, "time" to Times.lasting(t, since)), size = 14.sp, color = palette.muted)
             },
             confirmButton = {
                 TextButton({
-                    confirmStopReview = false
-                    model.cancelReview(row.task)
+                    stopReview = null
+                    model.cancelReview(seen)
                 }) { Label(t("review.stop"), color = palette.bad, weight = FontWeight.Medium) }
             },
-            dismissButton = { TextButton({ confirmStopReview = false }) { Label(t("common.cancel"), weight = FontWeight.Medium) } },
+            dismissButton = { TextButton({ stopReview = null }) { Label(t("common.cancel"), weight = FontWeight.Medium) } },
         )
     }
     if (confirmClose && row != null) {

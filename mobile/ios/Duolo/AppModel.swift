@@ -513,6 +513,8 @@ final class AppModel {
         let name: String
     }
     var accountSwitch: AccountSwitch?
+    /// A switch (or its undo) is on its way: they go one at a time, each after the computer said the last was done.
+    private(set) var choosingAccount = false
 
     /// Asks the computer for its accounts (they come twice: at once, then once checked). `force` asks the providers again.
     func loadAccounts(force: Bool = false) async {
@@ -534,10 +536,13 @@ final class AppModel {
         return account.source == "default" ? t("account.default") : t("account.unnamed", ["n": "\(index)"])
     }
 
-    /// Agents of `agent` started from now on use `account`; the switch can be undone for a while.
+    /// Agents of `agent` started from now on use `account`; the switch can be undone for a while. A decision: shown once
+    /// the computer has made it.
     func chooseAccount(_ agent: String, _ account: AccountOverview) async {
-        guard let list = accounts?.agents.first(where: { $0.agent.kind == agent })?.accounts else { return }
+        guard !choosingAccount, let list = accounts?.agents.first(where: { $0.agent.kind == agent })?.accounts else { return }
         let previous = list.first(where: \.chosen)?.id ?? ""
+        choosingAccount = true
+        defer { choosingAccount = false }
         guard await submit(.chooseAccount(agent: agent, account: account.id)) else { return }
         markChosen(agent, account.id)
         let index = list.firstIndex { $0.id == account.id } ?? 0
@@ -545,8 +550,10 @@ final class AppModel {
     }
 
     func undoAccountSwitch() async {
-        guard let last = accountSwitch else { return }
+        guard !choosingAccount, let last = accountSwitch else { return }
         accountSwitch = nil
+        choosingAccount = true
+        defer { choosingAccount = false }
         if await submit(.chooseAccount(agent: last.agent, account: last.previous)) { markChosen(last.agent, last.previous) }
     }
 
@@ -554,7 +561,7 @@ final class AppModel {
         if await submit(.setAutoSwitchAccount(on: on)) { accounts?.autoSwitch = on }
     }
 
-    /// Shows the choice before the computer's next answer confirms it.
+    /// Shows the choice the computer made before its next list of accounts says so.
     private func markChosen(_ agent: String, _ id: String) {
         guard let i = accounts?.agents.firstIndex(where: { $0.agent.kind == agent }) else { return }
         for j in accounts!.agents[i].accounts.indices { accounts!.agents[i].accounts[j].chosen = accounts!.agents[i].accounts[j].id == id }

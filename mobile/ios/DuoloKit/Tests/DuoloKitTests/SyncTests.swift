@@ -322,7 +322,7 @@ func events(_ range: ClosedRange<Int>, latest: Int, task: Int = 3) -> String {
     @Test func rejectedCommandsStayVisibleAndCanBeRetried() async throws {
         let rig = try Rig()
         try await rig.online()
-        try await rig.engine.submit(.startReview(task: 3))
+        try await rig.engine.submit(.closeTask(task: 3))
         let id = try rig.store.outbox("mac")[0].id
         rig.desktop(#"{"v":1,"type":"result","id":"\#(id)","result":{"ok":false,"error":"taskNotFound"}}"#)
         try await until("failed") { try rig.store.outbox("mac").first?.state == .failed }
@@ -354,7 +354,8 @@ func events(_ range: ClosedRange<Int>, latest: Int, task: Int = 3) -> String {
     @Test func answersFailWhenTheConnectionDropsOrNobodyReplies() async throws {
         let rig = try Rig { $0.reply = .milliseconds(80) }
         try await rig.online()
-        await #expect(throws: AppError.network) { try await rig.engine.submit(.interrupt(task: 3)) }
+        // Sent, but no result in time: it may have been done.
+        await #expect(throws: AppError.noReply) { try await rig.engine.submit(.interrupt(task: 3)) }
 
         let slow = try Rig()
         try await slow.online()

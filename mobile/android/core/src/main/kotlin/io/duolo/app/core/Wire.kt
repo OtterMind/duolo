@@ -644,8 +644,12 @@ sealed interface Command {
             else -> null
         }
 
-    /** 只对当下有意义：电脑不在线就不发，也不排队，晚到的"允许"可能批准另一件事。 */
-    val isLive: Boolean get() = this is Answer || this is PressKeys || this is Interrupt
+    /**
+     * A decision on what the user sees now (docs/design/mobile-architecture-rules.md, rule 1): sent only while the computer
+     * is online, waiting for its result, never queued; a late "allow" could approve something else. The rest are intents
+     * that still hold later. New commands are decisions (contract `commands`).
+     */
+    val isLive: Boolean get() = !(this is CreateTask || this is SendMessage || this is CloseTask || this is OpenBot || this is NewBotConversation)
 }
 
 /** How [Command.Handoff] hands a task over. */

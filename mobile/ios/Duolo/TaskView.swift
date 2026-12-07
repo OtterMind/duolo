@@ -20,7 +20,8 @@ struct TaskView: View {
     @State private var reviewing = false
     @State private var handingOff = false
     @State private var showAccounts = false
-    @State private var confirmStopReview = false
+    /// The task as it was when stopping its review was asked about: a stop confirmed later still names that run.
+    @State private var stopReview: TaskOverview?
     @State private var answering = false
     @State private var pickLocalhost = false
     @State private var localhost: LocalhostTarget?
@@ -119,12 +120,13 @@ struct TaskView: View {
         .task(id: [row?.task.account ?? "-", "\(model.computerOnline)"]) {
             if row?.task.account != nil && model.computerOnline { await model.loadAccountsIfStale() }
         }
-        .alert(t("mobile.review.stopTitle"), isPresented: $confirmStopReview) {
-            Button(t("review.stop"), role: .destructive) {
-                if let row { Task { await model.cancelReview(row.task) } }
-            }
+        .alert(
+            t("mobile.review.stopTitle"), isPresented: Binding(get: { stopReview != nil }, set: { if !$0 { stopReview = nil } }),
+            presenting: stopReview
+        ) { seen in
+            Button(t("review.stop"), role: .destructive) { Task { await model.cancelReview(seen) } }
             Button(t("common.cancel"), role: .cancel) {}
-        } message: {
+        } message: { _ in
             Text(stopReviewMessage)
         }
         .sheet(isPresented: $pickLocalhost) {
@@ -422,7 +424,7 @@ struct TaskView: View {
                     model.availability(Feature.cancelReview, task: row.task).isAvailable
                 {
                     // Stopping a review loses what it found so far: asked first.
-                    Button { confirmStopReview = true } label: {
+                    Button { stopReview = row.task } label: {
                         Icon("square-fill").frame(width: 44, height: 44).contentShape(Rectangle())
                     }
                     .accessibilityLabel(t("review.stop"))

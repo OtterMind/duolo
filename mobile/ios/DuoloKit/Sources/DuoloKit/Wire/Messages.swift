@@ -48,11 +48,13 @@ public enum Command: Codable, Hashable, Sendable {
     /// Switch accounts when usage runs out. Needs `Feature.accounts`.
     case setAutoSwitchAccount(on: Bool)
 
-    /// 只对当下有意义：电脑不在线就不发，也不排队，晚到的"允许"可能批准另一件事。
+    /// A decision on what the user sees now (docs/design/mobile-architecture-rules.md, rule 1): sent only while the
+    /// computer is online, waiting for its result, never queued; a late "allow" could approve something else. The rest
+    /// are intents that still hold later. New commands are decisions (contract `commands`).
     public var isLive: Bool {
         switch self {
-        case .answer, .pressKeys, .interrupt: true
-        default: false
+        case .createTask, .sendMessage, .closeTask, .openBot, .newBotConversation: false
+        default: true
         }
     }
 

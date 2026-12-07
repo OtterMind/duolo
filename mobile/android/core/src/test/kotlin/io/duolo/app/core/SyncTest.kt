@@ -347,7 +347,7 @@ class SyncTest {
     fun rejectedCommandsStayVisibleAndCanBeRetried() = test {
         val rig = Rig()
         rig.online()
-        rig.engine.submit(Command.StartReview(3))
+        rig.engine.submit(Command.CloseTask(3))
         val id = rig.store.outbox("mac")[0].id
         rig.desktop("""{"v":1,"type":"result","id":"$id","result":{"ok":false,"error":"taskNotFound"}}""")
         until("failed") { rig.store.outbox("mac").firstOrNull()?.state == OutboxItem.State.failed }
@@ -378,7 +378,7 @@ class SyncTest {
     fun answersFailWhenTheConnectionDropsOrNobodyReplies() = test {
         val rig = Rig(SyncEngine.Timing(reply = 80, backoff = { 5L }))
         rig.online()
-        assertEquals(AppError.network, errorOf { rig.engine.submit(Command.Interrupt(3)) })
+        assertEquals(AppError.noReply, errorOf { rig.engine.submit(Command.Interrupt(3)) })
         rig.engine.stop()
 
         val slow = Rig()

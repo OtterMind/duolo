@@ -1,5 +1,10 @@
 {
   "comment": "电脑和手机之间的消息样例。Rust（crates/duolo-core/src/wire.rs）、Swift、Kotlin 的测试都读这一份。",
+  "commands": {
+    "comment": "命令分两类（docs/design/mobile-architecture-rules.md 规则 1）。queued 是意图：晚点执行也是用户想要的，电脑离线时进离线信箱，按编号重发到有结果。live 是决定：针对用户此刻看到的东西，电脑在线才发、等结果，晚到 5 分钟不执行。新命令默认是决定。",
+    "queued": ["create_task", "send_message", "close_task", "open_bot", "new_bot_conversation"],
+    "live": ["answer", "press_keys", "interrupt", "start_review", "switch_writer", "resume_session", "set_reviewer", "approve_plan", "discard_plan", "cancel_wake", "set_automation_enabled", "run_automation", "decide_finding", "review_with", "cancel_review", "send_findings", "handoff", "choose_account", "set_auto_switch_account"]
+  },
   "phone": [
     { "name": "sync", "json": { "v": 1, "type": "sync" } },
     { "name": "sync known revision", "json": { "v": 1, "type": "sync", "rev": 20 } },

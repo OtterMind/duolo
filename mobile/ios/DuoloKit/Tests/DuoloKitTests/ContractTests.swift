@@ -41,6 +41,21 @@ extension JSONValue {
         }
     }
 
+    /// Which commands are decisions (sent live, never queued), from the list all three share.
+    @Test func decisionsAndIntentsMatchTheContract() throws {
+        let live = contract["commands"]["live"].array.map(\.string)
+        let queued = contract["commands"]["queued"].array.map(\.string)
+        var seen = 0
+        for c in contract["phone"].array where c["json"]["type"].string == "command" {
+            let kind = c["json"]["command"]["type"].string
+            guard case .command(_, _, let command) = try c["json"].decoded(PhoneMessage.self) else { continue }
+            #expect(live.contains(kind) || queued.contains(kind), "\(kind) is in neither list")
+            #expect(command.isLive == live.contains(kind), "\(kind)")
+            seen += 1
+        }
+        #expect(seen > 20)
+    }
+
     @Test func desktopMessagesAreUnderstood() throws {
         var kinds: [String] = []
         for c in contract["desktop"].array {

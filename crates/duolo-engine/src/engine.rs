@@ -1265,7 +1265,8 @@ impl Engine {
     pub fn findings_message(&self, id: TaskId, round: u32, items: Option<&[u32]>) -> Result<String> {
         let task = self.state.task(id).ok_or(UserError::TaskNotFound)?;
         let review = task.review.as_ref().filter(|r| r.ok).ok_or(UserError::NoReview)?;
-        if review.round.max(1) != round.max(1) {
+        // A newer round running replaces this one's findings.
+        if review.round.max(1) != round.max(1) || self.reviews.contains_key(&id) {
             return Err(UserError::ReviewChanged.into());
         }
         let reviewer =
@@ -2437,6 +2438,9 @@ pub(crate) mod tests {
         engine.decide_finding(id, 2, Decision::Accepted).unwrap();
 
         engine.start_review(id).unwrap();
+        // Findings sent while the next round runs would be replaced by its own.
+        let late = engine.findings_message(id, 1, None).unwrap_err();
+        assert_eq!(late.downcast_ref::<UserError>(), Some(&UserError::ReviewChanged));
         let second = finish(&mut engine);
         assert_eq!(second.verdict(), Verdict::Pass, "{}", second.output);
         assert_eq!((second.round, second.reason.as_ref()), (2, None));

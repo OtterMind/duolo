@@ -36,6 +36,24 @@ class WireContractTest {
         }
     }
 
+    /** Which commands are decisions (sent live, never queued), from the list all three share. */
+    @Test
+    fun decisionsAndIntentsMatchTheContract() {
+        val live = contract.at("commands").at("live").jsonArray.map { it.string }
+        val queued = contract.at("commands").at("queued").jsonArray.map { it.string }
+        var seen = 0
+        for (c in contract.at("phone").jsonArray) {
+            val json = c.at("json")
+            if (json.at("type").string != "command") continue
+            val kind = json.at("command").at("type").string
+            val message = WireJson.decodeFromJsonElement<PhoneMessage>(json) as PhoneMessage.Run
+            assertTrue("$kind is in neither list", kind in live || kind in queued)
+            assertEquals(kind, kind in live, message.command.isLive)
+            seen++
+        }
+        assertTrue(seen > 20)
+    }
+
     @Test
     fun desktopMessagesAreUnderstood() {
         val kinds = contract.at("desktop").jsonArray.mapNotNull { c ->

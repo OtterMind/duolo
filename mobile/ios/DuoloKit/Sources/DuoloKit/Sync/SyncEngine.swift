@@ -369,7 +369,8 @@ public actor SyncEngine {
 
     // MARK: 发
 
-    /// 让电脑做一件事。回答和打断等电脑的结果（不成抛错误）；其他的先存下来，电脑离线也会送到。
+    /// 让电脑做一件事。Decisions (`Command.isLive`) wait for the computer's result and throw when it is offline, refuses
+    /// or doesn't answer in time (`noReply`: it may have been done); intents are stored first and reach it once online.
     public func submit(_ command: Command) async throws {
         let item = OutboxItem(id: UUID().uuidString.lowercased(), command: command, at: now(), state: .queued)
         if command.isLive {
@@ -381,7 +382,10 @@ public actor SyncEngine {
                 }
                 Task {
                     try? await Task.sleep(for: timing.reply)
-                    finishLive(item.id, .failure(AppError.network))
+                    guard live[item.id] != nil else { return }
+                    finishLive(item.id, .failure(AppError.noReply))
+                    // Whatever it did shows in the overview.
+                    await catchUp()
                 }
             }
             return

@@ -12,7 +12,8 @@ use crate::model::TaskId;
 /// 消息格式的版本。不兼容的改动才加一。
 pub const VERSION: u32 = 1;
 
-/// "回答"和"打断"只对当下有意义：比这更早发出的不执行（毫秒）。留了两边时钟不准的余量。
+/// Decisions ([`crate::Command::is_live`]) only mean something now: one sent earlier than this isn't run (ms). Leaves
+/// room for the two clocks disagreeing.
 pub const LIVE_COMMAND_TTL_MS: u64 = 5 * 60 * 1000;
 
 /// What a computer can do beyond the first version of these messages, by name (see [`Overview::features`]). Phones grey
@@ -898,11 +899,23 @@ impl TaskState {
 impl Command {
     /// 到达时（`now`，Unix 毫秒）是不是已经太晚，不该再执行。
     pub fn is_expired(&self, at: u64, now: u64) -> bool {
-        let ttl = match self {
-            Self::Answer { .. } | Self::PressKeys { .. } | Self::Interrupt { .. } => LIVE_COMMAND_TTL_MS,
-            _ => COMMAND_TTL_MS,
-        };
+        let ttl = if self.is_live() { LIVE_COMMAND_TTL_MS } else { COMMAND_TTL_MS };
         now.saturating_sub(at) > ttl
+    }
+
+    /// A decision on what the user sees now (docs/design/mobile-architecture-rules.md, rule 1): phones send it only
+    /// while the computer is online and wait for its result, and a late one isn't run. The rest are intents that still
+    /// hold later, queued in the offline mailbox. New commands are decisions unless they are plainly intents
+    /// (`mobile/contract/wire.json` `commands`).
+    pub fn is_live(&self) -> bool {
+        !matches!(
+            self,
+            Self::CreateTask { .. }
+                | Self::SendMessage { .. }
+                | Self::CloseTask { .. }
+                | Self::OpenBot
+                | Self::NewBotConversation
+        )
     }
 
     /// The [`feature`] a computer needs to understand it; None for those every version knows.
@@ -965,6 +978,26 @@ mod tests {
             assert_eq!(serde_json::to_value(state).unwrap(), case["state"], "{}", case["name"]);
             assert_eq!(serde_json::to_value(state.group()).unwrap(), case["group"], "{}", case["name"]);
         }
+    }
+
+    /// Which commands are decisions, from the list all three share.
+    #[test]
+    fn decisions_and_intents_match_the_contract() {
+        let contract = contract();
+        let list = |kind: &str| -> Vec<String> {
+            contract["commands"][kind].as_array().unwrap().iter().map(|t| t.as_str().unwrap().to_string()).collect()
+        };
+        let (live, queued) = (list("live"), list("queued"));
+        let mut seen = 0;
+        for case in contract["phone"].as_array().unwrap() {
+            let Some(command) = case["json"].get("command") else { continue };
+            let kind = command["type"].as_str().unwrap();
+            let command: Command = serde_json::from_value(command.clone()).unwrap();
+            assert!(live.iter().chain(&queued).any(|k| k == kind), "{kind} is in neither list");
+            assert_eq!(command.is_live(), live.iter().any(|k| k == kind), "{kind}");
+            seen += 1;
+        }
+        assert!(seen > 20);
     }
 
     #[test]

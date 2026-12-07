@@ -12,6 +12,8 @@ public struct AppError: Error, Hashable, Sendable {
     public static let computerOffline = AppError("computerOffline")
     public static let storage = AppError("storage")
     public static let badPairingLink = AppError("badPairingLink")
+    /// A decision went to the computer but no result came back in time: it may or may not have been done.
+    public static let noReply = AppError("noReply")
 }
 
 public struct PeerInfo: Decodable, Hashable, Sendable {

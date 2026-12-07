@@ -152,6 +152,7 @@
   "error.commandExpired": "Bilgisayarınıza çok geç ulaştığı için çalıştırılmadı.",
   "error.computerTooOld": "Bilgisayarındaki Duolo bunun için fazla eski. Bilgisayardaki Duolo’yu güncelle ve tekrar dene.",
   "error.commandUnconfirmed": "Bilgisayarınız bunun yapılıp yapılmadığını doğrulamadan durdu. Yeniden göndermeden önce görevi kontrol edin.",
+  "error.noReply": "Bilgisayarınız zamanında yanıt vermedi, bu yüzden yapılıp yapılmadığı belli değil. Tekrar denemeden önce kontrol edin.",
   "error.badPairingLink": "Bu bir Duolo eşleştirme kodu değil. Bilgisayarınızda gösterilen kodu tarayın.",
   "error.invalidPairingCode": "Bu kodun süresi dolmuş veya kod kullanılmış. Bilgisayarınızda yenisini gösterin.",
   "error.network": "Sunucuya ulaşılamıyor. Bağlantınızı kontrol edip yeniden deneyin.",

@@ -385,7 +385,10 @@ class SyncEngine(
 
     // ---- 发 ----
 
-    /** 让电脑做一件事。回答和打断等电脑的结果（不成抛错误）；其他的先存下来，电脑离线也会送到。 */
+    /**
+     * 让电脑做一件事。Decisions ([Command.isLive]) wait for the computer's result and throw when it is offline, refuses or
+     * doesn't answer in time ([AppError.noReply]: it may have been done); intents are stored first and reach it once online.
+     */
     suspend fun submit(command: Command) = withContext(confined) {
         val item = OutboxItem(UUID.randomUUID().toString(), command, now(), OutboxItem.State.queued)
         if (command.isLive) {
@@ -394,7 +397,11 @@ class SyncEngine(
             live[item.id] = reply
             if (!transmit(item)) reply.completeExceptionally(AppError.network)
             try {
-                withTimeoutOrNull(timing.reply) { reply.await() } ?: throw AppError.network
+                withTimeoutOrNull(timing.reply) { reply.await() } ?: run {
+                    // Whatever it did shows in the overview.
+                    catchUp()
+                    throw AppError.noReply
+                }
             } finally {
                 live.remove(item.id)
             }

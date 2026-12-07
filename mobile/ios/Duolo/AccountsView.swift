@@ -90,6 +90,7 @@ struct AccountsView: View {
                 if !account.chosen {
                     Button(t("usage.switch")) { Task { await model.chooseAccount(agent.agent.kind, account) } }
                         .font(.app(15, .semibold)).foregroundStyle(Palette.greenText).frame(minHeight: 44)
+                        .disabled(model.choosingAccount)
                 }
             }
             if let problem = problem(account) {
@@ -156,6 +157,7 @@ struct AccountsView: View {
                 Spacer(minLength: 4)
                 Button(t("menu.undo")) { Task { await model.undoAccountSwitch() } }
                     .font(.app(15, .semibold)).foregroundStyle(Palette.greenText).frame(minHeight: 44)
+                    .disabled(model.choosingAccount)
             }
             .padding(.horizontal, 16).padding(.vertical, 8)
             .background(Palette.raised, in: .rect(cornerRadius: 14))

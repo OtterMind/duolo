@@ -513,12 +513,13 @@ final class AppModel {
         await submit(.cancelReview(task: task.id, run: run))
     }
 
-    /// Sends the writer the open findings of `review` (only `items` when given), or the whole review when it has none. The
-    /// computer words it; an older one gets the words from here, and only while it is online: a message waiting offline
-    /// could reach the writer after the next round, with findings it no longer has.
-    func sendFindings(_ task: TaskOverview, review: ReviewOverview, items: [Int]?) async {
+    /// Sends the writer the open findings of `review` (only `items` when given), or the whole review when it has none; with
+    /// a `fixer`, that agent takes the task over to fix them. The computer words it; an older one gets the words from
+    /// here, and only while it is online: a message waiting offline could reach the writer after the next round, with
+    /// findings it no longer has.
+    func sendFindings(_ task: TaskOverview, review: ReviewOverview, items: [Int]?, fixer: String? = nil) async {
         if availability(Feature.sendFindings, task: task).isAvailable {
-            await submit(.sendFindings(task: task.id, round: review.round, items: items))
+            await submit(.sendFindings(task: task.id, round: review.round, items: items, fixer: fixer))
             return
         }
         guard computerOnline else {

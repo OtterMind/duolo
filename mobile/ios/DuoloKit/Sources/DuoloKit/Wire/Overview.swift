@@ -124,11 +124,13 @@ public struct FindingOverview: Codable, Hashable, Sendable, Identifiable {
     public var decision: String?
     /// 还要处理：没改，也没有被同意不改。
     public var open: Bool
+    /// Handed to an agent to fix already.
+    public var sent: Bool
 
     /// 等你决定：它说不改，你还没表态。
     public var awaitsYou: Bool { open && fixed == false }
     /// Still for the writer to handle, and not sent back already (a "fix it anyway" went back on its own).
-    public var toSend: Bool { open && fixed == nil && decision != "must_fix" }
+    public var toSend: Bool { open && fixed == nil && decision != "must_fix" && !sent }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -141,6 +143,15 @@ public struct FindingOverview: Codable, Hashable, Sendable, Identifiable {
         note = try c.value(.note, or: "")
         decision = try c.decodeIfPresent(String.self, forKey: .decision)
         open = try c.value(.open, or: false)
+        sent = try c.value(.sent, or: false)
+    }
+}
+
+extension ReviewOverview {
+    /// What goes back to be fixed unless the user picks otherwise: the P0 ones not sent yet; none when the reviewer
+    /// says the approach itself needs rethinking (mobile/contract/behavior.json `findingPicks`).
+    public var defaultPicks: Set<Int> {
+        verdict == "rework" ? [] : Set(findings.filter { $0.toSend && $0.severity == "critical" }.map(\.id))
     }
 }
 

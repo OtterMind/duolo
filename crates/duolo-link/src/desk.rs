@@ -402,6 +402,7 @@ mod tests {
             note: "n".repeat(20_000),
             decision: None,
             open: true,
+            sent: false,
         };
         let review: duolo_core::wire::ReviewOverview =
             serde_json::from_value(serde_json::json!({ "finishedAt": 1, "ok": true, "verdict": "issues" })).unwrap();

@@ -40,8 +40,8 @@ public enum Command: Codable, Hashable, Sendable {
     /// Stops the review that started with event `run` (`TaskOverview.reviewRun`). Needs `Feature.cancelReview`.
     case cancelReview(task: Int64, run: Int64)
     /// Sends review round `round`'s open findings (or only `items`) to the writer, worded by the computer. Needs
-    /// `Feature.sendFindings`.
-    case sendFindings(task: Int64, round: Int, items: [Int]?)
+    /// `Feature.sendFindings`; with a `fixer` (another agent, which takes the task over), `Feature.sendFindingsTo`.
+    case sendFindings(task: Int64, round: Int, items: [Int]?, fixer: String? = nil)
     /// Hands the task to agent `to` like `duolo handoff`; `request` is the user's note (the reviewer's focus for a
     /// review). `seen` is the writer the user saw when confirming a relay: the computer refuses (`taskChanged`) when it
     /// changed. Needs `Feature.handoff`.
@@ -69,7 +69,7 @@ public enum Command: Codable, Hashable, Sendable {
             nil
         case .sendMessage(let task, _, _), .answer(let task, _, _), .pressKeys(let task, _, _), .interrupt(let task), .startReview(let task),
             .closeTask(let task), .resumeSession(let task), .decideFinding(let task, _, _), .decideFindingSeen(let task, _, _, _, _), .reviewWith(let task, _, _),
-            .setReviewer(let task, _), .cancelReview(let task, _), .sendFindings(let task, _, _), .handoff(let task, _, _, _, _):
+            .setReviewer(let task, _), .cancelReview(let task, _), .sendFindings(let task, _, _, _), .handoff(let task, _, _, _, _):
             task
         }
     }
@@ -79,7 +79,7 @@ public enum Command: Codable, Hashable, Sendable {
         switch self {
         case .reviewWith: Feature.reviewWith
         case .cancelReview: Feature.cancelReview
-        case .sendFindings: Feature.sendFindings
+        case .sendFindings(_, _, _, let fixer): fixer == nil ? Feature.sendFindings : Feature.sendFindingsTo
         case .handoff: Feature.handoff
         case .chooseAccount, .changeAccount, .setAutoSwitchAccount: Feature.accounts
         case .decideFindingSeen: Feature.decideSeen
@@ -99,7 +99,7 @@ public enum Command: Codable, Hashable, Sendable {
 
     private enum Keys: String, CodingKey {
         case type, project, prompt, repo, base, branch, writer, reviewer, task, text, option, keys, screen, plan, item, decision
-        case automation, enabled, items, wake, focus, agent, run, round, to, mode, request, seen, account, on, revision, previous, version, expected
+        case automation, enabled, items, wake, focus, agent, run, round, to, mode, request, seen, account, on, revision, previous, version, expected, fixer
         case images
     }
 
@@ -149,7 +149,8 @@ public enum Command: Codable, Hashable, Sendable {
         case "cancel_review": self = .cancelReview(task: try task(), run: try c.decode(Int64.self, forKey: .run))
         case "send_findings":
             self = .sendFindings(
-                task: try task(), round: try c.decode(Int.self, forKey: .round), items: try c.decodeIfPresent([Int].self, forKey: .items))
+                task: try task(), round: try c.decode(Int.self, forKey: .round), items: try c.decodeIfPresent([Int].self, forKey: .items),
+                fixer: try c.decodeIfPresent(String.self, forKey: .fixer))
         case "handoff":
             self = .handoff(
                 task: try task(), to: try c.decode(String.self, forKey: .to), mode: try c.decode(HandoffMode.self, forKey: .mode),
@@ -256,11 +257,12 @@ public enum Command: Codable, Hashable, Sendable {
             try c.encode("cancel_review", forKey: .type)
             try c.encode(task, forKey: .task)
             try c.encode(run, forKey: .run)
-        case .sendFindings(let task, let round, let items):
+        case .sendFindings(let task, let round, let items, let fixer):
             try c.encode("send_findings", forKey: .type)
             try c.encode(task, forKey: .task)
             try c.encode(round, forKey: .round)
             try c.encodeIfPresent(items, forKey: .items)
+            try c.encodeIfPresent(fixer, forKey: .fixer)
         case .handoff(let task, let to, let mode, let request, let seen):
             try c.encode("handoff", forKey: .type)
             try c.encode(task, forKey: .task)

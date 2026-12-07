@@ -16,7 +16,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use duolo_core::wire::{ReviewFacts, TaskState};
-use duolo_core::{AgentRole, Command, EventKind, Paths, TaskId, Verdict};
+use duolo_core::{AgentRole, Command, EventKind, Paths, TaskId};
 use duolo_engine::dispatch::{write_live, LiveTask, LIVE_EVERY_MS};
 use duolo_engine::{AgentStatus, Engine};
 
@@ -147,11 +147,7 @@ fn states(engine: &mut Engine) -> BTreeMap<TaskId, LiveTask> {
         let reviewing = engine.review_started_at(task.id).is_some();
         let review = task.review.as_ref().map(|r| ReviewFacts {
             ok: r.ok,
-            verdict: match r.verdict() {
-                Verdict::Pass => "pass",
-                Verdict::Issues(_) => "issues",
-                Verdict::Unknown => "unknown",
-            },
+            verdict: r.verdict().code(),
             finished_at: r.finished_at * 1000,
         });
         out.insert(task.id, LiveTask { state: TaskState::of(status.code(), reviewing, review, since), reviewing });

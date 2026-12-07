@@ -77,6 +77,7 @@ extension JSONValue {
                 let review = o.tasks[1].review!
                 #expect(review.round == 2 && review.reviewer == "codex" && review.reason == "touches payments")
                 #expect(review.findings.map(\.awaitsYou) == [false, true, false] && review.findings[0].location == "src/order.rs:42")
+                #expect(review.findings.map(\.sent) == [true, false, false])
                 #expect(o.plans[1].auto && o.plans[1].status == "approved" && !o.plans[0].auto)
                 let home = o.botHome!
                 #expect(home.groups[0].entries.map(\.id) == ["progress", "split"] && home.groups[0].entries[0].send && !home.groups[0].entries[1].send)
@@ -271,6 +272,15 @@ extension JSONValue {
         ]
         o.merge(defaults) { mine, _ in mine }
         return try JSONValue.object(o).decoded(TaskOverview.self)
+    }
+
+    @Test func findingPicks() throws {
+        for c in contract["findingPicks"]["cases"].array {
+            let review = try JSONValue.object([
+                "finishedAt": .int(1), "ok": .bool(true), "verdict": c["verdict"], "findings": c["findings"],
+            ]).decoded(ReviewOverview.self)
+            #expect(review.defaultPicks == Set(c["picks"].array.compactMap(\.int).map(Int.init)), "\(c["name"].string)")
+        }
     }
 
     @Test func previews() {

@@ -6,6 +6,8 @@ public enum Feature {
     public static let reviewWith = "review_with"
     public static let cancelReview = "cancel_review"
     public static let sendFindings = "send_findings"
+    /// `send_findings` with a `fixer`: another agent takes the task over to fix them.
+    public static let sendFindingsTo = "send_findings_to"
     public static let reviewRounds = "review_rounds"
     public static let handoff = "handoff"
     public static let accounts = "accounts"

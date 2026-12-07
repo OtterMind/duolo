@@ -131,6 +131,11 @@ xterm.js 画面 ◀─ Channel（原始字节）◀─ Session::attach ◀─┤
   在里面改文件、删分支都碰不到原仓库；审阅期间写代码的 Agent 继续改也不影响。
   结论里的副本路径换回任务的 worktree，保存在 `Task.review`，界面一键交给写代码的 Agent。
   10 万个文件的仓库，检出副本要 8 秒左右（审阅本身要一两分钟）。
+- 审阅怎么收敛（设计见 [design/review-convergence.md](design/review-convergence.md)）：结论是 `[PASS]` / `[ISSUES n]` / `[REWORK]`，
+  问题分 P0 / P1 / P2，默认只交回没交过的 P0（`Engine::findings_to_send`，交过的记 `Finding.sent_at`），可以交给别的 Agent
+  接手修（`ops::send_findings` 的 `fixer` 走 `switch_writer`）。每轮记下快照提交（`Review.commit`）；复审在 `DUOLO_REVIEW.md`
+  前面加上次以来的改动（`duolo_git::changes_since_report`，快照被回收了就审整个改动），提示词带上之前每轮定了不改的问题，
+  不许再提，除非作为新的 P0 并引用原来那条。
 - 换 Agent：`duolo-engine/src/switch.rs`。换写代码的：原来的记进 `Task.retired`（事件里的编号还对得上），
   连同离开时的事件编号和代码快照（`AgentSpec.left`，`duolo_git::snapshot_commit`，不拿着引擎的锁做）；
   新的 `AgentSpec` 用新编号、带着交接说明（`AgentSpec.prompt`，内容见 agents.md「交接说明」）。

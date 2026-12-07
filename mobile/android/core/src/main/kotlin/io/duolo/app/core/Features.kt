@@ -7,6 +7,8 @@ object Feature {
     const val REVIEW_WITH = "review_with"
     const val CANCEL_REVIEW = "cancel_review"
     const val SEND_FINDINGS = "send_findings"
+    /** `send_findings` with a `fixer`: another agent takes the task over to fix them. */
+    const val SEND_FINDINGS_TO = "send_findings_to"
     const val REVIEW_ROUNDS = "review_rounds"
     const val HANDOFF = "handoff"
     const val ACCOUNTS = "accounts"

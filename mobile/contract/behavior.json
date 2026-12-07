@@ -26,6 +26,7 @@
     { "name": "running again hides an old review", "task": { "status": "running", "since": 30, "last": "Working", "review": { "finishedAt": 20, "ok": true, "verdict": "issues", "issues": 2, "summary": "bad" } }, "state": "writing", "group": "active", "detail": "Working" },
     { "name": "crashed", "task": { "status": "failed", "since": 10, "last": "Copying" }, "state": "crashed", "group": "attention", "detail": "Copying" },
     { "name": "review found issues", "task": { "status": "idle", "since": 10, "last": "Done.", "review": { "finishedAt": 20, "ok": true, "verdict": "issues", "issues": 2, "summary": "CI uses Node 18. Old." } }, "state": "issues", "group": "attention", "detail": "CI uses Node 18." },
+    { "name": "review asks to rethink the approach", "task": { "status": "idle", "since": 10, "last": "Done.", "review": { "finishedAt": 20, "ok": true, "verdict": "rework", "issues": 0, "summary": "The approach doesn't fit" } }, "state": "issues", "group": "attention", "detail": "The approach doesn't fit" },
     { "name": "review passed", "task": { "status": "idle", "since": 10, "last": "Done.", "review": { "finishedAt": 20, "ok": true, "verdict": "pass", "issues": 0, "summary": "" } }, "state": "passed", "group": "done", "detail": "Done." },
     { "name": "review without a verdict", "task": { "status": "exited", "since": 10, "last": "Done.", "review": { "finishedAt": 20, "ok": true, "verdict": "unknown", "issues": 0, "summary": "Looks fine" } }, "state": "reviewed", "group": "done", "detail": "Looks fine" },
     { "name": "review failed", "task": { "status": "idle", "since": 10, "last": "Done.", "review": { "finishedAt": 20, "ok": false, "verdict": "unknown", "issues": 0, "summary": "timeout" } }, "state": "review_failed", "group": "attention", "detail": "timeout" },
@@ -440,6 +441,15 @@
       {"name": "review", "task": {"writer": "claude", "state": "writing", "status": "running", "inPlace": false, "resumable": []}, "to": "codex", "mode": "review", "out": {"blocked": null, "foot": "handoff.reviewFoot", "action": "handoff.startReview", "confirm": false}},
       {"name": "review by one that can't", "task": {"writer": "claude", "state": "written", "status": "idle", "inPlace": false, "resumable": []}, "to": "aider", "mode": "review", "out": {"blocked": "handoff.cantReview", "foot": null, "action": "handoff.startReview", "confirm": false}},
       {"name": "review in the project folder itself", "task": {"writer": "claude", "state": "written", "status": "idle", "inPlace": true, "resumable": []}, "to": "codex", "mode": "review", "out": {"blocked": "error.needsGit", "foot": null, "action": "handoff.startReview", "confirm": false}}
+    ]
+  },
+  "findingPicks": {
+    "comment": "审阅问题默认交回去修哪几条（ReviewOverview.defaultPicks；桌面在 app/src/components/ReviewPanel.tsx）：还没回应、还没交过的 P0（critical）；审阅者说做法本身要重新考虑（verdict rework）时一条都不选，由你来定。P1、P2 你勾上才发。",
+    "cases": [
+      { "name": "only P0 by default", "verdict": "issues", "findings": [{ "id": 1, "severity": "critical", "open": true }, { "id": 2, "severity": "suggestion", "open": true }, { "id": 3, "severity": "style", "open": true }], "picks": [1] },
+      { "name": "sent once, not again", "verdict": "issues", "findings": [{ "id": 1, "severity": "critical", "open": true, "sent": true }, { "id": 2, "severity": "critical", "open": true }], "picks": [2] },
+      { "name": "answered or insisted on: not again", "verdict": "issues", "findings": [{ "id": 1, "severity": "critical", "open": true, "fixed": false }, { "id": 2, "severity": "critical", "open": true, "decision": "must_fix" }, { "id": 3, "severity": "critical", "open": false, "fixed": true }], "picks": [] },
+      { "name": "rethinking the approach: you pick", "verdict": "rework", "findings": [{ "id": 1, "severity": "critical", "open": true }], "picks": [] }
     ]
   },
   "usage": {

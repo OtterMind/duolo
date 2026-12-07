@@ -569,6 +569,7 @@ pub fn review_overview(r: &ReviewView) -> ReviewOverview {
                 note: f.reply.as_ref().map(|r| r.note.clone()).unwrap_or_default(),
                 decision: f.decision.map(str::to_string),
                 open: f.open,
+                sent: f.sent,
             })
             .collect(),
         focus: r.focus.clone(),

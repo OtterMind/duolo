@@ -97,7 +97,7 @@ data class ReviewOverview(
 data class FindingOverview(
     val revision: Long = 0,
     val id: Int,
-    /** `critical`、`suggestion` 或 `style`。 */
+    /** `critical`、`suggestion` 或 `style`: P0, P1 and P2. */
     val severity: String = "suggestion",
     val location: String? = null,
     val text: String = "",
@@ -108,13 +108,20 @@ data class FindingOverview(
     val decision: String? = null,
     /** 还要处理：没改，也没有被同意不改。 */
     val open: Boolean = false,
+    /** Handed to an agent to fix already. */
+    val sent: Boolean = false,
 ) {
     /** 等你决定：它说不改，你还没表态。 */
     val awaitsYou: Boolean get() = open && fixed == false
 
     /** Still for the writer to handle, and not sent back already (a "fix it anyway" went back on its own). */
-    val toSend: Boolean get() = open && fixed == null && decision != "must_fix"
+    val toSend: Boolean get() = open && fixed == null && decision != "must_fix" && !sent
 }
+
+/** What goes back to be fixed unless the user picks otherwise: the P0 ones not sent yet; none when the reviewer says the
+ *  approach itself needs rethinking (mobile/contract/behavior.json `findingPicks`). Same as iOS. */
+val ReviewOverview.defaultPicks: Set<Int>
+    get() = if (verdict == "rework") emptySet() else findings.filter { it.toSend && it.severity == "critical" }.map { it.id }.toSet()
 
 /** 调度 bot 拆出来的方案；`status` 是 `proposed`（等你批准）、`approved`、`discarded`。 */
 @Serializable
@@ -682,10 +689,18 @@ sealed interface Command {
     @SerialName("cancel_review")
     data class CancelReview(override val task: Long, val run: Long) : Command
 
-    /** Sends review round [round]'s open findings (or only [items]) to the writer, worded by the computer. Needs [Feature.SEND_FINDINGS]. */
+    /**
+     * Sends review round [round]'s open P0 findings (or only [items]) to the writer, worded by the computer. Needs
+     * [Feature.SEND_FINDINGS]; with a [fixer], that agent takes the task over to fix them ([Feature.SEND_FINDINGS_TO]).
+     */
     @Serializable
     @SerialName("send_findings")
-    data class SendFindings(override val task: Long, val round: Int, @EncodeDefault(EncodeDefault.Mode.NEVER) val items: List<Int>? = null) : Command
+    data class SendFindings(
+        override val task: Long,
+        val round: Int,
+        @EncodeDefault(EncodeDefault.Mode.NEVER) val items: List<Int>? = null,
+        @EncodeDefault(EncodeDefault.Mode.NEVER) val fixer: String? = null,
+    ) : Command
 
     /**
      * Hands the task to agent [to] like `duolo handoff`; [request] is the user's note (the reviewer's focus for a review).
@@ -727,7 +742,7 @@ sealed interface Command {
         get() = when (this) {
             is ReviewWith -> Feature.REVIEW_WITH
             is CancelReview -> Feature.CANCEL_REVIEW
-            is SendFindings -> Feature.SEND_FINDINGS
+            is SendFindings -> if (fixer == null) Feature.SEND_FINDINGS else Feature.SEND_FINDINGS_TO
             is Handoff -> Feature.HANDOFF
             is ChooseAccount, is ChangeAccount, is SetAutoSwitchAccount -> Feature.ACCOUNTS
             is DecideFindingSeen -> Feature.DECIDE_SEEN

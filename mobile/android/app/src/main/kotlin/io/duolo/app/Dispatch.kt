@@ -26,6 +26,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -67,6 +69,8 @@ import io.duolo.app.core.PlanProgress
 import io.duolo.app.core.ReviewOverview
 import io.duolo.app.core.TaskOverview
 import io.duolo.app.core.TaskRow
+import io.duolo.app.core.agentsFor
+import io.duolo.app.core.defaultPicks
 import io.duolo.app.core.shortcuts
 
 // Duolo Bot (docs/mobile.md, docs/mobile-bot.md): the home screen's header, introduction and tasks at work, and plan cards
@@ -446,8 +450,8 @@ private fun PlanNote(icon: Int, title: String, text: String, warn: Boolean) {
     }
 }
 
-/** The latest review's findings: the writer's replies; those it declined are yours to decide; the open ones go back to
- *  it (not those unticked). */
+/** The latest review's findings: the writer's replies; those it declined are yours to decide; the ticked ones go back to
+ *  be fixed (P0 by default), to the writer or to another agent that takes the task over. */
 @Composable
 fun FindingsSection(task: TaskOverview, review: ReviewOverview) {
     val model = LocalModel.current
@@ -455,9 +459,14 @@ fun FindingsSection(task: TaskOverview, review: ReviewOverview) {
     val reviewer = review.reviewer?.let { kind -> model.overview?.agents?.firstOrNull { it.kind == kind } } ?: task.reviewer
     // 你说还是要改的那条电脑已经交回去了，不再发。
     val todo = review.findings.filter { it.toSend }
-    // The findings to leave out when sending (all of them go by default).
-    var skipped by rememberSaveable(task.id, review.round) { mutableStateOf(emptyList<Int>()) }
-    val picked = todo.filter { it.id !in skipped }
+    // The findings ticked by hand in this round; null while the defaults stand.
+    var ticked by rememberSaveable(task.id, review.round) { mutableStateOf<List<Int>?>(null) }
+    val picks = ticked?.toSet() ?: review.defaultPicks
+    val picked = todo.filter { it.id in picks }
+    // Who fixes them, when not the writer.
+    var fixerKind by rememberSaveable(task.id, review.round) { mutableStateOf<String?>(null) }
+    val agents = model.overview?.agentsFor(task) ?: listOf(task.writer)
+    val fixer = fixerKind?.let { kind -> agents.firstOrNull { it.kind == kind } } ?: task.writer
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         HorizontalDivider(color = palette.line)
         Row(Modifier.padding(top = 4.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
@@ -467,13 +476,13 @@ fun FindingsSection(task: TaskOverview, review: ReviewOverview) {
         }
         review.reason?.let { Label(t("review.reason", "reason" to it), size = 14.sp, color = palette.muted) }
         review.focus?.let { Label(t("review.focus", "focus" to it), size = 14.sp, color = palette.muted) }
+        if (review.verdict == "rework") Label(t("review.rework", "agent" to reviewer.name), size = 14.sp, color = palette.wait)
         review.findings.forEach { f ->
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                // One left goes without a box, unless it was unticked: then it can be ticked again.
-                if (f.toSend && (todo.size > 1 || f.id in skipped)) {
-                    val on = f.id !in skipped
+                if (f.toSend) {
+                    val on = f.id in picks
                     Box(
-                        Modifier.size(32.dp, 44.dp).toggleable(on, role = Role.Checkbox) { skipped = if (it) skipped - f.id else skipped + f.id }
+                        Modifier.size(32.dp, 44.dp).toggleable(on, role = Role.Checkbox) { ticked = (if (it) picks + f.id else picks - f.id).toList() }
                             .semantics { contentDescription = f.text },
                         Alignment.Center,
                     ) {
@@ -484,11 +493,47 @@ fun FindingsSection(task: TaskOverview, review: ReviewOverview) {
             }
         }
         if (todo.isNotEmpty() && model.overview?.reviewsDisabled != true) {
-            BigButton(
-                t("review.sendItems", "n" to picked.size, "agent" to task.writer.name), enabled = picked.isNotEmpty() && model.pending(task.id).isEmpty(),
-            ) { model.sendFindings(task, review, if (picked.size == todo.size) null else picked.map { it.id }) }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                BigButton(
+                    t("review.sendItems", "n" to picked.size, "agent" to fixer.name), Modifier.weight(1f),
+                    enabled = picked.isNotEmpty() && model.pending(task.id).isEmpty(),
+                ) {
+                    // Always named: with none, the computer sends only the P0 ones.
+                    model.sendFindings(task, review, picked.map { it.id }, fixer.kind.takeIf { it != task.writer.kind })
+                }
+                if (model.availability(Feature.SEND_FINDINGS_TO, task).isAvailable) FixerMenu(agents, fixer) { fixerKind = it.kind }
+            }
+            if (fixer.kind != task.writer.kind) Label(t("review.fixerNote", "agent" to task.writer.name), size = 13.sp, color = palette.muted)
         }
         if (review.earlier.isNotEmpty() && model.availability(Feature.REVIEW_ROUNDS, task).isAvailable) EarlierRounds(task, review.earlier)
+    }
+}
+
+/** Who fixes the ticked findings: the writer, or another agent that takes the task over. */
+@Composable
+private fun FixerMenu(agents: List<AgentOption>, current: AgentOption, choose: (AgentOption) -> Unit) = Box {
+    val t = LocalModel.current.t
+    var open by rememberSaveable { mutableStateOf(false) }
+    Box(
+        Modifier.size(50.dp).clip(RoundedCornerShape(25.dp)).background(palette.button).clickable(role = Role.Button) { open = true }
+            .semantics { contentDescription = t("review.fixerTitle") },
+        Alignment.Center,
+    ) {
+        Icon(R.drawable.ic_chevron_down, size = 14.dp, tint = palette.text)
+    }
+    DropdownMenu(open, { open = false }, containerColor = palette.bg) {
+        Label(t("review.fixerTitle"), Modifier.padding(horizontal = 16.dp, vertical = 8.dp), size = 13.sp, color = palette.muted)
+        agents.forEach { agent ->
+            DropdownMenuItem(
+                { Label(agent.name, maxLines = 1) },
+                {
+                    open = false
+                    choose(agent)
+                },
+                leadingIcon = { AgentMark(agent, 16.dp) },
+                trailingIcon = { if (agent.kind == current.kind) Icon(R.drawable.ic_check, size = 14.dp, tint = palette.text) },
+            )
+        }
     }
 }
 
@@ -533,7 +578,7 @@ fun FindingRow(f: FindingOverview, modifier: Modifier = Modifier, decide: ((Stri
             }
         }
         if (f.decision == "accepted") Label(t("review.accepted"), size = 13.sp, color = palette.muted)
-        if (f.decision == "must_fix" && f.fixed == null) Label(t("review.sentBack"), size = 13.sp, color = palette.muted)
+        if ((f.decision == "must_fix" || f.sent) && f.fixed == null) Label(t("review.sentBack"), size = 13.sp, color = palette.muted)
         if (f.awaitsYou && decide != null && LocalModel.current.overview?.reviewsDisabled != true) {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 BigButton(t("review.accept"), Modifier.weight(1f), primary = false) { decide("accepted") }

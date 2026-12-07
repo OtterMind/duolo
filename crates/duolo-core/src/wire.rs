@@ -967,7 +967,7 @@ pub struct FindingOverview {
     #[serde(default, skip_serializing_if = "is_zero_u64")]
     pub revision: u64,
     pub id: u32,
-    /// `critical`、`suggestion` 或 `style`。
+    /// `critical`、`suggestion` 或 `style`: P0, P1 and P2.
     pub severity: String,
     #[serde(default)]
     pub location: Option<String>,
@@ -983,6 +983,9 @@ pub struct FindingOverview {
     /// 还要处理：没改，也没有被同意不改。
     #[serde(default)]
     pub open: bool,
+    /// Handed to an agent to fix already.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sent: bool,
 }
 
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]

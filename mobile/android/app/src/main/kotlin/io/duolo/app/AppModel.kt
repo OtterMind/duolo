@@ -694,11 +694,12 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         submit(Command.CancelReview(task.id, run))
     }
 
-    /** Sends the writer the open findings of [review] (only [items] when given), or the whole review when it has none. The
-     *  computer words it; an older one gets the words from here, and only while it is online: a message waiting offline
-     *  could reach the writer after the next round, with findings it no longer has. */
-    fun sendFindings(task: TaskOverview, review: ReviewOverview, items: List<Int>?) {
-        if (availability(Feature.SEND_FINDINGS, task).isAvailable) return submit(Command.SendFindings(task.id, review.round, items))
+    /** Sends the writer the open findings of [review] (only [items] when given), or the whole review when it has none; with
+     *  a [fixer], that agent takes the task over to fix them. The computer words it; an older one gets the words from
+     *  here, and only while it is online: a message waiting offline could reach the writer after the next round, with
+     *  findings it no longer has. */
+    fun sendFindings(task: TaskOverview, review: ReviewOverview, items: List<Int>?, fixer: String? = null) {
+        if (availability(Feature.SEND_FINDINGS, task).isAvailable) return submit(Command.SendFindings(task.id, review.round, items, fixer))
         if (!computerOnline) {
             problem = AppError.computerOffline
             return

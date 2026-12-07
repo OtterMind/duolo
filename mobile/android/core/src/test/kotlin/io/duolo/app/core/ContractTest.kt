@@ -88,6 +88,7 @@ class WireContractTest {
                     assertEquals(2, review.round)
                     assertEquals("touches payments", review.reason)
                     assertEquals(listOf(false, true, false), review.findings.map { it.awaitsYou })
+                    assertEquals(listOf(true, false, false), review.findings.map { it.sent })
                     assertTrue(o.plans[1].auto && o.plans[1].status == "approved" && !o.plans[0].auto)
                     val home = o.botHome!!
                     assertEquals(listOf("progress", "split"), home.groups[0].entries.map { it.id })
@@ -313,6 +314,16 @@ class BehaviorContractTest {
             "updatedAt" to JsonPrimitive(0),
         )
         return WireJson.decodeFromJsonElement(JsonObject(defaults + partial.jsonObject))
+    }
+
+    @Test
+    fun findingPicks() {
+        for (c in contract.at("findingPicks").at("cases").jsonArray) {
+            val review = WireJson.decodeFromJsonElement<ReviewOverview>(
+                JsonObject(mapOf("finishedAt" to JsonPrimitive(1), "ok" to JsonPrimitive(true), "verdict" to c.at("verdict"), "findings" to c.at("findings"))),
+            )
+            assertEquals(c.at("name").string, c.at("picks").jsonArray.map { it.jsonPrimitive.int }.toSet(), review.defaultPicks)
+        }
     }
 
     @Test

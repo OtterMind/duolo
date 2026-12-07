@@ -165,15 +165,33 @@ fn squeeze(text: &str) -> String {
 }
 
 /// The row with the cursor (the input box, not the conversation above it where a sent message shows) and the
-/// rows above it where the end of a wrapped message can be: enough of them for [`PROBE_CHARS`] on a narrow
-/// terminal (counting half a row as text, for boxes and prompts).
+/// rows above it where the end of a wrapped message can be: read upwards until they hold [`PROBE_CHARS`]
+/// characters that are not blanks (a message with long runs of spaces wraps into rows with few of them), up to
+/// a border line of the input box or [`MAX_ROWS_ABOVE`].
 fn input_rows(screen: &duolo_pty::Screen) -> (String, String) {
     let (row, _) = screen.cursor_position();
     let (_, cols) = screen.size();
-    let rows_above = PROBE_CHARS.div_ceil(usize::from(cols / 2).max(1)).max(1);
-    let first = row.saturating_sub(u16::try_from(rows_above).unwrap_or(u16::MAX));
-    let above = (first..row).map(|r| screen.contents_between(r, 0, r, cols)).collect::<Vec<_>>().join("\n");
-    (above, screen.contents_between(row, 0, row, cols))
+    let mut above: Vec<String> = Vec::new();
+    let mut chars = 0;
+    for r in (row.saturating_sub(MAX_ROWS_ABOVE)..row).rev() {
+        let text = screen.contents_between(r, 0, r, cols);
+        if is_border(&text) || chars >= PROBE_CHARS {
+            break;
+        }
+        chars += squeeze(&text).chars().count();
+        above.push(text);
+    }
+    above.reverse();
+    (above.join("\n"), screen.contents_between(row, 0, row, cols))
+}
+
+/// How many rows above the cursor's a message's end is looked for at most.
+const MAX_ROWS_ABOVE: u16 = 40;
+
+/// A line drawn around an input box (`────`, `╭───╮`): where the text in it starts.
+fn is_border(row: &str) -> bool {
+    let row = row.trim();
+    !row.is_empty() && row.chars().all(|c| "─━═╌┄┈╭╮╰╯┌┐└┘+-".contains(c))
 }
 
 /// 任务事件的摘要：手机的列表要用的最后一句话、最后一条的编号和时间、在等你选的提示、改动统计。
@@ -1741,6 +1759,20 @@ mod tests {
         let sent: Vec<&str> = shown.lines().filter(|l| l.starts_with("SENT:")).collect();
         assert_eq!(sent, ["SENT:Export orders", "SENT:and Excel", "SENT:and PDF"], "{shown}");
         engine.shutdown();
+    }
+
+    /// Long runs of spaces wrap into rows with few characters: reading goes on until the end is there.
+    #[test]
+    fn the_end_of_a_message_is_found_past_rows_of_spaces() {
+        // 10 columns, a letter then 9 spaces: one letter a row, so the last 16 letters span 16 rows.
+        let mut terminal = vt100::Parser::new(30, 10, 0);
+        let message: String = ('a'..='t').map(|c| format!("{c}         ")).collect::<String>().trim_end().to_string();
+        terminal.process(format!("────────\r\n{message}").as_bytes());
+        let rows = input_rows(terminal.screen());
+        let submit = Submitting::new(&message, None, Duration::ZERO, Some(1), false);
+        assert!(submit.still_typed(&rows), "{rows:?}");
+        // The border above the input box is where reading stops.
+        assert!(!rows.0.contains('─'), "{rows:?}");
     }
 
     #[test]

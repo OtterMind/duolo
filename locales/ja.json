@@ -518,6 +518,7 @@
   "chat.allowAlways": "常に許可",
   "chat.allowSession": "このセッション中は許可",
   "chat.deny": "拒否",
+  "chat.sessionNotPickedUp": "チャットモードで前の会話を引き継げなかったため、新しい会話は始めずに停止しました。ターミナルに戻すと続きから再開できます。",
   "chat.agentError": "{agent} がエラーを報告しました",
   "tui.chatMode": "{agent} はチャットモードで実行中 · Duolo アプリでこのタスクを開くか、そこでターミナルに切り替えてください",
   "sidebar.openBeside": "横に開く",

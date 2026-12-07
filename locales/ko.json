@@ -518,6 +518,7 @@
   "chat.allowAlways": "항상 허용",
   "chat.allowSession": "이 세션 동안 허용",
   "chat.deny": "거부",
+  "chat.sessionNotPickedUp": "채팅 모드에서 이전 대화를 이어받지 못해 새 대화를 시작하지 않고 멈췄습니다. 터미널로 다시 전환하면 이어서 진행할 수 있습니다.",
   "chat.agentError": "{agent}이(가) 오류를 보고했습니다",
   "tui.chatMode": "{agent}가 채팅 모드로 실행 중 · Duolo 앱에서 이 작업을 열거나 터미널로 전환하세요",
   "sidebar.openBeside": "옆에 열기",

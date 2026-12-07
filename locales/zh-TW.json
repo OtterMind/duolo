@@ -518,6 +518,7 @@
   "chat.allowAlways": "一律允許",
   "chat.allowSession": "本次對話內允許",
   "chat.deny": "拒絕",
+  "chat.sessionNotPickedUp": "聊天模式接不上之前的對話，已停下，沒有新開對話。切回終端機可以接著聊。",
   "chat.agentError": "{agent} 回報了錯誤",
   "tui.chatMode": "{agent} 在聊天模式下執行 · 在 Duolo 應用程式中開啟這個任務，或在那裡切回終端機",
   "sidebar.openBeside": "在旁邊開啟",

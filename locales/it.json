@@ -518,6 +518,7 @@
   "chat.allowAlways": "Consenti sempre",
   "chat.allowSession": "Consenti per questa sessione",
   "chat.deny": "Nega",
+  "chat.sessionNotPickedUp": "La modalità chat non è riuscita a riprendere la conversazione precedente e si è fermata senza avviarne una nuova. Torna al terminale per continuarla lì.",
   "chat.agentError": "{agent} ha segnalato un errore",
   "tui.chatMode": "{agent} è in modalità chat · apri questa attività nell'app Duolo o passa lì al terminale",
   "sidebar.openBeside": "Apri accanto",

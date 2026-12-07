@@ -62,6 +62,14 @@ impl Driver for Claude {
     }
 
     fn open(&self, link: &Link, spec: &Spec) -> Result<(), Failure> {
+        // The earlier session is picked up by the start arguments: without them this process never got it.
+        let continues = match &spec.session {
+            Some(_) => !spec.resume_session_args.is_empty(),
+            None => !spec.resume_args.is_empty(),
+        };
+        if spec.require_session && !continues {
+            return Err(crate::not_picked_up());
+        }
         wait(&link.rpc.request("initialize", json!({})), Some(SETUP_TIMEOUT))?;
         self.set_permission(link, spec.permission);
         match &spec.session {

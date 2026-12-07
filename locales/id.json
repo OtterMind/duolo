@@ -518,6 +518,7 @@
   "chat.allowAlways": "Selalu izinkan",
   "chat.allowSession": "Izinkan untuk sesi ini",
   "chat.deny": "Tolak",
+  "chat.sessionNotPickedUp": "Mode obrolan tidak dapat melanjutkan percakapan sebelumnya, jadi berhenti tanpa memulai yang baru. Beralih kembali ke terminal untuk melanjutkannya.",
   "chat.agentError": "{agent} melaporkan kesalahan",
   "tui.chatMode": "{agent} berjalan dalam mode obrolan · buka tugas ini di aplikasi Duolo, atau beralih ke terminal di sana",
   "sidebar.openBeside": "Buka di samping",

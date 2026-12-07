@@ -137,10 +137,12 @@ pub struct Session {
     terminal: Arc<Mutex<vt100::Parser>>,
     /// 程序自己报告的状态（OSC 7501）；还没报告过时为 None。
     reported: Arc<Mutex<Option<Reported>>>,
+    /// How many times it has reported working.
+    working_reports: Arc<AtomicU64>,
     tap: Arc<Mutex<Tap>>,
     activity: Arc<Activity>,
     /// 要写给 Agent 的内容，由写线程写（见 [`spawn_writer`]）。
-    writer: Sender<Vec<u8>>,
+    writer: Input,
     /// Set when stopping: the writer thread drops what it hasn't written yet.
     stopping: Arc<AtomicBool>,
     master: Box<dyn MasterPty + Send>,
@@ -214,6 +216,7 @@ impl Session {
         let activity = Arc::new(Activity { origin: Instant::now(), last_output_ms: AtomicU64::new(0) });
         let tap = Arc::new(Mutex::new(Tap::default()));
         let reported = Arc::new(Mutex::new(None));
+        let working_reports = Arc::new(AtomicU64::new(0));
         let reader = pair.master.try_clone_reader().context("cannot read from the pseudo terminal")?;
         let writer = pair.master.take_writer().context("cannot write to the pseudo terminal")?;
         let stopping = Arc::new(AtomicBool::new(false));
@@ -224,13 +227,14 @@ impl Session {
             Arc::clone(&terminal),
             Arc::clone(&tap),
             Arc::clone(&activity),
-            Arc::clone(&reported),
+            (Arc::clone(&reported), Arc::clone(&working_reports)),
             spec.on_output,
         );
 
         Ok(Self {
             terminal,
             reported,
+            working_reports,
             tap,
             activity,
             writer,
@@ -251,6 +255,16 @@ impl Session {
     /// 把字节原样写给 Agent，例如按键编码。马上返回，Agent 暂时不读也不会卡住调用方。
     pub fn write(&mut self, bytes: &[u8]) -> Result<()> {
         self.writer.send(bytes.to_vec()).context("the agent has exited")
+    }
+
+    /// Everything written so far has reached the terminal (a big paste waits there while the agent reads slowly).
+    pub fn written(&self) -> bool {
+        self.writer.unwritten.load(Ordering::Relaxed) == 0
+    }
+
+    /// How many times it has reported working (OSC 7501): a change since a message was sent means it took it.
+    pub fn working_reports(&self) -> u64 {
+        self.working_reports.load(Ordering::Relaxed)
     }
 
     /// 粘贴一段文字。Agent 开启了括号粘贴模式时会加上标记，避免换行被当成回车。
@@ -456,8 +470,24 @@ fn process_tree(child: &(dyn Child + Send + Sync)) -> ProcessTree {
 /// Writes in chunks and gives up the rest once `stopping` is set. A program in line mode that doesn't read its input
 /// makes the kernel echo a bell for every byte that no longer fits, holding the terminal for the whole write, and the
 /// program cannot exit until that write is done: seconds for a paste of megabytes.
-fn spawn_writer(mut writer: Box<dyn Write + Send>, stopping: Arc<AtomicBool>) -> Sender<Vec<u8>> {
+/// What goes to the writer thread, counting the bytes it has not written yet.
+#[derive(Clone)]
+struct Input {
+    sender: Sender<Vec<u8>>,
+    unwritten: Arc<AtomicU64>,
+}
+
+impl Input {
+    fn send(&self, bytes: Vec<u8>) -> std::result::Result<(), mpsc::SendError<Vec<u8>>> {
+        self.unwritten.fetch_add(bytes.len() as u64, Ordering::Relaxed);
+        self.sender.send(bytes)
+    }
+}
+
+fn spawn_writer(mut writer: Box<dyn Write + Send>, stopping: Arc<AtomicBool>) -> Input {
     let (sender, receiver) = mpsc::channel::<Vec<u8>>();
+    let unwritten = Arc::new(AtomicU64::new(0));
+    let input = Input { sender, unwritten: Arc::clone(&unwritten) };
     thread::Builder::new()
         .name("duolo-pty-writer".into())
         .spawn(move || {
@@ -466,6 +496,7 @@ fn spawn_writer(mut writer: Box<dyn Write + Send>, stopping: Arc<AtomicBool>) ->
                     if stopping.load(Ordering::Relaxed) || writer.write_all(chunk).is_err() {
                         return;
                     }
+                    unwritten.fetch_sub(chunk.len() as u64, Ordering::Relaxed);
                 }
                 if writer.flush().is_err() {
                     return;
@@ -473,7 +504,7 @@ fn spawn_writer(mut writer: Box<dyn Write + Send>, stopping: Arc<AtomicBool>) ->
             }
         })
         .expect("cannot spawn writer thread");
-    sender
+    input
 }
 
 /// 让 `self.screen().xxx()` 可以直接调用可变的屏幕方法。
@@ -494,11 +525,11 @@ impl std::ops::DerefMut for ScreenGuard<'_> {
 
 fn spawn_reader(
     mut reader: Box<dyn Read + Send>,
-    writer: Sender<Vec<u8>>,
+    writer: Input,
     terminal: Arc<Mutex<vt100::Parser>>,
     tap: Arc<Mutex<Tap>>,
     activity: Arc<Activity>,
-    reported: Arc<Mutex<Option<Reported>>>,
+    (reported, working_reports): (Arc<Mutex<Option<Reported>>>, Arc<AtomicU64>),
     on_output: Option<OutputHook>,
 ) {
     thread::Builder::new()
@@ -527,7 +558,12 @@ fn spawn_reader(
                                 Message::Query => {
                                     let _ = writer.send(QUERY_REPLY.to_vec());
                                 }
-                                Message::Report(state) => *reported.lock().unwrap_or_else(|p| p.into_inner()) = state,
+                                Message::Report(state) => {
+                                    if state == Some(Reported::Working) {
+                                        working_reports.fetch_add(1, Ordering::Relaxed);
+                                    }
+                                    *reported.lock().unwrap_or_else(|p| p.into_inner()) = state;
+                                }
                             }
                         }
                         let mut parser = terminal.lock().unwrap_or_else(|p| p.into_inner());

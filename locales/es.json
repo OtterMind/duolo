@@ -518,6 +518,7 @@
   "chat.allowAlways": "Permitir siempre",
   "chat.allowSession": "Permitir en esta sesión",
   "chat.deny": "Denegar",
+  "chat.sessionNotPickedUp": "El modo chat no pudo retomar la conversación anterior, así que se detuvo sin empezar una nueva. Vuelve a la terminal para continuarla allí.",
   "chat.agentError": "{agent} informó de un error",
   "tui.chatMode": "{agent} se ejecuta en modo chat · abre esta tarea en la app Duolo o cambia allí a la terminal",
   "sidebar.openBeside": "Abrir al lado",

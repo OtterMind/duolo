@@ -518,6 +518,7 @@
   "chat.allowAlways": "Immer erlauben",
   "chat.allowSession": "Für diese Sitzung erlauben",
   "chat.deny": "Ablehnen",
+  "chat.sessionNotPickedUp": "Der Chatmodus konnte das bisherige Gespräch nicht übernehmen und hat angehalten, ohne ein neues zu beginnen. Wechsle zurück zum Terminal, um es dort fortzusetzen.",
   "chat.agentError": "{agent} hat einen Fehler gemeldet",
   "tui.chatMode": "{agent} läuft im Chatmodus · öffne diese Aufgabe in der Duolo-App oder wechsle dort zum Terminal",
   "sidebar.openBeside": "Daneben öffnen",

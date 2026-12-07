@@ -518,6 +518,7 @@
   "chat.allowAlways": "Always allow",
   "chat.allowSession": "Allow for this session",
   "chat.deny": "Deny",
+  "chat.sessionNotPickedUp": "Chat mode couldn't pick up the earlier conversation, so it stopped without starting a new one. Switch back to the terminal to continue it there.",
   "chat.agentError": "{agent} reported an error",
   "tui.chatMode": "{agent} is running in chat mode · open this task in the Duolo app, or switch it to the terminal there",
   "sidebar.openBeside": "Open beside",

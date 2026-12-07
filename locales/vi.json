@@ -518,6 +518,7 @@
   "chat.allowAlways": "Luôn cho phép",
   "chat.allowSession": "Cho phép trong phiên này",
   "chat.deny": "Từ chối",
+  "chat.sessionNotPickedUp": "Chế độ trò chuyện không tiếp nối được cuộc trò chuyện trước nên đã dừng, không mở cuộc mới. Chuyển lại sang terminal để tiếp tục ở đó.",
   "chat.agentError": "{agent} đã báo lỗi",
   "tui.chatMode": "{agent} đang chạy ở chế độ trò chuyện · mở tác vụ này trong ứng dụng Duolo, hoặc chuyển sang terminal ở đó",
   "sidebar.openBeside": "Mở bên cạnh",

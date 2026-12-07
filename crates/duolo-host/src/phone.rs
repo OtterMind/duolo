@@ -802,6 +802,31 @@ impl duolo_link::Host for AppHost {
         Some(crate::accounts::phone_accounts(&self.state, force, checked, &self.known))
     }
 
+    fn changes(&self, task: TaskId) -> Result<duolo_core::wire::ChangesOverview, String> {
+        if let Some(found) = self.on_host(task, "task_changes", json!({ "task": task.0 })) {
+            return found;
+        }
+        let changes = duolo_engine::ops::task_changes(&self.state.engine, task).map_err(error_code)?;
+        reshape(crate::view::ChangesView::from(changes))
+    }
+
+    fn file_diff(
+        &self,
+        task: TaskId,
+        from: &str,
+        to: &str,
+        path: &str,
+        old_path: Option<&str>,
+    ) -> Result<duolo_core::wire::FileDiffOverview, String> {
+        let args = json!({ "task": task.0, "from": from, "to": to, "path": path, "oldPath": old_path });
+        if let Some(found) = self.on_host(task, "file_diff", args) {
+            return found;
+        }
+        let diff = duolo_engine::ops::task_file_diff(&self.state.engine, task, from, to, path, old_path)
+            .map_err(error_code)?;
+        reshape(crate::view::FileDiffView::from(diff))
+    }
+
     fn review_round(&self, task: TaskId, round: u32) -> duolo_link::Round {
         let state = &self.state;
         let found = if let Some((hosts, (host, id))) =
@@ -820,6 +845,43 @@ impl duolo_link::Host for AppHost {
         };
         found.map_or(duolo_link::Round::Gone, |(review, output)| duolo_link::Round::Kept(Box::new(review), output))
     }
+}
+
+impl AppHost {
+    /// A remote task's answer from its host, with `args`' `task` changed to the host's numbering; `None` for this
+    /// computer's tasks. The host answers what the desktop's UI asks it, shaped as the phone reads it.
+    fn on_host<T: serde::de::DeserializeOwned>(
+        &self,
+        task: TaskId,
+        method: &str,
+        mut args: serde_json::Value,
+    ) -> Option<Result<T, String>> {
+        let Some((hosts, (host, id))) = self.state.hosts.get().and_then(|h| h.task_on(task.0).map(|on| (h, on))) else {
+            return is_remote(Some(task.0), None)
+                .then(|| Err(duolo_core::UserError::HostNotConnected { host: String::new() }.code().into()));
+        };
+        args["task"] = json!(id);
+        Some(match hosts.call_within(&host, method, args, crate::remote::ASK_TIMEOUT) {
+            Ok(value) => serde_json::from_value(value).map_err(|err| {
+                eprintln!("phone: {host} {method}: {err}");
+                "internal".to_string()
+            }),
+            Err(err) => Err(err.code().to_string()),
+        })
+    }
+}
+
+/// An error's code, as phones word it (`error.<code>`).
+fn error_code(err: anyhow::Error) -> String {
+    crate::error::Error::from(err).code().to_string()
+}
+
+/// The desktop's view of something, read as the phone's message of the same shape.
+fn reshape<T: serde::de::DeserializeOwned>(view: impl serde::Serialize) -> Result<T, String> {
+    serde_json::to_value(view).and_then(serde_json::from_value).map_err(|err| {
+        eprintln!("phone: {err}");
+        "internal".to_string()
+    })
 }
 
 /// 设置 → 手机 → 打开电脑上的网页：没设置过时开着（能配对的手机本来就能让 Agent 在这台电脑上运行命令，

@@ -1,6 +1,6 @@
 //! 电脑这边怎么回应手机（约定见 docs/mobile.md「电脑端要遵守的」）。不碰网络，方便测试。
 
-use duolo_core::wire::{DesktopMessage, Overview, Packet, PhoneMessage};
+use duolo_core::wire::{ChangesOverview, DesktopMessage, FileDiffOverview, Overview, Packet, PhoneMessage};
 use std::collections::HashSet;
 
 use duolo_core::{Command, CommandResult, EventKind, TaskEvent, TaskId, UserError};
@@ -32,6 +32,21 @@ pub trait Host: Send + Sync + 'static {
     /// usage checks (seconds; `force` skips the usage cache); otherwise answer at once from what is known.
     fn accounts(&self, _force: bool, _checked: bool) -> Option<duolo_core::wire::AccountsOverview> {
         None
+    }
+    /// The files a task changed (called on a thread of its own: git takes seconds); `Err` is an error code.
+    fn changes(&self, _task: TaskId) -> Result<ChangesOverview, String> {
+        Err(UserError::ComputerTooOld.code().into())
+    }
+    /// One file's diff, `from` and `to` as [`Host::changes`] gave them (on a thread of its own); `Err` is an error code.
+    fn file_diff(
+        &self,
+        _task: TaskId,
+        _from: &str,
+        _to: &str,
+        _path: &str,
+        _old_path: Option<&str>,
+    ) -> Result<FileDiffOverview, String> {
+        Err(UserError::ComputerTooOld.code().into())
     }
     /// 配好对的手机能不能打开这台电脑本机的网页（设置 → 手机）。
     fn localhost_enabled(&self) -> bool {
@@ -187,6 +202,71 @@ pub fn review_round(task: TaskId, round: u32, found: Round) -> DesktopMessage {
     DesktopMessage::ReviewRound { task, round, review, output, unavailable }
 }
 
+/// A diff line longer than this is cut (minified files): the phone shows code, not a page of one line.
+const MAX_DIFF_LINE: usize = 1000;
+
+/// The answer to a phone asking for a task's changes, within [`MAX_PLAIN`]: files past what fits are counted in `more`.
+pub fn changes(task: TaskId, found: Result<ChangesOverview, String>) -> DesktopMessage {
+    let mut changes = match found {
+        Ok(changes) => changes,
+        Err(code) => return DesktopMessage::Changes { task, changes: None, error: Some(code) },
+    };
+    let files = std::mem::take(&mut changes.files);
+    let empty = DesktopMessage::Changes { task, changes: Some(changes.clone()), error: None };
+    let mut room = MAX_PLAIN.saturating_sub(encode(empty).len());
+    let mut kept = Vec::new();
+    for file in files.iter() {
+        // A file's share of the message: itself and the comma after it.
+        let size = serde_json::to_vec(file).map_or(usize::MAX, |b| b.len() + 1);
+        if size > room {
+            break;
+        }
+        room -= size;
+        kept.push(file.clone());
+    }
+    changes.more += (files.len() - kept.len()) as u32;
+    changes.files = kept;
+    DesktopMessage::Changes { task, changes: Some(changes), error: None }
+}
+
+/// The answer to a phone asking for a file's diff, within [`MAX_PLAIN`]: very long lines are cut, and lines past what
+/// fits are left out, marked `truncated`; a hunk left with no lines goes too.
+pub fn file_diff(task: TaskId, path: String, to: String, found: Result<FileDiffOverview, String>) -> DesktopMessage {
+    let mut diff = match found {
+        Ok(diff) => diff,
+        Err(code) => return DesktopMessage::FileDiff { task, path, to, diff: None, error: Some(code) },
+    };
+    let mut hunks = std::mem::take(&mut diff.hunks);
+    let empty =
+        DesktopMessage::FileDiff { task, path: path.clone(), to: to.clone(), diff: Some(diff.clone()), error: None };
+    // Room for `"truncated":true`, should it come to that.
+    let mut room = MAX_PLAIN.saturating_sub(encode(empty).len() + 20);
+    'hunks: for mut hunk in hunks.drain(..) {
+        let lines = std::mem::take(&mut hunk.lines);
+        let size = serde_json::to_vec(&hunk).map_or(usize::MAX, |b| b.len() + 1);
+        if size > room {
+            diff.truncated = true;
+            break;
+        }
+        room -= size;
+        for mut line in lines {
+            cut_to(&mut line.text, MAX_DIFF_LINE);
+            let size = serde_json::to_vec(&line).map_or(usize::MAX, |b| b.len() + 1);
+            if size > room {
+                diff.truncated = true;
+                if !hunk.lines.is_empty() {
+                    diff.hunks.push(hunk);
+                }
+                break 'hunks;
+            }
+            room -= size;
+            hunk.lines.push(line);
+        }
+        diff.hunks.push(hunk);
+    }
+    DesktopMessage::FileDiff { task, path, to, diff: Some(diff), error: None }
+}
+
 /// Cuts `text` to at most `max` bytes, marking the cut with `…`.
 fn cut_to(text: &mut String, max: usize) {
     if text.len() <= max {
@@ -332,6 +412,69 @@ mod tests {
         else {
             panic!()
         };
+    }
+
+    /// Thousands of files still fit one message: the ones left out are counted in `more`, on top of those the computer
+    /// didn't list. An error comes back as its code.
+    #[test]
+    fn changes_fit_a_message() {
+        use duolo_core::wire::FileChangeOverview;
+        let file = |i| FileChangeOverview {
+            path: format!("src/{}/file{i}.rs", "deep/".repeat(20)),
+            kind: "modified".into(),
+            insertions: 1,
+            ..Default::default()
+        };
+        let found = ChangesOverview {
+            from: "a".into(),
+            to: "b".into(),
+            files: (0..3000).map(file).collect(),
+            more: 5,
+            ..Default::default()
+        };
+        let message = changes(TaskId(1), Ok(found));
+        assert!(encode(message.clone()).len() <= MAX_PLAIN);
+        let DesktopMessage::Changes { changes: Some(listed), error: None, .. } = message else { panic!() };
+        assert!(!listed.files.is_empty());
+        assert_eq!(listed.files.len() as u32 + listed.more, 3005);
+        assert_eq!(listed.files[0].path, file(0).path);
+        let DesktopMessage::Changes { changes: None, error: Some(code), .. } =
+            changes(TaskId(1), Err("needsGit".into()))
+        else {
+            panic!()
+        };
+        assert_eq!(code, "needsGit");
+    }
+
+    /// A long diff is cut to fit and says so, its minified lines shortened; a short one comes whole.
+    #[test]
+    fn a_file_diff_fits_a_message() {
+        use duolo_core::wire::{DiffLineOverview, HunkOverview};
+        let line = |n: u32, text: String| DiffLineOverview { kind: "added".into(), old: None, new: Some(n), text };
+        let hunk = |start: u32, len: u32| HunkOverview {
+            section: "fn main()".into(),
+            old_start: start,
+            new_start: start,
+            lines: (start..start + len).map(|n| line(n, format!("let x = \"{n}\";"))).collect(),
+        };
+        let mut long =
+            FileDiffOverview { hunks: (0..50).map(|i| hunk(i * 1000 + 1, 500)).collect(), ..Default::default() };
+        long.hunks[0].lines[0].text = "m".repeat(50_000);
+        let message = file_diff(TaskId(1), "a.rs".into(), "b".into(), Ok(long));
+        assert!(encode(message.clone()).len() <= MAX_PLAIN);
+        let DesktopMessage::FileDiff { diff: Some(diff), path, to, .. } = message else { panic!() };
+        assert_eq!((path.as_str(), to.as_str()), ("a.rs", "b"));
+        assert!(diff.truncated && !diff.hunks.is_empty());
+        assert!(diff.hunks.iter().all(|h| !h.lines.is_empty()));
+        assert!(diff.hunks[0].lines[0].text.ends_with('…') && diff.hunks[0].lines[0].text.len() <= MAX_DIFF_LINE);
+
+        let short = FileDiffOverview { hunks: vec![hunk(1, 3)], ..Default::default() };
+        let DesktopMessage::FileDiff { diff: Some(diff), .. } =
+            file_diff(TaskId(1), "a.rs".into(), "b".into(), Ok(short.clone()))
+        else {
+            panic!()
+        };
+        assert_eq!(diff, short);
     }
 
     #[test]

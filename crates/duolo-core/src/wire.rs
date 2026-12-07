@@ -35,10 +35,12 @@ pub mod feature {
     /// [`super::PhoneMessage::Accounts`], [`crate::Command::ChooseAccount`] and
     /// [`crate::Command::SetAutoSwitchAccount`]: the agents' accounts and their usage.
     pub const ACCOUNTS: &str = "accounts";
+    /// [`super::PhoneMessage::Changes`] and [`super::PhoneMessage::FileDiff`]: the files a task changed and their diffs.
+    pub const CHANGES: &str = "changes";
 
     /// Everything this version can do, in the overview.
     pub const ALL: &[&str] =
-        &[REVIEW_WITH, CANCEL_REVIEW, SEND_FINDINGS, REVIEW_ROUNDS, HANDOFF, ACCOUNTS, DECIDE_SEEN];
+        &[REVIEW_WITH, CANCEL_REVIEW, SEND_FINDINGS, REVIEW_ROUNDS, HANDOFF, ACCOUNTS, DECIDE_SEEN, CHANGES];
 
     /// What phones say they can read (`PhoneMessage::Sync::features`).
     pub mod phone {
@@ -91,6 +93,18 @@ pub enum PhoneMessage {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         force: bool,
     },
+    /// The files a task changed, answered with [`DesktopMessage::Changes`]. Only sent to computers with
+    /// [`feature::CHANGES`].
+    Changes { task: TaskId },
+    /// One file's diff, answered with [`DesktopMessage::FileDiff`]; `from` and `to` are the [`ChangesOverview`]'s.
+    FileDiff {
+        task: TaskId,
+        from: String,
+        to: String,
+        path: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        old_path: Option<String>,
+    },
     /// 执行一条命令。`id` 由手机生成，同一个编号只执行一次；`at` 是发出的时间（Unix 毫秒）。
     Command { id: String, at: u64, command: Command },
 }
@@ -124,6 +138,113 @@ pub enum DesktopMessage {
     },
     /// The agents' accounts and their usage; phones keep the one with the latest `at`.
     Accounts(Box<AccountsOverview>),
+    /// The files a task changed, or the error code saying why they couldn't be read.
+    Changes {
+        task: TaskId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        changes: Option<ChangesOverview>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
+    /// One file's diff (`path` and `to` as asked), or the error code saying why it couldn't be read.
+    FileDiff {
+        task: TaskId,
+        path: String,
+        to: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        diff: Option<FileDiffOverview>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
+}
+
+/// The files a task changed against where it branched off, uncommitted changes and new files included. Shaped like the
+/// desktop's, so a remote host's answer is read as it is.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangesOverview {
+    /// The commit it's counted from; passed back to read a file's diff.
+    pub from: String,
+    /// What it's counted to (the worktree as it is now); passed back to read a file's diff.
+    pub to: String,
+    #[serde(default)]
+    pub files: Vec<FileChangeOverview>,
+    /// Files changed but not listed (too many, or more than a message holds).
+    #[serde(default)]
+    pub more: u32,
+    /// The worktree has changes not committed yet.
+    #[serde(default)]
+    pub uncommitted: bool,
+    /// Commits on the task's branch since it branched off.
+    #[serde(default)]
+    pub commits: u32,
+}
+
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileChangeOverview {
+    /// From the repository's root, with `/`; a deleted file's old path.
+    pub path: String,
+    /// The path before it was renamed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub old_path: Option<String>,
+    /// `added`, `modified`, `deleted` or `renamed`.
+    pub kind: String,
+    #[serde(default)]
+    pub insertions: u32,
+    #[serde(default)]
+    pub deletions: u32,
+    /// Binary: no lines to count or show.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub binary: bool,
+}
+
+/// One file's diff.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileDiffOverview {
+    #[serde(default)]
+    pub hunks: Vec<HunkOverview>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub binary: bool,
+    /// The file is too big to diff.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub too_large: bool,
+    /// Lines past what was sent are left out.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub truncated: bool,
+}
+
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HunkOverview {
+    /// What git shows after the `@@` (the function it's in), maybe empty.
+    #[serde(default)]
+    pub section: String,
+    pub old_start: u32,
+    pub new_start: u32,
+    #[serde(default)]
+    pub lines: Vec<DiffLineOverview>,
+}
+
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiffLineOverview {
+    /// `context`, `added` or `deleted`.
+    pub kind: String,
+    /// The line's number in the old file; none for an added line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub old: Option<u32>,
+    /// The line's number in the new file; none for a deleted line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub new: Option<u32>,
+    #[serde(default)]
+    pub text: String,
 }
 
 /// The accounts of this computer's agents, as the phone's "AI accounts" page shows them.

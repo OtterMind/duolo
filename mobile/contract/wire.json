@@ -97,11 +97,29 @@
     },
     { "name": "accounts", "json": { "v": 1, "type": "accounts" } },
     { "name": "accounts checked again", "json": { "v": 1, "type": "accounts", "force": true } },
+    { "name": "changes", "json": { "v": 1, "type": "changes", "task": 4 } },
+    { "name": "file diff", "json": { "v": 1, "type": "file_diff", "task": 4, "from": "a1b2c3", "to": "d4e5f6", "path": "src/order.rs" } },
+    { "name": "file diff of a renamed file", "json": { "v": 1, "type": "file_diff", "task": 4, "from": "a1b2c3", "to": "d4e5f6", "path": "src/cart.rs", "oldPath": "src/basket.rs" } },
     { "name": "choose an account", "json": { "v": 1, "type": "command", "id": "c-19", "at": 1795370000000, "command": { "type": "choose_account", "agent": "claude", "account": "9f86d081884c7d65" } } },
     { "name": "choose the default account", "json": { "v": 1, "type": "command", "id": "c-20", "at": 1795370000000, "command": { "type": "choose_account", "agent": "claude", "account": "" } } },
     { "name": "turn auto-switching off", "json": { "v": 1, "type": "command", "id": "c-21", "at": 1795370000000, "command": { "type": "set_auto_switch_account", "on": false } } }
   ],
   "desktop": [
+    { "name": "changes", "json": { "v": 1, "type": "changes", "task": 4, "changes": { "from": "a1b2c3", "to": "d4e5f6", "files": [
+      { "path": "src/order.rs", "kind": "modified", "insertions": 12, "deletions": 3 },
+      { "path": "src/cart.rs", "oldPath": "src/basket.rs", "kind": "renamed", "insertions": 1, "deletions": 1 },
+      { "path": "assets/logo.png", "kind": "added", "insertions": 0, "deletions": 0, "binary": true }
+    ], "more": 2, "uncommitted": true, "commits": 3 } } },
+    { "name": "changes that can't be read", "json": { "v": 1, "type": "changes", "task": 4, "error": "needsGit" } },
+    { "name": "file diff", "json": { "v": 1, "type": "file_diff", "task": 4, "path": "src/order.rs", "to": "d4e5f6", "diff": { "hunks": [
+      { "section": "fn total(&self)", "oldStart": 40, "newStart": 40, "lines": [
+        { "kind": "context", "old": 40, "new": 40, "text": "    let mut sum = 0;" },
+        { "kind": "deleted", "old": 41, "text": "    let tax = 0.2;" },
+        { "kind": "added", "new": 41, "text": "    let tax_cents = 20;" }
+      ] }
+    ], "truncated": true } } },
+    { "name": "file diff of a file too large", "json": { "v": 1, "type": "file_diff", "task": 4, "path": "dist/app.js", "to": "d4e5f6", "diff": { "hunks": [], "tooLarge": true } } },
+    { "name": "file diff that can't be read", "json": { "v": 1, "type": "file_diff", "task": 4, "path": "src/order.rs", "to": "d4e5f6", "error": "hostNotResponding" } },
     {
       "name": "overview",
       "json": {

@@ -308,6 +308,18 @@ fn on_phone_message(link: &Link, phone: &str, message: PhoneMessage) -> Result<(
                 }
             });
         }
+        PhoneMessage::Changes { task } => {
+            // git takes seconds on a big repository, and a remote host's task asks the host: off the receiving thread.
+            let (link, phone, host) = (link.clone(), phone.to_string(), Arc::clone(&link.inner.host));
+            thread::spawn(move || link.send_to(&phone, desk::changes(task, host.changes(task))));
+        }
+        PhoneMessage::FileDiff { task, from, to, path, old_path } => {
+            let (link, phone, host) = (link.clone(), phone.to_string(), Arc::clone(&link.inner.host));
+            thread::spawn(move || {
+                let found = host.file_diff(task, &from, &to, &path, old_path.as_deref());
+                link.send_to(&phone, desk::file_diff(task, path, to, found));
+            });
+        }
         PhoneMessage::Command { id, at, command } => match link.begin(&id, at, &command) {
             Verdict::Done(result) | Verdict::Refuse(result) => {
                 link.send_to(phone, DesktopMessage::Result { id, result });

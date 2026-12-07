@@ -259,6 +259,18 @@
       { "notice": { "state": "passed" }, "urgent": false }
     ]
   },
+  "withdraw": {
+    "comment": "Which delivered notifications a phone withdraws, judged by an overview the computer sent after them (an overview stored on the phone may be older than the push): the task is gone; a notification naming what it is about (keys) once none of those still waits, whatever the task's state (a plan's while Duolo Bot works on); one naming nothing once the task's state changed. task null: the task is gone.",
+    "cases": [
+      { "name": "the task is gone", "notification": { "state": "written", "keys": [] }, "task": null, "stale": true },
+      { "name": "same state, nothing named", "notification": { "state": "written", "keys": [] }, "task": { "state": "written", "waiting": [] }, "stale": false },
+      { "name": "state changed, nothing named", "notification": { "state": "needs_you", "keys": [] }, "task": { "state": "writing", "waiting": [] }, "stale": true },
+      { "name": "a plan still waits while the bot works", "notification": { "state": "needs_you", "keys": ["plan-2"] }, "task": { "state": "writing", "waiting": ["plan-1", "plan-2"] }, "stale": false },
+      { "name": "the plan was approved, the bot still waits on another", "notification": { "state": "needs_you", "keys": ["plan-2"] }, "task": { "state": "needs_you", "waiting": ["plan-1"] }, "stale": true },
+      { "name": "one of two findings decided", "notification": { "state": "issues", "keys": ["review-2-1-0", "review-2-3-0"] }, "task": { "state": "issues", "waiting": ["review-2-3-0"] }, "stale": false },
+      { "name": "declined again: a new thing to decide", "notification": { "state": "issues", "keys": ["review-2-3-0"] }, "task": { "state": "issues", "waiting": ["review-2-3-1795370000000"] }, "stale": true }
+    ]
+  },
   "features": {
     "comment": "电脑新加的功能（总览的 features，crates/duolo-core/src/wire.rs 的 feature）手机能不能用：电脑没有的是 computerTooOld；电脑有、任务所在的主机（项目的 missing）没有的是 hostTooOld；都有是 available。不能用的入口置灰，下面一行说明（mobile.needsNewerComputer / mobile.needsNewerHost）。",
     "cases": [

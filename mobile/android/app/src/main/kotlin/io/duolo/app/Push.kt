@@ -3,6 +3,7 @@ package io.duolo.app
 import io.duolo.app.core.Localizer
 import io.duolo.app.core.Notice
 import io.duolo.app.core.PushEnvelope
+import io.duolo.app.core.TaskOverview
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -31,6 +32,7 @@ object Push {
     const val EXTRA_PLAN = "io.duolo.app.plan"
     /** The state a notification was about: once the task has moved on, it is cleared (see [clear]). */
     private const val EXTRA_STATE = "io.duolo.app.state"
+    private const val EXTRA_KEYS = "io.duolo.app.keys"
 
     /** What needs the user now (heads-up and sound), and what is done (quieter); the user tunes each in the system settings. */
     private const val CHANNEL_NEEDS_YOU = "needs_you"
@@ -93,7 +95,12 @@ object Push {
             .setAutoCancel(true)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setGroup(computer)
-            .addExtras(bundleOf(EXTRA_COMPUTER to computer, EXTRA_TASK to notice.task, EXTRA_STATE to notice.state))
+            .addExtras(
+                bundleOf(
+                    EXTRA_COMPUTER to computer, EXTRA_TASK to notice.task, EXTRA_STATE to notice.state,
+                    EXTRA_KEYS to notice.keys.toTypedArray(),
+                ),
+            )
             .build()
         val summary = NotificationCompat.Builder(context, channel)
             .setSmallIcon(R.drawable.ic_notification)
@@ -114,10 +121,10 @@ object Push {
     }
 
     /**
-     * Clears [computer]'s notifications that no longer say what's true: about [opened] (the user is looking at it), about a
-     * task that is gone, or whose state has changed since ([states]: each task's state now).
+     * Clears [computer]'s notifications that no longer say what's true: about [opened] (the user is looking at it), and,
+     * judged by an overview the computer just sent ([tasks], null until one came), those [Notice.isStale] says.
      */
-    fun clear(context: Context, computer: String, states: Map<Long, String>, opened: Long?) {
+    fun clear(context: Context, computer: String, tasks: Map<Long, TaskOverview>?, opened: Long?) {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
         val shown = runCatching { manager.activeNotifications }.getOrNull() ?: return
         val mine = shown.filter { it.notification.extras.getString(EXTRA_COMPUTER) == computer }
@@ -125,7 +132,10 @@ object Push {
             val extras = sbn.notification.extras
             val task = extras.getLong(EXTRA_TASK, 0)
             if (task == 0L || sbn.notification.flags and android.app.Notification.FLAG_GROUP_SUMMARY != 0) continue
-            if (task == opened || states[task] != extras.getString(EXTRA_STATE)) manager.cancel(sbn.id)
+            val keys = extras.getStringArray(EXTRA_KEYS)?.toList().orEmpty()
+            val now = tasks?.get(task)?.let { it.state to it.waiting }
+            val stale = tasks != null && Notice.isStale(extras.getString(EXTRA_STATE), keys, now)
+            if (task == opened || stale) manager.cancel(sbn.id)
         }
         // The group's summary alone, once every notification in it has gone.
         val left = runCatching { manager.activeNotifications }.getOrNull().orEmpty()

@@ -26,10 +26,13 @@ public struct Notice: Codable, Hashable, Sendable {
     /// A summary: how many tasks are done and how many wait for the user.
     public var done: Int
     public var waiting: Int
+    /// What it is about (`TaskOverview.waiting`); empty for a plain state change.
+    public var keys: [String]
 
     public init(
         task: Int64, project: String, title: String, untitled: Bool, state: String, issues: Int, text: String, reason: String = "",
-        plan: Int64? = nil, planSafe: Bool = false, badge: Int? = nil, at: Int64 = 0, round: Int = 0, done: Int = 0, waiting: Int = 0
+        plan: Int64? = nil, planSafe: Bool = false, badge: Int? = nil, at: Int64 = 0, round: Int = 0, done: Int = 0, waiting: Int = 0,
+        keys: [String] = []
     ) {
         self.task = task
         self.project = project
@@ -46,9 +49,12 @@ public struct Notice: Codable, Hashable, Sendable {
         self.round = round
         self.done = done
         self.waiting = waiting
+        self.keys = keys
     }
 
-    private enum Keys: String, CodingKey { case task, project, title, untitled, state, issues, text, reason, plan, planSafe, badge, at, round, done, waiting }
+    private enum Keys: String, CodingKey {
+        case task, project, title, untitled, state, issues, text, reason, plan, planSafe, badge, at, round, done, waiting, keys
+    }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
@@ -67,6 +73,17 @@ public struct Notice: Codable, Hashable, Sendable {
         round = try c.decodeIfPresent(Int.self, forKey: .round) ?? 0
         done = try c.decodeIfPresent(Int.self, forKey: .done) ?? 0
         waiting = try c.decodeIfPresent(Int.self, forKey: .waiting) ?? 0
+        keys = try c.decodeIfPresent([String].self, forKey: .keys) ?? []
+    }
+
+    /// Whether a delivered notification (its task's `state` and `keys` then) no longer says what's true, by the task
+    /// (`now`, nil when gone) in an overview the computer sent after it (docs/design/mobile-architecture-rules.md,
+    /// rule 4): none of the things it named still waits, whatever the task's state; or, naming none, the task's state
+    /// changed (contract `withdraw`).
+    public static func isStale(state: String?, keys: [String], now: (state: String, waiting: [String])?) -> Bool {
+        guard let now else { return true }
+        if !keys.isEmpty { return !keys.contains(where: now.waiting.contains) }
+        return now.state != state
     }
 
     public var isSummary: Bool { reason == "summary" }

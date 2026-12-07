@@ -37,6 +37,7 @@ final class NotificationService: UNNotificationServiceExtension {
             "computer": envelope.from, "task": NSNumber(value: notice.task), "state": notice.state, "reason": notice.reason,
         ]
         if let plan = notice.plan { info["plan"] = NSNumber(value: plan) }
+        if !notice.keys.isEmpty { info["keys"] = notice.keys }
         content.userInfo = info
         contentHandler(content)
     }

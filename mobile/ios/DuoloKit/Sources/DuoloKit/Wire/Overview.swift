@@ -355,6 +355,9 @@ public struct TaskOverview: Codable, Hashable, Sendable, Identifiable {
     public var account: String? = nil
     /// How many times its writer was given work since the computer's Duolo started; a relay names the one the user saw.
     public var turn: Int64 = 0
+    /// What it waits on the user for, one key per thing with its version (a push's `Notice.keys`); empty from old
+    /// computers.
+    public var waiting: [String] = []
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -384,6 +387,7 @@ public struct TaskOverview: Codable, Hashable, Sendable, Identifiable {
         resumable = try c.value(.resumable, or: [])
         account = try c.decodeIfPresent(String.self, forKey: .account)
         turn = try c.value(.turn, or: 0)
+        waiting = try c.value(.waiting, or: [])
     }
 }
 
@@ -413,6 +417,10 @@ public struct Overview: Codable, Hashable, Sendable {
     public var botAsk: BotAskOverview?
     /// What the computer can do beyond the first version (`Feature`); empty from old computers.
     public var features: [String]
+    /// What waits for the user on the computer and its hosts, for the app icon, as the computer counts it; nil from old
+    /// computers. `badgeAt`: when it was counted (the computer's clock), to keep the newer of it and a push's.
+    public var badge: Int? = nil
+    public var badgeAt: Int64 = 0
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -433,6 +441,8 @@ public struct Overview: Codable, Hashable, Sendable {
         botHome = try? c.decodeIfPresent(BotHomeOverview.self, forKey: .botHome)
         botAsk = try? c.decodeIfPresent(BotAskOverview.self, forKey: .botAsk)
         features = (try? c.decodeIfPresent([String].self, forKey: .features)) ?? []
+        badge = try c.decodeIfPresent(Int.self, forKey: .badge)
+        badgeAt = try c.value(.badgeAt, or: 0)
     }
 }
 

@@ -242,7 +242,7 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
 
     private fun apply(change: SyncEngine.Change) {
         when (change) {
-            SyncEngine.Change.Overview -> reloadOverview()
+            SyncEngine.Change.Overview -> reloadOverview(fresh = true)
             is SyncEngine.Change.Task -> if (opened?.id == change.id) reloadTask()
             SyncEngine.Change.Outbox -> reloadOutbox()
             is SyncEngine.Change.Failure -> problem = change.error
@@ -337,12 +337,13 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         notificationsOn = NotificationManagerCompat.from(app).areNotificationsEnabled()
     }
 
-    /** The notifications of the current computer that no longer say what's true: the task is gone, opened, or moved on. */
-    private fun clearNotifications(opened: Long? = null) {
+    /** The notifications of the current computer that no longer say what's true: those of the task opened, and, by an
+     *  overview the computer just sent ([fresh]; the one stored here may be older than them), those [Notice.isStale] says. */
+    private fun clearNotifications(opened: Long? = null, fresh: Boolean = false) {
         val computer = current ?: return
         if (!ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) return
-        val states = overview?.tasks.orEmpty().associate { it.id to it.state }
-        Push.clear(app, computer.id, states, opened)
+        val tasks = if (fresh) overview?.tasks.orEmpty().associateBy { it.id } else null
+        Push.clear(app, computer.id, tasks, opened)
     }
 
     // ---- 前后台 ----
@@ -350,7 +351,7 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
     override fun onStart(owner: LifecycleOwner) {
         background?.cancel()
         refreshNotificationStatus()
-        clearNotifications()
+        // Notifications are withdrawn once the computer's overview comes (`reloadOverview(fresh = true)`).
         scope.launch {
             engine?.start()
             engine?.refresh()
@@ -367,7 +368,8 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
 
     // ---- 任务 ----
 
-    private fun reloadOverview() {
+    /** [fresh]: the computer just sent it, newer than any notification it delivered before. */
+    private fun reloadOverview(fresh: Boolean = false) {
         overview = current?.let { store.overview(it.id) }
         if (overview?.voice?.disabled == true) voice.disable()
         // 调度 bot 置顶，不放进任务列表。
@@ -381,7 +383,8 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         }
         // 选的项目没了就回到全部。
         project?.let { id -> if (overview?.projects?.none { it.id == id } == true) choose(null) }
-        if (opened != null) reloadTask() else clearNotifications()
+        if (opened != null) reloadTask()
+        if (fresh) clearNotifications(opened?.id, fresh = true)
     }
 
     private fun reloadOutbox() {

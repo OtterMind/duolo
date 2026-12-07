@@ -30,6 +30,8 @@ data class Notice(
     /** A summary: how many tasks are done and how many wait for the user. */
     val done: Int = 0,
     val waiting: Int = 0,
+    /** What it is about ([TaskOverview.waiting]); empty for a plain state change. */
+    val keys: List<String> = emptyList(),
 ) {
     val isSummary: Boolean get() = reason == "summary"
 
@@ -57,6 +59,20 @@ data class Notice(
         val state = t("state.${TaskRow.State.of(state, issues).code}", "count" to issues)
         val line = Excerpt.first(text)
         return title to if (line.isEmpty()) state else t("mobile.push.body", "state" to state, "text" to line)
+    }
+
+    companion object {
+        /**
+         * Whether a delivered notification (its task's [state] and [keys] then) no longer says what's true, by the task's state
+         * and waiting keys ([now], null when gone) in an overview the computer sent after it (docs/design/mobile-architecture-rules.md, rule 4): none
+         * of the things it named still waits, whatever the task's state; or, naming none, the task's state changed
+         * (contract `withdraw`). Same as iOS's `Notice.isStale`.
+         */
+        fun isStale(state: String?, keys: List<String>, now: Pair<String, List<String>>?): Boolean = when {
+            now == null -> true
+            keys.isNotEmpty() -> keys.none { it in now.second }
+            else -> now.first != state
+        }
     }
 }
 

@@ -42,6 +42,17 @@ import Testing
         }
     }
 
+    /// Which delivered notifications an overview from the computer withdraws.
+    @Test func withdrawsLikeTheContract() throws {
+        for c in behavior["withdraw"]["cases"].array {
+            let n = c["notification"]
+            let task = c["task"]
+            let now = task == .null ? nil : (state: task["state"].string, waiting: task["waiting"].array.map(\.string))
+            let stale = Notice.isStale(state: n["state"].string, keys: n["keys"].array.map(\.string), now: now)
+            #expect(stale == c["stale"].bool, "\(c["name"].string)")
+        }
+    }
+
     /// Which pushes come through a Focus (Time Sensitive): what needs the user now.
     @Test func urgencyLikeTheContract() throws {
         for c in behavior["pushLevels"]["cases"].array {

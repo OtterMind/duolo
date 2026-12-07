@@ -194,7 +194,7 @@ final class AppModel {
         case .link(let next):
             link = next
             reloadComputers()
-        case .overview: reloadOverview()
+        case .overview: reloadOverview(fresh: true)
         case .task(let id): if opened?.id == id { reloadTask() }
         case .outbox: reloadOutbox()
         case .failure(let error): problem = error
@@ -251,7 +251,8 @@ final class AppModel {
                 UIApplication.shared.registerForRemoteNotifications()
             }
             await refreshNotificationStatus()
-            clearNotifications()
+            // Notifications are withdrawn once the computer's overview comes (`reloadOverview(fresh:)`): the one
+            // stored here may be older than them.
         }
     }
 
@@ -318,7 +319,8 @@ final class AppModel {
 
     // MARK: 任务
 
-    private func reloadOverview() {
+    /// `fresh`: the computer just sent it, newer than any notification it delivered before.
+    private func reloadOverview(fresh: Bool = false) {
         overview = current.flatMap { try? store.overview($0.id) }
         if overview?.voice.disabled == true { voice.disable() }
         applyTheme()
@@ -333,7 +335,8 @@ final class AppModel {
         }
         // 选的项目没了就回到全部。
         if let project, overview?.projects.contains(where: { $0.id == project }) == false { self.project = nil }
-        if opened != nil { reloadTask() } else { clearNotifications() }
+        if opened != nil { reloadTask() }
+        if fresh { clearNotifications(task: opened?.id, fresh: true) }
     }
 
     /// 发件箱里每句话放进去时，对话到了第几条（见 `reloadOutbox`）。
@@ -608,30 +611,32 @@ final class AppModel {
         }
     }
 
-    /// The notifications of the current computer that no longer say what's true: the task is gone, it was opened, or its
-    /// state changed since. The app icon then shows what waits on every paired computer.
-    private func clearNotifications(task opened: Int64? = nil) {
+    /// The notifications of the current computer that no longer say what's true (`Notice.isStale`): judged only by an
+    /// overview it just sent (`fresh`); until then only those of the task the user opened go. The app icon then
+    /// shows what waits on every paired computer.
+    private func clearNotifications(task opened: Int64? = nil, fresh: Bool = false) {
         guard let current, let overview, UIApplication.shared.applicationState == .active else { return }
-        let states = Dictionary(overview.tasks.map { ($0.id, $0.state) }) { a, _ in a }
+        let tasks = Dictionary(overview.tasks.map { ($0.id, (state: $0.state, waiting: $0.waiting)) }) { a, _ in a }
         Task {
             let center = UNUserNotificationCenter.current()
             let stale = await center.deliveredNotifications().filter { note in
                 let info = note.request.content.userInfo
                 guard info["computer"] as? String == current.id, let task = (info["task"] as? NSNumber)?.int64Value, task != 0 else { return false }
-                return task == opened || states[task] == nil || states[task] != info["state"] as? String
+                let keys = info["keys"] as? [String] ?? []
+                return task == opened || (fresh && Notice.isStale(state: info["state"] as? String, keys: keys, now: tasks[task]))
             }
             center.removeDeliveredNotifications(withIdentifiers: stale.map(\.request.identifier))
-            await updateBadge()
+            if fresh { await updateBadge(current.id, overview) }
         }
     }
 
-    /// The number on the app icon: what waits for the user on every paired computer, as of the overviews stored here. The
-    /// counts are kept with the notification extension's, so a push about one computer doesn't hide the others' (`PushBadges`).
-    private func updateBadge() async {
+    /// The number on the app icon: what waits for the user on every paired computer. Only the computer that just sent
+    /// its overview is counted again, by its own count and time when it sends them; the others keep what their pushes
+    /// said (`PushBadges`).
+    private func updateBadge(_ computer: String, _ overview: Overview) async {
         let now = Int64(Date().timeIntervalSince1970 * 1000)
-        for computer in computers {
-            pushBadges.save(computer.id, count: Self.waitingCount(try? store.overview(computer.id)), at: now)
-        }
+        let at = overview.badgeAt > 0 ? overview.badgeAt : now
+        pushBadges.save(computer, count: overview.badge ?? Self.waitingCount(overview), at: at)
         try? await UNUserNotificationCenter.current().setBadgeCount(pushBadges.total())
     }
 

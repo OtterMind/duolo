@@ -52,6 +52,18 @@ class PushTest {
         }
     }
 
+    /** Which delivered notifications an overview from the computer withdraws. Same as iOS's. */
+    @Test
+    fun withdrawsLikeTheContract() {
+        for (c in behavior.at("withdraw").at("cases").jsonArray) {
+            val n = c.at("notification")
+            val task = c.at("task")
+            val now = if (task is JsonNull) null else task.at("state").jsonPrimitive.content to task.at("waiting").jsonArray.map { it.jsonPrimitive.content }
+            val keys = n.at("keys").jsonArray.map { it.jsonPrimitive.content }
+            assertEquals(c.at("name").toString(), c.at("stale").jsonPrimitive.content == "true", Notice.isStale(n.at("state").jsonPrimitive.content, keys, now))
+        }
+    }
+
     /** Which pushes go to the "Needs you" channel: what needs the user now. */
     @Test
     fun urgencyLikeTheContract() {

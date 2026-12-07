@@ -254,6 +254,8 @@ data class TaskOverview(
     val account: String? = null,
     /** How many times its writer was given work since the computer's Duolo started; a relay names the one the user saw. */
     val turn: Long = 0,
+    /** What it waits on the user for, one key per thing with its version (a push's [Notice.keys]); empty from old computers. */
+    val waiting: List<String> = emptyList(),
 )
 
 /** The accounts of a computer's agents and their usage (crates/duolo-core/src/wire.rs `AccountsOverview`). */
@@ -350,6 +352,10 @@ data class Overview(
     val botAsk: BotAskOverview? = null,
     /** What the computer can do beyond the first version ([Feature]); empty from old computers. */
     val features: List<String> = emptyList(),
+    /** What waits for the user on the computer and its hosts, as the computer counts it; null from old computers. [badgeAt]:
+     *  when it was counted (the computer's clock). */
+    val badge: Int? = null,
+    val badgeAt: Long = 0,
 )
 
 /** The bot's question with its options; [at] (Unix milliseconds) tells one question from the next. */

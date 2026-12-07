@@ -1,0 +1,74 @@
+# Kimi Code CLI (`kimi`, Moonshot AI; the 2.x rewrite, not the older Python kimi-cli). Fields are described in
+# docs/agents.md; how it keeps working across upgrades in docs/agent-compat.md.
+# Checked against 2.9.0 (`kimi --help`, real launches, `kimi session list --json` and an ACP turn, using a DeepSeek
+# key imported with `kimi provider catalog add deepseek`); Orca's integration was the reference.
+#
+# No background review or quick jobs yet: `kimi -p` has no read-only mode short of plan mode, which still waits for
+# a plan review.
+schema = 1
+id = "kimi"
+name = "Kimi Code"
+command = "kimi"
+icon_color = "#1783ff"
+minimum_version = "2.0.0"
+
+[install]
+default = "curl -fsSL https://code.kimi.com/kimi-code/install.sh | bash"
+windows = "irm https://code.kimi.com/kimi-code/install.ps1 | iex"
+bin_dirs = ["~/.kimi-code/bin"]
+update_args = ["upgrade"]
+
+# Signs in to a Kimi account (device code in the browser). Other providers are added with `kimi provider`.
+[account]
+login_args = ["login"]
+
+[start]
+# Do not swap itself for a newer download in the middle of a conversation (Orca does the same).
+env = { KIMI_CODE_NO_AUTO_UPDATE = "1" }
+# `-p` runs one prompt and exits, so the first message is pasted once it says it is idle.
+prompt = "paste"
+# Sessions are kept per working folder, and each task has its own worktree. It refuses a session id it has not
+# made itself, so new sessions are found with its own listing ([session_list]).
+resume_args = ["--continue"]
+resume_session_args = ["--session", "{session}"]
+# Plan mode: reads and writes a plan, no edits.
+review_args = ["--plan"]
+
+[permissions]
+# --yolo is its "ask when needed": routine edits and commands run, risky actions still ask.
+auto = ["--yolo"]
+# "Never ask".
+full = ["--auto"]
+flags = ["--yolo", "-y", "--auto"]
+
+# "Trust this project?": one record per folder in ~/.kimi-code/workspace-trust (KIMI_CODE_HOME when set),
+# removed when the task is closed.
+[trust]
+format = "kimi"
+file = ".kimi-code/workspace-trust"
+env = "KIMI_CODE_HOME"
+env_file = "workspace-trust"
+scope = "worktree"
+
+[screen]
+# It reports its status (OSC 7501, checked on 2.9.0); the screen is only the fallback.
+# Approvals are numbered and Enter picks the highlighted one: Duolo must see them and not send.
+approval = ["run this command?", "1/2/3/4 choose", "trust this project?"]
+busy = ["working for"]
+choosing = ["↵ confirm", "enter select"]
+
+[keys]
+interrupt = "\u001B"
+
+[session_list]
+args = ["session", "list", "--json", "--limit", "20"]
+id = "id"
+directory = "workDir"
+created = "createdAt"
+
+# Chat mode: `kimi acp`, the same sessions as the terminal.
+[chat]
+protocol = "acp"
+args = ["acp"]
+# Not updating itself mid-conversation holds in chat mode too.
+env = { KIMI_CODE_NO_AUTO_UPDATE = "1" }

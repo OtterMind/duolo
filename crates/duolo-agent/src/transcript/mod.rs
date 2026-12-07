@@ -5,9 +5,12 @@
 
 mod claude;
 mod codex;
+mod copilot;
+mod dsh;
 mod grok;
 mod listing;
 mod pi;
+mod qwen;
 
 use std::collections::HashMap;
 use std::fs::{self, File};
@@ -62,6 +65,11 @@ pub(crate) trait Format: std::fmt::Debug + Send + Sync {
     fn dated(&self) -> bool {
         true
     }
+
+    /// Reads the conversation, not just the session id (DeepSeek Harness's compressed log is not read yet).
+    fn has_entries(&self) -> bool {
+        true
+    }
 }
 
 /// 按名字找格式。
@@ -71,6 +79,9 @@ pub(crate) fn format(name: &str) -> Option<&'static dyn Format> {
         "codex" => Some(&codex::Codex),
         "pi" => Some(&pi::Pi),
         "grok" => Some(&grok::Grok),
+        "copilot" => Some(&copilot::Copilot),
+        "dsh" => Some(&dsh::Dsh),
+        "qwen" => Some(&qwen::Qwen),
         _ => None,
     }
 }
@@ -105,12 +116,13 @@ impl Home {
         }
     }
 
-    pub(crate) fn data_dir(&self, default: &str, env: Option<&str>) -> PathBuf {
+    /// The first of the environment variables `envs` that is set, else `default` under the home folder.
+    pub(crate) fn data_dir(&self, default: &str, envs: &[&str]) -> PathBuf {
         match self {
             Self::At(home) => home.join(default),
-            _ => env
-                .and_then(|name| self.var(name))
-                .filter(|dir| !dir.is_empty())
+            _ => envs
+                .iter()
+                .find_map(|name| self.var(name).filter(|dir| !dir.is_empty()))
                 .map_or_else(|| duolo_core::process::home_dir().join(default), PathBuf::from),
         }
     }
@@ -352,6 +364,10 @@ impl Reader {
             }
         }
         let Some(file) = &self.file else { return Vec::new() };
+        // Only the session id is known from this format (it may not even be text): nothing to read.
+        if !self.format.has_entries() {
+            return Vec::new();
+        }
         let Ok(mut f) = File::open(file) else { return Vec::new() };
         if f.seek(SeekFrom::Start(self.offset)).is_err() {
             return Vec::new();
@@ -518,9 +534,26 @@ mod tests {
     fn data_dir_follows_the_environment_variable() {
         // PATH 一定有值，借来当作 Agent 的变量。
         let path = PathBuf::from(std::env::var_os("PATH").unwrap());
-        assert_eq!(Home::User.data_dir(".x", Some("PATH")), path);
-        assert!(Home::User.data_dir(".x", Some("DUOLO_NO_SUCH_VAR")).ends_with(".x"));
-        assert_eq!(Home::At("/h".into()).data_dir(".x", Some("PATH")), Path::new("/h/.x"));
+        assert_eq!(Home::User.data_dir(".x", &["PATH"]), path);
+        assert_eq!(Home::User.data_dir(".x", &["DUOLO_NO_SUCH_VAR", "PATH"]), path, "the first one set");
+        assert!(Home::User.data_dir(".x", &["DUOLO_NO_SUCH_VAR"]).ends_with(".x"));
+        assert_eq!(Home::At("/h".into()).data_dir(".x", &["PATH"]), Path::new("/h/.x"));
+    }
+
+    /// DeepSeek Harness's compressed log: the session id is published, the file itself is never read.
+    #[test]
+    fn an_id_only_format_publishes_the_session_without_reading() {
+        let data = tempfile::tempdir().unwrap();
+        let folder = data.path().join("sessions/--w-shop-1-x--/e2766e87-6bd5-46ed-a5d3-37d2c0b1a85a");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("session.v4.jsonl.zstd"), [0x28, 0xb5, 0x2f, 0xfd, 0xff, 0x00, b'\n']).unwrap();
+        let mut r = reader("dsh", "/w/shop/1-x", data.path());
+        for _ in 0..3 {
+            assert!(r.poll().is_empty());
+            r.located_at = None;
+        }
+        assert_eq!(r.session.lock().unwrap().as_deref(), Some("e2766e87-6bd5-46ed-a5d3-37d2c0b1a85a"));
+        assert_eq!((r.offset, r.partial.as_str()), (0, ""), "nothing read");
     }
 
     #[test]

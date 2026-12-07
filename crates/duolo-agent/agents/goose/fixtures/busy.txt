@@ -1,0 +1,28 @@
+
+    __( O)>  ● new session · openai deepseek-v4-flash
+   \____)    20261206_6 · /Users/me/projects/shop
+     L L     goose is ready
+  ⏳ loading extensions in background...
+  ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌ 0% 0/1.0M
+> Write a 12 line poem about orders, then list the files here.
+  ✓ extensions ready
+
+
+  ────────────────────────────────────────
+  ▸ shell
+    command: ls -la
+
+    total 8
+    drwxr-xr-x@  4 me       staff  128 Dec  6 07:50 .
+    drwx------@ 18 me       staff  576 Dec  6 07:52 ..
+    drwxr-xr-x@  9 me       staff  288 Dec  6 07:50 .git
+    -rw-r--r--@  1 me       staff    7 Dec  6 07:50 README.md
+## Orders
+
+Line one is filed before the rest,
+a small request, a quiet test.
+The second waits its turn to queue,
+numbered, tagged, and logged anew.
+The third arrives in duplicate,
+the fourth gets flagged to desist.
+The

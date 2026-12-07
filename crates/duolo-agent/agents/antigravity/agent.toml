@@ -40,7 +40,8 @@ flags = ["-mode", "-dangerously-skip-permissions"]
 # "信任这个文件夹吗"：按确切路径记在 settings.json 的 trustedWorkspaces 里，上一级的不算数，
 # 所以每个任务的目录记一项，任务关掉时删掉。设了 GEMINI_HOME 时在它下面。
 [trust]
-format = "antigravity"
+format = "json-list"
+key = "trustedWorkspaces"
 file = ".gemini/antigravity-cli/settings.json"
 env = "GEMINI_HOME"
 env_file = "antigravity-cli/settings.json"
@@ -57,3 +58,5 @@ choosing = []
 [chat]
 protocol = "acp"
 args = ["acp"]
+# Not updating itself mid-conversation holds in chat mode too.
+env = { AGY_CLI_DISABLE_AUTO_UPDATE = "1" }

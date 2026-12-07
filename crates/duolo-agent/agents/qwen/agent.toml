@@ -1,0 +1,84 @@
+# Qwen Code (`qwen`). Fields are described in docs/agents.md; how it keeps working across upgrades in
+# docs/agent-compat.md. Checked against 0.29.5 (`qwen --help`, real launches and an ACP turn, using a DeepSeek key
+# through its OpenAI-compatible provider); Orca's integration was the reference.
+
+schema = 1
+id = "qwen"
+name = "Qwen Code"
+command = "qwen"
+icon_color = "#615ced"
+minimum_version = "0.16.0"
+
+[install]
+default = "npm install -g @qwen-code/qwen-code"
+npm = "@qwen-code/qwen-code"
+
+[start]
+prompt = "flag"
+prompt_flag = "--prompt-interactive="
+# Sessions are kept per project folder, and each task has its own worktree.
+resume_args = ["--continue"]
+resume_session_args = ["--resume", "{session}"]
+session_id_args = ["--session-id", "{session}"]
+instructions_args = ["--append-system-prompt", "{instructions}"]
+# Analyses only: no edits, no commands.
+review_args = ["--approval-mode", "plan"]
+
+[permissions]
+ask = ["--approval-mode", "default"]
+edits = ["--approval-mode", "auto-edit"]
+# Its default: a model judges each tool call, safe ones run, risky ones are blocked.
+auto = ["--approval-mode", "auto"]
+full = ["--approval-mode", "yolo"]
+flags = ["--yolo", "-y"]
+
+# Background review: plan mode (no edits, no state-changing commands) with only the tools that look at files, no
+# extensions, no MCP servers, nothing saved as a session. Checked on 0.29.5 with a DeepSeek key: it reads the change
+# and has no tool to write a file or run a command. `--safe-mode` would also skip QWEN.md, but it ignores --core-tools.
+# The prompt is one `--prompt=` argument (a positional prompt after `--` is not read); through a Windows .cmd it
+# goes to standard input, which it reads when there is no prompt.
+[review]
+args = [
+  "--approval-mode", "plan", "--core-tools", "read_file,grep_search,glob,list_directory", "-e", "none",
+  "--allowed-mcp-server-names", "none", "--chat-recording", "false", "-o", "text",
+]
+prompt_flag = "--prompt="
+# Hooks from the user's settings would still run (a SessionStart hook can write files): a system settings file,
+# which wins over the others, turns them all off. Checked on 0.29.5 with a hook that writes a file.
+env = { QWEN_CODE_SYSTEM_SETTINGS_PATH = "{files}/settings.json" }
+files = { "settings.json" = '{"disableAllHooks": true}' }
+
+# Branch names and the like: no tools at all (todo_write only keeps the list non-empty); about 3 seconds.
+[quick]
+args = [
+  "--approval-mode", "plan", "--core-tools", "todo_write", "-e", "none",
+  "--allowed-mcp-server-names", "none", "--chat-recording", "false", "-o", "text",
+]
+prompt_flag = "--prompt="
+env = { QWEN_CODE_SYSTEM_SETTINGS_PATH = "{files}/settings.json" }
+files = { "settings.json" = '{"disableAllHooks": true}' }
+
+[screen]
+# It reports its own status (OSC 7501: working, blocked, done; seen in 0.29.5), so the words are a fallback.
+# Approvals are numbered ("› 1. Yes, allow once" ... "4. No, suggest changes (esc)").
+approval = ["waiting for user confirmation"]
+busy = ["esc to cancel"]
+choosing = ["waiting for user confirmation"]
+
+[keys]
+interrupt = "\u001B"
+# ctrl+j
+newline = "\n"
+
+# Chat mode: `qwen --acp`, sharing sessions with the terminal.
+[chat]
+protocol = "acp"
+args = ["--acp"]
+
+[transcript]
+format = "qwen"
+home = ".qwen"
+home_env = "QWEN_HOME"
+# Runtime data (sessions included) can be kept apart from the configuration; it wins over QWEN_HOME. Its
+# `advanced.runtimeOutputDir` setting, between the two, is not read.
+data_env = "QWEN_RUNTIME_DIR"

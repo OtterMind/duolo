@@ -1,0 +1,40 @@
+
+
+ ╭────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+ │                                                                                                                    │
+ │  ▐█▛█▛█▌  Welcome to Kimi Code!                                                                                    │
+ │  ▐█████▌  Send /help for help information.                                                                         │
+ │                                                                                                                    │
+ │  Directory: /home/me/work/demo                                                                                    …│
+ │  Session:   session_2b7c41a9-6c1e-4f6a-9d0b-5e3f8a1c7d42                                                           │
+ │  Model:     DeepSeek V4.1 Flash 1017                                                                               │
+ │  Version:   2.9.0                                                                                                  │
+ │                                                                                                                    │
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+ ✦ Kimi K3.1 Pro is ready - use the model in a fresh session for the best results
+   Standard: Plus/Moderato and above; Highspeed: Pro/Allegretto and above
+
+   No session yet — one will be created on your first message.
+
+ ❯ Write a 400-word story about a lighthouse keeper. Do not use any tools.
+
+   Thinking
+   └ All night she sat in the keeper's chair. The storm shouted. The tower answered, steady as a pulse
+
+
+
+
+
+
+
+
+
+
+
+  ⠧ Working for 4s · Tip: ctrl-s to add guidance without waiting for the turn to finish
+ ╭────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+ │ >                                                                                                                  │
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ DeepSeek V4.1 Flash 1017 thinking: high  ~/work/demo
+                                                                                                     context: 0% (0/1M)

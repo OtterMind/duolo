@@ -152,7 +152,7 @@ fn recognizes_its_own_screens() {
         let id = p.id();
         let screen = p.screen();
         let has = |name: &str| fixture_path(p, name).exists();
-        let choosing = |name: &str| is_choosing(&fixture(p, name), &screen.choosing);
+        let choosing = |name: &str| is_choosing(&fixture(p, name), screen);
         if !screen.approval.is_empty() {
             assert_eq!(state(p, "approval.txt"), AgentState::NeedsInput, "{id}");
             assert!(choosing("approval.txt"), "{id}：确认框上不能发消息（回车会替用户选）");
@@ -180,8 +180,29 @@ fn recognizes_its_own_screens() {
 fn background_prompts_are_kept_apart_from_options() {
     for p in builtin().iter() {
         for command in [p.review(), p.quick()].into_iter().flatten() {
-            assert!(command.separator.is_some(), "{}: {:?}", p.id(), command.argv);
+            // A prompt joined to its flag (`--prompt=…`) is one argument: nothing can swallow it.
+            let apart = command.separator.is_some() || command.prompt_flag.is_some();
+            assert!(apart, "{}: {:?}", p.id(), command.argv);
             assert_eq!(command.argv[0], p.command());
+        }
+    }
+}
+
+/// What keeps an agent from updating itself mid-conversation in the terminal (`[start].env`, `always_args`) holds
+/// in chat mode too: `[chat]` is declared separately and easy to forget.
+#[test]
+fn chat_mode_keeps_auto_updates_off() {
+    let about_updates = |s: &str| {
+        let s = s.to_lowercase();
+        s.contains("update") || s.contains("version_check")
+    };
+    for p in builtin().iter() {
+        let Some(chat) = p.chat() else { continue };
+        for (key, value) in p.start_env().iter().filter(|(k, _)| about_updates(k)) {
+            assert!(chat.env.contains(&(key.clone(), value.clone())), "{}: [chat].env lacks {key}", p.id());
+        }
+        for arg in p.always_args().iter().filter(|a| about_updates(a)) {
+            assert!(chat.args.contains(arg), "{}: [chat].args lacks {arg}", p.id());
         }
     }
 }
@@ -197,6 +218,10 @@ fn session_file(id: &str, worktree: &str) -> PathBuf {
         "grok" => {
             Path::new(".grok/sessions").join(worktree.replace('/', "%2F")).join(SESSION).join("chat_history.jsonl")
         }
+        "qwen" => {
+            Path::new(".qwen/projects").join(worktree.replace('/', "-")).join("chats").join(format!("{SESSION}.jsonl"))
+        }
+        "copilot" => Path::new(".copilot/session-state").join(SESSION).join("events.jsonl"),
         other => panic!("没写明 {other} 的会话记录放在哪里"),
     }
 }
@@ -315,5 +340,47 @@ fn real_commands_accept_our_arguments() {
             }
             assert!(!out.trim().is_empty(), "{} {what} 什么都没说", p.id());
         }
+    }
+}
+
+/// Installed agents: their chat command, with the extra instructions Duolo adds, starts and answers the ACP
+/// handshake (`initialize`). Uses the real home, but no session is opened, so nothing is spent; everything it
+/// started is ended afterwards.
+/// `cargo test -p duolo-engine real_chat_commands -- --ignored --nocapture`
+#[test]
+#[ignore = "要装好各个 Agent"]
+fn real_chat_commands_accept_our_arguments() {
+    use std::io::{BufRead, Write};
+    let dir = tempfile::tempdir().unwrap();
+    for p in builtin().iter().filter(|p| p.is_installed()) {
+        let Some(chat) = p.chat().filter(|c| c.protocol == "acp") else { continue };
+        let log = dir.path().join(format!("{}.log", p.id()));
+        let mut cmd = duolo_core::process::command(&chat.program);
+        cmd.args(&chat.args).args(p.chat_instructions_args("Be brief.\nAnswer in English.")).envs(chat.env.clone());
+        cmd.current_dir(dir.path()).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped());
+        cmd.stderr(std::fs::File::create(&log).unwrap());
+        let (mut child, tree) = duolo_core::process::spawn_tree(&mut cmd).unwrap();
+        let init =
+            r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{}}}"#;
+        let _ = writeln!(child.stdin.as_mut().unwrap(), "{init}");
+        let stdout = child.stdout.take().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for line in std::io::BufReader::new(stdout).lines().map_while(Result::ok) {
+                let reply: serde_json::Value = serde_json::from_str(&line).unwrap_or_default();
+                if reply["id"] == 1 {
+                    let _ = tx.send(reply);
+                    return;
+                }
+            }
+        });
+        let reply = rx.recv_timeout(Duration::from_secs(30));
+        tree.kill(None, Duration::from_secs(2));
+        let _ = child.kill();
+        let _ = child.wait();
+        let err = std::fs::read_to_string(&log).unwrap_or_default();
+        let reply = reply.unwrap_or_else(|_| panic!("{} chat: no answer to initialize\n{err}", p.id()));
+        println!("== {} chat: {}", p.id(), reply["result"]["agentInfo"]);
+        assert!(reply["result"]["protocolVersion"].is_number(), "{} chat: {reply}\n{err}", p.id());
     }
 }

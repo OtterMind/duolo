@@ -61,6 +61,8 @@ pub enum UserError {
     AgentNotRunning,
     #[error("this agent cannot run in chat mode")]
     ChatUnsupported,
+    #[error("this agent's chat mode cannot continue a conversation started in its terminal")]
+    ChatCannotContinue,
     #[error("the account is gone")]
     AccountNotFound,
     #[error("the earlier session can no longer be resumed")]
@@ -285,6 +287,7 @@ impl UserError {
             Self::BotTask => "botTask",
             Self::AgentNotRunning => "agentNotRunning",
             Self::ChatUnsupported => "chatUnsupported",
+            Self::ChatCannotContinue => "chatCannotContinue",
             Self::AccountNotFound => "accountNotFound",
             Self::EarlierSessionGone => "earlierSessionGone",
             Self::PromptChanged => "promptChanged",
@@ -589,6 +592,7 @@ mod tests {
             UserError::BotTask,
             UserError::AgentNotRunning,
             UserError::ChatUnsupported,
+            UserError::ChatCannotContinue,
             UserError::AccountNotFound,
             UserError::EarlierSessionGone,
             UserError::TaskNotFound,

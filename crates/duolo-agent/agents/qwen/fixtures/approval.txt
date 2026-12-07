@@ -1,0 +1,40 @@
+
+   ▄▄▄▄▄▄  ▄▄     ▄▄ ▄▄▄▄▄▄▄ ▄▄▄    ▄▄   ┌──────────────────────────────────────────────────────────┐
+  ██╔═══██╗██║    ██║██╔════╝████╗  ██║  │ >_ Qwen Code (v0.29.5)                                   │
+  ██║   ██║██║ █╗ ██║█████╗  ██╔██╗ ██║  │                                                          │
+  ██║▄▄ ██║██║███╗██║██╔══╝  ██║╚██╗██║  │ API Key | deepseek-v4-flash (/model to change)           │
+  ╚██████╔╝╚███╔███╔╝███████╗██║ ╚████║  │ /Users/me/projects/shop                                  │
+   ╚══▀▀═╝  ╚══╝╚══╝ ╚══════╝╚═╝  ╚═══╝  └──────────────────────────────────────────────────────────┘
+
+  Tips: You can run any shell commands from Qwen Code using ! (e.g. !ls).
+  ●︎ Read context files: ~/.qwen/output-language.md
+
+  > Run the shell command: echo hi > hello.txt                                                                        
+
+  ∴︎ Thought briefly (click or ctrl+o to expand)
+  ? Shell echo hi > hello.txt (Create hello.txt containing "hi") ←
+
+     echo hi > hello.txt
+
+   Allow execution of: 'echo'?
+
+   › 1. Yes, allow once
+     2. Always allow run 'echo *' commands in this project
+     3. Always allow run 'echo *' commands for this user
+     4. No, suggest changes (esc)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ⠏ Waiting for user confirmation...

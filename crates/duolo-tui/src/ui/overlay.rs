@@ -78,11 +78,11 @@ pub fn render(frame: &mut Frame, app: &App, area: Rect) {
 
 /// 「交给另一个 Agent」：谁来、做什么、补充一句，下面说明会发生什么。
 fn render_handoff(frame: &mut Frame, app: &App, form: &HandoffForm, area: Rect) {
-    let (kind, name) = &form.agents[form.agent];
+    let (kind, name, _) = &form.agents[form.agent];
     let writer = app.engine.state().task(form.task).and_then(|t| t.agent_with_role(AgentRole::Writer));
     let writer_name = writer.map(|w| app.engine.agents().name(&w.kind)).unwrap_or_default();
     let writing = writer.is_some_and(|w| &w.kind == kind);
-    let cant_review = app.engine.config().review_command.is_empty() && app.engine.agents().review(kind).is_err();
+    let cant_review = !app.engine.agents().get(kind).is_ok_and(|p| p.reviews_in_terminal());
     let foot = match form.kind {
         HandoffKind::Review if cant_review => tf("handoff.cantReview", &[("agent", name)]),
         HandoffKind::Review => tf("handoff.reviewFoot", &[("agent", name)]),

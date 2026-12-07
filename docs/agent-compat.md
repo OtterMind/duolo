@@ -65,6 +65,9 @@ Codex 的钩子写进用户的 `~/.codex/hooks.json`，而 Codex 的钩子要用
   用户自己说过"不信任"的不改；配置文件不在、读不懂时什么也不做（到时候照样会问）。
 - 升级提示：`always_args`、`env`（config.toml 的 `args` 换不掉它们，用户改了参数也不会把它丢掉）。
 - 实在避免不了的对话框：`[screen]` 的 `approval`、`choosing` 写全，Duolo 在这时不发消息（`Engine::submit` 排队）。
+- 发出去的回车被吞掉：有的 Agent 刚启动时会话还没准备好，输入框收下文字却不理回车（DeepSeek Harness 最多 24 秒）。
+  插件写 `[keys].submit_retry` 的，Duolo 粘贴后盯着光标所在的那一行：还是刚才那段话、它也没报告开始工作时，隔一会儿再按一次回车，
+  有对话框、在选列表时不按（`LiveState::submitting`，`live.rs` 的 `poll_submits`）。
 
 ### 3. 版本
 
@@ -72,7 +75,9 @@ Codex 的钩子写进用户的 `~/.codex/hooks.json`，而 Codex 的钩子要用
 - 版本号由环境检查问一次（`--version`），按程序的真实路径和修改时间记住（`duolo_core::process::probe`），
   启动 Agent 时只看记住的，不拿着锁去运行它。
 - 钩子事件按版本装（见第 5 节）。
-- 从失败中学：定了会话编号却马上因为不认得那个选项退出的，记住这种 Agent 不定编号，重新开始（`Engine::retry_failed_resumes`）。
+- 从失败中学：带了可有可无的选项（定会话编号的 `session_id_args`、追加说明的 `instructions_args`），却马上出错退出、
+  报错的那一行说不认得这个选项的（`unknown`、`unexpected`、`unrecognized`……，只列出选项的用法说明不算），
+  记住这种 Agent 这次运行里不再带它，重新开始（`Engine::retry_failed_resumes`）。
 
 ### 4. 只读审阅：只给允许的
 
@@ -150,8 +155,68 @@ Grok 1.0.92 要注意的（实测）：
 - 没有不留会话的参数：`grok -p`（审阅、起名）也会存会话，`summary.json` 里标着 `"session_kind": "headless"`，读对话时跳过。
 - 确认框上按选项的数字键直接选中并执行，不用再按回车。
 
-还没接的：DeepSeek Harness（`dsh`）。它现在有终端界面（`dsh-tui`），可以照样接，但要 Node 24.9 以上和 DeepSeek 的 API Key，
-而且还是预览版，等需要时再接。Orca 的记录：`dsh-tui .` 启动，第一句话等它准备好后粘贴，会话打开前回车会被拒（最多 24 秒）。
+### 2026-12 新接的
+
+最后验证：2026-12-06，macOS。参照 Orca 的接入（它的 `docs/site/content/docs/agents/*.mdx` 和源码），按用户多少的顺序接，
+支持 ACP 的都接了聊天模式。除 Copilot 用 GitHub 账号外，都用 DeepSeek 的 API Key 跑过真实的对话
+（`crates/duolo-chat/tests/` 里有录下来的 ACP 对话，`real_<id>` 测试可以用本机的 CLI 重跑）。
+
+| | DeepSeek Harness | Hermes | Qwen Code | Kilo Code | goose | GitHub Copilot |
+|---|---|---|---|---|---|---|
+| 验证的版本 | dsh 0.2.2-rc.5、dsh-tui 0.20.2 | 0.23.6 | 0.29.5 | 7.8.40 | 1.62.0 | 1.0.121 |
+| 终端里 | `dsh-tui --backend=dsh` | `hermes chat --tui`（全屏界面） | `qwen` | `kilo` | `goose session`（逐行的界面） | `copilot --no-auto-update` |
+| 状态 | OSC 7501 | OSC 7501 | OSC 7501 | 认画面（它不报告） | OSC 7501 | OSC 7501 |
+| 会话编号 | 从会话文件夹认（`~/.dsh/sessions/<目录>/<编号>/`） | Duolo 起名（`--continue <名字> --create-if-missing`） | Duolo 定（`--session-id`） | 用它的命令列出会话认（`session list --format json`） | 用它的命令列出会话认（`session list --format json`） | Duolo 定（`--session-id`） |
+| 恢复会话 | `--resume <id>`，不知道时 `--continue` | 只按名字（`--resume`）：它的"最近一次"不分目录 | `--resume <id>`，不知道时 `--continue` | 只按编号（`--session <id>`） | 只按编号（`--resume --session-id`） | 只按编号（`--resume <id>`）：`--continue` 不分目录 |
+| 对话记录 | 只认编号，不读内容 | 没读 | 读会话记录（`~/.qwen/projects/…/chats/<id>.jsonl`） | 没有（存在数据库里） | 没读 | 读事件记录（`~/.copilot/session-state/<id>/events.jsonl`，按第一条 `session.start` 事件里的 `context.cwd` 认目录） |
+| 信任文件夹 | 不问 | 不问 | 不问 | 不问 | 不问 | `~/.copilot/config.json` 的 `trustedFolders`（或 `$COPILOT_HOME` 下），每个任务目录；文件开头的 `//` 注释原样留着 |
+| 启动时的对话框 | 第一次启动的设置向导（登录、Key、语言）：认出来，不发消息 | 没有 | 没有 | 没有 | 第一次启动问要不要分享使用数据：认出来，不发消息 | 信任文件夹（已提前写好） |
+| 确认框 | 带编号 | 带编号（双线框，`▸` 是光标） | 带编号 | 不带编号 | 不带编号，回车是"允许" | 带编号 |
+| 权限怎么选 | 环境变量 `DSH_PERMISSION_MODE`（`[permissions.env]`） | `--yolo` | `--approval-mode` | `--auto` | 环境变量 `GOOSE_MODE` | `--allow-all` |
+| 当审阅者（终端里） | `DSH_PERMISSION_MODE=read-only` | 不能（没有只读模式） | `--approval-mode plan` | `--agent plan` | `GOOSE_MODE=chat`（不给工具） | `--plan` |
+| 后台审阅、起名 | 不做 | 不做 | 都做：plan 模式、只给读文件和搜索的工具（`--core-tools`）、不加载扩展和 MCP、不存会话 | 不做 | 不做 | 只做审阅：只给 `view,grep,glob`（`--available-tools`）、不连内置的 GitHub MCP；起名不做（每次都用掉账号的高级请求额度） |
+| 最低版本 | 0.20.0 | 0.23.0 | 0.16.0 | 不设 | 不设 | 1.0.88 |
+| 聊天模式 | ACP（`dsh-tui dsh --profile acp`），接回用 `session/resume`（不回放历史） | ACP（`hermes acp`） | ACP（`qwen --acp`） | ACP（`kilo acp`） | ACP（`goose acp`） | ACP（`copilot --acp`） |
+
+要注意的（实测）：
+- DeepSeek Harness 要 Node 24.9 以上；会话准备好之前回车会被吞（最多 24 秒），靠 `submit_retry` 再按。
+- Hermes 在终端里用 Duolo 起的名字建会话（它的会话列表没有给程序读的格式，认不出编号），聊天模式只认编号，接不上：
+  在终端里开始的对话不能切到聊天模式（`[chat].continues_terminal = false`，切换时说明原因，对话留在终端里），不会新开会话重发任务。
+  goose 改为用它的会话列表认出真正的编号，终端、聊天模式都按编号接回。
+- Hermes 的确认框即使 `--yolo` 也会问（危险命令、改 AGENTS.md 这类说明文件）。
+- goose 加载扩展要 20 秒左右，第一句话等它报告空闲后再粘贴（`prompt = "paste"`）。
+- Copilot 的账号和 `gh` 共用；ACP 的问能不能做有"允许一次 / 总是允许 / 拒绝"三项。
+
+后来接的四个（三个子任务并行接的，同样用真实画面和真实的 ACP 对话做测试）：
+
+| | Gemini CLI | Kimi Code | CodeBuddy Code | Cline |
+|---|---|---|---|---|
+| 验证的版本 | 0.72.0 | 2.9.0 | 2.189.0 | 3.0.75（npm 上的 3.0.76 缺 macOS arm64 的程序） |
+| 状态 | 认画面（它不报告） | OSC 7501 | 认画面（它不报告） | 认画面（它不报告） |
+| 会话编号 | Duolo 定（`--session-id`） | 用它的命令列出会话认（`session list --json`）：它不接受别人定的编号 | Duolo 定（`--session-id`） | 用它的命令列出会话认（`history --json`，时间是 RFC 3339） |
+| 恢复会话 | `--resume <id>` | `--session <id>`，不知道时 `--continue` | `--resume <id>`，不知道时 `--continue` | 只按编号（`--id`） |
+| 信任文件夹 | `~/.gemini/trustedFolders.json`（或 `$GEMINI_CLI_HOME` 下）记一条 `TRUST_FOLDER`；已有规则管到这个目录（包括用户设的 `DO_NOT_TRUST`）时不加，终端、聊天都读它 | `~/.kimi-code/workspace-trust/` 下每个目录一条记录 | `~/.codebuddy/settings.json` 的 `trustedDirectories` | 不问 |
+| 升级提示 | 没见过 | `KIMI_CODE_NO_AUTO_UPDATE=1` | `DISABLE_AUTOUPDATER=1` | 没见过 |
+| 权限怎么选 | `--approval-mode` | `--yolo`（有风险的才问）、`--auto`（都不问） | `--permission-mode` | `--auto-approve`（它的终端界面默认什么都不问，"先问"要明说） |
+| 当审阅者（终端里） | `--approval-mode plan` | `--plan` | `--permission-mode plan` | `--plan` |
+| 聊天模式 | ACP（`gemini --acp`） | ACP（`kimi acp`） | ACP（`codebuddy --acp`） | ACP（`cline --acp`），只认 Cline 自己的账号登录，API Key 不行 |
+
+要注意的（实测）：
+- Gemini CLI 测试时没用 Google 账号：用一个本地的转发程序把 Gemini API 转到 DeepSeek。用户第一次要登录 Google 或设 `GEMINI_API_KEY`。
+  启动时的编号提示（tips）不是问题：编号列表要有光标或单选标记的那一项才算在问用户（`prompt.rs`）。
+- Kimi Code 的确认框用 `▶` 标出当前选项；第一句话等它准备好后粘贴（`-p` 是跑一次就退出）。
+- CodeBuddy 和文字同一次写进去的回车会变成换行，靠 `submit_retry` 再按；它的选项用 `>` 标出，确认框靠 `choosing` 的字样认。
+  没登录时启动停在登录页（设了 `CODEBUDDY_API_KEY` 的除外）。
+- Cline 聊天模式里没登录 Cline 账号时，这一轮会被拒（JSON-RPC 错误），聊天界面回到空闲并显示它说的原因。
+
+还没接的（要用户先登录，CLI 已经装在测试机上，ACP 握手都通了）：Cursor（`cursor-agent login`）、Droid（`droid` 里登录，
+或 `FACTORY_API_KEY`）、Kiro（`kiro-cli login` 或 `KIRO_API_KEY`）、Auggie（`auggie auth login`）、Qoder（`qodercli login`）。
+Devin CLI 3000.16.16 在测试机上启动后不输出任何东西（连 `--help` 也是），原因还没查清。
+
+### 和 Orca 比
+
+Orca 的 Agent 多（几十种），大多只是"在终端里启动"；Duolo 每接一种都要有真实的画面（空闲、确认框、忙）做成测试素材，
+`conformance.rs` 检查每个插件认得出自己的画面、读得出自己的对话记录、产品名只出现在插件里。没装、没登录过的不内置。
 
 ## Agent 升级后怎么检查
 

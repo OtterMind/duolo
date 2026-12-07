@@ -54,13 +54,24 @@ impl Driver for Acp {
             }
             None => None,
         };
-        if let Some(id) = earlier.filter(|_| caps["loadSession"].as_bool() == Some(true)) {
+        let loads = caps["loadSession"].as_bool() == Some(true);
+        let resumes = caps["sessionCapabilities"].get("resume").is_some();
+        if let Some(id) = earlier.as_deref().filter(|_| loads) {
             link.begin_history();
             let load = json!({"sessionId": id, "cwd": cwd, "mcpServers": []});
             let loaded = wait(&link.rpc.request("session/load", load), Some(SETUP_TIMEOUT)).is_ok();
             link.end_history(loaded);
             if loaded {
-                link.set_session(&id);
+                link.set_session(id);
+                return Ok(());
+            }
+        }
+        // Picks the session up without replaying it: the only way some agents offer (DeepSeek Harness), and the
+        // next try when replaying it failed.
+        if let Some(id) = earlier.as_deref().filter(|_| resumes) {
+            let resume = json!({"sessionId": id, "cwd": cwd, "mcpServers": []});
+            if wait(&link.rpc.request("session/resume", resume), Some(SETUP_TIMEOUT)).is_ok() {
+                link.set_session(id);
                 return Ok(());
             }
         }

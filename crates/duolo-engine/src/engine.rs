@@ -219,14 +219,15 @@ pub struct Engine {
     next_session_id: u64,
     /// 以"恢复会话"方式启动、还在观察期内的 Agent。
     pub(crate) resuming: HashSet<AgentKey>,
-    /// 由 Duolo 定了会话编号、还在观察期内的 Agent。
-    assigning: HashSet<AgentKey>,
+    /// Agents started with optional options (assigned session id, extra instructions) and still in the grace
+    /// period: the options they were given.
+    trying: HashMap<AgentKey, Vec<String>>,
     /// 钩子命令用的程序（Duolo 自己，见 `duolo_core::hook`）；没设置时不装钩子。
     pub(crate) hook_program: Option<PathBuf>,
     /// 放 `duolo` 命令的目录，排在 Agent 的 PATH 最前面（见 [`Engine::set_cli_dir`]）。
     cli_dir: Option<PathBuf>,
-    /// 这次运行里发现不认得"指定会话编号"选项的 Agent（版本太旧，或者以后改了名字），之后不再给它定编号。
-    no_session_ids: HashSet<AgentKind>,
+    /// Optional options an agent refused in this run (too old, or renamed later): not given to that kind again.
+    refused_options: HashMap<AgentKind, HashSet<String>>,
     reviews: HashMap<TaskId, ReviewJob>,
     /// 审阅结论使用的语言（英文名），跟随界面语言。
     reply_language: String,
@@ -336,10 +337,10 @@ impl Engine {
             session_ids: HashMap::new(),
             next_session_id: 1,
             resuming: HashSet::new(),
-            assigning: HashSet::new(),
+            trying: HashMap::new(),
             hook_program: None,
             cli_dir: None,
-            no_session_ids: HashSet::new(),
+            refused_options: HashMap::new(),
             reviews: HashMap::new(),
             reply_language: duolo_core::config::DEFAULT_REPLY_LANGUAGE.to_string(),
             extra_actions: Vec::new(),
@@ -803,6 +804,7 @@ impl Engine {
             plan: None,
             inbox: Vec::new(),
             answers: Vec::new(),
+            trust_grants: Some(Vec::new()),
         };
         Ok(NewTask { task, repo, like: None })
     }
@@ -849,6 +851,7 @@ impl Engine {
             plan: None,
             inbox: Vec::new(),
             answers: Vec::new(),
+            trust_grants: Some(Vec::new()),
         };
         Ok(NewTask { task, repo: folder, like: None })
     }
@@ -1008,14 +1011,25 @@ impl Engine {
         // 任务的目录没了，替它记下的信任也删掉（每种 Agent 都试一下：中途可能换过人）。钩子的事件也不要了。
         // 直接在项目文件夹里运行的，文件夹还在、别的任务可能也在用，信任留着。
         if let Some(task) = self.state.task(id) {
-            if !task.in_place {
-                for plugin in self.agents.iter() {
-                    let _ = plugin.forget_trust(&self.live.home, &task.worktree);
+            match &task.trust_grants {
+                _ if task.in_place => {}
+                // Only the records Duolo added: a record the user had for the folder stays.
+                Some(grants) => {
+                    for grant in grants {
+                        if let Ok(plugin) = self.agents.get(&grant.agent) {
+                            let _ = plugin.forget_trust_in(&grant.file, &task.worktree);
+                        }
+                    }
                 }
-                // 用别的账号运行过的，信任记在那个账号的文件夹里。
-                for agent in task.agents.iter().chain(&task.retired) {
-                    if let Ok(plugin) = self.agents.get(&agent.kind) {
-                        let _ = plugin.forget_trust(&self.home_of(task.key(agent.id)), &task.worktree);
+                None => {
+                    for plugin in self.agents.iter() {
+                        let _ = plugin.forget_trust(&self.live.home, &task.worktree);
+                    }
+                    // 用别的账号运行过的，信任记在那个账号的文件夹里。
+                    for agent in task.agents.iter().chain(&task.retired) {
+                        if let Ok(plugin) = self.agents.get(&agent.kind) {
+                            let _ = plugin.forget_trust(&self.home_of(task.key(agent.id)), &task.worktree);
+                        }
                     }
                 }
             }
@@ -1041,21 +1055,38 @@ impl Engine {
 
     /// 给任务加上审阅 Agent 并启动；已有审阅者时直接启动它。
     pub fn start_reviewer(&mut self, task: TaskId) -> Result<AgentKey> {
+        let kind = self.reviewer_of(task)?;
+        self.start_reviewer_with(task, kind)
+    }
+
+    /// Starts `kind` in the terminal to review the task, read-only (its `review_args` / `review_env`); an agent
+    /// that has no read-only way to start is refused. It becomes the task's reviewer only when it can also
+    /// review in the background, which the task's reviewer is used for as well.
+    pub fn start_reviewer_with(&mut self, task: TaskId, kind: AgentKind) -> Result<AgentKey> {
         self.needs_git(task)?;
-        let reviewer_kind = self.reviewer_of(task)?;
-        self.available_agent(&reviewer_kind)?;
+        if !self.available_agent(&kind)?.reviews_in_terminal() {
+            return Err(UserError::ReviewNotConfigured.into());
+        }
+        if self.reviews_in_background(&kind) {
+            self.set_reviewer(task, kind.clone())?;
+        }
         let agent_id = self.update(|state| {
             let t = state.task_mut(task).ok_or(UserError::TaskNotFound)?;
-            if let Some(existing) = t.agent_with_role(AgentRole::Reviewer) {
+            if let Some(existing) = t.agents.iter().find(|a| a.role == AgentRole::Reviewer && a.kind == kind) {
                 return Ok(existing.id);
             }
             let id = t.next_agent_id();
-            t.agents.push(AgentSpec::new(id, reviewer_kind, AgentRole::Reviewer));
+            t.agents.push(AgentSpec::new(id, kind.clone(), AgentRole::Reviewer));
             Ok(id)
         })?;
         let key = AgentKey { task, agent: agent_id };
         self.start_agent(key)?;
         Ok(key)
+    }
+
+    /// `kind` can review in the background: its own review command, or the custom one from config.toml.
+    pub fn reviews_in_background(&self, kind: &AgentKind) -> bool {
+        !self.config.review_command.is_empty() || self.agents.get(kind).is_ok_and(|p| p.review().is_some())
     }
 
     // ---- 后台审阅 ----
@@ -1230,7 +1261,40 @@ impl Engine {
     /// 恢复会话很快就异常退出时（通常是上次还没产生对话就被关掉了），改为带着需求重新开始。
     /// 界面定期调用，返回重新开始的 Agent。
     pub fn retry_failed_resumes(&mut self) -> Vec<AgentKey> {
-        let mut retry = Vec::new();
+        // What to start again, and whether fresh: one decision per process.
+        let mut retry: Vec<(AgentKey, bool)> = Vec::new();
+        // Exited with an error right away, complaining about an optional option: it does not know that option.
+        // Remember it for this kind of agent and start again without it, the same way as before (a resumed
+        // session is resumed again, not replaced).
+        let keys: Vec<AgentKey> = self.trying.keys().copied().collect();
+        for key in keys {
+            let Some(session) = self.sessions.get_mut(&key) else {
+                self.trying.remove(&key);
+                continue;
+            };
+            match session.poll_exit() {
+                Some(exit) if !exit.success => {
+                    let options = self.trying.remove(&key).unwrap_or_default();
+                    let Ok(plugin) = self.plugin_of(key) else { continue };
+                    let kind = plugin.kind();
+                    let said =
+                        self.sessions.get(&key).map(|s| s.with_screen(|screen| screen.contents())).unwrap_or_default();
+                    let refused: Vec<String> = options.into_iter().filter(|o| refuses_option(&said, o)).collect();
+                    if !refused.is_empty() {
+                        self.refused_options.entry(kind).or_default().extend(refused);
+                        let resumed = self.resuming.remove(&key);
+                        retry.push((key, !resumed));
+                    }
+                }
+                Some(_) => {
+                    self.trying.remove(&key);
+                }
+                None if session.started().elapsed() >= RESUME_GRACE => {
+                    self.trying.remove(&key);
+                }
+                None => {}
+            }
+        }
         let keys: Vec<AgentKey> = self.resuming.iter().copied().collect();
         for key in keys {
             let Some(session) = self.sessions.get_mut(&key) else {
@@ -1238,7 +1302,10 @@ impl Engine {
                 continue;
             };
             match session.poll_exit() {
-                Some(exit) if !exit.success => retry.push(key),
+                Some(exit) if !exit.success => {
+                    self.resuming.remove(&key);
+                    retry.push((key, true));
+                }
                 Some(_) => {
                     self.resuming.remove(&key);
                 }
@@ -1249,42 +1316,18 @@ impl Engine {
                 None => {}
             }
         }
-        // 定了会话编号却马上出错退出、而且说的是那个选项：它不认得，不再给它定编号，重新开始。
-        let keys: Vec<AgentKey> = self.assigning.iter().copied().collect();
-        for key in keys {
-            let Some(session) = self.sessions.get_mut(&key) else {
-                self.assigning.remove(&key);
-                continue;
-            };
-            match session.poll_exit() {
-                Some(exit) if !exit.success => {
-                    self.assigning.remove(&key);
-                    let Ok(plugin) = self.plugin_of(key) else { continue };
-                    let option = plugin.session_id_option().unwrap_or_default().to_string();
-                    let said =
-                        self.sessions.get(&key).map(|s| s.with_screen(|screen| screen.contents())).unwrap_or_default();
-                    if !option.is_empty() && said.contains(&option) {
-                        let kind = plugin.kind();
-                        self.no_session_ids.insert(kind);
-                        retry.push(key);
-                    }
-                }
-                Some(_) => {
-                    self.assigning.remove(&key);
-                }
-                None if session.started().elapsed() >= RESUME_GRACE => {
-                    self.assigning.remove(&key);
-                }
-                None => {}
-            }
-        }
-        retry.retain(|&key| self.spawn(key, true).is_ok());
-        retry
+        retry.retain(|&(key, fresh)| self.spawn(key, fresh).is_ok());
+        retry.into_iter().map(|(key, _)| key).collect()
     }
 
     /// 当前进程的编号；没有进程时为 None。
     pub fn session_id(&self, key: AgentKey) -> Option<u64> {
         self.sessions.contains_key(&key).then(|| self.session_ids.get(&key).copied()).flatten()
+    }
+
+    /// This kind of agent refused `option` earlier in this run.
+    fn refuses(&self, kind: Option<&AgentKind>, option: &str) -> bool {
+        kind.and_then(|k| self.refused_options.get(k)).is_some_and(|set| set.contains(option))
     }
 
     /// 正在关闭的任务不能再启动东西。
@@ -1319,8 +1362,10 @@ impl Engine {
         let fresh = !resumed;
         // 新开会话时能定编号的，由 Duolo 定：一开始就知道它的会话记录是哪个，不用猜。
         let kind = self.state.task(key.task).and_then(|t| t.agent(key.agent)).map(|a| a.kind.clone());
+        let plugin = self.plugin_of(key)?;
         let can_assign =
-            self.plugin_of(key)?.assigns_session() && !kind.is_some_and(|k| self.no_session_ids.contains(&k));
+            plugin.assigns_session() && !plugin.session_id_option().is_some_and(|o| self.refuses(kind.as_ref(), o));
+        let instructions = plugin.instructions_option().map(str::to_string);
         let assigned = (!resumed && can_assign).then(|| uuid::Uuid::new_v4().to_string());
         self.use_account(key);
         let (mut spec, paste_later) = self.session_spec(key, fresh, assigned.as_deref())?;
@@ -1344,10 +1389,17 @@ impl Engine {
         } else {
             self.resuming.remove(&key);
         }
-        if assigned.is_some() {
-            self.assigning.insert(key);
+        let plugin = self.plugin_of(key)?;
+        let trying: Vec<String> = [assigned.as_ref().and(plugin.session_id_option()), instructions.as_deref()]
+            .into_iter()
+            .flatten()
+            .filter(|o| !self.refuses(kind.as_ref(), o))
+            .map(str::to_string)
+            .collect();
+        if trying.is_empty() {
+            self.trying.remove(&key);
         } else {
-            self.assigning.remove(&key);
+            self.trying.insert(key, trying);
         }
         // 换回来的 Agent 接回了原来的会话：准备好之后先告诉它这期间发生了什么。重新开始的话交接说明里都有了。
         let spec = self.state.task(key.task).and_then(|t| t.agent(key.agent));
@@ -1420,10 +1472,19 @@ impl Engine {
 
     /// 粘贴一段文字（Agent 开启括号粘贴时带上标记），`submit` 为真时再按一次回车。
     pub fn paste(&mut self, key: AgentKey, text: &str, submit: bool) -> Result<()> {
+        let (retry, delay) =
+            self.plugin_of(key).map(|p| (p.keys().submit_retry, p.keys().submit_delay_ms)).unwrap_or_default();
         let session = self.sessions.get_mut(&key).ok_or(UserError::AgentNotRunning)?;
         session.paste(text)?;
         if submit {
-            session.write(b"\r")?;
+            // A delayed Enter is pressed by `poll_submits`.
+            if delay == 0 {
+                session.write(b"\r")?;
+            }
+            if retry.is_some() || delay > 0 {
+                let (delay, process) = (Duration::from_millis(delay), self.session_id(key));
+                self.live.submitting.insert(key, crate::live::Submitting::new(text, retry, delay, process));
+            }
         }
         Ok(())
     }
@@ -1604,7 +1665,10 @@ impl Engine {
         };
         let session = if resume { agent.session.as_deref() } else { assigned };
         let hooks = self.prepare_hooks(key, plugin);
-        let instructions = self.instructions(task.id).filter(|_| agent.role == AgentRole::Writer);
+        let instructions = self.instructions(task.id).filter(|_| {
+            agent.role == AgentRole::Writer
+                && !plugin.instructions_option().is_some_and(|o| self.refuses(Some(&agent.kind), o))
+        });
         let prefs = self.launch_prefs(key);
         let mut args = prefs.args.clone();
         args.extend(self.tool_args(key, plugin));
@@ -1620,6 +1684,7 @@ impl Engine {
         };
         let launch = plugin.launch(start);
         let screen = plugin.screen();
+        let reviewer_env = if agent.role == AgentRole::Reviewer { plugin.review_env() } else { Vec::new() };
         let spec = SessionSpec {
             program: launch.program,
             args: launch.args,
@@ -1631,6 +1696,8 @@ impl Engine {
                 .chain(launch.env)
                 .chain(prefs.env)
                 .chain(self.account_vars(key))
+                // Last, so the user's own variables for this agent cannot lift a reviewer's read-only mode.
+                .chain(reviewer_env)
                 .collect(),
             env_remove: self.agents.env_remove(),
             size: self.sizes.get(&key).copied().unwrap_or(self.pane),
@@ -1642,11 +1709,18 @@ impl Engine {
 
     /// 启动前替用户信任任务的目录，Agent 就不会先停在"信任这个文件夹吗"上。用户添加项目就是信任它。
     /// 记不下来时它照样会问，不影响启动。
-    pub(crate) fn trust_folder(&self, key: AgentKey) {
+    pub(crate) fn trust_folder(&mut self, key: AgentKey) {
         let (Some(task), Ok(plugin)) = (self.state.task(key.task), self.plugin_of(key)) else { return };
         let project = self.state.project(&task.project).map(|p| p.root.clone());
         let Some(repo) = task.repo.clone().or(project) else { return };
-        let _ = plugin.trust(&self.home_of(key), &task.worktree, &repo);
+        let Ok(Some(file)) = plugin.trust(&self.home_of(key), &task.worktree, &repo) else { return };
+        let agent = plugin.kind();
+        let _ = self.update(|state| {
+            if let Some(grants) = state.task_mut(key.task).and_then(|t| t.trust_grants.as_mut()) {
+                grants.push(duolo_core::TrustGrant { agent, file });
+            }
+            Ok(())
+        });
     }
 
     /// 任务里某个 Agent 的插件。
@@ -1770,6 +1844,16 @@ fn follow_up_lines(review: &Review) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// The screen of an agent that exited right away says it does not take `option`: a line names it next to an
+/// "unknown option" kind of complaint (not a usage text that merely lists it).
+pub(crate) fn refuses_option(screen: &str, option: &str) -> bool {
+    const SIGNS: [&str; 5] = ["unknown", "unexpected", "unrecognized", "not recognized", "invalid"];
+    screen.lines().any(|line| {
+        let line = line.to_lowercase();
+        line.contains(&option.to_lowercase()) && SIGNS.iter().any(|sign| line.contains(sign))
+    })
 }
 
 #[cfg(test)]
@@ -2096,11 +2180,17 @@ pub(crate) mod tests {
             let engine = Engine::open(Paths::at(dir.path())).unwrap();
             engine.quick_agent().map(|c| c.argv)
         };
-        // 别的内置 Agent 本机装没装都不影响结果。
-        let fake = "[agents.claude]\ncommand = \"git\"\n[agents.codex]\ncommand = \"duolo-no-such-command\"\n\
-                    [agents.opencode]\ncommand = \"duolo-no-such-command\"\n[agents.pi]\ncommand = \"duolo-no-such-command\"\n\
-                    [agents.grok]\ncommand = \"duolo-no-such-command\"\n";
-        assert_eq!(open(fake).unwrap()[0], "git", "没写时用装了的 Agent");
+        // 别的内置 Agent 本机装没装都不影响结果：除了 claude（换成 git），都换成不存在的命令。
+        let none = tempfile::tempdir().unwrap();
+        let (builtin, _) = duolo_agent::Registry::load(&Default::default(), none.path());
+        let fake: String = builtin
+            .iter()
+            .map(|p| {
+                let command = if p.id() == "claude" { "git" } else { "duolo-no-such-command" };
+                format!("[agents.{}]\ncommand = \"{command}\"\n", p.id())
+            })
+            .collect();
+        assert_eq!(open(&fake).unwrap()[0], "git", "没写时用装了的 Agent");
         assert_eq!(open(&format!("namer = [\"x\", \"y\"]\n{fake}")).unwrap(), ["x", "y"]);
         assert_eq!(open(&format!("namer = []\n{fake}")), None, "写成空的就是不用");
         let none = fake.replace("\"git\"", "\"duolo-no-such-command\"");

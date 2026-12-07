@@ -6,8 +6,18 @@ package io.duolo.app
 val agentIcons: Map<String, Int> = mapOf(
     "antigravity" to R.drawable.ic_agent_antigravity,
     "claude" to R.drawable.ic_agent_claude,
+    "cline" to R.drawable.ic_agent_cline,
+    "codebuddy" to R.drawable.ic_agent_codebuddy,
     "codex" to R.drawable.ic_agent_codex,
+    "copilot" to R.drawable.ic_agent_copilot,
+    "dsh" to R.drawable.ic_agent_dsh,
+    "gemini" to R.drawable.ic_agent_gemini,
+    "goose" to R.drawable.ic_agent_goose,
     "grok" to R.drawable.ic_agent_grok,
+    "hermes" to R.drawable.ic_agent_hermes,
+    "kilo" to R.drawable.ic_agent_kilo,
+    "kimi" to R.drawable.ic_agent_kimi,
     "opencode" to R.drawable.ic_agent_opencode,
     "pi" to R.drawable.ic_agent_pi,
+    "qwen" to R.drawable.ic_agent_qwen,
 )

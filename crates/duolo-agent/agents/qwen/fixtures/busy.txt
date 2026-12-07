@@ -1,0 +1,40 @@
+
+   ▄▄▄▄▄▄  ▄▄     ▄▄ ▄▄▄▄▄▄▄ ▄▄▄    ▄▄   ┌──────────────────────────────────────────────────────────┐
+  ██╔═══██╗██║    ██║██╔════╝████╗  ██║  │ >_ Qwen Code (v0.29.5)                                   │
+  ██║   ██║██║ █╗ ██║█████╗  ██╔██╗ ██║  │                                                          │
+  ██║▄▄ ██║██║███╗██║██╔══╝  ██║╚██╗██║  │ API Key | deepseek-v4-flash (/model to change)           │
+  ╚██████╔╝╚███╔███╔╝███████╗██║ ╚████║  │ /Users/me/projects/shop                                  │
+   ╚══▀▀═╝  ╚══╝╚══╝ ╚══════╝╚═╝  ╚═══╝  └──────────────────────────────────────────────────────────┘
+
+  Tips: Add a QWEN.md file to give Qwen Code persistent project context.
+  ●︎ Auto mode enabled.
+       An LLM classifier evaluates each tool call — safe actions auto-approve,
+       risky ones are blocked. Exit: Shift+Tab or /approval-mode default.
+  ●︎ Read context files: ~/.qwen/output-language.md
+
+  > Run the shell command: echo hi > hello.txt                                                                        
+
+  ∴︎ Thought briefly (click or ctrl+o to expand)
+
+  ◆︎ I'll run that command.
+  ⊶ Shell echo hi > hello.txt (Write "hi" into hello.txt)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ⠴ (1s · ↓ 151 tokens · esc to cancel)
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  >   Type your message or @path/to/file
+  ──────────────────────────────────────────────────────────────────────────────── Auto mode (shift + tab to cycle) ──
+  ➜ shop · git:(main) · deepseek-v4-flash high · 1.0m Context 1.8% used
+  Enter to steer · Ctrl+Q to queue

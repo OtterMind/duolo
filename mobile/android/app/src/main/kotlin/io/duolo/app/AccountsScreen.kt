@@ -54,6 +54,8 @@ import androidx.compose.ui.unit.sp
 import io.duolo.app.core.AccountOverview
 import io.duolo.app.core.AgentAccounts
 import io.duolo.app.core.ExtraUsageOverview
+import io.duolo.app.core.Feature
+import io.duolo.app.core.SyncEngine
 import io.duolo.app.core.TaskOverview
 import io.duolo.app.core.Usage
 import io.duolo.app.core.UsageWindowOverview
@@ -74,7 +76,9 @@ fun AccountsScreen(close: () -> Unit) {
     val t = model.t
     val scope = rememberCoroutineScope()
     var refreshing by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { model.loadAccounts() }
+    // Asked again once the computer is there (the page can open before the phone has connected).
+    val ready = model.computerOnline && model.availability(Feature.ACCOUNTS).isAvailable
+    LaunchedEffect(ready) { if (ready) model.loadAccounts() }
     DisposableEffect(Unit) { onDispose { model.accountSwitch = null } }
     // A pull asks the providers again; the checked answer replaces what's shown.
     LaunchedEffect(model.accounts?.at) { refreshing = false }
@@ -124,10 +128,10 @@ fun AccountsScreen(close: () -> Unit) {
                             }
                             Label(t("mobile.accounts.addOnComputer"), Modifier.padding(top = 4.dp), size = 13.sp, color = palette.muted)
                         }
-                        model.computerOnline -> Box(Modifier.fillMaxWidth().padding(top = 40.dp), Alignment.Center) {
+                        model.link == SyncEngine.Link.Connected(false) -> Label(t("error.computerOffline"), size = 15.sp, color = palette.muted)
+                        else -> Box(Modifier.fillMaxWidth().padding(top = 40.dp), Alignment.Center) {
                             CircularProgressIndicator(color = palette.green)
                         }
-                        else -> Label(t("error.computerOffline"), size = 15.sp, color = palette.muted)
                     }
                 }
             }

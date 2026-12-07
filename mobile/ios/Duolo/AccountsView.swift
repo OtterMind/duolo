@@ -10,6 +10,8 @@ struct AccountsView: View {
     /// Scrolls to this agent's accounts (from a task's usage ring).
     var agent: String?
 
+    private var ready: Bool { model.computerOnline && model.availability(Feature.accounts).isAvailable }
+
     var body: some View {
         let t = model.t
         NavigationStack {
@@ -18,6 +20,7 @@ struct AccountsView: View {
                     VStack(alignment: .leading, spacing: 12) {
                         content(t)
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(16)
                 }
                 .refreshable { await model.loadAccounts(force: true) }
@@ -35,7 +38,8 @@ struct AccountsView: View {
             }
             .overlay(alignment: .bottom) { switched }
         }
-        .task { await model.loadAccounts() }
+        // Asked again once the computer is there (the page can open before the phone has connected).
+        .task(id: ready) { if ready { await model.loadAccounts() } }
         .onDisappear { model.accountSwitch = nil }
     }
 
@@ -62,10 +66,10 @@ struct AccountsView: View {
                 }
             }
             Text(t("mobile.accounts.addOnComputer")).font(.app(13, relativeTo: .footnote)).foregroundStyle(Palette.muted).padding(.top, 4)
-        } else if model.computerOnline {
-            ProgressView().frame(maxWidth: .infinity).padding(.top, 40)
-        } else {
+        } else if model.link == .connected(computerOnline: false) {
             Text(t("error.computerOffline")).font(.app(15)).foregroundStyle(Palette.muted)
+        } else {
+            ProgressView().frame(maxWidth: .infinity).padding(.top, 40)
         }
     }
 

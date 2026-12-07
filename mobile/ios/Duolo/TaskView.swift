@@ -116,8 +116,8 @@ struct TaskView: View {
             if let row { AccountsView(agent: row.task.writer.kind).environment(model) }
         }
         // The usage ring of the account its writer uses.
-        .task(id: row?.task.account) {
-            if row?.task.account != nil { await model.loadAccountsIfStale() }
+        .task(id: [row?.task.account ?? "-", "\(model.computerOnline)"]) {
+            if row?.task.account != nil && model.computerOnline { await model.loadAccountsIfStale() }
         }
         .alert(t("mobile.review.stopTitle"), isPresented: $confirmStopReview) {
             Button(t("review.stop"), role: .destructive) {
@@ -183,6 +183,7 @@ struct TaskView: View {
             if isBot && DebugLaunch.value("duoloScreen") == "pending" { pendingOpen = true }
             if isBot && DebugLaunch.value("duoloScreen") == "more" { moreOpen = true }
             if isBot && DebugLaunch.value("duoloScreen") == "crew" { crewOpen = true }
+            if !isBot && DebugLaunch.value("duoloScreen") == "handoff" { handingOff = true }
         }
         #endif
         .onDisappear { model.leave(id) }

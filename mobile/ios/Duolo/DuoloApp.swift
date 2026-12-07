@@ -117,7 +117,7 @@ struct ProblemBanner: View {
 }
 
 #if DEBUG
-/// 自动化检查用：`-duoloPair <链接>` 直接配对，`-duoloOpen <任务编号>` 打开任务，`-duoloScreen new|menu|settings|pair|voice`。
+/// 自动化检查用：`-duoloPair <链接>` 直接配对，`-duoloOpen <任务编号>` 打开任务，`-duoloScreen new|menu|settings|pair|voice|accounts|handoff`。
 enum DebugLaunch {
     static func value(_ name: String) -> String? { UserDefaults.standard.string(forKey: name) }
 

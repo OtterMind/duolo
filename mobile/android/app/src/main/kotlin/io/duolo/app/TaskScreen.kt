@@ -285,7 +285,9 @@ fun TaskScreen(
     if (reviewing && row != null) ReviewSheet(row.task) { reviewing = false }
     if (handingOff && row != null) HandoffSheet(row.task) { handingOff = false }
     // The usage ring of the account its writer uses.
-    LaunchedEffect(row?.task?.account) { if (row?.task?.account != null && !bot) model.loadAccountsIfStale() }
+    LaunchedEffect(row?.task?.account, model.computerOnline) {
+        if (row?.task?.account != null && !bot && model.computerOnline) model.loadAccountsIfStale()
+    }
     if (confirmStopReview && row != null) {
         // Stopping a review loses what it found so far: asked first.
         val since = row.task.reviewingSince ?: System.currentTimeMillis()

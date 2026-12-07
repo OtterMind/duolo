@@ -72,7 +72,7 @@ struct HomeView: View {
             switch DebugLaunch.value("duoloScreen") {
             case "new": newTask = NewTask(text: DebugLaunch.value("duoloDraft") ?? "")
             case "tasks": path = [.tasks]
-            case "menu", "settings", "pair": showMenu = true
+            case "menu", "settings", "pair", "accounts": showMenu = true
             case "automations": showAutomations = true
             case "voice":
                 model.voice.begin(model) { _, _ in }

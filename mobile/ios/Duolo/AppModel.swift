@@ -782,7 +782,13 @@ final class AppModel {
         f.locale = t.locale
         f.unitsStyle = .short
         let date = Date(timeIntervalSince1970: Double(ms) / 1000)
-        return f.localizedString(for: min(date, .now), relativeTo: .now)
+        let now = Date.now
+        // Under a minute is "now", like Android (`Times.ago`); a moment later than the clock here isn't "in 0 seconds".
+        if now.timeIntervalSince(date) < 60 {
+            f.dateTimeStyle = .named
+            return f.localizedString(from: DateComponents(second: 0))
+        }
+        return f.localizedString(for: date, relativeTo: now)
     }
 
     /// "12月4日 周四 09:00"：定时任务接下来运行的时间。

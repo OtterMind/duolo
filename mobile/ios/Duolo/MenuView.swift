@@ -29,7 +29,10 @@ struct MenuView: View {
         .fullScreenCover(isPresented: $showPair) { PairView { showPair = false }.environment(model).overlay(alignment: .top) { ProblemBanner() } }
         .onChange(of: model.computers.count) { showPair = false }
         #if DEBUG
-        .onAppear { if DebugLaunch.value("duoloScreen") == "settings" { showSettings = true } }
+        .onAppear {
+            if DebugLaunch.value("duoloScreen") == "settings" { showSettings = true }
+            if DebugLaunch.value("duoloScreen") == "accounts" { showAccounts = true }
+        }
         #endif
     }
 

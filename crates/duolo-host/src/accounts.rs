@@ -40,16 +40,16 @@ pub type KnownStatuses = Mutex<HashMap<(String, String), AccountStatus>>;
 
 /// The accounts of every agent that can have more than one, for a phone. `checked`: wait for the sign-ins and usage
 /// (`force` asks the provider again even when it was asked a moment ago); otherwise what is known now, at once.
+/// Which account is chosen, the switch and `at` are read together once the slow part is done, so a phone keeping the
+/// latest by `at` never takes back a choice made meanwhile (docs/design/mobile-architecture-rules.md, rule 5).
 pub fn phone_accounts(host: &HostState, force: bool, checked: bool, known: &KnownStatuses) -> AccountsOverview {
     struct Agent {
         option: duolo_core::wire::AgentOption,
         accounts: Vec<Account>,
-        chosen: String,
-        states: HashMap<String, (u32, Option<u64>)>,
         targets: Vec<duolo_engine::usage::UsageTarget>,
     }
-    let (registry, auto_switch, agents) = {
-        let mut engine = host.engine();
+    let (registry, agents) = {
+        let engine = host.engine();
         let kinds: Vec<AgentKind> = engine
             .available_agents()
             .iter()
@@ -61,14 +61,12 @@ pub fn phone_accounts(host: &HostState, force: bool, checked: bool, known: &Know
             .map(|kind| Agent {
                 option: crate::phone::agent_option(&engine, &kind),
                 accounts: engine.accounts_of(&kind).unwrap_or_default(),
-                chosen: engine.chosen_account(&kind).id(),
-                states: engine.account_states(&kind),
                 targets: engine.usage_targets(&kind),
             })
             .collect();
-        (engine.agents().clone(), engine.auto_switch_account().unwrap_or(true), agents)
+        (engine.agents().clone(), agents)
     };
-    let agents = agents
+    let read: Vec<_> = agents
         .into_iter()
         .map(|agent| {
             let kind = AgentKind(agent.option.kind.clone());
@@ -91,11 +89,20 @@ pub fn phone_accounts(host: &HostState, force: bool, checked: bool, known: &Know
             let usage: Vec<UsageView> = if checked {
                 host.usage.all(&agent.targets, force)
             } else {
-                agent.targets.iter().map(|t| host.usage.get_background(t)).collect()
+                agent.targets.iter().map(|t| host.usage.cached(t)).collect()
             }
             .into_iter()
             .map(UsageView::new)
             .collect();
+            (kind, agent, statuses, usage)
+        })
+        .collect();
+    let mut engine = host.engine();
+    let agents = read
+        .into_iter()
+        .map(|(kind, agent, statuses, usage)| {
+            let chosen = engine.chosen_account(&kind).id();
+            let states = engine.account_states(&kind);
             let accounts = agent
                 .accounts
                 .iter()
@@ -103,14 +110,15 @@ pub fn phone_accounts(host: &HostState, force: bool, checked: bool, known: &Know
                 .map(|(account, status)| {
                     let id = account.id();
                     let usage = usage.iter().find(|u| u.account == id);
-                    let (in_use, exhausted_at) = agent.states.get(&id).copied().unwrap_or_default();
-                    let view = view::AccountView::new(account, status, &agent.chosen);
+                    let (in_use, exhausted_at) = states.get(&id).copied().unwrap_or_default();
+                    let view = view::AccountView::new(account, status, &chosen);
                     phone_account(view, usage, in_use, exhausted_at)
                 })
                 .collect();
             AgentAccounts { agent: agent.option, usage: !agent.targets.is_empty(), accounts }
         })
         .collect();
+    let auto_switch = engine.auto_switch_account().unwrap_or(true);
     let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
     AccountsOverview { at, auto_switch, agents }
 }

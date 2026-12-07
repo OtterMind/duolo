@@ -1403,8 +1403,8 @@ pub fn auto_switch_account(state: State<'_, AppState>) -> Option<bool> {
 }
 
 #[tauri::command]
-pub fn set_auto_switch_account(state: State<'_, AppState>, on: bool) {
-    state.engine().set_auto_switch_account(on);
+pub fn set_auto_switch_account(state: State<'_, AppState>, on: bool) -> Res<()> {
+    Ok(state.engine().set_auto_switch_account(on)?)
 }
 
 /// 换账号时上下文太大就开新会话接着做。
@@ -1414,8 +1414,8 @@ pub fn fresh_session_on_switch(state: State<'_, AppState>) -> bool {
 }
 
 #[tauri::command]
-pub fn set_fresh_session_on_switch(state: State<'_, AppState>, on: bool) {
-    state.engine().set_fresh_session_on_switch(on);
+pub fn set_fresh_session_on_switch(state: State<'_, AppState>, on: bool) -> Res<()> {
+    Ok(state.engine().set_fresh_session_on_switch(on)?)
 }
 
 /// 设置里的通知开关，和现在有没有系统的通知权限。

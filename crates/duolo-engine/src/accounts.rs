@@ -74,9 +74,10 @@ impl Engine {
         if !self.accounts_of(kind)?.iter().any(|a| a.id() == id) {
             return Err(UserError::AccountNotFound.into());
         }
-        self.accounts.chosen.insert(kind.0.clone(), id.to_string());
+        let mut chosen = self.accounts.chosen.clone();
+        chosen.insert(kind.0.clone(), id.to_string());
+        self.save_account_settings(chosen, self.accounts.auto_switch, self.accounts.fresh_session)?;
         self.accounts.exhausted.remove(&(kind.clone(), id.to_string()));
-        self.save_account_settings();
         Ok(())
     }
 
@@ -128,9 +129,8 @@ impl Engine {
         Some(self.accounts.auto_switch)
     }
 
-    pub fn set_auto_switch_account(&mut self, on: bool) {
-        self.accounts.auto_switch = on;
-        self.save_account_settings();
+    pub fn set_auto_switch_account(&mut self, on: bool) -> Result<()> {
+        self.save_account_settings(self.accounts.chosen.clone(), on, self.accounts.fresh_session)
     }
 
     pub fn fresh_session_on_switch(&self) -> bool {
@@ -138,20 +138,29 @@ impl Engine {
     }
 
     /// 换账号时上下文太大就开新会话；关掉时总是接回原来的会话。
-    pub fn set_fresh_session_on_switch(&mut self, on: bool) {
-        self.accounts.fresh_session = on;
-        self.save_account_settings();
+    pub fn set_fresh_session_on_switch(&mut self, on: bool) -> Result<()> {
+        self.save_account_settings(self.accounts.chosen.clone(), self.accounts.auto_switch, on)
     }
 
-    fn save_account_settings(&mut self) {
+    /// Saves the chosen accounts and switches, and only once they are saved uses them here and moves
+    /// [`Accounts::rev`] on (docs/design/mobile-architecture-rules.md, rule 5): a phone told it worked keeps it
+    /// after a restart.
+    fn save_account_settings(
+        &mut self,
+        chosen: BTreeMap<String, String>,
+        auto_switch: bool,
+        fresh: bool,
+    ) -> Result<()> {
+        Settings::update(&self.paths.settings_file(), |settings| {
+            settings.accounts.clone_from(&chosen);
+            settings.auto_switch_account = Some(auto_switch);
+            settings.fresh_session_on_switch = Some(fresh);
+        })?;
+        self.accounts.chosen = chosen;
+        self.accounts.auto_switch = auto_switch;
+        self.accounts.fresh_session = fresh;
         self.accounts.rev += 1;
-        let file = self.paths.settings_file();
-        if let Ok(mut settings) = Settings::load(&file) {
-            settings.accounts.clone_from(&self.accounts.chosen);
-            settings.auto_switch_account = Some(self.accounts.auto_switch);
-            settings.fresh_session_on_switch = Some(self.accounts.fresh_session);
-            let _ = settings.save(&file);
-        }
+        Ok(())
     }
 
     /// 新账号的文件夹（建好、对话记录链接好），在里面登录。登录没成功时用 [`Engine::remove_account`] 删掉。
@@ -177,8 +186,9 @@ impl Engine {
         // 链接只删链接本身，不会删到默认文件夹里的对话记录。
         std::fs::remove_dir_all(&dir)?;
         if self.accounts.chosen.get(&kind.0).map(String::as_str) == Some(id) {
-            self.accounts.chosen.remove(&kind.0);
-            self.save_account_settings();
+            let mut chosen = self.accounts.chosen.clone();
+            chosen.remove(&kind.0);
+            self.save_account_settings(chosen, self.accounts.auto_switch, self.accounts.fresh_session)?;
         }
         Ok(())
     }
@@ -236,8 +246,14 @@ impl Engine {
         let Some(next) = next_account(&accounts, &used, &exhausted_for) else { return };
         // 别的任务已经换过了（选的已经不是用完的那个）就跟着它，不再往后换。
         if self.chosen_account(&kind).id() == used {
-            self.accounts.chosen.insert(kind.0.clone(), next.id());
-            self.save_account_settings();
+            let mut chosen = self.accounts.chosen.clone();
+            chosen.insert(kind.0.clone(), next.id());
+            if let Err(err) = self.save_account_settings(chosen, true, self.accounts.fresh_session) {
+                // Not saved: this run still moves on rather than start on the spent account again.
+                eprintln!("cannot save the switched account: {err:#}");
+                self.accounts.chosen.insert(kind.0.clone(), next.id());
+                self.accounts.rev += 1;
+            }
         }
         let large = if self.accounts.fresh_session { self.large_context(key) } else { None };
         self.stop_agent(key);
@@ -348,5 +364,24 @@ mod tests {
         assert_eq!(next_account(&accounts, "c", &|_| Some(Duration::from_secs(3600))), Some(accounts[0].clone()));
         assert_eq!(next_account(&accounts, "c", &|_| Some(Duration::ZERO)), None);
         assert_eq!(next_account(&accounts[..1], "a", &|_| None), None);
+    }
+
+    /// A switch that can't be saved isn't used either, and says so: a phone isn't told it worked only for it to be
+    /// gone after a restart.
+    #[test]
+    fn a_setting_counts_only_once_saved() {
+        let (dir, mut engine, _) = crate::engine::tests::engine_with_repo();
+        let rev = engine.accounts_rev();
+        engine.set_auto_switch_account(false).unwrap();
+        assert_eq!((engine.auto_switch_account(), engine.accounts_rev()), (Some(false), rev + 1));
+        assert_eq!(Settings::load(&dir.path().join("home/settings.json")).unwrap().auto_switch_account, Some(false));
+
+        let file = dir.path().join("home/settings.json");
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        assert!(engine.set_auto_switch_account(true).is_err());
+        assert!(engine.set_fresh_session_on_switch(false).is_err());
+        assert_eq!((engine.auto_switch_account(), engine.accounts_rev()), (Some(false), rev + 1));
+        assert!(engine.fresh_session_on_switch());
     }
 }

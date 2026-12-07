@@ -219,6 +219,11 @@ impl UsageCache {
         self.get_with(target, Read::Sidebar)
     }
 
+    /// What is known now, without asking the provider or waiting for a request already running.
+    pub fn cached(&self, target: &UsageTarget) -> AccountUsage {
+        self.read(&key_of(target), target)
+    }
+
     /// An explicit refresh bypasses the automatic interval and joins any request already running.
     pub fn force(&self, target: &UsageTarget) -> AccountUsage {
         self.get_with(target, Read::Manual)

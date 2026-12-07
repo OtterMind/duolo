@@ -1687,7 +1687,7 @@ mod tests {
 
         // Limit observations also work when automatic switching is disabled.
         assert!(!engine.take_quota_limits().is_empty());
-        engine.set_auto_switch_account(false);
+        engine.set_auto_switch_account(false).unwrap();
         engine.agent_failed(key, "unrelated");
         assert!(engine.take_quota_limits().is_empty());
         engine.agent_failed(key, "rate_limit");
@@ -1773,7 +1773,7 @@ mod tests {
         engine.set_agent_home(dir.path().join("user-home"));
         duolo_core::process::remember("sh", &["--version".to_string()], "2.1.300 (Claude Code)");
         engine.set_hook_program(hook.clone());
-        engine.set_fresh_session_on_switch(fresh);
+        engine.set_fresh_session_on_switch(fresh).unwrap();
 
         let task = engine.create_task(&project, "Export orders").unwrap();
         let worktree = engine.state().task(task).unwrap().worktree.clone();

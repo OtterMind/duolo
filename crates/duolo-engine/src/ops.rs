@@ -402,10 +402,7 @@ pub fn execute_from(engine: &Mutex<Engine>, origin: Option<&str>, command: Comma
         Command::ChooseAccount { agent, account } => {
             lock(engine).choose_account_by_token(&AgentKind(agent), &account).map(|()| None)
         }
-        Command::SetAutoSwitchAccount { on } => {
-            lock(engine).set_auto_switch_account(on);
-            Ok(None)
-        }
+        Command::SetAutoSwitchAccount { on } => lock(engine).set_auto_switch_account(on).map(|()| None),
     };
     match result {
         Ok(task) => CommandResult { ok: true, task, error: None },

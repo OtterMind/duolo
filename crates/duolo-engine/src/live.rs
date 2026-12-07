@@ -93,8 +93,8 @@ pub(crate) struct Submitting {
     /// The message was seen in the input box: once it is gone after that, it was sent or cleared, while before
     /// that the agent may still be drawing it.
     pub(crate) seen: bool,
-    /// It has more than one line, which some agents show as a `[Pasted text …]` placeholder.
-    multi_line: bool,
+    /// The input box showed a `[Pasted text …]` placeholder before this paste: one there now may not be ours.
+    placeholder_before: bool,
 }
 
 /// How long a delayed Enter waits at most for a dialog to go away before it is given up.
@@ -108,22 +108,23 @@ impl Submitting {
         retry: Option<duolo_agent::SubmitRetry>,
         delay: Duration,
         process: Option<u64>,
+        placeholder_before: bool,
     ) -> Self {
         // The end of the message sits next to the cursor; a long one wraps, so only its last few characters.
         let squeezed = squeeze(text);
         let probe = squeezed.chars().skip(squeezed.chars().count().saturating_sub(PROBE_CHARS)).collect();
         let now = Instant::now();
         let enter_at = (!delay.is_zero()).then(|| now + delay);
-        let multi_line = text.trim().contains('\n');
-        Self { probe, retry, sent: now, pressed: now, enter_at, process, seen: false, multi_line }
+        Self { probe, retry, sent: now, pressed: now, enter_at, process, seen: false, placeholder_before }
     }
 
     /// The input box still holds the message: its end reaches the cursor's row (it may begin on rows above when
-    /// the message wraps, but text that ends above, such as a message already sent, does not count), or, for a
-    /// message of several lines, the placeholder some agents show for a paste is there.
+    /// the message wraps, but text that ends above, such as a message already sent, does not count), or the
+    /// placeholder some agents show instead of a pasted text (several lines, or one long line) appeared with
+    /// this paste.
     fn still_typed(&self, (above, row): &(String, String)) -> bool {
         let (above, row) = (squeeze(above), squeeze(row));
-        if self.multi_line && row.contains("[pasted") {
+        if !self.placeholder_before && row.contains(PLACEHOLDER) {
             return true;
         }
         if self.probe.is_empty() {
@@ -146,6 +147,14 @@ pub(crate) struct Drafting {
 
 /// How long after the last keystroke an input box that looks as before counts as cleared.
 const DRAFT_QUIET: Duration = Duration::from_secs(1);
+
+/// How agents show a pasted text in the input box (squeezed: lower case, no spaces): `[Pasted text #1 +3 lines]`.
+const PLACEHOLDER: &str = "[pasted";
+
+/// The input box shows a paste placeholder now (see [`Submitting::still_typed`]).
+pub(crate) fn shows_placeholder(screen: &duolo_pty::Screen) -> bool {
+    squeeze(&input_rows(screen).1).contains(PLACEHOLDER)
+}
 
 /// How many characters of a message's end are looked for in the input box.
 const PROBE_CHARS: usize = 16;
@@ -1536,14 +1545,14 @@ mod tests {
 
     #[test]
     fn the_message_counts_as_typed_only_where_it_reaches_the_cursor() {
-        let submit = Submitting::new("Export the orders as CSV files", None, Duration::ZERO, Some(1));
+        let submit = Submitting::new("Export the orders as CSV files", None, Duration::ZERO, Some(1), false);
         let rows = |above: &str, row: &str| (above.to_string(), row.to_string());
         assert!(submit.still_typed(&rows("", "> Export the orders as CSV files")));
         // Wrapped: only "les" is on the cursor's row.
         assert!(submit.still_typed(&rows("│ > Export the orders as CSV fi │", "│ les │")));
         // Sent: it shows above, the input box is empty.
         assert!(!submit.still_typed(&rows("Export the orders as CSV files", "> ")));
-        let pasted = Submitting::new("Export the orders\nas CSV files", None, Duration::ZERO, Some(1));
+        let pasted = Submitting::new("Export the orders\nas CSV files", None, Duration::ZERO, Some(1), false);
         assert!(pasted.still_typed(&rows("", "> [Pasted text #1 +3 lines]")));
     }
 
@@ -1595,7 +1604,9 @@ mod tests {
                 $typed = 1; $buf .= $c;
               }}
               select(undef, undef, undef, {echo_delay}) if $typed;
-              (my $t = $buf) =~ s/\e\[20[01]~//g; print "\r\e[K> $t";
+              (my $t = $buf) =~ s/\e\[20[01]~//g;
+              $t = "[Pasted text #1: 1 lines]" if length($t) > 1024;
+              print "\r\e[K> $t";
             }}"#
         );
         std::fs::write(&agent, script).unwrap();
@@ -1695,6 +1706,25 @@ mod tests {
         }
     }
 
+    /// A single line of 1025 characters, shown as a paste placeholder (as CodeBuddy Code does): its Enter is
+    /// pressed, and the next message goes on its own.
+    #[cfg(unix)]
+    #[test]
+    fn a_long_line_shown_as_a_placeholder_is_sent() {
+        let (_dir, mut engine, key) = delayed_enter_agent(0.0);
+        engine.start_agent(key).unwrap();
+        wait_screen(&mut engine, key, "SENT:Export orders");
+        settle_sends(&mut engine);
+        let long = "x".repeat(1025);
+        engine.submit(key, &long).unwrap();
+        engine.submit(key, "and PDF").unwrap();
+        wait_screen(&mut engine, key, "SENT:and PDF");
+        let shown = screen(&engine, key);
+        assert!(!shown.contains("|"), "{shown}");
+        assert!(shown.lines().any(|l| l == "SENT:and PDF"), "on its own: {shown}");
+        engine.shutdown();
+    }
+
     /// A slow redraw: the message is not on the screen yet when its Enter is due. Duolo waits for it to show
     /// instead of giving up (which left it in the input box, and the next message pasted after it).
     #[cfg(unix)]
@@ -1719,12 +1749,12 @@ mod tests {
         let mut terminal = vt100::Parser::new(6, 10, 0);
         terminal.process(b"> Export the orders as CSV files");
         let rows = input_rows(terminal.screen());
-        let submit = Submitting::new("Export the orders as CSV files", None, Duration::ZERO, Some(1));
+        let submit = Submitting::new("Export the orders as CSV files", None, Duration::ZERO, Some(1), false);
         assert!(submit.still_typed(&rows), "{rows:?}");
-        // One line of text is never a paste placeholder.
-        let rows = (String::new(), "> [Pasted text #1 +3 lines]".to_string());
-        assert!(!Submitting::new("one line", None, Duration::ZERO, Some(1)).still_typed(&rows));
-        assert!(Submitting::new("two\nlines", None, Duration::ZERO, Some(1)).still_typed(&rows));
+        // A paste placeholder counts when it came with this paste (one long line too), not when one was there.
+        let rows = (String::new(), "> [Pasted text #1: 1 lines]".to_string());
+        assert!(Submitting::new("one long line", None, Duration::ZERO, Some(1), false).still_typed(&rows));
+        assert!(!Submitting::new("one long line", None, Duration::ZERO, Some(1), true).still_typed(&rows));
     }
 
     /// An agent that takes an Enter arriving with the paste as a new line (CodeBuddy Code): with `submit_delay_ms`

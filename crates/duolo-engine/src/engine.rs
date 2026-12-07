@@ -1473,6 +1473,7 @@ impl Engine {
         let (retry, delay) =
             self.plugin_of(key).map(|p| (p.keys().submit_retry, p.keys().submit_delay_ms)).unwrap_or_default();
         let session = self.sessions.get_mut(&key).ok_or(UserError::AgentNotRunning)?;
+        let placeholder_before = session.with_screen(crate::live::shows_placeholder);
         session.paste(text)?;
         if submit {
             // A delayed Enter is pressed by `poll_submits`.
@@ -1481,7 +1482,8 @@ impl Engine {
             }
             if retry.is_some() || delay > 0 {
                 let (delay, process) = (Duration::from_millis(delay), self.session_id(key));
-                self.live.submitting.insert(key, crate::live::Submitting::new(text, retry, delay, process));
+                let submit = crate::live::Submitting::new(text, retry, delay, process, placeholder_before);
+                self.live.submitting.insert(key, submit);
             }
         }
         Ok(())

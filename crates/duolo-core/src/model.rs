@@ -289,8 +289,8 @@ pub struct Task {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub answers: Vec<QueuedAnswer>,
     /// The folder-trust records Duolo added to agents' configuration for this task: only these are taken away
-    /// when it is closed. None for tasks from before this was recorded: whose records are there is unknown, so
-    /// none are taken away.
+    /// when it is closed. None for tasks from before this was recorded and that have added none since: whose
+    /// records are there is unknown, so none are taken away.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trust_grants: Option<Vec<TrustGrant>>,
 }

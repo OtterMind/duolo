@@ -97,11 +97,15 @@ impl Store for ClaudeJson {
     }
 
     /// A project entry Duolo created goes with what Claude Code kept in it for the (now gone) folder; in an
-    /// entry the user already had, only the trust Duolo added.
+    /// entry the user already had, only the trust Duolo added. Nothing changes when the trust is no longer what
+    /// Duolo wrote (the user turned it off meanwhile): that is their decision now.
     fn revoke(&self, file: &Path, dir: &Path, created: bool) -> Result<()> {
         let Some((text, mut config)) = read_json(file)? else { return Ok(()) };
         let key = dir.display().to_string();
         let Some(projects) = config.get_mut("projects").and_then(Value::as_object_mut) else { return Ok(()) };
+        if projects.get(&key).and_then(|e| e.get("hasTrustDialogAccepted")) != Some(&Value::Bool(true)) {
+            return Ok(());
+        }
         let removed = if created {
             projects.shift_remove(&key).is_some()
         } else {
@@ -481,6 +485,22 @@ mod tests {
         // 没装过、文件不在：什么也不做。
         list("trustedWorkspaces").grant(&dir.path().join("none.json"), wt).unwrap();
         assert!(!dir.path().join("none.json").exists());
+    }
+
+    /// The user turned the trust off while the task ran: closing it keeps their decision, whether Duolo had made
+    /// the project entry or only added the trust to it.
+    #[test]
+    fn claude_trust_turned_off_by_the_user_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(".claude.json");
+        let wt = Path::new("/w/shop/1-x");
+        for created in [true, false] {
+            let off = serde_json::json!({"projects": {"/w/shop/1-x": {"hasTrustDialogAccepted": false, "x": 1}}});
+            fs::write(&file, off.to_string()).unwrap();
+            ClaudeJson.revoke(&file, wt, created).unwrap();
+            let after: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+            assert_eq!(after, off, "created: {created}");
+        }
     }
 
     /// Copilot's config.json starts with comment lines saying it is managed; they stay where they are.

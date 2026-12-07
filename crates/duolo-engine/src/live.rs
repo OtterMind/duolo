@@ -1762,6 +1762,30 @@ mod tests {
         assert_eq!(config["projects"][worktree.display().to_string()]["hasTrustDialogAccepted"], true);
     }
 
+    /// An older task (no grants recorded) that trusts a folder for an agent after the upgrade: that record is
+    /// Duolo's and goes when the task is closed.
+    #[test]
+    fn an_older_task_records_what_it_adds_from_now_on() {
+        let (dir, mut engine, project) = engine("cat");
+        let home = dir.path().join("user-home");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(home.join(".claude.json"), "{}").unwrap();
+        let task = engine.create_task(&project, "Export orders").unwrap();
+        engine
+            .update(|state| {
+                state.task_mut(task).unwrap().trust_grants = None;
+                Ok(())
+            })
+            .unwrap();
+        engine.start_agent(engine.writer_key(task).unwrap()).unwrap();
+        assert_eq!(engine.state().task(task).unwrap().trust_grants.as_ref().map(Vec::len), Some(1));
+        let worktree = plain(engine.state().task(task).unwrap().worktree.canonicalize().unwrap());
+        engine.close_task(task).unwrap();
+        let config: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(home.join(".claude.json")).unwrap()).unwrap();
+        assert!(config["projects"].get(worktree.display().to_string()).is_none(), "{config}");
+    }
+
     /// A trust record the user already had for the folder is theirs: closing the task leaves it.
     #[test]
     fn closing_a_task_leaves_the_users_own_trust() {

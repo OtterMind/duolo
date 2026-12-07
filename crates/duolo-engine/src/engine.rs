@@ -1705,8 +1705,10 @@ impl Engine {
         let Ok(Some((file, created))) = plugin.trust(&self.home_of(key), &task.worktree, &repo) else { return };
         let agent = plugin.kind();
         let _ = self.update(|state| {
-            if let Some(grants) = state.task_mut(key.task).and_then(|t| t.trust_grants.as_mut()) {
-                grants.push(duolo_core::TrustGrant { agent, file, created });
+            // A task from before grants were recorded starts its list here: older records stay unknown and are
+            // left alone, this one is Duolo's.
+            if let Some(task) = state.task_mut(key.task) {
+                task.trust_grants.get_or_insert_with(Vec::new).push(duolo_core::TrustGrant { agent, file, created });
             }
             Ok(())
         });

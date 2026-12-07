@@ -1457,15 +1457,19 @@ impl Engine {
     }
 
     /// 把按键或文字原样写给 Agent。
-    /// Typing there takes over from Duolo: an Enter it was still to press for a message is not pressed (the
-    /// input box may now hold the user's own draft).
+    /// Typing there takes over from Duolo (see `Engine::user_typed`).
     pub fn write(&mut self, key: AgentKey, bytes: &[u8]) -> Result<()> {
-        self.live.submitting.remove(&key);
+        self.user_typed(key, bytes);
         self.sessions.get_mut(&key).ok_or(UserError::AgentNotRunning)?.write(bytes)
     }
 
     /// 粘贴一段文字（Agent 开启括号粘贴时带上标记），`submit` 为真时再按一次回车。
+    /// `submit` false is text put in the input box for the user (pasted, dictated, a command for them to run),
+    /// which is their draft from then on (see `Engine::user_typed`).
     pub fn paste(&mut self, key: AgentKey, text: &str, submit: bool) -> Result<()> {
+        if !submit {
+            self.user_typed(key, text.trim_end_matches(['\r', '\n']).as_bytes());
+        }
         let (retry, delay) =
             self.plugin_of(key).map(|p| (p.keys().submit_retry, p.keys().submit_delay_ms)).unwrap_or_default();
         let session = self.sessions.get_mut(&key).ok_or(UserError::AgentNotRunning)?;

@@ -73,6 +73,9 @@ pub(crate) struct LiveState {
     /// Messages just sent to agents that may drop an early Enter or want it later (see
     /// [`duolo_agent::Keys::submit_retry`] and [`duolo_agent::Keys::submit_delay_ms`]).
     pub(crate) submitting: HashMap<AgentKey, Submitting>,
+    /// Agents whose input box the user is editing (typed or pasted there, not yet sent): Duolo delivers no queued
+    /// message into it until the draft is sent or cleared (see `Engine::user_typed`).
+    pub(crate) drafting: HashMap<AgentKey, Drafting>,
 }
 
 /// A message sent with Enter whose arrival is still being watched.
@@ -130,6 +133,19 @@ impl Submitting {
         joined.match_indices(&self.probe).any(|(at, probe)| at + probe.len() > above.len())
     }
 }
+
+/// The user's draft in an agent's input box (see [`LiveState::drafting`]).
+#[derive(Debug)]
+pub(crate) struct Drafting {
+    /// The input box as it was before they started (lower case, no spaces): back to it, the draft is cleared.
+    before: String,
+    /// When they last typed: a keystroke not drawn yet does not look like a cleared draft.
+    typed: Instant,
+    process: Option<u64>,
+}
+
+/// How long after the last keystroke an input box that looks as before counts as cleared.
+const DRAFT_QUIET: Duration = Duration::from_secs(1);
 
 /// How many characters of a message's end are looked for in the input box.
 const PROBE_CHARS: usize = 16;
@@ -264,6 +280,7 @@ impl LiveState {
             stopped: Vec::new(),
             run_stops: Vec::new(),
             submitting: HashMap::new(),
+            drafting: HashMap::new(),
         }
     }
 }
@@ -276,6 +293,7 @@ impl Engine {
         self.poll_transcripts();
         self.poll_chats();
         self.poll_agent_states();
+        self.poll_drafts();
         self.poll_submits();
         self.follow_up_dispatched();
         self.follow_up_automations();
@@ -591,6 +609,45 @@ impl Engine {
         }
     }
 
+    /// The user typed or pasted into an agent's terminal (every way in: the desktop, the terminal UI, voice that
+    /// only types). An Enter Duolo was still to press is not pressed: the input box may hold their draft now.
+    /// Until that draft is sent (Enter) or cleared, queued messages wait, so none is added to it.
+    pub(crate) fn user_typed(&mut self, key: AgentKey, bytes: &[u8]) {
+        self.live.submitting.remove(&key);
+        if bytes.last() == Some(&b'\r') {
+            self.live.drafting.remove(&key);
+            return;
+        }
+        let process = self.session_id(key);
+        if let Some(draft) = self.live.drafting.get_mut(&key).filter(|d| d.process == process) {
+            draft.typed = Instant::now();
+            return;
+        }
+        let before = self.sessions.get(&key).map(|s| squeeze(&s.with_screen(input_rows).1)).unwrap_or_default();
+        self.live.drafting.insert(key, Drafting { before, typed: Instant::now(), process });
+    }
+
+    /// Lets queued messages go again once the user's draft was sent or cleared: the agent says it works, or its
+    /// input box looks as before they started (a moment after their last keystroke).
+    fn poll_drafts(&mut self) {
+        let keys: Vec<AgentKey> = self.live.drafting.keys().copied().collect();
+        for key in keys {
+            let process = self.session_id(key);
+            let Some(draft) = self.live.drafting.get(&key) else { continue };
+            let Some(session) = self.sessions.get(&key).filter(|_| process.is_some() && draft.process == process)
+            else {
+                self.live.drafting.remove(&key);
+                continue;
+            };
+            let working = session.reported() == Some(Reported::Working);
+            let cleared =
+                draft.typed.elapsed() >= DRAFT_QUIET && squeeze(&session.with_screen(input_rows).1) == draft.before;
+            if working || cleared {
+                self.live.drafting.remove(&key);
+            }
+        }
+    }
+
     /// Presses Enter again for a message an agent left in its input box (see [`Submitting`]). Stops once the
     /// agent starts working, the text is gone, or the time is up; never presses while a dialog is open, where
     /// Enter would pick an option for the user.
@@ -749,8 +806,8 @@ impl Engine {
     /// 可能只是用户自己说过的话，只看它是不是在等用户确认。
     fn accepts_message(&mut self, key: AgentKey) -> bool {
         // The last message is not known to be sent yet (its Enter is still due, or may need pressing again):
-        // this one would join it in the input box, or take the Enter meant for it.
-        if self.live.submitting.contains_key(&key) {
+        // this one would join it in the input box, or take the Enter meant for it. Likewise the user's draft.
+        if self.live.submitting.contains_key(&key) || self.live.drafting.contains_key(&key) {
             return false;
         }
         // 说在工作、画面上却停着确认框（Claude Code 的 auto 模式弹框问用户时这样）：回车会替用户选，先排着。
@@ -883,7 +940,14 @@ impl Engine {
         }
         // 画面上认出的提示按它的编号；没认出来时（不带提示的回答）按序号。
         let pressed = self.live.prompt.get(&key).and_then(|p| p.keys.get(option).cloned());
-        self.write(key, pressed.unwrap_or_else(|| (option + 1).to_string()).as_bytes())
+        self.press(key, pressed.unwrap_or_else(|| (option + 1).to_string()).as_bytes())
+    }
+
+    /// Keys that answer the agent or stop it, not a draft of the user's: a pending Enter is dropped, queued
+    /// messages are not held back.
+    fn press(&mut self, key: AgentKey, bytes: &[u8]) -> Result<()> {
+        self.live.submitting.remove(&key);
+        self.sessions.get_mut(&key).ok_or(UserError::AgentNotRunning)?.write(bytes)
     }
 
     /// 在等用户、可是认不出要选什么时，终端底部的画面（手机照着它按键，见 [`Engine::press_keys`]）。
@@ -910,7 +974,7 @@ impl Engine {
             return Err(UserError::PromptChanged.into());
         }
         let key = self.writer_key(task)?;
-        self.write(key, bytes.as_bytes())
+        self.press(key, bytes.as_bytes())
     }
 
     /// 打断 Agent 正在做的事。
@@ -921,7 +985,7 @@ impl Engine {
             return Ok(());
         }
         let interrupt = self.plugin_of(key)?.keys().interrupt.clone();
-        self.write(key, interrupt.as_bytes())
+        self.press(key, interrupt.as_bytes())
     }
 
     /// 在 Agent 的输入框里换行。
@@ -1597,24 +1661,38 @@ mod tests {
         engine.shutdown();
     }
 
-    /// The user types while Duolo waits to press Enter: the input box is theirs now, nothing is pressed.
+    /// The user edits the input box while Duolo waits to press Enter, by typing more or by pasting other text
+    /// over it (from the terminal, the desktop or dictation): nothing is pressed for them, and the next queued
+    /// message waits until they send their draft, then goes on its own.
     #[cfg(unix)]
     #[test]
-    fn typing_during_a_delayed_enter_takes_over() {
-        let (_dir, mut engine, key) = delayed_enter_agent(0.0);
-        engine.start_agent(key).unwrap();
-        wait_screen(&mut engine, key, "SENT:Export orders");
-        settle_sends(&mut engine);
-        engine.submit(key, "and Excel").unwrap();
-        engine.write(key, b" and more").unwrap();
-        for _ in 0..30 {
-            engine.poll_events();
-            thread::sleep(Duration::from_millis(50));
+    fn the_users_draft_is_theirs_and_holds_the_queue() {
+        for edit in ["typed", "pasted"] {
+            let (_dir, mut engine, key) = delayed_enter_agent(0.0);
+            engine.start_agent(key).unwrap();
+            wait_screen(&mut engine, key, "SENT:Export orders");
+            settle_sends(&mut engine);
+            engine.submit(key, "and Excel").unwrap();
+            engine.submit(key, "and PDF").unwrap();
+            match edit {
+                "typed" => engine.write(key, b" more").unwrap(),
+                _ => engine.paste(key, "other\ntext", false).unwrap(),
+            }
+            for _ in 0..40 {
+                engine.poll_events();
+                thread::sleep(Duration::from_millis(50));
+            }
+            let shown = screen(&engine, key);
+            assert!(!shown.contains("SENT:and"), "{edit}: nothing sent for them: {shown}");
+            assert_eq!(engine.live.pending.get(&key).map(Vec::as_slice), Some(&["and PDF".to_string()][..]));
+            engine.write(key, b"\r").unwrap();
+            wait_screen(&mut engine, key, "SENT:and PDF");
+            let shown = screen(&engine, key);
+            let sent: Vec<&str> = shown.lines().filter(|l| l.starts_with("SENT:")).collect();
+            assert_eq!(sent.len(), 3, "{edit}: their draft, then the queued one on its own: {shown}");
+            assert!(sent[1].starts_with("SENT:and Excel") && sent[2] == "SENT:and PDF", "{edit}: {shown}");
+            engine.shutdown();
         }
-        let shown = screen(&engine, key);
-        assert!(!shown.contains("SENT:and Excel"), "{shown}");
-        assert!(engine.live.submitting.is_empty());
-        engine.shutdown();
     }
 
     /// A slow redraw: the message is not on the screen yet when its Enter is due. Duolo waits for it to show

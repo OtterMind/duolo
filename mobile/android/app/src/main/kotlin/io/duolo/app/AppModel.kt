@@ -162,6 +162,14 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
     private var listener: Job? = null
     private var background: Job? = null
 
+    // Declared before `init`: `select` clears them there, and properties start in the order they're written.
+    /** The computer's agents' accounts and usage, the latest it sent; null until asked. */
+    var accounts by mutableStateOf<AccountsOverview?>(null)
+        private set
+
+    /** When they were last asked for and nothing has come back yet. */
+    private var accountsAsked: Long? = null
+
     init {
         computers = store.computers()
         select(computers.firstOrNull { it.id == prefs.getString("computer", null) } ?: computers.firstOrNull())
@@ -631,13 +639,6 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
     }
 
     // ---- Accounts ----
-
-    /** The computer's agents' accounts and usage, the latest it sent; null until asked. */
-    var accounts by mutableStateOf<AccountsOverview?>(null)
-        private set
-
-    /** When they were last asked for and nothing has come back yet. */
-    private var accountsAsked: Long? = null
 
     /** An account just switched to, to undo: the agent, the account chosen before, and the new one's name. */
     data class AccountSwitch(val version: String, val selected: String, val agent: String, val previous: String, val name: String)

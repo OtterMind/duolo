@@ -726,6 +726,10 @@ pub struct TaskOverview {
     /// otherwise. Absent when its agent has no accounts to pick from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account: Option<String>,
+    /// How many times its writer was given work (a message, a start) since Duolo started; a relay names the one the
+    /// user saw ([`crate::HandoffSeen::turn`]), so a message sent meanwhile isn't cut short.
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub turn: u64,
 }
 
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]

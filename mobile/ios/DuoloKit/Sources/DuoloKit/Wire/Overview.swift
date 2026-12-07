@@ -353,6 +353,8 @@ public struct TaskOverview: Codable, Hashable, Sendable, Identifiable {
     public var resumable: [String] = []
     /// The account its writer uses (`AccountOverview.id`); nil when its agent has no accounts to pick from.
     public var account: String? = nil
+    /// How many times its writer was given work since the computer's Duolo started; a relay names the one the user saw.
+    public var turn: Int64 = 0
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -381,6 +383,7 @@ public struct TaskOverview: Codable, Hashable, Sendable, Identifiable {
         inPlace = try c.value(.inPlace, or: false)
         resumable = try c.value(.resumable, or: [])
         account = try c.decodeIfPresent(String.self, forKey: .account)
+        turn = try c.value(.turn, or: 0)
     }
 }
 

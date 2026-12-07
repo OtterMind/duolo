@@ -31,7 +31,7 @@ object Handoff {
                 Check("handoff.alreadyWriting", null, "handoff.relayAction", false)
             } else {
                 val foot = if (to.kind in task.resumable) "handoff.relayBackFoot" else "handoff.relayFoot"
-                Check(null, foot, "handoff.relayAction", task.state == "writing" || task.state == "needs_you")
+                Check(null, foot, "handoff.relayAction", task.status == "running" || task.status == "needs_input")
             }
     }
 }

@@ -2,7 +2,8 @@ import DuoloKit
 import SwiftUI
 
 /// Hand the task to another agent, like the desktop's HandoffDialog: who, what (continue or review), where (take over here
-/// or a new task) and a note. Stopping a writer that works or waits for you is confirmed first. Same as Android
+/// or a new task) and a note. Stopping a writer that works or waits for you is confirmed first, for the task as it was
+/// when asked: a writer that moved on meanwhile isn't stopped (the computer answers `taskChanged`). Same as Android
 /// (HandoffSheet.kt); what it says is worked out by `Handoff`.
 struct HandoffSheet: View {
     @Environment(AppModel.self) private var model
@@ -14,7 +15,8 @@ struct HandoffSheet: View {
     @State private var fork = false
     @State private var request = ""
     @State private var sending = false
-    @State private var confirmStop = false
+    /// The task as it was when stopping its writer was asked about.
+    @State private var confirming: TaskOverview?
 
     init(task: TaskOverview, agents: [AgentOption]) {
         self.task = task
@@ -70,7 +72,7 @@ struct HandoffSheet: View {
                 Text(t(check.blocked ?? check.foot ?? "", names))
                     .font(.app(13, relativeTo: .footnote)).foregroundStyle(check.blocked == nil ? Palette.muted : Palette.wait)
                 Button(t(check.action, names)) {
-                    if check.confirm { confirmStop = true } else { send() }
+                    if check.confirm { confirming = task } else { send(task) }
                 }
                 .buttonStyle(PrimaryButtonStyle())
                 .disabled(check.blocked != nil || sending)
@@ -79,18 +81,22 @@ struct HandoffSheet: View {
         }
         .background(Palette.bg)
         .foregroundStyle(Palette.text)
-        .alert(t("mobile.handoff.stopTitle", ["agent": task.writer.name]), isPresented: $confirmStop) {
-            Button(t(check.action, names), role: .destructive) { send() }
+        .alert(
+            t("mobile.handoff.stopTitle", ["agent": confirming?.writer.name ?? ""]),
+            isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }), presenting: confirming
+        ) { seen in
+            Button(t(check.action, names), role: .destructive) { send(seen) }
             Button(t("common.cancel"), role: .cancel) {}
-        } message: {
+        } message: { _ in
             Text(t(check.foot ?? "", names))
         }
     }
 
-    private func send() {
+    /// Hands over `seen`: the task as the user saw it when they decided.
+    private func send(_ seen: TaskOverview) {
         sending = true
         Task {
-            let sent = await model.handoff(task, to: to, mode: mode, request: request)
+            let sent = await model.handoff(seen, to: to, mode: mode, request: request)
             sending = false
             if sent { dismiss() }
         }

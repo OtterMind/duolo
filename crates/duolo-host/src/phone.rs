@@ -170,6 +170,7 @@ impl PhoneView {
                 let writer_kind = writer.map_or_else(|| engine.config().writer.clone(), |a| a.kind.clone());
                 let status = writer.map_or("not_started", |a| engine.agent_status(model.key(a.id)).code());
                 let since = writer.and_then(|a| engine.status_since(model.key(a.id))).unwrap_or(0);
+                let turn = writer.map_or(0, |a| engine.turn(model.key(a.id)));
                 let reviewer = AgentKind(task.reviewer.kind.clone());
                 let account = match writer.and_then(|a| engine.started_account(model.key(a.id))) {
                     Some(id) => Some(id),
@@ -195,6 +196,7 @@ impl PhoneView {
                     reviewer: option(engine, &reviewer),
                     updated_at: digest.at.max(task.created_at * 1000),
                     since,
+                    turn,
                     last: digest.last.clone(),
                     prompt: digest
                         .prompt

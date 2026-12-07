@@ -252,6 +252,8 @@ data class TaskOverview(
     val resumable: List<String> = emptyList(),
     /** The account its writer uses ([AccountOverview.id]); null when its agent has no accounts to pick from. */
     val account: String? = null,
+    /** How many times its writer was given work since the computer's Duolo started; a relay names the one the user saw. */
+    val turn: Long = 0,
 )
 
 /** The accounts of a computer's agents and their usage (crates/duolo-core/src/wire.rs `AccountsOverview`). */
@@ -661,7 +663,9 @@ enum class HandoffMode {
 
 /** The writer a relay was confirmed for: its kind and when its status began ([TaskOverview.since]). */
 @Serializable
-data class HandoffSeen(val writer: String, val since: Long)
+data class HandoffSeen(val writer: String, val since: Long, val turn: Long = 0) {
+    constructor(task: TaskOverview) : this(task.writer.kind, task.since, task.turn)
+}
 
 @Serializable
 data class CommandResult(val ok: Boolean, val task: Long? = null, val error: String? = null)

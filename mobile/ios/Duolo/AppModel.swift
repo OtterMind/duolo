@@ -496,7 +496,7 @@ final class AppModel {
     @discardableResult
     func handoff(_ task: TaskOverview, to: String, mode: HandoffMode, request: String) async -> Bool {
         let request = request.trimmingCharacters(in: .whitespacesAndNewlines)
-        let seen = mode == .relay ? HandoffSeen(writer: task.writer.kind, since: task.since) : nil
+        let seen = mode == .relay ? HandoffSeen(task) : nil
         return await submit(.handoff(task: task.id, to: to, mode: mode, request: request, seen: seen))
     }
 

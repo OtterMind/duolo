@@ -46,7 +46,8 @@ import io.duolo.app.core.TaskOverview
 
 /**
  * Hand the task to another agent, like the desktop's HandoffDialog: who, what (continue or review), where (take over here or
- * a new task) and a note. Stopping a writer that works or waits for you is confirmed first. Same as iOS (HandoffSheet.swift);
+ * a new task) and a note. Stopping a writer that works or waits for you is confirmed first, for the task as it was when
+ * asked: a writer that moved on meanwhile isn't stopped (the computer answers `taskChanged`). Same as iOS (HandoffSheet.swift);
  * what it says is worked out by [Handoff].
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -60,14 +61,16 @@ fun HandoffSheet(task: TaskOverview, close: () -> Unit) {
     var fork by rememberSaveable(task.id) { mutableStateOf(false) }
     var request by rememberSaveable(task.id) { mutableStateOf("") }
     var sending by remember { mutableStateOf(false) }
-    var confirmStop by remember { mutableStateOf(false) }
+    // The task as it was when stopping its writer was asked about.
+    var confirming by remember { mutableStateOf<TaskOverview?>(null) }
     val picked = agents.firstOrNull { it.kind == to } ?: task.reviewer
     val mode = if (reviewing) HandoffMode.REVIEW else if (fork) HandoffMode.FORK else HandoffMode.RELAY
     val check = Handoff.check(task, picked, mode)
     val names = arrayOf("agent" to picked.name, "from" to task.writer.name, "to" to picked.name)
-    val send = {
+    // Hands over `seen`: the task as the user saw it when they decided.
+    val send = { seen: TaskOverview ->
         sending = true
-        model.handoff(task, to, mode, request) { ok ->
+        model.handoff(seen, to, mode, request) { ok ->
             sending = false
             if (ok) close()
         }
@@ -125,22 +128,22 @@ fun HandoffSheet(task: TaskOverview, close: () -> Unit) {
             if (!reviewing) Label(t("handoff.carries"), size = 13.sp, color = palette.muted)
             Label(t(check.blocked ?: check.foot.orEmpty(), *names), size = 13.sp, color = if (check.blocked == null) palette.muted else palette.wait)
             BigButton(t(check.action, *names), enabled = check.blocked == null && !sending) {
-                if (check.confirm) confirmStop = true else send()
+                if (check.confirm) confirming = task else send(task)
             }
         }
     }
-    if (confirmStop) {
+    confirming?.let { seen ->
         AlertDialog(
-            onDismissRequest = { confirmStop = false },
-            title = { Label(t("mobile.handoff.stopTitle", "agent" to task.writer.name), size = 18.sp, weight = FontWeight.SemiBold) },
+            onDismissRequest = { confirming = null },
+            title = { Label(t("mobile.handoff.stopTitle", "agent" to seen.writer.name), size = 18.sp, weight = FontWeight.SemiBold) },
             text = { Label(t(check.foot.orEmpty(), *names), size = 14.sp, color = palette.muted) },
             confirmButton = {
                 TextButton({
-                    confirmStop = false
-                    send()
+                    confirming = null
+                    send(seen)
                 }) { Label(t(check.action, *names), color = palette.bad, weight = FontWeight.Medium) }
             },
-            dismissButton = { TextButton({ confirmStop = false }) { Label(t("common.cancel"), weight = FontWeight.Medium) } },
+            dismissButton = { TextButton({ confirming = null }) { Label(t("common.cancel"), weight = FontWeight.Medium) } },
         )
     }
 }

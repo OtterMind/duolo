@@ -248,14 +248,19 @@ public enum HandoffMode: String, Codable, Hashable, Sendable {
 }
 
 /// The writer a relay was confirmed for: its kind and when its status began (`TaskOverview.since`).
+/// The writer a relay was confirmed for: its kind, `TaskOverview.since` and `TaskOverview.turn`.
 public struct HandoffSeen: Codable, Hashable, Sendable {
     public var writer: String
     public var since: Int64
+    public var turn: Int64
 
-    public init(writer: String, since: Int64) {
+    public init(writer: String, since: Int64, turn: Int64) {
         self.writer = writer
         self.since = since
+        self.turn = turn
     }
+
+    public init(_ task: TaskOverview) { self.init(writer: task.writer.kind, since: task.since, turn: task.turn) }
 }
 
 public struct CommandResult: Codable, Hashable, Sendable {

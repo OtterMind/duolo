@@ -95,7 +95,7 @@ import Testing
             "writer": .object(["kind": fields["writer"] ?? .string("claude"), "name": .string("W")]),
             "reviewer": .object(["kind": fields["reviewer"] ?? .string("codex"), "name": .string("R")]),
         ]
-        for key in ["state", "inPlace", "resumable"] { task[key] = fields[key] }
+        for key in ["state", "status", "inPlace", "resumable"] { task[key] = fields[key] }
         return try JSONValue.object(task.compactMapValues { $0 }).decoded(TaskOverview.self)
     }
 

@@ -593,7 +593,7 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
     /** Hands [task] to agent [to] ([Command.Handoff]). A relay says which writer and status the user saw, so a late one
      *  doesn't stop a turn the user never saw (`taskChanged`). */
     fun handoff(task: TaskOverview, to: String, mode: HandoffMode, request: String, done: (Boolean) -> Unit = {}) {
-        val seen = if (mode == HandoffMode.RELAY) HandoffSeen(task.writer.kind, task.since) else null
+        val seen = if (mode == HandoffMode.RELAY) HandoffSeen(task) else null
         submit(Command.Handoff(task.id, to, mode, request.trim(), seen), done)
     }
 

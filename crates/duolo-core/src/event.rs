@@ -287,12 +287,16 @@ pub enum HandoffMode {
     Review,
 }
 
-/// The writer a relay was confirmed for: its kind and when its current status began (`TaskOverview::since`).
+/// The writer a relay was confirmed for: its kind, when its current status began (`TaskOverview::since`) and how
+/// many times it had been given work (`TaskOverview::turn`). A status is recorded a moment after it changes; the turn
+/// counts a message the instant it is sent.
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HandoffSeen {
     pub writer: String,
     pub since: u64,
+    #[serde(default)]
+    pub turn: u64,
 }
 
 /// 照着画面按键时能按的键（[`Command::PressKeys`]）和发给终端的字节：数字选项、方向键、回车、Esc、Tab。

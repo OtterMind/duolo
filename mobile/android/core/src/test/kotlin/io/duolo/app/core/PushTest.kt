@@ -103,7 +103,7 @@ class HandoffTest {
     private fun JsonElement.text(key: String) = jsonObject[key]?.takeIf { it !is JsonNull }?.jsonPrimitive?.content
 
     private fun task(o: JsonElement) = TaskOverview(
-        id = 3, project = "p", title = "t", status = "idle", updatedAt = 1,
+        id = 3, project = "p", title = "t", status = o.text("status") ?: "idle", updatedAt = 1,
         writer = AgentOption(o.text("writer") ?: "claude", "W"),
         reviewer = AgentOption(o.text("reviewer") ?: "codex", "R"),
         state = o.text("state") ?: "not_started",

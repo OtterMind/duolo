@@ -17,7 +17,8 @@ public enum Handoff {
         /// What will happen, when it can.
         public var foot: String?
         public var action: String
-        /// The writer is working or waiting for the user: ask before stopping it.
+        /// The writer itself is working or waiting for the user (its status: a task under review can still be written):
+        /// ask before stopping it.
         public var confirm: Bool
     }
 
@@ -34,7 +35,7 @@ public enum Handoff {
                 return Check(blocked: "handoff.alreadyWriting", foot: nil, action: "handoff.relayAction", confirm: false)
             }
             let foot = task.resumable.contains(to.kind) ? "handoff.relayBackFoot" : "handoff.relayFoot"
-            return Check(blocked: nil, foot: foot, action: "handoff.relayAction", confirm: ["writing", "needs_you"].contains(task.state))
+            return Check(blocked: nil, foot: foot, action: "handoff.relayAction", confirm: ["running", "needs_input"].contains(task.status))
         }
     }
 }

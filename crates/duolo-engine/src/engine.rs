@@ -1358,6 +1358,7 @@ impl Engine {
         if self.is_running(key) {
             return Ok(());
         }
+        self.note_turn(key);
         self.spawn(key, false)
     }
 

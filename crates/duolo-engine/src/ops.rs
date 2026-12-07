@@ -156,13 +156,14 @@ fn handoff(
     }
 }
 
-/// The task's writer is still the one the user saw, in the same status (`TaskChanged` otherwise).
+/// The task's writer is still the one the user saw, in the same status and given no work since (`TaskChanged`
+/// otherwise, and when the phone didn't say what it saw: a relay stops the writer).
 fn unchanged(engine: &Engine, task: TaskId, seen: Option<&HandoffSeen>) -> Result<()> {
-    let Some(seen) = seen else { return Ok(()) };
+    let Some(seen) = seen else { return Err(UserError::TaskChanged.into()) };
     let key = engine.writer_key(task)?;
     let kind = engine.state().task(task).and_then(|t| t.agent(key.agent)).map(|a| a.kind.0.as_str());
     let since = engine.status_since(key).unwrap_or(0);
-    if kind == Some(seen.writer.as_str()) && since == seen.since {
+    if kind == Some(seen.writer.as_str()) && since == seen.since && engine.turn(key) == seen.turn {
         Ok(())
     } else {
         Err(UserError::TaskChanged.into())
@@ -531,37 +532,50 @@ mod tests {
         assert_eq!(hook.calls.load(Ordering::SeqCst), 1);
     }
 
-    /// A relay confirmed on the phone for what the user saw: refused once the writer or its status changed.
+    /// A relay confirmed on the phone for what the user saw: refused once the writer or its status changed, or it was
+    /// given a message since (before its status shows it), or the phone didn't say what it saw.
     #[test]
     fn a_relay_is_refused_when_the_writer_moved_on() {
         let (_dir, engine, project) = crate::engine::tests::engine_with_repo();
         let engine = Mutex::new(engine);
         let id = create_task(&engine, &project, "Export orders", &TaskOptions::default()).unwrap();
-        let (since, first, other) = {
-            let engine = lock(&engine);
-            let since = engine.status_since(engine.writer_key(id).unwrap()).unwrap_or(0);
-            (since, engine.default_writer().0, engine.default_reviewer().0)
+        let (since, turn, first, other) = {
+            let mut engine = lock(&engine);
+            let key = engine.writer_key(id).unwrap();
+            let since = engine.status_since(key).unwrap_or(0);
+            let seen = engine.turn(key);
+            // A message the user hasn't seen the writer take up yet.
+            engine.note_turn(key);
+            (since, seen, engine.default_writer().0, engine.default_reviewer().0)
         };
         let (first, other) = (first.as_str(), other.as_str());
         assert_ne!(first, other);
-        let relay = |writer: &str, since: u64| Command::Handoff {
+        let relay = |writer: &str, since: u64, turn: u64| Command::Handoff {
             task: id,
             to: other.into(),
             mode: HandoffMode::Relay,
             request: "Finish the tests".into(),
-            seen: Some(HandoffSeen { writer: writer.into(), since }),
+            seen: Some(HandoffSeen { writer: writer.into(), since, turn }),
+        };
+        let unseen = Command::Handoff {
+            task: id,
+            to: other.into(),
+            mode: HandoffMode::Relay,
+            request: String::new(),
+            seen: None,
         };
         let writer = |engine: &Mutex<Engine>| {
             let engine = lock(engine);
             let key = engine.writer_key(id).unwrap();
             engine.state().task(id).unwrap().agent(key.agent).unwrap().kind.0.clone()
         };
-        for stale in [relay(first, since + 1), relay(other, since)] {
+        let stale = [relay(first, since + 1, turn + 1), relay(other, since, turn + 1), relay(first, since, turn), unseen];
+        for stale in stale {
             let result = execute_from(&engine, Some("c-1"), stale);
             assert_eq!(result.error.as_deref(), Some("taskChanged"));
             assert_eq!(writer(&engine), first);
         }
-        let result = execute_from(&engine, Some("c-2"), relay(first, since));
+        let result = execute_from(&engine, Some("c-2"), relay(first, since, turn + 1));
         assert!(result.ok, "{result:?}");
         assert_eq!(writer(&engine), other);
         lock(&engine).shutdown();

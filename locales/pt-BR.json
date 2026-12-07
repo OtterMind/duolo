@@ -1220,6 +1220,7 @@
   "db.error.failed": "Falha na operação de banco de dados: {detail}",
   "error.noReview": "Esta tarefa ainda não foi revisada.",
   "error.findingNotFound": "A última revisão não tem o item {item}.",
+  "error.findingNotFoundUnnamed": "A revisão mais recente não tem mais um dos itens escolhidos. Veja de novo e envie.",
   "cli.help.review": "Revisar as mudanças de uma tarefa em modo somente leitura e mostrar o resultado",
   "cli.help.reviewReviewer": "Agente que revisa, ex.: codex (padrão: o revisor da tarefa)",
   "cli.help.reviewReason": "Por que revisar; fica salvo com o resultado",

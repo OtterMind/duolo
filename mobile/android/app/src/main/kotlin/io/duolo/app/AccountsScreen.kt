@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -33,6 +35,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -71,7 +74,7 @@ import java.util.Currency
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AccountsScreen(close: () -> Unit) {
+fun AccountsScreen(agent: String? = null, account: String? = null, close: () -> Unit) {
     val model = LocalModel.current
     val t = model.t
     val scope = rememberCoroutineScope()
@@ -119,12 +122,20 @@ fun AccountsScreen(close: () -> Unit) {
                                 Switch(accounts.autoSwitch, null, colors = SwitchDefaults.colors(checkedTrackColor = palette.green, checkedThumbColor = Color.White))
                             }
                             if (accounts.agents.isEmpty()) Label(t("mobile.accounts.none"), size = 15.sp, color = palette.muted)
-                            accounts.agents.forEach { agent ->
-                                Row(Modifier.padding(top = 8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-                                    AgentMark(agent.agent, 18.dp)
-                                    Label(agent.agent.name, Modifier.semantics { heading() }, size = 15.sp, weight = FontWeight.SemiBold)
+                            // Scrolled to the task's account card (its agent's heading when that account isn't listed).
+                            val target = accounts.agents.firstOrNull { it.agent.kind == agent }
+                            val atCard = target?.accounts?.any { it.id == account } == true
+                            accounts.agents.forEach { group ->
+                                Row(
+                                    Modifier.padding(top = 8.dp).focusedOnce(group == target && !atCard),
+                                    Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
+                                ) {
+                                    AgentMark(group.agent, 18.dp)
+                                    Label(group.agent.name, Modifier.semantics { heading() }, size = 15.sp, weight = FontWeight.SemiBold)
                                 }
-                                agent.accounts.forEachIndexed { index, account -> AccountCard(agent, account, index) }
+                                group.accounts.forEachIndexed { index, it ->
+                                    AccountCard(group, it, index, Modifier.focusedOnce(group == target && atCard && it.id == account))
+                                }
                             }
                             Label(t("mobile.accounts.addOnComputer"), Modifier.padding(top = 4.dp), size = 13.sp, color = palette.muted)
                         }
@@ -140,8 +151,23 @@ fun AccountsScreen(close: () -> Unit) {
     }
 }
 
+/** Brings this into view the first time it is shown with [on]. */
 @Composable
-private fun AccountCard(agent: AgentAccounts, account: AccountOverview, index: Int) {
+private fun Modifier.focusedOnce(on: Boolean): Modifier {
+    if (!on) return this
+    val requester = remember { BringIntoViewRequester() }
+    var done by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (!done) {
+            done = true
+            requester.bringIntoView()
+        }
+    }
+    return bringIntoViewRequester(requester)
+}
+
+@Composable
+private fun AccountCard(agent: AgentAccounts, account: AccountOverview, index: Int, modifier: Modifier = Modifier) {
     val model = LocalModel.current
     val t = model.t
     val source = when (account.source) {
@@ -152,7 +178,7 @@ private fun AccountCard(agent: AgentAccounts, account: AccountOverview, index: I
     val details = listOfNotNull(source, account.plan, if (account.inUse > 0) t("mobile.accounts.inUse", "n" to account.inUse) else null)
         .joinToString(" · ")
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(palette.raised)
+        modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(palette.raised)
             .border(1.5.dp, if (account.chosen) palette.green else palette.raised, RoundedCornerShape(14.dp)).padding(14.dp),
         Arrangement.spacedBy(10.dp),
     ) {

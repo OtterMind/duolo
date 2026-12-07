@@ -526,6 +526,7 @@ class BehaviorContractTest {
             assertTrue(code, "{" !in t.error("pluginUnavailable"))
             assertEquals(code, t("error.hostTooOldUnnamed"), t.error("hostTooOld"))
             assertTrue(code, "{" !in t.error("hostTooOld"))
+            assertEquals(code, t("error.findingNotFoundUnnamed"), t.error("findingNotFound"))
         }
     }
 

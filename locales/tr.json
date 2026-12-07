@@ -1220,6 +1220,7 @@
   "db.error.failed": "Veritabanı işlemi başarısız: {detail}",
   "error.noReview": "Bu görev henüz incelenmedi.",
   "error.findingNotFound": "Son incelemede {item} numaralı madde yok.",
+  "error.findingNotFoundUnnamed": "En son incelemede seçtiğin maddelerden biri artık yok. Tekrar bakıp gönder.",
   "cli.help.review": "Bir görevin değişikliklerini salt okunur incele ve sonucu yazdır",
   "cli.help.reviewReviewer": "İnceleyecek ajan, ör. codex (varsayılan: görevin inceleyicisi)",
   "cli.help.reviewReason": "Neden inceleme gerektiği; sonuçla birlikte kaydedilir",

@@ -815,12 +815,17 @@ function execute(command: Record<string, unknown>): { ok: boolean; task?: number
       broadcast(overview());
       return { ok: true };
     case "send_findings": {
+      // The same answers as the engine's `findings_message`.
       const review = task.review;
-      if (!review || (review.round ?? 1) !== command.round) return { ok: false, error: "reviewChanged" };
+      if (!review) return { ok: false, error: "noReview" };
+      if ((review.round ?? 1) !== command.round || task.reviewRun !== undefined) return { ok: false, error: "reviewChanged" };
       const items = Array.isArray(command.items) ? (command.items as number[]) : null;
-      const todo = (review.findings ?? []).filter((f) => f.open && f.fixed === null && f.decision !== "must_fix" && (!items || items.includes(f.id)));
+      const findings = review.findings ?? [];
+      if (findings.length && items?.some((id) => !findings.some((f) => f.id === id))) return { ok: false, error: "findingNotFound" };
+      const todo = findings.filter((f) => f.open && f.fixed === null && f.decision !== "must_fix" && (!items || items.includes(f.id)));
+      if (findings.length && !todo.length) return { ok: false, error: "noReview" };
       const name = NAMES[review.reviewer ?? task.reviewer] ?? task.reviewer;
-      const text = todo.length
+      const text = findings.length
         ? `${name} reviewed the changes and asks you to fix these:\n\n${todo.map((f) => `${f.id}. [${f.severity}] ${f.location ? `${f.location} — ` : ""}${f.text}`).join("\n")}`
         : `${name} reviewed the changes:\n\n${review.output}`;
       update(task, () => (say(task, "user", text), status(task, "running")));

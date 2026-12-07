@@ -1220,6 +1220,7 @@
   "db.error.failed": "Operazione sul database non riuscita: {detail}",
   "error.noReview": "Questa attività non è ancora stata revisionata.",
   "error.findingNotFound": "L’ultima revisione non ha il punto {item}.",
+  "error.findingNotFoundUnnamed": "L’ultima revisione non contiene più uno dei punti scelti. Riguardala, poi invia.",
   "cli.help.review": "Revisiona in sola lettura le modifiche di un’attività e mostra il risultato",
   "cli.help.reviewReviewer": "Agente che revisiona, ad es. codex (predefinito: il revisore dell’attività)",
   "cli.help.reviewReason": "Perché serve una revisione; salvato con il risultato",

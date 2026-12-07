@@ -555,6 +555,11 @@ sealed interface Command {
     @SerialName("start_review")
     data class StartReview(override val task: Long) : Command
 
+    /** Changes the task's reviewer (the agent kind), as the computer's own screen does. */
+    @Serializable
+    @SerialName("set_reviewer")
+    data class SetReviewer(override val task: Long, val agent: String) : Command
+
     @Serializable
     @SerialName("close_task")
     data class CloseTask(override val task: Long) : Command

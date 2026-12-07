@@ -1220,6 +1220,7 @@
   "db.error.failed": "データベース操作に失敗しました：{detail}",
   "error.noReview": "このタスクはまだレビューされていません。",
   "error.findingNotFound": "最新のレビューに {item} 番の項目はありません。",
+  "error.findingNotFoundUnnamed": "最新のレビューには、選んだ項目の一部がもうありません。もう一度確認してから送ってください。",
   "cli.help.review": "タスクの変更を読み取り専用でレビューし、結果を表示します",
   "cli.help.reviewReviewer": "レビューするエージェント（例: codex、既定はタスクのレビュアー）",
   "cli.help.reviewReason": "レビューする理由。結果と一緒に記録されます",

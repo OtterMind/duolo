@@ -457,7 +457,11 @@ final class AppModel {
     /// an older one reviews with the task's own reviewer.
     @discardableResult
     func review(_ task: TaskOverview, reviewer: String, focus: String) async -> Bool {
-        guard availability(Feature.reviewWith, task: task).isAvailable else { return await submit(.startReview(task: task.id)) }
+        guard availability(Feature.reviewWith, task: task).isAvailable else {
+            // An older computer: the reviewer is set first, as on its own screen; it can't take a focus.
+            if reviewer != task.reviewer.kind, !(await submit(.setReviewer(task: task.id, agent: reviewer))) { return false }
+            return await submit(.startReview(task: task.id))
+        }
         let focus = focus.trimmingCharacters(in: .whitespacesAndNewlines)
         return await submit(.reviewWith(task: task.id, reviewer: reviewer, focus: focus.isEmpty ? nil : focus))
     }

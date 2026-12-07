@@ -7,8 +7,10 @@ import SwiftUI
 struct AccountsView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
-    /// Scrolls to this agent's accounts (from a task's usage ring).
+    /// Scrolls to this agent's accounts, at `account` when given (from a task's usage ring).
     var agent: String?
+    var account: String?
+    @State private var focused = false
 
     private var ready: Bool { model.computerOnline && model.availability(Feature.accounts).isAvailable }
 
@@ -24,9 +26,9 @@ struct AccountsView: View {
                     .padding(16)
                 }
                 .refreshable { await model.loadAccounts(force: true) }
-                .onChange(of: model.accounts?.agents.count) {
-                    if let agent { scroller.scrollTo(agent, anchor: .top) }
-                }
+                // Once: with accounts already known, or when they first come.
+                .onAppear { focus(scroller) }
+                .onChange(of: model.accounts?.agents.count) { focus(scroller) }
             }
             .background(Palette.bg)
             .navigationTitle(t("account.title"))
@@ -41,6 +43,15 @@ struct AccountsView: View {
         // Asked again once the computer is there (the page can open before the phone has connected).
         .task(id: ready) { if ready { await model.loadAccounts() } }
         .onDisappear { model.accountSwitch = nil }
+    }
+
+    /// Scrolls to the task's account card (its agent's heading when that account isn't listed), the first time the
+    /// accounts are there.
+    private func focus(_ scroller: ScrollViewProxy) {
+        guard !focused, let agent, let group = model.accounts?.agents.first(where: { $0.agent.kind == agent }) else { return }
+        focused = true
+        let target = account.flatMap { id in group.accounts.contains { $0.id == id } ? "\(agent)/\(id)" : nil } ?? agent
+        DispatchQueue.main.async { withAnimation { scroller.scrollTo(target, anchor: .center) } }
     }
 
     @ViewBuilder private func content(_ t: Localizer) -> some View {
@@ -62,7 +73,7 @@ struct AccountsView: View {
                 }
                 .padding(.top, 8).id(agent.agent.kind)
                 ForEach(Array(agent.accounts.enumerated()), id: \.element.id) { index, account in
-                    card(agent, account, index: index)
+                    card(agent, account, index: index).id("\(agent.agent.kind)/\(account.id)")
                 }
             }
             Text(t("mobile.accounts.addOnComputer")).font(.app(13, relativeTo: .footnote)).foregroundStyle(Palette.muted).padding(.top, 4)

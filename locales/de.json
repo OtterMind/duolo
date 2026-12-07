@@ -1220,6 +1220,7 @@
   "db.error.failed": "Datenbankoperation fehlgeschlagen: {detail}",
   "error.noReview": "Diese Aufgabe wurde noch nicht geprüft.",
   "error.findingNotFound": "Die letzte Prüfung hat keinen Punkt {item}.",
+  "error.findingNotFoundUnnamed": "In der neuesten Prüfung fehlt einer der ausgewählten Punkte. Sieh sie dir noch einmal an und sende dann.",
   "cli.help.review": "Änderungen einer Aufgabe schreibgeschützt prüfen und das Ergebnis ausgeben",
   "cli.help.reviewReviewer": "Agent, der prüft, z. B. codex (Standard: der Prüfer der Aufgabe)",
   "cli.help.reviewReason": "Warum geprüft werden soll; wird mit dem Ergebnis gespeichert",

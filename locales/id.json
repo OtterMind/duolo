@@ -1220,6 +1220,7 @@
   "db.error.failed": "Operasi basis data gagal: {detail}",
   "error.noReview": "Tugas ini belum ditinjau.",
   "error.findingNotFound": "Tinjauan terakhir tidak punya butir {item}.",
+  "error.findingNotFoundUnnamed": "Ulasan terbaru tidak lagi berisi salah satu poin yang kamu pilih. Lihat lagi, lalu kirim.",
   "cli.help.review": "Tinjau perubahan tugas secara hanya-baca dan tampilkan hasilnya",
   "cli.help.reviewReviewer": "Agen peninjau, mis. codex (bawaan: peninjau tugas)",
   "cli.help.reviewReason": "Alasan perlu ditinjau; disimpan bersama hasilnya",

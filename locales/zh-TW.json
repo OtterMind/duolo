@@ -1220,6 +1220,7 @@
   "db.error.failed": "資料庫操作失敗：{detail}",
   "error.noReview": "這個任務還沒有審閱過。",
   "error.findingNotFound": "最近一次審閱裡沒有第 {item} 條。",
+  "error.findingNotFoundUnnamed": "最新的審閱裡已經沒有你選的某一條了。重新看一下再傳送。",
   "cli.help.review": "唯讀審閱任務的變更，印出結論",
   "cli.help.reviewReviewer": "由誰審閱，例如 codex（預設：任務的審閱者）",
   "cli.help.reviewReason": "為什麼要審閱，和結論記在一起",

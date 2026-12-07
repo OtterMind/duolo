@@ -1220,6 +1220,7 @@
   "db.error.failed": "Database operation failed: {detail}",
   "error.noReview": "This task hasn't been reviewed yet.",
   "error.findingNotFound": "The latest review has no item {item}.",
+  "error.findingNotFoundUnnamed": "The latest review no longer has one of the items you picked. Look at it again, then send.",
   "cli.help.review": "Review a task's changes read-only and print the findings",
   "cli.help.reviewReviewer": "Agent that reviews, e.g. codex (default: the task's reviewer)",
   "cli.help.reviewReason": "Why this needs a review; shown with the result",

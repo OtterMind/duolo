@@ -178,10 +178,17 @@ private fun MainScreens(debugRoute: String?) {
             })
         }
         composable("task/{id}", listOf(navArgument("id") { type = NavType.LongType })) { entry ->
+            val id = entry.arguments!!.getLong("id")
             TaskScreen(
-                entry.arguments!!.getLong("id"), back = { nav.popBackStack() },
+                id, back = { nav.popBackStack() },
                 openLocalhost = { nav.navigate("localhost?url=${android.net.Uri.encode(it.url)}") },
-                openAccounts = { nav.navigate("accounts") { launchSingleTop = true } },
+                openAccounts = {
+                    // Opened at the account the task's writer uses.
+                    val task = model.overview?.tasks?.firstOrNull { it.id == id }
+                    val agent = android.net.Uri.encode(task?.writer?.kind.orEmpty())
+                    val account = android.net.Uri.encode(task?.account.orEmpty())
+                    nav.navigate("accounts?agent=$agent&account=$account") { launchSingleTop = true }
+                },
             )
         }
         composable("localhost?url={url}", listOf(navArgument("url") { type = NavType.StringType })) { entry ->
@@ -194,7 +201,20 @@ private fun MainScreens(debugRoute: String?) {
             PairScreen(cancel = { nav.popBackStack("home", false) })
             LaunchedEffect(model.current?.deviceId) { if (model.current?.deviceId != before) nav.popBackStack("home", false) }
         }
-        composable("accounts") { AccountsScreen(close = { nav.popBackStack() }) }
+        composable(
+            "accounts?agent={agent}&account={account}",
+            listOf(
+                navArgument("agent") { type = NavType.StringType; defaultValue = "" },
+                navArgument("account") { type = NavType.StringType; defaultValue = "" },
+            ),
+        ) { entry ->
+            val args = entry.arguments
+            AccountsScreen(
+                agent = args?.getString("agent")?.ifEmpty { null },
+                account = args?.getString("account")?.ifEmpty { null },
+                close = { nav.popBackStack() },
+            )
+        }
         composable("settings") { SettingsScreen(close = { nav.popBackStack("home", false) }) }
     }
 }

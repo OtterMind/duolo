@@ -40,7 +40,6 @@ struct ReviewSheet: View {
                     ForEach(agents, id: \.kind) { agent in chip(agent) }
                 }
             }
-            .disabled(!availability.isAvailable)
             if availability.isAvailable {
                 TextField(t("mobile.review.focus"), text: $focus, prompt: Text(t("mobile.review.focusPlaceholder")), axis: .vertical)
                     .font(.app(16)).lineLimit(1...4)

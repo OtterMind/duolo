@@ -1220,6 +1220,7 @@
   "db.error.failed": "数据库操作失败：{detail}",
   "error.noReview": "这个任务还没有审阅过。",
   "error.findingNotFound": "最近一次审阅里没有第 {item} 条。",
+  "error.findingNotFoundUnnamed": "最新的审阅里已经没有你选的某一条了。重新看一下再发。",
   "cli.help.review": "只读审阅任务的改动，打出结论",
   "cli.help.reviewReviewer": "谁来审，例如 codex（默认：任务的审阅者）",
   "cli.help.reviewReason": "为什么要审，和结论记在一起",

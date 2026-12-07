@@ -1220,6 +1220,7 @@
   "db.error.failed": "Error en la base de datos: {detail}",
   "error.noReview": "Esta tarea todavía no se ha revisado.",
   "error.findingNotFound": "La última revisión no tiene el punto {item}.",
+  "error.findingNotFoundUnnamed": "La revisión más reciente ya no tiene uno de los puntos que elegiste. Vuelve a mirarla y envía.",
   "cli.help.review": "Revisar en modo solo lectura los cambios de una tarea y mostrar el resultado",
   "cli.help.reviewReviewer": "Agente que revisa, p. ej. codex (por defecto: el revisor de la tarea)",
   "cli.help.reviewReason": "Por qué hace falta revisar; se guarda con el resultado",

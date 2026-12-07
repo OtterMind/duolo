@@ -468,6 +468,7 @@ extension JSONValue {
             let t = Localizer(code: code, directory: dir)
             #expect(t.error("pluginUnavailable") == t("error.pluginUnavailableUnnamed") && !t.error("pluginUnavailable").contains("{"), "\(code)")
             #expect(t.error("hostTooOld") == t("error.hostTooOldUnnamed") && !t.error("hostTooOld").contains("{"), "\(code)")
+            #expect(t.error("findingNotFound") == t("error.findingNotFoundUnnamed") && !t.error("findingNotFound").contains("{"), "\(code)")
         }
     }
 }

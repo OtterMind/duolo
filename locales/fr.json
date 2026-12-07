@@ -1220,6 +1220,7 @@
   "db.error.failed": "Échec de l’opération sur la base : {detail}",
   "error.noReview": "Cette tâche n’a pas encore été relue.",
   "error.findingNotFound": "La dernière relecture n’a pas de point {item}.",
+  "error.findingNotFoundUnnamed": "La dernière revue n’a plus l’un des points choisis. Regardez-la à nouveau, puis envoyez.",
   "cli.help.review": "Relire en lecture seule les modifications d’une tâche et afficher le résultat",
   "cli.help.reviewReviewer": "Agent qui relit, par ex. codex (par défaut : le relecteur de la tâche)",
   "cli.help.reviewReason": "Pourquoi relire ; enregistré avec le résultat",

@@ -567,7 +567,11 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
     /** Reviews the task, or reviews it again: with [reviewer] and what it should look at ([focus]) where the computer can; an
      *  older one reviews with the task's own reviewer. */
     fun review(task: TaskOverview, reviewer: String, focus: String, done: (Boolean) -> Unit = {}) {
-        if (!availability(Feature.REVIEW_WITH, task).isAvailable) return submit(Command.StartReview(task.id), done)
+        if (!availability(Feature.REVIEW_WITH, task).isAvailable) {
+            // An older computer: the reviewer is set first, as on its own screen; it can't take a focus.
+            if (reviewer == task.reviewer.kind) return submit(Command.StartReview(task.id), done)
+            return submit(Command.SetReviewer(task.id, reviewer)) { ok -> if (ok) submit(Command.StartReview(task.id), done) else done(false) }
+        }
         submit(Command.ReviewWith(task.id, reviewer, focus.trim().ifEmpty { null }), done)
     }
 

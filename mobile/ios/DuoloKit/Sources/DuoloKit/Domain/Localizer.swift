@@ -62,7 +62,10 @@ public struct Localizer: Sendable {
 
     /// Error codes whose desktop text names something (`{plugin}`, `{host}`) the phone is not sent, and the text to use
     /// instead (same as Android).
-    private static let unnamed = ["pluginUnavailable": "pluginUnavailableUnnamed", "hostTooOld": "hostTooOldUnnamed"]
+    private static let unnamed = [
+        "pluginUnavailable": "pluginUnavailableUnnamed", "hostTooOld": "hostTooOldUnnamed",
+        "findingNotFound": "findingNotFoundUnnamed",
+    ]
 
     /// 错误码对应的说明。Only the code reaches the phone, so a text that would name a plugin uses its unnamed version.
     public func error(_ code: String) -> String {

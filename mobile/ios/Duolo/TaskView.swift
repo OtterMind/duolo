@@ -110,11 +110,11 @@ struct TaskView: View {
         }
         .sheet(isPresented: $handingOff) {
             if let row {
-                HandoffSheet(task: row.task, agents: model.overview?.agents ?? []).environment(model).presentationDetents([.large])
+                HandoffSheet(task: row.task, agents: model.overview?.agents(for: row.task) ?? []).environment(model).presentationDetents([.large])
             }
         }
         .sheet(isPresented: $showAccounts) {
-            if let row { AccountsView(agent: row.task.writer.kind).environment(model) }
+            if let row { AccountsView(agent: row.task.writer.kind, account: row.task.account).environment(model) }
         }
         // The usage ring of the account its writer uses.
         .task(id: [row?.task.account ?? "-", "\(model.computerOnline)"]) {

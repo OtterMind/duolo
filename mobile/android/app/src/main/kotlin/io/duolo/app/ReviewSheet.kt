@@ -76,11 +76,8 @@ fun ReviewSheet(task: TaskOverview, close: () -> Unit) {
         Column(Modifier.padding(start = 24.dp, end = 24.dp, bottom = 24.dp), Arrangement.spacedBy(16.dp)) {
             Label(t(reviewTitle(task)), Modifier.semantics { heading() }, size = 18.sp, weight = FontWeight.SemiBold)
             Label(t("handoff.who"), size = 14.sp, weight = FontWeight.Medium, color = palette.muted)
-            Row(
-                Modifier.horizontalScroll(rememberScrollState()).alpha(if (availability.isAvailable) 1f else 0.45f),
-                Arrangement.spacedBy(8.dp),
-            ) {
-                agents.forEach { agent -> ReviewerChip(agent, agent.kind == reviewer, availability.isAvailable) { reviewer = agent.kind } }
+            Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
+                agents.forEach { agent -> ReviewerChip(agent, agent.kind == reviewer, true) { reviewer = agent.kind } }
             }
             if (availability.isAvailable) {
                 BasicTextField(

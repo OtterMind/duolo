@@ -1220,6 +1220,7 @@
   "db.error.failed": "Thao tác cơ sở dữ liệu thất bại: {detail}",
   "error.noReview": "Nhiệm vụ này chưa được xem xét.",
   "error.findingNotFound": "Lần xem xét gần nhất không có mục {item}.",
+  "error.findingNotFoundUnnamed": "Bản đánh giá mới nhất không còn một trong các mục bạn chọn. Hãy xem lại rồi gửi.",
   "cli.help.review": "Xem xét chỉ đọc các thay đổi của nhiệm vụ và in kết quả",
   "cli.help.reviewReviewer": "Agent xem xét, ví dụ codex (mặc định: người xem xét của nhiệm vụ)",
   "cli.help.reviewReason": "Lý do cần xem xét; được lưu cùng kết quả",

@@ -324,6 +324,20 @@ func events(_ range: ClosedRange<Int>, latest: Int, task: Int = 3) -> String {
         #expect(rig.relay.sent.filter { $0["id"].string == id }.count == 4)
     }
 
+    /// A full mailbox on a task to make, with no word whether an earlier sending got through: kept with its id, never
+    /// failed for a retry that would make a second one.
+    @Test func aFullMailboxDoesNotFailATaskToMake() async throws {
+        let rig = try Rig()
+        try await rig.online()
+        try await rig.engine.submit(.createTask(project: "p", prompt: "go", base: nil, writer: nil, reviewer: nil))
+        let id = try rig.store.outbox("mac")[0].id
+        try await until("sent") { rig.relay.sent.contains { $0["id"].string == id } }
+        rig.relay.push(.object(["type": .string("error"), "code": .string("mailboxFull"), "id": .string(id)]))
+        rig.relay.push(.object(["type": .string("presence"), "device": .string("mac"), "online": .bool(true)]))
+        try await until("sent again") { rig.relay.sent.filter { $0["id"].string == id }.count == 2 }
+        #expect(try rig.store.outbox("mac")[0].state != .failed)
+    }
+
     @Test func rejectedCommandsStayVisibleAndCanBeRetried() async throws {
         let rig = try Rig()
         try await rig.online()

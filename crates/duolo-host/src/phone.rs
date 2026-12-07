@@ -584,7 +584,8 @@ pub fn review_round(engine: &Engine, task: TaskId, round: u32) -> Option<(Review
     Some((review_overview(&view), review.output.clone()))
 }
 
-/// 要提醒手机的任务写成通知：在等的提示、新的方案、要你决定的审阅、审阅的结论，或者最后一句话。
+/// A task to remind phones of, as a notification: the prompt it waits on, a new plan, review findings for you to decide,
+/// the review's verdict, or the last thing it said.
 pub fn notices(engine: &mut Engine, snapshot: &Snapshot, due: &[crate::reminders::Notice]) -> Vec<Notice> {
     let mut out = Vec::new();
     for project in &snapshot.projects {
@@ -705,9 +706,13 @@ pub fn remote_execute(state: &HostState, id: &str, command: &Command) -> Option<
 
 /// What a phone hears when a host didn't run its command: why it couldn't be reached, or — when the host answered with
 /// an error to a command it may not know yet — that it is too old for it (a host older than the command can't read it
-/// and says only that something went wrong); any other error as the host said it.
+/// and says only that something went wrong); any other error as the host said it. A decision the host got and then
+/// didn't answer in time (a fork checking out a large repository) may have been done: unsure, not to just try again.
 fn remote_error(err: &crate::error::Error, command: &Command, name: String) -> String {
     const UNREACHABLE: &[&str] = &["hostNotConnected", "hostDisconnected", "hostNotResponding"];
+    if command.is_live() && matches!(err.code(), "hostDisconnected" | "hostNotResponding") {
+        return duolo_core::UserError::CommandUnconfirmed.code().to_string();
+    }
     if UNREACHABLE.contains(&err.code()) {
         return err.code().to_string();
     }
@@ -826,6 +831,26 @@ pub fn localhost_enabled(settings: &duolo_core::Settings) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A fork the host got and didn't answer in time may have been made: unsure, so the phone doesn't just send it
+    /// again. One that never reached the host, and a message (an intent, sent again with its id), say why.
+    #[test]
+    fn a_decision_the_host_did_not_answer_is_unsure() {
+        let fork = Command::Handoff {
+            task: TaskId(3),
+            to: "claude".into(),
+            mode: duolo_core::HandoffMode::Fork,
+            request: String::new(),
+            seen: None,
+        };
+        use duolo_core::UserError;
+        let error = |err: UserError, command: &Command| remote_error(&err.into(), command, "Ubuntu".into());
+        let late = UserError::HostNotResponding { host: "Ubuntu".into() };
+        assert_eq!(error(late.clone(), &fork), "commandUnconfirmed");
+        assert_eq!(error(UserError::HostNotConnected { host: "Ubuntu".into() }, &fork), "hostNotConnected");
+        let message = Command::SendMessage { task: TaskId(3), text: "hi".into() };
+        assert_eq!(error(late, &message), "hostNotResponding");
+    }
 
     /// What a plugin may not do yet is told apart by the task's or project's id alone.
     #[test]

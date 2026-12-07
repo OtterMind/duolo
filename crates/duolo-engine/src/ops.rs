@@ -132,22 +132,32 @@ pub fn create_task(engine: &Mutex<Engine>, project: &ProjectId, prompt: &str, op
     make(engine, new)
 }
 
+/// Takes away the worktree and branch just made for a task that couldn't be added, unless something else wrote to them
+/// meanwhile (a checkout hook): then they are kept, and where they are is logged. A fork's changes are a copy of its
+/// source's, still there, so its worktree goes with them.
+fn take_back(repo: &std::path::Path, worktree: &std::path::Path, branch: &str, fork: bool) {
+    let removed = duolo_git::remove_worktree(repo, worktree, fork).and_then(|()| {
+        match duolo_git::branch_has_own_commits(repo, branch)? {
+            true => anyhow::bail!("branch {branch} has commits of its own; kept"),
+            false => duolo_git::delete_branch(repo, branch),
+        }
+    });
+    if let Err(err) = removed {
+        eprintln!("kept {} (branch {branch}) of a task that wasn't added: {err:#}", worktree.display());
+    }
+}
+
 /// Makes the worktree of a prepared task, outside the lock, and adds the task. Nothing is kept for a restart: a
 /// command resent after Duolo quit half-way finds the task by its `origin` once added, and is otherwise made anew
 /// with a new number and path (docs/design/mobile-architecture-rules.md, rule 2).
 fn make(engine: &Mutex<Engine>, new: NewTask) -> Result<TaskId> {
     let id = new.task.id;
     let made = new.check_out().and_then(|()| {
-        // Just made, nothing of the user's in it yet: taken away again when the task can't be added.
-        let checked_out =
-            (!new.task.in_place).then(|| (new.repo.clone(), new.task.worktree.clone(), new.task.branch.clone()));
+        let checked_out = (!new.task.in_place)
+            .then(|| (new.repo.clone(), new.task.worktree.clone(), new.task.branch.clone(), new.like.is_some()));
         let added = lock(engine).finish_task(new);
-        if let (Err(_), Some((repo, worktree, branch))) = (&added, checked_out) {
-            let removed = duolo_git::remove_worktree(&repo, &worktree, true)
-                .and_then(|()| duolo_git::delete_branch(&repo, &branch));
-            if let Err(err) = removed {
-                eprintln!("cannot remove the worktree of task {id}, which wasn't added: {err:#}");
-            }
+        if let (Err(_), Some((repo, worktree, branch, fork))) = (&added, checked_out) {
+            take_back(&repo, &worktree, &branch, fork);
         }
         added
     });
@@ -775,6 +785,29 @@ mod tests {
         assert!(!worktree.exists());
         assert!(!duolo_git::branch_exists(&repo, &branch));
         lock(&engine).shutdown();
+    }
+
+    /// What a checkout hook wrote in a task that wasn't added is kept: a new file keeps the worktree, a commit the
+    /// branch.
+    #[test]
+    fn taking_a_task_back_keeps_what_else_was_written() {
+        let (_dir, mut engine, project) = crate::engine::tests::engine_with_repo();
+        let new = engine.prepare_task(&project, "Export orders", &TaskOptions::default()).unwrap();
+        new.check_out().unwrap();
+        let (repo, worktree, branch) = (new.repo.clone(), new.task.worktree.clone(), new.task.branch.clone());
+        std::fs::write(worktree.join("hooked.txt"), "from a hook").unwrap();
+        take_back(&repo, &worktree, &branch, false);
+        assert!(worktree.join("hooked.txt").exists());
+
+        let git = |args: &[&str]| {
+            assert!(std::process::Command::new("git").args(args).current_dir(&worktree).status().unwrap().success())
+        };
+        git(&["add", "hooked.txt"]);
+        git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "hook"]);
+        take_back(&repo, &worktree, &branch, false);
+        assert!(!worktree.exists());
+        assert!(duolo_git::branch_exists(&repo, &branch), "its commit is kept");
+        engine.shutdown();
     }
 
     #[test]

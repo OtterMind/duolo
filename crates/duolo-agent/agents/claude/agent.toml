@@ -80,10 +80,12 @@ env = "CLAUDE_CONFIG_DIR"
 env_file = ".claude.json"
 scope = "worktree"
 
-# 只读：只给读文件的工具。`--restricted` 不读用户和项目的设置（那里可能放开了命令和写文件），
-# `--strict-mcp-config` 不接 MCP 服务（它们的工具可能会改东西）。改动由 Duolo 写进 DUOLO_REVIEW.md，不用运行 git。
-# 边做边报告（stream-json）：审阅中能看到它在读什么，额度用完时读得出 `rate_limit`，好换账号重审。
-# `--tools` 之类会吞掉后面的参数，提示词前面必须有 `--`。
+# Read-only: only the tools that read files. `--restricted` skips the user's and project's settings (they may allow
+# commands and writing files), `--strict-mcp-config` connects no MCP servers (their tools may change things). Duolo
+# writes the changes into DUOLO_REVIEW.md, so it needn't run git.
+# Reports as it goes (stream-json): what it reads shows while it reviews, and a spent account says `rate_limit`, to
+# review again as another account.
+# `--tools` and the like take the arguments after them, so the prompt must come after `--`.
 [review]
 args = [
   "-p",

@@ -305,7 +305,13 @@ fn run(
     match (status, out.answer.clone()) {
         (Some(status), Some(Ok(answer))) if status.success() && !answer.is_empty() => Ok(answer),
         (_, Some(Err(said))) => Err(failed(Some(said))),
-        (Some(status), None) if status.success() && !out.text.trim().is_empty() => Ok(out.text.trim().to_string()),
+        // A stream's output is a log of what it did, not a conclusion: one that ends without an answer didn't finish.
+        (Some(status), None) if stream.is_none() && status.success() && !out.text.trim().is_empty() => {
+            Ok(out.text.trim().to_string())
+        }
+        (Some(status), None) if stream.is_some() && status.success() && out.error.is_none() => {
+            Err(Failed::said(t("review.didNotFinish")))
+        }
         (Some(status), _) if status.success() && out.error.is_none() => Err(Failed::said(t("review.noOutput"))),
         _ => Err(failed(None)),
     }
@@ -452,6 +458,17 @@ mod tests {
         assert_eq!(progress.len(), 2, "{progress:?}");
         assert_eq!(progress[0], "Reading the diff first.");
         assert!(progress[1].starts_with("Read ") && progress[1].contains("order.rs"), "{progress:?}");
+    }
+
+    /// A stream that ends without its answer didn't finish: what it did on the way isn't a conclusion.
+    #[test]
+    fn a_stream_without_an_answer_did_not_finish() {
+        let script = r#"
+            printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"text","text":"Reading the diff."}]}}'
+        "#;
+        let (result, _) = run_script(script, Stream::named("claude"));
+        let failed = result.unwrap_err();
+        assert!(!failed.text.contains("assistant"), "{}", failed.text);
     }
 
     /// An account that ran out says so, with the error type its plugin knows, and what it said for the user.

@@ -181,13 +181,21 @@ pub fn task_states(snapshot: &Snapshot, remote: &[(String, StatesReport)], at: u
     TaskStates { kind: TaskStatesKind::TaskStates, at, tasks }
 }
 
-/// Sets what each remote host's task in `overview` waits for to what its host last reported (`remote`).
-pub fn wait_as_reported(overview: &mut duolo_core::wire::Overview, remote: &[(String, StatesReport)]) {
+/// Sets what each remote host's task in `overview` waits for to what its host last reported (`remote`). False when the
+/// overview's share of a host is older than its report (a task it doesn't have yet, or in another state): phones then
+/// mustn't withdraw notifications by it, which those tasks may still be true for.
+pub fn wait_as_reported(overview: &mut duolo_core::wire::Overview, remote: &[(String, StatesReport)]) -> bool {
     for task in overview.tasks.iter_mut().filter(|t| t.host.is_some()) {
         if let Some((_, reported)) = remote_task(remote, task.id.0) {
             task.waiting.clone_from(&reported.waiting);
         }
     }
+    remote.iter().all(|(host, report)| {
+        report.tasks.iter().all(|reported| {
+            let id = crate::hosts::remote_task(host, reported.id);
+            overview.tasks.iter().any(|t| t.id.0 == id && t.state == reported.state)
+        })
+    })
 }
 
 /// A remote host's task by its number in the desktop's numbering.
@@ -373,8 +381,13 @@ mod tests {
             }]
         }))
         .unwrap();
-        wait_as_reported(&mut overview, &remote);
+        assert!(wait_as_reported(&mut overview, &remote));
         assert_eq!(overview.tasks[0].waiting, vec!["prompt-5".to_string()]);
         assert_eq!(overview.tasks[1].waiting, vec!["prompt-9".to_string()], "this computer's own as they are");
+        // Older than the report: the task in another state, or not there yet.
+        overview.tasks[0].state = TaskState::Writing;
+        assert!(!wait_as_reported(&mut overview, &remote));
+        overview.tasks.remove(0);
+        assert!(!wait_as_reported(&mut overview, &remote));
     }
 }

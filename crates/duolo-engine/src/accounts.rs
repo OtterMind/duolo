@@ -206,7 +206,12 @@ impl Engine {
             return Err(UserError::AccountNotFound.into());
         }
         // 按添加的先后排序。
-        let millis = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis();
+        let mut millis =
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis();
+        // Two added within the same millisecond are still two.
+        while self.own_accounts(kind).join(format!("{millis:015}")).exists() {
+            millis += 1;
+        }
         let dir = self.own_accounts(kind).join(format!("{millis:015}"));
         plugin.prepare_account(&dir)?;
         Ok(dir)

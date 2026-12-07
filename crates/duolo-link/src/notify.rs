@@ -1,8 +1,9 @@
-//! 推送通知的内容：截短到推送装得下。什么时候提醒由内置插件 `duolo.notifications` 决定（电脑上的系统通知用同一套规则）。
+//! What a push says, cut to fit in one. When to remind is the built-in plugin `duolo.notifications`'s to decide (the
+//! computer's own notifications follow the same rules).
 
 use duolo_core::wire::{DesktopMessage, Notice, NoticeReason, TaskState};
 
-/// 推送里的标题、正文最多多少个字符，免得一条通知太长。
+/// The most characters of a push's title and body, so one notification isn't too long.
 const MAX_TITLE: usize = 120;
 const MAX_TEXT: usize = 240;
 /// The server takes a push `body` of at most 2,048 characters: base64 of `1 + 12-byte nonce + plaintext + 16-byte

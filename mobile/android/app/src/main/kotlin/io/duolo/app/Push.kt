@@ -67,12 +67,19 @@ object Push {
 
     /**
      * The channels, named in the user's language (created again when it changes). Made in place of the earlier single
-     * one, they are no louder than the user had set it: blocked or silenced, they start blocked or silenced too.
+     * one, they keep what the user had set on it: blocked or quieter, its sound and vibration.
      */
     private fun channels(manager: NotificationManager, t: Localizer) {
-        val legacy = manager.getNotificationChannel(LEGACY_CHANNEL)?.importance ?: NotificationManager.IMPORTANCE_HIGH
-        fun channel(id: String, name: String, importance: Int) =
-            manager.createNotificationChannel(NotificationChannel(id, name, minOf(importance, legacy)))
+        val legacy = manager.getNotificationChannel(LEGACY_CHANNEL)
+        fun channel(id: String, name: String, importance: Int) {
+            val channel = NotificationChannel(id, name, minOf(importance, legacy?.importance ?: importance))
+            if (legacy != null) {
+                channel.setSound(legacy.sound, legacy.audioAttributes)
+                channel.enableVibration(legacy.shouldVibrate())
+                channel.vibrationPattern = legacy.vibrationPattern
+            }
+            manager.createNotificationChannel(channel)
+        }
         channel(CHANNEL_NEEDS_YOU, t("mobile.push.channelNeedsYou"), NotificationManager.IMPORTANCE_HIGH)
         channel(CHANNEL_DONE, t("mobile.push.channelDone"), NotificationManager.IMPORTANCE_DEFAULT)
         manager.deleteNotificationChannel(LEGACY_CHANNEL)

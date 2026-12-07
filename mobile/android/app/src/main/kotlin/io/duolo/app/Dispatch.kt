@@ -433,7 +433,8 @@ private fun PlanNote(icon: Int, title: String, text: String, warn: Boolean) {
     }
 }
 
-/** 最近一次审阅的逐条问题：写代码的 Agent 的回应；它说不改的由你定；还没处理的交回去（勾掉的不交）。 */
+/** The latest review's findings: the writer's replies; those it declined are yours to decide; the open ones go back to
+ *  it (not those unticked). */
 @Composable
 fun FindingsSection(task: TaskOverview, review: ReviewOverview) {
     val model = LocalModel.current

@@ -38,7 +38,7 @@ val WireJson = Json {
     explicitNulls = true
 }
 
-/** `color` 是图标的颜色（插件的 `icon_color`，`#rrggbb`）；没有时用文字的颜色。`reviews`: whether it can review in the
+/** `color` is the icon's color (the plugin's `icon_color`, `#rrggbb`); the text's color without one.`reviews`: whether it can review in the
  *  background; null from computers that don't say. */
 @Serializable
 data class AgentOption(

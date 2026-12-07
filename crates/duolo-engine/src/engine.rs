@@ -1103,21 +1103,25 @@ impl Engine {
         self.start_review_as(id, reason, focus, None)
     }
 
-    /// Like [`Engine::start_review_with`], the reviewer running as `account` (the chosen one when None), as a session
-    /// of its kind would: a review is not left on an account other than the one picked.
+    /// Like [`Engine::start_review_with`], the reviewer running as its kind's chosen account, as a session of its kind
+    /// would: a review is not left on an account other than the one picked. `again` runs a review again with the
+    /// reviewer it had, as another account of its kind (the user may have picked another reviewer meanwhile).
     fn start_review_as(
         &mut self,
         id: TaskId,
         reason: Option<String>,
         focus: Option<String>,
-        account: Option<Account>,
+        again: Option<(AgentKind, Account)>,
     ) -> Result<()> {
         if self.reviews.contains_key(&id) {
             return Ok(());
         }
         self.check_open(id)?;
         self.needs_git(id)?;
-        let reviewer = self.reviewer_of(id)?;
+        let (reviewer, account) = match again {
+            Some((kind, account)) => (kind, Some(account)),
+            None => (self.reviewer_of(id)?, None),
+        };
         self.available_agent(&reviewer)?;
         let task = self.state.task(id).ok_or(UserError::TaskNotFound)?;
         let fork = self.fork_of(task);
@@ -1197,7 +1201,9 @@ impl Engine {
                 if expected_round != round
                     || revision != finding.revision
                     || finding.reply.as_ref().is_none_or(|r| r.fixed)
-                    || finding.decision.is_some()
+                    // Declined again after "fix it anyway" (saved so before a new reply cleared it) is the user's
+                    // to decide again.
+                    || finding.decision == Some(Decision::Accepted)
                 {
                     return Err(UserError::ReviewChanged.into());
                 }
@@ -1341,12 +1347,13 @@ impl Engine {
         }
         // Run again as the next account, the way a session moves on: what ran out isn't a conclusion. With every
         // account spent (or switching off), the failure stands and says why.
+        // Not run again (it can't start), the failure stands.
         for (id, kind, used, _) in ran_out {
             let Some((next, _)) = self.ran_out(&kind, &used) else { continue };
             let Some(job) = self.reviews.remove(&id) else { continue };
-            results.retain(|(task, _)| *task != id);
-            if let Err(err) = self.start_review_as(id, job.reason.clone(), job.focus.clone(), Some(next)) {
-                eprintln!("cannot run review {id} again on the next account: {err:#}");
+            match self.start_review_as(id, job.reason.clone(), job.focus.clone(), Some((kind, next))) {
+                Ok(()) => results.retain(|(task, _)| *task != id),
+                Err(err) => eprintln!("cannot run review {id} again on the next account: {err:#}"),
             }
         }
         if results.is_empty() {
@@ -2480,6 +2487,15 @@ pub(crate) mod tests {
         engine.reply_finding(id, 2, false, "not now").unwrap();
         let finding = engine.state().task(id).unwrap().review.as_ref().unwrap().findings[1].clone();
         assert!(finding.decision.is_none() && finding.open(), "{finding:?}");
+        // Saved before a new reply cleared the decision: "fix it anyway" with a reply declining again.
+        engine
+            .update(|state| {
+                let finding = state.task_mut(id).unwrap().finding_mut(2)?;
+                finding.decision = Some(Decision::MustFix);
+                finding.reply = Some(FindingReply { fixed: false, note: "not now".into(), at: 1 });
+                Ok(())
+            })
+            .unwrap();
         engine.decide_finding_seen(id, 2, Decision::Accepted, Some((1, revision(&engine)))).unwrap();
 
         engine.start_review(id).unwrap();

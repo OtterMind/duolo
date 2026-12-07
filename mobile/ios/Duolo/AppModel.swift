@@ -303,7 +303,7 @@ final class AppModel {
         }
     }
 
-    /// 点了通知：换到那台电脑，打开那个任务。Duolo Bot's reminders open what waits for you too.
+    /// A notification tapped: switch to its computer and open its task. Duolo Bot's reminders open what waits for you too.
     /// A plan's reminder opens that plan; a summary of several (task 0) just switches to the computer.
     func openNotification(computer: String, task: Int64, plan: Int64? = nil) {
         if let target = computers.first(where: { $0.id == computer }) { select(target) }
@@ -448,7 +448,7 @@ final class AppModel {
         return tasks + (botWaits ? 1 : 0)
     }
 
-    // MARK: 审阅
+    // MARK: Review
 
     /// Whether the computer (and the host the task is on) can do `feature`.
     func availability(_ feature: String, task: TaskOverview? = nil) -> Availability {
@@ -515,7 +515,7 @@ final class AppModel {
         await engine?.requestReviewRound(task: task, round: round)
     }
 
-    // MARK: 转交
+    // MARK: Handoff
 
     /// A fork from the open task made this task: open it (back returns to the first).
     var forkedTask: Int64?
@@ -529,7 +529,7 @@ final class AppModel {
         return await submit(.handoff(task: task.id, to: to, mode: mode, request: request, seen: seen))
     }
 
-    // MARK: 账号
+    // MARK: Accounts
 
     /// The computer's agents' accounts and usage, the latest it sent; nil until asked.
     private(set) var accounts: AccountsOverview?
@@ -610,7 +610,7 @@ final class AppModel {
         return (account, window)
     }
 
-    // MARK: 通知
+    // MARK: Notifications
 
     /// Whether this phone may show notifications, as the settings show it.
     enum NotificationStatus {

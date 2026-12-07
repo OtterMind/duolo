@@ -256,9 +256,12 @@ class SyncEngine(
             "error" -> {
                 val id = field("id") ?: return
                 if (localhost.fail(id, if (field("code") == "offline") AppError.computerOffline else AppError.network)) return
-                // The server took it before (a full mailbox on sending it again): the computer may have run it, so it stays
-                // as sent and goes again with its own id, not failed for a retry with a new one (rule 2).
-                if (field("code") != "unknownDevice" && store.outbox(computer.id).any { it.id == id && it.state == OutboxItem.State.sent }) return
+                // A full mailbox passes, and the server may have taken it before without saying so (cut off before `sent`),
+                // as it did if it is marked sent: the computer may have run it. It stays and goes again with its own id, not
+                // failed for a retry with a new one (rule 2).
+                val code = field("code")
+                val kept = store.outbox(computer.id).firstOrNull { it.id == id }
+                if (kept != null && code != "unknownDevice" && (code == "mailboxFull" || kept.state == OutboxItem.State.sent)) return
                 val error = when (field("code")) {
                     "offline" -> AppError.computerOffline
                     "unknownDevice" -> AppError.unauthorized
@@ -425,7 +428,7 @@ class SyncEngine(
     // ---- 发 ----
 
     /**
-     * 让电脑做一件事。Decisions ([Command.isLive]) wait for the computer's result and throw when it is offline, refuses or
+     * Has the computer do something. Decisions ([Command.isLive]) wait for the computer's result and throw when it is offline, refuses or
      * doesn't answer in time ([AppError.noReply]: it may have been done); intents are stored first and reach it once online.
      */
     suspend fun submit(command: Command) = withContext(confined) {

@@ -351,6 +351,23 @@ class SyncTest {
         rig.engine.stop()
     }
 
+    /** A full mailbox on a task to make, with no word whether an earlier sending got through: kept with its id, never
+     *  failed for a retry that would make a second one. Same as iOS. */
+    @Test
+    fun aFullMailboxDoesNotFailATaskToMake() = test {
+        val rig = Rig()
+        rig.online()
+        rig.engine.submit(Command.CreateTask("p", "go"))
+        val id = rig.store.outbox("mac")[0].id
+        fun times() = rig.relay.sent.count { it.text("id") == id }
+        until("sent") { times() == 1 }
+        rig.relay.push("""{"type":"error","code":"mailboxFull","id":"$id"}""")
+        rig.relay.push("""{"type":"presence","device":"mac","online":true}""")
+        until("sent again") { times() == 2 }
+        assertTrue(rig.store.outbox("mac")[0].state != OutboxItem.State.failed)
+        rig.engine.stop()
+    }
+
     @Test
     fun rejectedCommandsStayVisibleAndCanBeRetried() = test {
         val rig = Rig()

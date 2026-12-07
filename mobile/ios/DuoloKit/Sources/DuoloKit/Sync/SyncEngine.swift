@@ -250,11 +250,11 @@ public actor SyncEngine {
         case .error(let code, let id):
             guard let id else { return }
             if await localhost.fail(id, code == "offline" ? .computerOffline : .network) { return }
-            // The server took it before (a full mailbox on sending it again): the computer may have run it, so it stays
-            // as sent and goes again with its own id, not failed for a retry with a new one (rule 2).
-            if code != "unknownDevice", (try? store.outbox(computer.id))?.contains(where: { $0.id == id && $0.state == .sent }) == true {
-                return
-            }
+            // A full mailbox passes, and the server may have taken it before without saying so (cut off before `sent`),
+            // as it did if it is marked sent: the computer may have run it. It stays and goes again with its own id, not
+            // failed for a retry with a new one (rule 2).
+            let kept = (try? store.outbox(computer.id))?.first { $0.id == id }
+            if let kept, code != "unknownDevice", code == "mailboxFull" || kept.state == .sent { return }
             let error = code == "offline" ? AppError.computerOffline : AppError(code == "unknownDevice" ? "unauthorized" : "server")
             finishLive(id, .failure(error))
             try? store.mark(id, .failed, error: error.code)
@@ -401,7 +401,7 @@ public actor SyncEngine {
 
     // MARK: 发
 
-    /// 让电脑做一件事。Decisions (`Command.isLive`) wait for the computer's result and throw when it is offline, refuses
+    /// Has the computer do something. Decisions (`Command.isLive`) wait for the computer's result and throw when it is offline, refuses
     /// or doesn't answer in time (`noReply`: it may have been done); intents are stored first and reach it once online.
     public func submit(_ command: Command) async throws {
         let item = OutboxItem(id: UUID().uuidString.lowercased(), command: command, at: now(), state: .queued)
@@ -411,11 +411,9 @@ public actor SyncEngine {
                 live[item.id] = continuation
                 liveSent[item.id] = command
                 Task {
-                    if await transmit(item) {
-                        if live[item.id] != nil { liveTransmitted.insert(item.id) }
-                    } else {
-                        finishLive(item.id, .failure(AppError.network))
-                    }
+                    // Handed over from here on, even while still being sent: cut off now, it may have arrived.
+                    liveTransmitted.insert(item.id)
+                    if await !transmit(item) { finishLive(item.id, .failure(AppError.network)) }
                 }
                 Task {
                     try? await Task.sleep(for: timing.reply)

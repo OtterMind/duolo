@@ -605,7 +605,7 @@ function overview() {
     }),
     agents: Object.keys(NAMES).map(agent),
     // What this simulated computer can do beyond the first version (wire.rs `feature`).
-    features: ["review_with", "cancel_review", "send_findings", "review_rounds", "handoff", "accounts"],
+    features: ["review_with", "cancel_review", "send_findings", "review_rounds", "handoff", "accounts", "decide_seen"],
     writer: "claude",
     reviewer: "codex",
     ...(bot ? { bot: bot.id } : {}),

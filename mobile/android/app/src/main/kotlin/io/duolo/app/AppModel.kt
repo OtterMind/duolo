@@ -332,7 +332,7 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         Push.show(context, envelope.from, notice, title, body, t)
     }
 
-    /** 点了通知：换到那台电脑，打开那个任务。Duolo Bot's reminders open what waits for you too (a plan's opens that plan). */
+    /** A notification tapped: switch to its computer and open its task. Duolo Bot's reminders open what waits for you too (a plan's opens that plan). */
     fun openNotification(computer: String, task: Long, plan: Long? = null) {
         computers.firstOrNull { it.id == computer }?.let(::select)
         if (task > 0 && task == overview?.bot) botIntent = BotIntent(pending = plan?.let { "plan-$it" } ?: BotIntent.ANY_PENDING)
@@ -559,7 +559,7 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         clearNotifications(id)
     }
 
-    // ---- 审阅 ----
+    // ---- Review ----
 
     /** Whether the computer (and the host the task is on) can do [feature]. */
     fun availability(feature: String, task: TaskOverview? = null): Availability =
@@ -618,7 +618,7 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         scope.launch { engine?.requestReviewRound(task, round) }
     }
 
-    // ---- 转交 ----
+    // ---- Handoff ----
 
     /** A fork from the open task made this task: open it (back returns to the first). */
     var forkedTask by mutableStateOf<Long?>(null)
@@ -630,7 +630,7 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         submit(Command.Handoff(task.id, to, mode, request.trim(), seen), done)
     }
 
-    // ---- 账号 ----
+    // ---- Accounts ----
 
     /** The computer's agents' accounts and usage, the latest it sent; null until asked. */
     var accounts by mutableStateOf<AccountsOverview?>(null)

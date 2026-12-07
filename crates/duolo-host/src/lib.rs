@@ -194,9 +194,10 @@ fn spawn_snapshot_loop(state: Arc<Runtime>, ui: Arc<dyn Ui>) {
                     state.remote.phone_parts(hosts, false).add_to(&mut overview);
                 }
                 // What a host's tasks wait for, from the same report as the pushes and `notice_at`: its overview
-                // part may be an older one still being refreshed, and a phone withdraws by these keys.
-                reminders::wait_as_reported(&mut overview, &remote);
-                overview.notice_at = notice_at;
+                // part may be an older one still being refreshed, and a phone withdraws by these keys. Still older
+                // than the report in what tasks there are or their states, it withdraws nothing (0) until refreshed.
+                let current = reminders::wait_as_reported(&mut overview, &remote);
+                overview.notice_at = if current { notice_at } else { 0 };
                 overview.badge = Some(badge);
                 overview.badge_at = counted.map_or(states.at, |(_, at)| at);
                 let all: Vec<_> = events.iter().chain(&remote_events).cloned().collect();

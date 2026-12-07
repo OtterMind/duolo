@@ -14,8 +14,8 @@ const task = {
   id: 7,
   branch: "duolo/7-export",
   base: "main",
-  agents: [{ id: 1, kind: "claude", name: "Claude Code", role: "writer" }],
-  reviewer: { kind: "codex", name: "Codex" },
+  agents: [{ id: 1, kind: "writer-agent", name: "Writer", role: "writer" }],
+  reviewer: { kind: "reviewer-a", name: "Reviewer A" },
   reviewingSince: null,
   review: {
     finishedAt: 1_700_000_000,
@@ -25,7 +25,7 @@ const task = {
     summary: "One issue",
     output: "[ISSUES 1] One issue",
     round: 1,
-    reviewer: { kind: "codex", name: "Codex" },
+    reviewer: { kind: "reviewer-a", name: "Reviewer A" },
     reason: null,
     findings: [
       {
@@ -57,7 +57,7 @@ const reviewer = (id: string, name: string): AgentOption => ({
 });
 
 /** More reviewers than fit in the list's 280px, so it scrolls even with room to spare. */
-const many = Array.from({ length: 10 }, (_, i) => reviewer(i === 0 ? "codex" : `agent-${i}`, `Reviewer ${i + 1}`));
+const many = Array.from({ length: 10 }, (_, i) => reviewer(i === 0 ? "reviewer-a" : `agent-${i}`, `Reviewer ${i + 1}`));
 
 let root: Root | null = null;
 
@@ -156,7 +156,7 @@ describe("Re-review", () => {
     clickItem(menu, items[items.length - 1]);
     expect(start).toHaveBeenLastCalledWith(task.id, "agent-9");
     clickItem(openPicker(), [...document.querySelectorAll<HTMLElement>(".review-foot .menu-item")][0]);
-    expect(start).toHaveBeenLastCalledWith(task.id, "codex");
+    expect(start).toHaveBeenLastCalledWith(task.id, "reviewer-a");
   });
 
   it("keeps every reviewer reachable from the top pane of a split at its shortest", () => {
@@ -166,7 +166,7 @@ describe("Re-review", () => {
     expectInside(menu);
     const items = [...menu.querySelectorAll<HTMLElement>(".menu-item")];
     clickItem(menu, items[0]);
-    expect(start).toHaveBeenLastCalledWith(task.id, "codex");
+    expect(start).toHaveBeenLastCalledWith(task.id, "reviewer-a");
     const again = openPicker();
     const last = [...again.querySelectorAll<HTMLElement>(".menu-item")];
     clickItem(again, last[last.length - 1]);
@@ -191,7 +191,7 @@ describe("Re-review", () => {
     const again = openPicker();
     expectInside(again);
     clickItem(again, again.querySelector<HTMLElement>(".menu-item")!);
-    expect(start).toHaveBeenLastCalledWith(task.id, "codex");
+    expect(start).toHaveBeenLastCalledWith(task.id, "reviewer-a");
   });
 
   it("caps the menu to the room it has, scrolling the list", () => {

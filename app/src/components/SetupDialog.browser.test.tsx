@@ -17,8 +17,8 @@ const task = {
   id: 7,
   branch: "duolo/7-export",
   base: "main",
-  agents: [{ id: 1, kind: "claude", name: "Claude Code", role: "writer" }],
-  reviewer: { kind: "codex", name: "Codex" },
+  agents: [{ id: 1, kind: "writer-agent", name: "Writer", role: "writer" }],
+  reviewer: { kind: "reviewer-a", name: "Reviewer A" },
   reviewingSince: null,
   review: null,
   earlierReviews: [],
@@ -59,10 +59,10 @@ function App() {
   useEffect(() => void check(), [check]);
   const [setup, setSetup] = useState(true);
   const agents = agentOptions(environment.env);
-  const codex = agents.find((a) => a.id === "codex") ?? agentOptions([agent("codex", "Codex", false)])[0];
+  const installing = agents.find((a) => a.id === "reviewer-a") ?? agentOptions([agent("reviewer-a", "Reviewer A", false)])[0];
   return (
     <>
-      {setup && <SetupDialog agent={codex} step="install" checkEnv={environment.check} onClose={() => setSetup(false)} />}
+      {setup && <SetupDialog agent={installing} step="install" checkEnv={environment.check} onClose={() => setSetup(false)} />}
       <ReviewPanel task={task} agents={agents} envStatus={environment.status} onError={() => {}} onClose={() => {}} />
     </>
   );
@@ -71,7 +71,7 @@ function App() {
 const settle = () => act(async () => {});
 
 describe("SetupDialog", () => {
-  // Installing Codex: the dialog checks once the install ends; the user cancels before it answers and turns on a
+  // Installing a reviewer: the dialog checks once the install ends; the user cancels before it answers and turns on a
   // review plugin, which checks again. The dialog's check answering last must not drop the new reviewer.
   it("can't undo a check started after its own, even once it is closed", async () => {
     mockIPC(() => undefined, { shouldMockEvents: true });
@@ -83,8 +83,8 @@ describe("SetupDialog", () => {
 
     root = createRoot(document.body.appendChild(document.createElement("div")));
     act(() => root!.render(<App />));
-    // The app's first check: Codex isn't installed yet.
-    checks[0].resolve([agent("claude", "Claude Code", true), agent("codex", "Codex", false)]);
+    // The app's first check: the reviewer isn't installed yet.
+    checks[0].resolve([agent("writer-agent", "Writer", true), agent("reviewer-a", "Reviewer A", false)]);
     await settle();
     expect(environment.status).toBe("done");
     await vi.waitFor(() => expect(start).toHaveBeenCalled());
@@ -101,10 +101,10 @@ describe("SetupDialog", () => {
 
     // A review plugin was turned on: the app checks again, and sees its agent.
     act(() => void environment.check());
-    checks[2].resolve([agent("claude", "Claude Code", true), agent("codex", "Codex", true), agent("gemini", "Gemini", true)]);
+    checks[2].resolve([agent("writer-agent", "Writer", true), agent("reviewer-a", "Reviewer A", true), agent("reviewer-b", "Reviewer B", true)]);
     await settle();
     // The dialog's check answers last, from before the plugin was on.
-    checks[1].resolve([agent("claude", "Claude Code", true), agent("codex", "Codex", true)]);
+    checks[1].resolve([agent("writer-agent", "Writer", true), agent("reviewer-a", "Reviewer A", true)]);
     await settle();
 
     expect(environment.status).toBe("done");
@@ -114,6 +114,6 @@ describe("SetupDialog", () => {
     act(() => button!.click());
     const reviewers = [...document.querySelectorAll(".review-foot .menu-item")].map((item) => item.textContent ?? "");
     expect(reviewers, "the reviewer the plugin brought is still there").toHaveLength(3);
-    expect(reviewers.some((name) => name.includes("Gemini"))).toBe(true);
+    expect(reviewers.some((name) => name.includes("Reviewer B"))).toBe(true);
   });
 });

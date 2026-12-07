@@ -584,7 +584,8 @@ Handoff { task: TaskId, to: String, mode: HandoffMode, #[serde(default)] request
 
 #### 界面
 
-- **入口**：任务详情菜单"转交…"（图标用 Octicons 的 `arrow-switch`，和桌面"交给另一个 Agent"的意思一致）。
+- **入口**：任务详情菜单"转交…"（`handoff.button`）。图标和桌面工具栏的"转交"一样用"向前"的意思（桌面是 `Forward`），
+  手机的 Octicons 里还没有，要用 `mobile/scripts` 加一个（例如 `reply` 镜像或 `arrow-right`）。
   任务列表的行上不加：左滑已经是关闭，右滑是回答。
 - **面板**（iOS 新的 `HandoffSheet.swift`，Android `HandoffSheet.kt`），结构照着桌面的 `HandoffDialog` 做，文案全部复用 `handoff.*`：
   1. **谁**：一排 Agent，默认是上次的审阅者、而且不是正在写的那个。

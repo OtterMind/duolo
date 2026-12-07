@@ -19,8 +19,9 @@ pub struct Notice {
 
 /// What a task waits on the user for, one key per thing, for reminders to tell a new thing from one they already
 /// reminded of: Duolo Bot's plans to approve (`plan-<id>`) and question (`ask-<at>`), a task's choice to make
-/// (`prompt-<event>`), and the review findings the writer declined, for the user to decide on (`review-<round>-<item>`).
-/// The same things as "N waiting for you" (`duolo_core::pending`).
+/// (`prompt-<event>`), and the review findings the writer declined, for the user to decide on
+/// (`review-<round>-<item>-<reply>`, the reply's time: declined again after "fix it anyway" is a new thing to decide).
+/// The same things as "N waiting for you" (`duolo_core::pending`), and phones get them as `TaskOverview::waiting`.
 pub fn waiting(snapshot: &Snapshot, task: &TaskView) -> Vec<String> {
     if Some(task.id) == snapshot.bot {
         let plans: Vec<PlanFacts> = snapshot
@@ -48,7 +49,7 @@ pub fn waiting(snapshot: &Snapshot, task: &TaskView) -> Vec<String> {
                 .findings
                 .iter()
                 .filter(|f| pending::awaits_you(f.open, f.reply.as_ref().map(|r| r.fixed)))
-                .map(|f| format!("review-{}-{}", review.round.max(1), f.id)),
+                .map(|f| format!("review-{}-{}-{}", review.round.max(1), f.id, f.reply.as_ref().map_or(0, |r| r.at))),
         );
     }
     keys
@@ -64,7 +65,7 @@ pub fn reason_of(key: &str) -> NoticeReason {
     }
 }
 
-/// A reminder about new waiting keys, worded: what it is, the line to show, and what a phone needs to act on it.
+/// A reminder about waiting keys, worded: what it is, the line to show, and what a phone needs to act on it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Worded {
     pub reason: NoticeReason,
@@ -74,44 +75,73 @@ pub struct Worded {
     pub plan: Option<u64>,
     pub plan_safe: bool,
     pub round: u32,
+    /// The keys it is about.
+    pub keys: Vec<String>,
 }
 
-/// Words a reminder about `keys` (the first one says what it is; more are counted). None for no keys, or when what
-/// they name is gone.
+/// Words each thing `keys` name on its own (a review's findings together), so each keeps its reason and what a phone
+/// acts on, and a phone's preferences can leave one out. What they name that is gone is left out.
+pub fn word_each(snapshot: &Snapshot, task: &TaskView, keys: &[String]) -> Vec<Worded> {
+    let reviews: Vec<String> = keys.iter().filter(|k| k.starts_with("review-")).cloned().collect();
+    let mut out = Vec::new();
+    for key in keys {
+        let Some((kind, rest)) = key.split_once('-') else { continue };
+        let mut worded = Worded {
+            reason: reason_of(key),
+            title: None,
+            text: String::new(),
+            plan: None,
+            plan_safe: false,
+            round: 0,
+            keys: vec![key.clone()],
+        };
+        match kind {
+            "plan" => {
+                let Some(plan) = rest.parse().ok().and_then(|id: u64| snapshot.plans.iter().find(|p| p.id == id))
+                else {
+                    continue;
+                };
+                worded.title = Some(duolo_core::t("bot.name"));
+                worded.text = tf("notify.botPlan", &[("title", &plan.title)]);
+                worded.plan = Some(plan.id);
+                worded.plan_safe = plan_safe(plan);
+            }
+            "ask" => {
+                let Some(ask) = snapshot.bot_ask.as_ref() else { continue };
+                let question = if ask.question.is_empty() { ask.options.join(" / ") } else { ask.question.clone() };
+                worded.title = Some(duolo_core::t("bot.name"));
+                worded.text = tf("notify.botAsk", &[("question", &question)]);
+            }
+            "review" => {
+                let Some(review) = task.review.as_ref().filter(|_| reviews.first() == Some(key)) else { continue };
+                let agent = review.reviewer.as_ref().map_or(&task.reviewer.name, |r| &r.name);
+                worded.text = tf("notify.reviewDecide", &[("agent", agent), ("count", &reviews.len())]);
+                worded.round = review.round.max(1);
+                worded.keys.clone_from(&reviews);
+            }
+            _ => worded.text = task.waiting.as_ref().map(|w| w.question.clone()).unwrap_or_else(|| task.last.clone()),
+        }
+        out.push(worded);
+    }
+    out
+}
+
+/// One reminder for several things: the first says what it is, the rest are counted. Only a reminder about a single
+/// plan may approve it from the lock screen.
+pub fn merge(mut each: Vec<Worded>) -> Option<Worded> {
+    let rest = each.split_off(1.min(each.len()));
+    let mut first = each.pop()?;
+    if !rest.is_empty() {
+        first.text = tf("notify.more", &[("text", &first.text), ("count", &rest.len())]);
+        first.plan_safe = false;
+        first.keys.extend(rest.into_iter().flat_map(|w| w.keys));
+    }
+    Some(first)
+}
+
+/// Words a reminder about `keys` ([`word_each`], then [`merge`]). None for no keys, or when what they name is gone.
 pub fn word(snapshot: &Snapshot, task: &TaskView, keys: &[String]) -> Option<Worded> {
-    let first = keys.first()?;
-    let (kind, rest) = first.split_once('-')?;
-    let mut worded =
-        Worded { reason: reason_of(first), title: None, text: String::new(), plan: None, plan_safe: false, round: 0 };
-    match kind {
-        "plan" => {
-            let id: u64 = rest.parse().ok()?;
-            let plan = snapshot.plans.iter().find(|p| p.id == id)?;
-            worded.title = Some(duolo_core::t("bot.name"));
-            worded.text = tf("notify.botPlan", &[("title", &plan.title)]);
-            worded.plan = Some(id);
-            worded.plan_safe = plan_safe(plan);
-        }
-        "ask" => {
-            let ask = snapshot.bot_ask.as_ref()?;
-            let question = if ask.question.is_empty() { ask.options.join(" / ") } else { ask.question.clone() };
-            worded.title = Some(duolo_core::t("bot.name"));
-            worded.text = tf("notify.botAsk", &[("question", &question)]);
-        }
-        "review" => {
-            let review = task.review.as_ref()?;
-            let count = keys.iter().filter(|k| k.starts_with("review-")).count();
-            let agent = review.reviewer.as_ref().map_or(&task.reviewer.name, |r| &r.name);
-            worded.text = tf("notify.reviewDecide", &[("agent", agent), ("count", &count)]);
-            worded.round = review.round.max(1);
-            return Some(worded);
-        }
-        _ => worded.text = task.waiting.as_ref().map(|w| w.question.clone()).unwrap_or_else(|| task.last.clone()),
-    }
-    if keys.len() > 1 {
-        worded.text = tf("notify.more", &[("text", &worded.text), ("count", &(keys.len() - 1))]);
-    }
-    Some(worded)
+    merge(word_each(snapshot, task, keys))
 }
 
 /// A plan that only reads or does what can be undone: no task to create or continue, no automation, every action's
@@ -157,21 +187,56 @@ pub fn remote_task(remote: &[(String, StatesReport)], task: u64) -> Option<(&str
     })
 }
 
-/// A push to the phone for a remote host's task. What it waits for is worded by the host (`TaskStatus::text`); an
-/// older host doesn't, and its tasks are reminded of by their state alone.
+/// A push to the phone for a remote host's task. What it waits for is worded by the host, each thing on its own
+/// (`TaskStatus::worded`), and merged here as for the desktop's own tasks; a host before that words them all at once
+/// (`TaskStatus::text`), and an older one not at all: its tasks are reminded of by their state alone. Its plans are only
+/// opened from a push, never approved: plan numbers are the host's own (docs/design/mobile-architecture-rules.md,
+/// rule 3).
 pub fn remote_notice(remote: &[(String, StatesReport)], notice: &Notice) -> Option<duolo_core::wire::Notice> {
     let (host, t) = remote_task(remote, notice.task)?;
-    let worded = notice.keys.first().filter(|_| !t.text.is_empty());
-    Some(duolo_core::wire::Notice {
+    let base = duolo_core::wire::Notice {
         task: TaskId(notice.task),
         project: crate::hosts::remote_project(host, &t.project),
         title: t.title.clone(),
         untitled: t.untitled,
         state: notice.state,
         issues: t.issues,
+        ..Default::default()
+    };
+    let each: Vec<Worded> = t
+        .worded
+        .iter()
+        .filter(|w| w.keys.iter().any(|k| notice.keys.contains(k)))
+        .map(|w| Worded {
+            reason: w.keys.first().map_or(NoticeReason::Prompt, |k| reason_of(k)),
+            title: w.title.clone(),
+            text: w.text.clone(),
+            plan: None,
+            plan_safe: false,
+            round: w.round,
+            keys: w.keys.clone(),
+        })
+        .collect();
+    if let Some(worded) = merge(each) {
+        return Some(duolo_core::wire::Notice {
+            untitled: base.untitled && worded.title.is_none(),
+            title: worded.title.unwrap_or(base.title.clone()),
+            text: worded.text,
+            reason: worded.reason.code().into(),
+            round: worded.round,
+            keys: worded.keys,
+            ..base
+        });
+    }
+    let worded = notice.keys.first().filter(|_| t.worded.is_empty() && !t.text.is_empty());
+    let reviewed =
+        matches!(notice.state, TaskState::Issues | TaskState::ReviewFailed | TaskState::Passed | TaskState::Reviewed);
+    Some(duolo_core::wire::Notice {
         text: if worded.is_some() { t.text.clone() } else { t.last.clone() },
         reason: worded.map_or_else(|| NoticeReason::of_state(notice.state), |k| reason_of(k)).code().into(),
-        ..Default::default()
+        round: if reviewed && worded.is_none() { t.round } else { 0 },
+        keys: if worded.is_some() { notice.keys.clone() } else { Vec::new() },
+        ..base
     })
 }
 
@@ -218,6 +283,8 @@ mod tests {
             last: "Run the tests?".into(),
             waiting: vec![],
             text: String::new(),
+            worded: vec![],
+            round: 0,
         };
         vec![("wsl:Ubuntu".into(), StatesReport { tasks: vec![task], running: 0, needs_input: 1, live: 1 })]
     }
@@ -247,5 +314,32 @@ mod tests {
         assert_eq!(push.project, crate::hosts::remote_project("wsl:Ubuntu", "shop"));
         assert_eq!((push.title.as_str(), push.text.as_str()), ("Fix the cart", "Run the tests?"));
         assert_eq!(remote_notice(&ubuntu(), &notice(3, TaskState::NeedsYou, NoticeKind::NeedsYou)), None);
+    }
+
+    /// A host words each thing on its own: a push names the new one with its own words and reason, not the first thing
+    /// the task waits for, and approving a remote plan is never offered.
+    #[test]
+    fn a_remote_push_says_what_is_new() {
+        let mut remote = ubuntu();
+        let task = &mut remote[0].1.tasks[0];
+        let words = |key: &str, text: &str| crate::live::KeyWords {
+            keys: vec![key.into()],
+            title: Some("Duolo Bot".into()),
+            text: text.into(),
+            round: 0,
+        };
+        task.waiting = vec!["plan-1".into(), "ask-7".into()];
+        task.worded = vec![words("plan-1", "Approve the export plan"), words("ask-7", "Merge #12 now?")];
+        let id = crate::hosts::remote_task("wsl:Ubuntu", 3);
+        let ask =
+            Notice { task: id, state: TaskState::NeedsYou, kind: NoticeKind::NeedsYou, keys: vec!["ask-7".into()] };
+        let push = remote_notice(&remote, &ask).unwrap();
+        assert_eq!((push.text.as_str(), push.reason.as_str()), ("Merge #12 now?", "ask"));
+        assert_eq!(push.keys, vec!["ask-7".to_string()]);
+        let both = Notice { keys: vec!["plan-1".into(), "ask-7".into()], ..ask };
+        let push = remote_notice(&remote, &both).unwrap();
+        assert_eq!(push.reason, "plan");
+        assert_eq!((push.plan, push.plan_safe), (None, false));
+        assert_eq!(push.keys.len(), 2);
     }
 }

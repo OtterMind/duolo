@@ -113,6 +113,8 @@ fn spawn_snapshot_loop(state: Arc<Runtime>, ui: Arc<dyn Ui>) {
         let mut last = None;
         let mut live_at = std::time::Instant::now() - std::time::Duration::from_secs(60);
         let mut accounts_rev = None;
+        // The app icon's number and since when: the overview changes only when the number does.
+        let mut counted: Option<(u32, u64)> = None;
         loop {
             let link = state.link.get();
             let held = std::time::Instant::now();
@@ -153,12 +155,21 @@ fn spawn_snapshot_loop(state: Arc<Runtime>, ui: Arc<dyn Ui>) {
             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
             let states = reminders::task_states(&snapshot, &remote, now.as_millis() as u64);
             let mut pushes = pushes;
+            // The number on the phone's app icon: what waits for the user on this computer and its hosts, as of now,
+            // counted by the same rule as the phones' "N waiting for you" (docs/design/mobile-architecture-rules.md,
+            // rule 4).
+            let badge = states
+                .tasks
+                .iter()
+                .map(|t| duolo_core::pending::count(t.state == duolo_core::wire::TaskState::NeedsYou, &t.waiting))
+                .sum::<usize>() as u32;
+            if counted.is_none_or(|(was, _)| was != badge) {
+                counted = Some((badge, states.at));
+            }
             if link.is_some_and(|(link, _)| link.has_phones()) {
                 pushes.extend(due.iter().filter_map(|n| reminders::remote_notice(&remote, n)));
-                // The number on the phone's app icon: what waits for the user on this computer, as of now.
-                let badge = states.tasks.iter().filter(|t| t.state == duolo_core::wire::TaskState::NeedsYou).count();
                 for push in &mut pushes {
-                    push.badge = Some(badge as u32);
+                    push.badge = Some(badge);
                     push.at = states.at;
                 }
             }
@@ -173,6 +184,8 @@ fn spawn_snapshot_loop(state: Arc<Runtime>, ui: Arc<dyn Ui>) {
                 if let Some(hosts) = state.hosts.get() {
                     state.remote.phone_parts(hosts, false).add_to(&mut overview);
                 }
+                overview.badge = Some(badge);
+                overview.badge_at = counted.map_or(states.at, |(_, at)| at);
                 let all: Vec<_> = events.iter().chain(&remote_events).cloned().collect();
                 link.publish(overview, &all);
             }

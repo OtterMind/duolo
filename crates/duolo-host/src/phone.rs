@@ -225,6 +225,7 @@ impl PhoneView {
                     in_place: task.in_place,
                     resumable: task.resumable.clone(),
                     account: account.map(|id| duolo_engine::account_token(&id)),
+                    waiting: crate::reminders::waiting(snapshot, task),
                 });
             }
         }
@@ -237,6 +238,9 @@ impl PhoneView {
         let available_id = |kind: AgentKind| engine.available_agent(&kind).map(|_| kind.0).unwrap_or_default();
         Overview {
             rev: 0,
+            // Counted with the remote hosts' tasks once they are in (`duolo_host::spawn_snapshot_loop`).
+            badge: None,
+            badge_at: 0,
             projects,
             tasks,
             agents,
@@ -598,6 +602,7 @@ pub fn notices(engine: &mut Engine, snapshot: &Snapshot, due: &[crate::reminders
                     plan: worded.plan,
                     plan_safe: worded.plan_safe,
                     round: worded.round,
+                    keys: worded.keys,
                     ..base
                 });
                 continue;
@@ -613,6 +618,8 @@ pub fn notices(engine: &mut Engine, snapshot: &Snapshot, due: &[crate::reminders
                     issues: 0,
                     text,
                     reason: NoticeReason::Plan.code().into(),
+                    // Withdrawn once these are dealt with, whatever the bot itself is doing.
+                    keys: crate::reminders::waiting(snapshot, task),
                     ..base
                 });
                 continue;

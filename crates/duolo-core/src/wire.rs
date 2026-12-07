@@ -268,6 +268,9 @@ pub struct Notice {
     pub done: u32,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub waiting: u32,
+    /// The things it is about ([`TaskOverview::waiting`]); empty for a plain state change, judged by the task's state.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keys: Vec<String>,
 }
 
 /// Why a push was sent ([`Notice::reason`]).
@@ -369,6 +372,14 @@ pub struct Overview {
     /// the computer is too old. Old computers don't send it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub features: Vec<String>,
+    /// How many things wait for the user on this computer and its hosts, counted from the tasks' [`TaskOverview::waiting`]
+    /// ([`crate::pending::count`]): the app icon's number, the same as a push's [`Notice::badge`]. Old computers don't
+    /// send it, and phones count for themselves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub badge: Option<u32>,
+    /// When [`Overview::badge`] was counted (the computer's Unix milliseconds), to keep the newer of it and a push's.
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub badge_at: u64,
 }
 
 /// The bot's home for the phone: capabilities by group (already translated), shortcuts, follow-ups.
@@ -731,6 +742,11 @@ pub struct TaskOverview {
     /// user saw ([`crate::HandoffSeen::turn`]), so a message sent meanwhile isn't cut short.
     #[serde(default, skip_serializing_if = "is_zero_u64")]
     pub turn: u64,
+    /// What it waits on the user for, one key per thing, each naming its version (a prompt's event, a plan, a finding
+    /// and the writer's reply to it): the same keys a push names ([`Notice::keys`]), so a phone withdraws a
+    /// notification once none of its keys is left. Old computers don't send it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub waiting: Vec<String>,
 }
 
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]

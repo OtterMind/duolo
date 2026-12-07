@@ -63,11 +63,32 @@ pub fn items(plans: &[PlanFacts], ask: Option<u64>, tasks: &[TaskFacts]) -> Vec<
     out
 }
 
+/// How many things one task's waiting keys are, the way [`items`] counts them: each plan and Duolo Bot's question on
+/// its own; a task's choice or its review to decide on once (the choice first). `needs_you`: it waits for the user
+/// on something without a key (a prompt only its screen shows), which counts once too. The app icon's number is the
+/// sum over the tasks, on the computer and on phones alike.
+pub fn count(needs_you: bool, keys: &[String]) -> usize {
+    let kind = |k: &String| k.split('-').next().unwrap_or_default().to_string();
+    let own = keys.iter().filter(|k| matches!(kind(k).as_str(), "plan" | "ask")).count();
+    let task = keys.iter().any(|k| matches!(kind(k).as_str(), "prompt" | "review")) || (needs_you && own == 0);
+    own + usize::from(task)
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::Value;
 
     use super::*;
+
+    #[test]
+    fn counts_each_plan_and_a_task_once() {
+        let keys = |k: &[&str]| k.iter().map(|k| k.to_string()).collect::<Vec<_>>();
+        assert_eq!(count(true, &keys(&["plan-1", "plan-2", "ask-5"])), 3, "the bot's own, not its state on top");
+        assert_eq!(count(false, &keys(&["review-2-1-0", "review-2-3-0"])), 1, "a review to decide on is one thing");
+        assert_eq!(count(true, &keys(&["prompt-9", "review-2-1-0"])), 1);
+        assert_eq!(count(true, &[]), 1, "a prompt only its screen shows");
+        assert_eq!(count(false, &[]), 0);
+    }
 
     /// The phones' cases, read from the same file.
     #[test]

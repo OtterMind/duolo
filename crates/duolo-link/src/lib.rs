@@ -129,8 +129,8 @@ struct Shared {
     rev: u64,
     /// 这个进程里正在执行的命令编号。
     busy: HashSet<String>,
-    /// When each phone got its recent pushes, to sum up a burst (`notify::for_phone`).
-    pushed: HashMap<String, std::collections::VecDeque<u64>>,
+    /// Each phone's recent pushes and the reminders held to be summed up (`notify::for_phone`).
+    pushed: HashMap<String, notify::Burst>,
 }
 
 pub(crate) fn now_ms() -> u64 {
@@ -366,9 +366,10 @@ impl Link {
     }
 
     /// 给不在线的手机发推送通知（在后台线程里请求服务器，不挡住调用方）。在线的手机开着应用，已经看到了。
+    /// Called on every snapshot, with no notices too: reminders held back in a burst go once a phone's window has room.
     pub fn notify(&self, notices: Vec<Notice>) {
         let generation = self.inner.remote_generation.load(Ordering::SeqCst);
-        if notices.is_empty() || generation % 2 == 1 {
+        if generation % 2 == 1 || (notices.is_empty() && !self.shared().pushed.values().any(notify::Burst::holds)) {
             return;
         }
         let link = self.clone();
@@ -386,7 +387,7 @@ impl Link {
     /// up for phones that can read summaries (`notify::for_phone`), and each push carries its task's collapse id.
     fn push(&self, notices: Vec<Notice>, generation: usize) -> Result<()> {
         let current = || self.inner.remote_generation.load(Ordering::SeqCst) == generation;
-        if !current() || notices.is_empty() {
+        if !current() {
             return Ok(());
         }
         let now = now_ms();
@@ -394,6 +395,10 @@ impl Link {
             let mut guard = self.shared();
             let shared = &mut *guard;
             let mut out = Vec::new();
+            // A phone that is online sees it all in the app.
+            for phone in &shared.online {
+                shared.pushed.remove(phone);
+            }
             for phone in shared.saved.phones.iter().filter(|p| !shared.online.contains(&p.id)) {
                 let Some(channel) = shared.channels.get(&phone.id) else { continue };
                 let summary = phone.features.iter().any(|f| f == feature::phone::SUMMARY);
@@ -414,13 +419,17 @@ impl Link {
         let (token, _) = self.ready()?;
         for (phone, id, body, collapse) in sealed {
             // Recheck for every recipient and auth retry. An HTTP request already in flight can finish.
-            self.with_token_retry(&token, |api, token| {
+            let pushed = self.with_token_retry(&token, |api, token| {
                 if current() {
                     api.push(token, &phone, &id, &body, collapse.as_deref()).map(drop)
                 } else {
                     Ok(())
                 }
-            })?;
+            });
+            // One phone gone or one request failing doesn't keep the others' pushes back.
+            if let Err(err) = pushed {
+                eprintln!("link: cannot push to {phone}: {err:#}");
+            }
         }
         Ok(())
     }

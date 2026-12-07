@@ -25,8 +25,9 @@ pub const COOLDOWN_MS: u64 = 60_000;
 /// Which kind a reminder is; the user turns each on or off in settings.
 pub use duolo_plugin_api::protocol::NoticeKind;
 
-/// How many reminded keys a task remembers, so one that goes and comes back isn't reminded of again.
-const REMEMBER_KEYS: usize = 64;
+/// How many reminded keys that are gone a task remembers, so one that goes and comes back isn't reminded of again. Keys
+/// still there are all kept: forgetting one would remind of it again on the next snapshot.
+const REMEMBER_GONE_KEYS: usize = 64;
 
 /// 要发的一条提醒。文案由各个渠道按 `state` 写。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,9 +87,17 @@ struct Track {
 
 impl Track {
     fn remember(&mut self, keys: &[String]) {
-        self.reminded.extend(keys.iter().cloned());
-        let extra = self.reminded.len().saturating_sub(REMEMBER_KEYS);
-        self.reminded.drain(..extra);
+        for key in keys {
+            if !self.reminded.contains(key) {
+                self.reminded.push_back(key.clone());
+            }
+        }
+        let mut gone = self.reminded.iter().filter(|k| !self.keys.contains_key(*k)).count();
+        while gone > REMEMBER_GONE_KEYS {
+            let Some(oldest) = self.reminded.iter().position(|k| !self.keys.contains_key(k)) else { break };
+            self.reminded.remove(oldest);
+            gone -= 1;
+        }
     }
 
     /// The state change worth a reminder, once `state` has settled; None while it settles or when it isn't one.
@@ -410,6 +419,20 @@ mod tests {
         assert_eq!(wait(&mut w, 1_250, 4_000, Written, &["review-1-1"]).len(), 1);
         assert!(wait(&mut w, 4_250, 5_000, Written, &[]).is_empty());
         assert!(wait(&mut w, 5_250, 9_000, Written, &["review-1-1"]).is_empty());
+    }
+
+    /// More keys waiting at once than are remembered of the gone ones: each is reminded of once, not again on every
+    /// snapshot.
+    #[test]
+    fn many_keys_waiting_at_once_are_reminded_once() {
+        let mut w = Watcher::new();
+        assert!(wait(&mut w, 0, 1_000, Written, &[]).is_empty());
+        let many: Vec<String> = (0..REMEMBER_GONE_KEYS + 10).map(|n| format!("review-1-{n}")).collect();
+        let many: Vec<&str> = many.iter().map(String::as_str).collect();
+        let reminded = wait(&mut w, 1_250, 4_000, Written, &many);
+        assert_eq!(reminded.len(), 1);
+        assert_eq!(reminded[0].1.len(), many.len());
+        assert!(wait(&mut w, 4_250, 20_000, Written, &many).is_empty());
     }
 
     #[test]

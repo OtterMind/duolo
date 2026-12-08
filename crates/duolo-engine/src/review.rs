@@ -217,13 +217,15 @@ fn run(
     cancelled: &AtomicBool,
 ) -> Result<String, Failed> {
     // The copy as the reviewer may name it, to leave out of what it did (some agents resolve links, see own_paths).
-    let prefixes: Vec<String> = copy
+    // On Windows it may go on with `/` as well as `\`.
+    let mut prefixes: Vec<String> = copy
         .canonicalize()
         .ok()
         .into_iter()
         .chain([copy.to_path_buf()])
-        .map(|p| format!("{}{}", p.display(), std::path::MAIN_SEPARATOR))
+        .flat_map(|p| [std::path::MAIN_SEPARATOR, '/'].map(|sep| format!("{}{sep}", p.display())))
         .collect();
+    prefixes.dedup();
     let mut slot = running.lock().unwrap_or_else(|p| p.into_inner());
     if cancelled.load(Ordering::SeqCst) {
         return Err(Failed::said(t("review.didNotFinish")));

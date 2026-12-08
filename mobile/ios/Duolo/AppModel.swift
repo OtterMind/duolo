@@ -1,9 +1,14 @@
 import DuoloKit
 import Network
 import Observation
+import os
 import SwiftUI
 import UIKit
 import UserNotifications
+
+/// What the app did with the computer, in the system log (`log show --predicate 'subsystem == "io.duolo.app"'`):
+/// commands by name and their results, and the connection's state; never what was said.
+private let log = Logger(subsystem: "io.duolo.app", category: "sync")
 
 /// 界面用的全部状态。数据都从 `LocalStore` 读，`SyncEngine` 说变了就重新读一遍，界面不直接碰网络。
 @MainActor @Observable
@@ -70,6 +75,13 @@ final class AppModel {
 
     /// 正在进行的语音输入，面板由最上层的界面画。
     let voice = VoiceSession()
+    /// A voice connection made before the user speaks; see `warmVoice`.
+    let voiceWarmer = VoiceWarmer()
+    /// Microphone buttons on screen.
+    @ObservationIgnored private var voiceButtons = 0
+    @ObservationIgnored private var foreground = true
+    /// The computer whose server a voice connection is kept ready for.
+    @ObservationIgnored private var voiceWarmFor: String?
 
     private let defaults = UserDefaults.standard
     private let store: LocalStore
@@ -174,6 +186,9 @@ final class AppModel {
         diffs = [:]
         link = .connecting
         defaults.set(computer?.id, forKey: "computer")
+        // Paired again or another computer: the kept voice connection may have the old server or token.
+        voiceWarmer.release()
+        voiceWarmFor = nil
         project = computer.flatMap { defaults.string(forKey: "scope.\($0.id)") }
         reloadOverview()
         reloadOutbox()
@@ -196,6 +211,7 @@ final class AppModel {
     private func apply(_ change: SyncEngine.Change) {
         switch change {
         case .link(let next):
+            if next != link { log.notice("link \(String(describing: next), privacy: .public)") }
             link = next
             reloadComputers()
         case .overview: reloadOverview(fresh: true)
@@ -252,6 +268,8 @@ final class AppModel {
     // MARK: 前后台
 
     func becameActive() {
+        foreground = true
+        warmVoice()
         Task {
             await engine?.start()
             await engine?.refresh()
@@ -319,6 +337,8 @@ final class AppModel {
     }
 
     func wentToBackground() {
+        foreground = false
+        warmVoice()
         // 留一点时间把刚发的送出去，再断开。
         let app = UIApplication.shared
         let id = app.beginBackgroundTask()
@@ -335,6 +355,7 @@ final class AppModel {
     private func reloadOverview(fresh: Bool = false) {
         overview = current.flatMap { try? store.overview($0.id) }
         if overview?.voice.disabled == true { voice.disable() }
+        warmVoice()
         applyTheme()
         // 调度 bot 置顶，不放进任务列表。
         let all = TaskRow.rows(overview?.tasks ?? [])
@@ -780,6 +801,14 @@ final class AppModel {
     /// 方案卡片上点建好的任务：和点通知一样打开它。
     func openFromPlan(_ task: Int64) { notificationTask = task }
 
+    /// A task to open on its review's page (`ReviewPage`), taken by its `TaskView` once open.
+    var reviewIntent: Int64?
+
+    func openReview(_ task: Int64) {
+        reviewIntent = task
+        notificationTask = task
+    }
+
     /// bot 的方案，按提出的先后；在对话里按时间插进去。
     var botPlans: [PlanOverview] { (overview?.plans ?? []).sorted { $0.createdAt < $1.createdAt } }
 
@@ -803,7 +832,28 @@ final class AppModel {
     }
 
     /// What waits for you in Duolo Bot, the same rule as the computer's (`Pending`): the entry above its input.
-    var botPending: [Pending] { Pending.items(plans: botPlans, tasks: botTasks, ask: overview?.botAsk) }
+    var botPending: [Pending] {
+        Pending.items(plans: botPlans, tasks: botTasks, ask: overview?.botAsk).filter { item in
+            guard let at = handledAt[Self.handledKey(item)] else { return true }
+            return Date.now.timeIntervalSince(at) > Self.handledFor
+        }
+    }
+
+    /// Pending items handled here, kept out of the list until the computer's overview drops them, for at most a minute.
+    private var handledAt: [String: Date] = [:]
+    private static let handledFor: TimeInterval = 60
+
+    /// Handled here: the form goes back to the list straight away instead of waiting for the computer.
+    func markHandled(_ item: Pending) {
+        handledAt = handledAt.filter { Date.now.timeIntervalSince($0.value) <= Self.handledFor }
+        handledAt[Self.handledKey(item)] = .now
+    }
+
+    /// A task's next question is another item.
+    private static func handledKey(_ item: Pending) -> String {
+        if case .choice(let task) = item { return "\(item.id)-\(task.prompt?.seq ?? 0)" }
+        return item.id
+    }
 
     /// 让电脑做一件事，出错时告诉用户。返回有没有成功交出去。
     @discardableResult
@@ -812,11 +862,16 @@ final class AppModel {
             problem = .unauthorized
             return false
         }
+        let name = command.name
+        log.notice("command \(name, privacy: .public) sent")
         do {
             try await engine.submit(command)
+            log.notice("command \(name, privacy: .public) ok")
             return true
         } catch {
-            problem = error as? AppError ?? .server
+            let failure = error as? AppError ?? .server
+            log.error("command \(name, privacy: .public) failed: \(failure.code, privacy: .public)")
+            problem = failure
             return false
         }
     }
@@ -835,6 +890,24 @@ final class AppModel {
     var computerOnline: Bool { link == .connected(computerOnline: true) }
 
     // MARK: 语音
+
+    func voiceButton(shown: Bool) {
+        voiceButtons += shown ? 1 : -1
+        warmVoice()
+    }
+
+    /// Keeps a voice connection ready while a microphone button is on screen and the app is in front, so speaking
+    /// doesn't wait for a new connection, which mobile networks sometimes refuse for a while (`VoiceWarmer`).
+    private func warmVoice() {
+        let wanted = foreground && voiceButtons > 0 && overview?.voice.disabled != true ? current?.id : nil
+        guard wanted != voiceWarmFor else { return }
+        voiceWarmFor = wanted
+        if wanted != nil, let route = voiceRoute() {
+            voiceWarmer.keep(server: route.server, token: route.token)
+        } else {
+            voiceWarmer.release()
+        }
+    }
 
     /// 语音识别用当前电脑配对的服务器和登录凭据；没配对时为空。
     func voiceRoute() -> (server: URL, token: String)? {

@@ -1,8 +1,8 @@
 #!/bin/sh
 # One-line install of Duolo on macOS and Linux:
-#   curl -fsSL https://duolo.io/install.sh | sh
-#   curl -fsSL https://duolo.io/install.sh | sh -s -- --version 0.2.15
-#   curl -fsSL https://duolo.io/install.sh | sh -s -- --uninstall
+#   curl -fsSL $DUOLO_PUBLIC_URL/install.sh | sh
+#   curl -fsSL $DUOLO_PUBLIC_URL/install.sh | sh -s -- --version 0.2.15
+#   curl -fsSL $DUOLO_PUBLIC_URL/install.sh | sh -s -- --uninstall
 #
 # Downloads the desktop app from GitHub Releases (a universal Duolo.app on macOS, the AppImage on x86_64 / ARM Linux),
 # checks its SHA-256, installs it, and sets up the `duolo` command (the same ~/.duolo/bin/duolo the app writes
@@ -15,6 +15,9 @@
 
 set -eu
 
+default_site='https://github.com/OtterMind/duolo/releases/latest/download' # @public-url
+site=${DUOLO_PUBLIC_URL:-$default_site}
+site=${site%/}
 REPO=OtterMind/duolo
 BASE=${DUOLO_DOWNLOAD_BASE:-https://github.com/$REPO/releases}
 API=${DUOLO_API_BASE:-https://api.github.com/repos/$REPO/releases}
@@ -50,7 +53,7 @@ lookup() {
     'en|install.upToDate') m='Duolo {version} is already installed in {path}' ;;
     'en|install.usage') m='Installs Duolo, or updates it to the latest version.
 
-Usage: curl -fsSL https://duolo.io/install.sh | sh -s -- [options]
+Usage: curl -fsSL {site}/install.sh | sh -s -- [options]
 
   --version <version>  Install this version, for example 0.2.15
   --dir <folder>       Install the app in this folder
@@ -84,7 +87,7 @@ Usage: curl -fsSL https://duolo.io/install.sh | sh -s -- [options]
     'de|install.upToDate') m='Duolo {version} ist bereits in {path} installiert' ;;
     'de|install.usage') m='Installiert Duolo oder aktualisiert es auf die neueste Version.
 
-Verwendung: curl -fsSL https://duolo.io/install.sh | sh -s -- [options]
+Verwendung: curl -fsSL {site}/install.sh | sh -s -- [options]
 
   --version <version>  Diese Version installieren, zum Beispiel 0.2.15
   --dir <folder>       Die App in diesem Ordner installieren
@@ -118,7 +121,7 @@ Verwendung: curl -fsSL https://duolo.io/install.sh | sh -s -- [options]
     'es|install.upToDate') m='Duolo {version} ya está instalado en {path}' ;;
     'es|install.usage') m='Instala Duolo o lo actualiza a la última versión.
 
-Uso: curl -fsSL https://duolo.io/install.sh | sh -s -- [options]
+Uso: curl -fsSL {site}/install.sh | sh -s -- [options]
 
   --version <version>  Instala esta versión, por ejemplo 0.2.15
   --dir <folder>       Instala la app en esta carpeta
@@ -152,7 +155,7 @@ Uso: curl -fsSL https://duolo.io/install.sh | sh -s -- [options]
     'fr|install.upToDate') m='Duolo {version} est déjà installé dans {path}' ;;
     'fr|install.usage') m='Installe Duolo, ou le met à jour vers la dernière version.
 
-Utilisation: curl -fsSL https://duolo.io/install.sh | sh -s -- [options]
+Utilisation: curl -fsSL {site}/install.sh | sh -s -- [options]
 
   --version <version>  Installer cette version, par exemple 0.2.15
   --dir <folder>       Installer l'\''app dans ce dossier
@@ -186,7 +189,7 @@ Utilisation: curl -fsSL https://duolo.io/install.sh | sh -s -- [options]
     'id|install.upToDate') m='Duolo {version} sudah terpasang di {path}' ;;
     'id|install.usage') m='Memasang Duolo, atau memperbaruinya ke versi terbaru.
 
-Penggunaan: curl -fsSL https://duolo.io/install.sh | sh -s -- [options]
+Penggunaan: curl -fsSL {site}/install.sh | sh -s -- [options]
 
   --version <version>  Pasang versi ini, misalnya 0.2.15
   --dir <folder>       Pasang aplikasi di folder ini
@@ -220,7 +223,7 @@ Penggunaan: curl -fsSL https://duolo.io/install.sh | sh -s -- [options]
     'it|install.upToDate') m='Duolo {version} è già installato in {path}' ;;
     'it|install.usage') m='Installa Duolo o lo aggiorna all'\''ultima versione.
 
-Uso: curl -fsSL https://duolo.io/install.sh | sh -s -- [options]
+Uso: curl -fsSL {site}/install.sh | sh -s -- [options]
 
   --version <version>  Installa questa versione, per esempio 0.2.15
   --dir <folder>       Installa l'\''app in questa cartella
@@ -254,7 +257,7 @@ Uso: curl -fsSL https://duolo.io/install.sh | sh -s -- [options]
     'ja|install.upToDate') m='Duolo {version} はすでにインストールされています: {path}' ;;
     'ja|install.usage') m='Duolo をインストールします。インストール済みなら最新版に更新します。
 
-使い方: curl -fsSL https://duolo.io/install.sh | sh -s -- [options]
+使い方: curl -fsSL {site}/install.sh | sh -s -- [options]
 
   --version <version>  このバージョンをインストール（例: 0.2.15）
   --dir <folder>       アプリをこのフォルダにインストール
@@ -288,7 +291,7 @@ Uso: curl -fsSL https://duolo.io/install.sh | sh -s -- [options]
     'ko|install.upToDate') m='Duolo {version}이(가) 이미 설치되어 있습니다: {path}' ;;
     'ko|install.usage') m='Duolo를 설치합니다. 이미 설치되어 있으면 최신 버전으로 업데이트합니다.
 
-사용법: curl -fsSL https://duolo.io/install.sh | sh -s -- [options]
+사용법: curl -fsSL {site}/install.sh | sh -s -- [options]
 
   --version <version>  이 버전을 설치 (예: 0.2.15)
   --dir <folder>       앱을 이 폴더에 설치
@@ -322,7 +325,7 @@ Uso: curl -fsSL https://duolo.io/install.sh | sh -s -- [options]
     'pt-BR|install.upToDate') m='O Duolo {version} já está instalado em {path}' ;;
     'pt-BR|install.usage') m='Instala o Duolo ou o atualiza para a versão mais recente.
 
-Uso: curl -fsSL https://duolo.io/install.sh | sh -s -- [options]
+Uso: curl -fsSL {site}/install.sh | sh -s -- [options]
 
   --version <version>  Instala esta versão, por exemplo 0.2.15
   --dir <folder>       Instala o app nesta pasta
@@ -356,7 +359,7 @@ Uso: curl -fsSL https://duolo.io/install.sh | sh -s -- [options]
     'ru|install.upToDate') m='Duolo {version} уже установлен в {path}' ;;
     'ru|install.usage') m='Устанавливает Duolo или обновляет его до последней версии.
 
-Использование: curl -fsSL https://duolo.io/install.sh | sh -s -- [options]
+Использование: curl -fsSL {site}/install.sh | sh -s -- [options]
 
   --version <version>  Установить эту версию, например 0.2.15
   --dir <folder>       Установить приложение в эту папку
@@ -390,7 +393,7 @@ Uso: curl -fsSL https://duolo.io/install.sh | sh -s -- [options]
     'tr|install.upToDate') m='Duolo {version} zaten kurulu: {path}' ;;
     'tr|install.usage') m='Duolo'\''yu kurar veya en son sürüme günceller.
 
-Kullanım: curl -fsSL https://duolo.io/install.sh | sh -s -- [options]
+Kullanım: curl -fsSL {site}/install.sh | sh -s -- [options]
 
   --version <version>  Bu sürümü kur, örneğin 0.2.15
   --dir <folder>       Uygulamayı bu klasöre kur
@@ -424,7 +427,7 @@ Kullanım: curl -fsSL https://duolo.io/install.sh | sh -s -- [options]
     'vi|install.upToDate') m='Duolo {version} đã được cài trong {path}' ;;
     'vi|install.usage') m='Cài Duolo, hoặc cập nhật lên phiên bản mới nhất.
 
-Cách dùng: curl -fsSL https://duolo.io/install.sh | sh -s -- [options]
+Cách dùng: curl -fsSL {site}/install.sh | sh -s -- [options]
 
   --version <version>  Cài phiên bản này, ví dụ 0.2.15
   --dir <folder>       Cài ứng dụng vào thư mục này
@@ -458,7 +461,7 @@ Cách dùng: curl -fsSL https://duolo.io/install.sh | sh -s -- [options]
     'zh-CN|install.upToDate') m='Duolo {version} 已经装好了：{path}' ;;
     'zh-CN|install.usage') m='安装 Duolo，已经装了的更新到最新版。
 
-用法: curl -fsSL https://duolo.io/install.sh | sh -s -- [options]
+用法: curl -fsSL {site}/install.sh | sh -s -- [options]
 
   --version <version>  安装这个版本，例如 0.2.15
   --dir <folder>       把应用装在这个文件夹
@@ -492,7 +495,7 @@ Cách dùng: curl -fsSL https://duolo.io/install.sh | sh -s -- [options]
     'zh-TW|install.upToDate') m='Duolo {version} 已經裝好了：{path}' ;;
     'zh-TW|install.usage') m='安裝 Duolo，已經裝了的更新到最新版。
 
-用法: curl -fsSL https://duolo.io/install.sh | sh -s -- [options]
+用法: curl -fsSL {site}/install.sh | sh -s -- [options]
 
   --version <version>  安裝這個版本，例如 0.2.15
   --dir <folder>       把應用程式裝在這個資料夾
@@ -905,7 +908,7 @@ main() {
       --uninstall) action=uninstall ;;
       --cli-only) action=cli ;;
       -h | --help)
-        say "install.usage"
+        say "install.usage" site "$site"
         exit 0
         ;;
       *) die "install.errOption" option "$1" ;;
@@ -914,7 +917,7 @@ main() {
   done
   case $(uname -s) in
     Darwin | Linux) ;;
-    *) die "install.errOs" command "irm https://duolo.io/install.ps1 | iex" ;;
+    *) die "install.errOs" command "irm $site/install.ps1 | iex" ;;
   esac
   if [ "$action" = uninstall ]; then
     uninstall

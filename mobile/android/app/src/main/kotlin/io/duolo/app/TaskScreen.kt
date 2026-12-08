@@ -12,7 +12,6 @@ import io.duolo.app.core.PromptOverview
 import io.duolo.app.core.TaskOverview
 import io.duolo.app.core.TaskRow
 import io.duolo.app.core.Timeline
-import io.duolo.app.core.reviewBody
 import android.icu.text.CompactDecimalFormat
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -52,9 +51,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LocalTextStyle
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -118,6 +115,8 @@ fun TaskScreen(
     var steps by rememberSaveable { mutableStateOf(false) }
     var confirmClose by rememberSaveable { mutableStateOf(false) }
     var reviewing by rememberSaveable { mutableStateOf(false) }
+    // The review on its own page (ReviewPage).
+    var reviewPage by rememberSaveable { mutableStateOf(false) }
     var handingOff by rememberSaveable { mutableStateOf(false) }
     // The task as it was when stopping its review was asked about: a stop confirmed later still names that run.
     var stopReview by remember { mutableStateOf<TaskOverview?>(null) }
@@ -195,6 +194,7 @@ fun TaskScreen(
                     Conversation(
                         row, timeline, sends, Modifier.weight(1f), bot, showEarlier,
                         offerEarlier = if (bot && !showEarlier && timeline.earlier.isNotEmpty()) ({ showEarlier = true }) else null,
+                        openReview = { reviewPage = true },
                     ) { steps = true }
                 }
             }
@@ -215,6 +215,12 @@ fun TaskScreen(
                         }
                     }
                     Activity(row, timeline, stopReview = { stopReview = row.task }) { steps = true }
+                    val review = row.task.review
+                    if (!bot && review != null && row.state != TaskRow.State.Reviewing) {
+                        Box(Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 6.dp)) {
+                            ReviewEntry(row.task, review) { reviewPage = true }
+                        }
+                    }
                     // The one entry to what waits for you.
                     if (bot && model.botPending.isNotEmpty()) {
                         Box(Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 6.dp)) {
@@ -285,6 +291,16 @@ fun TaskScreen(
         }) { pickLocalhost = false }
     }
     if (reviewing && row != null) ReviewSheet(row.task) { reviewing = false }
+    if (reviewPage && row != null) ReviewPage(id) { reviewPage = false }
+    // Taken only once the page is up: clearing it first would restart this effect and cancel the wait.
+    val reviewWanted = model.reviewIntent == id
+    LaunchedEffect(reviewWanted) {
+        if (!reviewWanted) return@LaunchedEffect
+        // After the sheet it came from has gone.
+        delay(500)
+        reviewPage = true
+        model.reviewIntent = null
+    }
     if (handingOff && row != null) HandoffSheet(row.task) { handingOff = false }
     // The usage ring of the account its writer uses.
     LaunchedEffect(row?.task?.account, model.computerOnline) {
@@ -412,24 +428,18 @@ private fun EarlierButton(show: () -> Unit) {
 @Composable
 private fun Conversation(
     row: TaskRow, timeline: Timeline, sends: Int, modifier: Modifier, bot: Boolean = false, showEarlier: Boolean = false,
-    offerEarlier: (() -> Unit)? = null, showSteps: () -> Unit,
+    offerEarlier: (() -> Unit)? = null, openReview: () -> Unit = {}, showSteps: () -> Unit,
 ) {
     val model = LocalModel.current
     val pending = model.pending(row.id)
     // 已经送到、电脑还没把它记进对话推回来的话：先照样显示，免得发完一闪不见。
     val sent = model.sent(row.id, timeline)
-    // 有逐条问题时按条显示，没有时显示整段结论。
-    val findings = row.task.review?.takeIf { it.findings.isNotEmpty() && row.state != TaskRow.State.Reviewing }
-    val review = model.opened?.takeIf { it.id == row.id }?.review?.takeIf { row.state is TaskRow.State.Issues && findings == null }
     val all = if (showEarlier) timeline.earlier + timeline.items else timeline.items
-    // 最近一次审阅的全文在下面，时间线里不重复。
-    val expanded = if (review != null) timeline.items.lastOrNull { it is Timeline.Item.Review }?.seq else null
     var shown by rememberSaveable(row.id) { mutableIntStateOf(PAGE) }
     val items = all.takeLast(shown)
     val earlier = all.size > shown
     val list = rememberLazyListState()
-    val count = (if (earlier) 1 else 0) + (if (offerEarlier != null && !earlier) 1 else 0) + items.size + (if (review != null || findings != null) 1 else 0) +
-        sent.size + pending.size
+    val count = (if (earlier) 1 else 0) + (if (offerEarlier != null && !earlier) 1 else 0) + items.size + sent.size + pending.size
     // 有新内容就滚到底；往上翻着看的时候不动。自己发了话一定回到底部。
     LaunchedEffect(count, timeline.items.lastOrNull()?.seq) {
         val last = list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
@@ -455,16 +465,10 @@ private fun Conversation(
                 // Duolo Bot's options line is dropped: its question waits above the input.
                 is Timeline.Item.Agent -> Markdown(if (bot) BotAsk.shown(item.text) else item.text)
                 is Timeline.Item.Steps -> StepsLine(item.steps, showSteps)
-                is Timeline.Item.Review -> if (item.seq != expanded) ReviewLine(item)
+                // One line per round; the review itself is on its own page.
+                is Timeline.Item.Review -> ReviewLine(item, openReview)
                 is Timeline.Item.Fresh -> FreshSessionLine(item, resume = if (item.current) ({ model.submit(Command.ResumeSession(row.id)) }) else null)
             }
-        }
-        if (review != null) item("review") { ReviewSection(row, review) }
-        if (findings != null) item("findings") { FindingsSection(row.task, findings) }
-        // Earlier rounds are there whether or not the latest has numbered findings (a recheck that passed).
-        val earlier = row.task.review?.earlier.orEmpty()
-        if (findings == null && earlier.isNotEmpty() && model.availability(Feature.REVIEW_ROUNDS, row.task).isAvailable) {
-            item("earlier") { EarlierRounds(row.task, earlier) }
         }
         items(sent, { "sent:" + it.id }) { Bubble(it.text) }
         items(pending, { it.id }) { PendingBubble(it) }
@@ -491,24 +495,6 @@ private fun StepsLine(steps: List<Timeline.Step>, onClick: () -> Unit) {
     }
 }
 
-/** 最近一次审阅的全文，以及交回修改。 */
-@Composable
-private fun ReviewSection(row: TaskRow, output: String) {
-    val model = LocalModel.current
-    val t = model.t
-    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        HorizontalDivider(color = palette.line)
-        Row(Modifier.padding(top = 8.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
-            Icon(R.drawable.ic_issue_opened, tint = palette.bad)
-            Label(t("mobile.review.by", "agent" to row.task.reviewer.name), weight = FontWeight.SemiBold)
-        }
-        Markdown(reviewBody(output))
-        BigButton(t("review.sendToWriter", "agent" to row.task.writer.name), enabled = model.pending(row.id).isEmpty()) {
-            row.task.review?.let { model.sendFindings(row.task, it, null) }
-        }
-    }
-}
-
 /** 换账号时上下文太大、开了新会话接着做：说一句，还能接回原会话时（[resume] 不为 null）下面是按钮。和电脑任务顶部的提示同一份文案。 */
 @Composable
 private fun FreshSessionLine(item: Timeline.Item.Fresh, resume: (() -> Unit)?) {
@@ -529,7 +515,7 @@ private fun FreshSessionLine(item: Timeline.Item.Fresh, resume: (() -> Unit)?) {
 }
 
 @Composable
-private fun ReviewLine(item: Timeline.Item.Review) {
+private fun ReviewLine(item: Timeline.Item.Review, open: () -> Unit) {
     val model = LocalModel.current
     val state = when {
         !item.ok -> TaskRow.State.ReviewFailed
@@ -538,7 +524,10 @@ private fun ReviewLine(item: Timeline.Item.Review) {
         else -> TaskRow.State.Reviewed
     }
     val style = statusStyle(state, model.t)
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        Modifier.clickable(role = Role.Button, onClick = open).defaultMinSize(minHeight = 40.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
+    ) {
         StatusBadge(style, 16.dp)
         Label("${model.agentName(item.reviewer)} · ${style.label}", size = 14.sp, weight = FontWeight.Medium, color = style.color)
     }
@@ -673,7 +662,7 @@ fun AnswerSheet(id: Long, close: () -> Unit) {
         LaunchedEffect(Unit) { close() }
         return
     }
-    ModalBottomSheet(close, containerColor = palette.raised, contentColor = palette.text) {
+    DuoloSheet(close, containerColor = palette.raised, contentColor = palette.text) {
         Label(model.title(row.task), Modifier.padding(horizontal = 20.dp), size = 17.sp, weight = FontWeight.SemiBold, maxLines = 2)
         LinkNotice(answering = true)
         PromptPanel(row.task, prompt)
@@ -686,6 +675,14 @@ private fun PromptPanel(task: TaskOverview, prompt: PromptOverview) {
     val model = LocalModel.current
     val t = model.t
     var answering by remember(prompt.seq) { mutableStateOf(false) }
+    // The computer took the answer: waiting for the agent to move on; answerable again if it's still asked a while later.
+    var answered by remember(prompt.seq) { mutableStateOf(false) }
+    LaunchedEffect(answered) {
+        if (answered) {
+            delay(ANSWER_WAIT_MS)
+            answered = false
+        }
+    }
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)).background(palette.raised).navigationBarsPadding()
             .padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 12.dp),
@@ -706,14 +703,29 @@ private fun PromptPanel(task: TaskOverview, prompt: PromptOverview) {
         }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             prompt.options.forEachIndexed { i, option ->
-                BigButton(option, primary = i == 0, enabled = !answering && model.computerOnline) {
+                BigButton(option, primary = i == 0, enabled = !answering && !answered && model.computerOnline) {
                     answering = true
-                    model.submit(Command.Answer(task.id, i, prompt.seq)) { answering = false }
+                    model.submit(Command.Answer(task.id, i, prompt.seq)) { ok ->
+                        answering = false
+                        answered = ok
+                    }
                 }
+            }
+        }
+        if (answering || answered) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(Modifier.size(14.dp), color = palette.muted, strokeWidth = 2.dp)
+                Label(
+                    if (answered) t("mobile.prompt.answered", "agent" to task.writer.name) else t("mobile.prompt.sending"),
+                    size = 14.sp, color = palette.muted,
+                )
             }
         }
     }
 }
+
+/** Still asked this long after the computer took the answer: the agent didn't, so it can be answered again. */
+private const val ANSWER_WAIT_MS = 20_000L
 
 /**
  * 电脑认不出 Agent 要用户选什么：显示终端底部的画面，照着按键回答（数字是画面上出现的选项编号）。
@@ -785,7 +797,7 @@ fun stepLabel(kind: Timeline.StepKind, t: Localizer): String = when (kind) {
 @Composable
 private fun StepsSheet(task: TaskOverview?, timeline: Timeline, close: () -> Unit) {
     val t = LocalModel.current.t
-    ModalBottomSheet(close, containerColor = palette.bg, contentColor = palette.text) {
+    DuoloSheet(close, containerColor = palette.bg, contentColor = palette.text) {
         LazyColumn(contentPadding = PaddingValues(start = 24.dp, end = 24.dp, bottom = 32.dp)) {
             item {
                 Label(t("mobile.steps.title"), Modifier.padding(bottom = 12.dp).semantics { heading() }, size = 18.sp, weight = FontWeight.SemiBold)

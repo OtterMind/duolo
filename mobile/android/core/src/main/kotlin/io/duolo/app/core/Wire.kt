@@ -520,6 +520,10 @@ data class TaskEvent(val task: Long, val seq: Long, val at: Long, val kind: Kind
     }
 }
 
+/** The command's name on the wire (`create_task`, `answer`…), for logs: says what was sent without its content. */
+val Command.wireName: String
+    get() = runCatching { WireJson.encodeToJsonElement(Command.serializer(), this).jsonObject["type"]?.jsonPrimitive?.content }.getOrNull() ?: "?"
+
 /** 让电脑做的事。 */
 @OptIn(ExperimentalSerializationApi::class)
 @Serializable

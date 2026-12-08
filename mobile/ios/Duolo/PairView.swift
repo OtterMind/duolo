@@ -186,12 +186,21 @@ private struct CameraPreview: UIViewRepresentable {
     }
 }
 
-/// 配对前和设置里都能打开同一份隐私政策。
+/// The policy follows the paired server, including when the pairing uses the demo API.
 struct PrivacyPolicyLink: View {
     @Environment(AppModel.self) private var model
 
+    private static let defaultServer: URL? = {
+        guard let file = Bundle.main.url(forResource: "public-url", withExtension: "txt"),
+              let text = try? String(contentsOf: file, encoding: .utf8) else { return nil }
+        return URL(string: text.trimmingCharacters(in: .whitespacesAndNewlines))
+    }()
+
     var body: some View {
-        Link(model.t("site.privacy"), destination: URL(string: "https://duolo.io/privacy")!
-            .appending(queryItems: [URLQueryItem(name: "lang", value: model.t.locale.identifier)]))
+        if let server = model.pendingPairing?.server ?? model.current?.server ?? Self.defaultServer,
+           let policy = URL(string: "/privacy", relativeTo: server)?.absoluteURL {
+            Link(model.t("site.privacy"), destination: policy.appending(
+                queryItems: [URLQueryItem(name: "lang", value: model.t.locale.identifier)]))
+        }
     }
 }

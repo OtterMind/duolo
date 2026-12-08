@@ -618,12 +618,35 @@ fn parse_finding(line: &str) -> Option<Finding> {
     })
 }
 
+/// The verdict marker a line starts with, and the summary after it. `[UNVERIFIED]` must be exactly that or
+/// `[UNVERIFIED n]`, so a heading like `[Unverified assumptions]` isn't taken for one; `[ISSUES …]` stays as lenient
+/// as it always was, counting 1 when the number is missing or unreadable.
+fn marker(line: &str) -> Option<(Verdict, &str)> {
+    let (tag, summary) = line.strip_prefix('[')?.split_once(']')?;
+    let tag = tag.trim().to_ascii_uppercase();
+    let verdict = if tag == "PASS" {
+        Verdict::Pass
+    } else if let Some(n) = tag.strip_prefix("ISSUES") {
+        Verdict::Issues(n.trim().parse().unwrap_or(1))
+    } else if let Some(n) = tag.strip_prefix("UNVERIFIED") {
+        Verdict::Issues(match n {
+            "" => 1,
+            n if n.starts_with(char::is_whitespace) => n.trim().parse().ok()?,
+            _ => return None,
+        })
+    } else {
+        return None;
+    };
+    Some((verdict, summary.trim()))
+}
+
 /// 审阅结论的判断，来自结论第一行的标记（见 `DEFAULT_REVIEW_PROMPT`）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Verdict {
     /// `[PASS]`：没有必须修改的问题。
     Pass,
-    /// `[ISSUES n]`：有 n 个必须修改的问题。
+    /// `[ISSUES n]`: n issues that must be fixed. Also `[UNVERIFIED n]`: n issues that may block but the reviewer
+    /// couldn't verify; they still need a check, so they count like issues and are never taken for a pass.
     Issues(u32),
     /// 没有标记（自定义提示词或模型没有照做）。
     Unknown,
@@ -640,27 +663,13 @@ impl Review {
     fn first_line(&self) -> &str {
         let mut lines = self.output.lines().map(str::trim).filter(|l| !l.is_empty());
         let first = lines.clone().next().unwrap_or("");
-        let marked = |l: &&str| {
-            let upper = l.to_ascii_uppercase();
-            upper.starts_with("[PASS]") || upper.starts_with("[ISSUES")
-        };
-        lines.find(marked).unwrap_or(first)
+        lines.find(|l| marker(l).is_some()).unwrap_or(first)
     }
 
     /// 第一行开头的标记和剩下的摘要。
     fn parse(&self) -> (Verdict, &str) {
         let line = self.first_line();
-        let Some(rest) = line.strip_prefix('[') else { return (Verdict::Unknown, line) };
-        let Some((tag, summary)) = rest.split_once(']') else { return (Verdict::Unknown, line) };
-        let tag = tag.trim().to_ascii_uppercase();
-        let verdict = if tag == "PASS" {
-            Verdict::Pass
-        } else if let Some(n) = tag.strip_prefix("ISSUES") {
-            Verdict::Issues(n.trim().parse().unwrap_or(1))
-        } else {
-            return (Verdict::Unknown, line);
-        };
-        (verdict, summary.trim())
+        marker(line).unwrap_or((Verdict::Unknown, line))
     }
 
     /// 结论的第一行（去掉判断标记），用作摘要。
@@ -913,6 +922,27 @@ mod tests {
         assert_eq!(review("Looks good").summary(), "Looks good");
         let failed = Review::new(0, false, "[PASS] x".into());
         assert_eq!(failed.verdict(), Verdict::Unknown);
+    }
+
+    #[test]
+    fn unverified_blocker_is_not_a_pass() {
+        let output = "Reading the diff first.\n[UNVERIFIED 1] May not build; run cargo build to confirm\n\
+            1. [suggestion] src/a.rs:3 — unverified: calls a removed fn; run cargo build to confirm";
+        let r = Review::new(0, true, output.into());
+        assert_eq!((r.verdict(), r.summary()), (Verdict::Issues(1), "May not build; run cargo build to confirm"));
+        assert_eq!(r.findings.len(), 1);
+        assert_eq!(r.findings[0].severity, Severity::Suggestion);
+        assert_eq!(Review::new(0, true, "[unverified] may not build".into()).verdict(), Verdict::Issues(1));
+    }
+
+    #[test]
+    fn unverified_heading_is_not_a_verdict() {
+        let r = Review::new(0, true, "[Unverified assumptions]\n- the cache is warm\n[PASS] No issues found".into());
+        assert_eq!((r.verdict(), r.summary()), (Verdict::Pass, "No issues found"));
+        for line in ["[Unverified assumptions] a", "[UNVERIFIEDX] a", "[UNVERIFIED2] a", "[UNVERIFIED two] a"] {
+            assert_eq!(Review::new(0, true, line.into()).verdict(), Verdict::Unknown, "{line}");
+        }
+        assert_eq!(Review::new(0, true, "[ unverified 3 ] a".into()).verdict(), Verdict::Issues(3));
     }
 
     #[test]

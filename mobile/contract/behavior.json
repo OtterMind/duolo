@@ -141,8 +141,8 @@
   "pairing": {
     "valid": [
       {
-        "link": "duolo://pair?v=1&server=https%3A%2F%2Frelay.duolo.dev&code=ABCD2345&key=AQgPFh0kKzI5QEdOVVxjanF4f4aNlJuiqbC3vsXM09o&secret=yM_W3eTr8vkABw4VHCMqMTg_Rk1UW2JpcHd-hYyTmqE",
-        "server": "https://relay.duolo.dev",
+        "link": "duolo://pair?v=1&server=https%3A%2F%2Frelay.example.org&code=ABCD2345&key=AQgPFh0kKzI5QEdOVVxjanF4f4aNlJuiqbC3vsXM09o&secret=yM_W3eTr8vkABw4VHCMqMTg_Rk1UW2JpcHd-hYyTmqE",
+        "server": "https://relay.example.org",
         "code": "ABCD2345",
         "key": "AQgPFh0kKzI5QEdOVVxjanF4f4aNlJuiqbC3vsXM09o=",
         "secret": "yM/W3eTr8vkABw4VHCMqMTg/Rk1UW2JpcHd+hYyTmqE="
@@ -219,13 +219,13 @@
         "name": "issues use the count and the first sentence",
         "notice": { "task": 4, "project": "shop", "title": "Upgrade dependencies", "untitled": false, "state": "issues", "issues": 2, "text": "- **CI** still uses Node 18. Old esbuild too." },
         "title": "Upgrade dependencies",
-        "body": "Issues: 2 · CI still uses Node 18."
+        "body": "To handle: 2 · CI still uses Node 18."
       },
       {
         "name": "a review to decide on carries the computer's words",
         "notice": { "task": 4, "project": "shop", "title": "Stripe subscriptions", "untitled": false, "state": "issues", "issues": 1, "text": "The writer won't fix 1 finding from Codex's review. Decide whether to leave it.", "reason": "decide", "round": 2 },
         "title": "Stripe subscriptions",
-        "body": "Issues: 1 · The writer won't fix 1 finding from Codex's review."
+        "body": "To handle: 1 · The writer won't fix 1 finding from Codex's review."
       },
       {
         "name": "a summary of several",

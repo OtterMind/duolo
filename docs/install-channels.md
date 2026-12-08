@@ -8,10 +8,10 @@
 | 渠道 | 在哪里 | 说明 |
 |---|---|---|
 | 安装包 | GitHub Releases（`OtterMind/duolo`） | dmg（通用二进制）、Windows 安装程序和 msi、AppImage、deb；Android apk |
-| 一行安装（macOS、Linux） | `server/site/install.sh`，由 duolo.io 提供：`curl -fsSL https://duolo.io/install.sh \| sh` | 见下 |
+| 一行安装（macOS、Linux） | `server/site/install.sh`，由当前服务端提供：`curl -fsSL $PUBLIC_URL/install.sh \| sh` | 见下 |
 | Homebrew（macOS） | tap 仓库 [`OtterMind/homebrew-duolo`](https://github.com/OtterMind/homebrew-duolo)：`brew install --cask ottermind/duolo/duolo` | 见下 |
 | 发版自动发布安装方式 | `.github/workflows/release-published.yml` | 见下 |
-| 一行安装（Windows） | `server/site/install.ps1`：`irm https://duolo.io/install.ps1 \| iex` | 见下 |
+| 一行安装（Windows） | `server/site/install.ps1`：`irm $env:PUBLIC_URL/install.ps1 \| iex` | 见下 |
 | 从源码构建 | README | `pnpm tauri build`，`cargo install --path crates/duolo-cli` |
 
 ### 安装脚本怎么工作
@@ -49,7 +49,7 @@
 
 `.github/workflows/release-published.yml` 在 `v*` 的 Release 从草稿正式发布时运行（也可以手动运行补一个标签）：
 
-1. 把这个标签里的 `install.sh`、`install.ps1`（各带 `.sha256`）挂到 Release 上。duolo.io 打不开时，
+1. 把这个标签里的 `install.sh`、`install.ps1`（各带 `.sha256`）挂到 Release 上。部署的网站打不开时，
    `curl -fsSL https://github.com/OtterMind/duolo/releases/latest/download/install.sh | sh` 也能装。
 2. 在发布说明最前面加上安装命令（带 `<!-- install -->` 标记，重跑不会重复加）。
 3. 通知 Homebrew tap 立刻更新：需要 Secret `HOMEBREW_TAP_TOKEN`（一个只授权 `OtterMind/homebrew-duolo`、Actions 读写的 fine-grained token）。
@@ -69,7 +69,7 @@
 ### 没有桌面的服务器：只装 `duolo` 命令
 
 从 0.2.16 起，Linux 任务另外编译 `duolo-cli`，打成 `duolo-<版本>-linux-<x86_64|aarch64>.tar.gz` 放进 Release。
-`curl -fsSL https://duolo.io/install.sh | sh -s -- --cli-only` 把它装到 `~/.duolo/bin/duolo` 并加到 PATH。它不带语音输入
+`curl -fsSL $PUBLIC_URL/install.sh | sh -s -- --cli-only` 把它装到 `~/.duolo/bin/duolo` 并加到 PATH。它不带语音输入
 （`--no-default-features`），libdbus 和 OpenSSL 编译进程序里，运行时只需要 glibc 2.31 以上（Ubuntu 20.04、Debian 11 起，在 Ubuntu 20.04 里编译）；
 CI 的 `linux-cli` 任务用 `scripts/ci/check-linux-deps.sh` 检查这一点，并在干净的容器里装上、跑起来。WSL 里用的也是这个包。
 注意定时任务、调度 bot 只在桌面应用里执行；单独的命令行能建任务、用 `duolo tui`，但没有常驻进程。
@@ -89,10 +89,10 @@ AppImage（`_amd64` / `_aarch64`）、deb（`_amd64` / `_arm64`）、rpm（`.x86
 - **AUR**：`duolo-bin` 包（从 deb 或 AppImage 解出），需要 AUR 账号和 SSH 公钥；可用 `KSXGitHub/github-actions-deploy-aur` 每次发版更新
   （私钥存成 Secret）。社区也可能自己维护（Orca 的 AUR 包就是社区维护的）。
 - **apt 源**：签名的 apt 仓库，用户 `apt upgrade` 就能更新 deb。需要一把 GPG 签名密钥（存成 Secret）和一个放仓库的地方：
-  duolo.io 的服务器上一个静态目录，或者 Cloudsmith / packagecloud 这类托管服务。维护成本最高，等 Linux 用户多了再做。
+  部署 Duolo 的服务器上一个静态目录，或者 Cloudsmith / packagecloud 这类托管服务。维护成本最高，等 Linux 用户多了再做。
   在那之前 deb 用户靠"设置 → 关于"的下载页更新。
 
 ### 2. 下载镜像
 
-GitHub 下载在部分地区很慢。可以像 Orca 一样把每次发布的文件同步一份到对象存储（例如 R2，挂在 `downloads.duolo.io`），
+GitHub 下载在部分地区很慢。可以像 Orca 一样把每次发布的文件同步一份到对象存储（例如 R2，挂在 `$PUBLIC_URL/downloads`），
 安装脚本用 `DUOLO_DOWNLOAD_BASE` 就能切过去。需要存储账号和一个能写入的密钥。

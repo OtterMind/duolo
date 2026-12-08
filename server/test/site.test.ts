@@ -1,4 +1,4 @@
-// duolo.io 的网页：按语言显示、法律文本只有英文和简体中文、接口的 404 还是 JSON。
+// Verify localized pages, legal documents, and JSON errors for unknown API routes.
 
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 
@@ -8,7 +8,8 @@ import { describe, expect, it } from "vitest";
 import { registerSite } from "../src/site.js";
 
 const app = Fastify();
-registerSite(app);
+const publicUrl = "https://relay.example.org:9443";
+registerSite(app, publicUrl + "/");
 
 const get = (url: string, headers: Record<string, string> = {}) => app.inject({ method: "GET", url, headers });
 
@@ -27,6 +28,11 @@ describe("site", () => {
     expect((await get("/privacy", { "accept-language": "zh-CN" })).body).toContain("<h1>隐私政策</h1>");
     expect((await get("/terms", { "accept-language": "zh-TW" })).body).toContain("<h1>使用条款</h1>");
     // 没有译本的语言：英文版，并说明有哪些语言。
+    for (const route of ["/privacy", "/terms", "/privacy?lang=zh-CN", "/terms?lang=zh-CN"]) {
+      const doc = (await get(route)).body;
+      expect(doc).toContain("relay.example.org:9443");
+      expect(doc).not.toContain("{{siteHost}}");
+    }
     const fr = (await get("/privacy", { "accept-language": "fr" })).body;
     expect(fr).toContain("<h1>Privacy Policy</h1>");
     expect(fr).toContain("anglais et en chinois simplifié");
@@ -55,11 +61,12 @@ describe("site", () => {
       const res = await get(`/${name}`);
       expect(res.statusCode).toBe(200);
       expect(res.headers["content-type"]).toBe("text/plain; charset=utf-8");
-      expect(res.body).toBe(readFileSync(new URL(`../site/${name}`, import.meta.url), "utf8"));
+      expect(res.body).toContain(`'${publicUrl}' # @public-url`);
     }
-    const home = (await get("/?lang=zh-CN")).body;
-    expect(home).toContain("curl -fsSL https://duolo.io/install.sh | sh");
-    expect(home).toContain("irm https://duolo.io/install.ps1 | iex");
+    const home = (await get("/?lang=zh-CN", { host: "untrusted.example.org" })).body;
+    expect(home).toContain(`content="${publicUrl}/icon.png"`);
+    expect(home).toContain(`curl -fsSL ${publicUrl}/install.sh | sh`);
+    expect(home).toContain(`irm ${publicUrl}/install.ps1 | iex`);
     expect(home).toContain("或者在终端里安装");
   });
 
@@ -74,5 +81,6 @@ describe("site", () => {
     const page = await get("/nothing", { accept: "text/html" });
     expect(page.statusCode).toBe(404);
     expect(page.body).toContain("Page not found.");
+    expect(page.body).toContain(">relay.example.org:9443</a>");
   });
 });

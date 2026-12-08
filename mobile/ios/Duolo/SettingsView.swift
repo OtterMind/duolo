@@ -90,7 +90,7 @@ struct SettingsView: View {
         .sheet(isPresented: $showLicenses) {
             ScrollView { Text(Self.licenses).font(.code(12)).padding(20).frame(maxWidth: .infinity, alignment: .leading) }
         }
-        .sheet(isPresented: $showAccounts) { AccountsView().environment(model) }
+        .sheet(isPresented: $showAccounts) { AccountsView().showsProblems().environment(model) }
         .fullScreenCover(isPresented: $showPair) { PairView { showPair = false }.environment(model).overlay(alignment: .top) { ProblemBanner() } }
         .onChange(of: model.computers.count) { showPair = false }
         #if DEBUG

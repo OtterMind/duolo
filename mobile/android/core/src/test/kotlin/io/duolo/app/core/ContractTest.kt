@@ -552,7 +552,7 @@ class BehaviorContractTest {
             assertEquals(code, keys("en"), keys(code))
         }
         val zh = Localizer("zh-CN") { dir.resolve(it).inputStream() }
-        assertEquals("2 个问题", zh("state.issues", "count" to 2))
+        assertEquals("2 项需要处理", zh("state.issues", "count" to 2))
         assertEquals("no.such.key", zh("no.such.key"))
         assertTrue("weird" in zh.error("weird"))
         // The phone gets only the code, so the plugin's name is never shown as a raw placeholder.

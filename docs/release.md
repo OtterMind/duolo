@@ -10,11 +10,12 @@
 
 ## 安装脚本依赖的文件
 
-duolo.io 上的一行安装（`server/site/install.sh`、`install.ps1`，见 [install-channels.md](install-channels.md)）从 Release 里下载
+部署站点上的一行安装（`server/site/install.sh`、`install.ps1`，见 [install-channels.md](install-channels.md)）从 Release 里下载
 `latest.json`（取版本号）、`Duolo.app.tar.gz`、`Duolo_<版本>_amd64.AppImage` 和 `Duolo_<版本>_x64-setup.exe`，用旁边的 `<文件>.sha256` 校验
 （Mac、Linux 任务上传时生成，Windows 的在签名复核后由 **Verify signed Windows release** 生成）。改这些文件名要同时改安装脚本。
 Linux 的 ARM 版是 `Duolo_<版本>_aarch64.AppImage`。草稿正式发布后，**Release published** 工作流把安装脚本挂到 Release 上、在发布说明里写好安装命令，
 并通知 Homebrew 和 winget（见 install-channels.md）。
+发布说明中的安装地址默认读取 `config/public-url.txt`，可通过 GitHub 仓库变量 `DUOLO_PUBLIC_URL` 覆盖。
 
 ## Mac 版
 
@@ -24,9 +25,11 @@ Developer ID Application 证书签名，再交给苹果公证，下载后能直�
 ### 自动更新
 
 已装的 Duolo 用 Tauri 的更新插件（tauri-plugin-updater）更新：启动半分钟后和以后每 6 小时在后台查一次
-`https://github.com/OtterMind/duolo/releases/latest/download/latest.json`（没查成的半小时后再试，设置的"关于"里能关掉），
-查到新版本时侧边栏底部的齿轮旁边多一个小图标；用户点了才下载，用 `tauri.conf.json` 里 `plugins.updater.pubkey` 的公钥校验签名，
-装好后结束所有 Agent 并重启。代码在 `crates/duolo-app/src/updater.rs`，检查的节奏在 `duolo_engine::UpdateSchedule`。
+`https://github.com/OtterMind/duolo/releases/latest/download/latest.json`（没查成、没下载成的半小时后再试，设置的"关于"里能关掉），
+查到新版本就在后台下载，用 `tauri.conf.json` 里 `plugins.updater.pubkey` 的公钥校验签名，存到 `~/.duolo/updates/`；
+存好了才在侧边栏底部的齿轮旁边多一个小图标，打开窗口时问要不要重启。运行中绝不自动重启（Agent 可能在干活）：
+用户点了才结束所有 Agent、安装、重启并接回；否则下次启动时（开着自动更新）先装上存好的版本再启动，完全退出时也顺便装上。
+代码在 `crates/duolo-app/src/updater.rs`，检查的节奏在 `duolo_engine::UpdateSchedule`。
 
 - 推标签时版本号取标签（`v1.2.3` → `1.2.3`，传给 `tauri build --config`），新旧按它比，所以**每次发版都要打新的标签**。
 - 有 `TAURI_SIGNING_PRIVATE_KEY` 时打包会多出自动更新用的包和它的签名 `.sig`：Mac 是 `Duolo.app.tar.gz`（通用二进制，

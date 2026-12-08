@@ -64,6 +64,7 @@ function run(...args: string[]) {
       PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
       SHELL: "/bin/zsh",
       LANG: "en_US.UTF-8",
+      DUOLO_PUBLIC_URL: "https://installer.example.org:9443/",
       DUOLO_DOWNLOAD_BASE: pathToFileURL(release).href,
       DUOLO_API_BASE: pathToFileURL(join(root, "api")).href,
     },
@@ -192,6 +193,7 @@ describe.skipIf(!["darwin", "linux"].includes(process.platform) || (!mac && !["x
     const help = run("--help");
     expect(help.status).toBe(0);
     expect(help.out).toContain("Duolo をインストールします");
+    expect(help.out).toContain("https://installer.example.org:9443/install.sh");
     const bad = run("--frobnicate");
     expect(bad.status).toBe(1);
     expect(bad.out).toContain("--frobnicate");

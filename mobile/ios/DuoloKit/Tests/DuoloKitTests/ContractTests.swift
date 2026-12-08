@@ -486,7 +486,7 @@ extension JSONValue {
             #expect(Set(mine.keys) == Set(base.keys), "\(code)")
         }
         let zh = Localizer(code: "zh-CN", directory: dir)
-        #expect(zh("state.issues", ["count": "2"]) == "2 个问题")
+        #expect(zh("state.issues", ["count": "2"]) == "2 项需要处理")
         #expect(zh("no.such.key") == "no.such.key")
         #expect(zh.error("promptChanged") != "promptChanged" && zh.error("weird").contains("weird"))
         // The phone gets only the code, so a plugin's or host's name is never shown as a raw placeholder.

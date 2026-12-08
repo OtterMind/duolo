@@ -186,6 +186,8 @@ fn main() {
         });
     let app = builder
         .setup(|app| {
+            // A version downloaded before installs first, while nothing runs and the window is still hidden.
+            updater::init(app.handle());
             // Here, not in `main`: a second launch handed to the running one by the single-instance plugin never
             // gets this far, and must not look like the running one having crashed.
             uptime::start(app.state::<AppState>().engine().paths().root().to_path_buf());

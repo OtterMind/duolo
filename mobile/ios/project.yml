@@ -24,6 +24,8 @@ targets:
       - path: ../../locales
         type: folder
         buildPhase: resources
+      - path: ../../config/public-url.txt
+        buildPhase: resources
       - path: ../fonts/MonaSans.ttf
         buildPhase: resources
       - path: ../fonts/OFL.txt

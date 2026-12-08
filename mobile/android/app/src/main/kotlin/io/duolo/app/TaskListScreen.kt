@@ -315,7 +315,12 @@ private fun TaskRowView(row: TaskRow, showProject: Boolean, onClick: () -> Unit)
     val tag = listOf(projectName, row.task.repo.takeIf { it != projectName }.orEmpty()).filter { it.isNotEmpty() }.joinToString(" / ")
     val style = statusStyle(row.state, t)
     // 第二行：分支（去掉 Duolo 加的前缀）；直接在项目文件夹里运行的没有分支，写状态。
-    val branch = row.task.branch.removePrefix("duolo/").ifEmpty { style.label }
+    // Being closed: says so, and whether it waits for the computer to come back.
+    val closing = model.pending(row.id).any { it.command is Command.CloseTask }
+    val branch = when {
+        closing -> t(if (model.computerOnline) "mobile.closing" else "mobile.closeQueued")
+        else -> row.task.branch.removePrefix("duolo/").ifEmpty { style.label }
+    }
     val diff = row.task.diff?.takeIf { it.files > 0 }
     // 和电脑侧边栏一样：左边两行（写代码的模型图标和名字；分支和改了多少），右边状态。
     // 模型图标放在名字前面、和名字一样高，两行文字都顶到左边，不单独占一列。

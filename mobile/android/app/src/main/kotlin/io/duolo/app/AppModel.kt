@@ -19,6 +19,8 @@ import io.duolo.app.core.Pending
 import io.duolo.app.core.PlanOverview
 import io.duolo.app.core.VoiceHints
 import io.duolo.app.core.VoiceOverview
+import io.duolo.app.core.VoiceWarmer
+import io.duolo.app.core.wireName
 import io.duolo.app.core.Command
 import io.duolo.app.core.Computer
 import io.duolo.app.core.LocalStore
@@ -44,6 +46,8 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import android.os.Build
+import android.os.SystemClock
+import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -157,8 +161,18 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
     private val secrets = KeystoreSecrets(app)
     private val http = defaultHttp()
 
+    /** A voice connection made before the user speaks; see [warmVoice]. */
+    private val voiceWarmer = VoiceWarmer(http, scope)
+
     /** 正在进行的语音输入，面板由最上层的界面画。 */
-    val voice = VoiceSession(app, http)
+    val voice = VoiceSession(app, http, voiceWarmer)
+
+    /** Microphone buttons on screen. */
+    private var voiceButtons = 0
+    private var foreground = false
+
+    /** The computer whose server a voice connection is kept ready for. */
+    private var voiceWarmFor: String? = null
     private val transport = OkHttpTransport(http)
     private val pairing = Pairing(store, secrets, http)
     private var engine: SyncEngine? = null
@@ -244,6 +258,9 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         diffs = emptyMap()
         link = SyncEngine.Link.Connecting
         prefs.edit { putString("computer", computer?.id) }
+        // Paired again or another computer: the kept voice connection may have the old server or token.
+        voiceWarmer.release()
+        voiceWarmFor = null
         project = computer?.let { prefs.getString("scope.${it.id}", null) }
         reloadOverview()
         reloadOutbox()
@@ -259,6 +276,7 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         listener = scope.launch {
             launch {
                 next.link.collect {
+                    if (it != link) Log.i(LOG, "link $it")
                     link = it
                     computers = store.computers()
                     current = computers.firstOrNull { c -> c.id == computer.id } ?: current
@@ -384,6 +402,8 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
     // ---- 前后台 ----
 
     override fun onStart(owner: LifecycleOwner) {
+        foreground = true
+        warmVoice()
         background?.cancel()
         refreshNotificationStatus()
         // Notifications are withdrawn once the computer's overview comes (`reloadOverview(fresh = true)`).
@@ -394,6 +414,8 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
     }
 
     override fun onStop(owner: LifecycleOwner) {
+        foreground = false
+        warmVoice()
         // 留一点时间把刚发的送出去，再断开。
         background = scope.launch {
             delay(5_000)
@@ -407,6 +429,7 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
     private fun reloadOverview(fresh: Boolean = false) {
         overview = current?.let { store.overview(it.id) }
         if (overview?.voice?.disabled == true) voice.disable()
+        warmVoice()
         // 调度 bot 置顶，不放进任务列表。
         val all = TaskRow.rows(overview?.tasks.orEmpty())
         rows = all.filter { it.id != overview?.bot }
@@ -549,7 +572,30 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
 
     /** What waits for you in Duolo Bot, the same rule as the computer's ([Pending]): the entry above its input. */
     val botPending: List<Pending>
-        get() = Pending.of(botPlans, botTasks, overview?.botAsk)
+        get() = Pending.of(botPlans, botTasks, overview?.botAsk).filter { item ->
+            val at = handledAt[handledKey(item)] ?: return@filter true
+            SystemClock.elapsedRealtime() - at > HANDLED_FOR_MS
+        }
+
+    /** Pending items handled here, kept out of the list until the computer's overview drops them, for at most a minute. */
+    private var handledAt by mutableStateOf(mapOf<String, Long>())
+
+    /** Handled here: the form goes back to the list straight away instead of waiting for the computer. */
+    fun markHandled(item: Pending) {
+        val now = SystemClock.elapsedRealtime()
+        handledAt = handledAt.filterValues { now - it <= HANDLED_FOR_MS } + (handledKey(item) to now)
+    }
+
+    /** A task's next question is another item. */
+    private fun handledKey(item: Pending) = if (item is Pending.Choice) "${item.key}-${item.task.prompt?.seq ?: 0}" else item.key
+
+    /** A task to open on its review's page ([ReviewPage]), taken by its task screen once open. */
+    var reviewIntent by mutableStateOf<Long?>(null)
+
+    fun openReview(task: Long) {
+        reviewIntent = task
+        notificationTask = task
+    }
 
     fun title(task: TaskOverview): String = when {
         task.id == overview?.bot -> t("bot.name")
@@ -782,11 +828,15 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
             done(false)
             return
         }
+        val name = command.wireName
+        Log.i(LOG, "command $name sent")
         scope.launch {
             val ok = try {
                 engine.submit(command)
+                Log.i(LOG, "command $name ok")
                 true
             } catch (e: AppError) {
+                Log.w(LOG, "command $name failed: ${e.code}")
                 problem = e
                 false
             }
@@ -812,6 +862,23 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
     fun pending(task: Long): List<OutboxItem> = outbox.filter { it.command.task == task }
 
     val computerOnline: Boolean get() = link == SyncEngine.Link.Connected(true)
+
+    fun voiceButton(shown: Boolean) {
+        voiceButtons += if (shown) 1 else -1
+        warmVoice()
+    }
+
+    /**
+     * Keeps a voice connection ready while a microphone button is on screen and the app is in front, so speaking
+     * doesn't wait for a new connection, which mobile networks sometimes refuse for a while ([VoiceWarmer]).
+     */
+    private fun warmVoice() {
+        val wanted = current?.id?.takeIf { foreground && voiceButtons > 0 && overview?.voice?.disabled != true }
+        if (wanted == voiceWarmFor) return
+        voiceWarmFor = wanted
+        val route = if (wanted != null) voiceRoute() else null
+        if (route != null) voiceWarmer.keep(route.first, route.second) else voiceWarmer.release()
+    }
 
     /** 语音识别用当前电脑配对的服务器和登录凭据；没配对时为空。 */
     fun voiceRoute(): Pair<String, String>? {
@@ -867,3 +934,8 @@ data class DiffKey(val task: Long, val path: String, val to: String)
 
 /** How long to wait for an answer before saying the computer didn't give one (ms). */
 private const val ANSWER_WITHIN = 30_000L
+
+/** The tag of what the app did with the computer in logcat: commands by name and their results, and the connection's state; never what was said. */
+private const val LOG = "Duolo"
+
+private const val HANDLED_FOR_MS = 60_000L

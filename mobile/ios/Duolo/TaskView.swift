@@ -17,6 +17,8 @@ struct TaskView: View {
     @State private var showSteps = false
     @State private var confirmClose = false
     @State private var reviewing = false
+    /// The review on its own page (`ReviewPage`).
+    @State private var reviewPage = false
     @State private var handingOff = false
     @State private var showAccounts = false
     @State private var showChanges = false
@@ -98,7 +100,7 @@ struct TaskView: View {
             if let task = row?.task { ChangesSheet(task: task).environment(model).presentationDetents([.large]) }
         }
         .sheet(isPresented: $showSteps) {
-            StepsSheet(task: row?.task, timeline: timeline).environment(model).presentationDetents([.medium, .large])
+            StepsSheet(task: row?.task, timeline: timeline).showsProblems().environment(model).presentationDetents([.medium, .large])
         }
         .alert(t("confirm.closeTitle", ["title": row.map { model.title($0.task) } ?? ""]), isPresented: $confirmClose) {
             Button(t("confirm.closeAction"), role: .destructive) {
@@ -109,15 +111,25 @@ struct TaskView: View {
             Text(t("confirm.closeBody", ["branch": row?.task.branch ?? ""]))
         }
         .sheet(isPresented: $reviewing) {
-            if let row { ReviewSheet(task: row.task).environment(model).presentationDetents([.medium]) }
+            if let row { ReviewSheet(task: row.task).showsProblems().environment(model).presentationDetents([.medium]) }
+        }
+        .sheet(isPresented: $reviewPage) { ReviewPage(id: id).showsProblems().environment(model) }
+        .onChange(of: model.reviewIntent, initial: true) { _, next in
+            guard next == id else { return }
+            model.reviewIntent = nil
+            // After the sheet it came from has gone: one sheet can't open while another is closing.
+            Task {
+                try? await Task.sleep(for: .milliseconds(500))
+                reviewPage = true
+            }
         }
         .sheet(isPresented: $handingOff) {
             if let row {
-                HandoffSheet(task: row.task, agents: model.overview?.agents(for: row.task) ?? []).environment(model).presentationDetents([.large])
+                HandoffSheet(task: row.task, agents: model.overview?.agents(for: row.task) ?? []).showsProblems().environment(model).presentationDetents([.large])
             }
         }
         .sheet(isPresented: $showAccounts) {
-            if let row { AccountsView(agent: row.task.writer.kind, account: row.task.account).environment(model) }
+            if let row { AccountsView(agent: row.task.writer.kind, account: row.task.account).showsProblems().environment(model) }
         }
         // The usage ring of the account its writer uses.
         .task(id: [row?.task.account ?? "-", "\(model.computerOnline)"]) {
@@ -137,14 +149,16 @@ struct TaskView: View {
                 pickLocalhost = false
                 localhost = target
             }
+            .showsProblems()
             .environment(model).presentationDetents([.medium, .large])
         }
-        .fullScreenCover(item: $localhost) { LocalhostView(target: $0).environment(model) }
+        .fullScreenCover(item: $localhost) { LocalhostView(target: $0).showsProblems().environment(model) }
         .sheet(isPresented: $pendingOpen) {
             PendingSheet(start: pendingStart) { text in
                 draft = text
                 composing = true
             }
+            .showsProblems()
             .environment(model).presentationDetents([.large])
         }
         .sheet(isPresented: $moreOpen) {
@@ -156,7 +170,7 @@ struct TaskView: View {
                     composing = true
                 }
             }
-            .environment(model).presentationDetents([.medium, .large])
+            .showsProblems().environment(model).presentationDetents([.medium, .large])
         }
         // 对话里的 http://localhost:端口 在应用里经电脑打开，别的链接照常交给系统。
         .environment(\.openURL, OpenURLAction { url in
@@ -190,6 +204,7 @@ struct TaskView: View {
             if isBot && DebugLaunch.value("duoloScreen") == "crew" { crewOpen = true }
             if !isBot && DebugLaunch.value("duoloScreen") == "handoff" { handingOff = true }
             if !isBot && DebugLaunch.value("duoloScreen") == "changes" { showChanges = true }
+            if !isBot && DebugLaunch.value("duoloScreen") == "review" { reviewPage = true }
         }
         #endif
         .onDisappear { model.leave(id) }
@@ -293,18 +308,18 @@ struct TaskView: View {
                     // Duolo Bot's options line is dropped: its question waits above the input.
                     case .said(.agent(_, let text)): MarkdownText(isBot ? BotAsk.shown(text) : text)
                     case .said(.steps(let steps)): stepsLine(steps)
-                    case .said(.review(let seq, let reviewer, let ok, let verdict, let issues, _)):
-                        // 最近一次的全文在下面，这里不重复。
-                        if seq != expandedReview(row) {
-                            ReviewLine(reviewer: reviewer, ok: ok, verdict: verdict, issues: issues)
+                    case .said(.review(_, let reviewer, let ok, let verdict, let issues, _)):
+                        // One line per round; the review itself is on its own page.
+                        Button { reviewPage = true } label: {
+                            ReviewLine(reviewer: reviewer, ok: ok, verdict: verdict, issues: issues).contentShape(Rectangle())
                         }
+                        .buttonStyle(.plain)
                     case .said(.fresh(_, let tokens, let window, let current)):
                         FreshSessionLine(tokens: tokens, window: window, resume: current ? { resumeEarlierSession() } : nil)
                     }
                 }
                 .id(entry.id)
             }
-            reviewSection(row)
             // 已经送到、电脑还没把它记进对话推回来的话：先照样显示，免得发完一闪不见。
             ForEach(sent) { Bubble(text: $0.text) }
             ForEach(model.pending(for: id)) { PendingBubble(item: $0) }
@@ -366,12 +381,6 @@ struct TaskView: View {
             && model.pending(for: id).isEmpty && model.sent(for: id, in: timeline).isEmpty
     }
 
-    /// 下面展开了全文的那次审阅。
-    private func expandedReview(_ row: TaskRow) -> Int64? {
-        guard case .issues = row.state, model.opened?.review != nil else { return nil }
-        return timeline.items.last { if case .review = $0 { true } else { false } }?.id
-    }
-
     private func stepsLine(_ steps: [DuoloKit.Timeline.Step]) -> some View {
         let t = model.t
         let n = DuoloKit.Timeline.Counts(steps)
@@ -387,38 +396,6 @@ struct TaskView: View {
             .foregroundStyle(Palette.muted).frame(minHeight: 44).contentShape(Rectangle())
         }
         .padding(.vertical, -10)
-    }
-
-    /// 最近一次审阅的全文，以及交回修改。
-    @ViewBuilder private func reviewSection(_ row: TaskRow) -> some View {
-        if row.state != .reviewing, let review = row.task.review, !review.findings.isEmpty {
-            FindingsSection(task: row.task, review: review)
-        } else {
-            if case .issues = row.state, let output = model.opened?.review { reviewText(row, output) }
-            // Earlier rounds are there whether or not the latest has numbered findings (a recheck that passed).
-            if let review = row.task.review, !review.earlier.isEmpty, model.availability(Feature.reviewRounds, task: row.task).isAvailable {
-                EarlierRounds(task: row.task, rounds: review.earlier).padding(.top, 6)
-            }
-        }
-    }
-
-    /// The latest review's text when it has no numbered findings, and handing it back to the writer.
-    @ViewBuilder private func reviewText(_ row: TaskRow, _ output: String) -> some View {
-        let t = model.t
-        VStack(alignment: .leading, spacing: 14) {
-            Palette.line.frame(height: 1)
-            HStack(spacing: 10) {
-                Icon("issue-opened").foregroundStyle(Palette.bad)
-                Text(t("mobile.review.by", ["agent": row.task.reviewer.name])).font(.app(16, .semibold))
-            }
-            MarkdownText(ReviewText.body(output))
-            Button(t("review.sendToWriter", ["agent": row.task.writer.name])) {
-                if let review = row.task.review { Task { await model.sendFindings(row.task, review: review, items: nil) } }
-            }
-            .buttonStyle(PrimaryButtonStyle())
-            .disabled(!model.pending(for: row.id).isEmpty)
-        }
-        .padding(.top, 6)
     }
 
     private var unreadablePrompt: some View {
@@ -519,6 +496,9 @@ struct TaskView: View {
                     pendingStart = nil
                     pendingOpen = true
                 }
+            }
+            if !isBot, let review = row.task.review, row.state != .reviewing {
+                ReviewEntry(task: row.task, review: review) { reviewPage = true }
             }
             if welcome {
                 BotSuggestions(say: say) { text in
@@ -709,6 +689,11 @@ struct PromptPanel: View {
     let task: TaskOverview
     let prompt: PromptOverview
     @Binding var answering: Bool
+    /// The computer took the answer: waiting for the agent to move on.
+    @State private var answered = false
+
+    /// Still asked this long after the computer took the answer: the agent didn't, so it can be answered again.
+    private static let answerWait: Duration = .seconds(20)
 
     var body: some View {
         let t = model.t
@@ -736,8 +721,16 @@ struct PromptPanel: View {
                     }
                 }
             }
-            .disabled(answering || !model.computerOnline)
+            .disabled(answering || answered || !model.computerOnline)
+            if answering || answered {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text(answered ? t("mobile.prompt.answered", ["agent": task.writer.name]) : t("mobile.prompt.sending"))
+                }
+                .font(.app(14, relativeTo: .subheadline)).foregroundStyle(Palette.muted)
+            }
         }
+        .onChange(of: prompt.seq) { answered = false }
         .padding(.horizontal, 20).padding(.top, 20).padding(.bottom, 12)
         .background(Palette.raised, in: UnevenRoundedRectangle(topLeadingRadius: 24, topTrailingRadius: 24))
         .background(Palette.raised.ignoresSafeArea(edges: .bottom).padding(.top, 40))
@@ -745,9 +738,14 @@ struct PromptPanel: View {
 
     private func answer(_ option: Int) {
         answering = true
+        let seq = prompt.seq
         Task {
-            await model.submit(.answer(task: task.id, option: option, prompt: prompt.seq))
+            let sent = await model.submit(.answer(task: task.id, option: option, prompt: seq))
             answering = false
+            guard sent else { return }
+            answered = true
+            try? await Task.sleep(for: Self.answerWait)
+            if prompt.seq == seq { answered = false }
         }
     }
 }

@@ -48,14 +48,18 @@ struct TaskListView: View {
         }
         .background(Palette.bg)
         .toolbar(.hidden, for: .navigationBar)
-        .sheet(item: $answering) { AnswerSheet(id: $0.id).environment(model) }
-        .alert(t("confirm.closeTitle", ["title": closing.map { model.title($0) } ?? ""]), isPresented: Binding(get: { closing != nil }, set: { if !$0 { closing = nil } })) {
+        .sheet(item: $answering) { AnswerSheet(id: $0.id).showsProblems().environment(model) }
+        // `presenting`: the alert clears `closing` before its button runs, so the button must not read it.
+        .alert(
+            t("confirm.closeTitle", ["title": closing.map { model.title($0) } ?? ""]),
+            isPresented: Binding(get: { closing != nil }, set: { if !$0 { closing = nil } }), presenting: closing
+        ) { task in
             Button(t("confirm.closeAction"), role: .destructive) {
-                if let task = closing { Task { await model.submit(.closeTask(task: task.id)) } }
+                Task { await model.submit(.closeTask(task: task.id)) }
             }
             Button(t("common.cancel"), role: .cancel) {}
-        } message: {
-            Text(t("confirm.closeBody", ["branch": closing?.branch ?? ""]))
+        } message: { task in
+            Text(t("confirm.closeBody", ["branch": task.branch]))
         }
     }
 
@@ -206,7 +210,11 @@ struct TaskRowView: View {
     }
 
     /// 第二行：分支（去掉 Duolo 加的前缀）；直接在项目文件夹里运行的没有分支，写状态。
+    /// Being closed: says so, and whether it waits for the computer to come back.
     private var branch: String {
+        if model.pending(for: row.id).contains(where: { if case .closeTask = $0.command { true } else { false } }) {
+            return model.t(model.computerOnline ? "mobile.closing" : "mobile.closeQueued")
+        }
         let name = row.task.branch.hasPrefix("duolo/") ? String(row.task.branch.dropFirst(6)) : row.task.branch
         return name.isEmpty ? StatusStyle(row.state, model.t).label : name
     }

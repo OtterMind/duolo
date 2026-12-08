@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 
 use crate::conversation::Conversation;
 use crate::rpc::{wait, Failure, Incoming, RpcError};
-use crate::{Driver, Entry, Link, Spec, SETUP_TIMEOUT};
+use crate::{Driver, Entry, Link, Outgoing, Spec, SETUP_TIMEOUT};
 
 pub(crate) struct Codex;
 
@@ -113,9 +113,8 @@ impl Driver for Codex {
         Ok(())
     }
 
-    fn prompt(&self, link: &Link, text: &str) -> Result<(), String> {
-        let input = json!([{"type": "text", "text": text, "text_elements": []}]);
-        let mut start = json!({"threadId": link.session(), "input": input});
+    fn prompt(&self, link: &Link, message: &Outgoing) -> Result<(), String> {
+        let mut start = json!({"threadId": link.session(), "input": input(message)});
         if let Some((approval, sandbox, reviewer)) = policy(link.permission()) {
             start["approvalPolicy"] = json!(approval);
             start["sandboxPolicy"] = json!({"type": sandbox_policy(sandbox)});
@@ -134,6 +133,15 @@ impl Driver for Codex {
             drop(link.rpc.request("turn/interrupt", json!({"threadId": thread, "turnId": turn})));
         }
     }
+}
+
+/// What the user says; Codex reads the images from their files.
+fn input(message: &Outgoing) -> Vec<Value> {
+    let images = message.images.iter().map(|path| json!({"type": "localImage", "path": path}));
+    let text = Some(message.text.trim())
+        .filter(|t| !t.is_empty())
+        .map(|text| json!({"type": "text", "text": text, "text_elements": []}));
+    text.into_iter().chain(images).collect()
 }
 
 /// 权限在 app-server 里怎么说：什么时候问、沙箱、谁来批准；按它自己的设置时都不带。
@@ -260,6 +268,14 @@ mod tests {
 
     fn messages() -> Vec<Value> {
         CODEX.lines().filter_map(|l| l.strip_prefix("<< ")).map(|l| serde_json::from_str(l).unwrap()).collect()
+    }
+
+    #[test]
+    fn images_go_by_their_files() {
+        let message = crate::with_png("Why is this red?");
+        let input = input(&message);
+        assert_eq!(input[0]["text"], "Why is this red?");
+        assert_eq!(input[1], json!({"type": "localImage", "path": message.images[0]}));
     }
 
     #[test]

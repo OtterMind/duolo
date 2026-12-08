@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use anyhow::Result;
 use duolo_core::{
-    tf, AgentKey, AgentKind, AutomationId, Command, CommandResult, Decision, HandoffMode, HandoffSeen, ProjectId,
-    TaskId, UserError,
+    tf, AgentKey, AgentKind, AutomationId, Command, CommandResult, Decision, HandoffMode, HandoffSeen, Image,
+    ProjectId, TaskId, UserError,
 };
 
 use crate::engine::{Closed, Engine, NewTask, TaskOptions};
@@ -71,7 +71,7 @@ pub fn send_findings(
     };
     // The hooks run without the lock: what to send is worked out again before it goes, and a round, item or writer
     // that changed meanwhile stops it (rule 5).
-    send_checked(engine, origin, key, &text, |engine| match engine.findings_message(task, round, items) {
+    send_checked(engine, origin, key, &text, &[], |engine| match engine.findings_message(task, round, items) {
         Ok(now) if now == text && engine.turn(key) == seen_turn => Ok(()),
         Ok(_) => Err(UserError::ReviewChanged.into()),
         Err(err) => Err(err),
@@ -333,16 +333,27 @@ pub fn send_comments(engine: &Mutex<Engine>, task: TaskId, comments: &[crate::Li
 
 /// Runs the message hook outside the lock and checks the recipient again before delivery.
 pub fn send_message(engine: &Mutex<Engine>, task: TaskId, text: &str) -> Result<()> {
-    send_message_from(engine, None, task, text)
+    send_message_from(engine, None, task, text, &[])
+}
+
+/// [`send_message`] with images (files under `attachments/`, see [`crate::save_image`]); the text may be empty.
+pub fn send_message_with_images(engine: &Mutex<Engine>, task: TaskId, text: &str, images: &[Image]) -> Result<()> {
+    send_message_from(engine, None, task, text, images)
 }
 
 /// [`send_message`] for a command with this `origin`; a plugin's own messages skip the hooks.
-fn send_message_from(engine: &Mutex<Engine>, origin: Option<&str>, task: TaskId, text: &str) -> Result<()> {
-    if text.trim().is_empty() {
+fn send_message_from(
+    engine: &Mutex<Engine>,
+    origin: Option<&str>,
+    task: TaskId,
+    text: &str,
+    images: &[Image],
+) -> Result<()> {
+    if text.trim().is_empty() && images.is_empty() {
         return Ok(());
     }
     let key = lock(engine).writer_key(task)?;
-    send_checked(engine, origin, key, text, |_| Ok(()))
+    send_checked(engine, origin, key, text, images, |_| Ok(()))
 }
 
 /// [`send_message_from`] that checks `still` again under the lock, after the hooks, before it delivers.
@@ -351,23 +362,24 @@ fn send_checked(
     origin: Option<&str>,
     key: AgentKey,
     text: &str,
+    images: &[Image],
     still: impl Fn(&Engine) -> Result<()>,
 ) -> Result<()> {
     let text = text.trim();
-    if text.is_empty() {
+    if text.is_empty() && images.is_empty() {
         return Ok(());
     }
     let task = key.task;
     let turn = agent_turn(key);
     let _in_order = turn.lock().unwrap_or_else(|p| p.into_inner());
-    let hooks = lock(engine).prompt_hooks().filter(|_| !from_plugin(origin));
+    let hooks = lock(engine).prompt_hooks().filter(|_| !from_plugin(origin) && !text.is_empty());
     let transform = crate::hooks::transform(hooks.as_deref(), key, text);
     let mut engine = lock(engine);
     if engine.writer_key(task)? != key {
         return Err(UserError::AgentNotRunning.into());
     }
     still(&engine)?;
-    engine.send_message_as(task, text, transform.as_ref().map_or(text, |t| &t.sent))?;
+    engine.send_message_with(task, text, transform.as_ref().map_or(text, |t| &t.sent), images)?;
     engine.remember_transform(key, text, transform);
     Ok(())
 }
@@ -395,7 +407,7 @@ pub fn execute(engine: &Mutex<Engine>, command: Command) -> CommandResult {
 /// 执行别的设备发来的命令，`origin` 是命令编号：新建的任务记下它，重发时用 [`created_by`] 找回。
 pub fn execute_from(engine: &Mutex<Engine>, origin: Option<&str>, command: Command) -> CommandResult {
     let result = match command {
-        Command::CreateTask { project, prompt, repo, base, branch, writer, reviewer } => {
+        Command::CreateTask { project, prompt, repo, base, branch, writer, reviewer, images } => {
             let opts = TaskOptions {
                 repo: repo.map(PathBuf::from),
                 base,
@@ -407,13 +419,20 @@ pub fn execute_from(engine: &Mutex<Engine>, origin: Option<&str>, command: Comma
                 issue: None,
                 permission: None,
                 origin: origin.map(str::to_string),
+                images,
             };
-            create_task(engine, &ProjectId(project), &prompt, &opts).and_then(|id| match start_unattended(engine, id) {
-                Ok(()) => Ok(Some(id)),
-                Err(err) => Err(Started { task: id, err }.into()),
+            // Before the task is made: one without the images it was asked with is not what the user sent.
+            let images = lock(engine).image_files(&opts.images).map(|_| ());
+            images.and_then(|()| create_task(engine, &ProjectId(project), &prompt, &opts)).and_then(|id| {
+                match start_unattended(engine, id) {
+                    Ok(()) => Ok(Some(id)),
+                    Err(err) => Err(Started { task: id, err }.into()),
+                }
             })
         }
-        Command::SendMessage { task, text } => send_message_from(engine, origin, task, &text).map(|()| None),
+        Command::SendMessage { task, text, images } => {
+            send_message_from(engine, origin, task, &text, &images).map(|()| None)
+        }
         Command::Answer { task, option, prompt } => lock(engine).answer(task, option, prompt).map(|()| None),
         Command::PressKeys { task, keys, screen } => lock(engine).press_keys(task, &keys, &screen).map(|()| None),
         Command::Interrupt { task } => lock(engine).interrupt(task).map(|()| None),
@@ -895,6 +914,7 @@ mod tests {
             branch: None,
             writer: None,
             reviewer: None,
+            images: Vec::new(),
         };
         let result = execute_from(&engine, Some("c-1"), create);
         assert!(result.ok, "{result:?}");

@@ -940,8 +940,13 @@ mod tests {
         let (dir, mut engine, _project) = engine_with_repo();
         let bot = engine.open_bot_in(dir.path()).unwrap();
         let key = engine.writer_key(bot).unwrap();
-        let say =
-            |speaker, text: &str| EventKind::Message { transform: None, speaker, agent: key.agent, text: text.into() };
+        let say = |speaker, text: &str| EventKind::Message {
+            transform: None,
+            images: Vec::new(),
+            speaker,
+            agent: key.agent,
+            text: text.into(),
+        };
         engine.record(bot, say(Speaker::User, "Old talk"));
         engine.record(bot, EventKind::ConversationStarted);
         engine.record(bot, say(Speaker::User, "Split the export"));
@@ -1274,7 +1279,7 @@ mod tests {
         assert_eq!((status(0), status(1)), (Some(ActionStatus::Done), Some(ActionStatus::Skipped)));
         assert!(engine.state().task(old).is_some(), "the unticked archive wasn't done");
         let bot_key = engine.writer_key(bot).unwrap();
-        let told = engine.live.pending.get(&bot_key).cloned().unwrap_or_default();
+        let told = engine.queued_texts(bot_key).unwrap_or_default();
         assert!(told.iter().any(|m| m.contains(&format!("#{old}"))), "{told:?}");
         engine.shutdown();
     }
@@ -1312,7 +1317,7 @@ mod tests {
         let bot_key = engine.writer_key(bot).unwrap();
         assert!(engine.agent_status(bot_key).is_live());
         assert!(engine.state().task(bot).unwrap().prompt.is_empty());
-        let told = engine.live.pending.get(&bot_key).cloned().unwrap_or_default();
+        let told = engine.queued_texts(bot_key).unwrap_or_default();
         assert!(told.iter().any(|m| m.contains(&format!("#{}", tasks[1]))), "{told:?}");
 
         // 派出去的任务这一轮停下来时告诉 bot：做完的带上最后一句话，审阅的 Agent 停下来不算。
@@ -1324,12 +1329,17 @@ mod tests {
         engine.live.stopped.push((first, "idle"));
         engine.follow_up_dispatched();
         assert_eq!(engine.live.pending.get(&bot_key).map_or(0, Vec::len), before);
-        let user =
-            |text: &str| EventKind::Message { transform: None, speaker: Speaker::User, agent: 0, text: text.into() };
+        let user = |text: &str| EventKind::Message {
+            transform: None,
+            images: Vec::new(),
+            speaker: Speaker::User,
+            agent: 0,
+            text: text.into(),
+        };
         engine.record(tasks[0], user("Do API"));
         engine.live.stopped.extend([(first, "idle"), (reviewer, "idle")]);
         engine.follow_up_dispatched();
-        let told = engine.live.pending.get(&bot_key).cloned().unwrap_or_default();
+        let told = engine.queued_texts(bot_key).unwrap_or_default();
         let note = told.last().unwrap();
         assert!(note.starts_with(&format!("#{} API", tasks[0])), "{note}");
         assert!(!note.contains(&format!("#{}", tasks[1])), "{note}");
@@ -1345,7 +1355,7 @@ mod tests {
         );
         engine.live.stopped.push((second, "needs_input"));
         engine.follow_up_dispatched();
-        let told = engine.live.pending.get(&bot_key).cloned().unwrap_or_default();
+        let told = engine.queued_texts(bot_key).unwrap_or_default();
         let note = told.last().unwrap();
         assert!(note.contains("Run it?\nnpm test\n1. Yes / 2. No"), "{note}");
         assert!(engine.live.dispatched.contains_key(&tasks[1]));

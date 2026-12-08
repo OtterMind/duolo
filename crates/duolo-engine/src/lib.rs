@@ -5,6 +5,7 @@
 
 mod accounts;
 pub mod actions;
+pub mod attachments;
 pub mod automation;
 pub mod changes;
 mod chat;

@@ -51,6 +51,8 @@ pub struct TaskOptions {
     pub permission: Option<Permission>,
     /// 别的设备发来的哪条命令（命令编号），记在任务上（见 [`Task::origin`]）。
     pub origin: Option<String>,
+    /// Images that go with the request (files under `attachments/`), see [`Task::images`].
+    pub images: Vec<duolo_core::Image>,
 }
 
 /// 新任务的标题：选项里给了就用它，否则取需求的第一行。
@@ -807,6 +809,7 @@ impl Engine {
             plugin_grants: Default::default(),
             origin: opts.origin.clone(),
             plan: None,
+            images: opts.images.clone(),
             inbox: Vec::new(),
             answers: Vec::new(),
         };
@@ -853,6 +856,7 @@ impl Engine {
             plugin_grants: Default::default(),
             origin: opts.origin.clone(),
             plan: None,
+            images: opts.images.clone(),
             inbox: Vec::new(),
             answers: Vec::new(),
         };
@@ -1512,6 +1516,7 @@ impl Engine {
             // 需求已经随启动交给 Agent 了，排队的消息里有同样的话就不再发一遍。
             let prompt = self.state.task(key.task).map(|t| t.prompt.clone()).unwrap_or_default();
             self.drop_queued(key, &prompt);
+            self.remember_request_images(key);
         }
         if let Some(text) = paste_later {
             self.queue_message(key, text);
@@ -1810,6 +1815,8 @@ impl Engine {
                 CHANGES_IN_GIT,
             )),
         };
+        let images = self.request_images(key).1;
+        let prompt = prompt.map(|p| if images.is_empty() { p } else { plugin.with_image_refs(&p, &images) });
         let session = if resume { agent.session.as_deref() } else { assigned };
         let hooks = self.prepare_hooks(key, plugin);
         let instructions = self.instructions(task.id).filter(|_| {
@@ -1861,6 +1868,30 @@ impl Engine {
         let project = self.state.project(&task.project).map(|p| p.root.clone());
         let Some(repo) = task.repo.clone().or(project) else { return };
         let _ = plugin.trust(&self.home_of(key), &task.worktree, &repo);
+    }
+
+    /// The request's images when `key` is about to get the request in a new session: only the task's first writer
+    /// gets them, the agents after it get a handoff instead. Files gone meanwhile are left out.
+    pub(crate) fn request_images(&self, key: AgentKey) -> (Vec<duolo_core::Image>, Vec<PathBuf>) {
+        let Some(task) = self.state.task(key.task) else { return Default::default() };
+        let first_writer = task.agent(key.agent).is_some_and(|a| a.id == 0 && a.role == AgentRole::Writer);
+        let mut found = (Vec::new(), Vec::new());
+        for image in task.images.iter().filter(|_| first_writer) {
+            if let Some(path) = self.paths.image(image).filter(|p| p.is_file()) {
+                found.0.push(image.clone());
+                found.1.push(path);
+            }
+        }
+        found
+    }
+
+    /// After starting `key` with the request: its images go on the event the agent's record of it becomes.
+    pub(crate) fn remember_request_images(&mut self, key: AgentKey) {
+        let images = self.request_images(key).0;
+        let Some(task) = self.state.task(key.task) else { return };
+        let Some(agent) = task.agent(key.agent) else { return };
+        let sent = agent.prompt.clone().unwrap_or_else(|| task.prompt.clone());
+        self.remember_images(key.task, &sent, &images);
     }
 
     /// 任务里某个 Agent 的插件。

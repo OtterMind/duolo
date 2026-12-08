@@ -30,6 +30,66 @@ pub enum Speaker {
     Agent,
 }
 
+/// An image sent with a message. The computer keeps it as a file under `attachments/` ([`crate::Paths::image`]),
+/// named by `id`; a phone seals a copy onto the relay server first (see docs/design/attachments.md).
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Image {
+    /// Random base64url ([`Image::valid_id`]): the file's name on the computer, and the sealed copy's on the server.
+    pub id: String,
+    /// One of [`Image::TYPES`].
+    pub mime: String,
+    #[serde(default)]
+    pub width: u32,
+    #[serde(default)]
+    pub height: u32,
+    /// Size and SHA-256 (hex) of the image itself, checked once the sealed copy is opened.
+    #[serde(default)]
+    pub bytes: u64,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub sha256: String,
+    /// From a phone: the key (base64, 32 bytes) that opens the copy it sealed onto the server. Only ever inside an
+    /// end-to-end encrypted command; none once the image is on the computer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+}
+
+impl Image {
+    /// The images agents take, and their files' extensions.
+    pub const TYPES: &'static [(&'static str, &'static str)] =
+        &[("image/jpeg", "jpg"), ("image/png", "png"), ("image/webp", "webp"), ("image/gif", "gif")];
+    /// Most images in one message.
+    pub const MAX: usize = 9;
+
+    /// Ids are 16 to 64 base64url characters, so one never names a file outside `attachments/`.
+    pub fn valid_id(id: &str) -> bool {
+        (16..=64).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    }
+
+    /// The file's name, or None when the id or type isn't one Duolo takes.
+    pub fn file_name(&self) -> Option<String> {
+        let ext = Self::TYPES.iter().find(|(mime, _)| *mime == self.mime)?.1;
+        Self::valid_id(&self.id).then(|| format!("{}.{ext}", self.id))
+    }
+
+    /// The type of an image file by its extension (the reverse of [`Image::file_name`]).
+    pub fn mime_of(path: &std::path::Path) -> Option<&'static str> {
+        let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+        Self::TYPES.iter().find(|(_, e)| *e == ext).map(|(mime, _)| *mime)
+    }
+
+    /// The type of an image by its first bytes, None when it's none of [`Image::TYPES`].
+    pub fn sniff(data: &[u8]) -> Option<&'static str> {
+        Some(match data {
+            [0xFF, 0xD8, 0xFF, ..] => "image/jpeg",
+            [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, ..] => "image/png",
+            [b'G', b'I', b'F', b'8', ..] => "image/gif",
+            [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => "image/webp",
+            _ => return None,
+        })
+    }
+}
+
 /// The effective prompt and the plugins that changed it, in execution order.
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -60,6 +120,9 @@ pub enum EventKind {
         speaker: Speaker,
         agent: u32,
         text: String,
+        /// Images the user sent with it.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        images: Vec<Image>,
     },
     /// Agent 调用了一个工具。`tool` 是工具名（Read、Edit、Bash…），`target` 是文件路径或命令。
     Tool {
@@ -145,11 +208,17 @@ pub enum Command {
         writer: Option<String>,
         #[serde(default)]
         reviewer: Option<String>,
+        /// Images that go with the request ([`crate::wire::feature::IMAGES`]).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        images: Vec<Image>,
     },
     /// 给任务的 Agent 发一句话（Agent 没在运行时先接着上次的会话启动）。
     SendMessage {
         task: TaskId,
         text: String,
+        /// Images that go with it ([`crate::wire::feature::IMAGES`]); the text may then be empty.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        images: Vec<Image>,
     },
     /// 回答 Agent 正在等的选择，`option` 从 0 开始。
     /// `prompt` 是被回答的那条 [`EventKind::Prompt`] 的编号：Agent 已经在等别的了就不执行，

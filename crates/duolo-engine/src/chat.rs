@@ -104,8 +104,11 @@ impl Engine {
         // 丢掉就会在后台结束；还没发出去的话交给新的进程。
         self.available_agent(&self.plugin_of(key)?.kind())?;
         let unsent = self.take_unsent(key);
-        let queued: Vec<String> =
-            unsent.into_iter().chain(self.live.pending.remove(&key).into_iter().flatten()).collect();
+        let queued: Vec<duolo_chat::Outgoing> = unsent
+            .into_iter()
+            .map(duolo_chat::Outgoing::from)
+            .chain(self.live.pending.remove(&key).into_iter().flatten())
+            .collect();
         self.sessions.remove(&key);
         self.chats.remove(&key);
         self.forget_runtime(key);
@@ -177,6 +180,7 @@ impl Engine {
             resume_latest: resumed && agent.session.is_none() && !crate::live::shares_folder(&self.state, key),
             require_session: resumed,
             prompt: prompt.clone(),
+            images: if resumed || prompt.is_none() { Vec::new() } else { self.request_images(key).1 },
             permission: prefs.permission,
         };
         spec.env.extend(self.tool_session(key));
@@ -188,6 +192,7 @@ impl Engine {
         self.forget_runtime(key);
         if let Some(prompt) = prompt.filter(|_| !resumed) {
             self.drop_queued(key, &prompt);
+            self.remember_request_images(key);
         }
         self.chats.insert(key, chat);
         // A new session: it is the agent's once the chat has made it (see `chat_session`), so a first start that fails
@@ -225,8 +230,8 @@ impl Engine {
         }
         let queued = self.live.pending.remove(&key).unwrap_or_default();
         let Some(chat) = self.chats.get(&key) else { return false };
-        for text in note.iter().chain(&queued) {
-            chat.send(text);
+        for message in note.into_iter().map(duolo_chat::Outgoing::from).chain(queued) {
+            chat.send(message);
         }
         true
     }
@@ -283,10 +288,12 @@ impl Engine {
     fn record_history(&mut self, key: AgentKey, entries: Vec<Entry>) {
         let mut known: HashMap<EventKind, usize> = HashMap::new();
         for mut event in self.live.log.since(key.task, 0).unwrap_or_default() {
-            if let EventKind::Message { text, transform, .. } = &mut event.kind {
+            if let EventKind::Message { text, transform, images, .. } = &mut event.kind {
                 if let Some(audit) = transform.take() {
                     *text = audit.sent;
                 }
+                // Replayed without them.
+                images.clear();
             }
             *known.entry(event.kind).or_default() += 1;
         }
@@ -328,8 +335,12 @@ impl Engine {
 
 fn event_of(key: AgentKey, entry: Entry) -> EventKind {
     match entry {
-        Entry::User(text) => EventKind::Message { transform: None, speaker: Speaker::User, agent: key.agent, text },
-        Entry::Agent(text) => EventKind::Message { transform: None, speaker: Speaker::Agent, agent: key.agent, text },
+        Entry::User(text) => {
+            EventKind::Message { transform: None, images: Vec::new(), speaker: Speaker::User, agent: key.agent, text }
+        }
+        Entry::Agent(text) => {
+            EventKind::Message { transform: None, images: Vec::new(), speaker: Speaker::Agent, agent: key.agent, text }
+        }
         Entry::Tool { tool, target } => EventKind::Tool { agent: key.agent, tool, target },
     }
 }
@@ -449,12 +460,25 @@ mod tests {
         let launched = engine.lock().unwrap().state().task(task).unwrap().agent(key.agent).unwrap().launched;
         assert!(launched, "saved with its session");
 
-        // 手机发来的消息也走同一条路。
-        let sent = crate::ops::execute(&engine, Command::SendMessage { task, text: "again".into() });
+        // 手机发来的消息也走同一条路，带着图片；没收到的图片不发。
+        let paths = engine.lock().unwrap().paths().clone();
+        let image = crate::attachments::save_image(&paths, b"GIF89a\x01\x00\x01\x00").unwrap();
+        let mut missing = image.clone();
+        missing.id = "0000000000000000".into();
+        let refused =
+            crate::ops::execute(&engine, Command::SendMessage { task, text: "x".into(), images: vec![missing] });
+        assert_eq!(refused.error.as_deref(), Some("imageUnavailable"));
+        let images = vec![image.clone()];
+        let sent = crate::ops::execute(&engine, Command::SendMessage { task, text: "again".into(), images });
         assert!(sent.ok, "{sent:?}");
-        wait_for(&engine, "the second turn", |e| {
+        let events = wait_for(&engine, "the second turn", |e| {
             message(e, Speaker::User, "again") && message(e, Speaker::Agent, "Second turn.")
         });
+        let said = events.iter().find_map(|e| match &e.kind {
+            EventKind::Message { speaker: Speaker::User, text, images, .. } if text == "again" => Some(images.clone()),
+            _ => None,
+        });
+        assert_eq!(said, Some(vec![image]), "the event keeps the images");
         let status = wait_for(&engine, "idle", |e| {
             e.iter().any(|e| matches!(&e.kind, EventKind::Status { status, .. } if status == "idle"))
         });
@@ -675,7 +699,7 @@ mod tests {
             })
             .unwrap();
         engine.set_surface(task, Surface::Chat).unwrap();
-        engine.queue_message(key, "also add a header".into());
+        engine.queue_message(key, "also add a header");
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         while !matches!(engine.chats.get_mut(&key).unwrap().status(), duolo_chat::Status::Exited { .. }) {
             assert!(std::time::Instant::now() < deadline, "the chat did not stop");
@@ -710,7 +734,7 @@ mod tests {
         engine.poll_events();
         assert!(!engine.state().task(task).unwrap().agent(key.agent).unwrap().launched);
         // Kept here; the user interrupts: not sent when it is started again.
-        engine.queue_message(key, "also add a header".into());
+        engine.queue_message(key, "also add a header");
         assert!(engine.live.pending.contains_key(&key));
         engine.interrupt(task).unwrap();
         assert!(!engine.live.pending.contains_key(&key));
@@ -753,7 +777,13 @@ mod tests {
         let key = engine.writer_key(task).unwrap();
         engine.record(
             task,
-            EventKind::Message { transform: None, speaker: Speaker::User, agent: key.agent, text: "hi".into() },
+            EventKind::Message {
+                transform: None,
+                images: Vec::new(),
+                speaker: Speaker::User,
+                agent: key.agent,
+                text: "hi".into(),
+            },
         );
         let history = vec![
             Entry::User("hi".into()),

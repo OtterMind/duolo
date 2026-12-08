@@ -17,6 +17,7 @@ import {
 import { followHosts, merge as mergeHosts } from "./lib/hosts";
 import { allTasks, findTask, isLive, reviewState, userProjects, writerOf } from "./lib/format";
 import * as firstPrompt from "./lib/firstPrompt";
+import { dropImages } from "./lib/images";
 import { rememberPluginNames } from "./lib/pluginNames";
 import { disposeTask, setInputListener, setLinkHint } from "./lib/terminals";
 import { useVoice, type VoiceTarget } from "./lib/voice";
@@ -909,7 +910,8 @@ export function App() {
       else if (payload.type === "leave") setDragging(false);
       else if (payload.type === "drop") {
         setDragging(false);
-        if (payload.paths[0]) void addProjectRef.current(payload.paths[0]);
+        // Images go with the message being written; anything else is a project to add.
+        if (!dropImages(payload.paths) && payload.paths[0]) void addProjectRef.current(payload.paths[0]);
       }
     });
     return () => {

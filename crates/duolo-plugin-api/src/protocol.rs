@@ -893,7 +893,10 @@ mod tests {
     #[test]
     fn plugins_cannot_decide_for_the_user() {
         let task = TaskId(1);
-        assert_eq!(command_capability(&Command::SendMessage { task, text: "hi".into() }), Some(Capability::AgentSend));
+        assert_eq!(
+            command_capability(&Command::SendMessage { task, text: "hi".into(), images: Vec::new() }),
+            Some(Capability::AgentSend)
+        );
         assert_eq!(command_capability(&Command::CloseTask { task }), Some(Capability::TaskWrite));
         assert_eq!(command_capability(&Command::Answer { task, option: 0, prompt: None }), None);
         assert_eq!(command_capability(&Command::ApprovePlan { plan: 1, items: None }), None);

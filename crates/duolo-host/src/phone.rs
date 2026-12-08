@@ -910,7 +910,7 @@ mod tests {
         let late = UserError::HostNotResponding { host: "Ubuntu".into() };
         assert_eq!(error(late.clone(), &fork), "commandUnconfirmed");
         assert_eq!(error(UserError::HostNotConnected { host: "Ubuntu".into() }, &fork), "hostNotConnected");
-        let message = Command::SendMessage { task: TaskId(3), text: "hi".into() };
+        let message = Command::SendMessage { task: TaskId(3), text: "hi".into(), images: Vec::new() };
         assert_eq!(error(late, &message), "hostNotResponding");
     }
 
@@ -934,11 +934,14 @@ mod tests {
     #[test]
     fn commands_go_where_their_task_is() {
         let remote = crate::hosts::remote_task("wsl:Ubuntu", 5);
-        let send = Command::SendMessage { task: TaskId(remote), text: "go on".into() };
+        let send = Command::SendMessage { task: TaskId(remote), text: "go on".into(), images: Vec::new() };
         let (host, routed) = command_on(&send, ubuntu).unwrap();
         assert_eq!(host, "wsl:Ubuntu");
-        assert_eq!(routed, Command::SendMessage { task: TaskId(5), text: "go on".into() });
-        assert_eq!(command_on(&Command::SendMessage { task: TaskId(5), text: "x".into() }, ubuntu), None);
+        assert_eq!(routed, Command::SendMessage { task: TaskId(5), text: "go on".into(), images: Vec::new() });
+        assert_eq!(
+            command_on(&Command::SendMessage { task: TaskId(5), text: "x".into(), images: Vec::new() }, ubuntu),
+            None
+        );
         let create: Command = serde_json::from_value(serde_json::json!({
             "type": "create_task", "project": crate::hosts::remote_project("wsl:Ubuntu", "shop"), "prompt": "fix it"
         }))

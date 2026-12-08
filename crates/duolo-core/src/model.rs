@@ -281,6 +281,9 @@ pub struct Task {
     /// 调度 bot 按哪份方案建的（见 [`crate::dispatch`]），侧边栏按它把同一个需求的任务放在一起。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan: Option<crate::dispatch::PlanId>,
+    /// Images that go with the request: the first agent gets them with it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<crate::Image>,
     /// 别的进程（命令行、调度 bot）要发给写代码的 Agent 的话，由桌面应用取出来发送（Agent 进程属于它）。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub inbox: Vec<String>,

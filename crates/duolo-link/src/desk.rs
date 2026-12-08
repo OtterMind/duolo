@@ -356,7 +356,13 @@ mod tests {
             task: TaskId(task),
             seq,
             at: seq,
-            kind: EventKind::Message { transform: None, speaker: Speaker::Agent, agent: 0, text: text.into() },
+            kind: EventKind::Message {
+                transform: None,
+                images: Vec::new(),
+                speaker: Speaker::Agent,
+                agent: 0,
+                text: text.into(),
+            },
         }
     }
 
@@ -513,7 +519,7 @@ mod tests {
     fn runs_each_command_once_and_refuses_late_or_blind_answers() {
         let mut saved = Saved::default();
         let none = HashSet::new();
-        let send = Command::SendMessage { task: TaskId(1), text: "go".into() };
+        let send = Command::SendMessage { task: TaskId(1), text: "go".into(), images: Vec::new() };
         assert_eq!(check(&saved, &none, "c1", 1_000, &send, 2_000), Verdict::Run);
         let ok = CommandResult { ok: true, task: None, error: None };
         remember(&mut saved, "c1", 1_000, 2_000, &ok);
@@ -549,7 +555,7 @@ mod tests {
     #[test]
     fn a_resend_while_running_waits_for_the_first() {
         let mut saved = Saved::default();
-        let send = Command::SendMessage { task: TaskId(1), text: "go".into() };
+        let send = Command::SendMessage { task: TaskId(1), text: "go".into(), images: Vec::new() };
         start(&mut saved, "c1", 1_000, 1_000);
         let busy = HashSet::from(["c1".to_string()]);
         assert_eq!(check(&saved, &busy, "c1", 1_000, &send, 1_500), Verdict::Busy);
@@ -572,8 +578,9 @@ mod tests {
             branch: None,
             writer: None,
             reviewer: None,
+            images: Vec::new(),
         };
-        let send = Command::SendMessage { task: TaskId(1), text: "go".into() };
+        let send = Command::SendMessage { task: TaskId(1), text: "go".into(), images: Vec::new() };
         start(&mut saved, "c1", 1_000, 1_000);
         start(&mut saved, "c2", 1_000, 1_000);
         assert_eq!(check(&saved, &none, "c1", 1_000, &create, 2_000), Verdict::Recover);

@@ -38,9 +38,12 @@ pub mod feature {
     /// [`super::PhoneMessage::Changes`] and [`super::PhoneMessage::FileDiff`]: the files a task changed and their diffs.
     pub const CHANGES: &str = "changes";
 
+    /// Images with [`crate::Command::SendMessage`] and [`crate::Command::CreateTask`], sealed onto the server first.
+    pub const IMAGES: &str = "images";
+
     /// Everything this version can do, in the overview.
     pub const ALL: &[&str] =
-        &[REVIEW_WITH, CANCEL_REVIEW, SEND_FINDINGS, REVIEW_ROUNDS, HANDOFF, ACCOUNTS, DECIDE_SEEN, CHANGES];
+        &[REVIEW_WITH, CANCEL_REVIEW, SEND_FINDINGS, REVIEW_ROUNDS, HANDOFF, ACCOUNTS, DECIDE_SEEN, CHANGES, IMAGES];
 
     /// What phones say they can read (`PhoneMessage::Sync::features`).
     pub mod phone {
@@ -1169,7 +1172,7 @@ mod tests {
         let answer = Command::Answer { task: TaskId(1), option: 0, prompt: Some(3) };
         assert!(!answer.is_expired(1_000, 1_000 + LIVE_COMMAND_TTL_MS));
         assert!(answer.is_expired(1_000, 1_001 + LIVE_COMMAND_TTL_MS));
-        let message = Command::SendMessage { task: TaskId(1), text: "hi".into() };
+        let message = Command::SendMessage { task: TaskId(1), text: "hi".into(), images: Vec::new() };
         assert!(!message.is_expired(1_000, 1_001 + LIVE_COMMAND_TTL_MS));
         assert!(message.is_expired(0, COMMAND_TTL_MS + 1));
         assert!(!message.is_expired(5_000, 1_000), "手机的时钟快一点不算过期");

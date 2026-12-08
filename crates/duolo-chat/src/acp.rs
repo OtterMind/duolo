@@ -3,14 +3,19 @@
 //! 权限的模式各家叫法不一样，不设；选了都不问时，问能不能做直接回答允许。
 
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde_json::{json, Value};
 
 use crate::conversation::{tool_name, Conversation};
 use crate::rpc::{wait, Failure, Incoming, RpcError};
-use crate::{Driver, Link, Spec, SETUP_TIMEOUT};
+use crate::{Driver, Link, Outgoing, Spec, SETUP_TIMEOUT};
 
-pub(crate) struct Acp;
+#[derive(Default)]
+pub(crate) struct Acp {
+    /// The agent takes images in prompts (`promptCapabilities.image`); otherwise it gets their paths.
+    images: AtomicBool,
+}
 
 impl Driver for Acp {
     fn incoming(&self, link: &Link, message: Incoming) {
@@ -46,6 +51,7 @@ impl Driver for Acp {
             "clientInfo": {"name": "duolo", "version": env!("CARGO_PKG_VERSION")},
         });
         let caps = wait(&link.rpc.request("initialize", init), Some(SETUP_TIMEOUT))?["agentCapabilities"].clone();
+        self.images.store(caps["promptCapabilities"]["image"].as_bool() == Some(true), Ordering::Relaxed);
         let cwd = spec.cwd.display().to_string();
         let earlier = match &spec.session {
             Some(id) => Some(id.clone()),
@@ -88,8 +94,9 @@ impl Driver for Acp {
         Ok(())
     }
 
-    fn prompt(&self, link: &Link, text: &str) -> Result<(), String> {
-        let prompt = json!({"sessionId": link.session(), "prompt": [{"type": "text", "text": text}]});
+    fn prompt(&self, link: &Link, message: &Outgoing) -> Result<(), String> {
+        let prompt =
+            json!({"sessionId": link.session(), "prompt": content(message, self.images.load(Ordering::Relaxed))});
         match wait(&link.rpc.request("session/prompt", prompt), None) {
             Err(Failure::Rejected(err)) => Err(err.message),
             _ => Ok(()),
@@ -101,6 +108,19 @@ impl Driver for Acp {
             link.rpc.notify("session/cancel", json!({"sessionId": session}));
         }
     }
+}
+
+/// What the user says. Agents that don't take images get their paths, to open the files themselves.
+fn content(message: &Outgoing, images: bool) -> Vec<Value> {
+    if !images {
+        return vec![json!({"type": "text", "text": message.text_with_paths()})];
+    }
+    let images = message
+        .inline_images()
+        .into_iter()
+        .map(|(mime, data)| json!({"type": "image", "mimeType": mime, "data": data}));
+    let text = Some(message.text.trim()).filter(|t| !t.is_empty()).map(|text| json!({"type": "text", "text": text}));
+    text.into_iter().chain(images).collect()
 }
 
 /// 这个目录里最近的一次会话。
@@ -176,6 +196,15 @@ mod tests {
     }
 
     const OPENCODE: &str = include_str!("../tests/fixtures/opencode-1.19.6.txt");
+
+    #[test]
+    fn images_go_inline_when_the_agent_takes_them() {
+        let message = crate::with_png("Why is this red?");
+        let inline = content(&message, true);
+        assert_eq!(inline[1], json!({"type": "image", "mimeType": "image/png", "data": "iVBORw0KGgo="}));
+        let path = message.images[0].display().to_string();
+        assert_eq!(content(&message, false), [json!({"type": "text", "text": format!("Why is this red?\n{path}")})]);
+    }
 
     #[test]
     fn real_session_becomes_a_conversation() {

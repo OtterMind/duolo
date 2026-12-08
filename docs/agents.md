@@ -60,6 +60,7 @@ env = { TOY_NO_UPDATE = "1" }    # 启动时设置的环境变量（同上，例
 prompt = "argument"        # 第一句话怎么给：argument（最后一个参数）、flag、paste（准备好后粘贴）
 prompt_flag = "--prompt="  # prompt = "flag" 时，和第一句话拼成一个参数
 separator = "--"           # 放在第一句话前面。不写时，以 - 开头的第一句话前面会加一个空格
+image_ref = "@{path}"      # 消息带的图片在终端里怎么写，{path} 换成图片文件的路径。不写时就是路径本身（能认出粘贴、拖进来的图片文件的 Agent 会当成附件）
 resume_args = ["--continue"]     # 恢复这个目录里上一次会话（还不知道会话编号时用）。"最近一次"不分 worktree 的不要写
 resume_session_args = ["--resume", "{session}"]  # 按编号恢复，{session} 换成会话编号
 session_id_args = ["--session-id", "{session}"]  # 新开会话时由 Duolo 定编号（UUID）。没有这个参数的，从会话记录里认

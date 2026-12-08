@@ -18,6 +18,7 @@ pub const HOME_ENV: &str = "DUOLO_HOME";
 ///   updates/      a downloaded new version of Duolo, installed at the next start
 ///   wt/           每个任务的 git worktree
 ///   review/       审阅时的临时副本，审阅完就删
+///   attachments/  images sent with messages, `<id>.<ext>` (see docs/design/attachments.md)
 ///   hooks/        Agent 的钩子事件：`<任务>-<Agent>/` 里一个事件一个文件，`<任务>-<Agent>.settings.json` 是交给它的设置
 /// ```
 #[derive(Debug, Clone)]
@@ -101,6 +102,16 @@ impl Paths {
     /// Duolo's own logs, for working out what went wrong afterwards (`logs/link.log`).
     pub fn logs(&self) -> PathBuf {
         self.root.join("logs")
+    }
+
+    /// Images sent with messages, one file each, named by their id ([`crate::Image::file_name`]).
+    pub fn attachments(&self) -> PathBuf {
+        self.root.join("attachments")
+    }
+
+    /// Where `image` is kept, or None when its id or type isn't one Duolo takes.
+    pub fn image(&self, image: &crate::Image) -> Option<PathBuf> {
+        image.file_name().map(|name| self.attachments().join(name))
     }
 
     /// Programs Duolo downloads to run plugins (`runtime/node-<version>/`) and the shared JS plugin runner.

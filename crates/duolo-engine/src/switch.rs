@@ -266,6 +266,7 @@ carry over, so you get this handoff instead."
             plugin_grants: Default::default(),
             origin: None,
             plan: None,
+            images: parent.images,
             inbox: Vec::new(),
             answers: Vec::new(),
         };
@@ -376,7 +377,13 @@ mod tests {
         assert_eq!(read_when_written(&worktree.join("started-claude")), "Export orders as CSV");
         engine.record(
             id,
-            EventKind::Message { transform: None, speaker: Speaker::User, agent: 0, text: "Use semicolons".into() },
+            EventKind::Message {
+                transform: None,
+                images: Vec::new(),
+                speaker: Speaker::User,
+                agent: 0,
+                text: "Use semicolons".into(),
+            },
         );
 
         let next = engine.switch_writer(id, AgentKind("codex".into())).unwrap();
@@ -513,6 +520,7 @@ mod tests {
             id,
             EventKind::Message {
                 transform: None,
+                images: Vec::new(),
                 speaker: Speaker::User,
                 agent: codex.agent,
                 text: "Add a total row".into(),
@@ -525,7 +533,7 @@ mod tests {
         let task = engine.state().task(id).unwrap();
         assert_eq!(task.retired.iter().map(|a| a.id).collect::<Vec<_>>(), [codex.agent]);
         assert!(task.agents[0].resume_note.is_none() && task.agents[0].left.is_none());
-        let note = engine.live.pending.get(&back).and_then(|q| q.first()).cloned().unwrap();
+        let note = engine.queued_texts(back).and_then(|q| q.into_iter().next()).unwrap();
         assert!(note.starts_with("You are back on this task"), "{note}");
         assert!(note.contains(" User] Add a total row") && !note.contains("Export orders"), "只说它不知道的：{note}");
         assert!(note.contains(&format!("git diff {}", left.commit.as_deref().unwrap())), "{note}");
@@ -559,7 +567,7 @@ mod tests {
         let id = app.create_task(&project, "Export orders as CSV").unwrap();
         let first = app.writer_key(id).unwrap();
         app.start_agent(first).unwrap();
-        app.queue_message(first, "also add a header".into());
+        app.queue_message(first, "also add a header");
 
         let mut cli = Engine::open(Paths::at(dir.path().join("home"))).unwrap();
         let next = cli.switch_writer(id, AgentKind("codex".into())).unwrap();
@@ -616,6 +624,7 @@ mod tests {
             id,
             EventKind::Message {
                 transform: None,
+                images: Vec::new(),
                 speaker: Speaker::User,
                 agent: 0,
                 text: "Export orders as CSV".into(),
@@ -624,11 +633,17 @@ mod tests {
         for n in 0..40 {
             let (speaker, text) =
                 if n % 2 == 0 { (Speaker::User, format!("Step {n}")) } else { (Speaker::Agent, "z".repeat(2_000)) };
-            engine.record(id, EventKind::Message { transform: None, speaker, agent: 0, text });
+            engine.record(id, EventKind::Message { transform: None, images: Vec::new(), speaker, agent: 0, text });
         }
         engine.record(
             id,
-            EventKind::Message { transform: None, speaker: Speaker::User, agent: 0, text: "Last ask".into() },
+            EventKind::Message {
+                transform: None,
+                images: Vec::new(),
+                speaker: Speaker::User,
+                agent: 0,
+                text: "Last ask".into(),
+            },
         );
 
         let task = engine.state().task(id).unwrap().clone();
@@ -662,8 +677,13 @@ mod tests {
     fn duolos_own_notes_are_not_recorded_as_the_user() {
         let (_dir, mut engine, project) = engine();
         let id = engine.create_task(&project, "Export orders as CSV").unwrap();
-        let user =
-            |text: &str| EventKind::Message { transform: None, speaker: Speaker::User, agent: 0, text: text.into() };
+        let user = |text: &str| EventKind::Message {
+            transform: None,
+            images: Vec::new(),
+            speaker: Speaker::User,
+            agent: 0,
+            text: text.into(),
+        };
         assert!(engine.record(id, user(&format!("{TAKEOVER_INTRO} from another agent (Codex).\n…"))).is_none());
         assert!(engine.record(id, user(&duolo_core::t("account.continue"))).is_none());
         assert!(engine.record(id, user("Add a total row")).is_some());

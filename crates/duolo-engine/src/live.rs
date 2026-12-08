@@ -4,13 +4,14 @@
 //! 引擎自己（任务建好、改名、审阅、改动统计）。界面定期调用 [`Engine::poll_events`] 取新事件。
 //! 别的设备能对这台电脑做的事（`Command`）统一由 [`crate::ops::execute`] 执行。
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use duolo_agent::{Entry, Home, HookEvent, Sessions, Watch};
-use duolo_core::{AgentKey, AgentRole, EventKind, Speaker, State, TaskEvent, TaskId, UserError};
+use duolo_chat::Outgoing;
+use duolo_core::{AgentKey, AgentRole, EventKind, Image, Speaker, State, TaskEvent, TaskId, UserError};
 use duolo_pty::{AgentState, Reported};
 
 use crate::engine::Engine;
@@ -55,7 +56,10 @@ pub(crate) struct LiveState {
     pub(crate) prompt: HashMap<AgentKey, OpenPrompt>,
     diff: HashMap<TaskId, duolo_git::DiffStat>,
     /// Agent 还没准备好时收到的消息，准备好后再发。
-    pub(crate) pending: HashMap<AgentKey, Vec<String>>,
+    pub(crate) pending: HashMap<AgentKey, Vec<Outgoing>>,
+    /// Images of messages sent, with the text sent, until the agent's record of the message is read back (see
+    /// `record`): the agent's record has no images, or only their paths.
+    sent_images: HashMap<TaskId, VecDeque<(String, Vec<Image>)>>,
     /// A command to type into a shell once it is ready, without Enter (see `early_exit`).
     pub(crate) typed: HashMap<AgentKey, String>,
     /// Original text and audit details for sent prompts awaiting their transcript echo.
@@ -322,6 +326,7 @@ impl LiveState {
             prompt: HashMap::new(),
             diff: HashMap::new(),
             pending: HashMap::new(),
+            sent_images: HashMap::new(),
             typed: HashMap::new(),
             rewrites: HashMap::new(),
             settled: HashSet::new(),
@@ -437,10 +442,16 @@ impl Engine {
 
     /// Keep the user's words in conversation history and attach the effective input for auditing.
     pub(crate) fn record(&mut self, task: TaskId, mut kind: EventKind) -> Option<u64> {
-        if let EventKind::Message { speaker: Speaker::User, agent, text, transform } = &mut kind {
+        if let EventKind::Message { speaker: Speaker::User, agent, text, transform, images } = &mut kind {
+            if let Some((sent, sent_images)) = self.take_sent_images(task, text) {
+                *text = sent;
+                *images = sent_images;
+            }
             // Read back from the agent's transcript, what Duolo told it (a handoff, "continue") is not the user's;
             // a request the user passed on with it is.
-            *text = crate::handoff::user_words(text)?.to_string();
+            if !text.is_empty() || images.is_empty() {
+                *text = crate::handoff::user_words(text)?.to_string();
+            }
             if let Some(queue) = self.live.rewrites.get_mut(&AgentKey { task, agent: *agent }) {
                 if let Some(i) = queue.iter().position(|(_, t)| t.sent == *text) {
                     if let Some((original, audit)) = queue.remove(i) {
@@ -491,12 +502,20 @@ impl Engine {
         self.remember_sessions(sessions);
         for (key, entry) in found {
             let kind = match entry {
-                Entry::User(text) => {
-                    EventKind::Message { transform: None, speaker: Speaker::User, agent: key.agent, text }
-                }
-                Entry::Agent(text) => {
-                    EventKind::Message { transform: None, speaker: Speaker::Agent, agent: key.agent, text }
-                }
+                Entry::User(text) => EventKind::Message {
+                    transform: None,
+                    images: Vec::new(),
+                    speaker: Speaker::User,
+                    agent: key.agent,
+                    text,
+                },
+                Entry::Agent(text) => EventKind::Message {
+                    transform: None,
+                    images: Vec::new(),
+                    speaker: Speaker::Agent,
+                    agent: key.agent,
+                    text,
+                },
                 Entry::Tool { tool, target } => EventKind::Tool { agent: key.agent, tool, target },
             };
             self.record(key.task, kind);
@@ -663,11 +682,13 @@ impl Engine {
                     if self.live.pending.get(&key).is_some_and(Vec::is_empty) {
                         self.live.pending.remove(&key);
                     }
-                    if let Some(text) = next {
+                    if let Some(message) = next {
+                        let text = self.terminal_text(key, &message);
                         let _ = self.paste(key, &text, true);
                     }
                 } else if let Some(queued) = self.live.pending.remove(&key) {
-                    for text in queued {
+                    for message in queued {
+                        let text = self.terminal_text(key, &message);
                         let _ = self.paste(key, &text, true);
                     }
                 }
@@ -886,7 +907,8 @@ impl Engine {
 
     /// 替用户发一句话（粘贴并回车）。Agent 停在要选的列表上（信任目录、是否升级、是否允许）时，
     /// 回车会变成替用户选，所以先排着，等用户选完再发。
-    pub fn submit(&mut self, key: AgentKey, text: &str) -> Result<()> {
+    pub fn submit(&mut self, key: AgentKey, message: impl Into<Outgoing>) -> Result<()> {
+        let message = message.into();
         self.require_task_plugin(key.task)?;
         self.note_turn(key);
         // 聊天模式下没有对话框会被回车选中：正在干活时排在后面，这一轮结束再发。
@@ -895,11 +917,11 @@ impl Engine {
                 duolo_chat::Status::Exited { .. } => return Err(UserError::AgentNotRunning.into()),
                 // Kept here until the chat has picked its session up, and after what was kept before (see
                 // `Engine::chat_ready`).
-                duolo_chat::Status::Starting => self.live.pending.entry(key).or_default().push(text.to_string()),
-                _ if !self.chat_ready(key) => self.live.pending.entry(key).or_default().push(text.to_string()),
+                duolo_chat::Status::Starting => self.live.pending.entry(key).or_default().push(message),
+                _ if !self.chat_ready(key) => self.live.pending.entry(key).or_default().push(message),
                 _ => {
                     if let Some(chat) = self.chats.get(&key) {
-                        chat.send(text);
+                        chat.send(message);
                     }
                 }
             }
@@ -911,10 +933,66 @@ impl Engine {
         // Behind messages already waiting: they go first.
         let waiting = self.live.pending.get(&key).is_some_and(|q| !q.is_empty());
         if !waiting && self.accepts_message(key) {
-            return self.paste(key, text, true);
+            let text = self.terminal_text(key, &message);
+            return self.paste(key, &text, true);
         }
-        self.queue_message(key, text.to_string());
+        self.queue_message(key, message);
         Ok(())
+    }
+
+    /// The texts of the messages queued for `key`.
+    #[cfg(test)]
+    pub(crate) fn queued_texts(&self, key: AgentKey) -> Option<Vec<String>> {
+        self.live.pending.get(&key).map(|queue| queue.iter().map(|m| m.text.clone()).collect())
+    }
+
+    /// What to type into an agent's terminal for `message`: images go by their paths, as the agent declares.
+    pub(crate) fn terminal_text(&self, key: AgentKey, message: &Outgoing) -> String {
+        match self.plugin_of(key) {
+            Ok(plugin) if !message.images.is_empty() => plugin.with_image_refs(&message.text, &message.images),
+            _ => message.text.clone(),
+        }
+    }
+
+    /// The files of images sent with a message; an error when one isn't on this computer.
+    pub(crate) fn image_files(&self, images: &[Image]) -> Result<Vec<PathBuf>> {
+        if images.len() > Image::MAX {
+            return Err(UserError::TooManyImages.into());
+        }
+        images
+            .iter()
+            .map(|image| {
+                self.paths.image(image).filter(|path| path.is_file()).ok_or(UserError::ImageUnavailable.into())
+            })
+            .collect()
+    }
+
+    /// Remembers the images of a message sent as `sent`, for the event the agent's record of it becomes.
+    pub(crate) fn remember_images(&mut self, task: TaskId, sent: &str, images: &[Image]) {
+        if images.is_empty() {
+            return;
+        }
+        let queue = self.live.sent_images.entry(task).or_default();
+        if queue.len() >= 100 {
+            queue.pop_front();
+        }
+        queue.push_back((sent.trim().to_string(), images.to_vec()));
+    }
+
+    /// The images sent with the message the agent records as `text`, and the text as sent. Messages go in order, so
+    /// only the oldest waiting is looked at. The record may name the images its own way (paths, `[Image #1]`), so
+    /// it is taken when it contains what was sent.
+    fn take_sent_images(&mut self, task: TaskId, text: &str) -> Option<(String, Vec<Image>)> {
+        let queue = self.live.sent_images.get_mut(&task)?;
+        let (sent, _) = queue.front()?;
+        if !sent.is_empty() && !text.contains(sent.as_str()) {
+            return None;
+        }
+        let taken = queue.pop_front();
+        if queue.is_empty() {
+            self.live.sent_images.remove(&task);
+        }
+        taken
     }
 
     /// 给任务写代码的 Agent 发一句话并发送。Agent 没在运行时接着上次的会话启动，准备好后再发。
@@ -926,26 +1004,44 @@ impl Engine {
     /// [`Engine::send_message`] where the agent gets `sent` (the text after the prompt hooks) while the task is
     /// named after what the user wrote. A blank task's first message becomes its request as the user wrote it.
     pub(crate) fn send_message_as(&mut self, task: TaskId, text: &str, sent: &str) -> Result<()> {
+        self.send_message_with(task, text, sent, &[])
+    }
+
+    /// [`Engine::send_message_as`] with images (files under `attachments/`); the text may then be empty.
+    pub(crate) fn send_message_with(&mut self, task: TaskId, text: &str, sent: &str, images: &[Image]) -> Result<()> {
         self.require_task_plugin(task)?;
         let text = text.trim();
-        if text.is_empty() {
+        if text.is_empty() && images.is_empty() {
             return Ok(());
         }
+        let files = self.image_files(images)?;
 
         let key = self.writer_key(task)?;
         let t = self.state.task(task).ok_or(UserError::TaskNotFound)?;
         // 还没启动过的空白任务：这句话成为它的需求，随启动交给 Agent，不用再发一遍。
         // 调度 bot 没有需求（见 `name_task`），它的第一句话照常发。
-        let becomes_prompt =
-            t.prompt.is_empty() && t.agent(key.agent).is_some_and(|a| !a.launched) && self.state.bot != Some(task);
+        let becomes_prompt = !text.is_empty()
+            && t.prompt.is_empty()
+            && t.agent(key.agent).is_some_and(|a| !a.launched)
+            && self.state.bot != Some(task);
         let initial = (becomes_prompt && sent != text).then_some((key.agent, sent));
+        if becomes_prompt && !images.is_empty() {
+            self.update(|state| {
+                state.task_mut(task).ok_or(UserError::TaskNotFound)?.images = images.to_vec();
+                Ok(())
+            })?;
+        }
         self.name_task_with_prompt(task, text, None, initial)?;
+        let message = Outgoing { text: sent.trim().to_string(), images: files };
         if self.is_running(key) {
-            self.submit(key, sent)
+            self.remember_images(task, sent, images);
+            self.submit(key, message)
         } else {
+            // Started with the request: it remembers the request's images itself.
             self.start_agent(key)?;
             if !becomes_prompt {
-                self.queue_message(key, sent.to_string());
+                self.remember_images(task, sent, images);
+                self.queue_message(key, message);
             }
             Ok(())
         }
@@ -954,7 +1050,7 @@ impl Engine {
     /// 排队的消息里去掉和 `text` 一样的。
     pub(crate) fn drop_queued(&mut self, key: AgentKey, text: &str) {
         if let Some(queue) = self.live.pending.get_mut(&key) {
-            queue.retain(|queued| queued != text);
+            queue.retain(|queued| *queued != text);
             if queue.is_empty() {
                 self.live.pending.remove(&key);
             }
@@ -967,7 +1063,8 @@ impl Engine {
     }
 
     /// 刚启动的 Agent 准备好之后再发这句话（并回车）。
-    pub(crate) fn queue_message(&mut self, key: AgentKey, text: String) {
+    pub(crate) fn queue_message(&mut self, key: AgentKey, message: impl Into<Outgoing>) {
+        let message = message.into();
         self.note_turn(key);
         // 聊天模式下由它自己排队：准备好、上一轮结束再发。Until it is ready, here: a chat that fails to start would
         // lose them.
@@ -977,11 +1074,11 @@ impl Engine {
             .is_some_and(|c| !matches!(c.status(), duolo_chat::Status::Starting | duolo_chat::Status::Exited { .. }));
         if ready && self.chat_ready(key) {
             if let Some(chat) = self.chats.get(&key) {
-                chat.send(&text);
+                chat.send(message);
             }
             return;
         }
-        self.live.pending.entry(key).or_default().push(text);
+        self.live.pending.entry(key).or_default().push(message);
     }
 
     /// 回答 Agent 正在等的选择（`option` 从 0 开始），等于在终端里按这个选项的编号（画面上写的，不一定连续）。
@@ -1088,8 +1185,11 @@ impl Engine {
             self.live.rewrites.entry(successor).or_default().extend(rewrites);
         }
         let unsent = self.take_unsent(key);
-        let queued: Vec<String> =
-            unsent.into_iter().chain(self.live.pending.remove(&key).into_iter().flatten()).collect();
+        let queued: Vec<Outgoing> = unsent
+            .into_iter()
+            .map(Outgoing::from)
+            .chain(self.live.pending.remove(&key).into_iter().flatten())
+            .collect();
         if let Some(successor) = successor.filter(|_| !queued.is_empty()) {
             self.live.pending.entry(successor).or_default().extend(queued);
         }
@@ -1103,6 +1203,7 @@ impl Engine {
         self.live.settling.retain(|k, _| k.task != task);
         self.live.prompt.retain(|k, _| k.task != task);
         self.live.pending.retain(|k, _| k.task != task);
+        self.live.sent_images.remove(&task);
         self.live.submitting.retain(|k, _| k.task != task);
         self.live.held.retain(|k, _| k.task != task);
         self.live.rewrites.retain(|k, _| k.task != task);
@@ -1208,6 +1309,7 @@ mod tests {
                 branch: None,
                 writer: None,
                 reviewer: None,
+                images: Vec::new(),
             },
         );
         assert!(result.ok, "{result:?}");
@@ -1275,7 +1377,10 @@ mod tests {
     #[test]
     fn errors_come_back_as_codes() {
         let (_dir, engine, _) = engine("cat");
-        let result = execute(&Mutex::new(engine), Command::SendMessage { task: TaskId(99), text: "hi".into() });
+        let result = execute(
+            &Mutex::new(engine),
+            Command::SendMessage { task: TaskId(99), text: "hi".into(), images: Vec::new() },
+        );
         assert_eq!(result, CommandResult { ok: false, task: None, error: Some("taskNotFound".into()) });
     }
 
@@ -1727,7 +1832,7 @@ mod tests {
         }
         wait_screen(&mut engine, key, "Esc 取消");
         engine.submit(key, "and Excel").unwrap();
-        assert_eq!(engine.live.pending.get(&key).map(Vec::as_slice), Some(&["and Excel".to_string()][..]));
+        assert_eq!(engine.queued_texts(key), Some(vec!["and Excel".to_string()]));
         assert!(!screen(&engine, key).contains("and Excel"), "not typed into the choice");
         engine.shutdown();
     }
@@ -1760,7 +1865,7 @@ mod tests {
             }
             let shown = screen(&engine, key);
             assert!(!shown.contains("SENT:and"), "{edit}: nothing sent for them: {shown}");
-            assert_eq!(engine.live.pending.get(&key).map(Vec::as_slice), Some(&["and PDF".to_string()][..]));
+            assert_eq!(engine.queued_texts(key), Some(vec!["and PDF".to_string()]));
             engine.write(key, b"\r").unwrap();
             wait_screen(&mut engine, key, "SENT:and PDF");
             let shown = screen(&engine, key);
@@ -1867,7 +1972,7 @@ mod tests {
         engine.live.submitting.insert(key, pasted);
         engine.live.pending.insert(key, vec!["and a footer".into()]);
         engine.hand_over(key, Some(next));
-        assert_eq!(engine.live.pending.get(&next), Some(&vec!["add a header".to_string(), "and a footer".into()]));
+        assert_eq!(engine.queued_texts(next), Some(vec!["add a header".to_string(), "and a footer".into()]));
         assert!(!engine.live.submitting.contains_key(&key));
 
         let entered = Submitting::new("sent maybe", None, Duration::ZERO, None, 0);
@@ -1881,7 +1986,7 @@ mod tests {
         engine.live.submitting.insert(key, pasted);
         engine.hold_mine(key);
         engine.hand_over(key, Some(next));
-        assert_eq!(engine.live.pending.get(&next), Some(&vec!["add a header".to_string()]));
+        assert_eq!(engine.queued_texts(next), Some(vec!["add a header".to_string()]));
         engine.shutdown();
     }
 
@@ -1894,7 +1999,7 @@ mod tests {
         engine.start_agent(key).unwrap();
         wait_screen(&mut engine, key, "SENT:Export orders");
         settle_sends(&mut engine);
-        engine.submit(key, &"x".repeat(200_000)).unwrap();
+        engine.submit(key, "x".repeat(200_000)).unwrap();
         engine.submit(key, "and PDF").unwrap();
         let deadline = Instant::now() + Duration::from_secs(30);
         while !screen(&engine, key).contains("SENT:and PDF") {
@@ -2566,7 +2671,7 @@ mod tests {
         let task = engine.create_task(&project, "Export orders as CSV").unwrap();
         let key = engine.writer_key(task).unwrap();
         engine.start_agent(key).unwrap();
-        engine.queue_message(key, "hello".into());
+        engine.queue_message(key, "hello");
         let until = Instant::now() + Duration::from_secs(3);
         while Instant::now() < until {
             engine.poll_events();

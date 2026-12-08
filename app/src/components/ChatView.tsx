@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { ArrowUp, ChevronRight, FilePen, FileText, Globe, Mic, Plus, Search, Square, SquareTerminal, Trash2, Wrench } from "lucide-react";
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { ArrowUp, ChevronRight, FilePen, FileText, Globe, ImagePlus, Mic, Plus, Search, Square, SquareTerminal, Trash2, Wrench } from "lucide-react";
 
 import { errorMessage, useT } from "../i18n";
 import { api, type Agent, type Task, type TaskEvent } from "../lib/api";
@@ -12,6 +13,8 @@ import { botAskShown } from "../lib/botAsk";
 import { kbd } from "../lib/platform";
 import { useTalkKey } from "../lib/voiceSwitch";
 import type { Voice, VoiceTarget } from "../lib/voice";
+import { pastedImages, useImageDraft } from "../lib/images";
+import { DraftImages, MessageImages } from "./Images";
 import { Markdown } from "./Markdown";
 import { PermissionMenu, useLaunchSettings } from "./PermissionMenu";
 import { RunningIcon } from "./StatusIcon";
@@ -48,6 +51,7 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onError }: P
   const stick = useRef(true);
   const [starting, setStarting] = useState(false);
   const panel = useBotPanel();
+  const pics = useImageDraft(onError);
   // Text another page asked to put in the bot's input (`askBot`), for the user to finish and send.
   useEffect(() => {
     if (!bot) return;
@@ -156,11 +160,22 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onError }: P
 
   const sendText = async (value: string) => {
     const said = value.trim();
-    if (!said) return;
+    if (!pics.ready || (!said && pics.images.length === 0)) return;
+    const images = pics.take();
     stick.current = true;
     setText("");
-    if (!(await run({ type: "send_message", task: task.id, text: said }))) setText(said);
+    if (!(await run({ type: "send_message", task: task.id, text: said, ...(images.length > 0 && { images }) }))) {
+      setText(said);
+      pics.restore(images);
+    }
   };
+  const pickImages = async () => {
+    const picked = await openDialog({ multiple: true, filters: [{ name: t("chat.image"), extensions: ["png", "jpg", "jpeg", "webp", "gif"] }] });
+    const paths = Array.isArray(picked) ? picked : typeof picked === "string" ? [picked] : [];
+    if (paths.length > 0) pics.addPaths(paths);
+    input.current?.focus();
+  };
+  const sendable = pics.ready && (!!text.trim() || pics.images.length > 0);
   const send = () => sendText(text);
   const stop = () => void run({ type: "interrupt", task: task.id });
 
@@ -289,6 +304,7 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onError }: P
             <ChevronRight size={12} strokeWidth={2} className="dim" />
           </button>
         )}
+        <DraftImages images={pics.images} onRemove={pics.remove} />
         <div className={`chat-input ${recording ? "is-recording" : ""}`} data-focus-home>
           {bot && (
             <button className="icon-btn chat-more" title={t("bot.panelCan")} aria-label={t("bot.panelCan")} onClick={() => showBotPanel("can")}>
@@ -302,8 +318,18 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onError }: P
             placeholder={recording ? t("voice.listening") : bot ? t("bot.placeholder") : t("chat.placeholder", { agent: agent.name })}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={onKey}
+            onPaste={(e) => {
+              // Copied cells and file names come with a picture of themselves: the text is what was meant.
+              const files = pastedImages(e.clipboardData);
+              if (files.length === 0 || e.clipboardData.getData("text/plain").trim()) return;
+              e.preventDefault();
+              pics.addFiles(files);
+            }}
             readOnly={recording}
           />
+          <button className="icon-btn" title={t("chat.addImage")} aria-label={t("chat.addImage")} onClick={() => void pickImages()}>
+            <ImagePlus size={15} strokeWidth={1.75} />
+          </button>
           {launchSettings && (
             <PermissionMenu
               agent={agent.kind}
@@ -322,12 +348,12 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onError }: P
               <Mic size={15} strokeWidth={1.75} />
             </button>
           )}
-          {running && !text.trim() ? (
+          {running && !text.trim() && pics.images.length === 0 ? (
             <button className="icon-btn chat-send" title={`${t("chat.stop")} (Esc)`} onClick={stop}>
               <Square size={12} strokeWidth={2.5} fill="currentColor" />
             </button>
           ) : (
-            <button className="icon-btn chat-send" title={`${t("chat.send")} (↵)`} disabled={!text.trim()} onClick={() => void send()}>
+            <button className="icon-btn chat-send" title={`${t("chat.send")} (↵)`} disabled={!sendable} onClick={() => void send()}>
               <ArrowUp size={15} strokeWidth={2} />
             </button>
           )}
@@ -341,7 +367,10 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onError }: P
 function ChatItem({ item, open, bot }: { item: Item; open: boolean; bot: boolean }) {
   if (item.type === "message") {
     return item.speaker === "user" ? (
-      <div className="chat-user">{item.text}</div>
+      <div className="chat-user">
+        {item.images && item.images.length > 0 && <MessageImages images={item.images} />}
+        {item.text}
+      </div>
     ) : (
       <div className="chat-agent">
         <Markdown text={bot ? botAskShown(item.text) : item.text} />

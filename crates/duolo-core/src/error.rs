@@ -59,6 +59,10 @@ pub enum UserError {
     BotTask,
     #[error("the agent is not running")]
     AgentNotRunning,
+    #[error("an image sent with the message could not be received")]
+    ImageUnavailable,
+    #[error("too many images in one message")]
+    TooManyImages,
     #[error("this agent cannot run in chat mode")]
     ChatUnsupported,
     #[error("this agent's chat mode cannot continue a conversation started in its terminal")]
@@ -301,6 +305,8 @@ impl UserError {
             Self::PlanItemIncomplete { .. } => "planItemIncomplete",
             Self::BotTask => "botTask",
             Self::AgentNotRunning => "agentNotRunning",
+            Self::ImageUnavailable => "imageUnavailable",
+            Self::TooManyImages => "tooManyImages",
             Self::ChatUnsupported => "chatUnsupported",
             Self::ChatCannotContinue => "chatCannotContinue",
             Self::SessionNotKnownYet => "sessionNotKnownYet",
@@ -619,6 +625,8 @@ mod tests {
             UserError::PlanItemIncomplete { item: 1 },
             UserError::BotTask,
             UserError::AgentNotRunning,
+            UserError::ImageUnavailable,
+            UserError::TooManyImages,
             UserError::ChatUnsupported,
             UserError::ChatCannotContinue,
             UserError::SessionNotKnownYet,

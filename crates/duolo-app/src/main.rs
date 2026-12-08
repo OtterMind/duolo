@@ -8,6 +8,7 @@ mod background;
 mod commands;
 mod host_ui;
 mod hosts;
+mod image_files;
 mod platform;
 mod plugin_files;
 mod plugins;
@@ -137,6 +138,7 @@ fn main() {
     }
     let safe = plugins::safe_mode(std::env::args());
     let plugin_files = std::sync::Arc::new(plugin_files::PluginFiles::new(engine.paths().clone(), safe));
+    let image_paths = engine.paths().clone();
     phone_theme::refresh(
         engine.paths(),
         &duolo_plugin_host::Registry::for_mode(engine.paths(), safe, crate::plugins::builtins()),
@@ -164,13 +166,14 @@ fn main() {
         )
         .manage(state)
         // Files from plugin folders (wallpapers, sounds), answered on a thread so the UI never waits on disk.
-        .register_asynchronous_uri_scheme_protocol(
-            duolo_plugin_host::files::SCHEME,
-            move |_ctx, request, responder| {
-                let files = plugin_files.clone();
-                std::thread::spawn(move || responder.respond(files.respond(&request)));
-            },
-        );
+        .register_asynchronous_uri_scheme_protocol(duolo_plugin_host::files::SCHEME, move |_ctx, request, responder| {
+            let files = plugin_files.clone();
+            std::thread::spawn(move || responder.respond(files.respond(&request)));
+        })
+        .register_asynchronous_uri_scheme_protocol(image_files::SCHEME, move |_ctx, request, responder| {
+            let paths = image_paths.clone();
+            std::thread::spawn(move || responder.respond(image_files::respond(&paths, &request)));
+        });
     // 原生菜单只在 macOS 上用（菜单在屏幕顶部）。Windows / Linux 上菜单会出现在窗口里，
     // 而且它的 Ctrl 快捷键会抢走终端的按键，所以那边的快捷键由界面自己处理（见 app/src/lib/platform.ts）。
     #[cfg(target_os = "macos")]
@@ -287,6 +290,8 @@ fn main() {
             commands::task_toolbar,
             commands::set_task_toolbar,
             commands::create_task,
+            commands::save_image,
+            commands::save_image_file,
             commands::agent_plugins,
             commands::appearance,
             commands::set_appearance,

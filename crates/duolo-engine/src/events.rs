@@ -133,8 +133,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut log = EventLog::new(dir.path().to_path_buf());
         let task = TaskId(4);
-        let msg =
-            |text: &str| EventKind::Message { transform: None, speaker: Speaker::User, agent: 0, text: text.into() };
+        let msg = |text: &str| EventKind::Message {
+            transform: None,
+            images: Vec::new(),
+            speaker: Speaker::User,
+            agent: 0,
+            text: text.into(),
+        };
         assert_eq!(log.append(task, msg("a")).unwrap().seq, 1);
         assert_eq!(log.append(task, msg("b")).unwrap().seq, 2);
         assert_eq!(log.append(TaskId(5), msg("other")).unwrap().seq, 1);

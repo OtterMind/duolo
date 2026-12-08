@@ -783,7 +783,8 @@ mod tests {
         let file = link.inner.options.paths.link_file();
         std::fs::remove_file(&file).unwrap();
         std::fs::create_dir(&file).unwrap();
-        let command = duolo_core::Command::SendMessage { task: duolo_core::TaskId(1), text: "Once".into() };
+        let command =
+            duolo_core::Command::SendMessage { task: duolo_core::TaskId(1), text: "Once".into(), images: Vec::new() };
         assert_eq!(link.begin("cmd", now_ms(), &command), desk::Verdict::StorageFailure);
         assert!(!link.shared().busy.contains("cmd"));
         std::fs::remove_dir(file).unwrap();
@@ -861,8 +862,9 @@ mod tests {
             branch: None,
             writer: None,
             reviewer: None,
+            images: Vec::new(),
         };
-        let send = Command::SendMessage { task: TaskId(1), text: "go".into() };
+        let send = Command::SendMessage { task: TaskId(1), text: "go".into(), images: Vec::new() };
         let ok = CommandResult { ok: true, task: Some(TaskId(1)), error: None };
 
         let link = offline_link(dir.path());

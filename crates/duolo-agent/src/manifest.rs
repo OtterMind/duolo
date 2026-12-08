@@ -184,6 +184,9 @@ pub struct StartSpec {
     pub prompt_flag: String,
     /// 放在第一句话前面的参数（一般是 `--`），这样它以 `-` 开头也不会被当成选项。
     pub separator: Option<String>,
+    /// How an image sent with a message is named in the text typed into the terminal, `{path}` being its file.
+    /// Unset: the path itself, which agents that take pasted or dropped image files attach.
+    pub image_ref: Option<String>,
     /// 恢复这个目录里上一次会话的参数。
     pub resume_args: Vec<String>,
     /// 按编号恢复某一次会话的参数，`{session}` 换成会话编号（从会话记录里读到的）。

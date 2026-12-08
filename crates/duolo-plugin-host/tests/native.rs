@@ -82,7 +82,7 @@ impl NativePlugin for Echo {
             "store" => host.call("storage/set", json!({ "key": "k", "value": 1 })),
             // High risk, which a built-in plugin may use.
             "send" => {
-                let command = Command::SendMessage { task: TaskId(1), text: "hi".into() };
+                let command = Command::SendMessage { task: TaskId(1), text: "hi".into(), images: Vec::new() };
                 Ok(json!(host.execute("1", command)?.ok))
             }
             "slow" => {

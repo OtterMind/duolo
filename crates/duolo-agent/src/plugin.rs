@@ -314,6 +314,18 @@ impl Plugin {
         &self.manifest.env.remove
     }
 
+    /// A message for the terminal: the text, then each image as [`crate::manifest::StartSpec::image_ref`] names it.
+    pub fn with_image_refs(&self, text: &str, images: &[std::path::PathBuf]) -> String {
+        let refs = images.iter().map(|path| {
+            let path = path.display().to_string();
+            match &self.manifest.start.image_ref {
+                Some(template) => template.replace("{path}", &path),
+                None => path,
+            }
+        });
+        std::iter::once(text.trim().to_string()).chain(refs).filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" ")
+    }
+
     /// 能按编号接回某一次会话。
     pub fn resumes_session(&self) -> bool {
         !self.manifest.start.resume_session_args.is_empty()
@@ -843,6 +855,13 @@ mod tests {
     fn plugin(start: &str) -> Plugin {
         let text = format!("schema = 1\nid = \"x\"\nname = \"X\"\ncommand = \"x\"\n[start]\n{start}");
         Plugin::new(Manifest::parse(&text).unwrap(), None)
+    }
+
+    #[test]
+    fn images_in_terminal_messages_go_as_declared() {
+        let images = [std::path::PathBuf::from("/d/a.png"), std::path::PathBuf::from("/d/b.jpg")];
+        assert_eq!(plugin("").with_image_refs(" Look ", &images), "Look /d/a.png /d/b.jpg");
+        assert_eq!(plugin("image_ref = \"@{path}\"").with_image_refs("", &images[..1]), "@/d/a.png");
     }
 
     fn write(prompt: &str) -> Start<'_> {

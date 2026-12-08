@@ -16,7 +16,7 @@ pub mod testing;
 
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
 use std::sync::mpsc;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
@@ -24,9 +24,10 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
+use base64::Engine as _;
 use duolo_core::process;
 use duolo_core::proctree::ProcessTree;
-use duolo_core::Permission;
+use duolo_core::{Image, Permission};
 use serde_json::Value;
 
 use conversation::Conversation;
@@ -76,7 +77,7 @@ impl Protocol {
 
     fn driver(self) -> Arc<dyn Driver> {
         match self {
-            Self::Acp => Arc::new(acp::Acp),
+            Self::Acp => Arc::new(acp::Acp::default()),
             Self::Claude => Arc::<claude::Claude>::default(),
             Self::Codex => Arc::new(codex::Codex),
         }
@@ -113,8 +114,78 @@ pub struct Spec {
     pub require_session: bool,
     /// 新开会话时第一句话（需求或交接说明）。接回原来的会话时不发。
     pub prompt: Option<String>,
+    /// Images that go with `prompt`.
+    pub images: Vec<PathBuf>,
     /// 不问你能做多少事，之后可以用 [`Chat::set_permission`] 换。
     pub permission: Permission,
+}
+
+/// One message for the agent: the words and the images with them (files, see `duolo_core::Paths::image`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Outgoing {
+    pub text: String,
+    pub images: Vec<PathBuf>,
+}
+
+impl Outgoing {
+    pub fn is_empty(&self) -> bool {
+        self.text.trim().is_empty() && self.images.is_empty()
+    }
+
+    /// The text with the images' paths after it, for agents that only take words: they can open the files.
+    pub fn text_with_paths(&self) -> String {
+        let paths = self.images.iter().map(|p| p.display().to_string());
+        std::iter::once(self.text.trim().to_string())
+            .chain(paths)
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// Each image's type and its bytes in base64, for protocols that take images inline. One that can't be read
+    /// (deleted meanwhile) is left out.
+    fn inline_images(&self) -> Vec<(&'static str, String)> {
+        self.images.iter().filter_map(|path| Some((Image::mime_of(path)?, base64_file(path)?))).collect()
+    }
+}
+
+impl From<&str> for Outgoing {
+    fn from(text: &str) -> Self {
+        Self { text: text.to_string(), images: Vec::new() }
+    }
+}
+
+impl From<&String> for Outgoing {
+    fn from(text: &String) -> Self {
+        Self::from(text.as_str())
+    }
+}
+
+impl From<String> for Outgoing {
+    fn from(text: String) -> Self {
+        Self { text, images: Vec::new() }
+    }
+}
+
+impl PartialEq<&str> for Outgoing {
+    fn eq(&self, other: &&str) -> bool {
+        self.images.is_empty() && self.text == *other
+    }
+}
+
+/// A message with one small PNG, for the protocols' tests.
+#[cfg(test)]
+pub(crate) fn with_png(text: &str) -> Outgoing {
+    // One file per message: tests run at once, and a file being written reads as empty.
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let path = std::env::temp_dir().join(format!("duolo-chat-{}-{n}.png", std::process::id()));
+    std::fs::write(&path, b"\x89PNG\r\n\x1a\n").unwrap();
+    Outgoing { text: text.into(), images: vec![path] }
+}
+
+fn base64_file(path: &Path) -> Option<String> {
+    std::fs::read(path).ok().map(|data| base64::engine::general_purpose::STANDARD.encode(data))
 }
 
 /// 对话里的一条。
@@ -200,7 +271,7 @@ struct Inner {
     updates: Vec<Update>,
     /// 接回会话时重放的对话，重放完一起交出去。
     history: Option<Vec<Entry>>,
-    queue: VecDeque<String>,
+    queue: VecDeque<Outgoing>,
     ask: Option<PendingAsk>,
     next_ask: u64,
     session: Option<String>,
@@ -317,8 +388,8 @@ impl Chat {
     }
 
     /// 发一句话。正在干活时排在后面，这一轮结束再发。
-    pub fn send(&self, text: &str) {
-        self.link.inner().queue.push_back(text.to_string());
+    pub fn send(&self, message: impl Into<Outgoing>) {
+        self.link.inner().queue.push_back(message.into());
         self.link.shared.wake.notify_all();
     }
 
@@ -511,14 +582,14 @@ fn drive(link: &Link, driver: &dyn Driver, spec: &Spec) {
     }
     link.inner().ready = true;
     loop {
-        let text = {
+        let message = {
             let mut inner = link.inner();
             loop {
                 if inner.closed {
                     return;
                 }
-                if let Some(text) = inner.queue.pop_front() {
-                    break text;
+                if let Some(message) = inner.queue.pop_front() {
+                    break message;
                 }
                 inner = link.shared.wake.wait(inner).unwrap_or_else(|p| p.into_inner());
             }
@@ -528,9 +599,9 @@ fn drive(link: &Link, driver: &dyn Driver, spec: &Spec) {
             inner.working = true;
             inner.error = None;
             inner.turn_end = None;
-            inner.updates.push(Update::Entry(Entry::User(text.clone())));
+            inner.updates.push(Update::Entry(Entry::User(message.text.clone())));
         }
-        let result = driver.prompt(link, &text);
+        let result = driver.prompt(link, &message);
         let mut inner = link.inner();
         inner.conversation.finish_turn();
         collect(&mut inner);
@@ -550,7 +621,7 @@ trait Driver: Send + Sync {
     /// 或者新开（用 [`Link::first_prompt`] 排上第一句话）。
     fn open(&self, link: &Link, spec: &Spec) -> Result<(), Failure>;
     /// 发一句话，等这一轮结束。出错时返回 Agent 说的原因。
-    fn prompt(&self, link: &Link, text: &str) -> Result<(), String>;
+    fn prompt(&self, link: &Link, message: &Outgoing) -> Result<(), String>;
     /// 打断正在干的这一轮。
     fn interrupt(&self, link: &Link);
     /// 权限换了（[`Link::permission`] 已经是新的）：协议能改的告诉 Agent。改不了的只靠直接回答允许。
@@ -596,8 +667,12 @@ impl Link {
 
     /// 新开的会话：第一句话排在最前面。
     fn first_prompt(&self, spec: &Spec) {
-        if let Some(prompt) = spec.prompt.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
-            self.inner().queue.push_front(prompt.to_string());
+        let first = Outgoing {
+            text: spec.prompt.as_deref().unwrap_or_default().trim().to_string(),
+            images: spec.images.clone(),
+        };
+        if !first.is_empty() {
+            self.inner().queue.push_front(first);
         }
     }
 

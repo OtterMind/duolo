@@ -20,7 +20,8 @@ fn the_phone_reads_the_desktops_engine_without_a_window() {
     let wake = runtime.engine().add_wake("check the build", Some(60_000), None).unwrap();
     assert!(phone.execute("cancel-wake", Command::CancelWake { wake }).ok);
     assert!(runtime.engine().state().bot_wakes.is_empty());
-    let rejected = phone.execute("missing-task", Command::SendMessage { task: TaskId(987), text: "hello".into() });
+    let rejected = phone
+        .execute("missing-task", Command::SendMessage { task: TaskId(987), text: "hello".into(), images: Vec::new() });
     assert!(!rejected.ok);
     assert_eq!(runtime.engine().live_agent_count(), 0);
 }

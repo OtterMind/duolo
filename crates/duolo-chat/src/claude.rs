@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 
 use crate::conversation::Conversation;
 use crate::rpc::{wait, Failure, Incoming};
-use crate::{Driver, Link, Spec, SETUP_TIMEOUT};
+use crate::{Driver, Link, Outgoing, Spec, SETUP_TIMEOUT};
 
 #[derive(Default)]
 pub(crate) struct Claude {
@@ -92,11 +92,11 @@ impl Driver for Claude {
         Ok(())
     }
 
-    fn prompt(&self, link: &Link, text: &str) -> Result<(), String> {
+    fn prompt(&self, link: &Link, message: &Outgoing) -> Result<(), String> {
         self.interrupted.store(false, Ordering::Relaxed);
         link.rpc.send(json!({
             "type": "user",
-            "message": {"role": "user", "content": [{"type": "text", "text": text}]},
+            "message": {"role": "user", "content": content(message)},
             "parent_tool_use_id": null,
             "session_id": link.session().unwrap_or_default(),
         }));
@@ -115,6 +115,16 @@ impl Driver for Claude {
             drop(link.rpc.request("set_permission_mode", json!({"mode": mode})));
         }
     }
+}
+
+/// What the user says: images first, as the Messages API suggests; an empty text block is refused.
+fn content(message: &Outgoing) -> Vec<Value> {
+    let images = message
+        .inline_images()
+        .into_iter()
+        .map(|(mime, data)| json!({"type": "image", "source": {"type": "base64", "media_type": mime, "data": data}}));
+    let text = Some(message.text.trim()).filter(|t| !t.is_empty()).map(|text| json!({"type": "text", "text": text}));
+    images.chain(text).collect()
 }
 
 /// 权限在 Claude Code 里叫什么；按它自己的设置时不设。
@@ -213,6 +223,16 @@ mod tests {
     use crate::Entry;
 
     const CLAUDE: &str = include_str!("../tests/fixtures/claude-2.1.311.txt");
+
+    #[test]
+    fn images_go_inline_before_the_text() {
+        let message = crate::with_png(" Why is this red? ");
+        let sent = content(&message);
+        assert_eq!(sent[0]["source"], json!({"type": "base64", "media_type": "image/png", "data": "iVBORw0KGgo="}));
+        assert_eq!(sent[1], json!({"type": "text", "text": "Why is this red?"}));
+        // Only images: no empty text block, which is refused.
+        assert_eq!(content(&Outgoing { text: String::new(), ..message }).len(), 1);
+    }
 
     #[test]
     fn real_session_becomes_a_conversation() {

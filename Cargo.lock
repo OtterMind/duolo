@@ -1658,6 +1658,7 @@ name = "duolo-chat"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
  "duolo-agent",
  "duolo-core",
  "serde_json",

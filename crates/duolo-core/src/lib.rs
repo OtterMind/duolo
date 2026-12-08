@@ -30,7 +30,7 @@ pub use dispatch::{
 };
 pub use error::UserError;
 pub use event::{
-    screen_key, Command, CommandResult, EventKind, HandoffMode, HandoffSeen, PromptTransform, Speaker, TaskEvent,
+    screen_key, Command, CommandResult, EventKind, HandoffMode, HandoffSeen, Image, PromptTransform, Speaker, TaskEvent,
 };
 pub use i18n::{t, tf};
 pub use model::{

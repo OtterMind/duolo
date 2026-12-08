@@ -978,7 +978,7 @@ export type TaskEvent = { task: number; seq: number; at: number } & (
   | { type: "task_created" | "task_renamed"; title: string; branch: string }
   | { type: "task_closed" }
   | { type: "conversation_started" }
-  | { type: "message"; speaker: "user" | "agent"; agent: number; text: string; transform?: { sent: string; plugins: string[] } }
+  | { type: "message"; speaker: "user" | "agent"; agent: number; text: string; transform?: { sent: string; plugins: string[] }; images?: Image[] }
   | { type: "tool"; agent: number; tool: string; target: string }
   | { type: "status"; agent: number; status: Status }
   | { type: "prompt"; agent: number; question: string; detail: string; options: string[] }
@@ -993,7 +993,7 @@ export type TaskEvent = { task: number; seq: number; at: number } & (
 /** 远程命令（和 crates/duolo-core/src/event.rs 的 Command 一致）。 */
 export type RemoteCommand =
   | ({ type: "create_task"; project: string; prompt: string } & NewTaskOptions)
-  | { type: "send_message"; task: number; text: string }
+  | { type: "send_message"; task: number; text: string; images?: Image[] }
   | { type: "answer"; task: number; option: number; prompt?: number }
   | { type: "interrupt" | "start_review" | "close_task"; task: number }
   | { type: "switch_writer" | "set_reviewer"; task: number; agent: string };
@@ -1006,6 +1006,16 @@ export interface CommandResult {
 }
 
 /** 新建任务的选项，没给的按默认。 */
+/** An image sent with a message, kept as `attachments/<id>.<ext>` (crates/duolo-core/src/event.rs `Image`). */
+export interface Image {
+  id: string;
+  mime: string;
+  width: number;
+  height: number;
+  bytes?: number;
+  sha256?: string;
+}
+
 export interface NewTaskOptions {
   /** 项目里的哪个仓库（路径）。 */
   repo?: string | null;
@@ -1021,6 +1031,8 @@ export interface NewTaskOptions {
   issue?: IssueRef | null;
   /** 这个任务的权限，不传时按设置。 */
   permission?: Permission | null;
+  /** Images that go with the request (`api.saveImage`). */
+  images?: Image[];
 }
 
 export interface VoiceStatus {
@@ -1107,9 +1119,13 @@ export const api = {
       surface: opts.surface ?? null,
       issue: opts.issue ?? null,
       permission: opts.permission ?? null,
+      images: opts.images?.length ? opts.images : null,
     }),
   taskEvents: (task: number, after: number) => invoke<TaskEvent[]>("task_events", { task, after }),
   execute: (command: RemoteCommand) => invoke<CommandResult>("execute", { command }),
+  /** Keeps an image for a message on this computer; the body goes as raw bytes. */
+  saveImage: (data: Uint8Array) => invokeLocal<Image>("save_image", data),
+  saveImageFile: (path: string) => invokeLocal<Image>("save_image_file", { path }),
   suggestBranch: (prompt: string) => invoke<string | null>("suggest_branch", { prompt }),
   renameBranch: (task: number, branch: string) => invoke<void>("rename_branch", { task, branch }),
   projectRepos: (project: string) => invoke<Repo[]>("project_repos", { project }),

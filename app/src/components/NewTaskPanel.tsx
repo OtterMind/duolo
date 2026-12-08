@@ -21,6 +21,8 @@ import {
   X,
 } from "lucide-react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { isImagePath, pastedImages, useImageDraft } from "../lib/images";
+import { DraftImages } from "./Images";
 
 import { useT } from "../i18n";
 import { useNative, useNativePlugin } from "../lib/bundledPlugins";
@@ -96,6 +98,7 @@ export function NewTaskPanel(props: Props) {
   const [project, setProject] = useState(props.project ?? userProjects(snap)[0]?.id ?? null);
   const [prompt, setPrompt] = useState("");
   const [creating, setCreating] = useState(false);
+  const pics = useImageDraft(props.onError);
   const [open, setOpen] = useState<Menu>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const promptRef = useRef(prompt);
@@ -222,7 +225,7 @@ export function NewTaskPanel(props: Props) {
   // 项目里没有 git 仓库时也能建：任务直接在项目文件夹里运行（git 是可选的）。
   const canStart = !!project && (!!repo || repos?.length === 0) && (shell || (!noAgent && !!choice.writer && writerEnabled)) && !creating;
   const submit = async () => {
-    if (!canStart || !project) return;
+    if (!canStart || !project || !pics.ready) return;
     setCreating(true);
     try {
       rememberChoice(choice);
@@ -236,6 +239,7 @@ export function NewTaskPanel(props: Props) {
         surface: chosen,
         issue: issuesEnabled ? issue?.issue ?? null : null,
         permission: shell ? null : permission,
+        images: shell ? [] : pics.images.flatMap((d) => (d.image ? [d.image] : [])),
       });
     } finally {
       setCreating(false);
@@ -245,9 +249,14 @@ export function NewTaskPanel(props: Props) {
   const attach = async () => {
     const files = await openDialog({ multiple: true, defaultPath: repo ?? current?.root });
     const list = Array.isArray(files) ? files : typeof files === "string" ? [files] : [];
-    if (list.length === 0) return;
-    const refs = list.map((f) => `@${f}`).join(" ");
-    setPrompt((p) => (p && !/\s$/.test(p) ? `${p} ${refs} ` : `${p}${refs} `));
+    // Images go with the request as images (when the agent isn't a plain terminal); other files by their path.
+    const images = shell ? [] : list.filter(isImagePath);
+    if (images.length > 0) pics.addPaths(images);
+    const others = list.filter((f) => !images.includes(f));
+    if (others.length > 0) {
+      const refs = others.map((f) => `@${f}`).join(" ");
+      setPrompt((p) => (p && !/\s$/.test(p) ? `${p} ${refs} ` : `${p}${refs} `));
+    }
     input.current?.focus();
   };
 
@@ -274,8 +283,14 @@ export function NewTaskPanel(props: Props) {
           placeholder={shell ? t("newTask.shellPlaceholder") : t("newTask.placeholder", { agent: pluginName(choice.writer) })}
           onChange={(e) => setPrompt(e.target.value)}
           onPaste={(e) => {
-            // 空的输入框里粘贴 issue 链接：直接读出这个 issue。
             const text = e.clipboardData.getData("text/plain").trim();
+            const files = shell ? [] : pastedImages(e.clipboardData);
+            if (files.length > 0 && !text) {
+              e.preventDefault();
+              pics.addFiles(files);
+              return;
+            }
+            // 空的输入框里粘贴 issue 链接：直接读出这个 issue。
             if (!issuesEnabled || issue || !repo || prompt.trim() || !text.includes("/issues/") || !looksLikeIssue(text)) return;
             e.preventDefault();
             void loadIssue(text);
@@ -307,6 +322,8 @@ export function NewTaskPanel(props: Props) {
             )}
           </div>
         )}
+
+        {!shell && <DraftImages images={pics.images} onRemove={pics.remove} />}
 
         {/* 在哪里改：项目 / 仓库 / 基于哪个分支 → 新分支 */}
         <div className="new-task-where">

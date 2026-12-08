@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 
-use duolo_core::{AgentKey, AgentKind, Command, CommandResult, ProjectId, TaskEvent, TaskId};
+use duolo_core::{AgentKey, AgentKind, Command, CommandResult, Image, ProjectId, TaskEvent, TaskId};
 use duolo_core::{Permission, Settings, Surface, TaskToolbar, UserError, VoiceConfig};
 use duolo_engine::{check_environment, ops, TaskOptions};
 use duolo_plugin_api::protocol::{task_source, SourceDraft};
@@ -131,6 +131,7 @@ pub async fn create_task(
     surface: Option<String>,
     issue: Option<IssueView>,
     permission: Option<Permission>,
+    images: Option<Vec<Image>>,
 ) -> Res<u64> {
     let opts = TaskOptions {
         repo: repo.map(PathBuf::from),
@@ -143,6 +144,7 @@ pub async fn create_task(
         issue: issue.map(Into::into),
         permission,
         origin: None,
+        images: images.unwrap_or_default(),
     };
     blocking(app, move |state| ops::create_task(&state.engine, &ProjectId(project), &prompt, &opts))
         .await
@@ -169,6 +171,24 @@ pub fn task_events(state: State<'_, AppState>, task: u64, after: u64) -> Res<Vec
 #[tauri::command]
 pub async fn execute(app: AppHandle, command: Command) -> Res<CommandResult> {
     blocking(app, move |state| host::execute(&state.host, command)).await
+}
+
+/// Keeps an image file picked or dropped into a message, for sending with it.
+#[tauri::command]
+pub async fn save_image_file(app: AppHandle, path: String) -> Res<Image> {
+    blocking(app, move |state| {
+        let data = std::fs::read(&path).map_err(|_| UserError::ImageUnavailable)?;
+        duolo_engine::attachments::save_image(state.engine().paths(), &data)
+    })
+    .await
+}
+
+/// Keeps an image picked, pasted or dropped into a message (the request body is its bytes), for sending with it.
+#[tauri::command]
+pub async fn save_image(app: AppHandle, request: tauri::ipc::Request<'_>) -> Res<Image> {
+    let tauri::ipc::InvokeBody::Raw(data) = request.body() else { return Err(UserError::ImageUnavailable.into()) };
+    let data = data.clone();
+    blocking(app, move |state| duolo_engine::attachments::save_image(state.engine().paths(), &data)).await
 }
 
 /// The plugin host, or "unavailable" before it has started.

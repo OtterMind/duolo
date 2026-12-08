@@ -245,12 +245,14 @@ mod tests {
             event(EventKind::Tool { agent: 1, tool: "Bash".into(), target: "cargo test --workspace".into() }),
             event(EventKind::Message {
                 transform: None,
+                images: Vec::new(),
                 speaker: Speaker::User,
                 agent: 1,
                 text: "export orders from OrderList".into(),
             }),
             event(EventKind::Message {
                 transform: None,
+                images: Vec::new(),
                 speaker: Speaker::Agent,
                 agent: 1,
                 text: "I added `exportCsv` to `app/src/orders.ts`. Should I also handle `a b`?".into(),
@@ -282,7 +284,13 @@ mod tests {
     #[test]
     fn long_messages_keep_the_end() {
         let long = format!("{}Which one?", "x".repeat(1000));
-        let events = [event(EventKind::Message { transform: None, speaker: Speaker::Agent, agent: 1, text: long })];
+        let events = [event(EventKind::Message {
+            transform: None,
+            images: Vec::new(),
+            speaker: Speaker::Agent,
+            agent: 1,
+            text: long,
+        })];
         let h = hints(&HintSource { events: &events, ..HintSource::default() });
         assert_eq!(h.context[0].chars().count(), MAX_CONTEXT_CHARS);
         assert!(h.context[0].ends_with("Which one?"));

@@ -78,7 +78,7 @@ struct RootView: View {
         .overlay { VoiceOverlay() }
         .overlay(alignment: .top) { ProblemBanner() }
         .sheet(item: $model.pendingPairing) { link in
-            PairConfirmView(link: link).presentationDetents([.medium]).environment(model)
+            PairConfirmView(link: link).presentationDetents([.medium]).showsProblems().environment(model)
         }
         #if DEBUG
         .task { await DebugLaunch.run(model) }
@@ -88,6 +88,11 @@ struct RootView: View {
 
 extension PairingLink: @retroactive Identifiable {
     public var id: String { code }
+}
+
+extension View {
+    /// The error banner on a sheet too: the app's own is underneath it, so a failure there would go unseen.
+    func showsProblems() -> some View { overlay(alignment: .top) { ProblemBanner().padding(.top, 8) } }
 }
 
 /// 出错时在顶部显示几秒。

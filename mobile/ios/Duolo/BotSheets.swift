@@ -90,6 +90,9 @@ struct PendingSheet: View {
                     }, openTask: { id in
                         dismiss()
                         model.openFromPlan(id)
+                    }, openReview: { id in
+                        dismiss()
+                        model.openReview(id)
                     })
                 } else {
                     // Handled here or elsewhere: nothing left to do on this one.
@@ -132,13 +135,14 @@ private struct PendingForm: View {
     let item: Pending
     let prefill: (String) -> Void
     let openTask: (Int64) -> Void
+    let openReview: (Int64) -> Void
 
     var body: some View {
         switch item {
         case .plan(let plan): PlanForm(plan: plan, prefill: prefill, openTask: openTask)
         case .ask(let ask): AskForm(ask: ask)
         case .choice(let task): ChoiceForm(task: task, openTask: openTask)
-        case .review(let task): ReviewForm(task: task, openTask: openTask)
+        case .review(let task): ReviewForm(task: task, openReview: openReview)
         }
     }
 }
@@ -233,7 +237,7 @@ private struct PlanForm: View {
                 Button(t("plan.discardPlan"), role: .destructive) {
                     busy = true
                     Task {
-                        await model.submit(.discardPlan(plan: plan.id))
+                        if await model.submit(.discardPlan(plan: plan.id)) { model.markHandled(.plan(plan)) }
                         busy = false
                     }
                 }
@@ -248,7 +252,7 @@ private struct PlanForm: View {
                     busy = true
                     let items = unticked.isEmpty ? nil : (1...count).filter { !unticked.contains($0) }
                     Task {
-                        await model.submit(.approvePlan(plan: plan.id, items: items))
+                        if await model.submit(.approvePlan(plan: plan.id, items: items)) { model.markHandled(.plan(plan)) }
                         busy = false
                     }
                 }
@@ -304,7 +308,7 @@ private struct AskForm: View {
                         guard let bot = model.overview?.bot else { return }
                         busy = true
                         Task {
-                            await model.submit(.sendMessage(task: bot, text: option))
+                            if await model.submit(.sendMessage(task: bot, text: option)) { model.markHandled(.ask(ask)) }
                             busy = false
                         }
                     } label: {
@@ -369,7 +373,7 @@ private struct ChoiceForm: View {
                     guard let picked, let prompt = task.prompt else { return }
                     busy = true
                     Task {
-                        await model.submit(.answer(task: task.id, option: picked, prompt: prompt.seq))
+                        if await model.submit(.answer(task: task.id, option: picked, prompt: prompt.seq)) { model.markHandled(.choice(task)) }
                         busy = false
                     }
                 }
@@ -381,18 +385,18 @@ private struct ChoiceForm: View {
     }
 }
 
-/// A review waiting for your decision: the task's page has the findings and their buttons.
+/// A review waiting for your decision: the review's page has the findings and their buttons.
 private struct ReviewForm: View {
     @Environment(AppModel.self) private var model
     let task: TaskOverview
-    let openTask: (Int64) -> Void
+    let openReview: (Int64) -> Void
 
     var body: some View {
         let t = model.t
         List {
             FormHero(item: .review(task), kicker: "#\(task.id) \(model.title(task))", title: t("bot.pendingReview", ["n": "\(task.review?.findings.filter(\.awaitsYou).count ?? 0)"]),
                      detail: t("bot.pendingReviewBody"))
-            Section { Button(t("bot.openTask")) { openTask(task.id) } }
+            Section { Button(t("mobile.review.open")) { openReview(task.id) } }
         }
         .listStyle(.insetGrouped)
         .navigationTitle("#\(task.id)")

@@ -66,6 +66,7 @@ struct HomeView: View {
                 showAutomations = false
                 show(id)
             }
+            .showsProblems()
             .environment(model)
         }
         // A fork from the open task: open the new one on top, so back returns to the first.
@@ -259,7 +260,7 @@ struct BotStartView: View {
                     composing = true
                 }
             }
-            .environment(model).presentationDetents([.medium, .large])
+            .showsProblems().environment(model).presentationDetents([.medium, .large])
         }
     }
 

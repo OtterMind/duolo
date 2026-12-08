@@ -1,9 +1,14 @@
 import DuoloKit
 import Network
 import Observation
+import os
 import SwiftUI
 import UIKit
 import UserNotifications
+
+/// What the app did with the computer, in the system log (`log show --predicate 'subsystem == "io.duolo.app"'`):
+/// commands by name and their results, and the connection's state; never what was said.
+private let log = Logger(subsystem: "io.duolo.app", category: "sync")
 
 /// 界面用的全部状态。数据都从 `LocalStore` 读，`SyncEngine` 说变了就重新读一遍，界面不直接碰网络。
 @MainActor @Observable
@@ -204,6 +209,7 @@ final class AppModel {
     private func apply(_ change: SyncEngine.Change) {
         switch change {
         case .link(let next):
+            if next != link { log.notice("link \(String(describing: next), privacy: .public)") }
             link = next
             reloadComputers()
         case .overview: reloadOverview(fresh: true)
@@ -734,6 +740,14 @@ final class AppModel {
     /// 方案卡片上点建好的任务：和点通知一样打开它。
     func openFromPlan(_ task: Int64) { notificationTask = task }
 
+    /// A task to open on its review's page (`ReviewPage`), taken by its `TaskView` once open.
+    var reviewIntent: Int64?
+
+    func openReview(_ task: Int64) {
+        reviewIntent = task
+        notificationTask = task
+    }
+
     /// bot 的方案，按提出的先后；在对话里按时间插进去。
     var botPlans: [PlanOverview] { (overview?.plans ?? []).sorted { $0.createdAt < $1.createdAt } }
 
@@ -757,7 +771,28 @@ final class AppModel {
     }
 
     /// What waits for you in Duolo Bot, the same rule as the computer's (`Pending`): the entry above its input.
-    var botPending: [Pending] { Pending.items(plans: botPlans, tasks: botTasks, ask: overview?.botAsk) }
+    var botPending: [Pending] {
+        Pending.items(plans: botPlans, tasks: botTasks, ask: overview?.botAsk).filter { item in
+            guard let at = handledAt[Self.handledKey(item)] else { return true }
+            return Date.now.timeIntervalSince(at) > Self.handledFor
+        }
+    }
+
+    /// Pending items handled here, kept out of the list until the computer's overview drops them, for at most a minute.
+    private var handledAt: [String: Date] = [:]
+    private static let handledFor: TimeInterval = 60
+
+    /// Handled here: the form goes back to the list straight away instead of waiting for the computer.
+    func markHandled(_ item: Pending) {
+        handledAt = handledAt.filter { Date.now.timeIntervalSince($0.value) <= Self.handledFor }
+        handledAt[Self.handledKey(item)] = .now
+    }
+
+    /// A task's next question is another item.
+    private static func handledKey(_ item: Pending) -> String {
+        if case .choice(let task) = item { return "\(item.id)-\(task.prompt?.seq ?? 0)" }
+        return item.id
+    }
 
     /// 让电脑做一件事，出错时告诉用户。返回有没有成功交出去。
     @discardableResult
@@ -766,11 +801,16 @@ final class AppModel {
             problem = .unauthorized
             return false
         }
+        let name = command.name
+        log.notice("command \(name, privacy: .public) sent")
         do {
             try await engine.submit(command)
+            log.notice("command \(name, privacy: .public) ok")
             return true
         } catch {
-            problem = error as? AppError ?? .server
+            let failure = error as? AppError ?? .server
+            log.error("command \(name, privacy: .public) failed: \(failure.code, privacy: .public)")
+            problem = failure
             return false
         }
     }

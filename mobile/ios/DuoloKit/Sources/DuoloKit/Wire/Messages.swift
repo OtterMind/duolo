@@ -393,3 +393,13 @@ public enum DesktopMessage: Decodable, Hashable, Sendable {
         }
     }
 }
+
+extension Command {
+    /// The command's name on the wire (`create_task`, `answer`…), for logs: says what was sent without its content.
+    public var name: String {
+        guard let data = try? JSONEncoder().encode(self),
+            let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else { return "?" }
+        return object["type"] as? String ?? "?"
+    }
+}

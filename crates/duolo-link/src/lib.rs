@@ -17,13 +17,14 @@ mod images;
 pub mod localhost;
 pub(crate) mod log;
 pub mod notify;
+mod outbox;
 mod relay;
 mod saved;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{mpsc, Arc, Mutex, MutexGuard};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
 use duolo_core::wire::{feature, DesktopMessage, Notice, Overview};
@@ -35,10 +36,15 @@ pub use desk::{Host, Round};
 
 use crate::api::{api_error, Api};
 use crate::crypto::{Channel, KeyPair};
+use crate::outbox::{Lane, Outbox};
 use crate::saved::{OpenPairing, PhoneRecord, Saved};
 
 /// 配对码在服务器上的有效期（和 server/src/app.ts 一致）。
 const PAIRING_TTL_MS: u64 = 10 * 60 * 1000;
+/// A phone that said nothing for this long is taken to be gone even while the server still lists it: one in the
+/// foreground asks for the overview every 15 seconds. The server may learn late that a phone went (a phone killed
+/// or cut off), and pushes to it would pile up in its offline mailbox (docs/design/realtime-sync.md, A4).
+const QUIET: Duration = Duration::from_secs(45);
 
 /// 这台电脑的信息，登记到服务器上。
 #[derive(Debug, Clone)]
@@ -117,6 +123,8 @@ struct Inner {
     log: log::Log,
     /// Phone commands for one task, run in the order they came (see `relay::Lanes`).
     lanes: Arc<relay::Lanes>,
+    /// What goes to the server next, while connected.
+    outbox: Outbox,
 }
 
 struct Shared {
@@ -126,9 +134,13 @@ struct Shared {
     channels: HashMap<String, Channel>,
     token: Option<String>,
     online: HashSet<String>,
+    /// When each phone last said something (or came online), to tell whether it is still there (see [`QUIET`]).
+    heard: HashMap<String, Instant>,
+    /// Phones found quiet and not pushed to, logged once until they speak again.
+    quiet: HashSet<String>,
     status: Status,
-    /// 连着服务器时，往 WebSocket 里写的队列。
-    out: Option<mpsc::Sender<String>>,
+    /// Connected to the server: frames go through [`Inner::outbox`].
+    connected: bool,
     /// 最近一次广播的总览，内容变了才加 `rev`。
     overview: Option<Overview>,
     rev: u64,
@@ -136,6 +148,13 @@ struct Shared {
     busy: HashSet<String>,
     /// Each phone's recent pushes and the reminders held to be summed up (`notify::for_phone`).
     pushed: HashMap<String, notify::Burst>,
+}
+
+impl Shared {
+    /// Online by the server's word and heard from within [`QUIET`].
+    fn live(&self, phone: &str) -> bool {
+        self.online.contains(phone) && self.heard.get(phone).is_some_and(|at| at.elapsed() < QUIET)
+    }
 }
 
 pub(crate) fn now_ms() -> u64 {
@@ -164,8 +183,10 @@ impl Link {
             channels,
             token: None,
             online: HashSet::new(),
+            heard: HashMap::new(),
+            quiet: HashSet::new(),
             status,
-            out: None,
+            connected: false,
             overview: None,
             rev: now_ms(),
             busy: HashSet::new(),
@@ -182,6 +203,7 @@ impl Link {
                 recent: localhost::Recent::default(),
                 remote_generation: AtomicUsize::new(0),
                 lanes: Arc::default(),
+                outbox: Outbox::default(),
             }),
         };
         if let Err(err) = link.save() {
@@ -237,11 +259,49 @@ impl Link {
     /// 有在线的手机：值得算总览推过去。
     pub fn wants_updates(&self) -> bool {
         let shared = self.shared();
-        shared.out.is_some() && shared.saved.phones.iter().any(|p| shared.online.contains(&p.id))
+        shared.connected && shared.saved.phones.iter().any(|p| shared.live(&p.id))
     }
 
+    #[cfg(test)]
     pub(crate) fn is_online(&self, phone: &str) -> bool {
         self.shared().online.contains(phone)
+    }
+
+    /// The phone said something: it is there. Returns whether it was taken to be there before.
+    pub(crate) fn heard_from(&self, phone: &str) -> bool {
+        let mut shared = self.shared();
+        let was = shared.live(phone);
+        shared.heard.insert(phone.to_string(), Instant::now());
+        if shared.quiet.remove(phone) {
+            drop(shared);
+            self.log(&format!("phone {} spoke again", log::short(phone)));
+        }
+        was
+    }
+
+    /// The server says a phone came or went.
+    pub(crate) fn set_online(&self, phone: &str, online: bool) {
+        let mut shared = self.shared();
+        if online {
+            shared.online.insert(phone.to_string());
+            shared.heard.insert(phone.to_string(), Instant::now());
+            shared.quiet.remove(phone);
+        } else {
+            shared.online.remove(phone);
+            drop(shared);
+            self.inner.outbox.forget_pushes(phone);
+        }
+    }
+
+    /// The connection to the server is up or gone.
+    pub(crate) fn set_connected(&self, connected: bool) {
+        let mut shared = self.shared();
+        shared.connected = connected;
+        if !connected {
+            shared.online.clear();
+            drop(shared);
+            self.inner.outbox.clear();
+        }
     }
 
     /// 现算一份总览，变了时推给在线的手机（存下来，下一次同步请求拿到的就是它）。
@@ -260,11 +320,7 @@ impl Link {
                 None => by_task.push((event.task, vec![event.clone()])),
             }
         }
-        let online: Vec<String> = {
-            let shared = self.shared();
-            shared.saved.phones.iter().filter(|p| shared.online.contains(&p.id)).map(|p| p.id.clone()).collect()
-        };
-        for phone in online {
+        for phone in self.live_phones() {
             for (task, list) in &by_task {
                 let latest = list.last().map_or(0, |e| e.seq);
                 self.send_to(&phone, desk::events_page(*task, list.clone(), latest));
@@ -305,19 +361,46 @@ impl Link {
         (known != Some(latest.rev)).then(|| latest.clone())
     }
 
-    /// 加密后放进发送队列。没连上时丢掉：手机上线后自己会要。
+    /// The phones to push to: online by the server's word and heard from lately. Logs the ones that went quiet.
+    fn live_phones(&self) -> Vec<String> {
+        let mut shared = self.shared();
+        let quiet: Vec<String> = shared
+            .saved
+            .phones
+            .iter()
+            .filter(|p| shared.online.contains(&p.id) && !shared.live(&p.id) && !shared.quiet.contains(&p.id))
+            .map(|p| p.id.clone())
+            .collect();
+        shared.quiet.extend(quiet.iter().cloned());
+        let live = shared.saved.phones.iter().filter(|p| shared.live(&p.id)).map(|p| p.id.clone()).collect();
+        drop(shared);
+        for phone in quiet {
+            self.inner.outbox.forget_pushes(&phone);
+            self.log(&format!("phone {} quiet for {}s: not pushing to it", log::short(&phone), QUIET.as_secs()));
+        }
+        live
+    }
+
+    /// Seals a message and queues it; dropped while not connected, as the phone asks again once back. Only command
+    /// results go to the offline mailbox; the rest a phone asks for again (docs/design/realtime-sync.md, A3).
     pub(crate) fn send_to(&self, phone: &str, message: DesktopMessage) {
-        self.seal_and_send(phone, &desk::encode(message), false);
+        let lane = match &message {
+            DesktopMessage::Result { .. } => Lane::Urgent,
+            DesktopMessage::Overview(_) => Lane::Overview,
+            DesktopMessage::Events { .. } => Lane::Events,
+            _ => Lane::Reply,
+        };
+        self.seal_and_send(phone, &desk::encode(message), lane != Lane::Urgent, lane);
     }
 
     /// 只给在线的手机、服务器不存进离线信箱的（网页隧道的响应：晚到了也没用）。
     pub(crate) fn send_transient(&self, phone: &str, plaintext: Vec<u8>) {
-        self.seal_and_send(phone, &plaintext, true);
+        self.seal_and_send(phone, &plaintext, true, Lane::Urgent);
     }
 
-    fn seal_and_send(&self, phone: &str, plaintext: &[u8], transient: bool) {
+    fn seal_and_send(&self, phone: &str, plaintext: &[u8], transient: bool, lane: Lane) {
         let shared = self.shared();
-        let (Some(out), Some(channel)) = (&shared.out, shared.channels.get(phone)) else { return };
+        let Some(channel) = shared.channels.get(phone).filter(|_| shared.connected) else { return };
         let id = uuid::Uuid::new_v4().to_string();
         let aad = crypto::header(&id, &shared.saved.device, phone);
         let body = crypto::seal(&channel.to_phone, plaintext, &aad);
@@ -325,7 +408,8 @@ impl Link {
         if transient {
             frame["transient"] = true.into();
         }
-        let _ = out.send(frame.to_string());
+        drop(shared);
+        self.inner.outbox.push(lane, phone, frame.to_string());
     }
 
     /// 收到一条命令：看该怎么处理。要执行的（[`desk::Verdict::Run`]、[`desk::Verdict::Recover`]）
@@ -421,11 +505,13 @@ impl Link {
             let mut out = Vec::new();
             // Held only for phones that can still get them: one online sees it all in the app, and one unpaired or
             // without its keys never will (left in, it would keep `notify` asking on every snapshot).
-            let (phones, online, channels) = (&shared.saved.phones, &shared.online, &shared.channels);
-            shared.pushed.retain(|id, _| {
-                !online.contains(id) && channels.contains_key(id) && phones.iter().any(|p| &p.id == id)
-            });
-            for phone in shared.saved.phones.iter().filter(|p| !shared.online.contains(&p.id)) {
+            let live: HashSet<String> =
+                shared.saved.phones.iter().filter(|p| shared.live(&p.id)).map(|p| p.id.clone()).collect();
+            let (phones, channels) = (&shared.saved.phones, &shared.channels);
+            shared
+                .pushed
+                .retain(|id, _| !live.contains(id) && channels.contains_key(id) && phones.iter().any(|p| &p.id == id));
+            for phone in shared.saved.phones.iter().filter(|p| !live.contains(&p.id)) {
                 let Some(channel) = shared.channels.get(&phone.id) else { continue };
                 let summary = phone.features.iter().any(|f| f == feature::phone::SUMMARY);
                 let recent = shared.pushed.entry(phone.id.clone()).or_default();
@@ -643,6 +729,7 @@ impl Link {
             features: Vec::new(),
         });
         shared.channels.insert(device.id.clone(), channel);
+        shared.heard.insert(device.id.clone(), Instant::now());
         shared.online.insert(device.id);
         drop(shared);
         if let Err(err) = self.save() {

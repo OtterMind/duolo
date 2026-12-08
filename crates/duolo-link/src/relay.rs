@@ -2,7 +2,7 @@
 
 use std::io::ErrorKind;
 use std::net::{TcpStream, ToSocketAddrs};
-use std::sync::{mpsc, Arc};
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -42,6 +42,18 @@ const CLOSE_UNLINKED: u16 = 4401;
 const CLAIM_RETRY: Duration = Duration::from_secs(5);
 /// Handling one message from the server longer than this goes in the log: nothing else is read meanwhile.
 const SLOW: Duration = Duration::from_secs(2);
+/// After the first message of a round, how long to wait for the next one already on its way: everything that came is
+/// read before anything is written, so a phone's command doesn't wait behind frames going out (realtime-sync.md, A2).
+const DRAIN: Duration = Duration::from_millis(1);
+/// At most this many messages read in a row before writing again.
+const MAX_READS: usize = 256;
+/// A frame larger than this is the last one written in a round: what came meanwhile is read first.
+const LARGE: usize = 16 * 1024;
+/// The server answers a ping at once; no answer in this long means the way there is stuck even if bytes trickle in.
+const PONG_WITHIN: Duration = Duration::from_secs(15);
+/// Waits and delays past this go in the log (at most once every [`LOG_EVERY`] for each kind).
+const LATE: Duration = Duration::from_secs(1);
+const LOG_EVERY: Duration = Duration::from_secs(10);
 /// How often to look whether a pause has ended.
 const PAUSE_CHECK: Duration = Duration::from_millis(500);
 
@@ -73,8 +85,7 @@ pub(crate) fn spawn(link: Link) {
                     Ok(()) => anyhow!("the server closed the connection"),
                     Err(err) => err,
                 };
-                link.shared().out = None;
-                link.shared().online.clear();
+                link.set_connected(false);
                 if link.paused() {
                     backoff = BACKOFF_MIN;
                     continue;
@@ -135,72 +146,150 @@ fn session(link: &Link) -> Result<()> {
     link.log(&format!("connected in {}ms", connecting.elapsed().as_millis()));
     let mut poll = POLL_IDLE;
     set_read_timeout(&socket, Some(poll))?;
-    let (tx, rx) = mpsc::channel::<String>();
-    link.shared().out = Some(tx);
+    link.inner.outbox.clear();
+    link.set_connected(true);
     link.set_status(Status::Online);
+    let result = run(link, &device, &mut socket, &mut poll);
+    link.set_connected(false);
+    result
+}
+
+fn run(link: &Link, device: &str, socket: &mut Socket, poll: &mut Duration) -> Result<()> {
     let mut last_ping = Instant::now();
+    let mut ping_out: Option<Instant> = None;
     let mut last_heard = Instant::now();
     let mut last_active = Instant::now() - BUSY_FOR;
+    let mut late = Late::default();
     loop {
-        let wanted = if last_active.elapsed() < BUSY_FOR { POLL_BUSY } else { POLL_IDLE };
-        if wanted != poll {
-            poll = wanted;
-            set_read_timeout(&socket, Some(poll))?;
+        let wanted =
+            if last_active.elapsed() < BUSY_FOR || link.inner.outbox.pending() { POLL_BUSY } else { POLL_IDLE };
+        if wanted != *poll {
+            *poll = wanted;
+            set_read_timeout(socket, Some(*poll))?;
         }
-        let read = socket.read();
-        if read.is_ok() {
-            last_heard = Instant::now();
-        }
-        match read {
-            Ok(Message::Text(text)) => {
-                last_active = Instant::now();
-                if let Ok(frame) = serde_json::from_str::<Frame>(&text) {
-                    // Nothing is read or answered meanwhile: the server takes a long pause for a dead connection.
-                    let kind = frame.kind();
-                    handle(link, &device, frame, &mut socket)?;
-                    if last_active.elapsed() > SLOW {
-                        link.log(&format!("slow: handling {kind} took {}ms", last_active.elapsed().as_millis()));
+        // Read everything that came before writing anything.
+        let mut reads = 0;
+        while reads < MAX_READS {
+            let read = socket.read();
+            if read.is_ok() {
+                last_heard = Instant::now();
+                if reads == 0 {
+                    set_read_timeout(socket, Some(DRAIN))?;
+                }
+                reads += 1;
+            }
+            match read {
+                Ok(Message::Text(text)) => {
+                    last_active = Instant::now();
+                    match serde_json::from_str::<Frame>(&text) {
+                        Ok(Frame::Pong) => {
+                            if let Some(sent) = ping_out.take() {
+                                if sent.elapsed() > LATE * 2 {
+                                    link.log(&format!(
+                                        "slow: the server answered a ping in {}ms",
+                                        sent.elapsed().as_millis()
+                                    ));
+                                }
+                            }
+                        }
+                        Ok(frame) => {
+                            // Nothing is read or answered meanwhile: the server takes a long pause for a dead connection.
+                            let kind = frame.kind();
+                            handle(link, device, frame, socket, &mut late)?;
+                            if last_active.elapsed() > SLOW {
+                                link.log(&format!(
+                                    "slow: handling {kind} took {}ms",
+                                    last_active.elapsed().as_millis()
+                                ));
+                            }
+                        }
+                        Err(_) => {}
                     }
                 }
-            }
-            Ok(Message::Close(frame)) => {
-                if frame.as_ref().is_some_and(|f| f.code == CloseCode::from(CLOSE_UNLINKED)) {
-                    // 令牌失效或设备没登记：下次连之前重新领、重新登记。
-                    let reason = frame.map(|f| f.reason.to_string()).unwrap_or_default();
-                    let mut shared = link.shared();
-                    if reason == "unauthorized" {
-                        shared.token = None;
-                        drop(shared);
-                        link.sign_in_again()?;
-                    } else {
-                        shared.saved.device.clear();
+                Ok(Message::Close(frame)) => {
+                    if frame.as_ref().is_some_and(|f| f.code == CloseCode::from(CLOSE_UNLINKED)) {
+                        // The token expired or the device isn't registered: get a new one and register again before reconnecting.
+                        let reason = frame.map(|f| f.reason.to_string()).unwrap_or_default();
+                        let mut shared = link.shared();
+                        if reason == "unauthorized" {
+                            shared.token = None;
+                            drop(shared);
+                            link.sign_in_again()?;
+                        } else {
+                            shared.saved.device.clear();
+                        }
+                        bail!("the server unlinked this computer ({reason})");
                     }
-                    bail!("the server unlinked this computer ({reason})");
+                    bail!("the server closed the connection");
                 }
-                bail!("the server closed the connection");
-            }
-            Ok(_) => {}
-            // 只在确实没有可读的时候算沉默：处理上一条消息花了很久时，期间到的消息还在缓冲区里，不能误判为断了。
-            Err(err) if timed_out(&err) => {
-                if last_heard.elapsed() > SILENCE {
-                    bail!("no reply from the server for {}s", SILENCE.as_secs());
+                Ok(_) => {}
+                // Silence counts only when nothing is left to read: after a slow message, what came meanwhile is still buffered.
+                Err(err) if timed_out(&err) => {
+                    if last_heard.elapsed() > SILENCE {
+                        bail!("no reply from the server for {}s", SILENCE.as_secs());
+                    }
+                    break;
                 }
+                Err(err) => return Err(err).context("connection lost"),
             }
-            Err(err) => return Err(err).context("connection lost"),
+        }
+        if reads > 0 {
+            set_read_timeout(socket, Some(*poll))?;
         }
         if link.paused() {
             let _ = socket.close(None);
             let _ = socket.flush();
             return Ok(());
         }
-        while let Ok(frame) = rx.try_recv() {
-            socket.send(Message::text(frame))?;
+        // The most urgent first; after a large frame, read what came meanwhile before the next one.
+        while let Some(queued) = link.inner.outbox.next(Instant::now()) {
+            let waited = queued.at.elapsed();
+            let (bytes, lane) = (queued.frame.len(), queued.lane);
+            let writing = Instant::now();
+            socket.send(Message::text(queued.frame))?;
             last_active = Instant::now();
+            if waited > LATE && late.due(Late::QUEUE) {
+                let (frames, queued_bytes) = link.inner.outbox.backlog();
+                link.log(&format!(
+                    "slow: a {lane:?} frame waited {}ms to go out ({frames} more frames, {} KB queued)",
+                    waited.as_millis(),
+                    queued_bytes / 1024
+                ));
+            }
+            if writing.elapsed() > LATE && late.due(Late::WRITE) {
+                link.log(&format!("slow: writing {} KB took {}ms", bytes / 1024, writing.elapsed().as_millis()));
+            }
+            if bytes > LARGE {
+                break;
+            }
         }
-        if last_ping.elapsed() > PING_EVERY {
+        if let Some(sent) = ping_out {
+            if sent.elapsed() > PONG_WITHIN {
+                bail!("the server didn't answer a ping for {}s", PONG_WITHIN.as_secs());
+            }
+        } else if last_ping.elapsed() > PING_EVERY {
             socket.send(Message::text(r#"{"type":"ping"}"#))?;
             last_ping = Instant::now();
+            ping_out = Some(last_ping);
         }
+    }
+}
+
+/// When each kind of delay was last logged, so a stuck connection writes a line every [`LOG_EVERY`], not thousands.
+#[derive(Default)]
+pub(crate) struct Late([Option<Instant>; 3]);
+
+impl Late {
+    const QUEUE: usize = 0;
+    const WRITE: usize = 1;
+    const RELAYED: usize = 2;
+
+    fn due(&mut self, kind: usize) -> bool {
+        let due = self.0[kind].is_none_or(|at| at.elapsed() >= LOG_EVERY);
+        if due {
+            self.0[kind] = Some(Instant::now());
+        }
+        due
     }
 }
 
@@ -219,10 +308,14 @@ enum Frame {
         id: String,
         from: String,
         body: String,
+        /// When the server took it (RFC 3339).
+        #[serde(default)]
+        at: Option<String>,
     },
     Error {
         code: String,
     },
+    Pong,
     #[serde(other)]
     Other,
 }
@@ -235,6 +328,7 @@ impl Frame {
             Frame::Presence { .. } => "presence",
             Frame::Message { .. } => "message",
             Frame::Error { .. } => "error",
+            Frame::Pong => "pong",
             Frame::Other => "other",
         }
     }
@@ -247,7 +341,7 @@ struct Peer {
     online: bool,
 }
 
-fn handle(link: &Link, device: &str, frame: Frame, socket: &mut Socket) -> Result<()> {
+fn handle(link: &Link, device: &str, frame: Frame, socket: &mut Socket, late: &mut Late) -> Result<()> {
     match frame {
         Frame::Hello { peers } => {
             let mut shared = link.shared();
@@ -263,26 +357,34 @@ fn handle(link: &Link, device: &str, frame: Frame, socket: &mut Socket) -> Resul
             let phones: Vec<String> = shared.saved.phones.iter().map(|p| p.id.clone()).collect();
             shared.pushed.retain(|id, _| phones.contains(id));
             shared.channels.retain(|id, _| phones.contains(id));
-            shared.online = peers.iter().filter(|p| p.online).map(|p| p.id.clone()).collect();
             drop(shared);
+            for peer in &peers {
+                link.set_online(&peer.id, peer.online);
+            }
             if removed {
                 link.save()?;
             }
         }
         Frame::Presence { device, online } => {
             link.log(&format!("phone {} {}", crate::log::short(&device), if online { "online" } else { "offline" }));
-            let mut shared = link.shared();
-            if online {
-                shared.online.insert(device);
-            } else {
-                shared.online.remove(&device);
-            }
+            link.set_online(&device, online);
         }
-        Frame::Message { id, from, body } => {
+        Frame::Message { id, from, body, at } => {
+            // How long after the server took it this computer got it: past a second, the way here is backed up.
+            let relayed = at.as_deref().and_then(rfc3339_ms).map(|at| now_ms().saturating_sub(at));
+            if let Some(ms) = relayed.filter(|ms| *ms > LATE.as_millis() as u64) {
+                if late.due(Late::RELAYED) {
+                    link.log(&format!(
+                        "late: a message from {} came {ms}ms after the server took it",
+                        crate::log::short(&from)
+                    ));
+                }
+            }
             // 解不开的（不认识的设备、坏了的消息）也确认掉，不然服务器一直补发。
             if let Some(plaintext) = link.open_from(&from, &id, &body) {
+                let was_live = link.heard_from(&from);
                 if let Some(message) = desk::decode(&plaintext) {
-                    on_phone_message(link, &from, message)?;
+                    on_phone_message(link, &from, message, was_live, relayed)?;
                 } else if let Some(request) = crate::localhost::decode(&plaintext) {
                     crate::localhost::serve(link, &from, request);
                 } else if let Some(id) = desk::unreadable_command(&plaintext) {
@@ -295,22 +397,30 @@ fn handle(link: &Link, device: &str, frame: Frame, socket: &mut Socket) -> Resul
             }
             socket.send(Message::text(serde_json::json!({ "type": "ack", "ids": [id] }).to_string()))?;
         }
+        // A push the server didn't keep for a phone that just went: it asks for the current state when it is back.
+        Frame::Error { code } if code == "offline" => {}
         Frame::Error { code } => {
             eprintln!("link: server error {code} (device {device})");
             link.log(&format!("server error {code}"));
         }
-        Frame::Other => {}
+        Frame::Pong | Frame::Other => {}
     }
     Ok(())
 }
 
-fn on_phone_message(link: &Link, phone: &str, message: PhoneMessage) -> Result<()> {
+fn on_phone_message(
+    link: &Link,
+    phone: &str,
+    message: PhoneMessage,
+    was_live: bool,
+    relayed: Option<u64>,
+) -> Result<()> {
     match message {
         PhoneMessage::Sync { rev, features } => {
             link.set_phone_features(phone, features);
-            // 以为它不在线（漏了"上线"通知）时没在推送，存着的总览可能是旧的：现算一份。
-            // 在线的不用：后台每 250 毫秒都在更新、推送。
-            if !link.is_online(phone) {
+            // Not pushed to while taken to be away (a missed "online" notice, or quiet too long): the stored overview
+            // may be stale, so work out a fresh one. A live phone needn't: the snapshot loop pushes every 250 ms.
+            if !was_live {
                 link.refresh_overview();
             }
             if let Some(overview) = link.current_overview(rev) {
@@ -369,10 +479,11 @@ fn on_phone_message(link: &Link, phone: &str, message: PhoneMessage) -> Result<(
             verdict @ (Verdict::Run | Verdict::Recover) => {
                 let name = crate::log::command_name(&command);
                 link.log(&format!(
-                    "command {} {name} from {}, sent {}ms ago",
+                    "command {} {name} from {}, sent {}ms ago{}",
                     crate::log::short(&id),
                     crate::log::short(phone),
-                    now_ms().saturating_sub(at)
+                    now_ms().saturating_sub(at),
+                    relayed.map(|ms| format!(", relayed {ms}ms ago")).unwrap_or_default()
                 ));
                 // 命令可能要几秒（建任务、启动 Agent），不挡住收发。
                 let link = link.clone();
@@ -482,6 +593,28 @@ fn finish_attempt(link: &Link, id: &str, at: u64, result: &duolo_core::CommandRe
     }
 }
 
+/// Unix milliseconds of an RFC 3339 time in UTC as the server writes it (`2026-12-08T14:02:57.093Z`).
+fn rfc3339_ms(text: &str) -> Option<u64> {
+    let (date, time) = text.strip_suffix('Z')?.split_once('T')?;
+    let mut date = date.splitn(3, '-').map(|p| p.parse::<i64>().ok());
+    let (y, m, d) = (date.next()??, date.next()??, date.next()??);
+    let (hms, fraction) = time.split_once('.').unwrap_or((time, ""));
+    let mut hms = hms.splitn(3, ':').map(|p| p.parse::<i64>().ok());
+    let (h, min, sec) = (hms.next()??, hms.next()??, hms.next()??);
+    let ms = format!("{fraction:0<3}").get(..3)?.parse::<i64>().ok()?;
+    if !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+        return None;
+    }
+    // Days since 1970-01-01 (Howard Hinnant's days_from_civil).
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    u64::try_from(((days * 24 + h) * 60 + min) * 60_000 + sec * 1000 + ms).ok()
+}
+
 /// `https://host` → `wss://host/v1/connect`。
 fn connect_url(server: &str) -> Result<String> {
     let server = server.trim_end_matches('/');
@@ -557,6 +690,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn reads_the_servers_times() {
+        assert_eq!(rfc3339_ms("1970-01-01T00:00:00.000Z"), Some(0));
+        assert_eq!(rfc3339_ms("2026-12-08T14:02:57.093Z"), Some(1_796_738_577_093));
+        assert_eq!(rfc3339_ms("2024-02-29T23:59:59.5Z"), Some(1_709_251_199_500));
+        assert_eq!(rfc3339_ms("2026-12-08T14:02:57Z"), Some(1_796_738_577_000));
+        assert_eq!(rfc3339_ms("2026-12-08 14:02:57"), None);
+    }
+
+    #[test]
     fn builds_the_connect_url() {
         assert_eq!(connect_url("https://relay.example.org/").unwrap(), "wss://relay.example.org/v1/connect");
         assert_eq!(connect_url("http://localhost:8787").unwrap(), "ws://localhost:8787/v1/connect");
@@ -566,7 +708,7 @@ mod tests {
     #[test]
     fn a_tasks_commands_run_in_the_order_they_came() {
         let lanes = Arc::new(Lanes::default());
-        let (done, order) = mpsc::channel();
+        let (done, order) = std::sync::mpsc::channel();
         for (lane, n, wait) in [(Some(3), 1, 200), (Some(3), 2, 0), (None, 9, 0), (Some(4), 5, 0), (Some(3), 3, 0)] {
             let done = done.clone();
             Arc::clone(&lanes).run(lane, move || {

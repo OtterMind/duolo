@@ -1,0 +1,160 @@
+//! What the link thread writes to the server, and in what order (docs/design/realtime-sync.md, A1, A5).
+//!
+//! The way out is often slower than what the computer has to say: a few hundred KB a second, while an overview is
+//! about a hundred KB. A plain queue let minutes of stale overviews pile up, with a phone's results and everything the
+//! server said behind them. Here what someone waits for goes first, and an overview that a newer one replaces
+//! before it went is dropped.
+
+use std::collections::{HashMap, VecDeque};
+use std::sync::{Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+/// How urgent a frame is; earlier lanes go first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Lane {
+    /// Command results and the web tunnel's replies: someone is waiting for them.
+    Urgent,
+    /// Answers to what a phone asked for: a review, accounts, changes, a diff.
+    Reply,
+    /// A task's events, pushed or fetched, in the order they were made.
+    Events,
+    /// The overview: only the newest for each phone is kept, and one goes to a phone at most every [`OVERVIEW_EVERY`].
+    Overview,
+}
+
+/// Overviews a phone gets at most this often; the changes in between go in the next one.
+pub(crate) const OVERVIEW_EVERY: Duration = Duration::from_secs(1);
+
+#[derive(Debug)]
+pub(crate) struct Queued {
+    pub phone: String,
+    pub frame: String,
+    pub lane: Lane,
+    /// When it was queued.
+    pub at: Instant,
+}
+
+#[derive(Default)]
+pub(crate) struct Outbox(Mutex<State>);
+
+#[derive(Default)]
+struct State {
+    /// Urgent, reply and events, each first in, first out.
+    queues: [VecDeque<Queued>; 3],
+    /// The newest overview for each phone not sent yet.
+    overviews: HashMap<String, Queued>,
+    /// When each phone last got an overview.
+    overview_sent: HashMap<String, Instant>,
+}
+
+impl Outbox {
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub(crate) fn push(&self, lane: Lane, phone: &str, frame: String) {
+        let queued = Queued { phone: phone.to_string(), frame, lane, at: Instant::now() };
+        let mut state = self.state();
+        match lane {
+            Lane::Urgent => state.queues[0].push_back(queued),
+            Lane::Reply => state.queues[1].push_back(queued),
+            Lane::Events => state.queues[2].push_back(queued),
+            Lane::Overview => {
+                // Waiting since the first one that wasn't sent: how stale the phone's list is.
+                let at = state.overviews.get(phone).map_or(queued.at, |old| old.at);
+                state.overviews.insert(phone.to_string(), Queued { at, ..queued });
+            }
+        }
+    }
+
+    /// The next frame to write at `now`: the most urgent first, then the overview that has waited longest among the
+    /// phones that may have one again.
+    pub(crate) fn next(&self, now: Instant) -> Option<Queued> {
+        let mut state = self.state();
+        if let Some(queued) = state.queues.iter_mut().find_map(VecDeque::pop_front) {
+            return Some(queued);
+        }
+        let due = |phone: &String| {
+            state.overview_sent.get(phone).is_none_or(|sent| now.saturating_duration_since(*sent) >= OVERVIEW_EVERY)
+        };
+        let phone = state.overviews.iter().filter(|(phone, _)| due(phone)).min_by_key(|(_, q)| q.at)?.0.clone();
+        state.overview_sent.insert(phone.clone(), now);
+        state.overviews.remove(&phone)
+    }
+
+    /// Whether anything waits to go out, now or once a phone may have its next overview.
+    pub(crate) fn pending(&self) -> bool {
+        let state = self.state();
+        state.queues.iter().any(|q| !q.is_empty()) || !state.overviews.is_empty()
+    }
+
+    /// Drops what was pushed to a phone that went away: it asks for the current state when it is back. Results stay.
+    pub(crate) fn forget_pushes(&self, phone: &str) {
+        let mut state = self.state();
+        state.overviews.remove(phone);
+        state.queues[2].retain(|q| q.phone != phone);
+        state.queues[1].retain(|q| q.phone != phone);
+    }
+
+    /// The connection is gone: nothing queued for it goes.
+    pub(crate) fn clear(&self) {
+        *self.state() = State::default();
+    }
+
+    /// How many frames and bytes wait, for the log.
+    pub(crate) fn backlog(&self) -> (usize, usize) {
+        let state = self.state();
+        let all = state.queues.iter().flatten().chain(state.overviews.values());
+        all.fold((0, 0), |(n, bytes), q| (n + 1, bytes + q.frame.len()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn frames(outbox: &Outbox, now: Instant) -> Vec<String> {
+        std::iter::from_fn(|| outbox.next(now)).map(|q| q.frame).collect()
+    }
+
+    #[test]
+    fn what_someone_waits_for_goes_first() {
+        let outbox = Outbox::default();
+        outbox.push(Lane::Overview, "p", "overview".into());
+        outbox.push(Lane::Events, "p", "events 1".into());
+        outbox.push(Lane::Reply, "p", "changes".into());
+        outbox.push(Lane::Events, "p", "events 2".into());
+        outbox.push(Lane::Urgent, "p", "result".into());
+        assert_eq!(frames(&outbox, Instant::now()), ["result", "changes", "events 1", "events 2", "overview"]);
+        assert!(!outbox.pending());
+    }
+
+    #[test]
+    fn only_the_newest_overview_goes_and_at_most_once_a_second() {
+        let outbox = Outbox::default();
+        let start = Instant::now();
+        outbox.push(Lane::Overview, "p", "rev 1".into());
+        outbox.push(Lane::Overview, "p", "rev 2".into());
+        outbox.push(Lane::Overview, "q", "q rev 1".into());
+        let first = outbox.next(start).unwrap();
+        assert_eq!(first.frame, "rev 2", "rev 1 was replaced; p's has waited longest");
+        assert_eq!(outbox.next(start).unwrap().frame, "q rev 1");
+        outbox.push(Lane::Overview, "p", "rev 3".into());
+        assert!(outbox.next(start + Duration::from_millis(500)).is_none(), "p had one half a second ago");
+        assert!(outbox.pending());
+        assert_eq!(outbox.next(start + OVERVIEW_EVERY).unwrap().frame, "rev 3");
+    }
+
+    #[test]
+    fn a_phone_that_went_away_keeps_only_its_results() {
+        let outbox = Outbox::default();
+        outbox.push(Lane::Overview, "p", "overview".into());
+        outbox.push(Lane::Events, "p", "events".into());
+        outbox.push(Lane::Reply, "p", "accounts".into());
+        outbox.push(Lane::Urgent, "p", "result".into());
+        outbox.push(Lane::Events, "q", "q events".into());
+        outbox.forget_pushes("p");
+        assert_eq!(outbox.backlog().0, 2);
+        assert_eq!(frames(&outbox, Instant::now()), ["result", "q events"]);
+    }
+}

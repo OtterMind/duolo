@@ -124,23 +124,41 @@ fn file(dir: &Path, task: TaskId) -> PathBuf {
 }
 
 /// The events after `after` in a task's log under `dir` (all of them when `after` is 0), read without an [`EventLog`],
-/// so without the engine's lock. Read from the end back: the last few of a long task cost only those few.
+/// so without the engine's lock. Read from the end back, a block at a time, until `after`: the last few of a long task
+/// cost only those few, in time and in memory.
 pub fn read_since(dir: &Path, task: TaskId, after: u64) -> Result<Vec<TaskEvent>> {
+    const BLOCK: u64 = 64 * 1024;
     #[derive(serde::Deserialize)]
     struct Seq {
         seq: u64,
     }
-    let Ok(bytes) = fs::read(file(dir, task)) else { return Ok(Vec::new()) };
-    let mut lines = Vec::new();
-    for line in bytes.split(|b| *b == b'\n').rev() {
-        // A line written halfway (the app was killed) doesn't parse and is skipped.
-        match serde_json::from_slice::<Seq>(line) {
-            Ok(Seq { seq }) if seq <= after => break,
-            Ok(_) => lines.push(line),
-            Err(_) => {}
+    let Ok(mut log) = fs::File::open(file(dir, task)) else { return Ok(Vec::new()) };
+    let mut end = log.metadata()?.len();
+    // Newest first.
+    let mut lines: Vec<Vec<u8>> = Vec::new();
+    // The start of a line whose beginning is in the block before.
+    let mut carried: Vec<u8> = Vec::new();
+    'read: while end > 0 {
+        let start = end.saturating_sub(BLOCK);
+        let mut block = vec![0; (end - start) as usize];
+        log.seek(SeekFrom::Start(start))?;
+        log.read_exact(&mut block)?;
+        block.extend_from_slice(&carried);
+        end = start;
+        let mut parts = block.split(|b| *b == b'\n');
+        // The first may go on in the block before, unless this is the start of the file.
+        let first = if start > 0 { parts.next().map(<[u8]>::to_vec) } else { None };
+        for line in parts.rev() {
+            // A line written halfway (the app was killed) doesn't parse and is skipped.
+            match serde_json::from_slice::<Seq>(line) {
+                Ok(Seq { seq }) if seq <= after => break 'read,
+                Ok(_) => lines.push(line.to_vec()),
+                Err(_) => {}
+            }
         }
+        carried = first.unwrap_or_default();
     }
-    Ok(lines.into_iter().rev().filter_map(|line| serde_json::from_slice(line).ok()).collect())
+    Ok(lines.iter().rev().filter_map(|line| serde_json::from_slice(line).ok()).collect())
 }
 
 pub fn now_millis() -> u64 {
@@ -151,6 +169,31 @@ pub fn now_millis() -> u64 {
 mod tests {
     use super::*;
     use duolo_core::Speaker;
+
+    #[test]
+    fn reads_the_last_events_of_a_long_log_across_blocks() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut log = EventLog::new(dir.path().to_path_buf());
+        let task = TaskId(4);
+        for n in 0..3000 {
+            // Lines of different lengths, so they cross the 64 KB blocks anywhere.
+            let text = "x".repeat(n % 97);
+            let kind =
+                EventKind::Message { transform: None, images: Vec::new(), speaker: Speaker::Agent, agent: 0, text };
+            log.append(task, kind).unwrap();
+        }
+        // A line written halfway at the end.
+        fs::OpenOptions::new()
+            .append(true)
+            .open(file(dir.path(), task))
+            .unwrap()
+            .write_all(b"{\"task\":4,\"se")
+            .unwrap();
+        assert_eq!(read_since(dir.path(), task, 0).unwrap(), log.since(task, 0).unwrap());
+        let last: Vec<u64> = read_since(dir.path(), task, 2990).unwrap().iter().map(|e| e.seq).collect();
+        assert_eq!(last, (2991..=3000).collect::<Vec<_>>());
+        assert!(read_since(dir.path(), task, 3000).unwrap().is_empty());
+    }
 
     #[test]
     fn numbers_events_and_survives_restart() {

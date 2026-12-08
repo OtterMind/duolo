@@ -1,17 +1,27 @@
-//! 从 Dock、Finder 或桌面图标启动的应用没有用户在 shell 里设置的环境变量：PATH 只有系统默认的（/usr/bin:/bin…），
-//! 找不到装在 Homebrew、~/.local/bin 等位置的 claude 和 codex；代理、API 密钥也没有，Agent 会连不上网。
-//! 启动时从用户的登录 shell 读一遍。
+//! An app started from the Dock, Finder or a desktop icon lacks what the user set in their shell: PATH is only the
+//! system's (/usr/bin:/bin…), missing claude and codex installed by Homebrew, in ~/.local/bin and the like; proxies and
+//! API keys are missing too, and agents can't reach the network. So the user's login shell is read.
 //!
-//! 读不到时（开机后 shell 配置很慢、超时）不能就此找不到命令：
-//! - 先用上次读到的 PATH（只存 PATH，见 `Paths::shell_path_file`）；
-//! - 常见的安装位置（Homebrew、~/.local/bin、版本管理器）总是也去找；
-//! - 在后台多等一会儿再读，之后隔一会儿再试几次；
-//! - 启动 Agent 时找不到命令，再读一遍再试（见 `commands::start_agent`）。
+//! The desktop app doesn't wait for it before opening its window ([`start`], as Orca and T3 Code do): a slow profile
+//! kept the window out of sight for seconds, and a program the profile ran (nvm's node) checked in with the system as
+//! Duolo meanwhile, so the Dock icon came, went and came back. It starts with what the last run read and the system
+//! offers, reads the shell in the background, and gives what it reads to the processes started after
+//! (`duolo_core::process::set_shell_env`); starting an agent or a terminal waits for that first read, a few seconds at
+//! most (`duolo_core::process::await_shell_env`). Without anything kept from a last run (the first start), it is the same, with only the launch's
+//! environment and the usual install places to start with.
+//!
+//! When the shell can't be read (a profile slow right after booting, a timeout), commands are still found:
+//! - the usual install places (Homebrew, ~/.local/bin, version managers) are always looked in too;
+//! - it is read again in the background, waiting longer, then retried a few times;
+//! - an agent whose command isn't found reads it again and tries once more (see `commands::start_agent`).
+//!
+//! `duolo serve` (a host in WSL, no window) reads it before anything else instead ([`load`]).
 
 use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::io::Read;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
@@ -36,6 +46,7 @@ const MAX_OUTPUT: usize = 4 << 20;
 /// 描述那个 shell 自己的变量，不带进来。
 const SHELL_ONLY: &[&str] = &[
     "_",
+    PROBE,
     "PWD",
     "OLDPWD",
     "SHLVL",
@@ -46,6 +57,149 @@ const SHELL_ONLY: &[&str] = &[
     "TERM_SESSION_ID",
     "TMPDIR",
 ];
+
+/// Set in the shell that is read, so a heavy profile can tell and skip what only a person at a terminal needs (a
+/// prompt, a multiplexer), as Orca's `ORCA_SHELL_PATH_PROBE`.
+const PROBE: &str = "DUOLO_SHELL_ENV_PROBE";
+
+/// What is kept for the next start ([`start`]): what finds programs and sets the language, never what may be a secret
+/// (API keys, a proxy with a password in it), which only ever comes from the shell itself (T3 Code keeps a list too).
+pub const CACHED: &[&str] = &[
+    "PATH",
+    "LANG",
+    "LC_ALL",
+    "LC_CTYPE",
+    "DUOLO_HOME",
+    "HOMEBREW_PREFIX",
+    "HOMEBREW_CELLAR",
+    "HOMEBREW_REPOSITORY",
+    "NVM_DIR",
+    "NVM_BIN",
+    "VOLTA_HOME",
+    "BUN_INSTALL",
+    "PNPM_HOME",
+    "CARGO_HOME",
+    "RUSTUP_HOME",
+    "GOPATH",
+    "JAVA_HOME",
+    "ANDROID_HOME",
+    "ANDROID_SDK_ROOT",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    "NODE_EXTRA_CA_CERTS",
+];
+
+/// What the desktop app started with: the launch's environment, and which variables it took from the cache, to tell
+/// later what the shell adds or no longer sets.
+struct Launch {
+    env: HashMap<OsString, OsString>,
+    from_cache: Vec<OsString>,
+    cache: Option<PathBuf>,
+}
+
+static LAUNCH: std::sync::OnceLock<Launch> = std::sync::OnceLock::new();
+
+/// The desktop app's start: what the last run read, at once, and the login shell in the background, so the window doesn't
+/// wait for it. Before other threads start: it sets this process's environment from the cache.
+pub fn start() {
+    let launch: HashMap<OsString, OsString> = std::env::vars_os().collect();
+    let cache = Paths::discover().ok().map(|paths| (paths.shell_env_file(), paths.shell_path_file()));
+    let kept = cache.as_ref().map(|(file, old)| read_cache(file, old)).unwrap_or_default();
+    let mut from_cache = Vec::new();
+    for (name, value) in kept {
+        if name == "PATH" {
+            // The last one first, as when it was read; the launch's after it, not lost.
+            let current = launch.get(OsStr::new("PATH")).cloned().unwrap_or_default();
+            let dirs = std::env::split_paths(&value).chain(std::env::split_paths(&current)).collect();
+            if let Ok(path) = std::env::join_paths(dedup(dirs)) {
+                std::env::set_var("PATH", path);
+            }
+        } else if !launch.contains_key(&name) {
+            std::env::set_var(&name, value);
+            from_cache.push(name);
+        }
+    }
+    defaults();
+    let cache = cache.map(|(file, _)| file);
+    let _ = LAUNCH.set(Launch { env: launch, from_cache, cache: cache.clone() });
+    duolo_core::process::expect_shell_env();
+    std::thread::spawn(move || {
+        for attempt in 0..=RETRIES {
+            if read_and_publish(if attempt == 0 { TIMEOUT } else { SLOW_TIMEOUT }) {
+                return;
+            }
+            // Too slow the first time: what waits for it goes on with what there is.
+            if attempt == 0 {
+                duolo_core::process::settle_shell_env();
+            }
+            std::thread::sleep(RETRY_EVERY);
+        }
+        eprintln!("shell env: cannot read the login shell");
+    });
+}
+
+/// What the last run kept ([`CACHED`]); the old file with only PATH when there's none yet.
+fn read_cache(file: &Path, old: &Path) -> Vec<(OsString, OsString)> {
+    if let Some(kept) =
+        std::fs::read(file).ok().and_then(|b| serde_json::from_slice::<HashMap<String, String>>(&b).ok())
+    {
+        return kept
+            .into_iter()
+            .filter(|(name, _)| CACHED.contains(&name.as_str()))
+            .map(|(n, v)| (n.into(), v.into()))
+            .collect();
+    }
+    std::fs::read(old)
+        .ok()
+        .filter(|p| !p.is_empty())
+        .map(|p| vec![("PATH".into(), OsString::from_vec(p))])
+        .unwrap_or_default()
+}
+
+/// Keeps what [`CACHED`] names of what the shell set, readable by this user only.
+fn write_cache(file: &Path, login: &HashMap<OsString, OsString>) {
+    let kept: HashMap<&str, &str> =
+        CACHED.iter().filter_map(|name| Some((*name, login.get(OsStr::new(name))?.to_str()?))).collect();
+    let Ok(json) = serde_json::to_vec(&kept) else { return };
+    let tmp = file.with_extension("json.tmp");
+    let written = std::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&tmp)
+        .and_then(|mut f| std::io::Write::write_all(&mut f, &json));
+    if written.is_ok() {
+        let _ = std::fs::rename(&tmp, file);
+    }
+}
+
+/// Reads the login shell and gives what it set to the processes started from now on; whether it was read.
+fn read_and_publish(timeout: Duration) -> bool {
+    let Some(launch) = LAUNCH.get() else { return false };
+    let Some(login) = login_env(timeout) else { return false };
+    if let Some(file) = &launch.cache {
+        write_cache(file, &login);
+    }
+    let current = launch.env.get(OsStr::new("PATH")).cloned().unwrap_or_default();
+    let path = login.get(OsStr::new("PATH")).map(|path| {
+        let dirs = std::env::split_paths(path).chain(std::env::split_paths(&current)).collect();
+        std::env::join_paths(dedup(dirs)).unwrap_or_else(|_| path.clone())
+    });
+    let removed = launch.from_cache.iter().filter(|name| !login.contains_key(*name)).cloned().collect();
+    let vars = additions(&launch.env, login).filter(|(name, _)| name != "PATH").collect();
+    duolo_core::process::set_shell_env(path, vars, removed);
+    true
+}
+
+/// What every start adds: the usual install places, and a language for programs that would take Chinese for ASCII.
+fn defaults() {
+    duolo_core::process::add_search_dirs(install_dirs(&duolo_core::process::home_dir()));
+    // Started from the Dock there is no language: use UTF-8, as the system's own terminal does.
+    if ["LC_ALL", "LC_CTYPE", "LANG"].iter().all(|name| std::env::var_os(name).is_none_or(|v| v.is_empty())) {
+        std::env::set_var("LANG", if cfg!(target_os = "macos") { "en_US.UTF-8" } else { "C.UTF-8" });
+    }
+}
 
 /// 补上用户在 shell 里设置的环境变量：PATH 换成登录 shell 的，其他的只补当前没有的。
 /// 读不到时先用上次的 PATH，并在后台接着读。要在启动其他线程之前调用。
@@ -74,17 +228,17 @@ pub fn load() {
             std::thread::spawn(move || retry(cache));
         }
     }
-    duolo_core::process::add_search_dirs(install_dirs(&duolo_core::process::home_dir()));
-    // 从 Dock 启动时没有语言设置，命令行程序会按 ASCII 处理中文：和系统自带的终端一样用 UTF-8。
-    if ["LC_ALL", "LC_CTYPE", "LANG"].iter().all(|name| std::env::var_os(name).is_none_or(|v| v.is_empty())) {
-        std::env::set_var("LANG", if cfg!(target_os = "macos") { "en_US.UTF-8" } else { "C.UTF-8" });
-    }
+    defaults();
 }
 
-/// 重新读一遍登录 shell 的 PATH（刚装好的 Agent 可能把自己的目录加进了 shell 的配置），新出现的目录之后也去找。
-/// 不改进程的 PATH：这时已经有别的线程在跑，改环境变量不安全（见 `duolo_core::process::add_search_dirs`）。
-/// 读到了返回真。要一会儿，不要拿着引擎的锁调用。
+/// Reads the login shell again (an agent just installed may have added its directory to the profile): the desktop app
+/// gives all it sets to the processes started from now on, `duolo serve` looks in its PATH's new directories too. Not
+/// set in this process: other threads are running, and changing the environment then isn't safe. Whether it was read.
+/// Takes a while: never while holding the engine's lock.
 pub fn refresh_path() -> bool {
+    if LAUNCH.get().is_some() {
+        return read_and_publish(TIMEOUT);
+    }
     refresh(TIMEOUT, None)
 }
 
@@ -185,6 +339,7 @@ fn login_env_of(shell: &str, timeout: Duration) -> Option<HashMap<OsString, OsSt
     // 不放进单独的进程组：从终端启动时，交互式 shell 在后台进程组里会被系统暂停。
     let mut child = Command::new(shell)
         .args(["-ilc", &script])
+        .env(PROBE, "1")
         .stdin(Stdio::null())
         .stdout(out)
         .stderr(Stdio::null())
@@ -280,6 +435,7 @@ fn parse(stdout: &[u8]) -> Option<HashMap<OsString, OsString>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::fs::PermissionsExt;
 
     #[test]
     fn reads_variables_and_ignores_shell_noise() {
@@ -293,6 +449,31 @@ mod tests {
         assert_eq!(vars[&OsString::from("MULTI")], "a\nb=c");
         assert!(parse(b"nothing").is_none());
         assert!(parse(format!("{BEGIN}oops{END}").as_bytes()).is_none());
+    }
+
+    #[test]
+    fn keeps_only_what_may_be_kept_for_this_user_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let (file, old) = (dir.path().join("shell-env.json"), dir.path().join("shell-path"));
+        // The old file with only PATH, until there is a new one.
+        std::fs::write(&old, "/opt/old/bin").unwrap();
+        assert_eq!(read_cache(&file, &old), vec![("PATH".into(), "/opt/old/bin".into())]);
+        let login: HashMap<OsString, OsString> = [
+            ("PATH", "/opt/bin"),
+            ("HOMEBREW_PREFIX", "/opt/homebrew"),
+            ("ANTHROPIC_API_KEY", "secret"),
+            ("HTTPS_PROXY", "http://u:p@x"),
+        ]
+        .iter()
+        .map(|(k, v)| (k.into(), v.into()))
+        .collect();
+        write_cache(&file, &login);
+        let mut kept = read_cache(&file, &old);
+        kept.sort();
+        assert_eq!(kept, vec![("HOMEBREW_PREFIX".into(), "/opt/homebrew".into()), ("PATH".into(), "/opt/bin".into())]);
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(!text.contains("secret") && !text.contains("u:p"), "secrets never reach the disk: {text}");
+        assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
     }
 
     #[test]

@@ -61,7 +61,11 @@
   合进来的是别人的改动，不算（和提 PR 到 main 时看到的一样）。任务列表上的统计（`diff_stat`）和改动列表（`changed_files`）
   是同一个算法：都比到 worktree 现在的样子（`snapshot_tree`），认得出改名，两处的数一样。
 - **退出**：`request_quit` 请界面处理，3 秒没有回应（界面崩溃、卡死）就用系统弹窗问。
-- **环境变量**：macOS / Linux 启动时从登录 shell 读一遍（`shell_env.rs`），PATH 用 shell 的，其他的只补没有的。
+- **环境变量**：macOS / Linux 从登录 shell 读（`shell_env.rs`），PATH 用 shell 的，其他的只补没有的。桌面应用不等它就开窗口
+  （参考 Orca、T3 Code）：先用上次缓存的（`shell-env.json`，只存找程序和语言用的变量，不存密钥、代理），在后台读 shell，
+  读到的交给之后启动的进程（`duolo_core::process::set_shell_env`，不改本进程的环境变量）；启动 Agent、终端的命令先等第一次读完，
+  最多 5 秒（`await_shell_env`，不拿着引擎的锁）。没有缓存（第一次启动）也一样，只是先用启动时的环境和常见安装位置。
+  读 shell 时带 `DUOLO_SHELL_ENV_PROBE=1`，shell 配置可以据此跳过提示符这类慢的东西。`duolo serve` 仍然先读完再开始。
 
 ## 数据流
 
@@ -80,7 +84,7 @@ xterm.js 画面 ◀─ Channel（原始字节）◀─ Session::attach ◀─┤
 - 关闭窗口只隐藏，Agent 继续运行。退出时（`⌘Q`、Windows / Linux 上关窗口）可以选在后台继续运行：窗口和 Dock 图标收起，
   菜单栏 / 托盘里留一个图标（`duolo-app/src/background.rs`），进程、Agent、手机连接都照常；选"停止全部并退出"才结束所有进程。
   见 [design/background-service.md](design/background-service.md)。
-- 从 Dock 启动的应用拿不到 shell 的 PATH，启动时从登录 shell 读取（`shell_env.rs`）。
+- 从 Dock 启动的应用拿不到 shell 的 PATH，从登录 shell 读取，不挡着开窗口（`shell_env.rs`，见上面"环境变量"）。
 
 终端界面：
 

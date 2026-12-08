@@ -203,6 +203,14 @@ impl Session {
         if let Some(path) = duolo_core::process::search_path() {
             cmd.env("PATH", path);
         }
+        // The login shell's variables read after startup (API keys, proxies); the spec's own still win.
+        let (vars, removed) = duolo_core::process::shell_env_vars();
+        for (key, value) in vars {
+            cmd.env(key, value);
+        }
+        for key in removed {
+            cmd.env_remove(key);
+        }
         for key in &spec.env_remove {
             cmd.env_remove(key);
         }

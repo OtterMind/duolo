@@ -121,9 +121,10 @@ fn main() {
         let code = duolo_cli::main(args);
         std::process::exit(i32::from(code != std::process::ExitCode::SUCCESS));
     }
-    // First, while this is the only thread: it changes the process's environment (`DUOLO_HOME` may come from it).
+    // First, while this is the only thread: it sets the process's environment from the last run's cache (`DUOLO_HOME`
+    // may come from it). The login shell is read in the background: the window doesn't wait for it (see `shell_env`).
     #[cfg(unix)]
-    shell_env::load();
+    shell_env::start();
     let paths = match Paths::discover() {
         Ok(paths) => paths,
         Err(err) => return cannot_start(&err),
@@ -233,6 +234,8 @@ fn main() {
             // Agents that were running when Duolo restarted to update pick up where they were.
             let handle = app.handle().clone();
             thread::spawn(move || {
+                // With the user's variables, read from the login shell in the meantime.
+                duolo_core::process::await_shell_env();
                 let resumed = handle.state::<AppState>().engine().resume_after_restart();
                 if !resumed.is_empty() {
                     eprintln!("resumed {} agents after the restart", resumed.len());

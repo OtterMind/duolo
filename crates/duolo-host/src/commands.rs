@@ -46,6 +46,12 @@ macro_rules! host_commands {
     };
 }
 
+/// Before a command that may start an agent or a terminal: the login shell's first read, for the user's variables (API
+/// keys, proxies); never while holding the engine's lock (see `duolo_core::process::await_shell_env`).
+fn launches() {
+    duolo_core::process::await_shell_env();
+}
+
 fn key(task: u64, agent: u32) -> AgentKey {
     AgentKey { task: TaskId(task), agent }
 }
@@ -134,6 +140,7 @@ host_commands! {
 
     /// Runs a command (the same format the phone sends).
     fn execute(host, command: Command) -> CommandResult {
+        launches();
         Ok(ops::execute(&host.engine, command))
     }
 
@@ -275,6 +282,7 @@ host_commands! {
 
     /// A phone's command `id` (a task it creates remembers the id, so a retry doesn't create two).
     fn phone_execute(host, id: String, command: Command) -> CommandResult {
+        launches();
         if matches!(command, Command::CreateTask { .. } | Command::Handoff { mode: duolo_core::HandoffMode::Fork, .. }) {
             return Ok(ops::execute_creation_once(&host.engine, &id, command));
         }
@@ -350,6 +358,7 @@ host_commands! {
     /// Runs an automation now: records the request and checks right away (creating tasks takes seconds).
     /// Returns the tasks it created.
     fn run_automation(host, id: u64) -> Vec<u64> {
+        launches();
         host.engine().request_automation_run(AutomationId(id))?;
         Ok(automation::run_due(&host.engine).into_iter().map(|t| t.0).collect())
     }
@@ -363,6 +372,7 @@ host_commands! {
     /// When the command isn't found, reads the login shell's PATH again and tries once more: it may not have been
     /// read at startup, or the agent was just installed.
     fn start_agent(host, task: u64, agent: u32) -> () {
+        launches();
         let result = host.engine().start_agent(key(task, agent));
         #[cfg(unix)]
         if let Err(err) = &result {
@@ -376,6 +386,7 @@ host_commands! {
 
     /// Runs the writing agent another way, `terminal` or `chat`, continuing the same session.
     fn set_surface(host, task: u64, surface: String) -> () {
+        launches();
         let surface = if surface == "chat" { Surface::Chat } else { Surface::Terminal };
         host.engine().set_surface(TaskId(task), surface)
     }
@@ -387,12 +398,14 @@ host_commands! {
     }
 
     fn start_reviewer(host, task: u64) -> u32 {
+        launches();
         Ok(host.engine().start_reviewer(TaskId(task))?.agent)
     }
 
     /// Switches the writing agent: the current one stops and `kind` continues in the same worktree, with `request`
     /// after the handoff notes. Returns the agent that took over.
     fn switch_writer(host, task: u64, kind: String, request: Option<String>) -> u32 {
+        launches();
         let request = request.unwrap_or_default();
         Ok(ops::switch_writer(&host.engine, TaskId(task), AgentKind(kind), &request)?.agent)
     }
@@ -405,6 +418,7 @@ host_commands! {
 
     /// After an account switch started a new session, goes back to the earlier one. Returns the agent resumed.
     fn resume_earlier_session(host, task: u64) -> u32 {
+        launches();
         Ok(host.engine().resume_earlier_session(TaskId(task))?.agent)
     }
 
@@ -426,6 +440,7 @@ host_commands! {
         permission: Option<Permission>,
         images: Option<Vec<duolo_core::Image>>,
     ) -> u64 {
+        launches();
         let opts = duolo_engine::TaskOptions {
             repo: repo.map(PathBuf::from),
             base,
@@ -443,16 +458,19 @@ host_commands! {
     }
 
     fn fork_task(host, task: u64, kind: String, request: String) -> u64 {
+        launches();
         Ok(ops::fork_task(&host.engine, TaskId(task), AgentKind(kind), &request)?.0)
     }
 
     /// Opens a terminal in the task (the user's own shell, in the task's folder). Returns its number.
     fn open_shell(host, task: u64) -> u32 {
+        launches();
         Ok(host.engine().open_shell(TaskId(task))?.agent)
     }
 
     /// Opens a shell in the task with the agent's start command typed, not run, to see why it quit right away.
     fn open_launch_shell(host, task: u64, agent: u32) -> u32 {
+        launches();
         Ok(host.engine().open_launch_shell(key(task, agent))?.agent)
     }
 
@@ -469,6 +487,7 @@ host_commands! {
     /// Reviews the task's changes in the background. `reviewer` is who reviews this time (remembered); without it,
     /// the last one asked.
     fn start_review(host, task: u64, reviewer: Option<String>) -> () {
+        launches();
         let mut engine = host.engine();
         match reviewer {
             Some(kind) => engine.review_with(TaskId(task), AgentKind(kind)),
@@ -483,6 +502,7 @@ host_commands! {
 
     /// Sends the writer review round `round`'s open findings (or only `items`), worded the same as for phones.
     fn send_findings(host, task: u64, round: u32, items: Option<Vec<u32>>, fixer: Option<String>) -> () {
+        launches();
         let fixer = fixer.map(duolo_core::AgentKind);
         ops::send_findings(&host.engine, None, TaskId(task), round, items.as_deref(), fixer.as_ref())
     }

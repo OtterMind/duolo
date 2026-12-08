@@ -75,6 +75,12 @@ impl Paths {
         self.root.join("shell-path")
     }
 
+    /// What the login shell set last time that the desktop app starts with before the shell answers: what finds
+    /// programs and sets the language, never what may be a secret (`duolo_host::shell_env::CACHED`).
+    pub fn shell_env_file(&self) -> PathBuf {
+        self.root.join("shell-env.json")
+    }
+
     pub fn state_file(&self) -> PathBuf {
         self.root.join("state.json")
     }

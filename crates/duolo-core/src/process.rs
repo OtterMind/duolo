@@ -7,7 +7,7 @@ use std::ffi::{OsStr, OsString};
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::RwLock;
+use std::sync::{Condvar, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 use crate::proctree::ProcessTree;
@@ -15,12 +15,84 @@ use crate::proctree::ProcessTree;
 /// 结束命令时，最长等它的进程消失多久。
 const KILL_WAIT: Duration = Duration::from_secs(2);
 
-/// PATH 之外也找的目录：Agent 官方安装脚本放命令的地方（`~/.local/bin` 这类，脚本不一定改 shell 配置），
-/// 和装好之后从登录 shell 新读到的 PATH。排在 PATH 后面，不会盖过用户自己 PATH 里的同名命令（Orca 吃过这个亏）。
-/// 不改进程的环境变量：别的线程可能同时在读，改了不安全。
+/// Directories looked in besides PATH: where agents' official install scripts put their commands (`~/.local/bin` and
+/// the like; a script doesn't always change the shell's profile). After PATH, so they never shadow a command of the same
+/// name in the user's own PATH (Orca learned that the hard way). Not set in this process's environment: other threads
+/// may be reading it, and changing it then isn't safe.
 static EXTRA_DIRS: RwLock<Vec<PathBuf>> = RwLock::new(Vec::new());
 
-/// 再多找这些目录，见 [`EXTRA_DIRS`]。
+/// What the user's login shell sets, when it was read after other threads started (`duolo_host::shell_env::start`):
+/// given to the processes started from then on, not set in this process (changing its environment then isn't safe).
+#[derive(Default)]
+struct ShellEnv {
+    /// The PATH children get, in place of this process's.
+    path: Option<OsString>,
+    /// Variables children get on top of this process's.
+    vars: Vec<(OsString, OsString)>,
+    /// Variables this process has (from the last run's cache) that the shell no longer sets.
+    removed: Vec<OsString>,
+    /// False while the first read is still going (see [`wait_for_shell_env`]).
+    settled: bool,
+}
+
+static SHELL_ENV: Mutex<ShellEnv> =
+    Mutex::new(ShellEnv { path: None, vars: Vec::new(), removed: Vec::new(), settled: true });
+static SHELL_SETTLED: Condvar = Condvar::new();
+
+fn shell_env() -> std::sync::MutexGuard<'static, ShellEnv> {
+    SHELL_ENV.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// The login shell is being read in the background: [`wait_for_shell_env`] waits until it settles.
+pub fn expect_shell_env() {
+    shell_env().settled = false;
+}
+
+/// What the login shell set, for the processes started from now on; also settles the first read.
+pub fn set_shell_env(path: Option<OsString>, vars: Vec<(OsString, OsString)>, removed: Vec<OsString>) {
+    *shell_env() = ShellEnv { path, vars, removed, settled: true };
+    SHELL_SETTLED.notify_all();
+}
+
+/// The first read is over without an answer (the shell was too slow): nothing more to wait for; a later answer
+/// still comes through [`set_shell_env`].
+pub fn settle_shell_env() {
+    shell_env().settled = true;
+    SHELL_SETTLED.notify_all();
+}
+
+/// Waits, at most `max`, until the login shell's first read has settled; whether it has. Called before starting what
+/// needs the user's variables (an agent, a terminal: API keys, proxies), never while holding the engine's lock.
+pub fn wait_for_shell_env(max: Duration) -> bool {
+    let guard = shell_env();
+    let (guard, _) =
+        SHELL_SETTLED.wait_timeout_while(guard, max, |env| !env.settled).unwrap_or_else(|p| p.into_inner());
+    guard.settled
+}
+
+/// The longest starting an agent or a terminal waits for the login shell's first read ([`await_shell_env`]): the read
+/// itself gives up then (`duolo_host::shell_env`).
+pub const SHELL_ENV_WAIT: Duration = Duration::from_secs(5);
+
+/// Waits for the login shell's first read ([`SHELL_ENV_WAIT`] at most) before starting what needs the user's variables:
+/// an agent, a terminal. At once where it isn't read late (Windows, `duolo serve`, tests). Never while holding the
+/// engine's lock.
+pub fn await_shell_env() -> bool {
+    wait_for_shell_env(SHELL_ENV_WAIT)
+}
+
+/// The variables to give a child on top of this process's, and those to take out of it (see [`ShellEnv`]).
+pub fn shell_env_vars() -> (Vec<(OsString, OsString)>, Vec<OsString>) {
+    let env = shell_env();
+    (env.vars.clone(), env.removed.clone())
+}
+
+/// The PATH a child looks in: the login shell's when it was read late, this process's otherwise.
+fn base_path() -> OsString {
+    shell_env().path.clone().or_else(|| std::env::var_os("PATH")).unwrap_or_default()
+}
+
+/// Also looks in these directories, see [`EXTRA_DIRS`].
 pub fn add_search_dirs(dirs: impl IntoIterator<Item = PathBuf>) {
     let mut extra = EXTRA_DIRS.write().unwrap_or_else(|p| p.into_inner());
     for dir in dirs {
@@ -30,39 +102,49 @@ pub fn add_search_dirs(dirs: impl IntoIterator<Item = PathBuf>) {
     }
 }
 
-/// 给子进程的 PATH：自己的 PATH 后面接上 [`EXTRA_DIRS`]。不然在那些目录里找到的命令跑起来，
-/// 它自己再找别的命令（`#!/usr/bin/env node` 找 node）还是找不到。没有要多找的目录时为 None（照原样继承）。
+/// A child's PATH: the login shell's PATH (see [`ShellEnv`]) or this process's, then [`EXTRA_DIRS`]. Otherwise a command
+/// found in those directories still can't find the others it runs itself (`#!/usr/bin/env node` looking for node).
+/// None when it would be this process's own (inherited as it is).
 pub fn search_path() -> Option<OsString> {
     let extra = EXTRA_DIRS.read().unwrap_or_else(|p| p.into_inner());
-    let current = std::env::var_os("PATH").unwrap_or_default();
+    let late = shell_env().path.is_some();
+    let current = base_path();
     let mut dirs: Vec<PathBuf> = std::env::split_paths(&current).collect();
     let before = dirs.len();
     dirs.extend(extra.iter().filter(|dir| !std::env::split_paths(&current).any(|d| d == **dir)).cloned());
-    (dirs.len() > before).then(|| std::env::join_paths(dirs).ok()).flatten()
+    (late || dirs.len() > before).then(|| std::env::join_paths(dirs).ok()).flatten()
 }
 
-/// 可执行文件的完整路径；找不到时为 None。
+/// The full path of an executable; None when it isn't found.
 pub fn find(program: impl AsRef<OsStr>) -> Option<PathBuf> {
     let program = program.as_ref();
-    which::which(program).ok().or_else(|| {
+    let late = shell_env().path.clone();
+    let in_late = late.and_then(|path| which::which_in(program, Some(path), std::env::current_dir().ok()?).ok());
+    in_late.or_else(|| which::which(program).ok()).or_else(|| {
         let extra = EXTRA_DIRS.read().unwrap_or_else(|p| p.into_inner());
         let paths = (!extra.is_empty()).then(|| std::env::join_paths(extra.iter()).ok()).flatten()?;
         which::which_in(program, Some(paths), std::env::current_dir().ok()?).ok()
     })
 }
 
-/// 可执行文件的完整路径；找不到时返回原来的名字。
+/// The full path of an executable; the name as given when it isn't found.
 pub fn resolve(program: impl AsRef<OsStr>) -> PathBuf {
     let program = program.as_ref();
     find(program).unwrap_or_else(|| PathBuf::from(program))
 }
 
-/// 和 `Command::new` 一样，但先按当前系统的规则找到可执行文件；Windows 上不弹出控制台窗口。
+/// As `Command::new`, but finds the executable by the system's rules first, and gives it the login shell's variables
+/// read late (see [`ShellEnv`]); on Windows, no console window pops up.
 pub fn command(program: impl AsRef<OsStr>) -> Command {
     #[allow(unused_mut)]
     let mut cmd = Command::new(resolve(program));
     if let Some(path) = search_path() {
         cmd.env("PATH", path);
+    }
+    let (vars, removed) = shell_env_vars();
+    cmd.envs(vars);
+    for name in removed {
+        cmd.env_remove(name);
     }
     #[cfg(windows)]
     {
@@ -554,6 +636,34 @@ pub fn projects_dir() -> PathBuf {
     match std::env::var_os(crate::paths::HOME_ENV).filter(|dir| !dir.is_empty()) {
         Some(dir) => PathBuf::from(dir).join("DuoloProjects"),
         None => home_dir().join("DuoloProjects"),
+    }
+}
+
+#[cfg(test)]
+mod shell_env_tests {
+    use super::*;
+
+    // Other tests run alongside and share this state: only variables nothing else looks at, never PATH.
+    #[cfg(unix)]
+    #[test]
+    fn children_get_what_the_login_shell_set_late() {
+        expect_shell_env();
+        assert!(!wait_for_shell_env(Duration::from_millis(20)), "not read yet");
+        let waiting = std::thread::spawn(|| wait_for_shell_env(Duration::from_secs(5)));
+        std::thread::sleep(Duration::from_millis(50));
+        set_shell_env(None, vec![("DUOLO_LATE_TEST".into(), "from the shell".into())], vec!["DUOLO_GONE_TEST".into()]);
+        assert!(waiting.join().unwrap(), "settled as soon as it was read");
+        let out = command("sh").args(["-c", "printf %s \"$DUOLO_LATE_TEST\""]).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "from the shell");
+        // What the caller sets still wins.
+        let out = command("sh")
+            .args(["-c", "printf %s \"$DUOLO_LATE_TEST\""])
+            .env("DUOLO_LATE_TEST", "mine")
+            .output()
+            .unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "mine");
+        assert_eq!(shell_env_vars().1, vec![OsString::from("DUOLO_GONE_TEST")]);
+        set_shell_env(None, Vec::new(), Vec::new());
     }
 }
 

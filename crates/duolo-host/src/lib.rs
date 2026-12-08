@@ -224,9 +224,13 @@ fn spawn_snapshot_loop(state: Arc<Runtime>, ui: Arc<dyn Ui>) {
 /// Starts the plans the bot submitted that need no approval (see `duolo_engine::dispatch::start_pending`). Its own loop:
 /// creating worktrees takes seconds, and a plan should start within a second of `duolo plan propose`.
 fn spawn_plan_loop(state: Arc<Runtime>) {
-    thread::spawn(move || loop {
-        live::start_plans(&state);
-        thread::sleep(PLAN_CHECK_EVERY);
+    thread::spawn(move || {
+        // Plans start agents: with the user's variables.
+        duolo_core::process::await_shell_env();
+        loop {
+            live::start_plans(&state);
+            thread::sleep(PLAN_CHECK_EVERY);
+        }
     });
 }
 
@@ -234,8 +238,12 @@ fn spawn_plan_loop(state: Arc<Runtime>) {
 /// and the bot's wake-ups run here too (see `duolo_engine::patrol`, `duolo_engine::wake`).
 /// Kept apart from the snapshot loop: creating a task takes seconds and must not slow the 250ms snapshots.
 fn spawn_automation_loop(state: Arc<Runtime>) {
-    thread::spawn(move || loop {
-        live::run_due(&state);
-        thread::sleep(duolo_engine::automation::CHECK_EVERY);
+    thread::spawn(move || {
+        // Runs start agents: with the user's variables.
+        duolo_core::process::await_shell_env();
+        loop {
+            live::run_due(&state);
+            thread::sleep(duolo_engine::automation::CHECK_EVERY);
+        }
     });
 }

@@ -6,6 +6,9 @@ class LiveTimeline(val task: Long) {
     /** The stored events read so far, in order. */
     private val events = mutableListOf<TaskEvent>()
 
+    /** [LocalStore.restarts] when they were read. */
+    private var restarts = 0L
+
     @Volatile
     var timeline = Timeline()
         private set
@@ -14,6 +17,8 @@ class LiveTimeline(val task: Long) {
      *  read: the task started over on the computer, or earlier events came. Returns whether the timeline changed. */
     @Synchronized
     fun refresh(store: LocalStore, computer: String): Boolean {
+        // Read first: a start-over after it shows at the next refresh.
+        val restarted = store.restarts(computer, task)
         val stored = store.eventRange(computer, task)
         if (stored == null) {
             if (events.isEmpty()) return false
@@ -23,7 +28,7 @@ class LiveTimeline(val task: Long) {
         }
         val first = events.firstOrNull()?.seq
         val last = events.lastOrNull()?.seq
-        if (first != null && last != null && stored.first == first && stored.last >= last) {
+        if (first != null && last != null && restarted == restarts && stored.first == first && stored.last >= last) {
             if (stored.last == last) return false
             val added = store.events(computer, task, after = last)
             if (added.isEmpty()) return false
@@ -31,6 +36,7 @@ class LiveTimeline(val task: Long) {
         } else {
             events.clear()
             events += store.events(computer, task)
+            restarts = restarted
         }
         // Built again from the events in memory: no reading or decoding of what was there before.
         timeline = Timeline(events.toList())

@@ -272,6 +272,13 @@ func events(_ range: ClosedRange<Int>, latest: Int, task: Int = 3) -> String {
         try await until("first") { try rig.store.lastSeq("mac", 3) == 9 }
         rig.desktop(events(1...2, latest: 2), id: "b")
         try await until("reset") { try rig.store.lastSeq("mac", 3) == 2 }
+        rig.desktop(events(3...9, latest: 9), id: "c")
+        try await until("grew") { try rig.store.lastSeq("mac", 3) == 9 }
+        // Started over again, and the phone missed the start: it asks from the first, and takes the answer.
+        rig.desktop(events(4...4, latest: 4), id: "d")
+        try await until("asked from the start") { rig.received.contains { $0["type"].string == "fetch" && $0["after"].int == 0 } }
+        rig.desktop(events(1...4, latest: 4), id: "e")
+        try await until("filled") { try rig.store.lastSeq("mac", 3) == 4 }
     }
 
     @Test func closedTasksAreForgotten() async throws {

@@ -429,8 +429,9 @@ fn on_phone_message(
             // Reading a long task's events takes a while: off the receiving thread (docs/design/realtime-sync.md, A6).
             let (link, phone, host) = (link.clone(), phone.to_string(), Arc::clone(&link.inner.host));
             thread::spawn(move || {
+                let pushes = link.pushes(task);
                 for reply in desk::fetch(host.as_ref(), task, after) {
-                    link.send_to(&phone, reply);
+                    link.send_fetched(&phone, reply, pushes);
                 }
             });
         }

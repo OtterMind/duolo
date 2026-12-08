@@ -410,6 +410,8 @@ public actor SyncEngine {
                 if more, !events.isEmpty { await fetch(task) }
             case .gap(let after):
                 emit(.task(task))
+                // From the start again: only the answer to this counts, as on a first open.
+                if after == 0 { opening[task] = 0 }
                 await request(.fetch(task: task, after: after))
             }
         case .review(let task, let finishedAt, let output):

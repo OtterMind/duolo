@@ -64,6 +64,9 @@ class LocalStore(private val db: Db) {
     /** The tasks each computer's stored overview has, to clean up after only when they change. Used under [lock]. */
     private val kept = mutableMapOf<String, Set<Long>>()
 
+    /** How many times each task's events were replaced from the start, by "computer/task" ([restarts]). */
+    private val restartCounts = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
     init {
         migrate()
     }
@@ -222,8 +225,11 @@ class LocalStore(private val db: Db) {
         return locked {
             db.transaction {
                 var last = last(computer, task)
+                // Less than what is kept: the task's log started over on the computer. (A fetch's answer read before events
+                // pushed since says as much as they do: the computer sees to it, `Link::send_fetched`.)
                 if (latest < last) {
                     db.run("delete from event where computer = ? and task = ?", computer, task)
+                    restartCounts.merge("$computer/$task", 1, Long::plus)
                     last = 0
                     if (rows.firstOrNull()?.first != 1L) return@transaction Append.Gap(0)
                 }
@@ -243,12 +249,17 @@ class LocalStore(private val db: Db) {
         db.query("select json from event where computer = ? and task = ? and seq > ? order by seq", computer, task, after) { it.text(0) }
     }.mapNotNull { runCatching { TaskEvent.parse(WireJson.parseToJsonElement(it).jsonObject) }.getOrNull() }
 
-    /** The first and last of a task's stored events; null when it has none. */
+    /** The first and last of a task's stored events; null when it has none. Two lookups on the key, not a scan. */
     fun eventRange(computer: String, task: Long): LongRange? = reading {
-        db.query("select min(seq), max(seq), count(*) from event where computer = ? and task = ?", computer, task) {
-            if (it.long(2) == 0L) null else it.long(0)..it.long(1)
-        }.firstOrNull()
+        fun end(order: String) =
+            db.query("select seq from event where computer = ? and task = ? order by seq $order limit 1", computer, task) { it.long(0) }.firstOrNull()
+        val first = end("asc") ?: return@reading null
+        first..(end("desc") ?: first)
     }
+
+    /** Changes each time a task's events are replaced from the start (its log started over on the computer): what was
+     *  read of it before no longer holds, even where the seqs are the same ([LiveTimeline]). */
+    fun restarts(computer: String, task: Long): Long = restartCounts["$computer/$task"] ?: 0
 
     // ---- 审阅全文 ----
 

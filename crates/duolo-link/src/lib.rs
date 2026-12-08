@@ -127,6 +127,9 @@ struct Inner {
     lanes: Arc<relay::Lanes>,
     /// What goes to the server next, while connected.
     outbox: Outbox,
+    /// Each task's events pushed so far: how many times, and the last seq. Held while they are queued, so a fetch's
+    /// answer queued after a push knows of it ([`Link::send_fetched`]).
+    task_pushes: Mutex<HashMap<duolo_core::TaskId, (u64, u64)>>,
 }
 
 struct Shared {
@@ -212,6 +215,7 @@ impl Link {
                 remote_generation: AtomicUsize::new(0),
                 lanes: Arc::default(),
                 outbox: Outbox::default(),
+                task_pushes: Mutex::default(),
             }),
         };
         if let Err(err) = link.save() {
@@ -329,6 +333,11 @@ impl Link {
                 None => by_task.push((event.task, vec![event.clone()])),
             }
         }
+        let mut pushes = self.inner.task_pushes.lock().unwrap_or_else(|e| e.into_inner());
+        for (task, list) in &by_task {
+            let pushed = pushes.entry(*task).or_default();
+            *pushed = (pushed.0 + 1, list.last().map_or(0, |e| e.seq));
+        }
         for phone in self.live_phones() {
             let watching = self.shared().watching.get(&phone).cloned();
             for (task, list) in &by_task {
@@ -342,6 +351,29 @@ impl Link {
                 self.inner.outbox.push_overview(&phone);
             }
         }
+    }
+
+    /// How many times a task's events were pushed so far ([`Link::send_fetched`]).
+    pub(crate) fn pushes(&self, task: duolo_core::TaskId) -> u64 {
+        self.inner.task_pushes.lock().unwrap_or_else(|e| e.into_inner()).get(&task).map_or(0, |p| p.0)
+    }
+
+    /// A fetch's answer, read when the task had been pushed `pushes_before` times. Events pushed while it was read are
+    /// queued ahead of it: its `latest` is then theirs, so the phone doesn't take the older snapshot for a log that
+    /// started over, and asks for what the snapshot lacks.
+    pub(crate) fn send_fetched(&self, phone: &str, message: DesktopMessage, pushes_before: u64) {
+        let pushes = self.inner.task_pushes.lock().unwrap_or_else(|e| e.into_inner());
+        let message = match message {
+            DesktopMessage::Events { task, events, latest } => {
+                let latest = match pushes.get(&task) {
+                    Some(&(count, seq)) if count != pushes_before => latest.max(seq),
+                    _ => latest,
+                };
+                DesktopMessage::Events { task, events, latest }
+            }
+            other => other,
+        };
+        self.send_to(phone, message);
     }
 
     /// A phone's `sync`: what it reads, the tasks it watches, and the overview it has (`rev`). It gets the current
@@ -1049,6 +1081,43 @@ mod tests {
         // The new phone missed one: its sync with what it has gets all of it again.
         link.sync("new", Some(1), vec![feature::phone::OVERVIEW_PATCH.into()], Some(vec![]), true);
         assert!(matches!(written(&link, "new", at(3)).as_slice(), [DesktopMessage::Overview(_)]));
+    }
+
+    #[test]
+    fn a_fetch_read_before_a_push_says_as_much_as_the_push() {
+        let dir = tempfile::tempdir().unwrap();
+        let link = offline_link(dir.path());
+        {
+            let mut shared = link.shared();
+            shared.connected = true;
+            shared.saved.device = "desktop".into();
+            shared.saved.phones.push(PhoneRecord { id: "phone".into(), ..PhoneRecord::default() });
+            shared.channels.insert("phone".into(), Channel { to_phone: [1; 32], from_phone: [2; 32] });
+            shared.online.insert("phone".into());
+            shared.heard.insert("phone".into(), Instant::now());
+        }
+        let task = duolo_core::TaskId(3);
+        let event = |seq: u64| TaskEvent { task, seq, at: 1, kind: duolo_core::EventKind::TaskClosed };
+        let page = |events: Vec<TaskEvent>, latest: u64| DesktopMessage::Events { task, events, latest };
+        let latest = |got: Vec<DesktopMessage>| {
+            got.iter()
+                .filter_map(|m| match m {
+                    DesktopMessage::Events { latest, .. } => Some(*latest),
+                    _ => None,
+                })
+                .last()
+                .unwrap()
+        };
+        let now = Instant::now();
+        // Read with events up to 2; the third is pushed meanwhile, and goes first.
+        let before = link.pushes(task);
+        link.publish(Overview::default(), &[event(3)]);
+        link.send_fetched("phone", page(vec![event(1), event(2)], 2), before);
+        assert_eq!(latest(written(&link, "phone", now)), 3, "not taken for a log that started over");
+        // Nothing pushed while read: as read (a log that started over shows).
+        let before = link.pushes(task);
+        link.send_fetched("phone", page(vec![event(1)], 1), before);
+        assert_eq!(latest(written(&link, "phone", now)), 1);
     }
 
     #[test]

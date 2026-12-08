@@ -53,6 +53,9 @@ public final class LocalStore: @unchecked Sendable {
     private let readQueue: DispatchQueue
     /// The tasks each computer's stored overview has, to clean up after only when they change. Used on `queue`.
     private var kept: [String: Set<Int64>] = [:]
+    /// How many times each task's events were replaced from the start, by "computer/task" (`restarts`); under `countLock`.
+    private var restartCounts: [String: Int64] = [:]
+    private let countLock = NSLock()
 
     public init(path: String?) throws {
         db = try Database(path: path)
@@ -238,8 +241,11 @@ public final class LocalStore: @unchecked Sendable {
         return try sync {
             try db.transaction {
                 var last = try Self.lastSeq(computer, task, in: db)
+                // Less than what is kept: the task's log started over on the computer. (A fetch's answer read before events
+                // pushed since says as much as they do: the computer sees to it, `Link::send_fetched`.)
                 if latest < last {
                     try db.run("delete from event where computer = ? and task = ?", .text(computer), .int(task))
+                    countLock.withLock { restartCounts["\(computer)/\(task)", default: 0] += 1 }
                     last = 0
                     if rows.first?.0 != 1 { return .gap(after: 0) }
                 }
@@ -266,13 +272,23 @@ public final class LocalStore: @unchecked Sendable {
         return rows.compactMap { try? decoder.decode(TaskEvent.self, from: Data($0.utf8)) }
     }
 
-    /// The first and last of a task's stored events; nil when it has none.
+    /// The first and last of a task's stored events; nil when it has none. Two lookups on the key, not a scan.
     public func eventRange(_ computer: String, _ task: Int64) throws -> ClosedRange<Int64>? {
         try read { db in
-            try db.query("select min(seq), max(seq), count(*) from event where computer = ? and task = ?", .text(computer), .int(task)) { row in
-                row.int(2) == 0 ? nil : row.int(0)...row.int(1)
-            }.first ?? nil
+            func end(_ order: String) throws -> Int64? {
+                try db.query(
+                    "select seq from event where computer = ? and task = ? order by seq \(order) limit 1", .text(computer), .int(task)
+                ) { $0.int(0) }.first
+            }
+            guard let first = try end("asc") else { return nil }
+            return first...(try end("desc") ?? first)
         }
+    }
+
+    /// Changes each time a task's events are replaced from the start (its log started over on the computer): what was
+    /// read of it before no longer holds, even where the seqs are the same (`LiveTimeline`).
+    public func restarts(_ computer: String, _ task: Int64) -> Int64 {
+        countLock.withLock { restartCounts["\(computer)/\(task)"] ?? 0 }
     }
 
     // MARK: 审阅全文

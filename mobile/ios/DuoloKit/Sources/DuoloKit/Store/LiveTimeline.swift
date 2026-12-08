@@ -7,6 +7,8 @@ public struct LiveTimeline: Sendable {
     public private(set) var timeline = Timeline()
     /// The stored events read so far, by seq; empty before the first read.
     private var read: ClosedRange<Int64>?
+    /// `LocalStore.restarts` when they were read.
+    private var restarts: Int64 = 0
 
     public init(task: Int64) { self.task = task }
 
@@ -14,13 +16,15 @@ public struct LiveTimeline: Sendable {
     /// read: the task started over on the computer, or earlier events came. Returns whether the timeline changed.
     @discardableResult
     public mutating func refresh(from store: LocalStore, computer: String) throws -> Bool {
+        // Read first: a start-over after it shows at the next refresh.
+        let restarted = store.restarts(computer, task)
         let stored = try store.eventRange(computer, task)
         guard let stored else {
             if read == nil { return false }
             self = LiveTimeline(task: task)
             return true
         }
-        if let read, stored.lowerBound == read.lowerBound, stored.upperBound >= read.upperBound {
+        if let read, restarted == restarts, stored.lowerBound == read.lowerBound, stored.upperBound >= read.upperBound {
             if stored.upperBound == read.upperBound { return false }
             let events = try store.events(computer, task, after: read.upperBound)
             for event in events { timeline.add(event) }
@@ -30,6 +34,7 @@ public struct LiveTimeline: Sendable {
         let events = try store.events(computer, task)
         timeline = Timeline(events)
         read = events.first.map { $0.seq...(events.last?.seq ?? $0.seq) }
+        restarts = restarted
         return true
     }
 }

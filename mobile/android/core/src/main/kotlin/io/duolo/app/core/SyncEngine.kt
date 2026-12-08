@@ -427,6 +427,8 @@ class SyncEngine(
                     }
                     is LocalStore.Append.Gap -> {
                         emit(Change.Task(task))
+                        // From the start again: only the answer to this counts, as on a first open.
+                        if (result.after == 0L) opening[task] = 0
                         request(PhoneMessage.Fetch(task, result.after))
                     }
                 }

@@ -407,6 +407,13 @@ class SyncTest {
         until("first") { rig.store.lastSeq("mac", 3) == 9L }
         rig.desktop(events(1..2, 2))
         until("reset") { rig.store.lastSeq("mac", 3) == 2L }
+        rig.desktop(events(3..9, 9))
+        until("grew") { rig.store.lastSeq("mac", 3) == 9L }
+        // Started over again, and the phone missed the start: it asks from the first, and takes the answer.
+        rig.desktop(events(4..4, 4))
+        until("asked from the start") { rig.asked("fetch", after = 0) }
+        rig.desktop(events(1..4, 4))
+        until("filled") { rig.store.lastSeq("mac", 3) == 4L }
         rig.engine.stop()
     }
 

@@ -9,9 +9,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.nio.file.Files
 
-private fun taskEvents(range: IntRange, task: Int = 3): List<TaskEvent> =
+private fun taskEvents(range: IntRange, task: Int = 3, text: String = "m"): List<TaskEvent> =
     WireJson.parseToJsonElement(
-        range.joinToString(",", "[", "]") { """{"task":$task,"seq":$it,"at":1,"type":"message","speaker":"agent","agent":0,"text":"m$it"}""" },
+        range.joinToString(",", "[", "]") { """{"task":$task,"seq":$it,"at":1,"type":"message","speaker":"agent","agent":0,"text":"$text$it"}""" },
     ).jsonArray.map { TaskEvent.parse(it.jsonObject) }
 
 private fun store(db: Db = JdbcDb()): LocalStore =
@@ -48,6 +48,18 @@ class StoreTest {
         store.save(WireJson.decodeFromString<Overview>("""{"rev":2,"tasks":[]}"""), "mac")
         assertTrue("gone with its task", live.refresh(store, "mac"))
         assertTrue(live.timeline.items.isEmpty())
+    }
+
+    @Test
+    fun anOpenTaskNoticesALogThatStartedOverAndGrewBack() {
+        val store = store()
+        store.append(taskEvents(1..2, text = "old"), 3, 2, "mac")
+        val live = LiveTimeline(3)
+        live.refresh(store, "mac")
+        store.append(taskEvents(1..1, text = "new"), 3, 1, "mac")
+        store.append(taskEvents(2..2, text = "new"), 3, 2, "mac")
+        assertTrue(live.refresh(store, "mac"))
+        assertEquals(listOf("new1", "new2"), texts(live.timeline))
     }
 
     @Test

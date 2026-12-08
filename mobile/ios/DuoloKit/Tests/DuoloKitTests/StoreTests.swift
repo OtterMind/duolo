@@ -3,8 +3,8 @@ import Testing
 
 @testable import DuoloKit
 
-private func taskEvents(_ range: ClosedRange<Int>, task: Int = 3) throws -> [TaskEvent] {
-    let list = range.map { #"{"task":\#(task),"seq":\#($0),"at":1,"type":"message","speaker":"agent","agent":0,"text":"m\#($0)"}"# }
+private func taskEvents(_ range: ClosedRange<Int>, task: Int = 3, text: String = "m") throws -> [TaskEvent] {
+    let list = range.map { #"{"task":\#(task),"seq":\#($0),"at":1,"type":"message","speaker":"agent","agent":0,"text":"\#(text)\#($0)"}"# }
     return try JSONDecoder().decode([TaskEvent].self, from: Data("[\(list.joined(separator: ","))]".utf8))
 }
 
@@ -47,6 +47,17 @@ struct StoreTests {
         _ = try store.save(JSONDecoder().decode(Overview.self, from: Data(#"{"rev":2,"tasks":[]}"#.utf8)), for: "mac")
         #expect(try live.refresh(from: store, computer: "mac"), "gone with its task")
         #expect(live.timeline.items.isEmpty)
+    }
+
+    @Test func anOpenTaskNoticesALogThatStartedOverAndGrewBack() throws {
+        let store = try store()
+        _ = try store.append(taskEvents(1...2, text: "old"), task: 3, latest: 2, for: "mac")
+        var live = LiveTimeline(task: 3)
+        try live.refresh(from: store, computer: "mac")
+        _ = try store.append(taskEvents(1...1, text: "new"), task: 3, latest: 1, for: "mac")
+        _ = try store.append(taskEvents(2...2, text: "new"), task: 3, latest: 2, for: "mac")
+        #expect(try live.refresh(from: store, computer: "mac"))
+        #expect(texts(live.timeline) == ["new1", "new2"])
     }
 
     @Test func readsOnTheirOwnConnectionSeeWhatWasJustWritten() throws {

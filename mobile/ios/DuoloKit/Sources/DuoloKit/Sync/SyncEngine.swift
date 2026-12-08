@@ -489,7 +489,7 @@ public actor SyncEngine {
         }
     }
 
-    /// 打开、离开任务。The computer hears which task is open, to push only its new events.
+    /// A task opened, or left (nil). The computer hears which task is open, to push only its new events.
     public func open(_ task: Int64?) async {
         let changed = focus != task
         focus = task
@@ -531,7 +531,7 @@ public actor SyncEngine {
         return true
     }
 
-    /// 下拉刷新, and back in the foreground: a connection that went quiet meanwhile is found within `timing.pong`.
+    /// Pull to refresh, and back in the foreground: a connection that went quiet meanwhile is found within `timing.pong`.
     public func refresh() async {
         if case .connected = link { await probe() }
         if link == .connected(computerOnline: true) { await catchUp() } else { nudge() }

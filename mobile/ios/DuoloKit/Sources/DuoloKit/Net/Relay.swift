@@ -47,8 +47,9 @@ enum RelayIncoming: Decodable {
 
 /// 手机发给服务器的。
 enum RelayOutgoing: Encodable {
-    /// `transient`：服务器不存进离线信箱，对方不在线就回错误（打开电脑本机网页的请求）。`ttl` (ms): how long the server may
-    /// keep it for a device that is away; older servers keep it as long as anything.
+    /// `transient`: kept out of the server's offline mailbox, an error back when the other is away (requests for pages on
+    /// the computer). `ttl` (ms): how long the server may keep it for a device that is away; older servers keep it as
+    /// long as anything.
     case send(to: String, id: String, body: String, transient: Bool = false, ttl: Int64? = nil)
     case ack([String])
     case ping

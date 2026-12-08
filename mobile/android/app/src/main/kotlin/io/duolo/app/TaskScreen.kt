@@ -1,5 +1,8 @@
 package io.duolo.app
 
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalFocusManager
 import io.duolo.app.core.BotAsk
 import io.duolo.app.core.Command
 import io.duolo.app.core.Feature
@@ -111,6 +114,7 @@ fun TaskScreen(
 ) {
     val model = LocalModel.current
     val t = model.t
+    val focusManager = LocalFocusManager.current
     val row = model.row(id)
     val timeline = model.opened?.takeIf { it.id == id }?.timeline ?: Timeline()
     var draft by rememberSaveable { mutableStateOf("") }
@@ -196,7 +200,8 @@ fun TaskScreen(
                     }
                 } else {
                     Conversation(
-                        row, timeline, sends, Modifier.weight(1f), bot, showEarlier,
+                        // A tap on the conversation puts the keyboard away (on the home screen, the tab bar comes back with it).
+                        row, timeline, sends, Modifier.weight(1f).pointerInput(Unit) { detectTapGestures { focusManager.clearFocus() } }, bot, showEarlier,
                         offerEarlier = if (bot && !showEarlier && timeline.earlier.isNotEmpty()) ({ showEarlier = true }) else null,
                         openReview = { reviewPage = true },
                     ) { steps = true }
@@ -238,6 +243,7 @@ fun TaskScreen(
                         Box(Modifier.padding(top = 4.dp, bottom = 6.dp)) {
                             BotSuggestions(say = {
                                 sends++
+                                if (home != null) focusManager.clearFocus()
                                 model.submit(Command.SendMessage(id, it))
                             }) {
                                 draft = it
@@ -253,6 +259,8 @@ fun TaskScreen(
                         addImage = { draftImages = draftImages + it }, removeImage = { draftImages = draftImages - it },
                     ) {
                         sends++
+                        // Duolo Bot on the home screen: the keyboard goes once said, so the tab bar is back.
+                        if (home != null) focusManager.clearFocus()
                         val images = draftImages
                         draftImages = emptyList()
                         model.submit(Command.SendMessage(id, it, images))

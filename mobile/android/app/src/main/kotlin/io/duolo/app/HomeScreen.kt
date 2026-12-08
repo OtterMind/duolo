@@ -1,6 +1,7 @@
 package io.duolo.app
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -19,6 +20,8 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -164,6 +167,12 @@ private fun BotStartScreen() {
     var draft by rememberSaveable { mutableStateOf("") }
     var moreOpen by rememberSaveable { mutableStateOf(false) }
     val focus = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
+    // Said: the keyboard goes, and with it back the tab bar.
+    val say: (String) -> Unit = {
+        focusManager.clearFocus()
+        model.tellBot(it, false)
+    }
     val prefill: (String) -> Unit = {
         draft = it
         runCatching { focus.requestFocus() }
@@ -179,16 +188,20 @@ private fun BotStartScreen() {
     val saying = model.botIntent?.say.orEmpty()
     Column(Modifier.fillMaxSize().background(palette.bg).statusBarsPadding().imePadding()) {
         BotHomeHeader()
-        Box(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()), Alignment.Center) { BotIntro() }
+        // The tab bar is away while the keyboard is up: a tap off the input brings it back.
+        Box(
+            Modifier.weight(1f).fillMaxWidth().pointerInput(Unit) { detectTapGestures { focusManager.clearFocus() } }.verticalScroll(rememberScrollState()),
+            Alignment.Center,
+        ) { BotIntro() }
         if (saying.isNotEmpty()) Box(Modifier.padding(start = 24.dp, end = 24.dp, bottom = 8.dp).alpha(0.6f)) { Bubble(saying) }
         LinkNotice()
         Column(Modifier.navigationBarsPadding()) {
-            if (saying.isEmpty()) Box(Modifier.padding(top = 4.dp, bottom = 6.dp)) { BotSuggestions(say = { model.tellBot(it, false) }, prefill = prefill) }
+            if (saying.isEmpty()) Box(Modifier.padding(top = 4.dp, bottom = 6.dp)) { BotSuggestions(say = say, prefill = prefill) }
             Composer(
                 draft, { draft = it }, Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp), placeholder = t("bot.placeholder"),
                 focus = focus, more = { moreOpen = true },
-            ) { model.tellBot(it, false) }
+            ) { say(it) }
         }
     }
-    if (moreOpen) BotMoreSheet(close = { moreOpen = false }) { entry -> if (entry.send) model.tellBot(entry.say, false) else prefill(entry.say) }
+    if (moreOpen) BotMoreSheet(close = { moreOpen = false }) { entry -> if (entry.send) say(entry.say) else prefill(entry.say) }
 }

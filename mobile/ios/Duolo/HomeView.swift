@@ -229,6 +229,9 @@ struct BotStartView: View {
         VStack(spacing: 0) {
             BotHomeHeader()
             ScrollView { BotIntro().padding(.vertical, 24) }.defaultScrollAnchor(.center).scrollBounceBehavior(.basedOnSize)
+                .scrollDismissesKeyboard(.interactively)
+                // The tab bar is away while the keyboard is up: a tap off the input brings it back.
+                .simultaneousGesture(TapGesture().onEnded { composing = false })
             if !saying.isEmpty { Bubble(text: saying).opacity(0.6).padding(.horizontal, 24).padding(.bottom, 8) }
             LinkNotice()
             VStack(spacing: 10) {
@@ -265,6 +268,8 @@ struct BotStartView: View {
     }
 
     private func say(_ text: String) {
+        // Said: the keyboard goes, and with it back the tab bar.
+        composing = false
         Task { await model.tellBot(text, edit: false) }
     }
 }

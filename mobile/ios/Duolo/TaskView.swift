@@ -280,6 +280,8 @@ struct TaskView: View {
                 .coordinateSpace(name: Self.viewport)
                 .defaultScrollAnchor(.bottom)
                 .scrollDismissesKeyboard(.interactively)
+                // A tap on the conversation puts the keyboard away (on the home screen, the tab bar comes back with it).
+                .simultaneousGesture(TapGesture().onEnded { composing = false })
                 .onPreferenceChange(BottomEdge.self) { edge in atBottom = edge <= box.size.height + 80 }
                 .onChange(of: tail) {
                     if atBottom { withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(Self.end, anchor: .bottom) } }
@@ -493,9 +495,10 @@ struct TaskView: View {
         Task { await model.submit(.newBotConversation) }
     }
 
-    /// 替你给 bot 发一句话：引导里点的、+ 里的。
+    /// Says something to the bot for you: picked from the guide or the +.
     private func say(_ text: String) {
         atBottom = true
+        if home != nil { composing = false }
         Task { await model.submit(.sendMessage(task: id, text: text)) }
     }
 
@@ -520,8 +523,10 @@ struct TaskView: View {
             }
             Composer(text: $draft, focused: $composing, placeholder: isBot ? model.t("bot.placeholder") : model.t("mobile.composer"),
                      more: isBot ? { moreOpen = true } : nil, images: model.takesImages(row.task) ? $draftImages : nil) { text in
-                // 自己发的话一定要看到：回到底部。
+                // What you said must show: back to the bottom.
                 atBottom = true
+                // Duolo Bot on the home screen: the keyboard goes once said, so the tab bar is back.
+                if home != nil { composing = false }
                 let images = draftImages
                 draftImages = []
                 Task { await model.submit(.sendMessage(task: id, text: text, images: images)) }

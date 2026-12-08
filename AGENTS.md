@@ -1,5 +1,9 @@
 # 给 AI Agent 和贡献者的说明
 
+- **代码注释、git 提交信息、PR 标题和说明一律用英文**，和你跟用户对话用什么语言无关。
+  - 新写的注释用英文；改到一段旧的中文注释（哪怕只改一个字），整段换成英文。没碰到的旧中文注释不用专门去改。
+  - 提交前用 `git diff --cached -U0 | grep '^+' | grep -P '[\x{4e00}-\x{9fff}]'` 查一遍，新加的行里有中文注释就改掉
+    （`locales/*.json` 的译文和测试多字节字符的数据除外）。
 - 架构和依赖方向见 docs/architecture.md：`core` 不依赖任何 crate，`engine` 不依赖 UI。
 - 新功能先想清楚放在哪一层；和进程、终端相关的放 `duolo-pty`，和任务生命周期相关的放 `duolo-engine`。
 - **内核不认识内置插件**：内核代码不依赖 `plugins/` 下的 crate、不写插件 id、不判断某个插件开没开；内置插件只通过
@@ -26,7 +30,6 @@
 - **手机端在 `mobile/`，iOS（Swift）和 Android（Kotlin）两份实现行为一致**，见 docs/mobile.md。改消息格式、列表规则先改
   `mobile/contract/*.json`，两端的核心库和测试一起改；界面不碰网络和数据库。
 - 文案说清楚发生了什么、怎么处理；能用图标的不加文字说明，图标按钮要有翻译过的悬停提示。
-- **代码注释和 git 提交信息一律用英文。** 新写、改动的注释用英文；没碰到的旧中文注释不用专门去改，改到那一段时顺手换成英文。
 - 桌面界面在 `app/`，只通过 `src/lib/api.ts` 调用后端；后端命令在 `crates/duolo-app/src/commands.rs`，只做参数转换。
   发给界面的数据结构在 `crates/duolo-host/src/view.rs`，与 `api.ts` 的类型保持一致。
 - 提交前运行：`cd app && pnpm build`（类型检查），以及 `cargo fmt --all && cargo clippy --all-targets -- -D warnings && cargo test --workspace`。

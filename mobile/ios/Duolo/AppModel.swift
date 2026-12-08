@@ -35,7 +35,9 @@ final class AppModel {
 
     struct OpenedTask {
         let id: Int64
-        var timeline: Timeline
+        /// Its timeline, read from the store a little at a time.
+        var live: LiveTimeline
+        var timeline: Timeline { live.timeline }
         var review: String?
         /// Earlier rounds of its review fetched so far: the review (nil when the computer no longer kept it) and its text.
         var rounds: [Int: (review: ReviewOverview?, output: String)] = [:]
@@ -398,6 +400,9 @@ final class AppModel {
             if case .sendMessage(let task, _, _) = item.command { queuedAfter[item.id] = (try? store.lastSeq(current.id, task)) ?? 0 }
         }
         for item in before where item.state != .failed && !outbox.contains(where: { $0.id == item.id }) {
+            // How long the computer took to answer, from when it was queued: the time a phone waits on "sending".
+            let waited = Int64(Date.now.timeIntervalSince1970 * 1000) - item.at
+            log.notice("command \(item.command.name, privacy: .public) answered \(waited, privacy: .public)ms after it was queued")
             if case .sendMessage(let task, let text, let images) = item.command {
                 let after = queuedAfter.removeValue(forKey: item.id) ?? (try? store.lastSeq(current.id, task)) ?? 0
                 echoes.append(Echo(id: item.id, task: task, text: text, images: images, after: after, at: .now))
@@ -455,7 +460,7 @@ final class AppModel {
     }
 
     func open(_ id: Int64) {
-        opened = OpenedTask(id: id, timeline: Timeline())
+        opened = OpenedTask(id: id, live: LiveTimeline(task: id))
         reloadTask()
         Task { await engine?.open(id) }
     }
@@ -466,14 +471,23 @@ final class AppModel {
         Task { await engine?.open(nil) }
     }
 
+    /// Reads only the events stored since the last time, and changes `opened` only when something in it did: a new overview
+    /// that leaves the conversation alone doesn't redraw it (docs/design/realtime-sync.md, D1).
     private func reloadTask() {
-        guard let current, let id = opened?.id else { return }
-        let events = (try? store.events(current.id, id)) ?? []
+        guard let current, let before = opened else { return }
+        let id = before.id
+        var next = before
+        let grew = (try? next.live.refresh(from: store, computer: current.id)) ?? false
         var rounds: [Int: (review: ReviewOverview?, output: String)] = [:]
         for round in row(id)?.task.review?.earlier ?? [] {
             if let stored = try? store.reviewRound(current.id, id, round) { rounds[round] = stored }
         }
-        opened = OpenedTask(id: id, timeline: Timeline(events), review: (try? store.review(current.id, id))?.output, rounds: rounds, unavailable: (opened?.unavailable ?? []).subtracting(rounds.keys))
+        next.review = (try? store.review(current.id, id))?.output
+        next.rounds = rounds
+        next.unavailable = before.unavailable.subtracting(rounds.keys)
+        let same = !grew && next.review == before.review && next.unavailable == before.unavailable
+            && rounds.mapValues(\.output) == before.rounds.mapValues(\.output)
+        if !same { opened = next }
         clearNotifications(task: id)
     }
 
@@ -877,9 +891,11 @@ final class AppModel {
         }
         let name = command.name
         log.notice("command \(name, privacy: .public) sent")
+        let started = Date.now
         do {
             try await engine.submit(command)
-            log.notice("command \(name, privacy: .public) ok")
+            let ms = Int(Date.now.timeIntervalSince(started) * 1000)
+            log.notice("command \(name, privacy: .public) ok in \(ms, privacy: .public)ms")
             return true
         } catch {
             let failure = error as? AppError ?? .server

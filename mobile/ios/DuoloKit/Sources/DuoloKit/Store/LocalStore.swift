@@ -31,13 +31,21 @@ public struct OutboxItem: Hashable, Sendable, Identifiable {
     public var error: String?
 }
 
-/// 手机上保存的内容。所有读写排队进行；写入都在事务里，要么全部成功要么没做过。
+/// What the phone keeps. Writes go one at a time, each in a transaction: all of it or none. Reads go on a connection of
+/// their own and don't wait behind writes (WAL lets them run side by side, docs/design/realtime-sync.md, D2).
 public final class LocalStore: @unchecked Sendable {
     private let queue = DispatchQueue(label: "duolo.store")
     private let db: Database
+    /// The connection reads go on; the same one in memory, where a second connection would be another database.
+    private let reader: Database
+    private let readQueue: DispatchQueue
+    /// The tasks each computer's stored overview has, to clean up after only when they change. Used on `queue`.
+    private var kept: [String: Set<Int64>] = [:]
 
     public init(path: String?) throws {
         db = try Database(path: path)
+        reader = try path.map { try Database(path: $0) } ?? db
+        readQueue = path == nil ? queue : DispatchQueue(label: "duolo.store.read")
         try migrate()
     }
 
@@ -89,10 +97,12 @@ public final class LocalStore: @unchecked Sendable {
 
     private func sync<T>(_ body: () throws -> T) rethrows -> T { try queue.sync(execute: body) }
 
+    private func read<T>(_ body: (Database) throws -> T) rethrows -> T { try readQueue.sync { try body(reader) } }
+
     // MARK: 电脑
 
     public func computers() throws -> [Computer] {
-        try sync {
+        try read { db in
             try db.query("select id, name, platform, server, device_id, desktop_key from computer order by added_at, id") { r in
                 Computer(
                     id: r.text(0), name: r.text(1), platform: r.text(2), server: URL(string: r.text(3)) ?? URL(filePath: "/"),
@@ -128,14 +138,14 @@ public final class LocalStore: @unchecked Sendable {
 
     // MARK: 总览
 
-    private func storedRevision(_ computer: String) throws -> Int64? {
+    private func storedRevision(_ computer: String, in db: Database) throws -> Int64? {
         try db.query("select rev from overview where computer = ?", .text(computer)) { $0.int(0) }.first
     }
 
-    func overviewRevision(_ computer: String) throws -> Int64? { try sync { try storedRevision(computer) } }
+    func overviewRevision(_ computer: String) throws -> Int64? { try read { try storedRevision(computer, in: $0) } }
 
     public func overview(_ computer: String) throws -> Overview? {
-        try sync {
+        try read { db in
             try db.query("select json from overview where computer = ?", .text(computer)) { $0.text(0) }.first
                 .flatMap { try? JSONDecoder().decode(Overview.self, from: Data($0.utf8)) }
         }
@@ -146,13 +156,18 @@ public final class LocalStore: @unchecked Sendable {
         let json = try Self.encode(overview)
         return try sync {
             try db.transaction {
-                let current = try storedRevision(computer)
+                let current = try storedRevision(computer, in: db)
                 if let current, current >= overview.rev { return false }
                 try db.run("insert or replace into overview (computer, rev, json) values (?, ?, ?)", .text(computer), .int(overview.rev), .text(json))
-                let keep = overview.tasks.map { String($0.id) }.joined(separator: ",")
-                for table in ["event", "review", "review_round"] {
-                    try db.run("delete from \(table) where computer = ? and task not in (\(keep))", .text(computer))
+                // Most overviews have the same tasks as the one before: nothing to clean up after.
+                let tasks = Set(overview.tasks.map(\.id))
+                if kept[computer] != tasks {
+                    let keep = tasks.map(String.init).joined(separator: ",")
+                    for table in ["event", "review", "review_round"] {
+                        try db.run("delete from \(table) where computer = ? and task not in (\(keep))", .text(computer))
+                    }
                 }
+                kept[computer] = tasks
                 return true
             }
         }
@@ -168,10 +183,10 @@ public final class LocalStore: @unchecked Sendable {
     }
 
     public func lastSeq(_ computer: String, _ task: Int64) throws -> Int64 {
-        try sync { try lastSeqUnlocked(computer, task) }
+        try read { try Self.lastSeq(computer, task, in: $0) }
     }
 
-    private func lastSeqUnlocked(_ computer: String, _ task: Int64) throws -> Int64 {
+    private static func lastSeq(_ computer: String, _ task: Int64, in db: Database) throws -> Int64 {
         try db.query("select coalesce(max(seq), 0) from event where computer = ? and task = ?", .text(computer), .int(task)) { $0.int(0) }.first ?? 0
     }
 
@@ -180,7 +195,7 @@ public final class LocalStore: @unchecked Sendable {
         let rows = try events.sorted { $0.seq < $1.seq }.map { ($0.seq, try Self.encode($0)) }
         return try sync {
             try db.transaction {
-                var last = try lastSeqUnlocked(computer, task)
+                var last = try Self.lastSeq(computer, task, in: db)
                 if latest < last {
                     try db.run("delete from event where computer = ? and task = ?", .text(computer), .int(task))
                     last = 0
@@ -198,10 +213,23 @@ public final class LocalStore: @unchecked Sendable {
         }
     }
 
-    public func events(_ computer: String, _ task: Int64) throws -> [TaskEvent] {
-        try sync {
-            try db.query("select json from event where computer = ? and task = ? order by seq", .text(computer), .int(task)) { $0.text(0) }
-                .compactMap { try? JSONDecoder().decode(TaskEvent.self, from: Data($0.utf8)) }
+    /// A task's stored events, or only those after `after`.
+    public func events(_ computer: String, _ task: Int64, after: Int64 = 0) throws -> [TaskEvent] {
+        let rows = try read { db in
+            try db.query(
+                "select json from event where computer = ? and task = ? and seq > ? order by seq", .text(computer), .int(task), .int(after)
+            ) { $0.text(0) }
+        }
+        let decoder = JSONDecoder()
+        return rows.compactMap { try? decoder.decode(TaskEvent.self, from: Data($0.utf8)) }
+    }
+
+    /// The first and last of a task's stored events; nil when it has none.
+    public func eventRange(_ computer: String, _ task: Int64) throws -> ClosedRange<Int64>? {
+        try read { db in
+            try db.query("select min(seq), max(seq), count(*) from event where computer = ? and task = ?", .text(computer), .int(task)) { row in
+                row.int(2) == 0 ? nil : row.int(0)...row.int(1)
+            }.first ?? nil
         }
     }
 
@@ -216,7 +244,7 @@ public final class LocalStore: @unchecked Sendable {
     }
 
     public func review(_ computer: String, _ task: Int64) throws -> (finishedAt: Int64, output: String)? {
-        try sync {
+        try read { db in
             try db.query("select finished_at, output from review where computer = ? and task = ?", .text(computer), .int(task)) {
                 ($0.int(0), $0.text(1))
             }.first
@@ -236,7 +264,7 @@ public final class LocalStore: @unchecked Sendable {
 
     /// A round asked for before: `.some(nil)` when the computer no longer had it; nil when never asked.
     public func reviewRound(_ computer: String, _ task: Int64, _ round: Int) throws -> (review: ReviewOverview?, output: String)? {
-        try sync {
+        try read { db in
             try db.query(
                 "select json, output from review_round where computer = ? and task = ? and round = ?", .text(computer), .int(task),
                 .int(Int64(round))
@@ -258,7 +286,7 @@ public final class LocalStore: @unchecked Sendable {
     }
 
     public func outbox(_ computer: String) throws -> [OutboxItem] {
-        try sync {
+        try read { db in
             // In the order queued: the row's own number orders those of the same millisecond.
             try db.query("select id, json, at, state, error from outbox where computer = ? order by at, rowid", .text(computer)) { r in
                 (r.text(0), r.text(1), r.int(2), r.text(3), r.optionalText(4))

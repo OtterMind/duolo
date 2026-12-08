@@ -16,6 +16,10 @@ export interface Config {
   mailboxTtlMs: number;
   /** 一条消息最大多少字节（加密后的内容）。 */
   maxMessageBytes: number;
+  /** Largest sealed image a device may upload (`/v1/blobs`, see docs/design/attachments.md). */
+  blobMaxBytes: number;
+  /** How much of a user's sealed images may wait to be taken at once. */
+  blobQuotaBytes: number;
   /** 多久 ping 一次在线设备，连着两次没回应的算断了（见 relay.ts 的 `Hub`）。 */
   heartbeatMs: number;
   /** 前面有反向代理（Nginx → APISIX），客户端的地址按 X-Forwarded-For 最左边的算（限流用）。
@@ -40,6 +44,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     authSecret,
     mailboxTtlMs: Number(env.MAILBOX_TTL_DAYS ?? 7) * 24 * 60 * 60 * 1000,
     maxMessageBytes: Number(env.MAX_MESSAGE_BYTES ?? 256 * 1024),
+    blobMaxBytes: Number(env.BLOB_MAX_MB ?? 10) * 1024 * 1024,
+    blobQuotaBytes: Number(env.BLOB_QUOTA_MB ?? 200) * 1024 * 1024,
     heartbeatMs: Number(env.RELAY_HEARTBEAT_SECONDS ?? 30) * 1000,
     trustProxy: env.TRUST_PROXY ? env.TRUST_PROXY === "true" : production,
     voice: {

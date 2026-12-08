@@ -1,7 +1,7 @@
 // 数据库：PostgreSQL。
 //
 // - better-auth 的表（user、session、verification…）用它自带的迁移建；
-// - 我们自己的表：设备、配对码、离线信箱，在下面的 SCHEMA 里，可以重复执行；语音用量在 voice.ts。
+// - 我们自己的表：设备、配对码、离线信箱、加密的图片，在下面的 SCHEMA 里，可以重复执行；语音用量在 voice.ts。
 
 import { getMigrations } from "better-auth/db/migration";
 import type { BetterAuthOptions } from "better-auth";
@@ -51,6 +51,20 @@ create table if not exists mailbox (
   primary key (to_device, id)
 );
 create index if not exists mailbox_created on mailbox (created_at);
+
+-- Images sent with messages, sealed by the sending device with a key only the recipient gets (inside an end-to-end
+-- encrypted command): the recipient takes one and deletes it. See docs/design/attachments.md.
+create table if not exists blob (
+  id text primary key,
+  user_id text not null,
+  from_device text not null references device (id) on delete cascade,
+  to_device text not null references device (id) on delete cascade,
+  size integer not null,
+  body bytea not null,
+  created_at timestamptz not null default now()
+);
+create index if not exists blob_user on blob (user_id);
+create index if not exists blob_created on blob (created_at);
 
 -- 发给连在别的实例上的设备的 transient 消息（本机网页隧道）：那台取走就删，见 relay.ts。
 create table if not exists relay_transient (

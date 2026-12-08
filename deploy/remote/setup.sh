@@ -57,6 +57,17 @@ EOF
 # 转给 APISIX：带上 WebSocket 升级，长连接一小时没有数据才断。
 proxy() {
   cat <<EOF
+    # Sealed images sent with messages (server/src/app.ts, BLOB_MAX_MB): bigger than other requests.
+    location /v1/blobs/ {
+        client_max_body_size 12m;
+        proxy_pass http://127.0.0.1:$apisix_port;
+        proxy_http_version 1.1;
+        proxy_set_header Host \$host;
+        proxy_set_header X-Real-IP \$remote_addr;
+        proxy_set_header X-Forwarded-For \$remote_addr;
+        proxy_set_header X-Forwarded-Proto \$scheme;
+        proxy_request_buffering off;
+    }
     location / {
         proxy_pass http://127.0.0.1:$apisix_port;
         proxy_http_version 1.1;

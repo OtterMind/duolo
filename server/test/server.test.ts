@@ -252,6 +252,45 @@ describe("Duolo server", () => {
     await eve.closeAndWait();
   });
 
+  it("keeps sealed images for the recipient only, within the limits", async () => {
+    const blob = (id: string, init: { method?: string; token: string; to?: string; body?: Buffer }) =>
+      fetch(`${base}/v1/blobs/${id}`, {
+        method: init.method ?? "GET",
+        headers: {
+          authorization: `Bearer ${init.token}`,
+          ...(init.body && { "content-type": "application/octet-stream" }),
+          ...(init.to && { "duolo-to": init.to }),
+        },
+        body: init.body,
+      });
+    const sealed = Buffer.from("sealed image bytes");
+    const id = "img-0123456789abcdef";
+    expect((await blob(id, { method: "PUT", token: phoneToken, to: macId, body: sealed })).status).toBe(200);
+    // Sending it again after a lost answer is fine; another image can't take the id.
+    expect((await blob(id, { method: "PUT", token: phoneToken, to: macId, body: sealed })).status).toBe(200);
+    expect((await blob(id, { method: "PUT", token: phoneToken, to: macId, body: Buffer.from("other") })).status).toBe(409);
+    expect((await blob("short", { method: "PUT", token: phoneToken, to: macId, body: sealed })).status).toBe(400);
+
+    const taken = await blob(id, { token: macToken });
+    expect(taken.status).toBe(200);
+    expect(Buffer.from(await taken.arrayBuffer())).toEqual(sealed);
+
+    const { token: eve } = await signIn("eve@example.com");
+    const eveDevice = await call("/v1/devices", { token: eve, body: { name: "Eve's Mac", platform: "mac", publicKey: key("f") } });
+    const eveId = eveDevice.json.device.id as string;
+    expect((await blob(id, { token: eve })).status).toBe(404);
+    expect((await blob("img-to-someone-else", { method: "PUT", token: phoneToken, to: eveId, body: sealed })).status).toBe(404);
+    // Deleting someone else's does nothing.
+    await blob(id, { method: "DELETE", token: eve });
+    expect((await blob(id, { token: macToken })).status).toBe(200);
+
+    expect((await blob(id, { method: "DELETE", token: macToken })).status).toBe(200);
+    expect((await blob(id, { token: macToken })).status).toBe(404);
+
+    const tooBig = Buffer.alloc(11 * 1024 * 1024);
+    expect((await blob("img-too-big-0123456", { method: "PUT", token: phoneToken, to: macId, body: tooBig })).status).toBe(413);
+  });
+
   it("keeps messages sent right after connecting, before the server has checked who it is", async () => {
     const mac = new Client(macToken, wsBase, { type: "send", to: phoneId, id: "early-1", body: "early" });
     await mac.waitFor((m) => m.type === "sent" && m.id === "early-1", "sent");

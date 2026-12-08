@@ -42,6 +42,12 @@ const ANONYMOUS_WINDOW_MS = 60 * 60 * 1000;
 /** 每个地址十分钟内最多试多少次配对码。 */
 const CLAIM_LIMIT = 30;
 const CLAIM_WINDOW_MS = 10 * 60 * 1000;
+/** How many images a device may upload a minute: nine a message, several messages in a row. */
+const BLOB_LIMIT = 60;
+const BLOB_WINDOW_MS = 60 * 1000;
+/** Image ids: random base64url, as the clients make them (`Image::valid_id` in duolo-core). */
+const BLOB_ID = /^[A-Za-z0-9_-]{16,64}$/;
+
 /** 一个用户同时最多几路语音识别（电脑、手机各说一句也够）。 */
 const VOICE_CONCURRENT = 3;
 
@@ -85,6 +91,7 @@ export async function buildApp({
   const pushLimit = new RateLimiter(PUSH_LIMIT, PUSH_WINDOW_MS);
   const anonymousLimit = new RateLimiter(ANONYMOUS_LIMIT, ANONYMOUS_WINDOW_MS);
   const claimLimit = new RateLimiter(CLAIM_LIMIT, CLAIM_WINDOW_MS);
+  const blobLimit = new RateLimiter(BLOB_LIMIT, BLOB_WINDOW_MS);
   const voiceSessions = new Map<string, number>();
   await app.register(websocket, { options: { maxPayload: config.maxMessageBytes + 4096 } });
 
@@ -259,6 +266,50 @@ export async function buildApp({
       device: hub.peerView(device),
       desktop: { ...hub.peerView(desktop), publicKey: desktop.publicKey },
     };
+  });
+
+  // ---- Sealed images (docs/design/attachments.md) ----
+
+  // The body is the image sealed by the sender; the key to open it goes only inside an end-to-end encrypted command.
+  app.addContentTypeParser("application/octet-stream", { parseAs: "buffer" }, (_request, body, done) => done(null, body));
+
+  app.put<{ Params: { id: string } }>(
+    "/v1/blobs/:id",
+    { bodyLimit: config.blobMaxBytes },
+    async (request, reply) => {
+      const me = await requireDevice(request, reply);
+      if (!me) return;
+      const { id } = request.params;
+      const body = request.body;
+      if (!BLOB_ID.test(id) || !Buffer.isBuffer(body) || body.length === 0) {
+        return reply.status(400).send({ error: "badRequest" });
+      }
+      const to = await store.device(String(request.headers["duolo-to"] ?? ""));
+      if (!to || to.userId !== me.userId || to.id === me.id) return reply.status(404).send({ error: "notFound" });
+      if (!blobLimit.allow(me.id)) return reply.status(429).send({ error: "rateLimited" });
+      if ((await store.blobBytesOf(me.userId)) + body.length > config.blobQuotaBytes) {
+        return reply.status(413).send({ error: "blobQuotaExceeded" });
+      }
+      if (!(await store.putBlob({ id, userId: me.userId, from: me.id, to: to.id, body }))) {
+        return reply.status(409).send({ error: "exists" });
+      }
+      return { ok: true };
+    },
+  );
+
+  app.get<{ Params: { id: string } }>("/v1/blobs/:id", async (request, reply) => {
+    const me = await requireDevice(request, reply);
+    if (!me) return;
+    const body = BLOB_ID.test(request.params.id) ? await store.blob(request.params.id, me.id) : null;
+    if (!body) return reply.status(404).send({ error: "notFound" });
+    return reply.type("application/octet-stream").send(body);
+  });
+
+  app.delete<{ Params: { id: string } }>("/v1/blobs/:id", async (request, reply) => {
+    const me = await requireDevice(request, reply);
+    if (!me) return;
+    if (BLOB_ID.test(request.params.id)) await store.deleteBlob(request.params.id, me.id);
+    return { ok: true };
   });
 
   // ---- 转发 ----

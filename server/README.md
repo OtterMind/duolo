@@ -39,6 +39,8 @@ Production runs in Docker behind APISIX and the host Nginx. The deploy script an
 | `PORT` / `HOST` | Address to listen on | `8787` / `0.0.0.0` |
 | `MAILBOX_TTL_DAYS` | How many days undelivered messages are kept | `7` |
 | `MAX_MESSAGE_BYTES` | Maximum size of one message | `262144` |
+| `BLOB_MAX_MB` | Maximum size of one sealed image | `10` |
+| `BLOB_QUOTA_MB` | How much of a user's sealed images may wait to be taken | `200` |
 | `RELAY_HEARTBEAT_SECONDS` | How often to ping each connected device; a device that misses a ping is disconnected and reported offline | `30` |
 | `TRUST_PROXY` | Take the client address from the leftmost `X-Forwarded-For` entry (for rate limits). Only turn it on behind a proxy that overwrites this header, like the Nginx in `deploy/` | `true` in production, otherwise `false` |
 | `DOUBAO_ASR_API_KEY` | Doubao speech API key for voice input. Empty turns voice input off. Keep keys in the environment, never in the repository | empty |
@@ -63,6 +65,8 @@ Production runs in Docker behind APISIX and the host Nginx. The deploy script an
 | `POST /v1/push` | Computers only: notify a paired phone, `{ to, id, body, collapse? }` → `{ sent }`. `body` is encrypted like a relayed message (at most 2 KB). `collapse` (optional, at most 64 of `A-Z a-z 0-9 _ -`) goes to APNs as `apns-collapse-id`, so a phone shows only the newest push of a task; the computer derives it from a key the server doesn't have. Phones that are online are skipped, dead tokens are forgotten, and each computer may ask 30 times per 10 minutes (`rateLimited`) |
 | `POST /v1/pairings` | Desktop creates a one-time pairing code (valid for 10 minutes) to show as a QR code. Phones get `desktopOnly` |
 | `POST /v1/pairings/claim` | A phone signs in to the same account with the pairing code: `{ code, device }` → `{ token, device, desktop }` (includes the desktop's public key) |
+| `PUT /v1/blobs/:id` | Keep an image sealed by the sending device (the body, `application/octet-stream`) for the device in the `Duolo-To` header, one of the user's. The key to open it goes only inside an end-to-end encrypted command (see `docs/design/attachments.md`). `id` is 16 to 64 of `A-Z a-z 0-9 _ -`; sending the same image again is fine, another one with a taken id gets `exists`. At most `BLOB_MAX_MB` each, `BLOB_QUOTA_MB` of a user's waiting (`blobQuotaExceeded`), 60 a minute per device. Kept as long as messages (`MAILBOX_TTL_DAYS`) |
+| `GET /v1/blobs/:id`, `DELETE /v1/blobs/:id` | The recipient (or the sender) takes a sealed image, and deletes it once it has it |
 | `GET /v1/connect` | WebSocket relay. The protocol is described in `src/relay.ts` |
 | `GET /v1/voice` | WebSocket voice recognition, anonymous sessions allowed. Audio goes to Doubao with the task's hot words and recent conversation. The protocol is described in `src/voice.ts` |
 | `GET /`, `/privacy`, `/terms`, `/support` | The website at `PUBLIC_URL` (`src/site.ts`). The home and support pages use `site.*` in `locales/`; the privacy policy and terms are legal texts in `site/`, in English and Simplified Chinese only |

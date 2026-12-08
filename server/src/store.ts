@@ -208,10 +208,48 @@ export class Store {
     await this.pool.query("delete from mailbox where to_device = $1 and id = any($2)", [device, ids]);
   }
 
+  // ---- Sealed images ----
+
+  /** Keeps a sealed image; false when the id is taken by another one. Sending the same one again is fine (a retry). */
+  async putBlob(b: { id: string; userId: string; from: string; to: string; body: Buffer }) {
+    const { rows } = await this.pool.query(
+      `insert into blob (id, user_id, from_device, to_device, size, body) values ($1, $2, $3, $4, $5, $6)
+       on conflict (id) do update set id = blob.id
+         where blob.from_device = excluded.from_device and blob.to_device = excluded.to_device
+           and blob.size = excluded.size
+       returning id`,
+      [b.id, b.userId, b.from, b.to, b.body.length, b.body],
+    );
+    return rows.length > 0;
+  }
+
+  /** A sealed image, for its sender or recipient. */
+  async blob(id: string, device: string): Promise<Buffer | null> {
+    const { rows } = await this.pool.query(
+      "select body from blob where id = $1 and (from_device = $2 or to_device = $2)",
+      [id, device],
+    );
+    return (rows[0]?.body as Buffer | undefined) ?? null;
+  }
+
+  async deleteBlob(id: string, device: string) {
+    await this.pool.query("delete from blob where id = $1 and (from_device = $2 or to_device = $2)", [id, device]);
+  }
+
+  /** How many bytes of a user's sealed images wait to be taken. */
+  async blobBytesOf(userId: string) {
+    const { rows } = await this.pool.query("select coalesce(sum(size), 0)::bigint as n from blob where user_id = $1", [
+      userId,
+    ]);
+    return Number(rows[0].n);
+  }
+
   /** 清理过期的消息和配对码。 */
   async purge(mailboxTtlMs: number) {
     await this.pool.query("delete from mailbox where created_at < $1", [new Date(Date.now() - mailboxTtlMs)]);
     await this.pool.query("delete from pairing where expires_at < now()");
+    // Images wait as long as the commands they go with.
+    await this.pool.query("delete from blob where created_at < $1", [new Date(Date.now() - mailboxTtlMs)]);
     // 没人取走的 transient 消息（对方在那边已经断开了）：晚到了也没用。
     await this.pool.query("delete from relay_transient where created_at < now() - interval '5 minutes'");
     // 语音用量只用来算每天的额度，留 90 天（隐私政策里写明的期限）。

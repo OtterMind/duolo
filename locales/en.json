@@ -1252,7 +1252,7 @@
   "cli.help.reviewNote": "How you fixed it, or why you won't",
   "cli.help.reviewTo": "Another agent to take the task over and fix them",
   "cli.help.reviewItems": "Item numbers to send instead, e.g. 2,5",
-  "cli.help.reviewSend": "Hand the latest review’s P0 findings back to be fixed",
+  "cli.help.reviewSend": "Hand the latest review’s P0 and unverified findings back to be fixed",
   "cli.reviewReplyHint": "Reply to each item with duolo review reply <number> fixed \"how\", or duolo review reply <number> declined \"why not\".",
   "cli.reviewSent": "Sent the findings of task #{id} to {agent}.",
   "cli.reviewReplyFixed": "Recorded: item {item} of task #{id} is fixed.",

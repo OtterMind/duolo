@@ -30,7 +30,8 @@ export function ReviewPanel({
   const [showEarlier, setShowEarlier] = useState(false);
   const foot = useRef<HTMLDivElement>(null);
   const review = task.review;
-  // What goes back to be fixed: P0 by default, the rest when ticked; nothing by default when the approach needs rethinking.
+  // What goes back to be fixed: P0 and unverified possible blockers by default, the rest when ticked; nothing by
+  // default when the approach needs rethinking.
   const [picked, setPicked] = useState<Set<number>>(() => defaultPicks(review));
   const [fixer, setFixer] = useState(writer?.kind ?? "");
   const roundKey = review ? `${review.round}:${review.finishedAt}` : "";
@@ -343,10 +344,10 @@ const EMPTY_NOTE: Record<EnvStatus, MessageKey> = {
   done: "review.noReviewers",
 };
 
-/** P0 not sent yet, unless the approach needs rethinking: then the owner picks. */
+/** P0 and unverified possible blockers not sent yet, unless the approach needs rethinking: then the owner picks. */
 function defaultPicks(review: Review | null): Set<number> {
   if (!review || review.verdict === "rework") return new Set();
-  return new Set(review.findings.filter((f) => toSend(f) && f.severity === "critical").map((f) => f.id));
+  return new Set(review.findings.filter((f) => toSend(f) && f.blocking).map((f) => f.id));
 }
 
 /** The current one first. */

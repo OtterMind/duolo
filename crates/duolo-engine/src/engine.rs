@@ -12,7 +12,7 @@ use duolo_core::text::{derive_title, now_secs, slug};
 use duolo_core::tf;
 use duolo_core::{
     AgentKey, AgentKind, AgentRole, AgentSpec, Config, Decision, EventKind, Finding, FindingReply, IssueRef, Paths,
-    Permission, Project, ProjectId, Review, Settings, Severity, Stamp, State, Store, Surface, Task, TaskId, UserError,
+    Permission, Project, ProjectId, Review, Settings, Stamp, State, Store, Surface, Task, TaskId, UserError,
 };
 use duolo_git::DiffStat;
 use duolo_pty::{OutputHook, OutputSink, Rules, Session, SessionSpec, Size};
@@ -1272,7 +1272,8 @@ impl Engine {
     }
 
     /// What to send the writer for review round `round`, and which findings it hands back: `items` when given that
-    /// weren't answered yet; otherwise its open P0 findings not sent yet (the rest are optional: the user picks them).
+    /// weren't answered yet; otherwise its open P0 and unverified possible blockers ([`Finding::blocking`]) not sent
+    /// yet (the rest are optional: the user picks them).
     /// The whole verdict when it has no findings. `ReviewChanged` when the last round isn't `round` any more;
     /// `NoReview` when there is nothing to send.
     pub fn findings_to_send(&self, id: TaskId, round: u32, items: Option<&[u32]>) -> Result<(String, Vec<u32>)> {
@@ -1299,7 +1300,7 @@ impl Engine {
             .filter(|f| f.open() && f.reply.is_none() && f.decision != Some(Decision::MustFix))
             .filter(|f| match items {
                 Some(items) => items.contains(&f.id),
-                None => f.severity == Severity::Critical && f.sent_at.is_none(),
+                None => f.blocking() && f.sent_at.is_none(),
             })
             .collect();
         if picked.is_empty() {

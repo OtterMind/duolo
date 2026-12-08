@@ -126,11 +126,15 @@ public struct FindingOverview: Codable, Hashable, Sendable, Identifiable {
     public var open: Bool
     /// Handed to an agent to fix already.
     public var sent: Bool
+    /// Goes back to be fixed by default: P0, or an unverified possible blocker. Older computers leave it out.
+    public var blocking: Bool?
 
     /// 等你决定：它说不改，你还没表态。
     public var awaitsYou: Bool { open && fixed == false }
     /// Still for the writer to handle, and not sent back already (a "fix it anyway" went back on its own).
     public var toSend: Bool { open && fixed == nil && decision != "must_fix" && !sent }
+    /// Goes back to be fixed by default; on an older computer that doesn't say, only P0 does.
+    public var goesBack: Bool { blocking ?? (severity == "critical") }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -144,14 +148,16 @@ public struct FindingOverview: Codable, Hashable, Sendable, Identifiable {
         decision = try c.decodeIfPresent(String.self, forKey: .decision)
         open = try c.value(.open, or: false)
         sent = try c.value(.sent, or: false)
+        blocking = try c.decodeIfPresent(Bool.self, forKey: .blocking)
     }
 }
 
 extension ReviewOverview {
-    /// What goes back to be fixed unless the user picks otherwise: the P0 ones not sent yet; none when the reviewer
-    /// says the approach itself needs rethinking (mobile/contract/behavior.json `findingPicks`).
+    /// What goes back to be fixed unless the user picks otherwise: the P0 ones and unverified possible blockers not
+    /// sent yet; none when the reviewer says the approach itself needs rethinking (mobile/contract/behavior.json
+    /// `findingPicks`).
     public var defaultPicks: Set<Int> {
-        verdict == "rework" ? [] : Set(findings.filter { $0.toSend && $0.severity == "critical" }.map(\.id))
+        verdict == "rework" ? [] : Set(findings.filter { $0.toSend && $0.goesBack }.map(\.id))
     }
 }
 

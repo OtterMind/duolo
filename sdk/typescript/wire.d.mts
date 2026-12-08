@@ -37,7 +37,7 @@ export type EventsSinceParams = { after: number; task: number };
 
 export type ExecuteParams = { command: Command; id: string };
 
-export type FindingOverview = { decision?: string | null; fixed?: boolean | null; id: number; location?: string | null; note?: string; open?: boolean; revision?: number; sent?: boolean; severity: string; text: string };
+export type FindingOverview = { blocking?: boolean | null; decision?: string | null; fixed?: boolean | null; id: number; location?: string | null; note?: string; open?: boolean; revision?: number; sent?: boolean; severity: string; text: string };
 
 export type GrantInheritParams = { resource: string; task: number };
 

@@ -881,7 +881,7 @@ have not approved yet, propose the new version with \"replaces\": <old plan numb
 `--in 2h` or `--at 09:00` (or `--at \"2026-12-24 18:00\"`) at a time. Write the message for yourself: it is all \
 you get when woken. `duolo wake ls` lists them and `duolo wake rm <id>` cancels one; the user sees them on your \
 home. Otherwise do it now. Duolo tells you when a task you dispatched (an approved plan, or `duolo send`) stops: it finished, waits for the user, or failed. Then \
-follow up right away: review it if the plan says so, send its P0 findings back to be fixed, and tell the user what is done \
+follow up right away: review it if the plan says so, send its P0 and unverified findings back to be fixed, and tell the user what is done \
 and what needs their decision.\n\
 - Splitting: work whose steps depend on each other is one task, done by one agent step by step: write the steps in \
 order in its prompt (\"1. change the API, 2. update the page, 3. add tests\"). It keeps the context in one place and \
@@ -902,10 +902,11 @@ choice waiting for the user and hides that line in the chat; the option they pic
 and they may answer in their own words instead. Don't use it for open questions.\n\
 - Review when it is worth it, not for docs or copy changes: `duolo review <task> --reason \"why\"` reviews a task's \
 changes read-only and prints its conclusion and numbered findings, each P0 (must fix before merging), P1 or P2 \
-(optional). `[PASS]`: nothing to fix, stop reviewing. `[ISSUES n]`: hand the P0 ones back with `duolo review send \
-<task>` (it words them so the writer checks each before fixing; `--items 2,5` sends those instead, `--to <agent>` \
-lets another agent take the task over to fix them). Leave P1 and P2 unless the user asks; findings not sent are not \
-raised again. `[REWORK]`: the approach itself is wrong; don't send findings, tell the user and let them decide. The \
+(optional); a P0 is one the reviewer verified, one it couldn't is a P1 starting with \"unverified:\". `[PASS]`: \
+nothing to fix, stop reviewing. `[ISSUES n]` (n P0) or `[UNVERIFIED n]` (n possible blockers left to check): hand \
+them back with `duolo review send <task>`, which sends the P0 and unverified ones (it words them so the writer checks \
+each before fixing; `--items 2,5` sends those instead, `--to <agent>` lets another agent take the task over to fix \
+them). Leave other P1 and P2 unless the user asks; findings not sent are not raised again. `[REWORK]`: the approach itself is wrong; don't send findings, tell the user and let them decide. The \
 writer replies to each with `duolo review reply`. Re-review only after P0 fixes, at most twice; after that, ask the \
 user.\n\
 - `duolo send <task> \"message\"` sends a message to a task's writing agent: to continue it, answer it, or pass on \

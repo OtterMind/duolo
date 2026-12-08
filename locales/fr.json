@@ -1252,7 +1252,7 @@
   "cli.help.reviewNote": "Comment c’est corrigé, ou pourquoi pas",
   "cli.help.reviewTo": "Un autre agent qui reprend la tâche pour les corriger",
   "cli.help.reviewItems": "Numéros des points à envoyer à la place, p. ex. 2,5",
-  "cli.help.reviewSend": "Renvoyer les points P0 de la dernière relecture pour correction",
+  "cli.help.reviewSend": "Renvoyer les points P0 et non vérifiés de la dernière relecture pour correction",
   "cli.reviewReplyHint": "Répondez à chaque point avec duolo review reply <numéro> fixed \"comment\" ou duolo review reply <numéro> declined \"pourquoi pas\".",
   "cli.reviewSent": "Points de la tâche #{id} envoyés à {agent}.",
   "cli.reviewReplyFixed": "Enregistré : le point {item} de la tâche n°{id} est corrigé.",

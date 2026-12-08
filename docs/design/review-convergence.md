@@ -21,31 +21,36 @@
 
 ### 1. 审阅结论：先给结论，再按 P0 / P1 / P2 列问题
 
-审阅提示词改成要求第一行给结论，三种：
+审阅提示词改成要求第一行给结论，四种：
 
 | 标记 | 意思 | 界面 |
 |---|---|---|
 | `[PASS]` | 没有 P0，可以合并 | 通过 |
-| `[ISSUES n]` | 有 n 个 P0，修完可以合并 | n 个要修 |
+| `[ISSUES n]` | 有 n 个 P0，修完可以合并 | n 项需要处理 |
+| `[UNVERIFIED n]` | 没有 P0，但有 n 个可能阻塞合并、审阅者没能验证的问题 | n 项需要处理，不算通过 |
 | `[REWORK]` | 做法本身有问题，逐条修补会越改越乱 | 需要你决定，默认一条都不勾 |
 
 然后是一段总体评价（两三句：改动是否达到目的、结构是否合理），再按优先级列问题：
 
 - **P0 必须修**：合并后会出错的问题，包括行为错误、崩溃、丢数据、安全问题、构建或测试失败、回归。
   **每条必须写出具体会怎么出错**（什么输入或状态 → 什么错误结果）；写不出来的不算 P0。
+  **还必须验证过**：跑了已有测试、新写的测试、最小复现或代码本身，看到它出错，并在同一行写出跑了什么、看到什么
+  （`— verified: ran cargo test order::total, got 9.99 instead of 10.00`）。新测试和构建输出只能放在被审目录外的
+  临时目录里。没能验证的（很多后台审阅者只能读文件）最多算 P1，正文以 `unverified:` 开头并写明怎么确认。
 - **P1 值得修**：真实存在但不阻塞合并的问题，例如少见的边界情况、以后容易出错的写法。
 - **P2 可选**：风格、命名、重构建议。
 
 格式 `1. [P0] path/to/file.rs:42 — 什么问题，怎么会出错，怎么修`。旧格式照样能读：
 `[critical]` 当 P0，`[suggestion]` 当 P1，`[style]` 当 P2；存下来的旧数据也这样显示。
 
-### 2. 默认只交回 P0
+### 2. 默认只交回 P0 和没验证的可能阻塞项
 
-- 交回按钮默认只带 P0：「把 2 条交给 Claude」。P1 可以逐条勾上一起发；P2 折叠起来，默认不发。
+- 交回按钮默认只带 P0 和以 `unverified:` 开头的 P1（可能阻塞、还要确认，交给写代码的 Agent 先验证再决定改不改）：
+  「把 2 条交给 Claude」。其他 P1 可以逐条勾上一起发；P2 折叠起来，默认不发。
 - `[PASS]` 时没有 P0，默认一条都不勾，只有你勾上 P1、P2 才能发。
 - `[REWORK]` 时默认一条都不勾，并说明审阅者认为做法本身要重想，由你决定：换个做法重来、交给别的 Agent，
   或者照样勾上逐条修。
-- 调度 Bot 的规则同步改：只交回 P0，`[PASS]` 就停，`[REWORK]` 交给你决定。"最多复审两次"保持不变。
+- 调度 Bot 的规则同步改：只交回 P0 和没验证的，`[PASS]` 就停，`[REWORK]` 交给你决定。"最多复审两次"保持不变。
 
 ### 3. 交回给写代码的 Agent：先判断，再修，修之前看架构
 
@@ -107,13 +112,14 @@
 ## 实现
 
 - **模型**（`duolo-core`）：`Severity` 存储和消息里仍是 `critical` / `suggestion` / `style`，显示为 P0 / P1 / P2，
-  `[P0]` 等新写法和旧写法都能读；`Verdict::Rework`；`Finding.sent_at`、`Review.commit` 两个新字段。
+  `[P0]` 等新写法和旧写法都能读；`Verdict::Rework`，`[UNVERIFIED n]` 读成 `Verdict::Issues(n)`；
+  `Finding::blocking`（P0，或正文以 unverified 开头的 P1）决定默认交回哪些；`Finding.sent_at`、`Review.commit` 两个新字段。
   提示词在 `config.rs`：`DEFAULT_REVIEW_PROMPT`、`REVIEW_FOLLOW_UP`（`{findings}{settled}{since}`）、`REVIEW_SETTLED`。
 - **引擎**（`duolo-engine`）：`follow_up` 汇总上一轮交回的问题和所有轮"定了"的问题（按文字去重，带上理由）；
-  `findings_to_send` 不指定条目时只取没交过的 P0；`mark_findings_sent` 记下交过的；`ops::send_findings` 的 `fixer`
+  `findings_to_send` 不指定条目时只取没交过的 `blocking`；`mark_findings_sent` 记下交过的；`ops::send_findings` 的 `fixer`
   和写代码的不同时走 `switch_writer`。上次以来的改动由 `duolo_git::changes_since_report` 在审阅线程里算（不拿引擎的锁）。
-- **桌面**：`ReviewPanel` 每条可勾选，默认勾 P0；P2 折叠；交回按钮带选谁修的下拉；`[REWORK]` 和轮数多时有提示。
+- **桌面**：`ReviewPanel` 每条可勾选，默认勾 `blocking`（界面数据 `Finding.blocking`）；P2 折叠；交回按钮带选谁修的下拉；`[REWORK]` 和轮数多时有提示。
 - **命令行**：`duolo review send <任务> [--items 1,3] [--to <agent>]`；`duolo status` 显示要修的条数和结论。
-- **Bot**：只交回 P0，`[PASS]` 就停，`[REWORK]` 告诉你，P0 修完才复审，最多两次。
-- **手机**：`FindingOverview.sent`、`send_findings` 的 `fixer`（功能 `send_findings_to`，电脑旧时不显示选谁修）；
+- **Bot**：只交回 P0 和没验证的，`[PASS]` 就停，`[REWORK]` 告诉你，P0 修完才复审，最多两次。
+- **手机**：`FindingOverview.sent`、`FindingOverview.blocking`（旧电脑不发时只看 P0）、`send_findings` 的 `fixer`（功能 `send_findings_to`，电脑旧时不显示选谁修）；
   默认勾选规则在 `mobile/contract/behavior.json` 的 `findingPicks`，iOS 和 Android 共用这份样例测试。

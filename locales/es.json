@@ -1252,7 +1252,7 @@
   "cli.help.reviewNote": "Cómo se corrigió, o por qué no",
   "cli.help.reviewTo": "Otro agente que se haga cargo de la tarea y los corrija",
   "cli.help.reviewItems": "Números de los puntos a enviar en su lugar, p. ej. 2,5",
-  "cli.help.reviewSend": "Devolver los puntos P0 de la última revisión para corregirlos",
+  "cli.help.reviewSend": "Devolver los puntos P0 y sin verificar de la última revisión para corregirlos",
   "cli.reviewReplyHint": "Responde a cada punto con duolo review reply <número> fixed \"cómo\" o duolo review reply <número> declined \"por qué no\".",
   "cli.reviewSent": "Se enviaron los puntos de la tarea #{id} a {agent}.",
   "cli.reviewReplyFixed": "Guardado: el punto {item} de la tarea #{id} está corregido.",

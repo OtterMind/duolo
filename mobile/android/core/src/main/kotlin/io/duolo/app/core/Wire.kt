@@ -110,18 +110,24 @@ data class FindingOverview(
     val open: Boolean = false,
     /** Handed to an agent to fix already. */
     val sent: Boolean = false,
+    /** Goes back to be fixed by default: P0, or an unverified possible blocker. Older computers leave it out. */
+    val blocking: Boolean? = null,
 ) {
     /** 等你决定：它说不改，你还没表态。 */
     val awaitsYou: Boolean get() = open && fixed == false
 
     /** Still for the writer to handle, and not sent back already (a "fix it anyway" went back on its own). */
     val toSend: Boolean get() = open && fixed == null && decision != "must_fix" && !sent
+
+    /** Goes back to be fixed by default; on an older computer that doesn't say, only P0 does. */
+    val goesBack: Boolean get() = blocking ?: (severity == "critical")
 }
 
-/** What goes back to be fixed unless the user picks otherwise: the P0 ones not sent yet; none when the reviewer says the
- *  approach itself needs rethinking (mobile/contract/behavior.json `findingPicks`). Same as iOS. */
+/** What goes back to be fixed unless the user picks otherwise: the P0 ones and unverified possible blockers not sent
+ *  yet; none when the reviewer says the approach itself needs rethinking (mobile/contract/behavior.json `findingPicks`).
+ *  Same as iOS. */
 val ReviewOverview.defaultPicks: Set<Int>
-    get() = if (verdict == "rework") emptySet() else findings.filter { it.toSend && it.severity == "critical" }.map { it.id }.toSet()
+    get() = if (verdict == "rework") emptySet() else findings.filter { it.toSend && it.goesBack }.map { it.id }.toSet()
 
 /** 调度 bot 拆出来的方案；`status` 是 `proposed`（等你批准）、`approved`、`discarded`。 */
 @Serializable

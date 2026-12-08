@@ -1252,7 +1252,7 @@
   "cli.help.reviewNote": "Đã sửa thế nào, hoặc vì sao không sửa",
   "cli.help.reviewTo": "Agent khác sẽ nhận nhiệm vụ và sửa",
   "cli.help.reviewItems": "Số thứ tự các mục sẽ gửi thay vào đó, ví dụ 2,5",
-  "cli.help.reviewSend": "Gửi lại các mục P0 của lần xem xét gần nhất để sửa",
+  "cli.help.reviewSend": "Gửi lại các mục P0 và chưa được kiểm chứng của lần xem xét gần nhất để sửa",
   "cli.reviewReplyHint": "Trả lời từng mục bằng duolo review reply <số> fixed \"sửa thế nào\" hoặc duolo review reply <số> declined \"vì sao không\".",
   "cli.reviewSent": "Đã gửi các mục của nhiệm vụ #{id} cho {agent}.",
   "cli.reviewReplyFixed": "Đã ghi lại: mục {item} của nhiệm vụ #{id} đã được sửa.",

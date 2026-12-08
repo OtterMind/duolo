@@ -1252,7 +1252,7 @@
   "cli.help.reviewNote": "怎麼改的，或為什麼不改",
   "cli.help.reviewTo": "交給另一個 Agent 接手任務來修",
   "cli.help.reviewItems": "改為交回這幾條，例如 2,5",
-  "cli.help.reviewSend": "把最近一次審閱的 P0 問題交回去修",
+  "cli.help.reviewSend": "把最近一次審閱的 P0 和未驗證的問題交回去修",
   "cli.reviewReplyHint": "逐條回應：duolo review reply <編號> fixed \"怎麼改的\"，或 duolo review reply <編號> declined \"為什麼不改\"。",
   "cli.reviewSent": "已把任務 #{id} 的審閱問題交給 {agent}。",
   "cli.reviewReplyFixed": "已記下：任務 #{id} 的第 {item} 條改了。",

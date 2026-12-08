@@ -1252,7 +1252,7 @@
   "cli.help.reviewNote": "Como foi corrigido, ou por que não",
   "cli.help.reviewTo": "Outro agente para assumir a tarefa e corrigi-los",
   "cli.help.reviewItems": "Números dos itens a enviar em vez disso, ex.: 2,5",
-  "cli.help.reviewSend": "Devolver os itens P0 da última revisão para correção",
+  "cli.help.reviewSend": "Devolver os itens P0 e não verificados da última revisão para correção",
   "cli.reviewReplyHint": "Responda a cada item com duolo review reply <número> fixed \"como\" ou duolo review reply <número> declined \"por que não\".",
   "cli.reviewSent": "Itens da tarefa #{id} enviados para {agent}.",
   "cli.reviewReplyFixed": "Registrado: o item {item} da tarefa #{id} foi corrigido.",

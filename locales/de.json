@@ -1252,7 +1252,7 @@
   "cli.help.reviewNote": "Wie es behoben wurde oder warum nicht",
   "cli.help.reviewTo": "Ein anderer Agent, der die Aufgabe übernimmt und sie behebt",
   "cli.help.reviewItems": "Stattdessen diese Punktnummern senden, z. B. 2,5",
-  "cli.help.reviewSend": "Die P0-Punkte der letzten Prüfung zum Beheben zurückgeben",
+  "cli.help.reviewSend": "Die P0- und unbestätigten Punkte der letzten Prüfung zum Beheben zurückgeben",
   "cli.reviewReplyHint": "Antworte auf jeden Punkt mit duolo review reply <Nummer> fixed \"wie\" oder duolo review reply <Nummer> declined \"warum nicht\".",
   "cli.reviewSent": "Die Punkte von Aufgabe #{id} wurden an {agent} gesendet.",
   "cli.reviewReplyFixed": "Gespeichert: Punkt {item} von Aufgabe #{id} ist behoben.",

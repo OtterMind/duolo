@@ -227,7 +227,7 @@ describe("Re-review", () => {
   });
 });
 
-const open = (id: number, severity: string, text: string) => ({
+const open = (id: number, severity: string, text: string, blocking = severity === "critical") => ({
   id,
   severity,
   location: null,
@@ -236,6 +236,7 @@ const open = (id: number, severity: string, text: string) => ({
   decision: null,
   open: true,
   sent: false,
+  blocking,
 });
 
 /** A round with one finding of each priority, none handled yet. */
@@ -280,6 +281,16 @@ describe("Sending findings", () => {
     expect(sendButton().textContent).toBe("Send 1 to Reviewer 10");
     act(() => sendButton().click());
     expect(send).toHaveBeenLastCalledWith(task.id, 1, [1], "agent-9");
+  });
+
+  it("sends an unverified possible blocker by default too, to be checked", () => {
+    const send = vi.spyOn(api, "sendFindings").mockResolvedValue();
+    const unverified = toFix("issues") as unknown as { review: { findings: unknown[] } };
+    unverified.review.findings = [open(1, "suggestion", "unverified: may not build", true), open(2, "suggestion", "A rare case")];
+    renderPanel(many, "done", null, unverified as unknown as Task);
+    expect([...document.querySelectorAll<HTMLInputElement>(".finding-pick")].map((p) => p.checked)).toEqual([true, false]);
+    act(() => sendButton().click());
+    expect(send).toHaveBeenLastCalledWith(task.id, 1, [1], undefined);
   });
 
   it("picks nothing when the approach needs rethinking, and says so", () => {

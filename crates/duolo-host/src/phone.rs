@@ -570,6 +570,7 @@ pub fn review_overview(r: &ReviewView) -> ReviewOverview {
                 decision: f.decision.map(str::to_string),
                 open: f.open,
                 sent: f.sent,
+                blocking: Some(f.blocking),
             })
             .collect(),
         focus: r.focus.clone(),

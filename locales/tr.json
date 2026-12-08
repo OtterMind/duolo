@@ -1252,7 +1252,7 @@
   "cli.help.reviewNote": "Nasıl düzeltildiği ya da neden düzeltilmediği",
   "cli.help.reviewTo": "Görevi devralıp düzeltecek başka bir ajan",
   "cli.help.reviewItems": "Bunun yerine gönderilecek madde numaraları, ör. 2,5",
-  "cli.help.reviewSend": "Son incelemenin P0 maddelerini düzeltilmeye geri gönder",
+  "cli.help.reviewSend": "Son incelemenin P0 ve doğrulanmamış maddelerini düzeltilmeye geri gönder",
   "cli.reviewReplyHint": "Her maddeye yanıt ver: duolo review reply <numara> fixed \"nasıl\" ya da duolo review reply <numara> declined \"neden olmaz\".",
   "cli.reviewSent": "#{id} görevinin maddeleri {agent} ajanına gönderildi.",
   "cli.reviewReplyFixed": "Kaydedildi: #{id} görevinin {item}. maddesi düzeltildi.",

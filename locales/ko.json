@@ -1252,7 +1252,7 @@
   "cli.help.reviewNote": "어떻게 고쳤는지, 또는 고치지 않는 이유",
   "cli.help.reviewTo": "작업을 넘겨받아 수정할 다른 에이전트",
   "cli.help.reviewItems": "대신 보낼 항목 번호, 예: 2,5",
-  "cli.help.reviewSend": "최근 리뷰의 P0 항목을 수정하도록 돌려보내기",
+  "cli.help.reviewSend": "최근 리뷰의 P0 항목과 검증되지 않은 항목을 수정하도록 돌려보내기",
   "cli.reviewReplyHint": "항목마다 답해 주세요: duolo review reply <번호> fixed \"고친 방법\" 또는 duolo review reply <번호> declined \"고치지 않는 이유\".",
   "cli.reviewSent": "작업 #{id}의 리뷰 항목을 {agent}에게 보냈습니다.",
   "cli.reviewReplyFixed": "기록했습니다: 작업 #{id}의 {item}번 항목을 수정했습니다.",

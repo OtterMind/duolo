@@ -82,7 +82,8 @@ folder under review either (send it to that temporary folder, e.g. with CARGO_TA
 End each P0 issue, on the same line, with what you ran and what you saw, e.g. \
 `— verified: ran cargo test order::total, got 9.99 instead of 10.00`. \
 If you could not verify an issue, for example because your tools don't let you run commands or write those files, \
-mark it [P1] at most, write \"unverified\" and say what check would confirm it.";
+mark it [P1] at most, start its text with \"unverified:\" and say what check would confirm it, e.g. \
+`2. [P1] src/a.rs:3 — unverified: calls a function this change removed; run cargo build to confirm`.";
 
 /// 第二轮起加在审阅提示词后面。`{findings}` is what the previous round raised with the author's replies, `{settled}`
 /// what was decided not to change in any round ([`REVIEW_SETTLED`]), `{since}` where to see what changed since the
@@ -225,16 +226,16 @@ mod tests {
     #[test]
     fn review_prompt_requires_verified_critical_issues() {
         let prompt = Config::default().review_prompt_for("main", "abc123", "English", CHANGES_IN_FILE);
-        assert!(prompt.contains("Mark an issue [critical] only after you verified it"));
+        assert!(prompt.contains("Mark an issue [P0] only after you verified it"));
         assert!(prompt.contains("with what you ran and what you saw"));
+        assert!(prompt.contains("mark it [P1] at most, start its text with \"unverified:\""));
         assert!(
-            prompt.contains("mark it [suggestion] at most, write \"unverified\" and say what check would confirm it")
+            prompt.contains("`[UNVERIFIED n]`") && prompt.contains("`[REWORK]`") && prompt.contains("`[PASS]` only if")
         );
-        assert!(prompt.contains("`[UNVERIFIED n]`") && prompt.contains("`[PASS]` only if"));
         assert!(prompt.contains("build output from running tests must not land in the folder under review"));
-        // The example evidence stays on the finding's line, so it is still read as one critical finding.
+        // The example evidence stays on the finding's line, so it is still read as one P0 finding.
         let found = crate::model::parse_findings(
-            "1. [critical] src/order.rs:42 — floats lose cents — verified: ran cargo test order::total, got 9.99",
+            "1. [P0] src/order.rs:42 — floats lose cents — verified: ran cargo test order::total, got 9.99",
         );
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].location.as_deref(), Some("src/order.rs:42"));

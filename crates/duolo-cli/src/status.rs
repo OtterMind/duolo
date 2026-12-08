@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use duolo_core::text::{format_elapsed, now_secs};
-use duolo_core::{t, tf, Automation, Decision, PlanStatus, Review, Severity, Task, TaskId, Verdict};
+use duolo_core::{t, tf, Automation, Decision, PlanStatus, Review, Task, TaskId, Verdict};
 use duolo_engine::dispatch::LiveTask;
 use duolo_engine::Engine;
 use serde_json::{json, Value};
@@ -209,14 +209,12 @@ fn review_text(task: &Task, reviewing: bool) -> Option<String> {
     } else if r.verdict() == Verdict::Rework && !r.findings.iter().any(|f| f.sent_at.is_some() || f.reply.is_some()) {
         t("review.metaRework")
     } else {
-        // To fix: P0, and whatever else was handed back; the rest is optional.
+        // To fix: P0 and unverified possible blockers, and whatever else was handed back; the rest is optional.
         let todo = r
             .findings
             .iter()
             .filter(|f| f.open() && f.reply.is_none())
-            .filter(|f| {
-                f.severity == Severity::Critical || f.sent_at.is_some() || f.decision == Some(Decision::MustFix)
-            })
+            .filter(|f| f.blocking() || f.sent_at.is_some() || f.decision == Some(Decision::MustFix))
             .count();
         let decide = r.findings.iter().filter(|f| f.open() && f.reply.as_ref().is_some_and(|x| !x.fixed)).count();
         if todo > 0 {

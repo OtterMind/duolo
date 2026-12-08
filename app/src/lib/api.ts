@@ -333,6 +333,8 @@ export interface Finding {
   open: boolean;
   /** Handed to an agent to fix. */
   sent: boolean;
+  /** Goes back to be fixed by default: P0, or an unverified possible blocker. */
+  blocking: boolean;
 }
 
 export interface Project {

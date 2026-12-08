@@ -207,7 +207,7 @@ enum ReviewCmd {
         #[arg(short, long)]
         task: Option<u64>,
     },
-    /// Hands the latest review's findings back to be fixed: its open P0 ones, or `items`.
+    /// Hands the latest review's findings back to be fixed: its open P0 and unverified ones, or `items`.
     Send {
         task: Option<u64>,
         #[arg(long, value_delimiter = ',')]

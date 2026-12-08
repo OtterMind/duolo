@@ -332,6 +332,8 @@ pub struct FindingView {
     pub open: bool,
     /// Handed to an agent to fix.
     pub sent: bool,
+    /// Goes back to be fixed by default: P0, or an unverified possible blocker (`Finding::blocking`).
+    pub blocking: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -1156,6 +1158,7 @@ fn finding_view(f: &Finding) -> FindingView {
         }),
         open: f.open(),
         sent: f.sent_at.is_some(),
+        blocking: f.blocking(),
     }
 }
 

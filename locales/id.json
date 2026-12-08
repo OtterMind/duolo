@@ -1252,7 +1252,7 @@
   "cli.help.reviewNote": "Cara memperbaikinya, atau alasan tidak diperbaiki",
   "cli.help.reviewTo": "Agen lain yang mengambil alih tugas dan memperbaikinya",
   "cli.help.reviewItems": "Nomor butir yang dikirim sebagai gantinya, mis. 2,5",
-  "cli.help.reviewSend": "Kembalikan butir P0 dari tinjauan terakhir untuk diperbaiki",
+  "cli.help.reviewSend": "Kembalikan butir P0 dan yang belum diverifikasi dari tinjauan terakhir untuk diperbaiki",
   "cli.reviewReplyHint": "Tanggapi setiap butir dengan duolo review reply <nomor> fixed \"caranya\" atau duolo review reply <nomor> declined \"alasannya\".",
   "cli.reviewSent": "Butir tugas #{id} telah dikirim ke {agent}.",
   "cli.reviewReplyFixed": "Tercatat: butir {item} dari tugas #{id} sudah diperbaiki.",

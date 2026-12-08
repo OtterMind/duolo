@@ -596,6 +596,21 @@ impl Finding {
             (Some(FindingReply { fixed: true, .. }), _) | (_, Some(Decision::Accepted))
         )
     }
+
+    /// The reviewer couldn't verify it: its text starts with "unverified" (see `DEFAULT_REVIEW_PROMPT`).
+    pub fn unverified(&self) -> bool {
+        let text = self.text.trim_start().trim_start_matches(['(', '[', '*', '_']);
+        text.get(..10).is_some_and(|head| head.eq_ignore_ascii_case("unverified"))
+    }
+
+    /// Goes back to be fixed by default: P0, or a P1 that may block but wasn't verified (it still needs a check).
+    pub fn blocking(&self) -> bool {
+        match self.severity {
+            Severity::Critical => true,
+            Severity::Suggestion => self.unverified(),
+            Severity::Style => false,
+        }
+    }
 }
 
 /// 从审阅结论里读出逐条问题。格式见 `DEFAULT_REVIEW_PROMPT`：每条一行，
@@ -987,7 +1002,13 @@ mod tests {
         assert_eq!((r.verdict(), r.summary()), (Verdict::Issues(1), "May not build; run cargo build to confirm"));
         assert_eq!(r.findings.len(), 1);
         assert_eq!(r.findings[0].severity, Severity::Suggestion);
+        assert!(r.findings[0].unverified() && r.findings[0].blocking(), "goes back by default to be checked");
         assert_eq!(Review::new(0, true, "[REWORK again] x".into()).verdict(), Verdict::Unknown, "REWORK is exact");
+        let findings = parse_findings(
+            "1. [P1] a.rs:1 — (Unverified) may leak\n2. [P1] the input is unverified\n3. [P2] unverified: naming",
+        );
+        let got: Vec<_> = findings.iter().map(|f| (f.unverified(), f.blocking())).collect();
+        assert_eq!(got, [(true, true), (false, false), (true, false)]);
         assert_eq!(Review::new(0, true, "[unverified] may not build".into()).verdict(), Verdict::Issues(1));
     }
 

@@ -1252,7 +1252,7 @@
   "cli.help.reviewNote": "Come è stato corretto, o perché no",
   "cli.help.reviewTo": "Un altro agente che prende in carico l’attività e li corregge",
   "cli.help.reviewItems": "Numeri dei punti da inviare invece, ad es. 2,5",
-  "cli.help.reviewSend": "Rimanda i punti P0 dell’ultima revisione da correggere",
+  "cli.help.reviewSend": "Rimanda i punti P0 e non verificati dell’ultima revisione da correggere",
   "cli.reviewReplyHint": "Rispondi a ogni punto con duolo review reply <numero> fixed \"come\" oppure duolo review reply <numero> declined \"perché no\".",
   "cli.reviewSent": "Punti dell’attività #{id} inviati a {agent}.",
   "cli.reviewReplyFixed": "Registrato: il punto {item} dell’attività #{id} è corretto.",

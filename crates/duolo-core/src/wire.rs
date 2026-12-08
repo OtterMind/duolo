@@ -986,6 +986,10 @@ pub struct FindingOverview {
     /// Handed to an agent to fix already.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub sent: bool,
+    /// Goes back to be fixed by default: P0, or an unverified possible blocker. Older computers leave it out: then
+    /// only P0 (`critical`) does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocking: Option<bool>,
 }
 
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]

@@ -1252,7 +1252,7 @@
   "cli.help.reviewNote": "どう直したか、または直さない理由",
   "cli.help.reviewTo": "タスクを引き継いで直す別のエージェント",
   "cli.help.reviewItems": "代わりに送る項目番号（例: 2,5）",
-  "cli.help.reviewSend": "最新レビューの P0 項目を修正に戻す",
+  "cli.help.reviewSend": "最新レビューの P0 項目と未検証の項目を修正に戻す",
   "cli.reviewReplyHint": "各項目に返答してください：duolo review reply <番号> fixed \"直し方\"、または duolo review reply <番号> declined \"直さない理由\"。",
   "cli.reviewSent": "タスク #{id} のレビュー項目を {agent} に送りました。",
   "cli.reviewReplyFixed": "記録しました：タスク #{id} の {item} 番は修正済みです。",

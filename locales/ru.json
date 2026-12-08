@@ -1252,7 +1252,7 @@
   "cli.help.reviewNote": "Как исправлено или почему нет",
   "cli.help.reviewTo": "Другой агент, который возьмёт задачу и исправит их",
   "cli.help.reviewItems": "Номера пунктов, которые отправить вместо этого, например 2,5",
-  "cli.help.reviewSend": "Вернуть пункты P0 последней проверки на исправление",
+  "cli.help.reviewSend": "Вернуть пункты P0 и непроверенные пункты последней проверки на исправление",
   "cli.reviewReplyHint": "Ответьте на каждый пункт: duolo review reply <номер> fixed \"как\" или duolo review reply <номер> declined \"почему нет\".",
   "cli.reviewSent": "Пункты задачи #{id} отправлены {agent}.",
   "cli.reviewReplyFixed": "Записано: пункт {item} задачи #{id} исправлен.",

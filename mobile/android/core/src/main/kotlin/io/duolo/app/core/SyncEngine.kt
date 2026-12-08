@@ -51,6 +51,9 @@ class SyncEngine(
     private val timing: Timing = Timing(),
     dispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val now: () -> Long = System::currentTimeMillis,
+    /** The images this phone sends; none in tests that send no images. */
+    private val images: ImageStore? = null,
+    private val imageServer: ImageServer = ServerApi(computer.server, defaultHttp()),
 ) {
     sealed interface Link {
         data object Connecting : Link
@@ -128,6 +131,13 @@ class SyncEngine(
     private val liveTransmitted = mutableSetOf<String>()
     /** Earlier review rounds asked for and not answered yet, by task and round: asked again once the computer is back. */
     private val wantedRounds = mutableSetOf<Pair<Long, Int>>()
+
+    /** Images sealed onto the server already (their ids), so a message sent again doesn't send them again. */
+    private val uploaded = mutableSetOf<String>()
+    private val uploadState = MutableStateFlow<Map<String, Int>>(emptyMap())
+
+    /** Queued messages whose images are going up now, and how many of them are up. */
+    val uploading: StateFlow<Map<String, Int>> get() = uploadState
 
     /** 打开电脑本机网页时在等的请求（见 [load]）。 */
     private val localhost = LocalhostTunnel()
@@ -516,7 +526,49 @@ class SyncEngine(
         }
     }
 
-    private fun transmit(item: OutboxItem): Boolean = sendPlain(PhoneMessage.Run(item.id, item.at, item.command).toJson(), item.id, item.command.isLive)
+    private fun transmit(item: OutboxItem): Boolean {
+        if (!imagesUp(item)) return false
+        return sendPlain(PhoneMessage.Run(item.id, item.at, item.command).toJson(), item.id, item.command.isLive)
+    }
+
+    /**
+     * Whether the images of a queued message are on the server. When not, seals them onto it one after another and sends
+     * the message once they're up: the computer fetches them when it runs it. When the server won't keep one, or this
+     * phone no longer has it, the message fails with why.
+     */
+    private fun imagesUp(item: OutboxItem): Boolean {
+        val waiting = item.command.images.filter { it.key != null && it.id !in uploaded }
+        if (waiting.isEmpty()) return true
+        // Already going up (sent again while reconnecting): that one sends the message.
+        if (item.id in uploadState.value) return false
+        val total = item.command.images.size
+        fun progress(done: Int?) {
+            uploadState.value = if (done == null) uploadState.value - item.id else uploadState.value + (item.id to done)
+            emit(Change.Outbox)
+        }
+        progress(total - waiting.size)
+        scope.launch {
+            try {
+                for (image in waiting) {
+                    val data = images?.data(image)
+                    val key = image.key?.let { runCatching { Base64.getDecoder().decode(it) }.getOrNull() }
+                    if (data == null || key == null) throw AppError("imageUnavailable")
+                    imageServer.putImage(image.id, ImageSeal.seal(data, key, image.id), computer.id, token)
+                    uploaded += image.id
+                    progress((uploadState.value[item.id] ?: 0) + 1)
+                }
+                progress(null)
+                if (linkState.value is Link.Connected) transmit(item)
+            } catch (error: AppError) {
+                progress(null)
+                if (error != AppError.network) {
+                    store.mark(item.id, OutboxItem.State.failed, error.code)
+                    emit(Change.Outbox)
+                }
+            }
+        }
+        return false
+    }
 
     private fun request(message: PhoneMessage) {
         send(message, UUID.randomUUID().toString())

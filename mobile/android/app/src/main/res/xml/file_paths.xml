@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Files the app hands to other apps (FileProvider in the manifest): where the camera puts a photo, and sent images to share. -->
+<paths>
+    <cache-path name="camera" path="camera/" />
+    <files-path name="attachments" path="attachments/" />
+</paths>

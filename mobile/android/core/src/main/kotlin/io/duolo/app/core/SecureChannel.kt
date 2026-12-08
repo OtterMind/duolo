@@ -62,17 +62,44 @@ class SecureChannel(privateKey: ByteArray, desktopKey: ByteArray, secret: ByteAr
         throw BadMessage()
     }
 
-    private fun run(encrypt: Boolean, key: ByteArray, nonce: ByteArray, input: ByteArray, aad: ByteArray): ByteArray {
-        val cipher = ChaCha20Poly1305()
-        cipher.init(encrypt, AEADParameters(KeyParameter(key), 128, nonce, aad))
-        val out = ByteArray(cipher.getOutputSize(input.size))
-        var n = cipher.processBytes(input, 0, input.size, out, 0)
-        n += cipher.doFinal(out, n)
-        return out.copyOf(n)
-    }
-
     /** 编号和收发双方一起校验：服务器不能把一条消息改个编号或换个对象再送一次。 */
     private fun header(id: String, from: String, to: String) = "duolo/v1\n$id\n$from\n$to".toByteArray()
+}
+
+private fun run(encrypt: Boolean, key: ByteArray, nonce: ByteArray, input: ByteArray, aad: ByteArray): ByteArray {
+    val cipher = ChaCha20Poly1305()
+    cipher.init(encrypt, AEADParameters(KeyParameter(key), 128, nonce, aad))
+    val out = ByteArray(cipher.getOutputSize(input.size))
+    var n = cipher.processBytes(input, 0, input.size, out, 0)
+    n += cipher.doFinal(out, n)
+    return out.copyOf(n)
+}
+
+/**
+ * An image sent with a command, sealed onto the server with a key of its own (it goes inside the command) and bound to the
+ * image's id; raw bytes, the same layout as messages. See docs/design/attachments.md.
+ */
+object ImageSeal {
+    private val random = SecureRandom()
+
+    fun seal(image: ByteArray, key: ByteArray, id: String): ByteArray = seal(image, key, id, ByteArray(12).also(random::nextBytes))
+
+    internal fun seal(image: ByteArray, key: ByteArray, id: String, nonce: ByteArray): ByteArray {
+        if (key.size != 32) throw SecureChannel.BadKey()
+        return byteArrayOf(1) + nonce + run(true, key, nonce, image, header(id))
+    }
+
+    fun open(sealed: ByteArray, key: ByteArray, id: String): ByteArray = try {
+        if (key.size != 32 || sealed.size < 29 || sealed[0] != 1.toByte()) throw SecureChannel.BadMessage()
+        run(false, key, sealed.copyOfRange(1, 13), sealed.copyOfRange(13, sealed.size), header(id))
+    } catch (_: Exception) {
+        throw SecureChannel.BadMessage()
+    }
+
+    /** A new random key. */
+    fun newKey(): ByteArray = ByteArray(32).also(random::nextBytes)
+
+    private fun header(id: String) = "duolo/blob/v1\n$id".toByteArray()
 }
 
 /** 这台手机的一对密钥，每次配对新生成。 */

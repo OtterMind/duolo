@@ -8,11 +8,12 @@
 // POST http://localhost:8788/offline、/online  让模拟电脑离线、上线
 // POST http://localhost:8788/bot  The simulated computer makes Duolo Bot and it says hello (no open_bot from the phone needed)
 // POST http://localhost:8788/bot/new  Duolo Bot starts over in a new conversation, as if new_bot_conversation came in
+// GET http://localhost:8788/images  the images phones sent, as the simulated computer received them (id, bytes, sha256)
 // POST http://localhost:8788/fresh  第一个任务的账号额度用完、上下文太大，换账号后开了新会话（fresh_session）
 //
 // 模拟电脑按 docs/mobile.md 的约定收发，Rust 的实现接上之前由它当参照。
 
-import { createCipheriv, createDecipheriv, createPublicKey, diffieHellman, generateKeyPairSync, hkdfSync, randomBytes, randomUUID } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHash, createPublicKey, diffieHellman, generateKeyPairSync, hkdfSync, randomBytes, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 
@@ -356,7 +357,32 @@ function record(task: Task, type: string, fields: Record<string, unknown> = {}, 
   if (type === "diff") task.diff = fields as Task["diff"];
   return event;
 }
-const say = (task: Task, speaker: "user" | "agent", text: string, at?: number) => record(task, "message", { speaker, agent: 0, text }, at);
+const say = (task: Task, speaker: "user" | "agent", text: string, at?: number, images: unknown[] = []) =>
+  record(task, "message", { speaker, agent: 0, text, ...(images.length > 0 && { images }) }, at);
+
+// ---- Images (docs/design/attachments.md) ----
+
+/** The images phones sent, by id: what the simulated computer fetched and opened. */
+const receivedImages = new Map<string, Buffer>();
+
+/** Fetches the images a command names with a key from the server, opens and checks them, deletes them there, and
+ *  returns the command with the keys dropped, as the computer does (crates/duolo-link/src/images.rs). */
+async function receiveImages(command: Record<string, any>): Promise<Record<string, any>> {
+  const images: Record<string, any>[] = command.images ?? [];
+  for (const image of images.filter((i) => i.key)) {
+    const res = await fetch(`${base}/v1/blobs/${image.id}`, { headers: { authorization: `Bearer ${token}` } });
+    if (!res.ok) throw new Error(`blob ${image.id}: ${res.status}`);
+    const sealed = Buffer.from(await res.arrayBuffer());
+    const decipher = createDecipheriv("chacha20-poly1305", Buffer.from(image.key, "base64"), sealed.subarray(1, 13), { authTagLength: 16 });
+    decipher.setAAD(Buffer.from(`duolo/blob/v1\n${image.id}`), { plaintextLength: sealed.length - 29 });
+    decipher.setAuthTag(sealed.subarray(sealed.length - 16));
+    const data = Buffer.concat([decipher.update(sealed.subarray(13, sealed.length - 16)), decipher.final()]);
+    if (image.sha256 && createHash("sha256").update(data).digest("hex") !== image.sha256) throw new Error(`image ${image.id} changed`);
+    receivedImages.set(image.id, data);
+    await fetch(`${base}/v1/blobs/${image.id}`, { method: "DELETE", headers: { authorization: `Bearer ${token}` } });
+  }
+  return { ...command, images: images.map(({ key: _, ...kept }) => kept) };
+}
 const tool = (task: Task, name: string, target: string, at?: number) => record(task, "tool", { agent: 0, tool: name, target }, at);
 const status = (task: Task, value: string, at?: number) => record(task, "status", { agent: 0, status: value }, at);
 
@@ -605,7 +631,7 @@ function overview() {
     }),
     agents: Object.keys(NAMES).map(agent),
     // What this simulated computer can do beyond the first version (wire.rs `feature`).
-    features: ["review_with", "cancel_review", "send_findings", "review_rounds", "handoff", "accounts", "decide_seen", "changes"],
+    features: ["review_with", "cancel_review", "send_findings", "review_rounds", "handoff", "accounts", "decide_seen", "changes", "images"],
     writer: "claude",
     reviewer: "codex",
     ...(bot ? { bot: bot.id } : {}),
@@ -686,7 +712,7 @@ function execute(command: Record<string, unknown>): { ok: boolean; task?: number
     const task = addTask(String(command.project), prompt.split("\n")[0].slice(0, 60), `duolo/${nextId}`, 0, String(command.writer ?? "claude"), String(command.reviewer ?? "codex"));
     update(task, () => {
       record(task, "task_created", { title: task.title, branch: task.branch });
-      say(task, "user", prompt);
+      say(task, "user", prompt, undefined, (command.images as unknown[]) ?? []);
       status(task, "running");
       tool(task, "Read", "README.md");
     });
@@ -781,8 +807,11 @@ function execute(command: Record<string, unknown>): { ok: boolean; task?: number
         later(2500, () => propose(task));
         return { ok: true };
       }
-      update(task, () => (say(task, "user", String(command.text)), status(task, "running"), tool(task, "Grep", "TODO")));
-      later(5000, () => update(task, () => (say(task, "agent", `Got it: ${command.text}`), status(task, "idle"))));
+      update(task, () => (say(task, "user", String(command.text), undefined, (command.images as unknown[]) ?? []), status(task, "running"), tool(task, "Grep", "TODO")));
+      later(5000, () => {
+        const seen = ((command.images as unknown[]) ?? []).length;
+        update(task, () => (say(task, "agent", seen ? `Got ${seen} image(s): ${command.text}` : `Got it: ${command.text}`), status(task, "idle")));
+      });
       return { ok: true };
     case "answer": {
       const prompt = task.prompt;
@@ -972,9 +1001,20 @@ function onPhoneMessage(phone: Phone, text: string) {
       const live = !["create_task", "send_message", "close_task", "open_bot", "new_bot_conversation"].includes(message.command.type);
       const late = Date.now() - message.at > (live ? 5 * minute : 7 * 24 * 60 * minute);
       // 同一个编号只执行一次，再来就回同样的结果。
-      const result = done.get(message.id) ?? (late ? { ok: false, error: "commandExpired" } : execute(message.command));
-      done.set(message.id, result);
-      return sendTo(phone, { v: 1, type: "result", id: message.id, result });
+      const kept = done.get(message.id);
+      if (kept || late) {
+        const result = kept ?? { ok: false, error: "commandExpired" };
+        done.set(message.id, result);
+        return sendTo(phone, { v: 1, type: "result", id: message.id, result });
+      }
+      // Images come first, off the server; one that can't be had refuses the command.
+      void receiveImages(message.command)
+        .then(execute, (err) => (console.error("[sandbox]", err), { ok: false, error: "imageUnavailable" }))
+        .then((result) => {
+          done.set(message.id, result);
+          sendTo(phone, { v: 1, type: "result", id: message.id, result });
+        });
+      return;
     }
   }
 }
@@ -1016,6 +1056,8 @@ createServer(async (req, res) => {
       return reply(await pairingLink());
     case "/state":
       return reply(JSON.stringify({ received, tasks: tasks.map(({ events, ...t }) => ({ ...t, seq: events.length })), phones: [...phones.keys()] }));
+    case "/images":
+      return reply(JSON.stringify([...receivedImages].map(([id, data]) => ({ id, bytes: data.length, sha256: createHash("sha256").update(data).digest("hex") }))));
     case "/offline":
       wanted = false;
       socket?.close();

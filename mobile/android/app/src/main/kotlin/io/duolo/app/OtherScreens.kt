@@ -170,6 +170,8 @@ fun NewTaskScreen(initial: String, close: () -> Unit) {
     var writer by rememberSaveable { mutableStateOf<String?>(null) }
     var reviewer by rememberSaveable { mutableStateOf<String?>(null) }
     var sending by remember { mutableStateOf(false) }
+    /** Images that go with the request. */
+    var images by remember { mutableStateOf(emptyList<io.duolo.app.core.MessageImage>()) }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { if (initial.isEmpty()) focus.requestFocus() }
 
@@ -187,7 +189,7 @@ fun NewTaskScreen(initial: String, close: () -> Unit) {
             Box(
                 Modifier.defaultMinSize(minHeight = 44.dp).clip(RoundedCornerShape(22.dp)).background(palette.green).clickable(ready, role = Role.Button) {
                     sending = true
-                    model.submit(Command.CreateTask(chosen!!.id, prompt.trim(), base = base, writer = selectedWriter, reviewer = selectedReviewer.takeUnless { overview?.reviewsDisabled == true })) { ok ->
+                    model.submit(Command.CreateTask(chosen!!.id, prompt.trim(), base = base, writer = selectedWriter, reviewer = selectedReviewer.takeUnless { overview?.reviewsDisabled == true }, images = images)) { ok ->
                         sending = false
                         if (ok) {
                             // 只看一个项目时换到新任务的项目，看全部时不动。
@@ -207,6 +209,7 @@ fun NewTaskScreen(initial: String, close: () -> Unit) {
                 if (prompt.isEmpty()) Label(t("mobile.new.prompt"), size = 17.sp, color = palette.muted)
                 field()
             }
+            if (images.isNotEmpty()) DraftImages(images) { gone -> images = images - gone }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Row(
                     Modifier.weight(1f).clickable(role = Role.Button) { expanded = !expanded }.defaultMinSize(minHeight = 48.dp),
@@ -222,6 +225,7 @@ fun NewTaskScreen(initial: String, close: () -> Unit) {
                     )
                     Icon(R.drawable.ic_chevron_down, Modifier.rotate(if (expanded) 180f else 0f), 14.dp, palette.muted)
                 }
+                if (model.takesImages(null)) ImageButton(images) { images = images + it }
                 VoiceButton { said, _ -> prompt = if (prompt.isEmpty()) said else "$prompt\n$said" }
             }
             if (expanded) {

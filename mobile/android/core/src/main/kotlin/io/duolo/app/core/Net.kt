@@ -48,8 +48,38 @@ data class PeerInfo(val id: String, val name: String, val platform: String, val 
 fun defaultHttp(): OkHttpClient = OkHttpClient.Builder().connectTimeout(20, TimeUnit.SECONDS).callTimeout(0, TimeUnit.SECONDS).build()
 
 /** 服务端的 HTTP 接口（server/src/app.ts）。 */
-class ServerApi(private val server: String, http: OkHttpClient) {
+/** Where the images of a message go before it (the server's `/v1/blobs`, docs/design/attachments.md). */
+fun interface ImageServer {
+    /** Keeps an image this phone sealed for computer [to]. Sending the same image again is fine. Throws
+     *  `blobQuotaExceeded` or `imageTooLarge` when the server won't keep it, [AppError.network] when it can't be asked now. */
+    suspend fun putImage(id: String, sealed: ByteArray, to: String, token: String)
+}
+
+class ServerApi(private val server: String, http: OkHttpClient) : ImageServer {
     private val http = http.newBuilder().callTimeout(20, TimeUnit.SECONDS).build()
+    private val uploads = http.newBuilder().callTimeout(120, TimeUnit.SECONDS).build()
+
+    override suspend fun putImage(id: String, sealed: ByteArray, to: String, token: String) {
+        val request = Request.Builder().url("$server/v1/blobs/$id").put(sealed.toRequestBody("application/octet-stream".toMediaType()))
+            .header("authorization", "Bearer $token").header("duolo-to", to).build()
+        val response = try {
+            uploads.newCall(request).await()
+        } catch (_: IOException) {
+            throw AppError.network
+        }
+        response.use {
+            if (it.isSuccessful) return
+            val text = runCatching { it.body?.string().orEmpty() }.getOrDefault("")
+            val code = runCatching { (WireJson.decodeFromString<JsonObject>(text)["error"] as? JsonPrimitive)?.contentOrNull }.getOrNull()
+            throw when (it.code) {
+                401 -> AppError.unauthorized
+                413 -> AppError(if (code == "blobQuotaExceeded") code else "imageTooLarge")
+                // Busy for now: tried again with the rest of the outbox.
+                429, in 500..599 -> AppError.network
+                else -> AppError("imageUnavailable")
+            }
+        }
+    }
 
     @Serializable
     data class Claim(val token: String, val device: PeerInfo, val desktop: PeerInfo)

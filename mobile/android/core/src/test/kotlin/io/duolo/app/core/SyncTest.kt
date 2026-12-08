@@ -22,6 +22,7 @@ import org.bouncycastle.crypto.params.HKDFParameters
 import org.bouncycastle.crypto.params.KeyParameter
 import org.bouncycastle.crypto.params.X25519PrivateKeyParameters
 import org.bouncycastle.crypto.params.X25519PublicKeyParameters
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -81,7 +82,12 @@ private class FakeRelay : RelayTransport {
 }
 
 /** 手机和假电脑的一整套。 */
-private class Rig(timing: SyncEngine.Timing = SyncEngine.Timing(backoff = { 5L }), val store: LocalStore = LocalStore(JdbcDb())) {
+private class Rig(
+    timing: SyncEngine.Timing = SyncEngine.Timing(backoff = { 5L }),
+    val store: LocalStore = LocalStore(JdbcDb()),
+    images: ImageStore? = null,
+    imageServer: ImageServer = ImageServer { _, _, _, _ -> error("no images expected") },
+) {
     val relay = FakeRelay()
     val engine: SyncEngine
     private val toPhone: ByteArray
@@ -96,6 +102,7 @@ private class Rig(timing: SyncEngine.Timing = SyncEngine.Timing(backoff = { 5L }
         store.add(computer, 0)
         engine = SyncEngine(
             computer, Secrets("t", b64.encodeToString(phone.privateKey), b64.encodeToString(secret)), store, relay, timing.copy(), now = { 1000 },
+            images = images, imageServer = imageServer,
         )
         val shared = ByteArray(32)
         X25519Agreement().apply { init(X25519PrivateKeyParameters(desktop.privateKey, 0)) }
@@ -171,6 +178,33 @@ private suspend fun errorOf(body: suspend () -> Unit): AppError? = try {
 
 class SyncTest {
     private fun test(body: suspend kotlinx.coroutines.CoroutineScope.() -> Unit) = runBlocking { body() }
+
+    @Test
+    fun imagesGoUpBeforeTheirMessage() = test {
+        val images = ImageStore(kotlin.io.path.createTempDirectory("duolo-images").toFile())
+        val image = images.add(byteArrayOf(-1, -40, -1, 1, 2, 3), 4, 3)!!
+        val kept = java.util.concurrent.ConcurrentHashMap<String, Pair<String, ByteArray>>()
+        val rig = Rig(images = images, imageServer = { id, sealed, to, _ -> kept[id] = to to sealed })
+        rig.engine.submit(Command.SendMessage(3, "", listOf(image)))
+        rig.online()
+        until("sent") { rig.received.any { it["command"]?.jsonObject?.get("images")?.jsonArray?.firstOrNull()?.jsonObject?.text("id") == image.id } }
+        val (to, sealed) = kept.getValue(image.id)
+        assertEquals("mac", to)
+        assertArrayEquals(images.data(image), ImageSeal.open(sealed, Base64.getDecoder().decode(image.key), image.id))
+        rig.engine.stop()
+    }
+
+    @Test
+    fun aMessageFailsWhenTheServerWontKeepItsImage() = test {
+        val images = ImageStore(kotlin.io.path.createTempDirectory("duolo-images").toFile())
+        val image = images.add(byteArrayOf(-1, -40, -1, 1, 2, 3), 4, 3)!!
+        val rig = Rig(images = images, imageServer = { _, _, _, _ -> throw AppError("blobQuotaExceeded") })
+        rig.engine.submit(Command.SendMessage(3, "look", listOf(image)))
+        rig.online()
+        until("failed") { rig.store.outbox("mac").firstOrNull()?.error == "blobQuotaExceeded" }
+        assertTrue("the message waits for its images", rig.received.none { it.text("type") == "command" })
+        rig.engine.stop()
+    }
 
     @Test
     fun heartbeatChecksTheStoredRevision() = test {

@@ -459,6 +459,10 @@ data class TaskEvent(val task: Long, val seq: Long, val at: Long, val kind: Kind
     val transform: PromptTransform?
         get() = raw["transform"]?.let { runCatching { WireJson.decodeFromJsonElement<PromptTransform>(it) }.getOrNull() }
 
+    /** The images the user sent with a message. */
+    val images: List<MessageImage>
+        get() = raw["images"]?.let { runCatching { WireJson.decodeFromJsonElement<List<MessageImage>>(it) }.getOrNull() }.orEmpty()
+
     sealed interface Kind {
         data class TaskCreated(val title: String, val branch: String) : Kind
         data class TaskRenamed(val title: String, val branch: String) : Kind
@@ -524,6 +528,39 @@ data class TaskEvent(val task: Long, val seq: Long, val at: Long, val kind: Kind
 val Command.wireName: String
     get() = runCatching { WireJson.encodeToJsonElement(Command.serializer(), this).jsonObject["type"]?.jsonPrimitive?.content }.getOrNull() ?: "?"
 
+/**
+ * An image sent with a message (crates/duolo-core/src/event.rs `Image`, docs/design/attachments.md). The phone seals a copy
+ * onto the server with [key], which goes only inside the end-to-end encrypted command; the computer keeps the image and the
+ * task's events name it without the key.
+ */
+@OptIn(ExperimentalSerializationApi::class)
+@Serializable
+data class MessageImage(
+    val id: String,
+    val mime: String,
+    val width: Int = 0,
+    val height: Int = 0,
+    val bytes: Long = 0,
+    /** SHA-256 (hex) of the image itself, checked by the computer. */
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val sha256: String = "",
+    /** Base64, 32 bytes: opens the copy sealed onto the server. Null once the computer has it. */
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val key: String? = null,
+) {
+    /** The file extension the computer and this phone keep it under. */
+    val fileExtension: String
+        get() = when (mime) {
+            "image/png" -> "png"
+            "image/webp" -> "webp"
+            "image/gif" -> "gif"
+            else -> "jpg"
+        }
+
+    companion object {
+        /** Most images in one message, as the computer takes (`Image::MAX`). */
+        const val MAX = 9
+    }
+}
+
 /** 让电脑做的事。 */
 @OptIn(ExperimentalSerializationApi::class)
 @Serializable
@@ -539,11 +576,18 @@ sealed interface Command {
         @EncodeDefault val branch: String? = null,
         @EncodeDefault val writer: String? = null,
         @EncodeDefault val reviewer: String? = null,
+        /** Need [Feature.IMAGES], like those of [SendMessage]. */
+        @EncodeDefault(EncodeDefault.Mode.NEVER) override val images: List<MessageImage> = emptyList(),
     ) : Command
 
+    /** The text may be empty when images go with it; those need [Feature.IMAGES]. */
     @Serializable
     @SerialName("send_message")
-    data class SendMessage(override val task: Long, val text: String) : Command
+    data class SendMessage(
+        override val task: Long,
+        val text: String,
+        @EncodeDefault(EncodeDefault.Mode.NEVER) override val images: List<MessageImage> = emptyList(),
+    ) : Command
 
     @Serializable
     @SerialName("answer")
@@ -678,8 +722,13 @@ sealed interface Command {
             is Handoff -> Feature.HANDOFF
             is ChooseAccount, is ChangeAccount, is SetAutoSwitchAccount -> Feature.ACCOUNTS
             is DecideFindingSeen -> Feature.DECIDE_SEEN
+            is SendMessage -> Feature.IMAGES.takeIf { images.isNotEmpty() }
+            is CreateTask -> Feature.IMAGES.takeIf { images.isNotEmpty() }
             else -> null
         }
+
+    /** The images that go with it. */
+    val images: List<MessageImage> get() = emptyList()
 
     /**
      * A decision on what the user sees now (docs/design/mobile-architecture-rules.md, rule 1): sent only while the computer

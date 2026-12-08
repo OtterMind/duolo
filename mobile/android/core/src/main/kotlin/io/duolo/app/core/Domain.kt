@@ -188,6 +188,9 @@ class Timeline(events: List<TaskEvent> = emptyList()) {
     /** 每段内容是什么时候的（段的编号 → Unix 毫秒）：调度 bot 的方案卡按时间插进对话。 */
     val times: Map<Long, Long>
 
+    /** The images sent with the user's messages (message's seq → images). */
+    val images: Map<Long, List<MessageImage>>
+
     /** 最后一次工具调用；之后说过话就没有了。 */
     var activity: Step? = null
         private set
@@ -200,6 +203,7 @@ class Timeline(events: List<TaskEvent> = emptyList()) {
         val list = mutableListOf<Item>()
         val before = mutableListOf<Item>()
         val at = mutableMapOf<Long, Long>()
+        val sent = mutableMapOf<Long, List<MessageImage>>()
         val run = mutableListOf<Step>()
         var reviewer = ""
         fun endRun() {
@@ -215,6 +219,7 @@ class Timeline(events: List<TaskEvent> = emptyList()) {
                     activity = null
                     list += if (kind.fromUser) Item.User(event.seq, kind.text) else Item.Agent(event.seq, kind.text)
                     at[event.seq] = event.at
+                    if (kind.fromUser && event.images.isNotEmpty()) sent[event.seq] = event.images
                 }
                 is TaskEvent.Kind.Tool -> Step(event.seq, kindOf(kind.name), kind.name, kind.target).let {
                     if (run.isEmpty()) at[event.seq] = event.at
@@ -249,6 +254,7 @@ class Timeline(events: List<TaskEvent> = emptyList()) {
         items = list
         earlier = before
         times = at
+        images = sent
     }
 
     val steps: List<Step> get() = items.filterIsInstance<Item.Steps>().flatMap { it.steps }

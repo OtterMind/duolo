@@ -15,6 +15,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
 import kotlinx.serialization.json.put
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
@@ -135,6 +136,13 @@ class WireContractTest {
                     assertNull(theme.colors(true)["dim"])
                     "overview"
                 }
+                is DesktopMessage.Events if c.at("name").string == "message with images" -> {
+                    val image = m.events[0].images.single()
+                    assertEquals(TaskEvent.Kind.Message(true, "Why is this red?"), m.events[0].kind)
+                    assertEquals(MessageImage("q3Zt0123456789-_abcd", "image/jpeg", 1536, 2048, 412345, image.sha256), image)
+                    assertEquals(listOf(image), Timeline(m.events).images[12L])
+                    "images"
+                }
                 is DesktopMessage.Events -> {
                     assertEquals((1L..13L).toList(), m.events.map { it.seq })
                     assertEquals(TaskEvent.PromptTransform("Export orders as CSV", listOf("acme.csv")), m.events[2].transform)
@@ -213,8 +221,8 @@ class WireContractTest {
         }
         assertEquals(
             listOf(
-                "overview", "events", "review", "result", "result", "notify", "notify", "notify", "notify", "reviewRound", "reviewRound", "reviewRound",
-                "accounts", "accounts", "changes", "changes", "fileDiff", "fileDiff", "fileDiff",
+                "overview", "images", "events", "review", "result", "result", "notify", "notify", "notify", "notify", "reviewRound", "reviewRound",
+                "reviewRound", "accounts", "accounts", "changes", "changes", "fileDiff", "fileDiff", "fileDiff",
             ),
             kinds,
         )
@@ -248,6 +256,17 @@ class CryptoContractTest {
             } else {
                 assertEquals(m.at("plaintext").string, channel.open(m.at("body").string, id, from, to).decodeToString())
             }
+        }
+    }
+
+    @Test
+    fun sealsImagesLikeTheContract() {
+        for (b in contract.at("blobs").jsonArray) {
+            val (key, plaintext, body) = listOf("key", "plaintext", "body").map { bytes(b.at(it)) }
+            val id = b.at("id").string
+            assertArrayEquals(body, ImageSeal.seal(plaintext, key, id, bytes(b.at("nonce"))))
+            assertArrayEquals(plaintext, ImageSeal.open(body, key, id))
+            assertTrue("bound to its id", runCatching { ImageSeal.open(body, key, "another-image-id") }.isFailure)
         }
     }
 

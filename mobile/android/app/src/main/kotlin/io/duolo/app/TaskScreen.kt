@@ -7,6 +7,7 @@ import io.duolo.app.core.Localizer
 import io.duolo.app.core.MarkdownBlock
 import io.duolo.app.core.MarkdownBlocks
 import io.duolo.app.core.MarkdownTable
+import io.duolo.app.core.MessageImage
 import io.duolo.app.core.OutboxItem
 import io.duolo.app.core.PromptOverview
 import io.duolo.app.core.TaskOverview
@@ -112,6 +113,8 @@ fun TaskScreen(
     val row = model.row(id)
     val timeline = model.opened?.takeIf { it.id == id }?.timeline ?: Timeline()
     var draft by rememberSaveable { mutableStateOf("") }
+    /** Images going with the next message. */
+    var draftImages by remember { mutableStateOf(emptyList<MessageImage>()) }
     var steps by rememberSaveable { mutableStateOf(false) }
     var confirmClose by rememberSaveable { mutableStateOf(false) }
     var reviewing by rememberSaveable { mutableStateOf(false) }
@@ -245,9 +248,13 @@ fun TaskScreen(
                         draft, { draft = it }, Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp),
                         placeholder = if (bot) t("bot.placeholder") else t("mobile.composer"), focus = composerFocus,
                         more = if (bot) ({ moreOpen = true }) else null,
+                        images = draftImages.takeIf { model.takesImages(row?.task) },
+                        addImage = { draftImages = draftImages + it }, removeImage = { draftImages = draftImages - it },
                     ) {
                         sends++
-                        model.submit(Command.SendMessage(id, it))
+                        val images = draftImages
+                        draftImages = emptyList()
+                        model.submit(Command.SendMessage(id, it, images))
                     }
                 }
             }
@@ -461,7 +468,7 @@ private fun Conversation(
         }
         items(items, { "seq:" + it.seq }) { item ->
             when (item) {
-                is Timeline.Item.User -> Bubble(item.text)
+                is Timeline.Item.User -> Bubble(item.text, timeline.images[item.seq].orEmpty())
                 // Duolo Bot's options line is dropped: its question waits above the input.
                 is Timeline.Item.Agent -> Markdown(if (bot) BotAsk.shown(item.text) else item.text)
                 is Timeline.Item.Steps -> StepsLine(item.steps, showSteps)
@@ -470,7 +477,7 @@ private fun Conversation(
                 is Timeline.Item.Fresh -> FreshSessionLine(item, resume = if (item.current) ({ model.submit(Command.ResumeSession(row.id)) }) else null)
             }
         }
-        items(sent, { "sent:" + it.id }) { Bubble(it.text) }
+        items(sent, { "sent:" + it.id }) { Bubble(it.text, it.images) }
         items(pending, { it.id }) { PendingBubble(it) }
     }
 }
@@ -534,9 +541,12 @@ private fun ReviewLine(item: Timeline.Item.Review, open: () -> Unit) {
 }
 
 @Composable
-fun Bubble(text: String) = Box(Modifier.fillMaxWidth().padding(start = 48.dp), Alignment.CenterEnd) {
-    SelectionContainer {
-        Label(text, Modifier.clip(RoundedCornerShape(20.dp)).background(palette.bubble).padding(horizontal = 16.dp, vertical = 10.dp))
+fun Bubble(text: String, images: List<MessageImage> = emptyList()) = Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp)) {
+    if (images.isNotEmpty()) MessageImages(images)
+    if (text.isNotEmpty()) Box(Modifier.fillMaxWidth().padding(start = 48.dp), Alignment.CenterEnd) {
+        SelectionContainer {
+            Label(text, Modifier.clip(RoundedCornerShape(20.dp)).background(palette.bubble).padding(horizontal = 16.dp, vertical = 10.dp))
+        }
     }
 }
 
@@ -547,10 +557,13 @@ private fun PendingBubble(item: OutboxItem) {
     val t = model.t
     val failed = item.state == OutboxItem.State.failed
     val outline = if (failed) palette.bad else palette.dim
+    val images = item.command.images
+    val uploaded = model.uploading[item.id]
     Column(Modifier.fillMaxWidth().padding(start = 48.dp), Arrangement.spacedBy(6.dp), Alignment.End) {
         (item.command as? Command.SendMessage)?.let {
+            if (images.isNotEmpty()) MessageImages(images, Modifier.alpha(0.6f).padding(start = 0.dp))
             val stroke = Stroke(3f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 9f)))
-            Label(
+            if (it.text.isNotEmpty()) Label(
                 it.text,
                 Modifier.drawBehind { drawRoundRect(outline, style = stroke, cornerRadius = CornerRadius(20.dp.toPx())) }
                     .padding(horizontal = 16.dp, vertical = 10.dp),
@@ -558,7 +571,11 @@ private fun PendingBubble(item: OutboxItem) {
             )
         }
         Label(
-            if (failed) "${t("mobile.notDelivered")} · ${t.error(item.error ?: "internal")}" else t("mobile.pending"),
+            when {
+                failed -> "${t("mobile.notDelivered")} · ${t.error(item.error ?: "internal")}"
+                uploaded != null -> t("mobile.image.uploading", "done" to uploaded, "total" to images.size)
+                else -> t("mobile.pending")
+            },
             size = 13.sp, color = if (failed) palette.bad else palette.muted, align = TextAlign.End,
         )
         if (failed) Row {
@@ -607,43 +624,52 @@ fun Composer(
     text: String, change: (String) -> Unit, modifier: Modifier, placeholder: String, focus: FocusRequester = remember { FocusRequester() },
     /** Duolo Bot's +: what it can do, follow-ups, history. */
     more: (() -> Unit)? = null,
+    /** The images going with the message; null where none can go (the computer doesn't take them). */
+    images: List<MessageImage>? = null,
+    addImage: (MessageImage) -> Unit = {},
+    removeImage: (MessageImage) -> Unit = {},
     send: (String) -> Unit,
 ) {
     val t = LocalModel.current.t
-    Row(
-        modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp)).background(palette.raised).padding(start = if (more == null) 20.dp else 2.dp, end = 2.dp),
-        verticalAlignment = Alignment.Bottom,
-    ) {
-        if (more != null) {
-            Box(Modifier.size(48.dp, 52.dp), Alignment.Center) { IconButton(R.drawable.ic_plus, t("bot.panelCan"), tint = palette.muted, onClick = more) }
-        }
-        BasicTextField(
-            text, change, Modifier.weight(1f).padding(vertical = 14.dp).focusRequester(focus), maxLines = 6, textStyle = LocalTextStyle.current,
-            cursorBrush = SolidColor(palette.green),
-        ) { field ->
-            if (text.isEmpty()) Label(placeholder, color = palette.muted, maxLines = 1)
-            field()
-        }
-        Box(Modifier.size(48.dp, 52.dp), Alignment.Center) {
-            if (text.isBlank()) {
-                VoiceButton { said, edit ->
-                    if (edit) {
-                        change(said)
-                        focus.requestFocus()
-                    } else {
-                        send(said)
+    val hasImages = !images.isNullOrEmpty()
+    Column(modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp)).background(palette.raised)) {
+        if (images != null && hasImages) DraftImages(images, removeImage)
+        Row(
+            Modifier.fillMaxWidth().padding(start = if (more == null && images == null) 20.dp else 2.dp, end = 2.dp),
+            verticalAlignment = Alignment.Bottom,
+        ) {
+            if (more != null) {
+                Box(Modifier.size(48.dp, 52.dp), Alignment.Center) { IconButton(R.drawable.ic_plus, t("bot.panelCan"), tint = palette.muted, onClick = more) }
+            }
+            if (images != null) ImageButton(images, addImage)
+            BasicTextField(
+                text, change, Modifier.weight(1f).padding(vertical = 14.dp).focusRequester(focus), maxLines = 6, textStyle = LocalTextStyle.current,
+                cursorBrush = SolidColor(palette.green),
+            ) { field ->
+                if (text.isEmpty()) Label(placeholder, color = palette.muted, maxLines = 1)
+                field()
+            }
+            Box(Modifier.size(48.dp, 52.dp), Alignment.Center) {
+                if (text.isBlank() && !hasImages) {
+                    VoiceButton { said, edit ->
+                        if (edit) {
+                            change(said)
+                            focus.requestFocus()
+                        } else {
+                            send(said)
+                        }
                     }
-                }
-            } else {
-                Box(
-                    Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button) {
-                        send(text.trim())
-                        change("")
-                    }.semantics { contentDescription = t("mobile.send") },
-                    Alignment.Center,
-                ) {
-                    Box(Modifier.size(36.dp).clip(CircleShape).background(palette.green), Alignment.Center) {
-                        Icon(R.drawable.ic_arrow_up, tint = palette.onGreen)
+                } else {
+                    Box(
+                        Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button) {
+                            send(text.trim())
+                            change("")
+                        }.semantics { contentDescription = t("mobile.send") },
+                        Alignment.Center,
+                    ) {
+                        Box(Modifier.size(36.dp).clip(CircleShape).background(palette.green), Alignment.Center) {
+                            Icon(R.drawable.ic_arrow_up, tint = palette.onGreen)
+                        }
                     }
                 }
             }

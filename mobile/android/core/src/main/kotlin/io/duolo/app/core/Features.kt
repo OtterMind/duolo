@@ -13,6 +13,8 @@ object Feature {
     const val DECIDE_SEEN = "decide_seen"
     /** The files a task changed and their diffs ([PhoneMessage.Changes], [PhoneMessage.FileDiff]). */
     const val CHANGES = "changes"
+    /** Images with messages and new tasks, sealed onto the server first. */
+    const val IMAGES = "images"
 }
 
 /** What this phone can read beyond the first version, told to the computer with every sync. */

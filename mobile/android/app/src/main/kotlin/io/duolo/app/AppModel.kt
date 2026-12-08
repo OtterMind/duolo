@@ -40,6 +40,8 @@ import io.duolo.app.core.SyncEngine
 import io.duolo.app.core.TaskOverview
 import io.duolo.app.core.TaskRow
 import io.duolo.app.core.Timeline
+import io.duolo.app.core.ImageStore
+import io.duolo.app.core.MessageImage
 import io.duolo.app.core.defaultHttp
 import android.app.Application
 import android.content.Context
@@ -94,7 +96,7 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
     )
 
     /** 一句送到了电脑的话：`after` 是那时手机上这个任务最后一条事件的编号，之后的对话里出现了同样的话就不再单独显示。 */
-    data class Echo(val id: String, val task: Long, val text: String, val after: Long, val at: Long)
+    data class Echo(val id: String, val task: Long, val text: String, val after: Long, val at: Long, val images: List<MessageImage> = emptyList())
 
     // ---- 数据 ----
 
@@ -126,6 +128,13 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
     /** 点了还没建好的 Duolo Bot，等电脑建好推过来后打开（见 [openBot]）。 */
     private var openingBot = false
         private set
+
+    /** Queued messages whose images are going up now, and how many are up ([SyncEngine.uploading]). */
+    var uploading by mutableStateOf<Map<String, Int>>(emptyMap())
+        private set
+
+    /** The images this phone sent (docs/design/attachments.md). */
+    val images = ImageStore(java.io.File(app.filesDir, "attachments"))
 
     /** 要告诉用户的错误，显示几秒。 */
     var problem by mutableStateOf<AppError?>(null)
@@ -266,7 +275,7 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         reloadOutbox()
         if (computer == null) return
         val secret = secrets.load(computer.id)
-        val next = secret?.let { runCatching { SyncEngine(computer, it, store, transport) }.getOrNull() }
+        val next = secret?.let { runCatching { SyncEngine(computer, it, store, transport, images = images) }.getOrNull() }
         if (next == null) {
             // 密钥库里没有（例如换了手机）：要重新配对。
             link = SyncEngine.Link.Unlinked
@@ -283,6 +292,7 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
                 }
             }
             launch { next.changes.collect(::apply) }
+            launch { next.uploading.collect { uploading = it } }
             next.start()
         }
     }
@@ -458,7 +468,7 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         }
         val delivered = before.filter { old -> old.state != OutboxItem.State.failed && outbox.none { it.id == old.id } }.mapNotNull { item ->
             val command = item.command as? Command.SendMessage ?: return@mapNotNull null
-            Echo(item.id, command.task, command.text, queuedAfter.remove(item.id) ?: store.lastSeq(computer.id, command.task), now)
+            Echo(item.id, command.task, command.text, queuedAfter.remove(item.id) ?: store.lastSeq(computer.id, command.task), now, command.images)
         }
         queuedAfter.keys.retainAll(outbox.map { it.id }.toSet())
         echoes = echoes.filter { now - it.at <= ECHO_MILLIS } + delivered
@@ -481,6 +491,24 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
                 timeline.items.none { it is Timeline.Item.User && it.seq > echo.after && it.text.trim() == echo.text.trim() }
         }
     }
+
+    // ---- Images ----
+
+    /** Whether images can go with a message to [task], or with a new task when null: the computer must know how. */
+    fun takesImages(task: TaskOverview?): Boolean {
+        val overview = overview ?: return false
+        return if (task != null) overview.availability(Feature.IMAGES, task).isAvailable else Feature.IMAGES in overview.features
+    }
+
+    /** Keeps a picked or taken photo for a message; null (and says why) when it can't be read. */
+    suspend fun addImage(uri: android.net.Uri): MessageImage? {
+        val image = withContext(Dispatchers.IO) { Photos.prepare(app, uri)?.let { (jpeg, w, h) -> images.add(jpeg, w, h) } }
+        if (image == null) problem = AppError("imageUnreadable")
+        return image
+    }
+
+    /** The file of an image this phone sent; null for one sent from the computer. */
+    fun imageFile(image: MessageImage): java.io.File? = images.file(image)
 
     /** 首页正在看的项目；看全部时为空。 */
     val currentProject: ProjectOverview?

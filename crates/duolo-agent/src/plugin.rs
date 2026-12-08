@@ -565,11 +565,14 @@ impl Plugin {
     fn headless(&self, spec: &HeadlessSpec) -> OneShot {
         let mut argv = vec![self.command().to_string()];
         argv.extend(spec.args.iter().cloned());
-        let features = spec.features.as_ref().map(|f| FeatureGate {
+        let gate = |f: &crate::manifest::FeaturesSpec, fresh: bool| FeatureGate {
             list: f.list.clone(),
             allow: f.allow.clone(),
             disable: f.disable.clone(),
-        });
+            fresh,
+        };
+        let features = spec.features.as_ref().map(|f| gate(f, false));
+        let mcp_servers = spec.mcp_servers.as_ref().map(|f| gate(f, true));
         OneShot {
             argv,
             separator: spec.separator.clone(),
@@ -578,6 +581,7 @@ impl Plugin {
             env_remove: Vec::new(),
             env: spec.env.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
             features,
+            mcp_servers,
             files: spec.files.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
         }
     }

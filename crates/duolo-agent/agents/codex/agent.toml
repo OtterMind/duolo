@@ -76,6 +76,12 @@ allow = [
 ]
 disable = ["-c", "features.{feature}=false"]
 
+# `-c mcp_servers={}` above merges into the user's config instead of replacing it, so the servers they added still
+# start: list them each run and turn every one off.
+[review.mcp_servers]
+list = ["mcp", "list", "--json"]
+disable = ["-c", "mcp_servers.{feature}.enabled=false"]
+
 # 起分支名、整理口述：只要它回一句话，什么工具都不用。
 [quick]
 args = [
@@ -90,6 +96,10 @@ separator = "--"
 [quick.features]
 list = ["features", "list"]
 disable = ["-c", "features.{feature}=false"]
+
+[quick.mcp_servers]
+list = ["mcp", "list", "--json"]
+disable = ["-c", "mcp_servers.{feature}.enabled=false"]
 
 [screen]
 # 信任目录、是否升级这样的对话框，底部写着 "enter continue"（旧版是 "Press enter to continue"）。

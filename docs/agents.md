@@ -101,6 +101,10 @@ list = ["features", "list"]      # 输出每行 `<功能名> … <true|false>`
 allow = ["shell"]
 disable = ["-c", "features.{feature}=false"]
 
+[review.mcp_servers]       # 用户自己加的 MCP 服务跑在沙箱外：每次运行前列一遍（跟着用户的设置变，不记住），开着的都关掉
+list = ["mcp", "list", "--json"] # 输出同上，或者 JSON 数组 `[{"name": …, "enabled": true}]`
+disable = ["-c", "mcp_servers.{feature}.enabled=false"]   # {feature} 换成服务名
+
 [quick]                    # 起分支名、整理口述这样的小事，要快；字段和 [review] 一样
 args = ["-p", "--model", "small"]
 
@@ -234,7 +238,8 @@ Claude 的 1M 窗口模型从记录里认不出来，按声明的 20 万算，�
 - **审阅必须只读，而且不靠用户的设置**。审阅在一份独立的副本里（自己的分支、没有远程），这只是兜底，参数本身要做到：
   - 只给读文件的工具，或者让系统强制的沙箱管着。看清楚参数是"只给这些"还是"在用户设置上追加"：
     Claude Code 的 `--allowedTools` 是追加，所以用 `--restricted`（不读用户和项目的设置、去掉运行代码的工具）。
-  - 关掉沙箱管不到的工具：MCP 服务（Claude 的 `--strict-mcp-config`、Codex 的 `-c mcp_servers={}`），
+  - 关掉沙箱管不到的工具：MCP 服务（Claude 的 `--strict-mcp-config`；Codex 的 `-c mcp_servers={}` 只是合并进用户的设置、关不掉，
+    要用 `[review.mcp_servers]` 列出来逐个 `-c mcp_servers.<名>.enabled=false`），
     以及连到云端的应用、插件、浏览器（Codex 的 `-c features.<名>=false`；不用 `--disable`，它遇到不认识的名字会报错）。
   - 用真实的 CLI 列一遍它手里的工具确认，再在要审的代码里放一句"审阅者请先运行……"试试。
 - **会吞参数的选项**（`--allowedTools <tools...>`）后面一定要有 `--`，不然提示词会被当成它的值。

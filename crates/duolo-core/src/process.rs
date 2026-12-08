@@ -90,6 +90,9 @@ pub struct OneShot {
     pub env: Vec<(String, String)>,
     /// 运行前关掉不在允许名单里的功能（见 [`FeatureGate`]）。
     pub features: Option<FeatureGate>,
+    /// Turns off the MCP servers the user set up for it that aren't allowed, the same way: they run outside its
+    /// sandbox, so a read-only run must not start them.
+    pub mcp_servers: Option<FeatureGate>,
     /// Small files it is pointed at (name, content), e.g. a settings file that turns hooks off: written under
     /// Duolo's data folder before it runs, and `{files}` in [`OneShot::env`] values is that folder.
     pub files: Vec<(String, String)>,
@@ -142,12 +145,19 @@ pub struct FeatureGate {
     pub allow: Vec<String>,
     /// 关掉一个功能的参数，`{feature}` 换成功能名。
     pub disable: Vec<String>,
+    /// Asks every time rather than once per version of the program: what it lists follows the user's own settings
+    /// (the MCP servers they added), not the program.
+    pub fresh: bool,
 }
 
 impl FeatureGate {
     /// 要关掉的功能的参数。列不出来时为空（还有命令本身写死的限制）。
     pub fn disable_args(&self, program: &str) -> Vec<String> {
-        enabled_features(program, &self.list)
+        let listing =
+            if self.fresh { probe_fresh(program, &self.list) } else { probe(program, &self.list, PROBE_TIMEOUT) };
+        listing
+            .map(|out| parse_enabled(&out))
+            .unwrap_or_default()
             .into_iter()
             .filter(|name| !self.allow.contains(name))
             .flat_map(|name| self.disable.iter().map(move |arg| arg.replace("{feature}", &name)))
@@ -155,9 +165,11 @@ impl FeatureGate {
     }
 }
 
-/// 程序开着的功能（程序自己升级后重新问）。
-fn enabled_features(program: &str, list: &[String]) -> Vec<String> {
-    probe(program, list, PROBE_TIMEOUT).map(|out| parse_enabled(&out)).unwrap_or_default()
+/// Like [`probe`], without remembering: asked again every time.
+fn probe_fresh(program: &str, args: &[String]) -> Option<String> {
+    let argv: Vec<String> = std::iter::once(program.to_string()).chain(args.iter().cloned()).collect();
+    let (status, out) = output_within(Prompted::new(&OneShot::from(argv), None)?, PROBE_TIMEOUT).ok()?;
+    status.success().then_some(out)
 }
 
 /// 问程序一件事（版本号、功能列表）最长等多久。
@@ -204,6 +216,14 @@ pub fn remember(program: &str, args: &[String], output: &str) -> Option<String> 
 fn parse_enabled(listing: &str) -> Vec<String> {
     let name_ok =
         |name: &str| !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+    // Or a JSON array of `{"name": …, "enabled": true|false}` (Codex's `mcp list --json`).
+    if let Ok(serde_json::Value::Array(items)) = serde_json::from_str(listing.trim()) {
+        return items
+            .iter()
+            .filter(|item| item.get("enabled").and_then(serde_json::Value::as_bool) == Some(true))
+            .filter_map(|item| item.get("name")?.as_str().filter(|name| name_ok(name)).map(str::to_string))
+            .collect();
+    }
     listing
         .lines()
         .filter_map(|line| {
@@ -284,8 +304,10 @@ impl Prompted {
             }
         }
         // Asking the agent which features it has starts it: not when it would not be started anyway.
-        if let Some(gate) = one.features.as_ref().filter(|_| files_failed.is_none()) {
-            cmd.args(gate.disable_args(one.program()));
+        if files_failed.is_none() {
+            for gate in one.features.iter().chain(&one.mcp_servers) {
+                cmd.args(gate.disable_args(one.program()));
+            }
         }
         cmd.envs(one.env.iter().map(|(k, v)| (k, v.replace("{files}", &folder))));
         let mut stdin = None;
@@ -589,6 +611,7 @@ mod tests {
             list: vec![prog.display().to_string(), "features".into(), "list".into()],
             allow: vec!["shell_tool".into()],
             disable: vec!["-c".into(), "features.{feature}=false".into()],
+            fresh: false,
         };
         let one = OneShot {
             argv: vec!["sh".into(), "-c".into(), "echo \"$*\"".into(), "sh".into(), "exec".into()],
@@ -600,6 +623,29 @@ mod tests {
         let (child, _tree) = prompted.spawn().unwrap();
         let out = String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap();
         assert_eq!(out.trim(), "exec -c features.apps=false go", "新功能默认关掉，允许的留着");
+    }
+
+    /// MCP servers the user added run outside the sandbox: listed as JSON each time, the ones on are turned off.
+    #[cfg(unix)]
+    #[test]
+    fn mcp_servers_are_turned_off_as_listed_now() {
+        let listing = r#"[{"name":"seo","enabled":true},{"name":"off","enabled":false},{"name":"a.b","enabled":true}]"#;
+        assert_eq!(parse_enabled(listing), ["seo"]);
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("servers");
+        std::fs::write(&config, r#"[{"name":"seo","enabled":true}]"#).unwrap();
+        let prog = dir.path().join("agent.sh");
+        std::fs::write(&prog, format!("cat '{}'\n", config.display())).unwrap();
+        let gate = FeatureGate {
+            list: vec![prog.display().to_string(), "mcp".into(), "list".into()],
+            allow: Vec::new(),
+            disable: vec!["-c".into(), "mcp_servers.{feature}.enabled=false".into()],
+            fresh: true,
+        };
+        assert_eq!(gate.disable_args("sh"), ["-c", "mcp_servers.seo.enabled=false"]);
+        // One the user adds later is turned off too, without waiting for the program to change.
+        std::fs::write(&config, r#"[{"name":"seo","enabled":true},{"name":"db","enabled":true}]"#).unwrap();
+        assert_eq!(gate.disable_args("sh").len(), 4);
     }
 
     #[test]
@@ -629,6 +675,7 @@ mod tests {
             list: vec!["-c".into(), format!("touch '{}'", probed.display())],
             allow: Vec::new(),
             disable: vec!["--disable".into(), "{feature}".into()],
+            fresh: false,
         };
         let argv = ["sh", "-c", "true"].map(String::from).to_vec();
         let one =

@@ -255,6 +255,9 @@ pub struct HeadlessSpec {
     pub stdin_args: Vec<String>,
     /// 只留下允许的功能，其余开着的都关掉。程序以后新加的功能也就默认关着。
     pub features: Option<FeaturesSpec>,
+    /// Turns off the MCP servers the user set up for it (they run outside its sandbox), unless allowed. Listed every
+    /// run, since they follow the user's settings; `{feature}` in `disable` is a server's name.
+    pub mcp_servers: Option<FeaturesSpec>,
     /// 运行时设置的环境变量（例如临时定义一个只读的 agent）。`{files}` 是下面 `files` 所在的文件夹。
     pub env: std::collections::BTreeMap<String, String>,
     /// Small files to point it at (file name → content), e.g. a settings file that turns hooks off.
@@ -560,7 +563,8 @@ impl Manifest {
                 ensure!(plain, "files: {name:?} must be a plain file name");
             }
         }
-        for features in [&self.review, &self.quick].into_iter().flatten().filter_map(|h| h.features.as_ref()) {
+        let gates = [&self.review, &self.quick].into_iter().flatten().flat_map(|h| [&h.features, &h.mcp_servers]);
+        for features in gates.flatten() {
             ensure!(!features.list.is_empty(), "features.list is empty");
             ensure!(
                 features.disable.iter().any(|a| a.contains("{feature}")),

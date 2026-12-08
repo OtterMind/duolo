@@ -51,6 +51,9 @@ public enum Command: Codable, Hashable, Sendable {
     case chooseAccount(agent: String, account: String)
     /// Switch accounts when usage runs out. Needs `Feature.accounts`.
     case setAutoSwitchAccount(on: Bool)
+    /// Spends one of the account's usage-limit resets (`AccountOverview.id`). Needs `Feature.resetLimits`; nothing to
+    /// reset now and none left come back as errors (`usageResetNothing`, `usageResetNoCredit`).
+    case resetUsageLimit(agent: String, account: String)
 
     /// A decision on what the user sees now (docs/design/mobile-architecture-rules.md, rule 1): sent only while the
     /// computer is online, waiting for its result, never queued; a late "allow" could approve something else. The rest
@@ -73,7 +76,7 @@ public enum Command: Codable, Hashable, Sendable {
     public var task: Int64? {
         switch self {
         case .createTask, .openBot, .newBotConversation, .approvePlan, .discardPlan, .cancelWake, .setAutomationEnabled, .runAutomation,
-            .chooseAccount, .changeAccount, .setAutoSwitchAccount:
+            .chooseAccount, .changeAccount, .setAutoSwitchAccount, .resetUsageLimit:
             nil
         case .sendMessage(let task, _, _), .answer(let task, _, _), .pressKeys(let task, _, _), .interrupt(let task), .startReview(let task),
             .closeTask(let task), .resumeSession(let task), .decideFinding(let task, _, _), .decideFindingSeen(let task, _, _, _, _), .reviewWith(let task, _, _),
@@ -90,6 +93,7 @@ public enum Command: Codable, Hashable, Sendable {
         case .sendFindings(_, _, _, let fixer): fixer == nil ? Feature.sendFindings : Feature.sendFindingsTo
         case .handoff: Feature.handoff
         case .chooseAccount, .changeAccount, .setAutoSwitchAccount: Feature.accounts
+        case .resetUsageLimit: Feature.resetLimits
         case .decideFindingSeen: Feature.decideSeen
         case .sendMessage(_, _, let images) where !images.isEmpty: Feature.images
         case .createTask(_, _, _, _, _, let images) where !images.isEmpty: Feature.images
@@ -166,6 +170,8 @@ public enum Command: Codable, Hashable, Sendable {
         case "choose_account":
             self = .chooseAccount(agent: try c.decode(String.self, forKey: .agent), account: try c.decode(String.self, forKey: .account))
         case "set_auto_switch_account": self = .setAutoSwitchAccount(on: try c.decode(Bool.self, forKey: .on))
+        case "reset_usage_limit":
+            self = .resetUsageLimit(agent: try c.decode(String.self, forKey: .agent), account: try c.decode(String.self, forKey: .account))
         case let type:
             throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "unknown command \(type)")
         }
@@ -285,6 +291,10 @@ public enum Command: Codable, Hashable, Sendable {
         case .setAutoSwitchAccount(let on):
             try c.encode("set_auto_switch_account", forKey: .type)
             try c.encode(on, forKey: .on)
+        case .resetUsageLimit(let agent, let account):
+            try c.encode("reset_usage_limit", forKey: .type)
+            try c.encode(agent, forKey: .agent)
+            try c.encode(account, forKey: .account)
         }
     }
 }

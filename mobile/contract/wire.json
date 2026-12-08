@@ -3,7 +3,7 @@
   "commands": {
     "comment": "命令分两类（docs/design/mobile-architecture-rules.md 规则 1）。queued 是意图：晚点执行也是用户想要的，电脑离线时进离线信箱，按编号重发到有结果。live 是决定：针对用户此刻看到的东西，电脑在线才发、等结果，晚到 5 分钟不执行。新命令默认是决定。",
     "queued": ["create_task", "send_message", "close_task", "open_bot", "new_bot_conversation"],
-    "live": ["answer", "press_keys", "interrupt", "start_review", "switch_writer", "resume_session", "set_reviewer", "approve_plan", "discard_plan", "cancel_wake", "set_automation_enabled", "run_automation", "decide_finding", "review_with", "cancel_review", "send_findings", "handoff", "choose_account", "set_auto_switch_account", "decide_finding_seen", "change_account"]
+    "live": ["answer", "press_keys", "interrupt", "start_review", "switch_writer", "resume_session", "set_reviewer", "approve_plan", "discard_plan", "cancel_wake", "set_automation_enabled", "run_automation", "decide_finding", "review_with", "cancel_review", "send_findings", "handoff", "choose_account", "set_auto_switch_account", "decide_finding_seen", "change_account", "reset_usage_limit"]
   },
   "phone": [
     { "name": "sync", "json": { "v": 1, "type": "sync" } },
@@ -115,7 +115,8 @@
     { "name": "file diff of a renamed file", "json": { "v": 1, "type": "file_diff", "task": 4, "from": "a1b2c3", "to": "d4e5f6", "path": "src/cart.rs", "oldPath": "src/basket.rs" } },
     { "name": "choose an account", "json": { "v": 1, "type": "command", "id": "c-19", "at": 1795370000000, "command": { "type": "choose_account", "agent": "claude", "account": "9f86d081884c7d65" } } },
     { "name": "choose the default account", "json": { "v": 1, "type": "command", "id": "c-20", "at": 1795370000000, "command": { "type": "choose_account", "agent": "claude", "account": "" } } },
-    { "name": "turn auto-switching off", "json": { "v": 1, "type": "command", "id": "c-21", "at": 1795370000000, "command": { "type": "set_auto_switch_account", "on": false } } }
+    { "name": "turn auto-switching off", "json": { "v": 1, "type": "command", "id": "c-21", "at": 1795370000000, "command": { "type": "set_auto_switch_account", "on": false } } },
+    { "name": "reset a used-up usage limit", "json": { "v": 1, "type": "command", "id": "c-22", "at": 1795370000000, "command": { "type": "reset_usage_limit", "agent": "codex", "account": "3f2a9c" } } }
   ],
   "desktop": [
     { "name": "overview patch", "json": { "v": 1, "type": "overview_patch", "rev": 21, "base": 20, "tasks": [{ "id": 3, "title": "T" }], "removed": [5], "order": [3, 4], "set": { "badge": 2, "theme": null } } },

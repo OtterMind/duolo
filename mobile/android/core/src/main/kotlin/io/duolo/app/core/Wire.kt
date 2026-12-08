@@ -744,6 +744,12 @@ sealed interface Command {
     @SerialName("set_auto_switch_account")
     data class SetAutoSwitchAccount(val on: Boolean) : Command
 
+    /** Spends one of the account's usage-limit resets ([AccountOverview.id]). Needs [Feature.RESET_LIMITS]; nothing to
+     *  reset now and none left come back as errors (`usageResetNothing`, `usageResetNoCredit`). */
+    @Serializable
+    @SerialName("reset_usage_limit")
+    data class ResetUsageLimit(val agent: String, val account: String) : Command
+
     val task: Long? get() = null
 
     /** The computer feature it needs ([Overview.features]); null for what every computer knows. */
@@ -754,6 +760,7 @@ sealed interface Command {
             is SendFindings -> if (fixer == null) Feature.SEND_FINDINGS else Feature.SEND_FINDINGS_TO
             is Handoff -> Feature.HANDOFF
             is ChooseAccount, is ChangeAccount, is SetAutoSwitchAccount -> Feature.ACCOUNTS
+            is ResetUsageLimit -> Feature.RESET_LIMITS
             is DecideFindingSeen -> Feature.DECIDE_SEEN
             is SendMessage -> Feature.IMAGES.takeIf { images.isNotEmpty() }
             is CreateTask -> Feature.IMAGES.takeIf { images.isNotEmpty() }

@@ -23,10 +23,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -77,14 +79,27 @@ import java.util.Currency
 fun AccountsScreen(agent: String? = null, account: String? = null, close: () -> Unit) {
     val model = LocalModel.current
     val t = model.t
-    val scope = rememberCoroutineScope()
-    var refreshing by remember { mutableStateOf(false) }
+    // The account whose reset is being confirmed.
+    var resetting by remember { mutableStateOf<Pair<String, AccountOverview>?>(null) }
     // Asked again once the computer is there (the page can open before the phone has connected).
     val ready = model.computerOnline && model.availability(Feature.ACCOUNTS).isAvailable
     LaunchedEffect(ready) { if (ready) model.loadAccounts() }
     DisposableEffect(Unit) { onDispose { model.accountSwitch = null } }
-    // A pull asks the providers again; the checked answer replaces what's shown.
-    LaunchedEffect(model.accounts?.at) { refreshing = false }
+    // Spending a reset is asked first: it can't be had back.
+    resetting?.let { (agentKind, picked) ->
+        AlertDialog(
+            onDismissRequest = { resetting = null },
+            title = { Label(t("usage.resetConfirm"), size = 18.sp, weight = FontWeight.SemiBold) },
+            text = { Label(t("usage.resetHint", "n" to (picked.resetCredits ?: 0)), size = 14.sp, color = palette.muted) },
+            confirmButton = {
+                TextButton({
+                    resetting = null
+                    model.resetUsageLimit(agentKind, picked)
+                }) { Label(t("usage.reset"), color = palette.greenText, weight = FontWeight.Medium) }
+            },
+            dismissButton = { TextButton({ resetting = null }) { Label(t("common.cancel"), weight = FontWeight.Medium) } },
+        )
+    }
     Box(Modifier.fillMaxSize().background(palette.bg).statusBarsPadding().navigationBarsPadding()) {
         Column(Modifier.fillMaxSize()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -92,20 +107,14 @@ fun AccountsScreen(agent: String? = null, account: String? = null, close: () -> 
                 Label(t("account.title"), Modifier.weight(1f).semantics { heading() }, weight = FontWeight.SemiBold, align = TextAlign.Center)
                 Spacer(Modifier.size(48.dp))
             }
+            // A pull asks every provider again, and spins until all have answered (refreshNotice says how it went).
             PullToRefreshBox(
-                refreshing,
-                onRefresh = {
-                    refreshing = true
-                    model.loadAccounts(force = true)
-                    scope.launch {
-                        // Nothing comes back from a computer that went away.
-                        delay(15_000)
-                        refreshing = false
-                    }
-                },
+                model.accountsRefresh is AppModel.AccountsRefresh.Checking,
+                onRefresh = model::refreshAccounts,
                 Modifier.weight(1f).fillMaxWidth(),
             ) {
                 Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), Arrangement.spacedBy(12.dp)) {
+                    refreshNotice(model)?.let { Label(it, size = 13.sp, color = palette.muted) }
                     val accounts = model.accounts
                     when {
                         accounts != null -> {
@@ -134,7 +143,9 @@ fun AccountsScreen(agent: String? = null, account: String? = null, close: () -> 
                                     Label(group.agent.name, Modifier.semantics { heading() }, size = 15.sp, weight = FontWeight.SemiBold)
                                 }
                                 group.accounts.forEachIndexed { index, it ->
-                                    AccountCard(group, it, index, Modifier.focusedOnce(group == target && atCard && it.id == account))
+                                    AccountCard(group, it, index, Modifier.focusedOnce(group == target && atCard && it.id == account)) {
+                                        resetting = group.agent.kind to it
+                                    }
                                 }
                             }
                             Label(t("mobile.accounts.addOnComputer"), Modifier.padding(top = 4.dp), size = 13.sp, color = palette.muted)
@@ -166,8 +177,21 @@ private fun Modifier.focusedOnce(on: Boolean): Modifier {
     return bringIntoViewRequester(requester)
 }
 
+/** What refreshing or resetting did, at the top of the page. */
+private fun refreshNotice(model: AppModel): String? {
+    val t = model.t
+    return when (val refresh = model.accountsRefresh) {
+        is AppModel.AccountsRefresh.Checking -> t("usage.refreshing")
+        is AppModel.AccountsRefresh.Done ->
+            if (refresh.failed > 0) t("usage.refreshedSome", "n" to refresh.failed) else t("usage.refreshed", "time" to Times.clock(t, refresh.at))
+        AppModel.AccountsRefresh.TimedOut -> t("mobile.accounts.refreshTimedOut")
+        AppModel.AccountsRefresh.Reset -> t("usage.resetDone")
+        null -> null
+    }
+}
+
 @Composable
-private fun AccountCard(agent: AgentAccounts, account: AccountOverview, index: Int, modifier: Modifier = Modifier) {
+private fun AccountCard(agent: AgentAccounts, account: AccountOverview, index: Int, modifier: Modifier = Modifier, reset: () -> Unit) {
     val model = LocalModel.current
     val t = model.t
     val source = when (account.source) {
@@ -215,7 +239,15 @@ private fun AccountCard(agent: AgentAccounts, account: AccountOverview, index: I
         }
         account.windows.forEach { UsageBar(it) }
         extra(t, account.extra)?.let { Label(it, size = 13.sp, color = palette.muted) }
-        account.resetCredits?.takeIf { it > 0 }?.let { Label(t("usage.resetCredits", "n" to it), size = 13.sp, color = palette.muted) }
+        account.resetCredits?.takeIf { it > 0 }?.let { credits ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Label(t("usage.resetCredits", "n" to credits), Modifier.weight(1f), size = 13.sp, color = palette.muted)
+                // Spending one: asked first; a computer too old for it shows only the count.
+                if (model.availability(Feature.RESET_LIMITS).isAvailable) {
+                    TextButton(reset) { Label(t("usage.reset"), size = 15.sp, weight = FontWeight.SemiBold, color = palette.greenText) }
+                }
+            }
+        }
         if (agent.usage) {
             Label(account.checkedAt?.let { t("usage.updated", "time" to Times.ago(t, it)) } ?: t("usage.checking"), size = 12.sp, color = palette.dim)
         }

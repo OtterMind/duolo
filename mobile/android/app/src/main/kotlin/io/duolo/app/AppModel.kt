@@ -319,6 +319,7 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
                 // Answers may cross: the one put together last wins.
                 if (change.accounts.at >= (accounts?.at ?: 0)) accounts = change.accounts
                 accountsAsked = null
+                settleAccountsRefresh()
             }
             is SyncEngine.Change.Forked -> if (opened?.id == change.from) forkedTask = change.to
             is SyncEngine.Change.RoundUnavailable ->
@@ -775,6 +776,53 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
     /** A switch (or its undo) is on its way: they go one at a time, each after the computer said the last was done. */
     var choosingAccount by mutableStateOf(false)
         private set
+
+    /** What refreshing the accounts' usage is doing or did, said on the accounts page. */
+    sealed interface AccountsRefresh {
+        /** Asked at [since]: every account's provider is being asked again. */
+        data class Checking(val since: Long) : AccountsRefresh
+
+        /** All answered at [at]; [failed] of them couldn't be checked. */
+        data class Done(val at: Long, val failed: Int) : AccountsRefresh
+
+        /** No answer for all of them in time. */
+        data object TimedOut : AccountsRefresh
+
+        /** A usage limit was reset. */
+        data object Reset : AccountsRefresh
+    }
+
+    var accountsRefresh by mutableStateOf<AccountsRefresh?>(null)
+        private set
+
+    /** Asks every account's provider now (pull to refresh); [accountsRefresh] says how it went, 20 s at most. */
+    fun refreshAccounts() {
+        val asked = AccountsRefresh.Checking(System.currentTimeMillis())
+        accountsRefresh = asked
+        loadAccounts(force = true)
+        scope.launch {
+            delay(20_000)
+            if (accountsRefresh == asked) accountsRefresh = AccountsRefresh.TimedOut
+        }
+    }
+
+    /** Refreshing is done once each account the computer reads usage of was checked since it was asked, or said why not. */
+    private fun settleAccountsRefresh() {
+        val checking = accountsRefresh as? AccountsRefresh.Checking ?: return
+        val rows = accounts?.agents.orEmpty().filter { it.usage }.flatMap { it.accounts }
+        val failed = rows.count { it.signedIn == false || it.problem != null }
+        val checked = rows.all { (it.checkedAt ?: 0) >= checking.since - 1000 || it.signedIn == false || it.problem != null }
+        if (checked) accountsRefresh = AccountsRefresh.Done(System.currentTimeMillis(), failed)
+    }
+
+    /** Spends one of the account's usage-limit resets; nothing to reset and none left are said as problems. */
+    fun resetUsageLimit(agent: String, account: AccountOverview) {
+        submit(Command.ResetUsageLimit(agent, account.id)) { ok ->
+            if (!ok) return@submit
+            accountsRefresh = AccountsRefresh.Reset
+            loadAccounts(force = true)
+        }
+    }
 
     /** Asks the computer for its accounts (they come twice: at once, then once checked). [force] asks the providers again. */
     /** Asks the computer for the files [task] changed. What was read before stays shown while the new list comes. */

@@ -39,6 +39,8 @@ pub mod feature {
     pub const ACCOUNTS: &str = "accounts";
     /// [`super::PhoneMessage::Changes`] and [`super::PhoneMessage::FileDiff`]: the files a task changed and their diffs.
     pub const CHANGES: &str = "changes";
+    /// [`crate::Command::ResetUsageLimit`]: spending one of an account's usage-limit resets.
+    pub const RESET_LIMITS: &str = "reset_limits";
 
     /// Images with [`crate::Command::SendMessage`] and [`crate::Command::CreateTask`], sealed onto the server first.
     pub const IMAGES: &str = "images";
@@ -55,6 +57,7 @@ pub mod feature {
         DECIDE_SEEN,
         CHANGES,
         IMAGES,
+        RESET_LIMITS,
     ];
 
     /// What phones say they can read (`PhoneMessage::Sync::features`).

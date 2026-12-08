@@ -436,6 +436,21 @@ pub fn execute(engine: &Mutex<Engine>, command: Command) -> CommandResult {
 }
 
 /// 执行别的设备发来的命令，`origin` 是命令编号：新建的任务记下它，重发时用 [`created_by`] 找回。
+/// A phone's [`Command::ResetUsageLimit`]: the account found under the engine's lock, the provider asked without it.
+/// Only a reset spent is done; nothing to reset and none left are said as their errors.
+fn reset_usage_limit(engine: &Mutex<Engine>, kind: &AgentKind, token: &str) -> Result<()> {
+    use crate::usage::{ResetOutcome, ResetProblem, UsageCache};
+    let target = lock(engine).usage_target_of(kind, token, true).ok_or(UserError::AccountNotFound)?;
+    match UsageCache::default().reset(&target) {
+        Ok(ResetOutcome::Reset { .. }) => Ok(()),
+        Ok(ResetOutcome::NothingToReset) => Err(UserError::UsageResetNothing.into()),
+        Ok(ResetOutcome::NoCredit) => Err(UserError::UsageResetNoCredit.into()),
+        Err(ResetProblem::NotOffered) => Err(UserError::UsageResetNotOffered.into()),
+        Err(ResetProblem::SignedOut) => Err(UserError::UsageResetSignedOut.into()),
+        Err(ResetProblem::Failed) => Err(UserError::UsageResetFailed.into()),
+    }
+}
+
 pub fn execute_from(engine: &Mutex<Engine>, origin: Option<&str>, command: Command) -> CommandResult {
     let result = match command {
         Command::CreateTask { project, prompt, repo, base, branch, writer, reviewer, images } => {
@@ -520,6 +535,9 @@ pub fn execute_from(engine: &Mutex<Engine>, origin: Option<&str>, command: Comma
             lock(engine).choose_account_by_token(&AgentKind(agent), &account).map(|()| None)
         }
         Command::SetAutoSwitchAccount { on } => lock(engine).set_auto_switch_account(on).map(|()| None),
+        Command::ResetUsageLimit { agent, account } => {
+            reset_usage_limit(engine, &AgentKind(agent), &account).map(|()| None)
+        }
     };
     match result {
         Ok(task) => CommandResult { ok: true, task, error: None },

@@ -360,6 +360,13 @@ pub enum Command {
     SetAutoSwitchAccount {
         on: bool,
     },
+    /// Spends one of the account's usage-limit resets (`AccountOverview::id`); needs
+    /// [`crate::wire::feature::RESET_LIMITS`]. Nothing to reset now and none left come back as their errors
+    /// (`usageResetNothing`, `usageResetNoCredit`): no reset was spent.
+    ResetUsageLimit {
+        agent: String,
+        account: String,
+    },
 }
 
 /// How [`Command::Handoff`] hands a task over.

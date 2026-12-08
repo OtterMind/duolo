@@ -234,6 +234,7 @@ final class AppModel {
             // Answers may cross: the one put together last wins.
             if next.at >= accounts?.at ?? 0 { accounts = next }
             accountsAsked = nil
+            settleAccountsRefresh()
         case .forked(let from, let to):
             if opened?.id == from { forkedTask = to }
         case .roundUnavailable(let task, let round):
@@ -662,6 +663,49 @@ final class AppModel {
     var accountSwitch: AccountSwitch?
     /// A switch (or its undo) is on its way: they go one at a time, each after the computer said the last was done.
     private(set) var choosingAccount = false
+
+    /// What refreshing the accounts' usage is doing or did, said on the accounts page.
+    enum AccountsRefresh: Equatable {
+        /// Asked at `since`: every account's provider is being asked again.
+        case checking(since: Date)
+        /// All answered at `at`; `failed` of them couldn't be checked.
+        case done(at: Date, failed: Int)
+        /// No answer for all of them in time.
+        case timedOut
+        /// A usage limit was reset.
+        case reset
+    }
+
+    private(set) var accountsRefresh: AccountsRefresh?
+
+    /// Asks every account's provider now (pull to refresh); returns once all have answered, 20 s at most, saying how it
+    /// went (`accountsRefresh`).
+    func refreshAccounts() async {
+        accountsRefresh = .checking(since: .now)
+        await loadAccounts(force: true)
+        for _ in 0..<100 {
+            guard case .checking = accountsRefresh else { return }
+            try? await Task.sleep(for: .milliseconds(200))
+        }
+        if case .checking = accountsRefresh { accountsRefresh = .timedOut }
+    }
+
+    /// Refreshing is done once each account the computer reads usage of was checked since it was asked, or said why not.
+    private func settleAccountsRefresh() {
+        guard case .checking(let since) = accountsRefresh, let accounts else { return }
+        let asked = Int64(since.timeIntervalSince1970 * 1000) - 1000
+        let rows = accounts.agents.filter(\.usage).flatMap(\.accounts)
+        let failed = rows.filter { $0.signedIn == false || $0.problem != nil }
+        guard rows.allSatisfy({ ($0.checkedAt ?? 0) >= asked || $0.signedIn == false || $0.problem != nil }) else { return }
+        accountsRefresh = .done(at: .now, failed: failed.count)
+    }
+
+    /// Spends one of the account's usage-limit resets; nothing to reset and none left are said as problems.
+    func resetUsageLimit(_ agent: String, _ account: AccountOverview) async {
+        guard await submit(.resetUsageLimit(agent: agent, account: account.id)) else { return }
+        accountsRefresh = .reset
+        await loadAccounts(force: true)
+    }
 
     /// Asks the computer for its accounts (they come twice: at once, then once checked). `force` asks the providers again.
     func loadAccounts(force: Bool = false) async {

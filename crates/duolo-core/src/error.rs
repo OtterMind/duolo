@@ -81,6 +81,10 @@ pub enum UserError {
     UsageResetSignedOut,
     #[error("the usage limit couldn't be reset")]
     UsageResetFailed,
+    #[error("no usage limit is used up now: no reset was spent")]
+    UsageResetNothing,
+    #[error("no usage-limit resets are left")]
+    UsageResetNoCredit,
     #[error("the earlier session can no longer be resumed")]
     EarlierSessionGone,
     #[error("the agent is no longer waiting for this answer")]
@@ -322,6 +326,8 @@ impl UserError {
             Self::UsageResetNotOffered => "usageResetNotOffered",
             Self::UsageResetSignedOut => "usageResetSignedOut",
             Self::UsageResetFailed => "usageResetFailed",
+            Self::UsageResetNothing => "usageResetNothing",
+            Self::UsageResetNoCredit => "usageResetNoCredit",
             Self::EarlierSessionGone => "earlierSessionGone",
             Self::PromptChanged => "promptChanged",
             Self::CommandExpired => "commandExpired",
@@ -645,6 +651,8 @@ mod tests {
             UserError::UsageResetNotOffered,
             UserError::UsageResetSignedOut,
             UserError::UsageResetFailed,
+            UserError::UsageResetNothing,
+            UserError::UsageResetNoCredit,
             UserError::EarlierSessionGone,
             UserError::TaskNotFound,
             UserError::TaskClosing,

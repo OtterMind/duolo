@@ -17,6 +17,8 @@ object Feature {
     const val CHANGES = "changes"
     /** Images with messages and new tasks, sealed onto the server first. */
     const val IMAGES = "images"
+    /** Spending one of an account's usage-limit resets ([Command.ResetUsageLimit]). */
+    const val RESET_LIMITS = "reset_limits"
 }
 
 /** What this phone can read beyond the first version, told to the computer with every sync. */

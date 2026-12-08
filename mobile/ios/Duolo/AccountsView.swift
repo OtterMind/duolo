@@ -11,6 +11,8 @@ struct AccountsView: View {
     var agent: String?
     var account: String?
     @State private var focused = false
+    /// The account whose reset is being confirmed.
+    @State private var resetting: (agent: String, account: AccountOverview)?
 
     private var ready: Bool { model.computerOnline && model.availability(Feature.accounts).isAvailable }
 
@@ -25,7 +27,8 @@ struct AccountsView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(16)
                 }
-                .refreshable { await model.loadAccounts(force: true) }
+                // Spins until every provider has answered, then says how it went (`refreshNotice`).
+                .refreshable { await model.refreshAccounts() }
                 // Once: with accounts already known, or when they first come.
                 .onAppear { focus(scroller) }
                 .onChange(of: model.accounts?.agents.count) { focus(scroller) }
@@ -39,6 +42,15 @@ struct AccountsView: View {
                 }
             }
             .overlay(alignment: .bottom) { switched }
+            .alert(
+                t("usage.resetConfirm"), isPresented: Binding(get: { resetting != nil }, set: { if !$0 { resetting = nil } }),
+                presenting: resetting
+            ) { picked in
+                Button(t("usage.reset")) { Task { await model.resetUsageLimit(picked.agent, picked.account) } }
+                Button(t("common.cancel"), role: .cancel) {}
+            } message: { picked in
+                Text(t("usage.resetHint", ["n": "\(picked.account.resetCredits ?? 0)"]))
+            }
         }
         // Asked again once the computer is there (the page can open before the phone has connected).
         .task(id: ready) { if ready { await model.loadAccounts() } }
@@ -54,7 +66,23 @@ struct AccountsView: View {
         DispatchQueue.main.async { withAnimation { scroller.scrollTo(target, anchor: .center) } }
     }
 
+    /// What refreshing or resetting did, at the top of the page.
+    private func refreshNotice(_ t: Localizer) -> String? {
+        switch model.accountsRefresh {
+        case .checking: t("usage.refreshing")
+        case .done(let at, let failed):
+            failed > 0 ? t("usage.refreshedSome", ["n": "\(failed)"]) : t("usage.refreshed", ["time": model.clock(Int64(at.timeIntervalSince1970 * 1000))])
+        case .timedOut: t("mobile.accounts.refreshTimedOut")
+        case .reset: t("usage.resetDone")
+        case nil: nil
+        }
+    }
+
     @ViewBuilder private func content(_ t: Localizer) -> some View {
+        if let notice = refreshNotice(t) {
+            Text(notice).font(.app(13, relativeTo: .footnote)).foregroundStyle(Palette.muted)
+                .accessibilityAddTraits(.updatesFrequently)
+        }
         if let accounts = model.accounts {
             Toggle(isOn: Binding(get: { accounts.autoSwitch }, set: { on in Task { await model.setAutoSwitch(on) } })) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -119,7 +147,15 @@ struct AccountsView: View {
                 Text(extra).font(.app(13, relativeTo: .footnote)).foregroundStyle(Palette.muted)
             }
             if let credits = account.resetCredits, credits > 0 {
-                Text(t("usage.resetCredits", ["n": "\(credits)"])).font(.app(13, relativeTo: .footnote)).foregroundStyle(Palette.muted)
+                HStack {
+                    Text(t("usage.resetCredits", ["n": "\(credits)"])).font(.app(13, relativeTo: .footnote)).foregroundStyle(Palette.muted)
+                    Spacer(minLength: 8)
+                    // Spending one: asked first (`resetting`); a computer too old for it shows only the count.
+                    if model.availability(Feature.resetLimits).isAvailable {
+                        Button(t("usage.reset")) { resetting = (agent.agent.kind, account) }
+                            .font(.app(15, .semibold)).foregroundStyle(Palette.greenText).frame(minHeight: 44)
+                    }
+                }
             }
             if agent.usage {
                 Text(account.checkedAt.map { t("usage.updated", ["time": model.ago($0)]) } ?? t("usage.checking"))

@@ -817,7 +817,8 @@ pub fn command_capability(command: &Command) -> Option<Capability> {
         | Command::ChangeAccount { .. }
         | Command::DecideFindingSeen { .. }
         | Command::ChooseAccount { .. }
-        | Command::SetAutoSwitchAccount { .. } => None,
+        | Command::SetAutoSwitchAccount { .. }
+        | Command::ResetUsageLimit { .. } => None,
     }
 }
 

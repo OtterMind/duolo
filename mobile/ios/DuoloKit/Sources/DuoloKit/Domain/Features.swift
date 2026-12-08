@@ -16,6 +16,8 @@ public enum Feature {
     public static let changes = "changes"
     /// Images with messages and new tasks, sealed onto the server first.
     public static let images = "images"
+    /// Spending one of an account's usage-limit resets (`Command.resetUsageLimit`).
+    public static let resetLimits = "reset_limits"
 }
 
 /// What this phone can read beyond the first version, told to the computer with every sync.

@@ -914,7 +914,7 @@ function writeDismissed(ids: string[]) {
  * 谁来写：装了的 Agent 一字排开，点一下就换，选中的那个显示名字；在输入框里按 ⇥ / ⇧⇥ 也能换。
  * 没装的（和太旧的）放在最后的"更多"里，带安装命令。
  */
-function AgentPicker({
+export function AgentPicker({
   agents,
   selected,
   menuOpen,
@@ -930,32 +930,70 @@ function AgentPicker({
   const t = useT();
   const installed = agents.filter((a) => a.installed);
   const others = agents.length > installed.length;
+  // With many agents the row scrolls sideways instead of pushing the send button out of the panel;
+  // the cut-off ends fade so it's clear there's more.
+  const strip = useRef<HTMLDivElement>(null);
+  const [cut, setCut] = useState({ start: false, end: false });
+  const measure = () => {
+    const el = strip.current;
+    if (!el) return;
+    const start = el.scrollLeft > 1;
+    const end = el.scrollLeft + el.clientWidth < el.scrollWidth - 1;
+    setCut((c) => (c.start === start && c.end === end ? c : { start, end }));
+  };
+  useEffect(() => {
+    const el = strip.current;
+    if (!el) return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  // Keep the chosen agent in view, also when ⇥ cycles to one that's scrolled away.
+  useLayoutEffect(() => {
+    const el = strip.current;
+    const pill = el?.querySelector<HTMLElement>(".agent-pill.is-on");
+    if (!el || !pill) return;
+    const left = pill.getBoundingClientRect().left - el.getBoundingClientRect().left + el.scrollLeft;
+    if (left < el.scrollLeft) el.scrollLeft = left;
+    else if (left + pill.offsetWidth > el.scrollLeft + el.clientWidth) el.scrollLeft = left + pill.offsetWidth - el.clientWidth;
+    measure();
+  }, [selected, installed.length]);
   return (
     <div className="agent-picker" role="radiogroup" aria-label={t("newTask.writerTitle")} title={t("newTask.writerHint")}>
-      {installed.map((a) => (
-        <button
-          key={a.id}
-          role="radio"
-          aria-checked={a.id === selected}
-          className={`agent-pill ${a.id === selected ? "is-on" : ""}`}
-          title={t("newTask.writer", { agent: a.name })}
-          onClick={() => onPick(a.id)}
-        >
-          <AgentIcon kind={a.id} size={14} />
-          {a.id === selected && <span>{a.name}</span>}
-        </button>
-      ))}
-      {/* 不用 AI：在任务的工作目录里运行一条命令，或者只开一个终端。 */}
-      <button
-        role="radio"
-        aria-checked={selected === "shell"}
-        className={`agent-pill ${selected === "shell" ? "is-on" : ""}`}
-        title={t("newTask.shell")}
-        onClick={() => onPick("shell")}
+      <div
+        ref={strip}
+        className={`agent-pills ${cut.start ? "cut-start" : ""} ${cut.end ? "cut-end" : ""}`}
+        onScroll={measure}
+        onWheel={(e) => {
+          // A plain mouse wheel only scrolls vertically; turn it sideways here.
+          if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) e.currentTarget.scrollLeft += e.deltaY;
+        }}
       >
-        <AgentIcon kind="shell" size={14} />
-        {selected === "shell" && <span>{t("agent.shell")}</span>}
-      </button>
+        {installed.map((a) => (
+          <button
+            key={a.id}
+            role="radio"
+            aria-checked={a.id === selected}
+            className={`agent-pill ${a.id === selected ? "is-on" : ""}`}
+            title={t("newTask.writer", { agent: a.name })}
+            onClick={() => onPick(a.id)}
+          >
+            <AgentIcon kind={a.id} size={14} />
+            {a.id === selected && <span>{a.name}</span>}
+          </button>
+        ))}
+        {/* 不用 AI：在任务的工作目录里运行一条命令，或者只开一个终端。 */}
+        <button
+          role="radio"
+          aria-checked={selected === "shell"}
+          className={`agent-pill ${selected === "shell" ? "is-on" : ""}`}
+          title={t("newTask.shell")}
+          onClick={() => onPick("shell")}
+        >
+          <AgentIcon kind="shell" size={14} />
+          {selected === "shell" && <span>{t("agent.shell")}</span>}
+        </button>
+      </div>
       {others && (
         <div className="dropdown-anchor">
           <button

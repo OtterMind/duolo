@@ -9,6 +9,7 @@
     { "name": "sync", "json": { "v": 1, "type": "sync" } },
     { "name": "sync known revision", "json": { "v": 1, "type": "sync", "rev": 20 } },
     { "name": "sync with what the phone reads", "json": { "v": 1, "type": "sync", "rev": 20, "features": ["summary"] } },
+    { "name": "sync with the tasks the phone watches", "json": { "v": 1, "type": "sync", "rev": 20, "features": ["summary", "overview_patch"], "watching": [3, 1] } },
     { "name": "fetch", "json": { "v": 1, "type": "fetch", "task": 3, "after": 41 } },
     { "name": "earlier review round", "json": { "v": 1, "type": "review_round", "task": 4, "round": 1 } },
     {
@@ -117,6 +118,7 @@
     { "name": "turn auto-switching off", "json": { "v": 1, "type": "command", "id": "c-21", "at": 1795370000000, "command": { "type": "set_auto_switch_account", "on": false } } }
   ],
   "desktop": [
+    { "name": "overview patch", "json": { "v": 1, "type": "overview_patch", "rev": 21, "base": 20, "tasks": [{ "id": 3, "title": "T" }], "removed": [5], "order": [3, 4], "set": { "badge": 2, "theme": null } } },
     {
       "name": "overview",
       "json": {

@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
@@ -35,7 +35,7 @@ impl EventLog {
     }
 
     fn file(&self, task: TaskId) -> PathBuf {
-        self.dir.join(format!("{}.jsonl", task.0))
+        file(&self.dir, task)
     }
 
     /// 记一条事件，返回带编号的事件。
@@ -97,7 +97,7 @@ impl EventLog {
 
     /// 第 `after` 条之后的事件（`after` 为 0 时是全部）。
     pub fn since(&self, task: TaskId, after: u64) -> Result<Vec<TaskEvent>> {
-        Ok(self.read(task)?.into_iter().filter(|e| e.seq > after).collect())
+        read_since(&self.dir, task, after)
     }
 
     /// 删掉已经不存在的任务的事件（关闭了的任务，应用启动时清理）。
@@ -117,6 +117,30 @@ impl EventLog {
         // 写到一半的最后一行（应用被强制退出时）跳过。
         Ok(BufReader::new(file).lines().map_while(Result::ok).filter_map(|l| serde_json::from_str(&l).ok()).collect())
     }
+}
+
+fn file(dir: &Path, task: TaskId) -> PathBuf {
+    dir.join(format!("{}.jsonl", task.0))
+}
+
+/// The events after `after` in a task's log under `dir` (all of them when `after` is 0), read without an [`EventLog`],
+/// so without the engine's lock. Read from the end back: the last few of a long task cost only those few.
+pub fn read_since(dir: &Path, task: TaskId, after: u64) -> Result<Vec<TaskEvent>> {
+    #[derive(serde::Deserialize)]
+    struct Seq {
+        seq: u64,
+    }
+    let Ok(bytes) = fs::read(file(dir, task)) else { return Ok(Vec::new()) };
+    let mut lines = Vec::new();
+    for line in bytes.split(|b| *b == b'\n').rev() {
+        // A line written halfway (the app was killed) doesn't parse and is skipped.
+        match serde_json::from_slice::<Seq>(line) {
+            Ok(Seq { seq }) if seq <= after => break,
+            Ok(_) => lines.push(line),
+            Err(_) => {}
+        }
+    }
+    Ok(lines.into_iter().rev().filter_map(|line| serde_json::from_slice(line).ok()).collect())
 }
 
 pub fn now_millis() -> u64 {
@@ -148,6 +172,8 @@ mod tests {
         assert_eq!(log.append(task, msg("c")).unwrap().seq, 3, "重启后接着编号");
         let after_one: Vec<u64> = log.since(task, 1).unwrap().iter().map(|e| e.seq).collect();
         assert_eq!(after_one, [2, 3]);
+        let last: Vec<u64> = read_since(dir.path(), task, 2).unwrap().iter().map(|e| e.seq).collect();
+        assert_eq!(last, [3], "read from the end, without the log");
 
         // 别的进程（命令行）记的：编号接着排，交给界面一次。
         let mut cli = EventLog::new(dir.path().to_path_buf());

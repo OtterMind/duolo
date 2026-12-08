@@ -27,7 +27,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
-use duolo_core::wire::{feature, DesktopMessage, Notice, Overview};
+use duolo_core::wire::{feature, DesktopMessage, Notice, Overview, OverviewPatch};
 use duolo_core::{Account, Command, Paths, TaskEvent};
 use serde::Serialize;
 
@@ -143,6 +143,10 @@ struct Shared {
     status: Status,
     /// Connected to the server: frames go through [`Inner::outbox`].
     connected: bool,
+    /// The overview last sent to each phone, to send only what changed next (docs/design/realtime-sync.md, B1).
+    sent: HashMap<String, Overview>,
+    /// The tasks whose new events each phone wants pushed; a phone not in it (an old one) gets every task's.
+    watching: HashMap<String, HashSet<duolo_core::TaskId>>,
     /// 最近一次广播的总览，内容变了才加 `rev`。
     overview: Option<Overview>,
     rev: u64,
@@ -189,6 +193,8 @@ impl Link {
             quiet: HashSet::new(),
             status,
             connected: false,
+            sent: HashMap::new(),
+            watching: HashMap::new(),
             overview: None,
             rev: now_ms(),
             busy: HashSet::new(),
@@ -312,9 +318,10 @@ impl Link {
         self.publish(overview, &[]);
     }
 
-    /// 电脑上有了变化：新的总览和事件推给在线的手机。
+    /// 电脑上有了变化：新的总览和事件推给在线的手机。Events go only to phones watching their task; the overview is made
+    /// for each phone when it goes ([`Link::overview_frame`]).
     pub fn publish(&self, overview: Overview, events: &[TaskEvent]) {
-        let changed = self.stamp(overview);
+        let changed = self.stamp(overview).is_some();
         let mut by_task: Vec<(duolo_core::TaskId, Vec<TaskEvent>)> = Vec::new();
         for event in events {
             match by_task.iter_mut().find(|(task, _)| *task == event.task) {
@@ -323,14 +330,81 @@ impl Link {
             }
         }
         for phone in self.live_phones() {
+            let watching = self.shared().watching.get(&phone).cloned();
             for (task, list) in &by_task {
+                if watching.as_ref().is_some_and(|w| !w.contains(task)) {
+                    continue;
+                }
                 let latest = list.last().map_or(0, |e| e.seq);
                 self.send_to(&phone, desk::events_page(*task, list.clone(), latest));
             }
-            if let Some(overview) = &changed {
-                self.send_to(&phone, DesktopMessage::Overview(Box::new(overview.clone())));
+            if changed {
+                self.inner.outbox.push_overview(&phone);
             }
         }
+    }
+
+    /// A phone's `sync`: what it reads, the tasks it watches, and the overview it has (`rev`). It gets the current
+    /// overview when it has another: only what changed when that is the one last sent to it.
+    pub(crate) fn sync(
+        &self,
+        phone: &str,
+        rev: Option<u64>,
+        features: Vec<String>,
+        watching: Option<Vec<duolo_core::TaskId>>,
+        was_live: bool,
+    ) {
+        self.set_phone_features(phone, features);
+        {
+            let mut shared = self.shared();
+            match watching {
+                Some(tasks) => shared.watching.insert(phone.to_string(), tasks.into_iter().collect()),
+                None => shared.watching.remove(phone),
+            };
+            // It doesn't have what was last sent to it (it missed some, or this computer restarted): all of it next.
+            if shared.sent.get(phone).map(|o| o.rev) != rev {
+                shared.sent.remove(phone);
+            }
+        }
+        // Not pushed to while taken to be away (a missed "online" notice, or quiet too long): the stored overview may
+        // be stale, so work out a fresh one. A live phone needn't: the snapshot loop pushes every 250 ms.
+        if !was_live {
+            self.refresh_overview();
+        }
+        match self.current_overview(rev) {
+            Some(_) => self.inner.outbox.push_overview(phone),
+            None => {
+                // It has the current one: what changes next goes as a patch.
+                let current = self.shared().overview.clone();
+                if let Some(current) = current {
+                    self.shared().sent.insert(phone.to_string(), current);
+                }
+            }
+        }
+    }
+
+    /// The overview for a phone as it goes out, sealed: only what changed since the one last sent to it when it reads
+    /// patches, all of it otherwise; None when it has the current one.
+    pub(crate) fn overview_frame(&self, phone: &str) -> Option<String> {
+        let current = self.current_overview(None)?;
+        let message = {
+            let mut shared = self.shared();
+            let patches = shared
+                .saved
+                .phones
+                .iter()
+                .any(|p| p.id == phone && p.features.iter().any(|f| f == feature::phone::OVERVIEW_PATCH));
+            let message = match shared.sent.get(phone) {
+                Some(sent) if sent.rev == current.rev => return None,
+                Some(sent) if patches => {
+                    DesktopMessage::OverviewPatch(Box::new(OverviewPatch::between(sent, &current)))
+                }
+                _ => DesktopMessage::Overview(Box::new(current.clone())),
+            };
+            shared.sent.insert(phone.to_string(), current);
+            message
+        };
+        self.seal(phone, &desk::encode(message), true)
     }
 
     /// 给总览填上 `rev`：和上次发的不一样才加（重启后从当前时间接着往上走）。变了时返回它。
@@ -401,8 +475,15 @@ impl Link {
     }
 
     fn seal_and_send(&self, phone: &str, plaintext: &[u8], transient: bool, lane: Lane) {
+        if let Some(frame) = self.seal(phone, plaintext, transient) {
+            self.inner.outbox.push(lane, phone, frame);
+        }
+    }
+
+    /// The `send` frame for the server, or None while not connected.
+    fn seal(&self, phone: &str, plaintext: &[u8], transient: bool) -> Option<String> {
         let shared = self.shared();
-        let Some(channel) = shared.channels.get(phone).filter(|_| shared.connected) else { return };
+        let channel = shared.channels.get(phone).filter(|_| shared.connected)?;
         let id = uuid::Uuid::new_v4().to_string();
         let aad = crypto::header(&id, &shared.saved.device, phone);
         let body = crypto::seal(&channel.to_phone, plaintext, &aad);
@@ -414,8 +495,7 @@ impl Link {
             // and gets the result this computer kept (docs/design/realtime-sync.md, "every message has an expiry").
             frame["ttl"] = RESULT_TTL_MS.into();
         }
-        drop(shared);
-        self.inner.outbox.push(lane, phone, frame.to_string());
+        Some(frame.to_string())
     }
 
     /// 收到一条命令：看该怎么处理。要执行的（[`desk::Verdict::Run`]、[`desk::Verdict::Recover`]）
@@ -887,6 +967,88 @@ mod tests {
         let options =
             Options { paths: Paths::at(dir), server: String::new(), name: "Desktop".into(), platform: "mac".into() };
         Link::start(options, Arc::new(NoHost))
+    }
+
+    /// What the link would write next at `at`, opened as the phone opens it: overviews made as they go, the rest as
+    /// queued.
+    fn written(link: &Link, phone: &str, at: Instant) -> Vec<DesktopMessage> {
+        let channel = link.shared().channels[phone].clone();
+        let mut out = Vec::new();
+        while let Some(queued) = link.inner.outbox.next(at) {
+            let frame = match queued.lane {
+                Lane::Overview => match link.overview_frame(&queued.phone) {
+                    Some(frame) => frame,
+                    None => continue,
+                },
+                _ => queued.frame,
+            };
+            let frame: serde_json::Value = serde_json::from_str(&frame).unwrap();
+            if frame["to"] != phone {
+                continue;
+            }
+            let aad = crypto::header(frame["id"].as_str().unwrap(), &link.shared().saved.device, phone);
+            let plain = crypto::open(&channel.to_phone, frame["body"].as_str().unwrap(), &aad).unwrap();
+            out.push(serde_json::from_slice::<duolo_core::wire::Packet<DesktopMessage>>(&plain).unwrap().message);
+        }
+        out
+    }
+
+    #[test]
+    fn phones_get_only_what_changed_and_only_the_tasks_they_watch() {
+        let dir = tempfile::tempdir().unwrap();
+        let link = offline_link(dir.path());
+        {
+            let mut shared = link.shared();
+            shared.connected = true;
+            shared.saved.device = "desktop".into();
+            for (id, key) in [("new", 1), ("old", 3)] {
+                shared.saved.phones.push(PhoneRecord { id: id.into(), ..PhoneRecord::default() });
+                shared.channels.insert(id.into(), Channel { to_phone: [key; 32], from_phone: [key + 1; 32] });
+                shared.online.insert(id.into());
+                shared.heard.insert(id.into(), Instant::now());
+            }
+        }
+        let task = |id: u64, title: &str| -> duolo_core::wire::TaskOverview {
+            serde_json::from_value(serde_json::json!({
+                "id": id, "project": "shop", "title": title, "status": "idle", "state": "written",
+                "writer": {"kind": "claude", "name": "Claude"}, "reviewer": {"kind": "codex", "name": "Codex"}, "updatedAt": 1
+            }))
+            .unwrap()
+        };
+        // Each look a while after the one before: past the one overview a second, within the 5 s events wait.
+        let start = Instant::now();
+        let at = |n: u32| start + Duration::from_millis(1500) * n;
+        let first = Overview { tasks: vec![task(1, "a"), task(2, "b")], ..Overview::default() };
+        link.publish(first.clone(), &[]);
+        link.sync("new", None, vec![feature::phone::OVERVIEW_PATCH.into()], Some(vec![duolo_core::TaskId(2)]), true);
+        let got = written(&link, "new", at(0));
+        assert!(matches!(got.as_slice(), [DesktopMessage::Overview(o)] if o.tasks.len() == 2), "all of it first");
+
+        let event = |task: u64| TaskEvent {
+            task: duolo_core::TaskId(task),
+            seq: 1,
+            at: 1,
+            kind: duolo_core::EventKind::TaskClosed,
+        };
+        let second = Overview { tasks: vec![task(1, "a"), task(2, "B")], ..first };
+        link.publish(second.clone(), &[event(1), event(2)]);
+        let got = written(&link, "new", at(1));
+        let [DesktopMessage::Events { task: watched, .. }, DesktopMessage::OverviewPatch(patch)] = got.as_slice()
+        else {
+            panic!("the watched task's events and a patch: {got:?}")
+        };
+        assert_eq!(*watched, duolo_core::TaskId(2));
+        assert_eq!(patch.tasks.len(), 1, "only the task that changed");
+        assert!(patch.set.is_empty());
+
+        // A phone that reads no patches and watches nothing it said: all of it, every task's events.
+        link.sync("old", None, vec![], None, true);
+        link.publish(Overview { tasks: vec![task(1, "A"), task(2, "B")], ..second }, &[event(1)]);
+        let got = written(&link, "old", at(2));
+        assert!(matches!(got.as_slice(), [DesktopMessage::Events { .. }, DesktopMessage::Overview(_)]), "{got:?}");
+        // The new phone missed one: its sync with what it has gets all of it again.
+        link.sync("new", Some(1), vec![feature::phone::OVERVIEW_PATCH.into()], Some(vec![]), true);
+        assert!(matches!(written(&link, "new", at(3)).as_slice(), [DesktopMessage::Overview(_)]));
     }
 
     #[test]

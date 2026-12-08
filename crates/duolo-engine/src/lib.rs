@@ -14,6 +14,7 @@ mod conformance;
 mod diffs;
 mod early_exit;
 pub use early_exit::EARLY_EXIT;
+pub use events::read_since as events_since;
 pub mod dispatch;
 mod engine;
 mod env;

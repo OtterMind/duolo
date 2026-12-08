@@ -61,6 +61,8 @@ pub mod feature {
     pub mod phone {
         /// A push that sums up several (`Notice::reason` = `summary`, `task` 0).
         pub const SUMMARY: &str = "summary";
+        /// [`super::super::DesktopMessage::OverviewPatch`]: only what changed in the overview.
+        pub const OVERVIEW_PATCH: &str = "overview_patch";
     }
 }
 
@@ -95,6 +97,10 @@ pub enum PhoneMessage {
         /// computers ignore it.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         features: Vec<String>,
+        /// The tasks whose new events this phone wants pushed (the one open, Duolo Bot's); sent again when it opens or
+        /// leaves one. Old phones don't send it and get every task's.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        watching: Option<Vec<TaskId>>,
     },
     /// 要任务第 `after` 条之后的事件（打开任务、发现中间缺了几条时）。
     Fetch { task: TaskId, after: u64 },
@@ -130,6 +136,9 @@ pub enum PhoneMessage {
 pub enum DesktopMessage {
     /// 总览，整份替换手机上的。Boxed: much bigger than the other messages.
     Overview(Box<Overview>),
+    /// What changed since the overview the phone has ([`OverviewPatch`]); only to phones that read it
+    /// ([`feature::phone::OVERVIEW_PATCH`]).
+    OverviewPatch(Box<OverviewPatch>),
     /// 任务的事件，按编号连续。`latest` 是电脑上最后一条的编号，没到就继续要。
     Events { task: TaskId, events: Vec<TaskEvent>, latest: u64 },
     /// 最近一次审阅的全文（Markdown）。
@@ -1122,6 +1131,97 @@ impl Command {
     }
 }
 
+/// The overview `rev` as a change to the one `base` the phone has (docs/design/realtime-sync.md, B1): the tasks that
+/// changed or came, the ones gone, the tasks' order when it changed, and the other fields that changed, each whole
+/// (`null` when it went back to its default). A phone without `base` asks for the whole overview (a `sync` with its
+/// `rev`). It works on the JSON, so a field added later needs nothing here or on phones.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OverviewPatch {
+    pub rev: u64,
+    pub base: u64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tasks: Vec<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub removed: Vec<TaskId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub order: Option<Vec<TaskId>>,
+    #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
+    pub set: serde_json::Map<String, serde_json::Value>,
+}
+
+impl OverviewPatch {
+    /// What changed from `base` to `next`.
+    pub fn between(base: &Overview, next: &Overview) -> Self {
+        use serde_json::Value;
+        let (Ok(Value::Object(mut old)), Ok(Value::Object(mut new))) =
+            (serde_json::to_value(base), serde_json::to_value(next))
+        else {
+            unreachable!("an overview serializes to an object")
+        };
+        let tasks = |map: &mut serde_json::Map<String, Value>| match map.remove("tasks") {
+            Some(Value::Array(tasks)) => tasks,
+            _ => Vec::new(),
+        };
+        let (old_tasks, new_tasks) = (tasks(&mut old), tasks(&mut new));
+        let id = |task: &Value| task.get("id").and_then(Value::as_u64);
+        let old_ids: Vec<Option<u64>> = old_tasks.iter().map(id).collect();
+        let new_ids: Vec<Option<u64>> = new_tasks.iter().map(id).collect();
+        let changed = new_tasks.iter().filter(|task| !old_tasks.contains(task)).cloned().collect();
+        let removed =
+            old_ids.iter().flatten().filter(|o| !new_ids.contains(&Some(**o))).map(|id| TaskId(*id)).collect();
+        // The order of the tasks both have, and where the new ones go: unchanged when the old order without the gone
+        // ones, with the new ones added at the end, is the new order.
+        let kept: Vec<Option<u64>> = old_ids.iter().filter(|o| new_ids.contains(o)).copied().collect();
+        let appended: Vec<Option<u64>> = new_ids.iter().filter(|n| !old_ids.contains(n)).copied().collect();
+        let order = (kept.iter().chain(&appended).copied().collect::<Vec<_>>() != new_ids)
+            .then(|| new_ids.iter().flatten().map(|id| TaskId(*id)).collect());
+        let mut set = serde_json::Map::new();
+        for (key, value) in &new {
+            if key != "rev" && old.get(key) != Some(value) {
+                set.insert(key.clone(), value.clone());
+            }
+        }
+        for key in old.keys() {
+            if !new.contains_key(key) {
+                set.insert(key.clone(), Value::Null);
+            }
+        }
+        Self { rev: next.rev, base: base.rev, tasks: changed, removed, order, set }
+    }
+
+    /// The overview this makes of `base` (the JSON of an overview with [`Self::base`] as its `rev`). Phones do the same,
+    /// on the JSON they keep.
+    pub fn apply(&self, base: &mut serde_json::Value) {
+        use serde_json::Value;
+        let Some(map) = base.as_object_mut() else { return };
+        for (key, value) in &self.set {
+            if value.is_null() {
+                map.remove(key);
+            } else {
+                map.insert(key.clone(), value.clone());
+            }
+        }
+        map.insert("rev".into(), self.rev.into());
+        let mut tasks = match map.remove("tasks") {
+            Some(Value::Array(tasks)) => tasks,
+            _ => Vec::new(),
+        };
+        let id = |task: &Value| task.get("id").and_then(Value::as_u64);
+        tasks.retain(|task| !self.removed.iter().any(|r| Some(r.0) == id(task)));
+        for task in &self.tasks {
+            match tasks.iter_mut().find(|t| id(t) == id(task)) {
+                Some(old) => *old = task.clone(),
+                None => tasks.push(task.clone()),
+            }
+        }
+        if let Some(order) = &self.order {
+            tasks.sort_by_key(|task| order.iter().position(|o| Some(o.0) == id(task)).unwrap_or(usize::MAX));
+        }
+        map.insert("tasks".into(), Value::Array(tasks));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::Value;
@@ -1146,6 +1246,43 @@ mod tests {
             let packet: Packet<DesktopMessage> = serde_json::from_value(case["json"].clone()).unwrap();
             assert_eq!(serde_json::to_value(&packet).unwrap(), case["json"], "{}", case["name"]);
         }
+    }
+
+    #[test]
+    fn overview_patches_apply_as_phones_apply_them() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../mobile/contract/behavior.json");
+        let contract: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        for case in contract["overviewPatch"]["cases"].as_array().unwrap() {
+            let patch: OverviewPatch = serde_json::from_value(case["patch"].clone()).unwrap();
+            let mut overview = case["base"].clone();
+            patch.apply(&mut overview);
+            assert_eq!(overview, case["next"], "{}", case["name"]);
+        }
+    }
+
+    #[test]
+    fn a_patch_makes_the_newer_overview_of_the_older() {
+        let contract = contract();
+        let sample = contract["desktop"].as_array().unwrap().iter().find(|c| c["json"]["type"] == "overview").unwrap();
+        let base: Overview = serde_json::from_value(sample["json"].clone()).unwrap();
+        let mut next = base.clone();
+        next.rev += 1;
+        next.badge = Some(3);
+        next.tasks.reverse();
+        let mut gone = next.tasks.pop().unwrap();
+        next.tasks[0].title = "Renamed".into();
+        gone.id = TaskId(99);
+        next.tasks.push(gone);
+        next.theme = None;
+        let patch = OverviewPatch::between(&base, &next);
+        assert_eq!(patch.removed.len(), 1);
+        assert_eq!(patch.tasks.len(), 2, "the renamed one and the new one");
+        let mut applied = serde_json::to_value(&base).unwrap();
+        patch.apply(&mut applied);
+        assert_eq!(applied, serde_json::to_value(&next).unwrap());
+        let unchanged = OverviewPatch::between(&next, &Overview { rev: next.rev + 1, ..next.clone() });
+        assert!(unchanged.tasks.is_empty() && unchanged.removed.is_empty() && unchanged.set.is_empty());
+        assert!(unchanged.order.is_none());
     }
 
     /// 列表状态的规则，手机端的测试读同一份样例。

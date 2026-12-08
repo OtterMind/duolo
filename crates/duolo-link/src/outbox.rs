@@ -19,6 +19,7 @@ pub(crate) enum Lane {
     /// A task's events, pushed or fetched, in the order they were made.
     Events,
     /// The overview: only the newest for each phone is kept, and one goes to a phone at most every [`OVERVIEW_EVERY`].
+    /// Queued from [`Outbox::push_overview`] without its frame.
     Overview,
 }
 
@@ -77,6 +78,12 @@ impl Outbox {
                 state.overviews.insert(phone.to_string(), Queued { at, ..queued });
             }
         }
+    }
+
+    /// A phone is due the current overview; its frame is made when it goes (`Link::overview_frame`), so it is always the
+    /// newest and, for a phone that reads patches, only what changed since the one before.
+    pub(crate) fn push_overview(&self, phone: &str) {
+        self.push(Lane::Overview, phone, String::new());
     }
 
     /// The next frame to write at `now`: the most urgent first, then the overview that has waited longest among the

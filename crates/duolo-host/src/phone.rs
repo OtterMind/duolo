@@ -767,7 +767,9 @@ impl duolo_link::Host for AppHost {
         if let Some(events) = remote_events(&self.state, task, after) {
             return events;
         }
-        self.state.engine().events_since(task, after).unwrap_or_default()
+        // From the file, not through the engine: its lock is for running tasks, and reading takes a while for a long one.
+        let dir = self.state.engine().paths().events();
+        duolo_engine::events_since(&dir, task, after).unwrap_or_default()
     }
 
     fn review(&self, task: TaskId) -> Option<(u64, String)> {

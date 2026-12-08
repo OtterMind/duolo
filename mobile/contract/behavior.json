@@ -469,5 +469,34 @@
       {"seconds": 8040, "out": "2h 14m"},
       {"seconds": 273600, "out": "3d 4h"}
     ]
+  },
+  "overviewPatch": {
+    "comment": "How a phone applies an overview_patch to the overview JSON it keeps (docs/design/realtime-sync.md, B1), only when its rev is the patch's base; otherwise it asks for the whole overview. `set` replaces top-level fields and null removes one; `tasks` replace by id or are added at the end; `removed` go; `order`, when there, is the tasks' new order.",
+    "cases": [
+      {
+        "name": "a task changed and a field with it",
+        "base": {"rev": 1, "tasks": [{"id": 1, "title": "a"}, {"id": 2, "title": "b"}], "writer": "claude", "badge": 1},
+        "patch": {"rev": 2, "base": 1, "tasks": [{"id": 2, "title": "B"}], "set": {"badge": 2}},
+        "next": {"rev": 2, "tasks": [{"id": 1, "title": "a"}, {"id": 2, "title": "B"}], "writer": "claude", "badge": 2}
+      },
+      {
+        "name": "a task gone, one new, a field back to its default",
+        "base": {"rev": 2, "tasks": [{"id": 1, "title": "a"}, {"id": 2, "title": "b"}], "badge": 2},
+        "patch": {"rev": 3, "base": 2, "tasks": [{"id": 3, "title": "c"}], "removed": [1], "set": {"badge": null}},
+        "next": {"rev": 3, "tasks": [{"id": 2, "title": "b"}, {"id": 3, "title": "c"}]}
+      },
+      {
+        "name": "a task changed, in an order naming one that isn't there",
+        "base": {"rev": 3, "tasks": [{"id": 2, "title": "b"}, {"id": 3, "title": "c"}]},
+        "patch": {"rev": 4, "base": 3, "tasks": [{"id": 2, "title": "b2"}], "order": [2, 3, 1]},
+        "next": {"rev": 4, "tasks": [{"id": 2, "title": "b2"}, {"id": 3, "title": "c"}]}
+      },
+      {
+        "name": "moved to the front",
+        "base": {"rev": 4, "tasks": [{"id": 2, "title": "b"}, {"id": 3, "title": "c"}]},
+        "patch": {"rev": 5, "base": 4, "order": [3, 2]},
+        "next": {"rev": 5, "tasks": [{"id": 3, "title": "c"}, {"id": 2, "title": "b"}]}
+      }
+    ]
   }
 }

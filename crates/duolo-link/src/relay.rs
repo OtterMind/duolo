@@ -17,6 +17,7 @@ use tungstenite::{Connector, Message, WebSocket};
 
 use crate::api::{api_error, ApiError};
 use crate::desk::{self, Verdict};
+use crate::outbox::Lane;
 use crate::{now_ms, Link, Status};
 
 type Socket = WebSocket<MaybeTlsStream<TcpStream>>;
@@ -244,9 +245,16 @@ fn run(link: &Link, device: &str, socket: &mut Socket, poll: &mut Duration) -> R
         // The most urgent first; after a large frame, read what came meanwhile before the next one.
         while let Some(queued) = link.inner.outbox.next(Instant::now()) {
             let waited = queued.at.elapsed();
-            let (bytes, lane) = (queued.frame.len(), queued.lane);
+            let frame = match queued.lane {
+                Lane::Overview => match link.overview_frame(&queued.phone) {
+                    Some(frame) => frame,
+                    None => continue,
+                },
+                _ => queued.frame,
+            };
+            let (bytes, lane) = (frame.len(), queued.lane);
             let writing = Instant::now();
-            socket.send(Message::text(queued.frame))?;
+            socket.send(Message::text(frame))?;
             last_active = Instant::now();
             if waited > LATE && late.due(Late::QUEUE) {
                 let (frames, queued_bytes) = link.inner.outbox.backlog();
@@ -416,21 +424,15 @@ fn on_phone_message(
     relayed: Option<u64>,
 ) -> Result<()> {
     match message {
-        PhoneMessage::Sync { rev, features } => {
-            link.set_phone_features(phone, features);
-            // Not pushed to while taken to be away (a missed "online" notice, or quiet too long): the stored overview
-            // may be stale, so work out a fresh one. A live phone needn't: the snapshot loop pushes every 250 ms.
-            if !was_live {
-                link.refresh_overview();
-            }
-            if let Some(overview) = link.current_overview(rev) {
-                link.send_to(phone, DesktopMessage::Overview(Box::new(overview)));
-            }
-        }
+        PhoneMessage::Sync { rev, features, watching } => link.sync(phone, rev, features, watching, was_live),
         PhoneMessage::Fetch { task, after } => {
-            for reply in desk::fetch(link.inner.host.as_ref(), task, after) {
-                link.send_to(phone, reply);
-            }
+            // Reading a long task's events takes a while: off the receiving thread (docs/design/realtime-sync.md, A6).
+            let (link, phone, host) = (link.clone(), phone.to_string(), Arc::clone(&link.inner.host));
+            thread::spawn(move || {
+                for reply in desk::fetch(host.as_ref(), task, after) {
+                    link.send_to(&phone, reply);
+                }
+            });
         }
         PhoneMessage::ReviewRound { task, round } => {
             // A remote host's task asks the host: off the receiving thread.

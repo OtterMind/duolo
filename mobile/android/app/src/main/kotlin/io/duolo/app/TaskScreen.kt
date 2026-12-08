@@ -120,6 +120,8 @@ fun TaskScreen(
     var draft by rememberSaveable { mutableStateOf("") }
     /** Images going with the next message. */
     var draftImages by remember { mutableStateOf(emptyList<MessageImage>()) }
+    /** Duolo Bot's + adds photos with it, first ([BotMoreSheet]). */
+    val photos = rememberImagePicker(draftImages) { draftImages = draftImages + it }
     var steps by rememberSaveable { mutableStateOf(false) }
     var confirmClose by rememberSaveable { mutableStateOf(false) }
     var reviewing by rememberSaveable { mutableStateOf(false) }
@@ -281,7 +283,7 @@ fun TaskScreen(
         crewOpen = false
         home.tasks()
     }
-    if (moreOpen) BotMoreSheet(close = { moreOpen = false }) { entry ->
+    if (moreOpen) BotMoreSheet(close = { moreOpen = false }, photos = photos.takeIf { model.takesImages(row?.task) }) { entry ->
         if (entry.send) {
             sends++
             model.submit(Command.SendMessage(id, entry.say))
@@ -653,7 +655,8 @@ fun Composer(
             if (more != null) {
                 Box(Modifier.size(48.dp, 52.dp), Alignment.Center) { IconButton(R.drawable.ic_plus, t("bot.panelCan"), tint = palette.muted, onClick = more) }
             }
-            if (images != null) ImageButton(images, addImage)
+            // Duolo Bot's + has the photos first (BotMoreSheet).
+            if (images != null && more == null) ImageButton(images, addImage)
             BasicTextField(
                 text, change, Modifier.weight(1f).padding(vertical = 14.dp).focusRequester(focus), maxLines = 6, textStyle = LocalTextStyle.current,
                 cursorBrush = SolidColor(palette.green),

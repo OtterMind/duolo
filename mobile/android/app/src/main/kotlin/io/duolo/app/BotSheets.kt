@@ -404,10 +404,24 @@ private fun ReviewForm(task: TaskOverview, back: () -> Unit, openReview: (Long) 
     Group { SheetButton(t("mobile.review.open")) { openReview(task.id) } }
 }
 
-/** The + by the bot's input: what it can do (from the computer, already translated), its follow-ups, and the request history. */
+@Composable
+private fun PhotoRow(icon: Int, title: String, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 14.dp, vertical = 8.dp),
+        Arrangement.spacedBy(14.dp), Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(29.dp).clip(RoundedCornerShape(7.dp)).background(palette.green), Alignment.Center) {
+            Icon(icon, size = 16.dp, tint = Color.White)
+        }
+        Label(title, Modifier.weight(1f), maxLines = 1)
+    }
+}
+
+/** The + by the bot's input: adding photos first ([photos], where the message takes them; no separate image button there),
+ *  then what it can do (from the computer, already translated), its follow-ups, and the request history. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun BotMoreSheet(close: () -> Unit, pick: (BotEntryOverview) -> Unit) {
+fun BotMoreSheet(close: () -> Unit, photos: ImagePicker? = null, pick: (BotEntryOverview) -> Unit) {
     val model = LocalModel.current
     val t = model.t
     val home = model.overview?.botHome
@@ -429,6 +443,22 @@ fun BotMoreSheet(close: () -> Unit, pick: (BotEntryOverview) -> Unit) {
                 records -> Records(back = { records = false }) { openedPlan = it }
                 else -> {
                     SheetTitle(t("bot.panelCan"))
+                    // Adding photos comes first, while the message can take more.
+                    if (photos != null && photos.room > 0) {
+                        Group {
+                            PhotoRow(R.drawable.ic_image, t("mobile.image.library")) {
+                                close()
+                                photos.library()
+                            }
+                            if (photos.hasCamera) {
+                                HorizontalDivider(Modifier.padding(start = 57.dp), color = palette.line)
+                                PhotoRow(R.drawable.ic_camera, t("mobile.image.camera")) {
+                                    close()
+                                    photos.camera()
+                                }
+                            }
+                        }
+                    }
                     home?.groups.orEmpty().forEach { group ->
                         SectionTitle(group.title)
                         Group {

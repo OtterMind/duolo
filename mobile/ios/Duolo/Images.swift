@@ -10,48 +10,68 @@ struct ImageButton: View {
     @Binding var images: [MessageImage]
     @State private var picking = false
     @State private var shooting = false
-    @State private var picked: [PhotosPickerItem] = []
-
-    private var room: Int { MessageImage.max - images.count - model.preparingImages }
 
     var body: some View {
         let t = model.t
         Menu {
             Button { picking = true } label: { Label(t("mobile.image.library"), image: "image") }
-            if UIImagePickerController.isSourceTypeAvailable(.camera) {
+            if ImagePicking.hasCamera {
                 Button { shooting = true } label: { Label(t("mobile.image.camera"), image: "camera") }
             }
         } label: {
             Icon("image", size: 20).foregroundStyle(Palette.muted).frame(width: 44, height: 52).contentShape(Rectangle())
         }
-        .disabled(room <= 0)
+        .disabled(ImagePicking.room(images, model) <= 0)
         .accessibilityLabel(t("chat.addImage"))
-        .photosPicker(isPresented: $picking, selection: $picked, maxSelectionCount: max(room, 1), matching: .images)
-        .onChange(of: picked) { _, items in
-            guard !items.isEmpty else { return }
-            picked = []
-            let taken = Array(items.prefix(max(room, 0)))
-            // Their places are kept, and the message waits, until they are ready.
-            model.preparingImages += taken.count
-            Task {
-                for item in taken {
-                    if let data = try? await item.loadTransferable(type: Data.self), let image = await model.addImage(data, draft: images) {
-                        images.append(image)
-                    }
-                    model.preparingImages -= 1
-                }
-            }
-        }
-        .fullScreenCover(isPresented: $shooting) {
-            CameraPicker { data in
-                model.preparingImages += 1
+        .modifier(ImagePicking(images: $images, picking: $picking, shooting: $shooting))
+    }
+}
+
+/// Picks photos or takes one for a message: `picking` shows the library, `shooting` the camera. Used by the image button and
+/// by Duolo Bot's +, where the photos come first.
+struct ImagePicking: ViewModifier {
+    @Environment(AppModel.self) private var model
+    @Binding var images: [MessageImage]
+    @Binding var picking: Bool
+    @Binding var shooting: Bool
+    @State private var picked: [PhotosPickerItem] = []
+
+    static var hasCamera: Bool { UIImagePickerController.isSourceTypeAvailable(.camera) }
+
+    /// How many more may go with the message.
+    @MainActor static func room(_ images: [MessageImage], _ model: AppModel) -> Int {
+        MessageImage.max - images.count - model.preparingImages
+    }
+
+    func body(content: Content) -> some View {
+        let room = Self.room(images, model)
+        content
+            .photosPicker(isPresented: $picking, selection: $picked, maxSelectionCount: max(room, 1), matching: .images)
+            .onChange(of: picked) { _, items in
+                guard !items.isEmpty else { return }
+                picked = []
+                let taken = Array(items.prefix(max(room, 0)))
+                // Their places are kept, and the message waits, until they are ready.
+                model.preparingImages += taken.count
                 Task {
-                    if let image = await model.addImage(data, draft: images) { images.append(image) }
-                    model.preparingImages -= 1
+                    for item in taken {
+                        if let data = try? await item.loadTransferable(type: Data.self), let image = await model.addImage(data, draft: images) {
+                            images.append(image)
+                        }
+                        model.preparingImages -= 1
+                    }
                 }
             }
-            .ignoresSafeArea()
-        }
+            .fullScreenCover(isPresented: $shooting) {
+                CameraPicker { data in
+                    model.preparingImages += 1
+                    Task {
+                        if let image = await model.addImage(data, draft: images) { images.append(image) }
+                        model.preparingImages -= 1
+                    }
+                }
+                .ignoresSafeArea()
+            }
     }
 }
 

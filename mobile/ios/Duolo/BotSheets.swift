@@ -409,6 +409,8 @@ private struct ReviewForm: View {
 struct BotMoreSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    /// Adding photos, first: nil where the message can't take images; `camera` nil without one.
+    var photos: (library: () -> Void, camera: (() -> Void)?)? = nil
     /// Picking a capability: `send` ones go to the bot, the others fill the input.
     let pick: (BotEntryOverview) -> Void
 
@@ -417,6 +419,12 @@ struct BotMoreSheet: View {
         let home = model.overview?.botHome
         NavigationStack {
             List {
+                if let photos {
+                    Section {
+                        photo("image", t("mobile.image.library"), photos.library)
+                        if let camera = photos.camera { photo("camera", t("mobile.image.camera"), camera) }
+                    }
+                }
                 ForEach(home?.groups ?? []) { group in
                     Section(group.title) {
                         ForEach(group.entries) { entry in
@@ -466,6 +474,20 @@ struct BotMoreSheet: View {
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button(t("mobile.done")) { dismiss() } } }
             .tint(Palette.text)
         }
+    }
+
+    private func photo(_ icon: String, _ title: String, _ action: @escaping () -> Void) -> some View {
+        Button {
+            dismiss()
+            action()
+        } label: {
+            HStack(spacing: 14) {
+                Icon(icon, size: 16).foregroundStyle(.white).frame(width: 29, height: 29).background(Palette.green, in: .rect(cornerRadius: 7))
+                Text(title).font(.app(17)).foregroundStyle(Palette.text)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
 

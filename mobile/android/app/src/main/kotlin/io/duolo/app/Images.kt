@@ -132,11 +132,35 @@ object Photos {
 /** The button left of the input: pick from the library or take a photo. */
 @Composable
 fun ImageButton(images: List<MessageImage>, add: (MessageImage) -> Unit) {
+    val t = LocalModel.current.t
+    val picker = rememberImagePicker(images, add)
+    var menu by remember { mutableStateOf(false) }
+    Box {
+        IconButton(R.drawable.ic_image, t("chat.addImage"), Modifier.size(48.dp, 52.dp), tint = palette.muted, enabled = picker.room > 0) { menu = true }
+        DropdownMenu(menu, { menu = false }, containerColor = palette.raised) {
+            DropdownMenuItem({ Label(t("mobile.image.library")) }, {
+                menu = false
+                picker.library()
+            }, leadingIcon = { Icon(R.drawable.ic_image) })
+            if (picker.hasCamera) {
+                DropdownMenuItem({ Label(t("mobile.image.camera")) }, {
+                    menu = false
+                    picker.camera()
+                }, leadingIcon = { Icon(R.drawable.ic_camera) })
+            }
+        }
+    }
+}
+
+/** Picks photos ([library]) or takes one ([camera]) for a message; [room] is how many more may go. Used by the image button
+ *  and by Duolo Bot's +, where the photos come first. */
+class ImagePicker(val room: Int, val hasCamera: Boolean, val library: () -> Unit, val camera: () -> Unit)
+
+@Composable
+fun rememberImagePicker(images: List<MessageImage>, add: (MessageImage) -> Unit): ImagePicker {
     val model = LocalModel.current
-    val t = model.t
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var menu by remember { mutableStateOf(false) }
     var shot by rememberSaveable { mutableStateOf<String?>(null) }
     val room = MessageImage.MAX - images.size - model.preparingImages
     fun take(uris: List<Uri>) = scope.launch {
@@ -176,22 +200,14 @@ fun ImageButton(images: List<MessageImage>, add: (MessageImage) -> Unit) {
     }
     // The camera needs the permission the app has for scanning the pairing code.
     val allow = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { if (it) shoot() }
-    Box {
-        IconButton(R.drawable.ic_image, t("chat.addImage"), Modifier.size(48.dp, 52.dp), tint = palette.muted, enabled = room > 0) { menu = true }
-        DropdownMenu(menu, { menu = false }, containerColor = palette.raised) {
-            DropdownMenuItem({ Label(t("mobile.image.library")) }, {
-                menu = false
-                pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-            }, leadingIcon = { Icon(R.drawable.ic_image) })
-            if (context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)) {
-                DropdownMenuItem({ Label(t("mobile.image.camera")) }, {
-                    menu = false
-                    if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) shoot()
-                    else allow.launch(Manifest.permission.CAMERA)
-                }, leadingIcon = { Icon(R.drawable.ic_camera) })
-            }
-        }
-    }
+    return ImagePicker(
+        room, context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY),
+        library = { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+        camera = {
+            if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) shoot()
+            else allow.launch(Manifest.permission.CAMERA)
+        },
+    )
 }
 
 /** The images waiting to go, each with a button to take it out. */

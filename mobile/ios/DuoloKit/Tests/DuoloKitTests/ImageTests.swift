@@ -120,6 +120,17 @@ func imageStore() -> ImageStore {
         #expect(opened == images.data(image))
     }
 
+    @Test func whereAnImageIsDoesNotDependOnAskingTheFileSystem() throws {
+        let store = imageStore()
+        let image = try #require(store.add(photo(width: 40, height: 30)))
+        #expect(store.data(image) != nil)
+        // How a folder's URL is written (with or without a trailing /) once came from the file system, and on iOS 27 every
+        // image was taken for one outside its folder.
+        try FileManager.default.removeItem(at: store.directory)
+        #expect(store.url(image)?.lastPathComponent == "\(image.id).jpg")
+        #expect(store.url(image)?.deletingLastPathComponent().path(percentEncoded: false).hasPrefix(store.directory.path(percentEncoded: false)) == true)
+    }
+
     @Test func imagesAreKeptOnlyInTheirFolder() throws {
         let store = imageStore()
         let image = try #require(store.add(photo(width: 40, height: 30)))

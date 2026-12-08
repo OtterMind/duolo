@@ -25,11 +25,14 @@ public final class ImageStore: @unchecked Sendable {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     }
 
-    /// Where `image` is kept: in this folder only, whatever its id says.
+    /// Where `image` is kept: in this folder only, whatever its id says. `fileName` takes only letters, digits, `-` and `_`
+    /// before the extension, so the name can't lead out of it; checked again on the name itself, not by comparing folder
+    /// URLs, whose trailing `/` comes from asking the file system and differs across system versions (on iOS 27 no image
+    /// was ever found, and every one failed with `imageUnavailable`).
     func url(_ image: MessageImage) -> URL? {
         guard let name = image.fileName else { return nil }
-        let url = directory.appending(path: name)
-        guard url.standardizedFileURL.deletingLastPathComponent() == directory.standardizedFileURL else { return nil }
+        let url = directory.appending(path: name, directoryHint: .notDirectory)
+        guard url.lastPathComponent == name else { return nil }
         return url
     }
 

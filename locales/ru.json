@@ -1340,6 +1340,7 @@
   "bot.newConversation": "Новый разговор",
   "bot.newConversationTitle": "Начать новый разговор. Планы, задачи, отслеживание и то, что помнит Duolo Bot, сохранятся.",
   "bot.earlierConversations": "Прошлые разговоры",
+  "bot.notices": "Уведомления Duolo: {n}",
   "mobile.crew.title": "Недавние задачи",
   "mobile.crew.active": "В работе: {count}",
   "mobile.changes.none": "Изменений пока нет.",

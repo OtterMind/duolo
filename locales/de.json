@@ -1340,6 +1340,7 @@
   "bot.newConversation": "Neue Unterhaltung",
   "bot.newConversationTitle": "Eine neue Unterhaltung beginnen. Pläne, Aufgaben, Nachverfolgung und was sich Duolo Bot gemerkt hat, bleiben.",
   "bot.earlierConversations": "Frühere Unterhaltungen",
+  "bot.notices": "{n} {n|Hinweis|Hinweise} von Duolo",
   "mobile.crew.title": "Aktuelle Aufgaben",
   "mobile.crew.active": "In Arbeit: {count}",
   "mobile.changes.none": "Noch keine Änderungen.",

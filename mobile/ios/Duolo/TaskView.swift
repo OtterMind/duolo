@@ -21,6 +21,8 @@ struct TaskView: View {
     @State private var reviewing = false
     /// The review on its own page (`ReviewPage`).
     @State private var reviewPage = false
+    /// The folded notices opened to read (by their first seq).
+    @State private var openNotices: Set<Int64> = []
     @State private var handingOff = false
     @State private var showAccounts = false
     @State private var showChanges = false
@@ -329,6 +331,7 @@ struct TaskView: View {
                         .buttonStyle(.plain)
                     case .said(.fresh(_, let tokens, let window, let current)):
                         FreshSessionLine(tokens: tokens, window: window, resume: current ? { resumeEarlierSession() } : nil)
+                    case .said(.notices(let group)): noticesLine(group)
                     }
                 }
                 .id(entry.id)
@@ -392,6 +395,46 @@ struct TaskView: View {
         guard isBot, !showEarlier, row?.task.last.isEmpty ?? false else { return false }
         return !timeline.items.contains { if case .steps = $0 { false } else if case .review = $0 { false } else { true } }
             && model.pending(for: id).isEmpty && model.sent(for: id, in: timeline).isEmpty
+    }
+
+    /// What Duolo told the bot on its own, and the bot's answers, folded into one line; opened to read them.
+    private func noticesLine(_ group: DuoloKit.Timeline.NoticeGroup) -> some View {
+        let t = model.t
+        let open = openNotices.contains(group.seq)
+        let latest = group.notices.last?.split(separator: "\n").first.map(String.init) ?? ""
+        return VStack(alignment: .leading, spacing: 12) {
+            Button {
+                withAnimation(.easeOut(duration: 0.15)) {
+                    if open { openNotices.remove(group.seq) } else { openNotices.insert(group.seq) }
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    Icon("sync", size: 13)
+                    Text(t("bot.notices", ["n": "\(group.notices.count)"])).font(.app(13, .medium, relativeTo: .footnote)).fixedSize()
+                    Text(latest).font(.app(13, relativeTo: .footnote)).lineLimit(1)
+                    Spacer(minLength: 4)
+                    Icon(open ? "chevron-down" : "chevron-right", size: 12)
+                }
+                .foregroundStyle(Palette.muted).frame(minHeight: 32).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if open {
+                VStack(alignment: .leading, spacing: 12) {
+                    ForEach(Array(group.notices.enumerated()), id: \.offset) { _, notice in
+                        Text(notice).font(.app(14, relativeTo: .subheadline)).foregroundStyle(Palette.muted)
+                    }
+                    ForEach(group.replies) { reply in
+                        switch reply {
+                        case .agent(_, let text): MarkdownText(BotAsk.shown(text))
+                        case .steps(let steps): stepsLine(steps)
+                        default: EmptyView()
+                        }
+                    }
+                }
+                .padding(.leading, 12)
+                .overlay(alignment: .leading) { Palette.line.frame(width: 2) }
+            }
+        }
     }
 
     private func stepsLine(_ steps: [DuoloKit.Timeline.Step]) -> some View {

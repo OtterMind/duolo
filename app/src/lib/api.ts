@@ -993,6 +993,7 @@ export type TaskEvent = { task: number; seq: number; at: number } & (
   | { type: "review_started"; reviewer: string }
   | { type: "review_finished"; ok: boolean; verdict: Review["verdict"]; issues: number; summary: string }
   | { type: "diff"; files: number; insertions: number; deletions: number }
+  | { type: "notice"; agent: number; text: string }
 );
 
 /** 远程命令（和 crates/duolo-core/src/event.rs 的 Command 一致）。 */

@@ -1340,6 +1340,7 @@
   "bot.newConversation": "Cuộc trò chuyện mới",
   "bot.newConversationTitle": "Bắt đầu cuộc trò chuyện mới. Kế hoạch, tác vụ, việc theo dõi và những gì Duolo Bot nhớ vẫn còn.",
   "bot.earlierConversations": "Các cuộc trò chuyện trước",
+  "bot.notices": "Thông báo của Duolo · {n}",
   "mobile.crew.title": "Tác vụ gần đây",
   "mobile.crew.active": "Đang làm: {count}",
   "mobile.changes.none": "Chưa có thay đổi nào.",

@@ -1340,6 +1340,7 @@
   "bot.newConversation": "New conversation",
   "bot.newConversationTitle": "Start over in a new conversation. Plans, tasks, follow-ups and what Duolo Bot remembers carry on.",
   "bot.earlierConversations": "Earlier conversations",
+  "bot.notices": "{n} {n|notice|notices} from Duolo",
   "mobile.crew.title": "Recent tasks",
   "mobile.crew.active": "{count} at work",
   "mobile.changes.none": "Nothing has changed yet.",

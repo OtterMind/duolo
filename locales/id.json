@@ -1340,6 +1340,7 @@
   "bot.newConversation": "Percakapan baru",
   "bot.newConversationTitle": "Mulai percakapan baru. Rencana, tugas, tindak lanjut, dan yang diingat Duolo Bot tetap ada.",
   "bot.earlierConversations": "Percakapan sebelumnya",
+  "bot.notices": "Pemberitahuan Duolo · {n}",
   "mobile.crew.title": "Tugas terbaru",
   "mobile.crew.active": "Sedang dikerjakan: {count}",
   "mobile.changes.none": "Belum ada perubahan.",

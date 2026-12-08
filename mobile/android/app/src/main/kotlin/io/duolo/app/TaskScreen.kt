@@ -74,6 +74,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.SolidColor
@@ -486,6 +487,7 @@ private fun Conversation(
                 // One line per round; the review itself is on its own page.
                 is Timeline.Item.Review -> ReviewLine(item, openReview)
                 is Timeline.Item.Fresh -> FreshSessionLine(item, resume = if (item.current) ({ model.submit(Command.ResumeSession(row.id)) }) else null)
+                is Timeline.Item.Notices -> NoticesLine(item, showSteps)
             }
         }
         items(sent, { "sent:" + it.id }) { Bubble(it.text, it.images) }
@@ -510,6 +512,42 @@ private fun StepsLine(steps: List<Timeline.Step>, onClick: () -> Unit) {
     ) {
         Label(text, size = 14.sp, color = palette.muted)
         Icon(R.drawable.ic_chevron_right, size = 14.dp, tint = palette.muted)
+    }
+}
+
+/** What Duolo told the bot on its own, and the bot's answers, folded into one line; opened to read them. */
+@Composable
+private fun NoticesLine(group: Timeline.Item.Notices, showSteps: () -> Unit) {
+    val t = LocalModel.current.t
+    var open by rememberSaveable(group.seq) { mutableStateOf(false) }
+    val latest = group.notices.lastOrNull()?.lineSequence()?.firstOrNull().orEmpty()
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(
+            Modifier.fillMaxWidth().clickable(role = Role.Button) { open = !open }.defaultMinSize(minHeight = 40.dp),
+            Arrangement.spacedBy(8.dp),
+            Alignment.CenterVertically,
+        ) {
+            Icon(R.drawable.ic_sync, size = 14.dp, tint = palette.muted)
+            Label(t("bot.notices", "n" to group.notices.size), size = 14.sp, color = palette.muted, weight = FontWeight.Medium, maxLines = 1)
+            Label(latest, Modifier.weight(1f), size = 14.sp, color = palette.muted, maxLines = 1)
+            Icon(if (open) R.drawable.ic_chevron_down else R.drawable.ic_chevron_right, size = 14.dp, tint = palette.muted)
+        }
+        if (open) {
+            val line = palette.line
+            Column(
+                Modifier.drawBehind { drawRect(line, size = Size(2.dp.toPx(), size.height)) }.padding(start = 14.dp),
+                Arrangement.spacedBy(12.dp),
+            ) {
+                group.notices.forEach { Label(it, size = 15.sp, color = palette.muted) }
+                group.replies.forEach { reply ->
+                    when (reply) {
+                        is Timeline.Item.Agent -> Markdown(BotAsk.shown(reply.text))
+                        is Timeline.Item.Steps -> StepsLine(reply.steps, showSteps)
+                        else -> {}
+                    }
+                }
+            }
+        }
     }
 }
 

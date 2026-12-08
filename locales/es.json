@@ -1340,6 +1340,7 @@
   "bot.newConversation": "Nueva conversación",
   "bot.newConversationTitle": "Empieza una conversación nueva. Los planes, las tareas, los seguimientos y lo que Duolo Bot recuerda se mantienen.",
   "bot.earlierConversations": "Conversaciones anteriores",
+  "bot.notices": "{n} {n|aviso|avisos} de Duolo",
   "mobile.crew.title": "Tareas recientes",
   "mobile.crew.active": "En marcha: {count}",
   "mobile.changes.none": "Todavía no hay cambios.",

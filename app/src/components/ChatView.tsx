@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { ArrowUp, ChevronRight, FilePen, FileText, Globe, ImagePlus, Mic, Plus, Search, Square, SquareTerminal, Trash2, Wrench } from "lucide-react";
+import { ArrowUp, ChevronDown, ChevronRight, FilePen, FileText, Globe, ImagePlus, Mic, Plus, RefreshCw, Search, Square, SquareTerminal, Trash2, Wrench } from "lucide-react";
 
 import { errorMessage, useT } from "../i18n";
 import { api, type Agent, type Task, type TaskEvent } from "../lib/api";
@@ -30,8 +30,29 @@ interface Props {
   onError(err: unknown): void;
 }
 
-/** 时间线上的一条：说的话、用的工具、问过的问题。 */
-type Item = Extract<TaskEvent, { type: "message" | "tool" | "prompt" }>;
+/** One thing on the timeline: words said, a tool used, a question asked, or what Duolo told the bot on its own. */
+type Item = Extract<TaskEvent, { type: "message" | "tool" | "prompt" | "notice" }>;
+
+/** What's drawn: an item, or notices back to back with the bot's answers until the user speaks, folded into one
+ *  line (as on phones, mobile/contract/behavior.json `timeline`). */
+type Entry = Item | { type: "notices"; seq: number; notices: string[]; replies: Item[] };
+
+function fold(items: Item[]): Entry[] {
+  const out: Entry[] = [];
+  for (const item of items) {
+    const last = out[out.length - 1];
+    const group = last?.type === "notices" ? last : null;
+    if (item.type === "notice") {
+      if (group) group.notices.push(item.text);
+      else out.push({ type: "notices", seq: item.seq, notices: [item.text], replies: [] });
+    } else if (group && !(item.type === "message" && item.speaker === "user")) {
+      group.replies.push(item);
+    } else {
+      out.push(item);
+    }
+  }
+  return out;
+}
 
 /**
  * 聊天模式下的任务页：对话由 Duolo 自己画（事件流），下面是输入框。和终端里是同一个会话，可以随时切回去。
@@ -41,6 +62,8 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onError }: P
   const t = useT();
   const talkKey = useTalkKey();
   const { items, earlier } = useTimeline(task.id);
+  const entries = useMemo(() => fold(items), [items]);
+  const earlierEntries = useMemo(() => fold(earlier), [earlier]);
   // Duolo Bot's earlier conversations stay out of sight until asked for.
   const [showEarlier, setShowEarlier] = useState(false);
   const [text, setText] = useState("");
@@ -223,7 +246,7 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onError }: P
               {t("bot.earlierConversations")}
             </button>
           )}
-          {showEarlier && earlier.map((item) => <ChatItem key={item.seq} item={item} open={false} bot={!!bot} />)}
+          {showEarlier && earlierEntries.map((entry) => <ChatEntry key={entry.seq} entry={entry} open={null} bot={!!bot} />)}
           {showEarlier && earlier.length > 0 && <div className="chat-divider">{t("bot.newConversation")}</div>}
           {bot && welcome && !showEarlier && (
             <BotHome bot={bot} onSend={(value) => void sendText(value)} onPrefill={prefill} onError={onError} />
@@ -237,8 +260,8 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onError }: P
                   : t("chat.empty", { agent: agent.name })}
             </p>
           )}
-          {items.map((item) => (
-            <ChatItem key={item.seq} item={item} open={item === asking} bot={!!bot} />
+          {entries.map((entry) => (
+            <ChatEntry key={entry.seq} entry={entry} open={asking} bot={!!bot} />
           ))}
           {asking && (
             <div className="chat-ask">
@@ -373,8 +396,44 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onError }: P
   );
 }
 
+/** `open`: the question still waiting, drawn on its own below. */
+function ChatEntry({ entry, open, bot }: { entry: Entry; open: Item | null; bot: boolean }) {
+  if (entry.type === "notices") return <Notices group={entry} open={open} bot={bot} />;
+  return <ChatItem item={entry} open={entry === open} bot={bot} />;
+}
+
+/** What Duolo told the bot on its own, and the bot's answers, in one line; opened to read them. */
+function Notices({ group, open, bot }: { group: Extract<Entry, { type: "notices" }>; open: Item | null; bot: boolean }) {
+  const t = useT();
+  const [shown, setShown] = useState(false);
+  const latest = group.notices[group.notices.length - 1].split("\n")[0];
+  return (
+    <div className="chat-notices">
+      <button className="chat-notices-head" aria-expanded={shown} onClick={() => setShown((s) => !s)}>
+        <RefreshCw size={13} strokeWidth={1.75} className="chat-tool-icon" />
+        <span className="chat-notices-count">{t("bot.notices", { n: group.notices.length })}</span>
+        <span className="chat-notices-latest">{latest}</span>
+        {shown ? <ChevronDown size={13} strokeWidth={1.75} /> : <ChevronRight size={13} strokeWidth={1.75} />}
+      </button>
+      {shown && (
+        <div className="chat-notices-body">
+          {group.notices.map((notice, i) => (
+            <div key={i} className="chat-notice">
+              {notice}
+            </div>
+          ))}
+          {group.replies.map((item) => (
+            <ChatItem key={item.seq} item={item} open={item === open} bot={bot} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** `bot`: in Duolo Bot's chat its options line is dropped; the question waits in its panel. */
 function ChatItem({ item, open, bot }: { item: Item; open: boolean; bot: boolean }) {
+  if (item.type === "notice") return null;
   if (item.type === "message") {
     return item.speaker === "user" ? (
       <div className="chat-user">
@@ -431,7 +490,7 @@ function useTimeline(task: number) {
           if (e.type === "conversation_started") {
             earlier = [...earlier, ...items];
             items = [];
-          } else if (e.type === "message" || e.type === "tool" || e.type === "prompt") {
+          } else if (e.type === "message" || e.type === "tool" || e.type === "prompt" || e.type === "notice") {
             items = [...items, e];
           }
         }

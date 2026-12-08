@@ -1340,6 +1340,7 @@
   "bot.newConversation": "新しい会話",
   "bot.newConversationTitle": "新しい会話を始めます。プラン、タスク、フォローアップと Duolo Bot が覚えていることはそのままです。",
   "bot.earlierConversations": "以前の会話",
+  "bot.notices": "Duolo からの通知 · {n} 件",
   "mobile.crew.title": "最近のタスク",
   "mobile.crew.active": "作業中：{count}",
   "mobile.changes.none": "まだ変更はありません。",

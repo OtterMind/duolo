@@ -1340,6 +1340,7 @@
   "bot.newConversation": "新对话",
   "bot.newConversationTitle": "开个新对话。方案、任务、跟进和 Duolo Bot 记得的事都还在。",
   "bot.earlierConversations": "之前的对话",
+  "bot.notices": "Duolo 的通知 · {n} 条",
   "mobile.crew.title": "最近的任务",
   "mobile.crew.active": "{count} 个在干活",
   "mobile.changes.none": "还没有改动。",

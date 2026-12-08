@@ -1340,6 +1340,7 @@
   "bot.newConversation": "Yeni sohbet",
   "bot.newConversationTitle": "Yeni bir sohbet başlat. Planlar, görevler, takipler ve Duolo Bot’un hatırladıkları korunur.",
   "bot.earlierConversations": "Önceki sohbetler",
+  "bot.notices": "Duolo bildirimleri · {n}",
   "mobile.crew.title": "Son görevler",
   "mobile.crew.active": "Çalışılan: {count}",
   "mobile.changes.none": "Henüz değişiklik yok.",

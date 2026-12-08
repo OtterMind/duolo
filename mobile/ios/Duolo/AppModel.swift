@@ -433,6 +433,13 @@ final class AppModel {
         }
     }
 
+    /// What a message or new task not answered yet says: sending, waiting for the computer, and the network slow past a
+    /// while; waiting to be delivered while the computer is away (`OutboxItem.status`).
+    func waiting(_ item: OutboxItem, at date: Date = .now) -> String {
+        let now = Int64(date.timeIntervalSince1970 * 1000)
+        return item.status(computerOnline: link == .connected(computerOnline: true), now: now).map { t($0) }.joined(separator: " · ")
+    }
+
     /// 首页正在看的项目；看全部时为空。
     var currentProject: ProjectOverview? { project.flatMap { id in overview?.projects.first { $0.id == id } } }
 

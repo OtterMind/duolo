@@ -270,8 +270,10 @@ struct PendingRow: View {
                         Icon("clock", size: 15).foregroundStyle(failed ? Palette.bad : Palette.gray)
                         Text(prompt).font(.app(16, .semibold)).lineLimit(1)
                     }
-                    Text(failed ? t.error(item.error ?? "internal") : t("mobile.pending"))
-                        .font(.app(14, relativeTo: .subheadline)).foregroundStyle(failed ? Palette.bad : Palette.muted)
+                    TimelineView(.periodic(from: .now, by: 5)) { context in
+                        Text(failed ? t.error(item.error ?? "internal") : model.waiting(item, at: context.date))
+                            .font(.app(14, relativeTo: .subheadline)).foregroundStyle(failed ? Palette.bad : Palette.muted)
+                    }
                 }
                 Spacer(minLength: 0)
                 if failed {

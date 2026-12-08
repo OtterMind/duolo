@@ -62,6 +62,14 @@ public enum Command: Codable, Hashable, Sendable {
         }
     }
 
+    /// An intent that once is enough: asked again before its result, it isn't sent again (docs/design/realtime-sync.md, D6).
+    public var isOnce: Bool {
+        switch self {
+        case .closeTask, .openBot, .newBotConversation: true
+        default: false
+        }
+    }
+
     public var task: Int64? {
         switch self {
         case .createTask, .openBot, .newBotConversation, .approvePlan, .discardPlan, .cancelWake, .setAutomationEnabled, .runAutomation,
@@ -316,8 +324,9 @@ public struct CommandResult: Codable, Hashable, Sendable {
 
 /// 手机发给电脑的。
 public enum PhoneMessage: Codable, Hashable, Sendable {
-    /// `features`: what this phone can read (`PhoneFeature.all`); old computers ignore it.
-    case sync(rev: Int64? = nil, features: [String] = [])
+    /// `features`: what this phone can read (`PhoneFeature.all`); old computers ignore it. `watching`: the tasks whose new
+    /// events this phone wants pushed (docs/design/realtime-sync.md, A3b); without it, every task's come.
+    case sync(rev: Int64? = nil, features: [String] = [], watching: [Int64]? = nil)
     case fetch(task: Int64, after: Int64)
     case command(id: String, at: Int64, command: Command)
     /// An earlier round of a task's review (`ReviewOverview.earlier`). Needs `Feature.reviewRounds`.
@@ -329,13 +338,15 @@ public enum PhoneMessage: Codable, Hashable, Sendable {
     /// One file's diff; `from` and `to` are the `ChangesOverview`'s. Needs `Feature.changes`.
     case fileDiff(task: Int64, from: String, to: String, path: String, oldPath: String? = nil)
 
-    private enum Keys: String, CodingKey { case v, type, task, after, id, at, command, rev, features, round, force, from, to, path, oldPath }
+    private enum Keys: String, CodingKey { case v, type, task, after, id, at, command, rev, features, watching, round, force, from, to, path, oldPath }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
         switch try c.decode(String.self, forKey: .type) {
         case "sync":
-            self = .sync(rev: try c.decodeIfPresent(Int64.self, forKey: .rev), features: try c.decodeIfPresent([String].self, forKey: .features) ?? [])
+            self = .sync(
+                rev: try c.decodeIfPresent(Int64.self, forKey: .rev), features: try c.decodeIfPresent([String].self, forKey: .features) ?? [],
+                watching: try c.decodeIfPresent([Int64].self, forKey: .watching))
         case "fetch": self = .fetch(task: try c.decode(Int64.self, forKey: .task), after: try c.decode(Int64.self, forKey: .after))
         case "review_round": self = .reviewRound(task: try c.decode(Int64.self, forKey: .task), round: try c.decode(Int.self, forKey: .round))
         case "accounts": self = .accounts(force: try c.decodeIfPresent(Bool.self, forKey: .force) ?? false)
@@ -358,10 +369,11 @@ public enum PhoneMessage: Codable, Hashable, Sendable {
         var c = encoder.container(keyedBy: Keys.self)
         try c.encode(wireVersion, forKey: .v)
         switch self {
-        case .sync(let rev, let features):
+        case .sync(let rev, let features, let watching):
             try c.encode("sync", forKey: .type)
             try c.encodeIfPresent(rev, forKey: .rev)
             if !features.isEmpty { try c.encode(features, forKey: .features) }
+            try c.encodeIfPresent(watching, forKey: .watching)
         case .reviewRound(let task, let round):
             try c.encode("review_round", forKey: .type)
             try c.encode(task, forKey: .task)
@@ -395,6 +407,8 @@ public enum PhoneMessage: Codable, Hashable, Sendable {
 /// 电脑发给手机的。
 public enum DesktopMessage: Decodable, Hashable, Sendable {
     case overview(Overview)
+    /// What changed since the overview with `base` (`PhoneFeature.overviewPatch`).
+    case overviewPatch(OverviewPatch)
     case events(task: Int64, events: [TaskEvent], latest: Int64)
     case review(task: Int64, finishedAt: Int64, output: String)
     case result(id: String, result: CommandResult)
@@ -418,6 +432,7 @@ public enum DesktopMessage: Decodable, Hashable, Sendable {
         let c = try decoder.container(keyedBy: Keys.self)
         switch try c.decode(String.self, forKey: .type) {
         case "overview": self = .overview(try Overview(from: decoder))
+        case "overview_patch": self = .overviewPatch(try OverviewPatch(from: decoder))
         case "events":
             self = .events(
                 task: try c.decode(Int64.self, forKey: .task), events: try c.decode([TaskEvent].self, forKey: .events),
@@ -455,5 +470,56 @@ extension Command {
             let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
         else { return "?" }
         return object["type"] as? String ?? "?"
+    }
+}
+
+/// The overview `rev` as a change to the one `base` (docs/design/realtime-sync.md, B1), applied on its JSON: the same rules
+/// as Android and the computer (mobile/contract/behavior.json `overviewPatch`).
+public struct OverviewPatch: Codable, Hashable, Sendable {
+    public var rev: Int64
+    public var base: Int64
+    /// The tasks that changed or came, each whole.
+    public var tasks: [JSONValue]
+    public var removed: [Int64]
+    /// The tasks' new order, when it changed.
+    public var order: [Int64]?
+    /// The other fields that changed, each whole; null when it went back to its default.
+    public var set: [String: JSONValue]
+
+    private enum Keys: String, CodingKey { case rev, base, tasks, removed, order, set }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        rev = try c.decode(Int64.self, forKey: .rev)
+        base = try c.decode(Int64.self, forKey: .base)
+        tasks = try c.value(.tasks, or: [])
+        removed = try c.value(.removed, or: [])
+        order = try c.decodeIfPresent([Int64].self, forKey: .order)
+        set = try c.value(.set, or: [:])
+    }
+
+    /// The overview this makes of `overview`, the JSON of the one with `base`.
+    public func apply(to overview: JSONValue) -> JSONValue {
+        guard case .object(var fields) = overview else { return overview }
+        for (key, value) in set {
+            fields[key] = value == .null ? nil : value
+        }
+        fields["rev"] = .int(rev)
+        func id(_ task: JSONValue) -> Int64? {
+            if case .object(let o) = task, case .int(let id) = o["id"] { return id }
+            return nil
+        }
+        var list: [JSONValue] = []
+        if case .array(let old) = fields["tasks"] { list = old }
+        list.removeAll { task in id(task).map(removed.contains) ?? false }
+        for task in tasks {
+            if let i = list.firstIndex(where: { id($0) == id(task) }) { list[i] = task } else { list.append(task) }
+        }
+        if let order {
+            let place = { (task: JSONValue) in id(task).flatMap { order.firstIndex(of: $0) } ?? Int.max }
+            list = list.enumerated().sorted { (place($0.element), $0.offset) < (place($1.element), $1.offset) }.map(\.element)
+        }
+        fields["tasks"] = .array(list)
+        return .object(fields)
     }
 }

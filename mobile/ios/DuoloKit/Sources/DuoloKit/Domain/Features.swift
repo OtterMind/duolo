@@ -22,7 +22,9 @@ public enum Feature {
 public enum PhoneFeature {
     /// A push that sums up several (`Notice.reason` is `summary`).
     public static let summary = "summary"
-    public static let all = [summary]
+    /// Only what changed in the overview (`DesktopMessage.overviewPatch`).
+    public static let overviewPatch = "overview_patch"
+    public static let all = [summary, overviewPatch]
 }
 
 /// Whether something can be done on a task, and if not, why (mobile/contract/behavior.json `features`).

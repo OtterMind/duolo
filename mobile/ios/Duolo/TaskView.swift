@@ -634,9 +634,12 @@ struct PendingBubble: View {
                         .overlay(RoundedRectangle(cornerRadius: 20).stroke(failed ? Palette.bad : Palette.dim, style: .init(lineWidth: 1, dash: [4, 3])))
                 }
             }
-            Text(failed ? "\(t("mobile.notDelivered")) · \(t.error(item.error ?? "internal"))"
-                : uploaded.map { t("mobile.image.uploading", ["done": "\($0)", "total": "\(images.count)"]) } ?? t("mobile.pending"))
-                .font(.app(13, relativeTo: .footnote)).foregroundStyle(failed ? Palette.bad : Palette.muted).multilineTextAlignment(.trailing)
+            // Looked at again every few seconds: past a while it says the network is slow.
+            TimelineView(.periodic(from: .now, by: 5)) { context in
+                Text(failed ? "\(t("mobile.notDelivered")) · \(t.error(item.error ?? "internal"))"
+                    : uploaded.map { t("mobile.image.uploading", ["done": "\($0)", "total": "\(images.count)"]) } ?? model.waiting(item, at: context.date))
+                    .font(.app(13, relativeTo: .footnote)).foregroundStyle(failed ? Palette.bad : Palette.muted).multilineTextAlignment(.trailing)
+            }
             if failed {
                 HStack(spacing: 16) {
                     Button(t("common.cancel")) { model.discard(item) }

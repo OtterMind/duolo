@@ -179,11 +179,15 @@ extension JSONValue {
                 #expect(error == "hostNotResponding")
             case .fileDiff:
                 Issue.record("a diff with an error")
+            case .overviewPatch(let p):
+                kinds.append("overviewPatch")
+                #expect(p.rev == 21 && p.base == 20 && p.removed == [5] && p.order == [3, 4] && p.tasks.count == 1)
+                #expect(p.set["badge"] == .int(2) && p.set["theme"] == .null)
             case .unknown:
                 Issue.record("\(c["name"].string) was not understood")
             }
         }
-        #expect(kinds == ["overview", "images", "events", "review", "result", "result", "notify", "notify", "notify", "notify", "reviewRound", "reviewRound", "reviewRound", "accounts", "accounts", "changes", "changes", "fileDiff", "fileDiff", "fileDiff"])
+        #expect(kinds == ["overviewPatch", "overview", "images", "events", "review", "result", "result", "notify", "notify", "notify", "notify", "reviewRound", "reviewRound", "reviewRound", "accounts", "accounts", "changes", "changes", "fileDiff", "fileDiff", "fileDiff"])
     }
 
     @Test func newerDesktopsDoNotBreakOldPhones() throws {
@@ -262,6 +266,21 @@ extension JSONValue {
 
 @Suite struct BehaviorContract {
     let contract = try! Repo.json("mobile/contract/behavior.json")
+
+    @Test func outboxStatus() throws {
+        for c in contract["outboxStatus"]["cases"].array {
+            let item = OutboxItem(id: "c", command: .openBot, at: 0, state: c["state"].string == "sent" ? .sent : .queued)
+            let out = item.status(computerOnline: c["computerOnline"].bool, now: (c["waited"].int ?? 0) * 1000)
+            #expect(out == c["out"].array.map(\.string), "\(c)")
+        }
+    }
+
+    @Test func overviewPatches() throws {
+        for c in contract["overviewPatch"]["cases"].array {
+            let patch = try c["patch"].decoded(OverviewPatch.self)
+            #expect(patch.apply(to: c["base"]) == c["next"], "\(c["name"].string)")
+        }
+    }
 
     /// 样例里只写关心的字段，其余补默认值。
     func task(_ partial: JSONValue) throws -> TaskOverview {

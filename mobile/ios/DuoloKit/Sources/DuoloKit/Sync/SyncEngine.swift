@@ -40,6 +40,11 @@ public actor SyncEngine {
         /// 心跳间隔，和多久没收到任何消息就算断了：网络悄悄断掉时（换网络、进电梯）半分钟左右发现，不让列表停在旧状态。
         public var ping: Duration = .seconds(15)
         public var silence: Duration = .seconds(35)
+        /// The server answers a ping at once: no word in this long after one means the connection is gone
+        /// (docs/design/realtime-sync.md, D5).
+        public var pong: Duration = .seconds(5)
+        /// Acknowledgements wait this long, or for `ackBatch` of them, and go together (D3).
+        public var ackDelay: Duration = .milliseconds(100)
         public var reply: Duration = .seconds(15)
         public var backoff: @Sendable (Int) -> Duration = { Backoff.jittered($0) }
 
@@ -56,7 +61,15 @@ public actor SyncEngine {
 
     public private(set) var link: Link = .connecting
     private var connection: (any RelayConnection)?
+    /// Counts connections, so a check meant for one doesn't close the next.
+    private var generation = 0
     private var lastHeard = ContinuousClock.now
+    /// Messages applied and not acknowledged yet (`ack`).
+    private var acks: [String] = []
+    private var acking: Task<Void, Never>?
+    static let ackBatch = 50
+    /// Waiting for the whole overview after a patch that didn't fit what is stored.
+    private var resyncing = false
     private var attempt = 0
     private var runner: Task<Void, Never>?
     private var sleeper: Task<Void, Never>?
@@ -68,7 +81,11 @@ public actor SyncEngine {
     /// 预先取过对话的任务（见 `warmUp`）。
     private var warmed: Set<Int64> = []
     /// 预先取对话的任务数。
-    static let warmTasks = 6
+    static let warmTasks = 3
+    /// How long the server keeps a request for a computer that is away: by then the phone has asked again.
+    static let requestTTL: Int64 = 30_000
+    /// How long an intent may still run, from when it was queued: the computer's `COMMAND_TTL_MS`.
+    static let commandTTL: Int64 = 7 * 24 * 3600 * 1000
     /// 在等结果的实时命令（回答、打断）。
     private var live: [String: CheckedContinuation<Void, any Error>] = [:]
     /// The decisions waiting for their result (they aren't in the outbox).
@@ -202,6 +219,8 @@ public actor SyncEngine {
             let connection = try await transport.open(server: computer.server, token: token)
             guard !Task.isCancelled else { connection.close(); return 0 }
             self.connection = connection
+            generation += 1
+            acks = []
             lastHeard = .now
             let heartbeat = Task { [weak self] in
                 while !Task.isCancelled {
@@ -230,11 +249,58 @@ public actor SyncEngine {
         if ContinuousClock.now - lastHeard > timing.silence {
             connection?.close()
         } else {
-            await transmit(.ping)
-            if link == .connected(computerOnline: true) {
-                await request(.sync(rev: try? store.overviewRevision(computer.id), features: PhoneFeature.all))
-            }
+            await probe()
+            if link == .connected(computerOnline: true) { await sync() }
         }
+    }
+
+    /// Pings the server; no word back within `timing.pong` closes the connection, to connect again at once.
+    private func probe() async {
+        guard connection != nil else { return }
+        let sent = ContinuousClock.now
+        let current = generation
+        await transmit(.ping)
+        Task { [weak self, pong = timing.pong] in
+            try? await Task.sleep(for: pong)
+            await self?.closeIfSilent(since: sent, generation: current)
+        }
+    }
+
+    private func closeIfSilent(since sent: ContinuousClock.Instant, generation current: Int) {
+        guard current == generation, lastHeard < sent else { return }
+        connection?.close()
+    }
+
+    /// Tells the computer the overview this phone has, what it reads and the tasks it watches.
+    private func sync(rev: Int64?? = nil) async {
+        let rev = rev ?? (try? store.overviewRevision(computer.id))
+        await request(.sync(rev: rev, features: PhoneFeature.all, watching: watching()))
+    }
+
+    /// The tasks whose new events this phone wants pushed: the one open, and Duolo Bot's.
+    private func watching() -> [Int64] {
+        let bot = (try? store.overview(computer.id))?.bot
+        return Array(Set([focus, bot].compactMap { $0 })).sorted()
+    }
+
+    /// Acknowledges a message applied; they go together, a few at a time (D3).
+    private func ack(_ id: String) async {
+        acks.append(id)
+        if acks.count >= Self.ackBatch { return await flushAcks() }
+        guard acking == nil else { return }
+        acking = Task { [weak self, delay = timing.ackDelay] in
+            try? await Task.sleep(for: delay)
+            await self?.flushAcks()
+        }
+    }
+
+    private func flushAcks() async {
+        acking?.cancel()
+        acking = nil
+        guard !acks.isEmpty else { return }
+        let ids = acks
+        acks = []
+        await transmit(.ack(ids))
     }
 
     // MARK: 收
@@ -259,12 +325,12 @@ public actor SyncEngine {
         case .message(let id, let from, let body):
             // 同一账号的其他设备发来的不归这里管，但要确认掉，不然会一直补发。
             guard from == computer.id, let plaintext = try? channel.open(body, id: id, from: from, to: computer.deviceId) else {
-                await transmit(.ack([id]))
+                await ack(id)
                 return
             }
             do {
                 try await apply(plaintext)
-                await transmit(.ack([id]))
+                await ack(id)
             } catch {
                 #if DEBUG
                 print("duolo: message \(id) not applied: \(error)")
@@ -311,9 +377,23 @@ public actor SyncEngine {
         }
         switch message {
         case .overview(let overview):
+            resyncing = false
             if try store.save(overview, for: computer.id) {
                 emit(.overview)
                 await warmUp()
+            }
+        case .overviewPatch(let patch):
+            switch try store.apply(patch, for: computer.id) {
+            case .applied:
+                emit(.overview)
+                await warmUp()
+            case .stale:
+                break
+            case .missing(let rev):
+                // A patch went missing: the computer sends the whole overview for the one this phone has.
+                guard !resyncing else { return }
+                resyncing = true
+                await sync(rev: .some(rev))
             }
         case .events(let task, let events, let latest):
             // 没打开过、也没在预先取的任务不存事件，列表用总览就够了。
@@ -380,7 +460,8 @@ public actor SyncEngine {
 
     /// 电脑在线了：要最新的总览，接着补打开着的任务。
     private func catchUp() async {
-        await request(.sync(features: PhoneFeature.all))
+        resyncing = false
+        await sync()
         if let focus { await fetch(focus) }
         for wanted in wantedRounds { await request(.reviewRound(task: wanted.task, round: wanted.round)) }
     }
@@ -408,10 +489,13 @@ public actor SyncEngine {
         }
     }
 
-    /// 打开、离开任务。
+    /// 打开、离开任务。The computer hears which task is open, to push only its new events.
     public func open(_ task: Int64?) async {
+        let changed = focus != task
         focus = task
-        if let task, link == .connected(computerOnline: true) { await fetch(task) }
+        guard link == .connected(computerOnline: true) else { return }
+        if changed { await sync() }
+        if let task { await fetch(task) }
     }
 
     /// Asks for an earlier round of a task's review (it arrives as a `.task` change, or `.roundUnavailable`); while the
@@ -447,8 +531,9 @@ public actor SyncEngine {
         return true
     }
 
-    /// 下拉刷新。
+    /// 下拉刷新, and back in the foreground: a connection that went quiet meanwhile is found within `timing.pong`.
     public func refresh() async {
+        if case .connected = link { await probe() }
         if link == .connected(computerOnline: true) { await catchUp() } else { nudge() }
     }
 
@@ -478,6 +563,8 @@ public actor SyncEngine {
             }
             return
         }
+        // Tapped again before its result: the one waiting is enough.
+        if command.isOnce, (try? store.outbox(computer.id))?.contains(where: { $0.command == command && $0.state != .failed }) == true { return }
         do { try store.enqueue(item, for: computer.id) } catch { throw AppError.storage }
         emit(.outbox)
         pump()
@@ -530,11 +617,13 @@ public actor SyncEngine {
 
     /// On reconnecting, every intent without a result goes again with its own id (rule 2), not only those the server
     /// hadn't taken: the computer may have taken one from its mailbox and quit before answering. It runs each id once.
-    /// A task's messages go in the order they were written: one whose images can't go up yet holds back those after it
-    /// for the same task (and new tasks behind a new task).
+    /// A task's messages go in the order they were written: one whose images aren't up yet holds back those after it
+    /// for the same task (and new tasks behind a new task). Images go up after everything that needn't wait for them
+    /// went, so one task's photos don't hold back another task's messages (docs/design/realtime-sync.md, D4).
     private func sendOutbox() async {
         guard case .connected = link else { return }
         var held: Set<Int64?> = []
+        var withImages: [OutboxItem] = []
         for item in (try? store.outbox(computer.id)) ?? [] where item.state != .failed && !pumped.contains(item.id) {
             // A decision an older version of the app queued: not sent late (rule 1).
             if item.command.isLive {
@@ -544,16 +633,39 @@ public actor SyncEngine {
             }
             let lane = item.command.task
             if held.contains(lane) { continue }
+            if !imagesToUpload(item).isEmpty {
+                held.insert(lane)
+                withImages.append(item)
+                continue
+            }
+            guard await transmitQueued(item) else { return }
+        }
+        var sentSome = false
+        for item in withImages {
             switch await upload(item) {
             case .ready:
-                guard await send(.command(id: item.id, at: item.at, command: item.command), id: item.id) else { return }
-                pumped.insert(item.id)
+                guard await transmitQueued(item) else { return }
+                sentSome = true
             case .later:
-                held.insert(lane)
                 retryUploadsLater()
             case .failed:
                 continue
             }
+        }
+        // What waited behind them goes next.
+        if sentSome { pumpAgain = true }
+    }
+
+    private func transmitQueued(_ item: OutboxItem) async -> Bool {
+        guard await send(.command(id: item.id, at: item.at, command: item.command), id: item.id, ttl: remaining(item)) else { return false }
+        pumped.insert(item.id)
+        return true
+    }
+
+    /// The images of a queued message not on the server yet.
+    private func imagesToUpload(_ item: OutboxItem) -> [MessageImage] {
+        item.command.images.filter { image in
+            image.key != nil && uploaded[image.id].map { ContinuousClock.now - $0 < Self.uploadKept } != true
         }
     }
 
@@ -575,7 +687,7 @@ public actor SyncEngine {
 
     @discardableResult
     private func transmit(_ item: OutboxItem) async -> Bool {
-        await send(.command(id: item.id, at: item.at, command: item.command), id: item.id, transient: item.command.isLive)
+        await send(.command(id: item.id, at: item.at, command: item.command), id: item.id, transient: item.command.isLive, ttl: remaining(item))
     }
 
     enum Upload { case ready, later, failed }
@@ -584,9 +696,7 @@ public actor SyncEngine {
     /// fetches them when it runs it. `later` while they can't all go yet (offline, the server busy); when the server
     /// won't keep one, or this phone no longer has it, the message fails with why.
     private func upload(_ item: OutboxItem) async -> Upload {
-        let waiting = item.command.images.filter { image in
-            image.key != nil && uploaded[image.id].map { ContinuousClock.now - $0 < Self.uploadKept } != true
-        }
+        let waiting = imagesToUpload(item)
         if waiting.isEmpty { return .ready }
         let total = item.command.images.count
         uploading[item.id] = total - waiting.count
@@ -617,16 +727,20 @@ public actor SyncEngine {
     }
 
     private func request(_ message: PhoneMessage) async {
-        await send(message, id: UUID().uuidString.lowercased())
+        await send(message, id: UUID().uuidString.lowercased(), ttl: Self.requestTTL)
     }
 
+    /// `ttl`: how long the server may keep it for a computer that is away.
     @discardableResult
-    private func send(_ message: PhoneMessage, id: String, transient: Bool = false) async -> Bool {
+    private func send(_ message: PhoneMessage, id: String, transient: Bool = false, ttl: Int64? = nil) async -> Bool {
         guard let plaintext = try? JSONEncoder().encode(message),
             let body = try? channel.seal(plaintext, id: id, from: computer.deviceId, to: computer.id)
         else { return false }
-        return await transmit(.send(to: computer.id, id: id, body: body, transient: transient))
+        return await transmit(.send(to: computer.id, id: id, body: body, transient: transient, ttl: transient ? nil : ttl))
     }
+
+    /// What is left of an intent's time to run (at least a second: the computer answers one too late itself).
+    private func remaining(_ item: OutboxItem) -> Int64 { max(1000, item.at + Self.commandTTL - now()) }
 
     /// 不进离线信箱的消息（打开电脑本机网页的请求）。
     func sendTransient(_ plaintext: Data, id: String) async -> Bool {

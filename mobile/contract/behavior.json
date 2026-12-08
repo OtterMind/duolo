@@ -498,5 +498,18 @@
         "next": {"rev": 5, "tasks": [{"id": 3, "title": "c"}, {"id": 2, "title": "b"}]}
       }
     ]
+  },
+  "outboxStatus": {
+    "comment": "What a message or new task not answered yet says (docs/design/realtime-sync.md, D6), as locale keys joined with ' · '. While the computer is away it waits to be delivered; otherwise sending until the server has it (queued), then waiting for the computer (sent); past 15 seconds the network is slow too. Failed ones say why instead.",
+    "slowAfterSeconds": 15,
+    "cases": [
+      {"state": "queued", "computerOnline": true, "waited": 2, "out": ["mobile.sending"]},
+      {"state": "sent", "computerOnline": true, "waited": 2, "out": ["mobile.awaitingComputer"]},
+      {"state": "sent", "computerOnline": true, "waited": 20, "out": ["mobile.awaitingComputer", "mobile.slowNetwork"]},
+      {"state": "queued", "computerOnline": true, "waited": 15, "out": ["mobile.sending"]},
+      {"state": "queued", "computerOnline": true, "waited": 16, "out": ["mobile.sending", "mobile.slowNetwork"]},
+      {"state": "sent", "computerOnline": false, "waited": 20, "out": ["mobile.pending"]},
+      {"state": "queued", "computerOnline": false, "waited": 2, "out": ["mobile.pending"]}
+    ]
   }
 }

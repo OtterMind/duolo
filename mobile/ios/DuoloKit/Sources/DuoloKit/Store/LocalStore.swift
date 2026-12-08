@@ -31,6 +31,18 @@ public struct OutboxItem: Hashable, Sendable, Identifiable {
     public var error: String?
 }
 
+extension OutboxItem {
+    /// Past this long a message waiting for the computer also says the network is slow.
+    static let slowAfter: Int64 = 15_000
+
+    /// What it says while not answered (mobile/contract/behavior.json `outboxStatus`): locale keys, joined with " · ".
+    public func status(computerOnline: Bool, now: Int64) -> [String] {
+        guard computerOnline else { return ["mobile.pending"] }
+        let first = state == .queued ? "mobile.sending" : "mobile.awaitingComputer"
+        return now - at > Self.slowAfter ? [first, "mobile.slowNetwork"] : [first]
+    }
+}
+
 /// What the phone keeps. Writes go one at a time, each in a transaction: all of it or none. Reads go on a connection of
 /// their own and don't wait behind writes (WAL lets them run side by side, docs/design/realtime-sync.md, D2).
 public final class LocalStore: @unchecked Sendable {
@@ -158,19 +170,49 @@ public final class LocalStore: @unchecked Sendable {
             try db.transaction {
                 let current = try storedRevision(computer, in: db)
                 if let current, current >= overview.rev { return false }
-                try db.run("insert or replace into overview (computer, rev, json) values (?, ?, ?)", .text(computer), .int(overview.rev), .text(json))
-                // Most overviews have the same tasks as the one before: nothing to clean up after.
-                let tasks = Set(overview.tasks.map(\.id))
-                if kept[computer] != tasks {
-                    let keep = tasks.map(String.init).joined(separator: ",")
-                    for table in ["event", "review", "review_round"] {
-                        try db.run("delete from \(table) where computer = ? and task not in (\(keep))", .text(computer))
-                    }
-                }
-                kept[computer] = tasks
+                try replace(overview, json: json, for: computer)
                 return true
             }
         }
+    }
+
+    public enum Patched: Equatable, Sendable {
+        case applied
+        /// The phone has this one or a newer one already.
+        case stale
+        /// The phone's overview isn't the patch's base (it has `rev`, nil for none): the whole one is needed.
+        case missing(rev: Int64?)
+    }
+
+    /// Applies what changed in the overview, when the stored one is what it changed from.
+    public func apply(_ patch: OverviewPatch, for computer: String) throws -> Patched {
+        try sync {
+            try db.transaction {
+                let stored = try db.query("select rev, json from overview where computer = ?", .text(computer)) { ($0.int(0), $0.text(1)) }.first
+                guard let (rev, json) = stored else { return .missing(rev: nil) }
+                if rev >= patch.rev { return .stale }
+                if rev != patch.base { return .missing(rev: rev) }
+                let decoder = JSONDecoder()
+                let base = try decoder.decode(JSONValue.self, from: Data(json.utf8))
+                let overview = try decoder.decode(Overview.self, from: JSONEncoder().encode(patch.apply(to: base)))
+                try replace(overview, json: try Self.encode(overview), for: computer)
+                return .applied
+            }
+        }
+    }
+
+    /// Stores `overview` in place of the one there, inside a transaction on `queue`.
+    private func replace(_ overview: Overview, json: String, for computer: String) throws {
+        try db.run("insert or replace into overview (computer, rev, json) values (?, ?, ?)", .text(computer), .int(overview.rev), .text(json))
+        // Most overviews have the same tasks as the one before: nothing to clean up after.
+        let tasks = Set(overview.tasks.map(\.id))
+        if kept[computer] != tasks {
+            let keep = tasks.map(String.init).joined(separator: ",")
+            for table in ["event", "review", "review_round"] {
+                try db.run("delete from \(table) where computer = ? and task not in (\(keep))", .text(computer))
+            }
+        }
+        kept[computer] = tasks
     }
 
     // MARK: 事件

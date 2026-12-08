@@ -13,6 +13,8 @@ final class FakeRelay: RelayTransport, RelayConnection, @unchecked Sendable {
     private var opens = 0
     private var greeted = 0
     var refuse = false
+    /// Answers pings as the server does; off for a connection that went dead.
+    var answersPings = true
 
     var openCount: Int { lock.withLock { opens } }
     var sent: [JSONValue] { lock.withLock { sentFrames } }
@@ -29,6 +31,8 @@ final class FakeRelay: RelayTransport, RelayConnection, @unchecked Sendable {
     func send(_ text: String) async throws {
         let frame = try JSONDecoder().decode(JSONValue.self, from: Data(text.utf8))
         lock.withLock { sentFrames.append(frame) }
+        // As the server does.
+        if frame["type"].string == "ping" && answersPings { push(.object(["type": .string("pong")])) }
     }
 
     func receive() async throws -> String {
@@ -469,8 +473,70 @@ func events(_ range: ClosedRange<Int>, latest: Int, task: Int = 3) -> String {
             $0.ping = .milliseconds(20)
             $0.silence = .milliseconds(60)
         }
+        rig.relay.answersPings = false
         try await rig.online()
         try await until("ping") { rig.relay.sent.contains { $0["type"].string == "ping" } }
+        try await until("reconnect") { rig.relay.openCount >= 2 }
+        await rig.engine.stop()
+    }
+
+    @Test func appliesWhatChangedInTheOverviewAndAsksForAllOfItWhenOneWentMissing() async throws {
+        let rig = try Rig()
+        try await rig.online()
+        rig.desktop(overview(rev: 1, tasks: [(3, 6), (4, 2)]), id: "o")
+        try await until("overview") { rig.acked.contains("o") }
+        rig.desktop(#"{"v":1,"type":"overview_patch","rev":2,"base":1,"tasks":[{"id":4,"project":"shop","title":"Renamed","status":"idle","state":"written","writer":{"kind":"claude","name":"Claude"},"reviewer":{"kind":"codex","name":"Codex"},"updatedAt":2,"seq":3}],"removed":[3]}"#, id: "p")
+        try await until("patched") { try rig.store.overviewRevision("mac") == 2 }
+        let tasks = try #require(try rig.store.overview("mac")).tasks
+        #expect(tasks.map(\.id) == [4] && tasks[0].title == "Renamed")
+        // One went missing: the next doesn't fit, and the phone asks once for all of it, saying what it has.
+        let asked = { rig.received.filter { $0["type"].string == "sync" && $0["rev"].int == 2 }.count }
+        let before = asked()
+        rig.desktop(#"{"v":1,"type":"overview_patch","rev":5,"base":4,"set":{"writer":"codex"}}"#, id: "p5")
+        rig.desktop(#"{"v":1,"type":"overview_patch","rev":6,"base":5,"set":{"writer":"aider"}}"#, id: "p6")
+        try await until("asked") { rig.acked.contains("p6") && asked() > before }
+        #expect(asked() == before + 1)
+        #expect(try rig.store.overviewRevision("mac") == 2)
+        rig.desktop(overview(rev: 6, tasks: [(4, 3)]), id: "whole")
+        try await until("whole") { try rig.store.overviewRevision("mac") == 6 }
+        await rig.engine.stop()
+    }
+
+    @Test func tellsTheComputerWhichTaskIsOpenAndAcknowledgesTogether() async throws {
+        let rig = try Rig { $0.ackDelay = .milliseconds(50) }
+        try await rig.online()
+        #expect(rig.received.contains { $0["type"].string == "sync" && $0["features"].array.contains(.string("overview_patch")) })
+        await rig.engine.open(3)
+        try await until("watching") { rig.received.contains { $0["type"].string == "sync" && $0["watching"] == .array([.int(3)]) } }
+        await rig.engine.open(nil)
+        try await until("left") { rig.received.contains { $0["type"].string == "sync" && $0["watching"] == .array([]) } }
+        for id in ["a", "b", "c"] { rig.desktop(overview(rev: 1, tasks: [(3, 6)]), id: id) }
+        try await until("acked") { rig.acked.count == 3 }
+        #expect(rig.relay.sent.filter { $0["type"].string == "ack" }.count == 1, "one acknowledgement for the three")
+        // Requests wait for an absent computer only a little; intents as long as they may run.
+        #expect(rig.relay.sent.contains { $0["type"].string == "send" && $0["ttl"].int == 30_000 })
+        await rig.engine.stop()
+    }
+
+    @Test func anIntentTappedAgainBeforeItsResultGoesOnce() async throws {
+        let rig = try Rig()
+        try await rig.engine.submit(.newBotConversation)
+        try await rig.engine.submit(.newBotConversation)
+        try await rig.engine.submit(.sendMessage(task: 3, text: "yes"))
+        try await rig.engine.submit(.sendMessage(task: 3, text: "yes"))
+        #expect(try rig.store.outbox("mac").map(\.command.name) == ["new_bot_conversation", "send_message", "send_message"])
+    }
+
+    @Test func aPingNotAnsweredSoonReconnects() async throws {
+        let rig = try Rig {
+            $0.ping = .seconds(60)
+            $0.silence = .seconds(60)
+            $0.pong = .milliseconds(50)
+        }
+        try await rig.online()
+        // Back in the foreground on a connection that went dead meanwhile: found long before the silence runs out.
+        rig.relay.answersPings = false
+        await rig.engine.refresh()
         try await until("reconnect") { rig.relay.openCount >= 2 }
         await rig.engine.stop()
     }

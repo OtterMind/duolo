@@ -124,12 +124,15 @@ pub fn start() {
     let _ = LAUNCH.set(Launch { env: launch, from_cache, cache: cache.clone() });
     duolo_core::process::expect_shell_env();
     std::thread::spawn(move || {
+        let started = std::time::Instant::now();
         for attempt in 0..=RETRIES {
             if read_and_publish(if attempt == 0 { TIMEOUT } else { SLOW_TIMEOUT }) {
+                eprintln!("shell env: read in {} ms", started.elapsed().as_millis());
                 return;
             }
             // Too slow the first time: what waits for it goes on with what there is.
             if attempt == 0 {
+                eprintln!("shell env: no answer in {} s, going on without it", TIMEOUT.as_secs());
                 duolo_core::process::settle_shell_env();
             }
             std::thread::sleep(RETRY_EVERY);

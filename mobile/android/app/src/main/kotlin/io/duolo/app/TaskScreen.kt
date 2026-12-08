@@ -630,8 +630,11 @@ fun Composer(
     removeImage: (MessageImage) -> Unit = {},
     send: (String) -> Unit,
 ) {
-    val t = LocalModel.current.t
-    val hasImages = !images.isNullOrEmpty()
+    val model = LocalModel.current
+    val t = model.t
+    val hasImages = !images.isNullOrEmpty() || (images != null && model.preparingImages > 0)
+    // Photos still being made ready go with this message, not the next.
+    val ready = model.preparingImages == 0
     Column(modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp)).background(palette.raised)) {
         if (images != null && hasImages) DraftImages(images, removeImage)
         Row(
@@ -661,10 +664,10 @@ fun Composer(
                     }
                 } else {
                     Box(
-                        Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button) {
+                        Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button, enabled = ready) {
                             send(text.trim())
                             change("")
-                        }.semantics { contentDescription = t("mobile.send") },
+                        }.semantics { contentDescription = t("mobile.send") }.alpha(if (ready) 1f else 0.45f),
                         Alignment.Center,
                     ) {
                         Box(Modifier.size(36.dp).clip(CircleShape).background(palette.green), Alignment.Center) {

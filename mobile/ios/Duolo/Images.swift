@@ -12,7 +12,7 @@ struct ImageButton: View {
     @State private var shooting = false
     @State private var picked: [PhotosPickerItem] = []
 
-    private var room: Int { MessageImage.max - images.count }
+    private var room: Int { MessageImage.max - images.count - model.preparingImages }
 
     var body: some View {
         let t = model.t
@@ -30,17 +30,25 @@ struct ImageButton: View {
         .onChange(of: picked) { _, items in
             guard !items.isEmpty else { return }
             picked = []
+            let taken = Array(items.prefix(max(room, 0)))
+            // Their places are kept, and the message waits, until they are ready.
+            model.preparingImages += taken.count
             Task {
-                for item in items.prefix(room) {
+                for item in taken {
                     if let data = try? await item.loadTransferable(type: Data.self), let image = await model.addImage(data) {
                         images.append(image)
                     }
+                    model.preparingImages -= 1
                 }
             }
         }
         .fullScreenCover(isPresented: $shooting) {
             CameraPicker { data in
-                Task { if let image = await model.addImage(data) { images.append(image) } }
+                model.preparingImages += 1
+                Task {
+                    if let image = await model.addImage(data) { images.append(image) }
+                    model.preparingImages -= 1
+                }
             }
             .ignoresSafeArea()
         }
@@ -55,6 +63,9 @@ struct DraftImages: View {
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
+                ForEach(0..<model.preparingImages, id: \.self) { _ in
+                    ProgressView().frame(width: 56, height: 56).background(Palette.raised, in: .rect(cornerRadius: 10))
+                }
                 ForEach(images) { image in
                     Thumbnail(image: image, side: 56)
                         .overlay(alignment: .topTrailing) {
@@ -81,7 +92,9 @@ struct MessageImages: View {
     @State private var open: MessageImage?
 
     var body: some View {
-        HStack(spacing: 6) {
+        // Up to three a row: all nine of a message fit on a phone, each to open.
+        let columns = Array(repeating: GridItem(.fixed(images.count == 1 ? 160 : 88), spacing: 6), count: min(images.count, 3))
+        LazyVGrid(columns: columns, alignment: .trailing, spacing: 6) {
             ForEach(images) { image in
                 Button { open = image } label: { Thumbnail(image: image, side: images.count == 1 ? 160 : 88) }
                     .buttonStyle(.plain)

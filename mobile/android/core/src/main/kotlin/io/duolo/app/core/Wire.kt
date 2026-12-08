@@ -546,13 +546,22 @@ data class MessageImage(
     /** Base64, 32 bytes: opens the copy sealed onto the server. Null once the computer has it. */
     @EncodeDefault(EncodeDefault.Mode.NEVER) val key: String? = null,
 ) {
-    /** The file extension the computer and this phone keep it under. */
-    val fileExtension: String
+    /** The file extension the computer and this phone keep it under; null for a type Duolo doesn't take. */
+    val fileExtension: String?
         get() = when (mime) {
+            "image/jpeg" -> "jpg"
             "image/png" -> "png"
             "image/webp" -> "webp"
             "image/gif" -> "gif"
-            else -> "jpg"
+            else -> null
+        }
+
+    /** Its file's name, when its id and type are ones Duolo makes (`Image::valid_id`): an id from an event can't name a
+     *  file anywhere else. */
+    val fileName: String?
+        get() {
+            val allowed = id.length in 16..64 && id.all { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == '-' || it == '_' }
+            return fileExtension?.takeIf { allowed }?.let { "$id.$it" }
         }
 
     companion object {

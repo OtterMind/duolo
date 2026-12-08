@@ -180,7 +180,7 @@ fun NewTaskScreen(initial: String, close: () -> Unit) {
     val selectedReviewer = reviewer?.takeIf { kind -> overview?.agents?.any { it.kind == kind } == true }
     val writerKind = selectedWriter ?: overview?.writer.orEmpty()
     val reviewerKind = selectedReviewer ?: overview?.reviewer.orEmpty()
-    val ready = prompt.isNotBlank() && !sending && chosen != null && writerKind.isNotEmpty()
+    val ready = prompt.isNotBlank() && !sending && chosen != null && writerKind.isNotEmpty() && model.preparingImages == 0
 
     Column(Modifier.fillMaxSize().background(palette.bg).statusBarsPadding().imePadding().navigationBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 16.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -209,7 +209,7 @@ fun NewTaskScreen(initial: String, close: () -> Unit) {
                 if (prompt.isEmpty()) Label(t("mobile.new.prompt"), size = 17.sp, color = palette.muted)
                 field()
             }
-            if (images.isNotEmpty()) DraftImages(images) { gone -> images = images - gone }
+            if (images.isNotEmpty() || model.preparingImages > 0) DraftImages(images) { gone -> images = images - gone }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Row(
                     Modifier.weight(1f).clickable(role = Role.Button) { expanded = !expanded }.defaultMinSize(minHeight = 48.dp),

@@ -68,7 +68,8 @@ class ServerApi(private val server: String, http: OkHttpClient) : ImageServer {
             throw AppError.network
         }
         response.use {
-            if (it.isSuccessful) return
+            // 409: kept already, from a try whose answer was lost (sealed again since, so not the same bytes).
+            if (it.isSuccessful || it.code == 409) return
             val text = runCatching { it.body?.string().orEmpty() }.getOrDefault("")
             val code = runCatching { (WireJson.decodeFromString<JsonObject>(text)["error"] as? JsonPrimitive)?.contentOrNull }.getOrNull()
             throw when (it.code) {

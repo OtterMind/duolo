@@ -379,7 +379,8 @@ fn on_phone_message(link: &Link, phone: &str, message: PhoneMessage) -> Result<(
                 let phone = phone.to_string();
                 let host = Arc::clone(&link.inner.host);
                 let started = now_ms();
-                thread::spawn(move || {
+                let lane = lane(&command);
+                Arc::clone(&link.inner.lanes).run(lane, move || {
                     let creates = matches!(
                         command,
                         Command::CreateTask { .. } | Command::Handoff { mode: HandoffMode::Fork, .. }
@@ -411,6 +412,59 @@ fn on_phone_message(link: &Link, phone: &str, message: PhoneMessage) -> Result<(
         },
     }
     Ok(())
+}
+
+/// The task whose messages a command must keep its place among: a message with images takes a while to receive, and
+/// one sent after it mustn't overtake it. Decisions (answers, interrupts) go at once.
+fn lane(command: &Command) -> Option<u64> {
+    if command.is_live() {
+        return None;
+    }
+    serde_json::to_value(command).ok()?.get("task")?.as_u64()
+}
+
+type Job = Box<dyn FnOnce() + Send>;
+
+/// Commands run on threads of their own (one may take seconds), except those of one task, which run one after
+/// another in the order they came.
+#[derive(Default)]
+pub(crate) struct Lanes(std::sync::Mutex<std::collections::HashMap<u64, std::collections::VecDeque<Job>>>);
+
+impl Lanes {
+    pub(crate) fn run(self: Arc<Self>, lane: Option<u64>, job: impl FnOnce() + Send + 'static) {
+        let Some(lane) = lane else {
+            thread::spawn(job);
+            return;
+        };
+        let mut lanes = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(queue) = lanes.get_mut(&lane) {
+            // Its thread takes it after those before it.
+            queue.push_back(Box::new(job));
+            return;
+        }
+        lanes.insert(lane, Default::default());
+        drop(lanes);
+        thread::spawn(move || {
+            job();
+            self.drain(lane);
+        });
+    }
+
+    fn drain(&self, lane: u64) {
+        loop {
+            let next = {
+                let mut lanes = self.0.lock().unwrap_or_else(|p| p.into_inner());
+                match lanes.get_mut(&lane).and_then(|q| q.pop_front()) {
+                    Some(job) => job,
+                    None => {
+                        lanes.remove(&lane);
+                        return;
+                    }
+                }
+            };
+            next();
+        }
+    }
 }
 
 fn finish_attempt(link: &Link, id: &str, at: u64, result: &duolo_core::CommandResult, creates: bool) {
@@ -507,5 +561,26 @@ mod tests {
         assert_eq!(connect_url("https://relay.example.org/").unwrap(), "wss://relay.example.org/v1/connect");
         assert_eq!(connect_url("http://localhost:8787").unwrap(), "ws://localhost:8787/v1/connect");
         assert!(connect_url("relay.example.org").is_err());
+    }
+
+    #[test]
+    fn a_tasks_commands_run_in_the_order_they_came() {
+        let lanes = Arc::new(Lanes::default());
+        let (done, order) = mpsc::channel();
+        for (lane, n, wait) in [(Some(3), 1, 200), (Some(3), 2, 0), (None, 9, 0), (Some(4), 5, 0), (Some(3), 3, 0)] {
+            let done = done.clone();
+            Arc::clone(&lanes).run(lane, move || {
+                thread::sleep(Duration::from_millis(wait));
+                done.send(n).unwrap();
+            });
+        }
+        drop(done);
+        let order: Vec<i32> = order.iter().collect();
+        let task3: Vec<i32> = order.iter().copied().filter(|n| (1..=3).contains(n)).collect();
+        assert_eq!(task3, [1, 2, 3], "{order:?}");
+        // The others don't wait behind the slow one.
+        assert!(order.iter().position(|n| *n == 9) < order.iter().position(|n| *n == 1), "{order:?}");
+        assert!(order.iter().position(|n| *n == 5) < order.iter().position(|n| *n == 1), "{order:?}");
+        assert_eq!(lane(&Command::Interrupt { task: duolo_core::TaskId(3) }), None, "decisions go at once");
     }
 }

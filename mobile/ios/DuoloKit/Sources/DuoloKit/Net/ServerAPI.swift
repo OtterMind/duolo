@@ -81,6 +81,8 @@ public struct ServerAPI: Sendable {
         }
         switch (response as? HTTPURLResponse)?.statusCode ?? 0 {
         case 200..<300: return
+        // Kept already, from a try whose answer was lost (sealed again since, so not the same bytes).
+        case 409: return
         case 401: throw AppError.unauthorized
         case 413:
             let code = (try? JSONDecoder().decode(ErrorBody.self, from: data))?.error

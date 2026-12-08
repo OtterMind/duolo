@@ -133,8 +133,15 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
     var uploading by mutableStateOf<Map<String, Int>>(emptyMap())
         private set
 
-    /** The images this phone sent (docs/design/attachments.md). */
-    val images = ImageStore(java.io.File(app.filesDir, "attachments"))
+    /** The images this phone sent to the current computer (docs/design/attachments.md). */
+    var images by mutableStateOf(imageStore(null))
+        private set
+
+    /** Photos picked and still being made ready to send: the message waits for them. */
+    var preparingImages by mutableStateOf(0)
+
+    /** Each computer's images in a folder of its own. */
+    private fun imageStore(computer: String?) = ImageStore(java.io.File(java.io.File(app.filesDir, "attachments"), computer ?: "none"))
 
     /** 要告诉用户的错误，显示几秒。 */
     var problem by mutableStateOf<AppError?>(null)
@@ -273,6 +280,7 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         project = computer?.let { prefs.getString("scope.${it.id}", null) }
         reloadOverview()
         reloadOutbox()
+        images = imageStore(computer?.id)
         if (computer == null) return
         val secret = secrets.load(computer.id)
         val next = secret?.let { runCatching { SyncEngine(computer, it, store, transport, images = images) }.getOrNull() }
@@ -337,6 +345,8 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         } catch (e: AppError) {
             problem = e
         }
+        // The photos sent to it go with it.
+        withContext(Dispatchers.IO) { imageStore(computer.id).delete() }
         computers = store.computers()
         if (computer.id == current?.id) {
             engine = null
@@ -502,7 +512,10 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
 
     /** Keeps a picked or taken photo for a message; null (and says why) when it can't be read. */
     suspend fun addImage(uri: android.net.Uri): MessageImage? {
-        val image = withContext(Dispatchers.IO) { Photos.prepare(app, uri)?.let { (jpeg, w, h) -> images.add(jpeg, w, h) } }
+        val images = images
+        // Those of messages still waiting to go aren't taken out to make room.
+        val waiting = outbox.flatMap { item -> item.command.images.map { it.id } }.toSet()
+        val image = withContext(Dispatchers.IO) { Photos.prepare(app, uri)?.let { (jpeg, w, h) -> images.add(jpeg, w, h, waiting) } }
         if (image == null) problem = AppError("imageUnreadable")
         return image
     }

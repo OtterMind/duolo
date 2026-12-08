@@ -51,13 +51,24 @@ public struct MessageImage: Codable, Hashable, Sendable, Identifiable {
         try c.encodeIfPresent(key, forKey: .key)
     }
 
-    /// The file extension the computer and this phone keep it under.
-    public var fileExtension: String {
+    /// The file extension the computer and this phone keep it under; nil for a type Duolo doesn't take.
+    public var fileExtension: String? {
         switch mime {
+        case "image/jpeg": "jpg"
         case "image/png": "png"
         case "image/webp": "webp"
         case "image/gif": "gif"
-        default: "jpg"
+        default: nil
         }
+    }
+
+    /// Its file's name, when its id and type are ones Duolo makes (`Image::valid_id`): an id from an event can't
+    /// name a file anywhere else.
+    public var fileName: String? {
+        let allowed = (16...64).contains(id.utf8.count)
+            && id.utf8.allSatisfy { $0 == UInt8(ascii: "-") || $0 == UInt8(ascii: "_") || (UInt8(ascii: "0")...UInt8(ascii: "9")).contains($0)
+                || (UInt8(ascii: "a")...UInt8(ascii: "z")).contains($0) || (UInt8(ascii: "A")...UInt8(ascii: "Z")).contains($0) }
+        guard allowed, let fileExtension else { return nil }
+        return "\(id).\(fileExtension)"
     }
 }

@@ -7,6 +7,8 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -21,6 +23,7 @@ import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -31,6 +34,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.runtime.Composable
@@ -95,13 +99,31 @@ object Photos {
                 BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample })
             } ?: return null
             val scale = min(1.0, ImageStore.LONG_SIDE.toDouble() / max(decoded.width, decoded.height))
-            Bitmap.createScaledBitmap(decoded, max(1, (decoded.width * scale).toInt()), max(1, (decoded.height * scale).toInt()), true)
+            // Turned upright by hand: the EXIF tag that says how is dropped with the rest of the metadata.
+            val upright = Matrix().apply {
+                postScale(scale.toFloat(), scale.toFloat())
+                when (orientation(context, uri)) {
+                    ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> postScale(-1f, 1f)
+                    ExifInterface.ORIENTATION_ROTATE_180 -> postRotate(180f)
+                    ExifInterface.ORIENTATION_FLIP_VERTICAL -> postScale(1f, -1f)
+                    ExifInterface.ORIENTATION_TRANSPOSE -> { postRotate(90f); postScale(-1f, 1f) }
+                    ExifInterface.ORIENTATION_ROTATE_90 -> postRotate(90f)
+                    ExifInterface.ORIENTATION_TRANSVERSE -> { postRotate(-90f); postScale(-1f, 1f) }
+                    ExifInterface.ORIENTATION_ROTATE_270 -> postRotate(-90f)
+                }
+            }
+            Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, upright, true)
         }
         // Only the pixels: no EXIF, GPS or maker notes.
         val out = ByteArrayOutputStream()
         bitmap.compress(Bitmap.CompressFormat.JPEG, ImageStore.QUALITY, out)
         Triple(out.toByteArray(), bitmap.width, bitmap.height)
     }.getOrNull()
+
+    private fun orientation(context: Context, uri: Uri): Int =
+        context.contentResolver.openInputStream(uri)?.use {
+            ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+        } ?: ExifInterface.ORIENTATION_NORMAL
 
     /** A content URI for a file of the app's, to hand to the camera or to share. */
     fun uri(context: Context, file: File): Uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
@@ -116,9 +138,18 @@ fun ImageButton(images: List<MessageImage>, add: (MessageImage) -> Unit) {
     val scope = rememberCoroutineScope()
     var menu by remember { mutableStateOf(false) }
     var shot by rememberSaveable { mutableStateOf<String?>(null) }
-    val room = MessageImage.MAX - images.size
+    val room = MessageImage.MAX - images.size - model.preparingImages
     fun take(uris: List<Uri>) = scope.launch {
-        for (uri in uris.take(room)) model.addImage(uri)?.let(add)
+        val taken = uris.take(max(room, 0))
+        // Their places are kept, and the message waits, until they are ready.
+        model.preparingImages += taken.size
+        for (uri in taken) {
+            try {
+                model.addImage(uri)?.let(add)
+            } finally {
+                model.preparingImages -= 1
+            }
+        }
     }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(MessageImage.MAX)) { take(it) }
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { taken ->
@@ -162,6 +193,11 @@ fun DraftImages(images: List<MessageImage>, remove: (MessageImage) -> Unit) {
         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 14.dp),
         Arrangement.spacedBy(10.dp),
     ) {
+        repeat(model.preparingImages) {
+            Box(Modifier.size(56.dp).clip(RoundedCornerShape(10.dp)).background(palette.raised), Alignment.Center) {
+                CircularProgressIndicator(Modifier.size(20.dp), color = palette.muted, strokeWidth = 2.dp)
+            }
+        }
         for (image in images) {
             Box {
                 Thumbnail(image, 56.dp)
@@ -186,10 +222,15 @@ fun DraftImages(images: List<MessageImage>, remove: (MessageImage) -> Unit) {
 @Composable
 fun MessageImages(images: List<MessageImage>, modifier: Modifier = Modifier) {
     var open by remember { mutableStateOf<MessageImage?>(null) }
-    Row(modifier.fillMaxWidth().padding(start = 48.dp), Arrangement.spacedBy(6.dp, Alignment.End)) {
-        for (image in images) {
-            Box(Modifier.clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button) { open = image }) {
-                Thumbnail(image, if (images.size == 1) 160.dp else 88.dp)
+    // Up to three a row: all nine of a message fit on a phone, each to open.
+    Column(modifier.fillMaxWidth().padding(start = 48.dp), Arrangement.spacedBy(6.dp), Alignment.End) {
+        for (row in images.chunked(3)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                for (image in row) {
+                    Box(Modifier.clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button) { open = image }) {
+                        Thumbnail(image, if (images.size == 1) 160.dp else 88.dp)
+                    }
+                }
             }
         }
     }

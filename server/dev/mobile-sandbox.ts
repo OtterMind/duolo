@@ -677,6 +677,10 @@ let socket: WebSocket | null = null;
 let wanted = true;
 const received: unknown[] = [];
 const done = new Map<string, unknown>();
+/** Commands still running (receiving their images), by id: one sent again meanwhile gets the same result. */
+const runningCommands = new Map<string, Promise<unknown>>();
+/** The last command of each task: the next waits for it. */
+const taskLanes = new Map<number, Promise<void>>();
 
 function sendTo(phone: Phone, message: object) {
   if (socket?.readyState !== WebSocket.OPEN) return;
@@ -1007,13 +1011,26 @@ function onPhoneMessage(phone: Phone, text: string) {
         done.set(message.id, result);
         return sendTo(phone, { v: 1, type: "result", id: message.id, result });
       }
-      // Images come first, off the server; one that can't be had refuses the command.
-      void receiveImages(message.command)
-        .then(execute, (err) => (console.error("[sandbox]", err), { ok: false, error: "imageUnavailable" }))
-        .then((result) => {
-          done.set(message.id, result);
-          sendTo(phone, { v: 1, type: "result", id: message.id, result });
-        });
+      // Sent again while still running (its images being received): answered once it's done, not run twice.
+      const running = runningCommands.get(message.id);
+      if (running) {
+        void running.then((result) => sendTo(phone, { v: 1, type: "result", id: message.id, result }));
+        return;
+      }
+      // Images come first, off the server; one that can't be had refuses the command. A task's commands run in the
+      // order they came, as on the computer: one waiting for its images holds back those after it.
+      const lane = typeof message.command.task === "number" && !live ? message.command.task : null;
+      const before = lane === null ? Promise.resolve() : (taskLanes.get(lane) ?? Promise.resolve());
+      const result = before
+        .then(() => receiveImages(message.command))
+        .then(execute, (err) => (console.error("[sandbox]", err), { ok: false, error: "imageUnavailable" }));
+      runningCommands.set(message.id, result);
+      if (lane !== null) taskLanes.set(lane, result.then(() => undefined));
+      void result.then((result) => {
+        done.set(message.id, result);
+        runningCommands.delete(message.id);
+        sendTo(phone, { v: 1, type: "result", id: message.id, result });
+      });
       return;
     }
   }

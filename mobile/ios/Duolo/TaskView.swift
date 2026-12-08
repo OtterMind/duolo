@@ -544,7 +544,7 @@ struct Composer: View {
     let send: (String) -> Void
 
     private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var hasImages: Bool { images?.wrappedValue.isEmpty == false }
+    private var hasImages: Bool { images?.wrappedValue.isEmpty == false || (images != nil && model.preparingImages > 0) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -586,6 +586,8 @@ struct Composer: View {
                         .frame(width: 44, height: 52)
                 }
                 .accessibilityLabel(t("mobile.send"))
+                // Photos still being made ready go with this message, not the next.
+                .disabled(model.preparingImages > 0).opacity(model.preparingImages > 0 ? 0.45 : 1)
             }
         }
         .padding(.trailing, 4)

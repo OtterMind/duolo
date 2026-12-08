@@ -115,6 +115,8 @@ struct Inner {
     /// Even while connected or connecting, odd while paused. A transition invalidates queued pushes.
     remote_generation: AtomicUsize,
     log: log::Log,
+    /// Phone commands for one task, run in the order they came (see `relay::Lanes`).
+    lanes: Arc<relay::Lanes>,
 }
 
 struct Shared {
@@ -179,6 +181,7 @@ impl Link {
                 localhost: Arc::default(),
                 recent: localhost::Recent::default(),
                 remote_generation: AtomicUsize::new(0),
+                lanes: Arc::default(),
             }),
         };
         if let Err(err) = link.save() {

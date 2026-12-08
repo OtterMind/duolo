@@ -29,6 +29,9 @@ import java.util.Base64
 import java.util.UUID
 import kotlin.coroutines.coroutineContext
 
+/** Less than the server keeps an image the computer hasn't taken (a week). */
+private const val UPLOAD_KEPT_MS = 6L * 24 * 3600 * 1000
+
 private val uncertainCreationErrors = setOf("commandUnconfirmed", "hostNotConnected", "hostDisconnected", "hostNotResponding", "noReply")
 
 /** 预先取对话的任务数（见 [SyncEngine] 的 warmUp）。和 iOS 一样。 */
@@ -132,8 +135,9 @@ class SyncEngine(
     /** Earlier review rounds asked for and not answered yet, by task and round: asked again once the computer is back. */
     private val wantedRounds = mutableSetOf<Pair<Long, Int>>()
 
-    /** Images sealed onto the server already (their ids), so a message sent again doesn't send them again. */
-    private val uploaded = mutableSetOf<String>()
+    /** Images sealed onto the server already (their ids) and when, so a message sent again doesn't send them again while
+     *  the server still keeps them ([UPLOAD_KEPT_MS]). */
+    private val uploaded = mutableMapOf<String, Long>()
     private val uploadState = MutableStateFlow<Map<String, Int>>(emptyMap())
 
     /** Queued messages whose images are going up now, and how many of them are up. */
@@ -141,6 +145,17 @@ class SyncEngine(
 
     /** 打开电脑本机网页时在等的请求（见 [load]）。 */
     private val localhost = LocalhostTunnel()
+
+    /** The outbox going out ([pump]): one pass at a time, in the order queued. */
+    private var pumping: Job? = null
+    private var pumpAgain = false
+    /** The next pass sends everything again: a new connection, or the computer back. */
+    private var pumpAll = false
+    /** Sent on this connection already (passes after [submit] send only what is new). */
+    private val pumped = mutableSetOf<String>()
+    /** Images that couldn't go up for now (offline, the server busy): tried again after a wait that grows. */
+    private var uploadRetry: Job? = null
+    private var uploadAttempt = 0
 
     private fun emit(change: Change) {
         changeFlow.tryEmit(change)
@@ -247,7 +262,7 @@ class SyncEngine(
                 val peer = peers.firstOrNull { it.id == computer.id }
                 if (peer != null && peer.name != computer.name) runCatching { store.rename(computer.id, peer.name) }
                 linkState.value = Link.Connected(peer?.online ?: false)
-                flushOutbox()
+                pump(all = true)
                 if (peer?.online == true) catchUp()
             }
             "presence" -> {
@@ -255,7 +270,7 @@ class SyncEngine(
                 val online = m["online"]?.jsonPrimitive?.boolean ?: return
                 linkState.value = Link.Connected(online)
                 if (online) {
-                    flushOutbox()
+                    pump(all = true)
                     catchUp()
                 }
             }
@@ -350,6 +365,8 @@ class SyncEngine(
                 // A computer that no longer remembers a command it got (rule 2) can't tell whether it ran it.
                 val expired = result.error == "commandExpired" && queued?.state == OutboxItem.State.sent
                 val error = if (expired) AppError.noReply else AppError(result.error ?: "internal")
+                // Gone from the server meanwhile (the computer was away too long): they go up again with a retry.
+                if (result.error == "imageUnavailable") sent?.images?.forEach { uploaded.remove(it.id) }
                 when {
                     result.ok -> {
                         store.dequeue(message.id)
@@ -490,7 +507,7 @@ class SyncEngine(
                 throw AppError.storage
             }
             emit(Change.Outbox)
-            if (linkState.value is Link.Connected) transmit(item)
+            pump()
         }
         Unit
     }
@@ -499,10 +516,13 @@ class SyncEngine(
      *  rather than making a second one (docs/design/mobile-architecture-rules.md, rule 2). */
     suspend fun retry(id: String) = withContext(confined) {
         val item = store.outbox(computer.id).firstOrNull { it.id == id && it.state == OutboxItem.State.failed } ?: return@withContext
+        // The server may no longer have its images: they go up again (one still there is taken as it is).
+        item.command.images.forEach { uploaded.remove(it.id) }
         if (item.command is Command.CreateTask && item.error in uncertainCreationErrors) {
             store.mark(id, OutboxItem.State.sent)
             emit(Change.Outbox)
-            if (linkState.value is Link.Connected) transmit(item)
+            pumped -= id
+            pump()
             return@withContext
         }
         store.dequeue(id)
@@ -514,60 +534,110 @@ class SyncEngine(
         emit(Change.Outbox)
     }
 
+    /** Sends the outbox in the background, so receiving goes on meanwhile (an image may take a while to go up). [all]
+     *  sends every intent without a result again (see [sendOutbox]); otherwise only those not sent on this connection. */
+    private fun pump(all: Boolean = false) {
+        if (all) pumpAll = true
+        pumpAgain = true
+        if (pumping != null) return
+        pumping = scope.launch {
+            try {
+                while (pumpAgain) {
+                    pumpAgain = false
+                    if (pumpAll) {
+                        pumpAll = false
+                        pumped.clear()
+                    }
+                    sendOutbox()
+                }
+            } finally {
+                pumping = null
+            }
+        }
+    }
+
     /** Every intent without a result goes again with its own id (rule 2), not only those the server hadn't taken: the
-     *  computer may have taken one from its mailbox and quit before answering. It runs each id once. */
-    private fun flushOutbox() {
-        for (item in store.outbox(computer.id).filter { it.state != OutboxItem.State.failed }) {
+     *  computer may have taken one from its mailbox and quit before answering. It runs each id once. A task's messages go
+     *  in the order they were written: one whose images can't go up yet holds back those after it for the same task (and
+     *  new tasks behind a new task). */
+    private suspend fun sendOutbox() {
+        if (linkState.value !is Link.Connected) return
+        val held = mutableSetOf<Long?>()
+        for (item in store.outbox(computer.id)) {
+            if (item.state == OutboxItem.State.failed || item.id in pumped) continue
             // A decision an older version of the app queued: not sent late (rule 1).
             if (item.command.isLive) {
                 store.mark(item.id, OutboxItem.State.failed, "commandUnconfirmed")
                 emit(Change.Outbox)
-            } else transmit(item)
+                continue
+            }
+            val lane = item.command.task
+            if (lane in held) continue
+            when (upload(item)) {
+                Upload.Ready -> {
+                    if (!sendPlain(PhoneMessage.Run(item.id, item.at, item.command).toJson(), item.id)) return
+                    pumped += item.id
+                }
+                Upload.Later -> {
+                    held += lane
+                    retryUploadsLater()
+                }
+                Upload.Failed -> {}
+            }
         }
     }
 
-    private fun transmit(item: OutboxItem): Boolean {
-        if (!imagesUp(item)) return false
-        return sendPlain(PhoneMessage.Run(item.id, item.at, item.command).toJson(), item.id, item.command.isLive)
+    /** Tries the images again after a wait that grows with each try in a row that couldn't, with the same ids. */
+    private fun retryUploadsLater() {
+        if (uploadRetry != null) return
+        val delay = timing.backoff(uploadAttempt++)
+        uploadRetry = scope.launch {
+            delay(delay)
+            uploadRetry = null
+            pump()
+        }
     }
 
+    private fun transmit(item: OutboxItem): Boolean =
+        sendPlain(PhoneMessage.Run(item.id, item.at, item.command).toJson(), item.id, item.command.isLive)
+
+    private enum class Upload { Ready, Later, Failed }
+
     /**
-     * Whether the images of a queued message are on the server. When not, seals them onto it one after another and sends
-     * the message once they're up: the computer fetches them when it runs it. When the server won't keep one, or this
-     * phone no longer has it, the message fails with why.
+     * Seals the images of a queued message onto the server, one after another, before the message goes: the computer
+     * fetches them when it runs it. [Upload.Later] while they can't all go yet (offline, the server busy); when the server
+     * won't keep one, or this phone no longer has it, the message fails with why.
      */
-    private fun imagesUp(item: OutboxItem): Boolean {
-        val waiting = item.command.images.filter { it.key != null && it.id !in uploaded }
-        if (waiting.isEmpty()) return true
-        // Already going up (sent again while reconnecting): that one sends the message.
-        if (item.id in uploadState.value) return false
+    private suspend fun upload(item: OutboxItem): Upload {
+        val waiting = item.command.images.filter { image ->
+            image.key != null && uploaded[image.id].let { it == null || now() - it >= UPLOAD_KEPT_MS }
+        }
+        if (waiting.isEmpty()) return Upload.Ready
         val total = item.command.images.size
         fun progress(done: Int?) {
             uploadState.value = if (done == null) uploadState.value - item.id else uploadState.value + (item.id to done)
             emit(Change.Outbox)
         }
         progress(total - waiting.size)
-        scope.launch {
-            try {
-                for (image in waiting) {
-                    val data = images?.data(image)
-                    val key = image.key?.let { runCatching { Base64.getDecoder().decode(it) }.getOrNull() }
-                    if (data == null || key == null) throw AppError("imageUnavailable")
-                    imageServer.putImage(image.id, ImageSeal.seal(data, key, image.id), computer.id, token)
-                    uploaded += image.id
-                    progress((uploadState.value[item.id] ?: 0) + 1)
-                }
-                progress(null)
-                if (linkState.value is Link.Connected) transmit(item)
-            } catch (error: AppError) {
-                progress(null)
-                if (error != AppError.network) {
-                    store.mark(item.id, OutboxItem.State.failed, error.code)
-                    emit(Change.Outbox)
-                }
+        try {
+            for (image in waiting) {
+                val data = images?.data(image)
+                val key = image.key?.let { runCatching { Base64.getDecoder().decode(it) }.getOrNull() }
+                if (data == null || key == null) throw AppError("imageUnavailable")
+                imageServer.putImage(image.id, ImageSeal.seal(data, key, image.id), computer.id, token)
+                uploaded[image.id] = now()
+                uploadAttempt = 0
+                progress((uploadState.value[item.id] ?: 0) + 1)
             }
+            return Upload.Ready
+        } catch (error: AppError) {
+            if (error == AppError.network) return Upload.Later
+            store.mark(item.id, OutboxItem.State.failed, error.code)
+            emit(Change.Outbox)
+            return Upload.Failed
+        } finally {
+            progress(null)
         }
-        return false
     }
 
     private fun request(message: PhoneMessage) {

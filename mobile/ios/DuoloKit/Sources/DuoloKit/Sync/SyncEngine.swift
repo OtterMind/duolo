@@ -85,10 +85,23 @@ public actor SyncEngine {
     /// The images this phone sends (`ImageStore`); none in tests that send no images.
     private let images: ImageStore?
     private let api: ServerAPI
-    /// Images sealed onto the server already (their ids), so a message sent again doesn't send them again.
-    private var uploaded: Set<String> = []
+    /// Images sealed onto the server already (their ids) and when, so a message sent again doesn't send them again
+    /// while the server still keeps them (`uploadKept`).
+    private var uploaded: [String: ContinuousClock.Instant] = [:]
+    /// Less than the server keeps an image the computer hasn't taken (a week).
+    static let uploadKept: Duration = .seconds(6 * 24 * 3600)
     /// Queued messages whose images are going up now, and how many of them are up.
     public private(set) var uploading: [String: Int] = [:]
+    /// The outbox going out (`pump`): one pass at a time, in the order queued.
+    private var pumping: Task<Void, Never>?
+    private var pumpAgain = false
+    /// The next pass sends everything again: a new connection, or the computer back.
+    private var pumpAll = false
+    /// Sent on this connection already (passes after `submit` send only what is new).
+    private var pumped: Set<String> = []
+    /// Images that couldn't go up for now (offline, the server busy): tried again after a wait that grows.
+    private var uploadRetry: Task<Void, Never>?
+    private var uploadAttempt = 0
     /// 打开电脑本机网页时在等的请求（见 `SyncEngine+Localhost.swift`）。
     let localhost = LocalhostTunnel()
 
@@ -234,12 +247,15 @@ public actor SyncEngine {
             let peer = peers.first { $0.id == computer.id }
             if let name = peer?.name, name != computer.name { try? store.rename(computer.id, to: name) }
             set(.connected(computerOnline: peer?.online ?? false))
-            await flushOutbox()
+            pump(all: true)
             if peer?.online == true { await catchUp() }
         case .presence(let device, let online):
             guard device == computer.id else { return }
             set(.connected(computerOnline: online))
-            if online { await flushOutbox(); await catchUp() }
+            if online {
+                pump(all: true)
+                await catchUp()
+            }
         case .message(let id, let from, let body):
             // 同一账号的其他设备发来的不归这里管，但要确认掉，不然会一直补发。
             guard from == computer.id, let plaintext = try? channel.open(body, id: id, from: from, to: computer.deviceId) else {
@@ -326,6 +342,8 @@ public actor SyncEngine {
             // A computer that no longer remembers a command it got (rule 2) can't tell whether it ran it.
             let expired = result.error == "commandExpired" && queued?.state == .sent
             let error = expired ? AppError.noReply : AppError(result.error ?? "internal")
+            // Gone from the server meanwhile (the computer was away too long): they go up again with a retry.
+            if result.error == "imageUnavailable" { sent?.images.forEach { uploaded[$0.id] = nil } }
             if result.ok {
                 try store.dequeue(id)
                 finishLive(id, .success(()))
@@ -462,7 +480,7 @@ public actor SyncEngine {
         }
         do { try store.enqueue(item, for: computer.id) } catch { throw AppError.storage }
         emit(.outbox)
-        if case .connected = link { await transmit(item) }
+        pump()
     }
 
     /// Answers that don't say whether a task was made: retried with the same id, so the computer finds it rather than
@@ -471,10 +489,13 @@ public actor SyncEngine {
 
     public func retry(_ id: String) async throws {
         guard let item = try store.outbox(computer.id).first(where: { $0.id == id && $0.state == .failed }) else { return }
+        // The server may no longer have its images: they go up again (one still there is taken as it is).
+        item.command.images.forEach { uploaded[$0.id] = nil }
         if case .createTask = item.command, Self.uncertainCreationErrors.contains(item.error ?? "") {
             try store.mark(id, .sent)
             emit(.outbox)
-            if case .connected = link { await transmit(item) }
+            pumped.remove(id)
+            pump()
             return
         }
         try store.dequeue(id)
@@ -486,34 +507,87 @@ public actor SyncEngine {
         emit(.outbox)
     }
 
-    /// On reconnecting, every intent without a result goes again with its own id (rule 2), not only those the server hadn't taken:
-    /// the computer may have taken one from its mailbox and quit before answering. It runs each id once.
-    private func flushOutbox() async {
-        for item in (try? store.outbox(computer.id)) ?? [] where item.state != .failed {
+    /// Sends the outbox in the background, so receiving goes on meanwhile (an image may take a while to go up). `all`
+    /// sends every intent without a result again (see `sendOutbox`); otherwise only those not sent on this connection.
+    private func pump(all: Bool = false) {
+        if all { pumpAll = true }
+        pumpAgain = true
+        guard pumping == nil else { return }
+        pumping = Task { [weak self] in await self?.drainOutbox() }
+    }
+
+    private func drainOutbox() async {
+        while pumpAgain && !Task.isCancelled {
+            pumpAgain = false
+            if pumpAll {
+                pumpAll = false
+                pumped.removeAll()
+            }
+            await sendOutbox()
+        }
+        pumping = nil
+    }
+
+    /// On reconnecting, every intent without a result goes again with its own id (rule 2), not only those the server
+    /// hadn't taken: the computer may have taken one from its mailbox and quit before answering. It runs each id once.
+    /// A task's messages go in the order they were written: one whose images can't go up yet holds back those after it
+    /// for the same task (and new tasks behind a new task).
+    private func sendOutbox() async {
+        guard case .connected = link else { return }
+        var held: Set<Int64?> = []
+        for item in (try? store.outbox(computer.id)) ?? [] where item.state != .failed && !pumped.contains(item.id) {
             // A decision an older version of the app queued: not sent late (rule 1).
             if item.command.isLive {
                 try? store.mark(item.id, .failed, error: "commandUnconfirmed")
                 emit(.outbox)
-            } else {
-                await transmit(item)
+                continue
+            }
+            let lane = item.command.task
+            if held.contains(lane) { continue }
+            switch await upload(item) {
+            case .ready:
+                guard await send(.command(id: item.id, at: item.at, command: item.command), id: item.id) else { return }
+                pumped.insert(item.id)
+            case .later:
+                held.insert(lane)
+                retryUploadsLater()
+            case .failed:
+                continue
             }
         }
     }
 
-    @discardableResult
-    private func transmit(_ item: OutboxItem) async -> Bool {
-        guard await upload(item) else { return false }
-        return await send(.command(id: item.id, at: item.at, command: item.command), id: item.id, transient: item.command.isLive)
+    /// Tries the images again after a wait that grows with each try in a row that couldn't, with the same ids.
+    private func retryUploadsLater() {
+        guard uploadRetry == nil else { return }
+        let delay = timing.backoff(uploadAttempt)
+        uploadAttempt += 1
+        uploadRetry = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            await self?.retryUploads()
+        }
     }
 
+    private func retryUploads() {
+        uploadRetry = nil
+        pump()
+    }
+
+    @discardableResult
+    private func transmit(_ item: OutboxItem) async -> Bool {
+        await send(.command(id: item.id, at: item.at, command: item.command), id: item.id, transient: item.command.isLive)
+    }
+
+    enum Upload { case ready, later, failed }
+
     /// Seals the images of a queued message onto the server, one after another, before the message goes: the computer
-    /// fetches them when it runs it. False while they can't all go yet; when the server won't keep one, or this phone
-    /// no longer has it, the message fails with why.
-    private func upload(_ item: OutboxItem) async -> Bool {
-        let waiting = item.command.images.filter { $0.key != nil && !uploaded.contains($0.id) }
-        if waiting.isEmpty { return true }
-        // Already going up (sent again while reconnecting): that one sends the message.
-        guard uploading[item.id] == nil else { return false }
+    /// fetches them when it runs it. `later` while they can't all go yet (offline, the server busy); when the server
+    /// won't keep one, or this phone no longer has it, the message fails with why.
+    private func upload(_ item: OutboxItem) async -> Upload {
+        let waiting = item.command.images.filter { image in
+            image.key != nil && uploaded[image.id].map { ContinuousClock.now - $0 < Self.uploadKept } != true
+        }
+        if waiting.isEmpty { return .ready }
         let total = item.command.images.count
         uploading[item.id] = total - waiting.count
         emit(.outbox)
@@ -528,17 +602,18 @@ public actor SyncEngine {
                 }
                 let sealed = try ImageSeal.seal(data, key: key, id: image.id)
                 try await api.putImage(id: image.id, sealed: sealed, to: computer.id, token: token)
-                uploaded.insert(image.id)
+                uploaded[image.id] = .now
+                uploadAttempt = 0
                 uploading[item.id] = (uploading[item.id] ?? 0) + 1
                 emit(.outbox)
             } catch let error as AppError where error != .network {
                 try? store.mark(item.id, .failed, error: error.code)
-                return false
+                return .failed
             } catch {
-                return false
+                return .later
             }
         }
-        return true
+        return .ready
     }
 
     private func request(_ message: PhoneMessage) async {

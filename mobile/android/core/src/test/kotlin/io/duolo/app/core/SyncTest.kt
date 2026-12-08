@@ -195,6 +195,64 @@ class SyncTest {
     }
 
     @Test
+    fun imagesAreKeptOnlyInTheirFolder() {
+        val images = ImageStore(kotlin.io.path.createTempDirectory("duolo-images").toFile())
+        val image = images.add(byteArrayOf(-1, -40, -1, 1, 2, 3), 4, 3)!!
+        assertTrue(images.file(image) != null)
+        assertEquals(null, images.file(image.copy(id = "../../../shared_prefs/x")))
+        assertEquals(null, images.file(image.copy(mime = "text/html")))
+    }
+
+    @Test
+    fun imagesWaitingToGoAreNotTakenOutToMakeRoom() {
+        val images = ImageStore(kotlin.io.path.createTempDirectory("duolo-images").toFile(), limit = 1)
+        val old = System.currentTimeMillis() - 2 * ImageStore.DRAFT_AGE_MS
+        val waiting = images.add(byteArrayOf(-1, -40, -1, 1), 1, 1)!!
+        val draft = images.add(byteArrayOf(-1, -40, -1, 2), 1, 1)!!
+        images.location(waiting)!!.setLastModified(old)
+        images.add(byteArrayOf(-1, -40, -1, 3), 1, 1, keeping = setOf(waiting.id))
+        assertTrue("its message is still to go", images.location(waiting)!!.isFile)
+        assertTrue("just added: in the message being written", images.location(draft)!!.isFile)
+        images.add(byteArrayOf(-1, -40, -1, 4), 1, 1)
+        assertTrue("gone once sent", !images.location(waiting)!!.isFile)
+    }
+
+    @Test
+    fun aBusyServerIsTriedAgainAndLaterMessagesKeepTheirPlace() = test {
+        val images = ImageStore(kotlin.io.path.createTempDirectory("duolo-images").toFile())
+        val image = images.add(byteArrayOf(-1, -40, -1, 1, 2, 3), 4, 3)!!
+        val puts = java.util.concurrent.atomic.AtomicInteger()
+        val rig = Rig(images = images, imageServer = { _, _, _, _ -> if (puts.incrementAndGet() <= 2) throw AppError.network })
+        rig.engine.submit(Command.SendMessage(3, "look", listOf(image)))
+        rig.engine.submit(Command.SendMessage(3, "and this"))
+        rig.engine.submit(Command.SendMessage(4, "elsewhere"))
+        rig.online()
+        until("all sent") { rig.received.count { it.text("type") == "command" } == 3 }
+        val texts = rig.received.filter { it.text("type") == "command" }.map { it["command"]!!.jsonObject.text("text") }
+        assertTrue("$texts", texts.indexOf("look") < texts.indexOf("and this"))
+        assertEquals("another task's doesn't wait: $texts", "elsewhere", texts.first())
+        assertEquals(3, puts.get())
+        rig.engine.stop()
+    }
+
+    @Test
+    fun imagesGoUpAgainWhenTheComputerCouldNotGetThem() = test {
+        val images = ImageStore(kotlin.io.path.createTempDirectory("duolo-images").toFile())
+        val image = images.add(byteArrayOf(-1, -40, -1, 1, 2, 3), 4, 3)!!
+        val puts = java.util.concurrent.atomic.AtomicInteger()
+        val rig = Rig(images = images, imageServer = { _, _, _, _ -> puts.incrementAndGet() })
+        rig.online()
+        rig.engine.submit(Command.SendMessage(3, "look", listOf(image)))
+        until("sent") { rig.received.any { it.text("type") == "command" } }
+        val id = rig.store.outbox("mac").first().id
+        rig.desktop("""{"v":1,"type":"result","id":"$id","result":{"ok":false,"error":"imageUnavailable"}}""")
+        until("failed") { rig.store.outbox("mac").firstOrNull()?.state == OutboxItem.State.failed }
+        rig.engine.retry(id)
+        until("up again") { puts.get() == 2 }
+        rig.engine.stop()
+    }
+
+    @Test
     fun aMessageFailsWhenTheServerWontKeepItsImage() = test {
         val images = ImageStore(kotlin.io.path.createTempDirectory("duolo-images").toFile())
         val image = images.add(byteArrayOf(-1, -40, -1, 1, 2, 3), 4, 3)!!

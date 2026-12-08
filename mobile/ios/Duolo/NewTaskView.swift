@@ -41,15 +41,15 @@ struct NewTaskView: View {
                 Spacer()
                 Button(t("mobile.send"), action: send)
                     .font(.app(16, .medium)).foregroundStyle(Palette.onGreen).padding(.horizontal, 20).frame(minHeight: 44)
-                    .background(Palette.green, in: .capsule).opacity(text.isEmpty || sending || writerKind.isEmpty ? 0.45 : 1)
-                    .disabled(text.isEmpty || sending || chosen == nil || writerKind.isEmpty)
+                    .background(Palette.green, in: .capsule).opacity(text.isEmpty || sending || writerKind.isEmpty || model.preparingImages > 0 ? 0.45 : 1)
+                    .disabled(text.isEmpty || sending || chosen == nil || writerKind.isEmpty || model.preparingImages > 0)
             }
             .padding(.leading, 8).padding(.trailing, 16).padding(.top, 4)
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     TextField(t("mobile.new.prompt"), text: $prompt, axis: .vertical)
                         .font(.app(17)).lineLimit(4...16).focused($focused)
-                    if !images.isEmpty { DraftImages(images: $images).padding(.horizontal, -16) }
+                    if !images.isEmpty || model.preparingImages > 0 { DraftImages(images: $images).padding(.horizontal, -16) }
                     HStack(spacing: 8) {
                         Button { withAnimation { expanded.toggle() } } label: {
                             HStack(spacing: 6) {

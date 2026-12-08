@@ -88,8 +88,10 @@ final class AppModel {
 
     private let defaults = UserDefaults.standard
     private let store: LocalStore
-    /// The images this phone sent (docs/design/attachments.md).
-    let images = ImageStore(directory: URL.applicationSupportDirectory.appending(path: "attachments"))
+    /// The images this phone sent to the current computer (docs/design/attachments.md).
+    private(set) var images = AppModel.imageStore(for: nil)
+    /// Photos picked and still being made ready to send: the message waits for them.
+    var preparingImages = 0
     private let secrets: any SecretStore = Keychain()
     /// 和通知扩展共用的钥匙串：扩展用它解开推送。
     private let pushKeys = PushKeychain(group: Bundle.main.object(forInfoDictionaryKey: "DuoloKeychainGroup") as? String)
@@ -197,6 +199,7 @@ final class AppModel {
         project = computer.flatMap { defaults.string(forKey: "scope.\($0.id)") }
         reloadOverview()
         reloadOutbox()
+        images = Self.imageStore(for: computer?.id)
         guard let computer else { return }
         guard let secret = try? secrets.load(computer.id),
             let engine = try? SyncEngine(computer: computer, secrets: secret, store: store, images: images)
@@ -264,6 +267,8 @@ final class AppModel {
         } catch {
             problem = .storage
         }
+        // The photos sent to it go with it.
+        Self.imageStore(for: computer.id).delete()
         computers = (try? store.computers()) ?? []
         if computer.id == current?.id {
             engine = nil
@@ -899,10 +904,17 @@ final class AppModel {
         return task.map { overview.availability(Feature.images, task: $0).isAvailable } ?? overview.features.contains(Feature.images)
     }
 
+    /// Each computer's images in a folder of its own.
+    private static func imageStore(for computer: String?) -> ImageStore {
+        ImageStore(directory: URL.applicationSupportDirectory.appending(path: "attachments").appending(path: computer ?? "none"))
+    }
+
     /// Keeps a picked or taken photo for a message; nil (and says why) when it can't be read.
     func addImage(_ data: Data) async -> MessageImage? {
         let images = images
-        let image = await Task.detached(priority: .userInitiated) { images.add(data) }.value
+        // Those of messages still waiting to go aren't taken out to make room.
+        let waiting = Set(outbox.flatMap { $0.command.images.map(\.id) })
+        let image = await Task.detached(priority: .userInitiated) { images.add(data, keeping: waiting) }.value
         if image == nil { problem = AppError("imageUnreadable") }
         return image
     }

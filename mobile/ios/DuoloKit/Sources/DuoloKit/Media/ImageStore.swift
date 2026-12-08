@@ -3,35 +3,48 @@ import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 
-/// The images this phone sent, kept to show in the chat and to upload while the message waits to go
-/// (docs/design/attachments.md). One file each, named by the image's id. Android's ImageStore.kt is the same.
+/// The images this phone sent to one computer, kept to show in the chat and to upload while the message waits to go
+/// (docs/design/attachments.md). One file each, named by the image's id; a folder per computer, deleted with it when
+/// unpaired. Android's ImageStore.kt is the same.
 public final class ImageStore: @unchecked Sendable {
-    /// Over this, the images looked at least recently go first.
+    /// Over this, the images looked at least recently go first; never one still waiting to go.
     public static let limit: Int64 = 200 * 1024 * 1024
+    /// Images added this recently aren't taken out to make room: they may be in the message being written.
+    static let draftAge: TimeInterval = 3600
     /// The long side of an image sent: agents scale bigger ones down anyway.
     public static let longSide = 2048
     static let quality = 0.8
 
     public let directory: URL
+    private let limit: Int64
     private let lock = NSLock()
 
-    public init(directory: URL) {
+    public init(directory: URL, limit: Int64 = ImageStore.limit) {
         self.directory = directory
+        self.limit = limit
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    }
+
+    /// Where `image` is kept: in this folder only, whatever its id says.
+    func url(_ image: MessageImage) -> URL? {
+        guard let name = image.fileName else { return nil }
+        let url = directory.appending(path: name)
+        guard url.standardizedFileURL.deletingLastPathComponent() == directory.standardizedFileURL else { return nil }
+        return url
     }
 
     /// The file of `image`, when this phone has it.
     public func file(_ image: MessageImage) -> URL? {
-        let url = directory.appending(path: "\(image.id).\(image.fileExtension)")
-        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        guard let url = url(image), FileManager.default.fileExists(atPath: url.path) else { return nil }
         // Looked at: kept longer when the folder gets too big.
         try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: url.path)
         return url
     }
 
     /// Scales a picked or taken photo down to `longSide`, as a JPEG without its metadata (where it was taken),
-    /// keeps it and returns it with a new key. Nil when it isn't an image.
-    public func add(_ data: Data) -> MessageImage? {
+    /// keeps it and returns it with a new key. Nil when it isn't an image. Making room never takes out those in
+    /// `keeping` (messages waiting to go).
+    public func add(_ data: Data, keeping: Set<String> = []) -> MessageImage? {
         guard let (jpeg, width, height) = Self.prepare(data) else { return nil }
         let image = MessageImage(
             id: Self.newId(), mime: "image/jpeg", width: width, height: height, bytes: Int64(jpeg.count),
@@ -44,7 +57,7 @@ public final class ImageStore: @unchecked Sendable {
         } catch {
             return nil
         }
-        prune()
+        prune(keeping: keeping)
         return image
     }
 
@@ -55,16 +68,15 @@ public final class ImageStore: @unchecked Sendable {
 
     /// Takes one out (removed from the message before it went).
     public func remove(_ image: MessageImage) {
-        try? FileManager.default.removeItem(at: directory.appending(path: "\(image.id).\(image.fileExtension)"))
+        if let url = url(image) { try? FileManager.default.removeItem(at: url) }
     }
 
-    /// Everything, when signing out.
-    public func clear() {
+    /// Everything, when the computer is unpaired: the photos sent to it go with it.
+    public func delete() {
         try? FileManager.default.removeItem(at: directory)
-        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     }
 
-    private func prune() {
+    private func prune(keeping: Set<String>) {
         let keys: [URLResourceKey] = [.contentModificationDateKey, .fileSizeKey]
         guard let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: keys) else { return }
         let found = files.compactMap { url -> (URL, Date, Int64)? in
@@ -72,7 +84,9 @@ public final class ImageStore: @unchecked Sendable {
             return (url, values.contentModificationDate ?? .distantPast, Int64(values.fileSize ?? 0))
         }
         var total = found.reduce(0) { $0 + $1.2 }
-        for (url, _, size) in found.sorted(by: { $0.1 < $1.1 }) where total > Self.limit {
+        let recent = Date().addingTimeInterval(-Self.draftAge)
+        let spare = found.filter { url, modified, _ in modified < recent && !keeping.contains(url.deletingPathExtension().lastPathComponent) }
+        for (url, _, size) in spare.sorted(by: { $0.1 < $1.1 }) where total > limit {
             try? FileManager.default.removeItem(at: url)
             total -= size
         }

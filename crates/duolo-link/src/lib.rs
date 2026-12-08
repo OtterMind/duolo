@@ -14,6 +14,7 @@ mod api;
 pub mod crypto;
 mod desk;
 pub mod localhost;
+pub(crate) mod log;
 pub mod notify;
 mod relay;
 mod saved;
@@ -112,6 +113,7 @@ struct Inner {
     recent: localhost::Recent,
     /// Even while connected or connecting, odd while paused. A transition invalidates queued pushes.
     remote_generation: AtomicUsize,
+    log: log::Log,
 }
 
 struct Shared {
@@ -166,8 +168,10 @@ impl Link {
             busy: HashSet::new(),
             pushed: HashMap::new(),
         };
+        let log = log::Log::new(&options.paths.logs());
         let link = Self {
             inner: Arc::new(Inner {
+                log,
                 options: Options { server, ..options },
                 host,
                 shared: Mutex::new(shared),
@@ -353,6 +357,11 @@ impl Link {
         if let Err(err) = self.save() {
             eprintln!("link: cannot save the command result: {err:#}");
         }
+    }
+
+    /// A line in `logs/link.log` (see [`log`]).
+    pub(crate) fn log(&self, line: &str) {
+        self.inner.log.write(line);
     }
 
     /// 有没有配好对的手机（没有时不用写推送的内容）。

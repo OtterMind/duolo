@@ -55,8 +55,10 @@ struct ReviewPage: View {
         } else {
             Text(t("mobile.review.none")).font(.app(15)).foregroundStyle(Palette.muted)
         }
-        // Earlier rounds are there whether or not the latest has numbered findings (a recheck that passed).
-        if let review = row.task.review, !review.earlier.isEmpty, model.availability(Feature.reviewRounds, task: row.task).isAvailable {
+        // FindingsSection shows the earlier rounds itself; otherwise they're here, also after a recheck that passed.
+        if row.state != .reviewing, let review = row.task.review, review.findings.isEmpty, !review.earlier.isEmpty,
+            model.availability(Feature.reviewRounds, task: row.task).isAvailable
+        {
             EarlierRounds(task: row.task, rounds: review.earlier).padding(.top, 6)
         }
     }

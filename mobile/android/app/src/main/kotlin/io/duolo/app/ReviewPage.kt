@@ -1,0 +1,138 @@
+package io.duolo.app
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import io.duolo.app.core.Feature
+import io.duolo.app.core.ReviewOverview
+import io.duolo.app.core.TaskOverview
+import io.duolo.app.core.TaskRow
+import io.duolo.app.core.reviewBody
+
+/**
+ * A task's review on a page of its own, like the computer's review panel: the latest round's findings to decide and hand
+ * back (or its text, when it has no numbered findings), then the earlier rounds. The chat keeps one line per round, and
+ * the line above the input ([ReviewEntry]) opens this page. iOS's ReviewPage.swift is the same.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ReviewPage(id: Long, close: () -> Unit) {
+    val model = LocalModel.current
+    val t = model.t
+    val row = model.row(id)
+    var reviewAgain by rememberSaveable { mutableStateOf(false) }
+    DuoloSheet(close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Box(Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(min = 48.dp)) {
+            if (row != null && row.state != TaskRow.State.Reviewing && model.overview?.reviewsDisabled != true) {
+                HeaderButton(t(reviewTitle(row.task)), Modifier.align(Alignment.CenterStart)) { reviewAgain = true }
+            }
+            Label(t("mobile.review.title"), Modifier.align(Alignment.Center).semantics { heading() }, size = 17.sp, weight = FontWeight.SemiBold)
+            HeaderButton(t("mobile.done"), Modifier.align(Alignment.CenterEnd), FontWeight.SemiBold, close)
+        }
+        Column(
+            Modifier.navigationBarsPadding().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 24.dp),
+            Arrangement.spacedBy(12.dp),
+        ) {
+            if (row != null) ReviewContent(row)
+        }
+    }
+    if (reviewAgain && row != null) ReviewSheet(row.task) { reviewAgain = false }
+}
+
+@Composable
+private fun HeaderButton(text: String, modifier: Modifier, weight: FontWeight = FontWeight.Normal, onClick: () -> Unit) =
+    Label(text, modifier.clip(CircleShape).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 12.dp, vertical = 10.dp), weight = weight, maxLines = 1)
+
+@Composable
+private fun ReviewContent(row: TaskRow) {
+    val model = LocalModel.current
+    val t = model.t
+    val review = row.task.review
+    when {
+        row.state == TaskRow.State.Reviewing -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            StatusBadge(statusStyle(TaskRow.State.Reviewing, t), 16.dp)
+            Label("${t("state.reviewing")} · ${row.task.reviewer.name}", size = 14.sp, weight = FontWeight.Medium, color = palette.muted)
+        }
+        review == null -> Label(t("mobile.review.none"), size = 15.sp, color = palette.muted)
+        review.findings.isNotEmpty() -> FindingsSection(row.task, review)
+        else -> {
+            val style = statusStyle(reviewState(review), t)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                StatusBadge(style, 16.dp)
+                Label("${model.agentName(review.reviewer ?: row.task.reviewer.kind)} · ${style.label}", size = 14.sp, weight = FontWeight.Medium, color = style.color)
+            }
+            // The latest review's text when it has no numbered findings; when it found problems, handing it back to the writer.
+            model.opened?.takeIf { it.id == row.id }?.review?.let { output ->
+                Markdown(reviewBody(output))
+                if (row.state is TaskRow.State.Issues) {
+                    BigButton(t("review.sendToWriter", "agent" to row.task.writer.name), enabled = model.pending(row.id).isEmpty()) {
+                        model.sendFindings(row.task, review, null)
+                    }
+                }
+            }
+        }
+    }
+    // FindingsSection shows the earlier rounds itself; otherwise they're here, also after a recheck that passed.
+    val earlier = review?.earlier.orEmpty()
+    if (row.state != TaskRow.State.Reviewing && review?.findings.isNullOrEmpty() && earlier.isNotEmpty() &&
+        model.availability(Feature.REVIEW_ROUNDS, row.task).isAvailable
+    ) {
+        EarlierRounds(row.task, earlier)
+    }
+}
+
+/** How a review went, as the chat's line for it says. */
+fun reviewState(review: ReviewOverview): TaskRow.State = when {
+    !review.ok -> TaskRow.State.ReviewFailed
+    review.verdict == "issues" -> TaskRow.State.Issues(review.issues)
+    review.verdict == "pass" -> TaskRow.State.Passed
+    else -> TaskRow.State.Reviewed
+}
+
+/** The line above a task's input when it has a review: how it went, or how many findings wait for you; opens [ReviewPage]. */
+@Composable
+fun ReviewEntry(task: TaskOverview, review: ReviewOverview, open: () -> Unit) {
+    val model = LocalModel.current
+    val t = model.t
+    val style = statusStyle(reviewState(review), t)
+    val waiting = review.findings.count { it.awaitsYou }
+    val name = review.reviewer?.let(model::agentName) ?: task.reviewer.name
+    Box(Modifier.fillMaxWidth(), Alignment.Center) {
+        Row(
+            Modifier.clip(CircleShape).background(palette.bg).border(1.dp, palette.line, CircleShape)
+                .clickable(role = Role.Button, onClick = open).heightIn(min = 40.dp).padding(start = 8.dp, end = 12.dp),
+            Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
+        ) {
+            StatusBadge(style, 18.dp)
+            Label(if (waiting > 0) t("mobile.review.entryWaiting", "n" to waiting) else "$name · ${style.label}", size = 14.sp, weight = FontWeight.Medium, maxLines = 1)
+            Icon(R.drawable.ic_chevron_right, size = 12.dp, tint = palette.muted)
+        }
+    }
+}

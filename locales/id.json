@@ -1885,6 +1885,7 @@
   "mobile.review.none": "Belum ditinjau.",
   "mobile.review.entryWaiting": "Tinjauan: {n} temuan menunggu keputusan Anda",
   "mobile.review.open": "Buka tinjauan",
+  "mobile.review.pendingBody": "Tinjauan berisi temuan yang perlu kamu putuskan. Buka tinjauan untuk melihatnya.",
   "mobile.handoff.stopTitle": "Hentikan {agent} sekarang?",
   "mobile.accounts.inUse": "{n} berjalan",
   "mobile.accounts.addOnComputer": "Untuk menambah akun atau masuk lagi, buka Pengaturan → Akun AI di Duolo pada komputer Anda.",

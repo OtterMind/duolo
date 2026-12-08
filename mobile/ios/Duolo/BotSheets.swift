@@ -395,7 +395,7 @@ private struct ReviewForm: View {
         let t = model.t
         List {
             FormHero(item: .review(task), kicker: "#\(task.id) \(model.title(task))", title: t("bot.pendingReview", ["n": "\(task.review?.findings.filter(\.awaitsYou).count ?? 0)"]),
-                     detail: t("bot.pendingReviewBody"))
+                     detail: t("mobile.review.pendingBody"))
             Section { Button(t("mobile.review.open")) { openReview(task.id) } }
         }
         .listStyle(.insetGrouped)

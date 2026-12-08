@@ -23,11 +23,17 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SheetState
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -39,6 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -106,7 +113,7 @@ class MainActivity : ComponentActivity() {
             model.openNotification(computer, intent.getLongExtra(Push.EXTRA_TASK, 0), plan)
         }
         if (BuildConfig.DEBUG) {
-            // For automated checks: -e duoloPair <link> pairs, -e duoloRoute task/1 opens a page.
+            // For automated checks: -e duoloPair <link> pairs, -e duoloRoute task/1 opens a page (review/1 a task's review).
             intent.getStringExtra("duoloPair")?.let(PairingLink::parse)?.let { link ->
                 if (model.computers.isEmpty()) lifecycleScope.launch { runCatching { model.pair(link) }.onFailure { model.problem = it as? AppError } }
             }
@@ -157,7 +164,8 @@ private fun MainScreens(debugRoute: String?) {
         when (debugRoute) {
             "list" -> tab = HomeTab.Tasks
             "settings" -> tab = HomeTab.Settings
-            else -> nav.navigate(debugRoute) { launchSingleTop = true }
+            else -> debugRoute.removePrefix("review/").toLongOrNull()?.let(model::openReview)
+                ?: nav.navigate(debugRoute) { launchSingleTop = true }
         }
     }
     val newTask = {
@@ -227,6 +235,12 @@ private fun MainScreens(debugRoute: String?) {
 /** 出错时在顶部显示几秒。 */
 @Composable
 private fun ProblemBanner() {
+    Box(Modifier.fillMaxSize().statusBarsPadding(), Alignment.TopCenter) { ProblemNotice() }
+}
+
+/** The error message itself, also on top of a bottom sheet ([DuoloSheet]): the app's own banner is underneath it. */
+@Composable
+fun ProblemNotice(modifier: Modifier = Modifier) {
     val model = LocalModel.current
     var shown by remember { mutableStateOf<AppError?>(null) }
     val problem = model.problem
@@ -237,15 +251,31 @@ private fun ProblemBanner() {
             model.problem = null
         }
     }
-    Box(Modifier.fillMaxSize().statusBarsPadding(), Alignment.TopCenter) {
-        AnimatedVisibility(problem != null, enter = slideInVertically { -it } + fadeIn(), exit = slideOutVertically { -it } + fadeOut()) {
-            val shape = RoundedCornerShape(16.dp)
-            Label(
-                shown?.let(model::message).orEmpty(),
-                Modifier.padding(16.dp).fillMaxWidth().clip(shape).background(palette.raised).border(1.dp, palette.line, shape)
-                    .clickable { model.problem = null }.padding(horizontal = 16.dp, vertical = 12.dp).semantics { liveRegion = LiveRegionMode.Polite },
-                size = 14.sp,
-            )
+    AnimatedVisibility(problem != null, modifier, enter = slideInVertically { -it } + fadeIn(), exit = slideOutVertically { -it } + fadeOut()) {
+        val shape = RoundedCornerShape(16.dp)
+        Label(
+            shown?.let(model::message).orEmpty(),
+            Modifier.padding(16.dp).fillMaxWidth().clip(shape).background(palette.raised).border(1.dp, palette.line, shape)
+                .clickable { model.problem = null }.padding(horizontal = 16.dp, vertical = 12.dp).semantics { liveRegion = LiveRegionMode.Polite },
+            size = 14.sp,
+        )
+    }
+}
+
+/** A bottom sheet that shows errors on top of itself, so a failure in it doesn't look like nothing happened. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun DuoloSheet(
+    onDismissRequest: () -> Unit,
+    sheetState: SheetState = rememberModalBottomSheetState(),
+    containerColor: Color = palette.bg,
+    contentColor: Color = palette.text,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    ModalBottomSheet(onDismissRequest, sheetState = sheetState, containerColor = containerColor, contentColor = contentColor) {
+        Box {
+            Column(content = content)
+            ProblemNotice(Modifier.align(Alignment.TopCenter))
         }
     }
 }

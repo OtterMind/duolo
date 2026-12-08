@@ -199,6 +199,7 @@ struct TaskView: View {
             if isBot && DebugLaunch.value("duoloScreen") == "more" { moreOpen = true }
             if isBot && DebugLaunch.value("duoloScreen") == "crew" { crewOpen = true }
             if !isBot && DebugLaunch.value("duoloScreen") == "handoff" { handingOff = true }
+            if !isBot && DebugLaunch.value("duoloScreen") == "review" { reviewPage = true }
         }
         #endif
         .onDisappear { model.leave(id) }

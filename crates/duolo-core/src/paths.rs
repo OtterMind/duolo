@@ -97,6 +97,11 @@ impl Paths {
         self.root.join("plugin-data")
     }
 
+    /// Duolo's own logs, for working out what went wrong afterwards (`logs/link.log`).
+    pub fn logs(&self) -> PathBuf {
+        self.root.join("logs")
+    }
+
     /// Programs Duolo downloads to run plugins (`runtime/node-<version>/`) and the shared JS plugin runner.
     pub fn runtime(&self) -> PathBuf {
         self.root.join("runtime")

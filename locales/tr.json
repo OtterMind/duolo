@@ -1885,6 +1885,7 @@
   "mobile.review.none": "Henüz incelenmedi.",
   "mobile.review.entryWaiting": "İnceleme: {n} bulgu kararınızı bekliyor",
   "mobile.review.open": "İncelemeyi aç",
+  "mobile.review.pendingBody": "İncelemede karar vermen gereken bulgular var. Görmek için incelemeyi aç.",
   "mobile.handoff.stopTitle": "{agent} şimdi durdurulsun mu?",
   "mobile.accounts.inUse": "{n} kullanımda",
   "mobile.accounts.addOnComputer": "Hesap eklemek ya da yeniden giriş yapmak için bilgisayarınızdaki Duolo'da Ayarlar → Yapay zekâ hesapları'nı açın.",

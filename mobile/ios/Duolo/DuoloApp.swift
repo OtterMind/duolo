@@ -122,7 +122,7 @@ struct ProblemBanner: View {
 }
 
 #if DEBUG
-/// For automated checks: `-duoloPair <link>` pairs, `-duoloOpen <task number>` opens a task, `-duoloScreen new|tasks|settings|pair|voice|accounts|automations|handoff`。
+/// For automated checks: `-duoloPair <link>` pairs, `-duoloOpen <task number>` opens a task, `-duoloScreen new|tasks|settings|pair|voice|accounts|automations|handoff|review`。
 enum DebugLaunch {
     static func value(_ name: String) -> String? { UserDefaults.standard.string(forKey: name) }
 

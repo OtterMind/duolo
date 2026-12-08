@@ -1885,6 +1885,7 @@
   "mobile.review.none": "まだレビューしていません。",
   "mobile.review.entryWaiting": "レビュー：{n} 件の指摘があなたの判断待ち",
   "mobile.review.open": "レビューを開く",
+  "mobile.review.pendingBody": "レビューにあなたの判断を待つ指摘があります。レビューを開いて確認してください。",
   "mobile.handoff.stopTitle": "{agent} をいま止めますか？",
   "mobile.accounts.inUse": "{n} 件で使用中",
   "mobile.accounts.addOnComputer": "アカウントの追加や再ログインは、コンピュータの Duolo で設定 → AI アカウントを開いて行います。",

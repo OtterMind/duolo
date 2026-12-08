@@ -49,7 +49,6 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LocalTextStyle
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -133,7 +132,7 @@ fun PairConfirm(link: PairingLink) {
     val scope = rememberCoroutineScope()
     var working by remember(link) { mutableStateOf(false) }
     var failure by remember(link) { mutableStateOf<AppError?>(null) }
-    ModalBottomSheet({ if (!working) model.pendingPairing = null }, containerColor = palette.bg, contentColor = palette.text) {
+    DuoloSheet({ if (!working) model.pendingPairing = null }, containerColor = palette.bg, contentColor = palette.text) {
         Column(Modifier.padding(start = 24.dp, end = 24.dp, bottom = 24.dp), Arrangement.spacedBy(12.dp)) {
             Label(t("mobile.pair.confirm", "server" to link.serverName), size = 20.sp, weight = FontWeight.SemiBold)
             Label(t("mobile.pair.privacy"), size = 14.sp, color = palette.muted)

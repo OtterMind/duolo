@@ -18,7 +18,6 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LocalTextStyle
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -72,7 +71,7 @@ fun ReviewSheet(task: TaskOverview, close: () -> Unit) {
     val picked = agents.firstOrNull { it.kind == reviewer } ?: task.reviewer
     val canReview = picked.reviews != false
 
-    ModalBottomSheet(close, containerColor = palette.bg, contentColor = palette.text) {
+    DuoloSheet(close, containerColor = palette.bg, contentColor = palette.text) {
         Column(Modifier.padding(start = 24.dp, end = 24.dp, bottom = 24.dp), Arrangement.spacedBy(16.dp)) {
             Label(t(reviewTitle(task)), Modifier.semantics { heading() }, size = 18.sp, weight = FontWeight.SemiBold)
             Label(t("handoff.who"), size = 14.sp, weight = FontWeight.Medium, color = palette.muted)

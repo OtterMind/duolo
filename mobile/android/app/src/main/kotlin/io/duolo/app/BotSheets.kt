@@ -21,7 +21,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -106,7 +105,7 @@ fun PendingSheet(start: String?, close: () -> Unit, prefill: (String) -> Unit) {
     // An item handled while its form is open leaves the list: back to the list.
     val item = pending.firstOrNull { it.key == opened }
     LaunchedEffect(item == null) { if (item == null) opened = null }
-    ModalBottomSheet(close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = palette.bg, contentColor = palette.text) {
+    DuoloSheet(close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = palette.bg, contentColor = palette.text) {
         Column(Modifier.navigationBarsPadding().padding(bottom = 16.dp).verticalScroll(rememberScrollState())) {
             if (item == null) {
                 SheetTitle(t("bot.panelPending"))
@@ -133,7 +132,10 @@ fun PendingSheet(start: String?, close: () -> Unit, prefill: (String) -> Unit) {
                     })
                     is Pending.Ask -> AskForm(item.ask, back = { opened = null })
                     is Pending.Choice -> ChoiceForm(item.task, back = { opened = null }, openTask)
-                    is Pending.Review -> ReviewForm(item.task, back = { opened = null }, openTask)
+                    is Pending.Review -> ReviewForm(item.task, back = { opened = null }) { id ->
+                        close()
+                        model.openReview(id)
+                    }
                 }
             }
         }
@@ -216,7 +218,10 @@ private fun PlanForm(plan: PlanOverview, back: () -> Unit, prefill: (String) -> 
             Modifier.clip(CircleShape).clickable(!busy && chosen > 0, role = Role.Button) {
                 busy = true
                 val items = if (unticked.isEmpty()) null else (1..count).filter { it !in unticked }
-                model.submit(Command.ApprovePlan(plan.id, items)) { busy = false }
+                model.submit(Command.ApprovePlan(plan.id, items)) { ok ->
+                    busy = false
+                    if (ok) model.markHandled(Pending.Plan(plan))
+                }
             }.padding(horizontal = 12.dp, vertical = 10.dp).alpha(if (!busy && chosen > 0) 1f else 0.4f),
             weight = FontWeight.SemiBold, maxLines = 1,
         )
@@ -275,7 +280,10 @@ private fun PlanForm(plan: PlanOverview, back: () -> Unit, prefill: (String) -> 
         HorizontalDivider(color = palette.line)
         SheetButton(t("plan.discardPlan"), palette.bad, enabled = !busy) {
             busy = true
-            model.submit(Command.DiscardPlan(plan.id)) { busy = false }
+            model.submit(Command.DiscardPlan(plan.id)) { ok ->
+                busy = false
+                if (ok) model.markHandled(Pending.Plan(plan))
+            }
         }
     }
 }
@@ -324,7 +332,10 @@ private fun AskForm(ask: BotAskOverview, back: () -> Unit) {
                 Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(!busy, role = Role.Button) {
                     val bot = model.overview?.bot ?: return@clickable
                     busy = true
-                    model.submit(Command.SendMessage(bot, option)) { busy = false }
+                    model.submit(Command.SendMessage(bot, option)) { ok ->
+                        busy = false
+                        if (ok) model.markHandled(Pending.Ask(ask))
+                    }
                 }.padding(horizontal = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) { Label(option, Modifier.weight(1f)) }
@@ -347,7 +358,10 @@ private fun ChoiceForm(task: TaskOverview, back: () -> Unit, openTask: (Long) ->
             Modifier.clip(CircleShape).clickable(!busy && picked != null, role = Role.Button) {
                 val option = picked ?: return@clickable
                 busy = true
-                model.submit(Command.Answer(task.id, option, prompt.seq)) { busy = false }
+                model.submit(Command.Answer(task.id, option, prompt.seq)) { ok ->
+                    busy = false
+                    if (ok) model.markHandled(Pending.Choice(task))
+                }
             }.padding(horizontal = 12.dp, vertical = 10.dp).alpha(if (!busy && picked != null) 1f else 0.4f),
             weight = FontWeight.SemiBold,
         )
@@ -377,17 +391,17 @@ private fun ChoiceForm(task: TaskOverview, back: () -> Unit, openTask: (Long) ->
     Group { SheetButton(t("bot.openTask")) { openTask(task.id) } }
 }
 
-/** A review waiting for your decision: the task's page has the findings and their buttons. */
+/** A review waiting for your decision: the review's page has the findings and their buttons. */
 @Composable
-private fun ReviewForm(task: TaskOverview, back: () -> Unit, openTask: (Long) -> Unit) {
+private fun ReviewForm(task: TaskOverview, back: () -> Unit, openReview: (Long) -> Unit) {
     val model = LocalModel.current
     val t = model.t
     SheetTitle("#${task.id}", back)
     FormHero(
         Pending.Review(task), "#${task.id} ${model.title(task)}",
-        t("bot.pendingReview", "n" to (task.review?.findings?.count { it.awaitsYou } ?: 0)), t("bot.pendingReviewBody"),
+        t("bot.pendingReview", "n" to (task.review?.findings?.count { it.awaitsYou } ?: 0)), t("mobile.review.pendingBody"),
     )
-    Group { SheetButton(t("bot.openTask")) { openTask(task.id) } }
+    Group { SheetButton(t("mobile.review.open")) { openReview(task.id) } }
 }
 
 /** The + by the bot's input: what it can do (from the computer, already translated), its follow-ups, and the request history. */
@@ -399,7 +413,7 @@ fun BotMoreSheet(close: () -> Unit, pick: (BotEntryOverview) -> Unit) {
     val home = model.overview?.botHome
     var records by rememberSaveable { mutableStateOf(false) }
     var openedPlan by rememberSaveable { mutableStateOf<Long?>(null) }
-    ModalBottomSheet(close, containerColor = palette.bg, contentColor = palette.text) {
+    DuoloSheet(close, containerColor = palette.bg, contentColor = palette.text) {
         Column(Modifier.navigationBarsPadding().padding(bottom = 16.dp).verticalScroll(rememberScrollState())) {
             val plan = openedPlan?.let { id -> model.botPlans.firstOrNull { it.id == id } }
             when {
@@ -546,7 +560,7 @@ fun CrewSheet(close: () -> Unit, open: (Long) -> Unit, all: () -> Unit) {
     val model = LocalModel.current
     val t = model.t
     val crew = model.crew
-    ModalBottomSheet(close, containerColor = palette.bg, contentColor = palette.text) {
+    DuoloSheet(close, containerColor = palette.bg, contentColor = palette.text) {
         Column(Modifier.navigationBarsPadding().padding(bottom = 16.dp).verticalScroll(rememberScrollState())) {
             SheetTitle(t("mobile.crew.title"))
             TaskRow.Group.entries.forEach { group ->

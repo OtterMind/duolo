@@ -1885,6 +1885,7 @@
   "mobile.review.none": "还没有审阅。",
   "mobile.review.entryWaiting": "审阅：{n} 个问题等你定",
   "mobile.review.open": "看审阅",
+  "mobile.review.pendingBody": "审阅里有几条等你决定，打开审阅查看。",
   "mobile.handoff.stopTitle": "现在停下 {agent}？",
   "mobile.accounts.inUse": "{n} 个在用",
   "mobile.accounts.addOnComputer": "要添加账号或重新登录，请在电脑上的 Duolo 里打开设置 → AI 账号。",

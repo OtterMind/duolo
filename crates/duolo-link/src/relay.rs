@@ -40,6 +40,8 @@ const BACKOFF_MAX: Duration = Duration::from_secs(60);
 const CLOSE_UNLINKED: u16 = 4401;
 /// 另一个 Duolo 占着连接时，隔多久再看一次它退出了没有。
 const CLAIM_RETRY: Duration = Duration::from_secs(5);
+/// Handling one message from the server longer than this goes in the log: nothing else is read meanwhile.
+const SLOW: Duration = Duration::from_secs(2);
 /// How often to look whether a pause has ended.
 const PAUSE_CHECK: Duration = Duration::from_millis(500);
 
@@ -65,6 +67,7 @@ pub(crate) fn spawn(link: Link) {
                     thread::sleep(PAUSE_CHECK);
                 }
                 link.set_status(Status::Connecting);
+                link.log("connecting");
                 let started = Instant::now();
                 let err = match session(&link) {
                     Ok(()) => anyhow!("the server closed the connection"),
@@ -82,6 +85,11 @@ pub(crate) fn spawn(link: Link) {
                 if started.elapsed() > BACKOFF_MAX {
                     backoff = BACKOFF_MIN;
                 }
+                link.log(&format!(
+                    "disconnected after {}s: {err:#}; again in {}s",
+                    started.elapsed().as_secs(),
+                    backoff.as_secs()
+                ));
                 thread::sleep(backoff);
                 backoff = (backoff * 2).min(BACKOFF_MAX);
             }
@@ -122,7 +130,9 @@ fn error_code(err: &anyhow::Error) -> &'static str {
 /// 连上一次，直到断开。
 fn session(link: &Link) -> Result<()> {
     let (token, device) = link.ready()?;
+    let connecting = Instant::now();
     let mut socket = connect(&link.inner.options.server, &token)?;
+    link.log(&format!("connected in {}ms", connecting.elapsed().as_millis()));
     let mut poll = POLL_IDLE;
     set_read_timeout(&socket, Some(poll))?;
     let (tx, rx) = mpsc::channel::<String>();
@@ -145,7 +155,12 @@ fn session(link: &Link) -> Result<()> {
             Ok(Message::Text(text)) => {
                 last_active = Instant::now();
                 if let Ok(frame) = serde_json::from_str::<Frame>(&text) {
+                    // Nothing is read or answered meanwhile: the server takes a long pause for a dead connection.
+                    let kind = frame.kind();
                     handle(link, &device, frame, &mut socket)?;
+                    if last_active.elapsed() > SLOW {
+                        link.log(&format!("slow: handling {kind} took {}ms", last_active.elapsed().as_millis()));
+                    }
                 }
             }
             Ok(Message::Close(frame)) => {
@@ -212,6 +227,19 @@ enum Frame {
     Other,
 }
 
+impl Frame {
+    /// What it is, for the log.
+    fn kind(&self) -> &'static str {
+        match self {
+            Frame::Hello { .. } => "hello",
+            Frame::Presence { .. } => "presence",
+            Frame::Message { .. } => "message",
+            Frame::Error { .. } => "error",
+            Frame::Other => "other",
+        }
+    }
+}
+
 #[derive(Debug, Deserialize)]
 struct Peer {
     id: String,
@@ -242,6 +270,7 @@ fn handle(link: &Link, device: &str, frame: Frame, socket: &mut Socket) -> Resul
             }
         }
         Frame::Presence { device, online } => {
+            link.log(&format!("phone {} {}", crate::log::short(&device), if online { "online" } else { "offline" }));
             let mut shared = link.shared();
             if online {
                 shared.online.insert(device);
@@ -266,7 +295,10 @@ fn handle(link: &Link, device: &str, frame: Frame, socket: &mut Socket) -> Resul
             }
             socket.send(Message::text(serde_json::json!({ "type": "ack", "ids": [id] }).to_string()))?;
         }
-        Frame::Error { code } => eprintln!("link: server error {code} (device {device})"),
+        Frame::Error { code } => {
+            eprintln!("link: server error {code} (device {device})");
+            link.log(&format!("server error {code}"));
+        }
         Frame::Other => {}
     }
     Ok(())
@@ -310,16 +342,31 @@ fn on_phone_message(link: &Link, phone: &str, message: PhoneMessage) -> Result<(
         }
         PhoneMessage::Command { id, at, command } => match link.begin(&id, at, &command) {
             Verdict::Done(result) | Verdict::Refuse(result) => {
+                link.log(&format!(
+                    "command {} {} from {} answered without running: {}",
+                    crate::log::short(&id),
+                    crate::log::command_name(&command),
+                    crate::log::short(phone),
+                    result.error.as_deref().unwrap_or("ok")
+                ));
                 link.send_to(phone, DesktopMessage::Result { id, result });
             }
             // 正在执行：执行完会回结果。
             Verdict::StorageFailure => anyhow::bail!("cannot journal incoming command"),
             Verdict::Busy => {}
             verdict @ (Verdict::Run | Verdict::Recover) => {
+                let name = crate::log::command_name(&command);
+                link.log(&format!(
+                    "command {} {name} from {}, sent {}ms ago",
+                    crate::log::short(&id),
+                    crate::log::short(phone),
+                    now_ms().saturating_sub(at)
+                ));
                 // 命令可能要几秒（建任务、启动 Agent），不挡住收发。
                 let link = link.clone();
                 let phone = phone.to_string();
                 let host = Arc::clone(&link.inner.host);
+                let started = now_ms();
                 thread::spawn(move || {
                     let creates = matches!(
                         command,
@@ -336,6 +383,12 @@ fn on_phone_message(link: &Link, phone: &str, message: PhoneMessage) -> Result<(
                         }
                         None => host.execute(&id, command),
                     };
+                    link.log(&format!(
+                        "command {} {name} {} in {}ms",
+                        crate::log::short(&id),
+                        result.error.as_deref().unwrap_or("ok"),
+                        now_ms().saturating_sub(started)
+                    ));
                     finish_attempt(&link, &id, at, &result, creates);
                     link.send_to(&phone, DesktopMessage::Result { id, result });
                 });

@@ -17,6 +17,7 @@ import io.duolo.app.core.PlanOverview
 import io.duolo.app.core.VoiceHints
 import io.duolo.app.core.VoiceOverview
 import io.duolo.app.core.VoiceWarmer
+import io.duolo.app.core.wireName
 import io.duolo.app.core.Command
 import io.duolo.app.core.Computer
 import io.duolo.app.core.LocalStore
@@ -42,6 +43,8 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import android.os.Build
+import android.os.SystemClock
+import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -260,6 +263,7 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         listener = scope.launch {
             launch {
                 next.link.collect {
+                    if (it != link) Log.i(LOG, "link $it")
                     link = it
                     computers = store.computers()
                     current = computers.firstOrNull { c -> c.id == computer.id } ?: current
@@ -551,7 +555,30 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
 
     /** What waits for you in Duolo Bot, the same rule as the computer's ([Pending]): the entry above its input. */
     val botPending: List<Pending>
-        get() = Pending.of(botPlans, botTasks, overview?.botAsk)
+        get() = Pending.of(botPlans, botTasks, overview?.botAsk).filter { item ->
+            val at = handledAt[handledKey(item)] ?: return@filter true
+            SystemClock.elapsedRealtime() - at > HANDLED_FOR_MS
+        }
+
+    /** Pending items handled here, kept out of the list until the computer's overview drops them, for at most a minute. */
+    private var handledAt by mutableStateOf(mapOf<String, Long>())
+
+    /** Handled here: the form goes back to the list straight away instead of waiting for the computer. */
+    fun markHandled(item: Pending) {
+        val now = SystemClock.elapsedRealtime()
+        handledAt = handledAt.filterValues { now - it <= HANDLED_FOR_MS } + (handledKey(item) to now)
+    }
+
+    /** A task's next question is another item. */
+    private fun handledKey(item: Pending) = if (item is Pending.Choice) "${item.key}-${item.task.prompt?.seq ?: 0}" else item.key
+
+    /** A task to open on its review's page ([ReviewPage]), taken by its task screen once open. */
+    var reviewIntent by mutableStateOf<Long?>(null)
+
+    fun openReview(task: Long) {
+        reviewIntent = task
+        notificationTask = task
+    }
 
     fun title(task: TaskOverview): String = when {
         task.id == overview?.bot -> t("bot.name")
@@ -752,11 +779,15 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
             done(false)
             return
         }
+        val name = command.wireName
+        Log.i(LOG, "command $name sent")
         scope.launch {
             val ok = try {
                 engine.submit(command)
+                Log.i(LOG, "command $name ok")
                 true
             } catch (e: AppError) {
+                Log.w(LOG, "command $name failed: ${e.code}")
                 problem = e
                 false
             }
@@ -841,3 +872,8 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         if (link != null) pendingPairing = link else problem = AppError.badPairingLink
     }
 }
+
+/** The tag of what the app did with the computer in logcat: commands by name and their results, and the connection's state; never what was said. */
+private const val LOG = "Duolo"
+
+private const val HANDLED_FOR_MS = 60_000L

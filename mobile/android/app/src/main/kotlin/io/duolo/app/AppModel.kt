@@ -118,10 +118,10 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
     var outbox by mutableStateOf<List<OutboxItem>>(emptyList())
         private set
     var opened by mutableStateOf<OpenedTask?>(null)
+        private set
 
     /** The open task's timeline as read so far, and the computer it is on. */
     private var live: Pair<String, LiveTimeline>? = null
-        private set
 
     /** 刚送到电脑、对话里还没出现的话（见 [sent]）。 */
     var echoes by mutableStateOf<List<Echo>>(emptyList())

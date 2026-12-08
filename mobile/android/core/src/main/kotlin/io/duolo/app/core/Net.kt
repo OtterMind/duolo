@@ -212,14 +212,17 @@ internal object RelayFrames {
         body()
     }.toString()
 
-    /** `transient`：服务器不存进离线信箱，对方不在线就回错误（打开电脑本机网页的请求）。 */
-    fun send(to: String, id: String, body: String, transient: Boolean = false) = frame("send") {
+    /** [transient]: kept out of the server's offline mailbox, an error back when the other is away (requests for pages on the
+     *  computer). [ttl] (ms): how long the server may keep it for a device that is away; older servers keep it as long as
+     *  anything. */
+    fun send(to: String, id: String, body: String, transient: Boolean = false, ttl: Long? = null) = frame("send") {
         put("to", to)
         put("id", id)
         put("body", body)
         if (transient) put("transient", true)
+        if (ttl != null && !transient) put("ttl", ttl)
     }
 
-    fun ack(id: String) = frame("ack") { put("ids", kotlinx.serialization.json.JsonArray(listOf(JsonPrimitive(id)))) }
+    fun ack(ids: List<String>) = frame("ack") { put("ids", kotlinx.serialization.json.JsonArray(ids.map { JsonPrimitive(it) })) }
     fun ping() = frame("ping")
 }

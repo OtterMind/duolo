@@ -23,7 +23,10 @@ object Feature {
 object PhoneFeature {
     /** A push that sums up several ([Notice.reason] is `summary`). */
     const val SUMMARY = "summary"
-    val ALL = listOf(SUMMARY)
+
+    /** Only what changed in the overview ([DesktopMessage.OverviewPatched]). */
+    const val OVERVIEW_PATCH = "overview_patch"
+    val ALL = listOf(SUMMARY, OVERVIEW_PATCH)
 }
 
 /** Whether something can be done on a task, and if not, why. */

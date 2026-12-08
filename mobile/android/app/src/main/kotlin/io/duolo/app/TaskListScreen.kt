@@ -373,7 +373,7 @@ private fun PendingRow(item: OutboxItem) {
                 Label(command.prompt, weight = FontWeight.SemiBold, maxLines = 1)
             }
             Label(
-                if (failed) t.error(item.error ?: "internal") else t("mobile.pending"), size = 14.sp,
+                if (failed) t.error(item.error ?: "internal") else model.waiting(item, rememberNow()), size = 14.sp,
                 color = if (failed) palette.bad else palette.muted,
             )
         }

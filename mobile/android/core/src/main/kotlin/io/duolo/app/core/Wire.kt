@@ -10,8 +10,10 @@ import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonDecoder
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
@@ -24,6 +26,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 
 // 电脑和手机之间的消息，和 crates/duolo-core/src/wire.rs、event.rs 一致。
@@ -766,6 +769,9 @@ sealed interface Command {
      * that still hold later. New commands are decisions (contract `commands`).
      */
     val isLive: Boolean get() = !(this is CreateTask || this is SendMessage || this is CloseTask || this is OpenBot || this is NewBotConversation)
+
+    /** An intent that once is enough: asked again before its result, it isn't sent again (docs/design/realtime-sync.md, D6). */
+    val isOnce: Boolean get() = this is CloseTask || this is OpenBot || this is NewBotConversation
 }
 
 /** How [Command.Handoff] hands a task over. */
@@ -800,6 +806,8 @@ sealed interface PhoneMessage {
         @EncodeDefault(EncodeDefault.Mode.NEVER) val rev: Long? = null,
         /** What this phone can read ([PhoneFeature.ALL]); old computers ignore it. */
         @EncodeDefault(EncodeDefault.Mode.NEVER) val features: List<String> = emptyList(),
+        /** The tasks whose new events this phone wants pushed (docs/design/realtime-sync.md, A3b); without it, every task's come. */
+        @EncodeDefault(EncodeDefault.Mode.NEVER) val watching: List<Long>? = null,
     ) : PhoneMessage
 
     @Serializable
@@ -850,6 +858,9 @@ sealed interface PhoneMessage {
 /** 电脑发给手机的。 */
 sealed interface DesktopMessage {
     data class OverviewChanged(val overview: Overview) : DesktopMessage
+
+    /** What changed since the overview with [OverviewPatch.base] ([PhoneFeature.OVERVIEW_PATCH]). */
+    data class OverviewPatched(val patch: OverviewPatch) : DesktopMessage
     data class Events(val task: Long, val events: List<TaskEvent>, val latest: Long) : DesktopMessage
     data class Review(val task: Long, val finishedAt: Long, val output: String) : DesktopMessage
     data class Result(val id: String, val result: CommandResult) : DesktopMessage
@@ -880,6 +891,7 @@ sealed interface DesktopMessage {
             fun text(key: String) = o.getValue(key).jsonPrimitive.content
             return when ((o["type"] as? JsonPrimitive)?.contentOrNull) {
                 "overview" -> OverviewChanged(WireJson.decodeFromJsonElement(o))
+                "overview_patch" -> OverviewPatched(OverviewPatch.parse(o))
                 "events" -> Events(number("task"), o.getValue("events").jsonArray.map { TaskEvent.parse(it.jsonObject) }, number("latest"))
                 "review" -> Review(number("task"), number("finishedAt"), text("output"))
                 "result" -> Result(text("id"), WireJson.decodeFromJsonElement(o.getValue("result")))
@@ -903,5 +915,46 @@ sealed interface DesktopMessage {
                 else -> Unknown
             }
         }
+    }
+}
+
+/** The overview [rev] as a change to the one [base] (docs/design/realtime-sync.md, B1), applied on its JSON: the same rules as
+ *  iOS and the computer (mobile/contract/behavior.json `overviewPatch`). */
+data class OverviewPatch(
+    val rev: Long,
+    val base: Long,
+    /** The tasks that changed or came, each whole. */
+    val tasks: List<JsonObject> = emptyList(),
+    val removed: List<Long> = emptyList(),
+    /** The tasks' new order, when it changed. */
+    val order: List<Long>? = null,
+    /** The other fields that changed, each whole; null when it went back to its default. */
+    val set: JsonObject = JsonObject(emptyMap()),
+) {
+    /** The overview this makes of [overview], the JSON of the one with [base]. */
+    fun apply(overview: JsonObject): JsonObject {
+        val fields = overview.toMutableMap()
+        for ((key, value) in set) if (value is JsonNull) fields.remove(key) else fields[key] = value
+        fields["rev"] = JsonPrimitive(rev)
+        fun id(task: JsonElement) = ((task as? JsonObject)?.get("id") as? JsonPrimitive)?.longOrNull
+        val list = (fields["tasks"] as? JsonArray).orEmpty().filter { task -> id(task)?.let { it in removed } != true }.toMutableList()
+        for (task in tasks) {
+            val i = list.indexOfFirst { id(it) == id(task) }
+            if (i >= 0) list[i] = task else list += task
+        }
+        val ordered = order?.let { o -> list.sortedBy { task -> id(task)?.let { o.indexOf(it) }?.takeIf { it >= 0 } ?: Int.MAX_VALUE } } ?: list
+        fields["tasks"] = JsonArray(ordered)
+        return JsonObject(fields)
+    }
+
+    companion object {
+        fun parse(o: JsonObject) = OverviewPatch(
+            rev = o.getValue("rev").jsonPrimitive.long,
+            base = o.getValue("base").jsonPrimitive.long,
+            tasks = (o["tasks"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject },
+            removed = (o["removed"] as? JsonArray).orEmpty().mapNotNull { it.jsonPrimitive.longOrNull },
+            order = (o["order"] as? JsonArray)?.mapNotNull { it.jsonPrimitive.longOrNull },
+            set = o["set"] as? JsonObject ?: JsonObject(emptyMap()),
+        )
     }
 }

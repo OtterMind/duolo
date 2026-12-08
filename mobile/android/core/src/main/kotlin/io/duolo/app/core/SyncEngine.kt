@@ -34,8 +34,17 @@ private const val UPLOAD_KEPT_MS = 6L * 24 * 3600 * 1000
 
 private val uncertainCreationErrors = setOf("commandUnconfirmed", "hostNotConnected", "hostDisconnected", "hostNotResponding", "noReply")
 
-/** 预先取对话的任务数（见 [SyncEngine] 的 warmUp）。和 iOS 一样。 */
-const val WARM_TASKS = 6
+/** How many recent tasks have their conversation fetched ahead ([SyncEngine]'s warmUp). The same as iOS. */
+const val WARM_TASKS = 3
+
+/** How long the server keeps a request for a computer that is away: by then the phone has asked again. */
+private const val REQUEST_TTL_MS = 30_000L
+
+/** How long an intent may still run, from when it was queued: the computer's `COMMAND_TTL_MS`. */
+private const val COMMAND_TTL_MS = 7L * 24 * 3600 * 1000
+
+/** Acknowledgements wait for this many to go together (or [SyncEngine.Timing.ackDelay]). */
+private const val ACK_BATCH = 50
 
 /**
  * 和一台电脑的同步。一台电脑一个，全部状态只在自己的单线程上改。和 iOS 的 SyncEngine 行为一致。
@@ -96,6 +105,11 @@ class SyncEngine(
         val silence: Long = 35_000,
         val reply: Long = 15_000,
         val backoff: (Int) -> Long = Backoff::jittered,
+        /** The server answers a ping at once: no word in this long after one means the connection is gone
+         *  (docs/design/realtime-sync.md, D5). */
+        val pong: Long = 5_000,
+        /** Acknowledgements wait this long, or for [ACK_BATCH] of them, and go together (D3). */
+        val ackDelay: Long = 100,
     )
 
     private val confined = dispatcher.limitedParallelism(1)
@@ -109,7 +123,14 @@ class SyncEngine(
     val changes: SharedFlow<Change> get() = changeFlow
 
     private var connection: RelayConnection? = null
+    /** Counts connections, so a check meant for one doesn't close the next. */
+    private var generation = 0
     private var lastHeard = 0L
+    /** Messages applied and not acknowledged yet ([ack]). */
+    private val acks = mutableListOf<String>()
+    private var acking: Job? = null
+    /** Waiting for the whole overview after a patch that didn't fit what is stored. */
+    private var resyncing = false
     private var attempt = 0
     private var runner: Job? = null
     private var wake = CompletableDeferred<Unit>()
@@ -217,6 +238,8 @@ class SyncEngine(
         coroutineScope {
             val connection = transport.open(computer.server, token)
             this@SyncEngine.connection = connection
+            generation += 1
+            acks.clear()
             lastHeard = System.nanoTime()
             val heartbeat = launch {
                 while (isActive) {
@@ -225,8 +248,8 @@ class SyncEngine(
                     if ((System.nanoTime() - lastHeard) / 1_000_000 > timing.silence) {
                         connection.close()
                     } else {
-                        connection.send(RelayFrames.ping())
-                        if (linkState.value == Link.Connected(true)) request(PhoneMessage.Sync(store.overviewRevision(computer.id), PhoneFeature.ALL))
+                        probe()
+                        if (linkState.value == Link.Connected(true)) sync()
                     }
                 }
             }
@@ -317,7 +340,48 @@ class SyncEngine(
                 return
             }
         }
-        connection?.send(RelayFrames.ack(id))
+        ack(id)
+    }
+
+    /** Pings the server; no word back within [Timing.pong] closes the connection, to connect again at once. */
+    private fun probe() {
+        val connection = connection ?: return
+        val sent = System.nanoTime()
+        val current = generation
+        connection.send(RelayFrames.ping())
+        scope.launch {
+            delay(timing.pong)
+            if (current == generation && lastHeard < sent) connection.close()
+        }
+    }
+
+    /** Tells the computer the overview this phone has, what it reads and the tasks it watches. */
+    private fun sync(rev: Long? = store.overviewRevision(computer.id)) {
+        request(PhoneMessage.Sync(rev, PhoneFeature.ALL, watching()))
+    }
+
+    /** The tasks whose new events this phone wants pushed: the one open, and Duolo Bot's. */
+    private fun watching(): List<Long> = setOfNotNull(focus, store.overview(computer.id)?.bot).sorted()
+
+    /** Acknowledges a message applied; they go together, a few at a time (D3). */
+    private fun ack(id: String) {
+        acks += id
+        if (acks.size >= ACK_BATCH) return flushAcks()
+        if (acking != null) return
+        acking = scope.launch {
+            delay(timing.ackDelay)
+            acking = null
+            flushAcks()
+        }
+    }
+
+    private fun flushAcks() {
+        acking?.cancel()
+        acking = null
+        if (acks.isEmpty()) return
+        val ids = acks.toList()
+        acks.clear()
+        connection?.send(RelayFrames.ack(ids))
     }
 
     private fun apply(plaintext: ByteArray) {
@@ -326,9 +390,24 @@ class SyncEngine(
         // 读不懂的（更新的格式）当作没有，不能卡住后面的消息。
         val message = runCatching { DesktopMessage.parse(json) }.getOrNull() ?: return
         when (message) {
-            is DesktopMessage.OverviewChanged -> if (store.save(message.overview, computer.id)) {
-                emit(Change.Overview)
-                warmUp()
+            is DesktopMessage.OverviewChanged -> {
+                resyncing = false
+                if (store.save(message.overview, computer.id)) {
+                    emit(Change.Overview)
+                    warmUp()
+                }
+            }
+            is DesktopMessage.OverviewPatched -> when (val patched = store.apply(message.patch, computer.id)) {
+                LocalStore.Patched.Applied -> {
+                    emit(Change.Overview)
+                    warmUp()
+                }
+                LocalStore.Patched.Stale -> Unit
+                // A patch went missing: the computer sends the whole overview for the one this phone has.
+                is LocalStore.Patched.Missing -> if (!resyncing) {
+                    resyncing = true
+                    sync(patched.rev)
+                }
             }
             is DesktopMessage.Events -> {
                 // 没打开过、也没在预先取的任务不存事件，列表用总览就够了。
@@ -405,7 +484,8 @@ class SyncEngine(
 
     /** 电脑在线了：要最新的总览，接着补打开着的任务。 */
     private fun catchUp() {
-        request(PhoneMessage.Sync(features = PhoneFeature.ALL))
+        resyncing = false
+        sync()
         focus?.let(::fetch)
         for ((task, round) in wantedRounds) request(PhoneMessage.ReviewRound(task, round))
     }
@@ -433,10 +513,13 @@ class SyncEngine(
         }
     }
 
-    /** 打开、离开任务。 */
+    /** A task opened, or left (null). The computer hears which task is open, to push only its new events. */
     suspend fun open(task: Long?) = withContext(confined) {
+        val changed = focus != task
         focus = task
-        if (task != null && linkState.value == Link.Connected(true)) fetch(task)
+        if (linkState.value != Link.Connected(true)) return@withContext
+        if (changed) sync()
+        if (task != null) fetch(task)
     }
 
     /** Asks for an earlier round of a task's review (it arrives as a [Change.Task]); nothing while the computer is away. */
@@ -472,8 +555,11 @@ class SyncEngine(
         true
     }
 
-    /** 下拉刷新。 */
-    suspend fun refresh() = withContext(confined) { if (linkState.value == Link.Connected(true)) catchUp() else nudge() }
+    /** Pull to refresh, and back in the foreground: a connection that went quiet meanwhile is found within [Timing.pong]. */
+    suspend fun refresh() = withContext(confined) {
+        if (linkState.value is Link.Connected) probe()
+        if (linkState.value == Link.Connected(true)) catchUp() else nudge()
+    }
 
     // ---- 发 ----
 
@@ -501,6 +587,8 @@ class SyncEngine(
                 liveTransmitted.remove(item.id)
             }
         } else {
+            // Tapped again before its result: the one waiting is enough.
+            if (command.isOnce && store.outbox(computer.id).any { it.command == command && it.state != OutboxItem.State.failed }) return@withContext
             try {
                 store.enqueue(item, computer.id)
             } catch (_: Exception) {
@@ -558,11 +646,13 @@ class SyncEngine(
 
     /** Every intent without a result goes again with its own id (rule 2), not only those the server hadn't taken: the
      *  computer may have taken one from its mailbox and quit before answering. It runs each id once. A task's messages go
-     *  in the order they were written: one whose images can't go up yet holds back those after it for the same task (and
-     *  new tasks behind a new task). */
+     *  in the order they were written: one whose images aren't up yet holds back those after it for the same task (and
+     *  new tasks behind a new task). Images go up after everything that needn't wait for them went, so one task's photos
+     *  don't hold back another task's messages (docs/design/realtime-sync.md, D4). */
     private suspend fun sendOutbox() {
         if (linkState.value !is Link.Connected) return
         val held = mutableSetOf<Long?>()
+        val withImages = mutableListOf<OutboxItem>()
         for (item in store.outbox(computer.id)) {
             if (item.state == OutboxItem.State.failed || item.id in pumped) continue
             // A decision an older version of the app queued: not sent late (rule 1).
@@ -573,18 +663,40 @@ class SyncEngine(
             }
             val lane = item.command.task
             if (lane in held) continue
+            if (imagesToUpload(item).isNotEmpty()) {
+                held += lane
+                withImages += item
+                continue
+            }
+            if (!transmitQueued(item)) return
+        }
+        var sentSome = false
+        for (item in withImages) {
             when (upload(item)) {
                 Upload.Ready -> {
-                    if (!sendPlain(PhoneMessage.Run(item.id, item.at, item.command).toJson(), item.id)) return
-                    pumped += item.id
+                    if (!transmitQueued(item)) return
+                    sentSome = true
                 }
-                Upload.Later -> {
-                    held += lane
-                    retryUploadsLater()
-                }
+                Upload.Later -> retryUploadsLater()
                 Upload.Failed -> {}
             }
         }
+        // What waited behind them goes next.
+        if (sentSome) pumpAgain = true
+    }
+
+    private fun transmitQueued(item: OutboxItem): Boolean {
+        if (!sendPlain(PhoneMessage.Run(item.id, item.at, item.command).toJson(), item.id, ttl = remaining(item))) return false
+        pumped += item.id
+        return true
+    }
+
+    /** What is left of an intent's time to run (at least a second: the computer answers one too late itself). */
+    private fun remaining(item: OutboxItem): Long = maxOf(1000, item.at + COMMAND_TTL_MS - now())
+
+    /** The images of a queued message not on the server yet. */
+    private fun imagesToUpload(item: OutboxItem): List<MessageImage> = item.command.images.filter { image ->
+        image.key != null && uploaded[image.id].let { it == null || now() - it >= UPLOAD_KEPT_MS }
     }
 
     /** Tries the images again after a wait that grows with each try in a row that couldn't, with the same ids. */
@@ -599,7 +711,7 @@ class SyncEngine(
     }
 
     private fun transmit(item: OutboxItem): Boolean =
-        sendPlain(PhoneMessage.Run(item.id, item.at, item.command).toJson(), item.id, item.command.isLive)
+        sendPlain(PhoneMessage.Run(item.id, item.at, item.command).toJson(), item.id, item.command.isLive, remaining(item))
 
     private enum class Upload { Ready, Later, Failed }
 
@@ -609,9 +721,7 @@ class SyncEngine(
      * won't keep one, or this phone no longer has it, the message fails with why.
      */
     private suspend fun upload(item: OutboxItem): Upload {
-        val waiting = item.command.images.filter { image ->
-            image.key != null && uploaded[image.id].let { it == null || now() - it >= UPLOAD_KEPT_MS }
-        }
+        val waiting = imagesToUpload(item)
         if (waiting.isEmpty()) return Upload.Ready
         val total = item.command.images.size
         fun progress(done: Int?) {
@@ -641,15 +751,14 @@ class SyncEngine(
     }
 
     private fun request(message: PhoneMessage) {
-        send(message, UUID.randomUUID().toString())
+        sendPlain(message.toJson(), UUID.randomUUID().toString(), ttl = REQUEST_TTL_MS)
     }
 
-    private fun send(message: PhoneMessage, id: String): Boolean = sendPlain(message.toJson(), id)
-
-    private fun sendPlain(json: JsonObject, id: String, transient: Boolean = false): Boolean {
+    /** [ttl]: how long the server may keep it for a computer that is away. */
+    private fun sendPlain(json: JsonObject, id: String, transient: Boolean = false, ttl: Long? = null): Boolean {
         val connection = connection ?: return false
         val body = channel.seal(json.toString().toByteArray(), id, computer.deviceId, computer.id)
-        val sent = connection.send(RelayFrames.send(computer.id, id, body, transient))
+        val sent = connection.send(RelayFrames.send(computer.id, id, body, transient, ttl))
         // 发不出去就是断了，接收那边会发现并重连。
         if (!sent) connection.close()
         return sent

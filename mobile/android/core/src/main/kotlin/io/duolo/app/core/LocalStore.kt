@@ -1,6 +1,7 @@
 package io.duolo.app.core
 
 import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.jsonObject
 import java.util.Base64
 
@@ -41,6 +42,18 @@ data class StoredRound(val review: ReviewOverview?, val output: String)
 /** 还没有结果的命令，或者没成功的。成功的就删掉了。 */
 data class OutboxItem(val id: String, val command: Command, val at: Long, val state: State, val error: String? = null) {
     enum class State { queued, sent, failed }
+
+    /** What it says while not answered (mobile/contract/behavior.json `outboxStatus`): locale keys, joined with " · ". */
+    fun status(computerOnline: Boolean, now: Long): List<String> {
+        if (!computerOnline) return listOf("mobile.pending")
+        val first = if (state == State.queued) "mobile.sending" else "mobile.awaitingComputer"
+        return if (now - at > SLOW_AFTER_MS) listOf(first, "mobile.slowNetwork") else listOf(first)
+    }
+
+    companion object {
+        /** Past this long a message waiting for the computer also says the network is slow. */
+        const val SLOW_AFTER_MS = 15_000L
+    }
 }
 
 /** What the phone keeps. Writes go one at a time, each in a transaction: all of it or none. Reads don't wait behind writes
@@ -146,17 +159,46 @@ class LocalStore(private val db: Db) {
             db.transaction {
                 val current = storedRevision(computer)
                 if (current != null && current >= overview.rev) return@transaction false
-                db.run("insert or replace into overview (computer, rev, json) values (?, ?, ?)", computer, overview.rev, json)
-                // Most overviews have the same tasks as the one before: nothing to clean up after.
-                val tasks = overview.tasks.map { it.id }.toSet()
-                if (kept[computer] != tasks) {
-                    val keep = tasks.joinToString(",")
-                    for (table in listOf("event", "review", "review_round")) db.run("delete from $table where computer = ? and task not in ($keep)", computer)
-                }
-                kept[computer] = tasks
+                replace(overview, json, computer)
                 true
             }
         }
+    }
+
+    sealed interface Patched {
+        data object Applied : Patched
+
+        /** The phone has this one or a newer one already. */
+        data object Stale : Patched
+
+        /** The phone's overview isn't the patch's base (it has [rev], null for none): the whole one is needed. */
+        data class Missing(val rev: Long?) : Patched
+    }
+
+    /** Applies what changed in the overview, when the stored one is what it changed from. */
+    fun apply(patch: OverviewPatch, computer: String): Patched = locked {
+        db.transaction {
+            val stored = db.query("select rev, json from overview where computer = ?", computer) { it.long(0) to it.text(1) }.firstOrNull()
+                ?: return@transaction Patched.Missing(null)
+            val (rev, json) = stored
+            if (rev >= patch.rev) return@transaction Patched.Stale
+            if (rev != patch.base) return@transaction Patched.Missing(rev)
+            val overview = WireJson.decodeFromJsonElement<Overview>(patch.apply(WireJson.parseToJsonElement(json).jsonObject))
+            replace(overview, WireJson.encodeToString(overview), computer)
+            Patched.Applied
+        }
+    }
+
+    /** Stores [overview] in place of the one there, inside a transaction under [lock]. */
+    private fun replace(overview: Overview, json: String, computer: String) {
+        db.run("insert or replace into overview (computer, rev, json) values (?, ?, ?)", computer, overview.rev, json)
+        // Most overviews have the same tasks as the one before: nothing to clean up after.
+        val tasks = overview.tasks.map { it.id }.toSet()
+        if (kept[computer] != tasks) {
+            val keep = tasks.joinToString(",")
+            for (table in listOf("event", "review", "review_round")) db.run("delete from $table where computer = ? and task not in ($keep)", computer)
+        }
+        kept[computer] = tasks
     }
 
     // ---- 事件 ----

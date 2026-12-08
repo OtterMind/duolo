@@ -44,6 +44,10 @@ private class FakeRelay : RelayTransport {
     @Volatile
     var refuse = false
 
+    /** Answers pings as the server does; off for a connection that went dead. */
+    @Volatile
+    var answersPings = true
+
     @Volatile
     private var inbox = Channel<String>(Channel.UNLIMITED)
     val sent = CopyOnWriteArrayList<JsonObject>()
@@ -55,7 +59,10 @@ private class FakeRelay : RelayTransport {
         if (refuse) throw RelayClosed(0)
         return object : RelayConnection {
             override fun send(text: String): Boolean {
-                sent += WireJson.parseToJsonElement(text).jsonObject
+                val frame = WireJson.parseToJsonElement(text).jsonObject
+                sent += frame
+                // As the server does.
+                if (frame.text("type") == "ping" && answersPings) mine.trySend("""{"type":"pong"}""")
                 return true
             }
 
@@ -609,10 +616,79 @@ class SyncTest {
     @Test
     fun noticesADeadConnection() = test {
         val rig = Rig(SyncEngine.Timing(ping = 20, silence = 60, backoff = { 5L }))
+        rig.relay.answersPings = false
         rig.online()
         until("ping") { rig.relay.sent.any { it.text("type") == "ping" } }
         until("reconnect") { rig.relay.opens.get() >= 2 }
         rig.engine.stop()
+    }
+
+    @Test
+    fun aPingNotAnsweredSoonReconnects() = test {
+        val rig = Rig(SyncEngine.Timing(ping = 60_000, silence = 60_000, pong = 50, backoff = { 5L }))
+        rig.online()
+        // Back in the foreground on a connection that went dead meanwhile: found long before the silence runs out.
+        rig.relay.answersPings = false
+        rig.engine.refresh()
+        until("reconnect") { rig.relay.opens.get() >= 2 }
+        rig.engine.stop()
+    }
+
+    @Test
+    fun appliesWhatChangedInTheOverviewAndAsksForAllOfItWhenOneWentMissing() = test {
+        val rig = Rig()
+        rig.online()
+        rig.desktop(overview(1, 3 to 6, 4 to 2), "o")
+        until("overview") { "o" in rig.acked }
+        rig.desktop(
+            """{"v":1,"type":"overview_patch","rev":2,"base":1,"tasks":[{"id":4,"project":"shop","title":"Renamed","status":"idle","state":"written","writer":{"kind":"claude","name":"Claude"},"reviewer":{"kind":"codex","name":"Codex"},"updatedAt":2,"seq":3}],"removed":[3]}""",
+            "p",
+        )
+        until("patched") { rig.store.overviewRevision("mac") == 2L }
+        val tasks = rig.store.overview("mac")!!.tasks
+        assertEquals(listOf(4L), tasks.map { it.id })
+        assertEquals("Renamed", tasks[0].title)
+        // One went missing: the next doesn't fit, and the phone asks once for all of it, saying what it has.
+        fun asked() = rig.received.count { it.text("type") == "sync" && it["rev"]?.jsonPrimitive?.longOrNull == 2L }
+        val before = asked()
+        rig.desktop("""{"v":1,"type":"overview_patch","rev":5,"base":4,"set":{"writer":"codex"}}""", "p5")
+        rig.desktop("""{"v":1,"type":"overview_patch","rev":6,"base":5,"set":{"writer":"aider"}}""", "p6")
+        until("asked") { "p6" in rig.acked && asked() > before }
+        assertEquals(before + 1, asked())
+        assertEquals(2L, rig.store.overviewRevision("mac"))
+        rig.desktop(overview(6, 4 to 3), "whole")
+        until("whole") { rig.store.overviewRevision("mac") == 6L }
+        rig.engine.stop()
+    }
+
+    @Test
+    fun tellsTheComputerWhichTaskIsOpenAndAcknowledgesTogether() = test {
+        val rig = Rig(SyncEngine.Timing(backoff = { 5L }, ackDelay = 50))
+        rig.online()
+        until("sync") { rig.received.any { it.text("type") == "sync" && it["features"].toString().contains("overview_patch") } }
+        rig.engine.open(3)
+        until("watching") { rig.received.any { it.text("type") == "sync" && it["watching"].toString() == "[3]" } }
+        rig.engine.open(null)
+        until("left") { rig.received.any { it.text("type") == "sync" && it["watching"].toString() == "[]" } }
+        for (id in listOf("a", "b", "c")) rig.desktop(overview(1, 3 to 6), id)
+        until("acked") { rig.acked.size == 3 }
+        assertEquals("one acknowledgement for the three", 1, rig.relay.sent.count { it.text("type") == "ack" })
+        // Requests wait for an absent computer only a little; intents as long as they may run.
+        assertTrue(rig.relay.sent.any { it.text("type") == "send" && it["ttl"]?.jsonPrimitive?.longOrNull == 30_000L })
+        rig.engine.stop()
+    }
+
+    @Test
+    fun anIntentTappedAgainBeforeItsResultGoesOnce() = test {
+        val rig = Rig()
+        rig.engine.submit(Command.NewBotConversation)
+        rig.engine.submit(Command.NewBotConversation)
+        rig.engine.submit(Command.SendMessage(3, "yes"))
+        rig.engine.submit(Command.SendMessage(3, "yes"))
+        assertEquals(
+            listOf("new_bot_conversation", "send_message", "send_message"),
+            rig.store.outbox("mac").map { it.command.wireName },
+        )
     }
 
     @Test

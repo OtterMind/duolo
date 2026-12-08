@@ -59,6 +59,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -574,7 +575,7 @@ private fun PendingBubble(item: OutboxItem) {
             when {
                 failed -> "${t("mobile.notDelivered")} · ${t.error(item.error ?: "internal")}"
                 uploaded != null -> t("mobile.image.uploading", "done" to uploaded, "total" to images.size)
-                else -> t("mobile.pending")
+                else -> model.waiting(item, rememberNow())
             },
             size = 13.sp, color = if (failed) palette.bad else palette.muted, align = TextAlign.End,
         )
@@ -981,3 +982,12 @@ private fun TableLayout(columns: Int, modifier: Modifier, content: @Composable (
         }
     }
 }
+
+/** The time now, again every few seconds: what waits past a while says the network is slow. */
+@Composable
+internal fun rememberNow(every: Long = 5_000): Long = produceState(System.currentTimeMillis()) {
+    while (true) {
+        delay(every)
+        value = System.currentTimeMillis()
+    }
+}.value

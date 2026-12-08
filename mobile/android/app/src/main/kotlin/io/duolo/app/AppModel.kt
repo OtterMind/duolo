@@ -651,6 +651,11 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         else -> task.title
     }
 
+    /** What a message or new task not answered yet says: sending, waiting for the computer, and the network slow past a
+     *  while; waiting to be delivered while the computer is away ([OutboxItem.status]). */
+    fun waiting(item: OutboxItem, now: Long = System.currentTimeMillis()): String =
+        item.status(link == SyncEngine.Link.Connected(true), now).joinToString(" · ") { t(it) }
+
     fun agentName(kind: String): String =
         overview?.agents?.firstOrNull { it.kind == kind }?.name ?: kind.replaceFirstChar { it.uppercase() }
 

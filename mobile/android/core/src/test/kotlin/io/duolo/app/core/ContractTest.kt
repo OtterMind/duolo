@@ -217,12 +217,18 @@ class WireContractTest {
                         assertTrue(diff.tooLarge && diff.hunks.isEmpty())
                     }
                 }
+                is DesktopMessage.OverviewPatched -> "overviewPatch".also {
+                    val p = m.patch
+                    assertTrue(p.rev == 21L && p.base == 20L && p.removed == listOf(5L) && p.order == listOf(3L, 4L) && p.tasks.size == 1)
+                    assertEquals("2", p.set["badge"].toString())
+                    assertEquals(JsonNull, p.set["theme"])
+                }
                 DesktopMessage.Unknown -> "unknown"
             }
         }
         assertEquals(
             listOf(
-                "overview", "images", "events", "review", "result", "result", "notify", "notify", "notify", "notify", "reviewRound", "reviewRound",
+                "overviewPatch", "overview", "images", "events", "review", "result", "result", "notify", "notify", "notify", "notify", "reviewRound", "reviewRound",
                 "reviewRound", "accounts", "accounts", "changes", "changes", "fileDiff", "fileDiff", "fileDiff",
             ),
             kinds,
@@ -302,6 +308,24 @@ class CryptoContractTest {
 
 class BehaviorContractTest {
     private val contract = Repo.json("mobile/contract/behavior.json")
+
+    @Test
+    fun overviewPatches() {
+        for (c in contract.at("overviewPatch").at("cases").jsonArray) {
+            val patch = OverviewPatch.parse(c.at("patch").jsonObject)
+            assertEquals(c.at("name").toString(), c.at("next"), patch.apply(c.at("base").jsonObject))
+        }
+    }
+
+    @Test
+    fun outboxStatus() {
+        for (c in contract.at("outboxStatus").at("cases").jsonArray) {
+            val state = if (c.at("state").jsonPrimitive.content == "sent") OutboxItem.State.sent else OutboxItem.State.queued
+            val item = OutboxItem("c", Command.OpenBot, 0, state)
+            val out = item.status(c.at("computerOnline").jsonPrimitive.boolean, c.at("waited").jsonPrimitive.long * 1000)
+            assertEquals(c.toString(), c.at("out").jsonArray.map { it.jsonPrimitive.content }, out)
+        }
+    }
 
     /** 样例里只写关心的字段，其余补默认值。 */
     private fun task(partial: JsonElement): TaskOverview {

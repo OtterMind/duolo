@@ -210,9 +210,13 @@ export class Hub {
     // 同一台设备连在别的实例上的旧连接也断开。
     this.bus?.publish({ kind: "disconnect", device: device.id, code: 4000, reason: "replaced" });
     // 先挂上处理函数：客户端连上就发的消息不能丢。
+    // One after another, in the order they came: two messages sent in order are put in the mailbox and passed on in
+    // that order, even when the first takes longer to store.
+    let handled = Promise.resolve();
     const handle = (data: RawData) => {
       conn.alive = true;
-      void this.onMessage(device, data.toString()).catch((err) => this.fail(socket, err));
+      const text = data.toString();
+      handled = handled.then(() => this.onMessage(device, text)).catch((err) => this.fail(socket, err));
     };
     socket.on("message", handle);
     for (const data of early) handle(data);

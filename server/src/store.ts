@@ -211,9 +211,9 @@ export class Store {
   // ---- Sealed images ----
 
   /**
-   * Keeps a sealed image within the user's quota. Sending the same one again (a retry after a lost answer) is fine and
-   * not counted twice; another image can't take its id. Uploads of one user go one at a time, so two can't both pass
-   * the quota check.
+   * Keeps a sealed image within the user's quota. The sender may put the same id again (a retry, sealed anew): it
+   * takes the place of what was there, counted once, and is kept as long again from now. Another device can't take the
+   * id. Uploads of one user go one at a time, so two can't both pass the quota check.
    */
   async putBlob(b: { id: string; userId: string; from: string; to: string; body: Buffer }, quota: number) {
     const digest = createHash("sha256").update(b.body).digest();
@@ -221,20 +221,22 @@ export class Store {
     try {
       await client.query("begin");
       await client.query("select pg_advisory_xact_lock(hashtext('blob:' || $1))", [b.userId]);
-      const { rows } = await client.query("select from_device, to_device, digest from blob where id = $1", [b.id]);
+      const { rows } = await client.query("select from_device, to_device, size from blob where id = $1", [b.id]);
+      const old = rows[0] as { from_device: string; to_device: string; size: number } | undefined;
       let result: "ok" | "exists" | "quota" = "ok";
-      if (rows.length > 0) {
-        const same = rows[0].from_device === b.from && rows[0].to_device === b.to && digest.equals(rows[0].digest ?? Buffer.alloc(0));
-        result = same ? "ok" : "exists";
+      if (old && (old.from_device !== b.from || old.to_device !== b.to)) {
+        result = "exists";
       } else {
         const { rows: used } = await client.query(
           "select coalesce(sum(size), 0)::bigint as n from blob where user_id = $1",
           [b.userId],
         );
-        if (Number(used[0].n) + b.body.length > quota) result = "quota";
+        if (Number(used[0].n) - (old?.size ?? 0) + b.body.length > quota) result = "quota";
         else {
           await client.query(
-            `insert into blob (id, user_id, from_device, to_device, size, digest, body) values ($1, $2, $3, $4, $5, $6, $7)`,
+            `insert into blob (id, user_id, from_device, to_device, size, digest, body) values ($1, $2, $3, $4, $5, $6, $7)
+             on conflict (id) do update set size = excluded.size, digest = excluded.digest, body = excluded.body,
+               created_at = now()`,
             [b.id, b.userId, b.from, b.to, b.body.length, digest, b.body],
           );
         }

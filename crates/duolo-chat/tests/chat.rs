@@ -41,6 +41,17 @@ fn until(chat: &mut Chat, what: &str, mut done: impl FnMut(&mut Chat, &[Update])
     }
 }
 
+/// Messages sent while it is busy wait in the chat; another process can take them back, each once.
+#[test]
+fn messages_waiting_for_the_turn_can_be_taken_back() {
+    let mut c = chat("permission.txt", Spec { prompt: Some("Run the tests".into()), ..Spec::default() });
+    until(&mut c, "the question", |c, _| c.status() == Status::Asking);
+    c.send("and then lint");
+    let taken = c.take_queued();
+    assert_eq!(taken.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), ["and then lint"]);
+    assert!(c.take_queued().is_empty());
+}
+
 #[test]
 fn first_prompt_runs_and_permission_is_answered() {
     let mut c = chat("permission.txt", Spec { prompt: Some("Run the tests".into()), ..Spec::default() });

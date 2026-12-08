@@ -228,7 +228,8 @@ class LocalStore(private val db: Db) {
     }
 
     fun outbox(computer: String): List<OutboxItem> = locked {
-        db.query("select id, json, at, state, error from outbox where computer = ? order by at, id", computer) {
+        // In the order queued: the row's own number orders those of the same millisecond.
+        db.query("select id, json, at, state, error from outbox where computer = ? order by at, rowid", computer) {
             runCatching {
                 OutboxItem(it.text(0), WireJson.decodeFromString(it.text(1)), it.long(2), OutboxItem.State.valueOf(it.text(3)), it.textOrNull(4))
             }.getOrNull()

@@ -35,7 +35,7 @@ struct ImageButton: View {
             model.preparingImages += taken.count
             Task {
                 for item in taken {
-                    if let data = try? await item.loadTransferable(type: Data.self), let image = await model.addImage(data) {
+                    if let data = try? await item.loadTransferable(type: Data.self), let image = await model.addImage(data, draft: images) {
                         images.append(image)
                     }
                     model.preparingImages -= 1
@@ -46,7 +46,7 @@ struct ImageButton: View {
             CameraPicker { data in
                 model.preparingImages += 1
                 Task {
-                    if let image = await model.addImage(data) { images.append(image) }
+                    if let image = await model.addImage(data, draft: images) { images.append(image) }
                     model.preparingImages -= 1
                 }
             }

@@ -104,8 +104,9 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onError }: P
         const before = textRef.current.slice(0, at);
         const glue = before && !/\s$/.test(before) ? " " : "";
         const next = before + glue + said + textRef.current.slice(at);
-        if (submit) void sendRef.current(next);
-        else setText(next);
+        // In the input first: sent from there once images still being saved are ready.
+        setText(next);
+        if (submit) sendWhenReady.current = true;
         el?.focus();
       },
       replace: (old, next) => {
@@ -171,9 +172,13 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onError }: P
       pics.restore(images);
     }
   };
-  // Voice's "insert and send" registers once: it sends with what is in the input then.
-  const sendRef = useRef(sendText);
-  sendRef.current = sendText;
+  // Voice's "insert and send": the words wait in the input until the images with them are saved.
+  const sendWhenReady = useRef(false);
+  useEffect(() => {
+    if (!sendWhenReady.current || !pics.ready) return;
+    sendWhenReady.current = false;
+    void sendText(textRef.current);
+  }, [pics.ready, text]);
   const pickImages = async () => {
     const picked = await openDialog({ multiple: true, filters: [{ name: t("chat.image"), extensions: ["png", "jpg", "jpeg", "webp", "gif"] }] });
     const paths = Array.isArray(picked) ? picked : typeof picked === "string" ? [picked] : [];

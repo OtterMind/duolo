@@ -141,14 +141,23 @@ fun ImageButton(images: List<MessageImage>, add: (MessageImage) -> Unit) {
     val room = MessageImage.MAX - images.size - model.preparingImages
     fun take(uris: List<Uri>) = scope.launch {
         val taken = uris.take(max(room, 0))
-        // Their places are kept, and the message waits, until they are ready.
+        // Their places are kept, and the message waits, until they are ready; all given back however it ends (the
+        // screen left halfway).
         model.preparingImages += taken.size
-        for (uri in taken) {
-            try {
-                model.addImage(uri)?.let(add)
-            } finally {
+        var left = taken.size
+        // Those already in the message aren't taken out to make room.
+        val draft = images.map { it.id }.toMutableSet()
+        try {
+            for (uri in taken) {
+                model.addImage(uri, draft)?.let {
+                    draft += it.id
+                    add(it)
+                }
+                left -= 1
                 model.preparingImages -= 1
             }
+        } finally {
+            model.preparingImages -= left
         }
     }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(MessageImage.MAX)) { take(it) }

@@ -104,9 +104,12 @@ impl Engine {
         // 丢掉就会在后台结束；还没发出去的话交给新的进程。
         self.available_agent(&self.plugin_of(key)?.kind())?;
         let unsent = self.take_unsent(key);
+        // Those the chat took and hadn't sent yet go too, images and all.
+        let in_chat = self.chats.get(&key).map(Chat::take_queued).unwrap_or_default();
         let queued: Vec<duolo_chat::Outgoing> = unsent
             .into_iter()
             .map(duolo_chat::Outgoing::from)
+            .chain(in_chat)
             .chain(self.live.pending.remove(&key).into_iter().flatten())
             .collect();
         self.sessions.remove(&key);
@@ -180,7 +183,7 @@ impl Engine {
             resume_latest: resumed && agent.session.is_none() && !crate::live::shares_folder(&self.state, key),
             require_session: resumed,
             prompt: prompt.clone(),
-            images: if resumed || prompt.is_none() { Vec::new() } else { self.request_images(key) },
+            images: if resumed || prompt.is_none() { Vec::new() } else { self.request_images(key)? },
             permission: prefs.permission,
         };
         spec.env.extend(self.tool_session(key));

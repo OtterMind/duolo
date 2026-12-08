@@ -3,9 +3,9 @@
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 
-use duolo_core::{AgentKey, AgentKind, Command, CommandResult, Image, ProjectId, TaskEvent, TaskId};
+use duolo_core::{AgentKey, AgentKind, Command, CommandResult, Image, TaskEvent, TaskId};
 use duolo_core::{Permission, Settings, Surface, TaskToolbar, UserError, VoiceConfig};
-use duolo_engine::{check_environment, ops, TaskOptions};
+use duolo_engine::check_environment;
 use duolo_plugin_api::protocol::{task_source, SourceDraft};
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -133,22 +133,12 @@ pub async fn create_task(
     permission: Option<Permission>,
     images: Option<Vec<Image>>,
 ) -> Res<u64> {
-    let opts = TaskOptions {
-        repo: repo.map(PathBuf::from),
-        base,
-        branch,
-        title: None,
-        writer: writer.map(AgentKind),
-        reviewer: reviewer.map(AgentKind),
-        surface: surface.map(|s| if s == "chat" { Surface::Chat } else { Surface::Terminal }),
-        issue: issue.map(Into::into),
-        permission,
-        origin: None,
-        images: images.unwrap_or_default(),
-    };
-    blocking(app, move |state| ops::create_task(&state.engine, &ProjectId(project), &prompt, &opts))
-        .await
-        .map(|id| id.0)
+    blocking(app, move |state| {
+        host::create_task(
+            state, project, prompt, repo, base, branch, writer, reviewer, surface, issue, permission, images,
+        )
+    })
+    .await
 }
 
 #[tauri::command]

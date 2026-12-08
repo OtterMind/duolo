@@ -95,6 +95,7 @@ impl Driver for Claude {
     fn prompt(&self, link: &Link, message: &Outgoing) -> Result<(), String> {
         self.interrupted.store(false, Ordering::Relaxed);
         let content = content(message)?;
+        link.sent(message);
         link.rpc.send(json!({
             "type": "user",
             "message": {"role": "user", "content": content},

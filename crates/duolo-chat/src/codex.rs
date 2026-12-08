@@ -120,6 +120,7 @@ impl Driver for Codex {
             start["sandboxPolicy"] = json!({"type": sandbox_policy(sandbox)});
             start["approvalsReviewer"] = json!(reviewer);
         }
+        link.sent(message);
         match wait(&link.rpc.request("turn/start", start), Some(SETUP_TIMEOUT)) {
             Ok(started) => link.set_turn(started["turn"]["id"].as_str().map(str::to_string)),
             Err(Failure::Rejected(err)) => return Err(err.message),

@@ -904,16 +904,16 @@ final class AppModel {
         return task.map { overview.availability(Feature.images, task: $0).isAvailable } ?? overview.features.contains(Feature.images)
     }
 
-    /// Each computer's images in a folder of its own.
+    /// Each computer's images in a folder of its own, right in `attachments/` whatever the computer's id is.
     private static func imageStore(for computer: String?) -> ImageStore {
-        ImageStore(directory: URL.applicationSupportDirectory.appending(path: "attachments").appending(path: computer ?? "none"))
+        ImageStore(directory: URL.applicationSupportDirectory.appending(path: "attachments").appending(path: ImageStore.folderName(computer)))
     }
 
     /// Keeps a picked or taken photo for a message; nil (and says why) when it can't be read.
-    func addImage(_ data: Data) async -> MessageImage? {
+    func addImage(_ data: Data, draft: [MessageImage] = []) async -> MessageImage? {
         let images = images
-        // Those of messages still waiting to go aren't taken out to make room.
-        let waiting = Set(outbox.flatMap { $0.command.images.map(\.id) })
+        // Those of messages still waiting to go, and of the one being written, aren't taken out to make room.
+        let waiting = Set(outbox.flatMap { $0.command.images.map(\.id) } + draft.map(\.id))
         let image = await Task.detached(priority: .userInitiated) { images.add(data, keeping: waiting) }.value
         if image == nil { problem = AppError("imageUnreadable") }
         return image

@@ -97,6 +97,7 @@ impl Driver for Acp {
     fn prompt(&self, link: &Link, message: &Outgoing) -> Result<(), String> {
         let prompt =
             json!({"sessionId": link.session(), "prompt": content(message, self.images.load(Ordering::Relaxed))?});
+        link.sent(message);
         match wait(&link.rpc.request("session/prompt", prompt), None) {
             Err(Failure::Rejected(err)) => Err(err.message),
             _ => Ok(()),

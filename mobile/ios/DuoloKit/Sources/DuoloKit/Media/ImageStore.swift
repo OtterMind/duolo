@@ -92,6 +92,15 @@ public final class ImageStore: @unchecked Sendable {
         }
     }
 
+    /// The folder of a computer's images: its id when that is a plain name, otherwise a hash of it.
+    public static func folderName(_ computer: String?) -> String {
+        guard let computer else { return "none" }
+        let plain = (1...64).contains(computer.utf8.count) && computer.unicodeScalars.allSatisfy {
+            ("a"..."z").contains($0) || ("A"..."Z").contains($0) || ("0"..."9").contains($0) || $0 == "-" || $0 == "_"
+        }
+        return plain ? computer : SHA256.hash(data: Data(computer.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
     /// 16 random bytes, base64url: a name nobody else has (`Image::valid_id`).
     static func newId() -> String {
         ImageSeal.newKey().prefix(16).base64EncodedString()

@@ -180,7 +180,8 @@ fun NewTaskScreen(initial: String, close: () -> Unit) {
     val selectedReviewer = reviewer?.takeIf { kind -> overview?.agents?.any { it.kind == kind } == true }
     val writerKind = selectedWriter ?: overview?.writer.orEmpty()
     val reviewerKind = selectedReviewer ?: overview?.reviewer.orEmpty()
-    val ready = prompt.isNotBlank() && !sending && chosen != null && writerKind.isNotEmpty() && model.preparingImages == 0
+    // Words or images alone: a screenshot is a request too.
+    val ready = (prompt.isNotBlank() || images.isNotEmpty()) && !sending && chosen != null && writerKind.isNotEmpty() && model.preparingImages == 0
 
     Column(Modifier.fillMaxSize().background(palette.bg).statusBarsPadding().imePadding().navigationBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 16.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {

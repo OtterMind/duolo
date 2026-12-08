@@ -80,6 +80,13 @@ class ImageStore(val directory: File, private val limit: Long = LIMIT) {
         const val LONG_SIDE = 2048
         const val QUALITY = 80
 
+        /** The folder of a computer's images: its id when that is a plain name, otherwise a hash of it. */
+        fun folderName(computer: String?): String = when {
+            computer == null -> "none"
+            computer.length in 1..64 && computer.all { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == '-' || it == '_' } -> computer
+            else -> MessageDigest.getInstance("SHA-256").digest(computer.toByteArray()).joinToString("") { "%02x".format(it) }
+        }
+
         /** 16 random bytes, base64url: a name nobody else has (`Image::valid_id`). */
         fun newId(): String = Base64.getUrlEncoder().withoutPadding().encodeToString(ImageSeal.newKey().copyOf(16))
     }

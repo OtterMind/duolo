@@ -266,11 +266,11 @@ describe("Duolo server", () => {
     const sealed = Buffer.from("sealed image bytes");
     const id = "img-0123456789abcdef";
     expect((await blob(id, { method: "PUT", token: phoneToken, to: macId, body: sealed })).status).toBe(200);
-    // Sending it again after a lost answer is fine; another image can't take the id.
+    // Sending it again after a lost answer is fine, sealed anew too: the last one put is kept. Another device can't
+    // take the id.
+    expect((await blob(id, { method: "PUT", token: phoneToken, to: macId, body: Buffer.from("sealed image BYTES") })).status).toBe(200);
     expect((await blob(id, { method: "PUT", token: phoneToken, to: macId, body: sealed })).status).toBe(200);
-    expect((await blob(id, { method: "PUT", token: phoneToken, to: macId, body: Buffer.from("other") })).status).toBe(409);
-    const sameLength = Buffer.from("sealed image BYTES");
-    expect((await blob(id, { method: "PUT", token: phoneToken, to: macId, body: sameLength })).status).toBe(409);
+    expect((await blob(id, { method: "PUT", token: macToken, to: phoneId, body: sealed })).status).toBe(409);
     expect((await blob("short", { method: "PUT", token: phoneToken, to: macId, body: sealed })).status).toBe(400);
 
     const taken = await blob(id, { token: macToken });

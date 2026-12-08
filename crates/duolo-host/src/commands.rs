@@ -410,6 +410,38 @@ host_commands! {
 
     /// Forks a new task: a new worktree from the current code, where `kind` continues with the handoff notes and
     /// `request`; the original task keeps going. Returns the new task.
+    /// A new task as the desktop's new-task panel asks for it (on a remote host too). Returns its number.
+    #[allow(clippy::too_many_arguments)]
+    fn create_task(
+        host,
+        project: String,
+        prompt: String,
+        repo: Option<String>,
+        base: Option<String>,
+        branch: Option<String>,
+        writer: Option<String>,
+        reviewer: Option<String>,
+        surface: Option<String>,
+        issue: Option<view::IssueView>,
+        permission: Option<Permission>,
+        images: Option<Vec<duolo_core::Image>>,
+    ) -> u64 {
+        let opts = duolo_engine::TaskOptions {
+            repo: repo.map(PathBuf::from),
+            base,
+            branch,
+            title: None,
+            writer: writer.map(AgentKind),
+            reviewer: reviewer.map(AgentKind),
+            surface: surface.map(|s| if s == "chat" { Surface::Chat } else { Surface::Terminal }),
+            issue: issue.map(Into::into),
+            permission,
+            origin: None,
+            images: images.unwrap_or_default(),
+        };
+        Ok(ops::create_task(&host.engine, &ProjectId(project), &prompt, &opts)?.0)
+    }
+
     fn fork_task(host, task: u64, kind: String, request: String) -> u64 {
         Ok(ops::fork_task(&host.engine, TaskId(task), AgentKind(kind), &request)?.0)
     }

@@ -169,6 +169,23 @@ func imageStore() -> ImageStore {
         try await until("up again") { BlobServer.lock.withLock { BlobServer.puts[image.id] } == 2 }
     }
 
+    @Test func aComputersFolderIsAPlainName() {
+        #expect(ImageStore.folderName("mac-01_A") == "mac-01_A")
+        #expect(ImageStore.folderName("../..").count == 64)
+        #expect(ImageStore.folderName("a/b") == ImageStore.folderName("a/b") && !ImageStore.folderName("a/b").contains("/"))
+        #expect(ImageStore.folderName(nil) == "none")
+    }
+
+    @Test func theOutboxKeepsTheOrderQueuedWithinAMillisecond() throws {
+        let store = try LocalStore(path: nil)
+        let computer = Computer(
+            id: "mac", name: "Mac", platform: "mac", server: URL(string: "https://relay.test")!, deviceId: "phone", desktopKey: Data(count: 32))
+        try store.add(computer, now: 0)
+        try store.enqueue(OutboxItem(id: "zzz", command: .sendMessage(task: 3, text: "look"), at: 5, state: .queued), for: "mac")
+        try store.enqueue(OutboxItem(id: "aaa", command: .sendMessage(task: 3, text: "and this"), at: 5, state: .queued), for: "mac")
+        #expect(try store.outbox("mac").map(\.id) == ["zzz", "aaa"])
+    }
+
     @Test func aMessageFailsWhenTheServerWontKeepItsImage() async throws {
         let images = imageStore()
         let image = try #require(images.add(photo(width: 400, height: 300)))

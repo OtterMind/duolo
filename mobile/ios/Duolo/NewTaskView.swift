@@ -30,6 +30,8 @@ struct NewTaskView: View {
     private var writerKind: String { selectedAgent(writer) ?? overview?.writer ?? "" }
     private var reviewerKind: String { selectedAgent(reviewer) ?? overview?.reviewer ?? "" }
     private var text: String { prompt.trimmingCharacters(in: .whitespacesAndNewlines) }
+    /// Words or images alone: a screenshot is a request too.
+    private var empty: Bool { text.isEmpty && images.isEmpty }
 
     private func name(_ kind: String) -> String { overview?.agents.first { $0.kind == kind }?.name ?? kind.capitalized }
 
@@ -41,8 +43,8 @@ struct NewTaskView: View {
                 Spacer()
                 Button(t("mobile.send"), action: send)
                     .font(.app(16, .medium)).foregroundStyle(Palette.onGreen).padding(.horizontal, 20).frame(minHeight: 44)
-                    .background(Palette.green, in: .capsule).opacity(text.isEmpty || sending || writerKind.isEmpty || model.preparingImages > 0 ? 0.45 : 1)
-                    .disabled(text.isEmpty || sending || chosen == nil || writerKind.isEmpty || model.preparingImages > 0)
+                    .background(Palette.green, in: .capsule).opacity(empty || sending || writerKind.isEmpty || model.preparingImages > 0 ? 0.45 : 1)
+                    .disabled(empty || sending || chosen == nil || writerKind.isEmpty || model.preparingImages > 0)
             }
             .padding(.leading, 8).padding(.trailing, 16).padding(.top, 4)
             ScrollView {

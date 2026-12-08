@@ -259,7 +259,8 @@ public final class LocalStore: @unchecked Sendable {
 
     public func outbox(_ computer: String) throws -> [OutboxItem] {
         try sync {
-            try db.query("select id, json, at, state, error from outbox where computer = ? order by at, id", .text(computer)) { r in
+            // In the order queued: the row's own number orders those of the same millisecond.
+            try db.query("select id, json, at, state, error from outbox where computer = ? order by at, rowid", .text(computer)) { r in
                 (r.text(0), r.text(1), r.int(2), r.text(3), r.optionalText(4))
             }.compactMap { id, json, at, state, error in
                 guard let command = try? JSONDecoder().decode(Command.self, from: Data(json.utf8)), let state = OutboxItem.State(rawValue: state)

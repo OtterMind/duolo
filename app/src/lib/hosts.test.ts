@@ -125,6 +125,37 @@ it("sends a new task in a remote project to its host and numbers the result", as
   );
 });
 
+it("creates a task with images on its host: the images first, the task numbered the desktop's way", async () => {
+  vi.mocked(invoke).mockReset().mockResolvedValue(4);
+  hostIndex("wsl:Ubuntu");
+  const images = [{ id: "0123456789abcdef", mime: "image/png" }];
+  const created = await route("create_task", { project: remoteProject("wsl:Ubuntu", "shop"), prompt: "", images });
+  expect(vi.mocked(invoke).mock.calls.map((c) => c[0])).toEqual(["host_put_images", "host_call"]);
+  expect(vi.mocked(invoke).mock.calls[1][1]).toMatchObject({ method: "create_task", args: { project: "shop", images } });
+  expect(created).toBe(remoteTask("wsl:Ubuntu", 4));
+});
+
+it("keeps a remote task's messages in order while the first one's images go", async () => {
+  hostIndex("wsl:Ubuntu");
+  const task = remoteTask("wsl:Ubuntu", 5);
+  let release = () => {};
+  const order: string[] = [];
+  vi.mocked(invoke).mockReset().mockImplementation(async (cmd, args) => {
+    if (cmd === "host_put_images") await new Promise<void>((done) => (release = done));
+    const sent = (args as { args?: { command?: { text?: string } } }).args?.command?.text;
+    if (cmd === "host_call" && sent) order.push(sent);
+    return { ok: true };
+  });
+  const image = { id: "0123456789abcdef", mime: "image/png" };
+  const first = route("execute", { command: { type: "send_message", task, text: "first", images: [image] } });
+  const second = route("execute", { command: { type: "send_message", task, text: "second" } });
+  await new Promise((done) => setTimeout(done, 10));
+  expect(order).toEqual([]);
+  release();
+  await Promise.all([first, second]);
+  expect(order).toEqual(["first", "second"]);
+});
+
 it("reads Windows paths into a distro as the desktop's Rust code does", () => {
   expect(fromUnc("\\\\wsl.localhost\\Ubuntu\\home\\me\\shop")).toEqual({ distro: "Ubuntu", linux: "/home/me/shop" });
   expect(fromUnc("\\\\WSL$\\Debian")).toEqual({ distro: "Debian", linux: "/" });

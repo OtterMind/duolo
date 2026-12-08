@@ -191,7 +191,9 @@ export function hostCall<T>(host: string, method: string, args: Record<string, u
   return invoke<T>("host_call", { host, method, args });
 }
 
-const RESULT_TASK = new Set(["fork_task", "save_automation"]);
+const RESULT_TASK = new Set(["fork_task", "save_automation", "create_task"]);
+/** The last message sent to each remote task (`host:task`): the next goes once it has, images and all. */
+const messageLanes = new Map<string, Promise<unknown>>();
 /** Commands whose `id` is an automation's. */
 const AUTOMATION = new Set(["save_automation", "remove_automation", "set_automation_enabled", "run_automation"]);
 
@@ -232,8 +234,21 @@ export function route(cmd: string, args?: Record<string, unknown>): Promise<unkn
   // Images are kept on this computer: the host gets its own copies first, for its agent to read.
   const command = out.command as Record<string, unknown> | undefined;
   const images = (command?.images ?? out.images) as unknown[] | null | undefined;
-  const sent = images?.length ? invoke<void>("host_put_images", { host: on, images }) : Promise.resolve();
-  return sent.then(() => invoke<unknown>("host_call", { host: on, method: cmd, args: out })).then((result) => {
+  const call = () =>
+    (images?.length ? invoke<void>("host_put_images", { host: on, images }) : Promise.resolve()).then(() =>
+      invoke<unknown>("host_call", { host: on, method: cmd, args: out }),
+    );
+  // A task's messages arrive in the order sent: one whose images are still going holds back the next.
+  const lane = cmd === "execute" && command?.type === "send_message" ? `${on}:${command.task}` : null;
+  let done: Promise<unknown>;
+  if (lane) {
+    done = (messageLanes.get(lane) ?? Promise.resolve()).catch(() => {}).then(call);
+    messageLanes.set(lane, done);
+    void done.catch(() => {}).then(() => messageLanes.get(lane) === done && messageLanes.delete(lane));
+  } else {
+    done = call();
+  }
+  return done.then((result) => {
     if (RESULT_TASK.has(cmd) && typeof result === "number") return remoteTask(on, result);
     if (cmd === "run_automation" && Array.isArray(result)) return result.map((task: number) => remoteTask(on, task));
     if (cmd === "execute" && result && typeof (result as CommandResult).task === "number") {

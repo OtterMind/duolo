@@ -140,8 +140,8 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
     /** Photos picked and still being made ready to send: the message waits for them. */
     var preparingImages by mutableStateOf(0)
 
-    /** Each computer's images in a folder of its own. */
-    private fun imageStore(computer: String?) = ImageStore(java.io.File(java.io.File(app.filesDir, "attachments"), computer ?: "none"))
+    /** Each computer's images in a folder of its own, right in `attachments/` whatever the computer's id is. */
+    private fun imageStore(computer: String?) = ImageStore(java.io.File(java.io.File(app.filesDir, "attachments"), ImageStore.folderName(computer)))
 
     /** 要告诉用户的错误，显示几秒。 */
     var problem by mutableStateOf<AppError?>(null)
@@ -511,10 +511,10 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
     }
 
     /** Keeps a picked or taken photo for a message; null (and says why) when it can't be read. */
-    suspend fun addImage(uri: android.net.Uri): MessageImage? {
+    suspend fun addImage(uri: android.net.Uri, draft: Set<String> = emptySet()): MessageImage? {
         val images = images
-        // Those of messages still waiting to go aren't taken out to make room.
-        val waiting = outbox.flatMap { item -> item.command.images.map { it.id } }.toSet()
+        // Those of messages still waiting to go, and of the one being written, aren't taken out to make room.
+        val waiting = outbox.flatMap { item -> item.command.images.map { it.id } }.toSet() + draft
         val image = withContext(Dispatchers.IO) { Photos.prepare(app, uri)?.let { (jpeg, w, h) -> images.add(jpeg, w, h, waiting) } }
         if (image == null) problem = AppError("imageUnreadable")
         return image

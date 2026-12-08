@@ -18,28 +18,32 @@ interface DropTarget {
   /** The part of the window it covers. */
   zone(): Element | null;
   take(paths: string[]): void;
-  /** A dialog over everything else: it takes every drop while open. */
+  /** False while it doesn't take images (a plain terminal chosen in the new-task panel). */
+  accepts(): boolean;
+  /** A dialog over everything else: every drop while it is open is its, taken or not. */
   modal: boolean;
 }
 const dropTargets: DropTarget[] = [];
 
 /**
  * Hands image files dropped on the window at `at` (CSS pixels) to the input under it: an open dialog's, or the chat
- * pane's it was dropped on, or the only one there is. False when none takes them or none is an image.
+ * pane's it was dropped on, or the only one there is. An open dialog that doesn't take images keeps them from the
+ * inputs behind it. False when none is there for them or none is an image.
  */
 export function dropImages(paths: string[], at?: { x: number; y: number }) {
   const images = paths.filter(isImagePath);
   const target = images.length > 0 ? dropTargetAt(at) : undefined;
-  target?.take(images);
+  if (target?.accepts()) target.take(images);
   return !!target;
 }
 
 function dropTargetAt(at?: { x: number; y: number }) {
   const modal = [...dropTargets].reverse().find((t) => t.modal);
   if (modal) return modal;
+  const open = dropTargets.filter((t) => t.accepts());
   const hit = at ? document.elementFromPoint(at.x, at.y) : null;
-  const under = hit ? dropTargets.find((t) => t.zone()?.contains(hit)) : undefined;
-  return under ?? (dropTargets.length === 1 ? dropTargets[0] : undefined);
+  const under = hit ? open.find((t) => t.zone()?.contains(hit)) : undefined;
+  return under ?? (open.length === 1 ? open[0] : undefined);
 }
 
 /** An image ready to go, or one still being saved. */
@@ -68,6 +72,9 @@ export function useImageDraft(onError: (err: unknown) => void, drop: DropOptions
   count.current = images.length;
   const latest = useRef(images);
   latest.current = images;
+  /** Taken out while still being saved: deleted once saved. */
+  const dropped = useRef(new Set<number>());
+  const alive = useRef(true);
 
   /** Saves at most as many as there is room for: the rest aren't saved at all. */
   const save = <T,>(inputs: T[], saving: (input: T) => Promise<Image>) => {
@@ -79,7 +86,10 @@ export function useImageDraft(onError: (err: unknown) => void, drop: DropOptions
       const key = next.current++;
       setImages((list) => [...list, { key, image: null }]);
       saving(input).then(
-        (image) => setImages((list) => list.map((d) => (d.key === key ? { key, image } : d))),
+        (image) => {
+          if (!alive.current || dropped.current.delete(key)) return api.discardImage(image.id);
+          setImages((list) => list.map((d) => (d.key === key ? { key, image } : d)));
+        },
         (err) => {
           setImages((list) => list.filter((d) => d.key !== key));
           onError(err);
@@ -94,20 +104,26 @@ export function useImageDraft(onError: (err: unknown) => void, drop: DropOptions
   addPathsRef.current = addPaths;
   const zone = drop.zone;
   const modal = drop.modal ?? false;
-  const enabled = drop.enabled ?? true;
+  const enabled = useRef(drop.enabled ?? true);
+  enabled.current = drop.enabled ?? true;
   useEffect(() => {
-    if (!enabled) return;
-    const target: DropTarget = { zone: () => zone?.current ?? null, take: (paths) => addPathsRef.current(paths), modal };
+    const target: DropTarget = {
+      zone: () => zone?.current ?? null,
+      take: (paths) => addPathsRef.current(paths),
+      accepts: () => enabled.current,
+      modal,
+    };
     dropTargets.push(target);
     return () => {
       const at = dropTargets.indexOf(target);
       if (at >= 0) dropTargets.splice(at, 1);
     };
-  }, [zone, modal, enabled]);
+  }, [zone, modal]);
 
   // Images never sent are deleted when the input goes away.
   useEffect(
     () => () => {
+      alive.current = false;
       for (const d of latest.current) if (d.image) api.discardImage(d.image.id);
     },
     [],
@@ -115,24 +131,29 @@ export function useImageDraft(onError: (err: unknown) => void, drop: DropOptions
 
   return {
     images,
-    ready: images.every((d) => d.image),
+    // Not more than a message takes (a failed send put back with others added since): some must go first.
+    ready: images.every((d) => d.image) && images.length <= MAX_IMAGES,
     addFiles,
     addPaths,
     remove: (key: number) => {
-      const removed = latest.current.find((d) => d.key === key)?.image;
-      if (removed) api.discardImage(removed.id);
+      const removed = latest.current.find((d) => d.key === key);
+      if (removed?.image) api.discardImage(removed.image.id);
+      else if (removed) dropped.current.add(key);
       setImages((list) => list.filter((d) => d.key !== key));
     },
-    /** The saved images, and the list emptied. */
+    /** The saved images, and the list emptied: from now on they are the message's, not the draft's. */
     take: () => {
       const taken = images.flatMap((d) => (d.image ? [d.image] : []));
       setImages([]);
+      latest.current = [];
       count.current = 0;
       return taken;
     },
     /** Puts images taken for a send that failed back before those added since. */
-    restore: (back: Image[]) =>
-      setImages((list) => [...back.map((image) => ({ key: next.current++, image })), ...list]),
+    restore: (back: Image[]) => {
+      if (back.length + count.current > MAX_IMAGES) onError({ code: "tooManyImages" });
+      setImages((list) => [...back.map((image) => ({ key: next.current++, image })), ...list]);
+    },
   };
 }
 

@@ -60,7 +60,7 @@ create table if not exists blob (
   from_device text not null references device (id) on delete cascade,
   to_device text not null references device (id) on delete cascade,
   size integer not null,
-  -- SHA-256 of body: a retry of the same upload is told apart from another image under the same id.
+  -- SHA-256 of body, as last put (a retry may put it sealed anew).
   digest bytea,
   body bytea not null,
   created_at timestamptz not null default now()

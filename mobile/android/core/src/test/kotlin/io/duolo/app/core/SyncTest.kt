@@ -204,6 +204,23 @@ class SyncTest {
     }
 
     @Test
+    fun aComputersFolderIsAPlainName() {
+        assertEquals("mac-01_A", ImageStore.folderName("mac-01_A"))
+        assertEquals(64, ImageStore.folderName("../..").length)
+        assertTrue(!ImageStore.folderName("a/b").contains('/'))
+        assertEquals("none", ImageStore.folderName(null))
+    }
+
+    @Test
+    fun theOutboxKeepsTheOrderQueuedWithinAMillisecond() {
+        val store = LocalStore(JdbcDb())
+        store.add(Computer("mac", "Mac", "mac", "https://relay.test", "phone", ""), 0)
+        store.enqueue(OutboxItem("zzz", Command.SendMessage(3, "look"), 5, OutboxItem.State.queued), "mac")
+        store.enqueue(OutboxItem("aaa", Command.SendMessage(3, "and this"), 5, OutboxItem.State.queued), "mac")
+        assertEquals(listOf("zzz", "aaa"), store.outbox("mac").map { it.id })
+    }
+
+    @Test
     fun imagesWaitingToGoAreNotTakenOutToMakeRoom() {
         val images = ImageStore(kotlin.io.path.createTempDirectory("duolo-images").toFile(), limit = 1)
         val old = System.currentTimeMillis() - 2 * ImageStore.DRAFT_AGE_MS

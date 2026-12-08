@@ -1816,7 +1816,10 @@ impl Engine {
                 CHANGES_IN_GIT,
             )),
         };
-        let images: Vec<PathBuf> = self.request_images(key).into_iter().map(|a| a.path).collect();
+        let images: Vec<PathBuf> = match prompt {
+            Some(_) => self.request_images(key)?.into_iter().map(|a| a.path).collect(),
+            None => Vec::new(),
+        };
         let prompt = prompt.map(|p| if images.is_empty() { p } else { plugin.with_image_refs(&p, &images) });
         let session = if resume { agent.session.as_deref() } else { assigned };
         let hooks = self.prepare_hooks(key, plugin);
@@ -1872,17 +1875,15 @@ impl Engine {
     }
 
     /// The request's images when `key` is about to get the request in a new session: only the task's first writer
-    /// gets them, the agents after it get a handoff instead. Files gone meanwhile are left out.
-    pub(crate) fn request_images(&self, key: AgentKey) -> Vec<duolo_chat::Attachment> {
-        let Some(task) = self.state.task(key.task) else { return Vec::new() };
+    /// gets them, the agents after it get a handoff instead. One gone meanwhile refuses the start: the request was more
+    /// than its words.
+    pub(crate) fn request_images(&self, key: AgentKey) -> Result<Vec<duolo_chat::Attachment>> {
+        let Some(task) = self.state.task(key.task) else { return Ok(Vec::new()) };
         let first_writer = task.agent(key.agent).is_some_and(|a| a.id == 0 && a.role == AgentRole::Writer);
-        let images = task.images.iter().filter(|_| first_writer);
-        images
-            .filter_map(|image| {
-                let path = self.paths.image(image).filter(|p| p.is_file())?;
-                Some(duolo_chat::Attachment { image: image.clone(), path })
-            })
-            .collect()
+        if !first_writer {
+            return Ok(Vec::new());
+        }
+        self.image_files(&task.images)
     }
 
     /// Whether the task's writer starts with a request: words, or images alone.
@@ -1893,7 +1894,7 @@ impl Engine {
     /// After starting `key` in a terminal with the request: its images go on the event the agent's record of it
     /// becomes.
     pub(crate) fn remember_request_images(&mut self, key: AgentKey) {
-        let images: Vec<_> = self.request_images(key).into_iter().map(|a| a.image).collect();
+        let images: Vec<_> = self.request_images(key).unwrap_or_default().into_iter().map(|a| a.image).collect();
         let Some(task) = self.state.task(key.task) else { return };
         let Some(agent) = task.agent(key.agent) else { return };
         let sent = agent.prompt.clone().unwrap_or_else(|| task.prompt.clone());

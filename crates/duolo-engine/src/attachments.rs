@@ -75,7 +75,12 @@ pub fn keep_image(paths: &Paths, image: &Image, data: &[u8]) -> Result<()> {
     Ok(())
 }
 
+/// How long the copy here of an image sent to a remote host is kept (see [`mark_remote`]): this computer can't see
+/// when that host's tasks no longer have it, so after this its thumbnail may go.
+pub const REMOTE_KEPT: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+
 /// Marks an image as sent to a remote host: its copy here shows it in that host's tasks, which [`sweep`] can't see.
+/// Kept for [`REMOTE_KEPT`] from the last time it was sent.
 pub fn mark_remote(paths: &Paths, image: &Image) {
     let _ = std::fs::write(paths.attachments().join(format!("{}.remote", image.id)), b"");
 }
@@ -91,21 +96,26 @@ pub fn discard(paths: &Paths, id: &str, in_use: &HashSet<String>) {
 }
 
 /// Deletes images no task has any more (a draft never sent, a task closed with its history) that have not been
-/// touched for `unused_for`: those in `in_use` (tasks' requests, messages waiting to go) and those named in an
-/// event log are kept. Returns how many were deleted.
+/// touched for `unused_for`: those in `in_use` (tasks' requests, messages waiting to go), those named in an event
+/// log and those sent to a remote host less than [`REMOTE_KEPT`] ago are kept. Returns how many were deleted.
 pub fn sweep(paths: &Paths, in_use: &HashSet<String>, unused_for: Duration) -> usize {
+    sweep_with(paths, in_use, unused_for, REMOTE_KEPT)
+}
+
+fn sweep_with(paths: &Paths, in_use: &HashSet<String>, unused_for: Duration, remote_kept: Duration) -> usize {
     let Ok(entries) = std::fs::read_dir(paths.attachments()) else { return 0 };
+    let older = |path: &Path, than: Duration| {
+        std::fs::metadata(path).ok().and_then(|m| m.modified().ok()?.elapsed().ok()).is_some_and(|age| age >= than)
+    };
     let mut unused: Vec<(String, std::path::PathBuf)> = entries
         .flatten()
-        .filter(|entry| {
-            entry.metadata().ok().and_then(|m| m.modified().ok()?.elapsed().ok()).is_some_and(|age| age >= unused_for)
-        })
-        .filter_map(|entry| {
-            let path = entry.path();
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|ext| ext != "remote") && older(path, unused_for))
+        .filter_map(|path| {
             let id = path.file_stem()?.to_str()?.to_string();
-            let remote = path.with_file_name(format!("{id}.remote")).exists();
-            (Image::valid_id(&id) && !in_use.contains(&id) && !remote && path.extension()? != "remote")
-                .then_some((id, path))
+            let marker = path.with_file_name(format!("{id}.remote"));
+            let remote = marker.exists() && !older(&marker, remote_kept);
+            (Image::valid_id(&id) && !in_use.contains(&id) && !remote).then_some((id, path))
         })
         .collect();
     if unused.is_empty() {
@@ -119,7 +129,11 @@ pub fn sweep(paths: &Paths, in_use: &HashSet<String>, unused_for: Duration) -> u
         };
         unused.retain(|(id, _)| !log.contains(id.as_str()));
     }
-    unused.iter().filter(|(_, path)| std::fs::remove_file(path).is_ok()).count()
+    let deleted = unused.iter().filter(|(_, path)| std::fs::remove_file(path).is_ok()).count();
+    for (id, _) in &unused {
+        let _ = std::fs::remove_file(paths.attachments().join(format!("{id}.remote")));
+    }
+    deleted
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -237,6 +251,9 @@ mod tests {
         assert_eq!(sweep(&paths, &in_use, Duration::ZERO), 1);
         let there = |image: &Image| paths.image(image).unwrap().is_file();
         assert!(there(&request) && there(&sent) && !there(&draft) && there(&other));
+        // Not for ever: the remote host's tasks may be gone.
+        assert_eq!(sweep_with(&paths, &in_use, Duration::ZERO, Duration::ZERO), 1);
+        assert!(!there(&other) && !paths.attachments().join(format!("{}.remote", other.id)).exists());
 
         let in_use: HashSet<String> = [sent.id.clone()].into();
         discard(&paths, &sent.id, &in_use);

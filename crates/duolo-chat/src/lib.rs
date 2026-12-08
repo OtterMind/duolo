@@ -426,6 +426,11 @@ impl Chat {
         self.link.shared.wake.notify_all();
     }
 
+    /// The messages waiting for this turn to end, taken back (for another process to send instead).
+    pub fn take_queued(&self) -> Vec<Outgoing> {
+        self.link.inner().queue.drain(..).collect()
+    }
+
     /// 打断：停下这一轮，排着的话也不发了，在问的问题当作取消。
     pub fn cancel(&self) {
         let mut inner = self.link.inner();
@@ -637,8 +642,6 @@ fn drive(link: &Link, driver: &dyn Driver, spec: &Spec) {
             inner.working = true;
             inner.error = None;
             inner.turn_end = None;
-            let images = message.images.iter().map(|a| a.image.clone()).collect();
-            inner.updates.push(Update::Sent { text: message.text.clone(), images });
         }
         let result = driver.prompt(link, &message);
         let mut inner = link.inner();
@@ -659,7 +662,7 @@ trait Driver: Send + Sync {
     /// 握手，接回原来的会话（用 [`Link::set_session`] 报会话编号，[`Link::history`] 交以前的对话），
     /// 或者新开（用 [`Link::first_prompt`] 排上第一句话）。
     fn open(&self, link: &Link, spec: &Spec) -> Result<(), Failure>;
-    /// 发一句话，等这一轮结束。出错时返回 Agent 说的原因。
+    /// 发一句话，等这一轮结束：写出去之前报 [`Link::sent`]。出错时返回 Agent 说的原因。
     fn prompt(&self, link: &Link, message: &Outgoing) -> Result<(), String>;
     /// 打断正在干的这一轮。
     fn interrupt(&self, link: &Link);
@@ -693,6 +696,13 @@ impl Link {
     /// 协议报的错误类型。
     fn failed(&self, error: &str) {
         self.inner().updates.push(Update::Failed(error.to_string()));
+    }
+
+    /// The message is going to the agent now, whole: the driver says so once it has made it up, just before it writes
+    /// it out (one it can't make up, an image that can't be read, isn't shown as sent).
+    fn sent(&self, message: &Outgoing) {
+        let images = message.images.iter().map(|a| a.image.clone()).collect();
+        self.inner().updates.push(Update::Sent { text: message.text.clone(), images });
     }
 
     /// 这次用的会话编号；变了才报。

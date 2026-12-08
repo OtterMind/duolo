@@ -1207,9 +1207,11 @@ impl Engine {
         }
         self.forget_sent_images(key);
         let unsent = self.take_unsent(key);
+        let in_chat = self.chats.get(&key).map(duolo_chat::Chat::take_queued).unwrap_or_default();
         let queued: Vec<Outgoing> = unsent
             .into_iter()
             .map(Outgoing::from)
+            .chain(in_chat)
             .chain(self.live.pending.remove(&key).into_iter().flatten())
             .collect();
         if let Some(successor) = successor.filter(|_| !queued.is_empty()) {
@@ -1243,29 +1245,36 @@ pub(crate) struct SentImages {
 }
 
 impl SentImages {
-    /// Whether the agent's record `text` is this message: it has the words sent, or for images alone, nothing but
-    /// what stands for the images (their paths, a bracketed placeholder).
+    /// Whether the agent's record `text` is this message: what is left once the images are taken out (their paths
+    /// and references, and placeholders such as `[Image #1]`) is the words sent, all of them and nothing else.
     fn recorded_as(&self, text: &str) -> bool {
-        if !self.text.is_empty() {
-            return text.contains(self.text.as_str());
-        }
-        let mut rest = text.to_string();
-        for image in &self.images {
-            while let Some(at) = rest.find(&image.id) {
-                // The whole path or reference around the id.
-                let start = rest[..at].rfind(char::is_whitespace).map_or(0, |i| i + 1);
-                let end = rest[at..].find(char::is_whitespace).map_or(rest.len(), |i| at + i);
-                rest.replace_range(start..end, " ");
-            }
-        }
-        while let (Some(open), Some(close)) = (rest.find('['), rest.find(']')) {
-            if close < open {
-                break;
-            }
-            rest.replace_range(open..=close, " ");
-        }
-        rest.trim().is_empty()
+        words(&self.without_images(text)) == words(&self.without_images(&self.text))
     }
+
+    fn without_images(&self, text: &str) -> String {
+        // A path or reference has the image's id in it; split on whitespace of any width, never inside a character.
+        let kept: Vec<&str> =
+            text.split_whitespace().filter(|word| !self.images.iter().any(|image| word.contains(&image.id))).collect();
+        let mut rest = kept.join(" ");
+        let mut left = String::new();
+        // A bracketed placeholder has the image's number in it; other brackets (`[TODO]`) are words.
+        while let Some(open) = rest.find('[') {
+            let Some(close) = rest[open..].find(']').map(|i| open + i) else { break };
+            let group = &rest[open..=close];
+            left.push_str(&rest[..open]);
+            if !group.chars().any(|c| c.is_ascii_digit()) {
+                left.push_str(group);
+            }
+            left.push(' ');
+            rest = rest[close + 1..].to_string();
+        }
+        left.push_str(&rest);
+        left
+    }
+}
+
+fn words(text: &str) -> Vec<&str> {
+    text.split_whitespace().collect()
 }
 
 #[cfg(test)]
@@ -1344,7 +1353,10 @@ mod tests {
         // Images alone are recorded by their paths or a placeholder.
         let taken = engine.take_sent_images(key, "[Image #1] /home/u/.duolo/attachments/aaaaaaaaaaaaaaaa.png");
         assert_eq!(taken.map(|s| s.images), Some(vec![a.clone()]));
-        assert_eq!(engine.take_sent_images(key, "Why is this red? [Image #1]").map(|s| s.images), Some(vec![b]));
+        assert_eq!(
+            engine.take_sent_images(key, "Why is this red? [Image #1]").map(|s| s.images),
+            Some(vec![b.clone()])
+        );
         assert!(engine.live.sent_images.is_empty());
 
         // One whose record wasn't recognized doesn't hold back the next.
@@ -1357,6 +1369,16 @@ mod tests {
         assert!(engine.take_sent_images(AgentKey { task, agent: 1 }, "").is_none());
         engine.forget_sent_images(key);
         assert!(engine.take_sent_images(key, "").is_none());
+
+        // Words of the user's own in brackets aren't a placeholder, and words more than were sent are another message.
+        engine.remember_images(key, "", std::slice::from_ref(&a));
+        assert!(engine.take_sent_images(key, "[TODO]").is_none());
+        engine.remember_images(key, "ok", std::slice::from_ref(&b));
+        assert!(engine.take_sent_images(key, "ok, now deploy it").is_none());
+        // Whitespace of any width between references.
+        let wide = "/a/aaaaaaaaaaaaaaaa.png\u{3000}/a/aaaaaaaaaaaaaaaa.png";
+        assert_eq!(engine.take_sent_images(key, wide).map(|s| s.images), Some(vec![a.clone()]));
+        assert_eq!(engine.take_sent_images(key, "ok\u{3000}[Image #1]").map(|s| s.text), Some("ok".into()));
     }
 
     #[test]
@@ -1378,6 +1400,10 @@ mod tests {
         let (spec, _) = engine.session_spec(key, true, None).unwrap();
         let path = paths.image(&image).unwrap().display().to_string();
         assert!(spec.args.iter().any(|a| a.contains(&path)), "{:?}", spec.args);
+        // Its image gone before a new session: not started with the words alone.
+        std::fs::remove_file(&path).unwrap();
+        let refused = engine.session_spec(key, true, None).unwrap_err();
+        assert_eq!(refused.downcast_ref::<UserError>(), Some(&UserError::ImageUnavailable));
         engine.shutdown();
     }
 

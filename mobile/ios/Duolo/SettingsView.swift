@@ -1,12 +1,11 @@
 import DuoloKit
 import SwiftUI
 
-/// The Settings tab of the home screen (`HomeView`): the computers, the computer's scheduled tasks and AI accounts, then the
-/// app's own settings. What the menu used to hold, except the projects (the task list's title picks them).
+/// The Settings tab of the home screen (`HomeView`): the computers, the computer's AI accounts, then the app's own settings.
+/// What the menu used to hold, except the projects (the task list's title picks them) and the scheduled tasks (a tab of
+/// their own).
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
-    /// Opens the scheduled tasks; `HomeView` shows them, so a run's task opens over the home screen.
-    var automations: () -> Void = {}
     @State private var confirmDisconnect: Computer?
     @State private var showLicenses = false
     @State private var showPair = false
@@ -26,15 +25,6 @@ struct SettingsView: View {
                     row("plus", t("mobile.menu.add")) {} action: { showPair = true }
                 }
                 Section {
-                    // Scheduled tasks: marked on the right when some want a look (auto-paused, or the last run had a problem).
-                    if model.overview?.automationsDisabled != true {
-                        let flagged = model.automationsNeedingLook
-                        row("clock", t("automation.title")) {
-                            if flagged > 0 { note(t("sidebar.needsYou", ["count": "\(flagged)"]), Palette.wait) }
-                        } action: {
-                            automations()
-                        }
-                    }
                     // The computer's AI accounts; greyed out with why on a computer that can't tell.
                     let accounts = model.availability(Feature.accounts)
                     row("person", t("account.title")) {
@@ -221,14 +211,18 @@ struct AutomationsView: View {
     private let failuresToPause = 3
 
     @Environment(AppModel.self) private var model
-    @Environment(\.dismiss) private var dismiss
-    /// 打开定时任务建的任务。
+    /// Opens a task a scheduled task made, over the home screen.
     var open: (Int64) -> Void
 
+    /// The scheduled tasks tab of the home screen (`HomeView`).
     var body: some View {
         let t = model.t
         let automations = model.overview?.automations ?? []
-        NavigationStack {
+        VStack(spacing: 0) {
+            Text(t("automation.title")).font(.app(17, .semibold)).lineLimit(1)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .padding(.horizontal, 16).padding(.top, 4)
+                .accessibilityAddTraits(.isHeader)
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     if automations.isEmpty {
@@ -239,15 +233,8 @@ struct AutomationsView: View {
                 }
                 .padding(16)
             }
-            .background(Palette.bg)
-            .navigationTitle(t("automation.title"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    IconButton(icon: "x", label: t("common.collapse")) { dismiss() }.foregroundStyle(Palette.text)
-                }
-            }
         }
+        .background(Palette.bg)
     }
 
     private func card(_ a: AutomationOverview) -> some View {

@@ -170,13 +170,13 @@ Agent 起的开发服务器（`http://localhost:3000`）在手机上也能看：
   电脑侧边栏按你最近一次发消息（没发过按新建）的时间，Agent 自己的动静不让它换位置，正在看的任务也不挪；
   手机的任务列表默认看全部项目的任务，按最近有更新的排（`behavior.json` 的 `sort`），一眼看到哪个任务有新进展。
   电脑上没有任务在做、也没有在等你的项目自动收起。任务列表的标题是"全部"或正在看的项目，点了下拉选项目。
-- **首页底部三格：Duolo Bot、任务、设置**（设计稿 https://claude.ai/artifact/3VpvksxVNhrmGkCxMV4jaG ；Bot 对话本身的
-  设计稿 https://claude.ai/artifact/KAnd4V86ig1z9W3dyTwQet ，参考 Grok Bot）。天天用的只有和 Bot 说话、看任务，各占一格；
-  电脑、定时任务、AI 账号、语言外观通知都收进设置，不再有左上的菜单。打开应用停在 Bot 对话最新一条。
+- **首页底部四格：Bot、任务、定时任务、设置**（设计稿 https://claude.ai/artifact/3VpvksxVNhrmGkCxMV4jaG ；Bot 对话本身的
+  设计稿 https://claude.ai/artifact/KAnd4V86ig1z9W3dyTwQet ，参考 Grok Bot）。和 Bot 说话、看任务、看定时任务各占一格；
+  电脑、AI 账号、语言外观通知收进设置，不再有左上的菜单。电脑上关掉了定时任务时没有这一格。打开应用停在 Bot 对话最新一条。
   `HomeView.swift`、`HomeScreen.kt` 决定首页放什么，底栏、导航、通知跳转都在那里。
   - **底栏**：图标在上、字在下，选中的是主题绿（`greenText`），没选中是灰；Bot 的图标是 Duolo 的标志（单色的 `DuoloGlyph`）。
     只有第一格带数字：Bot 上是"N 件待你确认"（和输入框上方同一个数，琥珀色）；关掉了 Bot 时任务排第一，数字是要处理的任务数。
-    设置上只在有定时任务要你看时亮一个琥珀点。键盘弹出时收起底栏。任务从底栏上面打开、盖住底栏，返回回到原来那一格；
+    定时任务那一格只在有定时任务要你看时亮一个琥珀点。第一格的字是"Bot"（`mobile.menu.bot`），标题栏还是"Duolo Bot"。键盘弹出时收起底栏。任务从底栏上面打开、盖住底栏，返回回到原来那一格；
     切换时每一格的草稿、搜索都还在。
   - **标题栏**中间是"Duolo Bot"，说过话以后右上角多一支笔：开个新对话（方案、任务、跟进和 Bot 的记忆都还在，
     见 [dispatch-bot.md](dispatch-bot.md) 的"新对话"）。之前的对话不显示，最上面"之前的对话"点了才显示（`Timeline.earlier`）。

@@ -180,16 +180,8 @@ private fun MainScreens(debugRoute: String?) {
                 newTask = newTask,
                 openLocalhost = { nav.navigate("localhost?url=${android.net.Uri.encode(it.url)}") },
                 addComputer = { nav.navigate("pair") },
-                automations = { nav.navigate("automations") },
                 accounts = { nav.navigate("accounts") },
             )
-        }
-        composable("automations") {
-            AutomationsScreen(close = { nav.popBackStack("home", false) }, open = { id ->
-                // 只看别的项目时回到全部。
-                model.rows.firstOrNull { it.task.id == id }?.let { row -> model.currentProject?.let { if (it.id != row.task.project) model.choose(null) } }
-                nav.navigate("task/$id")
-            })
         }
         composable("task/{id}", listOf(navArgument("id") { type = NavType.LongType })) { entry ->
             val id = entry.arguments!!.getLong("id")

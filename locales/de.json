@@ -1331,6 +1331,7 @@
   "mobile.changes.inPlace": "Diese Aufgabe läuft direkt im Projektordner, daher gibt es keinen Branch zum Vergleichen.",
   "mobile.crew.attention": "Brauchen dich: {count}",
   "mobile.crew.done": "Gerade fertig: {count}",
+  "mobile.menu.bot": "Bot",
   "mobile.menu.tasks": "Aufgaben",
   "mobile.menu.allTasks": "Alle Aufgaben",
   "bot.placeholder": "Sag, was erledigt werden soll…",

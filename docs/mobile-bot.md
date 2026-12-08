@@ -25,7 +25,7 @@
 
 ## 手机首页
 
-手机打开就是和 Bot 的对话，底部三格是 Bot、任务、设置，见 [mobile.md](mobile.md) 的"首页底部三格"。
+手机打开就是和 Bot 的对话，底部四格是 Bot、任务、定时任务、设置，见 [mobile.md](mobile.md) 的"首页底部四格"。
 设计稿：https://claude.ai/artifact/KAnd4V86ig1z9W3dyTwQet （最上面一排）。参考 Grok Bot 的几点：
 
 - **一眼看到有没有在干活**：标题下一行小字（"2 个在干活"，前面一个转的小圈），点开才看每个任务在做什么；对话区不放别的东西。

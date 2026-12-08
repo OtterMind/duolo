@@ -1,15 +1,16 @@
 import DuoloKit
 import SwiftUI
 
-/// The home screen (docs/mobile.md): three tabs along the bottom, the chat with Duolo Bot, the task list and settings. A task
-/// opens over them, and back returns to the tab. With the bot turned off on the computer there is no Bot tab.
+/// The home screen (docs/mobile.md): four tabs along the bottom, the chat with Duolo Bot, the task list, the scheduled tasks
+/// and settings. A task opens over them, and back returns to the tab. With the bot turned off on the computer there is no
+/// Bot tab, and with scheduled tasks turned off no tab for them.
 struct HomeView: View {
     enum Route: Hashable {
         case task(Int64)
     }
 
     enum Tab: Hashable {
-        case bot, tasks, settings
+        case bot, tasks, automations, settings
     }
 
     /// The new task page; `text` is what was said, to edit before sending.
@@ -21,14 +22,15 @@ struct HomeView: View {
     @Environment(AppModel.self) private var model
     @State private var path: [Route] = []
     @State private var tab = Tab.bot
-    @State private var showAutomations = false
     @State private var newTask: NewTask?
     /// The keyboard is up: the tab bar steps aside so the input sits right on it.
     @State private var keyboard = false
 
     /// The chat with Duolo Bot is the first tab unless the bot is turned off on the computer.
     private var botHome: Bool { model.overview?.dispatchDisabled == false }
-    private var tabs: [Tab] { botHome ? [.bot, .tasks, .settings] : [.tasks, .settings] }
+    private var tabs: [Tab] {
+        (botHome ? [.bot] : []) + [.tasks] + (model.overview?.automationsDisabled == true ? [] : [.automations]) + [.settings]
+    }
     /// The tab shown: Bot's is the task list while the bot is off.
     private var shown: Tab { tabs.contains(tab) ? tab : .tasks }
 
@@ -58,17 +60,6 @@ struct HomeView: View {
         .fullScreenCover(item: $newTask) { NewTaskView(initial: $0.text).environment(model) }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboard = true }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboard = false }
-        .onChange(of: model.overview?.automationsDisabled) { _, disabled in
-            if disabled == true { showAutomations = false }
-        }
-        .sheet(isPresented: $showAutomations) {
-            AutomationsView { id in
-                showAutomations = false
-                show(id)
-            }
-            .showsProblems()
-            .environment(model)
-        }
         // A fork from the open task: open the new one on top, so back returns to the first.
         .task(id: model.forkedTask) {
             guard let id = model.forkedTask else { return }
@@ -89,7 +80,7 @@ struct HomeView: View {
             case "new": newTask = NewTask(text: DebugLaunch.value("duoloDraft") ?? "")
             case "tasks": tab = .tasks
             case "settings", "pair", "accounts": tab = .settings
-            case "automations": showAutomations = true
+            case "automations": tab = .automations
             case "voice":
                 model.voice.begin(model) { _, _ in }
                 model.voice.keepListening()
@@ -102,7 +93,9 @@ struct HomeView: View {
     @ViewBuilder private func page(_ item: Tab) -> some View {
         switch item {
         case .settings:
-            SettingsView { showAutomations = true }
+            SettingsView()
+        case .automations:
+            AutomationsView(open: show)
         case _ where model.overview == nil:
             ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity).background(Palette.bg)
         case .tasks:
@@ -193,6 +186,7 @@ private struct HomeTabBar: View {
         switch tab {
         case .bot: DuoloGlyph(size: 22)
         case .tasks: Icon("check-circle", size: 22)
+        case .automations: Icon("clock", size: 22)
         case .settings: Icon("gear", size: 22)
         }
     }
@@ -203,13 +197,15 @@ private struct HomeTabBar: View {
         switch tab {
         case .bot:
             let n = model.botPending.count
-            return (t("bot.name"), n, n > 0 ? t("bot.pendingCount", ["n": "\(n)"]) : nil)
+            return (t("mobile.menu.bot"), n, n > 0 ? t("bot.pendingCount", ["n": "\(n)"]) : nil)
         case .tasks:
             let n = first ? model.rows.filter { $0.group == .attention }.count : 0
             return (t("mobile.menu.tasks"), n, n > 0 ? t("mobile.crew.attention", ["count": "\(n)"]) : nil)
-        case .settings:
+        case .automations:
             let n = model.automationsNeedingLook
-            return (t("settings.title"), 0, n > 0 ? t("sidebar.needsYou", ["count": "\(n)"]) : nil)
+            return (t("automation.title"), 0, n > 0 ? t("sidebar.needsYou", ["count": "\(n)"]) : nil)
+        case .settings:
+            return (t("settings.title"), 0, nil)
         }
     }
 }

@@ -1331,6 +1331,7 @@
   "mobile.changes.inPlace": "Bu görev doğrudan proje klasöründe çalışıyor, karşılaştırılacak bir dal yok.",
   "mobile.crew.attention": "Seni bekleyen: {count}",
   "mobile.crew.done": "Az önce biten: {count}",
+  "mobile.menu.bot": "Bot",
   "mobile.menu.tasks": "Görevler",
   "mobile.menu.allTasks": "Tüm görevler",
   "bot.placeholder": "Ne yapılacağını söyle…",

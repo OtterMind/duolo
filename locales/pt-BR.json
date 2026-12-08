@@ -1331,6 +1331,7 @@
   "mobile.changes.inPlace": "Esta tarefa roda direto na pasta do projeto, então não há branch para comparar.",
   "mobile.crew.attention": "Precisam de você: {count}",
   "mobile.crew.done": "Acabaram de terminar: {count}",
+  "mobile.menu.bot": "Bot",
   "mobile.menu.tasks": "Tarefas",
   "mobile.menu.allTasks": "Todas as tarefas",
   "bot.placeholder": "Diga o que fazer…",

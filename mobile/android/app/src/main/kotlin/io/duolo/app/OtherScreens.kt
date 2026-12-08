@@ -331,19 +331,18 @@ private val AutomationRunOverview.color: Color
  * 新建、修改交给 Duolo Bot（它提方案等你批准），这里不放表单。
  */
 @Composable
-fun AutomationsScreen(close: () -> Unit, open: (Long) -> Unit) {
+fun AutomationsScreen(open: (Long) -> Unit) {
     val model = LocalModel.current
-    if (model.overview?.automationsDisabled == true) {
-        LaunchedEffect(Unit) { close() }
-        return
-    }
     val t = model.t
     val automations = model.overview?.automations.orEmpty()
+    // A tab of the home screen: titled as Settings is.
     Column(Modifier.fillMaxSize().background(palette.bg).statusBarsPadding().navigationBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(R.drawable.ic_chevron_left, t("mobile.back"), onClick = close)
-            Label(t("automation.title"), Modifier.weight(1f).semantics { heading() }, weight = FontWeight.SemiBold, align = TextAlign.Center)
-            Spacer(Modifier.size(48.dp))
+            Spacer(Modifier.size(12.dp))
+            Label(
+                t("automation.title"), Modifier.weight(1f).defaultMinSize(minHeight = 48.dp).wrapContentHeight().semantics { heading() },
+                size = 17.sp, weight = FontWeight.SemiBold, maxLines = 1,
+            )
         }
         Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), Arrangement.spacedBy(12.dp)) {
             if (automations.isEmpty()) {
@@ -426,7 +425,7 @@ private fun AutomationCard(a: AutomationOverview, open: (Long) -> Unit) {
  * app's own settings. What the menu used to hold, except the projects (the task list's title picks them).
  */
 @Composable
-fun SettingsScreen(addComputer: () -> Unit, automations: () -> Unit, accounts: () -> Unit) {
+fun SettingsScreen(addComputer: () -> Unit, accounts: () -> Unit) {
     val model = LocalModel.current
     val t = model.t
     val context = LocalContext.current
@@ -466,11 +465,6 @@ fun SettingsScreen(addComputer: () -> Unit, automations: () -> Unit, accounts: (
                 }
                 SettingsItem(R.drawable.ic_plus, t("mobile.menu.add"), onClick = addComputer)
                 HorizontalDivider(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), color = palette.line)
-                // Scheduled tasks: marked on the right when some want a look (auto-paused, or the last run had a problem).
-                if (model.overview?.automationsDisabled != true) {
-                    val flagged = model.automationsNeedingLook
-                    SettingsItem(R.drawable.ic_clock, t("automation.title"), if (flagged > 0) t("sidebar.needsYou", "count" to flagged) to palette.wait else null, onClick = automations)
-                }
                 // The computer's AI accounts; greyed out with why on a computer that can't tell.
                 val accountsAvailable = model.availability(Feature.ACCOUNTS)
                 Box(Modifier.alpha(if (accountsAvailable.isAvailable) 1f else 0.55f)) {

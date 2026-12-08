@@ -1331,6 +1331,7 @@
   "mobile.changes.inPlace": "이 작업은 프로젝트 폴더에서 바로 실행되므로 비교할 브랜치가 없습니다.",
   "mobile.crew.attention": "처리할 일 {count}개",
   "mobile.crew.done": "방금 끝남 {count}개",
+  "mobile.menu.bot": "Bot",
   "mobile.menu.tasks": "작업",
   "mobile.menu.allTasks": "모든 작업",
   "bot.placeholder": "할 일을 말해 주세요…",

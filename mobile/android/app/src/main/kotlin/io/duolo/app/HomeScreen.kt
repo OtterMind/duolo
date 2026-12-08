@@ -55,22 +55,25 @@ import androidx.compose.ui.unit.dp
 import io.duolo.app.core.LocalhostTarget
 
 /** The tabs along the bottom of the home screen. */
-enum class HomeTab { Bot, Tasks, Settings }
+enum class HomeTab { Bot, Tasks, Automations, Settings }
 
 /**
- * The home screen (docs/mobile.md): three tabs along the bottom, the chat with Duolo Bot, the task list and settings. A task
- * opens over them, and back returns to the tab. With the bot turned off on the computer there is no Bot tab.
+ * The home screen (docs/mobile.md): four tabs along the bottom, the chat with Duolo Bot, the task list, the scheduled tasks
+ * and settings. A task opens over them, and back returns to the tab. With the bot turned off on the computer there is no
+ * Bot tab, and with scheduled tasks turned off no tab for them.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HomeScreen(
     tab: HomeTab, choose: (HomeTab) -> Unit, open: (Long) -> Unit, newTask: () -> Unit, openLocalhost: (LocalhostTarget) -> Unit,
-    addComputer: () -> Unit, automations: () -> Unit, accounts: () -> Unit,
+    addComputer: () -> Unit, accounts: () -> Unit,
 ) {
     val model = LocalModel.current
     val overview = model.overview
     val botHome = overview?.dispatchDisabled == false
-    val tabs = if (botHome) HomeTab.entries else listOf(HomeTab.Tasks, HomeTab.Settings)
+    val tabs = listOfNotNull(
+        HomeTab.Bot.takeIf { botHome }, HomeTab.Tasks, HomeTab.Automations.takeIf { overview?.automationsDisabled != true }, HomeTab.Settings,
+    )
     // Bot's tab is the task list while the bot is off.
     val shown = if (tab in tabs) tab else HomeTab.Tasks
     // The keyboard is up: the tab bar steps aside so the input sits right on it.
@@ -83,7 +86,12 @@ fun HomeScreen(
             saved.SaveableStateProvider(shown.name) {
                 val bot = model.botRow
                 when {
-                    shown == HomeTab.Settings -> SettingsScreen(addComputer, automations, accounts)
+                    shown == HomeTab.Settings -> SettingsScreen(addComputer, accounts)
+                    shown == HomeTab.Automations -> AutomationsScreen { id ->
+                        // A run of another project's: back on all projects, so the list shows it.
+                        model.rows.firstOrNull { it.task.id == id }?.let { row -> model.currentProject?.let { if (it.id != row.task.project) model.choose(null) } }
+                        open(id)
+                    }
                     overview == null -> Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator(color = palette.green) }
                     shown == HomeTab.Tasks -> TaskListScreen(open = open, newTask = newTask)
                     // "All tasks" under the tasks at work means all of them, whatever project the list picked last.
@@ -101,7 +109,7 @@ fun HomeScreen(
 
 /**
  * The tabs along the bottom. Only the first carries a number: what waits for you (the "N to confirm" above Duolo Bot's
- * input, or the tasks that need you while the bot is off). Settings gets a dot when a scheduled task wants a look.
+ * input, or the tasks that need you while the bot is off). Scheduled tasks get a dot when one wants a look.
  */
 @Composable
 private fun HomeTabBar(tabs: List<HomeTab>, shown: HomeTab, choose: (HomeTab) -> Unit) {
@@ -114,11 +122,12 @@ private fun HomeTabBar(tabs: List<HomeTab>, shown: HomeTab, choose: (HomeTab) ->
                 val on = tab == shown
                 val color = if (on) palette.greenText else palette.dim
                 val (label, count, note) = when (tab) {
-                    HomeTab.Bot -> model.botPending.size.let { n -> Triple(t("bot.name"), n, if (n > 0) t("bot.pendingCount", "n" to n) else null) }
+                    HomeTab.Bot -> model.botPending.size.let { n -> Triple(t("mobile.menu.bot"), n, if (n > 0) t("bot.pendingCount", "n" to n) else null) }
                     HomeTab.Tasks -> (if (tab == tabs.first()) model.rows.count { it.group == TaskRow.Group.Attention } else 0)
                         .let { n -> Triple(t("mobile.menu.tasks"), n, if (n > 0) t("mobile.crew.attention", "count" to n) else null) }
-                    HomeTab.Settings -> model.automationsNeedingLook
-                        .let { n -> Triple(t("settings.title"), 0, if (n > 0) t("sidebar.needsYou", "count" to n) else null) }
+                    HomeTab.Automations -> model.automationsNeedingLook
+                        .let { n -> Triple(t("automation.title"), 0, if (n > 0) t("sidebar.needsYou", "count" to n) else null) }
+                    HomeTab.Settings -> Triple(t("settings.title"), 0, null)
                 }
                 Column(
                     Modifier.weight(1f).defaultMinSize(minHeight = 48.dp).clickable(role = Role.Tab) { choose(tab) }
@@ -132,6 +141,7 @@ private fun HomeTabBar(tabs: List<HomeTab>, shown: HomeTab, choose: (HomeTab) ->
                         when (tab) {
                             HomeTab.Bot -> DuoloGlyph(22.dp, color)
                             HomeTab.Tasks -> Icon(R.drawable.ic_check_circle, size = 22.dp, tint = color)
+                            HomeTab.Automations -> Icon(R.drawable.ic_clock, size = 22.dp, tint = color)
                             HomeTab.Settings -> Icon(R.drawable.ic_gear, size = 22.dp, tint = color)
                         }
                         if (count > 0) {

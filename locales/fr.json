@@ -1331,6 +1331,7 @@
   "mobile.changes.inPlace": "Cette tâche s’exécute directement dans le dossier du projet : il n’y a pas de branche à comparer.",
   "mobile.crew.attention": "Vous attendent : {count}",
   "mobile.crew.done": "Tout juste finies : {count}",
+  "mobile.menu.bot": "Bot",
   "mobile.menu.tasks": "Tâches",
   "mobile.menu.allTasks": "Toutes les tâches",
   "bot.placeholder": "Dites ce qu’il faut faire…",

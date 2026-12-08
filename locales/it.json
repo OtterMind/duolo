@@ -1331,6 +1331,7 @@
   "mobile.changes.inPlace": "Questa attività viene eseguita direttamente nella cartella del progetto, quindi non c’è un branch da confrontare.",
   "mobile.crew.attention": "Ti aspettano: {count}",
   "mobile.crew.done": "Appena finite: {count}",
+  "mobile.menu.bot": "Bot",
   "mobile.menu.tasks": "Attività",
   "mobile.menu.allTasks": "Tutte le attività",
   "bot.placeholder": "Di’ cosa fare…",

@@ -1331,6 +1331,7 @@
   "mobile.changes.inPlace": "This task runs right in the project folder, so there's no branch to compare.",
   "mobile.crew.attention": "{count} {count|needs|need} you",
   "mobile.crew.done": "{count} just finished",
+  "mobile.menu.bot": "Bot",
   "mobile.menu.tasks": "Tasks",
   "mobile.menu.allTasks": "All Tasks",
   "bot.placeholder": "Tell it what to get done…",

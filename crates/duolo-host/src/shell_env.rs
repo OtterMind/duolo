@@ -14,7 +14,6 @@ use std::io::Read;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::mpsc;
 use std::time::Duration;
 
 use duolo_core::paths::Paths;
@@ -177,35 +176,65 @@ fn login_env_of(shell: &str, timeout: Duration) -> Option<HashMap<OsString, OsSt
     // 交互式登录 shell 才会读 .zshrc；输出前后加标记，避开 shell 启动时打印的其他内容。
     // 变量的值里可能有换行，用 \0 分隔。
     let script = format!("printf {MARKER}%s BEGIN; /usr/bin/env -0; printf {MARKER}%s END");
+    // Its output goes to a file, not a pipe: when Duolo goes away while the shell still writes, a pipe would send it
+    // SIGPIPE, and zsh running its exit hooks from that signal handler deadlocks on its own output lock, staying
+    // behind for good. A background program its profile starts can't hold a file open past the point either.
+    let (out, mut reader) = output_file()?;
     // 不放进单独的进程组：从终端启动时，交互式 shell 在后台进程组里会被系统暂停。
     let mut child = Command::new(shell)
         .args(["-ilc", &script])
         .stdin(Stdio::null())
-        .stdout(Stdio::piped())
+        .stdout(out)
         .stderr(Stdio::null())
         .spawn()
         .ok()?;
     // What its profile started (a prompt's helper, an agent's daemon) goes with it: once it printed the variables,
     // a shell that doesn't exit would otherwise leave them running for good.
     let tree = duolo_core::proctree::ProcessTree::of(&child);
-    let mut stdout = child.stdout.take()?;
-    let (sender, receiver) = mpsc::channel();
-    // 边运行边读，读到结尾的标记就够了：.zshrc 里启动的后台程序可能一直占着输出管道，等不到它关闭。
-    std::thread::spawn(move || {
-        let (mut out, mut buf) = (Vec::new(), [0; 8192]);
-        while let Ok(n @ 1..) = stdout.read(&mut buf) {
-            out.extend_from_slice(&buf[..n]);
-            if markers(&out).is_some() {
-                break;
+    // 边运行边读，读到结尾的标记就够了：.zshrc 里启动的后台程序可能一直不退出，等不到 shell 结束。
+    let deadline = std::time::Instant::now() + timeout;
+    let mut out = Vec::new();
+    let found = loop {
+        let mut buf = [0; 8192];
+        match reader.read(&mut buf) {
+            Ok(n @ 1..) => {
+                out.extend_from_slice(&buf[..n]);
+                continue;
             }
+            Ok(0) => {}
+            Err(_) => break false,
         }
-        let _ = sender.send(out);
-    });
-    let out = receiver.recv_timeout(timeout).ok();
+        if markers(&out).is_some() {
+            break true;
+        }
+        // Gone without the end marker: nothing more is coming.
+        if !matches!(child.try_wait(), Ok(None)) {
+            let _ = reader.read_to_end(&mut out);
+            break markers(&out).is_some();
+        }
+        if std::time::Instant::now() >= deadline {
+            break false;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
     tree.kill(None, Duration::from_millis(500));
     let _ = child.kill();
     let _ = child.wait();
-    parse(&out?)
+    found.then(|| parse(&out)).flatten()
+}
+
+/// A file for the shell to write to and a separate handle to read it from as it grows. Removed at once: the
+/// variables (API keys among them) never stay on disk, even if Duolo goes away meanwhile.
+fn output_file() -> Option<(std::fs::File, std::fs::File)> {
+    use std::os::unix::fs::OpenOptionsExt;
+    static FILES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = FILES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let path = std::env::temp_dir().join(format!("duolo-shell-env-{}-{n}", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let write = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path).ok();
+    let read = write.as_ref().and_then(|_| std::fs::File::open(&path).ok());
+    let _ = std::fs::remove_file(&path);
+    Some((write?, read?))
 }
 
 /// 两个标记之间的范围。
@@ -293,6 +322,30 @@ mod tests {
             std::thread::sleep(Duration::from_millis(50));
         }
         assert!(!text.split_whitespace().any(alive), "left running: {text}");
+    }
+
+    /// The shell writes to a file, not a pipe: a pipe whose reader goes away (Duolo quit meanwhile) sends it SIGPIPE,
+    /// and zsh running its exit hooks from that signal deadlocks and stays for good.
+    #[test]
+    fn the_shell_does_not_write_to_a_pipe() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let shell = dir.path().join("shell");
+        let script = format!(
+            "#!/bin/sh\nif [ -p /dev/fd/1 ]; then k=pipe; else k=file; fi\nprintf '{BEGIN}PATH=/bin\\000OUT=%s\\000{END}' $k\n"
+        );
+        std::fs::write(&shell, script).unwrap();
+        std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let vars = login_env_of(shell.to_str().unwrap(), SLOW_TIMEOUT).unwrap();
+        assert_eq!(vars[&OsString::from("OUT")], "file");
+    }
+
+    /// A shell that exits without the end marker gives up at once instead of waiting out the timeout.
+    #[test]
+    fn a_shell_that_fails_is_not_waited_for() {
+        let started = std::time::Instant::now();
+        assert!(login_env_of("/usr/bin/false", SLOW_TIMEOUT).is_none());
+        assert!(started.elapsed() < Duration::from_secs(5));
     }
 
     #[test]

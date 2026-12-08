@@ -204,6 +204,9 @@ fn run(desk: &Arc<Desk>, link: &Link, line: &str) {
         Some("stream") => {
             let (count, per_sec, secs) = (arg(1, 5) as usize, arg(2, 10), arg(3, 30));
             let ids: Vec<u64> = desk.task_ids().into_iter().take(count).collect();
+            if ids.is_empty() {
+                return say("stream: no tasks");
+            }
             let desk = desk.clone();
             std::thread::spawn(move || {
                 say(format!("stream: {per_sec}/s over tasks {ids:?} for {secs}s"));
@@ -219,6 +222,9 @@ fn run(desk: &Arc<Desk>, link: &Link, line: &str) {
         }
         Some("churn") => {
             let n = arg(1, 100);
+            if desk.task_ids().is_empty() {
+                return say("churn: no tasks");
+            }
             for i in 0..n {
                 {
                     let mut tasks = desk.tasks.lock().unwrap();

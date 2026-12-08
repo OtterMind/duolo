@@ -44,6 +44,9 @@ tauri-plugin-window-state = "=2.4.1"
 tauri-plugin-global-shortcut = "=2.4.1"
 sys-locale.workspace = true
 
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
 [target.'cfg(target_os = "linux")'.dependencies]
 dbus = "0.9"
 libloading = "0.7"

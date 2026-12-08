@@ -282,6 +282,49 @@ pub fn attach_console() {
     }
 }
 
+/// Keeps what the app writes to stderr (its `eprintln!`s, and programs it starts that share it) in
+/// `<dir>/duolo.log`, each line with its time. Opened from the desktop, stderr goes nowhere and failures leave no
+/// trace. Run from a terminal, it stays there.
+#[allow(unsafe_code)]
+pub fn log_stderr(dir: &Path) {
+    use std::io::{BufRead, IsTerminal};
+    if io::stderr().is_terminal() {
+        return;
+    }
+    let Ok((reader, writer)) = io::pipe() else { return };
+    #[cfg(unix)]
+    {
+        use std::os::fd::AsRawFd;
+        // SAFETY: both are open descriptors; fd 2 now refers to the pipe, and `writer` closing leaves it open.
+        if unsafe { libc::dup2(writer.as_raw_fd(), libc::STDERR_FILENO) } < 0 {
+            return;
+        }
+        drop(writer);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::IntoRawHandle;
+        // SAFETY: the handle stays open for the rest of the process (it is never closed), so stderr stays valid.
+        unsafe {
+            windows_sys::Win32::System::Console::SetStdHandle(
+                windows_sys::Win32::System::Console::STD_ERROR_HANDLE,
+                writer.into_raw_handle() as _,
+            );
+        }
+    }
+    let log = duolo_core::log::Log::new(dir, "duolo.log");
+    log.write(&format!("started {} ({})", env!("CARGO_PKG_VERSION"), std::process::id()));
+    // Reads for as long as the app runs: a full pipe would make the next eprintln wait.
+    let _ = std::thread::Builder::new().name("duolo-stderr".into()).spawn(move || {
+        let mut lines = io::BufReader::new(reader);
+        let mut line = Vec::new();
+        while lines.read_until(b'\n', &mut line).is_ok_and(|n| n > 0) {
+            log.write(String::from_utf8_lossy(&line).trim_end());
+            line.clear();
+        }
+    });
+}
+
 /// 系统通知的权限。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]

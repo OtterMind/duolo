@@ -1607,6 +1607,7 @@ dependencies = [
  "duolo-plugin-host",
  "duolo-voice",
  "keyring",
+ "libc",
  "libloading",
  "objc2",
  "objc2-foundation",

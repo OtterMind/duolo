@@ -99,7 +99,7 @@ impl Paths {
         self.root.join("plugin-data")
     }
 
-    /// Duolo's own logs, for working out what went wrong afterwards (`logs/link.log`).
+    /// Duolo's own logs, for working out what went wrong afterwards (`logs/duolo.log`, `logs/link.log`).
     pub fn logs(&self) -> PathBuf {
         self.root.join("logs")
     }

@@ -11,6 +11,7 @@ pub mod event;
 pub mod github;
 pub mod hook;
 pub mod i18n;
+pub mod log;
 pub mod model;
 pub mod paths;
 pub mod pending;

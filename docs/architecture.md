@@ -151,6 +151,8 @@ xterm.js 画面 ◀─ Channel（原始字节）◀─ Session::attach ◀─┤
 - 语音：`duolo-voice` 用 cpal 录系统当前的输入设备，转成 16 kHz 单声道 PCM，通过 WebSocket 发给服务器的 `/v1/voice`
   （协议见 `server/src/voice.ts`），服务器转给豆包流式识别。开始时带上 `hints.rs` 从任务事件里取的热词和最近的对话。
   没登录过时先领一个匿名身份（`~/.duolo/account.json`）。三个系统同一套，没有本机识别。
+- 日志：从桌面打开的应用没有地方看标准错误，桌面应用启动时把它接到 `~/.duolo/logs/duolo.log`（每行带 UTC 时间，
+  超过 1 MB 换到 `duolo.log.1`，`duolo_core::log`）；从终端启动时仍输出到终端。连手机的日志在 `link.log`。
 
 ## 聊天模式
 

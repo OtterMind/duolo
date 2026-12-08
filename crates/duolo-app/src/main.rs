@@ -121,6 +121,9 @@ fn main() {
         let code = duolo_cli::main(args);
         std::process::exit(i32::from(code != std::process::ExitCode::SUCCESS));
     }
+    if let Ok(paths) = Paths::discover() {
+        platform::log_stderr(&paths.logs());
+    }
     #[cfg(unix)]
     shell_env::load();
     let mut engine = match Paths::discover().and_then(Engine::open) {

@@ -171,7 +171,7 @@ impl Link {
             busy: HashSet::new(),
             pushed: HashMap::new(),
         };
-        let log = log::Log::new(&options.paths.logs());
+        let log = log::open(&options.paths.logs());
         let link = Self {
             inner: Arc::new(Inner {
                 log,

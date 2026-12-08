@@ -57,12 +57,18 @@ struct BotHomeHeader: View {
     var newConversation: (() -> Void)? = nil
     /// Opens the tasks at work (`CrewSheet`).
     var crew: (() -> Void)? = nil
+    /// The keyboard is up: back, on the left, puts it away (the tab bar is away meanwhile).
+    @State private var keyboard = false
 
     var body: some View {
         let t = model.t
         HStack(spacing: 0) {
             // Keeps the name in the middle across from the pencil.
-            Color.clear.frame(width: 44, height: 44)
+            if keyboard {
+                IconButton(icon: "chevron-left", label: t("mobile.hideKeyboard")) { hideKeyboard() }
+            } else {
+                Color.clear.frame(width: 44, height: 44)
+            }
             title.frame(maxWidth: .infinity)
             if let newConversation {
                 IconButton(icon: "pencil", label: t("bot.newConversation"), action: newConversation)
@@ -72,6 +78,8 @@ struct BotHomeHeader: View {
         }
         .padding(.horizontal, 6).padding(.top, 2).padding(.bottom, 4)
         .overlay(alignment: .bottom) { Palette.line.frame(height: 0.5) }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboard = true }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboard = false }
     }
 
     @ViewBuilder private var title: some View {

@@ -1331,6 +1331,7 @@
   "mobile.changes.inPlace": "このタスクはプロジェクトのフォルダで直接動いているため、比較するブランチがありません。",
   "mobile.crew.attention": "対応が必要：{count}",
   "mobile.crew.done": "完了したばかり：{count}",
+  "mobile.hideKeyboard": "キーボードを閉じる",
   "mobile.menu.bot": "Bot",
   "mobile.menu.tasks": "タスク",
   "mobile.menu.allTasks": "すべてのタスク",

@@ -1331,6 +1331,7 @@
   "mobile.changes.inPlace": "這個任務直接在專案資料夾裡執行，沒有分支可以比較。",
   "mobile.crew.attention": "{count} 個要處理",
   "mobile.crew.done": "剛做完 {count} 個",
+  "mobile.hideKeyboard": "收起鍵盤",
   "mobile.menu.bot": "Bot",
   "mobile.menu.tasks": "任務",
   "mobile.menu.allTasks": "全部任務",

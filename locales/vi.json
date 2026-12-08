@@ -1331,6 +1331,7 @@
   "mobile.changes.inPlace": "Tác vụ này chạy trực tiếp trong thư mục dự án nên không có nhánh để so sánh.",
   "mobile.crew.attention": "Cần bạn: {count}",
   "mobile.crew.done": "Vừa xong: {count}",
+  "mobile.hideKeyboard": "Ẩn bàn phím",
   "mobile.menu.bot": "Bot",
   "mobile.menu.tasks": "Tác vụ",
   "mobile.menu.allTasks": "Tất cả tác vụ",

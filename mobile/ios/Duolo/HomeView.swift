@@ -45,6 +45,12 @@ struct HomeView: View {
                     }
                 }
                 .frame(maxHeight: .infinity)
+                // A little swipe down anywhere puts the keyboard away, also where nothing scrolls: the tab bar is away
+                // while it is up.
+                .simultaneousGesture(DragGesture(minimumDistance: 10).onChanged { drag in
+                    let down = drag.translation.height
+                    if keyboard && down > 24 && down > abs(drag.translation.width) { hideKeyboard() }
+                })
                 if !keyboard {
                     HomeTabBar(tabs: tabs, selected: Binding(get: { shown }, set: { tab = $0 }))
                 }
@@ -208,6 +214,11 @@ private struct HomeTabBar: View {
             return (t("settings.title"), 0, nil)
         }
     }
+}
+
+/// Puts the keyboard away, whichever field has it.
+@MainActor func hideKeyboard() {
+    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
 }
 
 /// The home screen before the computer has made Duolo Bot: its introduction and the input. What's said first asks the

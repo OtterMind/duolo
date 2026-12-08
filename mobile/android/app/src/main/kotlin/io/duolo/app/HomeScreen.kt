@@ -1,6 +1,8 @@
 package io.duolo.app
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
@@ -20,8 +22,10 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -53,6 +57,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.unit.dp
 import io.duolo.app.core.LocalhostTarget
+import kotlin.math.abs
 
 /** The tabs along the bottom of the home screen. */
 enum class HomeTab { Bot, Tasks, Automations, Settings }
@@ -80,9 +85,17 @@ fun HomeScreen(
     val keyboard = WindowInsets.isImeVisible
     // A tab's saved state (a draft, the search) survives switching to another one and back.
     val saved = rememberSaveableStateHolder()
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     Column(Modifier.fillMaxSize().background(palette.bg)) {
         // The tab bar takes the navigation bar's inset, so the page above it doesn't pad for it again.
-        Box(Modifier.weight(1f).fillMaxWidth().then(if (keyboard) Modifier else Modifier.consumeWindowInsets(WindowInsets.navigationBars))) {
+        Box(
+            Modifier.weight(1f).fillMaxWidth().then(if (keyboard) Modifier else Modifier.consumeWindowInsets(WindowInsets.navigationBars))
+                .swipeDownHidesKeyboard(keyboard) {
+                    focusManager.clearFocus()
+                    keyboardController?.hide()
+                },
+        ) {
             saved.SaveableStateProvider(shown.name) {
                 val bot = model.botRow
                 when {
@@ -104,6 +117,27 @@ fun HomeScreen(
             }
         }
         if (!keyboard) HomeTabBar(tabs, shown, choose)
+    }
+}
+
+/**
+ * A little swipe down anywhere puts the keyboard away, also where nothing scrolls: the tab bar is away while it is up. It
+ * only watches, so the swipe still scrolls what is under it.
+ */
+private fun Modifier.swipeDownHidesKeyboard(keyboard: Boolean, hide: () -> Unit) = pointerInput(keyboard) {
+    if (!keyboard) return@pointerInput
+    val far = 24.dp.toPx()
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+        while (true) {
+            val change = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
+            if (!change.pressed) break
+            val moved = change.position - down.position
+            if (moved.y > far && moved.y > abs(moved.x)) {
+                hide()
+                break
+            }
+        }
     }
 }
 

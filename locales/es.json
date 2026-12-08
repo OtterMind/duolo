@@ -1331,6 +1331,7 @@
   "mobile.changes.inPlace": "Esta tarea se ejecuta directamente en la carpeta del proyecto, así que no hay rama con la que comparar.",
   "mobile.crew.attention": "Te necesitan: {count}",
   "mobile.crew.done": "Recién terminadas: {count}",
+  "mobile.hideKeyboard": "Ocultar teclado",
   "mobile.menu.bot": "Bot",
   "mobile.menu.tasks": "Tareas",
   "mobile.menu.allTasks": "Todas las tareas",

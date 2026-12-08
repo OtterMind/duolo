@@ -1331,6 +1331,7 @@
   "mobile.changes.inPlace": "Tugas ini berjalan langsung di folder proyek, jadi tidak ada branch untuk dibandingkan.",
   "mobile.crew.attention": "Menunggumu: {count}",
   "mobile.crew.done": "Baru selesai: {count}",
+  "mobile.hideKeyboard": "Sembunyikan keyboard",
   "mobile.menu.bot": "Bot",
   "mobile.menu.tasks": "Tugas",
   "mobile.menu.allTasks": "Semua tugas",

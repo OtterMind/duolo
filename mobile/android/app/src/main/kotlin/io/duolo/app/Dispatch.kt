@@ -1,6 +1,11 @@
 package io.duolo.app
 
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.text.style.TextAlign
 import java.util.Calendar
@@ -118,17 +123,28 @@ fun DuoloGlyph(size: Dp, color: Color) {
 
 /**
  * The top of the home screen: Duolo Bot's name with a line about the tasks at work under it ([crew] opens them), and, once
- * something has been said, starting a new conversation ([newConversation], null while it's still empty).
+ * something has been said, starting a new conversation ([newConversation], null while it's still empty). While the keyboard
+ * is up, back on the left puts it away (the tab bar is away meanwhile).
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun BotHomeHeader(newConversation: (() -> Unit)? = null, crew: (() -> Unit)? = null) {
     val model = LocalModel.current
     val t = model.t
     val summary = TaskRow.crewSummary(model.crew)
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
     Column {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
             // Keeps the name in the middle across from the pencil.
-            Spacer(Modifier.size(48.dp))
+            if (WindowInsets.isImeVisible) {
+                IconButton(R.drawable.ic_chevron_left, t("mobile.hideKeyboard")) {
+                    focusManager.clearFocus()
+                    keyboard?.hide()
+                }
+            } else {
+                Spacer(Modifier.size(48.dp))
+            }
             Column(
                 Modifier.weight(1f).defaultMinSize(minHeight = 48.dp)
                     .then(if (crew != null && summary != null) Modifier.clickable(role = Role.Button, onClick = crew) else Modifier)

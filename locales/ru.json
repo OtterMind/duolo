@@ -1331,6 +1331,7 @@
   "mobile.changes.inPlace": "Эта задача выполняется прямо в папке проекта, поэтому сравнивать не с чем: ветки нет.",
   "mobile.crew.attention": "Ждут вас: {count}",
   "mobile.crew.done": "Только что готовы: {count}",
+  "mobile.hideKeyboard": "Скрыть клавиатуру",
   "mobile.menu.bot": "Bot",
   "mobile.menu.tasks": "Задачи",
   "mobile.menu.allTasks": "Все задачи",

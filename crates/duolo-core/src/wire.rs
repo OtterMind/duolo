@@ -1090,6 +1090,9 @@ impl Command {
             Self::SendFindings { .. } => Some(feature::SEND_FINDINGS),
             Self::Handoff { .. } => Some(feature::HANDOFF),
             Self::DecideFindingSeen { .. } => Some(feature::DECIDE_SEEN),
+            Self::SendMessage { images, .. } | Self::CreateTask { images, .. } if !images.is_empty() => {
+                Some(feature::IMAGES)
+            }
             Self::ChooseAccount { .. } | Self::ChangeAccount { .. } | Self::SetAutoSwitchAccount { .. } => {
                 Some(feature::ACCOUNTS)
             }

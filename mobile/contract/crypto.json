@@ -50,5 +50,15 @@
       "plaintext": "{\"v\":1,\"type\":\"notify\",\"task\":3,\"project\":\"shop\",\"title\":\"Export orders as CSV\",\"untitled\":false,\"state\":\"needs_you\",\"issues\":0,\"text\":\"Do you want to proceed?\"}",
       "body": "AWVsc3qBiI+WnaSrssA1TwEXx82H0IE2GnhwGaZJ6Diey5U+1AjvOqn9Q1EbeGRD2IG1LKtSw3xpx7/iT9X1Z6zqZfeUz5qCikwRwiZ/p63YvLmWlJ8LMzpX4S+Wfc1CfpC1nKIUm/8mmw739nKA/dmUp1VgSrq1Hct6HbCXCNub+QxxtHR6IZ80DYNIwLhSjSceScXrlOUeYyXFukTos5moR/4BOeammK627LaqmWt4auCAwJGwi23da0BecQ=="
     }
+  ],
+  "blobs": [
+    {
+      "id": "q3Zt0123456789-_abcd",
+      "key": "ISgvNj1ES1JZYGdudXyDipGYn6attLvCydDX3uXs8/o=",
+      "nonce": "lp2kq7K5wMfO1dzj",
+      "plaintext": "iVBORw0KGgoAAAANSUhEUg==",
+      "sha256": "02a3e298f1533f62558c58e4c70edcab9af5a50d62d925fd5390942020fb0fb8",
+      "body": "AZadpKuyucDHztXc4wFueUDDshufPqpB1ctazh7Akm5nPDreSzi5D9vswYSH"
+    }
   ]
 }

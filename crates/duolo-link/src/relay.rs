@@ -393,7 +393,10 @@ fn on_phone_message(link: &Link, phone: &str, message: PhoneMessage) -> Result<(
                         None if command.is_expired(at, now_ms()) => {
                             desk::refused(duolo_core::UserError::CommandExpired.code())
                         }
-                        None => host.execute(&id, command),
+                        None => match link.receive_images(command) {
+                            Ok(command) => host.execute(&id, command),
+                            Err(err) => desk::refused(err.code()),
+                        },
                     };
                     link.log(&format!(
                         "command {} {name} {} in {}ms",

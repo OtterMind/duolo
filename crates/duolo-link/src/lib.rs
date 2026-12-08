@@ -13,6 +13,7 @@
 mod api;
 pub mod crypto;
 mod desk;
+mod images;
 pub mod localhost;
 pub(crate) mod log;
 pub mod notify;
@@ -26,7 +27,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
 use duolo_core::wire::{feature, DesktopMessage, Notice, Overview};
-use duolo_core::{Account, Paths, TaskEvent};
+use duolo_core::{Account, Command, Paths, TaskEvent};
 use serde::Serialize;
 
 pub use api::ApiError;
@@ -362,6 +363,22 @@ impl Link {
     /// A line in `logs/link.log` (see [`log`]).
     pub(crate) fn log(&self, line: &str) {
         self.inner.log.write(line);
+    }
+
+    /// Receives the images a phone sealed onto the server for `command` (see `images`).
+    pub(crate) fn receive_images(&self, command: Command) -> Result<Command, duolo_core::UserError> {
+        struct Server<'a>(&'a Link);
+        impl images::Blobs for Server<'_> {
+            fn fetch(&self, id: &str) -> Result<Vec<u8>> {
+                self.0.api().blob(&self.0.token()?, id)
+            }
+            fn delete(&self, id: &str) {
+                if let Ok(token) = self.0.token() {
+                    let _ = self.0.api().delete_blob(&token, id);
+                }
+            }
+        }
+        images::receive(&self.inner.options.paths, &Server(self), command, &|line| self.log(line))
     }
 
     /// 有没有配好对的手机（没有时不用写推送的内容）。

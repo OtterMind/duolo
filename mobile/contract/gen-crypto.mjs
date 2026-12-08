@@ -1,6 +1,6 @@
 // 生成 crypto.json：端到端加密的固定样例，Swift 和 Kotlin 的实现都要算出一样的结果。
 // 算法见 docs/mobile.md。改了算法才需要重新生成：node mobile/contract/gen-crypto.mjs
-import { createCipheriv, createPrivateKey, createPublicKey, diffieHellman, hkdfSync } from "node:crypto";
+import { createCipheriv, createHash, createPrivateKey, createPublicKey, diffieHellman, hkdfSync } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
@@ -26,6 +26,19 @@ const seal = (k, nonce, plaintext, id, from, to) => {
   const sealed = Buffer.concat([cipher.update(plaintext), cipher.final()]);
   return b64(Buffer.concat([Buffer.from([1]), nonce, sealed, cipher.getAuthTag()]));
 };
+// An image sent with a command: sealed with a key of its own (it goes inside the command), bound to the image's id,
+// raw bytes rather than base64. See docs/design/attachments.md.
+const blob = (keyStart, nonceStart, plaintext, id) => {
+  const key = bytes(keyStart);
+  const nonce = bytes(nonceStart, 12);
+  const cipher = createCipheriv("chacha20-poly1305", key, nonce, { authTagLength: 16 });
+  cipher.setAAD(Buffer.from(`duolo/blob/v1\n${id}`), { plaintextLength: plaintext.length });
+  const sealed = Buffer.concat([cipher.update(plaintext), cipher.final()]);
+  const body = Buffer.concat([Buffer.from([1]), nonce, sealed, cipher.getAuthTag()]);
+  const sha256 = createHash("sha256").update(plaintext).digest("hex");
+  return { id, key: b64(key), nonce: b64(nonce), plaintext: b64(plaintext), sha256, body: b64(body) };
+};
+
 const message = (direction, nonceStart, plaintext, id, from, to) => {
   const nonce = bytes(nonceStart, 12);
   const body = seal(keys[direction], nonce, Buffer.from(plaintext), id, from, to);
@@ -52,5 +65,6 @@ const out = {
       "phone-1",
     ),
   ],
+  blobs: [blob(33, 150, Buffer.from("89504e470d0a1a0a0000000d49484452", "hex"), "q3Zt0123456789-_abcd")],
 };
 writeFileSync(fileURLToPath(new URL("crypto.json", import.meta.url)), JSON.stringify(out, null, 2) + "\n");

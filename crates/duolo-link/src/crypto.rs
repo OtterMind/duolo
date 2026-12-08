@@ -6,6 +6,8 @@
 //!   info 是 `duolo/v1 desktop->phone` 或 `duolo/v1 phone->desktop` 加上电脑公钥、手机公钥）。
 //! - 每条消息 ChaCha20-Poly1305，随机 12 字节 nonce，附加数据是 `duolo/v1\n<消息编号>\n<发送方>\n<接收方>`，
 //!   服务器改了收发方或编号就解不开。密文是 `1 | nonce | 密文 | 标签`，再 base64。
+//! - An image sent with a command is sealed the same way with a random key of its own, which goes inside the
+//!   command; the additional data is `duolo/blob/v1\n<image id>` and the bytes stay raw (see `blob_header`).
 
 use anyhow::{bail, Context, Result};
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
@@ -108,6 +110,18 @@ pub fn header(id: &str, from: &str, to: &str) -> Vec<u8> {
     format!("duolo/v1\n{id}\n{from}\n{to}").into_bytes()
 }
 
+/// The additional data of a sealed image: binds it to its id, so the server can't swap two.
+pub fn blob_header(id: &str) -> Vec<u8> {
+    format!("duolo/blob/v1\n{id}").into_bytes()
+}
+
+/// Seals an image, as raw bytes.
+pub fn seal_bytes(key: &[u8; 32], plaintext: &[u8], aad: &[u8]) -> Vec<u8> {
+    let mut nonce = [0u8; NONCE_LEN];
+    OsRng.fill_bytes(&mut nonce);
+    seal_raw(key, &nonce, plaintext, aad)
+}
+
 /// 加密，返回 base64。
 pub fn seal(key: &[u8; 32], plaintext: &[u8], aad: &[u8]) -> String {
     let mut nonce = [0u8; NONCE_LEN];
@@ -116,6 +130,10 @@ pub fn seal(key: &[u8; 32], plaintext: &[u8], aad: &[u8]) -> String {
 }
 
 fn seal_with(key: &[u8; 32], nonce: &[u8; NONCE_LEN], plaintext: &[u8], aad: &[u8]) -> String {
+    STANDARD.encode(seal_raw(key, nonce, plaintext, aad))
+}
+
+fn seal_raw(key: &[u8; 32], nonce: &[u8; NONCE_LEN], plaintext: &[u8], aad: &[u8]) -> Vec<u8> {
     let cipher = ChaCha20Poly1305::new(Key::from_slice(key));
     let sealed = cipher
         .encrypt(Nonce::from_slice(nonce), Payload { msg: plaintext, aad })
@@ -124,12 +142,16 @@ fn seal_with(key: &[u8; 32], nonce: &[u8; NONCE_LEN], plaintext: &[u8], aad: &[u
     out.push(FORMAT);
     out.extend_from_slice(nonce);
     out.extend_from_slice(&sealed);
-    STANDARD.encode(out)
+    out
 }
 
 /// 解密 base64 的密文。密钥不对、内容被改过、格式不认识时报错。
 pub fn open(key: &[u8; 32], body: &str, aad: &[u8]) -> Result<Vec<u8>> {
-    let data = STANDARD.decode(body.trim()).context("not base64")?;
+    open_bytes(key, &STANDARD.decode(body.trim()).context("not base64")?, aad)
+}
+
+/// Opens raw sealed bytes (an image).
+pub fn open_bytes(key: &[u8; 32], data: &[u8], aad: &[u8]) -> Result<Vec<u8>> {
     if data.len() < 1 + NONCE_LEN + TAG_LEN {
         bail!("message too short");
     }
@@ -190,6 +212,21 @@ mod tests {
         let channel = desktop.channel(&phone, &from_base64(s(&c["secret"])).unwrap());
         assert_eq!(base64(&channel.to_phone), s(&c["keys"]["desktopToPhone"]));
         assert_eq!(base64(&channel.from_phone), s(&c["keys"]["phoneToDesktop"]));
+    }
+
+    #[test]
+    fn seals_and_opens_the_contract_images() {
+        let c = contract();
+        for b in c["blobs"].as_array().unwrap() {
+            let key = key32(s(&b["key"])).unwrap();
+            let aad = blob_header(s(&b["id"]));
+            let body = from_base64(s(&b["body"])).unwrap();
+            let plaintext = from_base64(s(&b["plaintext"])).unwrap();
+            assert_eq!(open_bytes(&key, &body, &aad).unwrap(), plaintext);
+            let nonce: [u8; NONCE_LEN] = from_base64(s(&b["nonce"])).unwrap().try_into().unwrap();
+            assert_eq!(seal_raw(&key, &nonce, &plaintext, &aad), body);
+            assert!(open_bytes(&key, &body, &blob_header("another-image-id")).is_err(), "bound to its id");
+        }
     }
 
     #[test]

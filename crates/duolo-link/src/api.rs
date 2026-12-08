@@ -8,6 +8,9 @@ use serde_json::json;
 
 /// 一次请求最长等多久。经过 Cloudflare 从国内连，握手有时要好几秒。
 const TIMEOUT: Duration = Duration::from_secs(20);
+/// Fetching a sealed image, and the largest one taken (the server keeps them to 10 MB by default).
+const BLOB_TIMEOUT: Duration = Duration::from_secs(120);
+const BLOB_LIMIT: u64 = 32 * 1024 * 1024;
 
 /// 服务器拒绝时的原因，调用方据此决定重新登录还是重新登记。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -130,6 +133,22 @@ impl Api {
         check(res.status().as_u16())?;
         let pushed: Pushed = res.body_mut().read_json().context("unexpected response")?;
         Ok(pushed.sent)
+    }
+
+    /// A sealed image waiting on the server for this computer. Slower than other calls: it may be 10 MB.
+    pub fn blob(&self, token: &str, id: &str) -> Result<Vec<u8>> {
+        let agent: ureq::Agent =
+            ureq::Agent::config_builder().timeout_global(Some(BLOB_TIMEOUT)).http_status_as_error(false).build().into();
+        let mut res = agent.get(self.url(&format!("/v1/blobs/{id}"))).header("authorization", bearer(token)).call()?;
+        check(res.status().as_u16())?;
+        Ok(res.body_mut().with_config().limit(BLOB_LIMIT).read_to_vec()?)
+    }
+
+    /// Deletes a sealed image once it's kept here.
+    pub fn delete_blob(&self, token: &str, id: &str) -> Result<()> {
+        let res =
+            self.agent.delete(self.url(&format!("/v1/blobs/{id}"))).header("authorization", bearer(token)).call()?;
+        check(res.status().as_u16())
     }
 
     /// 解除一台设备：它的登录随之失效。

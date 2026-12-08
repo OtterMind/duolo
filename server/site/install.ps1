@@ -1,7 +1,7 @@
 # One-line install of Duolo on Windows, in PowerShell:
-#   irm https://duolo.io/install.ps1 | iex
-#   $env:DUOLO_VERSION = '0.2.15'; irm https://duolo.io/install.ps1 | iex
-#   & ([scriptblock]::Create((irm https://duolo.io/install.ps1))) -Uninstall
+#   irm $env:DUOLO_PUBLIC_URL/install.ps1 | iex
+#   $env:DUOLO_VERSION = '0.2.15'; irm $env:DUOLO_PUBLIC_URL/install.ps1 | iex
+#   & ([scriptblock]::Create((irm $env:DUOLO_PUBLIC_URL/install.ps1))) -Uninstall
 #
 # Downloads the signed setup program from GitHub Releases, checks its SHA-256 and Authenticode signature, runs it
 # silently (it installs for the current user, no administrator rights needed), then sets up the `duolo` command:
@@ -473,11 +473,13 @@ function Uninstall-Duolo {
 }
 
 function Invoke-DuoloInstall {
+  $site = 'https://github.com/OtterMind/duolo/releases/latest/download' # @public-url
+  if ($env:DUOLO_PUBLIC_URL) { $site = $env:DUOLO_PUBLIC_URL.TrimEnd('/') }
   $ErrorActionPreference = 'Stop'
   # Windows PowerShell 5.1 draws its progress bar so slowly that it slows downloads down a lot.
   $ProgressPreference = 'SilentlyContinue'
   $script:DuoloLang = Get-DuoloLanguage
-  if ($env:OS -ne 'Windows_NT') { Stop-Install "install.errOsWindows" @{ command = 'curl -fsSL https://duolo.io/install.sh | sh' } }
+  if ($env:OS -ne 'Windows_NT') { Stop-Install "install.errOsWindows" @{ command = "curl -fsSL $site/install.sh | sh" } }
   [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
   if ($Uninstall) {
     Uninstall-Duolo

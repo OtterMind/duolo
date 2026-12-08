@@ -1794,7 +1794,7 @@
   "phone.offlineQuit": "chiuso {count}×",
   "phone.offlineCrash": "chiuso inaspettatamente {count}×",
   "phone.offlineSleepHint": "In stop i telefoni non raggiungono questo computer. Attivare “Impedisci lo stop mentre gli agenti lavorano” in Impostazioni → Generali aiuta.",
-  "install.usage": "Installa Duolo o lo aggiorna all'ultima versione.\n\nUso: curl -fsSL https://duolo.io/install.sh | sh -s -- [options]\n\n  --version <version>  Installa questa versione, per esempio 0.2.15\n  --dir <folder>       Installa l'app in questa cartella\n  --no-modify-path     Non aggiunge il comando duolo al PATH\n  --cli-only           Solo il comando duolo, per server senza desktop (Linux)\n  --uninstall          Rimuove Duolo (attività e impostazioni restano)\n  -h, --help           Mostra questo aiuto",
+  "install.usage": "Installa Duolo o lo aggiorna all'ultima versione.\n\nUso: curl -fsSL {site}/install.sh | sh -s -- [options]\n\n  --version <version>  Installa questa versione, per esempio 0.2.15\n  --dir <folder>       Installa l'app in questa cartella\n  --no-modify-path     Non aggiunge il comando duolo al PATH\n  --cli-only           Solo il comando duolo, per server senza desktop (Linux)\n  --uninstall          Rimuove Duolo (attività e impostazioni restano)\n  -h, --help           Mostra questo aiuto",
   "install.downloading": "Download di Duolo {version}…",
   "install.installing": "Installazione di Duolo {version}…",
   "install.installed": "Duolo {version} installato in {path}",

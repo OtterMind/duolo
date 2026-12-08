@@ -1794,7 +1794,7 @@
   "phone.offlineQuit": "quitté {count}×",
   "phone.offlineCrash": "fermé de façon inattendue {count}×",
   "phone.offlineSleepHint": "En veille, les téléphones ne peuvent pas joindre cet ordinateur. Activer « Empêcher la veille pendant que les agents travaillent » dans Réglages → Général aide.",
-  "install.usage": "Installe Duolo, ou le met à jour vers la dernière version.\n\nUtilisation: curl -fsSL https://duolo.io/install.sh | sh -s -- [options]\n\n  --version <version>  Installer cette version, par exemple 0.2.15\n  --dir <folder>       Installer l'app dans ce dossier\n  --no-modify-path     Ne pas ajouter la commande duolo au PATH\n  --cli-only           Uniquement la commande duolo, pour les serveurs sans bureau (Linux)\n  --uninstall          Désinstaller Duolo (vos tâches et réglages sont conservés)\n  -h, --help           Afficher cette aide",
+  "install.usage": "Installe Duolo, ou le met à jour vers la dernière version.\n\nUtilisation: curl -fsSL {site}/install.sh | sh -s -- [options]\n\n  --version <version>  Installer cette version, par exemple 0.2.15\n  --dir <folder>       Installer l'app dans ce dossier\n  --no-modify-path     Ne pas ajouter la commande duolo au PATH\n  --cli-only           Uniquement la commande duolo, pour les serveurs sans bureau (Linux)\n  --uninstall          Désinstaller Duolo (vos tâches et réglages sont conservés)\n  -h, --help           Afficher cette aide",
   "install.downloading": "Téléchargement de Duolo {version}…",
   "install.installing": "Installation de Duolo {version}…",
   "install.installed": "Duolo {version} est installé dans {path}",

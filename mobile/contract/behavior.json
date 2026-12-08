@@ -141,8 +141,8 @@
   "pairing": {
     "valid": [
       {
-        "link": "duolo://pair?v=1&server=https%3A%2F%2Frelay.duolo.dev&code=ABCD2345&key=AQgPFh0kKzI5QEdOVVxjanF4f4aNlJuiqbC3vsXM09o&secret=yM_W3eTr8vkABw4VHCMqMTg_Rk1UW2JpcHd-hYyTmqE",
-        "server": "https://relay.duolo.dev",
+        "link": "duolo://pair?v=1&server=https%3A%2F%2Frelay.example.org&code=ABCD2345&key=AQgPFh0kKzI5QEdOVVxjanF4f4aNlJuiqbC3vsXM09o&secret=yM_W3eTr8vkABw4VHCMqMTg_Rk1UW2JpcHd-hYyTmqE",
+        "server": "https://relay.example.org",
         "code": "ABCD2345",
         "key": "AQgPFh0kKzI5QEdOVVxjanF4f4aNlJuiqbC3vsXM09o=",
         "secret": "yM/W3eTr8vkABw4VHCMqMTg/Rk1UW2JpcHd+hYyTmqE="

@@ -10,7 +10,7 @@
 //   POST   /v1/pairings/claim   手机用配对码登录同一个账号，并拿到电脑端的公钥
 //   GET    /v1/connect          WebSocket 转发（见 relay.ts）
 //   GET    /v1/voice            WebSocket 语音识别（见 voice.ts），匿名登录的也能用
-//   GET    /、/privacy、/terms、/support   duolo.io 的网页（见 site.ts）
+//   GET    /, /privacy, /terms, /support   Public website (see site.ts).
 
 import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
 import websocket from "@fastify/websocket";
@@ -139,7 +139,7 @@ export async function buildApp({
   }
 
   app.get("/health", async () => ({ ok: true }));
-  registerSite(app, registerDemo(app, config.publicUrl));
+  registerSite(app, config.publicUrl, registerDemo(app, config.publicUrl));
 
   // ---- 设备 ----
 

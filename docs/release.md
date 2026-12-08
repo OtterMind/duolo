@@ -10,11 +10,12 @@
 
 ## 安装脚本依赖的文件
 
-duolo.io 上的一行安装（`server/site/install.sh`、`install.ps1`，见 [install-channels.md](install-channels.md)）从 Release 里下载
+部署站点上的一行安装（`server/site/install.sh`、`install.ps1`，见 [install-channels.md](install-channels.md)）从 Release 里下载
 `latest.json`（取版本号）、`Duolo.app.tar.gz`、`Duolo_<版本>_amd64.AppImage` 和 `Duolo_<版本>_x64-setup.exe`，用旁边的 `<文件>.sha256` 校验
 （Mac、Linux 任务上传时生成，Windows 的在签名复核后由 **Verify signed Windows release** 生成）。改这些文件名要同时改安装脚本。
 Linux 的 ARM 版是 `Duolo_<版本>_aarch64.AppImage`。草稿正式发布后，**Release published** 工作流把安装脚本挂到 Release 上、在发布说明里写好安装命令，
 并通知 Homebrew 和 winget（见 install-channels.md）。
+发布说明中的安装地址默认读取 `config/public-url.txt`，可通过 GitHub 仓库变量 `DUOLO_PUBLIC_URL` 覆盖。
 
 ## Mac 版
 

@@ -546,9 +546,14 @@ private fun NotificationSection() {
 
 @Composable
 private fun PrivacyPolicyLink() {
-    val t = LocalModel.current.t
+    val model = LocalModel.current
     val uri = LocalUriHandler.current
-    Link(t("site.privacy")) { uri.openUri("https://duolo.io/privacy?lang=${t.code}") }
+    val server = model.pendingPairing?.server ?: model.current?.server ?: BuildConfig.PUBLIC_URL
+    Link(model.t("site.privacy")) {
+        val policy = android.net.Uri.parse(server).buildUpon().path("/privacy").clearQuery()
+            .fragment(null).appendQueryParameter("lang", model.t.code).build()
+        uri.openUri(policy.toString())
+    }
 }
 
 @Composable

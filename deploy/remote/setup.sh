@@ -6,7 +6,7 @@
 # 改之前先备份，nginx -t 不通过就换回原来的，不影响别的站点。
 #
 # 用到的环境变量（deploy.sh 传过来）：
-#   DUOLO_DOMAIN            主域名，例如 duolo.io（www.<主域名> 跳到它）
+#   DUOLO_DOMAIN            Primary domain, e.g. relay.example.org; www redirects to it.
 #   DUOLO_REDIRECT_DOMAINS  跳到主域名的其他域名，空格分开，例如 "duolo.cc"（www.<域名> 也跳）
 #   DUOLO_APISIX_PORT       APISIX 在本机监听的端口
 #   DUOLO_CERT_EMAIL        Let's Encrypt 的联系邮箱

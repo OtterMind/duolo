@@ -1794,7 +1794,7 @@
   "phone.offlineQuit": "beendet {count}×",
   "phone.offlineCrash": "unerwartet beendet {count}×",
   "phone.offlineSleepHint": "Im Ruhezustand erreichen Handys diesen Computer nicht. „Ruhezustand verhindern, solange Agenten arbeiten“ unter Einstellungen → Allgemein hilft.",
-  "install.usage": "Installiert Duolo oder aktualisiert es auf die neueste Version.\n\nVerwendung: curl -fsSL https://duolo.io/install.sh | sh -s -- [options]\n\n  --version <version>  Diese Version installieren, zum Beispiel 0.2.15\n  --dir <folder>       Die App in diesem Ordner installieren\n  --no-modify-path     Den Befehl duolo nicht zum PATH hinzufügen\n  --cli-only           Nur den Befehl duolo, für Server ohne Desktop (Linux)\n  --uninstall          Duolo entfernen (Aufgaben und Einstellungen bleiben erhalten)\n  -h, --help           Diese Hilfe anzeigen",
+  "install.usage": "Installiert Duolo oder aktualisiert es auf die neueste Version.\n\nVerwendung: curl -fsSL {site}/install.sh | sh -s -- [options]\n\n  --version <version>  Diese Version installieren, zum Beispiel 0.2.15\n  --dir <folder>       Die App in diesem Ordner installieren\n  --no-modify-path     Den Befehl duolo nicht zum PATH hinzufügen\n  --cli-only           Nur den Befehl duolo, für Server ohne Desktop (Linux)\n  --uninstall          Duolo entfernen (Aufgaben und Einstellungen bleiben erhalten)\n  -h, --help           Diese Hilfe anzeigen",
   "install.downloading": "Duolo {version} wird heruntergeladen…",
   "install.installing": "Duolo {version} wird installiert…",
   "install.installed": "Duolo {version} wurde in {path} installiert",

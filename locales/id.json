@@ -1794,7 +1794,7 @@
   "phone.offlineQuit": "keluar {count}×",
   "phone.offlineCrash": "tertutup tiba-tiba {count}×",
   "phone.offlineSleepHint": "Saat tidur, ponsel tidak bisa menjangkau komputer ini. Menyalakan “Cegah komputer tidur saat agen bekerja” di Pengaturan → Umum akan membantu.",
-  "install.usage": "Memasang Duolo, atau memperbaruinya ke versi terbaru.\n\nPenggunaan: curl -fsSL https://duolo.io/install.sh | sh -s -- [options]\n\n  --version <version>  Pasang versi ini, misalnya 0.2.15\n  --dir <folder>       Pasang aplikasi di folder ini\n  --no-modify-path     Jangan tambahkan perintah duolo ke PATH\n  --cli-only           Hanya perintah duolo, untuk server tanpa desktop (Linux)\n  --uninstall          Hapus Duolo (tugas dan pengaturan tetap disimpan)\n  -h, --help           Tampilkan bantuan ini",
+  "install.usage": "Memasang Duolo, atau memperbaruinya ke versi terbaru.\n\nPenggunaan: curl -fsSL {site}/install.sh | sh -s -- [options]\n\n  --version <version>  Pasang versi ini, misalnya 0.2.15\n  --dir <folder>       Pasang aplikasi di folder ini\n  --no-modify-path     Jangan tambahkan perintah duolo ke PATH\n  --cli-only           Hanya perintah duolo, untuk server tanpa desktop (Linux)\n  --uninstall          Hapus Duolo (tugas dan pengaturan tetap disimpan)\n  -h, --help           Tampilkan bantuan ini",
   "install.downloading": "Mengunduh Duolo {version}…",
   "install.installing": "Memasang Duolo {version}…",
   "install.installed": "Duolo {version} terpasang di {path}",

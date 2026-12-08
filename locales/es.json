@@ -1794,7 +1794,7 @@
   "phone.offlineQuit": "cerrado {count}×",
   "phone.offlineCrash": "cerrado inesperadamente {count}×",
   "phone.offlineSleepHint": "Mientras está en reposo, los móviles no llegan a este ordenador. Activar «Evitar el reposo mientras trabajan los agentes» en Ajustes → General ayuda.",
-  "install.usage": "Instala Duolo o lo actualiza a la última versión.\n\nUso: curl -fsSL https://duolo.io/install.sh | sh -s -- [options]\n\n  --version <version>  Instala esta versión, por ejemplo 0.2.15\n  --dir <folder>       Instala la app en esta carpeta\n  --no-modify-path     No añade el comando duolo al PATH\n  --cli-only           Solo el comando duolo, para servidores sin escritorio (Linux)\n  --uninstall          Desinstala Duolo (tus tareas y ajustes se conservan)\n  -h, --help           Muestra esta ayuda",
+  "install.usage": "Instala Duolo o lo actualiza a la última versión.\n\nUso: curl -fsSL {site}/install.sh | sh -s -- [options]\n\n  --version <version>  Instala esta versión, por ejemplo 0.2.15\n  --dir <folder>       Instala la app en esta carpeta\n  --no-modify-path     No añade el comando duolo al PATH\n  --cli-only           Solo el comando duolo, para servidores sin escritorio (Linux)\n  --uninstall          Desinstala Duolo (tus tareas y ajustes se conservan)\n  -h, --help           Muestra esta ayuda",
   "install.downloading": "Descargando Duolo {version}…",
   "install.installing": "Instalando Duolo {version}…",
   "install.installed": "Duolo {version} instalado en {path}",

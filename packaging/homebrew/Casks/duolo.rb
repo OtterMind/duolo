@@ -8,7 +8,7 @@ cask "duolo" do
   url "https://github.com/OtterMind/duolo/releases/download/v#{version}/Duolo_#{version}_universal.dmg"
   name "Duolo"
   desc "Run coding agents side by side, each in its own git worktree"
-  homepage "https://duolo.io/"
+  homepage ENV.fetch("DUOLO_PUBLIC_URL", "https://github.com/OtterMind/duolo")
 
   livecheck do
     url :url

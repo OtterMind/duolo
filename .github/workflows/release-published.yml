@@ -1,7 +1,7 @@
 name: Release published
 
 # Runs when a desktop release (a v* tag) leaves draft. It makes the one-line installs point at it:
-# - attaches install.sh / install.ps1 from the tag, so releases/latest/download/install.sh works without duolo.io;
+# - attaches install.sh / install.ps1 from the tag, so releases/latest/download/install.sh works independently of the website;
 # - puts the install commands at the top of the release notes;
 # - asks the Homebrew tap to pick it up now (it also checks every two hours on its own);
 # - submits the new version to winget.
@@ -45,7 +45,11 @@ jobs:
             gh release upload "$TAG" "$RUNNER_TEMP/$f" "$RUNNER_TEMP/$f.sha256" --clobber
           done
       - name: Put the install commands in the release notes
+        env:
+          DUOLO_PUBLIC_URL: ${{ vars.DUOLO_PUBLIC_URL }}
         run: |
+          site=${DUOLO_PUBLIC_URL:-$(cat config/public-url.txt)}
+          site=${site%/}
           gh release view "$TAG" --json body --jq .body > notes.md
           if grep -q '<!-- install -->' notes.md; then exit 0; fi
           version=${TAG#v}
@@ -56,7 +60,7 @@ jobs:
             echo 'macOS and Linux:'
             echo
             echo '```sh'
-            echo 'curl -fsSL https://duolo.io/install.sh | sh'
+            echo "curl -fsSL $site/install.sh | sh"
             echo '```'
             echo
             echo 'Homebrew:'
@@ -68,11 +72,11 @@ jobs:
             echo 'Windows (PowerShell):'
             echo
             echo '```powershell'
-            echo 'irm https://duolo.io/install.ps1 | iex'
+            echo "irm $site/install.ps1 | iex"
             echo '```'
             echo
-            echo "This version exactly: \`curl -fsSL https://duolo.io/install.sh | sh -s -- --version $version\`."
-            echo "If duolo.io is unreachable, the same scripts are attached below, e.g. \`curl -fsSL https://github.com/$GH_REPO/releases/download/$TAG/install.sh | sh\`."
+            echo "This version exactly: \`curl -fsSL $site/install.sh | sh -s -- --version $version\`."
+            echo "If $site is unreachable, the same scripts are attached below, e.g. \`curl -fsSL https://github.com/$GH_REPO/releases/download/$TAG/install.sh | sh\`."
             echo 'Or download a package below. Already installed? Duolo updates itself.'
             echo
             cat notes.md

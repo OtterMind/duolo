@@ -46,8 +46,8 @@ impl Default for Config {
     }
 }
 
-/// 默认的 Duolo 服务器（语音识别、手机配对和转发）。
-pub const DEFAULT_SERVER: &str = "https://duolo.io";
+/// Default endpoint for speech recognition, phone pairing, and relay.
+pub const DEFAULT_SERVER: &str = include_str!("../../../config/public-url.txt").trim_ascii_end();
 
 /// 没有配置时谁写、谁审。
 const DEFAULT_WRITER: &str = "claude";

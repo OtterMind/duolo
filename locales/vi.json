@@ -1794,7 +1794,7 @@
   "phone.offlineQuit": "thoát {count} lần",
   "phone.offlineCrash": "thoát bất ngờ {count} lần",
   "phone.offlineSleepHint": "Khi máy ngủ, điện thoại không kết nối được. Bật “Không cho máy ngủ khi agent đang làm việc” trong Cài đặt → Chung sẽ giúp ích.",
-  "install.usage": "Cài Duolo, hoặc cập nhật lên phiên bản mới nhất.\n\nCách dùng: curl -fsSL https://duolo.io/install.sh | sh -s -- [options]\n\n  --version <version>  Cài phiên bản này, ví dụ 0.2.15\n  --dir <folder>       Cài ứng dụng vào thư mục này\n  --no-modify-path     Không thêm lệnh duolo vào PATH\n  --cli-only           Chỉ cài lệnh duolo, cho máy chủ không có giao diện (Linux)\n  --uninstall          Gỡ Duolo (giữ lại tác vụ và cài đặt)\n  -h, --help           Hiện trợ giúp này",
+  "install.usage": "Cài Duolo, hoặc cập nhật lên phiên bản mới nhất.\n\nCách dùng: curl -fsSL {site}/install.sh | sh -s -- [options]\n\n  --version <version>  Cài phiên bản này, ví dụ 0.2.15\n  --dir <folder>       Cài ứng dụng vào thư mục này\n  --no-modify-path     Không thêm lệnh duolo vào PATH\n  --cli-only           Chỉ cài lệnh duolo, cho máy chủ không có giao diện (Linux)\n  --uninstall          Gỡ Duolo (giữ lại tác vụ và cài đặt)\n  -h, --help           Hiện trợ giúp này",
   "install.downloading": "Đang tải Duolo {version}…",
   "install.installing": "Đang cài Duolo {version}…",
   "install.installed": "Đã cài Duolo {version} vào {path}",

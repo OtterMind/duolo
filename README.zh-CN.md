@@ -10,7 +10,7 @@
   <a href="LICENSE"><img alt="许可证：MIT" src="https://img.shields.io/badge/license-MIT-blue.svg"></a>
 </p>
 
-<p align="center"><a href="https://duolo.io/?lang=zh-CN">官网</a> · <a href="https://github.com/OtterMind/duolo/releases/latest">下载 Mac 版</a> · <a href="#为什么选-duolo">为什么选 Duolo</a> · <a href="#和同类工具对比">对比</a> · <a href="#功能">功能</a> · <a href="README.md">English</a></p>
+<p align="center"><a href="https://duolo.ottermind.cn/?lang=zh-CN">官网</a> · <a href="https://github.com/OtterMind/duolo/releases/latest">下载 Mac 版</a> · <a href="#为什么选-duolo">为什么选 Duolo</a> · <a href="#和同类工具对比">对比</a> · <a href="#功能">功能</a> · <a href="README.md">English</a></p>
 
 <p align="center"><img src="docs/images/duolo.png" width="900" alt="Duolo：侧边栏是各个任务和状态，主区域是 Claude Code，下面是 Codex 对改动的审阅"></p>
 
@@ -53,7 +53,8 @@ Duolo 是一个并行运行编程 Agent 的桌面应用。每个任务有自己�
 **macOS 和 Linux**，在终端里运行：
 
 ```sh
-curl -fsSL https://duolo.io/install.sh | sh
+site=${DUOLO_PUBLIC_URL:-https://duolo.ottermind.cn}
+curl -fsSL "${site%/}/install.sh" | sh
 ```
 
 **Homebrew**（macOS）：
@@ -65,12 +66,13 @@ brew install --cask ottermind/duolo/duolo
 **Windows**，在 PowerShell 里运行：
 
 ```powershell
-irm https://duolo.io/install.ps1 | iex
+$site = if ($env:DUOLO_PUBLIC_URL) { $env:DUOLO_PUBLIC_URL.TrimEnd('/') } else { 'https://duolo.ottermind.cn' }
+irm "$site/install.ps1" | iex
 ```
 
-脚本按你的系统挑安装包，校验 SHA-256（Windows 上还校验签名），装好应用，并把 `duolo` 命令加到 PATH。Mac 上把 `Duolo.app` 装进「应用程序」（Apple 芯片或 Intel，macOS 12+）；Linux 上把 x86_64 的 AppImage 放在 `~/.local/share/duolo`，并加进应用菜单；Windows 上运行安装程序，只给当前用户装，不需要管理员权限。再运行一次就更新到最新版。macOS 和 Linux 的选项写在 `sh -s --` 后面：`--version 0.2.15` 装指定版本，`--uninstall` 卸载（`~/.duolo` 里的任务和设置保留），`--help` 看其他选项。Windows 上要装指定版本，先运行 `$env:DUOLO_VERSION = '0.2.15'` 再运行安装命令；卸载用 `& ([scriptblock]::Create((irm https://duolo.io/install.ps1))) -Uninstall`，或者在「设置 → 应用」里卸载。
+脚本按你的系统挑安装包，校验 SHA-256（Windows 上还校验签名），装好应用，并把 `duolo` 命令加到 PATH。Mac 上把 `Duolo.app` 装进「应用程序」（Apple 芯片或 Intel，macOS 12+）；Linux 上把 x86_64 的 AppImage 放在 `~/.local/share/duolo`，并加进应用菜单；Windows 上运行安装程序，只给当前用户装，不需要管理员权限。再运行一次就更新到最新版。macOS 和 Linux 的选项写在 `sh -s --` 后面：`--version 0.2.15` 装指定版本，`--uninstall` 卸载（`~/.duolo` 里的任务和设置保留），`--help` 看其他选项。Windows 上要装指定版本，先运行 `$env:DUOLO_VERSION = '0.2.15'` 再运行安装命令；卸载用 `& ([scriptblock]::Create((irm "$site/install.ps1"))) -Uninstall`，或者在「设置 → 应用」里卸载。
 
-**也可以下载安装包**，从 [duolo.io](https://duolo.io/?lang=zh-CN) 或[最新发布](https://github.com/OtterMind/duolo/releases/latest)：
+**也可以下载安装包**，从 [duolo.ottermind.cn](https://duolo.ottermind.cn/?lang=zh-CN) 或[最新发布](https://github.com/OtterMind/duolo/releases/latest)：
 
 | 系统 | 安装包 | 更新 |
 |---|---|---|
@@ -194,16 +196,17 @@ duolo tui                      # 在终端里打开（适合 SSH 远程）
 ```toml
 writer = "claude"          # 默认写代码的 Agent
 reviewer = "codex"         # 默认审阅的 Agent
+server = "https://duolo.ottermind.cn"  # Duolo 服务器（语音识别、手机配对和转发），写成空的表示不用
 
 [agents.claude]            # 在内置的设置上改，没写的保持不变
 command = "/opt/homebrew/bin/claude"
 args = ["--model", "opus"]
 
-server = "https://duolo.io"  # Duolo 服务器（语音识别、手机配对和转发），写成空的表示不用
-
 [voice]
 organize = false   # 让服务器整理口头语和改口（默认不整理）
 ```
+
+服务端用 `PUBLIC_URL` 设置网站和配对链接的公开地址。桌面端读取上面的 `server`，手机扫码后沿用二维码里的地址。自行打包时，修改 `config/public-url.txt` 可以同时设置桌面端和未配对手机的默认地址。
 
 ### 接入别的 Agent
 

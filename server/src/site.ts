@@ -1,4 +1,4 @@
-// duolo.io 的几个网页：首页（介绍和下载）、隐私政策、使用条款、支持。App Store、Google Play 上架要用到后三个。
+// Public website, downloads, privacy, terms, and app store support pages.
 //
 // 页面按 Accept-Language 选语言，`?lang=zh-CN` 可以指定。首页和支持页的文案在 locales/*.json（site.*，14 种语言）；
 // 隐私政策和使用条款是法律文本，只有英文和简体中文两份（site/*.html），别的语言显示英文版并说明。
@@ -13,7 +13,6 @@ import { matchLocale, t, type Locale } from "./i18n.js";
 const dir = process.env.DUOLO_SITE_DIR ?? fileURLToPath(new URL("../site/", import.meta.url));
 const REPO = "https://github.com/OtterMind/duolo";
 const DOWNLOAD = `${REPO}/releases/latest`;
-const SITE = "https://duolo.io";
 /** 有译本的法律文本语言；其他语言用英文版。 */
 const LEGAL_LOCALES = ["en", "zh-CN"] as const;
 
@@ -82,7 +81,7 @@ const LANGUAGES: [Locale, string][] = [
   ["de", "Deutsch"], ["pt-BR", "Português (Brasil)"], ["ru", "Русский"], ["it", "Italiano"], ["tr", "Türkçe"], ["vi", "Tiếng Việt"], ["id", "Bahasa Indonesia"],
 ];
 
-function page(locale: Locale, title: string, body: string, wide = false): string {
+function page(site: URL, locale: Locale, title: string, body: string, wide = false): string {
   const tr = (key: string) => escape(t(locale, key));
   const current = LANGUAGES.find(([code]) => code === locale)?.[1] ?? "English";
   return `<!doctype html>
@@ -94,7 +93,7 @@ function page(locale: Locale, title: string, body: string, wide = false): string
 <meta name="description" content="${tr("site.description")}">
 <meta property="og:title" content="Duolo — ${tr("site.tagline")}">
 <meta property="og:description" content="${tr("site.description")}">
-<meta property="og:image" content="${SITE}/icon.png">
+<meta property="og:image" content="${site.origin}/icon.png">
 <meta name="theme-color" content="#08090a">
 <link rel="icon" type="image/png" href="/favicon.png">
 <style>${STYLE}</style>
@@ -129,7 +128,7 @@ const LANES = `<div class="lanes" aria-hidden="true">
 <div class="okbox"><span>Codex review · no issues</span><br>The redirect keeps the query string; tests cover both paths.</div><p class="dim">ready to merge</p></div>
 </div></div>`;
 
-function home(locale: Locale): string {
+function home(site: URL, locale: Locale): string {
   const tr = (key: string) => escape(t(locale, key));
   // 标题里的换行（\n）在宽屏上断开。
   const lines = (key: string) => tr(key).replace(/\n/g, "<br>");
@@ -140,7 +139,7 @@ function home(locale: Locale): string {
   const row = (key: string, ...cells: string[]) => `<tr><td>${tr(key)}</td>${cells.join("")}</tr>`;
   const bars = [12, 24, 34, 18, 28, 40, 22, 14, 30, 20, 10].map((h) => `<i style="height:${h}px"></i>`).join("");
   return page(
-    locale,
+    site, locale,
     `Duolo — ${t(locale, "site.tagline")}`,
     `<section class="hero wrap" id="top">
 <p class="status"><span class="dot"></span>${tr("site.heroStatus")}</p>
@@ -251,26 +250,26 @@ ${row("site.cmpRowExtras", `<td class="na">–</td>`, `<td class="them">✓</td>
 <div class="actions"><a class="button primary" href="${DOWNLOAD}">${icon("apple", 18)}${tr("site.download")}</a><a class="button" href="${REPO}#install">${tr("site.ctaOther")}</a><a class="button" href="/#phone">${tr("site.ctaPhone")}</a></div>
 <div class="install"><p class="note">${tr("site.installTitle")}</p>
 <pre><span class="dim">macOS · Linux</span>
-<span class="cmd">curl -fsSL ${SITE}/install.sh | sh</span></pre>
+<span class="cmd">curl -fsSL ${site.origin}/install.sh | sh</span></pre>
 <pre><span class="dim">Windows · PowerShell</span>
-<span class="cmd">irm ${SITE}/install.ps1 | iex</span></pre></div>
+<span class="cmd">irm ${site.origin}/install.ps1 | iex</span></pre></div>
 </section>`,
     true,
   );
 }
 
-function legal(locale: Locale, name: "privacy" | "terms"): string {
+function legal(site: URL, locale: Locale, name: "privacy" | "terms"): string {
   const version = locale.startsWith("zh") ? "zh-CN" : LEGAL_LOCALES.find((l) => l === locale) ?? "en";
   const note = version === locale || (locale === "zh-TW" && version === "zh-CN") ? "" : `<p class="note">${escape(t(locale, "site.legalLanguage"))}</p>`;
-  const body = file(`${name}.${version}.html`);
+  const body = file(`${name}.${version}.html`).replaceAll("{{siteHost}}", site.host);
   const title = /<h1>(.*?)<\/h1>/.exec(body)?.[1] ?? "Duolo";
-  return page(locale, `${title} — Duolo`, note + body);
+  return page(site, locale, `${title} — Duolo`, note + body);
 }
 
-function support(locale: Locale): string {
+function support(site: URL, locale: Locale): string {
   const tr = (key: string) => escape(t(locale, key));
   return page(
-    locale,
+    site, locale,
     `${t(locale, "site.support")} — Duolo`,
     `<h1>${tr("site.support")}</h1>
 <p>${tr("site.supportBody")}</p>
@@ -289,7 +288,12 @@ function html(reply: FastifyReply, text: string, status = 200) {
     .send(text);
 }
 
-export function registerSite(app: FastifyInstance, createDemo?: (locale: Locale) => string | null) {
+export function registerSite(app: FastifyInstance, publicUrl: string, createDemo?: (locale: Locale) => string | null) {
+  const site = new URL(publicUrl);
+  // The origin also appears in copyable shell commands and installer scripts.
+  if (!["https:", "http:"].includes(site.protocol) || !/^[a-z0-9.:_\[\]-]+$/i.test(site.host)) {
+    throw new Error("PUBLIC_URL must have an HTTP(S) origin with a valid hostname");
+  }
   if (createDemo) {
     app.route({ method: ["GET", "POST"], url: "/review-demo", handler(request, reply) {
       const locale = localeOf(request);
@@ -302,21 +306,21 @@ export function registerSite(app: FastifyInstance, createDemo?: (locale: Locale)
       return reply.code(created && !link ? 429 : 200).type("text/html; charset=utf-8").header("cache-control", "no-store")
         .header("referrer-policy", "no-referrer").header("x-robots-tag", "noindex")
         .header("content-security-policy", "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
-        .send(page(locale, tr("site.demo"), `<h1>${tr("site.demo")}</h1><p>${tr("site.demoBody")}</p>${action}${created && !link ? tr("error.server") : ""}${form}`));
+        .send(page(site, locale, tr("site.demo"), `<h1>${tr("site.demo")}</h1><p>${tr("site.demoBody")}</p>${action}${created && !link ? tr("error.server") : ""}${form}`));
     } });
   }
-  app.get("/", (request, reply) => html(reply, home(localeOf(request))));
-  app.get("/privacy", (request, reply) => html(reply, legal(localeOf(request), "privacy")));
-  app.get("/terms", (request, reply) => html(reply, legal(localeOf(request), "terms")));
-  app.get("/support", (request, reply) => html(reply, support(localeOf(request))));
-  // One-line installers (`curl -fsSL https://duolo.io/install.sh | sh`, `irm https://duolo.io/install.ps1 | iex`).
+  app.get("/", (request, reply) => html(reply, home(site, localeOf(request))));
+  app.get("/privacy", (request, reply) => html(reply, legal(site, localeOf(request), "privacy")));
+  app.get("/terms", (request, reply) => html(reply, legal(site, localeOf(request), "terms")));
+  app.get("/support", (request, reply) => html(reply, support(site, localeOf(request))));
+  // Standalone release scripts use GitHub. Scripts served here use this deployment.
   for (const name of ["install.sh", "install.ps1"]) {
     app.get(`/${name}`, (_request, reply) =>
       reply
         .header("content-type", "text/plain; charset=utf-8")
         .header("cache-control", "public, max-age=300")
         .header("x-content-type-options", "nosniff")
-        .send(file(name)),
+        .send(file(name).replace(/'[^'\n]+' # @public-url/, `'${site.origin}' # @public-url`)),
     );
   }
   for (const name of ["icon.png", "favicon.png", "shots/desktop.png", "shots/phone.png"]) {
@@ -339,7 +343,7 @@ export function registerSite(app: FastifyInstance, createDemo?: (locale: Locale)
       return reply.status(404).send({ error: "notFound" });
     }
     const locale = localeOf(request);
-    return html(reply, page(locale, "Duolo", `<h1>404</h1><p>${escape(t(locale, "site.notFound"))}</p><p><a href="/">duolo.io</a></p>`), 404);
+    return html(reply, page(site, locale, "Duolo", `<h1>404</h1><p>${escape(t(locale, "site.notFound"))}</p><p><a href="/">${site.host}</a></p>`), 404);
   });
 }
 

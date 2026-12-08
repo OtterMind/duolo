@@ -1794,7 +1794,7 @@
   "phone.offlineQuit": "終了 {count} 回",
   "phone.offlineCrash": "予期せず終了 {count} 回",
   "phone.offlineSleepHint": "スリープ中はスマートフォンから接続できません。設定 → 一般 の「エージェントの作業中はスリープさせない」をオンにすると改善します。",
-  "install.usage": "Duolo をインストールします。インストール済みなら最新版に更新します。\n\n使い方: curl -fsSL https://duolo.io/install.sh | sh -s -- [options]\n\n  --version <version>  このバージョンをインストール（例: 0.2.15）\n  --dir <folder>       アプリをこのフォルダにインストール\n  --no-modify-path     duolo コマンドを PATH に追加しない\n  --cli-only           duolo コマンドだけをインストール（デスクトップのないサーバー向け、Linux）\n  --uninstall          Duolo をアンインストール（タスクと設定は残ります）\n  -h, --help           このヘルプを表示",
+  "install.usage": "Duolo をインストールします。インストール済みなら最新版に更新します。\n\n使い方: curl -fsSL {site}/install.sh | sh -s -- [options]\n\n  --version <version>  このバージョンをインストール（例: 0.2.15）\n  --dir <folder>       アプリをこのフォルダにインストール\n  --no-modify-path     duolo コマンドを PATH に追加しない\n  --cli-only           duolo コマンドだけをインストール（デスクトップのないサーバー向け、Linux）\n  --uninstall          Duolo をアンインストール（タスクと設定は残ります）\n  -h, --help           このヘルプを表示",
   "install.downloading": "Duolo {version} をダウンロードしています…",
   "install.installing": "Duolo {version} をインストールしています…",
   "install.installed": "Duolo {version} をインストールしました: {path}",

@@ -10,14 +10,14 @@ import { registerSite } from "../src/site.js";
 it("isolates demo phones, consumes each invite once, and answers encrypted requests", async () => {
   const app = Fastify();
   await app.register(websocket);
-  registerSite(app, registerDemo(app, "https://duolo.io"));
+  registerSite(app, "https://relay.example.org", registerDemo(app, "https://relay.example.org"));
   const base = await app.listen({ host: "127.0.0.1", port: 0 });
   const sockets: WebSocket[] = [];
   async function pair() {
     const html = await app.inject({ method: "POST", url: "/review-demo", headers: { "content-type": "text/plain" }, payload: "\r\n" });
     expect(html.headers["cache-control"]).toBe("no-store");
     const url = new URL(/href="(duolo:\/\/pair[^"]+)"/.exec(html.body)![1].replaceAll("&amp;", "&"));
-    expect(url.searchParams.get("server")).toBe("https://duolo.io/demo");
+    expect(url.searchParams.get("server")).toBe("https://relay.example.org/demo");
     const keys = generateKeyPairSync("x25519");
     const pub = keys.publicKey.export({ format: "der", type: "spki" }).subarray(-32);
     const desk = Buffer.from(url.searchParams.get("key")!, "base64url");

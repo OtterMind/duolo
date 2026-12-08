@@ -46,6 +46,8 @@ android {
         // 发布流程传入：每次上传的 versionCode 要比上次大，versionName 取版本标签。
         versionCode = System.getenv("DUOLO_VERSION_CODE")?.toIntOrNull() ?: 1
         versionName = System.getenv("DUOLO_VERSION_NAME") ?: "0.1.1"
+        val publicUrl = providers.fileContents(rootProject.layout.projectDirectory.file("../../config/public-url.txt")).asText.get().trim()
+        buildConfigField("String", "PUBLIC_URL", groovy.json.JsonOutput.toJson(publicUrl))
         for ((key, value) in firebase) buildConfigField("String", "FIREBASE_$key", "\"$value\"")
     }
 

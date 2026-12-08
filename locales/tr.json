@@ -1794,7 +1794,7 @@
   "phone.offlineQuit": "çıkış {count} kez",
   "phone.offlineCrash": "beklenmedik kapanma {count} kez",
   "phone.offlineSleepHint": "Uykudayken telefonlar bu bilgisayara ulaşamaz. Ayarlar → Genel'deki “Ajanlar çalışırken bilgisayarı uyutma” seçeneğini açmak yardımcı olur.",
-  "install.usage": "Duolo'yu kurar veya en son sürüme günceller.\n\nKullanım: curl -fsSL https://duolo.io/install.sh | sh -s -- [options]\n\n  --version <version>  Bu sürümü kur, örneğin 0.2.15\n  --dir <folder>       Uygulamayı bu klasöre kur\n  --no-modify-path     duolo komutunu PATH'e ekleme\n  --cli-only           Yalnızca duolo komutu, masaüstü olmayan sunucular için (Linux)\n  --uninstall          Duolo'yu kaldır (görevlerin ve ayarların kalır)\n  -h, --help           Bu yardımı göster",
+  "install.usage": "Duolo'yu kurar veya en son sürüme günceller.\n\nKullanım: curl -fsSL {site}/install.sh | sh -s -- [options]\n\n  --version <version>  Bu sürümü kur, örneğin 0.2.15\n  --dir <folder>       Uygulamayı bu klasöre kur\n  --no-modify-path     duolo komutunu PATH'e ekleme\n  --cli-only           Yalnızca duolo komutu, masaüstü olmayan sunucular için (Linux)\n  --uninstall          Duolo'yu kaldır (görevlerin ve ayarların kalır)\n  -h, --help           Bu yardımı göster",
   "install.downloading": "Duolo {version} indiriliyor…",
   "install.installing": "Duolo {version} kuruluyor…",
   "install.installed": "Duolo {version} kuruldu: {path}",

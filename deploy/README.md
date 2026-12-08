@@ -1,6 +1,8 @@
 # 部署服务端
 
-把 `server/` 发布到一台已经有别的站点的 Linux 服务器上，不占用它们的端口，也不改它们的 Nginx 配置。
+国内三节点集群使用已有的 Nginx Proxy Manager 和 APISIX，见[国内多机发布](#国内多机发布)。
+
+以下单机部署流程把 `server/` 发布到一台已经有别的站点的 Linux 服务器上。
 
 ```
 用户 ──443──▶ 宿主机 Nginx（证书、域名跳转）──▶ 127.0.0.1:9480 APISIX ──▶ server-1（主）
@@ -40,8 +42,8 @@ deploy/deploy.sh db-init    # 可选：用 DUOLO_DB_ADMIN_URL 在托管 PostgreS
 
 | 域名 | 记录 |
 | --- | --- |
-| `duolo.io`、`www.duolo.io` | A → 服务器地址 |
-| `duolo.cc`、`www.duolo.cc` | A → 服务器地址（会 301 跳到 `https://duolo.io`） |
+| `${DUOLO_DOMAIN}`、`www.${DUOLO_DOMAIN}` | A → 服务器地址 |
+| `duolo.cc`、`www.duolo.cc` | A → 服务器地址（会 301 跳到 `https://${DUOLO_DOMAIN}`） |
 
 域名在 Cloudflare 时，第一次申请证书前先用「仅 DNS」（灰色云朵）；证书申请好以后可以开代理（橙色云朵），
 SSL 模式选「完全（严格）」，并在 `.env.deploy` 里设 `DUOLO_CLOUDFLARE=1`。
@@ -66,3 +68,22 @@ deploy/deploy.sh logs server-1
 连接回到主 → 经过 APISIX 检查 `/health` → 切换 `current`。任何一步失败都换回上一个版本。
 
 改了 `.env.production` 之后运行 `setup` 上传，再 `release` 一次让服务端用上新的环境变量。
+
+## 国内多机发布
+
+`${DUOLO_DOMAIN}` 由入口机上的 Nginx Proxy Manager 终止 TLS，经 Docker 内网把 HTTP 和 WebSocket 转到现有 APISIX 的 `9080`。此部署使用 NPM 的自定义 Nginx 配置，证书由容器内的 Certbot 管理。入口机上可用 `systemctl list-timers duolo-cn-certificate.timer` 查看续期时间。
+
+每台 x86-64 Linux 后端运行 `duolo-server.service`，Node 与服务端一起发布。服务从权限为 600 的 `/opt/duolo/shared/.env.production` 读取共享的 PostgreSQL 连接串、登录签名密钥和 `PUBLIC_URL`，从同目录的 `node.env` 读取本机内网 `HOST`。首次部署先启动一台，应用启动时自动执行数据库迁移，然后逐台启动其余节点。国内集群使用同一个独立的 `duolo` 库。
+
+后续发布在有 Docker 和 Python 3 的本机执行。本机的 `deploy/.env.fleet` 保存入口域名（`DUOLO_DOMAIN`）、SSH 地址、SSH 密钥路径（导出 `DUOLO_SSH_KEY`）、后端内网 IP、网关上 APISIX 的配置文件路径和 Nginx 到 APISIX 的 Docker 子网，已在 Git 忽略规则中。各节点安装的激活脚本为 `/opt/duolo/activate-node.sh`，入口机在 `/opt/duolo/gateway/deploy/` 保存本仓库的路由模板和 `remote/fleet-route.py`，后者使用系统的 PyYAML。
+
+```sh
+. deploy/.env.fleet
+deploy/fleet-stage.sh "$PRIMARY_SSH" "$SECONDARY_SSH" "$GATEWAY_SSH"
+python3 deploy/fleet-release.py --gateway "$GATEWAY_SSH" --identity "$DUOLO_SSH_KEY" \
+  --domain "$DUOLO_DOMAIN" --proxy-network "$PROXY_NETWORK" --apisix-config "$APISIX_CONFIG" \
+  "$(git rev-parse --short HEAD)" "$PRIMARY_SSH=$PRIMARY_IP" "$SECONDARY_SSH=$SECONDARY_IP" "$GATEWAY_SSH=$GATEWAY_IP"
+curl --fail "https://$DUOLO_DOMAIN/health"
+```
+
+参数按主节点到备用节点排列。发布程序持有网关发布锁，按相反顺序逐台将节点移出上游、激活新版本、验证健康、恢复路由。激活失败时尝试切回该机上一版本，发布中止，其余健康节点继续服务。被重启节点上的长连接需要重连。旧版本保存在 `/opt/duolo/releases/`，应用回退不会回退数据库迁移。

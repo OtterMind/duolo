@@ -489,8 +489,8 @@ mod tests {
 
     #[test]
     fn builds_the_connect_url() {
-        assert_eq!(connect_url("https://duolo.io/").unwrap(), "wss://duolo.io/v1/connect");
+        assert_eq!(connect_url("https://relay.example.org/").unwrap(), "wss://relay.example.org/v1/connect");
         assert_eq!(connect_url("http://localhost:8787").unwrap(), "ws://localhost:8787/v1/connect");
-        assert!(connect_url("duolo.io").is_err());
+        assert!(connect_url("relay.example.org").is_err());
     }
 }

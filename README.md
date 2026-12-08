@@ -10,7 +10,7 @@
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue.svg"></a>
 </p>
 
-<p align="center"><a href="https://duolo.io">Website</a> · <a href="https://github.com/OtterMind/duolo/releases/latest">Download for Mac</a> · <a href="#why-duolo">Why Duolo</a> · <a href="#how-duolo-compares">Compare</a> · <a href="#features">Features</a> · <a href="README.zh-CN.md">简体中文</a></p>
+<p align="center"><a href="https://duolo.ottermind.cn">Website</a> · <a href="https://github.com/OtterMind/duolo/releases/latest">Download for Mac</a> · <a href="#why-duolo">Why Duolo</a> · <a href="#how-duolo-compares">Compare</a> · <a href="#features">Features</a> · <a href="README.zh-CN.md">简体中文</a></p>
 
 <p align="center"><img src="docs/images/duolo.png" width="900" alt="Duolo: tasks with their state in the sidebar, Claude Code in the main pane and a Codex review of its changes"></p>
 
@@ -53,7 +53,8 @@ Based on each project's README, website and changelog in November 2026; "–" an
 **macOS and Linux**, in a terminal:
 
 ```sh
-curl -fsSL https://duolo.io/install.sh | sh
+site=${DUOLO_PUBLIC_URL:-https://duolo.ottermind.cn}
+curl -fsSL "${site%/}/install.sh" | sh
 ```
 
 **Homebrew** (macOS):
@@ -65,12 +66,13 @@ brew install --cask ottermind/duolo/duolo
 **Windows**, in PowerShell:
 
 ```powershell
-irm https://duolo.io/install.ps1 | iex
+$site = if ($env:DUOLO_PUBLIC_URL) { $env:DUOLO_PUBLIC_URL.TrimEnd('/') } else { 'https://duolo.ottermind.cn' }
+irm "$site/install.ps1" | iex
 ```
 
-The script picks the build for your system, checks its SHA-256 (and on Windows its signature), installs the app and puts the `duolo` command on your PATH. On a Mac it installs `Duolo.app` in Applications (Apple silicon or Intel, macOS 12+); on Linux the x86_64 AppImage in `~/.local/share/duolo`, with an entry in the app menu; on Windows it runs the setup program for the current user, no administrator rights needed. Run it again to update. Options for macOS and Linux go after `sh -s --`: `--version 0.2.15` installs that version, `--uninstall` removes Duolo (your tasks and settings in `~/.duolo` stay), `--help` lists the rest. On Windows, set `$env:DUOLO_VERSION = '0.2.15'` before the command for a specific version, and uninstall with `& ([scriptblock]::Create((irm https://duolo.io/install.ps1))) -Uninstall` or from Settings → Apps.
+The script picks the build for your system, checks its SHA-256 (and on Windows its signature), installs the app and puts the `duolo` command on your PATH. On a Mac it installs `Duolo.app` in Applications (Apple silicon or Intel, macOS 12+); on Linux the x86_64 AppImage in `~/.local/share/duolo`, with an entry in the app menu; on Windows it runs the setup program for the current user, no administrator rights needed. Run it again to update. Options for macOS and Linux go after `sh -s --`: `--version 0.2.15` installs that version, `--uninstall` removes Duolo (your tasks and settings in `~/.duolo` stay), `--help` lists the rest. On Windows, set `$env:DUOLO_VERSION = '0.2.15'` before the command for a specific version, and uninstall with `& ([scriptblock]::Create((irm "$site/install.ps1"))) -Uninstall` or from Settings → Apps.
 
-**Or download a package** from [duolo.io](https://duolo.io) or the [latest release](https://github.com/OtterMind/duolo/releases/latest):
+**Or download a package** from [duolo.ottermind.cn](https://duolo.ottermind.cn) or the [latest release](https://github.com/OtterMind/duolo/releases/latest):
 
 | System | Package | Updates |
 |---|---|---|
@@ -194,16 +196,17 @@ If another app already uses `⌥Space` (Alfred, Raycast, PowerToys Run), pick `�
 ```toml
 writer = "claude"          # default agent for writing code
 reviewer = "codex"         # default agent for reviews
+server = "https://duolo.ottermind.cn"  # the Duolo server (speech recognition, phone pairing and relay); empty means none
 
 [agents.claude]            # changes the built-in settings; anything not listed stays as it is
 command = "/opt/homebrew/bin/claude"
 args = ["--model", "opus"]
 
-server = "https://duolo.io"  # the Duolo server (speech recognition, phone pairing and relay); empty means none
-
 [voice]
 organize = false   # have the server tidy up filler words and self-corrections (off by default)
 ```
+
+Set `PUBLIC_URL` on the server for the website and pairing links. The desktop uses the `server` setting above. Phones use the address in the pairing QR code. To build clients with a different default, edit `config/public-url.txt` before building the desktop and mobile apps.
 
 ### Adding another agent
 

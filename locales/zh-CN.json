@@ -1794,7 +1794,7 @@
   "phone.offlineQuit": "退出 {count} 次",
   "phone.offlineCrash": "意外退出 {count} 次",
   "phone.offlineSleepHint": "电脑睡眠时手机连不上它。可以在 设置 → 通用 里打开“有 Agent 在干活时不让电脑睡眠”。",
-  "install.usage": "安装 Duolo，已经装了的更新到最新版。\n\n用法: curl -fsSL https://duolo.io/install.sh | sh -s -- [options]\n\n  --version <version>  安装这个版本，例如 0.2.15\n  --dir <folder>       把应用装在这个文件夹\n  --no-modify-path     不把 duolo 命令加到 PATH\n  --cli-only           只装 duolo 命令，给没有桌面的服务器用（Linux）\n  --uninstall          卸载 Duolo（任务和设置会保留）\n  -h, --help           显示这份说明",
+  "install.usage": "安装 Duolo，已经装了的更新到最新版。\n\n用法: curl -fsSL {site}/install.sh | sh -s -- [options]\n\n  --version <version>  安装这个版本，例如 0.2.15\n  --dir <folder>       把应用装在这个文件夹\n  --no-modify-path     不把 duolo 命令加到 PATH\n  --cli-only           只装 duolo 命令，给没有桌面的服务器用（Linux）\n  --uninstall          卸载 Duolo（任务和设置会保留）\n  -h, --help           显示这份说明",
   "install.downloading": "正在下载 Duolo {version}…",
   "install.installing": "正在安装 Duolo {version}…",
   "install.installed": "已安装 Duolo {version}：{path}",

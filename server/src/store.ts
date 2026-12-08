@@ -146,12 +146,17 @@ export class Store {
 
   // ---- 离线信箱 ----
 
-  /** 存一条消息；同一个编号重复发送时只存一次。 */
-  async putMessage(e: Omit<Envelope, "createdAt">) {
+  /** 存一条消息；同一个编号重复发送时只存一次。 `ttlMs`: kept only this long (null: as long as the mailbox keeps
+   *  anything). `collapse`: takes the place of the sender's messages to this device with the same `collapse`. */
+  async putMessage(e: Omit<Envelope, "createdAt"> & { ttlMs?: number | null; collapse?: string | null }) {
     const { rows } = await this.pool.query(
-      `insert into mailbox (to_device, id, from_device, body) values ($1, $2, $3, $4)
+      `with replaced as (
+         delete from mailbox where $5::text is not null and to_device = $1 and from_device = $3 and collapse = $5 and id <> $2
+       )
+       insert into mailbox (to_device, id, from_device, body, collapse, expires_at)
+       values ($1, $2, $3, $4, $5, case when $6::bigint is null then null else now() + $6::bigint * interval '1 millisecond' end)
        on conflict (to_device, id) do nothing returning created_at`,
-      [e.to, e.id, e.from, e.body],
+      [e.to, e.id, e.from, e.body, e.collapse ?? null, e.ttlMs ?? null],
     );
     return rows[0] ? (rows[0].created_at as Date) : null;
   }
@@ -159,7 +164,7 @@ export class Store {
   /** 发给 `device` 还没确认的消息，按时间先后。 */
   async pendingFor(device: string, limit = 500): Promise<Envelope[]> {
     const { rows } = await this.pool.query(
-      "select * from mailbox where to_device = $1 order by created_at, id limit $2",
+      "select * from mailbox where to_device = $1 and (expires_at is null or expires_at > now()) order by created_at, id limit $2",
       [device, limit],
     );
     return rows.map((r) => ({
@@ -173,7 +178,10 @@ export class Store {
 
   /** 信箱里的一条消息（别的实例收下、要这里推给连着的设备时取）。 */
   async message(device: string, id: string): Promise<Envelope | null> {
-    const { rows } = await this.pool.query("select * from mailbox where to_device = $1 and id = $2", [device, id]);
+    const { rows } = await this.pool.query(
+      "select * from mailbox where to_device = $1 and id = $2 and (expires_at is null or expires_at > now())",
+      [device, id],
+    );
     const r = rows[0];
     return r ? { id: r.id, from: r.from_device, to: r.to_device, body: r.body, createdAt: r.created_at } : null;
   }
@@ -266,7 +274,7 @@ export class Store {
 
   /** 清理过期的消息和配对码。 */
   async purge(mailboxTtlMs: number) {
-    await this.pool.query("delete from mailbox where created_at < $1", [new Date(Date.now() - mailboxTtlMs)]);
+    await this.pool.query("delete from mailbox where created_at < $1 or expires_at < now()", [new Date(Date.now() - mailboxTtlMs)]);
     await this.pool.query("delete from pairing where expires_at < now()");
     // Images wait as long as the commands they go with.
     await this.pool.query("delete from blob where created_at < $1", [new Date(Date.now() - mailboxTtlMs)]);

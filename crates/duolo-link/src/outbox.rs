@@ -22,6 +22,18 @@ pub(crate) enum Lane {
     Overview,
 }
 
+impl Lane {
+    /// How long a frame may wait to go out before it is dropped: by then the phone has asked again (a reply), or will
+    /// find the gap and fetch (events). Results and the web tunnel's replies always go.
+    fn deadline(self) -> Option<Duration> {
+        match self {
+            Lane::Urgent | Lane::Overview => None,
+            Lane::Reply => Some(Duration::from_secs(30)),
+            Lane::Events => Some(Duration::from_secs(5)),
+        }
+    }
+}
+
 /// Overviews a phone gets at most this often; the changes in between go in the next one.
 pub(crate) const OVERVIEW_EVERY: Duration = Duration::from_secs(1);
 
@@ -71,8 +83,13 @@ impl Outbox {
     /// phones that may have one again.
     pub(crate) fn next(&self, now: Instant) -> Option<Queued> {
         let mut state = self.state();
-        if let Some(queued) = state.queues.iter_mut().find_map(VecDeque::pop_front) {
-            return Some(queued);
+        for queue in &mut state.queues {
+            while let Some(queued) = queue.pop_front() {
+                let late = queued.lane.deadline().is_some_and(|d| now.saturating_duration_since(queued.at) > d);
+                if !late {
+                    return Some(queued);
+                }
+            }
         }
         let due = |phone: &String| {
             state.overview_sent.get(phone).is_none_or(|sent| now.saturating_duration_since(*sent) >= OVERVIEW_EVERY)
@@ -143,6 +160,18 @@ mod tests {
         assert!(outbox.next(start + Duration::from_millis(500)).is_none(), "p had one half a second ago");
         assert!(outbox.pending());
         assert_eq!(outbox.next(start + OVERVIEW_EVERY).unwrap().frame, "rev 3");
+    }
+
+    #[test]
+    fn what_waited_too_long_is_dropped_but_results_always_go() {
+        let outbox = Outbox::default();
+        outbox.push(Lane::Events, "p", "events".into());
+        outbox.push(Lane::Reply, "p", "changes".into());
+        outbox.push(Lane::Urgent, "p", "result".into());
+        let later = Instant::now() + Duration::from_secs(10);
+        assert_eq!(frames(&outbox, later), ["result", "changes"]);
+        outbox.push(Lane::Reply, "p", "accounts".into());
+        assert_eq!(frames(&outbox, Instant::now() + Duration::from_secs(31)), Vec::<String>::new());
     }
 
     #[test]

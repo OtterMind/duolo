@@ -6,6 +6,9 @@
 //   { type: "send", to, id, body }   发给自己账号下的另一台设备。body 是加密后的内容（base64），服务器不解析。
 //     加上 transient: true 的不进离线信箱（手机打开电脑本机网页的请求和响应，晚到了也没用）：
 //     对方在线就推，不回 sent；不在线回 { type: "error", code: "offline", id }。
+//     Optional `ttl` (ms): kept in the mailbox only this long, at most MAX_TTL_MS; `ttl: 0` is the same as transient.
+//     Optional `collapse`: a newer message from the same sender to the same device with the same `collapse` takes the
+//     place of one not acknowledged yet. Without them a message is kept as long as the mailbox keeps anything.
 //   { type: "ack", ids: [...] }      确认收到这些消息，服务器从离线信箱删除。
 //   { type: "ping" }
 // 服务器 → 设备
@@ -35,6 +38,19 @@ import type { Device, Store } from "./store.js";
 export const MAILBOX_LIMIT = 10_000;
 /** 连上时一次补发多少条。 */
 export const BACKLOG_PAGE = 500;
+/** The longest a sender may ask a message to be kept. */
+export const MAX_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+/** How often the mailbox is counted while it has room: once every this many messages to a device. */
+const MAILBOX_CHECK_EVERY = 100;
+/** How long a device looked up to pass a message on is used again without asking the database. */
+const TARGET_CACHE_MS = 60_000;
+/** Pass-on backpressure: past HIGH bytes waiting to go to a device, reading from the sender pauses until LOW
+ *  (docs/design/realtime-sync.md, C4). A connection with more than MAX_BUFFERED waiting is closed to start over. */
+export const BUFFER_HIGH = 256 * 1024;
+export const BUFFER_LOW = 64 * 1024;
+export const MAX_BUFFERED = 8 * 1024 * 1024;
+/** Longest a sender waits for a device to read what it was sent before the rest goes on anyway. */
+const BACKPRESSURE_MAX_MS = 30_000;
 
 const Incoming = z.discriminatedUnion("type", [
   z.object({
@@ -43,6 +59,8 @@ const Incoming = z.discriminatedUnion("type", [
     id: z.string().min(1).max(100),
     body: z.string(),
     transient: z.boolean().optional(),
+    ttl: z.number().int().min(0).optional(),
+    collapse: z.string().min(1).max(200).optional(),
   }),
   z.object({ type: z.literal("ack"), ids: z.array(z.string()).max(1000) }),
   z.object({ type: z.literal("ping") }),
@@ -165,6 +183,10 @@ export class Hub {
   private readonly sockets = new Map<string, Connection>();
   /** 连在别的实例上的设备（从那边转告的在线状态来）。 */
   private readonly elsewhere = new Set<string>();
+  /** Devices looked up to pass messages on (see TARGET_CACHE_MS). */
+  private readonly targets = new Map<string, { device: Device; at: number }>();
+  /** For each device sent to: messages since its mailbox was last counted, and whether it was full then. */
+  private readonly mailboxes = new Map<string, { sends: number; full: boolean }>();
   private readonly heartbeat: NodeJS.Timeout;
 
   /** `heartbeatMs`：每隔这么久 ping 一次每条连接，上一次的也没回应的断掉。网络悄悄断了的设备
@@ -247,6 +269,7 @@ export class Hub {
 
   /** 设备被解除（或退出登录）：断开它的连接，连在别的实例上的也断开。 */
   disconnect(deviceId: string) {
+    this.targets.delete(deviceId);
     this.sockets.get(deviceId)?.socket.close(4401, "unlinked");
     this.bus?.publish({ kind: "disconnect", device: deviceId, code: 4401, reason: "unlinked" });
   }
@@ -284,6 +307,7 @@ export class Hub {
         }
         return;
       case "disconnect": {
+        if (event.code === 4401) this.targets.delete(event.device);
         const conn = this.sockets.get(event.device);
         if (!conn) return;
         // 被别处的新连接顶掉：先摘掉，关闭时不再广播"离线"（它在别处在线）。
@@ -319,12 +343,12 @@ export class Hub {
       case "send": {
         const { to, id, body } = parsed;
         if (Buffer.byteLength(body) > this.maxMessageBytes) return send(socket, { type: "error", code: "tooLarge", id });
-        const target = await this.store.device(to);
+        const target = await this.target(to);
         if (!target || target.userId !== device.userId) return send(socket, { type: "error", code: "unknownDevice", id });
-        if (parsed.transient) {
+        if (parsed.transient || parsed.ttl === 0) {
           const online = this.sockets.get(to);
           if (online) {
-            send(online.socket, { type: "message", id, from: device.id, body, at: new Date().toISOString(), transient: true });
+            await this.forward(conn, online, { type: "message", id, from: device.id, body, at: new Date().toISOString(), transient: true });
           } else if (this.bus && this.elsewhere.has(to)) {
             await this.store.putTransient({ id, from: device.id, to, body });
             this.bus.publish({ kind: "transient", to, id });
@@ -333,17 +357,64 @@ export class Hub {
           }
           return;
         }
-        if ((await this.store.pendingCount(to)) >= MAILBOX_LIMIT) return send(socket, { type: "error", code: "mailboxFull", id });
-        const at = await this.store.putMessage({ id, from: device.id, to, body });
+        if (await this.mailboxFull(to)) return send(socket, { type: "error", code: "mailboxFull", id });
+        const ttlMs = parsed.ttl === undefined ? null : Math.min(parsed.ttl, MAX_TTL_MS);
+        const at = await this.store.putMessage({ id, from: device.id, to, body, ttlMs, collapse: parsed.collapse ?? null });
         send(socket, { type: "sent", id });
         // 重复发送的同一条消息不再推第二次。
         if (!at) return;
         const online = this.sockets.get(to);
-        if (online) send(online.socket, { type: "message", id, from: device.id, body, at: at.toISOString() });
+        if (online) await this.forward(conn, online, { type: "message", id, from: device.id, body, at: at.toISOString() });
         else this.bus?.publish({ kind: "deliver", to, id });
         return;
       }
     }
+  }
+
+  /** The device a message is for, from the database at most once every TARGET_CACHE_MS. */
+  private async target(id: string): Promise<Device | null> {
+    const cached = this.targets.get(id);
+    if (cached && Date.now() - cached.at < TARGET_CACHE_MS) return cached.device;
+    const device = await this.store.device(id);
+    if (device) this.targets.set(id, { device, at: Date.now() });
+    else this.targets.delete(id);
+    return device;
+  }
+
+  /** Whether a device's mailbox is full. Counted once every MAILBOX_CHECK_EVERY messages while it has room, and on every
+   *  message while it is full, so it takes messages again as soon as some are acknowledged. */
+  private async mailboxFull(to: string): Promise<boolean> {
+    const state = this.mailboxes.get(to) ?? { sends: 0, full: false };
+    if (state.full || state.sends % MAILBOX_CHECK_EVERY === 0) {
+      state.full = (await this.store.pendingCount(to)) >= MAILBOX_LIMIT;
+      state.sends = 0;
+    }
+    state.sends += 1;
+    this.mailboxes.set(to, state);
+    return state.full;
+  }
+
+  /** Passes a message on. While more than BUFFER_HIGH waits to go to the device, nothing more is read from the sender
+   *  (its connection is paused), until the device has read it down to BUFFER_LOW: a slow phone slows the computer
+   *  sending to it instead of piling up here. */
+  private async forward(from: Connection, to: Connection, message: object) {
+    send(to.socket, message);
+    if (!(to.socket.bufferedAmount > BUFFER_HIGH)) return;
+    const started = Date.now();
+    from.socket.pause();
+    try {
+      while (
+        to.socket.readyState === to.socket.OPEN &&
+        to.socket.bufferedAmount > BUFFER_LOW &&
+        Date.now() - started < BACKPRESSURE_MAX_MS
+      ) {
+        await new Promise((r) => setTimeout(r, 20));
+      }
+    } finally {
+      from.socket.resume();
+    }
+    const waited = Date.now() - started;
+    if (waited > 1000) console.warn(`[relay] ${from.device.id} waited ${waited}ms for ${to.device.id} to read`);
   }
 
   private async broadcastPresence(device: Device, online: boolean) {
@@ -367,5 +438,11 @@ export class Hub {
 }
 
 function send(socket: WebSocket, message: object) {
-  if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(message));
+  if (socket.readyState !== socket.OPEN) return;
+  socket.send(JSON.stringify(message));
+  // A device that stopped reading: close it rather than keep its backlog in memory; it gets the mailbox when back.
+  if (socket.bufferedAmount > MAX_BUFFERED) {
+    console.warn(`[relay] closing a connection with ${socket.bufferedAmount} bytes it hasn't read`);
+    socket.terminate();
+  }
 }

@@ -45,6 +45,8 @@ const PAIRING_TTL_MS: u64 = 10 * 60 * 1000;
 /// foreground asks for the overview every 15 seconds. The server may learn late that a phone went (a phone killed
 /// or cut off), and pushes to it would pile up in its offline mailbox (docs/design/realtime-sync.md, A4).
 const QUIET: Duration = Duration::from_secs(45);
+/// How long the server keeps a command result for a phone that isn't there (older servers keep it 7 days).
+const RESULT_TTL_MS: u64 = 2 * 60 * 1000;
 
 /// 这台电脑的信息，登记到服务器上。
 #[derive(Debug, Clone)]
@@ -407,6 +409,10 @@ impl Link {
         let mut frame = serde_json::json!({ "type": "send", "to": phone, "id": id, "body": body });
         if transient {
             frame["transient"] = true.into();
+        } else {
+            // Only results go to the mailbox, and only for a little while: past it the phone sends its command again
+            // and gets the result this computer kept (docs/design/realtime-sync.md, "every message has an expiry").
+            frame["ttl"] = RESULT_TTL_MS.into();
         }
         drop(shared);
         self.inner.outbox.push(lane, phone, frame.to_string());

@@ -231,6 +231,29 @@ describe("Duolo server", () => {
     await mac.closeAndWait();
   });
 
+  it("keeps a message only as long as its sender asked, and only the newest of a kind", async () => {
+    const mac = new Client(macToken);
+    await mac.waitFor((m) => m.type === "hello", "mac hello");
+    // The phone is offline: these wait in its mailbox.
+    mac.send({ type: "send", to: phoneId, id: "short", body: "result", ttl: 50 });
+    mac.send({ type: "send", to: phoneId, id: "kept", body: "intent", ttl: 60_000 });
+    mac.send({ type: "send", to: phoneId, id: "old", body: "state 1", collapse: "state" });
+    mac.send({ type: "send", to: phoneId, id: "new", body: "state 2", collapse: "state" });
+    mac.send({ type: "send", to: phoneId, id: "zero", body: "page", ttl: 0 });
+    await mac.waitFor((m) => m.type === "sent" && m.id === "new", "sent");
+    await mac.waitFor((m) => m.type === "error" && m.code === "offline" && m.id === "zero", "ttl 0 is transient");
+    await new Promise((r) => setTimeout(r, 100));
+
+    const phone = new Client(phoneToken);
+    await phone.waitFor((m) => m.type === "message" && m.id === "new", "newest of its kind");
+    await new Promise((r) => setTimeout(r, 100));
+    const got = phone.received.filter((m) => m.type === "message").map((m) => m.id);
+    expect(got).toEqual(["kept", "new"]);
+    phone.send({ type: "ack", ids: got });
+    await phone.closeAndWait();
+    await mac.closeAndWait();
+  });
+
   it("lets Windows and Linux desktops pair too, but not phones", async () => {
     const denied = await call("/v1/pairings", { token: phoneToken, method: "POST" });
     expect(denied).toEqual({ status: 403, json: { error: "desktopOnly" } });
@@ -412,8 +435,9 @@ describe("Duolo server", () => {
     );
     const mac = new Client(macToken);
     await mac.waitFor((m) => m.type === "hello", "mac hello");
-    mac.send({ type: "send", to: phoneId, id: "over", body: "x" });
-    await mac.waitFor((m) => m.type === "error" && m.code === "mailboxFull" && m.id === "over", "mailbox full");
+    // The mailbox is counted once every 100 messages while it has room: one of the next 100 finds it full.
+    for (let n = 0; n < 100; n++) mac.send({ type: "send", to: phoneId, id: `over-${n}`, body: "x" });
+    await mac.waitFor((m) => m.type === "error" && m.code === "mailboxFull", "mailbox full");
     await db.query("delete from mailbox where to_device = $1", [phoneId]);
     mac.send({ type: "send", to: phoneId, id: "room", body: "x" });
     await mac.waitFor((m) => m.type === "sent" && m.id === "room", "stored again");

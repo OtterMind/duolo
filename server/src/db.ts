@@ -51,6 +51,11 @@ create table if not exists mailbox (
   primary key (to_device, id)
 );
 create index if not exists mailbox_created on mailbox (created_at);
+-- How long a message may wait, as its sender asked (null: as long as the mailbox keeps anything), and the kind a newer
+-- one replaces (see relay.ts).
+alter table mailbox add column if not exists expires_at timestamptz;
+alter table mailbox add column if not exists collapse text;
+create index if not exists mailbox_expires on mailbox (expires_at) where expires_at is not null;
 
 -- Images sent with messages, sealed by the sending device with a key only the recipient gets (inside an end-to-end
 -- encrypted command): the recipient takes one and deletes it. See docs/design/attachments.md.

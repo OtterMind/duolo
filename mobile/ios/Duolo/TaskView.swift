@@ -207,6 +207,15 @@ struct TaskView: View {
             if !isBot && DebugLaunch.value("duoloScreen") == "handoff" { handingOff = true }
             if !isBot && DebugLaunch.value("duoloScreen") == "changes" { showChanges = true }
             if !isBot && DebugLaunch.value("duoloScreen") == "review" { reviewPage = true }
+            if !isBot, let file = DebugLaunch.value("duoloImage"), let data = FileManager.default.contents(atPath: file),
+                let image = await model.addImage(data)
+            {
+                draftImages = [image]
+                if DebugLaunch.value("duoloScreen") == "sendImage" {
+                    draftImages = []
+                    await model.submit(.sendMessage(task: id, text: "Why is this red?", images: [image]))
+                }
+            }
         }
         #endif
         .onDisappear { model.leave(id) }

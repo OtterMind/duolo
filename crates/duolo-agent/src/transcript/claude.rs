@@ -41,6 +41,21 @@ impl Format for Claude {
                     .collect(),
                 _ => Vec::new(),
             },
+            // A message sent while the agent was busy, given to it mid-turn: kept as a queued command, never as a
+            // `user` line. Only the user's prompts; background tasks' notices come this way too.
+            Some("attachment")
+                if v["attachment"]["type"] == "queued_command" && v["attachment"]["commandMode"] == "prompt" =>
+            {
+                match &v["attachment"]["prompt"] {
+                    Value::String(text) => user_text(text).into_iter().collect(),
+                    Value::Array(items) => items
+                        .iter()
+                        .filter(|i| i["type"] == "text")
+                        .filter_map(|i| i["text"].as_str().and_then(user_text))
+                        .collect(),
+                    _ => Vec::new(),
+                }
+            }
             Some("assistant") => content
                 .as_array()
                 .into_iter()
@@ -117,6 +132,24 @@ mod tests {
         assert_eq!(Claude.context(&reply(usage, true)), None, "子任务的不算");
         assert_eq!(Claude.context(&reply(serde_json::json!({"input_tokens": 0, "output_tokens": 0}), false)), None);
         assert_eq!(Claude.context(&serde_json::json!({"type": "user", "message": {"content": "hi"}})), None);
+    }
+
+    #[test]
+    fn a_message_given_mid_turn_is_the_users() {
+        let queued = |mode: &str, prompt: Value| serde_json::json!({"type": "attachment", "attachment": {"type": "queued_command", "prompt": prompt, "commandMode": mode}});
+        assert_eq!(
+            Claude.parse(&queued("prompt", "回复请用中文。".into())),
+            vec![Entry::User("回复请用中文。".into())]
+        );
+        let parts = serde_json::json!([{"type": "text", "text": "look"}, {"type": "image"}]);
+        assert_eq!(Claude.parse(&queued("prompt", parts)), vec![Entry::User("look".into())]);
+        // A background task's notice comes the same way: not the user's.
+        assert!(Claude
+            .parse(&queued("task-notification", "<task-notification>done</task-notification>".into()))
+            .is_empty());
+        assert!(Claude
+            .parse(&serde_json::json!({"type": "attachment", "attachment": {"type": "edited_text_file"}}))
+            .is_empty());
     }
 
     #[test]

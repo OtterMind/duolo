@@ -105,7 +105,7 @@ impl Host for Desk {
                     "id": t.id, "project": "qa", "title": t.title, "branch": format!("qa/task-{}", t.id),
                     "status": if t.working { "working" } else { "idle" },
                     "state": if t.working { "writing" } else { "written" },
-                    "writer": agent("claude", "Claude"), "reviewer": agent("codex", "Codex"),
+                    "writer": agent("writer", "Writer"), "reviewer": agent("reviewer", "Reviewer"),
                     "updatedAt": t.updated, "since": t.updated, "last": t.last, "seq": t.events.len(),
                 }))
                 .unwrap()
@@ -124,8 +124,8 @@ impl Host for Desk {
         Overview {
             projects: vec![project],
             tasks: list,
-            writer: "claude".into(),
-            reviewer: "codex".into(),
+            writer: "writer".into(),
+            reviewer: "reviewer".into(),
             ..Overview::default()
         }
     }

@@ -420,23 +420,31 @@ impl Link {
     /// patches, all of it otherwise; None when it has the current one.
     pub(crate) fn overview_frame(&self, phone: &str) -> Option<String> {
         let current = self.current_overview(None)?;
-        let message = {
+        // Taken out while the patch is worked out off the lock (a long list takes a while).
+        let (patches, sent) = {
             let mut shared = self.shared();
+            if shared.sent.get(phone).is_some_and(|sent| sent.rev == current.rev) {
+                return None;
+            }
             let patches = shared
                 .saved
                 .phones
                 .iter()
                 .any(|p| p.id == phone && p.features.iter().any(|f| f == feature::phone::OVERVIEW_PATCH));
-            let message = match shared.sent.get(phone) {
-                Some(sent) if sent.rev == current.rev => return None,
-                Some(sent) if patches => {
-                    DesktopMessage::OverviewPatch(Box::new(OverviewPatch::between(sent, &current)))
-                }
-                _ => DesktopMessage::Overview(Box::new(current.clone())),
-            };
-            shared.sent.insert(phone.to_string(), current);
-            message
+            (patches, shared.sent.remove(phone))
         };
+        let mut message = match &sent {
+            Some(sent) if patches => DesktopMessage::OverviewPatch(Box::new(OverviewPatch::between(sent, &current))),
+            _ => DesktopMessage::Overview(Box::new(current.clone())),
+        };
+        {
+            let mut shared = self.shared();
+            // A sync meanwhile recorded what the phone has: all of it is sure to fit.
+            if shared.sent.contains_key(phone) {
+                message = DesktopMessage::Overview(Box::new(current.clone()));
+            }
+            shared.sent.insert(phone.to_string(), current);
+        }
         self.seal(phone, &desk::encode(message), true)
     }
 

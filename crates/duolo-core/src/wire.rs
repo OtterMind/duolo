@@ -1167,13 +1167,22 @@ impl OverviewPatch {
         let id = |task: &Value| task.get("id").and_then(Value::as_u64);
         let old_ids: Vec<Option<u64>> = old_tasks.iter().map(id).collect();
         let new_ids: Vec<Option<u64>> = new_tasks.iter().map(id).collect();
-        let changed = new_tasks.iter().filter(|task| !old_tasks.contains(task)).cloned().collect();
+        // By id, so thousands of tasks cost thousands of lookups, not millions of comparisons.
+        let old_by_id: std::collections::HashMap<Option<u64>, &Value> =
+            old_ids.iter().copied().zip(&old_tasks).collect();
+        let new_set: std::collections::HashSet<Option<u64>> = new_ids.iter().copied().collect();
+        let changed = new_tasks
+            .iter()
+            .zip(&new_ids)
+            .filter(|(task, id)| id.is_none() || old_by_id.get(*id) != Some(task))
+            .map(|(task, _)| task.clone())
+            .collect();
         let removed =
-            old_ids.iter().flatten().filter(|o| !new_ids.contains(&Some(**o))).map(|id| TaskId(*id)).collect();
+            old_ids.iter().flatten().filter(|o| !new_set.contains(&Some(**o))).map(|id| TaskId(*id)).collect();
         // The order of the tasks both have, and where the new ones go: unchanged when the old order without the gone
         // ones, with the new ones added at the end, is the new order.
-        let kept: Vec<Option<u64>> = old_ids.iter().filter(|o| new_ids.contains(o)).copied().collect();
-        let appended: Vec<Option<u64>> = new_ids.iter().filter(|n| !old_ids.contains(n)).copied().collect();
+        let kept: Vec<Option<u64>> = old_ids.iter().filter(|o| new_set.contains(o)).copied().collect();
+        let appended: Vec<Option<u64>> = new_ids.iter().filter(|n| !old_by_id.contains_key(*n)).copied().collect();
         let order = (kept.iter().chain(&appended).copied().collect::<Vec<_>>() != new_ids)
             .then(|| new_ids.iter().flatten().map(|id| TaskId(*id)).collect());
         let mut set = serde_json::Map::new();

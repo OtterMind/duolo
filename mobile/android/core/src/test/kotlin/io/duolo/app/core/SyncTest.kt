@@ -1,5 +1,6 @@
 package io.duolo.app.core
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -285,6 +286,36 @@ class SyncTest {
         rig.online()
         until("failed") { rig.store.outbox("mac").firstOrNull()?.error == "blobQuotaExceeded" }
         assertTrue("the message waits for its images", rig.received.none { it.text("type") == "command" })
+        rig.engine.stop()
+    }
+
+    @Test
+    fun whatWaitedBehindAMessageWhoseImagesFailedGoesOn() = test {
+        val images = ImageStore(kotlin.io.path.createTempDirectory("duolo-images").toFile())
+        val image = images.add(byteArrayOf(-1, -40, -1, 1, 2, 3), 4, 3)!!
+        val rig = Rig(images = images, imageServer = { _, _, _, _ -> throw AppError("blobQuotaExceeded") })
+        rig.engine.submit(Command.SendMessage(3, "look", listOf(image)))
+        rig.engine.submit(Command.SendMessage(3, "and this"))
+        rig.online()
+        until("the text after it went") { rig.received.any { it["command"]?.jsonObject?.text("text") == "and this" } }
+        assertEquals("blobQuotaExceeded", rig.store.outbox("mac").first { it.command.images.isNotEmpty() }.error)
+        rig.engine.stop()
+    }
+
+    @Test
+    fun anotherTasksMessageGoesWhileImagesGoUp() = test {
+        val images = ImageStore(kotlin.io.path.createTempDirectory("duolo-images").toFile())
+        val image = images.add(byteArrayOf(-1, -40, -1, 1, 2, 3), 4, 3)!!
+        val going = CompletableDeferred<Unit>()
+        val rig = Rig(images = images, imageServer = { _, _, _, _ -> going.await() })
+        rig.online()
+        rig.engine.submit(Command.SendMessage(3, "look", listOf(image)))
+        rig.engine.submit(Command.SendMessage(4, "meanwhile"))
+        fun texts() = rig.received.mapNotNull { it["command"]?.jsonObject?.text("text") }
+        until("the other task's went") { "meanwhile" in texts() }
+        assertTrue("the photo's waits for it", "look" !in texts())
+        going.complete(Unit)
+        until("the photo's went") { "look" in texts() }
         rig.engine.stop()
     }
 

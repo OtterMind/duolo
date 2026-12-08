@@ -180,6 +180,8 @@ class SyncEngine(
     private var pumpAll = false
     /** Sent on this connection already (passes after [submit] send only what is new). */
     private val pumped = mutableSetOf<String>()
+    /** Queued messages whose images are going up now, by id ([startUpload]). */
+    private val uploads = mutableMapOf<String, Job>()
     /** Images that couldn't go up for now (offline, the server busy): tried again after a wait that grows. */
     private var uploadRetry: Job? = null
     private var uploadAttempt = 0
@@ -674,12 +676,11 @@ class SyncEngine(
     /** Every intent without a result goes again with its own id (rule 2), not only those the server hadn't taken: the
      *  computer may have taken one from its mailbox and quit before answering. It runs each id once. A task's messages go
      *  in the order they were written: one whose images aren't up yet holds back those after it for the same task (and
-     *  new tasks behind a new task). Images go up after everything that needn't wait for them went, so one task's photos
-     *  don't hold back another task's messages (docs/design/realtime-sync.md, D4). */
+     *  new tasks behind a new task). Its images go up on their own ([startUpload]), so the pass doesn't wait for them:
+     *  other tasks' messages, and ones written while they go up, go meanwhile (docs/design/realtime-sync.md, D4). */
     private suspend fun sendOutbox() {
         if (linkState.value !is Link.Connected) return
         val held = mutableSetOf<Long?>()
-        val withImages = mutableListOf<OutboxItem>()
         for (item in store.outbox(computer.id)) {
             if (item.state == OutboxItem.State.failed || item.id in pumped) continue
             // A decision an older version of the app queued: not sent late (rule 1).
@@ -692,24 +693,25 @@ class SyncEngine(
             if (lane in held) continue
             if (imagesToUpload(item).isNotEmpty()) {
                 held += lane
-                withImages += item
+                startUpload(item)
                 continue
             }
             if (!transmitQueued(item)) return
         }
-        var sentSome = false
-        for (item in withImages) {
-            when (upload(item)) {
-                Upload.Ready -> {
-                    if (!transmitQueued(item)) return
-                    sentSome = true
-                }
-                Upload.Later -> retryUploadsLater()
-                Upload.Failed -> {}
+    }
+
+    /** Puts a queued message's images up on the side. Once they are up, or it failed for good, the outbox goes again: it
+     *  goes, or what waited behind it does. */
+    private fun startUpload(item: OutboxItem) {
+        if (item.id in uploads) return
+        uploads[item.id] = scope.launch {
+            val result = try {
+                upload(item)
+            } finally {
+                uploads.remove(item.id)
             }
+            if (result == Upload.Later) retryUploadsLater() else pump()
         }
-        // What waited behind them goes next.
-        if (sentSome) pumpAgain = true
     }
 
     private fun transmitQueued(item: OutboxItem): Boolean {

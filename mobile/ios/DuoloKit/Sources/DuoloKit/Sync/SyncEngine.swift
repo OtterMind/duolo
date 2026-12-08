@@ -122,6 +122,8 @@ public actor SyncEngine {
     private var pumped: Set<String> = []
     /// Images that couldn't go up for now (offline, the server busy): tried again after a wait that grows.
     private var uploadRetry: Task<Void, Never>?
+    /// Queued messages whose images are going up now, by id (`startUpload`).
+    private var uploads: [String: Task<Void, Never>] = [:]
     private var uploadAttempt = 0
     /// 打开电脑本机网页时在等的请求（见 `SyncEngine+Localhost.swift`）。
     let localhost = LocalhostTunnel()
@@ -641,12 +643,12 @@ public actor SyncEngine {
     /// On reconnecting, every intent without a result goes again with its own id (rule 2), not only those the server
     /// hadn't taken: the computer may have taken one from its mailbox and quit before answering. It runs each id once.
     /// A task's messages go in the order they were written: one whose images aren't up yet holds back those after it
-    /// for the same task (and new tasks behind a new task). Images go up after everything that needn't wait for them
-    /// went, so one task's photos don't hold back another task's messages (docs/design/realtime-sync.md, D4).
+    /// for the same task (and new tasks behind a new task). Its images go up on their own (`startUpload`), so the pass
+    /// doesn't wait for them: other tasks' messages, and ones written while they go up, go meanwhile
+    /// (docs/design/realtime-sync.md, D4).
     private func sendOutbox() async {
         guard case .connected = link else { return }
         var held: Set<Int64?> = []
-        var withImages: [OutboxItem] = []
         for item in (try? store.outbox(computer.id)) ?? [] where item.state != .failed && !pumped.contains(item.id) {
             // A decision an older version of the app queued: not sent late (rule 1).
             if item.command.isLive {
@@ -658,25 +660,22 @@ public actor SyncEngine {
             if held.contains(lane) { continue }
             if !imagesToUpload(item).isEmpty {
                 held.insert(lane)
-                withImages.append(item)
+                startUpload(item)
                 continue
             }
             guard await transmitQueued(item) else { return }
         }
-        var sentSome = false
-        for item in withImages {
-            switch await upload(item) {
-            case .ready:
-                guard await transmitQueued(item) else { return }
-                sentSome = true
-            case .later:
-                retryUploadsLater()
-            case .failed:
-                continue
-            }
+    }
+
+    /// Puts a queued message's images up on the side. Once they are up, or it failed for good, the outbox goes again: it
+    /// goes, or what waited behind it does.
+    private func startUpload(_ item: OutboxItem) {
+        guard uploads[item.id] == nil else { return }
+        uploads[item.id] = Task {
+            let result = await upload(item)
+            uploads[item.id] = nil
+            if result == .later { retryUploadsLater() } else { pump() }
         }
-        // What waited behind them goes next.
-        if sentSome { pumpAgain = true }
     }
 
     private func transmitQueued(_ item: OutboxItem) async -> Bool {

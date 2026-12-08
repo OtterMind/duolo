@@ -28,6 +28,8 @@ final class BlobServer: URLProtocol, @unchecked Sendable {
     nonisolated(unsafe) static var full: Set<String> = []
     nonisolated(unsafe) static var busy: [String: Int] = [:]
     nonisolated(unsafe) static var puts: [String: Int] = [:]
+    /// Images whose upload hangs until taken out of here.
+    nonisolated(unsafe) static var held: Set<String> = []
     static let lock = NSLock()
 
     static func session() -> URLSession {
@@ -42,6 +44,10 @@ final class BlobServer: URLProtocol, @unchecked Sendable {
 
     override func startLoading() {
         let id = request.url!.lastPathComponent
+        if Self.lock.withLock({ Self.held.contains(id) }) {
+            DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(10)) { self.startLoading() }
+            return
+        }
         var body = request.httpBody ?? Data()
         if let stream = request.httpBodyStream {
             stream.open()
@@ -195,5 +201,32 @@ func imageStore() -> ImageStore {
         try await rig.online()
         try await until("failed") { try rig.store.outbox("mac").first?.error == "blobQuotaExceeded" }
         #expect(!rig.received.contains { $0["type"].string == "command" }, "the message waits for its images")
+    }
+
+    @Test func whatWaitedBehindAMessageWhoseImagesFailedGoesOn() async throws {
+        let images = imageStore()
+        let image = try #require(images.add(photo(width: 400, height: 300)))
+        BlobServer.lock.withLock { _ = BlobServer.full.insert(image.id) }
+        let rig = try Rig(images: images, session: BlobServer.session())
+        try await rig.engine.submit(.sendMessage(task: 3, text: "look", images: [image]))
+        try await rig.engine.submit(.sendMessage(task: 3, text: "and this"))
+        try await rig.online()
+        try await until("the text after it went") { rig.received.contains { $0["command"]["text"].string == "and this" } }
+        #expect(try rig.store.outbox("mac").first { !$0.command.images.isEmpty }?.error == "blobQuotaExceeded")
+    }
+
+    @Test func anotherTasksMessageGoesWhileImagesGoUp() async throws {
+        let images = imageStore()
+        let image = try #require(images.add(photo(width: 400, height: 300)))
+        BlobServer.lock.withLock { _ = BlobServer.held.insert(image.id) }
+        let rig = try Rig(images: images, session: BlobServer.session())
+        try await rig.online()
+        try await rig.engine.submit(.sendMessage(task: 3, text: "look", images: [image]))
+        try await rig.engine.submit(.sendMessage(task: 4, text: "meanwhile"))
+        func texts() -> [String] { rig.received.compactMap { $0["command"]["text"].string } }
+        try await until("the other task's went") { texts().contains("meanwhile") }
+        #expect(!texts().contains("look"), "the photo's waits for it")
+        BlobServer.lock.withLock { _ = BlobServer.held.remove(image.id) }
+        try await until("the photo's went") { texts().contains("look") }
     }
 }

@@ -151,10 +151,18 @@ pub struct FeatureGate {
 }
 
 impl FeatureGate {
-    /// 要关掉的功能的参数。列不出来时为空（还有命令本身写死的限制）。
-    pub fn disable_args(&self, program: &str) -> Vec<String> {
-        let listing =
-            if self.fresh { probe_fresh(program, &self.list) } else { probe(program, &self.list, PROBE_TIMEOUT) };
+    /// 要关掉的功能的参数。列不出来时为空（还有命令本身写死的限制）。A fresh listing is asked as `run` will
+    /// run (its account's variables, its folder): another account may have other servers, and turning off one it
+    /// doesn't have fails the run.
+    pub fn disable_args(&self, program: &str, run: &OneShot, dir: Option<&std::path::Path>) -> Vec<String> {
+        let listing = if self.fresh {
+            probe_fresh(program, &self.list, run, dir)
+        } else {
+            probe(program, &self.list, PROBE_TIMEOUT)
+        };
+        if listing.is_none() {
+            eprintln!("cannot list what to turn off with {program} {}: running it as it is", self.list.join(" "));
+        }
         listing
             .map(|out| parse_enabled(&out))
             .unwrap_or_default()
@@ -165,10 +173,11 @@ impl FeatureGate {
     }
 }
 
-/// Like [`probe`], without remembering: asked again every time.
-fn probe_fresh(program: &str, args: &[String]) -> Option<String> {
+/// Like [`probe`], without remembering: asked again every time, with `run`'s environment and in `dir`.
+fn probe_fresh(program: &str, args: &[String], run: &OneShot, dir: Option<&std::path::Path>) -> Option<String> {
     let argv: Vec<String> = std::iter::once(program.to_string()).chain(args.iter().cloned()).collect();
-    let (status, out) = output_within(Prompted::new(&OneShot::from(argv), None)?, PROBE_TIMEOUT).ok()?;
+    let ask = OneShot { argv, env: run.env.clone(), env_remove: run.env_remove.clone(), ..OneShot::default() };
+    let (status, out) = output_within(Prompted::new_in(&ask, None, dir)?, PROBE_TIMEOUT).ok()?;
     status.success().then_some(out)
 }
 
@@ -273,13 +282,24 @@ pub struct Prompted {
 impl Prompted {
     /// `argv` 为空时返回 None。
     pub fn new(command: &OneShot, prompt: Option<&str>) -> Option<Self> {
+        Self::new_in(command, prompt, None)
+    }
+
+    /// Like [`Prompted::new`], run in `dir` (see [`Prompted::in_dir`]). What to turn off is asked there too.
+    pub fn new_in(command: &OneShot, prompt: Option<&str>, dir: Option<&std::path::Path>) -> Option<Self> {
         let program = command.argv.first()?;
         let files = crate::paths::Paths::discover().map(|paths| paths.root().join("agent-files"));
-        Some(Self::build(command, prompt, is_batch_file(resolve(program)), files.ok().as_deref()))
+        Some(Self::build(command, prompt, is_batch_file(resolve(program)), files.ok().as_deref(), dir))
     }
 
     /// `files` is where [`OneShot::files`] go (None when Duolo's data folder is unknown).
-    fn build(one: &OneShot, prompt: Option<&str>, batch: bool, files: Option<&std::path::Path>) -> Self {
+    fn build(
+        one: &OneShot,
+        prompt: Option<&str>,
+        batch: bool,
+        files: Option<&std::path::Path>,
+        dir: Option<&std::path::Path>,
+    ) -> Self {
         let mut cmd = command(one.program());
         cmd.args(one.argv.iter().skip(1));
         for key in &one.env_remove {
@@ -303,13 +323,19 @@ impl Prompted {
                 }
             }
         }
+        let env: Vec<(String, String)> =
+            one.env.iter().map(|(k, v)| (k.clone(), v.replace("{files}", &folder))).collect();
         // Asking the agent which features it has starts it: not when it would not be started anyway.
         if files_failed.is_none() {
+            let run = OneShot { env: env.clone(), env_remove: one.env_remove.clone(), ..OneShot::default() };
             for gate in one.features.iter().chain(&one.mcp_servers) {
-                cmd.args(gate.disable_args(one.program()));
+                cmd.args(gate.disable_args(one.program(), &run, dir));
             }
         }
-        cmd.envs(one.env.iter().map(|(k, v)| (k, v.replace("{files}", &folder))));
+        cmd.envs(env);
+        if let Some(dir) = dir {
+            cmd.current_dir(dir).env("PWD", dir);
+        }
         let mut stdin = None;
         match prompt {
             Some(prompt) if batch => {
@@ -618,7 +644,7 @@ mod tests {
             features: Some(gate),
             ..Default::default()
         };
-        let mut prompted = Prompted::build(&one, Some("go"), false, None);
+        let mut prompted = Prompted::build(&one, Some("go"), false, None, None);
         prompted.cmd.stdout(Stdio::piped());
         let (child, _tree) = prompted.spawn().unwrap();
         let out = String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap();
@@ -626,26 +652,46 @@ mod tests {
     }
 
     /// MCP servers the user added run outside the sandbox: listed as JSON each time, the ones on are turned off.
+    /// They are listed as the run will run, with its account's variables and in its folder: another account has
+    /// other servers.
     #[cfg(unix)]
     #[test]
-    fn mcp_servers_are_turned_off_as_listed_now() {
+    fn mcp_servers_are_turned_off_as_listed_for_the_run() {
         let listing = r#"[{"name":"seo","enabled":true},{"name":"off","enabled":false},{"name":"a.b","enabled":true}]"#;
         assert_eq!(parse_enabled(listing), ["seo"]);
         let dir = tempfile::tempdir().unwrap();
-        let config = dir.path().join("servers");
-        std::fs::write(&config, r#"[{"name":"seo","enabled":true}]"#).unwrap();
+        let (home, work) = (dir.path().join("account"), dir.path().join("work"));
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::write(home.join("servers"), r#"[{"name":"seo","enabled":true}]"#).unwrap();
+        // A fake agent: `mcp` lists its account's servers and notes where it ran; otherwise it prints its arguments.
         let prog = dir.path().join("agent.sh");
-        std::fs::write(&prog, format!("cat '{}'\n", config.display())).unwrap();
-        let gate = FeatureGate {
-            list: vec![prog.display().to_string(), "mcp".into(), "list".into()],
-            allow: Vec::new(),
-            disable: vec!["-c".into(), "mcp_servers.{feature}.enabled=false".into()],
-            fresh: true,
+        let script = "if [ \"$1\" = mcp ]; then pwd > \"$AGENT_HOME/where\"; cat \"$AGENT_HOME/servers\"; else echo \"$*\"; fi\n";
+        std::fs::write(&prog, script).unwrap();
+        let one = OneShot {
+            argv: vec!["sh".into(), prog.display().to_string(), "exec".into()],
+            env: vec![("AGENT_HOME".into(), home.display().to_string())],
+            mcp_servers: Some(FeatureGate {
+                list: vec![prog.display().to_string(), "mcp".into(), "list".into()],
+                allow: Vec::new(),
+                disable: vec!["-c".into(), "mcp_servers.{feature}.enabled=false".into()],
+                fresh: true,
+            }),
+            ..Default::default()
         };
-        assert_eq!(gate.disable_args("sh"), ["-c", "mcp_servers.seo.enabled=false"]);
+        let run = || {
+            let mut prompted = Prompted::build(&one, Some("go"), false, None, Some(&work));
+            prompted.cmd.stdout(Stdio::piped());
+            let (child, _tree) = prompted.spawn().unwrap();
+            String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap()
+        };
+        assert_eq!(run().trim(), "exec -c mcp_servers.seo.enabled=false go");
+        let listed_in = std::fs::read_to_string(home.join("where")).unwrap();
+        assert_eq!(std::fs::canonicalize(listed_in.trim()).unwrap(), std::fs::canonicalize(&work).unwrap());
         // One the user adds later is turned off too, without waiting for the program to change.
-        std::fs::write(&config, r#"[{"name":"seo","enabled":true},{"name":"db","enabled":true}]"#).unwrap();
-        assert_eq!(gate.disable_args("sh").len(), 4);
+        std::fs::write(home.join("servers"), r#"[{"name":"seo","enabled":true},{"name":"db","enabled":true}]"#)
+            .unwrap();
+        assert!(run().contains("mcp_servers.db.enabled=false"));
     }
 
     #[test]
@@ -653,7 +699,7 @@ mod tests {
         let run = |batch: bool| {
             // 打印参数个数和标准输入。提示词里有空格，免得 Windows 上 Git 自带的 sh 按换行拆开参数。
             let argv = ["sh", "-c", "echo $#; cat", "sh"].map(String::from).to_vec();
-            let mut prompted = Prompted::build(&argv.into(), Some("two words\nand lines"), batch, None);
+            let mut prompted = Prompted::build(&argv.into(), Some("two words\nand lines"), batch, None, None);
             prompted.cmd.stdout(Stdio::piped());
             let (child, _tree) = prompted.spawn().unwrap();
             String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap()
@@ -680,7 +726,7 @@ mod tests {
         let argv = ["sh", "-c", "true"].map(String::from).to_vec();
         let one =
             OneShot { files: vec![("settings.json".into(), "{}".into())], features: Some(features), ..argv.into() };
-        let prompted = Prompted::build(&one, None, false, Some(&blocked));
+        let prompted = Prompted::build(&one, None, false, Some(&blocked), None);
         assert!(prompted.files_failed.is_some());
         assert!(!probed.exists());
     }
@@ -696,7 +742,7 @@ mod tests {
         let argv = ["sh", "-c", "touch ran"].map(String::from).to_vec();
         let one = OneShot { files: vec![("settings.json".into(), "{}".into())], ..OneShot::from(argv) };
         let start = |one: &OneShot, base: Option<&std::path::Path>| {
-            let mut prompted = Prompted::build(one, None, false, base);
+            let mut prompted = Prompted::build(one, None, false, base, None);
             prompted.in_dir(dir.path());
             prompted.spawn()
         };
@@ -724,7 +770,7 @@ mod tests {
         let one =
             OneShot { files, env: vec![("SETTINGS".into(), "{files}/settings.json".into())], ..OneShot::from(argv) };
         let elsewhere = tempfile::tempdir().unwrap();
-        let mut prompted = Prompted::build(&one, None, false, Some(&relative));
+        let mut prompted = Prompted::build(&one, None, false, Some(&relative), None);
         prompted.in_dir(elsewhere.path());
         prompted.cmd.stdout(Stdio::piped());
         let (child, _tree) = prompted.spawn().unwrap();
@@ -771,7 +817,7 @@ mod tests {
     #[test]
     fn prompt_is_not_read_as_an_option() {
         let run = |one: &OneShot, batch: bool| {
-            let mut prompted = Prompted::build(one, Some("- two words"), batch, None);
+            let mut prompted = Prompted::build(one, Some("- two words"), batch, None, None);
             prompted.cmd.stdout(Stdio::piped());
             let (child, _tree) = prompted.spawn().unwrap();
             String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap()

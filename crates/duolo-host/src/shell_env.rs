@@ -30,6 +30,8 @@ const SLOW_TIMEOUT: Duration = Duration::from_secs(30);
 /// 后台读不到时隔多久再试、最多试几次。电脑刚醒、网络盘还没挂上时读不到，过一会儿就好了。
 const RETRY_EVERY: Duration = Duration::from_secs(30);
 const RETRIES: u32 = 10;
+/// The most a login shell's output is read: past it, what it prints is not the variables.
+const MAX_OUTPUT: usize = 4 << 20;
 
 /// 描述那个 shell 自己的变量，不带进来。
 const SHELL_ONLY: &[&str] = &[
@@ -193,29 +195,29 @@ fn login_env_of(shell: &str, timeout: Duration) -> Option<HashMap<OsString, OsSt
     let tree = duolo_core::proctree::ProcessTree::of(&child);
     // 边运行边读，读到结尾的标记就够了：.zshrc 里启动的后台程序可能一直不退出，等不到 shell 结束。
     let deadline = std::time::Instant::now() + timeout;
-    let mut out = Vec::new();
+    let (mut out, mut seen) = (Vec::new(), 0_usize);
     let found = loop {
         let mut buf = [0; 8192];
         match reader.read(&mut buf) {
-            Ok(n @ 1..) => {
-                out.extend_from_slice(&buf[..n]);
-                continue;
+            Ok(n @ 1..) => out.extend_from_slice(&buf[..n]),
+            // Gone without the end marker: nothing more is coming.
+            Ok(0) if !matches!(child.try_wait(), Ok(None)) => {
+                let _ = reader.read_to_end(&mut out);
+                break markers(&out).is_some();
             }
-            Ok(0) => {}
+            Ok(_) => std::thread::sleep(Duration::from_millis(20)),
             Err(_) => break false,
         }
-        if markers(&out).is_some() {
+        // Only what came since the last look can hold the end marker.
+        let new = &out[seen.saturating_sub(END.len())..];
+        seen = out.len();
+        if new.windows(END.len()).any(|w| w == END.as_bytes()) && markers(&out).is_some() {
             break true;
         }
-        // Gone without the end marker: nothing more is coming.
-        if !matches!(child.try_wait(), Ok(None)) {
-            let _ = reader.read_to_end(&mut out);
-            break markers(&out).is_some();
-        }
-        if std::time::Instant::now() >= deadline {
+        // A profile that keeps printing neither holds up the window nor fills memory.
+        if out.len() > MAX_OUTPUT || std::time::Instant::now() >= deadline {
             break false;
         }
-        std::thread::sleep(Duration::from_millis(20));
     };
     tree.kill(None, Duration::from_millis(500));
     let _ = child.kill();
@@ -226,15 +228,31 @@ fn login_env_of(shell: &str, timeout: Duration) -> Option<HashMap<OsString, OsSt
 /// A file for the shell to write to and a separate handle to read it from as it grows. Removed at once: the
 /// variables (API keys among them) never stay on disk, even if Duolo goes away meanwhile.
 fn output_file() -> Option<(std::fs::File, std::fs::File)> {
-    use std::os::unix::fs::OpenOptionsExt;
     static FILES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let n = FILES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let path = std::env::temp_dir().join(format!("duolo-shell-env-{}-{n}", std::process::id()));
-    let _ = std::fs::remove_file(&path);
-    let write = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path).ok();
-    let read = write.as_ref().and_then(|_| std::fs::File::open(&path).ok());
-    let _ = std::fs::remove_file(&path);
-    Some((write?, read?))
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
+    let names = (0..16).map(|_| {
+        let n = FILES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        format!("duolo-shell-env-{}-{nanos:08x}-{n}", std::process::id())
+    });
+    output_file_in(&std::env::temp_dir(), names)
+}
+
+/// Like [`output_file`], in `dir` at the first of `names` that is free. Only a file this call created is removed:
+/// a name already taken is skipped, never replaced.
+fn output_file_in(dir: &Path, names: impl Iterator<Item = String>) -> Option<(std::fs::File, std::fs::File)> {
+    use std::os::unix::fs::OpenOptionsExt;
+    for name in names {
+        let path = dir.join(name);
+        let write = match std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path) {
+            Ok(file) => file,
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(_) => return None,
+        };
+        let read = std::fs::File::open(&path).ok();
+        let _ = std::fs::remove_file(&path);
+        return Some((write, read?));
+    }
+    None
 }
 
 /// 两个标记之间的范围。
@@ -346,6 +364,41 @@ mod tests {
         let started = std::time::Instant::now();
         assert!(login_env_of("/usr/bin/false", SLOW_TIMEOUT).is_none());
         assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    /// A profile that keeps printing is cut off at the timeout; one that printed the end marker is done at once.
+    #[test]
+    fn a_shell_that_keeps_printing_is_not_waited_for() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let shell = dir.path().join("shell");
+        let write = |script: &str| {
+            std::fs::write(&shell, script).unwrap();
+            std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        write("#!/bin/sh\nwhile :; do echo noise; done\n");
+        let started = std::time::Instant::now();
+        assert!(login_env_of(shell.to_str().unwrap(), Duration::from_secs(1)).is_none());
+        assert!(started.elapsed() < Duration::from_secs(5));
+        write(&format!("#!/bin/sh\nprintf '{BEGIN}PATH=/bin\\000{END}'\nwhile :; do echo noise; done\n"));
+        let started = std::time::Instant::now();
+        assert!(login_env_of(shell.to_str().unwrap(), SLOW_TIMEOUT).is_some());
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    /// A file already at the name it would take is left alone; the one it makes is gone once opened.
+    #[test]
+    fn output_files_never_replace_one_already_there() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("taken"), "mine").unwrap();
+        let names = ["taken", "free"].map(String::from).into_iter();
+        let (mut write, mut read) = output_file_in(dir.path(), names).unwrap();
+        assert_eq!(std::fs::read_to_string(dir.path().join("taken")).unwrap(), "mine");
+        assert!(!dir.path().join("free").exists());
+        std::io::Write::write_all(&mut write, b"x").unwrap();
+        let mut text = String::new();
+        read.read_to_string(&mut text).unwrap();
+        assert_eq!(text, "x");
     }
 
     #[test]

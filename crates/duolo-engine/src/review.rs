@@ -137,8 +137,9 @@ impl ReviewJob {
             let outcome = match prepare(&worktree, &copy, &fork) {
                 Ok(()) => {
                     // 要先问它开着哪些功能（见 FeatureGate），所以也在这里做。
-                    let mut review = Prompted::new(&command, Some(&prompt)).expect("argv is not empty");
-                    review.in_dir(&copy).stdout(Stdio::piped()).stderr(Stdio::piped());
+                    // In the copy, as the account it runs as: what to turn off is asked the same way.
+                    let mut review = Prompted::new_in(&command, Some(&prompt), Some(&copy)).expect("argv is not empty");
+                    review.cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
                     run(review, stream, &progress, &copy, &running, &cancelled)
                         .map(|out| own_paths(out, &copy, &worktree))
                 }

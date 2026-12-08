@@ -284,11 +284,11 @@ pub fn attach_console() {
 
 /// Keeps what the app writes to stderr (its `eprintln!`s, and programs it starts that share it) in
 /// `<dir>/duolo.log`, each line with its time. Opened from the desktop, stderr goes nowhere and failures leave no
-/// trace. Run from a terminal, it stays there.
+/// trace. Stderr that goes somewhere (a terminal, a file or pipe it was sent to, the system's log) stays there.
 #[allow(unsafe_code)]
 pub fn log_stderr(dir: &Path) {
-    use std::io::{BufRead, IsTerminal};
-    if io::stderr().is_terminal() {
+    use std::io::{BufRead, Read};
+    if !stderr_discarded() {
         return;
     }
     let Ok((reader, writer)) = io::pipe() else { return };
@@ -318,11 +318,43 @@ pub fn log_stderr(dir: &Path) {
     let _ = std::thread::Builder::new().name("duolo-stderr".into()).spawn(move || {
         let mut lines = io::BufReader::new(reader);
         let mut line = Vec::new();
-        while lines.read_until(b'\n', &mut line).is_ok_and(|n| n > 0) {
+        // A program that writes without line breaks is logged a piece at a time, not held in memory.
+        while (&mut lines).take(LOG_LINE_BYTES).read_until(b'\n', &mut line).is_ok_and(|n| n > 0) {
             log.write(String::from_utf8_lossy(&line).trim_end());
             line.clear();
         }
     });
+}
+
+/// The longest piece of stderr written to the log as one line.
+const LOG_LINE_BYTES: u64 = 16 << 10;
+
+/// Whether what's written to stderr is lost: it is closed, or it is the null device (what the system gives an app
+/// opened from the Dock or Finder).
+#[allow(unsafe_code)]
+fn stderr_discarded() -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{FileTypeExt, MetadataExt};
+        // SAFETY: fstat only fills in `stat`, which is plain data.
+        let mut stat: libc::stat = unsafe { std::mem::zeroed() };
+        if unsafe { libc::fstat(libc::STDERR_FILENO, &mut stat) } != 0 {
+            return true;
+        }
+        std::fs::metadata("/dev/null").is_ok_and(|null| {
+            null.file_type().is_char_device()
+                && (stat.st_mode & libc::S_IFMT) == libc::S_IFCHR
+                && null.rdev() == stat.st_rdev as u64
+        })
+    }
+    #[cfg(windows)]
+    {
+        // SAFETY: only reads the process's standard handle.
+        let handle = unsafe {
+            windows_sys::Win32::System::Console::GetStdHandle(windows_sys::Win32::System::Console::STD_ERROR_HANDLE)
+        };
+        handle.is_null() || handle as isize == -1
+    }
 }
 
 /// 系统通知的权限。

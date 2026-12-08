@@ -101,7 +101,8 @@ list = ["features", "list"]      # 输出每行 `<功能名> … <true|false>`
 allow = ["shell"]
 disable = ["-c", "features.{feature}=false"]
 
-[review.mcp_servers]       # 用户自己加的 MCP 服务跑在沙箱外：每次运行前列一遍（跟着用户的设置变，不记住），开着的都关掉
+[review.mcp_servers]       # 用户自己加的 MCP 服务跑在沙箱外：每次运行前按它运行时的账号（环境变量）和目录列一遍
+                           # （跟着用户的设置变，不记住），开着的都关掉；列不出来时照常运行，原因写进 duolo.log
 list = ["mcp", "list", "--json"] # 输出同上，或者 JSON 数组 `[{"name": …, "enabled": true}]`
 disable = ["-c", "mcp_servers.{feature}.enabled=false"]   # {feature} 换成服务名
 

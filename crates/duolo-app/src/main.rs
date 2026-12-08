@@ -121,12 +121,15 @@ fn main() {
         let code = duolo_cli::main(args);
         std::process::exit(i32::from(code != std::process::ExitCode::SUCCESS));
     }
-    if let Ok(paths) = Paths::discover() {
-        platform::log_stderr(&paths.logs());
-    }
+    // First, while this is the only thread: it changes the process's environment (`DUOLO_HOME` may come from it).
     #[cfg(unix)]
     shell_env::load();
-    let mut engine = match Paths::discover().and_then(Engine::open) {
+    let paths = match Paths::discover() {
+        Ok(paths) => paths,
+        Err(err) => return cannot_start(&err),
+    };
+    platform::log_stderr(&paths.logs());
+    let mut engine = match Engine::open(paths) {
         Ok(engine) => engine,
         Err(err) => return cannot_start(&err),
     };

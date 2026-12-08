@@ -406,10 +406,11 @@ impl Link {
         match self.current_overview(rev) {
             Some(_) => self.inner.outbox.push_overview(phone),
             None => {
-                // It has the current one: what changes next goes as a patch.
-                let current = self.shared().overview.clone();
-                if let Some(current) = current {
-                    self.shared().sent.insert(phone.to_string(), current);
+                // It has the current one: what changes next goes as a patch. Recorded only while that is still the one
+                // it said it has, under the same lock: one published since goes to it as usual.
+                let mut shared = self.shared();
+                if let Some(current) = shared.overview.clone().filter(|o| Some(o.rev) == rev) {
+                    shared.sent.insert(phone.to_string(), current);
                 }
             }
         }
@@ -1077,7 +1078,13 @@ mod tests {
         link.sync("old", None, vec![], None, true);
         link.publish(Overview { tasks: vec![task(1, "A"), task(2, "B")], ..second }, &[event(1)]);
         let got = written(&link, "old", at(2));
-        assert!(matches!(got.as_slice(), [DesktopMessage::Events { .. }, DesktopMessage::Overview(_)]), "{got:?}");
+        // (Its overview has waited seconds by then, so it may go first: OVERVIEW_MAX_WAIT.)
+        assert!(
+            got.len() == 2
+                && got.iter().any(|m| matches!(m, DesktopMessage::Events { .. }))
+                && got.iter().any(|m| matches!(m, DesktopMessage::Overview(_))),
+            "{got:?}"
+        );
         // The new phone missed one: its sync with what it has gets all of it again.
         link.sync("new", Some(1), vec![feature::phone::OVERVIEW_PATCH.into()], Some(vec![]), true);
         assert!(matches!(written(&link, "new", at(3)).as_slice(), [DesktopMessage::Overview(_)]));

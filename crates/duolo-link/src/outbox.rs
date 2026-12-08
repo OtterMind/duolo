@@ -38,6 +38,10 @@ impl Lane {
 /// Overviews a phone gets at most this often; the changes in between go in the next one.
 pub(crate) const OVERVIEW_EVERY: Duration = Duration::from_secs(1);
 
+/// An overview that has waited this long goes ahead of replies and events: a phone whose open task keeps talking still
+/// sees the list move (Orca's phone merges changes for at most 2 s too).
+pub(crate) const OVERVIEW_MAX_WAIT: Duration = Duration::from_secs(2);
+
 #[derive(Debug)]
 pub(crate) struct Queued {
     pub phone: String,
@@ -90,7 +94,14 @@ impl Outbox {
     /// phones that may have one again.
     pub(crate) fn next(&self, now: Instant) -> Option<Queued> {
         let mut state = self.state();
-        for queue in &mut state.queues {
+        for i in 0..state.queues.len() {
+            // After results: an overview that waited too long behind a stream of events (see OVERVIEW_MAX_WAIT).
+            if i == 1 {
+                if let Some(overview) = Self::overview(&mut state, now, OVERVIEW_MAX_WAIT) {
+                    return Some(overview);
+                }
+            }
+            let queue = &mut state.queues[i];
             while let Some(queued) = queue.pop_front() {
                 let late = queued.lane.deadline().is_some_and(|d| now.saturating_duration_since(queued.at) > d);
                 if !late {
@@ -98,10 +109,19 @@ impl Outbox {
                 }
             }
         }
-        let due = |phone: &String| {
-            state.overview_sent.get(phone).is_none_or(|sent| now.saturating_duration_since(*sent) >= OVERVIEW_EVERY)
+        Self::overview(&mut state, now, Duration::ZERO)
+    }
+
+    /// The overview that has waited longest, at least `waited`, among the phones that may have one again.
+    fn overview(state: &mut State, now: Instant, waited: Duration) -> Option<Queued> {
+        let due = |phone: &String, q: &Queued| {
+            now.saturating_duration_since(q.at) >= waited
+                && state
+                    .overview_sent
+                    .get(phone)
+                    .is_none_or(|sent| now.saturating_duration_since(*sent) >= OVERVIEW_EVERY)
         };
-        let phone = state.overviews.iter().filter(|(phone, _)| due(phone)).min_by_key(|(_, q)| q.at)?.0.clone();
+        let phone = state.overviews.iter().filter(|(phone, q)| due(phone, q)).min_by_key(|(_, q)| q.at)?.0.clone();
         state.overview_sent.insert(phone.clone(), now);
         state.overviews.remove(&phone)
     }
@@ -151,6 +171,22 @@ mod tests {
         outbox.push(Lane::Urgent, "p", "result".into());
         assert_eq!(frames(&outbox, Instant::now()), ["result", "changes", "events 1", "events 2", "overview"]);
         assert!(!outbox.pending());
+    }
+
+    #[test]
+    fn an_overview_that_waited_long_goes_ahead_of_a_stream_of_events() {
+        let outbox = Outbox::default();
+        let start = Instant::now();
+        outbox.push(Lane::Overview, "p", "overview".into());
+        outbox.push(Lane::Urgent, "p", "result".into());
+        for n in 0..3 {
+            outbox.push(Lane::Events, "p", format!("events {n}"));
+        }
+        let first: Vec<_> = [outbox.next(start), outbox.next(start)].into_iter().map(|q| q.unwrap().frame).collect();
+        assert_eq!(first, ["result", "events 0"], "events first while it is fresh");
+        outbox.push(Lane::Urgent, "p", "result 2".into());
+        let later = Instant::now() + OVERVIEW_MAX_WAIT;
+        assert_eq!(frames(&outbox, later), ["result 2", "overview", "events 1", "events 2"]);
     }
 
     #[test]

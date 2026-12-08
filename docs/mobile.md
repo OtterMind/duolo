@@ -96,6 +96,23 @@ server/dev/mobile-sandbox.ts   联调沙箱：真的服务端 + 模拟电脑
    回 `promptChanged`（`Engine::press_keys`）。和 `Answer` 一样不排队。
 5. 一条消息加密后不超过服务器的上限（默认 256 KB）：`events` 分页，一次最多 200 条，超长的正文截断。
 6. 收到解不开的消息：确认掉，不处理。
+7. **带图片的消息**（电脑有 `images` 功能时，见 docs/design/attachments.md）：`send_message`、`create_task` 带 `images`，
+   每张有编号、尺寸、哈希和密钥。手机先把每张图加密上传到服务器（`PUT /v1/blobs/<编号>`），全部传完才发命令；
+   电脑执行前取回、解密、校验，存到 `~/.duolo/attachments/`，删掉服务器上的那份，取不到就回 `imageUnavailable`。
+   电脑记的事件里图片不带密钥。
+
+## 发图片
+
+- 输入框左边的图片按钮：从相册选，或者拍照（用扫码的相机权限）。新建任务页也有。电脑没有 `images` 功能时不显示。
+- 发之前缩到长边 2048 像素，存成 JPEG，不带位置等元数据；一条消息最多 9 张。手机自己留一份
+  （iOS 在 `Application Support/attachments/`，Android 在应用目录的 `attachments/`，合计超过 200 MB 先删最久没看的）。
+- 图片和文字一样先进发件箱：没网时排着，传图时显示"正在上传图片 n/m"；服务器存不下（`blobQuotaExceeded`）、
+  图片太大（`imageTooLarge`）时这条消息失败，可以重发或取消。
+- 对话里自己发的消息下面显示缩略图，点开看大图，可以分享或保存。在电脑上发的图手机上没有，只显示占位。
+- 压缩、加密、上传、缓存在核心库里（DuoloKit 的 `ImageStore`、`ImageSeal`，Android `core` 的同名类），两端用
+  `mobile/contract/crypto.json` 的 `blobs` 样例测试；界面只调用它们。
+- 模拟器里走一遍：`pnpm mobile-sandbox` 的模拟电脑像真电脑一样收图（`GET /images` 看收到的）；
+  iOS 模拟器点不了相册时，用启动参数 `-duoloOpen <任务> -duoloImage <文件> [-duoloScreen sendImage]`。
 
 ## 打开电脑上的网页
 
@@ -202,6 +219,9 @@ Agent 起的开发服务器（`http://localhost:3000`）在手机上也能看：
    附加数据是 `duolo/v1\n<消息编号>\n<发送设备>\n<接收设备>`，所以服务器不能改编号或换收件人重放。
    `body = base64(0x01 + nonce + 密文 + 16 字节校验)`。
 5. 电脑第一次收到某台手机的消息时，用还没用掉的 `secret` 逐个试，能解开的就绑定给它，之后不再接受别的手机用这个 `secret`。
+
+图片不用上面的方向密钥：每张一把随机密钥，放在命令里（命令本身是加密的）；附加数据是 `duolo/blob/v1\n<图片编号>`，
+密文是原始字节 `0x01 + nonce + 密文 + 校验`，不做 base64。
 
 没有前向保密：密钥从配对起不变，重新配对才换。令牌、私钥和 `secret` 在钥匙串 / 系统密钥库里，不进备份。
 

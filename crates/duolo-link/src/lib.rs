@@ -318,8 +318,8 @@ impl Link {
         self.publish(overview, &[]);
     }
 
-    /// 电脑上有了变化：新的总览和事件推给在线的手机。Events go only to phones watching their task; the overview is made
-    /// for each phone when it goes ([`Link::overview_frame`]).
+    /// Something changed on this computer: pushes the new overview and events to phones that are there. Events go only
+    /// to phones watching their task; the overview is made for each phone when it goes ([`Link::overview_frame`]).
     pub fn publish(&self, overview: Overview, events: &[TaskEvent]) {
         let changed = self.stamp(overview).is_some();
         let mut by_task: Vec<(duolo_core::TaskId, Vec<TaskEvent>)> = Vec::new();

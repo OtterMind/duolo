@@ -103,23 +103,43 @@ impl Pending {
         }
     }
 
-    /// The version an earlier run downloaded, when it is still newer than this one and its package matches the
-    /// signature. Anything else saved (the version installed since, a damaged package) is dropped.
-    fn saved(&self, updater: &Updater) -> Option<(Update, Vec<u8>)> {
-        let manifest = fs::read(self.dir.join(MANIFEST)).ok()?;
-        let saved = || -> Result<Option<(Update, Vec<u8>)>> {
-            let Some(update) = updater.restore_update(serde_json::from_slice(&manifest)?)? else {
-                return Ok(None);
-            };
-            let bytes = fs::read(self.dir.join(PACKAGE))?;
-            update.verify(&bytes)?;
-            Ok(Some((update, bytes)))
-        };
-        let saved = saved().inspect_err(|err| eprintln!("update: dropping the saved package: {err:#}"));
-        if !matches!(saved, Ok(Some(_))) {
-            self.forget();
+    /// The downloaded package of `update`, when it still matches the signature; a damaged one is dropped.
+    /// Reads and checks tens of MB: not on the async runtime.
+    fn verified(&self, update: &Update) -> Option<Vec<u8>> {
+        let bytes = self.ready(&update.version)?;
+        match update.verify(&bytes) {
+            Ok(()) => Some(bytes),
+            Err(err) => {
+                eprintln!("update: dropping the damaged package: {err:#}");
+                self.forget();
+                None
+            }
         }
-        saved.ok().flatten()
+    }
+
+    /// The version an earlier run downloaded, marked ready when it is still newer than this one. Only its manifest
+    /// is read here; the package is checked when it is installed. Anything else saved (the version installed
+    /// since) is dropped.
+    fn restore(&self, updater: &Updater) -> Option<Update> {
+        let manifest = fs::read(self.dir.join(MANIFEST)).ok()?;
+        let restored = serde_json::from_slice(&manifest)
+            .map_err(anyhow::Error::from)
+            .and_then(|raw| updater.restore_update(raw).context("unusable manifest"));
+        match restored {
+            Ok(Some(update)) => {
+                *lock(&self.downloaded) = Some(update.version.clone());
+                Some(update)
+            }
+            Ok(None) => {
+                self.forget();
+                None
+            }
+            Err(err) => {
+                eprintln!("update: dropping the saved package: {err:#}");
+                self.forget();
+                None
+            }
+        }
     }
 }
 
@@ -141,15 +161,16 @@ pub fn init(app: &AppHandle) {
         return;
     }
     let pending = app.state::<Pending>();
-    let Some((update, bytes)) = updater(app).ok().and_then(|updater| pending.saved(&updater)) else { return };
+    let Some(update) = updater(app).ok().and_then(|updater| pending.restore(&updater)) else { return };
     if !auto_check(app) {
-        *lock(&pending.downloaded) = Some(update.version.clone());
         *lock(&pending.update) = Some(update);
         return;
     }
+    let bytes = pending.ready(&update.version);
     pending.forget();
+    let Some(bytes) = bytes else { return };
     eprintln!("update: installing {} downloaded before", update.version);
-    // Windows exits here into its installer, which starts the new version.
+    // Checks the signature first. Windows exits here into its installer, which starts the new version.
     match update.install(bytes) {
         Ok(()) => app.restart(),
         Err(err) => eprintln!("update: cannot install {}: {err:#}", update.version),
@@ -216,7 +237,7 @@ pub async fn check(app: &AppHandle, manual: bool) -> Result<Option<AppUpdateView
 }
 
 /// Downloads `update` in the background; the UI hears once it is on disk. A download that failed is tried again
-/// sooner than the next regular check.
+/// sooner than the next regular check; one that could not be saved (a full disk) waits for the regular check.
 async fn download(app: AppHandle, update: Update) {
     let pending = app.state::<Pending>();
     let result = fetch(&app, &update).await;
@@ -226,8 +247,8 @@ async fn download(app: AppHandle, update: Update) {
     }
     if let Err(err) = result {
         eprintln!("update download: {err:#}");
+        lock(&pending.schedule).record(SystemTime::now(), false);
     }
-    lock(&pending.schedule).record(SystemTime::now(), false);
 }
 
 /// The package of `update`: the one on disk, or downloaded (its signature checked) and saved. A second caller
@@ -235,8 +256,12 @@ async fn download(app: AppHandle, update: Update) {
 async fn fetch(app: &AppHandle, update: &Update) -> Result<Vec<u8>> {
     let pending = app.state::<Pending>();
     let _one = pending.downloading.lock().await;
-    if let Some(bytes) = pending.ready(&update.version) {
-        return Ok(bytes);
+    if pending.is_ready(&update.version) {
+        let (handle, saved) = (app.clone(), update.clone());
+        let bytes = tauri::async_runtime::spawn_blocking(move || handle.state::<Pending>().verified(&saved)).await?;
+        if let Some(bytes) = bytes {
+            return Ok(bytes);
+        }
     }
     let bytes = update.download(|_, _| {}, || {}).await.context("cannot download the update")?;
     if let Err(err) = pending.save(update, &bytes) {
@@ -309,7 +334,8 @@ fn install_for_restart<T>(
     }
 }
 
-/// Stop for a full quit. A downloaded update can install, but must not relaunch the app or resume agents.
+/// Stop for a full quit. With updating automatically on, a downloaded update installs, but must not relaunch the
+/// app or resume agents.
 pub fn install_on_quit(app: &AppHandle) {
     let pending = app.state::<Pending>();
     let mut quitting = lock(&pending.quitting);
@@ -319,6 +345,9 @@ pub fn install_on_quit(app: &AppHandle) {
     *quitting = true;
     let stop = app.state::<AppState>().engine().take_shutdown();
     stop();
+    if !auto_check(app) {
+        return;
+    }
     let Some(update) = pending.update() else { return };
     let Some(bytes) = pending.ready(&update.version) else { return };
     *lock(&pending.handoff) = Some(InstallExit::Quit);

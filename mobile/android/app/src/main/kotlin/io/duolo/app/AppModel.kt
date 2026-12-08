@@ -23,6 +23,7 @@ import io.duolo.app.core.VoiceWarmer
 import io.duolo.app.core.wireName
 import io.duolo.app.core.Command
 import io.duolo.app.core.Computer
+import io.duolo.app.core.LiveTimeline
 import io.duolo.app.core.LocalStore
 import io.duolo.app.core.Localizer
 import io.duolo.app.core.Notice
@@ -117,6 +118,9 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
     var outbox by mutableStateOf<List<OutboxItem>>(emptyList())
         private set
     var opened by mutableStateOf<OpenedTask?>(null)
+
+    /** The open task's timeline as read so far, and the computer it is on. */
+    private var live: Pair<String, LiveTimeline>? = null
         private set
 
     /** 刚送到电脑、对话里还没出现的话（见 [sent]）。 */
@@ -476,7 +480,10 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
             val command = item.command as? Command.SendMessage ?: continue
             if (item.id !in queuedAfter) queuedAfter[item.id] = store.lastSeq(computer.id, command.task)
         }
-        val delivered = before.filter { old -> old.state != OutboxItem.State.failed && outbox.none { it.id == old.id } }.mapNotNull { item ->
+        val answered = before.filter { old -> old.state != OutboxItem.State.failed && outbox.none { it.id == old.id } }
+        // How long the computer took to answer, from when it was queued: the time a phone waits on "sending".
+        for (item in answered) Log.i(LOG, "command ${item.command.wireName} answered ${now - item.at}ms after it was queued")
+        val delivered = answered.mapNotNull { item ->
             val command = item.command as? Command.SendMessage ?: return@mapNotNull null
             Echo(item.id, command.task, command.text, queuedAfter.remove(item.id) ?: store.lastSeq(computer.id, command.task), now, command.images)
         }
@@ -648,6 +655,7 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         overview?.agents?.firstOrNull { it.kind == kind }?.name ?: kind.replaceFirstChar { it.uppercase() }
 
     fun open(id: Long) {
+        live = null
         opened = OpenedTask(id, Timeline(), null)
         reloadTask()
         scope.launch { engine?.open(id) }
@@ -659,14 +667,23 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         scope.launch { engine?.open(null) }
     }
 
+    /** Reads only the events stored since the last time, and changes [opened] only when something in it did: a new overview
+     *  that leaves the conversation alone doesn't redraw it (docs/design/realtime-sync.md, D1). */
     private fun reloadTask() {
         val computer = current ?: return
         val id = opened?.id ?: return
+        val timeline = live?.takeIf { (on, it) -> on == computer.id && it.task == id }?.second
+            ?: LiveTimeline(id).also { live = computer.id to it }
         val earlier = row(id)?.task?.review?.earlier.orEmpty()
         scope.launch {
-            val (timeline, review) = withContext(Dispatchers.IO) { Timeline(store.events(computer.id, id)) to store.review(computer.id, id) }
+            val review = withContext(Dispatchers.IO) {
+                timeline.refresh(store, computer.id)
+                store.review(computer.id, id)
+            }
             val rounds = withContext(Dispatchers.IO) { earlier.mapNotNull { round -> store.reviewRound(computer.id, id, round)?.let { round to it } }.toMap() }
-            if (opened?.id == id) opened = opened?.copy(timeline = timeline, review = review, rounds = rounds, unavailable = opened?.unavailable.orEmpty() - rounds.keys)
+            val before = opened?.takeIf { it.id == id } ?: return@launch
+            val next = before.copy(timeline = timeline.timeline, review = review, rounds = rounds, unavailable = before.unavailable - rounds.keys)
+            if (next != before) opened = next
         }
         clearNotifications(id)
     }
@@ -872,10 +889,11 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         }
         val name = command.wireName
         Log.i(LOG, "command $name sent")
+        val started = System.currentTimeMillis()
         scope.launch {
             val ok = try {
                 engine.submit(command)
-                Log.i(LOG, "command $name ok")
+                Log.i(LOG, "command $name ok in ${System.currentTimeMillis() - started}ms")
                 true
             } catch (e: AppError) {
                 Log.w(LOG, "command $name failed: ${e.code}")

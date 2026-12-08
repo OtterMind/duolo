@@ -18,6 +18,9 @@ import javax.crypto.spec.GCMParameterSpec
 
 /** 系统自带的 SQLite。 */
 class AndroidDb private constructor(private val db: SQLiteDatabase) : Db {
+    // SQLiteDatabase is safe to use from any thread; with WAL a read on another thread gets its own connection.
+    override val concurrentReads = true
+
     override fun run(sql: String, vararg args: Any?) = db.execSQL(sql, args)
 
     override fun <T> query(sql: String, vararg args: Any?, map: (Db.Row) -> T): List<T> =

@@ -18,6 +18,9 @@ interface Db {
 
     /** 全部成功才算，中途失败就当没做过。 */
     fun <T> transaction(body: () -> T): T
+
+    /** Whether reads may run on another thread while a write is going on (WAL); otherwise they wait their turn. */
+    val concurrentReads: Boolean get() = false
 }
 
 /** 配对过的一台电脑。令牌和密钥在 `SecretStore` 里，不在数据库里。 */
@@ -40,9 +43,13 @@ data class OutboxItem(val id: String, val command: Command, val at: Long, val st
     enum class State { queued, sent, failed }
 }
 
-/** 手机上保存的内容。所有读写排队进行；写入都在事务里，要么全部成功要么没做过。 */
+/** What the phone keeps. Writes go one at a time, each in a transaction: all of it or none. Reads don't wait behind writes
+ *  where the database lets them run side by side (docs/design/realtime-sync.md, D2). */
 class LocalStore(private val db: Db) {
     private val lock = Any()
+
+    /** The tasks each computer's stored overview has, to clean up after only when they change. Used under [lock]. */
+    private val kept = mutableMapOf<String, Set<Long>>()
 
     init {
         migrate()
@@ -82,9 +89,11 @@ class LocalStore(private val db: Db) {
 
     private inline fun <T> locked(body: () -> T): T = synchronized(lock, body)
 
+    private inline fun <T> reading(body: () -> T): T = if (db.concurrentReads) body() else locked(body)
+
     // ---- 电脑 ----
 
-    fun computers(): List<Computer> = locked {
+    fun computers(): List<Computer> = reading {
         db.query("select id, name, platform, server, device_id, desktop_key from computer order by added_at, id") {
             Computer(it.text(0), it.text(1), it.text(2), it.text(3), it.text(4), it.text(5))
         }
@@ -123,9 +132,9 @@ class LocalStore(private val db: Db) {
     private fun storedRevision(computer: String) =
         db.query("select rev from overview where computer = ?", computer) { it.long(0) }.firstOrNull()
 
-    internal fun overviewRevision(computer: String): Long? = locked { storedRevision(computer) }
+    internal fun overviewRevision(computer: String): Long? = reading { storedRevision(computer) }
 
-    fun overview(computer: String): Overview? = locked {
+    fun overview(computer: String): Overview? = reading {
         db.query("select json from overview where computer = ?", computer) { it.text(0) }.firstOrNull()
             ?.let { runCatching { WireJson.decodeFromString<Overview>(it) }.getOrNull() }
     }
@@ -138,8 +147,13 @@ class LocalStore(private val db: Db) {
                 val current = storedRevision(computer)
                 if (current != null && current >= overview.rev) return@transaction false
                 db.run("insert or replace into overview (computer, rev, json) values (?, ?, ?)", computer, overview.rev, json)
-                val keep = overview.tasks.joinToString(",") { it.id.toString() }
-                for (table in listOf("event", "review", "review_round")) db.run("delete from $table where computer = ? and task not in ($keep)", computer)
+                // Most overviews have the same tasks as the one before: nothing to clean up after.
+                val tasks = overview.tasks.map { it.id }.toSet()
+                if (kept[computer] != tasks) {
+                    val keep = tasks.joinToString(",")
+                    for (table in listOf("event", "review", "review_round")) db.run("delete from $table where computer = ? and task not in ($keep)", computer)
+                }
+                kept[computer] = tasks
                 true
             }
         }
@@ -155,7 +169,7 @@ class LocalStore(private val db: Db) {
         data class Gap(val after: Long) : Append
     }
 
-    fun lastSeq(computer: String, task: Long): Long = locked { last(computer, task) }
+    fun lastSeq(computer: String, task: Long): Long = reading { last(computer, task) }
 
     private fun last(computer: String, task: Long): Long =
         db.query("select coalesce(max(seq), 0) from event where computer = ? and task = ?", computer, task) { it.long(0) }.firstOrNull() ?: 0
@@ -182,9 +196,17 @@ class LocalStore(private val db: Db) {
         }
     }
 
-    fun events(computer: String, task: Long): List<TaskEvent> = locked {
-        db.query("select json from event where computer = ? and task = ? order by seq", computer, task) { it.text(0) }
+    /** A task's stored events, or only those after [after]. */
+    fun events(computer: String, task: Long, after: Long = 0): List<TaskEvent> = reading {
+        db.query("select json from event where computer = ? and task = ? and seq > ? order by seq", computer, task, after) { it.text(0) }
     }.mapNotNull { runCatching { TaskEvent.parse(WireJson.parseToJsonElement(it).jsonObject) }.getOrNull() }
+
+    /** The first and last of a task's stored events; null when it has none. */
+    fun eventRange(computer: String, task: Long): LongRange? = reading {
+        db.query("select min(seq), max(seq), count(*) from event where computer = ? and task = ?", computer, task) {
+            if (it.long(2) == 0L) null else it.long(0)..it.long(1)
+        }.firstOrNull()
+    }
 
     // ---- 审阅全文 ----
 
@@ -192,7 +214,7 @@ class LocalStore(private val db: Db) {
         db.run("insert or replace into review (computer, task, finished_at, output) values (?, ?, ?, ?)", computer, task, finishedAt, output)
     }
 
-    fun review(computer: String, task: Long): String? = locked {
+    fun review(computer: String, task: Long): String? = reading {
         db.query("select output from review where computer = ? and task = ?", computer, task) { it.text(0) }.firstOrNull()
     }
 
@@ -209,7 +231,7 @@ class LocalStore(private val db: Db) {
     }
 
     /** A round asked for before: its review (null when the computer no longer had it) and text; null when never asked. */
-    fun reviewRound(computer: String, task: Long, round: Int): StoredRound? = locked {
+    fun reviewRound(computer: String, task: Long, round: Int): StoredRound? = reading {
         db.query("select json, output from review_round where computer = ? and task = ? and round = ?", computer, task, round.toLong()) { row ->
             StoredRound(row.textOrNull(0)?.let { runCatching { WireJson.decodeFromString<ReviewOverview>(it) }.getOrNull() }, row.text(1))
         }.firstOrNull()
@@ -227,7 +249,7 @@ class LocalStore(private val db: Db) {
         }
     }
 
-    fun outbox(computer: String): List<OutboxItem> = locked {
+    fun outbox(computer: String): List<OutboxItem> = reading {
         // In the order queued: the row's own number orders those of the same millisecond.
         db.query("select id, json, at, state, error from outbox where computer = ? order by at, rowid", computer) {
             runCatching {

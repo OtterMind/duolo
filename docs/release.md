@@ -25,9 +25,11 @@ Developer ID Application 证书签名，再交给苹果公证，下载后能直�
 ### 自动更新
 
 已装的 Duolo 用 Tauri 的更新插件（tauri-plugin-updater）更新：启动半分钟后和以后每 6 小时在后台查一次
-`https://github.com/OtterMind/duolo/releases/latest/download/latest.json`（没查成的半小时后再试，设置的"关于"里能关掉），
-查到新版本时侧边栏底部的齿轮旁边多一个小图标；用户点了才下载，用 `tauri.conf.json` 里 `plugins.updater.pubkey` 的公钥校验签名，
-装好后结束所有 Agent 并重启。代码在 `crates/duolo-app/src/updater.rs`，检查的节奏在 `duolo_engine::UpdateSchedule`。
+`https://github.com/OtterMind/duolo/releases/latest/download/latest.json`（没查成、没下载成的半小时后再试，设置的"关于"里能关掉），
+查到新版本就在后台下载，用 `tauri.conf.json` 里 `plugins.updater.pubkey` 的公钥校验签名，存到 `~/.duolo/updates/`；
+存好了才在侧边栏底部的齿轮旁边多一个小图标，打开窗口时问要不要重启。运行中绝不自动重启（Agent 可能在干活）：
+用户点了才结束所有 Agent、安装、重启并接回；否则下次启动时（开着自动更新）先装上存好的版本再启动，完全退出时也顺便装上。
+代码在 `crates/duolo-app/src/updater.rs`，检查的节奏在 `duolo_engine::UpdateSchedule`。
 
 - 推标签时版本号取标签（`v1.2.3` → `1.2.3`，传给 `tauri build --config`），新旧按它比，所以**每次发版都要打新的标签**。
 - 有 `TAURI_SIGNING_PRIVATE_KEY` 时打包会多出自动更新用的包和它的签名 `.sig`：Mac 是 `Duolo.app.tar.gz`（通用二进制，

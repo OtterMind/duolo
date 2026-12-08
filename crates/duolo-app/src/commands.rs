@@ -406,7 +406,7 @@ pub async fn check_updates(app: AppHandle, state: State<'_, AppState>) -> Res<Up
             (duolo.join().unwrap_or_else(|_| Err(anyhow::anyhow!("update check panicked"))), latest)
         })
     });
-    let installable = crate::updater::check(&app).await;
+    let installable = crate::updater::check(&app, true).await;
     let (duolo, latest) = others.await.or_internal()?;
     let installable = installable.inspect_err(|err| eprintln!("update check: {err:#}")).ok().flatten();
     let duolo = match installable {

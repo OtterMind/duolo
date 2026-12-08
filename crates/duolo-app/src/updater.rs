@@ -1,13 +1,18 @@
-//! Duolo's own updates (tauri-plugin-updater). In the background it checks on the `UpdateSchedule`, and a new
-//! version found is downloaded (its signature checked) but neither installed nor restarted into: Duolo may be
-//! running in the background with agents at work (docs/design/background-service.md). The UI offers the restart
-//! when the window is opened (`app-update` with `ready`); restarting marks the running agents so they resume
-//! afterwards. Quitting Duolo for good installs a downloaded version on the way out, so the next start is the new one.
+//! Duolo's own updates (tauri-plugin-updater). In the background it checks on the `UpdateSchedule`; a new version
+//! found is downloaded, its signature checked, and saved under `Paths::updates`, and only then offered: the UI hears
+//! of it (`app-update` with `ready`) once it is on disk, and offers the restart when the window is opened. Duolo
+//! never restarts into it on its own while running, since agents may be at work in the background
+//! (docs/design/background-service.md); restarting from the UI marks the running agents so they resume afterwards.
+//! With updating automatically on, the next start installs a downloaded version before anything else runs, and
+//! quitting Duolo for good installs it on the way out.
 //!
-//! 更新清单是 GitHub Releases 上的 `latest.json`，安装包用 `tauri.conf.json` 里的公钥校验签名（发版见 docs/release.md）。
-//! 清单里没有这个系统的包（目前只发 Mac 版）或还没发过带清单的版本时查不到，设置里退回到"打开下载页"。
+//! The manifest is `latest.json` on GitHub Releases; packages are checked against the public key in
+//! `tauri.conf.json` (releasing: docs/release.md). Without a package for this system in the manifest, nothing is
+//! found and the settings fall back to opening the download page.
 
-use std::sync::Mutex;
+use std::fs;
+use std::path::Path;
+use std::sync::{Mutex, MutexGuard};
 
 use crate::uptime::Kind;
 use std::thread;
@@ -24,15 +29,23 @@ use crate::AppState;
 
 /// 后台线程多久看一次该不该查。
 const TICK: Duration = Duration::from_secs(60);
+/// Gives up on a server that does not answer, or a download that stopped coming; the next check tries again.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
+const STALL_TIMEOUT: Duration = Duration::from_secs(60);
+/// In `Paths::updates`: the manifest of the downloaded version (`Update::raw_json`) and its package.
+const MANIFEST: &str = "update.json";
+const PACKAGE: &str = "package";
 
-/// The new version found and not installed yet, what of it is downloaded, and the checking schedule.
+/// The new version found and not installed yet, whether its package is on disk, and the checking schedule.
 #[derive(Default)]
 pub struct Pending {
+    /// `Paths::updates`.
+    dir: std::path::PathBuf,
     update: Mutex<Option<Update>>,
-    /// The downloaded package (its signature checked) and the version it is.
-    downloaded: Mutex<Option<(String, Vec<u8>)>>,
-    /// A download is under way.
-    downloading: std::sync::atomic::AtomicBool,
+    /// The version whose package is saved in `dir`, its signature checked.
+    downloaded: Mutex<Option<String>>,
+    /// One download at a time: installing waits for the one under way instead of starting another.
+    downloading: tauri::async_runtime::Mutex<()>,
     schedule: Mutex<UpdateSchedule>,
     /// Serializes installers. Once a full quit starts, later restart requests must stay out.
     quitting: Mutex<bool>,
@@ -45,25 +58,106 @@ enum InstallExit {
     Update(RestartMarks),
 }
 
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|p| p.into_inner())
+}
+
 impl Pending {
     fn update(&self) -> Option<Update> {
-        self.update.lock().unwrap_or_else(|p| p.into_inner()).clone()
+        lock(&self.update).clone()
     }
 
     /// The downloaded package, when it is the version found last.
     fn ready(&self, version: &str) -> Option<Vec<u8>> {
-        let downloaded = self.downloaded.lock().unwrap_or_else(|p| p.into_inner());
-        downloaded.as_ref().filter(|(v, _)| v == version).map(|(_, bytes)| bytes.clone())
+        if !self.is_ready(version) {
+            return None;
+        }
+        fs::read(self.dir.join(PACKAGE)).inspect_err(|err| eprintln!("update: cannot read the package: {err}")).ok()
     }
 
     fn is_ready(&self, version: &str) -> bool {
-        self.downloaded.lock().unwrap_or_else(|p| p.into_inner()).as_ref().is_some_and(|(v, _)| v == version)
+        lock(&self.downloaded).as_deref() == Some(version)
+    }
+
+    /// Keeps a downloaded package on disk for the restart, or the next start.
+    fn save(&self, update: &Update, bytes: &[u8]) -> Result<()> {
+        self.forget();
+        fs::create_dir_all(&self.dir).with_context(|| format!("cannot create {}", self.dir.display()))?;
+        write_whole(&self.dir.join(PACKAGE), bytes)?;
+        // The manifest last: a package without one is never used.
+        write_whole(&self.dir.join(MANIFEST), &serde_json::to_vec(&update.raw_json)?)?;
+        *lock(&self.downloaded) = Some(update.version.clone());
+        Ok(())
+    }
+
+    /// Drops the downloaded package, the manifest first.
+    fn forget(&self) {
+        *lock(&self.downloaded) = None;
+        for name in [MANIFEST, PACKAGE] {
+            match fs::remove_file(self.dir.join(name)) {
+                Err(err) if err.kind() != std::io::ErrorKind::NotFound => {
+                    eprintln!("update: cannot remove the old package: {err}")
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// The version an earlier run downloaded, when it is still newer than this one and its package matches the
+    /// signature. Anything else saved (the version installed since, a damaged package) is dropped.
+    fn saved(&self, updater: &Updater) -> Option<(Update, Vec<u8>)> {
+        let manifest = fs::read(self.dir.join(MANIFEST)).ok()?;
+        let saved = || -> Result<Option<(Update, Vec<u8>)>> {
+            let Some(update) = updater.restore_update(serde_json::from_slice(&manifest)?)? else {
+                return Ok(None);
+            };
+            let bytes = fs::read(self.dir.join(PACKAGE))?;
+            update.verify(&bytes)?;
+            Ok(Some((update, bytes)))
+        };
+        let saved = saved().inspect_err(|err| eprintln!("update: dropping the saved package: {err:#}"));
+        if !matches!(saved, Ok(Some(_))) {
+            self.forget();
+        }
+        saved.ok().flatten()
     }
 }
 
-/// 注册状态并开始在后台定期检查。
+/// Writes `path` through a temporary file, so it is there whole or not at all.
+fn write_whole(path: &Path, bytes: &[u8]) -> Result<()> {
+    let temp = path.with_extension("part");
+    fs::write(&temp, bytes).with_context(|| format!("cannot write {}", temp.display()))?;
+    fs::rename(&temp, path).with_context(|| format!("cannot write {}", path.display()))
+}
+
+/// At start, before anything else runs. With updating automatically on, a version downloaded earlier is installed
+/// and restarted into; agents marked by an update restart before resume in the new version. With it off, the version
+/// is offered as ready. A package that fails to install is dropped, not tried at every start: the next check
+/// downloads it again, and the restart from the UI installs it.
+pub fn init(app: &AppHandle) {
+    let dir = app.state::<AppState>().engine().paths().updates();
+    app.manage(Pending { dir, ..Default::default() });
+    if cfg!(debug_assertions) {
+        return;
+    }
+    let pending = app.state::<Pending>();
+    let Some((update, bytes)) = updater(app).ok().and_then(|updater| pending.saved(&updater)) else { return };
+    if !auto_check(app) {
+        *lock(&pending.downloaded) = Some(update.version.clone());
+        *lock(&pending.update) = Some(update);
+        return;
+    }
+    pending.forget();
+    eprintln!("update: installing {} downloaded before", update.version);
+    // Windows exits here into its installer, which starts the new version.
+    match update.install(bytes) {
+        Ok(()) => app.restart(),
+        Err(err) => eprintln!("update: cannot install {}: {err:#}", update.version),
+    }
+}
+
+/// 开始在后台定期检查。
 pub fn start(app: &AppHandle) {
-    app.manage(Pending::default());
     if cfg!(debug_assertions) {
         return;
     }
@@ -71,14 +165,9 @@ pub fn start(app: &AppHandle) {
     let started = Instant::now();
     thread::spawn(move || loop {
         thread::sleep(TICK);
-        let due = app
-            .state::<Pending>()
-            .schedule
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .due(started.elapsed(), SystemTime::now());
+        let due = lock(&app.state::<Pending>().schedule).due(started.elapsed(), SystemTime::now());
         if due && auto_check(&app) {
-            if let Err(err) = tauri::async_runtime::block_on(check(&app)) {
+            if let Err(err) = tauri::async_runtime::block_on(check(&app, false)) {
                 eprintln!("update check: {err:#}");
             }
         }
@@ -96,51 +185,70 @@ pub fn set_auto_check(app: &AppHandle, on: bool) -> Result<()> {
     Settings::update(&path, |s| s.auto_check_updates = Some(on))
 }
 
-/// Checks once for a version that installs itself. One found is remembered, sent to the UI (`app-update`) and
-/// downloaded in the background; none found forgets the one remembered before.
+/// Checks once for a version that installs itself. One found is remembered and downloaded in the background; the
+/// UI hears of it (`app-update`) once it is on disk, or at once when the user asked (`manual`, in the settings).
+/// None found forgets the one remembered before, and its package.
 /// 开发时（debug 构建）总是没有，免得把开发中的程序换成发布版（设置里退回到下载页）。
-pub async fn check(app: &AppHandle) -> Result<Option<AppUpdateView>> {
+pub async fn check(app: &AppHandle, manual: bool) -> Result<Option<AppUpdateView>> {
     if cfg!(debug_assertions) {
         return Ok(None);
     }
     let result = updater(app)?.check().await.context("cannot check for updates");
     let pending = app.state::<Pending>();
-    pending.schedule.lock().unwrap_or_else(|p| p.into_inner()).record(SystemTime::now(), result.is_ok());
+    lock(&pending.schedule).record(SystemTime::now(), result.is_ok());
     let update = result?;
-    let view = update.as_ref().map(|u| view(u, pending.is_ready(&u.version)));
-    *pending.update.lock().unwrap_or_else(|p| p.into_inner()) = update.clone();
-    if let Some(view) = &view {
-        let _ = app.emit("app-update", view);
+    *lock(&pending.update) = update.clone();
+    let Some(update) = update else {
+        // A version taken back from the release is not installed at the next start.
+        pending.forget();
+        return Ok(None);
+    };
+    let ready = pending.is_ready(&update.version);
+    let view = view(&update, ready);
+    if ready || manual {
+        let _ = app.emit("app-update", &view);
     }
-    if let Some(update) = update.filter(|u| !pending.is_ready(&u.version)) {
+    if !ready {
         let app = app.clone();
         tauri::async_runtime::spawn(async move { download(app, update).await });
     }
-    Ok(view)
+    Ok(Some(view))
 }
 
-/// Downloads `update` (checking its signature) and keeps it for the restart; the UI hears it is ready.
+/// Downloads `update` in the background; the UI hears once it is on disk. A download that failed is tried again
+/// sooner than the next regular check.
 async fn download(app: AppHandle, update: Update) {
     let pending = app.state::<Pending>();
-    if pending.downloading.swap(true, std::sync::atomic::Ordering::Relaxed) {
+    let result = fetch(&app, &update).await;
+    if result.is_ok() && pending.is_ready(&update.version) {
+        let _ = app.emit("app-update", view(&update, true));
         return;
     }
-    let result = update.download(|_, _| {}, || {}).await;
-    pending.downloading.store(false, std::sync::atomic::Ordering::Relaxed);
-    match result {
-        Ok(bytes) => {
-            *pending.downloaded.lock().unwrap_or_else(|p| p.into_inner()) = Some((update.version.clone(), bytes));
-            let _ = app.emit("app-update", view(&update, true));
-        }
-        // Tried again with the next check; installing downloads it as well.
-        Err(err) => eprintln!("update download: {err:#}"),
+    if let Err(err) = result {
+        eprintln!("update download: {err:#}");
     }
+    lock(&pending.schedule).record(SystemTime::now(), false);
 }
 
-/// 之前查到的新版本（界面加载时取一次，事件可能在界面准备好之前就发了）。
+/// The package of `update`: the one on disk, or downloaded (its signature checked) and saved. A second caller
+/// waits for the download under way and takes what it saved.
+async fn fetch(app: &AppHandle, update: &Update) -> Result<Vec<u8>> {
+    let pending = app.state::<Pending>();
+    let _one = pending.downloading.lock().await;
+    if let Some(bytes) = pending.ready(&update.version) {
+        return Ok(bytes);
+    }
+    let bytes = update.download(|_, _| {}, || {}).await.context("cannot download the update")?;
+    if let Err(err) = pending.save(update, &bytes) {
+        eprintln!("update: cannot save the package: {err:#}");
+    }
+    Ok(bytes)
+}
+
+/// The new version on disk, ready to restart into. The UI asks when it loads: the event may come before it listens.
 pub fn pending(app: &AppHandle) -> Option<AppUpdateView> {
     let pending = app.state::<Pending>();
-    pending.update().map(|u| view(&u, pending.is_ready(&u.version)))
+    pending.update().filter(|u| pending.is_ready(&u.version)).map(|u| view(&u, true))
 }
 
 /// Installs the new version and restarts into it; the agents running now resume their sessions afterwards
@@ -151,24 +259,20 @@ pub async fn install(app: AppHandle) -> Result<()> {
         // 界面以为有新版本、这边没记着（例如刚被一次没查到的检查清掉）：再查一次。
         None => updater(&app)?.check().await?.context("no update available")?,
     };
-    let bytes = match app.state::<Pending>().ready(&update.version) {
-        Some(bytes) => bytes,
-        // 下载时校验签名，不对就不装。
-        None => update.download(|_, _| {}, || {}).await.context("cannot download the update")?,
-    };
+    let bytes = fetch(&app, &update).await?;
     let handle = app.clone();
     tauri::async_runtime::spawn_blocking(move || -> Result<()> {
         let pending = handle.state::<Pending>();
-        let quitting = pending.quitting.lock().unwrap_or_else(|p| p.into_inner());
+        let quitting = lock(&pending.quitting);
         anyhow::ensure!(!*quitting, "application is quitting");
         let env = handle.env();
         install_for_restart(
             cfg!(windows),
             || handle.state::<AppState>().engine().stage_restart(RestartMarks::default()),
             |marks| {
-                *pending.handoff.lock().unwrap_or_else(|p| p.into_inner()) = marks.cloned().map(InstallExit::Update);
+                *lock(&pending.handoff) = marks.cloned().map(InstallExit::Update);
                 let result = update.install(bytes).context("cannot install the update");
-                let handed_off = pending.handoff.lock().unwrap_or_else(|p| p.into_inner()).take().is_none();
+                let handed_off = lock(&pending.handoff).take().is_none();
                 if marks.is_some() && handed_off {
                     // Windows failed to launch the installer after Tauri tore down the UI.
                     // Restart the current binary; its normal startup consumes the saved sessions.
@@ -208,7 +312,7 @@ fn install_for_restart<T>(
 /// Stop for a full quit. A downloaded update can install, but must not relaunch the app or resume agents.
 pub fn install_on_quit(app: &AppHandle) {
     let pending = app.state::<Pending>();
-    let mut quitting = pending.quitting.lock().unwrap_or_else(|p| p.into_inner());
+    let mut quitting = lock(&pending.quitting);
     if *quitting {
         return;
     }
@@ -217,11 +321,11 @@ pub fn install_on_quit(app: &AppHandle) {
     stop();
     let Some(update) = pending.update() else { return };
     let Some(bytes) = pending.ready(&update.version) else { return };
-    *pending.handoff.lock().unwrap_or_else(|p| p.into_inner()) = Some(InstallExit::Quit);
+    *lock(&pending.handoff) = Some(InstallExit::Quit);
     if let Err(err) = update.restart_after_install(false).install(bytes) {
         eprintln!("update on quit: {err:#}");
     }
-    if pending.handoff.lock().unwrap_or_else(|p| p.into_inner()).take().is_none() {
+    if lock(&pending.handoff).take().is_none() {
         // A failed Windows installer launch after Tauri cleanup still completes an explicit full quit.
         std::process::exit(0);
     }
@@ -252,9 +356,10 @@ fn updater(app: &AppHandle) -> Result<Updater> {
     let handle = app.clone();
     Ok(app
         .updater_builder()
+        .configure_client(|client| client.connect_timeout(CONNECT_TIMEOUT).read_timeout(STALL_TIMEOUT))
         .on_before_exit(move || {
             let pending = handle.state::<Pending>();
-            let exit = pending.handoff.lock().unwrap_or_else(|p| p.into_inner()).take();
+            let exit = lock(&pending.handoff).take();
             match exit {
                 Some(InstallExit::Update(marks)) => stop_for_exit(&handle, Kind::Update, Some(marks)),
                 Some(InstallExit::Quit) => stop_for_exit(&handle, Kind::Quit, None),
@@ -273,6 +378,23 @@ fn view(update: &Update, ready: bool) -> AppUpdateView {
 mod tests {
     use super::*;
     use std::cell::RefCell;
+
+    #[test]
+    fn a_forgotten_package_leaves_nothing_behind() {
+        let dir = tempfile::tempdir().unwrap();
+        let pending = Pending { dir: dir.path().to_path_buf(), ..Default::default() };
+        write_whole(&dir.path().join(PACKAGE), b"package").unwrap();
+        write_whole(&dir.path().join(MANIFEST), b"{}").unwrap();
+        *lock(&pending.downloaded) = Some("1.2.3".into());
+        assert!(pending.is_ready("1.2.3") && !pending.is_ready("1.2.4"));
+        assert_eq!(pending.ready("1.2.3").as_deref(), Some(&b"package"[..]));
+
+        pending.forget();
+        assert!(!pending.is_ready("1.2.3"));
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0, "no temporary files either");
+        // Forgetting twice, or with nothing saved, is fine.
+        pending.forget();
+    }
 
     #[test]
     fn restart_marks_follow_the_installers_exit_behavior() {

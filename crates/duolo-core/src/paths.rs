@@ -15,6 +15,7 @@ pub const HOME_ENV: &str = "DUOLO_HOME";
 ///   state.json    项目和任务
 ///   account.json  在 Duolo 服务器上的登录凭据
 ///   agents/       用户自己装的 Agent 插件
+///   updates/      a downloaded new version of Duolo, installed at the next start
 ///   wt/           每个任务的 git worktree
 ///   review/       审阅时的临时副本，审阅完就删
 ///   hooks/        Agent 的钩子事件：`<任务>-<Agent>/` 里一个事件一个文件，`<任务>-<Agent>.settings.json` 是交给它的设置
@@ -105,6 +106,12 @@ impl Paths {
     /// Programs Duolo downloads to run plugins (`runtime/node-<version>/`) and the shared JS plugin runner.
     pub fn runtime(&self) -> PathBuf {
         self.root.join("runtime")
+    }
+
+    /// A new version of Duolo downloaded and not installed yet (`updates/update.json` and its package), so it
+    /// survives a restart and the next start installs it.
+    pub fn updates(&self) -> PathBuf {
+        self.root.join("updates")
     }
 
     pub fn worktrees(&self) -> PathBuf {

@@ -1375,6 +1375,9 @@ export const api = {
   agentAccounts: (agent: string, task?: number) => onHostOf<AgentAccount[]>(task, "agent_accounts", { agent }),
   chooseAccount: (agent: string, id: string, task?: number) => onHostOf<void>(task, "choose_account", { agent, id }),
   removeAccount: (agent: string, id: string) => invoke<void>("remove_account", { agent, id }),
+  /** Spends one of the account's usage-limit resets (Codex's); what it did. */
+  resetUsageLimit: (agent: string, id: string) =>
+    invoke<"reset" | "nothingToReset" | "noCredit">("reset_usage_limit", { agent, id }),
   usageMeterEnabled: () => invoke<boolean>("usage_meter_enabled"),
   autoSwitchAccount: () => invoke<boolean | null>("auto_switch_account"),
   /** 任务现在用的账号的额度；不支持、查不到时为 null。后端按账号缓存，过一两分钟重新查。 */

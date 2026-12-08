@@ -75,6 +75,12 @@ pub enum UserError {
     AgentFilesFailed { path: String, detail: String },
     #[error("the account is gone")]
     AccountNotFound,
+    #[error("this agent's provider has no usage-limit resets")]
+    UsageResetNotOffered,
+    #[error("the account isn't signed in, so its usage limit can't be reset")]
+    UsageResetSignedOut,
+    #[error("the usage limit couldn't be reset")]
+    UsageResetFailed,
     #[error("the earlier session can no longer be resumed")]
     EarlierSessionGone,
     #[error("the agent is no longer waiting for this answer")]
@@ -313,6 +319,9 @@ impl UserError {
             Self::SessionUnknown => "sessionUnknown",
             Self::AgentFilesFailed { .. } => "agentFilesFailed",
             Self::AccountNotFound => "accountNotFound",
+            Self::UsageResetNotOffered => "usageResetNotOffered",
+            Self::UsageResetSignedOut => "usageResetSignedOut",
+            Self::UsageResetFailed => "usageResetFailed",
             Self::EarlierSessionGone => "earlierSessionGone",
             Self::PromptChanged => "promptChanged",
             Self::CommandExpired => "commandExpired",
@@ -633,6 +642,9 @@ mod tests {
             UserError::SessionUnknown,
             UserError::AgentFilesFailed { path: "p".into(), detail: "d".into() },
             UserError::AccountNotFound,
+            UserError::UsageResetNotOffered,
+            UserError::UsageResetSignedOut,
+            UserError::UsageResetFailed,
             UserError::EarlierSessionGone,
             UserError::TaskNotFound,
             UserError::TaskClosing,

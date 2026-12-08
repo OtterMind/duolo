@@ -8,7 +8,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use crate::usage::{Extra, UsageLocation, UsageQuery, UsageReport, UsageSource, UsageWindow};
+use crate::usage::{Extra, ResetOutcome, ResetQuery, UsageLocation, UsageQuery, UsageReport, UsageSource, UsageWindow};
 
 mod claude;
 mod codex;

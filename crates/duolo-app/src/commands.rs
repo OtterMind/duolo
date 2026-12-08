@@ -1421,6 +1421,13 @@ pub async fn account_usage(app: AppHandle, task: u64, force: Option<bool>) -> Re
     blocking(app, move |state| host::account_usage(&state.host, task, force)).await
 }
 
+/// Spends one of the account's usage-limit resets: `reset`, `nothingToReset` or `noCredit`. Asks the provider: off the
+/// UI thread.
+#[tauri::command]
+pub async fn reset_usage_limit(app: AppHandle, agent: String, id: String) -> Res<String> {
+    blocking(app, move |state| host::reset_usage_limit(&state.host, agent, id)).await
+}
+
 /// 一种 Agent 所有账号的额度（详情里的"其他账号"、设置里的账号列表），顺序和 `accounts` 一样。
 #[tauri::command]
 pub async fn agent_usage(app: AppHandle, agent: String, force: Option<bool>) -> Res<Vec<view::UsageView>> {

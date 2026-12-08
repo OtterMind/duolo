@@ -20,5 +20,5 @@ pub use manifest::{Keys, Manifest, PromptVia, Screen, SubmitRetry, CHAT_PROTOCOL
 pub use plugin::{ChatLaunch, Launch, Plugin, Start};
 pub use registry::Registry;
 pub use transcript::{Context, Entry, Home, Sessions, Stream, StreamLine, Watch};
-pub use usage::{Extra, UsageLocation, UsageQuery, UsageReport, UsageSource, UsageWindow};
+pub use usage::{Extra, ResetOutcome, ResetQuery, UsageLocation, UsageQuery, UsageReport, UsageSource, UsageWindow};
 pub use usage_sources::usage_source;

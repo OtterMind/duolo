@@ -400,6 +400,7 @@ fn main() {
             commands::agent_accounts,
             commands::choose_account,
             commands::remove_account,
+            commands::reset_usage_limit,
             commands::auto_switch_account,
             commands::set_auto_switch_account,
             commands::fresh_session_on_switch,

@@ -89,8 +89,45 @@ impl UsageLocation {
     }
 }
 
+/// Spending one of an account's usage-limit resets ([`UsageReport::reset_credits`]): a POST and how to read its answer.
+pub struct ResetQuery {
+    pub url: &'static str,
+    /// With the token: never printed.
+    pub headers: Vec<(&'static str, String)>,
+    pub body: Value,
+    pub parse: fn(&Value) -> Option<ResetOutcome>,
+}
+
+impl std::fmt::Debug for ResetQuery {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ResetQuery").field("url", &self.url).finish_non_exhaustive()
+    }
+}
+
+/// What spending a reset did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResetOutcome {
+    /// The used-up windows start over (how many).
+    Reset { windows: u32 },
+    /// Nothing is used up now: no reset was spent.
+    NothingToReset,
+    /// None left.
+    NoCredit,
+}
+
 /// A compiled provider for an account usage source. Times are Unix seconds.
 pub trait UsageSource: std::fmt::Debug + Send + Sync {
     /// Prepare a request outside the engine lock. Return None for missing or expired credentials.
     fn query(&self, at: &UsageLocation, now: u64) -> Option<UsageQuery>;
+
+    /// Whether the provider has usage-limit resets to spend ([`UsageSource::reset`]).
+    fn offers_reset(&self) -> bool {
+        false
+    }
+
+    /// Prepare spending one usage-limit reset; `request` names this one, so trying it again doesn't spend a second.
+    /// None where the provider has none, or for missing or expired credentials.
+    fn reset(&self, _at: &UsageLocation, _now: u64, _request: &str) -> Option<ResetQuery> {
+        None
+    }
 }

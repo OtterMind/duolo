@@ -1115,6 +1115,33 @@ body.is-resizing * {
   min-width: 0;
   text-align: left;
 }
+/* The account's name, and its reset button when it has resets left. */
+.account-name-cell {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.account-name-cell .account-pick {
+  flex: 1;
+}
+.account-reset {
+  flex: none;
+}
+.account-reset.is-confirming {
+  color: var(--orange);
+  border-color: var(--orange);
+}
+/* What a refresh or a reset did, by the heading. */
+.account-notice {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.account-head .spinning {
+  animation: spin 0.9s linear infinite;
+}
 .account-radio {
   flex: none;
   width: 14px;

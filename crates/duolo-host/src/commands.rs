@@ -224,6 +224,11 @@ host_commands! {
         host.engine().choose_account(&AgentKind(agent), &id)
     }
 
+    /// Spends one of the account's usage-limit resets (Codex's): `reset`, `nothingToReset` or `noCredit`.
+    fn reset_usage_limit(host, agent: String, id: String) -> String {
+        Ok(crate::accounts::reset_usage_limit(host, &AgentKind(agent), &id, false)?.to_string())
+    }
+
     /// Removes an account added in Duolo.
     fn remove_account(host, agent: String, id: String) -> () {
         host.engine().remove_account(&AgentKind(agent), &id)

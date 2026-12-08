@@ -86,7 +86,9 @@ struct AccountsView: View {
 
     private func card(_ agent: AgentAccounts, _ account: AccountOverview, index: Int) -> some View {
         let t = model.t
-        let details = [source(account), account.plan, account.inUse > 0 ? t("mobile.accounts.inUse", ["n": "\(account.inUse)"]) : nil]
+        // The default account without an email is already named so: its source once, not twice (as on the computer).
+        let named = account.email.isEmpty && account.source == "default"
+        let details = [named ? nil : source(account), account.plan, account.inUse > 0 ? t("mobile.accounts.inUse", ["n": "\(account.inUse)"]) : nil]
             .compactMap { $0 }.joined(separator: " · ")
         return VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top, spacing: 10) {

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { LogIn, MoreHorizontal, Plus, TriangleAlert } from "lucide-react";
+import { LogIn, MoreHorizontal, Plus, RotateCw, TriangleAlert } from "lucide-react";
 
 import { useI18n, useT } from "../i18n";
 import { api, type AccountUsage, type AgentAccount, type UsageWindow } from "../lib/api";
@@ -99,9 +99,58 @@ function AgentAccounts({ agent, name, onError }: { agent: string; name: string; 
   const { accounts, setAccounts, rows, refresh } = useAccountUsage(agent, undefined, onError);
   const usage = new Map(rows.map(row => [row.account, row]));
   const [menu, setMenu] = useState<{ account: AgentAccount; at: { x: number; y: number } } | null>(null);
+  // What a refresh or a reset is doing or did, by the heading: each says what came of it.
+  const [notice, setNotice] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  // An account whose reset was asked once: a second click within a few seconds spends it.
+  const [confirming, setConfirming] = useState<string | null>(null);
   useEffect(() => onSetupReady(id => {
     if (id === agent) void refresh(true);
   }), [agent, refresh]);
+  useEffect(() => {
+    if (!confirming) return;
+    const timer = setTimeout(() => setConfirming(null), 4000);
+    return () => clearTimeout(timer);
+  }, [confirming]);
+
+  /** Asks every account's provider now, and says how it went. */
+  const refreshNow = async () => {
+    if (busy) return;
+    setBusy(true);
+    setNotice(t("usage.refreshing"));
+    try {
+      const fresh = await refresh(true);
+      const failed = (fresh ?? []).filter((u) => u.problem).length;
+      setNotice(failed > 0 ? t("usage.refreshedSome", { n: failed }) : t("usage.refreshed", { time: clock(Date.now() / 1000, locale) }));
+    } catch (error) {
+      setNotice(null);
+      onError(error);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /** Spends one of the account's usage-limit resets, after a second click; says what it did. */
+  const reset = async (a: AgentAccount) => {
+    if (busy) return;
+    if (confirming !== a.id) {
+      setConfirming(a.id);
+      return;
+    }
+    setConfirming(null);
+    setBusy(true);
+    setNotice(t("usage.resetting"));
+    try {
+      const outcome = await api.resetUsageLimit(agent, a.id);
+      setNotice(t(outcome === "reset" ? "usage.resetDone" : outcome === "nothingToReset" ? "usage.resetNothing" : "usage.resetNoCredit"));
+      await refresh();
+    } catch (error) {
+      setNotice(null);
+      onError(error);
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const choose = (a: AgentAccount) =>
     api
@@ -135,7 +184,7 @@ function AgentAccounts({ agent, name, onError }: { agent: string; name: string; 
   const entries = (a: AgentAccount): MenuEntry[] => [
     ...(a.chosen ? [] : [{ label: t("account.use"), run: () => void choose(a) }]),
     { label: t("usage.signIn"), run: () => requestSetup(agent, a.id) },
-    { label: t("usage.refresh"), run: () => void refresh(true) },
+    { label: t("usage.refresh"), run: () => void refreshNow() },
     ...(a.source === "duolo"
       ? [{ sep: true as const }, { label: t("account.remove"), danger: true, run: () => void api.removeAccount(agent, a.id).then(() => refresh(), onError) }]
       : []),
@@ -147,7 +196,11 @@ function AgentAccounts({ agent, name, onError }: { agent: string; name: string; 
         <AgentIcon kind={agent} size={14} />
         <h3>{name}</h3>
         {accounts && <span className="meta">{t("account.count", { count: accounts.length, available })}</span>}
+        {notice && <span className="meta account-notice" role="status">{notice}</span>}
         <span className="grow" />
+        <button className="icon-btn" title={t("usage.refresh")} aria-label={t("usage.refresh")} disabled={busy} onClick={() => void refreshNow()}>
+          <RotateCw size={13} strokeWidth={2} className={busy ? "spinning" : undefined} />
+        </button>
         <button className="btn small" onClick={() => requestSetup(agent, "new")}>
           <Plus size={12} strokeWidth={2} />
           {t("account.add")}
@@ -171,12 +224,14 @@ function AgentAccounts({ agent, name, onError }: { agent: string; name: string; 
             a.email || a.source !== "default" ? source(a) : null,
             u?.extra ? extraText(t, u.extra, locale) : null,
             u?.renewsAt != null ? t("usage.renews", { date: day(u.renewsAt, locale) }) : null,
+            u?.resetCredits ? t("usage.resetCredits", { n: u.resetCredits }) : null,
           ]
             .filter(Boolean)
             .join(" · ");
           const out = a.signedIn === false || usedUp(u);
           return (
             <div key={a.id} className={`account-row${a.chosen ? " is-chosen" : ""}${out && !a.chosen ? " is-out" : ""}`} style={grid}>
+              <span className="account-name-cell">
               <button
                 className="account-pick"
                 aria-pressed={a.chosen}
@@ -192,6 +247,17 @@ function AgentAccounts({ agent, name, onError }: { agent: string; name: string; 
                   {meta && <span className="account-meta">{meta}</span>}
                 </span>
               </button>
+              {u?.resetCredits ? (
+                <button
+                  className={`btn small account-reset${confirming === a.id ? " is-confirming" : ""}`}
+                  disabled={busy}
+                  title={t("usage.resetHint", { n: u.resetCredits })}
+                  onClick={() => void reset(a)}
+                >
+                  {confirming === a.id ? t("usage.resetConfirm") : t("usage.reset")}
+                </button>
+              ) : null}
+              </span>
               {a.signedIn === false ? (
                 <span className="account-signed-out" style={{ gridColumn: `span ${Math.max(1, columns.length)}` }}>
                   <TriangleAlert size={13} strokeWidth={2} />

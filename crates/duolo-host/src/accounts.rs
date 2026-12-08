@@ -25,6 +25,22 @@ pub fn statuses(agents: &duolo_engine::Registry, kind: &AgentKind, accounts: &[A
 }
 
 /// An agent's accounts and whether each is signed in (settings → AI accounts).
+/// Spends one of an account's usage-limit resets (`id` as the desktop knows it, or as phones do when `token`): what it
+/// did, `reset`, `nothingToReset` or `noCredit`. Takes seconds: the engine is let go before asking the provider.
+pub fn reset_usage_limit(host: &HostState, kind: &AgentKind, id: &str, token: bool) -> Result<&'static str> {
+    use duolo_core::UserError;
+    use duolo_engine::usage::ResetProblem;
+    let target = host.engine().usage_target_of(kind, id, token).ok_or(UserError::AccountNotFound)?;
+    match host.usage.reset(&target) {
+        Ok(duolo_engine::usage::ResetOutcome::Reset { .. }) => Ok("reset"),
+        Ok(duolo_engine::usage::ResetOutcome::NothingToReset) => Ok("nothingToReset"),
+        Ok(duolo_engine::usage::ResetOutcome::NoCredit) => Ok("noCredit"),
+        Err(ResetProblem::NotOffered) => Err(UserError::UsageResetNotOffered.into()),
+        Err(ResetProblem::SignedOut) => Err(UserError::UsageResetSignedOut.into()),
+        Err(ResetProblem::Failed) => Err(UserError::UsageResetFailed.into()),
+    }
+}
+
 pub fn agent_accounts(host: &HostState, kind: &AgentKind) -> Result<Vec<view::AccountView>> {
     let (agents, accounts, chosen) = {
         let engine = host.engine();

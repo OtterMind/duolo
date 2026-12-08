@@ -4,19 +4,27 @@ use super::*;
 pub(crate) struct ChatGpt;
 
 const CHATGPT_USAGE: &str = "https://chatgpt.com/backend-api/wham/usage";
+/// Spends one usage-limit reset, as the Codex CLI does (`/wham/rate-limit-reset-credits/consume`).
+const CHATGPT_RESET: &str = "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits/consume";
+
+/// The account's tokens and the headers that carry them; None when signed out or the token has expired.
+fn signed_in(at: &UsageLocation, now: u64) -> Option<(Value, Vec<(&'static str, String)>)> {
+    let auth = read_json(&at.dir().join("auth.json"))?;
+    let tokens = auth.get("tokens")?.clone();
+    let token = tokens.get("access_token")?.as_str().filter(|t| !t.is_empty())?;
+    if jwt_claims(token).and_then(|c| c.get("exp")?.as_u64()).is_some_and(|exp| exp <= now + EXPIRY_MARGIN) {
+        return None;
+    }
+    let mut headers = vec![("Authorization", format!("Bearer {token}"))];
+    if let Some(account) = tokens.get("account_id").and_then(Value::as_str).filter(|a| !a.is_empty()) {
+        headers.push(("chatgpt-account-id", account.to_string()));
+    }
+    Some((tokens, headers))
+}
 
 impl UsageSource for ChatGpt {
     fn query(&self, at: &UsageLocation, now: u64) -> Option<UsageQuery> {
-        let auth = read_json(&at.dir().join("auth.json"))?;
-        let tokens = auth.get("tokens")?;
-        let token = tokens.get("access_token")?.as_str().filter(|t| !t.is_empty())?;
-        if jwt_claims(token).and_then(|c| c.get("exp")?.as_u64()).is_some_and(|exp| exp <= now + EXPIRY_MARGIN) {
-            return None;
-        }
-        let mut headers = vec![("Authorization", format!("Bearer {token}"))];
-        if let Some(account) = tokens.get("account_id").and_then(Value::as_str).filter(|a| !a.is_empty()) {
-            headers.push(("chatgpt-account-id", account.to_string()));
-        }
+        let (tokens, headers) = signed_in(at, now)?;
         let claims = tokens.get("id_token").and_then(Value::as_str).and_then(jwt_claims).unwrap_or_default();
         let email = claims.get("email").and_then(Value::as_str).filter(|e| !e.is_empty()).map(String::from);
         let auth = claims.get("https://api.openai.com/auth");
@@ -27,6 +35,29 @@ impl UsageSource for ChatGpt {
             _ => None,
         });
         Some(UsageQuery { url: CHATGPT_USAGE, headers, email, plan, renews_at, parse: parse_chatgpt })
+    }
+
+    fn offers_reset(&self) -> bool {
+        true
+    }
+
+    fn reset(&self, at: &UsageLocation, now: u64, request: &str) -> Option<ResetQuery> {
+        let (_, mut headers) = signed_in(at, now)?;
+        headers.push(("Content-Type", "application/json".to_string()));
+        let body = serde_json::json!({ "redeem_request_id": request });
+        Some(ResetQuery { url: CHATGPT_RESET, headers, body, parse: parse_reset })
+    }
+}
+
+/// `{"code": "reset" | "nothing_to_reset" | "no_credit" | "already_redeemed", "windows_reset": n}`. Already redeemed is
+/// this same request tried again: it was spent then.
+fn parse_reset(body: &Value) -> Option<ResetOutcome> {
+    let windows = body.get("windows_reset").and_then(Value::as_u64).and_then(|n| u32::try_from(n).ok()).unwrap_or(0);
+    match body.get("code")?.as_str()? {
+        "reset" | "already_redeemed" => Some(ResetOutcome::Reset { windows }),
+        "nothing_to_reset" => Some(ResetOutcome::NothingToReset),
+        "no_credit" => Some(ResetOutcome::NoCredit),
+        _ => None,
     }
 }
 
@@ -93,6 +124,31 @@ mod tests {
 
     fn w(minutes: u32, percent: f64, resets_at: Option<u64>, model: Option<&str>) -> UsageWindow {
         UsageWindow { minutes, percent, resets_at, model: model.map(String::from) }
+    }
+
+    #[test]
+    fn spends_a_reset_with_the_same_sign_in_as_the_usage() {
+        let dir = tempfile::tempdir().unwrap();
+        let token = jwt(&json!({ "exp": NOW + 3600 }));
+        let auth = json!({ "tokens": { "access_token": token, "account_id": "acct" } });
+        std::fs::write(dir.path().join("auth.json"), auth.to_string()).unwrap();
+        let reset = ChatGpt.reset(&place(dir.path()), NOW, "request-1").unwrap();
+        assert_eq!(reset.url, CHATGPT_RESET);
+        assert_eq!(reset.body, json!({ "redeem_request_id": "request-1" }));
+        assert!(reset.headers.iter().any(|(k, v)| *k == "chatgpt-account-id" && v == "acct"));
+        let read = |code: &str| (reset.parse)(&json!({ "code": code, "windows_reset": 2 }));
+        assert_eq!(read("reset"), Some(ResetOutcome::Reset { windows: 2 }));
+        assert_eq!(
+            read("already_redeemed"),
+            Some(ResetOutcome::Reset { windows: 2 }),
+            "the same request again: it was spent"
+        );
+        assert_eq!(read("nothing_to_reset"), Some(ResetOutcome::NothingToReset));
+        assert_eq!(read("no_credit"), Some(ResetOutcome::NoCredit));
+        assert_eq!(read("something_new"), None);
+        // Signed out: nothing to send.
+        std::fs::write(dir.path().join("auth.json"), "{}").unwrap();
+        assert!(ChatGpt.reset(&place(dir.path()), NOW, "request-2").is_none());
     }
 
     #[test]

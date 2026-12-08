@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+pub use duolo_agent::ResetOutcome;
 use duolo_agent::{Account, Extra, Home, Plugin, UsageReport, UsageWindow};
 use duolo_core::{AgentKind, AgentRole, TaskId};
 
@@ -32,6 +33,17 @@ pub enum UsageProblem {
     /// 没登录、令牌过期或者被拒绝：要重新登录（或者等 Agent 自己刷新令牌）。
     SignedOut,
     /// 网络或接口出错。
+    Failed,
+}
+
+/// Why one of an account's usage-limit resets wasn't spent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResetProblem {
+    /// This agent's provider has none to spend.
+    NotOffered,
+    /// Signed out, or the token expired or was refused.
+    SignedOut,
+    /// The network or the provider failed (tried twice, the same request both times: spent once at most).
     Failed,
 }
 
@@ -129,6 +141,20 @@ impl Engine {
     pub fn usage_targets(&self, kind: &AgentKind) -> Vec<UsageTarget> {
         let accounts = self.accounts_of(kind).unwrap_or_default();
         accounts.into_iter().filter_map(|account| self.account_usage_target(kind, account)).collect()
+    }
+
+    /// One account's usage target, by its id (`Account::id`), or by the one phones know it by when `token` is set
+    /// (`account_token`).
+    pub fn usage_target_of(&self, kind: &AgentKind, id: &str, token: bool) -> Option<UsageTarget> {
+        let matches = |account: &Account| {
+            if token {
+                crate::accounts::account_token(&account.id()) == id
+            } else {
+                account.id() == id
+            }
+        };
+        let account = self.accounts_of(kind).ok()?.into_iter().find(matches)?;
+        self.account_usage_target(kind, account)
     }
 }
 
@@ -249,6 +275,25 @@ impl UsageCache {
         self.read(&key, target)
     }
 
+    /// Spends one of the account's usage-limit resets, then reads its usage again (its windows start over). Takes
+    /// seconds: never while holding the engine's lock.
+    pub fn reset(&self, target: &UsageTarget) -> Result<ResetOutcome, ResetProblem> {
+        if !target.source.offers_reset() {
+            return Err(ResetProblem::NotOffered);
+        }
+        let at = target.plugin.usage_location(&target.home, &target.account).ok_or(ResetProblem::SignedOut)?;
+        // Named once: tried again after a failed answer, it isn't spent a second time.
+        let request = uuid::Uuid::new_v4().to_string();
+        let mut outcome = spend(target, &at, &request);
+        if outcome == Err(ResetProblem::Failed) {
+            outcome = spend(target, &at, &request);
+        }
+        if outcome.is_ok() {
+            self.force(target);
+        }
+        outcome
+    }
+
     /// 几个账号一起查（各自一个线程），顺序和 `targets` 一样。
     pub fn all(&self, targets: &[UsageTarget], force: bool) -> Vec<AccountUsage> {
         std::thread::scope(|scope| {
@@ -301,6 +346,31 @@ impl UsageCache {
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Entry>> {
         self.entries.lock().unwrap_or_else(|p| p.into_inner())
     }
+}
+
+/// Asks the provider to spend one reset, named `request`.
+fn spend(target: &UsageTarget, at: &duolo_agent::UsageLocation, request: &str) -> Result<ResetOutcome, ResetProblem> {
+    // Offered (checked first), so no query means no credentials to send.
+    let query = target.source.reset(at, unix_now(), request).ok_or(ResetProblem::SignedOut)?;
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .max_redirects(0)
+        .timeout_global(Some(TIMEOUT))
+        .http_status_as_error(false)
+        .user_agent("duolo")
+        .build()
+        .into();
+    let mut request = agent.post(query.url);
+    for (name, value) in &query.headers {
+        request = request.header(*name, value.as_str());
+    }
+    let mut response = request.send_json(&query.body).map_err(|_| ResetProblem::Failed)?;
+    match response.status().as_u16() {
+        401 | 403 => return Err(ResetProblem::SignedOut),
+        200..=299 => {}
+        _ => return Err(ResetProblem::Failed),
+    }
+    let body: serde_json::Value = response.body_mut().read_json().map_err(|_| ResetProblem::Failed)?;
+    (query.parse)(&body).ok_or(ResetProblem::Failed)
 }
 
 /// 读凭据、问接口。不带令牌的错误原因。

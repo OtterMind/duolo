@@ -1108,11 +1108,11 @@ mod tests {
         let page = |events: Vec<TaskEvent>, latest: u64| DesktopMessage::Events { task, events, latest };
         let latest = |got: Vec<DesktopMessage>| {
             got.iter()
-                .filter_map(|m| match m {
+                .rev()
+                .find_map(|m| match m {
                     DesktopMessage::Events { latest, .. } => Some(*latest),
                     _ => None,
                 })
-                .last()
                 .unwrap()
         };
         let now = Instant::now();

@@ -480,6 +480,7 @@
   "mobile.voice.input": "Input vocale",
   "mobile.voice.edit": "Modifica prima",
   "mobile.voice.listening": "In ascolto…",
+  "mobile.voice.connecting": "Rete lenta, connessione in corso… Continua a parlare, non si perde nulla.",
   "mobile.voice.gestures": "Scorri su per modificare · a sinistra per annullare",
   "mobile.voice.releaseEdit": "Rilascia per modificare",
   "mobile.voice.releaseCancel": "Rilascia per annullare",

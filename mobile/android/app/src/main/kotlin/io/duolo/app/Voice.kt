@@ -3,6 +3,8 @@ package io.duolo.app
 import io.duolo.app.core.AppError
 import io.duolo.app.core.VoiceHints
 import io.duolo.app.core.VoiceStream
+import io.duolo.app.core.VoiceTiming
+import io.duolo.app.core.VoiceWarmer
 import android.annotation.SuppressLint
 import android.Manifest
 import android.app.Application
@@ -42,6 +44,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -82,7 +85,7 @@ import kotlin.math.sqrt
  * 带上任务的热词和对话。长按确认后开始录，连服务器的同时先把声音存着，连上后一起发过去，开头说的话不会丢。
  * 状态只在主线程上改。
  */
-class VoiceSession(private val app: Application, private val http: OkHttpClient) {
+class VoiceSession(private val app: Application, private val http: OkHttpClient, private val warm: VoiceWarmer) {
     enum class Target { Send, Edit, Cancel }
 
     var visible by mutableStateOf(false)
@@ -97,6 +100,10 @@ class VoiceSession(private val app: Application, private val http: OkHttpClient)
     var level by mutableFloatStateOf(0f)
         private set
     var startedAt by mutableLongStateOf(0L)
+        private set
+
+    /** Still not connected a while after the microphone opened: the panel says the network is slow. */
+    var slow by mutableStateOf(false)
         private set
 
     private val scope = CoroutineScope(Dispatchers.Main.immediate)
@@ -137,14 +144,20 @@ class VoiceSession(private val app: Application, private val http: OkHttpClient)
         val pcm = Channel<ByteArray>(Channel.UNLIMITED)
         recording = record(pcm)
         session = scope.launch {
-            var connected: VoiceStream? = null
+            launch {
+                delay(VoiceTiming.SLOW_AFTER_MS)
+                if (stream == null) slow = true
+            }
+            var connected: VoiceStream? = warm.take(route.first, route.second)
             while (connected == null) {
                 connected = try {
-                    VoiceStream.open(route.first, route.second, hints, http)
+                    VoiceStream.connect(route.first, route.second, http)
                 } catch (e: AppError) {
-                    // 网络慢或断了一下：还按着就接着连，声音一直攒着，连上后一起发。
-                    if (e.code == "voiceOffline" && !finishing && visible) {
-                        delay(RETRY_DELAY_MS)
+                    // Slow or briefly broken network: keep trying while the sound piles up, to be sent once connected;
+                    // also after the user has finished, until GIVE_UP_AFTER_MS.
+                    val trying = SystemClock.elapsedRealtime() - startedAt < VoiceTiming.GIVE_UP_AFTER_MS
+                    if (e.code == "voiceOffline" && visible && trying) {
+                        delay(VoiceTiming.RETRY_MS)
                         continue
                     }
                     if (finishing) {
@@ -161,6 +174,8 @@ class VoiceSession(private val app: Application, private val http: OkHttpClient)
             // 连服务器的时候已经取消了。
             if (!visible) return@launch opened.cancel()
             stream = opened
+            slow = false
+            opened.begin(hints)
             // 先发连上之前攒下的，再接着发；松手后告诉服务器说完了。
             launch {
                 for (chunk in pcm) opened.send(chunk)
@@ -248,7 +263,8 @@ class VoiceSession(private val app: Application, private val http: OkHttpClient)
         if (!visible) return
         val said = hints.fixNames(text.trim())
         val edit = target == Target.Edit
-        val failure = failure
+        // Never connected: what was said couldn't be recognized.
+        val failure = failure ?: AppError("voiceOffline").takeIf { stream == null }
         val brief = heldMillis < BRIEF_MS
         end()
         when {
@@ -269,13 +285,11 @@ class VoiceSession(private val app: Application, private val http: OkHttpClient)
         finishing = false
         visible = false
         level = 0f
+        slow = false
     }
 
     private companion object {
         const val RATE = 16_000
-
-        /** 还按着时连不上，隔多久再连。 */
-        const val RETRY_DELAY_MS = 1_000L
 
         /** 说完后等最终结果最长多久。 */
         const val FINAL_TIMEOUT_MS = 20_000L
@@ -305,6 +319,11 @@ fun VoiceButton(modifier: Modifier = Modifier, prominent: Boolean = false, done:
     val model = LocalModel.current
     if (model.overview?.voice?.disabled == true) return
     val voice = model.voice
+    // While a microphone is on screen a voice connection is kept ready (`AppModel.warmVoice`).
+    DisposableEffect(Unit) {
+        model.voiceButton(true)
+        onDispose { model.voiceButton(false) }
+    }
     val haptics = LocalHapticFeedback.current
     val onDone by rememberUpdatedState(done)
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -420,7 +439,7 @@ private fun VoicePanel() {
     ) {
         val empty = voice.text.isEmpty()
         Label(
-            if (empty) t("mobile.voice.listening") else voice.text, Modifier.fillMaxWidth().defaultMinSize(minHeight = 60.dp), size = 17.sp,
+            if (!empty) voice.text else if (voice.slow) t("mobile.voice.connecting") else t("mobile.voice.listening"), Modifier.fillMaxWidth().defaultMinSize(minHeight = 60.dp), size = 17.sp,
             color = if (empty || cancelling) palette.muted else palette.text,
             style = LocalTextStyle.current.copy(textDecoration = if (cancelling && !empty) TextDecoration.LineThrough else null),
         )

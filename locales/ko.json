@@ -480,6 +480,7 @@
   "mobile.voice.input": "음성 입력",
   "mobile.voice.edit": "먼저 수정",
   "mobile.voice.listening": "듣는 중…",
+  "mobile.voice.connecting": "네트워크가 느려 연결 중입니다… 계속 말씀하셔도 내용은 사라지지 않아요.",
   "mobile.voice.gestures": "위로 밀어 수정 · 왼쪽으로 밀어 취소",
   "mobile.voice.releaseEdit": "놓으면 수정",
   "mobile.voice.releaseCancel": "놓으면 취소",

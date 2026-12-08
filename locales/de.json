@@ -480,6 +480,7 @@
   "mobile.voice.input": "Spracheingabe",
   "mobile.voice.edit": "Erst bearbeiten",
   "mobile.voice.listening": "Hört zu …",
+  "mobile.voice.connecting": "Langsames Netz, Verbindung wird hergestellt … Sprich ruhig weiter, nichts geht verloren.",
   "mobile.voice.gestures": "Nach oben: bearbeiten · nach links: abbrechen",
   "mobile.voice.releaseEdit": "Loslassen zum Bearbeiten",
   "mobile.voice.releaseCancel": "Loslassen zum Abbrechen",

@@ -13,6 +13,8 @@ final class VoiceInput {
     private(set) var text = ""
     private(set) var level: CGFloat = 0
     private(set) var startedAt = Date.now
+    /// Still not connected a while after the microphone opened: the panel says the network is slow.
+    private(set) var slow = false
 
     private var engine: AVAudioEngine?
     /// 录到的声音；连上服务器之前先攒在里面。
@@ -36,11 +38,10 @@ final class VoiceInput {
 
     /// 说完后等最终结果最长多久。
     private static let finalTimeout: Duration = .seconds(20)
-    /// 还按着时连不上，隔多久再连。
-    private static let retryDelay: Duration = .seconds(1)
 
-    /// 麦克风开起来就返回，连服务器在后台进行；按着的时候遇到重连也解决不了的错误时调用 `failed`。
-    func start(server: URL, token: String, hints: VoiceHints, failed: @escaping (AppError) -> Void) async throws {
+    /// Returns once the microphone is on; connecting happens meanwhile (with the connection `warm` has ready, if any).
+    /// Calls `failed` on an error that trying again won't fix while the user is still talking.
+    func start(server: URL, token: String, warm: VoiceWarmer, hints: VoiceHints, failed: @escaping (AppError) -> Void) async throws {
         guard phase == .idle else { return }
         phase = .starting
         generation += 1
@@ -69,21 +70,29 @@ final class VoiceInput {
         self.feed = feed
         phase = .listening
         startedAt = .now
-        connection = Task { await connect(server: server, token: token, pcm: pcm) }
+        connection = Task { await connect(server: server, token: token, warm: warm, pcm: pcm) }
     }
 
-    private func connect(server: URL, token: String, pcm: AsyncStream<Data>) async {
-        let stream: VoiceStream
-        while true {
+    private func connect(server: URL, token: String, warm: VoiceWarmer, pcm: AsyncStream<Data>) async {
+        let clock = ContinuousClock()
+        let opened = clock.now
+        let slowly = Task { [weak self] in
+            try? await Task.sleep(for: VoiceTiming.slowAfter)
+            guard let self, !Task.isCancelled, self.phase == .listening, self.stream == nil else { return }
+            self.slow = true
+        }
+        defer { slowly.cancel() }
+        var ready = warm.take(server: server, token: token)
+        while ready == nil {
             do {
-                stream = try await VoiceStream.open(server: server, token: token, hints: hints)
-                break
+                ready = try await VoiceStream.connect(server: server, token: token)
             } catch {
                 guard phase == .listening, !Task.isCancelled else { return }
                 let error = error as? AppError ?? AppError("voiceOffline")
-                // 网络慢或断了一下：还按着就接着连，声音一直攒着，连上后一起发。
-                if error.code == "voiceOffline", !stopping {
-                    try? await Task.sleep(for: Self.retryDelay)
+                // Slow or briefly broken network: keep trying while the sound piles up, to be sent once connected;
+                // also after the user has finished, until `giveUpAfter`.
+                if error.code == "voiceOffline", clock.now - opened < VoiceTiming.giveUpAfter {
+                    try? await Task.sleep(for: VoiceTiming.retry)
                     guard phase == .listening, !Task.isCancelled else { return }
                     continue
                 }
@@ -97,11 +106,13 @@ final class VoiceInput {
                 return
             }
         }
-        guard phase == .listening, !Task.isCancelled else {
-            stream.cancel()
+        guard let stream = ready, phase == .listening, !Task.isCancelled else {
+            ready?.cancel()
             return
         }
         self.stream = stream
+        slow = false
+        stream.begin(hints)
         let generation = generation
         Task { [weak self] in
             for await event in stream.events {
@@ -203,7 +214,8 @@ final class VoiceInput {
             }
         }
         let said = hints.fixNames((final ?? text).trimmingCharacters(in: .whitespacesAndNewlines))
-        let failure = failure
+        // Never connected: what was said couldn't be recognized.
+        let failure = failure ?? (stream == nil ? AppError("voiceOffline") : nil)
         reset()
         if said.isEmpty, let failure { throw failure }
         return said
@@ -233,6 +245,7 @@ final class VoiceInput {
         stream = nil
         phase = .idle
         level = 0
+        slow = false
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 }
@@ -270,7 +283,7 @@ final class VoiceSession {
             // 还没开始就已经松手取消了。
             guard visible else { return }
             do {
-                try await input.start(server: route.server, token: route.token, hints: hints) { [weak self] error in
+                try await input.start(server: route.server, token: route.token, warm: model.voiceWarmer, hints: hints) { [weak self] error in
                     self?.visible = false
                     model.problem = error
                 }
@@ -342,6 +355,8 @@ struct VoiceButton: View {
 
     private var microphone: some View {
         Icon("mic", size: prominent ? 18 : 22)
+            .onAppear { model.voiceButton(shown: true) }
+            .onDisappear { model.voiceButton(shown: false) }
             .foregroundStyle(prominent ? Palette.bg : Palette.text)
             .frame(width: prominent ? 36 : 44, height: prominent ? 36 : 44)
             .background(prominent ? Palette.text : .clear, in: .circle)
@@ -450,7 +465,7 @@ struct VoiceOverlay: View {
             VStack {
                 Spacer()
                 VStack(alignment: .leading, spacing: 20) {
-                    Text(voice.text.isEmpty ? model.t("mobile.voice.listening") : voice.text)
+                    Text(voice.text.isEmpty ? model.t(voice.slow ? "mobile.voice.connecting" : "mobile.voice.listening") : voice.text)
                         .font(.app(17)).foregroundStyle(voice.text.isEmpty || target == .cancel ? Palette.muted : Palette.text)
                         .strikethrough(target == .cancel && !voice.text.isEmpty)
                         .frame(maxWidth: .infinity, minHeight: 60, alignment: .topLeading)

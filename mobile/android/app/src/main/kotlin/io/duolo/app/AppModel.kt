@@ -16,6 +16,7 @@ import io.duolo.app.core.Pending
 import io.duolo.app.core.PlanOverview
 import io.duolo.app.core.VoiceHints
 import io.duolo.app.core.VoiceOverview
+import io.duolo.app.core.VoiceWarmer
 import io.duolo.app.core.Command
 import io.duolo.app.core.Computer
 import io.duolo.app.core.LocalStore
@@ -154,8 +155,18 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
     private val secrets = KeystoreSecrets(app)
     private val http = defaultHttp()
 
+    /** A voice connection made before the user speaks; see [warmVoice]. */
+    private val voiceWarmer = VoiceWarmer(http, scope)
+
     /** 正在进行的语音输入，面板由最上层的界面画。 */
-    val voice = VoiceSession(app, http)
+    val voice = VoiceSession(app, http, voiceWarmer)
+
+    /** Microphone buttons on screen. */
+    private var voiceButtons = 0
+    private var foreground = false
+
+    /** The computer whose server a voice connection is kept ready for. */
+    private var voiceWarmFor: String? = null
     private val transport = OkHttpTransport(http)
     private val pairing = Pairing(store, secrets, http)
     private var engine: SyncEngine? = null
@@ -231,6 +242,9 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         accountsAsked = null
         link = SyncEngine.Link.Connecting
         prefs.edit { putString("computer", computer?.id) }
+        // Paired again or another computer: the kept voice connection may have the old server or token.
+        voiceWarmer.release()
+        voiceWarmFor = null
         project = computer?.let { prefs.getString("scope.${it.id}", null) }
         reloadOverview()
         reloadOutbox()
@@ -367,6 +381,8 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
     // ---- 前后台 ----
 
     override fun onStart(owner: LifecycleOwner) {
+        foreground = true
+        warmVoice()
         background?.cancel()
         refreshNotificationStatus()
         // Notifications are withdrawn once the computer's overview comes (`reloadOverview(fresh = true)`).
@@ -377,6 +393,8 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
     }
 
     override fun onStop(owner: LifecycleOwner) {
+        foreground = false
+        warmVoice()
         // 留一点时间把刚发的送出去，再断开。
         background = scope.launch {
             delay(5_000)
@@ -390,6 +408,7 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
     private fun reloadOverview(fresh: Boolean = false) {
         overview = current?.let { store.overview(it.id) }
         if (overview?.voice?.disabled == true) voice.disable()
+        warmVoice()
         // 调度 bot 置顶，不放进任务列表。
         val all = TaskRow.rows(overview?.tasks.orEmpty())
         rows = all.filter { it.id != overview?.bot }
@@ -763,6 +782,23 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
     fun pending(task: Long): List<OutboxItem> = outbox.filter { it.command.task == task }
 
     val computerOnline: Boolean get() = link == SyncEngine.Link.Connected(true)
+
+    fun voiceButton(shown: Boolean) {
+        voiceButtons += if (shown) 1 else -1
+        warmVoice()
+    }
+
+    /**
+     * Keeps a voice connection ready while a microphone button is on screen and the app is in front, so speaking
+     * doesn't wait for a new connection, which mobile networks sometimes refuse for a while ([VoiceWarmer]).
+     */
+    private fun warmVoice() {
+        val wanted = current?.id?.takeIf { foreground && voiceButtons > 0 && overview?.voice?.disabled != true }
+        if (wanted == voiceWarmFor) return
+        voiceWarmFor = wanted
+        val route = if (wanted != null) voiceRoute() else null
+        if (route != null) voiceWarmer.keep(route.first, route.second) else voiceWarmer.release()
+    }
 
     /** 语音识别用当前电脑配对的服务器和登录凭据；没配对时为空。 */
     fun voiceRoute(): Pair<String, String>? {

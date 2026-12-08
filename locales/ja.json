@@ -480,6 +480,7 @@
   "mobile.voice.input": "音声入力",
   "mobile.voice.edit": "編集してから送信",
   "mobile.voice.listening": "聞いています…",
+  "mobile.voice.connecting": "ネットワークが遅く、接続中です…話し続けても大丈夫、内容は失われません。",
   "mobile.voice.gestures": "上にスライドで編集・左でキャンセル",
   "mobile.voice.releaseEdit": "離すと編集",
   "mobile.voice.releaseCancel": "離すと取り消し",

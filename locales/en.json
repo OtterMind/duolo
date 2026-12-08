@@ -480,6 +480,7 @@
   "mobile.voice.input": "Voice input",
   "mobile.voice.edit": "Edit first",
   "mobile.voice.listening": "Listening…",
+  "mobile.voice.connecting": "Slow network, still connecting… Keep talking, nothing is lost.",
   "mobile.voice.gestures": "Slide up to edit · left to cancel",
   "mobile.voice.releaseEdit": "Release to edit",
   "mobile.voice.releaseCancel": "Release to cancel",

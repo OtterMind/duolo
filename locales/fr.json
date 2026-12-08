@@ -480,6 +480,7 @@
   "mobile.voice.input": "Saisie vocale",
   "mobile.voice.edit": "Modifier d’abord",
   "mobile.voice.listening": "Écoute…",
+  "mobile.voice.connecting": "Réseau lent, connexion en cours… Continuez à parler, rien n'est perdu.",
   "mobile.voice.gestures": "Glissez vers le haut pour modifier · à gauche pour annuler",
   "mobile.voice.releaseEdit": "Relâchez pour modifier",
   "mobile.voice.releaseCancel": "Relâchez pour annuler",

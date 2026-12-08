@@ -70,6 +70,13 @@ final class AppModel {
 
     /// 正在进行的语音输入，面板由最上层的界面画。
     let voice = VoiceSession()
+    /// A voice connection made before the user speaks; see `warmVoice`.
+    let voiceWarmer = VoiceWarmer()
+    /// Microphone buttons on screen.
+    @ObservationIgnored private var voiceButtons = 0
+    @ObservationIgnored private var foreground = true
+    /// The computer whose server a voice connection is kept ready for.
+    @ObservationIgnored private var voiceWarmFor: String?
 
     private let defaults = UserDefaults.standard
     private let store: LocalStore
@@ -172,6 +179,9 @@ final class AppModel {
         accountsAsked = nil
         link = .connecting
         defaults.set(computer?.id, forKey: "computer")
+        // Paired again or another computer: the kept voice connection may have the old server or token.
+        voiceWarmer.release()
+        voiceWarmFor = nil
         project = computer.flatMap { defaults.string(forKey: "scope.\($0.id)") }
         reloadOverview()
         reloadOutbox()
@@ -246,6 +256,8 @@ final class AppModel {
     // MARK: 前后台
 
     func becameActive() {
+        foreground = true
+        warmVoice()
         Task {
             await engine?.start()
             await engine?.refresh()
@@ -313,6 +325,8 @@ final class AppModel {
     }
 
     func wentToBackground() {
+        foreground = false
+        warmVoice()
         // 留一点时间把刚发的送出去，再断开。
         let app = UIApplication.shared
         let id = app.beginBackgroundTask()
@@ -329,6 +343,7 @@ final class AppModel {
     private func reloadOverview(fresh: Bool = false) {
         overview = current.flatMap { try? store.overview($0.id) }
         if overview?.voice.disabled == true { voice.disable() }
+        warmVoice()
         applyTheme()
         // 调度 bot 置顶，不放进任务列表。
         let all = TaskRow.rows(overview?.tasks ?? [])
@@ -774,6 +789,24 @@ final class AppModel {
     var computerOnline: Bool { link == .connected(computerOnline: true) }
 
     // MARK: 语音
+
+    func voiceButton(shown: Bool) {
+        voiceButtons += shown ? 1 : -1
+        warmVoice()
+    }
+
+    /// Keeps a voice connection ready while a microphone button is on screen and the app is in front, so speaking
+    /// doesn't wait for a new connection, which mobile networks sometimes refuse for a while (`VoiceWarmer`).
+    private func warmVoice() {
+        let wanted = foreground && voiceButtons > 0 && overview?.voice.disabled != true ? current?.id : nil
+        guard wanted != voiceWarmFor else { return }
+        voiceWarmFor = wanted
+        if wanted != nil, let route = voiceRoute() {
+            voiceWarmer.keep(server: route.server, token: route.token)
+        } else {
+            voiceWarmer.release()
+        }
+    }
 
     /// 语音识别用当前电脑配对的服务器和登录凭据；没配对时为空。
     func voiceRoute() -> (server: URL, token: String)? {

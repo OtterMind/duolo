@@ -480,6 +480,7 @@
   "mobile.voice.input": "Голосовой ввод",
   "mobile.voice.edit": "Сначала изменить",
   "mobile.voice.listening": "Слушаю…",
+  "mobile.voice.connecting": "Медленная сеть, подключаемся… Говорите дальше, ничего не потеряется.",
   "mobile.voice.gestures": "Вверх — изменить · влево — отменить",
   "mobile.voice.releaseEdit": "Отпустите для правки",
   "mobile.voice.releaseCancel": "Отпустите для отмены",

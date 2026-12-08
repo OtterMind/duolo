@@ -480,6 +480,7 @@
   "mobile.voice.input": "Nhập bằng giọng nói",
   "mobile.voice.edit": "Sửa trước",
   "mobile.voice.listening": "Đang nghe…",
+  "mobile.voice.connecting": "Mạng chậm, đang kết nối… Cứ nói tiếp, không mất gì đâu.",
   "mobile.voice.gestures": "Vuốt lên để sửa · sang trái để hủy",
   "mobile.voice.releaseEdit": "Thả để sửa",
   "mobile.voice.releaseCancel": "Thả để hủy",

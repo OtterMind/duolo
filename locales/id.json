@@ -480,6 +480,7 @@
   "mobile.voice.input": "Input suara",
   "mobile.voice.edit": "Ubah dulu",
   "mobile.voice.listening": "Mendengarkan…",
+  "mobile.voice.connecting": "Jaringan lambat, sedang menghubungkan… Terus bicara, tidak ada yang hilang.",
   "mobile.voice.gestures": "Geser ke atas untuk mengedit · ke kiri untuk batal",
   "mobile.voice.releaseEdit": "Lepas untuk mengubah",
   "mobile.voice.releaseCancel": "Lepas untuk batal",

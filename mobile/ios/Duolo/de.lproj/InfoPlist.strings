@@ -1,3 +1,3 @@
 /* 由 mobile/scripts/gen-ios-strings.mjs 生成 */
-NSCameraUsageDescription = "Duolo verwendet die Kamera, um den Code auf deinem Computer zu scannen.";
+NSCameraUsageDescription = "Duolo verwendet die Kamera, um den auf deinem Computer angezeigten Code zu scannen und Fotos für deine Agenten aufzunehmen.";
 NSMicrophoneUsageDescription = "Duolo verwendet das Mikrofon, damit du mit deinen Coding-Agenten sprechen kannst.";

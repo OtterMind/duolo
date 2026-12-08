@@ -26,6 +26,8 @@ final class AppModel {
     private(set) var opened: OpenedTask?
     /// 刚送到电脑、对话里还没出现的话（见 `sent(for:)`）。
     private(set) var echoes: [Echo] = []
+    /// Queued messages whose images are going up now, and how many are up (`SyncEngine.uploading`).
+    private(set) var uploading: [String: Int] = [:]
     /// 要告诉用户的错误，显示几秒。
     var problem: AppError?
     /// 等用户确认的配对链接。
@@ -46,6 +48,7 @@ final class AppModel {
         let id: String
         let task: Int64
         let text: String
+        var images: [MessageImage] = []
         let after: Int64
         let at: Date
     }
@@ -85,6 +88,8 @@ final class AppModel {
 
     private let defaults = UserDefaults.standard
     private let store: LocalStore
+    /// The images this phone sent (docs/design/attachments.md).
+    let images = ImageStore(directory: URL.applicationSupportDirectory.appending(path: "attachments"))
     private let secrets: any SecretStore = Keychain()
     /// 和通知扩展共用的钥匙串：扩展用它解开推送。
     private let pushKeys = PushKeychain(group: Bundle.main.object(forInfoDictionaryKey: "DuoloKeychainGroup") as? String)
@@ -194,7 +199,7 @@ final class AppModel {
         reloadOutbox()
         guard let computer else { return }
         guard let secret = try? secrets.load(computer.id),
-            let engine = try? SyncEngine(computer: computer, secrets: secret, store: store)
+            let engine = try? SyncEngine(computer: computer, secrets: secret, store: store, images: images)
         else {
             // 钥匙串里没有（例如从备份恢复到新手机）：要重新配对。
             link = .unlinked
@@ -216,7 +221,9 @@ final class AppModel {
             reloadComputers()
         case .overview: reloadOverview(fresh: true)
         case .task(let id): if opened?.id == id { reloadTask() }
-        case .outbox: reloadOutbox()
+        case .outbox:
+            reloadOutbox()
+            if let engine { Task { uploading = await engine.uploading } }
         case .failure(let error): problem = error
         case .accounts(let next):
             // Answers may cross: the one put together last wins.
@@ -383,12 +390,12 @@ final class AppModel {
         guard let current else { return }
         // 放进发件箱时对话到了第几条：电脑可能先把这句话推回来、再回"送到了"，到那时再记就晚了。
         for item in outbox where queuedAfter[item.id] == nil {
-            if case .sendMessage(let task, _) = item.command { queuedAfter[item.id] = (try? store.lastSeq(current.id, task)) ?? 0 }
+            if case .sendMessage(let task, _, _) = item.command { queuedAfter[item.id] = (try? store.lastSeq(current.id, task)) ?? 0 }
         }
         for item in before where item.state != .failed && !outbox.contains(where: { $0.id == item.id }) {
-            if case .sendMessage(let task, let text) = item.command {
+            if case .sendMessage(let task, let text, let images) = item.command {
                 let after = queuedAfter.removeValue(forKey: item.id) ?? (try? store.lastSeq(current.id, task)) ?? 0
-                echoes.append(Echo(id: item.id, task: task, text: text, after: after, at: .now))
+                echoes.append(Echo(id: item.id, task: task, text: text, images: images, after: after, at: .now))
             }
         }
         let waiting = Set(outbox.map(\.id))
@@ -883,6 +890,25 @@ final class AppModel {
     }
 
     func discard(_ item: OutboxItem) { Task { try? await engine?.discard(item.id) } }
+
+    // MARK: Images
+
+    /// Whether images can go with a message to `task`, or with a new task when nil: the computer must know how.
+    func takesImages(_ task: TaskOverview?) -> Bool {
+        guard let overview else { return false }
+        return task.map { overview.availability(Feature.images, task: $0).isAvailable } ?? overview.features.contains(Feature.images)
+    }
+
+    /// Keeps a picked or taken photo for a message; nil (and says why) when it can't be read.
+    func addImage(_ data: Data) async -> MessageImage? {
+        let images = images
+        let image = await Task.detached(priority: .userInitiated) { images.add(data) }.value
+        if image == nil { problem = AppError("imageUnreadable") }
+        return image
+    }
+
+    /// The file of an image this phone sent; nil for one sent from the computer.
+    func imageFile(_ image: MessageImage) -> URL? { images.file(image) }
 
     /// 给这个任务的、还没送到或没成功的话。
     func pending(for task: Int64) -> [OutboxItem] { outbox.filter { $0.command.task == task } }

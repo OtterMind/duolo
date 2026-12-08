@@ -5,8 +5,10 @@ public let wireVersion = 1
 
 /// 让电脑做的事，和 crates/duolo-core/src/event.rs 的 `Command` 一致。
 public enum Command: Codable, Hashable, Sendable {
-    case createTask(project: String, prompt: String, base: String?, writer: String?, reviewer: String?)
-    case sendMessage(task: Int64, text: String)
+    /// `images` need `Feature.images`, like those of `sendMessage`.
+    case createTask(project: String, prompt: String, base: String?, writer: String?, reviewer: String?, images: [MessageImage] = [])
+    /// The text may be empty when images go with it; those need `Feature.images`.
+    case sendMessage(task: Int64, text: String, images: [MessageImage] = [])
     case answer(task: Int64, option: Int, prompt: Int64)
     /// 照着电脑终端的画面按键（`keys` 见 `ScreenKey`）；`screen` 是按的时候看到的画面，电脑上的已经变了就不按。
     case pressKeys(task: Int64, keys: [String], screen: String)
@@ -65,7 +67,7 @@ public enum Command: Codable, Hashable, Sendable {
         case .createTask, .openBot, .newBotConversation, .approvePlan, .discardPlan, .cancelWake, .setAutomationEnabled, .runAutomation,
             .chooseAccount, .changeAccount, .setAutoSwitchAccount:
             nil
-        case .sendMessage(let task, _), .answer(let task, _, _), .pressKeys(let task, _, _), .interrupt(let task), .startReview(let task),
+        case .sendMessage(let task, _, _), .answer(let task, _, _), .pressKeys(let task, _, _), .interrupt(let task), .startReview(let task),
             .closeTask(let task), .resumeSession(let task), .decideFinding(let task, _, _), .decideFindingSeen(let task, _, _, _, _), .reviewWith(let task, _, _),
             .setReviewer(let task, _), .cancelReview(let task, _), .sendFindings(let task, _, _), .handoff(let task, _, _, _, _):
             task
@@ -81,13 +83,24 @@ public enum Command: Codable, Hashable, Sendable {
         case .handoff: Feature.handoff
         case .chooseAccount, .changeAccount, .setAutoSwitchAccount: Feature.accounts
         case .decideFindingSeen: Feature.decideSeen
+        case .sendMessage(_, _, let images) where !images.isEmpty: Feature.images
+        case .createTask(_, _, _, _, _, let images) where !images.isEmpty: Feature.images
         default: nil
+        }
+    }
+
+    /// The images that go with it.
+    public var images: [MessageImage] {
+        switch self {
+        case .sendMessage(_, _, let images), .createTask(_, _, _, _, _, let images): images
+        default: []
         }
     }
 
     private enum Keys: String, CodingKey {
         case type, project, prompt, repo, base, branch, writer, reviewer, task, text, option, keys, screen, plan, item, decision
         case automation, enabled, items, wake, focus, agent, run, round, to, mode, request, seen, account, on, revision, previous, version, expected
+        case images
     }
 
     public init(from decoder: Decoder) throws {
@@ -98,8 +111,12 @@ public enum Command: Codable, Hashable, Sendable {
             self = .createTask(
                 project: try c.decode(String.self, forKey: .project), prompt: try c.decode(String.self, forKey: .prompt),
                 base: try c.decodeIfPresent(String.self, forKey: .base), writer: try c.decodeIfPresent(String.self, forKey: .writer),
-                reviewer: try c.decodeIfPresent(String.self, forKey: .reviewer))
-        case "send_message": self = .sendMessage(task: try task(), text: try c.decode(String.self, forKey: .text))
+                reviewer: try c.decodeIfPresent(String.self, forKey: .reviewer),
+                images: try c.decodeIfPresent([MessageImage].self, forKey: .images) ?? [])
+        case "send_message":
+            self = .sendMessage(
+                task: try task(), text: try c.decode(String.self, forKey: .text),
+                images: try c.decodeIfPresent([MessageImage].self, forKey: .images) ?? [])
         case "answer":
             self = .answer(task: try task(), option: try c.decode(Int.self, forKey: .option), prompt: try c.decode(Int64.self, forKey: .prompt))
         case "press_keys":
@@ -148,7 +165,7 @@ public enum Command: Codable, Hashable, Sendable {
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: Keys.self)
         switch self {
-        case .createTask(let project, let prompt, let base, let writer, let reviewer):
+        case .createTask(let project, let prompt, let base, let writer, let reviewer, let images):
             try c.encode("create_task", forKey: .type)
             try c.encode(project, forKey: .project)
             try c.encode(prompt, forKey: .prompt)
@@ -158,10 +175,12 @@ public enum Command: Codable, Hashable, Sendable {
             try c.encode(base, forKey: .base)
             try c.encode(writer, forKey: .writer)
             try c.encode(reviewer, forKey: .reviewer)
-        case .sendMessage(let task, let text):
+            if !images.isEmpty { try c.encode(images, forKey: .images) }
+        case .sendMessage(let task, let text, let images):
             try c.encode("send_message", forKey: .type)
             try c.encode(task, forKey: .task)
             try c.encode(text, forKey: .text)
+            if !images.isEmpty { try c.encode(images, forKey: .images) }
         case .answer(let task, let option, let prompt):
             try c.encode("answer", forKey: .type)
             try c.encode(task, forKey: .task)

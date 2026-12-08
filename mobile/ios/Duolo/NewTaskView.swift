@@ -13,6 +13,8 @@ struct NewTaskView: View {
     @State private var writer: String?
     @State private var reviewer: String?
     @State private var sending = false
+    /// Images that go with the request.
+    @State private var images: [MessageImage] = []
     @FocusState private var focused: Bool
 
     init(initial: String = "") {
@@ -47,6 +49,7 @@ struct NewTaskView: View {
                 VStack(alignment: .leading, spacing: 12) {
                     TextField(t("mobile.new.prompt"), text: $prompt, axis: .vertical)
                         .font(.app(17)).lineLimit(4...16).focused($focused)
+                    if !images.isEmpty { DraftImages(images: $images).padding(.horizontal, -16) }
                     HStack(spacing: 8) {
                         Button { withAnimation { expanded.toggle() } } label: {
                             HStack(spacing: 6) {
@@ -57,6 +60,7 @@ struct NewTaskView: View {
                             .font(.app(14, relativeTo: .subheadline)).foregroundStyle(Palette.muted).frame(minHeight: 44).contentShape(Rectangle())
                         }
                         Spacer(minLength: 0)
+                        if model.takesImages(nil) { ImageButton(images: $images).frame(height: 44) }
                         VoiceButton { said, _ in prompt = prompt.isEmpty ? said : prompt + "\n" + said }.frame(width: 44, height: 44)
                     }
                     if expanded { options }
@@ -111,7 +115,7 @@ struct NewTaskView: View {
         guard let chosen else { return }
         sending = true
         Task {
-            let ok = await model.submit(.createTask(project: chosen.id, prompt: text, base: base, writer: selectedAgent(writer), reviewer: overview?.reviewsDisabled == true ? nil : selectedAgent(reviewer)))
+            let ok = await model.submit(.createTask(project: chosen.id, prompt: text, base: base, writer: selectedAgent(writer), reviewer: overview?.reviewsDisabled == true ? nil : selectedAgent(reviewer), images: images))
             sending = false
             if ok {
                 // 只看一个项目时换到新任务的项目，看全部时不动。

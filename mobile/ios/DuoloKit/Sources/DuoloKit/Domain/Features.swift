@@ -12,6 +12,8 @@ public enum Feature {
     public static let decideSeen = "decide_seen"
     /// The files a task changed and their diffs (`PhoneMessage.changes`, `.fileDiff`).
     public static let changes = "changes"
+    /// Images with messages and new tasks, sealed onto the server first.
+    public static let images = "images"
 }
 
 /// What this phone can read beyond the first version, told to the computer with every sync.

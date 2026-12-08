@@ -119,6 +119,12 @@ extension JSONValue {
                 #expect(o.voice.disabled && o.voice.organize && o.voice.words == ["Tauri", "Claude Code"])
                 #expect(o.theme?.colors(dark: false) == ["bg": 0xFFF5F7, "text": 0x3B2A2F, "green": 0x07C160, "greenText": 0x3B6A4A])
                 #expect(o.theme?.colors(dark: true)["bg"] == 0x1E1E2E && o.theme?.colors(dark: true)["dim"] == nil)
+            case .events(_, let events, _) where c["name"].string == "message with images":
+                kinds.append("images")
+                let image = events[0].images[0]
+                #expect(events[0].kind == .message(fromUser: true, text: "Why is this red?") && events[0].images.count == 1)
+                #expect(image.id == "q3Zt0123456789-_abcd" && image.width == 1536 && image.height == 2048 && image.key == nil)
+                #expect(Timeline(events).images[12] == [image])
             case .events(let task, let events, let latest):
                 kinds.append("events")
                 #expect(task == 3 && latest == 13 && events.map(\.seq) == Array(1...13))
@@ -176,7 +182,7 @@ extension JSONValue {
                 Issue.record("\(c["name"].string) was not understood")
             }
         }
-        #expect(kinds == ["overview", "events", "review", "result", "result", "notify", "notify", "notify", "notify", "reviewRound", "reviewRound", "reviewRound", "accounts", "accounts", "changes", "changes", "fileDiff", "fileDiff", "fileDiff"])
+        #expect(kinds == ["overview", "images", "events", "review", "result", "result", "notify", "notify", "notify", "notify", "reviewRound", "reviewRound", "reviewRound", "accounts", "accounts", "changes", "changes", "fileDiff", "fileDiff", "fileDiff"])
     }
 
     @Test func newerDesktopsDoNotBreakOldPhones() throws {

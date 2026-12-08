@@ -62,7 +62,7 @@
 		<true/>
 	</dict>
 	<key>NSCameraUsageDescription</key>
-	<string>Duolo uses the camera to scan the code shown on your computer.</string>
+	<string>Duolo uses the camera to scan the code shown on your computer and to take photos you send to your agents.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Duolo uses the microphone so you can talk to your coding agents.</string>
 	<key>UIAppFonts</key>

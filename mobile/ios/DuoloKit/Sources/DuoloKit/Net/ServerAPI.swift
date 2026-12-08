@@ -64,6 +64,33 @@ public struct ServerAPI: Sendable {
         let _: Ok = try await call("PUT", "/v1/devices/me/push", token: auth, body: JSONEncoder().encode(body))
     }
 
+    /// Keeps an image sealed by this phone on the server for computer `to` (docs/design/attachments.md). Sending the
+    /// same image again is fine. Throws `blobQuotaExceeded` or `imageTooLarge` when the server won't keep it.
+    public func putImage(id: String, sealed: Data, to: String, token: String) async throws {
+        var request = URLRequest(url: server.appending(path: "/v1/blobs/\(id)"), timeoutInterval: 120)
+        request.httpMethod = "PUT"
+        request.setValue("application/octet-stream", forHTTPHeaderField: "content-type")
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "authorization")
+        request.setValue(to, forHTTPHeaderField: "duolo-to")
+        let response: URLResponse
+        let data: Data
+        do {
+            (data, response) = try await session.upload(for: request, from: sealed)
+        } catch {
+            throw AppError.network
+        }
+        switch (response as? HTTPURLResponse)?.statusCode ?? 0 {
+        case 200..<300: return
+        case 401: throw AppError.unauthorized
+        case 413:
+            let code = (try? JSONDecoder().decode(ErrorBody.self, from: data))?.error
+            throw code == "blobQuotaExceeded" ? AppError("blobQuotaExceeded") : AppError("imageTooLarge")
+        // Busy for now: tried again with the rest of the outbox.
+        case 429, 500...: throw AppError.network
+        default: throw AppError("imageUnavailable")
+        }
+    }
+
     /// 解除这台手机：它的登录一起失效。
     public func unlink(device: String, token: String) async throws {
         struct Ok: Decodable {}

@@ -53,6 +53,35 @@ public struct SecureChannel: Sendable {
     }
 }
 
+/// An image sent with a command, sealed onto the server with a key of its own (it goes inside the command) and bound
+/// to the image's id; raw bytes, the same layout as messages. See docs/design/attachments.md.
+public enum ImageSeal {
+    public static func seal(_ image: Data, key: Data, id: String) throws -> Data {
+        try seal(image, key: key, id: id, nonce: ChaChaPoly.Nonce())
+    }
+
+    static func seal(_ image: Data, key: Data, id: String, nonce: ChaChaPoly.Nonce) throws -> Data {
+        guard key.count == 32 else { throw SecureChannel.Failure.badKey }
+        let box = try ChaChaPoly.seal(image, using: SymmetricKey(data: key), nonce: nonce, authenticating: header(id))
+        return Data([1]) + box.combined
+    }
+
+    public static func open(_ sealed: Data, key: Data, id: String) throws -> Data {
+        guard key.count == 32, sealed.count > 29, sealed.first == 1,
+            let box = try? ChaChaPoly.SealedBox(combined: sealed.dropFirst()),
+            let image = try? ChaChaPoly.open(box, using: SymmetricKey(data: key), authenticating: header(id))
+        else { throw SecureChannel.Failure.badMessage }
+        return image
+    }
+
+    /// A new random key.
+    public static func newKey() -> Data {
+        SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }
+    }
+
+    private static func header(_ id: String) -> Data { Data("duolo/blob/v1\n\(id)".utf8) }
+}
+
 /// 这台手机的一对密钥，每次配对新生成。
 public struct DeviceKey: Sendable {
     public let privateKey: Data

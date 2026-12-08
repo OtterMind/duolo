@@ -1,3 +1,3 @@
 /* 由 mobile/scripts/gen-ios-strings.mjs 生成 */
-NSCameraUsageDescription = "Duolo 使用相機掃描電腦上顯示的 QR Code。";
+NSCameraUsageDescription = "Duolo 使用相機掃描電腦上顯示的 QR 碼，以及拍下要傳給 Agent 的照片。";
 NSMicrophoneUsageDescription = "Duolo 使用麥克風聽你說話，把需求交給程式設計 Agent。";

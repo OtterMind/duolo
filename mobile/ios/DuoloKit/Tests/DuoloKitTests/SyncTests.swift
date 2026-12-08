@@ -73,7 +73,10 @@ struct Rig {
     let toPhone: SymmetricKey
     let fromPhone: SymmetricKey
 
-    init(timing: (inout SyncEngine.Timing) -> Void = { _ in }, store existing: LocalStore? = nil) throws {
+    init(
+        timing: (inout SyncEngine.Timing) -> Void = { _ in }, store existing: LocalStore? = nil, images: ImageStore? = nil,
+        session: URLSession = .shared
+    ) throws {
         let desktop = Curve25519.KeyAgreement.PrivateKey()
         let phone = DeviceKey()
         let secret = Data((0..<32).map { UInt8($0) })
@@ -87,7 +90,7 @@ struct Rig {
         timing(&t)
         engine = try SyncEngine(
             computer: computer, secrets: Secrets(token: "t", privateKey: phone.privateKey, secret: secret), store: store, transport: relay,
-            timing: t, now: { 1000 })
+            timing: t, images: images, session: session, now: { 1000 })
         let shared = try desktop.sharedSecretFromKeyAgreement(with: .init(rawRepresentation: phone.publicKey))
         func key(_ d: String) -> SymmetricKey {
             shared.hkdfDerivedSymmetricKey(

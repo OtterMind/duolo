@@ -1,3 +1,3 @@
 /* 由 mobile/scripts/gen-ios-strings.mjs 生成 */
-NSCameraUsageDescription = "Duolo dùng máy ảnh để quét mã hiển thị trên máy tính.";
+NSCameraUsageDescription = "Duolo dùng camera để quét mã hiển thị trên máy tính và chụp ảnh gửi cho các agent của bạn.";
 NSMicrophoneUsageDescription = "Duolo dùng micrô để bạn nói với các agent lập trình.";

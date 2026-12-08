@@ -82,15 +82,25 @@ public actor SyncEngine {
         let round: Int
     }
     private var observers: [UUID: AsyncStream<Change>.Continuation] = [:]
+    /// The images this phone sends (`ImageStore`); none in tests that send no images.
+    private let images: ImageStore?
+    private let api: ServerAPI
+    /// Images sealed onto the server already (their ids), so a message sent again doesn't send them again.
+    private var uploaded: Set<String> = []
+    /// Queued messages whose images are going up now, and how many of them are up.
+    public private(set) var uploading: [String: Int] = [:]
     /// 打开电脑本机网页时在等的请求（见 `SyncEngine+Localhost.swift`）。
     let localhost = LocalhostTunnel()
 
     public init(
         computer: Computer, secrets: Secrets, store: LocalStore, transport: any RelayTransport = URLSessionTransport(), timing: Timing = Timing(),
+        images: ImageStore? = nil, session: URLSession = .shared,
         now: @escaping @Sendable () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) }
     ) throws {
         self.computer = computer
         self.store = store
+        self.images = images
+        api = ServerAPI(server: computer.server, session: session)
         self.transport = transport
         self.timing = timing
         self.now = now
@@ -492,7 +502,43 @@ public actor SyncEngine {
 
     @discardableResult
     private func transmit(_ item: OutboxItem) async -> Bool {
-        await send(.command(id: item.id, at: item.at, command: item.command), id: item.id, transient: item.command.isLive)
+        guard await upload(item) else { return false }
+        return await send(.command(id: item.id, at: item.at, command: item.command), id: item.id, transient: item.command.isLive)
+    }
+
+    /// Seals the images of a queued message onto the server, one after another, before the message goes: the computer
+    /// fetches them when it runs it. False while they can't all go yet; when the server won't keep one, or this phone
+    /// no longer has it, the message fails with why.
+    private func upload(_ item: OutboxItem) async -> Bool {
+        let waiting = item.command.images.filter { $0.key != nil && !uploaded.contains($0.id) }
+        if waiting.isEmpty { return true }
+        // Already going up (sent again while reconnecting): that one sends the message.
+        guard uploading[item.id] == nil else { return false }
+        let total = item.command.images.count
+        uploading[item.id] = total - waiting.count
+        emit(.outbox)
+        defer {
+            uploading[item.id] = nil
+            emit(.outbox)
+        }
+        for image in waiting {
+            do {
+                guard let data = images?.data(image), let key = image.key.flatMap({ Data(base64Encoded: $0) }) else {
+                    throw AppError("imageUnavailable")
+                }
+                let sealed = try ImageSeal.seal(data, key: key, id: image.id)
+                try await api.putImage(id: image.id, sealed: sealed, to: computer.id, token: token)
+                uploaded.insert(image.id)
+                uploading[item.id] = (uploading[item.id] ?? 0) + 1
+                emit(.outbox)
+            } catch let error as AppError where error != .network {
+                try? store.mark(item.id, .failed, error: error.code)
+                return false
+            } catch {
+                return false
+            }
+        }
+        return true
     }
 
     private func request(_ message: PhoneMessage) async {

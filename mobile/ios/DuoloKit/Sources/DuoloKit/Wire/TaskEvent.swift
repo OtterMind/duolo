@@ -13,6 +13,8 @@ public struct TaskEvent: Codable, Hashable, Sendable {
         public let plugins: [String]
     }
     public let transform: PromptTransform?
+    /// The images the user sent with a message.
+    public let images: [MessageImage]
 
     public enum Kind: Hashable, Sendable {
         case taskCreated(title: String, branch: String)
@@ -40,7 +42,7 @@ public struct TaskEvent: Codable, Hashable, Sendable {
 
     private enum Keys: String, CodingKey {
         case task, seq, at, type, title, branch, speaker, text, tool, target, status, question, detail, options
-        case transform, reviewer, ok, verdict, issues, summary, files, insertions, deletions, tokens, window
+        case transform, reviewer, ok, verdict, issues, summary, files, insertions, deletions, tokens, window, images
     }
 
     public init(from decoder: Decoder) throws {
@@ -50,6 +52,7 @@ public struct TaskEvent: Codable, Hashable, Sendable {
         seq = try c.decode(Int64.self, forKey: .seq)
         at = try c.value(.at, or: 0)
         transform = try? c.decode(PromptTransform.self, forKey: .transform)
+        images = (try? c.decode([MessageImage].self, forKey: .images)) ?? []
         kind = (try? Self.kind(c)) ?? .unknown
     }
 

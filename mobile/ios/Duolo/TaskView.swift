@@ -14,6 +14,8 @@ struct TaskView: View {
     var home: Home? = nil
 
     @State private var draft = ""
+    /// Images going with the next message.
+    @State private var draftImages: [MessageImage] = []
     @State private var showSteps = false
     @State private var confirmClose = false
     @State private var reviewing = false
@@ -304,7 +306,7 @@ struct TaskView: View {
             ForEach(items) { entry in
                 Group {
                     switch entry {
-                    case .said(.user(_, let text)): Bubble(text: text)
+                    case .said(.user(let seq, let text)): Bubble(text: text, images: timeline.images[seq] ?? [])
                     // Duolo Bot's options line is dropped: its question waits above the input.
                     case .said(.agent(_, let text)): MarkdownText(isBot ? BotAsk.shown(text) : text)
                     case .said(.steps(let steps)): stepsLine(steps)
@@ -321,7 +323,7 @@ struct TaskView: View {
                 .id(entry.id)
             }
             // 已经送到、电脑还没把它记进对话推回来的话：先照样显示，免得发完一闪不见。
-            ForEach(sent) { Bubble(text: $0.text) }
+            ForEach(sent) { Bubble(text: $0.text, images: $0.images) }
             ForEach(model.pending(for: id)) { PendingBubble(item: $0) }
             Color.clear.frame(height: 1).id(Self.end)
                 .background(GeometryReader { g in Color.clear.preference(key: BottomEdge.self, value: g.frame(in: .named(Self.viewport)).maxY) })
@@ -508,10 +510,12 @@ struct TaskView: View {
                 .padding(.horizontal, -16)
             }
             Composer(text: $draft, focused: $composing, placeholder: isBot ? model.t("bot.placeholder") : model.t("mobile.composer"),
-                     more: isBot ? { moreOpen = true } : nil) { text in
+                     more: isBot ? { moreOpen = true } : nil, images: model.takesImages(row.task) ? $draftImages : nil) { text in
                 // 自己发的话一定要看到：回到底部。
                 atBottom = true
-                Task { await model.submit(.sendMessage(task: id, text: text)) }
+                let images = draftImages
+                draftImages = []
+                Task { await model.submit(.sendMessage(task: id, text: text, images: images)) }
             }
         }
         .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 8)
@@ -526,13 +530,24 @@ struct Composer: View {
     let placeholder: String
     /// Duolo Bot's +: what it can do, follow-ups, history.
     var more: (() -> Void)? = nil
+    /// The images going with the message; nil where none can go (the computer doesn't take them).
+    var images: Binding<[MessageImage]>? = nil
     let send: (String) -> Void
 
     private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var hasImages: Bool { images?.wrappedValue.isEmpty == false }
 
     var body: some View {
+        VStack(spacing: 0) {
+            if let images, hasImages { DraftImages(images: images) }
+            input
+        }
+        .background(Palette.raised, in: .rect(cornerRadius: 26))
+    }
+
+    private var input: some View {
         let t = model.t
-        HStack(alignment: .bottom, spacing: 4) {
+        return HStack(alignment: .bottom, spacing: 4) {
             if let more {
                 Button(action: more) {
                     Icon("plus", size: 18).foregroundStyle(Palette.muted).frame(width: 44, height: 52).contentShape(Rectangle())
@@ -540,9 +555,10 @@ struct Composer: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(t("bot.panelCan"))
             }
+            if let images { ImageButton(images: images) }
             TextField(placeholder, text: $text, axis: .vertical)
-                .lineLimit(1...6).focused(focused).font(.app(16)).padding(.vertical, 14).padding(.leading, more == nil ? 20 : 0)
-            if trimmed.isEmpty {
+                .lineLimit(1...6).focused(focused).font(.app(16)).padding(.vertical, 14).padding(.leading, more == nil && images == nil ? 20 : 0)
+            if trimmed.isEmpty && !hasImages {
                 VoiceButton { said, edit in
                     if edit {
                         text = said
@@ -564,17 +580,22 @@ struct Composer: View {
             }
         }
         .padding(.trailing, 4)
-        .background(Palette.raised, in: .rect(cornerRadius: 26))
     }
 }
 
 struct Bubble: View {
     let text: String
+    var images: [MessageImage] = []
 
     var body: some View {
-        Text(text).textSelection(.enabled).padding(.horizontal, 16).padding(.vertical, 10)
-            .background(Palette.bubble, in: .rect(cornerRadius: 20))
-            .frame(maxWidth: .infinity, alignment: .trailing).padding(.leading, 48)
+        VStack(alignment: .trailing, spacing: 6) {
+            if !images.isEmpty { MessageImages(images: images) }
+            if !text.isEmpty {
+                Text(text).textSelection(.enabled).padding(.horizontal, 16).padding(.vertical, 10)
+                    .background(Palette.bubble, in: .rect(cornerRadius: 20))
+                    .frame(maxWidth: .infinity, alignment: .trailing).padding(.leading, 48)
+            }
+        }
     }
 }
 
@@ -592,12 +613,18 @@ struct PendingBubble: View {
     var body: some View {
         let t = model.t
         let failed = item.state == .failed
+        let images = item.command.images
+        let uploaded = model.uploading[item.id]
         VStack(alignment: .trailing, spacing: 6) {
-            if case .sendMessage(_, let text) = item.command {
-                Text(text).foregroundStyle(Palette.muted).padding(.horizontal, 16).padding(.vertical, 10)
-                    .overlay(RoundedRectangle(cornerRadius: 20).stroke(failed ? Palette.bad : Palette.dim, style: .init(lineWidth: 1, dash: [4, 3])))
+            if case .sendMessage(_, let text, _) = item.command {
+                if !images.isEmpty { MessageImages(images: images).opacity(0.6) }
+                if !text.isEmpty {
+                    Text(text).foregroundStyle(Palette.muted).padding(.horizontal, 16).padding(.vertical, 10)
+                        .overlay(RoundedRectangle(cornerRadius: 20).stroke(failed ? Palette.bad : Palette.dim, style: .init(lineWidth: 1, dash: [4, 3])))
+                }
             }
-            Text(failed ? "\(t("mobile.notDelivered")) · \(t.error(item.error ?? "internal"))" : t("mobile.pending"))
+            Text(failed ? "\(t("mobile.notDelivered")) · \(t.error(item.error ?? "internal"))"
+                : uploaded.map { t("mobile.image.uploading", ["done": "\($0)", "total": "\(images.count)"]) } ?? t("mobile.pending"))
                 .font(.app(13, relativeTo: .footnote)).foregroundStyle(failed ? Palette.bad : Palette.muted).multilineTextAlignment(.trailing)
             if failed {
                 HStack(spacing: 16) {
